@@ -180,7 +180,7 @@ python3 .claude/skills/cds/cli/cdscli.py --human preview-url
 
 ## 按任务读取规则与技能
 
-- MAP 后台页面的设计只有一套标准 [.design/map-admin](.design/map-admin/rules.md)，新建、改版或出稿前先用 [map-design](.claude/skills/map-design/SKILL.md)。新增或调整 CDS 页面导航前，必读[页面切换动效规范](.claude/rules/cds-page-motion.md)。
+- MAP 后台页面的设计只有一套标准 [.design/map-admin](.design/map-admin/rules.md)，新建、改版或出稿前先用 [map-design](.claude/skills/map-design/SKILL.md)；新增或调整 CDS 页面导航前必读[页面切换动效规范](.claude/rules/cds-page-motion.md)。凡与 Demo 演示、前端界面探索、多方案对比有关的任务优先在 CDS 创建自由画板（`BRD-*`，见 [cds-design](.claude/skills/cds-design/SKILL.md)）：画板免申请 `design-publish` 权限、默认 `visibility: "personal"` 归属个人不干扰团队主页（直达只读，可一键共享到团队），仅正式验收设计稿（`DSN-*`）及转需求需 `design-publish` 权限。
 - 共用架构规则在 `.claude/rules/`。先按文件名与开头的“一句话 / 什么时候撞上”选择相关规则，再读全文；不要依赖宿主必然自动加载。枚举、数据引用、快照、长任务和 UI 变更各有专项约束。
 - Codex 连调、视觉修复、接口排查先读 [.Codex/rules/local-debugging.md](.Codex/rules/local-debugging.md)。只读或脏工作区不机械执行其中的 pull 示例；先遵守任务范围与保留改动约定。
 - 修改用户可见错误时，读 [.Codex/rules/user-readable-errors.md](.Codex/rules/user-readable-errors.md)：说明结果与恢复动作，原始诊断仅留在脱敏日志或管理员详情中。

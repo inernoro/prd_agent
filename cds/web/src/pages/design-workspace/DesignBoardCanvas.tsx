@@ -11,6 +11,7 @@ import {
   Info,
   LayoutGrid,
   Link2,
+  Lock,
   Map as MapIcon,
   MessageSquare,
   Minus,
@@ -22,6 +23,7 @@ import {
   StickyNote,
   ThumbsUp,
   Trash2,
+  Users,
 } from 'lucide-react';
 import {
   memo,
@@ -44,6 +46,7 @@ import {
   arrangeBoardFrames,
   buildBoardZipBytes,
   buildW3cDesignTokensJson,
+  effectiveBoardVisibility,
   parseBoardZipBytes,
   parsePortableDcHtml,
   resolveBoardFrameSrcDoc,
@@ -56,6 +59,7 @@ import {
   type DesignBoardLayoutMode,
   type DesignBoardNote,
   type DesignBoardShareRecord,
+  type DesignBoardVisibility,
   type JsonCanvasDocument,
 } from '../../../../src/shared/design-board';
 
@@ -385,6 +389,8 @@ export function DesignBoardCanvas({
   presentMode,
   embedMode = false,
   canWrite = true,
+  canManageOwnership,
+  canPromoteDesign,
   actorId = 'u-member',
   actorLabel = '成员',
   panel,
@@ -394,6 +400,7 @@ export function DesignBoardCanvas({
   onOpenDesign,
   onOpenBrief,
   onUpdateBoard,
+  onForkBoard,
   onDecideFrame,
   onCreateShare,
   onRevokeShare,
@@ -407,6 +414,8 @@ export function DesignBoardCanvas({
   presentMode: boolean;
   embedMode?: boolean;
   canWrite?: boolean;
+  canManageOwnership?: boolean;
+  canPromoteDesign?: boolean;
   actorId?: string;
   actorLabel?: string;
   panel: BoardPanelKind;
@@ -416,6 +425,7 @@ export function DesignBoardCanvas({
   onOpenDesign: (designId: string) => void;
   onOpenBrief?: (designKey: string) => void;
   onUpdateBoard: (updated: DesignBoardEntry) => void;
+  onForkBoard?: (board: DesignBoardEntry) => void | Promise<void>;
   onDecideFrame?: (frameId: string, input: BoardFrameDecisionInput) => Promise<DesignBoardEntry | void>;
   onCreateShare?: (expiresInHours: number, label?: string) => Promise<BoardShareCreationResult | void>;
   onRevokeShare?: (shareId: string) => Promise<DesignBoardEntry | void>;
@@ -2600,6 +2610,30 @@ export function DesignBoardCanvas({
 
   const frameById = new Map(effectiveFrames.map(f => [f.id, f]));
   const activeInteractiveFrame = interactiveFrameId ? frameById.get(interactiveFrameId) : undefined;
+  const boardVisibility = effectiveBoardVisibility(activeBoard);
+  const allowOwnershipManage = canManageOwnership ?? canWrite;
+  const allowPromoteToDesign = canPromoteDesign ?? canWrite;
+  const isLockedTeamByDesignRef = Boolean(
+    activeBoard.referencedByDesignId ||
+      activeBoard.referencedByDesignIds?.length ||
+      activeBoard.promotedDesignKey,
+  );
+  const toggleBoardVisibility = () => {
+    if (!allowOwnershipManage || isLockedTeamByDesignRef) return;
+    const nextVis: DesignBoardVisibility = boardVisibility === 'team' ? 'personal' : 'team';
+    onUpdateBoard({
+      ...activeBoard,
+      visibility: nextVis,
+      ...(nextVis === 'personal' && !activeBoard.ownerId && actorId
+        ? { ownerId: actorId, ownerLabel: actorLabel }
+        : {}),
+    });
+    announce(
+      nextVis === 'team'
+        ? '已将该画板共享到团队《设计》主页，团队成员可在列表中查看与协作'
+        : '已收回为个人画板，仅本人列表可见，不再打扰团队主页',
+    );
+  };
 
   return (
     <section
@@ -2767,8 +2801,55 @@ export function DesignBoardCanvas({
               </button>
             </div>
 
-            {/* Top-Right Floating Capsule: Import / Present / Share / Export / Spec */}
+            {/* Top-Right Floating Capsule: Visibility / Fork / Import / Present / Share / Export / Spec */}
             <div className="db-float-bar db-float-bar--tr" role="toolbar" aria-label="画板标准动作">
+              {allowOwnershipManage && !isLockedTeamByDesignRef ? (
+                <button
+                  type="button"
+                  className="db-dock-btn db-dock-btn--outline"
+                  data-testid="board-visibility-toggle-btn"
+                  data-vis={boardVisibility}
+                  onClick={toggleBoardVisibility}
+                  title={
+                    boardVisibility === 'team'
+                      ? '当前已在团队《设计》主页共享；点击收回为仅自己列表可见的个人画板'
+                      : '当前为个人画板（免申请权限 · 不打扰他人列表）；点击一键共享到团队主页'
+                  }
+                >
+                  {boardVisibility === 'team' ? <Users size={13} /> : <Lock size={13} />}
+                  {boardVisibility === 'team'
+                    ? (activeBoard.teamLabel ? `团队 · ${activeBoard.teamLabel}` : '团队共享')
+                    : '个人画板 · 共享到团队'}
+                </button>
+              ) : (
+                <span
+                  className="db-vis-badge"
+                  data-testid="board-visibility-badge"
+                  data-vis={boardVisibility}
+                  title={
+                    boardVisibility === 'team'
+                      ? '该画板已共享到团队（或已被正式设计稿引用）'
+                      : `该画板归属于 ${activeBoard.ownerLabel ?? activeBoard.author.label}（直达链接只读预览）`
+                  }
+                >
+                  {boardVisibility === 'team' ? <Users size={12} /> : <Lock size={12} />}
+                  {boardVisibility === 'team'
+                    ? (activeBoard.teamLabel ? `团队 · ${activeBoard.teamLabel}` : '团队共享')
+                    : `个人 · ${activeBoard.ownerLabel ?? activeBoard.author.label}`}
+                </span>
+              )}
+              {!canWrite && onForkBoard && (
+                <button
+                  type="button"
+                  className="db-dock-btn db-dock-btn--outline"
+                  data-testid="board-fork-personal-btn"
+                  onClick={() => void onForkBoard(activeBoard)}
+                  title="复制一份到你的个人画板空间（免申请权限，不干扰原作者与团队）"
+                >
+                  <Copy size={13} />
+                  复制为我的画板
+                </button>
+              )}
               {canWrite && (
                 <button
                   type="button"
@@ -3232,7 +3313,7 @@ export function DesignBoardCanvas({
                         isWinner && <span className="db-winner-pill">已拍板</span>
                       )}
 
-                      {isWinner && canWrite && (
+                      {isWinner && (
                         activeBoard.promotedDesignKey && onOpenBrief ? (
                           <button
                             type="button"
@@ -3242,7 +3323,7 @@ export function DesignBoardCanvas({
                           >
                             看需求
                           </button>
-                        ) : (
+                        ) : canWrite && allowPromoteToDesign ? (
                           <button
                             type="button"
                             className="db-frame-mini-btn db-frame-mini-btn--winner"
@@ -3252,11 +3333,11 @@ export function DesignBoardCanvas({
                                 action: 'promote-requirement',
                               })
                             }
-                            title="以该胜出画框一键生成 CDS 正式待出稿需求并建立轻引用"
+                            title="以该胜出画框一键生成 CDS 正式待出稿需求并建立轻引用（需设计稿写入权限）"
                           >
                             转需求
                           </button>
-                        )
+                        ) : null
                       )}
                     </div>
                   </footer>
@@ -4271,6 +4352,7 @@ export function DesignBoardCreateDialog({
     ? `${systems[0].id}::${systems[0].modules[0].id}`
     : '';
   const [scopePair, setScopePair] = useState(firstScope);
+  const [visibility, setVisibility] = useState<DesignBoardVisibility>('personal');
   const [uploadedFrames, setUploadedFrames] = useState<DesignBoardFrame[] | null>(null);
   const [uploadedNotes, setUploadedNotes] = useState<DesignBoardNote[] | undefined>(undefined);
   const [uploadedEdges, setUploadedEdges] = useState<DesignBoardEdge[] | undefined>(undefined);
@@ -4362,7 +4444,10 @@ export function DesignBoardCreateDialog({
       group: modName,
       createdAt: now,
       updatedAt: now,
-      author: { id: actorId, label: actorLabel },
+      author: { id: actorId, label: actorLabel, kind: 'human' },
+      visibility,
+      ownerId: actorId,
+      ownerLabel: actorLabel,
       defaultLayout: 'row',
       deviceHint: summarizeBoardDeviceHint(frames),
       ...(uploadedNotes?.length ? { notes: uploadedNotes } : {}),
@@ -4383,9 +4468,9 @@ export function DesignBoardCreateDialog({
   return (
     <Dialog open onOpenChange={open => !open && onClose()}>
       <DialogContent className="ep-dialog dw-board-dialog" data-testid="new-board-dialog">
-        <DialogTitle>新建 / 导入自由画板（零门禁 · 支持 HTML / .dc.html / .zip）</DialogTitle>
+        <DialogTitle>新建 / 导入自由画板（免申请权限 · 默认个人空间）</DialogTitle>
         <DialogDescription>
-          支持新建多框探索画板，或直接导入本地独立 .html、Claude Design .dc.html 及标准多文件 .zip 包。
+          自由画板无需申请设计稿发布权限，默认归属个人列表不打扰团队；支持导入本地 .html、Claude Design .dc.html 及标准 .zip 包，定稿后可一键共享到团队或转为正式设计稿。
         </DialogDescription>
         <div className="space-y-3 py-2">
           <label className="block space-y-1">
@@ -4397,6 +4482,18 @@ export function DesignBoardCreateDialog({
               value={title}
               onChange={event => setTitle(event.target.value)}
             />
+          </label>
+          <label className="block space-y-1">
+            <span className="font-semibold">可见范围（防打扰隔离）</span>
+            <select
+              className="w-full"
+              data-testid="new-board-visibility-select"
+              value={visibility}
+              onChange={event => setVisibility(event.target.value === 'team' ? 'team' : 'personal')}
+            >
+              <option value="personal">个人画板（默认 · 仅自己列表可见，不打扰团队主页）</option>
+              <option value="team">团队共享（同步出现在团队《设计》主页与文件夹中）</option>
+            </select>
           </label>
           {systems.length > 0 && (
             <label className="block space-y-1">

@@ -34,7 +34,13 @@ import {
   type BoardPanelKind,
   type BoardShareCreationResult,
 } from './design-workspace/DesignBoardCanvas';
-import { attachBoardDesignReferences, type DesignBoardEntry, type DesignBoardListResponse } from '../../../src/shared/design-board';
+import {
+  attachBoardDesignReferences,
+  canActorManageBoardOwnership,
+  canActorMutateBoard,
+  type DesignBoardEntry,
+  type DesignBoardListResponse,
+} from '../../../src/shared/design-board';
 import { DesignShareDialog } from './design-workspace/DesignShareDialog';
 import { DesignFrameworkView, FrameworkBadge, FrameworkFullscreenCanvas, frameworkTabs } from './design-workspace/DesignFramework';
 import { CopyDesignBuildPrompt, designBuildPrompt, DesignSkillsMenu, SkillGuide } from './design-workspace/SkillGuide';
@@ -64,7 +70,7 @@ function boardStateKey(projectId: string, boardId: string): string {
   return `${projectId}:${boardId}`;
 }
 
-function mergeServerMetaIntoPendingDraft(
+export function mergeServerMetaIntoPendingDraft(
   pending: DesignBoardEntry,
   serverBoard: DesignBoardEntry,
   mode: 'put' | 'decide' | 'share',
@@ -79,11 +85,20 @@ function mergeServerMetaIntoPendingDraft(
       ? { ...f, votes: sf.votes, comments: sf.comments }
       : { ...f, votes: sf.votes ?? f.votes, comments: sf.comments ?? f.comments };
   });
+  const mergedVisibility =
+    mode === 'decide'
+      ? (serverBoard.visibility ?? pending.visibility)
+      : (pending.visibility ?? serverBoard.visibility);
   return {
     ...pending,
     revision: allowAdvanceRevision ? (serverBoard.revision ?? pending.revision) : pending.revision,
     updatedAt: serverBoard.updatedAt,
     shares: serverBoard.shares,
+    ...(mergedVisibility ? { visibility: mergedVisibility } : {}),
+    ...(pending.ownerId ?? serverBoard.ownerId ? { ownerId: pending.ownerId ?? serverBoard.ownerId } : {}),
+    ...(pending.ownerLabel ?? serverBoard.ownerLabel ? { ownerLabel: pending.ownerLabel ?? serverBoard.ownerLabel } : {}),
+    ...(pending.teamId ?? serverBoard.teamId ? { teamId: pending.teamId ?? serverBoard.teamId } : {}),
+    ...(pending.teamLabel ?? serverBoard.teamLabel ? { teamLabel: pending.teamLabel ?? serverBoard.teamLabel } : {}),
     ...(mode === 'decide'
       ? {
           winnerFrameId: serverBoard.winnerFrameId,
@@ -864,6 +879,50 @@ export function DesignWorkspacePage() {
       ...(!id && !module && !group && entry ? (entry.scope ? { system: entry.scope.systemId, module: entry.scope.moduleId }
         : { group: latestDesign(entry).group ?? '' }) : {}) });
   };
+  const boardActor = permissions
+    ? {
+        id: permissions.actorId,
+        steward: permissions.steward,
+        permissions: ['read', ...(permissions.write ? ['write'] : [])],
+      }
+    : undefined;
+  const canMutateActiveBoard = !demo && Boolean(activeBoard && boardActor && canActorMutateBoard(activeBoard, boardActor));
+  const canManageActiveBoardOwnership = !demo && Boolean(activeBoard && boardActor && canActorManageBoardOwnership(activeBoard, boardActor));
+  const canPromoteBoardToDesign = !demo && Boolean(permissions?.write);
+  const forkPersonalBoard = async (sourceBoard: DesignBoardEntry) => {
+    if (!project || demo) return;
+    setIssue('');
+    try {
+      const res = await apiRequest<{ projectId: string; board?: DesignBoardEntry }>(
+        `${designPath(project)}/boards`,
+        {
+          method: 'POST',
+          body: {
+            title: `${sourceBoard.title}（个人副本）`.slice(0, 180),
+            ...(sourceBoard.scope ? { scope: sourceBoard.scope } : {}),
+            ...(sourceBoard.group ? { group: sourceBoard.group } : {}),
+            visibility: 'personal',
+            defaultLayout: sourceBoard.defaultLayout,
+            frames: sourceBoard.frames.map(({ votes: _v, comments: _c, ...rest }) => rest),
+            ...(sourceBoard.notes?.length ? { notes: sourceBoard.notes } : {}),
+            ...(sourceBoard.edges?.length ? { edges: sourceBoard.edges } : {}),
+          },
+        },
+      );
+      if (res?.board) {
+        const saved = res.board;
+        if (typeof saved.revision === 'number') {
+          latestServerRevisionRef.current[boardStateKey(project, saved.id)] = saved.revision;
+        }
+        setCreatedBoards(prev => [saved, ...prev.filter(item => item.id !== saved.id)]);
+        refreshWorkspace();
+        onChange({ board: saved.id, frame: '', note: '', mode: '', panel: '' });
+        setNotice(`已复制为你的个人画板 ${saved.id}（仅自己列表可见，不打扰他人）`);
+      }
+    } catch (err) {
+      setIssue(err instanceof Error ? err.message : '复制个人画板失败，请稍后重试');
+    }
+  };
   const selectFramework = (id: string, targetTab: (typeof frameworkTabs)[number] = 'overview') =>
     onChange({ design: '', board: '', frame: '', framework: id, tab: targetTab, version: '', view: '', compareFrom: '', panel: '', baseline: '', mode: '' });
   const changeLibrary = (fields: Record<string, string>) => {
@@ -1231,7 +1290,9 @@ export function DesignWorkspacePage() {
         activeBoard={activeBoard}
         initialFrameCode={params.get('frame') ?? undefined}
         presentMode
-        canWrite={Boolean(permissions?.write)}
+        canWrite={canMutateActiveBoard}
+        canManageOwnership={canManageActiveBoardOwnership}
+        canPromoteDesign={canPromoteBoardToDesign}
         panel={boardPanel}
         onSelectBoard={nextId => onChange({ board: nextId, frame: '', mode: '', panel: '' })}
         onOpenPanel={nextPanel => onChange({ panel: nextPanel }, true)}
@@ -1240,6 +1301,7 @@ export function DesignWorkspacePage() {
         }
         onOpenDesign={designId => selectEntry(designId)}
         onUpdateBoard={persistBoardUpdate}
+        onForkBoard={forkPersonalBoard}
       />
     );
   }
@@ -1396,9 +1458,17 @@ export function DesignWorkspacePage() {
         initialNoteId={params.get('note') ?? undefined}
         initialMinimapOpen={params.get('minimap') === '1'}
         presentMode={boardPresent}
-        canWrite={!demo && Boolean(permissions?.write)}
+        canWrite={canMutateActiveBoard}
+        canManageOwnership={canManageActiveBoardOwnership}
+        canPromoteDesign={canPromoteBoardToDesign}
         actorId={permissions?.actorId ?? 'member'}
-        actorLabel={activeBoard.author.id === permissions?.actorId ? activeBoard.author.label : '团队成员'}
+        actorLabel={
+          activeBoard.ownerId === permissions?.actorId && activeBoard.ownerLabel
+            ? activeBoard.ownerLabel
+            : activeBoard.author.id === permissions?.actorId
+              ? activeBoard.author.label
+              : '团队成员'
+        }
         panel={boardPanel}
         onSelectBoard={nextId => onChange({ board: nextId, frame: '', note: '', minimap: '', mode: '', panel: '' })}
         onOpenPanel={nextPanel => onChange({ panel: nextPanel, ...(nextPanel ? {} : { note: '' }) }, true)}
@@ -1408,6 +1478,7 @@ export function DesignWorkspacePage() {
         onOpenDesign={designId => selectEntry(designId)}
         onOpenBrief={designKey => onChange({ board: '', frame: '', mode: '', panel: '', brief: designKey })}
         onUpdateBoard={persistBoardUpdate}
+        onForkBoard={forkPersonalBoard}
         onDecideFrame={decideBoardFrame}
         onCreateShare={createBoardShare}
         onRevokeShare={revokeBoardShare}
@@ -1419,7 +1490,7 @@ export function DesignWorkspacePage() {
           onReview={openReview} onLarge={openLarge} headerActions={demo ? <span className="ep-caption">只读演示</span> : <>
             <DesignSkillsMenu linked={panel === 'cli' || panel === 'skills'} projectId={workspace.projectId}
               dismiss={() => { if (panel === 'cli' || panel === 'skills') dismissPanel(panel); }} onAccess={() => requestAgentAccess('design-publish')} />
-            {permissions?.write && <button className="ep-button" type="button" data-testid="open-new-board-btn" onClick={() => onChange({ panel: 'new-board' })}><BoardCanvasGlyph size={14} />新建画板</button>}
+            {Boolean(permissions) && <button className="ep-button" type="button" data-testid="open-new-board-btn" title="自由画板免申请权限，默认保存在个人画板空间不打扰他人" onClick={() => onChange({ panel: 'new-board' })}><BoardCanvasGlyph size={14} />新建画板</button>}
             {permissions?.write && <button className="ep-button ep-button--primary" type="button" onClick={() => setUpload(true)}><Upload />发布稿件</button>}
           </>} />
       </>}

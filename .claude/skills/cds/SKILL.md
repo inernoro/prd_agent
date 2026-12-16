@@ -45,7 +45,7 @@ description: CDS (Cloud Dev Space) 的唯一入口：用户说「/cds <一句话
 完整路由、每个任务要读的技能、命令和步骤见 [按菜单的路由表](reference/menu.md)。
 <!-- cds-menu:end -->
 
-发布框架、出稿或修订时，读取同一技能根下的 [cds-design](../cds-design/SKILL.md)。
+发布框架、创建自由画板、出稿或修订时，读取同一技能根下的 [cds-design](../cds-design/SKILL.md)。凡与 Demo 演示、前端界面探索、多方案视觉对比有关的任务，优先在 CDS 创建自由画板（`BRD-*`）：自由画板免申请 `design-publish` 权限（复用常规项目凭据或登录态即可直接创建），且默认归属个人（`visibility: "personal"`）不混入团队共享《设计》主页、不干扰其他成员；只有发布正式结构化设计稿（`DSN-*`）或将画板胜出方案转为正式设计需求时才需要 `design-publish` 权限。
 
 按 CDS 左侧入口识别任务。「规划」处理决策、计划和债务，「设计」处理需求交接、稿件、框架、反馈和稿件验收。「设计」下说到实现截图或设计方复验时，先读[逐画面对照](reference/design-intake.md#逐画面对照)，从运行回执取得实际提交和目标画面。
 

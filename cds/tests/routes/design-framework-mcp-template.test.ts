@@ -424,7 +424,7 @@ describe('Design Framework MCP Code Template & Compliance Validator', () => {
     expect(richCreated.edgeCount).toBe(1);
   });
 
-  it('permits read-only design keys to pull templates via boards-mcp while blocking board writes', async () => {
+  it('permits read-only and plain project keys to create personal boards via boards-mcp without design-publish application while still blocking formal design packages', async () => {
     const mockState = {
       getProject: (id: string) => (id === 'prd-agent' ? { id: 'prd-agent', agentKeyCollaboration: false } : undefined),
     } as never;
@@ -433,6 +433,11 @@ describe('Design Framework MCP Code Template & Compliance Validator', () => {
       projectId: 'prd-agent',
       designAccess: 'read',
     } as never;
+    const plainProjectRwKey = {
+      keyId: 'key-proj-rw',
+      projectId: 'prd-agent',
+      projectAccess: 'rw',
+    } as never;
     expect(
       projectKeyAllowsRequest(
         { method: 'POST', path: '/api/projects/prd-agent/design/boards-mcp', query: {} } as never,
@@ -440,14 +445,56 @@ describe('Design Framework MCP Code Template & Compliance Validator', () => {
         mockState,
       ),
     ).toBe(true);
+    expect(
+      projectKeyAllowsRequest(
+        { method: 'POST', path: '/api/projects/prd-agent/design/boards-mcp', query: {} } as never,
+        plainProjectRwKey,
+        mockState,
+      ),
+    ).toBe(true);
+    expect(
+      projectKeyAllowsRequest(
+        { method: 'POST', path: '/api/projects/prd-agent/design/packages', query: {} } as never,
+        plainProjectRwKey,
+        mockState,
+      ),
+    ).toBe(false);
 
     const { callTool } = await startMcpHarness('reader');
     const tplRes = await callTool('cds_framework_get_template', { frameworkId: 'FW-CDS-UI' });
     expect(tplRes.isError).toBe(false);
 
-    const writeRes = await callTool('cds_board_create', { title: '越权创建测试' });
-    expect(writeRes.isError).toBe(true);
-    expect(writeRes.content[0].text).toContain('design_write_required');
+    const personalBoardRes = await callTool('cds_board_create', {
+      title: '免申权个人自由画板测试',
+      ownerId: 'u-reader',
+      ownerLabel: '只读成员',
+    });
+    expect(personalBoardRes.isError).toBe(false);
+    const createdPayload = JSON.parse(personalBoardRes.content[0].text);
+    expect(createdPayload.visibility).toBe('personal');
+    expect(createdPayload.ownerId).toBe('u-reader');
+
+    // Creating agent retains full mutation and list visibility on the member-assigned board
+    const pushAssignedFrameRes = await callTool('cds_board_put_frame', {
+      boardId: createdPayload.boardId,
+      code: '1a',
+      title: '代生成首屏方案',
+      html: '<!doctype html><html lang="zh-CN"><body><main>代生成画面</main></body></html>',
+      note: {
+        title: '1a 方案说明',
+        definition: '智能体代成员生成的个人画板画面',
+        approach: '创建后继续推入画框与便签',
+        tradeoff: '无',
+      },
+    });
+    expect(pushAssignedFrameRes.isError).toBe(false);
+    expect(JSON.parse(pushAssignedFrameRes.content[0].text).frameCount).toBe(1);
+
+    const listAssignedRes = await callTool('cds_board_list', {});
+    expect(listAssignedRes.isError).toBe(false);
+    expect(JSON.parse(listAssignedRes.content[0].text).boards.map((b: { id: string }) => b.id)).toContain(
+      createdPayload.boardId,
+    );
   });
 
   it('reports adoptedVersion: null for unadopted frameworks and reads activeTier from adopted revision rather than unadopted draft', () => {

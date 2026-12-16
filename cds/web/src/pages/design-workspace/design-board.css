@@ -1199,3 +1199,54 @@ main.cds-main {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* Personal vs Team board visibility pills, quiet personal section header & scope sub-bar */
+.db-vis-pill,
+.db-vis-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 550;
+  line-height: 1.3;
+  white-space: nowrap;
+  border: 1px solid var(--db-line);
+  background: var(--db-card-alt);
+  color: var(--db-sub);
+}
+
+.db-vis-pill[data-vis='team'],
+.db-vis-badge[data-vis='team'] {
+  background: var(--db-seg-on-bg);
+  border-color: var(--db-seg-on-line);
+  color: var(--db-ink);
+}
+
+.db-dock-btn[data-vis='team'] {
+  border-color: var(--db-seg-on-line);
+  color: var(--db-ink);
+}
+
+.db-personal-sec-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+
+.db-personal-sec-hint {
+  font-size: 12px;
+  color: var(--db-sub);
+}
+
+.db-board-scope-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  margin-bottom: 14px;
+}
