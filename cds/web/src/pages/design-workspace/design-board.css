@@ -109,8 +109,15 @@
 }
 
 .dw-design-card .dw-card-new.db-board-tag {
+  top: auto;
+  left: auto;
+  right: 8px;
+  bottom: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   color: var(--dw-ink);
-  box-shadow: 0 0 0 1px var(--dw-line);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08), 0 0 0 1px var(--dw-line);
   font-weight: 600;
 }
 
@@ -462,17 +469,86 @@ main.cds-main {
 }
 
 /* 2D Transformed World & Sandboxed HTML Artboard Nodes */
+.db-canvas-stage[data-pannable='true'] {
+  cursor: grab;
+}
+
+.db-canvas-stage[data-panning='true'] {
+  cursor: grabbing !important;
+}
+
 .db-canvas-world {
   position: absolute;
   top: 0;
   left: 0;
   transform-origin: 0 0;
+  will-change: transform;
+}
+
+/* Claude-Design-Style Canvas Editorial Board Title Anchor */
+.db-board-editorial-head {
+  position: absolute;
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+  pointer-events: none;
+  z-index: 4;
+}
+
+.db-board-editorial-mark {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: var(--db-card-bg);
+  border: 1px solid var(--db-line-strong);
+  box-shadow: var(--db-float-shadow);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+
+.db-brand-gem {
+  width: 22px;
+  height: 22px;
+  display: block;
+  flex: none;
+}
+
+.db-brand-gem--sm {
+  width: 18px;
+  height: 18px;
+  display: block;
+  flex: none;
+}
+
+.db-board-editorial-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.db-board-editorial-title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.3;
+  color: var(--db-ink);
+}
+
+.db-board-editorial-sub {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--db-muted);
 }
 
 .db-snap-line {
   position: absolute;
   left: -1600px;
-  width: 6400px;
+  width: 9600px;
   height: 1px;
   background: var(--db-sub);
   opacity: 0.5;
@@ -484,31 +560,45 @@ main.cds-main {
   position: absolute;
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 8px;
 }
 
+/* Claude-Design-Style Frameless Artboard Header */
 .db-frame-handle {
-  min-height: 36px;
-  padding: 4px 10px;
-  border-radius: 9px;
-  background: var(--db-glass-float);
-  border: 1px solid var(--db-line-strong);
-  backdrop-filter: blur(10px);
+  min-height: 34px;
+  padding: 3px 4px;
+  border-radius: 8px;
+  background: transparent;
+  border: 1px solid transparent;
   display: flex;
   flex-wrap: nowrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 10px;
   cursor: grab;
   overflow: hidden;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+
+.db-frame-handle:hover,
+.db-frame-node[data-selected='true'] .db-frame-handle {
+  background: var(--db-glass-float);
+  border-color: var(--db-line-strong);
 }
 
 .db-frame-handle > .dw-row {
   flex-wrap: nowrap;
 }
 
-.db-frame-node[data-selected='true'] .db-frame-handle {
-  border-color: var(--db-ink);
+.db-frame-handle-actions {
+  opacity: 0.72;
+  transition: opacity 0.14s ease;
+}
+
+.db-frame-node:hover .db-frame-handle-actions,
+.db-frame-node[data-selected='true'] .db-frame-handle-actions,
+.db-frame-node[data-interactive='true'] .db-frame-handle-actions {
+  opacity: 1;
 }
 
 .db-frame-code {
@@ -554,17 +644,65 @@ main.cds-main {
 .db-frame-viewport {
   border-radius: 16px;
   overflow: hidden;
-  background: #141416;
-  border: 1.5px solid var(--db-line-strong);
-  box-shadow: var(--db-frame-shadow);
+  background: var(--db-card-bg);
+  border: 0;
+  box-shadow: 0 0 0 1.5px var(--db-line-strong), var(--db-frame-shadow);
   position: relative;
+}
+
+.db-frame-hit-shield {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  cursor: grab;
+  background: transparent;
+}
+
+.db-canvas-stage[data-panning='true'] .db-frame-hit-shield {
+  cursor: grabbing;
+}
+
+.db-interact-banner {
+  position: absolute;
+  top: 58px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 24;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: var(--db-active-bg);
+  color: var(--db-active-ink);
+  font-size: 12.5px;
+  font-weight: 600;
+  box-shadow: var(--db-float-shadow);
+  pointer-events: auto;
+}
+
+.db-interact-banner button {
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: transparent;
+  color: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
 }
 
 .db-frame-node[data-selected='true'] .db-frame-viewport,
 .db-frame-node[data-multi-selected='true'] .db-frame-viewport,
-.db-frame-node[data-winner='true'] .db-frame-viewport,
+.db-frame-node[data-winner='true'] .db-frame-viewport {
+  box-shadow: 0 0 0 2px var(--db-ink), var(--db-frame-shadow);
+}
+
 .db-frame-node[data-winner='true'] .db-frame-handle {
   border-color: var(--db-ink);
+}
+
+.db-frame-node[data-interactive='true'] .db-frame-viewport {
+  box-shadow: 0 0 0 2.5px #ea580c, 0 0 0 5px rgba(234, 88, 12, 0.2), var(--db-frame-shadow);
 }
 
 .db-frame-resizer {
@@ -593,18 +731,27 @@ main.cds-main {
 
 /* Frame-level voting, 1-line comment, winner badge & requirement promotion strip */
 .db-frame-decision {
-  min-height: 32px;
-  padding: 3px 8px;
-  border-radius: 9px;
-  background: var(--db-glass-float);
-  border: 1px solid var(--db-line-strong);
-  backdrop-filter: blur(10px);
+  min-height: 30px;
+  padding: 2px 4px;
+  border-radius: 8px;
+  background: transparent;
+  border: 1px solid transparent;
   display: flex;
   flex-wrap: nowrap;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
   overflow: hidden;
+  opacity: 0.72;
+  transition: opacity 0.14s ease, background 0.14s ease, border-color 0.14s ease;
+}
+
+.db-frame-node:hover .db-frame-decision,
+.db-frame-node[data-selected='true'] .db-frame-decision,
+.db-frame-node[data-winner='true'] .db-frame-decision {
+  opacity: 1;
+  background: var(--db-glass-float);
+  border-color: var(--db-line);
 }
 
 .db-frame-decision > .dw-row {
@@ -651,18 +798,32 @@ main.cds-main {
 /* Claude-Design-style quiet warm-paper sticky notes (JSON Canvas 1.0 type: "text") */
 .db-note-card {
   position: absolute;
-  padding: 9px 11px;
-  border-radius: 12px;
+  padding: 13px 16px;
+  border-radius: 14px;
   background: var(--db-paper-warm);
-  border: 1px solid var(--db-line-strong);
-  box-shadow: var(--db-float-shadow);
+  border: 1px solid var(--db-line);
+  box-shadow: 0 2px 8px rgba(28, 25, 23, 0.04);
   color: var(--db-ink);
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 8px;
   cursor: grab;
   overflow: hidden;
   z-index: 6;
+}
+
+.db-note-card[data-wide='true'] .db-note-body {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+
+.db-note-body {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
 }
 
 .db-note-card[data-multi-selected='true'] {
@@ -673,11 +834,11 @@ main.cds-main {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
+  gap: 8px;
 }
 
 .db-note-title {
-  font-size: 1em;
+  font-size: 13.5px;
   font-weight: 650;
   color: var(--db-ink);
   overflow: hidden;
@@ -686,26 +847,37 @@ main.cds-main {
 }
 
 .db-note-row {
-  font-size: 1em;
-  line-height: 1.48;
-  padding-block: 1px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 1.52;
   color: var(--db-sub);
-  white-space: nowrap;
+}
+
+.db-note-row-copy {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
   overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  word-break: break-word;
 }
 
 .db-note-tag,
 .db-note-tag--how {
+  font-size: 11.5px;
   font-weight: 600;
   color: var(--db-muted);
-  margin-right: 5px;
+  letter-spacing: 0.01em;
 }
 
 .db-note-tag--cost {
+  font-size: 11.5px;
   font-weight: 600;
   color: var(--db-tradeoff-ink);
-  margin-right: 5px;
+  letter-spacing: 0.01em;
 }
 
 /* JSON Canvas 1.0 SVG Flow Arrow Edges (quiet graphite) */
@@ -860,12 +1032,27 @@ main.cds-main {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 14px 20px 18px;
+  padding: 12px 20px 14px;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 10px;
+  gap: 8px;
+}
+
+.db-present-stage-box {
+  position: relative;
+  flex: none;
+  overflow: hidden;
+  border-radius: 16px;
+  box-shadow: var(--db-frame-shadow);
+}
+
+.db-present-stage-box > .db-frame-viewport {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
 }
 
 .db-present-theater :is(p, strong, small, code, span, div, button) {
@@ -985,13 +1172,18 @@ main.cds-main {
     display: none !important;
   }
 
-  .db-frame-viewport {
+  .db-canvas-world .db-frame-viewport {
     width: 100% !important;
     height: 540px !important;
   }
 
   .db-note-card {
     height: auto !important;
+  }
+
+  .db-note-card[data-wide='true'] .db-note-body {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
   }
 
   .db-present-header {

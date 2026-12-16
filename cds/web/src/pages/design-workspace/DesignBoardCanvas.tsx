@@ -24,6 +24,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import {
+  memo,
   useCallback,
   useEffect,
   useMemo,
@@ -33,6 +34,7 @@ import {
   type DragEvent,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { CdsGem } from '@/components/brand/CdsGem';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { apiUrl } from '@/lib/api';
 import type { DesignModuleRef, DesignSystem } from '../../../../src/shared/design-workspace';
@@ -297,6 +299,82 @@ function resolveBoardNoteById(board: DesignBoardEntry, noteId?: string): DesignB
   return board.notes?.[0] ?? null;
 }
 
+const MIN_CANVAS_ZOOM = 0.12;
+const MAX_CANVAS_ZOOM = 2;
+
+function computeAdaptiveGridStep(z: number): number {
+  let step = 24 * z;
+  while (step < 16) step *= 2;
+  while (step > 48) step /= 2;
+  return Number(step.toFixed(2));
+}
+
+function cleanFrameDisplayTitle(code: string, rawTitle: string): string {
+  const trimmed = rawTitle.trim();
+  const escaped = code.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  if (!escaped) return trimmed;
+  const stripped = trimmed.replace(new RegExp(`^${escaped}(?:\\s*[·:\\-—]\\s*|\\s+)`, 'i'), '').trim();
+  return stripped || trimmed;
+}
+
+function injectBoardCanvasBridge(srcDoc: string, frameId: string): string {
+  const bridge = `<script>(function(){var fid=${JSON.stringify(frameId)};window.addEventListener('keydown',function(e){if(e.key==='Escape'){window.parent.postMessage({__cdsBoardBridge:true,frameId:fid,kind:'escape'},'*');}});window.addEventListener('wheel',function(e){if(e.ctrlKey||e.metaKey){e.preventDefault();window.parent.postMessage({__cdsBoardBridge:true,frameId:fid,kind:'pinch',deltaY:e.deltaY,deltaMode:e.deltaMode,clientX:e.clientX,clientY:e.clientY},'*');}},{passive:false});})();</script>`;
+  if (/<\/body>/i.test(srcDoc)) {
+    return srcDoc.replace(/<\/body>/i, `${bridge}</body>`);
+  }
+  return `${srcDoc}${bridge}`;
+}
+
+const MemoBoardFrameIframe = memo(
+  function BoardFrameIframe({
+    frame,
+    interactive,
+  }: {
+    frame: DesignBoardFrame;
+    interactive: boolean;
+  }) {
+    const usesDefaultDoc = !frame.html && !frame.template;
+    const srcDoc = useMemo(
+      () => injectBoardCanvasBridge(resolveBoardFrameSrcDoc(frame), frame.id),
+      [
+        frame.id,
+        frame.html,
+        frame.template,
+        frame.code,
+        frame.title,
+        frame.file,
+        usesDefaultDoc ? frame.width : 0,
+        usesDefaultDoc ? frame.height : 0,
+      ],
+    );
+    return (
+      <iframe
+        className="db-frame-iframe"
+        title={`${frame.code} ${frame.title}`}
+        sandbox="allow-scripts"
+        referrerPolicy="no-referrer"
+        scrolling={interactive ? 'auto' : 'no'}
+        srcDoc={srcDoc}
+        style={{ pointerEvents: interactive ? 'auto' : 'none' }}
+      />
+    );
+  },
+  (prev, next) => {
+    const usesDefault = !next.frame.html && !next.frame.template;
+    return (
+      prev.interactive === next.interactive &&
+      prev.frame.id === next.frame.id &&
+      prev.frame.html === next.frame.html &&
+      prev.frame.template === next.frame.template &&
+      prev.frame.code === next.frame.code &&
+      prev.frame.title === next.frame.title &&
+      prev.frame.file === next.frame.file &&
+      (!usesDefault ||
+        (prev.frame.width === next.frame.width && prev.frame.height === next.frame.height))
+    );
+  },
+);
+
 export function DesignBoardCanvas({
   projectId,
   boards,
@@ -343,6 +421,8 @@ export function DesignBoardCanvas({
   onRevokeShare?: (shareId: string) => Promise<DesignBoardEntry | void>;
 }) {
   const stageRef = useRef<HTMLDivElement>(null);
+  const worldRef = useRef<HTMLDivElement>(null);
+  const presentSpotlightRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [isMobile, setIsMobile] = useState(
     () => typeof window !== 'undefined' && window.innerWidth < 768,
@@ -358,8 +438,23 @@ export function DesignBoardCanvas({
   const [toolMode, setToolMode] = useState<'select' | 'hand' | 'connect'>('select');
   const [connectSourceId, setConnectSourceId] = useState<string | null>(null);
   const [spaceHeld, setSpaceHeld] = useState(false);
+  const [interactiveFrameId, setInteractiveFrameId] = useState<string | null>(null);
+  const [presentFit, setPresentFit] = useState<'fit' | 'actual'>('fit');
+  const [presentStageSize, setPresentStageSize] = useState<{ w: number; h: number }>({ w: 1280, h: 720 });
   const [zoom, setZoom] = useState(0.86);
   const [pan, setPan] = useState({ x: 48, y: 78 });
+  const cameraRef = useRef({ x: 48, y: 78, zoom: 0.86 });
+  const camAnimRafRef = useRef<number | null>(null);
+  const camStateRafRef = useRef<number | null>(null);
+  const dragRafRef = useRef<number | null>(null);
+  const [draftGeometry, setDraftGeometry] = useState<{
+    frames: Map<string, { x: number; y: number; width: number; height: number }>;
+    notes: Map<string, { x: number; y: number }>;
+  } | null>(null);
+  const draftGeometryRef = useRef<{
+    frames: Map<string, { x: number; y: number; width: number; height: number }>;
+    notes: Map<string, { x: number; y: number }>;
+  } | null>(null);
   const [snapY, setSnapY] = useState<number | null>(null);
   const [panning, setPanning] = useState(false);
   const [draggingFrame, setDraggingFrame] = useState(false);
@@ -461,6 +556,9 @@ export function DesignBoardCanvas({
     setLayoutMode(activeBoard.defaultLayout);
     setMultiSelectedIds([]);
     setConnectSourceId(null);
+    setInteractiveFrameId(null);
+    draftGeometryRef.current = null;
+    setDraftGeometry(null);
   }, [activeBoard.id, activeBoard.defaultLayout, initialSelected]);
 
   useEffect(() => {
@@ -499,25 +597,36 @@ export function DesignBoardCanvas({
   }, [activeBoard.frames, activeBoard.notes]);
 
   // Keep active drag state & latest gesture inputs in refs so mid-drag state updates
-  // (setPan / onUpdateBoard / setMultiSelectedIds) never reinstall listeners, drop gestures,
-  // or trigger automatic viewport re-fitting mid-drag
+  // never reinstall listeners, drop gestures, or fire mid-drag HTTP PUTs
   const dragStateRef = useRef<
-    | { kind: 'pan'; startX: number; startY: number; origX: number; origY: number }
+    | {
+        kind: 'pan';
+        startX: number;
+        startY: number;
+        origX: number;
+        origY: number;
+        selectCandidateFrameId?: string;
+        moved: boolean;
+      }
     | {
         kind: 'move-nodes';
         primaryId: string;
         startX: number;
         startY: number;
-        frameOrigins: Map<string, { x: number; y: number }>;
+        frameOrigins: Map<string, { x: number; y: number; width: number; height: number }>;
         noteOrigins: Map<string, { x: number; y: number }>;
+        moved: boolean;
       }
     | {
         kind: 'resize-frame';
         frameId: string;
         startX: number;
         startY: number;
+        origX: number;
+        origY: number;
         origW: number;
         origH: number;
+        moved: boolean;
       }
     | {
         kind: 'marquee';
@@ -537,24 +646,180 @@ export function DesignBoardCanvas({
     canWrite,
     embedMode,
     multiSelectedIds,
+    interactiveFrameId,
     onUpdateBoard,
   });
   gestureCtxRef.current = {
     toolMode,
     spaceHeld,
-    pan,
-    zoom,
+    pan: { x: cameraRef.current.x, y: cameraRef.current.y },
+    zoom: cameraRef.current.zoom,
     activeBoard,
     canWrite,
     embedMode,
     multiSelectedIds,
+    interactiveFrameId,
     onUpdateBoard,
   };
+
+  const stopCameraAnim = useCallback(() => {
+    if (camAnimRafRef.current !== null && typeof window !== 'undefined') {
+      window.cancelAnimationFrame(camAnimRafRef.current);
+      camAnimRafRef.current = null;
+    }
+  }, []);
+
+  const applyCameraDom = useCallback((nextX: number, nextY: number, nextZ: number, syncReact = true) => {
+    const clampedZ = Number(Math.min(MAX_CANVAS_ZOOM, Math.max(MIN_CANVAS_ZOOM, nextZ)).toFixed(4));
+    cameraRef.current = { x: nextX, y: nextY, zoom: clampedZ };
+    gestureCtxRef.current.pan = { x: nextX, y: nextY };
+    gestureCtxRef.current.zoom = clampedZ;
+
+    if (worldRef.current) {
+      worldRef.current.style.transform = `translate3d(${nextX.toFixed(1)}px, ${nextY.toFixed(1)}px, 0) scale(${clampedZ})`;
+    }
+    if (stageRef.current) {
+      const step = computeAdaptiveGridStep(clampedZ);
+      stageRef.current.style.backgroundSize = `${step}px ${step}px`;
+      stageRef.current.style.backgroundPosition = `${nextX.toFixed(1)}px ${nextY.toFixed(1)}px`;
+    }
+
+    if (syncReact && typeof window !== 'undefined') {
+      if (camStateRafRef.current === null) {
+        camStateRafRef.current = window.requestAnimationFrame(() => {
+          camStateRafRef.current = null;
+          setZoom(cameraRef.current.zoom);
+          setPan({ x: Math.round(cameraRef.current.x), y: Math.round(cameraRef.current.y) });
+        });
+      }
+    }
+  }, []);
+
+  const animateCameraTo = useCallback(
+    (targetX: number, targetY: number, targetZoom: number, immediate = false) => {
+      stopCameraAnim();
+      const clampedZ = Number(Math.min(MAX_CANVAS_ZOOM, Math.max(MIN_CANVAS_ZOOM, targetZoom)).toFixed(4));
+      const reducedMotion =
+        typeof window !== 'undefined' &&
+        Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+      if (immediate || reducedMotion || typeof window === 'undefined') {
+        applyCameraDom(targetX, targetY, clampedZ, true);
+        return;
+      }
+      const startX = cameraRef.current.x;
+      const startY = cameraRef.current.y;
+      const startZ = cameraRef.current.zoom;
+      if (
+        Math.abs(targetX - startX) < 1 &&
+        Math.abs(targetY - startY) < 1 &&
+        Math.abs(clampedZ - startZ) < 0.002
+      ) {
+        applyCameraDom(targetX, targetY, clampedZ, true);
+        return;
+      }
+      const startTime = performance.now();
+      const durationMs = 200;
+      const tick = (now: number) => {
+        const raw = Math.min(1, (now - startTime) / durationMs);
+        const ease = 1 - Math.pow(1 - raw, 3);
+        const curX = startX + (targetX - startX) * ease;
+        const curY = startY + (targetY - startY) * ease;
+        const curZ = startZ + (clampedZ - startZ) * ease;
+        applyCameraDom(curX, curY, curZ, raw >= 1);
+        if (raw < 1) {
+          camAnimRafRef.current = window.requestAnimationFrame(tick);
+        } else {
+          camAnimRafRef.current = null;
+        }
+      };
+      camAnimRafRef.current = window.requestAnimationFrame(tick);
+    },
+    [applyCameraDom, stopCameraAnim],
+  );
+
+  useEffect(() => {
+    return () => {
+      stopCameraAnim();
+      if (camStateRafRef.current !== null && typeof window !== 'undefined') {
+        window.cancelAnimationFrame(camStateRafRef.current);
+      }
+      if (dragRafRef.current !== null && typeof window !== 'undefined') {
+        window.cancelAnimationFrame(dragRafRef.current);
+      }
+    };
+  }, [stopCameraAnim]);
+
+  // Present spotlight ResizeObserver for crisp proportional artboard fitting
+  useEffect(() => {
+    if (!presentMode) return undefined;
+    const el = presentSpotlightRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return undefined;
+    const measure = () => {
+      const r = el.getBoundingClientRect();
+      if (r.width > 120 && r.height > 120) {
+        setPresentStageSize({ w: Math.round(r.width), h: Math.round(r.height) });
+      }
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [presentMode, selectedFrame?.id]);
+
+  // Listen for bridge messages (Escape / Ctrl+Wheel pinch) from active interactive sandboxed iframe
+  useEffect(() => {
+    const onMessage = (event: MessageEvent) => {
+      const data = event.data;
+      if (!data || typeof data !== 'object' || data.__cdsBoardBridge !== true) return;
+      if (data.kind === 'escape') {
+        setInteractiveFrameId(null);
+        announce('已退出帧内交互模式，恢复全画布自由平移与缩放');
+      } else if (data.kind === 'pinch' && typeof data.deltaY === 'number') {
+        const stage = stageRef.current;
+        if (!stage) return;
+        stopCameraAnim();
+        const rect = stage.getBoundingClientRect();
+        const cur = cameraRef.current;
+        let sx = rect.width / 2;
+        let sy = rect.height / 2;
+        if (
+          typeof data.frameId === 'string' &&
+          typeof data.clientX === 'number' &&
+          typeof data.clientY === 'number'
+        ) {
+          const frameNode = stage.querySelector<HTMLElement>(
+            `.db-frame-node[data-frame-id="${CSS.escape(data.frameId)}"] .db-frame-viewport`,
+          );
+          if (frameNode) {
+            const fr = frameNode.getBoundingClientRect();
+            sx = fr.left - rect.left + data.clientX * cur.zoom;
+            sy = fr.top - rect.top + data.clientY * cur.zoom;
+          }
+        }
+        const normDy =
+          data.deltaMode === 1
+            ? data.deltaY * 18
+            : data.deltaMode === 2
+              ? data.deltaY * 120
+              : data.deltaY;
+        const nextZ = Math.min(
+          MAX_CANVAS_ZOOM,
+          Math.max(MIN_CANVAS_ZOOM, cur.zoom * Math.exp(-normDy * 0.006)),
+        );
+        const wx = (sx - cur.x) / cur.zoom;
+        const wy = (sy - cur.y) / cur.zoom;
+        applyCameraDom(sx - wx * nextZ, sy - wy * nextZ, nextZ, true);
+      }
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, [announce, applyCameraDom, stopCameraAnim]);
 
   const fitAllFrames = useCallback(
     (
       frames: readonly DesignBoardFrame[] = gestureCtxRef.current.activeBoard.frames,
       notes: readonly DesignBoardNote[] | undefined = gestureCtxRef.current.activeBoard.notes,
+      immediate = false,
     ) => {
       const el = stageRef.current;
       if (!el || !frames.length || window.innerWidth < 768) return;
@@ -577,46 +842,117 @@ export function DesignBoardCanvas({
         maxX = Math.max(maxX, n.x + n.width);
         maxY = Math.max(maxY, n.y + n.height);
       }
+      // Include top-left editorial board header above frames
+      minY -= 96;
+
       const contentW = Math.max(240, maxX - minX);
       const contentH = Math.max(240, maxY - minY);
-      const padX = 48;
-      const padTop = embedMode ? 28 : 74;
-      const padBottom = 86;
+      const padX = 44;
+      const padTop = embedMode ? 28 : 68;
+      const padBottom = 78;
       const availW = Math.max(200, rect.width - padX * 2);
       const availH = Math.max(200, rect.height - padTop - padBottom);
       const nextZoom = Number(
-        Math.min(1.04, Math.max(0.32, Math.min(availW / contentW, availH / contentH))).toFixed(3),
+        Math.min(1.04, Math.max(MIN_CANVAS_ZOOM, Math.min(availW / contentW, availH / contentH))).toFixed(4),
       );
       const centeredX = Math.round((rect.width - contentW * nextZoom) / 2 - minX * nextZoom);
       const centeredY = Math.round(padTop + (availH - contentH * nextZoom) / 2 - minY * nextZoom);
-      setZoom(nextZoom);
-      setPan({ x: centeredX, y: centeredY });
+      animateCameraTo(centeredX, centeredY, nextZoom, immediate);
     },
-    [embedMode],
+    [embedMode, animateCameraTo],
+  );
+
+  const fitReadingView = useCallback(
+    (
+      frames: readonly DesignBoardFrame[] = gestureCtxRef.current.activeBoard.frames,
+      notes: readonly DesignBoardNote[] | undefined = gestureCtxRef.current.activeBoard.notes,
+      immediate = false,
+    ) => {
+      const el = stageRef.current;
+      if (!el || !frames.length || window.innerWidth < 768) return;
+      const rect = el.getBoundingClientRect();
+      if (rect.width < 120 || rect.height < 120) return;
+
+      const ordered = [...frames].sort((a, b) => (Math.abs(a.y - b.y) > 120 ? a.y - b.y : a.x - b.x));
+      const hasWideDesktop = ordered.some(f => f.width >= 720);
+      const sliceCount = hasWideDesktop ? Math.min(2, ordered.length) : Math.min(4, ordered.length);
+      const slice = ordered.slice(0, sliceCount);
+      const sliceIds = new Set(slice.map(f => f.id));
+
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      for (const f of slice) {
+        minX = Math.min(minX, f.x);
+        minY = Math.min(minY, f.y);
+        maxX = Math.max(maxX, f.x + f.width);
+        maxY = Math.max(maxY, f.y + f.height + 64);
+      }
+      const sliceMinX = minX;
+      const sliceMaxX = maxX;
+      for (const n of notes ?? []) {
+        const linkedToSlice = Boolean(n.linkedFrameId && sliceIds.has(n.linkedFrameId));
+        const unlinkedNearSlice =
+          !n.linkedFrameId && n.x + n.width >= sliceMinX - 160 && n.x <= sliceMaxX + 160;
+        if (linkedToSlice || unlinkedNearSlice) {
+          minX = Math.min(minX, n.x);
+          minY = Math.min(minY, n.y);
+          maxX = Math.max(maxX, n.x + n.width);
+          maxY = Math.max(maxY, n.y + n.height);
+        }
+      }
+      // Include top-left editorial board header above frames
+      minY -= 98;
+
+      const contentW = Math.max(240, maxX - minX);
+      const contentH = Math.max(240, maxY - minY);
+      const padLeft = 48;
+      const padRight = ordered.length > slice.length ? 84 : 48;
+      const padTop = embedMode ? 28 : 66;
+      const padBottom = 78;
+      const availW = Math.max(200, rect.width - padLeft - padRight);
+      const availH = Math.max(200, rect.height - padTop - padBottom);
+      const nextZoom = Number(
+        Math.min(1, Math.max(0.28, Math.min(availW / contentW, availH / contentH))).toFixed(4),
+      );
+      const targetX =
+        ordered.length > slice.length
+          ? Math.round(padLeft - minX * nextZoom)
+          : Math.round((rect.width - contentW * nextZoom) / 2 - minX * nextZoom);
+      const targetY = Math.round(padTop + (availH - contentH * nextZoom) / 2 - minY * nextZoom);
+      animateCameraTo(targetX, targetY, nextZoom, immediate);
+    },
+    [embedMode, animateCameraTo],
   );
 
   const focusSingleFrame = useCallback(
-    (frameId: string) => {
+    (frameId: string, immediate = false) => {
       const el = stageRef.current;
-      const target = gestureCtxRef.current.activeBoard.frames.find(f => f.id === frameId);
+      const board = gestureCtxRef.current.activeBoard;
+      const target = board.frames.find(f => f.id === frameId);
       if (!target) return;
       setSelectedFrameId(frameId);
       if (!el || window.innerWidth < 768) return;
       const rect = el.getBoundingClientRect();
-      const padTop = embedMode ? 28 : 72;
-      const padBottom = 84;
+      const linkedNote = (board.notes ?? []).find(n => n.linkedFrameId === target.id);
+      const topWorldY = linkedNote ? Math.min(target.y, linkedNote.y) : target.y;
+      const bottomWorldY = target.y + target.height + 86;
+      const boxH = Math.max(240, bottomWorldY - topWorldY);
+      const padTop = embedMode ? 28 : 68;
+      const padBottom = 80;
+      const padX = 48;
+      const availW = Math.max(200, rect.width - padX * 2);
       const availH = Math.max(200, rect.height - padTop - padBottom);
       const nextZoom = Number(
-        Math.min(1.04, Math.max(0.68, availH / (target.height + 86))).toFixed(3),
+        Math.min(1.02, Math.max(0.25, Math.min(availW / target.width, availH / boxH))).toFixed(4),
       );
-      setZoom(nextZoom);
-      setPan({
-        x: Math.round(rect.width / 2 - (target.x + target.width / 2) * nextZoom),
-        y: Math.round(padTop + availH / 2 - (target.y + (target.height + 86) / 2) * nextZoom),
-      });
-      announce(`已居中聚焦画框 ${target.code} · ${target.title}`);
+      const targetPanX = Math.round(rect.width / 2 - (target.x + target.width / 2) * nextZoom);
+      const targetPanY = Math.round(padTop + availH / 2 - ((topWorldY + bottomWorldY) / 2) * nextZoom);
+      animateCameraTo(targetPanX, targetPanY, nextZoom, immediate);
+      announce(`已居中聚焦画框 ${target.code} · ${cleanFrameDisplayTitle(target.code, target.title)}`);
     },
-    [embedMode, announce],
+    [embedMode, announce, animateCameraTo],
   );
 
   useEffect(() => {
@@ -627,11 +963,22 @@ export function DesignBoardCanvas({
         f => f.code.toLowerCase() === initialFrameCode.toLowerCase() || f.id === initialFrameCode,
       );
       if (hit) {
-        focusSingleFrame(hit.id);
+        focusSingleFrame(hit.id, true);
         return undefined;
       }
     }
-    fitAllFrames(currentBoard.frames, currentBoard.notes);
+    const openSmartInitialCamera = (
+      frames: readonly DesignBoardFrame[],
+      notes: readonly DesignBoardNote[] | undefined,
+    ) => {
+      const hasManyWideDesktop = frames.length > 2 && frames.some(f => f.width >= 720);
+      if (hasManyWideDesktop) {
+        fitReadingView(frames, notes, true);
+      } else {
+        fitAllFrames(frames, notes, true);
+      }
+    };
+    openSmartInitialCamera(currentBoard.frames, currentBoard.notes);
     const el = stageRef.current;
     if (!el || typeof ResizeObserver === 'undefined') return undefined;
     let lastW = Math.round(el.getBoundingClientRect().width);
@@ -640,14 +987,14 @@ export function DesignBoardCanvas({
       if (!dragStateRef.current && w >= 720 && Math.abs(w - lastW) > 16) {
         lastW = w;
         const latest = gestureCtxRef.current.activeBoard;
-        fitAllFrames(latest.frames, latest.notes);
+        openSmartInitialCamera(latest.frames, latest.notes);
       }
     });
     ro.observe(el);
     return () => ro.disconnect();
-  }, [activeBoard.id, presentMode, initialFrameCode, fitAllFrames, focusSingleFrame]);
+  }, [activeBoard.id, presentMode, initialFrameCode, fitAllFrames, fitReadingView, focusSingleFrame]);
 
-  // Mouse pan, frame/note batch drag, freeform resize, marquee multi-select & Mac trackpad two-finger pan vs pinch zoom
+  // 120fps GPU Pan/Zoom, Canvas-First Hit Shield, Local-Draft Node Drag (single commit on mouseup), and Smooth Exponential Pinch/Wheel
   useEffect(() => {
     if (presentMode) return undefined;
     const stage = stageRef.current;
@@ -665,14 +1012,22 @@ export function DesignBoardCanvas({
     const onDown = (event: MouseEvent) => {
       if (window.innerWidth < 768) return;
       const target = event.target as HTMLElement | null;
-      if (!target || target.closest('.db-float-bar, .db-minimap-dock')) return;
+      if (!target || target.closest('.db-float-bar, .db-minimap-dock, .db-interact-banner')) return;
       const ctx = gestureCtxRef.current;
       const handActive = ctx.toolMode === 'hand' || ctx.spaceHeld || event.button === 1;
+
+      if (ctx.interactiveFrameId) {
+        const ownerArticle = target.closest<HTMLElement>('.db-frame-node');
+        if (!ownerArticle || ownerArticle.dataset.frameId !== ctx.interactiveFrameId || handActive) {
+          setInteractiveFrameId(null);
+        }
+      }
 
       const resizer = target.closest<HTMLElement>('[data-frame-resize]');
       if (resizer && ctx.canWrite && !ctx.embedMode && !handActive && event.button === 0) {
         event.preventDefault();
         event.stopPropagation();
+        stopCameraAnim();
         const frameId = resizer.dataset.frameResize!;
         const frame = ctx.activeBoard.frames.find(f => f.id === frameId);
         if (!frame) return;
@@ -683,8 +1038,11 @@ export function DesignBoardCanvas({
           frameId,
           startX: event.clientX,
           startY: event.clientY,
+          origX: frame.x,
+          origY: frame.y,
           origW: frame.width,
           origH: frame.height,
+          moved: false,
         };
         return;
       }
@@ -701,16 +1059,17 @@ export function DesignBoardCanvas({
         !target.closest('button')
       ) {
         event.preventDefault();
+        stopCameraAnim();
         const primaryId = frameHandle ? frameHandle.dataset.frameDrag! : noteHandle!.dataset.noteDrag!;
         if (frameHandle) setSelectedFrameId(primaryId);
         const batchSet =
           ctx.multiSelectedIds.includes(primaryId) && ctx.multiSelectedIds.length > 1
             ? new Set(ctx.multiSelectedIds)
             : new Set([primaryId]);
-        const frameOrigins = new Map<string, { x: number; y: number }>();
+        const frameOrigins = new Map<string, { x: number; y: number; width: number; height: number }>();
         const noteOrigins = new Map<string, { x: number; y: number }>();
         for (const f of ctx.activeBoard.frames) {
-          if (batchSet.has(f.id)) frameOrigins.set(f.id, { x: f.x, y: f.y });
+          if (batchSet.has(f.id)) frameOrigins.set(f.id, { x: f.x, y: f.y, width: f.width, height: f.height });
         }
         for (const n of ctx.activeBoard.notes ?? []) {
           if (batchSet.has(n.id) || (n.linkedFrameId && frameOrigins.has(n.linkedFrameId))) {
@@ -725,30 +1084,21 @@ export function DesignBoardCanvas({
           startY: event.clientY,
           frameOrigins,
           noteOrigins,
+          moved: false,
         };
         return;
       }
 
-      if (handActive) {
-        event.preventDefault();
-        setPanning(true);
-        dragStateRef.current = {
-          kind: 'pan',
-          startX: event.clientX,
-          startY: event.clientY,
-          origX: ctx.pan.x,
-          origY: ctx.pan.y,
-        };
-        return;
-      }
-
-      // Drag on empty dot-grid background in select mode -> Marquee multi-selection!
+      // Shift + Left-Drag on empty canvas => Marquee multi-selection
       if (
         ctx.toolMode === 'select' &&
+        event.shiftKey &&
+        !handActive &&
         event.button === 0 &&
         !target.closest('.db-frame-node, .db-note-card, .db-edge-pill')
       ) {
         event.preventDefault();
+        stopCameraAnim();
         const rect = stage.getBoundingClientRect();
         const sx = event.clientX - rect.left;
         const sy = event.clientY - rect.top;
@@ -761,7 +1111,48 @@ export function DesignBoardCanvas({
           startX: sx,
           startY: sy,
         };
+        return;
       }
+
+      // Claude Design / FigJam natural pan: Left-drag on empty canvas, read-only notes, OR non-interactive frame shield pans immediately!
+      const shield = target.closest<HTMLElement>('[data-frame-shield]');
+      const readOnlyNote = (!ctx.canWrite || ctx.embedMode) && Boolean(target.closest('.db-note-card'));
+      if (
+        handActive ||
+        (event.button === 0 &&
+          ctx.toolMode !== 'connect' &&
+          (Boolean(shield) ||
+            (readOnlyNote && !target.closest('button')) ||
+            !target.closest('.db-frame-node, .db-note-card, .db-edge-pill, button')))
+      ) {
+        event.preventDefault();
+        stopCameraAnim();
+        const cur = cameraRef.current;
+        dragStateRef.current = {
+          kind: 'pan',
+          startX: event.clientX,
+          startY: event.clientY,
+          origX: cur.x,
+          origY: cur.y,
+          selectCandidateFrameId: shield?.dataset.frameShield,
+          moved: false,
+        };
+      }
+    };
+
+    const scheduleDraftSync = () => {
+      if (dragRafRef.current !== null) return;
+      dragRafRef.current = window.requestAnimationFrame(() => {
+        dragRafRef.current = null;
+        setDraftGeometry(
+          draftGeometryRef.current
+            ? {
+                frames: new Map(draftGeometryRef.current.frames),
+                notes: new Map(draftGeometryRef.current.notes),
+              }
+            : null,
+        );
+      });
     };
 
     const onMove = (event: MouseEvent) => {
@@ -769,37 +1160,40 @@ export function DesignBoardCanvas({
       if (!dragState) return;
       const ctx = gestureCtxRef.current;
       if (dragState.kind === 'pan') {
-        const nextPan = {
-          x: Math.round(dragState.origX + (event.clientX - dragState.startX)),
-          y: Math.round(dragState.origY + (event.clientY - dragState.startY)),
-        };
-        ctx.pan = nextPan;
-        setPan(nextPan);
+        const dxScreen = event.clientX - dragState.startX;
+        const dyScreen = event.clientY - dragState.startY;
+        if (!dragState.moved && Math.hypot(dxScreen, dyScreen) < 3) return;
+        if (!dragState.moved) {
+          dragState.moved = true;
+          setPanning(true);
+        }
+        applyCameraDom(dragState.origX + dxScreen, dragState.origY + dyScreen, cameraRef.current.zoom, true);
       } else if (dragState.kind === 'resize-frame') {
-        const resizingId = dragState.frameId;
-        const dw = (event.clientX - dragState.startX) / ctx.zoom;
-        const dh = (event.clientY - dragState.startY) / ctx.zoom;
-        const nextW = Math.min(1600, Math.max(280, Math.round(dragState.origW + dw)));
-        const nextH = Math.min(1600, Math.max(280, Math.round(dragState.origH + dh)));
-        const nextFrames = ctx.activeBoard.frames.map(f =>
-          f.id === resizingId ? { ...f, width: nextW, height: nextH } : f,
-        );
-        ctx.onUpdateBoard({
-          ...ctx.activeBoard,
-          deviceHint: summarizeBoardDeviceHint(nextFrames),
-          frames: nextFrames,
+        const dw = (event.clientX - dragState.startX) / cameraRef.current.zoom;
+        const dh = (event.clientY - dragState.startY) / cameraRef.current.zoom;
+        const nextW = Math.min(1800, Math.max(280, Math.round(dragState.origW + dw)));
+        const nextH = Math.min(1800, Math.max(280, Math.round(dragState.origH + dh)));
+        dragState.moved = true;
+        const framesMap = new Map<string, { x: number; y: number; width: number; height: number }>();
+        framesMap.set(dragState.frameId, {
+          x: dragState.origX,
+          y: dragState.origY,
+          width: nextW,
+          height: nextH,
         });
+        draftGeometryRef.current = { frames: framesMap, notes: new Map() };
+        scheduleDraftSync();
       } else if (dragState.kind === 'move-nodes') {
-        const movingOrigins = dragState.frameOrigins;
-        const movingNoteOrigins = dragState.noteOrigins;
-        let dx = Math.round((event.clientX - dragState.startX) / ctx.zoom);
-        let dy = Math.round((event.clientY - dragState.startY) / ctx.zoom);
+        let dx = Math.round((event.clientX - dragState.startX) / cameraRef.current.zoom);
+        let dy = Math.round((event.clientY - dragState.startY) / cameraRef.current.zoom);
+        if (!dragState.moved && Math.abs(dx) < 2 && Math.abs(dy) < 2) return;
+        dragState.moved = true;
         let aligned: number | null = null;
-        const primaryOrig = movingOrigins.get(dragState.primaryId);
-        if (primaryOrig && movingOrigins.size === 1) {
+        const primaryOrig = dragState.frameOrigins.get(dragState.primaryId);
+        if (primaryOrig && dragState.frameOrigins.size === 1) {
           const candidateY = primaryOrig.y + dy;
           for (const sibling of ctx.activeBoard.frames) {
-            if (sibling.id !== dragState.primaryId && Math.abs(sibling.y - candidateY) < 10) {
+            if (sibling.id !== dragState.primaryId && Math.abs(sibling.y - candidateY) < 12) {
               dy = sibling.y - primaryOrig.y;
               aligned = sibling.y;
               break;
@@ -807,19 +1201,16 @@ export function DesignBoardCanvas({
           }
         }
         setSnapY(aligned);
-        const nextFrames = ctx.activeBoard.frames.map(f => {
-          const orig = movingOrigins.get(f.id);
-          return orig ? { ...f, x: orig.x + dx, y: orig.y + dy } : f;
-        });
-        const nextNotes = ctx.activeBoard.notes?.map(n => {
-          const orig = movingNoteOrigins.get(n.id);
-          return orig ? { ...n, x: orig.x + dx, y: orig.y + dy } : n;
-        });
-        ctx.onUpdateBoard({
-          ...ctx.activeBoard,
-          frames: nextFrames,
-          ...(nextNotes ? { notes: nextNotes } : {}),
-        });
+        const framesMap = new Map<string, { x: number; y: number; width: number; height: number }>();
+        for (const [fid, orig] of dragState.frameOrigins) {
+          framesMap.set(fid, { x: orig.x + dx, y: orig.y + dy, width: orig.width, height: orig.height });
+        }
+        const notesMap = new Map<string, { x: number; y: number }>();
+        for (const [nid, orig] of dragState.noteOrigins) {
+          notesMap.set(nid, { x: orig.x + dx, y: orig.y + dy });
+        }
+        draftGeometryRef.current = { frames: framesMap, notes: notesMap };
+        scheduleDraftSync();
       } else if (dragState.kind === 'marquee') {
         const cx = event.clientX - dragState.stageLeft;
         const cy = event.clientY - dragState.stageTop;
@@ -830,10 +1221,11 @@ export function DesignBoardCanvas({
         setMarquee({ x, y, w, h });
 
         if (w > 6 || h > 6) {
-          const wx0 = (x - ctx.pan.x) / ctx.zoom;
-          const wy0 = (y - ctx.pan.y) / ctx.zoom;
-          const wx1 = (x + w - ctx.pan.x) / ctx.zoom;
-          const wy1 = (y + h - ctx.pan.y) / ctx.zoom;
+          const cam = cameraRef.current;
+          const wx0 = (x - cam.x) / cam.zoom;
+          const wy0 = (y - cam.y) / cam.zoom;
+          const wx1 = (x + w - cam.x) / cam.zoom;
+          const wy1 = (y + h - cam.y) / cam.zoom;
           const hits: string[] = [];
           for (const f of ctx.activeBoard.frames) {
             if (f.x + f.width >= wx0 && f.x <= wx1 && f.y + f.height + 70 >= wy0 && f.y <= wy1) {
@@ -851,42 +1243,72 @@ export function DesignBoardCanvas({
     };
 
     const onUp = () => {
+      const dragState = dragStateRef.current;
+      const pendingGeo = draftGeometryRef.current;
+      const ctx = gestureCtxRef.current;
+
+      if (dragState?.kind === 'pan' && !dragState.moved && dragState.selectCandidateFrameId) {
+        setSelectedFrameId(dragState.selectCandidateFrameId);
+      } else if (
+        (dragState?.kind === 'move-nodes' || dragState?.kind === 'resize-frame') &&
+        dragState.moved &&
+        pendingGeo
+      ) {
+        const nextFrames = ctx.activeBoard.frames.map(f => {
+          const g = pendingGeo.frames.get(f.id);
+          return g ? { ...f, x: g.x, y: g.y, width: g.width, height: g.height } : f;
+        });
+        const nextNotes = ctx.activeBoard.notes?.map(n => {
+          const g = pendingGeo.notes.get(n.id);
+          return g ? { ...n, x: g.x, y: g.y } : n;
+        });
+        ctx.onUpdateBoard({
+          ...ctx.activeBoard,
+          ...(dragState.kind === 'resize-frame'
+            ? { deviceHint: summarizeBoardDeviceHint(nextFrames) }
+            : {}),
+          frames: nextFrames,
+          ...(nextNotes ? { notes: nextNotes } : {}),
+        });
+      }
+
+      draftGeometryRef.current = null;
+      setDraftGeometry(null);
       resetDragUi();
     };
 
-    // International Figma / Excalidraw Desktop Trackpad & Wheel Standard:
-    // - Pinch (ctrlKey / metaKey) or discrete vertical mouse wheel (>= 50px, deltaX === 0) => cursor-centered zoom
-    // - Smooth trackpad two-finger swipe (deltaX !== 0 or small pixel delta) => 2D pan
+    // Smooth Analog Exponential Pinch / Mouse Wheel Zoom + 120fps Two-Finger Trackpad 2D Pan
     const onWheel = (event: WheelEvent) => {
       if (window.innerWidth < 768) return;
       event.preventDefault();
-      const ctx = gestureCtxRef.current;
+      stopCameraAnim();
+      const cur = cameraRef.current;
       const isPinchOrCtrl = event.ctrlKey || event.metaKey;
-      const isDiscreteMouseWheel =
-        !event.shiftKey && Math.abs(event.deltaX) === 0 && Math.abs(event.deltaY) >= 50;
+      const normY =
+        event.deltaMode === 1
+          ? event.deltaY * 18
+          : event.deltaMode === 2
+            ? event.deltaY * 240
+            : event.deltaY;
+      const isMouseWheelZoom =
+        !event.shiftKey && Math.abs(event.deltaX) === 0 && (event.deltaMode !== 0 || Math.abs(normY) >= 24);
 
-      if (isPinchOrCtrl || isDiscreteMouseWheel) {
+      if (isPinchOrCtrl || isMouseWheelZoom) {
         const rect = stage.getBoundingClientRect();
         const sx = event.clientX - rect.left;
         const sy = event.clientY - rect.top;
-        const factor = event.deltaY < 0 ? 1.08 : 0.92;
-        const nextZoom = Number(Math.min(1.5, Math.max(0.38, ctx.zoom * factor)).toFixed(3));
-        const wx = (sx - ctx.pan.x) / ctx.zoom;
-        const wy = (sy - ctx.pan.y) / ctx.zoom;
-        const nextPan = { x: Math.round(sx - wx * nextZoom), y: Math.round(sy - wy * nextZoom) };
-        ctx.zoom = nextZoom;
-        ctx.pan = nextPan;
-        setZoom(nextZoom);
-        setPan(nextPan);
+        const sensitivity = isPinchOrCtrl ? 0.0068 : 0.0016;
+        const clampedStep = Math.max(-0.22, Math.min(0.22, -normY * sensitivity));
+        const nextZoom = Number(
+          Math.min(MAX_CANVAS_ZOOM, Math.max(MIN_CANVAS_ZOOM, cur.zoom * Math.exp(clampedStep))).toFixed(4),
+        );
+        const wx = (sx - cur.x) / cur.zoom;
+        const wy = (sy - cur.y) / cur.zoom;
+        applyCameraDom(sx - wx * nextZoom, sy - wy * nextZoom, nextZoom, true);
       } else {
-        const dx = event.shiftKey && event.deltaX === 0 ? event.deltaY : event.deltaX;
-        const dy = event.shiftKey && event.deltaX === 0 ? 0 : event.deltaY;
-        const nextPan = {
-          x: Math.round(ctx.pan.x - dx),
-          y: Math.round(ctx.pan.y - dy),
-        };
-        ctx.pan = nextPan;
-        setPan(nextPan);
+        const dx = event.shiftKey && event.deltaX === 0 ? normY : event.deltaX;
+        const dy = event.shiftKey && event.deltaX === 0 ? 0 : normY;
+        applyCameraDom(cur.x - dx, cur.y - dy, cur.zoom, true);
       }
     };
 
@@ -903,7 +1325,7 @@ export function DesignBoardCanvas({
       stage.removeEventListener('wheel', onWheel);
       resetDragUi();
     };
-  }, [presentMode, activeBoard.id]);
+  }, [presentMode, activeBoard.id, applyCameraDom, stopCameraAnim]);
 
   // International FigJam / Claude Design Keyboard Shortcuts
   useEffect(() => {
@@ -927,11 +1349,16 @@ export function DesignBoardCanvas({
       }
 
       if (event.key === 'Escape') {
+        if (interactiveFrameId) {
+          setInteractiveFrameId(null);
+          announce('已退出帧内交互模式，恢复全画布自由平移与缩放');
+        }
         setConnectSourceId(null);
         setMultiSelectedIds([]);
         if (toolMode === 'connect') setToolMode('select');
       } else if (event.code === 'Space' && !spaceHeld) {
         event.preventDefault();
+        setInteractiveFrameId(null);
         setSpaceHeld(true);
       } else if (event.shiftKey && event.code === 'Digit1') {
         event.preventDefault();
@@ -941,7 +1368,18 @@ export function DesignBoardCanvas({
         focusSingleFrame(selectedFrame.id);
       } else if ((event.ctrlKey || event.metaKey) && event.code === 'Digit0') {
         event.preventDefault();
-        setZoom(1);
+        const stageEl = stageRef.current;
+        if (stageEl) {
+          const r = stageEl.getBoundingClientRect();
+          const cur = cameraRef.current;
+          const cx = r.width / 2;
+          const cy = r.height / 2;
+          const wx = (cx - cur.x) / cur.zoom;
+          const wy = (cy - cur.y) / cur.zoom;
+          animateCameraTo(Math.round(cx - wx), Math.round(cy - wy), 1);
+        } else {
+          setZoom(1);
+        }
       } else if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.code === 'KeyE' && !embedMode) {
         event.preventDefault();
         onOpenPanel('export');
@@ -972,6 +1410,7 @@ export function DesignBoardCanvas({
     presentMode,
     toolMode,
     spaceHeld,
+    interactiveFrameId,
     activeBoard,
     selectedFrame,
     projectId,
@@ -979,11 +1418,33 @@ export function DesignBoardCanvas({
     embedMode,
     fitAllFrames,
     focusSingleFrame,
+    animateCameraTo,
     onOpenPanel,
     onTogglePresent,
     copyToClipboard,
     announce,
   ]);
+
+  const zoomAroundCenter = useCallback(
+    (targetZoom: number) => {
+      const clamped = Number(
+        Math.min(MAX_CANVAS_ZOOM, Math.max(MIN_CANVAS_ZOOM, targetZoom)).toFixed(4),
+      );
+      const stageEl = stageRef.current;
+      if (!stageEl) {
+        setZoom(clamped);
+        return;
+      }
+      const r = stageEl.getBoundingClientRect();
+      const cur = cameraRef.current;
+      const cx = r.width / 2;
+      const cy = r.height / 2;
+      const wx = (cx - cur.x) / cur.zoom;
+      const wy = (cy - cur.y) / cur.zoom;
+      animateCameraTo(Math.round(cx - wx * clamped), Math.round(cy - wy * clamped), clamped);
+    },
+    [animateCameraTo],
+  );
 
   const applyPresetLayout = (mode: DesignBoardLayoutMode) => {
     setLayoutMode(mode);
@@ -1932,6 +2393,45 @@ export function DesignBoardCanvas({
     [activeBoard.shares],
   );
 
+  const effectiveFrames = useMemo(
+    () =>
+      draftGeometry
+        ? activeBoard.frames.map(f => {
+            const g = draftGeometry.frames.get(f.id);
+            return g ? { ...f, x: g.x, y: g.y, width: g.width, height: g.height } : f;
+          })
+        : activeBoard.frames,
+    [activeBoard.frames, draftGeometry],
+  );
+  const effectiveNotes = useMemo(
+    () =>
+      draftGeometry && activeBoard.notes
+        ? activeBoard.notes.map(n => {
+            const g = draftGeometry.notes.get(n.id);
+            return g ? { ...n, x: g.x, y: g.y } : n;
+          })
+        : activeBoard.notes,
+    [activeBoard.notes, draftGeometry],
+  );
+  const editorialAnchor = useMemo(() => {
+    if (!effectiveFrames.length) return null;
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    for (const f of effectiveFrames) {
+      minX = Math.min(minX, f.x);
+      minY = Math.min(minY, f.y);
+      maxX = Math.max(maxX, f.x + f.width);
+    }
+    for (const n of effectiveNotes ?? []) {
+      minX = Math.min(minX, n.x);
+      minY = Math.min(minY, n.y);
+      maxX = Math.max(maxX, n.x + n.width);
+    }
+    const spanW = Math.max(960, Math.min(2200, maxX - minX));
+    return { x: minX, y: minY - 94, width: spanW };
+  }, [effectiveFrames, effectiveNotes]);
+
   // =========================================================================
   // FULL-VIEWPORT IMMERSIVE THEATER PRESENT MODE (CLAUDE DESIGN / FIGMA PRESENT)
   // =========================================================================
@@ -1940,6 +2440,21 @@ export function DesignBoardCanvas({
       0,
       activeBoard.frames.findIndex(f => f.id === selectedFrame.id),
     );
+    const availPresentW = Math.max(120, presentStageSize.w - 32);
+    const availPresentH = Math.max(120, presentStageSize.h - 68);
+    const presentScale =
+      presentFit === 'fit'
+        ? Number(
+            Math.min(
+              1,
+              Math.max(0.08, Math.min(availPresentW / selectedFrame.width, availPresentH / selectedFrame.height)),
+            ).toFixed(4),
+          )
+        : 1;
+    const scaledPresentW = Math.round(selectedFrame.width * presentScale);
+    const scaledPresentH = Math.round(selectedFrame.height * presentScale);
+    const cleanSelectedTitle = cleanFrameDisplayTitle(selectedFrame.code, selectedFrame.title);
+
     const theaterNode = (
       <main
         className="cds-main db-present-theater"
@@ -1948,6 +2463,7 @@ export function DesignBoardCanvas({
       >
         <header className="db-present-header">
           <div className="db-present-group">
+            <CdsGem mode="brand" detail="simple" className="db-brand-gem--sm" aria-hidden />
             <span className="db-kind-pill db-kind-pill--board">Present 演示模式</span>
             <strong data-testid="present-board-heading">
               {activeBoard.id} · {activeBoard.title}
@@ -1955,22 +2471,35 @@ export function DesignBoardCanvas({
           </div>
 
           <div className="db-present-tabs" role="tablist" aria-label="演示画框切换">
-            {activeBoard.frames.map(frame => (
-              <button
-                key={frame.id}
-                type="button"
-                className="db-dock-btn"
-                data-testid={`present-tab-${frame.code}`}
-                aria-pressed={frame.id === selectedFrame.id}
-                onClick={() => setSelectedFrameId(frame.id)}
-              >
-                {frame.code} · {frame.title.slice(0, 4)}
-                {activeBoard.winnerFrameId === frame.id ? ' [拍板]' : ''}
-              </button>
-            ))}
+            {activeBoard.frames.map(frame => {
+              const shortTabTitle = cleanFrameDisplayTitle(frame.code, frame.title).slice(0, 10);
+              return (
+                <button
+                  key={frame.id}
+                  type="button"
+                  className="db-dock-btn"
+                  data-testid={`present-tab-${frame.code}`}
+                  aria-pressed={frame.id === selectedFrame.id}
+                  onClick={() => setSelectedFrameId(frame.id)}
+                >
+                  {frame.code} · {shortTabTitle}
+                  {activeBoard.winnerFrameId === frame.id ? ' [拍板]' : ''}
+                </button>
+              );
+            })}
           </div>
 
           <div className="db-present-group">
+            <button
+              type="button"
+              className="db-dock-btn db-dock-btn--outline"
+              data-testid="present-fit-toggle-btn"
+              aria-pressed={presentFit === 'fit'}
+              onClick={() => setPresentFit(mode => (mode === 'fit' ? 'actual' : 'fit'))}
+              title="切换适应舞台完整比例或 100% 原始像素"
+            >
+              {presentFit === 'fit' ? `适应 ${Math.round(presentScale * 100)}%` : '100% 像素'}
+            </button>
             <button
               type="button"
               className="db-dock-btn db-dock-btn--outline"
@@ -2024,10 +2553,10 @@ export function DesignBoardCanvas({
           </div>
         </header>
 
-        <div className="db-present-spotlight">
+        <div ref={presentSpotlightRef} className="db-present-spotlight">
           <div className="dw-row gap-2" style={{ flex: 'none' }}>
             <span className="db-frame-code">{selectedFrame.code}</span>
-            <strong data-testid="present-active-title">{selectedFrame.title}</strong>
+            <strong data-testid="present-active-title">{cleanSelectedTitle}</strong>
             {activeBoard.winnerFrameId === selectedFrame.id && (
               <span className="db-winner-pill">已拍板方案</span>
             )}
@@ -2036,23 +2565,23 @@ export function DesignBoardCanvas({
             </code>
           </div>
           <div
-            className="db-frame-viewport"
-            data-selected="true"
+            className="db-present-stage-box"
             style={{
-              width: `${selectedFrame.width}px`,
-              height: `${selectedFrame.height}px`,
-              maxWidth: '100%',
-              flex: '0 1 auto',
-              minHeight: 0,
+              width: `${scaledPresentW}px`,
+              height: `${scaledPresentH}px`,
             }}
           >
-            <iframe
-              className="db-frame-iframe"
-              title={`${selectedFrame.code} ${selectedFrame.title}`}
-              sandbox="allow-scripts"
-              referrerPolicy="no-referrer"
-              srcDoc={resolveBoardFrameSrcDoc(selectedFrame)}
-            />
+            <div
+              className="db-frame-viewport"
+              data-selected="true"
+              style={{
+                width: `${selectedFrame.width}px`,
+                height: `${selectedFrame.height}px`,
+                transform: presentScale < 1 ? `scale(${presentScale})` : undefined,
+              }}
+            >
+              <MemoBoardFrameIframe frame={selectedFrame} interactive />
+            </div>
           </div>
           <small data-testid="present-status-tip" style={{ flex: 'none' }}>
             {statusMessage}
@@ -2065,13 +2594,12 @@ export function DesignBoardCanvas({
       : theaterNode;
   }
 
-  const gridStep = Math.max(11, Math.round(24 * zoom));
-  const handleFontPx = !isMobile && zoom < 0.78 ? Math.min(24, Math.ceil(10.2 / zoom)) : 13;
-  const iframeInteractive =
-    isMobile ||
-    (toolMode === 'select' && !spaceHeld && !panning && !draggingFrame && marquee === null);
+  const gridStep = computeAdaptiveGridStep(zoom);
+  const handleFontPx =
+    !isMobile && zoom < 0.76 ? Math.min(54, Math.ceil(11 / Math.max(0.16, zoom))) : 13;
 
-  const frameById = new Map(activeBoard.frames.map(f => [f.id, f]));
+  const frameById = new Map(effectiveFrames.map(f => [f.id, f]));
+  const activeInteractiveFrame = interactiveFrameId ? frameById.get(interactiveFrameId) : undefined;
 
   return (
     <section
@@ -2184,6 +2712,7 @@ export function DesignBoardCanvas({
         {!isMobile && embedMode && (
           <div className="db-float-top-row" data-testid="board-embed-topbar">
             <div className="db-float-bar db-float-bar--tl" role="region" aria-label="免登录只读嵌入信息">
+              <CdsGem mode="brand" detail="simple" className="db-brand-gem--sm" aria-hidden />
               <span className="db-topbar-tag" data-testid="board-embed-badge">免登录只读分享</span>
               <strong>{activeBoard.id} · {activeBoard.title}</strong>
             </div>
@@ -2291,6 +2820,17 @@ export function DesignBoardCanvas({
           </div>
         )}
 
+        {!isMobile && activeInteractiveFrame && (
+          <div className="db-interact-banner" role="status" data-testid="board-interact-banner">
+            <span>
+              正在「{activeInteractiveFrame.code}」帧内交互 · 可直接操作画面按钮与输入
+            </span>
+            <button type="button" onClick={() => setInteractiveFrameId(null)}>
+              退出交互 (Esc)
+            </button>
+          </div>
+        )}
+
         {marquee && (marquee.w > 3 || marquee.h > 3) && (
           <div
             className="db-marquee-rect"
@@ -2304,16 +2844,39 @@ export function DesignBoardCanvas({
           />
         )}
 
-        {/* 2D Transformed World: SVG Flow Edges + Sticky Notes + Sandboxed HTML Artboards */}
+        {/* 2D Transformed World: Editorial Header + SVG Flow Edges + Multi-Line Sticky Notes + Sandboxed HTML Artboards */}
         <div
+          ref={worldRef}
           className="db-canvas-world"
           style={{
             transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
           }}
         >
+          {!isMobile && editorialAnchor && (
+            <header
+              className="db-board-editorial-head"
+              style={{
+                left: `${editorialAnchor.x}px`,
+                top: `${editorialAnchor.y}px`,
+                width: `${editorialAnchor.width}px`,
+              }}
+            >
+              <span className="db-board-editorial-mark" aria-hidden="true">
+                <CdsGem mode="brand" detail="simple" className="db-brand-gem" aria-hidden />
+              </span>
+              <div className="db-board-editorial-copy">
+                <h2 className="db-board-editorial-title">{activeBoard.title}</h2>
+                <p className="db-board-editorial-sub">
+                  {activeBoard.id} · {effectiveFrames.length} 张真实可运行 HTML 画面（{activeBoard.deviceHint}）·
+                  画布任意位置拖拽或双指滑动平移，滚轮无级缩放，双击任意画面进入帧内交互
+                </p>
+              </div>
+            </header>
+          )}
+
           {snapY !== null && <div className="db-snap-line" style={{ top: `${snapY}px` }} />}
 
-          {/* JSON Canvas 1.0 SVG Flow Arrow Edges */}
+          {/* JSON Canvas 1.0 SVG Flow Arrow Edges (non-adjacent edges curve smoothly below artboards) */}
           {!isMobile && (activeBoard.edges?.length ?? 0) > 0 && (
             <svg className="db-edges-svg" aria-hidden="true">
               <defs>
@@ -2329,16 +2892,31 @@ export function DesignBoardCanvas({
                   <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--db-sub)" />
                 </marker>
               </defs>
-              {(activeBoard.edges ?? []).map(edge => {
+              {(activeBoard.edges ?? []).map((edge, edgeIdx) => {
                 const fromF = frameById.get(edge.fromNode);
                 const toF = frameById.get(edge.toNode);
                 if (!fromF || !toF) return null;
-                const x1 = fromF.x + fromF.width + 6;
-                const y1 = fromF.y + Math.round(fromF.height * 0.42);
-                const x2 = toF.x - 8;
-                const y2 = toF.y + Math.round(toF.height * 0.42);
-                const ctrl = Math.max(44, Math.round(Math.abs(x2 - x1) * 0.42));
-                const d = `M ${x1} ${y1} C ${x1 + ctrl} ${y1}, ${x2 - ctrl} ${y2}, ${x2} ${y2}`;
+                const isAdjacentRight =
+                  toF.x > fromF.x &&
+                  toF.x - (fromF.x + fromF.width) <= 220 &&
+                  Math.abs(toF.y - fromF.y) < 320;
+                let d: string;
+                if (isAdjacentRight) {
+                  const x1 = fromF.x + fromF.width + 8;
+                  const y1 = fromF.y + Math.round(fromF.height * 0.45);
+                  const x2 = toF.x - 10;
+                  const y2 = toF.y + Math.round(toF.height * 0.45);
+                  const ctrl = Math.max(24, Math.round(Math.abs(x2 - x1) * 0.45));
+                  d = `M ${x1} ${y1} C ${x1 + ctrl} ${y1}, ${x2 - ctrl} ${y2}, ${x2} ${y2}`;
+                } else {
+                  const x1 = Math.round(fromF.x + fromF.width * 0.5);
+                  const y1 = fromF.y + fromF.height + 52;
+                  const x2 = Math.round(toF.x + toF.width * 0.5);
+                  const y2 = toF.y + toF.height + 52;
+                  const arcDrop = 74 + (edgeIdx % 4) * 34;
+                  const arcY = Math.max(y1, y2) + arcDrop;
+                  d = `M ${x1} ${y1} C ${x1} ${arcY}, ${x2} ${arcY}, ${x2} ${y2}`;
+                }
                 return (
                   <path
                     key={edge.id}
@@ -2352,21 +2930,36 @@ export function DesignBoardCanvas({
           )}
 
           {!isMobile &&
-            (activeBoard.edges ?? []).map(edge => {
+            (activeBoard.edges ?? []).map((edge, edgeIdx) => {
               const fromF = frameById.get(edge.fromNode);
               const toF = frameById.get(edge.toNode);
               if (!fromF || !toF || !edge.label) return null;
-              const mx = Math.round((fromF.x + fromF.width + toF.x) / 2);
-              const my = Math.round(
-                (fromF.y + fromF.height * 0.42 + toF.y + toF.height * 0.42) / 2,
-              );
+              const isAdjacentRight =
+                toF.x > fromF.x &&
+                toF.x - (fromF.x + fromF.width) <= 220 &&
+                Math.abs(toF.y - fromF.y) < 320;
+              let mx: number;
+              let my: number;
+              if (isAdjacentRight) {
+                mx = Math.round((fromF.x + fromF.width + toF.x) / 2);
+                my = Math.round((fromF.y + fromF.height * 0.45 + toF.y + toF.height * 0.45) / 2);
+              } else {
+                const x1 = fromF.x + fromF.width * 0.5;
+                const y1 = fromF.y + fromF.height + 52;
+                const x2 = toF.x + toF.width * 0.5;
+                const y2 = toF.y + toF.height + 52;
+                const arcDrop = 74 + (edgeIdx % 4) * 34;
+                const arcY = Math.max(y1, y2) + arcDrop;
+                mx = Math.round((x1 + x2) / 2);
+                my = Math.round(0.25 * ((y1 + y2) / 2) + 0.75 * arcY);
+              }
               return (
                 <button
                   key={`pill-${edge.id}`}
                   type="button"
                   className="db-edge-pill"
                   data-testid={`board-edge-pill-${edge.id}`}
-                  style={{ left: `${mx}px`, top: `${my}px`, fontSize: `${handleFontPx}px` }}
+                  style={{ left: `${mx}px`, top: `${my}px`, fontSize: `${Math.min(18, handleFontPx)}px` }}
                   onClick={() => removeEdge(edge.id)}
                   title={canWrite && !embedMode ? '点击移除此流程连线' : edge.label}
                 >
@@ -2375,21 +2968,21 @@ export function DesignBoardCanvas({
               );
             })}
 
-          {/* Claude-Design-Style Structured Sticky Notes (JSON Canvas 1.0 type: "text") */}
-          {(activeBoard.notes ?? []).map(note => (
+          {/* Claude-Design-Style Multi-Line Structured Sticky Notes (JSON Canvas 1.0 type: "text") */}
+          {(effectiveNotes ?? []).map(note => (
             <aside
               key={note.id}
               className="db-note-card"
               data-testid={`board-note-${note.id}`}
               data-note-drag={note.id}
               data-color={note.color ?? 'neutral'}
+              data-wide={note.width >= 860 ? 'true' : undefined}
               data-multi-selected={multiSelectedIds.includes(note.id) ? 'true' : undefined}
               style={{
                 left: `${note.x}px`,
                 top: `${note.y}px`,
                 width: `${note.width}px`,
-                height: `${note.height}px`,
-                fontSize: `${handleFontPx}px`,
+                minHeight: `${note.height}px`,
               }}
             >
               <div className="db-note-head">
@@ -2407,44 +3000,61 @@ export function DesignBoardCanvas({
                   </button>
                 )}
               </div>
-              {note.definition && (
-                <div className="db-note-row">
-                  <span className="db-note-tag">定义</span>
-                  {note.definition}
-                </div>
-              )}
-              {note.approach && (
-                <div className="db-note-row">
-                  <span className="db-note-tag db-note-tag--how">做法</span>
-                  {note.approach}
-                </div>
-              )}
-              {note.tradeoff && (
-                <div className="db-note-row">
-                  <span className="db-note-tag db-note-tag--cost">代价</span>
-                  {note.tradeoff}
-                </div>
-              )}
-              {note.text && !note.definition && <div className="db-note-row">{note.text}</div>}
+              <div className="db-note-body">
+                {note.definition && (
+                  <div className="db-note-row">
+                    <span className="db-note-tag">定义</span>
+                    <span className="db-note-row-copy">{note.definition}</span>
+                  </div>
+                )}
+                {note.approach && (
+                  <div className="db-note-row">
+                    <span className="db-note-tag db-note-tag--how">怎么做的</span>
+                    <span className="db-note-row-copy">{note.approach}</span>
+                  </div>
+                )}
+                {note.tradeoff && (
+                  <div className="db-note-row">
+                    <span className="db-note-tag db-note-tag--cost">它的代价是什么</span>
+                    <span className="db-note-row-copy">{note.tradeoff}</span>
+                  </div>
+                )}
+                {note.text && !note.definition && (
+                  <div className="db-note-row">
+                    <span className="db-note-row-copy">{note.text}</span>
+                  </div>
+                )}
+              </div>
             </aside>
           ))}
 
           {/* Sandboxed Multi-HTML Artboard Nodes */}
-          {activeBoard.frames.map(frame => {
+          {effectiveFrames.map(frame => {
             const isWinner = activeBoard.winnerFrameId === frame.id;
             const voteCount = frame.votes?.length ?? 0;
             const votedByMe = Boolean(frame.votes?.some(v => v.actorId === actorId));
             const commentCount = frame.comments?.length ?? 0;
             const isConnectSource = connectSourceId === frame.id;
+            const isThisFrameInteractive =
+              isMobile ||
+              (interactiveFrameId === frame.id &&
+                toolMode === 'select' &&
+                !spaceHeld &&
+                !panning &&
+                !draggingFrame &&
+                marquee === null);
+            const cleanTitle = cleanFrameDisplayTitle(frame.code, frame.title);
 
             return (
               <article
                 key={frame.id}
                 className="db-frame-node"
+                data-frame-id={frame.id}
                 data-testid={`board-frame-${frame.code}`}
                 data-selected={
                   frame.id === selectedFrame?.id || isConnectSource ? 'true' : undefined
                 }
+                data-interactive={interactiveFrameId === frame.id ? 'true' : undefined}
                 data-multi-selected={multiSelectedIds.includes(frame.id) ? 'true' : undefined}
                 data-winner={isWinner ? 'true' : undefined}
                 style={{
@@ -2458,15 +3068,16 @@ export function DesignBoardCanvas({
                   className="db-frame-handle"
                   data-frame-drag={frame.id}
                   style={{ fontSize: `${handleFontPx}px` }}
-                  title="按住顶栏可在 2D 画布上自由拖拽摆位"
+                  onDoubleClick={() => focusSingleFrame(frame.id)}
+                  title="按住顶栏拖拽摆位，双击居中聚焦"
                 >
                   <div className="dw-row min-w-0 gap-1.5">
                     <span className="db-frame-code">{frame.code}</span>
                     <span className="db-frame-title" title={frame.title}>
-                      {frame.title}
+                      {cleanTitle}
                     </span>
                   </div>
-                  <div className="dw-row flex-none gap-1">
+                  <div className="dw-row db-frame-handle-actions flex-none gap-1">
                     {!embedMode && canWrite ? (
                       <button
                         type="button"
@@ -2481,6 +3092,27 @@ export function DesignBoardCanvas({
                       <code>
                         {frame.width}×{frame.height}
                       </code>
+                    )}
+                    {!isMobile && (
+                      <button
+                        type="button"
+                        data-testid={`frame-interact-btn-${frame.code}`}
+                        className="db-frame-mini-btn"
+                        data-active={interactiveFrameId === frame.id ? 'true' : undefined}
+                        onClick={() => {
+                          const next = interactiveFrameId === frame.id ? null : frame.id;
+                          setSelectedFrameId(frame.id);
+                          setInteractiveFrameId(next);
+                          announce(
+                            next
+                              ? `已开启「${frame.code}」帧内交互模式，可直接点击画面内部按钮（按 Esc 返回画布平移）`
+                              : '已返回全画布自由平移与缩放模式',
+                          );
+                        }}
+                        title="开启或退出画面内部 DOM 交互（亦可直接双击画面）"
+                      >
+                        {interactiveFrameId === frame.id ? '退出交互' : '交互'}
+                      </button>
                     )}
                     <button
                       type="button"
@@ -2507,14 +3139,22 @@ export function DesignBoardCanvas({
                   className="db-frame-viewport"
                   style={{ width: `${frame.width}px`, height: `${frame.height}px` }}
                 >
-                  <iframe
-                    className="db-frame-iframe"
-                    title={`${frame.code} ${frame.title}`}
-                    sandbox="allow-scripts"
-                    referrerPolicy="no-referrer"
-                    srcDoc={resolveBoardFrameSrcDoc(frame)}
-                    style={{ pointerEvents: iframeInteractive ? 'auto' : 'none' }}
-                  />
+                  <MemoBoardFrameIframe frame={frame} interactive={isThisFrameInteractive} />
+                  {!isThisFrameInteractive && !isMobile && (
+                    <div
+                      className="db-frame-hit-shield"
+                      data-frame-shield={frame.id}
+                      onDoubleClick={event => {
+                        event.stopPropagation();
+                        setSelectedFrameId(frame.id);
+                        setInteractiveFrameId(frame.id);
+                        announce(
+                          `已开启「${frame.code}」帧内交互模式，可直接点击画面内部按钮（按 Esc 返回画布平移）`,
+                        );
+                      }}
+                      title="拖拽或滚轮可自由平移缩放画布；双击进入画面内部点击交互"
+                    />
+                  )}
                   {!embedMode && canWrite && !isMobile && (
                     <span
                       className="db-frame-resizer"
@@ -2534,7 +3174,7 @@ export function DesignBoardCanvas({
                 {!embedMode && (
                   <footer
                     className="db-frame-decision"
-                    style={{ fontSize: `${handleFontPx}px` }}
+                    style={{ fontSize: `${Math.min(18, handleFontPx)}px` }}
                     aria-label={`画框 ${frame.code} 选型拍板栏`}
                   >
                     <div className="dw-row gap-1">
@@ -2651,6 +3291,7 @@ export function DesignBoardCanvas({
                 className="db-dock-btn"
                 aria-pressed={toolMode === 'hand'}
                 onClick={() => {
+                  setInteractiveFrameId(null);
                   setToolMode('hand');
                   setConnectSourceId(null);
                 }}
@@ -2696,7 +3337,7 @@ export function DesignBoardCanvas({
                 type="button"
                 className="db-dock-btn"
                 aria-label="缩小"
-                onClick={() => setZoom(z => Number(Math.max(0.38, z - 0.1).toFixed(2)))}
+                onClick={() => zoomAroundCenter(cameraRef.current.zoom * 0.84)}
               >
                 <Minus size={13} />
               </button>
@@ -2705,19 +3346,34 @@ export function DesignBoardCanvas({
                 type="button"
                 className="db-dock-btn"
                 aria-label="放大"
-                onClick={() => setZoom(z => Number(Math.min(1.4, z + 0.1).toFixed(2)))}
+                onClick={() => zoomAroundCenter(cameraRef.current.zoom * 1.19)}
               >
                 <Plus size={13} />
               </button>
 
-              <button type="button" className="db-dock-btn" onClick={() => fitAllFrames()}>
+              <button
+                type="button"
+                className="db-dock-btn"
+                data-testid="board-fit-reading-btn"
+                onClick={() => fitReadingView()}
+                title="切换到类 Claude 舒适阅读视角"
+              >
+                阅读视角
+              </button>
+              <button
+                type="button"
+                className="db-dock-btn"
+                data-testid="board-fit-all-btn"
+                onClick={() => fitAllFrames()}
+                title="完整鸟瞰全部画框 (Shift+1)"
+              >
                 适应全部
               </button>
               <button
                 type="button"
                 className="db-dock-btn"
                 aria-pressed={Math.round(zoom * 100) === 100}
-                onClick={() => setZoom(1)}
+                onClick={() => zoomAroundCenter(1)}
               >
                 100%
               </button>
@@ -2747,10 +3403,11 @@ export function DesignBoardCanvas({
                     const wx = worldBounds.minX - 80 + rx * spanW;
                     const wy = worldBounds.minY - 80 + ry * spanH;
                     const sRect = stageEl.getBoundingClientRect();
-                    setPan({
-                      x: Math.round(sRect.width / 2 - wx * zoom),
-                      y: Math.round(sRect.height / 2 - wy * zoom),
-                    });
+                    animateCameraTo(
+                      Math.round(sRect.width / 2 - wx * cameraRef.current.zoom),
+                      Math.round(sRect.height / 2 - wy * cameraRef.current.zoom),
+                      cameraRef.current.zoom,
+                    );
                   }}
                 >
                   {(() => {

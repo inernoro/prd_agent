@@ -1426,7 +1426,8 @@ public sealed class HostedSiteEditsControllerTests
         var parent = new HostedSiteRevision { Id = "published", KnowledgeEntryIds = ["private-doc"] };
         revisions.Setup(x => x.EnsureCurrentSnapshotAsync("site", "owner", entry, CancellationToken.None)).ReturnsAsync(parent);
         revisions.Setup(x => x.CreateDraftAsync("site", "owner", "<p>after</p>", "微替换", "text-change",
-            It.IsAny<string>(), parent.Id, parent.KnowledgeEntryIds, version, CancellationToken.None))
+            It.IsAny<string>(), parent.Id, parent.KnowledgeEntryIds, version, CancellationToken.None,
+            new TextChangeDetail(3, 0, "before", "after", false)))
             .ReturnsAsync(new HostedSiteRevision { Id = "draft-to-inspect" });
         var controller = BuildController(NewLazyDb(), "owner", sites.Object, revisions: revisions.Object);
         var result = Assert.IsType<OkObjectResult>(await controller.ChangeText("site",
@@ -1460,7 +1461,7 @@ public sealed class HostedSiteEditsControllerTests
             .ReturnsAsync(new HostedSiteRevision { Html = original, PublishedContentVersion = prior });
         var draft = new HostedSiteRevision { Id = "undo", Runtime = "text-change-undo" };
         revisions.Setup(x => x.CreateDraftAsync("site", "owner", original, "撤回微替换", "text-change-undo",
-            It.IsAny<string>(), latest.Id, latest.KnowledgeEntryIds, version, CancellationToken.None)).ReturnsAsync(draft);
+            It.IsAny<string>(), latest.Id, latest.KnowledgeEntryIds, version, CancellationToken.None, null)).ReturnsAsync(draft);
         revisions.Setup(x => x.PublishAsync("site", "undo", "owner", CancellationToken.None))
             .ReturnsAsync(new HostedSiteRevisionMutationResult(draft, site, true));
         Assert.IsType<OkObjectResult>(await controller.ChangeText("site", undo with { ContentVersion = version }));

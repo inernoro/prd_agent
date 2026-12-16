@@ -426,10 +426,11 @@ public sealed class HostedSiteRevisionService : IHostedSiteRevisionService
         string parentRevisionId,
         IReadOnlyCollection<string> knowledgeEntryIds,
         DateTime basedOnContentVersion,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        TextChangeDetail? textChange = null)
         => await CreateDraftCoreAsync(
             siteId, userId, html, [], instruction, runtime, runId, parentRevisionId,
-            knowledgeEntryIds, basedOnContentVersion, ct);
+            knowledgeEntryIds, basedOnContentVersion, ct, textChange);
 
     public async Task<HostedSiteRevision> CreateVerifiedDraftAsync(
         string siteId,
@@ -458,7 +459,8 @@ public sealed class HostedSiteRevisionService : IHostedSiteRevisionService
         string parentRevisionId,
         IReadOnlyCollection<string> knowledgeEntryIds,
         DateTime basedOnContentVersion,
-        CancellationToken ct)
+        CancellationToken ct,
+        TextChangeDetail? textChange = null)
     {
         HostedSiteRevisionRules.ValidateHtml(html);
         var current = await _sites.GetEditableEntryHtmlAsync(siteId, userId, ct);
@@ -474,6 +476,7 @@ public sealed class HostedSiteRevisionService : IHostedSiteRevisionService
             ParentRevisionId = parentRevisionId,
             SourceRunId = runId,
             Instruction = instruction,
+            TextChange = textChange,
             Runtime = runtime,
             KnowledgeEntryIds = knowledgeEntryIds
                 .Where(x => !string.IsNullOrWhiteSpace(x))

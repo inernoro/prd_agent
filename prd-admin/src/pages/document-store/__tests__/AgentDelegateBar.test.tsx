@@ -85,11 +85,13 @@ describe('AgentDelegateBar', () => {
     expect(html.match(/disabled=""/g)?.length).toBe(2); // 文学 + 缺陷 不可用
   });
 
-  it('当前被指派的那位要看得出来（描边用它自己的主题色）', () => {
+  it('只突出当前指派的专家，使用主题选中态并向读屏工具说明', () => {
     const html = renderToStaticMarkup(
       <AgentDelegateBar general={general()} toolboxItems={items} activeAgentKey="defect-agent" onPick={() => {}} />,
     );
-    expect(html).toContain('#FB923C2E'); // 选中态底色
+    expect(html.match(/aria-pressed="true"/g)).toHaveLength(1);
+    expect(html).toContain('var(--selection-bg)');
+    expect(html).toContain('var(--border-focus)');
   });
 
   it('后端没下发通用体时整条不渲染，不留半截空壳', () => {
