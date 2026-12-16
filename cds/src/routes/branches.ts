@@ -132,7 +132,7 @@ import { recordMainThreadSection, timeMainThreadSection } from '../services/main
 import { workloadCgroupFlags } from '../services/workload-cgroup.js';
 import { isHumanSystemOwner } from '../services/human-auth.js';
 import { branchPinActor, createBranchPin, mayChangePin } from '../services/branch-pin.js';
-import { branchVersionFacts, confirmedRunningRevisionSha, matchesServingDeployment } from '../services/running-version.js';
+import { branchDeliveryFacts, confirmedRunningRevisionSha } from '../services/running-version.js';
 import { trustedAuthOrigin } from './passkeys.js';
 import { buildStandbyBranchConfiguration } from '../services/standby-mirror.js';
 import { canHumanAccessProject, isScopedHuman, profileForHumanView, branchForHumanView, resourceForHumanView, logPayloadForHumanView } from '../services/human-project-access.js';
@@ -5000,39 +5000,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
    * extraProfiles、漏了 profileOverrides）。状态层保持明文供 deploy 直读。
    */
   function branchForView<T extends BranchEntry>(branch: T): T {
-    const run = branch.lastDeploymentRunId ? deploymentRunService?.get(branch.lastDeploymentRunId) : undefined;
-    const version = branch.currentVersionId ? stateService.getDeploymentVersion(branch.currentVersionId) : undefined;
-    const failure = run?.failure;
-    const target = branch.pinnedCommit || branch.githubCommitSha || branch.ciTargetSha;
-    const lastDeploymentCiFailure = run?.status === 'failed' && run.branchId === branch.id
-      && run.projectId === (branch.projectId || 'default') && run.commitSha
-      && (!target || run.commitSha.toLowerCase() === target.toLowerCase())
-      && failure?.owner === 'external' && failure.code.startsWith('upstream.ci.')
-      ? { title: failure.summary, message: failure.suggestedAction, actionUrl: failure.evidenceRefs[0], checkedAt: run.updatedAt }
-      : null;
-    let previewDeployment = null;
-    let verifiedServingManifest;
-    if (run?.branchId === branch.id && run.projectId === (branch.projectId || 'default') && run.commitSha) {
-      const phases = new Map<string, string>();
-      const timedStatuses = new Set(['pending', 'queued', 'preparing', 'building', 'starting', 'verifying', 'running', 'failed', 'cancelled']);
-      for (const event of run.events) {
-        if (timedStatuses.has(event.status) && !phases.has(event.status)) phases.set(event.status, event.at);
-      }
-      const servingVersionVerified = matchesServingDeployment(branch, run, version,
-        stateService.getProject(branch.projectId || 'default')?.repoPath || branch.worktreePath);
-      previewDeployment = {
-        id: run.id, commitSha: run.commitSha, status: run.status,
-        servingVersionVerified,
-        verifiedImageSha: servingVersionVerified ? confirmedRunningRevisionSha(branch) : undefined,
-        phases: Array.from(phases, ([status, at]) => ({ status, at })),
-        failure: failure ? { code: failure.code, owner: failure.owner, retryable: failure.retryable, suggestedAction: failure.suggestedAction } : null,
-      };
-    } else if (!run && deploymentRunService && version && matchesServingDeployment(branch, undefined, version,
-      stateService.getProject(branch.projectId || 'default')?.repoPath || branch.worktreePath)) {
-      verifiedServingManifest = { commitSha: version.commitSha, verifiedImageSha: confirmedRunningRevisionSha(branch) };
-    }
-    return maskBranchExtraProfilesEnv({ ...branch, lastDeploymentCiFailure, previewDeployment, verifiedServingManifest,
-      ...branchVersionFacts(branch, version) });
+    return maskBranchExtraProfilesEnv({ ...branch, ...branchDeliveryFacts(branch, stateService, deploymentRunService) });
   }
 
   function isSqlInitInfra(service: InfraService): boolean {
@@ -14552,7 +14520,12 @@ export function createBranchRouter(deps: RouterDeps): Router {
       const materialized = deploymentVersionService!.materializeProfiles(version, currentProfiles, inputBranch());
       try {
         // 同B的fallback可正常前移；旧快照只有仍匹配本轮已核验内容才可自动替代。
-        for (const profile of materialized) admittedArtifactProfile(profile, deploymentInput.artifactAdmission);
+        for (const profile of materialized) {
+          const admitted = admittedArtifactProfile(profile, deploymentInput.artifactAdmission);
+          // No remote admission was required for a local input. An older remote
+          // snapshot cannot silently replace it before the storage preflight.
+          if (admitted.prebuiltImage && !admitted.localArtifact) return undefined;
+        }
       } catch { return undefined; }
       return materialized;
     };

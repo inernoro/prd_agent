@@ -13,6 +13,7 @@
     "brand:sync": "node scripts/export-hole-brand.mjs",
     "brand:check": "node scripts/export-hole-brand.mjs --check",
     "start": "node dist/index.js",
+    "start:identity": "node dist/identity-main.js",
     "drill:scheduled-jobs": "tsx scripts/scheduled-job-health-drill.ts",
     "drill:r2-mongo": "tsx src/cli/r2-recovery-drill.ts",
     "audit:ui": "node ../scripts/audit-cds-ui-regressions.mjs",
