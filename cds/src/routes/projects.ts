@@ -759,7 +759,8 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
     if (isMachineCaller(req) || isScopedHuman(req)) return null;
     const repoFullName = project.githubRepoFullName;
     if (!repoFullName) return null;
-    const siblings = stateService.findProjectsByRepoFullName(repoFullName);
+    const siblings = stateService.findProjectsByRepoFullName(repoFullName)
+      .filter(p => canHumanAccessProject(req, stateService, p.id));
     if (siblings.length < 2) return null;
     const facts = siblings.map((p) => ({
       id: p.id,

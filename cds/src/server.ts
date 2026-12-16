@@ -3824,6 +3824,10 @@ export function createServer(deps: ServerDeps): express.Express {
 
   app.get('/api/cluster/identity/status', (req, res) => {
     const status = clusterIdentity.status();
+    const context = trustedClusterIdentity(req);
+    if (context?.unavailableProjects && (context.user?.isSystemOwner || context.aiSession?.id === 'static')) {
+      Object.assign(status, { unavailableProjects: context.unavailableProjects });
+    }
     const projectId = (req as express.Request & { cdsProjectKey?: { projectId: string } }).cdsProjectKey?.projectId;
     if (projectId && 'members' in status && status.members) {
       status.members = status.members.map(m => ({ ...m, projects: Object.fromEntries(Object.entries(m.projects).filter(([id]) => id === projectId)) }));

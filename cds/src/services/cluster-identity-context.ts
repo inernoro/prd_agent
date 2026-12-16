@@ -16,6 +16,8 @@ export interface ClusterIdentityContext {
   nodeId: string;
   user?: CdsUser;
   humanProjects?: string[];
+  /** Computed afresh from both nodes. Never supplied by the browser. */
+  unavailableProjects?: { projectId: string; reason: 'missing' | 'repository_mismatch' }[];
   basicHuman?: boolean;
   session?: { createdAt: string; expiresAt: string };
   aiSession?: { id: string; agentName: string; token: string; approvedAt: string; expiresAt: string };

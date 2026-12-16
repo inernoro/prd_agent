@@ -195,15 +195,25 @@ export class ClusterIdentityService {
     }
     if (reconfigure && owner) return { clusterId: raw.clusterId, nodeId: raw.nodeId, authorityNodeId: raw.authorityNodeId,
       user: raw.user, session: raw.session, basicHuman: raw.basicHuman, aiSession: raw.aiSession };
-    const mapId = (id: string): string => {
-      const local = c.projects[id];
+    // A deleted project leaves a binding behind. Keep the two-node membership
+    // check above strict, but translate grants only for verified project pairs.
+    const verified = new Map<string, string>();
+    const unavailable: NonNullable<ClusterIdentityContext['unavailableProjects']> = [];
+    for (const [id, local] of Object.entries(c.projects)) {
       const project = this.state.getProject(local);
       const repository = clusterProjectRepository(project);
-      if (!local || !project || !(id in (raw.projectRepositories || {})) || raw.projectRepositories[id] !== repository
-        || (!repository && id !== project.id)) throw new ClusterIdentityValidationError('cluster_project_binding_mismatch');
+      // getProject also resolves historical slugs. Bindings require exact IDs.
+      if (!project || project.id !== local || !Object.hasOwn(raw.projectRepositories ?? {}, id)
+        || raw.projectRepositories[id] !== repository || (!repository && id !== local)) {
+        unavailable.push({ projectId: local, reason: project ? 'repository_mismatch' : 'missing' });
+      } else verified.set(id, local);
+    }
+    const mapId = (id: string): string => {
+      const local = verified.get(id);
+      if (!local) throw new ClusterIdentityValidationError('cluster_project_binding_mismatch');
       return local;
     };
-    for (const id of Object.keys(c.projects)) mapId(id);
+    const translate = (ids: string[]) => ids.filter(id => verified.has(id)).map(mapId);
     const connection = raw.mapConnection;
     const mapConnectionOrigin = raw.mapConnectionOrigin;
     if (connection && (raw.user || raw.projectKey || raw.access || raw.principal
@@ -216,14 +226,14 @@ export class ClusterIdentityService {
     if (mapConnectionOrigin && (!raw.user?.isSystemOwner || !clusterMapOrigin(mapConnectionOrigin.origin))) {
       throw new ClusterIdentityValidationError('cluster_map_origin_invalid');
     }
-    return { ...raw,
+    return { ...raw, unavailableProjects: unavailable.length ? unavailable : undefined,
       ...(connection ? { mapConnection: { ...connection, projectId: mapId(connection.projectId) } } : {}),
       ...(mapConnectionOrigin ? { mapConnectionOrigin: { ...mapConnectionOrigin, projectId: mapId(mapConnectionOrigin.projectId) } } : {}),
       ...(raw.projectKey ? { projectKey: { ...raw.projectKey, projectId: mapId(raw.projectKey.projectId) } } : {}),
-      ...(raw.humanProjects ? { humanProjects: raw.humanProjects.filter(id => c.projects[id] && this.state.getProject(c.projects[id])).map(mapId) } : {}),
-      ...(raw.principalProjects ? { principalProjects: raw.principalProjects.filter(id => c.projects[id] && this.state.getProject(c.projects[id])).map(mapId) } : {}),
+      ...(raw.humanProjects ? { humanProjects: translate(raw.humanProjects) } : {}),
+      ...(raw.principalProjects ? { principalProjects: translate(raw.principalProjects) } : {}),
       ...(raw.access ? { access: { ...raw.access, access: { ...raw.access.access,
-        projects: raw.access.access.projects === 'all' ? 'all' : raw.access.access.projects.filter(id => c.projects[id]).map(mapId) } } } : {}),
+        projects: raw.access.access.projects === 'all' ? 'all' : translate(raw.access.access.projects) } } } : {}),
     };
   }
   private async call(req: Request, pathname: string, body?: unknown, method = 'POST', streamTo?: Response, redactResponse = false) {
@@ -434,6 +444,30 @@ export class ClusterIdentityService {
     }
     next();
   }
+  private checkProjectTarget(req: Request, context: ClusterIdentityContext): void {
+    if (!context.unavailableProjects) return;
+    const blocked = new Set(context.unavailableProjects.map(p => p.projectId));
+    const check = (value: unknown) => {
+      if (typeof value === 'string' && (blocked.has(value) || blocked.has(this.state.getProject(value)?.id ?? ''))) {
+        throw new ClusterIdentityValidationError('cluster_project_binding_mismatch');
+      }
+    };
+    const branch = (value: unknown) => {
+      if (typeof value === 'string') check(this.state.getBranch(value)?.projectId);
+    };
+    const target = /^\/api\/(projects|branches|deployment-runs)\/([^/]+)/i.exec(req.path);
+    if (target) {
+      const id = decodeURIComponent(target[2]);
+      switch (target[1].toLowerCase()) {
+        case 'projects': check(id); break;
+        case 'branches': branch(id); break;
+        case 'deployment-runs': check(this.state.getDeploymentRun(id)?.projectId); break;
+      }
+    }
+    for (const value of [req.query.project, req.query.projectId, req.body?.projectId, req.body?.sourceProjectId,
+      req.body?.targetProjectId, req.query.scope]) check(value);
+    for (const value of [req.query.branchId, req.body?.branchId, req.body?.sourceBranchId, req.body?.targetBranchId]) branch(value);
+  }
   async authenticate(req: Request, res: Response): Promise<boolean> {
     if (this.config?.role !== 'member') return false;
     try {
@@ -446,8 +480,10 @@ export class ClusterIdentityService {
         else navigationFailure(req, res, 'cluster_identity_rejected');
         return true;
       }
-      installClusterIdentity(req, this.mapContext(reply.json as Parameters<ClusterIdentityService['mapContext']>[0],
-        req.path.replace(/\/+$/, '').toLowerCase() === '/api/cluster/identity/config'));
+      const context = this.mapContext(reply.json as Parameters<ClusterIdentityService['mapContext']>[0],
+        req.path.replace(/\/+$/, '').toLowerCase() === '/api/cluster/identity/config');
+      this.checkProjectTarget(req, context);
+      installClusterIdentity(req, context);
       this.copyCookies(res, reply.cookies);
       this.lastVerifiedAt = new Date().toISOString(); this.lastErrorAt = null;
       return false;

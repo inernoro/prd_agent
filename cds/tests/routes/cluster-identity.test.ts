@@ -605,6 +605,82 @@ describe('cluster identity through two real HTTP control planes', () => {
     expect(empty.json.projects || empty.json).toHaveLength(0);
   });
 
+  it('keeps the original user and agent on a healthy project after a sibling is deleted', async () => {
+    const owner = await login(primary);
+    const key = projectKey();
+    const read = () => request(member, '/api/projects', undefined, 'GET', undefined, owner.cookie);
+    expect((await read()).json.projects).toHaveLength(2);
+    member.state.removeProject('local-b');
+    for (let i = 0; i < 2; i++) {
+      const list = await read();
+      expect(list.status).toBe(200);
+      expect(list.json.projects.map((p: Project) => p.id)).toEqual(['local-a']);
+      expect((await request(member, '/api/projects/local-a', key)).status).toBe(200);
+    }
+    const status = await request(member, '/api/cluster/identity/status', primaryKey);
+    expect(status.status).toBe(200);
+    expect(status.json.unavailableProjects).toEqual([{ projectId: 'local-b', reason: 'missing' }]);
+    expect((await request(member, '/api/cluster/identity/status', key)).json.unavailableProjects).toBeUndefined();
+    expect((await request(member, '/api/projects/local-b', primaryKey)).status).toBe(503);
+    expect((await request(member, '/api/projects/local-a', oldMemberKey)).status).toBe(401);
+  });
+
+  it('keeps member grants narrow and checks revocation while a deleted binding remains', async () => {
+    const credentials = { username: 'member-reader', password: 'long-fixture-password' };
+    const user = await primary.app.locals.cdsAuthService.createLocalUser(credentials);
+    const principalId = `human:${user.id}`;
+    const createdAt = new Date().toISOString();
+    primary.state.addPrincipal({ id: principalId, name: 'reader', kind: 'human', status: 'active', createdAt });
+    for (const projectId of Object.keys(projects)) {
+      primary.state.addProjectGrant({ id: projectId, principalId, projectId, origin: 'approved', grantedAt: createdAt });
+    }
+    member.state.removeProject('local-b');
+    const signed = await request(member, '/api/auth/login', undefined, 'POST', credentials);
+    expect(signed.status).toBe(200);
+    const cookie = signed.headers.getSetCookie().map(c => c.split(';')[0]).join('; ');
+    const list = async () => (await request(member, '/api/projects', undefined, 'GET', undefined, cookie)).json.projects;
+    expect(await list()).toMatchObject([{ id: 'local-a' }]);
+    primary.state.revokeProjectGrant('source-a');
+    expect(await list()).toEqual([]);
+    expect((await request(member, '/api/projects/local-a', undefined, 'GET', undefined, cookie)).status).toBe(403);
+  });
+
+  it('keeps a single-project global key bound to the deleted project', async () => {
+    const owner = await login(primary);
+    const scoped = await request(member, '/api/global-agent-keys', undefined, 'POST',
+      { access: { canCreateProjects: false, projects: ['local-b'] } }, owner.cookie);
+    expect(scoped.status).toBe(201);
+    const before = await request(member, '/api/projects', scoped.json.plaintext);
+    expect(before.json.projects).toMatchObject([{ id: 'local-b' }]);
+    member.state.removeProject('local-b');
+    for (const path of ['/api/projects', '/api/projects/local-a']) {
+      const denied = await request(member, path, scoped.json.plaintext);
+      expect(denied.status).toBe(503);
+      expect(denied.json.error).toBe('cluster_project_binding_mismatch');
+    }
+  });
+
+  it('isolates a mismatched repository and restores it on the next verified request', async () => {
+    const key = projectKey();
+    const owner = await login(primary);
+    const list = () => request(member, '/api/projects', undefined, 'GET', undefined, owner.cookie);
+    const original = member.state.getProject('local-a')!.gitRepoUrl;
+    member.state.addBranch({ id: 'affected', projectId: 'local-a', branch: 'main', worktreePath: member.dir,
+      status: 'idle', services: {}, createdAt: new Date().toISOString() });
+    member.state.updateProject('local-a', { gitRepoUrl: 'https://github.com/fixture/renamed.git' });
+    const healthy = await list();
+    expect(healthy.status).toBe(200);
+    expect(healthy.json.projects.map((p: Project) => p.id)).toEqual(['local-b']);
+    expect((await request(member, '/api/projects/local-b', primaryKey)).status).toBe(200);
+    expect((await request(member, '/api/projects', key)).status).toBe(503);
+    expect((await request(member, '/api/branches/affected/logs', primaryKey)).status).toBe(503);
+    expect((await request(member, '/api/branches?project=local-a', primaryKey)).status).toBe(503);
+    member.state.updateProject('local-a', { gitRepoUrl: original });
+    expect((await list()).json.projects).toHaveLength(2);
+    expect((await request(member, '/api/projects/local-a', key)).status).toBe(200);
+    expect((await request(member, '/api/cluster/identity/status', primaryKey)).json.unavailableProjects).toBeUndefined();
+  });
+
   it('rejects a same-name binding whose repositories differ and allows the owner to repair it', async () => {
     projectKey();
     member.state.updateProject('local-a', { gitRepoUrl: 'https://foreign.example/fixture/a.git' });
