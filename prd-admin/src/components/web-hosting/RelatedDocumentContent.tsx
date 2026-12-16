@@ -4,7 +4,15 @@ import { Button } from '@/components/design/Button';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import { SitePreview } from '@/components/SitePreview';
 import { useHostedSiteWindow } from './useHostedSiteWindow';
+import { CodeFilmTitleCover, useCodeFilmPoster } from './AssetCardMedia';
 import type { RelatedDocument, RelatedDocuments, RelatedDocumentSource } from '@/services/real/relatedDocuments';
+
+function RelatedFilmCover({ item }: { item: RelatedDocument }) {
+  const url = item.preview?.coverImageUrl ?? undefined;
+  const { showTitle, onPosterError } = useCodeFilmPoster(true, url);
+  return showTitle ? <CodeFilmTitleCover title={item.title} compact />
+    : <img src={url} alt="" className="related-live-preview object-contain" onError={onPosterError} />;
+}
 
 function useRelatedNavigation(onNavigate: ((item: RelatedDocument) => void) | undefined, onClose: () => void) {
   const siteWindow = useHostedSiteWindow();
@@ -94,7 +102,8 @@ export function RelatedDocumentContent({ siteId, data, error = '', loading, sour
                       navigate(event, item, Card === 'a');
                     }}>
                     <div className="related-card-preview">
-                      {item.preview ? <SitePreview url={item.preview.siteUrl} site={{ ...item.preview,
+                      {item.preview?.isCodeVideo ? <RelatedFilmCover item={item} />
+                        : item.preview ? <SitePreview url={item.preview.siteUrl} site={{ ...item.preview,
                         shareAccess: item.preview.useShareAccess && token ? { token, password } : undefined }} className="related-live-preview" />
                         : <span className="related-no-preview">暂无预览</span>}
                       <span className="related-preview-index">{String(currentPage * 9 + index + 1).padStart(2, '0')}</span>

@@ -12,6 +12,17 @@
  * （.claude/rules/predicate-and-wiring-discipline.md 形状 3）。
  */
 
+export function filmPreviewError(error?: { code?: string; message?: string } | null) {
+  switch (error?.code) {
+    case 'RATE_LIMITED': return '当前打开的影片较多，请稍后重新打开。';
+    case 'FORBIDDEN':
+    case 'UNAUTHORIZED': return '当前账号无法查看这部影片，请确认登录账号和分享权限。';
+    case 'NOT_FOUND': return '找不到这部影片，请确认原作品和分享链接仍然有效。';
+    case 'INVALID_FORMAT': if (error.message) return error.message;
+  }
+  return '影片加载失败，请检查网络后重新打开。';
+}
+
 function escapeHtmlAttr(value: string) {
   return value
     .replace(/&/g, '&amp;')

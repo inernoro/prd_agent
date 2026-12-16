@@ -66,23 +66,25 @@ public sealed class RedisRunQueueIsolationTests : IAsyncLifetime
         Assert.Null(await consumer.DequeueAsync(RunKinds.DesignArtifact, TimeSpan.Zero));
     }
 
-    [DesignQueueRedisFact]
-    public async Task CodeFilmRecovery_PreservesOriginalQueueOrderAndAllowsRequeueAfterPop()
+    [DesignQueueRedisTheory]
+    [InlineData(RunKinds.CodeFilm)]
+    [InlineData(RunKinds.DesignArtifact)]
+    public async Task DesignRecovery_PreservesOriginalQueueOrderAndAllowsRequeueAfterPop(string kind)
     {
         using var producer = Queue("project-a::video::revision::current");
         using var recovery = Queue("project-a::video::revision::current");
         using var retiredRevision = Queue("project-a::video::revision::retired");
-        await producer.EnqueueAsync(RunKinds.CodeFilm, "first");
-        await producer.EnqueueAsync(RunKinds.CodeFilm, "second");
+        await producer.EnqueueAsync(kind, "first");
+        await producer.EnqueueAsync(kind, "second");
         await Task.WhenAll(Enumerable.Range(0, 10)
-            .Select(_ => recovery.EnqueueAsync(RunKinds.CodeFilm, "first")));
+            .Select(_ => recovery.EnqueueAsync(kind, "first")));
 
-        Assert.Null(await retiredRevision.DequeueAsync(RunKinds.CodeFilm, TimeSpan.Zero));
-        Assert.Equal("first", await producer.DequeueAsync(RunKinds.CodeFilm, TimeSpan.Zero));
-        await recovery.EnqueueAsync(RunKinds.CodeFilm, "first");
-        Assert.Equal("second", await producer.DequeueAsync(RunKinds.CodeFilm, TimeSpan.Zero));
-        Assert.Equal("first", await producer.DequeueAsync(RunKinds.CodeFilm, TimeSpan.Zero));
-        Assert.Null(await producer.DequeueAsync(RunKinds.CodeFilm, TimeSpan.Zero));
+        Assert.Null(await retiredRevision.DequeueAsync(kind, TimeSpan.Zero));
+        Assert.Equal("first", await producer.DequeueAsync(kind, TimeSpan.Zero));
+        await recovery.EnqueueAsync(kind, "first");
+        Assert.Equal("second", await producer.DequeueAsync(kind, TimeSpan.Zero));
+        Assert.Equal("first", await producer.DequeueAsync(kind, TimeSpan.Zero));
+        Assert.Null(await producer.DequeueAsync(kind, TimeSpan.Zero));
     }
 
     [DesignQueueRedisTheory]

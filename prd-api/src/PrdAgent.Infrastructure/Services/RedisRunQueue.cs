@@ -70,7 +70,7 @@ public sealed class RedisRunQueue : IRunQueue, IDisposable
         var id = (runId ?? string.Empty).Trim();
         if (string.IsNullOrWhiteSpace(id)) return;
         var key = Key(kind);
-        if (RunKinds.IsCodeFilmQueue((kind ?? string.Empty).Trim()))
+        if (key == _designQueueKey || RunKinds.IsCodeFilmQueue((kind ?? string.Empty).Trim()))
         {
             // Mongo 周期补投时，已经等待的任务保留原 FIFO 位置。弹出后仍可补投，
             // 由 Mongo 的原子认领防止重复执行，覆盖弹出后到认领前的进程中断。

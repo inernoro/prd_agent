@@ -63,6 +63,7 @@ import { recordSiteView } from '@/services/real/webAnalytics';
 import { SiteViewersDrawer } from '@/components/web-hosting/SiteViewersDrawer';
 import { ShareAnalyticsDrawer } from '@/components/web-hosting/ShareAnalyticsDrawer';
 import SitePreviewModal from '@/components/web-hosting/SitePreviewModal';
+import { CodeFilmTitleCover, useCodeFilmPoster } from '@/components/web-hosting/AssetCardMedia';
 import { QuickVideoJobLink, QuickVideoLauncher, quickVideoJobLabel, useQuickVideoSourceJobs } from '@/pages/quick-creation-agent/QuickVideoLauncher';
 import type { QcSourceVideoJob } from '@/pages/quick-creation-agent/types';
 import { ToolbarPopover } from '@/components/design/ToolbarPopover';
@@ -3184,6 +3185,7 @@ export function SiteListItem({ site, showFolder = false, pauseLivePreview, selec
   const shareTitle = isPublic && shared ? '已发布到公开页，另有有效的分享链接' : isPublic ? '已发布到公开页' : shared ? '有有效的分享链接' : '还没有分享';
   const editCount = activity?.editCount ?? 0;
   const video = site.isCodeVideo === true || site.wrappedAssetType === 'video';
+  const { showTitle, onPosterError } = useCodeFilmPoster(site.isCodeVideo === true, site.coverImageUrl);
   const videoBusy = Boolean(videoJob && ['queued', 'running', 'trial-ready'].includes(videoJob.status));
   const { onPointerDown } = useDockDrag({
     mime: WEB_PAGE_MIME,
@@ -3221,8 +3223,10 @@ export function SiteListItem({ site, showFolder = false, pauseLivePreview, selec
       </label>
 
       <div className="site-list__thumb" data-video={video ? '' : undefined} aria-hidden>
-        {site.coverImageUrl ? (
-          <img src={site.coverImageUrl} alt="" />
+        {showTitle ? (
+          <CodeFilmTitleCover compact title={site.title} />
+        ) : site.coverImageUrl ? (
+          <img src={site.coverImageUrl} alt="" onError={onPosterError} />
         ) : isPdfSite(site) ? (
           <PdfThumbnail compact />
         ) : (
