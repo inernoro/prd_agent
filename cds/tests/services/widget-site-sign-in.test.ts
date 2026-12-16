@@ -18,6 +18,18 @@ it('only a verified incremental manifest may stand in for a missing uniform comm
   const reused = { ...facts, previewDeployment: { ...run, verifiedImageSha: 'b'.repeat(40) } };
   expect(delivery(reused, 'b'.repeat(40), 'running')).toMatchObject({ phase: 'deployed', servingVersion: commitSha });
   expect(delivery(reused, 'c'.repeat(40), 'running').phase).toBe('confirming');
+  const retained = { githubCommitSha: commitSha, ciTargetSha: commitSha, ciImageStatus: 'ready',
+    verifiedServingManifest: { commitSha, verifiedImageSha: 'b'.repeat(40) } };
+  expect(delivery(retained, 'b'.repeat(40), 'running')).toMatchObject({ phase: 'deployed', servingVersion: commitSha });
+  expect(delivery(retained, 'c'.repeat(40), 'running').phase).toBe('await_deploy');
+  expect(delivery({ ...retained, ciImageStatus: 'failed' }, 'b'.repeat(40), 'running').phase).toBe('build_failed');
+  const next = 'c'.repeat(40);
+  const pushed = { ...retained, githubCommitSha: next, targetCommitSha: next };
+  expect(delivery(pushed, 'b'.repeat(40), 'running')).toMatchObject({ target: next, phase: 'pushed' });
+  expect(delivery({ ...pushed, ciTargetSha: next }, 'b'.repeat(40), 'running'))
+    .toMatchObject({ target: next, phase: 'await_deploy' });
+  expect(delivery({ ...retained, previewDeployment: { commitSha, status: 'starting' } },
+    'b'.repeat(40), 'running').phase).toBe('deploying');
   expect(delivery(facts, null, 'error').phase).toBe('deploy_failed');
   expect(delivery({ ...facts, previewDeployment: { ...run, servingVersionVerified: false } }, null, 'running').phase).toBe('confirming');
   expect(delivery({ ...facts, githubCommitSha: 'b'.repeat(40) }, null, 'running').phase).toBe('pushed');

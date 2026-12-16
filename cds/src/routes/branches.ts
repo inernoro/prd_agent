@@ -4995,6 +4995,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
       ? { title: failure.summary, message: failure.suggestedAction, actionUrl: failure.evidenceRefs[0], checkedAt: run.updatedAt }
       : null;
     let previewDeployment = null;
+    let verifiedServingManifest;
     if (run?.branchId === branch.id && run.projectId === (branch.projectId || 'default') && run.commitSha) {
       const phases = new Map<string, string>();
       const timedStatuses = new Set(['pending', 'queued', 'preparing', 'building', 'starting', 'verifying', 'running', 'failed', 'cancelled']);
@@ -5010,8 +5011,11 @@ export function createBranchRouter(deps: RouterDeps): Router {
         phases: Array.from(phases, ([status, at]) => ({ status, at })),
         failure: failure ? { code: failure.code, owner: failure.owner, retryable: failure.retryable, suggestedAction: failure.suggestedAction } : null,
       };
+    } else if (!run && deploymentRunService && version && matchesServingDeployment(branch, undefined, version,
+      stateService.getProject(branch.projectId || 'default')?.repoPath || branch.worktreePath)) {
+      verifiedServingManifest = { commitSha: version.commitSha, verifiedImageSha: confirmedRunningRevisionSha(branch) };
     }
-    return maskBranchExtraProfilesEnv({ ...branch, lastDeploymentCiFailure, previewDeployment,
+    return maskBranchExtraProfilesEnv({ ...branch, lastDeploymentCiFailure, previewDeployment, verifiedServingManifest,
       ...branchVersionFacts(branch, version) });
   }
 
