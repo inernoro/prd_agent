@@ -10,6 +10,7 @@ import { StaticWebService } from '../../src/services/static-web.js';
 import { MockShellExecutor } from '../../src/services/shell-executor.js';
 import type { ObservationStreamExecutor } from '../../src/services/observation-stream-executor.js';
 import type { ContainerLogStreamHub } from '../../src/services/container-log-stream-hub.js';
+import { isRemoteExecutorOwned } from '../../src/services/executor-ownership.js';
 import { reconcileHostRebootBranch, shouldPruneDeletedBranchStartupResidue } from '../../src/services/startup-reconcile.js';
 import type { BranchEntry, BuildProfile, CdsConfig, ServiceState } from '../../src/types.js';
 
@@ -179,7 +180,7 @@ describe('正常部署入口的非容器前端', () => {
     await restored.restoreStaticWebRuntimes([f.entry]);
     f.entry.services.api = { profileId: 'api', containerName: 'missing-api', hostPort: 1234, status: 'running' };
     const source = fs.readFileSync(new URL('../../src/index.ts', import.meta.url), 'utf8');
-    const start = source.indexOf('    const appDiscovery = await containerService.discoverAppContainersWithStatus();');
+    const start = source.indexOf('    const appDiscovery = await containerService.discoverAppContainersWithStatus()');
     const end = source.indexOf('    // Log orphan app containers', start);
     expect(start).toBeGreaterThan(0); expect(end).toBeGreaterThan(start);
     const script = ts.transpileModule(`(async () => { ${source.slice(start, end)} })()`, {
@@ -187,7 +188,7 @@ describe('正常部署入口的非容器前端', () => {
     }).outputText;
     await vm.runInNewContext(script, {
       containerService: restored, stateService: { getAllBranches: () => [f.entry], getProjects: () => [] },
-      os, Date, activeServerEventLogStore: null, console: { warn: vi.fn() },
+      os, Date, config: f.config, isRemoteExecutorOwned, activeServerEventLogStore: null, console: { warn: vi.fn() },
       reconcileHostRebootBranch, shouldPruneDeletedBranchStartupResidue, servingRuntime,
     });
     expect(f.service.status).toBe('running');

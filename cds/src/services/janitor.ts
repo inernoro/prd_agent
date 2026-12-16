@@ -1,5 +1,5 @@
 import { WorktreeService } from './worktree.js';
-import { containerImageReferences } from './container-image-references.js';
+import { containerImageReferences, MissingInventoryContainer } from './container-image-references.js';
 import { releaseBatchProtectsInputs } from '../domain/release-batch.js';
 import { SourceInspectionHeldError, sourceHoldReason } from './deployment-source-inspection.js';
 import { reclaimDeploymentSources, DeploymentSourceFailureTracker, summarizeDeploymentSourceHolds, type DeploymentSourceHoldReason, type DeploymentSourceRetentionReport } from './deployment-source-retention.js';
@@ -144,10 +144,16 @@ function createImageDocker(run: DockerRunner): ImageDockerFns {
       return out.split('\n').filter(Boolean);
     },
     listInUseImages: async () => {
-      return containerImageReferences(async args => {
-        const out = await execDocker(args, 30_000, run);
-        if (out.startsWith('__ERR__')) throw new Error('容器镜像占用查询失败，本轮跳过镜像回收。');
-        return out;
+      return containerImageReferences(async (args, timeoutMs) => {
+        const stage = args[0] === 'ps' ? '容器清单' : args[0] === 'container' ? '容器身份' : '镜像别名';
+        const failure = new Error(stage + '查询失败，本轮跳过镜像回收。');
+        const result = await run(args, timeoutMs).catch(() => { throw failure; });
+        if (result.ok) return result.stdout.trim();
+        // Do not forward raw daemon errors or accept partial inspect output.
+        const gone = args[0] === 'container' &&
+          /^(?:Error(?: response from daemon)?: )?No such (?:container|object): ([a-f0-9]{64})$/i.exec(result.error.trim());
+        if (gone && args.slice(4).includes(gone[1])) throw new MissingInventoryContainer(gone[1]);
+        throw failure;
       });
     },
     removeImage: async (image, isProtected) => {
