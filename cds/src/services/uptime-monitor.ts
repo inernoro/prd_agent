@@ -1236,6 +1236,25 @@ export function tallyTargetSummaries(
   return tally;
 }
 
+// 只处理本次 JSON.parse 独占的数组。标准四字段样本已与 publicUptimeSample 的
+// 输出完全相同，可以直接保留。未知字段、旧版记录和诊断内容都走原有的脱敏投影。
+function restoreSamples(input: UptimeSample[], maxSamples: number): UptimeSample[] {
+  if (!Array.isArray(input)) return [];
+  const samples = input.length > maxSamples ? input.slice(-maxSamples) : input;
+  for (let i = 0; i < samples.length; i++) {
+    const sample = samples[i];
+    if (typeof sample.t === 'number' && typeof sample.up === 'boolean'
+      && typeof sample.ms === 'number' && typeof sample.code === 'number') {
+      const keys = Object.keys(sample);
+      if (keys.length === 4 && keys[0] === 't' && keys[1] === 'up' && keys[2] === 'ms' && keys[3] === 'code') continue;
+    }
+    const clean = publicUptimeSample(sample);
+    if (i < samples.length - 20 && clean.exchange) delete clean.exchange;
+    samples[i] = clean;
+  }
+  return samples;
+}
+
 // 同步构造和主控启动共用一个 v1 解码器。每次只整理一个目标，保留最近 20 条交换证据。
 function* historyRecords(text: string, maxSamples: number): Generator<[string, UptimeTargetRecord]> {
   const parsed = JSON.parse(text) as UptimeStoreFile;
@@ -1244,8 +1263,7 @@ function* historyRecords(text: string, maxSamples: number): Generator<[string, U
   }
   for (const record of parsed.targets) {
     if (!record || typeof record.id !== 'string') continue;
-    record.samples = Array.isArray(record.samples) ? record.samples.slice(-maxSamples).map(publicUptimeSample) : [];
-    for (let i = 0; i < record.samples.length - 20; i++) delete record.samples[i].exchange;
+    record.samples = restoreSamples(record.samples, maxSamples);
     if (record.lastSample) record.lastSample = publicUptimeSample(record.lastSample);
     record.daily = Array.isArray(record.daily) ? record.daily.slice(-MAX_DAILY_ROLLUPS) : [];
     record.incidents = Array.isArray(record.incidents) ? record.incidents.slice(-MAX_INCIDENTS_PER_TARGET) : [];
