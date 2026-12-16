@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
+import vm from 'node:vm';
 import { createHash, randomUUID } from 'node:crypto';
 import { createServer } from '../../src/server.js';
 import { ClusterIdentityService, parseClusterIdentityConfig } from '../../src/services/cluster-identity.js';
@@ -482,6 +483,45 @@ describe('cluster identity through two real HTTP control planes', () => {
     code = 'CERT_HAS_EXPIRED';
     expect((await request(member, '/api/projects/local-a', primaryKey)).status).toBe(503);
     expect(checks).toBe(4);
+  });
+
+  it('lets a browser recover a read-only page once without serving protected content or replaying other requests', async () => {
+    const send = globalThis.fetch;
+    const doc = (route: string, method = 'GET') => request(member, route, undefined, method, undefined, undefined, 'text/html');
+    expect((await doc('/project-list')).status).toBe(302);
+    let code = 'ETIMEDOUT';
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+      if (input !== primary.url + '/api/cluster/identity/resolve') return send(input, init);
+      if (code === 'denied') return Promise.resolve(Response.json({}, { status: 403 }));
+      return Promise.reject(new TypeError('fetch failed', { cause: { code } }));
+    });
+    for (const path of ['/project-list', '/branches/local-a']) {
+      const wait = await doc(path);
+      expect(wait.status).toBe(503);
+      expect(wait.headers.get('cache-control')).toBe('no-store');
+      expect(wait.headers.get('location')).toBeNull();
+      expect(wait.text).toContain('重新检查');
+      expect(wait.text).not.toMatch(/cluster_identity|ETIMEDOUT|local-a/);
+      const [, nonce, script] = wait.text.match(/<script nonce="([^"]+)">([\s\S]+?)<\/script>/)!;
+      expect(wait.headers.get('content-security-policy')).toContain("script-src 'nonce-" + nonce + "'");
+      const reload = vi.fn();
+      for (const type of ['navigate', 'reload', 'back_forward']) {
+        vm.runInNewContext(script, { performance: { getEntriesByType: () => [{ type }] }, location: { reload },
+          document: { querySelector: () => ({}) }, setTimeout: (fn: () => void) => fn(), addEventListener: vi.fn() });
+      }
+      expect(reload).toHaveBeenCalledTimes(1);
+    }
+    const query = await doc('/project-list?filter=private-term');
+    expect(query.text).not.toMatch(/<script|private-term/);
+    expect((await doc('/api/projects')).json.error).toBe('cluster_identity_unavailable');
+    expect((await doc('/project-list', 'POST')).json.error).toBe('cluster_identity_unavailable');
+    expect((await request(member, '/project-list')).json.error).toBe('cluster_identity_unavailable');
+    for (code of ['CERT_HAS_EXPIRED', 'denied']) {
+      const stopped = await doc('/project-list');
+      expect(stopped.status).toBe(503);
+      expect(stopped.text).toContain('重新检查');
+      expect(stopped.text).not.toContain('<script');
+    }
   });
 
   it('fails closed when the authority is unavailable and reads back redacted failure evidence', async () => {

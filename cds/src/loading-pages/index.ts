@@ -27,6 +27,33 @@
 
 import { GEM_STORY_CSS, buildGemStorySvg } from './gem.js';
 
+/** The standby can render this without any protected resources or an active session. */
+export function buildIdentityWaitHtml(nonce: string, retry: boolean): string {
+  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CDS · 暂时无法打开页面</title>
+<style nonce="${nonce}">
+  :root{color-scheme:light dark;font:16px/1.65 system-ui,sans-serif}
+  body{display:grid;place-items:center;min-height:100svh;margin:0}
+  main{max-width:27em;margin:1em;padding:2em;border:1px solid color-mix(in srgb,currentColor 18%,transparent);border-radius:1em}
+  h1{font-size:1.3em;margin:0}p{margin:.6em 0 1.25em}
+  a{display:inline-block;text-decoration:none;padding:.5em 1.125em;color:Canvas;background:CanvasText;border-radius:.6em}
+</style></head><body><main>
+<h1>暂时无法打开备用 CDS</h1>
+<p>主用 CDS 尚未确认这次访问。请稍后重试。如果问题持续，请联系管理员检查主备连接和账号权限。</p>
+<p role="status" hidden></p><a href="">重新检查</a>
+</main>${retry ? `<script nonce="${nonce}">
+  // An explicit reload has type "reload". Never schedule another retry on that page.
+  if (performance.getEntriesByType('navigation')[0]?.type === 'navigate') {
+    const hint = document.querySelector('[role="status"]');
+    hint.textContent = '5 秒后自动重新检查一次。';
+    hint.hidden = false;
+    const once = setTimeout(() => location.reload(), 5000);
+    addEventListener('pagehide', () => { clearTimeout(once); hint.hidden = true; }, { once: true });
+  }
+</script>` : ''}</body></html>`;
+}
+
 /** 单主题（暗色）token 块 — 每个页面 <style> 顶部原样引入。见文件头「主题说明」。 */
 const DUAL_THEME_TOKENS = `
 :root{
