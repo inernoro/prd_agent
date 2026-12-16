@@ -99,39 +99,3 @@ it('交接时刻不可靠时仅略过跨进程时差，仍可接收请求', () =
     expect(log).not.toHaveBeenCalled();
   } finally { log.mockRestore(); }
 });
-
-it('预读等待工作池就绪，与分片恢复重叠，接管必须等两份结果', async () => {
-  const order: string[] = [];
-  let releasePool!: () => void;
-  let releaseState!: () => void;
-  let releaseHistory!: () => void;
-  const pool = new Promise<void>(resolve => { releasePool = resolve; });
-  const state = new Promise<void>(resolve => { releaseState = resolve; });
-  const history = new Promise<void>(resolve => { releaseHistory = resolve; });
-  const boot = restoreWithPools({
-    poolsStartedAt: performance.now(), splitMongo: true,
-    warm: () => pool,
-    restore: async () => { order.push('restore'); await state; return 'durable'; },
-    prefetchAfterWarm: async () => { order.push('history'); await history; },
-  });
-  const accepted = vi.fn();
-  void boot.then(accepted);
-  expect(order).toEqual(['restore']);
-  releasePool();
-  await new Promise<void>(resolve => setImmediate(resolve));
-  expect(order).toEqual(['restore', 'history']);
-  releaseState();
-  await new Promise<void>(resolve => setImmediate(resolve));
-  expect(accepted).not.toHaveBeenCalled();
-  releaseHistory();
-  await expect(boot).resolves.toBe('durable');
-  expect(accepted).toHaveBeenCalledWith('durable');
-});
-
-it('非分片启动不提前读取历史，预热失败也不预读', async () => {
-  const prefetchAfterWarm = vi.fn(async () => {});
-  const input = { poolsStartedAt: performance.now(), prefetchAfterWarm, restore: async () => 'saved' };
-  await expect(restoreWithPools({ ...input, splitMongo: false, warm: async () => {} })).resolves.toBe('saved');
-  await expect(restoreWithPools({ ...input, splitMongo: true, warm: async () => { throw Error('pools'); } })).rejects.toThrow('pools');
-  expect(prefetchAfterWarm).not.toHaveBeenCalled();
-});

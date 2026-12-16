@@ -2236,31 +2236,34 @@ async function initStateService(): Promise<void> {
   console.log(`  [storage] mongo backend active (uri=${uri.replace(/\/\/[^@]*@/, '//***:***@')}, db=${dbName})`);
 }
 
-const uptimeConfig = uptimeConfigFromEnv(config.repoRoot);
-let prefetchedHistory: Awaited<ReturnType<typeof UptimeMonitorService.prepareHistory>> | undefined;
-async function prepareUptimeHistory() {
-  if (config.mode === 'executor') return;
-  if (prefetchedHistory) return prefetchedHistory;
-  const started = performance.now();
-  const result = await UptimeMonitorService.prepareHistory(uptimeConfig);
-  logStartupStage('uptime-history-restore', started);
-  prefetchedHistory = result;
-  return result;
-}
-
 // 所有观测进程都先由小堆主控创建。拆分存储的读取与 IPC 就绪等待重叠，
 // 两者完成后才允许创建依赖状态的服务、恢复预约和接管监听。
 config.storageInstanceId = await restoreWithPools({
   poolsStartedAt: executionPoolStartedAt,
   splitMongo: rawStorageMode === 'mongo-split',
   warm: warmObservationPools,
-  // 独立文件只读一次。分片读取在等 Mongo 时可预读，避免与静态站点和预约核对争用主线程。
-  prefetchAfterWarm: async () => { await prepareUptimeHistory(); },
   restore: async () => {
     await initStateService();
     return stateService.ensureStorageInstanceId(config.storageInstanceId);
   },
 });
+// 必须先读取已落盘的全局配置。文件预读和后续写入共享同一个最终目录，
+// 其他服务仍在原有位置才应用目录覆盖。
+const customEnv = stateService.getCustomEnv();
+const uptimeConfig = uptimeConfigFromEnv(config.repoRoot, customEnv.CDS_REPO_ROOT);
+async function prepareUptimeHistory() {
+  if (config.mode === 'executor') return;
+  const started = performance.now();
+  const result = await UptimeMonitorService.prepareHistory(uptimeConfig);
+  logStartupStage('uptime-history-restore', started);
+  return result;
+}
+
+// 工作池和状态库都已就绪。分片主控可在初始化诊断与认证时预读独立文件。
+// 提前观察拒绝，避免后续模块初始化期间出现未处理拒绝。接管前等待下方同一个 promise，错误仍会传播。
+const preloadedHistory = rawStorageMode === 'mongo-split' ? prepareUptimeHistory() : undefined;
+void preloadedHistory?.catch(() => {});
+
 const acceptanceResourceRoot = path.resolve(process.env.CDS_RESOURCE_ROOT || '/var/lib/cds-resource-lifecycle');
 const ownedResourceLifecycle = new OwnedResourceLifecycle({ shell, instanceId: config.storageInstanceId,
   journal: stateService.resourceRetirementJournal(config.storageInstanceId, 'tasks'),
@@ -2639,7 +2642,6 @@ logStartupStage('auth-store', authStartedAt);
 // ── Apply custom env overrides to config ──
 // Users set these in CDS custom env vars (UI),
 // but config.ts only reads process.env at startup. Merge them here.
-const customEnv = stateService.getCustomEnv();
 if (customEnv.ROOT_DOMAINS && !config.rootDomains?.length) config.rootDomains = parseCsv(customEnv.ROOT_DOMAINS);
 if (customEnv.SWITCH_DOMAIN && !config.switchDomain) config.switchDomain = customEnv.SWITCH_DOMAIN;
 if (customEnv.MAIN_DOMAIN && !config.mainDomain) config.mainDomain = customEnv.MAIN_DOMAIN;
@@ -2832,9 +2834,9 @@ async function detectWorkloadCgroup() {
   return result;
 }
 
-// 复用预读结果。未预读时仍与运行态恢复并行，所有恢复完成后才允许接管。
+// 复用预读，非分片模式仍与运行态恢复并行。所有恢复完成后才允许接管。
 const [memoryRecovery, cg, preparedHistory] = await Promise.all([
-  recoverReservations(), detectWorkloadCgroup(), prepareUptimeHistory(),
+  recoverReservations(), detectWorkloadCgroup(), preloadedHistory ?? prepareUptimeHistory(),
 ]);
 if (memoryRecovery.confirmedFinished || memoryRecovery.retained) console.log(
   `  [deployment-memory] 批量核验已结束 ${memoryRecovery.confirmedFinished} 项历史预约，恢复 ${memoryRecovery.retained} 项待确认预约`,

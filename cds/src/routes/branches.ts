@@ -27856,7 +27856,7 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
   // consistent "disabled" payload so Dashboard UIs can degrade gracefully.
   // ─────────────────────────────────────────────────────────────────────
 
-  router.get('/scheduler/state', async (_req, res) => {
+  router.get('/scheduler/state', async (req, res) => {
     if (!schedulerService) {
       res.json({
         enabled: false,
@@ -27867,7 +27867,10 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
       });
       return;
     }
-    const capacity = await schedulerService.readDisplayCapacity();
+    // HttpSnapshotFetcher 与旧客户依赖默认接口的实时读数。仅显示视图限制等待。
+    const capacity = req.query.view === 'display'
+      ? await schedulerService.readDisplayCapacity()
+      : await schedulerService.refreshMemoryCapacity();
     res.json(schedulerService.getSnapshot(capacity));
   });
 

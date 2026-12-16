@@ -4,6 +4,7 @@ import path from 'node:path';
 import type http from 'node:http';
 import express from 'express';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { HttpSnapshotFetcher } from '../../src/scheduler/dispatcher.js';
 import { StateService } from '../../src/services/state.js';
 import { WorktreeService } from '../../src/services/worktree.js';
 import { ContainerService } from '../../src/services/container.js';
@@ -79,12 +80,12 @@ describe('真实HTTP固定授权与期限', () => {
     const fallback = setTimeout(release, 1600);
     try {
       const started = performance.now();
-      const [health, detail] = await Promise.all([read('/cds-system/perf-health'), read('/scheduler/state')]);
+      const [health, detail] = await Promise.all([read('/cds-system/perf-health'), read('/scheduler/state?view=display')]);
       expect(performance.now() - started).toBeLessThan(1200);
       expect(health.scheduler).toMatchObject({ enabled: true, memoryCapacity: null });
       expect(health.warnings).toContainEqual(expect.objectContaining({ code: 'scheduler-memory-unavailable' }));
       expect(detail).toMatchObject({ memoryCapacity: null, capacityUsage: { max: null } });
-      expect((await read('/scheduler/state')).memoryCapacity).toBeNull();
+      expect((await read('/scheduler/state?view=display')).memoryCapacity).toBeNull();
       expect(reads).toBe(2);
       // 在途面板读取不能占用调度读数，也不能把显示用超时传入准入逻辑。
       expect(await scheduler.refreshMemoryCapacity()).toEqual(over);
@@ -96,6 +97,22 @@ describe('真实HTTP固定授权与期限', () => {
       expect(next.warnings).toContainEqual(expect.objectContaining({ code: 'scheduler-memory-limit' }));
       expect(reads).toBe(4);
     } finally { clearTimeout(fallback); release(); }
+  });
+
+  it('执行器派发默认路径等待真实容量，显示的短超时不能排除候选执行器', async () => {
+    const capacity = { scope: 'host' as const, usedMB: 25, totalMB: 100, limitMB: 85 };
+    scheduler.setMemoryCapacityProvider(async () => {
+      await new Promise(resolve => setTimeout(resolve, 400));
+      return capacity;
+    });
+    const client = new HttpSnapshotFetcher();
+    const [candidate, display] = await Promise.all([
+      client.fetch({ host: '127.0.0.1', port: Number(new URL(base).port) } as Parameters<typeof client.fetch>[0]),
+      fetch(base + '/scheduler/state?view=display').then(r => r.json()),
+    ]);
+    expect(candidate?.memoryCapacity).toEqual(capacity);
+    expect(display.memoryCapacity).toBeNull();
+    expect(scheduler.getSnapshot().memoryCapacity).toEqual(capacity);
   });
 
   it('面板实时采样失败后下一次可以恢复', async () => {
