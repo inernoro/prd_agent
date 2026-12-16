@@ -387,8 +387,14 @@ internal static class QuickCreationBrowserPlayback
         audio.addEventListener('seeked',()=>{updateControls();paint();});
         audio.addEventListener('error',()=>{status.textContent='配音暂时无法播放';});
         seek.oninput=()=>{audio.currentTime=Number(seek.value);};
-        previous.onclick=()=>{audio.currentTime=end[sceneAt(audio.currentTime)-2]??0;};
-        next.onclick=()=>{audio.currentTime=end[sceneAt(audio.currentTime)];};
+        // 音频时钟会截去小数微秒。跳到幕内最多 1 毫秒，防止暂停时仍停在前一幕。
+        function seekScene(index){
+          if(index<0||index>=end.length)return;
+          const start=index===0?0:end[index-1];
+          audio.currentTime=index===0?0:start+Math.min(0.001,(end[index]-start)/2);
+        }
+        previous.onclick=()=>seekScene(sceneAt(audio.currentTime)-1);
+        next.onclick=()=>seekScene(sceneAt(audio.currentTime)+1);
         if(canShowCaptions)toggle.onclick=()=>{showCaptions=!showCaptions;toggle.setAttribute('aria-pressed',String(showCaptions));paint();};
         mute.onclick=()=>{
           audio.muted=!audio.muted;

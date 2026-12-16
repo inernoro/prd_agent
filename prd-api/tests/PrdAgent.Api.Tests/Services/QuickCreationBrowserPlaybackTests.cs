@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using Jint;
 using PrdAgent.Api.Services;
 using PrdAgent.Core.Models;
 using Xunit;
@@ -8,6 +9,35 @@ namespace PrdAgent.Api.Tests.Services;
 
 public sealed class QuickCreationBrowserPlaybackTests
 {
+    [Fact]
+    public void PausedPlayback_RoundTripsFractionalSceneBoundariesWithMicrosecondAudioClock()
+    {
+        // 直接执行托管播放器的时间轴和按钮回调，暂停时没有后续的时钟推进来纠正落点。
+        var html = QuickCreationBrowserPlayback.RenderSandbox(Encoding.UTF8.GetBytes("{}"));
+        var timeline = html[html.IndexOf("const end=film.scenes", StringComparison.Ordinal)
+            ..html.IndexOf("async function getScene", StringComparison.Ordinal)];
+        var controls = html[html.IndexOf("seek.oninput=", StringComparison.Ordinal)
+            ..html.IndexOf("if(canShowCaptions)toggle.onclick", StringComparison.Ordinal)];
+        using var player = new Engine();
+        player.Execute("""
+            const film={scenes:[4.649708333333334,3.511234667,3].map(durationSec=>({durationSec}))};
+            const previous={},next={},seek={};
+            let clock=0;
+            const audio={
+              get currentTime(){return clock;},
+              set currentTime(v){clock=Math.trunc(v*1e6)/1e6;}
+            };
+            """);
+        player.Execute(timeline);
+        player.Execute(controls);
+        foreach (var (button, scene) in new[] { ("next", 1), ("next", 2), ("previous", 1), ("previous", 0) })
+        {
+            player.Execute($"{button}.onclick()");
+            Assert.Equal(scene, player.Evaluate("sceneAt(audio.currentTime)").AsNumber());
+        }
+        Assert.Equal(0, player.Evaluate("audio.currentTime").AsNumber());
+    }
+
     [Fact]
     public void HostedFilm_EmbedsTheExistingPlaybackInAnOpaqueSandbox()
     {
