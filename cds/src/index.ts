@@ -4254,8 +4254,22 @@ janitorService.setRemoveFn(async id => {
   }
   try {
     const infraReconcileStartedAt = performance.now();
-    const discovered = await containerService.discoverInfraContainers();
-    const stateServices = stateService.getInfraServices();
+    // A failed docker ps says nothing about absence. Keep the two inventories
+    // independent and never expose raw command output in failure events.
+    function unavailable(kind: 'infra' | 'app') {
+      const message = (kind === 'infra' ? '基础设施' : '应用') + '容器盘点失败，保留已知状态。请核对本机 Docker 和观测执行器。';
+      console.warn('[startup-reconcile]', message);
+      activeServerEventLogStore?.record({
+        category: 'container', severity: 'warn', source: 'startup-reconcile',
+        action: kind + '.reconcile.inventory-unavailable', message,
+        details: { reason: 'docker-inventory-unavailable', scope: kind },
+      });
+    }
+    const infraDiscovery = await containerService.discoverInfraContainersWithStatus().catch(() => undefined);
+    if (!infraDiscovery?.ok) unavailable('infra');
+    const discovered = infraDiscovery?.containers ?? new Map<string, never>();
+    const stateServices = infraDiscovery?.ok ? stateService.getInfraServices() : [];
+    let infraChanged = false;
 
     for (const svc of stateServices) {
       // Phase 2 fix: discoverInfraContainers 现在用 containerName 当 key
@@ -4263,9 +4277,12 @@ janitorService.setRemoveFn(async id => {
       const found = discovered.get(svc.containerName);
       if (found) {
         // Container exists in Docker — sync status
-        svc.status = found.running ? 'running' : 'stopped';
+        const next = found.running ? 'running' : 'stopped';
+        if (svc.status !== next) infraChanged = true;
+        svc.status = next;
         discovered.delete(svc.containerName);
       } else if (svc.status === 'running') {
+        infraChanged = true;
         // State says running but container is gone — try to recreate
         console.log(`  [infra] Recreating missing container for ${svc.id}...`);
         try {
@@ -4288,7 +4305,7 @@ janitorService.setRemoveFn(async id => {
     }
 
     // All infrastructure rows, including same-named services in other projects, live in global.
-    stateService.save([{ kind: 'global' }]);
+    if (infraChanged) stateService.save([{ kind: 'global' }]);
     if (stateServices.length > 0) {
       const running = stateServices.filter(s => s.status === 'running').length;
       console.log(`  [infra] ${stateServices.length} service(s) configured, ${running} running`);
@@ -4298,16 +4315,20 @@ janitorService.setRemoveFn(async id => {
 
     // ── Discover and reconcile app containers ──
     const appReconcileStartedAt = performance.now();
-    const appDiscovery = await containerService.discoverAppContainersWithStatus();
-    const appContainers = appDiscovery.containers;
-    const branches = stateService.getAllBranches();
+    const appDiscovery = await containerService.discoverAppContainersWithStatus().catch(() => undefined);
+    if (!appDiscovery?.ok) unavailable('app');
+    const appContainers = appDiscovery?.containers ?? new Map<string, never>();
+    const local = (branch: BranchEntry) => config.mode === 'executor' || !isRemoteExecutorOwned(branch.executorId);
+    const branches = appDiscovery?.ok ? stateService.getAllBranches().filter(local) : [];
+    const changed = new Set<string>();
     let appReconciled = 0;
     const hostBootedAtMs = Date.now() - os.uptime() * 1000;
 
     for (const branch of branches) {
-      if (appDiscovery.ok && reconcileHostRebootBranch(branch, appContainers, hostBootedAtMs,
+      if (reconcileHostRebootBranch(branch, appContainers, hostBootedAtMs,
         stateService.getProjects().find((p) => p.id === branch.projectId)?.paused === true)) {
         appReconciled++;
+        changed.add(branch.id);
         activeServerEventLogStore?.record({
           category: 'container', severity: 'warn', source: 'startup-reconcile',
           action: 'branch.reconcile.host-reboot', projectId: branch.projectId, branchId: branch.id,
@@ -4315,7 +4336,7 @@ janitorService.setRemoveFn(async id => {
           details: { hostBootedAt: new Date(hostBootedAtMs).toISOString(), services: Object.keys(branch.services) },
         });
       }
-      if (appDiscovery.ok && shouldPruneDeletedBranchStartupResidue(branch, appContainers)) {
+      if (shouldPruneDeletedBranchStartupResidue(branch, appContainers)) {
         try { stateService.assertBranchStorageRemovalAllowed(branch.id); }
         catch (error) {
           console.warn(`[startup-reconcile] retaining private-storage branch ${branch.id}: ${(error as Error).message}`);
@@ -4416,7 +4437,10 @@ janitorService.setRemoveFn(async id => {
             // stopped（Cursor Bugbot Medium）。
             svc.status = 'stopped';
           }
-          if (wasStatus !== svc.status) appReconciled++;
+          if (wasStatus !== svc.status) {
+            appReconciled++;
+            changed.add(branch.id);
+          }
           appContainers.delete(key);
         } else if (svc.status === 'running') {
           // State says running but container is gone
@@ -4438,6 +4462,7 @@ janitorService.setRemoveFn(async id => {
           });
           svc.status = 'error';
           svc.errorMessage = '容器已丢失，需重新部署';
+          changed.add(branch.id);
           appReconciled++;
         }
       }
@@ -4462,7 +4487,10 @@ janitorService.setRemoveFn(async id => {
 
     let branchStatusReconciled = 0;
     for (const branch of stateService.getAllBranches()) {
+      if (!appDiscovery?.ok || !local(branch)) continue;
+      const previousError = branch.errorMessage;
       const result = reconcileBranchStatusFromServices(branch);
+      if (result.changed || previousError !== branch.errorMessage) changed.add(branch.id);
       if (!result.changed) continue;
       branchStatusReconciled++;
       activeServerEventLogStore?.record({
@@ -4486,8 +4514,9 @@ janitorService.setRemoveFn(async id => {
 
     if (appReconciled > 0 || branchStatusReconciled > 0) {
       console.log(`  [app] Reconciled ${appReconciled} app container(s), ${branchStatusReconciled} branch status(es)`);
-      stateService.save();
     }
+    // removeBranch persists its own removal and associated records.
+    if (changed.size) stateService.save(Array.from(changed, id => ({ kind: 'branches' as const, id })));
 
     const staleDispatches = reconcileStaleDeployDispatches(stateService, {
       source: 'startup-reconcile',
@@ -4513,18 +4542,22 @@ janitorService.setRemoveFn(async id => {
     // 仅扫一次（启动期），与 reconcile 容器状态那段并行处理；不影响热路径。
     let staleInFlight = 0;
     let recoveredInFlight = 0;
+    const interrupted = new Set<string>();
     const IN_FLIGHT_STATES = new Set(['building', 'starting', 'restarting', 'stopping']);
     for (const branch of stateService.getAllBranches()) {
+      if (!local(branch)) continue;
       const recoverableInterruptedError =
         branch.status === 'error'
         && typeof branch.errorMessage === 'string'
         && branch.errorMessage.includes('CDS 重启时上一次部署任务');
       if (IN_FLIGHT_STATES.has(branch.status) || recoverableInterruptedError) {
+        if (!appDiscovery?.ok && recoverableInterruptedError) continue;
+        interrupted.add(branch.id);
         const prev = branch.status;
         const serviceStatuses = Object.values(branch.services || {}).map((svc) => svc.status);
         const hasRunningService = serviceStatuses.some((status) => status === 'running');
         const hasStartingService = serviceStatuses.some((status) => status === 'starting' || status === 'building' || status === 'restarting');
-        if (hasRunningService && !hasStartingService) {
+        if (appDiscovery?.ok && hasRunningService && !hasStartingService) {
           branch.status = 'running';
           branch.errorMessage = undefined;
           branch.lastReadyAt = branch.lastReadyAt || new Date().toISOString();
@@ -4570,11 +4603,16 @@ janitorService.setRemoveFn(async id => {
         `  [boot] Converged ${staleInFlight} stale in-flight branch(es) (status=building/starting/restarting/stopping → error). ` +
         '这些分支需要重新部署。',
       );
-      stateService.save();
     }
     if (recoveredInFlight > 0) {
       console.log(`  [boot] Recovered ${recoveredInFlight} stale in-flight branch(es) because services were already running.`);
-      stateService.save();
+    }
+    if (interrupted.size) {
+      // An interrupted service can also append container log archives in global.
+      stateService.save([
+        ...Array.from(interrupted, id => ({ kind: 'branches' as const, id })),
+        ...(staleInFlight ? [{ kind: 'global' as const }] : []),
+      ]);
     }
     logStartupStage('app-reconcile', appReconcileStartedAt);
   } catch (err) {
@@ -4633,6 +4671,7 @@ janitorService.setRemoveFn(async id => {
     const appContainers = await containerService.discoverAppContainers();
     const branches = stateService.getAllBranches();
     for (const branch of branches) {
+      if (config.mode !== 'executor' && isRemoteExecutorOwned(branch.executorId)) continue;
       for (const [profileId, svc] of Object.entries(branch.services)) {
         if (svc.status !== 'running') continue;
         const key = `${branch.id}/${profileId}`;
@@ -4675,7 +4714,7 @@ janitorService.setRemoveFn(async id => {
             serverEventLogStore: activeServerEventLogStore,
             message: reason,
           });
-          stateService.save();
+          saveBranchStop(stateService, branch, 'local-stop');
         }
         if (now < att.nextAtMs) continue;
         if (att.count >= MAX_RETRIES) {
@@ -4690,7 +4729,7 @@ janitorService.setRemoveFn(async id => {
               note: `auto-restart 重试 ${MAX_RETRIES} 次仍失败，已标记 error，请手动重新部署`,
             });
           } catch { /* 辅助 */ }
-          stateService.save();
+          stateService.save([{ kind: 'branches', id: branch.id }, { kind: 'activityLogs' }]);
           continue;
         }
         let branchOperationLease: BranchOperationLease | null = null;
@@ -4771,7 +4810,7 @@ janitorService.setRemoveFn(async id => {
               });
             } catch { /* 辅助 */ }
             branchOperationLease?.assertCurrent(`auto-restart before final save ${profileId}`);
-            stateService.save();
+            stateService.save([{ kind: 'activityLogs' }]);
           } else {
             branchOperationFinalStatus = 'failed';
             att.count += 1;
@@ -4855,7 +4894,7 @@ janitorService.setRemoveFn(async id => {
         if (att.count >= MAX_RETRIES) {
           svc.status = 'error';
           svc.errorMessage = `auto-restart 检测到 crash loop:容器启动后短时间内反复崩溃,已停止重试。请检查容器日志(${svc.containerName}),常见原因:镜像 entrypoint 失败 / 环境变量缺失 / 卷权限错误`;
-          stateService.save();
+          stateService.save([{ kind: 'global' }]);
           lastSuccessfulStartMs.delete(attemptKey);
           activeServerEventLogStore?.record({
             category: 'container',
@@ -4875,7 +4914,7 @@ janitorService.setRemoveFn(async id => {
       if (att.count >= MAX_RETRIES) {
         svc.status = 'error';
         svc.errorMessage = `auto-restart 已尝试 ${MAX_RETRIES} 次仍失败,请检查容器日志(${svc.containerName})`;
-        stateService.save();
+        stateService.save([{ kind: 'global' }]);
         continue;
       }
       const startRes = await shell.exec(`docker start ${svc.containerName}`);
