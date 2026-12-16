@@ -44,7 +44,11 @@ describe('结构化任务 → 既有归档 → 绑定：真实 HTTP 闭环', () 
       if (req.header('x-test-global')) (req as any).cdsAccess = { keyId: 'fixture', access: { projects: [] } };
       next();
     });
-    app.use('/api/acceptance', createAcceptanceTasksRouter({ service: tasks }));
+    app.use('/api/acceptance', createAcceptanceTasksRouter({
+      service: tasks,
+      designActor: (req, projectId) => (req.header('x-test-project') === projectId ? 'actor-exec-1' : undefined),
+      verifyDesignTask: async () => {},
+    }));
     app.use('/api', createReportsRouter({ stateService: state }));
     server = app.listen(0, '127.0.0.1');
     await new Promise<void>((resolve) => server.once('listening', resolve));
@@ -214,5 +218,79 @@ describe('结构化任务 → 既有归档 → 绑定：真实 HTTP 闭环', () 
     expect(bound.status).toBe(200); expect(bound.body.report.verification).toBe('pending');
     const retried = await request('POST', '/api/reports', payload(source), { 'x-test-project': 'p1', 'x-forwarded-host': 'retry.example.test' });
     expect(retried.status).toBe(200); expect(retried.body.report.id).toBe(draft.id);
+  });
+
+  it('设计验收任务可归档并绑定交互 HTML 视觉报告（含人工待判），同时保持不可变与提交一致性门禁', async () => {
+    const commit = 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2';
+    const designTask = await tasks.ensureDesignTask({
+      id: 'atask_design_html_1',
+      projectId: 'p1',
+      designId: 'DSN-TEST01',
+      version: 1,
+      upgradeId: 'upg-1',
+      commit,
+      scope: 'all',
+      title: 'DSN-TEST01 V1 验收',
+      actorId: 'asker-1',
+      cases: [
+        {
+          caseId: 'flow/export', wayId: 'flow', title: '导出按钮流', module: '设计', criticality: 'core',
+          environments: ['cds'], breadcrumb: ['设计'], entryPath: '/design', preconditions: [], inputs: [],
+          steps: [{ id: 's1', action: '点击导出', expected: '弹窗显示' }],
+          assertions: [{ id: 'observed', type: 'equal', expected: 'flow-matched', description: '流程通过' }],
+          evidenceRequired: true, cleanup: 'not-required', cleanupInstructions: '', owner: 'asker-1',
+        },
+        {
+          caseId: 'human/A-01/desktop-light', wayId: 'human', title: '人工视觉确认', module: '设计', criticality: 'normal',
+          environments: ['cds'], breadcrumb: ['设计'], entryPath: '/design', preconditions: [], inputs: [],
+          steps: [{ id: 's1', action: '查看标题', expected: '层次清晰' }],
+          assertions: [{ id: 'review', type: 'review', description: '人工判定' }],
+          evidenceRequired: true, cleanup: 'not-required', cleanupInstructions: '', owner: 'asker-1',
+        },
+      ],
+    });
+    const claimed = await tasks.claim(designTask.id, 'create-visual-test-to-kb', 'actor-exec-1');
+    await tasks.submit(designTask.id, 'flow/export', claimed.leaseToken, {
+      submissionId: 'sub-flow-1',
+      evidence: [{ kind: 'image', assertionId: 'observed', commit, caption: '流程通过', url: 'https://cds.example.test/api/reports/assets/flow.png', text: 'flow-matched', marks: [{ x: 0.1, y: 0.1, w: 0.2, h: 0.2 }] }],
+    }, 'actor-exec-1');
+    await tasks.submit(designTask.id, 'human/A-01/desktop-light', claimed.leaseToken, {
+      submissionId: 'sub-human-1',
+      evidence: [{ kind: 'image', assertionId: 'review', commit, caption: '人工图', url: 'https://cds.example.test/api/reports/assets/human.png', marks: [{ x: 0.2, y: 0.2, w: 0.3, h: 0.2 }] }],
+    }, 'actor-exec-1');
+    const released = await tasks.complete(designTask.id, claimed.leaseToken, 'actor-exec-1');
+    expect(released.status).toBe('pending'); // human/* still judging
+
+    const validHtml = '<!doctype html><html data-report-template="map-acceptance-template"><body><!-- map-acceptance-template --><h1>结论</h1></body></html>';
+    const mismatchCommit = await request('POST', '/api/reports', {
+      title: '设计视觉报告', format: 'html', content: validHtml, projectId: 'p1',
+      sourceId: designTask.id, commitSha: 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef', verdict: 'pass', tier: 'L1',
+    });
+    expect(mismatchCommit.status).toBe(422);
+    expect(mismatchCommit.body.error).toBe('task_commit_mismatch');
+
+    const archived = await request('POST', '/api/reports', {
+      title: '设计视觉报告', format: 'html', content: validHtml, projectId: 'p1',
+      sourceId: designTask.id, verdict: 'conditional', tier: 'L1',
+    });
+    expect(archived.status).toBe(201);
+    expect(archived.body.report.commitSha).toBe(commit);
+    const reportId = archived.body.report.id;
+
+    const bound = await request('POST', `/api/acceptance/tasks/${designTask.id}/bind-report`, { reportId });
+    expect(bound.status).toBe(200);
+    expect(bound.body.report.id).toBe(reportId);
+    // Idempotent re-bind with same reportId succeeds; conflicting second report is rejected
+    expect((await request('POST', `/api/acceptance/tasks/${designTask.id}/bind-report`, { reportId })).status).toBe(200);
+    expect((await request('POST', `/api/acceptance/tasks/${designTask.id}/bind-report`, { reportId: 'other-report' })).status).toBe(409);
+    // Bound HTML report remains immutable
+    expect((await request('PATCH', `/api/reports/${reportId}`, { content: '<html>hack</html>' })).status).toBe(409);
+    expect((await request('DELETE', `/api/reports/${reportId}`)).status).toBe(409);
+    // Non-design task still rejects html format
+    const nonDesignHtml = await request('POST', '/api/reports', {
+      title: source.title, format: 'html', content: validHtml, projectId: 'p1',
+      sourceId: task.id, verdict: source.verdict, tier: 'L1',
+    });
+    expect(nonDesignHtml.status).toBe(422);
   });
 });

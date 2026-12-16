@@ -1,0 +1,740 @@
+#!/usr/bin/env python3
+"""CDS Design AcceptanceTask <-> create-visual-test-to-kb bridge helpers."""
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import os
+import re
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from typing import Any, Callable
+from urllib.parse import urlparse
+
+SCALE = 1_000_000
+MAX_MARKS = 32
+HEX_COMMIT_RE = re.compile(r"^[0-9a-f]{7,64}$")
+FORBIDDEN_LOCAL_HOSTS = ("localhost",)
+EVIDENCE_ALLOWED_KEYS = frozenset(
+    {"kind", "url", "assertionId", "commit", "caption", "text", "value", "marks"}
+)
+
+
+class DesignAcceptanceError(RuntimeError):
+    """Structured error raised during design task resolution, validation, or backfill."""
+
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
+def resolve_cds_cli_path(explicit_path: str = "") -> Path:
+    """Resolve cdscli.py relative to the repository/skill tree without hardcoded checkout paths."""
+    here = Path(__file__).resolve()
+    candidates = [
+        explicit_path,
+        os.environ.get("CDS_CLI_PATH", ""),
+        str(here.parents[2] / "cds" / "cli" / "cdscli.py"),
+        str(here.parents[4] / ".agents" / "skills" / "cds" / "cli" / "cdscli.py"),
+        str(Path.cwd() / ".claude" / "skills" / "cds" / "cli" / "cdscli.py"),
+    ]
+    for raw in candidates:
+        if not raw:
+            continue
+        p = Path(raw)
+        if p.is_file():
+            return p
+    raise DesignAcceptanceError(
+        "cdscli_not_found",
+        "无法定位 cdscli.py，请通过 --cds-cli 或 CDS_CLI_PATH 指定路径。",
+    )
+
+
+def run_cds_cli_json(
+    args: list[str],
+    *,
+    cds_cli: str = "",
+    cwd: str | None = None,
+    env: dict[str, str] | None = None,
+) -> Any:
+    """Run cdscli.py and parse its JSON response ({ ok, data, error })."""
+    cli_path = resolve_cds_cli_path(cds_cli)
+    cmd = [sys.executable, str(cli_path), *args]
+    proc = subprocess.run(
+        cmd,
+        cwd=cwd,
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
+    stdout = (proc.stdout or "").strip()
+    stderr = (proc.stderr or "").strip()
+    parsed: Any = None
+    if stdout:
+        try:
+            parsed = json.loads(stdout)
+        except json.JSONDecodeError:
+            parsed = None
+    if proc.returncode != 0:
+        err_msg = ""
+        err_code = "cdscli_failed"
+        if isinstance(parsed, dict):
+            err_msg = str(parsed.get("error") or parsed.get("message") or "").strip()
+            if parsed.get("code"):
+                err_code = str(parsed["code"])
+        detail = err_msg or stderr or stdout or f"exit {proc.returncode}"
+        raise DesignAcceptanceError(err_code, f"cdscli {' '.join(args)} 失败：{detail}")
+    if not isinstance(parsed, dict):
+        raise DesignAcceptanceError(
+            "cdscli_invalid_json",
+            f"cdscli {' '.join(args)} 未返回有效 JSON：{stdout[:200]}",
+        )
+    if parsed.get("ok") is False:
+        raise DesignAcceptanceError(
+            "cdscli_error",
+            str(parsed.get("error") or f"cdscli {' '.join(args)} 返回失败"),
+        )
+    return parsed.get("data", parsed)
+
+
+def _clamp(value: float, low: float, high: float) -> float:
+    return min(high, max(low, value))
+
+
+def _first_finite(mapping: dict[str, Any], keys: tuple[str, ...]) -> float | None:
+    for k in keys:
+        val = mapping.get(k)
+        if val is None or isinstance(val, bool):
+            continue
+        try:
+            num = float(val)
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(num):
+            return num
+    return None
+
+
+def normalize_mark_box(box: Any, viewport: Any) -> dict[str, float] | None:
+    """Convert a pixel box (px, py, pw, ph) relative to viewport (vw, vh) into [0, 1] mark."""
+    if not isinstance(viewport, dict):
+        return None
+    vw = _first_finite(viewport, ("width", "vw", "w"))
+    vh = _first_finite(viewport, ("height", "vh", "h"))
+    if vw is None or vh is None or vw <= 0 or vh <= 0:
+        return None
+
+    if isinstance(box, (list, tuple)) and len(box) >= 4:
+        try:
+            px, py, pw, ph = [float(box[i]) for i in range(4)]
+        except (TypeError, ValueError):
+            return None
+        if not all(math.isfinite(v) for v in (px, py, pw, ph)):
+            return None
+    elif isinstance(box, dict):
+        px = _first_finite(box, ("x", "left", "px"))
+        py = _first_finite(box, ("y", "top", "py"))
+        pw = _first_finite(box, ("w", "width", "pw"))
+        ph = _first_finite(box, ("h", "height", "ph"))
+        if None in (px, py, pw, ph):
+            return None
+        assert px is not None and py is not None and pw is not None and ph is not None
+    else:
+        return None
+
+    if pw <= 0 or ph <= 0:
+        return None
+
+    cx1 = _clamp(px, 0.0, vw)
+    cy1 = _clamp(py, 0.0, vh)
+    cx2 = _clamp(px + pw, 0.0, vw)
+    cy2 = _clamp(py + ph, 0.0, vh)
+    if cx2 <= cx1 or cy2 <= cy1:
+        return None
+
+    ix1 = max(0, min(SCALE, math.floor((cx1 / vw) * SCALE)))
+    iy1 = max(0, min(SCALE, math.floor((cy1 / vh) * SCALE)))
+    ix2 = max(0, min(SCALE, math.ceil((cx2 / vw) * SCALE)))
+    iy2 = max(0, min(SCALE, math.ceil((cy2 / vh) * SCALE)))
+    iw = ix2 - ix1
+    ih = iy2 - iy1
+    if iw <= 0 or ih <= 0:
+        return None
+
+    x = ix1 / SCALE
+    y = iy1 / SCALE
+    w = iw / SCALE
+    h = ih / SCALE
+    while iw > 0 and x + w > 1.0:
+        iw -= 1
+        w = iw / SCALE
+    while ih > 0 and y + h > 1.0:
+        ih -= 1
+        h = ih / SCALE
+
+    if not (w > 0.0 and h > 0.0 and 0.0 <= x <= 1.0 and 0.0 <= y <= 1.0 and x + w <= 1.0 and y + h <= 1.0):
+        return None
+    return {"x": x, "y": y, "w": w, "h": h}
+
+
+def normalize_marks(boxes: list[Any] | None, viewport: Any, max_marks: int = MAX_MARKS) -> list[dict[str, float]]:
+    """Normalize and deduplicate pixel boxes relative to viewport into [0, 1] marks."""
+    if not isinstance(boxes, list) or not viewport:
+        return []
+    out: list[dict[str, float]] = []
+    seen: set[tuple[float, float, float, float]] = set()
+    for box in boxes:
+        mark = normalize_mark_box(box, viewport)
+        if mark is None:
+            continue
+        key = (mark["x"], mark["y"], mark["w"], mark["h"])
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(mark)
+        if len(out) >= max_marks:
+            break
+    return out
+
+
+def validate_unit_marks(marks: Any, max_marks: int = MAX_MARKS) -> list[dict[str, float]]:
+    """Validate and sanitize pre-normalized [0, 1] marks against CDS parseDesignAnswer rules."""
+    if not isinstance(marks, list):
+        return []
+    out: list[dict[str, float]] = []
+    seen: set[tuple[float, float, float, float]] = set()
+    for row in marks:
+        if not isinstance(row, dict):
+            continue
+        try:
+            x = float(row["x"])
+            y = float(row["y"])
+            w = float(row["w"])
+            h = float(row["h"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if not all(math.isfinite(v) for v in (x, y, w, h)):
+            continue
+        if x < 0.0 or y < 0.0 or w <= 0.0 or h <= 0.0:
+            continue
+        if x + w > 1.0 or y + h > 1.0:
+            # Clamp minor overshoot cleanly instead of failing on floating-point noise.
+            if x >= 1.0 or y >= 1.0:
+                continue
+            ix = round(x * SCALE)
+            iy = round(y * SCALE)
+            iw = max(1, min(SCALE - ix, math.floor(w * SCALE)))
+            ih = max(1, min(SCALE - iy, math.floor(h * SCALE)))
+            x = ix / SCALE
+            y = iy / SCALE
+            w = iw / SCALE
+            h = ih / SCALE
+            while iw > 0 and x + w > 1.0:
+                iw -= 1
+                w = iw / SCALE
+            while ih > 0 and y + h > 1.0:
+                ih -= 1
+                h = ih / SCALE
+            if w <= 0.0 or h <= 0.0 or x + w > 1.0 or y + h > 1.0:
+                continue
+        key = (x, y, w, h)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append({"x": x, "y": y, "w": w, "h": h})
+        if len(out) >= max_marks:
+            break
+    return out
+
+
+def commits_match(expected: str, actual: str) -> bool:
+    """Return True if commits match identically or share a valid >=7-char hex prefix."""
+    a = (expected or "").strip().lower()
+    b = (actual or "").strip().lower()
+    if not a or not b:
+        return False
+    if a == b:
+        return True
+    if not (HEX_COMMIT_RE.match(a) and HEX_COMMIT_RE.match(b)):
+        return False
+    return a.startswith(b) or b.startswith(a)
+
+
+def is_program_managed_case(case: dict[str, Any]) -> bool:
+    """Mirror CDS parseDesignAnswer rules for CDS-program-managed acceptance cases."""
+    way_id = str(case.get("wayId") or "")
+    if way_id in ("visual", "mece"):
+        return True
+    if way_id == "smoke" and case.get("screenId"):
+        return True
+    for assertion in case.get("assertions") or []:
+        if (assertion.get("scoring") or assertion.get("type")) == "image":
+            return True
+    return False
+
+
+def _is_valid_evidence_url(url: str, project_id: str = "") -> bool:
+    raw = (url or "").strip()
+    if not raw:
+        return False
+    if project_id:
+        from urllib.parse import quote
+
+        prefix = f"/api/projects/{quote(project_id, safe='')}/design/artifacts/"
+        if raw.startswith(prefix) and re.match(r"^[a-z0-9-]{1,160}$", raw[len(prefix) :], re.I):
+            return True
+    try:
+        parsed = urlparse(raw)
+    except ValueError:
+        return False
+    host = (parsed.hostname or "").lower().strip("[]")
+    if parsed.scheme not in ("http", "https") or parsed.username or parsed.password:
+        return False
+    if "." not in host or host in FORBIDDEN_LOCAL_HOSTS or host.endswith((".localhost", ".local")):
+        return False
+    if re.match(r"^(127\.|10\.|0\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.)", host):
+        return False
+    if ":" in host:
+        return False
+    return True
+
+
+def _extract_entry_marks(entry: dict[str, Any]) -> list[dict[str, float]]:
+    if entry.get("marks"):
+        validated = validate_unit_marks(entry["marks"])
+        if validated:
+            return validated
+    if entry.get("pixelBoxes") and entry.get("viewport"):
+        return normalize_marks(entry["pixelBoxes"], entry["viewport"])
+    return []
+
+
+def match_entries_for_case(case: dict[str, Any], manifest: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Find manifest entries mapped to the given CDS AcceptanceCase."""
+    cid = str(case.get("caseId") or "")
+    if not cid:
+        return []
+    direct = [
+        row
+        for row in manifest
+        if row.get("caseId") == cid or (isinstance(row.get("caseIds"), list) and cid in row["caseIds"])
+    ]
+    if direct:
+        return direct
+    screen_id = case.get("screenId")
+    slot = case.get("slot")
+    if screen_id and slot:
+        slot_key = f"{screen_id}/{slot}"
+        by_slot = [row for row in manifest if row.get("slotId") in (slot_key, cid)]
+        if by_slot:
+            return by_slot
+    return []
+
+
+def build_case_submission(
+    case: dict[str, Any],
+    matched_entries: list[dict[str, Any]],
+    *,
+    locked_commit: str,
+    asset_urls: dict[str, str],
+    project_id: str = "",
+    extra_observations: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Assemble credential-free CDS AcceptanceSubmission payload ({ submissionId, evidence })."""
+    cid = str(case.get("caseId") or "")
+    if is_program_managed_case(case):
+        raise DesignAcceptanceError(
+            "program_capture_required",
+            f"检查项 {cid} 由 CDS 程序取证，不能以人工/技能答案覆盖。",
+        )
+    if not locked_commit:
+        raise DesignAcceptanceError("missing_commit", f"任务缺少锁定 commit，无法构建 {cid} 证据。")
+
+    assertions = case.get("assertions") or []
+    if not assertions:
+        raise DesignAcceptanceError("invalid_question", f"检查项 {cid} 缺少断言定义。")
+    if not matched_entries:
+        raise DesignAcceptanceError("missing_evidence", f"检查项 {cid} 没有匹配的实测截图或观测记录。")
+
+    for entry in matched_entries:
+        obs_commit = str(entry.get("commit") or "").strip()
+        if obs_commit and not commits_match(obs_commit, locked_commit):
+            raise DesignAcceptanceError(
+                "evidence_commit_mismatch",
+                f"检查项 {cid} 截图 commit ({obs_commit}) 与任务锁定 commit ({locked_commit}) 不一致。",
+            )
+
+    extra_obs = extra_observations or {}
+    evidence: list[dict[str, Any]] = []
+    for assertion in assertions:
+        aid = str(assertion.get("id") or "")
+        atype = assertion.get("scoring") or assertion.get("type")
+        entry = next((e for e in matched_entries if e.get("assertionId") == aid), matched_entries[0])
+
+        entry_name = str(entry.get("name") or "")
+        entry_path = str(entry.get("path") or "")
+        raw_url = (
+            asset_urls.get(entry_name)
+            or asset_urls.get(entry_path)
+            or entry.get("evidenceUrl")
+            or entry.get("url")
+            or ""
+        )
+        marks = _extract_entry_marks(entry)
+        warnings = [str(w) for w in (entry.get("warnings") or []) if str(w).strip()]
+        auto_failed = entry.get("automatedStatus") == "不通过" or bool(warnings) or bool(entry.get("failureEvidence"))
+        base_caption = str(entry.get("caption") or case.get("title") or cid).strip()
+        if auto_failed and entry.get("failureReason"):
+            caption = f"{base_caption}（失败：{entry['failureReason']}）"
+        elif auto_failed and warnings:
+            caption = f"{base_caption}（告警：{'; '.join(warnings[:2])}）"
+        else:
+            caption = base_caption
+        caption = caption[:1000] if caption else cid
+
+        obs_for_aid = extra_obs.get(aid) if isinstance(extra_obs.get(aid), dict) else {}
+        actual_text = entry.get("actualText")
+        if actual_text is None and "text" in obs_for_aid:
+            actual_text = obs_for_aid.get("text")
+        actual_value = entry.get("actualValue")
+        if actual_value is None and "value" in obs_for_aid:
+            actual_value = obs_for_aid.get("value")
+
+        if atype == "review":
+            if not raw_url or not _is_valid_evidence_url(str(raw_url), project_id):
+                raise DesignAcceptanceError(
+                    "missing_image",
+                    f"检查项 {cid} (review/{aid}) 缺少有效的线上截图 URL。",
+                )
+            if not marks:
+                raise DesignAcceptanceError(
+                    "missing_marks",
+                    f"检查项 {cid} (review/{aid}) 缺少 [0, 1] 归一化圈注 marks。",
+                )
+            item: dict[str, Any] = {
+                "kind": "image",
+                "assertionId": aid,
+                "commit": locked_commit,
+                "caption": caption,
+                "url": str(raw_url),
+                "marks": marks,
+            }
+            if isinstance(actual_text, str) and actual_text:
+                item["text"] = actual_text[:8000]
+            evidence.append(item)
+            continue
+
+        if atype == "equal":
+            expected = assertion.get("expected")
+            if expected is None:
+                raise DesignAcceptanceError("invalid_question", f"检查项 {cid}/{aid} 缺少锁定预期。")
+            kind = entry.get("evidenceKind") or ("image" if raw_url and _is_valid_evidence_url(str(raw_url), project_id) else "trace")
+            if kind == "image" and not (raw_url and _is_valid_evidence_url(str(raw_url), project_id)):
+                kind = "trace"
+            item = {
+                "kind": kind,
+                "assertionId": aid,
+                "commit": locked_commit,
+                "caption": caption,
+            }
+            if kind == "image":
+                item["url"] = str(raw_url)
+                if marks:
+                    item["marks"] = marks
+            if isinstance(expected, (int, float)) and not isinstance(expected, bool):
+                if actual_value is None or not math.isfinite(float(actual_value)):
+                    raise DesignAcceptanceError(
+                        "missing_value",
+                        f"检查项 {cid}/{aid} 需要数值实测结果 (actualValue)。",
+                    )
+                val_num = float(actual_value)
+                if auto_failed and val_num == float(expected):
+                    raise DesignAcceptanceError(
+                        "inconsistent_failure_value",
+                        f"检查项 {cid}/{aid} 存在自动失败告警，不能提交与预期相等的数值。",
+                    )
+                item["value"] = int(val_num) if val_num.is_integer() and isinstance(actual_value, int) else val_num
+            else:
+                if actual_text is not None:
+                    text_val = str(actual_text)
+                    if auto_failed and text_val == str(expected):
+                        text_val = f"failed: {warnings[0] if warnings else (entry.get('failureReason') or caption)}"
+                elif auto_failed:
+                    text_val = f"failed: {warnings[0] if warnings else (entry.get('failureReason') or caption)}"
+                elif entry.get("automatedStatus") == "通过" and entry.get("manualStatus") != "不通过":
+                    text_val = str(expected)
+                else:
+                    raise DesignAcceptanceError(
+                        "missing_observation",
+                        f"检查项 {cid}/{aid} 未提供 actualText 且无明确通过实测。",
+                    )
+                item["text"] = text_val[:8000]
+            evidence.append(item)
+            continue
+
+        if atype == "number":
+            if actual_value is None or isinstance(actual_value, bool):
+                raise DesignAcceptanceError("missing_value", f"检查项 {cid}/{aid} 需要有限数值 actualValue。")
+            try:
+                num_val = float(actual_value)
+            except (TypeError, ValueError) as exc:
+                raise DesignAcceptanceError("missing_value", f"检查项 {cid}/{aid} 的 actualValue 非数字。") from exc
+            if not math.isfinite(num_val):
+                raise DesignAcceptanceError("missing_value", f"检查项 {cid}/{aid} 的 actualValue 不是有限数值。")
+            kind = entry.get("evidenceKind") or ("image" if raw_url and _is_valid_evidence_url(str(raw_url), project_id) else "trace")
+            if kind == "image" and not (raw_url and _is_valid_evidence_url(str(raw_url), project_id)):
+                kind = "trace"
+            item = {
+                "kind": kind,
+                "assertionId": aid,
+                "commit": locked_commit,
+                "caption": caption,
+                "value": num_val,
+            }
+            if kind == "image":
+                item["url"] = str(raw_url)
+                if marks:
+                    item["marks"] = marks
+            if isinstance(actual_text, str) and actual_text:
+                item["text"] = actual_text[:8000]
+            evidence.append(item)
+            continue
+
+        raise DesignAcceptanceError(
+            "judge_type_unavailable",
+            f"检查项 {cid}/{aid} 使用不支持的判法类型：{atype}",
+        )
+
+    # Whitelist keys explicitly and never include leaseToken.
+    cleaned_evidence = [
+        {k: v for k, v in row.items() if k in EVIDENCE_ALLOWED_KEYS and v is not None}
+        for row in evidence
+    ]
+    digest = hashlib.sha256(
+        json.dumps(
+            {"caseId": cid, "commit": locked_commit, "evidence": cleaned_evidence},
+            sort_keys=True,
+            ensure_ascii=False,
+        ).encode("utf-8")
+    ).hexdigest()
+    return {
+        "submissionId": f"kvb-{digest[:24]}",
+        "evidence": cleaned_evidence,
+    }
+
+
+def resolve_task_context(
+    runner: Callable[[list[str]], Any],
+    *,
+    task_id: str = "",
+    design_id: str = "",
+    run_id: str = "",
+    expected_commit: str = "",
+    agent: str = "create-visual-test-to-kb",
+    claim: bool = True,
+) -> dict[str, Any]:
+    """Resolve taskId (--task-id or --design + --run), check commit consistency, and claim lease."""
+    tid = (task_id or "").strip()
+    did = (design_id or "").strip()
+    rid = (run_id or "").strip()
+    resolved_run: dict[str, Any] = {}
+
+    if not tid:
+        if not did:
+            raise DesignAcceptanceError("missing_task_ref", "请传入 --task-id 或 --design 以绑定设计验收任务。")
+        cmd = ["design", "result", did]
+        if rid:
+            cmd.extend(["--run", rid])
+        res = runner(cmd)
+        resolved_run = (res.get("run") if isinstance(res, dict) else None) or {}
+        tid = str(resolved_run.get("taskId") or (res.get("taskId") if isinstance(res, dict) else "") or "").strip()
+        if not tid:
+            raise DesignAcceptanceError(
+                "design_task_not_found",
+                f"稿件 {did}{' 轮次 ' + rid if rid else ''} 尚未锁定结构化验收任务 taskId。",
+            )
+
+    got = runner(["acceptance", "get", tid])
+    task = (got.get("task") if isinstance(got, dict) and "task" in got else got) or {}
+    if not isinstance(task, dict) or not task.get("id"):
+        raise DesignAcceptanceError("task_not_found", f"无法读取结构化验收任务 {tid}。")
+
+    locked_commit = str(task.get("commit") or "").strip()
+    if expected_commit and locked_commit and not commits_match(expected_commit, locked_commit):
+        raise DesignAcceptanceError(
+            "commit_mismatch",
+            f"实测提交 {expected_commit} 与任务 {tid} 锁定提交 {locked_commit} 不一致。",
+        )
+    run_commit = str(resolved_run.get("commit") or "").strip()
+    if run_commit and locked_commit and not commits_match(run_commit, locked_commit):
+        raise DesignAcceptanceError(
+            "commit_mismatch",
+            f"轮次提交 {run_commit} 与任务 {tid} 锁定提交 {locked_commit} 不一致。",
+        )
+
+    lease_claimed = False
+    status = str(task.get("status") or "")
+    if claim and status not in ("completed", "cancelled"):
+        claim_data = runner(["acceptance", "claim", tid, "--agent", agent or "create-visual-test-to-kb"])
+        if isinstance(claim_data, dict) and isinstance(claim_data.get("task"), dict):
+            claimed_task = claim_data["task"]
+            if not claimed_task.get("cases") and task.get("cases"):
+                claimed_task = {**claimed_task, "cases": task["cases"]}
+            task = claimed_task
+        lease_claimed = True
+
+    return {
+        "taskId": str(task["id"]),
+        "projectId": str(task.get("projectId") or ""),
+        "designId": str(task.get("designId") or did or ""),
+        "runId": str(resolved_run.get("id") or rid or ""),
+        "version": task.get("version"),
+        "commit": locked_commit,
+        "status": str(task.get("status") or ""),
+        "leaseClaimed": lease_claimed,
+        "task": task,
+    }
+
+
+def backfill_task_results(
+    runner: Callable[[list[str]], Any],
+    task: dict[str, Any],
+    manifest: list[dict[str, Any]],
+    asset_urls: dict[str, str],
+    *,
+    extra_observations: dict[str, dict[str, Any]] | None = None,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """Backfill matched manifest entries into CDS AcceptanceTask via cdscli acceptance result."""
+    tid = str(task["id"])
+    project_id = str(task.get("projectId") or "")
+    locked_commit = str(task.get("commit") or "")
+    results_map = task.get("results") or {}
+    obs_by_case = extra_observations or {}
+
+    submitted: list[dict[str, Any]] = []
+    skipped_program: list[str] = []
+    skipped_locked: list[str] = []
+    unmatched_cases: list[str] = []
+    errors: list[dict[str, str]] = []
+
+    for case in task.get("cases") or []:
+        cid = str(case.get("caseId") or "")
+        if not cid:
+            continue
+        if is_program_managed_case(case):
+            skipped_program.append(cid)
+            continue
+
+        existing = results_map.get(cid)
+        existing_status = existing.get("status") if isinstance(existing, dict) else None
+        if existing_status and existing_status not in ("not-run", "fail"):
+            skipped_locked.append(cid)
+            continue
+
+        matched = match_entries_for_case(case, manifest)
+        if not matched:
+            unmatched_cases.append(cid)
+            continue
+
+        try:
+            payload = build_case_submission(
+                case,
+                matched,
+                locked_commit=locked_commit,
+                asset_urls=asset_urls,
+                project_id=project_id,
+                extra_observations=obs_by_case.get(cid),
+            )
+        except DesignAcceptanceError as exc:
+            errors.append({"caseId": cid, "code": exc.code, "message": exc.message})
+            continue
+
+        if "leaseToken" in payload:
+            raise DesignAcceptanceError("security_violation", "内部错误：回填载荷绝不能包含 leaseToken。")
+
+        if not dry_run:
+            tmp_path = ""
+            try:
+                with tempfile.NamedTemporaryFile(
+                    mode="w", suffix=".json", prefix="cds-acc-", delete=False, encoding="utf-8"
+                ) as tf:
+                    json.dump(payload, tf, ensure_ascii=False)
+                    tmp_path = tf.name
+                runner(["acceptance", "result", tid, "--case", cid, "--file", tmp_path])
+            except DesignAcceptanceError as exc:
+                errors.append({"caseId": cid, "code": exc.code, "message": exc.message})
+                continue
+            finally:
+                if tmp_path and os.path.exists(tmp_path):
+                    os.unlink(tmp_path)
+
+        submitted.append(
+            {
+                "caseId": cid,
+                "submissionId": payload["submissionId"],
+                "evidenceCount": len(payload["evidence"]),
+            }
+        )
+
+    matched_ids = {row["caseId"] for row in submitted} | set(skipped_locked) | set(skipped_program)
+    unmatched_manifest = [
+        str(row.get("caseId"))
+        for row in manifest
+        if row.get("caseId") and str(row.get("caseId")) not in matched_ids and not any(e["caseId"] == row.get("caseId") for e in errors)
+    ]
+
+    return {
+        "taskId": tid,
+        "submitted": submitted,
+        "skippedProgram": skipped_program,
+        "skippedLocked": skipped_locked,
+        "unmatchedCases": unmatched_cases,
+        "unmatchedManifest": unmatched_manifest,
+        "errors": errors,
+    }
+
+
+def finalize_and_bind_task(
+    runner: Callable[[list[str]], Any],
+    task_id: str,
+    report_id: str,
+    *,
+    has_lease: bool = True,
+    release_on_pending: bool = True,
+) -> dict[str, Any]:
+    """Complete or release task lease and bind archived CDS reportId to taskId."""
+    lease_action = "skipped"
+    if has_lease:
+        try:
+            runner(["acceptance", "complete", task_id])
+            lease_action = "completed"
+        except DesignAcceptanceError as exc:
+            msg = f"{exc.code} {exc.message}"
+            if release_on_pending and ("questions_pending" in msg or "缺少" in msg or "task_not_running" in msg):
+                try:
+                    runner(["acceptance", "release", task_id])
+                    lease_action = "released"
+                except DesignAcceptanceError as rel_exc:
+                    if "task_not_running" in f"{rel_exc.code} {rel_exc.message}" or "lease_invalid" in f"{rel_exc.code} {rel_exc.message}":
+                        lease_action = "already-released"
+                    else:
+                        raise
+            else:
+                raise
+
+    bound = runner(["acceptance", "bind-report", task_id, "--report", report_id])
+    task = (bound.get("task") if isinstance(bound, dict) else None) or {}
+    report = (bound.get("report") if isinstance(bound, dict) else None) or task.get("report") or {}
+    return {
+        "taskId": task_id,
+        "reportId": report_id,
+        "leaseAction": lease_action,
+        "taskStatus": task.get("status"),
+        "report": report,
+    }

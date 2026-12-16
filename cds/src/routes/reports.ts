@@ -602,14 +602,34 @@ export function createReportsRouter(deps: ReportsRouterDeps): Router {
       if (sourceTask.projectId !== resolvedProjectId) {
         return res.status(403).json({ error: 'project_mismatch', message: '任务与报告必须属于同一项目' });
       }
-      if (sourceTask.status !== 'completed') {
-        return res.status(409).json({ error: 'task_not_completed', message: '请先结束本轮执行，再归档报告' });
-      }
-      const canonical = new AcceptanceTaskService(stateService).reportSource(sourceTask.id);
-      const counts = normDefectCounts(rawDefectCounts);
-      if (format !== canonical.format || cleanTitle !== canonical.title || content !== canonical.content
-        || verdict !== canonical.verdict || counts?.p0 !== canonical.defectCounts.p0 || counts?.p1 !== canonical.defectCounts.p1) {
-        return res.status(422).json({ error: 'task_report_mismatch', message: '报告与本轮结构化结果不一致，请重新生成报告后归档' });
+      if (!sourceTask.designId || format !== 'html') {
+        if (sourceTask.status !== 'completed') {
+          return res.status(409).json({ error: 'task_not_completed', message: '请先结束本轮执行，再归档报告' });
+        }
+        const canonical = new AcceptanceTaskService(stateService).reportSource(sourceTask.id);
+        const counts = normDefectCounts(rawDefectCounts);
+        if (format !== canonical.format || cleanTitle !== canonical.title || content !== canonical.content
+          || verdict !== canonical.verdict || counts?.p0 !== canonical.defectCounts.p0 || counts?.p1 !== canonical.defectCounts.p1) {
+          return res.status(422).json({ error: 'task_report_mismatch', message: '报告与本轮结构化结果不一致，请重新生成报告后归档' });
+        }
+      } else {
+        if (sourceTask.status === 'cancelled') {
+          return res.status(409).json({ error: 'task_cancelled', message: '已取消的设计验收任务不能归档报告' });
+        }
+        if (sourceTask.report) {
+          return res.status(409).json({ error: 'report_conflict', message: '该设计验收任务已绑定不可变报告，请开始新一轮验收' });
+        }
+        if (sourceTask.commit) {
+          if (!resolvedCommitSha) {
+            resolvedCommitSha = sourceTask.commit;
+          } else {
+            const expectedCommit = sourceTask.commit.toLowerCase();
+            const actualCommit = resolvedCommitSha.toLowerCase();
+            if (actualCommit !== expectedCommit && !expectedCommit.startsWith(actualCommit)) {
+              return res.status(422).json({ error: 'task_commit_mismatch', message: '报告提交 SHA 与该轮设计验收锁定提交不一致' });
+            }
+          }
+        }
       }
     }
     const templateGate = validateAcceptanceHtmlTemplate({
@@ -633,7 +653,8 @@ export function createReportsRouter(deps: ReportsRouterDeps): Router {
       }
     }
     const createReport = async () => {
-      const existing = sourceTask
+      const isDesignHtmlReport = Boolean(sourceTask?.designId && format === 'html');
+      const existing = sourceTask && !isDesignHtmlReport
         ? stateService.listAcceptanceReports(resolvedProjectId).find((report) => report.sourceId === sourceId)
         : undefined;
       // 在任务归档队列内固定结构化基址；重试和绑定共用创建时的地址，不重新解释正文链接。

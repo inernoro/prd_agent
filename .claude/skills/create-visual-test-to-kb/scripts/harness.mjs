@@ -10,7 +10,21 @@
 import { createRequire } from 'module';
 import { loadPlaywright } from './playwright-runtime.mjs';
 import { clickWithPointer, installRecordingPointer } from './recording-pointer.mjs';
-export { clickWithPointer };
+import {
+  normalizeMarkBox,
+  normalizeMarks,
+  prepareDesignTask,
+  commitsMatch,
+  classifyDesignCases,
+} from './design-acceptance.mjs';
+export {
+  clickWithPointer,
+  normalizeMarkBox,
+  normalizeMarks,
+  prepareDesignTask,
+  commitsMatch,
+  classifyDesignCases,
+};
 const require = createRequire(import.meta.url);
 let playwrightRuntime;
 function getPlaywrightRuntime() {
@@ -18,6 +32,7 @@ function getPlaywrightRuntime() {
   return playwrightRuntime;
 }
 const pageEnvironments = new WeakMap();
+const pageBoxes = new WeakMap();
 
 export function loadConfig(path) {
   return JSON.parse(require('fs').readFileSync(path, 'utf8'));
@@ -584,6 +599,12 @@ export async function shot(page, outDir, name, caption, opts = {}) {
     failureReason,
     failureSeverity,
     allowBlockingOverlay = false,
+    boxes: optBoxes,
+    caseId,
+    assertionId,
+    evidenceKind,
+    actualText,
+    actualValue,
   } = opts;
   assertOutsideRepo(outDir, '截图输出目录');
   require('fs').mkdirSync(outDir, { recursive: true });
@@ -624,6 +645,36 @@ export async function shot(page, outDir, name, caption, opts = {}) {
   }
 
   const viewport = page.viewportSize();
+  let boxViewport = viewport;
+  const rawPixelBoxes = Array.isArray(optBoxes)
+    ? optBoxes
+    : (annotated ? (pageBoxes.get(page) || []) : []);
+  let adjustedBoxes = rawPixelBoxes;
+  if (fullPage && rawPixelBoxes.length) {
+    const scrollInfo = await page.evaluate(() => ({
+      scrollX: window.scrollX || 0,
+      scrollY: window.scrollY || 0,
+      width: Math.max(document.documentElement.scrollWidth || 0, window.innerWidth || 0),
+      height: Math.max(document.documentElement.scrollHeight || 0, window.innerHeight || 0),
+    })).catch(() => null);
+    if (scrollInfo && scrollInfo.width > 0 && scrollInfo.height > 0) {
+      boxViewport = { width: scrollInfo.width, height: scrollInfo.height };
+      adjustedBoxes = rawPixelBoxes.map((b) => ({
+        ...b,
+        x: Number(b.x ?? b.left ?? b.px ?? 0) + scrollInfo.scrollX,
+        y: Number(b.y ?? b.top ?? b.py ?? 0) + scrollInfo.scrollY,
+      }));
+    }
+  }
+  const pixelBoxes = adjustedBoxes
+    .map((b) => ({
+      x: Number(b.x ?? b.left ?? b.px),
+      y: Number(b.y ?? b.top ?? b.py),
+      w: Number(b.w ?? b.width ?? b.pw),
+      h: Number(b.h ?? b.height ?? b.ph),
+    }))
+    .filter((b) => [b.x, b.y, b.w, b.h].every(Number.isFinite) && b.w > 0 && b.h > 0);
+  const marks = normalizeMarks(pixelBoxes, boxViewport);
   const touchPoints = await page.evaluate(() => Number(navigator.maxTouchPoints || 0)).catch(() => 0);
   const pageEnvironment = pageEnvironments.get(page) || {};
   const isMobile = Boolean(
@@ -718,6 +769,13 @@ export async function shot(page, outDir, name, caption, opts = {}) {
     failureSeverity: failureSeverity || undefined,
     allowBlockingOverlay: Boolean(allowBlockingOverlay),
     warnings: warnings.length ? warnings : undefined,
+    ...(pixelBoxes.length ? { pixelBoxes } : {}),
+    ...(marks.length ? { marks } : {}),
+    ...(caseId ? { caseId } : {}),
+    ...(assertionId ? { assertionId } : {}),
+    ...(evidenceKind ? { evidenceKind } : {}),
+    ...(actualText !== undefined ? { actualText } : {}),
+    ...(actualValue !== undefined && Number.isFinite(Number(actualValue)) ? { actualValue: Number(actualValue) } : {}),
   };
   shots.push(rec);
   if (warnings.length > 0) {
@@ -764,6 +822,9 @@ export function writeManifest(outDir, extra = {}) {
     target: extra.target || null,
     branch: extra.branch || null,
     commit: extra.commit || null,
+    taskId: extra.taskId || null,
+    designId: extra.designId || null,
+    runId: extra.runId || null,
     themeSupport: extra.themeSupport || null,
     timing: extra.timing || null,
     shots: shots.map((s) => ({ name: s.name, caption: s.caption, warnings: s.warnings || [] })),
@@ -807,6 +868,17 @@ export async function box(page, locator, label, { shape = 'box', color = '#22c55
   if (!el) return false;
   const rect = await el.boundingBox().catch(() => null);
   if (!rect) return false;
+  const recorded = pageBoxes.get(page) || [];
+  recorded.push({
+    x: rect.x,
+    y: rect.y,
+    w: rect.width,
+    h: rect.height,
+    label: String(label ?? ''),
+    shape,
+    color,
+  });
+  pageBoxes.set(page, recorded);
   await page.evaluate(({ r, label, shape, color }) => {
     const isCircle = shape === 'circle' || shape === 'ellipse';
     const pad = isCircle ? 13 : 4;
@@ -830,6 +902,7 @@ export async function box(page, locator, label, { shape = 'box', color = '#22c55
 }
 
 export async function clearBoxes(page) {
+  pageBoxes.delete(page);
   await page.evaluate(() => document.querySelectorAll('.__acc_box').forEach((e) => e.remove())).catch(() => {});
 }
 
@@ -837,10 +910,10 @@ export async function clearBoxes(page) {
 // locator 由调用方构造（getByRole/getByText/...），caption 写"点这里去哪"。
 // v2.2: 支持 opts.expectText 透传给 shot()，让"点这里"图也能断言页面已就绪
 // opts.shape='circle' 让"点这里"标记画成圈圈（指向单个按钮更友好）
-export async function stepClick(page, outDir, stepNo, locator, name, caption, { timeout = 10000, expectText, shape = 'circle', color = '#22c55e' } = {}) {
+export async function stepClick(page, outDir, stepNo, locator, name, caption, { timeout = 10000, expectText, shape = 'circle', color = '#22c55e', ...shotOpts } = {}) {
   await locator.first().waitFor({ state: 'visible', timeout }).catch(() => {});
   await box(page, locator, stepNo, { shape, color });
-  await shot(page, outDir, name, `步骤 ${stepNo} · ${caption}`, { expectText });
+  await shot(page, outDir, name, `步骤 ${stepNo} · ${caption}`, { expectText, ...shotOpts });
   await clearBoxes(page);
   await clickWithPointer(page, locator.first(), { timeout }).catch((e) => console.log('  stepClick 点击失败', name, e.message));
   await page.waitForTimeout(1800);
@@ -849,8 +922,8 @@ export async function stepClick(page, outDir, stepNo, locator, name, caption, { 
 // 结果/验证截图：可选框住"变化处"(toast/卡片/激活态)，序号入 caption。
 // v2.2: 支持 expectText 锁定结果断言（强烈推荐：结果图就是要证明 X 文本出现了）
 // opts.shape: 默认方框框住一片变化区域；指向单个元素时传 'circle'
-export async function stepShot(page, outDir, stepNo, name, caption, highlight, { expectText, shape = 'box', color = '#22c55e' } = {}) {
+export async function stepShot(page, outDir, stepNo, name, caption, highlight, { expectText, shape = 'box', color = '#22c55e', ...shotOpts } = {}) {
   if (highlight) await box(page, highlight, stepNo, { shape, color });
-  await shot(page, outDir, name, `步骤 ${stepNo} · ${caption}`, { expectText });
+  await shot(page, outDir, name, `步骤 ${stepNo} · ${caption}`, { expectText, ...shotOpts });
   if (highlight) await clearBoxes(page);
 }

@@ -11,19 +11,42 @@
 // 用法：PWPATH=$(npm root -g)/playwright node verify-open.mjs <url> "<标题或正文里必现的一段文字>" [最少图片数=1]
 //   例：node verify-open.mjs https://<cds-host>/r/<report-id> "SaaS空间模型" 4
 // 默认最多尝试 3 次（首试 + 2 次重试），并打印每次结果；用 VERIFY_OPEN_MAX_ATTEMPTS=1 可关闭重试。
+import { execFileSync } from 'node:child_process';
 import { createRequire } from 'module';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { resolveCdsCliPath } from './design-acceptance.mjs';
 import { isConfiguredCdsTargetHost } from './report-view.mjs';
 const require = createRequire(import.meta.url);
 const PW = process.env.PWPATH || '/opt/node22/lib/node_modules/playwright';
 const { chromium } = require(PW);
 
-const url = process.argv[2];
-const mustText = process.argv[3] || '';
-const minImg = parseInt(process.argv[4] || '1', 10);
-const extraArgs = process.argv.slice(5).map((value) => value.trim()).filter(Boolean);
+const rawArgs = process.argv.slice(2);
+function extractFlagValue(flag) {
+  const idx = rawArgs.indexOf(flag);
+  if (idx < 0) return '';
+  const val = rawArgs[idx + 1];
+  return val && !val.startsWith('--') ? val : '';
+}
+const taskId = extractFlagValue('--task-id');
+const explicitReportId = extractFlagValue('--report-id');
+const explicitCdsCli = extractFlagValue('--cds-cli');
+const positional = [];
+for (let i = 0; i < rawArgs.length; i += 1) {
+  const cur = rawArgs[i];
+  if (cur === '--task-id' || cur === '--report-id' || cur === '--cds-cli') {
+    if (rawArgs[i + 1] && !rawArgs[i + 1].startsWith('--')) i += 1;
+    continue;
+  }
+  positional.push(cur);
+}
+const url = positional[0];
+const mustText = positional[1] || '';
+const minImg = parseInt(positional[2] || '1', 10);
+const extraArgs = positional.slice(3).map((value) => value.trim()).filter(Boolean);
 const requireVideo = extraArgs.includes('--video');
 const requiredTexts = extraArgs.filter((value) => value !== '--video');
-if (!url) { console.error('用法: node verify-open.mjs <shareUrl> "<必现文字>" [最少图片数] [--video]'); process.exit(64); }
+if (!url) { console.error('用法: node verify-open.mjs <shareUrl> "<必现文字>" [最少图片数] [--video] [--task-id <taskId>] [--report-id <reportId>]'); process.exit(64); }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const maxAttempts = Math.max(1, parseInt(process.env.VERIFY_OPEN_MAX_ATTEMPTS || '3', 10) || 3);
 const retryDelayMs = Math.max(0, parseInt(process.env.VERIFY_OPEN_RETRY_DELAY_MS || '10000', 10) || 10000);
@@ -388,6 +411,46 @@ try {
   }
   if (code === 0) {
     console.log('  结论：报告可正常打开，正文、截图和内部链接交互齐全（exit 0）');
+    if (taskId) {
+      let reportId = explicitReportId;
+      if (!reportId) {
+        try {
+          reportId = new URL(url).searchParams.get('report') || '';
+        } catch {}
+      }
+      if (!reportId) {
+        console.error(`  [设计验收绑定失败] 传了 --task-id ${taskId} 但无法从 URL 解析 reportId，请补充 --report-id <id>`);
+        code = 2;
+      } else {
+        try {
+          const cliPath = resolveCdsCliPath(explicitCdsCli);
+          const pyBin = process.platform === 'win32'
+            ? (process.env.CDS_PYTHON || process.env.PYTHON || 'python')
+            : (process.env.CDS_PYTHON || process.env.PYTHON || 'python3');
+          let leaseAction = 'completed';
+          try {
+            execFileSync(pyBin, [cliPath, 'acceptance', 'complete', taskId], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+          } catch (completeErr) {
+            const msg = String(completeErr?.stderr || completeErr?.stdout || completeErr?.message || '');
+            if (msg.includes('questions_pending') || msg.includes('缺少') || msg.includes('task_not_running')) {
+              try {
+                execFileSync(pyBin, [cliPath, 'acceptance', 'release', taskId], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+                leaseAction = 'released';
+              } catch {
+                leaseAction = 'skipped';
+              }
+            } else {
+              throw completeErr;
+            }
+          }
+          execFileSync(pyBin, [cliPath, 'acceptance', 'bind-report', taskId, '--report', reportId], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+          console.log(`  设计验收绑定：task=${taskId} -> report=${reportId} (lease=${leaseAction})`);
+        } catch (bindErr) {
+          console.error(`  [设计验收绑定失败] ${String(bindErr?.stderr || bindErr?.stdout || bindErr?.message || bindErr).slice(0, 300)}`);
+          code = 2;
+        }
+      }
+    }
   } else {
     console.log('  结论：打不开、空白、截图缺失或内部链接不可用；已完成允许的重试，验收不算落地（exit 2）');
   }

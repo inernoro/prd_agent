@@ -24,10 +24,15 @@
     --manifest <harness 产出的 manifest.json：[{name,caption,path}]> \
     [--branch xxx --commit xxx --pr 922]
 """
-import argparse, json, os, subprocess, datetime, re, shutil, time, base64, tempfile, html, hashlib
+import argparse, json, os, subprocess, datetime, re, shutil, time, base64, tempfile, html, hashlib, sys
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import unquote
+
+_SCRIPT_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+import design_acceptance_bridge as _design_bridge
 
 LOCAL_DEFAULT_OUT_DIR = "/tmp/map-acceptance-local"
 REPORT_KINDS = (
@@ -3653,7 +3658,35 @@ def _resolve_folder_path(cfg, a):
     return (a.module or "").strip()
 
 
-def run_cds(cfg, a, title, report_id, body, manifest, now, tags=None, video_src=""):
+def _cds_task_runner(cds_cli="", env=None):
+    def _run(cli_args):
+        return _design_bridge.run_cds_cli_json(cli_args, cds_cli=cds_cli, env=env)
+    return _run
+
+
+def _safe_release_lease(runner, design_ctx):
+    if not design_ctx or not design_ctx.get("leaseClaimed"):
+        return
+    try:
+        runner(["acceptance", "release", design_ctx["taskId"]])
+    except Exception:
+        pass
+
+
+def run_cds(
+    cfg,
+    a,
+    title,
+    report_id,
+    body,
+    manifest,
+    now,
+    tags=None,
+    video_src="",
+    design_ctx=None,
+    cds_runner=None,
+    observations=None,
+):
     """职责分离主路：把验收报告和独立截图资产入库到 CDS 验收中心。
     报告永远按项目归类；MAP 等系统通过知识库开放协议（peer-sync）从 CDS 拉取展示。"""
     project_id = _cds_resolve_project(cfg)
@@ -3662,12 +3695,39 @@ def run_cds(cfg, a, title, report_id, body, manifest, now, tags=None, video_src=
     # 截图先入 CDS 内容寻址资产库；正文只保留不可变 HTTPS 地址。
     # 这样截图数量由证据需要决定，不再占用 10MB 文本正文额度。
     evid_parts, img_md, figure_srcs = [], {}, {}
+    asset_urls = {}
     for m in manifest:
         uri, asset = _cds_upload_asset(m["path"])
         evid_parts.append(_with_figure_anchor(m["name"], f"**{m['caption']}**\n\n![{m['caption']}]({uri})"))
         img_md[m["name"]] = f"![{m['caption']}]({uri})"
         figure_srcs[_figure_anchor(_figure_key(m["name"]))] = uri
+        if m.get("name"):
+            asset_urls[m["name"]] = uri
+        if m.get("path"):
+            asset_urls[m["path"]] = uri
         print(f"  上传截图 {m['name']} ({asset.get('sizeBytes', os.path.getsize(m['path']))}B) -> {asset.get('name', uri)}")
+
+    backfill_summary = None
+    if design_ctx and not getattr(a, "skip_design_backfill", False):
+        if cds_runner is None:
+            cds_runner = _cds_task_runner(getattr(a, "cds_cli", ""))
+        backfill_summary = _design_bridge.backfill_task_results(
+            cds_runner,
+            design_ctx["task"],
+            manifest,
+            asset_urls,
+            extra_observations=observations,
+        )
+        print(
+            f"  设计验收回填 {design_ctx['taskId']}：提交 {len(backfill_summary['submitted'])} 项，"
+            f"程序托管跳过 {len(backfill_summary['skippedProgram'])} 项，"
+            f"已锁定跳过 {len(backfill_summary['skippedLocked'])} 项，"
+            f"未匹配检查项 {len(backfill_summary['unmatchedCases'])} 项"
+        )
+        if backfill_summary["errors"]:
+            err_lines = "; ".join(f"{e['caseId']}({e['code']}): {e['message']}" for e in backfill_summary["errors"][:5])
+            raise RuntimeError(f"设计验收逐项回填失败：{err_lines}")
+
     meta = build_meta(report_id, now, "cds", a, "")
     content_md = assemble(title, body, "\n\n".join(evid_parts), meta, img_md)
     fmt = report_format(cfg, "cds")
@@ -3699,6 +3759,10 @@ def run_cds(cfg, a, title, report_id, body, manifest, now, tags=None, video_src=
         payload["branch"] = a.branch.strip()
     if (a.commit or "").strip():
         payload["commitSha"] = a.commit.strip()
+    elif design_ctx and design_ctx.get("commit"):
+        payload["commitSha"] = design_ctx["commit"]
+    if design_ctx and design_ctx.get("taskId") and not getattr(a, "skip_design_bind", False):
+        payload["sourceId"] = design_ctx["taskId"]
     pr = getattr(a, "pr", None)
     if pr:
         payload["prNumber"] = pr
@@ -3707,6 +3771,19 @@ def run_cds(cfg, a, title, report_id, body, manifest, now, tags=None, video_src=
     if not rep or not rep.get("id"):
         raise RuntimeError(f"CDS 入库失败：{json.dumps(resp, ensure_ascii=False)[:300]}")
     rid = rep["id"]
+
+    bind_summary = None
+    if design_ctx and not getattr(a, "skip_design_bind", False) and not getattr(a, "defer_bind", False):
+        if cds_runner is None:
+            cds_runner = _cds_task_runner(getattr(a, "cds_cli", ""))
+        bind_summary = _design_bridge.finalize_and_bind_task(
+            cds_runner,
+            design_ctx["taskId"],
+            rid,
+            has_lease=bool(design_ctx.get("leaseClaimed")),
+        )
+        design_ctx["leaseClaimed"] = False
+
     base = _cds_base()
     # 深链必须用 CDS 返回的**规范 id**：config 给的可能是项目 slug(如 prd-agent)，POST 时 CDS
     # 会把 slug 规范成真实 projectId，但 Reports 页按存储的 projectId 过滤；深链若写回 slug，
@@ -3721,13 +3798,29 @@ def run_cds(cfg, a, title, report_id, body, manifest, now, tags=None, video_src=
         qs.append(f"folder={link_folder}")
     qs.append(f"report={rid}")
     deeplink = f"{base}/reports?" + "&".join(qs)
-    print(json.dumps({
+    summary_obj = {
         "mode": "cds", "title": title, "report_id": report_id, "cdsReportId": rid,
         "projectId": project_id, "folderId": link_folder, "folderPath": folder_path or None,
         "format": fmt, "verdict": a.verdict, "deeplink": deeplink,
-    }, ensure_ascii=False))
+    }
+    if design_ctx:
+        summary_obj["taskId"] = design_ctx.get("taskId")
+        summary_obj["designId"] = design_ctx.get("designId") or None
+        summary_obj["runId"] = design_ctx.get("runId") or None
+        summary_obj["designCommit"] = design_ctx.get("commit") or None
+    if backfill_summary is not None:
+        summary_obj["designBackfill"] = backfill_summary
+    if bind_summary is not None:
+        summary_obj["designBind"] = bind_summary
+    elif design_ctx and getattr(a, "defer_bind", False):
+        summary_obj["designBind"] = {"status": "deferred-until-verify-open", "taskId": design_ctx.get("taskId"), "reportId": rid}
+    print(json.dumps(summary_obj, ensure_ascii=False))
     print("\n===== 验收归档完成 · CDS 验收中心 =====")
     print("直达深链（CDS 登录态可达，按项目+文件夹归类）：" + deeplink)
+    if bind_summary is not None:
+        print(f"设计验收关联：task={bind_summary['taskId']} -> report={bind_summary['reportId']} (lease={bind_summary['leaseAction']})")
+    elif design_ctx and getattr(a, "defer_bind", False):
+        print(f"设计验收待绑定：请运行 verify-open.mjs --task-id {design_ctx['taskId']} 完成线上开页核验并自动绑定 {rid}")
     print("说明：报告已入 CDS（验收能力的唯一归属）；MAP 等系统通过知识库开放协议从 CDS 拉取展示，无需另建验收知识库。")
 
 
@@ -4680,7 +4773,19 @@ def main():
         action="store_true",
         help="显式生成仓库外本地诊断草稿；要求 report.mode=local，产物不得交付或标记验收完成",
     )
+    ap.add_argument("--task-id", default="", help="绑定 CDS 设计验收结构化任务 AcceptanceTask ID")
+    ap.add_argument("--design", default="", help="绑定 CDS 设计稿编号 (DSN-*)，配合 --run 自动解析 taskId")
+    ap.add_argument("--run", default="", help="设计验收轮次编号 (RUN-*)，与 --design 一起使用")
+    ap.add_argument("--cds-cli", default="", help="cdscli.py 路径（缺省按仓库相对路径自动定位）")
+    ap.add_argument("--design-agent", default="create-visual-test-to-kb", help="领取设计验收任务租约的智能体名称")
+    ap.add_argument("--observations", default="", help="可选：按 caseId/assertionId 提供实测 text/value 的 JSON 文件")
+    ap.add_argument("--skip-design-backfill", action="store_true", help="跳过逐项 acceptance result 回填（仅绑定报告）")
+    ap.add_argument("--skip-design-bind", action="store_true", help="跳过报告绑定到任务（仅回填与建报告）")
+    ap.add_argument("--defer-bind", action="store_true", help="将 bind-report 推迟到 verify-open.mjs 线上核验通过后执行")
     a = ap.parse_args()
+
+    if a.run and not (a.design or a.task_id):
+        ap.error("--run 需要与 --design 一起传入")
 
     cfg = json.load(open(a.config))
     # 验收完成态只有 CDS 在线报告。local / doc-store 不能通过正式归档入口，
@@ -4690,6 +4795,8 @@ def main():
         execution_mode = resolve_report_execution_mode(mode, a.local_diagnostic)
     except ValueError as error:
         raise SystemExit(str(error)) from error
+    if (a.task_id or a.design) and execution_mode != "cds":
+        raise SystemExit("[归档拒绝] --task-id / --design 设计验收绑定只支持 report.mode=cds。")
     video_src = ""
     if a.video:
         if execution_mode != "cds" or report_format(cfg, "cds") != "html":
@@ -4722,15 +4829,54 @@ def main():
 
     preview = (cfg.get("previewUrlOverride") or "").strip()
 
+    design_ctx = None
+    cds_runner = None
+    observations = None
+    if getattr(a, "observations", ""):
+        observations = json.load(open(a.observations, encoding="utf-8"))
+
     try:
         if execution_mode == "local":
             run_local(cfg, a, title, report_id, body, manifest, now, tags)
             return
-        run_cds(cfg, a, title, report_id, body, manifest, now, tags, video_src=video_src)
+        if a.task_id or a.design:
+            cds_runner = _cds_task_runner(a.cds_cli)
+            need_lease = not (a.skip_design_backfill and (a.skip_design_bind or a.defer_bind))
+            design_ctx = _design_bridge.resolve_task_context(
+                cds_runner,
+                task_id=a.task_id,
+                design_id=a.design,
+                run_id=a.run,
+                expected_commit=(a.commit or "").strip(),
+                agent=a.design_agent,
+                claim=need_lease,
+            )
+            if not (a.commit or "").strip() and design_ctx.get("commit"):
+                a.commit = design_ctx["commit"]
+            existing_report = (design_ctx.get("task") or {}).get("report")
+            if existing_report and existing_report.get("id") and not a.skip_design_bind:
+                raise RuntimeError(
+                    f"设计验收任务 {design_ctx['taskId']} 已绑定不可变报告 {existing_report['id']}，不能重复绑定。"
+                )
+        run_cds(
+            cfg,
+            a,
+            title,
+            report_id,
+            body,
+            manifest,
+            now,
+            tags,
+            video_src=video_src,
+            design_ctx=design_ctx,
+            cds_runner=cds_runner,
+            observations=observations,
+        )
     except Exception as e:
+        _safe_release_lease(cds_runner, design_ctx)
         import sys as _sys
         print("\n[归档失败] 写库未完成（常见原因：预览环境 524 / 容器重启 / API 不可达）。")
-        print("  原因：" + str(e)[:200])
+        print("  原因：" + str(e)[:300])
         print("  报告正文与截图已就绪；待预览环境稳定后用同样命令重跑即可（生成新 report_id）。")
         _sys.exit(3)
 

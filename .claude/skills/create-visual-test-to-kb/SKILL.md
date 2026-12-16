@@ -353,11 +353,70 @@ curl -sSLo /tmp/acceptance-scenario-orchestrator.zip "$PRD_AGENT_BASE/api/offici
    - **截图回读必须显式写进报告**:截图后不仅要自己看一眼,还要在报告里增加「截图回读检查」表,逐图记录是否截歪、是否加载完成、是否空白、问题是否入镜。发现缓慢加载/半截/空白但不是目标缺陷时,必须重拍;如果空白正是目标缺陷,要在图上框出空白区域并在回读表中说明。
 4. **归档(默认进 CDS 验收中心,职责分离)**:`python3 scripts/archive_report.py --config acceptance.config.json --target "<目标>" --report-kind "<验收前缀>" --title-focus "<重点对象>" --report-date "<YYYY-MM-DD>" --module "<模块>" --feature "<功能>" --type "<新增功能|优化|修复>" --verdict <pass|conditional|fail> --tier <L0|L1|L2> --report-md <正文.md> --manifest <outDir>/manifest.json [--branch --commit --pr]`。
    - **归属唯一:CDS**。验收能力归 CDS(平台自带、按项目分类、证据链内置);技能**不再分流到 MAP 知识库**——MAP 等系统通过知识库开放协议(peer-sync)从 CDS 拉取展示。`report.mode` 缺省=`cds`;`local` 仅为排障草稿模式，不产生可交付验收报告;`doc-store` 仅向后兼容(需 config 显式保留)。详见 `../cds/reference/acceptance-reports.md`。
+   - **设计稿结构化账本联动（`--task-id` / `--design`）**：归档设计稿验收时传入 `--task-id <taskId>` 或 `--design <DSN-*> --run <RUN-*>`，自动领取租约、将归一化 `[0, 1]` `marks` 与证据回填到每个可查检查项，再创建 HTML 报告并调用 `cdscli acceptance bind-report` 完成双向绑定（详见下节）。
    - **交互 HTML 默认**:正文保留 `{{IMG:name}}`/`{{EVIDENCE}}` 结构作为 Markdown 写作源,归档脚本默认转成 `format=html` 交互报告（首屏大图/表格筛选/章节折叠/图号放大）。归档时先把每张截图上传到 CDS report assets,再把正文占位符替换为不可变 URL。10MB 仅是文本/HTML 正文的安全上限,不得通过删减必要截图来迁就该限制。CDS 鉴权走 env `CDS_HOST` + (`CDS_PROJECT_KEY` 或 `AI_ACCESS_KEY`)。仅在下游明确要求 Markdown 时把 config `report.format` 改为 `md`。
    - **按项目 + 文件夹归类(文件夹归类是默认行为,不是可选项)**:报告永远带 projectId(config.report.cdsProjectId > env CDS_PROJECT_ID > config.project);文件夹三级解析 `--folder-path`('/'分隔可嵌套,如 `每日验收/2026-07`) > `config.report.cdsFolder` > `--module` 自动归类——三者都空才落项目根,所以只要按规范传了 `--module`,报告就不会散在根上(2026-07-10 用户反馈 54 份报告大半未归类,由此固化)。服务端在项目作用域内按名 find-or-create,不会跨项目串文件夹。`--verdict/--tier/--branch/--commit/--pr` 作为元数据 + E1 部署上下文 stamp 进报告(看板/跨系统/PR 回写都靠这些)。
    - **命名固定结构**(用户定 2026-07-23):标题 = `{验收前缀} · {重点对象} · {目标日期}`。前缀只允许 `功能验收`、`每日验收`、`PR验收`、`Commit验收`、`分支验收`、`缺陷复测`、`视觉回归`、`发布验收`、`规范演练`。复杂验收必须显式传 `--report-kind/--title-focus/--report-date`；每日验收的日期是被验收自然日。项目和状态等信息走 CDS 元数据，不靠标题表达。
    - **必给地址**:收尾必打印「验收归档完成 · CDS 验收中心」块 + `/reports?project=&folder=&report=` 直达深链——每次归档都有一个可达地址交付,绝不静默。
 5. **归档后自查能否打开(强制,创建≠能看)**:拿到可达链接后**必须**跑 `PWPATH=$(npm root -g)/playwright node scripts/verify-open.mjs <url> "<标题里必现的一段>" <最少图片数>`。它 headless 打开真页面断言报告渲染(标题 + 正文 + 截图)，并扫描全部 `href="#..."` 是否唯一对应正文目标，再以真实点击核对当前视口可见链接的章节滚动;默认**最多尝试 3 次**(首试 + 2 次重试),吸收 CDS/Cloudflare/预览网关的偶发抖动和图片慢加载。CDS 直达深链是登录态(headless 需带 CDS 会话或用 `cds/cli/acceptance` proxyroute harness 打开);**匿名分享链 `/r/<token>`(E6)无需登录,headless 可直接断言——首选**。**重试不能抹掉首试失败**:若第 1 次失败、第 2/3 次通过,报告必须记录「第一次结果 / 重试动作 / 最终通过次数 / 最终判定」,并标为链路风险;**exit 0 = 真能看且内部链接能跳转**才算交付完成,**exit 2 = 空白/打不开/截图缺失/内部链接不可用 → 重新推送验收**(重跑第 4 步,生成新 report_id)。杜绝"建了条目但点开空白或能看不能点"流到用户手里。
+
+## 对接 CDS 设计稿结构化验收账本（DSN-* / AcceptanceTask）
+
+当本次验收来自 CDS《设计》模块的锁定轮次（`DSN-*` 验收页签 / `AcceptanceTask`）时，保持独立视觉报告向后兼容的同时，按三步完成账本闭环（服务端仅负责存与取及五条门禁：**项不漏、证据齐、提交一致、查判分离、项未篡改**，由本技能负责取证与结构化回填）：
+
+1. **绑定任务与租约校验（`scripts/design-acceptance.mjs`）**：
+   - 支持传 `--task-id <taskId>`，或传 `--design <DSN-*> [--run <RUN-*>]`（自动调用 `cdscli design result` 解析 `run.taskId` 与 `run.commit`）。
+   - 调用 `cdscli acceptance get <taskId>` 读取锁定的 `commit` 与 `cases[]`，校验实测 `--commit` 与锁定 `commit` 一致（不一致立即阻断），并调用 `cdscli acceptance claim <taskId>` 领取租约（`leaseToken` 仅保存在仓库忽略目录 `.cds/acceptance-leases/<taskId>.json`，绝不写入任何 JSON 载荷）。
+   - 自动区分检查项归属：可回填项（`flow/*`、`regress/*`、`human/*` 及项目自定义判法）由本技能提交；程序托管项（`visual/*`、`mece/*`、`smoke/<screenId>`、`compare/*` 及 `type=image` 项）保留给 CDS 程序取证，避免触发 `program_capture_required`。
+2. **圈注像素框转 `0..1` 归一化 `marks` 与逐项回填**：
+   - 在浏览器 driver 中使用 `box()` / `stepClick()` / `stepShot()` 或在单图工具 `annotate.mjs` 中传入 `--marks-out <json>`，自动把目标包围盒 `(px, py, pw, ph)` 相对视口 `(vw, vh)` 裁剪并量化为严格满足 `0 <= x,y <= 1`、`w > 0`、`h > 0`、`x + w <= 1`、`y + h <= 1` 的 `marks: [{ x, y, w, h }]` 写入 `manifest.json`。
+   - manifest 条目通过 `caseId`（或 `caseIds`、`slotId`）关联 `cases[]`，可选带 `assertionId`、`evidenceKind`、`actualText`（`equal` 断言实测文本）、`actualValue`（`number` 或数字型 `equal` 断言实测数值），也可通过 `--observations <json>` 传按 `caseId -> assertionId` 组织的观测值。
+   - `archive_report.py` 先将截图上传到 `/api/reports/assets` 取得不可变 HTTPS URL，由 `scripts/design_acceptance_bridge.py` 组装**无凭据** `AcceptanceSubmission`（仅 `{ submissionId, evidence: [...] }`，每个 `AcceptanceEvidence` 仅含 `kind`、`url`、`assertionId`、`commit`、`caption`、`text`、`value`、`marks`）并逐项调用 `cdscli acceptance result <taskId> --case <caseId> --file <tmp.json>`。
+   - 严格查判分离：`human/*`（`review` 判法）仅提交带 `url` 与非空 `marks` 的图片证据，进入 `judging` 状态由评审人独立判定，不预填通过/不通过结论。
+3. **正式报告归档与双向绑定（`archive_report.py` + `verify-open.mjs`）**：
+   - **一步模式（默认）**：`archive_report.py` 回填检查项后以 `sourceId=<taskId>`、`commitSha=<lockedCommit>` 归档交互 HTML 报告获得 `cdsReportId`，随后自动调用 `cdscli acceptance complete <taskId>`（若存在 `judging` / 未运行程序项触发 `questions_pending`，则安全退回 `cdscli acceptance release <taskId>`）并调用 `cdscli acceptance bind-report <taskId> --report <cdsReportId>`，随后运行 `verify-open.mjs` 验证页面与内部链接可打开。
+   - **两段严格模式（先开页验真再绑定）**：归档时传 `--defer-bind` 生成报告与 `cdsReportId`，再在 `verify-open.mjs` 传入 `--task-id <taskId>`，待 `/reports` 页面实际渲染、图片解码与内部链接点击全部通过后，再执行 `complete`/`release` 与 `bind-report`。
+   - **向后兼容**：不传 `--task-id` 与 `--design` 时，完整保留原有独立视觉报告取证、准入与 CDS 归档行为。
+
+### 命令用法与载荷契约
+
+```bash
+SKILLS_ROOT=$(for h in .claude .agents; do [ -d "$h/skills" ] && { echo "$h/skills"; break; }; done)
+SKILL="$SKILLS_ROOT/create-visual-test-to-kb"
+
+# (1) 解析并领取设计验收任务（读取锁定 commit 与可回填 cases[]）
+node "$SKILL/scripts/design-acceptance.mjs" prepare --design DSN-0E5D8912 --run RUN-001 --commit "$(git rev-parse HEAD)"
+
+# (2) 可选：单张页面标注并导出 0..1 归一化 marks
+PWPATH=$(npm root -g)/playwright node "$SKILL/scripts/annotate.mjs" \
+  --url "https://<preview-host>/design" --out /tmp/acc_shots/human-shot.png \
+  --boxes '[{"sel":"[data-action=\"export\"]","n":"1","label":"确认导出按钮视觉层级","shape":"circle"}]' \
+  --case-id "human/A-02/desktop-light" --marks-out /tmp/acc_shots/human-shot.marks.json
+
+# (3) 一步完成逐项回填、HTML 归档、完成/释放租约与 bind-report（或加 --defer-bind 交由 verify-open 绑定）
+python3 "$SKILL/scripts/archive_report.py" \
+  --config "$SKILL/acceptance.config.json" \
+  --design DSN-0E5D8912 --run RUN-001 \
+  --target "DSN-0E5D8912 结构化视觉验收" \
+  --report-kind "功能验收" --title-focus "设计验收" --report-date "2026-12-16" \
+  --module "设计工作区" --verdict pass --tier L1 \
+  --report-md /tmp/report_body.md --manifest /tmp/acc_shots/manifest.json \
+  --defer-bind
+
+# (4) 线下/线上开页核验并通过后触发 bind-report（使用 --defer-bind 时）
+PWPATH=$(npm root -g)/playwright node "$SKILL/scripts/verify-open.mjs" \
+  "https://<cds-host>/reports?project=<pid>&report=<reportId>" "设计验收" 1 --task-id "<taskId>"
+```
+
+**字段契约清单**：
+
+| 字段 / 结构 | 约束 | 说明 |
+|---|---|---|
+| `manifest[].marks` | `[{ x, y, w, h }]`，均为有限浮点数，满足 `0 <= x,y <= 1`、`w,h > 0`、`x+w <= 1`、`y+h <= 1` | 由 `box()` / `stepClick()` / `stepShot()` / `annotate.mjs` 自动归一化 |
+| `manifest[].caseId` | `flow/*`、`regress/*`、`human/*` 或自定义判法 ID | 建立截图与 `AcceptanceCase` 的显式映射（也可配 `caseIds` 或 `slotId`） |
+| `manifest[].actualText` / `actualValue` | 实测观测文本或有限数值 | `equal` / `number` 断言回填值；`review` 禁止预填通过/不通过 |
+| `AcceptanceSubmission` | 仅 `{ submissionId, evidence }`，严禁包含 `leaseToken`、`status`、`passed`、`verdict` | 租约由 `cdscli.py` 从 `.cds/acceptance-leases/<taskId>.json` 注入 |
+| `AcceptanceEvidence` | 允许键：`kind` (`image`\|`trace`\|`artifact`)、`url`、`assertionId`、`commit`、`caption`、`text`、`value`、`marks` | `commit` 必须等于 `task.commit`；`url` 必须为公开 HTTPS 资产地址或项目设计附件路径 |
 
 ## 端到端示例(照抄即可)
 
@@ -410,10 +469,12 @@ python3 $SKILL/scripts/archive_report.py --config $SKILL/acceptance.config.json 
 | `../acceptance-test-design/scripts/daily_scope.py` | 每日范围盘点:目标日期 commit、模块、高风险标签、open PR、未发布分支;输出 JSON/Markdown | 每日/昨日自动验收第一步 |
 | `templates/zz-report.md` | **默认** ZZ 照做风骨架(全大标题 + 一句话一步 + `{{IMG:}}` 逐步配图) | 写报告时(首选) |
 | `templates/report-template.md` | 旧版九段骨架(速览卡 + 九段 + 用例表 + `{{EVIDENCE}}` 集中证据) | 要集中证据段时 |
-| `scripts/harness.mjs` | 模拟人类浏览器 helper(点击导航/截图/主题 + ZZ 画框 stepClick/stepShot/box) | 写 driver 时 |
-| `scripts/annotate.mjs` | 通用「框选重点」工具:一条命令对任意页面按 selector/坐标画框+标签再截图(--login/--mobile/--click) | 发任何指向性截图前(§B2 硬要求) |
-| `scripts/archive_report.py` | 配置驱动归档(默认 cds:Markdown 写作源 → 交互 HTML → POST /api/reports,按项目+文件夹归类,带 verdict/部署上下文;local 仅排障草稿;doc-store 向后兼容) | 归档时 |
-| `scripts/verify-open.mjs` | 打开报告并核对可见链接。标准报告逐张检查证据卡片、地址、正文图片和返回列表 | 归档后(强制) |
+| `scripts/harness.mjs` | 模拟人类浏览器 helper(点击导航/截图/主题 + ZZ 画框 stepClick/stepShot/box，自动生成 `0..1` `marks`) | 写 driver 时 |
+| `scripts/annotate.mjs` | 通用「框选重点」工具:一条命令对任意页面按 selector/坐标画框+标签再截图(--login/--mobile/--click/--marks-out) | 发任何指向性截图前(§B2 硬要求) |
+| `scripts/design-acceptance.mjs` | Node 侧设计验收任务解析与 `marks` 归一化(`--task-id`/`--design`/`--run`、`cdscli` 租约领取与 commit 核对) | 联动 CDS 设计验收任务时 |
+| `scripts/design_acceptance_bridge.py` | Python 侧 `AcceptanceEvidence` 构建、`0..1` `marks` 校验、`acceptance result` 回填与 `bind-report` 串联 | 维护回填或独立测试时 |
+| `scripts/archive_report.py` | 配置驱动归档(支持 `--task-id`/`--design` 逐项回填与 `bind-report`；默认 cds:HTML 交互报告；local 仅排障草稿) | 归档时 |
+| `scripts/verify-open.mjs` | 打开报告并核对可见链接。支持 `--task-id` 在开页验真通过后执行 `complete`/`release` + `bind-report` | 归档后(强制) |
 | `../cds/reference/acceptance-reports.md` | CDS 验收中心:报告/文件夹 API、cdscli report 命令、取证管线、深链格式、10MB/份压图注意 | 归档到 CDS 时 |
 | `acceptance.config.json` | 项目配置(预览域名/登录/CDS 项目与文件夹/截图);跨仓库改这个 | 接新仓库时 |
 
