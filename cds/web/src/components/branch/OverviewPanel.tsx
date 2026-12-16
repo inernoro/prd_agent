@@ -2105,7 +2105,7 @@ export function OverviewPanel({
             ))}
           </div>
         ) : null}
-        {services.length > 0 ? (
+        {services.length > 0 && (anyRunning || transitioning || badServices.length > 0) ? (
           <div className="space-y-2 border-t border-[hsl(var(--hairline))] pt-2.5" data-testid="kpi-services-strip">
             <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
               <span className="font-medium text-foreground/85">首屏服务矩阵（单点直达容器日志与运行时操控）</span>
