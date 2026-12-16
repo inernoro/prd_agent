@@ -473,6 +473,28 @@ describe('Design Framework MCP Code Template & Compliance Validator', () => {
     const createdPayload = JSON.parse(personalBoardRes.content[0].text);
     expect(createdPayload.visibility).toBe('personal');
     expect(createdPayload.ownerId).toBe('u-reader');
+
+    // Creating agent retains full mutation and list visibility on the member-assigned board
+    const pushAssignedFrameRes = await callTool('cds_board_put_frame', {
+      boardId: createdPayload.boardId,
+      code: '1a',
+      title: '代生成首屏方案',
+      html: '<!doctype html><html lang="zh-CN"><body><main>代生成画面</main></body></html>',
+      note: {
+        title: '1a 方案说明',
+        definition: '智能体代成员生成的个人画板画面',
+        approach: '创建后继续推入画框与便签',
+        tradeoff: '无',
+      },
+    });
+    expect(pushAssignedFrameRes.isError).toBe(false);
+    expect(JSON.parse(pushAssignedFrameRes.content[0].text).frameCount).toBe(1);
+
+    const listAssignedRes = await callTool('cds_board_list', {});
+    expect(listAssignedRes.isError).toBe(false);
+    expect(JSON.parse(listAssignedRes.content[0].text).boards.map((b: { id: string }) => b.id)).toContain(
+      createdPayload.boardId,
+    );
   });
 
   it('reports adoptedVersion: null for unadopted frameworks and reads activeTier from adopted revision rather than unadopted draft', () => {

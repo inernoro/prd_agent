@@ -412,6 +412,60 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
     expect(sharedList.map(b => b.id)).toEqual(['BRD-9F2A']);
     expect(sharedList[0].teamLabel).toBe('前端体验组');
 
+    // Read-only non-owner cannot mint unauthenticated public share links on someone else's team board, while team member with write permission can
+    currentActor = readerActor;
+    const forbiddenPublicShare = await fetch(`${api}/boards/BRD-9F2A/shares`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ expiresInHours: 24 }),
+    });
+    expect(forbiddenPublicShare.status).toBe(403);
+    expect((await forbiddenPublicShare.json()).error).toBe('board_owner_required');
+
+    currentActor = otherWriterActor;
+    const allowedTeamShare = await fetch(`${api}/boards/BRD-9F2A/shares`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ expiresInHours: 24 }),
+    });
+    expect(allowedTeamShare.status).toBe(201);
+
+    // Dynamic design reference (tags: ['board:BRD-...']) automatically treats a personal board as team-editable on server mutations
+    const dynService = new DesignBoardService(new InMemoryBoardRevisionStore(), {
+      readDesigns: async () => [
+        {
+          id: 'DSN-99AA01',
+          projectId,
+          comments: [],
+          runs: [],
+          versions: [
+            {
+              version: 1,
+              title: '引用个人画板的正式稿',
+              sourceCommit: 'c'.repeat(40),
+              sha256: '2'.repeat(64),
+              prototypeId: 'p-1',
+              createdAt: '2026-12-17T00:00:00.000Z',
+              publisher: { id: 'u-lin', label: '林岚' },
+              note: '关联画板: BRD-DYN1',
+              screens: [],
+              acceptance: [],
+              rationale: '',
+              spec: {},
+              tags: ['board:BRD-DYN1'],
+              decisionIds: [],
+              resolves: {},
+            },
+          ],
+        },
+      ],
+    });
+    await dynService.create(projectId, writerActor, { id: 'BRD-DYN1', title: '被正式稿动态引用的画板' });
+    const dynUpdated = await dynService.update(projectId, otherWriterActor, 'BRD-DYN1', {
+      title: '团队成员协同修订被正式稿引用的画板',
+    });
+    expect(dynUpdated.board.title).toBe('团队成员协同修订被正式稿引用的画板');
+
     currentActor = stewardActor;
     const okDelete = await fetch(`${api}/boards/BRD-9F2A`, { method: 'DELETE' });
     expect(okDelete.status).toBe(200);

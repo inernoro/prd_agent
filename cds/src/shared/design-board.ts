@@ -166,8 +166,9 @@ export function isBoardOwnedByActor(
   actorId?: string,
 ): boolean {
   if (!actorId) return false;
-  const effectiveOwner = board.ownerId?.trim() || board.author.id;
-  return effectiveOwner === actorId;
+  const assignedOwner = board.ownerId?.trim();
+  if (assignedOwner && assignedOwner === actorId) return true;
+  return board.author.id === actorId;
 }
 
 export function isBoardVisibleInActorList(
@@ -204,6 +205,21 @@ export function canActorMutateBoard(
     isBoardOwnedByActor(board, actor.id) ||
     effectiveBoardVisibility(board) === 'team' ||
     isAgentAuthoredBoard(board)
+  );
+}
+
+export function canActorShareBoard(
+  board: Pick<
+    DesignBoardEntry,
+    'author' | 'ownerId' | 'visibility' | 'referencedByDesignId' | 'referencedByDesignIds' | 'promotedDesignKey'
+  >,
+  actor: { id?: string; steward?: boolean; permissions?: readonly string[] },
+): boolean {
+  if (!canActorMutateBoard(board, actor)) return false;
+  return (
+    Boolean(actor.steward) ||
+    isBoardOwnedByActor(board, actor.id) ||
+    Boolean(actor.permissions?.includes('write'))
   );
 }
 

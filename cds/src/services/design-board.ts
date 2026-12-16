@@ -10,6 +10,7 @@ import {
   buildW3cDesignTokensJson,
   canActorManageBoardOwnership,
   canActorMutateBoard,
+  canActorShareBoard,
   effectiveBoardVisibility,
   isBoardOwnedByActor,
   isBoardVisibleInActorList,
@@ -138,13 +139,38 @@ function requireFormalDesignWrite(actor: DesignActor) {
   }
 }
 
-function requireBoardMutation(board: DesignBoardEntry, actor: DesignActor) {
+function requireBoardMutation(
+  board: DesignBoardEntry,
+  actor: DesignActor,
+  knownDesigns: readonly DesignEntry[] = [],
+) {
   requireRead(actor);
-  if (!canActorMutateBoard(board, actor)) {
+  const effectiveBoard = knownDesigns.length
+    ? attachBoardDesignReferences([board], knownDesigns)[0]
+    : board;
+  if (!canActorMutateBoard(effectiveBoard, actor)) {
     rejectPlanning(
       403,
       'board_owner_required',
       '此画板为个人画板，仅创建者或归属人可修改；可复制为自己的个人画板后自由编辑',
+    );
+  }
+}
+
+function requireBoardSharePermission(
+  board: DesignBoardEntry,
+  actor: DesignActor,
+  knownDesigns: readonly DesignEntry[] = [],
+) {
+  requireRead(actor);
+  const effectiveBoard = knownDesigns.length
+    ? attachBoardDesignReferences([board], knownDesigns)[0]
+    : board;
+  if (!canActorShareBoard(effectiveBoard, actor)) {
+    rejectPlanning(
+      403,
+      'board_owner_required',
+      '只有画板创建者、归属人或具备写入权限的团队成员可以创建或吊销公开分享链接',
     );
   }
 }
@@ -1178,16 +1204,20 @@ export class DesignBoardService {
     requireRead(actor);
     const boardId = normalizeBoardId(rawBoardId);
     const body = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>;
+    const knownDesigns = this.deps.readDesigns ? await this.deps.readDesigns(projectId, actor).catch(() => []) : [];
     const receipt = await this.mutate(projectId, actor, body.requestId, { boardId, ...body }, (state, now) => {
       const existing = state.boards.get(boardId);
       if (!existing) rejectPlanning(404, 'board_not_found', `未找到自由画板 ${boardId}`);
       const current = existing!;
-      requireBoardMutation(current, actor);
+      requireBoardMutation(current, actor, knownDesigns);
       const canManageOwnership = canActorManageBoardOwnership(current, actor);
+      const currentEffectiveVis = effectiveBoardVisibility(
+        knownDesigns.length ? attachBoardDesignReferences([current], knownDesigns)[0] : current,
+      );
       if (
         !canManageOwnership &&
         body.visibility !== undefined &&
-        body.visibility !== (current.visibility ?? effectiveBoardVisibility(current))
+        body.visibility !== (current.visibility ?? currentEffectiveVis)
       ) {
         rejectPlanning(
           403,
@@ -1371,11 +1401,12 @@ export class DesignBoardService {
       }
     }
 
+    const knownDesigns = this.deps.readDesigns ? await this.deps.readDesigns(projectId, actor).catch(() => []) : [];
     const receipt = await this.mutate(projectId, actor, body.requestId, { boardId, op: 'frame', ...body }, (state, now) => {
       const existing = state.boards.get(boardId);
       if (!existing) rejectPlanning(404, 'board_not_found', `未找到自由画板 ${boardId}`);
       const current = existing!;
-      requireBoardMutation(current, actor);
+      requireBoardMutation(current, actor, knownDesigns);
       const nextFrames = current.frames.map(f => structuredClone(f));
       let nextNotes = (current.notes ?? []).map(n => structuredClone(n));
       let nextEdges = (current.edges ?? []).map(e => structuredClone(e));
@@ -1839,6 +1870,10 @@ export class DesignBoardService {
     if (action === 'promote-requirement') {
       requireFormalDesignWrite(actor);
     }
+    const knownDesigns =
+      (action === 'select-winner' || action === 'promote-requirement') && this.deps.readDesigns
+        ? await this.deps.readDesigns(projectId, actor).catch(() => [])
+        : [];
 
     const receipt = await this.mutate(
       projectId,
@@ -1850,7 +1885,7 @@ export class DesignBoardService {
         if (!existing) rejectPlanning(404, 'board_not_found', `未找到自由画板 ${boardId}`);
         const current = structuredClone(existing!);
         if (action === 'select-winner' || action === 'promote-requirement') {
-          requireBoardMutation(current, actor);
+          requireBoardMutation(current, actor, knownDesigns);
         }
         const frame = current.frames.find(
           f => f.id.toLowerCase() === selector.toLowerCase() || f.code.toLowerCase() === selector.toLowerCase(),
@@ -1981,6 +2016,7 @@ export class DesignBoardService {
     let committedAttemptToken: string | undefined;
     let committedAttemptShare: DesignBoardShareRecord | undefined;
 
+    const knownDesigns = this.deps.readDesigns ? await this.deps.readDesigns(projectId, actor).catch(() => []) : [];
     const receipt = await this.mutate(
       projectId,
       actor,
@@ -1990,7 +2026,7 @@ export class DesignBoardService {
         const existing = state.boards.get(boardId);
         if (!existing) rejectPlanning(404, 'board_not_found', `未找到自由画板 ${boardId}`);
         const current = structuredClone(existing!);
-        requireBoardMutation(current, actor);
+        requireBoardSharePermission(current, actor, knownDesigns);
         const nowMs = new Date(now).getTime();
         const activeShares = (current.shares ?? []).filter(
           s => !s.revokedAt && new Date(s.expiresAt).getTime() > nowMs,
@@ -2077,6 +2113,7 @@ export class DesignBoardService {
         ? rawShareId.trim().toUpperCase()
         : rejectPlanning(400, 'invalid_share_id', '请提供有效的分享链接编号 BSH-XXXX');
 
+    const knownDesigns = this.deps.readDesigns ? await this.deps.readDesigns(projectId, actor).catch(() => []) : [];
     const receipt = await this.mutate(
       projectId,
       actor,
@@ -2086,7 +2123,7 @@ export class DesignBoardService {
         const existing = state.boards.get(boardId);
         if (!existing) rejectPlanning(404, 'board_not_found', `未找到自由画板 ${boardId}`);
         const current = structuredClone(existing!);
-        requireBoardMutation(current, actor);
+        requireBoardSharePermission(current, actor, knownDesigns);
         const target = (current.shares ?? []).find(s => s.id.toUpperCase() === shareId);
         if (!target) rejectPlanning(404, 'board_share_not_found', `未找到分享记录 ${shareId}`);
         target!.revokedAt = target!.revokedAt ?? now;
