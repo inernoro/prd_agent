@@ -1986,7 +1986,7 @@ export function ReprocessChatDrawer({
       <motion.div
         role="dialog" aria-modal="true" aria-labelledby="reprocess-title"
         className="surface-popover flex min-h-0 w-full flex-col md:max-w-[560px]"
-        style={{ height: '100dvh', paddingTop: 'env(safe-area-inset-top)', paddingBottom: 'env(safe-area-inset-bottom)' }}
+        style={{ height: '100dvh', paddingTop: 'env(safe-area-inset-top)', paddingBottom: isImagePanelActive ? 'env(safe-area-inset-bottom)' : undefined }}
         initial={{ x: '100%' }}
         animate={{ x: 0 }}
         exit={{ x: '100%' }}

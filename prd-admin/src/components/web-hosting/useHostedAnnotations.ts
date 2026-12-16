@@ -4,13 +4,14 @@ import { buildApiUrl } from '@/services/real/webPages';
 import type { HostedSiteCommentAnchor, HostedSiteCommentDto } from '@/services/real/webPages';
 
 /** srcDoc remains an opaque origin. Only the public runtime enters the frame, never authentication. */
-export function withAnnotationRuntime(html: string): string {
+export function withAnnotationRuntime(html: string, readingTop = 0): string {
   if (!html || /data-map-artifact-mode\s*=\s*["']declarative-only["']/i.test(html)
     || /http-equiv\s*=\s*["']content-security-policy["']/i.test(html)) return html;
   html = html.replace(/<script\b[^>]*\bdata-map-annotations\s*=\s*(["'])[^"']*\1[^>]*>[\s\S]*?<\/script\s*>/gi, '');
-  const url = new URL(buildApiUrl('/api/web-pages/annotation-runtime.js?v=22'), window.location.href);
+  const url = new URL(buildApiUrl('/api/web-pages/annotation-runtime.js?v=23'), window.location.href);
   const safeUrl = url.href.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
-  return `${html}<script data-map-annotations="v1" src="${safeUrl}"></script>`;
+  const position = Number.isFinite(readingTop) && readingTop > 0 ? ` data-reading-top="${Math.round(readingTop)}"` : '';
+  return `${html}<script data-map-annotations="v1"${position} src="${safeUrl}"></script>`;
 }
 
 export function isAnnotationAnchor(value: unknown): value is HostedSiteCommentAnchor {

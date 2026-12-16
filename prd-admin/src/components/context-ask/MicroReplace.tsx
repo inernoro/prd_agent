@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AskField } from './AskField';
+import { AskViewport } from './AskViewport';
 import { showEditLocation, type EditTarget } from './editMotion';
 import { toUserReadableErrorMessage } from '@/lib/userReadableError';
 import { ArrowLeft, ChevronDown, MousePointer2, Pencil, Replace, Search, Sparkles, Undo2, X } from 'lucide-react';
@@ -147,7 +148,7 @@ export function MicroReplace({ web, load, pickOnPage, startOpen, openRequest, ca
   const confirm = changed && (direct || !instruction.trim()) && !running;
   const review = checkState === 'checking';
   const frozen = !!busy || disabled || review;
-  const focus = () => requestAnimationFrame(() => field.current?.focus());
+  const focus = () => requestAnimationFrame(() => field.current?.focus({ preventScroll: true }));
   const cancel = () => {
     epoch.current++;
     stop.current?.();
@@ -256,7 +257,7 @@ export function MicroReplace({ web, load, pickOnPage, startOpen, openRequest, ca
         stop.current = undefined; setBusy(null);
         const next = selectedDraft(draft, original, item.text.slice(end));
         if (!next || next === original) { setRewriteError('原文没有变化，换个说法或'); return; }
-        setGenerated(next); setInstruction(''); focus();
+        setGenerated(next); setInstruction('');
       },
       onError: () => {
         if (epoch.current !== token) return;
@@ -366,6 +367,10 @@ export function MicroReplace({ web, load, pickOnPage, startOpen, openRequest, ca
           {busy === 'writing' ? '正在替换…' : web ? (confirmRisk ? '仍要发布' : '替换并发布') : (confirmRisk ? '仍然替换' : '替换原文')}
         </button>}
       </div>
+      {!direct && rewriteError && <div role="alert" className="micro-recovery">
+        {rewriteError}<button type="button" onClick={switchMode} disabled={frozen}>直接改字</button>
+      </div>}
+      {error && <div role="alert">{error}</div>}
       <AskField inputRef={field} label={direct ? '替换为' : '修改要求'} value={direct ? output : instruction}
         placeholder={direct ? '直接输入替换文字' : changed ? '还要怎么改？' : '说说想怎么改'}
         maxLength={direct ? 8000 : 2000} onChange={value => {
@@ -375,12 +380,9 @@ export function MicroReplace({ web, load, pickOnPage, startOpen, openRequest, ca
         }}
         blocked={!!busy || disabled} busy={running} hideSend={direct}
         disabled={review || !instruction.trim()} sendLabel="发送修改要求" onSubmit={generate} />
-      {!direct && rewriteError && <div role="alert" className="micro-recovery">
-        {rewriteError}<button type="button" onClick={switchMode} disabled={frozen}>直接改字</button>
-      </div>}
-      {!direct && model && !rewriteError && <div className="context-ask-hint"><span>{model}</span></div>}
+      <div className="context-ask-hint"><span>{!direct && !rewriteError && model}</span></div>
     </>}
-    {error && <div role="alert">{error}</div>}
+    {!selection && error && <div role="alert">{error}</div>}
   </section>;
-  return children ? children(null, undefined, editor) : editor;
+  return children ? children(null, undefined, editor) : <AskViewport>{editor}</AskViewport>;
 }

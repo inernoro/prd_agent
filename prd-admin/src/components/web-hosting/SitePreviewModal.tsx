@@ -1,4 +1,5 @@
 import { MicroReplace } from '@/components/context-ask/MicroReplace';
+import { PublishedPreviewFrame } from './PublishedPreviewFrame';
 import { useSiteTextEdit } from '@/components/context-ask/SiteMicroReplace';
 import { ReviewHistoryHint, ReviewReaderTabs, reviewReaderTint, useReviewReaderWidth, type ReviewHistoryHintValue } from './ReviewReaderChrome';
 import { ReviewSidebarResizeHandle, useReviewSidebarWidth } from './ReviewSidebarResizeHandle';
@@ -157,6 +158,7 @@ export default function SitePreviewModal({
    * （与 ShareViewPage 的取舍一致）。这里必须是latch，不能写成 `srcDoc && !超时` 这种会翻回去的表达式。
    */
   const [renderMode, setRenderMode] = useState<'waiting' | 'srcdoc' | 'direct'>('waiting');
+  const [renderUrl, setRenderUrl] = useState(site.siteUrl);
   const currentPreviewFetchable = shouldFetchPreviewHtml({ ...originalSite, ...review.liveSite });
   useEffect(() => {
     if (review.historical || managedCodeVideo) return;
@@ -170,10 +172,11 @@ export default function SitePreviewModal({
   const previewFrameKey = `${review.historical ? review.selected?.id : 'live'}:${useSrcDoc ? 'srcdoc' : 'direct'}`;
   const previewFrameSrc = historicalLoading || useSrcDoc || managedCodeVideo || packageReader.pending || (review.historical && !site.siteUrl)
     ? undefined : packageReader.url || previewSource.src;
-  const previewFrameSrcDoc = !historicalLoading && useSrcDoc && srcDoc ? pdfDownload.decorateHtml(withAnnotationRuntime(srcDoc)) : undefined;
+  const previewFrameSrcDoc = !historicalLoading && useSrcDoc && srcDoc ? pdfDownload.decorateHtml(withAnnotationRuntime(srcDoc, review.publication?.top)) : undefined;
 
   // 地址和历史选择只负责重新选源，加载状态由下方实际 iframe 输入统一管理。
   useEffect(() => {
+    setRenderUrl(site.siteUrl);
     setRenderMode('waiting');
     if (review.historical || managedCodeVideo) return;
     const timer = window.setTimeout(() => setRenderMode((mode) => (mode === 'waiting' ? 'direct' : mode)), SRCDOC_WAIT_MS);
@@ -349,7 +352,8 @@ export default function SitePreviewModal({
             className="review-document-stage flex-1 min-w-0 min-h-0 relative" style={{ background: 'var(--review-b-paper)' }}>
             {/* loading 遮罩只在「还没到慢提示阈值」时盖住——超过阈值就让位给 iframe，
                 因为此时页面大概率已经画出来了，只是 load 事件还没来。 */}
-            {!needsPlayerHtml && (historicalLoading || (loading && !slow)) && (
+            {!needsPlayerHtml && !review.publication && (historicalLoading || (loading && !slow)
+              || (!review.historical && !managedCodeVideo && renderMode === 'waiting' && currentPreviewFetchable)) && (
               <div className="absolute inset-0 flex items-center justify-center bg-token-nested">
                 <MapSectionLoader text="正在加载站点…" />
               </div>
@@ -390,10 +394,13 @@ export default function SitePreviewModal({
                   </>
                 ) : <MapSectionLoader text="正在加载视频播放器…" />}
               </div>
-            ) : <iframe
+            ) : <PublishedPreviewFrame
+              key={site.id}
+              publicationUrl={review.publication?.siteUrl}
+              pending={!managedCodeVideo && (renderUrl !== site.siteUrl || renderMode === 'waiting' || packageReader.pending)}
               ref={iframeRef}
               // waiting 与 direct 都已加载同一个原地址，结束等待不能重建文档、清空用户输入。
-              key={previewFrameKey}
+              frameKey={previewFrameKey}
               src={previewFrameSrc}
               srcDoc={previewFrameSrcDoc}
               className="w-full h-full"
@@ -470,9 +477,10 @@ export default function SitePreviewModal({
               流式输出中途切走还会让那次请求无人认领地跑完。 */}
           {askEverOpened && (
             <aside
+              data-ask-visible={rightPanel === 'ask' && !review.historical || undefined}
               className={isMobile ? 'absolute inset-0 z-20 flex min-h-0 w-full flex-col' : 'flex min-h-0 flex-col sm:w-[380px] sm:shrink-0 sm:border-l sm:border-token-subtle'}
               style={{
-                background: 'var(--bg-elevated)',
+                background: 'var(--ask-edit-background, var(--bg-elevated))',
                 display: rightPanel === 'ask' && !review.historical ? 'flex' : 'none',
               }}
             >

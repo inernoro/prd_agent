@@ -3,6 +3,31 @@
   'use strict';
   if (window.__mapAnnotationsV1 || window.parent === window) return;
   window.__mapAnnotationsV1 = true;
+  // Mobile browsers may finish loading a covered frame before laying out the article.
+  // Stop restoring as soon as the reader interacts, including when the new page is shorter.
+  var readingTop = Number(document.currentScript && document.currentScript.getAttribute('data-reading-top'));
+  if (Number.isFinite(readingTop) && readingTop > 0) {
+    window.addEventListener('load', function () {
+      var observer, timer;
+      var events = ['pointerdown', 'wheel', 'keydown', 'pagehide'];
+      function stop() {
+        if (observer) observer.disconnect();
+        clearTimeout(timer);
+        events.forEach(function (name) { window.removeEventListener(name, stop, true); });
+      }
+      function restore() {
+        window.scrollTo({ top: readingTop, behavior: 'instant' });
+        if (Math.abs(scrollY - readingTop) < 1) stop();
+      }
+      if (typeof ResizeObserver !== 'undefined' && document.body) {
+        observer = new ResizeObserver(restore);
+        observer.observe(document.body);
+        events.forEach(function (name) { window.addEventListener(name, stop, true); });
+        timer = setTimeout(stop, 2500);
+      }
+      restore();
+    }, { once: true });
+  }
   var context = null, host = null, shadow = null, flowLayer = null, hover = null, frame = 0;
   var currentHover = null, pending = null, lastLocations = '', activeId = null;
   var records = new Map(), structureDirty = true, geometryDirty = true, hoverDirty = true, threadsKey = '';

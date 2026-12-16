@@ -55,6 +55,18 @@ export default function AskThread({
   const innerRef = scrollRef ?? localRef;
 
   const followsBottom = useRef(true);
+  const hasMessages = messages.length > 0;
+
+  useLayoutEffect(() => {
+    const el = innerRef.current;
+    if (!el || !hasMessages || typeof ResizeObserver === 'undefined') return;
+    // 换行、收放键盘只改变可读高度，不要把正在看的最后一句推到输入框背后。
+    const observer = new ResizeObserver(() => {
+      if (followsBottom.current) el.scrollTop = el.scrollHeight;
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [hasMessages, innerRef]);
 
   useLayoutEffect(() => {
     const el = innerRef.current;

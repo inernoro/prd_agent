@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from 'react';
 import { AtSign, Check, Search, X } from 'lucide-react';
 import { AskField } from './AskField';
+import { AskViewport } from './AskViewport';
 import { MicroReplace, type EditOptions } from './MicroReplace';
 import { useAuthStore } from '@/stores/authStore';
 import { hasEffectivePermission } from '@/lib/permissionAccess';
@@ -57,18 +58,18 @@ export function ContextAsk({
     if (trigger) onDraft(draft.slice(0, trigger.start) + draft.slice(trigger.end));
     onSkill?.(item && { id: item.id, kind: item.kind, label: item.label });
     setTrigger(null);
-    requestAnimationFrame(() => field.current?.focus());
+    requestAnimationFrame(() => field.current?.focus({ preventScroll: true }));
   };
 
   const input = (toggle?: ReactNode, notice?: ReactNode) => (
     <div ref={tools} className="context-ask-input" onKeyDown={e => {
-      if (e.key === 'Escape' && trigger) { e.stopPropagation(); setTrigger(null); field.current?.focus(); }
+      if (e.key === 'Escape' && trigger) { e.stopPropagation(); setTrigger(null); field.current?.focus({ preventScroll: true }); }
     }}>
       {notice}
       {beforeInput}
       {trigger && onSkill && <SkillMenu local={localSkills} query={filter} search={setFilter}
         autoFocus={trigger.start === trigger.end} selected={skill} onSelect={choose} allowMarket={allowMarket}
-        close={() => { setTrigger(null); field.current?.focus(); }} />}
+        close={() => { setTrigger(null); field.current?.focus({ preventScroll: true }); }} />}
       {(onSkill || actions || toggle) && <div className="context-ask-tools">
         {onSkill && <button type="button" aria-label="选择问答技能" aria-expanded={!!trigger} disabled={thread.isBusy || blocked}
           onClick={() => trigger ? setTrigger(null) : open(0, 0, '')}>
@@ -96,8 +97,8 @@ export function ContextAsk({
     <AskThread {...thread} editing={!!editor} />
     {editor ?? input(toggle, notice)}
   </>;
-  return edit ? <MicroReplace key={edit.sourceKey} {...edit} disabled={edit.disabled || thread.isBusy}
-    skill={skill} onBegin={() => setTrigger(null)}>{conversation}</MicroReplace> : conversation();
+  return <AskViewport>{edit ? <MicroReplace key={edit.sourceKey} {...edit} disabled={edit.disabled || thread.isBusy}
+    skill={skill} onBegin={() => setTrigger(null)}>{conversation}</MicroReplace> : conversation()}</AskViewport>;
 }
 
 function SkillMenu({ local, query, search, selected, onSelect, close, autoFocus, allowMarket }: {

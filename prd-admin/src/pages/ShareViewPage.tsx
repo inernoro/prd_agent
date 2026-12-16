@@ -1,5 +1,6 @@
 import { MicroReplace } from '@/components/context-ask/MicroReplace';
 import { useSiteTextEdit } from '@/components/context-ask/SiteMicroReplace';
+import { PublishedPreviewFrame } from '@/components/web-hosting/PublishedPreviewFrame';
 import { ReviewHistoryHint, ReviewReaderTabs, reviewReaderTint, useReviewReaderWidth, type ReviewHistoryHintValue } from '@/components/web-hosting/ReviewReaderChrome';
 import { ReviewSidebarResizeHandle, useReviewSidebarWidth } from '@/components/web-hosting/ReviewSidebarResizeHandle';
 import { HostedCollectionEditor } from '@/components/web-hosting/HostedCollectionManager';
@@ -1198,9 +1199,12 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
               避免用户上传 HTML 获得 MAP 同源能力。
               PDF 壳子仍走 siteUrl：它需要以托管域名为文档源才加载得到同目录那份 PDF。 */}
           <HostedPdfDownloadStatus status={pdfDownload.status} />
-          <iframe
+          <PublishedPreviewFrame
+            key={site.id}
+            publicationUrl={review.publication?.siteUrl}
+            pending={previewSource === 'pending'}
             ref={pdfDownload.iframeRef}
-            key={`${review.historical ? review.selected?.id : 'live'}:${previewSource === 'srcdoc' ? 'srcdoc' : 'direct'}`}
+            frameKey={`${review.historical ? review.selected?.id : 'live'}:${previewSource === 'srcdoc' ? 'srcdoc' : 'direct'}`}
             onLoad={() => {
               pdfDownload.notifyFrame();
               if (previewSource !== 'pending') annotations.notifyFrame();
@@ -1209,7 +1213,7 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
             // iframe 会把分享页自己再加载一遍。下面那块空态提示正是为这种站点准备的。
             src={previewSource === 'direct' ? packageReader.url || site.siteUrl || undefined : undefined}
             srcDoc={previewSource === 'srcdoc' && iframeHtml
-              ? pdfDownload.decorateHtml(withAnnotationRuntime(withSrcDocFragmentHistory(iframeHtml))) : undefined}
+              ? pdfDownload.decorateHtml(withAnnotationRuntime(withSrcDocFragmentHistory(iframeHtml), review.publication?.top)) : undefined}
             title={site.title}
             style={{ border: 'none', height: '100%', minHeight: 0, display: 'block', background: '#fff' }}
             className="w-full"
@@ -1245,7 +1249,7 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
               发任何请求），所以这块不是「盖住什么」，而是这一刻屏幕上唯一的内容。
               等待有上限——DIRECT_FALLBACK_TIMEOUT_MS 到点即转直链，不会永远停在这里。
               判据抽在 shouldMaskDirectPreview，守卫见 ShareViewPage.preview.test.ts。 */}
-          {shouldMaskDirectPreview({ source: previewSource }) && (
+          {!review.publication && shouldMaskDirectPreview({ source: previewSource }) && (
             <div style={{
               position: 'absolute',
               inset: 0,
@@ -1320,7 +1324,9 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
         {/* 提问面板：从页头右上角的「提问」打开，占右栏、不浮在网页上 */}
         {token && askEverOpened && (data.ask?.enabled || textEdit.edit) && (
           <aside className="review-sidebar review-b-surface" aria-label="提问"
+            data-ask-visible={showAsk && !isFullscreen && !review.historical || undefined}
             style={{ position: 'relative', zIndex: 3, gridColumn: sideBySide ? 2 : 1, gridRow: 2, minHeight: 0, width: isMobile ? '100%' : reviewSidebar.width, justifySelf: 'end', height: '100%',
+              background: 'var(--ask-edit-background, var(--review-b-panel))',
               display: showAsk && !isFullscreen && !review.historical ? 'flex' : 'none', flexDirection: 'column' }}>
             {data.ask?.enabled ? <AskPanel source={{ mode: 'share', token, siteId: data.ask.siteId, password: password || undefined }}
               title={site.title || data.title || '这个页面'} welcome={data.ask.welcome} openingQuestions={data.ask.openingQuestions ?? []}

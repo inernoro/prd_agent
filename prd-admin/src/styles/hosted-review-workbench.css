@@ -175,8 +175,19 @@
 }
 .review-workbench[data-review-layout="mobile"] .review-workbench-desktop-only { display: none; }
 .review-workbench[data-review-layout="mobile"] .review-document-stage[aria-hidden="true"] {
-  visibility: hidden;
+  visibility: var(--ask-paper-visibility, hidden);
   pointer-events: none;
+}
+/* 没有历史消息时保留原页作参照，空白对话不用再覆盖选中的页面。仍由底栏接收输入。 */
+.review-workbench[data-review-layout="mobile"]:has([data-ask-visible] [data-edit-empty]) {
+  --ask-paper-visibility: visible;
+  --ask-edit-background: transparent;
+  --ask-heading-display: none;
+}
+.review-workbench[data-review-layout="mobile"] [data-ask-visible] [data-edit-empty] + .micro-edit {
+  background: var(--bg-elevated);
+  border-top: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-glass-drawer);
 }
 .review-workbench[data-review-layout="mobile"] .review-sidebar { border: 0; }
 .review-history-hint {

@@ -101,7 +101,7 @@ export default function AskPanel({
         // 浮层模式必须**不透明**：--panel-solid 只有 92% 不透明度，抽屉压在访客页顶栏上时，
         // 「全屏演示 / 评论」那几个按钮会隔着面板幽幽透出来，看着像渲染坏了。
         // 嵌入模式由父容器给底，保留原来的半透观感。
-        background: embedded ? 'var(--panel-solid, var(--bg-elevated))' : 'var(--bg-elevated)',
+        background: embedded ? 'var(--ask-edit-background, var(--panel-solid, var(--bg-elevated)))' : 'var(--bg-elevated)',
         color: 'var(--text-primary)',
         // 嵌入模式由父容器定位；浮层模式自己 fixed（移动端全屏、桌面端右侧抽屉）
         ...(embedded
@@ -129,7 +129,7 @@ export default function AskPanel({
       {/* 顶栏：模型名必须可见（ai-model-visibility 规则第 1 条） */}
       <div
         style={{
-          display: 'flex', alignItems: 'center', gap: 8,
+          display: 'var(--ask-heading-display, flex)', alignItems: 'center', gap: 8,
           padding: '12px 14px',
           borderBottom: '1px solid var(--border-faint)',
           flexShrink: 0,
@@ -223,9 +223,9 @@ export default function AskPanel({
         onSkill={isAuthenticated ? setSkill : undefined}
         actions={actions}
         edit={edit && { ...edit, onEditingChange: setEditing }}
-        hint={status === 'error' && gateError && !blocked
-          ? gateError.message
-          : '回答仅依据本页内容' + (isAuthenticated ? ' · @ 或 / 引用技能' : '')}
+        beforeInput={status === 'error' && gateError && !blocked &&
+          <div role="alert" className="mb-1 break-words text-xs text-token-error">{gateError.message}</div>}
+        hint={'回答仅依据本页内容' + (isAuthenticated ? ' · @ 或 / 引用技能' : '')}
       />
     </div>
     </ReaderLibrary>

@@ -31,9 +31,12 @@ export function AskField({ inputRef, id, label, placeholder, value, onChange, ma
   useLayoutEffect(() => {
     const el = field.current;
     if (!el) return;
+    if (window.CSS?.supports?.('field-sizing', 'content')) return;
     const resize = () => {
+      const scroll = el.scrollTop;
       el.style.height = 'auto';
-      el.style.height = Math.min(120, Math.max(46, el.scrollHeight + 2)) + 'px';
+      el.style.height = el.scrollHeight + 2 + 'px';
+      el.scrollTop = scroll;
     };
     resize();
     if (typeof ResizeObserver === 'undefined') return;
@@ -51,9 +54,12 @@ export function AskField({ inputRef, id, label, placeholder, value, onChange, ma
   });
   return <div className="context-ask-row" data-wide={wide || undefined} data-manual={hideSend || undefined}>
     <textarea ref={field} id={id} aria-label={label ?? placeholder} rows={1} placeholder={placeholder}
-      disabled={blocked} value={value} maxLength={maxLength} {...(hideSend ? {} : submit)}
+      disabled={blocked && !busy} readOnly={blocked && busy} value={value} maxLength={maxLength} {...(hideSend ? {} : submit)}
       onChange={e => onChange(e.currentTarget.value, e.currentTarget.selectionStart)} />
-    {!hideSend && <button type="button" disabled={blocked || busy || disabled} aria-label={caption} title={caption} onClick={onSubmit}>
+    {!hideSend && <button type="button" disabled={blocked || busy || disabled} aria-label={caption} title={caption}
+      onPointerDown={e => {
+        if (e.button === 0 && document.activeElement === field.current) e.preventDefault();
+      }} onClick={onSubmit}>
       {busy ? <MapSpinner size={14} /> : !wide && <Send size={16} />}
       {sendLabel && <span className={wide ? undefined : 'sr-only'}>{sendLabel}</span>}
     </button>}

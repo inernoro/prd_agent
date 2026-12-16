@@ -6,7 +6,11 @@ export async function showEditLocation(area: HTMLElement | null, locate?: EditTa
   const change = area.querySelector('ins') ?? area.querySelector('del');
   if (!change) return;
   try {
-    change.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+    const review = area.closest<HTMLElement>('.micro-review');
+    if (review) {
+      const rect = change.getBoundingClientRect(), view = review.getBoundingClientRect();
+      if (rect.top < view.top || rect.bottom > view.bottom) review.scrollTop += rect.top - view.top - 12;
+    }
     const from = change.getBoundingClientRect();
     const target = locate?.();
     const card = area.closest('.context-ask-input')?.getBoundingClientRect();

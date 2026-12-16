@@ -36,6 +36,7 @@ export function useHostedReview(frameRef: RefObject<HTMLIFrameElement>, live: Re
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [override, setOverride] = useState<HostedSite | null>(null);
+  const [textUpdate, setTextUpdate] = useState<{ siteUrl: string; top: number } | null>(null);
   const [loading, setLoading] = useState(false);
   const [versionsLoading, setVersionsLoading] = useState(!!source);
   const [uploading, setUploading] = useState(false);
@@ -95,6 +96,7 @@ export function useHostedReview(frameRef: RefObject<HTMLIFrameElement>, live: Re
     finally { if (mounted.current && request === sequence.current) setVersionsLoading(false); }
   }, []);
   useEffect(() => {
+    setTextUpdate(null);
     selectionSequence.current++; setSelectedId(null); setPreview(null); setOverride(null); setVersions([]); setPendingFocus(null); setVersionPreview(null); setLoading(false);
     void refresh();
   }, [identity, authToken, refresh, setVersionPreview]);
@@ -108,6 +110,7 @@ export function useHostedReview(frameRef: RefObject<HTMLIFrameElement>, live: Re
   const selectVersion = useCallback(async (id: string, commentId?: string) => {
     const version = versions.find(v => v.id === id);
     if (!version || !sourceRef.current) return;
+    setTextUpdate(null);
     const request = ++selectionSequence.current;
     annotationsRef.current.setEnabled(false); annotationsRef.current.clearDraft(); annotationsRef.current.setActiveId(null);
     setPendingFocus(commentId ?? null); setError(null); setSelectedId(version.isCurrent ? null : id); setPreview(null);
@@ -171,12 +174,14 @@ export function useHostedReview(frameRef: RefObject<HTMLIFrameElement>, live: Re
   const acceptPublished = useCallback((site: HostedSite) => {
     if (!mounted.current || identity !== identityRef.current || site.id !== live?.id) return;
     selectionSequence.current++;
+    setTextUpdate({ siteUrl: site.siteUrl, top: annotationsRef.current.getDocumentScroll()?.top ?? 0 });
     setOverride(site); setSelectedId(null); setPreview(null); setPendingFocus(null);
     publishedRef.current?.(site);
     void refresh();
   }, [identity, live?.id, refresh]);
 
-  return { acceptPublished, source, versions, selected, historical, preview, versionPreview, setVersionPreview, previewBaseUrl, site: displaySite, liveSite, annotations, showVersionHistory,
+  const publication = !historical && textUpdate?.siteUrl === displaySite?.siteUrl ? textUpdate : null;
+  return { acceptPublished, publication, source, versions, selected, historical, preview, versionPreview, setVersionPreview, previewBaseUrl, site: displaySite, liveSite, annotations, showVersionHistory,
     loading: loading || (!selectedId && (metadataBehind || (versionsLoading && !published))), uploading, error, restoreError, selectVersion, upload, restoreVersion, refresh };
 }
 export type HostedReview = ReturnType<typeof useHostedReview>;
