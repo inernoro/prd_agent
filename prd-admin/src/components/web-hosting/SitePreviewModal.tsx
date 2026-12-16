@@ -339,7 +339,7 @@ export default function SitePreviewModal({
         </div>
 
         {/* 主体：iframe + 可选评论面板 */}
-        <div className="relative flex-1 min-h-0 flex overflow-hidden" style={{ flexDirection: isMobile ? 'column' : 'row' }}>
+        <div className="relative flex-1 min-h-0 flex overflow-hidden rounded-b-[inherit]" style={{ flexDirection: isMobile ? 'column' : 'row' }}>
           {/* iframe 容器（底色用面板深色，避免站点白底加载瞬间在暗色后台里突兀闪白） */}
           <div id={documentPanelId} role={isMobile ? 'tabpanel' : undefined} aria-labelledby={isMobile ? `${documentPanelId}-tab` : undefined}
             aria-hidden={isMobile && rightPanel !== 'none' ? true : undefined}
