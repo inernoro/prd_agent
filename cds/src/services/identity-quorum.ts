@@ -37,7 +37,10 @@ export function checkTopology(hello: { setName?: string; isWritablePrimary?: boo
 }
 
 // Do not load customEnv, build commands or logs into the identity service.
-const projectFields = ['id', 'name', 'aliasName', 'slug', 'kind', 'previewAddresses', 'githubRepoFullName', 'gitRepoUrl', 'agentKeys', 'mirror', 'hostedSso'];
+export const identityProjectProjection = fields('doc', [
+  'id', 'name', 'aliasName', 'slug', 'kind', 'previewAddresses', 'githubRepoFullName', 'gitRepoUrl',
+  'agentKeys', 'agentKeyCollaboration', 'inheritGlobalEnv', 'mirror', 'hostedSso',
+]);
 const branchFields = ['id', 'projectId', 'branch', 'slug', 'previewSlug', 'subdomainAliases', 'customDomains',
   'archive', 'deleting', 'mirror', 'hostedSso', 'githubPrNumber', 'status', 'excludedProjectProfileIds',
   'extraProfiles.id', 'extraProfiles.projectId', 'extraProfiles.subdomain', 'extraProfiles.readinessProbe.path'];
@@ -107,7 +110,7 @@ export class IdentityQuorum {
         { _id: 'global' }, { projection: fields('state', globalFields), session, maxTimeMS: 2000 });
       if (!global?.state) throw new Error('identity_replica_uninitialized');
       const projects = await db.collection<{ doc: Project }>('cds_projects').find({},
-        { session, projection: fields('doc', projectFields), maxTimeMS: 2000 }).toArray();
+        { session, projection: identityProjectProjection, maxTimeMS: 2000 }).toArray();
       const branches = await db.collection<{ doc: BranchEntry }>('cds_branches').find({},
         { session, projection: fields('doc', branchFields), maxTimeMS: 2000 }).toArray();
       await session.commitTransaction();

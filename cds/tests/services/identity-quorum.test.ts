@@ -2,7 +2,10 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { assertSeal, checkTopology, IdentityQuorum, membershipDigest, type Authority } from '../../src/services/identity-quorum.js';
+import { assertSeal, checkTopology, identityProjectProjection, IdentityQuorum, membershipDigest, type Authority } from '../../src/services/identity-quorum.js';
+import { StateService } from '../../src/services/state.js';
+import { projectKeyAllowsRequest } from '../../src/server.js';
+import type { Project } from '../../src/types.js';
 import { dashboardUrl, identityEndpoint, publishedRoutes, waitForIdentityDatabase } from '../../src/identity-main.js';
 import { Db, MongoClient, MongoNetworkError } from 'mongodb';
 
@@ -30,6 +33,21 @@ const authority: Authority = {
 const enrolled = { _id: 'lab', origin, enabled: true, membership: membershipDigest(authority), signingKeyId: 'lab-key', stateDatabase: 'state' };
 
 describe('identity-only authority', () => {
+  it.each([true, false])('keeps project collaboration (%s) and inherited environment policy in the replica', collaboration => {
+    const key = { projectId: 'p', keyId: 'planning', planningAccess: 'read' as const };
+    const project = { id: 'p', agentKeyCollaboration: collaboration, inheritGlobalEnv: true, customEnv: {},
+      agentKeys: [{ id: key.keyId, scope: 'rw', planningAccess: key.planningAccess }] };
+    const projected = Object.fromEntries(Object.entries(project).filter(([k]) => identityProjectProjection['doc.' + k]));
+    expect(projected).not.toHaveProperty('customEnv');
+    for (const source of [project, projected]) {
+      const state = StateService.identityView({ projects: [source as Project] });
+      const allows = (path: string) => projectKeyAllowsRequest(
+        { method: 'GET', path, query: {} } as Parameters<typeof projectKeyAllowsRequest>[0], key, state);
+      expect(allows('/api/config')).toBe(collaboration);
+      expect(state.getProject('p')?.inheritGlobalEnv).toBe(true);
+    }
+  });
+
   it('accepts the same project bindings in another serialization order', () => {
     expect(() => assertSeal(enrolled, { ...authority,
       members: [{ ...authority.members[0], projects: { a: 'second', p: 'local' } }] }, origin, 'state')).not.toThrow();
