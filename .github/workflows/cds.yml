@@ -28,6 +28,9 @@ concurrency:
 env:
   NODE_VERSION: '20'
   PNPM_VERSION: '9'
+  # Docker Hub 限流时仍用原版 Node。更新基线时核对上游与缓存的索引摘要。
+  # node:20-slim 与 node:20-bookworm-slim 当前指向同一清单。
+  CDS_CI_NODE: mirror.gcr.io/library/node:20-bookworm-slim@sha256:2cf067cfed83d5ea958367df9f966191a942351a2df77d6f0193e162b5febfc0
 
 jobs:
   changes:
@@ -91,7 +94,7 @@ jobs:
     timeout-minutes: 8
     services:
       mongo:
-        image: mongo:8.0
+        image: mirror.gcr.io/library/mongo:8.0@sha256:409c6c0c62512e19f2b24460e17d5114ed147d555ef4b782d72c902cb816c81c
         ports: ["127.0.0.1:27017:27017"]
         options: >-
           --health-cmd "mongosh --quiet --eval 'db.adminCommand({ping:1}).ok'"
@@ -209,7 +212,8 @@ jobs:
 
       - name: Verify preview asset retention across container replacement
         run: |
-          docker pull node:20-bookworm-slim
+          docker pull "$CDS_CI_NODE"
+          docker tag "$CDS_CI_NODE" node:20-bookworm-slim
           node scripts/preview-compatibility-browser.mjs
 
   # 主干上只有浏览器布局相关输入变化才会自动运行。
@@ -390,6 +394,8 @@ jobs:
       - name: Build Docker image
         run: |
           docker build \
+            --build-arg BUILDKIT_SYNTAX=mirror.gcr.io/docker/dockerfile:1.4@sha256:9ba7531bd80fb0a858632727cf7a112fbfd19b17e94c4e84ced81e24ef1a0dbc \
+            --build-arg CDS_NODE_BASE="$CDS_CI_NODE" \
             -f cds/Dockerfile \
             -t cds:ci-${{ github.sha }} \
             cds/
