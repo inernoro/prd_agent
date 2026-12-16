@@ -535,6 +535,7 @@ type LoadState =
       /** 构建配置这一轮真的取到了。取失败时 buildProfiles 是空数组，不能拿它去认「僵尸服务」。 */
       buildProfilesLoaded: boolean;
       infraServices: InfraServiceSummary[];
+      infraRequest?: { version: number; url: string };
       capacity?: BranchesResponse['capacity'];
       projectWarning?: string;
       // Codex review(PR #590):banner 条件需要 infra service dockerImage,而非 branch.services 的 key。
@@ -1800,8 +1801,20 @@ function warmBranchDrawer() {
 export function BranchListPage(): JSX.Element {
   const { projectId: projectIdParam } = useParams();
   const projectId = projectIdParam || projectIdFromQuery();
-  // 从授权回执或项目切换器进入另一项目时，不能保留旧项目的分支抽屉与在途页面状态。
-  return <ProjectBranchList key={projectId} projectId={projectId} />;
+  const { status, pending } = useContext(ConsoleAuthContext);
+  const owner = useCanManageConsole();
+  // 首次确认权限只补读管理员数据。已确认的账号、权限或项目切换则丢弃整页快照和抽屉。
+  const identity = pending ? null : JSON.stringify([
+    consoleAccountIdentity(status) ?? status?.user?.username ?? status?.user?.githubLogin,
+    status?.user?.authProvider ?? status?.activeProvider, status?.mode, status?.user?.role, owner,
+  ]);
+  const [scope, setScope] = useState({ identity, generation: 0 });
+  // 重新校验期间不能沿用上一个身份的权限或快照。
+  if (pending && (scope.identity !== null || status)) return <BranchListSkeleton />;
+  if (identity !== scope.identity) {
+    setScope({ identity, generation: scope.generation + (scope.identity === null ? 0 : 1) });
+  }
+  return <ProjectBranchList key={JSON.stringify([projectId, scope.generation])} projectId={projectId} />;
 }
 
 function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
@@ -2366,10 +2379,9 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
           ...applied.state,
           project,
           previewMode, config,
-          infraServices: canManageConsole ? base.infraServices : [],
+          infraRequest: { version, url: infraUrl },
           capacity: branchesRes.capacity,
           projectWarning: applied.state.projectWarning || projectWarning,
-          hasSchemafulInfra: canManageConsole && base.hasSchemafulInfra,
         };
       });
       if (needsEmptyRecheck) void confirmEmptyBranchList('分支列表刷新');
@@ -2392,29 +2404,42 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
           ...previous, buildProfilesLoaded: false,
         });
       });
-      if (canManageConsole) void apiRequest<{ services: InfraServiceSummary[] }>(infraUrl, { signal: supplement.signal }).then(infra => {
-        if (version !== refreshVersion.current) return;
-        const infraServices = infra.services || [];
-        // 只有 SQL 类型的服务才需要显示 schema.sql 初始化提示。
-        const hasSchemafulInfra = infraServices.some(service =>
-          /(mysql|mariadb|postgres)/i.test(`${service.dockerImage || ''} ${service.id || ''}`));
-        setState((previous) => {
-          if (previous.status !== 'ok') return previous;
-          if (!infraServices.length && !previous.infraServices.length && !previous.hasSchemafulInfra) return previous;
-          return { ...previous, infraServices, hasSchemafulInfra };
-        });
-      }).catch(() => { /* Retain the last successful infrastructure snapshot. */ });
     } catch (err) {
       if (version !== refreshVersion.current) return;
       setState(listReadError('branches', err));
     } finally {
       pendingSnapshots.current.delete(snapshot);
     }
-  }, [confirmEmptyBranchList, projectId, refreshLiveBranches, canManageConsole]);
+  }, [confirmEmptyBranchList, projectId, refreshLiveBranches]);
+
+  const infraRequest = state.status === 'ok' ? state.infraRequest : undefined;
+  const readInfrastructure = useCallback((request: NonNullable<OkLoadState['infraRequest']>, signal: AbortSignal) => {
+    const { version, url: infraUrl } = request;
+    if (authPending || version !== refreshVersion.current) return;
+    if (canManageConsole) void apiRequest<{ services: InfraServiceSummary[] }>(infraUrl, { signal }).then(infra => {
+      if (signal.aborted || version !== refreshVersion.current) return;
+      const infraServices = infra.services || [];
+      // 只有 SQL 类型的服务才需要显示 schema.sql 初始化提示。
+      const hasSchemafulInfra = infraServices.some(service =>
+        /(mysql|mariadb|postgres)/i.test(`${service.dockerImage || ''} ${service.id || ''}`));
+      setState((previous) => {
+        if (previous.status !== 'ok' || previous.infraRequest !== request) return previous;
+        if (!infraServices.length && !previous.infraServices.length && !previous.hasSchemafulInfra) return previous;
+        return { ...previous, infraServices, hasSchemafulInfra };
+      });
+    }).catch(() => { /* Retain the last successful infrastructure snapshot. */ });
+  }, [authPending, canManageConsole]);
+
+  useEffect(() => {
+    if (!infraRequest) return;
+    const controller = new AbortController();
+    readInfrastructure(infraRequest, controller.signal);
+    return () => controller.abort();
+  }, [infraRequest, readInfrastructure]);
 
   useEffect(() => {
     void refresh(true);
-    return () => { refreshVersion.current++; supplementalRead.current?.abort(); };
+    return () => { refreshVersion.current++; startupRead.current?.abort(); supplementalRead.current?.abort(); };
   }, [refresh]);
 
   useEffect(() => {
