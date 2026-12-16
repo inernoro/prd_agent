@@ -2812,14 +2812,19 @@ const containerService = new ContainerService(shell, config, {
 
 async function recoverReservations() {
   const runtimeRestoreStartedAt = performance.now();
-  await containerService.restoreStaticWebRuntimes(stateService.getAllBranches());
-  logStartupStage('static-restore', runtimeRestoreStartedAt);
-  // 静态站点恢复可能修正服务状态，必须在筛选本节点未决预约前完成。
-  const localMemoryBranches = stateService.getAllBranches().filter(branch =>
+  const branches = stateService.getAllBranches();
+  const localMemoryBranches = branches.filter(branch =>
     config.mode === 'executor' || !isRemoteExecutorOwned(branch.executorId));
+  const restoreStatic = async () => {
+    const staticStartedAt = performance.now();
+    await containerService.restoreStaticWebRuntimes(branches);
+    logStartupStage('static-restore', staticStartedAt);
+  };
+  // 仅提前读取不可变容器 ID，静态恢复完成后才依据最终状态记账。
+  // memory-recovery 包含等待静态恢复的时间，两项不再相加。
   const started = performance.now();
   const result = await restoreDeploymentMemoryReservations(localMemoryBranches,
-    branch => stateService.getEffectiveProfilesForBranch(branch), { shell });
+    branch => stateService.getEffectiveProfilesForBranch(branch), { shell, restoreStatic });
   logStartupStage('memory-recovery', started);
   logStartupStage('runtime-restore', runtimeRestoreStartedAt);
   return result;

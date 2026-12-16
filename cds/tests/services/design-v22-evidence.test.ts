@@ -224,18 +224,38 @@ async function withDesignApi(service: DesignWorkspaceService, actors: Record<str
   }
 }
 
+async function expectRecheckStatus(response: Response, expected: 200 | 201) {
+  if (response.status === expected) return;
+  // Keep stage codes from the API. Never log a response body, preview URL or recorded evidence.
+  const body: unknown = await response.json().catch(() => null);
+  const code = body && typeof body === 'object' && 'error' in body ? body.error : null;
+  const reason = typeof code === 'string' && /^design_[a-z_]{1,72}$/.test(code) ? code : 'unknown';
+  expect(response.status, 'acceptance.recheck ' + reason).toBe(expected);
+}
+
+it('独立复验失败时保留取证阶段，省略响应正文和不受支持的字段', async () => {
+  const payload = { error: 'design_capture_reference_timeout', message: 'PRIVATE_DETAIL' };
+  const error = await expectRecheckStatus(Response.json(payload, { status: 422 }), 201).catch(e => e);
+  expect(error).toBeInstanceOf(Error);
+  expect(error.message).toContain('design_capture_reference_timeout');
+  expect(error.message).not.toContain('PRIVATE_DETAIL');
+  const invalid = Response.json({ error: 'unexpected/PRIVATE_DETAIL' }, { status: 422 });
+  await expect(expectRecheckStatus(invalid, 200)).rejects.toThrow('acceptance.recheck unknown');
+  await expect(expectRecheckStatus(new Response('PRIVATE_DETAIL', { status: 500 }), 200)).rejects.not.toThrow('PRIVATE_DETAIL');
+});
+
 async function recheckOverHttp(service: DesignWorkspaceService, selectedRunId = runId) {
   await withDesignApi(service, { publisher: designCredential }, async post => {
     const request = () => post('/acceptance/recheck', 'publisher', {
       type: 'acceptance.recheck', requestId: 'recheck-over-http', designId, runId: selectedRunId, ...comparison,
     });
     const recorded = await request();
-    expect(recorded.status).toBe(201);
+    await expectRecheckStatus(recorded, 201);
     expect(recorded.headers.get('cache-control')).toBe('private, no-store');
     const result = await recorded.json();
     expect(result).toMatchObject({ reused: false, result: { type: 'acceptance.recheck', designId, runId: selectedRunId, ...comparison } });
     const replay = await request();
-    expect(replay.status).toBe(200);
+    await expectRecheckStatus(replay, 200);
     expect(await replay.json()).toEqual({ ...result, reused: true });
   });
 }
