@@ -411,11 +411,20 @@ describe('cluster identity through two real HTTP control planes', () => {
     const central = new URL(loginPage.searchParams.get('redirect')!, primary.url);
     expect(central.pathname).toBe('/api/cluster/identity/login');
     expect((await request(primary, central.pathname + central.search)).status).toBe(401);
-    const handoff = await request(primary, central.pathname + central.search, undefined, 'GET', undefined, signed.cookie);
+    const handoff = await request(primary, central.pathname + central.search, undefined, 'GET', undefined,
+      signed.cookie + '; __Host-cds_gh_session=fixture; __Host-cds_signout_proof=proof; __Host-other=not-a-session');
     expect(handoff.status).toBe(302);
     const callback = new URL(handoff.headers.get('location')!);
     const completed = await request(member, callback.pathname + callback.search);
     expect(completed.status).toBe(302);
+    const forwarded = completed.headers.getSetCookie();
+    for (const name of ['__Host-cds_gh_session', '__Host-cds_signout_proof']) {
+      const value = forwarded.find(entry => entry.startsWith(name + '='));
+      expect(value, '主站会话未交接到备用站').toBeDefined();
+      expect(value).toContain('Path=/; HttpOnly; Secure');
+      expect(value).not.toMatch(/domain=/i);
+    }
+    expect(forwarded.join(';')).not.toContain('__Host-other');
     const cookie = completed.headers.getSetCookie().map(c => c.split(';')[0]).join('; ');
     expect((await request(member, '/api/projects/local-a', undefined, 'GET', undefined, cookie)).status).toBe(200);
     expect((await request(member, callback.pathname + callback.search)).status).toBe(401);
