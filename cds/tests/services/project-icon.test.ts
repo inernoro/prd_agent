@@ -60,6 +60,36 @@ describe('从默认分支识别项目头像', () => {
       'example.org/mark.svg': svg('red'), 'secret.svg': svg('green') })).toBeUndefined();
   });
 
+  it('默认分支按 SHA 拉取而 origin 引用停留在旧版时只采纳已验证的同项目后继', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'cds-icon-tip-'));
+    const project = { id: root, repoPath: root, gitDefaultBranch: 'trunk', cloneStatus: 'ready' } as Project;
+    const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=Test', '-c',
+      'user.email=test@example.invalid', '-c', 'commit.gpgsign=false', ...args], { cwd: root }).toString().trim();
+    const commit = (color: string) => {
+      writeFileSync(join(root, 'favicon.svg'), svg(color));
+      git('add', 'favicon.svg'); git('commit', '-qm', color);
+      return git('rev-parse', 'HEAD');
+    };
+    try {
+      git('init', '-q', '-b', 'trunk');
+      const old = commit('red');
+      const base = commit('blue');
+      git('update-ref', 'refs/remotes/origin/trunk', base);
+      const tip = commit('green');
+      const current = { projectId: project.id, branch: 'trunk', githubCommitSha: tip };
+      const read = (branches: typeof current[]) => decode(projectIcon(project, false, branches));
+      const verify = (b: typeof current[], color: string) =>
+        vi.waitFor(() => expect(read(b)).toContain(color), { timeout: 4000 });
+      const pinned = { ...current, pinnedCommit: tip };
+      await verify([{ ...current, projectId: 'other' }, { ...current, branch: 'dev' }, pinned], 'blue');
+      await verify([current], 'green');
+      await verify([{ ...current, githubCommitSha: old }], 'blue');
+      await verify([current], 'green');
+      await verify([{ ...current, githubCommitSha: 'a'.repeat(40) }], 'blue');
+      expect(git('rev-parse', 'refs/remotes/origin/trunk')).toBe(base);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
   it('克隆时预热，默认分支变更后更新或移除头像，忽略当前工作区的修改', async () => {
     const root = mkdtempSync(join(tmpdir(), 'cds-project-icon-'));
     const project = { id: root, repoPath: root, gitDefaultBranch: 'main', cloneStatus: 'ready' } as Project;

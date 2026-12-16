@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { posix } from 'node:path';
 import { promisify } from 'node:util';
 import { parse, parseFragment, type DefaultTreeAdapterMap } from 'parse5';
-import type { Project } from '../types.js';
+import type { BranchEntry, Project } from '../types.js';
 
 const git = promisify(execFile);
 const limit = 24 * 1024;
@@ -84,17 +84,24 @@ export async function discoverProjectIcon(files: string[], read: (file: string) 
 }
 
 type Snapshot = { sha: string; icon?: string };
-type Cached = { refreshed: number; value?: Snapshot; pending?: Promise<void> };
+type Cached = { refreshed: number; tip?: string; value?: Snapshot; pending?: Promise<void> };
 const cache = new Map<string, Cached>();
 let active = 0;
 const queue: (() => void)[] = [];
 
-async function inspect(root: string, branch: string, last?: Snapshot): Promise<Snapshot> {
-  const run = async (args: string[], maxBuffer = 1024) => (await git('git', ['-C', root, ...args],
+async function inspect(root: string, branch: string, tip?: string, last?: Snapshot): Promise<Snapshot> {
+  const run = async (args: string[], maxBuffer = 1024) => (await git('git', ['--no-replace-objects', '-C', root, ...args],
     { env: { ...process.env, GIT_NO_LAZY_FETCH: '1', GIT_TERMINAL_PROMPT: '0' }, encoding: 'buffer', timeout: 2500, maxBuffer })).stdout;
   const rev = (ref: string) => run(['rev-parse', '--verify', '--end-of-options', ref + '^{commit}']);
-  const sha = (await rev('refs/remotes/origin/' + branch).catch(() => rev('refs/heads/' + branch))).toString().trim();
+  let sha = (await rev('refs/remotes/origin/' + branch).catch(() => rev('refs/heads/' + branch))).toString().trim();
   if (!/^[a-f0-9]{40,64}$/.test(sha)) throw new Error('invalid revision');
+  // Preview deployments can fetch the commit by SHA without moving origin/main.
+  // Only use an available descendant in the same repository. Never follow the
+  // checkout's HEAD or a pinned preview back to an older or unrelated revision.
+  if (tip && tip !== sha && tip.length === sha.length) {
+    const forward = await run(['merge-base', '--is-ancestor', sha, tip]).then(() => true, () => false);
+    if (forward) sha = tip;
+  }
   if (sha === last?.sha) return last;
   // Git objects only. No worktree reads, symlink following, fetches or project scripts.
   const tree = (await run(['ls-tree', '-r', '-z', sha], 8 * 1024 * 1024)).toString().split('\0');
@@ -115,22 +122,27 @@ async function inspect(root: string, branch: string, last?: Snapshot): Promise<S
   return { sha, icon };
 }
 
-/** Refresh against the fetched default branch at most once per minute. Card
- * requests never wait for Git. Clone completion warms new projects immediately. */
-export function projectIcon(project: Project, warm = false): string | undefined {
+type BranchTip = Pick<BranchEntry, 'projectId' | 'branch' | 'pinnedCommit' | 'githubCommitSha'>;
+
+/** A new default-branch tip wakes the cache. Otherwise check local refs at
+ * most once a minute. Card requests never wait for Git. */
+export function projectIcon(project: Project, warm = false, branches?: readonly BranchTip[]): string | undefined {
   const { repoPath, gitDefaultBranch = 'main' } = project;
   if (!repoPath || project.mirror || (!warm && project.cloneStatus && project.cloneStatus !== 'ready')) return;
   const branch = gitDefaultBranch || 'main';
   if (!/^[\w./-]+$/.test(branch) || branch.includes('..')) return;
+  const head = branches?.find(b => b.projectId === project.id && b.branch === branch && !b.pinnedCommit)?.githubCommitSha;
+  const tip = head && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(head) ? head.toLowerCase() : undefined;
   const key = JSON.stringify([project.id, repoPath, project.gitRepoUrl, branch]);
   const item = cache.get(key) ?? { refreshed: 0 };
-  if (!item.pending && (warm || Date.now() - item.refreshed > 60_000)) {
+  if (!item.pending && (warm || tip !== item.tip || Date.now() - item.refreshed > 60_000)) {
+    item.tip = tip;
     cache.set(key, item);
     if (cache.size > 512) cache.delete(cache.keys().next().value!);
     item.pending = (async () => {
       if (active >= 2) await new Promise<void>(resolve => queue.push(resolve));
       else active++;
-      try { item.value = await inspect(repoPath, branch, item.value); }
+      try { item.value = await inspect(repoPath, branch, tip, item.value); }
       catch { /* A temporary fetch/clone failure must not blank the last known icon. */ }
       finally {
         item.refreshed = Date.now();
