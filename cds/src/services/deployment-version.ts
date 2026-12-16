@@ -126,7 +126,12 @@ export class DeploymentVersionService {
         deployModes: undefined,
         hotReload: undefined,
         prebuiltImage: true,
-        localArtifact: snapshot.artifactKind === 'managed-image',
+        // A local prebuilt is still inspected against its OCI revision and storage
+        // image ID on each start. Never infer local availability from a past tag.
+        localArtifact: snapshot.artifactKind === 'managed-image' || (
+          effective.prebuiltImage === true && !effective.managedBuild && effective.localArtifact === true
+          && effective.dockerImage === snapshot.artifactImage
+        ),
         managedBuild: undefined,
         fallbackImage: undefined,
         sourceFallbackProfile: undefined,

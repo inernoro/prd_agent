@@ -408,6 +408,16 @@ export function selfUpdateCompletionAt(record?: SelfUpdateRecord): string | unde
 
 export class StateService {
   private state: CdsState = emptyState();
+
+  /** One request only. Never migrate, seed or write back a partial state document.
+   * Authentication can update advisory last-used timestamps on the detached objects. */
+  static identityView(snapshot: Partial<CdsState>): StateService {
+    const view = new StateService('identity-view', undefined, {
+      kind: 'mongo-split', load: () => null, save: () => {},
+    });
+    Object.assign(view.state, snapshot);
+    return view;
+  }
   private readonly criticalDeploymentRunReferences = new Map<string, number>();
   private readonly filePath: string;
   private readonly repoRoot?: string;
