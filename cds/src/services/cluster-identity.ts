@@ -19,6 +19,14 @@ export type ClusterIdentityConfig = {
 const credentialHeaders = ['cookie', 'x-ai-access-key', 'ai-access-key', 'authorization', 'x-cds-ai-token', 'x-cds-token'];
 const MAX_REPLY_BYTES = 2 * 1024 * 1024;
 const TIMEOUT_MS = 15_000;
+const transientConnectErrors = new Set(['ETIMEDOUT', 'ECONNRESET', 'EAI_AGAIN', 'ENETUNREACH',
+  'EHOSTUNREACH', 'EPIPE', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_SOCKET']);
+
+function transportCode(error: unknown): string {
+  const cause = error instanceof Error ? error.cause ?? error : error;
+  const code = (cause as { code?: unknown } | null)?.code;
+  return typeof code === 'string' && /^[A-Z_]{2,48}$/.test(code) ? code : 'TRANSPORT_ERROR';
+}
 class ClusterIdentityValidationError extends Error {
   constructor(readonly code: string) { super(code); }
 }
@@ -214,7 +222,11 @@ export class ClusterIdentityService {
       businessRequestId: (req as Request & { cdsRequestId?: string }).cdsRequestId },
       { source: 'cluster-identity', action: 'cluster.identity.response', message: '集群身份响应' });
     audit.assertAvailable();
-    const started = Date.now();
+    let started = Date.now();
+    let failureCode: string | undefined;
+    let attemptRecorded = false;
+    const retryLookup = pathname === '/api/cluster/identity/resolve' && !streamTo
+      && (req.method === 'GET' || req.method === 'HEAD');
     let response: globalThis.Response | undefined, text = '', json: unknown, parseState = 'no-response', decision = 'unavailable';
     const secrets = [c.nodeToken, ...credentialHeaders.map(k => String(req.headers[k] || ''))];
     const controller = new AbortController();
@@ -222,8 +234,31 @@ export class ClusterIdentityService {
     const stop = () => controller.abort();
     if (streamTo) streamTo.once('close', stop);
     try {
-      response = await fetch(c.authorityUrl + pathname, { method, headers, body: body === undefined ? undefined : JSON.stringify(body),
-        redirect: 'manual', signal: controller.signal });
+      // A fresh read of the authority is safe only before receiving headers.
+      // Keep one deadline and audit every attempt. Never repeat an exchange,
+      // a login or the user's operation, and never substitute local grants.
+      const payload = body === undefined ? undefined : JSON.stringify(body);
+      for (let attempt = 1; ; attempt++) {
+        attemptRecorded = false;
+        try {
+          response = await fetch(c.authorityUrl + pathname, { method, headers, body: payload,
+            redirect: 'manual', signal: controller.signal });
+          break;
+        } catch (error) {
+          failureCode = transportCode(error);
+          if (!retryLookup || attempt >= 3 || !transientConnectErrors.has(failureCode)
+            || controller.signal.aborted || req.aborted || req.socket.destroyed || this.config !== c) throw error;
+          attemptRecorded = true;
+          await audit.record({ peerId: c.authorityNodeId, url: c.authorityUrl + pathname, method,
+            startedAt: new Date(started).toISOString(), durationMs: Date.now() - started, timeoutMs: TIMEOUT_MS,
+            responseReceived: false, httpStatus: null, contentType: null, upstreamRequestId: null,
+            parseState: 'no-response', localDecision: 'retry-lookup', error: failureCode, secrets });
+          audit.assertAvailable();
+          if (controller.signal.aborted || req.aborted || req.socket.destroyed || this.config !== c) throw error;
+          started = Date.now();
+          failureCode = undefined;
+        }
+      }
       if (streamTo && response.ok && response.headers.get('content-type')?.includes('text/event-stream')) {
         clearTimeout(timer);
         await audit.record({ peerId: c.authorityNodeId, url: c.authorityUrl + pathname, method,
@@ -252,13 +287,13 @@ export class ClusterIdentityService {
     } finally {
       clearTimeout(timer);
       if (streamTo) streamTo.removeListener('close', stop);
-      await audit.record({ peerId: c.authorityNodeId, url: c.authorityUrl + pathname.split('?')[0], method,
+      if (!attemptRecorded) await audit.record({ peerId: c.authorityNodeId, url: c.authorityUrl + pathname.split('?')[0], method,
         startedAt: new Date(started).toISOString(), durationMs: Date.now() - started, timeoutMs: TIMEOUT_MS,
         responseReceived: !!response, httpStatus: response?.status ?? null, contentType: response?.headers.get('content-type') ?? null,
         upstreamRequestId: response?.headers.get('x-cds-request-id') ?? null, text: redactResponse ? '' : text,
         // Never audit credential exchange replies, even if an upstream adds a new secret field.
         json: { status: response?.status ?? null, code: (json as { error?: string })?.error, decision },
-        parseState, localDecision: decision, secrets });
+        parseState, localDecision: decision, error: failureCode, secrets });
     }
   }
   private translated(value: unknown, toAuthority: boolean, key = '', depth = 0): unknown {

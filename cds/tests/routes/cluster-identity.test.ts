@@ -445,6 +445,45 @@ describe('cluster identity through two real HTTP control planes', () => {
     expect((await request(member, '/api/projects/local-a', minted.json.plaintext)).status).toBe(401);
   });
 
+  it('rechecks a disconnected read with the same authority and records each attempt', async () => {
+    const send = globalThis.fetch;
+    let checks = 0;
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+      if (input === primary.url + '/api/cluster/identity/resolve' && ++checks === 1)
+        return Promise.reject(new TypeError('fetch failed', { cause: { code: 'ETIMEDOUT' } }));
+      return send(input, init);
+    });
+    const result = await request(member, '/api/projects/local-a', primaryKey);
+    expect(result.status).toBe(200);
+    expect(checks).toBe(2);
+    const rows = fs.readFileSync(member.eventFile, 'utf8').trim().split('\n').map(s => JSON.parse(s))
+      .filter(r => r.source === 'cluster-identity' && r.details.businessRequestId === result.headers.get('x-cds-request-id'));
+    expect(rows.map(r => [r.details.attempt, r.details.responseReceived, r.details.localDecision]))
+      .toEqual([[1, false, 'retry-lookup'], [2, true, 'success']]);
+    expect(rows[0].details.error).toBe('ETIMEDOUT');
+    expect(JSON.stringify(rows)).not.toContain(primaryKey);
+    expect((await request(member, '/api/projects/local-a', oldMemberKey)).status).toBe(401);
+    expect(checks).toBe(3);
+  });
+
+  it('bounds repeated disconnects and never retries a single-use exchange or a certificate failure', async () => {
+    const send = globalThis.fetch;
+    let checks = 0, exchanges = 0, code = 'ECONNRESET';
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+      if (input === primary.url + '/api/cluster/identity/resolve') checks++;
+      else if (input === primary.url + '/api/cluster/identity/exchange') exchanges++;
+      else return send(input, init);
+      return Promise.reject(new TypeError('fetch failed', { cause: { code } }));
+    });
+    expect((await request(member, '/api/projects/local-a', primaryKey)).status).toBe(503);
+    expect(checks).toBe(3);
+    expect((await request(member, '/api/cluster/identity/callback?ticket=' + 'a'.repeat(64))).status).toBe(503);
+    expect(exchanges).toBe(1);
+    code = 'CERT_HAS_EXPIRED';
+    expect((await request(member, '/api/projects/local-a', primaryKey)).status).toBe(503);
+    expect(checks).toBe(4);
+  });
+
   it('fails closed when the authority is unavailable and reads back redacted failure evidence', async () => {
     expect((await request(member, '/api/projects/local-a', primaryKey)).status).toBe(200);
     primary.server.closeAllConnections(); await new Promise<void>(resolve => primary.server.close(() => resolve()));
