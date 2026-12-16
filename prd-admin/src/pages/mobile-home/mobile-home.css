@@ -6,8 +6,8 @@
 }
 .mh-shell {
   --mobile-tab-height: 61px;
-  --mobile-tab-bg: var(--mh-paper);
-  --mobile-tab-border: 1px solid var(--mh-hair);
+  --mobile-tab-bg: var(--mh-bg);
+  --mobile-tab-border: none;
   --mobile-tab-highlight: transparent;
   --mobile-tab-active: var(--mh-accent);
   --mobile-tab-idle: var(--mh-muted);
@@ -19,6 +19,14 @@
 .mh-shell > header { --text-primary: var(--mh-ink); --text-secondary: var(--mh-ink); }
 .mh-unread { position: absolute; top: 10px; right: 10px; width: 7px; height: 7px; border-radius: 50%; background: var(--mh-plus); box-shadow: 0 0 0 2px var(--mh-bg); }
 .mh-shell nav.entry-shell-chrome { padding-inline: 5px; }
+/* 让滚动内容在底栏前淡出，不占用按钮的点击区域。 */
+.mh-shell nav.entry-shell-chrome::before {
+  content: "";
+  position: absolute;
+  inset: -12px 0 100%;
+  background: linear-gradient(transparent, var(--mh-bg));
+  pointer-events: none;
+}
 .mobile-home {
   height: 100%;
   min-height: 0;
@@ -30,7 +38,7 @@
 .mh-section:first-child { margin-top: 0; }
 .mh-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; height: 55px; }
 .mh-section:first-child .mh-heading { height: 51px; }
-.mh-heading h2, .mh-grip h2 { margin: 0; font-size: 20px; line-height: 28px; font-weight: 680; font-variant-numeric: tabular-nums; letter-spacing: -.04em; }
+.mh-heading h2, .mh-grip h2 { margin: 0; font-size: 19px; line-height: 28px; font-weight: 650; font-variant-numeric: tabular-nums; letter-spacing: -.025em; }
 .mh-heading button, .mh-create-heading button, .mh-link { display: flex; align-items: center; justify-content: center; min-height: 44px; min-width: 44px; gap: 2px; color: var(--mh-muted); font-size: 13px; }
 .mh-block { border-radius: var(--radius-panel); background: var(--mh-paper); box-shadow: var(--mh-shadow); }
 .mh-work {
@@ -45,6 +53,7 @@
   font-weight: 400;
   text-align: left;
   background: var(--mh-sand);
+  box-shadow: none;
   color: var(--mh-title);
 }
 .mh-work img {
@@ -82,11 +91,11 @@
 .mh-check, .mh-badge { position: absolute; top: -3px; right: calc(50% - 33px); display: grid; place-items: center; height: 21px; min-width: 21px; background: var(--mh-paper); border-radius: var(--radius-panel); box-shadow: 0 0 0 2px var(--mh-bg), inset 0 0 0 1px var(--mh-hair); }
 .mh-app[aria-pressed=true] .mh-check, .mh-badge { color: var(--mh-paper); background: var(--mh-accent); }
 .mh-badge { padding: 0 4px; font-size: 11px; }
-.mh-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); padding: 17px 3px; }
-.mh-stats button { position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 5px; padding-left: 13px; }
-.mh-stats button + button::before { content: ""; position: absolute; inset: 5px auto 4px 0; width: 1px; background: var(--mh-hair); }
+.mh-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin-inline: -8px; padding-block: 6px 9px; background: transparent; box-shadow: none; }
+/* 每组七根柱共宽 60px，和上方四列应用的中线对齐，整列仍可点。 */
+.mh-stats button { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; padding-left: max(8px, 50% - 30px); }
 .mh-stats small, .mh-row-meta { font-size: 12px; line-height: 17px; color: var(--mh-muted); }
-.mh-stats strong { font-size: 21px; line-height: 24px; letter-spacing: -.75px; font-weight: 700; }
+.mh-stats strong { font-size: 21px; line-height: 24px; letter-spacing: -.75px; font-weight: 650; }
 .mh-bars { display: flex; align-items: flex-end; gap: 3px; height: 25px; margin-top: 3px; }
 .mh-bars i { width: 6px; background: var(--mh-color); border-radius: 2px; opacity: .65; }
 .mh-bars i:last-child { opacity: 1; }
@@ -96,7 +105,7 @@
 :is(.mh-plot, .mh-stats button)[data-metric="3"] { --mh-color: var(--mh-token); }
 .mh-row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 62px; padding: 10px 2px; text-align: left; }
 .mh-block:has(> .mh-row) { padding: 3px 13px; }
-.mh-row + .mh-row { border-top: 1px solid var(--mh-hair); }
+.mh-block > .mh-row + .mh-row { border-top: 1px solid var(--mh-hair); }
 .mh-row-title { min-width: 0; font-size: 15px; font-weight: 580; line-height: 21px; }
 .mh-row-meta { margin-top: 4px; }
 .mh-row > svg { color: var(--mh-muted); flex: none; }
@@ -170,14 +179,12 @@
   .mh-section:first-child .mh-heading { height: 45px; }
   .mh-work { min-height: 128px; }
   .mobile-home .mh-grid { row-gap: 13px; }
-  .mh-stats { padding-block: 12px; }
 }
 @media (max-height: 705px) {
   .mh-section { margin-top: 6px; }
   .mh-heading { height: 44px; }
   .mh-work { min-height: 118px; }
   .mobile-home .mh-grid { row-gap: 11px; }
-  .mh-stats { padding-block: 10px; }
 }
 @media (max-height: 681px) {
   .mh-section:has(.mh-stats) + .mh-section { margin-top: 35px; }
@@ -187,9 +194,21 @@
   .mh-work { padding-inline: 12px; }
   .mh-work b { font-size: 17px; }
   .mh-work small, .mh-content .mh-app { font-size: 11px; }
-  .mh-stats button { padding-left: 8px; }
+  .mh-stats button { padding-left: max(8px, 50% - 24px); }
   .mh-stats strong { font-size: 18px; }
   .mh-bars { gap: 2px; }
   .mh-bars i { width: 5px; }
   .mh-plot button { font-size: 10px; }
+}
+/* 短屏把用量数字和趋势一起留在底栏上方，保留完整的应用点击区。 */
+@media (max-height: 600px) {
+  .mobile-home { --mh-size: 40px; }
+  .mh-section { margin-top: 0; }
+  .mh-work { min-height: 102px; padding-block: 6px; }
+  .mh-work b { margin-top: 3px; }
+  .mh-pill { margin-top: 8px; }
+  .mobile-home .mh-grid { row-gap: 7px; }
+  .mobile-home .mh-app { gap: 4px; }
+  .mh-stats { padding-top: 2px; }
+  .mh-stats button { gap: 2px; }
 }
