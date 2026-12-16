@@ -110,6 +110,29 @@ describe('web delivery authority', () => {
 });
 
 describe('browser observation availability boundary', () => {
+  it.each([false, true])('includes pre-start user edits in web generation and review without exporting notes (long: %s)', async long => {
+    harness = await startHarness();
+    const pkg = buildPackage([]);
+    const text = '末站请原样加上「记得带走垃圾」。' + (long ? '长内容'.repeat(3000) : '');
+    harness.daemon.onRun = ({ workspaceDir }) => {
+      expect(fs.readFileSync(path.join(workspaceDir, 'brief/user-web-notes.ndjson'), 'utf8')).toContain(text);
+      fs.writeFileSync(path.join(workspaceDir, 'index.html'), '<!doctype html><html><body><main>河口灯塔，记得带走垃圾。</main></body></html>');
+      return { status: 'succeeded', deliverableEntryFile: 'index.html' };
+    };
+    const view = await runToEnd(pkg, request => {
+      map!.creationNotes = [{ id: 'before-requeue', text }];
+      return { ...request, envelope: { ...request.envelope, webNotes: true } };
+    });
+    expect(view.state, JSON.stringify(view.error)).toBe('succeeded');
+    expect(harness.daemon.runBodies.length).toBeGreaterThanOrEqual(2);
+    for (const body of harness.daemon.runBodies.slice(0, 2)) {
+      expect(body.message).toContain(long ? 'Read all initial user entries in brief/user-web-notes.ndjson' : text);
+      if (long) expect(body.message).not.toContain(text);
+      expect(body.systemPrompt).not.toContain(text);
+    }
+    expect(map!.commits[0].files.some((f: { path: string }) => f.path.includes('user-web-notes'))).toBe(false);
+  });
+
   it('commits safe output without fabricating observations when the screenshot process is unavailable', async () => {
     harness = await startHarness({ overrides: { browserQualityRunner: { run: async () => {
       throw new AgentWorkspaceRuntimeError('browser_quality_runtime_unavailable', 'synthetic process unavailable');
