@@ -50,7 +50,7 @@ async function runLoad(name: 'refresh' | 'confirmEmptyBranchList' | 'refreshLive
   } : { status: 'loading' };
   const requests: string[] = [];
   const ctx: any = {
-    ApiError, projectUnavailable, listReadError, reduceBranchListState, projectId: 'current-project', canManageConsole: Boolean(extras), AbortController, supplementalRead: { current: null },
+    ApiError, projectUnavailable, listReadError, reduceBranchListState, projectId: 'current-project', authPending: false, canManageConsole: Boolean(extras), AbortController, supplementalRead: { current: null },
     refreshVersion: { current: 0 }, pendingSnapshots: { current: new Set() }, trackBranchSnapshot,
     setState: (next: any) => { state = typeof next === 'function' ? next(state) : next; },
     apiRequest: async (url: string, init?: {signal: AbortSignal}) => {
@@ -72,12 +72,19 @@ async function runLoad(name: 'refresh' | 'confirmEmptyBranchList' | 'refreshLive
   };
   vm.createContext(ctx);
   const code = ['applyBranchListAction', 'fallbackProjectSummary', 'branchReadDenied'].map(declaration).join('\n') +
-    `\nglobalThis.load = ${callback(name)};`;
+    `\nglobalThis.load = ${callback(name)}; globalThis.readInfrastructure = ${callback("readInfrastructure")};`;
   vm.runInContext(ts.transpileModule(code, {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
   }).outputText, ctx);
-  await ctx.load();
-  return { state, requests, current: () => state, reload: () => ctx.load() };
+  let controller: AbortController | undefined;
+  const reload = async (forceLive = false) => {
+    await ctx.load(false, forceLive);
+    controller?.abort();
+    controller = new AbortController();
+    if (state.infraRequest) ctx.readInfrastructure(state.infraRequest, controller.signal);
+  };
+  await reload();
+  return { state, requests, current: () => state, reload };
 }
 
 function envNoticeHarness(state: unknown, kind: 'missing-required' | 'pending-env') {
@@ -173,6 +180,26 @@ describe('真实分支页项目读取回调', () => {
     resolveSlow({ profiles: [{ id: 'stale' }] });
     await new Promise(resolve => setTimeout(resolve, 0));
     expect(result.current().buildProfiles).toEqual([{ id: 'latest' }]);
+  });
+  it('手动刷新会强制核对当前项目的基础设施，上一轮迟到的结果不能覆盖它', async () => {
+    let release!: (data: unknown) => void;
+    const pending = new Promise(resolve => { release = resolve; });
+    const signals: AbortSignal[] = [];
+    const project = { id: 'current-project', branchPreview: { mode: 'multi', address: {} } };
+    const result = await runLoad('refresh', project, [], false, async (url, signal) => {
+      if (!url.startsWith('/api/infra?')) return { profiles: [] };
+      signals.push(signal);
+      return signals.length === 1 ? pending : { services: [{ id: 'redis' }] };
+    });
+    await result.reload(true);
+    expect(signals[0].aborted).toBe(true);
+    expect(result.requests.filter(url => url.startsWith('/api/infra?'))).toEqual([
+      '/api/infra?project=current-project&live=false', '/api/infra?project=current-project&live=true',
+    ]);
+    await vi.waitFor(() => expect(result.current().infraServices).toEqual([{ id: 'redis' }]));
+    release({ services: [{ id: 'mysql' }] });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(result.current()).toMatchObject({ hasSchemafulInfra: false, infraServices: [{ id: 'redis' }] });
   });
   it('普通成员首读和刷新都不能发出设施请求，构建配置仍正常读取', async () => {
     const result = await runLoad('refresh', { id: 'current-project', branchPreview: { mode: 'multi', address: {} } });
