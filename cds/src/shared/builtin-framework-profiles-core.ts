@@ -61,7 +61,7 @@ export const FW_CDS_UI_PROFILE: DesignFrameworkProfile = {
   livePreview: {
     kind: 'cds-real',
     capturedCommit: 'a7961e7b',
-    capturedAt: '实拍同步自现网 cds.miduo.org/project-list',
+    capturedAt: '实拍同步自 CDS 正式控制台 /project-list',
     accentHex: '#E8620A',
     bgDarkHex: '#0D0F12',
     bgLightHex: '#F9F5F0',
