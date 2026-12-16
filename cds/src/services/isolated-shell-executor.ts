@@ -34,6 +34,11 @@ export class OperationExecutionError extends ObservationExecutionError {
         : messages[code].replaceAll('状态查询执行器', '任务执行器').replaceAll('状态查询', '任务执行');
   }
 }
+// Admission was refused before dispatch with all ordinary actors healthy and occupied.
+// Keep the original operation error/code for every existing caller.
+export class OperationSlotsBusyError extends OperationExecutionError {
+  constructor() { super('capacity'); }
+}
 interface Job {
   id: number;
   command: string;
@@ -188,9 +193,12 @@ export class IsolatedShellExecutor implements IShellExecutor {
     if (options.signal?.aborted) return Promise.reject(this.executionError('cancelled'));
     // 尚未提供资格复核的旧操作不能在资格检查后暗中等槽。明确拒绝，交由业务阶段准入重试。
     const cleanup = this.isolatedLane === 'operation' && this.reservedCleanup > 0 && options.executionPurpose === 'temporary-cleanup';
-    if (this.isolatedLane === 'operation' && !cleanup && !options.beforeStart &&
-      (!this.ready || this.active - this.activeCleanup >= [...this.actors.values()].filter(actor => actor.metrics).length - this.reservedCleanup)) {
-      return Promise.reject(this.executionError('capacity'));
+    if (this.isolatedLane === 'operation' && !cleanup && !options.beforeStart) {
+      const ready = [...this.actors.values()].filter(actor => actor.metrics).length;
+      if (!this.ready || this.active - this.activeCleanup >= ready - this.reservedCleanup) {
+        return Promise.reject(this.ready && ready === this.concurrency
+          ? new OperationSlotsBusyError() : this.executionError('capacity'));
+      }
     }
     const wireOptions = { cwd: options.cwd, stdin: options.stdin, env: { ...process.env, ...options.env }, stream: !!options.onData, captureOutput: options.captureOutput !== false };
     const bytes = Buffer.byteLength(command) + Buffer.byteLength(JSON.stringify(wireOptions));
