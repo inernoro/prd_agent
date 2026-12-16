@@ -9,6 +9,7 @@ using PrdAgent.Core.LlmGateway;
 using PrdAgent.Core.Diagnostics;
 using PrdAgent.Core.Models;
 using PrdAgent.Infrastructure.Database;
+using PrdAgent.Infrastructure.Security;
 
 namespace PrdAgent.Api.Services;
 
@@ -80,6 +81,9 @@ public sealed class DesignArtifactGatewayGrantService : IDesignArtifactGatewayGr
             throw new TaskExecutionAdmissionException("TASK_EXECUTION_NOT_ADMITTED",
                 "本次设计任务没有获得执行许可，已停止模型调用；请重新明确提交操作。");
         using var taskExecutionScope = TaskExecutionContext.Enter(TaskExecutionContext.ForRun(run.TaskPermitId, run.Id));
+        if (caller == AppCallerRegistry.Admin.WebHosting.QuickCreationGenerate
+            && TaskExecutionContext.Current?.Lease is { } currentLease)
+            await UpgradeQueuedCallerAsync(_gateway.Database, _configuration, run, currentLease, ct);
         using var admissionRequest = new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/gw/v1/responses");
         await _taskAuthorizer.AuthorizeOutboundAsync(admissionRequest, caller, new GatewayRequestContext
         {
@@ -166,6 +170,36 @@ public sealed class DesignArtifactGatewayGrantService : IDesignArtifactGatewayGr
     public Task RevokeAsync(string grantId, CancellationToken ct) =>
         _gateway.Database.GetCollection<GatewayRuntimeGrantRecord>("llmgw_runtime_grants")
             .DeleteOneAsync(x => x.Id == grantId, ct);
+
+    // 仅在领取旧任务后把原许可中的普通生成入口换成专线。保留同一许可、
+    // 有效期、已消费次数及旁白权限。带独立金额合同的许可不能改写。
+    internal static async Task UpgradeQueuedCallerAsync(IMongoDatabase database, IConfiguration configuration,
+        DesignArtifactRun run, TaskExecutionLeaseProof lease, CancellationToken ct)
+    {
+        if (run.TaskPermitId != lease.PermitId || run.Id != lease.RunId || run.QuickCreation == null
+            || run.Operation != DesignArtifactOperations.Generate || run.WorkflowSource != null) return;
+        var tenant = configuration["LlmGateway:InternalTenantId"]?.Trim() is { Length: > 0 } id
+            ? id : GatewayTenantDefaults.InternalTenantId;
+        const string controller = "PrdAgent.Api.Controllers.Api.DesignArtifactsController.";
+        string[] tasks = [controller + "CreateQuickCreationRun", controller + "RetryQuickCreationRun",
+            controller + "ApproveQuickCreationTrial", controller + "ReviseQuickCreationFilm"];
+        var f = Builders<GatewayTaskPermitRecord>.Filter;
+        var now = DateTime.UtcNow;
+        var owner = TaskExecutionCoordinator.OwnerHash(lease.OwnerToken);
+        var filter = f.Eq(x => x.Id, lease.PermitId)
+            & f.Eq(x => x.TenantId, tenant) & f.Eq(x => x.SourceDeployment, TaskPermitDeployment.Resolve(configuration))
+            & f.Eq(x => x.ActorUserId, run.UserId) & f.In(x => x.SourceTask, tasks)
+            & f.Eq(x => x.BudgetScopeId, null) & f.Eq(x => x.RevokedAt, null) & f.Gt(x => x.ExpiresAt, now)
+            & f.AnyEq(x => x.BoundRunIds, run.Id)
+            & f.ElemMatch(x => x.Executions, x => x.RunId == run.Id && x.State == TaskExecutionLeaseStates.Running
+                && x.Fence == lease.Fence && x.OwnerHash == owner && x.LeaseUntil > now)
+            & f.Eq(x => x.AllowedAppCallerCodes,
+                new List<string> { AppCallerRegistry.Admin.WebHosting.GenerateHtml, AppCallerRegistry.McpSpeech.Synthesize });
+        await database.GetCollection<GatewayTaskPermitRecord>(GatewayTaskPermitRecord.CollectionName)
+            .UpdateOneAsync(filter, Builders<GatewayTaskPermitRecord>.Update.Set(x => x.AllowedAppCallerCodes,
+                new List<string> { AppCallerRegistry.Admin.WebHosting.QuickCreationGenerate, AppCallerRegistry.McpSpeech.Synthesize }),
+                cancellationToken: ct);
+    }
 
     internal static string CallerFor(DesignArtifactRun run)
     {

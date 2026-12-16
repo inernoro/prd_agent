@@ -2,6 +2,8 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using MongoDB.Bson;
 using MongoDB.Driver;
+using PrdAgent.Api.Services;
+using PrdAgent.Core.Security;
 using PrdAgent.Core.LlmGateway;
 using PrdAgent.Core.Models;
 using PrdAgent.Infrastructure.Database;
@@ -114,6 +116,46 @@ public sealed class LogicalOfferingPricingTests
             (await resolver.ResolveAsync(caller, ModelTypes.Chat, publicId)).Success.ShouldBeFalse();
             (await resolver.GetAvailablePoolsAsync(caller, ModelTypes.Chat)).ShouldBeEmpty();
             (await resolver.ResolveAsync(Caller, ModelTypes.Chat)).ActualPlatformId.ShouldBe(PlatformId);
+        });
+
+    [Fact]
+    public Task 已排队的快速创作只换原许可中的生成调用方_保留额度并隔离普通网页()
+        => WithRoutesAsync(async (_, db, config, _) =>
+        {
+            const string ordinary = AppCallerRegistry.Admin.WebHosting.GenerateHtml;
+            const string dedicated = AppCallerRegistry.Admin.WebHosting.QuickCreationGenerate;
+            const string speech = AppCallerRegistry.McpSpeech.Synthesize;
+            var permits = db.GetCollection<GatewayTaskPermitRecord>(GatewayTaskPermitRecord.CollectionName);
+            var until = DateTime.UtcNow.AddHours(1);
+            var permit = new GatewayTaskPermitRecord
+            {
+                TenantId = GatewayTenantDefaults.InternalTenantId, ActorUserId = "owner",
+                SourceDeployment = TaskPermitDeployment.Resolve(config),
+                SourceTask = "PrdAgent.Api.Controllers.Api.DesignArtifactsController.CreateQuickCreationRun",
+                MaxCalls = 16, CallCount = 5, BoundRunIds = ["job"], ExpiresAt = until,
+                AllowedAppCallerCodes = [ordinary, speech],
+                Executions = [new() { RunId = "job", State = TaskExecutionLeaseStates.Running,
+                    Fence = 4, OwnerHash = TaskExecutionCoordinator.OwnerHash("fixture"), LeaseUntil = until }],
+            };
+            await permits.InsertOneAsync(permit);
+            var job = new DesignArtifactRun { Id = "job", TaskPermitId = permit.Id, UserId = "owner",
+                Operation = DesignArtifactOperations.Generate };
+            var lease = new TaskExecutionLeaseProof(permit.Id, "job", "fixture", 4);
+            Task Apply(TaskExecutionLeaseProof proof) =>
+                DesignArtifactGatewayGrantService.UpgradeQueuedCallerAsync(db, config, job, proof, default);
+            Task<GatewayTaskPermitRecord> Read() => permits.Find(x => x.Id == permit.Id).FirstAsync();
+            await Apply(lease);
+            job.QuickCreation = new();
+            await Apply(lease with { Fence = 3 });
+            await Apply(lease with { RunId = "other" });
+            (await Read()).AllowedAppCallerCodes.ShouldBe(new[] { ordinary, speech });
+            await Apply(lease);
+            await Apply(lease);
+            var upgraded = await Read();
+            upgraded.AllowedAppCallerCodes.ShouldBe(new[] { dedicated, speech });
+            upgraded.MaxCalls.ShouldBe(16);
+            upgraded.CallCount.ShouldBe(5);
+            upgraded.ExpiresAt.ShouldBe(permit.ExpiresAt, TimeSpan.FromMilliseconds(1));
         });
 
     private static async Task WithRoutesAsync(Func<ModelResolver, IMongoDatabase, IConfiguration, DateTime, Task> check)

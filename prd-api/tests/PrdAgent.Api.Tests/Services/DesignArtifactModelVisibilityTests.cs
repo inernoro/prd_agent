@@ -113,6 +113,7 @@ public sealed class DesignArtifactModelVisibilityTests
     [Theory]
     [InlineData(null)]
     [InlineData("gpt-6.2-sol")]
+    [InlineData("gpt-5.6-sol")]
     [InlineData(" gpt-6.3-astra ")]
     [InlineData("map-quick-creation-openai-gpt-6.3-astra")]
     public async Task QuickCreationKeepsThePublicModelAndSelectsItsOwnCaller(string? configured)
@@ -156,6 +157,7 @@ public sealed class DesignArtifactModelVisibilityTests
     }
 
     [Theory]
+    [InlineData("gpt-5.6-sol")]
     [InlineData("gpt-6.2-sol")]
     [InlineData("gpt-6.3-astra")]
     [InlineData("map-quick-creation-openai-gpt-6.3-astra")]
@@ -170,7 +172,8 @@ public sealed class DesignArtifactModelVisibilityTests
         Assert.Equal("gpt-6.3-astra", outgoing.ForDirectGatewayClient());
         Assert.Equal("gpt-6.3-astra", outgoing.ForMapClient());
         Assert.Equal(old, source.Model);
-        Assert.Equal("gpt-6.3-astra", PrdAgent.Api.Controllers.Api.DesignArtifactsController.PolicyForNewAttempt(source)!.Model);
+        Assert.Equal(old == "gpt-5.6-sol" ? old : "gpt-6.3-astra",
+            PrdAgent.Api.Controllers.Api.DesignArtifactsController.PolicyForNewAttempt(source)!.Model);
         Assert.Same(resumed, PrdAgent.Api.Controllers.Api.DesignArtifactsController.PolicyForNewAttempt(resumed, quickCreation: true));
         if (old == "gpt-6.3-astra")
         {

@@ -370,20 +370,17 @@ public sealed partial class DesignArtifactsController : ControllerBase
         DesignArtifactLlmRequestPolicy requestPolicy;
         try
         {
+            // 兼容管理员旧对照入口，记录实际运行的高推理档，不再请求退役型号。
+            if (quickCreation?.FilmComparison == "legacy-high") quickCreation.FilmComparison = "native-high";
             var filmComparison = quickCreation?.FilmComparison;
-            var configuredModel = filmComparison switch
-            {
-                "legacy-high" => "gpt-5.6-sol",
-                not null => DesignArtifactModelSelection.QuickCreationDefaultModel,
-                _ => quickCreation == null ? null : QuickCreationModel(),
-            };
+            var configuredModel = quickCreation == null ? null : QuickCreationModel();
             requestPolicy = PolicyForNewAttempt(resumeFilm?.LlmRequestPolicy, quickCreation: quickCreation != null)
                 ?? await DesignArtifactModelSelection.CaptureForWebPageAsync(_configuration,
                 _modelResolver, request.ModelOptionId, DesignArtifactOperations.Generate, CancellationToken.None,
                 configuredDefault: configuredModel, quickCreation: quickCreation != null);
             var filmReasoningEffort = filmComparison switch
             {
-                "native-high" or "legacy-high" => "high",
+                "native-high" => "high",
                 not null => null,
                 _ => _configuration["DesignRuntime:OpenDesign:CodeFilmReasoningEffort"],
             };

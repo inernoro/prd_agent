@@ -47,7 +47,8 @@ internal sealed record DesignArtifactModelSelection(string? ModelPoolId, string?
     private const string LegacyQuickCreationId = "map-quick-creation-openai-gpt-6.3-astra";
 
     internal static string QuickCreationModelFor(string? configured) =>
-        CurrentDesignModel(configured?.Trim()) is { Length: > 0 } model ? model : QuickCreationDefaultModel;
+        CurrentDesignModel(configured?.Trim()) is { Length: > 0 } model && model != "gpt-5.6-sol"
+            ? model : QuickCreationDefaultModel;
 
     internal static string? CurrentDesignModel(string? model) =>
         string.Equals(model?.Trim(), "gpt-6.2-sol", StringComparison.OrdinalIgnoreCase)
@@ -150,9 +151,11 @@ internal sealed record DesignArtifactModelSelection(string? ModelPoolId, string?
         Validate(snapshot);
         // 发布前已入队的任务可能仍携带旧标识，只更新执行副本，保留原始记录。
         if (run.QuickCreation != null && snapshot.ModelPoolId == null && snapshot.PinnedModelId == null
-            && snapshot.PinnedPlatformId == null && CurrentDesignModel(snapshot.Model) is { } current
-            && current != snapshot.Model)
-            snapshot = snapshot.WithModel(current);
+            && snapshot.PinnedPlatformId == null && !string.IsNullOrWhiteSpace(snapshot.Model))
+        {
+            var current = QuickCreationModelFor(snapshot.Model);
+            if (current != snapshot.Model) snapshot = snapshot.WithModel(current);
+        }
         return new(snapshot.ModelPoolId, snapshot.Model) { Policy = snapshot };
     }
 
