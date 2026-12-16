@@ -31,6 +31,25 @@ describe('从默认分支识别项目头像', () => {
     }))).toContain('blue');
   });
 
+  it('忽略命名空间声明，仍拒绝有实际跨域引用的属性', async () => {
+    const declared = svg('red').replace('<svg ', '<svg xmlns:xlink="http://www.w3.org/1999/xlink" ');
+    expect(decode(await discover({ 'favicon.svg': declared }))).toContain('red');
+    expect(decode(await discover({ 'favicon.svg': declared }))).not.toContain('xlink');
+    expect(await discover({ 'favicon.svg': declared.replace('<path ', '<path xlink:href="other.svg" ') })).toBeUndefined();
+  });
+
+  it.each(['index.html', 'mark.svg'])('读取 %s 暂时失败不能成为同一版本的缺图或次选图快照', async target => {
+    const files = new Map([['index.html', '<link rel="icon" href="/mark.svg">'], ['mark.svg', svg('red')], ['favicon.svg', svg('blue')]]);
+    let fail = true;
+    const read = () => discoverProjectIcon([...files.keys()], async path => {
+      if (fail && path === target) throw new Error('timeout');
+      return Buffer.from(files.get(path)!);
+    });
+    await expect(read()).rejects.toThrow('timeout');
+    fail = false;
+    expect(decode(await read())).toContain('red');
+  });
+
   it('没有安全的本地图片时回落到文字，不跟随外链、不传递脚本与跨目录引用', async () => {
     for (const markup of ['<svg onload="a()"><path /></svg>', '<svg><script>bad</script></svg>',
       '<svg><image href="https://outside.invalid"/></svg>', svg('url(https://outside.invalid)'),

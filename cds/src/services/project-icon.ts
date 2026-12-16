@@ -18,7 +18,7 @@ function geometry(el: Element, depth = 0): string {
   if (depth > 12 || !shapes.has(el.tagName) || el.namespaceURI !== 'http://www.w3.org/2000/svg') return '';
   let attrs = depth ? '' : ' xmlns="http://www.w3.org/2000/svg"';
   for (const attr of el.attrs) {
-    if (attr.name === 'xmlns' || attr.name === 'class' || attr.name === 'id') continue;
+    if (attr.name === 'xmlns' || attr.prefix === 'xmlns' || attr.name === 'class' || attr.name === 'id') continue;
     if (attr.namespace || !paint.has(attr.name) || !/^[\w .,()+#%\s-]+$/.test(attr.value) || /url\s*\(/i.test(attr.value)) return '';
     attrs += ` ${attr.name}="${attr.value}"`;
   }
@@ -72,14 +72,13 @@ export async function discoverProjectIcon(files: string[], read: (file: string) 
   const icons = new Set(allowed.filter(p => /\.(?:png|svg)$/i.test(p)));
   const paths: string[] = [];
   for (const index of allowed.filter(p => /(^|\/)index\.html$/.test(p)).sort((a, b) => priority(a) - priority(b)).slice(0, 5)) {
-    const html = await read(index).catch(() => undefined);
-    if (html) paths.push(...candidates(index, html.toString()));
+    const html = await read(index);
+    if (html.length) paths.push(...candidates(index, html.toString()));
   }
   paths.push(...allowed.filter(p => /(?:^|\/)(?:favicon|apple-touch-icon)\.(?:svg|png)$/i.test(p))
     .sort((a, b) => priority(a) - priority(b)));
   for (const path of [...new Set(paths)].filter(p => icons.has(p)).slice(0, 8)) {
-    const bytes = await read(path).catch(() => undefined);
-    const value = bytes && iconData(path, bytes);
+    const value = iconData(path, await read(path));
     if (value) return value;
   }
 }
@@ -104,8 +103,15 @@ async function inspect(root: string, branch: string, last?: Snapshot): Promise<S
     const match = /^100(?:644|755) blob ([a-f0-9]+)\t([\w./-]+\.(?:html|svg|png))$/i.exec(row);
     if (match) files.set(match[2], match[1]);
   }
-  const icon = await discoverProjectIcon([...files.keys()], path =>
-    run(['cat-file', 'blob', files.get(path)!], path.endsWith('.html') ? 128 * 1024 : limit));
+  const icon = await discoverProjectIcon([...files.keys()], async path => {
+    try {
+      return await run(['cat-file', 'blob', files.get(path)!], path.endsWith('.html') ? 128 * 1024 : limit);
+    } catch (error) {
+      // Oversized files are ineligible. A failed read is not a new snapshot.
+      if ((error as NodeJS.ErrnoException).code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') return Buffer.alloc(0);
+      throw error;
+    }
+  });
   return { sha, icon };
 }
 
