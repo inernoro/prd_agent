@@ -6,6 +6,22 @@ import { describe, expect, it, vi } from 'vitest';
 import { discoverProjectIcon, projectIcon } from '../../src/services/project-icon.js';
 import type { Project } from '../../src/types.js';
 
+const background = vi.hoisted(() => ({ direct: 0, threads: [] as import('node:worker_threads').Worker[] }));
+vi.mock('node:worker_threads', async load => {
+  const threads = await load<typeof import('node:worker_threads')>();
+  return { ...threads, Worker: class extends threads.Worker {
+    constructor(...args: ConstructorParameters<typeof threads.Worker>) {
+      super(...args);
+      background.threads.push(this);
+    }
+  } };
+});
+vi.mock('node:child_process', async load => {
+  const child = await load<typeof import('node:child_process')>();
+  // 仅监视当前主控。独立线程仍需从真实 Git 仓库解析出图标。
+  return { ...child, execFile: () => { background.direct++; throw new Error('Git ran on the control thread'); } };
+});
+
 const svg = (color: string) => `<svg viewBox="0 0 40 40"><path d="M1 1h4v4Z" fill="${color}"/></svg>`;
 const decode = (url?: string) => url && Buffer.from(url.split(',')[1], 'base64').toString();
 const discover = (files: Record<string, string>) =>
@@ -58,6 +74,34 @@ describe('从默认分支识别项目头像', () => {
     }
     expect(await discover({ 'index.html': '<link rel="icon" href="//example.org/mark.svg"><link rel="icon" href="../secret.svg">',
       'example.org/mark.svg': svg('red'), 'secret.svg': svg('green') })).toBeUndefined();
+  });
+
+  it('一屏项目不在主控启动 Git，共享一次读取线程，线程退出后下一次预热可以恢复', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'cds-icon-list-'));
+    const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false', ...args], { cwd: root });
+    const projects = Array.from({ length: 6 }, (_, i) => ({ id: root + i, repoPath: root, gitDefaultBranch: 'main', cloneStatus: 'ready' } as Project));
+    const commit = (color: string) => {
+      writeFileSync(join(root, 'favicon.svg'), svg(color));
+      git('add', 'favicon.svg'); git('commit', '-qm', color);
+    };
+    try {
+      git('init', '-q', '-b', 'main');
+      commit('blue');
+      for (const p of projects) expect(projectIcon(p)).toBeUndefined();
+      expect(background.direct).toBe(0);
+      await vi.waitFor(() => {
+        for (const p of projects) expect(decode(projectIcon(p))).toContain('blue');
+      }, { timeout: 4000 });
+      expect(background.direct).toBe(0);
+      expect(background.threads).toHaveLength(1);
+      await background.threads[0].terminate();
+      commit('red');
+      expect(decode(projectIcon(projects[0], true))).toContain('blue');
+      await vi.waitFor(() => expect(decode(projectIcon(projects[0]))).toContain('red'), { timeout: 3000 });
+      expect(background.threads).toHaveLength(2);
+      expect(decode(projectIcon(projects[1]))).toContain('blue');
+      expect(background.direct).toBe(0);
+    } finally { rmSync(root, { recursive: true, force: true }); }
   });
 
   it('默认分支按 SHA 拉取而 origin 引用停留在旧版时只采纳已验证的同项目后继', async () => {
