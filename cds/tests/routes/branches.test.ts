@@ -1,3 +1,4 @@
+import { ObservationExecutionError, OperationSlotsBusyError } from '../../src/services/isolated-shell-executor.js';
 import {unitBindMountInspector} from '../helpers/storage-bind-fixture.js';
 import {withStorageImages} from '../helpers/storage-image-mock.js';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
@@ -917,6 +918,84 @@ describe('Branch Routes', () => {
   // ── Remote branches ──
 
   describe('GET /api/remote-branches', () => {
+    it('local Git metadata uses bounded observation slots without fetching or claiming deployment capacity', async () => {
+      const calls: string[] = [];
+      mock.addResponsePatternFirst(/git (for-each-ref|symbolic-ref)/, (m, options) => {
+        expect(options).toMatchObject({ executionLane: 'observation', timeout: 5000 });
+        expect(options?.executionPurpose).toBeUndefined();
+        calls.push(m[1]);
+        return { stdout: '', stderr: '', exitCode: 0 };
+      });
+      const result = await request(server, 'GET', '/api/remote-branches?nofetch=true');
+      expect(result.status).toBe(200);
+      expect(calls).toEqual(['for-each-ref', 'symbolic-ref']);
+      expect(mock.commands.some(cmd => cmd.includes('git fetch'))).toBe(false);
+    });
+
+    it('distinguishes read capacity from an empty list and can recover on the next read', async () => {
+      let busy = true;
+      mock.addResponsePatternFirst(/git for-each-ref/, () => {
+        if (busy) throw new ObservationExecutionError('capacity');
+        return { stdout: 'master<SEP>date<SEP>author<SEP>subject', stderr: '', exitCode: 0 };
+      });
+      const failed = await request(server, 'GET', '/api/remote-branches?nofetch=true');
+      expect(failed.status).toBe(503);
+      expect(failed.headers['retry-after']).toBe('1');
+      expect(failed.body).toMatchObject({ error: 'remote_refs_busy', stage: 'local_refs', retryable: true, fetched: false });
+      expect(failed.body).not.toHaveProperty('branches');
+      busy = false;
+      const ok = await request(server, 'GET', '/api/remote-branches?nofetch=true');
+      expect(ok.body).toMatchObject({ branches: [{ name: 'master' }] });
+    });
+
+    it('keeps explicit origin fetch on the operation pool and never retries it on admission failure', async () => {
+      mock.addResponsePatternFirst(/git fetch origin --prune/, (_, opts) => {
+        expect(opts?.executionLane).not.toBe('observation');
+        throw new OperationSlotsBusyError();
+      });
+      const failed = await request(server, 'GET', '/api/remote-branches?force=true');
+      expect(failed.status).toBe(503);
+      expect(failed.body).toMatchObject({ error: 'remote_refs_busy', stage: 'fetch', fetched: false });
+      expect(mock.commands.filter(cmd => cmd.includes('git fetch'))).toHaveLength(1);
+    });
+
+    it('coalesces concurrent local reads of one project only, then releases the result', async () => {
+      const now = new Date().toISOString();
+      for (const id of ['first', 'second']) {
+        stateService.addProject({ id, slug: id, name: id, kind: 'git', repoPath: tmpDir, createdAt: now, updatedAt: now });
+      }
+      const resolved = vi.spyOn(stateService, 'getProjectRepoRoot');
+      const original = mock.exec.bind(mock);
+      let release!: () => void;
+      const gate = new Promise<void>(done => { release = done; });
+      let reads = 0;
+      vi.spyOn(mock, 'exec').mockImplementation(async (cmd, options) => {
+        if (!cmd.startsWith('git for-each-ref')) return original(cmd, options);
+        reads++;
+        await gate;
+        return { stdout: 'main<SEP>date<SEP>Dev<SEP>title', stderr: '', exitCode: 0 };
+      });
+      const get = (id: string) => request(server, 'GET', '/api/remote-branches?nofetch=true&project=' + id);
+      const pending = Promise.all([get('first'), get('first'), get('second')]);
+      try {
+        await vi.waitFor(() => expect(resolved).toHaveBeenCalledTimes(3));
+        expect(reads).toBe(2);
+      } finally { release(); }
+      expect((await pending).map(r => r.status)).toEqual([200, 200, 200]);
+      expect((await get('first')).status).toBe(200);
+      expect(reads).toBe(3);
+    });
+
+    it('reports a failed local Git read without echoing stderr or inventing an empty result', async () => {
+      mock.addResponsePatternFirst(/git for-each-ref/, () => ({ stdout: '', stderr: 'private fixture path', exitCode: 128 }));
+      const failed = await request(server, 'GET', '/api/remote-branches?nofetch=true');
+      expect(failed.status).toBe(500);
+      expect(failed.body).toMatchObject({ error: 'remote_refs_read_failed', stage: 'local_refs' });
+      expect(JSON.stringify(failed.body)).not.toContain('private fixture');
+      expect(failed.body).not.toHaveProperty('branches');
+    });
+
+
     it('should return list of remote branches', async () => {
       const SEP = '<SEP>';
       mock.addResponsePattern(/git for-each-ref/, () => ({
@@ -998,6 +1077,7 @@ describe('Branch Routes', () => {
     });
 
     it('nofetch still prevents Git network work when force is also supplied', async () => {
+      mock.addResponsePatternFirst(/git for-each-ref/, () => ({ stdout: '', stderr: '', exitCode: 0 }));
       const result = await request(server, 'GET', '/api/remote-branches?nofetch=true&force=true');
       expect(result.body).toMatchObject({ fetched: false, cachedAt: null });
       expect(mock.commands.some(command => command.includes('git fetch origin --prune'))).toBe(false);
