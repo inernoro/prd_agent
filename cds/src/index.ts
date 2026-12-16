@@ -2787,25 +2787,40 @@ await containerService.restoreStaticWebRuntimes(stateService.getAllBranches());
 // 对外受理部署前恢复并核对历史预约；只读 Docker 实况，未知结果保留，绝不停止或删除容器。
 const localMemoryBranches = stateService.getAllBranches().filter(branch =>
   config.mode === 'executor' || !isRemoteExecutorOwned(branch.executorId));
-const reservationStartedAt = performance.now();
-const memoryRecovery = await restoreDeploymentMemoryReservations(localMemoryBranches,
-  branch => stateService.getEffectiveProfilesForBranch(branch), { shell });
+async function recoverReservations() {
+  const started = performance.now();
+  const result = await restoreDeploymentMemoryReservations(localMemoryBranches,
+    branch => stateService.getEffectiveProfilesForBranch(branch), { shell });
+  logStartupStage('memory-recovery', started);
+  logStartupStage('runtime-restore', runtimeRestoreStartedAt);
+  return result;
+}
+
+// 执行节点也需探测自己的 cgroup，预览容器由 resolveWorkloadCgroup 自行排除。
+// 驱动不可用时继续按原策略退化，不追加 --cgroup-parent。
+async function detectWorkloadCgroup() {
+  const started = performance.now();
+  const result = await resolveWorkloadCgroup(shell);
+  logStartupStage('cgroup', started);
+  return result;
+}
+
+const uptimeConfig = uptimeConfigFromEnv(config.repoRoot);
+async function prepareUptimeHistory() {
+  if (config.mode === 'executor') return;
+  const started = performance.now();
+  const result = await UptimeMonitorService.prepareHistory(uptimeConfig);
+  logStartupStage('uptime-history-restore', started);
+  return result;
+}
+
+// 三项独立，先发起宿主查询，在等待期间恢复存活历史。全部结束后才接管监听。
+const [memoryRecovery, cg, preparedHistory] = await Promise.all([
+  recoverReservations(), detectWorkloadCgroup(), prepareUptimeHistory(),
+]);
 if (memoryRecovery.confirmedFinished || memoryRecovery.retained) console.log(
   `  [deployment-memory] 批量核验已结束 ${memoryRecovery.confirmedFinished} 项历史预约，恢复 ${memoryRecovery.retained} 项待确认预约`,
 );
-logStartupStage('memory-recovery', reservationStartedAt);
-logStartupStage('runtime-restore', runtimeRestoreStartedAt);
-
-// 2026-09-08 宿主过载复盘：托管容器挂低权重 slice。探测一次 docker cgroup driver，
-// 决定 docker run 要不要带 --cgroup-parent（systemd driver 才有权重效果）。
-// 探测失败安全退化为不追加，只打日志。
-//
-// executor 节点同样要跑：它用的是同一个 ContainerService 在**自己那台宿主**上构建和
-// 起容器，那些负载照样会和 executor API 抢 CPU（Codex 八轮 P2）。跳过的只有预览实例
-// ——它跑在容器里，不接管宿主 cgroup，这个判断在 resolveWorkloadCgroup 内部做。
-const cgroupStartedAt = performance.now();
-const cg = await resolveWorkloadCgroup(shell);
-logStartupStage('cgroup', cgroupStartedAt);
 console.log(`  [workload-cgroup] ${cg.enabled ? `启用 --cgroup-parent ${cg.parent}` : '未启用'}（driver=${cg.driver}，权重${cg.weightManaged ? '由 systemd 接管' : '未接管'}）：${cg.reason}`);
 
 // 2026-06-23：项目级资源占用采样（CPU/内存/构建频次）。每 N 秒跑一次
@@ -6511,7 +6526,8 @@ ${masterUrl ? `<a class="btn" href="${escHtmlSafe(masterUrl)}" target="_blank" r
         return buildPreviewUrlForProject(previewHost, branch.branch, stateService.getProject(branch.projectId), branch.projectId).url;
       },
     },
-    config: uptimeConfigFromEnv(config.repoRoot),
+    config: uptimeConfig,
+    preparedHistory,
     logger: { warn: (m) => console.warn(m), info: (m) => console.log(m) },
     // 环境判定的结构性证据来源：地址指着一条分支预览的监控一律算分支预览，
     // 不管它自称什么。少了这一行，一条临时分支的监控只要 environment 填成

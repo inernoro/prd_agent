@@ -36,6 +36,7 @@ import { ARTIFACT_STALL_COMPONENT_ID } from './artifact-verification-stall.js';
  */
 
 import fs from 'node:fs';
+import { setImmediate as yieldToLoop } from 'node:timers/promises';
 import { createHash } from 'node:crypto';
 import { isSelfCheckEndpoint, SELF_PROJECT_ID } from './self-monitoring-bootstrap.js';
 import http from 'node:http';
@@ -1164,6 +1165,8 @@ export interface UptimeIncidentView extends ReleaseLinkedIncident {
 
 export interface UptimeCycleHealth {
   ok: boolean;
+  /** 读取历史失败后只在内存继续探测；与探测轮次是否停摆分开报告。 */
+  historyReadOnly?: true;
   running: boolean;
   lastCycleAt: number | null;
   /** 距上一轮完成的毫秒数；从未完成为 null */
@@ -1206,9 +1209,38 @@ export function tallyTargetSummaries(
   return tally;
 }
 
+// 同步构造和主控启动共用一个 v1 解码器。每次只整理一个目标，保留最近 20 条交换证据。
+function* historyRecords(text: string, maxSamples: number): Generator<[string, UptimeTargetRecord]> {
+  const parsed = JSON.parse(text) as UptimeStoreFile;
+  if (!Array.isArray(parsed?.targets) || (parsed.version !== undefined && parsed.version !== 1)) {
+    throw new Error('存活历史格式无效');
+  }
+  for (const record of parsed.targets) {
+    if (!record || typeof record.id !== 'string') continue;
+    record.samples = Array.isArray(record.samples) ? record.samples.slice(-maxSamples).map(publicUptimeSample) : [];
+    for (let i = 0; i < record.samples.length - 20; i++) delete record.samples[i].exchange;
+    if (record.lastSample) record.lastSample = publicUptimeSample(record.lastSample);
+    record.daily = Array.isArray(record.daily) ? record.daily.slice(-MAX_DAILY_ROLLUPS) : [];
+    record.incidents = Array.isArray(record.incidents) ? record.incidents.slice(-MAX_INCIDENTS_PER_TARGET) : [];
+    if (!record.source) record.source = probeSourceOfId(record.id);
+    yield [record.id, record];
+  }
+}
+
+type HistoryRestore = { records: Map<string, UptimeTargetRecord> } | { error: Error };
+
+type PreparedHistory = (config: UptimeMonitorConfig) => HistoryRestore;
+
+function historyReadFailure(err: unknown): HistoryRestore {
+  if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return { records: new Map() };
+  // JSON.parse 的消息可能含探测正文；只报告错误类别，不把内容带入系统日志。
+  return { error: new Error(`存活历史读取失败（${err instanceof Error ? err.name : '未知错误'}），保留原文件，本次运行仅在内存记录`) };
+}
+
 export class UptimeMonitorService {
   private timer: ReturnType<typeof setInterval> | null = null;
-  private records = new Map<string, UptimeTargetRecord>();
+  private readonly records: Map<string, UptimeTargetRecord>;
+  private readonly restoreError?: Error;
   private lastCycleAt: number | null = null;
   private lastCycleDurationMs: number | null = null;
   private lastCycleProbed = 0;
@@ -1225,9 +1257,49 @@ export class UptimeMonitorService {
   private stopping = false;
   private activeProbes = new Set<Promise<unknown>>();
 
+  /** 仅主控在核对本地运行态时预读。JSON.parse 仍是一次同步操作，随后按目标让出事件循环。 */
+  static async prepareHistory({ storePath, maxSamples }: UptimeMonitorConfig): Promise<PreparedHistory> {
+    let restored: HistoryRestore | undefined;
+    try {
+      const records = new Map<string, UptimeTargetRecord>();
+      if (storePath) {
+        const text = await fs.promises.readFile(storePath, 'utf8');
+        let tick = performance.now();
+        for (const [id, record] of historyRecords(text, maxSamples)) {
+          records.set(id, record);
+          if (performance.now() - tick >= 8) {
+            await yieldToLoop();
+            tick = performance.now();
+          }
+        }
+      }
+      restored = { records };
+    } catch (err) {
+      restored = historyReadFailure(err);
+    }
+    // 只转移一次所有权，防止不同实例共享可变样本或错用别的目录、保留上限。
+    return (config: UptimeMonitorConfig): HistoryRestore => {
+      if (!restored || storePath !== config.storePath || maxSamples !== config.maxSamples) {
+        throw new Error('存活历史预读与当前实例不匹配或已被使用');
+      }
+      const result = restored;
+      restored = undefined;
+      return result;
+    };
+  }
+
+  private static readHistory({ storePath, maxSamples }: UptimeMonitorConfig): HistoryRestore {
+    try {
+      return { records: storePath ? new Map(historyRecords(fs.readFileSync(storePath, 'utf8'), maxSamples)) : new Map() };
+    } catch (err) {
+      return historyReadFailure(err);
+    }
+  }
+
   constructor(
     private readonly deps: {
       state: UptimeStateSource;
+      preparedHistory?: PreparedHistory;
       config: UptimeMonitorConfig;
       probe?: ProbeFn;
       /** 用户视角探测实现（测试注入） */
@@ -1257,7 +1329,14 @@ export class UptimeMonitorService {
       onReportEvent?: (type: UptimeAlertEventType, data: UptimeAlertEventData) => void | Promise<void>;
     },
   ) {
-    this.load();
+    const history = (deps.preparedHistory ?? UptimeMonitorService.readHistory)(deps.config);
+    if ('error' in history) {
+      this.records = new Map();
+      this.restoreError = history.error;
+      deps.logger?.warn?.(`[uptime] ${history.error.message}`);
+    } else {
+      this.records = history.records;
+    }
   }
 
   get config(): UptimeMonitorConfig {
@@ -1318,6 +1397,7 @@ export class UptimeMonitorService {
     );
     return {
       ok: !stale,
+      ...(this.restoreError ? { historyReadOnly: true as const } : {}),
       running: this.cycleRunning,
       lastCycleAt: this.lastCycleAt,
       sinceLastCycleMs: since,
@@ -2348,30 +2428,8 @@ export class UptimeMonitorService {
 
   // ── 持久化：独立文件 + 原子异步写；普通探测不等待，明确flush不吞错 ──
 
-  private load(): void {
-    const fp = this.deps.config.storePath;
-    if (!fp) return;
-    try {
-      if (!fs.existsSync(fp)) return;
-      const parsed = JSON.parse(fs.readFileSync(fp, 'utf8')) as UptimeStoreFile;
-      if (!parsed || !Array.isArray(parsed.targets)) return;
-      for (const record of parsed.targets) {
-        if (!record || typeof record.id !== 'string') continue;
-        record.samples = Array.isArray(record.samples) ? record.samples.slice(-this.deps.config.maxSamples).map(publicUptimeSample) : [];
-        for (const sample of record.samples.slice(0, -20)) delete sample.exchange;
-        if (record.lastSample) record.lastSample = publicUptimeSample(record.lastSample);
-        record.daily = Array.isArray(record.daily) ? record.daily.slice(-MAX_DAILY_ROLLUPS) : [];
-        record.incidents = Array.isArray(record.incidents) ? record.incidents.slice(-MAX_INCIDENTS_PER_TARGET) : [];
-        if (!record.source) record.source = probeSourceOfId(record.id);
-        this.records.set(record.id, record);
-      }
-    } catch (err) {
-      this.deps.logger?.warn?.(`[uptime] 读取历史失败，从空台账开始: ${(err as Error).message}`);
-    }
-  }
-
   private persist(): void {
-    if (!this.deps.config.storePath) return;
+    if (!this.deps.config.storePath || this.restoreError) return;
     this.persistDirty = true;
     this.beginPersist();
   }
@@ -2397,6 +2455,7 @@ export class UptimeMonitorService {
 
   /** 确认已请求的历史写入；失败保留dirty，下一次请求或flush可以重试。 */
   async flush(): Promise<void> {
+    if (this.restoreError) throw this.restoreError;
     if (this.persistDirty && !this.persistTask) this.beginPersist();
     while (this.persistTask) await this.persistTask;
     if (this.persistError) throw this.persistError;
