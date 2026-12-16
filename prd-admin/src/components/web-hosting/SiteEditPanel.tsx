@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Check, Clock3, Eye, History, ImagePlus, RefreshCw, RotateCcw, Send, Server, ShieldCheck, Square, WandSparkles, X } from 'lucide-react';
 import { MapSpinner, MapSectionLoader } from '@/components/ui/VideoLoader';
 import KnowledgeEntryPicker from '@/components/knowledge/KnowledgeEntryPicker';
+import { ChangeDiff } from '../context-ask/TextHistory';
 import { ReaderChecks, type CheckState } from '../context-ask/ReaderChecks';
 import SiteEditComposer from './SiteEditComposer';
 import type { HostedSite, HostedSiteRevision } from '@/services/real/webPages';
@@ -827,7 +828,7 @@ export default function SiteEditPanel({ site, onPublished, focusSection = 'compo
                   : parentRevision
                     ? `基于：${revisionLabel(parentRevision)}`
                     : '基于：历史线上版本';
-                const sourceAction = item.source === 'ai-edit'
+                const sourceAction = item.textChange ? item.instruction : item.source === 'ai-edit'
                   ? 'AI 修改'
                   : item.source === 'rollback'
                     ? '回退复制'
@@ -858,7 +859,10 @@ export default function SiteEditPanel({ site, onPublished, focusSection = 'compo
                         {selected && <span className="rounded-full bg-blue-500/15 px-1.5 py-0.5 text-[9px] font-medium text-blue-500">预览中</span>}
                       </div>
                       <p className="mt-1 text-[11px] text-token-secondary">{statusDescription}</p>
-                      <p className="mt-1.5 line-clamp-2 text-[11px] font-medium leading-relaxed text-token-primary">{changeSummary}</p>
+                      {item.textChange ? <>
+                        <p className="mt-1 text-xs">{item.versionLabel} · {item.instruction} · 第 {item.textChange.index + 1} 段</p>
+                        <ChangeDiff change={item.textChange} />
+                      </> : <p className="mt-1.5 line-clamp-2 text-[11px] font-medium leading-relaxed text-token-primary">{changeSummary}</p>}
                       {item.status === 'rejected' && item.rejectionReason && (
                         <p className="mt-1 text-[10px] leading-relaxed text-rose-500">拒绝原因：{item.rejectionReason}</p>
                       )}

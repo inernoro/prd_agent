@@ -1,5 +1,5 @@
 import type { TextSelection } from '@/components/context-ask/MicroReplace';
-import { documentChanges } from '@/components/context-ask/documentChanges';
+import { documentChanges, type SaveTextChange } from '@/components/context-ask/documentChanges';
 import { getFileTypeConfig } from '@/lib/fileTypeRegistry';
 import { ReaderCheckTool, ReaderLibrary } from '@/components/context-ask/ReaderChecks';
 import { ContextAsk } from '@/components/context-ask/ContextAsk';
@@ -55,7 +55,7 @@ import { toast } from '@/lib/toast';
 import { shortVideoFailureMessage } from '@/lib/shortVideoFailure';
 
 export type ReprocessChatDrawerProps = {
-  saveSelection?: (id: string, value: string, expected: string) => Promise<{ updatedAt?: string }>;
+  saveSelection?: SaveTextChange;
   initialSelection?: TextSelection;
   entryId?: string;
   entryTitle?: string;

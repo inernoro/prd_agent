@@ -1037,6 +1037,9 @@ public sealed partial class HostedSiteEditsController : ControllerBase
         item.SiteId,
         item.Status,
         item.Source,
+        isCurrent = currentContentVersion.HasValue && item.PublishedContentVersion == currentContentVersion,
+        item.CreatedByUserId,
+        item.TextChange,
         item.ParentRevisionId,
         item.RollbackTargetRevisionId,
         item.SourceRunId,
@@ -1051,7 +1054,6 @@ public sealed partial class HostedSiteEditsController : ControllerBase
         item.RejectedByUserId,
         item.RejectionReason,
         item.Rating,
-        isCurrent = currentContentVersion.HasValue && item.PublishedContentVersion == currentContentVersion,
         sourceInputs = sourceRun == null ? null : ToSourceInputs(sourceRun),
     };
 

@@ -66,7 +66,7 @@ function editor() {
 it.each(['55', '55个名额'])('原句内核对模型返回的 %s，确认后只改选区并回到追问', async (draft) => {
   const { root, el, input, type, enter, button, dispose } = editor();
   const item = { offset: 20, text: '第二批 37 个名额' };
-  const undo = vi.fn(), apply = vi.fn().mockResolvedValue(undo), ask = vi.fn();
+  const undo = vi.fn(), apply = vi.fn().mockResolvedValue({ version: 'v2', undo }), ask = vi.fn();
   const load = vi.fn(async () => ({ fragments: [item], initial: { offset: 24, text: '37' }, apply }));
   try {
     await act(async () => root.render(<ContextAsk title="示例" draft="还有多少？" onDraft={vi.fn()}
@@ -205,7 +205,7 @@ it.each(['@', '/'])('%s 可以在已有问题中选用个人技能或临时使�
 it('失败后可就地手改，切回保留指令，切换或按回车均不发布', async () => {
   const { root, el, input, type, enter, button, dispose } = editor();
   const item = { offset: 0, text: '第二批开放 37 个名额。' };
-  const undo = vi.fn(), apply = vi.fn().mockResolvedValue(undo), reveal = vi.fn();
+  const undo = vi.fn(), apply = vi.fn().mockResolvedValue({ version: 'v2', undo }), reveal = vi.fn();
   try {
     await act(async () => root.render(<MicroReplace sourceKey="web" startOpen canGenerate web reveal={reveal}
       load={async () => ({ fragments: [item], initial: item, apply })}/>));
@@ -262,4 +262,44 @@ it('修改时收起开场和追问操作，保留历史及提问草稿，退出�
     expect(button('再问一次')).toBeTruthy();
     expect(input().value).toBe('周五晚上会收到邮件吗？');
   } finally { dispose(); }
+});
+
+it('隐藏提示保留连续撤回，失败后不丢步骤，下一步只使用刚确认的版本', async () => {
+  const { root, el, type, button, dispose } = editor();
+  let version = 'v1';
+  const previous = vi.fn(async () => 'v5');
+  const latest = vi.fn().mockRejectedValueOnce(new Error('请稍后重试')).mockResolvedValueOnce('v4');
+  const item = { offset: 0, text: '原句' };
+  const apply = vi.fn(async () => {
+    const first = version === 'v1';
+    version = first ? 'v2' : 'v3';
+    return { version, undo: first ? previous : latest };
+  });
+  const load = async () => ({
+    fragments: [item], reader: { source: { kind: 'doc' as const, id: 'doc' }, version }, initial: item, apply,
+  });
+  const render = (request: number) => act(async () => root.render(<MicroReplace sourceKey="doc" startOpen
+    openRequest={request} canGenerate={false} load={load} />));
+  try {
+    await render(1);
+    type('第一句');
+    await act(async () => button('替换原文').click());
+    act(() => button('关闭修改结果').click());
+    await render(2);
+    type('第二句');
+    await act(async () => button('替换原文').click());
+    await act(async () => button('一键撤回').click());
+    expect(el.querySelector('[role=alert]')).toBeTruthy();
+    expect(previous).not.toHaveBeenCalled();
+    await act(async () => button('一键撤回').click());
+    expect(latest.mock.calls).toEqual([['v3'], ['v3']]);
+    vi.useFakeTimers();
+    await act(async () => button('继续撤回').click());
+    expect(previous).toHaveBeenCalledWith('v4');
+    expect(button('继续撤回')).toBeUndefined();
+    act(() => vi.advanceTimersByTime(7999));
+    expect(el.querySelector('.micro-result')).toBeTruthy();
+    act(() => vi.advanceTimersByTime(1));
+    expect(el.querySelector('.micro-result')).toBeNull();
+  } finally { vi.useRealTimers(); dispose(); }
 });

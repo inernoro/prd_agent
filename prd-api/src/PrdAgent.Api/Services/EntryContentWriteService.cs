@@ -94,12 +94,16 @@ public class EntryContentWriteService
         EntryFields? entryFields = null,
         string? derivedStateMetadataKey = null,
         FilterDefinition<DocumentEntry>? extraGuard = null,
-        UpdateDefinition<DocumentEntry>? atomicEntryUpdate = null)
+        UpdateDefinition<DocumentEntry>? atomicEntryUpdate = null,
+        DocumentChangeRange? textRange = null)
     {
         if (entry.Writing != null && atomicEntryUpdate == null)
             throw new InvalidOperationException("按模版成文的文档请在作者工作区编辑并审核发布");
         // 更新或创建 ParsedPrd（内容寻址 + 共享保护；乐观并发模式不就地覆盖旧文档）
         var (newDocId, oldContent) = await WriteEntryContentDocAsync(entry, content, reuseExclusiveDocId: false);
+        var textChange = textRange?.Resolve(oldContent, content);
+        if (textRange != null && (textChange == null || expectedUpdatedAt == null))
+            return new WriteResult(entry.UpdatedAt, 0, 0, 0, newDocId, Conflicted: true);
         entry.DocumentId = newDocId;
 
         // 摘要/搜索索引：html 条目剥标签取可读文本
@@ -117,6 +121,7 @@ public class EntryContentWriteService
          * 上面那句「DB 与响应同值」的承诺，截到毫秒才算真的兑现。
          */
         var now = TruncateToMilliseconds(DateTime.UtcNow);
+        if (expectedUpdatedAt is { } saved && now <= saved) now = saved.AddMilliseconds(1);
 
         var contentUpdate = Builders<DocumentEntry>.Update
             .Set(e => e.DocumentId, entry.DocumentId)
@@ -172,7 +177,10 @@ public class EntryContentWriteService
             // 基线用 Edit：这是用户当前的工作内容，标其他 source 会在历史里误显示来源。
             if (oldContent != null)
                 await _versions.SnapshotAsync(entry.Id, store.Id, oldContent, DocumentVersionSource.Edit, actorId, actorName);
-            await _versions.SnapshotAsync(entry.Id, store.Id, content, versionSource, actorId, actorName, restoredFromVersionId);
+            var source = textChange == null ? versionSource
+                : textChange.Undo ? DocumentVersionSource.TextUndo : DocumentVersionSource.TextChange;
+            await _versions.SnapshotAsync(entry.Id, store.Id, content, source, actorId, actorName,
+                restoredFromVersionId, textChange: textChange);
 
             var markerPersisted = await TrySetDerivedStateAsync(entry.Id, now, derivedStateMetadataKey, "ready");
             return new WriteResult(

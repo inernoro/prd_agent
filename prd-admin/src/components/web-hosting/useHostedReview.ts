@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import { listHostedReviewVersions, previewHostedReviewVersion, reuploadSite, rollbackHostedSiteRevision,
   type HostedReviewSource, type HostedReviewVersion, type HostedSite } from '@/services/real/webPages';
 import { useAuthStore } from '@/stores/authStore';
+import { announcePublication, usePublicationSync } from './usePublicationSync';
 import { canUseSrcDocPreview } from './previewHtml';
 import { useHostedAnnotations, type HostedAnnotationOptions } from './useHostedAnnotations';
 
@@ -82,19 +83,27 @@ export function useHostedReview(frameRef: RefObject<HTMLIFrameElement>, live: Re
   const annotationsRef = useRef(annotations); annotationsRef.current = annotations;
 
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
-  const refresh = useCallback(async () => {
+  const liveVersion = published?.contentVersionKey;
+  const sync = useCallback(async (background: boolean) => {
     const request = ++sequence.current;
     if (!sourceRef.current) { setVersionsLoading(false); return; }
-    setVersionsLoading(true);
-    setError(null);
+    if (!background) { setVersionsLoading(true); setError(null); }
     try {
       const result = await listHostedReviewVersions(sourceRef.current);
       if (!mounted.current || request !== sequence.current) return;
-      if (result.success && Array.isArray(result.data)) setVersions(result.data);
-      else setError(result.error?.message || '无法加载版本');
-    } catch { if (mounted.current && request === sequence.current) setError('无法加载版本，请重试'); }
+      if (result.success && Array.isArray(result.data)) {
+        const next = result.data.find(v => v.isCurrent);
+        if (background && next?.siteUrl) {
+          setTextUpdate({ siteUrl: next.siteUrl, top: annotationsRef.current.getDocumentScroll()?.top ?? 0 });
+        }
+        setVersions(result.data);
+      } else if (!background) setError(result.error?.message || '无法加载版本');
+    } catch { if (!background && mounted.current && request === sequence.current) setError('无法加载版本，请重试'); }
     finally { if (mounted.current && request === sequence.current) setVersionsLoading(false); }
   }, []);
+  const refresh = useCallback(() => sync(false), [sync]);
+  usePublicationSync(selectedId || loading || uploading || versionsLoading || metadataBehind ? null : source,
+    liveVersion, () => sync(true));
   useEffect(() => {
     setTextUpdate(null);
     selectionSequence.current++; setSelectedId(null); setPreview(null); setOverride(null); setVersions([]); setPendingFocus(null); setVersionPreview(null); setLoading(false);
@@ -145,7 +154,7 @@ export function useHostedReview(frameRef: RefObject<HTMLIFrameElement>, live: Re
       if (!mounted.current || operation !== identityRef.current) return false;
       if (!result.success) { setError(result.error?.message || '新增版本失败'); return false; }
       setOverride(result.data); setSelectedId(null); setPreview(null); setPendingFocus(null);
-      publishedRef.current?.(result.data); await refresh(); return true;
+      announcePublication(live.id); publishedRef.current?.(result.data); await refresh(); return true;
     } catch {
       if (mounted.current && operation === identityRef.current) setError('新增版本失败，请重试');
       return false;
@@ -164,7 +173,7 @@ export function useHostedReview(frameRef: RefObject<HTMLIFrameElement>, live: Re
       if (!mounted.current || operation !== identityRef.current) return false;
       if (!result.success) { setRestoreError(result.error?.message || '恢复未完成，请重试'); return false; }
       selectionSequence.current++; setOverride(result.data.site); setSelectedId(null); setPreview(null); setPendingFocus(null);
-      publishedRef.current?.(result.data.site); await refresh(); return true;
+      announcePublication(live.id); publishedRef.current?.(result.data.site); await refresh(); return true;
     } catch {
       if (mounted.current && operation === identityRef.current) setRestoreError('恢复结果尚未确认，请刷新版本列表核对或重试');
       return false;
@@ -176,6 +185,7 @@ export function useHostedReview(frameRef: RefObject<HTMLIFrameElement>, live: Re
     selectionSequence.current++;
     setTextUpdate({ siteUrl: site.siteUrl, top: annotationsRef.current.getDocumentScroll()?.top ?? 0 });
     setOverride(site); setSelectedId(null); setPreview(null); setPendingFocus(null);
+    announcePublication(site.id);
     publishedRef.current?.(site);
     void refresh();
   }, [identity, live?.id, refresh]);

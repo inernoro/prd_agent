@@ -58,13 +58,14 @@ export function useSiteTextEdit(review: HostedReview, enabled: boolean, narrow: 
             replacement: fragment.text.slice(0, start) + replacement + fragment.text.slice(end),
           });
           review.acceptPublished(saved.site);
-          const revision = saved.revision;
-          return async () => {
-            if (!revision.publishedContentVersion) throw new Error('无法确认当前网页版本，请查看版本记录。');
-            const restored = await publishTextChange(siteId, {
-              contentVersion: revision.publishedContentVersion, undoRevisionId: revision.id,
-            });
-            review.acceptPublished(restored.site);
+          const { id, publishedContentVersion } = saved.revision;
+          return {
+            version: publishedContentVersion ?? undefined,
+            undo: async expected => {
+              const restored = await publishTextChange(siteId, { contentVersion: expected, undoRevisionId: id });
+              review.acceptPublished(restored.site);
+              return restored.revision.publishedContentVersion ?? undefined;
+            },
           };
         },
       };

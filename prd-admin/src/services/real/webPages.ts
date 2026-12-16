@@ -101,6 +101,10 @@ export interface HostedSite {
 }
 
 export interface HostedSiteRevision {
+  textChange?: import('../contracts/textChange').TextChangeDetail | null;
+  versionLabel?: string | null;
+  contentVersionKey?: string | null;
+  createdByUserId?: string;
   id: string;
   siteId: string;
   status: 'draft' | 'publishing' | 'published' | 'rejected';
@@ -109,7 +113,7 @@ export interface HostedSiteRevision {
   rollbackTargetRevisionId?: string | null;
   sourceRunId?: string | null;
   instruction?: string | null;
-  runtime: 'map-gateway' | 'open-design' | 'codex' | 'manual';
+  runtime: 'map-gateway' | 'open-design' | 'codex' | 'manual' | 'text-change' | 'text-change-undo';
   knowledgeEntryIds: string[];
   sourceInputs?: {
     instruction: string;
@@ -1531,6 +1535,10 @@ async function readHostedReview<T>(source: HostedReviewSource, suffix: string): 
   }
 }
 
+export function readPublishedVersion(source: HostedReviewSource) {
+  return readHostedReview<{ contentVersionKey: string }>(source, '/current');
+}
+
 export function listHostedReviewVersions(source: HostedReviewSource): Promise<ApiResponse<HostedReviewVersion[]>> {
   return readHostedReview(source, '');
 }
@@ -2188,7 +2196,7 @@ export function getSiteTextFragments(siteId: string) {
 }
 
 export function prepareSiteTextChange(siteId: string, body: { contentVersion: string } & (
-  { offset: number; original: string; replacement: string } | { undoRevisionId: string }
+  { offset: number; original: string; replacement: string } | { undoRevisionId: string; onlyFragment?: boolean }
 )) {
   // 更新期间旧版服务会直接返回已发布版本，不可重复发布。
   return apiRequest<{ draftRevisionId: string } | HostedSiteRevisionMutation>(api.webPages.textChange(siteId), {

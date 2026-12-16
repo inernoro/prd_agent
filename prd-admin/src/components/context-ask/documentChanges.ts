@@ -1,11 +1,32 @@
+import type { TextChangeDetail } from '@/services/contracts/textChange';
 import { parseFrontmatter } from '@/lib/frontmatter';
-import { getDocumentContent } from '@/services/real/documentStore';
+import { getDocumentContent, type DocumentChangeRange } from '@/services/real/documentStore';
 import { isReplaceSafe } from '../doc-browser/selectionEdit';
 import type { EditSnapshot, Fragment, TextSelection } from './MicroReplace';
 
+export type SaveTextChange = (id: string, value: string, expected: string, range: DocumentChangeRange) => Promise<{ updatedAt?: string }>;
+
+// 只把局部逆操作留在撤回栈中，不为每一步保留整篇文档。读回后仍用原令牌做条件写入。
+function reverseChange(entryId: string, write: SaveTextChange, onSaved: (raw: string) => void,
+  offset: number, before: string, after: string) {
+  return async (expected: string) => {
+    const result = await getDocumentContent(entryId);
+    if (!result.success) throw new Error('无法读取文档，请稍后重试。');
+    const { content, updatedAt } = result.data;
+    if (updatedAt !== expected || !content || content.slice(offset, offset + after.length) !== after)
+      throw new Error('文档已有新版本，未覆盖其他修改。请刷新后查看历史版本。');
+    const value = content.slice(0, offset) + before + content.slice(offset + after.length);
+    const response = await write(entryId, value, expected, {
+      offset, beforeLength: after.length, afterLength: before.length, undo: true,
+    });
+    onSaved(value);
+    return response.updatedAt;
+  };
+}
+
 export async function documentChanges(
   entryId: string, initial: TextSelection | undefined,
-  write: (id: string, value: string, expected: string) => Promise<{ updatedAt?: string }>,
+  write: SaveTextChange,
   onSaved: (raw: string) => void,
 ): Promise<EditSnapshot> {
   const response = await getDocumentContent(entryId);
@@ -34,11 +55,6 @@ export async function documentChanges(
       fragments.splice(first, count, initial);
     }
   }
-  const save = async (value: string, expected: string) => {
-    const result = await write(entryId, value, expected);
-    onSaved(value);
-    return result.updatedAt;
-  };
   return {
     fragments, initial,
     reader: { source: { kind: 'doc', id: entryId }, version: updatedAt },
@@ -47,11 +63,38 @@ export async function documentChanges(
       if (!isReplaceSafe(body, { start: a - prefix, end: b - prefix }))
         throw new Error('选区跨越链接或格式标记，请调整选区后重试。');
       const value = raw.slice(0, a) + replacement + raw.slice(b);
-      const after = await save(value, updatedAt);
-      return async () => {
-        if (!after) throw new Error('没有取得保存版本，请在版本历史中核对。');
-        await save(raw, after);
-      };
+      const saved = await write(entryId, value, updatedAt, {
+        offset: a, beforeLength: b - a, afterLength: replacement.length, undo: false,
+      });
+      onSaved(value);
+      return { version: saved.updatedAt, undo: reverseChange(entryId, write, onSaved, a, raw.slice(a, b), replacement) };
     },
   };
+}
+
+// 整篇恢复与单段还原是两种动作。只接受同一行中可核实的整段，不做查找替换或模糊匹配。
+export function historicalOffset(snapshot: string, current: string, change: TextChangeDetail): number | null {
+  const { offset, after } = change;
+  if (!after || snapshot.slice(offset, offset + after.length) !== after) return null;
+  if (snapshot === current) return offset;
+  const at = current.indexOf(after);
+  if (at < 0 || current.lastIndexOf(after) !== at || snapshot.indexOf(after) !== snapshot.lastIndexOf(after)
+    || (at > 0 && current[at - 1] !== '\n') || (at + after.length < current.length && current[at + after.length] !== '\n')
+    || current.slice(0, at).split('\n').length !== snapshot.slice(0, offset).split('\n').length) return null;
+  return at;
+}
+
+export async function restoreDocumentChange(id: string, snapshot: string, change: TextChangeDetail, write: SaveTextChange) {
+  const response = await getDocumentContent(id);
+  if (!response.success || !response.data.updatedAt || !response.data.content)
+    throw new Error('无法读取当前文档，请刷新重试。');
+  const { content: current, updatedAt } = response.data;
+  const offset = historicalOffset(snapshot, current, change);
+  if (offset == null) throw new Error('这处文字或位置已变化，未覆盖后续修改。请在正文中重新选择。');
+  const content = current.slice(0, offset) + change.before + current.slice(offset + change.after.length);
+  const saved = await write(id, content, updatedAt, {
+    offset, beforeLength: change.after.length, afterLength: change.before.length, undo: true,
+  });
+  if (!saved.updatedAt) throw new Error('请刷新后核对最新版本。');
+  return { content, updatedAt: saved.updatedAt };
 }

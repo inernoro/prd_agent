@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import type { TextChangeDetail } from '@/services/contracts/textChange';
+import { ChangeDiff, ChangeGroup, groupChanges, RestoreChange } from '../context-ask/TextHistory';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { History, RotateCcw, X } from 'lucide-react';
 import { MapSectionLoader, MapSpinner } from '@/components/ui/VideoLoader';
@@ -7,6 +9,7 @@ import { RelativeTime } from '@/components/ui/RelativeTime';
 
 /** 版本元信息（不含正文） */
 export type VersionMeta = {
+  textChange?: TextChangeDetail | null;
   id: string;
   versionNumber: number;
   charCount: number;
@@ -25,6 +28,7 @@ export type VersionFull = VersionMeta & { content: string };
 type ApiLike<T> = { success: boolean; data?: T | null; error?: { message?: string } | null };
 
 export type VersionApi = {
+  restoreChange?: (entryId: string, snapshot: string, change: TextChangeDetail) => Promise<{ content: string; updatedAt: string }>;
   list: (entryId: string, page: number, pageSize: number) => Promise<ApiLike<{ items: VersionMeta[]; total: number }>>;
   get: (entryId: string, versionId: string) => Promise<ApiLike<VersionFull>>;
   restore: (entryId: string, versionId: string) => Promise<ApiLike<{ updatedAt: string; fromVersionNumber: number }>>;
@@ -32,6 +36,8 @@ export type VersionApi = {
 
 const SOURCE_LABEL: Record<string, string> = {
   edit: '编辑',
+  'text-change': '微替换',
+  'text-change-undo': '撤回微替换',
   restore: '恢复',
   sync: '外部同步',
   import: '导入',
@@ -64,6 +70,16 @@ export function VersionHistoryModal({ entryId, entryTitle, api, onRestored, onCl
   const [detailLoading, setDetailLoading] = useState(false);
   const [restoring, setRestoring] = useState(false);
 
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const change = detail?.id === selectedId ? detail?.textChange : null;
+  useLayoutEffect(() => {
+    const body = bodyRef.current;
+    if (!body) return;
+    const mark = body.querySelector('pre mark');
+    body.scrollTop = mark ? body.scrollTop + mark.getBoundingClientRect().top - body.getBoundingClientRect().top - 60 : 0;
+  }, [detail]);
+  const latestAtLine = versions?.find(v => v.textChange && v.textChange.index === change?.index);
+  const canRestoreChange = !!change && !change.undo && latestAtLine?.textChange?.after === change.after;
   const listFetchId = useRef(0);
   const loadList = useCallback(async () => {
     const fid = ++listFetchId.current; // 防过期响应：切换 entry 后慢响应回来不得覆盖当前列表（Bugbot）
@@ -135,15 +151,15 @@ export function VersionHistoryModal({ entryId, entryTitle, api, onRestored, onCl
             <span className="text-[13px] font-semibold truncate" style={{ color: 'var(--text-primary)' }}>历史版本</span>
             <span className="text-[12px] truncate" style={{ color: 'var(--text-muted)' }}>· {entryTitle}</span>
           </div>
-          <button onClick={onClose} className="h-7 w-7 rounded-lg flex items-center justify-center cursor-pointer" style={{ color: 'var(--text-muted)' }}>
+          <button aria-label="关闭历史版本" onClick={onClose} className="h-7 w-7 rounded-lg flex items-center justify-center cursor-pointer" style={{ color: 'var(--text-muted)' }}>
             <X size={15} />
           </button>
         </div>
 
         {/* 主体：左列表 + 右预览 */}
-        <div className="flex-1 flex min-h-0">
+        <div className="flex-1 flex flex-col sm:flex-row min-h-0">
           {/* 版本列表 */}
-          <div className="shrink-0 flex flex-col border-r border-r-token-subtle" style={{ width: 280, minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain' }}>
+          <div className="shrink-0 flex flex-col sm:border-r border-r-token-subtle w-full sm:w-[280px] max-h-[35%] sm:max-h-full" style={{ minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain' }}>
             {versions === null ? (
               <MapSectionLoader text="正在加载版本…" />
             ) : versions.length === 0 ? (
@@ -151,53 +167,78 @@ export function VersionHistoryModal({ entryId, entryTitle, api, onRestored, onCl
                 还没有历史版本。<br />编辑并保存文档后，这里会自动留存每一次修改。
               </div>
             ) : (
-              versions.map((v, idx) => {
-                const active = v.id === selectedId;
-                return (
-                  <button
-                    key={v.id}
-                    onClick={() => setSelectedId(v.id)}
-                    className="text-left px-4 py-3 cursor-pointer flex flex-col gap-1"
-                    style={{
-                      background: active ? 'var(--selection-bg)' : 'transparent',
-                      borderLeft: active ? '2px solid var(--selection-text)' : '2px solid transparent',
-                      borderBottom: '1px solid var(--border-faint)',
-                    }}>
-                    <div className="flex items-center gap-2">
-                      <span className="text-[12px] font-semibold" style={{ color: 'var(--text-primary)' }}>版本 #{v.versionNumber}</span>
-                      {idx === 0 && (
-                        // 标「最新」而非「当前」：个别写入路径（如替换文件）不产生版本，最新快照未必等于
-                        // 当前在线正文；只声称它是最新的一条快照（恒为真），不误导成「当前内容」（Codex P2）。
-                        <span className="text-[10px] px-1.5 py-0.5 rounded" style={{ background: 'rgba(34,197,94,0.12)', color: 'var(--accent-fg-success)' }} title="最新的一条历史快照（个别写入路径不产生版本，未必等于当前在线正文）">最新</span>
+              groupChanges(versions).map(group => {
+                const rows = group.map(v => {
+                  const active = v.id === selectedId;
+                  return (
+                    <button
+                      key={v.id}
+                      disabled={restoring} onClick={() => setSelectedId(v.id)}
+                      className="w-full text-left px-4 py-3 cursor-pointer flex flex-col gap-1"
+                      style={{
+                        background: active ? 'var(--selection-bg)' : 'transparent',
+                        borderLeft: active ? '2px solid var(--selection-text)' : '2px solid transparent',
+                        borderBottom: '1px solid var(--border-faint)',
+                      }}>
+                      <div className="flex items-center gap-2">
+                        <span className="text-[12px] font-semibold" style={{ color: 'var(--text-primary)' }}>版本 #{v.versionNumber}</span>
+                        {v.id === versions[0].id && (
+                          // 标「最新」而非「当前」：个别写入路径（如替换文件）不产生版本，最新快照未必等于
+                          // 当前在线正文；只声称它是最新的一条快照（恒为真），不误导成「当前内容」（Codex P2）。
+                          <span className="text-[10px] px-1.5 py-0.5 rounded" style={{ background: 'rgba(34,197,94,0.12)', color: 'var(--accent-fg-success)' }} title="最新的一条历史快照（个别写入路径不产生版本，未必等于当前在线正文）">最新</span>
+                        )}
+                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-token-nested" style={{ color: 'var(--text-muted)' }}>{SOURCE_LABEL[v.source] ?? v.source}</span>
+                      </div>
+                      <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                        {/* 列表场景禁用每实例刷新定时器（最多 100 行各开一个 interval）—— 项目规则 / Bugbot */}
+                        <RelativeTime value={v.createdAt} refreshIntervalMs={0} /> · {v.charCount} 字 · {formatBytes(v.sizeBytes)}
+                      </div>
+                      {v.textChange && <ChangeDiff change={v.textChange} />}
+                      {v.createdByName && (
+                        <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>{v.createdByName}</div>
                       )}
-                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-token-nested" style={{ color: 'var(--text-muted)' }}>{SOURCE_LABEL[v.source] ?? v.source}</span>
-                    </div>
-                    <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                      {/* 列表场景禁用每实例刷新定时器（最多 100 行各开一个 interval）—— 项目规则 / Bugbot */}
-                      <RelativeTime value={v.createdAt} refreshIntervalMs={0} /> · {v.charCount} 字 · {formatBytes(v.sizeBytes)}
-                    </div>
-                    {v.createdByName && (
-                      <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>{v.createdByName}</div>
-                    )}
-                  </button>
-                );
+                    </button>
+                  );
+                });
+                return group.length === 1 ? rows[0] : <div key={group[0].id}>
+                  {rows[0]}
+                  <ChangeGroup label={'V' + group.at(-1)!.versionNumber + ' – V' + group[0].versionNumber}
+                    count={group.length}>{rows.slice(1)}</ChangeGroup>
+                </div>;
               })
             )}
           </div>
 
           {/* 正文预览 */}
-          <div className="flex-1 flex flex-col min-h-0">
-            <div className="flex-1 min-h-0 overflow-auto px-5 py-4" style={{ overscrollBehavior: 'contain' }}>
+          <div className="flex-1 flex flex-col min-h-0 min-w-0">
+            {change && <div className="px-5 pt-3 text-xs text-token-secondary">
+              版本 #{detail?.versionNumber} · 第 {change.index + 1} 行 · {change.undo ? '撤回微替换' : '微替换'}
+              <ChangeDiff change={change} />
+            </div>}
+            <div ref={bodyRef} className="flex-1 min-h-0 overflow-auto px-5 py-4" style={{ overscrollBehavior: 'contain' }}>
               {detailLoading ? (
                 <MapSectionLoader text="正在加载正文…" />
               ) : detail ? (
-                <pre className="text-[12px] whitespace-pre-wrap break-words font-mono" style={{ color: 'var(--text-secondary, var(--text-secondary))', margin: 0 }}>{detail.content || '（空内容）'}</pre>
+                <pre className="text-[12px] whitespace-pre-wrap break-words font-mono" style={{ color: 'var(--text-secondary, var(--text-secondary))', margin: 0 }}>{change && detail.content.slice(change.offset, change.offset + change.after.length) === change.after
+                  ? <>{detail.content.slice(0, change.offset)}<mark style={{ background: 'var(--semantic-warning-soft)', color: 'var(--text-primary)' }}>{change.after}</mark>{detail.content.slice(change.offset + change.after.length)}</>
+                  : detail.content || '（空内容）'}</pre>
               ) : (
                 <div className="text-[12px] py-8 text-center" style={{ color: 'var(--text-muted)' }}>选择左侧版本查看正文</div>
               )}
             </div>
             {/* 底部操作 */}
-            <div className="shrink-0 flex items-center justify-end gap-2 px-5 py-3 border-t border-t-token-subtle" >
+            <div className="shrink-0 flex flex-wrap items-center justify-end gap-2 px-5 py-3 border-t border-t-token-subtle" >
+              {detail && change && canRestoreChange && api.restoreChange && <div className="mr-auto">
+                <RestoreChange key={detail.id} disabled={restoring || detailLoading} run={async () => {
+                  setRestoring(true);
+                  try {
+                    const result = await api.restoreChange!(entryId, detail.content, change);
+                    onRestored(result.content, result.updatedAt, entryId);
+                    onClose();
+                    toast.success('已还原这处文字');
+                  } finally { setRestoring(false); }
+                }} />
+              </div>}
               <button
                 onClick={handleRestore}
                 // 不再因「是最新快照」就禁用恢复：部分写入路径（如 AI 改写/续写、reprocess apply）

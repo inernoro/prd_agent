@@ -17,12 +17,15 @@ import './microReplace.css';
 export type Fragment = { text: string; offset: number };
 type Reveal = (paragraph: string) => void;
 export type TextSelection = Fragment & { locate?: EditTarget; reveal?: Reveal };
-type Undo = () => Promise<void>;
+export type AppliedEdit = {
+  version?: string;
+  undo: (expected: string) => Promise<string | undefined>;
+};
 export type EditSnapshot = {
   fragments: Fragment[];
   reader?: { source: ReaderSource; version: string };
   initial?: TextSelection;
-  apply: (fragment: Fragment, start: number, end: number, replacement: string) => Promise<Undo>;
+  apply: (fragment: Fragment, start: number, end: number, replacement: string) => Promise<AppliedEdit>;
 };
 
 export type EditOptions = {
@@ -43,7 +46,9 @@ type Props = EditOptions & {
   children?: (button: ReactNode, notice?: ReactNode, editor?: ReactNode) => ReactNode;
   skill?: { kind: 'market' | 'quick' | 'toolbox'; id: string };
 };
-type EditResult = { index: number; changes: ReturnType<typeof editDiff>; undo?: Undo };
+type EditRecord = { index: number; changes: ReturnType<typeof editDiff> };
+type EditResult = EditRecord & { undone: boolean };
+type UndoStep = EditRecord & Pick<AppliedEdit, 'undo'>;
 type Selection = { index: number; start: number; end: number; locate?: EditTarget };
 
 // 只选中数值时，模型偶尔会把选区外已有的单位一起返回。只去掉能与紧随其后的正文核对上的部分。
@@ -73,20 +78,33 @@ function RewriteProgress({ thinking, writing }: { thinking: string; writing: boo
   </>;
 }
 
-function EditNotice({ saved, reveal, undo, close, busy, frozen, error }: {
+function EditNotice({ saved, reveal, undo, next, close, busy, frozen, error }: {
   saved: EditResult; reveal?: Reveal; undo: () => void; close: () => void;
-  busy: boolean; frozen?: boolean; error: string;
+  next?: UndoStep; busy: boolean; frozen?: boolean; error: string;
 }) {
   const [expanded, setExpanded] = useState(false);
-  const undone = !saved.undo;
+  const result = useRef<HTMLDivElement>(null);
+  const dismiss = useRef(close);
+  dismiss.current = close;
+  useEffect(() => {
+    if (expanded || busy || error) return;
+    const expire = () => {
+      // 键盘用户仍在操作提示时不夺走焦点。鼠标停在按钮原位置不应永久占住对话。
+      if (result.current?.querySelector(':focus-visible')) timer = window.setTimeout(expire, 1000);
+      else dismiss.current();
+    };
+    let timer = window.setTimeout(expire, 8000);
+    return () => window.clearTimeout(timer);
+  }, [saved, expanded, busy, error]);
+  const { undone } = saved;
   const paragraph = saved.changes.filter(s => s.type !== (undone ? 'add' : 'del'));
   const detail = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const el = detail.current;
     const mark = el?.querySelector('mark');
     if (el && mark) el.scrollTop += mark.getBoundingClientRect().top - el.getBoundingClientRect().top - 28;
-  }, [expanded, undone]);
-  return <div className="micro-result">
+  }, [expanded, saved]);
+  return <div ref={result} className="micro-result">
     <button type="button" className="micro-summary" aria-expanded={expanded} title="查看改动位置"
       onClick={() => {
         setExpanded(!expanded);
@@ -95,8 +113,9 @@ function EditNotice({ saved, reveal, undo, close, busy, frozen, error }: {
       <span role="status">{undone ? '已撤回' : '已替换'} · <strong>{describeChange(saved.changes, undone)}</strong></span>
       <ChevronDown size={13} aria-hidden="true" />
     </button>
-    {saved.undo && <button type="button" className="micro-undo" disabled={frozen} onClick={undo}>
-      <Undo2 size={14}/>{busy ? '撤回中…' : '一键撤回'}</button>}
+    {next && <button type="button" className="micro-undo" disabled={frozen} onClick={undo}
+      title={'撤回 ' + describeChange(next.changes, false)}>
+      <Undo2 size={14}/>{busy ? '撤回中…' : undone ? '继续撤回' : '一键撤回'}</button>}
     <button type="button" aria-label="关闭修改结果" disabled={busy} onClick={close}><X size={14}/></button>
     {expanded && <div ref={detail} className="micro-location micro-detail">
       <small>第 {saved.index + 1} 段 · </small>
@@ -127,6 +146,9 @@ export function MicroReplace({ web, load, pickOnPage, startOpen, openRequest, ca
   const [checkState, setCheckState] = useState<CheckState>('idle');
   const [confirmRisk, setConfirmRisk] = useState(false);
   const [saved, setSaved] = useState<EditResult>();
+  // 提示和撤回记录分开。只有本次写入返回的版本才能接续上一步，重新打开时读到别人的版本就断开。
+  const history = useRef<{ version?: string; steps: UndoStep[] }>({ steps: [] });
+  const nextUndo = history.current.steps.at(-1);
   const [picking, setPicking] = useState(false);
   const field = useRef<HTMLTextAreaElement>(null);
   const area = useRef<HTMLDivElement>(null);
@@ -197,6 +219,10 @@ export function MicroReplace({ web, load, pickOnPage, startOpen, openRequest, ca
     try {
       const value = await load(useSelection);
       if (epoch.current !== token) return;
+      if (history.current.version && history.current.version !== value.reader?.version) {
+        history.current = { steps: [] };
+        setSaved(undefined);
+      }
       setSnapshot(value); setBusy(null);
       if (useSelection && value.initial) {
         const { text, offset, locate } = value.initial;
@@ -272,14 +298,20 @@ export function MicroReplace({ web, load, pickOnPage, startOpen, openRequest, ca
     lock.current = true; setBusy('writing'); setError('');
     const token = epoch.current;
     try {
-      if (revert && saved?.undo) {
-        await saved.undo();
-        setSaved({ ...saved, undo: undefined });
+      if (revert && nextUndo && history.current.version) {
+        const version = await nextUndo.undo(history.current.version);
+        history.current = { version, steps: version ? history.current.steps.slice(0, -1) : [] };
+        setSaved({ index: nextUndo.index, changes: nextUndo.changes, undone: true });
+        if (open) {
+          reset(); setOpen(false); setSnapshot(undefined); setSelection(undefined);
+        }
       } else if (!revert && snapshot) {
         await showEditLocation(area.current, selection?.locate);
         if (token !== epoch.current) return;
-        const undo = await snapshot.apply(item, start, end, replacement);
-        setSaved({ index, changes, undo });
+        const { version, undo } = await snapshot.apply(item, start, end, replacement);
+        const steps = history.current.version === snapshot.reader?.version ? history.current.steps : [];
+        history.current = { version, steps: version ? [...steps.slice(-99), { index, changes, undo }] : [] };
+        setSaved({ index, changes, undone: false });
         reset();
         setOpen(false); setSnapshot(undefined); setSelection(undefined);
       }
@@ -292,7 +324,7 @@ export function MicroReplace({ web, load, pickOnPage, startOpen, openRequest, ca
     <Replace size={14} />微替换
   </button>;
   if (!open) {
-    const notice = saved && <EditNotice saved={saved} reveal={reveal} frozen={frozen} busy={!!busy} error={error}
+    const notice = saved && <EditNotice saved={saved} next={nextUndo} reveal={reveal} frozen={frozen} busy={!!busy} error={error}
       undo={() => void write(true)} close={() => { setSaved(undefined); setError(''); onDismiss?.(); }} />;
     return children ? children(toggle, notice) : notice;
   }
@@ -323,6 +355,10 @@ export function MicroReplace({ web, load, pickOnPage, startOpen, openRequest, ca
         onClick={() => { reset(); setSelection(undefined); setSearch(''); }}><ArrowLeft size={15}/></button>}
       <strong>微替换</strong>
       <span>{selection ? '第 ' + (index + 1) + ' 段' : picking ? '点选或划选网页文字' : '选择要改的文字'}</span>
+      {!selection && nextUndo && snapshot && <button type="button" disabled={frozen}
+        title={describeChange(nextUndo.changes, true)} onClick={() => void write(true)}>
+        <Undo2 size={14}/>撤回上次
+      </button>}
       {picking && <button type="button" aria-label="搜索原文" title="搜索原文"
         onClick={() => { cancel(); setPicking(false); }}><Search size={15}/></button>}
       {!selection && pickOnPage && !picking && snapshot && <button type="button" onClick={() => pick(fragments)}>
