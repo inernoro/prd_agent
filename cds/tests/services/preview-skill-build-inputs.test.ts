@@ -74,7 +74,8 @@ describe('preview image bundled skill inputs', () => {
     expect(steps[smokeIndex].run).toContain('python3 cds/scripts/smoke-preview-runtime.py');
     expect(steps[smokeIndex]['continue-on-error']).not.toBe(true);
     expect(steps[publishIndex].if).toBe('success()');
-    expect(steps[publishIndex].run).toBe(`docker push ${image}`);
+    expect(steps[publishIndex].run).toBe('bash cds/scripts/push-cds-image.sh "$IMAGES/cds-preview:candidate-$GITHUB_SHA"');
+    expect(image).toBe('ghcr.io/${{ github.repository_owner }}/${{ github.event.repository.name }}/cds-preview:candidate-${{ github.sha }}');
   });
 });
 
@@ -87,7 +88,12 @@ describe('verified build reuse', () => {
     const limits = String(build['timeout-minutes']).match(manual);
     expect(limits).not.toBeNull();
     const parallel = Math.max(Number(tests['timeout-minutes']), Number(web['timeout-minutes']), Number(limits![2]));
-    expect(Number(prepare['timeout-minutes']) + parallel + Number(publish['timeout-minutes'])).toBeLessThanOrEqual(10);
+    const publication = String(publish['timeout-minutes']).match(/^\$\{\{ needs\.prepare\.outputs\.reuse == 'true' && (\d+) \|\| (\d+) \}\}$/);
+    expect(publication).not.toBeNull();
+    const preparation = Number(prepare['timeout-minutes']);
+    expect(preparation + parallel + Number(publication![2])).toBeLessThanOrEqual(10);
+    expect(preparation + Number(publication![1])).toBeLessThanOrEqual(10);
+    expect(Number(publication![1])).toBeGreaterThan(2);
   });
 
   it('fingerprints exactly the inputs that trigger a build', () => {
