@@ -28,6 +28,21 @@ async function setup() {
 }
 
 describe('hosted page annotation runtime', () => {
+  it('修改后按完整正文回看位置，忽略重复文字、部分命中与错误会话', async () => {
+    const { win, init, send } = await setup();
+    const scroll = vi.fn();
+    win.HTMLElement.prototype.scrollIntoView = scroll;
+    init([], false);
+    const message = { type: 'map-annotation-reveal-text', text: '交付周期：预计三天交付，请提前确认。' };
+    send({ ...message, text: '重复文字' });
+    send({ ...message, text: '三天交付' });
+    send({ ...message, nonce: 'old' });
+    expect(scroll).not.toHaveBeenCalled();
+    send(message);
+    expect(scroll).toHaveBeenCalledOnce();
+    expect(scroll.mock.contexts[0]).toBe(win.document.getElementById('intro'));
+  });
+
   it('双栏以原文段序分组，只弱化隐藏后的底色，保留逐条编号', async () => {
     const t = await setup();
     const paragraph = t.win.document.getElementById('intro')!;

@@ -92,11 +92,12 @@ export function ContextAsk({
     </div>
   );
 
-  return <>
-    <AskThread {...thread} />
-    {edit ? <MicroReplace key={edit.sourceKey} {...edit} disabled={edit.disabled || thread.isBusy}
-      skill={skill} onBegin={() => setTrigger(null)}>{input}</MicroReplace> : input()}
+  const conversation = (toggle?: ReactNode, notice?: ReactNode, editor?: ReactNode) => <>
+    <AskThread {...thread} editing={!!editor} />
+    {editor ?? input(toggle, notice)}
   </>;
+  return edit ? <MicroReplace key={edit.sourceKey} {...edit} disabled={edit.disabled || thread.isBusy}
+    skill={skill} onBegin={() => setTrigger(null)}>{conversation}</MicroReplace> : conversation();
 }
 
 function SkillMenu({ local, query, search, selected, onSelect, close, autoFocus, allowMarket }: {

@@ -202,6 +202,22 @@
     var top = Math.max(0, scrollY + rect.top - innerHeight * .32);
     if (Math.abs(top - scrollY) > 1) window.scrollTo({ top: top, behavior: behavior });
   }
+  // 修改后原来的选区已失效。只定位到完整匹配且唯一的正文节点，不创建批注或更改原文。
+  function revealEditedText(value) {
+    if (!document.body || typeof value !== 'string' || !value.trim() || value.length > 8000) return;
+    var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    var node, target;
+    while ((node = walker.nextNode())) {
+      if (node.data.trim() !== value.trim() || !selectable(node.parentElement)) continue;
+      if (target) return;
+      target = node.parentElement;
+    }
+    if (!target) return;
+    scrollToAnchor({ el: target });
+    if (!window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches) {
+      target.animate?.([{ backgroundColor: '#efb24b55' }, { backgroundColor: '#efb24b00' }], { duration: 1500 });
+    }
+  }
   function nestedScroller(el) {
     for (var parent = el.parentElement; parent && parent !== document.body; parent = parent.parentElement) {
       if (parent.scrollHeight > parent.clientHeight && /^(auto|scroll|overlay)$/.test(getComputedStyle(parent).overflowY)) return true;
@@ -633,6 +649,9 @@
     }
     if (data.type === 'map-annotation-dismiss-selection' && context.suggestSelection) {
       clearSelectionCandidate(); window.getSelection()?.removeAllRanges(); return;
+    }
+    if (data.type === 'map-annotation-reveal-text') {
+      revealEditedText(data.text); return;
     }
     if (data.type === 'map-annotation-focus') {
       var thread = (context.threads || []).find(function (item) { return item.id === data.id; });

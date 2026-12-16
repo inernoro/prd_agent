@@ -710,6 +710,7 @@ export function ReprocessChatDrawer({
   // 它是默认收件人：用户不选智能体也能直接发。
   const [general, setGeneral] = useState<GeneralAgentInfo | null>(null);
   // 当前生成型智能体的可选参数（尺寸/模型，后端按真实池下发）+ 用户的选择
+  const [editingText, setEditingText] = useState(false);
   const [agentParams, setAgentParams] = useState<AgentParameter[]>([]);
   const [selectedParams, setSelectedParams] = useState<Record<string, string>>({});
   // 视觉创作 mini 面板的预填提示词（文学「为这段配图」时带入）
@@ -1156,6 +1157,7 @@ export function ReprocessChatDrawer({
   // ── 发送消息 ──
   const sendMessage = useCallback(async (
     userText: string,
+    submittedInput: string,
     invoker: ChatMessage['invoker'],
     agent: ActiveAgent,
   ) => {
@@ -1214,7 +1216,7 @@ export function ReprocessChatDrawer({
 
     setMessages((prev) => [...prev, userMsg, asstMsg]);
     setStreamingId(asstMsgId);
-    setInput('');
+    setInput(current => current === submittedInput ? '' : current);
     scrollToBottom();
 
     // 锁定本次 stream 关联的 entry id：异步回调到来时如果用户已经切到别的文档，
@@ -1619,7 +1621,7 @@ export function ReprocessChatDrawer({
       setLiteraryImageMode(true);
       dispatchLayer('close-picker');
       setError(null);
-      setInput('');
+      setInput(current => current === input ? '' : current);
       return;
     }
     const invoker: ChatMessage['invoker'] =
@@ -1631,7 +1633,7 @@ export function ReprocessChatDrawer({
             ? { kind: 'document', label: active2.skill?.label ?? '文档问答', ref: active2.skill?.id ?? 'document' }
             : { kind: 'kbAgent', label: active2.agent.label, ref: active2.agent.key };
     setLiteraryImageMode(false);
-    void sendMessage(outgoingText, invoker, active2);
+    void sendMessage(outgoingText, input, invoker, active2);
   }, [
     active, general, toolboxItems, kbAgents, loadingAgents, documentChatAvailable,
     loadingDoc, docLoadError, entryTitle, docContent, sendMessage, runShortVideoTool, dispatchLayer,
@@ -2004,9 +2006,9 @@ export function ReprocessChatDrawer({
             </div>
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
-            <ReaderCheckTool />
-            {!isShortVideoMode && messages.length > 0 && <AskExportMenu title={entryTitle} messages={threadMessages} busy={isBusy} />}
-            {messages.length > 0 && (
+            {!editingText && <ReaderCheckTool />}
+            {!editingText && !isShortVideoMode && messages.length > 0 && <AskExportMenu title={entryTitle} messages={threadMessages} busy={isBusy} />}
+            {!editingText && messages.length > 0 && (
               <button
                 onClick={handleNewConversation}
                 disabled={isBusy}
@@ -2027,17 +2029,17 @@ export function ReprocessChatDrawer({
 
         {/* 专家条：一排窄头像，悬浮看作用，点一下才是强制指派。
             默认不用点——收件人已经是通用智能体，转派给谁由它自己判断。 */}
-        <AgentDelegateBar
+        {!editingText && <AgentDelegateBar
           general={general}
           documentChatAvailable={documentChatAvailable}
           toolboxItems={toolboxItems}
           activeAgentKey={active?.kind === 'toolbox' ? active.item.agentKey : undefined}
           disabled={isBusy}
           onPick={pickToolbox}
-        />
+        />}
 
         {/* 智能体选择器（精简版 - 顶部下拉） */}
-        <div className="px-5 pt-3 pb-3 shrink-0 relative">
+        {!editingText && <div className="px-5 pt-3 pb-3 shrink-0 relative">
           <button
             ref={pickerBtnRef}
             type="button" aria-expanded={pickerOpen} aria-controls={pickerOpen ? 'reprocess-agent-picker-dropdown' : undefined}
@@ -2154,7 +2156,7 @@ export function ReprocessChatDrawer({
               </motion.div>
             )}
           </AnimatePresence>
-        </div>
+        </div>}
 
         {/* 可观测性：当前调用的模型 · 平台（onStart 透出，禁止前端硬编码） */}
         {streamModel?.model && !docLoadError && (
@@ -2344,6 +2346,7 @@ export function ReprocessChatDrawer({
             disableSend={loadingAgents || loadingDoc}
             sendLabel={isShortVideoMode ? '解析' : activeCapability?.actionLabel ?? '发送'}
             edit={canEditText && saveSelection && entryId ? {
+              onEditingChange: setEditingText, reveal: initialSelection?.reveal,
               sourceKey: entryId, startOpen: !!initialSelection, canGenerate: canUseToolbox,
               load: useSelection => documentChanges(entryId, useSelection ? initialSelection : undefined, saveSelection, raw => {
                 if (entryIdRef.current !== entryId) return;

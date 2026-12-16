@@ -16,18 +16,18 @@ type Props = {
   disabled?: boolean;
   busy?: boolean;
   sendLabel?: string;
-  confirm?: boolean;
+  hideSend?: boolean;
   onSubmit: () => void;
   onEnter?: () => void;
 };
 
 /** 提问、追问、改写只有这一个输入样式。回车可以生成草稿，不能代替点按确认。 */
 export function AskField({ inputRef, id, label, placeholder, value, onChange, maxLength, blocked,
-  disabled, busy, sendLabel, confirm, onSubmit, onEnter }: Props) {
+  disabled, busy, sendLabel, hideSend, onSubmit, onEnter }: Props) {
   const own = useRef<HTMLTextAreaElement>(null);
   const field = inputRef ?? own;
   const caption = sendLabel ?? '发送';
-  const wide = !!confirm || (!!sendLabel && sendLabel !== '发送' && sendLabel !== '发送修改要求');
+  const wide = !!sendLabel && sendLabel !== '发送' && sendLabel !== '发送修改要求';
   useLayoutEffect(() => {
     const el = field.current;
     if (!el) return;
@@ -43,19 +43,19 @@ export function AskField({ inputRef, id, label, placeholder, value, onChange, ma
     });
     observer.observe(el);
     return () => observer.disconnect();
-  }, [value, field, wide]);
+  }, [value, field, wide, hideSend]);
   const submit = useImeSubmit(() => {
-    if (blocked || busy || confirm) return;
+    if (blocked || busy || hideSend) return;
     if (onEnter) onEnter();
     else if (!disabled) onSubmit();
   });
-  return <div className="context-ask-row" data-wide={wide || undefined}>
+  return <div className="context-ask-row" data-wide={wide || undefined} data-manual={hideSend || undefined}>
     <textarea ref={field} id={id} aria-label={label ?? placeholder} rows={1} placeholder={placeholder}
-      disabled={blocked} value={value} maxLength={maxLength} {...submit}
+      disabled={blocked} value={value} maxLength={maxLength} {...(hideSend ? {} : submit)}
       onChange={e => onChange(e.currentTarget.value, e.currentTarget.selectionStart)} />
-    <button type="button" disabled={blocked || busy || disabled} aria-label={caption} title={caption} onClick={onSubmit}>
+    {!hideSend && <button type="button" disabled={blocked || busy || disabled} aria-label={caption} title={caption} onClick={onSubmit}>
       {busy ? <MapSpinner size={14} /> : !wide && <Send size={16} />}
       {sendLabel && <span className={wide ? undefined : 'sr-only'}>{sendLabel}</span>}
-    </button>
+    </button>}
   </div>;
 }

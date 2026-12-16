@@ -98,3 +98,17 @@ describe('真实提问入口的拼音与侧栏调宽', () => {
     expect(Number.parseInt(dock().style.width)).toBe(window.innerWidth);
   });
 });
+
+it('点击开场题不占用草稿，实际发送当前输入才清空', async () => {
+  await act(async () => root.render(<AskPanel source={source} title="网页" openingQuestions={['第一批几个名额？']}
+    allowAnonymous isMobile onClose={() => {}} />));
+  const input = container.querySelector('textarea')!;
+  inputValue(input, '周五晚上会收到邮件吗？');
+  const pick = Array.from(container.querySelectorAll('button')).find(el => el.textContent === '第一批几个名额？')!;
+  act(() => pick.click());
+  expect(state.ask).toHaveBeenCalledWith('第一批几个名额？');
+  expect(input.value).toBe('周五晚上会收到邮件吗？');
+  enter(input);
+  expect(state.ask).toHaveBeenLastCalledWith('周五晚上会收到邮件吗？');
+  expect(input.value).toBe('');
+});

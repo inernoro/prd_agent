@@ -1,7 +1,6 @@
 .ask-answer-footer { margin-top: 0; padding-top: 12px; flex-shrink: 0; color: var(--text-muted); }
-.ask-answer-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 9px 0 6px; border-top: 1px solid var(--border-subtle); font-size: 11px; line-height: 1.5; }
-.ask-answer-complete { display: inline-flex; align-items: center; gap: 5px; color: var(--semantic-success-text); }
-.ask-answer-divider { height: 13px; width: 1px; background: var(--border-subtle); margin: 0 5px; }
+.ask-answer-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding-top: 6px; margin-top: 6px; border-top: 1px solid var(--border-subtle); font-size: 11px; line-height: 1.5; }
+.ask-answer-toolbar .ask-rating-toggle { margin-left: auto; width: auto; padding: 0 6px; gap: 5px; font-size: 12px; }
 .ask-answer-toolbar button { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: var(--radius-tag); color: var(--text-muted); cursor: pointer; }
 .ask-answer-toolbar button:hover:not(:disabled) { color: var(--text-primary); background: var(--bg-tertiary); }
 .ask-answer-next { margin-top: 2px; }

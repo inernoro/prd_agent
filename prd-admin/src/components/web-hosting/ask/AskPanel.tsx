@@ -60,6 +60,7 @@ export default function AskPanel({
     window.addEventListener('resize', resize);
     return () => window.removeEventListener('resize', resize);
   }, []);
+  const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState('');
   const [skill, setSkill] = useState<ReadingSkill>();
   const token = source.mode === 'share' ? source.token : null;
@@ -83,7 +84,7 @@ export default function AskPanel({
     (text: string) => {
       const q = text.trim();
       if (!q || isBusy || blocked) return;
-      setDraft('');
+      setDraft(current => current === text ? '' : current);
       if (skill) void ask(q, undefined, skill);
       else void ask(q);
     },
@@ -151,7 +152,7 @@ export default function AskPanel({
         {/* 还剩几次。放顶栏而不是消息区顶部：消息区会随对话滚走，而「还能问几次」
             恰恰是问到第三条时最需要看见的。读不到就整块不渲染——宁可不说，
             也不给一个编的数（no-rootless-tree）。 */}
-        {quota && (
+        {!editing && quota && (
           <div
             title="两层独立计数：站点每日总量 + 你这一小时的额度"
             style={{
@@ -165,8 +166,8 @@ export default function AskPanel({
             你这小时剩 {quota.visitorRemaining} / {quota.visitorLimit}
           </div>
         )}
-        <ReaderCheckTool />
-        <AskExportMenu title={title} messages={messages} busy={isBusy} />
+        {!editing && <ReaderCheckTool />}
+        {!editing && <AskExportMenu title={title} messages={messages} busy={isBusy} />}
         {!embedded && (
           <button
             onClick={onClose}
@@ -221,7 +222,7 @@ export default function AskPanel({
         skill={skill}
         onSkill={isAuthenticated ? setSkill : undefined}
         actions={actions}
-        edit={edit}
+        edit={edit && { ...edit, onEditingChange: setEditing }}
         hint={status === 'error' && gateError && !blocked
           ? gateError.message
           : '回答仅依据本页内容' + (isAuthenticated ? ' · @ 或 / 引用技能' : '')}

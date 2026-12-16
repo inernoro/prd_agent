@@ -18,7 +18,7 @@ export async function publishTextChange(siteId: string, body: Parameters<typeof 
   const gated = await runWithPrivateSourceGate({
     inspect: () => getRevisionPrivateSources(siteId, draftRevisionId),
     run: fingerprint => publishHostedSiteRevision(siteId, draftRevisionId, fingerprint),
-    actionLabel: 'undoRevisionId' in body ? '撤回微替换' : '确认替换',
+    actionLabel: 'undoRevisionId' in body ? '撤回微替换' : '替换并发布',
   });
   if (gated.status !== 'done') {
     const rejected = await rejectHostedSiteRevision(siteId, draftRevisionId);
@@ -37,7 +37,7 @@ export function useSiteTextEdit(review: HostedReview, enabled: boolean, narrow: 
   const bridge = review.annotations;
   const edit: EditOptions | undefined = enabled && canWrite && !review.historical && siteId ? {
     sourceKey: siteId, web: true, canGenerate, disabled: review.loading || review.uploading,
-    openRequest: request,
+    openRequest: request, reveal: narrow ? undefined : bridge.revealText,
     pickOnPage: bridge.ready ? picked => {
       if (narrow) setOpen(false);
       return bridge.selectForEdit((anchor, locate) => {
