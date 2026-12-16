@@ -137,6 +137,7 @@ import { ControlTraffic, SignalSampler } from './services/ops-signals.js';
 import { OpsHistory } from './services/ops-history.js';
 import { ExperienceArchive } from './services/experience-archive.js';
 import { ReadinessMonitor, RouteProbeTiming, expectedSpaPaths, probeRouteHttp, type RouteCheck } from './services/readiness-monitor.js';
+import { OperationSlotsBusyError } from './services/isolated-shell-executor.js';
 import { createDashboardEntry } from './services/dashboard-entry.js';
 import { createCdsSystemDiagnosticsRouter } from './routes/cds-system-diagnostics.js';
 import { sseConnectionTrackerMiddleware, timeMainThreadSection } from './services/main-thread-diagnostics.js';
@@ -4926,9 +4927,18 @@ export function createServer(deps: ServerDeps): express.Express {
     }
     const repoRoot = deps.config.repoRoot;
     const degradedReasons: string[] = [];
-    const safeExec = async (cmd: string, fallback = ''): Promise<string> => {
+    type LocalStatusRead = 'git rev-parse --abbrev-ref HEAD' | 'git symbolic-ref --quiet --short refs/remotes/origin/HEAD'
+      | 'git rev-parse --short HEAD' | 'git log -1 --format=%cI HEAD';
+    const safeExec = async (cmd: LocalStatusRead, fallback = ''): Promise<string> => {
       try {
-        const r = await deps.shell.exec(cmd, { cwd: repoRoot, timeout: 3000 });
+        const started = performance.now();
+        const r = await deps.shell.exec(cmd, { cwd: repoRoot, timeout: 3000 }).catch(error => {
+          // 仅当操作池明确拒绝派发时，允许固定的本机读命令使用普通观察槽。
+          // 不占部署核对和清理预留，不重试已执行的命令，不用旧缓存代替当前版本。
+          const remaining = Math.floor(3000 - (performance.now() - started));
+          if (!(error instanceof OperationSlotsBusyError) || remaining < 1) throw error;
+          return deps.shell.exec(cmd, { cwd: repoRoot, timeout: remaining, executionLane: 'observation' });
+        });
         if (r.exitCode !== 0) {
           degradedReasons.push(`${cmd.slice(0, 40)} exit=${r.exitCode}`);
           return fallback;
