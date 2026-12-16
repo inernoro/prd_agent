@@ -2590,6 +2590,11 @@ function Artboard00Home({
   const mobile = isMobileFramework(profile);
   const shots = profile.livePreview.screenshots ?? (profile.id === 'FW-CDS-UI' ? CDS_LIVE_SHOTS : undefined);
   const activeShot = shots?.find(s => s.id === selectedShotId) ?? shots?.[stageTheme === 'dark' && shots.length > 1 ? 1 : 0];
+  const applyStageTheme = (next: 'light' | 'dark') => {
+    setStageTheme(next);
+    const pairedShot = next === 'dark' ? shots?.[1] : shots?.[0];
+    if (pairedShot) setSelectedShotId(pairedShot.id);
+  };
 
   const copyScaffold = () => {
     setCopiedCli(true);
@@ -2813,20 +2818,14 @@ function Artboard00Home({
                   <button
                     type="button"
                     aria-pressed={stageTheme === 'light'}
-                    onClick={() => {
-                      setStageTheme('light');
-                      if (shots?.[0]) setSelectedShotId(shots[0].id);
-                    }}
+                    onClick={() => applyStageTheme('light')}
                   >
                     白底实景
                   </button>
                   <button
                     type="button"
                     aria-pressed={stageTheme === 'dark'}
-                    onClick={() => {
-                      setStageTheme('dark');
-                      if (shots?.[1]) setSelectedShotId(shots[1].id);
-                    }}
+                    onClick={() => applyStageTheme('dark')}
                   >
                     深底实景
                   </button>
@@ -2856,7 +2855,7 @@ function Artboard00Home({
                 profile={profile}
                 activePin={activePin}
                 stageTheme={stageTheme}
-                onToggleStageTheme={() => setStageTheme(t => (t === 'dark' ? 'light' : 'dark'))}
+                onToggleStageTheme={() => applyStageTheme(stageTheme === 'dark' ? 'light' : 'dark')}
               />
             )}
 
