@@ -4,7 +4,7 @@ import { once } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { chromium } from 'playwright-core';
+import { chromium, type Page } from 'playwright-core';
 import { resolveBrowserExecutablePath } from '../quality/browser-runner.js';
 
 const exec = promisify(execFile);
@@ -92,6 +92,15 @@ export async function runBrowserFilmExport(job: BrowserFilmExportRequest | Brows
   });
 }
 
+// Chromium 158 在 about:blank 上直接 setContent 后加载 sandbox srcdoc 会终止浏览器。
+// 先提交一个完全由 Playwright 本地响应的父文档，其余请求仍由 context 全部拦截。
+async function openFrameHost(page: Page, width: number, height: number) {
+  const url = 'https://frame.map.invalid/';
+  const body = `<!doctype html><iframe sandbox="allow-scripts" hidden></iframe><canvas width="${width}" height="${height}"></canvas>`;
+  await page.route(url, route => route.fulfill({ contentType: 'text/html; charset=utf-8', body }), { times: 1 });
+  await page.goto(url);
+}
+
 async function renderCover(job: BrowserFilmCoverRequest, work: string) {
   const browser = await chromium.launch({ headless: true, executablePath: resolveBrowserExecutablePath(),
     args: ['--disable-dev-shm-usage', '--disable-background-networking'] });
@@ -99,7 +108,7 @@ async function renderCover(job: BrowserFilmCoverRequest, work: string) {
     const context = await browser.newContext({ serviceWorkers: 'block' });
     await context.route('**/*', route => route.abort());
     const page = await context.newPage();
-    await page.setContent('<!doctype html><iframe sandbox="allow-scripts" hidden></iframe><canvas width="480" height="270"></canvas>');
+    await openFrameHost(page, 480, 270);
     const cover = await page.evaluate(async ({ html, times }) => {
       const iframe = document.querySelector('iframe')!;
       const canvas = document.querySelector('canvas')!;
@@ -168,7 +177,7 @@ async function renderInIsolatedWorker(job: BrowserFilmExportRequest, work: strin
   let frame = 0;
   let stage: ExportStage = 'renderer_ready';
   try {
-    await page.setContent('<!doctype html><iframe sandbox="allow-scripts" hidden></iframe><canvas width="1920" height="1080"></canvas>');
+    await openFrameHost(page, 1920, 1080);
     await page.evaluate(html => new Promise<void>((resolve, reject) => {
       const iframe = document.querySelector('iframe')!;
       const timeout = setTimeout(() => { removeEventListener('message', ready); reject(new Error('Playback renderer unavailable')); }, 15_000);
