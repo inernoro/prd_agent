@@ -223,7 +223,7 @@ export default function AskDock({
   const submit = useCallback((text: string) => {
     const q = text.trim();
     if (!q || isBusy || blocked) return;
-    setDraft('');
+    setDraft(current => current === text ? '' : current);
     setComposerFolded(false);
     if (stateRef.current !== 'chat') morphTo('chat');
     void ask(q);

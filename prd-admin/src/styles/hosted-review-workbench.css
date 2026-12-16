@@ -31,6 +31,16 @@
       var(--review-b-glass) 80%);
   }
 }
+/* 站内预览与提问共用纸面。作品本身和公开阅读器保留各自的配色。 */
+.review-workbench[role="dialog"] {
+  --review-b-paper: var(--dialog-surface);
+  --review-b-ink: var(--text-primary);
+}
+.review-workbench .hosted-preview-toolbar.review-reader-toolbar {
+  background: var(--dialog-surface);
+  backdrop-filter: none;
+  box-shadow: none;
+}
 .review-workbench .review-reader-toolbar > .review-version-control { justify-self: center; }
 /* 没开版本切换时中间那栏是空的：不再把左边压成一半，让标题拿到整段空间 */
 .review-workbench .review-reader-toolbar:not(:has(> .review-version-control:not([data-idle]))) {
@@ -70,7 +80,7 @@
 .review-workbench .review-reader-toolbar .review-reader-identity-line > .share-topbar-btn {
   flex: none; justify-content: center; width: 24px; min-height: 24px; padding: 0;
 }
-.review-workbench .review-reader-toolbar .review-version-trigger { min-width: 306px; min-height: 34px; justify-content: center; }
+.review-workbench .review-reader-toolbar .review-version-trigger { border: 0; border-radius: var(--radius-control); background: var(--nested-block-bg); min-width: 306px; min-height: 34px; justify-content: center; }
 .review-workbench .review-reader-toolbar .review-annotate-trigger.is-selected {
   color: var(--accent-fg-info);
   background: color-mix(in srgb, var(--accent-fg-info) 12%, var(--review-b-paper));
@@ -78,13 +88,13 @@
 /* 页头右上角的「提问」：开启时用主色，一眼能找到；未开启时灰掉（作者点一下即开启） */
 .review-workbench .review-reader-toolbar .share-topbar-btn.review-ask-trigger {
   gap: 6px; padding: 0 12px; font-weight: 600;
-  color: white; background: var(--accent-primary); border: 1px solid transparent;
+  color: var(--button-primary-fg); background: var(--button-primary-bg); border: 0;
 }
 /* 通用 .share-topbar-btn:hover 会把底色换成浅灰，这里把两种状态的底色钉住，鼠标停在上面也不变色 */
-.review-workbench .review-reader-toolbar .share-topbar-btn.review-ask-trigger:hover:not(:disabled) { background: var(--accent-primary); filter: brightness(1.06); }
+.review-workbench .review-reader-toolbar .share-topbar-btn.review-ask-trigger:not([data-off]):not([aria-pressed="true"]):hover:not(:disabled) { background: var(--button-primary-bg); color: var(--button-primary-fg); filter: brightness(1.06); }
 .review-workbench .review-reader-toolbar .share-topbar-btn.review-ask-trigger[data-off]:hover:not(:disabled) { background: var(--bg-tertiary); color: var(--text-secondary); filter: none; }
 .review-workbench .review-reader-toolbar .share-topbar-btn.review-ask-trigger[aria-pressed="true"] {
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-primary) 35%, transparent);
+  color: var(--text-primary); background: var(--nested-block-bg);
 }
 .review-workbench .review-reader-toolbar .share-topbar-btn.review-ask-trigger[data-off] {
   color: var(--text-muted); background: var(--bg-tertiary); border-color: transparent; font-weight: 500;
@@ -175,8 +185,18 @@
 }
 .review-workbench[data-review-layout="mobile"] .review-workbench-desktop-only { display: none; }
 .review-workbench[data-review-layout="mobile"] .review-document-stage[aria-hidden="true"] {
-  visibility: hidden;
+  visibility: var(--ask-paper-visibility, hidden);
   pointer-events: none;
+}
+/* 没有历史消息时保留原页作参照，空白对话不用再覆盖选中的页面。仍由底栏接收输入。 */
+.review-workbench[data-review-layout="mobile"]:has([data-ask-visible] [data-edit-empty]) {
+  --ask-paper-visibility: visible;
+  --ask-edit-background: transparent;
+  --ask-heading-display: none;
+}
+.review-workbench[data-review-layout="mobile"] [data-ask-visible] [data-edit-empty] + .micro-edit {
+  background: var(--dialog-surface);
+  box-shadow: var(--paper-lift-2);
 }
 .review-workbench[data-review-layout="mobile"] .review-sidebar { border: 0; }
 .review-history-hint {

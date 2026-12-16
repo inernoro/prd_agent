@@ -117,3 +117,74 @@ describe('dashboard api url routing', () => {
     expect(fetchMock.mock.calls[1]?.[0]).toBe('/_cds/api/pending-imports');
   });
 });
+
+describe('项目和分支列表首次读取遇到非结构化网关响应', () => {
+  const branch = '/api/branches?project=team-1&view=cards&live=false&fresh=0';
+  const opaque = (status: number) => new Response('Service Temporarily Unavailable'.padEnd(100), {
+    status, headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+  });
+
+  it.each([
+    [branch, 503], ['/api/projects/team-1?view=branch-list', 502], ['/api/projects?view=cards', 504],
+  ] as const)('只在原地址重读一次 %s (%i)', async (path, status) => {
+    setLocationHostname('cds.example.com');
+    const request = vi.fn().mockResolvedValueOnce(opaque(status)).mockResolvedValueOnce(new Response('{"ok":true}'));
+    vi.stubGlobal('fetch', request);
+    await expect(apiRequest(path)).resolves.toEqual({ ok: true });
+    expect(request.mock.calls.map(([url]) => url)).toEqual([apiUrl(path), apiUrl(path)]);
+  });
+
+  it('第二次拒绝不再回退，保留最终请求号和诊断', async () => {
+    setLocationHostname('localhost');
+    const request = vi.fn().mockResolvedValueOnce(opaque(503))
+      .mockResolvedValueOnce(new Response('{"error":"denied"}', { status: 403, headers: { 'x-cds-request-id': 'ed117cab' } }));
+    vi.stubGlobal('fetch', request);
+    await expect(apiRequest(branch)).rejects.toMatchObject({
+      status: 403, requestId: 'ed117cab', body: { error: 'denied' }, transient: false,
+    });
+    expect(request.mock.calls.map(([url]) => url)).toEqual([branch, branch]);
+  });
+
+  it('重读之前已取消则不再发送', async () => {
+    setLocationHostname('cds.example.com');
+    const signal = new AbortController();
+    const request = vi.fn(async () => opaque(503));
+    vi.stubGlobal('fetch', request);
+    const read = apiRequest(branch, { signal: signal.signal });
+    signal.abort();
+    await expect(read).rejects.toMatchObject({ name: 'AbortError' });
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+
+  it('持续失败只读两次，子实例不切换来源', async () => {
+    vi.stubGlobal('window', { location: { hostname: 'cds.example.com' }, __CDS_PREVIEW_INSTANCE__: true });
+    const request = vi.fn(async (_url: string) => opaque(503));
+    vi.stubGlobal('fetch', request);
+    await expect(apiRequest(branch)).rejects.toMatchObject({ status: 503 });
+    expect(request.mock.calls.map(([url]) => url)).toEqual([branch, branch]);
+  });
+
+  it.each([
+    [branch, { retryTransient: false }], [branch, { method: 'POST' }], [branch.replace('fresh=0', 'fresh=1'), {}],
+    [branch.replace('live=false', 'live=true'), {}], [branch + '&force=true', {}], ['/api/remote-branches?project=team-1', {}],
+  ] as const)('不扩展到副作用或显式禁用的请求 %s %j', async (path, options) => {
+    setLocationHostname('cds.example.com');
+    const request = vi.fn(async () => opaque(503));
+    vi.stubGlobal('fetch', request);
+    await expect(apiRequest(path, options)).rejects.toMatchObject({ status: 503 });
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [401, 'login', {}], [403, 'denied', {}], [429, 'busy', {}], [429, '', {}],
+    [503, '', { 'Retry-After': '30' }], [503, 'busy', { 'Retry-After': '30' }],
+    [503, 'busy', { 'x-cds-request-id': 'ae160c9b' }],
+    [503, '{"error":"self_update_draining"}', { 'Content-Type': 'application/json' }],
+  ] as const)('保留业务错误和明确等待，HTTP %i %s %j', async (status, body, headers) => {
+    setLocationHostname('localhost');
+    const request = vi.fn(async () => new Response(body, { status, headers }));
+    vi.stubGlobal('fetch', request);
+    await expect(apiRequest(branch)).rejects.toMatchObject({ status });
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+});

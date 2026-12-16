@@ -165,6 +165,32 @@ public sealed class ReasoningChatBudgetCompatibilityTests
         Assert.Equal(before, original.RequestBody.ToJsonString());
     }
 
+    [Theory]
+    [InlineData("gpt-6.3-astra", 4800, 1024)]
+    [InlineData("openai/gpt-6.3-astra", 192, 192)]
+    public async Task QuickCreationBrief_AstraUsesCompletionBudgetAtFinalWire(string model, int requested, int allowed)
+    {
+        var transport = new StrictReasoningUpstream();
+        var gateway = Gateway(transport, model);
+        var body = new JsonObject
+        {
+            ["messages"] = new JsonArray(new JsonObject { ["role"] = "user", ["content"] = "确认创作要求" }),
+            ["max_tokens"] = requested
+        };
+        var request = new GatewayRequest
+        {
+            AppCallerCode = AppCallerRegistry.Admin.WebHosting.QuickCreationBrief, ModelType = ModelTypes.Chat,
+            Stream = true, RequestBody = body
+        };
+        var chunks = new List<GatewayStreamChunk>();
+        await foreach (var chunk in gateway.StreamAsync(request)) chunks.Add(chunk);
+        Assert.DoesNotContain(chunks, c => c.Type == GatewayChunkType.Error);
+        Assert.Contains(chunks, c => c.Content == "合成结果");
+        Assert.Equal(1, transport.Calls);
+        AssertWire(transport.Body!, allowed);
+        Assert.Equal(requested, body["max_tokens"]!.GetValue<int>());
+    }
+
     [Fact]
     public async Task StrictExplicitUnsupportedParameter_IsRejectedBeforeSend_EvenIfMetadataClaimsSupport()
     {

@@ -192,6 +192,7 @@ import { planImportedEnvSeedWrites } from '../services/config-authority.js';
 import { cdsEventsBus } from '../services/cds-events-bus.js';
 import { installSelfUpdateEventProjector } from '../services/self-update-event-projector.js';
 import { nodeModulesVolumePrefix } from '../util/node-modules-volume.js';
+import { confirmWebTarget, isolatedDeployments, planConcurrentWebUpdate } from '../services/self-update-web-admission.js';
 import { analyzeChangeImpact, isWebOnlyChange } from '../services/change-impact-analyzer.js';
 import { computeBundleFreshness } from '../services/bundle-freshness.js';
 import { SELF_UPDATE_CHECKPOINT_TIMEOUT_MS, waitForSelfUpdateCheckpoint, waitForFlushWithTimeout, type BoundedFlushResult } from '../services/bounded-flush.js';
@@ -2288,6 +2289,7 @@ async function tryApplyCdsPrebuiltForSelfUpdate(input: {
   repoRoot: string;
   targetFullSha: string;
   webOnly?: boolean;
+  beforeWebSwap?: () => Promise<void>;
   send: (step: string, status: string, title: string) => void;
   createCleanup: (stagingRoot: string) => MaintenanceArtifactCleanup;
 }, phases: PrebuiltTimings): Promise<{ applied: boolean; reason?: string }> {
@@ -2359,6 +2361,7 @@ async function tryApplyCdsPrebuiltForSelfUpdate(input: {
     if (input.webOnly) {
       const stamp = await fs.promises.readFile(path.join(fetched.webDistDir, '.build-sha'), 'utf8');
       if (stamp.trim() !== targetFullSha) return { applied: false, reason: '预构建前端提交与目标不一致' };
+      await input.beforeWebSwap?.();
       await timePrebuilt(phases, 'swapMs', () => replaceDirectoriesAtomically([webSwap], cleanup));
     } else {
       await timePrebuilt(phases, 'swapMs', () => replaceDirectoriesAtomically([
@@ -2984,6 +2987,13 @@ export function createBranchRouter(deps: RouterDeps): Router {
         ...(typeof event.detail?.profileId === 'string' ? [`service:${run.branchId}:${event.detail.profileId}`] : []),
       ],
     });
+  }
+
+  // 整分支和单服务共用异常收尾。日志及容器归档属于 global，分支按 id 从当前状态取值。
+  // 取代或删除发生后，不能把旧操作持有的 entry 重新写回。
+  function saveFailedDeployLog(id: string, opLog: OperationLog): void {
+    stateService.appendLog(id, opLog);
+    stateService.save([{ kind: 'branches', id }, { kind: 'global' }]);
   }
 
   function failDeploymentRun(runId: string | undefined, message: string | DeploymentFailure, phase: string): void {
@@ -3991,6 +4001,11 @@ export function createBranchRouter(deps: RouterDeps): Router {
 
   function assertBranchOperationCurrent(lease: BranchOperationLease | null | undefined, step: string): void {
     lease?.assertCurrent(step);
+  }
+
+  // 成功删除时 removeBranch 已提交分支本身。部分失败仍可能留下容器归档、活动日志或数据库台账。
+  function saveBranchCleanupRecords(): void {
+    stateService.save([{ kind: 'global' }, { kind: 'activityLogs' }]);
   }
 
   async function persistBranchCancellation(entry: Pick<BranchEntry, 'id' | 'projectId'>, lease: BranchOperationLease | null | undefined): Promise<void> {
@@ -6714,7 +6729,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
     }
 
     if (removed.length > 0) {
-      stateService.save();
+      saveBranchCleanupRecords();
       for (const item of removed) {
         branchEvents.emitEvent({
           type: 'branch.removed',
@@ -13088,7 +13103,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
       entry.lastStoppedAt = deleteStartedAt;
       entry.lastStopSource = trigger === 'webhook' ? 'system' : 'cds';
       entry.lastStopReason = `删除分支流程已开始：${deleteReason}`;
-      stateService.save();
+      stateService.save([{ kind: 'branches', id }]);
     } catch (err) {
       entry.status = previousDeleteIntent.status;
       entry.deleting = undefined;
@@ -13192,7 +13207,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
           // 丢弃失败：库还在、分支没了——如实转孤儿条目，别让它顶着一个已删分支的「活跃」标签
           try {
             stateService.upsertDbLedgerEntry({ ...derived, status: 'orphaned', orphanedAt: new Date().toISOString(), updatedAt: new Date().toISOString(), note: `删分支时丢弃失败：${(err as Error).message}` });
-            stateService.save();
+            saveBranchCleanupRecords();
           } catch { /* 记账尽力而为 */ }
           serverEventLogStore?.record({
             category: 'container', severity: 'warn', source: 'branch-delete', action: 'branch.delete.derived-db-drop-failed',
@@ -13267,7 +13282,6 @@ export function createBranchRouter(deps: RouterDeps): Router {
       await containerService.removeBranchNetwork(id, entry.replacementNetworks).catch(() => { /* best-effort */ });
       stateService.removeLogs(id);
       stateService.removeBranch(id);
-      stateService.save();
       const deleteStateFlushTimeoutMs = getDeleteStateFlushTimeoutMs();
       const flushResult = await Promise.race([
         stateService.flush().then(() => 'flushed' as const).catch((err) => {
@@ -13445,7 +13459,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
           entry.lastStoppedAt = previousDeleteIntent.lastStoppedAt;
           entry.lastStopSource = previousDeleteIntent.lastStopSource;
           entry.lastStopReason = previousDeleteIntent.lastStopReason;
-          stateService.save();
+          stateService.save([{ kind: 'branches', id }, { kind: 'activityLogs' }, { kind: 'global' }]);
           await stateService.flush();
           sendSSE(res,'error',{code:'storage_retained_branch_delete_refused',message:'执行器保留了私有存储，主节点保留原分支配置；请改用停止。'});
           return;
@@ -14157,7 +14171,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
           entry.status = 'idle';
           entry.errorMessage = undefined;
           entry.currentVersionId = undefined;
-          stateService.save();
+          stateService.save([{ kind: 'branches', id: entry.id }]);
           const flushResult = await flushBranchStateBeforeSuccess({
             source: 'branch-deploy',
             actionPrefix: 'branch.deploy-empty-cleanup',
@@ -15679,18 +15693,22 @@ export function createBranchRouter(deps: RouterDeps): Router {
       }
       logDeploy(id, `部署完成: ${completeMsg}`);
       // PR_C.3: 部署计数 + 时间戳 + activity log（成功/失败分别记）
-      stateService.incrementBranchStat(id, 'deployCount');
-      if (!hasError) stateService.stampBranchTimestamp(id, 'lastDeployAt');
-      stateService.appendActivityLog(entry.projectId, {
-        type: hasError ? 'deploy-failed' : 'deploy',
-        branchId: id,
-        branchName: entry.branch,
-        actor: resolveActorForActivity(req),
-        note: hasError ? `失败服务: ${failedNames.join(', ')}` : undefined,
-      });
-      // 计数、最近部署时间同时写项目与分支。version-create 还可能追加到已挂载的全局操作日志。
-      stateService.save([{ kind: 'branches', id: entry.id }, { kind: 'projects', id: stateService.getProject(entry.projectId)?.id },
-        { kind: 'activityLogs' }, { kind: 'global' }]);
+      // 即使追加活动时抛错，也要保存已修改的计数和时间戳，不能依赖异常路径全量保存。
+      try {
+        stateService.incrementBranchStat(id, 'deployCount');
+        if (!hasError) stateService.stampBranchTimestamp(id, 'lastDeployAt');
+        stateService.appendActivityLog(entry.projectId, {
+          type: hasError ? 'deploy-failed' : 'deploy',
+          branchId: id,
+          branchName: entry.branch,
+          actor: resolveActorForActivity(req),
+          note: hasError ? `失败服务: ${failedNames.join(', ')}` : undefined,
+        });
+      } finally {
+        // 计数、最近部署时间同时写项目与分支。version-create 还可能追加到已挂载的全局操作日志。
+        stateService.save([{ kind: 'branches', id: entry.id }, { kind: 'projects', id: stateService.getProject(entry.projectId)?.id },
+          { kind: 'activityLogs' }, { kind: 'global' }]);
+      }
       const flushResult = await flushBranchStateBeforeSuccess({
         source: 'branch-deploy',
         actionPrefix: 'branch.deploy',
@@ -15830,8 +15848,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
         });
         opLog.status = 'error';
         opLog.finishedAt = new Date().toISOString();
-        stateService.appendLog(id, opLog);
-        stateService.save();
+        saveFailedDeployLog(id, opLog);
         // 2026-07-23: 被取代的部署此前直接 return，本轮打开的 check run 永远停在
         // in_progress（GitHub 上黄灯转圈、既不报错也不成功）。按**本轮记下的显式
         // id** 收尾为 cancelled——不能依赖 entry.githubCheckRunId 等值判断：新部署
@@ -15875,8 +15892,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
       opLog.status = 'error';
       opLog.finishedAt = new Date().toISOString();
       opLog.containerLogSnapshots ||= await captureContainerLogSnapshots(entry, 'deploy-error');
-      stateService.appendLog(id, opLog);
-      stateService.save();
+      saveFailedDeployLog(id, opLog);
       logDeploy(id, `部署失败: ${errMsg}`);
       // 2026-06-21 Bug A 修复：向 /branches/stream 订阅者广播状态翻转到 error，
       // 让分支卡片立即停止"构建中"转圈并切到失败态，无需手动刷新页面。
@@ -16645,8 +16661,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
         });
         opLog.status = 'error';
         opLog.finishedAt = new Date().toISOString();
-        stateService.appendLog(id, opLog);
-        stateService.save();
+        saveFailedDeployLog(id, opLog);
         sendSSE(res, 'error', { message: errMsg, operationStatus: 'cancelled' });
         return;
       }
@@ -16656,8 +16671,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
       opLog.status = 'error';
       opLog.finishedAt = new Date().toISOString();
       opLog.containerLogSnapshots ||= await captureContainerLogSnapshots(entry, 'deploy-error', new Set([profile.id]));
-      stateService.appendLog(id, opLog);
-      stateService.save();
+      saveFailedDeployLog(id, opLog);
       // 失败也要推一条：比如排构建槽时被取消，服务停在 building、分支已判 error，
       // 不推的话已打开的列表一直停在「构建中」直到整页刷新（Codex P2，PR #1646）。
       branchEvents.emitEvent({
@@ -21728,7 +21742,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
           completeBranchOperation(branchOperationLease, branchOperationFinalStatus);
         }
       }
-      stateService.save();
+      saveBranchCleanupRecords();
       const protectedSuffix = skippedProtected.length > 0
         ? `，已保护 ${skippedProtected.length} 个分支（${skippedProtected.map((n) => `${n.branchName}:${n.reasonText}`).join('、')}）`
         : '';
@@ -21930,7 +21944,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
 
       const cleaned = cleanedOrphans.length;
 
-      stateService.save();
+      saveBranchCleanupRecords();
       sendSSE(res, 'complete', {
         message: `已清理 ${cleaned} 个孤儿分支`
           + (skippedProtected.length > 0 ? `，已保护 ${skippedProtected.length} 个分支` : '')
@@ -25878,7 +25892,7 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
     // 2026-05-13 复查用结构化耗时:每个 step 独立计时,最后落到 history.timings。
     const startedAt = Date.now();
     const timingRecorder = createSelfUpdateTimingRecorder(startedAt);
-    let transitionMode: string | undefined;
+    let transitionMode: import('../types.js').SelfUpdateRecord['transitionMode'];
     let acceptedTransitionReason: string | undefined;
     let requestedTargetSha = '';
     let requestedBaseSha: string | undefined;
@@ -26001,20 +26015,109 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
         return;
       }
       const selectedBranch = branch;
+      const finishWebUpdate = (newHead: string, webOnlyFiles: number) => {
+        const webElapsed = Math.floor((Date.now() - startedAt) / 1000);
+        send('web-only', 'done', `cds/web/dist 已更新到 ${newHead} (${webElapsed}s) — daemon 不重启,前端立即生效`);
+        sendSSE(res, 'done', {
+          message: `零停机前端更新完成 (${webElapsed}s) — HEAD=${newHead},刷新页面即看到新版`,
+          commitHash: newHead,
+          mode: 'web-only',
+          webOnlyFiles,
+        });
+        res.end();
+        recordSelfUpdate({
+          ts: new Date().toISOString(), branch: selectedBranch, fromSha, toSha: newHead,
+          trigger: 'manual', status: 'success', durationMs: Date.now() - startedAt, actor,
+          updateMode: 'web-only', transitionMode, transitionReason: acceptedTransitionReason,
+        });
+      };
+      const pinWaitingTarget = async () => {
+        if (requestedBaseSha !== undefined) return;
+        requestedBaseSha = (await shell.exec('git rev-parse HEAD', { cwd: repoRoot })).stdout.trim().toLowerCase();
+        requestedTargetSha = await worktreeService.resolveLatestRemoteHead(
+          repoRoot, selectedBranch, AbortSignal.timeout(Math.ceil(safeWindowMs)),
+        ).catch(() => { throw targetUnconfirmed; });
+      };
+      // Only a pinned, same-branch, prebuilt web update can share the window with independent previews.
+      // Never fall through to a build or restart once the concurrent checkout has been entered.
+      const revalidate = deps.revalidateSelfUpdate;
+      const writers = branchOperationCoordinator && { state: stateService, coordinator: branchOperationCoordinator, repoRoot };
+      const prepareAt = Date.now();
+      if (writers && revalidate && explicitBranch && selectedBranch === 'main'
+        && !forceMode && !transitionIntent && !transitionReason && safeWindowMs > 0
+        && (expectedFromSha === undefined || (typeof expectedFromSha === 'string' && isFullCommitSha(expectedFromSha)))
+        && selfUpdatePrebuiltEnabled() && !hasLocalWebBuildConfig(repoRoot) && await isolatedDeployments(writers)) {
+        await pinWaitingTarget();
+        if (!requestedBaseSha || (expectedFromSha !== undefined && requestedBaseSha !== expectedFromSha.trim().toLowerCase())
+          || !fromSha || !requestedBaseSha.startsWith(fromSha)) {
+          failWith('gate', { code: 'expected_from_sha_mismatch', message: '当前版本已变化，请刷新页面后重新确认。' });
+          return;
+        }
+        const target = { shell, repoRoot, base: requestedBaseSha, target: requestedTargetSha, env: (await gitAuthForRepo(repoRoot)).env };
+        const files = await planConcurrentWebUpdate(target);
+        if (files) {
+          send('analyze', 'done', '仅前端源码和前端测试有变化。其他项目继续构建，正在核对目标版本的前端产物。');
+          // Normally created by the checkpoint. Staging precedes it for concurrent web updates.
+          await fs.promises.mkdir(path.join(repoRoot, 'cds', '.cds'), { recursive: true });
+          let enteringCommit = false;
+          let failureCode = 'self_update_web_commit_failed';
+          const prebuilt = await timingRecorder.applyPrebuilt({
+            shell, repoRoot, targetFullSha: requestedTargetSha, webOnly: true, send,
+            createCleanup: stagingRoot => maintenanceArtifactCleanup(maintenanceOwner, 'prebuilt', stagingRoot),
+            beforeWebSwap: async () => {
+              enteringCommit = true;
+              const backupAt = Date.now();
+              const saved = await createSelfUpdateCheckpoint(selfMaintenance, maintenanceOwner, repoRoot, { deferArtifacts: true });
+              try {
+                const backup = await saved.captureArtifacts(target.target);
+                timingRecorder.merge({ backupMs: Date.now() - backupAt, dependenciesBackedUp: backup.dependenciesSaved });
+                if (!await confirmWebTarget(target) || hasLocalWebBuildConfig(repoRoot)) {
+                  failureCode = 'self_update_target_changed';
+                  throw new Error('当前版本、远端提交或构建输入已变化，请刷新后再更新。');
+                }
+                if (!await revalidate(req)) {
+                  failureCode = 'self_update_authorization_expired';
+                  throw new Error('本次更新的授权已到期或被撤销。请重新取得授权。');
+                }
+                beginSelfUpdateDrain(Date.now(), DRAIN_GATE_MAX_HOLD_MS, () => selfMaintenance.observe()?.id === maintenanceOwner.id);
+                if (!await isolatedDeployments(writers, true)) {
+                  failureCode = 'self_update_writers_changed';
+                  throw new Error('切换前出现需排空的操作，已保留原版本，请在操作完成后重试。');
+                }
+                checkpoint = saved;
+                const reset = await shell.exec(`git reset --keep ${target.target}`, { cwd: repoRoot, timeout: 30_000 });
+                const head = await shell.exec('git rev-parse HEAD', { cwd: repoRoot });
+                if (reset.exitCode || head.exitCode || head.stdout.trim() !== target.target) {
+                  throw new Error('前端源码对齐失败，已停止切换。');
+                }
+              } finally {
+                // Nothing live was changed until checkpoint was handed to the existing rollback path.
+                if (!checkpoint) await saved.commit();
+              }
+            },
+          });
+          if (prebuilt.applied) {
+            transitionMode = 'fast-forward';
+            timingRecorder.merge({ concurrentWebUpdate: true, drainMs: 0, webBuildSkipped: true, webBuildReason: 'verified-prebuilt' });
+            finishWebUpdate(requestedTargetSha.slice(0, 8), files);
+            return;
+          }
+          if (enteringCommit) {
+            failWith('gate', { code: failureCode, message: prebuilt.reason || '前端切换条件已变化，已停止更新。' });
+            return;
+          }
+          send('prebuilt', 'warning', '未取得可验证的前端产物，转入常规排空流程。');
+        }
+      }
       const drainStartedAt = Date.now();
       selfMaintenance.setPhase(maintenanceOwner, 'drain');
       await drainDeploysBeforeSelfUpdateRestart({
         trigger: 'manual', branch: selectedBranch, source: 'api.self-update',
-        timeoutMs: safeWindowMs, waitForIdleWindow: true,
+        timeoutMs: Math.max(0, safeWindowMs - (drainStartedAt - prepareAt)), waitForIdleWindow: true,
         ownerActive: () => selfMaintenance.observe()?.id === maintenanceOwner.id,
         isQueuedPreserved: id => Boolean(branchOperationCoordinator && deploymentRunService?.canPreserveQueuedRun(id, branchOperationCoordinator)),
         onProgress: (status, title) => send('drain-deploys', status, title),
-        onFirstWait: async () => {
-          requestedBaseSha = (await shell.exec('git rev-parse HEAD', { cwd: repoRoot })).stdout.trim().toLowerCase();
-          requestedTargetSha = await worktreeService.resolveLatestRemoteHead(
-            repoRoot, selectedBranch, AbortSignal.timeout(Math.ceil(safeWindowMs)),
-          ).catch(() => { throw targetUnconfirmed; });
-        },
+        onFirstWait: pinWaitingTarget,
       });
       timingRecorder.merge({ drainMs: Date.now() - drainStartedAt });
       if (requestedBaseSha !== undefined && deps.revalidateSelfUpdate && !await deps.revalidateSelfUpdate(req)) {
@@ -26340,11 +26443,11 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
       if (fromSha && isSafeGitRef(fromSha)) {
         try {
           const diffRes = await shell.exec(
-            `git diff --name-only ${fromSha}..HEAD`,
+            `git diff --name-only -z --no-renames --no-ext-diff --ignore-submodules=none ${fromSha}..HEAD`,
             { cwd: repoRoot, timeout: 15_000 },
           );
-          if (diffRes.exitCode === 0) {
-            suChangedPaths = diffRes.stdout.split('\n').map((s) => s.trim()).filter(Boolean);
+          if (diffRes.exitCode === 0 && diffRes.stdout.endsWith('\0')) {
+            suChangedPaths = diffRes.stdout.slice(0, -1).split('\0');
             suDiffOk = true;
           }
         } catch { /* tolerate */ }
@@ -26356,7 +26459,7 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
       // path 都该绕开 — 否则用户改了 .ts push 后 force,看见 200 OK 但进程还是
       // 老代码,无法判断"我提交的改动有没有进 production"。
       if (!forceMode && suDiffOk && isWebOnlyChange(suImpact, suChangedPaths)) {
-        send('analyze', 'done', `本次改动 ${suChangedPaths.length} 文件全部在 cds/web/src/** — 走零停机前端更新路径(跳过 validate / 后端 build / systemd 重启)`);
+        send('analyze', 'done', `本次改动 ${suChangedPaths.length} 文件仅涉及网页及不影响运行的配套文件 — 走零停机前端更新路径(跳过 validate / 后端 build / systemd 重启)`);
         try {
           const prebuilt = await timingRecorder.applyPrebuilt({
             shell, repoRoot, targetFullSha: newFullHead, webOnly: true, send,
@@ -26374,30 +26477,7 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
           recordFailure(`web-only build 失败: ${(webBuildErr as Error).message}`);
           return;
         }
-        const webElapsed = Math.floor((Date.now() - startedAt) / 1000);
-        send('web-only', 'done', `cds/web/dist 已更新到 ${newHead} (${webElapsed}s) — daemon 不重启,前端立即生效`);
-        sendSSE(res, 'done', {
-          message: `零停机前端更新完成 (${webElapsed}s) — HEAD=${newHead},刷新页面即看到新版`,
-          commitHash: newHead,
-          mode: 'web-only',
-          webOnlyFiles: suChangedPaths.length,
-        });
-        res.end();
-        recordSelfUpdate({
-          ts: new Date().toISOString(),
-          branch: branch || '',
-          fromSha,
-          toSha: newHead,
-          trigger: 'manual',
-          status: 'success',
-          durationMs: Date.now() - startedAt,
-          actor,
-          ...({
-            updateMode: 'web-only',
-            transitionMode,
-            transitionReason: acceptedTransitionReason,
-          } as Record<string, unknown>),
-        });
+        finishWebUpdate(newHead, suChangedPaths.length);
         return;
       }
 
@@ -27222,11 +27302,11 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
       if (fromSha && isSafeGitRef(fromSha)) {
         try {
           const diffRes = await shell.exec(
-            `git diff --name-only ${fromSha}..HEAD`,
+            `git diff --name-only -z --no-renames --no-ext-diff --ignore-submodules=none ${fromSha}..HEAD`,
             { cwd: repoRoot, timeout: 15_000 },
           );
-          if (diffRes.exitCode === 0) {
-            changedPaths = diffRes.stdout.split('\n').map((s) => s.trim()).filter(Boolean);
+          if (diffRes.exitCode === 0 && diffRes.stdout.endsWith('\0')) {
+            changedPaths = diffRes.stdout.slice(0, -1).split('\0');
             diffOk = true;
           }
         } catch { /* tolerate */ }
@@ -27239,7 +27319,7 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
       // 0 停机。同 doc-only 路径但要真的跑 vite build。
       // 详细审计见 doc/report.cds.self-update-timing-audit.md Phase A。
       if (diffOk && isWebOnlyChange(impact, changedPaths)) {
-        send('analyze', 'done', `本次改动 ${changedPaths.length} 文件全部在 cds/web/src/** — 走零停机前端更新路径`);
+        send('analyze', 'done', `本次改动 ${changedPaths.length} 文件仅涉及网页及不影响运行的配套文件 — 走零停机前端更新路径`);
         // 跑 in-process vite build → atomic rename web/dist → 写 .build-sha。
         // 失败时 runInProcessWebBuild 会 sendSSE error + res.end + throw,
         // 我们用 try/catch 捕获,记录失败流水,直接 return(daemon 不重启)。
@@ -27749,7 +27829,7 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
   // consistent "disabled" payload so Dashboard UIs can degrade gracefully.
   // ─────────────────────────────────────────────────────────────────────
 
-  router.get('/scheduler/state', async (_req, res) => {
+  router.get('/scheduler/state', async (req, res) => {
     if (!schedulerService) {
       res.json({
         enabled: false,
@@ -27760,8 +27840,11 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
       });
       return;
     }
-    await schedulerService.refreshMemoryCapacity();
-    res.json(schedulerService.getSnapshot());
+    // HttpSnapshotFetcher 与旧客户依赖默认接口的实时读数。仅显示视图限制等待。
+    const capacity = req.query.view === 'display'
+      ? await schedulerService.readDisplayCapacity()
+      : await schedulerService.refreshMemoryCapacity();
+    res.json(schedulerService.getSnapshot(capacity));
   });
 
   // ── PUT /api/scheduler/enabled — flip scheduler on/off from the UI ──
@@ -27956,8 +28039,8 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
     const nodes = registry?.getAll() || [];
     const runningContainers = nodes.reduce((sum, n) => sum + (n.runningContainers ?? n.branches.length), 0);
 
-    await schedulerService?.refreshMemoryCapacity();
-    const snap = schedulerService?.getHealthSummary();
+    const capacity = await schedulerService?.readDisplayCapacity();
+    const snap = schedulerService?.getHealthSummary(capacity);
     const scheduler = snap
       ? { wired: true, ...snap }
       : { wired: false, enabled: false, maxHotBranches: 0, idleTTLSeconds: 0, hotCount: 0 };

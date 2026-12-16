@@ -44,7 +44,8 @@ public interface IHostedSiteRevisionService
         string parentRevisionId,
         IReadOnlyCollection<string> knowledgeEntryIds,
         DateTime basedOnContentVersion,
-        CancellationToken ct = default);
+        CancellationToken ct = default,
+        TextChangeDetail? textChange = null);
 
     Task<HostedSiteRevision> CreateVerifiedDraftAsync(
         string siteId,

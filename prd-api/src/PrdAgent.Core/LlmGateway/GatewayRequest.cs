@@ -471,6 +471,10 @@ public sealed class GatewayIngressRequest
 /// </summary>
 public sealed class GatewayAppCallerRecord
 {
+    // 由网关配置面按调用方保存，不接受业务请求传入的上游选择。
+    public string? DedicatedModelId { get; set; }
+    public string? DedicatedPublicId { get; set; }
+    public string? DedicatedPlatformId { get; set; }
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
     public string TenantId { get; set; } = string.Empty;
     public string? TeamId { get; set; }

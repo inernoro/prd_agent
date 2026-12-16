@@ -984,6 +984,11 @@ describe('CDS V3 four-system design framework & custom permission contract', () 
       ),
     );
     expect(cdsOverviewHtml).toContain('fw2-cds-real-shell');
+    expect(cdsOverviewHtml).toContain('data-theme="light"');
+    expect(cdsOverviewHtml).toContain('CDS 批次发布隔离双目标');
+    expect(cdsOverviewHtml).toContain('CodeActivityCenter');
+    expect(cdsOverviewHtml).toContain('WorkNote');
+    expect(cdsOverviewHtml).not.toContain('data-highlighted="true"');
     expect(cdsOverviewHtml).toContain('fw2-cds-topbar');
     expect(cdsOverviewHtml).toContain('fw2-cds-rail');
     expect(cdsOverviewHtml).toContain('fw2-cds-main');
