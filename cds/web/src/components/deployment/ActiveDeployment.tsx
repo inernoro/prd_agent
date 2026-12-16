@@ -354,6 +354,13 @@ export function ActiveDeployment({
   const triggerText = triggerSourceLabel(deployment.triggerSource);
   const runtimeDuration = formatRuntimeDuration(deployment, now);
   const isError = displayStatus === 'error';
+  const recentlyFinished = typeof deployment.finishedAt === 'number' && now - deployment.finishedAt <= 60_000;
+  const shouldAutoExpandLogs = displayStatus === 'running' || displayStatus === 'error' || recentlyFinished;
+  const [manualLogsExpanded, setManualLogsExpanded] = useState(false);
+  useEffect(() => {
+    setManualLogsExpanded(false);
+  }, [deployment.key]);
+  const showInlineLogs = shouldAutoExpandLogs || manualLogsExpanded;
 
   return (
     <section
@@ -402,18 +409,31 @@ export function ActiveDeployment({
         </div>
       </header>
 
-      <div className="px-5 py-4">
-        <PrimaryContainerLogPanel
-          containerLogsByPhase={containerLogsByPhase}
-          containerLogControls={containerLogControls}
-        />
-      </div>
+      {showInlineLogs ? (
+        <div className="px-5 py-4">
+          <PrimaryContainerLogPanel
+            containerLogsByPhase={containerLogsByPhase}
+            containerLogControls={containerLogControls}
+          />
+        </div>
+      ) : null}
 
       <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/40 px-5 py-3">
         <div className="min-w-0 truncate text-xs text-muted-foreground">
           {branchErrorMessage || deployment.message || '部署进行中…'}
         </div>
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
+          {!shouldAutoExpandLogs ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              data-testid="toggle-active-deployment-inline-logs"
+              onClick={() => setManualLogsExpanded((cur) => !cur)}
+            >
+              {manualLogsExpanded ? '收起容器日志' : '展开容器日志'}
+            </Button>
+          ) : null}
           <Button type="button" size="sm" variant="outline" onClick={() => onCopyDiagnosis(deployment)}>
             <Copy />
             复制排错摘要

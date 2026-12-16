@@ -78,6 +78,7 @@ export interface RuntimeStageProps {
   onPickHistory: (profileId: string) => void;
   pickingFor: string | null;
   onOpenRelations?: () => void;
+  onSelectService?: (profileId: string) => void;
 }
 
 const ROLE_BADGE: Record<ServiceRoleView, string> = { web: 'WEB', api: 'API', worker: 'JOB' };
@@ -5259,7 +5260,13 @@ export function ContainerSpatialZoomStage(props: RuntimeStageProps): JSX.Element
     return () => el.removeEventListener('wheel', onWheel);
   }, [activeBox.node, isPhoneFlow, fitScale]);
 
-  const toggleSelect = (id: string) => setSelected((cur) => (cur === id ? null : id));
+  const toggleSelect = (id: string) => {
+    const next = selected === id ? null : id;
+    setSelected(next);
+    if (next && profileIds.includes(next)) {
+      props.onSelectService?.(next);
+    }
+  };
   const toggleClusterCollapse = (clusterId: string) => {
     setCollapsedClusters((prev) => {
       const next = new Set(prev);
@@ -6225,7 +6232,11 @@ export function ContainerSpatialZoomStage(props: RuntimeStageProps): JSX.Element
           activeReplicaServices > 0 ? `（${activeReplicaServices} 服务分流中）` : ''
         }`}
         toolbarExtras={zoomControls}
-        footerHint="全景有向流向图：外框即一套独立业务集群，总线汇聚数据流向；点击任意节点追流上下游，点击集群右上角「压缩」可局部收起次要容器组。"
+        footerHint={
+          selected && profileIds.includes(selected)
+            ? `已聚焦服务 ${selected}（上下游流向已高亮，并已联动切换下方「单服务精细操控」面板；再次点击节点可取消高亮）。`
+            : '全景有向流向图：外框即一套独立业务集群，总线汇聚数据流向；点击任意节点追流上下游并同步下方单服务操控栏，点击集群右上角「压缩」可局部收起次要容器组。'
+        }
       >
         {isPhoneFlow ? renderPhoneDirectedFlow() : renderDirectedCanvas(inlineBox.ref, false)}
       </StageChrome>
