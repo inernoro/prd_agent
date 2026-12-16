@@ -22,6 +22,12 @@ interface Listener {
   getsockname(addr: Partial<AddressInfo>): number;
   close(): void;
 }
+// ctime is sampled before connecting, while the helper still owns its socket.
+// A clock is associated only with a successfully validated listener.
+const parked = new WeakMap<Listener, number>();
+export function dashboardParkedAt(handle: Listener): number | undefined {
+  return parked.get(handle);
+}
 interface Receiver {
   pendingHandle?: Listener;
   onread(buffer?: ArrayBuffer): void;
@@ -134,6 +140,7 @@ export async function takeDashboard(cdsDir: string, host: string, port: number):
           pipe.pendingHandle = undefined;
           const address: Partial<AddressInfo> = {};
           if (handle?.getsockname?.(address) === 0 && address.address === host && address.port === port) {
+            parked.set(handle, stat.ctimeMs);
             finish(handle);
           } else if (handle) {
             // An incompatible bind needs the port back. The sender can be

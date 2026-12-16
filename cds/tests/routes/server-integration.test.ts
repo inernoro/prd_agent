@@ -47,7 +47,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import express from 'express';
-import { createServer, installSpaFallback } from '../../src/server.js';
+import { auditApiLabels, createServer, installSpaFallback, resolveApiLabel } from '../../src/server.js';
 import { createClusterRouter } from '../../src/routes/cluster.js';
 import { createSchedulerRouter } from '../../src/scheduler/routes.js';
 import { StateService } from '../../src/services/state.js';
@@ -227,6 +227,23 @@ async function startForwarderActiveServer(active: ActiveHttpRequestRecord[]): Pr
 }
 
 describe('Server route ordering (regression)', () => {
+  it('运维操作名覆盖实际注册的 API 路由', () => {
+    expect(auditApiLabels(buildRealServerWithEvents([]))).toEqual([]);
+  });
+
+  it('运行时区分授权、预览、资源读写和评审重试，不吞相邻路径', () => {
+    const resource = '/api/branches/feature-a/resources/db-1';
+    expect(resolveApiLabel('GET', resource + '/backups')).toBe('列出分支资源备份');
+    expect(resolveApiLabel('POST', resource + '/backups')).toBe('创建分支资源备份');
+    expect(resolveApiLabel('POST', resource + '/data/query-write')).toBe('执行分支数据库写入');
+    expect(resolveApiLabel('GET', resource + '/extra/backups')).toBe('');
+    expect(resolveApiLabel('POST', '/api/projects/demo/agent-sessions/s1/tool-approvals/a1')).toBe('处理智能体工具审批');
+    expect(resolveApiLabel('POST', '/api/branches/demo/preview-address/verify')).toBe('验证分支预览地址');
+    expect(resolveApiLabel('GET', '/api/code-reviews/settings')).toBe('查看代码评审设置');
+    expect(resolveApiLabel('GET', '/api/code-reviews/cr1')).toBe('查看代码评审详情');
+    expect(resolveApiLabel('POST', '/api/code-reviews/cr1/delivery/retry')).toBe('重试投递代码评审结果');
+  });
+
   it('直连健康路径变体脱敏但保留真实故障状态，并兼容显式诊断与深探', async () => {
     const app = buildRealServerWithEvents([]);
     server = await startServer(app);
