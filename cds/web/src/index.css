@@ -543,6 +543,23 @@ html select:not([multiple]):not([size]):not(.appearance-none):dir(rtl) {
     gap: var(--cds-branch-card-gap);
   }
 
+  /* 桌面端主从同屏导览轨：右侧 2/3 详情抽屉打开时，左侧主列表区收缩至 1/3 可见轨内并自适应单列，
+     彻底消除抽屉左边界把卡片操作按钮、过滤工具栏或紧凑表列切成半截的硬遮挡。 */
+  @media (min-width: 48rem) {
+    .cds-branch-master-rail {
+      padding-right: calc(66.6667vw - var(--cds-main-px, 1.5rem) + 0.75rem) !important;
+    }
+    .cds-branch-master-rail .cds-branch-card-grid {
+      --cds-branch-card-min: 14rem;
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  @media (min-width: 112rem) {
+    .cds-branch-master-rail .cds-branch-card-grid {
+      grid-template-columns: repeat(auto-fill, minmax(min(100%, 19rem), 1fr));
+    }
+  }
+
   /* 2026-07-09 性能：离屏卡片跳过 layout/paint（大列表不引虚拟化库的轻量替代，
      auto-fill 变高网格 + 两段式 enter/leave 动画与虚拟化不兼容）。
      注意 content-visibility 附带 paint containment 会裁剪卡片 overflow 的浮层——

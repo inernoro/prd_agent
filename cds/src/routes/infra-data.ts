@@ -40,6 +40,35 @@ export interface InfraDataRouterDeps {
 export type InfraDataKind = 'postgres' | 'mysql' | 'mongo' | 'redis' | 'clickhouse';
 export type InfraDataAction = 'query' | 'schema' | 'init-sql';
 
+/**
+ * 从 Redis 容器启动命令（如 `redis-server --requirepass ${CDS_REDIS_PASSWORD}` 或数组形态）提取口令。
+ * 官方 redis 镜像忽略 `REDIS_PASSWORD` 环境变量而走 `--requirepass`，仅读 `svc.env` 会漏掉密码触发 NOAUTH。
+ */
+export function extractRedisCommandPassword(
+  command: string | string[] | undefined,
+  vars?: Record<string, string>,
+): string {
+  if (!command) return '';
+  if (Array.isArray(command)) {
+    const resolved = command.map((part) => (vars ? resolveEnvTemplates({ v: String(part) }, vars).v : String(part)));
+    for (let i = 0; i < resolved.length; i += 1) {
+      const arg = resolved[i].trim();
+      if (arg === '--requirepass' && i + 1 < resolved.length) {
+        return resolved[i + 1] || '';
+      }
+      if (arg.startsWith('--requirepass=')) {
+        return arg.slice('--requirepass='.length).replace(/^['"]|['"]$/g, '');
+      }
+    }
+    return '';
+  }
+  const resolvedCmd = vars ? resolveEnvTemplates({ v: String(command) }, vars).v : String(command);
+  const match = resolvedCmd.match(/(?:^|\s)--requirepass(?:\s+|=\s*)(?:'([^']*)'|"([^"]*)"|(\S+))/);
+  if (!match) return '';
+  const candidate = match[1] ?? match[2] ?? match[3] ?? '';
+  return /\$\{[^}]+\}/.test(candidate) ? '' : candidate;
+}
+
 /** 按镜像名判定数据库类型;不支持的返回 null。 */
 export function detectInfraDataKind(image: string): InfraDataKind | null {
   const l = (image || '').toLowerCase();
@@ -149,7 +178,7 @@ export function buildInfraDataExec(
   }
   if (kind === 'redis') {
     // REDISCLI_AUTH 在容器内由 stdin 解码，不进入 docker argv / 进度日志。
-    const pw = env.REDIS_PASSWORD || env.REDIS_PASS || env.REDISCLI_AUTH || '';
+    const pw = env.REDIS_PASSWORD || env.REDIS_PASS || env.REDISCLI_AUTH || extractRedisCommandPassword(svc.command, cdsVars) || '';
     const invocation = buildSecureRedisDockerInvocation(c, [], pw);
     return {
       kind,
