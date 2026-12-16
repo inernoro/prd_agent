@@ -5,10 +5,22 @@
 .context-ask-tools button:first-child { min-width:0; flex:0 1 auto; }
 .context-ask-tools button span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .context-ask-tools button:hover,.context-ask-tools button[aria-pressed=true],.context-ask-tools button[aria-expanded=true],.context-skill-results button:hover { color:var(--accent-primary); background:var(--bg-tertiary); }
-.context-ask-row { align-items:stretch; }
+.context-ask-row { position:relative; --ask-button:36px; min-width:0; }
+.context-ask-row[data-wide] { --ask-button:84px; }
 .context-ask-row textarea,.context-skills label { font:inherit; font-size:14px; border-radius:var(--radius-control); border:1px solid var(--border-subtle); padding:9px 11px; background:var(--bg-secondary); color:var(--text-primary); min-width:0; flex:1; min-height:44px; box-sizing:border-box; resize:none; line-height:1.5; outline:none; }
 .context-ask-row textarea:focus,.context-skills label:focus-within { border-color:var(--accent-primary); }
-.context-ask-row button { background:var(--button-primary-bg); color:var(--button-primary-fg); min-width:44px; min-height:44px; padding:8px 12px; }
+.context-ask-row textarea {
+  width:100%; min-height:46px; max-height:120px; padding:11px calc(var(--ask-button) + 17px) 11px 12px;
+  line-height:22px; scrollbar-width:thin; overflow-y:auto; border-radius:var(--radius-panel);
+}
+.context-ask-row button {
+  position:absolute; right:6px; bottom:5px; width:var(--ask-button); height:36px; padding:0;
+  border-radius:var(--radius-control); background:var(--button-primary-bg); color:var(--button-primary-fg);
+}
+.context-ask-row button span:not(.sr-only) { text-overflow:ellipsis; overflow:hidden; white-space:nowrap; }
+.context-ask-row button:disabled { color:var(--text-secondary); background:var(--bg-tertiary); }
+.context-ask-row button:not(:disabled):hover { filter:brightness(1.08); }
+.context-ask-row button:focus-visible { outline:2px solid var(--accent-primary); outline-offset:1px; }
 .context-ask-input button:disabled { opacity:.55; cursor:default; }
 .context-ask-hint { justify-content:space-between; margin-top:6px; font-size:11px; color:var(--text-muted); }
 .context-skills { position:absolute; bottom:100%; left:10px; right:10px; padding:12px; border-radius:var(--radius-panel); border:1px solid var(--border-subtle); box-shadow:var(--shadow-glass-drawer); background:var(--bg-elevated); z-index:12; max-height:min(370px,48dvh); display:flex; flex-direction:column; }

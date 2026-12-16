@@ -8,7 +8,7 @@ export function withAnnotationRuntime(html: string): string {
   if (!html || /data-map-artifact-mode\s*=\s*["']declarative-only["']/i.test(html)
     || /http-equiv\s*=\s*["']content-security-policy["']/i.test(html)) return html;
   html = html.replace(/<script\b[^>]*\bdata-map-annotations\s*=\s*(["'])[^"']*\1[^>]*>[\s\S]*?<\/script\s*>/gi, '');
-  const url = new URL(buildApiUrl('/api/web-pages/annotation-runtime.js?v=20'), window.location.href);
+  const url = new URL(buildApiUrl('/api/web-pages/annotation-runtime.js?v=21'), window.location.href);
   const safeUrl = url.href.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
   return `${html}<script data-map-annotations="v1" src="${safeUrl}"></script>`;
 }
@@ -25,6 +25,7 @@ export function isAnnotationAnchor(value: unknown): value is HostedSiteCommentAn
     && (a.prefix as string).length <= 100 && (a.suffix as string).length <= 100;
 }
 
+type EditPicker = (anchor: HostedSiteCommentAnchor | null, locate?: () => DOMRect | null) => void;
 export type AnnotationDisplayMode = 'hidden' | 'standard' | 'bubble';
 export type AnnotationRect = { left: number; top: number; width: number; height: number };
 export type AnnotationPreview = { id: string; rect: AnnotationRect; obstacles: AnnotationRect[]; markers?: AnnotationRect[]; viewportPositioned?: boolean };
@@ -52,13 +53,13 @@ export function useHostedAnnotations(frameRef: RefObject<HTMLIFrameElement>, sit
   onOpen: () => void, contentVersionKey?: string, options?: HostedAnnotationOptions) {
   const siteId = site?.id ?? '', siteUrl = site?.siteUrl ?? '';
   const [enabled, setEnabled] = useState(false);
-  const editPicker = useRef<((anchor: HostedSiteCommentAnchor | null) => void) | null>(null);
-  const finishEditPick = useCallback((anchor: HostedSiteCommentAnchor | null) => {
+  const editPicker = useRef<EditPicker | null>(null);
+  const finishEditPick = useCallback((anchor: HostedSiteCommentAnchor | null, locate?: () => DOMRect | null) => {
     const fn = editPicker.current;
     if (!fn) return false;
     editPicker.current = null;
     setEnabled(false);
-    fn(anchor);
+    fn(anchor, locate);
     return true;
   }, []);
   const [displayMode, setDisplayMode] = useState<AnnotationDisplayMode>('bubble');
@@ -191,7 +192,17 @@ export function useHostedAnnotations(frameRef: RefObject<HTMLIFrameElement>, sit
         if (pinOpensDiscussion.current) { setEnabled(false); openRef.current(); }
       }
       if (data.type === 'map-annotation-selected' && isAnnotationAnchor(data.anchor)) {
-        if (finishEditPick(data.anchor)) return;
+        const frame = frameRef.current, rect = data.rect;
+        const bounds = frame?.getBoundingClientRect();
+        const scroll = documentScroll.current?.top;
+        if (finishEditPick(data.anchor, frame && bounds && isRect(rect) ? () => {
+          // 无坐标的旧页面、滚动和重排后只在对话原句内演示，绝不猜落点。
+          const now = frame.getBoundingClientRect();
+          if (!frame.isConnected || now.width !== bounds.width || now.height !== bounds.height
+            || scroll !== documentScroll.current?.top || rect.left < 0 || rect.top < 0
+            || rect.left + rect.width > now.width || rect.top + rect.height > now.height) return null;
+          return new DOMRect(now.left + rect.left, now.top + rect.top, rect.width, rect.height);
+        } : undefined)) return;
         setDraftAnchor(data.anchor); setActiveId(null); setEnabled(false); openRef.current();
       }
       if (data.type === 'map-annotation-activate' && typeof data.id === 'string') {
@@ -302,7 +313,7 @@ export function useHostedAnnotations(frameRef: RefObject<HTMLIFrameElement>, sit
     setSelectionCandidate(null);
     frameRef.current?.contentWindow?.postMessage({ type: 'map-annotation-dismiss-selection', siteId, nonce }, '*');
   }, [frameRef, siteId, nonce]);
-  const selectForEdit = useCallback((picked: (anchor: HostedSiteCommentAnchor | null) => void) => {
+  const selectForEdit = useCallback((picked: EditPicker) => {
     editPicker.current = picked;
     select();
     return () => {

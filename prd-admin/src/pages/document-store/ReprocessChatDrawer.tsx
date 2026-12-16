@@ -1,4 +1,4 @@
-import { MicroReplace, type TextSelection } from '@/components/context-ask/MicroReplace';
+import type { TextSelection } from '@/components/context-ask/MicroReplace';
 import { documentChanges } from '@/components/context-ask/documentChanges';
 import { getFileTypeConfig } from '@/lib/fileTypeRegistry';
 import { ReaderCheckTool, ReaderLibrary } from '@/components/context-ask/ReaderChecks';
@@ -2343,14 +2343,14 @@ export function ReprocessChatDrawer({
             blocked={isBusy || docGateBlocksInput}
             disableSend={loadingAgents || loadingDoc}
             sendLabel={isShortVideoMode ? '解析' : activeCapability?.actionLabel ?? '发送'}
-            actions={canEditText && saveSelection && entryId &&
-              <MicroReplace title={entryTitle} disabled={isBusy} startOpen={!!initialSelection}
-                canGenerate={canUseToolbox} skill={active?.kind === 'document' ? active.skill : undefined}
-                load={() => documentChanges(entryId, initialSelection, saveSelection, raw => {
-                  if (entryIdRef.current !== entryId) return;
-                  setDocContent(raw.slice(0, MAX_DOC_CHARS));
-                  setDocTruncated(raw.length > MAX_DOC_CHARS);
-                })} />}
+            edit={canEditText && saveSelection && entryId ? {
+              sourceKey: entryId, startOpen: !!initialSelection, canGenerate: canUseToolbox,
+              load: useSelection => documentChanges(entryId, useSelection ? initialSelection : undefined, saveSelection, raw => {
+                if (entryIdRef.current !== entryId) return;
+                setDocContent(raw.slice(0, MAX_DOC_CHARS));
+                setDocTruncated(raw.length > MAX_DOC_CHARS);
+              }),
+            } : undefined}
             skill={currentSkill}
             allowMarket={canUseToolbox}
             localSkills={[

@@ -3963,7 +3963,15 @@ export function DocBrowser({
                         return;
                       }
                       const offset = frontmatterPrefixOf(preview?.text ?? '', body).length + range.start;
-                      onReprocess(snap.entryId, { offset, text: body.slice(range.start, range.end) });
+                      const selected = window.getSelection();
+                      const live = selected?.rangeCount ? selected.getRangeAt(0).cloneRange() : undefined;
+                      const text = body.slice(range.start, range.end);
+                      onReprocess(snap.entryId, { offset, text, locate: () => {
+                        const viewport = contentAreaRef.current;
+                        if (!live || !viewport?.contains(live.commonAncestorContainer) || live.toString() !== text) return null;
+                        const rect = live.getBoundingClientRect(), bounds = viewport.getBoundingClientRect();
+                        return rect.top >= bounds.top && rect.bottom <= bounds.bottom ? rect : null;
+                      } });
                       clearLiveSelection();
                     } : undefined}
                     onAiRewrite={selectionAiAvailable ? () => {

@@ -1,6 +1,7 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from 'react';
-import { AtSign, Check, Search, Send, X } from 'lucide-react';
-import { useImeSubmit } from '@/hooks/useImeSubmit';
+import { useEffect, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from 'react';
+import { AtSign, Check, Search, X } from 'lucide-react';
+import { AskField } from './AskField';
+import { MicroReplace, type EditOptions } from './MicroReplace';
 import { useAuthStore } from '@/stores/authStore';
 import { hasEffectivePermission } from '@/lib/permissionAccess';
 import { listMarketplaceSkillsReal } from '@/services/real/marketplaceSkills';
@@ -19,6 +20,7 @@ type Props = ComponentProps<typeof AskThread> & {
   hint?: ReactNode;
   beforeInput?: ReactNode;
   actions?: ReactNode;
+  edit?: EditOptions;
   inputId?: string;
   inputLabel?: string;
   sendLabel?: string;
@@ -34,25 +36,19 @@ type Props = ComponentProps<typeof AskThread> & {
 
 /** 阅读问答的公共交互。宿主负责数据源、权限与流式传输，特殊成果物可自行渲染。 */
 export function ContextAsk({
-  draft, onDraft, placeholder, hint, beforeInput, actions, inputId, inputLabel, sendLabel,
+  draft, onDraft, placeholder, hint, beforeInput, actions, edit, inputId, inputLabel, sendLabel,
   inputRef, blocked, disableSend, maxLength, skill, onSkill, localSkills, allowMarket = true, ...thread
 }: Props) {
   const internal = useRef<HTMLTextAreaElement>(null);
   const field = inputRef ?? internal;
-  useLayoutEffect(() => {
-    const el = field.current;
-    if (!el) return;
-    el.style.height = 'auto';
-    el.style.height = Math.min(120, Math.max(44, el.scrollHeight + 2)) + 'px';
-  }, [draft, field]);
   const [trigger, setTrigger] = useState<{ start: number; end: number } | null>(null);
   const [filter, setFilter] = useState('');
   const tools = useRef<HTMLDivElement>(null);
   const disabled = blocked || disableSend || thread.isBusy || !draft.trim();
-  const submit = useImeSubmit(() => {
+  const enter = () => {
     if (trigger) tools.current?.querySelector<HTMLButtonElement>('.context-skill-results button')?.click();
     else if (!disabled) thread.onPick(draft);
-  });
+  };
   const open = (start: number, end: number, query: string) => {
     setTrigger({ start, end });
     setFilter(query);
@@ -64,42 +60,42 @@ export function ContextAsk({
     requestAnimationFrame(() => field.current?.focus());
   };
 
-  return <>
-    <AskThread {...thread} />
+  const input = (toggle?: ReactNode, notice?: ReactNode) => (
     <div ref={tools} className="context-ask-input" onKeyDown={e => {
       if (e.key === 'Escape' && trigger) { e.stopPropagation(); setTrigger(null); field.current?.focus(); }
     }}>
+      {notice}
       {beforeInput}
       {trigger && onSkill && <SkillMenu local={localSkills} query={filter} search={setFilter}
         autoFocus={trigger.start === trigger.end} selected={skill} onSelect={choose} allowMarket={allowMarket}
         close={() => { setTrigger(null); field.current?.focus(); }} />}
-      {(onSkill || actions) && <div className="context-ask-tools">
+      {(onSkill || actions || toggle) && <div className="context-ask-tools">
         {onSkill && <button type="button" aria-label="选择问答技能" aria-expanded={!!trigger} disabled={thread.isBusy || blocked}
           onClick={() => trigger ? setTrigger(null) : open(0, 0, '')}>
           <AtSign size={14} /><span>{skill?.label ?? '引用技能'}</span>
         </button>}
         {skill && <button type="button" aria-label="移除技能" disabled={thread.isBusy} onClick={() => choose()}><X size={13} /></button>}
-        {actions}
+        {actions}{toggle}
       </div>}
-      <div className="context-ask-row">
-        <textarea ref={field} id={inputId} aria-label={inputLabel ?? placeholder} rows={1}
-          placeholder={placeholder} disabled={blocked} value={draft} maxLength={maxLength} {...submit}
-          onChange={event => {
-            const { value, selectionStart: end } = event.currentTarget;
-            onDraft(value);
-            const hit = value.slice(0, end).match(/(?:^|\s|[\p{Script=Han}，。])([@/][^\s@/]{0,40})$/u);
-            if (onSkill && !thread.isBusy && hit) open(end - hit[1].length, end, hit[1].slice(1));
-            else setTrigger(null);
-          }} />
-        <button type="button" disabled={disabled || !!trigger} aria-label={sendLabel ?? '发送'}
-          onClick={() => thread.onPick(draft)}>
-          {thread.isBusy ? <MapSpinner size={14}/> : <Send size={15} />}{sendLabel}
-        </button>
-      </div>
+      <AskField inputRef={field} id={inputId} label={inputLabel} placeholder={placeholder} value={draft}
+        maxLength={maxLength} blocked={blocked} busy={thread.isBusy} disabled={disabled || !!trigger}
+        sendLabel={sendLabel} onEnter={enter} onSubmit={() => thread.onPick(draft)}
+        onChange={(value, end) => {
+          onDraft(value);
+          const hit = value.slice(0, end).match(/(?:^|\s|[\p{Script=Han}，。])([@/][^\s@/]{0,40})$/u);
+          if (onSkill && !thread.isBusy && hit) open(end - hit[1].length, end, hit[1].slice(1));
+          else setTrigger(null);
+        }} />
       <div className="context-ask-hint"><span>{hint}</span>
         {maxLength && draft.length >= maxLength - 50 && <span>{draft.length} / {maxLength}</span>}
       </div>
     </div>
+  );
+
+  return <>
+    <AskThread {...thread} />
+    {edit ? <MicroReplace key={edit.sourceKey} {...edit} disabled={edit.disabled || thread.isBusy}
+      skill={skill} onBegin={() => setTrigger(null)}>{input}</MicroReplace> : input()}
   </>;
 }
 

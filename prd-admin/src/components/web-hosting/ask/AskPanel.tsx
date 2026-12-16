@@ -1,3 +1,4 @@
+import type { EditOptions } from '../../context-ask/MicroReplace';
 import { useCallback, useEffect, useState } from 'react';
 import { Sparkles, X } from 'lucide-react';
 import { ASK_REFUSAL_REGISTRY, resolveAskRefusal } from './askRefusal';
@@ -15,6 +16,7 @@ import { useAskStream } from './useAskStream';
 interface Props {
   source: AskSource;
   actions?: React.ReactNode;
+  edit?: EditOptions;
   canEditSite?: boolean;
   /** 面板标题，通常是站点名 */
   title: string;
@@ -46,7 +48,7 @@ interface Props {
  * 而托管内容里 reveal.js 幻灯片恰恰是最常见的形态之一。
  */
 export default function AskPanel({
-  source, title, welcome, openingQuestions, allowAnonymous, onClose, isMobile, embedded, hidden, actions, canEditSite,
+  source, title, welcome, openingQuestions, allowAnonymous, onClose, isMobile, embedded, hidden, actions, edit, canEditSite,
 }: Props) {
   const canWrite = useAuthStore(s => hasEffectivePermission(s.permissions, 'web-pages.write', s.isRoot));
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
@@ -219,6 +221,7 @@ export default function AskPanel({
         skill={skill}
         onSkill={isAuthenticated ? setSkill : undefined}
         actions={actions}
+        edit={edit}
         hint={status === 'error' && gateError && !blocked
           ? gateError.message
           : '回答仅依据本页内容' + (isAuthenticated ? ' · @ 或 / 引用技能' : '')}

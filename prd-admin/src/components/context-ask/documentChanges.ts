@@ -26,7 +26,8 @@ export async function documentChanges(
   if (initial && initial.offset >= prefix && raw.slice(initial.offset, initial.offset + initial.text.length) === initial.text) {
     // 用阅读器捕获的精确位置，不能用 indexOf 猜测重复句子。
     const first = fragments.findIndex(f => f.offset + f.text.length > initial.offset);
-    if (first >= 0) {
+    if (first >= 0 && (fragments[first].offset > initial.offset ||
+      fragments[first].offset + fragments[first].text.length < initial.offset + initial.text.length)) {
       const end = initial.offset + initial.text.length;
       let count = 0;
       while (fragments[first + count]?.offset < end) count++;

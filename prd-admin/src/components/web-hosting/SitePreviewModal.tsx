@@ -1,4 +1,5 @@
-import { SiteMicroReplace, useSiteTextEdit } from '@/components/context-ask/SiteMicroReplace';
+import { MicroReplace } from '@/components/context-ask/MicroReplace';
+import { useSiteTextEdit } from '@/components/context-ask/SiteMicroReplace';
 import { ReviewHistoryHint, ReviewReaderTabs, reviewReaderTint, useReviewReaderWidth, type ReviewHistoryHintValue } from './ReviewReaderChrome';
 import { ReviewSidebarResizeHandle, useReviewSidebarWidth } from './ReviewSidebarResizeHandle';
 import RelatedDocumentsBar from './RelatedDocumentsBar';
@@ -99,7 +100,6 @@ export default function SitePreviewModal({
     if (review.historical) setRightPanel(panel => panel === 'ask' ? 'none' : panel);
   }, [review.historical]);
   const showComments = rightPanel === 'comments';
-  const textEdit = useSiteTextEdit(review, canToggleComments && !site.wrappedAssetType, () => setRightPanel('none'));
   const reviewSidebar = useReviewSidebarWidth(readerWidth);
   const setShowComments = (next: boolean | ((v: boolean) => boolean)) => {
     const want = typeof next === 'function' ? next(rightPanel === 'comments') : next;
@@ -114,6 +114,10 @@ export default function SitePreviewModal({
   // 三态：站点未表态时先按系统默认关闭展示，再读取 owner 自己的全局默认。
   // 站点明确设置过 true / false 时优先，不让个人默认覆盖单站点选择。
   const [askEnabled, setAskEnabled] = useState(site.askEnabled === true);
+  const textEdit = useSiteTextEdit(review, canToggleComments && !site.wrappedAssetType, isMobile, open => {
+    if (open) setAskEverOpened(true);
+    setRightPanel(open ? 'ask' : 'none');
+  });
   const [commentsEnabled, setCommentsEnabled] = useState(site.commentsEnabled !== false);
   const [togglingComments, setTogglingComments] = useState(false);
 
@@ -315,7 +319,6 @@ export default function SitePreviewModal({
               }} />}
             {!isMobile && <ReviewToolbarControls review={review} canUpload={canToggleComments} onOpen={() => setShowComments(value => !value)}
               expanded={showComments} count={commentCount} showVersions={false} showBubbleToggle={!originalSite.wrappedAssetType} readerLayout />}
-            {textEdit.dialog}
             <ShareMoreMenu adaptive>
               {textEdit.menu}
               {isMobile && !originalSite.wrappedAssetType && <ReviewMobileMenuItems review={review} />}
@@ -473,10 +476,11 @@ export default function SitePreviewModal({
                 display: rightPanel === 'ask' && !review.historical ? 'flex' : 'none',
               }}
             >
-              <AskPanelInline siteId={site.id} title={site.title}
+              {!askEnabled && textEdit.edit ? <div className="micro-standalone">
+                <MicroReplace key={site.id} {...textEdit.edit} onDismiss={() => setRightPanel('none')} />
+              </div> : <AskPanelInline siteId={site.id} title={site.title}
                 canEditSite={canToggleComments && !site.wrappedAssetType && !review.historical}
-                actions={canToggleComments && !site.wrappedAssetType && <SiteMicroReplace review={review} siteId={site.id}
-                  title={site.title} setAskOpen={open => setRightPanel(open ? 'ask' : 'none')} />} />
+                edit={textEdit.edit} />}
             </aside>
           )}
 

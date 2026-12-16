@@ -45,36 +45,120 @@ it('替换和撤回都核对同一份草稿，资料变更后重新确认，取�
   } finally { confirm.mockRestore(); }
 });
 
-it('改写等待时显示预计耗时和思考进度，替换框只接收正文', async () => {
+function editor() {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-  const proto = HTMLDialogElement.prototype;
-  const original = { showModal: proto.showModal, close: proto.close };
-  Object.assign(proto, { showModal: vi.fn(), close: vi.fn() });
-  const root = createRoot(document.createElement('div'));
-  const item = { offset: 0, text: '首批名额' };
+  vi.mocked(streamDirectChat).mockClear();
+  const el = document.createElement('div');
+  document.body.append(el);
+  const root = createRoot(el);
+  const input = () => el.querySelector<HTMLTextAreaElement>('textarea')!;
+  const button = (label: string) => Array.from(el.querySelectorAll('button'))
+    .find(b => b.getAttribute('aria-label') === label || b.textContent === label)!;
+  const type = (text: string) => act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input(), text);
+    input().dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  const enter = () => act(() => { input().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); });
+  const dispose = () => { act(() => root.unmount()); el.remove(); vi.unstubAllGlobals(); };
+  return { root, el, input, type, enter, button, dispose };
+}
+
+it.each(['55', '55个名额'])('原句内核对模型返回的 %s，确认后只改选区并回到追问', async (draft) => {
+  const { root, el, input, type, enter, button, dispose } = editor();
+  const item = { offset: 20, text: '第二批 37 个名额' };
+  const undo = vi.fn(), apply = vi.fn().mockResolvedValue(undo), ask = vi.fn();
+  const load = vi.fn(async () => ({ fragments: [item], initial: { offset: 24, text: '37' }, apply }));
   try {
-    await act(async () => root.render(<MicroReplace title="示例" startOpen canGenerate
-      load={async () => ({ fragments: [item], initial: item, apply: vi.fn() })}/>));
-    const input = document.querySelector<HTMLInputElement>('[aria-label="修改要求"]')!;
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '简化');
-      input.dispatchEvent(new Event('input', { bubbles: true }));
-    });
-    await act(async () => document.querySelector<HTMLButtonElement>('.micro-toolbar button')!.click());
-    expect(document.querySelector('[role=status]')?.textContent).toContain('预计');
+    await act(async () => root.render(<ContextAsk title="示例" draft="还有多少？" onDraft={vi.fn()}
+      edit={{ sourceKey: 'one', startOpen: true, canGenerate: true, load }}
+      messages={[]} placeholder="提问" isBusy={false} onPick={ask}
+      openingQuestions={[]} refusal={null} onLogin={vi.fn()} onRetry={vi.fn()} onCancel={vi.fn()}
+      phaseMessage="" elapsedSeconds={0} />));
+    expect(el.querySelectorAll('textarea')).toHaveLength(1);
+    expect(document.querySelector('dialog[aria-label="微替换"]')).toBeNull();
+    expect(el.querySelector('mark')?.textContent).toBe('37');
+    type('改成 55'); enter();
+    expect(el.querySelector('[role=status]')?.textContent).toContain('预计');
     const stream = vi.mocked(streamDirectChat).mock.calls[0][0];
     await act(async () => stream.onThinking?.('正在核对名额'));
-    expect(document.querySelector('[aria-label="模型思考内容"]')?.textContent).toContain('核对名额');
-    const output = document.querySelector<HTMLTextAreaElement>('[aria-label="替换为"]')!;
-    expect(output.value).toBe('');
-    await act(async () => { stream.onText('名额'); stream.onDone?.(); });
-    expect(output.value).toBe('名额');
-    expect(document.querySelector('[role=status]')).toBeNull();
-  } finally {
-    act(() => root.unmount());
-    Object.assign(proto, original);
-    vi.unstubAllGlobals();
-  }
+    expect(el.querySelector('[aria-label="模型思考内容"]')?.textContent).toContain('核对名额');
+    expect(el.querySelector('.micro-location')?.textContent).not.toContain('正在核对');
+    await act(async () => { stream.onText(draft); stream.onDone?.(); });
+    expect(input().value).toBe('');
+    expect(el.querySelector('.micro-location del')?.textContent).toBe('37');
+    expect(el.querySelector('.micro-location ins')?.textContent).toBe('55');
+    expect(el.querySelector('.micro-location')?.textContent).toBe('第二批 3755 个名额');
+    enter(); expect(apply).not.toHaveBeenCalled(); expect(ask).not.toHaveBeenCalled();
+    await act(async () => button('确认替换').click());
+    expect(apply).toHaveBeenCalledWith(item, 4, 6, '55');
+    expect(input().value).toBe('还有多少？');
+    await act(async () => button('一键撤回').click());
+    expect(undo).toHaveBeenCalledOnce();
+    enter(); expect(ask).toHaveBeenCalledWith('还有多少？');
+  } finally { dispose(); }
+});
+
+it('显式开启前只会提问，退出后不把迟到的改写写到正文或下一次编辑', async () => {
+  const { root, input, type, enter, button, dispose } = editor();
+  const item = { offset: 0, text: '首批名额' };
+  const apply = vi.fn(), ask = vi.fn(), cancel = vi.fn();
+  const load = vi.fn(async () => ({ fragments: [item], apply }));
+  vi.mocked(streamDirectChat).mockReturnValueOnce(cancel);
+  try {
+    await act(async () => root.render(<ContextAsk title="示例" draft="改成55" onDraft={vi.fn()}
+      edit={{ sourceKey: 'one', canGenerate: true, load }}
+      messages={[]} placeholder="提问" isBusy={false} onPick={ask}
+      openingQuestions={[]} refusal={null} onLogin={vi.fn()} onRetry={vi.fn()} onCancel={vi.fn()}
+      phaseMessage="" elapsedSeconds={0} />));
+    enter(); expect(ask).toHaveBeenCalledWith('改成55'); expect(load).not.toHaveBeenCalled();
+    await act(async () => button('微替换').click());
+    act(() => button('1首批名额').click()); type('简化'); enter();
+    const stream = vi.mocked(streamDirectChat).mock.calls[0][0];
+    act(() => button('退出微替换').click());
+    expect(cancel).toHaveBeenCalledOnce();
+    await act(async () => { stream.onText('过期'); stream.onDone?.(); });
+    expect(input().value).toBe('改成55');
+    expect(button('确认替换')).toBeUndefined();
+    expect(apply).not.toHaveBeenCalled();
+  } finally { dispose(); }
+});
+
+it('点选网页时收起段落列表，遇到重复选区再由编辑者确认位置', async () => {
+  const { root, el, input, button, dispose } = editor();
+  const fragments = [{ offset: 0, text: '第一批 37' }, { offset: 10, text: '第二批 37' }];
+  const apply = vi.fn();
+  let pick!: (value: string) => void;
+  try {
+    await act(async () => root.render(<MicroReplace sourceKey="pick" startOpen web canGenerate
+      pickOnPage={cb => { pick = cb; return vi.fn(); }}
+      load={async () => ({ fragments, apply })}/>));
+    expect(el.querySelector('.micro-list')).toBeNull();
+    expect(button('搜索原文')).toBeTruthy();
+    act(() => pick('37'));
+    expect(el.querySelectorAll('.micro-list button')).toHaveLength(2);
+    expect(input()).toBeNull();
+    act(() => button('2第二批 37').click());
+    expect(el.querySelector('.micro-location')?.textContent).toBe('第二批 37');
+    expect(el.querySelectorAll('textarea')).toHaveLength(1);
+    expect(apply).not.toHaveBeenCalled();
+  } finally { dispose(); }
+});
+
+it('无模型权限可以直接改字，保存失败时保留原句和改稿', async () => {
+  const { root, el, type, input, enter, button, dispose } = editor();
+  const item = { offset: 0, text: '37' };
+  const apply = vi.fn().mockRejectedValue(new Error('原选区已经变化，请重新选择。'));
+  try {
+    await act(async () => root.render(<MicroReplace sourceKey="manual" startOpen canGenerate={false}
+      load={async () => ({ fragments: [item], initial: item, apply })}/>));
+    type('55'); enter(); expect(apply).not.toHaveBeenCalled();
+    expect(streamDirectChat).not.toHaveBeenCalled();
+    await act(async () => button('确认替换').click());
+    expect(el.querySelector('[role=alert]')).toBeTruthy();
+    expect(input().value).toBe('55');
+    expect(el.querySelector('del')?.textContent).toBe('37');
+    expect(button('一键撤回')).toBeUndefined();
+  } finally { dispose(); }
 });
 
 it.each(['@', '/'])('%s 可以在已有问题中选用个人技能或临时使用市场技能，均不自动发送', async (trigger) => {

@@ -677,7 +677,9 @@
       anchor = selectedTextAnchor(el, range);
     } else anchor = baseAnchor(el);
     pending = anchor; context.enabled = false; currentHover = null;
-    post('map-annotation-selected', { anchor: anchor }); schedule();
+    // 仅回传本次选择在预览中的位置。保存仍由外层按正文版本和原文校验。
+    post('map-annotation-selected', { anchor: anchor, rect: previewRect((range || el).getBoundingClientRect()) });
+    schedule();
   }, true);
   document.addEventListener('keydown', function (event) {
     if (event.key === 'Escape') clearSelectionCandidate();
