@@ -1059,34 +1059,7 @@ describe('CDS V3 four-system design framework & custom permission contract', () 
       },
     });
     expect(latestWithoutEmbeddedShots.livePreview.screenshots?.[0]?.title).toBe('CDS 控制台首页（白天）');
-
-    // Latest FW-CDS-UI revision carrying auto-cloned obsolete cds-shot-1..5 upgrades cleanly to fresh CDS_LIVE_SHOTS + synced commit
-    const latestWithLegacyClonedShots = resolveFrameworkProfile({
-      ...cdsFw,
-      versions: [
-        ...cdsFw.versions,
-        {
-          version: 99,
-          title: 'CDS 自动克隆旧实拍修订',
-          sourceCommit: '1f5abd00c5f371eed56dbd1fc3a0e9c17b581f8d',
-          at: '2026-12-15T00:00:00.000Z',
-          by: 'steward',
-          material: {
-            tokens: {
-              profile: {
-                id: 'FW-CDS-UI',
-                livePreview: {
-                  capturedCommit: '1f5abd00',
-                  screenshots: [{ id: 'cds-shot-1', title: '示意稿件', sub: '旧图', alt: '旧图', uri: 'data:image/webp;base64,BBBB' }],
-                },
-              },
-            },
-          },
-        },
-      ],
-    });
-    expect(latestWithLegacyClonedShots.livePreview.screenshots?.[0]?.title).toBe('CDS 控制台首页（白天）');
-    expect(latestWithLegacyClonedShots.livePreview.capturedCommit).toBe('a7961e7b');
+    expect(latestWithoutEmbeddedShots.livePreview.screenshots?.[0]?.id).toBe('cds-console-home-light');
 
     // Dedicated IMP workspace with only FW-FIELD-MOBILE renders only IMP's framework without MAP/CDS/LLMGW tabs or synergy table
     const impCanvasHtml = renderToStaticMarkup(

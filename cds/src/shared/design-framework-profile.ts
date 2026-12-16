@@ -871,11 +871,7 @@ function asStr(value: unknown, fallback: string): string {
   return typeof value === 'string' ? value : fallback;
 }
 
-function normalizeStoredProfile(
-  raw: Record<string, unknown>,
-  fallback: DesignFrameworkProfile,
-  options?: { isLatestRevision?: boolean },
-): DesignFrameworkProfile {
+function normalizeStoredProfile(raw: Record<string, unknown>, fallback: DesignFrameworkProfile): DesignFrameworkProfile {
   const rawPalettes = asObj(raw.palettes);
   const primaryColors = Array.isArray(raw.primaryColors)
     ? (raw.primaryColors as ColorSwatchSpec[])
@@ -900,27 +896,14 @@ function normalizeStoredProfile(
 
   const rawLive = asObj(raw.livePreview);
   const rawShots = Array.isArray(rawLive?.screenshots) ? (rawLive.screenshots as LiveSystemShot[]) : undefined;
-  const isLegacyClonedCdsShots =
-    Boolean(options?.isLatestRevision) &&
-    fallback.id === 'FW-CDS-UI' &&
-    Boolean(rawShots && rawShots.length > 0) &&
-    rawShots!.every(item => typeof item?.id === 'string' && /^cds-shot-[1-5]$/.test(item.id));
   const livePreview: SimulatedLivePreviewSpec = {
     ...fallback.livePreview,
     ...(rawLive as Partial<SimulatedLivePreviewSpec>),
-    ...(isLegacyClonedCdsShots
-      ? {
-          capturedCommit: fallback.livePreview.capturedCommit,
-          capturedAt: fallback.livePreview.capturedAt,
-          workspaceHeadline: fallback.livePreview.workspaceHeadline,
-        }
-      : {}),
     railItems: asArr(rawLive?.railItems, fallback.livePreview.railItems),
     topBarPills: asArr(rawLive?.topBarPills, fallback.livePreview.topBarPills),
     workspaceRows: asArr(rawLive?.workspaceRows, fallback.livePreview.workspaceRows),
-    screenshots: isLegacyClonedCdsShots
-      ? fallback.livePreview.screenshots
-      : rawShots && rawShots.length > 0
+    screenshots:
+      rawShots && rawShots.length > 0
         ? rawShots
         : rawLive && 'screenshots' in rawLive && rawLive.screenshots === null
           ? undefined
@@ -1253,9 +1236,7 @@ export function resolveFrameworkProfile(framework: DesignFramework, revision?: F
 
   if (storedRaw && typeof storedRaw === 'object' && !Array.isArray(storedRaw)) {
     const base = builtin ?? synthesizeCustomFrameworkProfile(framework, current);
-    const latestVersion = framework.versions.at(-1)?.version;
-    const isLatestRevision = !revision || current?.version === latestVersion;
-    const normalized = normalizeStoredProfile(storedRaw as Record<string, unknown>, base, { isLatestRevision });
+    const normalized = normalizeStoredProfile(storedRaw as Record<string, unknown>, base);
     return applyMaterialOverlays(normalized, framework.id, current);
   }
 
