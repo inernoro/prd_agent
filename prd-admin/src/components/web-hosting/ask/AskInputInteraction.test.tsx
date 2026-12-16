@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import AskDock from './AskDock';
 import AskPanel from './AskPanel';
+import { useAuthStore } from '@/stores/authStore';
 import ShareAssistantLauncher from '../ShareAssistantLauncher';
 const state = vi.hoisted(() => ({ ask: vi.fn(), refresh: vi.fn(), cancel: vi.fn() }));
 vi.mock('./useAskStream', () => ({ useAskStream: () => ({ messages: [], isBusy: false, status: 'idle',
@@ -25,6 +26,24 @@ function enter(input: HTMLElement, init: KeyboardEventInit = {}) {
   act(() => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...init })));
 }
 describe('真实提问入口的拼音与侧栏调宽', () => {
+  it('同一登录账号仅在有编辑权限的站内预览显示收藏夹，分享入口保持干净', async () => {
+    const old = useAuthStore.getState();
+    try {
+      useAuthStore.setState({ isAuthenticated: true, permissions: ['web-pages.write'] });
+      const render = async (share: boolean, canEditSite: boolean) => act(async () => root.render(<AskPanel
+        source={share ? { mode: 'share', token: 'demo', siteId: 'site' } : source}
+        canEditSite={canEditSite} title="网页" openingQuestions={[]} allowAnonymous isMobile={false}
+        actions={<span>普通操作</span>} onClose={() => {}}/>));
+      await render(true, true);
+      expect(container.querySelector('.reader-collection')).toBeNull();
+      await render(false, false);
+      expect(container.querySelector('.reader-collection')).toBeNull();
+      await render(false, true);
+      expect(container.querySelector('.reader-collection')).toBeTruthy();
+      expect(container.querySelector('.context-ask-input')?.textContent).not.toMatch(/试问|收藏/);
+    } finally { act(() => useAuthStore.setState(old)); }
+  });
+
   it.each(['bar', 'chat', 'panel'])('%s 拼音选字不发送，Shift+Enter 不发送，独立 Enter 才发送', async (mode) => {
     const common = { source, title: '网页', openingQuestions: [], allowAnonymous: true, isMobile: false };
     await act(async () => root.render(mode === 'panel' ? <AskPanel {...common} onClose={() => {}} />
@@ -78,4 +97,18 @@ describe('真实提问入口的拼音与侧栏调宽', () => {
     expect(handle()).toBeNull();
     expect(Number.parseInt(dock().style.width)).toBe(window.innerWidth);
   });
+});
+
+it('点击开场题不占用草稿，实际发送当前输入才清空', async () => {
+  await act(async () => root.render(<AskPanel source={source} title="网页" openingQuestions={['第一批几个名额？']}
+    allowAnonymous isMobile onClose={() => {}} />));
+  const input = container.querySelector('textarea')!;
+  inputValue(input, '周五晚上会收到邮件吗？');
+  const pick = Array.from(container.querySelectorAll('button')).find(el => el.textContent === '第一批几个名额？')!;
+  act(() => pick.click());
+  expect(state.ask).toHaveBeenCalledWith('第一批几个名额？');
+  expect(input.value).toBe('周五晚上会收到邮件吗？');
+  enter(input);
+  expect(state.ask).toHaveBeenLastCalledWith('周五晚上会收到邮件吗？');
+  expect(input.value).toBe('');
 });

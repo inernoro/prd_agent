@@ -102,6 +102,7 @@ import {
   withoutQuickCaptureRequest,
 } from './documentStoreDeepLink';
 import { QuickVideoJobLink, QuickVideoLauncher, useQuickVideoSourceJobs } from '@/pages/quick-creation-agent/QuickVideoLauncher';
+import { restoreDocumentChange } from '@/components/context-ask/documentChanges';
 import { GenerateFromContentDialog } from '@/components/design-launch/GenerateFromContentDialog';
 import { contentSourceEntryId } from '@/components/design-launch/designLaunchAgents';
 import {
@@ -2046,8 +2047,9 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
     }
   }, [loadEntries, setEntries]);
 
-  const handleSaveContent = useCallback(async (entryId: string, newContent: string, expectedUpdatedAt?: string) => {
-    const res = await updateDocumentContent(entryId, newContent, undefined, expectedUpdatedAt);
+  const handleSaveContent = useCallback(async (entryId: string, newContent: string, expectedUpdatedAt?: string,
+    range?: import('@/services/real/documentStore').DocumentChangeRange) => {
+    const res = await updateDocumentContent(entryId, newContent, undefined, expectedUpdatedAt, range);
     if (res.success) {
       // 更新本地 entries 中的 summary（前 200 字）
       const summary = newContent.length > 200 ? newContent.slice(0, 200) : newContent;
@@ -2063,7 +2065,7 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
       setKnowledgeIndexCheck(previous => ({ entryId, version: previous?.entryId === entryId ? previous.version + 1 : 1 }));
       if (res.data.knowledgeIndex?.status === 'failed') {
         toast.error('正文已保存，问答索引刷新未确认', res.data.knowledgeIndex.displayMessage);
-      } else {
+      } else if (!range) {
         toast.success('已保存');
       }
       // 返回服务端最新 updatedAt：DocBrowser 用它推进 loadedContentKey，短路掉保存后的内容重拉
@@ -2079,7 +2081,9 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
     list: (entryId: string, page: number, pageSize: number) => listEntryVersions(entryId, page, pageSize),
     get: (entryId: string, versionId: string) => getEntryVersion(entryId, versionId),
     restore: (entryId: string, versionId: string) => restoreEntryVersion(entryId, versionId),
-  }), []);
+    restoreChange: (id: string, snapshot: string, change: import('@/services/contracts/textChange').TextChangeDetail) =>
+      restoreDocumentChange(id, snapshot, change, handleSaveContent),
+  }), [handleSaveContent]);
 
   const loadContent = useCallback(async (entryId: string): Promise<EntryPreview | null> => {
     const res = await getDocumentContent(entryId);

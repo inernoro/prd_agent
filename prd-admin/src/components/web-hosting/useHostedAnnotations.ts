@@ -4,13 +4,14 @@ import { buildApiUrl } from '@/services/real/webPages';
 import type { HostedSiteCommentAnchor, HostedSiteCommentDto } from '@/services/real/webPages';
 
 /** srcDoc remains an opaque origin. Only the public runtime enters the frame, never authentication. */
-export function withAnnotationRuntime(html: string): string {
+export function withAnnotationRuntime(html: string, readingTop = 0): string {
   if (!html || /data-map-artifact-mode\s*=\s*["']declarative-only["']/i.test(html)
     || /http-equiv\s*=\s*["']content-security-policy["']/i.test(html)) return html;
   html = html.replace(/<script\b[^>]*\bdata-map-annotations\s*=\s*(["'])[^"']*\1[^>]*>[\s\S]*?<\/script\s*>/gi, '');
-  const url = new URL(buildApiUrl('/api/web-pages/annotation-runtime.js?v=20'), window.location.href);
+  const url = new URL(buildApiUrl('/api/web-pages/annotation-runtime.js?v=23'), window.location.href);
   const safeUrl = url.href.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
-  return `${html}<script data-map-annotations="v1" src="${safeUrl}"></script>`;
+  const position = Number.isFinite(readingTop) && readingTop > 0 ? ` data-reading-top="${Math.round(readingTop)}"` : '';
+  return `${html}<script data-map-annotations="v1"${position} src="${safeUrl}"></script>`;
 }
 
 export function isAnnotationAnchor(value: unknown): value is HostedSiteCommentAnchor {
@@ -25,6 +26,7 @@ export function isAnnotationAnchor(value: unknown): value is HostedSiteCommentAn
     && (a.prefix as string).length <= 100 && (a.suffix as string).length <= 100;
 }
 
+type EditPicker = (anchor: HostedSiteCommentAnchor | null, locate?: () => DOMRect | null) => void;
 export type AnnotationDisplayMode = 'hidden' | 'standard' | 'bubble';
 export type AnnotationRect = { left: number; top: number; width: number; height: number };
 export type AnnotationPreview = { id: string; rect: AnnotationRect; obstacles: AnnotationRect[]; markers?: AnnotationRect[]; viewportPositioned?: boolean };
@@ -52,13 +54,13 @@ export function useHostedAnnotations(frameRef: RefObject<HTMLIFrameElement>, sit
   onOpen: () => void, contentVersionKey?: string, options?: HostedAnnotationOptions) {
   const siteId = site?.id ?? '', siteUrl = site?.siteUrl ?? '';
   const [enabled, setEnabled] = useState(false);
-  const editPicker = useRef<((anchor: HostedSiteCommentAnchor | null) => void) | null>(null);
-  const finishEditPick = useCallback((anchor: HostedSiteCommentAnchor | null) => {
+  const editPicker = useRef<EditPicker | null>(null);
+  const finishEditPick = useCallback((anchor: HostedSiteCommentAnchor | null, locate?: () => DOMRect | null) => {
     const fn = editPicker.current;
     if (!fn) return false;
     editPicker.current = null;
     setEnabled(false);
-    fn(anchor);
+    fn(anchor, locate);
     return true;
   }, []);
   const [displayMode, setDisplayMode] = useState<AnnotationDisplayMode>('bubble');
@@ -191,7 +193,17 @@ export function useHostedAnnotations(frameRef: RefObject<HTMLIFrameElement>, sit
         if (pinOpensDiscussion.current) { setEnabled(false); openRef.current(); }
       }
       if (data.type === 'map-annotation-selected' && isAnnotationAnchor(data.anchor)) {
-        if (finishEditPick(data.anchor)) return;
+        const frame = frameRef.current, rect = data.rect;
+        const bounds = frame?.getBoundingClientRect();
+        const scroll = documentScroll.current?.top;
+        if (finishEditPick(data.anchor, frame && bounds && isRect(rect) ? () => {
+          // 无坐标的旧页面、滚动和重排后只在对话原句内演示，绝不猜落点。
+          const now = frame.getBoundingClientRect();
+          if (!frame.isConnected || now.width !== bounds.width || now.height !== bounds.height
+            || scroll !== documentScroll.current?.top || rect.left < 0 || rect.top < 0
+            || rect.left + rect.width > now.width || rect.top + rect.height > now.height) return null;
+          return new DOMRect(now.left + rect.left, now.top + rect.top, rect.width, rect.height);
+        } : undefined)) return;
         setDraftAnchor(data.anchor); setActiveId(null); setEnabled(false); openRef.current();
       }
       if (data.type === 'map-annotation-activate' && typeof data.id === 'string') {
@@ -265,6 +277,9 @@ export function useHostedAnnotations(frameRef: RefObject<HTMLIFrameElement>, sit
   }, [frameRef, siteId, nonce]);
   const select = useCallback(() => { setDraftAnchor(null); setEnabled(true); setPreview(null); setDisplayMode(mode => mode === 'hidden' ? 'standard' : mode); }, []);
   const clearDraft = useCallback(() => setDraftAnchor(null), []);
+  const revealText = useCallback((text: string) => {
+    frameRef.current?.contentWindow?.postMessage({ type: 'map-annotation-reveal-text', siteId, nonce, text }, '*');
+  }, [frameRef, siteId, nonce]);
   const focus = useCallback((id: string) => {
     revealPreview(id); setActiveId(id);
     frameRef.current?.contentWindow?.postMessage({ type: 'map-annotation-focus', siteId, nonce, id }, '*');
@@ -302,19 +317,19 @@ export function useHostedAnnotations(frameRef: RefObject<HTMLIFrameElement>, sit
     setSelectionCandidate(null);
     frameRef.current?.contentWindow?.postMessage({ type: 'map-annotation-dismiss-selection', siteId, nonce }, '*');
   }, [frameRef, siteId, nonce]);
-  const selectForEdit = useCallback((picked: (anchor: HostedSiteCommentAnchor | null) => void) => {
+  const selectForEdit = useCallback((picked: EditPicker) => {
     editPicker.current = picked;
     select();
     return () => {
       if (editPicker.current === picked) { editPicker.current = null; setEnabled(false); }
     };
   }, [select]);
-  return { selectForEdit, pickingText: !!editPicker.current, cancelEditPick: () => finishEditPick(null), enabled, ready, connectionChecked, displayMode, setDisplayMode, preview, previews, allPreviewsHidden, hasHiddenPreviews: allPreviewsHidden || dismissedPreviewIds.size > 0, hideAllPreviews, showAllPreviews, dismissPreview, openThread, draftAnchor, activeId, missingIds, threads,
+  return { revealText, selectForEdit, pickingText: !!editPicker.current, cancelEditPick: () => finishEditPick(null), enabled, ready, connectionChecked, displayMode, setDisplayMode, preview, previews, allPreviewsHidden, hasHiddenPreviews: allPreviewsHidden || dismissedPreviewIds.size > 0, hideAllPreviews, showAllPreviews, dismissPreview, openThread, draftAnchor, activeId, missingIds, threads,
     select, clearDraft, focus, notifyFrame, setThreads, setEnabled, setActiveId, dualColumn, anchorLocations, readingId, column, headerTints, penHues,
     bindDiscussionActions, discussionActions, selectionCandidate, acceptSelection, dismissSelection, documentScrollTop, documentTopInset, getDocumentScroll, scrollDocument, subscribeDocumentScroll };
 }
 
 type Annotations = ReturnType<typeof useHostedAnnotations>;
-type ReaderExtras = 'selectForEdit' | 'pickingText' | 'cancelEditPick' | 'dualColumn' | 'anchorLocations' | 'readingId' | 'column' | 'headerTints' | 'penHues' | 'bindDiscussionActions' | 'discussionActions'
+type ReaderExtras = 'revealText' | 'selectForEdit' | 'pickingText' | 'cancelEditPick' | 'dualColumn' | 'anchorLocations' | 'readingId' | 'column' | 'headerTints' | 'penHues' | 'bindDiscussionActions' | 'discussionActions'
   | 'selectionCandidate' | 'acceptSelection' | 'dismissSelection' | 'documentScrollTop' | 'documentTopInset' | 'getDocumentScroll' | 'scrollDocument' | 'subscribeDocumentScroll';
 export type HostedAnnotations = Omit<Annotations, ReaderExtras> & Partial<Pick<Annotations, ReaderExtras>>;

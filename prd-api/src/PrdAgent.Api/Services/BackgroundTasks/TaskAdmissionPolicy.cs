@@ -85,6 +85,8 @@ public static class TaskAdmissionPolicies
                 AppCallerRegistry.Admin.WebHosting.GenerateHtml,
                 AppCallerRegistry.Admin.WebHosting.EditHtml,
             }, false, 256);
+        Register("HostedSiteEditsController", "RunReaderCheck", new[] { AppCallerRegistry.Admin.WebHosting.Ask }, false, 1, 1);
+        Register("DocumentStoreController", "RunReaderCheck", new[] { AppCallerRegistry.DocumentStoreAgent.Reprocess.Generate }, false, 1, 1);
         Add("HostedSiteEditsController", "CreateRun", new[] { "prd-agent-web.web-hosting." }, maxCalls: 256);
         Add("WebPageAskController", "RegenerateAskQuestions AskStream AskStreamByShare", new[] { "prd-agent-web.web-hosting." });
         Add("WeeklyPosterController", "Autopilot AutopilotStream GeneratePageImage GenerateImagesRun", new[] { "report-agent.", "visual-agent." });

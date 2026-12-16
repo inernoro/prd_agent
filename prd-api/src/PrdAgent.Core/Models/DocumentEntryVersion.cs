@@ -12,6 +12,9 @@ namespace PrdAgent.Core.Models;
 /// </summary>
 public class DocumentEntryVersion
 {
+    [System.Text.Json.Serialization.JsonIgnore]
+    public TextChangeDetail? TextChange { get; set; }
+
     /// <summary>主键（Guid）</summary>
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
 
@@ -56,6 +59,8 @@ public static class DocumentVersionSource
 {
     /// <summary>用户手动编辑保存</summary>
     public const string Edit = "edit";
+    public const string TextChange = "text-change";
+    public const string TextUndo = "text-change-undo";
 
     /// <summary>恢复某个历史版本</summary>
     public const string Restore = "restore";
