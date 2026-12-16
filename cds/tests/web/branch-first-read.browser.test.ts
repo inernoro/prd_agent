@@ -22,7 +22,8 @@ function buildBranchApp(jsx: string) {
   });
 }
 
-it('首屏与事件流同时失败，首次读取有终态，原地重试单独记账', async () => {
+it.each(['持续失败后手动重试', '单次文本 503 后自动恢复'] as const)('首屏与事件流同时失败，首次读取有终态 · %s', async scenario => {
+  const recover = scenario === '单次文本 503 后自动恢复';
   const bundle = await buildBranchApp(`
         createRoot(document.getElementById('root')).render(
           <MemoryRouter initialEntries={['/branches/demo']}>
@@ -41,6 +42,7 @@ it('首屏与事件流同时失败，首次读取有终态，原地重试单独�
     const events: BrowserExperience[] = [];
     const writes: string[] = [];
     let documents = 0, reads = 0, online = false, disconnected = false;
+    const branchQueries: string[] = [];
     await page.addInitScript(() => { Object.assign(window, { __CDS_EVIDENCE_BUILD__: 'a'.repeat(40) }); });
     await page.route('**/*', async route => {
       const req = route.request();
@@ -63,27 +65,43 @@ it('首屏与事件流同时失败，首次读取有终态，原地重试单独�
       }
       if (api === '/api/projects/demo') return route.fulfill({ json: { id: 'demo', name: 'demo', branchPreview: { mode: 'multi', address: {} } } });
       if (api === '/api/branches' && url.searchParams.get('project') === 'demo') {
+        branchQueries.push(url.search);
         reads++;
-        if (!online) return route.fulfill({ status: 503, body: '' });
+        if (recover && reads === 1) {
+          return route.fulfill({ status: 503, contentType: 'text/plain', body: 'Service Temporarily Unavailable'.padEnd(100) });
+        }
+        if (!recover && !online) return route.fulfill({ status: 503, body: '' });
         return route.fulfill({ json: { branches: [{ id: 'latest', projectId: 'demo', branch: 'latest', status: 'stopped', services: {} }] } });
       }
       return route.fulfill({ json: {} });
     });
     await page.goto('https://cds.example.test/branches/demo');
-    const retry = page.getByRole('button', { name: '重试加载分支' });
-    await retry.waitFor();
-    const message = await page.getByRole('alert').filter({ hasText: '分支列表读取失败' }).innerText();
-    expect(message).toContain('请稍后重试');
-    expect(message).not.toMatch(/HTTP|503|\/api/);
-    await expect.poll(() => events.some(e => e.kind === 'page' && e.from === 'navigation' &&
-      e.phase === 'error' && e.readFailure?.httpStatus === 503)).toBe(true);
-    expect(disconnected).toBe(true);
-    expect(reads).toBe(2);
-    expect(await page.locator('[aria-label="加载项目与本地分支列表"]').count()).toBe(0);
-    online = true;
-    await retry.click();
-    await page.locator('[data-branch-card-id="latest"]').waitFor();
-    await expect.poll(() => events.some(e => e.kind === 'page' && e.from === 'action' && e.phase === 'ready')).toBe(true);
+    if (recover) {
+      await page.locator('[data-branch-card-id="latest"]').waitFor();
+      await expect.poll(() => events.some(e => e.kind === 'page' && e.from === 'navigation' && e.phase === 'ready'
+        && e.resources?.some(r => r.resource === 'branches' && r.httpStatus === 503))).toBe(true);
+      expect(events.some(e => e.kind === 'page' && e.phase === 'error')).toBe(false);
+      const initial = '?project=demo&view=cards&live=false&fresh=0';
+      expect(branchQueries.slice(0, 2)).toEqual([initial, initial]);
+      // 断线补读仅允许在首屏成功后启动，不属于首屏重试。
+      expect(branchQueries.slice(2).every(q => q === '?project=demo&view=cards&live=false')).toBe(true);
+      expect(disconnected).toBe(true);
+    } else {
+      const retry = page.getByRole('button', { name: '重试加载分支' });
+      await retry.waitFor();
+      const message = await page.getByRole('alert').filter({ hasText: '分支列表读取失败' }).innerText();
+      expect(message).toContain('请稍后重试');
+      expect(message).not.toMatch(/HTTP|503|\/api/);
+      await expect.poll(() => events.some(e => e.kind === 'page' && e.from === 'navigation' &&
+        e.phase === 'error' && e.readFailure?.httpStatus === 503)).toBe(true);
+      expect(disconnected).toBe(true);
+      expect(reads).toBe(2);
+      expect(await page.locator('[aria-label="加载项目与本地分支列表"]').count()).toBe(0);
+      online = true;
+      await retry.click();
+      await page.locator('[data-branch-card-id="latest"]').waitFor();
+      await expect.poll(() => events.some(e => e.kind === 'page' && e.from === 'action' && e.phase === 'ready')).toBe(true);
+    }
     expect(documents).toBe(1);
     expect(writes).toEqual([]);
     expect(pageErrors).toEqual([]);
