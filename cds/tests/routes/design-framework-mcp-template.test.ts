@@ -8,6 +8,10 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createDesignWorkspaceRouter } from '../../src/routes/design-workspace.js';
 import { projectKeyAllowsRequest } from '../../src/server.js';
 import { DesignBoardService, InMemoryBoardRevisionStore } from '../../src/services/design-board.js';
+import {
+  buildFrameworkCodeTemplate,
+  listProjectFrameworksForMcp,
+} from '../../src/services/design-framework-template.js';
 import { DesignWorkspaceService, type DesignActor, type DesignWorkspaceCommit } from '../../src/services/design-workspace.js';
 import { FileProjectRevisionStore } from '../../src/services/project-revision-store.js';
 
@@ -114,6 +118,10 @@ describe('Design Framework MCP Code Template & Compliance Validator', () => {
       expect(tpl.codeFramework.reactPageTemplateTsx).toContain('ArtifactCacheGovernancePage');
       expect(tpl.codeFramework.htmlPrototypeTemplate).toContain('制品镜像与缓存治理');
       expect(tpl.codeFramework.htmlPrototypeTemplate).toContain("getAttribute('data-theme')");
+      expect(tpl.codeFramework.prototypeBundle['src/main.tsx']).toContain('ArtifactCacheGovernancePage');
+      expect(tpl.codeFramework.prototypeBundle['src/overrides/ArtifactCacheGovernancePage.tsx']).toContain(
+        'ArtifactCacheGovernancePage',
+      );
 
       if (fwId === 'FW-CDS-UI') {
         expect(tpl.codeFramework.reactPageTemplateTsx).toContain('active="projects"');
@@ -245,9 +253,36 @@ describe('Design Framework MCP Code Template & Compliance Validator', () => {
     );
     expect(adv5bResB.passed).toBe(false);
     expect(adv5bResB.issues.some((i: { ruleId: string }) => i.ruleId === 'G-SHELL-CONTRACT')).toBe(true);
+
+    // Negated dark selector `:root:not([data-theme='dark'])` must NOT be stripped when checking light-theme dark leak
+    const negatedLeak = JSON.parse(
+      (
+        await callTool('cds_framework_validate', {
+          frameworkId: 'FW-CDS-UI',
+          tier: 'standard',
+          css: "[data-theme='light'], :root:not([data-theme='dark']) { background: #111827; }",
+        })
+      ).content[0].text,
+    );
+    expect(negatedLeak.passed).toBe(false);
+    expect(negatedLeak.issues.some((i: { ruleId: string }) => i.ruleId === 'G-LIGHT-DARK-LEAK')).toBe(true);
+
+    // Special characters in featureTitle / featureSubtitle / featureRoute must escape cleanly
+    const specialTpl = JSON.parse(
+      (
+        await callTool('cds_framework_get_template', {
+          frameworkId: 'FW-CDS-UI',
+          featureTitle: `网关'引号"与<标签>{大括号}*/测试`,
+          featureSubtitle: `包含'单引号'与{表达式}的副标题`,
+          featureRoute: `/route-'quote"`,
+        })
+      ).content[0].text,
+    );
+    expect(specialTpl.codeFramework.reactPageTemplateTsx).toContain('&#123;大括号&#125;');
+    expect(specialTpl.codeFramework.reactPageTemplateTsx).toContain('* /测试');
   });
 
-  it('creates clean zero-placeholder MCP boards and supports notes + edges directly in cds_board_create', async () => {
+  it('creates clean zero-placeholder MCP boards atomically and rolls back completely if a later frame fails validation', async () => {
     const { callTool } = await startMcpHarness('writer');
 
     const emptyCreated = JSON.parse((await callTool('cds_board_create', { title: '空画板初始化校验' })).content[0].text);
@@ -260,6 +295,29 @@ describe('Design Framework MCP Code Template & Compliance Validator', () => {
     });
     const winner = JSON.parse((await callTool('cds_board_pull_winner', { boardId: emptyCreated.boardId })).content[0].text);
     expect(winner.frame.code).toBe('1a');
+
+    // Atomic rollback test: if frame #2 leaks a secret, zero boards must be created
+    const beforeBoards = JSON.parse((await callTool('cds_board_list')).content[0].text).count as number;
+    const failedCreate = await callTool('cds_board_create', {
+      title: '原子回滚验证画板',
+      frames: [
+        {
+          code: '1a',
+          title: '合法首帧',
+          html: '<!doctype html><html><body>ok</body></html>',
+          note: { title: '说明', definition: '主态' },
+        },
+        {
+          code: '1b',
+          title: '违规次帧',
+          html: '<!doctype html><html><body>AI_ACCESS_KEY=secret_leak_value</body></html>',
+          connectFrom: '1a',
+        },
+      ],
+    });
+    expect(failedCreate.isError).toBe(true);
+    const afterBoards = JSON.parse((await callTool('cds_board_list')).content[0].text).count as number;
+    expect(afterBoards).toBe(beforeBoards);
 
     const richCreated = JSON.parse(
       (
@@ -313,5 +371,56 @@ describe('Design Framework MCP Code Template & Compliance Validator', () => {
     const writeRes = await callTool('cds_board_create', { title: '越权创建测试' });
     expect(writeRes.isError).toBe(true);
     expect(writeRes.content[0].text).toContain('design_write_required');
+  });
+
+  it('reports adoptedVersion: null for unadopted frameworks and reads activeTier from adopted revision rather than unadopted draft', () => {
+    const slice = {
+      frameworks: [
+        {
+          id: 'FW-CDS-UI',
+          key: 'cds-ui',
+          versions: [
+            {
+              version: 1,
+              title: 'CDS 正式已采用版',
+              adoption: { adoptedAt: '2026-12-16T00:00:00.000Z', adoptedBy: { kind: 'human' as const, id: 'u1', label: 'Admin' } },
+              material: { tokens: { profile: { defaultTier: 'strict' } } },
+            },
+            {
+              version: 2,
+              title: 'CDS 未采用草稿版',
+              material: { tokens: { profile: { defaultTier: 'loose' } } },
+            },
+          ],
+        },
+        {
+          id: 'FW-CUSTOM-DRAFT',
+          key: 'custom-draft',
+          versions: [
+            {
+              version: 1,
+              title: '从未采用的自定义草稿框架',
+              material: { tokens: { profile: { defaultTier: 'standard' } } },
+            },
+          ],
+        },
+      ],
+    } as never;
+
+    const listed = listProjectFrameworksForMcp('prd-agent', slice);
+    const cdsFw = listed.frameworks.find(f => f.id === 'FW-CDS-UI');
+    expect(cdsFw?.adoptedVersion).toBe(1);
+    expect(cdsFw?.latestVersion).toBe(2);
+    expect(cdsFw?.activeTier).toBe('strict');
+
+    const draftFw = listed.frameworks.find(f => f.id === 'FW-CUSTOM-DRAFT');
+    expect(draftFw?.adoptedVersion).toBeNull();
+    expect(draftFw?.latestVersion).toBe(1);
+    expect(draftFw?.activeTier).toBe('standard');
+
+    const tpl = buildFrameworkCodeTemplate('prd-agent', slice, { frameworkId: 'FW-CDS-UI', target: 'react-tsx' });
+    expect(tpl.adoptedVersion).toBe(1);
+    expect(tpl.latestVersion).toBe(2);
+    expect(tpl.activeTier).toBe('strict');
   });
 });

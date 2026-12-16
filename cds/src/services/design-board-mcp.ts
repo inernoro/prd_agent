@@ -232,7 +232,7 @@ export async function handleDesignBoardMcpRpc(
   actor: DesignActor,
   boardService: DesignBoardService,
   rawBody: unknown,
-  workspaceService?: Pick<DesignWorkspaceService, 'workspace'>,
+  workspaceService?: Pick<DesignWorkspaceService, 'workspace'> & Partial<Pick<DesignWorkspaceService, 'frameworksSnapshot'>>,
 ): Promise<{ status: number; body?: JsonRpcResponse | JsonRpcResponse[] }> {
   if (Array.isArray(rawBody)) {
     if (!rawBody.length || rawBody.length > 20) {
@@ -259,7 +259,7 @@ async function handleSingleRpc(
   actor: DesignActor,
   boardService: DesignBoardService,
   raw: unknown,
-  workspaceService?: Pick<DesignWorkspaceService, 'workspace'>,
+  workspaceService?: Pick<DesignWorkspaceService, 'workspace'> & Partial<Pick<DesignWorkspaceService, 'frameworksSnapshot'>>,
 ): Promise<JsonRpcResponse | null> {
   if (!raw || typeof raw !== 'object') {
     return { jsonrpc: '2.0', id: null, error: { code: -32600, message: '请求须为 JSON-RPC 2.0 对象' } };
@@ -362,7 +362,7 @@ async function executeBoardMcpTool(
   boardService: DesignBoardService,
   toolName: string,
   args: Record<string, unknown>,
-  workspaceService?: Pick<DesignWorkspaceService, 'workspace'>,
+  workspaceService?: Pick<DesignWorkspaceService, 'workspace'> & Partial<Pick<DesignWorkspaceService, 'frameworksSnapshot'>>,
 ): Promise<string> {
   if (
     toolName === 'cds_framework_list' ||
@@ -372,7 +372,11 @@ async function executeBoardMcpTool(
     if (!actor?.permissions?.includes('read')) {
       rejectPlanning(404, 'design_not_found', '没有可访问的设计项目');
     }
-    const workspace = workspaceService ? await workspaceService.workspace(projectId, actor) : undefined;
+    const workspace = workspaceService
+      ? workspaceService.frameworksSnapshot
+        ? await workspaceService.frameworksSnapshot(projectId, actor)
+        : await workspaceService.workspace(projectId, actor, { summary: true })
+      : undefined;
     if (toolName === 'cds_framework_list') {
       return JSON.stringify(listProjectFrameworksForMcp(projectId, workspace), null, 2);
     }
@@ -418,33 +422,9 @@ async function executeBoardMcpTool(
   }
 
   if (toolName === 'cds_board_create') {
-    const rawFrames = Array.isArray(args.frames) ? (args.frames as Array<Record<string, unknown>>) : undefined;
-    const hasRichFrameMeta = Boolean(
-      rawFrames?.some(item => item && typeof item === 'object' && (item.note || item.connectFrom)),
-    );
-    if (rawFrames && hasRichFrameMeta) {
-      const { frames: _omitFrames, ...rest } = args;
-      const created = await boardService.create(projectId, actor, { ...rest, frames: [], empty: true });
-      let latestBoard = created.board;
-      for (const framePayload of rawFrames) {
-        const upserted = await boardService.upsertFrame(projectId, actor, created.board.id, framePayload);
-        latestBoard = upserted.board;
-      }
-      return JSON.stringify(
-        {
-          boardId: latestBoard.id,
-          title: latestBoard.title,
-          frameCount: latestBoard.frames.length,
-          noteCount: latestBoard.notes?.length ?? 0,
-          edgeCount: latestBoard.edges?.length ?? 0,
-          url: `/design?project=${encodeURIComponent(projectId)}&board=${encodeURIComponent(latestBoard.id)}`,
-        },
-        null,
-        2,
-      );
-    }
+    const hasExplicitFrames = Array.isArray(args.frames);
     const createPayload =
-      !rawFrames && !args.dcHtml ? { ...args, empty: args.empty ?? true } : args;
+      !hasExplicitFrames && !args.dcHtml ? { ...args, empty: args.empty ?? true } : args;
     const created = await boardService.create(projectId, actor, createPayload);
     return JSON.stringify(
       {

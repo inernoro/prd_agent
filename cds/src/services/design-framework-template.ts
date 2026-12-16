@@ -14,7 +14,9 @@ import {
   type DesignFrameworkProfile,
   type GovernanceTierId,
 } from '../shared/design-framework-profile.js';
-import type { DesignFramework, DesignWorkspace } from '../shared/design-workspace.js';
+import type { DesignFramework, DesignWorkspace, FrameworkRevision } from '../shared/design-workspace.js';
+
+export type WorkspaceFrameworkSlice = Pick<DesignWorkspace, 'frameworks' | 'frameworkGovernance'>;
 
 export type FrameworkTemplateTarget = 'all' | 'react-tsx' | 'prototype-bundle' | 'html-prototype';
 
@@ -178,21 +180,34 @@ function escapeHtmlText(text: string): string {
     .replace(/"/g, '&quot;');
 }
 
+function escapeJsxText(text: string): string {
+  return escapeHtmlText(text)
+    .replace(/\{/g, '&#123;')
+    .replace(/\}/g, '&#125;');
+}
+
+function escapeBlockComment(text: string): string {
+  return text.replace(/\*\//g, '* /');
+}
+
+function toSafeJsLiteral(text: string): string {
+  return JSON.stringify(text).replace(/<\//g, '<\\/');
+}
+
 function stripForbiddenContractChars(text: string): string {
   return text.replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{2460}-\u{2473}\u{2776}-\u{277F}\u{FE0F}]/gu, '');
 }
 
 function resolveActiveTier(
-  workspace: DesignWorkspace | undefined,
-  framework: DesignFramework | undefined,
+  workspace: WorkspaceFrameworkSlice | undefined,
+  effectiveRevision: FrameworkRevision | undefined,
   profile: DesignFrameworkProfile,
   overrideTier?: unknown,
 ): GovernanceTierId {
   if (overrideTier === 'strict' || overrideTier === 'standard' || overrideTier === 'loose') {
     return overrideTier;
   }
-  const latest = framework?.versions?.[framework.versions.length - 1];
-  const rawTokens = latest?.material?.tokens as { profile?: { defaultTier?: unknown } } | undefined;
+  const rawTokens = effectiveRevision?.material?.tokens as { profile?: { defaultTier?: unknown } } | undefined;
   const revTier = rawTokens?.profile?.defaultTier;
   if (revTier === 'strict' || revTier === 'standard' || revTier === 'loose') {
     return revTier;
@@ -204,8 +219,9 @@ function resolveActiveTier(
   return profile.defaultTier ?? DEFAULT_ACTIVE_GOVERNANCE_TIER;
 }
 
-function collectWorkspaceFrameworks(workspace?: DesignWorkspace): Array<{
+function collectWorkspaceFrameworks(workspace?: WorkspaceFrameworkSlice): Array<{
   framework?: DesignFramework;
+  effectiveRevision?: FrameworkRevision;
   profile: DesignFrameworkProfile;
   title: string;
   adoptedVersion: number | null;
@@ -215,15 +231,15 @@ function collectWorkspaceFrameworks(workspace?: DesignWorkspace): Array<{
   if (fromWorkspace.length > 0) {
     return fromWorkspace.map(fw => {
       const latest = fw.versions[fw.versions.length - 1];
-      const adoptedVersion = [...fw.versions].reverse().find(v => Boolean(v.adoption))?.version ?? latest?.version ?? null;
-      const adoptedRev =
-        (adoptedVersion ? fw.versions.find(v => v.version === adoptedVersion) : undefined) ?? latest;
-      const profile = resolveFrameworkProfile(fw, adoptedRev);
+      const adoptedRev = [...fw.versions].reverse().find(v => Boolean(v.adoption));
+      const effectiveRevision = adoptedRev ?? latest;
+      const profile = resolveFrameworkProfile(fw, effectiveRevision);
       return {
         framework: fw,
+        effectiveRevision,
         profile,
-        title: adoptedRev?.title ?? profile.displayTitle,
-        adoptedVersion: adoptedVersion ?? profile.agentManifest.version,
+        title: effectiveRevision?.title ?? profile.displayTitle,
+        adoptedVersion: adoptedRev?.version ?? null,
         latestVersion: latest?.version ?? profile.agentManifest.version,
       };
     });
@@ -232,6 +248,7 @@ function collectWorkspaceFrameworks(workspace?: DesignWorkspace): Array<{
     const profile = BUILTIN_FRAMEWORK_PROFILES[id];
     return {
       framework: undefined,
+      effectiveRevision: undefined,
       profile,
       title: profile.displayTitle,
       adoptedVersion: profile.agentManifest.version,
@@ -240,7 +257,7 @@ function collectWorkspaceFrameworks(workspace?: DesignWorkspace): Array<{
   });
 }
 
-export function listProjectFrameworksForMcp(projectId: string, workspace?: DesignWorkspace) {
+export function listProjectFrameworksForMcp(projectId: string, workspace?: WorkspaceFrameworkSlice) {
   const rows = collectWorkspaceFrameworks(workspace);
   return {
     projectId,
@@ -251,8 +268,8 @@ export function listProjectFrameworksForMcp(projectId: string, workspace?: Desig
       badge: t.scopeBadge,
       gateRule: t.gatePolicy,
     })),
-    frameworks: rows.map(({ framework, profile, title, adoptedVersion, latestVersion }) => {
-      const activeTier = resolveActiveTier(workspace, framework, profile);
+    frameworks: rows.map(({ effectiveRevision, profile, title, adoptedVersion, latestVersion }) => {
+      const activeTier = resolveActiveTier(workspace, effectiveRevision, profile);
       const tierSpec = GOVERNANCE_TIERS.find(t => t.id === activeTier) ?? GOVERNANCE_TIERS[2];
       return {
         id: profile.id,
@@ -1418,7 +1435,12 @@ function buildCdsReactPageTemplateTsx(opts: {
   featureRoute: string;
   navActiveKey: string;
 }): string {
-  return `/* ${opts.featureTitle} — 基于 FW-CDS-UI 权威代码框架生成
+  const commentTitle = escapeBlockComment(opts.featureTitle);
+  const jsxTitle = escapeJsxText(opts.featureTitle);
+  const jsxSubtitle = escapeJsxText(opts.featureSubtitle);
+  const jsTitleLiteral = toSafeJsLiteral(opts.featureTitle);
+  const attrNavKey = escapeHtmlText(opts.navActiveKey);
+  return `/* ${commentTitle} — 基于 FW-CDS-UI 权威代码框架生成
  * 遵守契约：
  * - 复用正式 AppShell + TopBar + Crumb + Workspace + SurfaceCard + Button + Dialog
  * - 全文件零 Emoji、零 >3px 字面量、零 style={{ 数字长度 }}、零真实部署域名硬编码
@@ -1477,7 +1499,7 @@ const STATUS_FILTERS: ReadonlyArray<{ value: StatusFilter; label: string }> = [
 const INITIAL_RECORDS: ReadonlyArray<${opts.componentName}Record> = [
   {
     id: 'rec-core-primary',
-    name: '${opts.featureTitle} · 核心主节点',
+    name: ${toSafeJsLiteral(`${opts.featureTitle} · 核心主节点`)},
     identifier: 'core-primary.example.com',
     environment: 'production',
     status: 'healthy',
@@ -1493,7 +1515,7 @@ const INITIAL_RECORDS: ReadonlyArray<${opts.componentName}Record> = [
   },
   {
     id: 'rec-preview-pool',
-    name: '${opts.featureTitle} · 预览资源池',
+    name: ${toSafeJsLiteral(`${opts.featureTitle} · 预览资源池`)},
     identifier: 'preview-pool.example.com',
     environment: 'preview',
     status: 'expiring',
@@ -1509,7 +1531,7 @@ const INITIAL_RECORDS: ReadonlyArray<${opts.componentName}Record> = [
   },
   {
     id: 'rec-staging-relay',
-    name: '${opts.featureTitle} · 灰度同步通道',
+    name: ${toSafeJsLiteral(`${opts.featureTitle} · 灰度同步通道`)},
     identifier: 'staging-sync.example.com',
     environment: 'staging',
     status: 'abnormal',
@@ -1525,7 +1547,7 @@ const INITIAL_RECORDS: ReadonlyArray<${opts.componentName}Record> = [
   },
   {
     id: 'rec-edge-cache',
-    name: '${opts.featureTitle} · 加速分发节点',
+    name: ${toSafeJsLiteral(`${opts.featureTitle} · 加速分发节点`)},
     identifier: 'edge-dist.example.com',
     environment: 'production',
     status: 'healthy',
@@ -1635,10 +1657,10 @@ export function ${opts.componentName}Page(): JSX.Element {
 
   return (
     <AppShell
-      active="${opts.navActiveKey}"
+      active="${attrNavKey}"
       topbar={
         <TopBar
-          left={<Crumb items={[{ label: 'CDS', href: '/project-list' }, { label: '${opts.featureTitle}' }]} />}
+          left={<Crumb items={[{ label: 'CDS', href: '/project-list' }, { label: ${jsTitleLiteral} }]} />}
           right={
             <>
               <PaletteHint />
@@ -1655,10 +1677,10 @@ export function ${opts.componentName}Page(): JSX.Element {
         <header className="cds-project-inventory-heading">
           <div>
             <div className="cds-project-inventory-title">
-              <h1>${opts.featureTitle}</h1>
+              <h1>${jsxTitle}</h1>
               <span>{records.length}</span>
             </div>
-            <p>${opts.featureSubtitle}</p>
+            <p>${jsxSubtitle}</p>
           </div>
           <div className="cds-project-inventory-actions">
             <Button variant="outline" size="sm" onClick={() => setConflictOpen(true)}>
@@ -2102,7 +2124,7 @@ document.documentElement.style.colorScheme = initialTheme;
 
 function ReadyFlag() {
   useEffect(() => {
-    document.documentElement.setAttribute('data-cds-design-ready', '${opts.featureRoute}');
+    document.documentElement.setAttribute('data-cds-design-ready', ${toSafeJsLiteral(opts.featureRoute)});
   }, []);
   return null;
 }
@@ -2110,12 +2132,12 @@ function ReadyFlag() {
 const root = document.getElementById('root');
 if (root) {
   createRoot(root).render(
-    <MemoryRouter initialEntries={['${opts.featureRoute}']}>
+    <MemoryRouter initialEntries={[${toSafeJsLiteral(opts.featureRoute)}]}>
       <ReadyFlag />
       <Routes>
         <Route element={<ConsoleLayout />}>
-          <Route path="${opts.featureRoute}" element={<${opts.componentName}Page />} />
-          <Route path="*" element={<Navigate to="${opts.featureRoute}" replace />} />
+          <Route path=${toSafeJsLiteral(opts.featureRoute)} element={<${opts.componentName}Page />} />
+          <Route path="*" element={<Navigate to=${toSafeJsLiteral(opts.featureRoute)} replace />} />
         </Route>
       </Routes>
     </MemoryRouter>,
@@ -2379,10 +2401,10 @@ ${mobileNavButtons}
   <script>
     (function () {
       var ITEMS = [
-        { id: 'node-core', name: '${safeTitle} · 核心主节点', ident: 'core-primary.example.com', env: 'production', tone: 'ok', statusText: '运行正常', metric: '99.98%', caption: '近 7 日指标达标率', checks: [['基线核验', '18 ms 全部通过'], ['上游实例', '4 / 4 在线']], branch: 'main', updated: '3 分钟前', rev: 12 },
-        { id: 'pool-preview', name: '${safeTitle} · 预览资源池', ident: 'preview-pool.example.com', env: 'preview', tone: 'warn', statusText: '待关注', metric: '82.5% 水位', caption: '接近配额自动清理阈值', checks: [['资源配额', '待回收 12 项快照'], ['活跃分支', '17 个预览环境']], branch: 'feat/resource-guard', updated: '12 分钟前', rev: 7 },
-        { id: 'relay-staging', name: '${safeTitle} · 灰度同步通道', ident: 'staging-sync.example.com', env: 'staging', tone: 'bad', statusText: '需处理', metric: '2 项待恢复', caption: '连接超时已启用本地只读兜底', checks: [['最近回执', '网关响应超时'], ['待重放队列', '6 条记录']], branch: 'fix/sync-retry', updated: '刚刚告警', rev: 19 },
-        { id: 'dist-edge', name: '${safeTitle} · 加速分发节点', ident: 'edge-dist.example.com', env: 'production', tone: 'ok', statusText: '运行正常', metric: '95.4%', caption: '只读层复用命中率', checks: [['存储水位', '142 / 240 GB'], ['平均耗时', '4.2 s 就绪']], branch: 'main', updated: '8 分钟前', rev: 5 }
+        { id: 'node-core', name: ${toSafeJsLiteral(`${opts.featureTitle} · 核心主节点`)}, ident: 'core-primary.example.com', env: 'production', tone: 'ok', statusText: '运行正常', metric: '99.98%', caption: '近 7 日指标达标率', checks: [['基线核验', '18 ms 全部通过'], ['上游实例', '4 / 4 在线']], branch: 'main', updated: '3 分钟前', rev: 12 },
+        { id: 'pool-preview', name: ${toSafeJsLiteral(`${opts.featureTitle} · 预览资源池`)}, ident: 'preview-pool.example.com', env: 'preview', tone: 'warn', statusText: '待关注', metric: '82.5% 水位', caption: '接近配额自动清理阈值', checks: [['资源配额', '待回收 12 项快照'], ['活跃分支', '17 个预览环境']], branch: 'feat/resource-guard', updated: '12 分钟前', rev: 7 },
+        { id: 'relay-staging', name: ${toSafeJsLiteral(`${opts.featureTitle} · 灰度同步通道`)}, ident: 'staging-sync.example.com', env: 'staging', tone: 'bad', statusText: '需处理', metric: '2 项待恢复', caption: '连接超时已启用本地只读兜底', checks: [['最近回执', '网关响应超时'], ['待重放队列', '6 条记录']], branch: 'fix/sync-retry', updated: '刚刚告警', rev: 19 },
+        { id: 'dist-edge', name: ${toSafeJsLiteral(`${opts.featureTitle} · 加速分发节点`)}, ident: 'edge-dist.example.com', env: 'production', tone: 'ok', statusText: '运行正常', metric: '95.4%', caption: '只读层复用命中率', checks: [['存储水位', '142 / 240 GB'], ['平均耗时', '4.2 s 就绪']], branch: 'main', updated: '8 分钟前', rev: 5 }
       ];
       var state = { filter: 'all', env: 'all', q: '', view: 'grid', selectedId: null };
       var params = new URLSearchParams(window.location.search);
@@ -2832,7 +2854,10 @@ body {
 </html>
 `;
 
-  const reactPageTemplateTsx = `/* ${opts.featureTitle} — 基于 ${profile.id} (${profile.displayTitle}) 权威代码框架生成
+  const commentTitle = escapeBlockComment(opts.featureTitle);
+  const jsxTitle = escapeJsxText(opts.featureTitle);
+  const jsxSub = escapeJsxText(opts.featureSubtitle);
+  const reactPageTemplateTsx = `/* ${commentTitle} — 基于 ${profile.id} (${escapeBlockComment(profile.displayTitle)}) 权威代码框架生成
  * 模块路径：${profile.agentManifest.repoModule}
  * 外壳组件：${profile.agentManifest.shellComponent}
  */
@@ -2844,8 +2869,8 @@ export function ${opts.componentName}Page(): JSX.Element {
     <section data-shell="${profile.id}" className="min-w-0 space-y-4 p-6">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold">${opts.featureTitle}</h1>
-          <p className="mt-1 text-sm opacity-75">${opts.featureSubtitle}</p>
+          <h1 className="text-xl font-semibold">${jsxTitle}</h1>
+          <p className="mt-1 text-sm opacity-75">${jsxSub}</p>
         </div>
         <button type="button" className="rounded-md px-3.5 py-2 text-sm font-semibold">
           新建条目
@@ -2873,12 +2898,32 @@ export function ${opts.componentName}Page(): JSX.Element {
           baseline: opts.baselineSha,
           entry: 'src/main.tsx',
           overrides: {},
-          added: {},
+          added: {
+            [`src/pages/${opts.componentName}Page.tsx`]: `src/overrides/${opts.componentName}Page.tsx`,
+          },
           title: opts.featureTitle,
         },
         null,
         2,
       ),
+      [`src/overrides/${opts.componentName}Page.tsx`]: reactPageTemplateTsx,
+      'src/tokens.css': tokensCss,
+      'src/main.tsx': `/* ${commentTitle} 原型打包入口（供 prototype-build.mjs 打包生成 dist/index.html） */
+import { createRoot } from 'react-dom/client';
+import './tokens.css';
+import { ${opts.componentName}Page } from '@/pages/${opts.componentName}Page';
+
+const requestedTheme = new URLSearchParams(window.location.search).get('theme');
+const currentAttr = document.documentElement.getAttribute('data-theme');
+const initialTheme =
+  requestedTheme === 'dark' ? 'dark' : requestedTheme === 'light' ? 'light' : currentAttr === 'dark' ? 'dark' : 'light';
+document.documentElement.dataset.theme = initialTheme;
+
+const root = document.getElementById('root');
+if (root) {
+  createRoot(root).render(<${opts.componentName}Page />);
+}
+`,
     },
     htmlPrototypeTemplate,
   };
@@ -2886,7 +2931,7 @@ export function ${opts.componentName}Page(): JSX.Element {
 
 export function buildFrameworkCodeTemplate(
   projectId: string,
-  workspace: DesignWorkspace | undefined,
+  workspace: WorkspaceFrameworkSlice | undefined,
   input: FrameworkTemplateRequest = {},
 ) {
   const rawId = sanitizeText(input.frameworkId, 'FW-CDS-UI', 48).toUpperCase();
@@ -2896,6 +2941,7 @@ export function buildFrameworkCodeTemplate(
     (BUILTIN_FRAMEWORK_PROFILES[rawId]
       ? {
           framework: undefined,
+          effectiveRevision: undefined,
           profile: BUILTIN_FRAMEWORK_PROFILES[rawId],
           title: BUILTIN_FRAMEWORK_PROFILES[rawId].displayTitle,
           adoptedVersion: BUILTIN_FRAMEWORK_PROFILES[rawId].agentManifest.version,
@@ -2908,8 +2954,8 @@ export function buildFrameworkCodeTemplate(
     throw new Error(`未找到设计框架 ${rawId}（当前可用框架：${available}）`);
   }
 
-  const { framework, profile, adoptedVersion, latestVersion } = matched;
-  const activeTier = resolveActiveTier(workspace, framework, profile);
+  const { effectiveRevision, profile, adoptedVersion, latestVersion } = matched;
+  const activeTier = resolveActiveTier(workspace, effectiveRevision, profile);
   const tierSpec = GOVERNANCE_TIERS.find(t => t.id === activeTier) ?? GOVERNANCE_TIERS[2];
 
   const featureTitle = sanitizeText(input.featureTitle, '资源与运行治理台', 60);
@@ -3074,7 +3120,17 @@ function stripCommentsAndMediaConditions(source: string): string {
 }
 
 function stripDarkThemeBlocks(cssOrHtml: string): string {
-  return cssOrHtml.replace(/\[data-theme=['"]dark['"]\][^{]*\{[^}]*\}/gi, '');
+  // 仅剥离真正属于暗色主题的选择器规则块（排除 :root:not([data-theme='dark']) 或与 light 并列的复合选择器）
+  return cssOrHtml.replace(/([^{};]+)\{([^}]*)\}/g, (full, rawSelector: string) => {
+    const parts = rawSelector
+      .split(',')
+      .map(s => s.replace(/:not\([^)]*\)/gi, '').trim())
+      .filter(Boolean);
+    if (parts.length > 0 && parts.every(p => /\[data-theme=['"]dark['"]\]/i.test(p))) {
+      return '';
+    }
+    return full;
+  });
 }
 
 function normalizeHex(hex: string): string {
@@ -3109,7 +3165,7 @@ function collectRegisteredHexPalette(profile: DesignFrameworkProfile): Set<strin
 
 export function validateFrameworkCode(
   projectId: string,
-  workspace: DesignWorkspace | undefined,
+  workspace: WorkspaceFrameworkSlice | undefined,
   input: FrameworkValidateRequest,
 ): FrameworkValidateResult {
   const rawId = sanitizeText(input.frameworkId, 'FW-CDS-UI', 48).toUpperCase();
@@ -3119,6 +3175,7 @@ export function validateFrameworkCode(
     (BUILTIN_FRAMEWORK_PROFILES[rawId]
       ? {
           framework: undefined,
+          effectiveRevision: undefined,
           profile: BUILTIN_FRAMEWORK_PROFILES[rawId],
           title: BUILTIN_FRAMEWORK_PROFILES[rawId].displayTitle,
           adoptedVersion: BUILTIN_FRAMEWORK_PROFILES[rawId].agentManifest.version,
@@ -3130,7 +3187,7 @@ export function validateFrameworkCode(
     throw new Error(`未找到设计框架 ${rawId}`);
   }
 
-  const effectiveTier = resolveActiveTier(workspace, matched.framework, matched.profile, input.tier);
+  const effectiveTier = resolveActiveTier(workspace, matched.effectiveRevision, matched.profile, input.tier);
   const strictMode = input.strict === true || effectiveTier === 'strict';
   const structuralSeverity: 'error' | 'warning' =
     strictMode || effectiveTier === 'standard' ? 'error' : 'warning';

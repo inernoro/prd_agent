@@ -960,6 +960,74 @@ export class DesignBoardService {
       }
       let edges = sanitizeEdges(body.edges !== undefined ? body.edges : importedEdges);
 
+      if (Array.isArray(body.frames)) {
+        const inlineNotes: DesignBoardNote[] = notes ? [...notes] : [];
+        const inlineEdges: DesignBoardEdge[] = edges ? [...edges] : [];
+        let addedInlineNotes = false;
+        for (let idx = 0; idx < body.frames.length; idx += 1) {
+          const rawItem = body.frames[idx];
+          if (!rawItem || typeof rawItem !== 'object') continue;
+          const itemObj = rawItem as Record<string, unknown>;
+          const targetFrame = frames[idx];
+          if (itemObj.note && typeof itemObj.note === 'object') {
+            if (inlineNotes.length >= MAX_BOARD_NOTES) {
+              rejectPlanning(422, 'board_too_many_notes', `单张画板最多容纳 ${MAX_BOARD_NOTES} 张方案便签`);
+            }
+            const noteObj = itemObj.note as Record<string, unknown>;
+            const noteHeight = Number.isFinite(Number(noteObj.height)) ? Math.round(Number(noteObj.height)) : 156;
+            const rawNote = {
+              ...noteObj,
+              title:
+                typeof noteObj.title === 'string' && noteObj.title.trim()
+                  ? noteObj.title
+                  : `${targetFrame.code} · ${targetFrame.title}`,
+              x: targetFrame.x,
+              y: targetFrame.y - noteHeight - 16,
+              width: targetFrame.width,
+              height: noteHeight,
+              linkedFrameId: targetFrame.id,
+            };
+            inlineNotes.push(sanitizeNote(rawNote, inlineNotes.length));
+            addedInlineNotes = true;
+          }
+          if (typeof itemObj.connectFrom === 'string' && itemObj.connectFrom.trim()) {
+            const fromSel = itemObj.connectFrom.trim().toLowerCase();
+            const sourceFrame = frames.find(
+              f => f.id.toLowerCase() === fromSel || f.code.toLowerCase() === fromSel,
+            );
+            if (sourceFrame && sourceFrame.id !== targetFrame.id) {
+              const exists = inlineEdges.some(
+                e => e.fromNode === sourceFrame.id && e.toNode === targetFrame.id,
+              );
+              if (!exists && inlineEdges.length < MAX_BOARD_EDGES) {
+                inlineEdges.push({
+                  id: `edge-${sourceFrame.code}-${targetFrame.code}`.replace(/[^a-zA-Z0-9_-]/g, '-'),
+                  fromNode: sourceFrame.id,
+                  toNode: targetFrame.id,
+                  ...(typeof itemObj.edgeLabel === 'string' && itemObj.edgeLabel.trim()
+                    ? { label: itemObj.edgeLabel.trim().slice(0, 48) }
+                    : {}),
+                });
+              }
+            }
+          }
+        }
+        if (addedInlineNotes) {
+          const allUnpositioned = body.frames.every(
+            r => !r || typeof r !== 'object' || ((r as Record<string, unknown>).x === undefined && (r as Record<string, unknown>).y === undefined),
+          );
+          if (allUnpositioned) {
+            frames = arrangeBoardFrames(frames, defaultLayout, true);
+          }
+          notes = alignNotesToFrames(frames, inlineNotes);
+        } else if (inlineNotes.length > 0) {
+          notes = inlineNotes;
+        }
+        if (inlineEdges.length > 0) {
+          edges = inlineEdges;
+        }
+      }
+
       if (body.canvas && typeof body.canvas === 'object') {
         const tempBoard: DesignBoardEntry = {
           id,
