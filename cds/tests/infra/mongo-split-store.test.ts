@@ -1,10 +1,13 @@
+import { stuckDeploySaveHints } from '../../src/services/async-stuck-deploy-reconciler.js';
+import { applyDockerStop, saveBranchStop } from '../../src/services/docker-lifecycle-state.js';
+import { ExecutorRegistry } from '../../src/scheduler/executor-registry.js';
 import type { StoredAcceptanceTask } from '../../src/acceptance-types.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { AcceptanceTaskService } from '../../src/services/acceptance-tasks.js';
 import { describe, expect, it, vi } from 'vitest';
-import { MongoSplitStateBackingStore, type ISplitMongoCollection, type ISplitMongoHandle } from '../../src/infra/state-store/mongo-split-store.js';
+import { MongoSplitStateBackingStore, type GlobalUpdate, type ISplitMongoCollection, type ISplitMongoHandle } from '../../src/infra/state-store/mongo-split-store.js';
 import type { BranchEntry, CdsState, DeploymentRun, DeploymentVersion, GithubWebhookDelivery, Project, ProjectActivityLog, SelfUpdateRecord, PersistedDeploymentIntent } from '../../src/types.js';
 import { getExperienceSamples } from '../../src/services/experience-diagnostics.js';
 import { StateService } from '../../src/services/state.js';
@@ -147,6 +150,116 @@ function makeDelivery(id: string, receivedAt: string): GithubWebhookDelivery {
 function makeActivityLog(projectId: string, seq: number, at: string): ProjectActivityLog {
   return { id: `${projectId}:${seq}`, at, type: 'deploy' } as ProjectActivityLog;
 }
+
+class PatchHandle extends FakeSplitHandle {
+  updates: GlobalUpdate[] = [];
+  waitForUpdate?: Promise<void>;
+  loseReceipt = false;
+
+  async updateGlobal(filter: { _id: string; updatedAt: string }, update: GlobalUpdate): Promise<boolean> {
+    this.updates.push(update);
+    await this.waitForUpdate;
+    const doc = this.global.docs.get(filter._id);
+    if (!doc || doc.updatedAt !== filter.updatedAt) return false;
+    // 按驱动的 BSON 编码读回，禁止路径穿过根字段，也不能把原对象直接留在假库中。
+    const wire = BSON.deserialize(BSON.serialize(update)) as GlobalUpdate;
+    for (const [path, value] of Object.entries(wire.$set)) {
+      if (path === 'updatedAt') doc.updatedAt = String(value);
+      else {
+        expect(path).toMatch(/^state\.[a-zA-Z][a-zA-Z0-9_]*$/);
+        Object.assign(doc.state, { [path.slice(6)]: value });
+      }
+    }
+    for (const path of Object.keys(wire.$unset || {})) Reflect.deleteProperty(doc.state, path.slice(6));
+    if (this.loseReceipt) throw new Error('lost acknowledgement');
+    return true;
+  }
+}
+
+async function globalFixture() {
+  const handle = new PatchHandle();
+  const store = new MongoSplitStateBackingStore(handle);
+  await store.init();
+  const state = emptyState();
+  state.customEnv = { nested: '原值' };
+  state.scheduledJobRuns = [];
+  const save = () => { store.save(state, [{ kind: 'global' }]); return store.flush(); };
+  await save();
+  expect(handle.global.replaceWrites).toHaveLength(1);
+  return { handle, store, state, save, doc: () => handle.global.docs.get('global')! };
+}
+
+describe('global 文档按确认过的根字段写入', () => {
+  it('只发变化字段，删除使用 unset，更新与旧值都不受异步期间的 live 变化影响', async () => {
+    const { handle, state, save, doc } = await globalFixture();
+    await save();
+    expect(handle.updates).toHaveLength(0);
+    state.customEnv.nested = '确认时刻';
+    delete state.scheduledJobRuns;
+    const writing = save();
+    state.customEnv.nested = '未保存';
+    await writing;
+    expect(handle.updates).toEqual([{
+      $set: { 'state.customEnv': { nested: '确认时刻' }, updatedAt: expect.any(String) },
+      $unset: { 'state.scheduledJobRuns': '' },
+    }]);
+    expect(doc().state.customEnv.nested).toBe('确认时刻');
+    expect(Object.hasOwn(doc().state, 'scheduledJobRuns')).toBe(false);
+    const reopened = new MongoSplitStateBackingStore(handle);
+    await reopened.init();
+    const loaded = reopened.load()!;
+    expect(loaded.customEnv.nested).toBe('确认时刻');
+    // 从库中重建的默认值不能直接作为增量基准。
+    loaded.nextPortIndex++;
+    reopened.save(loaded, [{ kind: 'global' }]);
+    await reopened.flush();
+    expect(handle.global.replaceWrites).toHaveLength(2);
+    expect(handle.updates).toHaveLength(1);
+  });
+
+  it('写入在途时连续 flush，从 A 改成 B 又回到 A，必须等待真实落库', async () => {
+    const { handle, state, save, doc } = await globalFixture();
+    let release!: () => void;
+    handle.waitForUpdate = new Promise(resolve => { release = resolve; });
+    state.nextPortIndex = 1;
+    const first = save();
+    expect(handle.updates).toHaveLength(1);
+    state.nextPortIndex = 0;
+    const second = save();
+    release();
+    await Promise.all([first, second]);
+    expect(doc().state.nextPortIndex).toBe(0);
+    expect(handle.global.replaceWrites).toHaveLength(2);
+  });
+
+  it.each(['lost', 'missing', 'stale'])('未确认的 %s 写不能报成功，恢复时即便值回滚也得重新对账', async fault => {
+    const { handle, state, save, doc } = await globalFixture();
+    if (fault === 'lost') handle.loseReceipt = true;
+    if (fault === 'missing') handle.global.docs.clear();
+    if (fault === 'stale') doc().updatedAt = 'other';
+    state.nextPortIndex = 1;
+    await expect(save()).rejects.toThrow(fault === 'lost' ? 'lost acknowledgement' : 'version mismatch');
+    if (fault === 'lost') expect(doc().state.nextPortIndex).toBe(1);
+    handle.loseReceipt = false;
+    state.nextPortIndex = 0;
+    await save();
+    expect(doc().state.nextPortIndex).toBe(0);
+    expect(handle.global.replaceWrites).toHaveLength(2);
+    state.nextPortIndex = 2;
+    await save();
+    expect(doc().state.nextPortIndex).toBe(2);
+    expect(handle.updates).toHaveLength(2);
+  });
+
+  it('字段名不能拼成路径，未知根键回到整份替换', async () => {
+    const { handle, state, save, doc } = await globalFixture();
+    Object.assign(state, { 'customEnv.nested': 'literal' });
+    await save();
+    expect(handle.updates).toHaveLength(0);
+    expect(doc().state.customEnv.nested).toBe('原值');
+    expect(handle.global.replaceWrites).toHaveLength(2);
+  });
+});
 
 describe('MongoSplitStateBackingStore', () => {
   it.each(['full', 'hint'] as const)('yields during large %s diffs without mixing live writes into the frozen batch', async mode => {
@@ -303,6 +416,209 @@ describe('MongoSplitStateBackingStore', () => {
         for (const run of Object.values(durable.deploymentRuns ?? {})) expect(run.events[0].message).toBe('history'.repeat(1024));
       } finally { await reopened.close(); }
     } finally { saves.mockRestore(); clones.mockRestore(); scheduler.stop(); await store.close(); }
+  });
+
+  it.each([false, true])('分支移除记录只更新全局字段，保留别名、历史及待写全量 pending=%s', async pending => {
+    const handle = new FakeSplitHandle(), store = new MongoSplitStateBackingStore(handle);
+    await store.init();
+    const seed = emptyState();
+    seed.deploymentRuns = { prior: makeRun('prior', 'b') };
+    store.save(seed); await store.flush();
+    const state = new StateService('/unused/state.json', undefined, store);
+    state.load(); await state.flush();
+    const clones = vi.spyOn(globalThis, 'structuredClone');
+    try {
+      if (pending) {
+        state.getState().nextPortIndex = 271;
+        state.save();
+      }
+      const removed = { previewSlug: 'app-test', branch: 'test', branchId: 'b', projectId: 'proj',
+        reason: 'merged' as const, removedAt: '2026-12-15T00:00:00.000Z', prNumber: 42 };
+      state.recordRemovedBranch(removed);
+      state.recordRemovedBranch({ ...removed, branchId: 'canonical', removedAt: '2026-12-15T00:00:01.000Z' });
+      state.recordRemovedBranch({ ...removed, reason: 'abandoned', removedAt: '2026-12-15T00:00:02.000Z' });
+      await state.flush();
+      expect(clones.mock.calls.filter(([obj]) => obj === state.getState())).toHaveLength(pending ? 1 : 0);
+      const reopened = new MongoSplitStateBackingStore(handle);
+      await reopened.init();
+      try {
+        const result = reopened.load()!;
+        expect(result.removedBranches?.['app-test']).toMatchObject({
+          branchId: 'b', aliases: ['canonical'], prNumber: 42, reason: 'merged',
+        });
+        expect(result.deploymentRuns?.prior.id).toBe('prior');
+        if (pending) expect(result.nextPortIndex).toBe(271);
+      } finally { await reopened.close(); }
+    } finally { clones.mockRestore(); await store.close(); }
+  });
+
+  it.each([false, true])('容器停止只持久化所属分支、统计和活动，保留待写全量 pending=%s', async pending => {
+    const handle = new FakeSplitHandle(), store = new MongoSplitStateBackingStore(handle);
+    await store.init();
+    const seed = emptyState();
+    seed.projects = [{ id: 'prd-agent', slug: 'prd-agent', name: 'PRD' } as Project];
+    seed.branches.b = { id: 'b', projectId: 'prd-agent', branch: 'main', worktreePath: '/unused',
+      status: 'running', createdAt: '2026-07-21T00:00:00.000Z', services: {
+        api: { profileId: 'api', status: 'running', hostPort: 9051, containerName: 'api-main' },
+        web: { profileId: 'web', status: 'running', hostPort: 9052, containerName: 'web-main' },
+      } };
+    seed.deploymentRuns = { prior: makeRun('prior', 'b') };
+    store.save(seed); await store.flush();
+    const state = new StateService('/unused/state.json', undefined, store);
+    state.load(); await state.flush();
+    const clones = vi.spyOn(globalThis, 'structuredClone');
+    try {
+      if (pending) {
+        state.getState().nextPortIndex = 271;
+        state.save();
+      }
+      const oom = { branchId: 'b', profileId: 'api', containerName: 'api-main', action: 'oom', oomKilled: true, attrs: {} };
+      expect(applyDockerStop(state, { ...oom, containerName: 'stale' })).toBeUndefined();
+      expect(applyDockerStop(state, oom)?.classified.unexpected).toBe(true);
+      expect(applyDockerStop(state, { ...oom, action: 'die' })).toBeUndefined();
+      await state.flush();
+      expect(handle.branches.docs.get('b')?.doc.status).toBe('running');
+      expect(handle.branches.docs.get('b')?.doc.services.web.status).toBe('running');
+      expect(handle.branches.docs.get('b')?.doc.services.api.status).toBe('error');
+      const final = applyDockerStop(state, { ...oom, profileId: 'web', containerName: 'web-main' });
+      expect(final?.branch.status).toBe('error');
+      await state.flush();
+      expect(clones.mock.calls.filter(([obj]) => obj === state.getState())).toHaveLength(pending ? 1 : 0);
+      const reopened = new MongoSplitStateBackingStore(handle);
+      await reopened.init();
+      try {
+        const result = reopened.load()!;
+        expect(result.branches.b).toMatchObject({ status: 'error', stopCount: 2, lastStopReason: final!.classified.reason });
+        expect(result.projects.find(project => project.id === 'prd-agent')?.stopCount).toBe(2);
+        expect(result.activityLogs?.['prd-agent'].filter(row => row.type === 'crash')).toHaveLength(2);
+        expect(result.deploymentRuns?.prior.id).toBe('prior');
+        if (pending) expect(result.nextPortIndex).toBe(271);
+      } finally { await reopened.close(); }
+    } finally { clones.mockRestore(); await store.close(); }
+  });
+
+  it('卡住恢复按分支去重，镜像落后时同时保留告警和旧部署历史', async () => {
+    const handle = new FakeSplitHandle(), store = new MongoSplitStateBackingStore(handle);
+    await store.init();
+    const seed = emptyState();
+    const now = '2026-07-21T00:00:00.000Z';
+    for (const id of ['a', 'b']) {
+      seed.branches[id] = { id, projectId: 'default', branch: id, worktreePath: '/unused',
+        status: 'building', createdAt: now, services: {} };
+    }
+    seed.deploymentRuns = { prior: makeRun('prior', 'a') };
+    store.save(seed); await store.flush();
+    const state = new StateService('/unused/state.json', undefined, store);
+    state.load(); await state.flush();
+    const clones = vi.spyOn(globalThis, 'structuredClone');
+    try {
+      const changes = [
+        { kind: 'service-status-finalized', branchId: 'a' },
+        { kind: 'branch-status-finalized', branchId: 'a' },
+      ] as const;
+      expect(stuckDeploySaveHints(changes)).toEqual([{ kind: 'branches', id: 'a' }]);
+      state.getBranch('a')!.status = 'error';
+      state.getBranch('b')!.ciImageError = 'outdated';
+      state.appendLog('b', { type: 'build', startedAt: now, status: 'error', events: [] });
+      const hints = stuckDeploySaveHints([...changes, { kind: 'express-head-divergence', branchId: 'b' }]);
+      expect(hints).toEqual([{ kind: 'branches', id: 'a' }, { kind: 'branches', id: 'b' }, { kind: 'global' }]);
+      state.save(hints);
+      await state.flush();
+      expect(clones.mock.calls.filter(([obj]) => obj === state.getState())).toHaveLength(0);
+      const reopened = new MongoSplitStateBackingStore(handle);
+      await reopened.init();
+      try {
+        const result = reopened.load()!;
+        expect(result.branches.a.status).toBe('error');
+        expect(result.branches.b.ciImageError).toBe('outdated');
+        expect(result.logs.b.at(-1)?.status).toBe('error');
+        expect(result.deploymentRuns?.prior.id).toBe('prior');
+      } finally { await reopened.close(); }
+    } finally { clones.mockRestore(); await store.close(); }
+  });
+
+  it.each(['scheduler', 'local-stop'] as const)('%s 提交分支、统计、活动和容器日志归档，不复制部署历史', async source => {
+    const handle = new FakeSplitHandle(), store = new MongoSplitStateBackingStore(handle);
+    await store.init();
+    const seed = emptyState();
+    seed.projects = [{ id: 'prd-agent', slug: 'prd-agent', name: 'PRD' } as Project];
+    seed.branches.b = { id: 'b', projectId: 'prd-agent', branch: 'main', worktreePath: '/unused',
+      status: 'running', createdAt: '2026-07-21T00:00:00.000Z', services: {} };
+    seed.deploymentRuns = { prior: makeRun('prior', 'b') };
+    store.save(seed); await store.flush();
+    const state = new StateService('/unused/state.json', undefined, store);
+    state.load(); await state.flush();
+    const clones = vi.spyOn(globalThis, 'structuredClone');
+    try {
+      const branch = state.getBranch('b')!;
+      branch.status = 'idle';
+      state.incrementBranchStat('b', 'stopCount');
+      state.appendActivityLog('prd-agent', { type: 'stop', actor: 'scheduler', branchId: 'b' });
+      state.appendContainerLogArchive('b', { projectId: 'prd-agent', profileId: 'web', source: 'scheduler-stop',
+        masked: true, logs: 'log from cooling' });
+      saveBranchStop(state, branch, source);
+      await state.flush();
+      expect(clones.mock.calls.filter(([obj]) => obj === state.getState())).toHaveLength(0);
+      const reopened = new MongoSplitStateBackingStore(handle);
+      await reopened.init();
+      try {
+        const result = reopened.load()!;
+        expect(result.branches.b).toMatchObject({ status: 'idle', stopCount: 1 });
+        expect(result.projects.find(project => project.id === 'prd-agent')?.stopCount).toBe(1);
+        expect(result.activityLogs?.['prd-agent'].at(-1)?.type).toBe('stop');
+        expect(result.containerLogArchives?.b[0].logs).toBe('log from cooling');
+        expect(result.deploymentRuns?.prior.id).toBe('prior');
+      } finally { await reopened.close(); }
+    } finally { clones.mockRestore(); await store.close(); }
+  });
+
+  it.each([false, true])('执行器注册、心跳、失联和移除只保存关联实体，不吞掉待写全量变更 pending=%s', async pending => {
+    const handle = new FakeSplitHandle(), store = new MongoSplitStateBackingStore(handle);
+    await store.init();
+    const seed = emptyState();
+    seed.branches.kept = { id: 'kept', branch: 'kept', worktreePath: '/unused', status: 'idle', services: {},
+      createdAt: '2026-07-21T00:00:00Z', projectId: 'default' };
+    seed.deploymentRuns = { retained: makeRun('retained', 'kept') };
+    store.save(seed); await store.flush();
+    const state = new StateService('/tmp/cds-registry-unused/state.json', undefined, store);
+    state.load(); await state.flush();
+    const registry = new ExecutorRegistry(state);
+    const clones = vi.spyOn(globalThis, 'structuredClone');
+    try {
+      if (pending) {
+        state.getState().nextPortIndex = 137;
+        state.save();
+      }
+      const local = registry.registerEmbeddedMaster(9900, 'demo');
+      await state.flush();
+      const node = registry.register({ id: 'remote', host: 'localhost', port: 9901,
+        capacity: { maxBranches: 4, memoryMB: 4096, cpuCores: 2 } });
+      await state.flush();
+      const load = { memoryUsedMB: 13, cpuPercent: 5 };
+      const branches = { kept: { status: 'running', services: {} }, fresh: { status: 'idle', services: {} } };
+      expect(registry.heartbeat(node.id, { load, branches })).toBe(true);
+      await state.flush();
+      expect(handle.branches.docs.get('kept')?.doc.status).toBe('running');
+      expect(handle.branches.docs.get('fresh')?.doc.executorId).toBe(node.id);
+      state.getExecutor(node.id)!.lastHeartbeat = new Date(Date.now() - 3_600_000).toISOString();
+      registry['checkHealth']();
+      await state.flush();
+      expect(handle.global.docs.get('global')?.state.executors?.remote.status).toBe('offline');
+      registry.remove(node.id);
+      await state.flush();
+      expect(clones.mock.calls.filter(([v]) => v === state.getState())).toHaveLength(pending ? 1 : 0);
+      const reopened = new MongoSplitStateBackingStore(handle);
+      await reopened.init();
+      try {
+        const result = reopened.load()!;
+        if (pending) expect(result.nextPortIndex).toBe(137);
+        expect(result.executors?.[local.id]?.role).toBe('embedded');
+        expect(result.executors?.remote).toBeUndefined();
+        expect(result.branches.kept.status).toBe('error');
+        expect(result.branches.fresh.status).toBe('error');
+        expect(result.deploymentRuns?.retained?.id).toBe('retained');
+      } finally { await reopened.close(); }
+    } finally { clones.mockRestore(); registry.stopHealthChecks(); await store.close(); }
   });
 
   it('persists migration, dispatch recovery, reports and alarm receipts without cloning unrelated history', async () => {
@@ -1281,7 +1597,8 @@ describe('MongoSplitStateBackingStore', () => {
     try {
       store.save(state, [{ kind: 'global' }]);
       await store.flush();
-      unchangedPayloadSerializations = stringify.mock.calls.filter(([value]) => value?.customEnv?.PAYLOAD === payload).length;
+      unchangedPayloadSerializations = stringify.mock.calls.filter(([value]) =>
+        value?.PAYLOAD === payload || value?.customEnv?.PAYLOAD === payload || value === payload).length;
     } finally {
       stringify.mockRestore();
     }
@@ -1289,8 +1606,8 @@ describe('MongoSplitStateBackingStore', () => {
     expect(persisted.customEnv.PAYLOAD).toBe(payload);
     expect(Object.keys(persisted.containerLogArchives || {})).toHaveLength(10);
     expect(Buffer.byteLength(JSON.stringify(persisted), 'utf8')).toBeLessThanOrEqual(12 * 1024 * 1024);
-    // One size check for the fixed fields and one canonical serialization for the write.
-    expect(unchangedPayloadSerializations).toBe(2);
+    // 预算检查和落库比较必须复用同一次编码，不管经历了几档历史压缩。
+    expect(unchangedPayloadSerializations).toBe(1);
   });
 
   it('keeps batch receipts and referenced release evidence when diagnostic state is compacted', async () => {
@@ -1688,6 +2005,7 @@ describe('MongoSplitStateBackingStore', () => {
       b: { id: 'b', projectId: 'prd-agent', branch: 'b', worktreePath: '/b', services: {}, status: 'idle', createdAt: 't' },
     };
     state.deploymentRuns = { 'dr-1': makeRun('dr-1', 'a') };
+    state.customEnv = { sentinel: 'global-cache-hit' };
     store.save(state);
     await store.flush();
 
@@ -1702,7 +2020,7 @@ describe('MongoSplitStateBackingStore', () => {
     store.save(again); // 无 hint → 全量快照路径
     await store.flush();
     const cloneArgs = cloneSpy.mock.calls.map((call) => call[0]);
-    const stringifyCalls = stringifySpy.mock.calls.length;
+    const encoded = stringifySpy.mock.calls.map(([value]) => value);
     cloneSpy.mockRestore();
     stringifySpy.mockRestore();
 
@@ -1715,9 +2033,10 @@ describe('MongoSplitStateBackingStore', () => {
     // takeSnapshot 克隆一次 live state；persist 完成后没有第二次全量克隆。
     expect(cloneArgs).toHaveLength(1);
     expect(cloneArgs[0]).toBe(again);
-    // 单侧 stringify：4 个实体（1 project + 2 branches + 1 run）+ global rest
-    // 的 compact 字节检查与 diff 各 1 次 ≈ 6。旧实现双侧 stringify 至少 2 倍。
-    expect(stringifyCalls).toBeLessThanOrEqual(8);
+    // 分根字段计数，键名的转义与数 MB 业务内容不再混算。双侧编码或全局二次编码均应失败。
+    expect(encoded.map(v => v?.run?.id ?? v?.id).filter(Boolean).sort()).toEqual(['a', 'b', 'dr-1', 'prd-agent']);
+    expect(encoded.filter(v => v?.sentinel === 'global-cache-hit')).toHaveLength(1);
+    expect(encoded.some(v => v?.customEnv)).toBe(false);
   });
 
   it('recovers dropped changes with a full resync after a failed partial write', async () => {

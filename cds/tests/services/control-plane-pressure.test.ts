@@ -31,6 +31,14 @@ describe('collectControlPlanePressure', () => {
     expect(p.host).toMatchObject({ cores: 18, loadAvg1: 4, loadRatio: 0.22 });
   });
 
+  it('存活历史只读时单独告警，保持正常探测的健康判定', () => {
+    const input = baseInput();
+    input.uptimeMonitor!.historyReadOnly = true;
+    const result = collectControlPlanePressure(input);
+    expect(result.warnings).toEqual([{ level: 'warning', code: 'uptime-history-read-only', message: expect.stringContaining('原文件已保留') }]);
+    expect(result.degraded).toBe(false);
+  });
+
   it('09-08 线上真实数据：load 26.2/18 核 + 探活 24h 停摆 → 两条 critical', () => {
     const p = collectControlPlanePressure(baseInput({
       host: { cores: 18, loadAvg: [26.24, 17.56, 20.57], totalMB: 96_556, freeMB: 33_009 },

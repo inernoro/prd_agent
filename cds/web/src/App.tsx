@@ -1,7 +1,8 @@
 import { loadingSceneForPath } from '@/components/skeletons/loadingScenes';
 import { pageSkeletonForPath } from '@/components/skeletons/PageSkeletons';
 import { Component, lazy, Suspense, useEffect, type ErrorInfo, type ReactNode } from 'react';
-import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import { SurfaceRouter } from '@/components/layout/RouteMotion';
 import { createPortal } from 'react-dom';
 import { reportDashboardRenderError } from '@/lib/client-diagnostics';
 import { ContentLoading } from '@/components/skeletons/ContentLoading';
@@ -268,9 +269,7 @@ function shouldAutoReloadAfterChunkFailure(): boolean {
 export function App(): JSX.Element {
   return (
     <DashboardErrorBoundary>
-      {/* v7_startTransition:路由切换包进 React startTransition —— 懒加载 chunk
-          就绪前保留上一页(不闪骨架),就绪后一次性切换,消除切页卡顿感。 */}
-      <BrowserRouter future={{ v7_startTransition: true }}>
+      <SurfaceRouter>
         <GlobalAgentAccess />
         <Suspense fallback={<RouteFallback />}>
           <Routes>
@@ -316,7 +315,7 @@ export function App(): JSX.Element {
             <Route path="*" element={<Navigate to="/project-list" replace />} />
           </Routes>
         </Suspense>
-      </BrowserRouter>
+      </SurfaceRouter>
     </DashboardErrorBoundary>
   );
 }

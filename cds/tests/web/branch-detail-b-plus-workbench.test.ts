@@ -3,13 +3,14 @@ import path from 'node:path';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { drawerTabs } from '../../web/src/components/branch/drawerTabs.js';
+import { drawerTabs, resolveDrawerTabShortcutIndex } from '../../web/src/components/branch/drawerTabs.js';
 import { isSameCommitSha } from '../../web/src/components/branch/BranchCommitsLedger.js';
 import {
   mergeRuntimeOverrideFields,
   resolveSingleServiceSseOutcome,
 } from '../../web/src/components/branch/BranchServiceMaintenanceBar.js';
 import { OverviewPanel } from '../../web/src/components/branch/OverviewPanel.js';
+import { classifyServiceLogLine, ServiceLogsPanel } from '../../web/src/components/BranchDetailDrawer.js';
 
 const SRC = path.resolve(__dirname, '../../web/src');
 const read = (rel: string): string => fs.readFileSync(path.join(SRC, rel), 'utf8');
@@ -187,5 +188,114 @@ describe('分支详情 B+ 六域工业工作台契约', () => {
     expect(drawer).toContain("if (action === 'deploy')");
     expect(drawer).not.toContain("if (action === 'deploy' || action === 'stop')");
     expect(drawer).toContain('onFocusConsumed={() => setMaintenanceFocusProfileId(null)}');
+  });
+
+  it('日志页签桌面端锁定视窗高度由内部终端滚动，且彻底清除 bg-black 半透明灰泥背景', () => {
+    const drawer = stripComments(read('components/BranchDetailDrawer.tsx'));
+    const activeDeployment = stripComments(read('components/deployment/ActiveDeployment.tsx'));
+
+    expect(drawer).toContain("activeTab === 'logs' ? 'pb-0 md:flex md:flex-col md:overflow-hidden' : 'pb-8'");
+    expect(drawer).toContain("activeTab === 'logs' ? 'flex min-h-full flex-col md:h-full md:min-h-0 md:flex-1' : undefined");
+    expect(drawer).not.toContain('bg-black/35');
+    expect(activeDeployment).not.toContain('bg-black/80');
+    expect(activeDeployment).not.toContain('text-slate-');
+    expect(drawer).toContain('bg-[hsl(var(--code-bg))]');
+    expect(drawer).toContain('text-[hsl(var(--code-fg))]');
+    expect(activeDeployment).toContain('bg-[hsl(var(--code-bg))]');
+    expect(activeDeployment).toContain('text-[hsl(var(--code-fg))]');
+    expect(drawer).toContain('基准容器');
+    expect(drawer).toContain('对照容器');
+  });
+
+  it('ServiceLogsPanel 渲染双主题代码底色、行数统计、异常检出计数与语义高亮', () => {
+    const html = renderToStaticMarkup(
+      createElement(ServiceLogsPanel, {
+        service: { profileId: 'api', containerName: 'cds-main-api', hostPort: 5000, status: 'running' },
+        state: {
+          status: 'ok',
+          profileId: 'api',
+          logs: [
+            '2026-12-16T04:00:01Z INFO Server listening on :5000',
+            '2026-12-16T04:00:02Z WARN Slow query 620ms',
+            '2026-12-16T04:00:03Z ERROR Unhandled exception in /api/chat',
+          ].join('\n'),
+        },
+      }),
+    );
+    expect(html).toContain('bg-[hsl(var(--code-bg))]');
+    expect(html).toContain('共 3 行');
+    expect(html).toContain('检出 2 条异常/警告');
+    expect(html).toContain('仅看异常');
+    expect(html).toContain('自动折行');
+    expect(html).toContain('跳至最新');
+    expect(html).toContain('text-bad');
+    expect(html).toContain('text-[hsl(var(--warn-ink))]');
+    expect(html).toContain('text-[hsl(var(--ok-ink))]');
+  });
+
+  it('页签快捷键兼容 macOS Option 符号输出与 AZERTY Shift 数字行，且双屏对照采用共享顶栏行对齐', () => {
+    expect(
+      resolveDrawerTabShortcutIndex({
+        altKey: true,
+        ctrlKey: false,
+        metaKey: false,
+        shiftKey: false,
+        code: 'Digit1',
+        key: '¡',
+      }),
+    ).toBe(0);
+    expect(
+      resolveDrawerTabShortcutIndex({
+        altKey: true,
+        ctrlKey: false,
+        metaKey: false,
+        shiftKey: true,
+        code: 'Digit4',
+        key: '4',
+      }),
+    ).toBe(3);
+    expect(
+      resolveDrawerTabShortcutIndex({
+        altKey: true,
+        ctrlKey: false,
+        metaKey: false,
+        shiftKey: false,
+        code: 'Digit9',
+        key: '9',
+      }),
+    ).toBeNull();
+    expect(
+      resolveDrawerTabShortcutIndex({
+        altKey: false,
+        ctrlKey: false,
+        metaKey: false,
+        shiftKey: false,
+        code: 'Digit2',
+        key: '2',
+      }),
+    ).toBeNull();
+
+    const drawer = stripComments(read('components/BranchDetailDrawer.tsx'));
+    const css = stripComments(read('index.css'));
+    expect(drawer).toContain('skipNextTabScrollResetRef');
+    expect(drawer).toContain('md:grid-rows-[auto_minmax(0,1fr)_auto_minmax(0,1fr)]');
+    expect(drawer).toContain('lg:grid-rows-[auto_minmax(0,1fr)]');
+    expect(drawer).toContain('enclosingDialog !== panel.parentElement');
+    expect(css).toContain(':where(.cds-branch-detail-drawer)');
+    expect(css).toContain(':not(.font-semibold, .font-bold)');
+  });
+
+  it('结构化日志分级识别兼容各类栈异常头与无空格中文告警，并避免否定句（无异常 / not ready）误判', () => {
+    expect(classifyServiceLogLine('2026-12-16T04:00:00Z INFO 健康检查通过，无异常，0 errors')).toBe('normal');
+    expect(classifyServiceLogLine('2026-12-16T04:00:01Z INFO Upstream worker not ready yet')).toBe('normal');
+    expect(classifyServiceLogLine('System.NullReferenceException: Object reference not set to an instance of an object.')).toBe('error');
+    expect(classifyServiceLogLine('java.lang.NullPointerException: boom')).toBe('error');
+    expect(classifyServiceLogLine('Traceback (most recent call last):')).toBe('error');
+    expect(classifyServiceLogLine('Exception in thread "main"')).toBe('error');
+    expect(classifyServiceLogLine('服务启动失败，无警告')).toBe('error');
+    expect(classifyServiceLogLine('出现警告：连接池接近上限')).toBe('warn');
+    expect(classifyServiceLogLine('2026-12-16T04:00:02Z WARN [MongoPool] Slow query 684ms')).toBe('warn');
+    expect(classifyServiceLogLine('2026-12-16T04:00:03Z ERROR Unhandled exception: Timeout')).toBe('error');
+    expect(classifyServiceLogLine('2026-12-16T04:00:04Z INFO Server listening on :5000')).toBe('ok');
   });
 });

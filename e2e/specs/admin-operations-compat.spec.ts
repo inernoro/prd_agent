@@ -261,9 +261,17 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await expect(requests.getByRole('button')).toHaveCount(2);
     await requests.getByRole('button', { name: /pending-one/ }).click();
     await expect(dialog.getByText('隔离运维请求', { exact: true })).toBeVisible();
+    await expect(dialog.getByText('pending-one', { exact: true })).toBeVisible();
     await dialog.getByRole('button', { name: '稍后处理', exact: true }).click();
     await page.reload();
     await expect(dialog).toContainText('新的隔离运维请求');
+    await expect(dialog).toContainText('共 2 笔待授权');
+    await expect(dialog.getByText('pending-two', { exact: true })).toBeVisible();
+    await dialog.getByRole('button', { name: '稍后处理', exact: true }).click();
+    const afterBatchReads = reads;
+    await expect.poll(() => reads, { timeout: 15000 }).toBeGreaterThanOrEqual(afterBatchReads + 2);
+    await expect(dialog).toHaveCount(0);
+    await page.getByRole('combobox', { name: '当前项目', exact: true }).click({ trial: true });
     expect(pending.every(item => item.status === 'pending')).toBe(true);
     expect(mutations).toEqual(['/api/notices/read-all']);
   });

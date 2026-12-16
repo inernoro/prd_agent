@@ -41,7 +41,16 @@ const INFERRED_DASH = '3 4';
 
 const CHIP_SHADOW = '0 1px 2px hsl(0 0% 0% / .18)';
 /** 卡片外框：与设计稿同一副——圆角 12、1.5px 发丝边，出问题时描成语义色 */
-const chipBox = (p: Pos, ring?: string): CSSProperties => ({ position: 'absolute', left: p.x, top: p.y, width: p.w, height: p.h, boxSizing: 'border-box', borderRadius: 12, border: `1.5px solid ${ring ?? 'hsl(var(--hairline))'}`, boxShadow: CHIP_SHADOW, display: 'flex', alignItems: 'center', gap: 10, padding: '0 12px 0 10px', transition: 'opacity 150ms, box-shadow 150ms' });
+function chipBox(p: Pos, ring?: string): CSSProperties {
+  // 密集关系图的走线槽和树缩进会同时挤窄节点。只收紧内部留白，避免改变连线位置。
+  const narrow = p.w < 150;
+  return {
+    position: 'absolute', left: p.x, top: p.y, width: p.w, height: p.h, boxSizing: 'border-box',
+    borderRadius: 12, border: `1.5px solid ${ring ?? 'hsl(var(--hairline))'}`, boxShadow: CHIP_SHADOW,
+    display: 'flex', alignItems: 'center', gap: narrow ? 6 : 10, padding: narrow ? '0 6px' : '0 12px 0 10px',
+    transition: 'opacity 150ms, box-shadow 150ms',
+  };
+}
 
 /** 卡片内容：徽标 / 名称（+ 旁注）/ 第二行（前缀用等宽）/ 问题数。入口、服务、外部引用共用这一份。 */
 function NodeBody({ compact, badge, badgeBg, badgeInferred, badgeTitle, name, nameTitle, note, sub, mono, pill }: { compact: boolean; badge: string; badgeBg: string; badgeInferred?: boolean; badgeTitle?: string; name: string; nameTitle?: string; note?: string; sub: string; mono?: boolean; pill?: { text: string; tone: 'warn' | 'bad' | 'ok'; title?: string } }): JSX.Element {

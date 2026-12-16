@@ -15,6 +15,17 @@ const topBar = code.slice(code.indexOf('export function TopBar'), code.indexOf('
 const trailing = topBar.slice(topBar.indexOf('<div className="cds-topbar-trailing'), topBar.indexOf('</header>'));
 
 describe('公共顶栏右侧', () => {
+  it('分支工具栏保留常用操作，更多菜单保留管理权限和二次确认', () => {
+    const page = readFileSync(new URL('../../web/src/pages/BranchListPage.tsx', import.meta.url), 'utf8');
+    const controls = readFileSync(new URL('../../web/src/components/branch/BranchLifecycleControls.tsx', import.meta.url), 'utf8');
+    const menu = page.slice(page.indexOf('<BranchLifecycleControls '), page.indexOf('</BranchLifecycleControls>'));
+    expect(menu).toContain('canManage={canManageConsole}');
+    for (const label of ['数据同步', '代码审查', '项目列表']) expect(menu).toContain(label);
+    expect(menu).toMatch(/canManageConsole \? <>[\s\S]*服务拓扑[\s\S]*项目设置[\s\S]*<\/> : null/);
+    expect(controls).toMatch(/更多分支操作[\s\S]*props.children[\s\S]*props.canManage &&[\s\S]*清理所有普通分支/);
+    expect(controls).toContain('确认停止并归档');
+  });
+
   it('有独立的靠右容器，即使页面没有搜索或动作槽也显示全局入口', () => {
     const header = trailing.slice(0, trailing.indexOf('>'));
     expect(header).toMatch(/^<div className="cds-topbar-trailing [^"]*\bml-auto\b[^"]*"/);

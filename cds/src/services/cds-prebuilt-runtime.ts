@@ -19,6 +19,18 @@ import { parseCdsPrebuiltManifest } from './cds-prebuilt.js';
 
 export interface PrebuiltExecResult { stdout: string; stderr: string; exitCode: number }
 
+/** Durations only. A missing stage was not entered, zero means it finished in under a millisecond. */
+export type PrebuiltTimings = Partial<Record<
+  'resolveMs' | 'stageMs' | 'removePreviousMs' | 'pullMs' | 'createMs' | 'distCopyMs' | 'webCopyMs' |
+  'manifestCopyMs' | 'removeMs' | 'manifestCheckMs' | 'webInputMs' | 'swapMs' | 'cleanupMs', number>>;
+
+export async function timePrebuilt<T>(stages: PrebuiltTimings, key: keyof PrebuiltTimings,
+  run: () => Promise<T> | T): Promise<T> {
+  const started = performance.now();
+  try { return await run(); }
+  finally { stages[key] = Math.round(performance.now() - started); }
+}
+
 /**
  * `docker create` 的占位命令。产物镜像 `FROM scratch` 无 CMD/ENTRYPOINT，
  * 不传命令会创建失败（"No command specified"）。该命令永不执行（只 create+cp+rm），
@@ -92,12 +104,13 @@ export async function fetchCdsPrebuilt(
   imageRef: string,
   expectedSha: string,
   stagingRoot: string,
-  opts?: { pullTimeoutMs?: number; webOnly?: boolean },
+  opts?: { pullTimeoutMs?: number; webOnly?: boolean; timings?: PrebuiltTimings },
 ): Promise<PrebuiltFetchOutcome> {
   const { distDir, webDistDir, manifestPath } = prebuiltStagingPaths(stagingRoot);
   const pullTimeoutMs = opts?.pullTimeoutMs ?? 120_000;
+  const stages = opts?.timings ?? {};
   try {
-    await deps.rmrf(stagingRoot);
+    await timePrebuilt(stages, 'stageMs', () => deps.rmrf(stagingRoot));
     if (!opts?.webOnly) deps.mkdirp(distDir);
     deps.mkdirp(webDistDir);
 
@@ -115,16 +128,17 @@ export async function fetchCdsPrebuilt(
       }
       throw new Error(`未确认临时容器 ${name} 已移除，已保留标识供下次清理`);
     };
-    if (name) await removeOwned();
-    const pull = webOnly ? await webExec(`docker pull ${imageRef}`, 5)
-      : await deps.exec(`docker pull ${imageRef}`, { timeout: pullTimeoutMs });
+    if (name) await timePrebuilt(stages, 'removePreviousMs', removeOwned);
+    const pull = await timePrebuilt(stages, 'pullMs', () => webOnly ? webExec(`docker pull ${imageRef}`, 5)
+      : deps.exec(`docker pull ${imageRef}`, { timeout: pullTimeoutMs }));
     if (pull.exitCode !== 0) return { ok: false, reason: `docker pull 失败: ${(pull.stderr || '').slice(0, 200)}` };
 
     // FROM scratch has no default command. The placeholder is never started.
     const createCmd = `docker create ${DOCKER_LOG_LIMIT_FLAGS.join(' ')}${webOnly ? ` --name ${name}` : ''} ${imageRef} ${DOCKER_CREATE_PLACEHOLDER_CMD}`;
     let cid: string | null = null;
     try {
-      const create = webOnly ? await webExec(createCmd, 5) : await deps.exec(createCmd, { timeout: 30_000 });
+      const create = await timePrebuilt(stages, 'createMs', () => webOnly
+        ? webExec(createCmd, 5) : deps.exec(createCmd, { timeout: 30_000 }));
       if (create.exitCode !== 0) return { ok: false, reason: `docker create 失败: ${(create.stderr || '').slice(0, 200)}` };
       cid = parseDockerCreateId(create.stdout);
       if (!cid) return { ok: false, reason: 'docker create 未返回有效容器 id' };
@@ -132,16 +146,18 @@ export async function fetchCdsPrebuilt(
         const command = `docker cp ${cid}:${source} ${dest}`;
         return webOnly ? webExec(command, seconds) : deps.exec(command, { timeout: fullTimeout });
       };
-      const cpDist = webOnly ? undefined : await copy('/dist/.', distDir, 0, 60_000);
-      const cpWeb = await copy('/web-dist/.', webDistDir, 12, 60_000);
+      const cpDist = webOnly ? undefined : await timePrebuilt(stages, 'distCopyMs', () => copy('/dist/.', distDir, 0, 60_000));
+      const cpWeb = await timePrebuilt(stages, 'webCopyMs', () => copy('/web-dist/.', webDistDir, 12, 60_000));
       if ((cpDist && cpDist.exitCode !== 0) || cpWeb.exitCode !== 0) return { ok: false, reason: 'docker cp 解出产物失败' };
-      if ((await copy('/manifest.json', manifestPath, 3, 15_000)).exitCode !== 0) return { ok: false, reason: 'docker cp 解出清单失败' };
+      const cpManifest = await timePrebuilt(stages, 'manifestCopyMs', () => copy('/manifest.json', manifestPath, 3, 15_000));
+      if (cpManifest.exitCode !== 0) return { ok: false, reason: 'docker cp 解出清单失败' };
     } finally {
-      if (webOnly) await removeOwned();
-      else if (cid) await deps.exec(`docker rm -f ${cid}`, { timeout: 15_000 }).catch(() => undefined);
+      if (webOnly) await timePrebuilt(stages, 'removeMs', removeOwned);
+      else if (cid) await timePrebuilt(stages, 'removeMs', () => deps.exec(`docker rm -f ${cid}`, { timeout: 15_000 }).catch(() => undefined));
     }
 
-    const manifest = parseCdsPrebuiltManifest(await deps.readManifest(manifestPath), expectedSha);
+    const manifest = await timePrebuilt(stages, 'manifestCheckMs', async () =>
+      parseCdsPrebuiltManifest(await deps.readManifest(manifestPath), expectedSha));
     if (!manifest) return { ok: false, reason: 'manifest 校验失败（SHA 不符 / schema 非 1 / 缺失）' };
 
     return { ok: true, distDir: opts?.webOnly ? undefined : distDir, webDistDir, manifest };

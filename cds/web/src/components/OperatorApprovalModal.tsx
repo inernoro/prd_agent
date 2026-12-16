@@ -20,7 +20,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { apiRequest, ApiError } from '@/lib/api';
 import { useApprovalWakeup } from '@/hooks/useApprovalWakeup';
-import { nextUnseenApproval, createApprovalPollingGate, type OperatorInbox, type OperatorAlert } from '@/hooks/approvalPolling';
+import { nextUnseenApproval, deferApprovalBatch, createApprovalPollingGate, type OperatorInbox, type OperatorAlert } from '@/hooks/approvalPolling';
 
 interface PendingRequest {
   id: string;
@@ -98,7 +98,7 @@ export function OperatorApprovalModal({ onInboxChange, openRequest }: {
 
   const deferPending = (): void => {
     if (busy) return;
-    if (pending) deferred.current.add(pending.id);
+    deferApprovalBatch(requests, deferred.current);
     setPending(null);
     setActionError('');
   };
@@ -166,7 +166,9 @@ export function OperatorApprovalModal({ onInboxChange, openRequest }: {
             需要你的明确授权
           </DialogTitle>
           <DialogDescription>
-            AI 智能体正在等待你决定是否执行运维操作
+            {requests.length > 1
+              ? `共 ${requests.length} 笔待授权。请核对当前申请编号后再决定。`
+              : 'AI 智能体正在等待你决定是否执行运维操作'}
           </DialogDescription>
         </DialogHeader>
 
@@ -197,8 +199,9 @@ export function OperatorApprovalModal({ onInboxChange, openRequest }: {
                 {meta.label}
               </span>
             </div>
-            <div className="text-xs text-muted-foreground">
+            <div className="flex flex-wrap gap-x-3 gap-y-1 break-all text-xs text-muted-foreground">
               <code className="font-mono">{pending.opId}</code>
+              <span>申请编号 <code className="select-all font-mono">{pending.id}</code></span>
             </div>
             {target ? <p className="mt-2 break-words text-xs" role="note">
               {createDatabase ? '仅创建 SQL Server 数据库' : '审批目标 · ' + target.runtime} · {target.database}{target.port ? ' · 端口 ' + target.port : ''} · 实例 {target.containerId?.slice(0, 12)}
@@ -214,7 +217,7 @@ export function OperatorApprovalModal({ onInboxChange, openRequest }: {
           </div>
 
           <p className="text-xs leading-5 text-muted-foreground">
-            关闭仅收起提醒，不会批准或拒绝。可在信息中心重新选择待批请求。<br />
+            关闭会收起当前这批提醒，不会批准或拒绝。可从信息中心按编号逐笔处理。<br />
             选择「<strong>允许本次</strong>」只放行这一次请求。<br />
             {createDatabase ? '建库仅限本次。建表、写入数据和开放公网访问均不在本次授权范围内。' :
               <>选择「<strong>授权 7 天</strong>」仅放行接下来 7 天内同一发起方、同一操作且参数完全相同的请求。更换目标或 SQL 需要重新批准。</>}
@@ -229,17 +232,17 @@ export function OperatorApprovalModal({ onInboxChange, openRequest }: {
           <Button type="button" variant="outline" onClick={reject} disabled={busy || pendingUnconfirmed}>
             拒绝
           </Button>
-          <Button type="button" variant="default" onClick={() => approve('once')} disabled={busy || pendingUnconfirmed}>
-            允许本次
-          </Button>
           {!createDatabase && <Button
             type="button"
-            variant={pending.opDanger === 'destructive' ? 'destructive' : 'default'}
+            variant={pending.opDanger === 'destructive' ? 'destructive' : 'outline'}
             onClick={() => approve('session')}
             disabled={busy || pendingUnconfirmed}
           >
             授权 7 天
           </Button>}
+          <Button type="button" variant="default" onClick={() => approve('once')} disabled={busy || pendingUnconfirmed}>
+            允许本次
+          </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

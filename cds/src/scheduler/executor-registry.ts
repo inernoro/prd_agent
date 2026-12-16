@@ -3,6 +3,7 @@
  * Tracks heartbeats, selects optimal executor for deployments.
  */
 import os from 'node:os';
+import type { StateSaveHint } from '../infra/state-store/backing-store.js';
 import type { ExecutorNode, ClusterCapacity } from '../types.js';
 import type { StateService } from '../services/state.js';
 import { sameRemoteOwner, remoteIdentity, type RemoteDeploymentOwner } from '../services/remote-deployment-owner.js';
@@ -82,7 +83,7 @@ export class ExecutorRegistry {
     };
 
     this.stateService.setExecutor(node);
-    this.stateService.save();
+    this.stateService.save([{ kind: 'global' }]);
     return node;
   }
 
@@ -289,6 +290,7 @@ export class ExecutorRegistry {
 
     this.stateService.setExecutor(node);
 
+    const changed: StateSaveHint[] = [{ kind: 'global' }];
     // ── Sync heartbeat-reported branches to master state ──
     //
     // For each branch the executor reports, ensure a corresponding entry
@@ -304,6 +306,7 @@ export class ExecutorRegistry {
         || branchId !== existing.remoteDeployment.branchId || executorId !== existing.remoteDeployment.executorId
         || bStatus.remoteDeployment?.revoked || !sameRemoteOwner(existing.remoteDeployment, remoteIdentity(bStatus.remoteDeployment)))) continue;
       if (!existing && bStatus.remoteDeployment) continue;
+      changed.push({ kind: 'branches', id: branchId });
       if (!existing) {
         // Stub entry: minimal metadata so the UI can list + navigate. The
         // executor remains the source of truth for the runtime details.
@@ -311,6 +314,7 @@ export class ExecutorRegistry {
         // 兜底到 legacy project；migrateProjectScoping() 在每次 save 后
         // 还会 sweep 一遍把孤儿引用收回 legacy。
         const legacyProj = this.stateService.getLegacyProject();
+        // A stale preview address is released via updateProject, which records its own project hint.
         this.stateService.addBranch({
           id: branchId,
           projectId: legacyProj?.id ?? 'default',
@@ -347,14 +351,14 @@ export class ExecutorRegistry {
       }
     }
 
-    this.stateService.save();
+    this.stateService.save(changed);
     return true;
   }
 
   /** Remove an executor */
   remove(executorId: string): void {
     this.stateService.removeExecutor(executorId);
-    this.stateService.save();
+    this.stateService.save([{ kind: 'global' }]);
   }
 
   /** Get all executors */
@@ -434,6 +438,7 @@ export class ExecutorRegistry {
     const now = Date.now();
     const executors = this.getAll();
     let changed = false;
+    const updates: StateSaveHint[] = [{ kind: 'global' }];
 
     for (const node of executors) {
       // Embedded master is always healthy — skip entirely.
@@ -460,6 +465,7 @@ export class ExecutorRegistry {
         for (const branchId of node.branches) {
           const entry = this.stateService.getBranch(branchId);
           if (entry && entry.executorId === node.id) {
+            updates.push({ kind: 'branches', id: branchId });
             entry.status = 'error';
             entry.errorMessage = `执行器 ${node.id} 已离线，请重新部署以迁移到其他节点`;
           }
@@ -477,6 +483,6 @@ export class ExecutorRegistry {
       }
     }
 
-    if (changed) this.stateService.save();
+    if (changed) this.stateService.save(updates);
   }
 }
