@@ -5000,9 +5000,12 @@ export function createBranchRouter(deps: RouterDeps): Router {
       for (const event of run.events) {
         if (timedStatuses.has(event.status) && !phases.has(event.status)) phases.set(event.status, event.at);
       }
+      const servingVersionVerified = matchesServingDeployment(branch, run, version,
+        stateService.getProject(branch.projectId || 'default')?.repoPath || branch.worktreePath);
       previewDeployment = {
         id: run.id, commitSha: run.commitSha, status: run.status,
-        servingVersionVerified: matchesServingDeployment(branch, run, version),
+        servingVersionVerified,
+        verifiedImageSha: servingVersionVerified ? confirmedRunningRevisionSha(branch) : undefined,
         phases: Array.from(phases, ([status, at]) => ({ status, at })),
         failure: failure ? { code: failure.code, owner: failure.owner, retryable: failure.retryable, suggestedAction: failure.suggestedAction } : null,
       };

@@ -1411,7 +1411,8 @@ ${v13PanelSource}
     if(deployment==='preparing'||deployment==='building'||deployment==='starting'||deployment==='verifying'
       ||(dispatch&&['building','starting','restarting'].includes(runtimeStatus)))return stage('deploying','正在部署','正在部署','active');
     if(runtimeStatus==='running'&&runningSha===target)return stage('deployed','部署完成','部署完成','done');
-    if(deployment==='running'&&runtimeStatus==='running'&&!runningSha&&facts.previewDeployment.servingVersionVerified===true){
+    if(deployment==='running'&&runtimeStatus==='running'&&facts.previewDeployment.servingVersionVerified===true
+      &&(!runningSha||facts.previewDeployment.verifiedImageSha===runningSha)){
       var verified=stage('deployed','部署完成','部署完成','done','服务镜像与本次部署清单一致，未改动的服务沿用已有镜像。');
       verified.servingVersion=target;
       return verified;

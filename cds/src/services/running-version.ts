@@ -1,3 +1,4 @@
+import { execFile } from 'node:child_process';
 import type { BranchEntry, DeploymentRun, DeploymentVersion } from '../types.js';
 
 /** 只认服务实际运行的提交镜像，分支版本不能证明每个服务都已重启。 */
@@ -30,7 +31,7 @@ export function branchVersionFacts(branch: BranchEntry, version?: DeploymentVers
 
 /** A successful incremental deployment can reuse unchanged images. Verify the
  * entire recorded image set without attributing its commit to every service. */
-export function matchesServingDeployment(branch: BranchEntry, run: DeploymentRun, version?: DeploymentVersion): boolean {
+export function matchesServingDeployment(branch: BranchEntry, run: DeploymentRun, version?: DeploymentVersion, repoPath?: string): boolean {
   if (!version || branch.status !== 'running' || run.status !== 'running' || run.phase !== 'complete' ||
       !run.finishedAt || !run.commitSha || !/^[a-f0-9]{40}$/i.test(run.commitSha) ||
       branch.lastDeploymentRunId !== run.id || branch.currentVersionId !== version.id ||
@@ -48,5 +49,38 @@ export function matchesServingDeployment(branch: BranchEntry, run: DeploymentRun
         service.deployedImage !== profile.artifactImage || !/@sha256:[a-f0-9]{64}$/i.test(profile.artifactImage)) return false;
     if (profile.artifactImage.split('@')[0].endsWith(`:sha-${run.commitSha}`)) hasTarget = true;
   }
-  return hasTarget;
+  if (hasTarget) return true;
+  // A merge may have the exact same tree as the parent used for every image.
+  // A successful run alone is not proof. Never change the actual image SHA.
+  const source = runningCommitSha(branch);
+  return !!(repoPath && source && sameCommittedTree(repoPath, source, run.commitSha));
+}
+
+const trees = new Map<string, { equal: boolean; retryAt: number }>();
+let comparisons = 0;
+
+/** Reads on the badge path are synchronous. Check immutable Git objects in the
+ * background, and keep an unverified state until both trees are available. */
+function sameCommittedTree(root: string, source: string, target: string): boolean {
+  const key = JSON.stringify([root, source, target]);
+  const known = trees.get(key);
+  if (known && known.retryAt > Date.now()) return known.equal;
+  if (comparisons >= 2) return false;
+  const row = { equal: false, retryAt: Infinity };
+  trees.set(key, row);
+  if (trees.size > 512) trees.delete(trees.keys().next().value!);
+  comparisons++;
+  execFile('git', ['--no-replace-objects', '-C', root, 'rev-parse', '--revs-only',
+    source + '^{tree}', target + '^{tree}'], {
+    timeout: 2500, maxBuffer: 2048, env: { ...process.env, GIT_NO_LAZY_FETCH: '1', GIT_TERMINAL_PROMPT: '0' },
+  }, (error, result) => {
+    comparisons--;
+    const hashes = result.trim().split(/\s+/);
+    if (error || hashes.length !== 2 || !hashes.every(h => /^[a-f0-9]{40}$/.test(h))) {
+      row.retryAt = Date.now() + 60_000;
+      return;
+    }
+    row.equal = hashes[0] === hashes[1];
+  });
+  return false;
 }

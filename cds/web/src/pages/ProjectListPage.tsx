@@ -83,6 +83,7 @@ import { RepoSharingConfirmBody, type RepoSharing } from '@/components/project/R
 
 export interface ProjectSummary {
   id: string;
+  iconData?: string;
   slug: string;
   name: string;
   aliasName?: string;
@@ -2008,6 +2009,7 @@ export function ProjectCard({
   const stateTone = paused ? 'text-muted-foreground' : project.cloneStatus === 'error' ? 'text-bad'
     : !isReady ? 'text-warn' : totalOnline > 0 ? 'text-ok' : 'text-muted-foreground';
   const monogram = (project.slug || project.name || project.id).slice(0, 2).toLocaleUpperCase();
+  const [failedIcon, setFailedIcon] = useState<string>();
 
   return (
     <SurfaceCard surfaceId={`project:${project.id}`} detailHref={projectHref(project)}
@@ -2019,7 +2021,11 @@ export function ProjectCard({
         }}
         aria-label={project.kind === 'shared-service' ? `管理 ${title} 共享服务` : `查看 ${title} 的分支`} className="cds-project-card-link">
         <header className="cds-project-card-heading">
-          <span className="cds-project-monogram" aria-hidden>{monogram}</span>
+          <span className="cds-project-monogram" aria-hidden>
+            {project.iconData && project.iconData !== failedIcon && /^data:image\/(?:svg\+xml|png);base64,/.test(project.iconData)
+              ? <img className="size-7 rounded-md object-contain" alt="" decoding="async" src={project.iconData} onError={() => setFailedIcon(project.iconData)} />
+              : monogram}
+          </span>
           <h2 title={project.description ? `${title} · ${project.description}` : title}>{title}</h2>
           {pinned ? <Pin className="cds-project-pin" aria-label="已置顶" /> : null}
           <span className={`cds-project-state ${stateTone}`}><i aria-hidden />{stateLabel}</span>

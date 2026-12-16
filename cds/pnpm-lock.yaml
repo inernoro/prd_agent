@@ -29,6 +29,9 @@ importers:
       oidc-provider:
         specifier: 9.15.0
         version: 9.15.0
+      parse5:
+        specifier: 7.3.0
+        version: 7.3.0
       pg:
         specifier: ^8.23.1
         version: 8.23.1
@@ -75,9 +78,6 @@ importers:
       esbuild:
         specifier: ^0.21.5
         version: 0.21.5
-      parse5:
-        specifier: 7.3.0
-        version: 7.3.0
       tsx:
         specifier: ^4.19.0
         version: 4.21.0
