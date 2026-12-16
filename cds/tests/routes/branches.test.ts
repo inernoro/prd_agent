@@ -1,3 +1,4 @@
+import { webhookCleanupRevision } from '../../src/services/webhook-branch-cleanup.js';
 import { ObservationExecutionError, OperationSlotsBusyError } from '../../src/services/isolated-shell-executor.js';
 import {unitBindMountInspector} from '../helpers/storage-bind-fixture.js';
 import {withStorageImages} from '../helpers/storage-image-mock.js';
@@ -7530,6 +7531,34 @@ describe('Branch Routes', () => {
         .map((event) => event.action);
       expect(actions.indexOf('test.state-flushed')).toBeGreaterThanOrEqual(0);
       expect(actions.indexOf('branch.operation.completed')).toBeGreaterThan(actions.indexOf('test.state-flushed'));
+    });
+
+    it('webhook 在停止后持原版本删除，重新推送、固定或重新启动会使旧请求失效', async () => {
+      const id = 'guarded-delete';
+      stateService.addBranch({
+        id, projectId: 'default', branch: 'feature/guarded-delete',
+        worktreePath: path.join(tmpDir, 'worktrees', id), status: 'running',
+        createdAt: new Date().toISOString(), services: {},
+      });
+      const entry = stateService.getBranch(id)!;
+      const project = stateService.getProject(entry.projectId)!;
+      const revision = webhookCleanupRevision(entry, project);
+      const attempt = () => request(server, 'DELETE', '/api/branches/' + id, undefined, {
+        'X-CDS-Trigger': 'webhook', 'X-CDS-Cleanup-Revision': revision,
+      });
+      expect((await attempt()).status).toBe(409);
+      expect((await request(server, 'POST', '/api/branches/' + id + '/stop')).status).toBe(200);
+      entry.lastPushAt = new Date().toISOString();
+      expect((await attempt()).status).toBe(409);
+      entry.lastPushAt = undefined;
+      entry.pinnedByUser = true;
+      expect((await attempt()).status).toBe(409);
+      expect(stateService.getBranch(id)).toBe(entry);
+      entry.pinnedByUser = false;
+      const result = await attempt();
+      expect(result.status).toBe(200);
+      expect(String(result.body)).toContain('event: complete');
+      expect(stateService.getBranch(id)).toBeUndefined();
     });
 
     it('records branch delete completion only after state flush succeeds', async () => {
