@@ -13,6 +13,15 @@ afterEach(() => {
 });
 
 describe('dashboard api url routing', () => {
+  it('does not repeat an explicit fetch through a transient or alternate route', async () => {
+    setLocationHostname('cds.example.com');
+    const fetchMock = vi.fn().mockResolvedValue(new Response('', { status: 503 }));
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(apiRequest('/api/remote-branches?project=p&force=true', { retryTransient: false }))
+      .rejects.toMatchObject({ status: 503 });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it.each([401, 403, 429, 503])('keeps final HTTP %i, diagnostic and request id after an unreadable 503', async status => {
     vi.useFakeTimers();
     setLocationHostname('cds.example.com');

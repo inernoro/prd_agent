@@ -1,3 +1,4 @@
+import { ObservationExecutionError } from '../services/isolated-shell-executor.js';
 import { startupTimingSnapshot } from '../services/startup-timing.js';
 import {assertConfigOnlyInfraStorage,planFreshCatalogInfra,assertFreshLegacyVolumesAbsent,type FreshInfraPlan} from '../services/fresh-catalog-storage-plan.js';
 import {ProfileStorageProvisionService,profileStorageBranchIdentity} from '../services/profile-storage-provision.js';
@@ -5545,7 +5546,29 @@ export function createBranchRouter(deps: RouterDeps): Router {
   const REMOTE_FETCH_CACHE_MS = 5 * 60 * 1000;
   const remoteFetchCache = new Map<string, number>(); // repoRoot → lastFetchedAt
 
+  // 只合并同项目、同仓库正在进行的本地读取。先逐请求鉴权，不缓存结果或合并显式 fetch。
+  const SEP = '<SEP>';
+  const refsInFlight = new Map<string, Promise<{ stdout: string; defaultBranch: string | null } | null>>();
+  async function readRemoteRefs(repoRoot: string) {
+    const options = { cwd: repoRoot, executionLane: 'observation' as const, timeout: 5000 };
+    const format = [
+      '%(refname:lstrip=3)', '%(committerdate:iso8601)',
+      '%(authorname)', '%(subject)',
+    ].join(SEP);
+    const result = await shell.exec(
+      `git for-each-ref --sort=-committerdate --format="${format}" refs/remotes/origin`, options,
+    );
+    if (result.exitCode !== 0) return null;
+    const head = await shell.exec('git symbolic-ref --short refs/remotes/origin/HEAD', options);
+    return {
+      stdout: result.stdout,
+      defaultBranch: head.exitCode === 0 ? head.stdout.trim().replace(/^origin\//, '') || null : null,
+    };
+  }
+
   router.get('/remote-branches', async (req, res) => {
+    let stage: 'fetch' | 'local_refs' = 'fetch';
+    let fetched = false;
     try {
       const projectKey = (req as { cdsProjectKey?: { projectId: string } }).cdsProjectKey;
       const projectId = resolveProjectIdParam(req.query.project) ?? projectKey?.projectId;
@@ -5566,7 +5589,6 @@ export function createBranchRouter(deps: RouterDeps): Router {
       const lastFetchedAt = remoteFetchCache.get(repoRoot) || 0;
       const cacheValid = now - lastFetchedAt < REMOTE_FETCH_CACHE_MS;
 
-      let fetched = false;
       if (!noFetch && (forceFetch || !cacheValid)) {
         const auth = await gitAuthForRepo(repoRoot);
         const fetchResult = await shell.exec(
@@ -5587,25 +5609,20 @@ export function createBranchRouter(deps: RouterDeps): Router {
         fetched = true;
       }
 
-      const SEP = '<SEP>';
-      const format = [
-        '%(refname:lstrip=3)', '%(committerdate:iso8601)',
-        '%(authorname)', '%(subject)',
-      ].join(SEP);
-
-      const result = await shell.exec(
-        `git for-each-ref --sort=-committerdate --format="${format}" refs/remotes/origin`,
-        { cwd: repoRoot },
-      );
-
-      let defaultBranch: string | null = null;
-      const headResult = await shell.exec(
-        'git symbolic-ref --short refs/remotes/origin/HEAD',
-        { cwd: repoRoot, timeout: 5_000 },
-      );
-      if (headResult.exitCode === 0) {
-        defaultBranch = headResult.stdout.trim().replace(/^origin\//, '') || null;
+      stage = 'local_refs';
+      const key = JSON.stringify([projectId, repoRoot]);
+      // 主动刷新必须读到本次 fetch 之后的引用，不能接到更早的读取上。
+      const active = !fetched && refsInFlight.get(key);
+      const pending = active || readRemoteRefs(repoRoot);
+      if (!active) refsInFlight.set(key, pending);
+      const result = await pending.finally(() => {
+        if (refsInFlight.get(key) === pending) refsInFlight.delete(key);
+      });
+      if (!result) {
+        res.status(500).json({ error: 'remote_refs_read_failed', stage, fetched, message: '本地 Git 引用读取失败，请检查项目仓库状态。' });
+        return;
       }
+      const { defaultBranch } = result;
       if (project && defaultBranch && project.gitDefaultBranch !== defaultBranch) {
         stateService.updateProject(project.id, { gitDefaultBranch: defaultBranch });
       }
@@ -5627,6 +5644,17 @@ export function createBranchRouter(deps: RouterDeps): Router {
         cachedAt: fetched ? now : cacheValid ? lastFetchedAt : null,
       });
     } catch (err) {
+      if (err instanceof ObservationExecutionError && ['capacity', 'deadline', 'unavailable'].includes(err.code)) {
+        const busy = err.code === 'capacity';
+        const source = stage === 'fetch' ? 'CDS 拉取任务' : 'CDS 本地引用查询';
+        res.setHeader('Retry-After', '1');
+        res.status(503).json({
+          error: busy ? 'remote_refs_busy' : 'remote_refs_unavailable', stage, fetched,
+          retryable: stage === 'local_refs' || busy,
+          message: `${source}${busy ? '繁忙' : err.code === 'deadline' ? '超时' : '暂不可用'}，请稍后重试。`,
+        });
+        return;
+      }
       res.status(500).json(logPayloadForHumanView(req, { error: (err as Error).message }));
     }
   });
