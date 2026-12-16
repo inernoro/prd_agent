@@ -1,4 +1,5 @@
 import http from 'node:http';
+import type { Socket } from 'node:net';
 import type { ExecResult, IShellExecutor } from '../types.js';
 import { ObservationExecutionError, OperationSlotsBusyError } from './isolated-shell-executor.js';
 
@@ -28,7 +29,7 @@ export const expectedSpaPaths = ['/project-list', '/branch-list', '/cds-settings
 
 // Each value is elapsed time from the same client start, never a wall clock.
 // Missing phases are unobserved, not a verdict on a particular service.
-const marks = ['assignedMs', 'connectedMs', 'sentMs', 'enteredMs', 'finishedMs'] as const;
+const marks = ['assignedMs', 'connectedMs', 'sentMs', 'acceptedMs', 'enteredMs', 'finishedMs'] as const;
 type Stages = Partial<Record<typeof marks[number], number>>;
 // A streamed response can deliver headers before the server finishes writing.
 // Link only numeric snapshots while in flight. No request or socket is retained.
@@ -69,12 +70,22 @@ export class RouteProbeTiming {
     mark: (phase: typeof marks[number]) => void;
   }>();
 
-  observe(req: http.IncomingMessage, res: http.ServerResponse): void {
-    if (!this.active.size || req.method !== 'GET') return;
-    const peer = req.socket.remoteAddress;
+  private match(socket: Socket) {
+    if (!this.active.size) return;
+    const peer = socket.remoteAddress;
     if (peer !== '127.0.0.1' && peer !== '::ffff:127.0.0.1') return;
-    const slot = this.active.get(req.socket.remotePort ?? 0);
-    if (!slot || req.socket.localPort !== slot.port || req.url !== slot.path) return;
+    const slot = this.active.get(socket.remotePort ?? 0);
+    return slot && socket.localPort === slot.port ? slot : undefined;
+  }
+
+  accepted(socket: Socket): void {
+    this.match(socket)?.mark('acceptedMs');
+  }
+
+  observe(req: http.IncomingMessage, res: http.ServerResponse): void {
+    if (req.method !== 'GET') return;
+    const slot = this.match(req.socket);
+    if (!slot || req.url !== slot.path) return;
     slot.mark('enteredMs');
     res.once('finish', () => slot.mark('finishedMs'));
   }
@@ -100,12 +111,19 @@ export class RouteProbeTiming {
     req.once('close', stop);
     req.once('socket', client => {
       mark('assignedMs');
-      const connected = () => {
-        if (stopped) return;
-        mark('connectedMs');
+      // On loopback Node may accept before it emits the client connect event.
+      // If the OS hasn't assigned a port yet, try again on connect.
+      const register = () => {
+        if (stopped || key) return;
         key = client.localPort;
         // Saturation drops only optional correlation. Never queue or skip a probe.
         if (key && this.active.size < 64) this.active.set(key, slot);
+      };
+      register();
+      const connected = () => {
+        if (stopped) return;
+        mark('connectedMs');
+        register();
       };
       if (client.connecting) client.once('connect', connected);
       else connected();
@@ -150,6 +168,32 @@ export function probeRouteHttp(port: number, path: RouteTiming['path'], timing?:
     });
     req.end();
   });
+}
+
+/** Give the incoming dashboard its first deep check before the periodic fan-out.
+ * No dependency on a supervisor being present. A missing or failed check never
+ * suppresses the first round, and shutdown can cancel a scheduled start. */
+export function scheduleHandoffMonitor(intervalMs: number, start: (reason: 'ready' | 'deadline') => void) {
+  let pending = true;
+  let next: NodeJS.Immediate | undefined;
+  const run = (reason: 'ready' | 'deadline') => {
+    if (!pending) return;
+    cancel();
+    start(reason);
+  };
+  const limit = setTimeout(() => run('deadline'), Math.min(6000, intervalMs / 2));
+  limit.unref();
+  function cancel() {
+    pending = false;
+    clearTimeout(limit);
+    if (next) clearImmediate(next);
+  }
+  return {
+    ready() {
+      if (pending && !next) next = setImmediate(() => run('ready'));
+    },
+    cancel,
+  };
 }
 
 interface Probe {

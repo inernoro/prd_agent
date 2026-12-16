@@ -692,6 +692,8 @@ export interface ServerDeps {
    * /healthz 据此暴露「探活循环是否停摆」——2026-09-08 前它卡死 24 小时无人知晓。
    */
   uptimeMonitor?: { getCycleHealth(): UptimeCycleHealth } | null;
+  routeProbeTiming?: RouteProbeTiming;
+  onLocalDashboardReady?: () => void;
   /** 离机审计熔断状态（healthz 暴露） */
   offhostAudit?: { breakerState(): OffHostAuditBreakerState } | null;
 }
@@ -2521,7 +2523,7 @@ export function createServer(deps: ServerDeps): express.Express {
   // The forwarder already strips `/_cds`; direct master traffic must do the
   // same before body parsing/routing, otherwise Express falls through to the
   // React SPA and returns HTML for an API request.
-  const routeTiming = new RouteProbeTiming();
+  const routeTiming = deps.routeProbeTiming ?? new RouteProbeTiming();
   app.use((req, res, next) => {
     routeTiming.observe(req, res);
     const url = req.url || '';
@@ -2811,6 +2813,9 @@ export function createServer(deps: ServerDeps): express.Express {
     const localStartupProbe = req.query.probe === 'routes'
       && ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress ?? '')
       && !req.headers['x-forwarded-for'] && !req.headers.forwarded;
+    if (localStartupProbe && overallOk && deps.onLocalDashboardReady) {
+      res.once('finish', deps.onLocalDashboardReady);
+    }
     if (process.env.CDS_PUBLIC_HEALTH_DETAILS !== '1' && !localStartupProbe) {
       res.status(overallOk ? 200 : 503).json({ ok: overallOk, port: deps.config.masterPort });
       return;
