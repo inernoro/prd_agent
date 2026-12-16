@@ -5829,6 +5829,7 @@ app.MapPost("/gw/pools/migrate-to-models", async (
 
             var physical = await gwModels.Find(fb.And(
                 fb.Eq("TenantId", tenantId),
+                fb.Ne("ManualRoutingOnly", true),
                 fb.Or(
                     fb.Eq("ModelName", memberModelId),
                     fb.Eq("Name", memberModelId),

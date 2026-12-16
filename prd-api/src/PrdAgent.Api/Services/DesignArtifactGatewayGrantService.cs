@@ -81,9 +81,6 @@ public sealed class DesignArtifactGatewayGrantService : IDesignArtifactGatewayGr
             throw new TaskExecutionAdmissionException("TASK_EXECUTION_NOT_ADMITTED",
                 "本次设计任务没有获得执行许可，已停止模型调用；请重新明确提交操作。");
         using var taskExecutionScope = TaskExecutionContext.Enter(TaskExecutionContext.ForRun(run.TaskPermitId, run.Id));
-        if (caller == AppCallerRegistry.Admin.WebHosting.QuickCreationGenerate
-            && TaskExecutionContext.Current?.Lease is { } currentLease)
-            await UpgradeQueuedCallerAsync(_gateway.Database, _configuration, run, currentLease, ct);
         using var admissionRequest = new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/gw/v1/responses");
         await _taskAuthorizer.AuthorizeOutboundAsync(admissionRequest, caller, new GatewayRequestContext
         {
