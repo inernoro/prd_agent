@@ -7581,9 +7581,17 @@ describe('Branch Routes', () => {
         operationEvents.push({ action: 'test.state-flushed', branchId: 'flush-delete' });
       };
 
+      const save = vi.spyOn(stateService, 'save');
       const del = await request(server, 'DELETE', '/api/branches/flush-delete');
       expect(del.status).toBe(200);
       expect(stateService.getBranch('flush-delete')).toBeUndefined();
+      // The intent and final removal must both remain durable without an unscoped save.
+      const writes = save.mock.calls.map(([hints]) => hints);
+      expect(writes.every(hints => hints?.length)).toBe(true);
+      const branchWrites = writes.filter(hints => hints?.some(h => h.kind === 'branches' && h.id === 'flush-delete'));
+      expect(branchWrites).toHaveLength(2);
+      expect(branchWrites[1]).toEqual(expect.arrayContaining([{ kind: 'global' }, { kind: 'activityLogs' }]));
+      save.mockRestore();
 
       const actions = operationEvents
         .filter((event) => event.branchId === 'flush-delete')
