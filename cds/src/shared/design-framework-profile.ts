@@ -902,12 +902,10 @@ function normalizeStoredProfile(raw: Record<string, unknown>, fallback: DesignFr
     topBarPills: asArr(rawLive?.topBarPills, fallback.livePreview.topBarPills),
     workspaceRows: asArr(rawLive?.workspaceRows, fallback.livePreview.workspaceRows),
     screenshots:
-      fallback.id === 'FW-CDS-UI' && fallback.livePreview.screenshots?.length
-        ? fallback.livePreview.screenshots
-        : rawLive && 'screenshots' in rawLive
-          ? Array.isArray(rawLive.screenshots)
-            ? (rawLive.screenshots as LiveSystemShot[])
-            : undefined
+      Array.isArray(rawLive?.screenshots) && rawLive.screenshots.length > 0
+        ? (rawLive.screenshots as LiveSystemShot[])
+        : rawLive && 'screenshots' in rawLive && rawLive.screenshots === null
+          ? undefined
           : fallback.livePreview.screenshots,
   };
 

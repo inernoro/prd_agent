@@ -1019,6 +1019,47 @@ describe('CDS V3 four-system design framework & custom permission contract', () 
     expect(llmgwOverviewHtml).toContain('GenerationDetailsDrawer');
     expect(llmgwOverviewHtml).not.toContain('fw2-browser-dots');
 
+    // Historical revisions with explicit screenshots preserve their frozen snapshot, while omitted screenshots fall back to builtin CDS_LIVE_SHOTS
+    const cdsFw = afterWs.frameworks.find(f => f.id === 'FW-CDS-UI')!;
+    const pinnedWithShot = resolveFrameworkProfile(cdsFw, {
+      version: 1,
+      title: 'CDS 历史快照',
+      sourceCommit: '1f5abd00c5f371eed56dbd1fc3a0e9c17b581f8d',
+      at: '2026-12-13T00:00:00.000Z',
+      by: 'steward',
+      material: {
+        tokens: {
+          profile: {
+            id: 'FW-CDS-UI',
+            livePreview: {
+              capturedCommit: '1f5abd00',
+              screenshots: [{ id: 'hist-shot-1', title: '历史版本实拍', sub: '归档基准', alt: '历史实拍', uri: 'data:image/webp;base64,AAAA' }],
+            },
+          },
+        },
+      },
+    });
+    expect(pinnedWithShot.livePreview.screenshots?.[0]?.id).toBe('hist-shot-1');
+
+    const latestWithoutEmbeddedShots = resolveFrameworkProfile(cdsFw, {
+      version: 6,
+      title: 'CDS 最新快照',
+      sourceCommit: 'a7961e7ba506194c5ccddc6dc8b58808df2afa34',
+      at: '2026-12-16T11:00:00.000Z',
+      by: 'steward',
+      material: {
+        tokens: {
+          profile: {
+            id: 'FW-CDS-UI',
+            livePreview: {
+              capturedCommit: 'a7961e7b',
+            },
+          },
+        },
+      },
+    });
+    expect(latestWithoutEmbeddedShots.livePreview.screenshots?.[0]?.title).toBe('CDS 控制台首页（白天）');
+
     // Dedicated IMP workspace with only FW-FIELD-MOBILE renders only IMP's framework without MAP/CDS/LLMGW tabs or synergy table
     const impCanvasHtml = renderToStaticMarkup(
       createElement(
