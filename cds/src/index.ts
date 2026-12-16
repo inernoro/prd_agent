@@ -4199,7 +4199,8 @@ const removeExpiredLifecycleBranch = async (id: string): Promise<void> => {
     lease?.assertCurrent('archive retirement before state removal');
     stateService.appendActivityLog(branch.projectId, { type: 'branch-deleted', branchId: id, branchName: branch.branch,
       actor: 'janitor', note: '归档保留30天到期，已回收本分支容器及工作区；未触碰共享基础设施' });
-    stateService.removeBranch(id); stateService.save(); await stateService.flush();
+    stateService.removeBranch(id);
+    await stateService.flush();
   } catch (error) { finalStatus = 'failed'; throw error; }
   finally { completeBackgroundBranchOperation(lease, finalStatus); }
 };

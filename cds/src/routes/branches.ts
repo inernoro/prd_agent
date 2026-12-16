@@ -4003,6 +4003,11 @@ export function createBranchRouter(deps: RouterDeps): Router {
     lease?.assertCurrent(step);
   }
 
+  // 成功删除时 removeBranch 已提交分支本身。部分失败仍可能留下容器归档、活动日志或数据库台账。
+  function saveBranchCleanupRecords(): void {
+    stateService.save([{ kind: 'global' }, { kind: 'activityLogs' }]);
+  }
+
   async function persistBranchCancellation(entry: Pick<BranchEntry, 'id' | 'projectId'>, lease: BranchOperationLease | null | undefined): Promise<void> {
     await (deploymentRunService || new DeploymentRunService(stateService)).persistBranchCancellation(entry.projectId || 'default', entry.id, lease);
   }
@@ -6756,7 +6761,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
     }
 
     if (removed.length > 0) {
-      stateService.save();
+      saveBranchCleanupRecords();
       for (const item of removed) {
         branchEvents.emitEvent({
           type: 'branch.removed',
@@ -13130,7 +13135,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
       entry.lastStoppedAt = deleteStartedAt;
       entry.lastStopSource = trigger === 'webhook' ? 'system' : 'cds';
       entry.lastStopReason = `删除分支流程已开始：${deleteReason}`;
-      stateService.save();
+      stateService.save([{ kind: 'branches', id }]);
     } catch (err) {
       entry.status = previousDeleteIntent.status;
       entry.deleting = undefined;
@@ -13234,7 +13239,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
           // 丢弃失败：库还在、分支没了——如实转孤儿条目，别让它顶着一个已删分支的「活跃」标签
           try {
             stateService.upsertDbLedgerEntry({ ...derived, status: 'orphaned', orphanedAt: new Date().toISOString(), updatedAt: new Date().toISOString(), note: `删分支时丢弃失败：${(err as Error).message}` });
-            stateService.save();
+            saveBranchCleanupRecords();
           } catch { /* 记账尽力而为 */ }
           serverEventLogStore?.record({
             category: 'container', severity: 'warn', source: 'branch-delete', action: 'branch.delete.derived-db-drop-failed',
@@ -13309,7 +13314,6 @@ export function createBranchRouter(deps: RouterDeps): Router {
       await containerService.removeBranchNetwork(id, entry.replacementNetworks).catch(() => { /* best-effort */ });
       stateService.removeLogs(id);
       stateService.removeBranch(id);
-      stateService.save();
       const deleteStateFlushTimeoutMs = getDeleteStateFlushTimeoutMs();
       const flushResult = await Promise.race([
         stateService.flush().then(() => 'flushed' as const).catch((err) => {
@@ -13487,7 +13491,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
           entry.lastStoppedAt = previousDeleteIntent.lastStoppedAt;
           entry.lastStopSource = previousDeleteIntent.lastStopSource;
           entry.lastStopReason = previousDeleteIntent.lastStopReason;
-          stateService.save();
+          stateService.save([{ kind: 'branches', id }, { kind: 'activityLogs' }, { kind: 'global' }]);
           await stateService.flush();
           sendSSE(res,'error',{code:'storage_retained_branch_delete_refused',message:'执行器保留了私有存储，主节点保留原分支配置；请改用停止。'});
           return;
@@ -21765,7 +21769,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
           completeBranchOperation(branchOperationLease, branchOperationFinalStatus);
         }
       }
-      stateService.save();
+      saveBranchCleanupRecords();
       const protectedSuffix = skippedProtected.length > 0
         ? `，已保护 ${skippedProtected.length} 个分支（${skippedProtected.map((n) => `${n.branchName}:${n.reasonText}`).join('、')}）`
         : '';
@@ -21967,7 +21971,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
 
       const cleaned = cleanedOrphans.length;
 
-      stateService.save();
+      saveBranchCleanupRecords();
       sendSSE(res, 'complete', {
         message: `已清理 ${cleaned} 个孤儿分支`
           + (skippedProtected.length > 0 ? `，已保护 ${skippedProtected.length} 个分支` : '')
