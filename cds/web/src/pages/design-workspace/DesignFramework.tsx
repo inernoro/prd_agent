@@ -3007,7 +3007,9 @@ function Artboard00Home({
 }) {
   const [copiedCli, setCopiedCli] = useState(false);
   const [copiedColor, setCopiedColor] = useState('');
-  const [activePin, setActivePin] = useState<string>('');
+  const [pinnedPin, setPinnedPin] = useState<string>('');
+  const [hoveredPin, setHoveredPin] = useState<string>('');
+  const activePin = hoveredPin || pinnedPin;
   const [stageTheme, setStageTheme] = useState<'light' | 'dark'>('light');
   const [stageView, setStageView] = useState<'mockup' | 'shots'>('mockup');
   const [selectedShotId, setSelectedShotId] = useState<string>('');
@@ -3469,9 +3471,16 @@ function Artboard00Home({
                   type="button"
                   className="fw2-anatomy-tile"
                   data-active={activePin === item.pin || undefined}
-                  onMouseEnter={() => setActivePin(item.pin)}
-                  onMouseLeave={() => setActivePin(prev => (prev === item.pin ? '' : prev))}
-                  onClick={() => setActivePin(prev => (prev === item.pin ? '' : item.pin))}
+                  aria-pressed={pinnedPin === item.pin}
+                  onMouseEnter={() => setHoveredPin(item.pin)}
+                  onMouseLeave={() => setHoveredPin(prev => (prev === item.pin ? '' : prev))}
+                  onClick={() => {
+                    setPinnedPin(prev => {
+                      const next = prev === item.pin ? '' : item.pin;
+                      if (!next) setHoveredPin('');
+                      return next;
+                    });
+                  }}
                 >
                   <div className="fw2-btn-row" style={{ justifyContent: 'space-between', width: '100%' }}>
                     <span className="fw2-pin-badge">{item.pin}</span>

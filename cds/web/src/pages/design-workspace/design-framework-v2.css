@@ -2212,7 +2212,6 @@
       .fw2-skeleton-bento-2,
       .fw2-desktop-bento,
       .fw2-map-bento,
-      .fw2-cds-proj-grid,
       .fw2-lg-work-split
     ) {
     grid-template-columns: minmax(0, 1fr);
@@ -3558,6 +3557,40 @@
   width: calc(10.5 * var(--u));
   height: calc(10.5 * var(--u));
   flex: none;
+}
+
+@media (max-width: 899px) {
+  :is(.fw2-shell, .fw2-single-track, .fw2-scroll-track)
+    :is(.fw2-cds-real-shell, .fw2-lg-real-shell, .fw2-map-paper-shell) {
+    aspect-ratio: auto;
+  }
+  :is(.fw2-shell, .fw2-single-track, .fw2-scroll-track) .fw2-cds-proj-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: auto;
+  }
+}
+
+@media (max-width: 760px) {
+  :is(.fw2-shell, .fw2-single-track, .fw2-scroll-track) .fw2-cds-real-shell:not([data-compact='true']) > * {
+    --u: 0.0625rem;
+    font-size: 0.75rem;
+  }
+  :is(.fw2-shell, .fw2-single-track, .fw2-scroll-track) .fw2-cds-rail-btn {
+    width: auto;
+    flex: 0 0 auto;
+    padding: 0.25rem 0.5rem;
+  }
+  :is(.fw2-shell, .fw2-single-track, .fw2-scroll-track) .fw2-cds-proj-grid {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto;
+  }
+  :is(.fw2-shell, .fw2-single-track, .fw2-scroll-track)
+    :is(.fw2-cds-topbar, .fw2-cds-topbar-actions, .fw2-cds-inv-head, .fw2-cds-filterbar, .fw2-cds-toolbar-right) {
+    flex-wrap: wrap;
+  }
+  :is(.fw2-shell, .fw2-single-track, .fw2-scroll-track) .fw2-cds-search-slot {
+    width: 100%;
+  }
 }
 
 /* ============================================================================
