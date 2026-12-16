@@ -23,7 +23,11 @@ it('only a verified incremental manifest may stand in for a missing uniform comm
   expect(delivery(retained, 'b'.repeat(40), 'running')).toMatchObject({ phase: 'deployed', servingVersion: commitSha });
   expect(delivery(retained, 'c'.repeat(40), 'running').phase).toBe('await_deploy');
   expect(delivery({ ...retained, ciImageStatus: 'failed' }, 'b'.repeat(40), 'running').phase).toBe('build_failed');
-  expect(delivery({ ...retained, ciTargetSha: 'c'.repeat(40) }, 'b'.repeat(40), 'running').phase).toBe('pushed');
+  const next = 'c'.repeat(40);
+  const pushed = { ...retained, githubCommitSha: next, targetCommitSha: next };
+  expect(delivery(pushed, 'b'.repeat(40), 'running')).toMatchObject({ target: next, phase: 'pushed' });
+  expect(delivery({ ...pushed, ciTargetSha: next }, 'b'.repeat(40), 'running'))
+    .toMatchObject({ target: next, phase: 'await_deploy' });
   expect(delivery({ ...retained, previewDeployment: { commitSha, status: 'starting' } },
     'b'.repeat(40), 'running').phase).toBe('deploying');
   expect(delivery(facts, null, 'error').phase).toBe('deploy_failed');
