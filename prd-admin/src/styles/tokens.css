@@ -892,6 +892,7 @@
   /* 首页与阅读区用山野白。工作页加深一档，白卡靠底色分组。 */
   --bg-paper: #FAF9F6;
   --bg-base: #F1F0EC;
+  --app-backdrop: var(--bg-base);
   --bg-elevated: #EDECE9;
   --bg-card: #FEFEFD;
   --bg-card-hover: rgba(26, 26, 31, 0.04);
@@ -1280,6 +1281,11 @@
 
 [data-theme="light"] .kb-store-card h3 {
   font-weight: 700;
+}
+
+/* 根画布也跟随首页，移动浏览器弹性滚动时不露出启动黑底。 */
+html[data-theme="light"]:has(.map-home) {
+  --app-backdrop: var(--bg-paper);
 }
 
 /* 首页外壳和挂到 body 的移动首页弹层共用山野白。 */

@@ -347,9 +347,9 @@ function PeerSyncBadge({ store, compact = false }: { store: DocumentStore | Docu
     store.peerSyncNodeName ? `对端：${store.peerSyncNodeName}` : '',
     store.peerSyncLastResult || '',
   ].filter(Boolean).join('\n');
-  const color = isError ? 'rgba(252,165,165,0.96)' : 'rgba(252,211,77,0.96)';
-  const background = isError ? 'rgba(239,68,68,0.10)' : 'rgba(245,158,11,0.12)';
-  const borderColor = isError ? 'rgba(239,68,68,0.30)' : 'rgba(245,158,11,0.35)';
+  const color = isError ? 'var(--semantic-danger-text)' : 'var(--semantic-warning-text)';
+  const background = isError ? 'var(--semantic-danger-soft)' : 'var(--semantic-warning-soft)';
+  const borderColor = isError ? 'var(--semantic-danger-border)' : 'var(--semantic-warning-border)';
   if (compact) {
     // 卡片右上角走「安静状态图标」：纯图标 + tooltip，不做成按钮盒——
     // 状态与动作分离，右上角不再一排方块互相打架（2026-07-16 用户反馈）

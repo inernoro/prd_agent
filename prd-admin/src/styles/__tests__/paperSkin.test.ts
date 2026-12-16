@@ -44,6 +44,14 @@ describe('纸张皮肤', () => {
     expect(offenders, '改用 rounded-* 或 var(--radius-*)').toEqual([]);
   });
 
+  it('浅色主题就绪后，启动页底色让位给实际页面的底色', () => {
+    const html = readFileSync(resolve(SRC, '../index.html'), 'utf8');
+    const css = readFileSync(resolve(SRC, 'styles/tokens.css'), 'utf8');
+    expect(html).toContain('background-color: var(--app-backdrop, #0a0a0c)');
+    expect(css).toContain('--app-backdrop: var(--bg-base)');
+    expect(css).toContain('--app-backdrop: var(--bg-paper)');
+  });
+
   it('首页山野白、工作页浅暖灰，卡片比工作页亮', () => {
     const tokens = readFileSync(resolve(SRC, 'styles/tokens.css'), 'utf8');
     const light = tokens.slice(tokens.indexOf('[data-theme="light"] {'));
