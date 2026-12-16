@@ -101,6 +101,7 @@ export class SchedulerService {
   private hasStartupMemoryPressure?: (limitMB: number, requestedWakeMB?: number) => boolean;
   private deferredWake?: { slug: string; memoryMB: number; expiresAt: number };
   private memoryCapacity: PreviewMemoryCapacity | null = null;
+  private displayRead?: Promise<PreviewMemoryCapacity | null>;
   /** slug → epoch ms of last persisted touch, used to throttle save() */
   private lastPersistedTouch = new Map<string, number>();
   private activitySource?: { read: () => Promise<unknown>; isProbe: (fingerprint: string) => boolean; masterStartedAt: number };
@@ -187,6 +188,7 @@ export class SchedulerService {
   setResourcePressureProvider(provider: NonNullable<SchedulerService['pressure']>): void { this.pressure = provider; }
   setMemoryCapacityProvider(provider: NonNullable<SchedulerService['memoryCapacityProvider']>,
     hasStartupMemoryPressure?: NonNullable<SchedulerService['hasStartupMemoryPressure']>): void {
+    this.displayRead = undefined;
     this.memoryCapacityProvider = provider;
     this.hasStartupMemoryPressure = hasStartupMemoryPressure;
   }
@@ -205,6 +207,28 @@ export class SchedulerService {
       { projectPaused: this.stateService.getProject(branch.projectId || 'default')?.paused })) return demand.memoryMB;
     this.deferredWake = undefined;
     return undefined;
+  }
+
+  /**
+   * Both dashboards share a single pending observation. Return unknown on timeout and
+   * keep that answer until the underlying read settles, without accumulating waiters.
+   * Actual admission and cooling always obtain their own unmodified reading below.
+   */
+  readDisplayCapacity(): Promise<PreviewMemoryCapacity | null> {
+    const provider = this.memoryCapacityProvider;
+    if (!provider) return Promise.resolve(null);
+    if (this.displayRead) return this.displayRead;
+    const shared = new Promise<PreviewMemoryCapacity | null>(resolve => {
+      const timer = setTimeout(() => resolve(null), 200);
+      const finish = (value: PreviewMemoryCapacity | null) => {
+        clearTimeout(timer);
+        if (this.displayRead === shared) this.displayRead = undefined;
+        resolve(value);
+      };
+      Promise.resolve().then(() => provider()).then(finish, () => finish(null));
+    });
+    this.displayRead = shared;
+    return shared;
   }
 
   async refreshMemoryCapacity(): Promise<PreviewMemoryCapacity | null> {
@@ -667,15 +691,15 @@ export class SchedulerService {
   }
 
   /** A health read needs one occupancy pass, no pins, protection details or cold inventory. */
-  getHealthSummary() {
+  getHealthSummary(capacity = this.memoryCapacity) {
     return { enabled:this.isEnabled(), maxHotBranches:this.maxHot(), idleTTLSeconds:this.config.idleTTLSeconds,
-      hotCount:this.getHotBranches().length, memoryCapacity:this.memoryCapacityProvider ? this.memoryCapacity : undefined };
+      hotCount:this.getHotBranches().length, memoryCapacity:this.memoryCapacityProvider ? capacity : undefined };
   }
 
   /**
    * Return a serializable snapshot for the Dashboard / API.
    */
-  getSnapshot(): SchedulerSnapshot {
+  getSnapshot(capacity = this.memoryCapacity): SchedulerSnapshot {
     const all = this.stateService.getAllBranches();
     const hot = this.getHotBranches()
       .map(b => ({
@@ -699,7 +723,7 @@ export class SchedulerService {
         current: this.hotIds().size,
         max: this.memoryCapacityProvider ? null : this.maxHot(),
       },
-      memoryCapacity: this.memoryCapacityProvider ? this.memoryCapacity : undefined,
+      memoryCapacity: this.memoryCapacityProvider ? capacity : undefined,
       resourcePressure: this.observedPressure,
       occupancy: all.map(b => this.occupancy(b)),
       protections: all.flatMap(branch => {

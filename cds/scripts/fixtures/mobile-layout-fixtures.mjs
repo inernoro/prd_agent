@@ -314,6 +314,16 @@ const PREFIX = [
   })],
   [/^\/api\/branches\/([^/]+)\/service-graph$/, (url) => serviceGraph(
     decodeURIComponent(url.pathname.split('/')[3] || 'fixture-branch-alpha'))],
+  [/^\/api\/branches\/[^/]+\/activity-logs$/, ({ pathname }) => {
+    const row = branches.find(({ id }) => id === pathname.split('/')[3]);
+    if (!row) return null;
+    const logs = [{
+      id: `${row.id}:created`, type: 'branch-created', at: row.createdAt,
+      branchId: row.id, branchName: row.branch, actor: 'fixture',
+      note: `已创建 ${row.branch} 预览分支`,
+    }];
+    return { branchId: row.id, logs, total: logs.length };
+  }],
   [/^\/api\/branches\/[^/]+\/references$/, () => ({ references: [] })],
   [/^\/api\/branches\/[^/]+\/replica-loadtests$/, () => ({ runs: [] })],
   [/^\/api\/branches\/[^/]+\/web-entry-config$/, () => ({ config: null })],

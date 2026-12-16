@@ -125,6 +125,13 @@ export function analyzeChangeImpact(changedPaths: string[]): ChangeImpactResult 
   };
 }
 
+// 仅供 CDS 自更新使用。逐项列出不参与构建或运行的浏览器验收脚本。
+// 不按文件名后缀放行，scripts 也包含运维和运行时代码。
+export const CDS_WEB_CHECKS: readonly string[] = Object.freeze([
+  'cds/scripts/mobile-layout-smoke.mjs',
+  'cds/scripts/fixtures/mobile-layout-fixtures.mjs',
+]);
+
 /**
  * Phase A 新增(2026-05-08):判断改动是否纯前端 — 全部落在 cds/web/src/**
  * 之内,不涉及任何后端代码或重启触发器。命中此路径的 self-update / force-sync
@@ -133,7 +140,7 @@ export function analyzeChangeImpact(changedPaths: string[]): ChangeImpactResult 
  * 浏览器下次刷新自动拿新 hash bundle 体感 0 停机。
  *
  * 判定条件(全部满足才返回 true):
- * 1. impact.needsRestart === false (没有 RESTART_PATTERN 命中)
+ * 1. 没有需要重启的变更，明确登记的浏览器验收文件除外
  * 2. 至少有一个 cds/web/src/** 改动(否则纯文档,doc-only 路径已处理)
  * 3. 没有任何 cds/src/** 后端代码改动(后端不变才能不重启)
  *
@@ -143,7 +150,8 @@ export function analyzeChangeImpact(changedPaths: string[]): ChangeImpactResult 
  * - 混合 cds/web + cds/src → 走原 hot-reload 路径(esbuild + 重启)
  */
 export function isWebOnlyChange(impact: ChangeImpactResult, changedPaths: string[]): boolean {
-  if (impact.needsRestart) return false;
+  if (impact.needsRestart && (!impact.restartTriggers.length ||
+      impact.restartTriggers.some(t => !CDS_WEB_CHECKS.includes(t.path)))) return false;
   if (changedPaths.length === 0) return false;
 
   // 必须至少有一个 cds/web/src/** 改动(纯文档场景由 doc-only 路径接住)

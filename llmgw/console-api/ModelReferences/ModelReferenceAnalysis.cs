@@ -181,6 +181,18 @@ public static class ModelReferenceAnalysis
                         && (doc.GetValue("IsDefaultForType", false) == BsonBoolean.True || doc.GetValue("DefaultForAppCallerCodes", new BsonArray()) is BsonArray { Count: > 0 }))
                         Finding("DefaultForAppCallerCodes", "blocked", "MOVE_DEFAULT_AND_CLAIMS_THROUGH_AUTHORIZED_GATEWAY_FIRST");
                     break;
+                case "caller-bindings":
+                    // 专线锚定确切的物理记录和公开名，不跟随共享线路迁移；解绑后才允许下线。
+                    if (!string.IsNullOrEmpty(source.LogicalId) && source.LogicalId != m.Target.LogicalId
+                        && PublicMatch(source, Text(doc, "DedicatedPublicId")))
+                        Finding("DedicatedPublicId", "blocked", "MOVE_CALLER_BINDING_THROUGH_GATEWAY_FIRST");
+                    if (string.IsNullOrEmpty(source.LogicalId) && !string.IsNullOrEmpty(source.PhysicalModelId)
+                        && source.PhysicalModelId == Text(doc, "DedicatedModelId"))
+                        Finding("DedicatedModelId", "blocked", "MOVE_CALLER_BINDING_THROUGH_GATEWAY_FIRST");
+                    foreach (var leaf in Leaves(doc).Where(x => !x.Path.StartsWith("Dedicated", StringComparison.Ordinal)))
+                        if (leaf.Value.IsString && Matches(source, leaf.Value.AsString))
+                            Finding(leaf.Path, "excluded", "INACTIVE_LEGACY_METADATA_RUNTIME_AUTHORITY_CHECKED_SEPARATELY");
+                    break;
                 case "inactive":
                     foreach (var leaf in Leaves(doc)) if (leaf.Value.IsString && Matches(source, leaf.Value.AsString))
                         Finding(leaf.Path, "excluded", "INACTIVE_LEGACY_METADATA_RUNTIME_AUTHORITY_CHECKED_SEPARATELY");

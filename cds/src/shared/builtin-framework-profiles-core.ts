@@ -3,13 +3,13 @@ import { CDS_LIVE_SHOTS } from './cds-live-shots.js';
 import type { ColorSwatchSpec, DesignFrameworkProfile } from './design-framework-profile.js';
 
 const CDS_PRIMARY: ColorSwatchSpec[] = [
-  { name: '主色 炽橙', cssVar: '--primary', lightHex: '#E8620A', darkHex: '#FF7A33', use: '唯一主按钮、激活页签底线、焦点环', contrast: '配深/白字 >= 7.1:1' },
-  { name: '主色 按下态', cssVar: '--primary-hover', lightHex: '#CC5305', darkHex: '#FF6214', use: '主按钮悬停与按下反馈', contrast: '实测 >= 6.8:1' },
-  { name: '主色 浅底', cssVar: '--primary-soft', lightHex: '#FDF0E6', darkHex: '#2E190B', use: '下一步卡左标浅底、选中微染色', contrast: '配深橙墨 >= 5.4:1' },
-  { name: '强调 琥珀棕', cssVar: '--primary-ink', lightHex: '#B34806', darkHex: '#FF945C', use: '浅底可点击链接与步骤高亮号', contrast: '双主题 >= 5.2:1' },
+  { name: '主色 炽橙', cssVar: '--primary', lightHex: '#F26D0D', darkHex: '#FF7A33', use: '唯一主按钮（配深墨字）、激活页签底线、焦点环', contrast: '配深墨字 >= 7.8:1' },
+  { name: '主色 按下态', cssVar: '--primary-hover', lightHex: '#E3640B', darkHex: '#FF6214', use: '主按钮悬停与按下反馈', contrast: '实测 >= 7.2:1' },
+  { name: '主色 浅底', cssVar: '--primary-soft', lightHex: '#FCEEE3', darkHex: '#2E190B', use: '下一步卡左标浅底、选中微染色', contrast: '配深橙墨 >= 5.4:1' },
+  { name: '强调 琥珀棕', cssVar: '--primary-ink', lightHex: '#B34B0E', darkHex: '#FF945C', use: '选中导航轨图标与竖条、浅底可点击主色字', contrast: '双主题 >= 5.5:1' },
 ];
 const CDS_NEUTRAL: ColorSwatchSpec[] = [
-  { name: '工作区底色', cssVar: '--surface-base', lightHex: '#F9F5F0', darkHex: '#0D0F12', use: '控制台主工作区底层背景', contrast: '基准背景层' },
+  { name: '工作区底色', cssVar: '--surface-base', lightHex: '#F8F5F2', darkHex: '#0D0F13', use: '内嵌圆角暖纸主工作区 .cds-main 底色', contrast: '基准工作区层' },
   { name: '抬升卡片层', cssVar: '--surface-raised', lightHex: '#FFFFFF', darkHex: '#181B20', use: '规范画板、卡片、顶栏与弹窗', contrast: '较底色提亮一档' },
   { name: '发丝分隔线', cssVar: '--hairline', lightHex: '#DFD7CF', darkHex: '#272B34', use: '卡片 1px 外边与横线表行分隔', contrast: '克制不抢正文' },
   { name: '控件强描边', cssVar: '--hairline-strong', lightHex: '#C2B7AC', darkHex: '#3A404D', use: '输入框、次按钮与步进器描边', contrast: '边界清晰' },
@@ -25,7 +25,7 @@ const CDS_SEMANTIC: ColorSwatchSpec[] = [
   { name: '进行中', cssVar: '--info', lightHex: '#0288C5', darkHex: '#5CA3E6', softLightHex: '#EBF6FC', softDarkHex: '#132436', use: '待评审、正在实施、交接运行中', contrast: '浅底深字 >= 6.2:1' },
 ];
 const CDS_SPECIAL: ColorSwatchSpec[] = [
-  { name: '凹陷内嵌层', cssVar: '--surface-sunken', lightHex: '#F1EAE3', darkHex: '#080A0D', use: '搜索槽、代码块、分段底座、骨架屏（亮色仍为浅底）', contrast: '内嵌静音层' },
+  { name: '外框凹陷层', cssVar: '--surface-sunken', lightHex: '#EEE8E3', darkHex: '#090B0E', use: '顶栏与左侧图标轨 L 形外框底色、代码块凹陷层', contrast: '外框静音层' },
   { name: '代码块文字', cssVar: '--code-fg', lightHex: '#2E231D', darkHex: '#D8DCE6', use: 'CLI 命令、哈希与日志文本色', contrast: '配浅/深槽 >= 11:1' },
   { name: '弹窗半透遮罩', cssVar: '--border', lightHex: '#DDD4CA', darkHex: '#2A2C32', use: '模态框边界与分隔衬线', contrast: '聚焦前景弹窗' },
   { name: '拓扑序列蓝', cssVar: '--series-2', lightHex: '#0288C5', darkHex: '#0288C5', use: '监控趋势序列，与状态四色严格隔离', contrast: '色觉安全 ΔE >= 20' },
@@ -62,9 +62,9 @@ export const FW_CDS_UI_PROFILE: DesignFrameworkProfile = {
     kind: 'cds-real',
     capturedCommit: 'a7961e7b',
     capturedAt: '实拍同步自 CDS 正式控制台 /project-list',
-    accentHex: '#E8620A',
-    bgDarkHex: '#0D0F12',
-    bgLightHex: '#F9F5F0',
+    accentHex: '#F26D0D',
+    bgDarkHex: '#0D0F13',
+    bgLightHex: '#F8F5F2',
     railItems: ['项目', '发布', '任务', '报告', '监控', '审查', '规划', '设计'],
     topBarBreadcrumb: 'CDS / 项目',
     topBarPills: ['主用 CDS', '通知铃铛'],

@@ -102,6 +102,25 @@ describe('analyzeChangeImpact', () => {
 });
 
 describe('isWebOnlyChange (Phase A 零停机前端更新判定)', () => {
+  const checks = ['cds/scripts/mobile-layout-smoke.mjs', 'cds/scripts/fixtures/mobile-layout-fixtures.mjs'];
+  const release = [...checks, 'cds/tests/web/api-url.test.ts', 'cds/tests/web/branch-first-read.browser.test.ts',
+    'cds/web/src/lib/api.ts', 'changelogs/2026-12-16_cds-branch-entry-recovery.md',
+    'changelogs/2026-12-16_cds-branch-log-smoke.md'];
+
+  it('重放 #2382 的七个文件，仅在 CDS 网页更新判定中允许随版验收脚本', () => {
+    const impact = analyzeChangeImpact(release);
+    expect(impact.needsRestart).toBe(true); // 其他项目的通用判断不改变
+    expect(isWebOnlyChange(impact, release)).toBe(true);
+    expect(isWebOnlyChange(analyzeChangeImpact(checks), checks)).toBe(false);
+  });
+
+  it.each(['cds/scripts/boot-smoke.mjs', 'cds/scripts/mobile-layout-smoke.mjs ',
+    'cds/scripts/fixtures/other.mjs', 'cds/src/services/anything.ts', 'cds/exec_cds.sh',
+    'cds/web/package.json', 'cds/web/vite.config.ts'])('混入 %s 仍需常规更新', path => {
+    const list = [...release, path];
+    expect(isWebOnlyChange(analyzeChangeImpact(list), list)).toBe(false);
+  });
+
   it('纯前端文件改动 → web-only', () => {
     const paths = [
       'cds/web/src/pages/BranchListPage.tsx',

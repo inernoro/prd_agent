@@ -935,6 +935,19 @@ export class DesignWorkspaceService {
     return signoffs;
   }
 
+  async frameworksSnapshot(
+    projectId: string,
+    actor: DesignActor,
+  ): Promise<Pick<DesignWorkspace, 'projectId' | 'frameworks' | 'frameworkGovernance'>> {
+    requireProjectRead(actor);
+    const state = await this.feedbackState(projectId);
+    return {
+      projectId,
+      frameworks: structuredClone([...state.frameworks.values()]),
+      ...(state.frameworkGovernance ? { frameworkGovernance: structuredClone(state.frameworkGovernance) } : {}),
+    };
+  }
+
   async workspace(projectId: string, actor: DesignActor, projection?: DesignWorkspaceRead): Promise<DesignWorkspace> {
     requireProjectRead(actor);
     const state = await this.feedbackState(projectId);

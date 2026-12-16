@@ -1963,7 +1963,9 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
         }
       }
     }
-    this.save();
+    // Mongo uses the live branch id set to detect deletion. Keep the caller's staged logs,
+    // default branch and orphaned monitor state. Address release saves its project separately.
+    this.save([{ kind: 'branches', id }, { kind: 'global' }, { kind: 'activityLogs' }]);
     return orphaned;
   }
 

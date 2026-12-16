@@ -322,6 +322,61 @@ describe('MongoSplitStateBackingStore', () => {
     expect(samples().at(-1)).toEqual(full);
   });
 
+  it.each(['normal', 'pending-partial', 'pending-full'] as const)('persists branch removal and its related state without dropping %s writes', async mode => {
+    const handle = new FakeSplitHandle(), store = new MongoSplitStateBackingStore(handle);
+    await store.init();
+    const seed = emptyState();
+    const at = '2026-07-21T00:00:00.000Z';
+    seed.projects = [{ id: 'prd-agent', slug: 'prd-agent', name: 'PRD' } as Project];
+    seed.branches.b = { id: 'b', projectId: 'prd-agent', branch: 'feature/remove', worktreePath: '/unused',
+      status: 'idle', createdAt: at, services: {} };
+    seed.branches.other = { ...seed.branches.b, id: 'other', branch: 'feature/other' };
+    seed.defaultBranch = 'b';
+    seed.deploymentRuns = { keep: makeRun('keep', 'other') };
+    seed.githubWebhookDeliveries = [makeDelivery('prior', at)];
+    store.save(seed); await store.flush();
+    const state = new StateService('/tmp/cds-remove-unused/state.json', undefined, store);
+    state.load();
+    state.updateProject('prd-agent', { previewAddresses: {
+      'feature/remove': { customSubdomain: 'retiring' }, 'feature/other': { customSubdomain: 'unchanged' },
+    } });
+    for (const branchId of ['b', 'other']) {
+      state.upsertUptimeMonitor({ id: branchId, name: branchId, kind: 'health-json', enabled: true,
+        projectId: 'prd-agent', boundBranchId: branchId, url: 'https://service.test/health', createdAt: at, updatedAt: at });
+    }
+    state.getState().logs.b = [];
+    state.save(); await state.flush();
+    const clones = vi.spyOn(globalThis, 'structuredClone');
+    try {
+      if (mode !== 'normal') {
+        state.getBranch('other')!.status = 'running';
+        state.save(mode === 'pending-full' ? undefined : [{ kind: 'branches', id: 'other' }]);
+      }
+      state.appendActivityLog('prd-agent', { type: 'branch-deleted', branchId: 'b', branchName: 'feature/remove', actor: 'test' });
+      state.removeLogs('b');
+      expect(state.removeBranch('b')).toEqual(['b']);
+      await state.flush();
+      expect(clones.mock.calls.filter(([v]) => v === state.getState())).toHaveLength(mode === 'pending-full' ? 1 : 0);
+      clones.mockRestore();
+      const reopened = new MongoSplitStateBackingStore(handle); await reopened.init();
+      try {
+        const durable = reopened.load()!;
+        expect(durable.branches.b).toBeUndefined();
+        expect(durable.branches.other.status).toBe(mode === 'normal' ? 'idle' : 'running');
+        expect(durable.defaultBranch).toBeNull();
+        expect(durable.logs.b).toBeUndefined();
+        const project = durable.projects!.find(p => p.id === 'prd-agent')!;
+        expect(project.previewAddresses).toEqual({ 'feature/other': { customSubdomain: 'unchanged' } });
+        expect(project.previewAddressAudit?.at(-1)).toMatchObject({ branchId: 'b', action: 'release' });
+        expect(durable.uptimeMonitors?.b).toBeUndefined();
+        expect(durable.uptimeMonitors?.other?.boundBranchId).toBe('other');
+        expect(durable.activityLogs?.['prd-agent']?.at(-1)).toMatchObject({ type: 'branch-deleted', branchId: 'b' });
+        expect(durable.deploymentRuns?.keep.branchId).toBe('other');
+        expect(durable.githubWebhookDeliveries?.[0]?.id).toBe('prior');
+      } finally { await reopened.close(); }
+    } finally { clones.mockRestore(); await store.close(); }
+  });
+
   it.each(['touch-only', 'pending-global-hint', 'pending-full'] as const)('scheduler access persists only its branch while preserving %s work', async mode => {
     const handle = new FakeSplitHandle(), store = new MongoSplitStateBackingStore(handle);
     await store.init();

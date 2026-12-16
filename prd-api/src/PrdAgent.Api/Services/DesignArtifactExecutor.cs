@@ -42,21 +42,18 @@ internal sealed record DesignArtifactModelSelection(string? ModelPoolId, string?
 {
     internal DesignArtifactLlmRequestPolicy? Policy { get; init; }
 
-    private const string DesignAstraModel = "gpt-6.3-astra";
-    internal const string QuickCreationDefaultModel = "map-quick-creation-openai-gpt-6.3-astra";
+    internal const string QuickCreationDefaultModel = "gpt-6.3-astra";
+    // 仅迁移旧快照和旧环境配置，保留当时的审计记录。上游由网关按调用方确定。
+    private const string LegacyQuickCreationId = "map-quick-creation-openai-gpt-6.3-astra";
 
-    // 通用 Astra 池可混用供应商。快速创作只选专用逻辑模型，不改变其他业务的默认池。
-    internal static string QuickCreationModelFor(string? configured)
-    {
-        var model = CurrentDesignModel(configured?.Trim());
-        return string.IsNullOrEmpty(model) || string.Equals(model, DesignAstraModel, StringComparison.OrdinalIgnoreCase)
-            ? QuickCreationDefaultModel : model;
-    }
+    internal static string QuickCreationModelFor(string? configured) =>
+        CurrentDesignModel(configured?.Trim()) is { Length: > 0 } model && model != "gpt-5.6-sol"
+            ? model : QuickCreationDefaultModel;
 
-    // 迁移仅影响新建和重做的设计任务，历史记录保留当时实际使用的型号。
     internal static string? CurrentDesignModel(string? model) =>
         string.Equals(model?.Trim(), "gpt-6.2-sol", StringComparison.OrdinalIgnoreCase)
-            ? DesignAstraModel : model;
+        || string.Equals(model?.Trim(), LegacyQuickCreationId, StringComparison.OrdinalIgnoreCase)
+            ? QuickCreationDefaultModel : model;
 
     internal static DesignArtifactLlmRequestPolicy CaptureForNewRun(IConfiguration configuration)
     {
@@ -77,7 +74,7 @@ internal sealed record DesignArtifactModelSelection(string? ModelPoolId, string?
         {
             if (model.ModelPoolId != null || Text(section["PinnedModelId"]) != null || Text(section["PinnedPlatformId"]) != null)
                 throw new DesignArtifactModelUnavailableException();
-            model = model with { Model = DesignAstraModel };
+            model = model with { Model = QuickCreationDefaultModel };
         }
         var strictText = section["RequireDeclaredParameters"];
         if (strictText != null && !bool.TryParse(strictText, out _)) throw InvalidPolicy();
@@ -117,7 +114,7 @@ internal sealed record DesignArtifactModelSelection(string? ModelPoolId, string?
 
     internal static async Task<DesignArtifactLlmRequestPolicy> CaptureForWebPageAsync(
         IConfiguration configuration, IModelResolver? resolver, string? modelOptionId, string operation, CancellationToken ct,
-        string? configuredDefault = null)
+        string? configuredDefault = null, bool quickCreation = false)
     {
         var policy = CaptureForNewRun(configuration);
         var selectedId = string.IsNullOrWhiteSpace(modelOptionId) ? null : CurrentDesignModel(modelOptionId);
@@ -125,12 +122,13 @@ internal sealed record DesignArtifactModelSelection(string? ModelPoolId, string?
         if (resolver is null || selectedId is { Length: > 200 })
             throw new DesignArtifactModelUnavailableException();
 
-        var caller = WebPageCaller(operation);
+        var caller = quickCreation && operation == DesignArtifactOperations.Generate
+            ? AppCallerRegistry.Admin.WebHosting.QuickCreationGenerate : WebPageCaller(operation);
         if (selectedId is null && !string.IsNullOrWhiteSpace(configuredDefault))
         {
             var route = await resolver.ResolveMetadataAsync(caller, ModelTypes.Chat, CurrentDesignModel(configuredDefault), ct: ct);
             if (!route.Success || string.IsNullOrWhiteSpace(route.LogicalModelPublicId)
-                || (configuredDefault == QuickCreationDefaultModel && route.LogicalModelPublicId != configuredDefault))
+                || (quickCreation && route.LogicalModelPublicId != CurrentDesignModel(configuredDefault)))
                 throw new DesignArtifactModelUnavailableException();
             selectedId = CurrentDesignModel(route.LogicalModelPublicId);
         }
@@ -151,6 +149,13 @@ internal sealed record DesignArtifactModelSelection(string? ModelPoolId, string?
     {
         if (run.LlmRequestPolicy is not { } snapshot) return Resolve(configuration); // legacy：只读、不回填
         Validate(snapshot);
+        // 发布前已入队的任务可能仍携带旧标识，只更新执行副本，保留原始记录。
+        if (run.QuickCreation != null && snapshot.ModelPoolId == null && snapshot.PinnedModelId == null
+            && snapshot.PinnedPlatformId == null && !string.IsNullOrWhiteSpace(snapshot.Model))
+        {
+            var current = QuickCreationModelFor(snapshot.Model);
+            if (current != snapshot.Model) snapshot = snapshot.WithModel(current);
+        }
         return new(snapshot.ModelPoolId, snapshot.Model) { Policy = snapshot };
     }
 
@@ -314,9 +319,7 @@ public sealed class MapGatewayDesignArtifactExecutor : IDesignArtifactExecutor
         var expectedModel = selection.ForMapClient();
         var knowledgeChars = run.KnowledgeReferences.Sum(x => x.Content.Length)
                              + (run.UploadedSources?.Sum(x => x.Content.Length) ?? 0);
-        var caller = run.Operation == DesignArtifactOperations.Edit
-            ? AppCallerRegistry.Admin.WebHosting.EditHtml
-            : AppCallerRegistry.Admin.WebHosting.GenerateHtml;
+        var caller = DesignArtifactGatewayGrantService.CallerFor(run);
         var requestId = Guid.NewGuid().ToString("N");
         var documentChars = (currentHtml?.Length ?? 0) + knowledgeChars;
         var systemPrompt = DesignArtifactPromptBuilder.BuildSystemPrompt(run.Operation);

@@ -748,7 +748,6 @@ export function createExecutorRouter(deps: ExecutorRouterDeps): Router {
       try { await containerService.removeBranchNetwork(branchId, entry.replacementNetworks); } catch { /* ok */ }
       stateService.removeLogs(branchId);
       stateService.removeBranch(branchId);
-      stateService.save();
       res.json({ message: `Branch "${branchId}" deleted` });
     } catch (err) {
       res.status(500).json({ error: (err as Error).message });

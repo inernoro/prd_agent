@@ -210,6 +210,8 @@ import { selfCheckAuth, SELF_CHECK_HEADER } from './services/self-check-auth.js'
 
 // performance.now() includes Node startup and evaluation of static dependencies.
 logStartupStage('module-load', 0);
+// 尽早区分启动期间真实的事件循环阻塞和可并行的异步等待。模块加载独立计时。
+startMainThreadDiagnostics();
 const configPath = process.argv[2] || undefined;
 const config = loadConfig(configPath);
 
@@ -2245,6 +2247,23 @@ config.storageInstanceId = await restoreWithPools({
     return stateService.ensureStorageInstanceId(config.storageInstanceId);
   },
 });
+// 必须先读取已落盘的全局配置。文件预读和后续写入共享同一个最终目录，
+// 其他服务仍在原有位置才应用目录覆盖。
+const customEnv = stateService.getCustomEnv();
+const uptimeConfig = uptimeConfigFromEnv(config.repoRoot, customEnv.CDS_REPO_ROOT);
+async function prepareUptimeHistory() {
+  if (config.mode === 'executor') return;
+  const started = performance.now();
+  const result = await UptimeMonitorService.prepareHistory(uptimeConfig);
+  logStartupStage('uptime-history-restore', started);
+  return result;
+}
+
+// 工作池和状态库都已就绪。分片主控可在初始化诊断与认证时预读独立文件。
+// 提前观察拒绝，避免后续模块初始化期间出现未处理拒绝。接管前等待下方同一个 promise，错误仍会传播。
+const preloadedHistory = rawStorageMode === 'mongo-split' ? prepareUptimeHistory() : undefined;
+void preloadedHistory?.catch(() => {});
+
 const acceptanceResourceRoot = path.resolve(process.env.CDS_RESOURCE_ROOT || '/var/lib/cds-resource-lifecycle');
 const ownedResourceLifecycle = new OwnedResourceLifecycle({ shell, instanceId: config.storageInstanceId,
   journal: stateService.resourceRetirementJournal(config.storageInstanceId, 'tasks'),
@@ -2623,7 +2642,6 @@ logStartupStage('auth-store', authStartedAt);
 // ── Apply custom env overrides to config ──
 // Users set these in CDS custom env vars (UI),
 // but config.ts only reads process.env at startup. Merge them here.
-const customEnv = stateService.getCustomEnv();
 if (customEnv.ROOT_DOMAINS && !config.rootDomains?.length) config.rootDomains = parseCsv(customEnv.ROOT_DOMAINS);
 if (customEnv.SWITCH_DOMAIN && !config.switchDomain) config.switchDomain = customEnv.SWITCH_DOMAIN;
 if (customEnv.MAIN_DOMAIN && !config.mainDomain) config.mainDomain = customEnv.MAIN_DOMAIN;
@@ -2816,18 +2834,9 @@ async function detectWorkloadCgroup() {
   return result;
 }
 
-const uptimeConfig = uptimeConfigFromEnv(config.repoRoot);
-async function prepareUptimeHistory() {
-  if (config.mode === 'executor') return;
-  const started = performance.now();
-  const result = await UptimeMonitorService.prepareHistory(uptimeConfig);
-  logStartupStage('uptime-history-restore', started);
-  return result;
-}
-
-// 读取历史和探测 cgroup 不依赖静态站点，在恢复站点期间即可启动。全部结束后才接管监听。
+// 复用预读，非分片模式仍与运行态恢复并行。所有恢复完成后才允许接管。
 const [memoryRecovery, cg, preparedHistory] = await Promise.all([
-  recoverReservations(), detectWorkloadCgroup(), prepareUptimeHistory(),
+  recoverReservations(), detectWorkloadCgroup(), preloadedHistory ?? prepareUptimeHistory(),
 ]);
 if (memoryRecovery.confirmedFinished || memoryRecovery.retained) console.log(
   `  [deployment-memory] 批量核验已结束 ${memoryRecovery.confirmedFinished} 项历史预约，恢复 ${memoryRecovery.retained} 项待确认预约`,
@@ -4199,7 +4208,8 @@ const removeExpiredLifecycleBranch = async (id: string): Promise<void> => {
     lease?.assertCurrent('archive retirement before state removal');
     stateService.appendActivityLog(branch.projectId, { type: 'branch-deleted', branchId: id, branchName: branch.branch,
       actor: 'janitor', note: '归档保留30天到期，已回收本分支容器及工作区；未触碰共享基础设施' });
-    stateService.removeBranch(id); stateService.save(); await stateService.flush();
+    stateService.removeBranch(id);
+    await stateService.flush();
   } catch (error) { finalStatus = 'failed'; throw error; }
   finally { completeBackgroundBranchOperation(lease, finalStatus); }
 };
@@ -5846,8 +5856,6 @@ function stateStorageLabel(): string {
 
 // 事件循环延迟采样（2026-09-08）：/healthz 的 pressure.eventLoop 数据源。
 startEventLoopLagMonitor();
-// 主线程诊断（2026-10-08）：卡顿归因、分段计时、GC。只读，见 routes/cds-system-diagnostics.ts。
-startMainThreadDiagnostics();
 
 // ── Master server (dashboard + API on masterPort) ──
 // serverDeps 保留引用：uptimeMonitor 在下面才构造，建好后回填给 /healthz 用。

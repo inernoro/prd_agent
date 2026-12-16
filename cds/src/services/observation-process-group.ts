@@ -83,6 +83,12 @@ export async function findObservationOwners(owner: string): Promise<Array<{ pid:
     const entries = (await readdir('/proc')).filter(name => /^\d+$/.test(name));
     const inspect = async (name: string) => {
       try {
+        // Linux 僵尸的 cmdline 一定为空。大量未收走的子进程会把两轮归属
+        // 核对变成数万次异步空读取。只分片直读内核的小 stat，活进程的
+        // 命令行仍异步读取。命中独立归属字段后再取一次当前进程组。
+        const status = readFileSync(`/proc/${name}/stat`, 'utf8');
+        const end = status.lastIndexOf(')');
+        if (end >= 0 && status[end + 2] === 'Z') return;
         if (!(await readFile(`/proc/${name}/cmdline`, 'utf8')).split('\0').includes(owner)) return;
         const stat = await readFile(`/proc/${name}/stat`, 'utf8');
         const fields = stat.slice(stat.lastIndexOf(')') + 2).split(/\s+/);
@@ -92,6 +98,7 @@ export async function findObservationOwners(owner: string): Promise<Array<{ pid:
       }
     };
     for (let index = 0; index < entries.length; index += PROC_BATCH) {
+      if (index) await yieldToIO();
       await Promise.all(entries.slice(index, index + PROC_BATCH).map(inspect));
     }
     return found;
