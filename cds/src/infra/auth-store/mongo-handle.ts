@@ -173,6 +173,13 @@ export class RealAuthMongoHandle implements IAuthMongoHandle {
   private readonly databaseName: string;
   private readonly connectTimeoutMs: number;
 
+  /** The identity service shares the verified replica-set client and its write concern. */
+  static fromConnectedDatabase(db: Db): RealAuthMongoHandle {
+    const handle = new RealAuthMongoHandle({ uri: '', databaseName: db.databaseName });
+    handle.db = db;
+    return handle;
+  }
+
   constructor(opts: AuthMongoHandleOptions) {
     this.uri = opts.uri;
     this.databaseName = opts.databaseName ?? 'cds_auth_db';
@@ -180,7 +187,7 @@ export class RealAuthMongoHandle implements IAuthMongoHandle {
   }
 
   async connect(): Promise<void> {
-    if (this.client) return;
+    if (this.db) return;
     // 失败必须复位（Codex PR #1275 七轮 P2，与状态库两个 handle 同一个坑）：
     // 先赋值再 await connect()，一旦连接失败，client 已挂在实例上而 db 为空 ——
     // 下一次 connect() 被 `if (this.client) return` 直接短路，之后每次取集合都抛

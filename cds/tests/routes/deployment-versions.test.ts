@@ -88,7 +88,7 @@ describe('Deployment versions router', () => {
 
     expect(response.status).toBe(202);
     expect(response.body).toMatchObject({ accepted: true, versionId: version.id, runId: 'dr_dispatched' });
-    expect(dispatchVersion).toHaveBeenCalledWith(version, 'manual');
+    expect(dispatchVersion).toHaveBeenCalledWith(version, 'manual', expect.objectContaining({ method: 'POST' }));
   });
 
   it('refuses a legacy version that cannot be reproduced without rebuilding', async () => {
@@ -113,7 +113,7 @@ describe('Deployment versions router', () => {
     const response = await request(server, 'POST', '/api/branches/b1/rollback', {});
     expect(response.status).toBe(202);
     expect(response.body).toMatchObject({ rollback: true, versionId: previous.id, runId: 'dr_dispatched' });
-    expect(dispatchVersion).toHaveBeenCalledWith(previous, 'rollback');
+    expect(dispatchVersion).toHaveBeenCalledWith(previous, 'rollback', expect.objectContaining({ method: 'POST' }));
   });
 });
 
