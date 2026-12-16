@@ -338,8 +338,11 @@ export default function SitePreviewModal({
           </div>
         </div>
 
-        {/* 主体：iframe + 可选评论面板 */}
-        <div className="relative flex-1 min-h-0 flex overflow-hidden rounded-b-[inherit]" style={{ flexDirection: isMobile ? 'column' : 'row' }}>
+        {/* Chromium 在嵌套滚动层仍可能把圆角外的点击交给 iframe，主体和弹窗共用同一圆角。 */}
+        <div
+          className="relative flex-1 min-h-0 flex overflow-hidden sm:[clip-path:inset(0_round_0_0_var(--radius-dialog)_var(--radius-dialog))]"
+          style={{ flexDirection: isMobile ? 'column' : 'row' }}
+        >
           {/* iframe 容器（底色用面板深色，避免站点白底加载瞬间在暗色后台里突兀闪白） */}
           <div id={documentPanelId} role={isMobile ? 'tabpanel' : undefined} aria-labelledby={isMobile ? `${documentPanelId}-tab` : undefined}
             aria-hidden={isMobile && rightPanel !== 'none' ? true : undefined}
