@@ -123,6 +123,42 @@ describe('深度路由回执', () => {
 });
 
 describe('真实回环阶段观测', () => {
+  it.each([200, 503])('分段响应 %i 按响应头判定，写完后才补记回执和诊断的完成耗时', async status => {
+    const tracker = new RouteProbeTiming();
+    let stream!: http.ServerResponse;
+    const server = http.createServer((req, res) => {
+      tracker.observe(req, res);
+      stream = res;
+      res.writeHead(status);
+      res.write('first-private');
+    });
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    try {
+      const address = server.address();
+      if (!address || typeof address === 'string') throw new Error('missing fixture port');
+      const probe = await probeRouteHttp(address.port, '/project-list', tracker);
+      const monitor = new ReadinessMonitor({ exec: async () => success });
+      const docker = await monitor.checkDocker();
+      const ok = status === 200;
+      expect(probe).toMatchObject({ ok, status, outcome: ok ? 'ok' : 'http' });
+      monitor.record({ routesHttp: { ok } }, docker, ok, [probe]);
+      const row = monitor.snapshot().firstDeep!.routes![0];
+      expect(row.stages?.finishedMs).toBeUndefined();
+      expect(probe.stages?.finishedMs).toBeUndefined();
+      const done = new Promise<void>(resolve => stream.once('finish', resolve));
+      stream.end('second-private');
+      await done;
+      expect(probe.stages?.finishedMs).toBeGreaterThanOrEqual(probe.durationMs);
+      expect(row.stages?.finishedMs).toEqual(probe.stages?.finishedMs);
+      expect(row.durationMs).toBe(probe.durationMs);
+      if (!ok) expect(monitor.snapshot().failures[0].routes![0]).toEqual(row);
+      expect(JSON.stringify(monitor.snapshot())).not.toMatch(/private|detail|contentType/);
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    }
+  });
+
   it('同路径并发关联独立，区分应用未接入、已接入未写回和完成响应', async () => {
     const tracker = new RouteProbeTiming();
     let visits = 0;

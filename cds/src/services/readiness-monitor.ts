@@ -30,6 +30,9 @@ export const expectedSpaPaths = ['/project-list', '/branch-list', '/cds-settings
 // Missing phases are unobserved, not a verdict on a particular service.
 const marks = ['assignedMs', 'connectedMs', 'sentMs', 'enteredMs', 'finishedMs'] as const;
 type Stages = Partial<Record<typeof marks[number], number>>;
+// A streamed response can deliver headers before the server finishes writing.
+// Link only numeric snapshots while in flight. No request or socket is retained.
+const pendingWrites = new WeakMap<Stages, Set<Stages>>();
 function copyStages(stages?: Stages): { stages?: Stages } {
   if (!stages) return {};
   const copy: Stages = {};
@@ -37,6 +40,7 @@ function copyStages(stages?: Stages): { stages?: Stages } {
     const value = stages[key];
     if (value !== undefined && Number.isSafeInteger(value) && value >= 0) copy[key] = value;
   }
+  pendingWrites.get(stages)?.add(copy);
   return { stages: copy };
 }
 
@@ -77,7 +81,15 @@ export class RouteProbeTiming {
 
   attach(req: http.ClientRequest, port: number, path: RouteTiming['path'], elapsed: () => number) {
     const data: Stages = {};
-    const mark = (phase: typeof marks[number]) => { data[phase] ??= elapsed(); };
+    const mark = (phase: typeof marks[number]) => {
+      data[phase] ??= elapsed();
+      if (phase === 'finishedMs') {
+        const copies = pendingWrites.get(data);
+        if (!copies) return;
+        for (const copy of copies) copy.finishedMs = data.finishedMs;
+        pendingWrites.delete(data);
+      }
+    };
     const slot = { port, path, mark };
     let key: number | undefined;
     let stopped = false;
@@ -99,8 +111,12 @@ export class RouteProbeTiming {
       else connected();
     });
     req.once('finish', () => mark('sentMs'));
-    return () => {
+    return (headers = false) => {
       stop();
+      if (headers && data.enteredMs !== undefined && data.finishedMs === undefined) {
+        pendingWrites.set(data, new Set());
+        return { stages: data };
+      }
       return copyStages(data);
     };
   }
@@ -120,7 +136,7 @@ export function probeRouteHttp(port: number, path: RouteTiming['path'], timing?:
       const status = res.statusCode ?? 0;
       const ok = status >= 200 && status < 400;
       res.resume();
-      resolve({ ...finish?.(), path, status, ok, durationMs: durationMs(), outcome: ok ? 'ok' : 'http',
+      resolve({ ...finish?.(true), path, status, ok, durationMs: durationMs(), outcome: ok ? 'ok' : 'http',
         contentType: String(res.headers['content-type'] || ''), detail: ok ? undefined : `status=${status}` });
     });
     const finish = timing?.attach(req, port, path, durationMs);
