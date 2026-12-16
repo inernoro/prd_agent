@@ -32,6 +32,70 @@ function prepare(extra = {}) {
     env: { VITE_API_BASE_URL: '/actual/api', PASSWORD: 'must-never-be-exported' }, check: () => {}, ...extra });
 }
 
+it('重复恢复仍逐项核对，仅修复偏离的权限，归属清单保持私有', async () => {
+  const runtime = await prepare();
+  const dir = path.join(runtime.rootDirectory, 'assets');
+  const script = path.join(dir, 'index-12345678.js');
+  const owner = path.join(runtime.rootDirectory, '.cds-static-owner.json');
+  await fs.chmod(dir, 0o700);
+  await fs.chmod(script, 0o744);
+  const chmod = vi.spyOn(fs, 'chmod');
+  try {
+    const port = await manager.start(runtime, 0);
+    expect(chmod).toHaveBeenCalledWith(dir, 0o755);
+    expect(chmod).toHaveBeenCalledWith(script, 0o644);
+    expect((await fs.stat(owner)).mode & 0o7777).toBe(0o600);
+    await manager.stop(runtime.id);
+    chmod.mockClear();
+    await manager.start(runtime, port);
+    expect(chmod).not.toHaveBeenCalled();
+    const response = await fetch(`http://127.0.0.1:${port}/assets/index-12345678.js`);
+    expect(await response.text()).toContain('export const value');
+    await manager.stop(runtime.id);
+    await fs.truncate(script, 0);
+    await expect(manager.start(runtime, port)).rejects.toThrow('脚本为空');
+    expect(manager.has(runtime.id)).toBe(false);
+  } finally { chmod.mockRestore(); }
+});
+
+it('跨目录分批读取，一个文件失败后等同批结清，不再开下一批', async () => {
+  const runtime = await prepare();
+  const dir = path.join(runtime.rootDirectory, 'assets');
+  for (let i = 0; i < 48; i++) await fs.writeFile(path.join(dir, `${i}.js`), 'x');
+  const lstat = fs.lstat;
+  let calls = 0, active = 0, peak = 0;
+  const spy = vi.spyOn(fs, 'lstat').mockImplementation(async file => {
+    if (path.dirname(String(file)) !== dir) return lstat(file);
+    calls++;
+    if (calls === 1) throw new Error('本批读取中断');
+    peak = Math.max(peak, ++active);
+    try {
+      await new Promise<void>(resolve => setImmediate(resolve));
+      return await lstat(file);
+    } finally { active--; }
+  });
+  try {
+    await expect(manager.start(runtime, 0)).rejects.toThrow('本批读取中断');
+    expect(peak).toBeGreaterThan(1);
+    expect(calls).toBe(16);
+    expect(active).toBe(0);
+    expect(manager.has(runtime.id)).toBe(false);
+  } finally { spy.mockRestore(); }
+  await manager.start(runtime, 0);
+  expect(manager.has(runtime.id)).toBe(true);
+});
+
+it('多个目录的容量按同一站点累计，超过 256 MiB 拒绝监听', async () => {
+  const runtime = await prepare();
+  for (const dir of [runtime.rootDirectory, path.join(runtime.rootDirectory, 'assets')]) {
+    const file = path.join(dir, 'sparse');
+    await fs.writeFile(file, '');
+    await fs.truncate(file, 128 * 1024 * 1024);
+  }
+  await expect(manager.start(runtime, 0)).rejects.toThrow('容量限额');
+  expect(manager.has(runtime.id)).toBe(false);
+});
+
 it.each([true, false])('原仅浏览器声明%s写入真实运行原件并可按该原件启动', async browserOnly => {
   const runtime = await prepare({ config: { imagePath: '/dist', browserOnly } });
   expect(runtime).toHaveProperty('browserOnly', browserOnly);

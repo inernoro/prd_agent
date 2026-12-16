@@ -198,7 +198,7 @@ import { isFullCommitSha, shouldTryCdsPrebuilt } from '../services/cds-prebuilt.
 import { isPreviewInstance, profileHostsPreviewInstance } from '../services/preview-instance.js';
 import { buildPreviewMirror, findMirrorLeaks, replayPreviewMirrorSeries, writePreviewMirror } from '../services/preview-mirror.js';
 import { computeCdsInstanceId } from '../services/orphan-container-reaper.js';
-import { fetchCdsPrebuilt, ownedPrebuiltWebContainer } from '../services/cds-prebuilt-runtime.js';
+import { fetchCdsPrebuilt, ownedPrebuiltWebContainer, timePrebuilt, type PrebuiltTimings } from '../services/cds-prebuilt-runtime.js';
 import { preparePrebuiltImageClaim, verifyPrebuiltWorkflowRun } from '../services/prebuilt-image-claim.js';
 import { ProxyService } from '../services/proxy.js';
 import { saveBranchStop } from '../services/docker-lifecycle-state.js';
@@ -1125,7 +1125,17 @@ function createSelfUpdateTimingRecorder(startedAt: number) {
     ...timings,
     totalMs: Date.now() - startedAt,
   });
-  return { mark, merge, mergeValidation, snapshot };
+  const applyPrebuilt = async (input: Parameters<typeof tryApplyCdsPrebuiltForSelfUpdate>[0]) => {
+    const phases: PrebuiltTimings = {};
+    const started = performance.now();
+    try { return await tryApplyCdsPrebuiltForSelfUpdate(input, phases); }
+    finally {
+      // Keep partial results on fallback and rollback. These stages are included in prebuiltMs.
+      timings.prebuiltMs = Math.round(performance.now() - started);
+      timings.prebuilt = phases;
+    }
+  };
+  return { mark, merge, mergeValidation, snapshot, applyPrebuilt };
 }
 
 export async function validateBuildReadiness(
@@ -2278,10 +2288,10 @@ async function tryApplyCdsPrebuiltForSelfUpdate(input: {
   webOnly?: boolean;
   send: (step: string, status: string, title: string) => void;
   createCleanup: (stagingRoot: string) => MaintenanceArtifactCleanup;
-}): Promise<{ applied: boolean; reason?: string }> {
+}, phases: PrebuiltTimings): Promise<{ applied: boolean; reason?: string }> {
   const { shell, repoRoot, targetFullSha, send } = input;
   if (hasLocalWebBuildConfig(repoRoot)) return { applied: false, reason: '本机 Vite 配置需要本地构建' };
-  const repoFullName = await resolveSelfUpdatePrebuiltRepoFullName(shell, repoRoot);
+  const repoFullName = await timePrebuilt(phases, 'resolveMs', () => resolveSelfUpdatePrebuiltRepoFullName(shell, repoRoot));
   const decision = shouldTryCdsPrebuilt({
     enabled: selfUpdatePrebuiltEnabled(),
     repoFullName,
@@ -2295,6 +2305,7 @@ async function tryApplyCdsPrebuiltForSelfUpdate(input: {
   const cdsDir = path.join(repoRoot, 'cds');
   const stagingRoot = path.join(cdsDir, '.cds', `prebuilt-self-update-${Date.now()}`);
   const cleanup = input.createCleanup(stagingRoot);
+  const cleanStaging = () => timePrebuilt(phases, 'cleanupMs', () => cleanup.remove(stagingRoot));
   send('prebuilt', 'running', `正在拉取 CI 预构建产物 ${decision.imageRef}`);
   const fetched = await fetchCdsPrebuilt(
     {
@@ -2315,25 +2326,25 @@ async function tryApplyCdsPrebuiltForSelfUpdate(input: {
     decision.imageRef,
     targetFullSha,
     stagingRoot,
-    { pullTimeoutMs: 45_000, webOnly: input.webOnly },
+    { pullTimeoutMs: 45_000, webOnly: input.webOnly, timings: phases },
   );
   if (!fetched.ok || !fetched.webDistDir || (!input.webOnly && !fetched.distDir)) {
-    await cleanup.remove(stagingRoot);
+    await cleanStaging();
     return { applied: false, reason: fetched.reason || 'prebuilt fetch failed' };
   }
 
   const webValidation = validateWebDistCandidate(fetched.webDistDir);
   if (!input.webOnly && !fs.existsSync(path.join(fetched.distDir!, 'index.js'))) {
-    await cleanup.remove(stagingRoot);
+    await cleanStaging();
     return { applied: false, reason: 'prebuilt artifact missing dist/index.js' };
   }
   if (!webValidation.ok) {
-    await cleanup.remove(stagingRoot);
+    await cleanStaging();
     return { applied: false, reason: `prebuilt web artifact invalid: ${webValidation.error}` };
   }
 
   try {
-    const webInputKey = await readWebBuildInputKey(shell, repoRoot, targetFullSha);
+    const webInputKey = await timePrebuilt(phases, 'webInputMs', () => readWebBuildInputKey(shell, repoRoot, targetFullSha));
     if (webInputKey) {
       // The optional reuse marker is tied to the exact immutable revision in the manifest.
       await fs.promises.writeFile(path.join(fetched.webDistDir, '.web-input-sha'), webInputKey + '\n').catch(() => undefined);
@@ -2346,11 +2357,11 @@ async function tryApplyCdsPrebuiltForSelfUpdate(input: {
     if (input.webOnly) {
       const stamp = await fs.promises.readFile(path.join(fetched.webDistDir, '.build-sha'), 'utf8');
       if (stamp.trim() !== targetFullSha) return { applied: false, reason: '预构建前端提交与目标不一致' };
-      await replaceDirectoriesAtomically([webSwap], cleanup);
+      await timePrebuilt(phases, 'swapMs', () => replaceDirectoriesAtomically([webSwap], cleanup));
     } else {
-      await replaceDirectoriesAtomically([
+      await timePrebuilt(phases, 'swapMs', () => replaceDirectoriesAtomically([
         { currentPath: path.join(cdsDir, 'dist'), nextPath: fetched.distDir! }, webSwap,
-      ], cleanup);
+      ], cleanup));
       try { fs.writeFileSync(path.join(cdsDir, 'dist', '.build-sha'), `${targetFullSha}\n`); } catch { /* ignore */ }
       try { fs.writeFileSync(path.join(cdsDir, 'web', 'dist', '.build-sha'), `${targetFullSha}\n`); } catch { /* ignore */ }
     }
@@ -2360,7 +2371,7 @@ async function tryApplyCdsPrebuiltForSelfUpdate(input: {
     cleanup.assertActive();
     return { applied: false, reason: `prebuilt atomic replace failed: ${(err as Error).message}` };
   } finally {
-    await cleanup.remove(stagingRoot);
+    await cleanStaging();
   }
 }
 
@@ -26328,12 +26339,10 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
       if (!forceMode && suDiffOk && isWebOnlyChange(suImpact, suChangedPaths)) {
         send('analyze', 'done', `本次改动 ${suChangedPaths.length} 文件全部在 cds/web/src/** — 走零停机前端更新路径(跳过 validate / 后端 build / systemd 重启)`);
         try {
-          const started = Date.now();
-          const prebuilt = await tryApplyCdsPrebuiltForSelfUpdate({
+          const prebuilt = await timingRecorder.applyPrebuilt({
             shell, repoRoot, targetFullSha: newFullHead, webOnly: true, send,
             createCleanup: stagingRoot => maintenanceArtifactCleanup(maintenanceOwner, 'prebuilt', stagingRoot),
           });
-          timingRecorder.merge({ prebuiltMs: Date.now() - started });
           if (prebuilt.applied) {
             timingRecorder.merge({ webBuildSkipped: true, webBuildReason: 'verified-prebuilt' });
           } else {
@@ -26376,15 +26385,13 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
       let updateMode: 'restart' | 'prebuilt' = 'restart';
       let prebuiltApplied = false;
       if (!forceMode) {
-        const prebuiltStart = Date.now();
-        const prebuilt = await tryApplyCdsPrebuiltForSelfUpdate({
+        const prebuilt = await timingRecorder.applyPrebuilt({
           shell,
           repoRoot,
           targetFullSha: newFullHead,
           send,
           createCleanup: stagingRoot => maintenanceArtifactCleanup(maintenanceOwner, 'prebuilt', stagingRoot),
         });
-        timingRecorder.merge({ prebuiltMs: Date.now() - prebuiltStart });
         if (prebuilt.applied) {
           prebuiltApplied = true;
           updateMode = 'prebuilt';
