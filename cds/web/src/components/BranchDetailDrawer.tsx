@@ -295,6 +295,30 @@ export interface DeploymentContainerLogSnapshot {
   message?: string;
 }
 
+export function formatCompactServicePillLabel(
+  profileId: string,
+  projectId?: string | null,
+  allProfileIds?: readonly string[],
+): string {
+  const trimmed = (profileId || '').trim();
+  const proj = (projectId || '').trim();
+  if (!trimmed || !proj || proj === 'default') return trimmed;
+  const suffix = `-${proj}`;
+  if (!trimmed.endsWith(suffix) || trimmed.length <= suffix.length) return trimmed;
+  const candidate = trimmed.slice(0, -suffix.length);
+  if (allProfileIds && allProfileIds.length > 1) {
+    const collision = allProfileIds.some((other) => {
+      if (other === trimmed) return false;
+      const otherShort = other.endsWith(suffix) && other.length > suffix.length
+        ? other.slice(0, -suffix.length)
+        : other;
+      return otherShort === candidate;
+    });
+    if (collision) return trimmed;
+  }
+  return candidate;
+}
+
 interface ServiceLogsState {
   status: 'idle' | 'loading' | 'ok' | 'error';
   profileId?: string;
@@ -899,6 +923,17 @@ function legacyLogToDeploymentItem(log: OperationLog, branchId: string): BranchD
   };
 }
 
+export interface BranchDrawerNavItem {
+  id: string;
+  label: string;
+  status: string;
+  runningServices?: number;
+  totalServices?: number;
+  prNumber?: number;
+  isError?: boolean;
+  isDormant?: boolean;
+}
+
 export interface BranchDrawerNavContext {
   currentIndex: number;
   total: number;
@@ -906,6 +941,8 @@ export interface BranchDrawerNavContext {
   nextLabel?: string;
   onPrev?: () => void;
   onNext?: () => void;
+  items?: BranchDrawerNavItem[];
+  onSelect?: (branchId: string) => void;
 }
 
 export function BranchDetailDrawer({
@@ -1016,6 +1053,10 @@ export function BranchDetailDrawer({
   }, []);
   const [pendingConfigRestart, setPendingConfigRestart] = useState<string | null>(null);
   const [maintenanceFocusProfileId, setMaintenanceFocusProfileId] = useState<string | null>(null);
+  const [branchPickerOpen, setBranchPickerOpen] = useState(false);
+  const [branchPickerQuery, setBranchPickerQuery] = useState('');
+  const [branchPickerFilter, setBranchPickerFilter] = useState<'all' | 'running' | 'error' | 'dormant'>('all');
+  const branchPickerTriggerRef = useRef<HTMLButtonElement | null>(null);
 
   // 只用分支快照解锁页签。每个 GET 独立完成、重试和取消，无关页签不占浏览器连接。
   const scope = useMemo(() => ({ projectId, branchId, canManageConsole }), [projectId, branchId, canManageConsole]);
@@ -1145,9 +1186,15 @@ export function BranchDetailDrawer({
    * 必须一起取自同一处。`branch.services` 只在 metrics 尚未就绪时兜底，让首帧不空白。
    */
   const overviewServices = useMemo<OverviewService[]>(() => {
-    // 优先这一帧；这一帧失败就用最后一次成功的那一帧；都没有才退回打开时的快照。
+    // 优先这一帧；但对于未运行/容器保留分支，/metrics 可能因无活跃容器返回空数组 services: []，
+    // 此时若直接采用空数组会导致总览误报「尚未配置服务 (0/0)」，应回退到 branch.services 快照。
     const fresh = metricsState.status === 'ok' ? metricsState.data : lastGoodMetrics;
-    if (fresh) {
+    const isActiveBranch =
+      branch?.status === 'running'
+      || branch?.status === 'building'
+      || branch?.status === 'starting'
+      || branch?.status === 'restarting';
+    if (fresh && (fresh.services.length > 0 || isActiveBranch)) {
       return fresh.services.map((svc) => ({
         profileId: svc.profileId,
         containerName: svc.containerName,
@@ -1159,7 +1206,7 @@ export function BranchDetailDrawer({
       containerName: sv.containerName,
       status: sv.status,
     }));
-  }, [metricsState, lastGoodMetrics, branch?.services]);
+  }, [metricsState, lastGoodMetrics, branch?.services, branch?.status]);
 
   /** 图例里的「当前值」走实时快照；图本身只认服务端分桶的 series，两者口径分开。 */
   const [liveStats, setLiveStats] = useState<Record<string, ContainerStatsResponse>>({});
@@ -1245,6 +1292,7 @@ export function BranchDetailDrawer({
   const splitLogsOpenRef = useRef(false);
   const userPickedLogsModeRef = useRef(false);
   const [logQuery, setLogQuery] = useState('');
+  const [logLiveTail, setLogLiveTail] = useState(false);
   const logsSectionRef = useRef<HTMLElement | null>(null);
   const scrollBodyRef = useRef<HTMLDivElement | null>(null);
   const skipNextTabScrollResetRef = useRef(false);
@@ -1835,12 +1883,14 @@ export function BranchDetailDrawer({
     }
   }, [branchId, canManageConsole, load, onToast]);
 
-  const loadServiceLogs = useCallback(async (profileId: string) => {
+  const loadServiceLogs = useCallback(async (profileId: string, options?: { silent?: boolean }) => {
     if (!branchId) return;
     const forBranch = branchId;
     const ticket = primaryLogGateRef.current.begin();
     setSelectedServiceId(profileId);
-    setServiceLogs({ status: 'loading', profileId });
+    if (!options?.silent) {
+      setServiceLogs({ status: 'loading', profileId });
+    }
     // 复制集成员容器日志（2026-07-25，debt #4 偿还）：选择键形如 `pid::memberId`
     const [pid, memberId] = profileId.split('::');
     try {
@@ -1849,20 +1899,28 @@ export function BranchDetailDrawer({
         body: memberId ? { profileId: pid, memberId } : { profileId },
       });
       if (branchIdRef.current !== forBranch || !primaryLogGateRef.current.accept(ticket)) return;
-      setServiceLogs({ status: 'ok', profileId, logs: res.logs || '' });
+      const nextLogs = res.logs || '';
+      setServiceLogs((cur) => (
+        cur.status === 'ok' && cur.profileId === profileId && cur.logs === nextLogs
+          ? cur
+          : { status: 'ok', profileId, logs: nextLogs }
+      ));
     } catch (err) {
       if (branchIdRef.current !== forBranch || !primaryLogGateRef.current.accept(ticket)) return;
+      if (options?.silent) return;
       const message = err instanceof ApiError ? err.message : String(err);
       setServiceLogs({ status: 'error', profileId, message });
     }
   }, [branchId]);
 
-  const loadSecondaryServiceLogs = useCallback(async (profileId: string) => {
+  const loadSecondaryServiceLogs = useCallback(async (profileId: string, options?: { silent?: boolean }) => {
     if (!branchId) return;
     const forBranch = branchId;
     const ticket = secondaryLogGateRef.current.begin();
     setSecondaryLogServiceId(profileId);
-    setSecondaryServiceLogs({ status: 'loading', profileId });
+    if (!options?.silent) {
+      setSecondaryServiceLogs({ status: 'loading', profileId });
+    }
     const [pid, memberId] = profileId.split('::');
     try {
       const res = await apiRequest<{ logs: string }>(`/api/branches/${encodeURIComponent(forBranch)}/container-logs`, {
@@ -1870,13 +1928,46 @@ export function BranchDetailDrawer({
         body: memberId ? { profileId: pid, memberId } : { profileId },
       });
       if (branchIdRef.current !== forBranch || !secondaryLogGateRef.current.accept(ticket)) return;
-      setSecondaryServiceLogs({ status: 'ok', profileId, logs: res.logs || '' });
+      const nextLogs = res.logs || '';
+      setSecondaryServiceLogs((cur) => (
+        cur.status === 'ok' && cur.profileId === profileId && cur.logs === nextLogs
+          ? cur
+          : { status: 'ok', profileId, logs: nextLogs }
+      ));
     } catch (err) {
       if (branchIdRef.current !== forBranch || !secondaryLogGateRef.current.accept(ticket)) return;
+      if (options?.silent) return;
       const message = err instanceof ApiError ? err.message : String(err);
       setSecondaryServiceLogs({ status: 'error', profileId, message });
     }
   }, [branchId]);
+
+  useEffect(() => {
+    if (!open || !branchId || activeTab !== 'logs' || logsMode !== 'container' || !logLiveTail) return;
+    const primaryTarget = selectedServiceId || activePrimaryLogIdRef.current;
+    if (!primaryTarget) return;
+    const timer = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      const curPrimary = selectedServiceId || activePrimaryLogIdRef.current;
+      if (curPrimary) void loadServiceLogs(curPrimary, { silent: true });
+      const curSecondary = secondaryLogServiceId || activeSecondaryLogIdRef.current;
+      if (splitLogsOpen && curSecondary) {
+        void loadSecondaryServiceLogs(curSecondary, { silent: true });
+      }
+    }, 3000);
+    return () => window.clearInterval(timer);
+  }, [
+    activeTab,
+    branchId,
+    loadSecondaryServiceLogs,
+    loadServiceLogs,
+    logLiveTail,
+    logsMode,
+    open,
+    secondaryLogServiceId,
+    selectedServiceId,
+    splitLogsOpen,
+  ]);
 
   const refreshVisibleContainerLogsForProfile = useCallback((forBranch: string, targetPid: string) => {
     if (branchIdRef.current !== forBranch) return;
@@ -2860,20 +2951,170 @@ export function BranchDetailDrawer({
                   type="button"
                   disabled={!branchNav.onPrev}
                   onClick={() => branchNav.onPrev?.()}
-                  title={branchNav.prevLabel ? `上一分支：${branchNav.prevLabel} (Alt+↑)` : '已是列表第一个分支'}
+                  title={branchNav.prevLabel ? `上一分支：${branchNav.prevLabel} (Alt+Up)` : '已是列表第一个分支'}
                   aria-label="上一分支"
                   className="inline-flex h-7 w-7 items-center justify-center rounded text-foreground/80 transition-colors hover:bg-[hsl(var(--surface-raised))] hover:text-foreground disabled:cursor-not-allowed disabled:opacity-35"
                 >
                   <ChevronUp className="h-4 w-4" />
                 </button>
-                <span className="px-1.5 font-mono text-[0.6875rem] font-semibold text-muted-foreground tabular-nums">
-                  {branchNav.currentIndex + 1}/{branchNav.total}
-                </span>
+                {branchNav.items && branchNav.items.length > 1 && branchNav.onSelect ? (
+                  <>
+                    <button
+                      ref={branchPickerTriggerRef}
+                      type="button"
+                      data-testid="drawer-branch-picker-trigger"
+                      aria-expanded={branchPickerOpen}
+                      aria-haspopup="dialog"
+                      title="点击搜索并快速跳转到任意分支"
+                      onClick={() => {
+                        setBranchPickerOpen((prev) => !prev);
+                        setBranchPickerQuery('');
+                      }}
+                      className={`inline-flex h-7 items-center gap-1 rounded px-2 font-mono text-[0.6875rem] font-semibold tabular-nums transition-colors ${
+                        branchPickerOpen
+                          ? 'bg-[hsl(var(--surface-raised))] text-foreground shadow-sm'
+                          : 'text-foreground/85 hover:bg-[hsl(var(--surface-raised))] hover:text-foreground'
+                      }`}
+                    >
+                      <span>{branchNav.currentIndex + 1}/{branchNav.total}</span>
+                      <ChevronDown className={`h-3 w-3 text-muted-foreground transition-transform ${branchPickerOpen ? 'rotate-180' : ''}`} />
+                    </button>
+                    {branchPickerOpen ? (
+                      <AnchoredPopover
+                        open={branchPickerOpen}
+                        anchorRef={branchPickerTriggerRef}
+                        widthRem={22}
+                        align="end"
+                        onDismiss={() => setBranchPickerOpen(false)}
+                        role="dialog"
+                        aria-label="搜索并切换分支"
+                        className="z-[320] rounded-lg border border-[hsl(var(--hairline-strong))] bg-[hsl(var(--surface-raised))] shadow-2xl"
+                      >
+                        {(() => {
+                          const allItems = branchNav.items ?? [];
+                          const q = branchPickerQuery.trim().toLowerCase();
+                          const runTotal = allItems.filter((it) => !it.isDormant && !it.isError && it.status === 'running').length;
+                          const errTotal = allItems.filter((it) => it.isError || it.status === 'error').length;
+                          const dormTotal = allItems.filter((it) => it.isDormant || it.status === 'idle' || it.status === 'stopped').length;
+                          const filteredItems = allItems.filter((it) => {
+                            if (branchPickerFilter === 'running' && (it.isDormant || it.isError || it.status !== 'running')) return false;
+                            if (branchPickerFilter === 'error' && !it.isError && it.status !== 'error') return false;
+                            if (branchPickerFilter === 'dormant' && !it.isDormant && it.status !== 'idle' && it.status !== 'stopped') return false;
+                            if (!q) return true;
+                            return it.label.toLowerCase().includes(q) || (it.prNumber ? `#${it.prNumber}`.includes(q) || String(it.prNumber).includes(q) : false);
+                          });
+                          return (
+                            <div data-testid="drawer-branch-picker-popover" className="flex flex-col">
+                              <div className="space-y-2 border-b border-[hsl(var(--hairline))] p-2.5">
+                                <div className="relative flex h-8 items-center rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] px-2.5 focus-within:border-primary">
+                                  <Search className="mr-1.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                                  <input
+                                    type="search"
+                                    autoFocus
+                                    value={branchPickerQuery}
+                                    onChange={(e) => setBranchPickerQuery(e.target.value)}
+                                    onKeyDown={(e) => {
+                                      if (e.key === 'Escape') {
+                                        e.stopPropagation();
+                                        setBranchPickerOpen(false);
+                                      } else if (e.key === 'Enter' && filteredItems.length > 0) {
+                                        e.preventDefault();
+                                        branchNav.onSelect?.(filteredItems[0].id);
+                                        setBranchPickerOpen(false);
+                                      }
+                                    }}
+                                    placeholder={`搜索 ${allItems.length} 个分支名或 #PR…`}
+                                    aria-label="搜索分支列表"
+                                    className="h-full w-full min-w-0 bg-transparent font-mono text-xs text-foreground outline-none placeholder:font-sans placeholder:text-muted-foreground"
+                                  />
+                                </div>
+                                <div className="flex flex-wrap items-center gap-1 text-[0.6875rem]">
+                                  {([
+                                    { key: 'all' as const, label: `全部 ${allItems.length}`, show: true },
+                                    { key: 'running' as const, label: `运行中 ${runTotal}`, show: runTotal > 0 },
+                                    { key: 'error' as const, label: `异常 ${errTotal}`, show: errTotal > 0 },
+                                    { key: 'dormant' as const, label: `未运行 ${dormTotal}`, show: dormTotal > 0 },
+                                  ]).filter((p) => p.show).map((pill) => (
+                                    <button
+                                      key={pill.key}
+                                      type="button"
+                                      onClick={() => setBranchPickerFilter(pill.key)}
+                                      className={`rounded border px-1.5 py-0.5 font-medium transition-colors ${
+                                        branchPickerFilter === pill.key
+                                          ? 'border-primary/50 bg-primary/10 font-semibold text-foreground'
+                                          : 'border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/50 text-muted-foreground hover:text-foreground'
+                                      }`}
+                                    >
+                                      {pill.label}
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+                              <div className="max-h-72 divide-y divide-[hsl(var(--hairline))]/50 overflow-y-auto">
+                                {filteredItems.length === 0 ? (
+                                  <div className="px-3 py-6 text-center text-xs text-muted-foreground">
+                                    没有匹配的分支
+                                  </div>
+                                ) : (
+                                  filteredItems.map((it) => {
+                                    const active = it.id === branchId;
+                                    const dotTone = it.isError || it.status === 'error'
+                                      ? 'bg-bad'
+                                      : !it.isDormant && it.status === 'running'
+                                        ? 'bg-ok'
+                                        : it.status === 'building' || it.status === 'starting' || it.status === 'restarting'
+                                          ? 'bg-info'
+                                          : 'bg-muted-foreground/45';
+                                    return (
+                                      <button
+                                        key={it.id}
+                                        type="button"
+                                        onClick={() => {
+                                          branchNav.onSelect?.(it.id);
+                                          setBranchPickerOpen(false);
+                                        }}
+                                        className={`flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs transition-colors ${
+                                          active
+                                            ? 'bg-primary/12 font-semibold text-foreground'
+                                            : 'text-foreground/85 hover:bg-[hsl(var(--surface-sunken))]/65'
+                                        }`}
+                                      >
+                                        <div className="flex min-w-0 items-center gap-2">
+                                          <span className={`h-2 w-2 shrink-0 rounded-full ${dotTone}`} aria-hidden />
+                                          <span className="min-w-0 truncate font-mono" title={it.label}>{it.label}</span>
+                                          {it.prNumber ? (
+                                            <span className="shrink-0 rounded border border-primary/30 bg-primary/10 px-1 py-0.5 font-mono text-[0.625rem] text-primary">
+                                              #{it.prNumber}
+                                            </span>
+                                          ) : null}
+                                        </div>
+                                        <div className="flex shrink-0 items-center gap-1.5 font-mono text-[0.6875rem] text-muted-foreground">
+                                          {typeof it.totalServices === 'number' && it.totalServices > 0 ? (
+                                            <span>{it.runningServices ?? 0}/{it.totalServices}</span>
+                                          ) : null}
+                                          {active ? <CheckCircle2 className="h-3.5 w-3.5 text-primary" /> : null}
+                                        </div>
+                                      </button>
+                                    );
+                                  })
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })()}
+                      </AnchoredPopover>
+                    ) : null}
+                  </>
+                ) : (
+                  <span className="px-1.5 font-mono text-[0.6875rem] font-semibold text-muted-foreground tabular-nums">
+                    {branchNav.currentIndex + 1}/{branchNav.total}
+                  </span>
+                )}
                 <button
                   type="button"
                   disabled={!branchNav.onNext}
                   onClick={() => branchNav.onNext?.()}
-                  title={branchNav.nextLabel ? `下一分支：${branchNav.nextLabel} (Alt+↓)` : '已是列表最后一个分支'}
+                  title={branchNav.nextLabel ? `下一分支：${branchNav.nextLabel} (Alt+Down)` : '已是列表最后一个分支'}
                   aria-label="下一分支"
                   className="inline-flex h-7 w-7 items-center justify-center rounded text-foreground/80 transition-colors hover:bg-[hsl(var(--surface-raised))] hover:text-foreground disabled:cursor-not-allowed disabled:opacity-35"
                 >
@@ -2986,139 +3227,132 @@ export function BranchDetailDrawer({
               {/* 说明区（上次停止 / 最近失败 / 服务未运行）只在真有话说时才渲染：
                   运行中、构建中的分支此前也顶着一条空的 py-4 section，页签上方多出一条空带（2026-09-17 用户圈出）。 */}
               {branchNoticeVisible(branch, currentFailureReason) ? (
-              <section className="border-b border-[hsl(var(--hairline))] max-h-[28vh] shrink-0 overflow-y-auto px-5 py-4">
+              <section className="border-b border-[hsl(var(--hairline))] max-h-[24vh] shrink-0 overflow-y-auto px-5 py-2.5">
                 {(() => {
-                  const origin = branchOriginInsight(branch);
-                  const recoveredRuntimeWithoutDeployLog =
-                    branch.status === 'running' && !branch.lastDeployAt && Boolean(branch.lastReadyAt || branch.lastAccessedAt);
-                  const displayedDeployCount = Math.max(branch.deployCount || 0, recoveredRuntimeWithoutDeployLog ? 1 : 0);
-                  // 2026-07-25 用户拍板：状态条并入抽屉标题行，origin/推送/部署次数等次要信息丢弃，
-                  // 不再单独占一格；本处只保留「上次停止」这类必须让用户看到的告警。
-                  void origin; void recoveredRuntimeWithoutDeployLog; void displayedDeployCount;
-                  return (
-                    <div>
-                      {/*
-                        2026-05-14：分支变灰时把"何时停 / 为什么停"亮出来。
-                        没有 lastStoppedAt 的老分支显示 - 即可，不破坏 layout。
-                      */}
-                      {/*
-                        2026-05-14 Cursor Bugbot Medium：lastStoppedAt 是历史
-                        戳，分支被 stop 后又经 deploy/auto-build/调度器唤醒
-                        重新 running 时该戳仍在 → 不能只看 lastStoppedAt
-                        就弹"上次停止"，否则正在运行的分支被误报已停止。
-                        只在分支当前确实非活跃（非 running/构建/启动中）时显示。
-                      */}
-                      {branch.lastStoppedAt &&
-                      !['running', 'building', 'starting', 'restarting'].includes(branch.status) ? (
-                        <div className="mt-2 rounded border border-warn/30 bg-warn-soft px-2.5 py-1.5 text-[0.6875rem] leading-5 text-warn ">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="font-medium">上次停止</span>
-                            <span className="opacity-90">{formatDeployTimestamp(branch.lastStoppedAt)}</span>
-                            {branch.lastStopSource ? (
-                              <span className="rounded border border-warn/40 px-1.5 py-0.5">
-                                {branch.lastStopSource === 'user' ? '用户'
-                                  : branch.lastStopSource === 'scheduler' ? '调度器'
-                                  : branch.lastStopSource === 'executor' ? '执行器'
-                                  : branch.lastStopSource === 'cds' ? 'CDS'
-                                  : branch.lastStopSource === 'webhook' ? 'Webhook'
-                                  : branch.lastStopSource === 'ai' ? 'AI'
-                                  : branch.lastStopSource === 'oom' ? 'OOM'
-                                  : branch.lastStopSource === 'external' ? '外部'
-                                  : branch.lastStopSource === 'crash' ? '崩溃'
-                                  : '系统'}
-                              </span>
-                            ) : null}
-                          </div>
-                          <div className="opacity-95">{branch.lastStopReason || '原因未记录'}</div>
-                        </div>
-                      ) : null}
-                    </div>
+                  const hasStopRecord = Boolean(
+                    branch.lastStoppedAt && !['running', 'building', 'starting', 'restarting'].includes(branch.status),
                   );
-                })()}
-                {/* 「运行中 + production URL」卡已删除(2026-07-15 用户反馈冗余)。
-                    入口 URL 现在只在总览面板的入口卡组里出现一次(2026-09-01 重排),
-                    状态 / commit / 服务数由总览的判断行承载。 */}
-                {currentFailureReason ? (
-                  <div className="mt-3 rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs leading-5 text-destructive">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="font-semibold">最近失败原因</div>
-                      <button
-                        type="button"
-                        onClick={() => void copyFailurePrompt()}
-                        className={`inline-flex h-7 items-center gap-1.5 rounded-md border border-destructive/45 bg-destructive/15 px-2 text-[0.6875rem] font-semibold text-destructive transition-colors hover:bg-destructive/25 ${
-                          copiedFailurePrompt ? '' : 'animate-pulse'
-                        }`}
-                        title="复制错误上下文和大模型修复提示词"
-                      >
-                        <Copy className="h-3.5 w-3.5" />
-                        {copiedFailurePrompt ? '已复制' : '复制到大模型'}
-                      </button>
-                    </div>
-                    <div className="mt-1 whitespace-pre-wrap break-words text-destructive/90">{currentFailureReason}</div>
-                    {failureDiag && failureDiag.failedServices.length > 0 ? (
-                      <div className="mt-2 space-y-2 border-t border-destructive/20 pt-2">
-                        {failureDiag.failedServices.map((diag) => {
-                          const keyLines = failureKeyLogLines(diag.tailLines);
-                          return (
-                          <div key={diag.profileId} className="space-y-1.5">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="rounded border border-destructive/40 bg-destructive/15 px-1.5 py-0.5 text-[0.625rem] font-medium uppercase">
-                                {diag.profileId}
-                              </span>
-                              <span className="rounded border border-destructive/30 px-1.5 py-0.5 text-[0.625rem] uppercase tracking-wide">
-                                {diag.errorCategory.replace('-', ' ')}
-                              </span>
-                              {/* 主题感知的责任方徽章：白天用深色文字保证对比度（旧写法硬编码
-                                  亮系 #f59e0b/#9ca3af 落在 0.15 透明底上，白天对比度约 2:1 看不清） */}
-                              <span className={`rounded px-1.5 py-0.5 text-[0.625rem] font-medium ${
-                                diag.responsibilitySide === 'cds' ? 'bg-warn-soft text-warn'
-                                  : diag.responsibilitySide === 'code' ? 'bg-bad-soft text-bad'
-                                  : diag.responsibilitySide === 'config' ? 'bg-info-soft text-info'
-                                  : 'bg-gray-500/15 text-gray-600 dark:text-gray-400'
-                              }`}>
-                                {diag.responsibilitySide === 'cds' ? 'CDS 侧'
-                                  : diag.responsibilitySide === 'code' ? '代码侧'
-                                  : diag.responsibilitySide === 'config' ? '配置侧'
-                                  : '未识别'}
+                  return (
+                    <>
+                      {hasStopRecord ? (
+                        <div
+                          className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-warn/30 bg-warn-soft px-3 py-2 text-xs leading-5 text-warn"
+                          data-testid="drawer-stop-diagnosis-bar"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-semibold">已停止</span>
+                              <span className="font-mono text-[0.6875rem] opacity-90">{formatDeployTimestamp(branch.lastStoppedAt!)}</span>
+                              {branch.lastStopSource ? (
+                                <span className="rounded border border-warn/40 px-1.5 py-0.5 text-[0.6875rem] font-medium">
+                                  {branch.lastStopSource === 'user' ? '用户手动'
+                                    : branch.lastStopSource === 'scheduler' ? '闲置降温'
+                                    : branch.lastStopSource === 'executor' ? '执行器'
+                                    : branch.lastStopSource === 'cds' ? 'CDS 自动保护'
+                                    : branch.lastStopSource === 'webhook' ? 'Webhook'
+                                    : branch.lastStopSource === 'ai' ? 'AI'
+                                    : branch.lastStopSource === 'oom' ? '内存超限 OOM'
+                                    : branch.lastStopSource === 'external' ? '外部操作'
+                                    : branch.lastStopSource === 'crash' ? '进程退出'
+                                    : '系统'}
+                                </span>
+                              ) : null}
+                              <span className="min-w-0 truncate opacity-95">
+                                {branch.lastStopReason || idleBranchExplanation(branch)}
                               </span>
                             </div>
-                            {diag.errorHint && !isGenericFailureHint(diag.errorHint) ? (
-                              <div className="text-destructive/90">{diag.errorHint}</div>
-                            ) : null}
-                            {keyLines.length > 0 ? (
-                              <pre className="max-h-28 overflow-auto whitespace-pre-wrap break-words rounded border border-destructive/20 bg-[hsl(var(--code-bg))] px-2.5 py-1.5 font-mono text-xs font-medium leading-5 text-[hsl(var(--code-fg))]">
-                                {keyLines.join('\n')}
-                              </pre>
-                            ) : null}
                           </div>
-                          );
-                        })}
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const first = failureDiag.failedServices[0];
-                            openFailureLogs(first?.profileId);
-                          }}
-                          className="inline-flex items-center gap-1 rounded border border-destructive/40 bg-destructive/10 px-2 py-1 text-[0.6875rem] font-medium text-destructive transition-colors hover:bg-destructive/20"
-                        >
-                          打开容器日志 →
-                        </button>
-                      </div>
-                    ) : null}
-                  </div>
-                ) : null}
-                {/* 未运行 / 已停止但没有错误时,给一句中性的"还没起来 / 已停"
-                    提示 + 引导用户走底部「重新部署」。否则截图里只有一个"未运行"
-                    chip,既看不到原因也找不到启动入口,体验割裂(用户反馈
-                    2026-05-07 "停止的莫名其妙,没有停止原因,也没有启动按钮")。 */}
-                {!currentFailureReason && (branch.status === 'idle' || branch.status === 'stopped') ? (
-                  <div className="mt-3 rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] px-3 py-2 text-xs leading-5 text-muted-foreground">
-                    <div className="font-semibold text-foreground">服务未运行</div>
-                    <div className="mt-1">
-                      {idleBranchExplanation(branch)}
-                    </div>
-                  </div>
-                ) : null}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              userPickedLogsModeRef.current = true;
+                              setLogsMode('system');
+                              if (branchId) beginExperience('system-logs', branchId);
+                              setActiveTab('logs');
+                            }}
+                            className="shrink-0 rounded border border-warn/40 bg-background/60 px-2 py-0.5 text-[0.6875rem] font-medium text-warn transition-colors hover:bg-background"
+                          >
+                            查看系统日志
+                          </button>
+                        </div>
+                      ) : null}
+                      {currentFailureReason ? (
+                        <div className={`${hasStopRecord ? 'mt-2' : ''} rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs leading-5 text-destructive`}>
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="font-semibold">最近失败原因</div>
+                            <button
+                              type="button"
+                              onClick={() => void copyFailurePrompt()}
+                              className={`inline-flex h-7 items-center gap-1.5 rounded-md border border-destructive/45 bg-destructive/15 px-2 text-[0.6875rem] font-semibold text-destructive transition-colors hover:bg-destructive/25 ${
+                                copiedFailurePrompt ? '' : 'animate-pulse'
+                              }`}
+                              title="复制错误上下文和大模型修复提示词"
+                            >
+                              <Copy className="h-3.5 w-3.5" />
+                              {copiedFailurePrompt ? '已复制' : '复制到大模型'}
+                            </button>
+                          </div>
+                          <div className="mt-1 whitespace-pre-wrap break-words text-destructive/90">{currentFailureReason}</div>
+                          {failureDiag && failureDiag.failedServices.length > 0 ? (
+                            <div className="mt-2 space-y-2 border-t border-destructive/20 pt-2">
+                              {failureDiag.failedServices.map((diag) => {
+                                const keyLines = failureKeyLogLines(diag.tailLines);
+                                return (
+                                <div key={diag.profileId} className="space-y-1.5">
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <span className="rounded border border-destructive/40 bg-destructive/15 px-1.5 py-0.5 text-[0.625rem] font-medium uppercase">
+                                      {diag.profileId}
+                                    </span>
+                                    <span className="rounded border border-destructive/30 px-1.5 py-0.5 text-[0.625rem] uppercase tracking-wide">
+                                      {diag.errorCategory.replace('-', ' ')}
+                                    </span>
+                                    <span className={`rounded px-1.5 py-0.5 text-[0.625rem] font-medium ${
+                                      diag.responsibilitySide === 'cds' ? 'bg-warn-soft text-warn'
+                                        : diag.responsibilitySide === 'code' ? 'bg-bad-soft text-bad'
+                                        : diag.responsibilitySide === 'config' ? 'bg-info-soft text-info'
+                                        : 'bg-gray-500/15 text-gray-600 dark:text-gray-400'
+                                    }`}>
+                                      {diag.responsibilitySide === 'cds' ? 'CDS 侧'
+                                        : diag.responsibilitySide === 'code' ? '代码侧'
+                                        : diag.responsibilitySide === 'config' ? '配置侧'
+                                        : '未识别'}
+                                    </span>
+                                  </div>
+                                  {diag.errorHint && !isGenericFailureHint(diag.errorHint) ? (
+                                    <div className="text-destructive/90">{diag.errorHint}</div>
+                                  ) : null}
+                                  {keyLines.length > 0 ? (
+                                    <pre className="max-h-28 overflow-auto whitespace-pre-wrap break-words rounded border border-destructive/20 bg-[hsl(var(--code-bg))] px-2.5 py-1.5 font-mono text-xs font-medium leading-5 text-[hsl(var(--code-fg))]">
+                                      {keyLines.join('\n')}
+                                    </pre>
+                                  ) : null}
+                                </div>
+                                );
+                              })}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const first = failureDiag.failedServices[0];
+                                  openFailureLogs(first?.profileId);
+                                }}
+                                className="inline-flex items-center gap-1 rounded border border-destructive/40 bg-destructive/10 px-2 py-1 text-[0.6875rem] font-medium text-destructive transition-colors hover:bg-destructive/20"
+                              >
+                                打开容器日志 →
+                              </button>
+                            </div>
+                          ) : null}
+                        </div>
+                      ) : null}
+                      {/* 仅在既无失败原因也无明确停机记录（如从未部署过的新分支）时才展示中性未运行说明，避免与上方停机横幅叠成双层高墙 */}
+                      {!currentFailureReason && !hasStopRecord && (branch.status === 'idle' || branch.status === 'stopped') ? (
+                        <div className="rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] px-3 py-2 text-xs leading-5 text-muted-foreground">
+                          <span className="mr-2 font-semibold text-foreground">服务未运行</span>
+                          <span>{idleBranchExplanation(branch)}</span>
+                        </div>
+                      ) : null}
+                    </>
+                  );
+                })()}
               </section>
               ) : null}
 
@@ -3192,6 +3426,7 @@ export function BranchDetailDrawer({
                           .map((entry) => ({ name: entry.name, url: entry.url })),
                       ]}
                       onToast={onToast}
+                      onSelectService={(pid) => setMaintenanceFocusProfileId(pid)}
                       onOpenRelations={() => {
                         if (onOpenRelations) onOpenRelations(branch.id, false);
                         else setActiveTab('overview');
@@ -3511,6 +3746,20 @@ export function BranchDetailDrawer({
                               </button>
                             ) : null}
                           </div>
+                          {logsMode === 'container' ? (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant={logLiveTail ? 'secondary' : 'outline'}
+                              data-testid="toggle-log-live-tail"
+                              aria-pressed={logLiveTail}
+                              onClick={() => setLogLiveTail((cur) => !cur)}
+                              title={logLiveTail ? '每 3 秒静默拉取最新容器标准输出，点击暂停跟随' : '开启后每 3 秒自动刷新当前容器标准输出'}
+                            >
+                              <span className={`h-2 w-2 rounded-full ${logLiveTail ? 'animate-pulse bg-ok' : 'bg-muted-foreground/45'}`} />
+                              {logLiveTail ? '跟随中 3s' : '自动跟随'}
+                            </Button>
+                          ) : null}
                           <Button
                             type="button"
                             size="sm"
@@ -3551,10 +3800,14 @@ export function BranchDetailDrawer({
                           <div className="flex min-w-0 items-center gap-3">
                             <span className="w-14 shrink-0 font-mono text-[0.6875rem] font-semibold uppercase tracking-wide text-foreground/75">主容器</span>
                             <div className="flex min-w-0 flex-1 flex-wrap gap-2">
-                              {(services.length > 0 ? services : []).map((svc) => (
+                              {(services.length > 0 ? services : []).map((svc, _, arr) => {
+                                const allPids = arr.map((item) => item.profileId);
+                                const shortLabel = formatCompactServicePillLabel(svc.profileId, projectId, allPids);
+                                return (
                                 <button
                                   key={svc.profileId}
                                   type="button"
+                                  title={`${svc.profileId}${svc.hostPort ? ` :${svc.hostPort}` : ''}`}
                                   className={`inline-flex h-8 shrink-0 items-center gap-2 rounded-md border px-3 text-xs font-medium transition-colors ${
                                     !selectedMemberTarget && selectedService?.profileId === svc.profileId
                                       ? 'border-primary bg-primary/10 font-semibold text-foreground'
@@ -3566,10 +3819,11 @@ export function BranchDetailDrawer({
                                   }}
                                 >
                                   <span className={`h-1.5 w-1.5 rounded-full ${svc.status === 'running' ? 'bg-ok' : svc.status === 'error' ? 'bg-destructive' : 'bg-muted-foreground/40'}`} />
-                                  {svc.profileId}
+                                  {shortLabel}
                                   <span className="font-mono text-muted-foreground">:{svc.hostPort || '?'}</span>
                                 </button>
-                              ))}
+                                );
+                              })}
                             </div>
                             {services.length > 1 ? (
                               <Button
@@ -3654,10 +3908,14 @@ export function BranchDetailDrawer({
                             <div className="flex min-h-9 shrink-0 flex-wrap items-center justify-between gap-2 border-y border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/35 px-3 py-1.5 text-xs lg:col-start-2 lg:row-start-1 lg:border-l lg:border-t-0">
                               <span className="font-semibold text-foreground/85">对照容器</span>
                               <div className="flex flex-wrap items-center gap-1.5">
-                                {services.map((svc) => (
+                                {services.map((svc, _, arr) => {
+                                  const allPids = arr.map((item) => item.profileId);
+                                  const shortLabel = formatCompactServicePillLabel(svc.profileId, projectId, allPids);
+                                  return (
                                   <button
                                     key={svc.profileId}
                                     type="button"
+                                    title={svc.profileId}
                                     onClick={() => void loadSecondaryServiceLogs(svc.profileId)}
                                     className={`rounded border px-2 py-0.5 font-mono text-[0.6875rem] font-medium transition-colors ${
                                       secondaryLogService?.profileId === svc.profileId
@@ -3665,9 +3923,10 @@ export function BranchDetailDrawer({
                                         : 'border-[hsl(var(--hairline))] text-foreground/75 hover:text-foreground'
                                     }`}
                                   >
-                                    {svc.profileId}
+                                    {shortLabel}
                                   </button>
-                                ))}
+                                  );
+                                })}
                                 <button
                                   type="button"
                                   className="ml-1 inline-flex items-center rounded p-0.5 text-muted-foreground hover:text-foreground"
@@ -4906,6 +5165,48 @@ export function formatResourcePermissionRoleLabel(role: ResourcePermissionRole |
   return '权限待确认';
 }
 
+export function formatResourceChipPresentation(resource: Pick<BranchResource, 'serviceName' | 'displayName' | 'runtime' | 'port' | 'containerPort'>): {
+  title: string;
+  subtitle: string;
+} {
+  const portValue = resource.port || resource.containerPort;
+  const portToken = `:${portValue || '?'}`;
+  const rawName = (resource.serviceName || resource.displayName || resource.runtime || '').trim();
+  const strippedName = portValue
+    ? rawName.replace(new RegExp(`\\s*:${portValue}$`), '').trim()
+    : rawName;
+  const title = strippedName || resource.runtime;
+  const runtimeTrim = (resource.runtime || '').trim();
+  const hasRuntimeInTitle = runtimeTrim
+    ? title.toLowerCase().includes(runtimeTrim.toLowerCase())
+    : true;
+  return {
+    title,
+    subtitle: hasRuntimeInTitle ? portToken : `${runtimeTrim} · ${portToken}`,
+  };
+}
+
+export function formatResourceHeadingWithPort(resource: Pick<BranchResource, 'displayName' | 'serviceName' | 'port' | 'containerPort'>): string {
+  const portValue = resource.port || resource.containerPort;
+  const portToken = `:${portValue || '?'}`;
+  const base = (resource.displayName || resource.serviceName || '').trim();
+  if (!base) return portToken;
+  if (portValue && new RegExp(`:${portValue}\\b`).test(base)) return base;
+  return `${base} · ${portToken}`;
+}
+
+export function formatMongoTargetLabel(database?: string, collection?: string, loading = false): string {
+  const db = (database || '').trim();
+  const coll = (collection || '').trim();
+  if (!db || db === '-') {
+    return loading ? '正在读取数据库列表…' : '尚未选择数据库';
+  }
+  if (!coll || coll === '-') {
+    return `${db}（请选择或暂无集合）`;
+  }
+  return `${db}.${coll}`;
+}
+
 function resourceInitialDetailTab(
   resource: BranchResource | null,
   requested?: BranchResourceDetailTab | null,
@@ -4990,6 +5291,7 @@ function ResourceConsole({
   const [plusMenuFor, setPlusMenuFor] = useState<{ id: string; anchor: HTMLButtonElement } | null>(null);
   const plusAnchor = useMemo(() => ({ current: plusMenuFor?.anchor ?? null }), [plusMenuFor]);
   const [resourceMutation, setResourceMutation] = useState<string | null>(null);
+  const [infraActionPrompt, setInfraActionPrompt] = useState<ResourceConfirmDialogState | null>(null);
   const [permissionState, setPermissionState] = useState<{
     status: 'idle' | 'loading' | 'ok' | 'error';
     resourceId?: string;
@@ -5156,6 +5458,7 @@ function ResourceConsole({
                 {resourceKindLabel(group.kind)}
               </span>
               {group.items.map((resource) => {
+                const chipPresentation = formatResourceChipPresentation(resource);
                 const active = selectedResource?.id === resource.id;
                 const profileId = resource.source === 'app' ? ((resource.raw as ServiceState | undefined)?.profileId ?? '') : '';
                 const chipInfo = profileId ? replicaChipInfo?.[profileId] : undefined;
@@ -5170,7 +5473,7 @@ function ResourceConsole({
                   <span key={resource.id} className="relative inline-flex shrink-0">
                     <button
                       type="button"
-                      className={`inline-flex min-h-[2.75rem] min-w-[8.25rem] shrink-0 items-center gap-2 rounded-md border px-2.5 py-1.5 text-left leading-tight transition-colors ${
+                      className={`inline-flex min-h-[2.75rem] min-w-[8.25rem] max-w-[12.75rem] shrink-0 items-center gap-2 rounded-md border px-2.5 py-1.5 text-left leading-tight transition-colors ${
                         active
                           ? 'border-primary bg-primary/12 shadow-[0_0_0_1px_hsl(var(--primary)/.35)]'
                           : 'border-[hsl(var(--hairline-strong))] bg-[hsl(var(--surface-raised))] shadow-[shadow:var(--shadow-chip)] hover:bg-[hsl(var(--accent))]'
@@ -5185,7 +5488,7 @@ function ResourceConsole({
                       <ResourceIcon resource={resource} className="h-5 w-5 shrink-0" />
                       <span className="min-w-0 flex-1">
                         <span className="flex items-center gap-1 truncate text-xs font-semibold">
-                          <span className="truncate">{resource.runtime}</span>
+                          <span className="truncate">{chipPresentation.title}</span>
                           {isReplicaSet ? (
                             <span className="inline-flex items-center gap-0.5 text-indigo-500">
                               <Layers className="h-3 w-3 shrink-0" />
@@ -5193,7 +5496,7 @@ function ResourceConsole({
                             </span>
                           ) : null}
                         </span>
-                        <span className="block truncate font-mono text-[0.6875rem] text-muted-foreground">:{resource.port || resource.containerPort || '?'}</span>
+                        <span className="block truncate font-mono text-[0.6875rem] text-muted-foreground">{chipPresentation.subtitle}</span>
                       </span>
                       <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${statusRailClass(resource.status)}`} />
                     </button>
@@ -5319,12 +5622,56 @@ function ResourceConsole({
                           启动实例
                         </Button>
                       ) : null}
-                      <Button type="button" size="sm" variant="outline" disabled={!canRestartResource} title={!canRestartResource ? resourcePermissionReason(currentPermissions, 'resource-restart') : undefined} onClick={() => void onInfraAction(selectedResource, 'restart')}>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={!canRestartResource}
+                        title={!canRestartResource ? resourcePermissionReason(currentPermissions, 'resource-restart') : undefined}
+                        onClick={() => {
+                          if (selectedResource.source === 'infra') {
+                            const expected = selectedResource.serviceName || selectedResource.displayName;
+                            setInfraActionPrompt({
+                              kind: 'confirm-name',
+                              title: `重启项目共享底座 ${selectedResource.displayName}`,
+                              description: '该实例为项目级共享存储/中间件，重启期间会短暂中断当前项目下所有共用它的运行中分支连接。请输入实例名确认重启。',
+                              expectedName: expected,
+                              confirmLabel: '确认重启共享实例',
+                              destructive: false,
+                              onConfirm: async () => { await onInfraAction(selectedResource, 'restart'); },
+                            });
+                          } else {
+                            void onInfraAction(selectedResource, 'restart');
+                          }
+                        }}
+                      >
                         <RefreshCw />
                         重启
                       </Button>
                       {selectedResource.status === 'running' ? (
-                        <Button type="button" size="sm" variant="outline" disabled={!canRestartResource} title={!canRestartResource ? resourcePermissionReason(currentPermissions, 'resource-restart') : undefined} onClick={() => void onInfraAction(selectedResource, 'stop')}>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={!canRestartResource}
+                          title={!canRestartResource ? resourcePermissionReason(currentPermissions, 'resource-restart') : undefined}
+                          onClick={() => {
+                            if (selectedResource.source === 'infra') {
+                              const expected = selectedResource.serviceName || selectedResource.displayName;
+                              setInfraActionPrompt({
+                                kind: 'confirm-name',
+                                title: `停止项目共享底座 ${selectedResource.displayName}`,
+                                description: '警告：该实例为项目级共享存储/中间件，停止后当前项目下所有依赖它的运行中分支均会断连报错。如仅想停止单个分支，请使用底部栏「停止运行」。确认停止共享底座请输入实例名。',
+                                expectedName: expected,
+                                confirmLabel: '确认停止共享实例',
+                                destructive: true,
+                                onConfirm: async () => { await onInfraAction(selectedResource, 'stop'); },
+                              });
+                            } else {
+                              void onInfraAction(selectedResource, 'stop');
+                            }
+                          }}
+                        >
                           <Square />
                           停止
                         </Button>
@@ -5417,6 +5764,7 @@ function ResourceConsole({
                 ) : null}
                 {detailTab === 'settings' ? <ResourceSettingsPanel resource={selectedResource} permissions={currentPermissions} /> : null}
               </div>
+              <ResourcePromptDialog prompt={infraActionPrompt} onClose={() => setInfraActionPrompt(null)} />
             </>
           ) : null}
       </div>
@@ -6314,7 +6662,7 @@ function PlannedResourceWorkbenchPanel({ resource, adapter }: { resource: Branch
               {adapter.treeLabel}，右上执行 {adapter.consoleLabel}，右下查看{adapter.resultModes.map(resultModeLabel).join(' / ')}。{adapter.note}
             </div>
             <div className="mt-2 font-mono text-[0.6875rem] text-muted-foreground">
-              {resource.displayName} · :{resource.port || resource.containerPort || '?'}
+              {formatResourceHeadingWithPort(resource)}
             </div>
           </div>
           <span className="rounded-md border border-warn/30 bg-warn-soft px-2.5 py-1 text-xs text-warn">
@@ -6469,7 +6817,7 @@ function ResourceWorkbenchLauncher({
           </div>
           <div className="mt-1 text-xs text-muted-foreground">{description}</div>
           <div className="mt-2 font-mono text-[0.6875rem] text-muted-foreground">
-            {resource.displayName} · :{resource.port || resource.containerPort || '?'}
+            {formatResourceHeadingWithPort(resource)}
           </div>
         </div>
         <Button type="button" onClick={onOpen}>
@@ -6537,6 +6885,7 @@ function MongoResourceDataPanel({ resource, onWorkbenchDismiss }: { resource: Br
   const [selectedDatabase, setSelectedDatabase] = useState('');
   const selectedDatabaseRef = useRef('');
   const [selectedCollection, setSelectedCollection] = useState('');
+  const [mongoTreeFilter, setMongoTreeFilter] = useState('');
   const [command, setCommand] = useState(defaultMongoCommand(''));
   const [resultMode, setResultMode] = useState<WorkbenchResultMode>('table');
   const [commandState, setCommandState] = useState<MongoCommandState>({ status: 'idle', documents: [] });
@@ -6675,12 +7024,24 @@ function MongoResourceDataPanel({ resource, onWorkbenchDismiss }: { resource: Br
     }
   }
 
-  const databaseLabel = selectedDatabase || databasesState.currentDatabase || '-';
-  const configuredDatabaseNotice = databasesState.configuredDatabase && databaseLabel !== '-' && databasesState.configuredDatabase !== databaseLabel
+  const databaseLabel = selectedDatabase || databasesState.currentDatabase || '';
+  const mongoTargetText = formatMongoTargetLabel(databaseLabel, selectedCollection, databasesState.status === 'loading');
+  const configuredDatabaseNotice = databasesState.configuredDatabase && databaseLabel && databasesState.configuredDatabase !== databaseLabel
     ? `配置默认库 ${databasesState.configuredDatabase} 暂未创建，已选中 ${databaseLabel}`
     : databasesState.configuredDatabase
       ? `默认库 ${databasesState.configuredDatabase}`
       : '';
+  const trimmedMongoFilter = mongoTreeFilter.trim().toLowerCase();
+  const filteredMongoDatabases = useMemo(() => {
+    if (!trimmedMongoFilter) return databasesState.databases;
+    return databasesState.databases.filter((db) => {
+      if (db.name.toLowerCase().includes(trimmedMongoFilter)) return true;
+      if (db.name === selectedDatabase && collectionsState.collections.some((c) => c.name.toLowerCase().includes(trimmedMongoFilter))) {
+        return true;
+      }
+      return false;
+    });
+  }, [collectionsState.collections, databasesState.databases, selectedDatabase, trimmedMongoFilter]);
 
   const workbenchBody = (
         <div className="flex min-h-0 flex-col text-sm lg:grid lg:h-full lg:grid-cols-[20rem_minmax(0,1fr)]">
@@ -6689,13 +7050,27 @@ function MongoResourceDataPanel({ resource, onWorkbenchDismiss }: { resource: Br
               <div className="flex items-center justify-between gap-2">
                 <div className="min-w-0 flex-1">
                   <div className="text-xs font-semibold">数据库 / collection</div>
-                  <div className="mt-0.5 truncate font-mono text-[0.6875rem] text-muted-foreground" title={resource.displayName}>{resource.displayName} :{resource.port || resource.containerPort || '?'}</div>
+                  <div className="mt-0.5 truncate font-mono text-[0.6875rem] text-muted-foreground" title={formatResourceHeadingWithPort(resource)}>{formatResourceHeadingWithPort(resource)}</div>
                 </div>
                 <Button type="button" size="sm" variant="outline" disabled={databasesState.status === 'loading'} onClick={() => void loadDatabases()}>
                   <RefreshCw className={databasesState.status === 'loading' ? 'animate-spin' : ''} />
                 </Button>
               </div>
               {configuredDatabaseNotice ? <div className="mt-2 rounded-md border border-[hsl(var(--hairline))] bg-background/55 px-2 py-1.5 text-[0.6875rem] text-muted-foreground">{configuredDatabaseNotice}</div> : null}
+              {databasesState.databases.length > 3 || collectionsState.collections.length > 5 ? (
+                <div className="relative mt-2 flex h-7 items-center rounded-md border border-[hsl(var(--hairline))] bg-background px-2 focus-within:border-primary">
+                  <Search className="mr-1.5 h-3 w-3 shrink-0 text-muted-foreground" />
+                  <input
+                    type="search"
+                    value={mongoTreeFilter}
+                    onChange={(e) => setMongoTreeFilter(e.target.value)}
+                    placeholder={`过滤 ${databasesState.databases.length} 个库或当前集合…`}
+                    aria-label="过滤 MongoDB 数据库或集合"
+                    data-testid="mongo-collection-filter"
+                    className="h-full w-full min-w-0 bg-transparent font-mono text-xs outline-none placeholder:font-sans placeholder:text-muted-foreground"
+                  />
+                </div>
+              ) : null}
             </div>
             <div className="min-h-0 max-h-[40vh] overflow-auto p-2 lg:max-h-none lg:flex-1">
               {databasesState.status === 'error' ? (
@@ -6706,12 +7081,15 @@ function MongoResourceDataPanel({ resource, onWorkbenchDismiss }: { resource: Br
                     重试读取库列表
                   </Button>
                 </div>
-              ) : databasesState.databases.length > 0 ? (
+              ) : filteredMongoDatabases.length > 0 ? (
                 <div className="space-y-1">
-                  {databasesState.databases.map((db) => {
+                  {filteredMongoDatabases.map((db) => {
                     const activeDatabase = db.name === selectedDatabase;
                     const isConfigured = db.name === databasesState.configuredDatabase;
                     const isSystem = SYSTEM_MONGO_DATABASES.has(db.name);
+                    const visibleCollections = trimmedMongoFilter && !db.name.toLowerCase().includes(trimmedMongoFilter)
+                      ? collectionsState.collections.filter((c) => c.name.toLowerCase().includes(trimmedMongoFilter))
+                      : collectionsState.collections;
                     return (
                       <div key={db.name} className="rounded-md">
                         <button
@@ -6733,7 +7111,7 @@ function MongoResourceDataPanel({ resource, onWorkbenchDismiss }: { resource: Br
                           <div className="ml-6 mt-1 space-y-1 border-l border-[hsl(var(--hairline))] pl-2">
                             {collectionsState.status === 'error' ? (
                               <div className="px-2 py-2 text-[0.6875rem] leading-5 text-destructive">{collectionsState.message}</div>
-                            ) : collectionsState.collections.length > 0 ? collectionsState.collections.map((collection) => {
+                            ) : visibleCollections.length > 0 ? visibleCollections.map((collection) => {
                               const activeCollection = collection.name === selectedCollection;
                               return (
                                 <button
@@ -6762,7 +7140,13 @@ function MongoResourceDataPanel({ resource, onWorkbenchDismiss }: { resource: Br
                   })}
                 </div>
               ) : (
-                <div className="px-2 py-3 text-xs text-muted-foreground">{databasesState.status === 'loading' ? <ContentLoading label="读取数据库列表" /> : '没有数据库信息。'}</div>
+                <div className="px-2 py-3 text-xs text-muted-foreground">
+                  {databasesState.status === 'loading'
+                    ? <ContentLoading label="读取数据库列表" />
+                    : trimmedMongoFilter
+                      ? '没有匹配当前过滤词的库或集合。'
+                      : '没有数据库信息。'}
+                </div>
               )}
             </div>
           </aside>
@@ -6772,7 +7156,7 @@ function MongoResourceDataPanel({ resource, onWorkbenchDismiss }: { resource: Br
               <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[hsl(var(--hairline))] px-3 py-2">
                 <div className="min-w-0">
                   <div className="text-xs font-semibold">MongoDB Console<span className="ml-1.5 rounded-sm bg-muted px-1.5 py-0.5 text-[0.625rem] text-muted-foreground">只读</span></div>
-                  <div className="mt-0.5 truncate font-mono text-[0.6875rem] text-muted-foreground">{databaseLabel}.{selectedCollection || '-'}</div>
+                  <div className="mt-0.5 truncate font-mono text-[0.6875rem] text-muted-foreground">{mongoTargetText}</div>
                 </div>
                 <Button type="button" size="sm" disabled={!selectedDatabase || !command.trim() || commandState.status === 'loading'} onClick={() => void runMongoCommand()}>
                   {commandState.status === 'loading' ? <Loader2 className="animate-spin" /> : <Play />}
@@ -6841,7 +7225,7 @@ function MongoResourceDataPanel({ resource, onWorkbenchDismiss }: { resource: Br
         <div className="overflow-hidden rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/20" data-testid="inline-mongo-workbench">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/45 px-3 py-2 text-xs">
             <span className="font-mono text-muted-foreground">
-              {databaseLabel}.{selectedCollection || '-'} · :{resource.port || resource.containerPort || '?'}
+              {mongoTargetText} · {formatResourceHeadingWithPort(resource)}
             </span>
             <Button type="button" size="sm" variant="outline" onClick={() => setWorkbenchOpen(true)}>
               <Maximize2 />
@@ -6853,8 +7237,8 @@ function MongoResourceDataPanel({ resource, onWorkbenchDismiss }: { resource: Br
       )}
       <ResourceWorkbenchModal
         open={workbenchOpen}
-        title={`MongoDB :${resource.port || resource.containerPort || '?'}`}
-        subtitle={`${databaseLabel}.${selectedCollection || '-'} · ${resource.displayName}`}
+        title={formatResourceHeadingWithPort(resource)}
+        subtitle={mongoTargetText}
         onClose={() => { setWorkbenchOpen(false); onWorkbenchDismiss?.(); }}
       >
         {workbenchBody}
@@ -7200,7 +7584,13 @@ function RedisResourceDataPanel({ resource, onWorkbenchDismiss }: { resource: Br
           </div>
           <div className="max-h-[21.25rem] overflow-auto p-2">
             {keysState.status === 'error' ? (
-              <div className="px-2 py-3 text-xs leading-5 text-destructive">{keysState.message}</div>
+              <div className="space-y-2 rounded-md border border-destructive/30 bg-destructive/10 px-2.5 py-2.5 text-xs leading-5 text-destructive">
+                <div>{keysState.message}</div>
+                <Button type="button" size="sm" variant="outline" onClick={() => void loadKeys('0')}>
+                  <RefreshCw />
+                  重试读取
+                </Button>
+              </div>
             ) : keysState.keys.length > 0 ? (
               <div className="space-y-1">
                 {keysState.keys.map((item) => {
@@ -8755,7 +9145,9 @@ function HttpLogsPanel({ events, query }: { events: DrawerActivityEvent[]; query
   if (matched.length === 0) {
     return (
       <div className={DETAIL_LOG_EMPTY_CLASS}>
-        {query ? '没有匹配的 HTTP 访问日志。' : '还没有捕获到这个分支的 HTTP 请求。打开预览后，请求会出现在这里。'}
+        {query
+          ? '没有匹配的 HTTP 访问日志。'
+          : '还没有捕获到经由 CDS 预览代理转发的 HTTP 请求。打开分支预览后新产生的代理请求会实时出现在这里（直连独立业务域名或已建立长连接的流量不在此处采样）。'}
       </div>
     );
   }
@@ -9394,13 +9786,16 @@ export function SettingsPanel({
             {profileState.profiles.map((profile) => {
               const deployModes = profile.baseline.deployModes || profile.effective?.deployModes || {};
               const entries = Object.entries(deployModes);
-              const hasBranchModeOverride = profile.override?.activeDeployMode !== undefined;
+              const rawModeOverride = profile.override?.activeDeployMode;
+              const hasBranchModeOverride = typeof rawModeOverride === 'string';
               const activeMode = hasBranchModeOverride
-                ? (profile.override?.activeDeployMode || '')
+                ? rawModeOverride
                 : (profile.effective?.activeDeployMode || '');
-              // 波1 W1c:数据库隔离档位。override 有值 = 本分支覆盖;否则显示「继承」。
-              const dbScopeOverride = profile.override?.dbScope;
-              const inheritedDbScope = profile.baseline?.dbScope || 'shared';
+              // 波1 W1c:数据库隔离档位。严格只认 'shared' | 'per-branch' 为有效覆盖，排除 JSON null / 空串，防止徽标与下拉框文案打架。
+              const rawDbScope = profile.override?.dbScope;
+              const dbScopeOverride: 'shared' | 'per-branch' | undefined =
+                rawDbScope === 'shared' || rawDbScope === 'per-branch' ? rawDbScope : undefined;
+              const inheritedDbScope = profile.baseline?.dbScope === 'per-branch' ? 'per-branch' : 'shared';
               return (
                 <div key={profile.profileId} className="flex flex-wrap items-center gap-2 rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/45 px-3 py-2">
                   <div className="min-w-0 flex-1">
@@ -9487,19 +9882,32 @@ export function SettingsPanel({
               </div>
             ) : null}
             {profileState.profiles.length > 0 ? (
-              /* 收敛 0：档位是「配置说的」，紧挨着给「容器持有 / 连上的库」实测值，切完档位重新部署后在这里核对 */
-              <>
-                <DbProbePanel branchId={branch.id} key={branch.id} onToast={onToast} />
-                <IndexCatalogPanel branchId={branch.id} key={branch.id} onToast={onToast} />
-              </>
+              /* 收敛 0：诊断类工具折叠收纳并改为按需实测，避免一打开分支设置就堆满七层卡片及触发长耗时自动连库超时 */
+              <details className="group rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/30">
+                <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2 text-xs font-medium text-foreground">
+                  <span>数据库连通实测与索引诊断（切换隔离档位并重部署后按需展开核对）</span>
+                  <ChevronDown className="h-3.5 w-3.5 text-muted-foreground transition-transform group-open:rotate-180" />
+                </summary>
+                <div className="space-y-2.5 border-t border-[hsl(var(--hairline))] p-3">
+                  <DbProbePanel branchId={branch.id} autoLoad={false} key={branch.id} onToast={onToast} />
+                  <IndexCatalogPanel branchId={branch.id} key={branch.id} onToast={onToast} />
+                </div>
+              </details>
             ) : null}
           </div>
         ) : null}
       </div>
 
-      {/* 波1 W1b:分支级临时额外服务(Nacos 场景)。运行模式卡讲「怎么跑项目服务」,
-          这张卡讲「本分支额外多跑什么」,同属分支级配置,放一起。 */}
-      <ExtraServicesPanel key={branch.id} branchId={branch.id} onToast={onToast} />
+      {/* 波1 W1b & 项目级配置跳转：收纳为渐进式折叠面板，让首屏聚焦运行模式、分支动作与关键元信息 */}
+      <details className="group rounded-md border border-[hsl(var(--hairline))] bg-card">
+        <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-4 py-3 text-xs font-semibold uppercase tracking-wide text-muted-foreground hover:text-foreground">
+          <span>临时额外服务与扩展中间件（如分支独立 Nacos / 调试侧车）</span>
+          <ChevronDown className="h-3.5 w-3.5 transition-transform group-open:rotate-180" />
+        </summary>
+        <div className="border-t border-[hsl(var(--hairline))] p-3">
+          <ExtraServicesPanel key={branch.id} branchId={branch.id} onToast={onToast} />
+        </div>
+      </details>
 
       {/* 异常恢复 */}
       {isError ? (

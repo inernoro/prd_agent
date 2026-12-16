@@ -10,8 +10,14 @@ import {
   resolveSingleServiceSseOutcome,
 } from '../../web/src/components/branch/BranchServiceMaintenanceBar.js';
 import { OverviewPanel, seedMetricSeries } from '../../web/src/components/branch/OverviewPanel.js';
+import { humanizeDbProbeError } from '../../web/src/components/branch/DbProbePanel.js';
+import { ActiveDeployment } from '../../web/src/components/deployment/ActiveDeployment.js';
 import {
   classifyServiceLogLine,
+  formatCompactServicePillLabel,
+  formatMongoTargetLabel,
+  formatResourceChipPresentation,
+  formatResourceHeadingWithPort,
   formatResourcePermissionRoleLabel,
   ResourceOverview,
   ServiceLogsPanel,
@@ -538,5 +544,119 @@ describe('分支详情 B+ 六域工业工作台契约', () => {
     expect(drawer).toContain('pendingQueuedLogRefreshesRef');
     expect(drawer).toContain('refreshVisibleContainerLogsForProfile');
     expect((drawer.match(/onRedeployService=\{/g) || []).length).toBe(3);
+  });
+
+  it('六项用户体验闭环：主从自适应导览轨与搜分支、Redis多实例区分、Mongo标题去重、配置继承零矛盾、停机单卡合并、架构联动与日志跟随', () => {
+    const css = stripComments(read('index.css'));
+    const listPage = stripComments(read('pages/BranchListPage.tsx'));
+    const drawer = stripComments(read('components/BranchDetailDrawer.tsx'));
+    const effectiveCfg = stripComments(read('components/branch/EffectiveConfigPanel.tsx'));
+    const refsPanel = stripComments(read('components/branch/ReferencesPanel.tsx'));
+    const archStage = stripComments(read('components/branch/RuntimeArchitectureStage.tsx'));
+
+    // P0-1: 左侧 1/3 主从同屏导览轨 + 抽屉顶栏可搜索分支快切器
+    expect(css).toContain('.cds-branch-master-rail');
+    expect(css).toContain('66.6667vw');
+    expect(listPage).toContain('cds-branch-master-rail');
+    expect(drawer).toContain('data-testid="drawer-branch-picker-trigger"');
+    expect(drawer).toContain('data-testid="drawer-branch-picker-popover"');
+
+    // P0-2: 多实例资源芯片区分名称、标题不重复追加端口、Mongo 占位符收敛为中文引导
+    expect(formatResourceChipPresentation({
+      serviceName: '临时页面验收独立缓存 20261115',
+      displayName: 'Redis :14464',
+      runtime: 'Redis',
+      port: 14464,
+      containerPort: 6379,
+    })).toEqual({
+      title: '临时页面验收独立缓存 20261115',
+      subtitle: 'Redis · :14464',
+    });
+    expect(formatResourceChipPresentation({
+      serviceName: 'MongoDB 8',
+      displayName: 'MongoDB :10001',
+      runtime: 'MongoDB',
+      port: 10001,
+      containerPort: 27017,
+    })).toEqual({
+      title: 'MongoDB 8',
+      subtitle: ':10001',
+    });
+    expect(formatResourceHeadingWithPort({
+      displayName: 'MongoDB :10001',
+      serviceName: 'MongoDB 8',
+      port: 10001,
+      containerPort: 27017,
+    })).toBe('MongoDB :10001');
+    expect(formatMongoTargetLabel('-', '-', true)).toBe('正在读取数据库列表…');
+    expect(formatMongoTargetLabel('-', '-', false)).toBe('尚未选择数据库');
+    expect(formatMongoTargetLabel('prdagent', '-', false)).toBe('prdagent（请选择或暂无集合）');
+    expect(formatMongoTargetLabel('prdagent', 'users', false)).toBe('prdagent.users');
+    expect(drawer).toContain('data-testid="mongo-collection-filter"');
+
+    // P0-3: 配置页 JSON null 不误报分支覆盖、TypeError: Failed to fetch 转中文恢复提示、部署模式转中文、引用表防单字竖排
+    expect(drawer).toContain("rawDbScope === 'shared' || rawDbScope === 'per-branch'");
+    expect(humanizeDbProbeError(new TypeError('Failed to fetch'))).toContain('数据库实测连接超时或网络中断');
+    expect(effectiveCfg).toContain("express: '极速版'");
+    expect(refsPanel).toContain('min-w-[40rem]');
+    expect(refsPanel).toContain('whitespace-nowrap');
+
+    // P1-4: 停机分支合并单条诊断横幅，且停机总览不重复渲染两套 6 服务已停止列表
+    expect(drawer).toContain('data-testid="drawer-stop-diagnosis-bar"');
+    const stoppedOverviewHtml = renderToStaticMarkup(
+      createElement(OverviewPanel, {
+        services: [
+          { profileId: 'admin', containerName: 'cds-stop-admin', status: 'stopped' },
+          { profileId: 'api', containerName: 'cds-stop-api', status: 'stopped' },
+        ],
+        running: false,
+        lifecycle: 'stopped',
+        branchName: 'feat/stopped',
+        commitSha: null,
+        entries: [],
+        deployments: [],
+        metricSeries: {},
+        metricsReady: true,
+        replicaSummary: '单副本',
+        infraSummary: null,
+        now: Date.now(),
+        windowMinutes: 30,
+        onRefreshMetrics: () => {},
+      }),
+    );
+    expect(stoppedOverviewHtml).not.toContain('data-testid="kpi-services-strip"');
+    expect(stoppedOverviewHtml).toContain('cds-stop-admin');
+
+    // P1-5 & P1-6: 架构图节点点击联动维护栏、容器日志 3s 自动跟随与公共后缀剥离、稳态已完成部署自动折叠大日志框
+    expect(archStage).toContain('props.onSelectService?.(next)');
+    expect(drawer).toContain('data-testid="toggle-log-live-tail"');
+    expect(formatCompactServicePillLabel('design-opendesign-prd-agent', 'prd-agent', [
+      'admin-prd-agent',
+      'api-prd-agent',
+      'design-opendesign-prd-agent',
+    ])).toBe('design-opendesign');
+    expect(formatCompactServicePillLabel('api', 'default', ['api', 'web'])).toBe('api');
+
+    const now = 1_000_000;
+    const steadyDeployHtml = renderToStaticMarkup(
+      createElement(ActiveDeployment, {
+        deployment: {
+          key: 'dep-steady',
+          branchId: 'main',
+          branchName: 'main',
+          kind: 'deploy',
+          status: 'success',
+          startedAt: now - 300_000,
+          finishedAt: now - 180_000,
+          commitSha: '97666400c9abcdef',
+          message: '部署成功',
+        },
+        now,
+        onOpenLogs: () => {},
+        onCopyDiagnosis: () => {},
+      }),
+    );
+    expect(steadyDeployHtml).toContain('展开容器日志');
+    expect(steadyDeployHtml).not.toContain('还没有容器日志');
   });
 });

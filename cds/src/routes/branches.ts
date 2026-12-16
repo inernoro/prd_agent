@@ -166,7 +166,7 @@ import {
 import { combinedOutput } from '../types.js';
 import { topoSortLayers } from '../services/topo-sort.js';
 import { detectStack, type DatabaseInitRecommendation, type StackDetection } from '../services/stack-detector.js';
-import { buildInfraDataExec, detectInfraDataKind, maskSecretValues, runDockerExec } from './infra-data.js';
+import { buildInfraDataExec, detectInfraDataKind, extractRedisCommandPassword, maskSecretValues, runDockerExec } from './infra-data.js';
 import { dropReplicaDb } from '../services/replica-db-clone.js';
 import { markDropped, settleBranchDbsOnDelete, type BranchDbDeleteChoice } from '../services/db-ledger.js';
 import { realDbLedgerOps } from '../services/db-ledger-ops.js';
@@ -7920,9 +7920,48 @@ export function createBranchRouter(deps: RouterDeps): Router {
     return ref.schema ? `${sqlIdent(ref.schema)}.${sqlIdent(ref.table)}` : sqlIdent(ref.table);
   }
 
-  function redisPassword(service: InfraService): string {
-    const env = resolvedInfraEnv(service);
-    return env.REDIS_PASSWORD || env.REDIS_PASS || env.REDISCLI_AUTH || '';
+  function extractPasswordFromRedisConnectionVars(vars: Record<string, string>, service: InfraService): string {
+    const hostHints = [service.containerName, service.id, 'redis', `:${service.hostPort}`, `:${service.containerPort}`]
+      .filter((item): item is string => Boolean(item && String(item).trim()))
+      .map((item) => item.toLowerCase());
+    for (const [k, raw] of Object.entries(vars)) {
+      if (!/redis/i.test(k) || !raw) continue;
+      const val = String(raw).trim();
+      const lower = val.toLowerCase();
+      if (!hostHints.some((hint) => lower.includes(hint))) continue;
+      const uriMatch = val.match(/^rediss?:\/\/(?:[^:@]*):([^@]+)@/i);
+      if (uriMatch?.[1]) {
+        try { return decodeURIComponent(uriMatch[1]); } catch { return uriMatch[1]; }
+      }
+      const kvMatch = val.match(/(?:^|[,;])\s*password\s*=\s*([^,;]+)/i);
+      if (kvMatch?.[1]) return kvMatch[1].trim();
+    }
+    return '';
+  }
+
+  function redisPassword(service: InfraService, branch?: BranchEntry): string {
+    const projectId = service.projectId || branch?.projectId || 'default';
+    const env = resolvedInfraEnv(service, branch);
+    const direct = env.REDIS_PASSWORD || env.REDIS_PASS || env.REDISCLI_AUTH || '';
+    if (direct) return direct;
+    const vars = branch ? getMergedEnv(projectId, branch.id) : getMergedEnv(projectId);
+    if (branch) {
+      const foreignKeys = foreignBranchDbEnvKeys(stateService.getCustomEnvScope(branch.id), service.id);
+      if (foreignKeys.length) {
+        const withoutBranchScope = getMergedEnv(projectId);
+        for (const key of foreignKeys) {
+          if (key in withoutBranchScope) vars[key] = withoutBranchScope[key];
+          else delete vars[key];
+        }
+      }
+    }
+    const fromCmd = extractRedisCommandPassword(service.command, vars);
+    if (fromCmd) return fromCmd;
+    if (service.id === 'redis' || service.basePresetId === 'redis' || service.containerName === 'cds-infra-redis') {
+      const fromVars = vars.CDS_REDIS_PASSWORD || vars.REDIS_PASSWORD || extractPasswordFromRedisConnectionVars(vars, service);
+      if (fromVars) return fromVars;
+    }
+    return extractPasswordFromRedisConnectionVars(vars, service);
   }
 
   function mongoDatabaseForBranch(service: InfraService, branch: BranchEntry): string {
@@ -8204,20 +8243,62 @@ export function createBranchRouter(deps: RouterDeps): Router {
     return { collection, verb, isWrite: false, script: `JSON.stringify((${withoutTrailing}))` };
   }
 
-  async function runRedisCli(service: InfraService, args: string[], timeoutMs = 15_000): Promise<string> {
+  const inspectedRedisPasswords = new Map<string, string>();
+
+  async function inspectLiveRedisContainerPassword(containerName: string): Promise<string> {
+    if (!containerName || !/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(containerName)) return '';
+    if (inspectedRedisPasswords.has(containerName)) return inspectedRedisPasswords.get(containerName) || '';
+    try {
+      const res = await shell.exec(
+        `docker inspect --format '{{json .Config.Cmd}}' ${routeShellQuote(containerName)}`,
+        { timeout: 5_000 },
+      );
+      if (res.exitCode !== 0 || !res.stdout) return '';
+      const parsed = JSON.parse(res.stdout.trim()) as unknown;
+      const pw = Array.isArray(parsed)
+        ? extractRedisCommandPassword(parsed.map((x) => String(x)))
+        : typeof parsed === 'string'
+          ? extractRedisCommandPassword(parsed)
+          : '';
+      if (pw) inspectedRedisPasswords.set(containerName, pw);
+      return pw;
+    } catch {
+      return '';
+    }
+  }
+
+  async function runRedisCli(service: InfraService, args: string[], timeoutMs = 15_000, branch?: BranchEntry): Promise<string> {
     if (service.status !== 'running') {
       throw new Error(`Redis 服务当前未运行（status=${service.status}）`);
     }
-    const password = redisPassword(service);
-    const invocation = buildSecureRedisDockerInvocation(service.containerName || '', ['--raw', ...args], password);
-    const result = await shell.exec(
-      invocationShellCommand(invocation),
-      { timeout: timeoutMs, stdin: invocation.stdinPrefix },
-    );
+    const containerName = service.containerName || '';
+    let password = redisPassword(service, branch) || inspectedRedisPasswords.get(containerName) || '';
+    const executeOnce = async (pw: string) => {
+      const invocation = buildSecureRedisDockerInvocation(containerName, ['--raw', ...args], pw);
+      return shell.exec(
+        invocationShellCommand(invocation),
+        { timeout: timeoutMs, stdin: invocation.stdinPrefix },
+      );
+    };
+    let result = await executeOnce(password);
+    if (
+      !password
+      && containerName
+      && /^(?:NOAUTH|ERR operation not permitted)\b/i.test((result.stdout || result.stderr || '').trim())
+    ) {
+      const livePw = await inspectLiveRedisContainerPassword(containerName);
+      if (livePw) {
+        password = livePw;
+        result = await executeOnce(password);
+      }
+    }
     const output = maskTextSecrets((result.stdout || '').trim(), [password]);
     const error = maskTextSecrets((result.stderr || '').trim(), [password]);
     if (result.exitCode !== 0) {
       throw new Error(error || output || 'Redis 命令执行失败');
+    }
+    if (/^(?:NOAUTH|WRONGPASS|ERR|NOPERM)\b/.test(output)) {
+      throw new Error(output);
     }
     return output;
   }
@@ -8228,11 +8309,11 @@ export function createBranchRouter(deps: RouterDeps): Router {
     return value;
   }
 
-  async function redisKeyMeta(service: InfraService, key: string): Promise<{ key: string; type: string; ttl: number; memoryBytes: number | null }> {
+  async function redisKeyMeta(service: InfraService, key: string, branch?: BranchEntry): Promise<{ key: string; type: string; ttl: number; memoryBytes: number | null }> {
     const [type, ttlRaw, memoryRaw] = await Promise.all([
-      runRedisCli(service, ['TYPE', key]),
-      runRedisCli(service, ['TTL', key]),
-      runRedisCli(service, ['MEMORY', 'USAGE', key]).catch(() => ''),
+      runRedisCli(service, ['TYPE', key], 15_000, branch),
+      runRedisCli(service, ['TTL', key], 15_000, branch),
+      runRedisCli(service, ['MEMORY', 'USAGE', key], 15_000, branch).catch(() => ''),
     ]);
     const memoryBytes = Number(memoryRaw);
     return {
@@ -8243,25 +8324,25 @@ export function createBranchRouter(deps: RouterDeps): Router {
     };
   }
 
-  async function redisValuePreview(service: InfraService, key: string, type: string): Promise<{ kind: string; values: string[]; truncated: boolean }> {
+  async function redisValuePreview(service: InfraService, key: string, type: string, branch?: BranchEntry): Promise<{ kind: string; values: string[]; truncated: boolean }> {
     if (type === 'string') {
-      const value = await runRedisCli(service, ['GET', key]);
+      const value = await runRedisCli(service, ['GET', key], 15_000, branch);
       return { kind: 'string', values: [value], truncated: value.length > 4096 };
     }
     if (type === 'list') {
-      const value = await runRedisCli(service, ['LRANGE', key, '0', '49']);
+      const value = await runRedisCli(service, ['LRANGE', key, '0', '49'], 15_000, branch);
       return { kind: 'list', values: value ? value.split('\n') : [], truncated: false };
     }
     if (type === 'set') {
-      const value = await runRedisCli(service, ['SMEMBERS', key]);
+      const value = await runRedisCli(service, ['SMEMBERS', key], 15_000, branch);
       return { kind: 'set', values: value ? value.split('\n').slice(0, 50) : [], truncated: value.split('\n').length > 50 };
     }
     if (type === 'zset') {
-      const value = await runRedisCli(service, ['ZRANGE', key, '0', '49', 'WITHSCORES']);
+      const value = await runRedisCli(service, ['ZRANGE', key, '0', '49', 'WITHSCORES'], 15_000, branch);
       return { kind: 'zset', values: value ? value.split('\n') : [], truncated: false };
     }
     if (type === 'hash') {
-      const value = await runRedisCli(service, ['HGETALL', key]);
+      const value = await runRedisCli(service, ['HGETALL', key], 15_000, branch);
       return { kind: 'hash', values: value ? value.split('\n').slice(0, 100) : [], truncated: value.split('\n').length > 100 };
     }
     return { kind: type || 'unknown', values: [], truncated: false };
@@ -9945,7 +10026,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
       return `mongodb://${auth}${host}:${port}/${encodeURIComponent(database)}${authSource}`;
     }
     if (runtime === 'redis') {
-      const password = branchEnv.REDIS_PASSWORD || env.REDIS_PASSWORD || env.REDIS_PASS || env.REDISCLI_AUTH || '';
+      const password = branchEnv.REDIS_PASSWORD || redisPassword(service, branch) || '';
       return password ? `redis://:${encodeURIComponent(password)}@${host}:${port}` : `redis://${host}:${port}`;
     }
     return `${host}:${port}`;
@@ -11141,11 +11222,11 @@ export function createBranchRouter(deps: RouterDeps): Router {
     const countRaw = Number(req.query.count);
     const count = Number.isFinite(countRaw) ? Math.min(Math.max(Math.floor(countRaw), 10), 200) : 100;
     try {
-      const output = await runRedisCli(ctx.service, ['SCAN', cursor, 'MATCH', pattern, 'COUNT', String(count)]);
+      const output = await runRedisCli(ctx.service, ['SCAN', cursor, 'MATCH', pattern, 'COUNT', String(count)], 15_000, ctx.branch);
       const lines = output ? output.split('\n') : ['0'];
       const nextCursor = lines[0] || '0';
       const names = lines.slice(1).filter(Boolean);
-      const keys = await Promise.all(names.slice(0, count).map((key) => redisKeyMeta(ctx.service, key).catch(() => ({
+      const keys = await Promise.all(names.slice(0, count).map((key) => redisKeyMeta(ctx.service, key, ctx.branch).catch(() => ({
         key,
         type: 'unknown',
         ttl: -2,
@@ -11168,8 +11249,8 @@ export function createBranchRouter(deps: RouterDeps): Router {
       return;
     }
     try {
-      const meta = await redisKeyMeta(ctx.service, key);
-      const preview = await redisValuePreview(ctx.service, key, meta.type);
+      const meta = await redisKeyMeta(ctx.service, key, ctx.branch);
+      const preview = await redisValuePreview(ctx.service, key, meta.type, ctx.branch);
       stateService.appendActivityLog(ctx.projectId, {
         type: 'resource-data-query',
         branchId: ctx.branch.id,
@@ -11191,7 +11272,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
     const ctx = await resolveRedisDataResourceForRequest(req, res);
     if (!ctx) return;
     try {
-      const info = await runRedisCli(ctx.service, ['INFO', 'memory']);
+      const info = await runRedisCli(ctx.service, ['INFO', 'memory'], 15_000, ctx.branch);
       const memory: Record<string, string> = {};
       for (const line of info.split('\n')) {
         const trimmed = line.trim();
@@ -19663,11 +19744,74 @@ export function createBranchRouter(deps: RouterDeps): Router {
       const metadataRepo = metadataOnlyGitRepository(entry);
       const target = metadataRepo
         ? await worktreeService.resolveDeploymentCommit(entry.branch, entry.worktreePath, entry.pinnedCommit, metadataRepo) : undefined;
+      let logCwd = metadataRepo || entry.worktreePath;
+      let logTipSha = target?.afterFull;
+      if (!metadataRepo) {
+        const version = entry.currentVersionId ? stateService.getDeploymentVersion(entry.currentVersionId) : undefined;
+        const versionFacts = branchVersionFacts(entry, version);
+        const projectRepo = stateService.getProjectSourceRoot(entry.projectId || 'default', config.repoRoot);
+        const candidateCwds = [
+          entry.worktreePath,
+          ...(projectRepo && path.resolve(projectRepo) !== path.resolve(entry.worktreePath) && fs.existsSync(projectRepo)
+            ? [projectRepo]
+            : []),
+        ];
+        if (entry.pinnedCommit) {
+          for (const cwd of candidateCwds) {
+            const verified = await shell.exec(
+              `git rev-parse --verify --quiet ${shellQuote(`${entry.pinnedCommit}^{commit}`)}`,
+              { cwd, timeout: 5_000 },
+            );
+            const sha = verified.stdout.trim();
+            if (verified.exitCode === 0 && /^[0-9a-f]{40}$/i.test(sha)) {
+              logCwd = cwd;
+              logTipSha = sha;
+              break;
+            }
+          }
+        } else {
+          let bestTimestamp = -1;
+          for (const cwd of candidateCwds) {
+            const rawRefs = [
+              versionFacts.targetCommitSha,
+              entry.githubCommitSha,
+              `origin/${entry.branch}`,
+              versionFacts.runningCommitSha,
+              ...(cwd === entry.worktreePath ? ['HEAD'] : []),
+            ].filter((v): v is string => Boolean(v && v.trim()));
+            const uniqueRefs = Array.from(new Set(rawRefs));
+            const validShas: string[] = [];
+            for (const ref of uniqueRefs) {
+              const verified = await shell.exec(
+                `git rev-parse --verify --quiet ${shellQuote(`${ref}^{commit}`)}`,
+                { cwd, timeout: 5_000 },
+              );
+              const sha = verified.stdout.trim();
+              if (verified.exitCode === 0 && /^[0-9a-f]{40}$/i.test(sha) && !validShas.includes(sha)) {
+                validShas.push(sha);
+              }
+            }
+            if (validShas.length === 0) continue;
+            const newest = await shell.exec(
+              `git log -1 --format="%ct %H" ${validShas.map(shellQuote).join(' ')}`,
+              { cwd, timeout: 5_000 },
+            );
+            if (newest.exitCode !== 0) continue;
+            const [tsStr, newestSha] = newest.stdout.trim().split(/\s+/);
+            const ts = Number(tsStr);
+            if (Number.isFinite(ts) && /^[0-9a-f]{40}$/i.test(newestSha || '') && ts > bestTimestamp) {
+              bestTimestamp = ts;
+              logCwd = cwd;
+              logTipSha = newestSha;
+            }
+          }
+        }
+      }
       const SEP = '<SEP>';
       const format = ['%h', '%s', '%an', '%ar'].join(SEP);
       const result = await shell.exec(
-        `git log -${count} --format="${format}"${target ? ` ${shellQuote(target.afterFull)}` : ''}`,
-        { cwd: metadataRepo || entry.worktreePath, timeout: 10_000 },
+        `git log -${count} --format="${format}"${logTipSha ? ` ${shellQuote(logTipSha)}` : ''}`,
+        { cwd: logCwd, timeout: 10_000 },
       );
       if (metadataRepo && result.exitCode !== 0) throw new Error('提交历史读取失败');
       const commits = result.stdout
