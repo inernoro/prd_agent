@@ -93,6 +93,13 @@ export function dbProbeHeadline(report: Pick<DbProbeReport, 'summary'>): string 
   return `${s.match} 个服务实测到的库与配置说的一致${tail}。`;
 }
 
+export function humanizeDbProbeError(err: unknown): string {
+  const raw = err instanceof ApiError ? err.message : err instanceof Error ? err.message : String(err || '');
+  if (/failed to fetch|networkerror|load failed|aborted|timeout|gateway|502|504/i.test(raw)) {
+    return '数据库实测连接超时或网络中断（逐容器检测连接耗时较长），请点击「重新实测」再试。';
+  }
+  return raw.trim() || '数据库实测未能完成，请点击「重新实测」再试。';
+}
 /** 探测时间的人话：刚刚 / N 分钟前（超过阈值提示可能过期） */
 export function dbProbeAge(probedAt: string, now: Date = new Date()): { label: string; stale: boolean } {
   const ms = now.getTime() - new Date(probedAt).getTime();
@@ -243,21 +250,21 @@ export function DbProbePanel({
   const [elapsed, setElapsed] = useState(0);
   const firstToken = useRef(reloadToken);
 
-  const load = useCallback(async (): Promise<void> => {
+  const load = useCallback(async (manual = false): Promise<void> => {
     setState({ status: 'loading', startedAt: Date.now() });
     try {
       const report = await apiRequest<DbProbeReport>(`/api/branches/${encodeURIComponent(branchId)}/db-probe`);
       setState({ status: 'ok', report });
     } catch (err) {
-      const message = err instanceof ApiError ? err.message : String(err);
+      const message = humanizeDbProbeError(err);
       setState({ status: 'error', message });
-      onToast?.(`数据库实测失败：${message}`);
+      if (manual) onToast?.(`数据库实测失败：${message}`);
     }
   }, [branchId, onToast]);
 
-  useEffect(() => { if (autoLoad) void load(); }, [autoLoad, load]);
+  useEffect(() => { if (autoLoad) void load(false); }, [autoLoad, load]);
   useEffect(() => {
-    if (reloadToken !== firstToken.current) void load();
+    if (reloadToken !== firstToken.current) void load(true);
   }, [reloadToken, load]);
 
   // 等待期必须有变化：实测要 docker inspect + 起客户端，通常 1–5 秒，给出已等待秒数
@@ -282,7 +289,7 @@ export function DbProbePanel({
             数据库：配置说的 / 实测到的
           </div>
         )}
-        <Button size="sm" variant={state.status === 'idle' ? 'outline' : 'ghost'} onClick={() => void load()} disabled={state.status === 'loading'} title="重新实测：docker inspect 容器 env，并用应用自己的凭据连一次库">
+        <Button size="sm" variant={state.status === 'idle' ? 'outline' : 'ghost'} onClick={() => void load(true)} disabled={state.status === 'loading'} title="重新实测：docker inspect 容器 env，并用应用自己的凭据连一次库">
           {state.status === 'idle' ? '实测' : <RefreshCw className={state.status === 'loading' ? 'animate-spin' : ''} />}
         </Button>
       </div>
@@ -296,7 +303,13 @@ export function DbProbePanel({
         </div>
       ) : null}
       {state.status === 'error' ? (
-        <div className="mt-2 rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">{state.message}</div>
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-md border border-warn/40 bg-warn-soft px-3 py-2 text-xs text-warn">
+          <span>{state.message}</span>
+          <Button type="button" size="sm" variant="outline" onClick={() => void load(true)}>
+            <RefreshCw />
+            重新实测
+          </Button>
+        </div>
       ) : null}
       {state.status === 'ok' ? <div className="mt-2"><DbProbeTable report={state.report} /></div> : null}
     </section>

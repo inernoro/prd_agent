@@ -91,6 +91,18 @@ const SOURCE_META: Record<EnvSource, { label: string; cls: string }> = {
   'per-branch-db': { label: '分支库改写', cls: 'border-ok/40 bg-ok-soft text-ok' },
 };
 
+const DEPLOY_MODE_LABEL: Record<string, string> = {
+  express: '极速版',
+  prebuilt: '预构建',
+  source: '源码热加载',
+  release: '发布版',
+  mixed: '混合模式',
+};
+
+function formatDeployModeLabel(mode: string): string {
+  return DEPLOY_MODE_LABEL[mode.toLowerCase()] || mode;
+}
+
 function SourceBadge({ source }: { source: EnvSource }): JSX.Element {
   const meta = SOURCE_META[source] || { label: source, cls: 'border-[hsl(var(--hairline))]' };
   return (
@@ -120,7 +132,7 @@ function ProfileConfigCard({ profile }: { profile: EffectiveConfigProfile }): JS
             </span>
           ) : null}
           <span className="font-mono">:{profile.containerPort}</span>
-          {profile.activeDeployMode ? <span className="rounded border border-[hsl(var(--hairline))] px-1.5 py-0.5 text-[0.6875rem]">{profile.activeDeployMode}</span> : null}
+          {profile.activeDeployMode ? <span className="rounded border border-[hsl(var(--hairline))] px-1.5 py-0.5 text-[0.6875rem]">{formatDeployModeLabel(profile.activeDeployMode)}</span> : null}
           <span className="rounded border border-[hsl(var(--hairline))] px-1.5 py-0.5 text-[0.6875rem]">env×{profile.envProvenance.length}</span>
         </span>
       </button>
