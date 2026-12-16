@@ -7,6 +7,7 @@ import type { ServerEventLogSink } from './server-event-log-store.js';
 import { createExternalResponseAudit } from './standby-response-audit.js';
 import { installClusterIdentity, type ClusterIdentityContext } from './cluster-identity-context.js';
 import { isAuthenticatedHuman } from './human-auth.js';
+import { CDS_BROWSER_COOKIE_NAMES as cookieNames } from './browser-session-cookies.js';
 import type { Project } from '../types.js';
 
 interface Member { nodeId: string; url: string; tokenHash: string; projects: Record<string, string> }
@@ -16,7 +17,6 @@ export type ClusterIdentityConfig = {
   | { role: 'member'; authorityNodeId: string; authorityUrl: string; nodeToken: string; projects: Record<string, string> });
 
 const credentialHeaders = ['cookie', 'x-ai-access-key', 'ai-access-key', 'authorization', 'x-cds-ai-token', 'x-cds-token'];
-const cookieNames = ['cds_token', 'cds_gh_session', 'cds_sso_session'];
 const MAX_REPLY_BYTES = 2 * 1024 * 1024;
 const TIMEOUT_MS = 15_000;
 class ClusterIdentityValidationError extends Error {
