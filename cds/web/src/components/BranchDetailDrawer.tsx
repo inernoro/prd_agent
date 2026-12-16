@@ -1203,12 +1203,20 @@ export function BranchDetailDrawer({
   // 显式 MutableRefObject:不传 null/undefined 联合避开 React 的 RefObject 只读重载
   const branchIdRef = useRef<string>(branchId || '');
   useEffect(() => { branchIdRef.current = branchId || ''; }, [branchId]);
+  const openRef = useRef<boolean>(open);
+  openRef.current = open;
+  const branchStatusRef = useRef<string | undefined>(branch?.status);
+  branchStatusRef.current = branch?.status;
   // Phase C — Settings tab(2026-05-04)
   const [actionBusy, setActionBusy] = useState<{ branchId: string; action: 'deploy' | 'restart' | 'pull' | 'stop' | 'reset' | 'delete' } | null>(null);
   const [singleRedeployBusy, setSingleRedeployBusy] = useState<Record<string, boolean>>({});
   const singleRedeployInFlightRef = useRef<Set<string>>(new Set());
   const pendingQueuedLogRefreshesRef = useRef<Map<string, { sawActiveDeploy: boolean }>>(new Map());
   const queuedRunTimersRef = useRef<Map<string, number>>(new Map());
+  const queuedRunWatchTokensRef = useRef<Map<string, number>>(new Map());
+  const queuedRunWatchSeqRef = useRef(0);
+  const completedWhileAwayLogsRef = useRef<Set<string>>(new Set());
+  const [queuedFallbackTick, setQueuedFallbackTick] = useState(0);
   const [versionBusyId, setVersionBusyId] = useState<string | null>(null);
   const currentActionBusy = actionBusy?.branchId === branchId ? actionBusy.action : null;
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -1885,12 +1893,14 @@ export function BranchDetailDrawer({
       window.clearTimeout(timer);
     }
     queuedRunTimersRef.current.clear();
+    queuedRunWatchTokensRef.current.clear();
   }, []);
 
   useEffect(() => {
     if (!open) {
       clearQueuedRunTimers();
       pendingQueuedLogRefreshesRef.current.clear();
+      completedWhileAwayLogsRef.current.clear();
     }
     return () => { clearQueuedRunTimers(); };
   }, [clearQueuedRunTimers, open]);
@@ -1898,26 +1908,41 @@ export function BranchDetailDrawer({
   const watchAcceptedDeploymentRunForLogRefresh = useCallback((forBranch: string, targetPid: string, runId: string) => {
     const busyKey = `${forBranch}::${targetPid}`;
     const prevTimer = queuedRunTimersRef.current.get(busyKey);
-    if (prevTimer !== undefined) window.clearTimeout(prevTimer);
+    if (prevTimer !== undefined) {
+      window.clearTimeout(prevTimer);
+      queuedRunTimersRef.current.delete(busyKey);
+    }
+    const token = ++queuedRunWatchSeqRef.current;
+    queuedRunWatchTokensRef.current.set(busyKey, token);
     let attempts = 0;
     const poll = async (): Promise<void> => {
+      if (!openRef.current || queuedRunWatchTokensRef.current.get(busyKey) !== token) return;
       queuedRunTimersRef.current.delete(busyKey);
-      if (branchIdRef.current !== forBranch) return;
       attempts += 1;
       try {
         const res = await apiRequest<{ run?: { status?: string } }>(`/api/deployment-runs/${encodeURIComponent(runId)}`);
+        if (!openRef.current || queuedRunWatchTokensRef.current.get(busyKey) !== token) return;
         const status = res.run?.status;
         if (status === 'running' || status === 'failed' || status === 'cancelled') {
-          await load();
-          refreshVisibleContainerLogsForProfile(forBranch, targetPid);
+          queuedRunWatchTokensRef.current.delete(busyKey);
+          if (branchIdRef.current === forBranch) {
+            await load();
+            if (openRef.current && branchIdRef.current === forBranch) {
+              refreshVisibleContainerLogsForProfile(forBranch, targetPid);
+            }
+          } else {
+            completedWhileAwayLogsRef.current.add(busyKey);
+          }
           return;
         }
       } catch {
-        // transient network error or 404: stop polling if exhausted
+        if (!openRef.current || queuedRunWatchTokensRef.current.get(busyKey) !== token) return;
       }
-      if (attempts < 120 && branchIdRef.current === forBranch) {
+      if (attempts < 120 && openRef.current && queuedRunWatchTokensRef.current.get(busyKey) === token) {
         const timer = window.setTimeout(() => { void poll(); }, 2500);
         queuedRunTimersRef.current.set(busyKey, timer);
+      } else {
+        queuedRunWatchTokensRef.current.delete(busyKey);
       }
     };
     const initialTimer = window.setTimeout(() => { void poll(); }, 2000);
@@ -1951,7 +1976,13 @@ export function BranchDetailDrawer({
         if (acceptedRunId) {
           watchAcceptedDeploymentRunForLogRefresh(forBranch, profileId, acceptedRunId);
         } else {
-          pendingQueuedLogRefreshesRef.current.set(busyKey, { sawActiveDeploy: false });
+          const alreadyDeploying =
+            outcome.acceptedStatus === 'joined'
+            || branchStatusRef.current === 'building'
+            || branchStatusRef.current === 'starting'
+            || branchStatusRef.current === 'restarting';
+          pendingQueuedLogRefreshesRef.current.set(busyKey, { sawActiveDeploy: alreadyDeploying });
+          setQueuedFallbackTick((n) => n + 1);
         }
         if (branchIdRef.current === forBranch) {
           onToast?.(
@@ -2475,6 +2506,12 @@ export function BranchDetailDrawer({
   useEffect(() => {
     if (!branch?.id) return;
     const prefix = `${branch.id}::`;
+    for (const key of Array.from(completedWhileAwayLogsRef.current)) {
+      if (!key.startsWith(prefix)) continue;
+      completedWhileAwayLogsRef.current.delete(key);
+      const targetPid = key.slice(prefix.length);
+      refreshVisibleContainerLogsForProfile(branch.id, targetPid);
+    }
     const isDeployingNow = branch.status === 'building' || branch.status === 'starting' || branch.status === 'restarting';
     if (isDeployingNow) {
       for (const [key, entry] of pendingQueuedLogRefreshesRef.current.entries()) {
@@ -2489,7 +2526,7 @@ export function BranchDetailDrawer({
       const targetPid = key.slice(prefix.length);
       refreshVisibleContainerLogsForProfile(branch.id, targetPid);
     }
-  }, [branch?.id, branch?.status, refreshVisibleContainerLogsForProfile]);
+  }, [branch?.id, branch?.status, queuedFallbackTick, refreshVisibleContainerLogsForProfile]);
   const effectiveWideDrawer = wideMode || (activeTab === 'logs' && logsMode === 'container' && splitLogsOpen && tempWideForSplit);
   const handleToggleWideDrawer = useCallback(() => {
     if (effectiveWideDrawer) {
