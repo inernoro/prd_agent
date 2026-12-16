@@ -1,4 +1,4 @@
-import { appendRecord, attachRecordTraces, milestones, prepareRecord, proofRows, readTopics, type RecordIndex } from './design-record.js';
+import { appendRecord, attachRecordTraces, deploymentItems, milestones, prepareRecord, proofRows, readTopics, type RecordIndex } from './design-record.js';
 import { pendingMilestone, recordStage, type RecordFact } from '../shared/design-record.js';
 import { designHandoffCaseLimit, designHandoffFailureMessages, designHandoffPolicy, designHandoffRetryDelays, designHandoffQuestionExpectation, type DesignHandoffCase, type DesignHandoffCaseResult, type DesignHandoffReceipt, type DesignHandoffState } from '../shared/design-handoff.js';
 import type { DesignHandoffExecutor } from './design-handoff-browser.js';
@@ -92,6 +92,8 @@ type Changes = Pick<DesignWorkspaceCommit, 'assets' | 'design' | 'framework' | '
 type Preview = { commit: string; url: string };
 type WorkspaceState = {
   records: Map<string, RecordIndex>;
+  /** 显式关联 PR 当时的实施目标。稿件级 pullRequest 本身会跨版本留存。 */
+  recordLinkVersions: Map<string, number>;
   acceptanceActors: Map<string, ReadonlySet<string>>;
   revision: number; designs: Map<string, DesignEntry>; frameworks: Map<string, DesignFramework>;
   frameworkGovernance?: DesignFrameworkGovernance;
@@ -321,6 +323,11 @@ function apply(state: WorkspaceState, commit: DesignWorkspaceCommit) {
     }
     if (update.pullRequest !== undefined) design.pullRequest = update.pullRequest;
     if (update.upgrade) design.upgrade = update.upgrade;
+    if (update.unfreeze || update.upgrade?.status === 'cancelled' || update.run
+      || previous?.frozen !== design.frozen) state.recordLinkVersions.delete(update.id);
+    if (update.pullRequest !== undefined && !update.run && design.frozen !== undefined) {
+      state.recordLinkVersions.set(update.id, design.frozen);
+    }
     if (update.enabledMethods) design.enabledMethods = update.enabledMethods;
     if (update.methodSetting) {
       const { version, method, setting } = update.methodSetting;
@@ -885,6 +892,7 @@ export class DesignWorkspaceService {
     if (base && !commits.length) return base;
     const state: WorkspaceState = { revision: base?.revision ?? 0, requests: new Map(base?.requests),
       acceptanceActors: new Map(base?.acceptanceActors),
+      recordLinkVersions: new Map(base?.recordLinkVersions),
       records: new Map(base?.records), designs: new Map(base?.designs), frameworks: new Map(base?.frameworks),
       frameworkGovernance: base?.frameworkGovernance ? structuredClone(base.frameworkGovernance) : undefined,
       assets: new Map(base?.assets), reviewNotices: new Map(base?.reviewNotices),
@@ -946,20 +954,45 @@ export class DesignWorkspaceService {
     return rejectPlanning(503, 'design_conflict', '稿件正在并发更新，请沿用原请求编号重试');
   }
 
-  private async currentSignoffs(projectId: string, designs: readonly DesignEntry[]) {
+  /** 同一份响应中的部署、签收和可验收权限都基于同一次查询，不跨请求缓存。 */
+  private deploymentLookup(projectId: string) {
     const previews = new Map<number | 'installed', Promise<Preview | undefined>>();
+    return (key: number | 'installed') => {
+      let target = previews.get(key);
+      if (!target) {
+        target = this.resolveRunPreview(projectId, key === 'installed' ? { target: key } : { pullRequest: key }).catch(() => undefined);
+        previews.set(key, target);
+      }
+      return target;
+    };
+  }
+
+  private async recordDeployment(entry: DesignEntry, linkedVersion: number | undefined,
+    lookup: ReturnType<DesignWorkspaceService['deploymentLookup']>): Promise<DesignEntry['recordDeployment']> {
+    const target = designImplementationTargetVersion(entry);
+    const version = entry.versions.find(row => row.version === target);
+    if (!version) return;
+    // 只取本次实施的最后一轮。改回旧 PR 时不复用先前同版运行，取消的实施轮也不能继续出示证据。
+    const latest = entry.runs.filter(row => row.version === target && row.upgradeId === entry.upgrade?.id).at(-1);
+    const run = latest && latest.id === currentDesignRun(entry)?.id && entry.upgrade?.status !== 'cancelled' ? latest : undefined;
+    const key = run ? run.target ?? run.pullRequest : linkedVersion === version.version ? entry.pullRequest : undefined;
+    const preview = key === undefined ? undefined : await lookup(key);
+    const status = !preview ? 'unverified' : run && (preview.commit !== run.commit || preview.url !== run.previewUrl)
+      ? 'changed' : 'verified';
+    return { version: version.version, status,
+      ...(typeof key === 'number' ? { target: 'preview', pullRequest: key } : { target: key ?? 'unbound' }),
+      ...(preview && { commit: preview.commit }), ...(run && { runId: run.id }),
+      items: deploymentItems(entry, implementationVersion(entry, version), status === 'verified' ? run : undefined) };
+  }
+
+  private async currentSignoffs(projectId: string, designs: readonly DesignEntry[], lookup = this.deploymentLookup(projectId)) {
     const signoffs = new Map<string, DesignRun | null>();
     await Promise.all(designs.map(async entry => {
       const run = currentDesignRun(entry);
       if (!run?.signed || run.version !== entry.implementedVersion) return;
       const key = run.target ?? run.pullRequest;
       if (key === undefined) return;
-      let target = previews.get(key);
-      if (!target) {
-        target = this.resolveRunPreview(projectId, run).catch(() => undefined);
-        previews.set(key, target);
-      }
-      const preview = await target;
+      const preview = await lookup(key);
       signoffs.set(entry.id, preview?.commit === run.commit && preview.url === run.previewUrl ? run : null);
     }));
     return signoffs;
@@ -986,8 +1019,11 @@ export class DesignWorkspaceService {
         if (this.queueCover(projectId, entry.id, entry.versions.at(-1)!)) coverPending = true;
       }
     }
-    const [signoffs, installed, activity] = await Promise.all([this.currentSignoffs(projectId, entries),
-      this.deps.resolveInstalled?.(projectId).catch(() => undefined), this.recentActivity(projectId)]);
+    const lookup = this.deploymentLookup(projectId);
+    const recordTopics = detail ? readTopics(state.records.get(detail.designId)) : undefined;
+    const [signoffs, installed, activity, recordDeployment] = await Promise.all([this.currentSignoffs(projectId, entries, lookup),
+      lookup('installed'), this.recentActivity(projectId),
+      detail && this.recordDeployment({ ...entries[0], recordTopics }, state.recordLinkVersions.get(detail.designId), lookup)]);
     const visible = await Promise.all(entries.map(async entry => {
       if (projection && 'summary' in projection) return libraryEntry(entry);
       const expanded = detail ? new Set([
@@ -1022,8 +1058,9 @@ export class DesignWorkspaceService {
     const designs: DesignEntry[] = structuredClone(visible.map(entry => {
       const run = signoffs.get(entry.id);
       return { ...entry, ...extras,
-        ...(detail && state.records.has(entry.id) ? { recordTopics:
-          attachRecordTraces(recordSource(entries[0], run), readTopics(state.records.get(entry.id))) } : {}),
+        ...(recordDeployment && { recordDeployment }),
+        ...(recordTopics?.length ? { recordTopics:
+          attachRecordTraces({ ...recordSource(entries[0], run), recordDeployment }, recordTopics) } : {}),
         control: { ...this.controlOf(state, entry.id, activity), mine: state.controls.get(entry.id)?.current?.holder.id === actor.id }, versionGap: designVersionGap(entry.frozen, entry.implementedVersion),
         ...(run === undefined ? {} : { currentSignoffRunId: run?.id ?? null }) };
     }));
@@ -1320,7 +1357,7 @@ export class DesignWorkspaceService {
     return { projectId, ...target };
   }
 
-  private async resolveRunPreview(projectId: string, run: DesignRun, commit?: string): Promise<Preview | undefined> {
+  private async resolveRunPreview(projectId: string, run: Pick<DesignRun, 'target' | 'pullRequest'>, commit?: string): Promise<Preview | undefined> {
     if (run.target === 'installed') return this.deps.resolveInstalled?.(projectId, commit);
     if (run.pullRequest !== undefined) return this.deps.resolvePreview?.(projectId, run.pullRequest, commit);
   }
@@ -1865,8 +1902,12 @@ export class DesignWorkspaceService {
     const target = designImplementationTargetVersion(entry);
     const version = target && versionOf(entry, target);
     const index = state.records.get(id);
-    const signoff = (await this.currentSignoffs(projectId, [entry])).get(id);
-    const rows = attachRecordTraces(recordSource(entry, signoff), readTopics(index, topic, !topic), index?.values());
+    const lookup = this.deploymentLookup(projectId);
+    const [signoffs, recordDeployment] = await Promise.all([
+      this.currentSignoffs(projectId, [entry], lookup),
+      this.recordDeployment({ ...entry, recordTopics: Array.from(index?.values() ?? []) }, state.recordLinkVersions.get(id), lookup),
+    ]);
+    const rows = attachRecordTraces({ ...recordSource(entry, signoffs.get(id)), recordDeployment }, readTopics(index, topic, !topic), index?.values());
     const runsById = new Map(entry.runs.map(item => [item.id, item]));
     return structuredClone({ projectId, designId: id, target, upgrade: entry.upgrade,
       goals: version ? milestones(version) : [], run: run && version ? { id: run.id, commit: run.commit, dataset: version.demoData?.sha256,

@@ -1399,7 +1399,7 @@ describe('已发布的演示、评论和交付布局', () => {
       await page.locator('.rt').waitFor();
       const oldPlan = page.locator('.rt article').filter({ has: page.getByRole('heading', { name: reply.lead, exact: true }) });
       expect(await oldPlan.locator('h2').innerText()).toBe(reply.lead);
-      expect(await oldPlan.locator(':scope > small .rt-role[data-role="实现"]').innerText()).toBe('实现');
+      expect(await oldPlan.locator(':scope > small .rt-role[data-role="实现"]').innerText()).toBe('实现人员');
       expect(await oldPlan.locator('.rt-trace-link').count()).toBe(0);
       const continuity = await oldPlan.locator('.rt-continuity').innerText();
       expect(continuity).toContain('方案不变');
@@ -1476,17 +1476,31 @@ describe('已发布的演示、评论和交付布局', () => {
       expect(await rows.first().locator('[data-fork]').innerText()).toContain('2 条后续提议 · 1 条回复');
       expect(await page.locator('[data-future]').innerText()).toContain(width === 375 ? '下拉看计划' : '向上看计划');
       expect(await rows.first().locator('h2').innerText()).toBe(title);
-      expect(await rows.first().locator(':scope > small .rt-role[data-role="实现"]').innerText()).toBe('实现');
+      expect(await rows.first().locator(':scope > small .rt-role[data-role="实现"]').innerText()).toBe('实现人员');
       const continuity = await rows.first().locator('.rt-continuity').innerText();
       expect(continuity).toContain('方案不变');
       expect(continuity).toContain(replacement.lead);
-      const status = '验收项 A-02 · 实现跟进';
+      const status = '验收项 A-02 · 实现人员跟进';
       expect(await rows.first().locator('.rt-trace-link').innerText()).toContain(status);
       expect(await now.locator('h1').innerText()).toBe('实施中，尚未验收');
-      expect(await now.innerText()).toContain('还需核对部署，才能开始验收');
+      const check = now.locator('[data-deployment]');
+      expect(await check.innerText()).toContain('未关联部署');
+      expect(await check.innerText()).toContain('2 项缺证');
+      expect(await compare.innerText()).toContain('首次使用的人找不到更多菜单里的入口');
+      await check.click();
+      const manifest = page.getByRole('dialog', { name: '部署与证据' });
+      expect(await manifest.innerText()).toContain('无法确认');
+      expect(await manifest.innerText()).toContain('项目名');
+      expect(await manifest.innerText()).toContain('返回时仍选中原项目');
+      expect(await manifest.locator('.rt-item').count()).toBe(2);
+      for (const slot of ['桌面浅色', '手机浅色']) {
+        expect(await manifest.locator('.rt-cell').filter({ hasText: slot }).count()).toBe(2);
+      }
+      expect(await manifest.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+      await manifest.getByRole('button', { name: '关闭' }).click();
       const followup = now.locator('.rt-followup');
-      expect(await followup.locator('.rt-role').innerText()).toBe('实现');
-      expect(await followup.innerText()).toContain('回复原提议 · 方案不变');
+      expect(await followup.locator('.rt-role').innerText()).toBe('实现人员');
+      expect(await followup.innerText()).toContain('回复 12/03 原提议 · 方案不变');
       expect(await followup.innerText()).toContain(title);
       expect(await followup.innerText()).toContain(status);
       expect(await followup.locator('[data-stage="requested"]').innerText()).toBe('仅提出验收要求');
@@ -1537,7 +1551,7 @@ describe('已发布的演示、评论和交付布局', () => {
       const detail = page.locator('dialog .rt-trace-detail');
       await detail.waitFor();
       const trace = await detail.innerText();
-      for (const text of ['实现跟进', '核对部署并开始验收', 'A-02', '返回时仍选中原项目', '桌面浅色 · 未提供实现证据', '手机浅色 · 未提供实现证据']) {
+      for (const text of ['实现人员跟进', '关联部署，按端取证', 'A-02', '返回时仍选中原项目', '桌面浅色 · 未提供实现证据', '手机浅色 · 未提供实现证据']) {
         expect(trace).toContain(text);
       }
       expect(trace).not.toContain('A-01');
@@ -2046,6 +2060,7 @@ describe('设计的导航与状态', () => {
     const { missingChecks, nextStep } = await import('../../web/src/pages/design-workspace/record-model');
     const entry = navigationExample();
     entry.frozen = 1;
+    delete entry.recordDeployment; // 旧版详情只返回讨论，没有整轮部署清单。
     const run: DesignRun = { id: 'run', version: 1, target: 'installed', upgradeId: entry.upgrade!.id, commit: 'd'.repeat(40), createdAt: at,
       previewUrl: 'https://test.invalid', issues: {}, verdict: 'needs_evidence', openedBy: 'opener',
       cells: (['desktop-light', 'phone-light'] as const).map(slot => ({ slot, status: 'passed', actual: '通过', itemId: 'A-02', imageId: slot })) };
@@ -2054,6 +2069,7 @@ describe('设计的导航与状态', () => {
     const gaps = missingChecks(entry, run);
     expect(gaps).toEqual(['A-01「两个入口都标明工作区名称，等待时保留项目名」缺少桌面浅色、手机浅色的检查证据']);
     expect(nextStep(entry, entry.versions[0], run).reason).toContain(gaps[0]);
+    expect(nextStep(entry, entry.versions[0], run).headline).toBe('还有 1 项待补证');
     expect(missingChecks(entry, { ...run, id: 'another' })).toEqual([]);
   });
 
@@ -2062,6 +2078,7 @@ describe('设计的导航与状态', () => {
     const { nextStep } = await import('../../web/src/pages/design-workspace/record-model');
     const entry = navigationExample();
     const version = entry.versions[0];
+    delete entry.recordDeployment; // 只核对原有的截图交接路径。
     version.screens = [{ id: 'home', viewport: 'desktop', themes: ['light'], route: '/', name: '首页', impl: '/' }];
     entry.frozen = version.version;
     const commit = 'd'.repeat(40);
@@ -2076,6 +2093,32 @@ describe('设计的导航与状态', () => {
       headline: reviewed ? '已复验，待提交编号' : '已取证，待提交编号', action: '提交本轮截图编号',
       after: reviewed ? '提交已有的独立复验结论' : '独立复验剩余 1 组画面',
     });
+  });
+
+  it('部署信息只认同版在线核对，部署成功不能证明功能通过，换提交不能沿用签收', async () => {
+    const { navigationExample } = await import('../../src/routes/preview-workspace-demo.js');
+    const draft = { ...navigationExample(), frozen: 1, projectId, pullRequest: 17 };
+    const show = () => text(design(`&design=${draft.id}&version=1&tab=log`, { ...workspace, designs: [draft] })
+      .split('data-node="-1"')[1].split('</article>')[0]);
+    draft.recordDeployment = { ...draft.recordDeployment!, target: 'preview', status: 'verified', pullRequest: 17, commit: 'a'.repeat(40) };
+    expect(show()).toContain('PR #17');
+    expect(show()).toContain('aaaaaaaaaa');
+    expect(show()).toContain('仅提出验收要求');
+    expect(show()).not.toContain('已实现，待验收');
+    draft.recordDeployment.version = 2;
+    expect(show()).not.toContain('aaaaaaaaaa');
+    draft.runs = [{ id: 'old', version: 1, upgradeId: draft.upgrade!.id, pullRequest: 17, createdAt: at,
+      previewUrl: 'https://test.invalid', commit: 'b'.repeat(40), signed: { at, by: author.id, verdict: 'passed' },
+      issues: {}, cells: [], verdict: 'passed' }];
+    draft.recordDeployment = { ...draft.recordDeployment, version: 1, status: 'changed', runId: 'old' };
+    expect(show()).toContain('部署已变化');
+    expect(show()).toContain('查看上轮判定');
+    expect(show()).not.toContain('本轮已签收');
+    draft.recordDeployment = { ...draft.recordDeployment, status: 'unverified', commit: undefined };
+    expect(show()).toContain('尚未核实');
+    expect(show()).toContain('原证据待核对');
+    expect(show()).not.toContain('2 项缺证');
+    expect(show()).not.toContain('本轮已签收');
   });
 
   it.each([['implemented', '已实现，待验收'], ['accepted', '已验收'], ['partial', '证据不全'],

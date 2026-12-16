@@ -63,6 +63,104 @@ function setup(initial = version, acceptanceTasks?: AcceptanceTaskService, prior
   return { read, post, review, save, service, run, store, changeDeployment: () => { deployed = 'new'; } };
 }
 
+describe('设计记录的部署核对', () => {
+  it('当前主用构建只查一次，核对未发言的验收项，不把地址、实测正文、截图编号写入部署摘要', async () => {
+    const { run, save, store, review, post } = setup();
+    await post(design, '提议', 'plan', { itemIds: ['A'] });
+    run.cells = version.acceptance[0].slots.map(slot => ({ itemId: 'A', slot, status: 'passed', actual: '实测正文',
+      imageId: slot.split('-')[0], capturedBy: 'cds', commit: run.commit, dataset: version.demoData!.sha256 }));
+    review();
+    save({ run: { ...run, signed: { by: reader.id, at, verdict: 'passed' } } });
+    let calls = 0;
+    const service = new DesignWorkspaceService(store, { resolveInstalled: async () => {
+      calls++;
+      return { commit: run.commit, url: run.previewUrl };
+    } });
+    await expect(service.workspace(project, { ...impl, permissions: [] }, { designId: id })).rejects.toMatchObject({ status: 404 });
+    expect(calls).toBe(0);
+    const [detail] = (await service.workspace(project, impl, { designId: id, contentOnly: true })).designs;
+    expect(calls).toBe(1);
+    expect(detail.currentSignoffRunId).toBe(run.id);
+    expect(detail.recordDeployment).toMatchObject({ version: 1, status: 'verified', target: 'installed', commit: run.commit,
+      runId: run.id, items: [{ id: 'A', progress: { stage: 'accepted' } }, { id: 'B', progress: { stage: 'requested' } }] });
+    expect(detail.recordDeployment!.items[0].slots[0]).toEqual({ slot: 'desktop-light', status: '通过' });
+    expect(detail.recordDeployment!.items[1].progress?.reason).toContain('已有本轮截图');
+    expect(detail.recordDeployment!.items[1].slots.map(row => row.status)).toEqual(['已有截图，缺本项检查记录', '已有截图，缺本项检查记录']);
+    expect(JSON.stringify(detail.recordDeployment)).not.toContain(run.previewUrl);
+    expect(detail.recordDeployment).not.toHaveProperty('pullRequest');
+    expect((await service.workspace(project, reader, { summary: true })).designs[0]).not.toHaveProperty('recordDeployment');
+    expect((await service.workspace(project, reader)).designs[0]).not.toHaveProperty('recordDeployment');
+    expect((await service.designEntries(project, reader))[0]).not.toHaveProperty('recordDeployment');
+    await expect(post(impl, '回复', 'forged', { recordDeployment: detail.recordDeployment })).rejects.toThrow();
+  });
+
+  it.each(['commit', 'url', 'absent', 'error'])('预览变化或不可用时保留原轮对照，旧证据不计入部署与追溯进度 %s', async kind => {
+    const { run, store, save, post } = setup();
+    await post(design, '提议', 'plan', { itemIds: ['A'] });
+    save({ pullRequest: 27, run: { ...run, target: undefined, pullRequest: 27, cells: [
+      { itemId: 'A', slot: 'desktop-light', status: 'failed', actual: '旧轮失败' },
+    ] } });
+    const commit = kind === 'commit' ? 'f'.repeat(40) : run.commit;
+    const service = new DesignWorkspaceService(store, { resolvePreview: async () => {
+      if (kind === 'error') throw Error('unavailable');
+      if (kind === 'absent') return;
+      return { commit, url: kind === 'url' ? run.previewUrl + '/moved' : run.previewUrl };
+    } });
+    const [detail] = (await service.workspace(project, reader, { designId: id })).designs;
+    const changed = kind === 'url' || kind === 'commit';
+    expect(detail.recordDeployment).toMatchObject({ target: 'preview', version: 1, pullRequest: 27, runId: run.id,
+      status: changed ? 'changed' : 'unverified', items: [{ id: 'A', progress: { stage: 'requested' } }, { id: 'B' }] });
+    if (changed) expect(detail.recordDeployment!.commit).toBe(commit);
+    else expect(detail.recordDeployment).not.toHaveProperty('commit');
+    const trace = detail.recordTopics![0].start.trace;
+    expect(trace).toMatchObject({ runId: run.id, commit: run.commit, historical: true, progress: { stage: 'excluded' } });
+    expect((await service.records(project, impl, id)).topics[0].start.trace).toEqual(trace);
+    expect(detail.runs[0].cells[0].actual).toBe('旧轮失败');
+  });
+
+  it('同版切回使用过的 PR，仅确认预览，不借用先前的验收结果', async () => {
+    const { save, store, run } = setup();
+    const service = new DesignWorkspaceService(store, { resolvePreview: async () => ({ commit: run.commit, url: run.previewUrl }) });
+    for (const pullRequest of [7, 8]) {
+      save({ pullRequest, run: { ...run, target: undefined, pullRequest, id: 'preview-' + pullRequest } });
+    }
+    const read = async () => (await service.workspace(project, reader, { designId: id })).designs[0].recordDeployment;
+    expect(await read()).toMatchObject({ status: 'verified', pullRequest: 8, runId: 'preview-8' });
+    save({ pullRequest: 7 });
+    const deployment = await read();
+    expect(deployment).toMatchObject({ status: 'verified', pullRequest: 7, commit: run.commit });
+    expect(deployment).not.toHaveProperty('runId');
+  });
+
+  it('无运行时只查当前版本显式绑定的 PR，换版不沿用旧 PR 或主用构建，列表不逐稿请求', async () => {
+    const { save, store } = setup();
+    const calls: number[] = [];
+    const service = new DesignWorkspaceService(store, { resolveInstalled: async () => ({ commit: 'a'.repeat(40), url: 'https://main.invalid' }),
+      resolvePreview: async (projectId, pr) => {
+        if (projectId !== project) return;
+        calls.push(pr);
+        return { commit: 'b'.repeat(40), url: 'https://preview.invalid' };
+      } });
+    const read = async () => (await service.workspace(project, reader, { designId: id, version: 1, contentOnly: true })).designs[0].recordDeployment;
+    const switchTo = (n: number) => save({ version: { ...version, version: n, acceptance: [{ ...version.acceptance[0], id: 'A-' + n }] },
+      frozen: n, upgrade: { id: 'new-' + n, targetVersion: n, status: 'active', startedBy: impl.id, startedAt: at } });
+    switchTo(2);
+    save({ pullRequest: 28 });
+    await service.workspace(project, reader, { summary: true });
+    await service.workspace(project, reader);
+    expect(calls).toEqual([]);
+    expect(await read()).toEqual({ version: 2, target: 'preview', pullRequest: 28, commit: 'b'.repeat(40), status: 'verified',
+      items: [expect.objectContaining({ id: 'A-2', result: '待验收' })] });
+    switchTo(3);
+    expect(await read()).toEqual({ version: 3, target: 'unbound', status: 'unverified',
+      items: [expect.objectContaining({ id: 'A-3', result: '待验收' })] });
+    expect(calls).toEqual([28]);
+    save({ unfreeze: { version: 3, by: reader.id, at },
+      upgrade: { id: 'new-3', targetVersion: 3, status: 'cancelled', startedBy: impl.id, startedAt: at } });
+    expect(await read()).toBeUndefined();
+  });
+});
+
 describe('设计记录的身份、因果与验收', () => {
   it.each(['作废', '替换', '删除'])('%s原提议时只保留原关联，迟到回复独立跟进', async type => {
     const { post, read } = setup();

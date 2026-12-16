@@ -97,12 +97,13 @@ function runEvidence(entry: DesignEntry, version: DesignVersion, run: DesignRun 
       if (!run) return { slot, status: '未提供实现证据' };
       const cell = cells.get(rule.id + '/' + slot);
       const row = { slot, ...(cell?.actual && { actual: cell.actual }) };
-      if (!cell) return { ...row, status: '缺证' };
-      if (cell.status === 'failed') failed = true;
-      if (cell.imageId || cell.measured || cell.status === 'passed') observed = true;
-      if (cell.status === 'missing') return { ...row, status: '缺证' };
       const screenId = rule.screenId ?? designAcceptanceTarget(version, rule, slot)?.id;
       const image = program && screenId ? verifiedDesignProgramRow(version, run, screenId, slot) : undefined;
+      if (!cell || cell.status === 'missing') {
+        return { ...row, status: '缺证', gap: image ? 'check' as const : 'both' as const };
+      }
+      if (cell.status === 'failed') failed = true;
+      if (cell.imageId || cell.measured || cell.status === 'passed') observed = true;
       if (proof?.invalid) return { ...row, status: '图证无效' };
       if (program && (!image || image.source.dataset !== (version.demoData?.sha256 ?? image.source.fixtureDigest)
         || cell.imageId && cell.imageId !== image.image)) {
@@ -140,9 +141,12 @@ function runEvidence(entry: DesignEntry, version: DesignVersion, run: DesignRun 
       if (proof?.invalid || mismatch) return progress('invalid', '本轮提交、数据、截图或复验结果不一致，请重新取证。');
       if (failed) return progress('failed', '本轮有画面未通过检查，请修复后重验。');
       if (!checked && observed) return progress('partial', '已有截图或实测记录，仍需核对本轮程序图证和该项检查结果。');
+      if (!checked && slots.length && slots.every(row => 'gap' in row && row.gap === 'check')) {
+        return progress('requested', '各端已有本轮截图，缺这项要求的检查记录。');
+      }
       if (!checked) return progress('requested', '本轮还没有这项要求的实现证据。');
       if (checked < total) return progress('partial', `仅 ${checked}/${total} 个规定画面有本轮程序取证和通过的检查结果。`);
-      if (reviewed < total) return progress('implemented', `${total} 个规定画面均已取证并通过检查，还有 ${total - reviewed} 个待独立复验。`);
+      if (reviewed < total) return progress('implemented', `${total} 个规定画面均已取证并通过检查，还有 ${total - reviewed} 个画面待独立复验。`);
       return progress('accepted', `${total} 个规定画面均已通过检查，独立复验结果一致。`);
     }
     const value = { id: rule.id, rule: rule.rule, slots, result, progress: itemProgress() };
@@ -150,6 +154,41 @@ function runEvidence(entry: DesignEntry, version: DesignVersion, run: DesignRun 
     return value;
   }
   return { item, proof };
+}
+
+function evidenceParticipants(run: DesignRun | undefined, topics: Iterable<RecordTopic>) {
+  const ids = new Set<string>();
+  if (run?.openedBy) ids.add(run.openedBy);
+  for (const row of Object.values(run?.programEvidence ?? {})) if (row) ids.add(row.by);
+  for (const topic of topics) if (topic.proof && topic.proof.round === run?.id) ids.add(topic.proof.author.id);
+  return ids;
+}
+
+// The deployment checklist also covers requirements never cited in the discussion.
+// Never copy free text or screenshot references into the deployment summary.
+export function deploymentItems(entry: DesignEntry, version: DesignVersion, run?: DesignRun): RecordTrace['items'] {
+  const evidence = runEvidence(entry, version, run, evidenceParticipants(run, entry.recordTopics ?? []));
+  const cells = new Map(run?.cells.map(cell => [cell.itemId + '/' + cell.slot, cell]));
+  return version.acceptance.flatMap(rule => {
+    const item = evidence.item(rule);
+    if (item.progress.stage === 'excluded') return [];
+    const slots = rule.slots.map((slot, index) => {
+      const { status, gap } = item.slots[index];
+      if (!run) return { slot, gap: 'both' as const, status: '缺截图和检查记录' };
+      if (item.progress.stage === 'invalid') return { slot, status: '需重新核对图证' };
+      if (gap) return { slot, gap, status: gap === 'check' ? '已有截图，缺本项检查记录' : '缺截图和检查记录' };
+      const cell = cells.get(item.id + '/' + slot);
+      const screen = rule.screenId ?? designAcceptanceTarget(version, rule, slot)?.id;
+      const image = screen && verifiedDesignProgramRow(version, run, screen, slot);
+      if (cell?.status === 'failed') return { slot, status: '检查未通过' };
+      if (!image) return { slot, gap: 'capture' as const, status: '缺本轮程序截图' };
+      if (cell?.status === 'passed' && (cell.capturedBy !== 'cds' || cell.commit !== run.commit ||
+        cell.dataset !== image.source.dataset || cell.imageId !== image.image || !image.source.by ||
+        !image.source.digest || !image.source.fixtureDigest)) return { slot, gap: 'check' as const, status: '缺与截图匹配的程序检查' };
+      return { slot, status };
+    });
+    return [{ ...item, slots }];
+  });
 }
 
 function traceProgress(items: TraceItem[], topic: RecordTopic, run: DesignRun | undefined,
@@ -182,7 +221,9 @@ function traceProgress(items: TraceItem[], topic: RecordTopic, run: DesignRun | 
 
 /** Project explicit rule references only. Never write derived state back to the immutable fact index. */
 export function attachRecordTraces(entry: DesignEntry, topics: RecordTopic[], context: Iterable<RecordTopic> = topics): RecordTopic[] {
-  const current = currentDesignRun(entry);
+  const deployment = entry.recordDeployment;
+  const current = deployment ? entry.runs.find(row => deployment.status === 'verified' && row.id === deployment.runId)
+    : currentDesignRun(entry);
   const versions = new Map(entry.versions.map(version => [version.version, {
     version, rules: new Map(version.acceptance.map(rule => [rule.id, rule])),
   }]));
@@ -192,16 +233,13 @@ export function attachRecordTraces(entry: DesignEntry, topics: RecordTopic[], co
   const retired = new Map<string, RecordFact>();
   const milestones = Array.from(context);
   const pending = current && pendingMilestone(milestones, current);
-  const participants = new Set<string>();
-  if (current?.openedBy) participants.add(current.openedBy);
-  for (const row of Object.values(current?.programEvidence ?? {})) if (row) participants.add(row.by);
+  const participants = evidenceParticipants(current, milestones);
   for (const row of milestones) {
     const change = row.start.change;
     if (change?.type && change.type !== '调整') {
       const prior = retired.get(change.from);
       if (!prior || Date.parse(prior.at) <= Date.parse(row.start.at)) retired.set(change.from, row.start);
     }
-    if (row.proof && row.proof.round === current?.id) participants.add(row.proof.author.id);
     if (row.proof) handoffs.set(row.start.milestone + '/' + row.proof.round, row);
   }
   const cache = new Map<DesignRun | DesignVersion, ReturnType<typeof runEvidence>>();

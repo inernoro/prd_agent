@@ -1,19 +1,20 @@
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { ArrowRight, ArrowUp, BookOpen, ChevronDown, ChevronRight, CircleCheck, CircleDashed, CircleX, Clock3, Code2, CornerUpLeft, Diamond,
-  GitFork, Images, Layers, List, Map as MapIcon, MessagesSquare, Network, PenTool, ScanEye, Search, ShieldCheck, Target, User, X } from 'lucide-react';
+  GitBranch, GitFork, Images, Layers, List, Map as MapIcon, MessagesSquare, Network, PenTool, ScanEye, Search, ShieldCheck, Target, User, X } from 'lucide-react';
 import type { DesignEntry, DesignRequirement, DesignRun, DesignVersion } from '../../../../src/shared/design-workspace';
 import type { RecordProgress, RecordTrace } from '../../../../src/shared/design-record';
 import { designArtifact } from './design-ui';
-import { missingChecks, nextStep, recordGroups, roundFacts, slotNames, type Group, type Line, type TraceLink } from './record-model';
+import { deploymentFor, missingChecks, nextStep, recordGroups, roundFacts, slotNames, type Group, type Line, type TraceLink } from './record-model';
 import './record-timeline.css';
 
 const stamp = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false });
 const date = (at: string) => Number.isFinite(Date.parse(at)) ? stamp.format(new Date(at)) : '';
 const brief = (text: string) => text.trim().replace(/^#+\s*/, '').split('\n')[0].slice(0, 100);
+const roleName = (who: string) => who === '实现' ? '实现人员' : who === '实现或负责人' ? '实现人员或负责人' : who;
 function Role({ who }: { who: string }) {
-  const Icon = who === '设计' ? PenTool : who === '实现' ? Code2 : who === '审查' ? ScanEye : User;
-  return <span className="rt-role" data-role={who}><Icon />{who}</span>;
+  const Icon = who === '设计' ? PenTool : who.startsWith('实现') ? Code2 : who === '审查' ? ScanEye : User;
+  return <span className="rt-role" data-role={who}><Icon />{roleName(who)}</span>;
 }
 const progressNames = {
   requested: '仅提出验收要求', implemented: '已实现，待验收', accepted: '已验收',
@@ -36,7 +37,7 @@ function TraceSummary({ line, explain = false }: { line: Line; explain?: boolean
     const progress = activeProgress(trace);
     const ids = trace.items.filter(item => !progress || progress.stage === 'excluded' || item.progress?.stage !== 'excluded')
       .map(item => item.id).join('、');
-    const owner = trace.owner !== '无' ? ' · ' + trace.owner + '跟进' : '';
+    const owner = trace.owner !== '无' ? ' · ' + roleName(trace.owner) + '跟进' : '';
     return <span className="rt-trace" key={fact.id}>
       {progress ? <>
         <ProgressLabel progress={progress} />
@@ -69,13 +70,14 @@ function TraceDetail({ link, entry, open }: {
   const run = entry.runs.find(row => row.id === trace.runId && row.version === fact.version &&
     (!trace.commit || trace.commit === row.commit));
   const version = entry.versions.find(row => row.version === fact.version);
-  const overall = progress && run && version ? nextStep(entry, version, run) : undefined;
+  const overall = progress && version && (run || entry.recordDeployment?.version === version.version)
+    ? nextStep(entry, version, run) : undefined;
   const owner = overall?.first ?? trace.owner;
   const shots = Object.entries(run?.visual ?? {});
   return <section className="rt-trace-detail">
     {progress && <ProgressDetail progress={progress} />}
     <div className="rt-flow"><b>{trace.historical && '历史记录 · '}V{fact.version} {trace.retired ? '计划变更' : progress ? '整轮进度' : '验收结果'}　{overall?.headline ?? (progress && !trace.runId ? '尚未开始验收' : trace.result)}</b>
-      {owner !== '无' && <span>{owner}跟进</span>}</div>
+      {owner !== '无' && <span>{roleName(owner)}跟进</span>}</div>
     {overall && <p>{overall.reason}</p>}
     {trace.next && <p>{trace.retired ? '变更说明' : '下一步'}　{overall?.action ?? trace.next}</p>}
     {!trace.items.length && <p>原提议未关联验收项。</p>}
@@ -85,7 +87,7 @@ function TraceDetail({ link, entry, open }: {
       {item.slots.map(cell => {
         const shot = cell.imageId && shots.find(([key, row]) => key.endsWith('/' + cell.slot) && row?.imageId === cell.imageId);
         return <div className="rt-cell" key={cell.slot}>
-          <span>{slotNames[cell.slot] ?? cell.slot} · {cell.status}</span>
+          <span>{slotNames[cell.slot] ?? cell.slot} · {cell.gap === 'check' ? '已有截图，缺本项检查记录' : cell.status}</span>
           {cell.actual && <span>{cell.actual}</span>}
           {shot && run && open && <button onClick={() => open(run, shot[0])}><Images />查看图证</button>}
         </div>;
@@ -145,7 +147,13 @@ export function RecordTimeline({ entry, version, requirement, onView, onAccept, 
   const run = chosen ? entry.runs.find(r => r.id === chosen && r.version === (proofOrigin?.version ?? version.version)) : recent;
   const proofVersion = entry.versions.find(row => row.version === run?.version) ?? version;
   const plan = useMemo(() => nextStep(entry, version, recent), [entry, version, recent]);
-  const counts = roundFacts(version, recent);
+  const deployment = useMemo(() => deploymentFor(entry, version), [entry, version]);
+  const current = deployment && (deployment.status !== 'verified' || recent?.id !== deployment.runId) ? undefined : recent;
+  const historyOnly = run && (run.version !== version.version || run.id !== current?.id);
+  const counts = roundFacts(version, current);
+  const deploymentLink = deployment && <button className="rt-deploy" data-deployment title="查看部署与证据" onClick={() => setPanel('部署与证据')}>
+    <GitBranch /><span><b>{deployment.label}</b>{deployment.summary && <span>{deployment.summary}</span>}</span><small>明细</small><ChevronRight />
+  </button>;
   const basis = roundFacts(proofVersion, run);
   const shots = Object.entries(run?.visual ?? {}).filter(([, row]) => row?.imageId || row?.referenceImageId);
   const pair = shots.find(([key]) => key === proofKey) ?? shots.find(([key]) =>
@@ -157,7 +165,7 @@ export function RecordTimeline({ entry, version, requirement, onView, onAccept, 
   const decision = proposalChange?.fact?.change;
   const selectedReview = pair && run?.programEvidence?.[pair[0] as keyof NonNullable<DesignRun['programEvidence']>]?.review;
   const proposals = all.filter(line => line.action === '提议').length;
-  const results = all.filter(line => [line.text, line.author, line.who, 'V' + line.version, line.title, line.action, line.topic,
+  const results = all.filter(line => [line.text, line.author, roleName(line.who), 'V' + line.version, line.title, line.action, line.topic,
     ...line.traces?.flatMap(({ trace }) => {
       const progress = activeProgress(trace);
       return [trace.owner, trace.result, progress?.reason, progress && progressNames[progress.stage], ...trace.items.map(item => item.id)];
@@ -285,6 +293,7 @@ export function RecordTimeline({ entry, version, requirement, onView, onAccept, 
     if (inEffect(chosen)) return chosen;
   };
   const followup = replacement && all.find(line => line.topic === original?.from && selectedFor(line)?.id === replacement.id);
+  const replyOrigin = followup && topics.get(followup.topic)?.event?.start;
   const tracked = all.find(line => line.version === version.version && line.fact && line.traces?.some(link => activeProgress(link.trace)));
   const continuity = (line: Line) => {
     const chosen = selectedFor(line);
@@ -308,7 +317,7 @@ export function RecordTimeline({ entry, version, requirement, onView, onAccept, 
   const timeline = expanded ? all : rows.map(row =>
     !opened.includes(row.key) && !crossVersion(row.lines[0]) && row.decision ? row.decision : row.lines[0]);
   const titleFor = (line: Line) => expanded && !lateNote(line) && !crossVersion(line) && line !== source(topics.get(line.topic)!)
-    ? line.who + ' · ' + line.action + ' · ' + brief(line.text) : progress(line);
+    ? roleName(line.who) + ' · ' + line.action + ' · ' + brief(line.text) : progress(line);
   const navLabels = timeline.map(titleFor);
   const prefixes = new Map<string, number>();
   for (const text of navLabels) {
@@ -360,29 +369,34 @@ export function RecordTimeline({ entry, version, requirement, onView, onAccept, 
     <div className="rt-scroll" ref={scroll} onScroll={locate} data-view={expanded ? 'all' : 'key'}>
       <div className="rt-future"><div className="rt-wrap"><article data-node="-2"><i><Clock3 /></i><small>后续计划</small>
         <h2>{plan.action}</h2>
-        <p><Role who={plan.first} /> {plan.action}。{recent?.scope === 'changed' && '本轮机器只查有变化的检查项。'}</p>
-        {recent && counts.invalid && <p>重新开轮时可选只查变化项。机器检查范围不影响独立复验范围。</p>}
+        {deploymentLink}
+        {deployment && <p>{deployment.detail}</p>}
+        <p><Role who={plan.first} /> {plan.action}。{current?.scope === 'changed' && '本轮机器只查有变化的检查项。'}</p>
+        {current && counts.invalid && <p>重新开轮时可选只查变化项。机器检查范围不影响独立复验范围。</p>}
         <p><Role who={plan.next} /> {plan.after}。</p>
         <div className="rt-links"><button data-plan onClick={() => setPanel('目标与计划')}><BookOpen />{planTitle}<ChevronRight /></button>
           {onAccept && <button onClick={onAccept}>前往验收<ChevronRight /></button>}</div>
       </article><button className="rt-line" data-future onClick={() => go(active === -2 ? -1 : -2)}>
         {active === -2 ? <><ChevronDown />回到现在</> : <><ArrowUp /><span className="rt-desktop">向上看计划</span><span className="rt-mobile">下拉看计划</span></>}</button></div></div>
       <div className="rt-wrap"><article data-node="-1"><i className="rt-now" /><time>现在</time>
-        <div className="rt-links"><strong><Target />V{version.version} · 整体进度{recent && !recent.signed && ' · 未签收'}</strong>
-          {(recent || onAccept) && <button data-basis onClick={() => openRun(recent, 'CDS 判定依据')}><ShieldCheck />CDS 判定依据<ChevronRight /></button>}</div>
+        <div className="rt-links"><strong><Target />V{version.version} · 整体进度{current && !current.signed && ' · 未签收'}</strong>
+          {(recent || onAccept) && <button data-basis onClick={() => openRun(recent, 'CDS 判定依据')}><ShieldCheck />{recent && !current ? '查看上轮判定' : 'CDS 判定依据'}<ChevronRight /></button>}</div>
         <h1>{plan.headline}</h1>
         {expanded && all.length ? <button className="rt-next-link" data-next onClick={() => go(-2)}>
           <Role who={plan.first} />{plan.action}<ChevronRight />
         </button> : <>
-          <p>{plan.reason}</p>
+          {deploymentLink}
+          {plan.reason !== deployment?.detail && <p>{plan.reason}</p>}
           {replacement && original && <div className="rt-decision">
             <button className="rt-diff rt-compare" onClick={() => showChange(topics.get(replacement.topic)!)}>
               <span><small>原方案</small>{brief(original.before)}</span>
               <b><small>选定方案</small>{brief(replacement.text)}</b>
+              <span className="rt-reason"><small>调整原因</small>{original.reason}</span>
               <em>{date(replacement.at).slice(0, 5)} 查看变更<ChevronRight /></em>
             </button>
             {followup && <button className="rt-followup" onClick={() => show(followup)}>
-              <span><small>{date(followup.at).slice(0, 5)}<Role who={followup.who} />回复原提议 · 方案不变</small>
+              <span><small>{date(followup.at).slice(0, 5)}<Role who={followup.who} />补充</small>
+                <small className="rt-replied"><CornerUpLeft />回复 {replyOrigin && date(replyOrigin.at).slice(0, 5)} 原提议 · 方案不变</small>
                 <strong>{brief(followup.text)}</strong><TraceSummary line={followup} explain /></span><ChevronRight />
             </button>}
           </div>}
@@ -391,9 +405,9 @@ export function RecordTimeline({ entry, version, requirement, onView, onAccept, 
               {tracked !== replacement && <strong>{brief(tracked.text)}</strong>}
               <TraceSummary line={tracked} explain /></span><ChevronRight />
           </button>}
-          {decision && (followup || !recent || counts.failed > 0) && <p>计划调整原因　{decision.reason}</p>}
+          {decision && decision !== original && (followup || !recent || counts.failed > 0) && <p>计划调整原因　{decision.reason}</p>}
           {!followup && summary && <p><b>{version.note?.trim() ? '本版改动' : '改动原因'}　</b>{summary}</p>}
-          {recent && <div className="rt-counts">整轮复验<span>{counts.reviewed} 组一致</span>{counts.failed > 0 && <strong>{counts.failed} 组重拍不符</strong>}
+          {current && !deployment && <div className="rt-counts">画面复验<span>{counts.reviewed} 组一致</span>{counts.failed > 0 && <strong>{counts.failed} 组重拍不符</strong>}
             {counts.missing > 0 && <span>{counts.missing} 组待复验</span>}</div>}
           {latest && latest !== replacement && latest !== tracked && <button className="rt-report" onClick={() => show(latest)}><Role who={latest.who} />{brief(latest.text)}<small>{date(latest.at)}</small><ChevronRight /></button>}
           <button className="rt-next" data-next onClick={() => go(-2)}><b>查看<span>下一步</span></b>
@@ -403,7 +417,7 @@ export function RecordTimeline({ entry, version, requirement, onView, onAccept, 
           {proposals > 0 && <small>{all.length - proposals} 条发言 · {proposals} 条提议</small>}
         </>}
         <div className="rt-links">
-          {(recent || onAccept) && <><button data-proof onClick={() => openRun(recent, '同轮图证')}><Images />设计图与实拍</button>
+          {(recent || onAccept) && <><button data-proof onClick={() => openRun(recent, '同轮图证')}><Images />{recent && !current ? '上轮设计图与实拍' : '设计图与实拍'}</button>
           <button onClick={() => setPanel('验收历程')}><Layers />{runs.length} 轮验收</button></>}
           <button data-graph onClick={() => graph()}><Network />事件关系</button>
           <button data-proposal onClick={() => setPanel('目标与计划')}><BookOpen />{requirement ? '工程提案' : '目标与计划'}</button>
@@ -486,10 +500,39 @@ export function RecordTimeline({ entry, version, requirement, onView, onAccept, 
           {msg.original && onOriginal && <button onClick={() => onOriginal(msg.original!, msg.raisedIn ?? msg.version)}>打开原讨论<ChevronRight /></button>}
           {msg.fact && <button onClick={() => locateLine(msg)}>定位到该事件<ChevronRight /></button>}
           {factRun && onProofVersion && <button onClick={() => showProof(factRun)}>查看同轮图证</button>}</div></>}
+      {panel === '部署与证据' && deployment && <>
+        <small>V{version.version} · {version.title}</small>
+        <h2>{deployment.label}</h2>
+        <p>{deployment.detail}</p>
+        {deployment.previous && deployment.status !== 'verified' &&
+          <p>原验收提交　{deployment.previous.commit.slice(0, 10)} · 仅保留为历史记录</p>}
+        <div className="rt-flow"><Role who={plan.first} />{plan.action}</div>
+        {deployment.status === 'verified' && <p>{deployment.scope.length
+          ? '本次部署已有实现证据的要求　' + deployment.scope.map(item => item.id).join('、')
+          : '尚无通过检查的实现证据，无法确认这些功能是否已交付。'}</p>}
+        <h3>本版验收要求</h3>
+        {deployment.items.length === 0 && <p>本版没有适用的验收项。</p>}
+        {deployment.items.map(item => <section className="rt-item" key={item.id}>
+          <div className="rt-flow"><b>{item.id}</b>{deployment.status === 'changed' ? '待重新取证'
+            : deployment.previous && deployment.status === 'unverified' ? '待核实部署'
+            : item.progress && <ProgressLabel progress={item.progress} />}</div>
+          <p>{item.rule}</p>
+          {item.slots.map(cell => <div className="rt-cell" key={cell.slot}>
+            <span>{slotNames[cell.slot] ?? cell.slot}</span>
+            <span>{deployment.previous && deployment.status === 'unverified' ? '暂不能核对证据' : cell.status}</span>
+          </div>)}
+          {item.progress && item.progress.stage !== 'requested' && <small>{item.progress.reason}</small>}
+        </section>)}
+        {deployment.status === 'verified' && deployment.previous && <div className="rt-links">
+          <button onClick={() => openRun(recent, 'CDS 判定依据')}><ShieldCheck />查看本轮判定依据<ChevronRight /></button>
+        </div>}
+      </>}
+      {historyOnly && (panel === 'CDS 判定依据' || panel === '同轮图证') &&
+        <p className="rt-warning">历史验收 · 以下结果仅供追溯，不计入当前部署。</p>}
       {panel === 'CDS 判定依据' && <><h2>{basis.result} · {run?.signed ? '已签收' : '未签收'}</h2>
         <p>{proofVersion.framework} {proofVersion.frameworkVersion && '第 ' + proofVersion.frameworkVersion + ' 版'}</p>
         {run && <><p>{run.id} · 构建 {run.commit}</p><h3>逐项判定与独立复验</h3>
-          <p>本轮已记录 {new Set(run.cells.map(cell => cell.itemId)).size} 个验收项的 {run.cells.length} 条分端检查，其中 {basis.passed} 条通过。</p>
+          <p>{historyOnly ? '原轮' : '本轮'}已记录 {new Set(run.cells.map(cell => cell.itemId)).size} 个验收项的 {run.cells.length} 条分端检查，其中 {basis.passed} 条通过。</p>
           {missingChecks(entry, run).map(gap => <p key={gap}>{gap}。</p>)}
           <p>独立复验 {basis.reviewed} 组一致，{basis.failed} 组重拍不符，{basis.missing} 组待复验。</p>
           <p>验收按检查项判定，独立复验按画面分组核对同条件的截图。图证一致不代表对应的检查项已通过。首次接手与签收分别记录。</p>

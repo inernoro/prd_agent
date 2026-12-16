@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { PREVIEW_DEMO_PROJECT_ID } from '../services/preview-instance-seed.js';
-import { appendRecord, attachRecordTraces, milestones, readTopics, type RecordIndex } from '../services/design-record.js';
+import { appendRecord, attachRecordTraces, deploymentItems, milestones, readTopics, type RecordIndex } from '../services/design-record.js';
 import type { RecordFact } from '../shared/design-record.js';
 import type { DesignEntry, DesignVersion, DesignWorkspace } from '../shared/design-workspace.js';
 import type { PlanningBoard } from '../shared/engineering-planning.js';
@@ -42,7 +42,8 @@ export function navigationExample(): DesignEntry {
   const entry: DesignEntry = { id: designId, projectId, comments: [], runs: [], versions: [version],
     upgrade: { id: round, targetVersion: 1, status: 'active', startedAt, startedBy: designer.id },
     recordAt: facts.at(-1)!.at };
-  return { ...entry, recordTopics: attachRecordTraces(entry, readTopics(index)) };
+  return { ...entry, recordTopics: attachRecordTraces(entry, readTopics(index)),
+    recordDeployment: { version: version.version, target: 'unbound', status: 'unverified', items: deploymentItems(entry, version) } };
 }
 
 export function createPreviewWorkspaceDemoRouter(enabled: () => boolean): Router {

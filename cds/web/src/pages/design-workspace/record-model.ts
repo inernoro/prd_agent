@@ -70,23 +70,49 @@ export const slotNames: Record<string, string> = {
   'phone-light': '手机浅色', 'phone-dark': '手机深色', 'desktop-light': '桌面浅色', 'desktop-dark': '桌面深色',
 };
 
+export function deploymentFor(entry: DesignEntry, version: DesignVersion) {
+  const info = entry.recordDeployment;
+  if (!info || info.version !== version.version || info.version !== designImplementationTargetVersion(entry)) return;
+  const target = info.target === 'preview' ? 'PR #' + info.pullRequest + ' 预览' : info.target === 'installed' ? '主用 CDS' : '未关联部署';
+  const label = info.commit ? target + ' · ' + info.commit.slice(0, 10)
+    : info.target === 'unbound' ? target : target + ' · 尚未核实';
+  const group = (label: string, ...stages: string[]) => {
+    const items = info.items.filter(item => item.progress && stages.includes(item.progress.stage));
+    if (!items.length) return '';
+    return (items.length === 1 && items[0].id.length <= 8 ? items[0].id + ' ' : items.length + ' 项') + label;
+  };
+  const summary = info.runId && info.status === 'unverified' ? '原证据待核对'
+    : [group('需重验', 'failed', 'invalid'), group('缺证', 'partial', 'requested'),
+      group('待复验', 'implemented'), group('已验收', 'accepted')].filter(Boolean).join(' · ');
+  const previous = info.runId && entry.runs.find(row => row.id === info.runId && row.version === info.version);
+  const detail = info.target === 'unbound' ? '未关联 PR 预览或主用 CDS，无法确认这版设计部署了哪些改动。'
+    : info.status === 'changed' ? (previous && previous.commit === info.commit
+      ? '提交相同，但验收入口已变化。请在新入口重新取证。' : '当前部署与原验收提交不同，原结果仅供追溯。')
+    : info.status === 'unverified' ? 'CDS 暂时无法确认这个入口正在运行的提交。'
+    : previous ? '运行提交和入口与本轮验收一致。' : '预览正在运行，尚未开始本版验收。';
+  const scope = info.items.filter(item => item.progress?.stage === 'accepted' || item.progress?.stage === 'implemented');
+  return { ...info, label, summary, detail, previous, scope };
+}
+
 // 以 CDS 返回的单项判定为准。同一验收项被多条讨论引用时只列一次。
 export function missingChecks(entry: DesignEntry, run?: DesignRun) {
   const gaps = new Map<string, string>();
   if (!run) return [];
-  for (const topic of entry.recordTopics ?? []) {
-    for (const fact of topic.facts ?? [topic.start, topic.latest]) {
+  const info = entry.recordDeployment;
+  const groups = info?.version === run.version && info.status === 'verified' && info.runId === run.id && info.commit === run.commit
+    ? [info.items] : (entry.recordTopics ?? []).flatMap(topic => (topic.facts ?? [topic.start, topic.latest]).flatMap(fact => {
       const trace = fact.trace;
-      if (!trace || trace.retired || trace.historical || trace.runId !== run.id ||
-        trace.commit !== run.commit || fact.version !== run.version) continue;
-      for (const item of trace.items) {
-        if (gaps.has(item.id) || !item.progress || !['requested', 'partial'].includes(item.progress.stage)) continue;
-        const slots = item.slots.filter(row => row.status === '缺证').map(row => slotNames[row.slot] ?? row.slot);
-        if (slots.length) {
-          const rule = item.rule.trim().replace(/[。！？]$/, '');
-          const title = rule.length > 33 ? rule.slice(0, 32) + '…' : rule;
-          gaps.set(item.id, item.id + '「' + title + '」缺少' + slots.join('、') + '的检查证据');
-        }
+      return trace && !trace.retired && !trace.historical && trace.runId === run.id &&
+        trace.commit === run.commit && fact.version === run.version ? [trace.items] : [];
+    }));
+  for (const items of groups) {
+    for (const item of items) {
+      if (gaps.has(item.id) || !item.progress || !['requested', 'partial'].includes(item.progress.stage)) continue;
+      const slots = item.slots.filter(row => row.gap || row.status === '缺证').map(row => slotNames[row.slot] ?? row.slot);
+      if (slots.length) {
+        const rule = item.rule.trim().replace(/[。！？]$/, '');
+        const title = rule.length > 33 ? rule.slice(0, 32) + '…' : rule;
+        gaps.set(item.id, item.id + '「' + title + '」缺少' + slots.join('、') + '的检查证据');
       }
     }
   }
@@ -105,6 +131,14 @@ export function nextStep(entry: DesignEntry, version: DesignVersion, run?: Desig
     ({ headline, reason, first, action, next, after });
   if (target !== version.version) return plan('正在查看 V' + version.version, target ? '当前实施目标为 V' + target : '还未锁定实施目标。',
     '负责人', '核对实施版本', '实现', '按锁定的目标交付');
+  const deployment = deploymentFor(entry, version);
+  if (deployment?.status === 'changed') return plan('部署已变化，待重新验收', deployment.detail,
+    '实现', '按当前部署重新取证', '设计', '独立复验新提交');
+  if (deployment?.status === 'unverified' && deployment.target !== 'unbound') return plan('部署尚未核实', deployment.detail,
+    '实现', '确认入口和运行提交', '设计', '核实后再使用本轮证据');
+  if (deployment && !deployment.runId) return plan(entry.upgrade?.status === 'active' ? '实施中，尚未验收' : '待开始验收',
+    deployment.detail, '实现', deployment.target === 'unbound' ? '关联部署，按端取证' : '按运行提交开始验收',
+    '设计', '核对各项证据并独立复验');
   if (run?.signed && active?.id === run.id && (entry.currentSignoffRunId === undefined || entry.currentSignoffRunId === run.id)) {
     return plan('本轮已签收', '签收只对应当时的构建。', '负责人', '查看签收记录', '设计', '后续调整另开版本');
   }
@@ -118,7 +152,8 @@ export function nextStep(entry: DesignEntry, version: DesignVersion, run?: Desig
   const gaps = missingChecks(entry, run);
   if (gaps.length && run.verdict === 'needs_evidence') {
     const first = gaps[0] + (gaps.length > 1 ? '，另有 ' + (gaps.length - 1) + ' 项缺证' : '') + '。';
-    return plan('整轮待补证', first, '实现', '补齐缺证项的检查记录',
+    const needShots = deployment?.items.some(item => item.slots.some(row => row.gap === 'both' || row.gap === 'capture'));
+    return plan('还有 ' + gaps.length + ' 项待补证', first, '实现', needShots ? '补齐各端截图和检查记录' : '补齐缺证项的检查记录',
       '设计', reviewed === total && total > 0 ? '核对补交结果，汇总复验结论' : '核对补交结果并完成独立复验');
   }
   if (pending) {

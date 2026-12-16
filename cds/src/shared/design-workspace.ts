@@ -298,6 +298,11 @@ export function designVersionGap(baseline?: number, implemented?: number): Desig
 export type DesignEntry = {
   readOnlyDemo?: true;
   recordTopics?: import('./design-record.js').RecordTopic[];
+  /** 详情读取时由 CDS 核对。commit 仅指本次查到的实际部署，runId 指被比对的验收轮次。 */
+  recordDeployment?: {
+    version: number; target: 'installed' | 'preview' | 'unbound'; pullRequest?: number; commit?: string; runId?: string;
+    status: 'verified' | 'changed' | 'unverified'; items: import('./design-record.js').RecordTrace['items'];
+  };
   recordAt?: string;
   id: string; projectId: string; designKey?: string; versions: DesignVersion[]; frozen?: number; pullRequest?: number;
   scope?: DesignScope;

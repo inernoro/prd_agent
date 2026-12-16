@@ -10,7 +10,7 @@ export type RecordTrace = {
   /** 只反映所关联验收项的证据，不代替整轮签收结论。 */
   progress?: RecordProgress;
   items: Array<{ id: string; rule: string; result: string; progress?: RecordProgress;
-    slots: Array<{ slot: string; status: string; actual?: string; imageId?: string }> }>;
+    slots: Array<{ slot: string; status: string; gap?: 'capture' | 'check' | 'both'; actual?: string; imageId?: string }> }>;
   owner: string; next: string; result: string;
   runId?: string; commit?: string; historical?: boolean; retired?: boolean;
 };
