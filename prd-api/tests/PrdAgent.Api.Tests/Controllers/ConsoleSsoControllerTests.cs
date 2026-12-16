@@ -24,7 +24,7 @@ public sealed class ConsoleSsoControllerTests
         if (!string.IsNullOrWhiteSpace(authType)) claims.Add(new Claim("authType", authType));
         var user = new ClaimsPrincipal(new ClaimsIdentity(claims, "test"));
 
-        Assert.Equal(expected, FederatedConsoleSessionPolicy.IsEligibleBrowserSession(user));
+        Assert.Equal(expected, FederatedConsoleSessionPolicy.IsIndependentBrowserSession(user));
     }
 
     [Theory]

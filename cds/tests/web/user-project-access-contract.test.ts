@@ -114,7 +114,7 @@ describe('human project access UI wiring', () => {
     expect(effect).toContain('const source = new EventSource(diagnostics.url);');
     expect(effect).toContain('}, [canManageConsole, combineActivity, separateActivity, pauseStream, acceptActivity]);');
     expect(branches).toContain('const combineActivity = http1 && canManageConsole && Boolean(projectId)');
-    expect(branches).toContain("const query = combineActivity ? '&activity=1' : ''");
+    expect(branches).toContain("const query = combineActivity ? '&activity=1&consoleEvents=1' : ''");
     expect(branches).toContain('activityConfirmed = combineActivity && data.activity === true');
   });
   it('passes the owner capability through stable card handlers to the cooling editor entry and mount', () => {

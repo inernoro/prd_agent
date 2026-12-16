@@ -194,6 +194,13 @@ describe('CDS 可撤销重启交接', () => {
       expect(shell.commands).toHaveLength(commands); expect(exit).not.toHaveBeenCalled();
       finishRollback(); const failure = await first;
       expect(failure).toContain(failureMode === 'drain-timeout' ? 'self_update_restart_cancelled' : 'CDS 重启未获可靠交接许可');
+      if (failureMode === 'physical-flush') {
+        expect(failure).toContain('self_update_final_flush_failed');
+        const diagnosis = state.getSelfUpdateHistory(1)[0].failure;
+        expect(diagnosis?.stage).toBe('restart');
+        expect(diagnosis?.cause).toContain('写入最终状态失败');
+        expect(diagnosis?.nextAction).toContain('存储');
+      }
       expect(failure).not.toContain('event: done');
       await vi.waitFor(() => expect(runtime.observe()).toBeNull());
       expect(state.getSelfUpdateHistory(20).filter(record => record.status === 'success'),

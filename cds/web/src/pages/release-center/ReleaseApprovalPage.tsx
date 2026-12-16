@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { MotionLink as Link, useCardOrigin } from '@/components/layout/RouteMotion';
+import { SurfaceCard } from '@/components/layout/SurfaceCard';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { ArrowUpRight, Check, ClipboardList, Copy, RotateCw } from 'lucide-react';
 import { AppShell, Crumb, TopBar, Workspace, useCanManageConsole } from '@/components/layout/AppShell';
 import { APPROVAL_DIALOG_BODY_CLASS, APPROVAL_DIALOG_FOOTER_CLASS, APPROVAL_DIALOG_HEADER_CLASS, APPROVAL_DIALOG_WIDTH, APPROVAL_FILTERS_CLASS, APPROVAL_INBOX_CLASS, APPROVAL_ROW_CLASS, APPROVAL_ROWS_CLASS, ReleaseApprovalDetailSkeleton, ReleaseApprovalSkeleton } from '@/components/skeletons/ReleaseApprovalSkeleton';
@@ -99,6 +101,7 @@ function ApprovalInbox({ scope, refresh, onRefresh, opening }: {
         </div>
         {visible.length ? <ul aria-label="审批申请" className="divide-y divide-[hsl(var(--hairline))]">
           {visible.map(record => <li key={record.id}>
+            <SurfaceCard asChild surfaceId={`approval:${record.id}`}>
             <Link to={releaseApprovalPath(record.id, scope)} data-approval-row={record.id} className={`${APPROVAL_ROW_CLASS} group hover:bg-muted/40 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring`}>
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
@@ -119,6 +122,7 @@ function ApprovalInbox({ scope, refresh, onRefresh, opening }: {
                 <span className="sr-only sm:not-sr-only">查看申请</span><ArrowUpRight className="size-4" />
               </span>
             </Link>
+            </SurfaceCard>
           </li>)}
         </ul> : <p className="px-5 py-7 text-sm text-muted-foreground">{filter === 'review' ? '没有需要你审批的申请。' : filter === 'mine' ? '你还没有在此环境发起申请。' : '这个环境还没有审批申请。'}</p>}
       </section> : null}
@@ -129,6 +133,7 @@ function ApprovalDetail({ id, scope, onScope, onResolved, onChanged }: {
   id: string; scope?: InboxScope; onScope: (scope: InboxScope) => void; onResolved: (id: string) => void; onChanged: () => void;
 }): JSX.Element {
   const navigate = useNavigate();
+  const inbox = useCardOrigin(`approval:${id}`);
   const canManage = useCanManageConsole();
   const [read, setRead] = useState<ReleaseApprovalRead<ReleaseApprovalDetail>>();
   const { result: data, error: loadError } = read || {};
@@ -194,6 +199,7 @@ function ApprovalDetail({ id, scope, onScope, onResolved, onChanged }: {
 
   function close() {
     if (sending) return;
+    if (inbox) { navigate(-1); return; }
     const record = data?.authorization;
     const target = record || scope;
     navigate(target ? releaseApprovalInboxPath(target.projectId, target.targetId) : '/release-center/approval', { replace: true });

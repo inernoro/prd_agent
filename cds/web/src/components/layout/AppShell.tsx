@@ -18,7 +18,8 @@ import { BugReportDialog, OPEN_BUG_REPORT_EVENT } from '@/components/BugReportDi
 import { OperatorApprovalModal } from '@/components/OperatorApprovalModal';
 import { Button } from '@/components/ui/button';
 import { SiteNoticeInbox } from '@/components/SiteNoticeInbox';
-import { CdsGem } from '@/components/brand/CdsGem';
+import { NavigationMark } from '@/components/brand/NavigationMark';
+import { acknowledgeChange } from '@/lib/navigationReceipt';
 import { pageSkeletonForPath } from '@/components/skeletons/PageSkeletons';
 import { ListLoadingBoundary, ListLoadingFeedback } from '@/components/skeletons/ListLoadingBoundary';
 import {
@@ -27,7 +28,7 @@ import {
 } from '@/lib/agent-onboarding';
 import { apiRequest, apiUrl, fetchInstanceMode, formatMirrorCapturedAt, isChildPreviewCdsInstance, type PreviewMirrorSummary } from '@/lib/api';
 import { applyThemeMode, runThemeTransition, useTheme } from '@/lib/theme';
-import { UI_SCALE_PRESETS, useUiScale } from '@/lib/uiScale';
+import { UI_SCALE_PRESETS, useUiScale, readStoredUiScale } from '@/lib/uiScale';
 import { cn } from '@/lib/utils';
 import { readStatusLocation } from '@/lib/statusHome';
 import { MonitorViewNav } from './MonitorViewNav';
@@ -331,7 +332,6 @@ export function ProjectListTopBar({ canManageProjects, refreshWhileLoading, chil
     left={<Crumb items={[{ label: 'CDS', href: '/project-list' }, { label: '项目' }]} />}
     actionsPending={loading && !refreshWhileLoading}
     right={<>
-      <PaletteHint />
       {children ?? <>
         {canManageProjects ? <>
           <Button disabled aria-hidden variant="ghost" size="sm" className={placeholder}><Gauge className="invisible" /><span className="invisible">运维</span></Button>
@@ -356,7 +356,7 @@ export function AppShell({ active = 'projects', topbar, children, wide = false }
   const body = (
     <>
       {topbar}
-      <main className={cn('cds-main cds-page-enter', wide ? 'cds-main--wide' : null)}>
+      <main className={cn('cds-main', wide ? 'cds-main--wide' : null)}>
         {children}
         <RouteMotionCommit />
       </main>
@@ -377,7 +377,7 @@ function ShellChrome({ active, children }: { active: AppNavKey; children: ReactN
    * Global Cmd/Ctrl+K → CommandPalette opens. Mounting it here means every
    * page gets the palette for free, regardless of which page added the rail.
    */
-  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [paletteQuery, setPaletteQuery] = useState<string | null>(null);
   const [navOpen, setNavOpen] = useState(false);
   const [authStatus, setAuthStatus] = useState<ShellAuthStatus | null>(null);
   const [authPending, setAuthPending] = useState(true);
@@ -430,13 +430,14 @@ function ShellChrome({ active, children }: { active: AppNavKey; children: ReactN
   useEffect(() => {
     if (!canManageSettings) return;
     const onKey = (event: KeyboardEvent) => {
-      const isAccel = event.metaKey || event.ctrlKey;
-      if (isAccel && (event.key === 'k' || event.key === 'K')) {
+      if (!event.defaultPrevented && isPaletteShortcut(event)) {
         event.preventDefault();
-        setPaletteOpen((current) => !current);
+        const source = event.target;
+        const query = source instanceof HTMLInputElement && source.hasAttribute('data-palette-source') ? source.value : '';
+        setPaletteQuery((current) => current === null ? query : null);
       }
     };
-    const onCustom = () => setPaletteOpen(true);
+    const onCustom = (event: Event) => setPaletteQuery(event instanceof CustomEvent && typeof event.detail === 'string' ? event.detail : '');
     window.addEventListener('keydown', onKey);
     window.addEventListener('cds:open-palette' as keyof WindowEventMap, onCustom);
     return () => {
@@ -556,7 +557,7 @@ function ShellChrome({ active, children }: { active: AppNavKey; children: ReactN
           </div>
         </div>
       )}
-      {canManageSettings ? <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} /> : null}
+      {canManageSettings && paletteQuery !== null ? <CommandPalette open initialQuery={paletteQuery} onClose={() => setPaletteQuery(null)} /> : null}
       {canManageSettings ? <BugReportDialog /> : null}
       <ApprovalCenter key={JSON.stringify([notificationIdentity, canPollOperatorApprovals, canReadAccessRequests, canManageSettings])}
         {...{ canPollOperatorApprovals, canReadAccessRequests, canManageSettings, notificationIdentity,
@@ -587,26 +588,29 @@ function ApprovalCenter({ canPollOperatorApprovals, canReadAccessRequests, canMa
   </>;
 }
 
-/*
- * PaletteHint — a small "⌘K" affordance for the topbar. Renders the
- * keystroke chip and dispatches the open event when clicked. Pages should
- * render this as the leftmost item in their TopBar `right` slot.
- */
-export function PaletteHint(): JSX.Element | null {
+export function isPaletteShortcut(event: KeyboardEvent): boolean {
+  return !event.isComposing && (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k';
+}
+
+export function openCommandPalette(query = ''): void {
+  window.dispatchEvent(new CustomEvent('cds:open-palette', { detail: query }));
+}
+
+/** Pages with a search field can embed the global scope in that same field. */
+export function PaletteHint({ inlineSearch }: { inlineSearch?: () => void } = {}): JSX.Element | null {
   if (!useCanManageConsole()) return null;
   const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.platform);
-  const open = () => window.dispatchEvent(new Event('cds:open-palette'));
   return (
     <button
       type="button"
-      onClick={open}
+      onClick={inlineSearch ?? (() => openCommandPalette())}
       title="搜索项目 / 分支 / 操作（Cmd/Ctrl + K）"
-      aria-label="打开命令面板"
-      className="hidden h-8 items-center gap-2 rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] px-2.5 text-xs text-muted-foreground transition-colors hover:text-foreground sm:inline-flex"
+      aria-label={inlineSearch ? '全局搜索项目、分支和操作' : '打开命令面板'}
+      className={cn('cds-palette-hint items-center rounded-md text-xs text-muted-foreground transition-colors hover:text-foreground',
+        inlineSearch ? 'inline-flex h-7 shrink-0 gap-1.5 px-1 hover:bg-background' : 'hidden h-8 gap-2 px-2.5 sm:inline-flex')}
     >
-      <Search className="h-3.5 w-3.5" />
-      搜索
-      <kbd className="rounded border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-base))] px-1 font-mono text-[0.625rem]">
+      {inlineSearch ? '全局' : <><Search className="h-3.5 w-3.5" />搜索</>}
+      <kbd className="hidden rounded border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-base))] px-1 font-mono text-[0.625rem] sm:inline">
         {isMac ? '⌘' : 'Ctrl'} K
       </kbd>
     </button>
@@ -1026,7 +1030,11 @@ function UserAccountMenu({
                 data-active={active ? 'true' : 'false'}
                 data-ui-scale-option={item.value}
                 title={item.hint}
-                onClick={() => setScale(item.value)}
+                onClick={() => {
+                  if (active) return;
+                  setScale(item.value);
+                  if (readStoredUiScale() === item.value) acknowledgeChange();
+                }}
               >
                 <Icon />
                 <span>{item.label}</span>
@@ -1118,7 +1126,7 @@ function MobileNavDrawer({
         <div className="cds-mobile-drawer-head">
           <div className="cds-rail-brand !pb-0">
             <div className="cds-rail-avatar" aria-label="CDS">
-              <CdsGem mode="brand" detail="simple" className="cds-rail-avatar-icon" aria-hidden />
+              <NavigationMark drawerOpen={open} />
             </div>
             <div className="min-w-0 flex-1">
               <div className="cds-rail-brand-title truncate">Cloud Dev Suite</div>
@@ -1166,8 +1174,7 @@ export function TopBar({ left, center, right, centerWide = false, actionsPending
   const sheetRef = useRef<HTMLDivElement>(null);
   const kebabRef = useRef<HTMLButtonElement>(null);
   // sheet 通过 portal 挂到 <body>(见下),所以用固定坐标定位到 ⋮ 按钮下方。
-  // 不能留在 .cds-topbar 内:topbar 有 backdrop-filter,会成为 fixed 的包含块,
-  // 导致全屏 backdrop 只盖住顶栏(Bugbot #741 Medium「Sheet backdrop clipped」)。
+  // 菜单放在 portal 中，避免顶栏的层叠上下文限制浮层。
   const sheetPosition = useAnchoredPosition({ open: actionsOpen, anchorRef: kebabRef, panelRef: sheetRef, widthRem: 18, align: 'end' });
   const toggleSheet = (): void => setActionsOpen(value => !value);
   // 菜单里的动作把页面切走（含同一路由换视图）后就收起，否则遮罩会盖住刚打开的内容。
@@ -1199,9 +1206,7 @@ export function TopBar({ left, center, right, centerWide = false, actionsPending
   }, [actionsOpen]);
   return (
     <header className="cds-topbar">
-      {/* 品牌宝石(2026-07-05「顶部导航贯穿」):header 横贯全宽后,logo 从左侧
-          rail 移到这里,紧邻面包屑根段 "CDS" 组成 logo + 字标;点击回项目列表。
-          手机端隐藏(app-bar 空间让给汉堡 + 标题;抽屉头部仍有品牌磁贴)。 */}
+      {/* 桌面标志与侧栏共轴，手机在抽屉中显示同一标志。 */}
       <Link
         to="/project-list"
         className="cds-topbar-brand"
@@ -1210,7 +1215,7 @@ export function TopBar({ left, center, right, centerWide = false, actionsPending
         onMouseEnter={preloadProjectListPage}
         onFocus={preloadProjectListPage}
       >
-        <CdsGem mode="brand" detail="simple" className="h-[1.875rem] w-[1.875rem]" aria-hidden />
+        <NavigationMark />
       </Link>
       {/* Hamburger — phone only. Opens the slide-in nav drawer. */}
       <button
@@ -1308,7 +1313,12 @@ export function Crumb({ items }: CrumbProps): JSX.Element {
         const isLast = idx === items.length - 1;
         const className = cn('truncate', isLast && !item.onSelect ? 'cds-crumb-active' : 'transition-colors hover:text-foreground');
         return (
-          <span key={`${item.label}-${idx}`} className={cn('min-w-0 items-center gap-1.5', item.desktopOnly ? 'hidden md:inline-flex' : 'inline-flex')}>
+          <span
+            key={`${item.label}-${idx}`}
+            data-root={(idx === 0 && item.label === 'CDS') || undefined}
+            aria-current={isLast ? 'page' : undefined}
+            className={cn('min-w-0 items-center', item.desktopOnly ? 'hidden md:inline-flex' : 'inline-flex')}
+          >
             {item.onSelect ? (
               <button type="button" className={className} onClick={item.onSelect}>{item.label}</button>
             ) : item.href && !isLast ? (
@@ -1321,7 +1331,7 @@ export function Crumb({ items }: CrumbProps): JSX.Element {
               <span className={className}>{item.label}</span>
             )}
             {item.dropdown ?? null}
-            {isLast ? null : <span className="text-muted-foreground/60">/</span>}
+            {isLast ? null : <span aria-hidden className="cds-crumb-divider" />}
           </span>
         );
       })}

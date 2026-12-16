@@ -358,12 +358,11 @@ public sealed partial class DesignArtifactsController
             return QuickCreationError("请选择有效的成片时长");
         if (filmComparison != null)
         {
-            if (!FederatedConsoleSessionPolicy.IsEligibleBrowserSession(User)) return Forbid();
+            if (!FederatedConsoleSessionPolicy.CanUseMap(HttpContext)) return Forbid();
             // The quick-creation route sits outside this controller’s admin route prefix.
             var permissions = await permissionService.GetEffectivePermissionsAsync(
                 this.GetRequiredUserId(), User.HasClaim("isRoot", "1"), ct);
-            if (!permissions.Contains(AdminPermissionCatalog.Super)
-                && !permissions.Contains(AdminPermissionCatalog.LlmGatewayAccess)) return Forbid();
+            if (!LlmGatewayConsoleAccessPolicy.HasPermission(permissions)) return Forbid();
             if (filmComparison is not ("charter-default" or "native-default" or "native-high" or "legacy-high")
                 || request.Kind != "video" || durationChoice != 60 || request.Trial != false
                 || request.BriefId != null || !string.IsNullOrWhiteSpace(request.Ask))

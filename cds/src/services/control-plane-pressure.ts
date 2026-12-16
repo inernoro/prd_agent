@@ -103,6 +103,10 @@ export function collectControlPlanePressure(input: ControlPlanePressureInput): C
     warnings.push({ level: 'warning', code: 'build-throttled-by-load', message: `宿主过载，构建准入已收紧为 1 并发（${input.buildGate.active} 在跑 / ${input.buildGate.queued} 排队 / 上限 ${input.buildGate.max}）` });
   }
 
+  if (input.uptimeMonitor?.historyReadOnly) {
+    warnings.push({ level: 'warning', code: 'uptime-history-read-only',
+      message: '存活历史恢复失败，原文件已保留，本次运行的新样本只在内存中保存。请核对文件权限和格式，修复后重启主控。' });
+  }
   if (input.uptimeMonitor && input.uptimeMonitor.stale) {
     const ago = input.uptimeMonitor.sinceLastCycleMs === null ? '从未完成' : `${Math.round(input.uptimeMonitor.sinceLastCycleMs / 60000)} 分钟前`;
     warnings.push({ level: 'critical', code: 'uptime-monitor-stale', message: `探活监控停摆：上一轮完成于 ${ago}，状态页数据不可信` });

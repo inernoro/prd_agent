@@ -26,7 +26,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { cdsEventsBus } from './cds-events-bus.js';
-import { operatorOpRegistry, type OperatorOpContext } from './operator-console.js';
+import { HostStatsIncomplete, operatorOpRegistry, type OperatorOpContext } from './operator-console.js';
 import type { IShellExecutor } from '../types.js';
 import type { StateService } from './state.js';
 import type { ServerEventLogSink } from './server-event-log-store.js';
@@ -84,6 +84,8 @@ export interface PendingRequest {
   rejectedAt?: string;
   preflightReason?: PreflightReason;
   executionReason?: ExecutionReason;
+  /** Legacy host samples did not record command success. */
+  hostProbesChecked?: true;
   startedAt?: string;
   finishedAt?: string;
   result?: { summary: string; details?: Record<string, unknown> };
@@ -381,6 +383,7 @@ export class OperatorApprovalService {
         }
       } else {
         result = await op.run(ctx, req.args);
+        if (req.opId === 'host.stats') req.hostProbesChecked = true;
       }
       req.status = 'completed';
       req.result = result;
@@ -390,6 +393,11 @@ export class OperatorApprovalService {
       publishOperatorEvent('operator.request.completed', { request: req });
     } catch (err) {
       req.status = 'failed';
+      if (err instanceof HostStatsIncomplete && req.opId === 'host.stats') {
+        req.hostProbesChecked = true;
+        req.executionReason = 'host_stats_incomplete';
+        req.result = { summary: err.message, details: err.samples };
+      }
       if (err instanceof DatabaseApprovalError) req.executionReason = err.code;
       req.error = req.executionReason ? messages[req.executionReason] : messages.execution_failed;
       req.finishedAt = new Date().toISOString();

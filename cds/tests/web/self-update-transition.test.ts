@@ -243,6 +243,13 @@ describe('UI 真的把声明发出去了（接线守卫）', () => {
     expect(source).toContain('发布新版本');
     expect(source).toContain('回滚旧版本');
   });
+  it('更新与强制更新都展示分支版本对照，历史区分共享账号和客户端声明', () => {
+    expect(source.match(/\{updateComparison\}/g)).toHaveLength(2);
+    expect(source).toContain('targetDetail?.commitHash');
+    expect(source).toContain('共享账号，无法确定具体操作者');
+    expect(source).toContain('selected.agentIdentity?.confidence');
+    expect(source).toContain('selected.requestId');
+  });
 });
 
 /**
@@ -342,8 +349,8 @@ describe('自更新重启的结构（源码守卫）', () => {
   it('真实helper准备spawn，缺PID或保存未确认都取消而不退出', () => {
     expect(launch).toContain('prepareDetachedCdsRestart(spawn, cdsDir, { ...process.env }, stdio)');
     expect(helper).toContain("spawnProcess('bash', ['-p', '-c', CDS_RESTART_PERMIT_COMMAND]");
-    expect(launch).toContain("saved !== 'flushed' || input.preserveQueued !== true || !permit?.hasChildPid");
-    expect(launch).toContain('normalShutdown: input.preserveQueued === true && permit?.hasChildPid === true');
+    expect(launch).toContain("saved !== 'flushed' || input.flushResult !== 'flushed' || !permit?.hasChildPid");
+    expect(launch).toContain("normalShutdown: input.flushResult === 'flushed' && permit?.hasChildPid === true");
     expect(launch).toMatch(/await permit\?\.cancel\(\);\s+try \{\s*await input\.rollback\?\.\(\);\s*\}\s*finally \{/);
     expect(launch).toContain('if (operationsInterrupted && branchOperationCoordinator) deploymentRunService?.restoreQueued(branchOperationCoordinator);');
   });

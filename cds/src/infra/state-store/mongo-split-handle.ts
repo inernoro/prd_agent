@@ -22,6 +22,7 @@ import type {
 import type { StoredAcceptanceTask } from '../../acceptance-types.js';
 import type {
   GlobalRest,
+  GlobalUpdate,
   ISplitMongoCollection,
   ISplitMongoHandle,
 } from './mongo-split-store.js';
@@ -177,6 +178,12 @@ export class RealMongoSplitHandle implements ISplitMongoHandle {
     this.webhookDeliveriesCol = this.db.collection<WebhookDeliveryDoc>(this.webhookDeliveriesName);
     this.activityLogsCol = this.db.collection<ActivityLogDoc>(this.activityLogsName);
     this.acceptanceTasksCol = this.db.collection<AcceptanceTaskDoc>(this.acceptanceTasksName);
+  }
+
+  async updateGlobal(filter: { _id: string; updatedAt: string }, update: GlobalUpdate): Promise<boolean> {
+    if (!this.globalCol) throw new Error('MongoSplitHandle not connected');
+    const result = await this.globalCol.updateOne(filter, update, { upsert: false });
+    return result.acknowledged && result.matchedCount === 1;
   }
 
   globalCollection(): ISplitMongoCollection<GlobalDoc> {

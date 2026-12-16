@@ -9,6 +9,8 @@
  * - JSON only. Multipart uploads should fetch directly.
  */
 
+import { acknowledgeChange, isConfirmedChange } from './navigationReceipt';
+
 export class ApiError extends Error {
   /**
    * 2026-05-28 增:transient 标志。
@@ -98,26 +100,26 @@ export async function apiRequest<T = unknown>(
   const init: RequestInit = buildRequestInit(method, body, signal, headers);
   const allowRetry = method === 'GET' || (options as ApiOptions & { retryTransient?: boolean }).retryTransient === true;
 
-  const first = await fetchAndParse(url, init);
-  if (first.res.ok) return first.parsed as T;
+  let result = await fetchAndParse(url, init);
+  if (result.res.ok) return result.parsed as T;
 
   // ── transient 自动静默重试 ──
-  if (allowRetry && looksTransient(first.res, first.parsed, first.requestId)) {
+  if (allowRetry && looksTransient(result.res, result.parsed, result.requestId)) {
     // eslint-disable-next-line no-console
-    console.warn('[apiRequest transient retry]', method, url, `HTTP ${first.res.status}`);
+    console.warn('[apiRequest transient retry]', method, url, `HTTP ${result.res.status}`);
     await new Promise((r) => setTimeout(r, 500));
-    const retried = await fetchAndParse(url, init);
-    if (retried.res.ok) return retried.parsed as T;
-    // 两次都炸 → 真错(或者持续 transient)。继续走 alternate 路径,最终若仍 transient
-    // 抛出会标 transient=true,UI 端可选择静默。
+    // 重试可能明确返回拒绝、诊断或请求号。后续判断与展示都以最终响应为准。
+    result = await fetchAndParse(url, init);
+    if (result.res.ok) return result.parsed as T;
   }
 
   const retryUrl = alternateApiUrl(rawUrl, url);
   const shouldRetryAlternate =
     method === 'GET' &&
     Boolean(retryUrl) &&
-    !first.requestId &&
-    hasNoReadableError(first.parsed);
+    result.res.status !== 401 && result.res.status !== 403 &&
+    !result.requestId &&
+    hasNoReadableError(result.parsed);
 
   if (shouldRetryAlternate && retryUrl) {
     const retry = await fetchAndParse(retryUrl, init);
@@ -125,7 +127,7 @@ export async function apiRequest<T = unknown>(
     throwApiError(method, retryUrl, retry.res, retry.parsed, retry.requestId);
   }
 
-  throwApiError(method, url, first.res, first.parsed, first.requestId);
+  throwApiError(method, url, result.res, result.parsed, result.requestId);
 }
 
 function alternateApiUrl(rawUrl: string, primaryUrl: string): string | null {
@@ -178,6 +180,7 @@ async function fetchAndParse(
       // leave as text
     }
   }
+  if (isConfirmedChange(init.method ?? 'GET', res.status, parsed)) acknowledgeChange();
   const requestId = res.headers.get('x-cds-request-id') || undefined;
   return { res, parsed, requestId };
 }

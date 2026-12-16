@@ -37,6 +37,8 @@ it('非法入口或网关授权失败仍保留通知列表，不冒充跳转或�
   expect(error).toHaveBeenCalled();
   ticket.mockResolvedValue({ success: false, error: { message: '没有网关权限' } });
   await open({ ...base, actionKind: 'llm-gateway', actionUrl: '/requests' });
+  expect(ticket).toHaveBeenCalledTimes(1);
+  expect(error).toHaveBeenLastCalledWith('模型网关暂时无法打开', expect.any(String));
   expect(closed).not.toHaveBeenCalled();
   expect(host.querySelector('output')?.textContent).toBe('/users');
   expect(batch).not.toHaveBeenCalled();
