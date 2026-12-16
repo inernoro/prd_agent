@@ -1,4 +1,5 @@
 using System.IdentityModel.Tokens.Jwt;
+using System.Net;
 using System.Security.Claims;
 using Microsoft.IdentityModel.Tokens;
 using MongoDB.Bson;
@@ -42,9 +43,56 @@ public sealed class GatewaySessionLifetimeTests
         GwJwt.IsPreviewSession(user).ShouldBeTrue();
         user.FindFirst(GwJwt.FederatedSessionClaim).ShouldBeNull();
         user.FindFirst(GwJwt.PreviewScopeClaim)!.Value.ShouldBe(scope);
+        user.FindFirst(GwJwt.PreviewSessionClaim)!.Value.ShouldBe(grant.TicketId);
+        user.Claims.Any(c => c.Value == grant.SessionId).ShouldBeFalse();
         jwt.TryRenew(user, now.AddHours(2)).ShouldBeNull();
         ticket.Remove(MapPreviewGrant.ExpiryField);
         MapSsoTicketStore.TryReadGrant(ticket, scope, now, out _).ShouldBeFalse();
+    }
+
+    [Fact]
+    public void OnlyUnfinishedFirstLoginCanCreateMissingMembership()
+    {
+        var account = new LlmGwUser { ExternalSubjectId = "map:u", IdentityProvider = "map", TenantIds = ["t"] };
+        bool CanResume() => MapSsoTicketStore.CanCompleteFirstLogin(account, "map:u", "t");
+        CanResume().ShouldBeFalse();
+        account.PendingMapTenantId = "t";
+        CanResume().ShouldBeTrue();
+        MapSsoTicketStore.CanCompleteFirstLogin(account, "map:other", "t").ShouldBeFalse();
+        account.IsActive = false;
+        CanResume().ShouldBeFalse();
+        account.IsActive = true;
+        account.SecurityVersion++;
+        CanResume().ShouldBeFalse();
+    }
+
+    private sealed class SourceHandler : HttpMessageHandler
+    {
+        public HttpStatusCode Response = HttpStatusCode.NoContent;
+        public int Calls;
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            request.RequestUri!.AbsoluteUri.ShouldBe("https://preview.example.test/api/v1/auth/cds/gateway-check");
+            Calls++;
+            return Task.FromResult(new HttpResponseMessage(Response));
+        }
+    }
+
+    [Fact]
+    public async Task GatewayRechecksMapAndRejectsRevocationOrUnexpectedResponses()
+    {
+        var handler = new SourceHandler();
+        using var http = new HttpClient(handler);
+        var ticket = new BsonDocument();
+        Task<bool> Check() => MapSsoTicketStore.CheckSourceAsync(ticket, new Uri("https://preview.example.test/"), default, http);
+        (await Check()).ShouldBeFalse();
+        ticket[MapPreviewGrant.CheckField] = "fixture";
+        (await Check()).ShouldBeTrue();
+        handler.Response = HttpStatusCode.Unauthorized;
+        (await Check()).ShouldBeFalse();
+        handler.Response = HttpStatusCode.OK;
+        (await Check()).ShouldBeFalse();
+        handler.Calls.ShouldBe(3);
     }
 
     private static LlmGwUser BuildUser() => new()

@@ -132,7 +132,7 @@ public sealed class GwJwt
         }
         if (previewGrant is not null)
         {
-            claims.Add(new Claim(PreviewSessionClaim, previewGrant.SessionId));
+            claims.Add(new Claim(PreviewSessionClaim, previewGrant.TicketId));
             claims.Add(new Claim(PreviewScopeClaim, previewGrant.Preview));
         }
 

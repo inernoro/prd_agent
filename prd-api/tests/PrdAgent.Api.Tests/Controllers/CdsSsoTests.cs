@@ -17,6 +17,7 @@ using PrdAgent.Api.Services;
 using PrdAgent.Api.Tests.Services;
 using PrdAgent.Core.Interfaces;
 using PrdAgent.Core.Models;
+using PrdAgent.Core.Security;
 using PrdAgent.Infrastructure.Security;
 using Xunit;
 
@@ -579,7 +580,27 @@ public sealed class CdsSsoTests
         Assert.Equal(choice, await sessions.RedeemAsync(pendingKey, ct));
         Assert.Null(await sessions.RedeemAsync(pendingKey, ct));
 
+        var key = CdsSsoSessions.SessionKey("preview-gateway");
+        Assert.True(await sessions.AddAsync(key, first, ct));
+        Assert.NotNull(await sessions.RedeemAsync(key, ct));
+        var role = available.Role.ToString();
+        var login = await sessions.VerifyCurrentAsync(key, first.LocalAccount, role, first.ExpiresAt, ct);
+        Assert.NotNull(login);
+        var proof = sessions.ProtectGatewayCheck(login, role, 1);
+        var local = new Mock<IAuthSessionService>();
+        var version = 1;
+        local.Setup(x => x.GetTokenVersionAsync(first.LocalAccount, "admin", ct)).ReturnsAsync(() => version);
+        var permissions = new Mock<IAdminPermissionService>();
+        permissions.Setup(x => x.GetEffectivePermissionsAsync(first.LocalAccount, false, ct))
+            .ReturnsAsync(new[] { AdminPermissionCatalog.LlmGatewayAccess });
+        Task<bool> CheckGateway() => sessions.VerifyGatewayAsync(proof, local.Object, permissions.Object, ct);
+        Assert.True(await CheckGateway());
+        Assert.False(await otherSite.VerifyGatewayAsync(proof, local.Object, permissions.Object, ct));
+        version = 2;
+        Assert.False(await CheckGateway());
+        version = 1;
         authorized = false;
+        Assert.False(await CheckGateway());
         Assert.False(await sessions.IsAuthorizedAsync(first, ct));
         Assert.False(await sibling.IsAuthorizedAsync(first, ct));
     }

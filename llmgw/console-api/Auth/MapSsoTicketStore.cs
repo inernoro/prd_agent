@@ -1,8 +1,11 @@
+using System.Net;
+using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using PrdAgent.GatewayTransport;
+using PrdAgent.LlmGw.Models;
 
 namespace PrdAgent.LlmGw.Auth;
 
@@ -10,6 +13,10 @@ public static class MapSsoTicketStore
 {
     public const string Purpose = "map-console-login";
     public const string Audience = "llmgw-console";
+
+    public static bool CanCompleteFirstLogin(LlmGwUser user, string subject, string tenantId) =>
+        user.PendingMapTenantId == tenantId && user.IdentityProvider == "map" && user.ExternalSubjectId == subject
+        && user.SecurityVersion == 1 && user.IsActive && !user.MustChangePassword && user.TenantIds.Contains(tenantId);
 
     public static string HashCode(string code) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(code))).ToLowerInvariant();
@@ -52,20 +59,47 @@ public static class MapSsoTicketStore
         if (preview is null || purpose.Value != MapPreviewGrant.Purpose
             || ticket.GetValue(MapPreviewGrant.PreviewField, BsonNull.Value) is not BsonString source || source.Value != preview
             || ticket.GetValue("MapIsRoot", BsonNull.Value) != BsonBoolean.False
+            || ticket.GetValue("_id", BsonNull.Value) is not BsonString reference
+            || !Guid.TryParseExact(reference.Value, "N", out _)
             || ticket.GetValue(MapPreviewGrant.SessionField, BsonNull.Value) is not BsonString id
             || !Guid.TryParseExact(id.Value, "N", out _)
             || ticket.GetValue(MapPreviewGrant.ExpiryField, BsonNull.Value) is not BsonDateTime expiry
             || expiry.ToUniversalTime() <= now) return false;
-        grant = new MapPreviewGrant(id.Value, preview, expiry.ToUniversalTime());
+        grant = new MapPreviewGrant(id.Value, preview, expiry.ToUniversalTime()) { TicketId = reference.Value };
         return true;
     }
 
-    // 只查本预览 MAP 已兑换且未撤销的记录是否存在，不读取委托密文或 CDS 凭据。
-    public static Task<bool> IsSourceActiveAsync(IMongoDatabase map, string id, DateTime now, CancellationToken ct)
+    private static readonly HttpClient Source = new(new SocketsHttpHandler
+    {
+        AllowAutoRedirect = false, UseCookies = false, PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+    }) { Timeout = TimeSpan.FromSeconds(8) };
+
+    public static async Task<bool> IsSourceActiveAsync(IMongoCollection<BsonDocument> tickets, string preview,
+        Uri target, string reference, DateTime now, CancellationToken ct)
     {
         var f = Builders<BsonDocument>.Filter;
-        return map.GetCollection<BsonDocument>("cds_sso_sessions")
-            .Find(f.Eq("_id", id) & f.Eq("Redeemed", true) & f.Gt("ExpiresAt", now))
-            .Project(Builders<BsonDocument>.Projection.Include("_id")).AnyAsync(ct);
+        var row = await tickets.Find(f.Eq("_id", reference) & f.Eq("Purpose", MapPreviewGrant.Purpose)
+            & f.Eq(MapPreviewGrant.PreviewField, preview) & f.Eq("State", "consumed")
+            & f.Gt(MapPreviewGrant.ExpiryField, now) & f.Gt("ExpiresAt", now))
+            .Project(Builders<BsonDocument>.Projection.Include(MapPreviewGrant.CheckField)).FirstOrDefaultAsync(ct);
+        return row is not null && await CheckSourceAsync(row, target, ct);
+    }
+
+    // The target comes only from this deployment's CDS_PREVIEW_URL. Neither the
+    // ticket nor an inbound request can supply the host, and we never follow redirects.
+    public static async Task<bool> CheckSourceAsync(BsonDocument ticket, Uri target, CancellationToken ct,
+        HttpClient? client = null)
+    {
+        if (target.Scheme != Uri.UriSchemeHttps || target.UserInfo.Length != 0
+            || ticket.GetValue(MapPreviewGrant.CheckField, BsonNull.Value) is not BsonString proof
+            || proof.Value.Length is 0 or > 4000) return false;
+        try
+        {
+            using var result = await (client ?? Source).PostAsJsonAsync(
+                new Uri(target, MapPreviewGrant.CheckPath), proof.Value, ct);
+            return result.StatusCode == HttpStatusCode.NoContent;
+        }
+        catch (HttpRequestException) { return false; }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return false; }
     }
 }

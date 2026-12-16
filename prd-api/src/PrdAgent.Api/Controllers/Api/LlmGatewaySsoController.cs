@@ -7,6 +7,7 @@ using MongoDB.Bson;
 using MongoDB.Driver;
 using PrdAgent.Api.Extensions;
 using PrdAgent.Api.Authentication;
+using PrdAgent.Api.Services;
 using PrdAgent.Api.Models.Responses;
 using PrdAgent.Core.Interfaces;
 using PrdAgent.Core.Models;
@@ -118,7 +119,16 @@ public sealed class LlmGatewaySsoController : ControllerBase
             { "ExpiresAt", expiresAt },
             { "ConsumedAt", BsonNull.Value },
         };
-        grant?.ApplyTo(ticket);
+        if (grant is not null)
+        {
+            if (HttpContext.Features.Get<CdsSsoSessions.VerifiedLogin>() is not { } verified
+                || User.FindFirst("role")?.Value is not { Length: > 0 } role
+                || !int.TryParse(User.FindFirst("tv")?.Value, out var version) || version < 1)
+                return Unauthorized();
+            grant.ApplyTo(ticket);
+            ticket[MapPreviewGrant.CheckField] = HttpContext.RequestServices.GetRequiredService<CdsSsoSessions>()
+                .ProtectGatewayCheck(verified, role, version);
+        }
         expiresAt = ticket["ExpiresAt"].ToUniversalTime();
         await tickets.InsertOneAsync(ticket, cancellationToken: ct);
 

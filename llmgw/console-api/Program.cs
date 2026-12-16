@@ -103,7 +103,9 @@ var gatewayMongoClient = string.Equals(gatewayMongoConn, mongoConn, StringCompar
     : new MongoClient(gatewayMongoConn);
 var mapDatabase = mapMongoClient.GetDatabase(mongoDb);
 var mapPreviewScope = MapPreviewGrant.Scope(config["CDS_PROJECT_ID"], config["CDS_PREVIEW_URL"]);
+var mapPreviewOrigin = mapPreviewScope is null ? null : new Uri(config["CDS_PREVIEW_URL"]!);
 var gatewayDatabase = gatewayMongoClient.GetDatabase(gatewayDbName);
+var mapSsoTickets = gatewayDatabase.GetCollection<BsonDocument>("llmgw_map_sso_tickets");
 builder.Services.AddSingleton(mapMongoClient);
 builder.Services.AddSingleton(mapDatabase);
 builder.Services.AddSingleton(new GatewayConsoleReadinessProbe(gatewayDatabase, mapDatabase));
@@ -181,9 +183,9 @@ builder.Services
             {
                 if (context.Principal is not { } user || !GwJwt.IsPreviewSession(user)) return;
                 var now = DateTime.UtcNow;
-                if (mapPreviewScope is null || user.FindFirst(GwJwt.PreviewScopeClaim)?.Value != mapPreviewScope
+                if (mapPreviewScope is null || mapPreviewOrigin is null || user.FindFirst(GwJwt.PreviewScopeClaim)?.Value != mapPreviewScope
                     || context.SecurityToken.ValidTo <= now
-                    || !await MapSsoTicketStore.IsSourceActiveAsync(mapDatabase,
+                    || !await MapSsoTicketStore.IsSourceActiveAsync(mapSsoTickets, mapPreviewScope, mapPreviewOrigin,
                         user.FindFirst(GwJwt.PreviewSessionClaim)!.Value, now, context.HttpContext.RequestAborted))
                     context.Fail("MAP preview session is no longer active");
             }
@@ -294,7 +296,6 @@ var teams = gatewayDatabase.GetCollection<LlmGwTeam>("llmgw_teams");
 var memberships = gatewayDatabase.GetCollection<LlmGwMembership>("llmgw_memberships");
 var recoveryOperations = gatewayDatabase.GetCollection<GatewayRecoveryOperation>("llmgw_recovery_operations");
 var loginAudits = gatewayDatabase.GetCollection<LlmGwLoginAudit>("llmgw_login_audits");
-var mapSsoTickets = gatewayDatabase.GetCollection<BsonDocument>("llmgw_map_sso_tickets");
 var lifecycleRuns = gatewayDatabase.GetCollection<BsonDocument>("llmgw_lifecycle_runs");
 // 网关配置面：GW 自有集合优先，MAP 集合作为未迁移时期的兼容来源。
 var modelGroups = mapDatabase.GetCollection<BsonDocument>("model_groups");
@@ -1103,8 +1104,8 @@ app.MapPost("/gw/auth/map-sso", async (HttpContext http, [FromBody] MapSsoReques
     var now = DateTime.UtcNow;
     var ticket = await MapSsoTicketStore.TryClaimAsync(mapSsoTickets, code, now, http.RequestAborted, mapPreviewScope);
     if (ticket is null || !MapSsoTicketStore.TryReadGrant(ticket, mapPreviewScope, now, out var grant)
-        || (grant is not null && !await MapSsoTicketStore.IsSourceActiveAsync(
-            mapDatabase, grant.SessionId, now, http.RequestAborted)))
+        || (grant is not null && (mapPreviewOrigin is null
+            || !await MapSsoTicketStore.CheckSourceAsync(ticket, mapPreviewOrigin, http.RequestAborted))))
     {
         await WriteLoginAuditAsync(loginAudits, http, internalTenantId, "map-sso", null, false, "MAP_SSO_REPLAY_OR_EXPIRED");
         return Json(ApiEnvelope<LoginResultDto>.Fail("MAP_SSO_INVALID", "一键登录凭据无效、已过期或已使用"), jsonOptions, 401);
@@ -1136,7 +1137,6 @@ app.MapPost("/gw/auth/map-sso", async (HttpContext http, [FromBody] MapSsoReques
 
         var externalSubjectId = $"map:{mapUserId}";
         var gwUser = await users.Find(x => x.IdentityProvider == "map" && x.ExternalSubjectId == externalSubjectId).FirstOrDefaultAsync();
-        var createdHere = false;
 
         // 登录名默认跟 MAP 一致：一键登录进来的人不该被迫记住第二个名字。
         // 取不到（不合法字符集、或已被别人占用）才退回自动名，并在账号页如实说明为什么。
@@ -1157,6 +1157,7 @@ app.MapPost("/gw/auth/map-sso", async (HttpContext http, [FromBody] MapSsoReques
                 DisplayName = mapDisplayName.Length > 0 ? mapDisplayName : mapUsername,
                 IdentityProvider = "map",
                 ExternalSubjectId = externalSubjectId,
+                PendingMapTenantId = grant is null ? null : tenant.Id,
                 ExternalUsername = mapUsername,
                 PasswordHash = PasswordHasher.Hash(Convert.ToBase64String(RandomNumberGenerator.GetBytes(48))),
                 IsActive = true,
@@ -1173,7 +1174,6 @@ app.MapPost("/gw/auth/map-sso", async (HttpContext http, [FromBody] MapSsoReques
             {
                 await users.InsertOneAsync(createdUser);
                 gwUser = createdUser;
-                createdHere = true;
             }
             catch (MongoWriteException ex) when (ex.WriteError?.Category == ServerErrorCategory.DuplicateKey)
             {
@@ -1289,12 +1289,14 @@ app.MapPost("/gw/auth/map-sso", async (HttpContext http, [FromBody] MapSsoReques
             membershipFilter,
             Builders<LlmGwMembership>.Filter.Eq(x => x.Role, LlmGwTenantRoles.Admin),
             Builders<LlmGwMembership>.Filter.Eq(x => x.Status, "active"));
-        if (membership is null && grant is not null && !createdHere)
+        if (membership is null && grant is not null)
         {
             // 已有成员只继承实际角色，不把降权、移除或停用解释为首次开通。
             membership = await memberships.Find(membershipFilter).FirstOrDefaultAsync();
-            if (membership is null || membership.Status != "active" || !LlmGwTenantRoles.All.Contains(membership.Role)
-                || !TenantOwnerAuthority.IsEffectiveOwner(tenant, membership))
+            if (membership is null
+                ? !MapSsoTicketStore.CanCompleteFirstLogin(gwUser, externalSubjectId, tenant.Id)
+                : membership.Status != "active" || !LlmGwTenantRoles.All.Contains(membership.Role)
+                    || !TenantOwnerAuthority.IsEffectiveOwner(tenant, membership))
                 return await DenyPreviewAsync();
         }
         if (membership is null && grant is null)
@@ -1343,20 +1345,28 @@ app.MapPost("/gw/auth/map-sso", async (HttpContext http, [FromBody] MapSsoReques
             new FindOneAndUpdateOptions<LlmGwMembership, LlmGwMembership> { ReturnDocument = ReturnDocument.After });
         if (membership is null && grant is not null) return await DenyPreviewAsync();
         if (membership is null) throw new InvalidOperationException("MAP_SSO_MEMBERSHIP_UPDATE_CONFLICT");
+        if (gwUser.PendingMapTenantId == tenant.Id)
+        {
+            await users.UpdateOneAsync(x => x.Id == gwUser.Id && x.PendingMapTenantId == tenant.Id,
+                Builders<LlmGwUser>.Update.Unset(x => x.PendingMapTenantId));
+        }
         if (grant is not null && grant.ExpiresAt <= DateTime.UtcNow.AddSeconds(1))
             return await DenyPreviewAsync();
 
         var (token, expiresAt) = gwJwt.Issue(gwUser, tenant, membership, mapSsoLifetime,
             federatedSession: grant is null, previewGrant: grant);
 
-        await mapSsoTickets.UpdateOneAsync(
+        // Retain only a consumed reference until the hard deadline. The one-time
+        // ticket's issued state and 60-second exchange window are never extended.
+        var consumed = Builders<BsonDocument>.Update.Set("State", "consumed")
+            .Set("GatewayUserId", gwUser.Id).Set("CompletedAt", DateTime.UtcNow);
+        if (grant is not null) consumed = consumed.Set("ExpiresAt", expiresAt);
+        var recorded = await mapSsoTickets.UpdateOneAsync(
             Builders<BsonDocument>.Filter.And(
                 Builders<BsonDocument>.Filter.Eq("_id", ticket["_id"]),
                 Builders<BsonDocument>.Filter.Eq("State", "claimed")),
-            Builders<BsonDocument>.Update
-                .Set("State", "consumed")
-                .Set("GatewayUserId", gwUser.Id)
-                .Set("CompletedAt", DateTime.UtcNow));
+            consumed);
+        if (grant is not null && recorded.MatchedCount != 1) return await DenyPreviewAsync();
         await WriteLoginAuditAsync(loginAudits, http, tenant.Id, mapUsername, gwUser.Id, true, null);
 
         // MAP 联邦会话默认与普通会话同为一个月（LlmGwJwt:MapSsoLifetimeMinutes 可收紧）。

@@ -12,6 +12,7 @@ using PrdAgent.Api.Services;
 using PrdAgent.Core.Interfaces;
 using PrdAgent.Core.Models;
 using PrdAgent.Core.Services;
+using PrdAgent.GatewayTransport;
 
 namespace PrdAgent.Api.Controllers;
 
@@ -25,6 +26,18 @@ public sealed class CdsSsoController(
 {
     private const string FlowCookie = "__Host-map-cds-flow";
     private const string ReadyCookie = "__Host-map-cds-ready";
+
+    [AllowAnonymous]
+    [HttpPost(MapPreviewGrant.CheckPath)]
+    [RequestSizeLimit(4096)]
+    public async Task<IActionResult> CheckGateway([FromBody] string proof,
+        [FromServices] IAdminPermissionService permissions, CancellationToken ct)
+    {
+        if (!settings.IsForRequest(Request) || string.IsNullOrEmpty(proof)
+            || !await sessions.VerifyGatewayAsync(proof, localSessions, permissions, ct))
+            return Unauthorized();
+        return NoContent();
+    }
     private const string AccountChoiceCookie = "__Host-map-cds-account-choice";
     private const string BindingReadyCookie = "__Host-map-cds-binding";
     private const string ProjectCheckCookie = "__Host-map-cds-project-check";
