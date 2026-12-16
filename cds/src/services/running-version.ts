@@ -31,13 +31,22 @@ export function branchVersionFacts(branch: BranchEntry, version?: DeploymentVers
 
 /** A successful incremental deployment can reuse unchanged images. Verify the
  * entire recorded image set without attributing its commit to every service. */
-export function matchesServingDeployment(branch: BranchEntry, run: DeploymentRun, version?: DeploymentVersion, repoPath?: string): boolean {
-  if (!version || branch.status !== 'running' || run.status !== 'running' || run.phase !== 'complete' ||
-      !run.finishedAt || !run.commitSha || !/^[a-f0-9]{40}$/i.test(run.commitSha) ||
-      branch.lastDeploymentRunId !== run.id || branch.currentVersionId !== version.id ||
-      run.versionId !== version.id || version.createdByRunId !== run.id || version.commitSha !== run.commitSha ||
-      version.branchId !== branch.id || run.branchId !== branch.id ||
-      version.projectId !== branch.projectId || run.projectId !== branch.projectId) return false;
+export function matchesServingDeployment(branch: BranchEntry, run: DeploymentRun | undefined, version?: DeploymentVersion, repoPath?: string): boolean {
+  if (!version?.id || !version.createdByRunId || !/^[a-f0-9]{40}$/i.test(version.commitSha) ||
+      branch.status !== 'running' || branch.currentVersionId !== version.id ||
+      branch.lastDeploymentRunId !== version.createdByRunId ||
+      version.branchId !== branch.id || version.projectId !== branch.projectId) return false;
+  if (run) {
+    if (run.id !== version.createdByRunId || run.status !== 'running' || run.phase !== 'complete' ||
+        !run.finishedAt || run.versionId !== version.id || run.commitSha !== version.commitSha ||
+        run.branchId !== branch.id || run.projectId !== branch.projectId) return false;
+  } else {
+    // The current version outlives the project-wide run history. It can prove
+    // what is served now, but never fill in missing events or override a run.
+    if (branch.githubCommitSha !== version.commitSha ||
+        (branch.ciTargetSha && branch.ciTargetSha !== version.commitSha) ||
+        (branch.pinnedCommit && branch.pinnedCommit !== version.commitSha)) return false;
+  }
   const ids = new Set(version.profiles.map(p => p.profileId));
   const services = branch.services ?? {};
   if (!ids.size || ids.size !== version.profiles.length || Object.keys(services).length !== ids.size) return false;
@@ -47,13 +56,13 @@ export function matchesServingDeployment(branch: BranchEntry, run: DeploymentRun
     if (service?.status !== 'running' || service.profileId !== profile.profileId ||
         profile.artifactKind !== 'prebuilt-image' || !profile.reusable ||
         service.deployedImage !== profile.artifactImage || !/@sha256:[a-f0-9]{64}$/i.test(profile.artifactImage)) return false;
-    if (profile.artifactImage.split('@')[0].endsWith(`:sha-${run.commitSha}`)) hasTarget = true;
+    if (profile.artifactImage.split('@')[0].endsWith(`:sha-${version.commitSha}`)) hasTarget = true;
   }
   if (hasTarget) return true;
   // A merge may have the exact same tree as the parent used for every image.
   // A successful run alone is not proof. Never change the actual image SHA.
   const source = runningCommitSha(branch);
-  return !!(repoPath && source && sameCommittedTree(repoPath, source, run.commitSha));
+  return !!(repoPath && source && sameCommittedTree(repoPath, source, version.commitSha));
 }
 
 const trees = new Map<string, { equal: boolean; retryAt: number }>();
