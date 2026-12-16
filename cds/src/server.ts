@@ -2403,6 +2403,94 @@ export function startReleaseRunReaper(deps: ReleaseRunReaperDeps): ReleaseRunRea
   return { reapNow, stop: () => clearTimer(timer) };
 }
 
+/** Shared authority decision for both the control plane and the identity-only process.
+ * The latter has no system password, legacy machine credential or pairing issuer. */
+export function clusterIdentityResolver(options: {
+  clusterIdentity: ClusterIdentityService;
+  currentState: () => StateService;
+  authService: AuthService | null;
+  disabled: boolean;
+  cookieSecure: boolean;
+  hostSessionCookies: boolean;
+  sessionTtlMs: number;
+  legacy?: { username: string; password: () => string; token: () => string };
+}): express.RequestHandler {
+  const { clusterIdentity, authService, disabled, legacy, cookieSecure, hostSessionCookies, sessionTtlMs } = options;
+  return async (req, res, next) => {
+    const stateService = options.currentState();
+    res.locals.cdsSuppressRequestBodyLog = true;
+    res.setHeader('Cache-Control', 'no-store');
+    const member = clusterIdentity.memberOf(req);
+    const config = clusterIdentity.getConfig();
+    if (!member || config?.role !== 'authority' || disabled) {
+      res.status(401).json({ error: 'cluster_member_rejected' }); return;
+    }
+    const method = req.body?.method, target = req.body?.path;
+    if (typeof method !== 'string' || !/^(GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)$/.test(method)
+      || typeof target !== 'string' || target.length > 4096 || !target.startsWith('/') || target.startsWith('//')) {
+      res.status(400).json({ error: 'cluster_request_invalid' }); return;
+    }
+    try {
+      const virtual = Object.create(req) as express.Request;
+      virtual.method = method; virtual.url = target; virtual.originalUrl = target;
+      virtual.query = Object.fromEntries(new URL(target, 'http://cluster.local').searchParams);
+      let user = (req as express.Request & { cdsUser?: CdsUser }).cdsUser;
+      let session: ClusterIdentityContext['session'];
+      let basicHuman = false;
+      if (!user && authService) {
+        const token = readBrowserCookie(req.headers.cookie, sessionCookieName(GH_SESSION_COOKIE, hostSessionCookies));
+        const current = await authService.validateSession(token ?? null);
+        if (current) {
+          user = current.user; session = { createdAt: current.session.createdAt, expiresAt: current.session.expiresAt };
+          if (current.renewed && token) res.setHeader('Set-Cookie', buildAccountSessionCookies(current.session, cookieSecure, hostSessionCookies));
+        }
+      }
+      if (!user && legacy && verifyHumanSessionToken(readBrowserCookie(req.headers.cookie, sessionCookieName(LEGACY_SESSION_COOKIE, hostSessionCookies)), legacy.username, legacy.password(), sessionTtlMs)) {
+        user = legacyAuthUser(legacy.username, 'basic'); basicHuman = true;
+        res.setHeader('Set-Cookie', basicSessionCookie(issueHumanSessionToken(legacy.username, legacy.password()), sessionTtlMs, cookieSecure, hostSessionCookies));
+      }
+      if (user && !session) session = { createdAt: new Date().toISOString(), expiresAt: new Date(Date.now() + sessionTtlMs).toISOString() };
+      const legacyMachine = !user && legacy && tokenMatches(req.headers['x-cds-token'] as string | undefined, legacy.token());
+      const aiSession = user ? null : resolveAiSession(virtual, stateService, member) || (legacyMachine
+        ? { id: 'legacy-machine', agentName: 'AI (legacy machine credential)', token: '', approvedAt: '', expiresAt: '' } : null);
+      if (!user && !aiSession) { res.status(401).json({ error: 'cluster_credential_rejected' }); return; }
+      const stamps = virtual as express.Request & {
+        cdsProjectKey?: ClusterIdentityContext['projectKey']; cdsAccess?: ClusterIdentityContext['access']; cdsPrincipal?: ClusterIdentityContext['principal'];
+        clusterMapConnection?: ClusterMapConnection;
+      };
+      const humanReq = { cdsUser: user, cdsSession: session, _cdsBasicHumanAuth: basicHuman };
+      const versionRoute = method === 'GET'
+        ? /^\/api\/projects\/([^/]+)\/(?:agent-requests|agent-runtime-providers)$/.exec(virtual.path)
+        : method === 'POST' ? /^\/api\/projects\/([^/]+)\/agent-runtime-version$/.exec(virtual.path) : null;
+      const canonicalProject = versionRoute && isHumanSystemOwner(humanReq)
+        ? Object.entries(member.projects).find(([, local]) => encodeURIComponent(local) === versionRoute[1])?.[0]
+        : undefined;
+      const origins = canonicalProject ? new Set(stateService.getActiveCdsConnections()
+        .filter(connection => connection.clusterMemberId === member.nodeId && connection.projectId === canonicalProject
+          && connection.partnerKind === 'map' && CLUSTER_MAP_SCOPES.every(scope => connection.scopes.includes(scope))
+          && (!connection.longTokenExpiresAt || Date.parse(connection.longTokenExpiresAt) > Date.now()))
+        .map(connection => clusterMapOrigin(connection.partnerBaseUrl))
+        .filter((origin): origin is string => !!origin)) : undefined;
+      const uniqueOrigin = origins?.size === 1 ? origins.values().next().value : undefined;
+      const context: ClusterIdentityContext = {
+        clusterId: config.clusterId, authorityNodeId: config.nodeId, nodeId: member.nodeId,
+        ...(canonicalProject && uniqueOrigin ? { mapConnectionOrigin: { projectId: canonicalProject, origin: uniqueOrigin } } : {}),
+        ...(user ? { user: toPublicUser(user) as CdsUser, session, basicHuman,
+          humanProjects: stateService.getProjects().filter(p => clusterHumanProjectAccess(humanReq, stateService, p.id)).map(p => p.id) } : {}),
+        ...(aiSession ? { aiSession: { ...aiSession, token: '' }, projectKey: stamps.cdsProjectKey, access: stamps.cdsAccess,
+          principal: stamps.cdsPrincipal, mapConnection: stamps.clusterMapConnection } : {}),
+        ...(stamps.cdsPrincipal ? { principalProjects: stateService.getProjectGrants()
+          .filter(g => g.principalId === stamps.cdsPrincipal!.principalId && !g.revokedAt)
+          .map(g => g.projectId)
+          .filter(id => { const ids = stateService.getUserCredentials().find(c => c.id === stamps.cdsPrincipal!.credentialId)?.projectIds;
+            return !ids || ids.includes(id); }) } : {}),
+      };
+      res.json({ ...context, projects: member.projects, projectRepositories: Object.fromEntries(Object.keys(member.projects)
+        .map(id => [id, clusterProjectRepository(stateService.getProject(id))])) });
+    } catch (error) { next(error); }
+  };
+}
+
 export function createServer(deps: ServerDeps): express.Express {
   const app = express();
   const clusterIdentity = new ClusterIdentityService(deps.config.repoRoot, deps.stateService, deps.serverEventLogStore);
@@ -3501,78 +3589,11 @@ export function createServer(deps: ServerDeps): express.Express {
     next();
   });
 
-  app.post('/api/cluster/identity/resolve', async (req, res, next) => {
-    res.locals.cdsSuppressRequestBodyLog = true;
-    res.setHeader('Cache-Control', 'no-store');
-    const member = clusterIdentity.memberOf(req);
-    const config = clusterIdentity.getConfig();
-    if (!member || config?.role !== 'authority' || authMode === 'disabled') {
-      res.status(401).json({ error: 'cluster_member_rejected' }); return;
-    }
-    const method = req.body?.method, target = req.body?.path;
-    if (typeof method !== 'string' || !/^(GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)$/.test(method)
-      || typeof target !== 'string' || target.length > 4096 || !target.startsWith('/') || target.startsWith('//')) {
-      res.status(400).json({ error: 'cluster_request_invalid' }); return;
-    }
-    try {
-      const virtual = Object.create(req) as express.Request;
-      virtual.method = method; virtual.url = target; virtual.originalUrl = target;
-      virtual.query = Object.fromEntries(new URL(target, 'http://cluster.local').searchParams);
-      let user = (req as express.Request & { cdsUser?: CdsUser }).cdsUser;
-      let session: ClusterIdentityContext['session'];
-      let basicHuman = false;
-      if (!user && authService) {
-        const token = readBrowserCookie(req.headers.cookie, sessionCookieName(GH_SESSION_COOKIE, hostSessionCookies));
-        const current = await authService.validateSession(token ?? null);
-        if (current) {
-          user = current.user; session = { createdAt: current.session.createdAt, expiresAt: current.session.expiresAt };
-          if (current.renewed && token) res.setHeader('Set-Cookie', buildAccountSessionCookies(current.session, cookieSecure, hostSessionCookies));
-        }
-      }
-      if (!user && authEnabled && verifyHumanSessionToken(readBrowserCookie(req.headers.cookie, sessionCookieName(LEGACY_SESSION_COOKIE, hostSessionCookies)), cdsUser!, browserPassword(), sessionTtlMs)) {
-        user = legacyAuthUser(cdsUser!, 'basic'); basicHuman = true;
-        res.setHeader('Set-Cookie', basicSessionCookie(issueHumanSessionToken(cdsUser!, browserPassword()), sessionTtlMs, cookieSecure, hostSessionCookies));
-      }
-      if (user && !session) session = { createdAt: new Date().toISOString(), expiresAt: new Date(Date.now() + sessionTtlMs).toISOString() };
-      const legacyMachine = !user && authEnabled && tokenMatches(req.headers['x-cds-token'] as string | undefined, validToken);
-      const aiSession = user ? null : resolveAiSession(virtual, deps.stateService, member) || (legacyMachine
-        ? { id: 'legacy-machine', agentName: 'AI (legacy machine credential)', token: '', approvedAt: '', expiresAt: '' } : null);
-      if (!user && !aiSession) { res.status(401).json({ error: 'cluster_credential_rejected' }); return; }
-      const stamps = virtual as express.Request & {
-        cdsProjectKey?: ClusterIdentityContext['projectKey']; cdsAccess?: ClusterIdentityContext['access']; cdsPrincipal?: ClusterIdentityContext['principal'];
-        clusterMapConnection?: ClusterMapConnection;
-      };
-      const humanReq = { cdsUser: user, cdsSession: session, _cdsBasicHumanAuth: basicHuman };
-      const versionRoute = method === 'GET'
-        ? /^\/api\/projects\/([^/]+)\/(?:agent-requests|agent-runtime-providers)$/.exec(virtual.path)
-        : method === 'POST' ? /^\/api\/projects\/([^/]+)\/agent-runtime-version$/.exec(virtual.path) : null;
-      const canonicalProject = versionRoute && isHumanSystemOwner(humanReq)
-        ? Object.entries(member.projects).find(([, local]) => encodeURIComponent(local) === versionRoute[1])?.[0]
-        : undefined;
-      const origins = canonicalProject ? new Set(deps.stateService.getActiveCdsConnections()
-        .filter(connection => connection.clusterMemberId === member.nodeId && connection.projectId === canonicalProject
-          && connection.partnerKind === 'map' && CLUSTER_MAP_SCOPES.every(scope => connection.scopes.includes(scope))
-          && (!connection.longTokenExpiresAt || Date.parse(connection.longTokenExpiresAt) > Date.now()))
-        .map(connection => clusterMapOrigin(connection.partnerBaseUrl))
-        .filter((origin): origin is string => !!origin)) : undefined;
-      const uniqueOrigin = origins?.size === 1 ? origins.values().next().value : undefined;
-      const context: ClusterIdentityContext = {
-        clusterId: config.clusterId, authorityNodeId: config.nodeId, nodeId: member.nodeId,
-        ...(canonicalProject && uniqueOrigin ? { mapConnectionOrigin: { projectId: canonicalProject, origin: uniqueOrigin } } : {}),
-        ...(user ? { user: toPublicUser(user) as CdsUser, session, basicHuman,
-          humanProjects: deps.stateService.getProjects().filter(p => clusterHumanProjectAccess(humanReq, deps.stateService, p.id)).map(p => p.id) } : {}),
-        ...(aiSession ? { aiSession: { ...aiSession, token: '' }, projectKey: stamps.cdsProjectKey, access: stamps.cdsAccess,
-          principal: stamps.cdsPrincipal, mapConnection: stamps.clusterMapConnection } : {}),
-        ...(stamps.cdsPrincipal ? { principalProjects: deps.stateService.getProjectGrants()
-          .filter(g => g.principalId === stamps.cdsPrincipal!.principalId && !g.revokedAt)
-          .map(g => g.projectId)
-          .filter(id => { const ids = deps.stateService.getUserCredentials().find(c => c.id === stamps.cdsPrincipal!.credentialId)?.projectIds;
-            return !ids || ids.includes(id); }) } : {}),
-      };
-      res.json({ ...context, projects: member.projects, projectRepositories: Object.fromEntries(Object.keys(member.projects)
-        .map(id => [id, clusterProjectRepository(deps.stateService.getProject(id))])) });
-    } catch (error) { next(error); }
-  });
+  app.post('/api/cluster/identity/resolve', clusterIdentityResolver({
+    clusterIdentity, currentState: () => deps.stateService, authService, disabled: authMode === 'disabled',
+    cookieSecure, hostSessionCookies, sessionTtlMs,
+    legacy: authEnabled ? { username: cdsUser!, password: browserPassword, token: () => validToken } : undefined,
+  }));
   app.post('/api/cluster/identity/exchange', (req, res) => {
     res.locals.cdsSuppressRequestBodyLog = true;
     clusterIdentity.exchange(req, res);
