@@ -3585,8 +3585,17 @@
     grid-template-rows: auto;
   }
   :is(.fw2-shell, .fw2-single-track, .fw2-scroll-track)
-    :is(.fw2-cds-topbar, .fw2-cds-topbar-actions, .fw2-cds-inv-head, .fw2-cds-filterbar, .fw2-cds-toolbar-right) {
+    :is(
+      .fw2-cds-topbar,
+      .fw2-cds-topbar-actions,
+      .fw2-cds-inv-head,
+      .fw2-cds-head-actions,
+      .fw2-cds-filterbar,
+      .fw2-cds-filter-tabs,
+      .fw2-cds-toolbar-right
+    ) {
     flex-wrap: wrap;
+    gap: 0.5rem;
   }
   :is(.fw2-shell, .fw2-single-track, .fw2-scroll-track) .fw2-cds-search-slot {
     width: 100%;
