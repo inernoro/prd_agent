@@ -61,6 +61,7 @@ describe('同实例四入口维护准入与真实请求完成条件', { timeout:
   let fullWorkflow: boolean, child: EventEmitter & Pick<ChildProcess, 'pid' | 'exitCode' | 'signalCode'>;
   let permitWrites: string[], childExitCode: number | undefined;
   let permitWrite: ((value: string) => Promise<void>) | undefined, pipeClose: (() => Promise<void>) | undefined;
+  let authorized: boolean;
   let tearingDown: boolean, pendingDelays: (() => void)[];
   let transport: ((cmd: string, options: ExecOptions | undefined, result: ExecResult) => Promise<ExecResult>) | undefined;
   let requests: Promise<Reply>[], executions: Promise<ExecResult>[], gates: ReturnType<typeof deferred>[];
@@ -76,6 +77,7 @@ describe('同实例四入口维护准入与真实请求完成条件', { timeout:
     for (const dir of ['cds/dist', 'cds/web/dist']) fs.mkdirSync(path.join(root, dir), { recursive: true });
     fs.writeFileSync(path.join(root, 'cds/package.json'), '{}');
     fs.writeFileSync(path.join(root, 'cds/dist/index.js'), 'old backend');
+    authorized = true;
     fullWorkflow = false; transport = undefined; requests = []; executions = []; gates = []; logFds = new Set();
     realArtifactDeletes = false; artifactDeletePaths = new Set(); ownedDeletes = [];
     realNoopGitEnv = undefined;
@@ -188,7 +190,7 @@ describe('同实例四入口维护准入与真实请求完成条件', { timeout:
       rootDomains: ['example.test'], jwt: { secret: 'fixture', issuer: 'fixture' },
       mode: 'standalone', executorPort: 9901 } as CdsConfig;
     const app = express(); app.use(express.json());
-    app.use('/api', createBranchRouter({ stateService: state, shell: controlledShell, config, selfMaintenanceRuntime: maintenance, branchOperationCoordinator: coordinator, deploymentRunService: deploymentRuns,
+    app.use('/api', createBranchRouter({ stateService: state, revalidateSelfUpdate: async () => authorized, shell: controlledShell, config, selfMaintenanceRuntime: maintenance, branchOperationCoordinator: coordinator, deploymentRunService: deploymentRuns,
       worktreeService: new WorktreeService(shell, root), containerService: new ContainerService(shell, config) }));
     server = listenLoopbackFixture(app);
     if (!server.listening) await once(server, 'listening');
@@ -615,6 +617,117 @@ describe('同实例四入口维护准入与真实请求完成条件', { timeout:
     release.resolve(); await finished.promise; await nextTurn();
     expect((await post('self-update-dry-run')).status).toBe(200);
   });
+
+  it.each(['valid', 'web-button', 'revoked', 'drift', 'late-release', 'reset-failed'] as const)(
+    '并行前端更新保留独立项目构建并在切换前复核 (%s)', async mode => {
+      fullWorkflow = true;
+      vi.stubEnv('CDS_SELFUPDATE_PREBUILT', '1');
+      vi.stubEnv('CDS_SELFUPDATE_PREBUILT_REPO', 'fixture/owned-cds');
+      const other = fs.mkdtempSync(path.join(os.tmpdir(), 'cds-concurrent-web-'));
+      try {
+        const env = { PATH: '/usr/bin:/bin', LANG: 'C', LC_ALL: 'C', GIT_CONFIG_NOSYSTEM: '1',
+          GIT_CONFIG_GLOBAL: '/dev/null', GIT_TERMINAL_PROMPT: '0', GIT_ALLOW_PROTOCOL: 'file' };
+        const remote = path.join(other, 'remote.git');
+        const git = (...args: string[]) => execFileSync('/usr/bin/git', [
+          '-C', root, '-c', 'user.name=fixture', '-c', 'user.email=fixture@example.test', ...args,
+        ], { env, encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+        const web = path.join(root, 'cds/web');
+        fs.mkdirSync(path.join(web, 'src'));
+        const file = path.join(web, 'src/page.tsx');
+        fs.writeFileSync(file, 'before');
+        git('init', '-q', '-b', 'main');
+        git('add', 'cds/web/src');
+        git('commit', '-qm', 'base');
+        const base = git('rev-parse', 'HEAD');
+        fs.writeFileSync(path.join(web, 'dist/.build-sha'), base);
+        fs.writeFileSync(path.join(web, 'dist/index.html'), 'previous');
+        fs.writeFileSync(file, 'next');
+        fs.mkdirSync(path.join(root, 'changelogs'));
+        fs.mkdirSync(path.join(root, 'cds/tests/web'), { recursive: true });
+        fs.writeFileSync(path.join(root, 'cds/tests/web/page.test.ts'), 'test');
+        fs.writeFileSync(path.join(root, 'changelogs/2026-12-16_cds-web.md'), 'changes');
+        git('add', 'cds/tests/web', 'changelogs');
+        git('commit', '-qam', 'web');
+        const target = git('rev-parse', 'HEAD');
+        git('clone', '--bare', '--quiet', root, remote);
+        git('remote', 'add', 'origin', remote);
+        git('reset', '--hard', base);
+        realNoopGitEnv = env;
+        const worktreePath = path.join(other, 'preview');
+        fs.mkdirSync(worktreePath);
+        state.addProject({ id: 'other', name: '其他项目', slug: 'other', repoPath: remote } as any);
+        state.addBranch({ id: 'work', projectId: 'other', branch: 'feature', worktreePath,
+          createdAt: new Date().toISOString(), status: 'building', services: {} });
+        const request = { branchId: 'work', projectId: 'other', kind: 'deploy' as const, trigger: 'webhook' as const };
+        const op = coordinator.begin(request);
+        const run = await deploymentRuns.begin({ ...request, operationId: op.operationId,
+          operationGeneration: op.generation, operationAdmissionGeneration: op.generation, commitSha: sha });
+        state.updateDeploymentRun(run.id, r => { r.status = 'building'; });
+        const original = structuredClone(state.getDeploymentRun(run.id));
+        let copied = false;
+        transport = async (cmd, _opts, result) => {
+          cmd = cmd.replace(/^timeout -k 2s \d+s /, '');
+          if (cmd.startsWith('git ls-remote ')) return ok(target + '\trefs/heads/main\n');
+          if (cmd.startsWith('docker create ')) return ok('c'.repeat(64));
+          const cp = /^docker cp \S+:(\/\S+) (\S+)$/.exec(cmd);
+          if (cp?.[1] === '/manifest.json') fs.writeFileSync(cp[2], JSON.stringify({ schema: 1, sha: target }));
+          if (cp?.[1] === '/web-dist/.') {
+            expect(selfUpdateDrainBlockReason(Date.now())).toBeNull();
+            expect(git('rev-parse', 'HEAD')).toBe(base);
+            fs.mkdirSync(cp[2], { recursive: true });
+            fs.writeFileSync(path.join(cp[2], 'index.html'), '<script src="/app.js"></script>');
+            fs.writeFileSync(path.join(cp[2], 'app.js'), 'new bundle');
+            fs.writeFileSync(path.join(cp[2], '.build-sha'), target);
+            copied = true;
+            if (mode === 'revoked') authorized = false;
+            if (mode === 'drift') git('--git-dir=' + remote, 'update-ref', 'refs/heads/main', base);
+            if (mode === 'late-release') {
+              const startedAt = new Date().toISOString();
+              state.addReleaseRun({ releaseId: 'late', projectId: 'other', branchId: 'work', targetId: 't',
+                planId: 'p', commitSha: sha, artifact: { commitSha: sha } as never, status: 'running',
+                startedAt, heartbeatAt: startedAt, logs: [], seq: 0 });
+            }
+          }
+          return result;
+        };
+        if (mode === 'reset-failed') {
+          const exec = maintenance.exec.bind(maintenance);
+          vi.spyOn(maintenance, 'exec').mockImplementation(async (...args) => {
+            const response = await exec(...args);
+            // The working tree really advanced, but no success receipt arrived.
+            return args[1].startsWith('git reset --keep ') ? { ...response, exitCode: 1 } : response;
+          });
+        }
+        const success = mode === 'valid' || mode === 'web-button';
+        const { scheduledDelay } = observeRestartTimers(DRAIN_POLL_MS);
+        const waiting = scheduledDelay(DRAIN_POLL_MS);
+        const reply = await Promise.race([
+          post('self-update', { branch: 'main', expectedFromSha: mode === 'web-button' ? undefined : base, drainTimeoutMs: 60_000 }),
+          waiting.then(() => {
+            state.updateDeploymentRun(run.id, r => { r.status = 'running'; });
+            coordinator.completeAll(op.lease!, 'completed');
+            if (state.getReleaseRun('late')) state.patchReleaseRun('late', { status: 'success', finishedAt: new Date().toISOString() });
+            throw new Error('独立部署阻塞纯前端切换');
+          }),
+        ]);
+        while (maintenance.observe() !== null) await nextTurn();
+        expect(copied).toBe(true);
+        expect(ownedCommands.includes(WEB_DIST_BUILD_COMMAND)).toBe(false);
+        expect(reply.raw).toContain(success ? '"mode":"web-only"' : 'event: error');
+        expect(git('rev-parse', 'HEAD')).toBe(success ? target : base);
+        expect(fs.readFileSync(file, 'utf8')).toBe(success ? 'next' : 'before');
+        expect(fs.readFileSync(path.join(web, 'dist/.build-sha'), 'utf8').trim()).toBe(success ? target : base);
+        expect(fs.readFileSync(path.join(root, 'cds/dist/index.js'), 'utf8')).toBe('old backend');
+        expect(state.getDeploymentRun(run.id)).toEqual(original);
+        expect(coordinator.getActiveOperations().map(x => x.operationId)).toEqual([op.operationId]);
+        expect(selfUpdateDrainBlockReason(Date.now())).toBeNull();
+        expect(restartSpawn).not.toHaveBeenCalled();
+        if (success) expect(state.getSelfUpdateHistory(1)[0]).toMatchObject({
+          status: 'success', updateMode: 'web-only', timings: { concurrentWebUpdate: true, drainMs: 0 },
+        });
+      } finally { fs.rmSync(other, { recursive: true, force: true }); }
+    },
+  );
 
   it('普通更新等待在途发布安全结束，然后继续同一个更新请求', async () => {
     fullWorkflow = true;
