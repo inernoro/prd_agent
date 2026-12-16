@@ -628,7 +628,7 @@ public sealed class DesignArtifactRunRecoveryTests
                 It.IsAny<string>(),
                 It.IsAny<IReadOnlyCollection<string>>(),
                 now,
-                It.IsAny<CancellationToken>()))
+                It.IsAny<CancellationToken>(), null))
             .Returns(async () =>
             {
                 writeStarted.TrySetResult(true);

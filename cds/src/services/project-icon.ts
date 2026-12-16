@@ -1,3 +1,5 @@
+import { Worker } from 'node:worker_threads';
+import { createRequire } from 'node:module';
 import { execFile } from 'node:child_process';
 import { posix } from 'node:path';
 import { promisify } from 'node:util';
@@ -89,7 +91,7 @@ const cache = new Map<string, Cached>();
 let active = 0;
 const queue: (() => void)[] = [];
 
-async function inspect(root: string, branch: string, tip?: string, last?: Snapshot): Promise<Snapshot> {
+export async function inspectProjectIcon(root: string, branch: string, tip?: string, last?: Snapshot): Promise<Snapshot> {
   const run = async (args: string[], maxBuffer = 1024) => (await git('git', ['--no-replace-objects', '-C', root, ...args],
     { env: { ...process.env, GIT_NO_LAZY_FETCH: '1', GIT_TERMINAL_PROMPT: '0' }, encoding: 'buffer', timeout: 2500, maxBuffer })).stdout;
   const rev = (ref: string) => run(['rev-parse', '--verify', '--end-of-options', ref + '^{commit}']);
@@ -122,6 +124,54 @@ async function inspect(root: string, branch: string, tip?: string, last?: Snapsh
   return { sha, icon };
 }
 
+// execFile 返回 Promise 之前的 spawn 会同步占用发起线程。大堆主控在一次
+// 项目列表访问中可能连续创建数十个 Git 进程。将整个读取放在一个工作线程，
+// 保留外层两项并发和缓存。没有读取时该线程不阻止主控正常退出。
+type Inspection = Parameters<typeof inspectProjectIcon>;
+type Complete = (value: Snapshot | undefined) => void;
+type IconReader = { worker: Worker; inspect(args: Inspection): Promise<Snapshot | undefined> };
+let reader: IconReader | undefined;
+
+function createReaderWorker(): Worker {
+  if (!import.meta.url.endsWith('.ts')) {
+    return new Worker(new URL('./project-icon-worker.js', import.meta.url), { execArgv: [] });
+  }
+  // 仅源码运行时使用 tsx。入口固定在本模块旁，仓库信息只随消息传入。
+  const api = createRequire(import.meta.url).resolve('tsx/esm/api');
+  const entry = new URL('./project-icon-worker.ts', import.meta.url).href;
+  const loader = `require(${JSON.stringify(api)}).tsImport(${JSON.stringify(entry)}, { parentURL: ${JSON.stringify(import.meta.url)} });`;
+  return new Worker(loader, { eval: true, execArgv: [] });
+}
+
+function startReader(): IconReader {
+  const worker = createReaderWorker();
+  const pending = new Map<number, Complete>();
+  let seq = 0;
+  const stop = () => {
+    if (reader?.worker === worker) reader = undefined;
+    for (const finish of pending.values()) finish(undefined);
+    pending.clear();
+  };
+  worker.on('message', ({ id, value }: { id: number; value?: Snapshot }) => {
+    const finish = pending.get(id);
+    pending.delete(id);
+    finish?.(value);
+  });
+  worker.once('messageerror', () => { stop(); void worker.terminate(); });
+  worker.once('error', stop);
+  worker.once('exit', stop);
+  worker.unref();
+  return {
+    worker,
+    inspect: (args: Inspection) => new Promise<Snapshot | undefined>(resolve => {
+      const id = ++seq;
+      pending.set(id, resolve);
+      try { worker.postMessage({ id, args }); }
+      catch { pending.delete(id); resolve(undefined); }
+    }),
+  };
+}
+
 type BranchTip = Pick<BranchEntry, 'projectId' | 'branch' | 'pinnedCommit' | 'githubCommitSha'>;
 
 /** A new default-branch tip wakes the cache. Otherwise check local refs at
@@ -142,8 +192,11 @@ export function projectIcon(project: Project, warm = false, branches?: readonly 
     item.pending = (async () => {
       if (active >= 2) await new Promise<void>(resolve => queue.push(resolve));
       else active++;
-      try { item.value = await inspect(repoPath, branch, tip, item.value); }
-      catch { /* A temporary fetch/clone failure must not blank the last known icon. */ }
+      try {
+        if (!reader) await new Promise<void>(resolve => setImmediate(resolve));
+        const value = await (reader ??= startReader()).inspect([repoPath, branch, tip, item.value]);
+        if (value) item.value = value;
+      } catch { /* A temporary fetch/clone failure must not blank the last known icon. */ }
       finally {
         item.refreshed = Date.now();
         item.pending = undefined;

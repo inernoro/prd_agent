@@ -35,6 +35,7 @@ describe('回答完成后的操作与本页续问', () => {
   it('最新成功回答显示完成状态和三条未问过的本页问题，点击发送真实问题', () => {
     render();
     expect(footer()?.textContent).toContain('回答完成');
+    expect(footer()?.firstElementChild?.className).toBe('ask-answer-next');
     const picks = container.querySelectorAll<HTMLButtonElement>('.ask-answer-followup');
     expect([...picks].map((pick) => pick.textContent)).toEqual(['风险评分的维度如何比较？', '三个维度的权重相同吗？', '哪个维度影响风险评分？']);
     act(() => picks[1].click());
@@ -133,6 +134,9 @@ describe('评分、表格和公共流式状态', () => {
     expect(button('评 4 分')).toBeNull();
     const rated = [...messages.slice(0, 1), { ...messages[1], messageId: 'db-answer', ratingToken: 'receipt' }];
     render({ messages: rated, onRate });
+    expect(button('评 4 分')).toBeNull();
+    expect(button('评价').getAttribute('aria-expanded')).toBe('false');
+    act(() => button('评价').click());
     await act(async () => button('评 4 分').click());
     expect(onRate).toHaveBeenCalledWith('a1', 4);
     expect(container.querySelector('[role="alert"]')?.textContent).toBe('评分未保存');
