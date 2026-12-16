@@ -66,6 +66,9 @@ it('首屏与事件流同时失败，首次读取有终态，原地重试单独�
     await page.goto('https://cds.example.test/branches/demo');
     const retry = page.getByRole('button', { name: '重试加载分支' });
     await retry.waitFor();
+    const message = await page.getByRole('alert').filter({ hasText: '分支列表读取失败' }).innerText();
+    expect(message).toContain('请稍后重试');
+    expect(message).not.toMatch(/HTTP|503|\/api/);
     await expect.poll(() => events.some(e => e.kind === 'page' && e.from === 'navigation' &&
       e.phase === 'error' && e.readFailure?.httpStatus === 503)).toBe(true);
     expect(disconnected).toBe(true);

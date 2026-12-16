@@ -1063,8 +1063,9 @@ function fallbackProjectSummary(projectId: string): ProjectSummary {
   };
 }
 
-function readableError(err: unknown): string {
-  return err instanceof ApiError ? err.message : String(err);
+function branchReadDenied(error: ListReadError) {
+  const { httpStatus } = error.failure;
+  return httpStatus === 401 || httpStatus === 403;
 }
 
 function formatRelativeTime(value?: string | null, fallback = '等待首次部署'): string {
@@ -2170,19 +2171,23 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
           // 边缘 / CDN 抖动,静默保留缓存
           return;
         }
-        const message = readableError(branchesResult.reason);
+        const error = listReadError('branches', branchesResult.reason);
+        if (branchReadDenied(error)) {
+          setState({ ...error, status: 'unavailable' });
+          return;
+        }
         setState((prev) => {
           if (prev.status !== 'ok') return prev;
           return applyBranchListAction(prev, {
             type: 'refreshFailed',
-            message: `${source} 复核失败，已保留上次可用内容。${message}`,
+            message: `${error.message}已保留上次可用内容。`,
           }).state;
         });
         return;
       }
       const project = projectResult.status === 'fulfilled' ? projectResult.value : undefined;
       const projectWarning = projectResult.status === 'rejected'
-        ? `项目元信息复核失败，分支列表已保留当前可用内容。${readableError(projectResult.reason)}`
+        ? `${listReadError('project', projectResult.reason).message}已保留上次确认的分支。`
         : undefined;
       pendingSnapshots.current.delete(snapshot);
       setState((prev) => {
@@ -2204,12 +2209,12 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
       });
     } catch (err) {
       if (err instanceof ApiError && err.transient) return;
-      const message = err instanceof Error ? err.message : String(err);
+      const message = listReadError('branches', err).message;
       setState((prev) => {
         if (prev.status !== 'ok') return prev;
         return applyBranchListAction(prev, {
           type: 'refreshFailed',
-          message: `${source} 复核失败，已保留上次可用内容。${message}`,
+          message: `${message}已保留上次可用内容。`,
         }).state;
       });
     } finally {
@@ -2250,12 +2255,13 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
       if (err instanceof ApiError && err.transient) {
         return;
       }
-      const message = readableError(err);
+      const error = listReadError('branches', err);
       setState((prev) => {
         if (prev.status !== 'ok') return prev;
+        if (branchReadDenied(error)) return { ...error, status: 'unavailable' };
         return applyBranchListAction(prev, {
           type: 'refreshFailed',
-          message: `后台刷新失败，已保留上次可用内容。${message}`,
+          message: `${error.message}已保留上次可用内容。`,
         }).state;
       });
       // 首屏已显示缓存态;后台快照刷新失败时保留现状,让 SSE 和手动刷新兜底。
@@ -2294,8 +2300,8 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
       if (branchesResult.status === 'rejected') {
         const cause = branchesResult.reason;
         const error = listReadError('branches', cause);
-        if (cause instanceof ApiError && (cause.status === 401 || cause.status === 403)) {
-          setState({ status: 'unavailable', message: error.message, failure: error.failure });
+        if (branchReadDenied(error)) {
+          setState({ ...error, status: 'unavailable' });
           return;
         }
         setState((prev) => {
@@ -2304,7 +2310,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
           if (cause instanceof ApiError && cause.transient) return prev;
           return applyBranchListAction(prev, {
             type: 'refreshFailed',
-            message: `分支列表刷新失败，已保留上次可用内容。${readableError(cause)}`,
+            message: `${error.message}已保留上次可用内容。`,
           }).state;
         });
         return;
@@ -2314,7 +2320,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
         ? projectResult.value
         : fallbackProjectSummary(projectId);
       const projectWarning = projectResult.status === 'rejected'
-        ? `项目元信息暂时不可读，分支列表已降级继续显示。${readableError(projectResult.reason)}`
+        ? `${listReadError('project', projectResult.reason).message}仍可查看分支列表。`
         : undefined;
       // A rolling upgrade can serve the previous API to a newer client.
       let preview = project.branchPreview;

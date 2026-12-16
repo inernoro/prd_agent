@@ -41,7 +41,7 @@ function callback(name: string) {
 }
 
 // 执行真实页面回调；HTTP结果与React状态setter是边界夹具，不代浏览器验收。
-async function runLoad(name: 'refresh' | 'confirmEmptyBranchList', project: unknown, branches: unknown[] | Error = [], warm: boolean | 'empty' = false,
+async function runLoad(name: 'refresh' | 'confirmEmptyBranchList' | 'refreshLiveBranches', project: unknown, branches: unknown[] | Error = [], warm: boolean | 'empty' = false,
   extras?: (url: string, signal: AbortSignal) => Promise<unknown>) {
   const old = { id: 'kept', projectId: 'current-project', status: 'running' };
   let state: any = warm ? {
@@ -71,7 +71,7 @@ async function runLoad(name: 'refresh' | 'confirmEmptyBranchList', project: unkn
     confirmEmptyBranchList: async () => {},
   };
   vm.createContext(ctx);
-  const code = ['applyBranchListAction', 'fallbackProjectSummary', 'readableError'].map(declaration).join('\n') +
+  const code = ['applyBranchListAction', 'fallbackProjectSummary', 'branchReadDenied'].map(declaration).join('\n') +
     `\nglobalThis.load = ${callback(name)};`;
   vm.runInContext(ts.transpileModule(code, {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
@@ -207,7 +207,8 @@ describe('真实分支页项目读取回调', () => {
       const { state } = await runLoad(name, new ApiError(502, {}, 'gateway', undefined, true), [kept], true);
       expect(state.status).toBe('ok');
       expect(state.branches).toEqual([kept]);
-      expect(state.projectWarning).toContain('gateway');
+      expect(state.projectWarning).toContain('服务暂时不可用，请稍后重试');
+      expect(state.projectWarning).not.toMatch(/HTTP|502|gateway/);
     });
   }
   it('首屏耗尽重试后结束加载，有有效快照才允许静默保留', async () => {
@@ -219,11 +220,24 @@ describe('真实分支页项目读取回调', () => {
     const warm = await runLoad('refresh', project, failure, true);
     expect(warm.state).toMatchObject({ status: 'ok', branches: [{ id: 'kept' }] });
   });
-  it.each([401, 403])('分支读取明确返回 %i 时不保留上一次的可操作卡片', async status => {
-    const { state } = await runLoad('refresh', { id: 'current-project' }, new ApiError(status, {}, 'forbidden', '1234abcd'), true);
-    expect(state).toMatchObject({ status: 'unavailable', failure: { resource: 'branches', requestId: '1234abcd', httpStatus: status } });
-    expect(state).not.toHaveProperty('branches');
-  });
+  for (const name of ['refresh', 'confirmEmptyBranchList', 'refreshLiveBranches'] as const) {
+    it.each([401, 403])(`${name} 分支读取明确返回 %i 时不保留上一次的可操作卡片`, async status => {
+      const { state } = await runLoad(name, { id: 'current-project' }, new ApiError(status, {}, 'forbidden', '1234abcd'), true);
+      expect(state).toMatchObject({ status: 'unavailable', failure: { resource: 'branches', requestId: '1234abcd', httpStatus: status } });
+      expect(state.message).not.toMatch(/HTTP|401|403|forbidden/);
+      expect(state).not.toHaveProperty('branches');
+    });
+  }
+  it.each([[408, '等待超时'], [429, '请求过于频繁'], [503, '服务暂时不可用'], [504, '等待超时']] as const)(
+    '读取异常 %i 只在诊断中保留状态，普通用户获得恢复建议', (status, reason) => {
+      for (const source of ['projects', 'project', 'branches'] as const) {
+        const result = listReadError(source, new ApiError(status, {}, 'gateway /api/branches', '1234abcd'));
+        expect(result.message).toContain(reason);
+        expect(result.message).toContain('请稍后');
+        expect(result.message).not.toMatch(/HTTP|\d|gateway|\/api/);
+        expect(result.failure).toEqual({ resource: source, httpStatus: status, requestId: '1234abcd' });
+      }
+    });
   it('首次元信息失败且无分支时不构造新项目引导', async () => {
     const { state } = await runLoad('refresh', new Error('offline'));
     expect(state.status).toBe('error');
@@ -234,14 +248,14 @@ describe('真实分支页项目读取回调', () => {
     expect(state.status).toBe('ok');
     expect(state.branches.map((b: any) => b.id)).toEqual(['kept']);
     expect(state.lastKnownGoodBranches.map((b: any) => b.id)).toEqual(['kept']);
-    expect(state.projectWarning).toContain('gateway');
+    expect(state.projectWarning).toContain('服务暂时不可用，请稍后重试');
   });
   it('临时元信息失败仍保留已确认的真实空项目', async () => {
     const { state } = await runLoad('refresh', new ApiError(502, {}, 'gateway', undefined, true), [], 'empty');
     expect(state.status).toBe('ok');
     expect(state.branches).toEqual([]);
     expect(state.lastKnownGoodBranches).toEqual([]);
-    expect(state.projectWarning).toContain('gateway');
+    expect(state.projectWarning).toContain('服务暂时不可用，请稍后重试');
   });
   it('真实项目成功读取仍正常显示确认的空项目', async () => {
     const { state } = await runLoad('refresh', { id: 'current-project', name: '真实项目', branchCount: 0 });
