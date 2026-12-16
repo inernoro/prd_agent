@@ -256,6 +256,7 @@ export function BranchServiceMaintenanceBar({
 
   const [selectedId, setSelectedId] = useState<string>(focusProfileId || defaultId);
   const barRef = useRef<HTMLElement | null>(null);
+  const syncTimerRef = useRef<number | null>(null);
   const [justSynced, setJustSynced] = useState(false);
   const [overrideOpen, setOverrideOpen] = useState(false);
   const [confirmCleanRebuild, setConfirmCleanRebuild] = useState(false);
@@ -267,14 +268,25 @@ export function BranchServiceMaintenanceBar({
     lines: string[];
   } | null>(null);
 
+  useEffect(() => () => {
+    if (syncTimerRef.current !== null) {
+      window.clearTimeout(syncTimerRef.current);
+    }
+  }, []);
+
   useEffect(() => {
     if (!focusProfileId || !allIds.includes(focusProfileId)) return;
     setSelectedId(focusProfileId);
     setJustSynced(true);
+    if (syncTimerRef.current !== null) {
+      window.clearTimeout(syncTimerRef.current);
+    }
+    syncTimerRef.current = window.setTimeout(() => {
+      syncTimerRef.current = null;
+      setJustSynced(false);
+    }, 1600);
     barRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     onFocusConsumed?.();
-    const timer = window.setTimeout(() => setJustSynced(false), 1600);
-    return () => window.clearTimeout(timer);
   }, [allIds, focusProfileId, onFocusConsumed]);
 
   useEffect(() => {

@@ -964,6 +964,7 @@ export function BranchDetailDrawer({
   initialLogIssuesOnly = false,
   focusNonce = 0,
   branchNav = null,
+  onEffectiveWideChange,
   onToast,
   onActionComplete,
   onRelease,
@@ -1008,6 +1009,8 @@ export function BranchDetailDrawer({
   focusNonce?: number;
   /** 主从联动：抽屉顶栏直接展示当前筛选列表中的位置并支持上一分支/下一分支（Alt+Up/Down） */
   branchNav?: BranchDrawerNavContext | null;
+  /** 当抽屉进入/退出宽屏工作台模式（96vw）时通知左侧列表解开 1/3 导览轨收缩 */
+  onEffectiveWideChange?: (wide: boolean) => void;
   /**
    * Branch status at the time of opening, used to decide whether to
    * actually render the URL chip (only running). The Drawer also has
@@ -2619,6 +2622,9 @@ export function BranchDetailDrawer({
     }
   }, [branch?.id, branch?.status, queuedFallbackTick, refreshVisibleContainerLogsForProfile]);
   const effectiveWideDrawer = wideMode || (activeTab === 'logs' && logsMode === 'container' && splitLogsOpen && tempWideForSplit);
+  useEffect(() => {
+    onEffectiveWideChange?.(Boolean(open && branchId && effectiveWideDrawer));
+  }, [branchId, effectiveWideDrawer, onEffectiveWideChange, open]);
   const handleToggleWideDrawer = useCallback(() => {
     if (effectiveWideDrawer) {
       setTempWideForSplit(false);

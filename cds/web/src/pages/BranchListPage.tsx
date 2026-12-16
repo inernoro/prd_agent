@@ -4299,7 +4299,11 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
     );
   };
 
-  const masterRailOpen = Boolean(detailDrawerBranchId);
+  const [drawerEffectiveWide, setDrawerEffectiveWide] = useState(false);
+  useEffect(() => {
+    if (!detailDrawerBranchId) setDrawerEffectiveWide(false);
+  }, [detailDrawerBranchId]);
+  const masterRailOpen = Boolean(detailDrawerBranchId) && !drawerEffectiveWide;
 
   const renderCompactBranchTable = (items: BranchSummary[]): JSX.Element => {
     const selectableItems = items.filter((b) => !b.archive);
@@ -4342,7 +4346,10 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
                     <tr key={branch.id} className="text-muted-foreground">
                       <td className="py-2 pl-3.5 pr-2">-</td>
                       <td className="px-2.5 py-2 font-mono">{branch.branch}</td>
-                      <td className="px-2.5 py-2" colSpan={5}>已归档分支（切换至卡片网格可恢复或永久清理）</td>
+                      <td className="px-2.5 py-2" colSpan={2}>已归档分支（切换至卡片网格可恢复或永久清理）</td>
+                      <td className={masterRailOpen ? 'hidden 2xl:table-cell' : 'hidden lg:table-cell'} />
+                      <td className={masterRailOpen ? 'hidden 2xl:table-cell' : 'hidden md:table-cell'} />
+                      <td className={masterRailOpen ? 'hidden 2xl:table-cell' : ''} />
                     </tr>
                   );
                 }
@@ -5460,6 +5467,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
             <BranchDetailDrawer
               open={!!detailDrawerBranchId}
               branchId={detailDrawerBranchId}
+              onEffectiveWideChange={setDrawerEffectiveWide}
               initialTab={
                 detailDrawerLogFocus
                   ? detailDrawerLogFocus.tab

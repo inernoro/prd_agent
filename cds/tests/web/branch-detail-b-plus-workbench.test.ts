@@ -553,13 +553,22 @@ describe('分支详情 B+ 六域工业工作台契约', () => {
     const effectiveCfg = stripComments(read('components/branch/EffectiveConfigPanel.tsx'));
     const refsPanel = stripComments(read('components/branch/ReferencesPanel.tsx'));
     const archStage = stripComments(read('components/branch/RuntimeArchitectureStage.tsx'));
+    const maintBar = stripComments(read('components/branch/BranchServiceMaintenanceBar.tsx'));
+    const commitsLedger = stripComments(read('components/branch/BranchCommitsLedger.tsx'));
+    const branchesRoute = stripComments(fs.readFileSync(path.resolve(SRC, '../../src/routes/branches.ts'), 'utf8'));
 
-    // P0-1: 左侧 1/3 主从同屏导览轨 + 抽屉顶栏可搜索分支快切器
+    // P0-1: 左侧 1/3 主从同屏导览轨（宽屏模式自动解开） + 抽屉顶栏可搜索分支快切器
     expect(css).toContain('.cds-branch-master-rail');
     expect(css).toContain('66.6667vw');
     expect(listPage).toContain('cds-branch-master-rail');
+    expect(listPage).toContain('!drawerEffectiveWide');
+    expect(drawer).toContain('onEffectiveWideChange');
     expect(drawer).toContain('data-testid="drawer-branch-picker-trigger"');
     expect(drawer).toContain('data-testid="drawer-branch-picker-popover"');
+    expect(maintBar).toContain('syncTimerRef');
+    expect(commitsLedger).toContain('不在最近');
+    expect(branchesRoute).toContain('REDIS_NON_PAYLOAD_VERBS');
+    expect(branchesRoute).toContain('git merge-base --is-ancestor');
 
     // P0-2: 多实例资源芯片区分名称、标题不重复追加端口、Mongo 占位符收敛为中文引导
     expect(formatResourceChipPresentation({

@@ -7921,9 +7921,15 @@ export function createBranchRouter(deps: RouterDeps): Router {
   }
 
   function extractPasswordFromRedisConnectionVars(vars: Record<string, string>, service: InfraService): string {
-    const hostHints = [service.containerName, service.id, 'redis', `:${service.hostPort}`, `:${service.containerPort}`]
+    const distinctServiceId = service.id && service.id.trim().toLowerCase() !== 'redis' ? service.id.trim() : '';
+    const hostHints = [
+      service.containerName,
+      distinctServiceId,
+      service.hostPort ? `:${service.hostPort}` : '',
+    ]
       .filter((item): item is string => Boolean(item && String(item).trim()))
       .map((item) => item.toLowerCase());
+    if (hostHints.length === 0) return '';
     for (const [k, raw] of Object.entries(vars)) {
       if (!/redis/i.test(k) || !raw) continue;
       const val = String(raw).trim();
@@ -8244,16 +8250,24 @@ export function createBranchRouter(deps: RouterDeps): Router {
   }
 
   const inspectedRedisPasswords = new Map<string, string>();
+  const REDIS_NON_PAYLOAD_VERBS = new Set([
+    'SCAN', 'TYPE', 'TTL', 'PTTL', 'DBSIZE', 'LLEN', 'SCARD', 'ZCARD', 'HLEN', 'XLEN', 'PING', 'INFO', 'MEMORY',
+  ]);
 
-  async function inspectLiveRedisContainerPassword(containerName: string): Promise<string> {
+  async function inspectLiveRedisContainerPassword(containerName: string, forceRefresh = false): Promise<string> {
     if (!containerName || !/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(containerName)) return '';
-    if (inspectedRedisPasswords.has(containerName)) return inspectedRedisPasswords.get(containerName) || '';
+    if (!forceRefresh && inspectedRedisPasswords.has(containerName)) {
+      return inspectedRedisPasswords.get(containerName) || '';
+    }
     try {
       const res = await shell.exec(
         `docker inspect --format '{{json .Config.Cmd}}' ${routeShellQuote(containerName)}`,
         { timeout: 5_000 },
       );
-      if (res.exitCode !== 0 || !res.stdout) return '';
+      if (res.exitCode !== 0 || !res.stdout) {
+        if (forceRefresh) inspectedRedisPasswords.delete(containerName);
+        return '';
+      }
       const parsed = JSON.parse(res.stdout.trim()) as unknown;
       const pw = Array.isArray(parsed)
         ? extractRedisCommandPassword(parsed.map((x) => String(x)))
@@ -8261,6 +8275,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
           ? extractRedisCommandPassword(parsed)
           : '';
       if (pw) inspectedRedisPasswords.set(containerName, pw);
+      else inspectedRedisPasswords.delete(containerName);
       return pw;
     } catch {
       return '';
@@ -8272,7 +8287,10 @@ export function createBranchRouter(deps: RouterDeps): Router {
       throw new Error(`Redis 服务当前未运行（status=${service.status}）`);
     }
     const containerName = service.containerName || '';
-    let password = redisPassword(service, branch) || inspectedRedisPasswords.get(containerName) || '';
+    const verb = String(args[0] || '').toUpperCase();
+    const isNonPayloadCommand = REDIS_NON_PAYLOAD_VERBS.has(verb);
+    const configuredPw = redisPassword(service, branch);
+    let password = configuredPw || inspectedRedisPasswords.get(containerName) || '';
     const executeOnce = async (pw: string) => {
       const invocation = buildSecureRedisDockerInvocation(containerName, ['--raw', ...args], pw);
       return shell.exec(
@@ -8282,12 +8300,13 @@ export function createBranchRouter(deps: RouterDeps): Router {
     };
     let result = await executeOnce(password);
     if (
-      !password
+      !configuredPw
       && containerName
-      && /^(?:NOAUTH|ERR operation not permitted)\b/i.test((result.stdout || result.stderr || '').trim())
+      && isNonPayloadCommand
+      && /^(?:NOAUTH|WRONGPASS|ERR invalid password|ERR operation not permitted)\b/i.test((result.stdout || result.stderr || '').trim())
     ) {
-      const livePw = await inspectLiveRedisContainerPassword(containerName);
-      if (livePw) {
+      const livePw = await inspectLiveRedisContainerPassword(containerName, true);
+      if (livePw && livePw !== password) {
         password = livePw;
         result = await executeOnce(password);
       }
@@ -8297,7 +8316,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
     if (result.exitCode !== 0) {
       throw new Error(error || output || 'Redis 命令执行失败');
     }
-    if (/^(?:NOAUTH|WRONGPASS|ERR|NOPERM)\b/.test(output)) {
+    if (isNonPayloadCommand && /^(?:NOAUTH|WRONGPASS|ERR|NOPERM)\b/.test(output)) {
       throw new Error(output);
     }
     return output;
@@ -19770,39 +19789,51 @@ export function createBranchRouter(deps: RouterDeps): Router {
             }
           }
         } else {
-          let bestTimestamp = -1;
-          for (const cwd of candidateCwds) {
-            const rawRefs = [
-              versionFacts.targetCommitSha,
-              entry.githubCommitSha,
-              `origin/${entry.branch}`,
-              versionFacts.runningCommitSha,
-              ...(cwd === entry.worktreePath ? ['HEAD'] : []),
-            ].filter((v): v is string => Boolean(v && v.trim()));
-            const uniqueRefs = Array.from(new Set(rawRefs));
-            const validShas: string[] = [];
-            for (const ref of uniqueRefs) {
+          // 按分支身份权威优先级选择提交历史起点（targetCommitSha -> githubCommitSha -> origin/<branch> -> runningCommitSha -> HEAD），
+          // 不按提交时间戳排序，避免时钟偏移或回退/强推导致运行中旧镜像反客为主覆盖目标分支历史。
+          const priorityRefs = Array.from(new Set([
+            versionFacts.targetCommitSha,
+            entry.githubCommitSha,
+            `origin/${entry.branch}`,
+            versionFacts.runningCommitSha,
+          ].filter((v): v is string => Boolean(v && v.trim()))));
+          for (const ref of priorityRefs) {
+            let matched = false;
+            for (const cwd of candidateCwds) {
               const verified = await shell.exec(
                 `git rev-parse --verify --quiet ${shellQuote(`${ref}^{commit}`)}`,
                 { cwd, timeout: 5_000 },
               );
               const sha = verified.stdout.trim();
-              if (verified.exitCode === 0 && /^[0-9a-f]{40}$/i.test(sha) && !validShas.includes(sha)) {
-                validShas.push(sha);
+              if (verified.exitCode === 0 && /^[0-9a-f]{40}$/i.test(sha)) {
+                logCwd = cwd;
+                logTipSha = sha;
+                matched = true;
+                break;
               }
             }
-            if (validShas.length === 0) continue;
-            const newest = await shell.exec(
-              `git log -1 --format="%ct %H" ${validShas.map(shellQuote).join(' ')}`,
-              { cwd, timeout: 5_000 },
+            if (matched) break;
+          }
+          // 若源码工作树本地存在基于该目标提交继续演进的未推送提交（HEAD 是 logTipSha 的严格后代），保留本地最新 HEAD。
+          if (logTipSha) {
+            const headVerified = await shell.exec(
+              'git rev-parse --verify --quiet HEAD^{commit}',
+              { cwd: entry.worktreePath, timeout: 5_000 },
             );
-            if (newest.exitCode !== 0) continue;
-            const [tsStr, newestSha] = newest.stdout.trim().split(/\s+/);
-            const ts = Number(tsStr);
-            if (Number.isFinite(ts) && /^[0-9a-f]{40}$/i.test(newestSha || '') && ts > bestTimestamp) {
-              bestTimestamp = ts;
-              logCwd = cwd;
-              logTipSha = newestSha;
+            const headSha = headVerified.stdout.trim();
+            if (
+              headVerified.exitCode === 0
+              && /^[0-9a-f]{40}$/i.test(headSha)
+              && headSha.toLowerCase() !== logTipSha.toLowerCase()
+            ) {
+              const ancestor = await shell.exec(
+                `git merge-base --is-ancestor ${shellQuote(logTipSha)} ${shellQuote(headSha)}`,
+                { cwd: entry.worktreePath, timeout: 5_000 },
+              );
+              if (ancestor.exitCode === 0) {
+                logCwd = entry.worktreePath;
+                logTipSha = headSha;
+              }
             }
           }
         }

@@ -252,7 +252,7 @@ export function BranchCommitsLedger({
 
       {runningCommitNotInLocalLog && runningCommitSha ? (
         <div className="border-b border-[hsl(var(--hairline))] bg-info-soft/60 px-4 py-2 text-xs text-foreground/85">
-          当前运行镜像提交 <code className="font-mono font-semibold">{shortSha(runningCommitSha)}</code> 尚未同步至本地 Git 历史缓存，可点击上方「拉取最新」同步远端提交记录。
+          当前运行提交 <code className="font-mono font-semibold">{shortSha(runningCommitSha)}</code> 不在最近 {commits.length} 条提交范围内（可能落后超过 {commits.length} 个提交，或远端新推送尚未拉取）。
         </div>
       ) : null}
 
