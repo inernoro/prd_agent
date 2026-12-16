@@ -2988,7 +2988,7 @@ export function DocBrowser({
           AppShell 顶栏与阅读工具栏两行合一，编辑态只留 返回 + 标题（保存/取消在下方工具栏行）。 ── */}
       {mobileImmersiveReading && !readerFullscreen && createPortal(
         <header
-          className="mobile-reader-bar fixed top-0 left-0 right-0 z-100 flex items-center gap-2 px-1"
+          className="mobile-reader-bar fixed top-0 left-0 right-0 z-100 flex items-center px-1"
           style={{
             ...glassMobileHeader,
             height: 'calc(var(--mobile-header-height, 48px) + env(safe-area-inset-top, 0px))',
@@ -3005,7 +3005,7 @@ export function DocBrowser({
             <ChevronLeft size={22} />
           </button>
           <span
-            className="min-w-0 flex-1 line-clamp-2 break-words text-[15px] font-semibold leading-[18px]"
+            className="min-w-0 flex-1 line-clamp-2 break-words text-balance pl-0.5 pr-1 text-[15px] font-semibold leading-[18px]"
             style={{ color: 'var(--text-primary)' }}
             title={selectedEntryData ? getDisplayTitle(selectedEntryData, useContentTitle, contentFirstLines) : undefined}
           >
