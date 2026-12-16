@@ -2393,6 +2393,45 @@ export function DesignBoardCanvas({
     [activeBoard.shares],
   );
 
+  const effectiveFrames = useMemo(
+    () =>
+      draftGeometry
+        ? activeBoard.frames.map(f => {
+            const g = draftGeometry.frames.get(f.id);
+            return g ? { ...f, x: g.x, y: g.y, width: g.width, height: g.height } : f;
+          })
+        : activeBoard.frames,
+    [activeBoard.frames, draftGeometry],
+  );
+  const effectiveNotes = useMemo(
+    () =>
+      draftGeometry && activeBoard.notes
+        ? activeBoard.notes.map(n => {
+            const g = draftGeometry.notes.get(n.id);
+            return g ? { ...n, x: g.x, y: g.y } : n;
+          })
+        : activeBoard.notes,
+    [activeBoard.notes, draftGeometry],
+  );
+  const editorialAnchor = useMemo(() => {
+    if (!effectiveFrames.length) return null;
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    for (const f of effectiveFrames) {
+      minX = Math.min(minX, f.x);
+      minY = Math.min(minY, f.y);
+      maxX = Math.max(maxX, f.x + f.width);
+    }
+    for (const n of effectiveNotes ?? []) {
+      minX = Math.min(minX, n.x);
+      minY = Math.min(minY, n.y);
+      maxX = Math.max(maxX, n.x + n.width);
+    }
+    const spanW = Math.max(960, Math.min(2200, maxX - minX));
+    return { x: minX, y: minY - 94, width: spanW };
+  }, [effectiveFrames, effectiveNotes]);
+
   // =========================================================================
   // FULL-VIEWPORT IMMERSIVE THEATER PRESENT MODE (CLAUDE DESIGN / FIGMA PRESENT)
   // =========================================================================
@@ -2401,14 +2440,14 @@ export function DesignBoardCanvas({
       0,
       activeBoard.frames.findIndex(f => f.id === selectedFrame.id),
     );
-    const availPresentW = Math.max(280, presentStageSize.w - 48);
-    const availPresentH = Math.max(240, presentStageSize.h - 76);
+    const availPresentW = Math.max(120, presentStageSize.w - 32);
+    const availPresentH = Math.max(120, presentStageSize.h - 68);
     const presentScale =
       presentFit === 'fit'
         ? Number(
             Math.min(
               1,
-              Math.max(0.24, Math.min(availPresentW / selectedFrame.width, availPresentH / selectedFrame.height)),
+              Math.max(0.08, Math.min(availPresentW / selectedFrame.width, availPresentH / selectedFrame.height)),
             ).toFixed(4),
           )
         : 1;
@@ -2559,47 +2598,7 @@ export function DesignBoardCanvas({
   const handleFontPx =
     !isMobile && zoom < 0.76 ? Math.min(54, Math.ceil(11 / Math.max(0.16, zoom))) : 13;
 
-  const effectiveFrames = useMemo(
-    () =>
-      draftGeometry
-        ? activeBoard.frames.map(f => {
-            const g = draftGeometry.frames.get(f.id);
-            return g ? { ...f, x: g.x, y: g.y, width: g.width, height: g.height } : f;
-          })
-        : activeBoard.frames,
-    [activeBoard.frames, draftGeometry],
-  );
-  const effectiveNotes = useMemo(
-    () =>
-      draftGeometry && activeBoard.notes
-        ? activeBoard.notes.map(n => {
-            const g = draftGeometry.notes.get(n.id);
-            return g ? { ...n, x: g.x, y: g.y } : n;
-          })
-        : activeBoard.notes,
-    [activeBoard.notes, draftGeometry],
-  );
-
   const frameById = new Map(effectiveFrames.map(f => [f.id, f]));
-  const editorialAnchor = useMemo(() => {
-    if (!effectiveFrames.length) return null;
-    let minX = Infinity;
-    let minY = Infinity;
-    let maxX = -Infinity;
-    for (const f of effectiveFrames) {
-      minX = Math.min(minX, f.x);
-      minY = Math.min(minY, f.y);
-      maxX = Math.max(maxX, f.x + f.width);
-    }
-    for (const n of effectiveNotes ?? []) {
-      minX = Math.min(minX, n.x);
-      minY = Math.min(minY, n.y);
-      maxX = Math.max(maxX, n.x + n.width);
-    }
-    const spanW = Math.max(960, Math.min(2200, maxX - minX));
-    return { x: minX, y: minY - 94, width: spanW };
-  }, [effectiveFrames, effectiveNotes]);
-
   const activeInteractiveFrame = interactiveFrameId ? frameById.get(interactiveFrameId) : undefined;
 
   return (
