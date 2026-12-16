@@ -30,7 +30,7 @@ env:
   PNPM_VERSION: '9'
   # Docker Hub 限流时仍用原版 Node。更新基线时核对上游与缓存的索引摘要。
   # node:20-slim 与 node:20-bookworm-slim 当前指向同一清单。
-  CDS_CI_NODE: mirror.gcr.io/library/node:20-bookworm-slim@sha256:2cf067cfed83d5ea958367df9f966191a942351a2df77d6f0193e162b5febfc0
+  CDS_CI_NODE: mirror.gcr.io/library/node@sha256:2cf067cfed83d5ea958367df9f966191a942351a2df77d6f0193e162b5febfc0
 
 jobs:
   changes:
