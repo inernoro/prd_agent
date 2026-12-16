@@ -904,12 +904,7 @@ function normalizeStoredProfile(
     Boolean(options?.isLatestRevision) &&
     fallback.id === 'FW-CDS-UI' &&
     Boolean(rawShots && rawShots.length > 0) &&
-    rawShots!.every(
-      item =>
-        typeof item?.id === 'string' &&
-        /^cds-shot-[1-5]$/.test(item.id) &&
-        item.title !== fallback.livePreview.screenshots?.[0]?.title,
-    );
+    rawShots!.every(item => typeof item?.id === 'string' && /^cds-shot-[1-5]$/.test(item.id));
   const livePreview: SimulatedLivePreviewSpec = {
     ...fallback.livePreview,
     ...(rawLive as Partial<SimulatedLivePreviewSpec>),
