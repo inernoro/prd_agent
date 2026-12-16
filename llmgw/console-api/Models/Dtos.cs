@@ -1133,6 +1133,7 @@ public sealed class CreatePlatformRequest
 public sealed class ModelsData { public List<ModelItem> Items { get; set; } = new(); public long Total { get; set; } }
 public sealed class ModelItem
 {
+    public bool ManualRoutingOnly { get; set; }
     public string Id { get; set; } = ""; public string Name { get; set; } = ""; public string ModelName { get; set; } = "";
     public string? ApiUrl { get; set; } public string? Protocol { get; set; } public string? PlatformId { get; set; } public string? Group { get; set; }
     public int Timeout { get; set; } public int MaxRetries { get; set; } public int MaxConcurrency { get; set; } public int? MaxTokens { get; set; }
@@ -1169,6 +1170,8 @@ public sealed class ModelItem
 }
 public sealed class CreateModelRequest
 {
+    /// <summary>只登记物理模型，后续由管理员显式配置调用方或线路。</summary>
+    public bool ManualRoutingOnly { get; set; }
     public string? PlatformId { get; set; }
     public string? Name { get; set; }
     public string? ModelName { get; set; }

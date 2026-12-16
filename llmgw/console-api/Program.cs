@@ -14091,6 +14091,7 @@ app.MapPost("/gw/models", async (HttpContext http, [FromBody] CreateModelRequest
     var id = $"gw-model-{Guid.NewGuid():N}";
     var now = DateTime.UtcNow;
     var document = GatewayConfigurationProvisioning.BuildModelDocument(draft, tenantId, id, encryptedApiKey, now);
+    if (body?.ManualRoutingOnly == true) document["ManualRoutingOnly"] = true;
     /*
       手工新增这条路径同样要盖放行戳，否则它就是名录门的一个盲区：
       管理员一个字一个字敲进来的名录外模型，会被同步进托管默认池，然后在第一次真实请求时
@@ -14111,6 +14112,20 @@ app.MapPost("/gw/models", async (HttpContext http, [FromBody] CreateModelRequest
     catch (MongoWriteException ex) when (ex.WriteError?.Category == ServerErrorCategory.DuplicateKey)
     {
         return Json(ApiEnvelope<CreateModelResult>.Fail("DUPLICATE_MODEL", "当前 Provider 已存在相同上游模型"), jsonOptions, 409);
+    }
+
+    // 只登记物理模型时不改任何共享入口，包含旧池备份。后续批量同步也尊重这份配置。
+    if (body?.ManualRoutingOnly == true)
+    {
+        await WriteOperationAuditAsync(operationAudits, http, action: "model.create",
+            targetType: "llmgw_model", targetId: id, targetName: draft.Name, success: true, reason: null,
+            changes: new BsonDocument
+            {
+                { "platformId", draft.PlatformId }, { "modelName", draft.ModelName },
+                { "protocol", ToBsonAuditValue(draft.Protocol) }, { "hasDedicatedKey", encryptedApiKey is not null },
+                { "manualRoutingOnly", true }, { "modelsAppended", 0 },
+            });
+        return Json(ApiEnvelope<CreateModelResult>.Ok(new CreateModelResult { Item = MapModel(document) }), jsonOptions, 201);
     }
 
     /*
@@ -18330,6 +18345,7 @@ static async Task<(string PublicId, bool CreatedLogical, bool LinkedToExisting, 
         // 两个公开名——而白名单的全部意义就是让它们合成一条。
         ModelCatalog.CatalogOverrides? catalogOverrides)
 {
+    if (model.AsNullableBool("ManualRoutingOnly") == true) return null;
     var modelName = model.GetStringOrEmpty("ModelName");
     if (modelName.Length == 0) return null;
 
@@ -18459,7 +18475,8 @@ static async Task<(int TypesCreated, int PoolsCreated, int ModelsAppended)> Ensu
             .Select(platform => platform.GetStringOrEmpty("_id"))
             .Where(id => id.Length > 0)
             .ToHashSet(StringComparer.Ordinal);
-        candidates.AddRange((await gatewayModels.Find(fb.And(fb.Eq("TenantId", tenantId), fb.Ne("Enabled", false))).ToListAsync())
+        candidates.AddRange((await gatewayModels.Find(fb.And(fb.Eq("TenantId", tenantId),
+                fb.Ne("Enabled", false), fb.Ne("ManualRoutingOnly", true))).ToListAsync())
             .Where(model => enabledPlatformIds.Contains(model.GetStringOrEmpty("PlatformId"))));
         if (string.Equals(tenantId, internalTenantId, StringComparison.Ordinal))
         {
@@ -18974,6 +18991,7 @@ static ModelItem MapModel(BsonDocument d)
     var imageSizeControl = MapImageSizeControl(capsArr.Where(x => x.IsBsonDocument).Select(x => x.AsBsonDocument));
     return new ModelItem
     {
+        ManualRoutingOnly = d.AsNullableBool("ManualRoutingOnly") == true,
         Id = d.GetStringOrEmpty("_id"),
         Name = d.GetStringOrEmpty("Name"),
         ModelName = d.GetStringOrEmpty("ModelName"),
