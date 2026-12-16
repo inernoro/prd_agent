@@ -2765,6 +2765,35 @@ describe('Server route ordering (regression)', () => {
     expect(hello.body).not.toContain('DASHBOARD');
   });
 
+  it('keeps warm page and probe reads off the shared file queue, without shadowing root assets', async () => {
+    const app = buildApp();
+    app.locals.browserEvidence = true;
+    const dist = path.join(tmpDir, 'entry');
+    fs.mkdirSync(dist);
+    fs.writeFileSync(path.join(dist, 'index.html'), '<head>CHECK');
+    fs.writeFileSync(path.join(dist, '.build-sha'), 'a'.repeat(40));
+    installSpaFallback(app, webDir, dist);
+    server = await startServer(app);
+    const stat = vi.spyOn(fs, 'stat');
+    const read = vi.spyOn(fs.promises, 'readFile');
+    try {
+      const paths = ['/project-list', '/branch-list', '/task-schedule', '/cds-settings', '/branches/f9e8b956d3dd?tab=ops'];
+      for (const p of paths) {
+        const result = await request(server, p);
+        expect(result.status).toBe(200);
+        expect(result.body).toContain('a'.repeat(40));
+        expect(result.headers['cache-control']).toContain('no-store');
+        expect(result.headers['x-frame-options']).toBe('DENY');
+      }
+      expect(stat).not.toHaveBeenCalled();
+      expect(read).not.toHaveBeenCalled();
+    } finally { stat.mockRestore(); read.mockRestore(); }
+    fs.writeFileSync(path.join(dist, 'reports'), 'ROOT FILE');
+    expect((await request(server, '/reports')).body).toBe('ROOT FILE');
+    fs.unlinkSync(path.join(dist, 'index.html'));
+    expect((await request(server, '/branch-list')).status).toBe(503);
+  });
+
   it('uses the served stamp even after a doc-only release, never injects arbitrary stamp data', async () => {
     const app = buildApp();
     app.locals.browserEvidence = true;
