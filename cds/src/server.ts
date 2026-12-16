@@ -137,6 +137,7 @@ import { ControlTraffic, SignalSampler } from './services/ops-signals.js';
 import { OpsHistory } from './services/ops-history.js';
 import { ExperienceArchive } from './services/experience-archive.js';
 import { ReadinessMonitor, expectedSpaPaths, probeRouteHttp, type RouteCheck } from './services/readiness-monitor.js';
+import { createDashboardEntry } from './services/dashboard-entry.js';
 import { createCdsSystemDiagnosticsRouter } from './routes/cds-system-diagnostics.js';
 import { sseConnectionTrackerMiddleware, timeMainThreadSection } from './services/main-thread-diagnostics.js';
 import { createCdsSystemOffsiteBackupRouter } from './routes/cds-system-offsite-backup.js';
@@ -7066,7 +7067,11 @@ export function installSpaFallback(
     // 索引，显式请求 /index.html 仍会吐原始文件，绕过 sendReactIndex 的预览实例
     // 标记注入。跳过它让请求落到下方 catch-all 的 301 → /branch-list（注入版）。
     app.use((req, res, next) => {
-      if (req.path === '/index.html') {
+      // Known virtual routes have no static file in normal builds. Avoid an
+      // asynchronous negative lookup competing with the monitoring pool. Keep
+      // exact static files and directories ahead of the React fallback.
+      const virtual = /^(?:\/(?:project-list|branch-list|cds-settings|task-schedule|login|reports)|\/branches\/[a-zA-Z0-9_-]{1,128})$/.test(req.path);
+      if (req.path === '/index.html' || (virtual && !fs.existsSync(path.join(reactDist, req.path)))) {
         next();
         return;
       }
@@ -7081,52 +7086,30 @@ export function installSpaFallback(
     // A normal independent CDS hosted behind another CDS also owns its API.
     // Routing is explicit and separate from preview security/storage behavior.
     const dashboardSameOriginApi = process.env.CDS_DASHBOARD_API_MODE === 'same-origin';
-    let indexCache: { filePath: string; inode: number; mtimeMs: number; build: string; html: string } | null = null;
-    const resolveReactIndex = (): string | null => {
-      if (fs.existsSync(reactIndex)) return reactIndex;
-      if (fs.existsSync(previousReactIndex)) return previousReactIndex;
-      return null;
-    };
+    const inject = () => isPreviewInstance() || dashboardSameOriginApi || Boolean(app.locals.browserEvidence);
+    const entry = createDashboardEntry(reactIndex, previousReactIndex, inject() ? Boolean(app.locals.browserEvidence) : undefined);
     const sendReactIndex = async (res: express.Response): Promise<void> => {
       // 管理操作不能被不可信预览页以透明 iframe 诱导点击；报告 raw 嵌入走独立 API。
       res.setHeader('Content-Security-Policy', "frame-ancestors 'none'");
       res.setHeader('X-Frame-Options', 'DENY');
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
-      const selectedIndex = resolveReactIndex();
-      if (!selectedIndex) {
-        res.status(503).type('text/plain').send('CDS web release is switching; retry shortly.');
-        return;
+      if (!inject()) {
+        const file = fs.existsSync(reactIndex) ? reactIndex : fs.existsSync(previousReactIndex) ? previousReactIndex : null;
+        if (file) { res.sendFile(file); return; }
+      } else {
+        const source = await entry(Boolean(app.locals.browserEvidence));
+        if (source) {
+          const script = [
+            source.build ? `window.__CDS_EVIDENCE_BUILD__="${source.build}"` : '',
+            isPreviewInstance() ? 'window.__CDS_PREVIEW_INSTANCE__=true' : '',
+            dashboardSameOriginApi ? 'window.__CDS_SAME_ORIGIN_API__=true' : '',
+          ].filter(Boolean).join(';');
+          res.setHeader('Content-Type', 'text/html; charset=utf-8');
+          res.send(source.html.replace('<head>', '<head><script>' + script + '</script>'));
+          return;
+        }
       }
-      if (!isPreviewInstance() && !dashboardSameOriginApi && !app.locals.browserEvidence) {
-        res.sendFile(selectedIndex);
-        return;
-      }
-      // Doc-only releases restamp the same HTML. Recheck the version if HTML was replaced during a swap.
-      const dir = path.dirname(selectedIndex);
-      const stamp = () => app.locals.browserEvidence
-        ? fs.promises.readFile(path.join(dir, '.build-sha'), 'utf8').then(value => value.trim(), () => '')
-        : Promise.resolve('');
-      const [stat, build] = await Promise.all([fs.promises.stat(selectedIndex), stamp()]);
-      const { mtimeMs, ino: inode } = stat;
-      if (!indexCache || indexCache.filePath !== selectedIndex || indexCache.inode !== inode ||
-          indexCache.mtimeMs !== mtimeMs || indexCache.build !== build) {
-        const raw = await fs.promises.readFile(selectedIndex, 'utf-8');
-        // Inconclusive during an atomic swap: serve the page without attribution.
-        const verified = build && build === await stamp() ? build : '';
-        indexCache = {
-          filePath: selectedIndex, inode, mtimeMs, build: verified,
-          html: raw.replace(
-            '<head>',
-            '<head><script>' + [
-              /^[0-9a-f]{40}$/.test(verified) ? `window.__CDS_EVIDENCE_BUILD__="${verified}"` : '',
-              isPreviewInstance() ? 'window.__CDS_PREVIEW_INSTANCE__=true' : '',
-              dashboardSameOriginApi ? 'window.__CDS_SAME_ORIGIN_API__=true' : '',
-            ].filter(Boolean).join(';') + '</script>',
-          ),
-        };
-      }
-      res.setHeader('Content-Type', 'text/html; charset=utf-8');
-      res.send(indexCache.html);
+      res.status(503).type('text/plain').send('CDS web release is switching; retry shortly.');
     };
     app.get('*', (req, res, next) => {
       if (req.method !== 'GET' && req.method !== 'HEAD') return next();
