@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -12,6 +12,11 @@ const discover = (files: Record<string, string>) =>
   discoverProjectIcon(Object.keys(files), async path => Buffer.from(files[path]));
 
 describe('从默认分支识别项目头像', () => {
+  it('只安装运行时依赖的预览镜像也包含图标解析器', () => {
+    const manifest = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
+    expect(manifest.dependencies.parse5).toBeTruthy();
+  });
+
   it('优先管理端页面指定的图标，支持子目录应用和多尺寸声明', async () => {
     expect(decode(await discover({
       'cds/web/index.html': '<link rel="icon" href="/favicon.svg">',
