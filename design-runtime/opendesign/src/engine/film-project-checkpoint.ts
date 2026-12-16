@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -75,6 +76,10 @@ type SceneAudit = { completed: CheckpointFile[]; rejected: Array<{ scene: number
 function auditAssets(checkpoint: ProjectCheckpoint): SceneAudit {
   const saved = checkpoint.files.filter(file => (isNarration(file.path) || isSceneVideo(file.path))
     && isCompletedAsset(file.path, decode(file)));
+  return auditPrograms(checkpoint, saved);
+}
+
+function auditPrograms(checkpoint: ProjectCheckpoint, saved: CheckpointFile[]): SceneAudit {
   const manifest = checkpoint.files.find(file => file.path === 'browser-film.json');
   const indexes = manifest ? parseBrowserFilmSceneIndexes(decode(manifest).toString('utf8')) : undefined;
   if (!indexes) return { completed: saved, rejected: [] };
@@ -125,6 +130,10 @@ function summarize(checkpoint: ProjectCheckpoint, saved = completedAssets(checkp
 }
 
 export class FilmProjectCheckpointStore {
+  // The API fetches the snapshot just after capture. Remember counts only, keyed by the
+  // exact bytes. A restart or a different digest always goes through full validation.
+  private latest?: { digest: string; summary: ReturnType<typeof summarize> };
+
   constructor(readonly directory: string) {}
 
   capture(runId: string, owner: string, inputHash: string, workspace: string): boolean {
@@ -164,7 +173,22 @@ export class FilmProjectCheckpointStore {
     walk(root, '', 1);
     if (!files.some(file => file.path === 'TREATMENT.md') || !files.some(file => isNarration(file.path) || isSceneVideo(file.path))) return false;
     const checkpoint: ProjectCheckpoint = { owner, inputHash, project, files };
-    return this.retain(output, Buffer.from(JSON.stringify(checkpoint)));
+    // Keep the original JSON wire format, without building a second full Base64 string
+    // and a third full UTF-8 buffer. Only the already encoded Base64 bypasses JSON escaping.
+    const parts = [JSON.stringify({ owner, inputHash, project }).slice(0, -1), ',"files":['];
+    for (const [i, file] of files.entries()) {
+      if (i > 0) parts.push(',');
+      parts.push(JSON.stringify({ path: file.path, sha: file.sha }).slice(0, -1), ',"bytes":"', file.bytes, '"}');
+    }
+    parts.push(']}');
+    if (!this.retain(output, parts)) return false;
+    const hash = createHash('sha256');
+    for (const part of parts) hash.update(part);
+    // walk already checked the media headers and sizes. Program checks still apply.
+    const media = files.filter(file => isNarration(file.path) || isSceneVideo(file.path));
+    const saved = auditPrograms(checkpoint, media).completed;
+    this.latest = { digest: hash.digest('hex'), summary: summarize(checkpoint, saved) };
+    return true;
   }
 
   exportSnapshot(runId: string): Buffer | undefined {
@@ -196,21 +220,22 @@ export class FilmProjectCheckpointStore {
       const incoming = summarize(checkpoint, saved);
       const current = this.inspect(runId);
       if (current && current.completedScenes >= incoming.completedScenes && current.narrationClips >= incoming.narrationClips) return true;
-      return this.retain(target, serialized);
+      return this.retain(target, [serialized]);
     } catch {
       return false;
     }
   }
 
-  private retain(output: string, serialized: Buffer): boolean {
-    if (serialized.length > MAX_CHECKPOINT_BYTES) return false;
+  private retain(output: string, parts: readonly (string | Buffer)[]): boolean {
+    const length = parts.reduce((sum, part) => sum + Buffer.byteLength(part), 0);
+    if (length > MAX_CHECKPOINT_BYTES) return false;
     fs.mkdirSync(this.directory, { recursive: true, mode: 0o700 });
     const entries = fs.readdirSync(this.directory, { withFileTypes: true }).filter(entry => entry.isFile() && entry.name.endsWith('.json'))
       .map(entry => {
         const file = path.join(this.directory, entry.name);
         return { file, stat: fs.lstatSync(file) };
       }).sort((first, second) => first.stat.mtimeMs - second.stat.mtimeMs);
-    let used = entries.reduce((sum, entry) => sum + (entry.file === output ? 0 : entry.stat.size), serialized.length);
+    let used = entries.reduce((sum, entry) => sum + (entry.file === output ? 0 : entry.stat.size), length);
     for (const { file, stat } of entries) {
       if (file !== output && (Date.now() - stat.mtimeMs >= RETENTION_MS || used > MAX_STORE_BYTES)) {
         fs.rmSync(file, { force: true });
@@ -220,7 +245,12 @@ export class FilmProjectCheckpointStore {
     const pending = output + '.pending';
     fs.rmSync(pending, { force: true });
     try {
-      fs.writeFileSync(pending, serialized, { flag: 'wx', mode: 0o600 });
+      const fd = fs.openSync(pending, 'wx', 0o600);
+      try {
+        for (const part of parts) fs.writeFileSync(fd, part);
+      } finally {
+        fs.closeSync(fd);
+      }
       fs.renameSync(pending, output);
     } finally {
       fs.rmSync(pending, { force: true });
@@ -229,11 +259,12 @@ export class FilmProjectCheckpointStore {
   }
 
   inspect(runId: string) {
-    const checkpoint = this.read(runId);
-    return checkpoint ? summarize(checkpoint) : undefined;
+    const snapshot = this.exportSnapshot(runId);
+    return snapshot ? this.inspectSnapshot(snapshot) : undefined;
   }
 
   inspectSnapshot(bytes: Buffer) {
+    if (this.latest && sha256(bytes) === this.latest.digest) return { ...this.latest.summary };
     return summarize(JSON.parse(bytes.toString('utf8')) as ProjectCheckpoint);
   }
 

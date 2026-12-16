@@ -7,6 +7,21 @@ namespace PrdAgent.Api.Tests;
 
 public sealed class QuickCreationRecoveryTests
 {
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    [InlineData(65537)]
+    public void ProtectedFilmSnapshotPreservesPreviousJsonEncoding(int size)
+    {
+        var encrypted = new byte[size];
+        new Random(42).NextBytes(encrypted);
+        var json = PrdAgent.Api.Services.QuickCreationFilmCheckpointStorage.EncodeProtectedSnapshot(encrypted);
+        Assert.Equal(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(encrypted), json);
+        Assert.Equal(encrypted, System.Text.Json.JsonSerializer.Deserialize<byte[]>(json));
+    }
+
     private static string Package(string page) =>
         "<!doctype html><body><div>HTML Loading bundle... unpacking assets</div>" +
         "<script type='__bundler/manifest'>{}</script><script type='__bundler/template'>" +
