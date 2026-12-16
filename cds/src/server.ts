@@ -2138,12 +2138,13 @@ export function projectKeyAllowsRequest(
     return read && (path === route || path === `${route}/intake` || path === `${route}/diff` || path === `${route}/installed`
       || path === `${route}/artifacts/:artifactId` || path === `${route}/boards` || path === `${route}/boards/:boardId`
       || path === `${route}/boards/:boardId/export`)
+      || (method === 'POST' && path === `${route}/boards-mcp`)
       || ((key.designAccess === 'feedback' || key.designAccess === 'publish') && method === 'POST'
         && (path === `${route}/feedback` || path === `${route}/feedback/attachments` || path === `${route}/boards/:boardId/frames/:frameId/decide`))
       || (key.designAccess === 'publish' && (
         (method === 'POST' && (path === `${route}/packages` || path === `${route}/frameworks/publish` || path === `${route}/handoff/check`
           || path === `${route}/acceptance/recheck` || path === `${route}/boards` || path === `${route}/boards/:boardId/frames`
-          || path === `${route}/boards-mcp` || path === `${route}/boards/:boardId/shares`))
+          || path === `${route}/boards/:boardId/shares`))
         || ((method === 'PUT' || method === 'DELETE') && path === `${route}/boards/:boardId`)
         || (method === 'DELETE' && path === `${route}/boards/:boardId/shares/:shareId`)
       ));

@@ -6798,6 +6798,7 @@ export function DesignFrameworkView({
   const [moveTargetId, setMoveTargetId] = useState('');
   const [moveBusy, setMoveBusy] = useState(false);
   const [moveError, setMoveError] = useState('');
+  const [mcpCopied, setMcpCopied] = useState(false);
 
   useEffect(() => {
     setSelectedCustomNo(null);
@@ -6869,6 +6870,22 @@ export function DesignFrameworkView({
   );
   const pendingProposals = frameworkProposals.filter(p => p.status === 'pending').length;
   const cli = `cdscli design scaffold --framework ${framework.id} --framework-version ${current.version} --dir design/new-draft --title "新稿件"`;
+  const mcpTemplatePayload = useMemo(() => {
+    const origin = typeof window !== 'undefined' && window.location?.origin ? window.location.origin : '';
+    return JSON.stringify(
+      {
+        endpoint: `${origin}/api/projects/${encodeURIComponent(framework.projectId)}/design/boards-mcp`,
+        tool: 'cds_framework_get_template',
+        arguments: {
+          frameworkId: framework.id,
+          target: 'all',
+        },
+        validateTool: 'cds_framework_validate',
+      },
+      null,
+      2,
+    );
+  }, [framework.id, framework.projectId]);
 
   const switchFramework = (nextId: string) => {
     const next = new URLSearchParams(params);
@@ -7122,6 +7139,22 @@ export function DesignFrameworkView({
           >
             <Copy size={13} />
             {copied ? '已复制命令' : '复制命令'}
+          </button>
+          <button
+            type="button"
+            className="ep-button"
+            data-testid="copy-framework-mcp-template"
+            onClick={async () => {
+              try {
+                await navigator.clipboard?.writeText(mcpTemplatePayload);
+              } catch {
+                /* ignore */
+              }
+              setMcpCopied(true);
+            }}
+          >
+            <Copy size={13} />
+            {mcpCopied ? '已复制 MCP 模板配置' : '复制 MCP 模板配置'}
           </button>
         </div>
       )}

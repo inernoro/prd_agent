@@ -696,6 +696,9 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
       'cds_board_put_frame',
       'cds_board_put_note',
       'cds_board_pull_winner',
+      'cds_framework_list',
+      'cds_framework_get_template',
+      'cds_framework_validate',
     ]);
 
     const mcpCreateRes = await fetch(`${api}/boards-mcp`, {

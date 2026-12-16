@@ -944,7 +944,7 @@ export class DesignBoardService {
 
       const rawFrames = Array.isArray(body.frames)
         ? body.frames
-        : importedFrames ?? defaultStarterFrames(id);
+        : importedFrames ?? (body.empty === true ? [] : defaultStarterFrames(id));
       if (rawFrames.length > MAX_BOARD_FRAMES) {
         rejectPlanning(422, 'board_too_many_frames', `单张画板最多容纳 ${MAX_BOARD_FRAMES} 张 HTML 画面`);
       }
