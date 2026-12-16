@@ -33,6 +33,7 @@ import {
 } from '../../src/shared/design-board.js';
 import type { DesignEntry, DesignWorkspace } from '../../src/shared/design-workspace.js';
 import { DesignBoardCanvas } from '../../web/src/pages/design-workspace/DesignBoardCanvas.js';
+import { mergeServerMetaIntoPendingDraft } from '../../web/src/pages/DesignWorkspacePage.js';
 import { DesignLibrary } from '../../web/src/pages/design-workspace/DesignLibrary.js';
 
 const fromWeb = createRequire(path.resolve('web/package.json'));
@@ -713,6 +714,12 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
     expect(withPersonalHtml).toContain('我的前端个人草稿画板（不打扰团队）');
     // Folder count stays 1 design + 1 shared board (personalBoardB does not pollute shared folders!)
     expect(withPersonalHtml).toContain('1 份设计稿 · 1 张画板');
+
+    // 1c. Pending visibility toggle is preserved when an older in-flight PUT response merges back, while decide (promote-requirement) applies server team promotion
+    const pendingWithdrawn: DesignBoardEntry = { ...personalBoardB, visibility: 'personal', revision: 2 };
+    const stalePutServerResp: DesignBoardEntry = { ...personalBoardB, visibility: 'team', revision: 3 };
+    expect(mergeServerMetaIntoPendingDraft(pendingWithdrawn, stalePutServerResp, 'put').visibility).toBe('personal');
+    expect(mergeServerMetaIntoPendingDraft(pendingWithdrawn, stalePutServerResp, 'decide').visibility).toBe('team');
 
     // 2. Filtering "board" hides "等你处理" while showing boards
     const boardOnlyHtml = renderToStaticMarkup(

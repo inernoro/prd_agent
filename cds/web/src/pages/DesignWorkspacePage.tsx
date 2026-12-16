@@ -70,7 +70,7 @@ function boardStateKey(projectId: string, boardId: string): string {
   return `${projectId}:${boardId}`;
 }
 
-function mergeServerMetaIntoPendingDraft(
+export function mergeServerMetaIntoPendingDraft(
   pending: DesignBoardEntry,
   serverBoard: DesignBoardEntry,
   mode: 'put' | 'decide' | 'share',
@@ -85,16 +85,20 @@ function mergeServerMetaIntoPendingDraft(
       ? { ...f, votes: sf.votes, comments: sf.comments }
       : { ...f, votes: sf.votes ?? f.votes, comments: sf.comments ?? f.comments };
   });
+  const mergedVisibility =
+    mode === 'decide'
+      ? (serverBoard.visibility ?? pending.visibility)
+      : (pending.visibility ?? serverBoard.visibility);
   return {
     ...pending,
     revision: allowAdvanceRevision ? (serverBoard.revision ?? pending.revision) : pending.revision,
     updatedAt: serverBoard.updatedAt,
     shares: serverBoard.shares,
-    ...(serverBoard.visibility ? { visibility: serverBoard.visibility } : {}),
-    ...(serverBoard.ownerId ? { ownerId: serverBoard.ownerId } : {}),
-    ...(serverBoard.ownerLabel ? { ownerLabel: serverBoard.ownerLabel } : {}),
-    ...(serverBoard.teamId ? { teamId: serverBoard.teamId } : {}),
-    ...(serverBoard.teamLabel ? { teamLabel: serverBoard.teamLabel } : {}),
+    ...(mergedVisibility ? { visibility: mergedVisibility } : {}),
+    ...(pending.ownerId ?? serverBoard.ownerId ? { ownerId: pending.ownerId ?? serverBoard.ownerId } : {}),
+    ...(pending.ownerLabel ?? serverBoard.ownerLabel ? { ownerLabel: pending.ownerLabel ?? serverBoard.ownerLabel } : {}),
+    ...(pending.teamId ?? serverBoard.teamId ? { teamId: pending.teamId ?? serverBoard.teamId } : {}),
+    ...(pending.teamLabel ?? serverBoard.teamLabel ? { teamLabel: pending.teamLabel ?? serverBoard.teamLabel } : {}),
     ...(mode === 'decide'
       ? {
           winnerFrameId: serverBoard.winnerFrameId,
