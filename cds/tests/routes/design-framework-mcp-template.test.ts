@@ -424,7 +424,7 @@ describe('Design Framework MCP Code Template & Compliance Validator', () => {
     expect(richCreated.edgeCount).toBe(1);
   });
 
-  it('permits read-only design keys to pull templates via boards-mcp while blocking board writes', async () => {
+  it('permits read-only and plain project keys to create personal boards via boards-mcp without design-publish application while still blocking formal design packages', async () => {
     const mockState = {
       getProject: (id: string) => (id === 'prd-agent' ? { id: 'prd-agent', agentKeyCollaboration: false } : undefined),
     } as never;
@@ -433,6 +433,11 @@ describe('Design Framework MCP Code Template & Compliance Validator', () => {
       projectId: 'prd-agent',
       designAccess: 'read',
     } as never;
+    const plainProjectRwKey = {
+      keyId: 'key-proj-rw',
+      projectId: 'prd-agent',
+      projectAccess: 'rw',
+    } as never;
     expect(
       projectKeyAllowsRequest(
         { method: 'POST', path: '/api/projects/prd-agent/design/boards-mcp', query: {} } as never,
@@ -440,14 +445,34 @@ describe('Design Framework MCP Code Template & Compliance Validator', () => {
         mockState,
       ),
     ).toBe(true);
+    expect(
+      projectKeyAllowsRequest(
+        { method: 'POST', path: '/api/projects/prd-agent/design/boards-mcp', query: {} } as never,
+        plainProjectRwKey,
+        mockState,
+      ),
+    ).toBe(true);
+    expect(
+      projectKeyAllowsRequest(
+        { method: 'POST', path: '/api/projects/prd-agent/design/packages', query: {} } as never,
+        plainProjectRwKey,
+        mockState,
+      ),
+    ).toBe(false);
 
     const { callTool } = await startMcpHarness('reader');
     const tplRes = await callTool('cds_framework_get_template', { frameworkId: 'FW-CDS-UI' });
     expect(tplRes.isError).toBe(false);
 
-    const writeRes = await callTool('cds_board_create', { title: '越权创建测试' });
-    expect(writeRes.isError).toBe(true);
-    expect(writeRes.content[0].text).toContain('design_write_required');
+    const personalBoardRes = await callTool('cds_board_create', {
+      title: '免申权个人自由画板测试',
+      ownerId: 'u-reader',
+      ownerLabel: '只读成员',
+    });
+    expect(personalBoardRes.isError).toBe(false);
+    const createdPayload = JSON.parse(personalBoardRes.content[0].text);
+    expect(createdPayload.visibility).toBe('personal');
+    expect(createdPayload.ownerId).toBe('u-reader');
   });
 
   it('reports adoptedVersion: null for unadopted frameworks and reads activeTier from adopted revision rather than unadopted draft', () => {

@@ -1,4 +1,8 @@
-import { buildW3cDesignTokensJson, resolveBoardFrameSrcDoc } from '../shared/design-board.js';
+import {
+  buildW3cDesignTokensJson,
+  effectiveBoardVisibility,
+  resolveBoardFrameSrcDoc,
+} from '../shared/design-board.js';
 import type { DesignBoardService } from './design-board.js';
 import {
   buildFrameworkCodeTemplate,
@@ -29,7 +33,8 @@ const SUPPORTED_PROTOCOLS = new Set(['2025-03-26', '2024-11-05']);
 export const DESIGN_BOARD_MCP_TOOLS = [
   {
     name: 'cds_board_list',
-    description: '列出当前项目下的全部 2D 自由探索画板（BRD-*），含画面数量、拍板胜出画框与关联正式稿。',
+    description:
+      '列出当前调用方可见的 2D 自由探索画板（BRD-*，含自己的个人画板、智能体草稿与团队共享画板；不会列出其他成员未共享的个人画板）。自由画板免申请 design-publish 权限。',
     inputSchema: {
       type: 'object',
       properties: {},
@@ -38,7 +43,7 @@ export const DESIGN_BOARD_MCP_TOOLS = [
   },
   {
     name: 'cds_board_get',
-    description: '读取指定自由画板（BRD-XXXX）的完整空间坐标、方案说明便签、流程连线、投票评论与全部 HTML 画框。',
+    description: '按画板编号直达读取指定自由画板（BRD-XXXX）的完整空间坐标、方案说明便签、流程连线、投票评论与全部 HTML 画框。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -50,13 +55,35 @@ export const DESIGN_BOARD_MCP_TOOLS = [
   },
   {
     name: 'cds_board_create',
-    description: '创建一张新的 2D 自由探索画板（MCP 调用默认创建 0 占位画框的纯净画板，可直接传入多张带说明便签与流程连线的 HTML 画框，或创建后用 cds_board_put_frame 逐张推入）。',
+    description:
+      '创建一张新的 2D 自由探索画板（免申请 design-publish 权限；默认 visibility="personal" 归属个人工作区、不干扰团队共享主页，后续可一键共享到团队；MCP 调用默认创建 0 占位画框的纯净画板）。',
     inputSchema: {
       type: 'object',
       properties: {
         title: { type: 'string', description: '画板标题' },
         group: { type: 'string', description: '可选所属文件夹名称' },
         defaultLayout: { type: 'string', enum: ['row', 'grid', 'freeform'] },
+        visibility: {
+          type: 'string',
+          enum: ['personal', 'team'],
+          description: '可选：画板可见性，默认 personal（个人画板，不打扰其他成员列表），设为 team 则共享至团队《设计》主页',
+        },
+        ownerId: {
+          type: 'string',
+          description: '可选：指定归属的成员 ID（智能体代成员生成个人画板时传入，仅该成员列表可见）',
+        },
+        ownerLabel: {
+          type: 'string',
+          description: '可选：归属成员展示名称',
+        },
+        teamId: {
+          type: 'string',
+          description: '可选：预留团队空间编号（后续按团队归组共享）',
+        },
+        teamLabel: {
+          type: 'string',
+          description: '可选：预留团队空间展示名称',
+        },
         empty: {
           type: 'boolean',
           description: '可选：未传 frames 时是否创建空画板（MCP 默认 true，不注入示例假画框）',
@@ -295,7 +322,7 @@ async function handleSingleRpc(
           version: '1.0.0',
         },
         instructions:
-          'CDS 设计框架与自由画板 MCP 服务：先调用 cds_framework_list / cds_framework_get_template 拉取权威代码框架模板，完成后调用 cds_framework_validate 执行合规自检，并可通过 cds_board_* 在 2D 自由画板推入与拉取方案。',
+          'CDS 设计框架与自由画板 MCP 服务：Demo 与前端界面探索优先创建自由画板（免申请 design-publish 权限，默认 visibility="personal" 不打扰他人；正式设计稿 DSN-* 才需 design-publish 权限）。先调用 cds_framework_list / cds_framework_get_template 拉取权威代码框架模板，完成后调用 cds_framework_validate 执行合规自检，再通过 cds_board_create / cds_board_put_frame 推入自由画板。',
       },
     };
   }
@@ -402,6 +429,9 @@ async function executeBoardMcpTool(
         boards: boards.map(b => ({
           id: b.id,
           title: b.title,
+          visibility: effectiveBoardVisibility(b),
+          ownerId: b.ownerId ?? b.author.id,
+          teamId: b.teamId ?? null,
           frameCount: b.frames.length,
           noteCount: b.notes?.length ?? 0,
           edgeCount: b.edges?.length ?? 0,
@@ -430,6 +460,9 @@ async function executeBoardMcpTool(
       {
         boardId: created.board.id,
         title: created.board.title,
+        visibility: effectiveBoardVisibility(created.board),
+        ownerId: created.board.ownerId ?? created.board.author.id,
+        teamId: created.board.teamId ?? null,
         frameCount: created.board.frames.length,
         noteCount: created.board.notes?.length ?? 0,
         edgeCount: created.board.edges?.length ?? 0,

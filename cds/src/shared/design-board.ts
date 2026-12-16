@@ -94,6 +94,8 @@ export interface DesignBoardShareRecord {
 
 export type DesignBoardLayoutMode = 'row' | 'grid' | 'freeform';
 
+export type DesignBoardVisibility = 'personal' | 'team';
+
 export interface DesignBoardEntry {
   id: string;
   projectId: string;
@@ -104,7 +106,15 @@ export interface DesignBoardEntry {
   updatedAt: string;
   /** 单调递增乐观锁修订号，防止浏览器旧快照覆盖外部智能体新增画框 */
   revision?: number;
-  author: { id: string; label: string };
+  author: { id: string; label: string; kind?: 'human' | 'agent' };
+  /** 画板可见范围：默认 personal（仅本人列表可见、不打扰团队；直达链接仍可只读浏览），可一键切换为 team（共享到《设计》主页与团队列表） */
+  visibility?: DesignBoardVisibility;
+  /** 个人归属成员 ID（默认等于创建者 author.id；智能体创建草稿时也可绑定归属成员） */
+  ownerId?: string;
+  ownerLabel?: string;
+  /** 预留多团队工作空间隔离标识（后续支持按团队/业务线归组共享而不打扰全局） */
+  teamId?: string;
+  teamLabel?: string;
   defaultLayout: DesignBoardLayoutMode;
   deviceHint: string;
   referencedByDesignId?: string;
@@ -120,6 +130,81 @@ export interface DesignBoardEntry {
   /** 免登录只读签名分享令牌记录（已脱敏） */
   shares?: DesignBoardShareRecord[];
   frames: DesignBoardFrame[];
+}
+
+/**
+ * 计算画板当前生效可见性：
+ * 显式标记为 team、已被正式设计稿引用、或已转正式待出稿需求的画板自动视为团队共享（team）；
+ * 其余画板默认为个人画板（personal），不污染团队共享《设计》主页与其他成员列表。
+ */
+export function effectiveBoardVisibility(
+  board: Pick<
+    DesignBoardEntry,
+    'visibility' | 'referencedByDesignId' | 'referencedByDesignIds' | 'promotedDesignKey'
+  >,
+): DesignBoardVisibility {
+  if (
+    board.visibility === 'team' ||
+    Boolean(board.referencedByDesignId) ||
+    Boolean(board.referencedByDesignIds?.length) ||
+    Boolean(board.promotedDesignKey)
+  ) {
+    return 'team';
+  }
+  return 'personal';
+}
+
+export function isAgentAuthoredBoard(
+  board: Pick<DesignBoardEntry, 'author' | 'ownerId'>,
+): boolean {
+  if (board.ownerId?.trim()) return false;
+  return board.author.kind === 'agent' || /^(?:agent:|project-key:)/i.test(board.author.id);
+}
+
+export function isBoardOwnedByActor(
+  board: Pick<DesignBoardEntry, 'author' | 'ownerId'>,
+  actorId?: string,
+): boolean {
+  if (!actorId) return false;
+  const effectiveOwner = board.ownerId?.trim() || board.author.id;
+  return effectiveOwner === actorId;
+}
+
+export function isBoardVisibleInActorList(
+  board: Pick<
+    DesignBoardEntry,
+    'author' | 'ownerId' | 'visibility' | 'referencedByDesignId' | 'referencedByDesignIds' | 'promotedDesignKey'
+  >,
+  actor: { id?: string; kind?: 'human' | 'agent'; steward?: boolean },
+): boolean {
+  if (effectiveBoardVisibility(board) === 'team') return true;
+  if (isBoardOwnedByActor(board, actor.id)) return true;
+  if (isAgentAuthoredBoard(board)) return true;
+  return false;
+}
+
+export function canActorManageBoardOwnership(
+  board: Pick<DesignBoardEntry, 'author' | 'ownerId'>,
+  actor: { id?: string; steward?: boolean; permissions?: readonly string[] },
+): boolean {
+  if (!actor?.permissions?.includes('read')) return false;
+  return Boolean(actor.steward) || isBoardOwnedByActor(board, actor.id) || isAgentAuthoredBoard(board);
+}
+
+export function canActorMutateBoard(
+  board: Pick<
+    DesignBoardEntry,
+    'author' | 'ownerId' | 'visibility' | 'referencedByDesignId' | 'referencedByDesignIds' | 'promotedDesignKey'
+  >,
+  actor: { id?: string; steward?: boolean; permissions?: readonly string[] },
+): boolean {
+  if (!actor?.permissions?.includes('read')) return false;
+  return (
+    Boolean(actor.steward) ||
+    isBoardOwnedByActor(board, actor.id) ||
+    effectiveBoardVisibility(board) === 'team' ||
+    isAgentAuthoredBoard(board)
+  );
 }
 
 export interface DesignBoardListResponse {
