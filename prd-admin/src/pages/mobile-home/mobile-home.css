@@ -16,23 +16,16 @@
   --mh-on-cta: var(--button-primary-fg);
   --mh-ai: var(--accent-primary);
   --mh-plus: var(--button-primary-bg);
-  --mh-plus-ink: var(--button-primary-fg);
-  --mh-plus-shadow: inset 0 1px 2px color-mix(in srgb, var(--mh-plus-ink) 21%, transparent), 0 3px 6px color-mix(in srgb, var(--mh-plus) 15%, transparent);
   background: var(--mh-bg);
   color: var(--mh-ink);
   font: 15px/1.4 -apple-system, BlinkMacSystemFont, "Helvetica Neue", "PingFang SC", "Microsoft YaHei", sans-serif;
 }
 .mh-shell {
-  --mobile-tab-height: 61px;
   --mobile-tab-bg: var(--mh-paper);
   --mobile-tab-border: 1px solid var(--mh-hair);
   --mobile-tab-highlight: transparent;
   --mobile-tab-active: var(--mh-accent);
   --mobile-tab-idle: var(--mh-muted);
-  --mobile-tab-center-bg: var(--mh-plus);
-  --mobile-tab-center-shadow: var(--mh-plus-shadow);
-  --mobile-tab-center-border: none;
-  --mobile-tab-center-icon: var(--mh-plus-ink);
 }
 .mh-shell > header { --text-primary: var(--mh-ink); --text-secondary: var(--mh-ink); }
 .mh-unread { position: absolute; top: 10px; right: 10px; width: 7px; height: 7px; border-radius: 50%; background: var(--mh-plus); box-shadow: 0 0 0 2px var(--mh-bg); }
@@ -138,7 +131,7 @@
   outline: none;
 }
 .mh-shell > header button:active { background: var(--mh-hair); }
-.mh-grip { position: relative; display: flex; align-items: center; padding: 19px 17px 5px 22px; touch-action: none; user-select: none; cursor: grab; }
+.mh-grip { flex: none; position: relative; display: flex; align-items: center; padding: 19px 17px 5px 22px; touch-action: none; user-select: none; cursor: grab; }
 .mh-grip::before { content: ""; position: absolute; top: 10px; left: calc(50% - 19px); width: 38px; height: 5px; border-radius: var(--radius-tag); background: var(--mh-hair); }
 .mh-grip h2 { flex: 1; }
 .mh-grip button { width: 44px; height: 44px; display: grid; place-items: center; }
@@ -169,8 +162,8 @@
   .mh-app, .mh-work, .mh-row { transition: transform 160ms ease-out; }
   .mh-app:active { transform: scale(.95); }
   .mh-work:active, .mh-row:active { transform: scale(.985); }
-  .mh-sheet { animation: mh-in 360ms cubic-bezier(.2,.8,.24,1); transition: transform 300ms cubic-bezier(.2,.8,.24,1); }
-  .mh-sheet[data-state=closed] { animation: mh-out 220ms ease-in; }
+  .mh-sheet { animation: mh-in 240ms cubic-bezier(.2,.8,.24,1); transition: transform 190ms cubic-bezier(.2,.8,.24,1); }
+  .mh-sheet[data-state=closed] { animation: mh-out 165ms ease-out; }
   .mh-overlay { animation: mh-dim 220ms ease-out; }
   .mh-overlay[data-state=closed] { animation: mh-dim 220ms ease-in reverse; }
 }

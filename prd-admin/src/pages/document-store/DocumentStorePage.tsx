@@ -1074,18 +1074,6 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
     return fallback && fallback.id === selectedEntryId && !fallback.isFolder ? fallback : undefined;
   }, [entries, selectedEntryId, browserSelectedEntry]);
 
-  // 从宇宙图等外部页面跳转过来时，sessionStorage 里可能有一个 pending entry：
-  // 在 entries 加载完成后消费一次（设置选中条目并清理 key，避免下次进入再次自动跳转）。
-  useEffect(() => {
-    if (entries.length === 0) return;
-    const pending = sessionStorage.getItem('doc-store-pending-entry');
-    if (!pending) return;
-    if (entries.some(e => e.id === pending)) {
-      setSelectedEntryId(pending);
-    }
-    sessionStorage.removeItem('doc-store-pending-entry');
-  }, [entries]);
-
   // 喂 wikilink 缓存：每次 entries 变化（增删改、切库）都重灌一次，
   // 让 MarkdownViewer 悬停预览 + WikilinkAutocomplete 走的"虚链接"判定能即时拿到最新映射。
   useEffect(() => {
@@ -2475,8 +2463,8 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
         title={
           <div className="flex items-center gap-2">
             <button onClick={onBack} aria-label="返回知识库列表"
-              className="hover-bg-soft cursor-pointer rounded-md px-2 py-1 text-[12px] text-token-muted transition-colors duration-200">
-              <ArrowLeft size={14} />
+              className="inline-grid size-11 shrink-0 place-items-center rounded-xl text-token-secondary active:bg-token-nested">
+              <ArrowLeft size={18} />
             </button>
             <span className="text-[13px] font-semibold text-token-primary">{store.name}</span>
             <span className="text-[11px] text-token-muted tabular-nums">
@@ -3520,10 +3508,8 @@ export function DocumentStorePage() {
   const closeCardMenu = useCallback(() => setCardCtxMenu(null), []);
   // 切 tab 时列表重挂载，旧锚点失效：复位卡片菜单，避免 stale anchor 自动开 / 首点只关（Bugbot）
   useEffect(() => { setCardCtxMenu(null); }, [tab]);
-  // 使用 storeId 而不是 store 对象，这样刷新后可以从 URL 或 sessionStorage 恢复
-  const [selectedStoreId, setSelectedStoreId] = useState<string | null>(() => {
-    return initialDeepLinkRef.current.storeId ?? sessionStorage.getItem('doc-store-selected-id');
-  });
+  // 只有明确的深链才进库。普通导航回列表，保留搜索和排序偏好。
+  const [selectedStoreId, setSelectedStoreId] = useState<string | null>(initialDeepLinkRef.current.storeId);
   // 当前文档与 store 一起构成可刷新、可复制、可前进后退的知识库深链。
   const [pendingEntryId, setPendingEntryId] = useState<string | null>(() => {
     return initialDeepLinkRef.current.storeId ? initialDeepLinkRef.current.entryId : null;
@@ -4010,15 +3996,6 @@ export function DocumentStorePage() {
     }
   }, [tab, teamScope.teamId, loadStores, loadFavorites, loadLikes, loadRecent]);
 
-  // 持久化选中的 storeId / tab 到 sessionStorage
-  useEffect(() => {
-    if (selectedStoreId) {
-      sessionStorage.setItem('doc-store-selected-id', selectedStoreId);
-    } else {
-      sessionStorage.removeItem('doc-store-selected-id');
-    }
-  }, [selectedStoreId]);
-
   useEffect(() => {
     sessionStorage.setItem('doc-store-tab', tab);
   }, [tab]);
@@ -4483,18 +4460,18 @@ export function DocumentStorePage() {
               onKeyDown={(e) => { if (e.key === 'Escape') setSearch(''); }}
               aria-label="按名称或标签筛选知识库"
               placeholder="按名称或标签筛选…"
-              className="h-[38px] w-full bg-transparent pl-8 pr-8 text-[14px] text-token-primary outline-none"
+              className="h-11 w-full bg-transparent pl-8 pr-11 text-[16px] text-token-primary outline-none"
             />
             {search && (
               <button
                 type="button"
                 onClick={() => setSearch('')}
-                className="hover-bg-soft absolute right-2 top-1/2 -translate-y-1/2 h-4 w-4 rounded-full flex items-center justify-center transition-colors"
+                className="hover-bg-soft absolute right-0 top-1/2 -translate-y-1/2 h-11 w-11 rounded-full flex items-center justify-center transition-colors"
                 aria-label="清除搜索"
                 title="清除搜索"
                 style={{ color: 'var(--text-muted)' }}
               >
-                <X size={10} />
+                <X size={15} />
               </button>
             )}
           </div>
@@ -4502,7 +4479,7 @@ export function DocumentStorePage() {
               type="button"
               data-tour-id="library-mobile-filter"
               onClick={() => setShowMobileFilters(true)}
-              className="h-10 px-3 rounded-lg inline-flex items-center gap-1.5 shrink-0"
+              className="h-11 px-3 rounded-lg inline-flex items-center gap-1.5 shrink-0"
               style={{
                 background: mobileFilterCount > 0 ? 'var(--selection-bg)' : 'var(--bg-input)',
                 border: `1px solid ${mobileFilterCount > 0 ? 'var(--selection-border)' : 'transparent'}`,
@@ -4569,7 +4546,7 @@ export function DocumentStorePage() {
                       key={opt.key}
                       type="button"
                       onClick={() => setSortKey(opt.key)}
-                      className="h-8 px-3 rounded-full text-[13px] inline-flex items-center gap-1.5"
+                      className="min-h-11 max-w-full break-all px-3 rounded-full text-[13px] inline-flex items-center gap-1.5"
                       style={active
                         ? { background: 'var(--selection-bg)', color: 'var(--selection-text)', border: '1px solid var(--selection-border)' }
                         : { background: 'var(--bg-input)', color: 'var(--text-muted)', border: '1px solid var(--border-subtle)' }}
@@ -4589,7 +4566,7 @@ export function DocumentStorePage() {
                   <button
                     type="button"
                     onClick={() => setTagFilter([])}
-                    className="h-8 px-3 rounded-full text-[13px]"
+                    className="min-h-11 max-w-full break-all px-3 rounded-full text-[13px]"
                     style={tagFilter.length === 0
                       ? { background: 'var(--selection-bg)', color: 'var(--selection-text)', border: '1px solid var(--selection-border)' }
                       : { background: 'var(--bg-input)', color: 'var(--text-muted)', border: '1px solid var(--border-subtle)' }}
@@ -4605,7 +4582,7 @@ export function DocumentStorePage() {
                         onClick={() => {
                           setTagFilter(prev => prev.includes(tag) ? prev.filter(t => t !== tag) : [...prev, tag]);
                         }}
-                        className="h-8 px-3 rounded-full text-[13px]"
+                        className="min-h-11 max-w-full break-all px-3 rounded-full text-[13px]"
                         style={active
                           ? { background: 'var(--selection-bg)', color: 'var(--selection-text)', border: '1px solid var(--selection-border)' }
                           : { background: 'var(--bg-input)', color: 'var(--text-muted)', border: '1px solid var(--border-subtle)' }}

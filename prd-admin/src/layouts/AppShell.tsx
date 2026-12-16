@@ -68,6 +68,7 @@ import { Dialog } from '@/components/ui/Dialog';
 import { MobileDrawer } from '@/components/ui/MobileDrawer';
 import { useEntrySkinStore } from '@/stores/entrySkinStore';
 import { Moon, Sun } from 'lucide-react';
+import { MobileCreateSlot } from '@/components/mobile/createSlot';
 import { MobileTabBar } from '@/components/ui/MobileTabBar';
 import { useMobileThemeStore, useResolvedThemeMode, type MobileThemeMode } from '@/stores/mobileThemeStore';
 import { THEME_MODE_OPTIONS } from '@/lib/themeModeRegistry';
@@ -191,6 +192,7 @@ export default function AppShell() {
   const mobileDrawerOpen = useLayoutStore((s) => s.mobileDrawerOpen);
   const setMobileDrawerOpen = useLayoutStore((s) => s.setMobileDrawerOpen);
   const { isMobile } = useBreakpoint();
+  const [createSlot, setCreateSlot] = useState<HTMLDivElement | null>(null);
   const mobileThemeMode = useMobileThemeStore((st) => st.mode);
   const setThemeMode = useMobileThemeStore((st) => st.setMode);
   // 解析后的明暗（'system' 已展开）。订阅系统深浅变化这件事收在 hook 里，
@@ -889,7 +891,7 @@ export default function AppShell() {
       )}
 
       {/* ── 移动端: 底部 Tab 栏 (5 固定 Tab: 首页/浏览/+/资产/我的) ── */}
-      {isMobile && !mobileHome && <MobileTabBar className="entry-shell-chrome" />}
+      {isMobile && !mobileHome && <MobileTabBar createSlotRef={setCreateSlot} className="entry-shell-chrome" />}
 
       {/* 主体容器（背景动画已临时移除以消除渲染卡顿） */}
       <div className="relative h-full w-full">
@@ -1341,7 +1343,9 @@ export default function AppShell() {
               {/* ErrorBoundary：渲染异常时显示友好错误 + 重试，避免整棵树卸载成纯黑 */}
               <MobileSafeBoundary resetKey={location.pathname}>
                 <Suspense fallback={<InlinePageLoader />}>
-                  <Outlet />
+                  <MobileCreateSlot.Provider value={createSlot}>
+                    <Outlet />
+                  </MobileCreateSlot.Provider>
                 </Suspense>
               </MobileSafeBoundary>
               </div>

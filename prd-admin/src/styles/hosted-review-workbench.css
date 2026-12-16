@@ -162,6 +162,31 @@
   position: absolute; right: 1px; top: 3px; min-width: 15px; min-height: 15px; padding: 0 3px;
   border-radius: var(--radius-item); color: var(--review-b-paper); background: var(--review-b-ink); line-height: 15px;
 }
+/* 可见色块收在触控范围内，正文、讨论、提问和更多仍有完整热区。 */
+.review-workbench[data-review-layout="mobile"] .review-reader-tabs > button[aria-selected="true"],
+.review-workbench[data-review-layout="mobile"] .review-reader-toolbar .share-topbar-btn.review-ask-trigger {
+  background-clip: padding-box;
+  border: 7px solid transparent;
+  border-radius: var(--radius-card);
+  padding-inline: 0;
+}
+.review-workbench[data-review-layout="mobile"] .review-reader-toolbar .share-topbar-btn.review-ask-trigger {
+  color: var(--selection-text);
+  background-color: var(--selection-bg);
+  box-shadow: none;
+}
+.review-workbench[data-review-layout="mobile"] .review-reader-toolbar .share-topbar-btn.review-ask-trigger[data-off] {
+  background-color: var(--review-b-line);
+  color: var(--review-b-muted);
+}
+.review-workbench[data-review-layout="mobile"] .review-reader-toolbar button:active { opacity: .72; }
+.review-workbench[data-review-layout="mobile"] .review-reader-identity-line > span:first-child {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
 /* 失败原因和替换进度要可读，也不能挤走关闭、提问等操作。 */
 .review-workbench[data-review-layout="mobile"] .review-reader-toolbar :is(.review-ask-error, .review-replace-status, .review-version-error) {
   position: absolute; top: 100%; inset-inline: 8px; z-index: 4; max-width: none; padding: 8px 12px;

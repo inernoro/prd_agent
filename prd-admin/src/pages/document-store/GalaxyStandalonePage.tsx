@@ -10,6 +10,7 @@
  */
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
+import { withDocumentStoreEntry } from './documentStoreDeepLink';
 import { getDocumentStoreReal } from '@/services/real/documentStore';
 import { DocumentGalaxyView, type GalaxyLabelMode } from './DocumentGalaxyView';
 
@@ -46,8 +47,7 @@ export function GalaxyStandalonePage() {
       navigate('/document-store');
       return;
     }
-    sessionStorage.setItem('doc-store-selected-id', storeId);
-    navigate('/document-store');
+    navigate('/document-store' + withDocumentStoreEntry('', storeId, null));
   };
 
   const title = storeName || storeId || '文档星系';

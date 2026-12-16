@@ -15,6 +15,7 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
+import { withDocumentStoreEntry } from './documentStoreDeepLink';
 import { Settings as SettingsIcon, ArrowLeft, Loader2, Orbit, Link2, Search, ToggleLeft, ToggleRight, Maximize2 } from 'lucide-react';
 import { getStoreGraph, type GraphNode, type GraphEdge } from '@/services/real/mentions';
 import { listDocumentStoresReal, startAutoLink, getAgentRun, getDocumentContent } from '@/services/real/documentStore';
@@ -828,10 +829,7 @@ export function UniverseGraphPage({ storeIdOverride, storeNameOverride, loadGrap
     const { sx, sy } = toLocal(e);
     const n = pickNode(sx, sy);
     if (!n || !storeId) return;
-    // 把当前库 + 目标条目存到 sessionStorage，DocumentStorePage 会自动恢复选中状态
-    sessionStorage.setItem('doc-store-selected-id', storeId);
-    sessionStorage.setItem('doc-store-pending-entry', n.id);
-    navigate('/document-store');
+    navigate('/document-store' + withDocumentStoreEntry('', storeId, n.id));
   };
 
   // 当前 hover 节点信息（用于浮 tooltip）
@@ -884,9 +882,7 @@ export function UniverseGraphPage({ storeIdOverride, storeNameOverride, loadGrap
               onBack();
               return;
             }
-            // 回到知识库详情：把当前库 ID 塞回 sessionStorage，让 DocumentStorePage 自动选中
-            if (storeId) sessionStorage.setItem('doc-store-selected-id', storeId);
-            navigate('/document-store');
+            navigate(storeId ? '/document-store' + withDocumentStoreEntry('', storeId, null) : '/document-store');
           }}
           style={topBtnStyle}
         >

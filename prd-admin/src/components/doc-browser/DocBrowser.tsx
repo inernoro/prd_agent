@@ -337,7 +337,7 @@ export type DocBrowserEntry = {
  */
 const TOOLBAR_BTN = 'h-7 px-2.5 rounded-md text-[11px] font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors flex-shrink-0';
 const TOOLBAR_ICON_BTN = 'h-7 w-7 rounded-md inline-flex items-center justify-center cursor-pointer transition-colors flex-shrink-0';
-const TOOLBAR_ICON_BTN_MOBILE = 'h-8 w-8 rounded-md inline-flex items-center justify-center cursor-pointer transition-colors flex-shrink-0';
+const TOOLBAR_ICON_BTN_MOBILE = 'h-11 w-11 rounded-xl active:opacity-60 inline-flex items-center justify-center cursor-pointer transition-colors flex-shrink-0';
 
 /** 阅读区「更多」菜单项：图标 + 文字，比一排彩色图标钮更好认。 */
 function ReaderMoreItem({ icon, label, onClick }: { icon: ReactNode; label: string; onClick: () => void }) {
@@ -2818,7 +2818,7 @@ export function DocBrowser({
     ? 'surface-reading relative flex flex-shrink-0 flex-col rounded-xl overflow-hidden'
     : 'relative flex flex-shrink-0 flex-col';
 
-  // ── 沉浸阅读单行顶栏（移动端）：返回 + 标题 + 问答 + 字号 + 全屏 + 更多合成一行，
+  // ── 沉浸阅读单行顶栏（移动端）：返回 + 标题 + 问答 + 全屏 + 更多合成一行，
   //    替代「AppShell 顶栏 + 阅读工具栏」两行（2026-08-10 用户「还有这么多空间没有利用到」）──
   const mobileImmersiveReading = immersiveActive && mobileDetail && !!selectedEntryData && !selectedEntryData.isFolder;
   const selectedIsHtmlPreview = !!selectedEntryData && !selectedEntryData.isFolder
@@ -2829,7 +2829,7 @@ export function DocBrowser({
   // zoom 注入不进去，显示控件会变成"改了百分比却没效果"的假开关（Codex P2）
   const selectedIsZoomableHtml = selectedIsHtmlPreview && !!preview?.text && !preview?.fileUrl;
 
-  // 字号控件（srcDoc 型 HTML 专属）：沉浸态渲染在顶栏、非沉浸移动端渲染在工具栏行——同一份节点
+  // 字号控件（srcDoc 型 HTML 专属）：沉浸态放在更多菜单、非沉浸移动端渲染在工具栏行——同一份节点
   const zoomControlsNode = (!editMode && selectedIsZoomableHtml) ? (
     <>
       <button
@@ -2862,7 +2862,13 @@ export function DocBrowser({
 
   // 直接用阅读器当前选中的条目。与目录右键共用正文判定，分享阅读器不传 onReprocess。
   const askAction = !editMode && onReprocess && selectedEntryData && canReprocess(selectedEntryData) ? (
-    <Button variant="primary" size="xs" className="shrink-0 whitespace-nowrap gap-1.5 max-md:h-11 max-md:px-2"
+    isMobile ? (
+      <button type="button" aria-label="问问 AI" aria-haspopup="dialog" title="向当前文档提问"
+        className="reader-ask inline-grid h-11 min-w-11 shrink-0 place-items-center"
+        onClick={() => onReprocess(selectedEntryData.id)}>
+        <span><MessageCircleQuestion size={16} aria-hidden />AI</span>
+      </button>
+    ) : <Button variant="primary" size="xs" className="shrink-0 whitespace-nowrap gap-1.5"
       title="向当前文档提问，可引用技能" aria-haspopup="dialog"
       onClick={() => onReprocess(selectedEntryData.id)}>
       <MessageCircleQuestion size={15} aria-hidden /> 问问 AI
@@ -2911,9 +2917,9 @@ export function DocBrowser({
         <button
           onClick={() => setReaderMoreOpen(v => !v)}
           className={isMobile ? TOOLBAR_ICON_BTN_MOBILE : TOOLBAR_ICON_BTN}
-          style={{ background: 'var(--bg-card)', border: '1px solid var(--border-subtle)', color: 'var(--text-muted)' }}
-          title="更多操作">
-          <MoreHorizontal size={13} />
+          style={isMobile ? { color: 'var(--text-secondary)' } : { background: 'var(--bg-card)', border: '1px solid var(--border-subtle)', color: 'var(--text-muted)' }}
+          aria-label="更多操作" aria-expanded={readerMoreOpen} title="更多操作">
+          <MoreHorizontal size={isMobile ? 19 : 13} />
         </button>
         <AnchoredMenu open={readerMoreOpen} onClose={() => setReaderMoreOpen(false)}
           anchorRef={readerMoreRef} minWidth={190}
@@ -2929,6 +2935,11 @@ export function DocBrowser({
           {readerMenuExtra != null && (
             <div onClick={() => setReaderMoreOpen(false)}>
               {readerMenuExtra}
+            </div>
+          )}
+          {mobileImmersiveReading && zoomControlsNode && (
+            <div className="flex items-center justify-between gap-2 text-token-secondary">
+              <span className="pl-2 text-[13px]">字号</span>{zoomControlsNode}
             </div>
           )}
           {showDirectoryItem && (
@@ -2973,11 +2984,11 @@ export function DocBrowser({
   return (
     <TagColorsContext.Provider value={tagColorsCtxValue}>
     <div className={rootClass} style={{ minHeight: 0 }}>
-      {/* ── 沉浸阅读单行顶栏（移动端，portal 到 body）：返回 + 标题 + 问答 + 字号 + 全屏 + 更多。
+      {/* ── 沉浸阅读单行顶栏（移动端，portal 到 body）：返回 + 标题 + 问答 + 全屏 + 更多。
           AppShell 顶栏与阅读工具栏两行合一，编辑态只留 返回 + 标题（保存/取消在下方工具栏行）。 ── */}
       {mobileImmersiveReading && !readerFullscreen && createPortal(
         <header
-          className="fixed top-0 left-0 right-0 z-100 flex items-center gap-1 pl-1 pr-2"
+          className="mobile-reader-bar fixed top-0 left-0 right-0 z-100 flex items-center gap-2 px-1"
           style={{
             ...glassMobileHeader,
             height: 'calc(var(--mobile-header-height, 48px) + env(safe-area-inset-top, 0px))',
@@ -2987,14 +2998,14 @@ export function DocBrowser({
           <button
             type="button"
             onClick={() => { setMobileDetail(false); setMobileDirectoryOpen(false); }}
-            className="h-9 w-9 shrink-0 inline-flex items-center justify-center rounded-xl"
+            className={TOOLBAR_ICON_BTN_MOBILE}
             style={{ color: 'var(--text-primary)' }}
             aria-label="返回列表"
           >
             <ChevronLeft size={22} />
           </button>
           <span
-            className="min-w-0 flex-1 truncate text-[15px] font-semibold leading-none"
+            className="min-w-0 flex-1 line-clamp-2 break-words text-[15px] font-semibold leading-[18px]"
             style={{ color: 'var(--text-primary)' }}
             title={selectedEntryData ? getDisplayTitle(selectedEntryData, useContentTitle, contentFirstLines) : undefined}
           >
@@ -3003,7 +3014,6 @@ export function DocBrowser({
           {!editMode && (
             <>
               {askAction}
-              {zoomControlsNode}
               <button
                 type="button"
                 aria-label="全屏阅读"
@@ -3011,7 +3021,7 @@ export function DocBrowser({
                 className={TOOLBAR_ICON_BTN_MOBILE}
                 style={{ color: 'var(--text-secondary)' }}
                 title="全屏阅读">
-                <Maximize2 size={16} />
+                <Maximize2 size={17} />
               </button>
               {readerMoreNode}
             </>
@@ -3715,13 +3725,15 @@ export function DocBrowser({
                 const src = isGithub ? '每日从 GitHub 仓库自动同步' : '定期从订阅源自动拉取更新';
                 return (
                   <div
-                    className="shrink-0 flex items-start gap-2 mx-6 mt-3 px-3 py-2 rounded-md text-[11.5px] leading-relaxed"
+                    className={isMobile ? 'flex items-start gap-2 mx-4 mt-3 rounded-lg px-3 py-2 text-[13px] leading-relaxed' : 'shrink-0 flex items-start gap-2 mx-6 mt-3 px-3 py-2 rounded-md text-[11.5px] leading-relaxed'}
                     style={{ background: 'var(--semantic-warning-soft)', border: '1px solid var(--semantic-warning-border)', color: 'var(--semantic-warning-text)' }}>
                     <AlertTriangle size={14} className="shrink-0 mt-0.5" />
-                    <span>
+                    {isMobile ? <span>
+                      {isGithub ? 'GitHub 每日同步' : '订阅源定期同步'}可能覆盖手动修改和配图，可从「历史版本」恢复。
+                    </span> : <span>
                       此文档{src}，<b>手动修改（含插入配图）可能在下次同步时被远端内容覆盖</b>。
                       你的每次改动都会留存到「历史版本」，被覆盖后可一键恢复。
-                    </span>
+                    </span>}
                   </div>
                 );
               })()}

@@ -68,6 +68,8 @@ public sealed class QuickCreationBrowserPlaybackTests
 
         var html = QuickCreationBrowserPlayback.RefreshHostedPlayer(hosted, "data:image/webp;base64,abcd");
 
+        Assert.Contains("main:not(.capture)", html);
+        Assert.DoesNotContain("main{align-items:start}", html);
         Assert.Contains("AAC-original", html);
         Assert.Contains("Opus-original", html);
         Assert.Contains("KEEP", html);

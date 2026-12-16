@@ -1,8 +1,7 @@
-import { useEffect, useRef } from 'react';
+import { useRef } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { X } from 'lucide-react';
-import { createPortal } from 'react-dom';
-import { AS_FONT_FAMILY } from '@/lib/appStoreTokens';
+import '@/pages/mobile-home/mobile-home.css';
 import { useAppStoreColors } from '@/hooks/useAppStoreColors';
 
 /**
@@ -26,12 +25,8 @@ export interface MobileBottomSheetProps {
   children: React.ReactNode;
 }
 
-export function MobileBottomSheet(props: MobileBottomSheetProps) {
-  return props.variant === 'home' ? <HomeSheet {...props} /> : <DefaultSheet {...props} />;
-}
-
-/** 只允许从标题区拖动，内容区保留原生滚动。焦点、遮罩和 Escape 交给 Dialog。 */
-function HomeSheet({ open, onClose, title, children }: MobileBottomSheetProps) {
+// 所有底部面板共用手柄和焦点管理。拖动只在标题区生效，内容区保留原生滚动。
+export function MobileBottomSheet({ open, onClose, title, note, children, variant }: MobileBottomSheetProps) {
   const panel = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLElement | null>(null);
   const overlay = useRef<HTMLDivElement>(null);
@@ -80,101 +75,17 @@ function HomeSheet({ open, onClose, title, children }: MobileBottomSheetProps) {
               if (dismiss) panel.current.style.setProperty('--mh-release', `${distance}px`);
               release(dismiss);
             }}>
-            <Dialog.Title>{title}</Dialog.Title>
+            <Dialog.Title>{title ?? '操作'}</Dialog.Title>
             <Dialog.Close aria-label="关闭"><span><X size={17} /></span></Dialog.Close>
           </div>
-          <div className="mh-content no-scrollbar">{children}</div>
+          <div className={variant === 'home' ? 'mh-content no-scrollbar' : 'min-h-0 overflow-y-auto overscroll-contain'}>
+            {note && <p className="px-5 pb-3 text-[13px] text-token-muted">{note}</p>}
+            {children}
+          </div>
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>
   );
-}
-
-function DefaultSheet({ open, onClose, title, note, children }: MobileBottomSheetProps) {
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
-
-  const node = (
-    <div
-      aria-hidden={!open}
-      style={{
-        position: 'fixed',
-        inset: 0,
-        zIndex: 2000,
-        pointerEvents: open ? 'auto' : 'none',
-        fontFamily: AS_FONT_FAMILY,
-      }}
-    >
-      {/* 遮罩 */}
-      <div
-        onClick={onClose}
-        style={{
-          position: 'absolute',
-          inset: 0,
-          background: 'rgba(0,0,0,0.5)',
-          opacity: open ? 1 : 0,
-          transition: 'opacity 0.3s ease',
-        }}
-      />
-      {/* Sheet 本体 */}
-      <div
-        role="dialog"
-        aria-modal="true"
-        style={{
-          position: 'absolute',
-          left: 0,
-          right: 0,
-          bottom: 0,
-          background: 'var(--bg-base)',
-          borderRadius: '22px 22px 0 0',
-          paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 16px)',
-          transform: open ? 'translateY(0)' : 'translateY(100%)',
-          transition: 'transform 0.4s cubic-bezier(0.32,0.72,0,1)',
-          maxHeight: '82%',
-          minHeight: 0,
-          overflowY: 'auto',
-          overscrollBehavior: 'contain',
-        }}
-      >
-        <div
-          style={{
-            width: 38,
-            height: 5,
-            borderRadius: 3,
-            background: 'var(--border-strong)',
-            margin: '8px auto 6px',
-          }}
-        />
-        {title && (
-          <h3
-            style={{
-              fontSize: 20,
-              fontWeight: 600,
-              letterSpacing: '-0.02em',
-              color: 'var(--text-primary)',
-              padding: '6px 20px 4px',
-            }}
-          >
-            {title}
-          </h3>
-        )}
-        {note && (
-          <p style={{ fontSize: 12, color: 'var(--text-muted)', padding: '0 20px 10px', lineHeight: 1.4 }}>
-            {note}
-          </p>
-        )}
-        <div style={{ paddingTop: title ? 4 : 8 }}>{children}</div>
-      </div>
-    </div>
-  );
-
-  return createPortal(node, document.body);
 }
 
 /** Sheet 内的标准操作行 */

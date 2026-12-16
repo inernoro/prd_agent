@@ -2596,3 +2596,40 @@ button.list-row:focus-visible {
 .skill-glyph .ink { filter: none; }
 [data-theme="light"] .skill-glyph .ink [stroke] { stroke-width: 2.2; }
 
+
+/* 底栏保留整格触控范围，页面提供专用新增入口时替换通用按钮。 */
+.mobile-create-slot > .mobile-create-trigger:first-child:not(:only-child) { display: none; }
+.mobile-create-trigger {
+  display: grid;
+  flex: 1;
+  place-items: center;
+  min-height: var(--mobile-min-touch);
+  touch-action: manipulation;
+}
+.mobile-create-trigger > span {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 34px;
+  border-radius: var(--radius-control);
+  color: var(--button-primary-fg);
+  background: var(--button-primary-bg);
+}
+.reader-ask > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 30px;
+  padding-inline: 9px;
+  border-radius: 100px;
+  color: var(--selection-text);
+  background: var(--selection-bg);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.mobile-create-trigger:active > span, .reader-ask:active > span { opacity: .76; }
+@media (prefers-reduced-motion: no-preference) {
+  .mobile-create-trigger > span, .reader-ask > span { transition: transform 125ms ease-out; }
+  .mobile-create-trigger:active > span, .reader-ask:active > span { transform: scale(.97); }
+}
