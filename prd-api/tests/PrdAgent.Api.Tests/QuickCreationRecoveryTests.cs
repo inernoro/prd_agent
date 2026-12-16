@@ -80,6 +80,42 @@ public sealed class QuickCreationRecoveryTests
         run.UploadedSources[0].Content = frozen;
         run.Status = RunStatuses.Cancelled;
         Assert.False(SiteText.NeedsRepair(run));
+        run.RuntimeFailure = null;
+        run.CancelRequestedAt = DateTime.UtcNow;
+        run.CancelRequestedByUserId = "other";
+        Assert.False(SiteText.NeedsRepair(run));
+        run.CancelRequestedByUserId = run.UserId;
+        site.OwnerUserId = run.UserId;
+        Assert.True(SiteText.NeedsRepair(run));
+        Assert.Contains("只取这一页正文", SiteText.Repair(run, entry));
+        run.BrowserFilmCheckpoint = new("saved", "hash", DateTime.UtcNow, 1, 1, null);
+        Assert.False(SiteText.NeedsRepair(run));
+    }
+
+    [Fact]
+    public void QuickProviderDiagnosisIsLimitedToFailedQuickCreationRuns()
+    {
+        var run = new DesignArtifactRun { Status = RunStatuses.Error, LifecycleFailureCode = "design_output_missing" };
+        Assert.False(Quick.NeedsQuickProviderFailure(run));
+        run.QuickCreation = new();
+        Assert.True(Quick.NeedsQuickProviderFailure(run));
+        run.Status = RunStatuses.Done;
+        Assert.False(Quick.NeedsQuickProviderFailure(run));
+    }
+
+    [Fact]
+    public void AnotherActiveRetryCannotAcceptADifferentActionSceneOrNote()
+    {
+        var id = Guid.NewGuid().ToString("N");
+        var child = new DesignArtifactRun { ResumeFilmFromRunId = "parent", RetryFilmSceneIndex = 2,
+            QuickCreationNotes = [new(id, "加上站名", DateTime.UtcNow)] };
+        var request = new PrdAgent.Api.Controllers.Api.QuickCreationRetryRequest("retry-unit", 2, id, "加上站名");
+        Assert.True(Quick.SameQuickRetry(child, "parent", 2, request));
+        Assert.False(Quick.SameQuickRetry(child, null, null, request with { Action = "requeue" }));
+        Assert.False(Quick.SameQuickRetry(child, "parent", null, request with { Action = "resume" }));
+        Assert.False(Quick.SameQuickRetry(child, "parent", 3, request with { UnitIndex = 3 }));
+        Assert.False(Quick.SameQuickRetry(child, "parent", 2, request with { Note = "改个标题" }));
+        Assert.False(Quick.SameQuickRetry(child, "parent", 2, request with { NoteId = Guid.NewGuid().ToString("N") }));
     }
 
     [Fact]

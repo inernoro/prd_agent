@@ -40,10 +40,11 @@ internal static class QuickCreationSiteText
         return text;
     }
 
-    // 仅识别旧版在打包页生成失败时存下的加载提示。正常重排、断点和单幕修改沿用冻结的原稿。
+    // 旧版任务在排队、制作时暂停也可能只存下加载提示。断点和单幕修改仍沿用冻结的原稿。
     internal static bool NeedsRepair(DesignArtifactRun run) =>
-        run.Status == RunStatuses.Error && run.QuickCreation is { Source.Kind: "site", Revision: null }
-        && (run.RuntimeFailure?.Code ?? run.LifecycleFailureCode) == "design_output_missing"
+        (run.IsPausedByOwner() || (run.Status == RunStatuses.Error
+            && (run.RuntimeFailure?.Code ?? run.LifecycleFailureCode) == "design_output_missing"))
+        && run.QuickCreation is { Source.Kind: "site", Revision: null }
         && run.BrowserFilmCheckpoint == null && run.UploadedSources is [{ Content: { } text }]
         && text.Contains("Loading", StringComparison.OrdinalIgnoreCase)
         && text.Contains("unpack", StringComparison.OrdinalIgnoreCase)

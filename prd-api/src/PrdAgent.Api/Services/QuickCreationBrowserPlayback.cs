@@ -58,13 +58,27 @@ internal static class QuickCreationBrowserPlayback
         }
     }
 
+    private static string FrameData(JsonElement root)
+    {
+        var fields = new Dictionary<string, JsonElement>();
+        foreach (var field in root.EnumerateObject())
+        {
+            if (field.NameEquals("aac") || field.NameEquals("opus")) continue;
+            fields[field.Name] = field.Value;
+        }
+        return JsonSerializer.Serialize(fields, CompactJsonOptions);
+    }
+
     internal static string RenderSandbox(byte[] bundle, string? cover = null, bool captureOnly = false,
         bool useSelectedCover = false, bool suppressCaptionOverlay = false)
     {
         using var document = JsonDocument.Parse(bundle);
         // JSON is inert inside the HTML script element. Escape each less-than sign to
         // prevent supplied captions from ending the element or inserting markup.
-        var data = JsonSerializer.Serialize(document.RootElement, CompactJsonOptions)
+        // 截图只按时间取画面。MP4 由编码器单独合入 AAC，渲染进程无需加载两套完整音轨。
+        var json = captureOnly ? FrameData(document.RootElement)
+            : JsonSerializer.Serialize(document.RootElement, CompactJsonOptions);
+        var data = json
             .Replace("<", "\\u003c", StringComparison.Ordinal);
         var coverAttribute = cover?.StartsWith("data:image/webp;base64,", StringComparison.Ordinal) == true
             ? $"src=\"{HtmlEncoder.Default.Encode(cover)}\"" : "hidden";
@@ -226,8 +240,10 @@ internal static class QuickCreationBrowserPlayback
         cover.addEventListener('error',()=>{cover.removeAttribute('src');cover.hidden=true;paint();});
         const selectedCoverReady=useSelectedCover&&cover.hasAttribute('src')
           ?cover.decode().then(()=>true,()=>false):Promise.resolve(false);
-        const aac=audio.canPlayType('audio/mp4; codecs="mp4a.40.2"');
-        audio.src=aac?'data:audio/mp4;base64,'+film.aac:'data:audio/webm;base64,'+film.opus;
+        if(!captureOnly){
+          const aac=audio.canPlayType('audio/mp4; codecs="mp4a.40.2"');
+          audio.src=aac?'data:audio/mp4;base64,'+film.aac:'data:audio/webm;base64,'+film.opus;
+        }
         const captionSource=film.captionSource ?? (__MAP_SUPPRESS_CAPTION_OVERLAY__ || film.defaultCaptions===false ? 'embedded' : 'overlay');
         const canShowCaptions=captionSource==='overlay' && !!film.captions?.length;
         let showCaptions=canShowCaptions, raf=0, rendering=false, asked=captureOnly, started=false, needsPaint=false, activeScene=-1;

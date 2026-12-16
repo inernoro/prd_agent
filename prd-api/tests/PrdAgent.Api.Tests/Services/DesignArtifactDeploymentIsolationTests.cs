@@ -65,6 +65,33 @@ public sealed class DesignArtifactDeploymentIsolationTests : IAsyncLifetime
     }
 
     [DesignScopeMongoFact]
+    public async Task QuickCreationCover_InterruptedRenderConsumesAnAttemptAndCannotOverwriteUserCover()
+    {
+        var original = Run("cover", RunStatuses.Done);
+        original.QuickCreation = new() { BrowserFilm = true };
+        original.QuickCreationPublishedSiteId = "published";
+        await InsertAsync(original, CurrentScope);
+        var now = Now;
+        var first = await Read(original.Id);
+        for (var index = 1; index <= 3; index++)
+        {
+            var current = await Read(original.Id);
+            var attempt = await QuickCreationHostingWorker.BeginCoverAsync(_db, current, now, default);
+            Assert.Equal(index, attempt?.Attempts);
+            // 故意不写结束结果，模拟进程在生成封面时被中止。
+            Assert.Null(await QuickCreationHostingWorker.BeginCoverAsync(_db, await Read(original.Id), now.AddMinutes(4), default));
+            now = now.AddMinutes(31);
+            Assert.Null(await QuickCreationHostingWorker.BeginCoverAsync(_db, first, now, default));
+        }
+        Assert.Null(await QuickCreationHostingWorker.BeginCoverAsync(_db, await Read(original.Id), now, default));
+        await _db.DesignArtifactRuns.UpdateOneAsync(row => row.Id == original.Id,
+            Builders<DesignArtifactRun>.Update.Set(row => row.BrowserFilmCover,
+                new QuickCreationCoverAttempt { Attempts = 1, At = Now, Result = "saved", Scene = 3 }));
+        Assert.Null(await QuickCreationHostingWorker.BeginCoverAsync(_db, await Read(original.Id), now, default));
+        Assert.Equal(3, (await Read(original.Id)).BrowserFilmCover?.Scene);
+    }
+
+    [DesignScopeMongoFact]
     public async Task NewCollection_IsInvisibleToLegacyWorkers_AndDoesNotStampDeserializedHistory()
     {
         Assert.Equal("design_artifact_runs_v2", _db.DesignArtifactRuns.CollectionNamespace.CollectionName);

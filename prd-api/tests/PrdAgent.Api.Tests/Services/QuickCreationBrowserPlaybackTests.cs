@@ -32,6 +32,29 @@ public sealed class QuickCreationBrowserPlaybackTests
         Assert.DoesNotContain("</script><img", html);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void FrameCaptureOmitsBothAudioTracksButKeepsTimelineAndOriginalPlayback(bool export)
+    {
+        var audio = new string('A', 1024 * 1024);
+        var bundle = JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            aac = audio, opus = "OPUS-original", durationSec = 181.65, captionSource = "overlay",
+            captions = new[] { new { text = "</script>正文" } }, scenes = new[] { new { code = "FRAME", durationSec = 181.65 } },
+        });
+        var capture = QuickCreationBrowserPlayback.RenderSandbox(bundle, captureOnly: true, useSelectedCover: export);
+        Assert.True(capture.Length < 64 * 1024);
+        Assert.DoesNotContain("OPUS-original", capture);
+        Assert.Contains("FRAME", capture);
+        Assert.Contains("181.65", capture);
+        Assert.Contains("if(!captureOnly)", capture);
+        Assert.Contains(@"\u003c/script>正文", capture);
+        var playback = QuickCreationBrowserPlayback.RenderSandbox(bundle);
+        Assert.Contains(audio, playback);
+        Assert.Contains("OPUS-original", playback);
+    }
+
     [Fact]
     public void PlayerOnlyInsertsAValidatedInlineCover()
     {

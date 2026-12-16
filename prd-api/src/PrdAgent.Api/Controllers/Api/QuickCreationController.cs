@@ -58,11 +58,15 @@ public sealed partial class DesignArtifactsController
         catch (InvalidOperationException) { return null; }
     }
 
+    internal static bool NeedsQuickProviderFailure(DesignArtifactRun run) =>
+        run.QuickCreation != null && run.Status == RunStatuses.Error
+        && (run.RuntimeFailure?.Code ?? run.LifecycleFailureCode) is
+            (OpenDesignFailureMessage.NoRouteCode or OpenDesignFailureMessage.GatewayResponseCode or "open_design_run_failed"
+                or "design_output_missing" or "open_design_execution_failed");
+
     private async Task<string?> LastDesignProviderCodeAsync(DesignArtifactRun run, CancellationToken ct)
     {
-        if (run.Status != RunStatuses.Error || (run.RuntimeFailure?.Code ?? run.LifecycleFailureCode)
-            is not (OpenDesignFailureMessage.NoRouteCode or OpenDesignFailureMessage.GatewayResponseCode or "open_design_run_failed"
-                or "design_output_missing" or "open_design_execution_failed")) return null;
+        if (!NeedsQuickProviderFailure(run)) return null;
         try
         {
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -1084,6 +1088,11 @@ public sealed partial class DesignArtifactsController
         }, revision, run.ReferenceImages, run.DesignDirection, resumeFilm: run, emergenceWorkId: run.EmergenceWorkId);
     }
 
+    internal static bool SameQuickRetry(DesignArtifactRun child, string? resumeFrom, int? scene, QuickCreationRetryRequest request) =>
+        child.ResumeFilmFromRunId == resumeFrom && child.RetryFilmSceneIndex == scene
+        && (string.IsNullOrWhiteSpace(request.Note)
+            || child.QuickCreationNotes.Any(note => note.Id == request.NoteId && note.Text == request.Note));
+
     [HttpPost("/api/quick-creation/runs/{runId}/retry")]
     public async Task<IActionResult> RetryQuickCreationRun(string runId, [FromBody] QuickCreationRetryRequest request,
         [FromServices] OpenDesignServiceArtifactExecutor recovery, CancellationToken ct)
@@ -1107,13 +1116,23 @@ public sealed partial class DesignArtifactsController
         if (run.QuickCreation.Revision != null && revisionParent == null)
             return Conflict(ApiResponse<object>.Fail("REVISION_UNAVAILABLE", "原成片已找不到，无法继续单幕修改"));
         var resumeFrom = revisionParent?.Id ?? (resume ? run.Id : null);
+        var scene = revisionParent == null ? retryFilmScene : null;
+        if (!string.IsNullOrWhiteSpace(request.Note) && (!Guid.TryParseExact(request.NoteId, "N", out _)
+            || run.QuickCreationNotes.Any(note => note.Id == request.NoteId && note.Text != request.Note)))
+            return QuickCreationError("补充要求未保存，请重新发送。");
         var already = await _db.DesignArtifactRuns.Find(row => row.UserId == run.UserId
                 && row.QuickCreation != null && row.RetryOfRunId == run.Id && row.DeploymentSlug == DeploymentScope.Current
-                && ((row.ResumeFilmFromRunId == resumeFrom && row.RetryFilmSceneIndex == retryFilmScene)
+                && ((row.ResumeFilmFromRunId == resumeFrom && row.RetryFilmSceneIndex == scene)
                     || (run.Status == RunStatuses.Cancelled && (row.Status == RunStatuses.Queued || row.Status == RunStatuses.Running || row.Status == RunStatuses.Committing)))
                 && row.Status != RunStatuses.Error && row.Status != RunStatuses.Cancelled)
             .SortByDescending(row => row.CreatedAt).FirstOrDefaultAsync(ct);
-        if (already != null) return Accepted(ApiResponse<object>.Ok(await ToQuickRunAsync(already, ct)));
+        if (already != null)
+        {
+            if (!SameQuickRetry(already, resumeFrom, scene, request))
+                return Conflict(ApiResponse<object>.Fail("QUICK_CREATION_RETRY_CONFLICT",
+                    "这条任务已有另一份续做记录。本次操作未提交，请从「我的作品」打开最新任务。"));
+            return Accepted(ApiResponse<object>.Ok(await ToQuickRunAsync(already, ct)));
+        }
         if (resume && revisionParent == null)
         {
             var (checkpoint, notRetained) = await recovery.ReadFilmProjectAsync(run, ct);
@@ -1155,7 +1174,7 @@ public sealed partial class DesignArtifactsController
             AttachmentIds = attachments,
             DestinationTeamId = run.DestinationTeamId,
         }, run.QuickCreation, run.ReferenceImages, run.DesignDirection, retryOfRunId: run.Id, resumeFilm: revisionParent ?? (resume ? run : null),
-            retryFilmScene: revisionParent == null ? retryFilmScene : null, quickCreationNotes: notes, emergenceWorkId: run.EmergenceWorkId);
+            retryFilmScene: scene, quickCreationNotes: notes, emergenceWorkId: run.EmergenceWorkId);
     }
 
     [HttpPost("/api/quick-creation/runs/{runId}/trial/approve")]
@@ -1238,8 +1257,7 @@ public sealed partial class DesignArtifactsController
     }
 
     // 只把本人明确要求停止、且执行器已确认停止的任务当作可继续的暂停。
-    internal static bool UserPaused(DesignArtifactRun run) => run.Status == RunStatuses.Cancelled
-        && run.CancelRequestedAt.HasValue && !string.IsNullOrEmpty(run.UserId) && run.CancelRequestedByUserId == run.UserId;
+    internal static bool UserPaused(DesignArtifactRun run) => run.IsPausedByOwner();
 
     internal static bool CanRecoverQuickRun(DesignArtifactRun run) => run.Status == RunStatuses.Error || UserPaused(run);
 

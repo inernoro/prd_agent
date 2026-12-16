@@ -333,6 +333,9 @@ public class DesignArtifactRun : PrdAgent.Core.Interfaces.ITaskAuthorizedRun
     /// </summary>
     public DateTime? CancelRequestedAt { get; set; }
 
+    public bool IsPausedByOwner() => Status == RunStatuses.Cancelled && CancelRequestedAt.HasValue
+        && !string.IsNullOrEmpty(UserId) && CancelRequestedByUserId == UserId;
+
     /// <summary>提交取消意图的用户；当前仅允许任务所有者取消。</summary>
     public string? CancelRequestedByUserId { get; set; }
 
