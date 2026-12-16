@@ -1,6 +1,6 @@
 import { RouteProbeTiming, scheduleHandoffMonitor } from './services/readiness-monitor.js';
-import { registerDashboard, takeDashboard } from './services/dashboard-handoff.js';
-import { logStartupStage } from './services/startup-timing.js';
+import { dashboardParkedAt, registerDashboard, takeDashboard } from './services/dashboard-handoff.js';
+import { logStartupStage, restoreWithPools, watchFirstDashboardRequest } from './services/startup-timing.js';
 import { notificationFunction } from './shared/notification-templates.js';
 import { HOLE_ICON } from './loading-pages/gem.js';
 import { NotificationReportRecorder, systemForProject } from './services/notification-report.js';
@@ -258,7 +258,8 @@ async function startExecutionPool(name: string, pool: IsolatedShellExecutor | Ob
 }
 const executionPoolStartedAt = performance.now();
 await startExecutionPool('operation', operationShell, '[execution] 操作执行器暂不可用；明确拒绝任务，不从Master启动命令。');
-if (!isPreviewInstance()) {
+async function warmObservationPools(): Promise<void> {
+  if (isPreviewInstance()) return;
   await Promise.all([
     startExecutionPool('observation', localShell, '[observation] 状态查询执行器暂不可用；保留控制面启动并明确拒绝观测查询。'),
     startExecutionPool('startup-log', startupStreams, '[observation] 启动日志执行器暂不可用；启动信号不报告就绪。'),
@@ -267,7 +268,6 @@ if (!isPreviewInstance()) {
     startExecutionPool('container-event', eventStreams, '[observation] 容器事件执行器暂不可用；保留未知状态。'),
   ]);
 }
-logStartupStage('execution-pools', executionPoolStartedAt);
 if (isPreviewInstance()) {
   console.log('[preview-instance] CDS 预览实例模式已启用：宿主操作(docker/systemd/nginx)已禁用，');
   console.log('[preview-instance] 后台服务(janitor/auto-lifecycle/docker-events/self-update)将跳过启动。');
@@ -2112,6 +2112,7 @@ async function initStateService(): Promise<void> {
     const { RealMongoSplitHandle } = await import('./infra/state-store/mongo-split-handle.js');
     const splitHandle = new RealMongoSplitHandle({ uri, databaseName: dbName });
     const splitStore = new MongoSplitStateBackingStore(splitHandle);
+    const splitStartedAt = performance.now();
     try {
       // 退避重试（2026-07-27 宕机复盘 P1，事故本体）：mongo 起不来往往是暂时的
       //（宿主正忙、容器正在重启、磁盘刚清出空间）。此前一次失败就 throw → 进程
@@ -2144,6 +2145,7 @@ async function initStateService(): Promise<void> {
     }
     // Seed: 全空 mongo + 有 state.json → 仅在显式 migrate 模式下导入。
     // 新安装默认 fresh，避免旧 repoRoot 里的 .cds/state.json 污染新 CDS。
+    logStartupStage('mongo-split-read', splitStartedAt);
     const splitSeedResult = await seedStateFromJsonIfAllowed(
       stateBootstrapMode,
       splitStore,
@@ -2232,10 +2234,17 @@ async function initStateService(): Promise<void> {
   console.log(`  [storage] mongo backend active (uri=${uri.replace(/\/\/[^@]*@/, '//***:***@')}, db=${dbName})`);
 }
 
-const storageStartedAt = performance.now();
-await initStateService();
-config.storageInstanceId = await stateService.ensureStorageInstanceId(config.storageInstanceId);
-logStartupStage('state-restore', storageStartedAt);
+// 所有观测进程都先由小堆主控创建。拆分存储的读取与 IPC 就绪等待重叠，
+// 两者完成后才允许创建依赖状态的服务、恢复预约和接管监听。
+config.storageInstanceId = await restoreWithPools({
+  poolsStartedAt: executionPoolStartedAt,
+  splitMongo: rawStorageMode === 'mongo-split',
+  warm: warmObservationPools,
+  restore: async () => {
+    await initStateService();
+    return stateService.ensureStorageInstanceId(config.storageInstanceId);
+  },
+});
 const acceptanceResourceRoot = path.resolve(process.env.CDS_RESOURCE_ROOT || '/var/lib/cds-resource-lifecycle');
 const ownedResourceLifecycle = new OwnedResourceLifecycle({ shell, instanceId: config.storageInstanceId,
   journal: stateService.resourceRetirementJournal(config.storageInstanceId, 'tasks'),
@@ -6001,7 +6010,10 @@ function listenWithRetry(
     if (listening) return; // retry scheduled before success became visible
     const inherited = attempt === 0 && opts.handoff?.listener;
     const ready = () => {
-      if (inherited) logStartupStage('dashboard-adopted', listenStartedAt);
+      if (inherited) {
+        logStartupStage('dashboard-adopted', listenStartedAt);
+        watchFirstDashboardRequest(s, dashboardParkedAt(inherited));
+      }
       listening = true;
       // 监听地址永远不该靠猜：直连裸端口失败时，这一行就是答案。
       console.log(`  ${label}: ${describeListenDecision(bind)}`);

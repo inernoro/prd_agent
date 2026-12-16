@@ -58,8 +58,16 @@ describe('storage instance identity is durably accepted before runtime boot',()=
   const cold=new StateService(root+'/state.json');cold.load();expect(await cold.ensureStorageInstanceId()).toBe(original);await cold.flush();
  });
  it('boots identity after state loading and before deployment reservation restore',()=>{
-  const source=fs.readFileSync(new URL('../../src/index.ts',import.meta.url),'utf8'),start=source.indexOf('await initStateService();');
-  const identity=source.indexOf('config.storageInstanceId = await stateService.ensureStorageInstanceId(config.storageInstanceId);',start);
-  expect(identity).toBeGreaterThan(start);expect(identity).toBeLessThan(source.indexOf('await restoreDeploymentMemoryReservations(',start));
+  const source = fs.readFileSync(new URL('../../src/index.ts', import.meta.url), 'utf8');
+  const join = source.indexOf('config.storageInstanceId = await restoreWithPools({');
+  const resources = source.indexOf('new OwnedResourceLifecycle(');
+  const reservations = source.indexOf('await restoreDeploymentMemoryReservations(');
+  expect(join).toBeGreaterThan(-1);
+  expect(resources).toBeGreaterThan(join);
+  expect(reservations).toBeGreaterThan(resources);
+  // The awaited join must return the durable identity, never a fire-and-forget call.
+  expect(source.slice(join, resources)).toMatch(
+    /restore:\s*async\s*\(\)\s*=>\s*\{\s*await initStateService\(\);\s*return stateService\.ensureStorageInstanceId\(config\.storageInstanceId\);\s*\},?\s*\}\);/,
+  );
  });
 });
