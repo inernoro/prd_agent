@@ -13,8 +13,9 @@
 .micro-change del, .micro-change ins, .micro-detail mark, .change-current {
   border-radius: var(--radius-tag);
   padding: .15em .32em;
-  -webkit-box-decoration-break: clone;
-  box-decoration-break: clone;
+  /* 连续字符折行时只在整段两端留白，逐行复制内边距会撑出横向滚动。 */
+  -webkit-box-decoration-break: slice;
+  box-decoration-break: slice;
 }
 .micro-change del {
   color: color-mix(in srgb, var(--semantic-danger-text) 82%, var(--text-primary));

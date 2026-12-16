@@ -34,7 +34,7 @@
 }
 .micro-location:not(.micro-detail) > mark {
   color:var(--text-primary); background:var(--selection-bg); border-radius:var(--radius-tag);
-  padding:2px; box-decoration-break:clone; -webkit-box-decoration-break:clone;
+  padding:2px;
 }
 .micro-review .micro-location { font-size:16px; text-wrap:pretty; }
 .micro-review .micro-change { font-size:1.08em; }
