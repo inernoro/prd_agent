@@ -1,11 +1,72 @@
 using PrdAgent.Core.Models;
 using Xunit;
+using SiteText = PrdAgent.Api.Services.QuickCreationSiteText;
 using Quick = PrdAgent.Api.Controllers.Api.DesignArtifactsController;
 
 namespace PrdAgent.Api.Tests;
 
 public sealed class QuickCreationRecoveryTests
 {
+    private static string Package(string page) =>
+        "<!doctype html><body><div>HTML Loading bundle... unpacking assets</div>" +
+        "<script type='__bundler/manifest'>{}</script><script type='__bundler/template'>" +
+        System.Text.Json.JsonSerializer.Serialize(page) + "</script><script>ignored()</script></body>";
+
+    [Fact]
+    public void HostedBundleUsesInnerVisibleBodyInsteadOfLoader()
+    {
+        var html = Package("<html><head><title>包装标题</title></head><body><h1>沿河骑行</h1>" +
+            "<p>第一站 &amp; 第二站</p><span hidden>隐藏说明</span><script>secret()</script></body></html>");
+        var text = SiteText.Extract(html);
+        Assert.Contains("沿河骑行", text);
+        Assert.Contains("第一站 & 第二站", text);
+        foreach (var leaked in new[] { "Loading", "包装标题", "隐藏说明", "secret", "ignored" })
+            Assert.DoesNotContain(leaked, text);
+        const string plain = "<main><p>短文</p><script>const unused = '__bundler/template'</script></main>";
+        Assert.Equal(HostedSiteRevisionRules.ExtractVisibleText(plain), SiteText.Extract(plain));
+    }
+
+    [Fact]
+    public void BrokenOrAmbiguousPackageCannotQueueTheLoader()
+    {
+        var valid = Package("<p>一小段内容</p>");
+        foreach (var html in new[] { Package("<body><script>nothing()</script></body>"), valid + valid,
+                     valid.Replace("__bundler/template", "invalid"), Package(Package("<p>第二层</p>")),
+                     "<div>Loading</div><script type='__bundler/template'>{broken</script>" })
+        {
+            var error = Assert.Throws<InvalidOperationException>(() => SiteText.Extract(html));
+            Assert.Contains("上传原稿", error.Message);
+            Assert.DoesNotContain("broken", error.Message);
+        }
+    }
+
+    [Fact]
+    public void RequeueOnlyRepairsTheSameUnmodifiedOwnerSource()
+    {
+        var html = Package("<article>只取这一页正文</article>");
+        var site = new HostedSite { Id = "one", OwnerUserId = "owner" };
+        var entry = new PrdAgent.Core.Interfaces.HostedSiteEditableEntry(site, html, DateTime.UtcNow.AddDays(-1));
+        var frozen = HostedSiteRevisionRules.ExtractVisibleText(html);
+        var run = new DesignArtifactRun
+        {
+            UserId = "owner", Status = RunStatuses.Error, RuntimeFailure = new() { Code = "design_output_missing" },
+            QuickCreation = new() { Source = new("site", site.Id, "打包网页") },
+            UploadedSources = [new() { Content = frozen }],
+        };
+        Assert.True(SiteText.NeedsRepair(run));
+        Assert.Contains("只取这一页正文", SiteText.Repair(run, entry));
+        Assert.Equal(frozen, run.UploadedSources.Single().Content);
+        Assert.Throws<InvalidOperationException>(() => SiteText.Repair(run, entry with { ContentVersion = run.CreatedAt.AddDays(1) }));
+        Assert.Throws<InvalidOperationException>(() => SiteText.Repair(run, entry with { Html = "<p>changed</p>" }));
+        site.OwnerUserId = "other";
+        Assert.Throws<KeyNotFoundException>(() => SiteText.Repair(run, entry));
+        run.UploadedSources[0].Content = "正文很短也可以生成";
+        Assert.False(SiteText.NeedsRepair(run));
+        run.UploadedSources[0].Content = frozen;
+        run.Status = RunStatuses.Cancelled;
+        Assert.False(SiteText.NeedsRepair(run));
+    }
+
     [Fact]
     public void PauseRequiresBothOwnerRequestAndWorkerAcknowledgement()
     {

@@ -455,8 +455,7 @@ public sealed partial class DesignArtifactsController
                         row.UserId == userId && row.ResumeFilmFromRunId == active.Id)).AnyAsync(ct);
                 if (!hasContinuation) return Accepted(ApiResponse<object>.Ok(await ToQuickRunAsync(active, ct)));
             }
-            ids.Add(await SaveQuickCreationTextAsync(userId, $"{source.Kind}/{source.StoreId}/{source.Id}", TrimOptional(source.Title, 150) ?? "来源正文",
-                text, source.Kind == "kb-entry" ? "kb" : "doc", ct));
+            ids.Add(await SaveQuickCreationSourceAsync(userId, source, text, ct));
         }
         // 同一条方向已经做好网页：短片照着那一版讲，做好以后关联回它
         HostedSiteEditableEntry? page = null;
@@ -466,7 +465,7 @@ public sealed partial class DesignArtifactsController
             {
                 (source, var text) = await ReadQuickCreationSourceAsync(new QuickCreationSourceRequest("site", upstream.SiteId), userId, ct);
                 page = await _sites.GetRevisionEntryHtmlAsync(upstream.SiteId, userId, ct);
-                carried.Add(await SaveQuickCreationTextAsync(userId, $"{source.Kind}/{source.StoreId}/{source.Id}", TrimOptional(source.Title, 150) ?? "来源正文", text, "doc", ct));
+                carried.Add(await SaveQuickCreationSourceAsync(userId, source, text, ct));
             }
             catch (KeyNotFoundException) { return QuickCreationError("上一步的网页刚刚被删除，刷新后再开始"); }
             catch (InvalidOperationException error) { return QuickCreationError(error.Message); }
@@ -1132,10 +1131,29 @@ public sealed partial class DesignArtifactsController
             if (!FitsQuickCreationNoteTransfer(notes))
                 return QuickCreationNoteTransferExceeded();
         }
+        var attachments = run.UploadedSources?.Select(item => item.AttachmentId).ToList();
+        if (!resume && QuickCreationSiteText.NeedsRepair(run))
+        {
+            var source = run.QuickCreation.Source!;
+            string text;
+            try
+            {
+                var entry = await _sites.GetRevisionEntryHtmlAsync(source.Id, run.UserId, ct);
+                text = QuickCreationSiteText.Repair(run, entry);
+            }
+            catch (KeyNotFoundException) { return QuickCreationError("已无法读取来源网页，请在快速创作里上传原稿再生成视频。"); }
+            catch (InvalidOperationException error) { return QuickCreationError(error.Message); }
+            if (text != run.UploadedSources![0].Content)
+            {
+                var attachment = await SaveQuickCreationSourceAsync(run.UserId, source, text, ct);
+                attachments = [attachment];
+                run.QuickCreation.AttachmentIds = [attachment];
+            }
+        }
         return await CreateRunCoreAsync(new CreateDesignArtifactRunRequest
         {
             ArtifactType = run.ArtifactType, Instruction = run.Instruction, Title = run.Title,
-            AttachmentIds = run.UploadedSources?.Select(item => item.AttachmentId).ToList(),
+            AttachmentIds = attachments,
             DestinationTeamId = run.DestinationTeamId,
         }, run.QuickCreation, run.ReferenceImages, run.DesignDirection, retryOfRunId: run.Id, resumeFilm: revisionParent ?? (resume ? run : null),
             retryFilmScene: revisionParent == null ? retryFilmScene : null, quickCreationNotes: notes, emergenceWorkId: run.EmergenceWorkId);
@@ -1170,6 +1188,10 @@ public sealed partial class DesignArtifactsController
     }
 
     /// <summary>服务端自己读到的正文存成一份资料。同样的内容只有一份，重试和续做都按编号找回它</summary>
+    private Task<string> SaveQuickCreationSourceAsync(string userId, QuickCreationSource source, string text, CancellationToken ct) =>
+        SaveQuickCreationTextAsync(userId, $"{source.Kind}/{source.StoreId}/{source.Id}", TrimOptional(source.Title, 150) ?? "来源正文",
+            text, source.Kind == "kb-entry" ? "kb" : "doc", ct);
+
     private async Task<string> SaveQuickCreationTextAsync(string userId, string identity, string title, string text, string kind, CancellationToken ct)
     {
         var bytes = Encoding.UTF8.GetBytes(text);
