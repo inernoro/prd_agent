@@ -2247,6 +2247,23 @@ config.storageInstanceId = await restoreWithPools({
     return stateService.ensureStorageInstanceId(config.storageInstanceId);
   },
 });
+// 必须先读取已落盘的全局配置。文件预读和后续写入共享同一个最终目录，
+// 其他服务仍在原有位置才应用目录覆盖。
+const customEnv = stateService.getCustomEnv();
+const uptimeConfig = uptimeConfigFromEnv(config.repoRoot, customEnv.CDS_REPO_ROOT);
+async function prepareUptimeHistory() {
+  if (config.mode === 'executor') return;
+  const started = performance.now();
+  const result = await UptimeMonitorService.prepareHistory(uptimeConfig);
+  logStartupStage('uptime-history-restore', started);
+  return result;
+}
+
+// 工作池和状态库都已就绪。分片主控可在初始化诊断与认证时预读独立文件。
+// 提前观察拒绝，避免后续模块初始化期间出现未处理拒绝。接管前等待下方同一个 promise，错误仍会传播。
+const preloadedHistory = rawStorageMode === 'mongo-split' ? prepareUptimeHistory() : undefined;
+void preloadedHistory?.catch(() => {});
+
 const acceptanceResourceRoot = path.resolve(process.env.CDS_RESOURCE_ROOT || '/var/lib/cds-resource-lifecycle');
 const ownedResourceLifecycle = new OwnedResourceLifecycle({ shell, instanceId: config.storageInstanceId,
   journal: stateService.resourceRetirementJournal(config.storageInstanceId, 'tasks'),
@@ -2625,7 +2642,6 @@ logStartupStage('auth-store', authStartedAt);
 // ── Apply custom env overrides to config ──
 // Users set these in CDS custom env vars (UI),
 // but config.ts only reads process.env at startup. Merge them here.
-const customEnv = stateService.getCustomEnv();
 if (customEnv.ROOT_DOMAINS && !config.rootDomains?.length) config.rootDomains = parseCsv(customEnv.ROOT_DOMAINS);
 if (customEnv.SWITCH_DOMAIN && !config.switchDomain) config.switchDomain = customEnv.SWITCH_DOMAIN;
 if (customEnv.MAIN_DOMAIN && !config.mainDomain) config.mainDomain = customEnv.MAIN_DOMAIN;
@@ -2818,18 +2834,9 @@ async function detectWorkloadCgroup() {
   return result;
 }
 
-const uptimeConfig = uptimeConfigFromEnv(config.repoRoot);
-async function prepareUptimeHistory() {
-  if (config.mode === 'executor') return;
-  const started = performance.now();
-  const result = await UptimeMonitorService.prepareHistory(uptimeConfig);
-  logStartupStage('uptime-history-restore', started);
-  return result;
-}
-
-// 读取历史和探测 cgroup 不依赖静态站点，在恢复站点期间即可启动。全部结束后才接管监听。
+// 复用预读，非分片模式仍与运行态恢复并行。所有恢复完成后才允许接管。
 const [memoryRecovery, cg, preparedHistory] = await Promise.all([
-  recoverReservations(), detectWorkloadCgroup(), prepareUptimeHistory(),
+  recoverReservations(), detectWorkloadCgroup(), preloadedHistory ?? prepareUptimeHistory(),
 ]);
 if (memoryRecovery.confirmedFinished || memoryRecovery.retained) console.log(
   `  [deployment-memory] 批量核验已结束 ${memoryRecovery.confirmedFinished} 项历史预约，恢复 ${memoryRecovery.retained} 项待确认预约`,
