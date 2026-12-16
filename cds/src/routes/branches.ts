@@ -7928,7 +7928,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
       }
     }
     const prefix = service.id.toUpperCase().replace(/-/g, '_');
-    const isPrimaryRedis = service.id === 'redis' || service.basePresetId === 'redis' || service.containerName === 'cds-infra-redis';
+    const isPrimaryRedis = service.id === 'redis' || service.containerName === 'cds-infra-redis';
 
     const rawUser = (
       env.REDIS_USERNAME
@@ -7942,11 +7942,11 @@ export function createBranchRouter(deps: RouterDeps): Router {
     const directPw = env.REDIS_PASSWORD || env.REDIS_PASS || env.REDISCLI_AUTH || '';
     if (directPw) return { user, password: directPw };
 
-    const prefixPw = vars[`CDS_${prefix}_PASSWORD`] || '';
-    if (prefixPw) return { user, password: prefixPw };
-
     const fromCmd = extractRedisCommandPassword(service.command, vars);
     if (fromCmd) return { user, password: fromCmd };
+
+    const prefixPw = vars[`CDS_${prefix}_PASSWORD`] || '';
+    if (prefixPw) return { user, password: prefixPw };
 
     if (isPrimaryRedis) {
       const fromVars = vars.CDS_REDIS_PASSWORD || vars.REDIS_PASSWORD || extractPasswordFromRedisConnectionVars(vars, service);
@@ -8306,8 +8306,8 @@ export function createBranchRouter(deps: RouterDeps): Router {
     const isNonPayloadCommand = REDIS_NON_PAYLOAD_VERBS.has(verb);
     const configured = redisCredentials(service, branch);
     const cached = inspectedRedisCredentials.get(containerName);
-    let user = configured.user || cached?.user || '';
-    let password = configured.password || cached?.password || '';
+    let user = cached ? cached.user : configured.user;
+    let password = cached ? (cached.password || configured.password) : configured.password;
     const executeOnce = async (u: string, pw: string) => {
       const cliArgs = u ? ['--user', u, '--raw', ...args] : ['--raw', ...args];
       const invocation = buildSecureRedisDockerInvocation(containerName, cliArgs, pw);
@@ -8323,16 +8323,12 @@ export function createBranchRouter(deps: RouterDeps): Router {
       && /^(?:NOAUTH|WRONGPASS|ERR invalid password|ERR operation not permitted)\b/i.test((result.stdout || result.stderr || '').trim())
     ) {
       const live = await inspectLiveRedisContainerCredentials(containerName, true);
-      const nextUser = live.user || user;
+      const nextUser = live.user;
       const nextPw = live.password || password;
       if (nextPw && (nextPw !== password || nextUser !== user)) {
         user = nextUser;
         password = nextPw;
         result = await executeOnce(user, password);
-      } else if (user && /^(?:WRONGPASS)\b/i.test((result.stdout || result.stderr || '').trim())) {
-        // 若容器实际未启用该 ACL 用户名而仅启用了默认口令，回退 default 再试一次
-        user = '';
-        result = await executeOnce('', password);
       }
     }
     const output = maskTextSecrets((result.stdout || '').trim(), [password]);

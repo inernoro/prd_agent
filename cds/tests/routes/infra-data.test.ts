@@ -127,6 +127,14 @@ describe('infra-data buildInfraDataExec', () => {
       'PING',
     );
     expect(defaultUser.argv).not.toContain('--user');
+
+    const cmdBeatsFallback = buildInfraDataExec(
+      svc('redis:7', {}, { id: 'redis', command: ['redis-server', '--requirepass', 'actual-cmd-pw'] } as Partial<InfraService>),
+      'query',
+      'PING',
+      { CDS_REDIS_PASSWORD: 'stale-fallback-pw' },
+    );
+    expect(cmdBeatsFallback.secretValues).toEqual(['actual-cmd-pw']);
   });
 
   it('clickhouse uses --multiquery + credentials', () => {

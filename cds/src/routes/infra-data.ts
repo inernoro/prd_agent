@@ -181,7 +181,7 @@ export function buildInfraDataExec(
     const prefix = svc.id.toUpperCase().replace(/-/g, '_');
     const rawUser = (env.REDIS_USERNAME || env.REDIS_USER || cdsVars?.[`CDS_${prefix}_USER`] || (svc.id === 'redis' ? cdsVars?.CDS_REDIS_USER : '') || '').trim();
     const cliArgs = rawUser && rawUser !== 'default' ? ['--user', rawUser] : [];
-    const pw = env.REDIS_PASSWORD || env.REDIS_PASS || env.REDISCLI_AUTH || cdsVars?.[`CDS_${prefix}_PASSWORD`] || (svc.id === 'redis' ? cdsVars?.CDS_REDIS_PASSWORD : '') || extractRedisCommandPassword(svc.command, cdsVars) || '';
+    const pw = env.REDIS_PASSWORD || env.REDIS_PASS || env.REDISCLI_AUTH || extractRedisCommandPassword(svc.command, cdsVars) || cdsVars?.[`CDS_${prefix}_PASSWORD`] || (svc.id === 'redis' ? cdsVars?.CDS_REDIS_PASSWORD : '') || '';
     const invocation = buildSecureRedisDockerInvocation(c, cliArgs, pw);
     return {
       kind,
