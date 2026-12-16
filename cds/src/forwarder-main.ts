@@ -68,6 +68,10 @@ let routesLoadedAt: number = 0;
 let routesError: string | null = null;
 
 const MASTER_PASSTHROUGH_HOST = process.env.CDS_MASTER_PASSTHROUGH_HOST ?? '127.0.0.1';
+const identityPanelPort = process.env.CDS_FORWARDER_IDENTITY_PORT ? Number(process.env.CDS_FORWARDER_IDENTITY_PORT) : undefined;
+if (identityPanelPort !== undefined && (!Number.isInteger(identityPanelPort) || identityPanelPort < 1 || identityPanelPort > 65535)) {
+  throw new Error('invalid CDS_FORWARDER_IDENTITY_PORT');
+}
 const MASTER_PASSTHROUGH_PORT = Number.parseInt(
   process.env.CDS_MASTER_PASSTHROUGH_PORT ?? process.env.CDS_MASTER_PORT ?? '9900',
   10,
@@ -90,6 +94,7 @@ const proxy = new ProxyHandler({
   replicaHealth,
   masterPassthroughHost: MASTER_PASSTHROUGH_HOST,
   masterPassthroughPort: MASTER_PASSTHROUGH_PORT,
+  identityPanelPort,
   unknownHostFallbackHost: FALLBACK_PORT > 0 ? FALLBACK_HOST : undefined,
   unknownHostFallbackPort: FALLBACK_PORT > 0 ? FALLBACK_PORT : undefined,
   waitingPageHtml: buildForwarderWaitingPageHtml(),

@@ -3,6 +3,8 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { setTimeout as delay } from 'node:timers/promises';
+import { MongoNetworkError, MongoServerError, MongoServerSelectionError } from 'mongodb';
 import express from 'express';
 import { toPublicUser } from './domain/auth.js';
 import type { RouteRecord } from './forwarder/types.js';
@@ -70,10 +72,29 @@ function replicaConfig(options: ReplicaOptions) {
   return { issuer, empty, cluster, config };
 }
 
+/** Election or replication catch-up can outlast the driver's first selection.
+ * No listener opens until a fresh enrollment and quorum check have succeeded. */
+export async function waitForIdentityDatabase<T>(check: () => Promise<T>, sleep = (ms: number) => delay(ms)): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try { return await check(); }
+    catch (error) {
+      const transient = error instanceof MongoServerSelectionError || error instanceof MongoNetworkError
+        || (error instanceof MongoServerError && (error.hasErrorLabel('TransientTransactionError')
+          || [50, 64, 91, 189, 10107, 11602, 13435].includes(Number(error.code))));
+      if (!transient || attempt >= 8) throw error;
+      console.warn('身份库暂未就绪，等待选举或连接恢复后重新校验。');
+      await sleep(Math.min(1000 * 2 ** attempt, 5000));
+    }
+  }
+}
+
 export async function createIdentityReplica(quorum: IdentityQuorum, options: ReplicaOptions): Promise<express.Express> {
   const { issuer, empty, cluster, config } = replicaConfig(options);
-  const db = await quorum.connect();
-  await quorum.read(config, issuer.origin);
+  const db = await waitForIdentityDatabase(async () => {
+    const database = await quorum.connect();
+    await quorum.read(config, issuer.origin);
+    return database;
+  });
   const store = new MongoAuthStore(RealAuthMongoHandle.fromConnectedDatabase(db));
   if (!store.oidcArtifacts) throw new Error('identity_replica_storage');
   const sessionTtlMs = Math.min(90, Math.max(1, Number(process.env.CDS_SESSION_TTL_DAYS) || 7)) * 86400000;

@@ -710,6 +710,33 @@ describe('ProxyHandler — unknown host fallback to master', () => {
 });
 
 describe('ProxyHandler — /_cds/api/* passthrough', () => {
+  it('splits the two public panel lookups from local branch data and never forwards client scope', async () => {
+    const master = await startUpstream((req, res) => res.end('control:' + req.url));
+    const identity = await startUpstream((req, res) => {
+      const headers = req.headers;
+      res.end(JSON.stringify([req.url, headers['x-cds-internal'], headers['x-cds-source-host'],
+        headers['x-cds-source-branch-id'], headers['x-cds-source-project-id'], headers.cookie, headers.authorization,
+        headers['x-cds-version-dispatch']]));
+    });
+    upstreams.push(master, identity);
+    const fwd = await startForwarder(() => ({ _id: 'a', host: 'demo.miduo.org', upstreamPort: 80, weight: 1, branchId: 'actual' }),
+      { masterPassthroughPort: master.port, identityPanelPort: identity.port });
+    forwarders.push(fwd);
+    const get = (path: string, method = 'GET') => clientReq(fwd.port, { path: '/_cds/api/' + path, method, headers: {
+      'x-cds-source-project-id': 'foreign', 'x-cds-source-branch-id': 'foreign', cookie: 'example', authorization: 'example',
+      'x-cds-version-dispatch': 'unused',
+    } });
+    for (const panel of ['status', 'start?returnUrl=%2F']) {
+      const url = 'hosted-sso/panel/' + panel;
+      expect((await get(url)).body).toEqual(JSON.stringify(['/api/' + url, '1', 'demo.miduo.org', 'actual', null, null, null, null]));
+    }
+    for (const path of ['branches?branch=actual', 'branches/stream?branch=actual', 'hosted-sso/panel/session',
+      'hosted-sso/panel/status/extra', 'auth/login', 'projects']) {
+      expect((await get(path)).body).toBe('control:/api/' + path);
+    }
+    expect((await get('hosted-sso/panel/status', 'POST')).body).toBe('control:/api/hosted-sso/panel/status');
+  });
+
   it('Bugbot Low (PR #541): /_cds/* passthrough 不 mutate req.url(共享对象洁净 + 日志显示原始 path)', async () => {
     const master = await startUpstream((_req, res) => {
       res.writeHead(200);

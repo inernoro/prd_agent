@@ -3,7 +3,24 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { assertSeal, checkTopology, IdentityQuorum, membershipDigest, type Authority } from '../../src/services/identity-quorum.js';
-import { dashboardUrl, identityEndpoint, publishedRoutes } from '../../src/identity-main.js';
+import { dashboardUrl, identityEndpoint, publishedRoutes, waitForIdentityDatabase } from '../../src/identity-main.js';
+import { MongoNetworkError } from 'mongodb';
+
+it('rechecks the database after a connection failure but never retries an invalid enrollment', async () => {
+  let attempts = 0;
+  const delays: number[] = [];
+  const sleep = async (ms: number) => { delays.push(ms); };
+  await expect(waitForIdentityDatabase(async () => {
+    if (++attempts < 3) throw new MongoNetworkError('connection closed');
+    return 'verified';
+  }, sleep)).resolves.toBe('verified');
+  await expect(waitForIdentityDatabase(async () => { throw new Error('identity_replica_unenrolled'); }, sleep))
+    .rejects.toThrow('identity_replica_unenrolled');
+  expect(delays).toEqual([1000, 2000]);
+  await expect(waitForIdentityDatabase(async () => { throw new MongoNetworkError('offline'); }, sleep))
+    .rejects.toThrow('offline');
+  expect(delays.slice(2)).toEqual([1000, 2000, 4000, 5000, 5000, 5000, 5000, 5000]);
+});
 
 const origin = 'https://cds.example.test';
 const authority: Authority = {

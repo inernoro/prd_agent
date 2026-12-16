@@ -9,6 +9,9 @@ import { createHash, randomUUID } from 'node:crypto';
 import { createServer } from '../../src/server.js';
 import { ClusterIdentityService, parseClusterIdentityConfig } from '../../src/services/cluster-identity.js';
 import { StateService } from '../../src/services/state.js';
+import { widgetProof, widgetProofHeader } from '../../src/forwarder/widget-proof.js';
+import { branchEvents } from '../../src/services/branch-events.js';
+import type { RouteRecord } from '../../src/forwarder/types.js';
 import { MockShellExecutor } from '../../src/services/shell-executor.js';
 import { WorktreeService } from '../../src/services/worktree.js';
 import { flushAllJsonStateStores } from '../../src/infra/state-store/json-backing-store.js';
@@ -39,12 +42,13 @@ async function node(name: string, username: string, password: string) {
   const shell = new MockShellExecutor();
   const config: CdsConfig = { repoRoot: dir, worktreeBase: path.join(dir, 'worktrees'), masterPort: 9900, workerPort: 5500,
     dockerNetwork: 'fixture', portStart: 10001, sharedEnv: {}, jwt: { secret: 'fixture', issuer: 'fixture' }, mode: 'standalone', executorPort: 9901 };
-  const app = createServer({ stateService: state, shell, config, serverEventLogStore: sink,
+  const routes: RouteRecord[] = [];
+  const app = createServer({ stateService: state, shell, config, serverEventLogStore: sink, getPublishedRoutes: () => routes,
     worktreeService: new WorktreeService(shell, dir), containerService: {} as any,
     proxyService: { getProxyLog: () => [], setOnProxyLog() {}, handleSwitchFromExpress() {} } as any, bridgeService: {} as any });
   const server = http.createServer(app);
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve)); servers.push(server);
-  return { state, app, server, dir, sink, eventFile, url: `http://127.0.0.1:${(server.address() as { port: number }).port}` };
+  return { state, app, server, dir, sink, eventFile, routes, url: `http://127.0.0.1:${(server.address() as { port: number }).port}` };
 }
 async function request(n: Node, route: string, key?: string, method = 'GET', body?: unknown, cookie?: string, accept = 'application/json') {
   const response = await fetch(n.url + route, { method, redirect: 'manual', headers: { Accept: accept,
@@ -85,6 +89,44 @@ describe('cluster identity through two real HTTP control planes', () => {
   afterEach(async () => {
     for (const s of servers) if (s.listening) { s.closeAllConnections(); await new Promise<void>(resolve => s.close(() => resolve())); }
     await flushAllJsonStateStores(); vi.restoreAllMocks(); vi.unstubAllEnvs(); fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  it('limits a signed member badge to delivery facts and change notifications for one published branch', async () => {
+    vi.stubEnv('CDS_WIDGET_STATUS_KEY', 'w'.repeat(44));
+    const id = 'preview-a', host = 'a.example.test', sha = 'a'.repeat(40);
+    member.routes.push({ _id: 'r', host, branchId: id, weight: 100, upstreamPort: 8100 });
+    member.state.addBranch({ id, projectId: 'local-a', branch: 'main', status: 'running', worktreePath: '/private/source',
+      githubCommitSha: sha, createdAt: new Date().toISOString(), services: {
+        web: { profileId: 'web', containerName: 'private-service', hostPort: 8100, status: 'running', deployedImage: 'registry/web:sha-' + sha },
+      } });
+    const list = '/api/branches?branch=' + id;
+    const stream = '/api/branches/stream?branch=' + id;
+    const read = (url: string, signed = url, time = Date.now()) => fetch(member.url + url, { headers: {
+      'x-cds-internal': '1', 'x-cds-source-host': host, 'x-cds-source-branch-id': id,
+      [widgetProofHeader]: widgetProof(host, id, signed, time) || 'invalid',
+    } });
+    const response = await read(list);
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body.branches).toMatchObject([{ id, projectId: 'local-a', runningCommitSha: sha }]);
+    expect(JSON.stringify(body)).not.toMatch(/private|services|worktreePath/);
+    expect((await read(list + 'x')).status).toBe(403);
+    expect((await read(list, list, Date.now() - 61_000)).status).toBe(403);
+    expect((await read(stream, list)).status).toBe(403);
+    expect((await read('/api/projects', list)).status).toBe(403);
+    expect((await request(member, list)).status).toBe(401);
+    const events = await read(stream);
+    expect(events.status).toBe(200);
+    const reader = events.body!.getReader();
+    try {
+      expect(Buffer.from((await reader.read()).value!).toString()).toContain('event: snapshot');
+      branchEvents.emitEvent({ type: 'branch.updated', payload: { branchId: id, projectId: 'local-a', patch: {}, ts: new Date().toISOString() } });
+      expect(Buffer.from((await reader.read()).value!).toString()).toBe('event: snapshot\ndata: {}\n\n');
+      member.routes[0].weight = 0;
+      expect((await read(list)).status).toBe(403);
+      branchEvents.emitEvent({ type: 'branch.updated', payload: { branchId: id, projectId: 'local-a', patch: {}, ts: new Date().toISOString() } });
+      expect((await reader.read()).done).toBe(true);
+    } finally { await reader.cancel(); }
   });
 
   it('recognizes only registered, top-level handoff documents and never a password submission', async () => {

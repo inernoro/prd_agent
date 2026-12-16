@@ -1,5 +1,7 @@
 import type { BranchLifecycleService } from './services/branch-lifecycle.js';
 import { createBranchLifecycleRouter } from './routes/branch-lifecycle.js';
+import { serveMemberWidget } from './services/member-widget.js';
+import { MemberVersionDispatch, versionDispatchHeader } from './services/member-version-dispatch.js';
 import { lifecycleStopGate } from './services/branch-lifecycle.js';
 import { CodeReviewUserKeys } from './services/code-review-user-keys.js';
 import { createInstanceCatalogRouter } from './routes/instance-catalog.js';
@@ -3598,7 +3600,15 @@ export function createServer(deps: ServerDeps): express.Express {
     res.locals.cdsSuppressRequestBodyLog = true;
     clusterIdentity.exchange(req, res);
   });
+  const memberVersions = new MemberVersionDispatch();
   app.use((req, res, next) => {
+    if (req.get(versionDispatchHeader)) {
+      const caller = memberVersions.consume(req, clusterIdentity.getConfig());
+      if (!caller) { res.sendStatus(403); return; }
+      void clusterIdentity.authenticate(req, res, caller).then(handled => { if (!handled) next(); }).catch(next);
+      return;
+    }
+    if (serveMemberWidget(req, res, clusterIdentity, deps.stateService, deploymentRunService, deps.getPublishedRoutes)) return;
     if (clusterIdentity.getConfig()?.role !== 'member'
       || isPublicAccessRequestRoute(req.method, req.path)
       || req.path === '/' || req.path === '/healthz' || req.path === '/api/instance-mode'
@@ -6659,15 +6669,21 @@ export function createServer(deps: ServerDeps): express.Express {
   const dispatchVersion = async (
     version: import('./types.js').DeploymentVersion,
     trigger: 'manual' | 'rollback',
+    caller: express.Request,
   ): Promise<import('./routes/deployment-versions.js').VersionDispatchResult> => {
+    const config = clusterIdentity.getConfig();
+    const link = config?.role === 'member' ? memberVersions.begin(caller, config, version) : undefined;
+    if ((config?.role === 'member' || trustedClusterIdentity(caller)) && !link) {
+      return { accepted: false, status: 403 };
+    }
     try {
       const upstream = await fetch(
         `http://127.0.0.1:${deps.config.masterPort}/api/branches/${encodeURIComponent(version.branchId)}/deploy`,
         {
-          method: 'POST',
+          method: 'POST', redirect: 'error',
           headers: {
             'Content-Type': 'application/json',
-            'X-CDS-Internal': '1',
+            ...(link ? { [versionDispatchHeader]: link.id } : { 'X-CDS-Internal': '1' }),
             'X-CDS-Trigger': trigger === 'rollback' ? 'system' : 'manual',
             'X-CDS-Source-Project-Id': version.projectId,
             'X-CDS-Source-Branch-Id': version.branchId,
@@ -6684,6 +6700,8 @@ export function createServer(deps: ServerDeps): express.Express {
       return { accepted: false, status: upstream.status, error };
     } catch (err) {
       return { accepted: false, status: 503, error: (err as Error).message };
+    } finally {
+      link?.release();
     }
   };
 

@@ -405,10 +405,12 @@ export class ClusterIdentityService {
     }
     next();
   }
-  async authenticate(req: Request, res: Response): Promise<boolean> {
+  async authenticate(req: Request, res: Response, caller: Request = req): Promise<boolean> {
     if (this.config?.role !== 'member') return false;
     try {
-      const reply = await this.call(req, '/api/cluster/identity/resolve', { method: req.method, path: req.url });
+      // A member may dispatch a version on behalf of an already verified caller.
+      // Always ask the authority again about the actual destination operation.
+      const reply = await this.call(caller, '/api/cluster/identity/resolve', { method: req.method, path: req.url });
       if (reply.status !== 200) {
         const browserEntry = !/^\/api\//i.test(req.path) || req.path === CDS_MAP_CONNECTION_PATH + '/authorize';
         if (reply.status === 401 && req.method === 'GET' && browserEntry && req.accepts('html')) {
