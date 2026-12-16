@@ -304,6 +304,8 @@
   --text-primary: #f7f7fb;
   --text-secondary: rgba(247, 247, 251, 0.88);
   --text-muted: rgba(247, 247, 251, 0.76);
+  --fresh-bg: rgba(34, 197, 94, 0.12);
+  --fresh-text: rgba(74, 222, 128, 0.95);
 
   /* Markdown 代码块 / 行内代码：正文阅读区唯一的等宽块，必须跟着主题翻面。
      浅色纸面上摆黑底白字的代码框曾是「文档样式混乱」的头号来源（2026-07-31）。 */
@@ -810,7 +812,7 @@
 /* 浅色模式是全站 token 的唯一覆盖层。运行时只设置 data-theme，不写颜色。 */
 [data-theme="light"] {
   /* 移动首页 · 山野手作 */
-  --mh-bg: #faf9f6;
+  --mh-bg: var(--bg-paper);
   --mh-paper: var(--bg-site-card);
   --mh-ink: #272723;
   --mh-muted: #746f69;
@@ -850,13 +852,13 @@
 
 
   /* ── 设计稿规格 token · 浅色档（暖纸）。与深色档同批双写，见 :root 同名注释 ── */
-  --text-tertiary: rgba(15, 23, 42, 0.70);
-  --text-disabled: rgba(15, 23, 42, 0.45);
+  --text-tertiary: rgba(32, 38, 31, 0.70);
+  --text-disabled: rgba(32, 38, 31, 0.45);
   --bg-rail: #EFEEEC;
-  --bg-well: #ECEBE9;
+  --bg-well: var(--bg-base);
   --bg-toolbar: #F9F8F7;
-  --bg-row: #FDFCFB;
-  --bg-site-card: #FEFEFD;
+  --bg-row: var(--bg-card);
+  --bg-site-card: var(--bg-card);
   --segment-selected-bg: #FFFFFE;
   --border-control: rgba(26, 26, 31, 0.14);
   --border-strong: rgba(26, 26, 31, 0.28);
@@ -887,18 +889,19 @@
   --info-action-border: rgba(29, 78, 216, 0.45);
   color-scheme: light;
 
-  --bg-base: #ECEBE9;
-  --bg-elevated: #E8E7E5;
-  /* 浅色是近白的中性纸：页面浅灰白、卡片更白、文字石墨，靠明度拉开层级，不靠米黄。 */
-  --bg-card: #FDFCFB;
+  /* 首页与阅读区用山野白。工作页加深一档，白卡靠底色分组。 */
+  --bg-paper: #FAF9F6;
+  --bg-base: #F1F0EC;
+  --bg-elevated: #EDECE9;
+  --bg-card: #FEFEFD;
   --bg-card-hover: rgba(26, 26, 31, 0.04);
   --bg-input: rgba(26, 26, 31, 0.045);
   --bg-input-hover: rgba(26, 26, 31, 0.07);
   --bg-sunken: #FEFDFC;
 
-  --panel: linear-gradient(180deg, #FDFCFB 0%, #F7F6F4 100%);
-  --panel-solid: #FDFCFB;
-  --reading-bg: linear-gradient(180deg, #FEFDFD 0%, #FDFCFB 100%);
+  --panel: linear-gradient(180deg, var(--bg-card) 0%, var(--bg-paper) 100%);
+  --panel-solid: var(--bg-card);
+  --reading-bg: var(--bg-paper);
   --reading-header-bg: linear-gradient(180deg, rgba(254, 253, 253, 0.88) 0%, rgba(253, 252, 251, 0.82) 100%);
   --reading-border: rgba(28, 28, 30, 0.13);
   --reading-header-border: rgba(28, 28, 30, 0.10);
@@ -922,7 +925,7 @@
   --border-hover: rgba(26, 26, 31, 0.28);
   --border-focus: rgba(63, 93, 69, 0.48);
 
-  /* 卡片是更白的一张纸：靠明度和很轻的落影从页面里分出来，边只留一丝。 */
+  /* 内容卡跟随白卡底色。 */
   --glass-bg-start: var(--bg-card);
   --glass-bg-end: var(--bg-card);
   --glass-border: rgba(26, 26, 31, 0.06);
@@ -976,30 +979,32 @@
 
   /* 浮层在浅色下走暖纸色，且保持近实心 —— 半透明深色叠在纸面上就是「白底浮暗卡」。 */
   --overlay-panel-bg: linear-gradient(180deg, #FEFDFD 0%, #FAF9F7 100%);
-  --overlay-panel-solid: #FDFCFB;
+  --overlay-panel-solid: var(--bg-card);
   --tab-container-bg: rgba(26, 26, 31, 0.06);
   --tooltip-bg: rgba(253, 252, 251, 0.98);
   --tooltip-border: rgba(26, 26, 31, 0.14);
 
   --glass-bg: rgba(253, 252, 251, 0.94);
-  --glass-bg-strong: #FDFCFB;
+  --glass-bg-strong: var(--bg-card);
   --glass-ring: rgba(26, 26, 31, 0.10);
   --glass-shadow: 0 4px 16px rgba(15, 23, 42, 0.08), 0 1px 4px rgba(15, 23, 42, 0.04);
 
   /* 同 themeApplier 管理：嵌套块/列表/表格 —— 浅色下也需覆盖避免白底白字 */
   --nested-block-bg: rgba(26, 26, 31, 0.04);
   --nested-block-border: rgba(26, 26, 31, 0.08);
-  --list-item-bg: rgba(253, 252, 251, 0.88);
+  --list-item-bg: rgba(254, 254, 253, 0.88);
   --list-item-border: rgba(26, 26, 31, 0.08);
   --list-item-hover-bg: rgba(254, 253, 252, 0.96);
   --table-header-bg: rgba(26, 26, 31, 0.04);
   --table-row-border: rgba(26, 26, 31, 0.06);
   --table-row-hover-bg: rgba(26, 26, 31, 0.03);
 
-  /* 文字色加深到 slate-900 色阶,确保米底上达到 WCAG AAA 7:1 对比度 */
-  --text-primary: #0F172A;
-  --text-secondary: rgba(15, 23, 42, 0.90);
-  --text-muted: rgba(15, 23, 42, 0.78);
+  /* 标题、正文和时间在工作页及白卡上共用同一组墨色。 */
+  --text-primary: #20261F;
+  --text-secondary: #323831;
+  --text-muted: #555D55;
+  --fresh-bg: #DEEDDF;
+  --fresh-text: #26543B;
 
   /* 浅色下代码块走「比纸面深一档的暖灰 + 石墨字」，与正文同源，不再是纸上的黑洞。 */
   --code-block-bg: #F7F6F4;
@@ -1079,9 +1084,9 @@
   /* 骨架浅色档：纸上要用**深**的低透明度打底，扫光反过来用近白。 */
   --skeleton-base: rgba(28, 28, 30, 0.075);
   --skeleton-sheen: rgba(255, 255, 255, 0.55);
-  /* 浅色档的玻璃底色 = --bg-elevated #E8E7E5 / --bg-card #FDFCFB 带同一个 0.618。 */
-  --glass-surface: rgba(232, 231, 229, 0.618);
-  --glass-surface-sub: rgba(253, 252, 251, 0.618);
+  /* 玻璃表面与抬升层、卡片同色，透明度保持一致。 */
+  --glass-surface: rgba(237, 236, 233, 0.618);
+  --glass-surface-sub: rgba(254, 254, 253, 0.618);
   --gold-gradient: linear-gradient(135deg, #B7C9B0 0%, #3F5D45 52%, #6E8C6F 100%);
   --selection-bg: rgba(63, 93, 69, 0.10);
   --selection-icon-bg: rgba(63, 93, 69, 0.14);
@@ -1251,7 +1256,7 @@
      周报 Agent / SkillAgentDialog / TemplateManager 等 122 处使用,
      若浅色不覆盖会落到暗色值导致深底浅字。
      设计原则同 --bg-card / --bg-input,不再单独造一套色阶。 */
-  --bg-primary:       #FDFCFB;
+  --bg-primary:       var(--bg-card);
   --bg-secondary:     rgba(15, 23, 42, 0.05);
   --bg-tertiary:      rgba(15, 23, 42, 0.08);
   --border-primary:   rgba(15, 23, 42, 0.14);
@@ -1271,6 +1276,15 @@
  */
 [data-theme="light"][data-material="solid"] {
   --selection-overlay-bg: rgba(254, 253, 253, 0.99);
+}
+
+[data-theme="light"] .kb-store-card h3 {
+  font-weight: 700;
+}
+
+/* 首页外壳和挂到 body 的移动首页弹层共用山野白。 */
+[data-theme="light"] :is(.map-home, .mh-sheet) {
+  --bg-base: var(--bg-paper);
 }
 
 /* 固定暗色可视化表面：容器声明一次，嵌套卡片沿上下文继承。

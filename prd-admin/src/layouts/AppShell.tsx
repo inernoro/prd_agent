@@ -678,7 +678,7 @@ export default function AppShell() {
 
   return (
     <div
-      className={cn('w-full relative overflow-hidden', mobileHome ? 'mh-shell' : 'app-aurora')}
+      className={cn('w-full relative overflow-hidden', isHomePage && 'map-home', mobileHome ? 'mh-shell' : 'app-aurora')}
       style={{
         // 背景走 .app-aurora 类（中性白光 + var(--bg-base) 底），给液态玻璃可折射的深度
         // 移动端：用 dvh 跟随视口（修 iOS Safari 地址栏收缩导致的高度抖动 / 黑带）

@@ -61,6 +61,7 @@ import {
 import { useNavigate, useLocation } from 'react-router-dom';
 import { GlassCard } from '@/components/design/GlassCard';
 import { TabBar } from '@/components/design/TabBar';
+import { useDataTheme } from '@/hooks/useDataTheme';
 import { useIsMobile } from '@/hooks/useBreakpoint';
 import { useReaderChromeStore } from '@/stores/readerChromeStore';
 import { useEdgeToEdgeMain } from '@/hooks/useEdgeToEdgeMain';
@@ -3483,6 +3484,7 @@ export function DocumentStorePage() {
   const navigate = useNavigate();
   const location = useLocation();
   const isMobile = useIsMobile();
+  const theme = useDataTheme();
   const initialDeepLinkRef = useRef(parseDocumentStoreDeepLink(location.search));
   const currentUserId = useAuthStore((s) => s.user?.userId ?? null);
   // 团队 id → 团队名（团队空间「全部」聚合视图给卡片标归属团队用）
@@ -4860,10 +4862,12 @@ export function DocumentStorePage() {
                         {isFresh && (
                           <span
                             className="inline-flex items-center flex-shrink-0 px-1.5 rounded-full text-[9px] font-bold"
-                            style={{ height: 16, lineHeight: '16px', background: 'rgba(34,197,94,0.12)', letterSpacing: '0.3px' }}
+                            style={{ height: 16, lineHeight: '16px', background: 'var(--fresh-bg)', color: 'var(--fresh-text)', letterSpacing: '0.3px' }}
                             title={`今天有更新：${new Date(s.updatedAt).toLocaleString('zh-CN')}`}
                           >
-                            <ShinyText text="NEW" speed={2.4} color="rgba(74,222,128,0.95)" shineColor="rgba(255,255,255,0.95)" spread={120} />
+                            {theme === 'light' ? 'NEW' : (
+                              <ShinyText text="NEW" speed={2.4} color="var(--fresh-text)" shineColor="rgba(255,255,255,0.95)" spread={120} />
+                            )}
                           </span>
                         )}
                         {s.hasActiveShare && (

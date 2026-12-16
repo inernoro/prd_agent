@@ -44,14 +44,17 @@ describe('纸张皮肤', () => {
     expect(offenders, '改用 rounded-* 或 var(--radius-*)').toEqual([]);
   });
 
-  it('浅色是中性的白纸：不发黄，卡片比页面亮', () => {
+  it('首页山野白、工作页浅暖灰，卡片比工作页亮', () => {
     const tokens = readFileSync(resolve(SRC, 'styles/tokens.css'), 'utf8');
     const light = tokens.slice(tokens.indexOf('[data-theme="light"] {'));
     const rgb = (name: string) => {
       const hex = light.match(new RegExp(`--${name}: *#([0-9A-Fa-f]{6});`))![1];
       return [0, 2, 4].map((at) => parseInt(hex.slice(at, at + 2), 16));
     };
-    for (const name of ['bg-base', 'bg-card', 'bg-elevated']) {
+    // 两个页面底色按选定的样张逐通道核对，限制其余表面的偏色。
+    expect(rgb('bg-paper')).toEqual([250, 249, 246]);
+    expect(rgb('bg-base')).toEqual([241, 240, 236]);
+    for (const name of ['bg-card', 'bg-elevated']) {
       const [r, , b] = rgb(name);
       expect(r - b, `--${name} 偏黄`).toBeLessThanOrEqual(4);
     }
