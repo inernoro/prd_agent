@@ -1,6 +1,6 @@
 import http from 'node:http';
 import { describe, expect, it, vi } from 'vitest';
-import { expectedSpaPaths, probeRouteHttp, ReadinessMonitor } from '../../src/services/readiness-monitor.js';
+import { expectedSpaPaths, probeRouteHttp, ReadinessMonitor, RouteProbeTiming } from '../../src/services/readiness-monitor.js';
 import { ObservationExecutionError, OperationExecutionError, OperationSlotsBusyError } from '../../src/services/isolated-shell-executor.js';
 import type { ExecOptions, ExecResult, IShellExecutor } from '../../src/types.js';
 
@@ -120,4 +120,106 @@ describe('深度路由回执', () => {
       await new Promise<void>(resolve => server.close(() => resolve()));
     }
   });
+});
+
+describe('真实回环阶段观测', () => {
+  it.each([200, 503])('分段响应 %i 按响应头判定，写完后才补记回执和诊断的完成耗时', async status => {
+    const tracker = new RouteProbeTiming();
+    let stream!: http.ServerResponse;
+    const server = http.createServer((req, res) => {
+      tracker.observe(req, res);
+      stream = res;
+      res.writeHead(status);
+      res.write('first-private');
+    });
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    try {
+      const address = server.address();
+      if (!address || typeof address === 'string') throw new Error('missing fixture port');
+      const probe = await probeRouteHttp(address.port, '/project-list', tracker);
+      const monitor = new ReadinessMonitor({ exec: async () => success });
+      const docker = await monitor.checkDocker();
+      const ok = status === 200;
+      expect(probe).toMatchObject({ ok, status, outcome: ok ? 'ok' : 'http' });
+      monitor.record({ routesHttp: { ok } }, docker, ok, [probe]);
+      const row = monitor.snapshot().firstDeep!.routes![0];
+      expect(row.stages?.finishedMs).toBeUndefined();
+      expect(probe.stages?.finishedMs).toBeUndefined();
+      const done = new Promise<void>(resolve => stream.once('finish', resolve));
+      stream.end('second-private');
+      await done;
+      expect(probe.stages?.finishedMs).toBeGreaterThanOrEqual(probe.durationMs);
+      expect(row.stages?.finishedMs).toEqual(probe.stages?.finishedMs);
+      expect(row.durationMs).toBe(probe.durationMs);
+      if (!ok) expect(monitor.snapshot().failures[0].routes![0]).toEqual(row);
+      expect(JSON.stringify(monitor.snapshot())).not.toMatch(/private|detail|contentType/);
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    }
+  });
+
+  it('同路径并发关联独立，区分应用未接入、已接入未写回和完成响应', async () => {
+    const tracker = new RouteProbeTiming();
+    let visits = 0;
+    const server = http.createServer((req, res) => {
+      const n = visits++;
+      if (n === 0) return;
+      tracker.observe(req, res);
+      if (n === 1) return;
+      res.writeHead(302, { Location: '/fixture-private' }).end();
+    });
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    try {
+      const address = server.address();
+      if (!address || typeof address === 'string') throw new Error('missing fixture port');
+      const results = await Promise.all(Array.from({ length: 4 }, () =>
+        probeRouteHttp(address.port, '/branch-list', tracker)));
+      expect(results.filter(r => r.ok && r.status === 302)).toHaveLength(2);
+      const timed = results.filter(r => r.outcome === 'timeout');
+      expect(timed).toHaveLength(2);
+      expect(timed.filter(r => r.stages?.enteredMs !== undefined)).toHaveLength(1);
+      for (const r of results) {
+        expect(r.stages).toMatchObject({ assignedMs: expect.any(Number), connectedMs: expect.any(Number), sentMs: expect.any(Number) });
+        if (r.ok) expect(r.stages).toMatchObject({ enteredMs: expect.any(Number), finishedMs: expect.any(Number) });
+        else expect(r.stages).not.toHaveProperty('finishedMs');
+      }
+      const probe = results.find(r => r.ok)!;
+      Object.assign(probe.stages!, { private: 'fixture-private', assignedMs: -1, sentMs: NaN });
+      const monitor = new ReadinessMonitor({ exec: async () => success });
+      const docker = await monitor.checkDocker();
+      monitor.record({ docker, routesHttp: { ok: false } }, docker, false, [probe]);
+      const original = probe.stages!.enteredMs;
+      probe.stages!.enteredMs = 40000;
+      const route = monitor.snapshot().failures[0].routes![0];
+      expect(route.stages?.enteredMs).toEqual(original);
+      expect(route.stages).not.toHaveProperty('assignedMs');
+      expect(route.stages).not.toHaveProperty('sentMs');
+      expect(JSON.stringify(route)).not.toMatch(/private|fixture|headers|detail|contentType|port|address/i);
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    }
+  });
+});
+
+it('首个完成的深度检查保留到进程退出，普通探活不挤掉对照或失败记录', async () => {
+  const monitor = new ReadinessMonitor({ exec: async () => success });
+  const docker = await monitor.checkDocker();
+  for (let i = 0; i < 20; i++) {
+    const ok = i === 0 || i === 19;
+    const checks = expectedSpaPaths.map(path => ({
+      path, ok, status: ok ? 302 : 503, durationMs: 20 + i, contentType: 'private', detail: 'hidden',
+      stages: { assignedMs: 0, enteredMs: i }, outcome: ok ? 'ok' as const : 'http' as const,
+    }));
+    monitor.record({ routesHttp: { ok } }, docker, ok, checks);
+    monitor.record({ docker }, docker, true);
+  }
+  const snapshot = monitor.snapshot();
+  expect(snapshot).toMatchObject({ completed: 40, failed: 18, busy: 0 });
+  expect(snapshot.firstDeep?.routes?.map(r => r.stages?.enteredMs)).toEqual([0, 0, 0, 0]);
+  expect(snapshot.latestDeep?.routes?.map(r => r.stages?.enteredMs)).toEqual([19, 19, 19, 19]);
+  expect(snapshot.failures).toHaveLength(12);
+  expect(snapshot.failures[0].routes?.[0].stages?.enteredMs).toBe(7);
+  expect(JSON.stringify(snapshot)).not.toMatch(/private|hidden|detail|contentType/);
 });

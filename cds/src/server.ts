@@ -136,7 +136,7 @@ import { createCdsSystemTopologyRouter } from './routes/cds-system-topology.js';
 import { ControlTraffic, SignalSampler } from './services/ops-signals.js';
 import { OpsHistory } from './services/ops-history.js';
 import { ExperienceArchive } from './services/experience-archive.js';
-import { ReadinessMonitor, expectedSpaPaths, probeRouteHttp, type RouteCheck } from './services/readiness-monitor.js';
+import { ReadinessMonitor, RouteProbeTiming, expectedSpaPaths, probeRouteHttp, type RouteCheck } from './services/readiness-monitor.js';
 import { createDashboardEntry } from './services/dashboard-entry.js';
 import { createCdsSystemDiagnosticsRouter } from './routes/cds-system-diagnostics.js';
 import { sseConnectionTrackerMiddleware, timeMainThreadSection } from './services/main-thread-diagnostics.js';
@@ -2521,7 +2521,9 @@ export function createServer(deps: ServerDeps): express.Express {
   // The forwarder already strips `/_cds`; direct master traffic must do the
   // same before body parsing/routing, otherwise Express falls through to the
   // React SPA and returns HTML for an API request.
-  app.use((req, _res, next) => {
+  const routeTiming = new RouteProbeTiming();
+  app.use((req, res, next) => {
+    routeTiming.observe(req, res);
     const url = req.url || '';
     if (url === '/_cds/api' || url.startsWith('/_cds/api/')) {
       req.url = url.slice('/_cds'.length) || '/api';
@@ -2755,7 +2757,7 @@ export function createServer(deps: ServerDeps): express.Express {
     if (req.query.probe === 'routes' || req.query.probe === '1') {
       const port = deps.config.masterPort;
       probed = await Promise.all(
-        expectedSpaPaths.map((p) => probeRouteHttp(port, p)),
+        expectedSpaPaths.map((p) => probeRouteHttp(port, p, routeTiming)),
       );
       const probeDetail: Record<string, { ok: boolean; status: number; contentType: string; detail?: string }> = {};
       let probeOk = true;
