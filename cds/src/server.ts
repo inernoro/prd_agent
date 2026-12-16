@@ -136,6 +136,7 @@ import { createCdsSystemTopologyRouter } from './routes/cds-system-topology.js';
 import { ControlTraffic, SignalSampler } from './services/ops-signals.js';
 import { OpsHistory } from './services/ops-history.js';
 import { ExperienceArchive } from './services/experience-archive.js';
+import { ReadinessMonitor } from './services/readiness-monitor.js';
 import { createCdsSystemDiagnosticsRouter } from './routes/cds-system-diagnostics.js';
 import { sseConnectionTrackerMiddleware, timeMainThreadSection } from './services/main-thread-diagnostics.js';
 import { createCdsSystemOffsiteBackupRouter } from './routes/cds-system-offsite-backup.js';
@@ -2710,10 +2711,10 @@ export function createServer(deps: ServerDeps): express.Express {
   //   - (optional, when ?probe=routes) internal HTTP probe of the listening
   //     port confirms each critical route returns 200 + text/html.
   //
-  // Returns 503 with the failing checks JSON-encoded so upstream knows
-  // exactly what's wrong without having to SSH in.
+  // Public failures remain opaque. Owners can inspect bounded failure reasons via main-thread diagnostics.
   // See doc/design.cds.resilience.md Phase 2 + .claude/rules/cds-first-verification.md.
   //
+  const readiness = new ReadinessMonitor(deps.shell);
   app.get('/healthz', async (req, res) => {
     // ?lightweight=1 跳过所有 shell + fs check,只回最轻的 200 ok,
     // 给监控/forwarder 探活用,避免 docker / fs 调用拖慢心跳。
@@ -2752,18 +2753,10 @@ export function createServer(deps: ServerDeps): express.Express {
     };
     // 验收收敛是非核心后台状态；专属端点告警，不将整个控制面摘除。
 
-    // Check 2: docker reachable (use a lightweight `docker version --format` call)
-    try {
-      const result = await deps.shell.exec('docker version --format "{{.Server.Version}}"', { timeout: 3000 });
-      checks.docker = {
-        ok: result.exitCode === 0,
-        detail: result.exitCode === 0 ? result.stdout.trim() : result.stderr.trim(),
-      };
-      if (result.exitCode !== 0) overallOk = false;
-    } catch (err) {
-      checks.docker = { ok: false, detail: (err as Error).message };
-      overallOk = false;
-    }
+    // Check 2: one read-only Docker version probe under the original 3s deadline.
+    const docker = await readiness.checkDocker();
+    checks.docker = { ok: docker.ok, detail: docker.detail };
+    if (!docker.ok) overallOk = false;
 
     // Check 3: React SPA assets present — file-system level. Catches the
     // case where a self-update pulled new dashboard code without rebuilding,
@@ -2857,6 +2850,7 @@ export function createServer(deps: ServerDeps): express.Express {
       checks.controlPlane = { ok: true, detail: `压力快照失败: ${(err as Error).message}` };
     }
 
+    readiness.record(checks, docker, overallOk);
     // 仅无代理转发标识的真实 loopback 启动深探保留故障诊断，公网不能用转发头冒充。
     const localStartupProbe = req.query.probe === 'routes'
       && ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress ?? '')
@@ -6063,7 +6057,7 @@ export function createServer(deps: ServerDeps): express.Express {
   app.use('/api', createCdsSystemDiagnosticsRouter(archive && {
     store: archive,
     currentBuild: async () => (await fs.promises.readFile(path.join(installedWebDist, '.build-sha'), 'utf8')).trim(),
-  }, operations));
+  }, operations, readiness));
   // 离机备份（R2）配置入口，系统级。先实测再落盘、落盘后热生效，见 routes/cds-system-offsite-backup.ts。
   app.use('/api', createCdsSystemOffsiteBackupRouter());
   app.use('/api', createCdsSystemSealedStorageRouter({

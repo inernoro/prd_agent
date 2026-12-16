@@ -8,6 +8,7 @@ import { createCdsSystemDiagnosticsRouter } from '../../src/routes/cds-system-di
 import { recordFullSnapshot, snapshotCallers } from '../../src/services/experience-diagnostics.js';
 import { beginOperationRequest } from '../../src/services/operation-hotspots.js';
 import { recordMainThreadSection, sseConnectionTrackerMiddleware } from '../../src/services/main-thread-diagnostics.js';
+import { ReadinessMonitor } from '../../src/services/readiness-monitor.js';
 import { ReleaseCommitRailReader } from '../../src/services/release-commit-rail.js';
 
 async function call(server: http.Server, method: string, urlPath: string, headers: Record<string, string> = {}, body?: unknown) {
@@ -42,12 +43,18 @@ describe('主线程诊断路由', () => {
       if (req.headers['x-test-project-key']) {
         (req as unknown as { cdsProjectKey: { projectId: string; keyId: string } }).cdsProjectKey = { projectId: 'mdimp', keyId: 'k1' };
       }
+      if (req.headers['x-test-owner']) {
+        Object.assign(req, { cdsUser: { id: 'owner', isSystemOwner: true }, cdsSession: { id: 's2' } });
+      }
       if (req.headers['x-test-member']) {
         Object.assign(req, { cdsUser: { id: 'u1', isSystemOwner: false, username: 'member' }, cdsSession: { id: 's1' } });
       }
       next();
     });
-    app.use('/api', createCdsSystemDiagnosticsRouter());
+    const monitor = new ReadinessMonitor({ exec: async () => { throw new Error('fixture-private'); } });
+    const check = await monitor.checkDocker();
+    monitor.record({ docker: check }, check, false);
+    app.use('/api', createCdsSystemDiagnosticsRouter(undefined, undefined, monitor));
     server = app.listen(0, '127.0.0.1');
     await new Promise<void>((resolve) => server.once('listening', () => resolve()));
   });
@@ -96,6 +103,15 @@ describe('主线程诊断路由', () => {
       caller: ['StateService.save state.ts:10:2', 'trigger server.js:12:7'],
     })]));
     expect(JSON.stringify(res.body.experience)).not.toContain('/home/');
+  });
+
+  it('健康失败阶段仅人类系统所有者可见，混入项目密钥也拒绝', async () => {
+    const path = '/api/cds-system/diagnostics/main-thread';
+    expect((await call(server, 'GET', path)).body).not.toHaveProperty('readiness');
+    const owner = await call(server, 'GET', path, { 'x-test-owner': '1' });
+    expect(owner.body.readiness).toMatchObject({ failed: 1, failures: [{ failed: ['docker'] }] });
+    expect(JSON.stringify(owner.body)).not.toContain('fixture-private');
+    expect((await call(server, 'GET', path, { 'x-test-owner': '1', 'x-test-project-key': '1' })).status).toBe(403);
   });
 
   it('项目级 Key 不能读也不能采样', async () => {

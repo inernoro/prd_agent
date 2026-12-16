@@ -32,6 +32,7 @@ import type { OpsHistory } from '../services/ops-history.js';
 import type { ExperienceArchive } from '../services/experience-archive.js';
 import { experienceTrace, parseEvidence, type EvidenceInput } from '../shared/experience-diagnostics.js';
 import { isAuthenticatedHuman, isHumanSystemOwner, verifiedHumanAccountId } from '../services/human-auth.js';
+import type { ReadinessMonitor } from '../services/readiness-monitor.js';
 import { planningPressure } from '../services/planning-pressure.js';
 import { collectBrowserExperience, getExperienceSamples } from '../services/experience-diagnostics.js';
 
@@ -83,7 +84,8 @@ interface BrowserArchive {
 }
 
 export function createCdsSystemDiagnosticsRouter(archive?: BrowserArchive,
-  operations?: Pick<OpsHistory,'trend' | 'events' | 'visits'>): Router {
+  operations?: Pick<OpsHistory,'trend' | 'events' | 'visits'>,
+  readiness?: Pick<ReadinessMonitor, 'snapshot'>): Router {
   // Limit storage pressure without allowing one noisy tab to exhaust every user's quota.
   const perAccount = new Map<string, number>();
   let minute = 0;
@@ -140,6 +142,7 @@ export function createCdsSystemDiagnosticsRouter(archive?: BrowserArchive,
 
   router.get('/cds-system/diagnostics/main-thread', (req, res) => {
     if (denySystemScope(req, res)) return;
+    res.set('Cache-Control', 'private, no-store');
     const mem = process.memoryUsage();
     const cores = (typeof os.availableParallelism === 'function' ? os.availableParallelism() : os.cpus().length) || 1;
     res.json({
@@ -148,6 +151,7 @@ export function createCdsSystemDiagnosticsRouter(archive?: BrowserArchive,
       mainThread: getMainThreadDiagnostics(),
       experience: getExperienceSamples(),
       planning: { ...planningPressure },
+      readiness: isHumanSystemOwner(req) ? readiness?.snapshot() : undefined,
       process: {
         pid: process.pid,
         uptimeSec: Math.round(process.uptime()),
