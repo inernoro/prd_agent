@@ -13,7 +13,7 @@ import { requestArtifactWaitRefresh } from './services/artifact-admission-wait.j
 import { createArtifactReceiptCheck } from './services/artifact-workflow-receipts.js';
 import { AlarmRelay, registerAlarmRelayRoutes } from './services/alarm-relay.js';
 import { identityForAlarm } from './services/alarm-identity.js';
-import { resumeMaintenanceDeploys, unresolvedWebhookDispatches } from './services/webhook-maintenance-retry.js';
+import { resumeMaintenanceDeploys, saveDispatchBranch, unresolvedWebhookDispatches } from './services/webhook-maintenance-retry.js';
 import { isSelfUpdateDraining } from './services/deploy-drain.js';
 import { defaultLocalhostDeploy } from './routes/github-webhook.js';
 import http from 'node:http';
@@ -1894,7 +1894,7 @@ function dispatchRecoveredWebhookDeploys(
     // 治幽灵：age 锚点用「首次」派发时间，重试不刷新它；老数据缺失时补一次。
     if (!branch.deployDispatchFirstAt) branch.deployDispatchFirstAt = result.dispatchAt;
     branch.deployDispatchRetryCount = (branch.deployDispatchRetryCount || 0) + 1;
-    state.save();
+    saveDispatchBranch(state, branch.id);
 
     store?.record({
       category: 'system',
@@ -1936,7 +1936,7 @@ function dispatchRecoveredWebhookDeploys(
       if (response.ok) {
         if (fresh && fresh.lastDeployDispatchAt === retryAt) {
           fresh.lastDeployDispatchStatus = 'accepted';
-          state.save();
+          saveDispatchBranch(state, fresh.id);
         }
         const reader = response.body?.getReader();
         if (!reader) return;
@@ -1952,7 +1952,7 @@ function dispatchRecoveredWebhookDeploys(
       if (fresh && fresh.lastDeployDispatchAt === retryAt) {
         fresh.lastDeployDispatchStatus = 'failed';
         fresh.lastDeployDispatchError = (err as Error).message;
-        state.save();
+        saveDispatchBranch(state, fresh.id);
       }
       store?.record({
         category: 'system',

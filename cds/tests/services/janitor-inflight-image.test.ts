@@ -32,7 +32,15 @@ describe('部署已受理而尚无容器时的镜像保护', () => {
       { listImages: async () => [oldImage, target], listInUseImages: async () => [], removeImage }, undefined,
       () => references);
     await janitor.sweep(); expect(removeImage).not.toHaveBeenCalled();
+    const saves = vi.spyOn(state, 'save');
     references = []; await janitor.sweep(); expect(removeImage).toHaveBeenCalledWith(target, expect.any(Function));
+    expect(saves).toHaveBeenCalledWith([{ kind: 'global' }]);
+    expect(saves.mock.calls.every(([hints]) => hints?.length)).toBe(true);
+    await state.flush();
+    const reopened = new StateService(path.join(root, 'state.json'));
+    reopened.load();
+    expect(reopened.getImageRetentionCursor()).toBe(target);
+    expect(reopened.getBranch('branch')?.id).toBe('branch');
   });
 
   it('原生引用查询等待期间新增的部署保护在实际rmi派发前复核', async () => {
@@ -106,11 +114,12 @@ describe.skipIf(!nativeDockerAvailable)('真实Docker在途镜像回收', () => 
         undefined, () => ({ totalBytes: 10000, freeBytes: 9000 }), undefined,
         { ...native.imageDocker, listImages: async () => (await native.imageDocker.listImages()).filter(image => image.startsWith(repo + ':')) },
         undefined, () => coordinator.getDeploymentImageReferences((_request, captured) => captured.profiles.map(profile => profile.dockerImage)));
-      await janitor.sweep();
+      const waiting = await janitor.sweep();
+      expect(waiting.imageRetention, waiting.errors.join(' · ')).toBeDefined();
       expect(inspect(target).Id).toBe(imageId); expect(raw).toEqual([]);
       coordinator.cancelBranch('branch', '本次产物等待明确取消');
       const completed = await janitor.sweep();
-      expect(completed.imageRetention?.removed).toEqual([target]);
+      expect(completed.imageRetention?.removed, completed.errors.join(' · ')).toEqual([target]);
       expect(raw).toHaveLength(1); expect(raw[0].exitCode).toBe(0); expect(raw[0].stdout).toContain(target);
       expect(() => inspect(target)).toThrow(); expect(inspect(old).Id).toBe(imageId);
       console.info('::notice title=CDS native image retention::' + JSON.stringify({ nativeImageRetention: { operationId: owner.operationId, imageId, target,

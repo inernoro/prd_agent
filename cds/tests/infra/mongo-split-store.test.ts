@@ -1,3 +1,4 @@
+import { resumeMaintenanceDeploys, SelfUpdateDeferredError } from '../../src/services/webhook-maintenance-retry.js';
 import { stuckDeploySaveHints } from '../../src/services/async-stuck-deploy-reconciler.js';
 import { applyDockerStop, saveBranchStop } from '../../src/services/docker-lifecycle-state.js';
 import { ExecutorRegistry } from '../../src/scheduler/executor-registry.js';
@@ -376,6 +377,56 @@ describe('MongoSplitStateBackingStore', () => {
       } finally { await reopened.close(); }
     } finally { clones.mockRestore(); await store.close(); }
   });
+
+  it.each(['accepted', 'deferred', 'ambiguous', 'claimed', 'obsolete', 'pending-full'] as const)(
+    'maintenance webhook %s checkpoints only the affected branch and keeps unrelated writes', async mode => {
+      const handle = new FakeSplitHandle(), store = new MongoSplitStateBackingStore(handle);
+      await store.init();
+      const seed = emptyState();
+      const createdAt = '2026-07-21T00:00:00.000Z';
+      seed.projects = [{ id: 'prd-agent', slug: 'prd-agent', name: 'PRD' } as Project];
+      seed.branches.b = { id: 'b', projectId: 'prd-agent', branch: 'feature/retry', worktreePath: '/unused',
+        status: 'idle', createdAt, services: {}, githubCommitSha: mode === 'obsolete' ? 'new' : 'abc',
+        lastDeployDispatchCommitSha: 'abc', lastDeployDispatchStatus: 'failed', lastDeployDispatchSource: 'webhook',
+        maintenanceDeferredDeploy: { commitSha: 'abc', createdAt, attempts: 0, claimed: mode === 'claimed' } };
+      seed.branches.other = { id: 'other', projectId: 'prd-agent', branch: 'feature/other', worktreePath: '/unused',
+        status: 'idle', createdAt, services: {} };
+      seed.deploymentRuns = { keep: makeRun('keep', 'other') };
+      seed.githubWebhookDeliveries = [makeDelivery('prior', createdAt)];
+      store.save(seed); await store.flush();
+      const state = new StateService('/tmp/cds-maintenance-unused/state.json', undefined, store);
+      state.load(); await state.flush();
+      const readDurable = async () => {
+        const reader = new MongoSplitStateBackingStore(handle);
+        await reader.init();
+        try { return reader.load()!; } finally { await reader.close(); }
+      };
+      const clones = vi.spyOn(globalThis, 'structuredClone');
+      try {
+        state.getBranch('other')!.status = 'running';
+        state.save(mode === 'pending-full' ? undefined : [{ kind: 'branches', id: 'other' }]);
+        const claims: unknown[] = [];
+        await resumeMaintenanceDeploys(state, {
+          now: () => Date.parse(createdAt) + 60_000, draining: () => false,
+          dispatch: async () => {
+            claims.push((await readDurable()).branches.b.maintenanceDeferredDeploy);
+            if (mode === 'deferred') throw new SelfUpdateDeferredError('draining');
+            if (mode === 'ambiguous') throw new Error('timeout');
+          },
+        });
+        const sends = mode !== 'claimed' && mode !== 'obsolete';
+        expect(claims).toEqual(sends ? [{ commitSha: 'abc', createdAt, attempts: 1, claimed: true }] : []);
+        const durable = await readDurable();
+        const branch = durable.branches.b;
+        expect(branch.lastDeployDispatchStatus).toBe(mode === 'accepted' || mode === 'pending-full' ? 'accepted' : 'failed');
+        expect(branch.maintenanceDeferredDeploy).toEqual(mode === 'deferred'
+          ? { commitSha: 'abc', createdAt, attempts: 1, claimed: false } : undefined);
+        expect(durable.branches.other.status).toBe('running');
+        expect(durable.deploymentRuns?.keep.branchId).toBe('other');
+        expect(durable.githubWebhookDeliveries?.[0]?.id).toBe('prior');
+        expect(clones.mock.calls.filter(([value]) => value === state.getState())).toHaveLength(mode === 'pending-full' ? 1 : 0);
+      } finally { clones.mockRestore(); await store.close(); }
+    });
 
   it.each(['touch-only', 'pending-global-hint', 'pending-full'] as const)('scheduler access persists only its branch while preserving %s work', async mode => {
     const handle = new FakeSplitHandle(), store = new MongoSplitStateBackingStore(handle);
