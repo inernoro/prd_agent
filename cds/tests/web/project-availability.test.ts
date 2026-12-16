@@ -5,6 +5,7 @@ import ts from 'typescript';
 import { trackBranchSnapshot } from '../../web/src/pages/BranchListPage';
 import { ApiError } from '../../web/src/lib/api.js';
 import { projectUnavailable } from '../../web/src/lib/project-availability.js';
+import { listReadError } from '../../web/src/lib/list-read.js';
 import { reduceBranchListState } from '../../web/src/lib/branch-list-state.js';
 
 describe('项目读取失败的界面语义', () => {
@@ -40,7 +41,7 @@ function callback(name: string) {
 }
 
 // 执行真实页面回调；HTTP结果与React状态setter是边界夹具，不代浏览器验收。
-async function runLoad(name: 'refresh' | 'confirmEmptyBranchList', project: unknown, branches: unknown[] = [], warm: boolean | 'empty' = false,
+async function runLoad(name: 'refresh' | 'confirmEmptyBranchList', project: unknown, branches: unknown[] | Error = [], warm: boolean | 'empty' = false,
   extras?: (url: string, signal: AbortSignal) => Promise<unknown>) {
   const old = { id: 'kept', projectId: 'current-project', status: 'running' };
   let state: any = warm ? {
@@ -49,7 +50,7 @@ async function runLoad(name: 'refresh' | 'confirmEmptyBranchList', project: unkn
   } : { status: 'loading' };
   const requests: string[] = [];
   const ctx: any = {
-    ApiError, projectUnavailable, reduceBranchListState, projectId: 'current-project', canManageConsole: Boolean(extras), AbortController, supplementalRead: { current: null },
+    ApiError, projectUnavailable, listReadError, reduceBranchListState, projectId: 'current-project', canManageConsole: Boolean(extras), AbortController, supplementalRead: { current: null },
     refreshVersion: { current: 0 }, pendingSnapshots: { current: new Set() }, trackBranchSnapshot,
     setState: (next: any) => { state = typeof next === 'function' ? next(state) : next; },
     apiRequest: async (url: string, init?: {signal: AbortSignal}) => {
@@ -58,7 +59,10 @@ async function runLoad(name: 'refresh' | 'confirmEmptyBranchList', project: unkn
         if (project instanceof Error) throw project;
         return project;
       }
-      if (url.startsWith('/api/branches?')) return { branches };
+      if (url.startsWith('/api/branches?')) {
+        if (branches instanceof Error) throw branches;
+        return { branches };
+      }
       if (url.includes('/preview-mode')) return { mode: 'multi' };
       if (extras && (url.startsWith('/api/infra?') || url.includes('/build-profiles'))) return extras(url, init!.signal);
       if (url.includes('/build-profiles')) return { profiles: [] };
@@ -206,6 +210,20 @@ describe('真实分支页项目读取回调', () => {
       expect(state.projectWarning).toContain('gateway');
     });
   }
+  it('首屏耗尽重试后结束加载，有有效快照才允许静默保留', async () => {
+    const failure = new ApiError(503, '', 'gateway', undefined, true);
+    const project = { id: 'current-project' };
+    const cold = await runLoad('refresh', project, failure);
+    expect(cold.state).toMatchObject({ status: 'error', failure: { resource: 'branches', httpStatus: 503 } });
+    expect(cold.requests).toHaveLength(2);
+    const warm = await runLoad('refresh', project, failure, true);
+    expect(warm.state).toMatchObject({ status: 'ok', branches: [{ id: 'kept' }] });
+  });
+  it.each([401, 403])('分支读取明确返回 %i 时不保留上一次的可操作卡片', async status => {
+    const { state } = await runLoad('refresh', { id: 'current-project' }, new ApiError(status, {}, 'forbidden', '1234abcd'), true);
+    expect(state).toMatchObject({ status: 'unavailable', failure: { resource: 'branches', requestId: '1234abcd', httpStatus: status } });
+    expect(state).not.toHaveProperty('branches');
+  });
   it('首次元信息失败且无分支时不构造新项目引导', async () => {
     const { state } = await runLoad('refresh', new Error('offline'));
     expect(state.status).toBe('error');

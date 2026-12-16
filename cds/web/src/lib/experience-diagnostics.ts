@@ -1,6 +1,6 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { EXPERIENCE_TRACE_QUERY, experienceResource, experienceStream,
-  type BrowserExperience, type ExperienceRoute } from '../../../src/shared/experience-diagnostics';
+  validHttpStatus, type BrowserExperience, type ExperienceRoute, type ListReadFailure } from '../../../src/shared/experience-diagnostics';
 import { enqueueExperience, resumeExperience } from './experience-outbox';
 import { apiUrl } from '@/lib/api';
 
@@ -86,6 +86,7 @@ function resourceTimings(start: number) {
     return resource ? [{ resource, startMs: entry.startTime - start, endMs: entry.responseEnd - start,
       firstByteMs: entry.responseStart > 0 ? entry.responseStart - entry.startTime : null,
       appMs: entry.serverTiming?.find(item => item.name === 'app')?.duration ?? null,
+      ...(validHttpStatus(entry.responseStatus) ? { httpStatus: entry.responseStatus } : {}),
       bytes: entry.decodedBodySize }] : [];
   }).sort((a, b) => b.endMs - a.endMs).slice(0, 8);
 }
@@ -111,8 +112,10 @@ export function beginExperience(route: ExperienceRoute, visit: string, start = p
   pendingAction = { route, visit, start };
 }
 
-export function useExperienceReady(route: ExperienceRoute, visit: string | null, ready: boolean, failed = false): void {
+export function useExperienceReady(route: ExperienceRoute, visit: string | null, ready: boolean,
+  failed: boolean | ListReadFailure = false) {
   const mark = useRef<PageMark>();
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     if (visit === null || (!tracingEnabled() && !evidenceBuild())) return;
     const id = randomId();
@@ -156,7 +159,7 @@ export function useExperienceReady(route: ExperienceRoute, visit: string | null,
       if (mark.current === info) mark.current = undefined;
       surfaces.delete(info);
     };
-  }, [route, visit]);
+  }, [route, visit, attempt]);
 
   useEffect(() => {
     const info = mark.current;
@@ -165,19 +168,33 @@ export function useExperienceReady(route: ExperienceRoute, visit: string | null,
       frame = window.requestAnimationFrame(() => {
         if (info.done) return;
         info.done = true;
-        reportPage(route, info, document.hidden ? 'hidden' : failed ? 'error' : 'ready');
+        reportPage(route, info, document.hidden ? 'hidden' : failed ? 'error' : 'ready', undefined,
+          typeof failed === 'object' ? failed : undefined);
       });
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [route, visit, ready, failed]);
+  }, [route, visit, ready, failed, attempt]);
+
+  // A manual reread has its own action sample. Keep the original failed navigation.
+  return () => {
+    if (!visit) return;
+    const info = mark.current;
+    if (info && !info.done && failed) {
+      info.done = true;
+      reportPage(route, info, 'error', undefined, typeof failed === 'object' ? failed : undefined);
+    }
+    beginExperience(route, visit);
+    setAttempt(n => n + 1);
+  };
 }
 
-function reportPage(route: ExperienceRoute, mark: PageMark, phase: PagePhase, observedTask?: number) {
+function reportPage(route: ExperienceRoute, mark: PageMark, phase: PagePhase, observedTask?: number, readFailure?: ListReadFailure) {
   view ??= randomId();
   if (!view) return;
   const now = performance.now();
   const longTasks = tasks.filter(task => task.startTime + task.duration >= mark.start).map(task => task.duration);
   report({ kind: 'page', route, phase, visitId: mark.id, view, from: mark.from, browserAt: Date.now(),
+    ...(phase === 'error' && readFailure ? { readFailure } : {}),
     longestTaskMs: observedTask ?? (longTasks.length ? Math.max(...longTasks) : null),
     elapsedMs: observedTask ?? now - mark.start,
     resources: phase === 'start' ? [] : resourceTimings(observedTask === undefined ? mark.start : Math.max(mark.start, now - 10_000)) });
