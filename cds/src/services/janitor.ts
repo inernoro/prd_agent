@@ -913,7 +913,7 @@ export class JanitorService {
     // Persist before dispatch: a held/failing prefix (or restart mid-batch) must not starve the tail.
     if (plan.remove.length && this.stateService.setImageRetentionCursor) {
       this.stateService.setImageRetentionCursor(plan.remove.at(-1)!);
-      this.stateService.save();
+      this.stateService.save([{ kind: 'global' }]);
     }
     const removed: string[] = [];
     const failed: Array<{ image: string; error: string }> = [];
