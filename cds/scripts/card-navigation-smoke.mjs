@@ -191,6 +191,9 @@ try {
   assert.equal(expanded.transform, collapsed.transform);
   await returnBeforeResponse(() => page.getByRole('link', { name: 'CDS 项目列表', exact: true }).click(), 6);
   await project.getByText('5 分支', { exact: true }).waitFor();
+  assert.equal(await inventory.inputValue(), '窄屏');
+  // Clear this visit's saved filter before the separate two-project scenario.
+  await inventory.clear();
   console.log('通过：列表读取挂起时，浏览器返回和面包屑均缩回原卡片，刷新后显示最新数据。');
   await project.click();
   await branch.waitFor();
