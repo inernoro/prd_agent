@@ -135,6 +135,11 @@ export class MainThreadDiagnostics {
     this.lastTick = clock.now();
   }
 
+  /** 模块初始化、停止采样期间没有定时器。保留分段和历史，只从实际装表时计算迟到。 */
+  beginSampling(): void {
+    this.lastTick = this.clock.now();
+  }
+
   private newWindow(): MutableWindow {
     return {
       startedAtMs: this.clock.now(),
@@ -320,6 +325,7 @@ export function gcKindName(kind: unknown): string {
 
 export function startMainThreadDiagnostics(): void {
   if (tickTimer) return;
+  singleton.beginSampling();
   tickTimer = setInterval(() => singleton.tick(), STALL_TICK_MS);
   tickTimer.unref?.();
   try {

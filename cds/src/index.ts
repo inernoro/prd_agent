@@ -210,6 +210,8 @@ import { selfCheckAuth, SELF_CHECK_HEADER } from './services/self-check-auth.js'
 
 // performance.now() includes Node startup and evaluation of static dependencies.
 logStartupStage('module-load', 0);
+// 尽早区分启动期间真实的事件循环阻塞和可并行的异步等待。模块加载独立计时。
+startMainThreadDiagnostics();
 const configPath = process.argv[2] || undefined;
 const config = loadConfig(configPath);
 
@@ -5847,8 +5849,6 @@ function stateStorageLabel(): string {
 
 // 事件循环延迟采样（2026-09-08）：/healthz 的 pressure.eventLoop 数据源。
 startEventLoopLagMonitor();
-// 主线程诊断（2026-10-08）：卡顿归因、分段计时、GC。只读，见 routes/cds-system-diagnostics.ts。
-startMainThreadDiagnostics();
 
 // ── Master server (dashboard + API on masterPort) ──
 // serverDeps 保留引用：uptimeMonitor 在下面才构造，建好后回填给 /healthz 用。
