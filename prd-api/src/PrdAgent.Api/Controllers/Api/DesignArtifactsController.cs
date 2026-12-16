@@ -377,7 +377,8 @@ public sealed partial class DesignArtifactsController : ControllerBase
                 not null => DesignArtifactModelSelection.QuickCreationDefaultModel,
                 _ => quickCreation == null ? null : QuickCreationModel(),
             };
-            requestPolicy = PolicyForNewAttempt(resumeFilm?.LlmRequestPolicy) ?? await DesignArtifactModelSelection.CaptureForWebPageAsync(_configuration,
+            requestPolicy = PolicyForNewAttempt(resumeFilm?.LlmRequestPolicy, quickCreation: quickCreation != null)
+                ?? await DesignArtifactModelSelection.CaptureForWebPageAsync(_configuration,
                 _modelResolver, request.ModelOptionId, DesignArtifactOperations.Generate, CancellationToken.None,
                 configuredDefault: configuredModel);
             var filmReasoningEffort = filmComparison switch
@@ -1497,7 +1498,7 @@ public sealed partial class DesignArtifactsController : ControllerBase
         EmergenceWorkId = source.EmergenceWorkId,
         RestartedFromRunId = source.Id,
         RestartIdempotencyKeyHash = keyHash,
-        LlmRequestPolicy = PolicyForNewAttempt(source.LlmRequestPolicy),
+        LlmRequestPolicy = PolicyForNewAttempt(source.LlmRequestPolicy, quickCreation: source.QuickCreation != null),
         KnowledgeReferences = source.KnowledgeReferences,
         KnowledgeOriginals = source.KnowledgeOriginals,
         DesignDirection = source.DesignDirection,

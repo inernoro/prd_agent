@@ -42,12 +42,21 @@ internal sealed record DesignArtifactModelSelection(string? ModelPoolId, string?
 {
     internal DesignArtifactLlmRequestPolicy? Policy { get; init; }
 
-    internal const string QuickCreationDefaultModel = "gpt-6.3-astra";
+    private const string DesignAstraModel = "gpt-6.3-astra";
+    internal const string QuickCreationDefaultModel = "map-quick-creation-openai-gpt-6.3-astra";
+
+    // 通用 Astra 池可混用供应商。快速创作只选专用逻辑模型，不改变其他业务的默认池。
+    internal static string QuickCreationModelFor(string? configured)
+    {
+        var model = CurrentDesignModel(configured?.Trim());
+        return string.IsNullOrEmpty(model) || string.Equals(model, DesignAstraModel, StringComparison.OrdinalIgnoreCase)
+            ? QuickCreationDefaultModel : model;
+    }
 
     // 迁移仅影响新建和重做的设计任务，历史记录保留当时实际使用的型号。
     internal static string? CurrentDesignModel(string? model) =>
         string.Equals(model?.Trim(), "gpt-6.2-sol", StringComparison.OrdinalIgnoreCase)
-            ? QuickCreationDefaultModel : model;
+            ? DesignAstraModel : model;
 
     internal static DesignArtifactLlmRequestPolicy CaptureForNewRun(IConfiguration configuration)
     {
@@ -68,7 +77,7 @@ internal sealed record DesignArtifactModelSelection(string? ModelPoolId, string?
         {
             if (model.ModelPoolId != null || Text(section["PinnedModelId"]) != null || Text(section["PinnedPlatformId"]) != null)
                 throw new DesignArtifactModelUnavailableException();
-            model = model with { Model = QuickCreationDefaultModel };
+            model = model with { Model = DesignAstraModel };
         }
         var strictText = section["RequireDeclaredParameters"];
         if (strictText != null && !bool.TryParse(strictText, out _)) throw InvalidPolicy();
@@ -120,7 +129,8 @@ internal sealed record DesignArtifactModelSelection(string? ModelPoolId, string?
         if (selectedId is null && !string.IsNullOrWhiteSpace(configuredDefault))
         {
             var route = await resolver.ResolveMetadataAsync(caller, ModelTypes.Chat, CurrentDesignModel(configuredDefault), ct: ct);
-            if (!route.Success || string.IsNullOrWhiteSpace(route.LogicalModelPublicId))
+            if (!route.Success || string.IsNullOrWhiteSpace(route.LogicalModelPublicId)
+                || (configuredDefault == QuickCreationDefaultModel && route.LogicalModelPublicId != configuredDefault))
                 throw new DesignArtifactModelUnavailableException();
             selectedId = CurrentDesignModel(route.LogicalModelPublicId);
         }

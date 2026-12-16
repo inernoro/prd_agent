@@ -158,15 +158,18 @@ public sealed partial class DesignArtifactsController
         ?? QuickCreationAcceptanceBranch();
 
     private string QuickCreationModel() =>
-        DesignArtifactModelSelection.CurrentDesignModel(_configuration["DesignRuntime:QuickCreation:Model"]?.Trim()) is { Length: > 0 } model
-            ? model : DesignArtifactModelSelection.QuickCreationDefaultModel;
+        DesignArtifactModelSelection.QuickCreationModelFor(_configuration["DesignRuntime:QuickCreation:Model"]);
 
-    internal static DesignArtifactLlmRequestPolicy? PolicyForNewAttempt(DesignArtifactLlmRequestPolicy? source)
+    internal static DesignArtifactLlmRequestPolicy? PolicyForNewAttempt(DesignArtifactLlmRequestPolicy? source,
+        bool quickCreation = false)
     {
-        if (source?.Model is not { } original || DesignArtifactModelSelection.CurrentDesignModel(original) == original) return source;
+        if (source?.Model is not { } original) return source;
+        var next = quickCreation ? DesignArtifactModelSelection.QuickCreationModelFor(original)
+            : DesignArtifactModelSelection.CurrentDesignModel(original);
+        if (next == original || next == null) return source;
         if (source.ModelPoolId != null || source.PinnedModelId != null || source.PinnedPlatformId != null)
             throw new DesignArtifactModelUnavailableException();
-        return source.WithModel(DesignArtifactModelSelection.QuickCreationDefaultModel);
+        return source.WithModel(next);
     }
 
     private bool QuickCreationEnabled() => _configuration.GetValue<bool>("DesignRuntime:QuickCreation:Enabled")
