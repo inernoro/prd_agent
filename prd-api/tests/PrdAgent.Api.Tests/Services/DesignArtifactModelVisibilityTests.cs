@@ -110,6 +110,63 @@ public sealed class DesignArtifactModelVisibilityTests
         resolver.Verify(x => x.ResolveMetadataAsync(caller, ModelTypes.Chat, alias, null, null, It.IsAny<CancellationToken>()), Times.Once);
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData("gpt-6.2-sol")]
+    [InlineData(" gpt-6.3-astra ")]
+    public async Task QuickCreationFreezesTheDedicatedOpenAiPoolAndNeverSubstitutesTheSharedModel(string? configured)
+    {
+        const string caller = AppCallerRegistry.Admin.WebHosting.GenerateHtml;
+        const string model = "map-quick-creation-openai-gpt-6.3-astra";
+        var selected = DesignArtifactModelSelection.QuickCreationModelFor(configured);
+        Assert.Equal(model, selected);
+        var resolver = new Mock<IModelResolver>(MockBehavior.Strict);
+        resolver.SetupSequence(x => x.ResolveMetadataAsync(caller, ModelTypes.Chat, model, null, null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ModelResolutionResult { Success = true, LogicalModelPublicId = model })
+            .ReturnsAsync(new ModelResolutionResult { Success = true, LogicalModelPublicId = "gpt-6.3-astra" });
+        resolver.Setup(x => x.GetAvailablePoolsAsync(caller, ModelTypes.Chat, It.IsAny<CancellationToken>()))
+            .ReturnsAsync([
+                new AvailableModelPool { Code = "gpt-6.3-astra", ResolutionType = "LogicalModel", IsDefault = true,
+                    Models = [new PoolModelInfo { SupportsNativeResponses = true }] },
+                new AvailableModelPool { Code = model, ResolutionType = "LogicalModel",
+                    Models = [new PoolModelInfo { SupportsNativeResponses = true }] },
+            ]);
+        var config = new ConfigurationBuilder().Build();
+        var policy = await DesignArtifactModelSelection.CaptureForWebPageAsync(config, resolver.Object, null,
+            DesignArtifactOperations.Generate, default, configuredDefault: selected);
+        foreach (var type in new[] { DesignArtifactTypes.CodeFilm, DesignArtifactTypes.WebPage })
+        {
+            var run = new DesignArtifactRun { ArtifactType = type, LlmRequestPolicy = policy };
+            var frozen = DesignArtifactModelSelection.ForRun(run, config);
+            Assert.Equal(model, frozen.ForDirectGatewayClient());
+            var outgoing = new System.Text.Json.Nodes.JsonObject { ["model"] = "gpt-6.3-astra", ["provider"] = "other" };
+            frozen.ApplyToResponsesRequest(outgoing);
+            Assert.Equal(model, outgoing["model"]!.GetValue<string>());
+            Assert.False(outgoing.ContainsKey("provider"));
+        }
+        resolver.Verify(x => x.ResolveMetadataAsync(caller, ModelTypes.Chat, model, null, null, It.IsAny<CancellationToken>()), Times.Once);
+        await Assert.ThrowsAsync<DesignArtifactModelUnavailableException>(() =>
+            DesignArtifactModelSelection.CaptureForWebPageAsync(config, resolver.Object, null,
+                DesignArtifactOperations.Generate, default, configuredDefault: selected));
+    }
+
+    [Theory]
+    [InlineData("gpt-6.2-sol")]
+    [InlineData("gpt-6.3-astra")]
+    public void ContinuationsMoveOnlyQuickCreationToOpenAiAndLeaveTheSourceIntact(string old)
+    {
+        var source = new DesignArtifactLlmRequestPolicy { Model = old, ReasoningEffort = "high", ReasoningMode = "effort" };
+        var resumed = PrdAgent.Api.Controllers.Api.DesignArtifactsController.PolicyForNewAttempt(source, quickCreation: true);
+        Assert.Equal(DesignArtifactModelSelection.QuickCreationDefaultModel, resumed!.Model);
+        Assert.Equal("high", resumed.ReasoningEffort);
+        Assert.Equal(old, source.Model);
+        Assert.Equal("gpt-6.3-astra", PrdAgent.Api.Controllers.Api.DesignArtifactsController.PolicyForNewAttempt(source)!.Model);
+        Assert.Same(resumed, PrdAgent.Api.Controllers.Api.DesignArtifactsController.PolicyForNewAttempt(resumed, quickCreation: true));
+        source.ModelPoolId = "explicit-pool";
+        Assert.Throws<DesignArtifactModelUnavailableException>(() =>
+            PrdAgent.Api.Controllers.Api.DesignArtifactsController.PolicyForNewAttempt(source, quickCreation: true));
+    }
+
     [Fact]
     public async Task StartChunkResolutionBecomesAModelChunkBeforeAnyText()
     {

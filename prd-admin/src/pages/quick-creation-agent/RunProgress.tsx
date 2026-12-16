@@ -44,28 +44,29 @@ function KindMark({ kind }: { kind: OutputKind }) {
   return kind === 'video' ? <Video size={12} className="shrink-0 text-token-muted" aria-label="视频" /> : <Globe size={12} className="shrink-0 text-token-muted" aria-label="网页" />;
 }
 
-/**
- * 排队：大字说第几位、多久后开始；一句话说原因（团队同时生成的上限满了，与稿件无关）；
- * 排在你前面的人直接列出（谁、做什么、预计何时开始），正在生成的几位收在「正在生成」里，需要时展开。
- * 不套卡片：靠字号与留白分层，不靠边框。
- */
+/** 只展示本人的任务明细。队列位置和执行位占用分开，空位不代表已开始。 */
 export function QueueCard({ run }: { run: QcRun }) {
   const q = run.queue;
   const [showRunning, setShowRunning] = useState(false);
   if (!q) return null;
   const runningItems = q.runningItems ?? [];
   const aheadItems = q.aheadItems ?? [];
+  const waiting = q.ahead === 0 && q.running < q.capacity;
+  const delayed = waiting && (q.waitedSec ?? 0) >= 60;
+  const eta = q.startInSec != null && q.startInSec > 0 ? q.startInSec : null;
   return (
     <section className="qc-rise" data-qc="queue-card" data-position={q.position}>
       <div className="flex items-baseline justify-between gap-3">
-        <div className="text-[20px] font-semibold tracking-tight text-token-primary">排队中 · 第 {q.position} 位</div>
-        <div className="shrink-0 text-[13px] tabular-nums text-token-secondary">{q.startInSec == null ? '暂无法估算' : q.startInSec === 0 ? '即将开始' : `约 ${mins(q.startInSec)}后开始`}</div>
+        <div className="text-[20px] font-semibold tracking-tight text-token-primary">{q.shared ? '同类排队' : '排队中'} · 第 {q.position} 位</div>
+        <div className="shrink-0 text-[13px] tabular-nums text-token-secondary">{waiting ? '等待接单' : eta ? `约 ${mins(eta)}后开始` : '暂无法估算'}</div>
       </div>
       <p className="m-0 mt-1.5 text-[13px] leading-5 text-token-secondary" data-qc="queue-reason">
-        当前有 {q.running} 个任务执行中，同时最多运行 {q.capacity} 个。轮到你会自动开始。
+        {delayed ? '生成服务还未接单。稿件已保存，可以先离开，稍后在「我的作品」查看，无需重复提交。'
+          : waiting ? '稿件已排队，生成服务接单后会自动开始。'
+            : <>{q.shared ? '网页和视频轮流制作。' : ''}当前有 {q.running} 个任务执行中，轮到你会自动开始。</>}
       </p>
       <p className="m-0 mt-1 text-xs tabular-nums text-token-muted" data-qc="queue-timing">
-        已等 {clock(q.waitedSec ?? 0)} · {q.expectedStartAt ? `预计 ${estimateTime(q.expectedStartAt)} 开始` : q.startInSec === 0 ? '正在等待执行槽' : '暂无预计开始时间'}
+        已等 {clock(q.waitedSec ?? 0)} · {q.expectedStartAt ? `预计 ${estimateTime(q.expectedStartAt)} 开始` : '暂无预计开始时间'}
       </p>
       {q.ahead > 0 && <p className="m-0 mt-3 text-[12px] text-token-muted">前面还有 {q.ahead} 个任务</p>}
       <ol className="m-0 mt-4 list-none p-0" aria-label="排队顺序">
@@ -81,14 +82,14 @@ export function QueueCard({ run }: { run: QcRun }) {
           <Initial name="你" me />
           <span className="shrink-0 font-semibold text-token-primary">你</span>
           <span className="min-w-0 flex-1 truncate text-token-secondary">{run.title}</span>
-          <span className="shrink-0 font-medium tabular-nums text-[color:var(--accent-primary)]">{q.startInSec == null ? '估算中' : `${mins(q.startInSec)}后`}</span>
+          <span className="shrink-0 font-medium tabular-nums text-[color:var(--accent-primary)]">{waiting ? '待接单' : eta ? `${mins(eta)}后` : '待定'}</span>
         </li>
       </ol>
-      <button type="button" aria-expanded={showRunning} onClick={() => setShowRunning(v => !v)} data-qc="queue-running-toggle"
+      {runningItems.length > 0 && <button type="button" aria-expanded={showRunning} onClick={() => setShowRunning(v => !v)} data-qc="queue-running-toggle"
         className="mt-2 inline-flex min-h-8 items-center gap-1 rounded-md text-[12.5px] text-token-muted hover:text-token-primary max-md:min-h-11">
-        正在生成的 {q.running} 个<ChevronDown size={13} className={cn('transition-transform', showRunning && 'rotate-180')} aria-hidden />
-      </button>
-      {showRunning && (
+        我正在生成的 {runningItems.length} 个<ChevronDown size={13} className={cn('transition-transform', showRunning && 'rotate-180')} aria-hidden />
+      </button>}
+      {showRunning && runningItems.length > 0 && (
         <ul className="m-0 list-none p-0" aria-label="正在生成的任务">
           {runningItems.map(r => (
             <li key={r.ownerName + r.title} className="flex items-center gap-2.5 py-1.5 text-[12.5px]" data-queue-running={r.ownerName}>

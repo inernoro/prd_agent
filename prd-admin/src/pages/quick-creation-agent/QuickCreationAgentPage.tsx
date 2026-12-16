@@ -20,6 +20,7 @@ import { VideoShareCard } from './VideoShareCard';
 import { VideoShelf } from '@/pages/video-library/VideoShelf';
 import KnowledgeEntryPicker, { type KnowledgeEntrySelection } from '@/components/knowledge/KnowledgeEntryPicker';
 import { listRecentDocumentEntries } from '@/services/real/documentStore';
+import { PauseCreation } from './PauseCreation';
 import { createHostedSiteEditRun } from '@/services/real/webPages';
 import { activeSiteEditRunStorageKey } from '@/components/web-hosting/siteEditPreview';
 import type { RecentDocumentEntry } from '@/services/contracts/documentStore';
@@ -57,6 +58,8 @@ const SAMPLE_KB_ENTRY = 'sample-review-habits';
 const RETRY_RUN_READ_ERRORS = new Set(['DISCONNECTED', 'NETWORK_ERROR', 'SERVER_ERROR', 'SERVER_UNAVAILABLE', 'TIMEOUT']);
 
 function runBadge(run: QcRun) {
+  if (run.pausing) return { label: '正在暂停', variant: 'subtle' as const };
+  if (run.status === 'paused') return { label: '已暂停', variant: 'subtle' as const };
   if (run.status === 'queued') return { label: `排队中 · 第 ${run.queue?.position ?? '-'} 位`, variant: 'new' as const };
   if (run.status === 'running') return { label: '生成中', variant: 'new' as const };
   if (run.status === 'trial-ready') return { label: '试看待确认', variant: 'warning' as const };
@@ -902,9 +905,16 @@ export function QuickCreationAgentPage() {
           这版只做{run.revision.scene === 1 ? '片头' : `第 ${run.revision.scene - 1} 幕`}的修改。
           <button type="button" className="ml-1 underline" onClick={() => showPage({ run: run.revision!.parentRunId })}>查看原成片</button>
         </p>}
-        {run.status === 'queued' && <QueueCard run={run} />}
-        {run.status !== 'queued' && <RunProgress run={run} />}
-        {(run.status === 'queued' || run.status === 'running') && <p className="m-0 flex items-center gap-1.5 text-[12.5px] text-token-muted" data-qc="saved-notice">
+        {run.status === 'queued' && !run.pausing && <QueueCard run={run} />}
+        {run.status === 'paused' ? (
+          <section className="space-y-1 text-token-primary" data-qc="paused" role="status">
+            <strong className="text-lg">创作已暂停</strong>
+            <p className="m-0 text-sm">{run.failure?.message}</p>
+            <p className="m-0 text-xs text-token-secondary">已保存：{run.failure?.saved.join('、')}</p>
+          </section>
+        ) : run.status !== 'queued' && !run.pausing && <RunProgress run={run} />}
+        <PauseCreation key={run.id} run={run} />
+        {!run.pausing && (run.status === 'queued' || run.status === 'running') && <p className="m-0 flex items-center gap-1.5 text-[12.5px] text-token-muted" data-qc="saved-notice">
           <Check size={13} className="shrink-0 text-[color:var(--accent-fg-success)]" aria-hidden />
           已保存，可以离开，做好后在「我的作品」查看
         </p>}
@@ -1015,7 +1025,7 @@ export function QuickCreationAgentPage() {
   );
   const runFooter = run?.isOwner !== false && run && (
     <RunNoteComposer key={run.id} run={run} onChangeNarration={text => {
-      if (run.kind !== 'video' || run.status === 'failed') return;
+      if (run.kind !== 'video' || run.status === 'failed' || run.status === 'paused') return;
       const command = readNarrationCommand(text, narrationOptions, run.narration);
       if (command) return applyNarrationCommand(run, command);
     }} onSaved={updated => {
@@ -1074,7 +1084,8 @@ export function QuickCreationAgentPage() {
     } else {
       previewTitle = run.kind === 'video' ? run.scenes?.length ? '分镜' : '视频进度' : '页面';
       previewNote = run.status === 'failed' ? run.failure?.message ?? '没有完成' : '';
-      nextHint = run.status === 'failed' ? '可回看原稿与要求，再重试。' : '';
+      nextHint = run.status === 'paused' ? '在对话里补充要求，或直接继续。'
+        : run.status === 'failed' ? '可回看原稿与要求，再重试。' : '';
       body = run.kind === 'web' && run.previewHtml
         ? <WebPreview run={run} template={runTemplate} /> : <ProgressPreview run={run} template={runTemplate} />;
     }
