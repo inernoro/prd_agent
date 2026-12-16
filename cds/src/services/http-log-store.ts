@@ -481,6 +481,7 @@ export class HttpLogStore {
   private indexesReady = false;
   private indexRetryTimer: ReturnType<typeof setTimeout> | null = null;
   private indexRetryAttempt = 0;
+  private indexGeneration = 0;
   private chain: Promise<void> = Promise.resolve();
   private activeRequests = new Map<string, Omit<ActiveHttpRequestRecord, 'ageMs'>>();
   private writesSincePrune = 0;
@@ -499,7 +500,6 @@ export class HttpLogStore {
     bytes: number;
     dropped: number;
     retry?: NodeJS.Timeout;
-    pending?: Promise<void>;
     opening?: MongoClient;
     closing: boolean;
   };
@@ -526,7 +526,7 @@ export class HttpLogStore {
     let delay = 1000;
     const connect = () => {
       if (state.closing) return;
-      state.pending = this.init().then(() => {
+      void this.init().then(() => {
         if (state.closing) return;
         console.info(`[http-log] startup complete after ${Date.now() - started}ms, dropped=${state.dropped}`);
       }, () => {
@@ -599,11 +599,14 @@ export class HttpLogStore {
    *（与启动期那个**刻意不 unref** 的退避定时器相反 —— 那时没有别的 handle 撑着）。
    */
   private async tryEnsureIndexes(collection: Collection<HttpLogRecord>): Promise<void> {
+    const generation = this.indexGeneration;
     try {
       await this.ensureIndexes(collection);
+      if (generation !== this.indexGeneration) return;
       this.indexesReady = true;
       this.indexRetryAttempt = 0;
     } catch (err) {
+      if (generation !== this.indexGeneration) return;
       this.indexesReady = false;
       const delayMs = this.scheduleIndexRetry(collection);
       console.warn(
@@ -825,12 +828,13 @@ export class HttpLogStore {
   }
 
   async close(): Promise<void> {
+    // 只排空已接收的写入。旧连接的建索引回调不可继续安排重试或更新新连接的状态。
+    this.indexGeneration++;
     const state = this.startup;
     if (state) {
       state.closing = true;
       if (state.retry) clearTimeout(state.retry);
       if (state.opening) await state.opening.close().catch(() => undefined);
-      else await state.pending;
       if (state.docs.length) console.warn(`[http-log] stopped before connection, unsaved=${state.docs.length}, dropped=${state.dropped}`);
       this.startup = undefined;
     }

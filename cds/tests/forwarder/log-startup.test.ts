@@ -139,3 +139,34 @@ it('关闭取消退避，迟到的连接不写库也不重新打开', async () =
   expect(db.insertOne).not.toHaveBeenCalled();
   expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('unsaved=1'));
 });
+
+it('索引卡住时关闭只等日志落库，旧索引迟到失败不会为新连接排重试', async () => {
+  const index = gate(), insert = gate();
+  db.createIndex.mockImplementationOnce(async () => {
+    await index.wait;
+    throw new Error('obsolete index');
+  });
+  db.insertOne.mockReturnValueOnce(insert.wait);
+  store.startInBackground();
+  store.record(sample('finish'));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(db.createIndex).toHaveBeenCalled();
+  expect(db.insertOne).toHaveBeenCalledTimes(1);
+  let closed = false;
+  const closing = store.close().then(() => { closed = true; });
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    expect(db.close).not.toHaveBeenCalled();
+    insert.open();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(closed).toBe(true);
+    expect(db.close).toHaveBeenCalledTimes(1);
+    store.startInBackground();
+    await vi.advanceTimersByTimeAsync(0);
+    const attempts = db.createIndex.mock.calls.length;
+    index.open();
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(db.createIndex).toHaveBeenCalledTimes(attempts);
+    expect(console.warn).not.toHaveBeenCalled();
+  } finally { insert.open(); index.open(); await closing; }
+});
