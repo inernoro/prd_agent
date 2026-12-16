@@ -8,6 +8,7 @@ import { createExternalResponseAudit } from './standby-response-audit.js';
 import { installClusterIdentity, type ClusterIdentityContext } from './cluster-identity-context.js';
 import { isAuthenticatedHuman } from './human-auth.js';
 import { CDS_BROWSER_COOKIE_NAMES as cookieNames } from './browser-session-cookies.js';
+import { buildIdentityWaitHtml } from '../loading-pages/index.js';
 import type { Project } from '../types.js';
 
 interface Member { nodeId: string; url: string; tokenHash: string; projects: Record<string, string> }
@@ -85,6 +86,20 @@ function failure(res: Response, code: string, status = 503): void {
     ? '集群授权未通过，请从主 CDS 登录或检查原有授权。'
     : '暂时无法确认集群统一授权，请稍后重试或联系系统所有者检查主备连接。' });
 }
+function navigationFailure(req: Request, res: Response, code: string, transient = false): void {
+  // Restrict browser recovery to read-only project navigation. API calls and tickets keep their own response.
+  if (req.method !== 'GET' || req.accepts('json', 'html') !== 'html'
+    || !/^\/(?:project-list|branches(?:\/[\w-]+)?)\/?$/.test(req.path)) {
+    failure(res, code);
+    return;
+  }
+  const nonce = randomBytes(18).toString('base64');
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader('Content-Security-Policy', `default-src 'none'; base-uri 'none'; frame-ancestors 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'`);
+  res.status(503).type('html').send(buildIdentityWaitHtml(nonce, transient && !req.originalUrl.includes('?')));
+}
+
 export function clusterAuthorityPath(pathname: string): boolean {
   pathname = pathname.replace(/\/+$/, '').toLowerCase();
   return /^\/api\/(?:auth(?:\/|$)|me$|login$|logout$|identity(?:-connections)?(?:\/|$)|credentials\/self-check$|ai(?:\/|$)|access-requests(?:\/|$)|bootstrap-access-requests(?:\/|$)|global-agent-keys(?:\/|$)|dts(?:\/|$))/.test(pathname)
@@ -427,7 +442,8 @@ export class ClusterIdentityService {
         const browserEntry = !/^\/api\//i.test(req.path) || req.path === CDS_MAP_CONNECTION_PATH + '/authorize';
         if (reply.status === 401 && req.method === 'GET' && browserEntry && req.accepts('html')) {
           res.redirect(302, `/login?redirect=${encodeURIComponent(localReturn(req.originalUrl))}`);
-        } else failure(res, 'cluster_identity_rejected', reply.status === 401 ? 401 : 503);
+        } else if (reply.status === 401) failure(res, 'cluster_identity_rejected', 401);
+        else navigationFailure(req, res, 'cluster_identity_rejected');
         return true;
       }
       installClusterIdentity(req, this.mapContext(reply.json as Parameters<ClusterIdentityService['mapContext']>[0],
@@ -443,7 +459,9 @@ export class ClusterIdentityService {
           message: '集群身份本地校验拒绝', requestId: (req as Request & { cdsRequestId?: string }).cdsRequestId,
           details: { clusterId: this.config?.clusterId, nodeId: this.config?.nodeId, code } });
       } catch { console.warn('[cluster-identity] 本地校验拒绝记录未能持久化'); }
-      failure(res, code); return true;
+      navigationFailure(req, res, code, transientConnectErrors.has(transportCode(error))
+        || (error instanceof Error && error.name === 'AbortError'));
+      return true;
     }
   }
   async refreshMapConnectionOrigin(req: Request, projectId: string): Promise<string | null> {
