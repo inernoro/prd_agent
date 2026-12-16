@@ -318,7 +318,7 @@ function cleanFrameDisplayTitle(code: string, rawTitle: string): string {
 }
 
 function injectBoardCanvasBridge(srcDoc: string, frameId: string): string {
-  const bridge = `<script>(function(){var fid=${JSON.stringify(frameId)};window.addEventListener('keydown',function(e){if(e.key==='Escape'){window.parent.postMessage({__cdsBoardBridge:true,frameId:fid,kind:'escape'},'*');}});window.addEventListener('wheel',function(e){if(e.ctrlKey||e.metaKey){e.preventDefault();window.parent.postMessage({__cdsBoardBridge:true,frameId:fid,kind:'pinch',deltaY:e.deltaY,deltaMode:e.deltaMode},'*');}},{passive:false});})();</script>`;
+  const bridge = `<script>(function(){var fid=${JSON.stringify(frameId)};window.addEventListener('keydown',function(e){if(e.key==='Escape'){window.parent.postMessage({__cdsBoardBridge:true,frameId:fid,kind:'escape'},'*');}});window.addEventListener('wheel',function(e){if(e.ctrlKey||e.metaKey){e.preventDefault();window.parent.postMessage({__cdsBoardBridge:true,frameId:fid,kind:'pinch',deltaY:e.deltaY,deltaMode:e.deltaMode,clientX:e.clientX,clientY:e.clientY},'*');}},{passive:false});})();</script>`;
   if (/<\/body>/i.test(srcDoc)) {
     return srcDoc.replace(/<\/body>/i, `${bridge}</body>`);
   }
@@ -333,9 +333,19 @@ const MemoBoardFrameIframe = memo(
     frame: DesignBoardFrame;
     interactive: boolean;
   }) {
+    const usesDefaultDoc = !frame.html && !frame.template;
     const srcDoc = useMemo(
       () => injectBoardCanvasBridge(resolveBoardFrameSrcDoc(frame), frame.id),
-      [frame],
+      [
+        frame.id,
+        frame.html,
+        frame.template,
+        frame.code,
+        frame.title,
+        frame.file,
+        usesDefaultDoc ? frame.width : 0,
+        usesDefaultDoc ? frame.height : 0,
+      ],
     );
     return (
       <iframe
@@ -349,14 +359,20 @@ const MemoBoardFrameIframe = memo(
       />
     );
   },
-  (prev, next) =>
-    prev.interactive === next.interactive &&
-    prev.frame.id === next.frame.id &&
-    prev.frame.html === next.frame.html &&
-    prev.frame.template === next.frame.template &&
-    prev.frame.code === next.frame.code &&
-    prev.frame.title === next.frame.title &&
-    prev.frame.file === next.frame.file,
+  (prev, next) => {
+    const usesDefault = !next.frame.html && !next.frame.template;
+    return (
+      prev.interactive === next.interactive &&
+      prev.frame.id === next.frame.id &&
+      prev.frame.html === next.frame.html &&
+      prev.frame.template === next.frame.template &&
+      prev.frame.code === next.frame.code &&
+      prev.frame.title === next.frame.title &&
+      prev.frame.file === next.frame.file &&
+      (!usesDefault ||
+        (prev.frame.width === next.frame.width && prev.frame.height === next.frame.height))
+    );
+  },
 );
 
 export function DesignBoardCanvas({
@@ -763,10 +779,33 @@ export function DesignBoardCanvas({
         if (!stage) return;
         stopCameraAnim();
         const rect = stage.getBoundingClientRect();
-        const sx = rect.width / 2;
-        const sy = rect.height / 2;
         const cur = cameraRef.current;
-        const nextZ = Math.min(MAX_CANVAS_ZOOM, Math.max(MIN_CANVAS_ZOOM, cur.zoom * Math.exp(-data.deltaY * 0.006)));
+        let sx = rect.width / 2;
+        let sy = rect.height / 2;
+        if (
+          typeof data.frameId === 'string' &&
+          typeof data.clientX === 'number' &&
+          typeof data.clientY === 'number'
+        ) {
+          const frameNode = stage.querySelector<HTMLElement>(
+            `.db-frame-node[data-frame-id="${CSS.escape(data.frameId)}"] .db-frame-viewport`,
+          );
+          if (frameNode) {
+            const fr = frameNode.getBoundingClientRect();
+            sx = fr.left - rect.left + data.clientX * cur.zoom;
+            sy = fr.top - rect.top + data.clientY * cur.zoom;
+          }
+        }
+        const normDy =
+          data.deltaMode === 1
+            ? data.deltaY * 18
+            : data.deltaMode === 2
+              ? data.deltaY * 120
+              : data.deltaY;
+        const nextZ = Math.min(
+          MAX_CANVAS_ZOOM,
+          Math.max(MIN_CANVAS_ZOOM, cur.zoom * Math.exp(-normDy * 0.006)),
+        );
         const wx = (sx - cur.x) / cur.zoom;
         const wy = (sy - cur.y) / cur.zoom;
         applyCameraDom(sx - wx * nextZ, sy - wy * nextZ, nextZ, true);
@@ -850,8 +889,13 @@ export function DesignBoardCanvas({
         maxX = Math.max(maxX, f.x + f.width);
         maxY = Math.max(maxY, f.y + f.height + 64);
       }
+      const sliceMinX = minX;
+      const sliceMaxX = maxX;
       for (const n of notes ?? []) {
-        if (!n.linkedFrameId || sliceIds.has(n.linkedFrameId)) {
+        const linkedToSlice = Boolean(n.linkedFrameId && sliceIds.has(n.linkedFrameId));
+        const unlinkedNearSlice =
+          !n.linkedFrameId && n.x + n.width >= sliceMinX - 160 && n.x <= sliceMaxX + 160;
+        if (linkedToSlice || unlinkedNearSlice) {
           minX = Math.min(minX, n.x);
           minY = Math.min(minY, n.y);
           maxX = Math.max(maxX, n.x + n.width);
@@ -1070,13 +1114,16 @@ export function DesignBoardCanvas({
         return;
       }
 
-      // Claude Design / FigJam natural pan: Left-drag on empty canvas OR on non-interactive frame shield pans immediately!
+      // Claude Design / FigJam natural pan: Left-drag on empty canvas, read-only notes, OR non-interactive frame shield pans immediately!
       const shield = target.closest<HTMLElement>('[data-frame-shield]');
+      const readOnlyNote = (!ctx.canWrite || ctx.embedMode) && Boolean(target.closest('.db-note-card'));
       if (
         handActive ||
         (event.button === 0 &&
           ctx.toolMode !== 'connect' &&
-          (Boolean(shield) || !target.closest('.db-frame-node, .db-note-card, .db-edge-pill, button')))
+          (Boolean(shield) ||
+            (readOnlyNote && !target.closest('button')) ||
+            !target.closest('.db-frame-node, .db-note-card, .db-edge-pill, button')))
       ) {
         event.preventDefault();
         stopCameraAnim();

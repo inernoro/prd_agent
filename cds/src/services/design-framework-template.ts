@@ -3570,18 +3570,31 @@ export function validateFrameworkCode(
           });
         }
       }
-      const brandBlock = html.match(/<div[^>]*class=['"][^'"]*cds-topbar-brand[^'"]*['"][^>]*>([\s\S]*?)<\/div>/i)?.[1] ?? '';
-      if (
-        brandBlock &&
-        (/<ellipse\b/i.test(brandBlock) || !/(?:cds-black-hole|cds-official-hole|data:image\/png;base64,)/i.test(brandBlock))
-      ) {
+      const topbarBlock =
+        html.match(/<header[^>]*class=['"][^'"]*cds-topbar[^'"]*['"][^>]*>([\s\S]*?)<\/header>/i)?.[1] ?? '';
+      const brandIdx = topbarBlock.search(/class=['"][^'"]*cds-topbar-brand\b/i);
+      const brandSlice =
+        brandIdx >= 0
+          ? topbarBlock.slice(
+              brandIdx,
+              (() => {
+                const crumbOffset = topbarBlock.slice(brandIdx).search(/class=['"][^'"]*cds-crumb\b/i);
+                return crumbOffset > 0 ? brandIdx + crumbOffset : topbarBlock.length;
+              })(),
+            )
+          : '';
+      const hasOfficialTopbarBrand =
+        brandIdx >= 0 &&
+        !/<ellipse\b/i.test(brandSlice) &&
+        /(?:cds-black-hole|cds-official-hole|data:image\/png;base64,)/i.test(brandSlice);
+      if (topbarBlock && !hasOfficialTopbarBrand) {
         shellClean = false;
         issues.push({
           ruleId: 'G-SHELL-CONTRACT',
           severity: structuralSeverity,
           source: 'html',
-          message: 'FW-CDS-UI 顶栏企业品牌标识未使用官方 CdsGem (cdsHoleImage) 图形（严禁手绘椭圆或伪造企业图标）',
-          fixHint: '请保留模板内置的 #cds-official-hole (cdsHoleImage) 官方企业品牌标识。',
+          message: 'FW-CDS-UI 顶栏企业品牌标识缺失或未使用官方 CdsGem (cdsHoleImage) 图形（严禁手绘椭圆或伪造企业图标）',
+          fixHint: '请保留模板内置的 .cds-topbar-brand > #cds-official-hole (cdsHoleImage) 官方企业品牌标识。',
         });
       }
     }

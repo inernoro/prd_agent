@@ -662,10 +662,6 @@ main.cds-main {
   cursor: grabbing;
 }
 
-.db-frame-node[data-interactive='true'] .db-frame-viewport {
-  box-shadow: 0 0 0 2.5px #ea580c, 0 0 0 5px rgba(234, 88, 12, 0.2), var(--db-frame-shadow);
-}
-
 .db-interact-banner {
   position: absolute;
   top: 58px;
@@ -703,6 +699,10 @@ main.cds-main {
 
 .db-frame-node[data-winner='true'] .db-frame-handle {
   border-color: var(--db-ink);
+}
+
+.db-frame-node[data-interactive='true'] .db-frame-viewport {
+  box-shadow: 0 0 0 2.5px #ea580c, 0 0 0 5px rgba(234, 88, 12, 0.2), var(--db-frame-shadow);
 }
 
 .db-frame-resizer {
@@ -1043,11 +1043,15 @@ main.cds-main {
 .db-present-stage-box {
   position: relative;
   flex: none;
+  overflow: hidden;
   border-radius: 16px;
   box-shadow: var(--db-frame-shadow);
 }
 
 .db-present-stage-box > .db-frame-viewport {
+  position: absolute;
+  top: 0;
+  left: 0;
   transform-origin: 0 0;
 }
 
@@ -1168,13 +1172,18 @@ main.cds-main {
     display: none !important;
   }
 
-  .db-frame-viewport {
+  .db-canvas-world .db-frame-viewport {
     width: 100% !important;
     height: 540px !important;
   }
 
   .db-note-card {
     height: auto !important;
+  }
+
+  .db-note-card[data-wide='true'] .db-note-body {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
   }
 
   .db-present-header {

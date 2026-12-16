@@ -147,9 +147,19 @@ export function BoardCanvasGlyph({ size = 13 }: { size?: number }) {
 }
 
 function resolveBoardBrandKind(board: DesignBoardEntry): 'cds' | 'map' | 'llmgw' {
-  const hay = `${board.scope?.systemId ?? ''} ${board.group ?? ''} ${board.title}`.toLowerCase();
-  if (hay.includes('llmgw') || hay.includes('gateway') || hay.includes('网关')) return 'llmgw';
-  if (hay.includes('map') || hay.includes('prd-admin') || hay.includes('移动')) return 'map';
+  const sys = (board.scope?.systemId ?? '').trim().toLowerCase();
+  if (sys === 'llmgw' || sys === 'llm-gateway') return 'llmgw';
+  if (sys === 'map' || sys === 'prd-admin' || sys === 'prd-api' || sys === 'prd-agent') return 'map';
+  if (sys === 'cds') return 'cds';
+
+  if (board.frames.some(f => f.template?.startsWith('gw-'))) return 'llmgw';
+  if (board.frames.some(f => f.template?.startsWith('mob-'))) return 'map';
+  if (board.frames.some(f => f.template?.startsWith('cds-'))) return 'cds';
+
+  const hay = `${board.group ?? ''} ${board.title}`.toLowerCase();
+  if (hay.includes('fw-llmgw') || /\bllmgw\b|llm\s*gateway|模型网关/.test(hay)) return 'llmgw';
+  if (hay.includes('fw-map-admin') || /\bprd-admin\b|(?:^|[\s·\-_/])map(?:$|[\s·\-_/]|平台|管理台|移动端)/.test(hay)) return 'map';
+  if (hay.includes('fw-cds-ui')) return 'cds';
   return 'cds';
 }
 
