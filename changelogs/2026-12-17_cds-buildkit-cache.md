@@ -1,1 +1,1 @@
-| fix | cds | DTS 镜像与分支构建共用同一回退策略，主源不可用时从公开缓存读取固定摘要的 BuildKit。 |
+| fix | cds | DTS 构建在主源不可用时从公开缓存读取固定摘要的 BuildKit，CI 的五类验收服务从 ECR Public 读取官方镜像。 |

@@ -323,11 +323,8 @@ describe('CDS image builder bootstrap', () => {
     const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'cds-buildkit-'));
     try {
       const output = path.join(temp, 'output');
-      fs.writeFileSync(path.join(temp, 'docker'), `#!/bin/sh
-[ "$*" = 'pull moby/buildkit:buildx-stable-1' ] || exit 99
-echo invoked >> "$PROBES"
-exit "$RESULT"
-`, { mode: 0o700 });
+      const fake = '#!/bin/sh\n[ "$*" = "pull moby/buildkit:buildx-stable-1" ] || exit 99\necho invoked >> "$PROBES"\nexit "$RESULT"';
+      fs.writeFileSync(path.join(temp, 'docker'), fake, { mode: 0o700 });
       for (const result of ['0', '1']) {
         fs.writeFileSync(output, '');
         const probes = path.join(temp, 'calls-' + result);
@@ -337,12 +334,10 @@ exit "$RESULT"
         expect(fs.readFileSync(probes, 'utf8')).toBe('invoked\n');
         const lines = fs.readFileSync(output, 'utf8').trim();
         if (result === '0') expect(lines).toBe('');
-        else {
-          expect(lines).toBe([
-            'driver=image=mirror.gcr.io/moby/buildkit@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c',
-            'config<<TOML', '[registry."docker.io"]', '  mirrors = ["mirror.gcr.io"]', 'TOML',
-          ].join('\n'));
-        }
+        else expect(lines).toBe([
+          'driver=image=mirror.gcr.io/moby/buildkit@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c',
+          'config<<TOML', '[registry."docker.io"]', '  mirrors = ["mirror.gcr.io"]', 'TOML',
+        ].join('\n'));
       }
     } finally {
       fs.rmSync(temp, { recursive: true, force: true });

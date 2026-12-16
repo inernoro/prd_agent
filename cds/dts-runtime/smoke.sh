@@ -41,12 +41,16 @@ for name in cds-dts-engine-ci cds-dts-mongo-source-ci cds-dts-mongo-target-ci cd
 done
 printf '%s\n' '{"username":"ci-dts","password":"ci-disposable-engine-password-20261117"}' > "$DTS_SMOKE_DIR/engine-private.json"
 chmod 600 "$DTS_SMOKE_DIR/engine-private.json"
-run_owned -d --name cds-dts-mongo-source-ci -p 127.0.0.1:18881:27017 --memory 512m mongo:8.0 >/dev/null
-run_owned -d --name cds-dts-mongo-target-ci -p 127.0.0.1:18882:27017 --memory 512m mongo:8.0 >/dev/null
-run_owned -d --name cds-dts-redis-ci -p 127.0.0.1:18883:6379 --memory 128m redis:7.4.2-alpine redis-server --maxmemory 64mb --maxmemory-policy noeviction --save '' --appendonly no >/dev/null
-run_owned -d --name cds-dts-qa-mysql-1117 -p 127.0.0.1:18891:3306 --memory 512m -e MYSQL_ROOT_PASSWORD=dts_disposable_1117 -e MYSQL_ROOT_HOST=% mysql:8.0 >/dev/null
-run_owned -d --name cds-dts-qa-postgres-1117 -p 127.0.0.1:18892:5432 --memory 256m -e POSTGRES_PASSWORD=dts_disposable_1117 postgres:16-alpine >/dev/null
-run_owned -d --name cds-dts-rabbit-ci -p 127.0.0.1:18893:15672 --memory 384m -e RABBITMQ_DEFAULT_USER=dts_qa -e RABBITMQ_DEFAULT_PASS=dts_disposable_1117 rabbitmq@sha256:606d8c0d6b3c18d1da9afc53bc7cdb2a8d5486df91b5a9830e9e07626c9ae281 >/dev/null
+# docker run pulls these fixtures outside BuildKit. CI uses the same Docker
+# Official Images on ECR Public, keeping RabbitMQ pinned and local runs unchanged.
+official=''
+if [[ "${GITHUB_ACTIONS:-}" == true ]]; then official=public.ecr.aws/docker/library/; fi
+run_owned -d --name cds-dts-mongo-source-ci -p 127.0.0.1:18881:27017 --memory 512m "${official}mongo:8.0" >/dev/null
+run_owned -d --name cds-dts-mongo-target-ci -p 127.0.0.1:18882:27017 --memory 512m "${official}mongo:8.0" >/dev/null
+run_owned -d --name cds-dts-redis-ci -p 127.0.0.1:18883:6379 --memory 128m "${official}redis:7.4.2-alpine" redis-server --maxmemory 64mb --maxmemory-policy noeviction --save '' --appendonly no >/dev/null
+run_owned -d --name cds-dts-qa-mysql-1117 -p 127.0.0.1:18891:3306 --memory 512m -e MYSQL_ROOT_PASSWORD=dts_disposable_1117 -e MYSQL_ROOT_HOST=% "${official}mysql:8.0" >/dev/null
+run_owned -d --name cds-dts-qa-postgres-1117 -p 127.0.0.1:18892:5432 --memory 256m -e POSTGRES_PASSWORD=dts_disposable_1117 "${official}postgres:16-alpine" >/dev/null
+run_owned -d --name cds-dts-rabbit-ci -p 127.0.0.1:18893:15672 --memory 384m -e RABBITMQ_DEFAULT_USER=dts_qa -e RABBITMQ_DEFAULT_PASS=dts_disposable_1117 "${official}rabbitmq@sha256:606d8c0d6b3c18d1da9afc53bc7cdb2a8d5486df91b5a9830e9e07626c9ae281" >/dev/null
 run_owned -d --name cds-dts-engine-ci --network host --memory 1536m --cpus 2 -e DTS_RUNTIME_PORT=18885 -e DTS_ENGINE_USER=ci-dts -e DTS_ENGINE_PASSWORD=ci-disposable-engine-password-20261117 "$DTS_RUNTIME_IMAGE" >/dev/null
 ready=0
 for attempt in $(seq 1 120); do
