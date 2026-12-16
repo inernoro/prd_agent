@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { MotionLink as Link } from '@/components/layout/RouteMotion';
+import { MotionLink as Link, useCardOrigin } from '@/components/layout/RouteMotion';
 import { SurfaceCard } from '@/components/layout/SurfaceCard';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { ArrowUpRight, Check, ClipboardList, Copy, RotateCw } from 'lucide-react';
@@ -133,6 +133,7 @@ function ApprovalDetail({ id, scope, onScope, onResolved, onChanged }: {
   id: string; scope?: InboxScope; onScope: (scope: InboxScope) => void; onResolved: (id: string) => void; onChanged: () => void;
 }): JSX.Element {
   const navigate = useNavigate();
+  const inbox = useCardOrigin(`approval:${id}`);
   const canManage = useCanManageConsole();
   const [read, setRead] = useState<ReleaseApprovalRead<ReleaseApprovalDetail>>();
   const { result: data, error: loadError } = read || {};
@@ -198,6 +199,7 @@ function ApprovalDetail({ id, scope, onScope, onResolved, onChanged }: {
 
   function close() {
     if (sending) return;
+    if (inbox) { navigate(-1); return; }
     const record = data?.authorization;
     const target = record || scope;
     navigate(target ? releaseApprovalInboxPath(target.projectId, target.targetId) : '/release-center/approval', { replace: true });

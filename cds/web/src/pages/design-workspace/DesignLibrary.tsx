@@ -306,7 +306,7 @@ function DesignCard({ entry, workspace, viewer, theme, href, onLarge, task, show
 function DesignBoardCard({ board, projectId, theme }: { board: DesignBoardEntry; projectId: string; theme: DesignTheme }) {
   const boardHref = '/design?' + new URLSearchParams({ project: projectId, board: board.id });
   return (
-    <article className="dw-design-card" data-kind="board" data-testid={`board-card-${board.id}`}>
+    <SurfaceCard surfaceId={`board:${board.id}`} detailHref={boardHref} className="dw-design-card" data-kind="board" data-testid={`board-card-${board.id}`}>
       <div className="dw-thumb">
         <BoardMiniThumbnail board={board} theme={theme} />
         <Link className="dw-card-cover" to={boardHref} aria-label={'打开画板 ' + board.title} />
@@ -336,7 +336,7 @@ function DesignBoardCard({ board, projectId, theme }: { board: DesignBoardEntry;
           <small className="dw-card-framework">{board.deviceHint}</small>
         </div>
       </footer>
-    </article>
+    </SurfaceCard>
   );
 }
 

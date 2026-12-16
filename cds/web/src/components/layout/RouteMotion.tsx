@@ -2,6 +2,7 @@ import { loadingSceneForPath } from '@/components/skeletons/loadingScenes';
 import { createContext, forwardRef, useCallback, useContext, useEffect, useLayoutEffect, useRef, startTransition, useState, type ReactNode } from 'react';
 import { createBrowserHistory, createPath } from '@remix-run/router';
 import { cardFocus, findSurfaceCard } from './SurfaceCard';
+import { CardVisits, CardVisitContext } from './CardVisit';
 import { Router, Link as RouterLink, useLocation, useNavigate, useNavigationType, useResolvedPath, type LinkProps, type NavigateFunction, type NavigateOptions, type To } from 'react-router-dom';
 import { runSurfaceMotion, skipSurfaceMotion, reducedSurfaceMotion } from '@/lib/surfaceMotion';
 
@@ -102,31 +103,22 @@ export function historyMotion(entries: ReadonlyMap<string, CardOrigin>, from: st
 
 function awaitPage(key: string, returnCard: string | undefined, commit: () => void) {
   return new Promise<void>(resolve => {
-    let observer: MutationObserver | undefined;
     const finish = () => {
-      observer?.disconnect();
       clearTimeout(timer);
       if (waiter === own) waiter = undefined;
       resolve();
     };
     const timeout = () => { skipSurfaceMotion(); finish(); };
-    let timer = window.setTimeout(timeout, 1500);
+    const timer = window.setTimeout(timeout, 1500);
     const own = { key, finish, mounted() {
       if (!returnCard) { finish(); return; }
-      // A cold list may mount its skeleton before its cards. Don't animate to a
-      // stale square (or hold the page frozen for a slow or deleted project).
-      const locate = () => {
-        const card = findSurfaceCard(returnCard);
-        if (!card?.getClientRects().length) return;
-        card.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
-        cardFocus(card)?.focus({ preventScroll: true });
-        finish();
-      };
-      clearTimeout(timer);
-      timer = window.setTimeout(timeout, 400);
-      observer = new MutationObserver(locate);
-      observer.observe(document.querySelector('.cds-main') ?? document.body, { childList: true, subtree: true });
-      locate();
+      // The previous visit supplies the list on the first commit. Never hold a
+      // snapshot open waiting for a request or guess the position of a missing card.
+      const card = findSurfaceCard(returnCard);
+      if (!card?.getClientRects().length) { timeout(); return; }
+      card.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+      cardFocus(card)?.focus({ preventScroll: true });
+      finish();
     } };
     waiter = own;
     commit();
@@ -138,22 +130,22 @@ function awaitPage(key: string, returnCard: string | undefined, commit: () => vo
  * Never intercept popstate, replay clicks, or insert synthetic history entries. */
 export function SurfaceRouter({ children }: { children: ReactNode }) {
   const [history] = useState(() => createBrowserHistory({ v5Compat: true }));
-  const [state, setState] = useState(() => ({ action: history.action, location: history.location }));
+  const [visits] = useState(() => new CardVisits());
+  const [state, setState] = useState(() => ({ action: history.action, location: history.location, visit: visits.enter() }));
   // Browser history advances synchronously, while React can still be showing
   // the previous list during a lazy load or a pending view transition.
   const cursor = useRef(state.location);
-  const renderedKey = useRef(state.location.key);
+  const rendered = useRef(state);
   useLayoutEffect(() => {
-    renderedKey.current = state.location.key;
-  }, [state.location.key]);
+    rendered.current = state;
+  }, [state]);
   useLayoutEffect(() => history.listen(({ action, location: next }) => {
     const previous = cursor.current;
     cursor.current = next;
-    const fromRendered = previous.key === renderedKey.current;
+    const fromRendered = previous.key === rendered.current.location.key;
     const source = fromRendered && lastSource?.isConnected ? lastSource : null;
     lastSource = null;
     waiter?.finish();
-    const commit = () => startTransition(() => setState({ action, location: next }));
     const entering = action === 'PUSH' && isConsoleHref(next.pathname) &&
       (previous.pathname !== next.pathname || previous.search !== next.search) ? detailCard(source) : null;
     const id = entering?.getAttribute('data-surface-card');
@@ -171,16 +163,21 @@ export function SurfaceRouter({ children }: { children: ReactNode }) {
     }
     if (origins.size > 100) origins.delete(origins.keys().next().value!);
     const move = action === 'REPLACE' || !fromRendered ? null : historyMotion(origins, previous.key, next.key);
+    if (move && !move.reverse) visits.leave(previous.key, rendered.current.visit);
+    const visit = visits.enter(move?.reverse ? next.key : undefined);
+    const commit = () => startTransition(() => setState({ action, location: next, visit }));
     if (!move) { skipSurfaceMotion(); commit(); return; }
     const find = () => findSurfaceCard(move.cardId);
     runSurfaceMotion(
       () => awaitPage(next.key, move.reverse ? move.cardId : undefined, commit),
       move.reverse ? find : entering ?? find(), move.reverse,
     );
-  }), [history]);
+  }), [history, visits]);
   return (
     <HistoryEntryContext.Provider value={cursor}>
-      <Router navigator={history} location={state.location} navigationType={state.action}>{children}</Router>
+      <CardVisitContext.Provider value={state.visit}>
+        <Router navigator={history} location={state.location} navigationType={state.action}>{children}</Router>
+      </CardVisitContext.Provider>
     </HistoryEntryContext.Provider>
   );
 }
@@ -197,6 +194,15 @@ export function RouteMotionCommit(): null {
     return stop;
   }, [location.key, location.pathname, location.search, location.hash, type]);
   return null;
+}
+
+/** A detail's close action can reuse the exact filtered list, including its query.
+ * Deep links and unrelated entries always use the caller's normal fallback. */
+export function useCardOrigin(cardId: string | undefined): string | undefined {
+  const location = useLocation();
+  const cursor = useContext(HistoryEntryContext);
+  const origin = cursor?.current.key === location.key ? origins.get(location.key) : undefined;
+  return origin && origin.cardId === cardId ? origin.url : undefined;
 }
 
 export function useSurfaceNavigate(): NavigateFunction {

@@ -4,7 +4,8 @@ import { createPortal } from 'react-dom';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { ChevronLeft, Layers, Link2, Maximize, MoreHorizontal, PanelRightOpen, Plus, Upload, X } from 'lucide-react';
 import { AppShell, TopBar, Workspace } from '@/components/layout/AppShell';
-import { MotionLink, rememberRouteFocus } from '@/components/layout/RouteMotion';
+import { MotionLink, rememberRouteFocus, useCardOrigin } from '@/components/layout/RouteMotion';
+import { cardSnapshot } from '@/components/layout/CardVisit';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { ContentLoading } from '@/components/skeletons/ContentLoading';
 import { DesignWorkspaceSkeleton } from '@/components/skeletons/MenuWorkspaceSkeletons';
@@ -93,6 +94,8 @@ function mergeServerMetaIntoPendingDraft(
   };
 }
 
+const designList = cardSnapshot<{ path: string; projects: WorkspaceProjectList; summary: DesignWorkspace }>();
+
 export function DesignWorkspacePage() {
   const [params, setParams] = useSearchParams();
   const { key: locationKey, hash } = useLocation();
@@ -138,7 +141,8 @@ export function DesignWorkspacePage() {
   const frameworkFilter = params.get('frameworkFilter') || (libraryFilter ? frameworkId : null) || '';
   const query = { search, group, tag, status, system, module, framework: frameworkFilter };
 
-  const projects = usePlanningRead<WorkspaceProjectList>('/api/projects?view=workspace-picker', 0);
+  const previousList = designList.usePrevious();
+  const projects = usePlanningRead<WorkspaceProjectList>('/api/projects?view=workspace-picker', 0, previousList?.projects);
   const demo = projects.data?.workspaceDemoProjectId !== undefined;
   const options = workspaceProjects(projects.data);
   const selector = params.get('project') ?? options[0]?.id ?? '';
@@ -151,13 +155,16 @@ export function DesignWorkspacePage() {
   const loadPath = !selector || (demo && !option) ? null : draftId
     ? designDetailPath(selector, draftId, Number.isSafeInteger(selectedVersion) && selectedVersion > 0 ? selectedVersion : undefined) + '&view=content'
     : designPath(selector) + '?view=summary';
-  const source = usePlanningRead<DesignWorkspace>(loadPath, reload);
+  const source = usePlanningRead<DesignWorkspace>(loadPath, reload,
+    previousList?.path === loadPath ? previousList.summary : undefined);
   const alias = usePlanningRead<PlanningProject>(!demo && !option && options.length && selector && source.error
     ? `/api/projects/${encodeURIComponent(selector)}` : null, reload);
   const resolvedProjectId = source.data?.projectId ?? alias.data?.id;
   const project = option?.id ?? (demo ? '' : options.find(row => row.id === resolvedProjectId)?.id ?? '');
   const authorized = Boolean(project);
   const workspace = source.data?.projectId === project ? source.data : undefined;
+  designList.useRemember(!draftId && loadPath && projects.data && workspace
+    ? { path: loadPath, projects: projects.data, summary: workspace } : undefined);
   const isIsolatedOfflineCapture = () =>
     typeof window !== 'undefined' && (
       Boolean(window.location?.hostname?.endsWith('.invalid')) ||
@@ -882,7 +889,9 @@ export function DesignWorkspacePage() {
     setSwitchNotice({ designId, from: previous.targetVersion, to, upgradeId: result.upgradeId, undoing });
   });
 
-  const libraryPath = scopePath(project);
+  const sourceList = useCardOrigin(draftId ? `design:${draftId}` : boardId ? `board:${boardId}` :
+    requirementKey ? `brief:${requirementKey}` : undefined);
+  const libraryPath = sourceList ?? scopePath(project);
   const [isMobileViewport, setIsMobileViewport] = useState(() => typeof window !== 'undefined' && window.innerWidth < 768);
   useEffect(() => {
     const sync = () => setIsMobileViewport(window.innerWidth < 768);
@@ -892,7 +901,7 @@ export function DesignWorkspacePage() {
   }, []);
   const folder = version?.group ?? activeBoard?.group ?? (requirement && workspace ? legacyRequirementGroup(requirement, workspace.designs) : undefined);
   const parent = activeBoard ? undefined
-    : framework ? { name: '框架', href: libraryPath + '&view=frameworks' }
+    : framework ? { name: '框架', href: scopePath(project) + '&view=frameworks' }
     : objectModule && objectScope ? { name: objectModule.name, href: scopePath(project, objectScope) }
     : folder && folder !== '未分组' ? { name: folder, href: scopePath(project, undefined, folder) }
     : undefined;

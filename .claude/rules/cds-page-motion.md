@@ -29,6 +29,7 @@ paths:
 | 页面壳与返回恢复 | 同文件的 `RouteMotion`、`RouteMotionCommit` | 沿用页面壳的挂载，不在每个页面重复挂载；实际页面提交后完成过渡与位置恢复 |
 | 卡片与抽屉 | [`SurfaceCard`](../../cds/web/src/components/layout/SurfaceCard.tsx) | 卡片使用稳定且唯一的 `surfaceId`，如 `project:${project.id}`。整卡链接使用 `asChild`，多入口卡片用 `detailHref` 指定详情入口。抽屉使用 `useCardDrawer` |
 | 历史与镜头 | [`SurfaceRouter`](../../cds/web/src/components/layout/RouteMotion.tsx) 与 [`surfaceMotion.ts`](../../cds/web/src/lib/surfaceMotion.ts) | 由路由层配对历史记录。退出时恢复滚动后重新定位同一卡片，前进时从当前边界展开。找不到卡片时直接切换 |
+| 卡片来源列表 | [`cardSnapshot`](../../cds/web/src/components/layout/CardVisit.ts) | 在卡片所属列表登记已展示的摘要、筛选和排列状态。同一会话沿原历史记录返回时首帧复用，后台读取最新数据。抽屉和仍在原页的详情直接沿用原列表 |
 | 公共过渡样式 | [`index.css`](../../cds/web/src/index.css) | 复用 `cds-content`、`cds-detail` 快照层及既有主题隔离规则 |
 | 监控内部层级 | [`MonitorWorkspace.tsx`](../../cds/web/src/pages/status/MonitorWorkspace.tsx) | 保留全局、分类、服务的来源关系，不再外包一层重复的路由动效 |
 
@@ -53,7 +54,7 @@ paths:
 - 使用 View Transition 的内容快照完成过渡。不要给真实 `body` 或长期存在的 `.cds-main` 添加持续的 `transform`，避免改变 fixed 抽屉、portal、弹窗的定位参照。
 - 不给页面壳统一添加入场动画。卡片过渡期间暂停 `.cds-drawer-anim`，避免双重动画；过渡完成或中断后清理临时状态。
 - 快速连续点击、浏览器前进后退和异步页面提交必须由公共协调器处理，不遗留遮罩、不可点击状态或旧动画。
-- 页面返回时等待真实内容与布局就绪，再恢复来源和滚动；用户主动滚动或点击后，不继续强拉位置。
+- 返回时用原列表按当前窗口尺寸排版，恢复滚动并缩回实际卡片。不要等请求或延长动画超时来等卡片出现。后台成功结果在收回结束后更新，失去权限立即丢弃旧结果。仅在当前控制台内存中保存必要数据，不保留表单、弹窗和隐藏页面的轮询。用户主动滚动或点击后不再拉回。
 - 登录、外站和独立页面是否进入动效，以共享路由判定为准，不在业务页另维护一张路由白名单。
 - 动效沿用现有主题与层级，不以引入背景装饰、改字体或换配色作为接入条件。颜色、背景和浮层刻度同时遵守[主题规范](cds-theme-tokens.md)。
 

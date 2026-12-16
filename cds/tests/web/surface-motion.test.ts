@@ -1,9 +1,29 @@
 import { describe, expect, it } from 'vitest';
 import { detailCard, historyMotion, isConsoleHref, isSameDocumentFragment } from '../../web/src/components/layout/RouteMotion.js';
+import { CardVisits } from '../../web/src/components/layout/CardVisit.js';
 import { cardWindow, surfaceCamera, SURFACE_MOTION } from '../../web/src/lib/surfaceMotion.js';
 import { investigationPrompt } from '../../web/src/pages/status/MonitorSampleEvidence.js';
 import type { UptimeTargetSummary } from '../../web/src/lib/monitorCenter.js';
 describe('共享镜头与调查事实', () => {
+  it('只复用从卡片离开的那次访问，快速前进后退不会取错列表，缓存有上限', () => {
+    const visits = new CardVisits(), slot = Symbol(), scope = { user: { id: 'one' } };
+    const original = visits.enter();
+    original.current.set(slot, { scope, value: 'pinned' });
+    visits.leave('first', original);
+    original.current.clear();
+    expect(visits.enter().previous).toBeUndefined();
+    expect(visits.enter('other').previous).toBeUndefined();
+    expect(new CardVisits().enter('first').previous).toBeUndefined();
+    expect(visits.enter('first').previous?.get(slot)?.value).toBe('pinned');
+    expect(visits.enter('first').previous).toBeUndefined();
+    for (let i = 0; i < 5; i++) {
+      const page = visits.enter();
+      page.current.set(slot, { scope, value: i });
+      visits.leave(String(i), page);
+    }
+    expect(visits.enter('0').previous).toBeUndefined();
+    expect(visits.enter('4').previous?.get(slot)?.value).toBe(4);
+  });
   it('同一条历史路径双向关联，同 URL 的新访问和跨层跳转不复用旧卡片', () => {
     const visits = new Map([
       ['map', { key: 'projects', url: '/project-list', cardId: 'project:map' }],

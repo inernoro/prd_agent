@@ -20,6 +20,8 @@ try {
   const errors = [];
   let member = false;
   let rapidNavigation = false;
+  let holdCards;
+  let branchCount = 3;
   page.on('pageerror', error => errors.push(error.message));
   await page.route('**/*', async route => {
     const url = new URL(route.request().url());
@@ -29,6 +31,11 @@ try {
     if (path.startsWith('/api/')) {
       if (isEventStream(path)) return route.fulfill({ contentType: 'text/event-stream', body: ': ready\n\n' });
       let json = resolveFixture(path) ?? {};
+      if (path === '/api/projects' && url.searchParams.get('view') === 'cards') {
+        if (holdCards) await holdCards;
+        json = { ...json, projects: json.projects.map(p => ({ ...p, branchCount,
+          repoSharing: { siblings: [{ id: 'sibling', name: 'CDS Self', scope: [] }] } })) };
+      }
       if (rapidNavigation && path === '/api/projects') {
         const second = { ...json.projects[0], id: 'another', slug: 'another', name: '另一个项目', aliasName: '另一个项目' };
         json = { ...json, projects: [...json.projects, second] };
@@ -53,6 +60,26 @@ try {
     };
   });
   const motion = () => page.evaluate(() => window.zoom);
+  // A real pending response, not a race against a timeout. The return transition
+  // must finish on the old cards before the next version is even available.
+  async function returnBeforeResponse(go, number) {
+    let release;
+    holdCards = new Promise(resolve => { release = resolve; });
+    const started = page.waitForRequest(request => request.url().includes('/api/projects?view=cards'));
+    const oldCount = branchCount;
+    try {
+      await Promise.all([go(), started]);
+      const collapsed = await expectZoom(number, 'old');
+      assert.equal(await project.locator('.cds-project-branch-count').innerText(), oldCount + ' 分支');
+      assert.equal(await inventory.inputValue(), '窄屏');
+      assert.ok(await project.evaluate(el => document.activeElement === el));
+      branchCount++;
+      return collapsed;
+    } finally {
+      holdCards = undefined;
+      release();
+    }
+  }
   // The cards can be nested in transparent grids and workspaces. Check the
   // first painted background behind them, not just the shell's declared color.
   const checkSurfaces = async (name, card) => {
@@ -121,6 +148,8 @@ try {
   assert.equal(await palette.locator('input').inputValue(), 'test');
   await page.keyboard.press('Escape');
   await inventory.clear();
+  await inventory.fill('窄屏');
+  assert.equal(await page.getByText('同仓', { exact: true }).count(), 0);
   await project.click();
   await branch.waitFor();
   const original = await expectZoom(1, 'new');
@@ -152,18 +181,17 @@ try {
   await expectZoom(3, 'old', 'detail');
   assert.ok(await branch.evaluate(el => el === document.activeElement));
   await page.setViewportSize({ width: 900, height: 760 });
-  await page.goBack();
-  await project.waitFor();
-  const collapsed = await expectZoom(4, 'old');
+  const collapsed = await returnBeforeResponse(() => page.goBack(), 4);
+  await project.getByText('4 分支', { exact: true }).waitFor();
   assert.notEqual(collapsed.transform, original.transform);
   assert.ok(await project.evaluate(el => el === document.activeElement));
   await page.goForward();
   await branch.waitFor();
   const expanded = await expectZoom(5, 'new');
   assert.equal(expanded.transform, collapsed.transform);
-  await page.getByRole('link', { name: 'CDS 项目列表', exact: true }).click();
-  await project.waitFor();
-  await expectZoom(6, 'old');
+  await returnBeforeResponse(() => page.getByRole('link', { name: 'CDS 项目列表', exact: true }).click(), 6);
+  await project.getByText('5 分支', { exact: true }).waitFor();
+  console.log('通过：列表读取挂起时，浏览器返回和面包屑均缩回原卡片，刷新后显示最新数据。');
   await project.click();
   await branch.waitFor();
   await expectZoom(7, 'new');
