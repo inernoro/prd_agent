@@ -533,6 +533,17 @@ jobs:
           pnpm --dir cds install --frozen-lockfile
           sudo python3 "${{ github.workspace }}/scripts/ci/normalize-ubuntu-apt-sources.py" --root / --mirror canonical
           pnpm --dir cds exec playwright install --with-deps chromium
+      - name: Prepare the pinned Nginx test image
+        if: needs.changes.outputs.release_scripts == 'true'
+        shell: bash
+        run: |
+          digest=sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10
+          image="mirror.gcr.io/library/nginx@$digest"
+          if ! docker pull "$image"; then
+            image="docker.io/library/nginx@$digest"
+            docker pull "$image"
+          fi
+          docker tag "$image" nginx:1.27-alpine
       - name: Static release through nginx worker and browser
         if: needs.changes.outputs.release_scripts == 'true'
         env:
@@ -572,7 +583,8 @@ jobs:
     timeout-minutes: 6
     services:
       mongodb:
-        image: mongo:8.0
+        # services 在 checkout 前启动，固定与官方 Mongo 8.0 相同的清单摘要。
+        image: mirror.gcr.io/library/mongo:8.0@sha256:409c6c0c62512e19f2b24460e17d5114ed147d555ef4b782d72c902cb816c81c
         ports:
           - 27017:27017
         options: >-
