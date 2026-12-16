@@ -30,6 +30,10 @@ type MotionDocument = Document & { startViewTransition?: (change: () => void | P
 let active: Transition | undefined;
 let generation = 0;
 export function skipSurfaceMotion(): void { ++generation; active?.skipTransition(); }
+/** Reads may run during a return. Do not reorder the destination mid-animation. */
+export function afterCardMotion(): Promise<void> | undefined {
+  return active?.finished.catch(() => undefined);
+}
 export function reducedSurfaceMotion(): boolean {
   let stored = false; try { stored = localStorage.getItem('cds.reduce-motion') === 'true'; } catch { /* storage is optional */ }
   return window.matchMedia('(prefers-reduced-motion: reduce)').matches || stored;
