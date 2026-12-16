@@ -1205,7 +1205,10 @@ export function BranchDetailDrawer({
   useEffect(() => { branchIdRef.current = branchId || ''; }, [branchId]);
   // Phase C — Settings tab(2026-05-04)
   const [actionBusy, setActionBusy] = useState<{ branchId: string; action: 'deploy' | 'restart' | 'pull' | 'stop' | 'reset' | 'delete' } | null>(null);
-  const [singleRedeployBusy, setSingleRedeployBusy] = useState<{ branchId: string; profileId: string } | null>(null);
+  const [singleRedeployBusy, setSingleRedeployBusy] = useState<Record<string, boolean>>({});
+  const singleRedeployInFlightRef = useRef<Set<string>>(new Set());
+  const pendingQueuedLogRefreshesRef = useRef<Map<string, { readyAfterLoad: boolean }>>(new Map());
+  const [queuedLogRefreshTick, setQueuedLogRefreshTick] = useState(0);
   const [versionBusyId, setVersionBusyId] = useState<string | null>(null);
   const currentActionBusy = actionBusy?.branchId === branchId ? actionBusy.action : null;
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -1229,7 +1232,9 @@ export function BranchDetailDrawer({
   const [secondaryLogServiceId, setSecondaryLogServiceId] = useState<string | null>(null);
   const [secondaryServiceLogs, setSecondaryServiceLogs] = useState<ServiceLogsState>({ status: 'idle' });
   const secondaryLogGateRef = useRef(createLatestWinsGate());
+  const activePrimaryLogIdRef = useRef<string | null>(null);
   const activeSecondaryLogIdRef = useRef<string | null>(null);
+  const splitLogsOpenRef = useRef(false);
   const userPickedLogsModeRef = useRef(false);
   const [logQuery, setLogQuery] = useState('');
   const logsSectionRef = useRef<HTMLElement | null>(null);
@@ -1865,10 +1870,23 @@ export function BranchDetailDrawer({
     }
   }, [branchId]);
 
+  const refreshVisibleContainerLogsForProfile = useCallback((forBranch: string, targetPid: string) => {
+    if (branchIdRef.current !== forBranch) return;
+    if (activePrimaryLogIdRef.current === targetPid) {
+      void loadServiceLogs(targetPid);
+    }
+    if (splitLogsOpenRef.current && activeSecondaryLogIdRef.current === targetPid) {
+      void loadSecondaryServiceLogs(targetPid);
+    }
+  }, [loadSecondaryServiceLogs, loadServiceLogs]);
+
   const redeploySingleContainer = useCallback(async (profileId: string) => {
-    if (!canManageConsole || !branchId || singleRedeployBusy) return;
+    if (!canManageConsole || !branchId || !profileId) return;
     const forBranch = branchId;
-    setSingleRedeployBusy({ branchId: forBranch, profileId });
+    const busyKey = `${forBranch}::${profileId}`;
+    if (singleRedeployInFlightRef.current.has(busyKey)) return;
+    singleRedeployInFlightRef.current.add(busyKey);
+    setSingleRedeployBusy((cur) => ({ ...cur, [busyKey]: true }));
     const sseEvents: Array<{ event: string; data: unknown }> = [];
     try {
       await postSse(
@@ -1877,20 +1895,41 @@ export function BranchDetailDrawer({
         (event, data) => { sseEvents.push({ event, data }); },
       );
       const outcome = resolveSingleServiceSseOutcome(sseEvents, profileId);
-      if (branchIdRef.current !== forBranch) return;
       if (!outcome.ok) {
-        onToast?.(outcome.message);
+        if (branchIdRef.current === forBranch) onToast?.(outcome.message);
+        await load();
+        refreshVisibleContainerLogsForProfile(forBranch, profileId);
+      } else if (outcome.acceptedStatus) {
+        pendingQueuedLogRefreshesRef.current.set(busyKey, { readyAfterLoad: false });
+        if (branchIdRef.current === forBranch) {
+          onToast?.(
+            outcome.acceptedStatus === 'joined'
+              ? `同一提交的部署已在进行中，${profileId} 重部署已并入在途部署，完成后自动刷新日志`
+              : `${profileId} 重部署请求已合并入队列，待当前部署完成后自动刷新日志`,
+          );
+        }
+        await load();
+        const queued = pendingQueuedLogRefreshesRef.current.get(busyKey);
+        if (queued) queued.readyAfterLoad = true;
+        setQueuedLogRefreshTick((n) => n + 1);
       } else {
-        onToast?.(`容器 ${profileId} 已重新部署，正在刷新最新日志`);
+        if (branchIdRef.current === forBranch) onToast?.(`容器 ${profileId} 已重新部署`);
+        await load();
+        refreshVisibleContainerLogsForProfile(forBranch, profileId);
       }
-      await Promise.all([load(), loadServiceLogs(profileId)]);
     } catch (err) {
       if (branchIdRef.current !== forBranch) return;
       onToast?.(`重部署 ${profileId} 失败：${err instanceof ApiError ? err.message : String(err)}`);
     } finally {
-      setSingleRedeployBusy((cur) => (cur?.branchId === forBranch && cur?.profileId === profileId ? null : cur));
+      singleRedeployInFlightRef.current.delete(busyKey);
+      setSingleRedeployBusy((cur) => {
+        if (!cur[busyKey]) return cur;
+        const next = { ...cur };
+        delete next[busyKey];
+        return next;
+      });
     }
-  }, [branchId, canManageConsole, load, loadServiceLogs, onToast, singleRedeployBusy]);
+  }, [branchId, canManageConsole, load, onToast, refreshVisibleContainerLogsForProfile]);
 
   const refreshCurrentPanel = useCallback(async () => {
     if (!branchId || headerRefreshing) return;
@@ -2380,7 +2419,21 @@ export function BranchDetailDrawer({
     if (!secondaryLogServiceId) return fallback;
     return services.find((svc) => svc.profileId === secondaryLogServiceId) || fallback;
   }, [secondaryLogServiceId, selectedService?.profileId, services]);
+  activePrimaryLogIdRef.current = selectedLogService?.profileId ?? null;
   activeSecondaryLogIdRef.current = secondaryLogService?.profileId ?? null;
+  splitLogsOpenRef.current = splitLogsOpen;
+
+  useEffect(() => {
+    if (!branch?.id) return;
+    if (branch.status === 'building' || branch.status === 'starting' || branch.status === 'restarting') return;
+    const prefix = `${branch.id}::`;
+    for (const [key, entry] of Array.from(pendingQueuedLogRefreshesRef.current.entries())) {
+      if (!entry.readyAfterLoad || !key.startsWith(prefix)) continue;
+      pendingQueuedLogRefreshesRef.current.delete(key);
+      const targetPid = key.slice(prefix.length);
+      refreshVisibleContainerLogsForProfile(branch.id, targetPid);
+    }
+  }, [branch?.id, branch?.status, queuedLogRefreshTick, refreshVisibleContainerLogsForProfile]);
   const effectiveWideDrawer = wideMode || (activeTab === 'logs' && logsMode === 'container' && splitLogsOpen && tempWideForSplit);
   const handleToggleWideDrawer = useCallback(() => {
     if (effectiveWideDrawer) {
@@ -3500,6 +3553,9 @@ export function BranchDetailDrawer({
                                 query={logQuery}
                                 issueSeed={logIssuesSeed}
                                 replica={selectedMemberTarget ? { pid: selectedMemberTarget.pid, memberId: selectedMemberTarget.member.id } : undefined}
+                                onRedeployService={canManageConsole && !selectedMemberTarget ? redeploySingleContainer : undefined}
+                                redeployBusy={Boolean(branchId && selectedLogService?.profileId && singleRedeployBusy[`${branchId}::${selectedLogService.profileId}`])}
+                                onOpenServiceRuntime={canManageConsole && !selectedMemberTarget ? (pid) => { setMaintenanceFocusProfileId(pid); setActiveTab('run'); } : undefined}
                               />
                             </div>
                             <div className="flex min-h-9 shrink-0 flex-wrap items-center justify-between gap-2 border-y border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/35 px-3 py-1.5 text-xs lg:col-start-2 lg:row-start-1 lg:border-l lg:border-t-0">
@@ -3538,6 +3594,9 @@ export function BranchDetailDrawer({
                                 service={secondaryLogService}
                                 state={secondaryServiceLogs}
                                 query={logQuery}
+                                onRedeployService={canManageConsole && secondaryLogService ? redeploySingleContainer : undefined}
+                                redeployBusy={Boolean(branchId && secondaryLogService?.profileId && singleRedeployBusy[`${branchId}::${secondaryLogService.profileId}`])}
+                                onOpenServiceRuntime={canManageConsole && secondaryLogService ? (pid) => { setMaintenanceFocusProfileId(pid); setActiveTab('run'); } : undefined}
                               />
                             </div>
                           </div>
@@ -3549,7 +3608,7 @@ export function BranchDetailDrawer({
                             issueSeed={logIssuesSeed}
                             replica={selectedMemberTarget ? { pid: selectedMemberTarget.pid, memberId: selectedMemberTarget.member.id } : undefined}
                             onRedeployService={canManageConsole && !selectedMemberTarget ? redeploySingleContainer : undefined}
-                            redeployBusy={Boolean(singleRedeployBusy && singleRedeployBusy.branchId === branchId && singleRedeployBusy.profileId === selectedLogService?.profileId)}
+                            redeployBusy={Boolean(branchId && selectedLogService?.profileId && singleRedeployBusy[`${branchId}::${selectedLogService.profileId}`])}
                             onOpenServiceRuntime={canManageConsole && !selectedMemberTarget ? (pid) => { setMaintenanceFocusProfileId(pid); setActiveTab('run'); } : undefined}
                           />
                         )}
@@ -4747,6 +4806,13 @@ function resourcePermissionReason(permissions: ResourcePermissionSummary | null,
   return permissions.actions[action]?.reason || `需要 ${permissions.actions[action]?.requiredRole || 'developer'} 权限`;
 }
 
+export function formatResourcePermissionRoleLabel(role: ResourcePermissionRole | string | null | undefined): string {
+  if (role === 'admin') return '系统所有者';
+  if (role === 'developer') return '开发者权限';
+  if (role === 'member') return '只读成员';
+  return '权限待确认';
+}
+
 function resourceInitialDetailTab(
   resource: BranchResource | null,
   requested?: BranchResourceDetailTab | null,
@@ -4972,9 +5038,7 @@ function ResourceConsole({
                   ? '权限读取中'
                   : permissionState.status === 'error'
                     ? '权限待确认'
-                    : currentPermissions?.role === 'member'
-                      ? '只读成员'
-                      : '系统所有者'}
+                    : formatResourcePermissionRoleLabel(currentPermissions?.role)}
               </span>
             ) : null}
           </div>
@@ -5692,6 +5756,7 @@ function ResourceConnection({
   const [sshLocalPort, setSshLocalPort] = useState('13306');
   const [sshGuide, setSshGuide] = useState<{ sshCommand: string; maskedConnectionString: string; localPort: number } | null>(null);
   const [sshBusy, setSshBusy] = useState(false);
+  const [externalSectionOpen, setExternalSectionOpen] = useState(() => Boolean(resource.access === 'external'));
   const [promptDialog, setPromptDialog] = useState<ResourceConfirmDialogState | null>(null);
   const infraLocalOnly = resource.source === 'infra';
   const [tcpCapability, setTcpCapability] = useState<ResourceTcpCapability | null>(null);
@@ -5744,7 +5809,8 @@ function ResourceConnection({
     setSshLocalPort(resource.runtime === 'PostgreSQL' ? '15432' : resource.runtime === 'MongoDB' ? '27018' : resource.runtime === 'Redis' ? '16379' : '13306');
     setAllowlistDraft(savedAllowlist);
     setTtlDraft(resource.externalAccess?.expiresAt ? '120' : '120');
-  }, [resource.id, savedAllowlist, resource.externalAccess?.expiresAt]);
+    setExternalSectionOpen(Boolean(resource.access === 'external'));
+  }, [resource.id, savedAllowlist, resource.externalAccess?.expiresAt, resource.access]);
   async function generateSshGuide(copyString = false): Promise<void> {
     if (!resource.branchId) return;
     setSshBusy(true);
@@ -5836,7 +5902,7 @@ function ResourceConnection({
       {connectionMessage ? <div className="rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/45 px-3 py-2 text-xs leading-5 text-muted-foreground">{connectionMessage}</div> : null}
       {externalError ? <div role="alert" className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs leading-5 text-destructive">{externalError}</div> : null}
       {infraLocalOnly ? (
-        <details open={Boolean(sshGuide)} className="group rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/35 text-xs leading-5">
+        <details className="group rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/35 text-xs leading-5">
           <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2.5 font-semibold text-foreground">
             <span>高级连接方式 · SSH 本地端口转发（DataGrip / Navicat / 命令行）</span>
             <ChevronDown className="h-3.5 w-3.5 text-muted-foreground transition-transform group-open:rotate-180" />
@@ -5863,7 +5929,7 @@ function ResourceConnection({
         </details>
       ) : null}
       {(!tcpCapability?.passportEnabled || !['MySQL','PostgreSQL','MongoDB'].includes(resource.runtime) || externalEnabled) ? (
-        <details open={Boolean(externalEnabled)} className="group rounded-md border border-warn/25 bg-warn-soft/75 text-xs leading-5 text-warn">
+        <details open={externalSectionOpen} onToggle={(e) => setExternalSectionOpen(e.currentTarget.open)} className="group rounded-md border border-warn/25 bg-warn-soft/75 text-xs leading-5 text-warn">
           <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2.5 font-semibold">
             <span>临时公网 TCP 白名单直连 {externalEnabled ? '（当前已开启）' : '（按需临时开启）'}</span>
             <ChevronDown className="h-3.5 w-3.5 transition-transform group-open:rotate-180" />

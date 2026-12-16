@@ -12,6 +12,7 @@ import {
 import { OverviewPanel, seedMetricSeries } from '../../web/src/components/branch/OverviewPanel.js';
 import {
   classifyServiceLogLine,
+  formatResourcePermissionRoleLabel,
   ResourceOverview,
   ServiceLogsPanel,
   VariablesPanel,
@@ -526,5 +527,16 @@ describe('分支详情 B+ 六域工业工作台契约', () => {
     expect(varsHtml).toContain('按域分组');
     expect(varsHtml).toContain('1 项本分支覆盖');
     expect(varsHtml.indexOf('MongoDB')).toBeLessThan(varsHtml.indexOf('CDS_HOST'));
+
+    // 6. 权限徽标完整区分 admin / developer / member，SSH 折叠面板不使用受控 open={Boolean(sshGuide)}，且单屏与对照双屏均接入就地重部署
+    expect(formatResourcePermissionRoleLabel('admin')).toBe('系统所有者');
+    expect(formatResourcePermissionRoleLabel('developer')).toBe('开发者权限');
+    expect(formatResourcePermissionRoleLabel('member')).toBe('只读成员');
+    expect(formatResourcePermissionRoleLabel(null)).toBe('权限待确认');
+    expect(drawer).not.toContain('open={Boolean(sshGuide)}');
+    expect(drawer).toContain('outcome.acceptedStatus');
+    expect(drawer).toContain('pendingQueuedLogRefreshesRef');
+    expect(drawer).toContain('refreshVisibleContainerLogsForProfile');
+    expect((drawer.match(/onRedeployService=\{/g) || []).length).toBe(3);
   });
 });
