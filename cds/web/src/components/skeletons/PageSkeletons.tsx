@@ -71,6 +71,13 @@ export function BranchListSkeleton(): JSX.Element {
           <div className="cds-loading-skeleton-panel h-full w-12 rounded-md" />
         </div>
       </BranchListOverview>
+      <div className="mb-4 flex h-8 items-center justify-between gap-2">
+        <div className="cds-loading-skeleton-panel h-8 min-w-0 max-w-md flex-1 rounded-md" />
+        <div className="flex shrink-0 items-center gap-1.5">
+          <div className="cds-loading-skeleton-panel h-8 w-20 rounded-md" />
+          <div className="cds-loading-skeleton-panel h-8 w-24 rounded-md" />
+        </div>
+      </div>
       <div className="cds-branch-card-grid">
         {BRANCH_SKELETON_TITLE_WIDTHS.map((width, index) => (
           <article
