@@ -80,13 +80,18 @@ internal static class QuickCreationBrowserPlayback
             : JsonSerializer.Serialize(document.RootElement, CompactJsonOptions);
         var data = json
             .Replace("<", "\\u003c", StringComparison.Ordinal);
+        return PlayerShell(cover, captureOnly, useSelectedCover, suppressCaptionOverlay)
+            .Replace("__MAP_FILM_DATA__", data, StringComparison.Ordinal);
+    }
+
+    private static string PlayerShell(string? cover, bool captureOnly, bool useSelectedCover, bool suppressCaptionOverlay)
+    {
         var coverAttribute = cover?.StartsWith("data:image/webp;base64,", StringComparison.Ordinal) == true
             ? $"src=\"{HtmlEncoder.Default.Encode(cover)}\"" : "hidden";
         return Sandbox.Replace("__MAP_FILM_COVER__", coverAttribute, StringComparison.Ordinal)
             .Replace("__MAP_CAPTURE_ONLY__", captureOnly ? "true" : "false", StringComparison.Ordinal)
             .Replace("__MAP_USE_SELECTED_COVER__", useSelectedCover ? "true" : "false", StringComparison.Ordinal)
-            .Replace("__MAP_SUPPRESS_CAPTION_OVERLAY__", suppressCaptionOverlay ? "true" : "false", StringComparison.Ordinal)
-            .Replace("__MAP_FILM_DATA__", data, StringComparison.Ordinal);
+            .Replace("__MAP_SUPPRESS_CAPTION_OVERLAY__", suppressCaptionOverlay ? "true" : "false", StringComparison.Ordinal);
     }
 
     internal static string RenderScenePreview(byte[] source, string? aspect = null)
@@ -119,35 +124,79 @@ internal static class QuickCreationBrowserPlayback
     private const string HostedPlayerFramePrefix = "<iframe title=\"影片\" sandbox=\"allow-scripts\" srcdoc=\"";
     private const string HostedPlayerDataPrefix = "<script type=\"application/json\" id=\"film\">";
 
-    internal static string RefreshHostedPlayer(string html, string? cover, bool suppressCaptionOverlay = false)
+    // 保存页中的 srcdoc 已经完成 HTML 转义。仅替换外壳，直接引用原来的数据段。
+    // 避免大成片重复做 UTF-16 解码、JSON 解析、双音轨序列化和整页 HTML 编码。
+    internal static ReadOnlyMemory<byte>[] HostedPreviewParts(ReadOnlyMemory<byte> html,
+        string? cover, bool suppressCaptionOverlay, bool useSelectedCover)
     {
-        // A retained site can carry the old player forever. Replace only the inner
-        // shell of a recognized generated player, preserving the saved film and outer site.
-        var frame = html.IndexOf(HostedPlayerFramePrefix, StringComparison.Ordinal);
-        if (frame < 0) return html;
-        var attributeStart = frame + HostedPlayerFramePrefix.Length;
-        var attributeEnd = html.IndexOf('"', attributeStart);
-        if (attributeEnd < 0) return html;
-        var player = WebUtility.HtmlDecode(html[attributeStart..attributeEnd]);
-        var data = player.IndexOf(HostedPlayerDataPrefix, StringComparison.Ordinal);
-        if (data < 0) return html;
-        var dataStart = data + HostedPlayerDataPrefix.Length;
-        var dataEnd = player.IndexOf("</script>", dataStart, StringComparison.Ordinal);
-        if (dataEnd < 0) return html;
-        try
+        var prefix = Encoding.UTF8.GetBytes(HostedPlayerFramePrefix);
+        var frame = html.Span.IndexOf(prefix);
+        if (frame < 0) return [html];
+        var start = frame + prefix.Length;
+        var end = html.Span[start..].IndexOf((byte)'"');
+        if (end < 0) return [html];
+        var player = html.Slice(start, end);
+        var marker = Encoding.UTF8.GetBytes(HtmlEncoder.Default.Encode(HostedPlayerDataPrefix));
+        var tag = player.Span.IndexOf(marker);
+        if (tag < 0) return [html];
+        var data = player[(tag + marker.Length)..];
+        var length = data.Span.IndexOf("&lt;/script&gt;"u8);
+        if (length <= 0) return [html];
+        data = data[..length];
+        if (!data.Span.StartsWith("{"u8) || !data.Span.EndsWith("}"u8)
+            || data.Span.IndexOf("&quot;version&quot;:1,"u8) < 0 && !data.Span.EndsWith("&quot;version&quot;:1}"u8)
+            || data.Span.Contains((byte)'<') || data.Span.IndexOf("&lt;"u8) >= 0
+            || data.Span.IndexOf("&quot;scenes&quot;:["u8) < 0 || data.Span.IndexOf("&quot;aac&quot;:"u8) < 0
+            || data.Span.IndexOf("&quot;opus&quot;:"u8) < 0) return [html];
+
+        // 模板和数据分开编码。保留原有外层页面与沙箱，正文不参与模板替换。
+        var shell = PlayerShell(cover, false, useSelectedCover, suppressCaptionOverlay);
+        const string slot = "__MAP_FILM_DATA__";
+        var split = shell.IndexOf(slot, StringComparison.Ordinal);
+        return [html[..start], Encoding.UTF8.GetBytes(HtmlEncoder.Default.Encode(shell[..split])),
+            data, Encoding.UTF8.GetBytes(HtmlEncoder.Default.Encode(shell[(split + slot.Length)..])),
+            html[(start + end)..]];
+    }
+
+    // 仍返回标准 data.html。整页交给 JSON 序列化器会再申请数倍于音轨的连续缓冲区。
+    internal static async Task WriteResponseAsync(HttpResponse response, HostedSite site,
+        IReadOnlyList<ReadOnlyMemory<byte>> parts, CancellationToken ct)
+    {
+        response.ContentType = "application/json; charset=utf-8";
+        response.Headers.CacheControl = "private, no-store";
+        var output = response.BodyWriter;
+        using (var writer = new Utf8JsonWriter(output))
         {
-            using var bundle = JsonDocument.Parse(player[dataStart..dataEnd]);
-            var root = bundle.RootElement;
-            if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("version", out var version) || version.ValueKind != JsonValueKind.Number || !version.TryGetInt32(out var number) || number != 1
-                || !root.TryGetProperty("scenes", out var scenes) || scenes.ValueKind != JsonValueKind.Array
-                || !root.TryGetProperty("aac", out var aac) || aac.ValueKind != JsonValueKind.String
-                || !root.TryGetProperty("opus", out var opus) || opus.ValueKind != JsonValueKind.String)
-                return html;
-            var shell = HtmlEncoder.Default.Encode(RenderSandbox(Encoding.UTF8.GetBytes(root.GetRawText()), cover,
-                suppressCaptionOverlay: suppressCaptionOverlay));
-            return string.Concat(html.AsSpan(0, attributeStart), shell.AsSpan(), html.AsSpan(attributeEnd));
+            writer.WriteStartObject();
+            writer.WriteBoolean("success", true);
+            writer.WriteStartObject("data");
+            writer.WriteString("siteId", site.Id);
+            writer.WriteString("title", site.Title);
+            writer.WriteString("contentType", "text/html");
+            writer.WriteString("siteUrl", site.SiteUrl);
+            writer.WritePropertyName("html");
+            writer.Flush();
         }
-        catch (JsonException) { return html; }
+        await output.WriteAsync("\""u8.ToArray(), ct);
+        // 独立 application/json 响应，避免将海量 &amp; 等实体再次扩成 Unicode 转义。
+        var encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping;
+        foreach (var part in parts)
+        {
+            var bytes = part;
+            while (!bytes.IsEmpty)
+            {
+                ct.ThrowIfCancellationRequested();
+                var status = encoder.EncodeUtf8(bytes.Span, output.GetSpan(32 * 1024),
+                    out var consumed, out var written);
+                if (consumed == 0 || status is not (System.Buffers.OperationStatus.Done or System.Buffers.OperationStatus.DestinationTooSmall))
+                    throw new InvalidDataException("成片入口编码异常");
+                output.Advance(written);
+                bytes = bytes[consumed..];
+                var flushed = await output.FlushAsync(ct);
+                if (flushed.IsCanceled || flushed.IsCompleted) return;
+            }
+        }
+        await output.WriteAsync("\"},\"error\":null}"u8.ToArray(), ct);
     }
 
     internal static byte[] BuildHostedHtml(string title, byte[] bundle)

@@ -44,6 +44,63 @@ public sealed class DesignArtifactDeploymentIsolationTests : IAsyncLifetime
     private string _connection = "";
     private static DateTime Now => new(DateTime.UtcNow.Ticks / TimeSpan.TicksPerMillisecond * TimeSpan.TicksPerMillisecond, DateTimeKind.Utc);
 
+    [DesignScopeMongoFact]
+    public async Task OwnerAndSharedPreviewsCanPlayALongFilmWithoutRaisingTheWebPageLimit()
+    {
+        const string key = "web-hosting/site/index.html";
+        var site = new HostedSite
+        {
+            Id = "site", OwnerUserId = "viewer", Title = "长片 \"演示\"",
+            SourceType = "quick-creation", SourceRef = "code-film:" + Guid.NewGuid().ToString("N"),
+            SiteUrl = "/local-assets/" + key, EntryFile = "index.html", CoverImageUrl = "data:image/webp;base64,UklGRg==",
+            Files = [new HostedSiteFile { Path = "index.html", CosKey = key, Size = 1 }]
+        };
+        var sites = new Mock<IHostedSiteService>(MockBehavior.Strict);
+        sites.Setup(s => s.GetByIdAsync("site", "viewer", It.IsAny<CancellationToken>())).ReturnsAsync(site);
+        sites.Setup(s => s.ResolveShareSiteAsync("share", "site", null, "viewer", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ShareSiteResolveResult { Site = site });
+        var saved = QuickCreationBrowserPlayback.BuildHostedHtml("长片", """{"version":1,"aac":"AUDIO","opus":"保留音轨","scenes":[]}"""u8.ToArray());
+        // 用合成音轨复现线上实际文件大小。不要让单元测试把用户影片复制进仓库。
+        var bytes = new byte[25_420_389];
+        var offset = saved.AsSpan().IndexOf("AUDIO"u8);
+        Assert.True(offset > 0);
+        saved.AsSpan(0, offset).CopyTo(bytes);
+        bytes.AsSpan(offset, bytes.Length - saved.Length).Fill((byte)'A');
+        saved.AsSpan(offset).CopyTo(bytes.AsSpan(bytes.Length - saved.Length + offset));
+        var parts = QuickCreationBrowserPlayback.HostedPreviewParts(bytes, site.CoverImageUrl, false, false);
+        Assert.Equal(5, parts.Length);
+        Assert.True(System.Runtime.InteropServices.MemoryMarshal.TryGetArray(parts[2], out var data));
+        Assert.Same(bytes, data.Array);
+        var storage = new Mock<IAssetStorage>(MockBehavior.Strict);
+        storage.Setup(s => s.TryOpenReadByKeyAsync(key, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => new AssetReadHandle(new MemoryStream(bytes), "text/html", bytes.Length));
+        var controller = new WebPagesController(sites.Object, null!, null!, _db, null!,
+            new Mock<IHttpClientFactory>(MockBehavior.Strict).Object, assetStorage: storage.Object);
+        foreach (var shared in new[] { false, true })
+        {
+            using var body = new MemoryStream();
+            var context = new DefaultHttpContext();
+            context.User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "viewer")], "test"));
+            context.Response.Body = body;
+            controller.ControllerContext = new ControllerContext { HttpContext = context };
+            Assert.IsType<EmptyResult>(shared ? await controller.GetShareSiteContent("share", "site", null)
+                : await controller.GetSiteContent("site", preview: true));
+            using var result = JsonDocument.Parse(body.GetBuffer().AsMemory(0, (int)body.Length));
+            Assert.True(result.RootElement.GetProperty("success").GetBoolean());
+            var payload = result.RootElement.GetProperty("data");
+            Assert.Equal(site.Title, payload.GetProperty("title").GetString());
+            var html = payload.GetProperty("html").GetString()!;
+            Assert.True(html.Length >= bytes.Length);
+            Assert.True(html.Contains("AUDIO") && html.Contains("play-film"));
+            Assert.True(html.Contains(site.CoverImageUrl));
+            Assert.True(html.EndsWith("</iframe></body></html>", StringComparison.Ordinal));
+        }
+        Assert.IsType<BadRequestObjectResult>(await controller.GetSiteContent("site"));
+        site.SourceType = "upload";
+        Assert.IsType<BadRequestObjectResult>(await controller.GetSiteContent("site", preview: true));
+        Assert.Equal(1, WebPagesController.FilmPreviewReads.CurrentCount);
+    }
+
     public async Task InitializeAsync()
     {
         _connection = Environment.GetEnvironmentVariable("DESIGN_RUN_MONGO_TEST_CONNECTION") ?? "";
@@ -89,6 +146,26 @@ public sealed class DesignArtifactDeploymentIsolationTests : IAsyncLifetime
                 new QuickCreationCoverAttempt { Attempts = 1, At = Now, Result = "saved", Scene = 3 }));
         Assert.Null(await QuickCreationHostingWorker.BeginCoverAsync(_db, await Read(original.Id), now, default));
         Assert.Equal(3, (await Read(original.Id)).BrowserFilmCover?.Scene);
+    }
+
+    [DesignScopeMongoFact]
+    public async Task Legacy422GetsOneRepairOnlyAndNewFailuresRemainBounded()
+    {
+        var run = Run("old-cover", RunStatuses.Done);
+        run.QuickCreation = new() { BrowserFilm = true };
+        run.QuickCreationPublishedSiteId = "old-site";
+        run.BrowserFilmCover = new() { Attempts = 3, Result = "http_422", At = Now.AddHours(-1) };
+        await InsertAsync(run, CurrentScope);
+        var now = Now;
+        var stale = await Read(run.Id);
+        var attempt = await QuickCreationHostingWorker.BeginCoverAsync(_db, stale, now, default);
+        Assert.Equal(4, attempt?.Attempts);
+        Assert.Null(await QuickCreationHostingWorker.BeginCoverAsync(_db, stale, now.AddHours(1), default));
+        Assert.Null(await QuickCreationHostingWorker.BeginCoverAsync(_db, await Read(run.Id), now.AddHours(1), default));
+        await _db.DesignArtifactRuns.UpdateOneAsync(row => row.Id == run.Id,
+            Builders<DesignArtifactRun>.Update.Set(row => row.BrowserFilmCover,
+                new QuickCreationCoverAttempt { Attempts = 3, Result = "http_422", At = now, RendererRevision = 1 }));
+        Assert.Null(await QuickCreationHostingWorker.BeginCoverAsync(_db, await Read(run.Id), now.AddHours(1), default));
     }
 
     [DesignScopeMongoFact]

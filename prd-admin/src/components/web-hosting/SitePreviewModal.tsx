@@ -133,7 +133,7 @@ export default function SitePreviewModal({
   // 直链 iframe 在 Chrome 里存在「只绘制空白」的已知形态，可靠路径是服务端代理取回正文走 srcDoc
   // （分享页 PR #1356 已这么修）。取不回就如实退回直链，见 useSitePreviewHtml。
   // PDF 直连路径不参与：那是交给浏览器原生阅读器的静态资源，没有 HTML 正文可取。
-  const { srcDoc: currentSrcDoc, settled: currentHtmlSettled, retry: retryPreviewHtml } = useSitePreviewHtml(
+  const { srcDoc: currentSrcDoc, settled: currentHtmlSettled, error: previewError, retry: retryPreviewHtml } = useSitePreviewHtml(
     previewSource.usingNativePdfViewer ? null : { ...originalSite, ...review.liveSite },
     true,
   );
@@ -282,7 +282,7 @@ export default function SitePreviewModal({
         aria-modal="true"
         aria-labelledby="site-preview-dialog-title"
         tabIndex={-1}
-        className="review-workbench review-b-surface relative flex flex-col shadow-2xl sm:rounded-3xl sm:border sm:border-token-subtle"
+        className="review-workbench review-b-surface relative isolate flex flex-col overflow-hidden shadow-2xl sm:rounded-3xl sm:border sm:border-token-subtle"
         data-theme={theme}
         data-review-layout={isMobile ? 'mobile' : 'desktop'}
         style={{ width: viewportMobile ? '100vw' : '90vw', height: viewportMobile ? '100dvh' : '90dvh', maxWidth: '1400px' }}
@@ -382,7 +382,7 @@ export default function SitePreviewModal({
               <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-token-nested" role="status">
                 {currentHtmlSettled ? (
                   <>
-                    <p className="m-0 text-sm text-token-secondary">暂时打不开视频播放器</p>
+                    <p className="m-0 text-sm text-token-secondary">{previewError || '播放器未能加载，请重新打开。'}</p>
                     <button type="button" className="rounded-lg border border-token-subtle px-4 py-2 text-sm" onClick={retryPreviewHtml}>重新打开</button>
                   </>
                 ) : <MapSectionLoader text="正在加载视频播放器…" />}

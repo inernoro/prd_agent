@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { getSiteContent, getShareSiteContent } from '@/services/real/webPages';
-import { canUseSrcDocPreview, shouldFetchPreviewHtml, withPreviewBase } from './previewHtml';
+import { canUseSrcDocPreview, filmPreviewError, shouldFetchPreviewHtml, withPreviewBase } from './previewHtml';
 
 /**
  * 取回托管站点入口 HTML，备好可以直接塞进 iframe `srcDoc` 的字符串。
@@ -27,6 +27,7 @@ const inflight = new Map<string, Promise<CacheEntry>>();
 
 export interface SitePreviewHtmlSite {
   id: string;
+  isCodeVideo?: boolean;
   siteUrl: string;
   entryFile?: string;
   wrappedAssetType?: string | null;
@@ -38,7 +39,7 @@ export interface SitePreviewHtmlSite {
 }
 
 function cacheKey(site: SitePreviewHtmlSite) {
-  return `${site.shareAccess?.token ?? 'account'}::${site.shareAccess?.password ?? ''}::${site.id}::${site.siteUrl}::${site.contentShape ?? ''}::${site.wrappedAssetType ?? ''}::${shouldFetchPreviewHtml(site)}`;
+  return `${site.shareAccess?.token ?? 'account'}::${site.shareAccess?.password ?? ''}::${site.id}::${!!site.isCodeVideo}::${site.siteUrl}::${site.contentShape ?? ''}::${site.wrappedAssetType ?? ''}::${shouldFetchPreviewHtml(site)}`;
 }
 
 async function loadSrcDoc(site: SitePreviewHtmlSite): Promise<CacheEntry> {
@@ -61,16 +62,18 @@ async function loadSrcDoc(site: SitePreviewHtmlSite): Promise<CacheEntry> {
         if (!canUseSrcDocPreview(html)) return { srcDoc: null, error: null };
         return { srcDoc: withPreviewBase(html, site.siteUrl), error: null };
       }
+      if (site.isCodeVideo) return { srcDoc: null, error: filmPreviewError(res.error) };
       return { srcDoc: null, error: res.error?.message || '未能取回网页原文' };
     } catch {
-      return { srcDoc: null, error: '未能取回网页原文' };
+      return { srcDoc: null, error: site.isCodeVideo ? filmPreviewError() : '未能取回网页原文' };
     }
   })();
 
   inflight.set(key, task);
   try {
     const result = await task;
-    cache.set(key, result);
+    // 成片内含完整音轨，关闭后释放。重开时取回最新选帧、配音及重试结果。
+    if (!site.isCodeVideo && !result.error) cache.set(key, result);
     return result;
   } finally {
     inflight.delete(key);

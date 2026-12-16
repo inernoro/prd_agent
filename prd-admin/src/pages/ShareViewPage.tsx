@@ -48,6 +48,7 @@ import {
   directPreviewSandbox,
   SRCDOC_PREVIEW_SANDBOX,
   canUseSrcDocPreview,
+  filmPreviewError,
   shouldFetchPreviewHtml,
   resolvePreviewSource,
   withPreviewBase,
@@ -551,7 +552,7 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
       if (playerRequest) { playerRequest.abort(); return; }
       directExposedAtRef.current = Date.now();
       setDirectFallbackFor(site.siteUrl);
-    }, playerRequest ? 25_000 : DIRECT_FALLBACK_TIMEOUT_MS);
+    }, playerRequest ? 65_000 : DIRECT_FALLBACK_TIMEOUT_MS);
     getShareSiteContent(token, site.id, password || undefined, playerRequest?.signal)
       .then((res) => {
         if (!alive) return;
@@ -588,10 +589,10 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
         }
         // 取不回原文时仍回退直链 iframe（多数情况仍能显示），但把原因显式说出来，
         // 不再静默吞掉——用户至少知道「为什么这页可能是空白的」。
-        setEmbeddedHtmlError(res.error?.message || '未能取回网页原文，已回退直接加载');
+        setEmbeddedHtmlError(playerRequest ? filmPreviewError(res.error) : res.error?.message || '未能取回网页原文，已回退直接加载');
       })
       .catch(() => {
-        if (alive) setEmbeddedHtmlError('未能取回网页原文，已回退直接加载');
+        if (alive) setEmbeddedHtmlError(playerRequest ? filmPreviewError() : '未能取回网页原文，已回退直接加载');
       })
       .finally(() => {
         if (alive) setPreviewFetch({ siteUrl: site.siteUrl, settled: true });
@@ -1258,7 +1259,7 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
               {/* 静止的「加载中」超过 2 秒就是体验缺陷（CLAUDE.md §6），这一段最长可到 6 秒 */}
               {videoPreviewFailed ? (
                 <>
-                  <div role="status">暂时打不开视频播放器</div>
+                  <div role="status">{embeddedHtmlError || '播放器未能加载，请重新打开。'}</div>
                   <button type="button" className="rounded-lg border border-token-subtle px-4 py-2 text-sm" onClick={() => setPreviewAttempt(value => value + 1)}>重新打开</button>
                 </>
               ) : (

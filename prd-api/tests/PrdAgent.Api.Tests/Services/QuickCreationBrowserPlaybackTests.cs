@@ -80,6 +80,11 @@ public sealed class QuickCreationBrowserPlaybackTests
         Assert.Contains("src=\"data:image/webp;base64,abcd\"", selected);
     }
 
+    private static string Refresh(string html, string? cover, bool suppressCaptionOverlay = false) =>
+        string.Concat(QuickCreationBrowserPlayback.HostedPreviewParts(
+            Encoding.UTF8.GetBytes(html), cover, suppressCaptionOverlay, false)
+            .Select(part => Encoding.UTF8.GetString(part.Span)));
+
     [Fact]
     public void HostedPreviewUpgradesOnlyTheSavedPlayerShell()
     {
@@ -89,7 +94,7 @@ public sealed class QuickCreationBrowserPlaybackTests
         var hosted = "<iframe title=\"影片\" sandbox=\"allow-scripts\" srcdoc=\""
             + System.Text.Encodings.Web.HtmlEncoder.Default.Encode(oldShell) + "\" allowfullscreen></iframe>" + trailer;
 
-        var html = QuickCreationBrowserPlayback.RefreshHostedPlayer(hosted, "data:image/webp;base64,abcd");
+        var html = Refresh(hosted, "data:image/webp;base64,abcd");
 
         Assert.Contains("AAC-original", html);
         Assert.Contains("Opus-original", html);
@@ -97,7 +102,7 @@ public sealed class QuickCreationBrowserPlaybackTests
         Assert.Contains("id=&quot;play-film&quot;", html);
         Assert.Contains("data:image/webp;base64,abcd", html);
         Assert.EndsWith(trailer, html);
-        Assert.Equal(trailer, QuickCreationBrowserPlayback.RefreshHostedPlayer(trailer, "data:image/webp;base64,abcd"));
+        Assert.Equal(trailer, Refresh(trailer, "data:image/webp;base64,abcd"));
     }
 
     [Fact]
@@ -106,7 +111,7 @@ public sealed class QuickCreationBrowserPlaybackTests
         var html = Encoding.UTF8.GetString(QuickCreationBrowserPlayback.BuildHostedHtml(
             "视觉笔记", Encoding.UTF8.GetBytes("""{"version":1,"aac":"AAC","opus":"Opus","scenes":[],"defaultCaptions":true}""")));
 
-        var refreshed = System.Net.WebUtility.HtmlDecode(QuickCreationBrowserPlayback.RefreshHostedPlayer(
+        var refreshed = System.Net.WebUtility.HtmlDecode(Refresh(
             html, null, suppressCaptionOverlay: !QuickCreationCatalog.ShowCaptionsByDefault("sketchnote")));
 
         Assert.Contains("film.captionSource ?? (true || film.defaultCaptions===false", refreshed);

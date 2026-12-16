@@ -51,6 +51,19 @@ it('相同 URL 的站点类型变化不会复用旧正文，迟到响应不能�
   expect(observed).toMatchObject({ srcDoc: null, error: null, loading: false, settled: true });
 });
 
+it('影片重开重新取当前版本，释放长片并允许修复后重试', async () => {
+  const film = { ...site, isCodeVideo: true };
+  vi.mocked(getSiteContent)
+    .mockResolvedValueOnce(ok(content('<html><head></head><body>旧配音</body></html>')))
+    .mockResolvedValueOnce(ok(content('<html><head></head><body>新配音</body></html>')));
+  await act(async () => root.render(<Probe value={film} />));
+  expect(observed.srcDoc).toContain('旧配音');
+  await act(async () => root.render(null));
+  await act(async () => root.render(<Probe value={film} />));
+  expect(getSiteContent).toHaveBeenCalledTimes(2);
+  expect(observed.srcDoc).toContain('新配音');
+});
+
 it('旧站点仍能取回正文并注入原资源基址', async () => {
   vi.mocked(getSiteContent).mockResolvedValue(ok(content('<html><head></head><body>旧站点</body></html>')));
   await act(async () => root.render(<Probe value={site} />));
