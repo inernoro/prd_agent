@@ -48,17 +48,21 @@ function fields(prefix: string, paths: string[]) {
 }
 
 export class IdentityQuorum {
-  readonly client: MongoClient;
-  constructor(uri: string, private readonly database: string, private readonly replicaSet: string,
+  private connected?: MongoClient;
+  constructor(private readonly uri: string, private readonly database: string, private readonly replicaSet: string,
     private readonly stateDatabase = database) {
     if (!replicaSet || !database || !stateDatabase || !uri) throw new Error('identity_replica_config_required');
-    this.client = new MongoClient(uri, {
-      replicaSet, readPreference: 'primary', readConcern: { level: 'majority' },
-      writeConcern: { w: 'majority', j: true, wtimeoutMS: 4000 },
-      serverSelectionTimeoutMS: 2600, connectTimeoutMS: 2200, socketTimeoutMS: 6000,
-      maxPoolSize: 24, retryWrites: true, heartbeatFrequencyMS: 1500,
-    });
-    if (this.client.options.directConnection || this.client.options.loadBalanced) throw new Error('identity_replica_topology');
+  }
+
+  get client(): MongoClient {
+    if (!this.connected) throw new Error('identity_replica_not_connected');
+    return this.connected;
+  }
+
+  async close() {
+    const client = this.connected;
+    this.connected = undefined;
+    await client?.close();
   }
 
   // Offline provisioning with a separate operator role. Never upsert over
@@ -116,9 +120,23 @@ export class IdentityQuorum {
   }
 
   async connect() {
-    await this.client.connect();
-    const db = this.client.db(this.database);
-    checkTopology(await db.command({ hello: 1 }), this.replicaSet);
-    return db;
+    const client = this.connected ?? new MongoClient(this.uri, {
+      replicaSet: this.replicaSet, readPreference: 'primary', readConcern: { level: 'majority' },
+      writeConcern: { w: 'majority', j: true, wtimeoutMS: 4000 },
+      serverSelectionTimeoutMS: 2600, connectTimeoutMS: 2200, socketTimeoutMS: 6000,
+      maxPoolSize: 24, retryWrites: true, heartbeatFrequencyMS: 1500,
+    });
+    try {
+      if (client.options.directConnection || client.options.loadBalanced) throw new Error('identity_replica_topology');
+      await client.connect();
+      const db = client.db(this.database);
+      checkTopology(await db.command({ hello: 1 }), this.replicaSet);
+      this.connected = client;
+      return db;
+    } catch (error) {
+      this.connected = undefined;
+      await client.close().catch(() => {});
+      throw error;
+    }
   }
 }

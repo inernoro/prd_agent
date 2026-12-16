@@ -1,10 +1,10 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { assertSeal, checkTopology, IdentityQuorum, membershipDigest, type Authority } from '../../src/services/identity-quorum.js';
 import { dashboardUrl, identityEndpoint, publishedRoutes, waitForIdentityDatabase } from '../../src/identity-main.js';
-import { MongoNetworkError } from 'mongodb';
+import { Db, MongoClient, MongoNetworkError } from 'mongodb';
 
 it('rechecks the database after a connection failure but never retries an invalid enrollment', async () => {
   let attempts = 0;
@@ -52,16 +52,38 @@ describe('identity-only authority', () => {
       { hosts: ['a', 'b', 'b'] }, { arbiters: ['d'] }]) {
       expect(() => checkTopology({ ...hello, ...change }, 'rs')).toThrow('identity_replica_no_quorum');
     }
-    expect(() => new IdentityQuorum('mongodb://localhost/?directConnection=true', 'identity', 'rs')).toThrow();
   });
 
-  it('requires majority writes and primary reads even when URI defaults differ', async () => {
-    const quorum = new IdentityQuorum('mongodb://localhost/?w=1&readPreference=secondary', 'identity', 'rs');
+  it('rejects direct connections before opening a socket', async () => {
+    const connect = vi.spyOn(MongoClient.prototype, 'connect');
     try {
+      const quorum = new IdentityQuorum('mongodb://localhost/?directConnection=true', 'identity', 'rs');
+      await expect(quorum.connect()).rejects.toThrow();
+      expect(connect).not.toHaveBeenCalled();
+      await quorum.close();
+    } finally { vi.restoreAllMocks(); }
+  });
+
+  it('discards failed clients, validates topology and enforces majority access on a fresh retry', async () => {
+    const quorum = new IdentityQuorum('mongodb://localhost/?w=1&readPreference=secondary', 'identity', 'rs');
+    const connect = vi.spyOn(MongoClient.prototype, 'connect')
+      .mockRejectedValueOnce(new MongoNetworkError('connection closed'))
+      .mockImplementation(async function (this: MongoClient) { return this; });
+    const close = vi.spyOn(MongoClient.prototype, 'close');
+    vi.spyOn(Db.prototype, 'command').mockResolvedValueOnce({ isWritablePrimary: false })
+      .mockResolvedValue({ setName: 'rs', isWritablePrimary: true, hosts: ['one', 'two', 'three'] });
+    try {
+      await expect(quorum.connect()).rejects.toThrow('connection closed');
+      expect(() => quorum.client).toThrow('identity_replica_not_connected');
+      await expect(quorum.connect()).rejects.toThrow('identity_replica_no_quorum');
+      expect(() => quorum.client).toThrow('identity_replica_not_connected');
+      expect(close).toHaveBeenCalledTimes(2);
+      await quorum.connect();
+      expect(new Set(connect.mock.contexts).size).toBe(3);
       expect(quorum.client.options.writeConcern?.w).toBe('majority');
       expect(quorum.client.options.readPreference?.mode).toBe('primary');
       expect(quorum.client.options.readConcern?.level).toBe('majority');
-    } finally { await quorum.client.close(); }
+    } finally { vi.restoreAllMocks(); await quorum.close(); }
   });
 
   it('accepts the real dashboard paths without broadening the endpoint allowlist', () => {

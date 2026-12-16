@@ -191,17 +191,17 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     if (process.argv.length === 3 && process.argv[2] === '--enroll') {
       const { config, issuer } = replicaConfig(options);
       await quorum.enroll(config, issuer.origin, env.CDS_IDENTITY_SIGNING_KEY_ID ?? '');
-      await quorum.client.close();
+      await quorum.close();
       console.log('CDS 身份副本登记成功。');
     } else {
       if (process.argv.length !== 2) throw new Error('identity_replica_unexpected_arguments');
       const app = await createIdentityReplica(quorum, options);
       const server = app.listen(Number(env.CDS_IDENTITY_PORT || 9811), env.CDS_IDENTITY_LISTEN || '127.0.0.1');
-      process.once('SIGTERM', () => server.close(() => { void quorum?.client.close(); }));
+      process.once('SIGTERM', () => server.close(() => { void quorum?.close(); }));
     }
   } catch {
     console.error('CDS 身份副本未就绪，请检查多数派、成员登记和签发配置。');
-    await quorum?.client.close();
+    await quorum?.close();
     process.exitCode = 1;
   }
 }
