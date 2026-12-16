@@ -97,6 +97,24 @@ describe('WebPagesPage SiteCard', () => {
     }
   });
 
+  it('代码视频缺封面时有片名，列表和卡片均不偷跑播放器，有真实帧时优先显示', () => {
+    const film = { ...baseSite, isCodeVideo: true, title: '产品月报 - 产品月报', coverImageUrl: undefined };
+    const card = renderSiteCard(film);
+    expect(card).toContain('data-film-title-cover');
+    expect(card).toContain('>产品月报</div>');
+    expect(card).not.toContain('<iframe');
+    const row = renderToStaticMarkup(<MemoryRouter><SiteListItem
+      site={film} selected={false} shared={false} caps={ownerCaps}
+      onSelect={vi.fn()} onEdit={vi.fn()} onDelete={vi.fn()} onShare={vi.fn()}
+      onQrCode={vi.fn()} onTogglePublic={vi.fn()}
+    /></MemoryRouter>);
+    expect(row).toContain('data-film-title-cover');
+    expect(row).not.toContain('<iframe');
+    const ready = renderSiteCard({ ...film, coverImageUrl: '/frame.webp' });
+    expect(ready).not.toContain('data-film-title-cover');
+    expect(ready).toContain('src="/frame.webp"');
+  });
+
   it('列表行的视频进度在第二行，不和标题抢位置；视频封面不裁切', () => {
     const row = renderToStaticMarkup(<MemoryRouter><SiteListItem
       site={{ ...baseSite, isCodeVideo: true, coverImageUrl: '/cover.webp' }} selected={false} shared={false} caps={ownerCaps}

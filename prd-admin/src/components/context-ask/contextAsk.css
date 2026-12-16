@@ -1,17 +1,33 @@
-.context-ask-input { flex: none; position:relative; padding: 10px 14px max(12px, env(safe-area-inset-bottom)); border-top:1px solid var(--border-faint); color:var(--text-primary); }
+.context-ask-viewport { flex:1; display:flex; flex-direction:column; min-height:0; min-width:0; container:ask / size; }
+.context-ask-input { flex: none; position:relative; padding: 10px 14px max(12px, env(safe-area-inset-bottom)); color:var(--text-primary); }
 .context-ask-row,.context-ask-tools,.context-ask-hint,.context-skills label { display:flex; align-items:center; gap:8px; }
 .context-ask-tools { gap:4px; margin-bottom:7px; }
 .context-ask-tools button,.context-ask-row button { display:inline-flex; flex:none; align-items:center; justify-content:center; gap:5px; font-size:12px; font-weight:500; padding:5px 8px; border-radius:var(--radius-control); min-height:30px; cursor:pointer; color:var(--text-secondary); }
 .context-ask-tools button:first-child { min-width:0; flex:0 1 auto; }
 .context-ask-tools button span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .context-ask-tools button:hover,.context-ask-tools button[aria-pressed=true],.context-ask-tools button[aria-expanded=true],.context-skill-results button:hover { color:var(--accent-primary); background:var(--bg-tertiary); }
-.context-ask-row { align-items:stretch; }
-.context-ask-row textarea,.context-skills label { font:inherit; font-size:14px; border-radius:var(--radius-control); border:1px solid var(--border-subtle); padding:9px 11px; background:var(--bg-secondary); color:var(--text-primary); min-width:0; flex:1; min-height:44px; box-sizing:border-box; resize:none; line-height:1.5; outline:none; }
-.context-ask-row textarea:focus,.context-skills label:focus-within { border-color:var(--accent-primary); }
-.context-ask-row button { background:var(--button-primary-bg); color:var(--button-primary-fg); min-width:44px; min-height:44px; padding:8px 12px; }
+.context-ask-row { position:relative; --ask-button:36px; min-width:0; }
+.context-ask-row[data-wide] { --ask-button:84px; }
+.context-ask-row textarea,.context-skills label { font:inherit; font-size:14px; border-radius:var(--radius-control); border:1px solid transparent; padding:9px 11px; background:var(--nested-block-bg); color:var(--text-primary); min-width:0; flex:1; min-height:44px; box-sizing:border-box; resize:none; line-height:1.5; outline:none; }
+.context-ask-row textarea:focus,.context-skills label:focus-within { border-color:var(--border-focus); }
+.context-ask-row textarea {
+  field-sizing:content; width:100%; min-height:46px; max-height:112px; padding:11px calc(var(--ask-button) + 17px) 11px 12px;
+  line-height:22px; scrollbar-width:thin; overflow-y:auto; border-radius:var(--radius-panel);
+}
+.context-ask-row[data-manual] textarea { padding-right:12px; }
+.context-ask-row button {
+  position:absolute; right:6px; bottom:5px; width:var(--ask-button); height:36px; padding:0;
+  border-radius:var(--radius-control); background:var(--button-primary-bg); color:var(--button-primary-fg);
+}
+.context-ask-row button span:not(.sr-only) { text-overflow:ellipsis; overflow:hidden; white-space:nowrap; }
+.context-ask-row button:disabled { color:var(--text-secondary); background:var(--bg-tertiary); }
+.context-ask-row button:not(:disabled):hover { filter:brightness(1.08); }
+.context-ask-row button:focus-visible { outline:2px solid var(--accent-primary); outline-offset:1px; }
 .context-ask-input button:disabled { opacity:.55; cursor:default; }
-.context-ask-hint { justify-content:space-between; margin-top:6px; font-size:11px; color:var(--text-muted); }
-.context-skills { position:absolute; bottom:100%; left:10px; right:10px; padding:12px; border-radius:var(--radius-panel); border:1px solid var(--border-subtle); box-shadow:var(--shadow-glass-drawer); background:var(--bg-elevated); z-index:12; max-height:min(370px,48dvh); display:flex; flex-direction:column; }
+.context-ask-hint { justify-content:space-between; flex:none; margin-top:6px; min-height:17px; line-height:17px; font-size:11px; color:var(--text-muted); }
+.context-ask-hint span { min-width:0; overflow-wrap:anywhere; }
+.context-ask-hint span+span { flex:none; }
+.context-skills { position:absolute; bottom:100%; left:10px; right:10px; padding:12px; border-radius:var(--radius-panel); box-shadow:var(--paper-lift-2); background:var(--dialog-surface); z-index:12; max-height:min(370px,48dvh); display:flex; flex-direction:column; }
 .context-skills label { padding:6px 9px; flex:none; }
 .context-skills input { flex:1; outline:none; background:none; min-width:0; }
 .context-skills small { color:var(--text-muted); font-size:11px; }
@@ -19,4 +35,15 @@
 .context-skill-results button { text-align:left; display:block; width:100%; padding:8px; font-size:13px; border-radius:var(--radius-control); }
 .context-skill-results strong { font-weight:500; }
 .context-skill-results small { display:block; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
-@media (max-width:767px) { .context-ask-row textarea,.context-skills input { font-size:16px; } .context-ask-input { padding-inline:10px; } }
+.context-ask-row textarea::placeholder, .context-skills input::placeholder { color:var(--text-muted); opacity:1; }
+@media (max-width:767px) {
+  .context-ask-tools button,.context-skill-results button { min-height:44px; }
+  /* 图标底保持 36，触控范围在输入框内扩展至 44。 */
+  .context-ask-row button::before { content:""; position:absolute; inset:-4px; }
+  .context-ask-row textarea,.context-skills input { font-size:16px; } .context-ask-input { padding-inline:10px; } }
+@container ask (height < 440px) {
+  .context-ask-row textarea { max-height:68px; }
+  .context-skills { max-height:min(240px, calc(100cqh - 135px)); }
+  .context-skills>small { display:none; }
+  .context-ask-input { padding-top:6px; }
+}

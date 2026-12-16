@@ -339,6 +339,7 @@ builder.Services.AddScoped<PrdAgent.Infrastructure.Services.KnowledgeRetrievalSe
 
 // 网页托管「向我提问」：站点正文快照（喂给模型的上下文）+ 配额闸（保护 owner 的 token 预算）
 builder.Services.AddScoped<PrdAgent.Core.Interfaces.ISiteContentSnapshotService, PrdAgent.Infrastructure.Services.SiteContentSnapshotService>();
+builder.Services.AddScoped<PrdAgent.Api.Services.ReaderCheckService>();
 builder.Services.AddScoped<PrdAgent.Core.Interfaces.IAskQuotaService, PrdAgent.Infrastructure.Services.AskQuotaService>();
 // 单例：它要在请求结束后继续跑（调用方全在请求路径上，谁都不该为几句开场问题多等一次模型调用），
 // 所以自己持 IServiceScopeFactory 开 scope，而不是蹭调用方那个即将被释放的 scope。
@@ -995,15 +996,19 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
                     var cdsSettings = services.GetRequiredService<CdsSsoSettings>();
                     var cdsSessions = services.GetRequiredService<CdsSsoSessions>();
                     context.Response.Headers.CacheControl = "no-store";
-                    if (clientType != "admin" || !cdsSettings.IsForRequest(context.Request) ||
-                        !await cdsSessions.IsCurrentAsync(sessionKey!, sub, principal?.FindFirst("role")?.Value,
-                            context.HttpContext.RequestAborted))
+                    var verified = clientType == "admin" && cdsSettings.IsForRequest(context.Request)
+                        ? await cdsSessions.VerifyCurrentAsync(sessionKey!, sub, principal?.FindFirst("role")?.Value,
+                            context.SecurityToken.ValidTo, context.HttpContext.RequestAborted)
+                        : null;
+                    if (verified is null)
                     {
                         PrdAgent.Api.Authentication.AuthorizationFailureContract.Set(
                             context.HttpContext,
                             PrdAgent.Api.Authentication.AuthorizationFailureContract.SessionRevoked);
                         context.Fail("CDS authorization revoked");
+                        return;
                     }
+                    context.HttpContext.Features.Set(verified);
                 }
                 catch (Exception ex)
                 {

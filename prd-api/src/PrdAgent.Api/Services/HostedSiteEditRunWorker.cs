@@ -221,8 +221,30 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
             if (started.ModifiedCount != 1) return;
             run.ExecutionStartedAt = startedAt;
         }
+        // 暂停请求会撤销模型执行许可。等执行器和心跳都退出原许可作用域后，
+        // 由任务调度方核对本次租约和用户的停止请求，只确认停止，不再提交生成结果。
+        bool acknowledgeStop;
+        try
+        {
+            acknowledgeStop = await ExecuteClaimedAsync(scope, db, publicLifecycle, run, leaseOwner, codeFilmSlot, ct);
+        }
+        catch (TaskExecutionAdmissionException ex) when (ex.Code == "TASK_EXECUTION_LEASE_INVALID")
+        {
+            // 用户暂停恰好与阶段更新并发时，前一次写入也可能先被拒绝。
+            if (!await HasRequestedCancellationAsync(db, runId, leaseOwner)) throw;
+            acknowledgeStop = true;
+        }
+        if (acknowledgeStop)
+            await MarkCancelledAsync(runId, "设计任务已取消，未生成或发布新版本", leaseOwner);
+    }
+
+    private async Task<bool> ExecuteClaimedAsync(
+        IServiceScope scope, MongoDbContext db, IWebPageDesignArtifactLifecycleAdapter publicLifecycle,
+        DesignArtifactRun run, string leaseOwner, Uri? codeFilmSlot, CancellationToken ct)
+    {
+        var runId = run.Id;
         await using var taskExecutionAttempt = await TaskExecutionAttempt.AcquireAsync(_taskExecutions, run.TaskPermitId, run.Id);
-        if (taskExecutionAttempt.ShouldSkip) return;
+        if (taskExecutionAttempt.ShouldSkip) return false;
         if (run.ArtifactType == DesignArtifactTypes.CodeFilm && codeFilmSlot != null
             && run.CodeFilmRuntimeSlot == null && run.ResumeFilmFromRunId == null)
         {
@@ -234,7 +256,7 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
                     && item.LeaseExpiresAt > now && item.CodeFilmRuntimeSlot == null,
                 Builders<DesignArtifactRun>.Update.Set(item => item.CodeFilmRuntimeSlot, slot),
                 cancellationToken: ct);
-            if (assigned.ModifiedCount != 1) return;
+            if (assigned.ModifiedCount != 1) return false;
             run.CodeFilmRuntimeSlot = slot;
         }
         using var taskExecutionScope = TaskExecutionContext.Enter(taskExecutionAttempt.Lease?.Identity
@@ -249,10 +271,10 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
             CreatedByUserId = run.UserId,
             CreatedAt = run.CreatedAt,
         };
-        if (run == null || string.IsNullOrWhiteSpace(run.UserId) || string.IsNullOrWhiteSpace(run.Instruction))
+        if (string.IsNullOrWhiteSpace(run.UserId) || string.IsNullOrWhiteSpace(run.Instruction))
         {
             await MarkErrorAsync(runId, "设计任务参数不完整", leaseOwner);
-            return;
+            return false;
         }
 
         meta.Status = RunStatuses.Running;
@@ -279,6 +301,13 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
             executionCts.Token.ThrowIfCancellationRequested();
             if (executor == null)
                 throw new InvalidOperationException("所选设计执行器尚未部署或不支持当前任务，请先使用 MAP 模型");
+
+            // 在直连、运行时代理与 MAP 执行器分流前处理旧许可。只有持有该任务租约的执行者才能替换调用方。
+            if (run.QuickCreation != null && run.Operation == DesignArtifactOperations.Generate
+                && TaskExecutionContext.Current?.Lease is { } currentLease)
+                await DesignArtifactGatewayGrantService.UpgradeQueuedCallerAsync(
+                    scope.ServiceProvider.GetRequiredService<LlmGatewayDataContext>().Database,
+                    scope.ServiceProvider.GetRequiredService<IConfiguration>(), run, currentLease, executionCts.Token);
 
             HostedSiteEditableEntry? editable = null;
             HostedSiteRevision? parent = null;
@@ -460,7 +489,7 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
                 await projection.WriteAsync(() => _events.AppendEventAsync(RunKinds.DesignArtifact, run.Id, "done",
                     new { mediaType = film.MediaType, sha256 = film.Sha256, size = film.Size,
                         filmUrl = browserFilm ? $"/api/quick-creation/runs/{run.Id}/film-bundle" : $"/api/design-artifacts/runs/{run.Id}/film.mp4" }, RunTtl, CancellationToken.None));
-                return;
+                return false;
             }
 
             var html = HardenExecutorOutput(output.ToString(), verifiedFiles);
@@ -623,9 +652,8 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
         {
             executionCts.Cancel();
             if (await HasRequestedCancellationAsync(db, runId, leaseOwner))
-                await MarkCancelledAsync(runId, "设计任务已取消，未生成或发布新版本", leaseOwner);
-            else
-                _logger.LogWarning("设计产物 Run 已失去执行租约 runId={RunId}", runId);
+                return true;
+            _logger.LogWarning("设计产物 Run 已失去执行租约 runId={RunId}", runId);
         }
         catch (KeyNotFoundException)
         {
@@ -638,9 +666,12 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
         catch (DesignArtifactExecutionCancelledException)
         {
             if (await HasRequestedCancellationAsync(db, runId, leaseOwner))
-                await MarkCancelledAsync(runId, "设计任务已取消，未生成或发布新版本", leaseOwner);
-            else
-                await MarkErrorAsync(runId, "远程设计会话提前停止，请重新发起任务", leaseOwner);
+                return true;
+            await MarkErrorAsync(runId, "远程设计会话提前停止，请重新发起任务", leaseOwner);
+        }
+        catch (TaskExecutionAdmissionException ex) when (ex.Code == "TASK_EXECUTION_LEASE_INVALID")
+        {
+            throw;
         }
         catch (InvalidOperationException ex)
         {
@@ -664,9 +695,8 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
         catch (OperationCanceledException) when (executionCts.IsCancellationRequested)
         {
             if (await HasRequestedCancellationAsync(db, runId, leaseOwner))
-                await MarkCancelledAsync(runId, "设计任务已取消，未生成或发布新版本", leaseOwner);
-            else
-                _logger.LogWarning("设计产物 Run 已失去执行租约 runId={RunId}", runId);
+                return true;
+            _logger.LogWarning("设计产物 Run 已失去执行租约 runId={RunId}", runId);
         }
         catch (Exception ex)
         {
@@ -681,6 +711,7 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
             try { await cancellationWatchTask; }
             catch (OperationCanceledException) { }
         }
+        return false;
     }
 
     internal static string BuildQualityEvidence(DesignArtifactRun run, HostedSiteEditableEntry? editable) =>
@@ -836,6 +867,7 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
         if (current.Status != RunStatuses.Running
             || current.LeaseOwnerId != leaseOwner
             || !current.CancelRequestedAt.HasValue
+            || current.CancelRequestedByUserId != current.UserId
             || current.ProducedArtifactSiteId != null
             || current.ProducedArtifactRevisionId != null)
             return;
@@ -870,12 +902,15 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
                 item => item.DeploymentSlug == DeploymentScope.Current && (item.Id == runId
                         && item.Status == RunStatuses.Running
                         && item.LeaseOwnerId == leaseOwner
-                        && item.CancelRequestedAt != null
+                        && item.CancelRequestedAt == current.CancelRequestedAt
+                        && item.CancelRequestedByUserId == current.UserId
+                        && item.UserId == current.UserId
                         && item.ProducedArtifactSiteId == null
                         && item.ProducedArtifactRevisionId == null),
                 Builders<DesignArtifactRun>.Update
                     .Set(item => item.Status, RunStatuses.Cancelled)
                     .Set(item => item.Error, null)
+                    .Set(item => item.PhaseCode, DesignArtifactPhaseCodes.Cancelled)
                     .Set(item => item.Phase, message)
                     .Set(item => item.CancelledAt, cancelledAt)
                     .Set(item => item.CompletedAt, cancelledAt)
@@ -2265,8 +2300,10 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
 
         var queueCandidates = await db.DesignArtifactRuns
             .Find(x => x.DeploymentSlug == DeploymentScope.Current && (x.Status == RunStatuses.Queued
+                       && x.LeaseOwnerId == null && x.CancelRequestedAt == null
                        && x.UpdatedAt <= now - QueueRecoveryDelay
                        && (x.RecoveryEnqueuedAt == null || x.RecoveryEnqueuedAt <= now - RecoveryInterval)))
+            .SortBy(x => x.RecoveryEnqueuedAt).ThenBy(x => x.CreatedAt).ThenBy(x => x.Id)
             .Limit(100)
             .ToListAsync(ct);
         foreach (var candidate in queueCandidates)
@@ -2274,6 +2311,7 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
             var write = await db.DesignArtifactRuns.UpdateOneAsync(
                 x => x.DeploymentSlug == DeploymentScope.Current && (x.Id == candidate.Id
                      && x.Status == RunStatuses.Queued
+                     && x.LeaseOwnerId == null && x.CancelRequestedAt == null
                      && x.RecoveryEnqueuedAt == candidate.RecoveryEnqueuedAt),
                 Builders<DesignArtifactRun>.Update.Set(x => x.RecoveryEnqueuedAt, now),
                 cancellationToken: CancellationToken.None);

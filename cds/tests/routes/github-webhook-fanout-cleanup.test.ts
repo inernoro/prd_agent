@@ -88,6 +88,8 @@ describe('一仓多项目：清理请求要对每个项目都发出去', () => {
   let server: http.Server;
   /** 拦下来的内部清理调用：[method, branchId] */
   let calls: Array<{ method: string; branchId: string }>;
+  let respond: ((method: string, id: string) => Response | Promise<Response> | undefined) | undefined;
+  let events: Array<{ action: string; branchId?: string | null }>;
   let realFetch: typeof globalThis.fetch;
   let worktree: MockWorktree;
   /** 真正被派发出去的部署（branchId） */
@@ -107,6 +109,8 @@ describe('一仓多项目：清理请求要对每个项目都发出去', () => {
     stateService.load();
     __resetWebhookDedupForTests();
     calls = [];
+    events = [];
+    respond = undefined;
     deployed = [];
 
     realFetch = globalThis.fetch;
@@ -115,7 +119,14 @@ describe('一仓多项目：清理请求要对每个项目都发出去', () => {
       const m = /\/api\/branches\/([^/?]+)(\/stop)?/.exec(url);
       if (m) {
         calls.push({ method: (init?.method || 'GET').toUpperCase(), branchId: decodeURIComponent(m[1]) });
-        return new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } });
+        const { method, branchId } = calls.at(-1)!;
+        const reply = respond?.(method, branchId);
+        if (reply) return reply;
+        if (method === 'DELETE') { stateService.removeBranch(branchId); return deleted(); }
+        const entry = stateService.getBranch(branchId)!;
+        entry.status = 'idle';
+        entry.lastStoppedAt = new Date().toISOString();
+        return new Response('{"message":"已停止"}', { headers: { 'Content-Type': 'application/json' } });
       }
       return new Response('{}', { status: 200 });
     }) as typeof globalThis.fetch;
@@ -136,6 +147,7 @@ describe('一仓多项目：清理请求要对每个项目都发出去', () => {
       shell,
       config,
       githubApp: null,
+      serverEventLogStore: { record: event => { events.push(event); } },
       dispatchDeploy: async (branchId: string) => { deployed.push(branchId); },
     }));
     server = app.listen(0);
@@ -222,22 +234,115 @@ describe('一仓多项目：清理请求要对每个项目都发出去', () => {
     expect(new Set(stopped).size).toBe(2);
   });
 
-  it('删分支：两个项目都收到停止 + 删除，不是只清第一个', async () => {
+  const remoteDelete = () => post(server, 'delete', {
+    ref: 'feature/x', ref_type: 'branch', repository: { id: 1, full_name: REPO },
+  });
+  const closePr = () => post(server, 'pull_request', {
+    action: 'closed', repository: { id: 1, full_name: REPO },
+    pull_request: { number: 7, head: { ref: 'feature/x' }, base: { ref: 'main' }, merged: true },
+  });
+  const main = () => stateService.findBranchByProjectAndName('p-main', 'feature/x')!;
+  const methods = (id: string) => calls.filter(c => c.branchId === id).map(c => c.method);
+  const deleted = () => new Response('event: complete\ndata: {"message":"ok"}\n\n', {
+    headers: { 'content-type': 'text/event-stream' },
+  });
+  function deferredResponse() {
+    let finish!: (r: Response) => void;
+    const response = new Promise<Response>(resolve => { finish = resolve; });
+    return { response, finish };
+  }
+
+  it('删除等待各自的停止回执，快项目无需等待另一个项目或三秒定时器', async () => {
     await seedTwoBranches();
+    const a = main().id;
+    const b = stateService.findBranchByProjectAndName('p-self', 'feature/x')!.id;
+    const held = deferredResponse();
+    respond = (method, id) => method === 'POST' && id === a ? held.response : undefined;
+    try {
+      await closePr();
+      await remoteDelete();
+      await remoteDelete();
+      await closePr();
+      expect(methods(a)).toEqual(['POST']);
+      await vi.waitFor(() => expect(methods(b)).toEqual(['POST', 'DELETE']));
+    } finally {
+      held.finish(new Response('{"message":"ok"}'));
+    }
+    await vi.waitFor(() => expect(methods(a)).toEqual(['POST', 'DELETE']));
+    expect(events.some(x => x.action === 'github.webhook.cleanup.joined' && x.branchId === a)).toBe(true);
+  });
 
-    await post(server, 'delete', {
-      ref: 'feature/x',
-      ref_type: 'branch',
-      repository: { id: 1, full_name: REPO },
-    });
-    // 删分支排在 stop 之后 3s（给容器停干净的时间），所以这里要等过那道延迟
-    await new Promise((r) => setTimeout(r, 3400));
+  it('首次删除事件本身也会停服，后到的关 PR 与删除事件不能重入正在回传的删除流', async () => {
+    await seedTwoBranches();
+    const a = main().id;
+    let close!: () => void;
+    respond = (method, id) => method === 'DELETE' && id === a
+      ? new Response(new ReadableStream({ start(controller) {
+        close = () => {
+          controller.enqueue(new TextEncoder().encode('event: complete\ndata: {"message":"ok"}\n\n'));
+          controller.close();
+        };
+      } }), { headers: { 'content-type': 'text/event-stream' } }) : undefined;
+    await remoteDelete();
+    await vi.waitFor(() => expect(methods(a)).toEqual(['POST', 'DELETE']));
+    try {
+      await remoteDelete();
+      await closePr();
+      expect(methods(a)).toEqual(['POST', 'DELETE']);
+    } finally { close(); }
+    await vi.waitFor(() => expect(events.some(e => e.action === 'github.webhook.branch-delete.completed' && e.branchId === a)).toBe(true));
+  });
 
-    const stopped = new Set(calls.filter((c) => c.method === 'POST').map((c) => c.branchId));
-    const deleted = new Set(calls.filter((c) => c.method === 'DELETE').map((c) => c.branchId));
-    expect(stopped.size).toBe(2);
-    expect(deleted.size).toBe(2);
-    // 两边指的必须是不同项目下的两条分支，不是同一条被发了两遍
-    expect([...deleted].sort()).toEqual([...stopped].sort());
-  }, 10_000);
+  it.each(['push', 'archive', 'replaced', 'pause', 'policy', 'trunk'] as const)(
+    '停止期间发生 %s 时，旧删除意图失效', async change => {
+      await seedTwoBranches();
+      const entry = main();
+      const project = stateService.getProject(entry.projectId)!;
+      const held = deferredResponse();
+      respond = (method, id) => method === 'POST' && id === entry.id ? held.response : undefined;
+      await remoteDelete();
+      if (change === 'push') entry.githubCommitSha = 'b'.repeat(40);
+      if (change === 'pause') project.paused = true;
+      if (change === 'policy') project.githubEventPolicy = { delete: false };
+      if (change === 'archive') entry.archive = { reason: 'keep', archivedAt: 'now', actor: 'owner', retireAt: 'later' };
+      if (change === 'trunk') project.gitDefaultBranch = entry.branch;
+      if (change === 'replaced') stateService.getState().branches[entry.id] = { ...entry };
+      held.finish(new Response('{"message":"ok"}'));
+      await vi.waitFor(() => expect(events.some(e => e.action === 'github.webhook.branch-delete.skipped' && e.branchId === entry.id)).toBe(true));
+      expect(methods(entry.id)).toEqual(['POST']);
+    },
+  );
+
+  it('停止失败不继续删除，记录失败后允许后续投递重试', async () => {
+    await seedTwoBranches();
+    const id = main().id;
+    respond = (method, branch) => method === 'POST' && branch === id ? new Response('{}', { status: 503 }) : undefined;
+    await remoteDelete();
+    await vi.waitFor(() => expect(events.some(e => e.action === 'github.webhook.branch-delete.failed' && e.branchId === id)).toBe(true));
+    expect(methods(id)).toEqual(['POST']);
+    respond = undefined;
+    await remoteDelete();
+    await vi.waitFor(() => expect(methods(id)).toEqual(['POST', 'POST', 'DELETE']));
+  });
+
+  it('仅有 200 而没有停止完成回执，不得触发删除', async () => {
+    await seedTwoBranches();
+    const id = main().id;
+    respond = (method, branch) => method === 'POST' && branch === id ? new Response('<html></html>') : undefined;
+    await remoteDelete();
+    await vi.waitFor(() => expect(events.some(e => e.action === 'github.webhook.branch-delete.failed' && e.branchId === id)).toBe(true));
+    expect(methods(id)).toEqual(['POST']);
+  });
+
+  it.each(['event: complete\ndata: {', 'event: error\ndata: {"code":"storage_retained_branch_delete_refused"}\n\n', 'event: step\ndata: {}\n\n'])(
+    'HTTP 200 的删除流失败或缺失终态不可记为成功', async body => {
+      await seedTwoBranches();
+      const id = main().id;
+      respond = (method, branch) => method === 'DELETE' && branch === id
+        ? new Response(body, { headers: { 'content-type': 'text/event-stream' } }) : undefined;
+      await remoteDelete();
+      await vi.waitFor(() => expect(events.some(e => e.action === 'github.webhook.branch-delete.failed' && e.branchId === id)).toBe(true));
+      expect(events.some(e => e.action === 'github.webhook.branch-delete.completed' && e.branchId === id)).toBe(false);
+    },
+  );
 });

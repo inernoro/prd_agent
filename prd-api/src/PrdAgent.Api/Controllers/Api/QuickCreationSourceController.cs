@@ -78,7 +78,7 @@ public sealed partial class DesignArtifactsController
             if (site == null || site.OwnerUserId != userId || site.IsCodeVideo)
                 throw new KeyNotFoundException();
             var entry = await _sites.GetRevisionEntryHtmlAsync(site.Id, userId, ct);
-            var text = HostedSiteRevisionRules.ExtractVisibleText(entry.Html);
+            var text = QuickCreationSiteText.Extract(entry.Html);
             if (GetQuickCreationTextError(text) != null)
                 throw new InvalidOperationException("网页里没有读取到正文，请选择有可读文字的网页");
             return (new QuickCreationSource("site", site.Id, site.Title), text);

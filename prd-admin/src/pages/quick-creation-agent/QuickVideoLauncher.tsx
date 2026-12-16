@@ -43,6 +43,7 @@ export function useQuickVideoSourceJobs(kind: QcSourceIdentity['kind'], ids: str
 
 export function quickVideoJobLabel(job: QcSourceVideoJob) {
   if (job.status === 'done') return job.linked ? '视频好了 · 已关联' : '视频好了';
+  if (job.status === 'paused') return '视频已暂停 · 查看任务';
   if (job.status === 'failed') return '视频需要处理';
   if (job.status === 'trial-ready') return '试看待确认';
   if (job.status === 'queued') return '视频排队中';

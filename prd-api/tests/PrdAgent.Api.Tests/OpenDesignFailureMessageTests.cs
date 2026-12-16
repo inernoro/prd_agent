@@ -11,6 +11,114 @@ namespace PrdAgent.Api.Tests;
 /// </summary>
 public sealed class OpenDesignFailureMessageTests
 {
+    [Fact]
+    public void OnlyVerifiedFailedNativeCallsCanOverrideTheFinalRouteError()
+    {
+        const string audit = """{"_gateway_audit":"native-responses-terminal-usage","status":"failed","error":{"type":"insufficient_quota","code":"credit_balance_exhausted"}}""";
+        var code = PrdAgent.Api.Controllers.Api.DesignArtifactsController.NativeFailureCode("failed", 502, audit);
+        Assert.Equal("LLM_INSUFFICIENT_BALANCE", code);
+        Assert.Contains("上游 AI 服务账户余额不足", PrdAgent.Api.Controllers.Api.DesignArtifactsController.DescribeQuickCreationFailure(code));
+        Assert.Null(PrdAgent.Api.Controllers.Api.DesignArtifactsController.NativeFailureCode("succeeded", 200, audit));
+        Assert.Null(PrdAgent.Api.Controllers.Api.DesignArtifactsController.NativeFailureCode("failed", 502, audit.Replace("_gateway_audit", "text")));
+        Assert.Null(PrdAgent.Api.Controllers.Api.DesignArtifactsController.NativeFailureCode("failed", 502, "{"));
+    }
+
+    [Fact]
+    public void InvalidContextOnlyMatchesTheStructuredProviderCode()
+    {
+        const string audit = """{"_gateway_audit":"native-responses-terminal-usage","error":{"code":"invalid_encrypted_content","message":"private"}}""";
+        var code = PrdAgent.Api.Controllers.Api.DesignArtifactsController.NativeFailureCode("failed", 400, audit);
+        Assert.Equal("design_model_context_invalid", code);
+        var message = PrdAgent.Api.Controllers.Api.DesignArtifactsController.DescribeQuickCreationFailure(code);
+        Assert.Contains("加密上下文", message);
+        Assert.DoesNotContain("private", message);
+        Assert.Null(PrdAgent.Api.Controllers.Api.DesignArtifactsController.NativeFailureCode("failed", 400, audit.Replace("code", "text")));
+    }
+
+    [Fact]
+    public void UnavailableRouteSurvivesLifecycleAndHidesDiagnostic()
+    {
+        var error = OpenDesignEventTranslator.RemoteFailure(
+            """{"code":"open_design_run_failed","message":"unexpected status 404 Not Found: 逻辑模型没有可用上游 Offering: future-chat-999, url: https://private.invalid"}""");
+        var diagnostic = Assert.IsType<OpenDesignRemoteDiagnosticException>(error.InnerException);
+        Assert.Contains("future-chat-999", diagnostic.Diagnostic);
+        var code = WebPageDesignArtifactLifecycleAdapter.NormalizeFailureCode(diagnostic.ToRuntimeFailure()!.Code);
+        Assert.Equal("design_model_route_unavailable", code);
+        var userText = PrdAgent.Api.Controllers.Api.DesignArtifactsController.DescribeQuickCreationFailure(code);
+        foreach (var text in new[] { error.Message, userText! })
+        {
+            Assert.Contains("上游", text);
+            Assert.Contains("管理员", text);
+            Assert.Contains("重试", text);
+            Assert.DoesNotContain("404", text);
+            Assert.DoesNotContain("future-chat-999", text);
+            Assert.DoesNotContain("private.invalid", text);
+        }
+        Assert.DoesNotContain("上游", OpenDesignFailureMessage.Describe(OpenDesignFailureStage.RemoteRun, "404 Not Found"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void GatewayResponseFailureSurvivesDeliveryWithoutGuessingQuota(bool film)
+    {
+        const string payload = """{"code":"open_design_run_failed","message":"reconnecting (unexpected status 502 Bad Gateway: connection error, url: https://example.invalid)"}""";
+        var error = OpenDesignEventTranslator.RemoteFailure(payload, codeFilm: film);
+        var diagnostic = Assert.IsType<OpenDesignRemoteDiagnosticException>(error.InnerException);
+        Assert.Contains("502 Bad Gateway", diagnostic.Diagnostic);
+        var code = diagnostic.ToRuntimeFailure()!.Code;
+        if (!film) code = WebPageDesignArtifactLifecycleAdapter.NormalizeFailureCode(code);
+        Assert.Equal("design_gateway_response_failed", code);
+        var message = PrdAgent.Api.Controllers.Api.DesignArtifactsController.DescribeQuickCreationFailure(code);
+        foreach (var text in new[] { error.Message, message! })
+        {
+            Assert.Contains("连接上游", text);
+            Assert.Contains("重试", text);
+            Assert.DoesNotContain("502", text);
+            Assert.DoesNotContain("invalid", text);
+            Assert.DoesNotContain("额度", text);
+            Assert.DoesNotContain("没有可用", text);
+        }
+    }
+
+    [Theory]
+    [InlineData("open_design_run_failed", "page 502")]
+    [InlineData("design_output_invalid", "unexpected status 502 Bad Gateway")]
+    public void OtherDiagnosticsAreNotGatewayOutages(string code, string reason)
+    {
+        var error = OpenDesignFailureMessage.Failure(OpenDesignFailureStage.RemoteRun, reason, code);
+        var diagnostic = Assert.IsType<OpenDesignRemoteDiagnosticException>(error.InnerException);
+        Assert.Equal(code, diagnostic.ToRuntimeFailure()!.Code);
+    }
+
+    [Fact]
+    public void WebResourceRejectionReachesTheAuthorWithoutRawDiagnostics()
+    {
+        const string detail = "index.html contains an embedded navigation or document primitive";
+        var error = OpenDesignFailureMessage.Failure(OpenDesignFailureStage.RemoteRun, detail, "design_output_not_self_contained");
+        var diagnostic = Assert.IsType<OpenDesignRemoteDiagnosticException>(error.InnerException);
+        var code = WebPageDesignArtifactLifecycleAdapter.NormalizeFailureCode(diagnostic.ToRuntimeFailure()!.Code);
+        Assert.Equal("design_output_not_self_contained", code);
+        Assert.Contains("资源", error.Message);
+        Assert.DoesNotContain(detail, error.Message);
+        var message = PrdAgent.Api.Controllers.Api.DesignArtifactsController.DescribeQuickCreationFailure(code);
+        Assert.Contains("原稿", message);
+        Assert.Contains("资源引用", message);
+        Assert.DoesNotContain("index.html", message);
+    }
+
+    [Fact]
+    public void NewAttemptsMigrateOnlyTheRetiredDesignModel()
+    {
+        var original = new PrdAgent.Core.Models.DesignArtifactLlmRequestPolicy { Model = "gpt-6.2-sol", ReasoningEffort = "high" };
+        var next = PrdAgent.Api.Controllers.Api.DesignArtifactsController.PolicyForNewAttempt(original);
+        Assert.Equal("gpt-6.3-astra", next!.Model);
+        Assert.Equal("high", next.ReasoningEffort);
+        Assert.Equal("gpt-6.2-sol", original.Model);
+        original.Model = "future-chat-999";
+        Assert.Same(original, PrdAgent.Api.Controllers.Api.DesignArtifactsController.PolicyForNewAttempt(original));
+    }
+
     /// <summary>
     /// PR #1533 评审 4081291421：远端原文（文件名、端点名、HTTP 细节）不许直接摆到用户面前。
     /// 已登记的错误码换成稳定的人话原因；原文不丢，挂在异常链里进日志。

@@ -1411,7 +1411,10 @@ ${v13PanelSource}
     if(deployment==='preparing'||deployment==='building'||deployment==='starting'||deployment==='verifying'
       ||(dispatch&&['building','starting','restarting'].includes(runtimeStatus)))return stage('deploying','正在部署','正在部署','active');
     if(runtimeStatus==='running'&&runningSha===target)return stage('deployed','部署完成','部署完成','done');
-    if(deployment==='running'&&runtimeStatus==='running'&&!runningSha&&facts.previewDeployment.servingVersionVerified===true){
+    var serving=facts.previewDeployment
+      ?(deployment==='running'&&facts.previewDeployment.servingVersionVerified===true?facts.previewDeployment:null)
+      :facts.verifiedServingManifest;
+    if(serving&&serving.commitSha===target&&runtimeStatus==='running'&&(!runningSha||serving.verifiedImageSha===runningSha)){
       var verified=stage('deployed','部署完成','部署完成','done','服务镜像与本次部署清单一致，未改动的服务沿用已有镜像。');
       verified.servingVersion=target;
       return verified;
@@ -1745,8 +1748,12 @@ ${v13PanelSource}
       v13LastPush=facts.githubCommitSha;
     }
     var stale=branchConnectionState!=='connected'&&branchConnectionState!=='connecting';
-    var visible=stale&&v13VisibleDelivery?v13VisibleDelivery:showV13Delivery({phase:delivery.phase,target:delivery.target,running:runningSha||delivery.servingVersion,
-      label:delivery.label,ciLink:delivery.ciLink,message:delivery.message||(facts.githubCommitSha===delivery.target?facts.subject:'')||'',
+    // Keep both identities in the same frame, including while a previous stage is held.
+    var visible=stale&&v13VisibleDelivery?v13VisibleDelivery:showV13Delivery({phase:delivery.phase,target:delivery.target,
+      running:runningSha||delivery.servingVersion,servingVersion:delivery.servingVersion,
+      label:delivery.label,ciLink:delivery.ciLink,message:delivery.servingVersion&&runningSha
+        ?'部署清单已核实，复用镜像 '+shortSha(runningSha)+'。'
+        :delivery.message||(facts.githubCommitSha===delivery.target?facts.subject:'')||'',
       runId:facts.previewDeployment?.commitSha===delivery.target?facts.previewDeployment.id:'',
       fast:facts.ciTargetSha===delivery.target&&Boolean(facts.ciImageStatus),
       since:delivery.phase==='pushed'?Date.parse(facts.lastPushAt):delivery.phase==='ci_wait'?Date.parse(facts.ciWaitingSince):undefined});
@@ -1770,7 +1777,8 @@ ${v13PanelSource}
     var connectionNotice=stale?'CDS 状态暂未同步，以下是上次确认的进度。':'';
     var details=[connectionNotice||v13DeployNotice||v13PushNotice,visible.fast?'极速版 · GitHub Actions':'',visible.message].filter(Boolean).join(' · ');
     var payload={project:projectId,branch:deliveryFacts.branch||BRANCH_NAME,stage:stage,since:visible.since||timing.since,
-      target:{sha:visible.target.slice(0,length),msg:details},running:{sha:visible.running?.slice(0,length)||'待确认'},
+      target:{sha:visible.target.slice(0,length),msg:details},
+      running:{sha:(visible.servingVersion||visible.running)?.slice(0,length)||'待确认',revision:visible.running},
       ciUrl:ciUrl,links:{monitor:'',report:''},log:[timing.summary,v13Log].filter(Boolean).join('\\n\\n'),onLoginPage:Boolean(loginEntry()),sessionValid:siteSignInEnabled};
     var key=JSON.stringify([phase,payload]);
     if(key!==v13Payload){

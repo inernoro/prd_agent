@@ -158,7 +158,7 @@ function useRuntimePolicy<S extends { config?: object | null }, D extends object
 }
 
 export function SchedulerTab({ onToast }: { onToast: (message: string) => void }): JSX.Element {
-  const scheduler = useRuntimePolicy('自动冷却规则', '/api/scheduler/state', '/api/scheduler/config', schedulerDraft, schedulerBody, onToast);
+  const scheduler = useRuntimePolicy('自动冷却规则', '/api/scheduler/state?view=display', '/api/scheduler/config', schedulerDraft, schedulerBody, onToast);
   const janitor = useRuntimePolicy('过期删除规则', '/api/janitor/state', '/api/janitor/config', janitorDraft, janitorBody, onToast);
   const s = scheduler.ready, j = janitor.ready;
   const memory = s?.snapshot.memoryCapacity;

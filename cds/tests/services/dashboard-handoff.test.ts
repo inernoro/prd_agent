@@ -22,7 +22,7 @@ function setup() {
 }
 async function run(dir: string, source: string, args: string[] = []) {
   const script = `
-    import { parkDashboard,takeDashboard,registerDashboard } from './dist/services/dashboard-handoff.js';
+    import { parkDashboard,takeDashboard,registerDashboard,dashboardParkedAt } from './dist/services/dashboard-handoff.js';
     import http from 'node:http';
     import { once } from 'node:events';
     const host = '127.0.0.1';
@@ -66,6 +66,8 @@ describe.skipIf(process.platform !== 'linux')('主控跨进程交接', () => {
     const count=await run(root,`
       const handle=await takeDashboard(process.cwd(),host,Number(process.argv[1]));
       if(!handle)throw new Error('missing listener');
+      const parkedAt = dashboardParkedAt(handle);
+      if (!(parkedAt > 0 && parkedAt <= Date.now() && Date.now() - parkedAt < 6000)) throw new Error('missing transfer clock');
       let count=0;
       const server=http.createServer(async(req,res)=>{
         count++;let data='';for await(const part of req)data+=part;

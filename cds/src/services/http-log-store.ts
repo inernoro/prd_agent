@@ -481,6 +481,7 @@ export class HttpLogStore {
   private indexesReady = false;
   private indexRetryTimer: ReturnType<typeof setTimeout> | null = null;
   private indexRetryAttempt = 0;
+  private indexGeneration = 0;
   private chain: Promise<void> = Promise.resolve();
   private activeRequests = new Map<string, Omit<ActiveHttpRequestRecord, 'ageMs'>>();
   private writesSincePrune = 0;
@@ -493,6 +494,15 @@ export class HttpLogStore {
   private lastDropWarnAt = 0;
   private static readonly READ_SAMPLE_RATE = 10;
   private static readonly MAX_PENDING_WRITES = 500;
+  // 仅转发器启用。首次连上前也按原规则采样和脱敏，不保留原始请求。
+  private startup?: {
+    docs: HttpLogRecord[];
+    bytes: number;
+    dropped: number;
+    retry?: NodeJS.Timeout;
+    opening?: MongoClient;
+    closing: boolean;
+  };
   private readonly databaseName: string;
   private readonly collectionName: string;
   private readonly retentionDays: number;
@@ -505,6 +515,30 @@ export class HttpLogStore {
     this.retentionDays = Math.max(1, opts.retentionDays ?? DEFAULT_RETENTION_DAYS);
     this.maxDocuments = Math.max(1000, opts.maxDocuments ?? DEFAULT_MAX_DOCUMENTS);
     this.connectTimeoutMs = opts.connectTimeoutMs ?? 5000;
+  }
+
+  /** 日志库断开不能阻塞预览。只有首次连接失败时才重连，已连接后的恢复由驱动负责。 */
+  startInBackground(): void {
+    if (this.startup || this.client) return;
+    const state: NonNullable<HttpLogStore['startup']> = { docs: [], bytes: 0, dropped: 0, closing: false };
+    this.startup = state;
+    const started = Date.now();
+    let delay = 1000;
+    const connect = () => {
+      if (state.closing) return;
+      void this.init().then(() => {
+        if (state.closing) return;
+        console.info(`[http-log] startup complete after ${Date.now() - started}ms, dropped=${state.dropped}`);
+      }, () => {
+        if (state.closing) return;
+        // 只输出计数与等待时间，连接错误中可能含有配置内容。
+        console.warn(`[http-log] connection unavailable, retry in ${delay}ms, buffered=${state.docs.length}, dropped=${state.dropped}`);
+        state.retry = setTimeout(connect, delay);
+        state.retry.unref();
+        delay = Math.min(delay * 2, 30_000);
+      });
+    };
+    connect();
   }
 
   async init(): Promise<void> {
@@ -521,15 +555,21 @@ export class HttpLogStore {
       serverSelectionTimeoutMS: this.connectTimeoutMs,
       connectTimeoutMS: this.connectTimeoutMs,
     });
+    const state = this.startup;
+    if (state) state.opening = client;
     let collection: Collection<HttpLogRecord>;
     try {
       await client.connect();
+      if (state?.closing) return; // close() 已接管这条尚未就绪的连接
       collection = client.db(this.databaseName).collection<HttpLogRecord>(this.collectionName);
     } catch (err) {
+      if (state?.closing) return;
       await client.close().catch(() => undefined);
       this.client = null;
       this.collection = null;
       throw err;
+    } finally {
+      if (state) state.opening = undefined;
     }
     // 连上就算可用：**索引失败不许把一个连得上的库判死**（Codex 九轮 P2）。
     // 典型场景是运维改了保留天数 —— 同名 ttl_ts 索引的 expireAfterSeconds 变了，
@@ -537,6 +577,12 @@ export class HttpLogStore {
     // 「建索引失败即整体失败」，这个日志库会在改配置那天起静默死掉，而排障恰恰靠它。
     this.client = client;
     this.collection = collection;
+    // 在首次可写时按原顺序放入同一条写链。索引构建不会拖住新旧请求日志。
+    if (state) {
+      for (const doc of state.docs) this.enqueue(doc);
+      state.docs.length = 0;
+      state.bytes = 0;
+    }
     await this.tryEnsureIndexes(collection);
   }
 
@@ -553,11 +599,14 @@ export class HttpLogStore {
    *（与启动期那个**刻意不 unref** 的退避定时器相反 —— 那时没有别的 handle 撑着）。
    */
   private async tryEnsureIndexes(collection: Collection<HttpLogRecord>): Promise<void> {
+    const generation = this.indexGeneration;
     try {
       await this.ensureIndexes(collection);
+      if (generation !== this.indexGeneration) return;
       this.indexesReady = true;
       this.indexRetryAttempt = 0;
     } catch (err) {
+      if (generation !== this.indexGeneration) return;
       this.indexesReady = false;
       const delayMs = this.scheduleIndexRetry(collection);
       console.warn(
@@ -600,8 +649,14 @@ export class HttpLogStore {
   }
 
   record(record: Omit<HttpLogRecord, '_id' | 'ts'> & { ts?: Date | string }): void {
-    if (!this.collection) return;
+    if (!this.collection && !this.startup) return;
     if (!this.shouldPersist(record)) return;
+    const queue = !this.collection ? this.startup : undefined;
+    const error = record.status >= 400;
+    if (queue && queue.docs.length >= (error ? 256 : 192)) {
+      if (++queue.dropped === 1) console.warn('[http-log] startup buffer limit reached');
+      return;
+    }
     const doc: HttpLogRecord = {
       ...record,
       path: redactHostedSitePreviewLog(record.path),
@@ -623,10 +678,25 @@ export class HttpLogStore {
         }
         : undefined,
     };
+    if (queue) {
+      // 冷启动最多暂存 256 条、2 MiB。保留四分之一容量给故障，避免断库拖垮转发器。
+      const size = Buffer.byteLength(JSON.stringify(doc));
+      if (queue.bytes + size > (error ? 2048 : 1536) * 1024) {
+        if (++queue.dropped === 1) console.warn('[http-log] startup buffer limit reached');
+        return;
+      }
+      queue.docs.push(doc);
+      queue.bytes += size;
+      return;
+    }
+    this.enqueue(doc);
+  }
+
+  private enqueue(doc: HttpLogRecord): void {
     // 有界背压:写链是串行 promise,Mongo 慢时积压会无界增长(内存 + GC 压力,
     // 又反过来加剧事件循环卡顿)。超限时丢弃非错误记录(4xx/5xx 永远保留),
     // 观测日志丢样本可接受,拖垮服务不可接受。
-    if (this.pendingWrites >= HttpLogStore.MAX_PENDING_WRITES && record.status < 400) {
+    if (this.pendingWrites >= HttpLogStore.MAX_PENDING_WRITES && doc.status < 400) {
       this.droppedWrites += 1;
       const now = Date.now();
       if (now - this.lastDropWarnAt > 60_000) {
@@ -758,6 +828,16 @@ export class HttpLogStore {
   }
 
   async close(): Promise<void> {
+    // 只排空已接收的写入。旧连接的建索引回调不可继续安排重试或更新新连接的状态。
+    this.indexGeneration++;
+    const state = this.startup;
+    if (state) {
+      state.closing = true;
+      if (state.retry) clearTimeout(state.retry);
+      if (state.opening) await state.opening.close().catch(() => undefined);
+      if (state.docs.length) console.warn(`[http-log] stopped before connection, unsaved=${state.docs.length}, dropped=${state.dropped}`);
+      this.startup = undefined;
+    }
     // 索引重试定时器必须一起收掉：它 unref 过不会钉住进程，但 close 之后
     // collection 已置空，留着只会在下一次 tick 空转。
     if (this.indexRetryTimer) { clearTimeout(this.indexRetryTimer); this.indexRetryTimer = null; }

@@ -8,6 +8,7 @@ using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
 using MongoDB.Bson;
@@ -43,6 +44,63 @@ public sealed class DesignArtifactDeploymentIsolationTests : IAsyncLifetime
     private string _connection = "";
     private static DateTime Now => new(DateTime.UtcNow.Ticks / TimeSpan.TicksPerMillisecond * TimeSpan.TicksPerMillisecond, DateTimeKind.Utc);
 
+    [DesignScopeMongoFact]
+    public async Task OwnerAndSharedPreviewsCanPlayALongFilmWithoutRaisingTheWebPageLimit()
+    {
+        const string key = "web-hosting/site/index.html";
+        var site = new HostedSite
+        {
+            Id = "site", OwnerUserId = "viewer", Title = "长片 \"演示\"",
+            SourceType = "quick-creation", SourceRef = "code-film:" + Guid.NewGuid().ToString("N"),
+            SiteUrl = "/local-assets/" + key, EntryFile = "index.html", CoverImageUrl = "data:image/webp;base64,UklGRg==",
+            Files = [new HostedSiteFile { Path = "index.html", CosKey = key, Size = 1 }]
+        };
+        var sites = new Mock<IHostedSiteService>(MockBehavior.Strict);
+        sites.Setup(s => s.GetByIdAsync("site", "viewer", It.IsAny<CancellationToken>())).ReturnsAsync(site);
+        sites.Setup(s => s.ResolveShareSiteAsync("share", "site", null, "viewer", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ShareSiteResolveResult { Site = site });
+        var saved = QuickCreationBrowserPlayback.BuildHostedHtml("长片", """{"version":1,"aac":"AUDIO","opus":"保留音轨","scenes":[]}"""u8.ToArray());
+        // 用合成音轨复现线上实际文件大小。不要让单元测试把用户影片复制进仓库。
+        var bytes = new byte[25_420_389];
+        var offset = saved.AsSpan().IndexOf("AUDIO"u8);
+        Assert.True(offset > 0);
+        saved.AsSpan(0, offset).CopyTo(bytes);
+        bytes.AsSpan(offset, bytes.Length - saved.Length).Fill((byte)'A');
+        saved.AsSpan(offset).CopyTo(bytes.AsSpan(bytes.Length - saved.Length + offset));
+        var parts = QuickCreationBrowserPlayback.HostedPreviewParts(bytes, site.CoverImageUrl, false, false);
+        Assert.Equal(5, parts.Length);
+        Assert.True(System.Runtime.InteropServices.MemoryMarshal.TryGetArray(parts[2], out var data));
+        Assert.Same(bytes, data.Array);
+        var storage = new Mock<IAssetStorage>(MockBehavior.Strict);
+        storage.Setup(s => s.TryOpenReadByKeyAsync(key, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => new AssetReadHandle(new MemoryStream(bytes), "text/html", bytes.Length));
+        var controller = new WebPagesController(sites.Object, null!, null!, _db, null!,
+            new Mock<IHttpClientFactory>(MockBehavior.Strict).Object, assetStorage: storage.Object);
+        foreach (var shared in new[] { false, true })
+        {
+            using var body = new MemoryStream();
+            var context = new DefaultHttpContext();
+            context.User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "viewer")], "test"));
+            context.Response.Body = body;
+            controller.ControllerContext = new ControllerContext { HttpContext = context };
+            Assert.IsType<EmptyResult>(shared ? await controller.GetShareSiteContent("share", "site", null)
+                : await controller.GetSiteContent("site", preview: true));
+            using var result = JsonDocument.Parse(body.GetBuffer().AsMemory(0, (int)body.Length));
+            Assert.True(result.RootElement.GetProperty("success").GetBoolean());
+            var payload = result.RootElement.GetProperty("data");
+            Assert.Equal(site.Title, payload.GetProperty("title").GetString());
+            var html = payload.GetProperty("html").GetString()!;
+            Assert.True(html.Length >= bytes.Length);
+            Assert.True(html.Contains("AUDIO") && html.Contains("play-film"));
+            Assert.True(html.Contains(site.CoverImageUrl));
+            Assert.True(html.EndsWith("</iframe></body></html>", StringComparison.Ordinal));
+        }
+        Assert.IsType<BadRequestObjectResult>(await controller.GetSiteContent("site"));
+        site.SourceType = "upload";
+        Assert.IsType<BadRequestObjectResult>(await controller.GetSiteContent("site", preview: true));
+        Assert.Equal(1, WebPagesController.FilmPreviewReads.CurrentCount);
+    }
+
     public async Task InitializeAsync()
     {
         _connection = Environment.GetEnvironmentVariable("DESIGN_RUN_MONGO_TEST_CONNECTION") ?? "";
@@ -61,6 +119,53 @@ public sealed class DesignArtifactDeploymentIsolationTests : IAsyncLifetime
             Environment.SetEnvironmentVariable(name, value);
         }
         Assert.Equal(CurrentScope, DeploymentScope.Current);
+    }
+
+    [DesignScopeMongoFact]
+    public async Task QuickCreationCover_InterruptedRenderConsumesAnAttemptAndCannotOverwriteUserCover()
+    {
+        var original = Run("cover", RunStatuses.Done);
+        original.QuickCreation = new() { BrowserFilm = true };
+        original.QuickCreationPublishedSiteId = "published";
+        await InsertAsync(original, CurrentScope);
+        var now = Now;
+        var first = await Read(original.Id);
+        for (var index = 1; index <= 3; index++)
+        {
+            var current = await Read(original.Id);
+            var attempt = await QuickCreationHostingWorker.BeginCoverAsync(_db, current, now, default);
+            Assert.Equal(index, attempt?.Attempts);
+            // 故意不写结束结果，模拟进程在生成封面时被中止。
+            Assert.Null(await QuickCreationHostingWorker.BeginCoverAsync(_db, await Read(original.Id), now.AddMinutes(4), default));
+            now = now.AddMinutes(31);
+            Assert.Null(await QuickCreationHostingWorker.BeginCoverAsync(_db, first, now, default));
+        }
+        Assert.Null(await QuickCreationHostingWorker.BeginCoverAsync(_db, await Read(original.Id), now, default));
+        await _db.DesignArtifactRuns.UpdateOneAsync(row => row.Id == original.Id,
+            Builders<DesignArtifactRun>.Update.Set(row => row.BrowserFilmCover,
+                new QuickCreationCoverAttempt { Attempts = 1, At = Now, Result = "saved", Scene = 3 }));
+        Assert.Null(await QuickCreationHostingWorker.BeginCoverAsync(_db, await Read(original.Id), now, default));
+        Assert.Equal(3, (await Read(original.Id)).BrowserFilmCover?.Scene);
+    }
+
+    [DesignScopeMongoFact]
+    public async Task Legacy422GetsOneRepairOnlyAndNewFailuresRemainBounded()
+    {
+        var run = Run("old-cover", RunStatuses.Done);
+        run.QuickCreation = new() { BrowserFilm = true };
+        run.QuickCreationPublishedSiteId = "old-site";
+        run.BrowserFilmCover = new() { Attempts = 3, Result = "http_422", At = Now.AddHours(-1) };
+        await InsertAsync(run, CurrentScope);
+        var now = Now;
+        var stale = await Read(run.Id);
+        var attempt = await QuickCreationHostingWorker.BeginCoverAsync(_db, stale, now, default);
+        Assert.Equal(4, attempt?.Attempts);
+        Assert.Null(await QuickCreationHostingWorker.BeginCoverAsync(_db, stale, now.AddHours(1), default));
+        Assert.Null(await QuickCreationHostingWorker.BeginCoverAsync(_db, await Read(run.Id), now.AddHours(1), default));
+        await _db.DesignArtifactRuns.UpdateOneAsync(row => row.Id == run.Id,
+            Builders<DesignArtifactRun>.Update.Set(row => row.BrowserFilmCover,
+                new QuickCreationCoverAttempt { Attempts = 3, Result = "http_422", At = now, RendererRevision = 1 }));
+        Assert.Null(await QuickCreationHostingWorker.BeginCoverAsync(_db, await Read(run.Id), now.AddHours(1), default));
     }
 
     [DesignScopeMongoFact]
@@ -147,6 +252,143 @@ public sealed class DesignArtifactDeploymentIsolationTests : IAsyncLifetime
     // ───────────── 分支重新部署后上一版留下的孤儿任务（#135） ─────────────
 
     private const string RetiredScope = "project-a::branch-a::revision::revision-retired";
+
+    [DesignScopeMongoTheory]
+    [InlineData(DesignArtifactTypes.CodeFilm, DesignArtifactTypes.WebPage)]
+    [InlineData(DesignArtifactTypes.WebPage, DesignArtifactTypes.CodeFilm)]
+    public async Task QuickCreationPause_SharedWorkerAndPrivateDraftSurviveAQueueCancellation(string kind, string otherKind)
+    {
+        var run = Run("queued-quick", RunStatuses.Queued);
+        run.Operation = DesignArtifactOperations.Generate;
+        run.ArtifactType = kind;
+        run.Runtime = DesignArtifactRuntimes.OpenDesign;
+        run.QuickCreation = new QuickCreationInput { Ask = "把第二幕换成水彩", TemplateId = "sketchnote" };
+        var busy = OrphanedGeneration("another-user");
+        busy.UserId = "other";
+        busy.Title = "别人的稿件";
+        busy.ArtifactType = otherKind;
+        busy.LeaseExpiresAt = Now.AddMinutes(3);
+        busy.ExecutionStartedAt = Now.AddMinutes(-1);
+        await InsertAsync(busy, CurrentScope);
+        await InsertAsync(run, CurrentScope);
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["DesignRuntime:QuickCreation:Enabled"] = "true",
+        }).Build();
+        var controller = WithUser(new DesignArtifactsController(
+            _db, _events, _queue, Mock.Of<IDesignArtifactProviderCatalog>(), Mock.Of<IDesignKnowledgeSnapshotResolver>(),
+            _gateway, new DesignArtifactCancellationCoordinator(_db, Lifecycle(), _events), config, Mock.Of<IHostedSiteService>()));
+        await using var services = new ServiceCollection().AddMemoryCache().BuildServiceProvider();
+        controller.HttpContext.RequestServices = services;
+        async Task<JsonElement> ReadPayload()
+        {
+            var response = Assert.IsType<OkObjectResult>(await controller.GetQuickCreationRun(run.Id, CancellationToken.None));
+            return JsonSerializer.SerializeToElement(response.Value, new JsonSerializerOptions(JsonSerializerDefaults.Web)).GetProperty("data");
+        }
+        var pending = await ReadPayload();
+        Assert.True(pending.GetProperty("canPause").GetBoolean());
+        var queue = pending.GetProperty("queue");
+        Assert.True(queue.GetProperty("shared").GetBoolean());
+        Assert.Equal(1, queue.GetProperty("running").GetInt32());
+        Assert.Equal(0, queue.GetProperty("runningItems").GetArrayLength());
+        Assert.Equal(JsonValueKind.Null, queue.GetProperty("startInSec").ValueKind);
+        Assert.IsType<NotFoundObjectResult>(await controller.CancelRun(busy.Id));
+        Assert.IsType<OkObjectResult>(await controller.CancelRun(run.Id));
+        var paused = await ReadPayload();
+        Assert.Equal("paused", paused.GetProperty("status").GetString());
+        Assert.False(paused.GetProperty("canPause").GetBoolean());
+        Assert.Equal(run.QuickCreation.Ask, paused.GetProperty("ask").GetString());
+        Assert.Equal("requeue", paused.GetProperty("failure").GetProperty("actions")[0].GetString());
+        Assert.Equal(RunStatuses.Running, (await Read(busy.Id)).Status);
+    }
+
+    [DesignScopeMongoTheory]
+    [InlineData(DesignArtifactTypes.CodeFilm)]
+    [InlineData(DesignArtifactTypes.WebPage)]
+    public async Task QuickCreationPause_RunningTaskWaitsForWorkerAcknowledgement(string kind)
+    {
+        var run = OrphanedGeneration("my-active-quick");
+        run.ArtifactType = kind;
+        run.LeaseExpiresAt = Now.AddMinutes(5);
+        run.QuickCreation = new QuickCreationInput { Ask = "保留开场" };
+        await InsertAsync(run, CurrentScope);
+        var controller = ProductionWiredGenerationController();
+        Assert.IsType<OkObjectResult>(await controller.CancelRun(run.Id));
+        var stopping = await Read(run.Id);
+        Assert.Equal(RunStatuses.Running, stopping.Status);
+        Assert.NotNull(stopping.CancelRequestedAt);
+        Assert.Equal(run.UserId, stopping.CancelRequestedByUserId);
+        Assert.False(DesignArtifactsController.CanRecoverQuickRun(stopping));
+        Assert.Equal("保留开场", stopping.QuickCreation!.Ask);
+    }
+
+    [DesignScopeMongoTheory]
+    [InlineData(DesignArtifactTypes.CodeFilm)]
+    [InlineData(DesignArtifactTypes.WebPage)]
+    public async Task QuickCreationPause_RevokedExecutionAcknowledgesStopBeforeLeaseExpiry(string kind)
+    {
+        var run = Run("quick-pause-worker", RunStatuses.Queued);
+        run.ArtifactType = kind;
+        run.Operation = DesignArtifactOperations.Generate;
+        run.Runtime = DesignArtifactRuntimes.OpenDesign;
+        run.Instruction = "介绍骑行路线";
+        run.QuickCreation = new QuickCreationInput { Ask = "保留开场" };
+        var coordinator = new TaskExecutionCoordinator(_gateway);
+        var tenant = GatewayTenantDefaults.InternalTenantId;
+        var admission = await coordinator.RegisterAsync(new GatewayTaskPermitRecord
+        {
+            Id = TaskExecutionCoordinator.BusinessId(tenant, run.UserId, "quick-pause", run.Id),
+            TenantId = tenant, ActorUserId = run.UserId, SubjectUserIds = [run.UserId],
+            ExecutionContractVersion = TaskExecutionCoordinator.ContractVersion,
+            BusinessKeyHash = TaskExecutionCoordinator.Fingerprint(run.Id),
+            RequestFingerprint = TaskExecutionCoordinator.Fingerprint(run.Instruction),
+            Origin = TaskExecutionOrigins.Interactive, TriggerCredentialId = "synthetic-session",
+            SourceDeployment = CurrentScope, SourceTask = "quick-pause", MaxRuns = 1, MaxCalls = 1,
+            AllowedAppCallerCodes = [AppCallerRegistry.Admin.WebHosting.GenerateHtml],
+            CreatedAt = Now, ExpiresAt = Now.AddMinutes(15),
+        }, false, default);
+        run.TaskPermitId = admission.Permit.Id;
+        await InsertAsync(run, CurrentScope);
+        var started = new TaskCompletionSource<PrdAgent.Core.Security.TaskExecutionLeaseProof>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        async IAsyncEnumerable<DesignArtifactExecutorChunk> WaitForPause(
+            [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+        {
+            started.SetResult(PrdAgent.Core.Security.TaskExecutionContext.Current!.Lease!);
+            await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+            yield break;
+        }
+        var executor = new Mock<IDesignArtifactExecutor>();
+        executor.SetupGet(x => x.Runtime).Returns(run.Runtime);
+        executor.Setup(x => x.Supports(kind, run.Operation)).Returns(true);
+        executor.Setup(x => x.ExecuteAsync(It.IsAny<DesignArtifactRun>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .Returns((DesignArtifactRun _, string? _, CancellationToken ct) => WaitForPause(ct));
+        var lifecycle = Lifecycle();
+        using var services = new ServiceCollection()
+            .AddSingleton(_db).AddSingleton<IDesignArtifactLifecycleService>(lifecycle)
+            .AddSingleton<IWebPageDesignArtifactLifecycleAdapter>(new WebPageDesignArtifactLifecycleAdapter(
+                _db, lifecycle, Mock.Of<IDesignArtifactWorkspaceBroker>(), NullLogger<WebPageDesignArtifactLifecycleAdapter>.Instance))
+            .AddSingleton(Mock.Of<IHostedSiteService>()).AddSingleton(Mock.Of<IHostedSiteRevisionService>())
+            .AddSingleton(Mock.Of<IActivityActionRecorder>()).AddSingleton(Mock.Of<IDesignKnowledgeSnapshotResolver>())
+            .AddSingleton(executor.Object).BuildServiceProvider();
+        using var worker = new HostedSiteEditRunWorker(services.GetRequiredService<IServiceScopeFactory>(),
+            _queue, _events, NullLogger<HostedSiteEditRunWorker>.Instance, coordinator);
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+        var processing = worker.ProcessAsync(run.Id, limit.Token);
+        var first = await Task.WhenAny(started.Task, processing).WaitAsync(limit.Token);
+        if (first == processing) await processing;
+        var lease = await started.Task.WaitAsync(limit.Token);
+        Assert.True(await coordinator.ValidateAsync(lease, false, default));
+        Assert.IsType<OkObjectResult>(await ProductionWiredGenerationController().CancelRun(run.Id));
+        Assert.False(await coordinator.ValidateAsync(lease, false, default));
+        await processing.WaitAsync(limit.Token);
+        var paused = await Read(run.Id);
+        Assert.True(DesignArtifactsController.UserPaused(paused));
+        Assert.Null(paused.LeaseExpiresAt);
+        Assert.Null(paused.ProducedArtifactSiteId);
+        Assert.Equal("保留开场", paused.QuickCreation!.Ask);
+        Assert.False(await coordinator.ValidateAsync(lease, false, default));
+    }
 
     /// <summary>上一版 revision 的执行方已经退出：租约早已到期、没人续租、结果也没落定。</summary>
     private static DesignArtifactRun OrphanedGeneration(string id, bool publicLifecycle = false)

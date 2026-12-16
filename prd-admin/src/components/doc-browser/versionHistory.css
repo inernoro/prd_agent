@@ -1,0 +1,75 @@
+.document-history {
+  display: flex;
+  flex-direction: column;
+  padding: 20px 24px;
+  gap: 20px;
+  max-width: 94vw;
+  max-height: 86dvh;
+  border-radius: var(--radius-dialog);
+  color: var(--text-primary);
+  background: var(--dialog-surface);
+  box-shadow: var(--paper-lift-3);
+}
+.document-history-layout {
+  display: grid;
+  flex: 1;
+  min-height: 0;
+  grid-template-columns: minmax(240px, 30%) minmax(0, 1fr);
+  gap: 24px;
+}
+.document-versions, .document-version-body {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scroll-padding: 6px;
+  padding: 4px;
+  margin: -4px;
+}
+.document-version {
+  display: grid;
+  width: 100%;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 5px;
+  padding: 12px;
+  font-size: 14px;
+  text-align: left;
+  border-radius: var(--radius-control);
+  overflow-wrap: anywhere;
+}
+.document-version .change-diff { margin: 0; padding: 0; cursor: pointer; }
+.document-version:hover { background: var(--nested-block-bg); }
+.document-version[aria-pressed=true] { background: var(--selection-bg); }
+.document-version-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 14px;
+  min-height: 32px;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+.document-version-heading strong { color: var(--text-primary); font-size: 15px; }
+.document-version-body { flex: 1; }
+.document-version-body pre {
+  margin: 0;
+  font: inherit;
+  font-size: 15px;
+  line-height: 1.9;
+  color: var(--text-primary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.document-version-body mark { color: inherit; background: var(--selection-bg); }
+@media (max-width: 1023px) {
+  .document-history-layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: 31% minmax(0, 1fr); gap: 16px; }
+}
+@media (max-width: 767px) {
+  .document-history {
+    max-width: 100vw;
+    max-height: 100dvh;
+    padding: max(12px, env(safe-area-inset-top)) 16px max(12px, env(safe-area-inset-bottom));
+    border-radius: 0;
+    gap: 12px;
+  }
+}

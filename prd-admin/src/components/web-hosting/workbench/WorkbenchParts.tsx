@@ -29,9 +29,9 @@ export function WorkbenchLayout({ pane, conversation, composer, preview }: {
       <section
         aria-label="对话"
         data-workbench-pane="chat"
-        className={`${pane === 'chat' ? 'flex' : 'hidden'} relative min-h-0 flex-col overflow-hidden bg-[var(--bg-card)] lg:flex lg:border-r lg:border-[color:var(--border-subtle)]`}
+        className={`${pane === 'chat' ? 'flex' : 'hidden'} relative min-h-0 flex-col overflow-hidden lg:flex`}
       >
-        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-5 lg:px-7 lg:py-7" style={{ overscrollBehavior: 'contain' }}>
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3 lg:px-5 lg:py-4" style={{ overscrollBehavior: 'contain' }}>
           <div className="flex flex-col gap-4">{conversation}</div>
         </div>
         {composer && (
@@ -41,7 +41,7 @@ export function WorkbenchLayout({ pane, conversation, composer, preview }: {
       <section
         aria-label="预览"
         data-workbench-pane="preview"
-        className={`${pane === 'preview' ? 'flex' : 'hidden'} min-h-0 min-w-0 flex-col bg-[var(--bg-secondary)] p-3.5 lg:flex`}
+        className={`${pane === 'preview' ? 'flex' : 'hidden'} min-h-0 min-w-0 flex-col p-3.5 lg:flex`}
       >
         {preview}
       </section>
@@ -100,13 +100,10 @@ export function UserBubble({ text, chips, attachments }: { text: string; chips?:
 }
 
 export function AssistantBubble({ children, tone = 'default' }: { children: ReactNode; tone?: 'default' | 'success' | 'warning' }) {
-  const style = tone === 'success'
-    ? { background: 'var(--semantic-success-soft)', border: '1px solid var(--semantic-success-border)' }
-    : tone === 'warning'
-      ? { background: 'var(--semantic-warning-soft)', border: '1px solid var(--semantic-warning-border)' }
-      : { background: 'var(--bg-tertiary)', border: '1px solid var(--border-subtle)' };
+  const background = tone === 'success' ? 'var(--semantic-success-soft)'
+    : tone === 'warning' ? 'var(--semantic-warning-soft)' : undefined;
   return (
-    <div className="mr-auto flex w-full max-w-[96%] flex-col gap-2 rounded-xl px-3 py-2.5 text-[13px] leading-relaxed text-token-primary" style={style}>
+    <div className="mr-auto flex w-full flex-col gap-2 rounded-xl px-3 py-2.5 text-[14px] leading-relaxed text-token-primary" style={{ background }}>
       {children}
     </div>
   );
@@ -313,7 +310,7 @@ export function WorkbenchComposer({
       <DropdownMenu.Trigger
         aria-label="添加资料"
         disabled={disabled}
-        className="flex h-8 w-8 items-center justify-center rounded-lg border border-[color:var(--border-subtle)] transition-colors hover-bg-soft disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2"
+        className="flex h-8 w-8 items-center justify-center rounded-lg transition-colors hover-bg-soft disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2"
         style={{ color: 'var(--text-primary)', background: plusOpen ? 'var(--bg-tertiary)' : undefined }}
       >
         <Plus size={18} />
@@ -355,8 +352,8 @@ export function WorkbenchComposer({
   return (
     <div
       data-composer-state={state}
-      className="flex flex-col rounded-2xl transition-shadow focus-within:ring-2 focus-within:ring-[color:var(--accent-primary)]"
-      style={{ background: 'var(--bg-secondary)', border: '1px solid transparent' }}
+      className="flex flex-col rounded-2xl transition-shadow focus-within:ring-inset focus-within:ring-2 focus-within:ring-[color:var(--accent-primary)]"
+      style={{ background: 'var(--nested-block-bg)' }}
     >
       {!disabled && attachments && attachments.items.length > 0 && (
         <div className="max-h-[min(30dvh,244px)] overflow-y-auto px-3 pt-3">
@@ -512,7 +509,7 @@ export function WorkbenchPreview({ title, note, actions, children, nextHint, too
           {actions}
         </div>
       </div>
-      <div data-web-generating={generating ? '' : undefined} className="relative min-h-0 flex-1 overflow-hidden rounded-lg" style={{ border: '1px solid var(--border-subtle)', background: 'var(--bg-card)' }}>
+      <div data-web-generating={generating ? '' : undefined} className="relative min-h-0 flex-1 overflow-hidden rounded-xl" style={{ boxShadow: 'var(--paper-lift-1)', background: 'var(--bg-card)' }}>
         {children}
       </div>
       {nextHint && <p className="text-[12px] leading-relaxed text-token-secondary">{nextHint}</p>}

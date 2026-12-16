@@ -4312,13 +4312,22 @@ export class ContainerService {
    * caller 在用 svc 查 actual 状态时,应用 svc.containerName 当 key。
    */
   async discoverInfraContainers(): Promise<Map<string, { running: boolean; containerName: string; serviceId: string }>> {
+    return (await this.discoverInfraContainersWithStatus()).containers;
+  }
+
+  /** A failed inventory cannot establish that a running service needs to be recreated. */
+  async discoverInfraContainersWithStatus(): Promise<{
+    ok: boolean;
+    containers: Map<string, { running: boolean; containerName: string; serviceId: string }>;
+  }> {
     const result = await this.shell.exec(
       `docker ps -a --filter "label=cds.managed=true" --filter "label=cds.type=infra" --format '{{.Names}}|{{.State}}|{{.Labels}}'`,
       { timeout: 30_000, executionLane: 'observation' },
     );
 
     const discovered = new Map<string, { running: boolean; containerName: string; serviceId: string }>();
-    if (result.exitCode !== 0 || !result.stdout.trim()) return discovered;
+    if (result.exitCode !== 0) return { ok: false, containers: discovered };
+    if (!result.stdout.trim()) return { ok: true, containers: discovered };
 
     for (const line of result.stdout.trim().split('\n')) {
       if (!line) continue;
@@ -4332,7 +4341,7 @@ export class ContainerService {
         serviceId,
       });
     }
-    return discovered;
+    return { ok: true, containers: discovered };
   }
 
   /**

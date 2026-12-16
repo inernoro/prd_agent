@@ -390,7 +390,14 @@ describe('POST /v1/tasks', () => {
       expect(store.capture('first', 'owner', hash, work)).toBe(true);
       const snapshot = store.exportSnapshot('first')!;
       fs.rmSync(work, { recursive: true });
+      expect(Buffer.from(JSON.stringify(JSON.parse(snapshot.toString('utf8'))))).toEqual(snapshot);
       expect(store.inspect('first')).toEqual({ completedScenes: 0, narrationClips: 1 });
+      const first = store.inspectSnapshot(snapshot);
+      first.narrationClips = 100;
+      expect(store.inspectSnapshot(snapshot).narrationClips).toBe(1);
+      const different = JSON.parse(snapshot.toString('utf8'));
+      different.files.find((file: { path: string }) => file.path.endsWith('.wav')).sha = 'invalid';
+      expect(() => store.inspectSnapshot(Buffer.from(JSON.stringify(different)))).toThrow('digest mismatch');
       const replacedRunner = new FilmProjectCheckpointStore(path.join(directory, 'replaced-runner'));
       const damaged = JSON.parse(snapshot.toString('utf8'));
       damaged.files[0].sha = 'invalid';

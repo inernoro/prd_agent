@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { UptimeMonitorService, type UptimeMonitorConfig } from '../../src/services/uptime-monitor.js';
+import { publicUptimeSample } from '../../src/services/monitor-evidence.js';
 
 const dirs: string[] = [];
 afterEach(() => { vi.restoreAllMocks(); for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true }); });
@@ -24,6 +25,42 @@ function fixture(count = 40) {
 }
 
 describe('存活历史异步持久化', () => {
+  it.each([false, true])('恢复时只复用刚解码的标准计时样本，其他字段仍经公开投影，预读 %s', async prepared => {
+    const { fp, config } = fixture(0);
+    const normal = { t: 1, up: true, ms: 7, code: 200 };
+    const samples = [
+      normal,
+      { ...normal, up: false, code: 503 },
+      { ...normal, extra: 'only-fixture' },
+      { ...normal, noData: true, err: '连接超时' },
+      { t: 5, up: true, ms: 8 },
+      { ...normal, measurement: { name: '延迟', field: 'observedValue' as const, op: 'lt' as const, expected: '20', unit: 'ms', actual: 12 } },
+      { ...normal, exchange: { request: { method: 'GET', url: 'https://example.test/?k=only-fixture' }, note: 'ok' } },
+    ];
+    const text = JSON.stringify({ version: 1, targets: [{ id: 'b::api', samples }] });
+    fs.writeFileSync(fp, text);
+    let decoded: unknown[] = [];
+    const parse = JSON.parse;
+    const spy = vi.spyOn(JSON, 'parse').mockImplementation((s, reviver) => {
+      const result = parse(s, reviver);
+      if (s === text) decoded = [...result.targets[0].samples];
+      return result;
+    });
+    const state = { getAllBranches: () => [] };
+    const preparedHistory = prepared ? await UptimeMonitorService.prepareHistory(config) : undefined;
+    const monitor = new UptimeMonitorService({ state, config, preparedHistory });
+    spy.mockRestore();
+    const restored = monitor.getRecord('b::api')!.samples;
+    expect(restored[0]).toBe(decoded[0]);
+    expect(restored[1]).toBe(decoded[1]);
+    expect(restored[2]).not.toBe(decoded[2]);
+    expect(restored).toStrictEqual(samples.map(publicUptimeSample));
+    expect(JSON.stringify(restored)).not.toContain('only-fixture');
+    await monitor.stop();
+    const reopened = new UptimeMonitorService({ state, config });
+    expect(reopened.getRecord('b::api')?.samples).toStrictEqual(restored);
+  });
+
   it('大历史分段序列化并让出事件循环，关键flush后能按原v1格式冷读', async () => {
     const { monitor, fp, config } = fixture();
     let wholeSnapshots = 0;
@@ -166,13 +203,40 @@ describe('主控接管前恢复存活历史', () => {
     expect(JSON.parse(fs.readFileSync(fp, 'utf8'))).toMatchObject({ version: 1, targets: [] });
   });
 
-  it('只有主控读取历史，完成预读和资源核对才允许创建服务，监控启动仍在路由装配之后', () => {
+  it('预读和后续写入只使用状态库中的自定义目录，默认目录原样保留', async () => {
+    const defaultDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cds-uptime-default-'));
+    const actualDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cds-uptime-custom-'));
+    dirs.push(defaultDir, actualDir);
+    const { uptimeConfigFromEnv } = await import('../../src/services/uptime-monitor.js');
+    const file = (dir: string) => path.join(dir, '.cds', 'uptime-monitor.json');
+    for (const dir of [defaultDir, actualDir]) {
+      fs.mkdirSync(path.dirname(file(dir)));
+      const id = dir === defaultDir ? 'default-record' : 'custom-record';
+      fs.writeFileSync(file(dir), JSON.stringify({ version: 1, targets: [{ id, source: 'branch', samples: [] }] }));
+    }
+    const original = fs.readFileSync(file(defaultDir));
+    const config = uptimeConfigFromEnv(defaultDir, actualDir);
+    expect(config.storePath).toBe(file(actualDir));
+    expect(uptimeConfigFromEnv(defaultDir, '').storePath).toBe(file(defaultDir));
+    const preparedHistory = await UptimeMonitorService.prepareHistory(config);
+    const monitor = new UptimeMonitorService({ config, preparedHistory, state: { getAllBranches: () => [] } as any });
+    expect(monitor.getRecord('custom-record')).toBeDefined();
+    expect(monitor.getRecord('default-record')).toBeUndefined();
+    await monitor.stop();
+    expect(fs.readFileSync(file(defaultDir))).toEqual(original);
+    expect(JSON.parse(fs.readFileSync(file(actualDir), 'utf8')).targets.map((r: { id: string }) => r.id)).toEqual(['custom-record']);
+  });
+
+  it('先取持久化目录再预读，执行器不读，主控等待恢复完成才接管', () => {
     const source = fs.readFileSync(new URL('../../src/index.ts', import.meta.url), 'utf8');
     expect(source).toMatch(/async function prepareUptimeHistory\(\) \{\s*if \(config.mode === 'executor'\) return;/);
-    const order = ['async function recoverReservations()', 'await containerService.restoreStaticWebRuntimes(',
+    const order = ['config.storageInstanceId = await restoreWithPools({', 'const customEnv = stateService.getCustomEnv()',
+      'uptimeConfigFromEnv(config.repoRoot, customEnv.CDS_REPO_ROOT)', 'UptimeMonitorService.prepareHistory(uptimeConfig)',
+      "rawStorageMode === 'mongo-split' ? prepareUptimeHistory() : undefined", 'await initAuthStore()',
+      'async function recoverReservations()', 'await containerService.restoreStaticWebRuntimes(',
       'restoreDeploymentMemoryReservations(localMemoryBranches,', 'resolveWorkloadCgroup(shell)',
-      'UptimeMonitorService.prepareHistory(uptimeConfig)', 'const [memoryRecovery, cg, preparedHistory] = await Promise.all([',
-      'recoverReservations(), detectWorkloadCgroup(), prepareUptimeHistory()',
+      'const [memoryRecovery, cg, preparedHistory] = await Promise.all([',
+      'recoverReservations(), detectWorkloadCgroup(), preloadedHistory ?? prepareUptimeHistory()',
       'const app = createServer(', 'await takeDashboard(', 'new UptimeMonitorService({', '    preparedHistory,',
       'serverDeps.uptimeMonitor = uptimeMonitor', 'uptimeMonitor.start()'].map(fragment => source.indexOf(fragment));
     expect(order.every((index, i) => index >= 0 && (!i || index > order[i - 1]))).toBe(true);

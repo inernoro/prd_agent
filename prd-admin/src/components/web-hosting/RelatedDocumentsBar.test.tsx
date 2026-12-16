@@ -370,6 +370,20 @@ describe('顶部关联文档', () => {
   });
 
 
+  it('只显示关联影片的封面，不预加载完整播放器和音轨', async () => {
+    const preview = { id: 'b', siteUrl: 'https://assets.test/video.html', entryFile: 'index.html',
+      useShareAccess: false, isCodeVideo: true, coverImageUrl: 'data:image/webp;base64,UklGRg==' };
+    const film = { ...data.items[1], isVideo: true, preview };
+    vi.mocked(getRelatedDocuments).mockResolvedValue({ success: true, data: { ...data, items: [film] }, error: null });
+    await act(async () => root.render(<RelatedDocumentsBar siteId="a" />)); await open();
+    expect(document.querySelector('[data-page-preview]')).toBeNull();
+    const poster = document.querySelector<HTMLImageElement>('.related-card-preview img')!;
+    expect(poster.getAttribute('src')).toBe(preview.coverImageUrl);
+    await act(async () => { poster.dispatchEvent(new Event('error')); });
+    expect(document.querySelector('[data-film-title-cover]')).not.toBeNull();
+    expect(document.querySelector('[data-page-preview]')).toBeNull();
+  });
+
   it('真实页面预览接入，并支持列表与卡片视图切换和记忆', async () => {
     const previewItem = { ...data.items[1], preview: { id: 'b', siteUrl: 'https://assets.test/b.html', entryFile: 'index.html', useShareAccess: false } };
     vi.mocked(getRelatedDocuments).mockResolvedValue({ success: true, data: { ...data, items: [previewItem] }, error: null });

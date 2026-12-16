@@ -137,6 +137,7 @@ import { ControlTraffic, SignalSampler } from './services/ops-signals.js';
 import { OpsHistory } from './services/ops-history.js';
 import { ExperienceArchive } from './services/experience-archive.js';
 import { ReadinessMonitor, RouteProbeTiming, expectedSpaPaths, probeRouteHttp, type RouteCheck } from './services/readiness-monitor.js';
+import { OperationSlotsBusyError } from './services/isolated-shell-executor.js';
 import { createDashboardEntry } from './services/dashboard-entry.js';
 import { createCdsSystemDiagnosticsRouter } from './routes/cds-system-diagnostics.js';
 import { sseConnectionTrackerMiddleware, timeMainThreadSection } from './services/main-thread-diagnostics.js';
@@ -989,6 +990,20 @@ export function resolveApiLabel(method: string, path: string): string {
   if (method === 'PATCH' && /^\/dts\/policies\/[^/]+$/.test(p)) return '调整账号同步规则';
   if (/^\/dts\/runs\/[^/]+(?:\/(?:pause|resume|cancel))?$/.test(p)) return method === 'GET' ? '查看同步进度' : '管理同步任务';
 
+  const key = `${method} ${p}`;
+  if (staticMap[key]) return staticMap[key];
+
+  for (const [regex, label] of patterns) {
+    if (regex.test(key)) return label;
+  }
+
+  return '';
+}
+
+// 启动时的路由审计和每笔活动共用一份规则，避免逐请求重建数百个正则和元组。
+// 共享正则不得带 g/y 标记，以免 lastIndex 跨请求漂移。
+const { staticMap, patterns } = buildApiLabelIndex();
+function buildApiLabelIndex() {
   // Static exact matches
   const staticMap: Record<string, string> = {
     'GET /dts/capabilities': '查看同步能力',
@@ -1418,10 +1433,28 @@ export function resolveApiLabel(method: string, path: string): string {
     // 工作空间
     'GET /workspaces': '列出工作空间',
     'POST /workspaces': '创建工作空间',
+    'POST /client-events': '记录客户端事件',
+    'GET /credentials/self-check': '自检认证凭据',
+    'GET /identity/overview': '查看身份与授权概览',
+    'POST /identity/user-credentials': '签发用户凭据',
+    'POST /identity/project-credentials': '签发项目凭据',
+    'GET /identity/whoami': '查看当前身份',
+    'POST /identity/grants': '创建访问授权',
+    'GET /code-reviews/settings': '查看代码评审设置',
+    'PUT /code-reviews/settings': '保存代码评审设置',
+    'GET /code-reviews/capabilities': '查看代码评审能力',
+    'GET /code-reviews': '列出代码评审',
+    'POST /code-reviews': '发起代码评审',
+    'POST /code-reviews/reports': '提交代码评审报告',
+    'GET /janitor/deployment-sources': '查看清理任务的部署来源',
+    'POST /preview-dispatch': '查询预览调度结果',
+    'GET /env/audit': '查看环境变量审计记录',
+    'GET /loading-pages/cds-waiting-room/preview': '预览等待页面',
+    'GET /loading-pages/cds-waiting-room-legacy/preview': '预览旧版等待页面',
+    'GET /loading-pages/branch-gone/preview': '预览分支失效页面',
+    'GET /janitor/state': '查询自动清理状态',
+    'PUT /janitor/config': '更新自动清理配置',
   };
-
-  const key = `${method} ${p}`;
-  if (staticMap[key]) return staticMap[key];
 
   // Dynamic pattern matches (with :id params)
   const patterns: Array<[RegExp, string]> = [
@@ -1834,13 +1867,68 @@ export function resolveApiLabel(method: string, path: string): string {
     [/^POST \/workspaces\/(.+)\/invites$/, '创建工作空间邀请'],
     [/^DELETE \/workspaces\/(.+)\/invites\/(.+)$/, '撤销工作空间邀请'],
     [/^GET \/workspaces\/(.+)$/, '查询工作空间'],
+    [/^POST \/projects\/[^/]+\/files$/, '写入项目文件'],
+    [/^POST \/identity\/user-credentials\/[^/]+\/revoke$/, '撤销用户凭据'],
+    [/^POST \/identity\/principals\/[^/]+\/status$/, '变更身份主体状态'],
+    [/^POST \/identity\/grants\/[^/]+\/revoke$/, '撤销访问授权'],
+    [/^GET \/bootstrap\/[^/]+$/, '获取接入初始化脚本'],
+    [/^GET \/skills\/[^/]+\/download$/, '下载技能包'],
+    [/^DELETE \/bootstrap-access-requests\/[^/]+$/, '删除接入申请'],
+    [/^POST \/projects\/[^/]+\/runtime-capacity\/reconcile$/, '核对项目运行容量'],
+    [/^POST \/projects\/[^/]+\/agent-sessions\/[^/]+\/tool-approvals\/[^/]+$/, '处理智能体工具审批'],
+    [/^GET \/code-reviews\/[^/]+$/, '查看代码评审详情'],
+    [/^GET \/code-reviews\/[^/]+\/audit$/, '查看代码评审审计记录'],
+    [/^POST \/code-reviews\/[^/]+\/cancel$/, '取消代码评审'],
+    [/^POST \/code-reviews\/[^/]+\/retry$/, '重试代码评审'],
+    [/^POST \/code-reviews\/[^/]+\/delivery\/retry$/, '重试投递代码评审结果'],
+    [/^GET \/code-reviews\/[^/]+\/report$/, '查看代码评审报告'],
+    [/^GET \/code-reviews\/[^/]+\/report\/download$/, '下载代码评审报告'],
+    [/^GET \/branches\/[^/]+\/resources$/, '列出分支资源'],
+    [/^GET \/branches\/[^/]+\/resources\/[^/]+\/database-passes$/, '列出分支数据库通行证'],
+    [/^POST \/branches\/[^/]+\/resources\/[^/]+\/database-passes$/, '申请分支数据库通行证'],
+    [/^POST \/branches\/[^/]+\/resources\/[^/]+\/database-passes\/[^/]+\/activate$/, '激活分支数据库通行证'],
+    [/^GET \/branches\/[^/]+\/resources\/[^/]+\/database-passes\/[^/]+\/credentials$/, '读取分支数据库通行凭据'],
+    [/^GET \/branches\/[^/]+\/resources\/[^/]+\/external-access$/, '查看分支资源外部访问设置'],
+    [/^PUT \/branches\/[^/]+\/resources\/[^/]+\/external-access$/, '更新分支资源外部访问设置'],
+    [/^GET \/branches\/[^/]+\/resources\/[^/]+\/connection-string$/, '读取分支资源连接串'],
+    [/^GET \/branches\/[^/]+\/resources\/[^/]+\/audit$/, '查看分支资源审计记录'],
+    [/^GET \/branches\/[^/]+\/resources\/[^/]+\/permissions$/, '查看分支资源权限'],
+    [/^GET \/branches\/[^/]+\/resources\/[^/]+\/metrics$/, '获取分支资源指标'],
+    [/^GET \/branches\/[^/]+\/resources\/[^/]+\/data\/tables$/, '列出分支数据库表'],
+    [/^GET \/branches\/[^/]+\/resources\/[^/]+\/workbench-capability$/, '查看分支资源工作台能力'],
+    [/^GET \/branches\/[^/]+\/resources\/[^/]+\/data\/schema$/, '读取分支数据库表结构'],
+    [/^GET \/branches\/[^/]+\/resources\/[^/]+\/data\/preview$/, '预览分支数据库数据'],
+    [/^POST \/branches\/[^/]+\/resources\/[^/]+\/data\/query$/, '查询分支数据库'],
+    [/^POST \/branches\/[^/]+\/resources\/[^/]+\/data\/query-write$/, '执行分支数据库写入'],
+    [/^GET \/branches\/[^/]+\/resources\/[^/]+\/data\/redis\/keys$/, '列出分支 Redis 键'],
+    [/^GET \/branches\/[^/]+\/resources\/[^/]+\/data\/redis\/key$/, '获取分支 Redis 键值'],
+    [/^GET \/branches\/[^/]+\/resources\/[^/]+\/data\/redis\/memory$/, '查看分支 Redis 内存占用'],
+    [/^GET \/branches\/[^/]+\/resources\/[^/]+\/data\/mongo\/databases$/, '列出分支 MongoDB 数据库'],
+    [/^GET \/branches\/[^/]+\/resources\/[^/]+\/data\/mongo\/collections$/, '列出分支 MongoDB 集合'],
+    [/^GET \/branches\/[^/]+\/resources\/[^/]+\/data\/mongo\/documents$/, '读取分支 MongoDB 文档'],
+    [/^POST \/branches\/[^/]+\/resources\/[^/]+\/data\/mongo\/command$/, '执行分支 MongoDB 命令'],
+    [/^POST \/branches\/[^/]+\/resources\/[^/]+\/data\/mongo\/query$/, '查询分支 MongoDB'],
+    [/^POST \/branches\/[^/]+\/resources\/[^/]+\/data\/mongo\/write$/, '写入分支 MongoDB'],
+    [/^GET \/branches\/[^/]+\/resources\/[^/]+\/backups$/, '列出分支资源备份'],
+    [/^POST \/branches\/[^/]+\/resources\/[^/]+\/backups$/, '创建分支资源备份'],
+    [/^POST \/branches\/[^/]+\/resources\/[^/]+\/restore-backup$/, '恢复分支资源备份'],
+    [/^POST \/branches\/[^/]+\/resources\/[^/]+\/clear-data$/, '清空分支资源数据'],
+    [/^POST \/branches\/[^/]+\/resources\/[^/]+\/inject-connection$/, '注入分支资源连接'],
+    [/^GET \/branches\/[^/]+\/resources\/[^/]+\/clone-tasks$/, '列出分支资源克隆任务'],
+    [/^POST \/branches\/[^/]+\/resources\/[^/]+\/clone-tasks$/, '创建分支资源克隆任务'],
+    [/^POST \/branches\/[^/]+\/recover-runtime$/, '恢复分支运行环境'],
+    [/^GET \/branches\/[^/]+\/preview-address$/, '查看分支预览地址'],
+    [/^GET \/branches\/[^/]+\/preview-address\/audit$/, '查看预览地址变更记录'],
+    [/^POST \/branches\/[^/]+\/preview-address\/preview$/, '预演分支预览地址变更'],
+    [/^POST \/branches\/[^/]+\/preview-address\/open-preview$/, '打开分支预览'],
+    [/^PUT \/branches\/[^/]+\/preview-address$/, '更新分支预览地址'],
+    [/^POST \/branches\/[^/]+\/preview-address\/visit-conflict$/, '记录预览地址冲突访问'],
+    [/^POST \/branches\/[^/]+\/preview-address\/verify$/, '验证分支预览地址'],
+    [/^GET \/branches\/[^/]+\/container-log-archives$/, '列出分支容器日志归档'],
+    [/^POST \/branches\/[^/]+\/storage\/provision$/, '配置分支存储'],
   ];
 
-  for (const [regex, label] of patterns) {
-    if (regex.test(key)) return label;
-  }
-
-  return '';
+  return { staticMap, patterns };
 }
 
 const activityClients = new Set<express.Response>();
@@ -2045,21 +2133,37 @@ export function projectKeyAllowsRequest(
     if (!/^\/agent-keys(?:\/|$)/.test(suffix)) return true;
   }
   if (/^\/design(?:\/|$)/.test(suffix)) {
-    if (!key.designAccess) return false;
     const route = '/api/projects/:projectId/design';
     const path = normalizedDesignPath(url);
-    return read && (path === route || path === `${route}/intake` || path === `${route}/diff` || path === `${route}/installed`
-      || path === `${route}/artifacts/:artifactId` || path === `${route}/boards` || path === `${route}/boards/:boardId`
-      || path === `${route}/boards/:boardId/export`)
-      || ((key.designAccess === 'feedback' || key.designAccess === 'publish') && method === 'POST'
-        && (path === `${route}/feedback` || path === `${route}/feedback/attachments` || path === `${route}/boards/:boardId/frames/:frameId/decide`))
-      || (key.designAccess === 'publish' && (
-        (method === 'POST' && (path === `${route}/packages` || path === `${route}/frameworks/publish` || path === `${route}/handoff/check`
-          || path === `${route}/acceptance/recheck` || path === `${route}/boards` || path === `${route}/boards/:boardId/frames`
-          || path === `${route}/boards-mcp` || path === `${route}/boards/:boardId/shares`))
+    const isBoardRoute = Boolean(
+      path && (
+        path === `${route}/boards-mcp`
+        || path === `${route}/boards`
+        || path === `${route}/boards/:boardId`
+        || path === `${route}/boards/:boardId/export`
+        || path === `${route}/boards/:boardId/frames`
+        || path === `${route}/boards/:boardId/frames/:frameId/decide`
+        || path === `${route}/boards/:boardId/shares`
+        || path === `${route}/boards/:boardId/shares/:shareId`
+      ),
+    );
+    // 自由画板（BRD-*）免申请 design-publish 权限：任何有效的项目级凭据（含普通项目 rw/admin、规划或任意设计权限）均可直接访问与管理自有画板；正式设计稿（DSN-*）仍严格要求 designAccess。
+    if (isBoardRoute && (Boolean(key.designAccess) || Boolean(key.planningAccess) || hasProjectAccess || legacy)) {
+      return (read && (path === `${route}/boards` || path === `${route}/boards/:boardId` || path === `${route}/boards/:boardId/export`))
+        || (method === 'POST' && (path === `${route}/boards-mcp` || path === `${route}/boards`
+          || path === `${route}/boards/:boardId/frames` || path === `${route}/boards/:boardId/frames/:frameId/decide`
+          || path === `${route}/boards/:boardId/shares`))
         || ((method === 'PUT' || method === 'DELETE') && path === `${route}/boards/:boardId`)
-        || (method === 'DELETE' && path === `${route}/boards/:boardId/shares/:shareId`)
-      ));
+        || (method === 'DELETE' && path === `${route}/boards/:boardId/shares/:shareId`);
+    }
+    if (!key.designAccess) return false;
+    return read && (path === route || path === `${route}/intake` || path === `${route}/diff` || path === `${route}/installed`
+      || path === `${route}/artifacts/:artifactId`)
+      || ((key.designAccess === 'feedback' || key.designAccess === 'publish') && method === 'POST'
+        && (path === `${route}/feedback` || path === `${route}/feedback/attachments`))
+      || (key.designAccess === 'publish' && method === 'POST'
+        && (path === `${route}/packages` || path === `${route}/frameworks/publish` || path === `${route}/handoff/check`
+          || path === `${route}/acceptance/recheck`));
   }
   if (/^\/planning(?:\/|$)/.test(suffix)) {
     const path = normalizedPlanningPath(url);
@@ -4838,9 +4942,18 @@ export function createServer(deps: ServerDeps): express.Express {
     }
     const repoRoot = deps.config.repoRoot;
     const degradedReasons: string[] = [];
-    const safeExec = async (cmd: string, fallback = ''): Promise<string> => {
+    type LocalStatusRead = 'git rev-parse --abbrev-ref HEAD' | 'git symbolic-ref --quiet --short refs/remotes/origin/HEAD'
+      | 'git rev-parse --short HEAD' | 'git log -1 --format=%cI HEAD';
+    const safeExec = async (cmd: LocalStatusRead, fallback = ''): Promise<string> => {
       try {
-        const r = await deps.shell.exec(cmd, { cwd: repoRoot, timeout: 3000 });
+        const started = performance.now();
+        const r = await deps.shell.exec(cmd, { cwd: repoRoot, timeout: 3000 }).catch(error => {
+          // 仅当操作池明确拒绝派发时，允许固定的本机读命令使用普通观察槽。
+          // 不占部署核对和清理预留，不重试已执行的命令，不用旧缓存代替当前版本。
+          const remaining = Math.floor(3000 - (performance.now() - started));
+          if (!(error instanceof OperationSlotsBusyError) || remaining < 1) throw error;
+          return deps.shell.exec(cmd, { cwd: repoRoot, timeout: remaining, executionLane: 'observation' });
+        });
         if (r.exitCode !== 0) {
           degradedReasons.push(`${cmd.slice(0, 40)} exit=${r.exitCode}`);
           return fallback;
@@ -6384,8 +6497,31 @@ export function createServer(deps: ServerDeps): express.Express {
       }
       const actor = resolveEngineeringPlanningAccess(req, deps.stateService, projectId, 'design');
       const user = (req as express.Request & { cdsUser?: CdsUser }).cdsUser;
-      return actor ? { ...actor, steward: actor.kind === 'human' && isHumanSystemOwner(req),
-        feedbackSupplement: actor.kind === 'human' && user?.isAdministrator === true } : null;
+      if (actor) {
+        return { ...actor, steward: actor.kind === 'human' && isHumanSystemOwner(req),
+          feedbackSupplement: actor.kind === 'human' && user?.isAdministrator === true };
+      }
+      // 自由画板免申请 design-publish 权限：未配置 designAccess 的常规项目级凭据在 /boards* 与 /boards-mcp 上自动获得 read 身份（足够创建与维护自有画板，无法发布正式设计稿或转正式需求）。
+      const normPath = normalizedDesignPath(req.originalUrl);
+      const isBoardEndpoint = Boolean(
+        normPath && (normPath === '/api/projects/:projectId/design/boards-mcp'
+          || normPath.startsWith('/api/projects/:projectId/design/boards')),
+      );
+      const projKey = (req as express.Request & { cdsProjectKey?: { projectId: string; keyId: string } }).cdsProjectKey;
+      const project = deps.stateService.getProject(projectId);
+      if (isBoardEndpoint && projKey && projKey.projectId === projectId && project && !project.mirror) {
+        const keyAllowed =
+          dtsCredentialAllowed(deps.stateService, { kind: 'project-key', id: projKey.keyId }, projectId, 'project')
+          || dtsCredentialAllowed(deps.stateService, { kind: 'project-key', id: projKey.keyId }, projectId, 'planning');
+        if (keyAllowed) {
+          const credential = deps.stateService.getAgentKeys(projectId).find(item => item.id === projKey.keyId);
+          if (credential) {
+            const author = designProjectKeyAuthor(credential);
+            return { kind: 'agent', id: author.id, label: author.label, permissions: ['read'] };
+          }
+        }
+      }
+      return null;
     },
   }));
   // 免登录只读签名分享与飞书/外部文档嵌入入口 `/b/:token`（不携带管理台会话，允许跨源 iframe 嵌入）

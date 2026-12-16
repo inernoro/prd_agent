@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using MongoDB.Driver;
+using PrdAgent.Api.Authentication;
 using PrdAgent.Api.Extensions;
 using PrdAgent.Api.Services;
 using PrdAgent.Core.Interfaces;
@@ -35,10 +36,8 @@ public sealed class DocumentStoreTutorialLinkGraphResolveController : Controller
             return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, "publisher 或 route 无效"));
         }
 
-        var clientType = User.FindFirst("clientType")?.Value;
-        var sessionKey = User.FindFirst("sessionKey")?.Value;
         var isRoot = string.Equals(User.FindFirst("isRoot")?.Value, "1", StringComparison.Ordinal);
-        if (!string.Equals(clientType, "admin", StringComparison.Ordinal) || string.IsNullOrWhiteSpace(sessionKey))
+        if (!FederatedConsoleSessionPolicy.CanUseMap(HttpContext))
         {
             return StatusCode(StatusCodes.Status403Forbidden,
                 ApiResponse<object>.Fail("MAP_SSO_BROWSER_SESSION_REQUIRED", "请使用 MAP 管理后台登录后查看关联教程"));

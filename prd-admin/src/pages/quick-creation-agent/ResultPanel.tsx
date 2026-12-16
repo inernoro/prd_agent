@@ -60,6 +60,11 @@ function SceneFrame({ runId, scene, template, portrait }: { runId: string; scene
 
 /** 生成中：视频是「当前这一幕的大画面 + 分镜胶片」，网页是「正在写的页面 + 大纲」 */
 export function ProgressPreview({ run, template }: { run: QcRun; template: QcTemplate }) {
+  if (run.status === 'paused' || run.pausing) {
+    return <div className="grid h-full place-items-center p-5 text-center text-sm text-token-secondary">
+      {run.pausing ? '正在等待生成服务确认暂停' : run.failure?.message}
+    </div>;
+  }
   const stage = run.stages.find(item => item.status === 'running');
   const statusText = run.status === 'queued' ? '排队中'
     : run.status === 'failed' ? run.failure?.message ?? '这次没有完成'
