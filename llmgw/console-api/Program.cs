@@ -10895,6 +10895,42 @@ app.MapPut("/gw/app-callers/{id}", async (HttpContext http, string id, [FromBody
     void AddChange(string field, object? from, object? to) =>
         changes[field] = new BsonDocument { { "from", ToBsonAuditValue(from) }, { "to", ToBsonAuditValue(to) } };
 
+    if (body.DedicatedModelId is { } requestedTarget)
+    {
+        // 只绑定当前租户的启用模型。名称和平台从网关读回，业务端不传平台。
+        var targetId = requestedTarget.Trim();
+        string? publicId = null;
+        string? platformId = null;
+        if (targetId.Length > 0)
+        {
+            var f = Builders<BsonDocument>.Filter;
+            var target = await gwModels.Find(TenantAccess.Filter(http,
+                f.Eq("_id", targetId) & f.Eq("Enabled", true))).FirstOrDefaultAsync();
+            publicId = target?.AsNullableString("ModelName");
+            platformId = target?.AsNullableString("PlatformId");
+            var logicalTarget = await gwLogicalModels.Find(TenantAccess.Filter(http,
+                f.Eq("PublicId", publicId) & f.Eq("ModelType", doc.GetStringOrEmpty("RequestType"))
+                & f.Eq("Enabled", true))).FirstOrDefaultAsync();
+            if (string.IsNullOrWhiteSpace(publicId) || string.IsNullOrWhiteSpace(platformId)
+                || doc.GetStringOrEmpty("RequestType") != "chat" || logicalTarget == null
+                || !LogicalModelCapabilityPolicy.SupportsAppCallerScenario(GetStringArray(logicalTarget, "Capabilities"),
+                    GetStringArray(logicalTarget, "AllowedAppCallerCodes"), doc.GetStringOrEmpty("AppCallerCode"))
+                || !await gwPlatforms.Find(TenantAccess.Filter(http, f.Eq("_id", platformId) & f.Eq("Enabled", true))).AnyAsync())
+                return Json(ApiEnvelope<GatewayAppCallerItem>.Fail("INVALID_INPUT",
+                    "请选择当前调用方可用的同名对话模型，并检查上游是否启用。"), jsonOptions, 400);
+        }
+        foreach (var (field, value) in new (string, string?)[]
+            { ("DedicatedModelId", targetId.Length == 0 ? null : targetId),
+              ("DedicatedPublicId", publicId), ("DedicatedPlatformId", platformId) })
+        {
+            var current = doc.AsNullableString(field);
+            if (value == current) continue;
+            AddChange(field, current, value);
+            updates.Add(value == null ? Builders<BsonDocument>.Update.Unset(field)
+                : Builders<BsonDocument>.Update.Set(field, value));
+        }
+    }
+
     var statusExplicit = body.Status is not null;
     if (body.Status is not null)
     {
@@ -19492,6 +19528,9 @@ static ExchangeItem MapExchange(BsonDocument d)
 
 static GatewayAppCallerItem MapGatewayAppCaller(BsonDocument d) => new()
 {
+    DedicatedModelId = d.AsNullableString("DedicatedModelId"),
+    DedicatedPublicId = d.AsNullableString("DedicatedPublicId"),
+    DedicatedPlatformId = d.AsNullableString("DedicatedPlatformId"),
     Id = d.GetStringOrEmpty("_id"),
     TeamId = d.AsNullableString("TeamId"),
     AppCallerCode = d.GetStringOrEmpty("AppCallerCode"),

@@ -380,7 +380,7 @@ public sealed partial class DesignArtifactsController : ControllerBase
             requestPolicy = PolicyForNewAttempt(resumeFilm?.LlmRequestPolicy, quickCreation: quickCreation != null)
                 ?? await DesignArtifactModelSelection.CaptureForWebPageAsync(_configuration,
                 _modelResolver, request.ModelOptionId, DesignArtifactOperations.Generate, CancellationToken.None,
-                configuredDefault: configuredModel);
+                configuredDefault: configuredModel, quickCreation: quickCreation != null);
             var filmReasoningEffort = filmComparison switch
             {
                 "native-high" or "legacy-high" => "high",

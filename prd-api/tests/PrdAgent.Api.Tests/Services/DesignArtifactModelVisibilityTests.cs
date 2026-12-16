@@ -114,29 +114,34 @@ public sealed class DesignArtifactModelVisibilityTests
     [InlineData(null)]
     [InlineData("gpt-6.2-sol")]
     [InlineData(" gpt-6.3-astra ")]
-    public async Task QuickCreationFreezesTheDedicatedOpenAiPoolAndNeverSubstitutesTheSharedModel(string? configured)
+    [InlineData("map-quick-creation-openai-gpt-6.3-astra")]
+    public async Task QuickCreationKeepsThePublicModelAndSelectsItsOwnCaller(string? configured)
     {
-        const string caller = AppCallerRegistry.Admin.WebHosting.GenerateHtml;
-        const string model = "map-quick-creation-openai-gpt-6.3-astra";
+        const string caller = AppCallerRegistry.Admin.WebHosting.QuickCreationGenerate;
+        const string model = "gpt-6.3-astra";
         var selected = DesignArtifactModelSelection.QuickCreationModelFor(configured);
         Assert.Equal(model, selected);
         var resolver = new Mock<IModelResolver>(MockBehavior.Strict);
         resolver.SetupSequence(x => x.ResolveMetadataAsync(caller, ModelTypes.Chat, model, null, null, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new ModelResolutionResult { Success = true, LogicalModelPublicId = model })
-            .ReturnsAsync(new ModelResolutionResult { Success = true, LogicalModelPublicId = "gpt-6.3-astra" });
+            .ReturnsAsync(new ModelResolutionResult { Success = true, LogicalModelPublicId = "another-model" });
         resolver.Setup(x => x.GetAvailablePoolsAsync(caller, ModelTypes.Chat, It.IsAny<CancellationToken>()))
             .ReturnsAsync([
-                new AvailableModelPool { Code = "gpt-6.3-astra", ResolutionType = "LogicalModel", IsDefault = true,
+                new AvailableModelPool { Code = "another-model", ResolutionType = "LogicalModel", IsDefault = true,
                     Models = [new PoolModelInfo { SupportsNativeResponses = true }] },
                 new AvailableModelPool { Code = model, ResolutionType = "LogicalModel",
                     Models = [new PoolModelInfo { SupportsNativeResponses = true }] },
             ]);
         var config = new ConfigurationBuilder().Build();
         var policy = await DesignArtifactModelSelection.CaptureForWebPageAsync(config, resolver.Object, null,
-            DesignArtifactOperations.Generate, default, configuredDefault: selected);
+            DesignArtifactOperations.Generate, default, configuredDefault: selected, quickCreation: true);
         foreach (var type in new[] { DesignArtifactTypes.CodeFilm, DesignArtifactTypes.WebPage })
         {
-            var run = new DesignArtifactRun { ArtifactType = type, LlmRequestPolicy = policy };
+            var run = new DesignArtifactRun { ArtifactType = type, LlmRequestPolicy = policy, QuickCreation = new(),
+                Operation = DesignArtifactOperations.Generate };
+            Assert.Equal(caller, DesignArtifactGatewayGrantService.CallerFor(run));
+            run.QuickCreation = null;
+            Assert.Equal(AppCallerRegistry.Admin.WebHosting.GenerateHtml, DesignArtifactGatewayGrantService.CallerFor(run));
             var frozen = DesignArtifactModelSelection.ForRun(run, config);
             Assert.Equal(model, frozen.ForDirectGatewayClient());
             var outgoing = new System.Text.Json.Nodes.JsonObject { ["model"] = "gpt-6.3-astra", ["provider"] = "other" };
@@ -147,21 +152,31 @@ public sealed class DesignArtifactModelVisibilityTests
         resolver.Verify(x => x.ResolveMetadataAsync(caller, ModelTypes.Chat, model, null, null, It.IsAny<CancellationToken>()), Times.Once);
         await Assert.ThrowsAsync<DesignArtifactModelUnavailableException>(() =>
             DesignArtifactModelSelection.CaptureForWebPageAsync(config, resolver.Object, null,
-                DesignArtifactOperations.Generate, default, configuredDefault: selected));
+                DesignArtifactOperations.Generate, default, configuredDefault: selected, quickCreation: true));
     }
 
     [Theory]
     [InlineData("gpt-6.2-sol")]
     [InlineData("gpt-6.3-astra")]
-    public void ContinuationsMoveOnlyQuickCreationToOpenAiAndLeaveTheSourceIntact(string old)
+    [InlineData("map-quick-creation-openai-gpt-6.3-astra")]
+    public void ContinuationRestoresStandardNameWithoutTouchingTheOriginalRecord(string old)
     {
         var source = new DesignArtifactLlmRequestPolicy { Model = old, ReasoningEffort = "high", ReasoningMode = "effort" };
         var resumed = PrdAgent.Api.Controllers.Api.DesignArtifactsController.PolicyForNewAttempt(source, quickCreation: true);
         Assert.Equal(DesignArtifactModelSelection.QuickCreationDefaultModel, resumed!.Model);
         Assert.Equal("high", resumed.ReasoningEffort);
+        var queued = new DesignArtifactRun { QuickCreation = new(), LlmRequestPolicy = source };
+        var outgoing = DesignArtifactModelSelection.ForRun(queued, new ConfigurationBuilder().Build());
+        Assert.Equal("gpt-6.3-astra", outgoing.ForDirectGatewayClient());
+        Assert.Equal("gpt-6.3-astra", outgoing.ForMapClient());
         Assert.Equal(old, source.Model);
         Assert.Equal("gpt-6.3-astra", PrdAgent.Api.Controllers.Api.DesignArtifactsController.PolicyForNewAttempt(source)!.Model);
         Assert.Same(resumed, PrdAgent.Api.Controllers.Api.DesignArtifactsController.PolicyForNewAttempt(resumed, quickCreation: true));
+        if (old == "gpt-6.3-astra")
+        {
+            Assert.Same(source, resumed);
+            return;
+        }
         source.ModelPoolId = "explicit-pool";
         Assert.Throws<DesignArtifactModelUnavailableException>(() =>
             PrdAgent.Api.Controllers.Api.DesignArtifactsController.PolicyForNewAttempt(source, quickCreation: true));

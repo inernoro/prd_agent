@@ -762,6 +762,7 @@ public sealed class BindActiveAppCallerPoolsResult
 }
 public sealed class UpdateGatewayAppCallerRequest
 {
+    public string? DedicatedModelId { get; set; }
     public string? Status { get; set; }
     public string? ModelPoolId { get; set; }
     public List<string>? AllowedModelPoolIds { get; set; }
@@ -1900,6 +1901,9 @@ public sealed class GatewayAppCallersData
 
 public sealed class GatewayAppCallerItem
 {
+    public string? DedicatedModelId { get; set; }
+    public string? DedicatedPublicId { get; set; }
+    public string? DedicatedPlatformId { get; set; }
     public string Id { get; set; } = "";
     public string? TeamId { get; set; }
     public string AppCallerCode { get; set; } = "";

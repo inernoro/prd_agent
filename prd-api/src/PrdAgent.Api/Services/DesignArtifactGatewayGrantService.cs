@@ -178,6 +178,8 @@ public sealed class DesignArtifactGatewayGrantService : IDesignArtifactGatewayGr
                 throw new InvalidOperationException("工作流设计来源身份不完整，未发送模型请求");
             return WorkflowWebpageDesignService.RouteFor(run.WorkflowSource.NodeType).Caller;
         }
+        if (run.QuickCreation != null && run.Operation == DesignArtifactOperations.Generate)
+            return AppCallerRegistry.Admin.WebHosting.QuickCreationGenerate;
         return run.Operation == DesignArtifactOperations.Edit
             ? AppCallerRegistry.Admin.WebHosting.EditHtml
             : AppCallerRegistry.Admin.WebHosting.GenerateHtml;
