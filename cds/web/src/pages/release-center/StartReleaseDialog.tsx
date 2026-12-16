@@ -74,7 +74,10 @@ export interface StartReleaseDialogProps {
 
 export function StartReleaseDialog(props: StartReleaseDialogProps): JSX.Element | null {
   // 关闭时卸载本次发布的订阅和表单。旧请求迟到也不能覆盖下一次打开的弹窗。
-  return props.intent ? <OpenReleaseDialog {...props} /> : null;
+  if (!props.intent) return null;
+  const { row, branchId, expectedCommitSha } = props.intent;
+  const key = JSON.stringify([row.target.projectId, row.target.id, branchId, expectedCommitSha]);
+  return <OpenReleaseDialog key={key} {...props} />;
 }
 
 function OpenReleaseDialog({
@@ -97,13 +100,12 @@ function OpenReleaseDialog({
   const [starting, setStarting] = useState(false);
 
   useEffect(() => {
-    if (!intent) return;
+    // 通知会钉死分支和提交，列表可以在发布开始后才返回。此时仅更新分支显示信息。
+    if (!intent || run) return;
     setBranchId(intent.branchId || branches[0]?.id || '');
     setPreflight(null);
     setPreflightState('idle');
-    setRun(null);
-    setLogs([]);
-  }, [intent, branches]);
+  }, [intent, branches, run]);
 
   const branch = useMemo(() => branches.find((item) => item.id === branchId), [branches, branchId]);
 

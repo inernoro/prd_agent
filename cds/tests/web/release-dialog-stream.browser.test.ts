@@ -6,6 +6,7 @@ import { expect, it } from 'vitest';
 type ProbeWindow = Window & typeof globalThis & {
   streams: Array<EventTarget & { closed: boolean }>;
   show: (open: boolean) => void;
+  receiveBranches: () => void;
 };
 
 it('就地发布按任务订阅，快照和进度不重开流，关闭或到达终态后释放连接', async () => {
@@ -17,7 +18,11 @@ it('就地发布按任务订阅，快照和进度不重开流，关闭或到达�
         import { StartReleaseDialog } from './src/pages/release-center/StartReleaseDialog';
         const root = createRoot(document.getElementById('root'));
         const intent = { row: { target: { id: 'target', name: '验收' } }, branchId: 'b', previewUrl: location.origin };
-        const branches = [{ id: 'b', branch: 'demo', commitSha: 'abcd123' }];
+        let branches = [];
+        window.receiveBranches = () => {
+          branches = [{ id: 'b', branch: 'demo', commitSha: 'abcd123' }];
+          window.show(true);
+        };
         window.show = (open) => root.render(<StartReleaseDialog intent={open ? intent : null}
           branches={branches} branchesLoading={false} previewConfig={{}} commitMeta={{}}
           onStarted={() => {}} onToast={() => {}} onClose={() => window.show(false)} />);
@@ -78,6 +83,9 @@ it('就地发布按任务订阅，快照和进度不重开流，关闭或到达�
     await expect.poll(states).toEqual([false]);
     await send(0, 'snapshot', { run: { ...run(), logs: [log(2, '收到快照')] } });
     await page.getByText('收到快照', { exact: false }).first().waitFor();
+    // 定时发布通知已指定分支，列表可能在收到首帧后才回来。
+    await page.evaluate(() => (window as ProbeWindow).receiveBranches());
+    await page.getByText('demo', { exact: true }).first().waitFor();
     await send(0, 'release.status', { run: run() });
     await send(0, 'release.log', { releaseId: 'other', log: log(4, '异任务日志') });
     await send(0, 'release.log', { releaseId: run().releaseId, log: log(3, '新增日志') });
