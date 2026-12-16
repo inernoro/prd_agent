@@ -4333,9 +4333,9 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
                 </th>
                 <th className="px-2.5 py-2.5">分支名 / PR</th>
                 <th className="px-2.5 py-2.5">状态与诊断</th>
-                <th className={masterRailOpen ? 'hidden px-2.5 py-2.5 2xl:table-cell' : 'hidden px-2.5 py-2.5 lg:table-cell'}>端口与服务</th>
-                <th className={masterRailOpen ? 'hidden px-2.5 py-2.5 2xl:table-cell' : 'hidden px-2.5 py-2.5 md:table-cell'}>运行提交与说明</th>
-                <th className={masterRailOpen ? 'hidden px-2.5 py-2.5 2xl:table-cell' : 'px-2.5 py-2.5'}>最近活跃</th>
+                <th className={masterRailOpen ? 'hidden' : 'hidden px-2.5 py-2.5 lg:table-cell'}>端口与服务</th>
+                <th className={masterRailOpen ? 'hidden' : 'hidden px-2.5 py-2.5 md:table-cell'}>运行提交与说明</th>
+                <th className={masterRailOpen ? 'hidden' : 'px-2.5 py-2.5'}>最近活跃</th>
                 <th className="py-2.5 pl-2 pr-3 text-right">操作</th>
               </tr>
             </thead>
@@ -4347,9 +4347,9 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
                       <td className="py-2 pl-3.5 pr-2">-</td>
                       <td className="px-2.5 py-2 font-mono">{branch.branch}</td>
                       <td className="px-2.5 py-2" colSpan={2}>已归档分支（切换至卡片网格可恢复或永久清理）</td>
-                      <td className={masterRailOpen ? 'hidden 2xl:table-cell' : 'hidden lg:table-cell'} />
-                      <td className={masterRailOpen ? 'hidden 2xl:table-cell' : 'hidden md:table-cell'} />
-                      <td className={masterRailOpen ? 'hidden 2xl:table-cell' : ''} />
+                      <td className={masterRailOpen ? 'hidden' : 'hidden lg:table-cell'} />
+                      <td className={masterRailOpen ? 'hidden' : 'hidden md:table-cell'} />
+                      <td className={masterRailOpen ? 'hidden' : ''} />
                     </tr>
                   );
                 }
@@ -4392,7 +4392,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
                         onChange={() => cardHandlers.onToggleSelect(branch)}
                       />
                     </td>
-                    <td className={masterRailOpen ? 'max-w-[9.5rem] px-2 py-2 2xl:max-w-[16rem]' : 'max-w-[18rem] px-2.5 py-2'}>
+                    <td className={masterRailOpen ? 'max-w-[11rem] px-2 py-2' : 'max-w-[18rem] px-2.5 py-2'}>
                       <div className="flex min-w-0 items-center gap-1.5">
                         {activeDrawer ? <span className="h-4 w-1 shrink-0 rounded-full bg-primary" aria-hidden /> : null}
                         <span className="min-w-0 truncate font-mono font-semibold text-foreground" title={branch.branch}>
@@ -4436,7 +4436,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
                         ) : null}
                       </div>
                     </td>
-                    <td className={masterRailOpen ? 'hidden px-2.5 py-2 font-mono text-muted-foreground 2xl:table-cell' : 'hidden px-2.5 py-2 font-mono text-muted-foreground lg:table-cell'}>
+                    <td className={masterRailOpen ? 'hidden' : 'hidden px-2.5 py-2 font-mono text-muted-foreground lg:table-cell'}>
                       {ports.length > 0 ? (
                         <span className="inline-flex items-center gap-1.5">
                           {ports.map((p) => <span key={p.profileId}>:{p.hostPort}</span>)}
@@ -4446,7 +4446,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
                         <span>{isDorm ? '容器保留' : '-'}</span>
                       )}
                     </td>
-                    <td className={masterRailOpen ? 'hidden max-w-[16rem] px-2.5 py-2 2xl:table-cell' : 'hidden max-w-[16rem] px-2.5 py-2 md:table-cell'}>
+                    <td className={masterRailOpen ? 'hidden' : 'hidden max-w-[16rem] px-2.5 py-2 md:table-cell'}>
                       <div className="flex min-w-0 items-center gap-1.5">
                         {runSha ? <code className="shrink-0 font-mono font-semibold text-foreground/85">{runSha}</code> : null}
                         <span className="min-w-0 truncate text-muted-foreground" title={branch.subject || ''}>
@@ -4454,7 +4454,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
                         </span>
                       </div>
                     </td>
-                    <td className={masterRailOpen ? 'hidden whitespace-nowrap px-2.5 py-2 text-muted-foreground 2xl:table-cell' : 'whitespace-nowrap px-2.5 py-2 text-muted-foreground'}>
+                    <td className={masterRailOpen ? 'hidden' : 'whitespace-nowrap px-2.5 py-2 text-muted-foreground'}>
                       {lastActiveText}
                     </td>
                     <td className="whitespace-nowrap py-2 pl-2 pr-3 text-right" onClick={(e) => e.stopPropagation()}>
