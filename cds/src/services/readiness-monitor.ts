@@ -1,3 +1,4 @@
+import http from 'node:http';
 import type { ExecResult, IShellExecutor } from '../types.js';
 import { ObservationExecutionError, OperationSlotsBusyError } from './isolated-shell-executor.js';
 
@@ -23,10 +24,55 @@ interface Check {
   durationMs: number;
 }
 
+export const expectedSpaPaths = ['/project-list', '/branch-list', '/cds-settings', '/task-schedule'] as const;
+
+interface RouteTiming {
+  path: typeof expectedSpaPaths[number];
+  status: number;
+  durationMs: number;
+  outcome: 'ok' | 'http' | 'timeout' | 'transport';
+}
+
+export interface RouteCheck extends RouteTiming {
+  ok: boolean;
+  contentType: string;
+  detail?: string;
+}
+
+/** Exercise actual handlers. A redirect to login is a valid response for a protected page. */
+export function probeRouteHttp(port: number, path: RouteTiming['path']): Promise<RouteCheck> {
+  const started = performance.now();
+  const durationMs = () => Math.round(performance.now() - started);
+  return new Promise(resolve => {
+    let timedOut = false;
+    const req = http.request({
+      host: '127.0.0.1', port, path, method: 'GET',
+      headers: { 'User-Agent': 'cds-healthz-probe', Connection: 'close' },
+      timeout: 1000,
+    }, res => {
+      const status = res.statusCode ?? 0;
+      const ok = status >= 200 && status < 400;
+      res.resume();
+      resolve({ path, status, ok, durationMs: durationMs(), outcome: ok ? 'ok' : 'http',
+        contentType: String(res.headers['content-type'] || ''), detail: ok ? undefined : `status=${status}` });
+    });
+    req.on('timeout', () => {
+      timedOut = true;
+      req.destroy(new Error('probe timeout'));
+    });
+    req.on('error', err => {
+      resolve({ path, status: 0, ok: false, durationMs: durationMs(), outcome: timedOut ? 'timeout' : 'transport',
+        contentType: '', detail: err.message });
+    });
+    req.end();
+  });
+}
+
 interface Probe {
   at: number;
   deep: boolean;
   failed: string[];
+  routes?: RouteTiming[];
   docker: Pick<Check, 'outcome' | 'lane' | 'durationMs'>;
 }
 
@@ -77,13 +123,20 @@ export class ReadinessMonitor {
     }
   }
 
-  record(checks: Record<string, { ok: boolean }>, docker: Check, ok: boolean): void {
+  record(checks: Record<string, { ok: boolean }>, docker: Check, ok: boolean, routes?: readonly RouteCheck[]): void {
     this.completed++;
     if (ok && docker.lane === 'operation') return;
     const { lane, outcome, durationMs } = docker;
     const event: Probe = { at: Date.now(), deep: !!checks.routesHttp,
       failed: critical.filter(k => checks[k]?.ok === false), docker: { lane, outcome, durationMs } };
     if (!ok) {
+      // Store only the four known route names and timings. Never copy exception text or headers.
+      if (checks.routesHttp?.ok === false && routes) {
+        event.routes = expectedSpaPaths.flatMap(path => {
+          const row = routes.find(route => route.path === path);
+          return row ? [{ path, status: row.status, durationMs: row.durationMs, outcome: row.outcome }] : [];
+        });
+      }
       this.failed++;
       this.failures.push(event);
       if (this.failures.length > 12) this.failures.shift();

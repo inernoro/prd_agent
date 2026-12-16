@@ -1,5 +1,6 @@
+import http from 'node:http';
 import { describe, expect, it, vi } from 'vitest';
-import { ReadinessMonitor } from '../../src/services/readiness-monitor.js';
+import { expectedSpaPaths, probeRouteHttp, ReadinessMonitor } from '../../src/services/readiness-monitor.js';
 import { ObservationExecutionError, OperationExecutionError, OperationSlotsBusyError } from '../../src/services/isolated-shell-executor.js';
 import type { ExecOptions, ExecResult, IShellExecutor } from '../../src/types.js';
 
@@ -83,5 +84,40 @@ describe('只读 Docker 健康检查', () => {
     expect(snapshot.failures).toHaveLength(12);
     expect(snapshot.failures[0]).toMatchObject({ failed: ['docker','routesHttp'], docker: { outcome: 'exception' } });
     expect(JSON.stringify(snapshot)).not.toMatch(/private|version|detail|stdout|stderr/);
+  });
+});
+
+
+describe('深度路由回执', () => {
+  it('并行访问四条固定路由，识别重定向、失败码、超时和断线，仅保留受限诊断字段', async () => {
+    const server = http.createServer((req, res) => {
+      if (req.url === '/project-list') res.writeHead(302, { Location: '/login' }).end();
+      else if (req.url === '/branch-list') res.writeHead(503, { 'Content-Type': 'fixture-private' }).end('private');
+      else if (req.url === '/cds-settings') req.socket.destroy();
+      // /task-schedule deliberately accepts the connection without responding.
+    });
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    try {
+      const address = server.address();
+      if (!address || typeof address === 'string') throw new Error('missing fixture port');
+      const routes = await Promise.all(expectedSpaPaths.map(path => probeRouteHttp(address.port, path)));
+      expect(routes.map(r => [r.path, r.status, r.outcome, r.ok])).toEqual([
+        ['/project-list', 302, 'ok', true],
+        ['/branch-list', 503, 'http', false],
+        ['/cds-settings', 0, 'transport', false],
+        ['/task-schedule', 0, 'timeout', false],
+      ]);
+      const monitor = new ReadinessMonitor({ exec: async () => success });
+      const docker = await monitor.checkDocker();
+      monitor.record({ docker, routesHttp: { ok: false } }, docker, false, routes);
+      const failure = monitor.snapshot().failures[0];
+      expect(failure.failed).toEqual(['routesHttp']);
+      expect(failure.routes).toEqual(routes.map(({ path, status, outcome }) =>
+        ({ path, status, outcome, durationMs: expect.any(Number) })));
+      expect(JSON.stringify(failure)).not.toMatch(/private|detail|contentType|socket|probe timeout/);
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    }
   });
 });
