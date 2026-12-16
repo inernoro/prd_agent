@@ -1298,6 +1298,8 @@ export const api = {
     askStreamByShare: (token: string) => `/api/web-pages/shares/view/${token}/ask/stream`,
     // 剩余额度旁路：与提问走同一套门禁与同一个计数桶，但只读不加一
     askQuotaByShare: (token: string) => `/api/web-pages/shares/view/${token}/ask/quota`,
+    textFragments: (siteId: string) => `/api/web-pages/${siteId}/edits/text-fragments`,
+    textChange: (siteId: string) => `/api/web-pages/${siteId}/edits/text-change`,
     editRuns: (siteId: string) => `/api/web-pages/${siteId}/edits/runs`,
     editRunById: (siteId: string, runId: string) => `/api/web-pages/${siteId}/edits/runs/${runId}`,
     cancelEditRun: (siteId: string, runId: string) => `/api/web-pages/${siteId}/edits/runs/${runId}/cancel`,

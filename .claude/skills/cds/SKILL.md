@@ -1,13 +1,13 @@
 ---
 name: cds
 metadata:
-  version: 0.27.0
+  version: 0.27.2
 description: CDS (Cloud Dev Space) 的唯一入口：用户说「/cds <一句话>」，按 CDS 左侧菜单路由到对应任务，例如 /cds 建项目、/cds 部署这个分支、/cds 发布到 xx 环境、/cds 回滚、/cds 添加一个任务调度、/cds 加一个 xx 的监控、/cds 审查这次改动、/cds 记下这个决策、/cds 记一笔债、/cds 改 xx 模块的设计、/cds 领一个验收任务、/cds 给智能体授权、/cds 更新 CDS。也用于 CDS 授权接入、cdscli 命令、预览地址、部署记录和版本回滚。页面验收和验收报告的取证仍用 create-visual-test-to-kb；报告上传只是传输，不等于验收执行。
 ---
 
 # CDS — 核心技能：安全接入 / cdscli / 托管交付 / self-update / 分诊器
 
-> **版本**：v0.27.0 | **状态**：已落地 | **触发**：`/cds <一句话>`（按菜单路由，见下表）、`/cds`、`/cds-auth`、"接入 CDS"、"CDS 授权"、"部署记录"、"版本回滚"、"预览地址"、"工程规划"、"CDS 设计接入"
+> **版本**：v0.27.2 | **状态**：已落地 | **触发**：`/cds <一句话>`（按菜单路由，见下表）、`/cds`、`/cds-auth`、"接入 CDS"、"CDS 授权"、"部署记录"、"版本回滚"、"预览地址"、"工程规划"、"CDS 设计接入"
 
 > **冷热分离**：
 > - 接入新项目、生成 compose、上传 YAML → **`cds-project-scan`**（冷路径）
@@ -102,8 +102,10 @@ cdscli operator mine --limit 20
 - 从 `capabilities` 取当前实例的动作 ID、风险、`requestable` 和参数清单。仅对已授权目标、明确操作和获准范围发起申请。用不纳入版本控制的私有 UTF-8 JSON 文件传参数对象，无参动作写 `{}`。例如获授权查看主机状态时用 `host.stats`。禁止在终端参数、报告和对话中暴露 SQL、命令、日志、密钥或审批内容。
 - `request` 先查目录，只提交一次。已有符合条件的精确授权可能直接进入执行，其他申请等系统所有者在 CDS 审批。机器不能自批、扩大范围、直接调管理端执行或拿另一项操作绕过拒绝。
 - 提交后读取 `data.id`、`status`、`code`、`nextAction` 和 `retryable`。仅 `completed` 表示已执行成功。收到编号和 `pending` 才能报告已进入待审批，无法证明通知已送达或已读。`approved` 表示已批准且结果待确认。两者均返回 `ok:false`、退出码 3。Agent 必须用原编号主动 `wait`，不要让用户查状态。提交时可用 `--wait 60` 一并等待。`wait` 只读，默认等 60 秒。超时保留原申请和编号，报告当前阶段，稍后按编号继续查。
+- 读取 `data.verification` 核对执行证据。`shell.run` 的 `exitCode` 是进程退出码，业务效果仍需按实际目标回读。`host.stats` 的 `observed` 是有记录的项目数，`missing` 列出缺失项。`host_stats_incomplete` 时检查对应采集项，不能按零负载继续。`checked=false` 仅表示旧记录中有文本。旧站没有证据字段时也要单独核实，禁止自动重放。
 - `not_accepted` 说明未进入审批，可能有诊断编号。失败时按 `nextAction` 主动处理。`discover` 查目录，`fix_request` 核对参数和资源，`check_access` 或 `use_project_key` 核对站点和凭据范围，`verify_result` 先验证实际影响，`retry_later` 等待准入条件恢复。`rejected` 停止重复提交。`expired` 需重核任务和权限。`failed` 或 `unknown` 先核实实际状态，尤其注意部分生效。上述情况均非零退出。不能将非零退出或 `retryable` 当成自动重发指令。
-- 进程中断、站点重启或响应丢失时，必须先用原凭据在原站点查 `operator mine`，按编号、动作与时间核实，再查原记录。列表查询成功只证明读取成功。多笔相似或未查到时，不能认定未执行。旧站没有目录或最近记录时，已有编号仍可查 `status`，禁止改查所有者收件箱、切站重放或重建同一申请。
+- `operator wait`、`operator request --wait` 和 `db wait` 遇到短暂断线、超时或 HTTP 502/503/504，会在原等待期限内退避查询同一编号。查询恢复后，`interruptedReads` 和 `lastReadError` 说明曾经中断的次数和最近原因。鉴权失败、明确的业务失败、编号或操作不符都立即停止。单次 `status` 和写请求不会自动重发。
+- 等待结束时若 `timedOut=true` 且 `status=unknown`，不能用 `lastKnownStatus` 推断当前结果。Agent 在原站点用原凭据与原编号继续 `operator wait` 或 `db wait`，不要重新提交。仅在响应丢失且没有可靠编号时，先查 `operator mine`，按编号、动作与时间核实，再查原记录。列表查询成功只证明读取成功。多笔相似或未查到时，不能认定未执行。旧站没有目录或最近记录时，已有编号仍可查 `status`，禁止改查所有者收件箱、切站重放或重建同一申请。
 
 ### 账号操作提案
 
@@ -701,7 +703,7 @@ $CLI self update --branch <branch> \
 
 自更新、强制同步与仅重启都会先等待其他项目的部署、发布和分支写操作结束（默认 5 分钟）。等待超时取消本次更新与重启，并释放部署入口；原项目继续运行，不自动补发或强制重启。请求 `drainTimeoutMs` / `restartDrainTimeoutMs` 可缩短等待，0 表示忙时立即取消，不能绕过保护。取消发生在切换代码和前端产物之前，历史记录为“已中止”；等其他操作结束后重新执行原命令。
 
-注意：self-update 期间 CDS API 短暂不可用（~10s），CDS 内部 state.json 迁移逻辑会自动跑。
+主控交接时，受支持的 Linux 监督进程会短暂保留原监听端口。新连接可能在系统队列中等待，已有连接仍可能中断，客户端超时也可能先于服务器恢复。以新进程的版本、就绪时间和实际请求结果为准。完整 self-status 的 processStartup 中出现 dashboard-adopted 表示成功接管。缺少 Python 3、运行环境不兼容或 CDS_LISTENER_HANDOFF=0 时沿用常规重启。只读查询可按原编号继续，写操作结果不明时先核实回执。
 
 ## 维护者通道（仅 inernoro/prd_agent 仓库所有者）
 

@@ -1,8 +1,8 @@
-import { useState } from 'react';
-import { Archive, Loader2, Trash2 } from 'lucide-react';
+import { type ReactNode, useState } from 'react';
+import { Archive, Loader2, MoreHorizontal, Trash2 } from 'lucide-react';
 import { apiRequest } from '@/lib/api';
 import { Button } from '@/components/ui/button';
-import { DropdownDivider, DropdownItem, DropdownMenu } from '@/components/ui/dropdown-menu';
+import { DropdownDivider, DropdownItem, DropdownLabel, DropdownMenu } from '@/components/ui/dropdown-menu';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 
 type Mode = 'all' | 'incomplete';
@@ -10,6 +10,7 @@ type Plan = { mode: Mode; candidates: Array<{ id: string; branch: string; runnin
 export interface BranchArchiveView { archivedAt: string; retireAt: string; reason: string; actor: string }
 
 export function BranchLifecycleControls(props: {
+  canManage: boolean; children: ReactNode;
   projectId: string; archivedCount: number; showArchived: boolean; onToggleArchive: () => void;
   damagedCount: number; damagedBusy: boolean; onDamaged: () => void;
   onRefresh: () => Promise<void>; onToast: (text: string) => void;
@@ -36,13 +37,19 @@ export function BranchLifecycleControls(props: {
     finally { setBusy(false); }
   };
   return <>
-    <Button variant={props.showArchived ? 'outline' : 'ghost'} size="sm" onClick={props.onToggleArchive}><Archive />{props.showArchived ? '返回分支' : `归档 ${props.archivedCount}`}</Button>
-    {!props.showArchived ? <DropdownMenu width={260} trigger={<Button variant="outline" size="sm" disabled={busy || props.damagedBusy}><Trash2 />清理分支</Button>}>
-      <DropdownItem onSelect={() => void prepare('incomplete')}>清理未完全启动的（主要）</DropdownItem>
-      <DropdownItem disabled={props.damagedCount === 0 || props.damagedBusy} onSelect={props.onDamaged}>清理损坏的{props.damagedCount ? ` ${props.damagedCount}` : ''}</DropdownItem>
-      <DropdownDivider />
-      <DropdownItem destructive onSelect={() => void prepare('all')}>清理所有</DropdownItem>
-    </DropdownMenu> : null}
+    {props.canManage && props.showArchived && <Button variant="outline" size="sm" onClick={props.onToggleArchive}><Archive />返回分支</Button>}
+    <DropdownMenu width={236} trigger={<Button variant="ghost" size="sm" aria-label="更多分支操作" title="更多分支操作"><MoreHorizontal />更多</Button>}>
+      {props.children}
+      {props.canManage && !props.showArchived && <>
+        <DropdownDivider />
+        <DropdownItem onSelect={props.onToggleArchive}><Archive />归档 {props.archivedCount}</DropdownItem>
+        <DropdownDivider />
+        <DropdownLabel>清理分支</DropdownLabel>
+        <DropdownItem disabled={busy || props.damagedBusy} onSelect={() => void prepare('incomplete')}>清理未完全启动的分支</DropdownItem>
+        <DropdownItem disabled={busy || props.damagedCount === 0 || props.damagedBusy} onSelect={props.onDamaged}>清理损坏的{props.damagedCount ? ` ${props.damagedCount}` : ''}</DropdownItem>
+        <DropdownItem disabled={busy || props.damagedBusy} destructive onSelect={() => void prepare('all')}><Trash2 />清理所有普通分支</DropdownItem>
+      </>}
+    </DropdownMenu>
     <Dialog open={Boolean(plan)} onOpenChange={open => { if (!open && !busy) setPlan(null); }}>
       <DialogContent>
         <DialogHeader><DialogTitle>{plan?.mode === 'all' ? '清理所有普通分支' : '清理未完全启动的分支'}</DialogTitle>

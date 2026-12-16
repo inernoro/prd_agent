@@ -26,7 +26,7 @@ import { connectionTokenRequiredScope, shouldRecordConnectionUse } from './servi
 import { computeCdsInstanceId } from './services/orphan-container-reaper.js';
 import { setReplicaMemberDeathListener } from './services/infra-lifecycle-watcher.js';
 import { createManagedProjectsRouter } from './routes/managed-projects.js';
-import { createCdsEventsRouter } from './routes/cds-events.js';
+import { createCdsEventsRouter, subscribeOwnerCdsEvents, type CdsEventOptions } from './routes/cds-events.js';
 import { createOperatorConsoleRouter } from './routes/operator-console.js';
 import { createBridgeRouter } from './routes/bridge.js';
 import { createProjectsRouter, assertProjectAccess, isBranchGroupsSaveRequest } from './routes/projects.js';
@@ -136,6 +136,8 @@ import { createCdsSystemTopologyRouter } from './routes/cds-system-topology.js';
 import { ControlTraffic, SignalSampler } from './services/ops-signals.js';
 import { OpsHistory } from './services/ops-history.js';
 import { ExperienceArchive } from './services/experience-archive.js';
+import { ReadinessMonitor, RouteProbeTiming, expectedSpaPaths, probeRouteHttp, type RouteCheck } from './services/readiness-monitor.js';
+import { createDashboardEntry } from './services/dashboard-entry.js';
 import { createCdsSystemDiagnosticsRouter } from './routes/cds-system-diagnostics.js';
 import { sseConnectionTrackerMiddleware, timeMainThreadSection } from './services/main-thread-diagnostics.js';
 import { createCdsSystemOffsiteBackupRouter } from './routes/cds-system-offsite-backup.js';
@@ -690,6 +692,8 @@ export interface ServerDeps {
    * /healthz 据此暴露「探活循环是否停摆」——2026-09-08 前它卡死 24 小时无人知晓。
    */
   uptimeMonitor?: { getCycleHealth(): UptimeCycleHealth } | null;
+  routeProbeTiming?: RouteProbeTiming;
+  onLocalDashboardReady?: () => void;
   /** 离机审计熔断状态（healthz 暴露） */
   offhostAudit?: { breakerState(): OffHostAuditBreakerState } | null;
 }
@@ -927,56 +931,6 @@ function httpGetJson(url: string, timeoutMs: number): Promise<unknown> {
     );
     req.on('error', reject);
     req.on('timeout', () => { req.destroy(new Error('timeout')); });
-    req.end();
-  });
-}
-
-function probeRouteHttp(
-  port: number,
-  routePath: string,
-): Promise<{ path: string; ok: boolean; status: number; contentType: string; detail?: string }> {
-  return new Promise((resolve) => {
-    const req = http.request(
-      {
-        host: '127.0.0.1',
-        port,
-        path: routePath,
-        method: 'GET',
-        // The probe loops back to the same process — keep-alive would
-        // hold the socket open past the response and trip our 1s timeout.
-        headers: { 'User-Agent': 'cds-healthz-probe', Connection: 'close' },
-        timeout: 1000,
-      },
-      (res) => {
-        const status = res.statusCode ?? 0;
-        const contentType = String(res.headers['content-type'] || '');
-        // 2xx + 3xx are both acceptable: 302 to /login is the auth-redirect path
-        // for protected pages, which is still "the route is wired up correctly".
-        // 404 / 5xx are the failure modes we want to catch.
-        const ok = status >= 200 && status < 400;
-        // Drain so the socket can close.
-        res.resume();
-        resolve({
-          path: routePath,
-          ok,
-          status,
-          contentType,
-          detail: ok ? undefined : `status=${status}`,
-        });
-      },
-    );
-    req.on('timeout', () => {
-      req.destroy(new Error('probe timeout'));
-    });
-    req.on('error', (err) => {
-      resolve({
-        path: routePath,
-        ok: false,
-        status: 0,
-        contentType: '',
-        detail: err.message,
-      });
-    });
     req.end();
   });
 }
@@ -2569,7 +2523,9 @@ export function createServer(deps: ServerDeps): express.Express {
   // The forwarder already strips `/_cds`; direct master traffic must do the
   // same before body parsing/routing, otherwise Express falls through to the
   // React SPA and returns HTML for an API request.
-  app.use((req, _res, next) => {
+  const routeTiming = deps.routeProbeTiming ?? new RouteProbeTiming();
+  app.use((req, res, next) => {
+    routeTiming.observe(req, res);
     const url = req.url || '';
     if (url === '/_cds/api' || url.startsWith('/_cds/api/')) {
       req.url = url.slice('/_cds'.length) || '/api';
@@ -2708,12 +2664,12 @@ export function createServer(deps: ServerDeps): express.Express {
   //   - critical SPA routes are registered on the Express router (catches
   //     regressions where a refactor accidentally drops the route handler).
   //   - (optional, when ?probe=routes) internal HTTP probe of the listening
-  //     port confirms each critical route returns 200 + text/html.
+  //     port confirms each critical route returns 2xx or a 3xx redirect.
   //
-  // Returns 503 with the failing checks JSON-encoded so upstream knows
-  // exactly what's wrong without having to SSH in.
+  // Public failures remain opaque. Owners can inspect bounded failure reasons via main-thread diagnostics.
   // See doc/design.cds.resilience.md Phase 2 + .claude/rules/cds-first-verification.md.
   //
+  const readiness = new ReadinessMonitor(deps.shell);
   app.get('/healthz', async (req, res) => {
     // ?lightweight=1 跳过所有 shell + fs check,只回最轻的 200 ok,
     // 给监控/forwarder 探活用,避免 docker / fs 调用拖慢心跳。
@@ -2752,18 +2708,9 @@ export function createServer(deps: ServerDeps): express.Express {
     };
     // 验收收敛是非核心后台状态；专属端点告警，不将整个控制面摘除。
 
-    // Check 2: docker reachable (use a lightweight `docker version --format` call)
-    try {
-      const result = await deps.shell.exec('docker version --format "{{.Server.Version}}"', { timeout: 3000 });
-      checks.docker = {
-        ok: result.exitCode === 0,
-        detail: result.exitCode === 0 ? result.stdout.trim() : result.stderr.trim(),
-      };
-      if (result.exitCode !== 0) overallOk = false;
-    } catch (err) {
-      checks.docker = { ok: false, detail: (err as Error).message };
-      overallOk = false;
-    }
+    // Check 2: one read-only Docker version probe under the original 3s deadline.
+    // The filesystem and loopback probes are independent. Wait for both before recording readiness.
+    const dockerProbe = readiness.checkDocker();
 
     // Check 3: React SPA assets present — file-system level. Catches the
     // case where a self-update pulled new dashboard code without rebuilding,
@@ -2787,7 +2734,6 @@ export function createServer(deps: ServerDeps): express.Express {
     // The React catch-all owns all non-API dashboard paths, so a wildcard
     // handler is enough to prove deep links can reach the SPA shell.
     const registeredPaths = collectRegisteredPaths(app);
-    const expectedSpaPaths = ['/project-list', '/branch-list', '/cds-settings', '/task-schedule'];
     const missingRoutes = expectedSpaPaths.filter((p) => {
       // Either an exact match, or a wildcard ('*') is registered (the SPA fallback)
       return !registeredPaths.has(p) && !registeredPaths.has('*');
@@ -2809,10 +2755,11 @@ export function createServer(deps: ServerDeps): express.Express {
     // same way nginx does. Skipped by default (single /healthz roundtrip
     // should be cheap) but exec_cds.sh restart passes ?probe=routes to
     // catch middleware-order bugs and content-type regressions.
+    let probed: RouteCheck[] | undefined;
     if (req.query.probe === 'routes' || req.query.probe === '1') {
       const port = deps.config.masterPort;
-      const probed = await Promise.all(
-        expectedSpaPaths.map((p) => probeRouteHttp(port, p)),
+      probed = await Promise.all(
+        expectedSpaPaths.map((p) => probeRouteHttp(port, p, routeTiming)),
       );
       const probeDetail: Record<string, { ok: boolean; status: number; contentType: string; detail?: string }> = {};
       let probeOk = true;
@@ -2826,10 +2773,14 @@ export function createServer(deps: ServerDeps): express.Express {
         if (!r.ok) probeOk = false;
       }
       checks.routesHttp = probeOk
-        ? { ok: true, detail: `probed ${expectedSpaPaths.length} routes, all 200 + html` }
+        ? { ok: true, detail: `probed ${expectedSpaPaths.length} routes, all 2xx or 3xx` }
         : { ok: false, detail: JSON.stringify(probeDetail) };
       if (!probeOk) overallOk = false;
     }
+
+    const docker = await dockerProbe;
+    checks.docker = { ok: docker.ok, detail: docker.detail };
+    if (!docker.ok) overallOk = false;
 
     // Check 6: 控制面压力（2026-09-08 宿主过载复盘）。宿主 load / 事件循环延迟 /
     // 构建闸门限流 / 探活停摆 / 容器 cgroup 归属 / webhook 噪声 / 审计熔断一次给全。
@@ -2857,10 +2808,14 @@ export function createServer(deps: ServerDeps): express.Express {
       checks.controlPlane = { ok: true, detail: `压力快照失败: ${(err as Error).message}` };
     }
 
+    readiness.record(checks, docker, overallOk, probed);
     // 仅无代理转发标识的真实 loopback 启动深探保留故障诊断，公网不能用转发头冒充。
     const localStartupProbe = req.query.probe === 'routes'
       && ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress ?? '')
       && !req.headers['x-forwarded-for'] && !req.headers.forwarded;
+    if (localStartupProbe && overallOk && deps.onLocalDashboardReady) {
+      res.once('finish', deps.onLocalDashboardReady);
+    }
     if (process.env.CDS_PUBLIC_HEALTH_DETAILS !== '1' && !localStartupProbe) {
       res.status(overallOk ? 200 : 503).json({ ok: overallOk, port: deps.config.masterPort });
       return;
@@ -6063,7 +6018,7 @@ export function createServer(deps: ServerDeps): express.Express {
   app.use('/api', createCdsSystemDiagnosticsRouter(archive && {
     store: archive,
     currentBuild: async () => (await fs.promises.readFile(path.join(installedWebDist, '.build-sha'), 'utf8')).trim(),
-  }, operations));
+  }, operations, readiness));
   // 离机备份（R2）配置入口，系统级。先实测再落盘、落盘后热生效，见 routes/cds-system-offsite-backup.ts。
   app.use('/api', createCdsSystemOffsiteBackupRouter());
   app.use('/api', createCdsSystemSealedStorageRouter({
@@ -6692,8 +6647,30 @@ export function createServer(deps: ServerDeps): express.Express {
   }));
 
   if (deps.branchLifecycleService) app.use('/api', createBranchLifecycleRouter(deps.stateService, deps.branchLifecycleService));
+  const cdsEventOptions: CdsEventOptions = {
+    stateService: deps.stateService,
+    authDisabled: authMode === 'disabled' && !publicTicketSsoConfig(resolveSsoConfig()).enabled,
+    canNotifySession: async req => {
+      if (authMode === 'disabled' && !publicTicketSsoConfig(resolveSsoConfig()).enabled) return true;
+      const connectedAccountId = verifiedHumanAccountId(req);
+      if (!connectedAccountId) return false;
+      const local = readBrowserCookie(req.headers.cookie, sessionCookieName(GH_SESSION_COOKIE, hostSessionCookies));
+      const current = local ? await authService?.validateSession(local, { renew: false }) : null;
+      const initial = (req as express.Request & { cdsUser?: CdsUser }).cdsUser;
+      if (current?.user.id === connectedAccountId &&
+          current.user.isSystemOwner === initial?.isSystemOwner &&
+          Boolean(current.user.isAdministrator) === Boolean(initial?.isAdministrator)) return true;
+      if (systemAccount?.id === connectedAccountId && verifyHumanSessionToken(
+        readBrowserCookie(req.headers.cookie, sessionCookieName(LEGACY_SESSION_COOKIE, hostSessionCookies)),
+        cdsUser!, browserPassword(), sessionTtlMs,
+      )) return true;
+      const sso = connectedAccountId.startsWith('sso:') ? ticketSsoSession(req, ticketSsoSessionStore, hostSessionCookies) : null;
+      return Boolean(sso && `sso:${sso.identity.subject}` === connectedAccountId);
+    },
+  };
   app.use('/api', createBranchRouter({
     subscribeBranchActivity,
+    subscribeOwnerCdsEvents: (req, res) => subscribeOwnerCdsEvents(req, res, cdsEventOptions),
     selfMaintenanceRuntime: selfMaintenance,
     revalidateSelfUpdate: async req => {
       if (authMode === 'disabled' && !publicTicketSsoConfig(resolveSsoConfig()).enabled) return true;
@@ -6741,27 +6718,7 @@ export function createServer(deps: ServerDeps): express.Express {
   // 2026-05-28: 单一 SSE 通道 + 任务化刷新。
   // 必须挂在 createBranchRouter 之后,因为 cache.init() 在 branches.ts 里执行,
   // cds-events 路由要读已 init 好的 cache。
-  app.use('/api', createCdsEventsRouter({
-    stateService: deps.stateService,
-    authDisabled: authMode === 'disabled' && !publicTicketSsoConfig(resolveSsoConfig()).enabled,
-    canNotifySession: async req => {
-      if (authMode === 'disabled' && !publicTicketSsoConfig(resolveSsoConfig()).enabled) return true;
-      const connectedAccountId = verifiedHumanAccountId(req);
-      if (!connectedAccountId) return false;
-      const local = readBrowserCookie(req.headers.cookie, sessionCookieName(GH_SESSION_COOKIE, hostSessionCookies));
-      const current = local ? await authService?.validateSession(local, { renew: false }) : null;
-      const initial = (req as express.Request & { cdsUser?: CdsUser }).cdsUser;
-      if (current?.user.id === connectedAccountId &&
-          current.user.isSystemOwner === initial?.isSystemOwner &&
-          Boolean(current.user.isAdministrator) === Boolean(initial?.isAdministrator)) return true;
-      if (systemAccount?.id === connectedAccountId && verifyHumanSessionToken(
-        readBrowserCookie(req.headers.cookie, sessionCookieName(LEGACY_SESSION_COOKIE, hostSessionCookies)),
-        cdsUser!, browserPassword(), sessionTtlMs,
-      )) return true;
-      const sso = connectedAccountId.startsWith('sso:') ? ticketSsoSession(req, ticketSsoSessionStore, hostSessionCookies) : null;
-      return Boolean(sso && `sso:${sso.identity.subject}` === connectedAccountId);
-    },
-  }));
+  app.use('/api', createCdsEventsRouter(cdsEventOptions));
 
   // 2026-05-28: 运维控制台 — 取代"需要 SSH 上服务器"的运维操作。
   // 提供 nginx reload / 配置 dump / shell 等高级操作的 UI 一键执行入口。
@@ -7117,7 +7074,11 @@ export function installSpaFallback(
     // 索引，显式请求 /index.html 仍会吐原始文件，绕过 sendReactIndex 的预览实例
     // 标记注入。跳过它让请求落到下方 catch-all 的 301 → /branch-list（注入版）。
     app.use((req, res, next) => {
-      if (req.path === '/index.html') {
+      // Known virtual routes have no static file in normal builds. Avoid an
+      // asynchronous negative lookup competing with the monitoring pool. Keep
+      // exact static files and directories ahead of the React fallback.
+      const virtual = /^(?:\/(?:project-list|branch-list|cds-settings|task-schedule|login|reports)|\/branches\/[a-zA-Z0-9_-]{1,128})$/.test(req.path);
+      if (req.path === '/index.html' || (virtual && !fs.existsSync(path.join(reactDist, req.path)))) {
         next();
         return;
       }
@@ -7132,52 +7093,30 @@ export function installSpaFallback(
     // A normal independent CDS hosted behind another CDS also owns its API.
     // Routing is explicit and separate from preview security/storage behavior.
     const dashboardSameOriginApi = process.env.CDS_DASHBOARD_API_MODE === 'same-origin';
-    let indexCache: { filePath: string; inode: number; mtimeMs: number; build: string; html: string } | null = null;
-    const resolveReactIndex = (): string | null => {
-      if (fs.existsSync(reactIndex)) return reactIndex;
-      if (fs.existsSync(previousReactIndex)) return previousReactIndex;
-      return null;
-    };
+    const inject = () => isPreviewInstance() || dashboardSameOriginApi || Boolean(app.locals.browserEvidence);
+    const entry = createDashboardEntry(reactIndex, previousReactIndex, inject() ? Boolean(app.locals.browserEvidence) : undefined);
     const sendReactIndex = async (res: express.Response): Promise<void> => {
       // 管理操作不能被不可信预览页以透明 iframe 诱导点击；报告 raw 嵌入走独立 API。
       res.setHeader('Content-Security-Policy', "frame-ancestors 'none'");
       res.setHeader('X-Frame-Options', 'DENY');
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
-      const selectedIndex = resolveReactIndex();
-      if (!selectedIndex) {
-        res.status(503).type('text/plain').send('CDS web release is switching; retry shortly.');
-        return;
+      if (!inject()) {
+        const file = fs.existsSync(reactIndex) ? reactIndex : fs.existsSync(previousReactIndex) ? previousReactIndex : null;
+        if (file) { res.sendFile(file); return; }
+      } else {
+        const source = await entry(Boolean(app.locals.browserEvidence));
+        if (source) {
+          const script = [
+            source.build ? `window.__CDS_EVIDENCE_BUILD__="${source.build}"` : '',
+            isPreviewInstance() ? 'window.__CDS_PREVIEW_INSTANCE__=true' : '',
+            dashboardSameOriginApi ? 'window.__CDS_SAME_ORIGIN_API__=true' : '',
+          ].filter(Boolean).join(';');
+          res.setHeader('Content-Type', 'text/html; charset=utf-8');
+          res.send(source.html.replace('<head>', '<head><script>' + script + '</script>'));
+          return;
+        }
       }
-      if (!isPreviewInstance() && !dashboardSameOriginApi && !app.locals.browserEvidence) {
-        res.sendFile(selectedIndex);
-        return;
-      }
-      // Doc-only releases restamp the same HTML. Recheck the version if HTML was replaced during a swap.
-      const dir = path.dirname(selectedIndex);
-      const stamp = () => app.locals.browserEvidence
-        ? fs.promises.readFile(path.join(dir, '.build-sha'), 'utf8').then(value => value.trim(), () => '')
-        : Promise.resolve('');
-      const [stat, build] = await Promise.all([fs.promises.stat(selectedIndex), stamp()]);
-      const { mtimeMs, ino: inode } = stat;
-      if (!indexCache || indexCache.filePath !== selectedIndex || indexCache.inode !== inode ||
-          indexCache.mtimeMs !== mtimeMs || indexCache.build !== build) {
-        const raw = await fs.promises.readFile(selectedIndex, 'utf-8');
-        // Inconclusive during an atomic swap: serve the page without attribution.
-        const verified = build && build === await stamp() ? build : '';
-        indexCache = {
-          filePath: selectedIndex, inode, mtimeMs, build: verified,
-          html: raw.replace(
-            '<head>',
-            '<head><script>' + [
-              /^[0-9a-f]{40}$/.test(verified) ? `window.__CDS_EVIDENCE_BUILD__="${verified}"` : '',
-              isPreviewInstance() ? 'window.__CDS_PREVIEW_INSTANCE__=true' : '',
-              dashboardSameOriginApi ? 'window.__CDS_SAME_ORIGIN_API__=true' : '',
-            ].filter(Boolean).join(';') + '</script>',
-          ),
-        };
-      }
-      res.setHeader('Content-Type', 'text/html; charset=utf-8');
-      res.send(indexCache.html);
+      res.status(503).type('text/plain').send('CDS web release is switching; retry shortly.');
     };
     app.get('*', (req, res, next) => {
       if (req.method !== 'GET' && req.method !== 'HEAD') return next();

@@ -3460,6 +3460,9 @@ export interface SelfUpdateRecord {
 export interface SelfUpdateTimingBreakdown {
   totalMs?: number;
   fetchMs?: number;
+  prebuiltMs?: number;
+  /** 预构建内部阶段，单位毫秒，已包含在 prebuiltMs。未执行的步骤不填。 */
+  prebuilt?: Record<string, number>;
   checkoutMs?: number;
   pullMs?: number;
   /** 更新前保存当前版本(失败时恢复用)的耗时，含在 pullMs 里。 */

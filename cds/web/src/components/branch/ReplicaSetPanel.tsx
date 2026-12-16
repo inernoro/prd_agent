@@ -364,7 +364,7 @@ export function ReplicaSetPanel({
     if (state.status !== 'ok') return undefined;
     const busyNow =
       Boolean(activePlan) ||
-      Object.values(state.data.replicaSets).some((rs) => rs.members.some((m) => m.status === 'provisioning'));
+      Object.values(state.data.replicaSets ?? {}).some((rs) => (rs.members ?? []).some((m) => m.status === 'provisioning'));
     if (!busyNow) return undefined;
     const t = setInterval(() => {
       void load(true);
@@ -376,8 +376,8 @@ export function ReplicaSetPanel({
   const toastedRef = useRef<Set<string>>(new Set());
   useEffect(() => {
     if (state.status !== 'ok') return;
-    for (const [pid, rs] of Object.entries(state.data.replicaSets)) {
-      for (const m of rs.members) {
+    for (const [pid, rs] of Object.entries(state.data.replicaSets ?? {})) {
+      for (const m of rs.members ?? []) {
         const key = `${pid}:${m.id}:${m.statusMessage ?? ''}`;
         if (m.status === 'error' && !toastedRef.current.has(key)) {
           toastedRef.current.add(key);
@@ -446,7 +446,9 @@ export function ReplicaSetPanel({
     );
   }
 
-  const { replicaSets, candidates, memberLimit } = state.data;
+  const replicaSets = state.data.replicaSets ?? {};
+  const candidates = state.data.candidates ?? {};
+  const memberLimit = state.data.memberLimit ?? 5;
   const snapshots = state.data.snapshots ?? [];
   const profileIds = Array.from(
     new Set([...Object.keys(services ?? {}), ...Object.keys(replicaSets), ...Object.keys(candidates)]),

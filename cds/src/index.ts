@@ -1,3 +1,5 @@
+import { RouteProbeTiming, scheduleHandoffMonitor } from './services/readiness-monitor.js';
+import { registerDashboard, takeDashboard } from './services/dashboard-handoff.js';
 import { logStartupStage } from './services/startup-timing.js';
 import { notificationFunction } from './shared/notification-templates.js';
 import { HOLE_ICON } from './loading-pages/gem.js';
@@ -143,7 +145,7 @@ import { archiveBranchContainerLogs } from './services/container-log-archiver.js
 import { reconcileStaleDeployDispatches, type DeployDispatchReconcileResult } from './services/deploy-dispatch-reconciler.js';
 import { settleMemberAfterStop } from './services/replica-stop.js';
 import { hasYoungActiveLease } from './services/deploy-stuck-reconciler.js';
-import { AsyncStuckDeployReconciler } from './services/async-stuck-deploy-reconciler.js';
+import { AsyncStuckDeployReconciler, stuckDeploySaveHints } from './services/async-stuck-deploy-reconciler.js';
 import { createReleaseGitRunner } from './services/release-git-reader.js';
 import { shouldRetryInterruptedWebhookDispatch, isDeployDispatchRetryEnabled } from './services/deploy-dispatch-retry.js';
 import { ResourceUsageSampler, getObservedRunningContainerNames, forgetConfirmedStoppedContainers } from './services/resource-usage-sampler.js';
@@ -173,7 +175,7 @@ import { startRotationRecoveryArtifactCleanup } from './services/infra-local-rec
 (globalThis as unknown as { __CDS_PROCESS_STARTED_AT?: string }).__CDS_PROCESS_STARTED_AT = new Date().toISOString();
 import type { ServerEventLogSink, ServerEventSeverity } from './services/server-event-log-store.js';
 import { DockerEventMonitor } from './services/container-diagnostics.js';
-import { classifyDockerLifecycleEvent } from './services/docker-lifecycle-classifier.js';
+import { applyDockerStop, saveBranchStop } from './services/docker-lifecycle-state.js';
 import { SystemLogMonitor } from './services/system-log-monitor.js';
 import {
   BranchOperationCoordinator,
@@ -1754,7 +1756,7 @@ function startStaleDeployDispatchReconciler(
     git: createReleaseGitRunner(shell),
     onReconciled: stuck => {
       console.warn(`[deploy-stuck] reconciled ${stuck.length} stuck deploy/lifecycle state(s)`);
-      state.save();
+      state.save(stuckDeploySaveHints(stuck));
     },
   });
   const run = async () => {
@@ -2602,7 +2604,8 @@ logStartupStage('auth-store', authStartedAt);
           stateService.updateBuildProfile(bp.id, { deployModes: bp.deployModes });
         }
       }
-      stateService.save();
+      // buildProfiles belongs to the global document. Leave unrelated run history untouched.
+      stateService.save([{ kind: 'global' }]);
       break; // Only process first matching compose file
     } catch { /* skip */ }
   }
@@ -2665,18 +2668,10 @@ const worktreeService = new WorktreeService(shell);
 // so subsequent boots skip the scan. See doc/plan.cds.backlog-matrix.md
 // §FU-04 for the rationale.
 try {
-  const migratedCount = WorktreeService.migrateFlatLayoutIfNeeded({
-    worktreeBase: config.worktreeBase,
-    projectIds: stateService.getProjects().map(p => p.id),
-    branches: stateService.getAllBranches().map(b => ({ id: b.id, projectId: b.projectId, worktreePath: b.worktreePath })),
-    currentVersion: stateService.getWorktreeLayoutVersion(),
-    updateBranchWorktreePath: (branchId, nextPath) => stateService.setBranchWorktreePath(branchId, nextPath),
-    markMigrated: (v) => stateService.setWorktreeLayoutVersion(v),
-  });
+  const migratedCount = WorktreeService.migrateStoredLayout(config.worktreeBase, stateService);
   if (migratedCount > 0) {
     console.log(`  [worktree] FU-04 migration: adopted ${migratedCount} legacy worktree(s) under '${config.worktreeBase}/default/'`);
   }
-  stateService.save();
 } catch (err) {
   console.warn(`  [worktree] FU-04 migration skipped due to error: ${(err as Error).message}`);
 }
@@ -2788,30 +2783,46 @@ const containerService = new ContainerService(shell, config, {
   getInfraPublishHosts: () => stateService.getInfraPublishHosts(),
 }, activeServerEventLogStore, startupStreams, userLogHub);
 
-const runtimeRestoreStartedAt = performance.now();
-await containerService.restoreStaticWebRuntimes(stateService.getAllBranches());
-// 对外受理部署前恢复并核对历史预约；只读 Docker 实况，未知结果保留，绝不停止或删除容器。
-const localMemoryBranches = stateService.getAllBranches().filter(branch =>
-  config.mode === 'executor' || !isRemoteExecutorOwned(branch.executorId));
-const reservationStartedAt = performance.now();
-const memoryRecovery = await restoreDeploymentMemoryReservations(localMemoryBranches,
-  branch => stateService.getEffectiveProfilesForBranch(branch), { shell });
+async function recoverReservations() {
+  const runtimeRestoreStartedAt = performance.now();
+  await containerService.restoreStaticWebRuntimes(stateService.getAllBranches());
+  logStartupStage('static-restore', runtimeRestoreStartedAt);
+  // 静态站点恢复可能修正服务状态，必须在筛选本节点未决预约前完成。
+  const localMemoryBranches = stateService.getAllBranches().filter(branch =>
+    config.mode === 'executor' || !isRemoteExecutorOwned(branch.executorId));
+  const started = performance.now();
+  const result = await restoreDeploymentMemoryReservations(localMemoryBranches,
+    branch => stateService.getEffectiveProfilesForBranch(branch), { shell });
+  logStartupStage('memory-recovery', started);
+  logStartupStage('runtime-restore', runtimeRestoreStartedAt);
+  return result;
+}
+
+// 执行节点也需探测自己的 cgroup，预览容器由 resolveWorkloadCgroup 自行排除。
+// 驱动不可用时继续按原策略退化，不追加 --cgroup-parent。
+async function detectWorkloadCgroup() {
+  const started = performance.now();
+  const result = await resolveWorkloadCgroup(shell);
+  logStartupStage('cgroup', started);
+  return result;
+}
+
+const uptimeConfig = uptimeConfigFromEnv(config.repoRoot);
+async function prepareUptimeHistory() {
+  if (config.mode === 'executor') return;
+  const started = performance.now();
+  const result = await UptimeMonitorService.prepareHistory(uptimeConfig);
+  logStartupStage('uptime-history-restore', started);
+  return result;
+}
+
+// 读取历史和探测 cgroup 不依赖静态站点，在恢复站点期间即可启动。全部结束后才接管监听。
+const [memoryRecovery, cg, preparedHistory] = await Promise.all([
+  recoverReservations(), detectWorkloadCgroup(), prepareUptimeHistory(),
+]);
 if (memoryRecovery.confirmedFinished || memoryRecovery.retained) console.log(
   `  [deployment-memory] 批量核验已结束 ${memoryRecovery.confirmedFinished} 项历史预约，恢复 ${memoryRecovery.retained} 项待确认预约`,
 );
-logStartupStage('memory-recovery', reservationStartedAt);
-logStartupStage('runtime-restore', runtimeRestoreStartedAt);
-
-// 2026-09-08 宿主过载复盘：托管容器挂低权重 slice。探测一次 docker cgroup driver，
-// 决定 docker run 要不要带 --cgroup-parent（systemd driver 才有权重效果）。
-// 探测失败安全退化为不追加，只打日志。
-//
-// executor 节点同样要跑：它用的是同一个 ContainerService 在**自己那台宿主**上构建和
-// 起容器，那些负载照样会和 executor API 抢 CPU（Codex 八轮 P2）。跳过的只有预览实例
-// ——它跑在容器里，不接管宿主 cgroup，这个判断在 resolveWorkloadCgroup 内部做。
-const cgroupStartedAt = performance.now();
-const cg = await resolveWorkloadCgroup(shell);
-logStartupStage('cgroup', cgroupStartedAt);
 console.log(`  [workload-cgroup] ${cg.enabled ? `启用 --cgroup-parent ${cg.parent}` : '未启用'}（driver=${cg.driver}，权重${cg.weightManaged ? '由 systemd 接管' : '未接管'}）：${cg.reason}`);
 
 // 2026-06-23：项目级资源占用采样（CPU/内存/构建频次）。每 N 秒跑一次
@@ -2823,50 +2834,10 @@ const resourceUsageSampler = (config.mode === 'executor' || isPreviewInstance())
   : new ResourceUsageSampler(stateService, containerService);
 resourceUsageSampler?.start();
 
-function allBranchServicesInactive(branch: { services?: Record<string, { status?: string }> }): boolean {
-  return Object.values(branch.services || {}).every((item) =>
-    item.status !== 'running' &&
-    item.status !== 'starting' &&
-    item.status !== 'building' &&
-    item.status !== 'restarting'
-  );
-}
-
 const dockerEventMonitor = new DockerEventMonitor(shell, activeServerEventLogStore, async (event) => {
-  const action = String(event.action || '').toLowerCase();
-  if (!['die', 'kill', 'destroy', 'oom'].includes(action)) return;
-  if (!event.branchId || !event.profileId || !event.containerName) return;
-  const branch = stateService.getBranch(event.branchId);
-  const svc = branch?.services?.[event.profileId];
-  if (!branch || !svc || svc.containerName !== event.containerName) return;
-  const previousStatus = svc.status;
-  if (!['running', 'starting', 'building', 'restarting'].includes(String(previousStatus || ''))) return;
-
-  // 分支名只有 state 这边有（docker label 只带 cds.branch.id），传进去让停止原因
-  // 能说「分支 xxx」而不是一串容器名 —— 外因要说给人听（external-cause-first）。
-  const classified = classifyDockerLifecycleEvent({ ...event, branchName: branch.branch });
-  svc.status = classified.nextServiceStatus;
-  svc.errorMessage = classified.reason;
-  if (allBranchServicesInactive(branch)) {
-    branch.status = classified.nextBranchStatus;
-    branch.errorMessage = classified.nextBranchStatus === 'error' ? classified.reason : undefined;
-  }
-  branch.lastStoppedAt = new Date().toISOString();
-  branch.lastStopReason = classified.reason;
-  branch.lastStopSource = classified.source;
-  if (classified.unexpected) {
-    stateService.incrementBranchStat(branch.id, 'stopCount');
-  }
-  try {
-    stateService.appendActivityLog(branch.projectId, {
-      type: classified.unexpected ? 'crash' : 'stop',
-      branchId: branch.id,
-      branchName: branch.branch,
-      actor: 'docker-events',
-      note: classified.reason,
-    });
-  } catch { /* activity log is best-effort */ }
-  stateService.save();
+  const change = applyDockerStop(stateService, event);
+  if (!change) return;
+  const { branch, svc, previousStatus, classified, action } = change;
   branchEvents.emitEvent({
     type: 'branch.status',
     payload: {
@@ -3139,7 +3110,7 @@ schedulerService.setCoolFn(async (slug: string) => {
   let branchOperationFinalStatus: 'completed' | 'failed' | 'cancelled' = 'completed';
   try {
   branch.status = 'stopping';
-  stateService.save();
+  stateService.save([{ kind: 'branches', id: branch.id }]);
   for (const svc of Object.values(branch.services)) {
     branchOperationLease?.assertCurrent(`scheduler cooling before ${svc.profileId}`);
     const observed = getObservedRunningContainerNames();
@@ -3264,7 +3235,7 @@ schedulerService.setCoolFn(async (slug: string) => {
   // 调度器降温也要 +1 stopCount，否则 UI 上"停止次数"对调度器停止漏计。
   stateService.incrementBranchStat(slug, 'stopCount');
   branchOperationLease?.assertCurrent('scheduler cooling before final save');
-  stateService.save();
+  saveBranchStop(stateService, branch, 'scheduler');
   } catch (err) {
     branchOperationFinalStatus = 'failed';
     throw err;
@@ -4297,7 +4268,8 @@ janitorService.setRemoveFn(async id => {
       console.warn(`  [infra] Orphan container detected: ${info.containerName} (service.id=${id}). Not managed by current state.`);
     }
 
-    stateService.save();
+    // All infrastructure rows, including same-named services in other projects, live in global.
+    stateService.save([{ kind: 'global' }]);
     if (stateServices.length > 0) {
       const running = stateServices.filter(s => s.status === 'running').length;
       console.log(`  [infra] ${stateServices.length} service(s) configured, ${running} running`);
@@ -4940,12 +4912,7 @@ janitorService.setRemoveFn(async id => {
     dockerEventMonitor.start();
     void systemLogMonitor.start();
     if (schedulerService.isEnabled()) {
-      for (const b of stateService.getAllBranches()) {
-        if (b.heatState === undefined && b.status === 'running') {
-          b.heatState = 'hot';
-        }
-      }
-      stateService.save();
+      schedulerService.restoreRunningHeat();
       schedulerService.start();
     }
     if (config.mode !== 'executor') {
@@ -5875,7 +5842,9 @@ startMainThreadDiagnostics();
 
 // ── Master server (dashboard + API on masterPort) ──
 // serverDeps 保留引用：uptimeMonitor 在下面才构造，建好后回填给 /healthz 用。
+const routeProbeTiming = new RouteProbeTiming();
 const serverDeps: ServerDeps = {
+  routeProbeTiming,
   branchLifecycleService,
   getPublishedRoutes: () => forwarderRoutePublisher?.getPublishedRoutes() ?? [],
   stateService,
@@ -5990,7 +5959,8 @@ function listenWithRetry(
   port: number,
   label: string,
   onSuccess: () => void,
-  opts: { force?: boolean; optional?: boolean; onServer?: (server: http.Server) => void } = {},
+  opts: { force?: boolean; optional?: boolean; onServer?: (server: http.Server) => void;
+    handoff?: { bind: ReturnType<typeof currentListenDecision>; listener: Awaited<ReturnType<typeof takeDashboard>> } } = {},
 ) {
   // 2026-05-28 keepalive 匹配修复 — nginx upstream `keepalive_timeout` 默认 60s,
   // Node `http.Server.keepAliveTimeout` 默认 **5s**。
@@ -6026,16 +5996,19 @@ function listenWithRetry(
   // 集群角色（executor / 已注册远端成员）自动放开——那种部署里别的机器确实要连过来。
   // 不给 host 参数时 Node 绑全部网卡，等于把控制面裸端口挂公网、绕过 nginx。
   const listenStartedAt = performance.now();
-  const bind = currentListenDecision();
+  const bind = opts.handoff?.bind ?? currentListenDecision();
   const doListen = (attempt: number) => {
     if (listening) return; // retry scheduled before success became visible
-    const s = server.listen(port, bind.host, () => {
+    const inherited = attempt === 0 && opts.handoff?.listener;
+    const ready = () => {
+      if (inherited) logStartupStage('dashboard-adopted', listenStartedAt);
       listening = true;
       // 监听地址永远不该靠猜：直连裸端口失败时，这一行就是答案。
       console.log(`  ${label}: ${describeListenDecision(bind)}`);
       logStartupStage(`${label.toLowerCase()}-listening`, listenStartedAt);
       onSuccess();
-    });
+    };
+    const s = inherited ? server.listen(inherited, ready) : server.listen(port, bind.host, ready);
     // 2026-05-28: 给所有 listenWithRetry 的 server 统一应用 keepalive 超时,
     // 解决 nginx idle pool 比 Node 长导致的 stale-socket 50% 失败。
     applyKeepAliveTimings(s as http.Server);
@@ -6198,6 +6171,8 @@ ${masterUrl ? `<a class="btn" href="${escHtmlSafe(masterUrl)}" target="_blank" r
   }, { optional: true });
 } else {
   // ── Standalone or Scheduler mode: start dashboard + proxy ──
+  const bind = currentListenDecision();
+  const listener = await takeDashboard(path.join(config.repoRoot, 'cds'), bind.host, config.masterPort);
   listenWithRetry(app, config.masterPort, 'Dashboard', () => {
     // 只以 Dashboard 成功监听为交接终点，Worker、Executor 端口就绪不能代替主控。
     try { stateService.recordDaemonReady(); }
@@ -6213,7 +6188,11 @@ ${masterUrl ? `<a class="btn" href="${escHtmlSafe(masterUrl)}" target="_blank" r
     console.log(`  State store: ${stateStorageLabel()}`);
     console.log(`  Repo root:  ${config.repoRoot}`);
     console.log('');
-  }, { force: true, onServer: (server) => { dashboardHttpServer = server; } });
+  }, { force: true, handoff: { bind, listener }, onServer: (server) => {
+    dashboardHttpServer = server;
+    registerDashboard(server);
+    server.on('connection', socket => routeProbeTiming.accepted(socket));
+  } });
 
   // ── Bridge activity tracking ──
   bridgeService.onActivity((branchId, action) => {
@@ -6555,7 +6534,8 @@ ${masterUrl ? `<a class="btn" href="${escHtmlSafe(masterUrl)}" target="_blank" r
         return buildPreviewUrlForProject(previewHost, branch.branch, stateService.getProject(branch.projectId), branch.projectId).url;
       },
     },
-    config: uptimeConfigFromEnv(config.repoRoot),
+    config: uptimeConfig,
+    preparedHistory,
     logger: { warn: (m) => console.warn(m), info: (m) => console.log(m) },
     // 环境判定的结构性证据来源：地址指着一条分支预览的监控一律算分支预览，
     // 不管它自称什么。少了这一行，一条临时分支的监控只要 environment 填成
@@ -6972,17 +6952,29 @@ ${masterUrl ? `<a class="btn" href="${escHtmlSafe(masterUrl)}" target="_blank" r
       };
     });
   }
+  // 只有继承监听端口的主控需要先消化接管期间的请求。冷启动仍立即探测。
+  const monitorQueuedAt = performance.now();
+  const pendingMonitor = listener && uptimeMonitor.config.enabled
+    ? scheduleHandoffMonitor(uptimeMonitor.config.intervalMs, reason => {
+      serverDeps.onLocalDashboardReady = undefined;
+      logStartupStage(`uptime-handoff-${reason}`, monitorQueuedAt);
+      uptimeMonitor.start();
+    })
+    : undefined;
+  if (pendingMonitor) serverDeps.onLocalDashboardReady = pendingMonitor.ready;
   // 停止新增探测、等在途结果，再确认历史写链；不延长既有关键保存的3秒预算。
   resourceShutdownTasks.add(async () => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
+      pendingMonitor?.cancel();
       await Promise.race([uptimeMonitor.stop(), new Promise<never>((_, reject) => {
         timer = setTimeout(() => reject(new Error('uptime history flush timeout')), 3000);
       })]);
     } finally { if (timer) clearTimeout(timer); }
   });
-  uptimeMonitor.start();
+  if (!pendingMonitor) uptimeMonitor.start();
   console.log(
+    pendingMonitor ? '  Uptime: 等待本机深度检查完成后启动首轮巡检（最多 6 秒）' :
     uptimeMonitor.config.enabled
       ? `  Uptime: 存活监控已启动（间隔 ${Math.round(uptimeMonitor.config.intervalMs / 1000)}s，状态页 /status）`
       : `  Uptime: 存活监控已按 CDS_UPTIME_ENABLED=0 关闭`,

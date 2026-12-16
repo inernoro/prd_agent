@@ -5,39 +5,12 @@ import { copyableAskAnswer } from './askAnswerText';
 import type { AskMessage } from './askTypes';
 import './askAnswerFooter.css';
 
-function questionKey(question: string) {
-  return question.trim().replace(/\s+/g, ' ').replace(/[?？]+$/u, '').trim().toLocaleLowerCase();
-}
+import { contextualQuestions } from '../../context-ask/followUps';
 
-// 开场题库控制起手展示；续问另提供正文阅读任务，不假定页面存在某个事实。
-const PAGE_FOLLOWUPS = [
-  '请总结本页最重要的结论，并给出原文依据。',
-  '请展开解释刚才回答中的关键点，并引用相关原文。',
-  '本页有哪些限制条件、例外或尚未说明的地方？',
-  '请用表格梳理本页的主要内容及它们之间的关系。',
-  '请列出本页明确提出的行动建议，没有提到的请说明。',
-  '请区分本页已经确定的事实和计划中的内容。',
-];
-function nextQuestions(openingQuestions: string[], messages: AskMessage[]) {
-  const seen = new Set(messages.filter((message) => message.role === 'user').map((message) => questionKey(message.content)));
-  const result: string[] = [];
-  for (const question of [...openingQuestions, ...PAGE_FOLLOWUPS]) {
-    const text = question.trim();
-    const key = questionKey(text);
-    if (!key || seen.has(key)) continue;
-    seen.add(key);
-    result.push(text);
-    if (result.length === 3) break;
-  }
-  return result;
-}
-
-/** 最新成功回答的下一步：复制正文、再问一次或从本页题库继续。 */
-export function AskAnswerFooter({ answer, messages, openingQuestions, blocked, onAsk, onRate }: {
+export function AskAnswerFooter({ answer, messages, blocked, onAsk, onRate }: {
   answer: AskMessage;
   onRate?: (answerId: string, rating: number) => Promise<void>;
   messages: AskMessage[];
-  openingQuestions: string[];
   blocked: boolean;
   onAsk: (question: string) => void;
 }) {
@@ -53,7 +26,7 @@ export function AskAnswerFooter({ answer, messages, openingQuestions, blocked, o
   const [copying, setCopying] = useState(false);
   const [copied, setCopied] = useState(false);
   const lastQuestion = [...messages].reverse().find((message) => message.role === 'user')?.content;
-  const questions = nextQuestions(openingQuestions, messages);
+  const questions = contextualQuestions(answer, messages);
 
   const copy = async () => {
     if (copying) return;

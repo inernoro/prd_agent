@@ -188,6 +188,7 @@ describe('Branch Routes', () => {
     });
     it('仅传提交时自动查询并保存核验后的规范运行链接', async () => {
       const entry = seedClaim(); const original = globalThis.fetch;
+      const save = vi.spyOn(stateService, 'save');
       globalThis.fetch = vi.fn<typeof fetch>()
         .mockResolvedValueOnce(new Response(JSON.stringify({ workflow_runs: [{ ...run, id: 123 }] })))
         .mockResolvedValueOnce(new Response(JSON.stringify(run)));
@@ -197,7 +198,9 @@ describe('Branch Routes', () => {
         expect((result.body as any).patch.ciWorkflowRunUrl).toBe('https://github.com/acme/old-repo/actions/runs/123');
         expect(stateService.getBranch(entry.id)?.ciWorkflowRunUrl).toBe('https://github.com/acme/old-repo/actions/runs/123');
         expect(stateService.getBranch(entry.id)?.ciImageStatus).toBe('ready');
-      } finally { globalThis.fetch = original; }
+        expect(save).toHaveBeenCalledWith([{ kind: 'branches', id: entry.id }]);
+        expect(save).not.toHaveBeenCalledWith();
+      } finally { globalThis.fetch = original; save.mockRestore(); }
     });
     it('省略链接时不复用旧失败运行链接，而是查询同提交的新运行', async () => {
       const entry = seedClaim(); entry.ciWorkflowRunUrl = 'https://github.com/acme/old-repo/actions/runs/123'; entry.ciImageStatus = 'failed';
@@ -3819,8 +3822,14 @@ describe('Branch Routes', () => {
   describe('POST /api/branches/:id/stop', () => {
     it('should stop all services', async () => {
       await request(server, 'POST', '/api/branches', { branch: 'feature/test' });
+      const saves = vi.spyOn(stateService, 'save');
       const res = await request(server, 'POST', '/api/branches/feature-test/stop');
       expect(res.status).toBe(200);
+      expect(saves.mock.calls.every(([hints]) => hints?.length)).toBe(true);
+      expect(saves).toHaveBeenCalledWith([{ kind: 'branches', id: 'feature-test' }]);
+      expect(saves).toHaveBeenCalledWith([
+        { kind: 'branches', id: 'feature-test' }, { kind: 'projects', id: 'default' }, { kind: 'activityLogs' }, { kind: 'global' },
+      ]);
       expect(stateService.getBranch('feature-test')?.lastStopSource).toBe('user');
       expect(stateService.getBranch('feature-test')?.lastStopReason).toBe('用户手动停止');
       const operationActions = operationEvents
@@ -3839,8 +3848,14 @@ describe('Branch Routes', () => {
       stateService.addBranch(branch); await stateService.flush();
       mock.addResponsePatternFirst(/^docker stop stop-failed-api$/, () => ({ stdout: '', stderr: 'isolated daemon unavailable', exitCode: 1 }));
       mock.addResponsePatternFirst(/^docker inspect 'stop-failed-api'$/, () => ({ stdout: JSON.stringify([{ Id: 'a'.repeat(64), State: { Status: 'running', Running: true } }]), stderr: '', exitCode: 0 }));
+      const saves = vi.spyOn(stateService, 'save');
       const result = await request(server, 'POST', '/api/branches/stop-failed/stop');
       expect(result.status).toBe(503);
+      expect(saves.mock.calls.every(([hints]) => hints?.length)).toBe(true);
+      expect(saves).toHaveBeenCalledWith([{ kind: 'branches', id: 'stop-failed' }]);
+      expect(saves).toHaveBeenCalledWith([
+        { kind: 'branches', id: 'stop-failed' }, { kind: 'global' },
+      ]);
       expect(branch.status).toBe('error'); expect(branch.services.api.status).toBe('running');
       expect(branch.services.api.errorMessage).toContain('停止'); expect(branch.services.web.status).toBe('stopped');
       expect(branch.lastStoppedAt).toBeUndefined(); expect(branch.stopCount || 0).toBe(0);
@@ -3907,6 +3922,7 @@ describe('Branch Routes', () => {
       }) as typeof fetch;
 
       try {
+        const saves = vi.spyOn(stateService, 'save');
         const res = await request(
           server,
           'POST',
@@ -3916,6 +3932,11 @@ describe('Branch Routes', () => {
         );
 
         expect(res.status).toBe(200);
+        expect(saves.mock.calls.every(([hints]) => hints?.length)).toBe(true);
+        expect(saves).toHaveBeenCalledWith([{ kind: 'branches', id: 'remote-webhook-stop' }]);
+        expect(saves).toHaveBeenCalledWith([
+          { kind: 'branches', id: 'remote-webhook-stop' }, { kind: 'projects', id: 'default' }, { kind: 'activityLogs' },
+        ]);
         expect(fetchCalls[0]?.body?.trigger).toBe('webhook');
         expect(stateService.getBranch('remote-webhook-stop')?.lastStopSource).toBe('webhook');
         expect(stateService.getBranch('remote-webhook-stop')?.lastStopReason).toContain('GitHub webhook 触发停止');

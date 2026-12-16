@@ -26,6 +26,14 @@ function render(patch: Partial<ProjectSummary> = {}, canManageProjects = false):
 }
 
 describe('项目卡片保留运维信号与真实服务组成', () => {
+  it('共仓项目与普通项目卡片等高，不再额外显示同仓跳转行', () => {
+    const shared = render({ repoSharing: {
+      total: 2, unscoped: 0, headline: '同仓部署', level: 'ok', sharedInfra: [],
+      siblings: [{ id: base.id, name: base.name, scope: ['web/'] }, { id: 'cds-self', name: 'CDS Self', scope: ['cds/'] }],
+    } });
+    expect(shared).toBe(render());
+    expect(shared).not.toContain('同仓');
+  });
   it('CPU 合计超过单核仍显示真实数值与危险色，构建频率和环境不丢失', () => {
     const html = render();
     expect(html).toMatch(/cds-project-cpu text-bad/);

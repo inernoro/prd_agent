@@ -1,4 +1,4 @@
-.ask-answer-footer { margin-top: auto; padding-top: 18px; flex-shrink: 0; color: var(--text-muted); }
+.ask-answer-footer { margin-top: 0; padding-top: 12px; flex-shrink: 0; color: var(--text-muted); }
 .ask-answer-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 9px 0 6px; border-top: 1px solid var(--border-subtle); font-size: 11px; line-height: 1.5; }
 .ask-answer-complete { display: inline-flex; align-items: center; gap: 5px; color: var(--semantic-success-text); }
 .ask-answer-divider { height: 13px; width: 1px; background: var(--border-subtle); margin: 0 5px; }

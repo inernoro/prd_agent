@@ -5772,7 +5772,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
   }
   setAlarmIdentity(identity: import('./alarm-identity.js').AlarmIdentitySettings): void {
     this.state.alarmIdentity = structuredClone(identity);
-    this.save();
+    this.save(HINT_GLOBAL);
   }
   listAlarmChannels(): import('./alarm-route.js').AlarmChannelConfig[] {
     return [...(this.state.alarmChannels ?? [])];
@@ -5784,7 +5784,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     if (at >= 0) list[at] = next;
     else list.push(next);
     this.state.alarmChannels = list;
-    this.save();
+    this.save(HINT_GLOBAL);
   }
 
   removeAlarmChannel(id: string): boolean {
@@ -5801,7 +5801,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
         settings.overrides[targetId] = channelIds.filter(channelId => channelId !== id);
       }
     }
-    this.save();
+    this.save(HINT_GLOBAL);
     return true;
   }
 
@@ -5980,7 +5980,8 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       const overflow = entries.length - StateService.REMOVED_BRANCHES_CAP;
       for (let i = 0; i < overflow; i += 1) delete map[entries[i][0]];
     }
-    this.save();
+    // 写入和淘汰只修改全局文档中的 removedBranches，避免合并或删分支时复制全部部署记录。
+    this.save(HINT_GLOBAL);
   }
 
   /**
@@ -7059,7 +7060,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     meta.storage = 'local';
     meta.objectKey = null;
     this.state.acceptanceReports!.push(meta);
-    this.save();
+    this.save(HINT_GLOBAL);
     return meta;
   }
 
@@ -7076,7 +7077,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     // 正是这次要根除的形状。上传抛错就整个归档失败，让调用方知道没存上。
     await this.persistAcceptanceReportContent(meta, input.content);
     this.state.acceptanceReports!.push(meta);
-    this.save();
+    this.save(HINT_GLOBAL);
     return meta;
   }
 
@@ -7230,7 +7231,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       }
     }
     this.applyAcceptanceReportFieldUpdates(meta, updates);
-    this.save();
+    this.save(HINT_GLOBAL);
     return meta;
   }
 
@@ -7263,7 +7264,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       throw err;
     }
     this.applyAcceptanceReportFieldUpdates(meta, updates);
-    this.save();
+    this.save(HINT_GLOBAL);
     return meta;
   }
 
@@ -7350,7 +7351,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     if (!meta.shareToken) {
       meta.shareToken = crypto.randomBytes(16).toString('hex');
       meta.updatedAt = new Date().toISOString();
-      this.save();
+      this.save(HINT_GLOBAL);
     }
     return meta;
   }
@@ -7362,7 +7363,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     if (meta.shareToken) {
       meta.shareToken = null;
       meta.updatedAt = new Date().toISOString();
-      this.save();
+      this.save(HINT_GLOBAL);
     }
     return meta;
   }
@@ -7555,7 +7556,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     }
     const orphanKey = meta.objectKey || null;
     this.state.acceptanceReports = all.filter((r) => r.id !== id);
-    this.save();
+    this.save(HINT_GLOBAL);
     if (orphanKey) {
       /*
        * 顺序是有讲究的：**先删元数据，再删对象**，而且删对象不阻塞。
@@ -7594,7 +7595,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       meta.folderId = null;
     }
     meta.updatedAt = new Date().toISOString();
-    this.save();
+    this.save(HINT_GLOBAL);
     return meta;
   }
 
@@ -7633,7 +7634,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       createdAt: new Date().toISOString(),
     };
     this.state.reportFolders.push(folder);
-    this.save();
+    this.save(HINT_GLOBAL);
     return folder;
   }
 
@@ -7667,7 +7668,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     const folder = this.getReportFolder(id);
     if (!folder) return null;
     folder.name = name;
-    this.save();
+    this.save(HINT_GLOBAL);
     return folder;
   }
 
@@ -7689,7 +7690,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       if ((f.parentId || null) === id) f.parentId = target.parentId ?? null;
     }
     this.state.reportFolders = all.filter((f) => f.id !== id);
-    this.save();
+    this.save(HINT_GLOBAL);
     return true;
   }
 }

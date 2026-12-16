@@ -38,9 +38,9 @@ export function BranchDrawerSkeleton({ status }: { /** 父组件经 SSE 透传�
       {/* 页签条：同一张表、同一套类名，只是不可点 */}
       <nav className={DRAWER_TAB_NAV_CLASS} aria-hidden>
         {drawerTabs.map((tab, i) => (
-          <span key={tab.key} className={`${DRAWER_TAB_BUTTON_CLASS} ${i === 0 ? 'text-foreground' : 'text-muted-foreground'}`}>
+          <span key={tab.key} className={`${DRAWER_TAB_BUTTON_CLASS} ${i === 0 ? 'font-semibold text-foreground' : 'text-foreground/75'}`}>
             {tab.label}
-            {i === 0 ? <span className="absolute inset-x-2 bottom-0 h-px bg-primary" /> : null}
+            {i === 0 ? <span className="absolute inset-x-2 bottom-0 h-0.5 bg-primary" /> : null}
           </span>
         ))}
       </nav>

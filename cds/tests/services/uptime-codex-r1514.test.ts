@@ -495,6 +495,102 @@ describe('第三轮 P2 改归属项目后台账立刻同步', () => {
   });
 });
 
+describe('监控独立推进与结果归属', () => {
+  function held() {
+    let release!: () => void;
+    const wait = new Promise<void>(resolve => { release = resolve; });
+    return { wait, release };
+  }
+
+  it.each(['branch', 'custom'] as const)('%s 单项慢时，其余结果先可见，释放后全部恰好一次', async source => {
+    const hang = held();
+    const ids = Array.from({ length: 25 }, (_, i) => `unit-${i}`);
+    const seen = new Set<string>();
+    let active = 0, peak = 0;
+    const svc = makeMonitor({
+      config: { userViewEnabled: false },
+      branches: source === 'branch' ? ids.map(id => branch({ id })) : [],
+      monitors: source === 'custom' ? ids.map(id => customMonitor({ id })) : [],
+      probe: async target => {
+        const first = !seen.size;
+        seen.add(target.id);
+        peak = Math.max(++active, peak);
+        if (first) await hang.wait;
+        await Promise.resolve();
+        active--;
+        return { up: !first, code: first ? 503 : 200, ms: 10 };
+      },
+    });
+    const run = svc.runCycle();
+    try {
+      await new Promise<void>(resolve => setImmediate(resolve));
+      expect(peak).toBe(8);
+      expect(active).toBe(1);
+      expect(seen.size).toBe(ids.length);
+      expect(svc.getSummary(10).targets.filter(t => t.lastSample?.up)).toHaveLength(ids.length - 1);
+    } finally { hang.release(); await run; }
+    expect(svc.getSummary(10).targets.filter(t => t.lastSample?.up === false)).toHaveLength(1);
+    for (const id of seen) expect(svc.getRecord(id)?.samples).toHaveLength(1);
+  });
+
+  it('域名检查按分支共享，单域名未答不会阻塞其他分支，主通道总并发不超过 32', async () => {
+    const slow = held();
+    const branches = Array.from({ length: 68 }, (_, i) => branch({ id: `p-${i}` }));
+    branches[0].services.worker = { ...branches[0].services.api, profileId: 'worker', hostPort: 10002 };
+    let total = 0, peak = 0, direct = 0, peakDirect = 0;
+    const userViewProbe = vi.fn(async (url: string) => {
+      const bad = url === 'https://p-0.preview.test';
+      peak = Math.max(++total, peak);
+      if (bad) await slow.wait;
+      await Promise.resolve();
+      total--;
+      return { up: !bad, ms: 1, code: bad ? 502 : 200 };
+    });
+    const probe = vi.fn(async () => {
+      peak = Math.max(++total, peak);
+      peakDirect = Math.max(++direct, peakDirect);
+      await Promise.resolve();
+      total--; direct--;
+      return { up: true, ms: 1, code: 200 };
+    });
+    const svc = makeMonitor({ branches, probe, userViewProbe });
+    const run = svc.runCycle();
+    try {
+      await new Promise<void>(resolve => setImmediate(resolve));
+      expect(peak).toBe(32);
+      expect(peakDirect).toBe(8);
+      expect(userViewProbe).toHaveBeenCalledTimes(68);
+      expect(probe).toHaveBeenCalledTimes(67);
+      expect(svc.getSummary(10).targets.filter(t => t.lastSample?.up)).toHaveLength(67);
+      expect(svc.getRecord('p-0::api')?.lastSample).toBeNull();
+    } finally { slow.release(); await run; }
+    expect(userViewProbe).toHaveBeenCalledTimes(68);
+    expect(probe).toHaveBeenCalledTimes(69);
+    for (const key of ['api', 'worker']) expect(svc.getRecord(`p-0::${key}`)?.lastSample?.up).toBe(false);
+  });
+
+  it('已被看门狗替代的域名检查不再发出直连或覆盖新样本', async () => {
+    let clock = MIN;
+    const stale = held();
+    const probe = vi.fn(async () => ({ up: true, ms: 1, code: 200 }));
+    const svc = makeMonitor({
+      branches: [branch()], now: () => clock, probe,
+      userViewProbe: async () => {
+        const first = clock === MIN;
+        if (first) await stale.wait;
+        return { up: !first, ms: 3, code: first ? 502 : 200 };
+      },
+    });
+    const old = svc.runCycle();
+    await new Promise<void>(resolve => setImmediate(resolve));
+    clock += 4 * MIN;
+    try { await svc.runCycle(); } finally { stale.release(); await old; }
+    expect(probe).toHaveBeenCalledTimes(1);
+    expect(svc.getSummary(10).targets[0].lastSample?.up).toBe(true);
+    expect(svc.getRecord('proj-main::api')?.samples).toHaveLength(1);
+  });
+});
+
 describe('第四轮 P1 轮次预算', () => {
   it('用户视角：并发批次串行 await，超过预算后剩余分支标「本轮未探」且不折入主判定；直连探测照常全做', async () => {
     let now = MIN;

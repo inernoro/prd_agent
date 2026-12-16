@@ -59,6 +59,7 @@ import { ContainerStopUnconfirmedError, resolveEffectiveProfile, resolveDeployRe
 import { dockerRuntimeResourceFlags } from '../services/runtime-resource-limits.js';
 import { diskGuard } from '../services/disk-guard.js';
 import { createJanitorObservationRouter } from './janitor-observation.js';
+import { parkDashboard } from '../services/dashboard-handoff.js';
 import { createSelfUpdateCheckpoint, plannedMasterExitCode, prepareDetachedCdsRestart } from '../services/self-update-handoff.js';
 import { settleMemberAfterStop } from '../services/replica-stop.js';
 import { shellQuote } from '../services/sidecar/sidecar-deployer.js';
@@ -156,6 +157,7 @@ import {
 } from '../services/self-update-checkout.js';
 import {
   diagnoseSelfUpdateFailure,
+  SelfUpdateHandoffError,
   formatSelfUpdateFailureMessage,
   type SelfUpdateFailureStage,
 } from '../services/self-update-failure-diagnosis.js';
@@ -190,15 +192,16 @@ import { installSelfUpdateEventProjector } from '../services/self-update-event-p
 import { nodeModulesVolumePrefix } from '../util/node-modules-volume.js';
 import { analyzeChangeImpact, isWebOnlyChange } from '../services/change-impact-analyzer.js';
 import { computeBundleFreshness } from '../services/bundle-freshness.js';
-import { waitForFlushWithTimeout, type BoundedFlushResult } from '../services/bounded-flush.js';
+import { SELF_UPDATE_CHECKPOINT_TIMEOUT_MS, waitForSelfUpdateCheckpoint, waitForFlushWithTimeout, type BoundedFlushResult } from '../services/bounded-flush.js';
 import { readBundledCdsCliVersion } from '../services/cdscli-version.js';
 import { isFullCommitSha, shouldTryCdsPrebuilt } from '../services/cds-prebuilt.js';
 import { isPreviewInstance, profileHostsPreviewInstance } from '../services/preview-instance.js';
 import { buildPreviewMirror, findMirrorLeaks, replayPreviewMirrorSeries, writePreviewMirror } from '../services/preview-mirror.js';
 import { computeCdsInstanceId } from '../services/orphan-container-reaper.js';
-import { fetchCdsPrebuilt, ownedPrebuiltWebContainer } from '../services/cds-prebuilt-runtime.js';
+import { fetchCdsPrebuilt, ownedPrebuiltWebContainer, timePrebuilt, type PrebuiltTimings } from '../services/cds-prebuilt-runtime.js';
 import { preparePrebuiltImageClaim, verifyPrebuiltWorkflowRun } from '../services/prebuilt-image-claim.js';
 import { ProxyService } from '../services/proxy.js';
+import { saveBranchStop } from '../services/docker-lifecycle-state.js';
 import { archiveBranchContainerLogs } from '../services/container-log-archiver.js';
 import { normalizeLogText, type ServerEventLogSink } from '../services/server-event-log-store.js';
 import {
@@ -1122,7 +1125,17 @@ function createSelfUpdateTimingRecorder(startedAt: number) {
     ...timings,
     totalMs: Date.now() - startedAt,
   });
-  return { mark, merge, mergeValidation, snapshot };
+  const applyPrebuilt = async (input: Parameters<typeof tryApplyCdsPrebuiltForSelfUpdate>[0]) => {
+    const phases: PrebuiltTimings = {};
+    const started = performance.now();
+    try { return await tryApplyCdsPrebuiltForSelfUpdate(input, phases); }
+    finally {
+      // Keep partial results on fallback and rollback. These stages are included in prebuiltMs.
+      timings.prebuiltMs = Math.round(performance.now() - started);
+      timings.prebuilt = phases;
+    }
+  };
+  return { mark, merge, mergeValidation, snapshot, applyPrebuilt };
 }
 
 export async function validateBuildReadiness(
@@ -2038,6 +2051,7 @@ export function resolveSmokeScriptDir(): { dir: string; entry: string; exists: b
 
 export interface RouterDeps {
   subscribeBranchActivity?: (res: import('express').Response) => void;
+  subscribeOwnerCdsEvents?: (req: import('express').Request, res: import('express').Response) => void;
   sqlConsoleExecutor?: (options: SqlConsoleOptions) => Promise<SqlConsoleResult>;
   stateService: StateService;
   worktreeService: WorktreeService;
@@ -2274,10 +2288,10 @@ async function tryApplyCdsPrebuiltForSelfUpdate(input: {
   webOnly?: boolean;
   send: (step: string, status: string, title: string) => void;
   createCleanup: (stagingRoot: string) => MaintenanceArtifactCleanup;
-}): Promise<{ applied: boolean; reason?: string }> {
+}, phases: PrebuiltTimings): Promise<{ applied: boolean; reason?: string }> {
   const { shell, repoRoot, targetFullSha, send } = input;
   if (hasLocalWebBuildConfig(repoRoot)) return { applied: false, reason: '本机 Vite 配置需要本地构建' };
-  const repoFullName = await resolveSelfUpdatePrebuiltRepoFullName(shell, repoRoot);
+  const repoFullName = await timePrebuilt(phases, 'resolveMs', () => resolveSelfUpdatePrebuiltRepoFullName(shell, repoRoot));
   const decision = shouldTryCdsPrebuilt({
     enabled: selfUpdatePrebuiltEnabled(),
     repoFullName,
@@ -2291,6 +2305,7 @@ async function tryApplyCdsPrebuiltForSelfUpdate(input: {
   const cdsDir = path.join(repoRoot, 'cds');
   const stagingRoot = path.join(cdsDir, '.cds', `prebuilt-self-update-${Date.now()}`);
   const cleanup = input.createCleanup(stagingRoot);
+  const cleanStaging = () => timePrebuilt(phases, 'cleanupMs', () => cleanup.remove(stagingRoot));
   send('prebuilt', 'running', `正在拉取 CI 预构建产物 ${decision.imageRef}`);
   const fetched = await fetchCdsPrebuilt(
     {
@@ -2311,25 +2326,25 @@ async function tryApplyCdsPrebuiltForSelfUpdate(input: {
     decision.imageRef,
     targetFullSha,
     stagingRoot,
-    { pullTimeoutMs: 45_000, webOnly: input.webOnly },
+    { pullTimeoutMs: 45_000, webOnly: input.webOnly, timings: phases },
   );
   if (!fetched.ok || !fetched.webDistDir || (!input.webOnly && !fetched.distDir)) {
-    await cleanup.remove(stagingRoot);
+    await cleanStaging();
     return { applied: false, reason: fetched.reason || 'prebuilt fetch failed' };
   }
 
   const webValidation = validateWebDistCandidate(fetched.webDistDir);
   if (!input.webOnly && !fs.existsSync(path.join(fetched.distDir!, 'index.js'))) {
-    await cleanup.remove(stagingRoot);
+    await cleanStaging();
     return { applied: false, reason: 'prebuilt artifact missing dist/index.js' };
   }
   if (!webValidation.ok) {
-    await cleanup.remove(stagingRoot);
+    await cleanStaging();
     return { applied: false, reason: `prebuilt web artifact invalid: ${webValidation.error}` };
   }
 
   try {
-    const webInputKey = await readWebBuildInputKey(shell, repoRoot, targetFullSha);
+    const webInputKey = await timePrebuilt(phases, 'webInputMs', () => readWebBuildInputKey(shell, repoRoot, targetFullSha));
     if (webInputKey) {
       // The optional reuse marker is tied to the exact immutable revision in the manifest.
       await fs.promises.writeFile(path.join(fetched.webDistDir, '.web-input-sha'), webInputKey + '\n').catch(() => undefined);
@@ -2342,11 +2357,11 @@ async function tryApplyCdsPrebuiltForSelfUpdate(input: {
     if (input.webOnly) {
       const stamp = await fs.promises.readFile(path.join(fetched.webDistDir, '.build-sha'), 'utf8');
       if (stamp.trim() !== targetFullSha) return { applied: false, reason: '预构建前端提交与目标不一致' };
-      await replaceDirectoriesAtomically([webSwap], cleanup);
+      await timePrebuilt(phases, 'swapMs', () => replaceDirectoriesAtomically([webSwap], cleanup));
     } else {
-      await replaceDirectoriesAtomically([
+      await timePrebuilt(phases, 'swapMs', () => replaceDirectoriesAtomically([
         { currentPath: path.join(cdsDir, 'dist'), nextPath: fetched.distDir! }, webSwap,
-      ], cleanup);
+      ], cleanup));
       try { fs.writeFileSync(path.join(cdsDir, 'dist', '.build-sha'), `${targetFullSha}\n`); } catch { /* ignore */ }
       try { fs.writeFileSync(path.join(cdsDir, 'web', 'dist', '.build-sha'), `${targetFullSha}\n`); } catch { /* ignore */ }
     }
@@ -2356,7 +2371,7 @@ async function tryApplyCdsPrebuiltForSelfUpdate(input: {
     cleanup.assertActive();
     return { applied: false, reason: `prebuilt atomic replace failed: ${(err as Error).message}` };
   } finally {
-    await cleanup.remove(stagingRoot);
+    await cleanStaging();
   }
 }
 
@@ -2673,9 +2688,8 @@ export function createBranchRouter(deps: RouterDeps): Router {
     });
     context.onSafeToRestart();
     selfMaintenance.setPhase(maintenanceOwner, 'flush');
-    const result = await waitForFlushWithTimeout(
+    const result = await waitForSelfUpdateCheckpoint(
       () => stateService.flush(),
-      SELF_UPDATE_STATE_FLUSH_TIMEOUT_MS,
       (err) => {
         serverEventLogStore?.record({
           category: 'system',
@@ -2685,7 +2699,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
           message: `self-update state flush failed before restart: ${(err as Error).message}`,
           details: {
             ...context,
-            timeoutMs: SELF_UPDATE_STATE_FLUSH_TIMEOUT_MS,
+            timeoutMs: SELF_UPDATE_CHECKPOINT_TIMEOUT_MS,
           },
           error: { message: (err as Error).message },
         });
@@ -2701,7 +2715,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
         message: 'self-update state flush timed out before restart; restart must be cancelled',
         details: {
           ...context,
-          timeoutMs: SELF_UPDATE_STATE_FLUSH_TIMEOUT_MS,
+          timeoutMs: SELF_UPDATE_CHECKPOINT_TIMEOUT_MS,
         },
       });
     }
@@ -2713,7 +2727,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
     source: 'api.self-update' | 'api.self-force-sync' | 'api.self-restart';
     maintenanceOwner: SelfMaintenanceOwner;
     delayMs?: number;
-    preserveQueued?: boolean;
+    flushResult: BoundedFlushResult;
     rollback?: () => Promise<void>;
   }): Promise<void> {
       selfMaintenance.setPhase(input.maintenanceOwner, 'handoff');
@@ -2761,25 +2775,32 @@ export function createBranchRouter(deps: RouterDeps): Router {
         try { permit = prepareDetachedCdsRestart(spawn, cdsDir, { ...process.env }, stdio); }
         catch (error) { safely('spawn-error', () => fs.appendFileSync(errorLogPath, `spawn error: ${(error as Error).message}\n`)); }
         // 已知保存失败或没有子进程时，旧服务继续运行，不能先破坏其部署任务。
-        if (input.preserveQueued !== true || !permit?.hasChildPid) {
-          throw new Error('CDS 重启未获可靠交接许可，已取消更新与重启。请检查状态存储及重启脚本后重试。');
+        if (input.flushResult !== 'flushed') {
+          throw new SelfUpdateHandoffError(input.flushResult === 'timeout'
+            ? 'self_update_checkpoint_timeout' : 'self_update_checkpoint_failed');
         }
+        if (!permit?.hasChildPid) throw new SelfUpdateHandoffError('self_update_restart_unavailable');
         if (branchOperationCoordinator && !branchOperationCoordinator.isQuiescentForRestart()) {
           throw new Error('CDS 重启未获可靠交接许可：检测到新的在途分支操作，已取消更新与重启。请等待该操作结束后重试。');
         }
         operationsInterrupted = Boolean(branchOperationCoordinator);
         branchOperationCoordinator?.interruptAll(
           `CDS restart requested by ${input.source}`, input.source,
-          { normalShutdown: input.preserveQueued === true && permit?.hasChildPid === true },
+          { normalShutdown: input.flushResult === 'flushed' && permit?.hasChildPid === true },
         );
         const saved = await waitForFlushWithTimeout(() => stateService.flush(), Math.max(0, deadline - Date.now()));
-        if (saved !== 'flushed' || input.preserveQueued !== true || !permit?.hasChildPid) {
-          throw new Error('CDS 重启未获可靠交接许可，已取消更新与重启。请检查状态存储及重启脚本后重试。');
+        if (saved !== 'flushed' || input.flushResult !== 'flushed' || !permit?.hasChildPid) {
+          if (saved !== 'flushed') {
+            throw new SelfUpdateHandoffError(saved === 'timeout'
+              ? 'self_update_final_flush_timeout' : 'self_update_final_flush_failed');
+          }
+          throw new SelfUpdateHandoffError('self_update_restart_unavailable');
         }
         if (branchOperationCoordinator && !branchOperationCoordinator.isQuiescentForRestart()) {
           throw new Error('CDS 重启最终保存期间出现新的在途分支操作，已取消重启并保留原操作资格。请等待该操作结束后重试。');
         }
         await permit.release();
+        parkDashboard(cdsDir);
         // 原一秒退出期限从本次launch开始计算；不串联新的等待预算。
         setTimeout(() => process.exit(plannedMasterExitCode(input.source)), Math.max(0, deadline - Date.now()));
         setTimeout(() => {
@@ -5715,6 +5736,9 @@ export function createBranchRouter(deps: RouterDeps): Router {
       safeSend('snapshot', { branches: snapshot.map(branch => branchForHumanView(req, branchForView(branch))),
         projectId: projectFilter || undefined, ts: nowIso(), ...(activity ? { activity: true } : {}) });
     });
+    // Subscribe before replay so the owner can retire the dedicated connection
+    // on the first self.status, even when the activity buffer is full.
+    if (activity && req.query.consoleEvents === '1') deps.subscribeOwnerCdsEvents?.(req, res);
     activity?.(res);
 
     // Subscribe to the 'any' channel so we get one envelope per emit
@@ -13813,7 +13837,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
 
     if (!dryRun) {
       stateService.updateBranchGithubMeta(id, plan.patch);
-      stateService.save();
+      stateService.save([{ kind: 'branches', id }]);
       branchEvents.emitEvent({
         type: 'branch.updated',
         payload: {
@@ -16841,7 +16865,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
             svc.status = 'stopping';
           }
         }
-        stateService.save();
+        stateService.save([{ kind: 'branches', id: entry.id }]);
         const upstreamUrl = `http://${remoteExecutor.host}:${remoteExecutor.port}/exec/stop`;
         const upstream = await fetch(upstreamUrl, {
           method: 'POST',
@@ -16884,7 +16908,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
           actor: resolveActorForActivity(req),
           note: entry.lastStopReason,
         });
-        stateService.save();
+        saveBranchStop(stateService, entry, 'remote-stop');
         await stateService.flush();
         assertBranchOperationCurrent(branchOperationLease, 'remote-stop-confirmation');
         res.json({ message: `已请求执行器 ${remoteExecutor.id} 停止所有服务` });
@@ -16908,7 +16932,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
           svc.status = 'stopping';
         }
       }
-      stateService.save();
+      stateService.save([{ kind: 'branches', id: entry.id }]);
 
       const failedServices: string[] = [];
       // Actually stop containers
@@ -17010,7 +17034,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
       if (failedServices.length > 0) {
         branchOperationFinalStatus = 'failed';
         entry.status = 'error';
-        stateService.save();
+        stateService.save([{ kind: 'branches', id: entry.id }, { kind: 'global' }]);
         await stateService.flush();
         assertBranchOperationCurrent(branchOperationLease, 'failed-stop-confirmation');
         res.status(503).json({ error: '部分服务停止结果未确认，请查看服务状态并重试', failedServices });
@@ -17031,7 +17055,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
         actor: resolveActorForActivity(req),
         note: stopAttribution.reason,
       });
-      stateService.save();
+      saveBranchStop(stateService, entry, 'local-stop');
       await stateService.flush();
       assertBranchOperationCurrent(branchOperationLease, 'local-stop-confirmation');
       res.json({ message: '所有服务已停止' });
@@ -25697,7 +25721,7 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
         },
       }, maintenanceOwner);
       await scheduleDetachedCdsRestart({ branchLabel: branch, source: 'api.self-restart', delayMs: 500,
-        maintenanceOwner, preserveQueued: restartFlush === 'flushed' });
+        maintenanceOwner, flushResult: restartFlush });
       sendSSE(res, 'step', {
         step: 'restart',
         status: 'running',
@@ -25721,13 +25745,15 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
       } else {
         stateService.recordSelfUpdate({ ts: new Date().toISOString(), branch, fromSha: fullSha.slice(0, 8),
           toSha: fullSha.slice(0, 8), trigger: 'manual', status: 'failed', durationMs: Date.now() - startedAt,
-          actor, updateMode: 'restart-only', error: (err as Error).message });
+          actor, updateMode: 'restart-only', error: (err as Error).message,
+          ...(err instanceof SelfUpdateHandoffError ? { failure: err.diagnosis } : {}) });
       }
       stateService.clearSelfUpdateActive();
       commitSelfRestartState(true);
       sendSSE(res, 'error', {
-        code: err instanceof SelfUpdateRestartBlockedError ? err.code : 'self_restart_failed',
+        code: err instanceof SelfUpdateRestartBlockedError || err instanceof SelfUpdateHandoffError ? err.code : 'self_restart_failed',
         message: (err as Error).message,
+        ...(err instanceof SelfUpdateHandoffError ? err.diagnosis : {}),
       });
       res.end();
     } finally {
@@ -26313,12 +26339,10 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
       if (!forceMode && suDiffOk && isWebOnlyChange(suImpact, suChangedPaths)) {
         send('analyze', 'done', `本次改动 ${suChangedPaths.length} 文件全部在 cds/web/src/** — 走零停机前端更新路径(跳过 validate / 后端 build / systemd 重启)`);
         try {
-          const started = Date.now();
-          const prebuilt = await tryApplyCdsPrebuiltForSelfUpdate({
+          const prebuilt = await timingRecorder.applyPrebuilt({
             shell, repoRoot, targetFullSha: newFullHead, webOnly: true, send,
             createCleanup: stagingRoot => maintenanceArtifactCleanup(maintenanceOwner, 'prebuilt', stagingRoot),
           });
-          timingRecorder.merge({ prebuiltMs: Date.now() - started });
           if (prebuilt.applied) {
             timingRecorder.merge({ webBuildSkipped: true, webBuildReason: 'verified-prebuilt' });
           } else {
@@ -26361,15 +26385,13 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
       let updateMode: 'restart' | 'prebuilt' = 'restart';
       let prebuiltApplied = false;
       if (!forceMode) {
-        const prebuiltStart = Date.now();
-        const prebuilt = await tryApplyCdsPrebuiltForSelfUpdate({
+        const prebuilt = await timingRecorder.applyPrebuilt({
           shell,
           repoRoot,
           targetFullSha: newFullHead,
           send,
           createCleanup: stagingRoot => maintenanceArtifactCleanup(maintenanceOwner, 'prebuilt', stagingRoot),
         });
-        timingRecorder.merge({ prebuiltMs: Date.now() - prebuiltStart });
         if (prebuilt.applied) {
           prebuiltApplied = true;
           updateMode = 'prebuilt';
@@ -26628,7 +26650,7 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
         },
       }, maintenanceOwner);
       await scheduleDetachedCdsRestart({ branchLabel: branch || '', source: 'api.self-update', delayMs: 500,
-        maintenanceOwner, preserveQueued: restartFlush === 'flushed', rollback: rollbackCheckpoint });
+        maintenanceOwner, flushResult: restartFlush, rollback: rollbackCheckpoint });
       keepUpdate = true;
 
       // Step 4: restart CDS via detached process
@@ -26659,6 +26681,11 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
     } catch (err) {
       if (err === targetUnconfirmed) {
         failWith('gate', { code: 'self_update_target_unconfirmed', message: targetUnconfirmed.message });
+        return;
+      }
+      if (err instanceof SelfUpdateHandoffError) {
+        if (!res.writableEnded) failWith('restart', { code: err.code, raw: err.message });
+        else recordFailure(err.diagnosis.cause, err.diagnosis);
         return;
       }
       if (err instanceof SelfUpdateRestartBlockedError) {
@@ -27620,7 +27647,7 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
         },
       }, maintenanceOwner);
       await scheduleDetachedCdsRestart({ branchLabel: target, source: 'api.self-force-sync',
-        maintenanceOwner, preserveQueued: restartFlush === 'flushed', rollback: rollbackCheckpoint });
+        maintenanceOwner, flushResult: restartFlush, rollback: rollbackCheckpoint });
       keepUpdate = true;
 
       // * 2026-05-06 双模式 self-update 出口:
@@ -27647,6 +27674,11 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
       res.end();
 
     } catch (err) {
+      if (err instanceof SelfUpdateHandoffError) {
+        if (!res.writableEnded) failWith('restart', { code: err.code, raw: err.message });
+        else recordFailure(err.diagnosis.cause, err.diagnosis);
+        return;
+      }
       if (err instanceof SelfUpdateRestartBlockedError) {
         failWith('restart-drain', { code: err.code, message: err.message,
           raw: err.remaining.join(', '), extra: { pendingRuns: err.remaining, waitedMs: err.waitedMs } });
@@ -27906,10 +27938,9 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
     const runningContainers = nodes.reduce((sum, n) => sum + (n.runningContainers ?? n.branches.length), 0);
 
     await schedulerService?.refreshMemoryCapacity();
-    const snap = schedulerService?.getSnapshot();
+    const snap = schedulerService?.getHealthSummary();
     const scheduler = snap
-      ? { wired: true, enabled: snap.enabled, maxHotBranches: snap.config.maxHotBranches, idleTTLSeconds: snap.config.idleTTLSeconds,
-        hotCount: snap.hot.length, memoryCapacity: snap.memoryCapacity }
+      ? { wired: true, ...snap }
       : { wired: false, enabled: false, maxHotBranches: 0, idleTTLSeconds: 0, hotCount: 0 };
 
     const projects = stateService.getState().projects || [];

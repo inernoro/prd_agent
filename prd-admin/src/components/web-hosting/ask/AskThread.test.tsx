@@ -13,7 +13,7 @@ const onPick = vi.fn();
 const answer = '风险评分包含三个维度。[^1]\n\n[^1]: 风险分、置信度、业务价值。';
 const messages: AskMessage[] = [
   { id: 'u1', role: 'user', content: '风险评分由哪些维度组成？' },
-  { id: 'a1', role: 'assistant', content: answer, streaming: false },
+  { id: 'a1', role: 'assistant', content: answer, streaming: false, followUps: ['风险评分由哪些维度组成?', '风控以外的活动预算是多少？', '风险评分的维度如何比较？', '风险评分的维度如何比较?', '三个维度的权重相同吗？', '哪个维度影响风险评分？'] },
 ];
 const questions = ['风险评分由哪些维度组成?', '怎么分层处理风险？', '怎么分层处理风险?', '规则如何降级？', '有哪些例外？', '谁负责审核？'];
 const props: ComponentProps<typeof AskThread> = {
@@ -36,9 +36,9 @@ describe('回答完成后的操作与本页续问', () => {
     render();
     expect(footer()?.textContent).toContain('回答完成');
     const picks = container.querySelectorAll<HTMLButtonElement>('.ask-answer-followup');
-    expect([...picks].map((pick) => pick.textContent)).toEqual(['怎么分层处理风险？', '规则如何降级？', '有哪些例外？']);
+    expect([...picks].map((pick) => pick.textContent)).toEqual(['风险评分的维度如何比较？', '三个维度的权重相同吗？', '哪个维度影响风险评分？']);
     act(() => picks[1].click());
-    expect(onPick).toHaveBeenCalledWith('规则如何降级？');
+    expect(onPick).toHaveBeenCalledWith('三个维度的权重相同吗？');
     act(() => button('再问一次').click());
     expect(onPick).toHaveBeenLastCalledWith(messages[0].content);
   });
@@ -76,7 +76,7 @@ describe('回答完成后的操作与本页续问', () => {
     expect(footer()).toBeNull();
   });
 
-  it('无题库或分享未选开场问题时仍提供三个本页续问；只保留最新完成区', () => {
+  it('开场题不影响本轮推荐，下一轮没有推荐时不补题或保留旧问题', () => {
     render({ openingQuestions: [] });
     expect(footer()).not.toBeNull();
     expect(container.querySelectorAll('.ask-answer-followup')).toHaveLength(3);
@@ -84,7 +84,7 @@ describe('回答完成后的操作与本页续问', () => {
     expect(container.querySelectorAll('.ask-answer-followup')).toHaveLength(3);
     render({ messages: [...messages, { id: 'u2', role: 'user', content: '规则如何降级？' }, { id: 'a2', role: 'assistant', content: '新回答' }] });
     expect(container.querySelectorAll('.ask-answer-footer')).toHaveLength(1);
-    expect(container.querySelector('.ask-answer-next')?.textContent).not.toContain('规则如何降级？');
+    expect(container.querySelector('.ask-answer-next')).toBeNull();
     act(() => button('再问一次').click());
     expect(onPick).toHaveBeenLastCalledWith('规则如何降级？');
   });

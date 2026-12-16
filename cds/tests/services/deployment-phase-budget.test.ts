@@ -297,6 +297,21 @@ describe('部署阶段容量准入', () => {
 
 describe('重启后的部署内存预留', () => {
   const id = 'a'.repeat(64);
+  it('仅为确有未决创建预约的分支解析配置，多条预约共享一次解析', async () => {
+    const {branch,budget}=fixture('running');
+    const empty={...branch,id:'idle',services:{}};
+    const busy={...branch,services:{...branch.services,
+      api:{...branch.services.web,containerName:'api',profileId:'api'}}};
+    let count=0;
+    const result=await restoreDeploymentMemoryReservations([empty,busy],owner=>{
+      expect(owner.id).toBe(branch.id);
+      count++;
+      return [];
+    },{budget});
+    expect(count).toBe(1);
+    expect(result.retained).toBe(2);
+    expect(budget.memorySnapshot()).toHaveLength(2);
+  });
   function fixture(status: string, receipt: Record<string, unknown> = {}) {
     const branch = { id: 'branch', projectId: 'project', services: { web: {
       profileId: 'web', containerName: 'old-web', containerId: id, creationIssued: true,
@@ -358,6 +373,39 @@ describe('重启后的部署内存预留', () => {
     expect(f.shell.commands).toHaveLength(9);
     expect(result).toEqual({ confirmedFinished: 560, retained: 2 });
     expect(f.budget.memorySnapshot().map(item => item.key)).toEqual(['web-1', 'web-560']);
+  });
+
+  it.each([false, true])('启动盘点最多并发两批，等在途回执且故障后不再派发（失败 %s）', async fail => {
+    const { branch, budget } = fixture('exited');
+    const web = branch.services.web;
+    branch.services = {};
+    for (let i = 1; i <= 130; i++) {
+      const name = 'web-' + i;
+      branch.services[name] = { ...web, profileId: name, containerName: name, containerId: i.toString(16).padStart(64, '0') };
+    }
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    const seen: string[][] = [];
+    let settled = false;
+    const recovery = restoreDeploymentMemoryReservations([branch], () => [], { budget, shell: {
+      async exec(command, options) {
+        expect(options?.executionLane).toBe('observation');
+        const ids = command.match(/\b[a-f0-9]{64}\b/g)!;
+        seen.push(ids);
+        if (seen.length === 1) await held;
+        else if (fail) throw new Error('docker unavailable');
+        return { exitCode: 1, stdout: '', stderr: ids.map(key => 'Error: No such object: ' + key).join('\n') };
+      },
+    } }).then(result => { settled = true; return result; });
+    await new Promise<void>(resolve => setImmediate(resolve));
+    expect(seen.map(batch => batch.length)).toEqual([64, 64]);
+    expect(settled).toBe(false);
+    release();
+    expect(await recovery).toEqual(fail ? { confirmedFinished: 64, retained: 66 } : { confirmedFinished: 130, retained: 0 });
+    expect(seen.map(batch => batch.length)).toEqual(fail ? [64, 64] : [64, 64, 2]);
+    expect(new Set(seen.flat()).size).toBe(fail ? 128 : 130);
+    expect(budget.memorySnapshot().map(row => row.key)).toEqual(fail
+      ? Array.from({ length: 66 }, (_, i) => 'web-' + (65 + i)) : []);
   });
 
   it.each(['daemon error', 'conflicting receipt', 'prefixed error'])('缺席证据不明确时保留预约 (%s)', async kind => {

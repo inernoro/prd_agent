@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { resolveOutgoingTarget } from '../ReprocessChatDrawer';
 import type { ToolboxItem } from '@/services/real/aiToolbox';
+import type { ReprocessAgent } from '@/services/contracts/documentStore';
 
 /**
  * 「不必先挑智能体」这件事本身的判据。
@@ -8,7 +9,7 @@ import type { ToolboxItem } from '@/services/real/aiToolbox';
  * 它决定这句话发给谁——发错人不会报错、不会红，只会安静地交给另一个智能体，
  * 或者把用户拦在一句「请先选择智能体」后面。所以必须逐格断言，不能靠点一遍。
  *
- * 优先级契约：开头的 @ 指派 > 当前收件人 > 通用体（可用时）> 拦下并说清为什么。
+ * 优先级契约：开头的 @ 指派 > 当前收件人 > 通用体 > 获授权的文档问答 > 拦下并说清为什么。
  */
 describe('resolveOutgoingTarget', () => {
   const items = [
@@ -61,7 +62,25 @@ describe('resolveOutgoingTarget', () => {
     expect(r.mentioned).toBe(false);
   });
 
-  it('通用体不可用且没选：这时才要求手动挑，且理由是运行时不可用', () => {
+  it('通用体不可用时，有权限的读者可以直接提问，手选技能优先', () => {
+    const params = { ...base, input: '依据是什么？', generalAvailable: false, documentChatAvailable: true };
+    expect(resolveOutgoingTarget(params).target).toEqual({ kind: 'document' });
+    expect(resolveOutgoingTarget({ ...params, generalAvailable: true }).target).toEqual({ kind: 'general' });
+    const active = { kind: 'toolbox' as const, item: items[1] };
+    expect(resolveOutgoingTarget({ ...params, active }).target).toEqual(active);
+  });
+
+  it('支持 @ 快捷技能，名称有前缀重合时匹配最长名称，单独 @ 不会发送', () => {
+    const agent = { key: 'review', label: '视觉创作评审' } as ReprocessAgent;
+    const params = { ...base, active: { kind: 'document' as const }, kbAgents: [agent] };
+    const r = resolveOutgoingTarget({ ...params, input: '@视觉创作评审 看看可读性' });
+    expect(r.target).toEqual({ kind: 'kbAgent', agent });
+    expect(r.text).toBe('看看可读性');
+    expect(r.mentioned).toBe(true);
+    expect(resolveOutgoingTarget({ ...params, input: '@视觉创作评审' }).blocked).toBe('mention-without-instruction');
+  });
+
+  it('通用体和文档问答都不可用且没选时才要求手动挑', () => {
     const r = resolveOutgoingTarget({
       ...base,
       input: '帮我理一下',
