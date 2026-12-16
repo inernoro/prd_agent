@@ -10,6 +10,7 @@ import {
   Bell,
   BookOpen,
   Bot,
+  Box,
   Bug,
   Building2,
   Camera,
@@ -20,15 +21,17 @@ import {
   CircleAlert,
   CircleDollarSign,
   Clock,
+  Code2,
   Columns2,
   Contrast,
   Copy,
-  Database,
   FileClock,
   FileText,
+  FolderGit2,
   Gauge,
   GitBranch,
   GitCompare,
+  Github,
   Headphones,
   HelpCircle,
   Home,
@@ -45,6 +48,7 @@ import {
   MessageSquare,
   Minus,
   Moon,
+  MoreHorizontal,
   Package,
   PanelLeftClose,
   Plus,
@@ -612,23 +616,106 @@ function frameworkBrandStyle(profile: DesignFrameworkProfile): CSSProperties {
   const n1 = profile.palettes.neutral[1]?.lightHex;
   const n2 = profile.palettes.neutral[2]?.lightHex;
   const n3 = profile.palettes.neutral[3]?.lightHex;
+  const n4 = profile.palettes.neutral[4]?.lightHex;
+  const n5 = profile.palettes.neutral[5]?.lightHex;
+  const n6 = profile.palettes.neutral[6]?.lightHex;
   const sOk = profile.palettes.semantic[0]?.lightHex;
   const sWarn = profile.palettes.semantic[1]?.lightHex;
   const sDanger = profile.palettes.semantic[2]?.lightHex;
+  const onBrand = profile.systemKey === 'cds' ? 'rgb(16, 19, 25)' : 'rgb(255, 255, 255)';
 
   return {
     ...(p0 ? { '--fw-brand': p0 } : {}),
     ...(p1 ? { '--fw-brand-active': p1 } : {}),
     ...(p3 ? { '--fw-brand-soft': p3 } : {}),
     ...(p2 ? { '--fw-accent': p2 } : {}),
+    '--fw-on-brand': onBrand,
     ...(n0 ? { '--fw-stage-bg': n0 } : {}),
     ...(n1 ? { '--fw-stage-card': n1 } : {}),
     ...(n2 ? { '--fw-stage-line': n2 } : {}),
     ...(n3 ? { '--fw-stage-line-strong': n3 } : {}),
+    ...(n4 ? { '--fw-stage-ink': n4 } : {}),
+    ...(n5 ? { '--fw-stage-sub': n5 } : {}),
+    ...(n6 ? { '--fw-stage-muted': n6 } : {}),
     ...(sOk ? { '--fw-ok': sOk } : {}),
     ...(sWarn ? { '--fw-warn': sWarn } : {}),
     ...(sDanger ? { '--fw-danger': sDanger } : {}),
   } as CSSProperties;
+}
+
+function CdsTechGlyph({ kind }: { kind: string }) {
+  switch (kind) {
+    case 'dotnet':
+      return (
+        <svg viewBox="0 0 24 24" className="fw2-cds-tech-svg" aria-hidden="true">
+          <circle cx="5.2" cy="15.8" r="1.9" fill="rgb(19, 132, 200)" />
+          <path d="M9.4 17.5V7.2h2.2l4.8 6.8V7.2h2.2v10.3h-2.1l-4.9-6.9v6.9H9.4Z" fill="rgb(19, 132, 200)" />
+        </svg>
+      );
+    case 'node':
+      return (
+        <svg viewBox="0 0 24 24" className="fw2-cds-tech-svg" aria-hidden="true">
+          <path d="M12 2.4 20.3 7.2v9.6L12 21.6 3.7 16.8V7.2L12 2.4Z" fill="rgb(83, 158, 67)" />
+          <path d="M9.3 15.2V8.8h1.7l3.7 4.5V8.8h1.6v6.4h-1.6l-3.8-4.6v4.6H9.3Z" fill="rgb(255, 255, 255)" opacity="0.92" />
+        </svg>
+      );
+    case 'mongo':
+      return (
+        <svg viewBox="0 0 24 24" className="fw2-cds-tech-svg" aria-hidden="true">
+          <path d="M12 2.5c3.5 3.6 5.2 7 5.2 10.6 0 3.3-2 5.9-4.7 7.1l-.5 1.8-.5-1.8C8.8 19 6.8 16.4 6.8 13.1 6.8 9.5 8.5 6.1 12 2.5Z" fill="rgb(71, 162, 72)" />
+          <path d="M12 4.4v15.4" stroke="rgb(184, 230, 180)" strokeWidth="1.2" />
+        </svg>
+      );
+    case 'redis':
+      return (
+        <svg viewBox="0 0 24 24" className="fw2-cds-tech-svg" aria-hidden="true">
+          <path d="M12 13.8 3.2 17l8.8 3.5L20.8 17 12 13.8Z" fill="rgb(164, 30, 22)" />
+          <path d="M12 9.4 3.2 12.6 12 16l8.8-3.4L12 9.4Z" fill="rgb(196, 36, 26)" />
+          <path d="M12 4.8 3.2 8l8.8 3.4L20.8 8 12 4.8Z" fill="rgb(220, 56, 44)" />
+        </svg>
+      );
+    case 'python':
+      return (
+        <svg viewBox="0 0 24 24" className="fw2-cds-tech-svg" aria-hidden="true">
+          <path d="M11.8 3c-3.8 0-3.6 1.7-3.6 1.7v2h3.7v.7H6.6S3.8 7.1 3.8 11c0 3.9 2.4 3.8 2.4 3.8h1.5v-2.1s-.1-2.4 2.4-2.4h3.9s2.2 0 2.2-2.1V4.9S16.5 3 11.8 3Z" fill="rgb(55, 118, 171)" />
+          <path d="M12.2 21c3.8 0 3.6-1.7 3.6-1.7v-2h-3.7v-.7h5.3s2.8.3 2.8-3.6c0-3.9-2.4-3.8-2.4-3.8h-1.5v2.1s.1 2.4-2.4 2.4h-3.9s-2.2 0-2.2 2.1v3.3S7.5 21 12.2 21Z" fill="rgb(255, 202, 40)" />
+        </svg>
+      );
+    case 'postgres':
+      return (
+        <svg viewBox="0 0 24 24" className="fw2-cds-tech-svg" aria-hidden="true">
+          <rect x="3.5" y="3.5" width="17" height="17" rx="4.5" fill="rgb(51, 103, 145)" />
+          <path d="M8.5 16.5V7.8h3.7c2 0 3.3 1.1 3.3 2.8 0 1.8-1.3 2.9-3.3 2.9h-1.7v3H8.5Zm2-4.7h1.5c.9 0 1.5-.4 1.5-1.2 0-.7-.6-1.1-1.5-1.1h-1.5v2.3Z" fill="rgb(255, 255, 255)" />
+        </svg>
+      );
+    case 'java':
+      return (
+        <svg viewBox="0 0 24 24" className="fw2-cds-tech-svg" aria-hidden="true">
+          <path d="M13.2 4.2c1.2 1.5-1.5 2.7-1.1 4.2.3 1 1.8 1.5 1.1 2.9-.8-.6-2.3-1.3-2-2.7.2-1.2 2.1-2.2 2-4.4Z" fill="rgb(231, 111, 0)" />
+          <path d="M7.2 13.5h9.2c0 2.3-1.8 3.8-4.6 3.8s-4.6-1.5-4.6-3.8Z" fill="rgb(83, 130, 161)" />
+          <path d="M6 19.1h11.6" stroke="rgb(83, 130, 161)" strokeWidth="1.6" strokeLinecap="round" />
+        </svg>
+      );
+    case 'mysql':
+      return (
+        <svg viewBox="0 0 24 24" className="fw2-cds-tech-svg" aria-hidden="true">
+          <path
+            d="M5.5 17.4c.7-5.3 4.1-10.2 9.8-11.8-1.3 2.6-1.4 5-.2 7.2 1.5.5 2.8 1.4 3.6 2.8-2.5-.4-4.3.2-5.5 1.8-1.6-1.8-4.2-2-7.7 0Z"
+            fill="rgb(0, 117, 143)"
+          />
+          <circle cx="13.2" cy="9.4" r="0.8" fill="rgb(255, 255, 255)" />
+        </svg>
+      );
+    case 'rabbit':
+      return (
+        <svg viewBox="0 0 24 24" className="fw2-cds-tech-svg" aria-hidden="true">
+          <path d="M5 4.5h3.5v5.2h2.2V4.5h3.5v5.2H19v9.8H5V4.5Z" fill="rgb(255, 102, 0)" />
+          <rect x="13.5" y="13" width="2.6" height="2.6" rx="0.6" fill="rgb(255, 255, 255)" />
+        </svg>
+      );
+    default:
+      return <Box className="fw2-cds-tech-svg" style={{ color: 'hsl(var(--muted-foreground))' }} />;
+  }
 }
 
 function FrameworkBrandEmblem({
@@ -764,36 +851,34 @@ function LiveSystemShellSnapshot({
         ) : isCds ? (
           <div
             className="fw2-cds-real-shell"
+            data-theme="light"
+            data-compact="true"
             style={{
               minHeight: '9.5rem',
               borderRadius: 0,
               border: 0,
               boxShadow: 'none',
-              gridTemplateColumns: '3.125rem minmax(0, 1fr)',
-              gridTemplateRows: '2.25rem minmax(0, 1fr)',
             }}
           >
-            <div className="fw2-cds-topbar" style={{ paddingRight: '0.5rem' }}>
+            <div className="fw2-cds-topbar">
               <div className="fw2-cds-topbar-lead">
-                <span className="fw2-cds-brand-slot" style={{ width: '3.125rem' }}>
-                  <CdsGem mode="brand" detail="simple" style={{ width: '1.25rem', height: '1.25rem' }} aria-hidden />
+                <span className="fw2-cds-brand-slot">
+                  <CdsGem mode="brand" detail="simple" className="fw2-cds-gem" aria-hidden />
                 </span>
-                <span className="fw2-cds-crumb" style={{ fontSize: '0.75rem' }}>
+                <span className="fw2-cds-crumb">
                   <strong>CDS</strong>
-                  <span className="fw2-cds-crumb-sep">/</span>
+                  <span className="fw2-cds-crumb-sep">|</span>
                   <span>项目</span>
                 </span>
               </div>
               <div className="fw2-cds-topbar-actions">
-                <span className="fw2-cds-pill" style={{ height: '1.375rem', padding: '0 0.375rem', fontSize: '0.6875rem' }}>
-                  主用 CDS
-                </span>
-                <span className="fw2-cds-bell" style={{ width: '1.375rem', height: '1.375rem' }}>
+                <span className="fw2-cds-ghost">主用 CDS</span>
+                <span className="fw2-cds-bell">
                   <Bell size={11} />
                 </span>
               </div>
             </div>
-            <aside className="fw2-cds-rail" aria-label="全局导航示意" style={{ padding: '0.125rem 0.25rem 0.375rem' }}>
+            <aside className="fw2-cds-rail" aria-label="全局导航示意">
               {[
                 { label: '项目', icon: <LayoutGrid size={12} />, active: true },
                 { label: '发布', icon: <Upload size={12} /> },
@@ -804,34 +889,31 @@ function LiveSystemShellSnapshot({
                   key={item.label}
                   className="fw2-cds-rail-btn"
                   data-active={item.active || undefined}
-                  style={{ width: '2.5rem', minHeight: '1.875rem', fontSize: '0.625rem' }}
                 >
                   {item.icon}
                   <span>{item.label}</span>
                 </span>
               ))}
             </aside>
-            <div className="fw2-cds-main" style={{ margin: '0 0.375rem 0.375rem 0', padding: '0.5rem 0.625rem', gap: '0.375rem' }}>
+            <div className="fw2-cds-main">
               <div className="fw2-cds-inv-head">
                 <div className="fw2-cds-inv-title-row">
-                  <strong style={{ fontSize: '0.8438rem' }}>项目</strong>
+                  <strong>项目</strong>
                   <span className="fw2-cds-count-pill">20</span>
                 </div>
-                <span className="fw2-cds-primary-btn" style={{ height: '1.4375rem', padding: '0 0.4375rem', fontSize: '0.6875rem' }}>
-                  + 新建项目
-                </span>
+                <span className="fw2-cds-primary-btn">+ 新建项目</span>
               </div>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '0.375rem' }}>
                 {[
                   { name: 'MAP平台', stack: '.NET · Node · Mongo' },
                   { name: '标识中台 4.0', stack: 'MySQL · Redis · MQ' },
                 ].map(card => (
-                  <div key={card.name} className="fw2-cds-proj-card" style={{ padding: '0.375rem 0.4375rem', gap: '0.25rem' }}>
+                  <div key={card.name} className="fw2-cds-proj-card">
                     <div className="fw2-cds-proj-head">
-                      <strong style={{ fontSize: '0.75rem' }}>{card.name}</strong>
-                      <span className="fw2-cds-run-dot">运行中</span>
+                      <strong>{card.name}</strong>
+                      <span className="fw2-cds-run-dot" data-state="running">运行中</span>
                     </div>
-                    <span style={{ fontSize: '0.6875rem', color: 'var(--fw-cds-muted)' }}>{card.stack}</span>
+                    <span style={{ color: 'hsl(var(--muted-foreground))' }}>{card.stack}</span>
                   </div>
                 ))}
               </div>
@@ -840,6 +922,7 @@ function LiveSystemShellSnapshot({
         ) : isMap ? (
           <div
             className="fw2-map-paper-shell"
+            data-compact="true"
             style={{ minHeight: '9.5rem', borderRadius: 0, border: 0, boxShadow: 'none' }}
           >
             <aside className="fw2-map-rail" aria-label="全局导航示意">
@@ -883,7 +966,7 @@ function LiveSystemShellSnapshot({
             </div>
           </div>
         ) : isLlmgw ? (
-          <div className="fw2-lg-real-shell" style={{ minHeight: '9.5rem', borderRadius: 0, border: 0, boxShadow: 'none' }}>
+          <div className="fw2-lg-real-shell" data-compact="true" style={{ minHeight: '9.5rem', borderRadius: 0, border: 0, boxShadow: 'none' }}>
             <div className="fw2-lg-header" style={{ minHeight: '2.125rem', padding: '0.25rem 0.5rem' }}>
               <div className="fw2-lg-brand-row">
                 <span className="fw2-lg-brand-mark" style={{ width: '1.25rem', height: '1.25rem' }}>
@@ -1202,19 +1285,35 @@ function LiveSystemShellSnapshot({
   }
 
   if (isMap) {
-    const mapDarkBrand = profile.palettes.primary[0]?.darkHex || '#D97757';
-    const mapLightBrand = profile.palettes.primary[0]?.lightHex || '#3F5D45';
-    const mapStageVars: CSSProperties | undefined =
+    const mapDarkBrand = profile.palettes.primary[0]?.darkHex || 'rgb(217, 119, 87)';
+    const mapLightBrand = profile.palettes.primary[0]?.lightHex || 'rgb(63, 93, 69)';
+    const mapStageVars: CSSProperties =
       stageTheme === 'dark'
         ? ({
             '--fw-brand': mapDarkBrand,
-            '--fw-on-brand': '#241915',
-            '--fw-stage-bg': '#141418',
-            '--fw-stage-card': '#1E1E24',
+            '--fw-on-brand': 'rgb(28, 20, 17)',
+            '--fw-stage-bg': 'rgb(20, 20, 24)',
+            '--fw-stage-card': 'rgb(30, 30, 36)',
+            '--fw-stage-line': 'rgba(255, 255, 255, 0.1)',
+            '--fw-stage-line-strong': 'rgba(255, 255, 255, 0.2)',
+            '--fw-stage-ink': 'rgb(247, 247, 251)',
+            '--fw-stage-sub': 'rgba(247, 247, 251, 0.84)',
+            '--fw-stage-muted': 'rgba(247, 247, 251, 0.58)',
+            '--fw-map-rail-bg': 'rgb(20, 20, 24)',
+            '--fw-map-well-bg': 'rgba(255, 255, 255, 0.07)',
           } as CSSProperties)
         : ({
             '--fw-brand': mapLightBrand,
-            '--fw-on-brand': '#FFFFFF',
+            '--fw-on-brand': 'rgb(254, 253, 252)',
+            '--fw-stage-bg': 'rgb(236, 235, 233)',
+            '--fw-stage-card': 'rgb(253, 252, 251)',
+            '--fw-stage-line': 'rgba(26, 26, 31, 0.1)',
+            '--fw-stage-line-strong': 'rgba(26, 26, 31, 0.2)',
+            '--fw-stage-ink': 'rgb(15, 23, 42)',
+            '--fw-stage-sub': 'rgba(15, 23, 42, 0.82)',
+            '--fw-stage-muted': 'rgba(15, 23, 42, 0.56)',
+            '--fw-map-rail-bg': 'rgb(239, 238, 236)',
+            '--fw-map-well-bg': 'rgb(236, 235, 233)',
           } as CSSProperties);
 
     const mapRailShort = [
@@ -1224,13 +1323,17 @@ function LiveSystemShellSnapshot({
       { label: '周报', icon: <Clock size={14} /> },
       { label: '托管', icon: <Layers size={14} /> },
       { label: '百宝', icon: <LayoutGrid size={14} /> },
+      { label: '视觉', icon: <Camera size={14} /> },
     ];
 
-    const mapRows: Array<{ title: string; status: string; tone: 'active' | 'danger-soft' | 'info' | 'ok' }> = [
-      { title: p.workspaceRows[0]?.title ?? '支付回调重试机制 PRD 与边界验收清单', status: '正在生成', tone: 'active' },
-      { title: '支付回调幂等校验缺陷归因分析（草稿已存，点此重试本段）', status: '同步失败', tone: 'danger-soft' },
-      { title: p.workspaceRows[1]?.title ?? '研发与产品双周周报汇总（自动聚合 42 笔提交）', status: '新产出', tone: 'info' },
-      { title: p.workspaceRows[2]?.title ?? '标识助手原型网页托管包剪枝规范', status: '已发布', tone: 'ok' },
+    const mapRows: Array<{ title: string; meta: string; status: string; tone: 'active' | 'danger-soft' | 'info' | 'ok' }> = [
+      { title: p.workspaceRows[0]?.title ?? '支付回调重试机制 PRD 与边界验收清单', meta: '产品知识 · 林岚 · 3 分钟前', status: '正在生成', tone: 'active' },
+      { title: '支付回调幂等校验缺陷归因分析（草稿已存，点此重试本段）', meta: '缺陷闭环 · 陈默 · 11 分钟前', status: '同步失败', tone: 'danger-soft' },
+      { title: p.workspaceRows[1]?.title ?? '研发与产品双周周报汇总（自动聚合 42 笔提交）', meta: '周报中心 · 自动汇总 · 25 分钟前', status: '新产出', tone: 'info' },
+      { title: p.workspaceRows[2]?.title ?? '标识助手原型网页托管包剪枝规范', meta: '网页托管 · 周宁 · 1 小时前', status: '已发布', tone: 'ok' },
+      { title: '多模型网关渠道熔断与回退链路评审纪要', meta: '架构评审 · 许航 · 今天 14:20', status: '已发布', tone: 'ok' },
+      { title: '百宝箱新智能体上线前自测与交接核对单', meta: '交付台账 · 沈悦 · 昨天 19:05', status: '已发布', tone: 'ok' },
+      { title: '移动端强光高对比度字阶与单手热区走查记录', meta: '体验走查 · 林岚 · 12-14', status: '已发布', tone: 'ok' },
     ];
 
     return (
@@ -1240,13 +1343,13 @@ function LiveSystemShellSnapshot({
         style={mapStageVars}
         aria-label={`${profile.systemName} 实时外壳快照`}
       >
-        {/* 1. MAP 桌面端真实一叠纸外壳：退后无竖线左栏（折叠地图 M 字标 + 首页置顶 + 留白分组 + 底部铃铛与进度环头像） + 单行 34pt SegmentPills 页头 + 无外框铺满 ListPage */}
+        {/* 1. MAP 桌面端 16:10 真实一叠纸外壳：退后无竖线左栏（折叠地图 M 字标 + 首页置顶 + 留白分组 + 底部铃铛与进度环头像） + 单行 SegmentPills 页头 + 无外框铺满 ListPage */}
         <div className="fw2-map-paper-shell">
           <aside className="fw2-map-rail" aria-label="全局导航示意" data-highlighted={activePin === '01' || undefined}>
             <FrameworkBrandEmblem
               systemKey="map"
-              brandHex={stageTheme === 'dark' ? mapDarkBrand : '#D97757'}
-              accentHex={stageTheme === 'dark' ? '#E8A87C' : mapLightBrand}
+              brandHex={stageTheme === 'dark' ? mapDarkBrand : 'rgb(217, 119, 87)'}
+              accentHex={stageTheme === 'dark' ? 'rgb(232, 168, 124)' : mapLightBrand}
               size={24}
             />
             {mapRailShort.map((item, idx) => (
@@ -1316,17 +1419,20 @@ function LiveSystemShellSnapshot({
               {mapRows.map(row => (
                 <div key={row.title} className="fw2-map-row">
                   <span className="fw2-map-row-title">{row.title}</span>
-                  <span className="fw2-stag" data-tone={row.tone}>
-                    {row.status}
-                  </span>
+                  <div className="fw2-btn-row" style={{ gap: '0.5rem', flexShrink: 0 }}>
+                    <span style={{ fontSize: '0.6875rem', color: 'var(--fw-stage-muted)' }}>{row.meta}</span>
+                    <span className="fw2-stag" data-tone={row.tone}>
+                      {row.status}
+                    </span>
+                  </div>
                 </div>
               ))}
             </div>
           </div>
         </div>
 
-        {/* 2. MAP 移动端 375pt 五槽原生外壳：继续上次 1 步直达 + 单层淡填 AppIcon + 底部五槽「首页 / 浏览 / + / 资产 / 我的」 */}
-        <div className="fw2-device-phone" data-highlighted={activePin === '05' || undefined}>
+        {/* 2. MAP 移动端 375 × 812 真实手机比例五槽原生外壳 */}
+        <div className="fw2-device-phone" data-stage-theme={stageTheme} data-highlighted={activePin === '05' || undefined}>
           <div className="fw2-device-screen">
             <div className="fw2-device-statusbar">
               <span>09:41</span>
@@ -1376,6 +1482,18 @@ function LiveSystemShellSnapshot({
                   <span>托管</span>
                 </div>
               </div>
+
+              <div className="fw2-device-card" style={{ padding: '0.4375rem 0.5rem', gap: '0.25rem' }}>
+                <span style={{ fontSize: '0.6875rem', color: 'var(--fw-stage-muted)' }}>今日产出动态</span>
+                <div style={{ fontSize: '0.6875rem', display: 'flex', justifyContent: 'space-between' }}>
+                  <span>双周周报草稿已聚合</span>
+                  <span style={{ color: 'var(--fw-brand)', fontWeight: 650 }}>查看</span>
+                </div>
+                <div style={{ fontSize: '0.6875rem', display: 'flex', justifyContent: 'space-between', color: 'var(--fw-stage-sub)' }}>
+                  <span>网页托管包剪枝就绪</span>
+                  <span>1 小时前</span>
+                </div>
+              </div>
             </div>
             <div className="fw2-map-tab5" aria-label="五槽固定底栏">
               <strong style={{ color: 'var(--fw-brand)' }}>首页</strong>
@@ -1393,89 +1511,253 @@ function LiveSystemShellSnapshot({
   }
 
   if (isCds) {
-    const cdsStageVars: CSSProperties =
-      stageTheme === 'dark'
-        ? ({
-            '--fw-brand': 'rgb(255, 122, 51)',
-            '--fw-cds-frame': 'rgb(11, 13, 16)',
-            '--fw-cds-sheet': 'rgb(17, 19, 24)',
-            '--fw-cds-card': 'rgb(26, 29, 36)',
-            '--fw-cds-tile': 'rgb(19, 22, 28)',
-            '--fw-cds-ink': 'rgb(236, 238, 242)',
-            '--fw-cds-sub': 'rgb(170, 176, 188)',
-            '--fw-cds-muted': 'rgb(134, 142, 156)',
-            '--fw-cds-line': 'rgba(255, 255, 255, 0.09)',
-          } as CSSProperties)
-        : ({
-            '--fw-brand': 'rgb(232, 98, 10)',
-            '--fw-cds-frame': 'rgb(239, 233, 227)',
-            '--fw-cds-sheet': 'rgb(249, 245, 240)',
-            '--fw-cds-card': 'rgb(255, 255, 255)',
-            '--fw-cds-tile': 'rgb(242, 238, 233)',
-            '--fw-cds-ink': 'rgb(46, 35, 29)',
-            '--fw-cds-sub': 'rgb(88, 77, 69)',
-            '--fw-cds-muted': 'rgb(115, 102, 92)',
-            '--fw-cds-line': 'rgba(46, 35, 29, 0.11)',
-          } as CSSProperties);
-
     const cdsRailPages = [
-      { label: '项目', icon: <LayoutGrid size={15} /> },
-      { label: '发布', icon: <Upload size={15} /> },
-      { label: '任务', icon: <Clock size={15} /> },
-      { label: '报告', icon: <FileText size={15} /> },
-      { label: '监控', icon: <Activity size={15} /> },
-      { label: '审查', icon: <SearchCode size={15} /> },
-      { label: '规划', icon: <Target size={15} /> },
-      { label: '设计', icon: <Layers size={15} /> },
+      { label: '项目', icon: <LayoutGrid /> },
+      { label: '发布', icon: <Upload /> },
+      { label: '任务', icon: <Clock /> },
+      { label: '报告', icon: <FileText /> },
+      { label: '监控', icon: <Activity /> },
+      { label: '审查', icon: <SearchCode /> },
+      { label: '规划', icon: <Target /> },
+      { label: '设计', icon: <Layers /> },
     ];
 
-    const cdsProjects = [
+    const cdsProjects: Array<{
+      monogram: string;
+      monogramTone?: 'map' | 'deepaudit' | 'imp';
+      name: string;
+      statusLabel: string;
+      statusKind: 'running' | 'ready' | 'pending';
+      layout: 'split' | 'dual' | 'wide-service' | 'wide-config' | 'wide-repo';
+      primary?: { label: string; icon: string; sub?: string; count?: string };
+      subs?: Array<{ label: string; icon: string }>;
+      online: string;
+      cpu: string;
+      cpuHot?: boolean;
+      rate: string;
+      env: string;
+      branch?: string;
+      branches: string;
+      ago: string;
+    }> = [
       {
         monogram: 'M',
+        monogramTone: 'map',
         name: 'MAP平台',
-        primaryStack: '.NET',
-        subStacks: ['Node.js', 'MongoDB', 'Redis'],
-        metrics: '180/206 在线 · 0 次构建/时',
-        footLeft: 'production · main · 40 分支',
-        footRight: '3 分钟前',
+        statusLabel: '运行中',
+        statusKind: 'running',
+        layout: 'split',
+        primary: { label: '.NET', icon: 'dotnet' },
+        subs: [
+          { label: 'Node.js', icon: 'node' },
+          { label: 'MongoDB', icon: 'mongo' },
+          { label: 'Redis', icon: 'redis' },
+        ],
+        online: '180/206 在线',
+        cpu: '398%',
+        cpuHot: true,
+        rate: '0 次构建/时',
+        env: 'production',
+        branch: 'main',
+        branches: '40 分支',
+        ago: '16 分钟前',
       },
       {
         monogram: 'MO',
         name: 'MOS',
-        primaryStack: 'Node.js',
-        subStacks: ['Python'],
-        metrics: '5/5 在线 · 0 次构建/时',
-        footLeft: '未配置发布环境 · main · 1 分支',
-        footRight: '尚未部署',
+        statusLabel: '运行中',
+        statusKind: 'running',
+        layout: 'dual',
+        subs: [
+          { label: 'Node.js', icon: 'node' },
+          { label: 'Python', icon: 'python' },
+        ],
+        online: '5/5 在线',
+        cpu: '0%',
+        rate: '0 次构建/时',
+        env: '未配置发布环境',
+        branch: 'main',
+        branches: '1 分支',
+        ago: '尚未部署',
       },
       {
-        monogram: 'IM',
-        name: '标识中台 4.0 (IMP)',
-        primaryStack: 'MySQL',
-        subStacks: ['Redis', 'RabbitMQ'],
-        metrics: '4/20 在线 · 构建频率 —',
-        footLeft: '未配置发布环境 · main · 1 分支',
-        footRight: '尚未部署',
+        monogram: 'CD',
+        name: 'CDS 批次发布隔离双目标',
+        statusLabel: '运行中',
+        statusKind: 'running',
+        layout: 'dual',
+        subs: [
+          { label: '隔离演练目标A', icon: 'code' },
+          { label: '隔离演练目标B', icon: 'code' },
+        ],
+        online: '2/2 在线',
+        cpu: '0%',
+        rate: '0 次构建/时',
+        env: '未配置发布环境',
+        branch: 'main',
+        branches: '1 分支',
+        ago: '12 天前',
       },
       {
         monogram: 'DA',
+        monogramTone: 'deepaudit',
         name: 'DeepAudit',
-        primaryStack: 'PostgreSQL',
-        subStacks: ['Redis'],
-        metrics: '4/4 在线 · 0 次构建/时',
-        footLeft: '未配置发布环境 · v3.0.0 · 1 分支',
-        footRight: '37 天前',
+        statusLabel: '运行中',
+        statusKind: 'running',
+        layout: 'dual',
+        subs: [
+          { label: 'PostgreSQL', icon: 'postgres' },
+          { label: 'Redis', icon: 'redis' },
+        ],
+        online: '4/4 在线',
+        cpu: '0%',
+        rate: '0 次构建/时',
+        env: '未配置发布环境',
+        branch: 'v3.0.0',
+        branches: '1 分支',
+        ago: '37 天前',
+      },
+      {
+        monogram: 'CO',
+        name: 'CodeActivityCenter',
+        statusLabel: '运行中',
+        statusKind: 'running',
+        layout: 'wide-service',
+        primary: { label: 'Redis', icon: 'redis', sub: '缓存服务', count: '5' },
+        online: '5/5 在线',
+        cpu: '0%',
+        rate: '0 次构建/时',
+        env: '未配置发布环境',
+        branch: 'main',
+        branches: '1 分支',
+        ago: '1 天前',
+      },
+      {
+        monogram: 'BA',
+        name: '拜耳项目工作台',
+        statusLabel: '运行中',
+        statusKind: 'running',
+        layout: 'wide-service',
+        primary: { label: 'Python', icon: 'python', sub: '应用运行时', count: '1' },
+        online: '1/1 在线',
+        cpu: '0%',
+        rate: '0 次构建/时',
+        env: '未配置发布环境',
+        branch: 'main',
+        branches: '2 分支',
+        ago: '20 天前',
+      },
+      {
+        monogram: 'XX',
+        name: 'XXL-JOB-V2.2.0',
+        statusLabel: '运行中',
+        statusKind: 'running',
+        layout: 'dual',
+        subs: [
+          { label: 'Java', icon: 'java' },
+          { label: 'MySQL', icon: 'mysql' },
+        ],
+        online: '2/4 在线',
+        cpu: '1%',
+        rate: '0 次构建/时',
+        env: '未配置发布环境',
+        branch: 'main',
+        branches: '3 分支',
+        ago: '40 天前',
+      },
+      {
+        monogram: 'ME',
+        name: 'metersphere',
+        statusLabel: '运行中',
+        statusKind: 'running',
+        layout: 'split',
+        primary: { label: 'MySQL', icon: 'mysql' },
+        subs: [
+          { label: 'Redis', icon: 'redis' },
+          { label: 'MinIO', icon: 'minio' },
+        ],
+        online: '4/6 在线',
+        cpu: '—',
+        rate: '构建频率 —',
+        env: '未配置发布环境',
+        branch: 'v3.x',
+        branches: '1 分支',
+        ago: '133 天前',
+      },
+      {
+        monogram: 'IM',
+        monogramTone: 'imp',
+        name: '标识中台 4.0 (IMP)',
+        statusLabel: '运行中',
+        statusKind: 'running',
+        layout: 'split',
+        primary: { label: 'MySQL', icon: 'mysql' },
+        subs: [
+          { label: 'Redis', icon: 'redis' },
+          { label: 'RabbitMQ', icon: 'rabbit' },
+        ],
+        online: '4/20 在线',
+        cpu: '—',
+        rate: '构建频率 —',
+        env: '未配置发布环境',
+        branch: 'main',
+        branches: '1 分支',
+        ago: '尚未部署',
+      },
+      {
+        monogram: 'CD',
+        name: 'CDS 自身',
+        statusLabel: '已就绪',
+        statusKind: 'ready',
+        layout: 'wide-config',
+        primary: { label: 'cds-self-monitor', icon: 'folder', sub: '尚未配置应用服务' },
+        online: '0/0 在线',
+        cpu: '—',
+        rate: '构建频率 —',
+        env: '未配置发布环境',
+        branch: 'main',
+        branches: '0 分支',
+        ago: '尚未部署',
+      },
+      {
+        monogram: 'SH',
+        name: '平台阶段1 SDK临时运行池...',
+        statusLabel: '已就绪',
+        statusKind: 'ready',
+        layout: 'wide-config',
+        primary: { label: 'shared-phase1-sdk-acceptance-ru...', icon: 'folder', sub: '尚未配置应用服务' },
+        online: '0/0 在线',
+        cpu: '—',
+        rate: '构建频率 —',
+        env: '未配置发布环境',
+        branch: 'main',
+        branches: '0 分支',
+        ago: '尚未部署',
+      },
+      {
+        monogram: 'WO',
+        name: 'WorkNote',
+        statusLabel: '待克隆',
+        statusKind: 'pending',
+        layout: 'wide-repo',
+        primary: { label: 'worknote', icon: 'github', sub: '已关联仓库' },
+        online: '0/0 在线',
+        cpu: '—',
+        rate: '构建频率 —',
+        env: '未配置发布环境',
+        branches: '0 分支',
+        ago: '尚未部署',
       },
     ];
 
     return (
       <div
         className="fw2-cds-real-shell"
+        data-theme={stageTheme}
         data-stage-theme={stageTheme}
-        style={cdsStageVars}
         aria-label={`${profile.systemName} 实时外壳快照`}
       >
-        {/* 02 横贯全宽位置顶栏 TopBar（grid-column: 1 / -1）：最左端 CdsGem 黑洞星环标 + 面包屑；右侧运维工具、主用 CDS 实例切换与全局通知铃铛 */}
+        {/* 02 横贯全宽位置顶栏 TopBar（grid-column: 1 / -1）：最左端 CdsGem 黑洞星环标 + 面包屑；右侧无底色透明工具簇 + 1px 竖分隔 + 主用 CDS + 通知铃铛 */}
         <header className="fw2-cds-topbar" data-highlighted={activePin === '02' || undefined}>
           <div className="fw2-cds-topbar-lead">
             <span className="fw2-cds-brand-slot">
@@ -1489,33 +1771,34 @@ function LiveSystemShellSnapshot({
           </div>
           <div className="fw2-cds-topbar-actions">
             <span className="fw2-cds-ghost">
-              <Gauge size={13} />
+              <Gauge />
               <span>运维</span>
             </span>
             <span className="fw2-cds-ghost">
-              <Activity size={13} />
+              <Activity />
               <span>资源占用</span>
             </span>
             <span className="fw2-cds-ghost" aria-label="刷新">
-              <RefreshCw size={13} />
+              <RefreshCw />
             </span>
-            <span className="fw2-cds-pill">
-              <Plus size={12} />
+            <span className="fw2-cds-ghost">
+              <Plus />
               <span>项目工具</span>
             </span>
-            <span className="fw2-cds-pill">
-              <Server size={12} />
+            <span className="fw2-cds-topbar-divider" aria-hidden="true" />
+            <span className="fw2-cds-ghost">
+              <Server />
               <span>主用 CDS</span>
-              <ChevronDown size={12} />
+              <ChevronDown />
             </span>
             <span className="fw2-cds-bell" title="全局通知中心">
-              <Bell size={14} />
-              <i>4</i>
+              <Bell />
+              <i>3</i>
             </span>
           </div>
         </header>
 
-        {/* 01 左侧 4.5rem 极简图标轨 AppRail：上 8 项一级页面（左 3px 主色竖条激活）+ 空白分隔 + 下 5 项工具与账号 */}
+        {/* 01 左侧 4.5rem 极简图标轨 AppRail：上 8 项一级页面（白底抬升 + 图标主色 + 左 3px 主色竖条）+ 自然留白分隔 + 下 5 项同语言无外框工具与账号 */}
         <aside className="fw2-cds-rail" aria-label="CDS 全局导航轨" data-highlighted={activePin === '01' || activePin === '05' || undefined}>
           {cdsRailPages.map(item => (
             <button
@@ -1530,16 +1813,16 @@ function LiveSystemShellSnapshot({
             </button>
           ))}
           <div className="fw2-cds-rail-spacer" />
-          <span className="fw2-cds-rail-btn" data-agent="true" title="接入 Agent">
-            <SquareTerminal size={14} />
+          <span className="fw2-cds-rail-btn" title="接入 Agent">
+            <SquareTerminal />
             <span>Agent</span>
           </span>
           <span className="fw2-cds-rail-btn" title="提交缺陷">
-            <CircleAlert size={14} />
+            <CircleAlert />
             <span>缺陷</span>
           </span>
           <span className="fw2-cds-rail-btn" title="CDS 系统设置">
-            <SlidersHorizontal size={14} />
+            <SlidersHorizontal />
             <span>设置</span>
           </span>
           <button
@@ -1548,7 +1831,7 @@ function LiveSystemShellSnapshot({
             onClick={onToggleStageTheme}
             title="切换舞台白天与黑天主题"
           >
-            <Contrast size={14} />
+            <Contrast />
             <span>{stageTheme === 'dark' ? '白天' : '黑天'}</span>
           </button>
           <span className="fw2-cds-rail-btn" title="当前登录账号">
@@ -1557,7 +1840,7 @@ function LiveSystemShellSnapshot({
           </span>
         </aside>
 
-        {/* 03 + 04 内嵌 1.15rem 大圆角暖纸主工作区 .cds-main：项目清单页头 + 底线状态筛选与 Ctrl K 检索槽 + 4 列真实服务栈项目卡 */}
+        {/* 03 + 04 内嵌 1.15rem 大圆角暖纸主工作区 .cds-main：1440×900 (16:10) 等比完整 4×3 十二卡网格 */}
         <div className="fw2-cds-main">
           <div className="fw2-cds-inv-head" data-highlighted={activePin === '03' || undefined}>
             <div>
@@ -1567,17 +1850,17 @@ function LiveSystemShellSnapshot({
               </div>
               <p className="fw2-cds-inv-sub">管理项目、分支环境与部署。</p>
             </div>
-            <div className="fw2-btn-row" style={{ gap: '0.4375rem' }}>
-              <span className="fw2-cds-pill">
-                <KeyRound size={12} />
+            <div className="fw2-cds-head-actions">
+              <span className="fw2-cds-outline-btn">
+                <KeyRound />
                 <span>Agent Key</span>
               </span>
-              <span className="fw2-cds-pill">
-                <ArrowUpRight size={12} />
+              <span className="fw2-cds-outline-btn">
+                <FolderGit2 />
                 <span>导入仓库</span>
               </span>
               <span className="fw2-cds-primary-btn">
-                <Plus size={13} />
+                <Plus />
                 <span>新建项目</span>
               </span>
             </div>
@@ -1598,19 +1881,31 @@ function LiveSystemShellSnapshot({
                 已就绪 <i>3</i>
               </span>
             </div>
-            <div className="fw2-btn-row" style={{ gap: '0.375rem' }}>
+            <div className="fw2-cds-toolbar-right">
               <span className="fw2-cds-search-slot">
-                <Search size={12} />
+                <Search />
                 <span>搜索项目、服务…</span>
-                <kbd>/ 全局 Ctrl K</kbd>
+                <span className="fw2-cds-search-trail">
+                  <kbd>/</kbd>
+                  <span>全局</span>
+                  <kbd>Ctrl K</kbd>
+                </span>
               </span>
-              <span className="fw2-cds-pill">
+              <span className="fw2-cds-select-pill">
                 <span>全部环境</span>
-                <ChevronDown size={11} />
+                <ChevronDown />
               </span>
-              <span className="fw2-cds-pill">
+              <span className="fw2-cds-select-pill">
                 <span>默认排序</span>
-                <ChevronDown size={11} />
+                <ChevronDown />
+              </span>
+              <span className="fw2-cds-view-switch" aria-hidden="true">
+                <span data-active="true">
+                  <LayoutGrid />
+                </span>
+                <span>
+                  <List />
+                </span>
               </span>
             </div>
           </div>
@@ -1620,33 +1915,121 @@ function LiveSystemShellSnapshot({
               <article key={proj.name} className="fw2-cds-proj-card">
                 <div className="fw2-cds-proj-head">
                   <div className="fw2-cds-proj-name">
-                    <span className="fw2-cds-monogram">{proj.monogram}</span>
+                    <span className="fw2-cds-monogram" data-tone={proj.monogramTone}>
+                      {proj.monogramTone === 'imp' ? (
+                        <svg viewBox="0 0 32 32" className="fw2-cds-mono-svg" aria-hidden="true">
+                          <rect x="2" y="2" width="28" height="28" rx="8" fill="rgb(27, 58, 92)" />
+                          <rect x="16" y="6.5" width="13.4" height="13.4" rx="3.2" transform="rotate(45 16 6.5)" fill="rgb(255, 255, 255)" />
+                          <rect x="13.2" y="13.2" width="5.6" height="5.6" rx="1.4" fill="rgb(27, 58, 92)" />
+                          <circle cx="23.5" cy="23.5" r="2.8" fill="rgb(217, 119, 6)" />
+                        </svg>
+                      ) : proj.monogramTone === 'deepaudit' ? (
+                        <svg viewBox="0 0 24 24" className="fw2-cds-mono-svg" aria-hidden="true">
+                          <path d="M7.2 17.5a4.2 4.2 0 0 1-.6-8.3A5.6 5.6 0 0 1 17.4 10a3.6 3.6 0 0 1 .4 7.5H7.2Z" fill="rgb(99, 125, 246)" />
+                          <circle cx="13.5" cy="13.8" r="2.2" fill="rgb(244, 114, 150)" />
+                        </svg>
+                      ) : (
+                        proj.monogram
+                      )}
+                    </span>
                     <span>{proj.name}</span>
                   </div>
-                  <span className="fw2-cds-run-dot">运行中</span>
+                  <div className="fw2-cds-proj-status-cluster">
+                    <span className="fw2-cds-run-dot" data-state={proj.statusKind}>
+                      {proj.statusLabel}
+                    </span>
+                    <MoreHorizontal className="fw2-cds-more-ico" />
+                  </div>
                 </div>
 
-                <div className="fw2-cds-stack-grid">
-                  <div className="fw2-cds-stack-tile" data-tall="true">
-                    <Database size={14} style={{ color: 'var(--fw-brand)' }} />
-                    <span>{proj.primaryStack}</span>
+                {proj.layout === 'split' && proj.primary && proj.subs && (
+                  <div className="fw2-cds-stack-grid">
+                    <div className="fw2-cds-stack-tile" data-tall="true">
+                      <i className="fw2-cds-tile-dot" aria-hidden="true" />
+                      <CdsTechGlyph kind={proj.primary.icon} />
+                      <span>{proj.primary.label}</span>
+                    </div>
+                    <div className="fw2-cds-stack-col">
+                      {proj.subs.map(svc => (
+                        <div key={svc.label} className="fw2-cds-stack-tile">
+                          <span className="fw2-cds-tile-row-lead">
+                            <CdsTechGlyph kind={svc.icon} />
+                            <span>{svc.label}</span>
+                          </span>
+                          <i aria-hidden="true" />
+                        </div>
+                      ))}
+                    </div>
                   </div>
-                  <div className="fw2-cds-stack-col">
-                    {proj.subStacks.map(svc => (
-                      <div key={svc} className="fw2-cds-stack-tile" data-tall={proj.subStacks.length === 1 ? 'true' : undefined}>
-                        <span>{svc}</span>
-                        <i aria-hidden="true" />
+                )}
+
+                {proj.layout === 'dual' && proj.subs && (
+                  <div className="fw2-cds-stack-dual">
+                    {proj.subs.map(svc => (
+                      <div key={svc.label} className="fw2-cds-stack-tile" data-tall="true">
+                        <i className="fw2-cds-tile-dot" aria-hidden="true" />
+                        {svc.icon === 'code' ? <Code2 className="fw2-cds-tech-svg" /> : <CdsTechGlyph kind={svc.icon} />}
+                        <span>{svc.label}</span>
                       </div>
                     ))}
                   </div>
+                )}
+
+                {proj.layout === 'wide-service' && proj.primary && (
+                  <div className="fw2-cds-stack-wide">
+                    <div className="fw2-cds-wide-lead">
+                      <CdsTechGlyph kind={proj.primary.icon} />
+                      <div>
+                        <strong>{proj.primary.label}</strong>
+                        <small>{proj.primary.sub}</small>
+                      </div>
+                    </div>
+                    <div className="fw2-cds-wide-count">
+                      <b>{proj.primary.count}</b>
+                      <small>服务</small>
+                    </div>
+                  </div>
+                )}
+
+                {(proj.layout === 'wide-config' || proj.layout === 'wide-repo') && proj.primary && (
+                  <div className="fw2-cds-stack-wide" data-muted="true">
+                    <div className="fw2-cds-wide-lead">
+                      {proj.layout === 'wide-repo' ? (
+                        <Github className="fw2-cds-tech-svg" />
+                      ) : (
+                        <FolderGit2 className="fw2-cds-tech-svg" />
+                      )}
+                      <div style={{ minWidth: 0 }}>
+                        <small>{proj.layout === 'wide-repo' ? '代码仓库' : '项目配置'}</small>
+                        <strong>{proj.primary.label}</strong>
+                        <small>{proj.primary.sub}</small>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                <div className="fw2-cds-proj-metrics">
+                  <span className="fw2-cds-metric-left">
+                    <Box />
+                    <span>{proj.online}</span>
+                    <Gauge data-hot={proj.cpuHot || undefined} />
+                    <span data-hot={proj.cpuHot || undefined}>{proj.cpu}</span>
+                  </span>
+                  <span>{proj.rate}</span>
                 </div>
 
-                <div style={{ fontSize: '0.6875rem', color: 'var(--fw-cds-muted)', fontVariantNumeric: 'tabular-nums' }}>
-                  {proj.metrics}
-                </div>
                 <div className="fw2-cds-proj-foot">
-                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{proj.footLeft}</span>
-                  <span style={{ flexShrink: 0 }}>{proj.footRight}</span>
+                  <span className="fw2-cds-foot-left">
+                    <span>{proj.env}</span>
+                    {proj.branch && (
+                      <>
+                        <GitBranch />
+                        <span className="fw2-mono">{proj.branch}</span>
+                      </>
+                    )}
+                    <span>{proj.branches}</span>
+                  </span>
+                  <span style={{ flexShrink: 0 }}>{proj.ago}</span>
                 </div>
               </article>
             ))}
@@ -1661,23 +2044,23 @@ function LiveSystemShellSnapshot({
       stageTheme === 'dark'
         ? ({
             '--fw-brand': 'rgb(167, 139, 250)',
-            '--fw-lg-page': 'rgb(11, 14, 19)',
-            '--fw-lg-surface': 'rgb(17, 22, 29)',
-            '--fw-lg-code': 'rgb(8, 11, 15)',
-            '--fw-lg-ink': 'rgb(248, 250, 252)',
-            '--fw-lg-sub': 'rgb(196, 200, 212)',
-            '--fw-lg-muted': 'rgb(148, 156, 172)',
-            '--fw-lg-line': 'rgba(255, 255, 255, 0.11)',
-            '--fw-lg-soft': 'rgba(167, 139, 250, 0.16)',
+            '--fw-lg-page': 'rgb(3, 8, 10)',
+            '--fw-lg-surface': 'rgb(12, 17, 20)',
+            '--fw-lg-code': 'rgb(9, 16, 20)',
+            '--fw-lg-ink': 'rgb(252, 252, 254)',
+            '--fw-lg-sub': 'rgb(196, 196, 204)',
+            '--fw-lg-muted': 'rgb(161, 161, 170)',
+            '--fw-lg-line': 'rgba(255, 255, 255, 0.1)',
+            '--fw-lg-soft': 'rgba(167, 139, 250, 0.14)',
           } as CSSProperties)
         : ({
             '--fw-brand': 'rgb(124, 58, 237)',
             '--fw-lg-page': 'rgb(248, 250, 252)',
             '--fw-lg-surface': 'rgb(255, 255, 255)',
-            '--fw-lg-code': 'rgb(239, 241, 246)',
+            '--fw-lg-code': 'rgb(241, 245, 249)',
             '--fw-lg-ink': 'rgb(17, 24, 39)',
             '--fw-lg-sub': 'rgb(55, 65, 81)',
-            '--fw-lg-muted': 'rgb(107, 114, 128)',
+            '--fw-lg-muted': 'rgb(75, 85, 99)',
             '--fw-lg-line': 'rgb(229, 231, 235)',
             '--fw-lg-soft': 'rgba(124, 58, 237, 0.1)',
           } as CSSProperties);
@@ -1879,6 +2262,50 @@ function LiveSystemShellSnapshot({
                         </span>
                       </td>
                     </tr>
+                    <tr>
+                      <td className="fw2-mono">req_9f3a817c</td>
+                      <td>prd-api.doc-diff</td>
+                      <td>gemini-2.5-flash</td>
+                      <td>165 ms</td>
+                      <td>
+                        <span className="fw2-stag" data-tone="ok">
+                          200 命中
+                        </span>
+                      </td>
+                    </tr>
+                    <tr>
+                      <td className="fw2-mono">req_9f3a8163</td>
+                      <td>cds.plan-review</td>
+                      <td>claude-sonnet-4</td>
+                      <td>512 ms</td>
+                      <td>
+                        <span className="fw2-stag" data-tone="ok">
+                          200 命中
+                        </span>
+                      </td>
+                    </tr>
+                    <tr>
+                      <td className="fw2-mono">req_9f3a814e</td>
+                      <td>map.visual-prompt</td>
+                      <td>gpt-4.1-mini</td>
+                      <td>218 ms</td>
+                      <td>
+                        <span className="fw2-stag" data-tone="ok">
+                          200 命中
+                        </span>
+                      </td>
+                    </tr>
+                    <tr>
+                      <td className="fw2-mono">req_9f3a812b</td>
+                      <td>imp.field-ocr</td>
+                      <td>gemini-2.5-flash</td>
+                      <td>244 ms</td>
+                      <td>
+                        <span className="fw2-stag" data-tone="ok">
+                          200 命中
+                        </span>
+                      </td>
+                    </tr>
                   </tbody>
                 </table>
               </div>
@@ -1893,7 +2320,7 @@ function LiveSystemShellSnapshot({
                 <span style={{ color: 'var(--fw-lg-sub)' }}>
                   1. 主池 <code>anthropic-hk</code> 429 (180ms) -&gt; 2. 备池 <code>vertex-sg</code> 200 (460ms)
                 </span>
-                <pre className="fw2-lg-code-slot">{`{"upstream":"vertex-sg","status":200,"auth":"[REDACTED]","tokens":2410}`}</pre>
+                <pre className="fw2-lg-code-slot">{`{\n  "requestId": "req_9f3a81b9",\n  "upstream": "vertex-sg",\n  "status": 200,\n  "ttftMs": 640,\n  "auth": "[REDACTED]",\n  "tokens": { "in": 1820, "out": 590 }\n}`}</pre>
               </aside>
             </div>
           </div>
@@ -2580,7 +3007,7 @@ function Artboard00Home({
 }) {
   const [copiedCli, setCopiedCli] = useState(false);
   const [copiedColor, setCopiedColor] = useState('');
-  const [activePin, setActivePin] = useState<string>('01');
+  const [activePin, setActivePin] = useState<string>('');
   const [stageTheme, setStageTheme] = useState<'light' | 'dark'>('light');
   const [stageView, setStageView] = useState<'mockup' | 'shots'>('mockup');
   const [selectedShotId, setSelectedShotId] = useState<string>('');
@@ -2605,8 +3032,7 @@ function Artboard00Home({
     }
   };
 
-  const selectedAnatomy =
-    profile.shellConventions.find(item => item.pin === activePin) ?? profile.shellConventions[0];
+  const selectedAnatomy = profile.shellConventions.find(item => item.pin === activePin);
 
   const agentContractPanel = (
     <section
@@ -3044,7 +3470,8 @@ function Artboard00Home({
                   className="fw2-anatomy-tile"
                   data-active={activePin === item.pin || undefined}
                   onMouseEnter={() => setActivePin(item.pin)}
-                  onClick={() => setActivePin(item.pin)}
+                  onMouseLeave={() => setActivePin(prev => (prev === item.pin ? '' : prev))}
+                  onClick={() => setActivePin(prev => (prev === item.pin ? '' : item.pin))}
                 >
                   <div className="fw2-btn-row" style={{ justifyContent: 'space-between', width: '100%' }}>
                     <span className="fw2-pin-badge">{item.pin}</span>
