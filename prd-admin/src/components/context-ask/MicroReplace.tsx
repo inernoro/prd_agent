@@ -83,7 +83,7 @@ function EditNotice({ saved, reveal, undo, close, busy, frozen, error }: {
   useLayoutEffect(() => {
     const el = detail.current;
     const mark = el?.querySelector('mark');
-    if (el && mark) el.scrollTop = mark.getBoundingClientRect().top - el.getBoundingClientRect().top - 28;
+    if (el && mark) el.scrollTop += mark.getBoundingClientRect().top - el.getBoundingClientRect().top - 28;
   }, [expanded, undone]);
   return <div className="micro-result">
     <button type="button" className="micro-summary" aria-expanded={expanded} title="查看改动位置"

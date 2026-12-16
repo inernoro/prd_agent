@@ -8,6 +8,15 @@ function atoms(text: string) {
 
 /** 先在选区内裁掉不变的部分。长段落只改末尾时也能准确定位，不跨出选区找另一处相同数字。 */
 export function editDiff(text: string, start: number, end: number, replacement: string): DiffSeg[] {
+  // 只划选小时、分钟或某一位日期也显示完整时间。这里扩展的上下文不参与写入。
+  for (const hit of text.matchAll(values)) {
+    const lo = hit.index!, hi = lo + hit[0].length;
+    if (lo > start) break;
+    if (hi < end || !/[:：年月日/-]/u.test(hit[0])) continue;
+    replacement = text.slice(lo, start) + replacement + text.slice(end, hi);
+    start = lo; end = hi;
+    break;
+  }
   const before = atoms(text.slice(start, end)), after = atoms(replacement);
   let first = 0, a = before.length, b = after.length;
   while (first < a && first < b && before[first] === after[first]) first++;

@@ -21,3 +21,11 @@ it('多个相同数字只标指定的一处，插入与删除能反向描述', (
   expect(describeChange(inserted, false)).toContain('新增「晚上」');
   expect(describeChange(inserted, true)).toContain('删除「晚上」');
 });
+
+it('只选择小时也显示完整时间，同一段前一个相同时间不动', () => {
+  const text = '周四 18:00，周五 18:00。';
+  const pos = text.lastIndexOf('18');
+  const diff = editDiff(text, pos, pos + 2, '20');
+  expect(describeChange(diff, false)).toBe('周五 18:00 → 20:00');
+  expect(diff.filter(s => s.type !== 'del').map(s => s.text).join('')).toBe('周四 18:00，周五 20:00。');
+});
