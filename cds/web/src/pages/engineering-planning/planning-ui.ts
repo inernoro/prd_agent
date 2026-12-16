@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { apiRequest, ApiError } from '@/lib/api';
+import { afterCardMotion } from '@/lib/surfaceMotion';
 import type { DebtStatus, PlanningCommand, PlanningEventKind, PlanningSource } from '../../../../src/shared/engineering-planning';
 
 type WithoutRequest<C> = C extends PlanningCommand ? Omit<C, 'requestId'> : never;
@@ -51,18 +52,21 @@ export function planningError(error: unknown) {
 }
 
 type Read<T> = { key: string; data?: T; error?: string };
-export function usePlanningRead<T>(path: string | null, reload: number | string): Omit<Read<T>, 'key'> & { loading: boolean } {
+export function usePlanningRead<T>(path: string | null, reload: number | string, previousList?: T): Omit<Read<T>, 'key'> & { loading: boolean } {
   const [state, setState] = useState<Read<T>>({ key: '' });
   const key = `${path ?? ''}\n${reload}`;
   useEffect(() => {
     if (path === null) return;
     const controller = new AbortController();
     void apiRequest<T>(path, { signal: controller.signal, headers: { 'X-CDS-Poll': 'true' } })
-      .then(data => { if (!controller.signal.aborted) setState({ key, data }); })
+      .then(async data => {
+        if (previousList !== undefined) await afterCardMotion();
+        if (!controller.signal.aborted) setState({ key, data });
+      })
       .catch(error => { if (!controller.signal.aborted) setState({ key, error: planningError(error) }); });
     return () => controller.abort();
-  }, [path, key]);
+  }, [path, key, previousList]);
   if (path === null) return { loading: false };
   if (state.key === key) return { data: state.data, error: state.error, loading: false };
-  return { data: state.key.startsWith(`${path}\n`) ? state.data : undefined, loading: true };
+  return { data: state.key.startsWith(`${path}\n`) ? state.data : previousList, loading: true };
 }

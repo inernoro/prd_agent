@@ -5980,7 +5980,8 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       const overflow = entries.length - StateService.REMOVED_BRANCHES_CAP;
       for (let i = 0; i < overflow; i += 1) delete map[entries[i][0]];
     }
-    this.save();
+    // 写入和淘汰只修改全局文档中的 removedBranches，避免合并或删分支时复制全部部署记录。
+    this.save(HINT_GLOBAL);
   }
 
   /**

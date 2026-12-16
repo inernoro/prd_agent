@@ -189,7 +189,7 @@ export function HistoryRow({ deployment, onOpenLogs, defaultExpanded = false }: 
                 </span>
               </header>
               {primarySnapshot.logs?.trim() ? (
-                <pre className="max-h-[22.5rem] overflow-auto px-3 py-2 font-mono text-[0.6875rem] leading-5 text-foreground/85 whitespace-pre-wrap break-words">
+                <pre className="max-h-[22.5rem] overflow-auto whitespace-pre-wrap break-words bg-[hsl(var(--code-bg))] px-3 py-2.5 font-mono text-xs font-medium leading-[1.45rem] text-[hsl(var(--code-fg))]">
                   {primarySnapshot.logs}
                 </pre>
               ) : (

@@ -1,6 +1,6 @@
 import { AnchoredPopover } from '@/components/ui/anchored-popover';
 import { useEffect, useRef, useState } from 'react';
-import { Server } from 'lucide-react';
+import { ChevronDown, Server } from 'lucide-react';
 import { apiRequest } from '@/lib/api';
 import { ContentLoading } from '@/components/skeletons/ContentLoading';
 import { instanceConsoleUrl, parseInstanceCatalog, type InstanceCatalog } from '../../../src/shared/instance-catalog';
@@ -104,6 +104,7 @@ export function InstanceSwitcher({ embedded = false }: { embedded?: boolean }): 
       <summary ref={summaryRef} className={`flex cursor-pointer list-none items-center gap-1 rounded-md border border-border px-2 py-1.5 ${embedded ? 'ml-auto w-fit' : ''}`} aria-label="切换 CDS 实例">
         <Server className="h-4 w-4" aria-hidden />
         <span className="max-w-24 truncate">{current?.name || 'CDS 实例'}</span>
+        {!embedded && <ChevronDown className="size-3.5" aria-hidden />}
       </summary>
       {embedded || typeof document === 'undefined' ? panel : <AnchoredPopover open={open} anchorRef={summaryRef} widthRem={18} align="end" onDismiss={() => setOpen(false)} className="z-[300]" aria-label="主备 CDS 入口">{panel}</AnchoredPopover>}
     </details>

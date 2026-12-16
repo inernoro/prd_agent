@@ -1,5 +1,6 @@
 import { Folder, Grid2X2, Layers, Link2, List, Maximize, MessageSquare, Search, X } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { MotionLink as Link } from '@/components/layout/RouteMotion';
+import { SurfaceCard } from '@/components/layout/SurfaceCard';
 import { useEffect, useState, type ReactNode } from 'react';
 import type { DesignComment, DesignEntry, DesignModuleRef, DesignTheme, DesignVersion, DesignViewerState, DesignWorkspace } from '../../../../src/shared/design-workspace';
 import { charterOf, DesignFrameworkHub, FrameworkBadge, FrameworkPreview, FrameworkStatus, frameworkTabs, frameworkUses } from './DesignFramework';
@@ -261,7 +262,7 @@ function DesignCard({ entry, workspace, viewer, theme, href, onLarge, task, show
   const held = controlShort(entry.control);
   const framework = workspace.frameworks.find(row => row.id === version.framework);
   const refBoardId = sourceBoardIdOfVersion(version.note, version.tags);
-  return <article className="dw-design-card" data-state={status} data-testid={`design-card-${entry.id}`}>
+  return <SurfaceCard surfaceId={`design:${entry.id}`} className="dw-design-card" data-state={status} data-testid={`design-card-${entry.id}`}>
     <div className="dw-thumb">
       <DesignCover projectId={workspace.projectId} entry={entry} version={version} theme={theme} pending={workspace.coverPending} richFallback={showKindBadge || isPrototypeBuild()} />
       {action && 'open' in action
@@ -299,13 +300,13 @@ function DesignCard({ entry, workspace, viewer, theme, href, onLarge, task, show
           : <span className="dw-fw-badge" data-missing>未绑定框架</span>}</span>
       </div>
     </footer>
-  </article>;
+  </SurfaceCard>;
 }
 
 function DesignBoardCard({ board, projectId, theme }: { board: DesignBoardEntry; projectId: string; theme: DesignTheme }) {
   const boardHref = '/design?' + new URLSearchParams({ project: projectId, board: board.id });
   return (
-    <article className="dw-design-card" data-kind="board" data-testid={`board-card-${board.id}`}>
+    <SurfaceCard surfaceId={`board:${board.id}`} detailHref={boardHref} className="dw-design-card" data-kind="board" data-testid={`board-card-${board.id}`}>
       <div className="dw-thumb">
         <BoardMiniThumbnail board={board} theme={theme} />
         <Link className="dw-card-cover" to={boardHref} aria-label={'打开画板 ' + board.title} />
@@ -335,7 +336,7 @@ function DesignBoardCard({ board, projectId, theme }: { board: DesignBoardEntry;
           <small className="dw-card-framework">{board.deviceHint}</small>
         </div>
       </footer>
-    </article>
+    </SurfaceCard>
   );
 }
 
@@ -592,7 +593,8 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
             <h2>等你处理 <small>{pendingTotal}</small></h2>
             {pendingTotal ? <div className={layout}>
               {pending.map(renderCard)}
-              {pendingBriefs.map(brief => <Link className="dw-design-card dw-brief-card" key={brief.designKey}
+              {pendingBriefs.map(brief => <SurfaceCard asChild key={brief.designKey} surfaceId={`brief:${brief.designKey}`}>
+                <Link className="dw-design-card dw-brief-card"
                 to={'/design?' + new URLSearchParams({ project: projectId, brief: brief.designKey })}>
                 <span className="dw-thumb">
                   {isNewDesignRequirement(brief, viewer) && <small className="dw-card-new">新需求</small>}
@@ -603,7 +605,8 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
                   <div className="dw-card-meta"><span className="dw-status">待出稿</span><time dateTime={brief.sharedAt}>{designDate(brief.sharedAt)}</time></div>
                   <div className="dw-card-provenance"><small>{brief.assignee?.label ?? '等设计方认领'}</small></div>
                 </footer>
-              </Link>)}
+                </Link>
+              </SurfaceCard>)}
             </div> : <p className="dw-muted">没有等你处理的事项。</p>}
           </section>}
           {home && mixedRecent.length > 0 && <section aria-label="最近更新" data-testid="section-recent">

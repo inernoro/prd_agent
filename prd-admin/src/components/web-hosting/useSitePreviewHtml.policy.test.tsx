@@ -2,12 +2,12 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { getSiteContent, type HostedSite } from '@/services/real/webPages';
+import { getShareSiteContent, getSiteContent, type HostedSite } from '@/services/real/webPages';
 import { ok } from '@/types/api';
 import { __resetSitePreviewHtmlCache, useSitePreviewHtml, type SitePreviewHtmlSite } from './useSitePreviewHtml';
 import SitePreviewModal from './SitePreviewModal';
 
-vi.mock('@/services/real/webPages', () => ({ buildApiUrl: (path: string) => path, getSiteContent: vi.fn(), getSiteAskConfig: vi.fn(), setSiteCommentsEnabled: vi.fn() }));
+vi.mock('@/services/real/webPages', () => ({ buildApiUrl: (path: string) => path, getSiteContent: vi.fn(), getShareSiteContent: vi.fn(), getSiteAskConfig: vi.fn(), setSiteCommentsEnabled: vi.fn() }));
 vi.mock('./useHostedPdfDownload', async () => {
   const { useRef } = await import('react');
   return { useHostedPdfDownload: () => ({ iframeRef: useRef(null), notifyFrame: vi.fn(), decorateHtml: (html: string) => html }), HostedPdfDownloadStatus: () => null };
@@ -31,6 +31,7 @@ beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   __resetSitePreviewHtmlCache();
   vi.mocked(getSiteContent).mockReset();
+  vi.mocked(getShareSiteContent).mockReset();
   root = createRoot(host);
 });
 afterEach(async () => { await act(async () => root.unmount()); });
@@ -49,6 +50,49 @@ it('相同 URL 的站点类型变化不会复用旧正文，迟到响应不能�
   await act(async () => root.render(<Probe value={{ ...site, contentShape: 'multi-file' }} />));
   await act(async () => finish(ok(content('<html><head></head><body>旧正文</body></html>'))));
   expect(observed).toMatchObject({ srcDoc: null, error: null, loading: false, settled: true });
+});
+
+it('影片重开重新取当前版本，释放长片并允许修复后重试', async () => {
+  const film = { ...site, isCodeVideo: true };
+  vi.mocked(getSiteContent)
+    .mockResolvedValueOnce(ok(content('<html><head></head><body>旧配音</body></html>')))
+    .mockResolvedValueOnce(ok(content('<html><head></head><body>新配音</body></html>')));
+  await act(async () => root.render(<Probe value={film} />));
+  expect(observed.srcDoc).toContain('旧配音');
+  await act(async () => root.render(null));
+  await act(async () => root.render(<Probe value={film} />));
+  expect(getSiteContent).toHaveBeenCalledTimes(2);
+  expect(observed.srcDoc).toContain('新配音');
+});
+
+it('关闭最后一个影片窗口才取消传输，立即重开不等待旧请求也不被迟到结果覆盖', async () => {
+  const film = { ...site, isCodeVideo: true };
+  let finish!: (response: Awaited<ReturnType<typeof getSiteContent>>) => void;
+  vi.mocked(getSiteContent)
+    .mockReturnValueOnce(new Promise(resolve => { finish = resolve; }))
+    .mockResolvedValueOnce(ok(content('<html><body>当前影片</body></html>')));
+  await act(async () => root.render(<><Probe value={film} /><Probe value={film} /></>));
+  expect(getSiteContent).toHaveBeenCalledTimes(1);
+  const signal = vi.mocked(getSiteContent).mock.calls[0][1]?.signal;
+  await act(async () => root.render(<><Probe value={film} /></>));
+  expect(signal?.aborted).toBe(false);
+  await act(async () => root.render(null));
+  expect(signal?.aborted).toBe(true);
+  await act(async () => root.render(<Probe value={film} />));
+  expect(getSiteContent).toHaveBeenCalledTimes(2);
+  await act(async () => finish(ok(content('<html><body>上次影片</body></html>'))));
+  expect(observed.srcDoc).toContain('当前影片');
+});
+
+it('从分享的影片切到别的作品也会中止上一部取片', async () => {
+  const film = { ...site, isCodeVideo: true, shareAccess: { token: 'share' } };
+  vi.mocked(getShareSiteContent).mockReturnValue(new Promise(() => {}));
+  await act(async () => root.render(<Probe value={film} />));
+  const first = vi.mocked(getShareSiteContent).mock.calls[0][3];
+  expect(first?.aborted).toBe(false);
+  await act(async () => root.render(<Probe value={{ ...film, id: 'next' }} />));
+  expect(first?.aborted).toBe(true);
+  expect(vi.mocked(getShareSiteContent).mock.calls[1][3]?.aborted).toBe(false);
 });
 
 it('旧站点仍能取回正文并注入原资源基址', async () => {

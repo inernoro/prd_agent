@@ -271,7 +271,7 @@ async function verifyBriefJourney(page, api) {
     assert.equal(beforePick.kind, 'video');
     const reply = beforePick.messages.at(-1);
     assert.ok(reply?.model && reply.platform);
-    if (verifyNarrationPreview) assert.equal(reply.model, 'gpt-6.2-sol');
+    if (verifyNarrationPreview) assert.equal(reply.model, 'gpt-6.3-astra');
     assert.equal(reply.recommendations?.length, 3);
     const briefId = beforePick.id;
     const secondStyle = reply.recommendations[1].templateId;

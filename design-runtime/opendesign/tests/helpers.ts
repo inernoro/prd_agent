@@ -294,6 +294,7 @@ export interface FakeMap {
   commits: Array<Record<string, any>>;
   previews: Array<{ html: string; revision: number }>;
   inputRequests: number;
+  creationNotes?: Array<{ id: string; text: string }>;
   /** 测试可以改：输入包响应（例如 302 重定向）。 */
   inputResponder?: (res: http.ServerResponse) => void;
   previewStatus: number;
@@ -314,6 +315,11 @@ export async function startFakeMap(pkg: BuiltPackage, transferToken = 'transfer-
     const url = new URL(req.url || '/', 'http://map.local');
     if (req.headers.authorization !== `Bearer ${transferToken}`) {
       json(res, 401, { message: 'bad transfer token' });
+      return;
+    }
+    if (url.pathname === `${prefix}/workspace/film-notes` && state.creationNotes) {
+      if (req.method === 'POST') await readBody(req);
+      json(res, 200, req.method === 'GET' ? state.creationNotes : {});
       return;
     }
     if (url.pathname === `${prefix}/workspace/input`) {

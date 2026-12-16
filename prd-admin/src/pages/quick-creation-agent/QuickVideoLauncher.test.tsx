@@ -3,7 +3,13 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import { createQuickCreationRun, getQuickCreationNarration, sampleQuickCreationNarration } from '@/services/real/quickCreation';
-import { QuickVideoLauncher } from './QuickVideoLauncher';
+import { quickVideoJobLabel, QuickVideoLauncher } from './QuickVideoLauncher';
+
+it('网页托管和知识库的已暂停任务不显示预计完成时间', () => {
+  const job = { runId: 'film', linked: false, expectedAt: new Date(Date.now() + 60000).toISOString() };
+  expect(quickVideoJobLabel({ ...job, status: 'paused' })).toBe('视频已暂停 · 查看任务');
+  expect(quickVideoJobLabel({ ...job, status: 'running' })).toContain('正在生成视频');
+});
 
 const emergence = vi.hoisted(() => ({ bySite: vi.fn(), byEntry: vi.fn(), makeWork: vi.fn() }));
 vi.mock('@/services', () => ({ getEmergenceHandoffBySite: emergence.bySite, getEmergenceHandoffByEntry: emergence.byEntry, makeEmergenceWork: emergence.makeWork }));

@@ -43,10 +43,7 @@ public sealed class QuickCreationHostingWorker(IServiceScopeFactory scopes, ILog
                     continue;
                 }
 
-                var retryAfter = DateTime.UtcNow.AddMinutes(-5);
-                var needsCover = scopeFilter & Builders<DesignArtifactRun>.Filter.Where(row => row.QuickCreationPublishedSiteId != null
-                    && (row.BrowserFilmCover == null || (row.BrowserFilmCover.Result != "saved"
-                        && row.BrowserFilmCover.Attempts < 3 && row.BrowserFilmCover.At < retryAfter)));
+                var needsCover = scopeFilter & CoverDue(DateTime.UtcNow);
                 var cover = await db.DesignArtifactRuns.Find(needsCover).SortByDescending(row => row.CompletedAt).FirstOrDefaultAsync(stoppingToken);
                 if (cover != null) await SaveCoverAsync(db, cover, broker, narration,
                     scope.ServiceProvider.GetRequiredService<OpenDesignServiceArtifactExecutor>(), stoppingToken);
@@ -59,12 +56,49 @@ public sealed class QuickCreationHostingWorker(IServiceScopeFactory scopes, ILog
         }
     }
 
+    private const int CoverRendererRevision = 1;
+
+    private static FilterDefinition<DesignArtifactRun> CoverDue(DateTime now)
+    {
+        var retryAfter = now.AddMinutes(-5);
+        return Builders<DesignArtifactRun>.Filter.Where(row => row.QuickCreationPublishedSiteId != null
+            && (row.BrowserFilmCover == null || (row.BrowserFilmCover.Result != "saved"
+                && (row.BrowserFilmCover.Attempts < 3
+                    // 旧取帧器在空白父文档下退出会返回 422。仅给已经耗尽预算的老影片补一次。
+                    || (row.BrowserFilmCover.Attempts == 3 && row.BrowserFilmCover.Result == "http_422"
+                        && row.BrowserFilmCover.RendererRevision == null))
+                && row.BrowserFilmCover.At < retryAfter)));
+    }
+
+    // 在读取播放包和启动浏览器前登记。即使进程被终止，也不会在租约到期后无限重试。
+    internal static async Task<QuickCreationCoverAttempt?> BeginCoverAsync(
+        MongoDbContext db, DesignArtifactRun run, DateTime now, CancellationToken ct)
+    {
+        var attempt = new QuickCreationCoverAttempt
+        {
+            At = now, Attempts = (run.BrowserFilmCover?.Attempts ?? 0) + 1, Result = "rendering",
+            RendererRevision = CoverRendererRevision,
+        };
+        var f = Builders<DesignArtifactRun>.Filter;
+        var same = f.Where(row => row.Id == run.Id && row.UserId == run.UserId && row.Status == RunStatuses.Done
+            && row.DeploymentSlug == run.DeploymentSlug && row.QuickCreationPublishedSiteId == run.QuickCreationPublishedSiteId
+            && row.QuickCreation != null && row.QuickCreation.BrowserFilm && !row.QuickCreation.Trial);
+        // 扫描到取得租约之间，另一实例或用户可能已经更新了封面。
+        var previous = run.BrowserFilmCover == null ? f.Eq(row => row.BrowserFilmCover, null)
+            : f.Eq(row => row.BrowserFilmCover!.Attempts, run.BrowserFilmCover.Attempts);
+        var result = await db.DesignArtifactRuns.UpdateOneAsync(same & previous & CoverDue(now),
+            Builders<DesignArtifactRun>.Update.Set(row => row.BrowserFilmCover, attempt), cancellationToken: ct);
+        return result.ModifiedCount == 1 ? attempt : null;
+    }
+
     private async Task SaveCoverAsync(MongoDbContext db, DesignArtifactRun run, IDesignArtifactWorkspaceBroker broker,
         QuickCreationNarrationService narration, OpenDesignServiceArtifactExecutor renderer, CancellationToken ct)
     {
         var sourceRef = "code-film:" + run.Id;
         await using var lease = await VideoAssetMutationLease.AcquireAsync(db, sourceRef, ct);
-        var attempt = new QuickCreationCoverAttempt { At = DateTime.UtcNow, Attempts = (run.BrowserFilmCover?.Attempts ?? 0) + 1 };
+        var attempt = await BeginCoverAsync(db, run, DateTime.UtcNow, ct);
+        if (attempt == null) return;
+        attempt.Result = "";
         var siteFilter = Builders<HostedSite>.Filter.Where(site => site.Id == run.QuickCreationPublishedSiteId
             && site.OwnerUserId == run.UserId && site.SourceRef == sourceRef);
         var site = await db.HostedSites.Find(siteFilter).FirstOrDefaultAsync(ct);
@@ -97,7 +131,9 @@ public sealed class QuickCreationHostingWorker(IServiceScopeFactory scopes, ILog
                 logger.LogWarning("快速创作封面未保存 runId={RunId} kind={ErrorType}", run.Id, error.GetType().Name);
             }
         }
-        await db.DesignArtifactRuns.UpdateOneAsync(row => row.Id == run.Id && row.UserId == run.UserId,
+        await db.DesignArtifactRuns.UpdateOneAsync(row => row.Id == run.Id && row.UserId == run.UserId
+            && row.BrowserFilmCover!.At == attempt.At && row.BrowserFilmCover.Attempts == attempt.Attempts
+            && row.BrowserFilmCover.Result == "rendering",
             Builders<DesignArtifactRun>.Update.Set(row => row.BrowserFilmCover, attempt), cancellationToken: ct);
     }
 

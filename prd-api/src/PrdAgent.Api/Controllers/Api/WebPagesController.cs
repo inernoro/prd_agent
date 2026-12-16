@@ -1329,7 +1329,8 @@ public partial class WebPagesController : ControllerBase
 
         try
         {
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(HttpContext.RequestAborted);
+            cts.CancelAfter(TimeSpan.FromSeconds(IsFilmPreview(site, preview) ? 60 : 20));
             if (site.SiteUrl.StartsWith("/local-assets/", StringComparison.Ordinal))
             {
                 // LocalAssetStorage 的地址是站内相对路径。按已授权站点清单中的 key 读取，
@@ -1348,7 +1349,7 @@ public partial class WebPagesController : ControllerBase
             var version = site.ContentVersion == default ? site.CreatedAt : site.ContentVersion;
             var url = $"{site.SiteUrl}{(site.SiteUrl.Contains('?') ? "&" : "?")}v={version.Ticks}";
             var http = _httpClientFactory.CreateClient();
-            http.Timeout = TimeSpan.FromSeconds(20);
+            http.Timeout = TimeSpan.FromSeconds(IsFilmPreview(site, preview) ? 60 : 20);
             using var resp = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cts.Token);
             if (!resp.IsSuccessStatusCode)
                 return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, $"站点内容读取失败（HTTP {(int)resp.StatusCode}）"));
@@ -1357,6 +1358,7 @@ public partial class WebPagesController : ControllerBase
         }
         catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or IOException)
         {
+            if (Response.HasStarted) throw;
             return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, "站点内容读取超时或失败，请稍后重试"));
         }
     }
@@ -1376,34 +1378,45 @@ public partial class WebPagesController : ControllerBase
 
     internal static TimeSpan LargeSiteHtmlWait = TimeSpan.FromSeconds(10);
 
+    private static bool IsFilmPreview(HostedSite site, bool preview) =>
+        preview && site.SourceType == "quick-creation" && site.IsCodeVideo;
+
+    // 仅成片预览沿用影片包的上限，按实际读取量检查。全进程一次只处理一部影片。
+    internal static readonly SemaphoreSlim FilmPreviewReads = new(1, 1);
+
     private async Task<IActionResult> ReadSiteHtmlStreamAsync(HostedSite site, Stream stream, long? declaredLength,
         bool preview, CancellationToken ct)
     {
-        if (declaredLength is > SiteHtmlMaxBytes)
-            return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, "站点入口文件超过 16MB，不支持读取"));
+        var film = IsFilmPreview(site, preview);
+        var limit = film ? DesignArtifactWorkspaceBroker.MaxCodeFilmOutputBytes : SiteHtmlMaxBytes;
+        var slots = film ? FilmPreviewReads : LargeSiteHtmlReads;
+        IActionResult TooLarge() => BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT,
+            film ? $"影片超过 {limit / 1024 / 1024} MB 的播放包上限，请从快速创作查看原片。"
+                 : "站点入口文件超过 16MB，不支持读取"));
+        if (declaredLength > limit) return TooLarge();
         // 清单 Size、远端 Content-Length 不能代替实际流上限。未知或偏小长度也逐块检查，
         // 绝不先缓冲整个文件；本地 key、远端 HTTP 与分享读取共用这一条判据。
         var holdsLargeSlot = false;
         try
         {
-            if (declaredLength is > SiteHtmlUngatedBytes)
+            if (film || declaredLength is > SiteHtmlUngatedBytes)
             {
-                if (!await LargeSiteHtmlReads.WaitAsync(LargeSiteHtmlWait, ct))
-                    return LargeSiteHtmlBusy();
+                if (!await slots.WaitAsync(LargeSiteHtmlWait, ct))
+                    return film ? StatusCode(StatusCodes.Status429TooManyRequests,
+                        ApiResponse<object>.Fail(ErrorCodes.RATE_LIMITED, "当前打开的影片较多，请稍后重新打开。")) : LargeSiteHtmlBusy();
                 holdsLargeSlot = true;
             }
-            using var buffered = new MemoryStream();
+            using var buffered = new MemoryStream(film && declaredLength is > 0 ? (int)declaredLength.Value : 0);
             var chunk = new byte[8192];
             while (true)
             {
                 var read = await stream.ReadAsync(chunk, ct);
                 if (read <= 0) break;
-                if (buffered.Length + read > SiteHtmlMaxBytes)
-                    return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, "站点入口文件超过 16MB，不支持读取"));
+                if (buffered.Length + read > limit) return TooLarge();
                 if (!holdsLargeSlot && buffered.Length + read > SiteHtmlUngatedBytes)
                 {
                     // 未声明或少报长度的流读到 2MB 以外，才开始占大文件名额。
-                    if (!await LargeSiteHtmlReads.WaitAsync(LargeSiteHtmlWait, ct))
+                    if (!await slots.WaitAsync(LargeSiteHtmlWait, ct))
                         return LargeSiteHtmlBusy();
                     holdsLargeSlot = true;
                 }
@@ -1413,30 +1426,22 @@ public partial class WebPagesController : ControllerBase
             var bytes = buffered.GetBuffer();
             var length = (int)buffered.Length;
             var bom = length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF ? 3 : 0;
+            if (film) return await WriteCodeFilmAsync(site, bytes.AsMemory(bom, length - bom), ct);
             var html = Encoding.UTF8.GetString(bytes, bom, length - bom);
-            if (preview && site.IsCodeVideo && site.SourceType == "quick-creation")
-            {
-                Response.Headers.CacheControl = "private, no-store";
-                html = await RefreshCodeFilmPlayerAsync(site, html, ct);
-            }
-            else if (preview && !holdsLargeSlot)
+            if (preview && !holdsLargeSlot)
                 html = await WithCourseDirectoryAsync(site, html, ct);
             return Ok(ApiResponse<object>.Ok(new { siteId = site.Id, title = site.Title,
                 contentType = "text/html", siteUrl = site.SiteUrl, html }));
         }
         finally
         {
-            if (holdsLargeSlot) LargeSiteHtmlReads.Release();
+            if (holdsLargeSlot) slots.Release();
         }
     }
 
-    private async Task<string> RefreshCodeFilmPlayerAsync(HostedSite site, string savedHtml, CancellationToken ct)
+    private async Task<IActionResult> WriteCodeFilmAsync(HostedSite site, ReadOnlyMemory<byte> saved, CancellationToken ct)
     {
-        const string prefix = "code-film:";
-        var source = site.SourceRef;
-        if (source == null || !source.StartsWith(prefix, StringComparison.Ordinal))
-            return QuickCreationBrowserPlayback.RefreshHostedPlayer(savedHtml, site.CoverImageUrl);
-        var runId = source[prefix.Length..];
+        var runId = site.SourceRef!["code-film:".Length..];
         var run = await _db.DesignArtifactRuns.Find(row => row.Id == runId && row.QuickCreationPublishedSiteId == site.Id
             && row.UserId == site.OwnerUserId).FirstOrDefaultAsync(ct);
         if (run is { QuickCreationHostedNarrationOverride: true, QuickCreationNarrationMix: not null })
@@ -1446,7 +1451,7 @@ public partial class WebPagesController : ControllerBase
                 var narration = HttpContext.RequestServices.GetRequiredService<QuickCreationNarrationService>();
                 var broker = HttpContext.RequestServices.GetRequiredService<IDesignArtifactWorkspaceBroker>();
                 var bundle = await narration.ReadPlaybackAsync(run, broker, ct);
-                savedHtml = Encoding.UTF8.GetString(QuickCreationBrowserPlayback.BuildHostedHtml(site.Title, bundle));
+                saved = QuickCreationBrowserPlayback.BuildHostedHtml(site.Title, bundle);
             }
             catch (Exception ex) when (!ct.IsCancellationRequested)
             {
@@ -1454,8 +1459,10 @@ public partial class WebPagesController : ControllerBase
                     .LogWarning(ex, "网页托管新版配音读取失败，使用原已保存影片 site={SiteId}", site.Id);
             }
         }
-        return QuickCreationBrowserPlayback.RefreshHostedPlayer(savedHtml, site.CoverImageUrl,
-            suppressCaptionOverlay: !QuickCreationCatalog.ShowCaptionsByDefault(run?.QuickCreation?.TemplateId));
+        var parts = QuickCreationBrowserPlayback.HostedPreviewParts(saved, site.CoverImageUrl,
+            !QuickCreationCatalog.ShowCaptionsByDefault(run?.QuickCreation?.TemplateId), run?.BrowserFilmCover?.Scene > 1);
+        await QuickCreationBrowserPlayback.WriteResponseAsync(Response, site, parts, ct);
+        return new EmptyResult();
     }
 
     private IActionResult LargeSiteHtmlBusy() => StatusCode(StatusCodes.Status429TooManyRequests,

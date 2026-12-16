@@ -196,9 +196,9 @@ const STATIC_ACTIONS: ResultItem[] = [
   { key: 'action:access-keys',      type: 'action', label: 'Agent Key',         path: 'CDS 系统设置',  hint: 'Agent Key 签发与吊销',            href: '/cds-settings#access-keys',      icon: 'settings' },
 ];
 
-export function CommandPalette({ open, onClose }: { open: boolean; onClose: () => void }): JSX.Element | null {
+export function CommandPalette({ open, initialQuery = '', onClose }: { open: boolean; initialQuery?: string; onClose: () => void }): JSX.Element | null {
   const routerNavigate = useNavigate();
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState(initialQuery);
   const [data, setData] = useState<PaletteData>({ projects: [], branches: [] });
   const [loading, setLoading] = useState(false);
   const [activeIdx, setActiveIdx] = useState(0);
@@ -230,7 +230,6 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
 
   useEffect(() => {
     if (!open) return;
-    setQuery('');
     setActiveIdx(0);
     void reload();
     const t = window.setTimeout(() => inputRef.current?.focus(), 30);

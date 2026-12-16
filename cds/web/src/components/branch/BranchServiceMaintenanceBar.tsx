@@ -700,7 +700,7 @@ export function BranchServiceMaintenanceBar({
               ) : null}
             </div>
             {taskState.lines.length > 0 ? (
-              <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] px-2.5 py-2 font-mono text-[0.6875rem] leading-4 text-foreground">
+              <pre className="mt-2 max-h-44 overflow-auto whitespace-pre-wrap break-words rounded border border-[hsl(var(--hairline-strong))]/55 bg-[hsl(var(--code-bg))] px-3 py-2 font-mono text-xs font-medium leading-[1.45rem] text-[hsl(var(--code-fg))]">
                 {taskState.lines.join('\n')}
               </pre>
             ) : null}

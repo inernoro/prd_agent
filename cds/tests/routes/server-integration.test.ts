@@ -47,7 +47,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import express from 'express';
-import { createServer, installSpaFallback } from '../../src/server.js';
+import { auditApiLabels, createServer, installSpaFallback, resolveApiLabel } from '../../src/server.js';
 import { createClusterRouter } from '../../src/routes/cluster.js';
 import { createSchedulerRouter } from '../../src/scheduler/routes.js';
 import { StateService } from '../../src/services/state.js';
@@ -227,6 +227,23 @@ async function startForwarderActiveServer(active: ActiveHttpRequestRecord[]): Pr
 }
 
 describe('Server route ordering (regression)', () => {
+  it('运维操作名覆盖实际注册的 API 路由', () => {
+    expect(auditApiLabels(buildRealServerWithEvents([]))).toEqual([]);
+  });
+
+  it('运行时区分授权、预览、资源读写和评审重试，不吞相邻路径', () => {
+    const resource = '/api/branches/feature-a/resources/db-1';
+    expect(resolveApiLabel('GET', resource + '/backups')).toBe('列出分支资源备份');
+    expect(resolveApiLabel('POST', resource + '/backups')).toBe('创建分支资源备份');
+    expect(resolveApiLabel('POST', resource + '/data/query-write')).toBe('执行分支数据库写入');
+    expect(resolveApiLabel('GET', resource + '/extra/backups')).toBe('');
+    expect(resolveApiLabel('POST', '/api/projects/demo/agent-sessions/s1/tool-approvals/a1')).toBe('处理智能体工具审批');
+    expect(resolveApiLabel('POST', '/api/branches/demo/preview-address/verify')).toBe('验证分支预览地址');
+    expect(resolveApiLabel('GET', '/api/code-reviews/settings')).toBe('查看代码评审设置');
+    expect(resolveApiLabel('GET', '/api/code-reviews/cr1')).toBe('查看代码评审详情');
+    expect(resolveApiLabel('POST', '/api/code-reviews/cr1/delivery/retry')).toBe('重试投递代码评审结果');
+  });
+
   it('直连健康路径变体脱敏但保留真实故障状态，并兼容显式诊断与深探', async () => {
     const app = buildRealServerWithEvents([]);
     server = await startServer(app);
@@ -2763,6 +2780,35 @@ describe('Server route ordering (regression)', () => {
     expect(hello.status).toBe(404);
     expect(hello.contentType).toContain('text/html');
     expect(hello.body).not.toContain('DASHBOARD');
+  });
+
+  it('keeps warm page and probe reads off the shared file queue, without shadowing root assets', async () => {
+    const app = buildApp();
+    app.locals.browserEvidence = true;
+    const dist = path.join(tmpDir, 'entry');
+    fs.mkdirSync(dist);
+    fs.writeFileSync(path.join(dist, 'index.html'), '<head>CHECK');
+    fs.writeFileSync(path.join(dist, '.build-sha'), 'a'.repeat(40));
+    installSpaFallback(app, webDir, dist);
+    server = await startServer(app);
+    const stat = vi.spyOn(fs, 'stat');
+    const read = vi.spyOn(fs.promises, 'readFile');
+    try {
+      const paths = ['/project-list', '/branch-list', '/task-schedule', '/cds-settings', '/branches/f9e8b956d3dd?tab=ops'];
+      for (const p of paths) {
+        const result = await request(server, p);
+        expect(result.status).toBe(200);
+        expect(result.body).toContain('a'.repeat(40));
+        expect(result.headers['cache-control']).toContain('no-store');
+        expect(result.headers['x-frame-options']).toBe('DENY');
+      }
+      expect(stat).not.toHaveBeenCalled();
+      expect(read).not.toHaveBeenCalled();
+    } finally { stat.mockRestore(); read.mockRestore(); }
+    fs.writeFileSync(path.join(dist, 'reports'), 'ROOT FILE');
+    expect((await request(server, '/reports')).body).toBe('ROOT FILE');
+    fs.unlinkSync(path.join(dist, 'index.html'));
+    expect((await request(server, '/branch-list')).status).toBe(503);
   });
 
   it('uses the served stamp even after a doc-only release, never injects arbitrary stamp data', async () => {

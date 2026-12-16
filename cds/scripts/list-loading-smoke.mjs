@@ -117,7 +117,7 @@ try {
   const projectCrumb = page.getByRole('navigation', { name: '面包屑', exact: true }).getByText('项目', { exact: true });
   await projectCrumb.waitFor();
   await page.waitForSelector('[aria-label="加载项目列表"]');
-  await page.locator('main.cds-page-enter [aria-label="加载项目列表"] .cds-project-actions').first().waitFor();
+  await page.locator('main.cds-main [aria-label="加载项目列表"] .cds-project-actions').first().waitFor();
   const projectBefore = await geometry('[aria-busy="true"] .cds-card-grid article');
   await filledPulse();
   await page.screenshot({ path: out + '/projects-skeleton.png' });
@@ -183,7 +183,9 @@ try {
   await page.setViewportSize({ width: 1360, height: 900 });
   await page.goto(base + '/branches/fixture-project');
   await page.waitForSelector('[aria-busy="true"] .cds-branch-card-grid article');
-  await page.getByRole('link', { name: '项目', exact: true }).click();
+  // The branch toolbar now groups project actions. The project navigation remains
+  // available while data is pending and must navigate without a document reload.
+  await page.locator('a[href="/project-list"]:visible').first().click();
   await page.waitForSelector('article a[href="/branches/fixture-project"]');
   await noEffect();
   console.log('PASS dark390 aligned geometry; reduced motion; rapid SPA switch with no overlay');
@@ -215,9 +217,18 @@ try {
   await fs.writeFile(out + '/slow-layout.json',JSON.stringify(slowLayouts,null,2));
   fail = true; delay = 600;
   await page.goto(base + '/project-list');
-  await page.getByText(/fixture: 请求失败/).waitFor({ timeout: 10000 });
+  const failure = page.getByRole('alert').filter({ hasText: '项目列表读取失败' });
+  await failure.waitFor({ timeout: 10000 });
+  assert.match(await failure.innerText(), /服务暂时不可用，请稍后重试/);
+  assert.doesNotMatch(await page.locator('body').innerText(), /fixture: 请求失败|HTTP 500/);
+  assert.equal(await page.locator('[aria-busy="true"] .cds-card-grid article').count(), 0);
   await noEffect();
+  const documentStart = await page.evaluate(() => performance.timeOrigin);
   fail = false; delay = 10; chunkDelay = 0;
+  await failure.getByRole('button', { name: '重试加载项目', exact: true }).click();
+  await page.waitForSelector('article a[href="/branches/fixture-project"]');
+  assert.equal(await failure.count(), 0);
+  assert.equal(await page.evaluate(() => performance.timeOrigin), documentStart, 'retry must not reload the document');
   await page.getByRole('button', { name: '刷新项目列表', exact: true }).click();
   await page.waitForSelector('article a[href="/branches/fixture-project"]');
   await page.reload();

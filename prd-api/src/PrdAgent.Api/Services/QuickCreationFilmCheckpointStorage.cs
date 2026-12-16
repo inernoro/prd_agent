@@ -1,3 +1,4 @@
+using System.Buffers.Text;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.AspNetCore.DataProtection;
@@ -24,11 +25,24 @@ public sealed class QuickCreationFilmCheckpointStorage(MongoDbContext db, IAsset
                 && row.UserId == run.UserId && row.QuickCreation != null && row.QuickCreation.BrowserFilm))
             .FirstOrDefaultAsync(ct);
 
+    // 同一密文仍按 JSON 字符串存储。直接写入最终数组，避免为大视频另租一份
+    // 按 2 的幂扩容的序列化缓冲区，留在共享池中挤占下一次断点保存的内存。
+    internal static byte[] EncodeProtectedSnapshot(byte[] ciphertext)
+    {
+        var length = Base64.GetMaxEncodedToUtf8Length(ciphertext.Length);
+        var json = new byte[length + 2];
+        json[0] = json[^1] = (byte)'"';
+        var result = Base64.EncodeToUtf8(ciphertext, json.AsSpan(1, length), out _, out var written);
+        if (result != System.Buffers.OperationStatus.Done || written != length)
+            throw new InvalidDataException("Film checkpoint encoding failed");
+        return json;
+    }
+
     internal async Task SaveAsync(DesignArtifactRun run, byte[] bytes, string sha256,
         OpenDesignServiceArtifactExecutor.FilmProjectCheckpointSummary summary, DateTime capturedAt, CancellationToken ct)
     {
         if (run.BrowserFilmCheckpoint?.ContentSha256 == sha256) return;
-        var encrypted = JsonSerializer.SerializeToUtf8Bytes(Protector(run).Protect(bytes));
+        var encrypted = EncodeProtectedSnapshot(Protector(run).Protect(bytes));
         var saved = await DesignArtifactWorkspaceBroker.SaveWorkspaceMetadataAsync(storage, encrypted, "film-project.json", ct);
         if (string.IsNullOrEmpty(saved.Key)) throw new InvalidDataException("Film checkpoint storage returned no asset key");
         var entry = new QuickCreationFilmCheckpoint(saved.Key, sha256, capturedAt,

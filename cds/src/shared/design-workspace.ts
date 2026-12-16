@@ -338,7 +338,7 @@ export function currentDesignRun(entry: DesignEntry): DesignRun | undefined {
 export type FrameworkRevision = {
   version: number; title: string; sourceCommit: string; at: string; by: string;
   sourcePath?: string; sourceVerification?: 'git' | 'declared';
-  from?: { designId: string; version: number }; material: DesignMaterial; note?: string;
+  from?: { designId: string; version: number; projectId?: string }; material: DesignMaterial; note?: string;
   charter?: DesignFrameworkCharter;
   resolutions?: FrameworkResolutions;
   /** Omitted for legacy revisions. Null means published and awaiting adoption. */

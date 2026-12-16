@@ -106,6 +106,7 @@ export interface QcQueueInfo {
   ahead: number;
   running: number;
   capacity: number;
+  shared?: boolean;
   /** 预计多少秒后开始 */
   startInSec?: number;
   expectedStartAt?: string | null;
@@ -165,7 +166,7 @@ export interface QcPublish {
   at?: string;
 }
 
-export type RunStatus = 'queued' | 'running' | 'failed' | 'done' | 'trial-ready';
+export type RunStatus = 'paused' | 'queued' | 'running' | 'failed' | 'done' | 'trial-ready';
 
 export interface QcPlayBundle {
   version: 1;
@@ -236,6 +237,8 @@ export interface QcRun {
   videoHome?: { at: string; teamId?: string | null } | null;
   notes?: QcRunNote[];
   canAddNotes?: boolean;
+  canPause?: boolean;
+  pausing?: boolean;
   revision?: { parentRunId: string; number: number; scene: number; text: string };
   cover?: { scene?: number | null; revision?: string | null };
   contentSource?: 'chat' | 'doc';

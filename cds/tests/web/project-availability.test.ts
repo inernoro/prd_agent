@@ -1,10 +1,11 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
 import { trackBranchSnapshot } from '../../web/src/pages/BranchListPage';
 import { ApiError } from '../../web/src/lib/api.js';
 import { projectUnavailable } from '../../web/src/lib/project-availability.js';
+import { listReadError } from '../../web/src/lib/list-read.js';
 import { reduceBranchListState } from '../../web/src/lib/branch-list-state.js';
 
 describe('项目读取失败的界面语义', () => {
@@ -40,7 +41,8 @@ function callback(name: string) {
 }
 
 // 执行真实页面回调；HTTP结果与React状态setter是边界夹具，不代浏览器验收。
-async function runLoad(name: 'refresh' | 'confirmEmptyBranchList', project: unknown, branches: unknown[] = [], warm: boolean | 'empty' = false) {
+async function runLoad(name: 'refresh' | 'confirmEmptyBranchList' | 'refreshLiveBranches', project: unknown, branches: unknown[] | Error = [], warm: boolean | 'empty' = false,
+  extras?: (url: string, signal: AbortSignal) => Promise<unknown>) {
   const old = { id: 'kept', projectId: 'current-project', status: 'running' };
   let state: any = warm ? {
     status: 'ok', project: { id: 'current-project', name: '原项目', branchCount: warm === 'empty' ? 0 : 1 },
@@ -48,30 +50,34 @@ async function runLoad(name: 'refresh' | 'confirmEmptyBranchList', project: unkn
   } : { status: 'loading' };
   const requests: string[] = [];
   const ctx: any = {
-    ApiError, projectUnavailable, reduceBranchListState, projectId: 'current-project', canManageConsole: false,
+    ApiError, projectUnavailable, listReadError, reduceBranchListState, projectId: 'current-project', canManageConsole: Boolean(extras), AbortController, supplementalRead: { current: null },
     refreshVersion: { current: 0 }, pendingSnapshots: { current: new Set() }, trackBranchSnapshot,
     setState: (next: any) => { state = typeof next === 'function' ? next(state) : next; },
-    apiRequest: async (url: string) => {
+    apiRequest: async (url: string, init?: {signal: AbortSignal}) => {
       requests.push(url);
-      if (url === '/api/projects/current-project') {
+      if (url.split('?')[0] === '/api/projects/current-project') {
         if (project instanceof Error) throw project;
         return project;
       }
-      if (url.startsWith('/api/branches?')) return { branches };
+      if (url.startsWith('/api/branches?')) {
+        if (branches instanceof Error) throw branches;
+        return { branches };
+      }
       if (url.includes('/preview-mode')) return { mode: 'multi' };
+      if (extras && (url.startsWith('/api/infra?') || url.includes('/build-profiles'))) return extras(url, init!.signal);
       if (url.includes('/build-profiles')) return { profiles: [] };
       return {};
     },
     confirmEmptyBranchList: async () => {},
   };
   vm.createContext(ctx);
-  const code = ['applyBranchListAction', 'fallbackProjectSummary', 'readableError'].map(declaration).join('\n') +
+  const code = ['applyBranchListAction', 'fallbackProjectSummary', 'branchReadDenied'].map(declaration).join('\n') +
     `\nglobalThis.load = ${callback(name)};`;
   vm.runInContext(ts.transpileModule(code, {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
   }).outputText, ctx);
   await ctx.load();
-  return { state, requests };
+  return { state, requests, current: () => state, reload: () => ctx.load() };
 }
 
 function envNoticeHarness(state: unknown, kind: 'missing-required' | 'pending-env') {
@@ -146,11 +152,50 @@ describe('项目权威失效后不发布配置死链通知', () => {
 });
 
 describe('真实分支页项目读取回调', () => {
+  it('配置挂起时列表和基础设施独立可用，新一轮取消旧请求，迟到结果不能覆盖新快照', async () => {
+    let resolveSlow!: (data: unknown) => void;
+    const pending = new Promise(resolve => { resolveSlow = resolve; });
+    const signals: AbortSignal[] = [];
+    const project = { id: 'current-project', name: 'test', branchCount: 1,
+      branchPreview: { mode: 'port', address: { previewDomain: 'preview.test' } } };
+    const result = await runLoad('refresh', project, [{ id: 'live', projectId: project.id }], false, async (url, signal) => {
+      if (url.startsWith('/api/infra?')) return { services: [{ id: 'mysql' }] };
+      signals.push(signal);
+      return signals.length === 1 ? pending : { profiles: [{ id: 'latest' }] };
+    });
+    expect(result.requests.some(url => url.endsWith('/preview-mode') || url.startsWith('/api/config'))).toBe(false);
+    expect(result.current()).toMatchObject({ status: 'ok', previewMode: 'port', buildProfilesLoaded: false,
+      branches: [{ id: 'live' }], config: { previewDomain: 'preview.test' } });
+    await vi.waitFor(() => expect(result.current().hasSchemafulInfra).toBe(true));
+    await result.reload();
+    expect(signals[0].aborted).toBe(true);
+    await vi.waitFor(() => expect(result.current().buildProfilesLoaded).toBe(true));
+    resolveSlow({ profiles: [{ id: 'stale' }] });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(result.current().buildProfiles).toEqual([{ id: 'latest' }]);
+  });
+  it('普通成员首读和刷新都不能发出设施请求，构建配置仍正常读取', async () => {
+    const result = await runLoad('refresh', { id: 'current-project', branchPreview: { mode: 'multi', address: {} } });
+    await result.reload();
+    expect(result.requests.filter(url => url.startsWith('/api/build-profiles?'))).toHaveLength(2);
+    expect(result.requests.some(url => url.startsWith('/api/infra?'))).toBe(false);
+    expect(result.current()).toMatchObject({ status: 'ok', infraServices: [], hasSchemafulInfra: false });
+  });
+  it('配置失败保持未知，老版本项目响应仍从原接口读取地址和模式', async () => {
+    const result = await runLoad('refresh', { id: 'current-project', name: 'test' }, [], false, async () => {
+      throw new Error('temporary failure');
+    });
+    expect(result.requests).toContain('/api/projects/current-project/preview-mode');
+    expect(result.requests).toContain('/api/config?view=preview-address');
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(result.current()).toMatchObject({ status: 'ok', buildProfilesLoaded: false, previewMode: 'multi' });
+  });
+
   for (const name of ['refresh', 'confirmEmptyBranchList'] as const) {
     for (const status of [401, 403, 404]) {
       it(`${name} 对权威${status}撤销可操作项目状态`, async () => {
         const { state, requests } = await runLoad(name, new ApiError(status, {}, 'unavailable'), [], true);
-        expect(requests).toContain('/api/projects/current-project');
+        expect(requests).toContain(name === 'refresh' ? '/api/projects/current-project?view=branch-list' : '/api/projects/current-project');
         expect(state.status).toBe('unavailable');
         expect(state).not.toHaveProperty('project');
         expect(state).not.toHaveProperty('branches');
@@ -162,9 +207,37 @@ describe('真实分支页项目读取回调', () => {
       const { state } = await runLoad(name, new ApiError(502, {}, 'gateway', undefined, true), [kept], true);
       expect(state.status).toBe('ok');
       expect(state.branches).toEqual([kept]);
-      expect(state.projectWarning).toContain('gateway');
+      expect(state.projectWarning).toContain('服务暂时不可用，请稍后重试');
+      expect(state.projectWarning).not.toMatch(/HTTP|502|gateway/);
     });
   }
+  it('首屏耗尽重试后结束加载，有有效快照才允许静默保留', async () => {
+    const failure = new ApiError(503, '', 'gateway', undefined, true);
+    const project = { id: 'current-project' };
+    const cold = await runLoad('refresh', project, failure);
+    expect(cold.state).toMatchObject({ status: 'error', failure: { resource: 'branches', httpStatus: 503 } });
+    expect(cold.requests).toHaveLength(2);
+    const warm = await runLoad('refresh', project, failure, true);
+    expect(warm.state).toMatchObject({ status: 'ok', branches: [{ id: 'kept' }] });
+  });
+  for (const name of ['refresh', 'confirmEmptyBranchList', 'refreshLiveBranches'] as const) {
+    it.each([401, 403])(`${name} 分支读取明确返回 %i 时不保留上一次的可操作卡片`, async status => {
+      const { state } = await runLoad(name, { id: 'current-project' }, new ApiError(status, {}, 'forbidden', '1234abcd'), true);
+      expect(state).toMatchObject({ status: 'unavailable', failure: { resource: 'branches', requestId: '1234abcd', httpStatus: status } });
+      expect(state.message).not.toMatch(/HTTP|401|403|forbidden/);
+      expect(state).not.toHaveProperty('branches');
+    });
+  }
+  it.each([[408, '等待超时'], [429, '请求过于频繁'], [503, '服务暂时不可用'], [504, '等待超时']] as const)(
+    '读取异常 %i 只在诊断中保留状态，普通用户获得恢复建议', (status, reason) => {
+      for (const source of ['projects', 'project', 'branches'] as const) {
+        const result = listReadError(source, new ApiError(status, {}, 'gateway /api/branches', '1234abcd'));
+        expect(result.message).toContain(reason);
+        expect(result.message).toContain('请稍后');
+        expect(result.message).not.toMatch(/HTTP|\d|gateway|\/api/);
+        expect(result.failure).toEqual({ resource: source, httpStatus: status, requestId: '1234abcd' });
+      }
+    });
   it('首次元信息失败且无分支时不构造新项目引导', async () => {
     const { state } = await runLoad('refresh', new Error('offline'));
     expect(state.status).toBe('error');
@@ -175,14 +248,14 @@ describe('真实分支页项目读取回调', () => {
     expect(state.status).toBe('ok');
     expect(state.branches.map((b: any) => b.id)).toEqual(['kept']);
     expect(state.lastKnownGoodBranches.map((b: any) => b.id)).toEqual(['kept']);
-    expect(state.projectWarning).toContain('gateway');
+    expect(state.projectWarning).toContain('服务暂时不可用，请稍后重试');
   });
   it('临时元信息失败仍保留已确认的真实空项目', async () => {
     const { state } = await runLoad('refresh', new ApiError(502, {}, 'gateway', undefined, true), [], 'empty');
     expect(state.status).toBe('ok');
     expect(state.branches).toEqual([]);
     expect(state.lastKnownGoodBranches).toEqual([]);
-    expect(state.projectWarning).toContain('gateway');
+    expect(state.projectWarning).toContain('服务暂时不可用，请稍后重试');
   });
   it('真实项目成功读取仍正常显示确认的空项目', async () => {
     const { state } = await runLoad('refresh', { id: 'current-project', name: '真实项目', branchCount: 0 });

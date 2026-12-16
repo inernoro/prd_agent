@@ -21,6 +21,7 @@ import { DeploymentRunService } from '../../src/services/deployment-run.js';
 import { BranchOperationCoordinator } from '../../src/services/branch-operation-coordinator.js';
 import { multiPreviewUrl } from '../../web/src/lib/previewUrl.js';
 import { flushAllJsonStateStores } from '../../src/infra/state-store/json-backing-store.js';
+import { cdsEventsBus } from '../../src/services/cds-events-bus.js';
 import { branchEvents } from '../../src/services/branch-events.js';
 import { ExecutorRegistry } from '../../src/scheduler/executor-registry.js';
 import type { AccessRequest, CdsConfig } from '../../src/types.js';
@@ -2283,6 +2284,37 @@ describe('human project grants through the production server', () => {
       emit('current-activity');
       expect(await stream.until('current-activity')).toMatch(/prior-activity[\s\S]*event: activity[\s\S]*current-activity/);
     } finally { await stream.close(); }
+
+    // Barrier on the same socket after publishing. Do not rely on a negative
+    // assertion against the first network chunk for restricted audiences.
+    const prior = cdsEventsBus.listenerCount();
+    for (const [cookie, query, key] of [
+      [member, '&activity=1&consoleEvents=1'], [owner, '&consoleEvents=1'],
+      [owner, '&activity=1&consoleEvents=1&branch=branch-project-a'],
+      [owner, '&activity=1&consoleEvents=1&scope=account-notifications'],
+      ['', '&activity=1&consoleEvents=1', seedLegacyProjectKey().plaintext],
+      [owner, '&activity=1'],
+    ]) {
+      const restricted = await open(cookie, query, key);
+      try {
+        await restricted.until('event: snapshot');
+        cdsEventsBus.publish('operator.request.created', { requestId: 'private-approval' });
+        branchEvents.emit('any', { type: 'branch.status', payload: {
+          branchId: 'branch-project-a', projectId: 'project-a', status: 'building', ts: 'branch-barrier',
+        } });
+        expect(await restricted.until('branch-barrier')).not.toMatch(/cds.global|private-approval/);
+      } finally { await restricted.close(); }
+    }
+    const consoleStream = await open(owner, '&activity=1&consoleEvents=1');
+    try {
+      expect(await consoleStream.until('current-activity')).toMatch(/event: snapshot[\s\S]*event: cds.global[\s\S]*self.status[\s\S]*event: activity/);
+      expect(cdsEventsBus.listenerCount()).toBe(prior + 1);
+      cdsEventsBus.publish('operator.request.created', { requestId: 'approval-created' });
+      cdsEventsBus.publish('heartbeat', { marker: 'live-heartbeat' });
+      emit('after-notice');
+      expect(await consoleStream.until('after-notice')).toMatch(/approval-created[\s\S]*live-heartbeat[\s\S]*event: activity/);
+    } finally { await consoleStream.close(); }
+    await vi.waitFor(() => expect(cdsEventsBus.listenerCount()).toBe(prior));
   });
 
   it('filters stream snapshot and live events, rechecking grants after subscription', async () => {

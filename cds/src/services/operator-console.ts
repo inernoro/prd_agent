@@ -66,39 +66,58 @@ export const operatorOpRegistry = new OperatorOpRegistry();
 
 // ── 内置 ops ──────────────────────────────────────────────────────────
 
+// Clip after execution: a trailing head/tail hides the actual command's exit status.
+const hostProbes = {
+  uptime: 'uptime',
+  memory: 'free -h',
+  disk: 'df -h /',
+  load: 'cat /proc/loadavg',
+  topProc: 'ps -eo pid,user,%cpu,%mem,comm --sort=-%cpu --no-headers',
+  docker: 'docker ps --no-trunc --format "{{.Names}} | {{.Status}}"',
+};
+export const hostProbeNames = Object.keys(hostProbes) as (keyof typeof hostProbes)[];
+export class HostStatsIncomplete extends Error {
+  constructor(readonly samples: Record<string, string>) { super('主机资源采集不完整，请核实缺失的采样项。'); }
+}
+
 operatorOpRegistry.register({
   id: 'host.stats',
   name: '查看主机资源状态',
-  description: '读取 CPU / 内存 / 磁盘 / 网络当前指标。只读,无副作用。',
+  description: '读取负载、内存、磁盘、进程和容器状态。只读，无副作用。',
   danger: 'safe',
   estimatedSeconds: 1,
   run: async ({ shell, log }) => {
     log('info', '采集主机资源...');
-    const out: Record<string, string> = {};
-    // 2026-05-28 修 stuck:每条命令都要带 shell wrapper 才能跑 pipe。
-    // 原 docker ps 命令含 {{.Names}} 这种 docker 模板语法,直接 exec 会把
-    // 双引号 escape 出 bug。改用更简单的 docker ps --format,不嵌 template。
-    for (const [k, cmd] of Object.entries({
-      uptime: 'uptime',
-      memory: 'free -h | head -3',
-      disk: 'df -h / | tail -1',
-      load: 'cat /proc/loadavg',
-      topProc: 'ps -eo pid,user,%cpu,%mem,comm --sort=-%cpu --no-headers | head -8',
-      docker: 'docker ps --no-trunc --format "{{.Names}} | {{.Status}}" | head -20',
-    })) {
-      try {
-        log('info', `> ${cmd}`);
-        const r = await shell.exec(cmd, { timeout: 8000 });
-        const sample = (r.stdout || r.stderr || '').trim();
-        out[k] = sample;
-        log('info', `${k}: ${sample.split('\n')[0].slice(0, 100)}`);
-      } catch (err) {
-        out[k] = `ERR: ${(err as Error).message}`;
-        log('warning', `${k}: ${out[k]}`);
+    const samples: Record<string, string> = {};
+    const remaining = hostProbeNames.values();
+    async function collect() {
+      for (const name of remaining) {
+        const cmd = hostProbes[name];
+        try {
+          // A foreground operator request on a legacy executor can still use its
+          // regular operation lane. An isolated executor's rejection is final.
+          const options = { timeout: 8000, executionLane: 'operation' as const };
+          const r = shell.execBackgroundObservation
+            ? await shell.execBackgroundObservation(cmd, options)
+            : await shell.exec(cmd, options);
+          const text = r.stdout.trim();
+          if (r.exitCode !== 0 || (!text && (name !== 'docker' || r.stderr.trim()))) {
+            log('warning', name + ': 采集失败');
+            continue;
+          }
+          const lines = text.split('\n');
+          samples[name] = name === 'disk' ? lines.at(-1)! :
+            lines.slice(0, name === 'docker' ? 20 : name === 'topProc' ? 8 : 3).join('\n');
+          log('info', name + ': 已采集');
+        } catch {
+          log('warning', name + ': 采集不可用');
+        }
       }
     }
+    await Promise.all([collect(), collect()]);
+    if (Object.keys(samples).length !== hostProbeNames.length) throw new HostStatsIncomplete(samples);
     log('info', '采集完成');
-    return { summary: '主机资源采集完成', details: out };
+    return { summary: '主机资源采集完成', details: samples };
   },
 });
 

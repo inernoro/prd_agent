@@ -19,6 +19,7 @@
     "smoke:mobile-layout": "node scripts/mobile-layout-smoke.mjs",
     "smoke:branch-lifecycle": "node scripts/branch-lifecycle-smoke.mjs",
     "smoke:mobile-layout:offline": "node scripts/mobile-layout-smoke.mjs --offline",
+    "smoke:card-navigation": "node scripts/card-navigation-smoke.mjs",
     "smoke:branch-picker-motion": "node scripts/branch-picker-motion-smoke.mjs",
     "smoke:select-boundary": "node scripts/select-boundary-smoke.mjs",
     "audit:dropdowns": "node scripts/dropdown-inventory.mjs",
@@ -46,6 +47,7 @@
     "mysql2": "^3.24.6",
     "nodemailer": "^10.3.1",
     "oidc-provider": "9.15.0",
+    "parse5": "7.3.0",
     "pg": "^8.23.1",
     "playwright": "^1.61.0",
     "redis": "6.3.1",
@@ -63,7 +65,6 @@
     "@types/ssh2": "^1.15.5",
     "@types/yauzl": "^3.4.0",
     "esbuild": "^0.21.5",
-    "parse5": "7.3.0",
     "tsx": "^4.19.0",
     "typescript": "^5.6.0",
     "vitest": "^2.1.0"

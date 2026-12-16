@@ -18,8 +18,11 @@ public static class LlmGatewayConsoleAccessPolicy
             return false;
         }
 
-        return effectivePermissions?.Any(permission =>
+        return HasPermission(effectivePermissions);
+    }
+
+    public static bool HasPermission(IEnumerable<string>? effectivePermissions) =>
+        effectivePermissions?.Any(permission =>
             string.Equals(permission, AdminPermissionCatalog.LlmGatewayAccess, StringComparison.Ordinal) ||
             string.Equals(permission, AdminPermissionCatalog.Super, StringComparison.Ordinal)) == true;
-    }
 }

@@ -36,6 +36,7 @@ import { ARTIFACT_STALL_COMPONENT_ID } from './artifact-verification-stall.js';
  */
 
 import fs from 'node:fs';
+import { setImmediate as yieldToLoop } from 'node:timers/promises';
 import { createHash } from 'node:crypto';
 import { isSelfCheckEndpoint, SELF_PROJECT_ID } from './self-monitoring-bootstrap.js';
 import http from 'node:http';
@@ -397,11 +398,38 @@ const DEFAULT_INTERVAL_SECONDS = 60;
 const DEFAULT_TIMEOUT_MS = 5_000;
 /** 单轮并发探测上限，避免一次 fan-out 打爆 socket。 */
 const PROBE_CONCURRENCY = 8;
-/** 用户视角是一次轻量 fetch，可以比直连探测放得更开：100 条分支两轮就完。 */
+/** 主通道在途总上限。域名和直连可重叠，但合计不超过原域名探测并发。 */
 const USER_VIEW_CONCURRENCY = 32;
 /** 轮次预算：用户视角最多占间隔的四成，主通道整体不超过九成，超了就把剩下的留给下一轮。 */
 const USER_VIEW_BUDGET_RATIO = 0.4;
 const CYCLE_BUDGET_RATIO = 0.9;
+/**
+ * 一个探测完成就补入一个任务。take 暂无可派发的任务时，已有请求的完成
+ * 仍可能解锁同分支的直连。内部错误停止派发，等在途任务结清再释放轮次锁。
+ */
+function drainProbeQueue(limit: number, take: () => Promise<void> | undefined): Promise<void> {
+  return new Promise((resolve, reject) => {
+    let active = 0;
+    let failure: { error: unknown } | undefined;
+    function done(): void { active--; fill(); }
+    function fill(): void {
+      try {
+        while (active < limit && !failure) {
+          const next = take();
+          if (!next) break;
+          active++;
+          next.then(done, error => { failure ??= { error }; done(); });
+        }
+      } catch (error) { failure = { error }; }
+      if (active === 0) {
+        if (failure) reject(failure.error);
+        else resolve();
+      }
+    }
+    fill();
+  });
+}
+
 /** 「应该活着」的服务状态：只有 running 才算承诺对外可用。 */
 const LIVE_SERVICE_STATUSES = new Set(['running']);
 /** 「应该活着」的分支状态。building / starting / stopping / idle 都算 paused。 */
@@ -1164,6 +1192,8 @@ export interface UptimeIncidentView extends ReleaseLinkedIncident {
 
 export interface UptimeCycleHealth {
   ok: boolean;
+  /** 读取历史失败后只在内存继续探测；与探测轮次是否停摆分开报告。 */
+  historyReadOnly?: true;
   running: boolean;
   lastCycleAt: number | null;
   /** 距上一轮完成的毫秒数；从未完成为 null */
@@ -1206,9 +1236,56 @@ export function tallyTargetSummaries(
   return tally;
 }
 
+// 只处理本次 JSON.parse 独占的数组。标准四字段样本已与 publicUptimeSample 的
+// 输出完全相同，可以直接保留。未知字段、旧版记录和诊断内容都走原有的脱敏投影。
+function restoreSamples(input: UptimeSample[], maxSamples: number): UptimeSample[] {
+  if (!Array.isArray(input)) return [];
+  const samples = input.length > maxSamples ? input.slice(-maxSamples) : input;
+  for (let i = 0; i < samples.length; i++) {
+    const sample = samples[i];
+    if (typeof sample.t === 'number' && typeof sample.up === 'boolean'
+      && typeof sample.ms === 'number' && typeof sample.code === 'number') {
+      const keys = Object.keys(sample);
+      if (keys.length === 4 && keys[0] === 't' && keys[1] === 'up' && keys[2] === 'ms' && keys[3] === 'code') continue;
+    }
+    const clean = publicUptimeSample(sample);
+    if (i < samples.length - 20 && clean.exchange) delete clean.exchange;
+    samples[i] = clean;
+  }
+  return samples;
+}
+
+// 同步构造和主控启动共用一个 v1 解码器。每次只整理一个目标，保留最近 20 条交换证据。
+function* historyRecords(text: string, maxSamples: number): Generator<[string, UptimeTargetRecord]> {
+  const parsed = JSON.parse(text) as UptimeStoreFile;
+  if (!Array.isArray(parsed?.targets) || (parsed.version !== undefined && parsed.version !== 1)) {
+    throw new Error('存活历史格式无效');
+  }
+  for (const record of parsed.targets) {
+    if (!record || typeof record.id !== 'string') continue;
+    record.samples = restoreSamples(record.samples, maxSamples);
+    if (record.lastSample) record.lastSample = publicUptimeSample(record.lastSample);
+    record.daily = Array.isArray(record.daily) ? record.daily.slice(-MAX_DAILY_ROLLUPS) : [];
+    record.incidents = Array.isArray(record.incidents) ? record.incidents.slice(-MAX_INCIDENTS_PER_TARGET) : [];
+    if (!record.source) record.source = probeSourceOfId(record.id);
+    yield [record.id, record];
+  }
+}
+
+type HistoryRestore = { records: Map<string, UptimeTargetRecord> } | { error: Error };
+
+type PreparedHistory = (config: UptimeMonitorConfig) => HistoryRestore;
+
+function historyReadFailure(err: unknown): HistoryRestore {
+  if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return { records: new Map() };
+  // JSON.parse 的消息可能含探测正文；只报告错误类别，不把内容带入系统日志。
+  return { error: new Error(`存活历史读取失败（${err instanceof Error ? err.name : '未知错误'}），保留原文件，本次运行仅在内存记录`) };
+}
+
 export class UptimeMonitorService {
   private timer: ReturnType<typeof setInterval> | null = null;
-  private records = new Map<string, UptimeTargetRecord>();
+  private readonly records: Map<string, UptimeTargetRecord>;
+  private readonly restoreError?: Error;
   private lastCycleAt: number | null = null;
   private lastCycleDurationMs: number | null = null;
   private lastCycleProbed = 0;
@@ -1225,9 +1302,49 @@ export class UptimeMonitorService {
   private stopping = false;
   private activeProbes = new Set<Promise<unknown>>();
 
+  /** 仅主控在核对本地运行态时预读。JSON.parse 仍是一次同步操作，随后按目标让出事件循环。 */
+  static async prepareHistory({ storePath, maxSamples }: UptimeMonitorConfig): Promise<PreparedHistory> {
+    let restored: HistoryRestore | undefined;
+    try {
+      const records = new Map<string, UptimeTargetRecord>();
+      if (storePath) {
+        const text = await fs.promises.readFile(storePath, 'utf8');
+        let tick = performance.now();
+        for (const [id, record] of historyRecords(text, maxSamples)) {
+          records.set(id, record);
+          if (performance.now() - tick >= 8) {
+            await yieldToLoop();
+            tick = performance.now();
+          }
+        }
+      }
+      restored = { records };
+    } catch (err) {
+      restored = historyReadFailure(err);
+    }
+    // 只转移一次所有权，防止不同实例共享可变样本或错用别的目录、保留上限。
+    return (config: UptimeMonitorConfig): HistoryRestore => {
+      if (!restored || storePath !== config.storePath || maxSamples !== config.maxSamples) {
+        throw new Error('存活历史预读与当前实例不匹配或已被使用');
+      }
+      const result = restored;
+      restored = undefined;
+      return result;
+    };
+  }
+
+  private static readHistory({ storePath, maxSamples }: UptimeMonitorConfig): HistoryRestore {
+    try {
+      return { records: storePath ? new Map(historyRecords(fs.readFileSync(storePath, 'utf8'), maxSamples)) : new Map() };
+    } catch (err) {
+      return historyReadFailure(err);
+    }
+  }
+
   constructor(
     private readonly deps: {
       state: UptimeStateSource;
+      preparedHistory?: PreparedHistory;
       config: UptimeMonitorConfig;
       probe?: ProbeFn;
       /** 用户视角探测实现（测试注入） */
@@ -1257,7 +1374,14 @@ export class UptimeMonitorService {
       onReportEvent?: (type: UptimeAlertEventType, data: UptimeAlertEventData) => void | Promise<void>;
     },
   ) {
-    this.load();
+    const history = (deps.preparedHistory ?? UptimeMonitorService.readHistory)(deps.config);
+    if ('error' in history) {
+      this.records = new Map();
+      this.restoreError = history.error;
+      deps.logger?.warn?.(`[uptime] ${history.error.message}`);
+    } else {
+      this.records = history.records;
+    }
   }
 
   get config(): UptimeMonitorConfig {
@@ -1318,6 +1442,7 @@ export class UptimeMonitorService {
     );
     return {
       ok: !stale,
+      ...(this.restoreError ? { historyReadOnly: true as const } : {}),
       running: this.cycleRunning,
       lastCycleAt: this.lastCycleAt,
       sinceLastCycleMs: since,
@@ -1449,37 +1574,18 @@ export class UptimeMonitorService {
       // 下一轮照常探分支 / 生产，只是自定义目标跳过这一轮。
       const builtinTargets = activeTargets.filter((t) => t.source !== 'custom');
       const customTargets = activeTargets.filter((t) => t.source === 'custom');
+      const dueIds = new Set(customTargets.map(t => t.id));
       const dueCollections = new Set(customTargets.map(t => t.collectionKey).filter(Boolean));
       for (const t of targets) {
-        if (t.active && t.collectionKey && dueCollections.has(t.collectionKey) && !customTargets.some(m => m.id === t.id)) customTargets.push(t);
+        if (t.active && t.collectionKey && dueCollections.has(t.collectionKey) && !dueIds.has(t.id)) {
+          customTargets.push(t);
+          dueIds.add(t.id);
+        }
       }
       customLane = this.trackProbe(this.runCustomLane(customTargets));
 
-      // 轮次预算（Codex PR #1514 第四轮 P1）：用户视角与直连探测都是按并发分批
-      // 串行 await 的，全站预览域名同时超时（网关挂了）时 100 条分支的用户视角
-      // 就要 60 多秒，把下一次定时触发整个吞掉。到了预算就停，没探到的分支
-      // 用户视角标「本轮未探」（不折入主判定），直连探测没轮到的目标状态原样
-      // 留到下一轮——总比整轮迟到强。
-      const intervalMs = this.deps.config.intervalMs;
-      const userViews = await this.probeUserViews(builtinTargets, now + intervalMs * USER_VIEW_BUDGET_RATIO);
-
-      const cycleDeadline = now + intervalMs * CYCLE_BUDGET_RATIO;
-      let builtinProbed = 0;
-      for (let i = 0; i < builtinTargets.length; i += PROBE_CONCURRENCY) {
-        if (i > 0 && this.now() >= cycleDeadline) {
-          this.deps.logger?.warn?.(`[uptime] 本轮预算用尽，${builtinTargets.length - i} 个目标留到下一轮再探`);
-          break;
-        }
-        const chunk = builtinTargets.slice(i, i + PROBE_CONCURRENCY);
-        const results = await Promise.all(chunk.map((target) => this.probeOne(target)));
-        // 看门狗已经把本轮当卡死复位、并开了新一轮 → 旧轮不再写结果，避免两轮交错（2026-09-08）。
-        if (this.cycleStartedAt !== cycleGeneration) return;
-        for (const { target, outcome, thrown } of results) {
-          const folded = this.foldUserView(target, outcome, userViews.get(target.branchId));
-          this.applySample(target, { ...folded, t: this.now() }, { allowDegrade: !thrown });
-          builtinProbed += 1;
-        }
-      }
+      const builtinProbed = await this.probeBuiltins(builtinTargets, cycleGeneration);
+      if (this.cycleStartedAt !== cycleGeneration) return;
 
       this.lastCycleAt = now;
       this.lastCycleDurationMs = Math.max(0, this.now() - now);
@@ -1524,34 +1630,47 @@ export class UptimeMonitorService {
     let probed = 0;
     try {
       // 采集通道与子指标共享一次请求，一次接口故障只产生一个事件。
-      const handled = new Set<string>();
-      for (const collector of targets.filter(t => t.collection)) {
-        const members = targets.filter(t => !t.collection && t.collectionKey === collector.collectionKey && t.active);
-        if (!members.length) continue;
-        const result = await probeHealthJsonBatch(members.map(t => t.monitor!), collector.timeoutMs || this.deps.config.timeoutMs);
-        const at = this.now();
-        this.applySample(collector, { ...result.collection, t: at });
-        handled.add(collector.id);
-        members.forEach((target, index) => {
-          const outcome = result.members[index];
-          if (outcome.observation) {
-            try { this.deps.state.recordMonitorObservation?.(target.monitor!.id, outcome.observation); }
-            catch { this.deps.logger?.warn?.('[uptime] 自检观测证据写入失败'); }
-          }
-          this.applySample(target, { ...outcome, t: at });
-          handled.add(target.id);
-        });
-        probed += members.length + 1;
-      }
-      const remaining = targets.filter(t => !handled.has(t.id) && !t.collection);
-      for (let i = 0; i < remaining.length; i += PROBE_CONCURRENCY) {
-        const chunk = remaining.slice(i, i + PROBE_CONCURRENCY);
-        const results = await Promise.all(chunk.map((target) => this.probeOne(target)));
-        for (const { target, outcome, thrown } of results) {
-          this.applySample(target, { ...outcome, t: this.now() }, { allowDegrade: !thrown });
-          probed += 1;
+      const grouped = new Map<string, ProbeTarget[]>();
+      for (const target of targets) {
+        if (!target.collection && target.active && target.collectionKey) {
+          const group = grouped.get(target.collectionKey) ?? [];
+          group.push(target);
+          grouped.set(target.collectionKey, group);
         }
       }
+      const tasks: Array<() => Promise<void>> = [];
+      const handled = new Set<string>();
+      for (const collector of targets) {
+        if (!collector.collection || !collector.collectionKey) continue;
+        const members = grouped.get(collector.collectionKey);
+        if (!members) continue;
+        grouped.delete(collector.collectionKey);
+        for (const member of members) handled.add(member.id);
+        tasks.push(async () => {
+          const result = await probeHealthJsonBatch(members.map(t => t.monitor!), collector.timeoutMs || this.deps.config.timeoutMs);
+          const at = this.now();
+          this.applySample(collector, { ...result.collection, t: at });
+          members.forEach((target, index) => {
+            const outcome = result.members[index];
+            if (outcome.observation) {
+              try { this.deps.state.recordMonitorObservation?.(target.monitor!.id, outcome.observation); }
+              catch { this.deps.logger?.warn?.('[uptime] 自检观测证据写入失败'); }
+            }
+            this.applySample(target, { ...outcome, t: at });
+          });
+          probed += members.length + 1;
+        });
+      }
+      for (const target of targets) {
+        if (target.collection || handled.has(target.id)) continue;
+        tasks.push(async () => {
+          const { outcome, thrown } = await this.probeOne(target);
+          this.applySample(target, { ...outcome, t: this.now() }, { allowDegrade: !thrown });
+          probed++;
+        });
+      }
+      let next = 0;
+      await drainProbeQueue(PROBE_CONCURRENCY, () => tasks[next++]?.());
       this.persist();
     } finally {
       this.customLaneRunning = false;
@@ -1579,7 +1698,9 @@ export class UptimeMonitorService {
       const key = healthCollectionKey(target);
       if (!key) continue;
       target.collectionKey = key;
-      groups.set(key, [...(groups.get(key) || []), target]);
+      const members = groups.get(key);
+      if (members) members.push(target);
+      else groups.set(key, [target]);
     }
     for (const [key, members] of groups) {
       const first = members[0];
@@ -1599,43 +1720,74 @@ export class UptimeMonitorService {
     return targets;
   }
 
-  /**
-   * 对本轮活跃的分支目标按分支去重，各探一次预览域名。结果按 branchId 返回，
-   * 同一分支的所有服务共用同一个用户视角结论。关掉用户视角或没有预览地址时为空。
-   */
-  private async probeUserViews(
-    activeTargets: ReadonlyArray<ProbeTarget>,
-    deadlineAt: number = Number.POSITIVE_INFINITY,
-  ): Promise<Map<string, UserViewOutcome & { url: string }>> {
-    const out = new Map<string, UserViewOutcome & { url: string }>();
-    if (this.deps.config.userViewEnabled === false) return out;
-    const byBranch = new Map<string, string>();
-    for (const t of activeTargets) {
-      if (t.source !== 'branch' || !t.userViewUrl || byBranch.has(t.branchId)) continue;
-      byBranch.set(t.branchId, t.userViewUrl);
-    }
+  private async readUserView(url: string): Promise<UserViewOutcome & { url: string }> {
     const probe = this.deps.userViewProbe || defaultUserViewProbe;
-    const entries = [...byBranch.entries()];
-    for (let i = 0; i < entries.length; i += USER_VIEW_CONCURRENCY) {
-      if (i > 0 && this.now() >= deadlineAt) {
-        // 预算用尽：剩下的分支这一轮不探用户视角，只标「未探」，不折入主判定。
-        for (const [branchId, url] of entries.slice(i)) {
-          out.set(branchId, { up: false, ms: 0, err: '本轮探测预算用尽，用户视角未探', unreachable: true, url });
-        }
-        this.deps.logger?.warn?.(`[uptime] 用户视角预算用尽，${entries.length - i} 条分支留到下一轮`);
-        break;
-      }
-      const chunk = entries.slice(i, i + USER_VIEW_CONCURRENCY);
-      const results = await Promise.all(chunk.map(async ([branchId, url]) => {
-        try {
-          return [branchId, { ...(await probe(url, this.deps.config.timeoutMs)), url }] as const;
-        } catch (err) {
-          return [branchId, { up: false, ms: 0, err: `用户视角探测异常：${(err as Error).message}`, unreachable: true, url }] as const;
-        }
-      }));
-      for (const [branchId, result] of results) out.set(branchId, result);
+    try {
+      return { ...(await probe(url, this.deps.config.timeoutMs)), url };
+    } catch (error) {
+      return { up: false, ms: 0, err: `用户视角探测异常：${(error as Error).message}`, unreachable: true, url };
     }
-    return out;
+  }
+
+  /** 按分支去重。直连只依赖本分支的预览结果，不等最慢的域名或同批服务。 */
+  private async probeBuiltins(targets: readonly ProbeTarget[], generation: number): Promise<number> {
+    const { intervalMs, userViewEnabled } = this.deps.config;
+    const viewDeadline = generation + intervalMs * USER_VIEW_BUDGET_RATIO;
+    const deadline = generation + intervalMs * CYCLE_BUDGET_RATIO;
+    const groups = new Map<string, { url: string; members: ProbeTarget[] }>();
+    if (userViewEnabled !== false) {
+      for (const target of targets) {
+        if (target.source === 'branch' && target.userViewUrl && !groups.has(target.branchId)) {
+          groups.set(target.branchId, { url: target.userViewUrl, members: [] });
+        }
+      }
+    }
+    type View = UserViewOutcome & { url: string };
+    const ready: Array<{ target: ProbeTarget; view?: View }> = [];
+    for (const target of targets) {
+      const group = target.source === 'branch' && groups.get(target.branchId);
+      if (group) group.members.push(target);
+      else ready.push({ target });
+    }
+    const pending = [...groups.values()];
+    let nextView = 0, nextDirect = 0, runningDirect = 0, completed = 0;
+    const check = async (target: ProbeTarget, view?: View) => {
+      runningDirect++;
+      try {
+        const { outcome, thrown } = await this.probeOne(target);
+        // 看门狗接管后，旧轮不得派发新请求或覆盖新结果。
+        if (this.cycleStartedAt !== generation) return;
+        const folded = this.foldUserView(target, outcome, view);
+        this.applySample(target, { ...folded, t: this.now() }, { allowDegrade: !thrown });
+        completed++;
+      } finally { runningDirect--; }
+    };
+    await drainProbeQueue(USER_VIEW_CONCURRENCY, () => {
+      if (this.cycleStartedAt !== generation) return;
+      // 保留首批、两级预算及「用户视角未探」不计业务失败的语义。
+      if (nextView < pending.length) {
+        if (nextView < USER_VIEW_CONCURRENCY || this.now() < viewDeadline) {
+          const { url, members } = pending[nextView++];
+          return this.readUserView(url).then(view => {
+            for (const target of members) ready.push({ target, view });
+          });
+        }
+        this.deps.logger?.warn?.(`[uptime] 用户视角预算用尽，${pending.length - nextView} 条分支留到下一轮`);
+        while (nextView < pending.length) {
+          const { url, members } = pending[nextView++];
+          const view = { up: false, ms: 0, err: '本轮探测预算用尽，用户视角未探', unreachable: true, url };
+          for (const target of members) ready.push({ target, view });
+        }
+      }
+      if (runningDirect >= PROBE_CONCURRENCY || nextDirect >= ready.length) return;
+      if (nextDirect >= PROBE_CONCURRENCY && this.now() >= deadline) return;
+      const { target, view } = ready[nextDirect++];
+      return check(target, view);
+    });
+    if (this.cycleStartedAt === generation && completed < targets.length) {
+      this.deps.logger?.warn?.(`[uptime] 本轮预算用尽，${targets.length - completed} 个目标留到下一轮再探`);
+    }
+    return completed;
   }
 
   /**
@@ -1842,8 +1994,12 @@ export class UptimeMonitorService {
     const effective: ProbeTarget = record.degraded ? { ...target, probeKind: 'container', hostPort: 0 } : target;
     // 用户视角与轮次同款：进程在答但预览域名 5xx 时，「立即探测」不能把目标翻绿、
     // 把故障就地收尾——恢复阈值默认是 1，一次进程视角的成功就够翻了（Codex PR #1514 P1）。
-    const [{ outcome, thrown }, userViews] = await Promise.all([this.probeOne(effective), this.probeUserViews([effective])]);
-    const folded = this.foldUserView(effective, outcome, userViews.get(effective.branchId));
+    const shouldProbeView = effective.source === 'branch' && this.deps.config.userViewEnabled !== false;
+    const [{ outcome, thrown }, userView] = await Promise.all([
+      this.probeOne(effective),
+      shouldProbeView && effective.userViewUrl ? this.readUserView(effective.userViewUrl) : undefined,
+    ]);
+    const folded = this.foldUserView(effective, outcome, userView);
     const sample: UptimeSample = { ...folded, t: this.now() };
     this.applySample(effective, sample, { allowDegrade: !thrown });
     this.persist();
@@ -2348,30 +2504,8 @@ export class UptimeMonitorService {
 
   // ── 持久化：独立文件 + 原子异步写；普通探测不等待，明确flush不吞错 ──
 
-  private load(): void {
-    const fp = this.deps.config.storePath;
-    if (!fp) return;
-    try {
-      if (!fs.existsSync(fp)) return;
-      const parsed = JSON.parse(fs.readFileSync(fp, 'utf8')) as UptimeStoreFile;
-      if (!parsed || !Array.isArray(parsed.targets)) return;
-      for (const record of parsed.targets) {
-        if (!record || typeof record.id !== 'string') continue;
-        record.samples = Array.isArray(record.samples) ? record.samples.slice(-this.deps.config.maxSamples).map(publicUptimeSample) : [];
-        for (const sample of record.samples.slice(0, -20)) delete sample.exchange;
-        if (record.lastSample) record.lastSample = publicUptimeSample(record.lastSample);
-        record.daily = Array.isArray(record.daily) ? record.daily.slice(-MAX_DAILY_ROLLUPS) : [];
-        record.incidents = Array.isArray(record.incidents) ? record.incidents.slice(-MAX_INCIDENTS_PER_TARGET) : [];
-        if (!record.source) record.source = probeSourceOfId(record.id);
-        this.records.set(record.id, record);
-      }
-    } catch (err) {
-      this.deps.logger?.warn?.(`[uptime] 读取历史失败，从空台账开始: ${(err as Error).message}`);
-    }
-  }
-
   private persist(): void {
-    if (!this.deps.config.storePath) return;
+    if (!this.deps.config.storePath || this.restoreError) return;
     this.persistDirty = true;
     this.beginPersist();
   }
@@ -2397,6 +2531,7 @@ export class UptimeMonitorService {
 
   /** 确认已请求的历史写入；失败保留dirty，下一次请求或flush可以重试。 */
   async flush(): Promise<void> {
+    if (this.restoreError) throw this.restoreError;
     if (this.persistDirty && !this.persistTask) this.beginPersist();
     while (this.persistTask) await this.persistTask;
     if (this.persistError) throw this.persistError;

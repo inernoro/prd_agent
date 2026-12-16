@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Configuration;
 using Moq;
 using PrdAgent.Api.Controllers.Api;
+using PrdAgent.Api.Services;
 using PrdAgent.Core.Interfaces;
 using PrdAgent.Core.Security;
 using Xunit;
@@ -14,13 +15,15 @@ namespace PrdAgent.Api.Tests.Controllers;
 public sealed class QuickCreationFilmComparisonPermissionTests
 {
     [Theory]
-    [InlineData(null, AdminPermissionCatalog.Super, true)]
-    [InlineData(null, AdminPermissionCatalog.LlmGatewayAccess, true)]
-    [InlineData(null, AdminPermissionCatalog.WebPagesWrite, false)]
-    [InlineData("agent-apikey", AdminPermissionCatalog.Super, false)]
-    [InlineData("synthetic-test", AdminPermissionCatalog.Super, false)]
+    [InlineData(null, AdminPermissionCatalog.Super, true, false)]
+    [InlineData(null, AdminPermissionCatalog.LlmGatewayAccess, true, false)]
+    [InlineData(null, AdminPermissionCatalog.WebPagesWrite, false, false)]
+    [InlineData(null, AdminPermissionCatalog.LlmGatewayAccess, true, true)]
+    [InlineData(null, AdminPermissionCatalog.WebPagesWrite, false, true)]
+    [InlineData("agent-apikey", AdminPermissionCatalog.Super, false, false)]
+    [InlineData("synthetic-test", AdminPermissionCatalog.Super, false, false)]
     public async Task ComparisonUsesEffectivePermissionsFromTheExistingBrowserSession(
-        string? authType, string permission, bool allowed)
+        string? authType, string permission, bool allowed, bool cds)
     {
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
@@ -30,7 +33,7 @@ public sealed class QuickCreationFilmComparisonPermissionTests
         {
             new("sub", "comparison-user"),
             new("clientType", "admin"),
-            new("sessionKey", "ordinary-browser-session"),
+            new("sessionKey", cds ? "cds-fixture" : "ordinary-browser-session"),
         };
         if (authType != null) claims.Add(new Claim("authType", authType));
         var controller = new DesignArtifactsController(
@@ -41,6 +44,8 @@ public sealed class QuickCreationFilmComparisonPermissionTests
                 HttpContext = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity(claims, "test")) },
             },
         };
+        if (cds)
+            controller.HttpContext.Features.Set(new CdsSsoSessions.VerifiedLogin("fixture", "comparison-user", DateTime.UtcNow.AddMinutes(1)));
         var permissions = new Mock<IAdminPermissionService>(MockBehavior.Strict);
         var ct = CancellationToken.None;
         if (authType == null)

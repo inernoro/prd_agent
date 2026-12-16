@@ -15,6 +15,8 @@ import type { BranchOperationLease, BranchOperationRequest } from '../../src/ser
 import type { ServerEventLogSink } from '../../src/services/server-event-log-store.js';
 import { waitForFlushWithTimeout } from '../../src/services/bounded-flush.js';
 import { MongoSplitStateBackingStore, type ISplitMongoHandle } from '../../src/infra/state-store/mongo-split-store.js';
+import { SelfUpdateHandoffError } from '../../src/services/self-update-failure-diagnosis.js';
+import type { BoundedFlushResult } from '../../src/services/bounded-flush.js';
 import { CDS_RESTART_PERMIT_COMMAND, createSelfUpdateCheckpoint, plannedMasterExitCode, prepareDetachedCdsRestart } from '../../src/services/self-update-handoff.js';
 import { SelfMaintenanceRuntime } from '../../src/services/self-maintenance-runtime.js';
 import { IsolatedShellExecutor } from '../../src/services/isolated-shell-executor.js';
@@ -384,7 +386,7 @@ describe('已受理部署的持久输入与重启恢复', () => {
     const parkDashboard = vi.fn();
     const schedule = vm.runInNewContext(code.outputText, {
       parkDashboard,
-      config: { repoRoot: dir }, path, stateService: state, waitForFlushWithTimeout, plannedMasterExitCode, prepareDetachedCdsRestart, selfMaintenance,
+      config: { repoRoot: dir }, path, stateService: state, waitForFlushWithTimeout, plannedMasterExitCode, prepareDetachedCdsRestart, SelfUpdateHandoffError, selfMaintenance,
       process: { env, exit }, console: { warn: vi.fn() },
       getRestartWait: () => null, setRestartWait: vi.fn(), endSelfUpdateDrain: vi.fn(),
       releaseSelfMaintenance: vi.fn((owner: typeof maintenanceOwner) => selfMaintenance.release(owner)),
@@ -408,7 +410,7 @@ describe('已受理部署的持久输入与重启恢复', () => {
         child.once('error', error => { errors.push((error as NodeJS.ErrnoException).code || error.name); });
         return child;
       },
-    }, { timeout: 200 }) as (input: { branchLabel: string; source: string; maintenanceOwner: typeof maintenanceOwner; preserveQueued: boolean }) => Promise<void>;
+    }, { timeout: 200 }) as (input: { branchLabel: string; source: string; maintenanceOwner: typeof maintenanceOwner; flushResult: BoundedFlushResult }) => Promise<void>;
     let reopenedStore: MongoSplitStateBackingStore | undefined;
     let release!: () => void, entered!: () => void;
     const writeGate = new Promise<void>(resolve => { release = resolve; });
@@ -430,7 +432,7 @@ describe('已受理部署的持久输入与重启恢复', () => {
         if (storage === 'failed') throw new Error('synthetic final Mongo write failure');
         await writeGate; return originalWrite(...args);
       });
-      const completion = schedule({ branchLabel: 'owned-exit-boundary', source: 'api.self-update', maintenanceOwner, preserveQueued: true })
+      const completion = schedule({ branchLabel: 'owned-exit-boundary', source: 'api.self-update', maintenanceOwner, flushResult: 'flushed' })
         .then(() => null, error => error as Error);
       if (storage !== 'healthy') {
         await writing; expect(exit).not.toHaveBeenCalled();
@@ -559,7 +561,7 @@ describe('已受理部署的持久输入与重启恢复', () => {
       const parkDashboard = vi.fn();
       const schedule = vm.runInNewContext(code.outputText, {
         parkDashboard,
-        config: { repoRoot: dir }, path, stateService: state, waitForFlushWithTimeout, plannedMasterExitCode, prepareDetachedCdsRestart, selfMaintenance,
+        config: { repoRoot: dir }, path, stateService: state, waitForFlushWithTimeout, plannedMasterExitCode, prepareDetachedCdsRestart, SelfUpdateHandoffError, selfMaintenance,
         process: { env, exit }, console: { warn: vi.fn() },
         getRestartWait: () => null, setRestartWait: restartWait, endSelfUpdateDrain: releaseGate,
         releaseSelfMaintenance: vi.fn((owner: typeof maintenanceOwner) => selfMaintenance.release(owner)),
@@ -582,9 +584,9 @@ describe('已受理部署的持久输入与重启恢复', () => {
           watchdog = setTimeout(() => { if (!childClosed) { timedOut = true; child!.kill('SIGKILL'); } }, 2000);
           return child;
         },
-      }, { timeout: 200 }) as (input: { branchLabel: string; source: string; maintenanceOwner: typeof maintenanceOwner; preserveQueued: boolean; rollback: () => Promise<void> }) => Promise<void>;
+      }, { timeout: 200 }) as (input: { branchLabel: string; source: string; maintenanceOwner: typeof maintenanceOwner; flushResult: BoundedFlushResult; rollback: () => Promise<void> }) => Promise<void>;
       record.mockClear();
-      const completion = schedule({ branchLabel: 'owned-fixture', source: 'api.self-update', maintenanceOwner, preserveQueued: result === 'flushed', rollback })
+      const completion = schedule({ branchLabel: 'owned-fixture', source: 'api.self-update', maintenanceOwner, flushResult: result, rollback })
         .then(() => null, error => error as Error);
       expect(timers).toHaveLength(1); timers.shift()!.callback();
       const outcome = await completion;
@@ -595,6 +597,13 @@ describe('已受理部署的持久输入与重启恢复', () => {
       expect(tap).toHaveBeenCalledTimes(handedOff || finalTimeout ? 1 : 0);
       if (scenario.pid) { expect(Number.isSafeInteger(pidAtReturn) && pidAtReturn! > 0).toBe(true); expect(closed).toEqual({ code: handedOff ? 0 : 1, signal: null }); expect(errors).toEqual([]); }
       else { expect(pidAtReturn).toBeUndefined(); expect(errors).toEqual(['ENOENT']); }
+      if (!handedOff) {
+        expect(outcome).toBeInstanceOf(SelfUpdateHandoffError);
+        const failure = outcome as SelfUpdateHandoffError;
+        expect(failure.diagnosis.stage).toBe('restart');
+        expect(failure.code).toBe(result !== 'flushed' ? 'self_update_checkpoint_' + result
+          : finalTimeout ? 'self_update_final_flush_timeout' : 'self_update_restart_unavailable');
+      }
       expect(outcome === null).toBe(handedOff); expect(exit).not.toHaveBeenCalled();
       expect(parkDashboard.mock.calls).toEqual(handedOff ? [[cdsDir]] : []);
       if (handedOff) {
@@ -722,7 +731,7 @@ describe('已受理部署的持久输入与重启恢复', () => {
     const parkDashboard = vi.fn();
     const schedule = vm.runInNewContext(code.outputText, {
       parkDashboard,
-      config: { repoRoot: dir }, path, stateService: state, waitForFlushWithTimeout, plannedMasterExitCode, prepareDetachedCdsRestart, selfMaintenance,
+      config: { repoRoot: dir }, path, stateService: state, waitForFlushWithTimeout, plannedMasterExitCode, prepareDetachedCdsRestart, SelfUpdateHandoffError, selfMaintenance,
       process: { env: { PATH: '/usr/bin:/bin', TZ: 'UTC', LANG: 'C' }, exit }, console: { warn: vi.fn() },
       getRestartWait: () => null, setRestartWait: vi.fn(), endSelfUpdateDrain: () => { trace.push('drain-open'); },
       releaseSelfMaintenance: vi.fn((owner: typeof maintenanceOwner) => selfMaintenance.release(owner)),
@@ -744,14 +753,14 @@ describe('已受理部署的持久输入与重启恢复', () => {
         return child;
       },
     }, { timeout: 200 }) as (input: { branchLabel: string; source: string; maintenanceOwner: typeof maintenanceOwner;
-      preserveQueued: boolean; rollback: () => Promise<void> }) => Promise<void>;
+      flushResult: BoundedFlushResult; rollback: () => Promise<void> }) => Promise<void>;
     try {
       // 已确认的原JSON另存原字节；目录使最后一次真实rename报EISDIR，不替换flush实现。
       settleAdmissionBlocker(coordinator, blocker);
       fs.renameSync(file, savedState); fs.mkdirSync(file);
       state.getState().nextPortIndex++; state.save([{ kind: 'global' }]);
       const completion = schedule({ branchLabel: 'owned-rollback-failure', source: 'api.self-update', maintenanceOwner,
-        preserveQueued: true, rollback: async () => {
+        flushResult: 'flushed', rollback: async () => {
           expect(childClosed).toBe(true); expect(settled).toBe(false); trace.push('rollback-start');
           fs.rmdirSync(file); fs.renameSync(savedState, file);
           await checkpoint.rollback();
@@ -804,9 +813,9 @@ describe('已受理部署的持久输入与重启恢复', () => {
     const routes = fs.readFileSync(new URL('../../src/routes/branches.ts', import.meta.url), 'utf8');
     const index = fs.readFileSync(new URL('../../src/index.ts', import.meta.url), 'utf8');
     expect(index).toContain("'process.shutdown', { normalShutdown: true }");
-    expect(routes.match(/preserveQueued: restartFlush === 'flushed'/g)).toHaveLength(3);
+    expect(routes.match(/flushResult: restartFlush/g)).toHaveLength(3);
     const launch = routes.slice(routes.indexOf('async function scheduleDetachedCdsRestart'), routes.indexOf('async function flushBranchStateBeforeSuccess'));
-    expect(launch).toContain('input.preserveQueued === true && permit?.hasChildPid === true');
+    expect(launch).toContain("input.flushResult === 'flushed' && permit?.hasChildPid === true");
     expect(launch.indexOf('stateService.flush()')).toBeGreaterThan(launch.indexOf('interruptAll('));
     expect(launch.indexOf('await permit.release()')).toBeGreaterThan(launch.indexOf('stateService.flush()'));
     expect(launch.indexOf('parkDashboard(cdsDir)')).toBeGreaterThan(launch.indexOf('await permit.release()'));

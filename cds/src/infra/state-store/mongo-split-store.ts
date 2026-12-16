@@ -89,7 +89,14 @@ export interface ISplitMongoCollection<TDoc extends { _id: string }> {
   createIndex?(spec: Record<string, 1 | -1>, options?: { name?: string }): Promise<unknown>;
 }
 
+export interface GlobalUpdate {
+  $set: Record<string, unknown>;
+  $unset?: Record<string, ''>;
+}
+
 export interface ISplitMongoHandle {
+  /** 单文档、禁止 upsert，必须返回旧版本是否匹配。未提供时沿用 replaceOne。 */
+  updateGlobal?(filter: { _id: string; updatedAt: string }, update: GlobalUpdate): Promise<boolean>;
   connect(): Promise<void>;
   globalCollection(): ISplitMongoCollection<{ _id: string; state: GlobalRest; updatedAt: string }>;
   projectsCollection(): ISplitMongoCollection<{ _id: string; doc: Project; updatedAt: string }>;
@@ -338,17 +345,33 @@ function tailByteCounter(record: Record<string, unknown> | undefined) {
   };
 }
 
-function compactGlobalRestToFit(restOfState: GlobalRest): GlobalRest {
+// 以整个根字段为比较和写入单位。数组顺序、嵌套键、授权数据等仍按原有 JSON 语义比较。
+// 显式 undefined 和缺失的键需区分，后者才会生成 $unset。
+type GlobalFields = Map<string, string | undefined>;
+
+function encodeFields(source: object, fields: GlobalFields): number {
+  let bytes = 2; // {}
+  for (const [key, value] of Object.entries(source)) {
+    const json = JSON.stringify(value);
+    fields.set(key, json);
+    if (json === undefined) continue;
+    bytes += Number(bytes > 2) + Buffer.byteLength(JSON.stringify(key)) + 1 + Buffer.byteLength(json);
+  }
+  return bytes;
+}
+
+function compactGlobalRestToFit(restOfState: GlobalRest, fields?: GlobalFields): GlobalRest {
   const counters = [
     tailByteCounter(restOfState.logs),
     tailByteCounter(restOfState.containerLogArchives),
     tailByteCounter(restOfState.serviceDeployments),
   ];
   // globalRestOf 已为这三类生成对象；先计入键和 {}，上方只累计括号内的字节。
-  const fixedBytes = jsonByteLength({
-    ...restOfState, logs: {}, containerLogArchives: {}, serviceDeployments: {},
-    releaseRuns: undefined, scheduledJobRuns: undefined,
-  });
+  const fixed = { ...restOfState, logs: {}, containerLogArchives: {}, serviceDeployments: {} };
+  delete fixed.releaseRuns;
+  delete fixed.scheduledJobRuns;
+  // 保留预算检查已经产生的 JSON，避免在克隆后再次编码数 MB 的相同内容。
+  const fixedBytes = fields ? encodeFields(fixed, fields) : jsonByteLength(fixed);
   const fits = (limit = Infinity) => {
     let budget = MAX_GLOBAL_REST_BYTES - fixedBytes;
     for (const counter of counters) {
@@ -356,7 +379,8 @@ function compactGlobalRestToFit(restOfState: GlobalRest): GlobalRest {
       if (budget < 0) return false;
     }
     // 两类运行史会随档位逐条改写，不能复用原条目。去外层 {}，非空时补一个逗号。
-    const extra = jsonByteLength({ releaseRuns: restOfState.releaseRuns, scheduledJobRuns: restOfState.scheduledJobRuns }) - 2;
+    const runs = { releaseRuns: restOfState.releaseRuns, scheduledJobRuns: restOfState.scheduledJobRuns };
+    const extra = (fields ? encodeFields(runs, fields) : jsonByteLength(runs)) - 2;
     return extra + Number(extra > 0) <= budget;
   };
   if (fits()) return restOfState;
@@ -388,10 +412,15 @@ function compactGlobalRestToFit(restOfState: GlobalRest): GlobalRest {
     if (fits(maxEntries)) return restOfState;
   }
 
+  // 固定部分已超预算时最后一档也可能没有比较 runs。不得复用上一个档位。
+  if (fields) {
+    fields.set('releaseRuns', JSON.stringify(restOfState.releaseRuns));
+    fields.set('scheduledJobRuns', JSON.stringify(restOfState.scheduledJobRuns));
+  }
   return restOfState;
 }
 
-function globalRestOf(state: CdsState): GlobalRest {
+function globalRestOf(state: CdsState, fields?: GlobalFields): GlobalRest {
   const restOfState: GlobalRest = { ...state } as CdsState;
   delete (restOfState as Partial<CdsState>).projects;
   delete (restOfState as Partial<CdsState>).branches;
@@ -439,7 +468,17 @@ function globalRestOf(state: CdsState): GlobalRest {
       }),
     ) as CdsState['executors'];
   }
-  return compactGlobalRestToFit(restOfState);
+  const rest = compactGlobalRestToFit(restOfState, fields);
+  if (fields) {
+    // 换掉预算占位，保留实际进入最终文档的字段。
+    for (const key of ['logs', 'containerLogArchives', 'serviceDeployments'] as const) {
+      fields.set(key, JSON.stringify(rest[key]));
+    }
+    for (const key of ['releaseRuns', 'scheduledJobRuns'] as const) {
+      if (!Object.hasOwn(rest, key)) fields.delete(key);
+    }
+  }
+  return rest;
 }
 
 /** cds_webhook_deliveries 的 _id — delivery.id 全局唯一（github delivery guid）。 */
@@ -503,6 +542,30 @@ function runWithIntent(state: CdsState, id: string, run: DeploymentRun): RunWith
   return { run, intent: state.deploymentIntents?.[id] };
 }
 
+// 主线程诊断只报告固定类别与改动值字节数，绝不记录自定义字段名、项目、凭据或内容。
+function globalPatchGroup(changed: string[]): string {
+  if (changed.length !== 1) return 'multiple';
+  switch (changed[0]) {
+    case 'scheduledJobRuns': case 'scheduledJobs': return 'jobs';
+    case 'uptimeMonitors': case 'monitorNotifications': case 'monitorSubscriptions': return 'monitors';
+    case 'globalAgentKeys': case 'userCredentials': return 'access';
+    case 'executors': return 'executors';
+    case 'releaseRuns': case 'releaseBatches': return 'releases';
+    case 'logs': case 'containerLogArchives': case 'serviceDeployments': return 'history';
+    default: return 'other';
+  }
+}
+
+type GlobalSnapshot =
+  | { kind: 'replace'; state: GlobalRest; fields: GlobalFields }
+  | { kind: 'patch'; expectedAt: string; update: GlobalUpdate; fields: GlobalFields; bytes: number; group: string };
+
+function changedRoots(before: GlobalFields, after: GlobalFields): string[] {
+  return [...new Set([...before.keys(), ...after.keys()])].filter(
+    key => before.has(key) !== after.has(key) || before.get(key) !== after.get(key),
+  );
+}
+
 /** 一次待落盘的写入。full 非空 = 全量快照路径，忽略所有切片字段。 */
 interface PendingWrite {
   generation: number;
@@ -515,7 +578,7 @@ interface PendingWrite {
   webhookDeliveries?: GithubWebhookDelivery[];
   activityLogs?: Record<string, ProjectActivityLog[]>;
   acceptanceTasks?: EntitySlice<StoredAcceptanceTask>;
-  globalRest?: GlobalRest;
+  globalRest?: GlobalSnapshot;
 }
 
 /** 把 record 型 state 切片按脏 id 集克隆成 EntitySlice（dirtyIds=null 表示整 kind 克隆）。 */
@@ -657,7 +720,10 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
     activityLogs: new Map<string, string>(),
     acceptanceTasks: new Map<string, string>(),
   };
-  private persistedGlobalJson: string | null = null;
+  private persistedGlobalFields: GlobalFields | null = null;
+  // 启动时的缓存可能来自裁剪、补默认值、legacy 搬迁，不能代表 Mongo 原文。
+  // 只有本进程成功写入过的完整投影才能作为增量基准。
+  private confirmedGlobalAt: string | null = null;
   // init() 从 global doc 的 legacy 内嵌字段（selfUpdateHistory / 两类日志）回退读过
   // 数据时置位：下一次 persistSnapshot 必须强制重写 global doc 一次，把 legacy
   // 字段从 DB 里剥掉——否则 diff 看不到差异（两侧投影都已 delete 这些字段），
@@ -862,7 +928,9 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
     this.persistedJson.acceptanceTasks = new Map(
       [...(opts.savedAcceptanceTasks ?? new Map(acceptanceTaskEntries(state.acceptanceTasks)))].map(([id, task]): [string, string] => [id, stableJson(task)]),
     );
-    this.persistedGlobalJson = stableJson(globalRestOf(state));
+    this.confirmedGlobalAt = null;
+    this.persistedGlobalFields = new Map();
+    globalRestOf(state, this.persistedGlobalFields);
   }
 
   load(): CdsState | null {
@@ -1034,9 +1102,7 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
           pending.acceptanceTasks = sliceEntities(Object.fromEntries(acceptanceTaskEntries(live.acceptanceTasks)), dirtyIds);
           break;
         case 'global':
-          // globalRestOf 的投影是浅拷贝（与 live 共享深层对象），克隆后才能安全
-          // 地在异步写盘期间使用。
-          pending.globalRest = structuredClone(globalRestOf(live));
+          pending.globalRest = this.snapshotGlobal(live);
           break;
       }
     }
@@ -1268,18 +1334,67 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
     });
   }
 
-  /** global rest 单文档：字符串级 diff（缓存上次落库的 stableJson），命中即零写。 */
-  private async persistGlobalRest(restOfState: GlobalRest, now: string): Promise<void> {
-    const json = timeMainThreadSection('state.persist.serialize.global', () => stableJson(restOfState), (out) => out.length);
-    if (!this.forceGlobalRewrite && this.persistedGlobalJson === json) return;
-    await this.handle.globalCollection().replaceOne(
-      { _id: GLOBAL_DOC_ID },
-      { _id: GLOBAL_DOC_ID, state: restOfState, updatedAt: now },
-      { upsert: true },
-    );
-    this.persistedGlobalJson = json;
-    this.forceGlobalRewrite = false;
-    this.unsavedAcceptanceTasks = false;
+  private snapshotGlobal(live: CdsState, full = false): GlobalSnapshot | undefined {
+    const fields: GlobalFields = new Map();
+    const rest = globalRestOf(live, fields);
+    // flush 可在上一次写尚未确认时排入新的快照（包括 A→B→A）。此时不能相对 A 做差分。
+    if (!full && !this.writeInFlight && !this.pendingWrite && !this.forceGlobalRewrite && this.persistedGlobalFields) {
+      const changed = changedRoots(this.persistedGlobalFields, fields);
+      if (!changed.length) return;
+      if (this.confirmedGlobalAt && this.handle.updateGlobal
+        && changed.every(key => /^[a-zA-Z][a-zA-Z0-9_]*$/.test(key) && key !== 'constructor' && key !== 'prototype')) {
+        const set: Record<string, unknown> = {};
+        const unset: Record<string, ''> = {};
+        let bytes = 0;
+        for (const key of changed) {
+          // 只拼接固定的顶层字段，绝不把项目名、分支名或数组下标拼入 Mongo 路径。
+          const path = 'state.' + key;
+          if (!fields.has(key)) unset[path] = '';
+          else {
+            set[path] = rest[key as keyof GlobalRest];
+            bytes += Buffer.byteLength(fields.get(key) ?? 'null');
+          }
+        }
+        const update: GlobalUpdate = { $set: structuredClone(set) };
+        if (Object.keys(unset).length) update.$unset = unset;
+        return { kind: 'patch', expectedAt: this.confirmedGlobalAt, fields, update, bytes, group: globalPatchGroup(changed) };
+      }
+    }
+    // 全量路径的输入已是独立快照；其余情况不能让异步写持有 live 里的对象。
+    return { kind: 'replace', state: full ? rest : structuredClone(rest), fields };
+  }
+
+  private async persistGlobalRest(snapshot: GlobalSnapshot, now: string): Promise<void> {
+    try {
+      if (snapshot.kind === 'patch') {
+        if (this.confirmedGlobalAt !== snapshot.expectedAt || !this.handle.updateGlobal) {
+          throw new Error('global snapshot baseline changed');
+        }
+        // 同一毫秒内的连续 flush 也要推进版本，避免旧快照重复命中。
+        if (now <= snapshot.expectedAt) now = new Date(Date.parse(snapshot.expectedAt) + 1).toISOString();
+        const matched = await timeMainThreadSection('state.persist.global.patch.' + snapshot.group, () =>
+          this.handle.updateGlobal!({ _id: GLOBAL_DOC_ID, updatedAt: snapshot.expectedAt },
+            { ...snapshot.update, $set: { ...snapshot.update.$set, updatedAt: now } }), () => snapshot.bytes);
+        if (!matched) throw new Error('global snapshot version mismatch');
+      } else {
+        if (!this.forceGlobalRewrite && this.persistedGlobalFields
+          && !changedRoots(this.persistedGlobalFields, snapshot.fields).length) return;
+        await this.handle.globalCollection().replaceOne(
+          { _id: GLOBAL_DOC_ID },
+          { _id: GLOBAL_DOC_ID, state: snapshot.state, updatedAt: now },
+          { upsert: true },
+        );
+      }
+      this.persistedGlobalFields = snapshot.fields;
+      this.confirmedGlobalAt = now;
+      this.forceGlobalRewrite = false;
+      this.unsavedAcceptanceTasks = false;
+    } catch (error) {
+      // 断线可能发生在服务器写入后。即使内存已回到旧值，恢复也必须重新确认整份文档。
+      this.persistedGlobalFields = null;
+      this.confirmedGlobalAt = null;
+      throw error;
+    }
   }
 
   /** 全量快照落库：所有 kind 走同一套「当前侧 stringify vs 序列化缓存」diff。 */
@@ -1314,7 +1429,8 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
     await this.persistAcceptanceTasks(new Set(tasks.map(([id]) => id)), tasks, now);
     // global 刻意放最后：legacy 迁移首启时先把日志类数据 upsert 进 split
     // collection，再从 global doc 剥离，中途崩溃也不丢。
-    await this.persistGlobalRest(globalRestOf(snapshot), now);
+    const global = timeMainThreadSection('state.persist.serialize.global', () => this.snapshotGlobal(snapshot, true));
+    if (global) await this.persistGlobalRest(global, now);
   }
 
   /** 部分快照落库：只处理本次被标脏的 kind，顺序与全量路径一致（global 最后）。 */
@@ -1431,6 +1547,8 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
     }
     if (taskOps.length > 0) await this.handle.acceptanceTasksCollection().bulkWrite(taskOps);
 
+    this.confirmedGlobalAt = null;
+    this.persistedGlobalFields = null;
     await this.handle.globalCollection().replaceOne(
       { _id: GLOBAL_DOC_ID },
       { _id: GLOBAL_DOC_ID, state: globalRestOf(snapshot), updatedAt: now },

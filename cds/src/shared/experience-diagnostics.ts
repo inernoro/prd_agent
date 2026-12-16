@@ -11,11 +11,29 @@ type ExperienceResource = Label<typeof EXPERIENCE_RESOURCES>;
 
 export interface ExperienceResourceTiming {
   resource: ExperienceResource;
+  httpStatus?: number;
   startMs: number;
   firstByteMs: number | null;
   endMs: number;
   appMs: number | null;
   bytes: number;
+}
+
+export type ListReadFailure = {
+  resource: 'project' | 'projects' | 'branches';
+  httpStatus?: number;
+  requestId?: string;
+};
+
+// Match createRequestId() only. No URL, raw headers, response text or exception message.
+export function listReadFailure(resource: ListReadFailure['resource'], status: unknown, id: unknown): ListReadFailure {
+  if (!validHttpStatus(status) || status < 400) return { resource };
+  return { resource, httpStatus: status,
+    ...(typeof id === 'string' && /^[0-9a-f]{8}$/.test(id) ? { requestId: id } : {}) };
+}
+
+export function validHttpStatus(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 100 && value <= 599;
 }
 
 const PAGE_PHASES = ['start', 'ready', 'waiting', 'long-task', 'error', 'abandoned', 'hidden'] as const;
@@ -29,7 +47,7 @@ export interface EvidenceInput {
 
 export type BrowserExperience =
   | { kind: 'interaction'; route: ExperienceRoute; visitId: string; view: string; action: 'click' | 'input'; elapsedMs: number; browserAt: number }
-  | { kind: 'page'; route: ExperienceRoute; phase: Label<typeof PAGE_PHASES>; visitId?: string; view: string; from: 'navigation' | 'route' | 'action'; elapsedMs: number; browserAt: number; longestTaskMs: number | null; resources: ExperienceResourceTiming[] }
+  | { kind: 'page'; route: ExperienceRoute; phase: Label<typeof PAGE_PHASES>; visitId?: string; view: string; from: 'navigation' | 'route' | 'action'; elapsedMs: number; browserAt: number; longestTaskMs: number | null; resources: ExperienceResourceTiming[]; readFailure?: ListReadFailure }
   | { kind: 'stream'; trace: string; view: string; stream: ExperienceStream; phase: 'frame' | 'error' | 'waiting'; openedMs: number | null; firstFrameMs: number | null; parseMs: number | null; browserAt: number; chars: number | null };
 
 export function experienceTrace(value: unknown): value is string {
@@ -98,10 +116,17 @@ export function parseBrowserExperience(input: unknown): BrowserExperience | null
     const row = object(input);
     const startMs = ms(row.startMs), endMs = ms(row.endMs), bytes = number(row.bytes, 30_000_000);
     if (label(EXPERIENCE_RESOURCES, row.resource) && startMs !== null && endMs !== null && bytes !== null && endMs >= startMs) {
-      resources.push({ resource: row.resource, startMs, endMs, bytes, firstByteMs: ms(row.firstByteMs), appMs: ms(row.appMs) });
+      resources.push({ resource: row.resource, startMs, endMs, bytes, firstByteMs: ms(row.firstByteMs), appMs: ms(row.appMs),
+        ...(validHttpStatus(row.httpStatus) ? { httpStatus: row.httpStatus } : {}) });
     }
   }
+  const failure = object(data.readFailure);
+  const readFailure = data.phase === 'error' &&
+    ((data.route === 'projects' && failure.resource === 'projects') ||
+      (data.route === 'branches' && (failure.resource === 'project' || failure.resource === 'branches')))
+    ? listReadFailure(failure.resource, failure.httpStatus, failure.requestId) : null;
   return { kind: 'page', route: data.route, phase: data.phase, ...(experienceTrace(data.visitId) ? { visitId: data.visitId } : {}), view, from: data.from, elapsedMs, browserAt,
+    ...(readFailure ? { readFailure } : {}),
     longestTaskMs: ms(data.longestTaskMs), resources };
 }
 
