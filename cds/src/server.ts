@@ -26,7 +26,7 @@ import { connectionTokenRequiredScope, shouldRecordConnectionUse } from './servi
 import { computeCdsInstanceId } from './services/orphan-container-reaper.js';
 import { setReplicaMemberDeathListener } from './services/infra-lifecycle-watcher.js';
 import { createManagedProjectsRouter } from './routes/managed-projects.js';
-import { createCdsEventsRouter } from './routes/cds-events.js';
+import { createCdsEventsRouter, subscribeOwnerCdsEvents, type CdsEventOptions } from './routes/cds-events.js';
 import { createOperatorConsoleRouter } from './routes/operator-console.js';
 import { createBridgeRouter } from './routes/bridge.js';
 import { createProjectsRouter, assertProjectAccess, isBranchGroupsSaveRequest } from './routes/projects.js';
@@ -6692,8 +6692,30 @@ export function createServer(deps: ServerDeps): express.Express {
   }));
 
   if (deps.branchLifecycleService) app.use('/api', createBranchLifecycleRouter(deps.stateService, deps.branchLifecycleService));
+  const cdsEventOptions: CdsEventOptions = {
+    stateService: deps.stateService,
+    authDisabled: authMode === 'disabled' && !publicTicketSsoConfig(resolveSsoConfig()).enabled,
+    canNotifySession: async req => {
+      if (authMode === 'disabled' && !publicTicketSsoConfig(resolveSsoConfig()).enabled) return true;
+      const connectedAccountId = verifiedHumanAccountId(req);
+      if (!connectedAccountId) return false;
+      const local = readBrowserCookie(req.headers.cookie, sessionCookieName(GH_SESSION_COOKIE, hostSessionCookies));
+      const current = local ? await authService?.validateSession(local, { renew: false }) : null;
+      const initial = (req as express.Request & { cdsUser?: CdsUser }).cdsUser;
+      if (current?.user.id === connectedAccountId &&
+          current.user.isSystemOwner === initial?.isSystemOwner &&
+          Boolean(current.user.isAdministrator) === Boolean(initial?.isAdministrator)) return true;
+      if (systemAccount?.id === connectedAccountId && verifyHumanSessionToken(
+        readBrowserCookie(req.headers.cookie, sessionCookieName(LEGACY_SESSION_COOKIE, hostSessionCookies)),
+        cdsUser!, browserPassword(), sessionTtlMs,
+      )) return true;
+      const sso = connectedAccountId.startsWith('sso:') ? ticketSsoSession(req, ticketSsoSessionStore, hostSessionCookies) : null;
+      return Boolean(sso && `sso:${sso.identity.subject}` === connectedAccountId);
+    },
+  };
   app.use('/api', createBranchRouter({
     subscribeBranchActivity,
+    subscribeOwnerCdsEvents: (req, res) => subscribeOwnerCdsEvents(req, res, cdsEventOptions),
     selfMaintenanceRuntime: selfMaintenance,
     revalidateSelfUpdate: async req => {
       if (authMode === 'disabled' && !publicTicketSsoConfig(resolveSsoConfig()).enabled) return true;
@@ -6741,27 +6763,7 @@ export function createServer(deps: ServerDeps): express.Express {
   // 2026-05-28: 单一 SSE 通道 + 任务化刷新。
   // 必须挂在 createBranchRouter 之后,因为 cache.init() 在 branches.ts 里执行,
   // cds-events 路由要读已 init 好的 cache。
-  app.use('/api', createCdsEventsRouter({
-    stateService: deps.stateService,
-    authDisabled: authMode === 'disabled' && !publicTicketSsoConfig(resolveSsoConfig()).enabled,
-    canNotifySession: async req => {
-      if (authMode === 'disabled' && !publicTicketSsoConfig(resolveSsoConfig()).enabled) return true;
-      const connectedAccountId = verifiedHumanAccountId(req);
-      if (!connectedAccountId) return false;
-      const local = readBrowserCookie(req.headers.cookie, sessionCookieName(GH_SESSION_COOKIE, hostSessionCookies));
-      const current = local ? await authService?.validateSession(local, { renew: false }) : null;
-      const initial = (req as express.Request & { cdsUser?: CdsUser }).cdsUser;
-      if (current?.user.id === connectedAccountId &&
-          current.user.isSystemOwner === initial?.isSystemOwner &&
-          Boolean(current.user.isAdministrator) === Boolean(initial?.isAdministrator)) return true;
-      if (systemAccount?.id === connectedAccountId && verifyHumanSessionToken(
-        readBrowserCookie(req.headers.cookie, sessionCookieName(LEGACY_SESSION_COOKIE, hostSessionCookies)),
-        cdsUser!, browserPassword(), sessionTtlMs,
-      )) return true;
-      const sso = connectedAccountId.startsWith('sso:') ? ticketSsoSession(req, ticketSsoSessionStore, hostSessionCookies) : null;
-      return Boolean(sso && `sso:${sso.identity.subject}` === connectedAccountId);
-    },
-  }));
+  app.use('/api', createCdsEventsRouter(cdsEventOptions));
 
   // 2026-05-28: 运维控制台 — 取代"需要 SSH 上服务器"的运维操作。
   // 提供 nginx reload / 配置 dump / shell 等高级操作的 UI 一键执行入口。

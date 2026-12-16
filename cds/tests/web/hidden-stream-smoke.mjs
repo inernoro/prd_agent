@@ -13,6 +13,7 @@ import { isEventStream, resolveFixture } from '../../scripts/fixtures/mobile-lay
 
 const dist = resolve(process.env.CDS_TEST_DIST || fileURLToPath(new URL('../../web/dist', import.meta.url)));
 const branch = '/api/branches';
+const combined = process.argv.includes('--console-events');
 const merged = new Set(), globalEvents = new Set(), errors = [];
 let pendingStartup;
 let resuming = false, replayCount = 0, restored = 0, standalone = 0;
@@ -38,6 +39,10 @@ const server = createServer(async (req, res) => {
       res.on('close', () => merged.delete(res));
       // A stale snapshot cannot possibly show the name from the authoritative GET.
       res.write(`event: snapshot\ndata: ${JSON.stringify({ ...branches(), activity: true })}\n\n`);
+      if (combined && searchParams.get('consoleEvents') === '1') {
+        const status = { type: 'self.status', ts, data: { headSha: 'test', currentBranch: 'main' } };
+        res.write(`event: cds.global\ndata: ${JSON.stringify(status)}\n\n`);
+      }
       if (resuming) for (let id = 1; id <= 200; id++) {
         const data = { id, ts, path: branch, source: 'ai', agent: 'replay-' + id, branchId: 'fixture-branch-alpha' };
         res.write(`event: activity\ndata: ${JSON.stringify(data)}\n\n`);
@@ -108,8 +113,9 @@ try {
       assert.deepEqual(state, [page === active ? 'visible' : 'hidden', page === active, 'http/1.1']);
     }
     const limit = performance.now() + 2000;
-    while ((globalEvents.size !== 3 || merged.size !== 1) && performance.now() < limit) await delay(30);
-    assert.equal(globalEvents.size, 3, 'global notifications must stay live');
+    const dedicated = combined ? 2 : 3;
+    while ((globalEvents.size !== dedicated || merged.size !== 1) && performance.now() < limit) await delay(30);
+    assert.equal(globalEvents.size, dedicated, 'keep one notification feed per tab');
     assert.equal(merged.size, 1, 'only the visible tab should hold a merged stream');
     assert.equal(standalone, 0);
   }
@@ -136,6 +142,7 @@ try {
   await card(source).press('Enter');
   const detail = source.getByRole('dialog', { name: '分支详情' });
   await detail.locator('.cds-branch-detail-tabs').getByRole('button', { name: '日志', exact: true }).click();
+  await detail.getByText('系统日志', { exact: true }).click();
   await detail.getByText('fixture-log').first().waitFor();
   const logMs = Math.round(performance.now() - start);
   let hiddenReads = 0;
@@ -154,6 +161,29 @@ try {
   await card(returned).locator('button[aria-expanded][title*="replay-200"]').click();
   await returned.getByRole('dialog', { name: 'feature/recovered AI 操作记录' }).getByText('replay-200').first().waitFor();
   assert.equal(replayCount, 200);
+  if (combined) {
+    // Popups, unlike background tabs, all stay visible even without focus.
+    // The regression used two sockets per popup and wedged every subsequent GET.
+    for (const page of pages) if (page !== returned) await page.close();
+    const windows = [returned];
+    for (let i = 0; i < 2; i++) {
+      const next = returned.waitForEvent('popup');
+      await returned.evaluate(id => { window.open(location.href, id, 'popup,width=1350,height=900'); }, 'peer' + i);
+      const peer = await next;
+      await card(peer).waitFor();
+      windows.push(peer);
+    }
+    const limit = performance.now() + 2500;
+    while ((globalEvents.size || merged.size !== 3) && performance.now() < limit) await delay(30);
+    assert.equal(merged.size, 3);
+    assert.equal(globalEvents.size + standalone, 0);
+    for (const page of windows) {
+      assert.equal(await page.evaluate(() => document.visibilityState), 'visible');
+      assert.equal(await page.evaluate(async () => (await fetch('/api/cds-system/perf-health', {
+        signal: AbortSignal.timeout(3000),
+      })).status), 200);
+    }
+  }
   assert.deepEqual(errors, []);
   console.log(JSON.stringify({ logMs, hiddenReads, restored, replayCount, global: globalEvents.size, merged: merged.size }));
 } finally {

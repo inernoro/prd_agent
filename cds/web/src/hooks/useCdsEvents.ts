@@ -2,7 +2,7 @@
  * useCdsEvents — 单例 EventSource 全局共享 + 前端状态机
  *
  * 设计目标(对齐目标文档第 3 / 5 / 6 节):
- *   - 整个浏览器 tab 只建立一条 SSE 长连接(GET /api/cds-events),所有
+ *   - 整个浏览器 tab 共用一条通知流(HTTP/1.1 分支页可复用所有者的连接),所有
  *     组件订阅同一个 store。GlobalUpdateBadge + MaintenanceTab + 任何其他
  *     需要 self-update 状态的组件共享。
  *   - 提供明确的状态机:idle / connecting / connected / degraded /
@@ -189,6 +189,8 @@ const INITIAL_STATE: StoreState = {
 let state: StoreState = INITIAL_STATE;
 const listeners = new Set<() => void>();
 let eventSource: EventSource | null = null;
+// The branch page owns its socket and its error/reconnect policy.
+let borrowed = false;
 let stopStreamExperience: (() => void) | null = null;
 let reconnectTimer: number | null = null;
 let connectAttempt = 0;
@@ -218,6 +220,90 @@ function derivedConnection(): ConnectionState {
 }
 
 // ── 连接管理 ─────────────────────────────────────────────────────────
+// 注册所有事件类型
+const types: CdsEventType[] = [
+  'self.status',
+  'self.refresh.started',
+  'self.refresh.done',
+  'self.refresh.failed',
+  'self.update.started',
+  'self.update.step',
+  'self.update.done',
+  'self.update.failed',
+  'pending-import.created',
+  'pending-import.decided',
+  'pending-import.count',
+  'access-request.created',
+  'access-request.decided',
+  'access-request.count',
+  'access-request.progress',
+  // Codex review(PR #684, P2):后端发 operator.request.* 时审批弹窗要实时反应,
+  // 此前只注册到 heartbeat → 审批请求最多隐身 25s。
+  'operator.request.created',
+  'operator.request.approved',
+  'operator.request.rejected',
+  'operator.request.log',
+  'operator.request.completed',
+  'operator.request.failed',
+  'infra.flap.circuit-breaker',
+  // 2026-06-11:Agent 请求观测台实时行内更新
+  'agent-session.activity',
+  // 2026-07-29:站内信。**联合类型加了这里不加等于没加** —— EventSource 只把
+  // 已 addEventListener 的类型派发出去,漏注册的最多靠 25s 心跳隐身通过
+  // (operator.request.* 栽过同款,见上面 PR #684 注释)。守卫测试断言两处都有。
+  'notice.created',
+  'heartbeat',
+];
+
+function markConnected(): void {
+  connectAttempt = 0;
+  setState({
+    connection: 'connected',
+    consecutiveErrors: 0,
+    lastError: null,
+    disconnectedAt: null,
+    nextReconnectAt: null,
+  });
+}
+
+// Keep /cds-events until an authenticated branch stream supplies an actual status
+// snapshot. Older hosts and incomplete handshakes keep the independent feed.
+export function followBranchConsole(source: EventSource, onSilent: () => void): () => void {
+  let deadline: ReturnType<typeof watchStreamDeadline> | undefined;
+  const receive = (raw: Event) => {
+    let envelope: CdsEventEnvelope;
+    try { envelope = JSON.parse((raw as MessageEvent).data); } catch { return; }
+    if (!envelope || typeof envelope.ts !== 'string' || !types.includes(envelope.type)) return;
+    if (!deadline) {
+      const snapshot = envelope.data as Partial<SelfStatusSnapshot> | null;
+      if (stopped || envelope.type !== 'self.status' || typeof snapshot?.headSha !== 'string'
+          || typeof snapshot.currentBranch !== 'string') return;
+      closeConnection();
+      if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+      eventSource = source;
+      borrowed = true;
+      deadline = watchStreamDeadline(onSilent);
+      stopStreamExperience = detach;
+      markConnected();
+    }
+    if (eventSource !== source) return;
+    deadline.statusFrame();
+    routeEvent(envelope.type, envelope);
+  };
+  function detach() {
+    deadline?.stop();
+    source.removeEventListener('cds.global', receive);
+  }
+  source.addEventListener('cds.global', receive);
+  return () => {
+    detach();
+    if (eventSource !== source) return;
+    closeConnection();
+    reconnectNow();
+  };
+}
+
 function openConnection(): void {
   if (typeof window === 'undefined') return;
   if (eventSource) return;
@@ -249,14 +335,7 @@ function openConnection(): void {
     deadline.statusFrame();
     if (confirmed) return;
     confirmed = true;
-    connectAttempt = 0;
-    setState({
-      connection: 'connected',
-      consecutiveErrors: 0,
-      lastError: null,
-      disconnectedAt: null,
-      nextReconnectAt: null,
-    });
+    markConnected();
   };
 
   const handleEvent = (type: CdsEventType, raw: MessageEvent): void => {
@@ -275,40 +354,6 @@ function openConnection(): void {
   es.onopen = diagnostics.open;
   es.onerror = fail;
 
-  // 注册所有事件类型
-  const types: CdsEventType[] = [
-    'self.status',
-    'self.refresh.started',
-    'self.refresh.done',
-    'self.refresh.failed',
-    'self.update.started',
-    'self.update.step',
-    'self.update.done',
-    'self.update.failed',
-    'pending-import.created',
-    'pending-import.decided',
-    'pending-import.count',
-    'access-request.created',
-    'access-request.decided',
-    'access-request.count',
-    'access-request.progress',
-    // Codex review(PR #684, P2):后端发 operator.request.* 时审批弹窗要实时反应,
-    // 此前只注册到 heartbeat → 审批请求最多隐身 25s。
-    'operator.request.created',
-    'operator.request.approved',
-    'operator.request.rejected',
-    'operator.request.log',
-    'operator.request.completed',
-    'operator.request.failed',
-    'infra.flap.circuit-breaker',
-    // 2026-06-11:Agent 请求观测台实时行内更新
-    'agent-session.activity',
-    // 2026-07-29:站内信。**联合类型加了这里不加等于没加** —— EventSource 只把
-    // 已 addEventListener 的类型派发出去,漏注册的最多靠 25s 心跳隐身通过
-    // (operator.request.* 栽过同款,见上面 PR #684 注释)。守卫测试断言两处都有。
-    'notice.created',
-    'heartbeat',
-  ];
   for (const type of types) {
     es.addEventListener(type, (evt) => handleEvent(type, evt as MessageEvent));
   }
@@ -493,10 +538,11 @@ function handleFatalError(err: Error): void {
 function closeConnection(): void {
   stopStreamExperience?.();
   stopStreamExperience = null;
-  if (eventSource) {
+  if (eventSource && !borrowed) {
     try { eventSource.close(); } catch { /* tolerate */ }
-    eventSource = null;
   }
+  eventSource = null;
+  borrowed = false;
 }
 
 function maybeFlagDisconnected(): void {
