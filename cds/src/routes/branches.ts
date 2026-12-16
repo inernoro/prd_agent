@@ -2986,6 +2986,13 @@ export function createBranchRouter(deps: RouterDeps): Router {
     });
   }
 
+  // 整分支和单服务共用异常收尾。日志及容器归档属于 global，分支按 id 从当前状态取值。
+  // 取代或删除发生后，不能把旧操作持有的 entry 重新写回。
+  function saveFailedDeployLog(id: string, opLog: OperationLog): void {
+    stateService.appendLog(id, opLog);
+    stateService.save([{ kind: 'branches', id }, { kind: 'global' }]);
+  }
+
   function failDeploymentRun(runId: string | undefined, message: string | DeploymentFailure, phase: string): void {
     if (!deploymentRunService || !runId) return;
     const run = deploymentRunService.get(runId);
@@ -14189,7 +14196,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
           entry.status = 'idle';
           entry.errorMessage = undefined;
           entry.currentVersionId = undefined;
-          stateService.save();
+          stateService.save([{ kind: 'branches', id: entry.id }]);
           const flushResult = await flushBranchStateBeforeSuccess({
             source: 'branch-deploy',
             actionPrefix: 'branch.deploy-empty-cleanup',
@@ -15706,18 +15713,22 @@ export function createBranchRouter(deps: RouterDeps): Router {
       }
       logDeploy(id, `部署完成: ${completeMsg}`);
       // PR_C.3: 部署计数 + 时间戳 + activity log（成功/失败分别记）
-      stateService.incrementBranchStat(id, 'deployCount');
-      if (!hasError) stateService.stampBranchTimestamp(id, 'lastDeployAt');
-      stateService.appendActivityLog(entry.projectId, {
-        type: hasError ? 'deploy-failed' : 'deploy',
-        branchId: id,
-        branchName: entry.branch,
-        actor: resolveActorForActivity(req),
-        note: hasError ? `失败服务: ${failedNames.join(', ')}` : undefined,
-      });
-      // 计数、最近部署时间同时写项目与分支。version-create 还可能追加到已挂载的全局操作日志。
-      stateService.save([{ kind: 'branches', id: entry.id }, { kind: 'projects', id: stateService.getProject(entry.projectId)?.id },
-        { kind: 'activityLogs' }, { kind: 'global' }]);
+      // 即使追加活动时抛错，也要保存已修改的计数和时间戳，不能依赖异常路径全量保存。
+      try {
+        stateService.incrementBranchStat(id, 'deployCount');
+        if (!hasError) stateService.stampBranchTimestamp(id, 'lastDeployAt');
+        stateService.appendActivityLog(entry.projectId, {
+          type: hasError ? 'deploy-failed' : 'deploy',
+          branchId: id,
+          branchName: entry.branch,
+          actor: resolveActorForActivity(req),
+          note: hasError ? `失败服务: ${failedNames.join(', ')}` : undefined,
+        });
+      } finally {
+        // 计数、最近部署时间同时写项目与分支。version-create 还可能追加到已挂载的全局操作日志。
+        stateService.save([{ kind: 'branches', id: entry.id }, { kind: 'projects', id: stateService.getProject(entry.projectId)?.id },
+          { kind: 'activityLogs' }, { kind: 'global' }]);
+      }
       const flushResult = await flushBranchStateBeforeSuccess({
         source: 'branch-deploy',
         actionPrefix: 'branch.deploy',
@@ -15857,8 +15868,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
         });
         opLog.status = 'error';
         opLog.finishedAt = new Date().toISOString();
-        stateService.appendLog(id, opLog);
-        stateService.save();
+        saveFailedDeployLog(id, opLog);
         // 2026-07-23: 被取代的部署此前直接 return，本轮打开的 check run 永远停在
         // in_progress（GitHub 上黄灯转圈、既不报错也不成功）。按**本轮记下的显式
         // id** 收尾为 cancelled——不能依赖 entry.githubCheckRunId 等值判断：新部署
@@ -15902,8 +15912,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
       opLog.status = 'error';
       opLog.finishedAt = new Date().toISOString();
       opLog.containerLogSnapshots ||= await captureContainerLogSnapshots(entry, 'deploy-error');
-      stateService.appendLog(id, opLog);
-      stateService.save();
+      saveFailedDeployLog(id, opLog);
       logDeploy(id, `部署失败: ${errMsg}`);
       // 2026-06-21 Bug A 修复：向 /branches/stream 订阅者广播状态翻转到 error，
       // 让分支卡片立即停止"构建中"转圈并切到失败态，无需手动刷新页面。
@@ -16672,8 +16681,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
         });
         opLog.status = 'error';
         opLog.finishedAt = new Date().toISOString();
-        stateService.appendLog(id, opLog);
-        stateService.save();
+        saveFailedDeployLog(id, opLog);
         sendSSE(res, 'error', { message: errMsg, operationStatus: 'cancelled' });
         return;
       }
@@ -16683,8 +16691,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
       opLog.status = 'error';
       opLog.finishedAt = new Date().toISOString();
       opLog.containerLogSnapshots ||= await captureContainerLogSnapshots(entry, 'deploy-error', new Set([profile.id]));
-      stateService.appendLog(id, opLog);
-      stateService.save();
+      saveFailedDeployLog(id, opLog);
       // 失败也要推一条：比如排构建槽时被取消，服务停在 building、分支已判 error，
       // 不推的话已打开的列表一直停在「构建中」直到整页刷新（Codex P2，PR #1646）。
       branchEvents.emitEvent({
