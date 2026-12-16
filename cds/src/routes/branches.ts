@@ -4003,6 +4003,11 @@ export function createBranchRouter(deps: RouterDeps): Router {
     lease?.assertCurrent(step);
   }
 
+  // 成功删除时 removeBranch 已提交分支本身。部分失败仍可能留下容器归档、活动日志或数据库台账。
+  function saveBranchCleanupRecords(): void {
+    stateService.save([{ kind: 'global' }, { kind: 'activityLogs' }]);
+  }
+
   async function persistBranchCancellation(entry: Pick<BranchEntry, 'id' | 'projectId'>, lease: BranchOperationLease | null | undefined): Promise<void> {
     await (deploymentRunService || new DeploymentRunService(stateService)).persistBranchCancellation(entry.projectId || 'default', entry.id, lease);
   }
@@ -6756,7 +6761,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
     }
 
     if (removed.length > 0) {
-      stateService.save();
+      saveBranchCleanupRecords();
       for (const item of removed) {
         branchEvents.emitEvent({
           type: 'branch.removed',
@@ -13130,7 +13135,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
       entry.lastStoppedAt = deleteStartedAt;
       entry.lastStopSource = trigger === 'webhook' ? 'system' : 'cds';
       entry.lastStopReason = `删除分支流程已开始：${deleteReason}`;
-      stateService.save();
+      stateService.save([{ kind: 'branches', id }]);
     } catch (err) {
       entry.status = previousDeleteIntent.status;
       entry.deleting = undefined;
@@ -13234,7 +13239,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
           // 丢弃失败：库还在、分支没了——如实转孤儿条目，别让它顶着一个已删分支的「活跃」标签
           try {
             stateService.upsertDbLedgerEntry({ ...derived, status: 'orphaned', orphanedAt: new Date().toISOString(), updatedAt: new Date().toISOString(), note: `删分支时丢弃失败：${(err as Error).message}` });
-            stateService.save();
+            saveBranchCleanupRecords();
           } catch { /* 记账尽力而为 */ }
           serverEventLogStore?.record({
             category: 'container', severity: 'warn', source: 'branch-delete', action: 'branch.delete.derived-db-drop-failed',
@@ -13309,7 +13314,6 @@ export function createBranchRouter(deps: RouterDeps): Router {
       await containerService.removeBranchNetwork(id, entry.replacementNetworks).catch(() => { /* best-effort */ });
       stateService.removeLogs(id);
       stateService.removeBranch(id);
-      stateService.save();
       const deleteStateFlushTimeoutMs = getDeleteStateFlushTimeoutMs();
       const flushResult = await Promise.race([
         stateService.flush().then(() => 'flushed' as const).catch((err) => {
@@ -13487,7 +13491,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
           entry.lastStoppedAt = previousDeleteIntent.lastStoppedAt;
           entry.lastStopSource = previousDeleteIntent.lastStopSource;
           entry.lastStopReason = previousDeleteIntent.lastStopReason;
-          stateService.save();
+          stateService.save([{ kind: 'branches', id }, { kind: 'activityLogs' }, { kind: 'global' }]);
           await stateService.flush();
           sendSSE(res,'error',{code:'storage_retained_branch_delete_refused',message:'执行器保留了私有存储，主节点保留原分支配置；请改用停止。'});
           return;
@@ -21765,7 +21769,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
           completeBranchOperation(branchOperationLease, branchOperationFinalStatus);
         }
       }
-      stateService.save();
+      saveBranchCleanupRecords();
       const protectedSuffix = skippedProtected.length > 0
         ? `，已保护 ${skippedProtected.length} 个分支（${skippedProtected.map((n) => `${n.branchName}:${n.reasonText}`).join('、')}）`
         : '';
@@ -21967,7 +21971,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
 
       const cleaned = cleanedOrphans.length;
 
-      stateService.save();
+      saveBranchCleanupRecords();
       sendSSE(res, 'complete', {
         message: `已清理 ${cleaned} 个孤儿分支`
           + (skippedProtected.length > 0 ? `，已保护 ${skippedProtected.length} 个分支` : '')
@@ -26466,11 +26470,11 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
       if (fromSha && isSafeGitRef(fromSha)) {
         try {
           const diffRes = await shell.exec(
-            `git diff --name-only ${fromSha}..HEAD`,
+            `git diff --name-only -z --no-renames --no-ext-diff --ignore-submodules=none ${fromSha}..HEAD`,
             { cwd: repoRoot, timeout: 15_000 },
           );
-          if (diffRes.exitCode === 0) {
-            suChangedPaths = diffRes.stdout.split('\n').map((s) => s.trim()).filter(Boolean);
+          if (diffRes.exitCode === 0 && diffRes.stdout.endsWith('\0')) {
+            suChangedPaths = diffRes.stdout.slice(0, -1).split('\0');
             suDiffOk = true;
           }
         } catch { /* tolerate */ }
@@ -26482,7 +26486,7 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
       // path 都该绕开 — 否则用户改了 .ts push 后 force,看见 200 OK 但进程还是
       // 老代码,无法判断"我提交的改动有没有进 production"。
       if (!forceMode && suDiffOk && isWebOnlyChange(suImpact, suChangedPaths)) {
-        send('analyze', 'done', `本次改动 ${suChangedPaths.length} 文件全部在 cds/web/src/** — 走零停机前端更新路径(跳过 validate / 后端 build / systemd 重启)`);
+        send('analyze', 'done', `本次改动 ${suChangedPaths.length} 文件仅涉及网页及不影响运行的配套文件 — 走零停机前端更新路径(跳过 validate / 后端 build / systemd 重启)`);
         try {
           const prebuilt = await timingRecorder.applyPrebuilt({
             shell, repoRoot, targetFullSha: newFullHead, webOnly: true, send,
@@ -27325,11 +27329,11 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
       if (fromSha && isSafeGitRef(fromSha)) {
         try {
           const diffRes = await shell.exec(
-            `git diff --name-only ${fromSha}..HEAD`,
+            `git diff --name-only -z --no-renames --no-ext-diff --ignore-submodules=none ${fromSha}..HEAD`,
             { cwd: repoRoot, timeout: 15_000 },
           );
-          if (diffRes.exitCode === 0) {
-            changedPaths = diffRes.stdout.split('\n').map((s) => s.trim()).filter(Boolean);
+          if (diffRes.exitCode === 0 && diffRes.stdout.endsWith('\0')) {
+            changedPaths = diffRes.stdout.slice(0, -1).split('\0');
             diffOk = true;
           }
         } catch { /* tolerate */ }
@@ -27342,7 +27346,7 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
       // 0 停机。同 doc-only 路径但要真的跑 vite build。
       // 详细审计见 doc/report.cds.self-update-timing-audit.md Phase A。
       if (diffOk && isWebOnlyChange(impact, changedPaths)) {
-        send('analyze', 'done', `本次改动 ${changedPaths.length} 文件全部在 cds/web/src/** — 走零停机前端更新路径`);
+        send('analyze', 'done', `本次改动 ${changedPaths.length} 文件仅涉及网页及不影响运行的配套文件 — 走零停机前端更新路径`);
         // 跑 in-process vite build → atomic rename web/dist → 写 .build-sha。
         // 失败时 runInProcessWebBuild 会 sendSSE error + res.end + throw,
         // 我们用 try/catch 捕获,记录失败流水,直接 return(daemon 不重启)。
@@ -27852,7 +27856,7 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
   // consistent "disabled" payload so Dashboard UIs can degrade gracefully.
   // ─────────────────────────────────────────────────────────────────────
 
-  router.get('/scheduler/state', async (_req, res) => {
+  router.get('/scheduler/state', async (req, res) => {
     if (!schedulerService) {
       res.json({
         enabled: false,
@@ -27863,8 +27867,11 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
       });
       return;
     }
-    await schedulerService.refreshMemoryCapacity();
-    res.json(schedulerService.getSnapshot());
+    // HttpSnapshotFetcher 与旧客户依赖默认接口的实时读数。仅显示视图限制等待。
+    const capacity = req.query.view === 'display'
+      ? await schedulerService.readDisplayCapacity()
+      : await schedulerService.refreshMemoryCapacity();
+    res.json(schedulerService.getSnapshot(capacity));
   });
 
   // ── PUT /api/scheduler/enabled — flip scheduler on/off from the UI ──
@@ -28059,8 +28066,8 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
     const nodes = registry?.getAll() || [];
     const runningContainers = nodes.reduce((sum, n) => sum + (n.runningContainers ?? n.branches.length), 0);
 
-    await schedulerService?.refreshMemoryCapacity();
-    const snap = schedulerService?.getHealthSummary();
+    const capacity = await schedulerService?.readDisplayCapacity();
+    const snap = schedulerService?.getHealthSummary(capacity);
     const scheduler = snap
       ? { wired: true, ...snap }
       : { wired: false, enabled: false, maxHotBranches: 0, idleTTLSeconds: 0, hotCount: 0 };

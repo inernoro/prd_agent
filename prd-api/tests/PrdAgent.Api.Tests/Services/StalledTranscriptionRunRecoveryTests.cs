@@ -1811,7 +1811,8 @@ public sealed class StalledTranscriptionRunRecoveryTests
             string userId,
             string? userName,
             string? restoredFromVersionId = null,
-            CancellationToken ct = default)
+            CancellationToken ct = default,
+            TextChangeDetail? textChange = null)
         {
             Attempts++;
             return Task.FromException<DocumentEntryVersion?>(

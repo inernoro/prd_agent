@@ -2023,6 +2023,9 @@ export function OverviewPanel({
   const uptime = lastReadyAt && running ? formatUptime(lastReadyAt, now) : undefined;
   const [copiedEntryUrl, setCopiedEntryUrl] = useState<string | null>(null);
   const [entryDeckExpanded, setEntryDeckExpanded] = useState(false);
+  const [telemetryFocus, setTelemetryFocus] = useState<'all' | 'cpu' | 'mem' | 'io'>('all');
+  const kpiCpuById = useMemo(() => new Map(cpuSeries.map((x) => [x.id, x])), [cpuSeries]);
+  const kpiMemById = useMemo(() => new Map(memSeries.map((x) => [x.id, x])), [memSeries]);
 
   return (
     <div className="flex flex-col gap-3" data-testid="overview-command-deck">
@@ -2102,6 +2105,83 @@ export function OverviewPanel({
             ))}
           </div>
         ) : null}
+        {services.length > 0 ? (
+          <div className="space-y-2 border-t border-[hsl(var(--hairline))] pt-2.5" data-testid="kpi-services-strip">
+            <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+              <span className="font-medium text-foreground/85">首屏服务矩阵（单点直达容器日志与运行时操控）</span>
+              <span className="font-mono text-[0.6875rem]">{services.length} 个服务</span>
+            </div>
+            <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2 xl:grid-cols-3">
+              {services.map((sv, idx) => {
+                const name = sv.profileId || sv.containerName || `service-${idx + 1}`;
+                const on = anyRunning && sv.status === 'running';
+                const live = liveStats?.[sv.profileId];
+                const ring = metricSeries?.[sv.profileId];
+                const svcCpu = !on
+                  ? undefined
+                  : kpiCpuById.get(sv.profileId)?.nowValue
+                    ?? live?.cpuPercent
+                    ?? (Array.isArray(ring?.cpu) ? latestPresent(ring.cpu, ring.present) : undefined);
+                const svcMem = !on
+                  ? undefined
+                  : kpiMemById.get(sv.profileId)?.nowValue
+                    ?? live?.memUsedBytes
+                    ?? (Array.isArray(ring?.memBytes) ? latestPresent(ring.memBytes, ring.present) : undefined);
+                const accent = kpiCpuById.get(sv.profileId)?.color ?? seriesColor(Math.min(idx, SERIES_SLOTS - 1));
+                const isErr = sv.status === 'error';
+                return (
+                  <div
+                    key={`${name}-${idx}`}
+                    className={`flex min-w-0 items-center justify-between gap-2 rounded-md border px-2.5 py-1.5 text-xs transition-colors ${
+                      isErr
+                        ? 'border-bad/45 bg-bad-soft'
+                        : 'border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/45 hover:border-[hsl(var(--hairline-strong))]'
+                    }`}
+                  >
+                    <div className="flex min-w-0 items-center gap-2">
+                      <span
+                        className={`h-3.5 w-1 shrink-0 rounded-full ${!on && isErr ? 'bg-bad' : ''}`}
+                        style={on ? { background: accent } : isErr ? undefined : { background: 'hsl(var(--hairline-strong))' }}
+                        aria-hidden
+                      />
+                      <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${on ? 'bg-ok' : isErr ? 'bg-bad' : 'bg-muted-foreground/45'}`} aria-hidden />
+                      <span className="truncate font-mono font-semibold text-foreground" title={name}>{name}</span>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <span className={`font-mono text-[0.6875rem] tabular-nums ${isErr ? 'font-semibold text-bad' : 'text-muted-foreground'}`}>
+                        {on
+                          ? [svcCpu != null ? `${svcCpu.toFixed(1)}%` : null, svcMem != null ? formatBytesShort(svcMem) : null].filter(Boolean).join(' · ') || '运行中'
+                          : (STATUS_LABEL[sv.status] ?? sv.status)}
+                      </span>
+                      {sv.profileId && onOpenServiceLogs ? (
+                        <button
+                          type="button"
+                          onClick={() => onOpenServiceLogs(sv.profileId)}
+                          className="inline-flex h-6 w-6 items-center justify-center rounded border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-raised))] text-muted-foreground transition-colors hover:border-primary/45 hover:text-foreground"
+                          title={`直达 ${sv.profileId} 容器日志`}
+                          aria-label={`直达 ${sv.profileId} 容器日志`}
+                        >
+                          <TerminalSquare className="h-3 w-3" />
+                        </button>
+                      ) : null}
+                      {sv.profileId && onOpenServiceRuntime ? (
+                        <button
+                          type="button"
+                          onClick={() => onOpenServiceRuntime(sv.profileId)}
+                          className="inline-flex h-6 w-6 items-center justify-center rounded border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-raised))] text-muted-foreground transition-colors hover:border-primary/45 hover:text-foreground"
+                          title={`操控 ${sv.profileId} 副本或覆写参数`}
+                          aria-label={`操控 ${sv.profileId} 副本或覆写参数`}
+                        >
+                          <Wrench className="h-3 w-3" />
+                        </button>
+                      ) : null}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        ) : null}
       </section>
 
       {/* 1.5 关系 —— 这些服务怎么接在一起，由抽屉注入（行式变体，一行读完） */}
@@ -2153,6 +2233,36 @@ export function OverviewPanel({
       ) : (
         /* CPU 图满宽，内存构成与吞吐并排在下（方向 A 的 8/4 分栏在抽屉宽度下右栏只剩 340px，吞吐图空一大截） */
         <div className="flex flex-col gap-3" data-testid="metrics-grid">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div
+              className="inline-flex flex-wrap rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] p-0.5 text-xs"
+              role="group"
+              aria-label="遥测图表聚焦筛选"
+              data-testid="telemetry-focus-tabs"
+            >
+              {([
+                ['all', '同屏遥测'],
+                ['cpu', `CPU (${cpuTotalNow.toFixed(1)}%)`],
+                ['mem', `内存 (${formatBytesShort(memTotalNow)})`],
+                ['io', '网络与磁盘'],
+              ] as const).map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  aria-pressed={telemetryFocus === key}
+                  onClick={() => setTelemetryFocus(key)}
+                  className={`inline-flex h-7 items-center rounded px-2.5 font-medium transition-colors ${
+                    telemetryFocus === key
+                      ? 'bg-[hsl(var(--surface-raised))] font-semibold text-foreground shadow-sm'
+                      : 'text-muted-foreground hover:text-foreground'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+          {(telemetryFocus === 'all' || telemetryFocus === 'cpu') ? (
           <div className="min-w-0">
             <ChartShell
               title="CPU 占用"
@@ -2248,8 +2358,11 @@ export function OverviewPanel({
               )}
             </ChartShell>
           </div>
+          ) : null}
           {/* items-start：两张卡各按自身内容定高，拉伸对齐会在矮的那张里留一大块空洞 */}
-          <div className="grid items-start gap-3 lg:grid-cols-[1.35fr_1fr]">
+          {(telemetryFocus === 'all' || telemetryFocus === 'mem' || telemetryFocus === 'io') ? (
+          <div className={telemetryFocus === 'all' ? 'grid items-start gap-3 lg:grid-cols-[1.35fr_1fr]' : 'grid items-start gap-3'}>
+            {(telemetryFocus === 'all' || telemetryFocus === 'mem') ? (
             <ChartShell
               title="内存占用"
               unit="按服务构成 · 当前"
@@ -2259,12 +2372,16 @@ export function OverviewPanel({
             >
               <CompositionBar series={memSeries} />
             </ChartShell>
+            ) : null}
+            {(telemetryFocus === 'all' || telemetryFocus === 'io') ? (
             <ThroughputChart
               rx={netRx} tx={netTx} read={diskRead} write={diskWrite}
               present={axisRatePresent}
               anyRunning={anyRunning}
             />
+            ) : null}
           </div>
+          ) : null}
         </div>
       )}
 

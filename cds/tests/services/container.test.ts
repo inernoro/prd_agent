@@ -1,3 +1,5 @@
+import { saveBranchStop } from '../../src/services/docker-lifecycle-state.js';
+import { isRemoteExecutorOwned } from '../../src/services/executor-ownership.js';
 import {unitBindMountInspector} from '../helpers/storage-bind-fixture.js';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
@@ -1314,10 +1316,13 @@ describe('ContainerService', () => {
       let cid = 'a'.repeat(64), now = 1_000_000;
       const svc = { profileId: 'api', containerName: 'same-name', status: 'running' };
       const exec = vi.fn(async (_command: string) => ({ exitCode: 1, stdout: '', stderr: 'failed' }));
+      let executorId: string | undefined;
+      const save = vi.fn();
       const deps = {
+        config: { mode: 'scheduler' }, isRemoteExecutorOwned, saveBranchStop,
         restartAttempts: new Map(), lastSuccessfulStartMs: new Map(), SOFT_FAIL_WINDOW_MS: 60_000,
-        stateService: { getAllBranches: () => [{ id: 'b', branch: 'b', services: { api: svc } }], getInfraServices: () => [],
-          save() {}, incrementBranchStat() {}, appendActivityLog() {} },
+        stateService: { getAllBranches: () => [{ id: 'b', projectId: 'p', branch: 'b', executorId, services: { api: svc } }], getInfraServices: () => [],
+          save, incrementBranchStat() {}, appendActivityLog() {} },
         containerService: { discoverAppContainers: async () => new Map([['b/api', { containerName: 'same-name', containerId: cid, running: false }]]),
           discoverInfraContainers: async () => new Map() },
         shell: { exec }, activeServerEventLogStore: undefined, archiveBranchContainerLogs: async () => {},
@@ -1332,6 +1337,14 @@ describe('ContainerService', () => {
         cid = 'b'.repeat(64); await tick();
         expect(exec).toHaveBeenCalledTimes(4);
         expect(exec.mock.calls[3][0]).toBe(`docker start ${cid}`);
+        expect(save).toHaveBeenCalledWith([
+          { kind: 'branches', id: 'b' }, { kind: 'projects', id: 'p' }, { kind: 'activityLogs' }, { kind: 'global' },
+        ]);
+        expect(save.mock.calls.every(([hints]) => hints?.length)).toBe(true);
+        executorId = 'worker-17';
+        cid = 'c'.repeat(64);
+        await tick();
+        expect(exec).toHaveBeenCalledTimes(4);
         expect(svc.status).toBe('running');
       } finally { clock.mockRestore(); }
     });

@@ -345,7 +345,7 @@ public class SiteContentSnapshotService : ISiteContentSnapshotService
     ///
     /// 顺序不能反 —— 先去标签的话，script 里的 JS 源码会变成正文的一部分混进上下文。
     /// </summary>
-    internal static string HtmlToPlainText(string html)
+    public static string HtmlToPlainText(string html)
     {
         var staticText = ExtractStaticMarkupText(html);
         // 只有“空挂载节点 + module 脚本 + body 没有可见正文”三个条件同时成立，

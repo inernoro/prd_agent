@@ -40,7 +40,7 @@ describe('前端发布并行条件', () => {
     },
   );
 
-  it.each(['web', 'mixed', 'dependency', 'rename', 'docs', 'dirty', 'stamp', 'detached'])(
+  it.each(['web', 'checks', 'check-only', 'check-rename', 'unknown-script', 'mixed', 'dependency', 'rename', 'docs', 'dirty', 'stamp', 'detached'])(
     '只接受干净、同源、仅前端的快进，预检不动工作树或跟踪引用 (%s)', async mode => {
       const env = { PATH: '/usr/bin:/bin', LC_ALL: 'C', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null',
         GIT_ALLOW_PROTOCOL: 'file', GIT_TERMINAL_PROMPT: '0' };
@@ -56,7 +56,16 @@ describe('前端发布并行条件', () => {
       git('add', 'cds');
       git('commit', '-qm', 'base');
       const base = git('rev-parse', 'HEAD');
-      if (mode !== 'docs') write('cds/web/src/page.tsx', mode === 'rename' ? 'original' : 'page');
+      if (mode !== 'docs' && mode !== 'check-only') write('cds/web/src/page.tsx', mode === 'rename' ? 'original' : 'page');
+      if (mode === 'checks' || mode === 'check-only') {
+        write('cds/scripts/mobile-layout-smoke.mjs', 'ui validation');
+        write('cds/scripts/fixtures/mobile-layout-fixtures.mjs', 'fixture');
+      }
+      if (mode === 'unknown-script') write('cds/scripts/boot-smoke.mjs', 'runtime');
+      if (mode === 'check-rename') {
+        git('rm', 'cds/src/daemon.ts');
+        write('cds/scripts/mobile-layout-smoke.mjs', 'original');
+      }
       if (mode === 'rename') git('rm', 'cds/src/daemon.ts');
       if (mode === 'mixed') write('cds/src/daemon.ts', 'server');
       if (mode === 'dependency') write('cds/web/package.json', '{}');
@@ -74,7 +83,7 @@ describe('前端发布并行条件', () => {
       write('cds/web/dist/index.html', 'old');
       const shell = new ShellExecutor();
       const n = await planConcurrentWebUpdate({ shell, repoRoot: dir, base, target, env });
-      expect(n).toBe(mode === 'web' ? 2 : 0);
+      expect(n).toBe(mode === 'web' ? 2 : mode === 'checks' ? 4 : 0);
       expect(git('rev-parse', 'HEAD')).toBe(base);
       expect(git('rev-parse', 'origin/main')).toBe(base);
       expect(fs.existsSync(path.join(dir, 'cds/web/src/page.tsx'))).toBe(false);

@@ -4,6 +4,7 @@
  * 2. Claude Design Portable .dc.html — 单文件自包含多画框离线可交互 HTML 包（双向无损导入导出）
  * 3. W3C Design Tokens Community Group (DTCG 2025.10) — $type / $value 标准设计令牌导出
  */
+import { cdsHoleImage } from './cds-hole.js';
 import type { DesignEntry, DesignScope } from './design-workspace.js';
 
 export type DesignBoardTemplateKind =
@@ -93,6 +94,8 @@ export interface DesignBoardShareRecord {
 
 export type DesignBoardLayoutMode = 'row' | 'grid' | 'freeform';
 
+export type DesignBoardVisibility = 'personal' | 'team';
+
 export interface DesignBoardEntry {
   id: string;
   projectId: string;
@@ -103,7 +106,15 @@ export interface DesignBoardEntry {
   updatedAt: string;
   /** 单调递增乐观锁修订号，防止浏览器旧快照覆盖外部智能体新增画框 */
   revision?: number;
-  author: { id: string; label: string };
+  author: { id: string; label: string; kind?: 'human' | 'agent' };
+  /** 画板可见范围：默认 personal（仅本人列表可见、不打扰团队；直达链接仍可只读浏览），可一键切换为 team（共享到《设计》主页与团队列表） */
+  visibility?: DesignBoardVisibility;
+  /** 个人归属成员 ID（默认等于创建者 author.id；智能体创建草稿时也可绑定归属成员） */
+  ownerId?: string;
+  ownerLabel?: string;
+  /** 预留多团队工作空间隔离标识（后续支持按团队/业务线归组共享而不打扰全局） */
+  teamId?: string;
+  teamLabel?: string;
   defaultLayout: DesignBoardLayoutMode;
   deviceHint: string;
   referencedByDesignId?: string;
@@ -119,6 +130,97 @@ export interface DesignBoardEntry {
   /** 免登录只读签名分享令牌记录（已脱敏） */
   shares?: DesignBoardShareRecord[];
   frames: DesignBoardFrame[];
+}
+
+/**
+ * 计算画板当前生效可见性：
+ * 显式标记为 team、已被正式设计稿引用、或已转正式待出稿需求的画板自动视为团队共享（team）；
+ * 其余画板默认为个人画板（personal），不污染团队共享《设计》主页与其他成员列表。
+ */
+export function effectiveBoardVisibility(
+  board: Pick<
+    DesignBoardEntry,
+    'visibility' | 'referencedByDesignId' | 'referencedByDesignIds' | 'promotedDesignKey'
+  >,
+): DesignBoardVisibility {
+  if (
+    board.visibility === 'team' ||
+    Boolean(board.referencedByDesignId) ||
+    Boolean(board.referencedByDesignIds?.length) ||
+    Boolean(board.promotedDesignKey)
+  ) {
+    return 'team';
+  }
+  return 'personal';
+}
+
+export function isAgentAuthoredBoard(
+  board: Pick<DesignBoardEntry, 'author' | 'ownerId'>,
+): boolean {
+  if (board.ownerId?.trim()) return false;
+  return board.author.kind === 'agent' || /^(?:agent:|project-key:)/i.test(board.author.id);
+}
+
+export function isBoardOwnedByActor(
+  board: Pick<DesignBoardEntry, 'author' | 'ownerId'>,
+  actorId?: string,
+): boolean {
+  if (!actorId) return false;
+  const assignedOwner = board.ownerId?.trim();
+  if (assignedOwner && assignedOwner === actorId) return true;
+  return board.author.id === actorId;
+}
+
+export function isBoardVisibleInActorList(
+  board: Pick<
+    DesignBoardEntry,
+    'author' | 'ownerId' | 'visibility' | 'referencedByDesignId' | 'referencedByDesignIds' | 'promotedDesignKey'
+  >,
+  actor: { id?: string; kind?: 'human' | 'agent'; steward?: boolean },
+): boolean {
+  if (effectiveBoardVisibility(board) === 'team') return true;
+  if (isBoardOwnedByActor(board, actor.id)) return true;
+  if (isAgentAuthoredBoard(board)) return true;
+  return false;
+}
+
+export function canActorManageBoardOwnership(
+  board: Pick<DesignBoardEntry, 'author' | 'ownerId'>,
+  actor: { id?: string; steward?: boolean; permissions?: readonly string[] },
+): boolean {
+  if (!actor?.permissions?.includes('read')) return false;
+  return Boolean(actor.steward) || isBoardOwnedByActor(board, actor.id) || isAgentAuthoredBoard(board);
+}
+
+export function canActorMutateBoard(
+  board: Pick<
+    DesignBoardEntry,
+    'author' | 'ownerId' | 'visibility' | 'referencedByDesignId' | 'referencedByDesignIds' | 'promotedDesignKey'
+  >,
+  actor: { id?: string; steward?: boolean; permissions?: readonly string[] },
+): boolean {
+  if (!actor?.permissions?.includes('read')) return false;
+  return (
+    Boolean(actor.steward) ||
+    isBoardOwnedByActor(board, actor.id) ||
+    effectiveBoardVisibility(board) === 'team' ||
+    isAgentAuthoredBoard(board)
+  );
+}
+
+export function canActorShareBoard(
+  board: Pick<
+    DesignBoardEntry,
+    'author' | 'ownerId' | 'visibility' | 'referencedByDesignId' | 'referencedByDesignIds' | 'promotedDesignKey'
+  >,
+  actor: { id?: string; steward?: boolean; permissions?: readonly string[] },
+): boolean {
+  if (!canActorMutateBoard(board, actor)) return false;
+  return (
+    Boolean(actor.steward) ||
+    isBoardOwnedByActor(board, actor.id) ||
+    Boolean(actor.permissions?.includes('write'))
+  );
 }
 
 export interface DesignBoardListResponse {
@@ -1167,13 +1269,14 @@ export function toPortableDcHtml(
   <meta name="cds-board-format" content="dc-html-1.0" />
   <meta name="cds-board-id" content="${escapeHtmlAttr(board.id)}" />
   <meta name="cds-board-title" content="${escapeHtmlAttr(board.title)}" />
+  <link rel="icon" type="image/png" href="${cdsHoleImage}" />
   <title>${escapeHtmlAttr(board.id)} · ${escapeHtmlAttr(board.title)}</title>
   <style>
     *{box-sizing:border-box}
     html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#efede7;color:#1c1917;font-family:Inter,-apple-system,BlinkMacSystemFont,'PingFang SC',sans-serif}
     #stage{position:relative;width:100%;height:100%;background-image:radial-gradient(rgba(28,25,23,0.15) 1.15px,transparent 1.15px);background-size:24px 24px;cursor:grab;overflow:hidden}
     #stage.panning{cursor:grabbing}
-    #world{position:absolute;left:0;top:0;transform-origin:0 0}
+    #world{position:absolute;left:0;top:0;transform-origin:0 0;will-change:transform}
     .topbar{position:fixed;top:14px;left:16px;right:16px;z-index:20;display:flex;align-items:center;justify-content:space-between;gap:12px;pointer-events:none}
     .capsule{pointer-events:auto;display:inline-flex;align-items:center;gap:8px;padding:7px 12px;border-radius:999px;background:rgba(255,255,255,0.92);border:1px solid rgba(15,23,42,0.12);box-shadow:0 8px 24px rgba(15,23,42,0.08);backdrop-filter:blur(12px)}
     .btn{border:1px solid rgba(15,23,42,0.14);background:#fff;color:#0f172a;padding:4px 10px;border-radius:999px;font-size:12px;font-weight:600;cursor:pointer}
@@ -1183,6 +1286,7 @@ export function toPortableDcHtml(
 <body>
   <div class="topbar">
     <div class="capsule">
+      <svg viewBox="0 0 192 192" width="20" height="20" role="img" aria-label="CDS" style="flex:none;display:block"><image width="192" height="192" href="${cdsHoleImage}"/></svg>
       <strong style="font-size:13.5px;">${escapeHtmlAttr(board.id)} · ${escapeHtmlAttr(board.title)}</strong>
       ${shareBanner}
     </div>
@@ -1203,8 +1307,8 @@ ${framesHtml}
     (function(){
       var stage=document.getElementById('stage'),world=document.getElementById('world'),lbl=document.getElementById('zoom-lbl');
       var panX=48,panY=76,zoom=0.82,drag=null;
-      function apply(){world.style.transform='translate3d('+panX+'px,'+panY+'px,0) scale('+zoom+')';if(lbl)lbl.textContent=Math.round(zoom*100)+'%';}
-      window.setZoom=function(z){zoom=Math.max(0.3,Math.min(1.6,z));apply();};
+      function apply(){world.style.transform='translate3d('+panX+'px,'+panY+'px,0) scale('+zoom+')';stage.style.backgroundSize=(24*zoom).toFixed(2)+'px '+(24*zoom).toFixed(2)+'px';stage.style.backgroundPosition=panX+'px '+panY+'px';if(lbl)lbl.textContent=Math.round(zoom*100)+'%';}
+      window.setZoom=function(z){zoom=Math.max(0.12,Math.min(2,z));apply();};
       window.fitAll=function(){
         var nodes=world.querySelectorAll('section[data-artboard-id],aside[data-note-id]');
         if(!nodes.length){apply();return;}
@@ -1215,7 +1319,7 @@ ${framesHtml}
         });
         var cw=Math.max(320,maxX-minX),ch=Math.max(320,maxY-minY);
         var aw=Math.max(240,window.innerWidth-96),ah=Math.max(240,window.innerHeight-130);
-        zoom=Math.max(0.32,Math.min(1.05,Math.min(aw/cw,ah/ch)));
+        zoom=Math.max(0.12,Math.min(1.05,Math.min(aw/cw,ah/ch)));
         panX=Math.round((window.innerWidth-cw*zoom)/2-minX*zoom);
         panY=Math.round(68+(ah-ch*zoom)/2-minY*zoom);
         apply();
@@ -1234,8 +1338,9 @@ ${framesHtml}
       window.addEventListener('mouseup',function(){drag=null;stage.classList.remove('panning');});
       stage.addEventListener('wheel',function(e){
         e.preventDefault();
-        if(e.ctrlKey||e.metaKey||(Math.abs(e.deltaX)===0&&Math.abs(e.deltaY)>=80)){
-          var f=e.deltaY<0?1.08:0.92,nz=Math.max(0.32,Math.min(1.6,zoom*f));
+        if(e.ctrlKey||e.metaKey||(Math.abs(e.deltaX)===0&&(e.deltaMode!==0||Math.abs(e.deltaY)>=24))){
+          var sens=(e.ctrlKey||e.metaKey)?0.0065:0.0016;
+          var nz=Math.max(0.12,Math.min(2,zoom*Math.exp(-e.deltaY*sens)));
           var wx=(e.clientX-panX)/zoom,wy=(e.clientY-panY)/zoom;
           zoom=nz;panX=Math.round(e.clientX-wx*nz);panY=Math.round(e.clientY-wy*nz);
         }else{
@@ -1438,10 +1543,11 @@ export function arrangeBoardFrames(
   mode: DesignBoardLayoutMode,
   hasLinkedNotes = false,
 ): DesignBoardFrame[] {
-  const gapX = 28;
-  const topY = hasLinkedNotes ? 216 : 28;
-  const rowNotePad = hasLinkedNotes ? 212 : 0;
-  const gapY = 56 + rowNotePad;
+  const hasWideDesktop = frames.some(f => f.width >= 800);
+  const gapX = hasWideDesktop ? 56 : 32;
+  const topY = hasLinkedNotes ? 256 : 56;
+  const rowNotePad = hasLinkedNotes ? 236 : 0;
+  const gapY = 68 + rowNotePad;
   if (mode === 'row') {
     let cursorX = 40;
     return frames.map(frame => {
@@ -1501,11 +1607,14 @@ export function alignNotesToFrames(
   return notes.map(note => {
     const target = note.linkedFrameId ? frameById.get(note.linkedFrameId) : undefined;
     if (!target) return { ...note };
+    const minReadableH = target.width >= 860 ? 156 : 186;
+    const effectiveH = Math.max(minReadableH, note.height || minReadableH);
     return {
       ...note,
       x: target.x,
-      y: target.y - note.height - 20,
+      y: target.y - effectiveH - 22,
       width: target.width,
+      height: effectiveH,
     };
   });
 }
@@ -2012,7 +2121,7 @@ export function renderBoardReviewDocumentHtml(
     return {
       width: 1200,
       height: 900,
-      html: `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"/><title>${escapeHtmlAttr(board.id)} PDF 评审讲义</title>
+      html: `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"/><link rel="icon" type="image/png" href="${cdsHoleImage}"/><title>${escapeHtmlAttr(board.id)} PDF 评审讲义</title>
       <style>
         @page{size:A4 landscape;margin:12mm}
         *{box-sizing:border-box}
@@ -2099,9 +2208,9 @@ export function renderBoardReviewDocumentHtml(
   return {
     width,
     height,
-    html: `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"/><style>*{box-sizing:border-box}html,body{margin:0;width:${width}px;height:${height}px;overflow:hidden;${bgCss}font-family:Inter,-apple-system,'PingFang SC','Microsoft YaHei',sans-serif;color:#0f172a}</style></head><body>
+    html: `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"/><link rel="icon" type="image/png" href="${cdsHoleImage}"/><style>*{box-sizing:border-box}html,body{margin:0;width:${width}px;height:${height}px;overflow:hidden;${bgCss}font-family:Inter,-apple-system,'PingFang SC','Microsoft YaHei',sans-serif;color:#0f172a}</style></head><body>
       <div style="position:relative;width:${naturalWidth}px;height:${naturalHeight}px;${scaleCss}">
-        <div style="position:absolute;top:16px;left:24px;padding:6px 14px;border-radius:99px;background:rgba(255,255,255,0.94);border:1px solid rgba(15,23,42,0.12);font-size:13px;font-weight:700;">${escapeHtmlAttr(board.id)} · ${escapeHtmlAttr(board.title)}</div>
+        <div style="position:absolute;top:16px;left:24px;display:inline-flex;align-items:center;gap:8px;padding:6px 14px;border-radius:99px;background:rgba(255,255,255,0.94);border:1px solid rgba(15,23,42,0.12);font-size:13px;font-weight:700;"><svg viewBox="0 0 192 192" width="18" height="18" aria-label="CDS" style="flex:none;display:block"><image width="192" height="192" href="${cdsHoleImage}"/></svg>${escapeHtmlAttr(board.id)} · ${escapeHtmlAttr(board.title)}</div>
         ${notesDom}
         ${framesDom}
       </div>

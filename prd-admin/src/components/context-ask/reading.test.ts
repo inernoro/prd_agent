@@ -43,8 +43,14 @@ describe('知识库局部改写', () => {
     const fragment = { offset: content.lastIndexOf('37'), text: '37' };
     const snapshot = await documentChanges('doc', fragment, write, vi.fn());
     const undo = await snapshot.apply(fragment, 0, 2, '55');
-    expect(write).toHaveBeenCalledWith('doc', content.slice(0,-4) + '55 人', 'v1');
-    await undo();
-    expect(write).toHaveBeenLastCalledWith('doc', content, 'v2');
+    const changed = content.slice(0, -4) + '55 人';
+    expect(write).toHaveBeenCalledWith('doc', changed, 'v1', expect.objectContaining({ undo: false, offset: fragment.offset }));
+    await expect(undo.undo('v2')).rejects.toThrow('已有新版本');
+    expect(write).toHaveBeenCalledTimes(1);
+    vi.mocked(getDocumentContent).mockResolvedValue({ success: true, error: null, data: {
+      entryId: 'doc', content: changed, title: '示例.md', contentType: 'text/markdown', updatedAt: 'v2', fileUrl: null, hasContent: true,
+    } });
+    await expect(undo.undo('v2')).resolves.toBe('v3');
+    expect(write).toHaveBeenLastCalledWith('doc', content, 'v2', expect.objectContaining({ undo: true, offset: fragment.offset }));
   });
 });

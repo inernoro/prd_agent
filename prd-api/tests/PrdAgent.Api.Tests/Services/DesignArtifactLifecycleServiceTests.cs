@@ -118,9 +118,9 @@ public sealed class DesignArtifactLifecycleServiceTests
                 parent.Id,
                 It.IsAny<IReadOnlyCollection<string>>(),
                 now,
-                It.IsAny<CancellationToken>()))
+                It.IsAny<CancellationToken>(), null))
             .ReturnsAsync((string _, string _, string html, string _, string _, string _, string _,
-                IReadOnlyCollection<string> _, DateTime _, CancellationToken _) =>
+                IReadOnlyCollection<string> _, DateTime _, CancellationToken _, TextChangeDetail? _) =>
             {
                 savedDraft = new HostedSiteRevision
                 {

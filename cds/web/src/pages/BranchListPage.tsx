@@ -6348,7 +6348,7 @@ function CoolPolicyEditorModal({ onClose }: { onClose: () => void }): JSX.Elemen
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
   useEffect(() => {
-    apiRequest<{ config?: { idleTTLSeconds?: number; enabled?: boolean } | null }>('/api/scheduler/state')
+    apiRequest<{ config?: { idleTTLSeconds?: number; enabled?: boolean } | null }>('/api/scheduler/state?view=display')
       .then((snap) => {
         setMinutes(String(Math.max(1, Math.round((snap.config?.idleTTLSeconds ?? 900) / 60))));
         setEnabled(snap.config?.enabled ?? true);

@@ -4,7 +4,7 @@ import type { ExecOptions, IShellExecutor } from '../types.js';
 import type { BranchOperationCoordinator } from './branch-operation-coordinator.js';
 import type { StateService } from './state.js';
 import { isRunInFlight, toDrainableReleaseRuns } from './deploy-drain.js';
-import { analyzeChangeImpact, isWebOnlyChange } from './change-impact-analyzer.js';
+import { analyzeChangeImpact, CDS_WEB_CHECKS, isWebOnlyChange } from './change-impact-analyzer.js';
 import { evaluateSelfUpdateTransition } from './self-update-checkout.js';
 
 type Writers = {
@@ -96,12 +96,14 @@ export async function planConcurrentWebUpdate(input: WebTarget): Promise<number>
   if (!transition.allowed || transition.mode !== 'fast-forward') return 0;
   // Do not infer absence of other files from a possibly truncated list. Never hide the source of a rename.
   const diff = `git diff --no-ext-diff --no-renames --ignore-submodules=none ${base} ${target}`;
-  const other = await shell.exec(`${diff} --quiet -- . ':(exclude)cds/web/src/**' ':(exclude)cds/tests/web/**' ':(exclude)changelogs/*.md'`, opts);
+  // 双重核对使用同一份静态清单。Git 的目录前缀匹配仍须经过下方的精确路径复核。
+  const checks = CDS_WEB_CHECKS.map(p => "':(exclude,literal)" + p + "'").join(' ');
+  const other = await shell.exec(`${diff} --quiet -- . ':(exclude)cds/web/src/**' ':(exclude)cds/tests/web/**' ':(exclude)changelogs/*.md' ${checks}`, opts);
   if (other.exitCode !== 0) return 0;
   const names = await shell.exec(`${diff} --name-only -z`, opts);
   if (names.exitCode !== 0 || !names.stdout.endsWith('\0')) return 0;
   const changed = names.stdout.slice(0, -1).split('\0');
-  if (!changed.every(p => /^(cds\/web\/src|cds\/tests\/web)\//.test(p) || /^changelogs\/[^/]+\.md$/.test(p))) return 0;
+  if (!changed.every(p => CDS_WEB_CHECKS.includes(p) || /^(cds\/web\/src|cds\/tests\/web)\//.test(p) || /^changelogs\/[^/]+\.md$/.test(p))) return 0;
   return isWebOnlyChange(analyzeChangeImpact(changed), changed) ? changed.length : 0;
 }
 

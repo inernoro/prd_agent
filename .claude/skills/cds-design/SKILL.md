@@ -1,6 +1,6 @@
 ---
 name: cds-design
-description: CDS 设计（精准技能）。用户说「/cds-design」、「发布框架」、「帮我设计一个页面」、「为 xx 提出设计」、「改/修复 xx 页面的设计」或「出一版新设计」时使用。交付物是发布到 CDS 的私有稿件和稿件地址，实现交接使用 cds-build。
+description: CDS 设计（精准技能）。用户说「/cds-design」、「新建画板」、「做个画板」、「Demo 预览」、「前端探索」、「发布框架」、「帮我设计一个页面」、「为 xx 提出设计」、「改/修复 xx 页面的设计」或「出一版新设计」时使用。凡涉及 Demo 与前端界面探索优先创建自由画板（BRD-*，免申请权限，默认个人空间不干扰他人）；定稿进入实施基线与客观验收时发布正式设计稿（DSN-*，需 design-publish 权限），实现交接使用 cds-build。
 ---
 
 # CDS 设计（`/cds-design`）
@@ -8,23 +8,32 @@ description: CDS 设计（精准技能）。用户说「/cds-design」、「发�
 > `/cds` 是范围技能：按 CDS 左侧菜单把一句话分到各个技能。设计相关的话都交到这里，本技能就是设计流程本身，不再跳转。
 > 详细规则在核心技能的 `cds/reference/design-loop.md`（设计闭环）和 `cds/reference/design-intake.md`（接入与出稿）。两个技能装在同一个技能目录下。
 
+## 零、先选对轨道：自由画板优先（免申权 · 个人空间） vs 正式设计稿（需申权 · 客观验收）
+
+| 轨道 | 适用场景 | 权限要求 | 归属与防打扰规则 | 交付方式 |
+| --- | --- | --- | --- | --- |
+| **自由画板（`画板` / `BRD-*`，类 FigJam，前端与 Demo 默认首选）** | 凡与 **Demo 演示、前端新页面/组件探索、多方案对比（如基准 + 2–4 个方向）、视觉样张预演** 有关的任务，**一律优先做自由画板** | **免申请 `design-publish` 权限** —— 任何已登录项目成员或持常规项目级凭据（`cdsp_`）的智能体均可直接通过 MCP `/api/projects/<项目 ID>/design/boards-mcp` 或 REST `/boards` 创建和更新自有画板 | **默认属于个人（`visibility: "personal"`）** —— 仅归属人自己的「我的个人画板」可见，**绝不混入团队共享《设计》主页的「最近更新」或他人列表，不干扰任何同事**；发直达链接（`/design?project=<项目>&board=BRD-XXXX` 或免登录 `/b/<token>`）给他人即可只读预览、投票简评或一键「复制为我的画板」；需要团队协同时再一键「共享到团队」（`visibility: "team"`，预留 `teamId` 多团队隔离） | 先调 MCP `cds_framework_list` → `cds_framework_get_template` 取权威框架外壳与官方品牌图标模板 → `cds_framework_validate`（`strict: true` 零违例）→ `cds_board_create` / `cds_board_put_frame`（附结构化说明便签 `定义 / 怎么做的 / 它的代价是什么`） |
+| **正式设计稿（`设计稿` / `DSN-*`，类 Figma，基线与验收专用）** | 方案方向已拍板、需要锁定实施基线、生成正式 `交接清单.md` 并走 14 道门禁与 7 种客观验收闭环（或从画板胜出帧「转需求」） | **必须具备 `design-publish` 权限**（缺权限时先发起 `design-publish` 审批） | 纳入项目共享《设计》主页、模块文件夹、版本记录与评审流转 | `prototype-build.mjs` + `release.mjs check` + `cdscli design publish --private` + `release.mjs register` |
+
 ## 一、先做两件事（每次都做）
 
 1. **技能是最新的**：`node <技能根>/cds/scripts/skill-fresh.mjs`。用户说「获取最新代码」时也要跑：拉代码不会更新已经加载的技能。
    - 退出码 1 表示过期：按返回的新版路径加载文件。有归档地址时，按接入说明下载并核对摘要，在当前工作区更新后复用已有授权自检。
    - 通过「接入 CDS」安装的技能不在 git 里时，它对照 CDS 上的技能包版本。
    - 仓库里的 CLI 比线上 CDS 旧时也会报出来（设计发布自检会拒绝）：先改用仓库里更新的技能（main 或技能 PR 分支，用 `git archive` 取到仓库外的临时目录，不改当前分支）；需要更新技能包时，使用当前 CDS 接入说明提供的公开归档。
-2. **核对工作区的设计发布授权**。运行 `cdscli --workspace-credential setup-check --host <CDS 地址> --project <项目 ID> --design-access publish`。
-   - 自检通过后复用同一工作区授权。每次用项目凭据执行设计读取、同稿发布、反馈或框架命令时，把 `--workspace-credential` 放在子命令前。MCP 已核对绑定同一项目凭据时可复用。
-   - 已有设计授权仅来自进程环境时，用默认 CLI 自检，通过后在同一环境继续使用该凭据。
-   - 缺少权限时按 [设计接入](../cds/reference/design-intake.md#开工前) 在同一工作区申请。已有原申请时，用原接入命令继续领取。已有可用的普通项目绑定时，在独立工作区接入设计。
-   - 用脱敏回执核对项目、角色和凭据编号。CDS 地址以接入页面为准。
+2. **按轨道核对工作区授权**：
+   - **做自由画板（`BRD-*`，Demo / 前端方案探索首选）**：**无需申请 `design-publish` 权限**，直接复用当前工作区已有的项目级凭据调用 `/api/projects/<项目 ID>/design/boards-mcp`（可传入 `ownerId` / `ownerLabel` 绑定成员个人空间，保持 `visibility: "personal"` 不干扰他人）。
+   - **发正式设计稿（`DSN-*`）或发布框架**：运行 `cdscli --workspace-credential setup-check --host <CDS 地址> --project <项目 ID> --design-access publish`。
+     - 自检通过后复用同一工作区授权。每次用项目凭据执行设计读取、同稿发布、反馈或框架命令时，把 `--workspace-credential` 放在子命令前。MCP 已核对绑定同一项目凭据时可复用。
+     - 已有设计授权仅来自进程环境时，用默认 CLI 自检，通过后在同一环境继续使用该凭据。
+     - 缺少权限时按 [设计接入](../cds/reference/design-intake.md#开工前) 在同一工作区申请。已有原申请时，用原接入命令继续领取。已有可用的普通项目绑定时，在独立工作区接入设计。
+     - 用脱敏回执核对项目、角色和凭据编号。CDS 地址以接入页面为准。
 
-3. **读目标系统自己的设计标准**。仓库里有对应的设计技能时先加载它，例如 MAP 后台页面用 [`map-design`](../map-design/SKILL.md)。没有时读该系统采用的框架：`cdscli --workspace-credential framework show <框架编号>`。出稿用这套标准的骨架和共用件，不另起风格。
+3. **读目标系统自己的设计标准**。仓库里有对应的设计技能时先加载它，例如 MAP 后台页面用 [`map-design`](../map-design/SKILL.md)。自由画板通过 MCP `cds_framework_get_template` 拉取权威框架模板（`FW-CDS-UI` / `FW-MAP-ADMIN` / `FW-LLMGW` / `FW-FIELD-MOBILE`），并用 `cds_framework_validate` 自检通过；正式稿件也可运行 `cdscli --workspace-credential framework show <框架编号>`。严禁手捏虚假企业品牌图标或另起一套风格。
 
-## 二、硬规则：这一轮的结果是 CDS 稿件地址
+## 二、硬规则：按阶段交付个人自由画板地址或正式 CDS 稿件地址
 
-- 用户说设计（不管怎么说），结果必须是发布到 CDS 的私有稿件，并把稿件地址交给用户。发布之前不改正式代码；样张和本地 HTML 只是出稿过程。
+- **Demo 与前端探索优先交自由画板地址（免申请权限 · 个人隔离）**：只要任务属于前端方案探索、交互 Demo、多方向视觉选型，直接创建个人自由画板（`visibility: "personal"`，不打扰团队共享主页），交付 `/design?project=<项目>&board=BRD-XXXX` 地址（或 Present 演示深链）供用户直观审阅；方向选定或用户明确要求出正式验收稿时，再一键「转需求」或发布正式私有稿件（`DSN-*`）。发布/拍板之前不改正式产品代码。
 - **使用者只做三件事**：说目标，在能玩的样张里挑一次（有重大视觉时），最后点头。其余的错由程序和你自己在给他看之前发现。
 - **应用框架是硬性条件**（门禁 G-10）：用 `prototype-build.mjs --dir design/<目录> --checkout <正式仓库检出>` 在正式代码上构建，页面挂在正式的 AppShell 里，不手写 HTML，不抄令牌。前端和起步页面由 `cdscli design scaffold` 按框架写好；改动的正式文件放 `src/overrides/` 并在 `prototype.json` 登记。`spec/rules.md` 的每条框架规则都要有通过的自检项。
 - **全能力独立画面展开是硬性规定**：稿件承诺或与用户对齐的每一项独立视图、关键弹窗、抽屉与视口状态（如新建/导入窗、编辑器窗、选型拍板窗、检查器态、只读嵌入态、375 窄屏态等），必须在 `design.json` 的 `screens[]` 与 `demo[]` 中展开为可由 URL 或 `entryActions` 直达的独立画面，确保审阅者在右侧画面栏与缩略图一眼看全全部交付范围，严禁只登记少数基础页而把其余界面藏在二次点击后。

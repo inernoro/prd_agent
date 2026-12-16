@@ -784,7 +784,9 @@ describe('部署心跳过期后的精确租约回收', () => {
     const restore = source.indexOf('restoreDeploymentMemoryReservations(localMemoryBranches,');
     expect(restore).toBeGreaterThan(source.indexOf('const containerService = new ContainerService('));
     expect(restore).toBeLessThan(source.indexOf('const app = createServer('));
-    expect(source.slice(restore)).toMatch(/^restoreDeploymentMemoryReservations\(localMemoryBranches,\s+branch => stateService\.getEffectiveProfilesForBranch\(branch\), \{ shell \}/);
+    expect(source.slice(source.indexOf('async function recoverReservations()'), restore))
+      .toContain('await containerService.restoreStaticWebRuntimes(branches)');
+    expect(source.slice(restore)).toMatch(/^restoreDeploymentMemoryReservations\(localMemoryBranches,\s+branch => stateService\.getEffectiveProfilesForBranch\(branch\), \{ shell, restoreStatic \}/);
     expect(source).toContain('creationSettled: (_owner, runtime) => !shutdownInProgress && Boolean(runtime.containerId && /^[a-f0-9]{64}$/.test(runtime.containerId))');
   });
 });

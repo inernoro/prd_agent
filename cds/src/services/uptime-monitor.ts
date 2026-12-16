@@ -494,7 +494,7 @@ export function matchExcludePattern(
 }
 
 /** 从环境变量解析配置。所有项都有安全默认，未配置即按默认跑。 */
-export function uptimeConfigFromEnv(repoRoot: string): UptimeMonitorConfig {
+export function uptimeConfigFromEnv(repoRoot: string, configuredRoot?: string): UptimeMonitorConfig {
   const intervalMs = envInt('CDS_UPTIME_INTERVAL_SECONDS', DEFAULT_INTERVAL_SECONDS, 10, 3600) * 1000;
   return {
     enabled: envFlag('CDS_UPTIME_ENABLED', true),
@@ -514,7 +514,7 @@ export function uptimeConfigFromEnv(repoRoot: string): UptimeMonitorConfig {
     scope: (process.env.CDS_UPTIME_SCOPE || '').trim().toLowerCase() === 'trunk' ? 'trunk' : 'all',
     userViewEnabled: envFlag('CDS_UPTIME_USER_VIEW', true),
     releaseTargetsEnabled: envFlag('CDS_UPTIME_RELEASE_ENABLED', true),
-    storePath: path.join(repoRoot, '.cds', 'uptime-monitor.json'),
+    storePath: path.join(configuredRoot || repoRoot, '.cds', 'uptime-monitor.json'),
   };
 }
 

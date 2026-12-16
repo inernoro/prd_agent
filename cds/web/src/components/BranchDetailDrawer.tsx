@@ -52,7 +52,8 @@ import { IndexCatalogPanel } from '@/components/branch/IndexCatalogPanel';
 import { ReferencesPanel } from '@/components/branch/ReferencesPanel';
 import { RelationCard } from '@/components/branch/RelationCard';
 import { BranchCommitsLedger } from '@/components/branch/BranchCommitsLedger';
-import { BranchServiceMaintenanceBar } from '@/components/branch/BranchServiceMaintenanceBar';
+import { BranchServiceMaintenanceBar, resolveSingleServiceSseOutcome } from '@/components/branch/BranchServiceMaintenanceBar';
+import { postSse } from '@/lib/sse';
 import { findCurrentDeploymentRunId } from '@/lib/deploymentMeta';
 import { deriveBranchPhases, type PhaseKey } from '@/lib/deploymentPhases';
 import { normalizeContainerLogsForDisplay } from '@/lib/containerLogs';
@@ -1202,8 +1203,20 @@ export function BranchDetailDrawer({
   // 显式 MutableRefObject:不传 null/undefined 联合避开 React 的 RefObject 只读重载
   const branchIdRef = useRef<string>(branchId || '');
   useEffect(() => { branchIdRef.current = branchId || ''; }, [branchId]);
+  const openRef = useRef<boolean>(open);
+  openRef.current = open;
+  const branchStatusRef = useRef<string | undefined>(branch?.status);
+  branchStatusRef.current = branch?.status;
   // Phase C — Settings tab(2026-05-04)
   const [actionBusy, setActionBusy] = useState<{ branchId: string; action: 'deploy' | 'restart' | 'pull' | 'stop' | 'reset' | 'delete' } | null>(null);
+  const [singleRedeployBusy, setSingleRedeployBusy] = useState<Record<string, boolean>>({});
+  const singleRedeployInFlightRef = useRef<Set<string>>(new Set());
+  const pendingQueuedLogRefreshesRef = useRef<Map<string, { sawActiveDeploy: boolean }>>(new Map());
+  const queuedRunTimersRef = useRef<Map<string, number>>(new Map());
+  const queuedRunWatchTokensRef = useRef<Map<string, number>>(new Map());
+  const queuedRunWatchSeqRef = useRef(0);
+  const completedWhileAwayLogsRef = useRef<Set<string>>(new Set());
+  const [queuedFallbackTick, setQueuedFallbackTick] = useState(0);
   const [versionBusyId, setVersionBusyId] = useState<string | null>(null);
   const currentActionBusy = actionBusy?.branchId === branchId ? actionBusy.action : null;
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -1227,7 +1240,9 @@ export function BranchDetailDrawer({
   const [secondaryLogServiceId, setSecondaryLogServiceId] = useState<string | null>(null);
   const [secondaryServiceLogs, setSecondaryServiceLogs] = useState<ServiceLogsState>({ status: 'idle' });
   const secondaryLogGateRef = useRef(createLatestWinsGate());
+  const activePrimaryLogIdRef = useRef<string | null>(null);
   const activeSecondaryLogIdRef = useRef<string | null>(null);
+  const splitLogsOpenRef = useRef(false);
   const userPickedLogsModeRef = useRef(false);
   const [logQuery, setLogQuery] = useState('');
   const logsSectionRef = useRef<HTMLElement | null>(null);
@@ -1863,6 +1878,139 @@ export function BranchDetailDrawer({
     }
   }, [branchId]);
 
+  const refreshVisibleContainerLogsForProfile = useCallback((forBranch: string, targetPid: string) => {
+    if (branchIdRef.current !== forBranch) return;
+    if (activePrimaryLogIdRef.current === targetPid) {
+      void loadServiceLogs(targetPid);
+    }
+    if (splitLogsOpenRef.current && activeSecondaryLogIdRef.current === targetPid) {
+      void loadSecondaryServiceLogs(targetPid);
+    }
+  }, [loadSecondaryServiceLogs, loadServiceLogs]);
+
+  const clearQueuedRunTimers = useCallback(() => {
+    for (const timer of queuedRunTimersRef.current.values()) {
+      window.clearTimeout(timer);
+    }
+    queuedRunTimersRef.current.clear();
+    queuedRunWatchTokensRef.current.clear();
+  }, []);
+
+  useEffect(() => {
+    if (!open) {
+      clearQueuedRunTimers();
+      pendingQueuedLogRefreshesRef.current.clear();
+      completedWhileAwayLogsRef.current.clear();
+    }
+    return () => { clearQueuedRunTimers(); };
+  }, [clearQueuedRunTimers, open]);
+
+  const watchAcceptedDeploymentRunForLogRefresh = useCallback((forBranch: string, targetPid: string, runId: string) => {
+    const busyKey = `${forBranch}::${targetPid}`;
+    const prevTimer = queuedRunTimersRef.current.get(busyKey);
+    if (prevTimer !== undefined) {
+      window.clearTimeout(prevTimer);
+      queuedRunTimersRef.current.delete(busyKey);
+    }
+    const token = ++queuedRunWatchSeqRef.current;
+    queuedRunWatchTokensRef.current.set(busyKey, token);
+    let attempts = 0;
+    const poll = async (): Promise<void> => {
+      if (!openRef.current || queuedRunWatchTokensRef.current.get(busyKey) !== token) return;
+      queuedRunTimersRef.current.delete(busyKey);
+      attempts += 1;
+      try {
+        const res = await apiRequest<{ run?: { status?: string } }>(`/api/deployment-runs/${encodeURIComponent(runId)}`);
+        if (!openRef.current || queuedRunWatchTokensRef.current.get(busyKey) !== token) return;
+        const status = res.run?.status;
+        if (status === 'running' || status === 'failed' || status === 'cancelled') {
+          queuedRunWatchTokensRef.current.delete(busyKey);
+          if (branchIdRef.current === forBranch) {
+            await load();
+            if (openRef.current && branchIdRef.current === forBranch) {
+              refreshVisibleContainerLogsForProfile(forBranch, targetPid);
+            }
+          } else {
+            completedWhileAwayLogsRef.current.add(busyKey);
+          }
+          return;
+        }
+      } catch {
+        if (!openRef.current || queuedRunWatchTokensRef.current.get(busyKey) !== token) return;
+      }
+      if (attempts < 120 && openRef.current && queuedRunWatchTokensRef.current.get(busyKey) === token) {
+        const timer = window.setTimeout(() => { void poll(); }, 2500);
+        queuedRunTimersRef.current.set(busyKey, timer);
+      } else {
+        queuedRunWatchTokensRef.current.delete(busyKey);
+      }
+    };
+    const initialTimer = window.setTimeout(() => { void poll(); }, 2000);
+    queuedRunTimersRef.current.set(busyKey, initialTimer);
+  }, [load, refreshVisibleContainerLogsForProfile]);
+
+  const redeploySingleContainer = useCallback(async (profileId: string) => {
+    if (!canManageConsole || !branchId || !profileId) return;
+    const forBranch = branchId;
+    const busyKey = `${forBranch}::${profileId}`;
+    if (singleRedeployInFlightRef.current.has(busyKey)) return;
+    singleRedeployInFlightRef.current.add(busyKey);
+    setSingleRedeployBusy((cur) => ({ ...cur, [busyKey]: true }));
+    const sseEvents: Array<{ event: string; data: unknown }> = [];
+    try {
+      await postSse(
+        `/api/branches/${encodeURIComponent(forBranch)}/deploy/${encodeURIComponent(profileId)}`,
+        {},
+        (event, data) => { sseEvents.push({ event, data }); },
+      );
+      const outcome = resolveSingleServiceSseOutcome(sseEvents, profileId);
+      if (!outcome.ok) {
+        if (branchIdRef.current === forBranch) onToast?.(outcome.message);
+        await load();
+        refreshVisibleContainerLogsForProfile(forBranch, profileId);
+      } else if (outcome.acceptedStatus) {
+        const completePayload = [...sseEvents].reverse().find((e) => e.event === 'complete')?.data as { deploymentRunId?: unknown } | undefined;
+        const acceptedRunId = typeof completePayload?.deploymentRunId === 'string' && completePayload.deploymentRunId.trim()
+          ? completePayload.deploymentRunId.trim()
+          : null;
+        if (acceptedRunId) {
+          watchAcceptedDeploymentRunForLogRefresh(forBranch, profileId, acceptedRunId);
+        } else {
+          const alreadyDeploying =
+            outcome.acceptedStatus === 'joined'
+            || branchStatusRef.current === 'building'
+            || branchStatusRef.current === 'starting'
+            || branchStatusRef.current === 'restarting';
+          pendingQueuedLogRefreshesRef.current.set(busyKey, { sawActiveDeploy: alreadyDeploying });
+          setQueuedFallbackTick((n) => n + 1);
+        }
+        if (branchIdRef.current === forBranch) {
+          onToast?.(
+            outcome.acceptedStatus === 'joined'
+              ? `同一提交的部署已在进行中，${profileId} 重部署已并入在途部署，完成后自动刷新日志`
+              : `${profileId} 重部署请求已合并入队列，待该部署完成后自动刷新日志`,
+          );
+        }
+        await load();
+      } else {
+        if (branchIdRef.current === forBranch) onToast?.(`容器 ${profileId} 已重新部署`);
+        await load();
+        refreshVisibleContainerLogsForProfile(forBranch, profileId);
+      }
+    } catch (err) {
+      if (branchIdRef.current !== forBranch) return;
+      onToast?.(`重部署 ${profileId} 失败：${err instanceof ApiError ? err.message : String(err)}`);
+    } finally {
+      singleRedeployInFlightRef.current.delete(busyKey);
+      setSingleRedeployBusy((cur) => {
+        if (!cur[busyKey]) return cur;
+        const next = { ...cur };
+        delete next[busyKey];
+        return next;
+      });
+    }
+  }, [branchId, canManageConsole, load, onToast, refreshVisibleContainerLogsForProfile, watchAcceptedDeploymentRunForLogRefresh]);
+
   const refreshCurrentPanel = useCallback(async () => {
     if (!branchId || headerRefreshing) return;
     setHeaderRefreshing(true);
@@ -2351,7 +2499,34 @@ export function BranchDetailDrawer({
     if (!secondaryLogServiceId) return fallback;
     return services.find((svc) => svc.profileId === secondaryLogServiceId) || fallback;
   }, [secondaryLogServiceId, selectedService?.profileId, services]);
+  activePrimaryLogIdRef.current = selectedLogService?.profileId ?? null;
   activeSecondaryLogIdRef.current = secondaryLogService?.profileId ?? null;
+  splitLogsOpenRef.current = splitLogsOpen;
+
+  useEffect(() => {
+    if (!branch?.id) return;
+    const prefix = `${branch.id}::`;
+    for (const key of Array.from(completedWhileAwayLogsRef.current)) {
+      if (!key.startsWith(prefix)) continue;
+      completedWhileAwayLogsRef.current.delete(key);
+      const targetPid = key.slice(prefix.length);
+      refreshVisibleContainerLogsForProfile(branch.id, targetPid);
+    }
+    const isDeployingNow = branch.status === 'building' || branch.status === 'starting' || branch.status === 'restarting';
+    if (isDeployingNow) {
+      for (const [key, entry] of pendingQueuedLogRefreshesRef.current.entries()) {
+        if (key.startsWith(prefix)) entry.sawActiveDeploy = true;
+      }
+      return;
+    }
+    if (branch.status === 'stopping') return;
+    for (const [key, entry] of Array.from(pendingQueuedLogRefreshesRef.current.entries())) {
+      if (!entry.sawActiveDeploy || !key.startsWith(prefix)) continue;
+      pendingQueuedLogRefreshesRef.current.delete(key);
+      const targetPid = key.slice(prefix.length);
+      refreshVisibleContainerLogsForProfile(branch.id, targetPid);
+    }
+  }, [branch?.id, branch?.status, queuedFallbackTick, refreshVisibleContainerLogsForProfile]);
   const effectiveWideDrawer = wideMode || (activeTab === 'logs' && logsMode === 'container' && splitLogsOpen && tempWideForSplit);
   const handleToggleWideDrawer = useCallback(() => {
     if (effectiveWideDrawer) {
@@ -3191,39 +3366,66 @@ export function BranchDetailDrawer({
                           </section>
                         ) : null}
 
-                        {historyDeployments.length > 0 ? (
-                          <section>
-                            <header className="mb-2 flex items-center justify-between gap-3 px-1">
-                              <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                                历史 · {historyDeployments.length}
-                              </h4>
-                              {historyDeployments.length > 5 ? (
-                                <button
-                                  type="button"
-                                  className="text-xs text-primary hover:underline"
-                                  onClick={() => setShowAllHistory((value) => !value)}
-                                >
-                                  {showAllHistory ? '收起' : '显示全部'}
-                                </button>
-                              ) : null}
-                            </header>
-                            <div className="space-y-2">
-                              {(showAllHistory ? historyDeployments : historyDeployments.slice(0, 5)).map((item) => (
-                                <HistoryRow
-                                  key={item.key}
-                                  deployment={item}
-                                  onOpenLogs={openDeploymentBuildLogs}
-                                />
-                              ))}
-                            </div>
-                          </section>
-                        ) : null}
-
                         {!readFailures['部署记录'] || deploymentRuns.length > 0 ? <DeploymentRunLedger
                           runs={deploymentRuns}
                           currentRunId={findCurrentDeploymentRunId(deploymentRuns, branch)}
                           now={now}
                         /> : <p className="text-sm text-muted-foreground">部署记录尚未确认。</p>}
+
+                        {historyDeployments.length > 0 ? (
+                          deploymentRuns.length > 0 ? (
+                            <details className="group rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-raised))]">
+                              <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-4 py-2.5 text-xs font-medium text-muted-foreground hover:text-foreground">
+                                <span>原始构建操作日志归档（{historyDeployments.length} 条 · 点击任意记录可展开构建终端全文）</span>
+                                <ChevronDown className="h-3.5 w-3.5 transition-transform group-open:rotate-180" />
+                              </summary>
+                              <div className="space-y-2 border-t border-[hsl(var(--hairline))] p-3">
+                                {(showAllHistory ? historyDeployments : historyDeployments.slice(0, 5)).map((item) => (
+                                  <HistoryRow
+                                    key={item.key}
+                                    deployment={item}
+                                    onOpenLogs={openDeploymentBuildLogs}
+                                  />
+                                ))}
+                                {historyDeployments.length > 5 ? (
+                                  <button
+                                    type="button"
+                                    className="text-xs text-primary hover:underline"
+                                    onClick={() => setShowAllHistory((value) => !value)}
+                                  >
+                                    {showAllHistory ? '收起' : `显示全部 ${historyDeployments.length} 条`}
+                                  </button>
+                                ) : null}
+                              </div>
+                            </details>
+                          ) : (
+                            <section>
+                              <header className="mb-2 flex items-center justify-between gap-3 px-1">
+                                <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                                  历史 · {historyDeployments.length}
+                                </h4>
+                                {historyDeployments.length > 5 ? (
+                                  <button
+                                    type="button"
+                                    className="text-xs text-primary hover:underline"
+                                    onClick={() => setShowAllHistory((value) => !value)}
+                                  >
+                                    {showAllHistory ? '收起' : '显示全部'}
+                                  </button>
+                                ) : null}
+                              </header>
+                              <div className="space-y-2">
+                                {(showAllHistory ? historyDeployments : historyDeployments.slice(0, 5)).map((item) => (
+                                  <HistoryRow
+                                    key={item.key}
+                                    deployment={item}
+                                    onOpenLogs={openDeploymentBuildLogs}
+                                  />
+                                ))}
+                              </div>
+                            </section>
+                          )
+                        ) : null}
                       </div>
                     ) : null}
 
@@ -3444,6 +3646,9 @@ export function BranchDetailDrawer({
                                 query={logQuery}
                                 issueSeed={logIssuesSeed}
                                 replica={selectedMemberTarget ? { pid: selectedMemberTarget.pid, memberId: selectedMemberTarget.member.id } : undefined}
+                                onRedeployService={canManageConsole && !selectedMemberTarget ? redeploySingleContainer : undefined}
+                                redeployBusy={Boolean(branchId && selectedLogService?.profileId && singleRedeployBusy[`${branchId}::${selectedLogService.profileId}`])}
+                                onOpenServiceRuntime={canManageConsole && !selectedMemberTarget ? (pid) => { setMaintenanceFocusProfileId(pid); setActiveTab('run'); } : undefined}
                               />
                             </div>
                             <div className="flex min-h-9 shrink-0 flex-wrap items-center justify-between gap-2 border-y border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/35 px-3 py-1.5 text-xs lg:col-start-2 lg:row-start-1 lg:border-l lg:border-t-0">
@@ -3482,6 +3687,9 @@ export function BranchDetailDrawer({
                                 service={secondaryLogService}
                                 state={secondaryServiceLogs}
                                 query={logQuery}
+                                onRedeployService={canManageConsole && secondaryLogService ? redeploySingleContainer : undefined}
+                                redeployBusy={Boolean(branchId && secondaryLogService?.profileId && singleRedeployBusy[`${branchId}::${secondaryLogService.profileId}`])}
+                                onOpenServiceRuntime={canManageConsole && secondaryLogService ? (pid) => { setMaintenanceFocusProfileId(pid); setActiveTab('run'); } : undefined}
                               />
                             </div>
                           </div>
@@ -3492,6 +3700,9 @@ export function BranchDetailDrawer({
                             query={logQuery}
                             issueSeed={logIssuesSeed}
                             replica={selectedMemberTarget ? { pid: selectedMemberTarget.pid, memberId: selectedMemberTarget.member.id } : undefined}
+                            onRedeployService={canManageConsole && !selectedMemberTarget ? redeploySingleContainer : undefined}
+                            redeployBusy={Boolean(branchId && selectedLogService?.profileId && singleRedeployBusy[`${branchId}::${selectedLogService.profileId}`])}
+                            onOpenServiceRuntime={canManageConsole && !selectedMemberTarget ? (pid) => { setMaintenanceFocusProfileId(pid); setActiveTab('run'); } : undefined}
                           />
                         )}
                       </>
@@ -3515,6 +3726,7 @@ export function BranchDetailDrawer({
                     initialDetailTab={initialResourceDetailTab}
                     onWorkbenchDismiss={resourceWorkbenchDirect ? onClose : undefined}
                     onOpenDbIsolationSettings={canManageConsole ? () => { setConfigSection('settings'); setActiveTab('config'); } : undefined}
+                    onOpenConfigVariables={() => { setConfigSection('variables'); setActiveTab('config'); }}
                     serviceLogs={serviceLogs}
                     branchName={branch.branch}
                     onSelect={(resource) => {
@@ -3968,34 +4180,32 @@ function DeploymentVersionLedger({
           const blockedReason = version.profiles.find((profile) => !profile.reusable)?.reuseBlockedReason;
           const busy = busyVersionId === version.id;
           return (
-            <div key={version.id} className="px-4 py-3">
-              <div className="flex min-w-0 flex-wrap items-center gap-2">
-                <span className="font-mono text-xs text-foreground" title={version.id}>{version.id.slice(0, 15)}</span>
-                <span className="font-mono text-xs text-muted-foreground">{version.commitSha.slice(0, 7)}</span>
-                {isCurrent ? <span className="rounded border border-primary/30 bg-primary/10 px-1.5 py-0.5 text-[0.6875rem] text-primary">当前版本</span> : null}
-                <span className={`rounded border px-1.5 py-0.5 text-[0.6875rem] ${reusable ? 'border-ok/30 bg-ok-soft text-ok' : 'border-warn/30 bg-warn-soft text-warn'}`}>
-                  {reusable ? '产物可复用' : '仅记录'}
-                </span>
-              </div>
-              <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-                <span>{version.profiles.length} 个服务</span>
-                <span>{new Date(version.createdAt).toLocaleString()}</span>
+            <div key={version.id} className="px-4 py-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2.5">
+                <div className="flex min-w-0 flex-wrap items-center gap-2">
+                  <span className="font-mono text-xs font-semibold text-foreground" title={version.id}>{version.id.slice(0, 15)}</span>
+                  <span className="rounded border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] px-1.5 py-0.5 font-mono text-[0.6875rem] text-muted-foreground">{version.commitSha.slice(0, 7)}</span>
+                  {isCurrent ? <span className="rounded border border-primary/30 bg-primary/10 px-1.5 py-0.5 text-[0.6875rem] font-semibold text-primary">当前版本</span> : null}
+                  <span className={`rounded border px-1.5 py-0.5 text-[0.6875rem] ${reusable ? 'border-ok/30 bg-ok-soft text-ok' : 'border-warn/30 bg-warn-soft text-warn'}`}>
+                    {reusable ? '产物可复用' : '仅记录'}
+                  </span>
+                  <span className="text-xs text-muted-foreground">{version.profiles.length} 个服务 · {new Date(version.createdAt).toLocaleString()}</span>
+                </div>
+                {reusable ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={disabled || busyVersionId !== null}
+                    onClick={() => onDeploy(version, !isCurrent)}
+                  >
+                    {busy ? <Loader2 className="animate-spin" /> : <RotateCw />}
+                    {isCurrent ? '重新部署此版本' : '回滚到此版本'}
+                  </Button>
+                ) : null}
               </div>
               {!reusable && blockedReason ? (
-                <p className="mt-2 break-words text-xs leading-5 text-warn">{blockedReason}</p>
-              ) : null}
-              {reusable ? (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="mt-3"
-                  disabled={disabled || busyVersionId !== null}
-                  onClick={() => onDeploy(version, !isCurrent)}
-                >
-                  {busy ? <Loader2 className="animate-spin" /> : <RotateCw />}
-                  {isCurrent ? '重新部署此版本' : '回滚到此版本'}
-                </Button>
+                <p className="mt-1.5 break-words text-xs leading-5 text-warn">{blockedReason}</p>
               ) : null}
             </div>
           );
@@ -4034,23 +4244,25 @@ export function DeploymentRunLedger({
           const message = ciFailure ? 'GitHub Actions 构建未成功，本次部署未进入启动阶段。'
             : run.failure?.summary || run.latestEvent?.message || '等待部署事件';
           return (
-            <div key={run.id} className="px-4 py-3">
-              <div className="flex min-w-0 flex-wrap items-center gap-2">
-                <span className={`rounded border px-2 py-0.5 text-xs ${meta.className}`}>{meta.label}</span>
-                <span className="font-mono text-xs text-muted-foreground" title={run.id}>{run.id.slice(0, 15)}</span>
-                {run.id === currentRunId ? <span className="rounded border border-primary/30 bg-primary/10 px-1.5 py-0.5 text-[0.6875rem] text-primary">分支当前运行</span> : null}
-                <span className="text-xs text-muted-foreground">{deploymentRunTriggerLabel(run.trigger)}</span>
-                {run.commitSha ? <span className="font-mono text-xs text-muted-foreground">{run.commitSha.slice(0, 7)}</span> : null}
+            <div key={run.id} className="px-4 py-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex min-w-0 flex-wrap items-center gap-2">
+                  <span className={`rounded border px-2 py-0.5 text-xs font-medium ${meta.className}`}>{meta.label}</span>
+                  <span className="font-mono text-xs text-muted-foreground" title={run.id}>{run.id.slice(0, 15)}</span>
+                  {run.id === currentRunId ? <span className="rounded border border-primary/30 bg-primary/10 px-1.5 py-0.5 text-[0.6875rem] font-semibold text-primary">分支当前运行</span> : null}
+                  <span className="text-xs font-medium text-foreground/85">{deploymentRunTriggerLabel(run.trigger)}</span>
+                  {run.commitSha ? <span className="rounded border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] px-1.5 py-0.5 font-mono text-[0.6875rem] text-muted-foreground">{run.commitSha.slice(0, 7)}</span> : null}
+                </div>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                  {run.status === 'queued'
+                    ? <span className="text-warn">已等 {formatDuration(now - Date.parse(run.startedAt))}</span>
+                    : null}
+                  <span>事件 {run.eventCount}</span>
+                  {run.executorId ? <span>执行器 {run.executorId}</span> : null}
+                  <span>{new Date(run.updatedAt).toLocaleString()}</span>
+                </div>
               </div>
-              <div className="mt-2 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-                {run.status === 'queued'
-                  ? <span className="text-muted-foreground">已等 {formatDuration(now - Date.parse(run.startedAt))}</span>
-                  : null}
-                <span className="text-muted-foreground">事件 {run.eventCount}</span>
-                <span className="text-muted-foreground">{new Date(run.updatedAt).toLocaleString()}</span>
-                {run.executorId ? <span className="text-muted-foreground">执行器 {run.executorId}</span> : null}
-              </div>
-              <p className={`mt-2 break-words text-xs leading-5 ${run.status === 'failed' ? 'text-destructive' : 'text-muted-foreground'}`}>
+              <p className={`mt-1.5 break-words text-xs leading-5 ${run.status === 'failed' ? 'font-medium text-destructive' : 'text-muted-foreground'}`}>
                 {message}
               </p>
               {run.failure?.suggestedAction && run.phase !== 'artifact-wait-ended' && !run.failure.code.startsWith('registry.') ? (
@@ -4687,6 +4899,13 @@ function resourcePermissionReason(permissions: ResourcePermissionSummary | null,
   return permissions.actions[action]?.reason || `需要 ${permissions.actions[action]?.requiredRole || 'developer'} 权限`;
 }
 
+export function formatResourcePermissionRoleLabel(role: ResourcePermissionRole | string | null | undefined): string {
+  if (role === 'admin') return '系统所有者';
+  if (role === 'developer') return '开发者权限';
+  if (role === 'member') return '只读成员';
+  return '权限待确认';
+}
+
 function resourceInitialDetailTab(
   resource: BranchResource | null,
   requested?: BranchResourceDetailTab | null,
@@ -4708,6 +4927,7 @@ function ResourceConsole({
   initialDetailTab,
   onWorkbenchDismiss,
   onOpenDbIsolationSettings,
+  onOpenConfigVariables,
   serviceLogs,
   branchName,
   onSelect,
@@ -4736,6 +4956,7 @@ function ResourceConsole({
   /* 直达工作台时由抽屉传入：关掉工作台 = 关掉整个抽屉，退回分支列表。 */
   onWorkbenchDismiss?: () => void;
   onOpenDbIsolationSettings?: () => void;
+  onOpenConfigVariables?: () => void;
   serviceLogs: ServiceLogsState;
   branchName: string;
   onSelect: (resource: BranchResource) => void;
@@ -4857,85 +5078,77 @@ function ResourceConsole({
 
   return (
     <section className="cds-surface-raised cds-hairline overflow-hidden">
-      <header className="border-b border-[hsl(var(--hairline))] px-5 py-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <div className="flex flex-wrap items-center gap-2">
-              <h3 className="text-sm font-semibold">数据存储（{visibleResources.length}）</h3>
-              {statefulResources.length > 0 ? (
-                <div className="inline-flex rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] p-0.5 text-[0.6875rem]">
-                  <button
-                    type="button"
-                    className={`rounded px-2 py-0.5 font-medium transition-colors ${
-                      effectiveScope === 'stateful'
-                        ? 'bg-[hsl(var(--surface-raised))] text-foreground shadow-sm'
-                        : 'text-muted-foreground hover:text-foreground'
-                    }`}
-                    onClick={() => {
-                      setResourceScope('stateful');
-                      if (selectedResource?.kind === 'app' && statefulResources[0]) {
-                        onSelect(statefulResources[0]);
-                      }
-                    }}
-                  >
-                    存储与中间件 ({statefulResources.length})
-                  </button>
-                  <button
-                    type="button"
-                    className={`rounded px-2 py-0.5 font-medium transition-colors ${
-                      effectiveScope === 'all'
-                        ? 'bg-[hsl(var(--surface-raised))] text-foreground shadow-sm'
-                        : 'text-muted-foreground hover:text-foreground'
-                    }`}
-                    onClick={() => setResourceScope('all')}
-                  >
-                    全部含应用 ({resources.length})
-                  </button>
-                </div>
-              ) : null}
-            </div>
-            <p className="mt-1 text-xs text-muted-foreground">
-              集中管理数据库、缓存与有状态资源的数据浏览、快照克隆、备份恢复、TCP 通行证与凭据注入；
-              {onOpenDbIsolationSettings ? (
+      <header className="border-b border-[hsl(var(--hairline))] px-4 py-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="text-sm font-semibold">数据存储（{visibleResources.length}）</h3>
+            {statefulResources.length > 0 ? (
+              <div className="inline-flex rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] p-0.5 text-[0.6875rem]">
                 <button
                   type="button"
-                  className="ml-1 text-primary underline-offset-2 hover:underline"
-                  onClick={onOpenDbIsolationSettings}
+                  className={`rounded px-2 py-0.5 font-medium transition-colors ${
+                    effectiveScope === 'stateful'
+                      ? 'bg-[hsl(var(--surface-raised))] text-foreground shadow-sm'
+                      : 'text-muted-foreground hover:text-foreground'
+                  }`}
+                  onClick={() => {
+                    setResourceScope('stateful');
+                    if (selectedResource?.kind === 'app' && statefulResources[0]) {
+                      onSelect(statefulResources[0]);
+                    }
+                  }}
                 >
-                  调整分支数据库隔离策略
+                  存储与中间件 ({statefulResources.length})
                 </button>
-              ) : null}
-            </p>
+                <button
+                  type="button"
+                  className={`rounded px-2 py-0.5 font-medium transition-colors ${
+                    effectiveScope === 'all'
+                      ? 'bg-[hsl(var(--surface-raised))] text-foreground shadow-sm'
+                      : 'text-muted-foreground hover:text-foreground'
+                  }`}
+                  onClick={() => setResourceScope('all')}
+                >
+                  全部含应用 ({resources.length})
+                </button>
+              </div>
+            ) : null}
           </div>
-          {selectedResource ? (
-            <div className="flex flex-wrap justify-end gap-2">
-              <span className="inline-flex h-7 items-center rounded-md border border-[hsl(var(--hairline))] px-2 text-xs text-muted-foreground">
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {onOpenDbIsolationSettings ? (
+              <button
+                type="button"
+                className="inline-flex h-6 items-center gap-1 rounded border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/65 px-2 text-[0.6875rem] font-medium text-primary transition-colors hover:border-primary/40 hover:bg-primary/10"
+                onClick={onOpenDbIsolationSettings}
+              >
+                <Settings className="h-3 w-3" />
+                数据库隔离策略
+              </button>
+            ) : null}
+            {selectedResource ? (
+              <span className="inline-flex h-6 items-center rounded border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/45 px-2 text-[0.6875rem] text-muted-foreground">
                 {permissionState.status === 'loading'
-                  ? '权限加载中'
+                  ? '权限读取中'
                   : permissionState.status === 'error'
-                    ? '权限未知'
-                    : `当前角色：${currentPermissions?.role || 'admin'}`}
+                    ? '权限待确认'
+                    : formatResourcePermissionRoleLabel(currentPermissions?.role)}
               </span>
-              <span className={`inline-flex h-7 items-center gap-1.5 rounded-md border px-2 text-xs ${statusClass(selectedResource.status)}`}>
-                <span className={`h-1.5 w-1.5 rounded-full ${statusRailClass(selectedResource.status)}`} />
-                {resourceStatusLabel(selectedResource.status)}
-              </span>
-            </div>
-          ) : null}
+            ) : null}
+          </div>
         </div>
       </header>
 
       {/* 方案 B（2026-09-01 用户选定）：底色不动，靠分层把「糊在一起」拆开——
           chip 区自成一个凹陷带、分区标题带竖分隔、chip 抬到 raised 层。
           右侧渐变是滑动提示：横向还有内容时才出现，让人知道这条能滑。 */}
-      <div className="relative border-b border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/60 px-4 py-3">
+      <div className="relative border-b border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/60 px-4 py-2.5">
         {/* 纵向内边距不是装饰：overflow-x:auto 会把纵轴一并变成裁剪轴，而 chip 右上角的
             「加副本 / 保护罩」小圆钮挂在 -top-1、选中态还有 1px 外环——没有这段留白，
             它们连同 chip 的第一行文字一起被切掉（2026-09-01 用户截图）。 */}
         <div
           ref={chipScrollerRef}
           onScroll={updateChipScrollHint}
-          className="flex gap-3 overflow-x-auto px-1 pb-2 pt-2"
+          className="flex gap-3 overflow-x-auto px-1 pb-2 pt-2 [scrollbar-width:thin]"
         >
           {groups.map((group) => (
             <div key={group.kind} className="flex shrink-0 items-center gap-2 pr-1">
@@ -5050,53 +5263,83 @@ function ResourceConsole({
       <div className="min-h-[20rem] min-w-0">
         {selectedResource ? (
           <>
-            <div className="flex min-w-0 items-start justify-between gap-3 border-b border-[hsl(var(--hairline))] px-5 py-4">
+            <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 border-b border-[hsl(var(--hairline))] px-4 py-3">
                 <div className="flex min-w-0 items-center gap-3">
-                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]">
-                    <ResourceIcon resource={selectedResource} className="h-6 w-6" />
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]">
+                    <ResourceIcon resource={selectedResource} className="h-5 w-5" />
                   </div>
                   <div className="min-w-0">
-                    <div className="truncate text-base font-semibold">{selectedResource.displayName}</div>
-                    <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="truncate text-sm font-semibold text-foreground">{selectedResource.displayName}</span>
+                      <span className={`inline-flex h-5 items-center gap-1 rounded border px-1.5 text-[0.6875rem] font-semibold ${statusClass(selectedResource.status)}`}>
+                        <span className={`h-1.5 w-1.5 rounded-full ${statusRailClass(selectedResource.status)}`} />
+                        {resourceStatusLabel(selectedResource.status)}
+                      </span>
+                    </div>
+                    <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-muted-foreground">
                       <span className="truncate">{selectedResource.serviceName}</span>
-                      <span>{selectedResource.source === 'infra' ? '依赖资源' : '应用容器'}</span>
+                      <span>·</span>
+                      <span>{selectedResource.source === 'infra' ? '共享存储 / 中间件' : '应用服务容器'}</span>
+                      <span>·</span>
                       <span className="inline-flex items-center gap-1">
                         {resourceAccessIcon(selectedResource)}
-                        {selectedResource.access === 'external' ? '公网访问' : '内部访问'}
+                        {selectedResource.access === 'external' ? '公网直连已开' : '容器内网访问'}
                       </span>
+                      {selectedResource.containerName ? (
+                        <button
+                          type="button"
+                          onClick={() => void onCopy(selectedResource.containerName!)}
+                          className="inline-flex items-center gap-1 rounded border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/55 px-1.5 py-0.5 font-mono text-[0.6875rem] text-muted-foreground transition-colors hover:border-[hsl(var(--hairline-strong))] hover:text-foreground"
+                          title="点击复制容器名称"
+                        >
+                          <span className="max-w-[13rem] truncate">{selectedResource.containerName}</span>
+                          <Copy className="h-3 w-3 shrink-0" />
+                        </button>
+                      ) : null}
                     </div>
                   </div>
                 </div>
-                <div className="flex shrink-0 flex-wrap justify-end gap-2">
+                <div className="flex shrink-0 flex-wrap justify-end gap-1.5">
                   {selectedResource.source === 'app' ? (
                     <Button type="button" size="sm" variant="outline" onClick={() => onOpenLogs(selectedResource)}>
+                      <Terminal />
                       查看日志
                     </Button>
                   ) : (
                     <>
-                      <Button type="button" size="sm" variant="outline" disabled={!canRestartResource} title={!canRestartResource ? resourcePermissionReason(currentPermissions, 'resource-restart') : undefined} onClick={() => void onInfraAction(selectedResource, 'start')}>
-                        <Play />
-                        启动
-                      </Button>
+                      {selectedResource.kind !== 'app' && detailTab !== 'data' ? (
+                        <Button type="button" size="sm" variant="default" onClick={() => setDetailTab('data')}>
+                          <Database />
+                          数据工作台
+                        </Button>
+                      ) : null}
+                      {selectedResource.status !== 'running' ? (
+                        <Button type="button" size="sm" variant="default" disabled={!canRestartResource} title={!canRestartResource ? resourcePermissionReason(currentPermissions, 'resource-restart') : undefined} onClick={() => void onInfraAction(selectedResource, 'start')}>
+                          <Play />
+                          启动实例
+                        </Button>
+                      ) : null}
                       <Button type="button" size="sm" variant="outline" disabled={!canRestartResource} title={!canRestartResource ? resourcePermissionReason(currentPermissions, 'resource-restart') : undefined} onClick={() => void onInfraAction(selectedResource, 'restart')}>
                         <RefreshCw />
                         重启
                       </Button>
-                      <Button type="button" size="sm" variant="outline" disabled={!canRestartResource} title={!canRestartResource ? resourcePermissionReason(currentPermissions, 'resource-restart') : undefined} onClick={() => void onInfraAction(selectedResource, 'stop')}>
-                        <Square />
-                        停止
-                      </Button>
+                      {selectedResource.status === 'running' ? (
+                        <Button type="button" size="sm" variant="outline" disabled={!canRestartResource} title={!canRestartResource ? resourcePermissionReason(currentPermissions, 'resource-restart') : undefined} onClick={() => void onInfraAction(selectedResource, 'stop')}>
+                          <Square />
+                          停止
+                        </Button>
+                      ) : null}
                     </>
                   )}
                 </div>
               </div>
 
-              <div className="flex gap-1 overflow-x-auto border-b border-[hsl(var(--hairline))] px-3">
+              <div className="flex gap-1 overflow-x-auto border-b border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/25 px-3">
                 {tabs.map(([key, label]) => (
                   <button
                     key={key}
                     type="button"
-                    className={`relative h-10 shrink-0 px-3 text-xs font-medium transition-colors ${detailTab === key ? 'font-semibold text-foreground' : 'text-foreground/75 hover:text-foreground'}`}
+                    className={`relative h-9 shrink-0 px-3 text-xs font-medium transition-colors ${detailTab === key ? 'font-semibold text-foreground' : 'text-foreground/75 hover:text-foreground'}`}
                     onClick={() => setDetailTab(key)}
                   >
                     {label}
@@ -5105,8 +5348,16 @@ function ResourceConsole({
                 ))}
               </div>
 
-              <div className="p-5">
-                {detailTab === 'overview' ? <ResourceOverview resource={selectedResource} branchName={branchName} /> : null}
+              <div className="p-4">
+                {detailTab === 'overview' ? (
+                  <ResourceOverview
+                    resource={selectedResource}
+                    branchName={branchName}
+                    onSwitchTab={setDetailTab}
+                    onCopy={onCopy}
+                    onOpenConfigVariables={onOpenConfigVariables}
+                  />
+                ) : null}
                 {detailTab === 'connection' ? (
                   <ResourceConnection
                     resource={selectedResource}
@@ -5157,7 +5408,7 @@ function ResourceConsole({
                     }}
                   />
                 ) : null}
-                {detailTab === 'variables' ? <ResourceVariablesPanel resource={selectedResource} /> : null}
+                {detailTab === 'variables' ? <ResourceVariablesPanel resource={selectedResource} onCopy={onCopy} onOpenConfigVariables={onOpenConfigVariables} /> : null}
                 {detailTab === 'metrics' ? <ResourceMetricsPanel resource={selectedResource} /> : null}
                 {detailTab === 'logs' ? (
                   selectedResource.source === 'app'
@@ -5173,38 +5424,190 @@ function ResourceConsole({
   );
 }
 
-function ResourceOverview({ resource, branchName }: { resource: BranchResource; branchName: string }): JSX.Element {
-  const rows = [
-    ['所属分支', branchName],
-    ['资源类型', `${resourceKindLabel(resource.kind)} / ${resource.runtime}`],
-    ['容器端口', resource.containerPort ? `:${resource.containerPort}` : '-'],
-    ['访问端口', resource.port ? `:${resource.port}` : '-'],
-    ['访问范围', resource.access === 'external' ? '公网访问' : '内部访问'],
-    ['容器', resource.containerName || '-'],
-  ];
+export function ResourceOverview({
+  resource,
+  branchName,
+  onSwitchTab,
+  onCopy,
+  onOpenConfigVariables,
+}: {
+  resource: BranchResource;
+  branchName: string;
+  onSwitchTab: (tab: BranchResourceDetailTab) => void;
+  onCopy: (value: string) => Promise<void>;
+  onOpenConfigVariables?: () => void;
+}): JSX.Element {
+  const [copiedField, setCopiedField] = useState<string | null>(null);
+  const copyWithFeedback = (key: string, value: string) => {
+    void onCopy(value).then(() => {
+      setCopiedField(key);
+      window.setTimeout(() => setCopiedField((cur) => (cur === key ? null : cur)), 1400);
+    });
+  };
+  const hostPortStr = resource.port ? `:${resource.port}` : null;
+  const containerPortStr = resource.containerPort ? `:${resource.containerPort}` : null;
+  const consumers = resource.consumers || [];
+  const dependsOn = resource.dependsOn || [];
+
   return (
-    <div className="grid gap-4">
-      <div className="grid gap-2 text-sm">
-        {rows.map(([label, value]) => (
-          <div key={label} className="flex justify-between gap-3 rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/45 px-3 py-2">
-            <span className="text-muted-foreground">{label}</span>
-            <span className="min-w-0 truncate font-mono">{value}</span>
-          </div>
-        ))}
-      </div>
-      {(resource.dependsOn || []).length > 0 ? (
-        <div className="rounded-md border border-info/25 bg-info-soft px-3 py-2 text-xs leading-5 text-info">
-          依赖关系：{resource.displayName} 依赖 {resource.dependsOn.join(', ')}。连接变化后应提示重新部署依赖应用。
-        </div>
-      ) : null}
-      {(resource.consumers || []).length > 0 ? (
-        <div className="rounded-md border border-info/25 bg-info-soft px-3 py-2 text-xs leading-5 text-info">
-          被依赖：{resource.consumers.join(', ')} 使用 {resource.displayName}。连接变量变更后建议重新部署这些应用。
-        </div>
-      ) : null}
+    <div className="space-y-3.5" data-testid="resource-overview-cockpit">
       {resource.errorMessage ? (
-        <div className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs leading-5 text-destructive">
+        <div className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2.5 text-xs leading-5 text-destructive">
           {resource.errorMessage}
+        </div>
+      ) : null}
+
+      {/* 高频任务直达栏：点开实例第一屏立刻能查数据、拿连接串、做克隆或看监控，告别空灰条 */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/50 px-3.5 py-2.5">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {resource.kind !== 'app' ? (
+            <Button type="button" size="sm" variant="default" onClick={() => onSwitchTab('data')}>
+              <Table2 />
+              浏览与查询数据
+            </Button>
+          ) : null}
+          <Button type="button" size="sm" variant="outline" onClick={() => onSwitchTab('connection')}>
+            <ExternalLink />
+            连接与本地通行证
+          </Button>
+          {resource.kind === 'database' ? (
+            <Button type="button" size="sm" variant="outline" onClick={() => onSwitchTab('backups')}>
+              <Database />
+              克隆与快照备份
+            </Button>
+          ) : null}
+          <Button type="button" size="sm" variant="ghost" onClick={() => onSwitchTab('metrics')}>
+            实时指标
+          </Button>
+          <Button type="button" size="sm" variant="ghost" onClick={() => onSwitchTab('logs')}>
+            容器日志
+          </Button>
+        </div>
+
+        {resource.internalUrl ? (
+          <button
+            type="button"
+            onClick={() => copyWithFeedback('internal-url', resource.internalUrl!)}
+            className="inline-flex h-7 max-w-full items-center gap-1.5 rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-raised))] px-2.5 font-mono text-xs text-foreground transition-colors hover:border-primary/45"
+            title={`点击复制容器内网连接地址：${resource.internalUrl}`}
+          >
+            <span className="max-w-[14rem] truncate">{resource.internalUrl}</span>
+            {copiedField === 'internal-url' ? <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-ok" /> : <Copy className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />}
+          </button>
+        ) : null}
+      </div>
+
+      {/* 3×2 高密度事实矩阵：替代原先 6 根横跨全宽、不可复制的松散灰条 */}
+      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+        <div className="rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/35 px-3 py-2.5">
+          <div className="text-[0.6875rem] font-medium text-muted-foreground">引擎与分类</div>
+          <div className="mt-1 flex items-center gap-1.5 text-xs font-semibold text-foreground">
+            <span>{resourceKindLabel(resource.kind)}</span>
+            <span className="text-muted-foreground">/</span>
+            <span className="font-mono">{resource.runtime}</span>
+          </div>
+        </div>
+
+        <div className="rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/35 px-3 py-2.5">
+          <div className="text-[0.6875rem] font-medium text-muted-foreground">宿主机映射端口</div>
+          <div className="mt-1 flex items-center justify-between gap-1.5">
+            <span className="font-mono text-xs font-semibold text-foreground">{hostPortStr || '未暴露'}</span>
+            {hostPortStr ? (
+              <button
+                type="button"
+                onClick={() => copyWithFeedback('host-port', String(resource.port))}
+                className="inline-flex h-5 w-5 items-center justify-center rounded text-muted-foreground hover:bg-[hsl(var(--surface-raised))] hover:text-foreground"
+                title="复制宿主机端口号"
+              >
+                {copiedField === 'host-port' ? <CheckCircle2 className="h-3 w-3 text-ok" /> : <Copy className="h-3 w-3" />}
+              </button>
+            ) : null}
+          </div>
+        </div>
+
+        <div className="rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/35 px-3 py-2.5">
+          <div className="text-[0.6875rem] font-medium text-muted-foreground">容器内端口与边界</div>
+          <div className="mt-1 flex items-center gap-1.5 text-xs font-semibold text-foreground">
+            <span className="font-mono">{containerPortStr || '-'}</span>
+            <span className="text-muted-foreground">·</span>
+            <span className={resource.access === 'external' ? 'text-warn' : 'text-muted-foreground'}>
+              {resource.access === 'external' ? '公网可达' : '仅内网'}
+            </span>
+          </div>
+        </div>
+
+        <div className="rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/35 px-3 py-2.5">
+          <div className="text-[0.6875rem] font-medium text-muted-foreground">运行容器标识</div>
+          <div className="mt-1 flex items-center justify-between gap-1.5">
+            <span className="min-w-0 truncate font-mono text-xs font-semibold text-foreground" title={resource.containerName || '-'}>
+              {resource.containerName || '-'}
+            </span>
+            {resource.containerName ? (
+              <button
+                type="button"
+                onClick={() => copyWithFeedback('container', resource.containerName!)}
+                className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-[hsl(var(--surface-raised))] hover:text-foreground"
+                title="复制容器名"
+              >
+                {copiedField === 'container' ? <CheckCircle2 className="h-3 w-3 text-ok" /> : <Copy className="h-3 w-3" />}
+              </button>
+            ) : null}
+          </div>
+        </div>
+
+        <div className="rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/35 px-3 py-2.5">
+          <div className="text-[0.6875rem] font-medium text-muted-foreground">所属分支与共享域</div>
+          <div className="mt-1 flex items-center gap-1.5 text-xs font-semibold text-foreground">
+            <span className="truncate font-mono">{branchName}</span>
+            <span className="shrink-0 rounded border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-raised))] px-1.5 py-0.5 text-[0.625rem] font-medium text-muted-foreground">
+              {resource.source === 'infra' ? '项目共享底座' : '分支独立容器'}
+            </span>
+          </div>
+        </div>
+
+        <div className="rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/35 px-3 py-2.5">
+          <div className="text-[0.6875rem] font-medium text-muted-foreground">关联连接环境变量</div>
+          <div className="mt-1 flex items-center justify-between gap-1.5 text-xs">
+            <span className="font-semibold text-foreground">
+              {resource.envKeys.length > 0 ? `${resource.envKeys.length} 个注入键` : '按服务配置引用'}
+            </span>
+            <button
+              type="button"
+              onClick={() => (resource.envKeys.length > 0 ? onSwitchTab('variables') : onOpenConfigVariables?.())}
+              className="font-medium text-primary hover:underline"
+            >
+              查看变量
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* 依赖拓扑胶囊卡：直观展示哪些业务容器正在消费该存储 */}
+      {(consumers.length > 0 || dependsOn.length > 0) ? (
+        <div className="rounded-lg border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/25 px-3.5 py-2.5 text-xs">
+          {consumers.length > 0 ? (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="font-semibold text-foreground">消费此资源的分支服务（{consumers.length}）：</span>
+                {consumers.map((app) => (
+                  <span key={app} className="inline-flex items-center gap-1 rounded border border-primary/30 bg-primary/10 px-2 py-0.5 font-mono text-[0.6875rem] font-semibold text-foreground">
+                    {app}
+                  </span>
+                ))}
+              </div>
+              <span className="text-[0.6875rem] text-muted-foreground">重置凭据或切换分支库后，重新部署上述服务即可载入新连接</span>
+            </div>
+          ) : null}
+          {dependsOn.length > 0 ? (
+            <div className={`flex flex-wrap items-center gap-1.5 ${consumers.length > 0 ? 'mt-2 border-t border-[hsl(var(--hairline))] pt-2' : ''}`}>
+              <span className="font-semibold text-foreground">上游依赖资源：</span>
+              {dependsOn.map((dep) => (
+                <span key={dep} className="rounded border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-raised))] px-2 py-0.5 font-mono text-[0.6875rem] text-foreground">
+                  {dep}
+                </span>
+              ))}
+            </div>
+          ) : null}
         </div>
       ) : null}
     </div>
@@ -5446,6 +5849,8 @@ function ResourceConnection({
   const [sshLocalPort, setSshLocalPort] = useState('13306');
   const [sshGuide, setSshGuide] = useState<{ sshCommand: string; maskedConnectionString: string; localPort: number } | null>(null);
   const [sshBusy, setSshBusy] = useState(false);
+  const [externalSectionOpen, setExternalSectionOpen] = useState(() => Boolean(externalEnabled));
+  const lastExternalOpenResourceIdRef = useRef(resource.id);
   const [promptDialog, setPromptDialog] = useState<ResourceConfirmDialogState | null>(null);
   const infraLocalOnly = resource.source === 'infra';
   const [tcpCapability, setTcpCapability] = useState<ResourceTcpCapability | null>(null);
@@ -5499,6 +5904,12 @@ function ResourceConnection({
     setAllowlistDraft(savedAllowlist);
     setTtlDraft(resource.externalAccess?.expiresAt ? '120' : '120');
   }, [resource.id, savedAllowlist, resource.externalAccess?.expiresAt]);
+  useEffect(() => {
+    if (lastExternalOpenResourceIdRef.current !== resource.id) {
+      lastExternalOpenResourceIdRef.current = resource.id;
+      setExternalSectionOpen(Boolean(externalEnabled));
+    }
+  }, [externalEnabled, resource.id]);
   async function generateSshGuide(copyString = false): Promise<void> {
     if (!resource.branchId) return;
     setSshBusy(true);
@@ -5590,94 +6001,106 @@ function ResourceConnection({
       {connectionMessage ? <div className="rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/45 px-3 py-2 text-xs leading-5 text-muted-foreground">{connectionMessage}</div> : null}
       {externalError ? <div role="alert" className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs leading-5 text-destructive">{externalError}</div> : null}
       {infraLocalOnly ? (
-        <div className="space-y-3 rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/45 p-3 text-xs leading-5">
-          <div className="font-semibold">本地数据库客户端 · SSH 隧道</div>
-          <p className="text-muted-foreground">也可使用已有 SSH 账号把数据库映射到本机；DataGrip、Navicat 等客户端连接本地地址。</p>
-          <div className="grid gap-2 md:grid-cols-[minmax(0,1fr)_10rem]">
-            <label className="grid gap-1">SSH 主机或配置别名<input className="h-8 min-w-0 rounded-md border border-[hsl(var(--hairline))] bg-background px-2 font-mono" placeholder="user@server 或 SSH 别名" value={sshTarget} onChange={(event) => { setSshTarget(event.target.value); setSshGuide(null); }} /></label>
-            <label className="grid gap-1">本地端口<input className="h-8 min-w-0 rounded-md border border-[hsl(var(--hairline))] bg-background px-2 font-mono" inputMode="numeric" value={sshLocalPort} onChange={(event) => { setSshLocalPort(event.target.value); setSshGuide(null); }} /></label>
+        <details className="group rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/35 text-xs leading-5">
+          <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2.5 font-semibold text-foreground">
+            <span>高级连接方式 · SSH 本地端口转发（DataGrip / Navicat / 命令行）</span>
+            <ChevronDown className="h-3.5 w-3.5 text-muted-foreground transition-transform group-open:rotate-180" />
+          </summary>
+          <div className="space-y-3 border-t border-[hsl(var(--hairline))] px-3 py-3">
+            <p className="text-muted-foreground">使用已有服务器 SSH 账号将内网存储端口安全映射到本机 `127.0.0.1`，无需暴露公网端口。</p>
+            <div className="grid gap-2 md:grid-cols-[minmax(0,1fr)_10rem]">
+              <label className="grid gap-1">SSH 主机或配置别名<input className="h-8 min-w-0 rounded-md border border-[hsl(var(--hairline))] bg-background px-2 font-mono" placeholder="user@server 或 SSH 别名" value={sshTarget} onChange={(event) => { setSshTarget(event.target.value); setSshGuide(null); }} /></label>
+              <label className="grid gap-1">本地映射端口<input className="h-8 min-w-0 rounded-md border border-[hsl(var(--hairline))] bg-background px-2 font-mono" inputMode="numeric" value={sshLocalPort} onChange={(event) => { setSshLocalPort(event.target.value); setSshGuide(null); }} /></label>
+            </div>
+            <Button type="button" size="sm" variant="outline" disabled={sshBusy || !canInjectConnection} onClick={() => void generateSshGuide()}>
+              {sshBusy ? <Loader2 className="animate-spin" /> : <Terminal />}生成隧道命令与连接串
+            </Button>
+            {!canInjectConnection ? <p className="text-muted-foreground">{resourcePermissionReason(permissions, 'connection-inject')}</p> : null}
+            {sshGuide ? <div className="space-y-2">
+              <p>1. 在本机终端执行并保持运行（关闭终端即断开隧道）：</p>
+              <pre className="overflow-auto rounded border border-[hsl(var(--hairline))] bg-background p-2 font-mono">{sshGuide.sshCommand}</pre>
+              <Button type="button" size="sm" variant="outline" onClick={() => void onCopy(sshGuide.sshCommand)}><Copy />复制 SSH 命令</Button>
+              <p>2. 客户端连接 `127.0.0.1:{sshGuide.localPort}`，或直接复制完整连接串：</p>
+              <code className="block break-all font-mono">{sshGuide.maskedConnectionString}</code>
+              <Button type="button" size="sm" variant="outline" disabled={sshBusy} onClick={() => void generateSshGuide(true)}><Copy />复制本地连接串</Button>
+            </div> : null}
           </div>
-          <Button type="button" size="sm" variant="outline" disabled={sshBusy || !canInjectConnection} onClick={() => void generateSshGuide()}>
-            {sshBusy ? <Loader2 className="animate-spin" /> : <Terminal />}生成连接说明
-          </Button>
-          {!canInjectConnection ? <p className="text-muted-foreground">{resourcePermissionReason(permissions, 'connection-inject')}</p> : null}
-          {sshGuide ? <div className="space-y-2">
-            <p>1. 在本机终端执行并保持运行；关闭终端即可断开隧道：</p>
-            <pre className="overflow-auto rounded border border-[hsl(var(--hairline))] bg-background p-2 font-mono">{sshGuide.sshCommand}</pre>
-            <Button type="button" size="sm" variant="outline" onClick={() => void onCopy(sshGuide.sshCommand)}><Copy />复制 SSH 命令</Button>
-            <p>2. 客户端地址：127.0.0.1，端口：{sshGuide.localPort}。使用数据库账号密码；也可复制完整连接串。</p>
-            <code className="block break-all font-mono">{sshGuide.maskedConnectionString}</code>
-            <Button type="button" size="sm" variant="outline" disabled={sshBusy} onClick={() => void generateSshGuide(true)}><Copy />复制本地连接串</Button>
-          </div> : null}
-        </div>
+        </details>
       ) : null}
-      {(!tcpCapability?.passportEnabled || !['MySQL','PostgreSQL','MongoDB'].includes(resource.runtime) || externalEnabled) ? <div className="grid gap-2 rounded-md border border-warn/25 bg-warn-soft px-3 py-2 text-xs leading-5 text-warn">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="min-w-0 flex-1">
-            <div className="font-semibold">临时 TCP 直连</div>
-            <div className="mt-1">填写白名单 IP 和有效期后，本地数据库工具可直接连接。到期会断开已有连接并关闭入口，数据库账号密码沿用当前配置。</div>
-            {infraLocalOnly ? <div className="mt-1"><ResourceTcpConnectionStatus capability={tcpCapability} /></div> : null}
-            {resource.externalAccess?.expiresAt ? <div className="mt-1 font-mono">有效期至 {resource.externalAccess.expiresAt}</div> : null}
-            {resource.externalAccess?.allowlist && resource.externalAccess.allowlist.length > 0 ? (
-              <div className="mt-1 font-mono">
-                allowlist: {resource.externalAccess.allowlist.join(', ')}
-                {resource.externalAccess.allowlistEnforced ? ' · 网络层已执行' : ' · 等待网络层执行'}
+      {(!tcpCapability?.passportEnabled || !['MySQL','PostgreSQL','MongoDB'].includes(resource.runtime) || externalEnabled) ? (
+        <details open={externalSectionOpen} onToggle={(e) => setExternalSectionOpen(e.currentTarget.open)} className="group rounded-md border border-warn/25 bg-warn-soft/75 text-xs leading-5 text-warn">
+          <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2.5 font-semibold">
+            <span>临时公网 TCP 白名单直连 {externalEnabled ? '（当前已开启）' : '（按需临时开启）'}</span>
+            <ChevronDown className="h-3.5 w-3.5 transition-transform group-open:rotate-180" />
+          </summary>
+          <div className="grid gap-2.5 border-t border-warn/20 px-3 py-3">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="min-w-0 flex-1">
+                <div>限定 IPv4/CIDR 白名单与有效时长后开放临时直连，到期自动收回并断开连接。</div>
+                {infraLocalOnly ? <div className="mt-1"><ResourceTcpConnectionStatus capability={tcpCapability} /></div> : null}
+                {resource.externalAccess?.expiresAt ? <div className="mt-1 font-mono">有效期至 {resource.externalAccess.expiresAt}</div> : null}
+                {resource.externalAccess?.allowlist && resource.externalAccess.allowlist.length > 0 ? (
+                  <div className="mt-1 font-mono">
+                    allowlist: {resource.externalAccess.allowlist.join(', ')}
+                    {resource.externalAccess.allowlistEnforced ? ' · 网络层已执行' : ' · 等待网络层执行'}
+                  </div>
+                ) : externalEnabled && resource.externalAccess?.kind === 'tcp' ? (
+                  <div className="mt-1 font-mono">allowlist: 未限制</div>
+                ) : null}
+                {resource.externalAccess?.proxyContainerName ? (
+                  <div className="mt-1 font-mono">proxy: {resource.externalAccess.proxyContainerName}</div>
+                ) : null}
               </div>
-            ) : externalEnabled && resource.externalAccess?.kind === 'tcp' ? (
-              <div className="mt-1 font-mono">allowlist: 未限制</div>
-            ) : null}
-            {resource.externalAccess?.proxyContainerName ? (
-              <div className="mt-1 font-mono">proxy: {resource.externalAccess.proxyContainerName}</div>
-            ) : null}
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={externalBusy || !canTemporaryExternal || (!externalEnabled && infraLocalOnly && !tcpCapability?.enabled)}
+                title={!canTemporaryExternal ? resourcePermissionReason(permissions, 'external-temporary-access') : undefined}
+                onClick={() => {
+                  const allowlist = allowlistDraft
+                    .split(/[\n,]/)
+                    .map((item) => item.trim())
+                    .filter(Boolean);
+                  const ttlMinutes = Number(ttlDraft);
+                  void toggleExternal({
+                    enabled: !externalEnabled,
+                    ttlMinutes: !externalEnabled && Number.isFinite(ttlMinutes) && ttlMinutes > 0 ? ttlMinutes : undefined,
+                    allowlist,
+                  });
+                }}
+              >
+                {externalBusy ? <Loader2 className="animate-spin" /> : externalEnabled ? <PowerOff /> : <ExternalLink />}
+                {externalEnabled ? '关闭直连' : '临时开启'}
+              </Button>
+            </div>
+            <div className="grid items-start gap-3 md:grid-cols-2">
+              <label className="flex min-w-0 flex-col gap-1">
+                <span className="text-[0.6875rem] text-warn/80">有效期（分钟，1–1440）</span>
+                <input
+                  value={ttlDraft}
+                  onChange={(event) => setTtlDraft(event.target.value)}
+                  className="h-9 w-full min-w-0 rounded-md border border-warn/30 bg-background px-2 font-mono text-xs outline-none focus:border-warn"
+                  inputMode="numeric"
+                  placeholder="120"
+                  type="number" min={1} max={1440} step={1}
+                />
+              </label>
+              <label className="flex min-w-0 flex-col gap-1">
+                <span className="text-[0.6875rem] text-warn/80">IP allowlist（必填，每行一个 IPv4/CIDR）</span>
+                <textarea
+                  value={allowlistDraft}
+                  onChange={(event) => setAllowlistDraft(event.target.value)}
+                  className="h-9 min-h-9 w-full min-w-0 resize-y rounded-md border border-warn/30 bg-background px-2 py-2 font-mono text-xs outline-none focus:border-warn"
+                  placeholder="203.0.113.10/32"
+                  rows={1}
+                  spellCheck={false}
+                />
+              </label>
+            </div>
           </div>
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            disabled={externalBusy || !canTemporaryExternal || (!externalEnabled && infraLocalOnly && !tcpCapability?.enabled)}
-            title={!canTemporaryExternal ? resourcePermissionReason(permissions, 'external-temporary-access') : undefined}
-            onClick={() => {
-              const allowlist = allowlistDraft
-                .split(/[\n,]/)
-                .map((item) => item.trim())
-                .filter(Boolean);
-              const ttlMinutes = Number(ttlDraft);
-              void toggleExternal({
-                enabled: !externalEnabled,
-                ttlMinutes: !externalEnabled && Number.isFinite(ttlMinutes) && ttlMinutes > 0 ? ttlMinutes : undefined,
-                allowlist,
-              });
-            }}
-          >
-            {externalBusy ? <Loader2 className="animate-spin" /> : externalEnabled ? <PowerOff /> : <ExternalLink />}
-            {externalEnabled ? '关闭直连' : '临时开启'}
-          </Button>
-        </div>
-        <div className="grid items-start gap-3 md:grid-cols-2">
-          <label className="flex min-w-0 flex-col gap-1">
-            <span className="text-[0.6875rem] text-warn/80">有效期（分钟，开启时生效）</span>
-            <input
-              value={ttlDraft}
-              onChange={(event) => setTtlDraft(event.target.value)}
-              className="h-10 w-full min-w-0 rounded-md border border-warn/30 bg-background px-2 font-mono text-xs outline-none focus:border-warn"
-              inputMode="numeric"
-              placeholder="120"
-              type="number" min={1} max={1440} step={1}
-            />
-          </label>
-          <label className="flex min-w-0 flex-col gap-1">
-            <span className="text-[0.6875rem] text-warn/80">IP allowlist（必填，每行一个 IPv4/CIDR）</span>
-            <textarea
-              value={allowlistDraft}
-              onChange={(event) => setAllowlistDraft(event.target.value)}
-              className="h-10 min-h-10 w-full min-w-0 resize-y rounded-md border border-warn/30 bg-background px-2 py-2.5 font-mono text-xs outline-none focus:border-warn"
-              placeholder="203.0.113.10/32"
-              rows={1}
-              spellCheck={false}
-            />
-          </label>
-        </div>
-      </div> : null}
+        </details>
+      ) : null}
       {resource.kind === 'database' ? (
         <div className="rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/45 px-3 py-3 text-xs leading-5">
           <div className="mb-2 flex items-center justify-between gap-3">
@@ -6149,7 +6572,8 @@ function MongoResourceDataPanel({ resource, onWorkbenchDismiss }: { resource: Br
         return nextDatabase;
       });
     } catch (err) {
-      setDatabasesState({ status: 'error', databases: [], message: databaseFailure(err, 'mongo').summary });
+      const f = databaseFailure(err, 'mongo');
+      setDatabasesState({ status: 'error', databases: [], message: `${f.summary} ${f.recovery}`.trim() });
     }
   }, [basePath]);
 
@@ -6275,7 +6699,13 @@ function MongoResourceDataPanel({ resource, onWorkbenchDismiss }: { resource: Br
             </div>
             <div className="min-h-0 max-h-[40vh] overflow-auto p-2 lg:max-h-none lg:flex-1">
               {databasesState.status === 'error' ? (
-                <div className="px-2 py-3 text-xs leading-5 text-destructive">{databasesState.message}</div>
+                <div className="space-y-2 rounded-md border border-destructive/30 bg-destructive/10 px-2.5 py-2.5 text-xs leading-5 text-destructive">
+                  <div>{databasesState.message}</div>
+                  <Button type="button" size="sm" variant="outline" onClick={() => void loadDatabases()}>
+                    <RefreshCw />
+                    重试读取库列表
+                  </Button>
+                </div>
               ) : databasesState.databases.length > 0 ? (
                 <div className="space-y-1">
                   {databasesState.databases.map((db) => {
@@ -7526,39 +7956,38 @@ function ResourceBackupsPanel({
 
   return (
     <div className="space-y-3 text-sm">
-      <div className="rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/45 px-3 py-3">
-        <div className="flex items-center justify-between gap-3">
-          <div className="font-semibold">创建分支独立数据库</div>
+      {/* 三列并排隔离动作卡：替代原先三块纵向堆叠长框与内部开发术语草稿 */}
+      <div className="grid gap-2.5 sm:grid-cols-3">
+        <div className="flex flex-col justify-between gap-2.5 rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/40 p-3">
+          <div>
+            <div className="text-xs font-semibold text-foreground">新建分支空库</div>
+            <div className="mt-1 text-[0.6875rem] leading-4 text-muted-foreground">创建与主库完全隔离的空白数据库供本分支独立初始化与读写。</div>
+          </div>
           <Button type="button" size="sm" variant="outline" disabled={busy || resource.kind !== 'database' || !canCloneDatabase} title={!canCloneDatabase ? resourcePermissionReason(permissions, 'database-clone') : undefined} onClick={() => void onCreateCloneTask({ mode: 'empty' })}>
             {busy ? <Loader2 className="animate-spin" /> : <Database />}
-            空库
+            创建空库
           </Button>
         </div>
-        <div className="mt-1 text-xs leading-5 text-muted-foreground">
-          支持空库、从 main/prod 克隆、从备份恢复、连接已有数据库。克隆完成后写入必须与主库隔离。
-        </div>
-      </div>
-      <div className="rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/45 px-3 py-3">
-        <div className="flex items-center justify-between gap-3">
-          <div className="font-semibold">{resource.runtime === 'MySQL' ? 'MySQL 快速复制' : '备份与恢复'}</div>
+
+        <div className="flex flex-col justify-between gap-2.5 rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/40 p-3">
+          <div>
+            <div className="text-xs font-semibold text-foreground">克隆主库快照</div>
+            <div className="mt-1 text-[0.6875rem] leading-4 text-muted-foreground">从默认主分支库复制结构与基线数据，本分支写入不影响主库。</div>
+          </div>
           <Button type="button" size="sm" variant="outline" disabled={busy || resource.kind !== 'database' || !canCloneDatabase} title={!canCloneDatabase ? resourcePermissionReason(permissions, 'database-clone') : undefined} onClick={() => void onCreateCloneTask({ mode: 'clone-main' })}>
             {busy ? <Loader2 className="animate-spin" /> : <Copy />}
-            克隆 main/prod
+            克隆主库
           </Button>
         </div>
-        <div className="mt-1 text-xs leading-5 text-muted-foreground">
-          MySQL 小库走 mysqldump/mysqlpump；中型库走后台任务；大库预留 snapshot/provider clone。恢复覆盖当前库必须输入资源名确认。
-        </div>
-      </div>
-      <div className="rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/45 px-3 py-3">
-        <div className="flex items-center justify-between gap-3">
+
+        <div className="flex flex-col justify-between gap-2.5 rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/40 p-3">
           <div>
-            <div className="font-semibold">连接已有数据库</div>
-            <div className="mt-1 text-xs leading-5 text-muted-foreground">把外部数据库连接串写入当前分支 scope，不修改主库；管理员操作会进入审计。</div>
+            <div className="text-xs font-semibold text-foreground">接入外部数据库</div>
+            <div className="mt-1 text-[0.6875rem] leading-4 text-muted-foreground">将已有外部库连接串仅绑定到当前分支作用域，操作计入审计。</div>
           </div>
           <Button type="button" size="sm" variant="outline" disabled={busy || resource.kind !== 'database' || !canConnectExisting} title={!canConnectExisting ? resourcePermissionReason(permissions, 'database-connect-existing') : undefined} onClick={() => void connectExistingDatabase()}>
             {busy ? <Loader2 className="animate-spin" /> : <ExternalLink />}
-            连接已有
+            接入外部库
           </Button>
         </div>
       </div>
@@ -7632,15 +8061,51 @@ function ResourceBackupsPanel({
   );
 }
 
-function ResourceVariablesPanel({ resource }: { resource: BranchResource }): JSX.Element {
+function ResourceVariablesPanel({
+  resource,
+  onCopy,
+  onOpenConfigVariables,
+}: {
+  resource: BranchResource;
+  onCopy: (value: string) => Promise<void>;
+  onOpenConfigVariables?: () => void;
+}): JSX.Element {
+  if (resource.envKeys.length === 0) {
+    return (
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/35 px-4 py-3 text-xs text-muted-foreground">
+        <span>该资源未单独声明固定注入键，消费服务通过项目或分支环境变量连接此实例。</span>
+        {onOpenConfigVariables ? (
+          <Button type="button" size="sm" variant="outline" onClick={onOpenConfigVariables}>
+            查看分支生效变量
+          </Button>
+        ) : null}
+      </div>
+    );
+  }
   return (
-    <div className="grid gap-2">
-      {(resource.envKeys.length > 0 ? resource.envKeys : ['RESOURCE_HOST', 'RESOURCE_PORT']).map((key) => (
-        <div key={key} className="flex items-center justify-between gap-3 rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/45 px-3 py-2">
-          <code className="font-mono text-xs">{key}</code>
-          <span className="text-xs text-muted-foreground">可注入依赖应用</span>
-        </div>
-      ))}
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+        <span>以下变量键供依赖服务读取连接配置（点击可复制键名）：</span>
+        {onOpenConfigVariables ? (
+          <button type="button" onClick={onOpenConfigVariables} className="font-medium text-primary hover:underline">
+            前往「配置 → 生效变量」查看实际生效值
+          </button>
+        ) : null}
+      </div>
+      <div className="grid gap-2 sm:grid-cols-2">
+        {resource.envKeys.map((key) => (
+          <button
+            key={key}
+            type="button"
+            onClick={() => void onCopy(key)}
+            className="flex items-center justify-between gap-2 rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/45 px-3 py-2 text-left transition-colors hover:border-primary/40 hover:bg-[hsl(var(--surface-sunken))]"
+            title={`点击复制变量名 ${key}`}
+          >
+            <code className="min-w-0 truncate font-mono text-xs font-semibold text-foreground">{key}</code>
+            <Copy className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+          </button>
+        ))}
+      </div>
     </div>
   );
 }
@@ -7722,18 +8187,18 @@ function ResourceMetricsPanel({ resource }: { resource: BranchResource }): JSX.E
           <RefreshCw />刷新
         </Button>
       </div>
-      <div className="grid grid-cols-2 gap-2">
-        {metrics.map((metric) => (
-          <div key={metric.label} className="rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/45 px-3 py-3">
-            <div className="text-xs text-muted-foreground">{metric.label}</div>
-            <div className="mt-1 font-mono text-sm">{metric.value}</div>
-            {'sub' in metric && metric.sub ? <div className="mt-0.5 text-[0.625rem] text-muted-foreground">{metric.sub}</div> : null}
-          </div>
-        ))}
-      </div>
       <div className="grid gap-3 md:grid-cols-2">
         <MetricBar label="CPU" value={stats.cpuPercent} unit="%" max={100} />
         <MetricBar label="内存" value={stats.memPercent} unit="%" max={100} sub={`${formatBytes(stats.memUsedBytes)} / ${formatBytes(stats.memLimitBytes)}`} />
+      </div>
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        {metrics.map((metric) => (
+          <div key={metric.label} className="rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/45 px-3 py-2.5">
+            <div className="text-[0.6875rem] text-muted-foreground">{metric.label}</div>
+            <div className="mt-0.5 font-mono text-xs font-semibold text-foreground">{metric.value}</div>
+            {'sub' in metric && metric.sub ? <div className="mt-0.5 text-[0.625rem] text-muted-foreground">{metric.sub}</div> : null}
+          </div>
+        ))}
       </div>
     </div>
   );
@@ -8008,6 +8473,9 @@ export function ServiceLogsPanel({
   query = '',
   replica,
   issueSeed,
+  onRedeployService,
+  redeployBusy = false,
+  onOpenServiceRuntime,
 }: {
   service: ServiceState | null;
   state: ServiceLogsState;
@@ -8016,6 +8484,10 @@ export function ServiceLogsPanel({
   replica?: { pid: string; memberId: string };
   /** 从异常卡片或失败诊断一键跳入时，自动激活「仅看异常」 */
   issueSeed?: { nonce: number; enabled: boolean };
+  /** 日志终端就地单服务重新部署，看完报错无需跨页签找按钮 */
+  onRedeployService?: (profileId: string) => void;
+  redeployBusy?: boolean;
+  onOpenServiceRuntime?: (profileId: string) => void;
 }): JSX.Element {
   const logs = state.status === 'ok' ? (state.logs || '') : '';
   const isCurrent = service && state.profileId === service.profileId;
@@ -8142,6 +8614,30 @@ export function ServiceLogsPanel({
                     <ArrowDownToLine className="h-3 w-3" />
                     跳至最新
                   </button>
+                  {onRedeployService && service.profileId ? (
+                    <button
+                      type="button"
+                      disabled={redeployBusy}
+                      onClick={() => onRedeployService(service.profileId)}
+                      className="inline-flex h-6 items-center gap-1 rounded border border-primary/40 bg-primary/10 px-2 text-[0.6875rem] font-semibold text-primary transition-colors hover:bg-primary/20 disabled:cursor-not-allowed disabled:opacity-50"
+                      title={`就地重新部署 ${service.profileId} 容器并在完成后自动刷新当前日志`}
+                      data-testid="redeploy-current-log-service"
+                    >
+                      {redeployBusy ? <Loader2 className="h-3 w-3 animate-spin" /> : <RotateCw className="h-3 w-3" />}
+                      {redeployBusy ? '正在重部署…' : '重部署此容器'}
+                    </button>
+                  ) : null}
+                  {onOpenServiceRuntime && service.profileId ? (
+                    <button
+                      type="button"
+                      onClick={() => onOpenServiceRuntime(service.profileId)}
+                      className="inline-flex h-6 items-center gap-1 rounded border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-raised))] px-2 text-[0.6875rem] font-medium text-foreground/75 transition-colors hover:border-[hsl(var(--hairline-strong))] hover:text-foreground"
+                      title={`前往架构与副本页调整 ${service.profileId} 的启动命令、端口或副本数`}
+                    >
+                      <Wrench className="h-3 w-3" />
+                      运行参数
+                    </button>
+                  ) : null}
                 </>
               )}
             </span>
@@ -8397,6 +8893,7 @@ export function VariablesPanel({
   onToast: (message: string) => void;
 }): JSX.Element {
   const [sourceFilter, setSourceFilter] = useState<'all' | 'branch' | 'project' | 'global' | 'mirror' | 'cds'>('all');
+  const [groupByPrefix, setGroupByPrefix] = useState(true);
   if (state.status === 'idle' || state.status === 'loading') {
     return <ContentLoading label="读取生效环境变量" variant="table" />;
   }
@@ -8505,23 +9002,132 @@ export function VariablesPanel({
           />
         </div>
       ) : null}
-      <div className="border-b border-[hsl(var(--hairline))] px-4 py-2">
-        <div className="relative">
+      <div className="flex flex-wrap items-center gap-2 border-b border-[hsl(var(--hairline))] px-4 py-2">
+        <div className="relative min-w-0 flex-1">
           <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
           <input
             type="text"
             value={query}
             onChange={(e) => onQuery(e.target.value)}
-            placeholder="过滤 key…"
-            className="h-8 w-full rounded-md border border-input bg-background pl-8 pr-3 text-sm outline-none ring-offset-background focus-visible:ring-2 focus-visible:ring-ring"
+            placeholder="搜索变量名或前缀（如 LlmGateway / CDS / Connection）…"
+            className="h-8 w-full rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/35 pl-8 pr-3 text-xs font-medium outline-none focus:border-primary"
             spellCheck={false}
           />
         </div>
+        {data.variables.length >= 10 ? (
+          <div
+            className="inline-flex h-8 shrink-0 items-center gap-0.5 rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/55 p-0.5 text-xs"
+            role="group"
+            aria-label="环境变量分组显示模式"
+            data-testid="env-group-toggle"
+          >
+            <button
+              type="button"
+              aria-pressed={groupByPrefix}
+              onClick={() => setGroupByPrefix(true)}
+              className={`inline-flex h-7 items-center rounded px-2.5 font-medium transition-colors ${
+                groupByPrefix
+                  ? 'bg-[hsl(var(--surface-raised))] font-semibold text-foreground shadow-sm'
+                  : 'text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              按域分组
+            </button>
+            <button
+              type="button"
+              aria-pressed={!groupByPrefix}
+              onClick={() => setGroupByPrefix(false)}
+              className={`inline-flex h-7 items-center rounded px-2.5 font-medium transition-colors ${
+                !groupByPrefix
+                  ? 'bg-[hsl(var(--surface-raised))] font-semibold text-foreground shadow-sm'
+                  : 'text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              平铺全部
+            </button>
+          </div>
+        ) : null}
       </div>
 
       {filtered.length === 0 ? (
         <div className="px-4 py-6 text-center text-sm text-muted-foreground">
           {data.total === 0 ? '没有任何变量(连 CDS_HOST 都没?这不太正常,联系管理员)' : '没有匹配的 key'}
+        </div>
+      ) : groupByPrefix && data.variables.length >= 10 && !query.trim() && sourceFilter === 'all' ? (
+        <div className="max-h-[34rem] divide-y divide-[hsl(var(--hairline))] overflow-y-auto">
+          {(() => {
+            const bucketMap = new Map<string, EffectiveEnvVar[]>();
+            for (const v of filtered) {
+              const dblIdx = v.key.indexOf('__');
+              const sglIdx = v.key.indexOf('_');
+              const prefix = dblIdx > 0
+                ? v.key.slice(0, dblIdx)
+                : sglIdx > 0
+                  ? v.key.slice(0, sglIdx)
+                  : '通用与根变量';
+              const arr = bucketMap.get(prefix);
+              if (arr) arr.push(v);
+              else bucketMap.set(prefix, [v]);
+            }
+            // 单元素零散前缀合并进「通用与根变量」，避免碎成几十个 1 条的组（分支覆盖项除外，优先单列突出）
+            const finalGroups: Array<{ prefix: string; items: EffectiveEnvVar[]; overrideCount: number }> = [];
+            const miscItems: EffectiveEnvVar[] = [];
+            for (const [prefix, items] of bucketMap.entries()) {
+              const overrideCount = items.filter((i) => i.source === 'branch').length;
+              if (prefix === '通用与根变量' || (items.length === 1 && overrideCount === 0)) {
+                miscItems.push(...items);
+              } else {
+                finalGroups.push({ prefix, items, overrideCount });
+              }
+            }
+            if (miscItems.length > 0) {
+              finalGroups.push({
+                prefix: '通用与其他变量',
+                items: miscItems,
+                overrideCount: miscItems.filter((i) => i.source === 'branch').length,
+              });
+            }
+            finalGroups.sort((a, b) => {
+              if ((b.overrideCount > 0 ? 1 : 0) !== (a.overrideCount > 0 ? 1 : 0)) {
+                return (b.overrideCount > 0 ? 1 : 0) - (a.overrideCount > 0 ? 1 : 0);
+              }
+              if (a.prefix === 'CDS') return 1;
+              if (b.prefix === 'CDS') return -1;
+              return b.items.length - a.items.length;
+            });
+            return finalGroups.map((group, idx) => (
+              <details key={group.prefix} open={group.overrideCount > 0 || idx < 2} className="group">
+                <summary className="flex cursor-pointer list-none items-center justify-between gap-2 bg-[hsl(var(--surface-sunken))]/30 px-4 py-2 text-xs transition-colors hover:bg-[hsl(var(--surface-sunken))]/60">
+                  <div className="flex items-center gap-2">
+                    <ChevronDown className="h-3.5 w-3.5 text-muted-foreground transition-transform -rotate-90 group-open:rotate-0" />
+                    <span className="font-mono font-semibold text-foreground">{group.prefix}</span>
+                    <span className="rounded border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-raised))] px-1.5 py-0.5 font-mono text-[0.625rem] text-muted-foreground">
+                      {group.items.length} 项
+                    </span>
+                    {group.overrideCount > 0 ? (
+                      <span className="rounded border border-warn/40 bg-warn-soft px-1.5 py-0.5 text-[0.625rem] font-semibold text-warn">
+                        {group.overrideCount} 项本分支覆盖
+                      </span>
+                    ) : null}
+                  </div>
+                  <span className="text-[0.6875rem] text-muted-foreground group-open:hidden">点击展开</span>
+                </summary>
+                <ul className="divide-y divide-[hsl(var(--hairline))]/60 border-t border-[hsl(var(--hairline))]/60">
+                  {group.items.map((v) => (
+                    <EnvRow
+                      key={v.key}
+                      canRevealSecrets={canManageConsole}
+                      entry={v}
+                      revealedPlain={revealedValues.get(v.key)}
+                      onToggleReveal={() => { void onToggleReveal(v.key); }}
+                      onCopySecret={() => { void onCopySecret(v.key); }}
+                      onToast={onToast}
+                    />
+                  ))}
+                </ul>
+              </details>
+            ));
+          })()}
         </div>
       ) : (
         <ul className="max-h-[34rem] divide-y divide-[hsl(var(--hairline))] overflow-y-auto">
@@ -8589,14 +9195,21 @@ function EnvRow({
     ? maskedEnvValue(entry, !entry.isSecret)
     : displayValue;
   return (
-    <li className="flex items-center gap-3 px-4 py-2 text-sm transition-colors hover:bg-[hsl(var(--surface-sunken))]/35">
+    <li className="flex items-center gap-2.5 px-4 py-1.5 text-sm transition-colors hover:bg-[hsl(var(--surface-sunken))]/35">
       <span className={`inline-flex h-5 shrink-0 items-center rounded-md border px-1.5 text-[0.625rem] font-medium ${envSourceClass(entry.source)}`}>
         {entry.source === 'branch' ? <AlertCircle className="mr-1 h-3 w-3" aria-hidden /> : null}
         {envSourceLabel(entry.source)}
       </span>
-      <span className="min-w-0 max-w-[35%] shrink-0 truncate font-mono text-xs font-semibold text-foreground" title={entry.key}>
+      <button
+        type="button"
+        onClick={() => {
+          void copyTextToClipboard(entry.key).then(() => onToast?.(`已复制变量名 ${entry.key}`));
+        }}
+        className="min-w-0 max-w-[44%] shrink-0 truncate text-left font-mono text-xs font-semibold text-foreground transition-colors hover:text-primary"
+        title={`点击复制变量名：${entry.key}`}
+      >
         {entry.key}
-      </span>
+      </button>
       <span
         className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground"
         title={effectiveIsSecret && !isRevealed ? (canRevealSecrets ? '点击右侧眼睛查看真实值' : '敏感值仅系统所有者可查看') : safeDisplayValue}
@@ -8810,7 +9423,7 @@ export function SettingsPanel({
                     </div>
                   </div>
                   <select
-                    className="h-9 min-w-[10.625rem] rounded-md border border-input bg-background px-3 text-sm"
+                    className="h-8 min-w-[9.5rem] rounded-md border border-[hsl(var(--hairline-strong))] bg-[hsl(var(--surface-raised))] px-2.5 text-xs font-medium text-foreground"
                     value={activeMode}
                     onChange={(event) => { if (canManageConsole) onSetProfileDeployMode(profile, event.target.value); }}
                     disabled={!canManageConsole || entries.length === 0 || modeSavingProfileId === profile.profileId}
@@ -8824,7 +9437,7 @@ export function SettingsPanel({
                     ))}
                   </select>
                   <select
-                    className="h-9 min-w-[11.875rem] rounded-md border border-input bg-background px-3 text-sm"
+                    className="h-8 min-w-[11rem] rounded-md border border-[hsl(var(--hairline-strong))] bg-[hsl(var(--surface-raised))] px-2.5 text-xs font-medium text-foreground"
                     value={dbScopeOverride ?? ''}
                     onChange={(event) => { if (canManageConsole) onSetProfileDbScope(profile, event.target.value as '' | 'shared' | 'per-branch'); }}
                     disabled={!canManageConsole || modeSavingProfileId === profile.profileId}

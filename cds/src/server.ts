@@ -137,6 +137,7 @@ import { ControlTraffic, SignalSampler } from './services/ops-signals.js';
 import { OpsHistory } from './services/ops-history.js';
 import { ExperienceArchive } from './services/experience-archive.js';
 import { ReadinessMonitor, RouteProbeTiming, expectedSpaPaths, probeRouteHttp, type RouteCheck } from './services/readiness-monitor.js';
+import { OperationSlotsBusyError } from './services/isolated-shell-executor.js';
 import { createDashboardEntry } from './services/dashboard-entry.js';
 import { createCdsSystemDiagnosticsRouter } from './routes/cds-system-diagnostics.js';
 import { sseConnectionTrackerMiddleware, timeMainThreadSection } from './services/main-thread-diagnostics.js';
@@ -2132,21 +2133,37 @@ export function projectKeyAllowsRequest(
     if (!/^\/agent-keys(?:\/|$)/.test(suffix)) return true;
   }
   if (/^\/design(?:\/|$)/.test(suffix)) {
-    if (!key.designAccess) return false;
     const route = '/api/projects/:projectId/design';
     const path = normalizedDesignPath(url);
-    return read && (path === route || path === `${route}/intake` || path === `${route}/diff` || path === `${route}/installed`
-      || path === `${route}/artifacts/:artifactId` || path === `${route}/boards` || path === `${route}/boards/:boardId`
-      || path === `${route}/boards/:boardId/export`)
-      || ((key.designAccess === 'feedback' || key.designAccess === 'publish') && method === 'POST'
-        && (path === `${route}/feedback` || path === `${route}/feedback/attachments` || path === `${route}/boards/:boardId/frames/:frameId/decide`))
-      || (key.designAccess === 'publish' && (
-        (method === 'POST' && (path === `${route}/packages` || path === `${route}/frameworks/publish` || path === `${route}/handoff/check`
-          || path === `${route}/acceptance/recheck` || path === `${route}/boards` || path === `${route}/boards/:boardId/frames`
-          || path === `${route}/boards-mcp` || path === `${route}/boards/:boardId/shares`))
+    const isBoardRoute = Boolean(
+      path && (
+        path === `${route}/boards-mcp`
+        || path === `${route}/boards`
+        || path === `${route}/boards/:boardId`
+        || path === `${route}/boards/:boardId/export`
+        || path === `${route}/boards/:boardId/frames`
+        || path === `${route}/boards/:boardId/frames/:frameId/decide`
+        || path === `${route}/boards/:boardId/shares`
+        || path === `${route}/boards/:boardId/shares/:shareId`
+      ),
+    );
+    // 自由画板（BRD-*）免申请 design-publish 权限：任何有效的项目级凭据（含普通项目 rw/admin、规划或任意设计权限）均可直接访问与管理自有画板；正式设计稿（DSN-*）仍严格要求 designAccess。
+    if (isBoardRoute && (Boolean(key.designAccess) || Boolean(key.planningAccess) || hasProjectAccess || legacy)) {
+      return (read && (path === `${route}/boards` || path === `${route}/boards/:boardId` || path === `${route}/boards/:boardId/export`))
+        || (method === 'POST' && (path === `${route}/boards-mcp` || path === `${route}/boards`
+          || path === `${route}/boards/:boardId/frames` || path === `${route}/boards/:boardId/frames/:frameId/decide`
+          || path === `${route}/boards/:boardId/shares`))
         || ((method === 'PUT' || method === 'DELETE') && path === `${route}/boards/:boardId`)
-        || (method === 'DELETE' && path === `${route}/boards/:boardId/shares/:shareId`)
-      ));
+        || (method === 'DELETE' && path === `${route}/boards/:boardId/shares/:shareId`);
+    }
+    if (!key.designAccess) return false;
+    return read && (path === route || path === `${route}/intake` || path === `${route}/diff` || path === `${route}/installed`
+      || path === `${route}/artifacts/:artifactId`)
+      || ((key.designAccess === 'feedback' || key.designAccess === 'publish') && method === 'POST'
+        && (path === `${route}/feedback` || path === `${route}/feedback/attachments`))
+      || (key.designAccess === 'publish' && method === 'POST'
+        && (path === `${route}/packages` || path === `${route}/frameworks/publish` || path === `${route}/handoff/check`
+          || path === `${route}/acceptance/recheck`));
   }
   if (/^\/planning(?:\/|$)/.test(suffix)) {
     const path = normalizedPlanningPath(url);
@@ -4925,9 +4942,18 @@ export function createServer(deps: ServerDeps): express.Express {
     }
     const repoRoot = deps.config.repoRoot;
     const degradedReasons: string[] = [];
-    const safeExec = async (cmd: string, fallback = ''): Promise<string> => {
+    type LocalStatusRead = 'git rev-parse --abbrev-ref HEAD' | 'git symbolic-ref --quiet --short refs/remotes/origin/HEAD'
+      | 'git rev-parse --short HEAD' | 'git log -1 --format=%cI HEAD';
+    const safeExec = async (cmd: LocalStatusRead, fallback = ''): Promise<string> => {
       try {
-        const r = await deps.shell.exec(cmd, { cwd: repoRoot, timeout: 3000 });
+        const started = performance.now();
+        const r = await deps.shell.exec(cmd, { cwd: repoRoot, timeout: 3000 }).catch(error => {
+          // 仅当操作池明确拒绝派发时，允许固定的本机读命令使用普通观察槽。
+          // 不占部署核对和清理预留，不重试已执行的命令，不用旧缓存代替当前版本。
+          const remaining = Math.floor(3000 - (performance.now() - started));
+          if (!(error instanceof OperationSlotsBusyError) || remaining < 1) throw error;
+          return deps.shell.exec(cmd, { cwd: repoRoot, timeout: remaining, executionLane: 'observation' });
+        });
         if (r.exitCode !== 0) {
           degradedReasons.push(`${cmd.slice(0, 40)} exit=${r.exitCode}`);
           return fallback;
@@ -6471,8 +6497,31 @@ export function createServer(deps: ServerDeps): express.Express {
       }
       const actor = resolveEngineeringPlanningAccess(req, deps.stateService, projectId, 'design');
       const user = (req as express.Request & { cdsUser?: CdsUser }).cdsUser;
-      return actor ? { ...actor, steward: actor.kind === 'human' && isHumanSystemOwner(req),
-        feedbackSupplement: actor.kind === 'human' && user?.isAdministrator === true } : null;
+      if (actor) {
+        return { ...actor, steward: actor.kind === 'human' && isHumanSystemOwner(req),
+          feedbackSupplement: actor.kind === 'human' && user?.isAdministrator === true };
+      }
+      // 自由画板免申请 design-publish 权限：未配置 designAccess 的常规项目级凭据在 /boards* 与 /boards-mcp 上自动获得 read 身份（足够创建与维护自有画板，无法发布正式设计稿或转正式需求）。
+      const normPath = normalizedDesignPath(req.originalUrl);
+      const isBoardEndpoint = Boolean(
+        normPath && (normPath === '/api/projects/:projectId/design/boards-mcp'
+          || normPath.startsWith('/api/projects/:projectId/design/boards')),
+      );
+      const projKey = (req as express.Request & { cdsProjectKey?: { projectId: string; keyId: string } }).cdsProjectKey;
+      const project = deps.stateService.getProject(projectId);
+      if (isBoardEndpoint && projKey && projKey.projectId === projectId && project && !project.mirror) {
+        const keyAllowed =
+          dtsCredentialAllowed(deps.stateService, { kind: 'project-key', id: projKey.keyId }, projectId, 'project')
+          || dtsCredentialAllowed(deps.stateService, { kind: 'project-key', id: projKey.keyId }, projectId, 'planning');
+        if (keyAllowed) {
+          const credential = deps.stateService.getAgentKeys(projectId).find(item => item.id === projKey.keyId);
+          if (credential) {
+            const author = designProjectKeyAuthor(credential);
+            return { kind: 'agent', id: author.id, label: author.label, permissions: ['read'] };
+          }
+        }
+      }
+      return null;
     },
   }));
   // 免登录只读签名分享与飞书/外部文档嵌入入口 `/b/:token`（不携带管理台会话，允许跨源 iframe 嵌入）

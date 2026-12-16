@@ -120,7 +120,7 @@ describe('同实例四入口维护准入与真实请求完成条件', { timeout:
       if (cmd === 'git rev-parse HEAD') return ok(fullWorkflow ? sha : 'invalid');
       if (cmd === "git ls-remote --exit-code --refs origin 'refs/heads/main'") return ok(`${sha}\trefs/heads/main\n`);
       if (cmd.startsWith('git rev-parse origin/') || cmd.includes('--verify --quiet origin/') || cmd.includes('--verify --quiet refs/remotes/origin/')) return ok(sha);
-      if (cmd.startsWith('git diff --name-only')) return ok('cds/package.json');
+      if (cmd.startsWith('git diff --name-only')) return ok('cds/package.json\0');
       if (cmd === 'node scripts/build-dist-esbuild.mjs') {
         fs.mkdirSync(path.join(root, 'cds/dist.next'), { recursive: true });
         fs.writeFileSync(path.join(root, 'cds/dist.next/index.js'), 'new backend');
@@ -618,7 +618,7 @@ describe('同实例四入口维护准入与真实请求完成条件', { timeout:
     expect((await post('self-update-dry-run')).status).toBe(200);
   });
 
-  it.each(['valid', 'web-button', 'revoked', 'drift', 'late-release', 'reset-failed'] as const)(
+  it.each(['valid', 'web-button', 'layout', 'revoked', 'drift', 'late-release', 'reset-failed'] as const)(
     '并行前端更新保留独立项目构建并在切换前复核 (%s)', async mode => {
       fullWorkflow = true;
       vi.stubEnv('CDS_SELFUPDATE_PREBUILT', '1');
@@ -646,6 +646,12 @@ describe('同实例四入口维护准入与真实请求完成条件', { timeout:
         fs.mkdirSync(path.join(root, 'cds/tests/web'), { recursive: true });
         fs.writeFileSync(path.join(root, 'cds/tests/web/page.test.ts'), 'test');
         fs.writeFileSync(path.join(root, 'changelogs/2026-12-16_cds-web.md'), 'changes');
+        if (mode === 'layout') {
+          fs.mkdirSync(path.join(root, 'cds/scripts/fixtures'), { recursive: true });
+          fs.writeFileSync(path.join(root, 'cds/scripts/mobile-layout-smoke.mjs'), 'check');
+          fs.writeFileSync(path.join(root, 'cds/scripts/fixtures/mobile-layout-fixtures.mjs'), 'fixture');
+          git('add', 'cds/scripts');
+        }
         git('add', 'cds/tests/web', 'changelogs');
         git('commit', '-qam', 'web');
         const target = git('rev-parse', 'HEAD');
@@ -698,7 +704,7 @@ describe('同实例四入口维护准入与真实请求完成条件', { timeout:
             return args[1].startsWith('git reset --keep ') ? { ...response, exitCode: 1 } : response;
           });
         }
-        const success = mode === 'valid' || mode === 'web-button';
+        const success = mode === 'valid' || mode === 'web-button' || mode === 'layout';
         const { scheduledDelay } = observeRestartTimers(DRAIN_POLL_MS);
         const waiting = scheduledDelay(DRAIN_POLL_MS);
         const reply = await Promise.race([
@@ -1039,7 +1045,7 @@ describe('同实例四入口维护准入与真实请求完成条件', { timeout:
         rollingBack.resolve(); await rollback.promise; return result;
       }
       // analyzer将后端应用路径归入hotReloadablePaths，不命中RESTART_PATTERNS或web-only。
-      if (cmd.startsWith('git diff --name-only')) return ok('cds/src/routes/branches.ts');
+      if (cmd.startsWith('git diff --name-only')) return ok('cds/src/routes/branches.ts\0');
       if (cmd !== build && cmd !== tsc) return result;
       dispatched.push({ cmd, options });
       if (cmd === build) {
@@ -1150,7 +1156,7 @@ describe('同实例四入口维护准入与真实请求完成条件', { timeout:
     fs.writeFileSync(path.join(web, 'dist/index.html'), '<script src="/app.js"></script>');
     fs.writeFileSync(path.join(web, 'dist/app.js'), 'previous');
     transport = async (cmd, _options, result) => {
-      if (cmd.startsWith('git diff --name-only')) return ok(changed ? 'cds/src/shared/instance-catalog.ts' : 'cds/exec_cds.sh');
+      if (cmd.startsWith('git diff --name-only')) return ok(changed ? 'cds/src/shared/instance-catalog.ts\0' : 'cds/exec_cds.sh\0');
       if (cmd.startsWith('git ls-tree ')) return ok(tree(changed ? 'd' : 'b'));
       if (cmd === WEB_DIST_BUILD_COMMAND) {
         const next = path.join(web, 'dist.next');
@@ -1196,7 +1202,13 @@ describe('同实例四入口维护准入与真实请求完成条件', { timeout:
       const cmd = raw.replace(/^timeout -k 2s \d+s /, '');
       if (cmd.startsWith('git reset --hard ')) resetDone = true;
       if (mode.startsWith('host-') && cmd === 'git rev-parse HEAD' && !resetDone) return ok('b'.repeat(40));
-      if (cmd.startsWith('git diff --name-only')) return ok('cds/web/src/App.tsx');
+      if (cmd.startsWith('git diff --name-only')) {
+        expect(cmd).toContain('--no-renames');
+        expect(cmd).toContain(' -z ');
+        const paths = mode === 'hit' ? ['cds/web/src/App.tsx', 'cds/scripts/mobile-layout-smoke.mjs',
+          'cds/scripts/fixtures/mobile-layout-fixtures.mjs'] : ['cds/web/src/App.tsx'];
+        return ok(paths.join('\0') + '\0');
+      }
       if (cmd.includes('docker pull ') && mode === 'unavailable') return { ...ok(), exitCode: 124 };
       if (cmd.startsWith('docker create ')) { created = true; return ok('c'.repeat(64)); }
       if (created && mode === 'cleanup-unconfirmed' && cmd.startsWith('docker rm -f ')) return { ...ok(), exitCode: 124 };

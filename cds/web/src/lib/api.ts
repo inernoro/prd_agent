@@ -92,6 +92,13 @@ function looksTransient(res: Response, parsed: unknown, requestId?: string): boo
   return hasNoReadableError(parsed);
 }
 
+// 只重读列表的只读快照。不能扩大到 live、fresh 或隐式触发远端同步的 GET。
+function isListSnapshot(path: string): boolean {
+  return path === '/api/projects?view=cards'
+    || /^\/api\/projects\/[a-zA-Z0-9_-]+\?view=branch-list$/.test(path)
+    || /^\/api\/branches\?project=[a-zA-Z0-9_-]+&view=cards&live=false&fresh=0$/.test(path);
+}
+
 export async function apiRequest<T = unknown>(
   path: string,
   options: ApiOptions = {}
@@ -106,10 +113,18 @@ export async function apiRequest<T = unknown>(
   if (result.res.ok) return result.parsed as T;
 
   // ── transient 自动静默重试 ──
-  if (allowRetry && looksTransient(result.res, result.parsed, result.requestId)) {
+  // 网关可能附带一段非空文本。首屏没有可用快照时，沿用一次同地址重试的预算。
+  // 保留带请求号、结构化诊断或明确等待要求的失败，不把它改写成另一入口的结果。
+  const listRead = method === 'GET' && isListSnapshot(rawUrl);
+  const listGateway = listRead && [502, 503, 504].includes(result.res.status);
+  const retryable = listGateway
+    ? !result.requestId && !result.res.headers.has('retry-after') && typeof result.parsed === 'string'
+    : looksTransient(result.res, result.parsed, result.requestId);
+  if (allowRetry && retryable) {
     // eslint-disable-next-line no-console
     console.warn('[apiRequest transient retry]', method, url, `HTTP ${result.res.status}`);
     await new Promise((r) => setTimeout(r, 500));
+    signal?.throwIfAborted();
     // 重试可能明确返回拒绝、诊断或请求号。后续判断与展示都以最终响应为准。
     result = await fetchAndParse(url, init);
     if (result.res.ok) return result.parsed as T;
@@ -118,6 +133,7 @@ export async function apiRequest<T = unknown>(
   const retryUrl = alternateApiUrl(rawUrl, url);
   const shouldRetryAlternate =
     allowRetry && method === 'GET' &&
+    !(listRead && (listGateway || result.res.status === 429 || result.res.headers.has('retry-after'))) &&
     Boolean(retryUrl) &&
     result.res.status !== 401 && result.res.status !== 403 &&
     !result.requestId &&
