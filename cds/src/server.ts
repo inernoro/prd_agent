@@ -3626,7 +3626,9 @@ export function createServer(deps: ServerDeps): express.Express {
       return;
     }
     if (serveMemberWidget(req, res, clusterIdentity, deps.stateService, deploymentRunService, deps.getPublishedRoutes)) return;
+    // Only a replay matched by the process-local operation gate has already been admitted.
     if (clusterIdentity.getConfig()?.role !== 'member'
+      || pendingReplayGate.isTrusted(req)
       || isPublicAccessRequestRoute(req.method, req.path)
       || req.path === '/' || req.path === '/healthz' || req.path === '/api/instance-mode'
       || /\.(?:css|js|ico|png|svg|woff2?|map)$/i.test(req.path)
@@ -4680,6 +4682,10 @@ export function createServer(deps: ServerDeps): express.Express {
 
   app.get('/api/cluster/identity/status', (req, res) => {
     const status = clusterIdentity.status();
+    const context = trustedClusterIdentity(req);
+    if (context?.unavailableProjects && (context.user?.isSystemOwner || context.aiSession?.id === 'static')) {
+      Object.assign(status, { unavailableProjects: context.unavailableProjects });
+    }
     const projectId = (req as express.Request & { cdsProjectKey?: { projectId: string } }).cdsProjectKey?.projectId;
     if (projectId && 'members' in status && status.members) {
       status.members = status.members.map(m => ({ ...m, projects: Object.fromEntries(Object.entries(m.projects).filter(([id]) => id === projectId)) }));

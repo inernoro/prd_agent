@@ -5,6 +5,7 @@ import path from 'node:path';
 import http from 'node:http';
 import express from 'express';
 import { protectHostedSsoControlBrowser } from '../../src/routes/hosted-sso.js';
+import vm from 'node:vm';
 import { createHash, randomUUID } from 'node:crypto';
 import { createServer } from '../../src/server.js';
 import { ClusterIdentityService, parseClusterIdentityConfig } from '../../src/services/cluster-identity.js';
@@ -14,6 +15,8 @@ import { branchEvents } from '../../src/services/branch-events.js';
 import type { RouteRecord } from '../../src/forwarder/types.js';
 import { MockShellExecutor } from '../../src/services/shell-executor.js';
 import { WorktreeService } from '../../src/services/worktree.js';
+import { BranchOperationCoordinator, pendingDeployBody, pendingDeployRoute } from '../../src/services/branch-operation-coordinator.js';
+import { internalPendingReplayAuth } from '../../src/services/internal-pending-replay-auth.js';
 import { flushAllJsonStateStores } from '../../src/infra/state-store/json-backing-store.js';
 import type { CdsConfig, Project } from '../../src/types.js';
 import type { ServerEventLogSink, ServerEventRecord } from '../../src/services/server-event-log-store.js';
@@ -40,15 +43,16 @@ async function node(name: string, username: string, password: string) {
       .filter(row => !filter?.requestId || row.requestId === filter.requestId).slice(-(filter?.limit || 200)) : [],
   };
   const shell = new MockShellExecutor();
+  const coordinator = new BranchOperationCoordinator();
   const config: CdsConfig = { repoRoot: dir, worktreeBase: path.join(dir, 'worktrees'), masterPort: 9900, workerPort: 5500,
     dockerNetwork: 'fixture', portStart: 10001, sharedEnv: {}, jwt: { secret: 'fixture', issuer: 'fixture' }, mode: 'standalone', executorPort: 9901 };
   const routes: RouteRecord[] = [];
-  const app = createServer({ stateService: state, shell, config, serverEventLogStore: sink, getPublishedRoutes: () => routes,
+  const app = createServer({ stateService: state, shell, config, serverEventLogStore: sink, branchOperationCoordinator: coordinator, getPublishedRoutes: () => routes,
     worktreeService: new WorktreeService(shell, dir), containerService: {} as any,
     proxyService: { getProxyLog: () => [], setOnProxyLog() {}, handleSwitchFromExpress() {} } as any, bridgeService: {} as any });
   const server = http.createServer(app);
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve)); servers.push(server);
-  return { state, app, server, dir, sink, eventFile, routes, url: `http://127.0.0.1:${(server.address() as { port: number }).port}` };
+  return { state, app, server, dir, sink, eventFile, routes, coordinator, url: `http://127.0.0.1:${(server.address() as { port: number }).port}` };
 }
 async function request(n: Node, route: string, key?: string, method = 'GET', body?: unknown, cookie?: string, accept = 'application/json') {
   const response = await fetch(n.url + route, { method, redirect: 'manual', headers: { Accept: accept,
@@ -88,6 +92,8 @@ describe('cluster identity through two real HTTP control planes', () => {
   });
   afterEach(async () => {
     for (const s of servers) if (s.listening) { s.closeAllConnections(); await new Promise<void>(resolve => s.close(() => resolve())); }
+    primary?.coordinator.clearForTest();
+    member?.coordinator.clearForTest();
     await flushAllJsonStateStores(); vi.restoreAllMocks(); vi.unstubAllEnvs(); fs.rmSync(root, { recursive: true, force: true });
   });
 
@@ -169,6 +175,27 @@ describe('cluster identity through two real HTTP control planes', () => {
       expect(blocked.status).toBe(403);
       expect(await blocked.json()).toMatchObject({ code: 'cds_browser_origin_required' });
     }
+  });
+
+  it.each([undefined, 'api'])('admits an authenticated local replay on the member for profile %s', async profileId => {
+    const branchId = 'fixture-replay';
+    const projectId = 'local-a';
+    member.state.addBranch({ id: branchId, projectId, branch: 'main', worktreePath: member.dir,
+      status: 'idle', services: {}, createdAt: new Date().toISOString() });
+    const active = member.coordinator.begin({ branchId, projectId, kind: 'deploy', trigger: 'manual' });
+    member.coordinator.begin({ branchId, projectId, profileId, kind: profileId ? 'deploy-profile' : 'deploy',
+      trigger: 'webhook', commitSha: 'b'.repeat(40), commitPinned: true });
+    const [pending] = member.coordinator.completeAll(active.lease!, 'completed');
+    const url = member.url + pendingDeployRoute(pending);
+    const body = JSON.stringify(pendingDeployBody(pending));
+
+    const denied = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', 'x-cds-internal': '1' }, body });
+    expect(denied.status).toBe(401);
+    expect((await denied.json()).error).toBe('cluster_identity_rejected');
+
+    const replay = await fetch(url, { method: 'POST', headers: internalPendingReplayAuth.headersFor(url, pending, projectId), body });
+    expect(replay.status).toBe(profileId ? 404 : 400);
+    expect((await replay.json()).error).toContain('构建配置');
   });
 
   it('pins enrolled membership so an owner cannot restore independent authorization through reconfiguration', async () => {
@@ -471,11 +498,20 @@ describe('cluster identity through two real HTTP control planes', () => {
     const central = new URL(loginPage.searchParams.get('redirect')!, primary.url);
     expect(central.pathname).toBe('/api/cluster/identity/login');
     expect((await request(primary, central.pathname + central.search)).status).toBe(401);
-    const handoff = await request(primary, central.pathname + central.search, undefined, 'GET', undefined, signed.cookie);
+    const handoff = await request(primary, central.pathname + central.search, undefined, 'GET', undefined,
+      signed.cookie + '; __Host-cds_gh_session=fixture; __Host-cds_signout_proof=proof; __Host-other=not-a-session');
     expect(handoff.status).toBe(302);
     const callback = new URL(handoff.headers.get('location')!);
     const completed = await request(member, callback.pathname + callback.search);
     expect(completed.status).toBe(302);
+    const forwarded = completed.headers.getSetCookie();
+    for (const name of ['__Host-cds_gh_session', '__Host-cds_signout_proof']) {
+      const value = forwarded.find(entry => entry.startsWith(name + '='));
+      expect(value, '主站会话未交接到备用站').toBeDefined();
+      expect(value).toContain('Path=/; HttpOnly; Secure');
+      expect(value).not.toMatch(/domain=/i);
+    }
+    expect(forwarded.join(';')).not.toContain('__Host-other');
     const cookie = completed.headers.getSetCookie().map(c => c.split(';')[0]).join('; ');
     expect((await request(member, '/api/projects/local-a', undefined, 'GET', undefined, cookie)).status).toBe(200);
     expect((await request(member, callback.pathname + callback.search)).status).toBe(401);
@@ -497,6 +533,84 @@ describe('cluster identity through two real HTTP control planes', () => {
     const revoked = await request(member, `/api/projects/local-a/agent-keys/${minted.json.keyId}`, undefined, 'DELETE', undefined, signed.cookie);
     expect(revoked.status).toBe(200);
     expect((await request(member, '/api/projects/local-a', minted.json.plaintext)).status).toBe(401);
+  });
+
+  it('rechecks a disconnected read with the same authority and records each attempt', async () => {
+    const send = globalThis.fetch;
+    let checks = 0;
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+      if (input === primary.url + '/api/cluster/identity/resolve' && ++checks === 1)
+        return Promise.reject(new TypeError('fetch failed', { cause: { code: 'ETIMEDOUT' } }));
+      return send(input, init);
+    });
+    const result = await request(member, '/api/projects/local-a', primaryKey);
+    expect(result.status).toBe(200);
+    expect(checks).toBe(2);
+    const rows = fs.readFileSync(member.eventFile, 'utf8').trim().split('\n').map(s => JSON.parse(s))
+      .filter(r => r.source === 'cluster-identity' && r.details.businessRequestId === result.headers.get('x-cds-request-id'));
+    expect(rows.map(r => [r.details.attempt, r.details.responseReceived, r.details.localDecision]))
+      .toEqual([[1, false, 'retry-lookup'], [2, true, 'success']]);
+    expect(rows[0].details.error).toBe('ETIMEDOUT');
+    expect(JSON.stringify(rows)).not.toContain(primaryKey);
+    expect((await request(member, '/api/projects/local-a', oldMemberKey)).status).toBe(401);
+    expect(checks).toBe(3);
+  });
+
+  it('bounds repeated disconnects and never retries a single-use exchange or a certificate failure', async () => {
+    const send = globalThis.fetch;
+    let checks = 0, exchanges = 0, code = 'ECONNRESET';
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+      if (input === primary.url + '/api/cluster/identity/resolve') checks++;
+      else if (input === primary.url + '/api/cluster/identity/exchange') exchanges++;
+      else return send(input, init);
+      return Promise.reject(new TypeError('fetch failed', { cause: { code } }));
+    });
+    expect((await request(member, '/api/projects/local-a', primaryKey)).status).toBe(503);
+    expect(checks).toBe(3);
+    expect((await request(member, '/api/cluster/identity/callback?ticket=' + 'a'.repeat(64))).status).toBe(503);
+    expect(exchanges).toBe(1);
+    code = 'CERT_HAS_EXPIRED';
+    expect((await request(member, '/api/projects/local-a', primaryKey)).status).toBe(503);
+    expect(checks).toBe(4);
+  });
+
+  it('lets a browser recover a read-only page once without serving protected content or replaying other requests', async () => {
+    const send = globalThis.fetch;
+    const doc = (route: string, method = 'GET') => request(member, route, undefined, method, undefined, undefined, 'text/html');
+    expect((await doc('/project-list')).status).toBe(302);
+    let code = 'ETIMEDOUT';
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+      if (input !== primary.url + '/api/cluster/identity/resolve') return send(input, init);
+      if (code === 'denied') return Promise.resolve(Response.json({}, { status: 403 }));
+      return Promise.reject(new TypeError('fetch failed', { cause: { code } }));
+    });
+    for (const path of ['/project-list', '/branches/local-a']) {
+      const wait = await doc(path);
+      expect(wait.status).toBe(503);
+      expect(wait.headers.get('cache-control')).toBe('no-store');
+      expect(wait.headers.get('location')).toBeNull();
+      expect(wait.text).toContain('重新检查');
+      expect(wait.text).not.toMatch(/cluster_identity|ETIMEDOUT|local-a/);
+      const [, nonce, script] = wait.text.match(/<script nonce="([^"]+)">([\s\S]+?)<\/script>/)!;
+      expect(wait.headers.get('content-security-policy')).toContain("script-src 'nonce-" + nonce + "'");
+      const reload = vi.fn();
+      for (const type of ['navigate', 'reload', 'back_forward']) {
+        vm.runInNewContext(script, { performance: { getEntriesByType: () => [{ type }] }, location: { reload },
+          document: { querySelector: () => ({}) }, setTimeout: (fn: () => void) => fn(), addEventListener: vi.fn() });
+      }
+      expect(reload).toHaveBeenCalledTimes(1);
+    }
+    const query = await doc('/project-list?filter=private-term');
+    expect(query.text).not.toMatch(/<script|private-term/);
+    expect((await doc('/api/projects')).json.error).toBe('cluster_identity_unavailable');
+    expect((await doc('/project-list', 'POST')).json.error).toBe('cluster_identity_unavailable');
+    expect((await request(member, '/project-list')).json.error).toBe('cluster_identity_unavailable');
+    for (code of ['CERT_HAS_EXPIRED', 'denied']) {
+      const stopped = await doc('/project-list');
+      expect(stopped.status).toBe(503);
+      expect(stopped.text).toContain('重新检查');
+      expect(stopped.text).not.toContain('<script');
+    }
   });
 
   it('fails closed when the authority is unavailable and reads back redacted failure evidence', async () => {
@@ -578,6 +692,82 @@ describe('cluster identity through two real HTTP control planes', () => {
     primary.state.revokeProjectGrant('agent-grant');
     const empty = await request(member, '/api/projects', 'cdsu_fixture');
     expect(empty.json.projects || empty.json).toHaveLength(0);
+  });
+
+  it('keeps the original user and agent on a healthy project after a sibling is deleted', async () => {
+    const owner = await login(primary);
+    const key = projectKey();
+    const read = () => request(member, '/api/projects', undefined, 'GET', undefined, owner.cookie);
+    expect((await read()).json.projects).toHaveLength(2);
+    member.state.removeProject('local-b');
+    for (let i = 0; i < 2; i++) {
+      const list = await read();
+      expect(list.status).toBe(200);
+      expect(list.json.projects.map((p: Project) => p.id)).toEqual(['local-a']);
+      expect((await request(member, '/api/projects/local-a', key)).status).toBe(200);
+    }
+    const status = await request(member, '/api/cluster/identity/status', primaryKey);
+    expect(status.status).toBe(200);
+    expect(status.json.unavailableProjects).toEqual([{ projectId: 'local-b', reason: 'missing' }]);
+    expect((await request(member, '/api/cluster/identity/status', key)).json.unavailableProjects).toBeUndefined();
+    expect((await request(member, '/api/projects/local-b', primaryKey)).status).toBe(503);
+    expect((await request(member, '/api/projects/local-a', oldMemberKey)).status).toBe(401);
+  });
+
+  it('keeps member grants narrow and checks revocation while a deleted binding remains', async () => {
+    const credentials = { username: 'member-reader', password: 'long-fixture-password' };
+    const user = await primary.app.locals.cdsAuthService.createLocalUser(credentials);
+    const principalId = `human:${user.id}`;
+    const createdAt = new Date().toISOString();
+    primary.state.addPrincipal({ id: principalId, name: 'reader', kind: 'human', status: 'active', createdAt });
+    for (const projectId of Object.keys(projects)) {
+      primary.state.addProjectGrant({ id: projectId, principalId, projectId, origin: 'approved', grantedAt: createdAt });
+    }
+    member.state.removeProject('local-b');
+    const signed = await request(member, '/api/auth/login', undefined, 'POST', credentials);
+    expect(signed.status).toBe(200);
+    const cookie = signed.headers.getSetCookie().map(c => c.split(';')[0]).join('; ');
+    const list = async () => (await request(member, '/api/projects', undefined, 'GET', undefined, cookie)).json.projects;
+    expect(await list()).toMatchObject([{ id: 'local-a' }]);
+    primary.state.revokeProjectGrant('source-a');
+    expect(await list()).toEqual([]);
+    expect((await request(member, '/api/projects/local-a', undefined, 'GET', undefined, cookie)).status).toBe(403);
+  });
+
+  it('keeps a single-project global key bound to the deleted project', async () => {
+    const owner = await login(primary);
+    const scoped = await request(member, '/api/global-agent-keys', undefined, 'POST',
+      { access: { canCreateProjects: false, projects: ['local-b'] } }, owner.cookie);
+    expect(scoped.status).toBe(201);
+    const before = await request(member, '/api/projects', scoped.json.plaintext);
+    expect(before.json.projects).toMatchObject([{ id: 'local-b' }]);
+    member.state.removeProject('local-b');
+    for (const path of ['/api/projects', '/api/projects/local-a']) {
+      const denied = await request(member, path, scoped.json.plaintext);
+      expect(denied.status).toBe(503);
+      expect(denied.json.error).toBe('cluster_project_binding_mismatch');
+    }
+  });
+
+  it('isolates a mismatched repository and restores it on the next verified request', async () => {
+    const key = projectKey();
+    const owner = await login(primary);
+    const list = () => request(member, '/api/projects', undefined, 'GET', undefined, owner.cookie);
+    const original = member.state.getProject('local-a')!.gitRepoUrl;
+    member.state.addBranch({ id: 'affected', projectId: 'local-a', branch: 'main', worktreePath: member.dir,
+      status: 'idle', services: {}, createdAt: new Date().toISOString() });
+    member.state.updateProject('local-a', { gitRepoUrl: 'https://github.com/fixture/renamed.git' });
+    const healthy = await list();
+    expect(healthy.status).toBe(200);
+    expect(healthy.json.projects.map((p: Project) => p.id)).toEqual(['local-b']);
+    expect((await request(member, '/api/projects/local-b', primaryKey)).status).toBe(200);
+    expect((await request(member, '/api/projects', key)).status).toBe(503);
+    expect((await request(member, '/api/branches/affected/logs', primaryKey)).status).toBe(503);
+    expect((await request(member, '/api/branches?project=local-a', primaryKey)).status).toBe(503);
+    member.state.updateProject('local-a', { gitRepoUrl: original });
+    expect((await list()).json.projects).toHaveLength(2);
+    expect((await request(member, '/api/projects/local-a', key)).status).toBe(200);
+    expect((await request(member, '/api/cluster/identity/status', primaryKey)).json.unavailableProjects).toBeUndefined();
   });
 
   it('rejects a same-name binding whose repositories differ and allows the owner to repair it', async () => {
