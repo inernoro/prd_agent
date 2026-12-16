@@ -1,10 +1,45 @@
-import { describe, it, expect } from 'vitest';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, it, expect, vi } from 'vitest';
 import { runningCommitSha, branchVersionFacts, confirmedRunningRevisionSha, matchesServingDeployment } from '../../src/services/running-version.js';
 import type { BranchEntry, DeploymentRun, DeploymentVersion } from '../../src/types.js';
 const A = 'a'.repeat(40), B = 'b'.repeat(40);
 const branch = (extra = {}) => ({ id: 'lab-main', projectId: 'lab', status: 'running', githubCommitSha: B, ciTargetSha: B, ciImageStatus: 'failed', currentVersionId: 'vA', services: { web: { profileId: 'web', status: 'running', deployedImage: `ghcr.io/test/lab:sha-${A}` } }, ...extra }) as unknown as BranchEntry;
 const version = { id: 'vA', projectId: 'lab', branchId: 'lab-main', commitSha: A, profiles: [{ profileId: 'web', artifactImage: 'managed:immutable-A' }] } as DeploymentVersion;
 describe('运行版本只由真实产物证明', () => {
+  it('全部服务复用旧提交时须先证明文件树相同，并持续核对部署清单', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'cds-version-'));
+    const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=Test', '-c',
+      'user.email=test@example.invalid', '-c', 'commit.gpgsign=false', ...args], { cwd: root }).toString().trim();
+    try {
+      git('init', '-q');
+      git('commit', '--allow-empty', '-qm', '源提交');
+      const source = git('rev-parse', 'HEAD');
+      git('commit', '--allow-empty', '-qm', '等价合并');
+      const target = git('rev-parse', 'HEAD');
+      writeFileSync(join(root, 'new.txt'), 'new');
+      git('add', 'new.txt');
+      git('commit', '-qm', '另一版本');
+      const other = git('rev-parse', 'HEAD');
+      const profiles = [{ profileId: 'web', artifactKind: 'prebuilt-image', reusable: true,
+        artifactImage: `ghcr.io/test/web:sha-${source}@sha256:${'c'.repeat(64)}` }];
+      const live = branch({ currentVersionId: 'v', lastDeploymentRunId: 'r' });
+      live.services.web.deployedImage = profiles[0].artifactImage;
+      const verified = (commitSha: string) => matchesServingDeployment(live,
+        { id: 'r', branchId: live.id, projectId: live.projectId, status: 'running', phase: 'complete',
+          finishedAt: new Date().toISOString(), versionId: 'v', commitSha } as DeploymentRun,
+        { ...version, id: 'v', createdByRunId: 'r', commitSha, profiles } as DeploymentVersion, root);
+      expect(verified(other)).toBe(false);
+      expect(verified(target)).toBe(false);
+      await vi.waitFor(() => expect(verified(target)).toBe(true), { timeout: 4000 });
+      expect(verified(other)).toBe(false);
+      expect(runningCommitSha(live)).toBe(source);
+      live.services.web.status = 'stopped';
+      expect(verified(target)).toBe(false);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
   it('增量部署按这一轮全部服务的摘要核对，保留服务各自的真实提交', () => {
     const profiles = ['api', 'admin', 'gateway', 'serve', 'web', 'design'].map(profileId => ({
       profileId, artifactKind: 'prebuilt-image', reusable: true,

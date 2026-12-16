@@ -15,6 +15,9 @@ it('only a verified incremental manifest may stand in for a missing uniform comm
   const facts = { githubCommitSha: commitSha, previewDeployment: run };
   expect(delivery(facts, null, 'running')).toMatchObject({ phase: 'deployed', servingVersion: commitSha });
   expect(delivery(facts, 'b'.repeat(40), 'running').phase).toBe('confirming');
+  const reused = { ...facts, previewDeployment: { ...run, verifiedImageSha: 'b'.repeat(40) } };
+  expect(delivery(reused, 'b'.repeat(40), 'running')).toMatchObject({ phase: 'deployed', servingVersion: commitSha });
+  expect(delivery(reused, 'c'.repeat(40), 'running').phase).toBe('confirming');
   expect(delivery(facts, null, 'error').phase).toBe('deploy_failed');
   expect(delivery({ ...facts, previewDeployment: { ...run, servingVersionVerified: false } }, null, 'running').phase).toBe('confirming');
   expect(delivery({ ...facts, githubCommitSha: 'b'.repeat(40) }, null, 'running').phase).toBe('pushed');
