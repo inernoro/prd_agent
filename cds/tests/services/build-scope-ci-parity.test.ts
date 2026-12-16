@@ -304,3 +304,19 @@ describe('跳过分支构建前核实 branch-main 实际发布版本', () => {
     expect(unknown.decisions).toEqual(result.decisions);
   });
 });
+
+describe('CDS image builder bootstrap', () => {
+  const dts = readYaml('.github/workflows/cds-dts-runtime.yml').jobs as Record<string, WorkflowJob>;
+  const builds = Object.keys(JOB_TO_SERVICE).map(id => [id, jobs[id]] as const);
+  builds.push(['dts', dts['build-test-publish']]);
+
+  it.each(builds)('%s bootstraps a pinned BuildKit and keeps Docker Hub as fallback', (_, job) => {
+    const setup = job.steps?.filter(step => step.uses === 'docker/setup-buildx-action@v3') || [];
+    expect(setup).toHaveLength(1);
+    const options = setup[0].with as Record<string, string>;
+    expect(options?.['driver-opts']).toMatch(/^image=mirror\.gcr\.io\/moby\/buildkit@sha256:[a-f0-9]{64}$/);
+    expect(options?.['buildkitd-config-inline'].trim()).toBe(
+      '[registry."docker.io"]\n  mirrors = ["mirror.gcr.io"]',
+    );
+  });
+});
