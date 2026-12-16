@@ -310,13 +310,42 @@ describe('CDS image builder bootstrap', () => {
   const builds = Object.keys(JOB_TO_SERVICE).map(id => [id, jobs[id]] as const);
   builds.push(['dts', dts['build-test-publish']]);
 
-  it.each(builds)('%s bootstraps a pinned BuildKit and keeps Docker Hub as fallback', (_, job) => {
-    const setup = job.steps?.filter(step => step.uses === 'docker/setup-buildx-action@v3') || [];
-    expect(setup).toHaveLength(1);
-    const options = setup[0].with as Record<string, string>;
-    expect(options?.['driver-opts']).toMatch(/^image=mirror\.gcr\.io\/moby\/buildkit@sha256:[a-f0-9]{64}$/);
-    expect(options?.['buildkitd-config-inline'].trim()).toBe(
-      '[registry."docker.io"]\n  mirrors = ["mirror.gcr.io"]',
-    );
+  it.each(builds)('%s keeps the primary and uses the same pinned fallback when unavailable', (_, job) => {
+    const steps = job.steps ?? [];
+    const index = steps.findIndex(step => step.uses === 'docker/setup-buildx-action@v3');
+    const probe = steps.findIndex(step => step.id === 'buildkit_source');
+    expect(probe).toBeGreaterThanOrEqual(0);
+    expect(index).toBeGreaterThan(probe);
+    expect(steps[index].with).toMatchObject({
+      'driver-opts': '${{ steps.buildkit_source.outputs.driver }}',
+      'buildkitd-config-inline': '${{ steps.buildkit_source.outputs.config }}',
+    });
+    const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'cds-buildkit-'));
+    try {
+      const output = path.join(temp, 'output');
+      fs.writeFileSync(path.join(temp, 'docker'), `#!/bin/sh
+[ "$*" = 'pull moby/buildkit:buildx-stable-1' ] || exit 99
+echo invoked >> "$PROBES"
+exit "$RESULT"
+`, { mode: 0o700 });
+      for (const result of ['0', '1']) {
+        fs.writeFileSync(output, '');
+        const probes = path.join(temp, 'calls-' + result);
+        execFileSync('bash', ['-e', '-c', String(steps[probe].run)], { timeout: 5000,
+          env: { PATH: temp + ':' + process.env.PATH, GITHUB_OUTPUT: output, RESULT: result, PROBES: probes },
+        });
+        expect(fs.readFileSync(probes, 'utf8')).toBe('invoked\n');
+        const lines = fs.readFileSync(output, 'utf8').trim();
+        if (result === '0') expect(lines).toBe('');
+        else {
+          expect(lines).toBe([
+            'driver=image=mirror.gcr.io/moby/buildkit@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c',
+            'config<<TOML', '[registry."docker.io"]', '  mirrors = ["mirror.gcr.io"]', 'TOML',
+          ].join('\n'));
+        }
+      }
+    } finally {
+      fs.rmSync(temp, { recursive: true, force: true });
+    }
   });
 });

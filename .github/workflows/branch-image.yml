@@ -232,14 +232,22 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: /prd-api/
 
+      # 主源可用时沿用默认设置。下列配置只用于公共镜像，GHCR 的登录及发布保持独立。
+      - &buildkit-source
+        name: Check public BuildKit source
+        id: buildkit_source
+        shell: bash
+        run: |
+          if ! timeout 45s docker pull moby/buildkit:buildx-stable-1; then
+            echo "::warning::Docker Hub 未能拉取 BuildKit，改用已核对摘要的公共缓存"
+            echo 'driver=image=mirror.gcr.io/moby/buildkit@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c' >> "$GITHUB_OUTPUT"
+            printf '%s\n' 'config<<TOML' '[registry."docker.io"]' '  mirrors = ["mirror.gcr.io"]' 'TOML' >> "$GITHUB_OUTPUT"
+          fi
       - name: Setup Docker Buildx
         uses: docker/setup-buildx-action@v3
-        # Pin bootstrap separately. BuildKit only reads registry mirrors after startup.
-        with: &branch-buildkit
-          driver-opts: image=mirror.gcr.io/moby/buildkit@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
-          buildkitd-config-inline: |
-            [registry."docker.io"]
-              mirrors = ["mirror.gcr.io"]
+        with: &buildkit-options
+          driver-opts: ${{ steps.buildkit_source.outputs.driver }}
+          buildkitd-config-inline: ${{ steps.buildkit_source.outputs.config }}
 
       - name: Login to GitHub Container Registry
         uses: docker/login-action@v3
@@ -297,9 +305,10 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: /prd-admin/
 
+      - *buildkit-source
       - name: Setup Docker Buildx
         uses: docker/setup-buildx-action@v3
-        with: *branch-buildkit
+        with: *buildkit-options
 
       - name: Login to GitHub Container Registry
         uses: docker/login-action@v3
@@ -361,10 +370,11 @@ jobs:
           test -f ./llmgw/console-api/Dockerfile
           echo "present=true" >> "$GITHUB_OUTPUT"
 
+      - *buildkit-source
       - name: Setup Docker Buildx
         if: ${{ steps.probe.outputs.present == 'true' }}
         uses: docker/setup-buildx-action@v3
-        with: *branch-buildkit
+        with: *buildkit-options
 
       - name: Login to GitHub Container Registry
         if: ${{ steps.probe.outputs.present == 'true' }}
@@ -432,10 +442,11 @@ jobs:
           test -f ./llmgw/web/Dockerfile
           echo "present=true" >> "$GITHUB_OUTPUT"
 
+      - *buildkit-source
       - name: Setup Docker Buildx
         if: ${{ steps.probe.outputs.present == 'true' }}
         uses: docker/setup-buildx-action@v3
-        with: *branch-buildkit
+        with: *buildkit-options
 
       - name: Login to GitHub Container Registry
         if: ${{ steps.probe.outputs.present == 'true' }}
@@ -497,9 +508,10 @@ jobs:
             /prd-api/src/PrdAgent.Core/
             /prd-api/src/PrdAgent.Infrastructure/
 
+      - *buildkit-source
       - name: Setup Docker Buildx
         uses: docker/setup-buildx-action@v3
-        with: *branch-buildkit
+        with: *buildkit-options
 
       - name: Login to GitHub Container Registry
         uses: docker/login-action@v3
@@ -558,9 +570,10 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: /design-runtime/opendesign/
 
+      - *buildkit-source
       - name: Setup Docker Buildx
         uses: docker/setup-buildx-action@v3
-        with: *branch-buildkit
+        with: *buildkit-options
 
       - name: Login to GitHub Container Registry
         uses: docker/login-action@v3
