@@ -2041,6 +2041,7 @@ export function resolveSmokeScriptDir(): { dir: string; entry: string; exists: b
 
 export interface RouterDeps {
   subscribeBranchActivity?: (res: import('express').Response) => void;
+  subscribeOwnerCdsEvents?: (req: import('express').Request, res: import('express').Response) => void;
   sqlConsoleExecutor?: (options: SqlConsoleOptions) => Promise<SqlConsoleResult>;
   stateService: StateService;
   worktreeService: WorktreeService;
@@ -5724,6 +5725,9 @@ export function createBranchRouter(deps: RouterDeps): Router {
       safeSend('snapshot', { branches: snapshot.map(branch => branchForHumanView(req, branchForView(branch))),
         projectId: projectFilter || undefined, ts: nowIso(), ...(activity ? { activity: true } : {}) });
     });
+    // Subscribe before replay so the owner can retire the dedicated connection
+    // on the first self.status, even when the activity buffer is full.
+    if (activity && req.query.consoleEvents === '1') deps.subscribeOwnerCdsEvents?.(req, res);
     activity?.(res);
 
     // Subscribe to the 'any' channel so we get one envelope per emit

@@ -1,3 +1,4 @@
+import { followBranchConsole } from '@/hooks/useCdsEvents';
 import { watchStreamDeadline } from '@/lib/streamDeadline';
 import { reconnectDelayMs } from '@/lib/cdsReconnectPolicy';
 import { beginExperience, useExperienceReady, observeExperienceStream } from '@/lib/experience-diagnostics';
@@ -2586,7 +2587,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
       ?.nextHopProtocol?.startsWith('http/1.') === true);
   const combineActivity = http1 && canManageConsole && Boolean(projectId);
   const [separateActivity, setSeparateActivity] = useState(false);
-  // 三张 HTTP/1.1 分支页即使合流也能占满六个连接。后台只暂停分支与活动，
+  // 三个可见窗口各占一条连接。切入后台只暂停分支与活动，
   // 保留全局通知；重新可见后由服务端回放活动，分支终态必须另读权威列表。
   const [hidden, setHidden] = useState(() => http1 && document.hidden);
   const pauseStream = combineActivity && hidden;
@@ -2644,10 +2645,12 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
       setStreamState('resuming');
       return;
     }
-    const query = combineActivity ? '&activity=1' : '';
-    const diagnostics = observeExperienceStream(`/api/branches/stream?project=${encodeURIComponent(projectId)}${query}`);
+    const query = combineActivity ? '&activity=1&consoleEvents=1' : '';
+    const path = `/api/branches/stream?project=${encodeURIComponent(projectId)}${query}`;
+    const diagnostics = observeExperienceStream(combineActivity ? apiUrl(path) : path);
     const source = new EventSource(diagnostics.url);
     let activityConfirmed = false;
+    let releaseConsole: (() => void) | undefined;
     if (combineActivity) source.addEventListener('activity', event => {
       if (activityConfirmed) acceptActivity(parseSseJson<ActivityEvent>(event));
     });
@@ -2657,6 +2660,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
       deadline.stop();
       diagnostics.error();
       setStreamState('offline');
+      releaseConsole?.();
       setSeparateActivity(false);
       // 阻断浏览器原生 3s 重试。失联期间保留权威快照补读，收到正常首帧后才结束补读。
       source.close();
@@ -2688,6 +2692,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
         deadline.stop();
         streamFailures.current = 0;
         activityConfirmed = combineActivity && data.activity === true;
+        if (activityConfirmed) releaseConsole ??= followBranchConsole(source, handleFailure);
         setSeparateActivity(combineActivity && !activityConfirmed);
         setStreamState(current => current === 'offline' || current === 'resuming' ? 'recovering' : current);
       }
@@ -2799,6 +2804,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
     return () => {
       deadline.stop();
       window.clearTimeout(retry);
+      releaseConsole?.();
       diagnostics.stop();
       source.close();
       // 切项目 / 卸载:清掉所有未触发的动效计时器,避免泄漏 + 对旧项目的延迟移除。
