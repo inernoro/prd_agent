@@ -101,10 +101,22 @@ export function historyMotion(entries: ReadonlyMap<string, CardOrigin>, from: st
   return null;
 }
 
+// A remounted list can commit its shell just before its cards. Never put a
+// network round trip on the critical path for lists with a restored card.
+export function waitForReturnCard(root: Node, reveal: () => boolean, skip: () => void) {
+  const observer = new MutationObserver(() => { if (reveal()) stop(); });
+  const stop = () => { observer.disconnect(); clearTimeout(deadline); };
+  const deadline = setTimeout(() => { stop(); skip(); }, 180);
+  observer.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-surface-card', 'hidden', 'class'] });
+  return stop;
+}
+
 function awaitPage(key: string, returnCard: string | undefined, commit: () => void) {
   return new Promise<void>(resolve => {
+    let cancelWait: (() => void) | undefined;
     const finish = () => {
       clearTimeout(timer);
+      cancelWait?.();
       if (waiter === own) waiter = undefined;
       resolve();
     };
@@ -112,13 +124,18 @@ function awaitPage(key: string, returnCard: string | undefined, commit: () => vo
     const timer = window.setTimeout(timeout, 1500);
     const own = { key, finish, mounted() {
       if (!returnCard) { finish(); return; }
-      // The previous visit supplies the list on the first commit. Never hold a
-      // snapshot open waiting for a request or guess the position of a missing card.
-      const card = findSurfaceCard(returnCard);
-      if (!card?.getClientRects().length) { timeout(); return; }
-      card.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
-      cardFocus(card)?.focus({ preventScroll: true });
-      finish();
+      if (cancelWait) return;
+      const reveal = () => {
+        const card = findSurfaceCard(returnCard);
+        if (!card?.getClientRects().length) return false;
+        card.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+        cardFocus(card)?.focus({ preventScroll: true });
+        finish();
+        return true;
+      };
+      if (reveal()) return;
+      if (reducedSurfaceMotion() || !('startViewTransition' in document)) { finish(); return; }
+      cancelWait = waitForReturnCard(document.body, reveal, timeout);
     } };
     waiter = own;
     commit();

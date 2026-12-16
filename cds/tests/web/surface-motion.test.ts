@@ -1,10 +1,39 @@
-import { describe, expect, it } from 'vitest';
-import { detailCard, historyMotion, isConsoleHref, isSameDocumentFragment } from '../../web/src/components/layout/RouteMotion.js';
+import { describe, expect, it, vi } from 'vitest';
+import { detailCard, historyMotion, isConsoleHref, isSameDocumentFragment, waitForReturnCard } from '../../web/src/components/layout/RouteMotion.js';
 import { CardVisits } from '../../web/src/components/layout/CardVisit.js';
 import { cardWindow, surfaceCamera, SURFACE_MOTION } from '../../web/src/lib/surfaceMotion.js';
 import { investigationPrompt } from '../../web/src/pages/status/MonitorSampleEvidence.js';
 import type { UptimeTargetSummary } from '../../web/src/lib/monitorCenter.js';
 describe('共享镜头与调查事实', () => {
+  it('首帧只有列表骨架时短暂等待原卡片，超时和连续导航都会解除监听', () => {
+    vi.useFakeTimers();
+    let notify: (() => void) | undefined;
+    vi.stubGlobal('MutationObserver', class {
+      constructor(callback: () => void) { notify = callback; }
+      observe() {}
+      disconnect() { notify = undefined; }
+    });
+    try {
+      const skip = vi.fn(), root = {} as Node;
+      let visible = false;
+      waitForReturnCard(root, () => visible, skip);
+      notify?.();
+      expect(notify).toBeDefined();
+      visible = true;
+      notify?.();
+      expect(notify).toBeUndefined();
+      waitForReturnCard(root, () => false, skip)();
+      vi.advanceTimersByTime(300);
+      expect(skip).not.toHaveBeenCalled();
+      waitForReturnCard(root, () => false, skip);
+      vi.advanceTimersByTime(300);
+      expect(skip).toHaveBeenCalledTimes(1);
+      expect(notify).toBeUndefined();
+    } finally {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
   it('只复用从卡片离开的那次访问，快速前进后退不会取错列表，缓存有上限', () => {
     const visits = new CardVisits(), slot = Symbol(), scope = { user: { id: 'one' } };
     const original = visits.enter();
