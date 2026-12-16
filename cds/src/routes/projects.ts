@@ -652,7 +652,7 @@ function toSummary(project: Project, stats: ProjectStats, usage?: ProjectResourc
 }
 
 /** 项目卡片只取展示字段，避免每次刷新都复制并序列化环境历史、密钥和 Compose 配置。 */
-function toCardSummary(project: Project, stats: ProjectStats, usage?: ProjectResourceUsage | null): ProjectSummary {
+function toCardSummary(project: Project, stats: ProjectStats, usage?: ProjectResourceUsage | null, branches?: BranchEntry[]): ProjectSummary {
   const {
     id, slug, name, aliasName, description, kind, legacyFlag, createdAt, updatedAt, mirror,
     githubRepoFullName, gitRepoUrl, gitDefaultBranch, cloneStatus, cloneError, autoDetectOnClone,
@@ -663,7 +663,7 @@ function toCardSummary(project: Project, stats: ProjectStats, usage?: ProjectRes
     mirror: mirror ? { source: mirror.source, capturedAt: mirror.capturedAt } : undefined,
     githubRepoFullName, gitRepoUrl: gitRepoUrl ? _redactUrlUserInfo(gitRepoUrl) : undefined,
     gitDefaultBranch, cloneStatus, cloneError, autoDetectOnClone, paused, pausedAt, pauseReason,
-    iconData: projectIcon(project), identityVersion: projectIdentityVersion(project), ...stats, resourceUsage: usage ?? null,
+    iconData: projectIcon(project, false, branches), identityVersion: projectIdentityVersion(project), ...stats, resourceUsage: usage ?? null,
   };
 }
 
@@ -1886,7 +1886,8 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
       // Static AI_ACCESS_KEY / cdsg_ global key callers get key names but
       // not values. cdsp_ project key (matching) and cookie auth bypass.
       const summaries = projects.map((p) => {
-        const summary = maskProjectSummary(req, summarize(p, statsFor(p, branchesByProject.get(p.id)), usageMap.get(p.id) || null));
+        const branches = branchesByProject.get(p.id);
+        const summary = maskProjectSummary(req, summarize(p, statsFor(p, branches), usageMap.get(p.id) || null, branches));
         summary.repoSharing = repoSharingFor(req, p);
         return summary;
       });
