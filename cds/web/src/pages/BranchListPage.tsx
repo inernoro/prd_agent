@@ -1937,6 +1937,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
     directWorkbench?: boolean;
   } | null>(null);
   const [detailDrawerLogFocus, setDetailDrawerLogFocus] = useState<{
+    tab: 'logs' | 'deployments';
     profileId: string | null;
     issuesOnly: boolean;
     nonce: number;
@@ -3360,10 +3361,17 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
   }, [showDrawer]);
 
   const openBranchFailureLogs = useCallback((branch: BranchSummary) => {
-    const failedSvc = Object.values(branch.services || {}).find((svc) => svc.status === 'error')?.profileId || null;
+    const svcList = Object.values(branch.services || {});
+    const failedSvc = svcList.find((svc) => svc.status === 'error')?.profileId || null;
+    const targetTab: 'logs' | 'deployments' = failedSvc || svcList.length > 0 ? 'logs' : 'deployments';
     void showDrawer(branch.id, () => {
       setDetailDrawerResourceFocus(null);
-      setDetailDrawerLogFocus({ profileId: failedSvc, issuesOnly: true, nonce: Date.now() });
+      setDetailDrawerLogFocus({
+        tab: targetTab,
+        profileId: failedSvc,
+        issuesOnly: targetTab === 'logs',
+        nonce: Date.now(),
+      });
       setDetailDrawerBranchId(branch.id);
     });
   }, [showDrawer]);
@@ -4270,7 +4278,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
     const selectableItems = items.filter((b) => !b.archive);
     const allChecked = selectableItems.length > 0 && selectableItems.every((b) => selectedBranchIdSet.has(b.id));
     return (
-      <div className="overflow-hidden rounded-lg border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-raised))]" data-testid="branch-compact-table">
+      <div className="overflow-hidden rounded-lg border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-raised))]" data-testid="branch-compact-table" data-keep-drawer-open>
         <div className="overflow-x-auto">
           <table className="w-full border-collapse text-left text-xs">
             <thead>
@@ -5419,7 +5427,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
               branchId={detailDrawerBranchId}
               initialTab={
                 detailDrawerLogFocus
-                  ? 'logs'
+                  ? detailDrawerLogFocus.tab
                   : restoredRelationTask?.branchId === detailDrawerBranchId
                     ? 'overview'
                     : returnToBranchSettings && detailDrawerBranchId === returnBranchId

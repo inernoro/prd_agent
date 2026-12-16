@@ -987,7 +987,7 @@ export function BranchDetailDrawer({
   // 抽屉打开期间才滴答，驱动「进行中部署」的实时耗时显示。
   const now = useNowTick(open);
   const [activeTab, setActiveTab] = useState<DrawerTab>(
-    initialResourceId ? 'services' : initialLogProfileId ? 'logs' : initialTab || 'overview',
+    initialResourceId ? 'services' : (initialLogProfileId || initialLogIssuesOnly) ? 'logs' : initialTab || 'overview',
   );
   const [logIssuesSeed, setLogIssuesSeed] = useState<{ nonce: number; enabled: boolean }>({
     nonce: focusNonce,
@@ -1070,6 +1070,8 @@ export function BranchDetailDrawer({
   );
   // Phase A — Variables tab(2026-05-04)
   const [envState, setEnvState] = useState<EffectiveEnvState>({ status: 'idle' });
+  const envGateRef = useRef(createLatestWinsGate());
+  const drawerSessionRef = useRef(0);
   // 已 reveal 的 secret 明文 cache:key → 明文。server-side redaction 之后,
   // 列表响应里 secret 是 '••••' + 末 4 位,真值需要按 key 调 reveal 端点。
   const [revealedValues, setRevealedValues] = useState<Map<string, string>>(new Map());
@@ -1111,6 +1113,7 @@ export function BranchDetailDrawer({
    */
   const [seriesMeta, setSeriesMeta] = useState<{ groupSeconds: number; after: number; before: number } | null>(null);
   const [triggerLogsState, setTriggerLogsState] = useState<TriggerLogsState>({ status: 'idle' });
+  const triggerLogsGateRef = useRef(createLatestWinsGate());
   // 2026-05-14 Codex review P2 修复：loadMore 的 offset 不能从 setState 的
   // updater 里"顺便"读出来（React 会 batch，updater 可能在 fetch 之后才跑，
   // 导致 offset 仍是 0、第二页重复拉第一页并 append 重复 webhook 记录）。
@@ -1257,17 +1260,20 @@ export function BranchDetailDrawer({
 
   const loadTriggerLogs = useCallback(async () => {
     if (!canManageConsole || !branchId) return;
+    const forBranch = branchId;
+    const ticket = triggerLogsGateRef.current.begin();
     setTriggerLogsState({ status: 'loading' });
     try {
       const params = new URLSearchParams();
       params.set('limit', String(TRIGGER_LOGS_PAGE_SIZE));
       params.set('offset', '0');
-      params.set('branchId', branchId);
+      params.set('branchId', forBranch);
       if (branch?.githubRepoFullName) params.set('repoFullName', branch.githubRepoFullName);
       if (branch?.branch) params.set('ref', `refs/heads/${branch.branch}`);
       const raw = await apiRequest<unknown>(
         `/api/cds-system/github/webhook-deliveries?${params.toString()}`,
       );
+      if (branchIdRef.current !== forBranch || !triggerLogsGateRef.current.accept(ticket)) return;
       if (
         !raw ||
         typeof raw !== 'object' ||
@@ -1295,6 +1301,7 @@ export function BranchDetailDrawer({
         hasMore: typeof data.hasMore === 'boolean' ? data.hasMore : deliveries.length < filteredTotal,
       });
     } catch (err) {
+      if (branchIdRef.current !== forBranch || !triggerLogsGateRef.current.accept(ticket)) return;
       setTriggerLogsState({ status: 'error', message: err instanceof ApiError ? err.message : String(err) });
     }
   }, [branch?.branch, branch?.githubRepoFullName, branchId, canManageConsole]);
@@ -1305,6 +1312,8 @@ export function BranchDetailDrawer({
    */
   const loadMoreTriggerLogs = useCallback(async () => {
     if (!canManageConsole || !branchId) return;
+    const forBranch = branchId;
+    const session = drawerSessionRef.current;
     // 同步读 ref（由下方 useEffect 镜像 deliveries.length），不依赖 setState
     // updater 的执行时机；这才是这次 offset bug 的根因修复。
     const currentOffset = triggerLogsCountRef.current;
@@ -1325,12 +1334,13 @@ export function BranchDetailDrawer({
       const params = new URLSearchParams();
       params.set('limit', String(TRIGGER_LOGS_PAGE_SIZE));
       params.set('offset', String(currentOffset));
-      params.set('branchId', branchId);
+      params.set('branchId', forBranch);
       if (branch?.githubRepoFullName) params.set('repoFullName', branch.githubRepoFullName);
       if (branch?.branch) params.set('ref', `refs/heads/${branch.branch}`);
       const raw = await apiRequest<unknown>(
         `/api/cds-system/github/webhook-deliveries?${params.toString()}`,
       );
+      if (branchIdRef.current !== forBranch || drawerSessionRef.current !== session) return;
       const data = raw as {
         deliveries?: GithubWebhookDelivery[];
         total?: number;
@@ -1352,6 +1362,7 @@ export function BranchDetailDrawer({
         };
       });
     } catch (err) {
+      if (branchIdRef.current !== forBranch || drawerSessionRef.current !== session) return;
       // 翻页失败保留前面已加载的部分，仅清掉 loading 旗，避免清掉整个列表。
       setTriggerLogsState((prev) => {
         if (prev.status !== 'ok') return prev;
@@ -1359,7 +1370,9 @@ export function BranchDetailDrawer({
       });
       console.error('[trigger-logs] loadMore failed', err);
     } finally {
-      triggerLogsLoadMoreInFlightRef.current = false;
+      if (drawerSessionRef.current === session) {
+        triggerLogsLoadMoreInFlightRef.current = false;
+      }
     }
   }, [branch?.branch, branch?.githubRepoFullName, branchId, canManageConsole]);
 
@@ -1388,14 +1401,14 @@ export function BranchDetailDrawer({
     prevOpenSessionBranchRef.current = branchId;
     lastConsumedFocusNonceRef.current = focusNonce;
 
-    failureAutoSwitchedRef.current = Boolean(initialTab || initialLogProfileId || isSeamlessSwitch);
+    failureAutoSwitchedRef.current = Boolean(initialTab || initialLogProfileId || initialLogIssuesOnly || isSeamlessSwitch);
     if (explicitDeepLink || !isSeamlessSwitch) {
       userPickedLogsModeRef.current = false;
       setActiveTab(
-        initialResourceId ? 'services' : initialLogProfileId ? 'logs' : initialTab || 'overview',
+        initialResourceId ? 'services' : (initialLogProfileId || initialLogIssuesOnly) ? 'logs' : initialTab || 'overview',
       );
       setConfigSection(initialConfigSection || 'variables');
-      setLogsMode(initialLogProfileId || initialTab === 'logs' ? 'container' : 'system');
+      setLogsMode(initialLogProfileId ? 'container' : 'system');
     }
     setSelectedBuildLog(null);
     setSelectedServiceId(initialLogProfileId || null);
@@ -1419,14 +1432,20 @@ export function BranchDetailDrawer({
     setLogQuery('');
     setShowAllHistory(false);
     setVersionBusyId(null);
+    drawerSessionRef.current += 1;
     setEnvState({ status: 'idle' });
+    envGateRef.current.newSession();
     setModeSavingProfileId(null);
     setRevealedValues(new Map());
     setEnvQuery('');
     setBranchEnvEditorOpen(false);
+    setWebEntryConfigOpen(false);
+    setConfirmDelete(false);
     setMetricsState({ status: 'idle' });
     setLastGoodMetrics(null);
     setTriggerLogsState({ status: 'idle' });
+    triggerLogsGateRef.current.newSession();
+    triggerLogsLoadMoreInFlightRef.current = false;
     setCopiedFailurePrompt(false);
     setMetricSeries({});
     setLiveStats({});
@@ -1494,11 +1513,14 @@ export function BranchDetailDrawer({
   // change without an explicit Save in 项目设置)。
   const loadEnv = useCallback(async () => {
     if (!branchId) return;
+    const forBranch = branchId;
+    const ticket = envGateRef.current.begin();
     setEnvState({ status: 'loading' });
     try {
       const raw = await apiRequest<unknown>(
-        `/api/branches/${encodeURIComponent(branchId)}/effective-env`,
+        `/api/branches/${encodeURIComponent(forBranch)}/effective-env`,
       );
+      if (branchIdRef.current !== forBranch || !envGateRef.current.accept(ticket)) return;
       // Defense(2026-05-04):API 可能因为旧版 CDS 没这个 endpoint 而被
       // legacy SPA fallback 当 200 + HTML 返回。apiRequest 解析失败时
       // 把 string 透传给我们,如果直接当对象用 → `.bySource` undefined → 崩。
@@ -1518,6 +1540,7 @@ export function BranchDetailDrawer({
       }
       setEnvState({ status: 'ok', data: raw as EffectiveEnvResponse });
     } catch (err) {
+      if (branchIdRef.current !== forBranch || !envGateRef.current.accept(ticket)) return;
       setEnvState({ status: 'error', message: err instanceof ApiError ? err.message : String(err) });
     }
   }, [branchId]);
@@ -2410,8 +2433,9 @@ export function BranchDetailDrawer({
     if (!open || activeTab !== 'logs') return;
     if (services.length === 0) return;
     if (logsMode !== 'container' && userPickedLogsModeRef.current) return;
+    const selectedBasePid = selectedServiceId ? selectedServiceId.split('::')[0] : null;
     const validSelected =
-      selectedServiceId && services.some((svc) => svc.profileId === selectedServiceId)
+      selectedServiceId && services.some((svc) => svc.profileId === selectedBasePid)
         ? selectedServiceId
         : null;
     const errored = services.find((svc) => svc.status === 'error')?.profileId;
@@ -3383,7 +3407,10 @@ export function BranchDetailDrawer({
                                         : 'border-indigo-500/40 bg-indigo-500/[.04] text-foreground/80 hover:text-foreground'
                                     }`}
                                     title={`复制集副本容器 ${pid} · ${m.id}`}
-                                    onClick={() => openContainerLogs(key)}
+                                    onClick={() => {
+                                      setLogIssuesSeed((cur) => (cur.enabled ? { nonce: cur.nonce + 1, enabled: false } : cur));
+                                      openContainerLogs(key);
+                                    }}
                                   >
                                     <span className={`h-1.5 w-1.5 rounded-full ${m.status === 'running' ? 'bg-ok' : m.status === 'error' ? 'bg-destructive' : 'bg-warn'}`} />
                                     {pid} · {m.id}
@@ -3476,6 +3503,7 @@ export function BranchDetailDrawer({
                   inventory.pending || (!resourceSnapshot.length && !branch.resources?.length && (profiles.pending || infra.pending))
                     ? <ContentLoading label="读取资源清单" variant="rows" />
                     : <ResourceConsole
+                    key={branch.id}
                     resources={resources}
                     readIncomplete={!!(readFailures['资源清单'] || readFailures['基础设施'])}
                     replicaProfileIds={replicaProfileIds}
@@ -3636,6 +3664,7 @@ export function BranchDetailDrawer({
 
                 {activeTab === 'config' && configSection === 'variables' ? (
                   <VariablesPanel
+                    key={branchId || branch.id}
                     canManageConsole={canManageConsole}
                     state={envState}
                     revealedValues={revealedValues}
@@ -3651,10 +3680,13 @@ export function BranchDetailDrawer({
                         return;
                       }
                       if (!branchId) return;
+                      const forBranch = branchId;
+                      const session = drawerSessionRef.current;
                       try {
                         const r = await apiRequest<{ value: string }>(
-                          `/api/branches/${encodeURIComponent(branchId)}/effective-env/reveal?key=${encodeURIComponent(k)}`,
+                          `/api/branches/${encodeURIComponent(forBranch)}/effective-env/reveal?key=${encodeURIComponent(k)}`,
                         );
+                        if (branchIdRef.current !== forBranch || drawerSessionRef.current !== session) return;
                         if (r && typeof r.value === 'string') {
                           setRevealedValues((cur) => {
                             const next = new Map(cur);
@@ -3663,6 +3695,7 @@ export function BranchDetailDrawer({
                           });
                         }
                       } catch (err) {
+                        if (branchIdRef.current !== forBranch || drawerSessionRef.current !== session) return;
                         onToast?.(`显示密钥失败:${err instanceof ApiError ? err.message : String(err)}`);
                       }
                     }}
@@ -3677,15 +3710,19 @@ export function BranchDetailDrawer({
                         return;
                       }
                       if (!branchId) return;
+                      const forBranch = branchId;
+                      const session = drawerSessionRef.current;
                       try {
                         const r = await apiRequest<{ value: string }>(
-                          `/api/branches/${encodeURIComponent(branchId)}/effective-env/reveal?key=${encodeURIComponent(k)}`,
+                          `/api/branches/${encodeURIComponent(forBranch)}/effective-env/reveal?key=${encodeURIComponent(k)}`,
                         );
+                        if (branchIdRef.current !== forBranch || drawerSessionRef.current !== session) return;
                         if (r && typeof r.value === 'string') {
                           await navigator.clipboard.writeText(r.value);
                           onToast?.('已复制(未在界面显示)');
                         }
                       } catch (err) {
+                        if (branchIdRef.current !== forBranch || drawerSessionRef.current !== session) return;
                         onToast?.(`复制密钥失败:${err instanceof ApiError ? err.message : String(err)}`);
                       }
                     }}
@@ -3716,6 +3753,7 @@ export function BranchDetailDrawer({
 
                 {activeTab === 'config' && configSection === 'settings' ? (
                   <SettingsPanel
+                    key={branch.id}
                     canManageConsole={canManageConsole}
                     branch={branch}
                     projectId={projectId}
@@ -7987,8 +8025,6 @@ export function ServiceLogsPanel({
   const serviceLogViewportClass = 'min-h-0 flex-1 overflow-auto';
   const [onlyIssues, setOnlyIssues] = useState(() => Boolean(issueSeed?.enabled));
   const lastIssueSeedNonceRef = useRef<number | undefined>(issueSeed?.nonce);
-  const serviceIdentityKey = `${service?.profileId ?? ''}::${replica?.memberId ?? ''}`;
-  const lastServiceIdentityRef = useRef(serviceIdentityKey);
   const [wrapLines, setWrapLines] = useState(true);
   const preRef = useRef<HTMLPreElement | null>(null);
 
@@ -8019,15 +8055,9 @@ export function ServiceLogsPanel({
   useEffect(() => {
     if (issueSeed && issueSeed.nonce !== lastIssueSeedNonceRef.current) {
       lastIssueSeedNonceRef.current = issueSeed.nonce;
-      lastServiceIdentityRef.current = serviceIdentityKey;
       setOnlyIssues(Boolean(issueSeed.enabled));
-      return;
     }
-    if (lastServiceIdentityRef.current !== serviceIdentityKey) {
-      lastServiceIdentityRef.current = serviceIdentityKey;
-      setOnlyIssues(false);
-    }
-  }, [serviceIdentityKey, issueSeed]);
+  }, [issueSeed]);
 
   useEffect(() => {
     if (state.status !== 'ok' || !isCurrent || !rawVisibleLogs) return;
