@@ -5784,8 +5784,13 @@ export function createBranchRouter(deps: RouterDeps): Router {
     // 挂件只订阅当前分支；控制台按项目或其授权范围发送快照。
     timeMainThreadSection(projectFilter ? 'sse.branches.snapshot.project' : 'sse.branches.snapshot.all', () => {
       for (const branch of snapshot) reconcileBranchStatus(branch);
-      safeSend('snapshot', { branches: snapshot.map(branch => branchForHumanView(req, branchForView(branch))),
-        projectId: projectFilter || undefined, ts: nowIso(), ...(activity ? { activity: true } : {}) });
+      // 列表与拓扑以 GET 为准。仅显式订阅项目提示的页面省去全量视图转换和序列化。
+      // 详情挂件、全局订阅和旧客户端仍需完整快照。
+      const initial = projectFilter && !branchFilter && req.query.snapshot === 'hint'
+        ? { snapshot: 'hint', empty: snapshot.length === 0 }
+        : { branches: snapshot.map(branch => branchForHumanView(req, branchForView(branch))) };
+      safeSend('snapshot', { ...initial, projectId: projectFilter || undefined, ts: nowIso(),
+        ...(activity ? { activity: true } : {}) });
     });
     // Subscribe before replay so the owner can retire the dedicated connection
     // on the first self.status, even when the activity buffer is full.

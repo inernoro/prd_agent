@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { reduceBranchListState, type BranchListItem, type BranchListSlice } from '../../web/src/lib/branch-list-state.js';
+import { branchSnapshotEmpty, reduceBranchListState, type BranchListItem, type BranchListSlice } from '../../web/src/lib/branch-list-state.js';
 
 interface TestBranch extends BranchListItem {
   branch: string;
@@ -23,17 +23,42 @@ function slice(items: TestBranch[]): BranchListSlice<TestBranch> {
   };
 }
 
+describe('project stream first frame', () => {
+  const projectId = 'prd-agent';
+  it('understands compact and legacy snapshots including an old server without a project id', () => {
+    for (const empty of [true, false]) {
+      expect(branchSnapshotEmpty({ projectId, snapshot: 'hint', empty }, projectId)).toBe(empty);
+      expect(branchSnapshotEmpty({ branches: empty ? [] : branches(1) }, projectId)).toBe(empty);
+    }
+  });
+
+  it('ignores ambiguous, malformed and wrong-project hints', () => {
+    const hint = { projectId, snapshot: 'hint', empty: false };
+    for (const invalid of [
+      {}, { ...hint, empty: 0 }, { ...hint, snapshot: 'unknown' }, { ...hint, branches: [] },
+      { ...hint, projectId: undefined }, { ...hint, projectId: 'other' }, { projectId: 'other', branches: [] },
+    ]) expect(branchSnapshotEmpty(invalid, projectId)).toBeUndefined();
+  });
+});
+
 describe('branch list state reducer', () => {
   it('keeps the current list when SSE snapshot is empty', () => {
     const current = slice(branches(12));
     const result = reduceBranchListState(current, {
       type: 'sseSnapshot',
-      branches: [],
+      empty: true,
       source: '实时快照',
     });
 
     expect(result.state.branches).toHaveLength(12);
     expect(result.needsEmptyRecheck).toBe(true);
+  });
+
+  it('preserves the GET result on a non-empty hint without refetching', () => {
+    const current = slice(branches(12));
+    const result = reduceBranchListState(current, { type: 'sseSnapshot', empty: false, source: '实时快照' });
+    expect(result.state).toBe(current);
+    expect(result.needsEmptyRecheck).toBe(false);
   });
 
   it('removes only the requested branch on branch.removed', () => {
