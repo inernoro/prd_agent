@@ -7,6 +7,7 @@
  */
 import { execFileSync } from 'node:child_process';
 import { BUILTIN_FRAMEWORK_ORDER, BUILTIN_FRAMEWORK_PROFILES } from '../shared/builtin-framework-profiles.js';
+import { cdsHoleImage } from '../shared/cds-hole.js';
 import {
   DEFAULT_ACTIVE_GOVERNANCE_TIER,
   GOVERNANCE_TIERS,
@@ -2188,23 +2189,29 @@ function buildCdsHtmlPrototypeTemplate(opts: {
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <link rel="icon" type="image/png" href="${cdsHoleImage}" />
   <title>CDS · ${safeTitle}</title>
   <style>
 ${opts.tokensCss}
   </style>
 </head>
 <body>
+  <svg hidden aria-hidden="true">
+    <defs>
+      <symbol id="cds-official-hole" viewBox="0 0 192 192">
+        <image width="192" height="192" href="${cdsHoleImage}" />
+      </symbol>
+    </defs>
+  </svg>
   <div class="cds-app-shell" data-shell="FW-CDS-UI">
-    <!-- 02 横贯全宽位置顶栏 TopBar（严禁画假浏览器三圆点地址栏） -->
+    <!-- 02 横贯全宽位置顶栏 TopBar（严禁画假浏览器三圆点地址栏，品牌标识必须复用官方 cdsHoleImage） -->
     <header class="cds-topbar">
       <button type="button" class="cds-topbar-hamburger" id="mobile-nav-open" aria-label="打开主导航">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
       </button>
       <div class="cds-topbar-brand" aria-hidden="true">
-        <svg viewBox="0 0 32 32" style="width:2.05rem;height:2.05rem">
-          <circle cx="16" cy="16" r="13.5" fill="hsl(24 20% 10%)" />
-          <ellipse cx="16" cy="16" rx="11.2" ry="4.4" transform="rotate(-24 16 16)" fill="none" stroke="hsl(30 30% 96%)" stroke-width="1.65" />
-          <circle cx="16" cy="16" r="5.2" fill="hsl(24 20% 7%)" stroke="hsl(24 90% 58%)" stroke-width="1.1" />
+        <svg class="cds-black-hole" viewBox="0 0 192 192" role="img" aria-label="CDS" style="width:2.05rem;height:2.05rem;display:block">
+          <use href="#cds-official-hole" />
         </svg>
       </div>
       <nav class="cds-crumb" aria-label="面包屑">
@@ -2327,7 +2334,12 @@ ${desktopRailButtons}
     <div class="cds-mobile-drawer-backdrop" id="mobile-nav-close"></div>
     <nav class="cds-mobile-drawer-panel" aria-label="移动主导航">
       <div style="display:flex;align-items:center;justify-content:space-between;padding-bottom:0.5rem;margin-bottom:0.25rem;border-bottom:1px solid hsl(var(--hairline))">
-        <strong>CDS 控制台导航</strong>
+        <span style="display:inline-flex;align-items:center;gap:0.5rem">
+          <svg class="cds-black-hole" viewBox="0 0 192 192" aria-hidden="true" style="width:1.45rem;height:1.45rem;flex-shrink:0;display:block">
+            <use href="#cds-official-hole" />
+          </svg>
+          <strong>CDS 控制台导航</strong>
+        </span>
         <button type="button" class="cds-btn" id="mobile-nav-close-btn">收起</button>
       </div>
 ${mobileNavButtons}
@@ -2812,6 +2824,12 @@ body {
 
   const safeTitle = escapeHtmlText(opts.featureTitle);
   const safeSub = escapeHtmlText(opts.featureSubtitle);
+  const officialBrandSvg =
+    profile.systemKey === 'map'
+      ? `<svg viewBox="0 0 32 32" aria-hidden="true" style="width:1.4rem;height:1.4rem;flex-shrink:0;fill:var(--fw-primary)"><path d="m10 12.6 6 6.2v6.6l-6-6.2ZM22 12.6l-6 6.2v6.6l6-6.2Z" opacity="0.5"/><path d="M5 7.4 10 12.8v12.8H5ZM27 7.4 22 12.8v12.8h5Z" stroke="var(--fw-primary)" stroke-width="1.8" stroke-linejoin="round"/></svg>`
+      : profile.systemKey === 'llmgw'
+        ? `<span style="display:inline-flex;align-items:center;justify-content:center;width:1.5rem;height:1.5rem;border-radius:0.4rem;background:var(--fw-primary);color:var(--fw-bg-raised);flex-shrink:0"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="width:0.95rem;height:0.95rem"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></svg></span>`
+        : `<svg viewBox="0 0 32 32" aria-hidden="true" style="width:1.4rem;height:1.4rem;flex-shrink:0"><rect x="2" y="2" width="28" height="28" rx="8" fill="var(--fw-primary)"/><rect x="10.5" y="10.5" width="11" height="11" rx="2.5" fill="var(--fw-bg-raised)"/></svg>`;
   const htmlPrototypeTemplate = `<!doctype html>
 <html lang="zh-CN" data-theme="light">
 <head>
@@ -2823,7 +2841,7 @@ body {
 <body>
   <div class="fw-shell" ${shellAttr}>
     <aside class="fw-sidebar" aria-label="模块导航">
-      <strong style="padding:0.25rem 0.75rem 0.75rem">${escapeHtmlText(profile.displayTitle)}</strong>
+      <div style="display:flex;align-items:center;gap:0.55rem;padding:0.25rem 0.75rem 0.75rem">${officialBrandSvg}<strong>${escapeHtmlText(profile.displayTitle)}</strong></div>
       <div class="fw-nav-item" data-active="true"><span>${safeTitle}</span></div>
       <div class="fw-nav-item"><span>运行日志</span></div>
       <button type="button" class="fw-btn-outline" id="fw-theme-btn" style="margin-top:auto">切换深浅主题</button>
@@ -3551,6 +3569,20 @@ export function validateFrameworkCode(
             fixHint: '请保留模板中的 .cds-app-shell > (.cds-topbar + .cds-rail + .cds-main) 四大外壳结构。',
           });
         }
+      }
+      const brandBlock = html.match(/<div[^>]*class=['"][^'"]*cds-topbar-brand[^'"]*['"][^>]*>([\s\S]*?)<\/div>/i)?.[1] ?? '';
+      if (
+        brandBlock &&
+        (/<ellipse\b/i.test(brandBlock) || !/(?:cds-black-hole|cds-official-hole|data:image\/png;base64,)/i.test(brandBlock))
+      ) {
+        shellClean = false;
+        issues.push({
+          ruleId: 'G-SHELL-CONTRACT',
+          severity: structuralSeverity,
+          source: 'html',
+          message: 'FW-CDS-UI 顶栏企业品牌标识未使用官方 CdsGem (cdsHoleImage) 图形（严禁手绘椭圆或伪造企业图标）',
+          fixHint: '请保留模板内置的 #cds-official-hole (cdsHoleImage) 官方企业品牌标识。',
+        });
       }
     }
   }
