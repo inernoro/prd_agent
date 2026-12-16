@@ -52,15 +52,31 @@ it('V13 用已核实的部署版本确认完成，同时保留镜像来源', () 
     v13PhaseTiming: () => ({}), showV13Delivery: (candidate: unknown) => candidate,
   });
   const facts = { githubCommitSha: commitSha, ciTargetSha: commitSha, ciImageStatus: 'ready' };
+  const panel = script.indexOf('function mountCdsPanel(');
+  const start = script.indexOf('function update(next) {', panel);
+  const updateTitle = vm.runInNewContext(`
+    let loaded, s, label;
+    const root = { dataset: {}, toggleAttribute() {}, style: { setProperty() {} } };
+    ${script.slice(script.indexOf('const STAGE =', panel), script.indexOf('const RING =', panel))}
+    const $ = () => ({}), set = () => {};
+    ${script.slice(start, script.indexOf("set('.cds-sub'", start))}
+      return label;
+    }
+    update
+  `);
+  render(facts, runningSha);
+  expect(updateTitle(update.mock.lastCall?.[0])).toBe('部署中');
   for (const proof of [{ verifiedServingManifest: manifest },
     { previewDeployment: { ...manifest, status: 'running', servingVersionVerified: true } }]) {
     render({ ...facts, ...proof }, runningSha);
-    // The original panel treats unequal SHAs as still deploying, even for stage=deployed.
+    expect(updateTitle(update.mock.lastCall?.[0])).toBe('部署完成');
     expect(update.mock.lastCall?.[0]).toMatchObject({ stage: 'deployed', running: { sha: 'aaaaaaa' },
       target: { sha: 'aaaaaaa', msg: expect.stringContaining('bbbbbbb') } });
     render({ ...facts, ...proof }, 'c'.repeat(40));
     expect(update.mock.lastCall?.[0].running.sha).toBe('ccccccc');
   }
+  render(facts, commitSha);
+  expect(updateTitle(update.mock.lastCall?.[0])).toBe('新版本已上线');
 });
 
 function client(fetch: typeof globalThis.fetch, path?: string, pageUrl = loginEntry) {
