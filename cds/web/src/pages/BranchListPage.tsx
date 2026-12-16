@@ -2,6 +2,8 @@ import { followBranchConsole } from '@/hooks/useCdsEvents';
 import { watchStreamDeadline } from '@/lib/streamDeadline';
 import { reconnectDelayMs } from '@/lib/cdsReconnectPolicy';
 import { beginExperience, useExperienceReady, observeExperienceStream } from '@/lib/experience-diagnostics';
+import { listReadError, type ListReadError } from '@/lib/list-read';
+import { ListReadErrorPanel } from '@/components/ListReadErrorPanel';
 import { AnchoredPopover } from '@/components/ui/anchored-popover';
 import { BranchSearchDropdown } from '@/components/branch/BranchSearchDropdown';
 import { listRemoteBranches, type RemoteBranch } from '@/lib/remoteBranches';
@@ -128,7 +130,7 @@ import {
 } from '@/lib/resources';
 import { githubPullRequestUrl } from '@/lib/github-urls';
 import { statusRailClass } from '@/lib/statusStyle';
-import { ErrorBlock, MetricTile } from '@/pages/cds-settings/components';
+import { MetricTile } from '@/pages/cds-settings/components';
 import { bottomRightToastStyle } from '@/lib/overlayOffsets';
 
 interface ProjectSummary {
@@ -519,8 +521,8 @@ interface FocusBranchEventDetail {
 
 type LoadState =
   | { status: 'loading' }
-  | { status: 'error'; message: string }
-  | { status: 'unavailable'; message: string }
+  | ListReadError
+  | { status: 'unavailable'; message: string; failure?: ListReadError['failure'] }
   | {
       status: 'ok';
       project: ProjectSummary;
@@ -1061,8 +1063,9 @@ function fallbackProjectSummary(projectId: string): ProjectSummary {
   };
 }
 
-function readableError(err: unknown): string {
-  return err instanceof ApiError ? err.message : String(err);
+function branchReadDenied(error: ListReadError) {
+  const { httpStatus } = error.failure;
+  return httpStatus === 401 || httpStatus === 403;
 }
 
 function formatRelativeTime(value?: string | null, fallback = '等待首次部署'): string {
@@ -1819,8 +1822,8 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
   const startupRead = useRef<AbortController | null>(null);
   const supplementalRead = useRef<AbortController | null>(null);
   const pendingSnapshots = useRef(new Set<ReturnType<typeof trackBranchSnapshot>>());
-  useExperienceReady('branches', projectId, state.status === 'ok' && state.project.id === projectId,
-    state.status === 'error' || state.status === 'unavailable');
+  const markRetry = useExperienceReady('branches', projectId, state.status === 'ok' && state.project.id === projectId,
+    state.status === 'error' || state.status === 'unavailable' ? state.failure ?? true : false);
   const canOpenPreview = canUseConsolePreview(state.status === 'ok' ? state.previewMode : undefined, canManageConsole);
   const [selectedBranchIds, setSelectedBranchIds] = useState<string[]>(() => [...(restoredRelationTask?.selectedBranchIds || [])]);
   const [manualBranchName, setManualBranchName] = useState('');
@@ -2168,19 +2171,23 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
           // 边缘 / CDN 抖动,静默保留缓存
           return;
         }
-        const message = readableError(branchesResult.reason);
+        const error = listReadError('branches', branchesResult.reason);
+        if (branchReadDenied(error)) {
+          setState({ ...error, status: 'unavailable' });
+          return;
+        }
         setState((prev) => {
           if (prev.status !== 'ok') return prev;
           return applyBranchListAction(prev, {
             type: 'refreshFailed',
-            message: `${source} 复核失败，已保留上次可用内容。${message}`,
+            message: `${error.message}已保留上次可用内容。`,
           }).state;
         });
         return;
       }
       const project = projectResult.status === 'fulfilled' ? projectResult.value : undefined;
       const projectWarning = projectResult.status === 'rejected'
-        ? `项目元信息复核失败，分支列表已保留当前可用内容。${readableError(projectResult.reason)}`
+        ? `${listReadError('project', projectResult.reason).message}已保留上次确认的分支。`
         : undefined;
       pendingSnapshots.current.delete(snapshot);
       setState((prev) => {
@@ -2202,12 +2209,12 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
       });
     } catch (err) {
       if (err instanceof ApiError && err.transient) return;
-      const message = err instanceof Error ? err.message : String(err);
+      const message = listReadError('branches', err).message;
       setState((prev) => {
         if (prev.status !== 'ok') return prev;
         return applyBranchListAction(prev, {
           type: 'refreshFailed',
-          message: `${source} 复核失败，已保留上次可用内容。${message}`,
+          message: `${message}已保留上次可用内容。`,
         }).state;
       });
     } finally {
@@ -2248,12 +2255,13 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
       if (err instanceof ApiError && err.transient) {
         return;
       }
-      const message = readableError(err);
+      const error = listReadError('branches', err);
       setState((prev) => {
         if (prev.status !== 'ok') return prev;
+        if (branchReadDenied(error)) return { ...error, status: 'unavailable' };
         return applyBranchListAction(prev, {
           type: 'refreshFailed',
-          message: `后台刷新失败，已保留上次可用内容。${message}`,
+          message: `${error.message}已保留上次可用内容。`,
         }).state;
       });
       // 首屏已显示缓存态;后台快照刷新失败时保留现状,让 SSE 和手动刷新兜底。
@@ -2282,22 +2290,29 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
         apiRequest<BranchesResponse>(branchUrl),
       ]);
       if (version !== refreshVersion.current) return;
-      const unavailable = projectResult.status === 'rejected' ? projectUnavailable(projectResult.reason) : null;
-      if (unavailable) {
-        setState({ status: 'unavailable', message: unavailable });
-        return;
-      }
-      if (branchesResult.status === 'rejected') {
-        if (branchesResult.reason instanceof ApiError && branchesResult.reason.transient) {
+      if (projectResult.status === 'rejected') {
+        const unavailable = projectUnavailable(projectResult.reason);
+        if (unavailable) {
+          setState({ status: 'unavailable', message: unavailable, failure: listReadError('project', projectResult.reason).failure });
           return;
         }
-        const message = readableError(branchesResult.reason);
-        setState((prev) => prev.status === 'ok'
-          ? applyBranchListAction(prev, {
+      }
+      if (branchesResult.status === 'rejected') {
+        const cause = branchesResult.reason;
+        const error = listReadError('branches', cause);
+        if (branchReadDenied(error)) {
+          setState({ ...error, status: 'unavailable' });
+          return;
+        }
+        setState((prev) => {
+          // 静默保留的前提是当前项目确有可用快照。首屏请求结束后必须退出骨架。
+          if (prev.status !== 'ok' || prev.project.id !== projectId) return error;
+          if (cause instanceof ApiError && cause.transient) return prev;
+          return applyBranchListAction(prev, {
             type: 'refreshFailed',
-            message: `分支列表刷新失败，已保留上次可用内容。${message}`,
-          }).state
-          : { status: 'error', message });
+            message: `${error.message}已保留上次可用内容。`,
+          }).state;
+        });
         return;
       }
       const branchesRes = branchesResult.value;
@@ -2305,7 +2320,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
         ? projectResult.value
         : fallbackProjectSummary(projectId);
       const projectWarning = projectResult.status === 'rejected'
-        ? `项目元信息暂时不可读，分支列表已降级继续显示。${readableError(projectResult.reason)}`
+        ? `${listReadError('project', projectResult.reason).message}仍可查看分支列表。`
         : undefined;
       // A rolling upgrade can serve the previous API to a newer client.
       let preview = project.branchPreview;
@@ -2323,7 +2338,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
       pendingSnapshots.current.delete(snapshot);
       setState((prev) => {
         if (prev.status !== 'ok' && projectResult.status === 'rejected' && branchesRes.branches.length === 0) {
-          return { status: 'error', message: `项目读取失败，请刷新重试。${readableError(projectResult.reason)}` };
+          return listReadError('project', projectResult.reason);
         }
         const base: OkLoadState = prev.status === 'ok'
           ? prev
@@ -2395,8 +2410,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
       }).catch(() => { /* Retain the last successful infrastructure snapshot. */ });
     } catch (err) {
       if (version !== refreshVersion.current) return;
-      const message = err instanceof ApiError ? err.message : String(err);
-      setState({ status: 'error', message });
+      setState(listReadError('branches', err));
     } finally {
       pendingSnapshots.current.delete(snapshot);
     }
@@ -2606,10 +2620,12 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
       return [event, ...current.filter(item => item.id !== event.id)].slice(0, 30);
     });
   }, []);
-  // 首屏未就绪时切回，提前到达的补读会被 loading 状态忽略。
-  const waitForInitial = combineActivity && streamState === 'recovering' && state.status === 'loading';
+  // 补读只能合并到已有列表。首屏未成功时抢读既不能恢复列表，还会与首屏争用连接和重复重试。
+  const hasSnapshot = state.status === 'ok' && state.project.id === projectId;
   useEffect(() => {
-    if (pauseStream || waitForInitial || streamState === 'online' || streamState === 'resuming') return;
+    if (pauseStream || !hasSnapshot || streamState === 'online' || streamState === 'resuming') return;
+    // 断线补读会立即读一轮，取消仍在排队的首屏补读。
+    startupRead.current?.abort();
     let controller: AbortController | undefined;
     const sync = async () => {
       // 上一轮仍未返回就取消，避免补读本身长挂，或旧响应盖掉重连后的权威列表。
@@ -2625,7 +2641,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
     void sync();
     const timer = window.setInterval(() => { void sync(); }, 15_000);
     return () => { controller?.abort(); window.clearInterval(timer); };
-  }, [pauseStream, waitForInitial, streamState, refreshLiveBranches]);
+  }, [pauseStream, hasSnapshot, streamState, refreshLiveBranches]);
   /*
    * 卡片生命周期动效(2026-06-23 用户反馈「webhook 回收分支没有动效」):
    *   - 新分支(branch.created)→ enteringIds → 卡片淡入长出来
@@ -4428,7 +4444,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
         ) : null}
         {state.status === 'error' ? (
           <div className="mt-6">
-            <ErrorBlock message={state.message} />
+            <ListReadErrorPanel error={state} onRetry={() => { markRetry(); void refresh(true); }} />
           </div>
         ) : null}
 

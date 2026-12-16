@@ -7,11 +7,42 @@ function setLocationHostname(hostname: string): void {
 }
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
 describe('dashboard api url routing', () => {
+  it.each([401, 403, 429, 503])('keeps final HTTP %i, diagnostic and request id after an unreadable 503', async status => {
+    vi.useFakeTimers();
+    setLocationHostname('cds.example.com');
+    const fetchMock = vi.fn().mockResolvedValueOnce(new Response('', { status: 503 }))
+      .mockResolvedValueOnce(new Response('{"error":"terminal"}', { status, headers: { 'x-cds-request-id': 'ac120bd4' } }));
+    vi.stubGlobal('fetch', fetchMock);
+    const test = expect(apiRequest('/api/branches')).rejects.toMatchObject({
+      status, requestId: 'ac120bd4', body: { error: 'terminal' }, transient: false,
+    });
+    await vi.advanceTimersByTimeAsync(500);
+    await test;
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not try another endpoint after explicit permission denial', async () => {
+    setLocationHostname('localhost');
+    const fetchMock = vi.fn(async () => new Response('', { status: 403 }));
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(apiRequest('/api/branches')).rejects.toMatchObject({ status: 403, transient: false });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not replay a write after an empty 503', async () => {
+    setLocationHostname('cds.example.com');
+    const fetchMock = vi.fn(async () => new Response('', { status: 503 }));
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(apiRequest('/api/sample', { method: 'POST' })).rejects.toMatchObject({ status: 503 });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it('prefers CDS master passthrough on production-like hosts', () => {
     expect(apiUrl('/api/self-status', 'cds.miduo.org')).toBe('/_cds/api/self-status');
     expect(apiUrl('/api/pending-imports?limit=20', 'preview.example.com')).toBe(

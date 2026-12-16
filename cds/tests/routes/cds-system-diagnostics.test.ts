@@ -288,6 +288,24 @@ describe('正式浏览器样本收据', () => {
     expect(JSON.stringify(response.body.rows)).not.toMatch(/private|unwanted|secret|session|user/);
   });
 
+  it('保留列表失败的状态和规范请求号，拒收原始错误、路径及任意标识', async () => {
+    const failed = { ...event.sample, phase: 'error', resources: [
+      { ...event.sample.resources[0], httpStatus: 503 }, { ...event.sample.resources[0], httpStatus: 0 },
+    ], readFailure: { resource: 'branches', httpStatus: 503, requestId: 'abcd0123', message: 'private' } };
+    const rows = [failed, { ...failed, readFailure: { ...failed.readFailure, requestId: 'unwanted' } },
+      { ...failed, phase: 'ready' }, { ...failed, readFailure: { ...failed.readFailure, resource: 'projects' } }];
+    const result = await post(rows.map((sample, i) => ({ ...event, sample, id: String(i + 1).repeat(32) })));
+    expect(result.status).toBe(200);
+    const samples = stored.slice(-4).map(x => x.sample);
+    expect(samples[0]).toMatchObject({ readFailure: { resource: 'branches', httpStatus: 503, requestId: 'abcd0123' } });
+    expect(samples[0]).toHaveProperty('resources.0.httpStatus', 503);
+    expect(samples[0]).not.toHaveProperty('resources.1.httpStatus');
+    expect(samples[1]).not.toHaveProperty('readFailure.requestId');
+    expect(samples[2]).not.toHaveProperty('readFailure');
+    expect(samples[3]).not.toHaveProperty('readFailure');
+    expect(JSON.stringify(samples)).not.toMatch(/private|unwanted|secret|session|user/);
+  });
+
   it('拒绝未授权、超长批次和重复编号，存储不可用绝不回执', async () => {
     expect((await post([event], 'project')).status).toBe(403);
     expect((await post([event, event])).status).toBe(400);

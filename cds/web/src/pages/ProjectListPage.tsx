@@ -1,4 +1,6 @@
 import { beginExperience, useExperienceReady } from '@/lib/experience-diagnostics';
+import { listReadError, type ListReadError } from '@/lib/list-read';
+import { ListReadErrorPanel } from '@/components/ListReadErrorPanel';
 import { MotionLink as Link, useSurfaceNavigate as useNavigate } from '@/components/layout/RouteMotion';
 import { SurfaceCard } from '@/components/layout/SurfaceCard';
 import { ContentLoading } from '@/components/skeletons/ContentLoading';
@@ -372,7 +374,7 @@ type PendingImportYamlState =
 
 type LoadState =
   | { status: 'loading' }
-  | { status: 'error'; message: string }
+  | ListReadError
   | { status: 'ok'; projects: ProjectSummary[]; legacy: LegacyCleanupStatus | null; canManageProjects: boolean };
 
 function formatRelativeTime(value?: string | null): string {
@@ -599,8 +601,9 @@ export function ProjectListPage(): JSX.Element {
         ? { ...previous, legacy } : previous);
     } catch (err) {
       if (version !== refreshVersion.current) return;
-      const message = err instanceof ApiError ? err.message : String(err);
-      setState({ status: 'error', message });
+      if (err instanceof ApiError && (err.status === 401 || err.status === 403)) lastKnownGoodProjectsRef.current = [];
+      setState(previous => previous.status === 'ok' && err instanceof ApiError && err.transient
+        ? previous : listReadError('projects', err));
     }
   }, [loadPendingImports]);
 
@@ -687,7 +690,7 @@ export function ProjectListPage(): JSX.Element {
     return () => window.clearTimeout(timer);
   }, [toast]);
 
-  useExperienceReady('projects', 'projects', state.status === 'ok', state.status === 'error');
+  const markRetry = useExperienceReady('projects', 'projects', state.status === 'ok', state.status === 'error' && state.failure);
   const projects = state.status === 'ok' ? state.projects : [];
   const canManageProjects = state.status === 'ok' && state.canManageProjects;
   const showProjectCreator = state.status === 'ok' ? state.canManageProjects : canShowProjectActions;
@@ -914,7 +917,9 @@ export function ProjectListPage(): JSX.Element {
         ) : null}
         <section aria-label="项目列表">
           {state.status === 'loading' ? <ProjectListSkeleton canManageProjects={showProjectCreator} /> : null}
-          {state.status === 'error' ? <ErrorBlock message={state.message} /> : null}
+          {state.status === 'error' ? (
+            <ListReadErrorPanel error={state} onRetry={() => { markRetry(); void refresh(true); }} />
+          ) : null}
           {state.status === 'ok' && projects.length === 0 ? (
             <EmptyProjects canManageProjects={canManageProjects} onCreate={() => setCreateOpen(true)} />
           ) : null}
