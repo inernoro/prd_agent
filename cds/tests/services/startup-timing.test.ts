@@ -39,6 +39,20 @@ it.each(['pools', 'storage'] as const)('拆分存储与观测池在首个异步�
   expect(calls).toEqual(['pools', 'storage', 'ready:instance']);
 });
 
+it('已读出持久化身份但观测池启动异常时，不发布身份和恢复预留', async () => {
+  const publish = vi.fn();
+  const restoreReservations = vi.fn();
+  const restore = vi.fn(async () => 'durable-instance');
+  const boot = restoreWithPools({
+    poolsStartedAt: performance.now(), splitMongo: true, restore,
+    warm: async () => { await Promise.resolve(); throw new Error('worker failed'); },
+  }).then(id => { publish(id); restoreReservations(); });
+  await expect(boot).rejects.toThrow('worker failed');
+  expect(restore).toHaveBeenCalledOnce();
+  expect(publish).not.toHaveBeenCalled();
+  expect(restoreReservations).not.toHaveBeenCalled();
+});
+
 it('文件存储仍在预热后读取，恢复失败不能接管', async () => {
   const calls: string[] = [];
   const restore = async () => { calls.push('restore'); throw new Error('failed to load'); };
