@@ -35,6 +35,12 @@ describe('运行版本只由真实产物证明', () => {
       expect(verified(target)).toBe(false);
       await vi.waitFor(() => expect(verified(target)).toBe(true), { timeout: 4000 });
       expect(verified(other)).toBe(false);
+      const retained = { ...version, id: 'v', createdByRunId: 'r', commitSha: target, profiles } as DeploymentVersion;
+      const current = { ...live, githubCommitSha: target, ciTargetSha: target };
+      expect(matchesServingDeployment(current, undefined, retained, root)).toBe(true);
+      expect(matchesServingDeployment(current, undefined, retained)).toBe(false);
+      expect(matchesServingDeployment({ ...current, githubCommitSha: other, ciTargetSha: other },
+        undefined, { ...retained, commitSha: other }, root)).toBe(false);
       expect(runningCommitSha(live)).toBe(source);
       live.services.web.status = 'stopped';
       expect(verified(target)).toBe(false);
@@ -53,11 +59,20 @@ describe('运行版本只由真实产物证明', () => {
     ) });
     expect(runningCommitSha(live)).toBeUndefined();
     expect(matchesServingDeployment(live, run, manifest)).toBe(true);
+    expect(matchesServingDeployment(live, undefined, manifest)).toBe(true);
+    expect(matchesServingDeployment(live, { ...run, status: 'failed' }, manifest)).toBe(false);
+    for (const patch of [{ currentVersionId: 'stale' }, { lastDeploymentRunId: 'new-run' },
+      { githubCommitSha: A }, { ciTargetSha: A }, { pinnedCommit: A }, { status: 'idle' }] as const) {
+      expect(matchesServingDeployment({ ...live, ...patch }, undefined, manifest)).toBe(false);
+    }
+    expect(matchesServingDeployment(live, undefined, { ...manifest, projectId: 'other' })).toBe(false);
+    expect(matchesServingDeployment(live, undefined, { ...manifest, createdByRunId: '' })).toBe(false);
     expect(matchesServingDeployment(live, { ...run, finishedAt: undefined }, manifest)).toBe(false);
     expect(matchesServingDeployment(live, run, { ...manifest, branchId: 'another' })).toBe(false);
     expect(matchesServingDeployment(live, run, { ...manifest, profiles: manifest.profiles.slice(1) })).toBe(false);
     live.services.api.deployedImage = profiles[0].artifactImage.replace(/c{64}$/, 'd'.repeat(64));
     expect(matchesServingDeployment(live, run, manifest)).toBe(false);
+    expect(matchesServingDeployment(live, undefined, manifest)).toBe(false);
   });
   it('同步快照可复核已冻结的源码提交，同时保留旧镜像专用查询语义', () => {
     const b = branch({ services: { web: { profileId: 'web', status: 'running', deployedImage: 'node:22', sourceCommitSha: A } } });
