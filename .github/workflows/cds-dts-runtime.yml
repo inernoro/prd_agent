@@ -72,6 +72,7 @@ jobs:
           load: true
           tags: cds-dts-runtime:test
           build-args: |
+            DTS_NODE_BASE=public.ecr.aws/docker/library/node:22-bookworm-slim
             SOURCE_REVISION=${{ github.sha }}
             SOURCE_URL=${{ github.server_url }}/${{ github.repository }}
       - name: Exercise five real services before publishing

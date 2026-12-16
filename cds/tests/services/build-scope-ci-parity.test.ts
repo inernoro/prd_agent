@@ -310,6 +310,16 @@ describe('CDS image builder bootstrap', () => {
   const builds = Object.keys(JOB_TO_SERVICE).map(id => [id, jobs[id]] as const);
   builds.push(['dts', dts['build-test-publish']]);
 
+  it('uses the same Node base in both DTS build stages and keeps local defaults', () => {
+    const steps = dts['build-test-publish'].steps ?? [];
+    const build = steps.find(step => step.uses === 'docker/build-push-action@v6');
+    const args = (build?.with as Record<string, string>)?.['build-args'] ?? '';
+    expect(args.split('\n')).toContain('DTS_NODE_BASE=public.ecr.aws/docker/library/node:22-bookworm-slim');
+    const recipe = fs.readFileSync(path.join(repoRoot, 'cds/dts-runtime/Dockerfile'), 'utf8');
+    expect(recipe).toMatch(/^ARG DTS_NODE_BASE=node:22-bookworm-slim$/m);
+    expect(recipe.match(/^FROM .+$/gm)).toEqual(['FROM ${DTS_NODE_BASE} AS artifacts', 'FROM ${DTS_NODE_BASE}']);
+  });
+
   it.each(builds)('%s keeps the primary and uses the same pinned fallback when unavailable', (_, job) => {
     const steps = job.steps ?? [];
     const index = steps.findIndex(step => step.uses === 'docker/setup-buildx-action@v3');
