@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.DataProtection;
 using MongoDB.Driver;
+using PrdAgent.Core.Interfaces;
 using PrdAgent.Core.Models;
 using PrdAgent.Core.Security;
 using PrdAgent.Infrastructure.Database;
@@ -23,6 +24,7 @@ public sealed class CdsSsoSessions(CdsSsoSettings settings, CdsSsoClient client,
     private readonly IMongoCollection<CdsSsoSession> _sessions = db.CdsSsoSessions;
     private readonly IMongoCollection<CdsSsoAccountBinding> _bindings = db.CdsSsoAccountBindings;
     private readonly IDataProtector _protector = protection.CreateProtector("MAP.CdsSso.Session.v1", settings.Scope);
+    private readonly IDataProtector _gatewayCheck = protection.CreateProtector("MAP.CdsSso.GatewayCheck.v1", settings.Scope);
 
     internal static bool IsDelegated(string? sessionKey) => sessionKey?.StartsWith(SessionPrefix, StringComparison.Ordinal) == true;
     internal static string SessionKey(string proof) => SessionPrefix + proof;
@@ -64,18 +66,47 @@ public sealed class CdsSsoSessions(CdsSsoSettings settings, CdsSsoClient client,
         return Read(session);
     }
 
-    internal async Task<bool> IsCurrentAsync(string sessionKey, string userId, string? role, CancellationToken ct)
+    // 只在当前请求通过 JWT、站点、绑定和 CDS 在线授权校验之后产生。Id 是库内散列标识。
+    internal sealed record VerifiedLogin(string Id, string UserId, DateTime ExpiresAt);
+
+    private sealed record GatewayCheck(VerifiedLogin Login, string Role, int Version);
+
+    internal string ProtectGatewayCheck(VerifiedLogin login, string role, int version) =>
+        _gatewayCheck.Protect(JsonSerializer.Serialize(new GatewayCheck(login, role, version)));
+
+    // No browser tokens, delegation or authority to issue a login. Only the originating
+    // MAP deployment can open this check, and it repeats the live MAP and CDS checks.
+    internal async Task<bool> VerifyGatewayAsync(string proof, IAuthSessionService localSessions,
+        IAdminPermissionService permissions, CancellationToken ct)
+    {
+        GatewayCheck? check;
+        try { check = JsonSerializer.Deserialize<GatewayCheck>(_gatewayCheck.Unprotect(proof)); }
+        catch (CryptographicException) { return false; }
+        if (check is null || check.Version < 1 || check.Login.ExpiresAt <= DateTime.UtcNow) return false;
+        var login = check.Login;
+        if (await localSessions.GetTokenVersionAsync(login.UserId, "admin", ct) != check.Version
+            || await VerifyByIdAsync(login.Id, login.UserId, check.Role, login.ExpiresAt, ct) is null) return false;
+        return LlmGatewayConsoleAccessPolicy.HasPermission(
+            await permissions.GetEffectivePermissionsAsync(login.UserId, false, ct));
+    }
+
+    internal Task<VerifiedLogin?> VerifyCurrentAsync(string sessionKey, string userId, string? role,
+        DateTime tokenExpiresAt, CancellationToken ct) =>
+        VerifyByIdAsync(SessionId(sessionKey), userId, role, tokenExpiresAt, ct);
+
+    private async Task<VerifiedLogin?> VerifyByIdAsync(string id, string userId, string? role,
+        DateTime tokenExpiresAt, CancellationToken ct)
     {
         var now = DateTime.UtcNow;
-        var id = SessionId(sessionKey);
         var delegation = Read(await _sessions.Find(x => x.Id == id && x.Redeemed && x.ExpiresAt > now).FirstOrDefaultAsync(ct));
-        if (delegation is null || delegation.BindingSession is not null || delegation.LocalAccount != userId) return false;
+        if (delegation is null || delegation.BindingSession is not null || delegation.LocalAccount != userId) return null;
 
         var user = await FindLoginUserAsync(userId, ct);
-        if (user is not null && user.Role.ToString() == role && await IsAuthorizedAsync(delegation, ct)) return true;
+        if (user is not null && user.Role.ToString() == role && await IsAuthorizedAsync(delegation, ct))
+            return new VerifiedLogin(id, userId, tokenExpiresAt < delegation.ExpiresAt ? tokenExpiresAt : delegation.ExpiresAt);
 
         await _sessions.DeleteOneAsync(x => x.Id == id, ct);
-        return false;
+        return null;
     }
 
     internal async Task<bool> IsAuthorizedAsync(CdsSsoDelegation delegation, CancellationToken ct)

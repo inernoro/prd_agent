@@ -86,7 +86,7 @@ import {
   AccountMenuRowBody,
   AccountMenuSectionLabel,
 } from '@/components/nav/AccountMenuRow';
-import { createLlmGatewaySsoTicket, getAdminNotifications, uploadMyAvatar } from '@/services';
+import { getAdminNotifications, uploadMyAvatar } from '@/services';
 import type { AdminNotificationItem } from '@/services/contracts/notifications';
 import { SegmentPills } from '@/components/design/SegmentPills';
 import { NotificationList } from '@/components/notifications/NotificationList';
@@ -102,7 +102,7 @@ import { NotificationSubscriptionsPanel } from '@/components/notifications/Notif
 import { ChangelogBell } from '@/components/changelog/ChangelogBell';
 import { useChangelogStore, selectUnreadCount } from '@/stores/changelogStore';
 import { getSidebarMenuItems, SIDEBAR_HIDDEN_APPKEYS } from '@/lib/adminMenuCatalog';
-import { resolveLlmGatewaySso } from '@/lib/llmGatewaySso';
+import { openLlmGateway } from '@/lib/openLlmGateway';
 import { canOpenLlmGateway } from '@/lib/llmGatewayAccess';
 import { resolveAdminIdentityLabel } from '@/lib/adminIdentityLabel';
 import { toast } from '@/lib/toast';
@@ -577,30 +577,15 @@ export default function AppShell() {
     [notifications]
   );
   const notificationCount = activeNotifications.length;
-  const resolveLlmGatewayHref = useCallback(async (returnTo?: string) => {
-    if (gatewayOpening) return null;
-    if (!hasLlmGatewayAccess) { toast.error('无权打开模型网关', '请联系管理员核对访问权限。'); return null; }
+  const openGatewayFromMenu = useCallback(async () => {
+    if (gatewayOpening || !hasLlmGatewayAccess) return;
     setGatewayOpening(true);
     try {
-      const result = await createLlmGatewaySsoTicket();
-      if (result.success) {
-        // 票据签发成功后仍可能没有可去的入口（例如预览分支名过长时，平台不会发布网关子域）。
-        // 那与凭据无关，必须报出服务端给的真实原因，否则会把人引向「是不是被封号了」的错误方向。
-        const resolution = resolveLlmGatewaySso(result.data.code, result.data.console, returnTo);
-        if (resolution.ok) return resolution.href;
-        toast.error('模型网关暂时无法打开', resolution.message);
-        return null;
-      }
-      toast.error('模型网关暂时无法打开', result.error?.message);
-      return null;
+      await openLlmGateway();
     } finally {
       setGatewayOpening(false);
     }
   }, [gatewayOpening, hasLlmGatewayAccess]);
-  const openLlmGateway = useCallback(async (returnTo?: string) => {
-    const href = await resolveLlmGatewayHref(returnTo);
-    if (href) window.location.assign(href);
-  }, [resolveLlmGatewayHref]);
   const dismissToastKey = useCallback((key: string) => {
     setDismissedToastIds(previous => {
       const next = new Set(previous).add(key);
@@ -630,7 +615,7 @@ export default function AppShell() {
   const refreshNotifications = useCallback(() => loadNotifications(), [loadNotifications]);
   const closeNotificationAfterNavigation = useCallback(() => setNotificationDialogOpen(false), []);
   const { openNotification, confirmNotifications, handlingId, handlingAll } = useNotificationActions({
-    refresh: refreshNotifications, resolveGatewayHref: resolveLlmGatewayHref, onNavigated: closeNotificationAfterNavigation,
+    refresh: refreshNotifications, onNavigated: closeNotificationAfterNavigation,
   });
   const handleNotification = useCallback(async (id: string, actionUrl?: string | null) => {
     const item = activeNotifications.find(notification => notification.id === id);
@@ -852,7 +837,7 @@ export default function AppShell() {
               <button
                 type="button"
                 disabled={gatewayOpening}
-                onClick={() => void openLlmGateway()}
+                onClick={() => void openGatewayFromMenu()}
                 className={ACCOUNT_MENU_ROW_TOUCH_CLASS}
               >
                 <AccountMenuRowBody
@@ -1173,7 +1158,7 @@ export default function AppShell() {
                       disabled={gatewayOpening}
                       onSelect={(event) => {
                         event.preventDefault();
-                        void openLlmGateway();
+                        void openGatewayFromMenu();
                       }}
                     >
                       <AccountMenuRowBody

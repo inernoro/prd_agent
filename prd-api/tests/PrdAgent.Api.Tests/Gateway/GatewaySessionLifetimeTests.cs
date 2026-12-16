@@ -1,6 +1,9 @@
 using System.IdentityModel.Tokens.Jwt;
+using System.Net;
 using System.Security.Claims;
 using Microsoft.IdentityModel.Tokens;
+using MongoDB.Bson;
+using PrdAgent.GatewayTransport;
 using PrdAgent.LlmGw.Auth;
 using PrdAgent.LlmGw.Models;
 using Shouldly;
@@ -16,6 +19,110 @@ public sealed class GatewaySessionLifetimeTests
 {
     private const string Secret = "llmgw-test-secret-at-least-32-bytes-long!!";
     private const string Issuer = "prdagent-llmgw-test";
+
+    [Fact]
+    public void MapPreviewTicket_BelongsToOnePreviewAndCannotBecomeAPasswordSession()
+    {
+        var scope = MapPreviewGrant.Scope("map", "https://alice.example.test/")!;
+        var now = DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.ToUnixTimeSeconds()).UtcDateTime;
+        var grant = new MapPreviewGrant(Guid.NewGuid().ToString("N"), scope, now.AddSeconds(45));
+        var ticket = new BsonDocument { { "Purpose", MapSsoTicketStore.Purpose }, { "ExpiresAt", now.AddMinutes(1) }, { "MapIsRoot", false } };
+        MapSsoTicketStore.TryReadGrant(ticket, null, now, out var local).ShouldBeTrue();
+        local.ShouldBeNull();
+        grant.ApplyTo(ticket);
+        ticket["ExpiresAt"].ToUniversalTime().ShouldBe(grant.ExpiresAt);
+        MapSsoTicketStore.TryReadGrant(ticket, null, now, out _).ShouldBeFalse();
+        MapSsoTicketStore.TryReadGrant(ticket, MapPreviewGrant.Scope("map", "https://bob.example.test"), now, out _).ShouldBeFalse();
+        MapSsoTicketStore.TryReadGrant(ticket, scope, grant.ExpiresAt, out _).ShouldBeFalse();
+        MapSsoTicketStore.TryReadGrant(ticket, scope, now, out var parsed).ShouldBeTrue();
+        parsed.ShouldBe(grant);
+        var jwt = new GwJwt(Secret, Issuer);
+        var (token, expires) = jwt.Issue(BuildUser(), BuildTenant(), BuildMembership(), federatedSession: true, previewGrant: parsed);
+        expires.ShouldBe(grant.ExpiresAt);
+        var user = ReadPrincipal(jwt, token);
+        GwJwt.IsPreviewSession(user).ShouldBeTrue();
+        user.FindFirst(GwJwt.FederatedSessionClaim).ShouldBeNull();
+        user.FindFirst(GwJwt.PreviewScopeClaim)!.Value.ShouldBe(scope);
+        user.FindFirst(GwJwt.PreviewSessionClaim)!.Value.ShouldBe(grant.TicketId);
+        user.Claims.Any(c => c.Value == grant.SessionId).ShouldBeFalse();
+        jwt.TryRenew(user, now.AddHours(2)).ShouldBeNull();
+        ticket.Remove(MapPreviewGrant.ExpiryField);
+        MapSsoTicketStore.TryReadGrant(ticket, scope, now, out _).ShouldBeFalse();
+    }
+
+    [Fact]
+    public void OnlyUnfinishedFirstLoginCanCreateMissingMembership()
+    {
+        var account = new LlmGwUser { ExternalSubjectId = "map:u", IdentityProvider = "map", TenantIds = ["t"] };
+        bool CanResume() => MapSsoTicketStore.CanCompleteFirstLogin(account, "map:u", "t");
+        CanResume().ShouldBeFalse();
+        account.PendingMapTenantId = "t";
+        CanResume().ShouldBeTrue();
+        MapSsoTicketStore.CanCompleteFirstLogin(account, "map:other", "t").ShouldBeFalse();
+        account.IsActive = false;
+        CanResume().ShouldBeFalse();
+        account.IsActive = true;
+        account.SecurityVersion++;
+        CanResume().ShouldBeFalse();
+    }
+
+    private sealed class SourceHandler : HttpMessageHandler
+    {
+        public HttpStatusCode Response = HttpStatusCode.NoContent;
+        public Exception? Failure;
+        public int Calls;
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            request.RequestUri!.AbsoluteUri.ShouldBe("https://preview.example.test/api/v1/auth/cds/gateway-check");
+            Calls++;
+            if (Failure is not null) throw Failure;
+            var response = new HttpResponseMessage(Response);
+            response.Headers.Add("X-Request-Id", "fixture");
+            if (Response != HttpStatusCode.NoContent) response.Content = new StringContent("fixture");
+            return Task.FromResult(response);
+        }
+    }
+
+    [Fact]
+    public async Task GatewayRechecksMapAndRejectsRevocationOrUnexpectedResponses()
+    {
+        var handler = new SourceHandler();
+        using var http = new HttpClient(handler);
+        var ticket = new BsonDocument();
+        var evidence = new List<BsonDocument>();
+        Task<bool> Check() => MapSsoTicketStore.CheckSourceAsync(ticket, new Uri("https://preview.example.test/?private=fixture"),
+            default, row => { evidence.Add(row); return Task.CompletedTask; }, http);
+        (await Check()).ShouldBeFalse();
+        evidence.ShouldBeEmpty();
+        ticket[MapPreviewGrant.CheckField] = "fixture";
+        (await Check()).ShouldBeTrue();
+        handler.Response = HttpStatusCode.Unauthorized;
+        (await Check()).ShouldBeFalse();
+        handler.Response = HttpStatusCode.OK;
+        (await Check()).ShouldBeFalse();
+        handler.Failure = new HttpRequestException("fixture");
+        (await Check()).ShouldBeFalse();
+        handler.Failure = new TaskCanceledException("fixture");
+        (await Check()).ShouldBeFalse();
+        handler.Calls.ShouldBe(5);
+        evidence.Select(row => row["Outcome"].AsString).ToArray()
+            .ShouldBe(new[] { "active", "rejected", "unexpected-response", "transport-error", "timeout" });
+        evidence[1]["Status"].AsInt32.ShouldBe(401);
+        evidence[3]["Received"].AsBoolean.ShouldBeFalse();
+        foreach (var row in evidence) row.ToString().ShouldNotContain("fixture");
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.NoContent, true)]
+    [InlineData(HttpStatusCode.Unauthorized, false)]
+    public async Task AuditTimeoutDoesNotChangeMapDecision(HttpStatusCode response, bool expected)
+    {
+        using var client = new HttpClient(new SourceHandler { Response = response });
+        var ticket = new BsonDocument(MapPreviewGrant.CheckField, "fixture");
+        var accepted = await MapSsoTicketStore.CheckSourceAsync(ticket, new Uri("https://preview.example.test/"),
+            default, _ => throw new TaskCanceledException(), client);
+        accepted.ShouldBe(expected);
+    }
 
     private static LlmGwUser BuildUser() => new()
     {

@@ -87,7 +87,9 @@ public sealed class ConsoleSsoController : ControllerBase
         {
             return StatusCode(
                 StatusCodes.Status403Forbidden,
-                ApiResponse<object>.Fail("SSO_ADMIN_REQUIRED", "只有管理员可以进入外部控制台"));
+                FederatedConsoleSessionPolicy.IsCdsLogin(User)
+                    ? FederatedConsoleSessionPolicy.IndependentLoginRequired()
+                    : ApiResponse<object>.Fail("SSO_ADMIN_REQUIRED", "只有管理员可以进入外部控制台"));
         }
 
         var now = DateTime.UtcNow;
@@ -164,7 +166,7 @@ public sealed class ConsoleSsoController : ControllerBase
     private async Task<(string Subject, string Username, string DisplayName, string? Email)?> ResolveAdminIdentityAsync(
         CancellationToken ct)
     {
-        if (!FederatedConsoleSessionPolicy.IsEligibleBrowserSession(User))
+        if (!FederatedConsoleSessionPolicy.IsIndependentBrowserSession(User))
         {
             return null;
         }

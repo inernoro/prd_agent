@@ -1,14 +1,14 @@
 import { useCallback, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { createLlmGatewaySsoTicket, handleBatchAdminNotifications } from '@/services';
+import { handleBatchAdminNotifications } from '@/services';
 import type { AdminNotificationItem } from '@/services/contracts/notifications';
 import { notificationBatchConfirmation } from '@/lib/notificationPresentation';
-import { resolveLlmGatewaySso } from '@/lib/llmGatewaySso';
+import { openLlmGateway } from '@/lib/openLlmGateway';
 import { toast } from '@/lib/toast';
 
-type Options = { refresh: () => Promise<void>; resolveGatewayHref?: (returnTo?: string) => Promise<string | null>; onNavigated?: () => void };
+type Options = { refresh: () => Promise<void>; onNavigated?: () => void };
 
-export function useNotificationActions({ refresh, resolveGatewayHref, onNavigated }: Options) {
+export function useNotificationActions({ refresh, onNavigated }: Options) {
   const navigate = useNavigate();
   const [handlingId, setHandlingId] = useState<string | null>(null);
   const [handlingAll, setHandlingAll] = useState(false);
@@ -37,20 +37,9 @@ export function useNotificationActions({ refresh, resolveGatewayHref, onNavigate
     }
     setHandlingId(item.id);
     try {
-      let href: string | null;
-      if (resolveGatewayHref) href = await resolveGatewayHref(url);
-      else {
-        const ticket = await createLlmGatewaySsoTicket();
-        if (!ticket.success) { toast.error('模型网关暂时无法打开', ticket.error?.message); return; }
-        const result = resolveLlmGatewaySso(ticket.data.code, ticket.data.console, url);
-        if (!result.ok) { toast.error('模型网关暂时无法打开', result.message); return; }
-        href = result.href;
-      }
-      if (href) window.location.assign(href);
-    } catch {
-      toast.error('通知入口暂时无法打开', '请稍后重试，通知已保留。');
+      await openLlmGateway(url);
     } finally { setHandlingId(null); }
-  }, [navigate, resolveGatewayHref, onNavigated]);
+  }, [navigate, onNavigated]);
 
   const confirmNotifications = useCallback(async (items: AdminNotificationItem[], batch: boolean) => {
     if (!items.length || handlingAll || handlingId) return;

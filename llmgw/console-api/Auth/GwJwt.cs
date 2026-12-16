@@ -2,6 +2,7 @@ using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Text;
 using Microsoft.IdentityModel.Tokens;
+using PrdAgent.GatewayTransport;
 using PrdAgent.LlmGw.Models;
 
 namespace PrdAgent.LlmGw.Auth;
@@ -58,6 +59,10 @@ public sealed class GwJwt
     /// 只会把忘记口令的本人永久锁在外面。用口令登录得到的会话不带这个标记。
     /// </summary>
     public const string FederatedSessionClaim = "fed_session";
+    public const string PreviewSessionClaim = "map_preview_session";
+    public const string PreviewScopeClaim = "map_preview_scope";
+
+    public static bool IsPreviewSession(ClaimsPrincipal principal) => principal.HasClaim(c => c.Type == PreviewSessionClaim);
 
     /// <summary>签发 token，返回 (token, 过期时间 UTC)。</summary>
     public (string Token, DateTime ExpiresAt) Issue(
@@ -66,9 +71,18 @@ public sealed class GwJwt
         LlmGwMembership? membership = null,
         TimeSpan? lifetime = null,
         bool federatedSession = false,
-        DateTime? absoluteExpiresAt = null)
+        DateTime? absoluteExpiresAt = null,
+        MapPreviewGrant? previewGrant = null)
     {
         var now = DateTime.UtcNow;
+        if (previewGrant is not null)
+        {
+            // 不能继承 MAP 独立登录的改密特权，也不能经网关把短会话拉长。
+            federatedSession = false;
+            var limit = now.Add(lifetime ?? _lifetime);
+            if (absoluteExpiresAt is { } earlier && earlier < limit) limit = earlier;
+            absoluteExpiresAt = previewGrant.ExpiresAt < limit ? previewGrant.ExpiresAt : limit;
+        }
         DateTime expires;
         if (absoluteExpiresAt is { } hardDeadline)
         {
@@ -116,6 +130,11 @@ public sealed class GwJwt
         {
             claims.Add(new Claim(FederatedSessionClaim, "1"));
         }
+        if (previewGrant is not null)
+        {
+            claims.Add(new Claim(PreviewSessionClaim, previewGrant.TicketId));
+            claims.Add(new Claim(PreviewScopeClaim, previewGrant.Preview));
+        }
 
         // 首登强制改密：带 mcp=1 的 token 只能调 /gw/auth/change-password，服务端策略门（LogsRead）拒绝
         // 其访问 /gw/logs*。改密成功后重新签发的 token 不再带此 claim，方可读日志。
@@ -152,7 +171,7 @@ public sealed class GwJwt
     /// </summary>
     public (string Token, DateTime ExpiresAt)? TryRenew(ClaimsPrincipal principal, DateTime? utcNow = null)
     {
-        if (principal.Identity?.IsAuthenticated != true) return null;
+        if (principal.Identity?.IsAuthenticated != true || IsPreviewSession(principal)) return null;
 
         var now = utcNow ?? DateTime.UtcNow;
         if (!TryReadUnixClaim(principal, JwtRegisteredClaimNames.Exp, out var expiresAt)) return null;

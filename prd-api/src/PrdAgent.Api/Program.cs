@@ -995,15 +995,19 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
                     var cdsSettings = services.GetRequiredService<CdsSsoSettings>();
                     var cdsSessions = services.GetRequiredService<CdsSsoSessions>();
                     context.Response.Headers.CacheControl = "no-store";
-                    if (clientType != "admin" || !cdsSettings.IsForRequest(context.Request) ||
-                        !await cdsSessions.IsCurrentAsync(sessionKey!, sub, principal?.FindFirst("role")?.Value,
-                            context.HttpContext.RequestAborted))
+                    var verified = clientType == "admin" && cdsSettings.IsForRequest(context.Request)
+                        ? await cdsSessions.VerifyCurrentAsync(sessionKey!, sub, principal?.FindFirst("role")?.Value,
+                            context.SecurityToken.ValidTo, context.HttpContext.RequestAborted)
+                        : null;
+                    if (verified is null)
                     {
                         PrdAgent.Api.Authentication.AuthorizationFailureContract.Set(
                             context.HttpContext,
                             PrdAgent.Api.Authentication.AuthorizationFailureContract.SessionRevoked);
                         context.Fail("CDS authorization revoked");
+                        return;
                     }
+                    context.HttpContext.Features.Set(verified);
                 }
                 catch (Exception ex)
                 {
