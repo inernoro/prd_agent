@@ -959,6 +959,7 @@ describe('CDS V3 four-system design framework & custom permission contract', () 
     );
     expect(mapCanvasHtml).toContain('fw2-map-bento');
     expect(mapCanvasHtml).toContain('fw2-map-paper-shell');
+    expect(mapCanvasHtml).toContain('M5 7.4 10 12.8');
     expect(mapCanvasHtml).toContain('fw2-map-list');
     expect(mapCanvasHtml).toContain('fw2-map-tab5');
     expect(mapCanvasHtml).toContain('五槽固定底栏');
@@ -966,6 +967,57 @@ describe('CDS V3 four-system design framework & custom permission contract', () 
     expect(mapCanvasHtml).toContain('canvas-sys-FW-MAP-ADMIN');
     expect(mapCanvasHtml).toContain('canvas-sys-FW-LLMGW');
     expect(mapCanvasHtml).not.toContain('canvas-sys-FW-FIELD-MOBILE');
+
+    // FW-CDS-UI renders 1:1 authentic CDS AppShell + ProjectListPage + 5 real live WebP screenshots (zero fake browser dots)
+    const cdsOverviewHtml = renderToStaticMarkup(
+      createElement(
+        MemoryRouter,
+        { initialEntries: [`/design?project=${projectId}&framework=FW-CDS-UI&tab=overview`] },
+        createElement(DesignFrameworkView, {
+          workspace: afterWs,
+          framework: afterWs.frameworks.find(f => f.id === 'FW-CDS-UI')!,
+          tab: 'overview',
+          onSelectTab: () => {},
+          onSelectFramework: () => {},
+          onRefresh: () => {},
+        }),
+      ),
+    );
+    expect(cdsOverviewHtml).toContain('fw2-cds-real-shell');
+    expect(cdsOverviewHtml).toContain('fw2-cds-topbar');
+    expect(cdsOverviewHtml).toContain('fw2-cds-rail');
+    expect(cdsOverviewHtml).toContain('fw2-cds-main');
+    expect(cdsOverviewHtml).toContain('cds-black-hole');
+    expect(cdsOverviewHtml).toContain('MAP平台');
+    expect(cdsOverviewHtml).toContain('标识中台 4.0 (IMP)');
+    expect(cdsOverviewHtml).toContain('新建项目');
+    expect(cdsOverviewHtml).toContain('现网实拍同步');
+    expect(cdsOverviewHtml).toContain('CDS 控制台首页（白天）');
+    expect(cdsOverviewHtml).toContain('375px 手机端原生导航抽屉');
+    expect(cdsOverviewHtml).not.toContain('fw2-browser-dots');
+    expect(cdsOverviewHtml).not.toContain('标准活体组件');
+
+    // FW-LLMGW renders 1:1 authentic ConsoleLayout + pulse bar + LogsTable + GenerationDetailsDrawer (zero fake browser dots)
+    const llmgwOverviewHtml = renderToStaticMarkup(
+      createElement(
+        MemoryRouter,
+        { initialEntries: [`/design?project=${projectId}&framework=FW-LLMGW&tab=overview`] },
+        createElement(DesignFrameworkView, {
+          workspace: afterWs,
+          framework: afterWs.frameworks.find(f => f.id === 'FW-LLMGW')!,
+          tab: 'overview',
+          onSelectTab: () => {},
+          onSelectFramework: () => {},
+          onRefresh: () => {},
+        }),
+      ),
+    );
+    expect(llmgwOverviewHtml).toContain('fw2-lg-real-shell');
+    expect(llmgwOverviewHtml).toContain('LLM Gateway');
+    expect(llmgwOverviewHtml).toContain('按 requestId 定位请求');
+    expect(llmgwOverviewHtml).toContain('提交缺陷');
+    expect(llmgwOverviewHtml).toContain('GenerationDetailsDrawer');
+    expect(llmgwOverviewHtml).not.toContain('fw2-browser-dots');
 
     // Dedicated IMP workspace with only FW-FIELD-MOBILE renders only IMP's framework without MAP/CDS/LLMGW tabs or synergy table
     const impCanvasHtml = renderToStaticMarkup(

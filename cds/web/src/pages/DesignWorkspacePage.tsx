@@ -588,6 +588,39 @@ export function DesignWorkspacePage() {
   const draftRequirement = entry?.designKey ? workspace?.requirements?.find(row => row.designKey === entry.designKey) : undefined;
   const assignment = workspace?.designs.find(row => row.id === assignReviewers);
   const framework = !libraryFilter && !entry ? workspace?.frameworks.find(row => row.id === frameworkId) : undefined;
+  const hasExplicitProject = params.has('project');
+  useEffect(() => {
+    if (hasExplicitProject || demo || !frameworkId || libraryFilter || draftId || !workspace || framework || options.length <= 1) {
+      return undefined;
+    }
+    let cancelled = false;
+    void (async () => {
+      for (const candidate of options) {
+        if (cancelled || candidate.id === project) continue;
+        try {
+          const data = await apiRequest<DesignWorkspace>(`${designPath(candidate.id)}?view=summary`);
+          if (cancelled) return;
+          if (data?.frameworks?.some(item => item.id === frameworkId)) {
+            setParams(
+              current => {
+                if (current.has('project') || current.get('framework') !== frameworkId) return current;
+                const next = new URLSearchParams(current);
+                next.set('project', candidate.id);
+                return next;
+              },
+              { replace: true },
+            );
+            return;
+          }
+        } catch {
+          /* skip inaccessible project */
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [hasExplicitProject, demo, frameworkId, libraryFilter, draftId, workspace, framework, options, project, setParams]);
   const frameworkVersion = framework?.versions.find(row => row.version === Number(params.get('version')));
   const frameworkList = params.get('view') === 'frameworks';
   const waysLibrary = params.get('view') === 'ways';
