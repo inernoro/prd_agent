@@ -193,7 +193,7 @@ describe('verified build reuse', () => {
   it('keeps the stamped revision out of reusable dist assets and the public directories out of the bundle', () => {
     const lines = fs.readFileSync(path.join(repoRoot, 'cds/Dockerfile.dist'), 'utf8').split(/\r?\n/);
     // The GitHub runner's built-in frontend rejected --exclude. Keep the parser pinned at the first byte.
-    expect(lines[0]).toMatch(/^# syntax=docker\/dockerfile:1\.19\.0@sha256:[a-f0-9]{64}$/);
+    expect(lines[0]).toBe('# syntax=mirror.gcr.io/docker/dockerfile:1.19.0@sha256:b6afd42430b15f2d2a4c5a02b919e98a525b785b1aaff16747d2f623364e39b6');
     const copies = lines.filter(line => line.startsWith('COPY '));
     expect(copies).toEqual([
       'COPY --link web/dist/tutorials /web-dist/tutorials',
