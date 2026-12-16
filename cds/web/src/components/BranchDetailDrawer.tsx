@@ -7063,7 +7063,7 @@ function MongoResourceDataPanel({ resource, onWorkbenchDismiss }: { resource: Br
                 </Button>
               </div>
               {configuredDatabaseNotice ? <div className="mt-2 rounded-md border border-[hsl(var(--hairline))] bg-background/55 px-2 py-1.5 text-[0.6875rem] text-muted-foreground">{configuredDatabaseNotice}</div> : null}
-              {databasesState.databases.length > 3 || collectionsState.collections.length > 5 ? (
+              {Boolean(mongoTreeFilter) || databasesState.databases.length > 3 || collectionsState.collections.length > 5 ? (
                 <div className="relative mt-2 flex h-7 items-center rounded-md border border-[hsl(var(--hairline))] bg-background px-2 focus-within:border-primary">
                   <Search className="mr-1.5 h-3 w-3 shrink-0 text-muted-foreground" />
                   <input

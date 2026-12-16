@@ -5379,10 +5379,10 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
           <div
             data-testid="branch-bulk-action-bar"
             data-keep-drawer-open
-            className={`fixed bottom-4 z-40 flex flex-wrap items-center gap-2.5 rounded-xl border border-primary/45 bg-[hsl(var(--surface-raised))] px-4 py-2.5 text-xs shadow-2xl ${
+            className={`z-40 flex flex-wrap items-center gap-2.5 rounded-xl border border-primary/45 bg-[hsl(var(--surface-raised))] px-4 py-2.5 text-xs shadow-2xl ${
               masterRailOpen
-                ? 'left-4 max-w-[calc(100vw-2rem)] md:left-[16.6667vw] md:max-w-[calc(33.3333vw-1.5rem)] md:-translate-x-1/2'
-                : 'left-1/2 max-w-[calc(100vw-2rem)] -translate-x-1/2'
+                ? 'sticky bottom-4 mx-auto mt-3 w-fit max-w-full'
+                : 'fixed bottom-4 left-1/2 max-w-[calc(100vw-2rem)] -translate-x-1/2'
             }`}
           >
             <div className="flex items-center gap-2">
