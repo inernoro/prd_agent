@@ -98,10 +98,8 @@ export default function AskPanel({
       style={{
         display: hidden ? 'none' : 'flex',
         flexDirection: 'column',
-        // 浮层模式必须**不透明**：--panel-solid 只有 92% 不透明度，抽屉压在访客页顶栏上时，
-        // 「全屏演示 / 评论」那几个按钮会隔着面板幽幽透出来，看着像渲染坏了。
-        // 嵌入模式由父容器给底，保留原来的半透观感。
-        background: embedded ? 'var(--ask-edit-background, var(--panel-solid, var(--bg-elevated)))' : 'var(--bg-elevated)',
+        // 手机选区保留正文，其余状态使用不透字的纸面。
+        background: embedded ? 'var(--ask-edit-background, var(--dialog-surface))' : 'var(--dialog-surface)',
         color: 'var(--text-primary)',
         // 嵌入模式由父容器定位；浮层模式自己 fixed（移动端全屏、桌面端右侧抽屉）
         ...(embedded
@@ -116,8 +114,7 @@ export default function AskPanel({
                     right: 0,
                     bottom: 0,
                     width: clampAskWidth(chatWidth, viewportWidth),
-                    borderLeft: '1px solid var(--border-subtle)',
-                    boxShadow: 'var(--shadow-glass-drawer)',
+                    boxShadow: 'var(--paper-lift-3)',
                   }),
             }),
       }}
@@ -131,7 +128,6 @@ export default function AskPanel({
         style={{
           display: 'var(--ask-heading-display, flex)', alignItems: 'center', gap: 8,
           padding: '12px 14px',
-          borderBottom: '1px solid var(--border-faint)',
           flexShrink: 0,
         }}
       >
@@ -142,7 +138,7 @@ export default function AskPanel({
           </div>
           <div
             style={{
-              fontSize: 11, color: 'var(--text-muted)', fontFamily: 'ui-monospace, monospace',
+              fontSize: 12, color: 'var(--text-secondary)',
               overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
             }}
           >
@@ -157,7 +153,7 @@ export default function AskPanel({
             title="两层独立计数：站点每日总量 + 你这一小时的额度"
             style={{
               flexShrink: 0, textAlign: 'right', lineHeight: 1.45,
-              fontFamily: 'var(--font-code, ui-monospace, monospace)', fontSize: 9.5,
+              fontFamily: 'var(--font-code, ui-monospace, monospace)', fontSize: 11,
               color: 'var(--text-muted)', fontVariantNumeric: 'tabular-nums',
             }}
           >

@@ -93,7 +93,7 @@ it.each(['55', '55个名额'])('原句内核对模型返回的 %s，确认后只
     expect(button('发送修改要求').disabled).toBe(true);
     expect(el.querySelector('.micro-location del')?.textContent).toBe('37');
     expect(el.querySelector('.micro-location ins')?.textContent).toBe('55');
-    expect(el.querySelector('.micro-location')?.textContent).toBe('第二批 3755 个名额');
+    expect(el.querySelector('.micro-location')?.textContent).toBe('第二批 37 → 55 个名额');
     enter(); expect(apply).not.toHaveBeenCalled(); expect(ask).not.toHaveBeenCalled();
     await act(async () => button('替换原文').click());
     expect(apply).toHaveBeenCalledWith(item, 4, 6, '55');

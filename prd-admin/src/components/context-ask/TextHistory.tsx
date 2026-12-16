@@ -2,6 +2,7 @@ import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'reac
 import { ChevronDown, Undo2 } from 'lucide-react';
 import { toUserReadableErrorMessage } from '@/lib/userReadableError';
 import type { TextChangeDetail } from '@/services/contracts/textChange';
+import { InlineChange } from './InlineChange';
 import { editDiff } from './editSummary';
 import './microReplace.css';
 
@@ -43,17 +44,16 @@ export function ChangeGroup({ children, label, count }: { children: ReactNode; l
 
 /** 让实际变动始终落在可见范围内，包括几千字长段落的末尾。 */
 export function ChangeDiff({ change }: { change: TextChangeDetail }) {
-  const ref = useRef<HTMLDivElement>(null);
+  const ref = useRef<HTMLSpanElement>(null);
   const parts = useMemo(() => editDiff(change.before, 0, change.before.length, change.after), [change]);
   useLayoutEffect(() => {
     const el = ref.current;
     const mark = el?.querySelector('del,ins');
     if (el && mark) el.scrollTop = mark.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop - 18;
   }, [parts]);
-  return <div className="micro-location change-diff" ref={ref}>
-    {parts.map((item, i) => item.type === 'eq' ? item.text : item.type === 'del'
-      ? <del key={i}>{item.text}</del> : <ins key={i}>{item.text}</ins>)}
-  </div>;
+  return <span className="micro-location change-diff" ref={ref}>
+    <InlineChange parts={parts} />
+  </span>;
 }
 
 export function RestoreChange({ run, web, disabled }: { run: () => Promise<void>; web?: boolean; disabled?: boolean }) {

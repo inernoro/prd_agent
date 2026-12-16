@@ -1,6 +1,7 @@
 import type { TextChangeDetail } from '@/services/contracts/textChange';
 import { parseFrontmatter } from '@/lib/frontmatter';
 import { getDocumentContent, type DocumentChangeRange } from '@/services/real/documentStore';
+import { findTextRange } from '../doc-browser/InlineCommentOverlay';
 import { isReplaceSafe } from '../doc-browser/selectionEdit';
 import type { EditSnapshot, Fragment, TextSelection } from './MicroReplace';
 
@@ -57,6 +58,18 @@ export async function documentChanges(
   }
   return {
     fragments, initial,
+    locate: paragraph => {
+      // 从问答列表进入时没有浏览器选区。只认当前文档中完整、唯一、仍然可见的原句。
+      const paper = Array.from(document.querySelectorAll<HTMLElement>('[data-document-entry]'))
+        .find(el => el.dataset.documentEntry === entryId && el.clientWidth > 0);
+      const text = paper?.textContent;
+      if (!paper || !text || !text.includes(paragraph) || text.indexOf(paragraph) !== text.lastIndexOf(paragraph)) return null;
+      const range = findTextRange(paper, paragraph);
+      if (range?.toString() !== paragraph) return null;
+      const rect = range.getBoundingClientRect(), bounds = paper.getBoundingClientRect();
+      return rect.top >= bounds.top && rect.bottom <= bounds.bottom && rect.left >= bounds.left && rect.right <= bounds.right
+        ? rect : null;
+    },
     reader: { source: { kind: 'doc', id: entryId }, version: updatedAt },
     apply: async (fragment, start, end, replacement) => {
       const a = fragment.offset + start, b = fragment.offset + end;

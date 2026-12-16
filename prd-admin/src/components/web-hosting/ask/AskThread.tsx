@@ -108,8 +108,8 @@ export default function AskThread({
               onClick={() => onPick(q)}
               style={{
                 textAlign: 'left', padding: '9px 12px', borderRadius: 'var(--radius-control)',
-                border: '1px solid var(--border-subtle)', background: 'var(--bg-card)',
-                color: 'var(--text-secondary)', fontSize: 13, cursor: 'pointer', lineHeight: 1.5,
+                background: 'var(--nested-block-bg)', minHeight: 44,
+                color: 'var(--text-primary)', fontSize: 14, cursor: 'pointer', lineHeight: 1.5,
               }}
             >
               {q}
@@ -145,7 +145,7 @@ export default function AskThread({
               </div>
             </div>
           ) : (
-            <div style={{ fontSize: 13, lineHeight: 1.7, color: 'var(--text-secondary)', wordBreak: 'break-word' }}>
+            <div style={{ fontSize: 14, lineHeight: 1.7, color: 'var(--text-primary)', wordBreak: 'break-word' }}>
               {m.thinking && <AskThinking text={m.thinking} streaming={!!m.streaming && !m.content} />}
               <StreamingText
                 text={m.streaming ? askStreamingText(m.content) : m.content}

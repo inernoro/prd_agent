@@ -47,6 +47,7 @@ it('加载期间保留正文，发布和撤回均在新版绘制后切换一次�
     expect(next).not.toBe(before);
     expect(frames()).toEqual([before, next]);
     expect(next.style.opacity).toBe('0');
+    expect(next.style.transitionProperty).toBe('none');
     next.dispatchEvent(new Event('load'));
     paint();
     expect(before.isConnected).toBe(true);
@@ -54,6 +55,7 @@ it('加载期间保留正文，发布和撤回均在新版绘制后切换一次�
     expect(frames()).toEqual([next]);
     expect(next.getAttribute('srcdoc')).toBe(text);
     expect(next.style.opacity).toBe('');
+    expect(next.style.transitionProperty).toBe('none');
     expect(ref.current).toBe(next);
   }
 });

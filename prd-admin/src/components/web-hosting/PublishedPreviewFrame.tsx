@@ -16,6 +16,9 @@ export const PublishedPreviewFrame = forwardRef<HTMLIFrameElement, Props>(functi
   const next = { key: frameKey + ':' + (publicationUrl ?? ''), src, srcDoc, sandbox, publicationUrl };
   const [shown, setShown] = useState(next);
   const swapping = !!publicationUrl && publicationUrl !== shown.publicationUrl && !!(shown.src || shown.srcDoc);
+  // 减少动态效果会给所有元素设置极短的过渡时间，旧帧撤下的瞬间新帧仍可能透明一帧。
+  // 这里已有双缓冲，必须在同一次绘制里直接切换可见性。
+  const frameStyle = { ...props.style, transitionProperty: 'none' };
   const paint = useRef(0);
   useEffect(() => () => cancelAnimationFrame(paint.current), []);
 
@@ -25,12 +28,12 @@ export const PublishedPreviewFrame = forwardRef<HTMLIFrameElement, Props>(functi
   }
   return <>
     {swapping && <iframe key={shown.key} className={props.className} title={props.title} tabIndex={-1}
-      aria-hidden="true" style={{ ...props.style, pointerEvents: 'none' }}
+      aria-hidden="true" style={{ ...frameStyle, pointerEvents: 'none' }}
       sandbox={shown.sandbox} src={shown.src} srcDoc={shown.srcDoc} />}
     {!(swapping && pending) && <iframe key={next.key} {...props} ref={ref}
       src={src} srcDoc={srcDoc} sandbox={sandbox}
       aria-hidden={swapping || undefined} tabIndex={swapping ? -1 : props.tabIndex}
-      style={swapping ? { ...props.style, position: 'absolute', inset: 0, opacity: 0, pointerEvents: 'none' } : props.style}
+      style={swapping ? { ...frameStyle, position: 'absolute', inset: 0, opacity: 0, pointerEvents: 'none' } : frameStyle}
       onLoad={event => {
         onLoad?.(event);
         if (!swapping) return;

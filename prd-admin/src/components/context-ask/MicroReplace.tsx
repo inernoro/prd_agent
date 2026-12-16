@@ -1,4 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Button } from '@/components/design/Button';
+import { ChangeSummary, InlineChange } from './InlineChange';
 import { AskField } from './AskField';
 import { AskViewport } from './AskViewport';
 import { showEditLocation, type EditTarget } from './editMotion';
@@ -25,6 +27,7 @@ export type EditSnapshot = {
   fragments: Fragment[];
   reader?: { source: ReaderSource; version: string };
   initial?: TextSelection;
+  locate?: (paragraph: string) => DOMRect | null;
   apply: (fragment: Fragment, start: number, end: number, replacement: string) => Promise<AppliedEdit>;
 };
 
@@ -110,7 +113,7 @@ function EditNotice({ saved, reveal, undo, next, close, busy, frozen, error }: {
         setExpanded(!expanded);
         if (!expanded) reveal?.(paragraph.map(s => s.text).join(''));
       }}>
-      <span role="status">{undone ? '已撤回' : '已替换'} · <strong>{describeChange(saved.changes, undone)}</strong></span>
+      <span role="status">{undone ? '已撤回' : '已替换'} · <strong><ChangeSummary parts={saved.changes} undone={undone} /></strong></span>
       <ChevronDown size={13} aria-hidden="true" />
     </button>
     {next && <button type="button" className="micro-undo" disabled={frozen} onClick={undo}
@@ -155,6 +158,8 @@ export function MicroReplace({ web, load, pickOnPage, startOpen, openRequest, ca
   const stop = useRef<() => void>();
   const epoch = useRef(0);
   const lock = useRef(false);
+  const motion = useRef<ReturnType<typeof showEditLocation>>();
+  useEffect(() => () => motion.current?.clear(), []);
   const fragments = snapshot?.fragments ?? [];
   const { index = -1, start = 0, end = 0 } = selection ?? {};
   const item = fragments[index];
@@ -213,6 +218,7 @@ export function MicroReplace({ web, load, pickOnPage, startOpen, openRequest, ca
   };
   const begin = async (useSelection = false) => {
     if (lock.current) return;
+    motion.current?.clear();
     reset(); onBegin?.(); setOpen(true); setSearch(''); setLimit(80);
     setSnapshot(undefined); setSelection(undefined); setBusy('loading');
     const token = epoch.current;
@@ -295,6 +301,7 @@ export function MicroReplace({ web, load, pickOnPage, startOpen, openRequest, ca
     if (lock.current || frozen) return;
     if (!revert && (!open || !selection || !snapshot || !confirm || replacement.length > 8000)) return;
     if (!revert && checkState === 'review' && !confirmRisk) { setConfirmRisk(true); return; }
+    motion.current?.clear();
     lock.current = true; setBusy('writing'); setError('');
     const token = epoch.current;
     try {
@@ -306,9 +313,12 @@ export function MicroReplace({ web, load, pickOnPage, startOpen, openRequest, ca
           reset(); setOpen(false); setSnapshot(undefined); setSelection(undefined);
         }
       } else if (!revert && snapshot) {
-        await showEditLocation(area.current, selection?.locate);
+        const locateParagraph = snapshot.locate;
+        const locate = selection?.locate ?? (locateParagraph && (() => locateParagraph(item.text)));
+        motion.current = showEditLocation(area.current, locate);
         if (token !== epoch.current) return;
         const { version, undo } = await snapshot.apply(item, start, end, replacement);
+        motion.current?.complete();
         const steps = history.current.version === snapshot.reader?.version ? history.current.steps : [];
         history.current = { version, steps: version ? [...steps.slice(-99), { index, changes, undo }] : [] };
         setSaved({ index, changes, undone: false });
@@ -316,6 +326,7 @@ export function MicroReplace({ web, load, pickOnPage, startOpen, openRequest, ca
         setOpen(false); setSnapshot(undefined); setSelection(undefined);
       }
     } catch (e) {
+      motion.current?.clear();
       setError(toUserReadableErrorMessage(e, { fallbackMessage: revert ? '撤回未完成' : '未确认保存结果', recoveryMessage: '请刷新核对后重试' }));
     } finally { lock.current = false; setBusy(null); }
   };
@@ -381,13 +392,12 @@ export function MicroReplace({ web, load, pickOnPage, startOpen, openRequest, ca
         {snapshot && !matches.length && <small>没有找到可替换的文字</small>}
       </div>
     </> : <>
-      <div className="micro-preview">
+      <div className="micro-preview" data-writing={busy === 'writing' || undefined}>
         <div className="micro-review">
           <div className="micro-location" ref={area} onMouseUp={refine} onTouchEnd={refine} aria-live="polite">
             {!changed || (running && stream) ? <>
               {item.text.slice(0,start)}<mark>{running && stream ? stream : original}</mark>{item.text.slice(end)}
-            </> : changes.map((seg, i) => seg.type === 'eq' ? seg.text :
-              seg.type === 'del' ? <del key={i}>{seg.text}</del> : <ins key={i}>{seg.text}</ins>)}
+            </> : <InlineChange parts={changes} />}
           </div>
           {running && <RewriteProgress thinking={thinking} writing={!!stream}/>}
           {changed && snapshot?.reader && !running && <ReaderChecks key={item.offset + ':' + start + ':' + end}
@@ -398,10 +408,10 @@ export function MicroReplace({ web, load, pickOnPage, startOpen, openRequest, ca
           {confirmRisk && <small role="alert">试问发现可能遗漏的依据，仍要替换吗？</small>}
           {replacement.length > 8000 && <small role="alert">改稿超过 8000 字，请缩短后再替换。</small>}
         </div>
-        {confirm && <button type="button" className="micro-apply" disabled={frozen || replacement.length > 8000}
+        {confirm && <Button variant="primary" size="sm" className="micro-apply" disabled={frozen || replacement.length > 8000}
           onClick={() => void write(false)}>
           {busy === 'writing' ? '正在替换…' : web ? (confirmRisk ? '仍要发布' : '替换并发布') : (confirmRisk ? '仍然替换' : '替换原文')}
-        </button>}
+        </Button>}
       </div>
       {!direct && rewriteError && <div role="alert" className="micro-recovery">
         {rewriteError}<button type="button" onClick={switchMode} disabled={frozen}>直接改字</button>

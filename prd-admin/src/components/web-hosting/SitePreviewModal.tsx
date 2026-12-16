@@ -1,7 +1,7 @@
 import { MicroReplace } from '@/components/context-ask/MicroReplace';
 import { PublishedPreviewFrame } from './PublishedPreviewFrame';
 import { useSiteTextEdit } from '@/components/context-ask/SiteMicroReplace';
-import { ReviewHistoryHint, ReviewReaderTabs, reviewReaderTint, useReviewReaderWidth, type ReviewHistoryHintValue } from './ReviewReaderChrome';
+import { ReviewHistoryHint, ReviewReaderTabs, useReviewReaderWidth, type ReviewHistoryHintValue } from './ReviewReaderChrome';
 import { ReviewSidebarResizeHandle, useReviewSidebarWidth } from './ReviewSidebarResizeHandle';
 import RelatedDocumentsBar from './RelatedDocumentsBar';
 import { useHostedSiteWindow } from './useHostedSiteWindow';
@@ -9,7 +9,7 @@ import { useHostedPdfDownload, HostedPdfDownloadStatus } from './useHostedPdfDow
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, useId } from 'react';
 import { shouldCloseOnEscape } from '@/lib/escapeLayering';
 import { createPortal } from 'react-dom';
-import { X, ExternalLink, FileWarning, BookOpen, Settings2 } from 'lucide-react';
+import { X, ExternalLink, FileWarning, Settings2 } from 'lucide-react';
 import { MapSpinner, MapSectionLoader } from '@/components/ui/VideoLoader';
 import type { HostedSite } from '../../services/real/webPages';
 import { getSite, getSiteAskConfig, setSiteCommentsEnabled } from '../../services/real/webPages';
@@ -280,7 +280,7 @@ export default function SitePreviewModal({
 
   const modal = (
     <div
-      className="fixed inset-0 z-[100] flex items-center justify-center bg-[var(--modal-overlay)] backdrop-blur-sm sm:p-4"
+      className="fixed inset-0 z-[100] flex items-center justify-center bg-[var(--modal-overlay)] sm:p-4"
       onClick={event => { if (event.target === event.currentTarget) onClose(); }}
     >
       <div
@@ -289,16 +289,15 @@ export default function SitePreviewModal({
         aria-modal="true"
         aria-labelledby="site-preview-dialog-title"
         tabIndex={-1}
-        className="review-workbench review-b-surface relative isolate flex flex-col overflow-hidden shadow-2xl sm:rounded-3xl sm:border sm:border-token-subtle"
+        className="review-workbench review-b-surface relative isolate flex flex-col overflow-hidden md:rounded-3xl"
         data-theme={theme}
         data-review-layout={isMobile ? 'mobile' : 'desktop'}
-        style={{ width: viewportMobile ? '100vw' : '90vw', height: viewportMobile ? '100dvh' : '90dvh', maxWidth: '1400px' }}
+        style={{ width: viewportMobile ? '100vw' : '90vw', height: viewportMobile ? '100dvh' : '90dvh', maxWidth: '1400px', boxShadow: 'var(--paper-lift-3)' }}
         onClick={(e) => e.stopPropagation()}
       >
         {/* 头部 */}
-        <div className="hosted-preview-toolbar review-reader-toolbar border-b border-token-subtle" style={reviewReaderTint(annotations.headerTints)}>
+        <div className="hosted-preview-toolbar review-reader-toolbar">
           <div className="review-reader-title">
-            <span className="review-reader-icon" aria-hidden="true"><BookOpen size={16} /></span>
             <div className="review-reader-identity">
               <h3 id="site-preview-dialog-title" className="review-reader-identity-line"><span>{site.title}</span></h3>
               {site.description && <span className="review-reader-source">{site.description}</span>}
@@ -481,9 +480,9 @@ export default function SitePreviewModal({
           {askEverOpened && (
             <aside
               data-ask-visible={rightPanel === 'ask' && !review.historical || undefined}
-              className={isMobile ? 'absolute inset-0 z-20 flex min-h-0 w-full flex-col' : 'flex min-h-0 flex-col sm:w-[380px] sm:shrink-0 sm:border-l sm:border-token-subtle'}
+              className={isMobile ? 'absolute inset-0 z-20 flex min-h-0 w-full flex-col' : 'flex min-h-0 flex-col sm:w-[380px] sm:shrink-0'}
               style={{
-                background: 'var(--ask-edit-background, var(--bg-elevated))',
+                background: 'var(--ask-edit-background, var(--dialog-surface))',
                 display: rightPanel === 'ask' && !review.historical ? 'flex' : 'none',
               }}
             >

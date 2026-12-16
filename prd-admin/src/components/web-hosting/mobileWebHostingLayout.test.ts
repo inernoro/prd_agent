@@ -81,14 +81,14 @@ describe('mobile web hosting layout', () => {
     expect(previewSource).toContain('!isMobile && <ReviewSidebarResizeHandle');
     expect(previewSource).toContain('sm:w-[380px]');
     expect(previewSource).not.toContain('sm:w-[440px]');
-    expect(previewSource).toContain("background: 'var(--ask-edit-background, var(--bg-elevated))'");
+    expect(previewSource).toContain("background: 'var(--ask-edit-background, var(--dialog-surface))'");
     expect(previewSource).not.toContain("background: 'var(--panel-solid, var(--bg-elevated))'");
   });
 
   it('only shows the article behind an empty mobile edit thread, keeping the composer opaque', () => {
     for (const source of [previewSource, shareSource]) expect(source).toContain('data-ask-visible=');
     expect(reviewStyles).toMatch(/\[data-review-layout="mobile"\]:has\(\[data-ask-visible\] \[data-edit-empty\]\)\s*\{[^}]*--ask-edit-background: transparent/);
-    expect(reviewStyles).toMatch(/\[data-edit-empty\] \+ \.micro-edit\s*\{[^}]*background: var\(--bg-elevated\)/);
+    expect(reviewStyles).toMatch(/\[data-edit-empty\] \+ \.micro-edit\s*\{[^}]*background: var\(--dialog-surface\)/);
     expect(reviewStyles).toMatch(/\.review-document-stage\[aria-hidden="true"\]\s*\{[^}]*visibility: var\(--ask-paper-visibility, hidden\);[^}]*pointer-events: none/);
   });
 

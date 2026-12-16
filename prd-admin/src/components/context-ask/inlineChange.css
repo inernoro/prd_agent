@@ -1,0 +1,84 @@
+/* 对照、保存回执和版本历史复用同一套标记。文字形态和箭头即使灰度显示也有方向。 */
+.micro-change {
+  display: inline-block;
+  max-width: 100%;
+  vertical-align: baseline;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+  word-break: normal;
+  white-space: pre-wrap;
+  line-height: 1.95;
+  unicode-bidi: isolate;
+}
+.micro-change del, .micro-change ins, .micro-detail mark, .change-current {
+  border-radius: var(--radius-tag);
+  padding: .15em .32em;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+.micro-change del {
+  color: color-mix(in srgb, var(--semantic-danger-text) 82%, var(--text-primary));
+  background: var(--semantic-danger-soft);
+  font-weight: 550;
+  text-decoration: line-through;
+  text-decoration-thickness: .1em;
+}
+.micro-arrow {
+  color: var(--text-primary);
+  white-space: pre;
+  font-weight: 600;
+  font-family: var(--font-code, monospace);
+}
+.micro-change ins, .micro-detail mark, .change-current {
+  background: var(--semantic-success-text);
+  color: var(--dialog-surface);
+  text-decoration: none;
+  font-weight: 700;
+}
+.micro-change ins:only-child::before { content: '+ '; }
+.micro-change del:only-child::before { content: '− '; }
+@media (forced-colors: active) {
+  .micro-change ins, .micro-detail mark, .change-current { text-decoration: underline double; }
+}
+
+.micro-flight, .micro-anchor {
+  position: fixed;
+  pointer-events: none;
+  z-index: 1300;
+}
+.micro-flight {
+  left: 0;
+  top: 0;
+  padding: 4px 10px;
+  font-size: 18px;
+  background: var(--dialog-surface);
+  border-radius: var(--radius-control);
+  box-shadow: var(--paper-lift-2);
+}
+.micro-anchor {
+  border-radius: var(--radius-item);
+  background: var(--semantic-success-soft);
+  outline: 2px solid var(--semantic-success-text);
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  /* 只移动标记，保持每一帧的文字对比度和两端的行高。 */
+  .micro-preview[data-writing] .micro-change del,
+  .micro-summary .micro-change del { animation: micro-out 900ms ease-out; }
+  .micro-preview[data-writing] .micro-change ins,
+  .micro-summary .micro-change ins { animation: micro-in 900ms ease-out; }
+  .micro-flight ins { animation: micro-in 900ms 350ms ease-out; }
+  .micro-anchor { animation: micro-land 520ms ease-out both; }
+}
+@keyframes micro-out {
+  0%, 100% { box-shadow: none; }
+  22% { box-shadow: 0 0 0 4px var(--semantic-danger-soft); }
+}
+@keyframes micro-in {
+  0%, 25%, 100% { position: relative; bottom: 0; box-shadow: none; }
+  55% { position: relative; bottom: .18em; box-shadow: 0 .18em 0 var(--semantic-success-text); }
+}
+@keyframes micro-land {
+  0%, 62% { opacity: 0; }
+  100% { opacity: 1; }
+}

@@ -283,7 +283,7 @@ export default function SiteEditStage({
         ) : !change && revision.source === 'ai-edit' && revision.instruction ? (
           <UserBubble text={revision.instruction} chips={revision.knowledgeEntryIds.length > 0 ? [`引用了 ${revision.knowledgeEntryIds.length} 篇知识`] : undefined} />
         ) : null}
-        <AssistantBubble tone={outcome.tone}>
+        <AssistantBubble tone={change && revision.status === 'published' ? 'default' : outcome.tone}>
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
               <p className="font-semibold">
@@ -297,14 +297,14 @@ export default function SiteEditStage({
                   ? `${intro.runtimeLabel}${intro.styleName ? ` · 风格：${intro.styleName}` : ''}。可以直接说想改哪里，或点「发布给客户」创建分享链接。`
                   : `${outcome.text}。${revision.source === 'ai-edit' ? revisionChangeSummary(revision, null) : ''}`}
               </p>}
-              <p className="mt-0.5 text-[11px] text-token-muted">{formatRevisionTime(revision.publishedAt || revision.createdAt)}</p>
+              <p className="mt-0.5 text-xs text-token-muted">{formatRevisionTime(revision.publishedAt || revision.createdAt)}</p>
               {isFirst && <RevisionRunRecord siteId={site.id} sourceRunId={revision.sourceRunId} />}
             </div>
             <button
               type="button"
               onClick={() => showRevision(revision.id)}
               disabled={previewing}
-              className="shrink-0 rounded-md px-2 py-1 text-[11px] text-token-secondary hover-bg-soft disabled:opacity-50"
+              className="shrink-0 min-h-8 rounded-lg px-2 py-1 text-xs text-token-secondary hover-bg-soft disabled:bg-token-nested disabled:text-token-primary max-md:min-h-11"
             >
               {previewing ? '正在看' : '看这版'}
             </button>
@@ -340,7 +340,7 @@ export default function SiteEditStage({
               type="button"
               onClick={() => setConfirmRollbackId(revision.id)}
               disabled={mutatingId !== null}
-              className="inline-flex items-center gap-1 self-start text-[12px] text-token-secondary underline-offset-2 hover:underline disabled:opacity-50"
+              className="inline-flex min-h-8 items-center gap-1 self-start text-[12px] max-md:min-h-11 text-token-secondary underline-offset-2 hover:underline disabled:opacity-50"
             >
               {mutatingId === revision.id && mutatingAction === 'rollback' ? <MapSpinner size={12} /> : <RotateCcw size={12} />}
               换回这一版
@@ -519,7 +519,7 @@ export default function SiteEditStage({
             }}
             disabled={mutatingId !== null}
             className="inline-flex h-9 items-center gap-1 rounded-lg px-3 text-[13px] text-token-secondary hover-bg-soft disabled:opacity-50"
-            style={{ border: '1px solid var(--border-default)' }}
+            style={{ background: 'var(--nested-block-bg)' }}
           >
             {mutatingId === draftId && mutatingAction === 'reject' ? <MapSpinner size={12} /> : <X size={13} />}
             放弃草稿
@@ -564,7 +564,7 @@ export default function SiteEditStage({
             onClick={(event) => setShareAnchor(event.currentTarget)}
             className="inline-flex h-9 items-center gap-1 rounded-lg px-3 text-[13px] font-semibold"
             style={shareLink
-              ? { border: '1px solid var(--border-default)', color: 'var(--text-primary)' }
+              ? { background: 'var(--nested-block-bg)', color: 'var(--text-primary)' }
               : { background: 'var(--accent-primary)', color: 'var(--accent-on-primary)' }}
           >
             <Share2 size={13} />
@@ -586,7 +586,9 @@ export default function SiteEditStage({
     const raw = previewHtml.slice(start, end).trimEnd();
     const decoded = new DOMParser().parseFromString('<body>' + raw, 'text/html').body.textContent;
     if (!raw || decoded !== change.after) return previewHtml;
-    return previewHtml.slice(0, start) + '<mark>' + raw + '</mark>' + previewHtml.slice(start + raw.length);
+    // 历史作品有自己的配色，随正文取色，保留原文对比度。
+    const mark = '<mark style="color:inherit;background:transparent;text-decoration:underline;text-underline-offset:.22em;text-decoration-thickness:.13em">';
+    return previewHtml.slice(0, start) + mark + raw + '</mark>' + previewHtml.slice(start + raw.length);
   }, [previewHtml, previewUrl, previewedRevision]);
   const preview = (
     <>
