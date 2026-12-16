@@ -595,6 +595,65 @@ export function DesignWorkspacePage() {
   const draftRequirement = entry?.designKey ? workspace?.requirements?.find(row => row.designKey === entry.designKey) : undefined;
   const assignment = workspace?.designs.find(row => row.id === assignReviewers);
   const framework = !libraryFilter && !entry ? workspace?.frameworks.find(row => row.id === frameworkId) : undefined;
+  const hasExplicitProject = params.has('project');
+  const workspaceLoadedForProject = workspace?.projectId === project;
+  const hasMatchedFramework = Boolean(framework);
+  const candidateProjectIds = options
+    .map(item => item.id)
+    .filter(id => Boolean(id) && id !== project)
+    .join(',');
+  useEffect(() => {
+    if (
+      hasExplicitProject ||
+      demo ||
+      !frameworkId ||
+      libraryFilter ||
+      draftId ||
+      !workspaceLoadedForProject ||
+      hasMatchedFramework ||
+      !candidateProjectIds
+    ) {
+      return undefined;
+    }
+    const candidates = candidateProjectIds.split(',').filter(Boolean);
+    let cancelled = false;
+    void (async () => {
+      for (const candidateId of candidates) {
+        if (cancelled) return;
+        try {
+          const data = await apiRequest<DesignWorkspace>(`${designPath(candidateId)}?view=summary`);
+          if (cancelled) return;
+          if (data?.frameworks?.some(item => item.id === frameworkId)) {
+            setParams(
+              current => {
+                if (current.has('project') || current.get('framework') !== frameworkId) return current;
+                const next = new URLSearchParams(current);
+                next.set('project', candidateId);
+                return next;
+              },
+              { replace: true },
+            );
+            return;
+          }
+        } catch {
+          /* skip inaccessible project */
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    hasExplicitProject,
+    demo,
+    frameworkId,
+    libraryFilter,
+    draftId,
+    workspaceLoadedForProject,
+    hasMatchedFramework,
+    candidateProjectIds,
+    setParams,
+  ]);
   const frameworkVersion = framework?.versions.find(row => row.version === Number(params.get('version')));
   const frameworkList = params.get('view') === 'frameworks';
   const waysLibrary = params.get('view') === 'ways';
