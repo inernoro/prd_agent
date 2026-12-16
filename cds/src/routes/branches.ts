@@ -1,4 +1,5 @@
 import { ObservationExecutionError } from '../services/isolated-shell-executor.js';
+import { canFinishWebhookDelete } from '../services/webhook-branch-cleanup.js';
 import { startupTimingSnapshot } from '../services/startup-timing.js';
 import {assertConfigOnlyInfraStorage,planFreshCatalogInfra,assertFreshLegacyVolumesAbsent,type FreshInfraPlan} from '../services/fresh-catalog-storage-plan.js';
 import {ProfileStorageProvisionService,profileStorageBranchIdentity} from '../services/profile-storage-provision.js';
@@ -13072,6 +13073,16 @@ export function createBranchRouter(deps: RouterDeps): Router {
 
     if (entry.archive && triggerFromRequest(req) === 'webhook') {
       res.status(409).json({ error: 'archived_branch_auto_delete_refused', message: '分支已归档，自动删除由归档保留策略统一处理。' }); return;
+    }
+    // 再次比对本机派发至路由接收之间的推送、分支重建和项目策略变化。
+    const cleanupRevision = req.get('X-CDS-Cleanup-Revision');
+    if (cleanupRevision && (
+      !canFinishWebhookDelete(entry, stateService.getProject(entry.projectId), cleanupRevision)
+      || branchOperationCoordinator?.getActive(id)
+      || resolveBranchProtection(entry, stateService, deps.config?.scheduler?.pinnedBranches ?? []).protected
+    )) {
+      res.status(409).json({ error: 'webhook_cleanup_superseded', message: '分支版本或项目策略已变更，旧清理请求已失效' });
+      return;
     }
     try { stateService.assertBranchStorageRemovalAllowed(id); }
     catch (error) { res.status(409).json({error:'storage_retained_branch_delete_refused',message:(error as Error).message}); return; }
