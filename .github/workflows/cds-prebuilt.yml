@@ -344,22 +344,7 @@ jobs:
           (( cover == 0 && handoff == 0 ))
 
       - name: Push design cover candidate
-        shell: bash
-        run: |
-          image="$IMAGES/cds-design-cover:candidate-$GITHUB_SHA"
-          log=$(mktemp "$RUNNER_TEMP/cds-design-cover-push.XXXXXX")
-          trap 'rm -f "$log"' EXIT
-          if docker push "$image" 2>&1 | tee "$log"; then
-            exit 0
-          else
-            status=("${PIPESTATUS[@]}")
-          fi
-          if (( status[1] != 0 )); then exit "${status[1]}"; fi
-          if [[ $(tail -n 1 "$log") != 'unknown blob' ]]; then exit "${status[0]}"; fi
-          # GHCR can acknowledge all layers and then reject the manifest with this error.
-          echo 'GHCR reported unknown blob. Retrying the same design cover candidate in 2 seconds.'
-          sleep 2
-          docker push "$image"
+        run: bash cds/scripts/push-cds-image.sh "$IMAGES/cds-design-cover:candidate-$GITHUB_SHA"
 
       - name: Build & push CDS prebuilt candidate
         uses: docker/build-push-action@v5
@@ -423,7 +408,7 @@ jobs:
 
       - name: Push CDS preview candidate
         if: success()
-        run: docker push ghcr.io/${{ github.repository_owner }}/${{ github.event.repository.name }}/cds-preview:candidate-${{ github.sha }}
+        run: bash cds/scripts/push-cds-image.sh "$IMAGES/cds-preview:candidate-$GITHUB_SHA"
 
       - name: Collect pinned browser logs
         if: always()
@@ -498,7 +483,7 @@ jobs:
 
       - name: Push opt-in standard CDS runtime candidate
         if: success() && github.event_name == 'workflow_dispatch' && inputs.capacity_standard_runtime
-        run: docker push ghcr.io/${{ github.repository_owner }}/${{ github.event.repository.name }}/cds-runtime:candidate-${{ github.sha }}
+        run: bash cds/scripts/push-cds-image.sh "$IMAGES/cds-runtime:candidate-$GITHUB_SHA"
 
   # 唯一会打出 sha 标签的地方：要么四个作业全部通过，要么沿用相同内容的已验证产物。
   publish:
@@ -508,7 +493,8 @@ jobs:
       !cancelled() && needs.prepare.result == 'success' && (needs.prepare.outputs.reuse == 'true' ||
       (needs.tests.result == 'success' && needs.web-verification.result == 'success' && needs.build-and-push.result == 'success'))
     runs-on: ubuntu-24.04
-    timeout-minutes: 2
+    # 复用路径没有六分钟的构建阶段。为慢速镜像上传借用其中四分钟，两个自动路径均不超过十分钟。
+    timeout-minutes: ${{ needs.prepare.outputs.reuse == 'true' && 6 || 2 }}
     permissions:
       contents: read
       packages: write
@@ -520,6 +506,14 @@ jobs:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Checkout the verified push helper
+        if: needs.prepare.outputs.reuse == 'true'
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /cds/scripts/push-cds-image.sh
 
       # 只有提交号不同：清单和前端的 .build-sha。其余字节与已验证的那份完全一样。
       - name: Restamp the verified build for this commit
@@ -535,15 +529,25 @@ jobs:
           printf '%s\n' "$GITHUB_SHA" > build-sha
           chmod 644 manifest.json build-sha
 
+          # Separate stdin Dockerfiles let the three builds share only read-only stamp data.
           stamp() {
-            local image="$IMAGES/$1" ; shift
-            { echo "FROM $image:verified-$INPUTS"; printf '%s\n' "$@"; } > Dockerfile
-            docker build --pull --label "org.opencontainers.image.revision=$GITHUB_SHA" -t "$image:sha-$GITHUB_SHA" .
+            local image="$IMAGES/$1"; shift
+            printf '%s\n' "FROM $image:verified-$INPUTS" "$@" |
+              docker build --pull --label "org.opencontainers.image.revision=$GITHUB_SHA" -t "$image:sha-$GITHUB_SHA" -f - .
           }
-          stamp cds-dist 'COPY manifest.json /manifest.json' 'COPY build-sha /web-dist/.build-sha'
-          stamp cds-design-cover 'COPY build-sha /app/web/dist/.build-sha'
+          wait_all() {
+            local pid failed=0
+            for pid in "$@"; do wait "$pid" || failed=1; done
+            return "$failed"
+          }
+          stamp cds-dist 'COPY manifest.json /manifest.json' 'COPY build-sha /web-dist/.build-sha' &
+          dist_pid=$!
+          stamp cds-design-cover 'COPY build-sha /app/web/dist/.build-sha' &
+          cover_pid=$!
           stamp cds-preview 'COPY --chown=node:node manifest.json /app/cds/cds-prebuilt-manifest.json' \
-            'COPY --chown=node:node build-sha /app/cds/web/dist/.build-sha'
+            'COPY --chown=node:node build-sha /app/cds/web/dist/.build-sha' &
+          preview_pid=$!
+          wait_all "$dist_pid" "$cover_pid" "$preview_pid"
 
           # 推之前按各自的真实读法核对，三份都认得这个提交才发布。
           id="$(docker create "$IMAGES/cds-dist:sha-$GITHUB_SHA" /manifest.json)"
@@ -559,7 +563,15 @@ jobs:
           test "$(docker run --rm --entrypoint cat "$IMAGES/cds-preview:sha-$GITHUB_SHA" /app/cds/cds-prebuilt-manifest.json | jq -r .sha)" = "$GITHUB_SHA"
 
           # 自更新只认 cds-dist，最后推，保证它出现时另外两份已经在了。
-          for image in cds-design-cover cds-preview cds-dist; do docker push "$IMAGES/$image:sha-$GITHUB_SHA"; done
+          push_image() {
+            bash "$GITHUB_WORKSPACE/cds/scripts/push-cds-image.sh" "$IMAGES/$1:sha-$GITHUB_SHA"
+          }
+          push_image cds-design-cover &
+          cover_pid=$!
+          push_image cds-preview &
+          preview_pid=$!
+          wait_all "$cover_pid" "$preview_pid"
+          push_image cds-dist
 
       - name: Publish the candidate that passed every check
         if: needs.prepare.outputs.reuse != 'true'
