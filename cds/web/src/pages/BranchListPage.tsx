@@ -6,7 +6,8 @@ import { listReadError, type ListReadError } from '@/lib/list-read';
 import { ListReadErrorPanel } from '@/components/ListReadErrorPanel';
 import { AnchoredPopover } from '@/components/ui/anchored-popover';
 import { BranchSearchDropdown } from '@/components/branch/BranchSearchDropdown';
-import { listRemoteBranches, type RemoteBranch } from '@/lib/remoteBranches';
+import type { RemoteBranch } from '@/lib/remoteBranches';
+import { useRemoteBranches } from '@/hooks/useRemoteBranches';
 import { MotionLink as Link, useSurfaceNavigate as useNavigate } from '@/components/layout/RouteMotion';
 import { consoleAccountIdentity } from '@/lib/consoleIdentity';
 import { rememberRelationReturn, relationRestoreForVisit, consumeRelationRestore } from '@/lib/relationReturn';
@@ -528,7 +529,6 @@ type LoadState =
       project: ProjectSummary;
       branches: BranchSummary[];
       lastKnownGoodBranches: BranchSummary[];
-      remoteBranches: RemoteBranch[];
       previewMode: 'simple' | 'port' | 'multi';
       config: CdsConfigResponse;
       buildProfiles: BuildProfileSummary[];
@@ -1857,7 +1857,6 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
   const [redeployFailedRunning, setRedeployFailedRunning] = useState(false);
   const [cleanupDamagedRunning, setCleanupDamagedRunning] = useState(false);
   const [showArchived, setShowArchived] = useState(() => restoredRelationTask?.showArchived || false);
-  const [remoteBranchesLoading, setRemoteBranchesLoading] = useState(false);
   // 项目切换器 — Week 4.8 Round 4d:Crumb 上的项目名变成 1 步切换的 dropdown
   // 不阻塞首屏加载;失败默默静默(降级到只显示项目列表入口)
   const [allProjects, setAllProjects] = useState<ProjectSummary[]>([]);
@@ -2347,7 +2346,6 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
             project,
             branches: [],
             lastKnownGoodBranches: [],
-            remoteBranches: [],
             previewMode, config,
             buildProfiles: [],
             buildProfilesLoaded: false,
@@ -2367,8 +2365,6 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
         return {
           ...applied.state,
           project,
-          // 保留之前已加载的远程分支(若有),避免主刷新时远程区闪空
-          remoteBranches: prev.status === 'ok' ? prev.remoteBranches : [],
           previewMode, config,
           infraServices: canManageConsole ? base.infraServices : [],
           capacity: branchesRes.capacity,
@@ -2416,26 +2412,6 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
     }
   }, [confirmEmptyBranchList, projectId, refreshLiveBranches, canManageConsole]);
 
-  const refreshRemoteBranches = useCallback(async (forceFetch = false) => {
-    if (!projectId) return;
-    setRemoteBranchesLoading(true);
-    try {
-      const branches = await listRemoteBranches(projectId, forceFetch);
-      setState((prev) => prev.status === 'ok' ? { ...prev, remoteBranches: branches } : prev);
-      // Bug A 修复(2026-05-03):取消冷启动 force-fetch 兜底。
-      // 历史:`if (!forceFetch && empty) → refreshRemoteBranches(true)` 让冷启动
-      // 用户必走一次 git fetch(30s 超时),前端 loading 显示"加载分支与远程引用"
-      // 卡到天荒地老。现在只跑 nofetch — 远程区空时 UI 露一个"刷新远程分支"按钮,
-      // 用户主动点才走 force fetch。冷启动首屏对应"无缓存的远程分支区"=空状态,
-      // 不再阻塞用户操作主分支。
-    } catch {
-      // 远程分支拉取失败不影响主区;UI 显示空数组
-      setState((prev) => prev.status === 'ok' ? { ...prev, remoteBranches: [] } : prev);
-    } finally {
-      setRemoteBranchesLoading(false);
-    }
-  }, [projectId]);
-
   useEffect(() => {
     void refresh(true);
     return () => { refreshVersion.current++; supplementalRead.current?.abort(); };
@@ -2448,10 +2424,8 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
     return () => window.cancelIdleCallback(work);
   }, [projectId]);
 
-  // 主 refresh 完成后再异步拉远程分支,首次用 ?nofetch=true 走 cache
-  useEffect(() => {
-    if (state.status === 'ok') void refreshRemoteBranches(false);
-  }, [refreshRemoteBranches, state.status]);
+  // 搜索建议独立于主列表。不开选择器就不占 Git 执行槽。
+  const remote = useRemoteBranches(projectId, branchSearchOpen && state.status === 'ok');
 
   const refreshSlowHttp = useCallback(async () => {
     setSlowHttpState((current) => current.status === 'ok' ? current : { status: 'loading' });
@@ -2869,7 +2843,6 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
   const allBranches = state.status === 'ok' ? state.branches : [];
   const archivedCount = allBranches.filter(branch => branch.archive).length;
   const branches = useMemo(() => allBranches.filter(branch => showArchived ? Boolean(branch.archive) : !branch.archive), [allBranches, showArchived]);
-  const remoteBranches = state.status === 'ok' ? state.remoteBranches : [];
   const trackedByName = useMemo(() => new Map(branches.map((branch) => [branch.branch, branch])), [branches]);
   const selectedBranches = useMemo(
     () => branches.filter((branch) => selectedBranchIds.includes(branch.id)),
@@ -4312,8 +4285,9 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
                   emptyHint={`没有匹配的分支。按 Enter 直接尝试以「${manualBranchName.trim() || '...'}」预览。`}
                   query={manualBranchName}
                   tracked={branches}
-                  remote={remoteBranches}
-                  remoteLoading={remoteBranchesLoading}
+                  remote={remote.branches}
+                  remoteLoading={remote.loading}
+                  remoteError={remote.error}
                   trackedByName={trackedByName}
                   actions={actions}
                   configSourceBranchId={configSourceBranchId}
@@ -4332,7 +4306,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
                     setManualBranchName('');
                     void previewRemoteBranch(remote, configSourceBranchId);
                   }}
-                  onForceFetchRemote={() => void refreshRemoteBranches(true)}
+                  onForceFetchRemote={() => void remote.refresh()}
                 />
               ) : null}
             </div>
