@@ -184,6 +184,31 @@ describe('verified build reuse', () => {
     expect(writers[0].run).toContain('-t "$IMAGES/cds-preview:verified-layers" "$IMAGES/cds-preview:candidate-$GITHUB_SHA"');
   });
 
+  it('keeps the stamped revision out of reusable dist assets and the public directories out of the bundle', () => {
+    const copies = fs.readFileSync(path.join(repoRoot, 'cds/Dockerfile.dist'), 'utf8')
+      .split(/\r?\n/).filter(line => line.startsWith('COPY '));
+    expect(copies).toEqual([
+      'COPY --link web/dist/tutorials /web-dist/tutorials',
+      'COPY --link web/dist/fonts /web-dist/fonts',
+      'COPY --link --exclude=fonts --exclude=tutorials --exclude=.build-sha web/dist /web-dist',
+      'COPY --link dist /dist',
+      'COPY --link web/dist/.build-sha /web-dist/.build-sha',
+      'COPY --link cds-prebuilt-manifest.json /manifest.json',
+    ]);
+  });
+
+  it('uses an optional verified dist layer cache only after the required release tags have succeeded', () => {
+    const build = workflow.jobs['build-and-push'].steps.find(step => step.with?.file === './cds/Dockerfile.dist')!;
+    expect(build.with!['cache-to']).toBe('type=inline');
+    expect(build.with!['cache-from']).toMatch(/^type=registry,ref=ghcr\.io\/.+\/cds-dist:verified-layers$/);
+    const writers = Object.values(workflow.jobs).flatMap(job =>
+      job.steps.filter(step => step.run?.includes('cds-dist:verified-layers')));
+    expect(writers.map(step => step.name)).toEqual(['Publish the candidate that passed every check']);
+    const script = writers[0].run!;
+    expect(script).toContain('-t "$IMAGES/cds-dist:verified-layers" "$IMAGES/cds-dist:candidate-$GITHUB_SHA"');
+    expect(script.indexOf('cds-dist:verified-layers')).toBeGreaterThan(script.lastIndexOf('wait_all "${pids[@]}"'));
+  });
+
   it('reuses unchanged design cover layers from a cache tag that only a fully passed run moves', () => {
     const cover = workflow.jobs['build-and-push'].steps.find(step => step.with?.file === './cds/Dockerfile.design-cover')!;
     expect(cover.with!['cache-to']).toBe('type=inline');
@@ -245,6 +270,18 @@ describe('parallel build and promotion gates', () => {
     expect(result.stdout).toContain('verify-design-cover-container.mjs');
     expect(result.stdout).toContain('verify-design-handoff-browser.mjs');
     expect(result.status).toBe(failure ? 1 : 0);
+  });
+
+  it('a dist cache outage cannot block a release or publish a failed candidate', () => {
+    const invoke = (failure: string) => check(promote.run!, `
+      docker() { echo "$6"; [[ "$6" != *"$FAILURE"* ]]; }
+    `, failure);
+    const cacheFailure = invoke('cds-dist:verified-layers');
+    expect(cacheFailure.status).toBe(0);
+    expect(cacheFailure.stdout).toContain('::warning::Could not update the dist build cache');
+    const failed = invoke('cds-dist:verified-key');
+    expect(failed.status).not.toBe(0);
+    expect(failed.stdout).not.toContain('cds-dist:verified-layers');
   });
 
   it.each(['', 'cds-runtime:sha', 'cds-preview:sha', 'cds-design-cover:sha', 'cds-dist:sha', 'cds-preview:verified-key'])(
