@@ -122,12 +122,27 @@ public class AccountSelfServiceWiringTests
         Assert.Contains("user.IdentityProvider, user.PasswordChangedByUser, fromFederatedSession)", program);
         // 会话来源必须真的从 token 里读，不能凭账号属性猜。
         Assert.Contains("http.User.FindFirst(GwJwt.FederatedSessionClaim)?.Value == \"1\"", program);
-        // 只有 SSO 换来的会话才盖这个标记；口令登录那条路径不许盖。
-        Assert.Contains("mapSsoLifetime, federatedSession: true)", program);
+        // 口令登录不授予联邦标记。MAP 直接登录才有该标记，预览授权必须随会话传入。
+        Assert.Contains("gwJwt.Issue(user, tenant, membership);", program);
+        Assert.Matches(
+            @"gwJwt\.Issue\(gwUser, tenant, membership, mapSsoLifetime,\s+" +
+            @"federatedSession: grant is null, previewGrant: grant\)", program);
         Assert.Contains("if (requiresOldPassword && !PasswordHasher.Verify(oldPwd, user.PasswordHash))", program);
         // 联邦账号的自动用户名没人记得住，不能改名的话设了口令也登不进来。
         Assert.Contains("LocalPasswordPolicy.TryNormalizeUsername", program);
         Assert.Contains("\"USERNAME_TAKEN\"", program);
+    }
+
+    [Fact]
+    public void ChangePasswordEndpoint_BlocksPreviewBeforeCheckingTheOldPassword()
+    {
+        var program = ReadRepoFile("llmgw/console-api/Program.cs");
+        // 改密入口必须首先拒绝预览会话，即使用户满足普通 SSO 的旧口令豁免条件。
+        Assert.Matches(
+            @"app\.MapPost\(""/gw/auth/change-password"",[^\n]*\s*\{\s*" +
+            @"if \(GwJwt\.IsPreviewSession\(http\.User\)\)\s*" +
+            @"return Json\(ApiEnvelope<ChangePasswordResultDto>\.Fail\(" +
+            @"""INDEPENDENT_LOGIN_REQUIRED"",[^;]+,\s*403\);", program);
     }
 
     [Fact]
