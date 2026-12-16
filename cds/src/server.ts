@@ -136,7 +136,7 @@ import { createCdsSystemTopologyRouter } from './routes/cds-system-topology.js';
 import { ControlTraffic, SignalSampler } from './services/ops-signals.js';
 import { OpsHistory } from './services/ops-history.js';
 import { ExperienceArchive } from './services/experience-archive.js';
-import { ReadinessMonitor } from './services/readiness-monitor.js';
+import { ReadinessMonitor, expectedSpaPaths, probeRouteHttp, type RouteCheck } from './services/readiness-monitor.js';
 import { createCdsSystemDiagnosticsRouter } from './routes/cds-system-diagnostics.js';
 import { sseConnectionTrackerMiddleware, timeMainThreadSection } from './services/main-thread-diagnostics.js';
 import { createCdsSystemOffsiteBackupRouter } from './routes/cds-system-offsite-backup.js';
@@ -928,56 +928,6 @@ function httpGetJson(url: string, timeoutMs: number): Promise<unknown> {
     );
     req.on('error', reject);
     req.on('timeout', () => { req.destroy(new Error('timeout')); });
-    req.end();
-  });
-}
-
-function probeRouteHttp(
-  port: number,
-  routePath: string,
-): Promise<{ path: string; ok: boolean; status: number; contentType: string; detail?: string }> {
-  return new Promise((resolve) => {
-    const req = http.request(
-      {
-        host: '127.0.0.1',
-        port,
-        path: routePath,
-        method: 'GET',
-        // The probe loops back to the same process — keep-alive would
-        // hold the socket open past the response and trip our 1s timeout.
-        headers: { 'User-Agent': 'cds-healthz-probe', Connection: 'close' },
-        timeout: 1000,
-      },
-      (res) => {
-        const status = res.statusCode ?? 0;
-        const contentType = String(res.headers['content-type'] || '');
-        // 2xx + 3xx are both acceptable: 302 to /login is the auth-redirect path
-        // for protected pages, which is still "the route is wired up correctly".
-        // 404 / 5xx are the failure modes we want to catch.
-        const ok = status >= 200 && status < 400;
-        // Drain so the socket can close.
-        res.resume();
-        resolve({
-          path: routePath,
-          ok,
-          status,
-          contentType,
-          detail: ok ? undefined : `status=${status}`,
-        });
-      },
-    );
-    req.on('timeout', () => {
-      req.destroy(new Error('probe timeout'));
-    });
-    req.on('error', (err) => {
-      resolve({
-        path: routePath,
-        ok: false,
-        status: 0,
-        contentType: '',
-        detail: err.message,
-      });
-    });
     req.end();
   });
 }
@@ -2709,7 +2659,7 @@ export function createServer(deps: ServerDeps): express.Express {
   //   - critical SPA routes are registered on the Express router (catches
   //     regressions where a refactor accidentally drops the route handler).
   //   - (optional, when ?probe=routes) internal HTTP probe of the listening
-  //     port confirms each critical route returns 200 + text/html.
+  //     port confirms each critical route returns 2xx or a 3xx redirect.
   //
   // Public failures remain opaque. Owners can inspect bounded failure reasons via main-thread diagnostics.
   // See doc/design.cds.resilience.md Phase 2 + .claude/rules/cds-first-verification.md.
@@ -2754,9 +2704,8 @@ export function createServer(deps: ServerDeps): express.Express {
     // 验收收敛是非核心后台状态；专属端点告警，不将整个控制面摘除。
 
     // Check 2: one read-only Docker version probe under the original 3s deadline.
-    const docker = await readiness.checkDocker();
-    checks.docker = { ok: docker.ok, detail: docker.detail };
-    if (!docker.ok) overallOk = false;
+    // The filesystem and loopback probes are independent. Wait for both before recording readiness.
+    const dockerProbe = readiness.checkDocker();
 
     // Check 3: React SPA assets present — file-system level. Catches the
     // case where a self-update pulled new dashboard code without rebuilding,
@@ -2780,7 +2729,6 @@ export function createServer(deps: ServerDeps): express.Express {
     // The React catch-all owns all non-API dashboard paths, so a wildcard
     // handler is enough to prove deep links can reach the SPA shell.
     const registeredPaths = collectRegisteredPaths(app);
-    const expectedSpaPaths = ['/project-list', '/branch-list', '/cds-settings', '/task-schedule'];
     const missingRoutes = expectedSpaPaths.filter((p) => {
       // Either an exact match, or a wildcard ('*') is registered (the SPA fallback)
       return !registeredPaths.has(p) && !registeredPaths.has('*');
@@ -2802,9 +2750,10 @@ export function createServer(deps: ServerDeps): express.Express {
     // same way nginx does. Skipped by default (single /healthz roundtrip
     // should be cheap) but exec_cds.sh restart passes ?probe=routes to
     // catch middleware-order bugs and content-type regressions.
+    let probed: RouteCheck[] | undefined;
     if (req.query.probe === 'routes' || req.query.probe === '1') {
       const port = deps.config.masterPort;
-      const probed = await Promise.all(
+      probed = await Promise.all(
         expectedSpaPaths.map((p) => probeRouteHttp(port, p)),
       );
       const probeDetail: Record<string, { ok: boolean; status: number; contentType: string; detail?: string }> = {};
@@ -2819,10 +2768,14 @@ export function createServer(deps: ServerDeps): express.Express {
         if (!r.ok) probeOk = false;
       }
       checks.routesHttp = probeOk
-        ? { ok: true, detail: `probed ${expectedSpaPaths.length} routes, all 200 + html` }
+        ? { ok: true, detail: `probed ${expectedSpaPaths.length} routes, all 2xx or 3xx` }
         : { ok: false, detail: JSON.stringify(probeDetail) };
       if (!probeOk) overallOk = false;
     }
+
+    const docker = await dockerProbe;
+    checks.docker = { ok: docker.ok, detail: docker.detail };
+    if (!docker.ok) overallOk = false;
 
     // Check 6: 控制面压力（2026-09-08 宿主过载复盘）。宿主 load / 事件循环延迟 /
     // 构建闸门限流 / 探活停摆 / 容器 cgroup 归属 / webhook 噪声 / 审计熔断一次给全。
@@ -2850,7 +2803,7 @@ export function createServer(deps: ServerDeps): express.Express {
       checks.controlPlane = { ok: true, detail: `压力快照失败: ${(err as Error).message}` };
     }
 
-    readiness.record(checks, docker, overallOk);
+    readiness.record(checks, docker, overallOk, probed);
     // 仅无代理转发标识的真实 loopback 启动深探保留故障诊断，公网不能用转发头冒充。
     const localStartupProbe = req.query.probe === 'routes'
       && ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress ?? '')

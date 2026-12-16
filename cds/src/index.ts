@@ -2782,12 +2782,13 @@ const containerService = new ContainerService(shell, config, {
   getInfraPublishHosts: () => stateService.getInfraPublishHosts(),
 }, activeServerEventLogStore, startupStreams, userLogHub);
 
-const runtimeRestoreStartedAt = performance.now();
-await containerService.restoreStaticWebRuntimes(stateService.getAllBranches());
-// 对外受理部署前恢复并核对历史预约；只读 Docker 实况，未知结果保留，绝不停止或删除容器。
-const localMemoryBranches = stateService.getAllBranches().filter(branch =>
-  config.mode === 'executor' || !isRemoteExecutorOwned(branch.executorId));
 async function recoverReservations() {
+  const runtimeRestoreStartedAt = performance.now();
+  await containerService.restoreStaticWebRuntimes(stateService.getAllBranches());
+  logStartupStage('static-restore', runtimeRestoreStartedAt);
+  // 静态站点恢复可能修正服务状态，必须在筛选本节点未决预约前完成。
+  const localMemoryBranches = stateService.getAllBranches().filter(branch =>
+    config.mode === 'executor' || !isRemoteExecutorOwned(branch.executorId));
   const started = performance.now();
   const result = await restoreDeploymentMemoryReservations(localMemoryBranches,
     branch => stateService.getEffectiveProfilesForBranch(branch), { shell });
@@ -2814,7 +2815,7 @@ async function prepareUptimeHistory() {
   return result;
 }
 
-// 三项独立，先发起宿主查询，在等待期间恢复存活历史。全部结束后才接管监听。
+// 读取历史和探测 cgroup 不依赖静态站点，在恢复站点期间即可启动。全部结束后才接管监听。
 const [memoryRecovery, cg, preparedHistory] = await Promise.all([
   recoverReservations(), detectWorkloadCgroup(), prepareUptimeHistory(),
 ]);

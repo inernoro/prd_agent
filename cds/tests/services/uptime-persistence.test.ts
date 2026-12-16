@@ -169,7 +169,8 @@ describe('主控接管前恢复存活历史', () => {
   it('只有主控读取历史，完成预读和资源核对才允许创建服务，监控启动仍在路由装配之后', () => {
     const source = fs.readFileSync(new URL('../../src/index.ts', import.meta.url), 'utf8');
     expect(source).toMatch(/async function prepareUptimeHistory\(\) \{\s*if \(config.mode === 'executor'\) return;/);
-    const order = ['restoreDeploymentMemoryReservations(localMemoryBranches,', 'resolveWorkloadCgroup(shell)',
+    const order = ['async function recoverReservations()', 'await containerService.restoreStaticWebRuntimes(',
+      'restoreDeploymentMemoryReservations(localMemoryBranches,', 'resolveWorkloadCgroup(shell)',
       'UptimeMonitorService.prepareHistory(uptimeConfig)', 'const [memoryRecovery, cg, preparedHistory] = await Promise.all([',
       'recoverReservations(), detectWorkloadCgroup(), prepareUptimeHistory()',
       'const app = createServer(', 'await takeDashboard(', 'new UptimeMonitorService({', '    preparedHistory,',
