@@ -66,6 +66,8 @@ import { InlinePageLoader, MapSpinner } from '@/components/ui/VideoLoader';
 import { AvatarEditDialog } from '@/components/ui/AvatarEditDialog';
 import { Dialog } from '@/components/ui/Dialog';
 import { MobileDrawer } from '@/components/ui/MobileDrawer';
+import { useEntrySkinStore } from '@/stores/entrySkinStore';
+import { Moon, Sun } from 'lucide-react';
 import { MobileTabBar } from '@/components/ui/MobileTabBar';
 import { useMobileThemeStore, useResolvedThemeMode, type MobileThemeMode } from '@/stores/mobileThemeStore';
 import { THEME_MODE_OPTIONS } from '@/lib/themeModeRegistry';
@@ -530,6 +532,8 @@ export default function AppShell() {
 
   // 首页为 Agent Launcher 沉浸页，不自动跳转，让用户自主选择 Agent
   const isHomePage = location.pathname === '/';
+  const companion = useEntrySkinStore((s) => s.skin === 'companion');
+  const mobileHome = isMobile && isHomePage && !companion;
 
   const activeKey = location.pathname === '/' ? '/' : `/${location.pathname.split('/')[1]}`;
   const activeNavItem = visibleItems.find((it) => it.key === activeKey);
@@ -674,7 +678,7 @@ export default function AppShell() {
 
   return (
     <div
-      className="w-full relative overflow-hidden app-aurora"
+      className={cn('w-full relative overflow-hidden', mobileHome ? 'mh-shell' : 'app-aurora')}
       style={{
         // 背景走 .app-aurora 类（中性白光 + var(--bg-base) 底），给液态玻璃可折射的深度
         // 移动端：用 dvh 跟随视口（修 iOS Safari 地址栏收缩导致的高度抖动 / 黑带）
@@ -707,9 +711,9 @@ export default function AppShell() {
         <header
           className="entry-shell-chrome fixed top-0 left-0 right-0 z-100 grid items-center px-3"
           style={{
-            ...glassMobileHeader,
+            ...(mobileHome ? { background: 'var(--mh-bg)', paddingInline: 11 } : glassMobileHeader),
             gridTemplateColumns: '44px minmax(0, 1fr) 92px',
-            columnGap: 8,
+            columnGap: mobileHome ? 3 : 8,
             height: 'calc(var(--mobile-header-height, 48px) + env(safe-area-inset-top, 0px))',
             paddingTop: 'env(safe-area-inset-top, 0px)',
           }}
@@ -723,26 +727,32 @@ export default function AppShell() {
           >
             <Menu size={20} />
           </button>
-          <div className="min-w-0 flex items-center justify-center">
+          <div className={cn('min-w-0 flex items-center', !mobileHome && 'justify-center')}>
             <span
               className="block max-w-full truncate text-[16px] font-semibold leading-6"
-              style={{ color: 'var(--text-primary)', letterSpacing: 0 }}
+              style={mobileHome ? { fontSize: 18, fontWeight: 700, letterSpacing: '-0.7px' } : { color: 'var(--text-primary)', letterSpacing: 0 }}
               title={mobileAppName}
             >
               {mobileAppName}
             </span>
           </div>
-          <div className="flex items-center justify-end gap-1">
-            <ChangelogBell size={18} compact />
+          <div className={cn('flex items-center justify-end', !mobileHome && 'gap-1')}>
+            {mobileHome ? (
+              <button type="button" className="grid size-11 place-items-center" aria-label={resolvedThemeMode === 'dark' ? '切换到浅色' : '切换到暗色'}
+                onClick={(event) => handleThemeModeSelect(resolvedThemeMode === 'dark' ? 'light' : 'dark', event)}>
+                {resolvedThemeMode === 'dark' ? <Sun size={20} /> : <Moon size={20} />}
+              </button>
+            ) : <ChangelogBell size={18} compact />}
             <button
               type="button"
               onClick={() => navigate('/notifications')}
               className="relative h-11 w-11 shrink-0 inline-flex items-center justify-center rounded-xl"
               style={{ color: 'var(--text-secondary)' }}
-              aria-label="通知"
+              aria-label={mobileHome && notificationCount > 0 ? `通知，${notificationCount} 条未读` : '通知'}
             >
-              <Bell size={18} />
-              {notificationCount > 0 && (
+              <Bell size={mobileHome ? 20 : 18} />
+              {mobileHome && notificationCount > 0 && <span className="mh-unread" />}
+              {!mobileHome && notificationCount > 0 && (
                 <span
                   className="absolute top-0.5 right-0.5 h-4 min-w-4 px-1 rounded-full flex items-center justify-center text-[9px] font-bold"
                   style={{ background: 'var(--accent-gold)', color: 'var(--accent-on-gold)' }}
@@ -879,7 +889,7 @@ export default function AppShell() {
       )}
 
       {/* ── 移动端: 底部 Tab 栏 (5 固定 Tab: 首页/浏览/+/资产/我的) ── */}
-      {isMobile && <MobileTabBar className="entry-shell-chrome" />}
+      {isMobile && !mobileHome && <MobileTabBar className="entry-shell-chrome" />}
 
       {/* 主体容器（背景动画已临时移除以消除渲染卡顿） */}
       <div className="relative h-full w-full">
@@ -1309,7 +1319,7 @@ export default function AppShell() {
               isMobile
                 // 沉浸阅读：主区零内边距，正文从顶栏下边缘直接开始、左右满铺
                 //（2026-08-10 用户「还有这么多空间没有利用到」「主页面尽可能的大」）
-                ? (readerOverride ? 'p-0' : 'px-[var(--mobile-padding,16px)] py-3')
+                ? (readerOverride || mobileHome ? 'p-0' : 'px-[var(--mobile-padding,16px)] py-3')
                 : fullBleedMain
                   ? 'p-0'
                   // 自带左右分栏、自己就是一整屏的工作区（知识库库内）

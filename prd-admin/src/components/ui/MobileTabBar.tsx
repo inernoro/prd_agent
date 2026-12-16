@@ -28,6 +28,7 @@ const FIXED_TABS: FixedTab[] = [
 
 interface MobileTabBarProps {
   className?: string;
+  homeActions?: { browse: () => void; create: () => void; scrollTop: () => void };
 }
 
 /**
@@ -39,7 +40,7 @@ const TAB_ROOT_PATHS = new Set(
   FIXED_TABS.filter((t) => !t.isCenter && t.path).map((t) => t.path)
 );
 
-export function MobileTabBar({ className }: MobileTabBarProps) {
+export function MobileTabBar({ className, homeActions }: MobileTabBarProps) {
   const location = useLocation();
   const navigate = useNavigate();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -74,9 +75,9 @@ export function MobileTabBar({ className }: MobileTabBarProps) {
 
   return (
     <>
-      <MobileBottomSheet open={menuOpen} onClose={closeMenu} title="新建">
+      {!homeActions && <MobileBottomSheet open={menuOpen} onClose={closeMenu} title="新建">
         <div className="px-4 pb-2 pt-2"><AppGrid items={MOBILE_CREATE} onOpen={(item) => handleActionSelect(item.route)} /></div>
-      </MobileBottomSheet>
+      </MobileBottomSheet>}
 
       {/* ── Tab Bar ── */}
       <nav
@@ -118,7 +119,7 @@ export function MobileTabBar({ className }: MobileTabBarProps) {
               return (
                 <button
                   key={tab.key}
-                  onClick={toggleMenu}
+                  onClick={homeActions?.create ?? toggleMenu}
                   aria-label="新建"
                   title="新建"
                   className="flex-1 flex items-center justify-center active:scale-95 transition-transform"
@@ -126,7 +127,7 @@ export function MobileTabBar({ className }: MobileTabBarProps) {
                 >
                   <div
                     style={{
-                      width: 44,
+                      width: homeActions ? 48 : 44,
                       height: 44,
                       borderRadius: 'var(--radius-card)',
                       display: 'flex',
@@ -139,8 +140,8 @@ export function MobileTabBar({ className }: MobileTabBarProps) {
                     }}
                   >
                     <Icon
-                      size={22}
-                      strokeWidth={2.5}
+                      size={homeActions ? 26 : 22}
+                      strokeWidth={homeActions ? 2.15 : 2.5}
                       style={{
                         color: T.centerIcon,
                         transform: `rotate(${menuOpen ? '45deg' : '0deg'})`,
@@ -157,7 +158,8 @@ export function MobileTabBar({ className }: MobileTabBarProps) {
               <button
                 key={tab.key}
                 onClick={() => {
-                  if (location.pathname === tab.path) return;
+                  if (homeActions && tab.key === 'explore') return homeActions.browse();
+                  if (location.pathname === tab.path) return homeActions?.scrollTop();
                   // tab 根之间互切（首页/浏览/知识库/我的）用 replace：不把导航页压进
                   // history，手机右滑返回/浏览器返回直接回到进入 tab 前的真实上一页，
                   // 而不是逐个回放之前点过的每个 tab（2026-07-12 用户反馈的「奇怪导航页」主源）。
@@ -168,16 +170,17 @@ export function MobileTabBar({ className }: MobileTabBarProps) {
                 style={{ minHeight: 'var(--mobile-min-touch, 44px)' }}
               >
                 <Icon
-                  size={21}
-                  strokeWidth={active ? 2.2 : 1.6}
+                  size={homeActions ? 22 : 21}
+                  strokeWidth={homeActions ? 1.8 : active ? 2.2 : 1.6}
                   style={{
                     color: active ? T.iconActive : T.iconIdle,
                     transition: 'color 0.2s ease',
                   }}
                 />
                 <span
-                  className={cn('text-[10px] leading-none', active ? 'font-semibold' : 'font-normal')}
+                  className={homeActions ? 'text-[11px] leading-[15px]' : cn('text-[10px] leading-none', active ? 'font-semibold' : 'font-normal')}
                   style={{
+                    fontWeight: homeActions ? (active ? 650 : 500) : undefined,
                     color: active ? T.labelActive : T.labelIdle,
                     transition: 'color 0.2s ease',
                   }}
@@ -188,6 +191,7 @@ export function MobileTabBar({ className }: MobileTabBarProps) {
                 <div
                   className="rounded-full transition-all duration-300"
                   style={{
+                    display: homeActions ? 'none' : undefined,
                     width: active ? 14 : 0,
                     height: 2.5,
                     background: active ? T.iconActive : 'transparent',

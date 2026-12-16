@@ -1,4 +1,27 @@
 :root {
+  /* 移动首页 · 山野手作 */
+  --mh-bg: #191917;
+  --mh-paper: #262623;
+  --mh-ink: #f9f7f1;
+  --mh-muted: #b6b4aa;
+  --mh-hair: #ffffff1e;
+  --mh-accent: #f1a37c;
+  --mh-ash: #373632;
+  --mh-soft: #493328;
+  --mh-sand: #3d3026;
+  --mh-title: #fff1de;
+  --mh-meta: #e6d2bf;
+  --mh-cta: #f1a37c;
+  --mh-on-cta: #332015;
+  --mh-ai: #ff7b4d;
+  --mh-image: #68b8ef;
+  --mh-defect: #50c5a1;
+  --mh-token: #ffc846;
+  --mh-shadow: 0 0 0 1px #44270a0a, 0 2px 3px #47260608, 0 5px 14px -7px #44270a12;
+  --mh-scrim: #16110d70;
+  --mh-plus: #ae492b;
+  --mh-plus-shadow: inset 0 1px 2px #ffffff35, 0 3px 6px #9e431c27;
+  --mh-plus-ink: #ffffff;
   /* 网页托管 Ledger：已确认目录设计的独立双主题色板。 */
   --hosting-bg: #0C0E12;
   --hosting-surface: #14171D;
@@ -786,6 +809,24 @@
 }
 /* 浅色模式是全站 token 的唯一覆盖层。运行时只设置 data-theme，不写颜色。 */
 [data-theme="light"] {
+  /* 移动首页 · 山野手作 */
+  --mh-bg: #faf9f6;
+  --mh-paper: var(--bg-site-card);
+  --mh-ink: #272723;
+  --mh-muted: #746f69;
+  --mh-hair: #3324131a;
+  --mh-accent: #ad482b;
+  --mh-ash: #eeede8;
+  --mh-soft: #f8e8dc;
+  --mh-sand: #fff5e5;
+  --mh-title: #31271e;
+  --mh-meta: #735c4e;
+  --mh-cta: #a5462b;
+  --mh-on-cta: var(--button-primary-fg);
+  --mh-ai: #b45535;
+  --mh-image: #487fa5;
+  --mh-defect: #37886f;
+  --mh-token: #c98a30;
   /* 网页托管 Ledger：已确认目录设计的独立双主题色板。 */
   --hosting-bg: #EEF0F3;
   --hosting-surface: #FFFFFF;
