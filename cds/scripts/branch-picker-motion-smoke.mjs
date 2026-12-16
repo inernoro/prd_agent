@@ -12,7 +12,7 @@ const results = [];
 let browser;
 const tracked = Array.from({ length: 25 }, (_, i) => ({ id: `tracked-${i}`, projectId: FIXTURE_PROJECT_ID, branch: `feature/tracked-${i}`, status: i === 0 ? 'error' : 'idle', services: {}, createdAt: '2026-11-01T00:00:00Z', errorMessage: i === 0 ? 'Synthetic application error' : undefined }));
 const remote = Array.from({ length: 30 }, (_, i) => ({ name: `feature/remote-${i}`, subject: 'Synthetic remote branch' }));
-let remoteFail = false, remoteCalls = [], submitted;
+let remoteFail = false, remoteBusy = false, remoteCalls = [], submitted;
 const check = (name, pass, detail) => { results.push({ name, pass, ...(detail === undefined ? {} : { detail }) }); console.log(`${pass ? 'PASS' : 'FAIL'} ${name}`); };
 try {
  browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || (fs.existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined), headless: true, args: ['--no-sandbox'] });
@@ -30,6 +30,7 @@ try {
    if (path === '/api/code-reviews/capabilities') body = { engineConfigured: true, storageConfigured: true };
    if (path === '/api/remote-branches') {
     remoteCalls.push(u.search);
+    if (remoteBusy) return route.fulfill({ status: 503, json: { error: 'remote_refs_busy', stage: 'local_refs' } });
     if (remoteFail) return route.fulfill({ status: 502, json: { message: 'Synthetic fetch failure' } });
     body = { branches: u.searchParams.get('project') === 'project-b' ? [] : remote, defaultBranch: 'feature/remote-0' };
    }
@@ -37,6 +38,7 @@ try {
    await route.fulfill({ json: body || {} });
   });
   const page = await context.newPage();
+  const initialRefs = remoteCalls.length;
   await page.goto(`${base}/code-reviews?view=source`, {waitUntil:'domcontentloaded'});
   await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
   await page.locator('.cr-project-choice').first().click();
@@ -44,6 +46,8 @@ try {
   const hasPicker = await search.count() > 0;
   check(`${theme}: review reuses searchable branch picker`, hasPicker);
   if (hasPicker) {
+   await page.getByRole('button', { name: '刷新分支', exact: true }).waitFor();
+   check(`${theme}: review selection does not read refs before opening`, remoteCalls.length === initialRefs);
    await search.fill('REMOTE-29');
    await page.getByRole('button', { name: /feature\/remote-29/ }).click();
    await page.getByRole('button', { name: '下一步：确认', exact: true }).click();
@@ -76,12 +80,28 @@ try {
    await page.locator('.cr-project-choice').filter({hasText:'第二项目'}).click();
    check(`${theme}: switching project clears previous selection`, await page.getByRole('button',{name:'下一步：确认',exact:true}).isDisabled());
   }
+  const beforeList = remoteCalls.length;
   await page.goto(`${base}/branches/${FIXTURE_PROJECT_ID}`, {waitUntil:'domcontentloaded'});
   await page.locator('[data-branch-card-id="tracked-0"]').waitFor();
   await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
   const input = page.getByPlaceholder(/搜索分支/);
+  await page.waitForTimeout(350);
+  check(`${theme}: opening branch list costs zero local Git reads`, remoteCalls.length === beforeList);
+  remoteBusy = true;
   await input.focus(); await page.locator('[aria-label="分支建议"]').waitFor();
+  await page.getByText(/CDS 执行器繁忙/).waitFor({ timeout: 5000 });
+  check(`${theme}: capacity rejection is not an empty result`, await page.getByText('远程分支缓存为空。').count() === 0);
+  check(`${theme}: tracked choices remain available while refs are busy`, await page.locator('[aria-label="分支建议"] button').filter({ hasText: 'feature/tracked-' }).count() > 0);
+  remoteBusy = false;
+  await page.keyboard.press('Escape');
+  await input.blur(); await input.focus();
+  await page.getByRole('button', { name: /feature\/remote-29/ }).waitFor({ state: 'attached' });
+  check(`${theme}: reopen after rejection retries only local refs`, remoteCalls.length === beforeList + 2
+    && remoteCalls.slice(beforeList).every(q => new URLSearchParams(q).get('nofetch') === 'true'));
+  await page.keyboard.press('Escape');
+  await input.blur(); await input.focus(); await page.locator('[aria-label="分支建议"]').waitFor();
   await page.waitForTimeout(750);
+  check(`${theme}: reopening a fresh picker reuses its result`, remoteCalls.length === beforeList + 2);
   const hit = await page.evaluate(() => {
    const card = document.querySelector('[data-branch-card-id="tracked-0"]'), menu = document.querySelector('[aria-label="分支建议"]');
    const a=card.getBoundingClientRect(), b=menu.getBoundingClientRect();

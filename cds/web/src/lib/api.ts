@@ -37,6 +37,8 @@ export class ApiError extends Error {
 }
 
 export interface ApiOptions {
+  /** GET defaults to one transient retry. Set false for operations that may write, including alternate routes. */
+  retryTransient?: boolean;
   method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   body?: unknown;
   signal?: AbortSignal;
@@ -79,7 +81,7 @@ export function shouldPreferCdsPassthrough(hostname = currentHostname()): boolea
  * 等 500ms 自动重试一次。99%+ 边缘抖动是单点的,第二次就成功了,调用方完全
  * 无感。两次都失败再抛 ApiError(此时 transient=true,调用方可选择静默)。
  *
- * GET 是天然幂等;POST/PUT 默认**不**自动重试(可能产生重复副作用),
+ * 普通 GET 默认开启。会更新本地引用等有副作用的 GET 要显式关闭重试。POST/PUT 默认**不**自动重试(可能产生重复副作用),
  * 调用方需要时通过 `options.retryTransient: true` 显式开启。
  */
 const TRANSIENT_STATUS = new Set([400, 502, 503, 504]);
@@ -98,7 +100,7 @@ export async function apiRequest<T = unknown>(
   const rawUrl = path.startsWith('/') ? path : `/${path}`;
   const url = apiUrl(rawUrl);
   const init: RequestInit = buildRequestInit(method, body, signal, headers);
-  const allowRetry = method === 'GET' || (options as ApiOptions & { retryTransient?: boolean }).retryTransient === true;
+  const allowRetry = options.retryTransient ?? (method === 'GET');
 
   let result = await fetchAndParse(url, init);
   if (result.res.ok) return result.parsed as T;
@@ -115,7 +117,7 @@ export async function apiRequest<T = unknown>(
 
   const retryUrl = alternateApiUrl(rawUrl, url);
   const shouldRetryAlternate =
-    method === 'GET' &&
+    allowRetry && method === 'GET' &&
     Boolean(retryUrl) &&
     result.res.status !== 401 && result.res.status !== 403 &&
     !result.requestId &&
