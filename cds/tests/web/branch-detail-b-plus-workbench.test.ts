@@ -9,8 +9,13 @@ import {
   mergeRuntimeOverrideFields,
   resolveSingleServiceSseOutcome,
 } from '../../web/src/components/branch/BranchServiceMaintenanceBar.js';
-import { OverviewPanel } from '../../web/src/components/branch/OverviewPanel.js';
-import { classifyServiceLogLine, ServiceLogsPanel } from '../../web/src/components/BranchDetailDrawer.js';
+import { OverviewPanel, seedMetricSeries } from '../../web/src/components/branch/OverviewPanel.js';
+import {
+  classifyServiceLogLine,
+  ResourceOverview,
+  ServiceLogsPanel,
+  VariablesPanel,
+} from '../../web/src/components/BranchDetailDrawer.js';
 
 const SRC = path.resolve(__dirname, '../../web/src');
 const read = (rel: string): string => fs.readFileSync(path.join(SRC, rel), 'utf8');
@@ -308,7 +313,7 @@ describe('分支详情 B+ 六域工业工作台契约', () => {
     const seededHtml = renderToStaticMarkup(
       createElement(ServiceLogsPanel, {
         service: { profileId: 'api', containerName: 'cds-main-api', hostPort: 5000, status: 'error' },
-        issueSeed: { token: 1, enabled: true },
+        issueSeed: { nonce: 1, enabled: true },
         state: {
           status: 'ok',
           profileId: 'api',
@@ -378,5 +383,148 @@ describe('分支详情 B+ 六域工业工作台契约', () => {
     expect(listPage).toContain('openBranchFailureLogs');
     expect(listPage).not.toContain('key={detailDrawerBranchId}');
     expect(skeletons).toContain('mb-4 flex h-8 items-center justify-between gap-2');
+  });
+
+  it('数据存储与各子页签深度易用性重构：3x2 实例操控舱、按运行态自适应启停按钮、总览首屏服务矩阵、日志就地重部署与百项变量按域分组', () => {
+    const drawer = stripComments(read('components/BranchDetailDrawer.tsx'));
+
+    // 1. 彻底移除开发内部备忘与伪造的 RESOURCE_HOST 占位变量名
+    expect(drawer).not.toContain('mysqldump/mysqlpump');
+    expect(drawer).not.toContain("'RESOURCE_HOST'");
+    expect(drawer).not.toContain("'RESOURCE_PORT'");
+    expect(drawer).toContain("selectedResource.status !== 'running'");
+    expect(drawer).toContain('原始构建操作日志归档');
+
+    // 2. 数据存储 -> 概览渲染高频任务直达栏、3x2 可复制事实矩阵与消费服务胶囊卡
+    const resourceOverviewHtml = renderToStaticMarkup(
+      createElement(ResourceOverview, {
+        resource: {
+          id: 'infra-mongodb',
+          branchId: 'main',
+          kind: 'database',
+          source: 'infra',
+          runtime: 'MongoDB',
+          displayName: 'MongoDB :10001',
+          serviceName: 'MongoDB 8',
+          containerName: 'cds-infra-mongodb',
+          status: 'running',
+          access: 'internal',
+          port: 10001,
+          containerPort: 27017,
+          internalUrl: 'mongodb://cds-infra-mongodb:27017',
+          envKeys: ['MongoDB__ConnectionString', 'MongoDB__DatabaseName'],
+          consumers: ['api', 'llmgw', 'llmgw-serve'],
+          dependsOn: [],
+        },
+        branchName: 'main',
+        onSwitchTab: () => {},
+        onCopy: async () => {},
+        onOpenConfigVariables: () => {},
+      }),
+    );
+    expect(resourceOverviewHtml).toContain('data-testid="resource-overview-cockpit"');
+    expect(resourceOverviewHtml).toContain('浏览与查询数据');
+    expect(resourceOverviewHtml).toContain('连接与本地通行证');
+    expect(resourceOverviewHtml).toContain('克隆与快照备份');
+    expect(resourceOverviewHtml).toContain('mongodb://cds-infra-mongodb:27017');
+    expect(resourceOverviewHtml).toContain('宿主机映射端口');
+    expect(resourceOverviewHtml).toContain('2 个注入键');
+    expect(resourceOverviewHtml).toContain('消费此资源的分支服务（3）');
+    expect(resourceOverviewHtml).toContain('llmgw-serve');
+
+    // 3. 总览首屏直出运行服务矩阵（含实时 CPU/内存读数与日志/操控按钮）及遥测视角筛选栏
+    const now = Date.now();
+    const overviewHtml = renderToStaticMarkup(
+      createElement(OverviewPanel, {
+        services: [
+          { profileId: 'admin', containerName: 'cds-main-admin', status: 'running' },
+          { profileId: 'api', containerName: 'cds-main-api', status: 'running' },
+          { profileId: 'worker', containerName: 'cds-main-worker', status: 'stopped' },
+        ],
+        running: true,
+        lifecycle: 'running',
+        branchName: 'main',
+        commitSha: '76b0689b8ccbf6f107ca4489dbd450ee6816b4e8',
+        entries: [{ name: 'PRD Agent', url: 'https://main-prd-agent.miduo.org', primary: true }],
+        deployments: [],
+        metricSeries: {
+          api: seedMetricSeries([
+            { cpuPercent: 18.4, memUsedBytes: 512 * 1024 * 1024, rxRate: 1024, txRate: 512 },
+            { cpuPercent: 20.1, memUsedBytes: 512 * 1024 * 1024, rxRate: 2048, txRate: 1024 },
+          ]),
+        },
+        liveStats: {
+          api: { cpuPercent: 21.5, memUsedBytes: 512 * 1024 * 1024, memLimitBytes: 2048 * 1024 * 1024, netRxBytes: 0, netTxBytes: 0 },
+        },
+        metricsReady: true,
+        replicaSummary: '单副本',
+        infraSummary: 'MongoDB 8 · Redis 7',
+        now,
+        windowMinutes: 30,
+        onRefreshMetrics: () => {},
+        onOpenServiceLogs: () => {},
+        onOpenServiceRuntime: () => {},
+      }),
+    );
+    expect(overviewHtml).toContain('data-testid="kpi-services-strip"');
+    expect(overviewHtml).toContain('data-testid="telemetry-focus-tabs"');
+    expect(overviewHtml).toContain('21.5% · 512 MiB');
+
+    // 4. 容器日志工具栏提供就地「重部署此容器」与「运行参数」快捷入口
+    const logsHtml = renderToStaticMarkup(
+      createElement(ServiceLogsPanel, {
+        service: { profileId: 'api', containerName: 'cds-main-api', hostPort: 5000, status: 'running' },
+        state: { status: 'ok', profileId: 'api', logs: '2026-12-17T01:00:00Z ERROR Database timeout' },
+        onRedeployService: () => {},
+        onOpenServiceRuntime: () => {},
+      }),
+    );
+    expect(logsHtml).toContain('data-testid="redeploy-current-log-service"');
+    expect(logsHtml).toContain('重部署此容器');
+    expect(logsHtml).toContain('运行参数');
+
+    // 5. 配置 -> 生效变量在 >=10 项时提供按域分组，并自动置顶展开含本分支覆盖的前缀组
+    const varsHtml = renderToStaticMarkup(
+      createElement(VariablesPanel, {
+        canManageConsole: true,
+        state: {
+          status: 'ok',
+          data: {
+            branchId: 'main',
+            total: 11,
+            bySource: { branch: 1, project: 8, 'cds-builtin': 2 },
+            variables: [
+              { key: 'CDS_HOST', value: 'cds.miduo.org', source: 'cds-builtin', isSecret: false },
+              { key: 'CDS_BRANCH', value: 'main', source: 'cds-builtin', isSecret: false },
+              { key: 'MongoDB__ConnectionString', value: '••••', source: 'project', isSecret: true },
+              { key: 'MongoDB__DatabaseName', value: 'prd_agent_branch', source: 'branch', isSecret: false },
+              { key: 'Redis__ConnectionString', value: 'redis:6379', source: 'project', isSecret: false },
+              { key: 'Redis__DefaultDb', value: '0', source: 'project', isSecret: false },
+              { key: 'Jwt__Issuer', value: 'map', source: 'project', isSecret: false },
+              { key: 'Jwt__Audience', value: 'map-web', source: 'project', isSecret: false },
+              { key: 'LLMGW__Endpoint', value: 'http://llmgw:8080', source: 'project', isSecret: false },
+              { key: 'LLMGW__TimeoutSeconds', value: '120', source: 'project', isSecret: false },
+              { key: 'ASPNETCORE_ENVIRONMENT', value: 'Production', source: 'project', isSecret: false },
+            ],
+          },
+        },
+        revealedValues: new Map(),
+        onToggleReveal: () => {},
+        onCopySecret: () => {},
+        query: '',
+        onQuery: () => {},
+        onRefresh: () => {},
+        branchId: 'main',
+        projectId: 'prd-agent',
+        editorOpen: false,
+        onToggleEditor: () => {},
+        onEnvChanged: () => {},
+        onToast: () => {},
+      }),
+    );
+    expect(varsHtml).toContain('data-testid="env-group-toggle"');
+    expect(varsHtml).toContain('按域分组');
+    expect(varsHtml).toContain('1 项本分支覆盖');
+    expect(varsHtml.indexOf('MongoDB')).toBeLessThan(varsHtml.indexOf('CDS_HOST'));
   });
 });
