@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { UptimeMonitorService, type UptimeMonitorConfig } from '../../src/services/uptime-monitor.js';
+import { publicUptimeSample } from '../../src/services/monitor-evidence.js';
 
 const dirs: string[] = [];
 afterEach(() => { vi.restoreAllMocks(); for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true }); });
@@ -24,6 +25,42 @@ function fixture(count = 40) {
 }
 
 describe('存活历史异步持久化', () => {
+  it.each([false, true])('恢复时只复用刚解码的标准计时样本，其他字段仍经公开投影，预读 %s', async prepared => {
+    const { fp, config } = fixture(0);
+    const normal = { t: 1, up: true, ms: 7, code: 200 };
+    const samples = [
+      normal,
+      { ...normal, up: false, code: 503 },
+      { ...normal, extra: 'only-fixture' },
+      { ...normal, noData: true, err: '连接超时' },
+      { t: 5, up: true, ms: 8 },
+      { ...normal, measurement: { name: '延迟', field: 'observedValue' as const, op: 'lt' as const, expected: '20', unit: 'ms', actual: 12 } },
+      { ...normal, exchange: { request: { method: 'GET', url: 'https://example.test/?k=only-fixture' }, note: 'ok' } },
+    ];
+    const text = JSON.stringify({ version: 1, targets: [{ id: 'b::api', samples }] });
+    fs.writeFileSync(fp, text);
+    let decoded: unknown[] = [];
+    const parse = JSON.parse;
+    const spy = vi.spyOn(JSON, 'parse').mockImplementation((s, reviver) => {
+      const result = parse(s, reviver);
+      if (s === text) decoded = [...result.targets[0].samples];
+      return result;
+    });
+    const state = { getAllBranches: () => [] };
+    const preparedHistory = prepared ? await UptimeMonitorService.prepareHistory(config) : undefined;
+    const monitor = new UptimeMonitorService({ state, config, preparedHistory });
+    spy.mockRestore();
+    const restored = monitor.getRecord('b::api')!.samples;
+    expect(restored[0]).toBe(decoded[0]);
+    expect(restored[1]).toBe(decoded[1]);
+    expect(restored[2]).not.toBe(decoded[2]);
+    expect(restored).toStrictEqual(samples.map(publicUptimeSample));
+    expect(JSON.stringify(restored)).not.toContain('only-fixture');
+    await monitor.stop();
+    const reopened = new UptimeMonitorService({ state, config });
+    expect(reopened.getRecord('b::api')?.samples).toStrictEqual(restored);
+  });
+
   it('大历史分段序列化并让出事件循环，关键flush后能按原v1格式冷读', async () => {
     const { monitor, fp, config } = fixture();
     let wholeSnapshots = 0;

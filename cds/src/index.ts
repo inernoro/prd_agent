@@ -1,3 +1,4 @@
+import { RouteProbeTiming, scheduleHandoffMonitor } from './services/readiness-monitor.js';
 import { registerDashboard, takeDashboard } from './services/dashboard-handoff.js';
 import { logStartupStage } from './services/startup-timing.js';
 import { notificationFunction } from './shared/notification-templates.js';
@@ -5841,7 +5842,9 @@ startMainThreadDiagnostics();
 
 // ── Master server (dashboard + API on masterPort) ──
 // serverDeps 保留引用：uptimeMonitor 在下面才构造，建好后回填给 /healthz 用。
+const routeProbeTiming = new RouteProbeTiming();
 const serverDeps: ServerDeps = {
+  routeProbeTiming,
   branchLifecycleService,
   getPublishedRoutes: () => forwarderRoutePublisher?.getPublishedRoutes() ?? [],
   stateService,
@@ -6185,7 +6188,11 @@ ${masterUrl ? `<a class="btn" href="${escHtmlSafe(masterUrl)}" target="_blank" r
     console.log(`  State store: ${stateStorageLabel()}`);
     console.log(`  Repo root:  ${config.repoRoot}`);
     console.log('');
-  }, { force: true, handoff: { bind, listener }, onServer: (server) => { dashboardHttpServer = server; registerDashboard(server); } });
+  }, { force: true, handoff: { bind, listener }, onServer: (server) => {
+    dashboardHttpServer = server;
+    registerDashboard(server);
+    server.on('connection', socket => routeProbeTiming.accepted(socket));
+  } });
 
   // ── Bridge activity tracking ──
   bridgeService.onActivity((branchId, action) => {
@@ -6945,17 +6952,29 @@ ${masterUrl ? `<a class="btn" href="${escHtmlSafe(masterUrl)}" target="_blank" r
       };
     });
   }
+  // 只有继承监听端口的主控需要先消化接管期间的请求。冷启动仍立即探测。
+  const monitorQueuedAt = performance.now();
+  const pendingMonitor = listener && uptimeMonitor.config.enabled
+    ? scheduleHandoffMonitor(uptimeMonitor.config.intervalMs, reason => {
+      serverDeps.onLocalDashboardReady = undefined;
+      logStartupStage(`uptime-handoff-${reason}`, monitorQueuedAt);
+      uptimeMonitor.start();
+    })
+    : undefined;
+  if (pendingMonitor) serverDeps.onLocalDashboardReady = pendingMonitor.ready;
   // 停止新增探测、等在途结果，再确认历史写链；不延长既有关键保存的3秒预算。
   resourceShutdownTasks.add(async () => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
+      pendingMonitor?.cancel();
       await Promise.race([uptimeMonitor.stop(), new Promise<never>((_, reject) => {
         timer = setTimeout(() => reject(new Error('uptime history flush timeout')), 3000);
       })]);
     } finally { if (timer) clearTimeout(timer); }
   });
-  uptimeMonitor.start();
+  if (!pendingMonitor) uptimeMonitor.start();
   console.log(
+    pendingMonitor ? '  Uptime: 等待本机深度检查完成后启动首轮巡检（最多 6 秒）' :
     uptimeMonitor.config.enabled
       ? `  Uptime: 存活监控已启动（间隔 ${Math.round(uptimeMonitor.config.intervalMs / 1000)}s，状态页 /status）`
       : `  Uptime: 存活监控已按 CDS_UPTIME_ENABLED=0 关闭`,

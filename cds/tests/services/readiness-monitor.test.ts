@@ -1,6 +1,6 @@
 import http from 'node:http';
 import { describe, expect, it, vi } from 'vitest';
-import { expectedSpaPaths, probeRouteHttp, ReadinessMonitor, RouteProbeTiming } from '../../src/services/readiness-monitor.js';
+import { expectedSpaPaths, probeRouteHttp, ReadinessMonitor, RouteProbeTiming, scheduleHandoffMonitor } from '../../src/services/readiness-monitor.js';
 import { ObservationExecutionError, OperationExecutionError, OperationSlotsBusyError } from '../../src/services/isolated-shell-executor.js';
 import type { ExecOptions, ExecResult, IShellExecutor } from '../../src/types.js';
 
@@ -173,6 +173,7 @@ describe('真实回环阶段观测', () => {
     try {
       const address = server.address();
       if (!address || typeof address === 'string') throw new Error('missing fixture port');
+      server.on('connection', socket => tracker.accepted(socket));
       const results = await Promise.all(Array.from({ length: 4 }, () =>
         probeRouteHttp(address.port, '/branch-list', tracker)));
       expect(results.filter(r => r.ok && r.status === 302)).toHaveLength(2);
@@ -181,6 +182,7 @@ describe('真实回环阶段观测', () => {
       expect(timed.filter(r => r.stages?.enteredMs !== undefined)).toHaveLength(1);
       for (const r of results) {
         expect(r.stages).toMatchObject({ assignedMs: expect.any(Number), connectedMs: expect.any(Number), sentMs: expect.any(Number) });
+        if (process.platform === 'linux') expect(r.stages?.acceptedMs).toEqual(expect.any(Number));
         if (r.ok) expect(r.stages).toMatchObject({ enteredMs: expect.any(Number), finishedMs: expect.any(Number) });
         else expect(r.stages).not.toHaveProperty('finishedMs');
       }
@@ -222,4 +224,50 @@ it('首个完成的深度检查保留到进程退出，普通探活不挤掉对�
   expect(snapshot.failures).toHaveLength(12);
   expect(snapshot.failures[0].routes?.[0].stages?.enteredMs).toBe(7);
   expect(JSON.stringify(snapshot)).not.toMatch(/private|hidden|detail|contentType/);
+});
+
+describe('接管主控的首轮巡检', () => {
+  it('页面自检通过后交还事件循环，重复深检与定时器只能发起一轮', async () => {
+    vi.useFakeTimers();
+    try {
+      const start = vi.fn();
+      const pending = scheduleHandoffMonitor(60_000, start);
+      pending.ready();
+      pending.ready();
+      expect(start).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(start).toHaveBeenCalledWith('ready');
+      pending.ready();
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(start).toHaveBeenCalledTimes(1);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it.each([[60_000, 6_000], [10_000, 5_000]])('周期 %d ms 没有成功回执时，在 %d ms 自行启动且不重复', async (period, limit) => {
+    vi.useFakeTimers();
+    try {
+      const start = vi.fn();
+      const pending = scheduleHandoffMonitor(period, start);
+      await vi.advanceTimersByTimeAsync(limit - 1);
+      expect(start).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(start).toHaveBeenCalledWith('deadline');
+      pending.ready();
+      await vi.advanceTimersByTimeAsync(period);
+      expect(start).toHaveBeenCalledTimes(1);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it.each([true, false])('停机撤销待启动巡检，迟到的回执不得重启，已收到回执 %s', async ready => {
+    vi.useFakeTimers();
+    try {
+      const start = vi.fn();
+      const pending = scheduleHandoffMonitor(60_000, start);
+      if (ready) pending.ready();
+      pending.cancel();
+      pending.ready();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(start).not.toHaveBeenCalled();
+    } finally { vi.useRealTimers(); }
+  });
 });
