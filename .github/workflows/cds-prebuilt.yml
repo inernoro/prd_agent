@@ -367,6 +367,9 @@ jobs:
           context: ./cds
           file: ./cds/Dockerfile.dist
           push: true
+          # 未命中时从头构建。只导入通过发布检查的完整制品缓存。
+          cache-from: type=registry,ref=ghcr.io/${{ github.repository_owner }}/${{ github.event.repository.name }}/cds-dist:verified-layers
+          cache-to: type=inline
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
 
@@ -590,6 +593,8 @@ jobs:
           docker buildx imagetools create --prefer-index=false -t "$IMAGES/cds-design-cover:$LAYERS" "$IMAGES/cds-design-cover:candidate-$GITHUB_SHA"
           docker buildx imagetools create --prefer-index=false -t "$IMAGES/cds-preview:verified-layers" "$IMAGES/cds-preview:candidate-$GITHUB_SHA" \
             || echo "::warning::Could not update the preview build cache"
+          docker buildx imagetools create --prefer-index=false -t "$IMAGES/cds-dist:verified-layers" "$IMAGES/cds-dist:candidate-$GITHUB_SHA" \
+            || echo "::warning::Could not update the dist build cache"
 
       - name: Move the branch tag for troubleshooting
         if: github.ref_type == 'branch'
