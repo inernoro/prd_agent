@@ -69,12 +69,17 @@ public sealed class GatewaySessionLifetimeTests
     private sealed class SourceHandler : HttpMessageHandler
     {
         public HttpStatusCode Response = HttpStatusCode.NoContent;
+        public Exception? Failure;
         public int Calls;
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             request.RequestUri!.AbsoluteUri.ShouldBe("https://preview.example.test/api/v1/auth/cds/gateway-check");
             Calls++;
-            return Task.FromResult(new HttpResponseMessage(Response));
+            if (Failure is not null) throw Failure;
+            var response = new HttpResponseMessage(Response);
+            response.Headers.Add("X-Request-Id", "fixture");
+            if (Response != HttpStatusCode.NoContent) response.Content = new StringContent("fixture");
+            return Task.FromResult(response);
         }
     }
 
@@ -84,15 +89,27 @@ public sealed class GatewaySessionLifetimeTests
         var handler = new SourceHandler();
         using var http = new HttpClient(handler);
         var ticket = new BsonDocument();
-        Task<bool> Check() => MapSsoTicketStore.CheckSourceAsync(ticket, new Uri("https://preview.example.test/"), default, http);
+        var evidence = new List<BsonDocument>();
+        Task<bool> Check() => MapSsoTicketStore.CheckSourceAsync(ticket, new Uri("https://preview.example.test/?private=fixture"),
+            default, row => { evidence.Add(row); return Task.CompletedTask; }, http);
         (await Check()).ShouldBeFalse();
+        evidence.ShouldBeEmpty();
         ticket[MapPreviewGrant.CheckField] = "fixture";
         (await Check()).ShouldBeTrue();
         handler.Response = HttpStatusCode.Unauthorized;
         (await Check()).ShouldBeFalse();
         handler.Response = HttpStatusCode.OK;
         (await Check()).ShouldBeFalse();
-        handler.Calls.ShouldBe(3);
+        handler.Failure = new HttpRequestException("fixture");
+        (await Check()).ShouldBeFalse();
+        handler.Failure = new TaskCanceledException("fixture");
+        (await Check()).ShouldBeFalse();
+        handler.Calls.ShouldBe(5);
+        evidence.Select(row => row["Outcome"].AsString).ToArray()
+            .ShouldBe(new[] { "active", "rejected", "unexpected-response", "transport-error", "timeout" });
+        evidence[1]["Status"].AsInt32.ShouldBe(401);
+        evidence[3]["Received"].AsBoolean.ShouldBeFalse();
+        foreach (var row in evidence) row.ToString().ShouldNotContain("fixture");
     }
 
     private static LlmGwUser BuildUser() => new()

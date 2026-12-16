@@ -75,31 +75,67 @@ public static class MapSsoTicketStore
     }) { Timeout = TimeSpan.FromSeconds(8) };
 
     public static async Task<bool> IsSourceActiveAsync(IMongoCollection<BsonDocument> tickets, string preview,
-        Uri target, string reference, DateTime now, CancellationToken ct)
+        Uri target, string reference, DateTime now, CancellationToken ct, Func<BsonDocument, Task> audit)
     {
         var f = Builders<BsonDocument>.Filter;
         var row = await tickets.Find(f.Eq("_id", reference) & f.Eq("Purpose", MapPreviewGrant.Purpose)
             & f.Eq(MapPreviewGrant.PreviewField, preview) & f.Eq("State", "consumed")
             & f.Gt(MapPreviewGrant.ExpiryField, now) & f.Gt("ExpiresAt", now))
             .Project(Builders<BsonDocument>.Projection.Include(MapPreviewGrant.CheckField)).FirstOrDefaultAsync(ct);
-        return row is not null && await CheckSourceAsync(row, target, ct);
+        return row is not null && await CheckSourceAsync(row, target, ct, audit);
     }
 
     // The target comes only from this deployment's CDS_PREVIEW_URL. Neither the
     // ticket nor an inbound request can supply the host, and we never follow redirects.
     public static async Task<bool> CheckSourceAsync(BsonDocument ticket, Uri target, CancellationToken ct,
-        HttpClient? client = null)
+        Func<BsonDocument, Task> audit, HttpClient? client = null)
     {
         if (target.Scheme != Uri.UriSchemeHttps || target.UserInfo.Length != 0
             || ticket.GetValue(MapPreviewGrant.CheckField, BsonNull.Value) is not BsonString proof
             || proof.Value.Length is 0 or > 4000) return false;
+        var url = new Uri(target, MapPreviewGrant.CheckPath);
+        var start = System.Diagnostics.Stopwatch.GetTimestamp();
+        var evidence = new BsonDocument
+        {
+            { "StartedAt", DateTime.UtcNow }, { "Method", "POST" }, { "Target", url.AbsoluteUri },
+            { "Attempt", 1 }, { "Received", false }, { "Outcome", "transport-error" },
+        };
         try
         {
-            using var result = await (client ?? Source).PostAsJsonAsync(
-                new Uri(target, MapPreviewGrant.CheckPath), proof.Value, ct);
-            return result.StatusCode == HttpStatusCode.NoContent;
+            using var request = new HttpRequestMessage(HttpMethod.Post, url) { Content = JsonContent.Create(proof.Value) };
+            using var result = await (client ?? Source).SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+            evidence["Received"] = true;
+            evidence["Status"] = (int)result.StatusCode;
+            evidence["Outcome"] = result.StatusCode switch
+            {
+                HttpStatusCode.NoContent => "active",
+                HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden => "rejected",
+                _ => "unexpected-response",
+            };
+            // The MAP contract has no body. Never retain proxy pages, arbitrary
+            // headers, a reflected proof, or exception text from the transport.
+            evidence["Body"] = result.StatusCode == HttpStatusCode.NoContent ? "empty" : "omitted-auth-response";
+            evidence["BytesDeclared"] = result.Content.Headers.ContentLength ?? -1L;
+            evidence["Format"] = result.Content.Headers.ContentType?.MediaType switch
+            {
+                "application/json" or "application/problem+json" => "json",
+                "text/html" => "html", null => "none", _ => "other",
+            };
+            if (result.Headers.TryGetValues("X-Request-Id", out var ids) && Guid.TryParse(ids.FirstOrDefault(), out var id))
+                evidence["UpstreamRequestId"] = id.ToString("N");
         }
-        catch (HttpRequestException) { return false; }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return false; }
+        catch (HttpRequestException ex) { evidence["FailureStage"] = ex.HttpRequestError.ToString(); }
+        catch (OperationCanceledException)
+        {
+            evidence["Outcome"] = ct.IsCancellationRequested ? "caller-cancelled" : "timeout";
+        }
+        finally
+        {
+            evidence["FinishedAt"] = DateTime.UtcNow;
+            evidence["DurationMs"] = (long)System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+            await audit(evidence);
+        }
+        ct.ThrowIfCancellationRequested();
+        return evidence["Outcome"].AsString == "active";
     }
 }

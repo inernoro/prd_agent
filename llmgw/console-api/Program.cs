@@ -106,6 +106,23 @@ var mapPreviewScope = MapPreviewGrant.Scope(config["CDS_PROJECT_ID"], config["CD
 var mapPreviewOrigin = mapPreviewScope is null ? null : new Uri(config["CDS_PREVIEW_URL"]!);
 var gatewayDatabase = gatewayMongoClient.GetDatabase(gatewayDbName);
 var mapSsoTickets = gatewayDatabase.GetCollection<BsonDocument>("llmgw_map_sso_tickets");
+var operationAudits = gatewayDatabase.GetCollection<BsonDocument>("llmgw_operation_audits");
+
+async Task AuditPreviewCheck(HttpContext http, string stage, BsonDocument evidence)
+{
+    // RequestAborted must not discard evidence for timeouts and disconnected clients.
+    using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+    evidence["Stage"] = stage;
+    evidence["Preview"] = mapPreviewScope;
+    await operationAudits.InsertOneAsync(new BsonDocument
+    {
+        { "_id", Guid.NewGuid().ToString("N") }, { "TenantId", internalTenantId },
+        { "Action", "map.preview-session-check" }, { "ActorUsername", "map-sso" },
+        { "TargetType", "gateway-request" }, { "TargetId", http.TraceIdentifier },
+        { "Success", evidence["Outcome"].AsString == "active" }, { "Reason", evidence["Outcome"] },
+        { "CreatedAt", DateTime.UtcNow }, { "Changes", evidence },
+    }, cancellationToken: deadline.Token);
+}
 builder.Services.AddSingleton(mapMongoClient);
 builder.Services.AddSingleton(mapDatabase);
 builder.Services.AddSingleton(new GatewayConsoleReadinessProbe(gatewayDatabase, mapDatabase));
@@ -186,7 +203,8 @@ builder.Services
                 if (mapPreviewScope is null || mapPreviewOrigin is null || user.FindFirst(GwJwt.PreviewScopeClaim)?.Value != mapPreviewScope
                     || context.SecurityToken.ValidTo <= now
                     || !await MapSsoTicketStore.IsSourceActiveAsync(mapSsoTickets, mapPreviewScope, mapPreviewOrigin,
-                        user.FindFirst(GwJwt.PreviewSessionClaim)!.Value, now, context.HttpContext.RequestAborted))
+                        user.FindFirst(GwJwt.PreviewSessionClaim)!.Value, now, context.HttpContext.RequestAborted,
+                        row => AuditPreviewCheck(context.HttpContext, "request", row)))
                     context.Fail("MAP preview session is no longer active");
             }
         };
@@ -276,7 +294,6 @@ if (envAuthorityAdmin && (!GwPasswordPolicy.MeetsMinimumLength(adminBootstrapPwd
         $"LLMGW_ADMIN_ENV_AUTHORITY 已启用，但 LLMGW_ADMIN_PASSWORD 未达到至少 {GwPasswordPolicy.MinimumLength} 位的口令规则或仍为默认弱口令。" +
         "请先配置独立强口令；服务拒绝以不可用的破窗账户启动。");
 }
-var operationAudits = gatewayDatabase.GetCollection<BsonDocument>("llmgw_operation_audits");
 await SeedAdminAsync(
     gatewayDatabase,
     operationAudits,
@@ -1105,7 +1122,8 @@ app.MapPost("/gw/auth/map-sso", async (HttpContext http, [FromBody] MapSsoReques
     var ticket = await MapSsoTicketStore.TryClaimAsync(mapSsoTickets, code, now, http.RequestAborted, mapPreviewScope);
     if (ticket is null || !MapSsoTicketStore.TryReadGrant(ticket, mapPreviewScope, now, out var grant)
         || (grant is not null && (mapPreviewOrigin is null
-            || !await MapSsoTicketStore.CheckSourceAsync(ticket, mapPreviewOrigin, http.RequestAborted))))
+            || !await MapSsoTicketStore.CheckSourceAsync(ticket, mapPreviewOrigin, http.RequestAborted,
+                row => AuditPreviewCheck(http, "exchange", row)))))
     {
         await WriteLoginAuditAsync(loginAudits, http, internalTenantId, "map-sso", null, false, "MAP_SSO_REPLAY_OR_EXPIRED");
         return Json(ApiEnvelope<LoginResultDto>.Fail("MAP_SSO_INVALID", "一键登录凭据无效、已过期或已使用"), jsonOptions, 401);
