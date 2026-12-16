@@ -298,4 +298,85 @@ describe('分支详情 B+ 六域工业工作台契约', () => {
     expect(classifyServiceLogLine('2026-12-16T04:00:03Z ERROR Unhandled exception: Timeout')).toBe('error');
     expect(classifyServiceLogLine('2026-12-16T04:00:04Z INFO Server listening on :5000')).toBe('ok');
   });
+
+  it('桌面端主从无缝切换：抽屉外层不吞噬左侧卡片点击，顶栏提供上下分支步进，且深链自动开启仅看异常', () => {
+    const drawer = stripComments(read('components/BranchDetailDrawer.tsx'));
+    expect(drawer).toContain('md:pointer-events-none');
+    expect(drawer).toContain('data-testid="drawer-branch-nav"');
+    expect(drawer).toContain('aria-label="部署事实更新时间"');
+
+    const seededHtml = renderToStaticMarkup(
+      createElement(ServiceLogsPanel, {
+        service: { profileId: 'api', containerName: 'cds-main-api', hostPort: 5000, status: 'error' },
+        issueSeed: { token: 1, enabled: true },
+        state: {
+          status: 'ok',
+          profileId: 'api',
+          logs: [
+            '2026-12-16T04:00:01Z INFO Server starting',
+            '2026-12-16T04:00:02Z WARN Connection retry #1',
+            '2026-12-16T04:00:03Z ERROR Crash loop backoff',
+          ].join('\n'),
+        },
+      }),
+    );
+    expect(seededHtml).toContain('异常 2 / 3 行');
+    expect(seededHtml).toContain('仅看异常 (2)');
+    expect(seededHtml).not.toContain('Server starting');
+    expect(seededHtml).toContain('Crash loop backoff');
+  });
+
+  it('详情内部组件重构：消除全部原生 window.prompt，提供部署版本态势条/子视图切换、内联数据工作台与变量来源筛选胶囊', () => {
+    const drawer = stripComments(read('components/BranchDetailDrawer.tsx'));
+    expect(drawer).not.toContain('window.prompt(');
+    expect(drawer).toContain('<ResourcePromptDialog');
+    expect(drawer).toContain('data-testid="deployments-posture-strip"');
+    expect(drawer).toContain('data-testid="deployments-subview-tabs"');
+    expect(drawer).toContain('data-testid="inline-mongo-workbench"');
+    expect(drawer).toContain('data-testid="inline-sql-workbench"');
+    expect(drawer).toContain('data-testid="env-source-filter-pills"');
+    expect(drawer).toContain('分支元信息与动作');
+
+    const overviewHtml = renderToStaticMarkup(
+      createElement(OverviewPanel, {
+        services: [
+          { profileId: 'admin', containerName: 'cds-main-admin', status: 'running' },
+        ],
+        running: true,
+        lifecycle: 'running',
+        branchName: 'main',
+        commitSha: 'e34ec02a56cbf6f107ca4489dbd450ee6816b4e8',
+        entries: [
+          { name: 'PRD Agent', url: 'https://main-prd-agent.miduo.org', primary: true },
+          { name: 'LLM Gateway', url: 'https://llmgw-main-prd-agent.miduo.org', subdomain: 'llmgw' },
+        ],
+        deployments: [],
+        metricSeries: {},
+        metricsReady: true,
+        replicaSummary: '单副本',
+        infraSummary: 'MongoDB 8',
+        now: Date.now(),
+        windowMinutes: 30,
+        onRefreshMetrics: () => {},
+      }),
+    );
+    expect(overviewHtml).toContain('复制主入口链接');
+    expect(overviewHtml).toContain('展开入口卡片矩阵');
+  });
+
+  it('分支列表联动：状态胶囊筛选、容量计量、即时过滤与紧凑巡检视图、批量操作栏及无卸载抽屉复用', () => {
+    const listPage = stripComments(read('pages/BranchListPage.tsx'));
+    const skeletons = stripComments(read('components/skeletons/PageSkeletons.tsx'));
+
+    expect(listPage).toContain('data-branch-status-filter=');
+    expect(listPage).toContain('data-testid="branch-capacity-pill"');
+    expect(listPage).toContain('data-testid="branch-quick-filter-bar"');
+    expect(listPage).toContain('data-testid="branch-batch-toggle"');
+    expect(listPage).toContain('data-testid="branch-density-switcher"');
+    expect(listPage).toContain('data-testid="branch-compact-table"');
+    expect(listPage).toContain('data-testid="branch-bulk-action-bar"');
+    expect(listPage).toContain('openBranchFailureLogs');
+    expect(listPage).not.toContain('key={detailDrawerBranchId}');
+    expect(skeletons).toContain('mb-4 flex h-8 items-center justify-between gap-2');
+  });
 });

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ExternalLink, RefreshCw, Rocket, Server, Settings, TerminalSquare, Wrench } from 'lucide-react';
+import { CheckCircle2, Copy, ExternalLink, RefreshCw, Rocket, Server, Settings, TerminalSquare, Wrench } from 'lucide-react';
+import { copyTextToClipboard } from '@/lib/clipboard';
 import { isTransitioning, overviewCopy } from '@/lib/overview-state';
 
 /**
@@ -1546,6 +1547,7 @@ function ServiceTable({
   });
   const cpuMax = Math.max(1e-9, ...rows.map((r) => r.cpu ?? 0));
   const memMax = Math.max(1e-9, ...rows.map((r) => r.mem ?? 0));
+  const memSum = rows.reduce((acc, r) => acc + (r.mem ?? 0), 0);
   // 窄屏（< sm）每个服务折成两行：名字 + 状态一行，CPU / 内存 / 容器一行；
   // sm 起才铺成五列——390px 里五列硬挤会把「运行中」压成竖排（CDS CI 的离线冒烟抓到的）
   const COLS = 'sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1.7fr)_minmax(0,1.7fr)_minmax(0,1.6fr)]';
@@ -1569,12 +1571,12 @@ function ServiceTable({
           <div className="col-span-2 flex items-center gap-2.5 sm:col-span-1">
             <span className="w-[2.5rem] shrink-0 text-[0.75rem] font-bold uppercase tracking-[0.08em] text-muted-foreground sm:hidden">CPU</span>
             <span className="w-[3.75rem] shrink-0 text-right font-mono tabular-nums text-foreground">{cpu == null ? '—' : `${cpu.toFixed(1)}%`}</span>
-            <span className="relative h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-[hsl(var(--surface-sunken))]"><span className="absolute inset-y-0 left-0 rounded-full" style={{ width: `${cpu == null ? 0 : (cpu / cpuMax) * 100}%`, background: 'hsl(var(--series-1))' }} /></span>
+            <span className="relative h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-[hsl(var(--surface-sunken))]"><span className="absolute inset-y-0 left-0 rounded-full transition-[width] duration-300" style={{ width: `${cpu == null ? 0 : (cpu / cpuMax) * 100}%`, background: color }} /></span>
           </div>
-          <div className="col-span-2 flex items-center gap-2.5 sm:col-span-1">
+          <div className="col-span-2 flex items-center gap-2.5 sm:col-span-1" title={mem != null && memSum > 0 ? `占在跑服务总内存 ${Math.round((mem / memSum) * 100)}%` : undefined}>
             <span className="w-[2.5rem] shrink-0 text-[0.75rem] font-bold uppercase tracking-[0.08em] text-muted-foreground sm:hidden">内存</span>
             <span className="w-[4.5rem] shrink-0 text-right font-mono tabular-nums text-foreground">{mem == null ? '—' : formatBytesShort(mem)}</span>
-            <span className="relative h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-[hsl(var(--surface-sunken))]"><span className="absolute inset-y-0 left-0 rounded-full" style={{ width: `${mem == null ? 0 : (mem / memMax) * 100}%`, background: 'hsl(var(--series-3))' }} /></span>
+            <span className="relative h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-[hsl(var(--surface-sunken))]"><span className="absolute inset-y-0 left-0 rounded-full transition-[width] duration-300" style={{ width: `${mem == null ? 0 : (mem / memMax) * 100}%`, background: 'hsl(var(--series-3))' }} /></span>
           </div>
           <div className="col-span-2 flex min-w-0 items-center justify-between gap-2 sm:col-span-1">
             <span className="min-w-0 flex-1 truncate font-mono text-[0.8125rem] text-muted-foreground" title={sv.containerName}>{sv.containerName}</span>
@@ -2019,6 +2021,8 @@ export function OverviewPanel({
   const secondaryEntries = entries.filter((e) => e !== primaryEntry);
   const entryHost = primaryEntry ? primaryEntry.url.replace(/^https?:\/\//, '').replace(/\/.*$/, '') : undefined;
   const uptime = lastReadyAt && running ? formatUptime(lastReadyAt, now) : undefined;
+  const [copiedEntryUrl, setCopiedEntryUrl] = useState<string | null>(null);
+  const [entryDeckExpanded, setEntryDeckExpanded] = useState(false);
 
   return (
     <div className="flex flex-col gap-3" data-testid="overview-command-deck">
@@ -2036,12 +2040,37 @@ export function OverviewPanel({
             {badServices.length > 0 ? <p className="mt-1 text-sm text-bad">异常服务：{badServices.map(sv => sv.profileId).join('、')}</p> : null}
           </div>
           <div className="min-w-0 max-w-full text-sm" data-testid="kpi-entries">
-            {primaryEntry ? <a href={primaryEntry.url} target="_blank" rel="noreferrer" className={`inline-flex max-w-full items-center gap-2 break-all font-medium hover:underline ${entriesReachable ? 'text-primary' : 'text-muted-foreground'}`} title={primaryEntry.url}><ExternalLink className="h-4 w-4 shrink-0" />{entryHost}</a> : <span className="text-muted-foreground">{entryReadStatus ? '入口' : '尚无入口'}</span>}
-            <p className="mt-1 text-sm text-muted-foreground">
-              {entryReadStatus === 'loading' ? '正在读取入口' : entryReadStatus === 'error' ? '入口列表尚未确认'
-                : <>{entries.length} 个入口 · {copy.entryLabel.replace(/^\s*·\s*/, '')}</>}
-            </p>
-            {onConfigureEntries ? <button type="button" className="mt-1 inline-flex min-h-8 items-center gap-1 text-sm text-muted-foreground hover:text-foreground" onClick={onConfigureEntries}><Settings className="h-4 w-4" />修改地址</button> : null}
+            {primaryEntry ? (
+              <div className="flex max-w-full items-center gap-1.5">
+                <a href={primaryEntry.url} target="_blank" rel="noreferrer" className={`inline-flex max-w-full items-center gap-2 break-all font-medium hover:underline ${entriesReachable ? 'text-primary' : 'text-muted-foreground'}`} title={primaryEntry.url}>
+                  <ExternalLink className="h-4 w-4 shrink-0" />
+                  {entryHost}
+                </a>
+                <button
+                  type="button"
+                  className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/60 text-muted-foreground transition-colors hover:border-[hsl(var(--hairline-strong))] hover:text-foreground"
+                  title="复制主入口链接"
+                  aria-label="复制主入口链接"
+                  onClick={() => {
+                    copyTextToClipboard(primaryEntry.url)
+                      .then(() => {
+                        setCopiedEntryUrl(primaryEntry.url);
+                        window.setTimeout(() => setCopiedEntryUrl((cur) => (cur === primaryEntry.url ? null : cur)), 1400);
+                      })
+                      .catch(() => {});
+                  }}
+                >
+                  {copiedEntryUrl === primaryEntry.url ? <CheckCircle2 className="h-3.5 w-3.5 text-ok" /> : <Copy className="h-3.5 w-3.5" />}
+                </button>
+              </div>
+            ) : <span className="text-muted-foreground">{entryReadStatus ? '入口' : '尚无入口'}</span>}
+            <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-sm text-muted-foreground">
+              <span>
+                {entryReadStatus === 'loading' ? '正在读取入口' : entryReadStatus === 'error' ? '入口列表尚未确认'
+                  : <>{entries.length} 个入口 · {copy.entryLabel.replace(/^\s*·\s*/, '')}</>}
+              </span>
+              {onConfigureEntries ? <button type="button" className="inline-flex min-h-7 items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground" onClick={onConfigureEntries}><Settings className="h-3.5 w-3.5" />修改地址</button> : null}
+            </div>
           </div>
         </div>
         <dl className="flex flex-wrap gap-x-6 gap-y-2 border-t border-[hsl(var(--hairline))] pt-3 text-sm">
@@ -2253,14 +2282,38 @@ export function OverviewPanel({
         onOpenServiceRuntime={onOpenServiceRuntime}
       />
 
-      {/* 2. 入口 —— 单入口已在指标砖里可点；多入口才列全 */}
+      {/* 2. 入口 —— 首屏指标砖已展示主入口 + 扩展子域直达胶囊；完整大卡矩阵按需展开（超 4 个子域时自动展开），消除首屏与底部重复铺两遍 URL */}
       {entries.length > 1 ? (
-        <EntryCards
-          entries={entries}
-          reachable={entriesReachable}
-          statusLabel={copy.entryLabel}
-          onConfigure={onConfigureEntries}
-        />
+        entries.length > 4 || entryDeckExpanded ? (
+          <div className="space-y-1.5">
+            <EntryCards
+              entries={entries}
+              reachable={entriesReachable}
+              statusLabel={copy.entryLabel}
+              onConfigure={onConfigureEntries}
+            />
+            {entries.length <= 4 ? (
+              <button
+                type="button"
+                className="text-xs text-muted-foreground hover:text-foreground hover:underline"
+                onClick={() => setEntryDeckExpanded(false)}
+              >
+                收起入口详细卡片
+              </button>
+            ) : null}
+          </div>
+        ) : (
+          <div className="flex items-center justify-between rounded-lg border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-raised))] px-4 py-2.5 text-xs text-muted-foreground">
+            <span>全部 {entries.length} 个公开入口已在上方首屏指挥舱直达就绪</span>
+            <button
+              type="button"
+              className="font-semibold text-primary hover:underline"
+              onClick={() => setEntryDeckExpanded(true)}
+            >
+              展开入口卡片矩阵
+            </button>
+          </div>
+        )
       ) : null}
 
       {/* 4. 部署历史 —— 柱子自己会说「构建在变慢」 */}

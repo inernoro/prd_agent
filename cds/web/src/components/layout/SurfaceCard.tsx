@@ -29,6 +29,9 @@ export function useCardDrawer() {
       flushSync(mount);
     }, card, false, true);
   }, []);
+  const retarget = useCallback((card: HTMLElement | null) => {
+    openedFrom.current = card?.dataset.surfaceCard ?? null;
+  }, []);
   const close = useCallback((unmount: () => void) => {
     const id = openedFrom.current;
     const card = id ? findSurfaceCard(id) : null;
@@ -38,5 +41,5 @@ export function useCardDrawer() {
       if (card?.isConnected) cardFocus(card)?.focus({ preventScroll: true });
     }, card, true, true);
   }, []);
-  return { open, close };
+  return { open, retarget, close };
 }
