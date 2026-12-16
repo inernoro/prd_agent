@@ -1228,6 +1228,14 @@ describe('同实例四入口维护准入与真实请求完成条件', { timeout:
     const reply = await first;
     expect(reply.raw).toContain('event: done'); expect(reply.raw).not.toContain('event: error');
     expect(flags).toEqual(saved);
+    const timing = state.getSelfUpdateHistory(1)[0].timings!;
+    const stages = timing.prebuilt!;
+    expect(timing.prebuiltMs).toBeGreaterThanOrEqual(0);
+    const keys = ['resolveMs', 'stageMs', 'pullMs', 'cleanupMs'];
+    if (prebuilt) keys.push('createMs', 'distCopyMs', 'webCopyMs', 'manifestCopyMs',
+      'removeMs', 'manifestCheckMs', 'webInputMs', 'swapMs');
+    expect(Object.keys(stages).sort()).toEqual(keys.sort());
+    expect(Object.values(stages).every(v => Number.isInteger(v) && v >= 0 && v <= timing.prebuiltMs!)).toBe(true);
     expect(fs.readFileSync(path.join(cds, 'dist/index.js'), 'utf8')).toBe(prebuilt ? 'prebuilt backend' : 'new backend');
     if (prebuilt) expect(events).toEqual(['snapshot']);
     else {
