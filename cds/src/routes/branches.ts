@@ -26470,11 +26470,11 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
       if (fromSha && isSafeGitRef(fromSha)) {
         try {
           const diffRes = await shell.exec(
-            `git diff --name-only ${fromSha}..HEAD`,
+            `git diff --name-only -z --no-renames --no-ext-diff --ignore-submodules=none ${fromSha}..HEAD`,
             { cwd: repoRoot, timeout: 15_000 },
           );
-          if (diffRes.exitCode === 0) {
-            suChangedPaths = diffRes.stdout.split('\n').map((s) => s.trim()).filter(Boolean);
+          if (diffRes.exitCode === 0 && diffRes.stdout.endsWith('\0')) {
+            suChangedPaths = diffRes.stdout.slice(0, -1).split('\0');
             suDiffOk = true;
           }
         } catch { /* tolerate */ }
@@ -26486,7 +26486,7 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
       // path 都该绕开 — 否则用户改了 .ts push 后 force,看见 200 OK 但进程还是
       // 老代码,无法判断"我提交的改动有没有进 production"。
       if (!forceMode && suDiffOk && isWebOnlyChange(suImpact, suChangedPaths)) {
-        send('analyze', 'done', `本次改动 ${suChangedPaths.length} 文件全部在 cds/web/src/** — 走零停机前端更新路径(跳过 validate / 后端 build / systemd 重启)`);
+        send('analyze', 'done', `本次改动 ${suChangedPaths.length} 文件仅涉及网页及不影响运行的配套文件 — 走零停机前端更新路径(跳过 validate / 后端 build / systemd 重启)`);
         try {
           const prebuilt = await timingRecorder.applyPrebuilt({
             shell, repoRoot, targetFullSha: newFullHead, webOnly: true, send,
@@ -27329,11 +27329,11 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
       if (fromSha && isSafeGitRef(fromSha)) {
         try {
           const diffRes = await shell.exec(
-            `git diff --name-only ${fromSha}..HEAD`,
+            `git diff --name-only -z --no-renames --no-ext-diff --ignore-submodules=none ${fromSha}..HEAD`,
             { cwd: repoRoot, timeout: 15_000 },
           );
-          if (diffRes.exitCode === 0) {
-            changedPaths = diffRes.stdout.split('\n').map((s) => s.trim()).filter(Boolean);
+          if (diffRes.exitCode === 0 && diffRes.stdout.endsWith('\0')) {
+            changedPaths = diffRes.stdout.slice(0, -1).split('\0');
             diffOk = true;
           }
         } catch { /* tolerate */ }
@@ -27346,7 +27346,7 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
       // 0 停机。同 doc-only 路径但要真的跑 vite build。
       // 详细审计见 doc/report.cds.self-update-timing-audit.md Phase A。
       if (diffOk && isWebOnlyChange(impact, changedPaths)) {
-        send('analyze', 'done', `本次改动 ${changedPaths.length} 文件全部在 cds/web/src/** — 走零停机前端更新路径`);
+        send('analyze', 'done', `本次改动 ${changedPaths.length} 文件仅涉及网页及不影响运行的配套文件 — 走零停机前端更新路径`);
         // 跑 in-process vite build → atomic rename web/dist → 写 .build-sha。
         // 失败时 runInProcessWebBuild 会 sendSSE error + res.end + throw,
         // 我们用 try/catch 捕获,记录失败流水,直接 return(daemon 不重启)。
