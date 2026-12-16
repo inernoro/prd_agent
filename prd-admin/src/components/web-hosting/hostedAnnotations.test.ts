@@ -10,7 +10,7 @@ const previewMessages = (messages: Record<string, unknown>[]) => messages.filter
 const tick = () => new Promise(resolve => setTimeout(resolve, 40));
 const cleanups: Array<() => void> = [];
 afterEach(() => { cleanups.splice(0).forEach(cleanup => cleanup()); });
-async function setup() {
+async function setup(beforeRuntime?: (win: Window & typeof globalThis) => void) {
   const dom = new JSDOM('<!doctype html><iframe></iframe>', { url: 'https://app.example/', runScripts: 'dangerously', pretendToBeVisual: true });
   const win = dom.window.document.querySelector('iframe')!.contentWindow! as Window & typeof globalThis;
   win.document.body.innerHTML = '<main><p id="intro">交付周期：预计三天交付，请提前确认。</p><button id="submit">提交申请</button><div><img src="photo.jpg" alt="产品照片"></div><p>重复文字</p><p>重复文字</p></main>';
@@ -20,6 +20,7 @@ async function setup() {
   Object.defineProperty(win.Range.prototype, 'getClientRects', { value: () => [{ left: 10, top: 20, right: 210, bottom: 60, width: 200, height: 40 }] });
   const messages: Record<string, unknown>[] = [];
   dom.window.addEventListener('message', event => messages.push(event.data));
+  beforeRuntime?.(win);
   win.eval(script);
   cleanups.push(() => { win.dispatchEvent(new win.Event('pagehide')); dom.window.close(); });
   const send = (data: Record<string, unknown>, source: MessageEventSource | null = dom.window as unknown as Window) => win.dispatchEvent(new win.MessageEvent('message', { source, data: { nonce: 'test', siteId: 'site1', ...data } }));
@@ -28,6 +29,44 @@ async function setup() {
 }
 
 describe('hosted page annotation runtime', () => {
+  it('首帧滚动未生效且没有后续 resize 时，在绘制后恢复一次', async () => {
+    const { win, init } = await setup();
+    const script = win.document.createElement('script');
+    script.dataset.mapAnnotations = 'v1';
+    script.dataset.readingTop = '655';
+    win.document.body.appendChild(script);
+    const scroll = vi.fn().mockImplementationOnce(() => {}).mockImplementation(() => {
+      Object.defineProperty(win, 'scrollY', { value: 655 });
+    });
+    win.scrollTo = scroll;
+    init();
+    expect(win.scrollY).toBe(0);
+    await expect.poll(() => win.scrollY).toBe(655);
+    init();
+    expect(scroll).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([false, true])('新正文有实际尺寸后再定位，读者开始操作就停止恢复（提前触控 %s）', async touched => {
+    const scroll = vi.fn();
+    const { win, init } = await setup(frame => {
+      const tag = frame.document.createElement('script');
+      tag.dataset.readingTop = '655';
+      tag.dataset.mapAnnotations = 'v1';
+      frame.document.body.appendChild(tag);
+      Object.defineProperty(frame, 'innerHeight', { value: 0, configurable: true });
+      frame.scrollTo = scroll;
+    });
+    await tick();
+    init();
+    expect(scroll).not.toHaveBeenCalled();
+    if (touched) win.dispatchEvent(new win.Event('pointerdown'));
+    Object.defineProperty(win, 'innerHeight', { value: 796 });
+    win.dispatchEvent(new win.Event('resize'));
+    init();
+    if (touched) expect(scroll).not.toHaveBeenCalled();
+    else expect(scroll).toHaveBeenCalledWith({ top: 655, behavior: 'instant' });
+  });
+
   it('修改后按完整正文回看位置，忽略重复文字、部分命中与错误会话', async () => {
     const { win, init, send } = await setup();
     const scroll = vi.fn();

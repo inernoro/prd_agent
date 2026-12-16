@@ -5,28 +5,42 @@
   window.__mapAnnotationsV1 = true;
   // Mobile browsers may finish loading a covered frame before laying out the article.
   // Stop restoring as soon as the reader interacts, including when the new page is shorter.
-  var readingTop = Number(document.currentScript && document.currentScript.getAttribute('data-reading-top'));
-  if (Number.isFinite(readingTop) && readingTop > 0) {
-    window.addEventListener('load', function () {
-      var observer, timer;
-      var events = ['pointerdown', 'wheel', 'keydown', 'pagehide'];
-      function stop() {
-        if (observer) observer.disconnect();
-        clearTimeout(timer);
-        events.forEach(function (name) { window.removeEventListener(name, stop, true); });
+  function restoreReadingPosition() {
+    var script = document.querySelector('script[data-map-annotations][data-reading-top]');
+    var readingTop = Number(script && script.getAttribute('data-reading-top'));
+    if (!Number.isFinite(readingTop) || readingTop <= 0) return;
+    var observer, timer, check, paints = 0;
+    var events = ['pointerdown', 'wheel', 'keydown', 'pagehide'];
+    function stop() {
+      if (observer) observer.disconnect();
+      clearTimeout(timer);
+      cancelAnimationFrame(check);
+      window.removeEventListener('resize', restore);
+      events.forEach(function (name) { window.removeEventListener(name, stop, true); });
+    }
+    function restore() {
+      // A zero-width iframe can temporarily scroll thousands of pixels, then snap
+      // to zero when the browser calculates the real line breaks.
+      if (!innerWidth || !innerHeight) return;
+      if (Math.abs(scrollY - readingTop) >= 1) window.scrollTo({ top: readingTop, behavior: 'instant' });
+      // A cached frame may ignore the first scroll without producing a resize.
+      if (!check && (paints < 2 || Math.abs(scrollY - readingTop) < 1)) {
+        check = requestAnimationFrame(function () {
+          check = 0;
+          paints++;
+          if (innerWidth && innerHeight && Math.abs(scrollY - readingTop) < 1) stop();
+          else restore();
+        });
       }
-      function restore() {
-        window.scrollTo({ top: readingTop, behavior: 'instant' });
-        if (Math.abs(scrollY - readingTop) < 1) stop();
-      }
-      if (typeof ResizeObserver !== 'undefined' && document.body) {
-        observer = new ResizeObserver(restore);
-        observer.observe(document.body);
-        events.forEach(function (name) { window.addEventListener(name, stop, true); });
-        timer = setTimeout(stop, 2500);
-      }
-      restore();
-    }, { once: true });
+    }
+    window.addEventListener('resize', restore);
+    events.forEach(function (name) { window.addEventListener(name, stop, true); });
+    timer = setTimeout(stop, 2500);
+    if (typeof ResizeObserver !== 'undefined' && document.body) {
+      observer = new ResizeObserver(restore);
+      observer.observe(document.body);
+    }
+    restore();
   }
   var context = null, host = null, shadow = null, flowLayer = null, hover = null, frame = 0;
   var currentHover = null, pending = null, lastLocations = '', activeId = null;
@@ -638,6 +652,9 @@
     if (data.type === 'map-annotation-init') {
       if (typeof data.nonce !== 'string' || data.nonce.length > 100 || !data.nonce || typeof data.siteId !== 'string' || !data.siteId) return;
       try { new URL(data.siteUrl); } catch (_) { return; }
+      // The first validated handshake also covers cached documents whose load
+      // event ran before the parent could attach the new frame.
+      if (!context) restoreReadingPosition();
       if (!context || context.displayMode !== data.displayMode || context.contentVersion !== data.contentVersion) { previewId = null; dismissedPreview = null; dismissedPreviews.clear(); hidePreview(); }
       var nextKey = JSON.stringify(data.threads || []);
       if (!context || context.nonce !== data.nonce) { paragraphsLast = ''; readingLast = undefined; headerTintsLast = ''; wheelAck = 0; }
