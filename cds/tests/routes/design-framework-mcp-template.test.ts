@@ -144,8 +144,34 @@ describe('Design Framework MCP Code Template & Compliance Validator', () => {
         expect(tpl.codeFramework.reactPageTemplateTsx).toContain('active="projects"');
         expect(tpl.codeFramework.htmlPrototypeTemplate).toContain('data-nav="projects" data-active="true"');
         expect(tpl.codeFramework.htmlPrototypeTemplate).not.toContain('data-nav="monitor" data-active="true"');
+        expect(tpl.codeFramework.htmlPrototypeTemplate).toContain('cds-official-hole');
+        expect(tpl.codeFramework.htmlPrototypeTemplate).toContain('data:image/png;base64,');
+        expect(tpl.codeFramework.htmlPrototypeTemplate).not.toContain('<ellipse');
         const protoJson = JSON.parse(tpl.codeFramework.prototypeBundle['prototype.json']);
         expect(protoJson.baseline).toMatch(/^[0-9a-f]{7,40}$/i);
+
+        // Reject fake hand-drawn <ellipse> brand icons inside .cds-topbar-brand
+        const fakeBrandHtml = (tpl.codeFramework.htmlPrototypeTemplate as string)
+          .replace('cds-official-hole', 'fake-hole')
+          .replace(/<use href="#cds-official-hole"[^/]*\/>/, '<ellipse cx="14" cy="14" rx="8" ry="2.2" />');
+        const fakeBrandRes = JSON.parse(
+          (
+            await callTool('cds_framework_validate', {
+              frameworkId: 'FW-CDS-UI',
+              html: fakeBrandHtml,
+              tier: 'strict',
+              strict: true,
+            })
+          ).content[0].text,
+        );
+        expect(fakeBrandRes.passed).toBe(false);
+        expect(fakeBrandRes.issues.some((i: { ruleId: string }) => i.ruleId === 'G-SHELL-CONTRACT')).toBe(true);
+      }
+      if (fwId === 'FW-MAP-ADMIN') {
+        expect(tpl.codeFramework.htmlPrototypeTemplate).toContain('M5 7.4 10 12.8v12.8H5ZM27 7.4 22 12.8v12.8h5Z');
+      }
+      if (fwId === 'FW-LLMGW') {
+        expect(tpl.codeFramework.htmlPrototypeTemplate).toContain('M22 12h-2.48');
       }
 
       const valRes = await callTool('cds_framework_validate', {

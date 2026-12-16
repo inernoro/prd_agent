@@ -2,7 +2,7 @@ import { useExperienceReady } from '@/lib/experience-diagnostics';
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
-import { ChevronLeft, Layers, Link2, Maximize, MoreHorizontal, PanelRightOpen, Plus, Upload, X } from 'lucide-react';
+import { ChevronLeft, Layers, Link2, Maximize, MoreHorizontal, PanelRightOpen, Upload, X } from 'lucide-react';
 import { AppShell, TopBar, Workspace } from '@/components/layout/AppShell';
 import { MotionLink, rememberRouteFocus, useCardOrigin } from '@/components/layout/RouteMotion';
 import { cardSnapshot } from '@/components/layout/CardVisit';
@@ -26,7 +26,7 @@ import { DesignRequirementView } from './design-workspace/DesignRequirements';
 import { DesignWays } from './design-workspace/DesignWays';
 import { DesignControlBar } from './design-workspace/DesignControl';
 import { HighlightStrip } from './design-workspace/DesignHighlights';
-import { DesignLibrary, libraryStatus, type LibraryKindFilter } from './design-workspace/DesignLibrary';
+import { BoardCanvasGlyph, DesignLibrary, libraryStatus, type LibraryKindFilter } from './design-workspace/DesignLibrary';
 import {
   DesignBoardCanvas,
   DesignBoardCreateDialog,
@@ -983,7 +983,7 @@ export function DesignWorkspacePage() {
       {activeBoard && !draftVisible && <>
         <span aria-hidden="true">/</span>
         <MotionLink className="db-topbar-back" to={libraryPath}><ChevronLeft size={14} />返回主页</MotionLink>
-        <span className="db-topbar-tag">画板</span>
+        <span className="db-topbar-tag"><BoardCanvasGlyph size={12} />画板</span>
         {!isMobileViewport && (
           <select
             aria-label="切换画板"
@@ -1419,7 +1419,7 @@ export function DesignWorkspacePage() {
           onReview={openReview} onLarge={openLarge} headerActions={demo ? <span className="ep-caption">只读演示</span> : <>
             <DesignSkillsMenu linked={panel === 'cli' || panel === 'skills'} projectId={workspace.projectId}
               dismiss={() => { if (panel === 'cli' || panel === 'skills') dismissPanel(panel); }} onAccess={() => requestAgentAccess('design-publish')} />
-            {permissions?.write && <button className="ep-button" type="button" data-testid="open-new-board-btn" onClick={() => onChange({ panel: 'new-board' })}><Plus />新建画板</button>}
+            {permissions?.write && <button className="ep-button" type="button" data-testid="open-new-board-btn" onClick={() => onChange({ panel: 'new-board' })}><BoardCanvasGlyph size={14} />新建画板</button>}
             {permissions?.write && <button className="ep-button ep-button--primary" type="button" onClick={() => setUpload(true)}><Upload />发布稿件</button>}
           </>} />
       </>}
