@@ -1,0 +1,57 @@
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, expect, it, vi } from 'vitest';
+import { discoverProjectIcon, projectIcon } from '../../src/services/project-icon.js';
+import type { Project } from '../../src/types.js';
+
+const svg = (color: string) => `<svg viewBox="0 0 40 40"><path d="M1 1h4v4Z" fill="${color}"/></svg>`;
+const decode = (url?: string) => url && Buffer.from(url.split(',')[1], 'base64').toString();
+const discover = (files: Record<string, string>) =>
+  discoverProjectIcon(Object.keys(files), async path => Buffer.from(files[path]));
+
+describe('从默认分支识别项目头像', () => {
+  it('优先管理端页面指定的图标，支持子目录应用和多尺寸声明', async () => {
+    expect(decode(await discover({
+      'cds/web/index.html': '<link rel="icon" href="/favicon.svg">',
+      'cds/web/public/favicon.svg': svg('red'),
+      'prd-admin/index.html': '<link rel="icon" href="/favicon.svg?v=1">',
+      'prd-admin/public/favicon.svg': svg('green'),
+    }))).toContain('green');
+    expect(decode(await discover({
+      'imp-brand/imp-admin/index.html': '<link rel="icon" sizes="16x16" href="/imp-mark-16.svg"><link rel="icon" sizes="32x32" href="/imp-mark.svg">',
+      'imp-brand/imp-admin/public/imp-mark.svg': svg('blue'),
+      'imp-brand/imp-admin/public/imp-mark-16.svg': svg('red'),
+    }))).toContain('blue');
+  });
+
+  it('没有安全的本地图片时回落到文字，不跟随外链、不传递脚本与跨目录引用', async () => {
+    for (const markup of ['<svg onload="a()"><path /></svg>', '<svg><script>bad</script></svg>',
+      '<svg><image href="https://outside.invalid"/></svg>', svg('url(https://outside.invalid)'),
+      '<svg><foreignObject><p>text</p></foreignObject></svg>', 'x'.repeat(25000)]) {
+      expect(await discover({ 'favicon.svg': markup })).toBeUndefined();
+    }
+    expect(await discover({ 'index.html': '<link rel="icon" href="//example.org/mark.svg"><link rel="icon" href="../secret.svg">',
+      'example.org/mark.svg': svg('red'), 'secret.svg': svg('green') })).toBeUndefined();
+  });
+
+  it('克隆时预热，默认分支变更后更新或移除头像，忽略当前工作区的修改', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'cds-project-icon-'));
+    const project = { id: root, repoPath: root, gitDefaultBranch: 'main', cloneStatus: 'ready' } as Project;
+    const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false', ...args], { cwd: root });
+    try {
+      git('init', '-q', '-b', 'main');
+      for (const color of ['blue', 'green']) {
+        writeFileSync(join(root, 'favicon.svg'), svg(color));
+        git('add', 'favicon.svg'); git('commit', '-qm', '图标');
+        writeFileSync(join(root, 'favicon.svg'), svg('pink'));
+        projectIcon(project, true);
+        await vi.waitFor(() => expect(decode(projectIcon(project))).toContain(color), { timeout: 3000 });
+      }
+      git('rm', '-f', 'favicon.svg'); git('commit', '-qm', '移除图标');
+      projectIcon(project, true);
+      await vi.waitFor(() => expect(projectIcon(project)).toBeUndefined(), { timeout: 3000 });
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+});
