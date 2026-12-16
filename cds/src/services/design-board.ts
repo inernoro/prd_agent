@@ -991,24 +991,32 @@ export class DesignBoardService {
             addedInlineNotes = true;
           }
           if (typeof itemObj.connectFrom === 'string' && itemObj.connectFrom.trim()) {
-            const fromSel = itemObj.connectFrom.trim().toLowerCase();
+            const rawFrom = itemObj.connectFrom.trim();
+            const fromSel = rawFrom.toLowerCase();
             const sourceFrame = frames.find(
               f => f.id.toLowerCase() === fromSel || f.code.toLowerCase() === fromSel,
             );
-            if (sourceFrame && sourceFrame.id !== targetFrame.id) {
-              const exists = inlineEdges.some(
-                e => e.fromNode === sourceFrame.id && e.toNode === targetFrame.id,
-              );
-              if (!exists && inlineEdges.length < MAX_BOARD_EDGES) {
-                inlineEdges.push({
-                  id: `edge-${sourceFrame.code}-${targetFrame.code}`.replace(/[^a-zA-Z0-9_-]/g, '-'),
-                  fromNode: sourceFrame.id,
-                  toNode: targetFrame.id,
-                  ...(typeof itemObj.edgeLabel === 'string' && itemObj.edgeLabel.trim()
-                    ? { label: itemObj.edgeLabel.trim().slice(0, 48) }
-                    : {}),
-                });
+            if (!sourceFrame) {
+              rejectPlanning(400, 'board_edge_source_not_found', `未找到连线起点画框: ${rawFrom}`);
+            }
+            if (sourceFrame.id === targetFrame.id) {
+              rejectPlanning(400, 'board_edge_self_loop', `画框不能连线指向自身: ${rawFrom}`);
+            }
+            const exists = inlineEdges.some(
+              e => e.fromNode === sourceFrame.id && e.toNode === targetFrame.id,
+            );
+            if (!exists) {
+              if (inlineEdges.length >= MAX_BOARD_EDGES) {
+                rejectPlanning(400, 'board_edge_limit_exceeded', `单个画板最多支持 ${MAX_BOARD_EDGES} 条流程连线`);
               }
+              inlineEdges.push({
+                id: `edge-${sourceFrame.code}-${targetFrame.code}`.replace(/[^a-zA-Z0-9_-]/g, '-'),
+                fromNode: sourceFrame.id,
+                toNode: targetFrame.id,
+                ...(typeof itemObj.edgeLabel === 'string' && itemObj.edgeLabel.trim()
+                  ? { label: itemObj.edgeLabel.trim().slice(0, 48) }
+                  : {}),
+              });
             }
           }
         }

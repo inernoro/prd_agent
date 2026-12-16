@@ -257,6 +257,12 @@ function collectWorkspaceFrameworks(workspace?: WorkspaceFrameworkSlice): Array<
   });
 }
 
+const PROTOTYPE_BUNDLE_SUPPORTED_MODULES = new Set(['cds/web', 'prd-admin']);
+
+function supportsPrototypeBundle(profile: DesignFrameworkProfile): boolean {
+  return PROTOTYPE_BUNDLE_SUPPORTED_MODULES.has(profile.agentManifest.repoModule);
+}
+
 export function listProjectFrameworksForMcp(projectId: string, workspace?: WorkspaceFrameworkSlice) {
   const rows = collectWorkspaceFrameworks(workspace);
   return {
@@ -271,6 +277,7 @@ export function listProjectFrameworksForMcp(projectId: string, workspace?: Works
     frameworks: rows.map(({ effectiveRevision, profile, title, adoptedVersion, latestVersion }) => {
       const activeTier = resolveActiveTier(workspace, effectiveRevision, profile);
       const tierSpec = GOVERNANCE_TIERS.find(t => t.id === activeTier) ?? GOVERNANCE_TIERS[2];
+      const bundleSupported = supportsPrototypeBundle(profile);
       return {
         id: profile.id,
         name: title,
@@ -287,7 +294,10 @@ export function listProjectFrameworksForMcp(projectId: string, workspace?: Works
         tokensSource: profile.agentManifest.tokensSource,
         targetEnv: profile.targetEnv,
         humanRecognitionOneLiner: profile.humanRecognitionOneLiner,
-        availableTargets: ['all', 'react-tsx', 'prototype-bundle', 'html-prototype'],
+        prototypeBundleSupported: bundleSupported,
+        availableTargets: bundleSupported
+          ? ['all', 'react-tsx', 'prototype-bundle', 'html-prototype']
+          : ['all', 'react-tsx', 'html-prototype'],
       };
     }),
   };
@@ -2110,6 +2120,7 @@ import { useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MemoryRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { ConsoleLayout } from '@/components/layout/AppShell';
+import { applyThemeMode } from '@/lib/theme';
 import '@/index.css';
 import { installPreviewFixtures } from './fixtures';
 import { ${opts.componentName}Page } from '@/pages/${opts.componentName}Page';
@@ -2119,7 +2130,7 @@ const requestedTheme = new URLSearchParams(window.location.search).get('theme');
 const currentAttr = document.documentElement.getAttribute('data-theme');
 const initialTheme =
   requestedTheme === 'dark' ? 'dark' : requestedTheme === 'light' ? 'light' : currentAttr === 'dark' ? 'dark' : 'light';
-document.documentElement.dataset.theme = initialTheme;
+applyThemeMode(initialTheme);
 document.documentElement.style.colorScheme = initialTheme;
 
 function ReadyFlag() {
@@ -2888,29 +2899,36 @@ export function ${opts.componentName}Page(): JSX.Element {
 }
 `;
 
+  const bundleSupported = supportsPrototypeBundle(profile);
+  const hostStyleImports =
+    profile.agentManifest.repoModule === 'prd-admin'
+      ? `import '@/styles/tailwind.css';\nimport '@/styles/tokens.css';\nimport '@/styles/globals.css';\n`
+      : '';
+
   return {
     tokensCss,
     reactPageTemplateTsx,
-    prototypeBundle: {
-      'prototype.json': JSON.stringify(
-        {
-          web: profile.agentManifest.repoModule,
-          baseline: opts.baselineSha,
-          entry: 'src/main.tsx',
-          overrides: {},
-          added: {
-            [`src/pages/${opts.componentName}Page.tsx`]: `src/overrides/${opts.componentName}Page.tsx`,
-          },
-          title: opts.featureTitle,
-        },
-        null,
-        2,
-      ),
-      [`src/overrides/${opts.componentName}Page.tsx`]: reactPageTemplateTsx,
-      'src/tokens.css': tokensCss,
-      'src/main.tsx': `/* ${commentTitle} 原型打包入口（供 prototype-build.mjs 打包生成 dist/index.html） */
+    prototypeBundle: bundleSupported
+      ? {
+          'prototype.json': JSON.stringify(
+            {
+              web: profile.agentManifest.repoModule,
+              baseline: opts.baselineSha,
+              entry: 'src/main.tsx',
+              overrides: {},
+              added: {
+                [`src/pages/${opts.componentName}Page.tsx`]: `src/overrides/${opts.componentName}Page.tsx`,
+              },
+              title: opts.featureTitle,
+            },
+            null,
+            2,
+          ),
+          [`src/overrides/${opts.componentName}Page.tsx`]: reactPageTemplateTsx,
+          'src/tokens.css': tokensCss,
+          'src/main.tsx': `/* ${commentTitle} 原型打包入口（供 prototype-build.mjs 打包生成 dist/index.html） */
 import { createRoot } from 'react-dom/client';
-import './tokens.css';
+${hostStyleImports}import './tokens.css';
 import { ${opts.componentName}Page } from '@/pages/${opts.componentName}Page';
 
 const requestedTheme = new URLSearchParams(window.location.search).get('theme');
@@ -2924,7 +2942,8 @@ if (root) {
   createRoot(root).render(<${opts.componentName}Page />);
 }
 `,
-    },
+        }
+      : undefined,
     htmlPrototypeTemplate,
   };
 }
@@ -2976,10 +2995,16 @@ export function buildFrameworkCodeTemplate(
     input.target === 'react-tsx' || input.target === 'prototype-bundle' || input.target === 'html-prototype'
       ? input.target
       : 'all';
+  const bundleSupported = supportsPrototypeBundle(profile);
+  if (target === 'prototype-bundle' && !bundleSupported) {
+    throw new Error(
+      `框架 ${profile.id}（模块 ${profile.agentManifest.repoModule}）不支持 Tailwind/Vite 原型打包器 prototype-build.mjs，请改用 target: "html-prototype" 或 "react-tsx"`,
+    );
+  }
 
   let tokensCss: string;
   let reactPageTemplateTsx: string;
-  let prototypeBundle: Record<string, string>;
+  let prototypeBundle: Record<string, string> | undefined;
   let htmlPrototypeTemplate: string;
 
   if (profile.id === 'FW-CDS-UI') {
@@ -3070,6 +3095,7 @@ export function buildFrameworkCodeTemplate(
       hardGates: profile.agentManifest.hardGates.map(stripForbiddenContractChars),
     },
     codeFramework: {
+      prototypeBundleSupported: bundleSupported,
       tokensCss,
       ...(target === 'all' || target === 'react-tsx'
         ? {
@@ -3077,12 +3103,18 @@ export function buildFrameworkCodeTemplate(
             reactPageTemplateTsx,
           }
         : {}),
-      ...(target === 'all' || target === 'prototype-bundle' ? { prototypeBundle } : {}),
+      ...((target === 'all' || target === 'prototype-bundle') && prototypeBundle ? { prototypeBundle } : {}),
       ...(target === 'all' || target === 'html-prototype' ? { htmlPrototypeTemplate } : {}),
     },
     recommendedWorkflow: [
-      '第 1 步：以 codeFramework.reactPageTemplateTsx（正式 React 页面）与 codeFramework.htmlPrototypeTemplate（1:1 外壳独立交互原型）为基底替换业务字段、状态枚举、卡片指标、详情抽屉与操作弹窗，不要改动 .cds-app-shell / .cds-topbar / .cds-rail / .cds-main 外壳几何与根令牌。',
-      '第 2 步：若在本地检出仓库内构建带正式构建指纹的单文件原型包，将 codeFramework.prototypeBundle 写入草稿目录后执行：node .claude/skills/cds/scripts/design/prototype-build.mjs --dir <草稿目录> --checkout <仓库根目录>。',
+      '第 1 步：以 codeFramework.reactPageTemplateTsx（正式 React 页面）与 codeFramework.htmlPrototypeTemplate（1:1 外壳独立交互原型）为基底替换业务字段、状态枚举、卡片指标、详情抽屉与操作弹窗，不要改动公共外壳几何与根令牌。',
+      ...(bundleSupported
+        ? [
+            '第 2 步：若在本地检出仓库内构建带正式构建指纹的单文件原型包，将 codeFramework.prototypeBundle 写入草稿目录后执行：node .claude/skills/cds/scripts/design/prototype-build.mjs --dir <草稿目录> --checkout <仓库根目录>。',
+          ]
+        : [
+            '第 2 步：当前框架模块不使用 Tailwind/Vite 原型打包器，单文件多态交互预览请直接使用 codeFramework.htmlPrototypeTemplate，正式工程页面请落入 codeFramework.reactPageFile。',
+          ]),
       '第 3 步：调用 MCP 工具 cds_framework_validate（传入 frameworkId、tsx/css/html 与 strict: true），确认 errorCount === 0 且 warningCount === 0。',
       '第 4 步：调用 cds_board_create（支持直接传入带 note 与 connectFrom 的 frames 数组，或先创建空画板再逐张调用 cds_board_put_frame）将多状态画面推送到 CDS 自由画板供视觉核验。',
     ],
@@ -3119,18 +3151,103 @@ function stripCommentsAndMediaConditions(source: string): string {
     .replace(/@media[^{]*/g, '');
 }
 
-function stripDarkThemeBlocks(cssOrHtml: string): string {
-  // 仅剥离真正属于暗色主题的选择器规则块（排除 :root:not([data-theme='dark']) 或与 light 并列的复合选择器）
-  return cssOrHtml.replace(/([^{};]+)\{([^}]*)\}/g, (full, rawSelector: string) => {
-    const parts = rawSelector
-      .split(',')
-      .map(s => s.replace(/:not\([^)]*\)/gi, '').trim())
-      .filter(Boolean);
-    if (parts.length > 0 && parts.every(p => /\[data-theme=['"]dark['"]\]/i.test(p))) {
-      return '';
+function isPureDarkSelector(rawSelector: string): boolean {
+  const trimmed = rawSelector.trim();
+  if (!trimmed || trimmed.startsWith('@')) return false;
+  // 按括号外的顶层逗号切分复合选择器，剥离 :not(...) 后要求每一分支均显式限定在 dark 主题下
+  const parts: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < trimmed.length; i += 1) {
+    const ch = trimmed[i];
+    if (ch === '(' || ch === '[') depth += 1;
+    else if (ch === ')' || ch === ']') depth = Math.max(0, depth - 1);
+    else if (ch === ',' && depth === 0) {
+      parts.push(trimmed.slice(start, i));
+      start = i + 1;
     }
-    return full;
-  });
+  }
+  parts.push(trimmed.slice(start));
+  const cleaned = parts
+    .map(s => s.replace(/:not\([^)]*\)/gi, '').trim())
+    .filter(Boolean);
+  return cleaned.length > 0 && cleaned.every(p => /\[data-theme=['"]dark['"]\]/i.test(p));
+}
+
+function stripDarkRulesFromCssSheet(rawCss: string): string {
+  const css = rawCss.replace(/\/\*[\s\S]*?\*\//g, '');
+  let out = '';
+  const darkStack: boolean[] = [];
+  let selectorStart = 0;
+  let emitCursor = 0;
+  let i = 0;
+
+  while (i < css.length) {
+    const ch = css[i];
+    if (ch === '"' || ch === "'") {
+      const quote = ch;
+      i += 1;
+      while (i < css.length && css[i] !== quote) {
+        if (css[i] === '\\') i += 1;
+        i += 1;
+      }
+      i += 1;
+      continue;
+    }
+    const parentDark = darkStack.length > 0 && darkStack[darkStack.length - 1];
+    if (ch === '{') {
+      const rawSelector = css.slice(selectorStart, i);
+      const nowDark = parentDark || isPureDarkSelector(rawSelector);
+      if (!nowDark) {
+        out += css.slice(emitCursor, i + 1);
+        emitCursor = i + 1;
+      } else if (!parentDark) {
+        out += css.slice(emitCursor, selectorStart);
+      }
+      darkStack.push(nowDark);
+      selectorStart = i + 1;
+      i += 1;
+      continue;
+    }
+    if (ch === ';') {
+      if (!parentDark) {
+        out += css.slice(emitCursor, i + 1);
+        emitCursor = i + 1;
+      }
+      selectorStart = i + 1;
+      i += 1;
+      continue;
+    }
+    if (ch === '}') {
+      const wasDark = darkStack.pop() ?? false;
+      const nextDark = darkStack.length > 0 && darkStack[darkStack.length - 1];
+      if (!wasDark) {
+        out += css.slice(emitCursor, i + 1);
+      }
+      selectorStart = i + 1;
+      if (!nextDark) {
+        emitCursor = i + 1;
+      }
+      i += 1;
+      continue;
+    }
+    i += 1;
+  }
+
+  const stillDark = darkStack.length > 0 && darkStack[darkStack.length - 1];
+  if (!stillDark && emitCursor < css.length) {
+    out += css.slice(emitCursor);
+  }
+  return out;
+}
+
+function stripDarkThemeBlocks(cssOrHtml: string): string {
+  if (/<\s*style\b/i.test(cssOrHtml)) {
+    return cssOrHtml.replace(/(<\s*style\b[^>]*>)([\s\S]*?)(<\s*\/\s*style\s*>)/gi, (_m, open, body, close) => {
+      return `${open}${stripDarkRulesFromCssSheet(body)}${close}`;
+    });
+  }
+  return stripDarkRulesFromCssSheet(cssOrHtml);
 }
 
 function normalizeHex(hex: string): string {

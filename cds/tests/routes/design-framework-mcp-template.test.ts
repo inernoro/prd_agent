@@ -118,12 +118,29 @@ describe('Design Framework MCP Code Template & Compliance Validator', () => {
       expect(tpl.codeFramework.reactPageTemplateTsx).toContain('ArtifactCacheGovernancePage');
       expect(tpl.codeFramework.htmlPrototypeTemplate).toContain('制品镜像与缓存治理');
       expect(tpl.codeFramework.htmlPrototypeTemplate).toContain("getAttribute('data-theme')");
-      expect(tpl.codeFramework.prototypeBundle['src/main.tsx']).toContain('ArtifactCacheGovernancePage');
-      expect(tpl.codeFramework.prototypeBundle['src/overrides/ArtifactCacheGovernancePage.tsx']).toContain(
-        'ArtifactCacheGovernancePage',
-      );
+
+      if (fwId === 'FW-CDS-UI' || fwId === 'FW-MAP-ADMIN') {
+        expect(tpl.codeFramework.prototypeBundleSupported).toBe(true);
+        expect(tpl.codeFramework.prototypeBundle['src/main.tsx']).toContain('ArtifactCacheGovernancePage');
+        expect(tpl.codeFramework.prototypeBundle['src/overrides/ArtifactCacheGovernancePage.tsx']).toContain(
+          'ArtifactCacheGovernancePage',
+        );
+      } else {
+        expect(tpl.codeFramework.prototypeBundleSupported).toBe(false);
+        expect(tpl.codeFramework.prototypeBundle).toBeUndefined();
+        const unsupportedBundleRes = await callTool('cds_framework_get_template', {
+          frameworkId: fwId,
+          target: 'prototype-bundle',
+        });
+        expect(unsupportedBundleRes.isError).toBe(true);
+      }
+
+      if (fwId === 'FW-MAP-ADMIN') {
+        expect(tpl.codeFramework.prototypeBundle['src/main.tsx']).toContain("import '@/styles/tailwind.css';");
+      }
 
       if (fwId === 'FW-CDS-UI') {
+        expect(tpl.codeFramework.prototypeBundle['src/main.tsx']).toContain('applyThemeMode(initialTheme)');
         expect(tpl.codeFramework.reactPageTemplateTsx).toContain('active="projects"');
         expect(tpl.codeFramework.htmlPrototypeTemplate).toContain('data-nav="projects" data-active="true"');
         expect(tpl.codeFramework.htmlPrototypeTemplate).not.toContain('data-nav="monitor" data-active="true"');
@@ -267,6 +284,25 @@ describe('Design Framework MCP Code Template & Compliance Validator', () => {
     expect(negatedLeak.passed).toBe(false);
     expect(negatedLeak.issues.some((i: { ruleId: string }) => i.ruleId === 'G-LIGHT-DARK-LEAK')).toBe(true);
 
+    // Nested dark rules inside @media or CSS nesting must NOT falsely fail G-LIGHT-DARK-LEAK
+    const nestedDarkOk = JSON.parse(
+      (
+        await callTool('cds_framework_validate', {
+          frameworkId: 'FW-CDS-UI',
+          tier: 'standard',
+          css: `
+            @media (min-width: 48rem) {
+              [data-theme='dark'] .panel { background: #0d0f13; }
+            }
+            [data-theme="dark"] {
+              .nested-card { background: #090b0e; }
+            }
+          `,
+        })
+      ).content[0].text,
+    );
+    expect(nestedDarkOk.passed).toBe(true);
+
     // Special characters in featureTitle / featureSubtitle / featureRoute must escape cleanly
     const specialTpl = JSON.parse(
       (
@@ -318,6 +354,21 @@ describe('Design Framework MCP Code Template & Compliance Validator', () => {
     expect(failedCreate.isError).toBe(true);
     const afterBoards = JSON.parse((await callTool('cds_board_list')).content[0].text).count as number;
     expect(afterBoards).toBe(beforeBoards);
+
+    // Unknown connectFrom must fail atomically instead of silently dropping the edge
+    const badEdgeCreate = await callTool('cds_board_create', {
+      title: '非法连线回滚验证画板',
+      frames: [
+        {
+          code: '1a',
+          title: '合法首帧',
+          html: '<!doctype html><html><body>ok</body></html>',
+          connectFrom: '9z-nonexistent',
+        },
+      ],
+    });
+    expect(badEdgeCreate.isError).toBe(true);
+    expect(JSON.parse((await callTool('cds_board_list')).content[0].text).count).toBe(beforeBoards);
 
     const richCreated = JSON.parse(
       (
