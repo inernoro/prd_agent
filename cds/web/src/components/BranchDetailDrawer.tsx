@@ -1207,8 +1207,8 @@ export function BranchDetailDrawer({
   const [actionBusy, setActionBusy] = useState<{ branchId: string; action: 'deploy' | 'restart' | 'pull' | 'stop' | 'reset' | 'delete' } | null>(null);
   const [singleRedeployBusy, setSingleRedeployBusy] = useState<Record<string, boolean>>({});
   const singleRedeployInFlightRef = useRef<Set<string>>(new Set());
-  const pendingQueuedLogRefreshesRef = useRef<Map<string, { readyAfterLoad: boolean }>>(new Map());
-  const [queuedLogRefreshTick, setQueuedLogRefreshTick] = useState(0);
+  const pendingQueuedLogRefreshesRef = useRef<Map<string, { sawActiveDeploy: boolean }>>(new Map());
+  const queuedRunTimersRef = useRef<Map<string, number>>(new Map());
   const [versionBusyId, setVersionBusyId] = useState<string | null>(null);
   const currentActionBusy = actionBusy?.branchId === branchId ? actionBusy.action : null;
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -1880,6 +1880,50 @@ export function BranchDetailDrawer({
     }
   }, [loadSecondaryServiceLogs, loadServiceLogs]);
 
+  const clearQueuedRunTimers = useCallback(() => {
+    for (const timer of queuedRunTimersRef.current.values()) {
+      window.clearTimeout(timer);
+    }
+    queuedRunTimersRef.current.clear();
+  }, []);
+
+  useEffect(() => {
+    if (!open) {
+      clearQueuedRunTimers();
+      pendingQueuedLogRefreshesRef.current.clear();
+    }
+    return () => { clearQueuedRunTimers(); };
+  }, [clearQueuedRunTimers, open]);
+
+  const watchAcceptedDeploymentRunForLogRefresh = useCallback((forBranch: string, targetPid: string, runId: string) => {
+    const busyKey = `${forBranch}::${targetPid}`;
+    const prevTimer = queuedRunTimersRef.current.get(busyKey);
+    if (prevTimer !== undefined) window.clearTimeout(prevTimer);
+    let attempts = 0;
+    const poll = async (): Promise<void> => {
+      queuedRunTimersRef.current.delete(busyKey);
+      if (branchIdRef.current !== forBranch) return;
+      attempts += 1;
+      try {
+        const res = await apiRequest<{ run?: { status?: string } }>(`/api/deployment-runs/${encodeURIComponent(runId)}`);
+        const status = res.run?.status;
+        if (status === 'running' || status === 'failed' || status === 'cancelled') {
+          await load();
+          refreshVisibleContainerLogsForProfile(forBranch, targetPid);
+          return;
+        }
+      } catch {
+        // transient network error or 404: stop polling if exhausted
+      }
+      if (attempts < 120 && branchIdRef.current === forBranch) {
+        const timer = window.setTimeout(() => { void poll(); }, 2500);
+        queuedRunTimersRef.current.set(busyKey, timer);
+      }
+    };
+    const initialTimer = window.setTimeout(() => { void poll(); }, 2000);
+    queuedRunTimersRef.current.set(busyKey, initialTimer);
+  }, [load, refreshVisibleContainerLogsForProfile]);
+
   const redeploySingleContainer = useCallback(async (profileId: string) => {
     if (!canManageConsole || !branchId || !profileId) return;
     const forBranch = branchId;
@@ -1900,18 +1944,23 @@ export function BranchDetailDrawer({
         await load();
         refreshVisibleContainerLogsForProfile(forBranch, profileId);
       } else if (outcome.acceptedStatus) {
-        pendingQueuedLogRefreshesRef.current.set(busyKey, { readyAfterLoad: false });
+        const completePayload = [...sseEvents].reverse().find((e) => e.event === 'complete')?.data as { deploymentRunId?: unknown } | undefined;
+        const acceptedRunId = typeof completePayload?.deploymentRunId === 'string' && completePayload.deploymentRunId.trim()
+          ? completePayload.deploymentRunId.trim()
+          : null;
+        if (acceptedRunId) {
+          watchAcceptedDeploymentRunForLogRefresh(forBranch, profileId, acceptedRunId);
+        } else {
+          pendingQueuedLogRefreshesRef.current.set(busyKey, { sawActiveDeploy: false });
+        }
         if (branchIdRef.current === forBranch) {
           onToast?.(
             outcome.acceptedStatus === 'joined'
               ? `同一提交的部署已在进行中，${profileId} 重部署已并入在途部署，完成后自动刷新日志`
-              : `${profileId} 重部署请求已合并入队列，待当前部署完成后自动刷新日志`,
+              : `${profileId} 重部署请求已合并入队列，待该部署完成后自动刷新日志`,
           );
         }
         await load();
-        const queued = pendingQueuedLogRefreshesRef.current.get(busyKey);
-        if (queued) queued.readyAfterLoad = true;
-        setQueuedLogRefreshTick((n) => n + 1);
       } else {
         if (branchIdRef.current === forBranch) onToast?.(`容器 ${profileId} 已重新部署`);
         await load();
@@ -1929,7 +1978,7 @@ export function BranchDetailDrawer({
         return next;
       });
     }
-  }, [branchId, canManageConsole, load, onToast, refreshVisibleContainerLogsForProfile]);
+  }, [branchId, canManageConsole, load, onToast, refreshVisibleContainerLogsForProfile, watchAcceptedDeploymentRunForLogRefresh]);
 
   const refreshCurrentPanel = useCallback(async () => {
     if (!branchId || headerRefreshing) return;
@@ -2425,15 +2474,22 @@ export function BranchDetailDrawer({
 
   useEffect(() => {
     if (!branch?.id) return;
-    if (branch.status === 'building' || branch.status === 'starting' || branch.status === 'restarting') return;
     const prefix = `${branch.id}::`;
+    const isDeployingNow = branch.status === 'building' || branch.status === 'starting' || branch.status === 'restarting';
+    if (isDeployingNow) {
+      for (const [key, entry] of pendingQueuedLogRefreshesRef.current.entries()) {
+        if (key.startsWith(prefix)) entry.sawActiveDeploy = true;
+      }
+      return;
+    }
+    if (branch.status === 'stopping') return;
     for (const [key, entry] of Array.from(pendingQueuedLogRefreshesRef.current.entries())) {
-      if (!entry.readyAfterLoad || !key.startsWith(prefix)) continue;
+      if (!entry.sawActiveDeploy || !key.startsWith(prefix)) continue;
       pendingQueuedLogRefreshesRef.current.delete(key);
       const targetPid = key.slice(prefix.length);
       refreshVisibleContainerLogsForProfile(branch.id, targetPid);
     }
-  }, [branch?.id, branch?.status, queuedLogRefreshTick, refreshVisibleContainerLogsForProfile]);
+  }, [branch?.id, branch?.status, refreshVisibleContainerLogsForProfile]);
   const effectiveWideDrawer = wideMode || (activeTab === 'logs' && logsMode === 'container' && splitLogsOpen && tempWideForSplit);
   const handleToggleWideDrawer = useCallback(() => {
     if (effectiveWideDrawer) {
@@ -5756,7 +5812,8 @@ function ResourceConnection({
   const [sshLocalPort, setSshLocalPort] = useState('13306');
   const [sshGuide, setSshGuide] = useState<{ sshCommand: string; maskedConnectionString: string; localPort: number } | null>(null);
   const [sshBusy, setSshBusy] = useState(false);
-  const [externalSectionOpen, setExternalSectionOpen] = useState(() => Boolean(resource.access === 'external'));
+  const [externalSectionOpen, setExternalSectionOpen] = useState(() => Boolean(externalEnabled));
+  const lastExternalOpenResourceIdRef = useRef(resource.id);
   const [promptDialog, setPromptDialog] = useState<ResourceConfirmDialogState | null>(null);
   const infraLocalOnly = resource.source === 'infra';
   const [tcpCapability, setTcpCapability] = useState<ResourceTcpCapability | null>(null);
@@ -5809,8 +5866,13 @@ function ResourceConnection({
     setSshLocalPort(resource.runtime === 'PostgreSQL' ? '15432' : resource.runtime === 'MongoDB' ? '27018' : resource.runtime === 'Redis' ? '16379' : '13306');
     setAllowlistDraft(savedAllowlist);
     setTtlDraft(resource.externalAccess?.expiresAt ? '120' : '120');
-    setExternalSectionOpen(Boolean(resource.access === 'external'));
-  }, [resource.id, savedAllowlist, resource.externalAccess?.expiresAt, resource.access]);
+  }, [resource.id, savedAllowlist, resource.externalAccess?.expiresAt]);
+  useEffect(() => {
+    if (lastExternalOpenResourceIdRef.current !== resource.id) {
+      lastExternalOpenResourceIdRef.current = resource.id;
+      setExternalSectionOpen(Boolean(externalEnabled));
+    }
+  }, [externalEnabled, resource.id]);
   async function generateSshGuide(copyString = false): Promise<void> {
     if (!resource.branchId) return;
     setSshBusy(true);
