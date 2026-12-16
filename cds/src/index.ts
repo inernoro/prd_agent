@@ -2236,12 +2236,26 @@ async function initStateService(): Promise<void> {
   console.log(`  [storage] mongo backend active (uri=${uri.replace(/\/\/[^@]*@/, '//***:***@')}, db=${dbName})`);
 }
 
+const uptimeConfig = uptimeConfigFromEnv(config.repoRoot);
+let prefetchedHistory: Awaited<ReturnType<typeof UptimeMonitorService.prepareHistory>> | undefined;
+async function prepareUptimeHistory() {
+  if (config.mode === 'executor') return;
+  if (prefetchedHistory) return prefetchedHistory;
+  const started = performance.now();
+  const result = await UptimeMonitorService.prepareHistory(uptimeConfig);
+  logStartupStage('uptime-history-restore', started);
+  prefetchedHistory = result;
+  return result;
+}
+
 // 所有观测进程都先由小堆主控创建。拆分存储的读取与 IPC 就绪等待重叠，
 // 两者完成后才允许创建依赖状态的服务、恢复预约和接管监听。
 config.storageInstanceId = await restoreWithPools({
   poolsStartedAt: executionPoolStartedAt,
   splitMongo: rawStorageMode === 'mongo-split',
   warm: warmObservationPools,
+  // 独立文件只读一次。分片读取在等 Mongo 时可预读，避免与静态站点和预约核对争用主线程。
+  prefetchAfterWarm: async () => { await prepareUptimeHistory(); },
   restore: async () => {
     await initStateService();
     return stateService.ensureStorageInstanceId(config.storageInstanceId);
@@ -2818,16 +2832,7 @@ async function detectWorkloadCgroup() {
   return result;
 }
 
-const uptimeConfig = uptimeConfigFromEnv(config.repoRoot);
-async function prepareUptimeHistory() {
-  if (config.mode === 'executor') return;
-  const started = performance.now();
-  const result = await UptimeMonitorService.prepareHistory(uptimeConfig);
-  logStartupStage('uptime-history-restore', started);
-  return result;
-}
-
-// 读取历史和探测 cgroup 不依赖静态站点，在恢复站点期间即可启动。全部结束后才接管监听。
+// 复用预读结果。未预读时仍与运行态恢复并行，所有恢复完成后才允许接管。
 const [memoryRecovery, cg, preparedHistory] = await Promise.all([
   recoverReservations(), detectWorkloadCgroup(), prepareUptimeHistory(),
 ]);

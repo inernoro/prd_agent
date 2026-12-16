@@ -23,9 +23,14 @@ export async function restoreWithPools<T>(options: {
   poolsStartedAt: number;
   splitMongo: boolean;
   warm: () => Promise<void>;
+  /** Only overlap independent reads with asynchronous split storage, after IPC is ready. */
+  prefetchAfterWarm?: () => Promise<void>;
   restore: () => Promise<T>;
 }): Promise<T> {
-  const pools = options.warm().then(() => logStartupStage('execution-pools', options.poolsStartedAt));
+  const pools = options.warm().then(() => {
+    logStartupStage('execution-pools', options.poolsStartedAt);
+    if (options.splitMongo) return options.prefetchAfterWarm?.();
+  });
   if (!options.splitMongo) await pools;
   const started = performance.now();
   const [, result] = await Promise.all([

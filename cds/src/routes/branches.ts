@@ -27867,8 +27867,8 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
       });
       return;
     }
-    await schedulerService.refreshMemoryCapacity();
-    res.json(schedulerService.getSnapshot());
+    const capacity = await schedulerService.readDisplayCapacity();
+    res.json(schedulerService.getSnapshot(capacity));
   });
 
   // ── PUT /api/scheduler/enabled — flip scheduler on/off from the UI ──
@@ -28063,8 +28063,8 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
     const nodes = registry?.getAll() || [];
     const runningContainers = nodes.reduce((sum, n) => sum + (n.runningContainers ?? n.branches.length), 0);
 
-    await schedulerService?.refreshMemoryCapacity();
-    const snap = schedulerService?.getHealthSummary();
+    const capacity = await schedulerService?.readDisplayCapacity();
+    const snap = schedulerService?.getHealthSummary(capacity);
     const scheduler = snap
       ? { wired: true, ...snap }
       : { wired: false, enabled: false, maxHotBranches: 0, idleTTLSeconds: 0, hotCount: 0 };
