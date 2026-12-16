@@ -4298,6 +4298,12 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
     );
   };
 
+  const [drawerEffectiveWide, setDrawerEffectiveWide] = useState(false);
+  useEffect(() => {
+    if (!detailDrawerBranchId) setDrawerEffectiveWide(false);
+  }, [detailDrawerBranchId]);
+  const masterRailOpen = Boolean(detailDrawerBranchId) && !drawerEffectiveWide;
+
   const renderCompactBranchTable = (items: BranchSummary[]): JSX.Element => {
     const selectableItems = items.filter((b) => !b.archive);
     const allChecked = selectableItems.length > 0 && selectableItems.every((b) => selectedBranchIdSet.has(b.id));
@@ -4326,10 +4332,10 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
                 </th>
                 <th className="px-2.5 py-2.5">分支名 / PR</th>
                 <th className="px-2.5 py-2.5">状态与诊断</th>
-                <th className="hidden px-2.5 py-2.5 lg:table-cell">端口与服务</th>
-                <th className="hidden px-2.5 py-2.5 md:table-cell">运行提交与说明</th>
-                <th className="px-2.5 py-2.5">最近活跃</th>
-                <th className="py-2.5 pl-2.5 pr-3.5 text-right">操作</th>
+                <th className={masterRailOpen ? 'hidden px-2.5 py-2.5 2xl:table-cell' : 'hidden px-2.5 py-2.5 lg:table-cell'}>端口与服务</th>
+                <th className={masterRailOpen ? 'hidden px-2.5 py-2.5 2xl:table-cell' : 'hidden px-2.5 py-2.5 md:table-cell'}>运行提交与说明</th>
+                <th className={masterRailOpen ? 'hidden px-2.5 py-2.5 2xl:table-cell' : 'px-2.5 py-2.5'}>最近活跃</th>
+                <th className="py-2.5 pl-2 pr-3 text-right">操作</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[hsl(var(--hairline))]">
@@ -4339,7 +4345,10 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
                     <tr key={branch.id} className="text-muted-foreground">
                       <td className="py-2 pl-3.5 pr-2">-</td>
                       <td className="px-2.5 py-2 font-mono">{branch.branch}</td>
-                      <td className="px-2.5 py-2" colSpan={5}>已归档分支（切换至卡片网格可恢复或永久清理）</td>
+                      <td className="px-2.5 py-2" colSpan={2}>已归档分支（切换至卡片网格可恢复或永久清理）</td>
+                      <td className={masterRailOpen ? 'hidden 2xl:table-cell' : 'hidden lg:table-cell'} />
+                      <td className={masterRailOpen ? 'hidden 2xl:table-cell' : 'hidden md:table-cell'} />
+                      <td className={masterRailOpen ? 'hidden 2xl:table-cell' : ''} />
                     </tr>
                   );
                 }
@@ -4382,7 +4391,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
                         onChange={() => cardHandlers.onToggleSelect(branch)}
                       />
                     </td>
-                    <td className="max-w-[18rem] px-2.5 py-2">
+                    <td className={masterRailOpen ? 'max-w-[9.5rem] px-2 py-2 2xl:max-w-[16rem]' : 'max-w-[18rem] px-2.5 py-2'}>
                       <div className="flex min-w-0 items-center gap-1.5">
                         {activeDrawer ? <span className="h-4 w-1 shrink-0 rounded-full bg-primary" aria-hidden /> : null}
                         <span className="min-w-0 truncate font-mono font-semibold text-foreground" title={branch.branch}>
@@ -4426,7 +4435,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
                         ) : null}
                       </div>
                     </td>
-                    <td className="hidden px-2.5 py-2 font-mono text-muted-foreground lg:table-cell">
+                    <td className={masterRailOpen ? 'hidden px-2.5 py-2 font-mono text-muted-foreground 2xl:table-cell' : 'hidden px-2.5 py-2 font-mono text-muted-foreground lg:table-cell'}>
                       {ports.length > 0 ? (
                         <span className="inline-flex items-center gap-1.5">
                           {ports.map((p) => <span key={p.profileId}>:{p.hostPort}</span>)}
@@ -4436,7 +4445,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
                         <span>{isDorm ? '容器保留' : '-'}</span>
                       )}
                     </td>
-                    <td className="hidden max-w-[16rem] px-2.5 py-2 md:table-cell">
+                    <td className={masterRailOpen ? 'hidden max-w-[16rem] px-2.5 py-2 2xl:table-cell' : 'hidden max-w-[16rem] px-2.5 py-2 md:table-cell'}>
                       <div className="flex min-w-0 items-center gap-1.5">
                         {runSha ? <code className="shrink-0 font-mono font-semibold text-foreground/85">{runSha}</code> : null}
                         <span className="min-w-0 truncate text-muted-foreground" title={branch.subject || ''}>
@@ -4444,10 +4453,10 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
                         </span>
                       </div>
                     </td>
-                    <td className="whitespace-nowrap px-2.5 py-2 text-muted-foreground">
+                    <td className={masterRailOpen ? 'hidden whitespace-nowrap px-2.5 py-2 text-muted-foreground 2xl:table-cell' : 'whitespace-nowrap px-2.5 py-2 text-muted-foreground'}>
                       {lastActiveText}
                     </td>
-                    <td className="whitespace-nowrap py-2 pl-2.5 pr-3.5 text-right" onClick={(e) => e.stopPropagation()}>
+                    <td className="whitespace-nowrap py-2 pl-2 pr-3 text-right" onClick={(e) => e.stopPropagation()}>
                       <div className="inline-flex items-center justify-end gap-1.5">
                         {isErr ? (
                           <>
@@ -4774,7 +4783,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
             the old left "tracked / remote" two-list panel which the user
             said wasn't useful. Daily flow: focus the input, see all branches,
             type a few characters, click a row OR press Enter to preview. */}
-        <div key={projectId}>
+        <div key={projectId} className={masterRailOpen ? 'cds-branch-master-rail transition-[padding] duration-200' : undefined}>
         {state.status === 'loading' ? <BranchListSkeleton /> : null}
         {state.status === 'unavailable' ? (
           <div className="mt-6 rounded-lg border border-border bg-card p-6" role="status">
@@ -4868,6 +4877,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
                   </p>
                 </div>
               }>
+                  <div className={masterRailOpen ? 'hidden 2xl:contents' : 'contents'}>
                   {branchOverview.sharedInfra.length > 0 ? (() => {
                     const broken = branchOverview.sharedInfra.filter((resource) => resource.status === 'error');
                     const stopped = branchOverview.sharedInfra.filter((resource) => resource.status !== 'running' && resource.status !== 'error');
@@ -4895,6 +4905,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
                     </span>
                   ) : null}
                   {/* 自动提交者视图只读分类，沿用个人视图记忆，不写项目共享分组。 */}
+                  </div>
                   <div className="inline-flex shrink-0 gap-0.5 rounded-lg border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/50 p-[3px]" role="group" aria-label="分支视图">
                     {viewSettings.views.slice(0, 3).map((view) => (
                       <button
@@ -4918,6 +4929,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
                       {viewSettings.views.slice(3).map((view) => <DropdownItem key={view.id} onSelect={() => setViewMode(view.id)}><span className="min-w-0 truncate">{view.name}</span>{selectedView.id === view.id ? <CheckCircle2 className="ml-auto h-4 w-4 shrink-0" /> : null}</DropdownItem>)}
                     </DropdownMenu> : null}
                   </div>
+                  <div className={masterRailOpen ? 'hidden 2xl:contents' : 'contents'}>
                   <Button type="button" variant="outline" size="sm" className="h-8" disabled={!viewPreferencesKey} onClick={() => setViewManagerOpen(true)} data-branch-view-manage><Settings />管理分类</Button>
                   {viewMode === 'groups' && groupsReadOnly ? (
                     <span
@@ -4954,6 +4966,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
                       </DropdownItem>
                     </DropdownMenu>
                   ) : null}
+                  </div>
                 {allTags.length > 0 ? (
                   <div className="flex shrink-0 items-center gap-2">
                     <span className="text-xs text-muted-foreground">标签:</span>
@@ -4987,7 +5000,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
               </BranchListOverview>
             ) : null}
             {branches.length > 0 || viewPreferencesKey ? (
-              <div className="mb-4 flex h-8 items-center justify-between gap-2" data-testid="branch-quick-filter-bar" data-keep-drawer-open>
+              <div className={masterRailOpen ? 'mb-4 flex min-h-8 flex-wrap items-center justify-between gap-1.5' : 'mb-4 flex h-8 items-center justify-between gap-2'} data-testid="branch-quick-filter-bar" data-keep-drawer-open>
                 <div className="flex min-w-0 flex-1 items-center gap-1.5">
                   <div className="relative flex h-8 min-w-0 max-w-[15.5rem] flex-1 items-center rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-raised))] px-2.5 focus-within:border-primary sm:max-w-[17.5rem]">
                     <Search className="mr-2 h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
@@ -5036,7 +5049,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
                       }`}
                     >
                       <LayoutGrid className="h-3.5 w-3.5 shrink-0" />
-                      <span className="hidden sm:inline">卡片</span>
+                      <span className={masterRailOpen ? 'hidden 2xl:inline' : 'hidden sm:inline'}>卡片</span>
                     </button>
                     <button
                       type="button"
@@ -5050,7 +5063,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
                       }`}
                     >
                       <List className="h-3.5 w-3.5 shrink-0" />
-                      <span className="hidden sm:inline">紧凑</span>
+                      <span className={masterRailOpen ? 'hidden 2xl:inline' : 'hidden sm:inline'}>紧凑</span>
                     </button>
                   </div>
 
@@ -5075,7 +5088,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
                       title="开启批量勾选：可一键批量停止闲置分支腾容量或批量重部署"
                     >
                       <CheckSquare className="h-3.5 w-3.5 shrink-0" />
-                      <span className="hidden lg:inline">批量选择</span>
+                      <span className={masterRailOpen ? 'hidden 2xl:inline' : 'hidden lg:inline'}>批量选择</span>
                       {selectedBranchIds.length > 0 ? (
                         <span className="font-mono font-semibold tabular-nums">({selectedBranchIds.length})</span>
                       ) : null}
@@ -5098,7 +5111,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
                   ) : null}
                 </div>
 
-                <div className="flex shrink-0 items-center gap-1.5">
+                <div className={masterRailOpen ? 'hidden shrink-0 items-center gap-1.5 2xl:flex' : 'flex shrink-0 items-center gap-1.5'}>
                   {!showArchived && branches.some((b) => b.isFavorite) ? (
                     <button
                       type="button"
@@ -5365,7 +5378,11 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
           <div
             data-testid="branch-bulk-action-bar"
             data-keep-drawer-open
-            className="fixed bottom-4 left-1/2 z-40 flex max-w-[calc(100vw-2rem)] -translate-x-1/2 flex-wrap items-center gap-2.5 rounded-xl border border-primary/45 bg-[hsl(var(--surface-raised))] px-4 py-2.5 text-xs shadow-2xl"
+            className={`fixed bottom-4 z-40 flex flex-wrap items-center gap-2.5 rounded-xl border border-primary/45 bg-[hsl(var(--surface-raised))] px-4 py-2.5 text-xs shadow-2xl ${
+              masterRailOpen
+                ? 'left-4 max-w-[calc(100vw-2rem)] md:left-[4.5rem] md:right-[calc(66.6667vw+1rem)] md:mx-auto md:w-fit md:max-w-[calc(33.3333vw-5.5rem)]'
+                : 'left-1/2 max-w-[calc(100vw-2rem)] -translate-x-1/2'
+            }`}
           >
             <div className="flex items-center gap-2">
               <span className="font-semibold text-foreground">
@@ -5449,6 +5466,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
             <BranchDetailDrawer
               open={!!detailDrawerBranchId}
               branchId={detailDrawerBranchId}
+              onEffectiveWideChange={setDrawerEffectiveWide}
               initialTab={
                 detailDrawerLogFocus
                   ? detailDrawerLogFocus.tab
@@ -5475,6 +5493,20 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
                   nextLabel: next?.branch,
                   onPrev: prev ? () => openBranchDetail(prev.id) : undefined,
                   onNext: next ? () => openBranchDetail(next.id) : undefined,
+                  items: navList.map((b) => {
+                    const st = summarizeBranchStates([b], actions, projectProfileIds);
+                    return {
+                      id: b.id,
+                      label: b.branch,
+                      status: b.status,
+                      runningServices: runningServiceCount(b),
+                      totalServices: serviceCount(b),
+                      prNumber: b.githubPrNumber,
+                      isError: st.errored > 0,
+                      isDormant: st.dormant > 0,
+                    };
+                  }),
+                  onSelect: (id) => openBranchDetail(id),
                 };
                 return ctx;
               })()}

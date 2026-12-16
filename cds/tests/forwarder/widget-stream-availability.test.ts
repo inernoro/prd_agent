@@ -36,13 +36,14 @@ function productionActivityRoute() {
   } };
 }
 
-async function fixture(options: { reject?: boolean; known?: boolean; partial?: boolean; idle?: boolean; activityRoute?: boolean; maxAttempts?: number; maxConnections?: number } = {}) {
+async function fixture(options: { firstUnavailable?: boolean; reject?: boolean; known?: boolean; partial?: boolean; idle?: boolean; activityRoute?: boolean; maxAttempts?: number; maxConnections?: number } = {}) {
   const requests: http.IncomingHttpHeaders[] = [];
   const responses: http.ServerResponse[] = [];
   const activity = options.activityRoute ? productionActivityRoute() : undefined;
   const upstream = http.createServer((req, res) => {
     requests.push(req.headers);
     responses.push(res);
+    if (options.firstUnavailable && requests.length === 1) { res.writeHead(503); res.end(); return; }
     if (options.reject) { res.writeHead(403); res.end('denied'); return; }
     if (activity) { activity.serve(req, res); return; }
     res.writeHead(200, { 'content-type': 'text/event-stream' });
@@ -117,6 +118,23 @@ async function stream(port: number, path = '/_cds/api/branches/stream') {
     req.once('error', reject);
   });
 }
+
+it('分支流在首帧前重试时重签当前分支，浏览器凭据不进入只读通道', async () => {
+  vi.stubEnv('CDS_WIDGET_STATUS_KEY', 'k'.repeat(43));
+  const f = await fixture({ firstUnavailable: true });
+  await f.start();
+  const s = await stream(f.port, '/_cds/api/branches/stream?branch=owned');
+  try {
+    await vi.waitFor(() => expect(f.responses).toHaveLength(2));
+    expect(f.requests[0]['x-cds-widget-proof']).toBeTruthy();
+    expect(f.requests[0].authorization).toBeUndefined();
+    expect(f.requests[1]['x-cds-widget-proof']).toBeTruthy();
+    expect(f.requests[1]['x-cds-widget-proof']).not.toEqual(f.requests[0]['x-cds-widget-proof']);
+    expect(f.requests[1].authorization).toBeUndefined();
+  } finally {
+    s.res.destroy(); s.req.destroy(); vi.unstubAllEnvs();
+  }
+}, 5000);
 
 it('停机期间先明确未知，原端口恢复后重新鉴权并透传原终态，保留故障日志', async () => {
   const f = await fixture();

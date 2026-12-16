@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChevronUp, Hammer, Loader2, Play, RotateCcw, Save, ShieldCheck, SlidersHorizontal, TerminalSquare, Wrench } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { ContentLoading } from '@/components/skeletons/ContentLoading';
@@ -255,6 +255,9 @@ export function BranchServiceMaintenanceBar({
   }, [allIds, serviceList]);
 
   const [selectedId, setSelectedId] = useState<string>(focusProfileId || defaultId);
+  const barRef = useRef<HTMLElement | null>(null);
+  const syncTimerRef = useRef<number | null>(null);
+  const [justSynced, setJustSynced] = useState(false);
   const [overrideOpen, setOverrideOpen] = useState(false);
   const [confirmCleanRebuild, setConfirmCleanRebuild] = useState(false);
   const [confirmResetOverride, setConfirmResetOverride] = useState(false);
@@ -265,9 +268,24 @@ export function BranchServiceMaintenanceBar({
     lines: string[];
   } | null>(null);
 
+  useEffect(() => () => {
+    if (syncTimerRef.current !== null) {
+      window.clearTimeout(syncTimerRef.current);
+    }
+  }, []);
+
   useEffect(() => {
     if (!focusProfileId || !allIds.includes(focusProfileId)) return;
     setSelectedId(focusProfileId);
+    setJustSynced(true);
+    if (syncTimerRef.current !== null) {
+      window.clearTimeout(syncTimerRef.current);
+    }
+    syncTimerRef.current = window.setTimeout(() => {
+      syncTimerRef.current = null;
+      setJustSynced(false);
+    }, 1600);
+    barRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     onFocusConsumed?.();
   }, [allIds, focusProfileId, onFocusConsumed]);
 
@@ -527,7 +545,12 @@ export function BranchServiceMaintenanceBar({
 
   return (
     <section
-      className="mt-4 overflow-hidden rounded-lg border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-raised))]"
+      ref={barRef}
+      className={`mt-4 overflow-hidden rounded-lg border bg-[hsl(var(--surface-raised))] transition-shadow ${
+        justSynced
+          ? 'border-primary/50 ring-2 ring-primary/25'
+          : 'border-[hsl(var(--hairline))]'
+      }`}
       data-testid="service-maintenance-bar"
     >
       <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[hsl(var(--hairline))] px-4 py-3">

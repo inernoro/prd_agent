@@ -15,6 +15,24 @@ const docker = (...args) => {
   assert.equal(result.status, 0, result.stderr || String(result.error));
   return result.stdout.trim();
 };
+
+// Docker Hub 拉取失败时，CI 只接受官方 nginx:1.27-alpine 的同一份多架构清单。
+// 仅在准备镜像时切换来源。容器启动或转发断言失败时，保留原错误。
+function ciNginxImage() {
+  const digest = 'sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10';
+  const image = `docker.io/library/nginx@${digest}`;
+  const pull = spawnSync('docker', ['pull', image], { stdio: 'inherit', timeout: 45000 });
+  if (pull.status === 0) return image;
+  console.warn('Docker Hub 未能提供 Nginx 测试镜像，改从公共缓存拉取同一摘要。');
+  const mirror = `mirror.gcr.io/library/nginx@${digest}`;
+  docker('pull', mirror);
+  return mirror;
+}
+
+const nginxImage = dockerAvailable && process.env.GITHUB_ACTIONS === 'true'
+  ? ciNginxImage()
+  : 'nginx:1.27-alpine';
+
 const request = (port, uri, length, body) => new Promise((resolve, reject) => {
   let receivedContinue = false;
   const req = http.request({ hostname: '127.0.0.1', port, path: uri, method: 'POST', headers: {
@@ -48,7 +66,7 @@ server { listen 8082; location / {
 } }
 `);
       docker('run', '--rm', '-d', '--name', name, '-p', '127.0.0.1::80',
-        '-v', `${directory}/default.conf:/etc/nginx/conf.d/default.conf:ro`, 'nginx:1.27-alpine');
+        '-v', `${directory}/default.conf:/etc/nginx/conf.d/default.conf:ro`, nginxImage);
       const port = Number(docker('port', name, '80/tcp').split(':').at(-1));
       const uri = '/api/video-agent/projects/owned-project/import-scenes';
       const mib = 1024 * 1024;

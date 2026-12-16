@@ -23,6 +23,7 @@ import { refusePublicApiDocs } from './private-api-docs.js';
 import { ControlPlaneStreams, type WidgetStreamRecoveryOptions } from './control-plane-stream.js';
 import { isHostedSitePreviewRequest, omitHostedSitePreviewBody, redactHostedSitePreviewLog } from '../services/hosted-site-preview-log-policy.js';
 import { setCdsForwardedHost } from '../services/forwarded-host.js';
+import { widgetProof, widgetProofHeader } from './widget-proof.js';
 import zlib from 'node:zlib';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Socket } from 'node:net';
@@ -63,6 +64,8 @@ export interface ProxyHandlerOptions {
   masterPassthroughHost?: string;
   /** master daemon 的 admin REST 端口(默认 9900),`/_cds/api/*` 请求转发到此 */
   masterPassthroughPort?: number;
+  /** 本机独立身份进程。只接受公开的浮窗登录入口查询。 */
+  identityPanelPort?: number;
   /**
    * Unknown host fallback:当 route 表查不到 host(分支 building/error/stopped 等
    * 非 running 状态,publisher 不发布)时,转给 master 的 worker proxy 端口
@@ -151,6 +154,7 @@ interface ResolvedProxyOptions {
   waitingPageHtml: string;
   masterPassthroughHost: string;
   masterPassthroughPort: number;
+  identityPanelPort?: number;
   unknownHostFallbackHost: string | undefined;
   unknownHostFallbackPort: number | undefined;
   logger: ProxyHandlerOptions['logger'];
@@ -174,6 +178,7 @@ export class ProxyHandler {
       waitingPageHtml: opts.waitingPageHtml ?? DEFAULT_WAITING_HTML,
       masterPassthroughHost: opts.masterPassthroughHost ?? '127.0.0.1',
       masterPassthroughPort: opts.masterPassthroughPort ?? 9900,
+      identityPanelPort: opts.identityPanelPort,
       unknownHostFallbackHost: opts.unknownHostFallbackHost,
       unknownHostFallbackPort: opts.unknownHostFallbackPort,
       logger: opts.logger,
@@ -207,6 +212,7 @@ export class ProxyHandler {
     const sourceBranchId = route?.branchId;
     let outgoingPath = originalUrl;
     let extraHeaders: Record<string, string> | null = null;
+    let publicPanel = false;
 
     // /_cds/waiting-status — 预览等待页的轮询端点,由 master worker proxy 的
     // serveWaitingStatus 按 Host 解析分支后返回 JSON。**绝不能**走下面的 /_cds/
@@ -241,16 +247,21 @@ export class ProxyHandler {
     else if (originalUrl.startsWith('/_cds/')) {
       const sourceRoute = route;
       outgoingPath = originalUrl.slice(5); // strip "/_cds" → /api/branches/stream
+      publicPanel = !!this.opts.identityPanelPort && req.method === 'GET'
+        && /^\/api\/hosted-sso\/panel\/(?:status|start)(?:\?|$)/.test(outgoingPath);
+      const proof = sourceBranchId && req.method === 'GET' && sourceRoute?.weight && sourceRoute.host === host
+        ? widgetProof(host, sourceBranchId, outgoingPath) : undefined;
       extraHeaders = {
         'x-cds-internal': '1',
         'x-cds-source-host': host,
+        ...(proof ? { [widgetProofHeader]: proof } : {}),
         ...(sourceRoute?.branchId ? { 'x-cds-source-branch-id': sourceRoute.branchId } : {}),
       }; // 让 master 跳过外部 auth,同时保留预览来源上下文(本地变量,不 mutate req)
       const masterRoute: RouteRecord = {
         _id: 'master-passthrough',
         host: 'master', // 占位,不参与任何 vhost 比对
-        upstreamHost: this.opts.masterPassthroughHost,
-        upstreamPort: this.opts.masterPassthroughPort,
+        upstreamHost: publicPanel ? '127.0.0.1' : this.opts.masterPassthroughHost,
+        upstreamPort: publicPanel ? this.opts.identityPanelPort! : this.opts.masterPassthroughPort,
         weight: 100,
         // 故意不设 branchId / branchName → widget injection 自动跳过(master REST 不该被注入)
       };
@@ -433,7 +444,14 @@ export class ProxyHandler {
     for (const key of ['connection', 'proxy-connection', 'keep-alive', 'te', 'trailer', 'upgrade']) {
       delete fwdHeaders[key];
     }
+    delete fwdHeaders[widgetProofHeader];
+    delete fwdHeaders['x-cds-version-dispatch'];
     if (extraHeaders) {
+      delete fwdHeaders['x-cds-source-project-id'];
+      delete fwdHeaders['x-cds-source-branch-id'];
+      if (publicPanel || extraHeaders[widgetProofHeader]) {
+        for (const name of ['authorization', 'cookie', 'x-ai-access-key', 'ai-access-key', 'x-cds-ai-token', 'x-cds-token']) delete fwdHeaders[name];
+      }
       for (const [k, v] of Object.entries(extraHeaders)) fwdHeaders[k] = v;
     }
     fwdHeaders['x-cds-request-id'] = requestId;
@@ -472,7 +490,13 @@ export class ProxyHandler {
       let failed = false;
       return this.widgetStreams.serve(req, res, {
         host: upstreamHost, port: upstreamPort, path: outgoingPath,
-        headers: { ...fwdHeaders, 'accept-encoding': 'identity' }, agent: this.agent,
+        headers: () => {
+          // First-frame recovery can consume the entire proof lifetime.
+          if (extraHeaders?.[widgetProofHeader]) {
+            fwdHeaders[widgetProofHeader] = widgetProof(host, sourceBranchId, outgoingPath) ?? '';
+          }
+          return { ...fwdHeaders, 'accept-encoding': 'identity' };
+        }, agent: this.agent,
         unavailable: code => {
           failed = true;
           this.stats.record(host, 503, Date.now() - t0);

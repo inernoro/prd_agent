@@ -9,6 +9,21 @@ const A = 'a'.repeat(40), B = 'b'.repeat(40);
 const branch = (extra = {}) => ({ id: 'lab-main', projectId: 'lab', status: 'running', githubCommitSha: B, ciTargetSha: B, ciImageStatus: 'failed', currentVersionId: 'vA', services: { web: { profileId: 'web', status: 'running', deployedImage: `ghcr.io/test/lab:sha-${A}` } }, ...extra }) as unknown as BranchEntry;
 const version = { id: 'vA', projectId: 'lab', branchId: 'lab-main', commitSha: A, profiles: [{ profileId: 'web', artifactImage: 'managed:immutable-A' }] } as DeploymentVersion;
 describe('运行版本只由真实产物证明', () => {
+  it('静态部署读取实际导出记录的提交，拒绝与运行身份不符的旧记录', () => {
+    const image = 'sha256:' + '1'.repeat(64);
+    const site = { id: 'static:one', projectId: 'lab', branchId: 'lab-main', serviceName: 'live', profileId: 'web', image, revision: A };
+    const serve = (patch = {}) => branch({ services: { web: { profileId: 'web', runtimeKind: 'static', status: 'running',
+      containerName: 'live', containerId: site.id, deployedImage: image, staticWeb: { ...site, ...patch } } } });
+    expect(runningCommitSha(serve())).toBe(A);
+    expect(confirmedRunningRevisionSha(serve())).toBe(A);
+    for (const patch of [{ id: 'static:other' }, { image: '' }, { projectId: 'other' }, { branchId: 'other' },
+      { profileId: 'other' }, { serviceName: 'old' }, { revision: A.slice(0, 7) }]) {
+      const stale = serve(patch);
+      stale.services.web.sourceCommitSha = B;
+      expect(runningCommitSha(stale)).toBeUndefined();
+      expect(confirmedRunningRevisionSha(stale)).toBeUndefined();
+    }
+  });
   it('全部服务复用旧提交时须先证明文件树相同，并持续核对部署清单', async () => {
     const root = mkdtempSync(join(tmpdir(), 'cds-version-'));
     const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=Test', '-c',
