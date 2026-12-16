@@ -24,6 +24,7 @@ public sealed class QuickCreationBrowserPlaybackTests
             const previous={},next={},seek={};
             let clock=0;
             const audio={
+              paused:true,
               get currentTime(){return clock;},
               set currentTime(v){clock=Math.trunc(v*1e6)/1e6;}
             };
@@ -34,8 +35,18 @@ public sealed class QuickCreationBrowserPlaybackTests
         {
             player.Execute($"{button}.onclick()");
             Assert.Equal(scene, player.Evaluate("sceneAt(audio.currentTime)").AsNumber());
+            Assert.Equal(scene > 0 ? scene : -1, player.Evaluate("pausedScene").AsNumber());
         }
         Assert.Equal(0, player.Evaluate("audio.currentTime").AsNumber());
+
+        player.Execute("next.onclick()");
+        Assert.InRange(player.Evaluate("audio.currentTime").AsNumber(), 4.64970834, 4.650709);
+        Assert.Equal(1.5, player.Evaluate("stillOffset(pausedScene)").AsNumber());
+        player.Execute("seek.value=4.8;seek.oninput()");
+        Assert.Equal(-1, player.Evaluate("pausedScene").AsNumber());
+        Assert.Equal(4.8, player.Evaluate("audio.currentTime").AsNumber());
+        player.Execute("audio.paused=false;next.onclick()");
+        Assert.Equal(-1, player.Evaluate("pausedScene").AsNumber());
     }
 
     [Fact]

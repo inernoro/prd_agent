@@ -308,6 +308,8 @@ internal static class QuickCreationBrowserPlayback
         const end=film.scenes.map((s,i)=>i===0?s.durationSec:0);
         for(let i=1;i<end.length;i++)end[i]=end[i-1]+film.scenes[i].durationSec;
         const sceneAt=time=>{const index=end.findIndex(value=>time<value);return index<0?end.length-1:index;};
+        const stillOffset=i=>Math.min(1.5,film.scenes[i].durationSec*0.6);
+        let pausedScene=-1;
         async function getScene(i){
           if(!modules.has(i)){
             const code=Uint8Array.from(atob(film.scenes[i].code),v=>v.charCodeAt(0));
@@ -316,11 +318,12 @@ internal static class QuickCreationBrowserPlayback
           }
           return modules.get(i);
         }
-        async function draw(time,subtitles){
+        async function draw(time,subtitles,stillScene=-1){
           const t=Math.max(0,Math.min(time,duration));const i=sceneAt(t);
           const module=await getScene(i);
           if(activeScene!==i){await module.prepare(canvas);activeScene=i;}
-          const local=t-(i?end[i-1]:0);
+          // 暂停换幕时避开转场白帧。只替换画布预览，配音、字幕、进度和导出仍用原时间。
+          const local=i===stillScene?stillOffset(i):t-(i?end[i-1]:0);
           const anchors=film.scenes[i].timeMap;
           let frameTime=local;
           if(anchors?.length){
@@ -341,7 +344,7 @@ internal static class QuickCreationBrowserPlayback
           rendering=true;
           try{
             if(started||cover.hidden){
-              previewFrame=draw(started?audio.currentTime:film.openingCover?0:Math.min(1.5,end[0]*0.6),started&&showCaptions);
+              previewFrame=draw(started?audio.currentTime:film.openingCover?0:stillOffset(0),started&&showCaptions,pausedScene);
               await previewFrame;
             }
           }catch{status.textContent='这一幕暂时无法显示';audio.pause();}
@@ -380,16 +383,17 @@ internal static class QuickCreationBrowserPlayback
           seek.setAttribute('aria-valuetext',clock(audio.currentTime));
           elapsed.textContent=(audio.ended?durationLabel:clock(audio.currentTime))+' / '+durationLabel;
         }
-        audio.addEventListener('play',()=>{started=true;updateControls();cancelAnimationFrame(raf);paint();});
+        audio.addEventListener('play',()=>{pausedScene=-1;started=true;updateControls();cancelAnimationFrame(raf);paint();});
         audio.addEventListener('pause',()=>{updateControls();cancelAnimationFrame(raf);});
         audio.addEventListener('ended',updateControls);
         audio.addEventListener('timeupdate',updateControls);
         audio.addEventListener('seeked',()=>{updateControls();paint();});
         audio.addEventListener('error',()=>{status.textContent='配音暂时无法播放';});
-        seek.oninput=()=>{audio.currentTime=Number(seek.value);};
+        seek.oninput=()=>{pausedScene=-1;audio.currentTime=Number(seek.value);};
         // 音频时钟会截去小数微秒。跳到幕内最多 1 毫秒，防止暂停时仍停在前一幕。
         function seekScene(index){
           if(index<0||index>=end.length)return;
+          pausedScene=audio.paused&&index>0?index:-1;
           const start=index===0?0:end[index-1];
           audio.currentTime=index===0?0:start+Math.min(0.001,(end[index]-start)/2);
         }
