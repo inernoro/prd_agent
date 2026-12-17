@@ -292,5 +292,29 @@ describe('结构化任务 → 既有归档 → 绑定：真实 HTTP 闭环', () 
       sourceId: task.id, verdict: source.verdict, tier: 'L1',
     });
     expect(nonDesignHtml.status).toBe(422);
+
+    // Short locked task commit accepts full 40-char report commitSha matching that prefix
+    const shortCommit = 'a1b2c3d4';
+    const fullCommit = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678';
+    const shortTask = await tasks.createDesignTask({
+      projectId: 'p1', designId: 'DSN-SHORT1', designVersion: 1, runId: 'RUN-SHORT1', upgradeId: 'upg-s1',
+      commit: shortCommit, scope: 'all', title: '短提交前缀匹配验证', actorId: 'asker-1',
+      cases: [{
+        caseId: 'human/A-02/desktop-light', wayId: 'human', title: '视觉核查', module: '设计', criticality: 'normal',
+        environments: ['cds'], breadcrumb: ['设计'], entryPath: '/design', preconditions: [], inputs: [],
+        steps: [{ id: 's1', action: '查看', expected: '正常' }],
+        assertions: [{ id: 'review', type: 'review', description: '人工判定' }],
+        evidenceRequired: true, cleanup: 'not-required', cleanupInstructions: '', owner: 'asker-1',
+      }],
+    });
+    const fullShaReport = await request('POST', '/api/reports', {
+      title: '完整SHA报告', format: 'html', content: validHtml, projectId: 'p1',
+      sourceId: shortTask.id, commitSha: fullCommit, verdict: 'conditional', tier: 'L1',
+    });
+    expect(fullShaReport.status).toBe(201);
+    const boundShort = await request('POST', `/api/acceptance/tasks/${shortTask.id}/bind-report`, {
+      reportId: fullShaReport.body.report.id,
+    });
+    expect(boundShort.status).toBe(200);
   });
 });

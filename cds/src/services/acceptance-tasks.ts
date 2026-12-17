@@ -771,7 +771,14 @@ export class AcceptanceTaskService {
       if (isDesignHtmlReport) {
         const expectedCommit = t.commit?.toLowerCase();
         const actualCommit = report.commitSha?.toLowerCase();
-        if (expectedCommit && actualCommit && actualCommit !== expectedCommit && !expectedCommit.startsWith(actualCommit)) {
+        const bidirectionalPrefixMatch = Boolean(
+          expectedCommit
+          && actualCommit
+          && expectedCommit.length >= 7
+          && actualCommit.length >= 7
+          && (expectedCommit.startsWith(actualCommit) || actualCommit.startsWith(expectedCommit)),
+        );
+        if (expectedCommit && actualCommit && actualCommit !== expectedCommit && !bidirectionalPrefixMatch) {
           reject('report_mismatch', '报告提交 SHA 与本轮设计验收锁定提交不一致', 409);
         }
         return { report: structuredClone(report), isDesignHtmlReport: true as const };

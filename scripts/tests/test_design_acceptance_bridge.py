@@ -199,6 +199,29 @@ class MarksAndPayloadTests(unittest.TestCase):
         )
         self.assertNotEqual(failed_sub["evidence"][0]["text"], "flow-matched")
 
+        # Real non-sentinel equal string assertion MUST require measured actualText instead of copying expected
+        regress_case = {
+            "caseId": "regress/R-01",
+            "wayId": "regress",
+            "title": "订单状态文本校验",
+            "assertions": [{"id": "observed", "type": "equal", "expected": "订单状态：已支付"}],
+        }
+        regress_entry_no_obs = {
+            "name": "01-flow",
+            "caseId": "regress/R-01",
+            "caption": "检查订单详情页状态文本",
+            "automatedStatus": "通过",
+            "marks": [{"x": 0.1, "y": 0.1, "w": 0.2, "h": 0.2}],
+        }
+        with self.assertRaises(bridge.DesignAcceptanceError) as missing_obs_ctx:
+            bridge.build_case_submission(
+                regress_case,
+                [regress_entry_no_obs],
+                locked_commit=commit,
+                asset_urls=asset_urls,
+            )
+        self.assertEqual(missing_obs_ctx.exception.code, "missing_observation")
+
         # Review case (human/*) requires image + marks and must NOT include passed/verdict
         human_case = {
             "caseId": "human/A-02/desktop-light",

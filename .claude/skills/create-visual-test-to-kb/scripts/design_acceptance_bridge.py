@@ -466,12 +466,18 @@ def build_case_submission(
                         text_val = f"failed: {warnings[0] if warnings else (entry.get('failureReason') or caption)}"
                 elif auto_failed:
                     text_val = f"failed: {warnings[0] if warnings else (entry.get('failureReason') or caption)}"
-                elif entry.get("automatedStatus") == "通过" and entry.get("manualStatus") != "不通过":
-                    text_val = str(expected)
+                elif (
+                    str(expected) == "flow-matched"
+                    and entry.get("automatedStatus") == "通过"
+                    and entry.get("manualStatus") != "不通过"
+                ):
+                    # 仅针对 CDS 内置 handoffPlan 流程哨兵协议词 'flow-matched' 允许由自动流程通过态映射；
+                    # 其余真实文本 equal 断言必须由取证方提供实测 actualText，严格恪守答判分离。
+                    text_val = "flow-matched"
                 else:
                     raise DesignAcceptanceError(
                         "missing_observation",
-                        f"检查项 {cid}/{aid} 未提供 actualText 且无明确通过实测。",
+                        f"检查项 {cid}/{aid} 未提供实测 actualText（禁止将预期值直接抄作实测结果）。",
                     )
                 item["text"] = text_val[:8000]
             evidence.append(item)

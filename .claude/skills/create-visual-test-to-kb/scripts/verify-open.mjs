@@ -465,19 +465,30 @@ try {
             ? (process.env.CDS_PYTHON || process.env.PYTHON || 'python')
             : (process.env.CDS_PYTHON || process.env.PYTHON || 'python3');
           let leaseAction = 'completed';
+          let currentTaskStatus = '';
           try {
-            execFileSync(pyBin, [cliPath, 'acceptance', 'complete', taskId], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
-          } catch (completeErr) {
-            const msg = String(completeErr?.stderr || completeErr?.stdout || completeErr?.message || '');
-            if (msg.includes('questions_pending') || msg.includes('缺少') || msg.includes('task_not_running')) {
-              try {
-                execFileSync(pyBin, [cliPath, 'acceptance', 'release', taskId], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
-                leaseAction = 'released';
-              } catch {
-                leaseAction = 'skipped';
+            const getRaw = execFileSync(pyBin, [cliPath, 'acceptance', 'get', taskId], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+            const parsedTask = JSON.parse(getRaw || '{}');
+            const taskObj = parsedTask?.task || parsedTask?.data?.task || parsedTask || {};
+            currentTaskStatus = String(taskObj.status || '').trim().toLowerCase();
+          } catch {}
+          if (currentTaskStatus === 'completed' || currentTaskStatus === 'cancelled') {
+            leaseAction = `already-${currentTaskStatus}`;
+          } else {
+            try {
+              execFileSync(pyBin, [cliPath, 'acceptance', 'complete', taskId], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+            } catch (completeErr) {
+              const msg = String(completeErr?.stderr || completeErr?.stdout || completeErr?.message || '');
+              if (msg.includes('questions_pending') || msg.includes('缺少') || msg.includes('task_not_running') || msg.includes('没有可用的领取票据')) {
+                try {
+                  execFileSync(pyBin, [cliPath, 'acceptance', 'release', taskId], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+                  leaseAction = 'released';
+                } catch {
+                  leaseAction = 'skipped';
+                }
+              } else {
+                throw completeErr;
               }
-            } else {
-              throw completeErr;
             }
           }
           execFileSync(pyBin, [cliPath, 'acceptance', 'bind-report', taskId, '--report', reportId], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });

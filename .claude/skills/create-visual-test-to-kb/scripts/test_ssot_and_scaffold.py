@@ -372,6 +372,76 @@ class ScaffoldReportMdTests(unittest.TestCase):
             self.assertEqual({"total": 2, "P0": 1, "P1": 0, "P2": 1}, ssot_data["defects"])
             self.assertEqual(1, ssot_data["scopeGaps"])
 
+    def test_not_run_manual_failure_and_p2_failure_evidence_preserve_ssot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir, manifest = self._make_shots_dir(Path(tmp))
+            # 1) status='not-run' 必须识别为待执行并推导为 conditional，自动生成执行覆盖账本，不得误计为通过
+            not_run_mani = [dict(m) for m in manifest]
+            not_run_mani[1] = {**not_run_mani[1], "status": "not-run"}
+            nr_md, nr_meta = scaffold_report_md.build_scaffold_markdown(
+                manifest=not_run_mani,
+                target="任务看板部分待执行验收",
+                url="https://example.test/board",
+            )
+            self.assertEqual("conditional", nr_meta["verdict"])
+            self.assertEqual(1, nr_meta["idleChecks"])
+            self.assertEqual(2, nr_meta["passedChecks"])
+            self.assertIn("## 执行覆盖账本", nr_md)
+            nr_args = SimpleNamespace(target="任务看板部分待执行验收", tier="L1", verdict="conditional", report_version="v0.9")
+            cfg = {"screenshot": {"outDir": str(out_dir)}, "report": {"localOutDir": str(out_dir)}}
+            self.assertEqual([], archive_report.validate_inputs(nr_args, nr_md, not_run_mani, cfg=cfg))
+
+            # 2) manualStatus='不通过' 且 automatedStatus='通过' 必须在骨架与 HTML 账本中一致判为未通过
+            manual_fail_mani = [dict(m) for m in manifest]
+            manual_fail_mani[0] = {**manual_fail_mani[0], "automatedStatus": "通过", "manualStatus": "不通过"}
+            mf_md, mf_meta = scaffold_report_md.build_scaffold_markdown(
+                manifest=manual_fail_mani,
+                target="人工视觉复核未通过验收",
+                url="https://example.test/board",
+            )
+            self.assertEqual("fail", mf_meta["verdict"])
+            self.assertEqual(1, mf_meta["failedChecks"])
+            mf_html = archive_report.build_interactive_html("人工视觉复核", "fail", _compile_md(mf_md, manual_fail_mani), manual_fail_mani)
+            mf_ssot = json.loads(re.search(r'<script type="application/json" id="report-ssot-summary">([^<]+)</script>', mf_html).group(1))
+            self.assertEqual(1, mf_ssot["failedChecks"])
+
+            # 3) failureEvidence=True 且 failureSeverity='P2' 不得被升级为合成 P1 阻断项；pass 导语遇到 idle 不谎称全部通过
+            p2_ev_mani = [dict(m) for m in manifest]
+            p2_ev_mani[2] = {
+                **p2_ev_mani[2],
+                "failureEvidence": True,
+                "failureSeverity": "P2",
+                "failureReason": "窄屏辅助说明换两行但主按钮可正常点击",
+            }
+            p2_md, p2_meta = scaffold_report_md.build_scaffold_markdown(
+                manifest=p2_ev_mani,
+                target="非阻断P2证据分级核验",
+                url="https://example.test/board",
+            )
+            self.assertEqual("conditional", p2_meta["verdict"])
+            self.assertEqual(0, p2_meta["failedChecks"])
+            self.assertEqual({"total": 1, "P0": 0, "P1": 0, "P2": 1, "P3": 0}, p2_meta["defects"])
+            p2_html = archive_report.build_interactive_html("非阻断P2证据", "conditional", _compile_md(p2_md, p2_ev_mani), p2_ev_mani)
+            p2_ssot = json.loads(re.search(r'<script type="application/json" id="report-ssot-summary">([^<]+)</script>', p2_html).group(1))
+            self.assertEqual(0, p2_ssot["failedChecks"])
+            self.assertEqual(0, p2_ssot["defects"]["P1"])
+            self.assertEqual(1, p2_ssot["defects"]["P2"])
+
+            idle_pass_ssot = design_ledger_view.compute_report_ssot(
+                verdict="pass",
+                markdown_content="",
+                manifest=not_run_mani,
+                figure_srcs={f"fig-{m['name']}": f"https://assets.example.test/{m['name']}.png" for m in not_run_mani},
+                video_chapters=None,
+                problem_items=[],
+                row_gap_count=0,
+                figure_key_fn=archive_report._figure_key,
+                figure_anchor_fn=archive_report._figure_anchor,
+                evidence_caption_fn=archive_report._evidence_caption,
+            )
+            self.assertNotIn("全部通过", idle_pass_ssot["plain_lead"])
+            self.assertIn("待执行 1 项", idle_pass_ssot["plain_lead"])
+
 
 if __name__ == "__main__":
     unittest.main()

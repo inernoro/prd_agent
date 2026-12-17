@@ -645,16 +645,30 @@ def compute_report_ssot(
         top_prob = linked_probs[0] if linked_probs else None
         sev = str((top_prob or {}).get("severity") or "").upper()
         raw_status = str(shot.get("status") or "").strip().lower()
+        manual_status = str(shot.get("manualStatus") or "").strip().lower()
         auto_status = str(shot.get("automatedStatus") or "").strip()
+        fail_sev = str(shot.get("failureSeverity") or "").strip().upper()
         warn_texts = " ".join(str(w) for w in (shot.get("warnings") or []))
         has_blocking_warn = bool(re.search(r"\bP[01]\b|阻断|500|未捕获", warn_texts, re.I))
+        idle_tokens = {"未执行", "not-run", "idle", "pending"}
+        fail_tokens = {"不通过", "fail", "failed"}
+        non_blocking_fe = bool(
+            shot.get("failureEvidence")
+            and (fail_sev in {"P2", "P3"} or (not fail_sev and sev in {"P2", "P3"}))
+            and sev not in {"P0", "P1"}
+            and raw_status not in fail_tokens
+            and manual_status not in fail_tokens
+            and auto_status != "不通过"
+            and not has_blocking_warn
+        )
 
-        if raw_status in {"未执行", "not-run", "idle", "pending"}:
+        if raw_status in idle_tokens or manual_status in idle_tokens:
             state = "idle"
         elif (
             sev in {"P0", "P1"}
-            or shot.get("failureEvidence")
-            or raw_status in {"不通过", "fail", "failed"}
+            or (shot.get("failureEvidence") and not non_blocking_fe)
+            or raw_status in fail_tokens
+            or manual_status in fail_tokens
             or auto_status == "不通过"
             or has_blocking_warn
         ):
@@ -662,7 +676,7 @@ def compute_report_ssot(
         else:
             state = "passed"
 
-        risk_badge = "P2 风险" if (state == "passed" and (sev == "P2" or (shot.get("warnings") and not has_blocking_warn))) else ""
+        risk_badge = "P2 风险" if (state == "passed" and (sev == "P2" or fail_sev == "P2" or (shot.get("warnings") and not has_blocking_warn))) else ""
 
         is_mobile = bool(shot.get("isMobile") or shot.get("viewportClass") == "mobile")
         vp_obj = shot.get("viewport") or {}
@@ -854,11 +868,18 @@ def compute_report_ssot(
             "核心主链路可用，请确认风险与未覆盖边界后有条件放行。"
         )
     else:
-        plain_lead = (
-            f"本轮实走核验共 {total} 项检查全部通过（{passed_cnt}/{total}），阻断与严重缺陷 0 个"
-            + (f"，另附范围边界说明 {gap_count} 项" if gap_count else "")
-            + f"，配齐 {len(manifest)} 张实拍标注截图证据，可正常放行。"
-        )
+        if idle_cnt > 0:
+            plain_lead = (
+                f"本轮实走核验共 {total} 项检查（已通过 {passed_cnt} 项、待执行 {idle_cnt} 项），阻断与严重缺陷 0 个"
+                + (f"，另附范围边界说明 {gap_count} 项" if gap_count else "")
+                + f"，配齐 {len(manifest)} 张实拍标注截图证据。"
+            )
+        else:
+            plain_lead = (
+                f"本轮实走核验共 {total} 项检查全部通过（{passed_cnt}/{total}），阻断与严重缺陷 0 个"
+                + (f"，另附范围边界说明 {gap_count} 项" if gap_count else "")
+                + f"，配齐 {len(manifest)} 张实拍标注截图证据，可正常放行。"
+            )
 
     ssot = {
         "verdict": verdict,

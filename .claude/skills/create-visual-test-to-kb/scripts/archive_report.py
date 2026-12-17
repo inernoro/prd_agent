@@ -2121,13 +2121,18 @@ def _collect_problem_items(markdown, manifest):
             add(_severity_from_text(warning), f"{label} · {cap}", warning, anchor)
         raw_st = str(shot.get("status") or "").strip().lower()
         auto_st = str(shot.get("automatedStatus") or "").strip()
+        manual_st = str(shot.get("manualStatus") or "").strip().lower()
+        shot_fail_sev = str(shot.get("failureSeverity") or "").strip().upper()
+        has_existing_anchor_prob = any((s, anchor) in seen_anchor_severity for s in ("P0", "P1", "P2", "P3"))
         if (
             shot.get("failureEvidence")
             or raw_st in {"不通过", "fail", "failed"}
+            or manual_st in {"不通过", "fail", "failed"}
             or auto_st == "不通过"
-        ) and (("P0", anchor) not in seen_anchor_severity and ("P1", anchor) not in seen_anchor_severity):
+        ) and not has_existing_anchor_prob:
+            synth_sev = shot_fail_sev if shot_fail_sev in {"P0", "P1", "P2", "P3"} else "P1"
             fail_detail = str(shot.get("failureReason") or shot.get("actualText") or "实走检出失败证据，详见标注截图").strip()
-            add("P1", f"{label} · {cap}", fail_detail, anchor, "P1")
+            add(synth_sev, f"{label} · {cap}", fail_detail, anchor, synth_sev)
 
     order = {"P0": 0, "P1": 1, "P2": 2, "P3": 3}
     return sorted(items, key=lambda it: order.get(it["severity"], 9))

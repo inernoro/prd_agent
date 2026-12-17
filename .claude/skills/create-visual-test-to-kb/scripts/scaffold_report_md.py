@@ -107,11 +107,18 @@ def build_scaffold_markdown(
         link = f"[图{num}](#{anchor})" if anchor else f"图{num}"
         raw_st = str(shot.get("status") or "").strip().lower()
         auto_st = str(shot.get("automatedStatus") or "").strip()
+        manual_st = str(shot.get("manualStatus") or "").strip().lower()
+        fail_sev = str(shot.get("failureSeverity") or "").strip().upper()
         warn_list = [str(w).strip() for w in (shot.get("warnings") or []) if str(w).strip()]
         has_block_warn = any(re.search(r"\bP[01]\b|阻断|500|未捕获", w, re.I) for w in warn_list)
-        is_failed = bool(
-            shot.get("failureEvidence")
-            or raw_st in {"不通过", "fail", "failed"}
+        idle_tokens = {"未执行", "not-run", "idle", "pending"}
+        fail_tokens = {"不通过", "fail", "failed"}
+        is_idle = raw_st in idle_tokens or manual_st in idle_tokens
+        is_non_blocking_evidence = fail_sev in {"P2", "P3"} and raw_st not in fail_tokens and manual_st not in fail_tokens and auto_st != "不通过" and not has_block_warn
+        is_failed = (not is_idle) and bool(
+            (shot.get("failureEvidence") and not is_non_blocking_evidence)
+            or raw_st in fail_tokens
+            or manual_st in fail_tokens
             or auto_st == "不通过"
             or has_block_warn
         )
@@ -125,6 +132,7 @@ def build_scaffold_markdown(
             "caption": caption,
             "shot": shot,
             "warnings": warn_list,
+            "isIdle": is_idle,
             "isFailed": is_failed,
             "isMobile": _is_real_mobile_shot(shot),
         }
@@ -189,13 +197,17 @@ def build_scaffold_markdown(
                 }
             )
             covered_failed_shots.add(rec["name"])
-        elif not rec["isFailed"] and rec["warnings"] and rec["name"] not in covered_failed_shots:
+        elif not rec["isFailed"] and not rec["isIdle"] and (rec["warnings"] or (rec["shot"].get("failureEvidence") and str(rec["shot"].get("failureSeverity") or "").upper() in {"P2", "P3"})) and rec["name"] not in covered_failed_shots:
+            sev_non_block = str(rec["shot"].get("failureSeverity") or "P2").upper()
+            if sev_non_block not in {"P2", "P3"}:
+                sev_non_block = "P2"
+            detail_non_block = "；".join(rec["warnings"]) if rec["warnings"] else str(rec["shot"].get("failureReason") or "实走检出非阻断细节风险")
             defects.append(
                 {
                     "id": f"D{len(defects) + 1:02d}",
-                    "severity": "P2",
+                    "severity": sev_non_block,
                     "page": rec["caption"][:40],
-                    "detail": "；".join(rec["warnings"]),
+                    "detail": detail_non_block,
                     "evidence": rec["link"],
                 }
             )
@@ -234,27 +246,32 @@ def build_scaffold_markdown(
     defect_total = p0_cnt + p1_cnt + p2_cnt
     gap_cnt = len(gaps)
     total_checks = len(shot_records)
+    idle_checks = sum(1 for r in shot_records if r["isIdle"])
     failed_checks = sum(1 for r in shot_records if r["isFailed"])
-    passed_checks = total_checks - failed_checks
+    passed_checks = total_checks - failed_checks - idle_checks
 
     if requested_verdict == "auto":
         if p0_cnt > 0 or p1_cnt > 0 or failed_checks > 0:
             verdict = "fail"
-        elif p2_cnt > 0 or gap_cnt > 0:
+        elif p2_cnt > 0 or gap_cnt > 0 or idle_checks > 0:
             verdict = "conditional"
         else:
             verdict = "pass"
     else:
         verdict = requested_verdict
-        if verdict == "pass" and (p0_cnt > 0 or p1_cnt > 0 or failed_checks > 0):
+        if verdict == "pass" and (p0_cnt > 0 or p1_cnt > 0 or failed_checks > 0 or idle_checks > 0):
             raise ValueError(
-                f"SSOT 门禁拦截：当前存在阻断/严重未通过项（P0={p0_cnt}, P1={p1_cnt}, 失败步骤={failed_checks}），禁止将 Verdict 设为 pass"
+                f"SSOT 门禁拦截：当前存在未通过或未执行项（P0={p0_cnt}, P1={p1_cnt}, 失败步骤={failed_checks}, 未执行步骤={idle_checks}），禁止将 Verdict 设为 pass"
             )
         if verdict == "fail" and failed_checks == 0 and p0_cnt == 0 and p1_cnt == 0:
             # 显式指定 fail 时将最后一步标为未通过并补一条 P1 说明，确保整份报告数字自洽
-            shot_records[-1]["isFailed"] = True
+            target_rec = shot_records[-1]
+            if target_rec["isIdle"]:
+                target_rec["isIdle"] = False
+                idle_checks -= 1
+            target_rec["isFailed"] = True
             failed_checks = 1
-            passed_checks = total_checks - 1
+            passed_checks = total_checks - failed_checks - idle_checks
             p1_cnt += 1
             defect_total = p0_cnt + p1_cnt + p2_cnt
             defects.append(
@@ -314,12 +331,14 @@ def build_scaffold_markdown(
     elif verdict == "conditional":
         plain_usable = (
             "可以正常使用，已测核心流程均跑通（另有轻微体验细节或外部环境边界待确认）"
-            if failed_checks == 0
+            if (failed_checks == 0 and idle_checks == 0 and passed_checks > 0)
             else "这次没测出来，不能保证"
         )
         risk_names = "、".join(f"「{d['page']}（P2）」" for d in defects if d["severity"] == "P2")[:56]
         gap_names = "、".join(f"「{g['item']}（{g['id']}）」" for g in gaps)[:56]
-        if p2_cnt > 0 and gap_cnt > 0:
+        if idle_checks > 0:
+            plain_decision = f"建议在具备条件后按执行覆盖账本补跑 {idle_checks} 项未执行检查，否则未执行范围无法提供线上质量保证"
+        elif p2_cnt > 0 and gap_cnt > 0:
             plain_decision = (
                 f"建议确认 {p2_cnt} 个一般体验细节（{risk_names}）与 {gap_cnt} 项未覆盖边界（{gap_names}）后带条件放行；"
                 "若不处理，界面保留轻微瑕疵且未覆盖通道需在目标环境补测"
@@ -332,11 +351,12 @@ def build_scaffold_markdown(
         plain_usable = "可以正常使用，走了一遍没发现问题"
         plain_decision = ar.PLAIN_NO_DECISION
 
-    plain_done = (
-        f"测完了，共核对 {total_checks} 项"
-        if gap_cnt == 0
-        else f"没测完，计划内 {total_checks} 项已全部实走查完，另有 {gap_cnt} 项受环境或迭代边界限制未覆盖"
-    )
+    if gap_cnt == 0 and idle_checks == 0:
+        plain_done = f"测完了，共核对 {total_checks} 项"
+    elif idle_checks > 0:
+        plain_done = f"没测完，计划 {total_checks} 项中已执行 {total_checks - idle_checks} 项，另有 {idle_checks} 项未执行需重跑" + (f"、{gap_cnt} 项边界未覆盖" if gap_cnt else "")
+    else:
+        plain_done = f"没测完，计划内 {total_checks} 项已全部实走查完，另有 {gap_cnt} 项受环境或迭代边界限制未覆盖"
     scope_line = yesterday_summary.strip() or f"围绕「{target}」实走核验 {total_checks} 个关键交互与画面节点"
 
     mobile_shots = [r for r in shot_records if r["isMobile"]]
@@ -369,12 +389,25 @@ def build_scaffold_markdown(
         "",
         f"- 被测页面地址：{url}",
         f"- 复现操作路径：{entry_steps.strip() or '打开被测页面地址 -> 按下方实走取证步骤依次操作并核对圈注区域'}",
-        f"- 算术唯一真源核对：共 {total_checks} 项检查 = 通过 {passed_checks} + 未通过 {failed_checks}；缺陷共 {defect_total} 个 = P0({p0_cnt}) + P1({p1_cnt}) + P2({p2_cnt})。",
+        f"- 算术唯一真源核对：共 {total_checks} 项检查 = 通过 {passed_checks} + 未通过 {failed_checks} + 待执行 {idle_checks}；缺陷共 {defect_total} 个 = P0({p0_cnt}) + P1({p1_cnt}) + P2({p2_cnt})。",
         "",
     ]
 
+    if idle_checks > 0:
+        executed_cnt = total_checks - idle_checks
+        lines.extend(
+            [
+                "## 执行覆盖账本",
+                "",
+                "| 环境 | 计划 | 已执行 | 通过 | 失败 | 未执行 | 阻塞类别 | 直接执行路径 | 关闭条件 |",
+                "|---|---:|---:|---:|---:|---:|---|---|---|",
+                f"| {url} | {total_checks} | {executed_cnt} | {passed_checks} | {failed_checks} | {idle_checks} | 待执行检查项未跑完 | 打开 {url} 按未执行步骤补齐实走取证并重跑归档 | 全部未执行项取得实测状态与标注截图证据 |",
+                "",
+            ]
+        )
+
     for s_idx, rec in enumerate(shot_records, start=1):
-        st_word = "未通过（检出问题）" if rec["isFailed"] else "通过"
+        st_word = "待执行" if rec["isIdle"] else ("未通过（检出问题）" if rec["isFailed"] else "通过")
         vp = rec["shot"].get("viewport") or {}
         vp_str = f"{vp.get('width', 390 if rec['isMobile'] else 1440)}x{vp.get('height', 844 if rec['isMobile'] else 900)}" if isinstance(vp, dict) else "1440x900"
         mode_tag = "移动端触控视口" if rec["isMobile"] else "桌面端视口"
@@ -407,7 +440,7 @@ def build_scaffold_markdown(
         ]
     )
     for s_idx, rec in enumerate(shot_records, start=1):
-        res_label = "未通过" if rec["isFailed"] else "已核验通过"
+        res_label = "未执行" if rec["isIdle"] else ("未通过" if rec["isFailed"] else "已核验通过")
         lines.append(f"| R{s_idx:02d} | {rec['caption']} | {res_label} | {rec['link']} |")
     lines.append("")
 
@@ -421,7 +454,7 @@ def build_scaffold_markdown(
     )
     for s_idx, rec in enumerate(shot_records, start=1):
         c_type = "移动端" if rec["isMobile"] else ("冒烟" if s_idx == 1 else "功能与视觉")
-        c_status = "fail" if rec["isFailed"] else "pass"
+        c_status = "not-run" if rec["isIdle"] else ("fail" if rec["isFailed"] else "pass")
         lines.append(f"| CASE-{s_idx:02d} | {c_type} | {rec['caption']} | {c_status} | {rec['link']} |")
     lines.append("")
 
@@ -497,7 +530,7 @@ def build_scaffold_markdown(
                 "| 影响维度 | 涉及范围 | 验证方式 | 结果 |",
                 "|---|---|---|---|",
                 f"| 桌面主交互与视觉层级 | {url}（1440x900） | 真人导航点击 + 圈注截图与录屏 | {'存在未通过项' if failed_checks else '通过'} |",
-                f"| 移动端响应式与溢出边界 | {url}（独立触控视口或边界豁免） | 独立触控上下文或产品边界核对 | {'已核验' if (mobile_shots or mobile_na_reason.strip()) else '待补测'} |",
+                f"| 移动端响应式与溢出边界 | {url}（独立触控视口或边界豁免） | 独立触控上下文或产品边界核对 | {'已核验' if (mobile_shots or mobile_na_reason.strip()) else '需补充复测'} |",
                 "",
                 "## 融合测试设计",
                 "",
@@ -548,6 +581,7 @@ def build_scaffold_markdown(
         "totalChecks": total_checks,
         "passedChecks": passed_checks,
         "failedChecks": failed_checks,
+        "idleChecks": idle_checks,
         "mobileShots": len(mobile_shots),
         "mobileReadyForL1": bool(mobile_shots or mobile_na_reason.strip()),
         "defects": {

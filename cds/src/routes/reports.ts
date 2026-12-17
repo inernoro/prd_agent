@@ -625,7 +625,12 @@ export function createReportsRouter(deps: ReportsRouterDeps): Router {
           } else {
             const expectedCommit = sourceTask.commit.toLowerCase();
             const actualCommit = resolvedCommitSha.toLowerCase();
-            if (actualCommit !== expectedCommit && !expectedCommit.startsWith(actualCommit)) {
+            const bidirectionalPrefixMatch = (
+              expectedCommit.length >= 7
+              && actualCommit.length >= 7
+              && (expectedCommit.startsWith(actualCommit) || actualCommit.startsWith(expectedCommit))
+            );
+            if (actualCommit !== expectedCommit && !bidirectionalPrefixMatch) {
               return res.status(422).json({ error: 'task_commit_mismatch', message: '报告提交 SHA 与该轮设计验收锁定提交不一致' });
             }
           }
