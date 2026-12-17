@@ -15,14 +15,15 @@ import { createCredentialSelfCheckRouter } from './routes/credential-self-check.
 import { createAuthLocalRouter } from './routes/auth-local.js';
 import { createHostedSsoRouter, protectHostedSsoControlBrowser } from './routes/hosted-sso.js';
 import { readAuthCookie, trustedAuthOrigin } from './routes/passkeys.js';
-import { clusterIdentityResolver } from './server.js';
+import { clusterAgentDiscovery, clusterIdentityResolver } from './server.js';
 import { AuthService } from './services/auth-service.js';
 import { ClusterIdentityService } from './services/cluster-identity.js';
 import { HostedSso } from './services/hosted-sso.js';
 import { IdentityQuorum, type IdentityView } from './services/identity-quorum.js';
 import { StateService } from './services/state.js';
 
-const GET = new Set(['/api/credentials/self-check', '/login', '/login.html', '/api/auth/public-status', '/api/auth/bootstrap-status',
+const DISCOVERY = '/api/cluster/identity/status';
+const GET = new Set([DISCOVERY, '/api/credentials/self-check', '/login', '/login.html', '/api/auth/public-status', '/api/auth/bootstrap-status',
   '/api/auth/sign-in-notice', '/api/auth/status', '/api/me', '/api/cluster/identity/login', '/api/hosted-sso/panel/status',
   '/api/hosted-sso/panel/session', '/api/hosted-sso/panel/start']);
 const POST = new Set(['/api/auth/login', '/api/auth/logout', '/api/cluster/identity/resolve',
@@ -130,7 +131,7 @@ export async function createIdentityReplica(quorum: IdentityQuorum, options: Rep
       return;
     }
     const oidc = req.path.startsWith('/api/hosted-sso/') || req.path.startsWith('/api/oidc/');
-    const grant = oidc || req.path === '/api/cluster/identity/resolve' || req.path === '/api/credentials/self-check';
+    const grant = oidc || req.path === DISCOVERY || req.path === '/api/cluster/identity/resolve' || req.path === '/api/credentials/self-check';
     void Promise.all([quorum.read(config, issuer.origin, grant || ready),
       oidc || ready ? publishedRoutes(options.routesFile) : []]).then(([view, routes]) => {
       if (ready) { res.sendStatus(204); return; }
@@ -148,6 +149,7 @@ export async function createIdentityReplica(quorum: IdentityQuorum, options: Rep
   app.use('/api', createCredentialSelfCheckRouter({ get stateService() { return current().state; } }));
   app.use('/api', createAuthLocalRouter({ authService: auth, cookieSecure: true, hostSessionCookies: true, bootstrapAllowed: false }));
   app.use('/api', createHostedSsoRouter({ auth, sso, state: empty, accepting: () => true, oidcStore: store.oidcArtifacts }));
+  app.get(DISCOVERY, clusterAgentDiscovery(cluster, () => current().state));
   app.post('/api/cluster/identity/resolve', clusterIdentityResolver({
     currentState: () => current().state, clusterIdentity: cluster, authService: auth, disabled: false,
     cookieSecure: true, hostSessionCookies: true, sessionTtlMs,
