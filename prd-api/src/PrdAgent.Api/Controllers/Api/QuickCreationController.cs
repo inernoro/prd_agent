@@ -1327,6 +1327,12 @@ public sealed partial class DesignArtifactsController
     {
         var input = run.QuickCreation!;
         var status = QuickStatus(run);
+        // 暂停、失败重试与确认试看都可能沿用原工程。只有已完成的试看才能证明用户确认过试看。
+        var trialApproved = includePrivate && (status is "queued" or "running") && !input.Trial
+            && input.BrowserFilm && input.Revision == null && run.ResumeFilmFromRunId is { } parentId
+            && await _db.DesignArtifactRuns.Find(QuickCreationScope() & Builders<DesignArtifactRun>.Filter.Where(row =>
+                row.Id == parentId && row.UserId == run.UserId && row.Status == RunStatuses.Done
+                && row.QuickCreation!.BrowserFilm && row.QuickCreation.Trial)).AnyAsync(ct);
         var attachments = includePrivate ? await _db.Attachments.Find(row => row.UploaderId == run.UserId
                 && input.AttachmentIds.Contains(row.AttachmentId)).ToListAsync(ct) : new List<Attachment>();
         var byId = attachments.ToDictionary(row => row.AttachmentId);
@@ -1341,7 +1347,7 @@ public sealed partial class DesignArtifactsController
             var bound = film && slots.Any(slot => slot.AbsoluteUri == run.CodeFilmRuntimeSlot);
             var capacity = film && !bound ? Math.Max(1, slots.Count) : 1;
             var f = Builders<DesignArtifactRun>.Filter;
-            var scope = f.Eq(row => row.DeploymentSlug, run.DeploymentSlug);
+            var scope = QuickQueuePeers(run);
             // 与 HostedSiteEditRunWorker 同步：网页和 PPT 共用一条队列，未配置视频槽时两类交替消费。
             var lane = film ? f.Eq(row => row.ArtifactType, DesignArtifactTypes.CodeFilm)
                 : f.Ne(row => row.ArtifactType, DesignArtifactTypes.CodeFilm);
@@ -1494,7 +1500,7 @@ public sealed partial class DesignArtifactsController
             {
                 scene = run.BrowserFilmCover?.Scene, revision = run.BrowserFilmCover?.ContentSha256,
             } : null,
-            trial = input.Trial || run.ResumeFilmFromRunId != null && input.BrowserFilm && input.Revision == null
+            trial = input.Trial || trialApproved
                 ? new { status = input.Trial ? status == "trial-ready" ? "ready" : "making" : "approved",
                     scenes = 2, seconds = run.QuickCreationNarrationMix?.DurationSec ?? run.QuickCreationMedia?.DurationSec,
                     restScenes = Math.Max(0, (input.PlannedScenes ?? 4) - 2),
@@ -1547,6 +1553,13 @@ public sealed partial class DesignArtifactsController
                 (int)(row.CompletedAt!.Value - row.ExecutionStartedAt!.Value).TotalSeconds));
             return QuickCreationDuration.EstimateWork(timings, input.TemplateId, film, trial, target);
         });
+    }
+
+    // 入队回执与后台领取可以同时发生。不能把已经被领取的自己当成占用执行位的上一条任务。
+    internal static FilterDefinition<DesignArtifactRun> QuickQueuePeers(DesignArtifactRun run)
+    {
+        var f = Builders<DesignArtifactRun>.Filter;
+        return f.Eq(row => row.DeploymentSlug, run.DeploymentSlug) & f.Ne(row => row.Id, run.Id);
     }
 
     // 第 N 个排队任务按最早腾出的执行位估算，不能每次轮询都把完整制作时长重新加一遍。

@@ -361,6 +361,60 @@ public sealed class DesignArtifactDeploymentIsolationTests : IAsyncLifetime
 
     private const string RetiredScope = "project-a::branch-a::revision::revision-retired";
 
+    private DesignArtifactsController QuickCreationController()
+    {
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["DesignRuntime:QuickCreation:Enabled"] = "true",
+        }).Build();
+        return WithUser(new DesignArtifactsController(
+            _db, _events, _queue, Mock.Of<IDesignArtifactProviderCatalog>(), Mock.Of<IDesignKnowledgeSnapshotResolver>(),
+            _gateway, new DesignArtifactCancellationCoordinator(_db, Lifecycle(), _events), config, Mock.Of<IHostedSiteService>()));
+    }
+
+    [DesignScopeMongoFact]
+    public async Task QuickCreationQueue_ClaimBetweenEnqueueAndReplyDoesNotPutTheRunBehindItself()
+    {
+        var submitted = Run("submitted", RunStatuses.Queued);
+        await InsertAsync(submitted, CurrentScope);
+        var receipt = await Read(submitted.Id);
+        await _db.DesignArtifactRuns.UpdateOneAsync(row => row.Id == submitted.Id,
+            Builders<DesignArtifactRun>.Update.Set(row => row.Status, RunStatuses.Running));
+        await InsertAsync(Run("other", RunStatuses.Running), CurrentScope);
+        await InsertAsync(Run("another-deployment", RunStatuses.Running), RetiredScope);
+        var peers = await _db.DesignArtifactRuns.Find(DesignArtifactsController.QuickQueuePeers(receipt))
+            .Project(row => row.Id).ToListAsync();
+        Assert.Equal("other", Assert.Single(peers));
+    }
+
+    [DesignScopeMongoTheory]
+    [InlineData(RunStatuses.Cancelled, false, false)]
+    [InlineData(RunStatuses.Error, false, false)]
+    [InlineData(RunStatuses.Done, false, false)]
+    [InlineData(RunStatuses.Done, true, true)]
+    public async Task QuickCreationResume_OnlyCompletedTrialCountsAsApproved(string parentStatus, bool trial, bool approved)
+    {
+        var parent = Run("original", parentStatus);
+        parent.ArtifactType = DesignArtifactTypes.CodeFilm;
+        parent.QuickCreation = new QuickCreationInput { BrowserFilm = true, Trial = trial, TemplateId = "sketchnote" };
+        var child = Run("resuming", RunStatuses.Queued);
+        child.Operation = DesignArtifactOperations.Generate;
+        child.ArtifactType = parent.ArtifactType;
+        child.Runtime = DesignArtifactRuntimes.OpenDesign;
+        child.RetryOfRunId = child.ResumeFilmFromRunId = parent.Id;
+        child.QuickCreation = parent.QuickCreation.ApproveTrial();
+        await InsertAsync(parent, CurrentScope);
+        await InsertAsync(child, CurrentScope);
+        var controller = QuickCreationController();
+        await using var services = new ServiceCollection().AddMemoryCache().BuildServiceProvider();
+        controller.HttpContext.RequestServices = services;
+        var response = Assert.IsType<OkObjectResult>(await controller.GetQuickCreationRun(child.Id, default));
+        var data = JsonSerializer.SerializeToElement(response.Value, new JsonSerializerOptions(JsonSerializerDefaults.Web)).GetProperty("data");
+        Assert.Equal(parent.Id, data.GetProperty("recoveryFromRunId").GetString());
+        if (approved) Assert.Equal("approved", data.GetProperty("trial").GetProperty("status").GetString());
+        else Assert.Equal(JsonValueKind.Null, data.GetProperty("trial").ValueKind);
+    }
+
     [DesignScopeMongoTheory]
     [InlineData(DesignArtifactTypes.CodeFilm, DesignArtifactTypes.WebPage)]
     [InlineData(DesignArtifactTypes.WebPage, DesignArtifactTypes.CodeFilm)]
@@ -379,13 +433,7 @@ public sealed class DesignArtifactDeploymentIsolationTests : IAsyncLifetime
         busy.ExecutionStartedAt = Now.AddMinutes(-1);
         await InsertAsync(busy, CurrentScope);
         await InsertAsync(run, CurrentScope);
-        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
-        {
-            ["DesignRuntime:QuickCreation:Enabled"] = "true",
-        }).Build();
-        var controller = WithUser(new DesignArtifactsController(
-            _db, _events, _queue, Mock.Of<IDesignArtifactProviderCatalog>(), Mock.Of<IDesignKnowledgeSnapshotResolver>(),
-            _gateway, new DesignArtifactCancellationCoordinator(_db, Lifecycle(), _events), config, Mock.Of<IHostedSiteService>()));
+        var controller = QuickCreationController();
         await using var services = new ServiceCollection().AddMemoryCache().BuildServiceProvider();
         controller.HttpContext.RequestServices = services;
         async Task<JsonElement> ReadPayload()
