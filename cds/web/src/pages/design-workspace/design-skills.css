@@ -179,6 +179,13 @@
 }
 .dw-dt-prompt-item > div { display: grid; gap: 0.25rem; min-width: 0; align-items: start; justify-items: start; }
 .dw-dt-prompt-item code { font-size: 0.78125rem; line-height: 1.45; white-space: normal; word-break: break-word; }
+.dw-dt-prompt-item .ep-button { flex: none; white-space: nowrap; }
+.dw-demo-tutorial-dialog .dw-sg-steps { gap: 0.625rem; }
+.dw-demo-tutorial-dialog .dw-sg-steps li { align-items: start; line-height: 1.55; }
+.dw-demo-tutorial-dialog .dw-sg-steps li > span { min-width: 0; }
+.dw-demo-tutorial-dialog .dw-sg-steps li code { font-size: 0.75rem; padding: 0.0625rem 0.3125rem; border-radius: 0.25rem; background: var(--dw-pane, rgba(255, 255, 255, 0.7)); border: 1px solid var(--dw-line, rgba(28, 25, 23, 0.12)); }
+.dw-demo-tutorial-dialog .dw-sg-done li { align-items: flex-start; line-height: 1.5; }
+.dw-demo-tutorial-dialog .dw-sg-done svg { margin-top: 0.2rem; }
 .dw-dt-io-cards { display: grid; gap: 0.5rem; }
 .dw-dt-io-box {
   padding: 0.625rem 0.75rem;
