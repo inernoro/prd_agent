@@ -725,16 +725,24 @@ main.cds-main {
 }
 
 .db-frame-handle-actions {
-  opacity: 0;
-  transform: translateY(1px);
   transition: opacity 0.15s ease, transform 0.15s ease;
 }
 
-.db-frame-node:hover .db-frame-handle-actions,
-.db-frame-node[data-selected='true'] .db-frame-handle-actions,
-.db-frame-node[data-interactive='true'] .db-frame-handle-actions {
-  opacity: 1;
-  transform: translateY(0);
+@media (hover: hover) and (pointer: fine) {
+  .db-frame-handle-actions {
+    opacity: 0;
+    pointer-events: none;
+    transform: translateY(1px);
+  }
+
+  .db-frame-node:hover .db-frame-handle-actions,
+  .db-frame-node:focus-within .db-frame-handle-actions,
+  .db-frame-node[data-selected='true'] .db-frame-handle-actions,
+  .db-frame-node[data-interactive='true'] .db-frame-handle-actions {
+    opacity: 1;
+    pointer-events: auto;
+    transform: translateY(0);
+  }
 }
 
 .db-frame-code {
@@ -875,7 +883,7 @@ main.cds-main {
   color: var(--db-ink);
 }
 
-/* Frame-level voting, 1-line comment, winner badge & requirement promotion strip (quiet at rest) */
+/* Frame-level voting, 1-line comment, winner badge & requirement promotion strip (quiet at rest on desktop hover devices) */
 .db-frame-decision {
   min-height: 28px;
   padding: 2px 3px;
@@ -888,16 +896,24 @@ main.cds-main {
   justify-content: space-between;
   gap: 6px;
   overflow: hidden;
-  opacity: 0;
-  transform: translateY(-2px);
   transition: opacity 0.15s ease, transform 0.15s ease;
 }
 
-.db-frame-node:hover .db-frame-decision,
-.db-frame-node[data-selected='true'] .db-frame-decision,
-.db-frame-node[data-winner='true'] .db-frame-decision {
-  opacity: 1;
-  transform: translateY(0);
+@media (hover: hover) and (pointer: fine) {
+  .db-frame-decision {
+    opacity: 0;
+    pointer-events: none;
+    transform: translateY(-2px);
+  }
+
+  .db-frame-node:hover .db-frame-decision,
+  .db-frame-node:focus-within .db-frame-decision,
+  .db-frame-node[data-selected='true'] .db-frame-decision,
+  .db-frame-node[data-winner='true'] .db-frame-decision {
+    opacity: 1;
+    pointer-events: auto;
+    transform: translateY(0);
+  }
 }
 
 .db-frame-decision > .dw-row {

@@ -601,10 +601,13 @@ export function DesignBoardCanvas({
     setMultiSelectedIds([]);
     setConnectSourceId(null);
     setInteractiveFrameId(null);
-    if (panel !== 'note') setNotesVisible(false);
     draftGeometryRef.current = null;
     setDraftGeometry(null);
   }, [activeBoard.id, activeBoard.defaultLayout, initialSelected]);
+
+  useEffect(() => {
+    setNotesVisible(panel === 'note');
+  }, [activeBoard.id]);
 
   useEffect(() => {
     setLatestShareUrl('');
@@ -932,10 +935,10 @@ export function DesignBoardCanvas({
       let minY = Infinity;
       let maxX = -Infinity;
       let maxY = -Infinity;
-      const frameFooterH = embedMode ? 28 : 48;
+      const frameFooterH = embedMode ? 40 : 74;
       for (const f of frames) {
         minX = Math.min(minX, f.x);
-        minY = Math.min(minY, f.y - 34);
+        minY = Math.min(minY, f.y);
         maxX = Math.max(maxX, f.x + f.width);
         maxY = Math.max(maxY, f.y + f.height + frameFooterH);
       }
@@ -982,7 +985,7 @@ export function DesignBoardCanvas({
       const sliceCount = hasWideDesktop ? Math.min(2, ordered.length) : Math.min(4, ordered.length);
       const slice = ordered.slice(0, sliceCount);
       const sliceIds = new Set(slice.map(f => f.id));
-      const frameFooterH = embedMode ? 28 : 48;
+      const frameFooterH = embedMode ? 40 : 74;
 
       let minX = Infinity;
       let minY = Infinity;
@@ -990,7 +993,7 @@ export function DesignBoardCanvas({
       let maxY = -Infinity;
       for (const f of slice) {
         minX = Math.min(minX, f.x);
-        minY = Math.min(minY, f.y - 34);
+        minY = Math.min(minY, f.y);
         maxX = Math.max(maxX, f.x + f.width);
         maxY = Math.max(maxY, f.y + f.height + frameFooterH);
       }
@@ -1040,8 +1043,8 @@ export function DesignBoardCanvas({
       const linkedNote = notesVisibleRef.current
         ? (board.notes ?? []).find(n => n.linkedFrameId === target.id)
         : undefined;
-      const topWorldY = linkedNote ? Math.min(target.y - 34, linkedNote.y) : target.y - 34;
-      const bottomWorldY = target.y + target.height + (embedMode ? 28 : 48);
+      const topWorldY = linkedNote ? Math.min(target.y, linkedNote.y) : target.y;
+      const bottomWorldY = target.y + target.height + (embedMode ? 40 : 74);
       const boxH = Math.max(240, bottomWorldY - topWorldY);
       const padTop = 22;
       const padBottom = 58;
@@ -3784,7 +3787,7 @@ export function DesignBoardCanvas({
                     const oy = (98 - spanH * scale) / 2 - (worldBounds.minY - pad) * scale;
                     return (
                       <svg width="158" height="98" viewBox="0 0 158 98" aria-hidden="true">
-                        {(activeBoard.notes ?? []).map(n => (
+                        {(notesVisible ? activeBoard.notes ?? [] : []).map(n => (
                           <rect
                             key={`mm-n-${n.id}`}
                             x={n.x * scale + ox}

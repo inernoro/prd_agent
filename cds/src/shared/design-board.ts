@@ -1248,18 +1248,32 @@ export function toPortableDcHtml(
   };
   const manifestJson = JSON.stringify(toJsonCanvasDocument(scopedBoard), null, 2).replace(/<\//g, '<\\/');
   const noteByFrameId = new Map<string, DesignBoardNote>();
+  const usedNoteIds = new Set<string>();
   for (const n of effectiveNotes) {
-    if (n.linkedFrameId && !noteByFrameId.has(n.linkedFrameId)) {
+    if (n.linkedFrameId && !noteByFrameId.has(n.linkedFrameId) && !usedNoteIds.has(n.id)) {
       noteByFrameId.set(n.linkedFrameId, n);
+      usedNoteIds.add(n.id);
     }
   }
   for (const f of effectiveFrames) {
     if (!noteByFrameId.has(f.id)) {
       const nearby = effectiveNotes.find(
-        n => !n.linkedFrameId && Math.abs(n.x - f.x) < 120 && n.y < f.y && f.y - n.y < 320,
+        n =>
+          !n.linkedFrameId &&
+          !usedNoteIds.has(n.id) &&
+          Math.abs(n.x - f.x) < 120 &&
+          n.y < f.y &&
+          f.y - n.y < 320,
       );
-      if (nearby) noteByFrameId.set(f.id, nearby);
+      if (nearby) {
+        noteByFrameId.set(f.id, nearby);
+        usedNoteIds.add(nearby.id);
+      }
     }
+  }
+  const linkedFrameByNoteId = new Map<string, string>();
+  for (const [fid, note] of noteByFrameId) {
+    linkedFrameByNoteId.set(note.id, fid);
   }
 
   const notesHtml = effectiveNotes
@@ -1272,7 +1286,9 @@ export function toPortableDcHtml(
       ]
         .filter(Boolean)
         .join('');
-      return `    <aside data-note-id="${escapeHtmlAttr(note.id)}" class="note-card" style="position:absolute;left:${Math.round(note.x)}px;top:${Math.round(note.y)}px;width:${Math.round(note.width)}px;">
+      const boundFid = note.linkedFrameId || linkedFrameByNoteId.get(note.id);
+      const linkedAttr = boundFid ? ` data-linked-frame-id="${escapeHtmlAttr(boundFid)}"` : '';
+      return `    <aside data-note-id="${escapeHtmlAttr(note.id)}"${linkedAttr} class="note-card" style="position:absolute;left:${Math.round(note.x)}px;top:${Math.round(note.y)}px;width:${Math.round(note.width)}px;">
       <div class="note-card-title">${escapeHtmlAttr(note.title)}</div>
       <div class="note-card-rows">${rows}</div>
     </aside>`;
@@ -1374,8 +1390,11 @@ export function toPortableDcHtml(
     section.is-interactive .frame-dot{background:#e05d26;transform:scale(1.2)}
     section.is-interactive .frame-name{color:#1c1917;font-weight:600}
     .winner-chip{margin-left:2px;padding:1px 7px;border-radius:999px;background:#dcfce7;color:#15803d;font-size:11px;font-weight:600;flex:none}
-    .frame-head-actions{display:inline-flex;align-items:center;gap:5px;flex:none;opacity:0;transform:translateY(1px);transition:opacity .15s ease,transform .15s ease}
-    section:hover .frame-head-actions,section.is-interactive .frame-head-actions,section.has-peek .frame-head-actions{opacity:1;transform:translateY(0)}
+    .frame-head-actions{display:inline-flex;align-items:center;gap:5px;flex:none;transition:opacity .15s ease,transform .15s ease}
+    @media (hover:hover) and (pointer:fine){
+      .frame-head-actions{opacity:0;pointer-events:none;transform:translateY(1px)}
+      section:hover .frame-head-actions,section:focus-within .frame-head-actions,section.is-interactive .frame-head-actions,section.has-peek .frame-head-actions{opacity:1;pointer-events:auto;transform:translateY(0)}
+    }
     .frame-dim{font:500 11px/1 'JetBrains Mono',ui-monospace,monospace;color:#78716c;margin-right:2px}
     .mini-btn{border:1px solid rgba(28,25,23,0.11);background:rgba(255,255,255,0.88);color:#44403c;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:600;cursor:pointer;line-height:1.4;backdrop-filter:blur(6px);transition:all .14s ease}
     .mini-btn:hover{background:#fff;border-color:rgba(28,25,23,0.24);color:#1c1917}
@@ -1549,13 +1568,20 @@ ${framesHtml}
       };
 
       function cssEsc(s){return window.CSS&&CSS.escape?CSS.escape(s):String(s).split('"').join('');}
-      function focusFrameById(fid,forceNote){
+      function focusFrameById(fid,explicitNoteEl){
         var sec=world.querySelector('section[data-frame-id="'+cssEsc(fid)+'"]');
         if(!sec)return;
         userMoved=true;
-        if(!notesVisible()&&!forceNote){fitNodes([sec],1.02,false);return;}
+        if(explicitNoteEl){fitNodes([sec,explicitNoteEl],1.02,false);return;}
+        if(!notesVisible()){
+          var peeked=Array.prototype.slice.call(world.querySelectorAll('aside.note-peek[data-linked-frame-id="'+cssEsc(fid)+'"]'));
+          fitNodes([sec].concat(peeked),1.02,false);
+          return;
+        }
         var fx=parseFloat(sec.style.left)||0;
         var notes=Array.prototype.slice.call(world.querySelectorAll('aside[data-note-id]')).filter(function(n){
+          if(n.getAttribute('data-linked-frame-id')===fid)return true;
+          if(n.getAttribute('data-linked-frame-id'))return false;
           var nx=parseFloat(n.style.left)||0;
           return Math.abs(nx-fx)<120;
         });
@@ -1580,7 +1606,7 @@ ${framesHtml}
             peekBtn.setAttribute('data-active',on?'true':'false');
             if(secEl){
               secEl.classList.toggle('has-peek',on);
-              if(on)focusFrameById(secEl.getAttribute('data-frame-id'),true);
+              if(on)focusFrameById(secEl.getAttribute('data-frame-id'),noteEl);
             }
           }
           return;
