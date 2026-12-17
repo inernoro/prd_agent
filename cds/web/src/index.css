@@ -585,51 +585,77 @@ html select:not([multiple]):not([size]):not(.appearance-none):dir(rtl) {
   }
 
   /*
-   * BranchCard 搜索命中选中态。旧实现依赖 9s pulse animation + setTimeout,
-   * 在 SSE 刷新和列表重排时容易被重新渲染打断。现在改为稳定选中态:
-   * 用户选中哪个分支,哪张卡就持续带主色边框和左侧锚线。
+   * BranchCard 原位悬停微光层与精修选中态：
+   *   - 悬停零位移（0px translateY、无外扩黑影）：仅通过 ::before 合成器微光层提亮表面约 3.5% 并柔亮细边；
+   *   - 抽屉当前查看态：中性净底微提亮（不铺橙褐色底污染绿色端口胶囊）+ 1px 主色精修细边 + 极细内高光双框。
    */
+  .cds-branch-card::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    opacity: 0;
+    background: linear-gradient(180deg, hsl(var(--foreground) / 0.042) 0%, hsl(var(--foreground) / 0.02) 100%);
+    box-shadow: inset 0 1px 0 0 hsl(var(--foreground) / 0.055);
+    transition: opacity 150ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  [data-theme="light"] .cds-branch-card::before {
+    background: linear-gradient(180deg, hsl(var(--foreground) / 0.024) 0%, hsl(var(--foreground) / 0.012) 100%);
+    box-shadow: inset 0 1px 0 0 hsl(var(--background) / 0.85);
+  }
+  @media (hover: hover) {
+    .cds-branch-card:hover:not(.cds-card-drawer-active)::before {
+      opacity: 1;
+    }
+  }
   .cds-card-selected {
-    border-color: hsl(var(--primary) / 0.65) !important;
+    border-color: hsl(var(--primary) / 0.42) !important;
+  }
+  .cds-card-selected:not(.cds-card-selected-flash) {
     box-shadow:
-      0 0 0 1px hsl(var(--primary) / 0.35),
-      0 1.125rem 2.625rem -1.875rem hsl(var(--primary) / 0.75) !important;
+      inset 0 1px 0 0 hsl(var(--foreground) / 0.045),
+      0 0 0 1px hsl(var(--primary) / 0.08) !important;
   }
   .cds-card-drawer-active {
-    border-color: hsl(var(--primary)) !important;
-    background-color: hsl(var(--primary) / 0.07) !important;
+    border-color: hsl(var(--primary) / 0.56) !important;
+    background-color: color-mix(in srgb, hsl(var(--surface-raised)) 93.5%, hsl(var(--foreground)) 6.5%) !important;
     box-shadow:
-      0 0 0 1.5px hsl(var(--primary) / 0.55),
-      0 1.125rem 2.625rem -1.75rem hsl(var(--primary) / 0.65) !important;
+      inset 0 1px 0 0 hsl(var(--foreground) / 0.075),
+      inset 0 0 0 1px hsl(var(--primary) / 0.12),
+      0 0.5rem 1.25rem -0.875rem hsl(var(--scrim) / 0.32) !important;
   }
   [data-theme="light"] .cds-card-drawer-active {
-    background-color: hsl(var(--primary-soft) / 0.72) !important;
+    border-color: hsl(var(--primary) / 0.48) !important;
+    background-color: color-mix(in srgb, hsl(var(--surface-raised)) 76%, hsl(var(--primary-soft)) 24%) !important;
+    box-shadow:
+      inset 0 1px 0 0 hsl(var(--background) / 0.9),
+      inset 0 0 0 1px hsl(var(--primary) / 0.1),
+      0 0.5rem 1.125rem -0.875rem hsl(var(--scrim) / 0.12) !important;
   }
   @keyframes cds-card-selected-flash {
     0% {
-      transform: translateY(0);
       box-shadow:
-        0 0 0 1px hsl(var(--primary) / 0.35),
-        0 0 0 0 hsl(var(--primary) / 0.48),
-        0 1.125rem 2.625rem -1.875rem hsl(var(--primary) / 0.75);
+        inset 0 1px 0 0 hsl(var(--foreground) / 0.045),
+        0 0 0 1px hsl(var(--primary) / 0.14),
+        0 0 0 0 hsl(var(--primary) / 0.3);
     }
     45% {
-      transform: translateY(-2px);
       box-shadow:
-        0 0 0 1px hsl(var(--primary) / 0.55),
-        0 0 0 0.3125rem hsl(var(--primary) / 0.16),
-        0 1.375rem 2.875rem -1.75rem hsl(var(--primary) / 0.9);
+        inset 0 1px 0 0 hsl(var(--foreground) / 0.075),
+        0 0 0 1px hsl(var(--primary) / 0.42),
+        0 0 0 0.25rem hsl(var(--primary) / 0.13);
     }
     100% {
-      transform: translateY(0);
       box-shadow:
-        0 0 0 1px hsl(var(--primary) / 0.35),
-        0 0 0 0 hsl(var(--primary) / 0),
-        0 1.125rem 2.625rem -1.875rem hsl(var(--primary) / 0.75);
+        inset 0 1px 0 0 hsl(var(--foreground) / 0.045),
+        0 0 0 1px hsl(var(--primary) / 0.08),
+        0 0 0 0 hsl(var(--primary) / 0);
     }
   }
   .cds-card-selected-flash {
-    animation: cds-card-selected-flash 780ms cubic-bezier(0.16, 1, 0.3, 1);
+    animation: cds-card-selected-flash 720ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    animation-duration: 720ms !important;
   }
 
   /*
@@ -6470,8 +6496,13 @@ body:has([role='dialog'][data-state='open'] [data-agent-starter='true']) .cds-ag
 :root.cds-surface-motion::view-transition-old(root) { opacity: 0; z-index: 0; }
 :root.cds-surface-motion::view-transition-new(root) { z-index: 1; }
 
-/* 主从抽屉开合的轻量 GPU 合成过渡：保留 .cds-cv-auto 离屏卡片裁剪（避免在 macOS Retina 下唤醒全部离屏卡片），
-   不创建逐卡片位图快照，仅对主容器做短促合成器交叉淡入并对右侧抽屉做 1:1 侧滑展开。 */
+/* 主从抽屉开合的视口级空间归位过渡：全局保留 .cds-cv-auto 离屏卡片裁剪（绝不唤醒屏幕外 30+ 张隐藏卡），
+   仅对当前视口内可见的最多 6 张卡片（rail-card-0..5）与右侧抽屉执行苹果 Split-View 阻尼空间滑移。 */
+:root.cds-detail-motion .cds-topbar { view-transition-name: rail-topbar; }
+:root.cds-detail-motion .cds-master-rail-search-dock { view-transition-name: rail-search-dock; }
+.cds-theme-motion .cds-topbar,
+.cds-theme-motion .cds-master-rail-search-dock { view-transition-name: none; }
+
 @keyframes cds-detail-backdrop-out {
   from { opacity: 1; }
   to { opacity: 0; }
@@ -6480,14 +6511,91 @@ body:has([role='dialog'][data-state='open'] [data-agent-starter='true']) .cds-ag
   from { opacity: 0; }
   to { opacity: 1; }
 }
+@keyframes cds-detail-solid-old-out {
+  0%, 54% { opacity: 1; }
+  100% { opacity: 0; }
+}
 
 :root.cds-detail-motion::view-transition-group(cds-content) { z-index: 1; }
 :root.cds-detail-motion::view-transition-old(cds-content) {
-  animation: cds-detail-backdrop-out 150ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: cds-detail-backdrop-out 180ms cubic-bezier(0.32, 0.72, 0, 1) both;
 }
 :root.cds-detail-motion::view-transition-new(cds-content) {
-  animation: cds-detail-backdrop-in 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: cds-detail-backdrop-in 220ms cubic-bezier(0.32, 0.72, 0, 1) both;
 }
+
+:root.cds-detail-motion::view-transition-group(rail-topbar) {
+  z-index: 30;
+  animation-duration: 0s;
+}
+:root.cds-detail-motion::view-transition-old(rail-topbar),
+:root.cds-detail-motion::view-transition-new(rail-topbar) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+:root.cds-detail-motion::view-transition-group(rail-search-dock) {
+  z-index: 25;
+  animation-duration: 220ms;
+  animation-timing-function: cubic-bezier(0.32, 0.72, 0, 1);
+}
+:root.cds-detail-motion::view-transition-old(rail-search-dock) {
+  animation: cds-detail-backdrop-out 160ms cubic-bezier(0.32, 0.72, 0, 1) both;
+  mix-blend-mode: normal;
+}
+:root.cds-detail-motion::view-transition-new(rail-search-dock) {
+  animation: cds-detail-backdrop-in 200ms cubic-bezier(0.32, 0.72, 0, 1) both;
+  mix-blend-mode: normal;
+}
+
+:root.cds-detail-motion::view-transition-group(rail-card-0),
+:root.cds-detail-motion::view-transition-group(rail-card-1),
+:root.cds-detail-motion::view-transition-group(rail-card-2),
+:root.cds-detail-motion::view-transition-group(rail-card-3),
+:root.cds-detail-motion::view-transition-group(rail-card-4),
+:root.cds-detail-motion::view-transition-group(rail-card-5) {
+  z-index: 10;
+  animation-duration: 290ms;
+  animation-timing-function: cubic-bezier(0.32, 0.72, 0, 1);
+  overflow: clip;
+  border-radius: 0.75rem;
+}
+:root.cds-detail-motion::view-transition-group(rail-card-0) { z-index: 15; }
+:root.cds-detail-motion.cds-detail-reverse::view-transition-group(rail-card-0),
+:root.cds-detail-motion.cds-detail-reverse::view-transition-group(rail-card-1),
+:root.cds-detail-motion.cds-detail-reverse::view-transition-group(rail-card-2),
+:root.cds-detail-motion.cds-detail-reverse::view-transition-group(rail-card-3),
+:root.cds-detail-motion.cds-detail-reverse::view-transition-group(rail-card-4),
+:root.cds-detail-motion.cds-detail-reverse::view-transition-group(rail-card-5) {
+  animation-duration: 240ms;
+}
+:root.cds-detail-motion::view-transition-old(rail-card-0),
+:root.cds-detail-motion::view-transition-old(rail-card-1),
+:root.cds-detail-motion::view-transition-old(rail-card-2),
+:root.cds-detail-motion::view-transition-old(rail-card-3),
+:root.cds-detail-motion::view-transition-old(rail-card-4),
+:root.cds-detail-motion::view-transition-old(rail-card-5) {
+  animation: cds-detail-solid-old-out 240ms cubic-bezier(0.32, 0.72, 0, 1) both;
+  mix-blend-mode: normal;
+  height: 100%;
+  width: 100%;
+  object-fit: cover;
+  object-position: left top;
+}
+:root.cds-detail-motion::view-transition-new(rail-card-0),
+:root.cds-detail-motion::view-transition-new(rail-card-1),
+:root.cds-detail-motion::view-transition-new(rail-card-2),
+:root.cds-detail-motion::view-transition-new(rail-card-3),
+:root.cds-detail-motion::view-transition-new(rail-card-4),
+:root.cds-detail-motion::view-transition-new(rail-card-5) {
+  animation: cds-detail-backdrop-in 190ms cubic-bezier(0.32, 0.72, 0, 1) both;
+  mix-blend-mode: normal;
+  height: 100%;
+  width: 100%;
+  object-fit: cover;
+  object-position: left top;
+}
+
 :root.cds-detail-motion::view-transition-group(cds-detail) { z-index: 40; }
 
 /* 关系画布保留可用空间；共享Dialog末尾关闭按钮在此工作区提供44px触区。 */
