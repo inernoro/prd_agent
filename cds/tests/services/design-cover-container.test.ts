@@ -366,7 +366,8 @@ describe('isolated installed design acceptance', () => {
     const pngOut = await renderSnapshot(sampleBoard, { format: 'png', background: 'dots' });
     const pdfOut = await renderSnapshot(sampleBoard, { format: 'pdf', background: 'solid' });
     expect(pngOut).toEqual(fakePng);
-    expect(pdfOut).toEqual(fakeLargePdf);
+    // Vitest 深比较会为这份 10 MiB 样本枚举上千万个键。用原生比较保留逐字节校验。
+    expect(pdfOut?.equals(fakeLargePdf)).toBe(true);
     expect(capturedRequests).toHaveLength(2);
     expect(capturedRequests[0]).toMatchObject({ kind: 'board-snapshot', format: 'png' });
     expect(capturedRequests[1]).toMatchObject({ kind: 'board-snapshot', format: 'pdf', width: 1200, height: 900 });
