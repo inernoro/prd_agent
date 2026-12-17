@@ -88,15 +88,15 @@
 
 .dw-sg-footer-actions { display: inline-flex; align-items: center; gap: 0.5rem; flex-shrink: 0; }
 
-/* 新人三步全链路交互教程弹窗（双主题遵循 --dw-* 中性暖纸与深墨令牌，白天零暗色底块） */
+/* 新人三步全链路交互教程弹窗（双主题遵循 --dw-* 中性暖纸与深墨令牌，白天零暗色底块；显式覆盖 DialogContent 默认 max-w-lg 防止双栏被挤压） */
 .dw-demo-tutorial-dialog {
-  width: min(64rem, calc(100vw - 1.5rem));
-  max-width: min(64rem, calc(100vw - 1.5rem));
-  max-height: min(88dvh, 48rem);
+  width: min(68rem, calc(100vw - 2.5rem)) !important;
+  max-width: min(68rem, calc(100vw - 2.5rem)) !important;
+  max-height: min(86dvh, 48rem);
   display: flex;
   flex-direction: column;
-  gap: 0.875rem;
-  padding: 1.25rem;
+  gap: 1rem;
+  padding: 1.5rem 1.625rem;
   overflow: hidden;
   background: var(--dw-pane, var(--bg-elevated, #ffffff));
   color: var(--dw-ink, var(--text-primary, #1c1917));
@@ -139,8 +139,8 @@
 }
 .dw-dt-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.95fr);
-  gap: 0.875rem;
+  grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr);
+  gap: 1.125rem;
   align-items: start;
 }
 .dw-dt-pane { display: grid; gap: 0.625rem; min-width: 0; }
