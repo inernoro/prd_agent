@@ -27,6 +27,7 @@ export function NavigationMark({ drawerOpen }: { drawerOpen?: boolean }): JSX.El
     if (!mark || !trigger || drawerOpen === false || !mark.animate) return;
     const system = window.matchMedia('(prefers-reduced-motion: reduce)');
     const disabled = () => document.hidden || reducedSurfaceMotion() || !mark.getClientRects().length;
+    const interacting = () => trigger.matches(':hover, :focus');
     let entered = false;
     let timer: number | undefined;
     let running: { image: HTMLImageElement; animation?: Animation; effect: keyof typeof effects; subtle: boolean } | undefined;
@@ -39,10 +40,10 @@ export function NavigationMark({ drawerOpen }: { drawerOpen?: boolean }): JSX.El
       delete mark.dataset.effect;
     };
     const schedule = () => {
-      if (drawerOpen || timer !== undefined || running || disabled()) return;
+      if (drawerOpen || timer !== undefined || running || interacting() || disabled()) return;
       timer = window.setTimeout(() => {
         timer = undefined;
-        play('idle');
+        if (!interacting()) play('idle');
       }, 15_000 + Math.random() * 10_000);
     };
     const play = (mode: 'intro' | 'idle' | 'orbit' | 'echo') => {
@@ -95,6 +96,8 @@ export function NavigationMark({ drawerOpen }: { drawerOpen?: boolean }): JSX.El
     const options = { signal: events.signal };
     trigger.addEventListener('mouseenter', hover, options);
     trigger.addEventListener('focus', hover, options);
+    trigger.addEventListener('mouseleave', schedule, options);
+    trigger.addEventListener('blur', schedule, options);
     window.addEventListener(NAVIGATION_RECEIPT, saved, options);
     window.addEventListener('cds-motion-preference', preference, options);
     window.addEventListener('storage', event => {

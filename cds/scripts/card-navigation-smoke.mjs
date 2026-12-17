@@ -247,6 +247,7 @@ try {
     if (/^\/assets\/(orbit|echo)(Sheet)?-/.test(path)) sheets.push(path);
   });
   await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.clock.install();
   await page.reload();
   await mark.waitFor();
   await mark.hover();
@@ -259,6 +260,25 @@ try {
       && img.naturalWidth === 768 && img.naturalHeight === 672 && img.getAnimations().length === 1));
   };
   await animated('orbit');
+  assert.equal(sheets.length, 1);
+  // Advance past the longest idle delay while the user still targets the logo.
+  const image = mark.locator('img');
+  const assertNoIdle = async () => {
+    await image.waitFor({ state: 'detached' });
+    await page.clock.fastForward(26_000);
+    await page.waitForTimeout(200); // Allow the cached image to decode.
+    assert.equal(await image.count(), 0);
+  };
+  await mark.hover();
+  await assertNoIdle();
+  await page.locator('.cds-topbar-brand').focus();
+  await page.mouse.move(460, 320);
+  await animated('orbit');
+  await assertNoIdle();
+  await page.keyboard.press('Tab');
+  await page.clock.fastForward(26_000);
+  await animated('orbit');
+  assert.equal(await image.evaluate(el => el.style.opacity), '0.6');
   assert.equal(sheets.length, 1);
   await page.locator('.cds-rail .cds-account-trigger').click();
   await page.locator('.cds-account-scale [data-ui-scale-option][data-active="false"]').first().click();
