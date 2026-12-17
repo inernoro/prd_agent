@@ -1193,10 +1193,17 @@ export function resolveBoardFrameSrcDoc(frame: DesignBoardFrame): string {
 
 function injectPortableFrameBridge(srcDoc: string, frameId: string): string {
   const bridge = `<style data-cds-portable-bridge>html,body{overscroll-behavior-x:none}</style><script data-cds-portable-bridge>(function(){var fid=${JSON.stringify(frameId)};window.addEventListener('keydown',function(e){if(e.key==='Escape'){window.parent.postMessage({__cdsPortableBridge:true,frameId:fid,kind:'escape'},'*');}});window.addEventListener('wheel',function(e){if(e.ctrlKey||e.metaKey){e.preventDefault();window.parent.postMessage({__cdsPortableBridge:true,frameId:fid,kind:'pinch',deltaY:e.deltaY,deltaMode:e.deltaMode,clientX:e.clientX,clientY:e.clientY},'*');}},{passive:false});})();</script>`;
-  if (/<\/body>/i.test(srcDoc)) {
-    return srcDoc.replace(/<\/body>/i, `${bridge}</body>`);
+  const lastBodyIdx = srcDoc.toLowerCase().lastIndexOf('</body>');
+  if (lastBodyIdx >= 0) {
+    return `${srcDoc.slice(0, lastBodyIdx)}${bridge}${srcDoc.slice(lastBodyIdx)}`;
   }
   return `${srcDoc}${bridge}`;
+}
+
+function stripPortableFrameBridge(srcDoc: string): string {
+  return srcDoc
+    .replace(/<style\s+data-cds-portable-bridge>[\s\S]*?<\/style>/gi, '')
+    .replace(/<script\s+data-cds-portable-bridge>[\s\S]*?<\/script>/gi, '');
 }
 
 export function toPortableDcHtml(
@@ -1610,7 +1617,7 @@ ${framesHtml}
 
       function endDrag(e){
         if(e&&e.type==='lostpointercapture'&&e.target!==stage)return;
-        if(e&&e.pointerId!==undefined&&touchPts[e.pointerId]){
+        if(e&&e.type!=='lostpointercapture'&&e.pointerId!==undefined&&touchPts[e.pointerId]){
           delete touchPts[e.pointerId];
           if(pinch&&!touchPair())pinch=null;
         }
@@ -1797,7 +1804,7 @@ export function parsePortableDcHtml(
     if (!frameHtml) {
       const iframeSrcDoc = /<iframe\b[^>]*\bsrcdoc="([^"]*)"/i.exec(inner);
       if (iframeSrcDoc) {
-        frameHtml = unescapeHtmlAttr(iframeSrcDoc[1]);
+        frameHtml = stripPortableFrameBridge(unescapeHtmlAttr(iframeSrcDoc[1]));
       } else {
         const cleanedInner = inner
           .replace(/^\s*<header[\s\S]*?<\/header>\s*/i, '')

@@ -326,8 +326,9 @@ function cleanFrameDisplayTitle(code: string, rawTitle: string): string {
 
 function injectBoardCanvasBridge(srcDoc: string, frameId: string): string {
   const bridge = `<style data-cds-bridge-style>html,body{overscroll-behavior-x:none}</style><script>(function(){var fid=${JSON.stringify(frameId)};window.addEventListener('keydown',function(e){if(e.key==='Escape'){window.parent.postMessage({__cdsBoardBridge:true,frameId:fid,kind:'escape'},'*');}});window.addEventListener('wheel',function(e){if(e.ctrlKey||e.metaKey){e.preventDefault();window.parent.postMessage({__cdsBoardBridge:true,frameId:fid,kind:'pinch',deltaY:e.deltaY,deltaMode:e.deltaMode,clientX:e.clientX,clientY:e.clientY},'*');}},{passive:false});})();</script>`;
-  if (/<\/body>/i.test(srcDoc)) {
-    return srcDoc.replace(/<\/body>/i, `${bridge}</body>`);
+  const lastBodyIdx = srcDoc.toLowerCase().lastIndexOf('</body>');
+  if (lastBodyIdx >= 0) {
+    return `${srcDoc.slice(0, lastBodyIdx)}${bridge}${srcDoc.slice(lastBodyIdx)}`;
   }
   return `${srcDoc}${bridge}`;
 }
