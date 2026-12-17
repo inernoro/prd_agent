@@ -466,6 +466,37 @@ describe('cluster identity through two real HTTP control planes', () => {
     expect((await result.json()).approvalCapabilities.operator).toBe(false);
   });
 
+  it('discovers only the granted project and checks member branch ownership against the local repository', async () => {
+    primary.state.updateProject('source-a', { agentKeyCollaboration: true });
+    const key = projectKey();
+    const grant = primary.state.getAgentKeys('source-a')[0];
+    grant.projectAccess = 'rw';
+    const status = '/api/cluster/identity/status';
+    const discovery = await request(primary, status, key);
+    expect(discovery.status).toBe(200);
+    expect(discovery.json.members[0].projects).toEqual({ 'source-a': 'local-a' });
+    expect((await request(primary, status + '?project=source-b', key)).status).toBe(403);
+    expect((await request(primary, '/api/cluster/identity/config', key, 'PUT', {})).status).toBe(403);
+    for (const projectId of ['local-a', 'local-b']) {
+      member.state.addBranch({ id: projectId + '-main', projectId, branch: 'main', status: 'running',
+        worktreePath: member.dir, services: {}, createdAt: new Date().toISOString() });
+    }
+    const list = await request(member, '/api/branches?project=local-a', key);
+    expect(list.status, list.json.error).toBe(200);
+    expect(list.json.branches.map((b: { id: string }) => b.id)).toEqual(['local-a-main']);
+    expect((await request(member, '/api/branches/local-a-main', key)).status).toBe(200);
+    // Reject an invalid SHA after authorization without invoking a real deploy.
+    expect((await request(member, '/api/branches/local-a-main/deploy', key, 'POST', { commitSha: 'invalid' })).status).toBe(400);
+    expect((await request(member, '/api/branches/local-b-main', key)).status).toBe(401);
+    expect((await request(member, '/api/branches/local-b-main/deploy', key, 'POST', { branchProjectId: 'local-a' })).status).toBe(401);
+    grant.projectAccess = undefined;
+    grant.designAccess = 'read';
+    expect((await request(primary, status, key)).status).toBe(403);
+    grant.projectAccess = 'rw';
+    primary.state.revokeAgentKey('source-a', 'source-key');
+    expect((await request(member, '/api/branches/local-a-main', key)).status).toBe(401);
+  });
+
   it('maps project scope, refuses other projects and honors revocation without local fallback', async () => {
     const key = projectKey();
     member.state.addAgentKey('local-a', { id: 'stale-local', label: 'stale', hash: hash(key), scope: 'rw', createdAt: new Date().toISOString() });
