@@ -183,7 +183,8 @@ it('手机上材料标签和建议各占一行横着滑，矮的手机核和标�
   const page = readFileSync('src/pages/emergence/workbench/EmergenceWorkbench.tsx', 'utf8');
   for (const row of ['emw-scope', 'emw-suggest']) expect(page).toContain(`<Slide className="${row}"`);
   const top = (block: string) => Number(block.match(/\.emw-hero \{[^}]*?padding(?:-top)?: (\d+)px/)![1]), at = (y0: number) => heroLayout({ w: 359, h: 539, phone: true, narrow: true }, { x0: 14, y0, x1: 345, y1: y0 + 300 }, { x0: 0, y0: 600, x1: 359, y1: 800 }, { x0: 14, y0: y0 + 100, x1: 345, y1: y0 + 300 });
-  const tall = 50 + top(phone), short = 50 + top(low);
+  // 手机首页的历史入口与最近涌现同行，星核上方不再有一行工具栏。
+  const tall = top(phone), short = top(low);
   expect(short).toBeLessThanOrEqual(tall - 50);
   expect(at(short).core.r).toBeLessThan(at(tall).core.r);
   for (const y0 of [tall, short]) expect(y0 - at(y0).core.y - at(y0).core.r, '核和标题之间留得下两行句子').toBeGreaterThan(60);

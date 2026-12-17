@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { ArrowLeft, ArrowRight, ArrowUp, BookOpen, ChevronRight, CornerDownLeft, Download, FilePen, History, Maximize2, Minimize2, Orbit, Paperclip, Plus, Sparkles, Square, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, ArrowUp, BookOpen, ChevronRight, CornerDownLeft, Download, Ellipsis, FilePen, History, Maximize2, Minimize2, Orbit, Paperclip, Plus, Sparkles, Square, X } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { Button } from '@/components/design/Button';
 import ContextMenu from '@/components/ui/ContextMenu';
@@ -98,6 +98,7 @@ function MaterialMenu({ busy, adding, onPick, onUpload, hasMaterials }: {
 /* 回车继续提问，右下角箭头带着当前问题发起涌现。 */
 function Composer({ studio, onLaunch }: { studio: boolean; onLaunch: () => void }) {
   const session = useSession();
+  const mobileHome = useIsMobile() && !studio;
   const { draft, note, waiting } = useWorkbench(useShallow(s => ({ draft: s.draft, note: s.note, waiting: s.busy })));
   const { patch, ask, addFiles, removeMaterial, setSystem } = useWorkbench.getState();
   const [picking, setPicking] = useState(false);
@@ -111,11 +112,12 @@ function Composer({ studio, onLaunch }: { studio: boolean; onLaunch: () => void 
   const launch = () => { useWorkbench.setState(s => ({ session: { ...s.session, focus: typed }, draft: '' })); onLaunch(); };
   const suggestions = own.length && !typed && !asked.length ? QUESTIONS.slice(own.length > 1 ? 0 : 1) : [];
   const partial = halfRead(session);
+  const compact = mobileHome && !own.length && !draft && !note;
   const launchLabel = typed ? (again ? '用这句再涌现一次' : '用这句开始涌现') : again ? '再涌现一次' : '开始涌现';
   const hint = again ? '已有方向会保留在历史里' : typed ? '用这个问题生成方向' : `留空也能从${own.length ? '所选材料' : '本系统'}生成方向`;
 
   return (
-    <div className="emw-compose" data-studio={studio || undefined} data-tour-id="emergence-seed-input">
+    <div className="emw-compose" data-studio={studio || undefined} data-empty={compact || undefined} data-tour-id="emergence-seed-input">
       {own.length > 0 && <Slide className="emw-scope" data-testid="scope" aria-label="本次范围" role="group" data-count={session.materials.length}>
         {/* 范围只有两种：你放进来的资料，和本系统自己能做什么。没放资料就只看本系统；放了资料就只看资料，要连本系统一起看再点开 */}
         {session.system && <span className="emw-chip" data-testid="scope-system" style={toneOf(toneVar(session, 'system'))}>
@@ -130,7 +132,7 @@ function Composer({ studio, onLaunch }: { studio: boolean; onLaunch: () => void 
       {partial.length > 0 && <p className="emw-partial" data-testid="partial">材料太长，一次读不完：{partial.map(m => `《${clip(m.title, 14)}》读到第 ${m.readTo} 段，共 ${m.paragraphs} 段`).join('；')}。没读到的不会被引用。</p>}
       {own.some(m => m.state !== 'ok') && <p className="emw-error" role="alert">{own.filter(m => m.state !== 'ok').map(m => `《${m.title}》：${m.message}`).join('；')}</p>}
       <label className="emw-question"><span className="sr-only">围绕材料提问</span>
-        <textarea data-testid="question" rows={1} value={draft} placeholder={!canLaunch ? '接着问' : asked.length ? '接着问，或写下新的问题' : '这次想解决什么问题？'} onChange={e => patch({ draft: e.target.value })}
+        <textarea data-testid="question" rows={1} value={draft} placeholder={!canLaunch ? '接着问' : asked.length ? '接着问，或写下新的问题' : mobileHome ? '想解决什么问题？' : '这次想解决什么问题？'} onChange={e => patch({ draft: e.target.value })}
           onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); if (!busy) void ask(draft); } }} /></label>
       {suggestions.length > 0 && <Slide className="emw-suggest">{suggestions.map(q => <button type="button" key={q} data-testid="suggestion" disabled={busy} onClick={() => patch({ draft: q })}>{q}</button>)}</Slide>}
       <div className="emw-tools" data-tour-id="emergence-steps">
@@ -210,13 +212,16 @@ function DirectionList({ session, onScroll }: { session: Session; onScroll: (top
   const rows = (list: Direction[]) => <ul>{list.flatMap(d => flat(d, 1)).map(({ d, depth }) => (
     <li key={d.id} data-planet={planetOf(session, d)} data-depth={depth}>
       <button type="button" data-testid="direction-item" aria-pressed={selected === d.id} onClick={() => patch({ selected: d.id })}>
-        <DirectionFace session={session} direction={d} size={depth > 1 ? 30 : 46} />
+        <DirectionFace session={session} direction={d} size={depth > 1 ? 30 : 38} />
         <span>{d.stance && <em className="emw-stance" data-testid="stance" data-stance={d.stance}>{STANCE_REGISTRY[d.stance].label}</em>}<strong>{d.title}</strong><small>{d.description}</small><ProbeMark session={session} id={d.id} /></span><ChevronRight size={16} aria-hidden /></button>
       {session.works.filter(w => w.nodeId === d.id).map(w => { const Icon = WORK_REGISTRY[w.kind].icon; return <button type="button" key={w.id} className="emw-list-work" data-testid="list-work" data-kind={w.kind} data-state={w.state} onClick={() => open(w)}><Icon size={15} aria-hidden /><span>{WORK_LABEL[w.kind]}</span><em>{w.stateLabel}</em></button>; })}
     </li>))}</ul>;
   return <div className="emw-list" data-testid="direction-list" onScroll={e => onScroll(e.currentTarget.scrollTop)}>
-    <div className="emw-origin-title emw-list-origin-row"><DriveChip own={session.canEdit} /><h2 className="emw-list-origin">{session.origin?.title}</h2></div>
-    <Button variant="secondary" data-testid="open-sources" onClick={() => patch({ selected: ORIGIN })}><BookOpen size={16} />参考的 {session.materials.length} 份材料，再长一个方向</Button>
+    <h2 className="emw-list-origin">{session.origin?.title}</h2>
+    <div className="emw-list-meta">
+      <Button variant="ghost" data-testid="open-sources" onClick={() => patch({ selected: ORIGIN })}><BookOpen size={16} />{session.materials.length} 份材料{session.canEdit && ' · 再长一个方向'}</Button>
+      <DriveChip own={session.canEdit} />
+    </div>
     {rows(rootsOf(session))}
     {(combos.length > 0 || session.canEdit) && <h3>组合</h3>}
     {combos.length ? rows(combos) : session.canEdit && rootsOf(session).length > 1 && <Button variant="secondary" data-testid="mix-combo" disabled={busy} onClick={() => void grow({ kind: 'combine' })}>把方向接起来</Button>}
@@ -237,6 +242,22 @@ function Answering({ session }: { session: Session }) {
     {text ? <p className="emw-answer"><StreamingText text={text} streaming /></p> : run.thinkingTail && <p className="emw-thought">{run.thinkingTail}</p>}
     <div className="emw-thinking" role="status"><MapSpinner size={15} />{text ? '正在回答' : `正在对照 ${session.materials.length} 份材料`}，<RunClock /></div>
   </article>;
+}
+
+function MobileMapMenu({ onHistory, onRevise }: { onHistory: () => void; onRevise: () => void }) {
+  const anchor = useRef<HTMLButtonElement>(null);
+  const [at, setAt] = useState<{ x: number; y: number }>();
+  return <>
+    <Button ref={anchor} variant="ghost" size="sm" aria-label="更多操作" aria-expanded={Boolean(at)} aria-haspopup="menu"
+      onClick={event => {
+        const rect = event.currentTarget.getBoundingClientRect();
+        setAt(at ? undefined : { x: rect.right - 180, y: rect.bottom + 4 });
+      }}><Ellipsis size={20} aria-hidden /></Button>
+    {at && <ContextMenu anchorRef={anchor} {...at} label="更多操作" className="surface-tone-dark" onClose={() => setAt(undefined)} items={[
+      { key: 'revise', label: '改回原文', icon: <FilePen size={16} />, onClick: onRevise },
+      { key: 'history', label: '历史涌现', icon: <History size={16} />, onClick: onHistory },
+    ]} />}
+  </>;
 }
 
 export function EmergenceWorkbench() {
@@ -321,33 +342,45 @@ export function EmergenceWorkbench() {
   const slide = useCallback((top: number) => { page.current?.style.setProperty('--slide', `${-top}px`); }, []);
   const screen = `${mode}|${Boolean(picked || rooted)}|${session.id}`;
   useLayoutEffect(() => slide(0), [screen, slide]);
+  const mobileHome = isMobile && mode === 'home';
+  const newSessionButton = studio && <Button variant="ghost" size="sm" data-testid="new-session" data-tour-id="emergence-create-tree"
+    aria-label="新的涌现" onClick={() => { startNew(); void loadHistory(); }}>
+    <Plus size={isMobile ? 19 : 15} aria-hidden />{!(isMobile && (growing || probing)) && '新的涌现'}
+  </Button>;
+  const historyButton = <Button variant="ghost" size="sm" data-testid="all-history" onClick={() => setAllHistory(true)}>
+    {mobileHome ? <>全部历史<ChevronRight size={15} aria-hidden /></> : <><History size={16} />历史</>}
+  </Button>;
 
   return (
     <main ref={page} className="emw surface-tone-dark" data-typing={keyboard || undefined} style={keyboard ? { height: `calc(100% - ${keyboard}px)` } : undefined} data-testid="emergence-workbench" data-mode={mode} data-flying={flying || undefined} data-held={held || undefined} data-phase={launching ? gatherPhase : undefined} data-session-id={session.id}>
       <Sky />
       {(mode === 'home' || flying) && !arriving && <Hero phone={isMobile} lines={river.lines} fed={river.fed} held={held} flying={flying} flight={flight} onLive={setLive} onLanded={landed} />}
       <Core />
-      <header className="emw-top">
+      {!mobileHome && <header className="emw-top">
         <span className="emw-brand" data-tour-id="emergence-about"><Orbit size={19} strokeWidth={1.5} aria-hidden />涌现探索</span>
         {growing && <span className="emw-top-run" role="status"><MapSpinner size={13} />正在写第 {Math.min(growing.expected, growing.landed + 1)} 条，<RunClock /></span>}
         {probing && <span className="emw-top-run"><MapSpinner size={13} />{probing.asking ? `正在用「${probing.asking}」追问` : '正在追问'}，<RunClock /></span>}
         <span className="emw-top-actions">
           {(growing ?? probing) && <Button variant="ghost" size="sm" data-testid="stop-growing" onClick={() => void stop()}><Square size={13} fill="currentColor" />停下</Button>}
           {inMap && session.canEdit && <Button variant="ghost" size="sm" data-testid="back-to-talk" onClick={() => patch({ view: 'discussion', selected: undefined })}><ArrowLeft size={15} />讨论</Button>}
-          {inMap && <Button variant="ghost" size="sm" data-testid="revise-open" title="把加固过的、收进袋子的写成修订清单，拿回去改原文档" onClick={() => setRevising(true)}><FilePen size={15} />改回原文</Button>}
+          {inMap && !isMobile && <Button variant="ghost" size="sm" data-testid="revise-open" title="把加固过的、收进袋子的写成修订清单，拿回去改原文档" onClick={() => setRevising(true)}><FilePen size={15} />改回原文</Button>}
           {inMap && !isMobile && <Button variant="ghost" size="sm" data-testid="export" onClick={() => setExporting(true)}><Download size={15} />导出</Button>}
-          {studio && <Button variant="ghost" size="sm" data-testid="new-session" data-tour-id="emergence-create-tree" onClick={() => { startNew(); void loadHistory(); }}><Plus size={15} />新的涌现</Button>}
-          <Button variant="ghost" size="sm" data-testid="all-history" onClick={() => setAllHistory(true)}><History size={16} />历史</Button>
+          {newSessionButton}
+          {inMap && isMobile ? <MobileMapMenu onHistory={() => setAllHistory(true)} onRevise={() => setRevising(true)} /> : historyButton}
           {!isMobile && <Button variant="ghost" size="sm" data-testid="whole-screen" aria-pressed={whole} title={whole ? '退出全屏（Esc）' : '全屏'} onClick={toggleWhole}>{whole ? <Minimize2 size={15} /> : <Maximize2 size={15} />}{whole ? '退出全屏' : '全屏'}</Button>}
         </span>
-      </header>
+      </header>}
 
       {mode === 'home' && <div className="emw-home" onScroll={e => slide(e.currentTarget.scrollTop)}>
+        {mobileHome && newSessionButton}
         {opening === 'missing' && (missingId ? <ReadAgain text={missingReason} onRetry={() => void open(missingId)} /> : <p className="emw-error" role="alert">{missingReason}</p>)}
         <section className="emw-hero">
           <div><h1 data-tour-id="emergence-hero-title"><span>材料放进来，</span><span>方向浮出来。</span></h1><Composer studio={false} onLaunch={() => void go()} /></div>
         </section>
-        <section className="emw-recent" aria-label="最近涌现" data-tour-id="emergence-tree-list"><h2>最近涌现</h2>{historyError ? <ReadAgain text={historyError} onRetry={() => void loadHistory()} /> : !history ? <MapSectionLoader text="正在读取" /> : past.length ? <RecentCanvasHistory key={canvasPreviews.userId} cache={canvasPreviews.cache} items={past} onOpen={pickHistory} onRemove={item => void drop(item)} /> : <p>做过的涌现会出现在这里。</p>}</section>
+        <section className="emw-recent" aria-label="最近涌现" data-tour-id="emergence-tree-list">
+          {mobileHome ? <div className="emw-recent-heading"><h2>最近涌现</h2>{historyButton}</div> : <h2>最近涌现</h2>}
+          {historyError ? <ReadAgain text={historyError} onRetry={() => void loadHistory()} /> : !history ? <MapSectionLoader text="正在读取" /> : past.length ? <RecentCanvasHistory key={canvasPreviews.userId} cache={canvasPreviews.cache} items={past} onOpen={pickHistory} onRemove={item => void drop(item)} /> : <p>做过的涌现会出现在这里。</p>}
+        </section>
       </div>}
       {mode === 'home' && reading && <SourceReader over />}
 
