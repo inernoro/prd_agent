@@ -4,7 +4,22 @@ import { readFileSync } from 'node:fs';
 const v13PanelSource = readFileSync(new URL('./widget-v13/cds-panel.js', import.meta.url), 'utf8');
 const v13HoleSource = readFileSync(new URL('./widget-v13/cds-hole.js', import.meta.url), 'utf8');
 const v13Styles = readFileSync(new URL('./widget-v13/cds-panel.css', import.meta.url), 'utf8');
+const loginProgressStyles = (selector: string) => `
+${selector}[aria-busy="true"] {
+  position:relative; overflow:hidden; cursor:progress; opacity:1; font-variant-numeric:tabular-nums;
+}
+${selector}[aria-busy="true"]::after {
+  content:""; position:absolute; left:12%; bottom:2px; width:32%; height:2px; border-radius:2px;
+  background:currentColor; opacity:.65; animation:cds-login-sweep .85s ease-in-out infinite alternate;
+}
+@keyframes cds-login-sweep { to { transform:translateX(138%) } }
+@media (prefers-reduced-motion:reduce) {
+  ${selector}[aria-busy="true"]::after { animation:none; left:34%; }
+}
+`;
 const v13IntegrationStyles = `
+${loginProgressStyles('.cds .cds-login')}
+.cds .cds-login[aria-busy="true"] { width:calc(6em + 2px); padding-inline:0; }
 .cds-bar { max-width:calc(100vw - 24px); flex-wrap:wrap; }
 .cds[data-h="right"] .cds-bar { justify-content:flex-end; }
 .cds-account-tip {
@@ -117,6 +132,7 @@ ${v13PanelSource}
   // ── Styles ──
   var css=document.createElement('style');
   css.textContent=\`
+    ${loginProgressStyles('#cds-widget .cds-login-button')}
     @keyframes cds-spin{to{transform:rotate(360deg)}}
     @keyframes cds-ai-border-glow{0%,100%{box-shadow:inset 0 0 12px 4px rgba(96,165,250,0.5),inset 0 0 36px 2px rgba(167,139,250,0.15)}50%{box-shadow:inset 0 0 20px 6px rgba(96,165,250,0.7),inset 0 0 50px 4px rgba(167,139,250,0.25)}}
     @keyframes cds-highlight-pulse{0%,100%{box-shadow:0 0 0 3px rgba(96,165,250,0.6),0 0 12px 4px rgba(96,165,250,0.3)}50%{box-shadow:0 0 0 5px rgba(96,165,250,0.8),0 0 20px 8px rgba(96,165,250,0.4)}}
@@ -337,6 +353,7 @@ ${v13PanelSource}
   var siteSignInCheck=0;
   var siteSignInPending=false;
   var siteSignInRefresh=false;
+  var loginNavigation=null;
   var projectAccount={state:'hidden',account:'',notice:'',cdsAccount:''};
   var accountConsent=null;
   // 手机上整条徽章压在业务内容上（2026-09-14 稳定冒烟：移动首页底部被分支状态条遮挡）。
@@ -645,10 +662,12 @@ ${v13PanelSource}
     var source;
     try{source=new EventSource(API+'/branches/stream?branch='+encodeURIComponent(BRANCH_ID));}catch(e){branchEventSource=null;return;}
     branchEventSource=source;
+    var hasTransport=false;
     source.addEventListener('cds.transport',function(msg){
       if(branchEventSource!==source)return;
       try{
         var transport=JSON.parse(msg.data);
+        hasTransport=true;
         branchStreamInterrupted=transport.state!=='connected';
         if(branchStreamInterrupted){
           if(transport.state==='forbidden')initialBranchPending=false;
@@ -666,6 +685,13 @@ ${v13PanelSource}
     // 快照只作为重连提示；业务终态仍由受权限约束的GET补读，不把全分支快照当列表权威。
     source.addEventListener('snapshot',function(){
       if(branchEventSource!==source)return;
+      // Direct streams start with snapshot instead of cds.transport. Only a
+      // fresh, authorized branch read may confirm recovery on the new stream.
+      if(branchStreamInterrupted){
+        if(hasTransport)return;
+        branchStreamInterrupted=false;
+        branchConnectionState='refreshing';
+      }
       queueBranchInfoRefresh(0);
     });
 
@@ -998,7 +1024,11 @@ ${v13PanelSource}
 
   function recheckSiteSignIn(){checkSiteSignIn(true);probeProjectAccount();}
 
-  function resumeSiteSignIn(){if(document.visibilityState==='visible')recheckSiteSignIn();}
+  function resumePreview(){
+    if(document.visibilityState!=='visible')return;
+    recheckSiteSignIn();
+    if(v13VisibleDelivery&&branchConnectionState==='connected')queueBranchInfoRefresh(0);
+  }
 
   function siteActionLabel(){
     var binding=siteLoginEntry==='bind';
@@ -1094,7 +1124,71 @@ ${v13PanelSource}
     if(eligible)offerBinding(v13Root.querySelector('.cds-account-tip'),projectAccount.account);
   }
 
+  // V13 waits for the login callback. assign() starts a navigation but returns
+  // before the first redirect, so keep the same promise across badge updates.
+  function syncLoginNavigation(){
+    if(!loginNavigation)return;
+    if(!root.isConnected||!siteSignInEnabled||authEntry()!==loginNavigation.entry){
+      loginNavigation.finish();
+      return;
+    }
+    setLoginProgress(Math.floor((performance.now()-loginNavigation.started)/1000));
+  }
+
+  function setLoginProgress(seconds){
+    var busy=seconds!==null;
+    var host=v13Root||widgetContent;
+    var button=host.querySelector('.cds-login,.cds-login-button');
+    if(button){
+      button.disabled=busy;
+      if(busy){
+        button.setAttribute('aria-busy','true');
+        button.setAttribute('aria-label',seconds<2?'正在登录':'正在登录，已等待 '+seconds+' 秒');
+        button.lastChild.nodeValue=seconds<2?'正在登录':'登录中 '+seconds+'s';
+      }else{
+        button.removeAttribute('aria-busy');
+        button.removeAttribute('aria-label');
+        button.lastChild.nodeValue=v13Root?'一键登录':siteActionLabel();
+      }
+    }
+    var choose=host.querySelector('[data-cds-project-account="choose"],[data-action="site-switch-account"]');
+    if(choose)choose.disabled=busy;
+  }
+
+  function navigateToLogin(entry,href){
+    return new Promise(function(resolve){
+      var tick,timeout;
+      function finish(retry){
+        clearInterval(tick);
+        clearTimeout(timeout);
+        window.removeEventListener('pagehide',leave);
+        loginNavigation=null;
+        setLoginProgress(null);
+        if(retry&&v13Root){
+          var box=v13Root.querySelector('.cds-feedback');
+          clearTimeout(feedbackTimer);
+          box.dataset.result='login-retry';
+          box.textContent='页面尚未跳转，请重试一键登录';
+          feedbackTimer=setTimeout(function(){box.replaceChildren();},5000);
+        }
+        resolve();
+      }
+      function leave(){finish(false);}
+      loginNavigation={entry:entry,started:performance.now(),finish:finish};
+      var previous=v13Root&&v13Root.querySelector('[data-result="login-retry"]');
+      if(previous)previous.replaceChildren();
+      setLoginProgress(0);
+      window.addEventListener('pagehide',leave);
+      tick=setInterval(syncLoginNavigation,1000);
+      // A stopped or blocked document navigation may never fire pagehide.
+      // Restore the control without automatically resubmitting the login.
+      timeout=setTimeout(function(){finish(true);},15000);
+      try{location.assign(href);}catch(_error){finish(true);}
+    });
+  }
+
   function signInToPreview(choose){
+    if(loginNavigation)return;
     var entry=authEntry();
     if(!entry||entry!==siteLoginEntry)return;
     if(entry==='bind'&&projectAccount.state==='ineligible')return;
@@ -1111,7 +1205,7 @@ ${v13PanelSource}
     var login=new URL(entry);
     login.searchParams.set('useCurrentAccount','true');
     if(choose===true)login.searchParams.set('chooseProjectAccount','true');
-    location.assign(login.href);
+    return navigateToLogin(entry,login.href);
   }
   var dragState=null;
   var widgetWasDragged=false;
@@ -1206,7 +1300,7 @@ ${v13PanelSource}
   probeProjectAccount();
   window.addEventListener('focus',recheckSiteSignIn);
   window.addEventListener('pageshow',recheckSiteSignIn);
-  document.addEventListener('visibilitychange',resumeSiteSignIn);
+  document.addEventListener('visibilitychange',resumePreview);
   checkSiteSignIn();
   if(window.visualViewport){
     var refreshVisualViewport=function(){if(expanded)setWidgetPosition(pos.x,pos.y);else scheduleWidgetAvoidance();};
@@ -1786,6 +1880,7 @@ ${v13PanelSource}
       v13Payload=key;
     }
     syncAccountPanel();
+    syncLoginNavigation();
     showSaveResult();
     scheduleWidgetAvoidance();
     if(failedPhase){
@@ -1812,6 +1907,10 @@ ${v13PanelSource}
       if(phase==='pushed')v13Root.querySelector('.cds-sub').textContent='提交 '+payload.target.sha+' 已送达 CDS，正在确认更新。';
     }
     v13Root.querySelector('.cds-msg').title=details;
+    if(stale){
+      v13Root.querySelector('.cds-status').textContent=branchConnectionState==='forbidden'?'无权读取状态':
+        branchConnectionState==='reconnecting'?'正在重连':'状态待确认';
+    }
     var latestTarget=!facts.githubCommitSha||facts.githubCommitSha===delivery.target;
     v13RetryTarget=!stale&&!HOSTED_CDS&&latestTarget&&delivery.retry&&delivery.target===visible.target&&phase===delivery.phase?delivery.target:'';
     var recovery=v13Root.querySelector('[data-cds-recovery]');
@@ -1879,6 +1978,12 @@ ${v13PanelSource}
       renderV13(v13LastFrame.delivery,v13LastFrame.facts,v13LastFrame.runningSha);return;
     }
     if(delivery&&projectId){
+      // If the final event is lost without a disconnect, re-read while the
+      // deployment is active. Idle pages never need a polling loop.
+      if(branchConnectionState==='connected'&&!document.hidden&&!branchInfoFetchTimer&&
+          ['deploying','local_building','restarting','confirming'].includes(delivery.phase)){
+        queueBranchInfoRefresh(12000);
+      }
       v13LastFrame={delivery:delivery,facts:facts,runningSha:runningSha};
       renderV13(delivery,facts,runningSha);return;
     }
@@ -1908,6 +2013,7 @@ ${v13PanelSource}
       h+='<button class="cds-ring-button" type="button" data-action="expand-compact" aria-label="展开 CDS 操纵面板" aria-expanded="false" aria-controls="cds-widget-panel" title="'+BRANCH_NAME+(runningSha?' @ '+escapeWidgetHtml(shortSha(runningSha)):'')+'"><span class="cds-ring-outline" aria-hidden="true"></span></button>';
       h+='</div>'+(delivery&&(delivery.tone!=='done'||showCompleted)?deliveryChip:'')+loginButton+'</div>';
       widgetContent.innerHTML=h;
+      syncLoginNavigation();
       root.style.left=pos.x+'px';
       root.style.bottom=pos.y+'px';
       scheduleWidgetAvoidance();
@@ -2078,6 +2184,7 @@ ${v13PanelSource}
 
     var scrollTop=expanded?(widgetContent.querySelector('.cds-panel')?.scrollTop||0):0;
     widgetContent.innerHTML=h;
+    syncLoginNavigation();
     setWidgetPosition(pos.x,pos.y);
     if(scrollTop)widgetContent.querySelector('.cds-panel').scrollTop=scrollTop;
 
@@ -2157,6 +2264,7 @@ ${v13PanelSource}
       return;
     }
     if(action==='dismiss'){
+      if(loginNavigation)loginNavigation.finish();
       avoidanceObserver.disconnect();
       if(deliveryNoticeTimer)clearTimeout(deliveryNoticeTimer);
       document.removeEventListener('cds:account-link-client-ready',probeProjectAccount);
@@ -2164,7 +2272,7 @@ ${v13PanelSource}
       closeAccountConsent();
       window.removeEventListener('focus',recheckSiteSignIn);
       window.removeEventListener('pageshow',recheckSiteSignIn);
-      document.removeEventListener('visibilitychange',resumeSiteSignIn);
+      document.removeEventListener('visibilitychange',resumePreview);
       if(avoidanceFrame)cancelAnimationFrame(avoidanceFrame);
       document.removeEventListener('scroll',scheduleWidgetAvoidance,true);
       if(window.visualViewport){window.visualViewport.removeEventListener('resize',refreshVisualViewport);window.visualViewport.removeEventListener('scroll',refreshVisualViewport);}
@@ -2241,6 +2349,7 @@ ${v13PanelSource}
   // ── CDS API calls ──
   function fetchBranchInfo(){
     var refreshSequence=++branchInfoFetchSequence;
+    var snapshotAtStart=liveDeliverySnapshot;
     // AbortController also works on browsers without AbortSignal.timeout.
     async function readBranchJson(url){
       var controller=new AbortController();
@@ -2286,6 +2395,9 @@ ${v13PanelSource}
       var branchRes=res.branchRes||{};
       var profileRes=res.profileRes||{};
       var found=res.found||null;
+      // Retire only the event this read supersedes. A push received while
+      // the read was in flight must remain visible.
+      if(liveDeliverySnapshot===snapshotAtStart)liveDeliverySnapshot=null;
       consoleOrigin=branchRes.consoleOrigin||'';
       projectId=found?.projectId||'';
       branchStatus=found?found.status:'';
@@ -2315,7 +2427,11 @@ ${v13PanelSource}
         unwatchTitle();
       }
 
-      if(found&&(branchStatus==='building'||branchStatus==='starting'||branchStatus==='restarting')){
+      if(liveDeliverySnapshot){
+        // A stale terminal response must not finish the newer event's sync or
+        // start another read based on the previous deployment's result.
+        render();
+      }else if(found&&(branchStatus==='building'||branchStatus==='starting'||branchStatus==='restarting')){
         syncFromBranchStatus(branchStatus,'');
       }else if(syncState.visible&&syncState.phase==='syncing'&&branchStatus==='running'){
         finishSync(true,'预览已同步');
@@ -2454,9 +2570,13 @@ ${v13PanelSource}
   // ── Title guard: MutationObserver keeps title prefix even when SPA overwrites it ──
   function applyTitlePrefix(){
     if(!titlePrefix)return;
-    var raw=document.title.replace(/\\[.*?\\]\\s*/,'');
-    var want='['+titlePrefix+'] '+raw;
-    if(document.title!==want)document.title=want;
+    // The title getter collapses ASCII whitespace and drops trailing spaces.
+    // Rewriting "[branch] " on an untitled page starves timers and SSE forever.
+    var prefix='['+titlePrefix.replace(/[\\t\\n\\f\\r ]+/g,' ')+']';
+    var current=document.title;
+    if(current===prefix||current.startsWith(prefix+' '))return;
+    var raw=current.replace(/^\\[.*?\\]\\s*/,'');
+    document.title=raw?prefix+' '+raw:prefix;
   }
   function watchTitle(){
     if(titleObserver)return;
