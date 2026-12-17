@@ -11,9 +11,19 @@ class PhoneDispatch:
     def __init__(self, state, persist, sender):
         self.state, self.persist, self.sender = state, persist, sender
 
-    def submit(self, channel, message, event_id, now, urgent_key=None):
+    @staticmethod
+    def _destination(channel):
         bark = channel['bark']
-        destination = hashlib.sha256(json.dumps([bark.get('serverUrl', 'https://api.day.app').rstrip('/'), bark['key']], separators=(',', ':')).encode()).hexdigest()
+        return hashlib.sha256(json.dumps([bark.get('serverUrl', 'https://api.day.app').rstrip('/'), bark['key']], separators=(',', ':')).encode()).hexdigest()
+
+    def accepted_at(self, channel, event_id):
+        # 仅读取原通道上已经确认的事件，不能因为查询回执重新入队。
+        route = self.state.get('destinations', {}).get(self._destination(channel), {})
+        receipt = route.get('receipts', {}).get(event_id, {})
+        return receipt.get('at') if receipt.get('status') == 'accepted' else None
+
+    def submit(self, channel, message, event_id, now, urgent_key=None):
+        destination = self._destination(channel)
         route = self.state.setdefault('destinations', {}).setdefault(destination, {'pending': {}, 'receipts': {}, 'attempts': []})
         if event_id in route['receipts']:
             return route['receipts'][event_id]['status'] == 'accepted'

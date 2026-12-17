@@ -4,6 +4,8 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/cds-notification-release.yml'
+      - 'deploy/release-inputs.json'
+      - 'cds/src/services/release-source-preparation.py'
       - 'cds/scripts/**'
       - 'cds/src/shared/notification-templates.json'
   workflow_dispatch:

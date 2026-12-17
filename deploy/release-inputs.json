@@ -4,6 +4,8 @@
   "directories": [
     "scripts",
     "deploy",
-    "design-runtime/opendesign"
+    "design-runtime/opendesign",
+    "cds/scripts",
+    "cds/src/shared"
   ]
 }
