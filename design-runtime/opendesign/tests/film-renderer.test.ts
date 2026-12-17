@@ -26,14 +26,14 @@ describe('MAP dedicated film renderer', () => {
   it('reports bounded evidence without COS URLs, private keys or media', async () => {
     const url = 'https://map-123.cos.ap-shanghai.myqcloud.com/web-hosting/video/sample.mp4?q-signature=example';
     const reply = (msg: string) => new Response('<Error><Code>AccessDenied</Code><Message>' + msg +
-      '</Message><Resource>private-file</Resource></Error>', { status: 403, headers: { 'x-cos-request-id': 'cos-72' } });
+      '</Message><Resource>private-file</Resource></Error>', { status: 403, headers: { 'x-cos-request-id': 'cmVxdWVzdC0xMg==' } });
     vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(reply('Access Denied.')).mockResolvedValueOnce(reply(url))
       .mockRejectedValueOnce(new Error(url)));
     const audit = vi.fn();
     try {
       for (let i = 0; i < 3; i++)
         await expect(readObject(url, 32, 'video/mp4', new AbortController().signal, audit)).rejects.toThrow();
-      expect(audit.mock.calls[0][0]).toMatchObject({ status: 403, requestId: 'cos-72', code: 'AccessDenied', reason: 'Access Denied.' });
+      expect(audit.mock.calls[0][0]).toMatchObject({ status: 403, requestId: 'cmVxdWVzdC0xMg==', code: 'AccessDenied', reason: 'Access Denied.' });
       expect(audit.mock.calls[1][0].outcome).toBe('redacted');
       expect(audit.mock.calls[2][0]).toMatchObject({ status: null, outcome: 'no_response' });
       expect(JSON.stringify(audit.mock.calls)).not.toMatch(/example|signature|private-file/);

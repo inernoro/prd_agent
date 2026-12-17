@@ -48,9 +48,10 @@ public sealed class CdsFilmRendererTests
     {
         var receipt = CdsFilmRenderer.ReadReceipt(JsonSerializer.SerializeToElement(new {
             trace = "worker", resource = "audio", code = "AccessDenied", status = 403, reason = "Access Denied.",
-            requestId = "request-1", outcome = "rejected", url = "https://private?signature=example",
+            requestId = "cmVxdWVzdC0xMg==", outcome = "rejected", url = "https://private?signature=example",
         }), "job", "hash");
         Assert.Equal("job", receipt.Trace);
+        Assert.Equal("cmVxdWVzdC0xMg==", receipt.RequestId);
         Assert.Equal("AccessDenied", receipt.Code);
         Assert.Equal("Access Denied.", receipt.Reason);
         Assert.Equal(403, receipt.Status);

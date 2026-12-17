@@ -79,7 +79,7 @@ public sealed class CdsFilmRenderer(IConfiguration config, ILogger<CdsFilmRender
         if (reason != null && Regex.IsMatch(reason, @"(?i)credential|secret|token|[a-z0-9]{24}")) reason = null;
         var resource = Safe("resource", "(?:frames|audio|poster|mp4|cover)") ?? throw new InvalidDataException();
         return new(trace, version, DateTime.UtcNow, resource, resource is "mp4" or "cover" ? "PUT" : "GET",
-            Number("status", 100, 599), Safe("requestId", "[a-zA-Z0-9_-]{1,100}"), Safe("code", "[a-zA-Z][a-zA-Z0-9._-]{0,63}"),
+            Number("status", 100, 599), Safe("requestId", "[-a-zA-Z0-9_+/]{1,100}={0,2}"), Safe("code", "[a-zA-Z][a-zA-Z0-9._-]{0,63}"),
             reason, Number("bytes", 0, int.MaxValue), Safe("type", @"[a-z0-9.+-]+/[a-z0-9.+-]+"),
             Number("elapsed", 0, 3600000) ?? 0, Safe("outcome", "[a-z_]{1,24}") ?? "invalid");
     }

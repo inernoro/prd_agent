@@ -70,7 +70,7 @@ async function transfer(url: string, method: 'GET' | 'PUT', signal: AbortSignal,
   }
   const receipt = {
     method, status: response.status, elapsed: Date.now() - start,
-    requestId: response.headers.get('x-cos-request-id')?.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 100),
+    requestId: response.headers.get('x-cos-request-id')?.match(/^[-a-zA-Z0-9_+\/]{1,100}={0,2}$/)?.[0],
     type: response.headers.get('content-type')?.split(';')[0]?.slice(0, 50),
     bytes: response.headers.has('content-length') ? Number(response.headers.get('content-length')) : undefined,
   };
