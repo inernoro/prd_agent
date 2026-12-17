@@ -1018,7 +1018,10 @@ def _warning_evidence_errors(verdict, shot):
             errors.append(f"[证据] 阻断或未分级失败证据必须判 fail：{name}")
         return errors
     if warnings:
-        return [f"[证据] 截图未就绪/有问题：{name} → {' | '.join(warnings)}"]
+        return [
+            f"[证据] 截图未就绪/有问题：{name} → {' | '.join(warnings)}"
+            "（若该警告本身是本次检出的真实缺陷证据且 Verdict=fail，请在该截图记录补充 failureEvidence=true 与至少 8 字的 failureReason，或先运行 scaffold_report_md.py 自动归一化）"
+        ]
     return []
 
 
@@ -1691,12 +1694,13 @@ def _render_table(rows):
     for row in body_rows:
         row_text = " ".join(row)
         cls = []
-        severity = _severity_from_text(row_text)
+        explicit_sev = next((c.strip().upper() for c in row if re.fullmatch(r"P[0-3]", c.strip(), re.I)), "")
+        severity = explicit_sev or _severity_from_text(row_text)
         if severity == "P0":
             cls.append("row-fail")
-        elif severity in {"P1", "P2"} or re.search(r"P1|有缺陷|conditional|风险", _strip_negated_problem_phrases(row_text), re.I):
+        elif severity in {"P1", "P2"} or re.search(r"\bP[12]\b|有缺陷|conditional|风险", _strip_negated_problem_phrases(row_text), re.I):
             cls.append("row-risk")
-        elif re.search(r"未覆盖|not-run|未深测|弱相关|无关", row_text, re.I):
+        elif severity == "P3" or re.search(r"\b(?:GAP[-_ ]?\d+|G\d+)\b|未覆盖|not-run|未深测|弱相关|无关", row_text, re.I):
             cls.append("row-gap")
         tds = "".join(f"<td>{_render_inline(c)}</td>" for c in row)
         body.append(f'<tr class="{" ".join(cls)}">{tds}</tr>')
@@ -2057,6 +2061,24 @@ def _collect_problem_items(markdown, manifest):
             severity.upper(),
         )
 
+    if not defect_rows:
+        in_defect_sec = False
+        for raw_line in (markdown or "").splitlines():
+            st_line = raw_line.strip()
+            if re.match(r"^##\s+(?:\d+\.\s*)?缺陷清单(?:[（(]P0-P3[）)])?\s*$", st_line, re.I):
+                in_defect_sec = True
+                continue
+            if in_defect_sec and st_line.startswith("## "):
+                break
+            if in_defect_sec and not st_line.startswith("|"):
+                bm = re.match(r"^(?:[-*]\s+)?(P[0-3])\s*[:：·\-]\s*(.+)$", st_line, re.I)
+                if bm:
+                    sev_u = bm.group(1).upper()
+                    body_txt = bm.group(2).strip()
+                    anc_m = re.search(r"#(fig-[a-z0-9-]+)", body_txt, re.I)
+                    clean_txt = _plain_cell_text(body_txt)
+                    add(sev_u, clean_txt[:56] or f"{sev_u} 缺陷", clean_txt, anc_m.group(1) if anc_m else "", sev_u)
+
     # `有条件通过` 的重点不仅是已确认缺陷，也包括明确未覆盖的条件。优先读取
     # 总缺口账本，缺失时回退覆盖缺口，并以 P3 展示层级渲染但保留 G1/GAP-01 徽标。
     gap_headers, gap_rows = section_table_rows("总缺口账本")
@@ -2097,6 +2119,15 @@ def _collect_problem_items(markdown, manifest):
         cap = _evidence_caption(shot, label)
         for warning in shot.get("warnings") or []:
             add(_severity_from_text(warning), f"{label} · {cap}", warning, anchor)
+        raw_st = str(shot.get("status") or "").strip().lower()
+        auto_st = str(shot.get("automatedStatus") or "").strip()
+        if (
+            shot.get("failureEvidence")
+            or raw_st in {"不通过", "fail", "failed"}
+            or auto_st == "不通过"
+        ) and (("P0", anchor) not in seen_anchor_severity and ("P1", anchor) not in seen_anchor_severity):
+            fail_detail = str(shot.get("failureReason") or shot.get("actualText") or "实走检出失败证据，详见标注截图").strip()
+            add("P1", f"{label} · {cap}", fail_detail, anchor, "P1")
 
     order = {"P0": 0, "P1": 1, "P2": 2, "P3": 3}
     return sorted(items, key=lambda it: order.get(it["severity"], 9))
@@ -2570,7 +2601,7 @@ img{max-width:100%;height:auto;display:block}
 .evidence-card img{width:100%;aspect-ratio:16/10;border-radius:10px;background:var(--soft);object-fit:cover;object-position:top}
 .evidence-card strong{display:block;margin-top:8px;color:var(--ink-3);font-size:12px;font-weight:400}
 .evidence-card span{display:block;font-size:13px;line-height:1.5}
-.card-badge{position:absolute;top:8px;left:8px;padding:2px 8px;border-radius:6px;background:var(--fail);color:var(--bg);font-size:12px;font-style:normal;font-weight:600}
+.card-badge{position:absolute;top:8px;left:8px;padding:2px 8px;border-radius:6px;background:var(--fail);color:#fff;font-size:12px;font-style:normal;font-weight:600}
 .card-badge.risk{background:var(--warn)}
 .empty-note{max-width:none;color:var(--fail)}
 .colophon{margin-top:auto;padding:20px 0 32px;color:var(--ink-3);font-size:12px}
@@ -3036,16 +3067,23 @@ def build_interactive_html(
         t = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", t)
         t = re.sub(r"`([^`]*)`", r"\1", t)
         t = re.sub(r"\*\*([^*]+)\*\*", r"\1", t)
-        t = re.sub(r"[*_`]", "", t)
+        t = re.sub(r"[*`]", "", t)
+        t = re.sub(r"(?<!\w)_+|_+(?!\w)", "", t)
         return re.sub(r"\s+", " ", t).strip()
 
-    ledger_nav = _ledger_view.summarize_ledger_navigation(
-        manifest or [],
-        problem_items,
-        _figure_key,
-        _figure_anchor,
-        _evidence_caption,
+    report_ssot = _ledger_view.compute_report_ssot(
+        verdict=verdict,
+        markdown_content=render_markdown,
+        manifest=manifest or [],
+        figure_srcs=figure_srcs,
+        video_chapters=video_chapters,
+        problem_items=problem_items,
+        row_gap_count=row_gap_count,
+        figure_key_fn=_figure_key,
+        figure_anchor_fn=_figure_anchor,
+        evidence_caption_fn=_evidence_caption,
     )
+    ledger_nav = _ledger_view.summarize_ledger_navigation(report_ssot)
     primary_nav_items = []
     if viewer_html:
         stage_badge = f"视频 + {len(stage_shots)} 图" if video_src and stage_shots else ("实走视频" if video_src else f"{len(stage_shots)} 张图")
@@ -3074,18 +3112,30 @@ def build_interactive_html(
                 f'<em class="section-nav-badge {w_cls}">{w_entry["passed"]}/{w_entry["total"]}</em></a>'
             )
 
-    indexed_sections = list(enumerate(section_navigation, start=1))
+    alert_sections = []
+    step_sections = []
+    appendix_sections = []
+    for index, section in enumerate(section_navigation, start=1):
+        clean_title = _clean_nav_title(section["title"])
+        step_match = re.match(r"^步骤\s*(\d+)\s*[：:·\-—]?\s*(.*)$", clean_title)
+        if step_match:
+            s_num = int(step_match.group(1))
+            s_rest = re.sub(r"^(?:步骤\s*\d+\s*[：:·\-—]\s*)+", "", (step_match.group(2) or clean_title).strip())
+            step_sections.append((index, s_num, s_rest or clean_title, section))
+        elif section.get("severity"):
+            alert_sections.append((index, clean_title, section))
+        else:
+            appendix_sections.append((index, clean_title, section))
+
     severity_order = {"P0": 0, "P1": 1, "P2": 1, "P3": 2}
-    indexed_sections.sort(
+    alert_sections.sort(
         key=lambda item: (
-            severity_order.get(str(item[1].get("severity") or "").upper(), 3),
+            severity_order.get(str(item[2].get("severity") or "").upper(), 3),
             item[0],
         )
     )
-    alert_nav_items = []
-    step_nav_items = []
-    appendix_nav_items = []
-    for index, section in indexed_sections:
+
+    def _render_sec_badge(section):
         status_class = _severity_class(section.get("severity") or "")
         item_class = f"section-nav-item is-{status_class}" if status_class else "section-nav-item"
         badges = section.get("badges") or []
@@ -3096,27 +3146,30 @@ def build_interactive_html(
             f'<em class="section-nav-badge {status_class}">{html.escape(badge_text)}</em>'
             if badge_text else ""
         )
-        clean_title = _clean_nav_title(section["title"])
-        step_match = re.match(r"^步骤\s*(\d+)\s*[：:·\-—]?\s*(.*)$", clean_title)
-        if status_class:
-            pill_tag = "!" if status_class == "fail" else ("注" if status_class == "risk" else "界")
-            alert_nav_items.append(
-                f'<a class="{item_class}" href="#{html.escape(section["id"], quote=True)}">'
-                f'<span><small>{pill_tag}</small><b class="nav-title-text">{html.escape(clean_title)}</b></span>{marker}</a>'
-            )
-        elif step_match:
-            s_num = int(step_match.group(1))
-            s_rest = (step_match.group(2) or clean_title).strip()
-            step_nav_items.append(
-                f'<a class="{item_class}" href="#{html.escape(section["id"], quote=True)}">'
-                f'<span><small>S{s_num}</small><b class="nav-title-text">{html.escape(s_rest)}</b></span>{marker}</a>'
-            )
-        else:
-            app_idx = len(appendix_nav_items) + 1
-            appendix_nav_items.append(
-                f'<a class="{item_class}" href="#{html.escape(section["id"], quote=True)}">'
-                f'<span><small>{app_idx:02d}</small><b class="nav-title-text">{html.escape(clean_title)}</b></span>{marker}</a>'
-            )
+        return status_class, item_class, marker
+
+    alert_nav_items = []
+    for _, clean_title, section in alert_sections:
+        status_class, item_class, marker = _render_sec_badge(section)
+        pill_tag = "!" if status_class == "fail" else ("注" if status_class == "risk" else "界")
+        alert_nav_items.append(
+            f'<a class="{item_class}" href="#{html.escape(section["id"], quote=True)}">'
+            f'<span><small>{pill_tag}</small><b class="nav-title-text">{html.escape(clean_title)}</b></span>{marker}</a>'
+        )
+    step_nav_items = []
+    for _, s_num, s_rest, section in step_sections:
+        _, item_class, marker = _render_sec_badge(section)
+        step_nav_items.append(
+            f'<a class="{item_class}" href="#{html.escape(section["id"], quote=True)}">'
+            f'<span><small>S{s_num}</small><b class="nav-title-text">{html.escape(s_rest)}</b></span>{marker}</a>'
+        )
+    appendix_nav_items = []
+    for app_idx, (_, clean_title, section) in enumerate(appendix_sections, start=1):
+        _, item_class, marker = _render_sec_badge(section)
+        appendix_nav_items.append(
+            f'<a class="{item_class}" href="#{html.escape(section["id"], quote=True)}">'
+            f'<span><small>{app_idx:02d}</small><b class="nav-title-text">{html.escape(clean_title)}</b></span>{marker}</a>'
+        )
 
     nav_groups = []
     if primary_nav_items:
@@ -3175,18 +3228,32 @@ def build_interactive_html(
             ("已采集截图", str(len(manifest)), "可审核不等于通过", "accent" if manifest else "gap", metric_target("evidence-gallery")),
         ]
     else:
-        summary_cards = [
-            ("P0 问题", str(row_fail_count), "阻断证据", "fail" if row_fail_count else "pass", metric_target(defect_section_anchor or "reportBody")),
-            ("P1-P2 风险", str(row_risk_count), "风险定位", "risk" if row_risk_count else "pass", metric_target(defect_section_anchor or "reportBody")),
-            ("缺口", str(row_gap_count), "未覆盖与弱相关", "gap" if row_gap_count else "pass", metric_target(gap_section_anchor or "reportBody")),
-        ]
+        summary_cards = []
+        if report_ssot["total"] > 0:
+            summary_cards.append(
+                (
+                    "检查通过",
+                    f'{report_ssot["passed_cnt"]}/{report_ssot["total"]}',
+                    "实走检查项",
+                    "fail" if report_ssot["failed_cnt"] else "pass",
+                    "#design-acceptance-ledger",
+                )
+            )
+        summary_cards.extend([
+            ("P0 问题", str(report_ssot["p0_count"]), "阻断证据", "fail" if report_ssot["p0_count"] else "pass", metric_target(defect_section_anchor or "reportBody"), "@mode:fail"),
+            ("P1-P2 风险", str(report_ssot["p1_count"] + report_ssot["p2_count"]), "风险定位", "risk" if (report_ssot["p1_count"] + report_ssot["p2_count"]) else "pass", metric_target(defect_section_anchor or "reportBody"), "@mode:risk"),
+            ("缺口", str(report_ssot["gap_count"]), "未覆盖与弱相关", "gap" if report_ssot["gap_count"] else "pass", metric_target(gap_section_anchor or "reportBody"), "@mode:gap"),
+        ])
     summary_fragments = []
     for card in summary_cards:
         label, value, note, tone, href, *report_filter = card
-        filter_attr = (
-            f'data-report-filter="{html.escape(report_filter[0], quote=True)}" '
-            if report_filter else ""
-        )
+        filter_attr = ""
+        if report_filter:
+            rf_val = report_filter[0]
+            if rf_val.startswith("@mode:"):
+                filter_attr = f'data-toolbar-mode="{html.escape(rf_val.split(":", 1)[1], quote=True)}" '
+            else:
+                filter_attr = f'data-report-filter="{html.escape(rf_val, quote=True)}" '
         summary_fragments.append(
             f'<a class="metric{(" is-" + tone) if tone else ""}" href="{html.escape(href, quote=True)}" '
             f'{filter_attr}aria-label="查看{html.escape(label, quote=True)}明细">'
@@ -3426,9 +3493,12 @@ def build_interactive_html(
         if has_plain_summary
         else ""
     )
+    lead_pairs = _report_lead(markdown_content)
+    if not lead_pairs and report_ssot["total"] > 0:
+        lead_pairs = [("", report_ssot["plain_lead"])]
     lead_html = "".join(
         f'<p class="lead">{"<b>" + html.escape(name) + "</b>" if name else ""}{html.escape(text)}</p>'
-        for name, text in _report_lead(markdown_content)
+        for name, text in lead_pairs
     )
     brief_sections_json = json.dumps(
         [PLAIN_SUMMARY_SECTION, "操作入口", "验收地址与操作入口", "验收地址", "执行覆盖账本", "昨日工作总结", "缺陷清单"],
@@ -3448,7 +3518,10 @@ def build_interactive_html(
         figure_key_fn=_figure_key,
         figure_anchor_fn=_figure_anchor,
         evidence_caption_fn=_evidence_caption,
+        ssot=report_ssot,
+        row_gap_count=row_gap_count,
     )
+    dossier_open_attr = "" if design_ledger_html else " open"
     ledger_css = _ledger_view.DESIGN_LEDGER_CSS
     ledger_js = _ledger_view.DESIGN_LEDGER_JS
     result = f"""<!doctype html>
@@ -3490,16 +3563,16 @@ def build_interactive_html(
   {viewer_html}
   {video_html}
   {design_ledger_html}
-  <details class="dc-rest" data-raw-dossier>
-    <summary>部署、验收环境与原始书面台账</summary>
+  {reviewer_focus_html}
+  <details class="dc-rest" data-raw-dossier{dossier_open_attr}>
+    <summary>书面台账、筛选器与全部截图墙（含缺陷明细表、覆盖矩阵与全文检索）</summary>
     <div class="dc-rest-body">
-      {reviewer_focus_html}
       {problem_html}
       <div class="toolbar">
         <input id="reportFilter" placeholder="筛选表格、缺陷、模块或图号"/>
         <button data-filter="all" class="active">全部</button>
         <button data-filter="fail">未通过/P0</button>
-        <button data-filter="risk">有缺陷/P1</button>
+        <button data-filter="risk">风险/P1-P2</button>
         <button data-filter="gap">未覆盖</button>
         <span class="filter-count" id="filterCount"></span>
       </div>
@@ -3552,12 +3625,26 @@ def build_interactive_html(
     // 此时收起全部正文会给出一页空白；宁可退回完整版，也不给空页面。
     if(kept){{hidden.forEach(function(node){{node.classList.add('rb-hidden');}});}}
     else{{document.body.setAttribute('data-view','full');viewSwitch.style.display='none';}}
+    var syncingView=false;
+    var rawDossierEl=document.querySelector('details[data-raw-dossier]');
     var setView=function(mode){{
-      document.body.setAttribute('data-view',mode==='full'?'full':'brief');
+      var nextMode=mode==='full'?'full':'brief';
+      document.body.setAttribute('data-view',nextMode);
+      if(rawDossierEl){{
+        syncingView=true;
+        rawDossierEl.open=(nextMode==='full');
+        syncingView=false;
+      }}
       Array.prototype.slice.call(viewSwitch.querySelectorAll('[data-view-mode]')).forEach(function(btn){{
-        btn.classList.toggle('active',btn.getAttribute('data-view-mode')===mode);
+        btn.classList.toggle('active',btn.getAttribute('data-view-mode')===nextMode);
       }});
     }};
+    if(rawDossierEl){{
+      rawDossierEl.addEventListener('toggle',function(){{
+        if(syncingView) return;
+        setView(rawDossierEl.open?'full':'brief');
+      }});
+    }}
     viewSwitch.addEventListener('click',function(event){{
       var btn=event.target.closest?event.target.closest('[data-view-mode]'):null;
       if(btn){{setView(btn.getAttribute('data-view-mode'));}}
@@ -3635,11 +3722,14 @@ def build_interactive_html(
   function applyFilter(){{
     var q=(filterInput.value||'').toLowerCase();
     var totalRows=0,visibleRows=0;
-    document.querySelectorAll('tbody tr').forEach(function(row){{
+    document.querySelectorAll('#reportBody tbody tr').forEach(function(row){{
       if(row.classList.contains('filter-empty-row')) return;
       totalRows+=1;
       var text=row.textContent.toLowerCase();
-      var modeOk=mode==='all'||(mode==='fail'&&/\\bp0\\b|未通过|\\bfail\\b|阻断/i.test(text))||(mode==='risk'&&/p1|有缺陷|conditional|风险/i.test(text))||(mode==='gap'&&/未覆盖|not-run|未深测|弱相关|无关/i.test(text));
+      var modeOk=mode==='all'
+        ||(mode==='fail'&&(row.classList.contains('row-fail')||/\\bp0\\b|未通过|\\bfail\\b|阻断/i.test(text)))
+        ||(mode==='risk'&&(row.classList.contains('row-risk')||/\\bp[12]\\b|有缺陷|conditional|风险/i.test(text)))
+        ||(mode==='gap'&&(row.classList.contains('row-gap')||/\\b(?:gap[-_ ]?\\d+|g\\d+)\\b|未覆盖|缺口|not-run|未深测|弱相关|无关/i.test(text)));
       var queryOk=!q||text.indexOf(q)>=0;
       var show=modeOk&&queryOk&&matchesMetricFilter(row);
       if(show) visibleRows+=1;
@@ -3668,7 +3758,8 @@ def build_interactive_html(
       totalCards+=1;
       var text=card.textContent.toLowerCase();
       var severityOk=mode==='fail'?card.classList.contains('is-fail')
-        :mode==='risk'?card.classList.contains('is-risk'):true;
+        :mode==='risk'?card.classList.contains('is-risk')
+        :mode==='gap'?card.classList.contains('is-gap'):true;
       var show=severityOk&&(!q||text.indexOf(q)>=0);
       if(show) visibleCards+=1;
       card.classList.toggle('is-hidden', !show);
@@ -3737,6 +3828,7 @@ def build_interactive_html(
     b.className='section-toggle';
     b.type='button';
     b.textContent='收起';
+    b.setAttribute('aria-expanded','true');
     h.appendChild(b);
     h.addEventListener('click', function(){{
       if(document.body.getAttribute('data-view')==='brief') return;
@@ -3757,6 +3849,13 @@ def build_interactive_html(
     expandSectionForTarget(t);
     var scroll=function(){{
       t.scrollIntoView({{block:'start'}});
+      if(viewer&&viewer.classList.contains('has-video')&&window.innerWidth>980&&stageMode==='video'){{
+        var vRect=viewer.getBoundingClientRect();
+        var tRect=t.getBoundingClientRect();
+        if(vRect.bottom<=0&&tRect.top>=0&&tRect.top<144){{
+          window.scrollBy(0,tRect.top-148);
+        }}
+      }}
       try{{history.replaceState(null,'',hash);}}catch(error){{
         // 沙箱内的 srcdoc 拒绝 History API 改写地址，原生片段替换仍限于报告自身。
         var url=new URL(location.href);
@@ -3790,7 +3889,16 @@ def build_interactive_html(
       var plateIndex=plates.indexOf(t.nextElementSibling);
       if(plateIndex>=0){{openLightbox(plateIndex);return;}}
     }}
-    if(a.hasAttribute('data-report-filter')){{
+    if(a.hasAttribute('data-toolbar-mode')){{
+      mode=a.getAttribute('data-toolbar-mode')||'all';
+      metricFilter='';
+      filterInput.value='';
+      document.querySelectorAll('button[data-filter]').forEach(function(btn){{
+        btn.classList.toggle('active',btn.getAttribute('data-filter')===mode);
+      }});
+      applyFilter();
+      revealMatches();
+    }}else if(a.hasAttribute('data-report-filter')){{
       metricFilter=a.getAttribute('data-report-filter')||'';
       filterInput.value='';
       mode='all';
@@ -3852,6 +3960,10 @@ def build_interactive_html(
     part('flag').textContent=failed?'不通过':link.classList.contains('is-risk')?'有问题':'';
     part('flag').className='vw-flag'+(failed?' fail':'');
     part('count').textContent=(stageIndex+1)+' / '+stageLinks.length;
+    var jvBtn=part('jump-video');
+    if(jvBtn){{
+      jvBtn.textContent=link.hasAttribute('data-shot-seek')?'切回此步视频':'返回实走视频';
+    }}
     if(!viewer.classList.contains('has-video')||stageMode==='image'){{
       stageLinks.forEach(function(item){{item.classList.toggle('is-current',item===link);}});
       var shotNameAttr=link.getAttribute('data-shot-name')||'';
@@ -3951,15 +4063,16 @@ def build_interactive_html(
           }}
         }}
       }}
+      Array.prototype.slice.call(accVideo.textTracks||[]).forEach(function(tr){{try{{tr.mode='hidden';}}catch(e){{}}}});
       function syncSubtitleAt(t){{
         if(!subtitleCues.length||!subDock) return;
-        var activeCue=null;
+        var exactCue=null,lastPassedCue=null;
         for(var cIdx=0;cIdx<subtitleCues.length;cIdx+=1){{
           var cue=subtitleCues[cIdx];
-          if(t+0.06>=cue.startSec&&t<=cue.endSec+0.28) activeCue=cue;
-          else if(t>=cue.startSec&&!activeCue) activeCue=cue;
+          if(t+0.06>=cue.startSec&&t<=cue.endSec+0.28) exactCue=cue;
+          if(t>=cue.startSec) lastPassedCue=cue;
         }}
-        if(!activeCue&&t<0.5) activeCue=subtitleCues[0];
+        var activeCue=exactCue||lastPassedCue||(t<0.5?subtitleCues[0]:null);
         if(!activeCue){{
           subDock.hidden=true;
           if(pinSub) pinSub.hidden=true;
@@ -3973,6 +4086,8 @@ def build_interactive_html(
         if(subText) subText.textContent=activeCue.text||'';
         if(pinSub){{
           pinSub.hidden=!ccEnabled;
+          pinSub.setAttribute('data-phase',activeCue.phase||'intent');
+          pinSub.setAttribute('data-status',activeCue.status||'pass');
           if(pinBadge) pinBadge.textContent=activeCue.badge||'讲解';
           if(pinText) pinText.textContent=activeCue.text||'';
         }}
@@ -4088,7 +4203,7 @@ def build_interactive_html(
         if(!videoShell.classList.contains('is-pinned')&&rect.height>0&&stageMode==='video'){{
           videoSlot.style.minHeight=Math.round(rect.height)+'px';
         }}
-        var shouldPin=pinEnabled&&stageMode==='video'&&rect.bottom<=160;
+        var shouldPin=pinEnabled&&window.innerWidth>980&&stageMode==='video'&&rect.bottom<=160;
         videoShell.classList.toggle('is-pinned',shouldPin);
         videoShell.classList.toggle('is-collapsed',shouldPin&&pinCollapsed);
         document.body.classList.toggle('video-is-pinned',shouldPin);
@@ -4097,6 +4212,24 @@ def build_interactive_html(
         else videoSlot.style.minHeight='';
       }}
       syncVideoPinFn=syncVideoPin;
+      window.__revealAndSeekVideo=function(sec){{
+        setStageMode('video');
+        if(pinCollapsed){{
+          pinCollapsed=false;
+          if(collapseBtn) collapseBtn.textContent='收起';
+        }}
+        syncVideoPin();
+        if(!pinEnabled||window.innerWidth<=980){{
+          var vr=viewer.getBoundingClientRect();
+          if(vr.bottom<=80||vr.top>=window.innerHeight-80) viewer.scrollIntoView({{block:'start',behavior:'smooth'}});
+        }}
+        lastVideoTime=sec;
+        try{{accVideo.currentTime=sec;}}catch(e){{}}
+        checkSceneSwitchOnSeek(sec);
+        syncSubtitleAt(sec);
+        var p=accVideo.play();
+        if(p&&p.catch) p.catch(function(){{}});
+      }};
       if(pinBtn) pinBtn.addEventListener('click',function(){{
         pinEnabled=!pinEnabled;
         pinCollapsed=false;
@@ -4178,6 +4311,7 @@ def build_interactive_html(
   document.addEventListener('keydown',function(ev){{
     if(lightbox.hidden){{
       if(/^(INPUT|TEXTAREA|SELECT|VIDEO)$/.test(ev.target.tagName||'')||ev.altKey||ev.ctrlKey||ev.metaKey) return;
+      if(viewer&&viewer.classList.contains('has-video')&&stageMode!=='image') return;
       if(ev.key==='ArrowLeft'){{setStageMode('image');showStage(stageIndex-1,true);}}
       else if(ev.key==='ArrowRight'){{setStageMode('image');showStage(stageIndex+1,true);}}
       return;
@@ -4192,9 +4326,10 @@ def build_interactive_html(
   function syncReadingState(){{
     if(toTop) toTop.classList.toggle('is-on',window.scrollY>560);
     var current='';
+    var readOffset=(document.body.classList.contains('video-is-pinned')&&!document.body.classList.contains('video-is-collapsed'))?188:160;
     document.querySelectorAll('#acceptance-main-stage,#design-acceptance-ledger,[id^="dc-way-card-"]:not([hidden]),#reportBody h2').forEach(function(node){{
       if(node.offsetParent===null) return;
-      if(node.getBoundingClientRect().top<=160&&node.id) current=node.id;
+      if(node.getBoundingClientRect().top<=readOffset&&node.id) current=node.id;
     }});
     navLinks.forEach(function(link){{
       var href=link.getAttribute('href')||'';
@@ -4383,6 +4518,12 @@ def resolve_visual_video_bundle(a, manifest_path, execution_mode, fmt):
             try:
                 src = read_video_attachment(mp4_out)
                 return src, _note_from_meta(meta), (meta or {}).get("chapters") or [], ""
+            except ValueError:
+                pass
+        if candidate_webm.stat().st_size <= CDS_VIDEO_CAP:
+            try:
+                src = read_video_attachment(candidate_webm)
+                return src, reason or "原始实走录屏（当前环境未安装转码器，直接内嵌 WebM）", [], ""
             except ValueError:
                 pass
         if reason:
@@ -5625,7 +5766,7 @@ def main():
     ap.add_argument("--title-focus", default="", help="标题重点对象；缺省使用 --feature 或 --target")
     ap.add_argument(
         "--report-date",
-        default="",
+        default=None,
         type=_validate_report_date,
         help="标题目标日期，格式 YYYY-MM-DD；缺省从 --target 提取或使用当天",
     )
@@ -5665,11 +5806,13 @@ def main():
     ap.add_argument("--skip-design-bind", action="store_true", help="跳过报告绑定到任务（仅回填与建报告）")
     ap.add_argument("--defer-bind", action="store_true", help="将 bind-report 推迟到 verify-open.mjs 线上核验通过后执行")
     a = ap.parse_args()
+    a.report_date = a.report_date or ""
 
     if a.run and not (a.design or a.task_id):
         ap.error("--run 需要与 --design 一起传入")
 
-    cfg = json.load(open(a.config))
+    with open(a.config, encoding="utf-8") as _cfg_fp:
+        cfg = json.load(_cfg_fp)
     # 验收完成态只有 CDS 在线报告。local / doc-store 不能通过正式归档入口，
     # 否则调用方可能把本地草稿或旧知识库条目误记为已完成验收。
     mode = cfg.get("report", {}).get("mode", "cds")
@@ -5696,7 +5839,8 @@ def main():
     # 项目由 projectId、状态由 verdict、操作方式与档位由 metadata/tags 表达，不再挤占标题。
     tags = [t for t in [verdict_cn, a.report_kind, a.type, a.tier] if (t or "").strip()]
     report_id = f"acc-{cfg['project']}-{now.strftime('%Y%m%d%H%M')}-{slugify(a.target)}"
-    manifest = json.load(open(a.manifest))
+    with open(a.manifest, encoding="utf-8") as _mani_fp:
+        manifest = json.load(_mani_fp)
 
     # 准入校验：不达标直接拒收，不写库（--force 越权但告警）
     errs = validate_inputs(a, body, manifest, cfg)

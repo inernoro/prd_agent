@@ -20,6 +20,49 @@ metadata:
 
 技能发布到市场后，必须读回条目的 version/updatedAt，并重新下载安装包核对 CLI 与文档版本；上传成功不能代替消费端校验。
 
+## 快速上手：三步零翻车标准流水线（全模型通用，严禁手算汇总数字）
+
+无论使用高阶模型还是轻量模型，执行标准页面验收只需严格按以下三步调用技能内置脚本（**所有产物必须写到仓库外临时目录**，严禁写进 Git 仓库；**所有检查项总数、通过/失败数与 P0-P3 缺陷求和均由脚本唯一真源 SSOT 自动计算，禁止手算**）：
+
+1. **第一步：浏览器实走取证 + 录屏（`harness.mjs`）**
+   编写一个位于仓库外临时目录的 `driver.mjs`，使用跨平台 `pathToFileURL` 导入本技能 `scripts/harness.mjs`（兼容 Windows 盘符与 Linux/macOS 绝对路径）：
+   ```js
+   import { pathToFileURL } from 'node:url';
+   const { loadConfig, launch, createMobileContext, stepClick, stepShot, finalizeVideo, writeManifest } =
+     await import(pathToFileURL('<SKILL_DIR>/scripts/harness.mjs').href);
+   ```
+   - 用 `const cfg = loadConfig('<SKILL_DIR>/acceptance.config.json')` 与 `const { browser, ctx, page } = await launch(cfg, { outDir })` 启动桌面端（自动开启 1:1 防闪烁录屏、极光指针轨迹与同源 5xx/console 异常捕获）。
+   - 逐步调用 `await stepClick(page, outDir, 1, locator, '01-entry', '点击导航进入目标页')` 与 `await stepShot(page, outDir, 2, '02-result', '核验列表与状态展示正常', highlightLocator)`（若发现失败现场，传 `{ color: '#ff3b30', failureEvidence: true, failureReason: '具体报错或错位现象' }`）。
+   - L1/L2 页面验收补 1 张独立触控移动端证据：`const { ctx: mCtx, page: mPage } = await createMobileContext(browser, cfg);` 打开页面并用 `await stepShot(mPage, outDir, 3, '03-mobile', '核验移动端触控布局无横向溢出', mobileHighlight)`，随后 `await mCtx.close()`。
+   - 收尾顺序固定：`await finalizeVideo(page, ctx, outDir)` -> `writeManifest(outDir, { target: '验收目标名称' })` -> `await browser.close()`。
+2. **第二步：软件一键生成零断链 Markdown 报告（`scaffold_report_md.py`）**
+   用软件从 `manifest.json`（及同目录 `result.json`）自动装配全部章节、图号锚点、一页结论、移动端七要素与缺陷分级算式：
+   ```bash
+   python3 "<SKILL_DIR>/scripts/scaffold_report_md.py" \
+     --manifest "<outDir>/manifest.json" \
+     --target "<至少4字的验收目标>" \
+     --url "<被测真实URL>" \
+     --out "<outDir>/report.md"
+   # 若需补充说明缺陷或范围边界，可追加：
+   #   --defect "P0|保存接口报错|点击提交按钮返回 HTTP 500|02-submit-fail"
+   #   --defect "P2|次要提示折行|窄屏提示文案换两行但不遮挡操作|03-mobile"
+   #   --gap "GAP-01|第三方短信网关|隔离测试环境不触发真实运营商下发"
+   # 若被测对象确属无移动 Web 的桌面专用/内部工具，追加：--mobile-na "内部专用控制台不提供移动 Web 页面"
+   ```
+   脚本末尾会输出一行 JSON（含自动推导的 `"verdict"` 与 `"tierSuggestion"`），直接传给第三步即可，可在不改图号锚点的前提下按需补充业务说明。
+3. **第三步：归档交互 HTML 并执行 `verify-open.mjs` 实开验真（`archive_report.py` + `verify-open.mjs`）**
+   ```bash
+   python3 "<SKILL_DIR>/scripts/archive_report.py" \
+     --config "<SKILL_DIR>/acceptance.config.json" \
+     --target "<与第二步一致的验收目标>" \
+     --verdict "<pass|conditional|fail>" \
+     --tier "<L1|L2>" \
+     --report-md "<outDir>/report.md" \
+     --manifest "<outDir>/manifest.json"
+   node "<SKILL_DIR>/scripts/verify-open.mjs" "<输出的报告URL或本地诊断HTML路径>" --video
+   ```
+   （仅在离线排障或无 CDS 凭据的沙箱自检时，复制一份 `report.mode="local"` 的临时配置并加 `--local-diagnostic` 生成本地诊断 HTML，同样必须跑通 `verify-open.mjs --video`。）
+
 ## 何时用
 
 - 一个功能/PR 开发完成,需要可查收、可追溯、结构化的验收报告(替代塞 PR 评论 / 塞 HTML 进 doc/)。

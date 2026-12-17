@@ -14,12 +14,13 @@
 //   3. L1/L2 新建真实触控移动端 context，重新登录并从首页点击入口；桌面缩窄不算移动端。
 //   4. 跨用户前置（造数据/造分享链等）走 API，不在浏览器里硬凑。
 
+import { fileURLToPath } from 'node:url';
 import {
   loadConfig, launch, createMobileContext, login, gotoByClick, click, type, setTheme,
   shot, stepClick, stepShot, holdStatic, finalizeVideo, prepareDesignTask, writeManifest,
 } from './harness.mjs';
 
-const CFG_PATH = new URL('../acceptance.config.json', import.meta.url).pathname;
+const CFG_PATH = fileURLToPath(new URL('../acceptance.config.json', import.meta.url));
 const cfg = loadConfig(CFG_PATH);
 const BASE = process.argv[2];                 // 预览域名（必传）
 const OUT = cfg.screenshot.outDir;            // 截图输出目录

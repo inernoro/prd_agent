@@ -12,9 +12,10 @@
 //   例：node verify-open.mjs https://<cds-host>/r/<report-id> "SaaS空间模型" 4
 // 默认最多尝试 3 次（首试 + 2 次重试），并打印每次结果；用 VERIFY_OPEN_MAX_ATTEMPTS=1 可关闭重试。
 import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
 import { createRequire } from 'module';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { resolveCdsCliPath } from './design-acceptance.mjs';
 import { isConfiguredCdsTargetHost } from './report-view.mjs';
 const require = createRequire(import.meta.url);
@@ -32,20 +33,28 @@ const taskId = extractFlagValue('--task-id');
 const explicitReportId = extractFlagValue('--report-id');
 const explicitCdsCli = extractFlagValue('--cds-cli');
 const positional = [];
+let requireVideo = false;
 for (let i = 0; i < rawArgs.length; i += 1) {
   const cur = rawArgs[i];
+  if (cur === '--video') {
+    requireVideo = true;
+    continue;
+  }
   if (cur === '--task-id' || cur === '--report-id' || cur === '--cds-cli') {
     if (rawArgs[i + 1] && !rawArgs[i + 1].startsWith('--')) i += 1;
     continue;
   }
   positional.push(cur);
 }
-const url = positional[0];
-const mustText = positional[1] || '';
-const minImg = parseInt(positional[2] || '1', 10);
-const extraArgs = positional.slice(3).map((value) => value.trim()).filter(Boolean);
-const requireVideo = extraArgs.includes('--video');
-const requiredTexts = extraArgs.filter((value) => value !== '--video');
+const rawUrlArg = positional[0];
+const url = (rawUrlArg && !/^https?:\/\/|^file:\/\//i.test(rawUrlArg) && fs.existsSync(rawUrlArg))
+  ? pathToFileURL(path.resolve(rawUrlArg)).href
+  : rawUrlArg;
+const secondIsMinImg = positional[1] && /^\d+$/.test(positional[1]);
+const mustText = secondIsMinImg ? '' : (positional[1] || '');
+const minImg = parseInt((secondIsMinImg ? positional[1] : positional[2]) || '1', 10);
+const extraStart = secondIsMinImg ? 2 : 3;
+const requiredTexts = positional.slice(extraStart).map((value) => value.trim()).filter((value) => value && value !== '--video');
 if (!url) { console.error('用法: node verify-open.mjs <shareUrl> "<必现文字>" [最少图片数] [--video] [--task-id <taskId>] [--report-id <reportId>]'); process.exit(64); }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const maxAttempts = Math.max(1, parseInt(process.env.VERIFY_OPEN_MAX_ATTEMPTS || '3', 10) || 3);

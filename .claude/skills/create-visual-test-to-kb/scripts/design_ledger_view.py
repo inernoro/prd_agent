@@ -183,7 +183,21 @@ body:not([data-stage-view="image"]) .evidence-nav a.is-video-sync .nav-copy span
 .hero{padding:14px 0 10px}
 .title{margin:6px 0 0;font-size:19.5px;font-weight:700;letter-spacing:-.01em}
 .lead{margin:4px 0 0;font-size:13.5px;line-height:1.55;color:var(--dw-muted)}
-body:not(.raw-nav-open) .metric-grid{display:none}
+.metric-grid{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0 0}
+.metric{display:inline-flex;align-items:baseline;gap:6px;padding:3px 10px;border-radius:7px;border:1px solid var(--dw-line);background:var(--dw-pane);color:var(--dw-muted);font-size:12px;text-decoration:none;transition:background .12s ease,border-color .12s ease}
+.metric:hover{background:var(--dw-sunken);color:var(--dw-ink)}
+.metric strong{font-size:13.5px;font-weight:700;font-variant-numeric:tabular-nums;color:var(--dw-ink)}
+.metric.is-pass strong{color:var(--dw-ok-ink)}
+.metric.is-fail{border-color:color-mix(in srgb,var(--dw-bad) 38%,var(--dw-line));background:var(--fail-soft)}
+.metric.is-fail strong{color:var(--dw-bad)}
+.metric.is-risk{border-color:color-mix(in srgb,var(--warn) 38%,var(--dw-line));background:var(--warn-soft)}
+.metric.is-risk strong{color:var(--warn)}
+.dc-reader-guide{margin:0;padding:8px 12px;border-radius:9px;background:color-mix(in srgb,var(--dw-sunken) 70%,transparent);border:1px solid var(--dw-line);color:var(--dw-muted);font-size:12.5px;line-height:1.5}
+.dc-reader-guide b{color:var(--dw-ink);font-weight:600}
+.dc-scope-tag{margin-inline-start:10px;padding:2px 8px;border-radius:6px;background:var(--dw-sunken);border:1px solid var(--dw-line);color:var(--dw-muted);font-size:12px;font-weight:500;vertical-align:middle}
+.dc-defect-math{margin:0;padding:5px 9px;border-radius:7px;background:var(--dw-sunken);color:var(--dw-ink);font-size:12.5px;line-height:1.45;font-variant-numeric:tabular-nums}
+.dc-risk-pill{display:inline-flex;align-items:center;margin-inline-start:6px;padding:1px 6px;border-radius:5px;background:var(--warn-soft);color:var(--warn);font-size:11px;font-weight:600;vertical-align:middle}
+.dc-shot.is-no-img{font-size:11px;font-weight:600;color:var(--dw-muted);text-align:center;line-height:1.2;padding:2px}
 .theme-toggle{margin-left:auto;padding:4px 10px;border:1px solid var(--dw-line);border-radius:8px;background:var(--dw-pane);color:var(--dw-muted);font-size:12px;font-weight:500}
 .theme-toggle:hover{color:var(--dw-ink);background:var(--dw-sunken)}
 .hero-top .view-switch{margin-left:6px}
@@ -232,14 +246,22 @@ body:not(.raw-nav-open) .metric-grid{display:none}
 .vw-chapter b{font-weight:600;color:var(--dw-primary)}
 .vw-chapter.is-active{font-weight:500;background:var(--pass-soft);color:var(--dw-ok-ink);border-color:color-mix(in srgb,var(--dw-ok) 38%,transparent)}
 .vw-chapter.is-active b{color:var(--dw-ok-ink)}
-.vw-video-shell.is-pinned{grid-template-columns:256px minmax(0,1fr);grid-template-rows:auto auto 1fr;background:var(--dw-pane);backdrop-filter:none;border-color:var(--dw-line);box-shadow:var(--shade);transform:translateZ(0)}
-.vw-video-shell.is-pinned .vw-stage-deck{grid-column:1;grid-row:1 / 4;height:156px;border-radius:8px;overflow:hidden}
-.vw-video-shell.is-pinned .vw-vmedia,.vw-video-shell.is-pinned .vw-vmedia video{height:156px;max-height:156px}
+.vw-video-shell.is-pinned{grid-template-columns:188px minmax(0,1fr);grid-template-rows:auto auto auto;gap:3px 12px;padding:7px 12px;background:var(--dw-pane);backdrop-filter:none;border-color:var(--dw-line);box-shadow:var(--shade);transform:translateZ(0)}
+.vw-video-shell.is-pinned .vw-stage-deck{grid-column:1;grid-row:1 / 4;height:104px;border-radius:8px;overflow:hidden}
+.vw-video-shell.is-pinned .vw-vmedia,.vw-video-shell.is-pinned .vw-vmedia video{height:104px;max-height:104px}
 .vw-video-shell.is-pinned .vw-subtitle-dock,.vw-video-shell.is-pinned .vw-marker-layer{display:none}
 .vw-video-shell.is-pinned .vw-pinned-sub{display:flex;grid-column:2;grid-row:2}
-.vw-video-shell.is-pinned .vw-chapters{grid-column:2;grid-row:3;gap:5px;padding:4px 0 2px;max-height:104px}
-.vw-video-shell.is-pinned .vw-chapter{padding:3px 8px;font-size:11.5px}
+.vw-video-shell.is-pinned .vw-pinned-sub[hidden],.viewer.cc-off .vw-pinned-sub{display:none}
+.vw-pinned-sub .vw-sub-badge{background:rgba(14,165,233,.15);color:#0369a1;border-color:rgba(14,165,233,.32)}
+.vw-pinned-sub[data-phase="verify"] .vw-sub-badge{background:var(--pass-soft);color:var(--dw-ok-ink);border-color:color-mix(in srgb,var(--dw-ok) 38%,transparent)}
+.vw-pinned-sub[data-status="fail"] .vw-sub-badge{background:var(--fail-soft);color:var(--dw-bad);border-color:color-mix(in srgb,var(--dw-bad) 38%,transparent)}
+:root[data-theme="dark"] .vw-pinned-sub:not([data-phase="verify"]):not([data-status="fail"]) .vw-sub-badge{background:rgba(14,165,233,.22);color:#7dd3fc;border-color:rgba(56,189,248,.35)}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]) .vw-pinned-sub:not([data-phase="verify"]):not([data-status="fail"]) .vw-sub-badge{background:rgba(14,165,233,.22);color:#7dd3fc;border-color:rgba(56,189,248,.35)}}
+.vw-video-shell.is-pinned .vw-chapters{grid-column:2;grid-row:3;flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;gap:5px;padding:3px 0 2px;max-height:36px}
+.vw-video-shell.is-pinned .vw-chapter{flex-shrink:0;padding:2px 8px;font-size:11.5px}
 .vw-video-shell.is-pinned.is-collapsed .vw-stage-deck,.vw-video-shell.is-pinned.is-collapsed .vw-pinned-sub{display:none}
+body.video-is-pinned :is(h1,h2,h3,.figure-anchor,#evidence-gallery,#design-acceptance-ledger,[id^="dc-way-card-"]){scroll-margin-top:148px}
+body.video-is-pinned.video-is-collapsed :is(h1,h2,h3,.figure-anchor,#evidence-gallery,#design-acceptance-ledger,[id^="dc-way-card-"]){scroll-margin-top:58px}
 /* ~500ms 跨系统 / 场景切换顶部悬浮提示（纯 GPU opacity+transform，零重排） */
 .vw-scene-toast{position:absolute;top:14px;left:50%;z-index:6;display:inline-flex;align-items:center;gap:8px;max-width:min(90%,560px);padding:6px 14px;border-radius:999px;background:rgba(13,15,18,.88);border:1px solid rgba(255,255,255,.16);box-shadow:0 8px 24px rgba(0,0,0,.36);color:#f9fafb;font-size:12.5px;font-weight:500;line-height:1.35;pointer-events:none;opacity:0;transform:translate3d(-50%,-6px,0);transition:opacity .11s ease,transform .11s ease;will-change:opacity,transform}
 .vw-scene-toast.is-visible{opacity:1;transform:translate3d(-50%,0,0)}
@@ -393,7 +415,9 @@ def _strip_md(text: str) -> str:
     s = re.sub(r"\{\{IMG:[^}]+\}\}", "", s)
     s = re.sub(r"!\[[^\]]*\]\([^)]*\)", "", s)
     s = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", s)
-    s = re.sub(r"[`*_>#]", "", s)
+    # 严禁删除标识符内部下划线（如 ERR_ARCHIVE_500 / report_id），仅清理 Markdown 语法字符与词首词尾强调下划线
+    s = re.sub(r"[`*>#]", "", s)
+    s = re.sub(r"(?<!\w)_+|_+(?!\w)", "", s)
     s = re.sub(r"\s+", " ", s).strip()
     return s
 
@@ -540,22 +564,53 @@ def _extract_target_links(markdown_content: str) -> tuple[str, str]:
     return target_url, branch
 
 
-def build_design_ledger_html(
+def _assert_ssot_invariants(ssot: dict) -> None:
+    """硬算术守卫：严防出现『一共 3 个 bug，大 bug 2 个、小 bug 3 个』或『不通过但 0 项失败』等自相矛盾数字。"""
+    total = ssot["total"]
+    p_cnt = ssot["passed_cnt"]
+    f_cnt = ssot["failed_cnt"]
+    i_cnt = ssot["idle_cnt"]
+    if total != p_cnt + f_cnt + i_cnt:
+        raise RuntimeError(f"SSOT 算术校验失败：总检查项 {total} != 通过 {p_cnt} + 未通过 {f_cnt} + 未查 {i_cnt}")
+    way_total = sum(w["total"] for w in ssot["active_ways"])
+    way_pass = sum(w["passed"] for w in ssot["active_ways"])
+    if way_total != total or way_pass != p_cnt:
+        raise RuntimeError(f"SSOT 分组求和不一致：按方式合计 {way_pass}/{way_total} != 总计 {p_cnt}/{total}")
+    d_tot = ssot["defect_total"]
+    d_sum = ssot["p0_count"] + ssot["p1_count"] + ssot["p2_count"]
+    if d_tot != d_sum:
+        raise RuntimeError(f"SSOT 缺陷分级求和不一致：缺陷总数 {d_tot} != P0({ssot['p0_count']})+P1({ssot['p1_count']})+P2({ssot['p2_count']})")
+    if ssot["verdict"] == "fail" and total > 0 and f_cnt < 1:
+        raise RuntimeError("SSOT 结论矛盾：报告总结论为 fail（不通过），但未通过检查项数为 0")
+
+
+def compute_report_ssot(
     *,
-    title: str,
     verdict: str,
     markdown_content: str,
-    manifest: list[dict],
-    figure_srcs: dict[str, str],
+    manifest: list[dict] | None,
+    figure_srcs: dict[str, str] | None,
     video_chapters: list[dict] | None,
-    report_time: str,
     problem_items: list[dict] | None,
+    row_gap_count: int,
     figure_key_fn,
     figure_anchor_fn,
     evidence_caption_fn,
-) -> str:
-    if not manifest:
-        return ""
+) -> dict:
+    """全报告唯一数值与状态真源（SSOT）：顶栏指标、右侧目录、结构化账本与签收结论全部由此单一对象派生。"""
+    manifest = list(manifest or [])
+    figure_srcs = dict(figure_srcs or {})
+    problem_items = list(problem_items or [])
+
+    p0_items = [it for it in problem_items if str(it.get("severity") or "").upper() == "P0"]
+    p1_items = [it for it in problem_items if str(it.get("severity") or "").upper() == "P1"]
+    p2_items = [it for it in problem_items if str(it.get("severity") or "").upper() == "P2"]
+    p3_items = [it for it in problem_items if str(it.get("severity") or "").upper() == "P3"]
+    p0_count = len(p0_items)
+    p1_count = len(p1_items)
+    p2_count = len(p2_items)
+    defect_total = p0_count + p1_count + p2_count
+    gap_count = int(row_gap_count) if (row_gap_count is not None and int(row_gap_count) > 0) else len(p3_items)
 
     step_notes = _extract_step_notes(markdown_content)
     chapters_by_name = {
@@ -563,12 +618,16 @@ def build_design_ledger_html(
         for ch in (video_chapters or [])
         if ch.get("name") is not None
     }
-    problem_by_anchor = {
-        str(it.get("anchor")): it
-        for it in (problem_items or [])
-        if it.get("anchor")
-    }
+    sev_rank = {"P0": 0, "P1": 1, "P2": 2, "P3": 3}
+    problems_by_anchor: dict[str, list[dict]] = {}
+    for p_it in problem_items:
+        anc = str(p_it.get("anchor") or "").strip()
+        if anc:
+            problems_by_anchor.setdefault(anc, []).append(p_it)
+    for anc_list in problems_by_anchor.values():
+        anc_list.sort(key=lambda x: sev_rank.get(str(x.get("severity") or "").upper(), 9))
 
+    matched_anchors: set[str] = set()
     items: list[dict] = []
     for idx, shot in enumerate(manifest):
         raw_name = str(shot.get("name") or "").strip()
@@ -576,38 +635,78 @@ def build_design_ledger_html(
         anchor = figure_anchor_fn(key)
         if not anchor:
             continue
+        matched_anchors.add(anchor)
         src = figure_srcs.get(anchor, "")
         caption = evidence_caption_fn(shot, f"检查项 {idx + 1}")
         way_id = _classify_way(idx, shot, caption)
         way = WAY_BY_ID[way_id]
 
-        prob = problem_by_anchor.get(anchor)
-        sev = str((prob or {}).get("severity") or "").upper()
-        is_fail = bool(
-            sev == "P0"
+        linked_probs = problems_by_anchor.get(anchor) or []
+        top_prob = linked_probs[0] if linked_probs else None
+        sev = str((top_prob or {}).get("severity") or "").upper()
+        raw_status = str(shot.get("status") or "").strip().lower()
+        auto_status = str(shot.get("automatedStatus") or "").strip()
+        warn_texts = " ".join(str(w) for w in (shot.get("warnings") or []))
+        has_blocking_warn = bool(re.search(r"\bP[01]\b|阻断|500|未捕获", warn_texts, re.I))
+
+        if raw_status in {"未执行", "not-run", "idle", "pending"}:
+            state = "idle"
+        elif (
+            sev in {"P0", "P1"}
             or shot.get("failureEvidence")
-            or str(shot.get("status") or "") == "不通过"
-            or str(shot.get("automatedStatus") or "") == "不通过"
-        )
-        state = "failed" if is_fail else "passed"
+            or raw_status in {"不通过", "fail", "failed"}
+            or auto_status == "不通过"
+            or has_blocking_warn
+        ):
+            state = "failed"
+        else:
+            state = "passed"
+
+        risk_badge = "P2 风险" if (state == "passed" and (sev == "P2" or (shot.get("warnings") and not has_blocking_warn))) else ""
 
         is_mobile = bool(shot.get("isMobile") or shot.get("viewportClass") == "mobile")
+        vp_obj = shot.get("viewport") or {}
+        vp_tag = (
+            f"{vp_obj.get('width')}x{vp_obj.get('height')}"
+            if isinstance(vp_obj, dict) and vp_obj.get("width") and vp_obj.get("height")
+            else ("390x844" if is_mobile else "1440x900")
+        )
         theme_val = str(shot.get("theme") or "light").lower()
         slot_label = (
-            ("手机深色" if theme_val == "dark" else "手机浅色")
+            (f"手机深色 · {vp_tag}" if theme_val == "dark" else f"手机浅色 · {vp_tag}")
             if is_mobile
-            else ("桌面深色" if theme_val == "dark" else "桌面浅色")
+            else (f"桌面深色 · {vp_tag}" if theme_val == "dark" else f"桌面浅色 · {vp_tag}")
         )
         screen_group = "移动端触控画面" if is_mobile else "桌面端主画面"
         goal_group = str(shot.get("module") or shot.get("evidenceState") or way["name"]).strip() or way["name"]
 
-        clean_title = re.sub(r"^步骤\s*\d+\s*[·:：.-]\s*", "", caption).strip() or caption
-        note_text = step_notes.get(key) or caption
-        failure_reason = str(shot.get("failureReason") or (prob or {}).get("detail") or "").strip()
-        actual_text = str(
-            shot.get("actualText")
-            or (failure_reason if is_fail else "实走画面与断言核对一致，圈注目标可见且交互响应正常。")
-        )
+        clean_title = re.sub(r"^(?:步骤\s*\d+\s*[·:：.\-—]\s*)+", "", caption).strip() or caption
+        raw_note = step_notes.get(key) or ""
+        # 提炼正向业务预期，绝不把「本步判定：未通过 / HTTP 500 报错」反塞进「应该看到（Expected）」
+        explicit_expect = str(shot.get("expectedText") or "").strip()
+        if explicit_expect:
+            expect_text = explicit_expect
+        elif state == "failed":
+            action_stem = re.split(r"[，,；;（(]?\s*(?:但|结果|却|接口返回\s*HTTP\s*[45]\d\d|报错|出现白屏|未恢复|P[0-3]\s*(?:阻断|功能|严重|视觉|缺陷))", clean_title)[0].strip()
+            expect_text = (
+                f"执行「{action_stem}」后，界面状态与后端接口应正常响应并达成预期业务结果（无报错或状态卡死）。"
+                if action_stem
+                else way["pass"]
+            )
+        else:
+            cleaned_note = re.sub(r"^-\s*画面规格[：:][^-\n]*-\s*(?:核验说明|预期与核验)[：:]\s*", "", raw_note).strip()
+            cleaned_note = re.sub(r"^(?:步骤\s*\d+\s*[·:：.\-—]\s*)+", "", cleaned_note).strip()
+            expect_text = cleaned_note if (cleaned_note and cleaned_note != clean_title) else way["pass"]
+        failure_reason = str(shot.get("failureReason") or (top_prob or {}).get("detail") or warn_texts or "").strip()
+        if state == "failed":
+            actual_text = str(shot.get("actualText") or failure_reason or "实走检出未通过项，详见标注框与缺陷说明。")
+        elif state == "idle":
+            actual_text = str(shot.get("actualText") or "本轮尚未执行该检查项，需补跑确认。")
+        elif risk_badge:
+            actual_text = str(shot.get("actualText") or f"主流程可用，但存在非阻断风险：{failure_reason or '详见风险清单'}")
+        else:
+            actual_text = str(shot.get("actualText") or "实走画面与断言核对一致，圈注目标可见且交互响应正常。")
+
         breadcrumb_raw = str(shot.get("breadcrumb") or "").strip()
         if breadcrumb_raw:
             crumbs = [c.strip() for c in re.split(r"\s*(?:->|›|>|/)\s*", breadcrumb_raw) if c.strip()]
@@ -620,7 +719,8 @@ def build_design_ledger_html(
 
         items.append(
             {
-                "idx": idx,
+                "idx": len(items),
+                "shotIdx": idx,
                 "id": raw_name or f"item-{idx + 1}",
                 "anchor": anchor,
                 "wayId": way_id,
@@ -628,10 +728,11 @@ def build_design_ledger_html(
                 "screenGroup": screen_group,
                 "goalGroup": goal_group,
                 "state": state,
+                "riskBadge": risk_badge,
                 "title": clean_title,
                 "slotLabel": slot_label,
                 "viewportKind": "phone" if is_mobile else "desktop",
-                "expect": note_text,
+                "expect": expect_text,
                 "actual": actual_text,
                 "standard": way["pass"],
                 "src": src,
@@ -645,12 +746,184 @@ def build_design_ledger_html(
             }
         )
 
+    # 将无关联截图的接口/后端 P0/P1 缺陷实体化进检查账本，杜绝「顶部有阻断缺陷但账本显示 0 项未通过」
+    unanchored_blockers = [
+        p for p in (p0_items + p1_items)
+        if not p.get("anchor") or str(p.get("anchor")) not in matched_anchors
+    ]
+    for b_idx, prob in enumerate(unanchored_blockers, start=1):
+        sev = str(prob.get("severity") or "P1").upper()
+        way = WAY_BY_ID["regress"]
+        p_title = _strip_md(str(prob.get("title") or f"{sev} 运行态/接口缺陷"))
+        p_detail = _strip_md(str(prob.get("detail") or "详见下方缺陷清单日志与接口证据。"))
+        items.append(
+            {
+                "idx": len(items),
+                "shotIdx": None,
+                "id": f"non-visual-defect-{b_idx}",
+                "anchor": "",
+                "wayId": "regress",
+                "wayName": way["name"],
+                "screenGroup": "桌面端主画面",
+                "goalGroup": "接口与运行态断言",
+                "state": "failed",
+                "riskBadge": "",
+                "title": f"[{sev}] {p_title}",
+                "slotLabel": f"{sev} 接口/日志证据",
+                "viewportKind": "desktop",
+                "expect": "接口返回正常状态码且无未捕获运行时错误。",
+                "actual": p_detail,
+                "standard": way["pass"],
+                "src": "",
+                "referenceSrc": "",
+                "annotated": True,
+                "marks": [],
+                "crumbs": ["运行态门禁", "接口与日志核验", f"缺陷 {b_idx:02d}"],
+                "actor": "自动门禁捕获",
+                "shortDate": "本轮",
+                "seekSec": None,
+            }
+        )
+
+    if verdict == "fail" and items and not any(it["state"] == "failed" for it in items):
+        way = WAY_BY_ID["regress"]
+        items.append(
+            {
+                "idx": len(items),
+                "shotIdx": None,
+                "id": "verdict-blocker-guard",
+                "anchor": "",
+                "wayId": "regress",
+                "wayName": way["name"],
+                "screenGroup": "桌面端主画面",
+                "goalGroup": "总判定阻断项",
+                "state": "failed",
+                "riskBadge": "",
+                "title": "报告总判定为不通过（存在阻断放行条件）",
+                "slotLabel": "阻断结论",
+                "viewportKind": "desktop",
+                "expect": "全部放行门禁与核心断言通过。",
+                "actual": "本轮总判定为不通过，请结合下方失败焦点与书面台账逐项排查修复后复测。",
+                "standard": way["pass"],
+                "src": "",
+                "referenceSrc": "",
+                "annotated": True,
+                "marks": [],
+                "crumbs": ["总判定", "放行门禁"],
+                "actor": "归档守卫",
+                "shortDate": "本轮",
+                "seekSec": None,
+            }
+        )
+
     total = len(items)
     passed_cnt = sum(1 for it in items if it["state"] == "passed")
     failed_cnt = sum(1 for it in items if it["state"] == "failed")
     idle_cnt = sum(1 for it in items if it["state"] == "idle")
 
-    active_ways = [w for w in WAY_SPECS if any(it["wayId"] == w["id"] for it in items)]
+    active_ways = []
+    for w in WAY_SPECS:
+        w_items = [it for it in items if it["wayId"] == w["id"]]
+        if w_items:
+            active_ways.append(
+                {
+                    **w,
+                    "passed": sum(1 for it in w_items if it["state"] == "passed"),
+                    "failed": sum(1 for it in w_items if it["state"] == "failed"),
+                    "idle": sum(1 for it in w_items if it["state"] == "idle"),
+                    "total": len(w_items),
+                }
+            )
+
+    defect_clause = (
+        f"，共登记缺陷 {defect_total} 个（P0 阻断 {p0_count} + P1 严重 {p1_count} + P2 一般 {p2_count}）"
+        if defect_total > 0
+        else ""
+    )
+    if verdict == "fail" or failed_cnt > 0:
+        plain_lead = (
+            f"本轮实走核验共 {total} 项检查（通过 {passed_cnt} 项、未通过 {failed_cnt} 项"
+            + (f"、未查 {idle_cnt} 项" if idle_cnt else "")
+            + f"）{defect_clause}；修复未通过项并复测前不建议放行。"
+        )
+    elif verdict == "conditional":
+        plain_lead = (
+            f"本轮实走核验共 {total} 项检查（通过 {passed_cnt} 项、未通过 {failed_cnt} 项"
+            + (f"、未查 {idle_cnt} 项" if idle_cnt else "")
+            + f"），共登记非阻断风险 {defect_total} 个（P0 {p0_count} + P1 {p1_count} + P2 {p2_count}）、范围边界/未覆盖 {gap_count} 项；"
+            "核心主链路可用，请确认风险与未覆盖边界后有条件放行。"
+        )
+    else:
+        plain_lead = (
+            f"本轮实走核验共 {total} 项检查全部通过（{passed_cnt}/{total}），阻断与严重缺陷 0 个"
+            + (f"，另附范围边界说明 {gap_count} 项" if gap_count else "")
+            + f"，配齐 {len(manifest)} 张实拍标注截图证据，可正常放行。"
+        )
+
+    ssot = {
+        "verdict": verdict,
+        "items": items,
+        "total": total,
+        "passed_cnt": passed_cnt,
+        "failed_cnt": failed_cnt,
+        "idle_cnt": idle_cnt,
+        "shot_count": len(manifest),
+        "p0_count": p0_count,
+        "p1_count": p1_count,
+        "p2_count": p2_count,
+        "defect_total": defect_total,
+        "gap_count": gap_count,
+        "active_ways": active_ways,
+        "plain_lead": plain_lead,
+    }
+    _assert_ssot_invariants(ssot)
+    return ssot
+
+
+def build_design_ledger_html(
+    *,
+    title: str,
+    verdict: str,
+    markdown_content: str,
+    manifest: list[dict],
+    figure_srcs: dict[str, str],
+    video_chapters: list[dict] | None,
+    report_time: str,
+    problem_items: list[dict] | None,
+    figure_key_fn,
+    figure_anchor_fn,
+    evidence_caption_fn,
+    ssot: dict | None = None,
+    row_gap_count: int = 0,
+) -> str:
+    if not manifest:
+        return ""
+
+    if ssot is None:
+        ssot = compute_report_ssot(
+            verdict=verdict,
+            markdown_content=markdown_content,
+            manifest=manifest,
+            figure_srcs=figure_srcs,
+            video_chapters=video_chapters,
+            problem_items=problem_items,
+            row_gap_count=row_gap_count,
+            figure_key_fn=figure_key_fn,
+            figure_anchor_fn=figure_anchor_fn,
+            evidence_caption_fn=evidence_caption_fn,
+        )
+
+    items = ssot["items"]
+    total = ssot["total"]
+    passed_cnt = ssot["passed_cnt"]
+    failed_cnt = ssot["failed_cnt"]
+    idle_cnt = ssot["idle_cnt"]
+    active_ways = ssot["active_ways"]
+    p0_count = ssot["p0_count"]
+    p1_count = ssot["p1_count"]
+    p2_count = ssot["p2_count"]
+    defect_total = ssot["defect_total"]
+    gap_count = ssot["gap_count"]
     target_url, branch_name = _extract_target_links(markdown_content)
 
     # 1. 子标签栏（总览 + 各验收方式）
@@ -659,19 +932,19 @@ def build_design_ledger_html(
         f'总览<small>{passed_cnt}/{total}</small></button>'
     ]
     for w in active_ways:
-        w_items = [it for it in items if it["wayId"] == w["id"]]
-        w_pass = sum(1 for it in w_items if it["state"] == "passed")
         tab_btns.append(
             f'<button type="button" role="tab" aria-selected="false" data-dc-way="{w["id"]}">'
-            f'{html.escape(w["name"])}<small>{w_pass}/{len(w_items)}</small></button>'
+            f'{html.escape(w["name"])}<small>{w["passed"]}/{w["total"]}</small></button>'
         )
+    is_local_target = bool(re.search(r"://(?:127\.0\.0\.1|localhost)(?:[:/]|$)", target_url, re.I))
+    target_link_label = "本地演练地址（仅取证本机可开）" if is_local_target else "打开被测页面"
     target_link_html = (
-        f'<a class="dc-target-link" data-external-link href="{html.escape(target_url, quote=True)}" target="_blank" rel="noopener noreferrer">打开被测页面 &nearr;</a>'
+        f'<a class="dc-target-link" data-external-link href="{html.escape(target_url, quote=True)}" target="_blank" rel="noopener noreferrer" title="{html.escape(target_url, quote=True)}">{target_link_label} &nearr;</a>'
         if target_url
         else ""
     )
 
-    # 2. 顶部总览卡（一共 N 项检查 + 右侧签收结论 + 底部四步流水线）
+    # 2. 顶部总览卡（一共 N 项检查 + 右侧签收结论与精确缺陷分级算式 + 底部四步流水线）
     pass_pct = (passed_cnt / total * 100.0) if total else 0.0
     fail_pct = (failed_cnt / total * 100.0) if total else 0.0
     bar_Segs = []
@@ -689,25 +962,35 @@ def build_design_ledger_html(
 
     if verdict == "fail" or failed_cnt > 0:
         go_class = "is-fail"
-        go_title = "还不能签收"
+        go_title = "还不能签收（存在阻断或未通过项）"
     elif verdict == "conditional":
         go_class = ""
-        go_title = "原则性通过 · 需关注边界说明"
+        go_title = "原则性通过 · 需确认风险与未覆盖边界"
     else:
         go_class = "is-pass"
         go_title = "可以签收"
 
+    defect_math_text = (
+        f"缺陷分级汇总：共 {defect_total} 个（P0 阻断 {p0_count} + P1 严重 {p1_count} + P2 一般 {p2_count}；P0/P1 判未通过，P2 判带风险通过）"
+        + (f" · 范围边界 {gap_count} 项" if gap_count else " · 无范围缺口")
+    )
+
     notes_bullets = []
-    for p_it in (problem_items or [])[:3]:
+    non_gap_probs = [p for p in (problem_items or []) if str(p.get("severity") or "").upper() != "P3"]
+    gap_probs = [p for p in (problem_items or []) if str(p.get("severity") or "").upper() == "P3"]
+    picked_probs = non_gap_probs[:3] + gap_probs[:2]
+    for p_it in picked_probs:
         t_str = _strip_md(str(p_it.get("title") or "")).rstrip(")）")
         d_str = _strip_md(str(p_it.get("detail") or "")).rstrip(")）")
+        sev_b = str(p_it.get("badge") or p_it.get("severity") or "").strip()
+        prefix = f"[{sev_b}] " if (sev_b and not t_str.upper().startswith(sev_b.upper())) else ""
         if t_str:
-            notes_bullets.append(f"{t_str}（{d_str[:68]}）" if d_str else t_str)
+            notes_bullets.append(f"{prefix}{t_str}（{d_str[:64]}）" if d_str else f"{prefix}{t_str}")
     if not notes_bullets:
         notes_bullets.append(f"已完成 {len(active_ways)} 类验收方式共 {total} 项实走核对，首屏视频与逐项截图证据齐全。")
     go_list_html = "".join(f"<li>{html.escape(line)}</li>" for line in notes_bullets)
 
-    wrong_detail = f"{failed_cnt} 项未通过，需修复后复查" if failed_cnt else "没有易错项"
+    wrong_detail = f"{failed_cnt} 项未通过，需修复后复查" if failed_cnt else ("含 P2 风险提示，无阻断错项" if p2_count else "没有易错项")
     wrong_done = " data-done" if failed_cnt == 0 else ""
 
     # 3. 原理抽屉（点击某个验收方式 Tab 或「怎么查的 >」展开）
@@ -736,12 +1019,16 @@ def build_design_ledger_html(
         open_attr = ' data-open="true"' if is_open else ""
         st = it["state"]
         mark_inner = _SVG_CHECK if st == "passed" else ("!" if st == "failed" else "")
-        mark_text = {"passed": "通过", "failed": "没通过", "idle": "还没查"}.get(st, "通过")
+        mark_text = {"passed": "通过", "failed": "没通过", "idle": "待执行"}.get(st, "通过")
 
         summary_line = (
-            f'<em>看到的是 {html.escape(it["actual"][:72])}</em>'
+            f'<em>实际看到：{html.escape(it["actual"][:72])}</em>'
             if st == "failed"
-            else f'<span>{html.escape(it["expect"][:78])}</span>'
+            else (
+                f'<span>{html.escape(it["actual"][:72])}</span>'
+                if it.get("riskBadge")
+                else f'<span>预期：{html.escape(it["expect"][:74])}</span>'
+            )
         )
         seek_pill = (
             f'<b>视频 {_fmt_mmss(it["seekSec"])}</b>'
@@ -749,8 +1036,10 @@ def build_design_ledger_html(
             else ""
         )
         src_esc = html.escape(it["src"], quote=True)
+        has_img = bool(it["src"])
+        zoom_idx = it.get("shotIdx")
         rings_html = ""
-        if it["marks"] and not it["annotated"]:
+        if has_img and it["marks"] and not it["annotated"]:
             rings = []
             for mk in it["marks"][:12]:
                 x = float(mk.get("x") or 0) * 100
@@ -760,22 +1049,30 @@ def build_design_ledger_html(
                 rings.append(f'<i class="dc-ring" style="left:{x:.2f}%;top:{y:.2f}%;width:{w:.2f}%;height:{h:.2f}%"></i>')
             rings_html = "".join(rings)
 
-        if it["referenceSrc"]:
+        if has_img and it["referenceSrc"]:
             ref_esc = html.escape(it["referenceSrc"], quote=True)
             pair_cls = "dc-pair"
             figures_pair = (
-                f'<figure><button type="button" class="dc-img-box" data-dc-zoom="{it["idx"]}">'
+                f'<figure><button type="button" class="dc-img-box" data-dc-zoom="{zoom_idx}">'
                 f'<img src="{ref_esc}" alt="设计稿" loading="lazy"/></button><figcaption>设计稿</figcaption></figure>'
-                f'<figure><button type="button" class="dc-img-box" data-dc-zoom="{it["idx"]}">'
+                f'<figure><button type="button" class="dc-img-box" data-dc-zoom="{zoom_idx}">'
                 f'<img src="{src_esc}" alt="真实页面" loading="lazy"/>{rings_html}</button>'
                 f'<figcaption>真实页面 · 圈出的是核对位置</figcaption></figure>'
+            )
+        elif has_img:
+            pair_cls = "dc-pair is-single"
+            figures_pair = (
+                f'<figure><button type="button" class="dc-img-box" data-dc-zoom="{zoom_idx}">'
+                f'<img src="{src_esc}" alt="真实页面" loading="lazy"/>{rings_html}</button>'
+                f'<figcaption>真实页面 · 点击放大核查原图</figcaption></figure>'
             )
         else:
             pair_cls = "dc-pair is-single"
             figures_pair = (
-                f'<figure><button type="button" class="dc-img-box" data-dc-zoom="{it["idx"]}">'
-                f'<img src="{src_esc}" alt="真实页面" loading="lazy"/>{rings_html}</button>'
-                f'<figcaption>真实页面 · 点击放大核查原图</figcaption></figure>'
+                '<div class="dc-empty" style="text-align:left">'
+                '<strong>运行态 / 接口证据（无单独截图）</strong>'
+                '<p style="margin:6px 0 0;font-size:12.5px">本项来自接口返回码、控制台异常或书面缺陷台账，详见右侧实际结果与下方书面台账。</p>'
+                '</div>'
             )
 
         crumbs_spans = []
@@ -788,6 +1085,21 @@ def build_design_ledger_html(
             if it["seekSec"] is not None
             else ""
         )
+        zoom_btn = (
+            f'<button type="button" data-dc-zoom="{zoom_idx}">放大查看标注原图</button>'
+            if has_img and zoom_idx is not None
+            else ""
+        )
+        shot_thumb = (
+            f'<span class="dc-shot"><img src="{src_esc}" alt="" loading="lazy"/></span>'
+            if has_img
+            else '<span class="dc-shot is-no-img">接口/日志</span>'
+        )
+        risk_pill = (
+            f'<em class="dc-risk-pill">{html.escape(it["riskBadge"])}</em>'
+            if it.get("riskBadge")
+            else ""
+        )
 
         return (
             f'<li class="dc-row" data-dc-row data-state="{st}" data-way="{it["wayId"]}" '
@@ -795,10 +1107,10 @@ def build_design_ledger_html(
             f'data-goal="{html.escape(it["goalGroup"], quote=True)}"{open_attr}>'
             f'<button type="button" class="dc-row-head" aria-expanded="{exp_str}" data-dc-row-toggle>'
             f'<span class="dc-mark" data-state="{st}"><i>{mark_inner}</i><b>{mark_text}</b></span>'
-            f'<span class="dc-what"><strong>{html.escape(it["title"])}</strong>'
+            f'<span class="dc-what"><strong>{html.escape(it["title"])}{risk_pill}</strong>'
             f'<small><span class="dc-slot">{html.escape(it["slotLabel"])}</span>{summary_line}</small></span>'
             f'<span class="dc-when">{seek_pill}<small>{html.escape(it["actor"])} · {html.escape(it["shortDate"])} 查过</small></span>'
-            f'<span class="dc-shot"><img src="{src_esc}" alt="" loading="lazy"/></span>'
+            f'{shot_thumb}'
             f'{_SVG_CHEVRON_DOWN}</button>'
             f'<div class="dc-detail"{detail_hidden}>'
             f'<div class="{pair_cls}" data-viewport="{it["viewportKind"]}">{figures_pair}</div>'
@@ -809,8 +1121,7 @@ def build_design_ledger_html(
             f'<dt>实际看到</dt><dd>{html.escape(it["actual"])}</dd>'
             f'<dt>怎么判</dt><dd>{html.escape(it["standard"])}</dd>'
             f'</dl>'
-            f'<div class="dc-detail-actions">{seek_btn}'
-            f'<button type="button" data-dc-zoom="{it["idx"]}">放大查看标注原图</button></div>'
+            f'<div class="dc-detail-actions">{seek_btn}{zoom_btn}</div>'
             f'</div></div></li>'
         )
 
@@ -820,7 +1131,7 @@ def build_design_ledger_html(
         gt = len(gitems)
         gp_pct = (gp / gt * 100.0) if gt else 0.0
         gf_pct = (gf / gt * 100.0) if gt else 0.0
-        fail_em = f"<em>{gf} 项没通过</em>" if gf > 0 else ""
+        fail_em = f'<em data-dc-gfail>{gf} 项没通过</em>' if gf > 0 else '<em data-dc-gfail hidden></em>'
         way_btn = (
             f'<button type="button" class="dc-way-btn" data-dc-open-why="{way_id_for_link}">怎么查的{_SVG_CHEVRON_RIGHT}</button>'
             if way_id_for_link
@@ -834,9 +1145,9 @@ def build_design_ledger_html(
             f'<section class="dc-group"{id_attr} data-dc-group-mode="{mode_name}" data-dc-group-id="{html.escape(gid, quote=True)}"{hidden_attr}>'
             f'<header><h4>{html.escape(gname)}{hint_html}</h4>'
             f'<span class="dc-count"><b data-dc-gpass>{gp}</b>/<span data-dc-gtotal>{gt}</span> 通过{fail_em}</span>'
-            f'<div class="dc-bar">'
-            f'{"<i data-state=\"passed\" style=\"width:" + f"{gp_pct:.2f}%" + "\"></i>" if gp_pct > 0 else ""}'
-            f'{"<i data-state=\"failed\" style=\"width:" + f"{gf_pct:.2f}%" + "\"></i>" if gf_pct > 0 else ""}'
+            f'<div class="dc-bar" data-dc-gbar>'
+            f'<i data-state="passed" data-dc-gbar-pass style="width:{gp_pct:.2f}%"></i>'
+            f'<i data-state="failed" data-dc-gbar-fail style="width:{gf_pct:.2f}%"></i>'
             f'</div>{way_btn}</header>'
             f'<ul class="dc-list">{rows_html}</ul></section>'
         )
@@ -851,33 +1162,58 @@ def build_design_ledger_html(
         s_items = [it for it in items if it["screenGroup"] == s_name]
         if s_items:
             group_cards.append(_render_group_card("screen", s_name, s_name, s_hint, s_items))
-    # 按目标分组
+    # 按目标分组（仅当存在独立于验收方式之外的真实模块/目标分组时才展示「按目标」按钮，避免与「按方式」100% 雷同）
+    has_distinct_goals = any(it["goalGroup"] != it["wayName"] for it in items)
     seen_goals: list[str] = []
-    for it in items:
-        if it["goalGroup"] not in seen_goals:
-            seen_goals.append(it["goalGroup"])
-    for g_name in seen_goals:
-        g_items = [it for it in items if it["goalGroup"] == g_name]
-        group_cards.append(_render_group_card("goal", g_name, g_name, "业务验收目标", g_items))
+    if has_distinct_goals:
+        for it in items:
+            if it["goalGroup"] not in seen_goals:
+                seen_goals.append(it["goalGroup"])
+        for g_name in seen_goals:
+            g_items = [it for it in items if it["goalGroup"] == g_name]
+            group_cards.append(_render_group_card("goal", g_name, g_name, "业务验收目标", g_items))
+
+    ssot_json = json.dumps(
+        {
+            "verdict": verdict,
+            "totalChecks": total,
+            "passedChecks": passed_cnt,
+            "failedChecks": failed_cnt,
+            "idleChecks": idle_cnt,
+            "screenshots": ssot["shot_count"],
+            "defects": {
+                "total": defect_total,
+                "P0": p0_count,
+                "P1": p1_count,
+                "P2": p2_count,
+            },
+            "scopeGaps": gap_count,
+        },
+        ensure_ascii=False,
+    )
+    check_done = ' data-done' if idle_cnt == 0 else ''
 
     return (
         '<section class="dw-acceptance dc-workspace" id="design-acceptance-ledger" data-design-ledger aria-label="结构化验收账本">'
+        f'<script type="application/json" id="report-ssot-summary">{ssot_json}</script>'
         f'<div class="dc-tabbar"><div class="dc-tabs" role="tablist" aria-label="验收方式">{"".join(tab_btns)}</div>{target_link_html}</div>'
+        '<p class="dc-reader-guide"><b>阅读说明：</b>上方主舞台可播放带同步讲解字幕的实走视频，或点右侧缩略图原位翻看高清圈注大图；下方按验收方式逐条汇总预期、实测与判定依据，点击任意行展开核查详情。</p>'
         '<div class="dc-top">'
-        f'<div class="dc-total"><h3>一共 {total} 项检查</h3>'
+        f'<div class="dc-total"><h3>一共 {total} 项检查<small class="dc-scope-tag">本轮实走核验</small></h3>'
         '<p>'
         f'<span><span class="dc-mark" data-state="passed"><i>{_SVG_CHECK}</i><b>通过</b></span> <b>{passed_cnt}</b></span>'
         f'<span><span class="dc-mark" data-state="failed"><i>!</i><b>没通过</b></span> <b>{failed_cnt}</b></span>'
-        f'<span><span class="dc-mark" data-state="idle"><i></i><b>还没查</b></span> <b>{idle_cnt}</b></span>'
+        f'<span><span class="dc-mark" data-state="idle"><i></i><b>待执行</b></span> <b>{idle_cnt}</b></span>'
         '</p>'
         f'<div class="dc-bar" role="progressbar" aria-valuemin="0" aria-valuemax="{max(total, 1)}" aria-valuenow="{passed_cnt + failed_cnt}">{"".join(bar_Segs)}</div>'
         f'<small class="dc-round">{round_meta_html}</small></div>'
         f'<div class="dc-go"><strong class="{go_class}">{html.escape(go_title)}</strong>'
+        f'<p class="dc-defect-math">{html.escape(defect_math_text)}</p>'
         f'<ul class="dc-left">{go_list_html}</ul></div>'
         '<ol class="dc-steps" aria-label="走到哪一步">'
         f'<li data-done><b>{_SVG_CHECK}</b><span><strong>列检查项</strong><small>{total} 项，已锁定</small></span></li>'
-        f'<li data-done><b>{_SVG_CHECK}</b><span><strong>查</strong><small>{total - idle_cnt}/{total}</small></span></li>'
-        f'<li data-done><b>{_SVG_CHECK}</b><span><strong>判定</strong><small>{passed_cnt + failed_cnt}/{total}</small></span></li>'
+        f'<li{check_done}><b>{_SVG_CHECK if idle_cnt == 0 else "!"}</b><span><strong>查</strong><small>{total - idle_cnt}/{total}</small></span></li>'
+        f'<li{check_done}><b>{_SVG_CHECK if idle_cnt == 0 else "!"}</b><span><strong>判定</strong><small>{passed_cnt + failed_cnt}/{total}</small></span></li>'
         f'<li{wrong_done}><b>{_SVG_CHECK if failed_cnt == 0 else "!"}</b><span><strong>易错清单</strong><small>{html.escape(wrong_detail)}</small></span></li>'
         '</ol></div>'
         f'{"".join(why_cards)}'
@@ -885,13 +1221,13 @@ def build_design_ledger_html(
         '<div class="dc-filter" role="group" aria-label="按结果筛选">'
         f'<button type="button" data-dc-filter="all" aria-pressed="true">全部 <small>{total}</small></button>'
         f'<button type="button" data-dc-filter="failed" aria-pressed="false">没通过 <small>{failed_cnt}</small></button>'
-        f'<button type="button" data-dc-filter="idle" aria-pressed="false">还没查 <small>{idle_cnt}</small></button>'
+        f'<button type="button" data-dc-filter="idle" aria-pressed="false">待执行 <small>{idle_cnt}</small></button>'
         f'<button type="button" data-dc-filter="passed" aria-pressed="false">通过 <small>{passed_cnt}</small></button>'
         '</div>'
         '<div class="dc-by" role="group" aria-label="分组">'
         '<button type="button" data-dc-by="way" aria-pressed="true">按方式</button>'
         '<button type="button" data-dc-by="screen" aria-pressed="false">按画面</button>'
-        '<button type="button" data-dc-by="goal" aria-pressed="false">按目标</button>'
+        f'{"<button type=\"button\" data-dc-by=\"goal\" aria-pressed=\"false\">按目标</button>" if has_distinct_goals else ""}'
         '</div></div>'
         f'{"".join(group_cards)}'
         '<p class="dc-empty" data-dc-empty hidden>当前筛选条件下没有检查项。</p>'
@@ -899,62 +1235,25 @@ def build_design_ledger_html(
     )
 
 
-def summarize_ledger_navigation(
-    manifest: list[dict] | None,
-    problem_items: list[dict] | None,
-    figure_key_fn,
-    figure_anchor_fn,
-    evidence_caption_fn,
-) -> dict:
-    """提取结构化验收账本的总计与按方式分组摘要，供右侧「目录」面板展示清晰的一级主视图大纲。"""
-    if not manifest:
+def summarize_ledger_navigation(ssot: dict) -> dict:
+    """直接从唯一真源 SSOT 提取目录摘要，零重复分类判据、零数值漂移。"""
+    if not ssot or not ssot.get("total"):
         return {"total": 0, "passed": 0, "failed": 0, "ways": []}
-    problem_by_anchor: dict[str, dict] = {}
-    for p in problem_items or []:
-        anc = str(p.get("anchor") or "").strip()
-        if anc and anc not in problem_by_anchor:
-            problem_by_anchor[anc] = p
-
-    way_counts: dict[str, list[int]] = {}
-    total = 0
-    passed = 0
-    failed = 0
-    for idx, shot in enumerate(manifest):
-        raw_name = str(shot.get("name") or "").strip()
-        key = figure_key_fn(raw_name)
-        anchor = figure_anchor_fn(key)
-        if not anchor:
-            continue
-        caption = evidence_caption_fn(shot, f"检查项 {idx + 1}")
-        prob = problem_by_anchor.get(anchor)
-        is_fail = bool(
-            shot.get("failureEvidence")
-            or str(shot.get("automatedStatus") or "") == "不通过"
-            or (prob and str(prob.get("severity") or "") in {"P0", "P1"})
-            or (shot.get("warnings") and len(shot.get("warnings") or []) > 0)
-        )
-        wid = _classify_way(idx, shot, caption)
-        counts = way_counts.setdefault(wid, [0, 0])
-        counts[1] += 1
-        total += 1
-        if is_fail:
-            failed += 1
-        else:
-            counts[0] += 1
-            passed += 1
-
-    ways = []
-    for w in WAY_SPECS:
-        if w["id"] in way_counts:
-            wp, wt = way_counts[w["id"]]
-            ways.append({
+    return {
+        "total": ssot["total"],
+        "passed": ssot["passed_cnt"],
+        "failed": ssot["failed_cnt"],
+        "ways": [
+            {
                 "id": w["id"],
                 "name": w["name"],
                 "ask": w["ask"],
-                "passed": wp,
-                "total": wt,
-            })
-    return {"total": total, "passed": passed, "failed": failed, "ways": ways}
+                "passed": w["passed"],
+                "total": w["total"],
+            }
+            for w in (ssot.get("active_ways") or [])
+        ],
+    }
 
 
 DESIGN_LEDGER_JS = """
@@ -1000,7 +1299,7 @@ DESIGN_LEDGER_JS = """
           return;
         }
         var rows=Array.prototype.slice.call(card.querySelectorAll('[data-dc-row]'));
-        var visRows=0,visPass=0;
+        var visRows=0,visPass=0,visFail=0;
         rows.forEach(function(row){
           var rowState=row.getAttribute('data-state');
           var rowWay=row.getAttribute('data-way');
@@ -1009,13 +1308,23 @@ DESIGN_LEDGER_JS = """
           if(ok){
             visRows+=1;
             if(rowState==='passed') visPass+=1;
+            else if(rowState==='failed') visFail+=1;
           }
         });
         card.hidden=(visRows===0);
         var gp=card.querySelector('[data-dc-gpass]');
         var gt=card.querySelector('[data-dc-gtotal]');
+        var gfEl=card.querySelector('[data-dc-gfail]');
+        var gbarPass=card.querySelector('[data-dc-gbar-pass]');
+        var gbarFail=card.querySelector('[data-dc-gbar-fail]');
         if(gp) gp.textContent=String(visPass);
         if(gt) gt.textContent=String(visRows);
+        if(gfEl){
+          gfEl.hidden=(visFail===0);
+          gfEl.textContent=visFail>0?(visFail+' 项没通过'):'';
+        }
+        if(gbarPass) gbarPass.style.width=(visRows>0?(visPass/visRows*100).toFixed(2):'0')+'%';
+        if(gbarFail) gbarFail.style.width=(visRows>0?(visFail/visRows*100).toFixed(2):'0')+'%';
         totalVisible+=visRows;
       });
       if(emptyHint) emptyHint.hidden=(totalVisible>0);
@@ -1023,6 +1332,10 @@ DESIGN_LEDGER_JS = """
     wayTabs.forEach(function(tab){
       tab.addEventListener('click',function(){
         dcWay=tab.getAttribute('data-dc-way')||'overview';
+        if(dcWay!=='overview'){
+          dcGroupBy='way';
+          byBtns.forEach(function(b){b.setAttribute('aria-pressed',b.getAttribute('data-dc-by')==='way'?'true':'false');});
+        }
         wayTabs.forEach(function(t){t.setAttribute('aria-selected',t===tab?'true':'false');});
         showWhyCard(dcWay==='overview'?'':dcWay);
         syncLedger();
@@ -1075,13 +1388,17 @@ DESIGN_LEDGER_JS = """
       var seekBtn=ev.target.closest&&ev.target.closest('[data-dc-seek]');
       if(seekBtn){
         var sec=parseFloat(seekBtn.getAttribute('data-dc-seek')||'0')||0;
-        var modeVideoBtn=viewer&&viewer.querySelector('[data-vw-mode="video"]');
-        if(modeVideoBtn) modeVideoBtn.click();
-        var vEl=viewer&&viewer.querySelector('video');
-        if(vEl){
-          try{vEl.currentTime=sec;}catch(e){}
-          var p=vEl.play();
-          if(p&&p.catch) p.catch(function(){});
+        if(window.__revealAndSeekVideo){
+          window.__revealAndSeekVideo(sec);
+        }else{
+          var modeVideoBtn=viewer&&viewer.querySelector('[data-vw-mode="video"]');
+          if(modeVideoBtn) modeVideoBtn.click();
+          var vEl=viewer&&viewer.querySelector('video');
+          if(vEl){
+            try{vEl.currentTime=sec;}catch(e){}
+            var p=vEl.play();
+            if(p&&p.catch) p.catch(function(){});
+          }
         }
         return;
       }
