@@ -47,7 +47,7 @@ import { createCredentialSelfCheckRouter } from './routes/credential-self-check.
 import { createIdentityRouter, resolveUserCredential, userCredentialRouteAllowed } from './routes/identity.js';
 import {
   authorityMapConnectionPath, CDS_MAP_CONNECTION_PATH, CLUSTER_MAP_CONNECTION_PATH, CLUSTER_MAP_CONNECTION_PROTOCOL,
-  ClusterIdentityService, clusterProjectRepository,
+  ClusterIdentityService, branchResourceSegment, clusterProjectRepository,
 } from './services/cluster-identity.js';
 import { trustedClusterIdentity, type ClusterIdentityContext, type ClusterMapConnection } from './services/cluster-identity-context.js';
 import { canHumanAccessProject as clusterHumanProjectAccess } from './services/human-project-access.js';
@@ -1144,6 +1144,7 @@ function buildApiLabelIndex() {
     'POST /releases/targets/:id/governance/enable': '启用发布审批',
     'POST /releases/targets/:id/conflict-check': '核验真实冲突',
     'POST /releases/targets/:id/authorizations': '申请发布批准',
+    'POST /releases/authorizations/:id/recheck': '复核发布主干',
     'POST /releases/authorizations/:id/approve': '批准发布申请',
     'POST /releases/authorizations/:id/reject': '拒绝发布申请',
     'POST /releases/authorizations/:id/revoke': '撤销发布批准',
@@ -2048,11 +2049,12 @@ function presentedAiAccessKey(req: express.Request): string | undefined {
       })();
 }
 
+type IdentityMember = PairingMember & { branchProjectId?: string };
 export function projectKeyAllowsRequest(
   req: express.Request,
   key: NonNullable<ReturnType<StateService['findAgentKeyForAuth']>>,
   state: StateService,
-  member?: PairingMember,
+  member?: IdentityMember,
 ): boolean {
   if (key.memberPrincipalId) {
     // These routes also pass through the member project guard and its response projections.
@@ -2078,8 +2080,9 @@ export function projectKeyAllowsRequest(
   if (collaboration) {
     if (!dtsCredentialAllowed(state, { kind: 'project-key', id: key.keyId }, key.projectId)) return false;
     if ([req.query.project, req.query.projectId].some(target => target !== undefined
-      && (typeof target !== 'string' || state.getProject(target)?.id !== key.projectId))) return false;
+      && (typeof target !== 'string' || (member ? member.projects[key.projectId] !== target : state.getProject(target)?.id !== key.projectId)))) return false;
     if (!projectPath) {
+      if (req.method === 'GET' && req.path === '/api/cluster/identity/status') return hasProjectAccess || legacy;
       if (!/^\/api(?:\/|$)/i.test(url) || isPublicAccessRequestRoute(req.method, url)) return true;
       if (/^\/api\/projects$/i.test(url)) return req.method === 'GET' || req.method === 'HEAD';
       if (/^\/api\/config$/i.test(url)) return req.method === 'GET' || req.method === 'HEAD';
@@ -2097,10 +2100,13 @@ export function projectKeyAllowsRequest(
       if ((req.method === 'POST' && /^\/api\/releases\/targets(?:\/local-prod|\/[^/]+\/reclaim)?$/i.test(url))
         || (req.method === 'PATCH' && /^\/api\/releases\/targets\/[^/]+$/i.test(url))) return hasProjectAccess || legacy;
       if (/^\/api\/branches\/state-audit$/i.test(url)) return false;
-      const branchPath = /^\/api\/branches\/([^/]+)(?:\/|$)/i.exec(url);
-      if (branchPath && !['stream', 'cleanup-damaged-containers', 'cleanup-stopped', 'cleanup-orphan-containers'].includes(branchPath[1].toLowerCase())) {
+      const segment = branchResourceSegment(url);
+      if (segment) {
+        if (member) {
+          return (hasProjectAccess || legacy) && !!member.branchProjectId && member.branchProjectId === member.projects[key.projectId];
+        }
         try {
-          const branch = state.getBranch(decodeURIComponent(branchPath[1]));
+          const branch = state.getBranch(decodeURIComponent(segment));
           if (!branch || (branch.projectId || 'default') !== key.projectId) return false;
           if (hasProjectAccess || legacy) return true;
           if (/\/database-init\/run$/i.test(url)) return false;
@@ -2181,7 +2187,7 @@ export function projectKeyAllowsRequest(
 }
 
 /** Check if a request is from an approved AI session */
-function resolveAiSession(req: express.Request, stateService?: StateService, member?: PairingMember): ApprovedAiSession | null {
+function resolveAiSession(req: express.Request, stateService?: StateService, member?: IdentityMember): ApprovedAiSession | null {
   const cluster = trustedClusterIdentity(req);
   if (cluster) return cluster.aiSession ?? null;
   const headerKey = presentedAiAccessKey(req);
@@ -2470,7 +2476,8 @@ export function clusterIdentityResolver(options: {
       }
       if (user && !session) session = { createdAt: new Date().toISOString(), expiresAt: new Date(Date.now() + sessionTtlMs).toISOString() };
       const legacyMachine = !user && legacy && tokenMatches(req.headers['x-cds-token'] as string | undefined, legacy.token());
-      const aiSession = user ? null : resolveAiSession(virtual, stateService, member) || (legacyMachine
+      const branchProjectId = typeof req.body.branchProjectId === 'string' ? req.body.branchProjectId : undefined;
+      const aiSession = user ? null : resolveAiSession(virtual, stateService, { ...member, branchProjectId }) || (legacyMachine
         ? { id: 'legacy-machine', agentName: 'AI (legacy machine credential)', token: '', approvedAt: '', expiresAt: '' } : null);
       if (!user && !aiSession) { res.status(401).json({ error: 'cluster_credential_rejected' }); return; }
       const stamps = virtual as express.Request & {
@@ -2801,6 +2808,10 @@ export function createServer(deps: ServerDeps): express.Express {
   app.use((req, res, next) => {
     const key = presentedAiAccessKey(req);
     const match = key?.startsWith('cdsp_') ? deps.stateService.findAgentKeyForAuth(key) : null;
+    // A paired member forwards the original credential. The resolver authenticates
+    // the member again and checks the actual method, resource and project.
+    if (match && !match.memberPrincipalId && req.method === 'POST' && req.path === '/api/cluster/identity/resolve'
+      && clusterIdentity.memberOf(req)) return next();
     if (match && !projectKeyAllowsRequest(req, match, deps.stateService)) {
       const error = match.projectAccess || (match.planningAccess && match.designAccess) ? 'project_key_scope'
         : match.designAccess ? 'design_key_scope' : 'planning_key_scope';

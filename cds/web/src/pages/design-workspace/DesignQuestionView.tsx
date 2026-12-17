@@ -465,6 +465,9 @@ export function DesignQuestionView({ entry, version, run, lockedQuestions, locke
         {actions || startAllowed || runDetails ? <details className="dc-rest" open={actions ? true : undefined}>
           <summary>部署、重跑与签收</summary>
           <div className="dc-act">{runDetails}{actions}
+            {round?.report && <Link className="ep-link" to={entry.projectId
+              ? `/reports?project=${encodeURIComponent(entry.projectId)}&report=${encodeURIComponent(round.report.id)}`
+              : round.report.url}>查看视觉验收报告</Link>}
             {startAllowed && <details className="dc-target"><summary>开始新一轮</summary>
               {targetOptions}<label>本轮范围<select aria-label="本轮范围" value={scope} onChange={event => changeScope(event.target.value === 'all' ? 'all' : 'changed')}>
                 <option value="changed">只查有变化的</option><option value="all">全部重新查</option>

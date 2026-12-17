@@ -7468,7 +7468,7 @@ const BranchCard = memo(function BranchCard({
       onFocus={warmBranchDrawer}
       data-deploy-phase={deployPhaseAttr}
       draggable={draggableToGroup || undefined}
-      className={`group relative flex cursor-pointer flex-col ${finishAnimating ? 'cds-finish-ring ' : ''}${phase === 'leaving' ? 'cds-branch-card-leave overflow-hidden' : phase === 'entering' ? 'cds-branch-card-enter' : ''} ${tagEditorOpen || tagDeleteTarget || aiPanelOpen || commitMenuOpen || portsPopoverOpen ? 'z-40 overflow-visible' : showsIssue ? 'overflow-visible' : phase || activeInDrawer || highlighted ? 'overflow-hidden' : 'overflow-hidden cds-cv-auto'} rounded-md border ${
+      className={`group relative flex cursor-pointer flex-col ${finishAnimating ? 'cds-finish-ring ' : ''}${phase === 'leaving' ? 'cds-branch-card-leave overflow-hidden' : phase === 'entering' ? 'cds-branch-card-enter' : ''} ${tagEditorOpen || tagDeleteTarget || aiPanelOpen || commitMenuOpen || portsPopoverOpen ? 'z-40 overflow-visible' : showsIssue ? 'overflow-visible' : phase || activeInDrawer || highlighted ? 'overflow-hidden' : 'overflow-hidden cds-cv-auto'} rounded-xl border ${
         failedPhase
           // 刚在眼前失败（含单服务部署失败、分支仍 running）：红边框承担「构建失败」信号；
           // 历史错误仍按错误分类配色。
@@ -7476,7 +7476,7 @@ const BranchCard = memo(function BranchCard({
           : showsIssue
             ? branchIssueCardClass(branch, projectProfileIds)
           : 'cds-branch-card border-[hsl(var(--hairline))] bg-[hsl(var(--surface-raised))]'
-      } transition-[border-color,box-shadow,transform,opacity] duration-150 hover:-translate-y-0.5 hover:border-[hsl(var(--hairline-strong))] hover:shadow-md hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60 ${
+      } transition-[border-color,box-shadow,opacity] duration-150 hover:border-[hsl(var(--hairline-strong))] hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60 ${
         dimWholeCard ? 'opacity-60' : ''
       } ${roleCardClass} ${isInterim ? 'cds-branch-card-busy' : ''} ${isAiActive ? 'cds-ai-active-card' : ''} ${activeInDrawer ? 'cds-card-drawer-active' : highlighted ? 'cds-card-selected' : ''} ${selected ? 'ring-2 ring-primary/55 border-primary/55' : ''} ${highlightPulse ? 'cds-card-selected-flash' : ''}`}
       role="button"
@@ -7493,15 +7493,15 @@ const BranchCard = memo(function BranchCard({
       aria-label={`打开 ${branch.branch} 详情`}
     >
       {activeInDrawer ? (
-        <div className="pointer-events-none absolute inset-y-0 left-0 w-1.5 bg-primary shadow-[0_0_1.25rem_hsl(var(--primary)/0.6)]" aria-hidden />
+        <div className="pointer-events-none absolute bottom-3.5 left-[0.3125rem] top-3.5 w-[3px] rounded-full bg-primary" aria-hidden />
       ) : highlighted ? (
-        <div className="pointer-events-none absolute inset-y-0 left-0 w-1 bg-primary shadow-[0_0_1.125rem_hsl(var(--primary)/0.45)]" aria-hidden />
+        <div className="pointer-events-none absolute bottom-4 left-[0.3125rem] top-4 w-[2px] rounded-full bg-primary/60" aria-hidden />
       ) : null}
       {isAiActive ? (
         <>
           {/* 环境光：光带缓慢斜掠整卡。自带 overflow-hidden，卡片因浮层打开切到
               overflow-visible 时也不会溢出到相邻卡片上。 */}
-          <div className="cds-ai-card-sweep pointer-events-none absolute inset-0 overflow-hidden rounded-md" aria-hidden>
+          <div className="cds-ai-card-sweep pointer-events-none absolute inset-0 overflow-hidden rounded-xl" aria-hidden>
             <span />
           </div>
           <AiRail state={aiRail} orientation="v" />
@@ -7519,45 +7519,35 @@ const BranchCard = memo(function BranchCard({
                 type="checkbox"
                 checked={selected}
                 aria-label={`选择分支 ${branch.branch}`}
-                className="h-3.5 w-3.5 cursor-pointer accent-primary"
+                className="h-3.5 w-3.5 cursor-pointer rounded accent-primary"
                 onClick={(event) => event.stopPropagation()}
                 onChange={() => onToggleSelect()}
               />
             ) : (
-              <>
-                <input
-                  type="checkbox"
-                  checked={false}
-                  aria-label={`选择分支 ${branch.branch}`}
-                  className="hidden h-3.5 w-3.5 cursor-pointer accent-primary md:group-hover:inline-block"
-                  onClick={(event) => event.stopPropagation()}
-                  onChange={() => onToggleSelect()}
-                />
-                <span className="inline-flex md:group-hover:hidden">
-                  {runtime && (runtime.prebuilt || branch.deployRuntime?.prebuiltCoverage === 'partial') ? (
-                    <PrebuiltRuntimeIcon
-                      partial={branch.deployRuntime?.prebuiltCoverage === 'partial'}
-                      pending={runtime.kind === 'pending'}
-                      label={runtime.label}
-                      className={isInterim ? 'animate-pulse' : ''}
-                    />
-                  ) : runtime ? (
-                    <Rocket
-                      className={`h-4 w-4 ${runtimeIconClass} ${isInterim ? 'animate-pulse' : ''}`}
-                      aria-label={runtime.label}
-                    />
-                  ) : (
-                    <Github
-                      className={`h-4 w-4 ${runtimeIconClass} ${isInterim ? 'animate-pulse' : ''}`}
-                      aria-label="源码版"
-                    />
-                  )}
-                </span>
-              </>
+              <span className="inline-flex">
+                {runtime && (runtime.prebuilt || branch.deployRuntime?.prebuiltCoverage === 'partial') ? (
+                  <PrebuiltRuntimeIcon
+                    partial={branch.deployRuntime?.prebuiltCoverage === 'partial'}
+                    pending={runtime.kind === 'pending'}
+                    label={runtime.label}
+                    className={isInterim ? 'animate-pulse' : ''}
+                  />
+                ) : runtime ? (
+                  <Rocket
+                    className={`h-4 w-4 ${runtimeIconClass} ${isInterim ? 'animate-pulse' : ''}`}
+                    aria-label={runtime.label}
+                  />
+                ) : (
+                  <Github
+                    className={`h-4 w-4 ${runtimeIconClass} ${isInterim ? 'animate-pulse' : ''}`}
+                    aria-label="源码版"
+                  />
+                )}
+              </span>
             )}
           </span>
           <div className="min-w-0 flex-1">
-            <div className="flex min-w-0 items-center gap-1.5">
+            <div className="flex min-w-0 items-start gap-2">
               <h3
                 className="cds-branch-name min-w-0 flex-1 line-clamp-2 break-words [overflow-wrap:anywhere] group-focus-visible:line-clamp-none text-[1.0625rem] font-semibold leading-7"
                 title={branch.branch}
@@ -7568,22 +7558,23 @@ const BranchCard = memo(function BranchCard({
               {activeInDrawer ? (
                 <span
                   data-testid="branch-active-viewing-badge"
-                  className="inline-flex h-5 shrink-0 items-center rounded border border-primary/45 bg-primary/15 px-1.5 text-[0.625rem] font-semibold text-primary"
+                  className="mt-1 inline-flex h-5 shrink-0 items-center gap-1.5 rounded-full border border-primary/25 bg-primary/[0.08] px-2 text-[0.6875rem] font-medium tracking-tight text-primary"
                 >
+                  <span className="h-[0.3125rem] w-[0.3125rem] rounded-full bg-primary" aria-hidden />
                   当前查看
                 </span>
               ) : null}
-              {branch.isFavorite ? <Star className="h-3 w-3 shrink-0 fill-current text-warn" /> : null}
+              {branch.isFavorite ? <Star className="mt-2 h-3 w-3 shrink-0 fill-current text-warn" /> : null}
               {pinnedGroupName ? (
                 <Pin
-                  className="h-3 w-3 shrink-0 text-primary"
+                  className="mt-2 h-3 w-3 shrink-0 text-primary"
                   aria-label={`已手动钉入「${pinnedGroupName}」`}
                   data-branch-pinned-group={pinnedGroupName}
                 >
                   <title>{`已手动钉入「${pinnedGroupName}」，优先于规则`}</title>
                 </Pin>
               ) : null}
-              {branch.isColorMarked ? <Lightbulb className="h-3 w-3 shrink-0 text-primary" /> : null}
+              {branch.isColorMarked ? <Lightbulb className="mt-2 h-3 w-3 shrink-0 text-primary" /> : null}
               {branch.githubPrNumber && branch.githubRepoFullName ? (() => {
                 const prHref = githubPullRequestUrl(branch.githubRepoFullName, branch.githubPrNumber);
                 return prHref ? (
@@ -7593,7 +7584,7 @@ const BranchCard = memo(function BranchCard({
                     rel="noreferrer"
                     onClick={(event) => event.stopPropagation()}
                     title={`打开关联 GitHub PR #${branch.githubPrNumber}`}
-                    className="inline-flex h-5 shrink-0 items-center rounded border border-primary/35 bg-primary/10 px-1.5 font-mono text-[0.625rem] font-semibold text-primary transition-colors hover:bg-primary/15 hover:underline"
+                    className="mt-1 inline-flex h-5 shrink-0 items-center rounded border border-primary/35 bg-primary/10 px-1.5 font-mono text-[0.625rem] font-semibold text-primary transition-colors hover:bg-primary/15 hover:underline"
                   >
                     #{branch.githubPrNumber}
                   </a>
@@ -7601,7 +7592,7 @@ const BranchCard = memo(function BranchCard({
               })() : null}
               {branch.mirror ? (
                 <span
-                  className="shrink-0 rounded border border-info/40 bg-info-soft px-1 text-[0.5625rem] font-semibold leading-4 text-info"
+                  className="mt-1 shrink-0 rounded border border-info/40 bg-info-soft px-1 text-[0.5625rem] font-semibold leading-4 text-info"
                   title={`父实例镜像：状态是采集时刻（${new Date(branch.mirror.capturedAt).toLocaleString('zh-CN', { hour12: false })}）的状态，本实例上没有对应容器，只读`}
                   data-testid="branch-mirror-badge"
                 >镜像</span>
@@ -7611,7 +7602,7 @@ const BranchCard = memo(function BranchCard({
               {isAiOperated ? (
                 <button
                   type="button"
-                  className={`relative inline-flex h-5 shrink-0 items-center gap-1 rounded border px-1.5 text-[0.625rem] font-semibold transition-colors ${isAiActive ? 'cds-ai-badge-ring' : ''} ${aiBadgeClass(aiState.status)}`}
+                  className={`relative mt-1 inline-flex h-5 shrink-0 items-center gap-1 rounded border px-1.5 text-[0.625rem] font-semibold transition-colors ${isAiActive ? 'cds-ai-badge-ring' : ''} ${aiBadgeClass(aiState.status)}`}
                   title={aiTitle}
                   aria-expanded={aiPanelOpen}
                   onClick={(event) => {
@@ -7630,7 +7621,7 @@ const BranchCard = memo(function BranchCard({
           </div>
         </div>
 
-        <div className="flex shrink-0 items-start" onClick={(event) => event.stopPropagation()}>
+        <div className="relative flex shrink-0 items-start" onClick={(event) => event.stopPropagation()}>
           <BranchMoreMenu
             busy={busy}
             deleteDisabled={deleteBusy}
@@ -8311,7 +8302,7 @@ const BranchCard = memo(function BranchCard({
 
       {handlers.canManageConsole && coolEditOpen ? <CoolPolicyEditorModal onClose={() => setCoolEditOpen(false)} /> : null}
       <footer
-        className={`relative mt-auto flex h-[3.5rem] shrink-0 items-center gap-2.5 border-t border-[hsl(var(--hairline))] px-5 ${buildPhase ? 'bg-[hsl(var(--surface-sunken))]' : 'bg-[hsl(var(--surface-sunken))]/42'}`}
+        className={`relative mt-auto flex h-[3.5rem] shrink-0 items-center gap-2.5 border-t border-transparent px-5 ${buildPhase ? 'bg-[hsl(var(--surface-sunken))]' : 'bg-[hsl(var(--surface-sunken))]/32'}`}
         onClick={(event) => {
           const target = event.target as HTMLElement;
           if (target.closest('button,a,input,textarea,select,[role="menuitem"]')) {
@@ -8319,6 +8310,9 @@ const BranchCard = memo(function BranchCard({
           }
         }}
       >
+        {!phaseBarSource ? (
+          <span aria-hidden className="pointer-events-none absolute inset-x-4 top-0 h-px bg-[hsl(var(--hairline)_/_0.68)]" />
+        ) : null}
         {/* 阶段条：页脚顶边一条细线。构建中 / 刚失败 / 刚完成三种时刻才有，平时不画
             （一条不表示任何进度的线只是噪音）。样式与读法见 index.css 的 .cds-phase-bar。 */}
         {phaseBarSource ? (
@@ -8622,25 +8616,29 @@ function BranchMoreMenu({
   currentGroupId: string | null;
   pinned: boolean;
 }): JSX.Element {
+  const deleteConfirmTriggerRef = useRef<HTMLButtonElement | null>(null);
   return (
     <>
-      <ConfirmAction
-        title={`删除分支 ${branch.branch}？`}
-        description={`将停止 ${Object.keys(branch.services || {}).length} 个服务,删除该分支工作区与构建产物 — 此操作不可撤销。git 历史不受影响(仅 CDS 端忘记这个分支),分支可重新部署但 CDS 内的部署历史/日志/指标会丢失。`}
-        confirmLabel="确认删除(不可恢复)"
-        disabled={deleteDisabled}
-        onConfirm={onDelete}
-        trigger={(
-          <button
-            type="button"
-            className="inline-flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity hover:bg-destructive/10 hover:text-destructive focus:opacity-100 group-hover:opacity-100"
-            aria-label="删除分支"
-            title="删除分支"
-          >
-            <Trash2 className="h-4 w-4" />
-          </button>
-        )}
-      />
+      <span className="pointer-events-none absolute right-8 top-0 inline-flex">
+        <ConfirmAction
+          title={`删除分支 ${branch.branch}？`}
+          description={`将停止 ${Object.keys(branch.services || {}).length} 个服务,删除该分支工作区与构建产物 — 此操作不可撤销。git 历史不受影响(仅 CDS 端忘记这个分支),分支可重新部署但 CDS 内的部署历史/日志/指标会丢失。`}
+          confirmLabel="确认删除(不可恢复)"
+          disabled={deleteDisabled}
+          onConfirm={onDelete}
+          trigger={(
+            <button
+              ref={deleteConfirmTriggerRef}
+              type="button"
+              className="pointer-events-none inline-flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity hover:bg-destructive/10 hover:text-destructive focus-visible:pointer-events-auto focus-visible:z-20 focus-visible:bg-[hsl(var(--surface-raised))] focus-visible:opacity-100"
+              aria-label="删除分支"
+              title="删除分支"
+            >
+              <Trash2 className="h-4 w-4" />
+            </button>
+          )}
+        />
+      </span>
       <DropdownMenu
         width={200}
         trigger={
@@ -8725,6 +8723,19 @@ function BranchMoreMenu({
             打开 PR #{branch.githubPrNumber}
           </DropdownItem>
         ) : null}
+        <DropdownDivider />
+        <DropdownItem
+          disabled={deleteDisabled}
+          destructive
+          onSelect={() => {
+            window.setTimeout(() => {
+              deleteConfirmTriggerRef.current?.click();
+            }, 0);
+          }}
+        >
+          <Trash2 className="h-4 w-4 shrink-0" />
+          删除分支
+        </DropdownItem>
       </DropdownMenu>
     </>
   );

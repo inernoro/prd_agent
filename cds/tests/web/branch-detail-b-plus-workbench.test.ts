@@ -706,19 +706,37 @@ describe('分支详情 B+ 六域工业工作台契约', () => {
     expect(surfaceCard).toContain('id ? () => findSurfaceCard(id) : null');
     expect(surfaceCard).toContain('cardRect.bottom <= mainRect.top || cardRect.top >= mainRect.bottom');
 
-    // 4. 间距呼吸感、macOS Retina 轻量 1:1 合成器过渡与右侧抽屉种子数据零重排直出：
-    //    保留离屏卡片 content-visibility: auto，禁用逐卡片位图变形与抽屉 scale 缩小放大，并通过 initialBranch 消灭整屏假骨架闪白
+    // 4. 视口内可见卡片（<=6 张）的空间归位过渡、卡片原位微光悬停与精修选中态：
+    //    全局保留离屏卡片 content-visibility: auto，仅对视口内最多 6 张可见卡挂接空间过渡名，配合抽屉 1:1 阻尼侧滑、
+    //    零位移悬停微光层、精修当前查看胶囊与左侧主题栏保活
     const surfaceMotion = stripComments(read('lib/surfaceMotion.ts'));
     expect(listPage).not.toContain('transition-[padding]');
+    expect(listPage).not.toContain('hover:-translate-y-0.5');
     expect(listPage).toContain('className="cds-master-rail-search-dock"');
     expect(listPage).toContain('initialBranch={');
+    expect(listPage).toContain('rounded-full border border-primary/25');
+    expect(listPage).toContain('bg-[hsl(var(--hairline)_/_0.68)]');
+    expect(listPage).not.toContain('bg-[hsl(var(--hairline))/0.68]');
+    expect(listPage).toContain('deleteConfirmTriggerRef.current?.click()');
+    expect(listPage).toContain('focus-visible:opacity-100');
     expect(drawer).toContain('const branch = liveBranch ?? seededBranch');
-    expect(surfaceCard).not.toContain('createDetailCardMorph');
+    expect(drawer).toContain('.cds-rail-footer, .cds-rail-action-entry');
+    expect(surfaceCard).toContain('const VISIBLE_RAIL_SLOTS = 6');
+    expect(surfaceCard).toContain('createViewportCardGlide');
+    expect(surfaceCard).toContain('targetInViewportCenter');
+    expect(surfaceCard).toContain('applyPairs(true)');
     expect(surfaceMotion).toContain('cds-detail-motion');
-    expect(surfaceMotion).toContain('translate3d(1.5rem, 0px, 0px)');
+    expect(surfaceMotion).toContain('translate3d(11rem, 0px, 0px)');
+    expect(surfaceMotion).toContain('cubic-bezier(0.32, 0.72, 0, 1)');
+    expect(styles).toContain('.cds-branch-card::before');
+    expect(styles).toContain('.cds-card-selected:not(.cds-card-selected-flash)');
+    expect(styles).toContain('cds-card-selected-flash 720ms cubic-bezier(0.16, 1, 0.3, 1) forwards');
     expect(styles).toContain('.cds-topbar .cds-topbar-center');
     expect(styles).toContain('.cds-master-rail-search-dock');
     expect(styles).not.toContain('cds-detail-motion .cds-cv-auto');
-    expect(styles).not.toContain('view-transition-group(rail-card-0)');
+    expect(styles).toContain('view-transition-group(rail-search-dock)');
+    expect(styles).toContain('view-transition-group(rail-card-0)');
+    expect(styles).toContain('view-transition-group(rail-card-5)');
+    expect(styles).not.toContain('view-transition-group(rail-card-6)');
   });
 });

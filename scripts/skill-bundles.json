@@ -108,9 +108,6 @@
     "create-visual-test-to-kb": [
       "qa"
     ],
-    "video-check": [
-      "qa"
-    ],
     "findmapskills": [
       "pm",
       "dev",
@@ -142,9 +139,6 @@
     ]
   },
   "skillRequires": {
-    "video-check": [
-      "create-visual-test-to-kb"
-    ],
     "create-visual-test-to-kb": [
       "acceptance-test-design",
       "acceptance-scenario-orchestrator"

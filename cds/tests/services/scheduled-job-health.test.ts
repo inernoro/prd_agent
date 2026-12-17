@@ -267,6 +267,47 @@ describe('自动化任务健康与安全恢复', () => {
     const row = job(); vi.spyOn(state, 'flush').mockRejectedValueOnce(Error('disk unavailable'));
     const run = await service.runJob(row.id, 'manual'); expect(run.status).toBe('failed'); expect(shell.exec).not.toHaveBeenCalled();
   });
+  it('工作连续性：每 30 分钟的 HTTP 任务按批次归档，重建调度器后保留记录且不重复执行', async () => {
+    const received: string[] = [];
+    server = http.createServer((req, res) => {
+      const runId = req.headers['x-cds-job-run-id'];
+      const run = state.listScheduledJobRuns().find(item => item.id === runId);
+      if (!run) { res.writeHead(400).end(); return; }
+      received.push(run.id);
+      archive(run);
+      res.writeHead(200).end('ok');
+    });
+    await new Promise<void>(resolve => server!.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address() as { port: number };
+    const due = new Date();
+    const row = job({
+      schedule: { type: 'interval', intervalMinutes: 30 }, nextRunAt: due.toISOString(),
+      target: { type: 'http', method: 'GET', url: `http://127.0.0.1:${port}/report` },
+      timeoutSeconds: 5, completion: { type: 'reports', minCount: 1, allowedVerdicts: ['pass'] },
+    });
+    await service.tick(due);
+    const next = new Date(due.getTime() + 30 * 60_000);
+    expect(state.getScheduledJob(row.id)?.nextRunAt).toBe(next.toISOString());
+    service.stop();
+    await state.flush();
+    state = new StateService(path.join(dir, 'state.json'), dir);
+    state.load();
+    service = makeService();
+    await service.tick(new Date(next.getTime() - 1));
+    expect(received).toHaveLength(1);
+    await service.tick(next);
+    const history = state.listScheduledJobRuns({ jobId: row.id });
+    expect(history).toHaveLength(2);
+    expect(received).toHaveLength(2);
+    expect(new Set(received).size).toBe(2);
+    for (const [index, time] of [due, next].entries()) {
+      const run = history.find(item => item.id === received[index]);
+      expect(run).toMatchObject({ trigger: 'schedule', scheduledFor: time.toISOString(), status: 'success' });
+      const report = state.listAcceptanceReports().find(item => item.scheduledJobRunId === run!.id);
+      expect(report).toBeDefined();
+      expect(run!.artifacts?.[0].reportId).toBe(report!.id);
+    }
+  });
   it('执行成功后仍等待真实报告归档，验证正文并留下哈希凭据', async () => {
     const row = job({ timeoutSeconds: 3, completion: { type: 'reports', minCount: 1, allowedVerdicts: ['pass'] } });
     const pending = service.runJob(row.id, 'schedule', { scheduledFor: row.nextRunAt! });

@@ -13,6 +13,7 @@ using PrdAgent.Api.Filters;
 using PrdAgent.Api.Services;
 using PrdAgent.Core.Security;
 using PrdAgent.Infrastructure.Services;
+using PrdAgent.Infrastructure.Services.AssetStorage;
 
 namespace PrdAgent.Api.Controllers.Api;
 
@@ -880,6 +881,8 @@ public partial class WebPagesController : ControllerBase
         var traffic = await BuildTrafficAsync(items, userId, openedSites);
         var visitors = traffic.ToDictionary(kv => kv.Key, kv => kv.Value.All.Visitors);
         var activity = await BuildActivityAsync(items, openedSites);
+        foreach (var site in items)
+            site.CoverImageUrl = (_reviewStorage?.DirectFilms).Resolve(site.Id, site.CoverImageUrl);
 
         // 团队作用域：附带创建者头像/昵称（卡片左下角展示）+ 我在该团队的网页托管有效角色
         //（owner/editor/viewer），前端据此隐藏 viewer 的编辑/删除/分享入口。即使列表为空也返回角色。
@@ -1188,6 +1191,7 @@ public partial class WebPagesController : ControllerBase
         try
         {
             var copy = await _siteService.CopyToTeamAsync(id, GetUserId(), req.TeamId, req.GroupId);
+            copy.CoverImageUrl = (_reviewStorage?.DirectFilms).Resolve(copy.Id, copy.CoverImageUrl);
             return Ok(ApiResponse<object>.Ok(copy));
         }
         catch (KeyNotFoundException ex)
@@ -1230,6 +1234,7 @@ public partial class WebPagesController : ControllerBase
     {
         var site = await _siteService.GetByIdAsync(id, GetUserId());
         if (site == null) return NotFound(ApiResponse<object>.Fail(ErrorCodes.NOT_FOUND, "站点不存在"));
+        site.CoverImageUrl = (_reviewStorage?.DirectFilms).Resolve(site.Id, site.CoverImageUrl);
         return Ok(ApiResponse<object>.Ok(site));
     }
 

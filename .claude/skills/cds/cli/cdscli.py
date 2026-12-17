@@ -4192,7 +4192,7 @@ def _acceptance_lease(task_id: str) -> str:
     filename = _acceptance_lease_path(task_id)
     try:
         info = os.lstat(filename)
-        if os.path.islink(filename) or info.st_mode & 0o077:
+        if os.path.islink(filename) or (os.name != "nt" and (info.st_mode & 0o077)):
             die("领取票据文件权限不安全，请重新领取任务", code=1)
         with open(filename, encoding="utf-8") as f:
             value = json.load(f)

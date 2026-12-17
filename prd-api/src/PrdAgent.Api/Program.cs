@@ -748,7 +748,10 @@ builder.Services.AddSingleton<IAssetStorage>(sp =>
             (region ?? string.Empty).Trim(),
             (prefix ?? string.Empty).Trim(),
             (publicBaseUrl ?? string.Empty).Trim());
-        var cosStorage = new TencentCosStorage(bucket!, region!, secretId!, secretKey!, publicBaseUrl, prefix, tempDir, enableSafeDelete, allow, logger);
+        var cosStorage = new TencentCosStorage(bucket!, region!, secretId!, secretKey!, publicBaseUrl, prefix, tempDir, enableSafeDelete, allow, logger)
+        {
+            FilmAudit = sp.GetRequiredService<MongoDbContext>().ApiRequestLogs,
+        };
         return WrapWithRegistry(cosStorage, "tencentCos");
     }
 
@@ -1724,7 +1727,9 @@ app.UseMiddleware<PrdAgent.Api.Middleware.TaskAdmissionMiddleware>();
 app.MapGet("/api/quick-creation/film-renderer/connect", (HttpContext context, PrdAgent.Api.Services.CdsFilmRenderer renderer)
     => renderer.AcceptAsync(context)).AllowAnonymous();
 app.MapGet("/api/quick-creation/film-renderer/health", (PrdAgent.Api.Services.CdsFilmRenderer renderer)
-    => !renderer.Enabled ? Results.NotFound() : renderer.Connected ? Results.Ok(new { ready = true }) : Results.StatusCode(503))
+    => !renderer.Pairing ? Results.NotFound() : renderer.Connected
+        ? Results.Ok(new { ready = true, dispatch = renderer.Dispatching, idle = renderer.Ready, transport = "cos" })
+        : Results.StatusCode(503))
     .AllowAnonymous();
 app.MapControllers();
 

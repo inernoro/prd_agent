@@ -63,13 +63,15 @@ public sealed class QuickCreationHostingWorker(IServiceScopeFactory scopes, ILog
     private static FilterDefinition<DesignArtifactRun> CoverDue(DateTime now)
     {
         var retryAfter = now.AddMinutes(-5);
+        var backoff = now.AddSeconds(-10);
         return Builders<DesignArtifactRun>.Filter.Where(row => row.QuickCreationPublishedSiteId != null
             && (row.BrowserFilmCover == null || (row.BrowserFilmCover.Result != "saved"
-                && (row.BrowserFilmCover.Attempts < 3
+                && (row.BrowserFilmCover.Attempts < 3 || row.BrowserFilmCover.HttpStatus == 409
                     // 旧取帧器在空白父文档下退出会返回 422。仅给已经耗尽预算的老影片补一次。
                     || (row.BrowserFilmCover.Attempts == 3 && row.BrowserFilmCover.Result == "http_422"
                         && row.BrowserFilmCover.RendererRevision == null))
-                && row.BrowserFilmCover.At < retryAfter)));
+                && (row.BrowserFilmCover.HttpStatus == 409
+                    ? row.BrowserFilmCover.At < backoff : row.BrowserFilmCover.At < retryAfter))));
     }
 
     // 在读取播放包和启动浏览器前登记。即使进程被终止，也不会在租约到期后无限重试。
@@ -115,16 +117,11 @@ public sealed class QuickCreationHostingWorker(IServiceScopeFactory scopes, ILog
             try
             {
                 var token = deadline.Token;
-                var bytes = await narration.ReadPlaybackAsync(run, broker, token);
-                using var bundle = JsonDocument.Parse(bytes);
-                var coverTimes = SelectCoverTimes(bundle.RootElement.GetProperty("scenes"));
-                var hasOpeningCover = bundle.RootElement.TryGetProperty("openingCover", out var opening) && opening.ValueKind == JsonValueKind.True;
-                var image = await renderer.RenderFilmCoverAsync(run.CodeFilmRuntimeSlot, bytes,
-                    hasOpeningCover ? [0, .. coverTimes] : coverTimes, attempt, token);
+                var cover = await renderer.CreateFilmCoverAsync(run, broker, narration, attempt, token);
+                // 等待渲染槽位或分片就绪不消耗取帧次数，保留原租约时间以便条件更新。
                 if (attempt.HttpStatus == 409) attempt.Attempts--;
-                if (image != null)
+                if (cover != null)
                 {
-                    var cover = "data:image/webp;base64," + Convert.ToBase64String(image);
                     var missing = siteFilter & Builders<HostedSite>.Filter.In(row => row.CoverImageUrl, new string?[] { null, "" });
                     await db.HostedSites.UpdateOneAsync(missing, Builders<HostedSite>.Update.Set(row => row.CoverImageUrl, cover), cancellationToken: token);
                     attempt.Result = "saved";
