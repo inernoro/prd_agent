@@ -38,8 +38,10 @@ public sealed class QuickCreationHostingWorker(IServiceScopeFactory scopes, ILog
                 var narration = scope.ServiceProvider.GetRequiredService<QuickCreationNarrationService>();
                 if (run != null)
                 {
-                    await SaveBrowserFilmAsync(db, run, scope.ServiceProvider.GetRequiredService<IHostedSiteService>(),
-                        broker, narration, logger, stoppingToken);
+                    if (await SaveBrowserFilmAsync(db, run, scope.ServiceProvider.GetRequiredService<IHostedSiteService>(),
+                        broker, narration, logger, stoppingToken)
+                        && scope.ServiceProvider.GetService<QuickCreationFilmDelivery>() is { Enabled: true } delivery)
+                        delivery.Schedule(run);
                     continue;
                 }
 

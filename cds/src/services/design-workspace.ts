@@ -1025,7 +1025,8 @@ export class DesignWorkspaceService {
         sign: actor.kind === 'human' && actor.permissions.includes('write'),
         ...((actor.gitPublishOnly || actor.projectCollaborator || actor.kind === 'human' && actor.permissions.includes('approve')) ? { programRecheck: true } : {}),
         ...(installed ? { installedAcceptance: true } : {}),
-        steward: actor.steward === true, human: actor.kind === 'human', feedbackSupplement: actor.kind === 'human' && actor.feedbackSupplement === true, actorId: actor.id } };
+        steward: actor.steward === true, human: actor.kind === 'human', feedbackSupplement: actor.kind === 'human' && actor.feedbackSupplement === true, actorId: actor.id,
+        ...(actor.ownerUserId ? { ownerUserId: actor.ownerUserId } : {}) } };
   }
 
   async verifyAcceptanceTask(task: AcceptanceTask, writable: boolean): Promise<void> {

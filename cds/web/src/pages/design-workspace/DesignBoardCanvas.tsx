@@ -1,7 +1,6 @@
 /* CDS 设计 · 自由画板 2D 多 HTML 沙箱画布、方案便签与流程连线、画框投票拍板、免登录签名分享、MCP 交接与多格式真导出工作台 */
 import {
   Award,
-  BookOpen,
   Check,
   ChevronLeft,
   Copy,
@@ -404,7 +403,6 @@ export function DesignBoardCanvas({
   onTogglePresent,
   onToggleFullscreen,
   onBackToLibrary,
-  onOpenTutorial,
   onOpenDesign,
   onOpenBrief,
   onUpdateBoard,
@@ -433,7 +431,6 @@ export function DesignBoardCanvas({
   onTogglePresent: (present: boolean, frameCode?: string) => void;
   onToggleFullscreen?: (fullscreen: boolean) => void;
   onBackToLibrary?: () => void;
-  onOpenTutorial?: () => void;
   onOpenDesign: (designId: string) => void;
   onOpenBrief?: (designKey: string) => void;
   onUpdateBoard: (updated: DesignBoardEntry) => void;
@@ -2954,18 +2951,6 @@ export function DesignBoardCanvas({
               <Download size={13} />
               导出 / Handoff
             </button>
-            {onOpenTutorial && (
-              <button
-                type="button"
-                className="db-dock-btn db-dock-btn--outline"
-                data-testid="board-open-tutorial-btn"
-                onClick={onOpenTutorial}
-                title="查看新人接入 Agent 到一句话生成 Demo 的全链路教程"
-              >
-                <BookOpen size={13} />
-                新人教程
-              </button>
-            )}
             <button
               type="button"
               className="db-dock-btn db-dock-btn--outline"
