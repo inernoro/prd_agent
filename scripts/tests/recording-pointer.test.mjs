@@ -44,23 +44,39 @@ async function exercise(options, touch) {
       const centerX = Math.round(x * dpr);
       const centerY = Math.round(y * dpr);
       const { data } = canvas.getContext('2d').getImageData(centerX - radius, centerY - radius, radius * 2, radius * 2);
-      let yellowPixels = 0;
-      let tracePixels = 0;
+      let ringPixels = 0;
+      let coolTrailPixels = 0;
+      let violetTrailPixels = 0;
       let sumX = 0;
       let sumY = 0;
       for (let i = 0; i < data.length; i += 4) {
-        if (data[i] < 220 || data[i + 1] < 170 || data[i + 2] > 140 || data[i + 3] < 130) continue;
-        yellowPixels++;
+        const r = data[i];
+        const g = data[i + 1];
+        const b = data[i + 2];
+        const a = data[i + 3];
+        if (a < 110) continue;
+        const isAmberRing = r >= 225 && g >= 135 && b <= 155;
+        if (!isAmberRing) continue;
+        ringPixels++;
         sumX += (i / 4) % (radius * 2) - radius;
         sumY += Math.floor(i / 4 / (radius * 2)) - radius;
       }
       const pixels = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
       for (let i = 0; i < pixels.length; i += 4) {
-        if (pixels[i + 1] - pixels[i] > 26 && pixels[i + 2] - pixels[i] > 44 && pixels[i + 3] > 65) tracePixels++;
+        const r = pixels[i];
+        const g = pixels[i + 1];
+        const b = pixels[i + 2];
+        const a = pixels[i + 3];
+        if (a <= 60) continue;
+        // Cool cyan/indigo tail stop (#38bdf8 / #6366f1)
+        if (b - r > 35 && g > 85) coolTrailPixels++;
+        // Violet/rose head stop (#a855f7 / #f472b6)
+        if (r > 135 && b > 150 && r + b - 2 * g > 70) violetTrailPixels++;
       }
+      const tracePixels = coolTrailPixels + violetTrailPixels;
       window.recordingSample = {
-        type, trusted, yellowPixels, tracePixels, x, y,
-        ringOffset: Math.hypot(sumX, sumY) / yellowPixels / dpr,
+        type, trusted, ringPixels, tracePixels, coolTrailPixels, violetTrailPixels, x, y,
+        ringOffset: Math.hypot(sumX, sumY) / Math.max(1, ringPixels) / dpr,
         moves: window.moves.length,
         mouseX: canvas.dataset.mouseX,
         mouseY: canvas.dataset.mouseY,
@@ -80,7 +96,7 @@ async function exercise(options, touch) {
   assert(result.scrollY > 0);
   assert(result.hit);
   assert.equal(result.type, touch ? 'touch' : 'mouse');
-  assert(result.yellowPixels > 10);
+  assert(result.ringPixels > 12, JSON.stringify(result));
   assert(result.ringOffset < 1.5, JSON.stringify(result));
   if (touch) {
     assert.equal(result.tracePixels, 0);
@@ -88,7 +104,9 @@ async function exercise(options, touch) {
     assert.equal(result.mouseY, undefined);
   } else {
     assert(result.moves >= 8);
-    assert(result.tracePixels > 20, JSON.stringify(result));
+    assert(result.coolTrailPixels > 10, `expected cool cyan/indigo gradient tail pixels: ${JSON.stringify(result)}`);
+    assert(result.violetTrailPixels > 10, `expected warm violet/rose gradient head pixels: ${JSON.stringify(result)}`);
+    assert(result.tracePixels > 30, JSON.stringify(result));
     assert.equal(Number(result.mouseX), result.x);
     assert.equal(Number(result.mouseY), result.y);
   }

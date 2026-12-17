@@ -11,19 +11,49 @@
 // 用法：PWPATH=$(npm root -g)/playwright node verify-open.mjs <url> "<标题或正文里必现的一段文字>" [最少图片数=1]
 //   例：node verify-open.mjs https://<cds-host>/r/<report-id> "SaaS空间模型" 4
 // 默认最多尝试 3 次（首试 + 2 次重试），并打印每次结果；用 VERIFY_OPEN_MAX_ATTEMPTS=1 可关闭重试。
-import { createRequire } from 'module';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { resolveCdsCliPath } from './design-acceptance.mjs';
+import { loadPlaywright } from './playwright-runtime.mjs';
 import { isConfiguredCdsTargetHost } from './report-view.mjs';
-const require = createRequire(import.meta.url);
-const PW = process.env.PWPATH || '/opt/node22/lib/node_modules/playwright';
-const { chromium } = require(PW);
+const { chromium } = loadPlaywright();
 
-const url = process.argv[2];
-const mustText = process.argv[3] || '';
-const minImg = parseInt(process.argv[4] || '1', 10);
-const extraArgs = process.argv.slice(5).map((value) => value.trim()).filter(Boolean);
-const requireVideo = extraArgs.includes('--video');
-const requiredTexts = extraArgs.filter((value) => value !== '--video');
-if (!url) { console.error('用法: node verify-open.mjs <shareUrl> "<必现文字>" [最少图片数] [--video]'); process.exit(64); }
+const rawArgs = process.argv.slice(2);
+function extractFlagValue(flag) {
+  const idx = rawArgs.indexOf(flag);
+  if (idx < 0) return '';
+  const val = rawArgs[idx + 1];
+  return val && !val.startsWith('--') ? val : '';
+}
+const taskId = extractFlagValue('--task-id');
+const explicitReportId = extractFlagValue('--report-id');
+const explicitCdsCli = extractFlagValue('--cds-cli');
+const positional = [];
+let requireVideo = false;
+for (let i = 0; i < rawArgs.length; i += 1) {
+  const cur = rawArgs[i];
+  if (cur === '--video') {
+    requireVideo = true;
+    continue;
+  }
+  if (cur === '--task-id' || cur === '--report-id' || cur === '--cds-cli') {
+    if (rawArgs[i + 1] && !rawArgs[i + 1].startsWith('--')) i += 1;
+    continue;
+  }
+  positional.push(cur);
+}
+const rawUrlArg = positional[0];
+const url = (rawUrlArg && !/^https?:\/\/|^file:\/\//i.test(rawUrlArg) && fs.existsSync(rawUrlArg))
+  ? pathToFileURL(path.resolve(rawUrlArg)).href
+  : rawUrlArg;
+const secondIsMinImg = positional[1] && /^\d+$/.test(positional[1]);
+const mustText = secondIsMinImg ? '' : (positional[1] || '');
+const minImg = parseInt((secondIsMinImg ? positional[1] : positional[2]) || '1', 10);
+const extraStart = secondIsMinImg ? 2 : 3;
+const requiredTexts = positional.slice(extraStart).map((value) => value.trim()).filter((value) => value && value !== '--video');
+if (!url) { console.error('用法: node verify-open.mjs <shareUrl> "<必现文字>" [最少图片数] [--video] [--task-id <taskId>] [--report-id <reportId>]'); process.exit(64); }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const maxAttempts = Math.max(1, parseInt(process.env.VERIFY_OPEN_MAX_ATTEMPTS || '3', 10) || 3);
 const retryDelayMs = Math.max(0, parseInt(process.env.VERIFY_OPEN_RETRY_DELAY_MS || '10000', 10) || 10000);
@@ -136,6 +166,8 @@ async function auditEvidenceCards(frame) {
   try {
     if (cardCount !== figureCount) throw new Error(`卡片 ${cardCount} 张，正文图 ${figureCount} 张`);
     if (!cardCount) return { expected: 0, checked, errors: [] };
+    const rawDossier = frame.locator('details[data-raw-dossier]');
+    if (await rawDossier.count()) await rawDossier.evaluate((el) => { el.open = true; });
     const fullView = frame.locator('button[data-view-mode="full"]');
     if (await fullView.isVisible()) await fullView.click({ timeout: 5000 });
     const all = frame.locator('button[data-filter="all"]');
@@ -196,6 +228,10 @@ async function auditStage(frame) {
 async function auditVideo(frame) {
   const video = frame.locator('video[data-acceptance-video]');
   if (!await video.count()) return false;
+  const videoModeBtn = frame.locator('[data-viewer] [data-vw-mode="video"]');
+  if (await videoModeBtn.count() && await videoModeBtn.first().isVisible()) {
+    await videoModeBtn.first().click({ timeout: 5000 });
+  }
   await video.waitFor({ state: 'visible', timeout: settleTimeoutMs });
   await video.evaluate(async (element, timeout) => {
     element.muted = true;
@@ -324,7 +360,29 @@ async function auditInteractiveReports() {
 
 async function runAttempt(attempt) {
   await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 45000 });
-  await sleep(1500);
+  await sleep(2200);
+  // 持项目级/AI 访问密钥直验 /reports?...&report=<id> 深链时，无人类登录 Cookie 的 SPA 壳不会挂载报告 iframe（无 #reportBody）；
+  // 此时在同一可信 CDS 主机内自动切换核验 /api/reports/<id>/raw 不可变报告正文端点。
+  if (cdsAccessKey && trustedTargetHost) {
+    try {
+      const origParsed = new URL(url);
+      const repId = origParsed.pathname === '/reports' ? (origParsed.searchParams.get('report') || '').trim() : '';
+      if (repId) {
+        let hasReportBody = false;
+        for (const f of page.frames()) {
+          if ((await f.locator('#reportBody').count().catch(() => 0)) > 0) {
+            hasReportBody = true;
+            break;
+          }
+        }
+        if (!hasReportBody) {
+          const rawReportUrl = `${origParsed.origin}/api/reports/${encodeURIComponent(repId)}/raw`;
+          await page.goto(rawReportUrl, { waitUntil: 'domcontentloaded', timeout: 45000 });
+          await sleep(1200);
+        }
+      }
+    } catch {}
+  }
   // 分享是库级目录页：若给了必现文字，点左侧目录里匹配的那篇打开
   if (mustText) {
     await page.getByText(new RegExp(mustText)).first().click({ timeout: 8000 }).catch(() => {});
@@ -388,6 +446,57 @@ try {
   }
   if (code === 0) {
     console.log('  结论：报告可正常打开，正文、截图和内部链接交互齐全（exit 0）');
+    if (taskId) {
+      let reportId = explicitReportId;
+      if (!reportId) {
+        try {
+          reportId = new URL(url).searchParams.get('report') || '';
+        } catch {}
+      }
+      if (!reportId) {
+        console.error(`  [设计验收绑定失败] 传了 --task-id ${taskId} 但无法从 URL 解析 reportId，请补充 --report-id <id>`);
+        code = 2;
+      } else {
+        try {
+          const cliPath = resolveCdsCliPath(explicitCdsCli);
+          const pyBin = process.platform === 'win32'
+            ? (process.env.CDS_PYTHON || process.env.PYTHON || 'python')
+            : (process.env.CDS_PYTHON || process.env.PYTHON || 'python3');
+          let leaseAction = 'completed';
+          let currentTaskStatus = '';
+          try {
+            const getRaw = execFileSync(pyBin, [cliPath, 'acceptance', 'get', taskId], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+            const parsedTask = JSON.parse(getRaw || '{}');
+            const taskObj = parsedTask?.task || parsedTask?.data?.task || parsedTask || {};
+            currentTaskStatus = String(taskObj.status || '').trim().toLowerCase();
+          } catch {}
+          if (currentTaskStatus === 'completed' || currentTaskStatus === 'cancelled') {
+            leaseAction = `already-${currentTaskStatus}`;
+          } else {
+            try {
+              execFileSync(pyBin, [cliPath, 'acceptance', 'complete', taskId], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+            } catch (completeErr) {
+              const msg = String(completeErr?.stderr || completeErr?.stdout || completeErr?.message || '');
+              if (msg.includes('questions_pending') || msg.includes('缺少') || msg.includes('task_not_running') || msg.includes('没有可用的领取票据')) {
+                try {
+                  execFileSync(pyBin, [cliPath, 'acceptance', 'release', taskId], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+                  leaseAction = 'released';
+                } catch {
+                  leaseAction = 'skipped';
+                }
+              } else {
+                throw completeErr;
+              }
+            }
+          }
+          execFileSync(pyBin, [cliPath, 'acceptance', 'bind-report', taskId, '--report', reportId], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+          console.log(`  设计验收绑定：task=${taskId} -> report=${reportId} (lease=${leaseAction})`);
+        } catch (bindErr) {
+          console.error(`  [设计验收绑定失败] ${String(bindErr?.stderr || bindErr?.stdout || bindErr?.message || bindErr).slice(0, 300)}`);
+          code = 2;
+        }
+      }
+    }
   } else {
     console.log('  结论：打不开、空白、截图缺失或内部链接不可用；已完成允许的重试，验收不算落地（exit 2）');
   }

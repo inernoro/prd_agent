@@ -14,17 +14,24 @@
 //   3. L1/L2 新建真实触控移动端 context，重新登录并从首页点击入口；桌面缩窄不算移动端。
 //   4. 跨用户前置（造数据/造分享链等）走 API，不在浏览器里硬凑。
 
+import { fileURLToPath } from 'node:url';
 import {
-  loadConfig, launch, createMobileContext, login, gotoByClick, click, type, setTheme, shot, writeManifest,
+  loadConfig, launch, createMobileContext, login, gotoByClick, click, type, setTheme,
+  shot, stepClick, stepShot, holdStatic, finalizeVideo, prepareDesignTask, writeManifest,
 } from './harness.mjs';
 
-const CFG_PATH = new URL('../acceptance.config.json', import.meta.url).pathname;
+const CFG_PATH = fileURLToPath(new URL('../acceptance.config.json', import.meta.url));
 const cfg = loadConfig(CFG_PATH);
 const BASE = process.argv[2];                 // 预览域名（必传）
 const OUT = cfg.screenshot.outDir;            // 截图输出目录
 if (!BASE) { console.error('用法: node example-driver.mjs <预览域名>'); process.exit(1); }
 
-const { browser, page } = await launch(cfg);
+//   === 0. 可选：绑定 CDS 设计验收任务（传 DESIGN_ID=DSN-xxx 或 TASK_ID=atask_xxx）===
+//   const designCtx = process.env.TASK_ID || process.env.DESIGN_ID
+//     ? prepareDesignTask({ taskId: process.env.TASK_ID, designId: process.env.DESIGN_ID, runId: process.env.RUN_ID })
+//     : null;
+//
+const { browser, ctx, page } = await launch(cfg, { outDir: OUT });
 try {
   // === 1. 登录（表单，不注入 token）===
   await login(page, BASE, cfg);
@@ -37,7 +44,10 @@ try {
   }
   await shot(page, OUT, '02-target-page', '经侧边栏点击进入目标页（非地址栏直达），验证入口在导航里', { overview: true });
 
-  // === 3. 执行核心操作（按你的功能改）===
+  // === 3. 执行核心操作（按你的功能改；接入设计验收时可在 stepShot/shot 传入 caseId/actualText，box 自动生成 0..1 marks）===
+  // await stepClick(page, OUT, 1, page.getByRole('button', { name: '导出' }), '03-click-export', '点导出按钮', {
+  //   caseId: 'flow/export', expectText: '导出', actualText: 'flow-matched',
+  // });
   // const r = await click(page, '某按钮');
   // await type(page, 'input[name=xxx]', '内容');
   // await shot(page, OUT, '03-after-action', '执行核心动作后：断言区（toast/卡片/页签激活态）清晰入镜');
@@ -68,7 +78,8 @@ try {
     await mobile.ctx.close();
   }
 
-  // === 6. 写清单（必做，archive 脚本要读）===
+  // === 6. 收尾保存快节奏实走录屏（自动去超 1s 静止帧，无 ffmpeg 时自动降级）与清单 ===
+  await finalizeVideo(page, ctx, OUT);
   writeManifest(OUT);
   console.log('取证完成 ->', OUT);
 } finally {
