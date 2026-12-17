@@ -54,15 +54,19 @@ public sealed partial class TencentCosStorage : IDirectFilmStorage
 
     // COS GET 规范签名。只签固定 Host 和经过校验的对象路径，下载文件名及缓存策略也在签名内。
     // SDK 5.4.51 GenerateSignURL 在当前运行环境会返回 SignatureDoesNotMatch。
-    private string SignFilmRead(string key, string? filename)
+    private string FilmHost(string key)
     {
         ThrowIfDisposed();
         var host = $"{_bucket}.cos.{_region}.myqcloud.com".ToLowerInvariant();
         if (!Regex.IsMatch(host, @"\A[a-z0-9-]+\.cos\.[a-z0-9-]+\.myqcloud\.com\z")
             || !Regex.IsMatch(key, @"\A[a-zA-Z0-9._/-]+\z") || key.Split('/').Any(s => s is "" or "." or ".."))
             throw new InvalidOperationException("影片存储配置不正确");
-        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        var time = FormattableString.Invariant($"{now - 30};{now + 300}");
+        return host;
+    }
+
+    private string SignFilmRead(string key, string? filename)
+    {
+        var host = FilmHost(key);
         var names = "response-cache-control";
         var query = names + "=" + Uri.EscapeDataString("private, no-store");
         if (filename != null)
@@ -72,11 +76,20 @@ public sealed partial class TencentCosStorage : IDirectFilmStorage
             query += "&response-content-disposition=" + Uri.EscapeDataString(disposition);
         }
 
-        var canonical = $"get\n/{key}\n{query}\nhost={host}\n";
+        return SignFilmRequest(host, key, "get", names, query, "host", "host=" + host);
+    }
+
+    private string SignFilmRequest(string host, string key, string method, string names, string query,
+        string headerNames, string headers)
+    {
+        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var time = FormattableString.Invariant($"{now - 30};{now + 300}");
+        var canonical = $"{method}\n/{key}\n{query}\n{headers}\n";
         var digest = Convert.ToHexString(SHA1.HashData(Encoding.UTF8.GetBytes(canonical))).ToLowerInvariant();
         var signature = _filmSigningKey(time, digest);
         return $"https://{host}/{key}?q-sign-algorithm=sha1&q-ak={_filmAccessId}&q-sign-time={time}&q-key-time={time}"
-            + $"&q-header-list=host&q-url-param-list={Uri.EscapeDataString(names)}&q-signature={signature}&{query}";
+            + $"&q-header-list={Uri.EscapeDataString(headerNames)}&q-url-param-list={Uri.EscapeDataString(names)}&q-signature={signature}"
+            + (query.Length == 0 ? "" : "&" + query);
     }
 
     private readonly string _filmAccessId;

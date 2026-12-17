@@ -124,7 +124,12 @@ public sealed class QuickCreationExportWorker(IServiceScopeFactory scopes, IHttp
             catch (Exception error)
             {
                 logger.LogWarning("Browser film export failed run={RunId} kind={ErrorType}", run.Id, error.GetType().Name);
-                await FinishAsync("failed", null, "云端导出没有完成，播放网页仍保留，可以重试。");
+                await FinishAsync("failed", null, attempt.ResponseStage switch
+                {
+                    "read" or "source_failed" => "暂时无法读取影片的画面或配音，原片已保留，请稍后重试导出。",
+                    "write" or "storage_verify" => "成片未能保存到存储服务，原片已保留，请稍后重试导出。",
+                    _ => "云端导出没有完成，播放网页仍保留，可以重试。",
+                });
             }
 
             finally
@@ -201,10 +206,6 @@ public sealed class QuickCreationExportWorker(IServiceScopeFactory scopes, IHttp
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromMinutes(46));
         var token = deadline.Token;
-        var broker = scope.GetRequiredService<IDesignArtifactWorkspaceBroker>();
-        var storage = scope.GetRequiredService<IAssetStorage>();
-        var narration = scope.GetRequiredService<QuickCreationNarrationService>();
-        var bytes = await narration.ReadPlaybackAsync(run, broker, token);
         var selectedCover = run.BrowserFilmCover?.Scene > 1 && run.QuickCreationPublishedSiteId is { } siteId
             ? await scope.GetRequiredService<MongoDbContext>().HostedSites
                 .Find(site => site.Id == siteId && site.OwnerUserId == run.UserId && site.SourceRef == "code-film:" + run.Id)
@@ -213,9 +214,36 @@ public sealed class QuickCreationExportWorker(IServiceScopeFactory scopes, IHttp
         var renderer = scope.GetService<CdsFilmRenderer>();
         attempt.StartedAt = DateTime.UtcNow;
         attempt.Outcome = "dispatch";
-        using var response = renderer is { Enabled: true }
-            ? await renderer.RenderAsync(bytes, selectedCover, null, token)
-            : await RequestLocalAsync(run, bytes, selectedCover, token);
+        if (renderer is { Enabled: true })
+        {
+            var result = await renderer.RenderAsync(run, selectedCover, null, token);
+            attempt.HttpStatus = result.Status;
+            attempt.ResponseStage = result.Stage;
+            if (result.Status == 409)
+            {
+                attempt.Outcome = "busy";
+                return null;
+            }
+            if (result.Reference == null)
+            {
+                attempt.Outcome = "rejected";
+                attempt.ResponseFrame = result.Frame;
+                attempt.ResponseCode = "export_failed";
+                throw new InvalidOperationException("专用渲染器未完成导出");
+            }
+            attempt.MediaType = "video/mp4";
+            attempt.ContentBytes = result.Size;
+            attempt.ContentSha256 = result.Sha256;
+            attempt.Outcome = "stored";
+            return result.Reference;
+        }
+
+        // 未配置专用渲染器的环境继续支持原来的同机导出。
+        var broker = scope.GetRequiredService<IDesignArtifactWorkspaceBroker>();
+        var storage = scope.GetRequiredService<IAssetStorage>();
+        var narration = scope.GetRequiredService<QuickCreationNarrationService>();
+        var bytes = await narration.ReadPlaybackAsync(run, broker, token);
+        using var response = await RequestLocalAsync(run, bytes, selectedCover, token);
         attempt.HttpStatus = (int)response.StatusCode;
         attempt.MediaType = response.Content.Headers.ContentType?.MediaType switch
         {

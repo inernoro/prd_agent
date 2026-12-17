@@ -278,12 +278,10 @@
     },
     "prd-api/src/PrdAgent.Api/Services/CdsFilmRenderer.cs": {
       "calls": {
-        "call:SendAsync:35f514e9f586cc218d12fccd": 1,
-        "call:SendAsync:6646898589be1796a46bf639": 1,
-        "call:SendAsync:704a354d732a03923d0888a0": 1,
+        "call:SendAsync:359d8a7f17122855f0a7004b": 1,
         "call:SendAsync:d4e75d977e99a37d1bd41c08": 1
       },
-      "purpose": "仅在 MAP 接受的专用 CDS 入站连接上回传配对挑战、就绪消息、渲染参数和分块影片，任务须先验签。无外部地址参数、模型调用或付费出口。"
+      "purpose": "仅限专用渲染器主动建立的入站连接。二进制仅配对挑战，文本仅自检、就绪、受限渲染参数和短时对象授权；不传影片、不调用模型。"
     },
     "prd-api/src/PrdAgent.Api/Services/CdsReportImportService.cs": {
       "calls": {
