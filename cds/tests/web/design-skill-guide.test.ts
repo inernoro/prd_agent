@@ -10,6 +10,7 @@ import {
   lifecycle,
   SkillGuide,
 } from '../../web/src/pages/design-workspace/SkillGuide';
+import { isBoardOwnedByActor, isBoardVisibleInActorList } from '../../src/shared/design-board';
 
 describe('设计页技能指南与新人全链路教程', () => {
   it('使用同一技能路由表的六个开发环节，并包含免提画板的 Demo 路由说法', () => {
@@ -66,5 +67,16 @@ describe('设计页技能指南与新人全链路教程', () => {
     expect(workspaceSrc).not.toContain('open-demo-tutorial-btn');
     expect(canvasSrc).not.toContain('board-open-tutorial-btn');
     expect(librarySrc).toContain('personal-boards-guide-link');
+  });
+
+  it('同一成员批准的不同常规项目凭据可通过 ownerUserId 共享管理该成员名下的个人画板，且不向其他成员泄露', () => {
+    const personalBoard = {
+      author: { id: 'project-key:first-key', label: 'Agent A', kind: 'agent' as const },
+      ownerId: 'basic:admin',
+      visibility: 'personal' as const,
+    };
+    expect(isBoardOwnedByActor(personalBoard, 'project-key:second-key', 'basic:admin')).toBe(true);
+    expect(isBoardVisibleInActorList(personalBoard, { id: 'project-key:second-key', ownerUserId: 'basic:admin', kind: 'agent' })).toBe(true);
+    expect(isBoardVisibleInActorList(personalBoard, { id: 'project-key:other-key', ownerUserId: 'basic:other', kind: 'agent' })).toBe(false);
   });
 });

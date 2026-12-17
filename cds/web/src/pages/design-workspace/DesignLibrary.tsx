@@ -555,15 +555,15 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
   const selected = showDesigns ? selectedDesigns : [];
   const visibleBoards = showBoards ? selectedBoards : [];
 
-  const mineBoards = selectedBoards.filter(b => isBoardOwnedByActor(b, permissions.actorId));
+  const mineBoards = selectedBoards.filter(b => isBoardOwnedByActor(b, permissions.actorId, permissions.ownerUserId));
   const teamBoards = selectedBoards.filter(b => effectiveBoardVisibility(b) === 'team');
   const agentDraftBoards = selectedBoards.filter(b => effectiveBoardVisibility(b) === 'personal' && isAgentAuthoredBoard(b));
   const myPersonalBoards = visibleBoards.filter(
-    b => effectiveBoardVisibility(b) === 'personal' && isBoardOwnedByActor(b, permissions.actorId),
+    b => effectiveBoardVisibility(b) === 'personal' && isBoardOwnedByActor(b, permissions.actorId, permissions.ownerUserId),
   );
   const filteredTabBoards =
     boardScope === 'mine'
-      ? visibleBoards.filter(b => isBoardOwnedByActor(b, permissions.actorId))
+      ? visibleBoards.filter(b => isBoardOwnedByActor(b, permissions.actorId, permissions.ownerUserId))
       : boardScope === 'team'
         ? visibleBoards.filter(b => effectiveBoardVisibility(b) === 'team')
         : boardScope === 'agent'
