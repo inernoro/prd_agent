@@ -3,7 +3,7 @@ import { useLayoutEffect, useRef } from 'react';
 /** 镜片只在四个页面入口间移动。中间的插槽可能由当前页面替换，始终交给它自己处理。 */
 export function useDockLens(pathname: string) {
   const railRef = useRef<HTMLDivElement>(null);
-  const sync = useRef<() => void>();
+  const sync = useRef<(pending?: HTMLButtonElement) => void>();
 
   useLayoutEffect(() => {
     const rail = railRef.current!;
@@ -101,12 +101,14 @@ export function useDockLens(pathname: string) {
       const moved = gesture.moved;
       gesture = null;
       skipClick = moved;
+      // 先复位取消或抽屉类手势。真正切页的点击会立即指定目标，不等懒加载结束。
+      const released = target;
+      move(centers[active()]);
       if (moved && e.type === 'pointerup') {
-        const next = centers.reduce((best, c, i) => Math.abs(c - target) < Math.abs(centers[best] - target) ? i : best, 0);
+        const next = centers.reduce((best, c, i) => Math.abs(c - released) < Math.abs(centers[best] - released) ? i : best, 0);
         // 共用点击入口的路由、首页抽屉及权限逻辑。取消和拖回原位不重触发当前页面。
         if (next !== active()) tabs[next].click();
       }
-      move(centers[active()]);
     }
     function click(e: MouseEvent) {
       if (!skipClick || !e.detail) return;
@@ -115,7 +117,10 @@ export function useDockLens(pathname: string) {
       e.stopPropagation();
     }
 
-    sync.current = () => { gesture = null; move(centers[active()]); };
+    sync.current = pending => {
+      gesture = null;
+      move(centers[pending ? tabs.indexOf(pending) : active()]);
+    };
     measure();
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
     observer?.observe(rail);
@@ -138,5 +143,5 @@ export function useDockLens(pathname: string) {
   }, []);
 
   useLayoutEffect(() => sync.current?.(), [pathname]);
-  return railRef;
+  return { railRef, select: (tab: HTMLButtonElement) => sync.current?.(tab) };
 }

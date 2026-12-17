@@ -45,7 +45,7 @@ const TAB_ROOT_PATHS = new Set(
 export function MobileTabBar({ className, homeActions, createSlotRef }: MobileTabBarProps) {
   const location = useLocation();
   const navigate = useNavigate();
-  const rail = useDockLens(location.pathname);
+  const { railRef, select } = useDockLens(location.pathname);
   const [menuOpen, setMenuOpen] = useState(false);
   const toggleMenu = useCallback(() => {
     setMenuOpen((v) => !v);
@@ -60,7 +60,7 @@ export function MobileTabBar({ className, homeActions, createSlotRef }: MobileTa
       {!homeActions && <MobileCreateSheet open={menuOpen} onClose={closeMenu} />}
 
       <nav aria-label="主导航" className={cn('mobile-dock fixed inset-x-0 bottom-0 z-100', className)}>
-        <div className="mobile-dock-rail" ref={rail}>
+        <div className="mobile-dock-rail" ref={railRef}>
           <span className="mobile-dock-marker" aria-hidden hidden />
           {FIXED_TABS.map((tab) => {
             const prefix = tab.matchPrefix ?? tab.path;
@@ -87,7 +87,7 @@ export function MobileTabBar({ className, homeActions, createSlotRef }: MobileTa
             return (
               <button
                 type="button" key={tab.key}
-                onClick={() => {
+                onClick={(event) => {
                   if (homeActions && tab.key === 'explore') return homeActions.current?.browse();
                   // 阅读器与列表共用 pathname。重按知识库时清除详情参数，交给历史路由退出。
                   if (location.pathname === tab.path && !(tab.key === 'kb' && location.search)) {
@@ -97,6 +97,7 @@ export function MobileTabBar({ className, homeActions, createSlotRef }: MobileTa
                   // history，手机右滑返回/浏览器返回直接回到进入 tab 前的真实上一页，
                   // 而不是逐个回放之前点过的每个 tab（2026-07-12 用户反馈的「奇怪导航页」主源）。
                   // 从内容页（非 tab 根）进 tab 仍然 push，保证能返回该内容页。
+                  select(event.currentTarget);
                   navigate(tab.path, { replace: TAB_ROOT_PATHS.has(location.pathname) });
                 }}
                 aria-current={active ? 'page' : undefined}

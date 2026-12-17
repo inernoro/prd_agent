@@ -114,7 +114,12 @@ describe('底栏镜片', () => {
 
   it('横跨加号，松手才跳转，忽略浏览器补发给起点的点击', async () => {
     const { point, tab } = await start();
-    await act(async () => point('pointerup', 32));
+    await act(async () => {
+      point('pointerup', 32);
+      // 路由尚未提交时，镜片也不能先退回原页。
+      expect(tab.getAttribute('aria-current')).toBe('page');
+      expect(container.querySelector('[data-under-lens]')?.textContent).toBe('首页');
+    });
     await act(async () => { tab.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 })); });
     expect(container.querySelector('output')?.textContent).toBe('/');
     expect(container.querySelector('[aria-current]')?.textContent).toBe('首页');
