@@ -63,7 +63,7 @@
 .dw-skills .dw-sg-flow > li > button > strong, .dw-skills .dw-sg-flow > li > button > small { display: block; }
 .dw-skills .dw-sg-bubble code { white-space: normal; overflow: visible; text-overflow: clip; word-break: break-all; }
 .dw-skills .dw-sg-bubble .ep-icon-button { width: 32px; height: 32px; padding: 0; }
-.dw-skills .dw-skill-guide > footer .ep-button { padding-inline: 14px; }
+.dw-skills .dw-skill-guide > footer .ep-button { display: inline-flex; align-items: center; gap: 0.375rem; width: auto; padding-inline: 0.875rem; white-space: nowrap; }
 .dw-skill-guide .dw-sg-copy-status { color: var(--dw-ok-ink); font-size: max(12px, .75rem); }
 .dw-skill-guide .dw-sg-copy-status[data-result=failed] { color: var(--dw-danger-text); }
 
