@@ -96,6 +96,26 @@ for (const [name, viewport] of [['桌面', { width: 1440, height: 900 }], ['手�
       expect((await sent).postDataJSON()).toMatchObject({ kind: 'discuss', prompt: '新方案\nA' });
     });
 
+    test('首页滚动后仍能在星核中心展开星尘', async ({ page }) => {
+      await page.setViewportSize({ width: viewport.width, height: phone ? 480 : 520 });
+      await home(page);
+      await page.getByTestId('play-motion').click();
+      const orbit = page.getByRole('button', { name: '展开星尘' });
+      await expect(orbit).toBeVisible({ timeout: 20_000 });
+      const fx = page.getByTestId('hero-fx');
+      const top = (await fx.boundingBox())!.y;
+      await page.locator('.emw-home').evaluate(el => { el.scrollTop = 64; });
+      await expect.poll(async () => (await fx.boundingBox())!.y).toBeLessThan(top - 30);
+      const center = await fx.evaluate(el => {
+        const box = el.getBoundingClientRect(), css = getComputedStyle(el);
+        return { x: box.left + parseFloat(css.getPropertyValue('--cx')), y: box.top + parseFloat(css.getPropertyValue('--cy')) };
+      });
+      const hit = (await orbit.boundingBox())!;
+      expect(Math.abs(hit.y + hit.height / 2 - center.y)).toBeLessThan(1);
+      await page.mouse.click(center.x, center.y);
+      await expect(orbit).toHaveAttribute('aria-pressed', 'true');
+    });
+
     test('点过「播放动效」就整页照常动，字飞到句子站着的地方', async ({ page }) => {
       await home(page);
       await expect(page.locator('body')).toHaveAttribute('data-emw-motion', 'still');
@@ -277,6 +297,49 @@ test('桌面上建议的问题放不下就换行，每一条都完整', async ({
   await installEmergenceFixture(page); await home(page); await threeSources(page);
   expect(await page.locator(id('suggestion')).evaluateAll((list) => list.map((b) => { const r = b.getBoundingClientRect(), box = b.closest('.emw-compose')!.getBoundingClientRect(); return r.left >= box.left && r.right <= box.right; }))).toEqual([true, true, true]);
 });
+for (const [width, height] of [[320, 568], [390, 844], [430, 932]]) test.describe(`手机涌现首屏 ${width}`, () => {
+  test.use({ viewport: { width, height }, hasTouch: true, isMobile: true, contextOptions: { reducedMotion: 'reduce' } });
+  test('问题和最近记录在底栏上方，方向能读到末项，次要操作仍可用', async ({ page }) => {
+    await installEmergenceFixture(page);
+    await home(page);
+    const workbench = page.getByTestId('emergence-workbench');
+    const bottom = page.locator('nav:visible').last();
+    const navTop = (await bottom.boundingBox())!.y;
+    const bounds = async (selector: string) => workbench.locator(selector).first().evaluate(el => {
+      const r = el.getBoundingClientRect();
+      return { top: r.top, bottom: r.bottom, height: r.height, width: r.width };
+    });
+    expect((await bounds('.emw-compose')).height).toBeLessThanOrEqual(64);
+    expect((await bounds('textarea')).width).toBeGreaterThanOrEqual(160);
+    expect((await bounds('.emw-recent-cover')).top).toBeLessThan(navTop - 48);
+    await expect(workbench.locator('.emw-top')).toHaveCount(0);
+    await expect(workbench.locator('.emw-recent').getByTestId('all-history')).toBeVisible();
+    await page.getByTestId('add-material').tap();
+    await expect(page.getByRole('menuitem', { name: '上传材料' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await page.locator('.emw-recent [data-session="t-map"]').tap();
+    const list = page.getByTestId('direction-list');
+    await expect(list).toBeVisible();
+    expect((await bounds(id('direction-item'))).bottom).toBeLessThan(navTop);
+    for (const el of [list, workbench.locator('.emw-top-actions')]) {
+      expect(await el.evaluate(e => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(1);
+    }
+    await workbench.getByRole('button', { name: '更多操作' }).tap();
+    const menu = page.getByRole('menu', { name: '更多操作' });
+    await expect(menu.getByText('改回原文')).toBeVisible();
+    await expect(menu.getByText('历史涌现')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await list.getByTestId('open-sources').tap();
+    await page.getByRole('button', { name: '收起目标' }).tap();
+    await list.getByTestId('direction-item').first().tap();
+    await page.getByRole('button', { name: '收起方向' }).tap();
+    await list.evaluate(el => { el.scrollTop = el.scrollHeight; });
+    await expect.poll(async () => (await bounds(id('mix-dream'))).bottom).toBeLessThanOrEqual(navTop);
+    await list.getByTestId('mix-dream').tap();
+    await expect(page.getByTestId('dream-go')).toBeVisible();
+  });
+});
+
 test.describe('手机横滑的行', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
   test('那头还有就渐隐，滑到头渐隐收掉，最后一项完整', async ({ page }) => {
