@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""统一视觉验收录屏剪辑与转码器（内置亚秒级去静止压缩与环境能力自适应降级）。
+"""统一视觉验收录屏剪辑与转码器（内置去首段白闪、亚秒级去静止压缩、UI 文字锐化编码与环境降级）。
 
 核心职责：
 1. 自动探测当前机器是否具备 ffmpeg / ffprobe / libx264 能力；缺失时返回结构化降级原因而非崩溃。
-2. 默认启用 freezedetect 静止帧压缩：任何超过 max_static（默认 0.85s，确保成品绝不超过 1.0s）的
+2. 自动剥离浏览器新开 Context 时 `about:blank` 产生的首段纯白/纯黑无内容空白帧，彻底消灭开场与重播闪白。
+3. 默认启用 freezedetect 静止帧压缩：任何超过 max_static（默认 0.85s，确保成品绝不超过 1.0s）的
    无意义静止等待段自动裁切保留前 keep_static（默认 0.42s），除非落入显式豁免的 preserve 区间。
-3. 同步重映射步骤章节时间戳（video-timeline.json -> <output>.meta.json），供报告首屏常驻播放器一键跳步。
-4. 保持对既有 `--clip FILE START END` 多段拼接参数的 100% 向后兼容，同时支持 `--input FILE` 单文件直转。
+4. 采用 1:1 原生分辨率（最高 1440x900，拒绝非整数缩放糊字）+ 单通 filter_complex trim/concat +
+   CRF 20 起跳 `-tune stillimage` 编码，彻底消除分段拼接边界处的中文字体粗细呼吸闪烁。
+5. 同步重映射步骤章节（chapters）与跨系统场景切换提示（sceneSwitches）时间戳至 `<output>.meta.json`。
 """
 
 from __future__ import annotations
@@ -84,6 +86,68 @@ def probe_duration(source: Path, ffprobe_bin: str = "ffprobe") -> float:
     return duration
 
 
+def detect_leading_blank_end(
+    source: Path,
+    start: float,
+    duration: float,
+    *,
+    ffmpeg_bin: str = "ffmpeg",
+) -> float:
+    """探测片段开头是否存在 Playwright about:blank 纯白/纯黑无内容帧，返回首个真实业务帧相对偏移秒数。"""
+    probe_len = min(duration * 0.75, 8.0)
+    if probe_len <= 0.15:
+        return 0.0
+    sample_fps = 12
+    w, h = 160, 100
+    frame_bytes = w * h
+    proc = subprocess.run(
+        [
+            ffmpeg_bin,
+            "-nostdin",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-ss",
+            f"{start:.3f}",
+            "-t",
+            f"{probe_len:.3f}",
+            "-i",
+            str(source),
+            "-vf",
+            f"fps={sample_fps},scale={w}:{h}",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "gray",
+            "pipe:1",
+        ],
+        capture_output=True,
+        check=False,
+    )
+    raw = proc.stdout or b""
+    total_frames = len(raw) // frame_bytes
+    if total_frames <= 1:
+        return 0.0
+
+    blank_frames = 0
+    for idx in range(total_frames):
+        chunk = raw[idx * frame_bytes : (idx + 1) * frame_bytes]
+        mean = sum(chunk) / frame_bytes
+        var = sum((px - mean) ** 2 for px in chunk) / frame_bytes
+        std = math.sqrt(var)
+        # 纯白 about:blank (mean > 236, std < 4.5) 或纯黑未渲染缓冲 (mean < 18, std < 4.5)
+        if std < 4.5 and (mean > 236.0 or mean < 18.0):
+            blank_frames = idx + 1
+        else:
+            break
+
+    if blank_frames == 0:
+        return 0.0
+    # 多向前留半帧余量，确保切点后第 1 帧已经是完整上屏的业务底色而非纯白帧
+    offset = min(duration - 0.12, (blank_frames + 0.35) / sample_fps)
+    return round(max(0.0, offset), 3)
+
+
 def detect_freezes(
     source: Path,
     start: float,
@@ -145,11 +209,7 @@ def compute_kept_intervals(
     preserve_ranges: list[tuple[float, float]] | None = None,
     min_segment: float = 0.08,
 ) -> tuple[list[tuple[float, float]], int]:
-    """根据静止区间与豁免窗口计算保留的时间片 [(s, e), ...] 与裁掉的静止段数量。
-
-    纯函数：单测可直接验证任意长静止帧均被压缩至 <= max_static（默认保留 0.42s），
-    而显式声明的 preserve_ranges（如需要观察倒计时/停留态的场景）完整保留。
-    """
+    """根据静止区间与豁免窗口计算保留的时间片 [(s, e), ...] 与裁掉的静止段数量。"""
     if duration <= 0:
         return [], 0
     keep_static = max(0.12, min(keep_static, max_static))
@@ -198,7 +258,7 @@ def compute_kept_intervals(
 
 
 def remap_timestamp(raw_sec: float, kept_intervals: list[tuple[float, float]]) -> float:
-    """将原始录屏秒数映射为裁去静止等待后的新视频秒数。"""
+    """将原始录屏秒数映射为裁去空白与静止等待后的新视频秒数。"""
     if not kept_intervals:
         return 0.0
     acc = 0.0
@@ -238,15 +298,38 @@ def _is_inside_git_repo(target: Path) -> bool:
         return False
 
 
+def _build_single_pass_filter_complex(
+    clips_segments: list[tuple[int, float, float]],
+) -> str:
+    """构造帧级精确的单通 trim + concat + 1:1 像素对齐滤镜图，彻底杜绝分段重编码导致的字重呼吸闪烁。"""
+    parts: list[str] = []
+    labels: list[str] = []
+    for idx, (input_idx, seg_start, seg_end) in enumerate(clips_segments):
+        lbl = f"v{idx}"
+        parts.append(
+            f"[{input_idx}:v]trim=start={seg_start:.3f}:end={seg_end:.3f},setpts=PTS-STARTPTS,"
+            "scale='min(1440,iw)':'min(900,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2,"
+            f"setsar=1,format=yuv420p[{lbl}]"
+        )
+        labels.append(f"[{lbl}]")
+    if len(labels) == 1:
+        parts.append(f"{labels[0]}fps=24[vout]")
+    else:
+        parts.append(f"{''.join(labels)}concat=n={len(labels)}:v=1:a=0,fps=24[vout]")
+    return ";".join(parts)
+
+
 def compact_and_transcode(
     clips: list[tuple[Path, float, float]],
     output: Path,
     *,
     auto_compact: bool = True,
+    strip_leading_blank: bool = True,
     max_static: float = 0.85,
     keep_static: float = 0.42,
     preserve_ranges: list[tuple[float, float]] | None = None,
     chapters: list[dict] | None = None,
+    scene_switches: list[dict] | None = None,
     overwrite: bool = False,
 ) -> dict:
     """核心剪辑与转码管线：可供 CLI 与 archive_report.py / harness 共同调用。"""
@@ -261,31 +344,48 @@ def compact_and_transcode(
         raise RuntimeError(caps["reason"])
     ffmpeg_bin = caps["ffmpeg"]
     ffprobe_bin = caps["ffprobe"]
-
     ffmpeg_base = [ffmpeg_bin, "-nostdin", "-hide_banner", "-loglevel", "error"]
-    filters = (
-        "fps=24,scale=1280:800:force_original_aspect_ratio=decrease:force_divisible_by=2,"
-        "pad=1280:800:(ow-iw)/2:(oh-ih)/2:color=0x121826,setsar=1,format=yuv420p"
-    )
 
     total_raw_duration = 0.0
     total_trimmed_cuts = 0
+    leading_blank_trimmed_sec = 0.0
     global_kept_for_first_clip: list[tuple[float, float]] = []
 
-    segment_plan: list[tuple[Path, float, float]] = []
+    unique_inputs: list[Path] = []
+    input_index_map: dict[Path, int] = {}
+    clips_segments: list[tuple[int, float, float]] = []
+
     for clip_idx, (source, clip_start, clip_len) in enumerate(clips):
         total_raw_duration += clip_len
-        if auto_compact and clip_len > max_static:
+        if source not in input_index_map:
+            input_index_map[source] = len(unique_inputs)
+            unique_inputs.append(source)
+        in_idx = input_index_map[source]
+
+        eff_start = clip_start
+        eff_len = clip_len
+        if strip_leading_blank and clip_idx == 0:
+            blank_off = detect_leading_blank_end(source, clip_start, clip_len, ffmpeg_bin=ffmpeg_bin)
+            if 0.0 < blank_off < clip_len - 0.15:
+                leading_blank_trimmed_sec = blank_off
+                eff_start = clip_start + blank_off
+                eff_len = clip_len - blank_off
+
+        if auto_compact and eff_len > max_static:
             freezes = detect_freezes(
                 source,
-                clip_start,
-                clip_len,
+                eff_start,
+                eff_len,
                 min_freeze=min(0.68, max_static * 0.85),
                 ffmpeg_bin=ffmpeg_bin,
             )
-            local_preserve = preserve_ranges if clip_idx == 0 else None
+            local_preserve = (
+                [(max(0.0, ps - (eff_start - clip_start)), max(0.0, pe - (eff_start - clip_start))) for ps, pe in (preserve_ranges or [])]
+                if clip_idx == 0 and preserve_ranges
+                else None
+            )
             kept, cuts_count = compute_kept_intervals(
-                clip_len,
+                eff_len,
                 freezes,
                 max_static=max_static,
                 keep_static=keep_static,
@@ -293,69 +393,55 @@ def compact_and_transcode(
             )
             total_trimmed_cuts += cuts_count
         else:
-            kept = [(0.0, clip_len)]
+            kept = [(0.0, eff_len)]
+
         if clip_idx == 0:
-            global_kept_for_first_clip = [(clip_start + s, clip_start + e) for s, e in kept]
+            global_kept_for_first_clip = [(eff_start + s, eff_start + e) for s, e in kept]
         for seg_start, seg_end in kept:
-            segment_plan.append((source, clip_start + seg_start, seg_end - seg_start))
+            clips_segments.append((in_idx, eff_start + seg_start, eff_start + seg_end))
+
+    filter_complex = _build_single_pass_filter_complex(clips_segments)
+    input_args: list[str] = []
+    for src in unique_inputs:
+        input_args.extend(["-i", str(src)])
 
     output.parent.mkdir(parents=True, exist_ok=True)
-    for crf in ("27", "31", "35"):
+    # 首选 CRF 20 + tune stillimage 保证 12-14px 中文字体笔画如静态图般锐利且无 I/P 帧呼吸感；仅在超 5 MiB 时逐级放宽。
+    chosen_crf = "20"
+    for crf in ("20", "24", "28", "32"):
+        chosen_crf = crf
         with tempfile.TemporaryDirectory(prefix="visual-video-") as temp:
-            scratch = Path(temp)
-            paths: list[str] = []
-            for index, (source, seg_start, seg_len) in enumerate(segment_plan):
-                target = scratch / f"{index:03d}.mp4"
-                subprocess.run(
-                    [
-                        *ffmpeg_base,
-                        "-ss",
-                        f"{seg_start:.3f}",
-                        "-i",
-                        str(source),
-                        "-t",
-                        f"{seg_len:.3f}",
-                        "-map",
-                        "0:v:0",
-                        "-an",
-                        "-vf",
-                        filters,
-                        "-c:v",
-                        "libx264",
-                        "-preset",
-                        "fast",
-                        "-crf",
-                        crf,
-                        "-g",
-                        "24",
-                        "-threads",
-                        "4",
-                        str(target),
-                    ],
-                    check=True,
-                )
-                paths.append(f"file '{target.name}'")
-            playlist = scratch / "playlist.txt"
-            playlist.write_text("\n".join(paths) + "\n", encoding="ascii")
-            candidate = scratch / "merged.mp4"
+            candidate = Path(temp) / "merged.mp4"
             subprocess.run(
                 [
                     *ffmpeg_base,
                     "-y",
-                    "-f",
-                    "concat",
-                    "-i",
-                    str(playlist),
-                    "-c",
-                    "copy",
+                    *input_args,
+                    "-filter_complex",
+                    filter_complex,
+                    "-map",
+                    "[vout]",
+                    "-an",
+                    "-c:v",
+                    "libx264",
+                    "-preset",
+                    "medium",
+                    "-tune",
+                    "stillimage",
+                    "-crf",
+                    crf,
+                    "-g",
+                    "96",
                     "-movflags",
                     "+faststart",
+                    "-threads",
+                    "4",
                     str(candidate),
                 ],
                 check=True,
             )
             size_bytes = candidate.stat().st_size
-            if size_bytes <= CDS_VIDEO_MAX_BYTES or crf == "35":
+            if size_bytes <= CDS_VIDEO_MAX_BYTES or crf == "32":
                 shutil.copy2(candidate, output)
                 break
 
@@ -395,15 +481,32 @@ def compact_and_transcode(
             }
         )
 
+    remapped_switches = []
+    for sw in scene_switches or []:
+        raw_t = float(sw.get("rawTimeSec") or sw.get("timeSec") or 0.0)
+        remapped_switches.append(
+            {
+                "timeSec": remap_timestamp(raw_t, global_kept_for_first_clip),
+                "rawTimeSec": round(raw_t, 2),
+                "system": str(sw.get("system") or "").strip(),
+                "pageTitle": str(sw.get("pageTitle") or sw.get("title") or "").strip(),
+                "url": str(sw.get("url") or "").strip(),
+                "crossSystem": bool(sw.get("crossSystem", False)),
+            }
+        )
+
     meta = {
         "output": str(output),
         "sizeBytes": output.stat().st_size,
+        "crf": int(chosen_crf),
         "rawDurationSec": round(total_raw_duration, 2),
         "compactDurationSec": round(compact_duration, 2),
+        "leadingBlankTrimmedSec": leading_blank_trimmed_sec,
         "trimmedStaticCount": total_trimmed_cuts,
         "maxStaticRunSec": round(max_static_observed, 3),
         "maxStaticBudgetSec": max_static,
         "chapters": remapped_chapters,
+        "sceneSwitches": remapped_switches,
     }
     meta_path = output.with_suffix(".meta.json")
     meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -415,7 +518,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--input",
         type=Path,
-        help="单文件原始录屏（如 Playwright 生成的 walkthrough.webm），自动裁切静止帧并转码为 MP4",
+        help="单文件原始录屏（如 Playwright 生成的 walkthrough.webm），自动裁切空白与静止帧并转码为 MP4",
     )
     parser.add_argument(
         "--clip",
@@ -425,7 +528,7 @@ def main(argv: list[str] | None = None) -> int:
         help="按顺序保留该区间，单位为秒，END 可写 end。可重复传入。",
     )
     parser.add_argument("--output", required=True, type=Path, help="Git 仓库外的新 MP4 文件")
-    parser.add_argument("--timeline", type=Path, help="可选：harness 输出的 video-timeline.json（含步骤时间戳与静止豁免区间）")
+    parser.add_argument("--timeline", type=Path, help="可选：harness 输出的 video-timeline.json（含步骤时间戳、跨系统场景切换与静止豁免）")
     parser.add_argument(
         "--preserve",
         action="append",
@@ -437,6 +540,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--max-static", type=float, default=0.85, help="允许保留的最大连续静止秒数（默认 0.85s，确保 < 1.0s）")
     parser.add_argument("--keep-static", type=float, default=0.42, help="超长静止段裁切后保留的停顿秒数（默认 0.42s）")
     parser.add_argument("--no-auto-compact", action="store_true", help="关闭自动去静止帧裁切（仅按原区间转码）")
+    parser.add_argument("--keep-leading-blank", action="store_true", help="不自动剥离首段纯白/纯黑无内容帧")
     parser.add_argument("--overwrite", action="store_true", help="允许覆盖已有输出文件")
     parser.add_argument("--probe-capabilities", action="store_true", help="仅探测环境录屏转码能力并输出 JSON")
     args = parser.parse_args(argv)
@@ -466,20 +570,24 @@ def main(argv: list[str] | None = None) -> int:
             (float(s), float(e)) for s, e in (args.preserve or [])
         ]
         chapters: list[dict] = []
+        scene_switches: list[dict] = []
         if args.timeline and args.timeline.is_file():
             tl = json.loads(args.timeline.read_text(encoding="utf-8"))
             for item in tl.get("preserveRanges") or []:
                 preserve_ranges.append((float(item["startSec"]), float(item["endSec"])))
             chapters = list(tl.get("chapters") or [])
+            scene_switches = list(tl.get("sceneSwitches") or [])
 
         meta = compact_and_transcode(
             clips,
             args.output,
             auto_compact=not args.no_auto_compact,
+            strip_leading_blank=not args.keep_leading_blank,
             max_static=args.max_static,
             keep_static=args.keep_static,
             preserve_ranges=preserve_ranges,
             chapters=chapters,
+            scene_switches=scene_switches,
             overwrite=args.overwrite,
         )
     except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as error:

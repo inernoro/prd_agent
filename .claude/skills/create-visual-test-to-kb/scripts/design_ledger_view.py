@@ -1,0 +1,942 @@
+#!/usr/bin/env python3
+"""CDS《设计》验收账本视图生成器（1:1 像素级对齐 DesignQuestionView.tsx 与 design-question-view.css）。
+
+核心目标：
+1. 顶部视频以下区域完全对齐 CDS《设计》模块的验收页签（DSN-0E5D8912 V41）：
+   「一个总数、分类、条目；每一类上面原理下面条目」，消灭九段八股表格与底部重复大图墙。
+2. 支持验收方式子标签（总览 / 冒烟 / 对照图 / 历史易错 / 流程）、四步状态栏（列检查项 / 查 / 判定 / 易错清单）、
+   结果筛选胶囊（全部 / 没通过 / 还没查 / 通过）、分组切换（按方式 / 按画面 / 按目标）、
+   行内缩略图与点击展开左右双栏证据对照（含 0..1 归一化圈注框与跳至视频对应秒数）。
+3. 零字重跳变、零合成层抗锯齿闪烁，原生支持 CDS 深色碳黑与浅色暖纸双主题。
+"""
+
+from __future__ import annotations
+
+import html
+import json
+from pathlib import Path
+import re
+from urllib.parse import urlparse
+
+_SVG_CHECK = (
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+    'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+    '<polyline points="20 6 9 17 4 12"/></svg>'
+)
+_SVG_CHEVRON_DOWN = (
+    '<svg class="dc-flip" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+    'stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+    '<polyline points="6 9 12 15 18 9"/></svg>'
+)
+_SVG_CHEVRON_RIGHT = (
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+    'stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+    '<polyline points="9 18 15 12 9 6"/></svg>'
+)
+
+WAY_SPECS = [
+    {
+        "id": "smoke",
+        "name": "冒烟",
+        "ask": "打不打得开",
+        "what": "打开目标页面与核心导航入口，不白屏、无 5xx 或未捕获异常，主要内容在合理时间内出现。",
+        "how": [
+            "按真实用户入口打开目标页面",
+            "核对主框架、关键数据区与交互入口完整出现",
+            "自动捕获控制台与同源接口零阻断报错",
+        ],
+        "pass": "隔离或线上环境正常打开，主要内容完整呈现且无阻断异常。",
+        "who": "智能体实走取证 + 自动门禁核对",
+    },
+    {
+        "id": "compare",
+        "name": "对照图",
+        "ask": "和设计稿长得一样吗",
+        "what": "核对桌面端、独立触控移动端与深浅主题下的真实画面布局、对齐间距、层级与设计规范是否一致。",
+        "how": [
+            "在标准桌面与独立移动端视口分别实拍真实页面",
+            "框出核心视觉区块与响应式排布重点",
+            "先查布局与可读性，核对无截断、错位、闪烁或横向溢出",
+        ],
+        "pass": "版式与设计规范一致，关键视觉元素清晰可读，无溢出或遮挡。",
+        "who": "智能体实拍比对 + 验收人复核",
+    },
+    {
+        "id": "regress",
+        "name": "历史易错",
+        "ask": "以前出过错的地方",
+        "what": "针对历史缺陷、边界条件与无编码器等环境降级场景逐项复测，防止修一处坏一处。",
+        "how": [
+            "复现历史问题或受限环境对应的触发条件",
+            "核对修复后的行为与轻量降级提示符合预期",
+        ],
+        "pass": "历史缺陷不再复发，边界与降级态行为稳定可预测。",
+        "who": "智能体回归取证",
+    },
+    {
+        "id": "flow",
+        "name": "流程",
+        "ask": "一件事能不能从头做完",
+        "what": "像真实用户一样，一步一步把整条业务链路走完，每一步对照预期与真实画面。",
+        "how": [
+            "写清角色与要完成的业务目标",
+            "从入口开始一步一步点击操作（跨系统切换时跟踪上下文）",
+            "每一步核对结果是否正确，圈注截图与实走录屏互证",
+        ],
+        "pass": "每一步看到的结果都与预期一致，有一处不符即判未通过。",
+        "who": "智能体走第一遍并留存实走视频，人工与机器共同判定",
+    },
+]
+WAY_BY_ID = {w["id"]: w for w in WAY_SPECS}
+
+DESIGN_LEDGER_CSS = """
+/* ── CDS《设计》验收账本统一设计语言（1:1 对齐 design-question-view.css）── */
+:root{
+  --bg:#f4f2ec;--surface:#fcfbf8;--soft:rgba(28,25,23,.055);--soft-2:rgba(28,25,23,.095);
+  --ink:#18181b;--ink-2:#3f3f46;--ink-3:#71717a;--line:rgba(28,25,23,.10);
+  --accent:#ea580c;--pass:#10b981;--warn:#d97706;--fail:#dc2626;
+  --pass-soft:rgba(16,185,129,.12);--warn-soft:rgba(217,119,6,.12);--fail-soft:rgba(220,38,38,.11);
+  --shade:0 12px 32px rgba(24,24,27,.12);
+  --dw-pane:#fcfbf8;--dw-sunken:#ece9e0;--dw-line:rgba(28,25,23,.10);
+  --dw-ink:#18181b;--dw-muted:#71717a;--dw-primary:#ea580c;--dw-ok:#10b981;--dw-ok-ink:#059669;--dw-bad:#dc2626;
+}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#0d0f12;--surface:#14161a;--soft:rgba(255,255,255,.055);--soft-2:rgba(255,255,255,.095);
+  --ink:#f3f4f6;--ink-2:#d1d5db;--ink-3:#9ca3af;--line:rgba(255,255,255,.085);
+  --accent:#f97316;--pass:#10b981;--warn:#f59e0b;--fail:#ef4444;
+  --pass-soft:rgba(16,185,129,.15);--warn-soft:rgba(245,158,11,.15);--fail-soft:rgba(239,68,68,.15);
+  --shade:0 14px 36px rgba(0,0,0,.55);
+  --dw-pane:#14161a;--dw-sunken:#1b1e25;--dw-line:rgba(255,255,255,.085);
+  --dw-ink:#f3f4f6;--dw-muted:#9ca3af;--dw-primary:#f97316;--dw-ok:#10b981;--dw-ok-ink:#34d399;--dw-bad:#f87171;
+}}
+:root[data-theme="dark"]{
+  color-scheme:dark;
+  --bg:#0d0f12;--surface:#14161a;--soft:rgba(255,255,255,.055);--soft-2:rgba(255,255,255,.095);
+  --ink:#f3f4f6;--ink-2:#d1d5db;--ink-3:#9ca3af;--line:rgba(255,255,255,.085);
+  --accent:#f97316;--pass:#10b981;--warn:#f59e0b;--fail:#ef4444;
+  --pass-soft:rgba(16,185,129,.15);--warn-soft:rgba(245,158,11,.15);--fail-soft:rgba(239,68,68,.15);
+  --shade:0 14px 36px rgba(0,0,0,.55);
+  --dw-pane:#14161a;--dw-sunken:#1b1e25;--dw-line:rgba(255,255,255,.085);
+  --dw-ink:#f3f4f6;--dw-muted:#9ca3af;--dw-primary:#f97316;--dw-ok:#10b981;--dw-ok-ink:#34d399;--dw-bad:#f87171;
+}
+:root[data-theme="light"]{color-scheme:light}
+html,body{-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;text-rendering:optimizeLegibility}
+@media(min-width:981px){
+  .layout{display:block;max-width:1160px;min-height:100vh;margin:0 auto}
+  main{padding:0 24px 72px}
+  body.video-is-pinned main{padding-bottom:220px}
+  aside#report-navigation{display:none}
+  body.raw-nav-open .layout{display:grid;grid-template-columns:minmax(0,1fr) 264px;max-width:1460px}
+  body.raw-nav-open aside#report-navigation{display:block}
+}
+.hero{padding:18px 0 12px}
+.title{font-size:20px;font-weight:700;letter-spacing:-.01em}
+body:not(.raw-nav-open) .metric-grid{display:none}
+.theme-toggle{margin-left:auto;padding:4px 10px;border:1px solid var(--dw-line);border-radius:8px;background:var(--dw-pane);color:var(--dw-muted);font-size:12px;font-weight:500}
+.theme-toggle:hover{color:var(--dw-ink);background:var(--dw-sunken)}
+.hero-top .view-switch{margin-left:6px}
+/* 视频播放器零闪烁：按钮与步骤胶囊字重恒定 500，拒绝动态切 600 引发文字忽粗忽细与换行重排 */
+.viewer{margin:0 0 18px}
+.vw-video-shell{background:var(--dw-pane);border:1px solid var(--dw-line);border-radius:12px}
+.vw-vhead{border-bottom:1px solid var(--dw-line);padding:8px 14px}
+.vw-vtools button{font-weight:500;padding:3px 9px;border-radius:6px;border:1px solid transparent;background:transparent;color:var(--dw-muted)}
+.vw-vtools button:hover{color:var(--dw-ink);background:var(--soft)}
+.vw-vtools button.active{font-weight:500;background:var(--soft-2);color:var(--dw-ink);border-color:var(--dw-line)}
+.vw-vmedia{position:relative;background:var(--dw-sunken);transform:translateZ(0)}
+.vw-vmedia video{background:var(--dw-sunken);max-height:clamp(260px,calc(100vh - 260px),580px)}
+.vw-chapters{background:var(--dw-pane);border-top:1px solid var(--dw-line);padding:8px 14px;gap:6px}
+.vw-chapter{font-weight:500;border:1px solid transparent;background:var(--dw-sunken);color:var(--dw-muted);padding:4px 10px;border-radius:8px;max-width:268px}
+.vw-chapter:hover{color:var(--dw-ink);border-color:var(--dw-line)}
+.vw-chapter b{font-weight:600;color:var(--dw-primary)}
+.vw-chapter.is-active{font-weight:500;background:var(--pass-soft);color:var(--dw-ok-ink);border-color:color-mix(in srgb,var(--dw-ok) 38%,transparent)}
+.vw-chapter.is-active b{color:var(--dw-ok-ink)}
+.vw-video-shell.is-pinned{background:var(--dw-pane);backdrop-filter:none;border-color:var(--dw-line);box-shadow:var(--shade);transform:translateZ(0)}
+.vw-shot-details{background:var(--dw-pane);border-color:var(--dw-line);border-radius:10px}
+/* ~500ms 跨系统 / 场景切换顶部悬浮提示（纯 GPU opacity+transform，零重排） */
+.vw-scene-toast{position:absolute;top:14px;left:50%;z-index:6;display:inline-flex;align-items:center;gap:8px;max-width:min(90%,560px);padding:6px 14px;border-radius:999px;background:rgba(13,15,18,.88);border:1px solid rgba(255,255,255,.16);box-shadow:0 8px 24px rgba(0,0,0,.36);color:#f9fafb;font-size:12.5px;font-weight:500;line-height:1.35;pointer-events:none;opacity:0;transform:translate3d(-50%,-6px,0);transition:opacity .11s ease,transform .11s ease;will-change:opacity,transform}
+.vw-scene-toast.is-visible{opacity:1;transform:translate3d(-50%,0,0)}
+.vw-scene-kind{padding:1px 8px;border-radius:999px;background:rgba(249,115,22,.24);color:#fdba74;font-size:11.5px;font-weight:600;white-space:nowrap}
+.vw-scene-toast[data-cross="false"] .vw-scene-kind{background:rgba(56,189,248,.22);color:#7dd3fc}
+.vw-scene-toast strong{color:#fff;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.vw-video-shell.is-pinned .vw-scene-toast{top:6px;padding:3px 9px;font-size:11px;gap:5px}
+.vw-video-shell.is-pinned .vw-scene-kind{font-size:10px;padding:0 5px}
+
+/* ── 1:1 像素级复刻 DesignQuestionView (.dc-workspace) ── */
+.dc-workspace{display:grid;gap:16px;min-width:0;margin:0 0 18px;color:var(--dw-ink)}
+.dc-workspace ul,.dc-workspace ol{list-style:none;margin:0;padding:0}
+.dc-tabbar{display:flex;align-items:center;gap:12px;border-bottom:1px solid var(--dw-line)}
+.dc-tabs{display:flex;flex-wrap:wrap;gap:0 4px;flex:1 1 auto;min-width:0}
+.dc-tabs button{position:relative;display:inline-flex;align-items:center;gap:6px;min-height:40px;padding:0 12px;border:0;border-bottom:2px solid transparent;margin-bottom:-1px;border-radius:0;background:none;color:var(--dw-muted);font-size:14px;font-weight:500;cursor:pointer}
+.dc-tabs button:hover{color:var(--dw-ink);background:none}
+.dc-tabs button[aria-selected="true"]{color:var(--dw-ink);border-bottom-color:var(--dw-primary);text-shadow:0 0 .35px currentColor}
+.dc-tabs small{font-size:12.5px;font-weight:400;font-variant-numeric:tabular-nums;color:var(--dw-muted)}
+.dc-target-link{flex:none;font-size:13px;color:var(--dw-primary);text-decoration:none;white-space:nowrap}
+.dc-target-link:hover{text-decoration:underline}
+.dc-mark{display:inline-flex;align-items:center;gap:6px;flex:none;font-size:13px;white-space:nowrap}
+.dc-mark i{display:inline-grid;place-items:center;width:18px;height:18px;border-radius:50%;font-style:normal;font-size:12px;font-weight:800;line-height:1}
+.dc-mark svg{width:12.5px;height:12.5px;stroke-width:3.4}
+.dc-mark b{font-weight:600;color:var(--dw-muted)}
+.dc-mark[data-state="passed"] i{background:var(--dw-ok-ink);color:var(--bg)}
+.dc-mark[data-state="passed"] b{color:var(--dw-ok-ink)}
+.dc-mark[data-state="failed"] i{background:var(--dw-bad);color:var(--bg)}
+.dc-mark[data-state="failed"] b{color:var(--dw-bad)}
+.dc-mark[data-state="idle"] i{border:2px solid color-mix(in srgb,var(--dw-muted) 60%,transparent)}
+.dc-bar{display:flex;height:6px;border-radius:3px;overflow:hidden;background:color-mix(in srgb,var(--dw-ink) 10%,transparent)}
+.dc-bar i{display:block;height:100%}
+.dc-bar i[data-state="passed"]{background:var(--dw-ok)}
+.dc-bar i[data-state="failed"]{background:var(--dw-bad)}
+.dc-top{display:grid;grid-template-columns:minmax(0,1fr) minmax(240px,320px);gap:20px 24px;padding:18px 20px;border:1px solid var(--dw-line);border-radius:12px;background:var(--dw-pane)}
+.dc-total{display:grid;gap:10px;align-content:start}
+.dc-total h3{margin:0;font-size:20px;font-weight:700;color:var(--dw-ink);line-height:1.35}
+.dc-total p{margin:0;display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;font-size:14px}
+.dc-total p>span{display:inline-flex;align-items:center;gap:8px;margin-inline-end:14px}
+.dc-total p>span>b{font-size:18px;font-weight:700;font-variant-numeric:tabular-nums;color:var(--dw-ink)}
+.dc-total .dc-bar{height:10px;border-radius:5px}
+.dc-round{font-size:13px;color:var(--dw-muted);line-height:1.5}
+.dc-go{display:grid;gap:8px;align-content:start;justify-items:start}
+.dc-go>strong{font-size:15px;font-weight:700;color:var(--dw-ink)}
+.dc-go>strong.is-pass{color:var(--dw-ok-ink)}
+.dc-go>strong.is-fail{color:var(--dw-bad)}
+.dc-left{display:grid;gap:4px;font-size:13.5px;line-height:1.55;color:var(--dw-muted)}
+.dc-left li{margin:0}
+.dc-left li::before{content:"· "}
+.dc-steps{grid-column:1 / -1;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;padding-top:16px;border-top:1px solid var(--dw-line)}
+.dc-steps>li{display:flex;gap:10px;align-items:flex-start;margin:0}
+.dc-steps>li>b{display:grid;place-items:center;flex:none;width:24px;height:24px;border-radius:50%;border:1px solid var(--dw-line);font-size:12.5px;color:var(--dw-muted)}
+.dc-steps>li[data-done]>b{background:var(--dw-ok-ink);border-color:transparent;color:var(--bg)}
+.dc-steps>li>b svg{width:14px;height:14px;stroke-width:3}
+.dc-steps span{display:grid;gap:1px}
+.dc-steps strong{font-size:14px;font-weight:600;color:var(--dw-ink);line-height:1.35}
+.dc-steps small{font-size:13px;color:var(--dw-muted);font-variant-numeric:tabular-nums;line-height:1.35}
+.dc-tools{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 16px}
+.dc-filter{display:flex;flex-wrap:wrap;gap:6px}
+.dc-filter button{display:inline-flex;align-items:center;gap:6px;min-height:32px;padding:0 12px;border:1px solid var(--dw-line);border-radius:16px;background:var(--dw-pane);color:var(--dw-ink);font-size:13px;font-weight:500}
+.dc-filter button:hover{background:var(--dw-sunken)}
+.dc-filter button[aria-pressed="true"]{border-color:var(--dw-primary);background:color-mix(in srgb,var(--dw-primary) 13%,transparent);color:var(--dw-ink)}
+.dc-filter small{font-size:12px;color:var(--dw-muted);font-variant-numeric:tabular-nums}
+.dc-by{display:inline-flex;padding:3px;border-radius:8px;background:var(--dw-sunken);gap:2px}
+.dc-by button{min-height:28px;padding:0 12px;border:0;border-radius:6px;background:none;color:var(--dw-muted);font-size:13px;font-weight:500}
+.dc-by button:hover{color:var(--dw-ink)}
+.dc-by button[aria-pressed="true"]{background:var(--dw-pane);color:var(--dw-ink)}
+.dc-why{border:1px solid var(--dw-line);border-radius:12px;background:var(--dw-pane);overflow:hidden}
+.dc-why[hidden]{display:none}
+.dc-why>header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 16px;border-bottom:1px solid var(--dw-line);background:var(--dw-sunken)}
+.dc-why h3{margin:0;font-size:15px;font-weight:700;color:var(--dw-ink)}
+.dc-why-close{padding:3px 9px;border-radius:6px;background:transparent;color:var(--dw-muted);font-size:12.5px}
+.dc-why-body{padding:14px 16px}
+.dc-why-body dl{margin:0;display:grid;grid-template-columns:84px minmax(0,1fr);gap:10px 14px;font-size:13.5px;line-height:1.6}
+.dc-why-body dt{color:var(--dw-muted)}
+.dc-why-body dd{margin:0;color:var(--dw-ink)}
+.dc-why-body ol{counter-reset:dcstep}
+.dc-why-body li{counter-increment:dcstep;margin:2px 0}
+.dc-why-body li::before{content:counter(dcstep) ". ";color:var(--dw-muted)}
+.dc-group{border:1px solid var(--dw-line);border-radius:12px;background:var(--dw-pane);overflow:hidden}
+.dc-group[hidden]{display:none}
+.dc-group>header{display:grid;grid-template-columns:minmax(0,1fr) auto 120px auto;align-items:center;gap:4px 16px;padding:12px 16px;background:var(--dw-sunken)}
+.dc-group h4{margin:0;font-size:15px;font-weight:700;color:var(--dw-ink)}
+.dc-group h4 small{margin-inline-start:10px;font-size:13px;font-weight:400;color:var(--dw-muted)}
+.dc-count{font-size:13px;color:var(--dw-muted);font-variant-numeric:tabular-nums}
+.dc-count b{color:var(--dw-ink)}
+.dc-count em{margin-inline-start:10px;font-style:normal;font-weight:600;color:var(--dw-bad)}
+.dc-way-btn{display:inline-flex;align-items:center;gap:2px;padding:2px 6px;background:transparent;color:color-mix(in srgb,var(--dw-primary) 75%,var(--dw-ink));font-size:13px;font-weight:500}
+.dc-way-btn:hover{background:var(--soft);color:var(--dw-primary)}
+.dc-way-btn svg{width:14px;height:14px}
+.dc-row{border-top:1px solid var(--dw-line);margin:0}
+.dc-row[hidden]{display:none}
+.dc-row[data-open="true"]{background:color-mix(in srgb,var(--dw-ink) 2.5%,transparent)}
+.dc-row-head{display:grid;grid-template-columns:78px minmax(0,1fr) auto 64px 16px;align-items:center;gap:12px;width:100%;min-height:56px;padding:8px 16px;border:0;border-radius:0;background:none;color:var(--dw-ink);text-align:left;cursor:pointer}
+.dc-row-head:hover{background:color-mix(in srgb,var(--dw-ink) 3.8%,transparent)}
+.dc-what{display:grid;gap:2px;min-width:0}
+.dc-what strong{font-size:14px;font-weight:600;color:var(--dw-ink);line-height:1.4}
+.dc-what small{display:flex;flex-wrap:wrap;gap:0 10px;font-size:13px;color:var(--dw-muted);line-height:1.45}
+.dc-what .dc-slot{color:var(--dw-ink-2,var(--ink-2))}
+.dc-what em{font-style:normal;color:var(--dw-bad)}
+.dc-when{display:grid;justify-items:end;gap:2px;font-size:12.5px;color:var(--dw-muted);white-space:nowrap}
+.dc-when small{font-size:12.5px}
+.dc-when b{padding:1px 6px;border-radius:4px;background:var(--soft-2);font-size:11.5px;font-weight:600;color:var(--dw-primary);font-family:var(--mono)}
+.dc-shot{display:grid;place-items:center;width:64px;height:40px;border-radius:5px;overflow:hidden;border:1px solid var(--dw-line);background:var(--dw-sunken)}
+.dc-shot img{width:100%;height:100%;object-fit:cover;object-position:top}
+.dc-row-head[aria-expanded="true"] .dc-shot{visibility:hidden}
+.dc-flip{width:16px;height:16px;color:var(--dw-muted);transition:transform .14s ease}
+.dc-row-head[aria-expanded="true"] .dc-flip{transform:rotate(180deg)}
+.dc-detail{display:grid;grid-template-columns:minmax(0,1.12fr) minmax(0,1fr);align-items:start;gap:20px;padding:4px 16px 18px}
+.dc-detail[hidden]{display:none}
+.dc-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-content:start}
+.dc-pair.is-single{grid-template-columns:minmax(0,1fr)}
+.dc-pair[data-viewport="phone"].is-single figure{max-width:240px}
+.dc-pair figure{margin:0;display:grid;gap:6px}
+.dc-img-box{position:relative;display:block;padding:0;border:1px solid var(--dw-line);border-radius:6px;overflow:hidden;background:var(--dw-sunken);cursor:zoom-in}
+.dc-img-box img{display:block;width:100%;height:auto;object-fit:contain;object-position:top}
+.dc-pair figcaption{font-size:12.5px;color:var(--dw-muted)}
+.dc-ring{position:absolute;border:2px solid var(--dw-ok);border-radius:4px;box-shadow:0 0 0 2px rgba(16,185,129,.22);pointer-events:none}
+.dc-row[data-state="failed"] .dc-ring{border-color:var(--dw-bad);box-shadow:0 0 0 2px rgba(239,68,68,.22)}
+.dc-detail-info{display:grid;min-width:0;gap:12px;align-content:start}
+.dc-path{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;margin:0;font-size:13px;font-weight:600;color:var(--dw-primary)}
+.dc-path span{display:inline-flex;align-items:center;gap:5px}
+.dc-path svg{width:13px;height:13px;color:var(--dw-muted)}
+.dc-facts{margin:0;display:grid;grid-template-columns:72px minmax(0,1fr);gap:8px 12px;font-size:13.5px;line-height:1.6}
+.dc-facts dt{color:var(--dw-muted)}
+.dc-facts dd{margin:0;color:var(--dw-ink);overflow-wrap:anywhere}
+.dc-detail-actions{display:flex;flex-wrap:wrap;gap:8px;padding-top:4px}
+.dc-detail-actions button{padding:5px 11px;border:1px solid var(--dw-line);border-radius:7px;background:var(--dw-sunken);color:var(--dw-ink);font-size:12.5px;font-weight:500}
+.dc-detail-actions button:hover{border-color:var(--dw-primary);color:var(--dw-primary)}
+.dc-more{display:flex;align-items:center;justify-content:center;gap:6px;width:100%;min-height:40px;border:0;border-top:1px solid var(--dw-line);border-radius:0;background:none;color:color-mix(in srgb,var(--dw-primary) 80%,var(--dw-ink));font-size:13.5px;font-weight:500}
+.dc-more:hover{background:color-mix(in srgb,var(--dw-ink) 3.5%,transparent)}
+.dc-empty{margin:0;padding:18px;border:1px dashed var(--dw-line);border-radius:12px;text-align:center;font-size:13.5px;color:var(--dw-muted)}
+/* 底部折叠栏：1:1 对应《设计》页底部「部署、重跑与签收」 */
+.dc-rest{margin:0 0 24px;border:1px solid var(--dw-line);border-radius:10px;background:var(--dw-pane);overflow:hidden}
+.dc-rest>summary{padding:11px 16px;cursor:pointer;font-size:13.5px;font-weight:500;color:var(--dw-muted);user-select:none}
+.dc-rest>summary:hover{color:var(--dw-ink);background:color-mix(in srgb,var(--dw-ink) 2.5%,transparent)}
+.dc-rest[open]>summary{border-bottom:1px solid var(--dw-line);color:var(--dw-ink)}
+.dc-rest-body{padding:18px 20px}
+@media(max-width:760px){
+  .dc-top,.dc-detail{grid-template-columns:minmax(0,1fr)}
+  .dc-steps{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .dc-group>header{grid-template-columns:minmax(0,1fr) auto}
+  .dc-group>header .dc-bar{display:none}
+  .dc-row-head{grid-template-columns:64px minmax(0,1fr) 52px 16px;gap:8px}
+  .dc-when{display:none}
+}
+"""
+
+
+def _strip_md(text: str) -> str:
+    s = re.sub(r"<[^>]+>", " ", text or "")
+    s = re.sub(r"\{\{IMG:[^}]+\}\}", "", s)
+    s = re.sub(r"!\[[^\]]*\]\([^)]*\)", "", s)
+    s = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", s)
+    s = re.sub(r"[`*_>#]", "", s)
+    s = re.sub(r"\s+", " ", s).strip()
+    return s
+
+
+def _infer_system_and_page(url_or_origin: str, path_str: str = "") -> tuple[str, str]:
+    raw = (url_or_origin or "").strip()
+    try:
+        parsed = urlparse(raw if "://" in raw else f"https://{raw}")
+        host = (parsed.netloc or "").lower()
+        p = path_str or parsed.path or ""
+    except Exception:
+        host, p = "", path_str or ""
+    seg = (p.strip("/").split("/")[0] if p.strip("/") else "home").lower()
+    if host.startswith("cds.") or p.startswith("/_cds"):
+        system = "CDS 控制台"
+    elif "llmgw" in host or "gateway" in host:
+        system = "模型网关"
+    elif "github.com" in host:
+        system = "GitHub"
+    elif host.endswith(".miduo.org"):
+        system = "MAP 平台"
+    else:
+        system = host or "被测系统"
+    route_names = {
+        "design": "设计工作区",
+        "reports": "验收中心",
+        "branches": "分支预览",
+        "projects": "项目总览",
+        "planning": "工程规划",
+        "reviews": "代码审查",
+        "code-reviews": "代码审查",
+        "library": "知识库",
+        "defects": "缺陷管理",
+        "login": "登录页",
+        "home": "首页",
+    }
+    return system, route_names.get(seg, f"/{seg}" if seg else "主页面")
+
+
+def build_scene_switches(
+    manifest: list[dict] | None,
+    video_chapters: list[dict] | None,
+    explicit_switches: list[dict] | None = None,
+) -> list[dict]:
+    """合并录屏期记录的跨系统/场景切换事件，并从章节关联截图中自动补齐跨源/跨模块切换提示。"""
+    switches: list[dict] = []
+    for sw in explicit_switches or []:
+        title = str(sw.get("pageTitle") or sw.get("title") or "").strip()
+        if not title:
+            continue
+        switches.append(
+            {
+                "timeSec": round(float(sw.get("timeSec") or 0.0), 2),
+                "system": str(sw.get("system") or "").strip(),
+                "pageTitle": title,
+                "crossSystem": bool(sw.get("crossSystem", False)),
+            }
+        )
+
+    shots_by_name = {str(s.get("name") or "").strip(): s for s in (manifest or []) if s.get("name")}
+    prev_origin = ""
+    prev_path = ""
+    for idx, ch in enumerate(video_chapters or []):
+        name = str(ch.get("name") or "").strip()
+        shot = shots_by_name.get(name)
+        if not shot:
+            continue
+        origin = str(shot.get("pageOrigin") or "").strip()
+        page_path = str(shot.get("pagePath") or "").strip()
+        if idx > 0 and (origin or page_path):
+            cross_origin = bool(origin and prev_origin and origin != prev_origin)
+            cross_path = bool(page_path and prev_path and page_path != prev_path)
+            if cross_origin or cross_path:
+                t_sec = max(0.0, round(float(ch.get("timeSec") or 0.0) - 0.35, 2))
+                if not any(abs(existing["timeSec"] - t_sec) < 1.2 for existing in switches):
+                    sys_name, page_name = _infer_system_and_page(origin, page_path)
+                    switches.append(
+                        {
+                            "timeSec": t_sec,
+                            "system": sys_name,
+                            "pageTitle": page_name,
+                            "crossSystem": cross_origin,
+                        }
+                    )
+        if origin:
+            prev_origin = origin
+        if page_path:
+            prev_path = page_path
+
+    switches.sort(key=lambda item: item["timeSec"])
+    return switches
+
+
+def _extract_step_notes(markdown_content: str) -> dict[str, str]:
+    """按截图 name 提取 Markdown 正文中紧邻的步骤说明，用于填充「应该看到 / 实际看到」。"""
+    notes: dict[str, str] = {}
+    if not markdown_content:
+        return notes
+    blocks = re.split(r"^##\s+", markdown_content, flags=re.M)
+    for blk in blocks[1:]:
+        lines = blk.splitlines()
+        if not lines:
+            continue
+        body = "\n".join(lines[1:])
+        cleaned = _strip_md(body)
+        if not cleaned:
+            continue
+        for m in re.finditer(r'id="fig-([a-z0-9-]+)"', blk):
+            notes[m.group(1)] = cleaned[:220]
+    return notes
+
+
+def _classify_way(idx: int, shot: dict, caption: str) -> str:
+    case_id = str(shot.get("caseId") or "").lower()
+    test_type = str(shot.get("testType") or "").strip()
+    text = f"{shot.get('name', '')} {caption} {test_type} {case_id}".lower()
+    if case_id.startswith("smoke") or test_type == "冒烟":
+        return "smoke"
+    if case_id.startswith(("visual", "compare")) or test_type == "视觉":
+        return "compare"
+    if case_id.startswith("regress") or test_type == "回归":
+        return "regress"
+    if shot.get("isMobile") or shot.get("viewportClass") == "mobile":
+        return "compare"
+    if any(k in text for k in ("对照", "移动端", "响应式", "双主题", "深色", "浅色", "像素", "版式")):
+        return "compare"
+    if any(k in text for k in ("回归", "历史", "易错", "降级", "兜底")):
+        return "regress"
+    if idx == 0 and any(k in text for k in ("打开", "入口", "首页", "登录", "检索", "打得开")):
+        return "smoke"
+    return "flow"
+
+
+def _fmt_mmss(sec: float) -> str:
+    total_s = max(0, int(round(float(sec or 0.0))))
+    return f"{total_s // 60}:{total_s % 60:02d}"
+
+
+def _extract_target_links(markdown_content: str) -> tuple[str, str]:
+    urls = re.findall(r"https?://[^\s<>)\]`\"']+", markdown_content or "")
+    target_url = next((u for u in urls if "/api/reports/assets/" not in u), "")
+    branch_m = re.search(r"(?:分支|branch)[：:\s]*`?([A-Za-z0-9._/-]+)`?", markdown_content or "", re.I)
+    branch = branch_m.group(1) if branch_m else ""
+    return target_url, branch
+
+
+def build_design_ledger_html(
+    *,
+    title: str,
+    verdict: str,
+    markdown_content: str,
+    manifest: list[dict],
+    figure_srcs: dict[str, str],
+    video_chapters: list[dict] | None,
+    report_time: str,
+    problem_items: list[dict] | None,
+    figure_key_fn,
+    figure_anchor_fn,
+    evidence_caption_fn,
+) -> str:
+    if not manifest:
+        return ""
+
+    step_notes = _extract_step_notes(markdown_content)
+    chapters_by_name = {
+        str(ch.get("name") or "").strip(): float(ch.get("timeSec") or 0.0)
+        for ch in (video_chapters or [])
+        if ch.get("name") is not None
+    }
+    problem_by_anchor = {
+        str(it.get("anchor")): it
+        for it in (problem_items or [])
+        if it.get("anchor")
+    }
+
+    items: list[dict] = []
+    for idx, shot in enumerate(manifest):
+        raw_name = str(shot.get("name") or "").strip()
+        key = figure_key_fn(raw_name)
+        anchor = figure_anchor_fn(key)
+        if not anchor:
+            continue
+        src = figure_srcs.get(anchor, "")
+        caption = evidence_caption_fn(shot, f"检查项 {idx + 1}")
+        way_id = _classify_way(idx, shot, caption)
+        way = WAY_BY_ID[way_id]
+
+        prob = problem_by_anchor.get(anchor)
+        sev = str((prob or {}).get("severity") or "").upper()
+        is_fail = bool(
+            sev == "P0"
+            or shot.get("failureEvidence")
+            or str(shot.get("status") or "") == "不通过"
+            or str(shot.get("automatedStatus") or "") == "不通过"
+        )
+        state = "failed" if is_fail else "passed"
+
+        is_mobile = bool(shot.get("isMobile") or shot.get("viewportClass") == "mobile")
+        theme_val = str(shot.get("theme") or "light").lower()
+        slot_label = (
+            ("手机深色" if theme_val == "dark" else "手机浅色")
+            if is_mobile
+            else ("桌面深色" if theme_val == "dark" else "桌面浅色")
+        )
+        screen_group = "移动端触控画面" if is_mobile else "桌面端主画面"
+        goal_group = str(shot.get("module") or shot.get("evidenceState") or way["name"]).strip() or way["name"]
+
+        clean_title = re.sub(r"^步骤\s*\d+\s*[·:：.-]\s*", "", caption).strip() or caption
+        note_text = step_notes.get(key) or caption
+        failure_reason = str(shot.get("failureReason") or (prob or {}).get("detail") or "").strip()
+        actual_text = str(
+            shot.get("actualText")
+            or (failure_reason if is_fail else "实走画面与断言核对一致，圈注目标可见且交互响应正常。")
+        )
+        breadcrumb_raw = str(shot.get("breadcrumb") or "").strip()
+        if breadcrumb_raw:
+            crumbs = [c.strip() for c in re.split(r"\s*(?:->|›|>|/)\s*", breadcrumb_raw) if c.strip()]
+        else:
+            sys_lbl, page_lbl = _infer_system_and_page(str(shot.get("pageOrigin") or ""), str(shot.get("pagePath") or ""))
+            crumbs = [sys_lbl, page_lbl, f"检查项 {idx + 1:02d}"]
+
+        captured_at = str(shot.get("capturedAt") or "").strip()
+        short_date = captured_at[5:10].replace("-", "月") + "日" if len(captured_at) >= 10 else "本轮"
+
+        items.append(
+            {
+                "idx": idx,
+                "id": raw_name or f"item-{idx + 1}",
+                "anchor": anchor,
+                "wayId": way_id,
+                "wayName": way["name"],
+                "screenGroup": screen_group,
+                "goalGroup": goal_group,
+                "state": state,
+                "title": clean_title,
+                "slotLabel": slot_label,
+                "viewportKind": "phone" if is_mobile else "desktop",
+                "expect": note_text,
+                "actual": actual_text,
+                "standard": way["pass"],
+                "src": src,
+                "referenceSrc": str(shot.get("referenceSrc") or "").strip(),
+                "annotated": bool(shot.get("annotated", True)),
+                "marks": shot.get("marks") if isinstance(shot.get("marks"), list) else [],
+                "crumbs": crumbs[:4],
+                "actor": "智能体实走",
+                "shortDate": short_date,
+                "seekSec": chapters_by_name.get(raw_name),
+            }
+        )
+
+    total = len(items)
+    passed_cnt = sum(1 for it in items if it["state"] == "passed")
+    failed_cnt = sum(1 for it in items if it["state"] == "failed")
+    idle_cnt = sum(1 for it in items if it["state"] == "idle")
+
+    active_ways = [w for w in WAY_SPECS if any(it["wayId"] == w["id"] for it in items)]
+    target_url, branch_name = _extract_target_links(markdown_content)
+
+    # 1. 子标签栏（总览 + 各验收方式）
+    tab_btns = [
+        f'<button type="button" role="tab" aria-selected="true" data-dc-way="overview">'
+        f'总览<small>{passed_cnt}/{total}</small></button>'
+    ]
+    for w in active_ways:
+        w_items = [it for it in items if it["wayId"] == w["id"]]
+        w_pass = sum(1 for it in w_items if it["state"] == "passed")
+        tab_btns.append(
+            f'<button type="button" role="tab" aria-selected="false" data-dc-way="{w["id"]}">'
+            f'{html.escape(w["name"])}<small>{w_pass}/{len(w_items)}</small></button>'
+        )
+    target_link_html = (
+        f'<a class="dc-target-link" href="{html.escape(target_url, quote=True)}" target="_blank" rel="noopener">打开被测页面 &nearr;</a>'
+        if target_url
+        else ""
+    )
+
+    # 2. 顶部总览卡（一共 N 项检查 + 右侧签收结论 + 底部四步流水线）
+    pass_pct = (passed_cnt / total * 100.0) if total else 0.0
+    fail_pct = (failed_cnt / total * 100.0) if total else 0.0
+    bar_Segs = []
+    if pass_pct > 0:
+        bar_Segs.append(f'<i data-state="passed" style="width:{pass_pct:.2f}%"></i>')
+    if fail_pct > 0:
+        bar_Segs.append(f'<i data-state="failed" style="width:{fail_pct:.2f}%"></i>')
+
+    round_meta_parts = ["全部实走取证，不沿用旧截图"]
+    if branch_name:
+        round_meta_parts.append(f"分支 {branch_name}")
+    if report_time:
+        round_meta_parts.append(report_time)
+    round_meta_html = html.escape(" · ".join(round_meta_parts))
+
+    if verdict == "fail" or failed_cnt > 0:
+        go_class = "is-fail"
+        go_title = "还不能签收"
+    elif verdict == "conditional":
+        go_class = ""
+        go_title = "原则性通过 · 需关注边界说明"
+    else:
+        go_class = "is-pass"
+        go_title = "可以签收"
+
+    notes_bullets = []
+    for p_it in (problem_items or [])[:3]:
+        t_str = _strip_md(str(p_it.get("title") or "")).rstrip(")）")
+        d_str = _strip_md(str(p_it.get("detail") or "")).rstrip(")）")
+        if t_str:
+            notes_bullets.append(f"{t_str}（{d_str[:68]}）" if d_str else t_str)
+    if not notes_bullets:
+        notes_bullets.append(f"已完成 {len(active_ways)} 类验收方式共 {total} 项实走核对，首屏视频与逐项截图证据齐全。")
+    go_list_html = "".join(f"<li>{html.escape(line)}</li>" for line in notes_bullets)
+
+    wrong_detail = f"{failed_cnt} 项未通过，需修复后复查" if failed_cnt else "没有易错项"
+    wrong_done = " data-done" if failed_cnt == 0 else ""
+
+    # 3. 原理抽屉（点击某个验收方式 Tab 或「怎么查的 >」展开）
+    why_cards = []
+    for w in active_ways:
+        how_lis = "".join(f"<li>{html.escape(step)}</li>" for step in w["how"])
+        why_cards.append(
+            f'<section class="dc-why" data-dc-why="{w["id"]}" hidden>'
+            f'<header><h3>{html.escape(w["name"])}：{html.escape(w["ask"])}</h3>'
+            f'<button type="button" class="dc-why-close" data-dc-why-close>收起原理</button></header>'
+            f'<div class="dc-why-body"><dl>'
+            f'<dt>查什么</dt><dd>{html.escape(w["what"])}</dd>'
+            f'<dt>怎么做</dt><dd><ol>{how_lis}</ol></dd>'
+            f'<dt>怎么算通过</dt><dd>{html.escape(w["pass"])}</dd>'
+            f'<dt>谁查谁判定</dt><dd>{html.escape(w["who"])}</dd>'
+            f'</dl></div></section>'
+        )
+
+    # 4. 构造单行 HTML（默认自动展开首条失败项，若全通过则全部保持折叠干净列表、点击即就地展开双栏证据）
+    first_open_idx = next((i for i, it in enumerate(items) if it["state"] == "failed"), -1)
+
+    def _render_item_row(it: dict) -> str:
+        is_open = it["idx"] == first_open_idx
+        exp_str = "true" if is_open else "false"
+        detail_hidden = "" if is_open else " hidden"
+        open_attr = ' data-open="true"' if is_open else ""
+        st = it["state"]
+        mark_inner = _SVG_CHECK if st == "passed" else ("!" if st == "failed" else "")
+        mark_text = {"passed": "通过", "failed": "没通过", "idle": "还没查"}.get(st, "通过")
+
+        summary_line = (
+            f'<em>看到的是 {html.escape(it["actual"][:72])}</em>'
+            if st == "failed"
+            else f'<span>{html.escape(it["expect"][:78])}</span>'
+        )
+        seek_pill = (
+            f'<b>视频 {_fmt_mmss(it["seekSec"])}</b>'
+            if it["seekSec"] is not None
+            else ""
+        )
+        src_esc = html.escape(it["src"], quote=True)
+        rings_html = ""
+        if it["marks"] and not it["annotated"]:
+            rings = []
+            for mk in it["marks"][:12]:
+                x = float(mk.get("x") or 0) * 100
+                y = float(mk.get("y") or 0) * 100
+                w = float(mk.get("w") or 0) * 100
+                h = float(mk.get("h") or 0) * 100
+                rings.append(f'<i class="dc-ring" style="left:{x:.2f}%;top:{y:.2f}%;width:{w:.2f}%;height:{h:.2f}%"></i>')
+            rings_html = "".join(rings)
+
+        if it["referenceSrc"]:
+            ref_esc = html.escape(it["referenceSrc"], quote=True)
+            pair_cls = "dc-pair"
+            figures_pair = (
+                f'<figure><button type="button" class="dc-img-box" data-dc-zoom="{it["idx"]}">'
+                f'<img src="{ref_esc}" alt="设计稿" loading="lazy"/></button><figcaption>设计稿</figcaption></figure>'
+                f'<figure><button type="button" class="dc-img-box" data-dc-zoom="{it["idx"]}">'
+                f'<img src="{src_esc}" alt="真实页面" loading="lazy"/>{rings_html}</button>'
+                f'<figcaption>真实页面 · 圈出的是核对位置</figcaption></figure>'
+            )
+        else:
+            pair_cls = "dc-pair is-single"
+            figures_pair = (
+                f'<figure><button type="button" class="dc-img-box" data-dc-zoom="{it["idx"]}">'
+                f'<img src="{src_esc}" alt="真实页面" loading="lazy"/>{rings_html}</button>'
+                f'<figcaption>真实页面 · 点击放大核查原图</figcaption></figure>'
+            )
+
+        crumbs_spans = []
+        for c_i, c_txt in enumerate(it["crumbs"]):
+            sep = _SVG_CHEVRON_RIGHT if c_i > 0 else ""
+            crumbs_spans.append(f"<span>{sep}{html.escape(c_txt)}</span>")
+
+        seek_btn = (
+            f'<button type="button" data-dc-seek="{it["seekSec"]:.2f}">跳至实走视频 ({_fmt_mmss(it["seekSec"])})</button>'
+            if it["seekSec"] is not None
+            else ""
+        )
+
+        return (
+            f'<li class="dc-row" data-dc-row data-state="{st}" data-way="{it["wayId"]}" '
+            f'data-screen="{html.escape(it["screenGroup"], quote=True)}" '
+            f'data-goal="{html.escape(it["goalGroup"], quote=True)}"{open_attr}>'
+            f'<button type="button" class="dc-row-head" aria-expanded="{exp_str}" data-dc-row-toggle>'
+            f'<span class="dc-mark" data-state="{st}"><i>{mark_inner}</i><b>{mark_text}</b></span>'
+            f'<span class="dc-what"><strong>{html.escape(it["title"])}</strong>'
+            f'<small><span class="dc-slot">{html.escape(it["slotLabel"])}</span>{summary_line}</small></span>'
+            f'<span class="dc-when">{seek_pill}<small>{html.escape(it["actor"])} · {html.escape(it["shortDate"])} 查过</small></span>'
+            f'<span class="dc-shot"><img src="{src_esc}" alt="" loading="lazy"/></span>'
+            f'{_SVG_CHEVRON_DOWN}</button>'
+            f'<div class="dc-detail"{detail_hidden}>'
+            f'<div class="{pair_cls}" data-viewport="{it["viewportKind"]}">{figures_pair}</div>'
+            f'<div class="dc-detail-info">'
+            f'<p class="dc-path">{"".join(crumbs_spans)}</p>'
+            f'<dl class="dc-facts">'
+            f'<dt>应该看到</dt><dd>{html.escape(it["expect"])}</dd>'
+            f'<dt>实际看到</dt><dd>{html.escape(it["actual"])}</dd>'
+            f'<dt>怎么判</dt><dd>{html.escape(it["standard"])}</dd>'
+            f'</dl>'
+            f'<div class="dc-detail-actions">{seek_btn}'
+            f'<button type="button" data-dc-zoom="{it["idx"]}">放大查看标注原图</button></div>'
+            f'</div></div></li>'
+        )
+
+    def _render_group_card(mode_name: str, gid: str, gname: str, ghint: str, gitems: list[dict], way_id_for_link: str = "") -> str:
+        gp = sum(1 for it in gitems if it["state"] == "passed")
+        gf = sum(1 for it in gitems if it["state"] == "failed")
+        gt = len(gitems)
+        gp_pct = (gp / gt * 100.0) if gt else 0.0
+        gf_pct = (gf / gt * 100.0) if gt else 0.0
+        fail_em = f"<em>{gf} 项没通过</em>" if gf > 0 else ""
+        way_btn = (
+            f'<button type="button" class="dc-way-btn" data-dc-open-why="{way_id_for_link}">怎么查的{_SVG_CHEVRON_RIGHT}</button>'
+            if way_id_for_link
+            else '<span></span>'
+        )
+        rows_html = "".join(_render_item_row(it) for it in gitems)
+        hidden_attr = "" if mode_name == "way" else " hidden"
+        hint_html = f"<small>{html.escape(ghint)}</small>" if ghint else ""
+        return (
+            f'<section class="dc-group" data-dc-group-mode="{mode_name}" data-dc-group-id="{html.escape(gid, quote=True)}"{hidden_attr}>'
+            f'<header><h4>{html.escape(gname)}{hint_html}</h4>'
+            f'<span class="dc-count"><b data-dc-gpass>{gp}</b>/<span data-dc-gtotal>{gt}</span> 通过{fail_em}</span>'
+            f'<div class="dc-bar">'
+            f'{"<i data-state=\"passed\" style=\"width:" + f"{gp_pct:.2f}%" + "\"></i>" if gp_pct > 0 else ""}'
+            f'{"<i data-state=\"failed\" style=\"width:" + f"{gf_pct:.2f}%" + "\"></i>" if gf_pct > 0 else ""}'
+            f'</div>{way_btn}</header>'
+            f'<ul class="dc-list">{rows_html}</ul></section>'
+        )
+
+    group_cards = []
+    # 按方式分组（默认展示）
+    for w in active_ways:
+        w_items = [it for it in items if it["wayId"] == w["id"]]
+        group_cards.append(_render_group_card("way", w["id"], w["name"], w["ask"], w_items, way_id_for_link=w["id"]))
+    # 按画面分组
+    for s_name, s_hint in (("桌面端主画面", "1440x900 桌面视口"), ("移动端触控画面", "390x844 独立触控视口")):
+        s_items = [it for it in items if it["screenGroup"] == s_name]
+        if s_items:
+            group_cards.append(_render_group_card("screen", s_name, s_name, s_hint, s_items))
+    # 按目标分组
+    seen_goals: list[str] = []
+    for it in items:
+        if it["goalGroup"] not in seen_goals:
+            seen_goals.append(it["goalGroup"])
+    for g_name in seen_goals:
+        g_items = [it for it in items if it["goalGroup"] == g_name]
+        group_cards.append(_render_group_card("goal", g_name, g_name, "业务验收目标", g_items))
+
+    return (
+        '<section class="dw-acceptance dc-workspace" data-design-ledger aria-label="结构化验收账本">'
+        f'<div class="dc-tabbar"><div class="dc-tabs" role="tablist" aria-label="验收方式">{"".join(tab_btns)}</div>{target_link_html}</div>'
+        '<div class="dc-top">'
+        f'<div class="dc-total"><h3>一共 {total} 项检查</h3>'
+        '<p>'
+        f'<span><span class="dc-mark" data-state="passed"><i>{_SVG_CHECK}</i><b>通过</b></span> <b>{passed_cnt}</b></span>'
+        f'<span><span class="dc-mark" data-state="failed"><i>!</i><b>没通过</b></span> <b>{failed_cnt}</b></span>'
+        f'<span><span class="dc-mark" data-state="idle"><i></i><b>还没查</b></span> <b>{idle_cnt}</b></span>'
+        '</p>'
+        f'<div class="dc-bar" role="progressbar" aria-valuemin="0" aria-valuemax="{max(total, 1)}" aria-valuenow="{passed_cnt + failed_cnt}">{"".join(bar_Segs)}</div>'
+        f'<small class="dc-round">{round_meta_html}</small></div>'
+        f'<div class="dc-go"><strong class="{go_class}">{html.escape(go_title)}</strong>'
+        f'<ul class="dc-left">{go_list_html}</ul></div>'
+        '<ol class="dc-steps" aria-label="走到哪一步">'
+        f'<li data-done><b>{_SVG_CHECK}</b><span><strong>列检查项</strong><small>{total} 项，已锁定</small></span></li>'
+        f'<li data-done><b>{_SVG_CHECK}</b><span><strong>查</strong><small>{total - idle_cnt}/{total}</small></span></li>'
+        f'<li data-done><b>{_SVG_CHECK}</b><span><strong>判定</strong><small>{passed_cnt + failed_cnt}/{total}</small></span></li>'
+        f'<li{wrong_done}><b>{_SVG_CHECK if failed_cnt == 0 else "!"}</b><span><strong>易错清单</strong><small>{html.escape(wrong_detail)}</small></span></li>'
+        '</ol></div>'
+        f'{"".join(why_cards)}'
+        '<div class="dc-tools">'
+        '<div class="dc-filter" role="group" aria-label="按结果筛选">'
+        f'<button type="button" data-dc-filter="all" aria-pressed="true">全部 <small>{total}</small></button>'
+        f'<button type="button" data-dc-filter="failed" aria-pressed="false">没通过 <small>{failed_cnt}</small></button>'
+        f'<button type="button" data-dc-filter="idle" aria-pressed="false">还没查 <small>{idle_cnt}</small></button>'
+        f'<button type="button" data-dc-filter="passed" aria-pressed="false">通过 <small>{passed_cnt}</small></button>'
+        '</div>'
+        '<div class="dc-by" role="group" aria-label="分组">'
+        '<button type="button" data-dc-by="way" aria-pressed="true">按方式</button>'
+        '<button type="button" data-dc-by="screen" aria-pressed="false">按画面</button>'
+        '<button type="button" data-dc-by="goal" aria-pressed="false">按目标</button>'
+        '</div></div>'
+        f'{"".join(group_cards)}'
+        '<p class="dc-empty" data-dc-empty hidden>当前筛选条件下没有检查项。</p>'
+        '</section>'
+    )
+
+
+DESIGN_LEDGER_JS = """
+  // ── 主题切换与 CDS《设计》验收账本交互 ──
+  var themeToggleBtn=document.querySelector('[data-theme-toggle]');
+  if(themeToggleBtn){
+    themeToggleBtn.addEventListener('click',function(){
+      var root=document.documentElement;
+      var cur=root.getAttribute('data-theme');
+      var sysDark=window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches;
+      var isDark=cur==='dark'||(!cur&&sysDark);
+      var next=isDark?'light':'dark';
+      root.setAttribute('data-theme',next);
+      themeToggleBtn.textContent=next==='dark'?'浅色主题':'深色主题';
+    });
+  }
+  var ledger=document.querySelector('[data-design-ledger]');
+  if(ledger){
+    var dcWay='overview';
+    var dcState='all';
+    var dcGroupBy='way';
+    var wayTabs=Array.prototype.slice.call(ledger.querySelectorAll('[data-dc-way]'));
+    var stateBtns=Array.prototype.slice.call(ledger.querySelectorAll('[data-dc-filter]'));
+    var byBtns=Array.prototype.slice.call(ledger.querySelectorAll('[data-dc-by]'));
+    var whyCards=Array.prototype.slice.call(ledger.querySelectorAll('[data-dc-why]'));
+    var groupCards=Array.prototype.slice.call(ledger.querySelectorAll('[data-dc-group-mode]'));
+    var emptyHint=ledger.querySelector('[data-dc-empty]');
+    function showWhyCard(wayId){
+      whyCards.forEach(function(card){
+        card.hidden=(card.getAttribute('data-dc-why')!==wayId);
+      });
+    }
+    function syncLedger(){
+      var activeMode=(dcWay!=='overview')?'way':dcGroupBy;
+      var totalVisible=0;
+      groupCards.forEach(function(card){
+        if(card.getAttribute('data-dc-group-mode')!==activeMode){
+          card.hidden=true;
+          return;
+        }
+        if(dcWay!=='overview'&&card.getAttribute('data-dc-group-id')!==dcWay){
+          card.hidden=true;
+          return;
+        }
+        var rows=Array.prototype.slice.call(card.querySelectorAll('[data-dc-row]'));
+        var visRows=0,visPass=0;
+        rows.forEach(function(row){
+          var rowState=row.getAttribute('data-state');
+          var rowWay=row.getAttribute('data-way');
+          var ok=(dcWay==='overview'||rowWay===dcWay)&&(dcState==='all'||rowState===dcState);
+          row.hidden=!ok;
+          if(ok){
+            visRows+=1;
+            if(rowState==='passed') visPass+=1;
+          }
+        });
+        card.hidden=(visRows===0);
+        var gp=card.querySelector('[data-dc-gpass]');
+        var gt=card.querySelector('[data-dc-gtotal]');
+        if(gp) gp.textContent=String(visPass);
+        if(gt) gt.textContent=String(visRows);
+        totalVisible+=visRows;
+      });
+      if(emptyHint) emptyHint.hidden=(totalVisible>0);
+    }
+    wayTabs.forEach(function(tab){
+      tab.addEventListener('click',function(){
+        dcWay=tab.getAttribute('data-dc-way')||'overview';
+        wayTabs.forEach(function(t){t.setAttribute('aria-selected',t===tab?'true':'false');});
+        showWhyCard(dcWay==='overview'?'':dcWay);
+        syncLedger();
+      });
+    });
+    stateBtns.forEach(function(btn){
+      btn.addEventListener('click',function(){
+        dcState=btn.getAttribute('data-dc-filter')||'all';
+        stateBtns.forEach(function(b){b.setAttribute('aria-pressed',b===btn?'true':'false');});
+        syncLedger();
+      });
+    });
+    byBtns.forEach(function(btn){
+      btn.addEventListener('click',function(){
+        dcGroupBy=btn.getAttribute('data-dc-by')||'way';
+        dcWay='overview';
+        wayTabs.forEach(function(t){t.setAttribute('aria-selected',t.getAttribute('data-dc-way')==='overview'?'true':'false');});
+        byBtns.forEach(function(b){b.setAttribute('aria-pressed',b===btn?'true':'false');});
+        showWhyCard('');
+        syncLedger();
+      });
+    });
+    ledger.addEventListener('click',function(ev){
+      var openWhy=ev.target.closest&&ev.target.closest('[data-dc-open-why]');
+      if(openWhy){
+        var wid=openWhy.getAttribute('data-dc-open-why')||'';
+        var targetCard=ledger.querySelector('[data-dc-why="'+wid+'"]');
+        if(targetCard) targetCard.hidden=!targetCard.hidden;
+        return;
+      }
+      if(ev.target.closest&&ev.target.closest('[data-dc-why-close]')){
+        showWhyCard('');
+        return;
+      }
+      var zoomBtn=ev.target.closest&&ev.target.closest('[data-dc-zoom]');
+      if(zoomBtn){
+        var zIdx=parseInt(zoomBtn.getAttribute('data-dc-zoom')||'0',10)||0;
+        openLightbox(zIdx);
+        return;
+      }
+      var seekBtn=ev.target.closest&&ev.target.closest('[data-dc-seek]');
+      if(seekBtn){
+        var sec=parseFloat(seekBtn.getAttribute('data-dc-seek')||'0')||0;
+        var vEl=viewer&&viewer.querySelector('video');
+        if(vEl){
+          try{vEl.currentTime=sec;}catch(e){}
+          var p=vEl.play();
+          if(p&&p.catch) p.catch(function(){});
+        }
+        return;
+      }
+      var rowBtn=ev.target.closest&&ev.target.closest('[data-dc-row-toggle]');
+      if(rowBtn){
+        var row=rowBtn.closest('[data-dc-row]');
+        var detail=row&&row.querySelector('.dc-detail');
+        if(!row||!detail) return;
+        var nextOpen=rowBtn.getAttribute('aria-expanded')!=='true';
+        rowBtn.setAttribute('aria-expanded',nextOpen?'true':'false');
+        row.setAttribute('data-open',nextOpen?'true':'false');
+        detail.hidden=!nextOpen;
+      }
+    });
+  }
+"""

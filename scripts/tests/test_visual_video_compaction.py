@@ -95,6 +95,64 @@ class VisualVideoCompactionTests(unittest.TestCase):
             self.assertLessEqual(meta["maxStaticRunSec"], 1.0, f"expected <= 1.0s static run, got {meta}")
             self.assertLess(meta["chapters"][1]["timeSec"], 2.5)
 
+    def test_strips_leading_white_blank_and_remaps_scene_switches(self):
+        caps = prepare_video.detect_video_capabilities()
+        if not caps["available"]:
+            self.skipTest(f"ffmpeg unavailable: {caps['reason']}")
+        ffmpeg_bin = caps["ffmpeg"]
+        with tempfile.TemporaryDirectory(prefix="test-leading-blank-") as tmp:
+            tdir = pathlib.Path(tmp)
+            seg_white = tdir / "white.mp4"
+            seg_ui = tdir / "ui.mp4"
+            raw_src = tdir / "raw_white.mp4"
+            out_mp4 = tdir / "clean.mp4"
+            for cmd in (
+                [ffmpeg_bin, "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=white:size=640x400:rate=24", "-t", "1.0", "-pix_fmt", "yuv420p", str(seg_white)],
+                [ffmpeg_bin, "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=640x400:rate=24", "-t", "1.6", "-pix_fmt", "yuv420p", str(seg_ui)],
+            ):
+                subprocess.run(cmd, check=True)
+            concat_txt = tdir / "list.txt"
+            concat_txt.write_text("file 'white.mp4'\nfile 'ui.mp4'\n", encoding="ascii")
+            subprocess.run(
+                [ffmpeg_bin, "-y", "-hide_banner", "-loglevel", "error", "-f", "concat", "-i", str(concat_txt), "-c:v", "libx264", "-pix_fmt", "yuv420p", str(raw_src)],
+                check=True,
+            )
+
+            meta = prepare_video.compact_and_transcode(
+                [(raw_src, 0.0, prepare_video.probe_duration(raw_src, ffprobe_bin=caps["ffprobe"]))],
+                out_mp4,
+                auto_compact=True,
+                scene_switches=[
+                    {"rawTimeSec": 1.6, "system": "MAP 平台", "pageTitle": "知识库验收页", "crossSystem": True},
+                ],
+            )
+            self.assertGreater(meta["leadingBlankTrimmedSec"], 0.75)
+            self.assertEqual(1, len(meta["sceneSwitches"]))
+            self.assertLess(meta["sceneSwitches"][0]["timeSec"], 0.95)
+            # 验证成片首帧已不再是纯白 about:blank 闪白帧
+            first_gray = subprocess.check_output(
+                [
+                    ffmpeg_bin,
+                    "-nostdin",
+                    "-hide_banner",
+                    "-loglevel",
+                    "error",
+                    "-i",
+                    str(out_mp4),
+                    "-frames:v",
+                    "1",
+                    "-vf",
+                    "scale=32:20",
+                    "-f",
+                    "rawvideo",
+                    "-pix_fmt",
+                    "gray",
+                    "pipe:1",
+                ]
+            )
+            mean_luma = sum(first_gray) / len(first_gray)
+            self.assertLess(mean_luma, 230.0, f"first frame should not flash pure white, got mean={mean_luma}")
+
 
 if __name__ == "__main__":
     unittest.main()

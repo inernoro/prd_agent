@@ -70,6 +70,90 @@ export async function holdStatic(page, ms, reason = '场景静止观察') {
   }
 }
 
+function inferSceneFromUrl(urlStr) {
+  try {
+    const u = new URL(urlStr);
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
+    const host = u.host.toLowerCase();
+    const seg = (u.pathname.split('/').filter(Boolean)[0] || 'home').toLowerCase();
+    let system = host;
+    if (host.startsWith('cds.') || u.pathname.startsWith('/_cds')) system = 'CDS 控制台';
+    else if (host.includes('llmgw') || host.includes('gateway')) system = '模型网关';
+    else if (host.includes('github.com')) system = 'GitHub';
+    else if (host.endsWith('.miduo.org')) system = 'MAP 平台';
+    const routeNames = {
+      design: '设计工作区',
+      reports: '验收中心',
+      branches: '分支预览',
+      projects: '项目总览',
+      planning: '工程规划',
+      reviews: '代码审查',
+      'code-reviews': '代码审查',
+      library: '知识库',
+      defects: '缺陷管理',
+      login: '登录页',
+      home: '首页',
+    };
+    return {
+      origin: u.origin,
+      topRoute: seg,
+      system,
+      pageTitle: routeNames[seg] || `/${seg}`,
+      url: urlStr,
+    };
+  } catch {
+    return null;
+  }
+}
+
+// 显式登记一次场景或跨系统切换（视频播放到该时刻会在画面顶部弹出约 500ms 的轻量悬浮提示）。
+export async function sceneSwitch(page, pageTitle, { system = '', crossSystem, url = '' } = {}) {
+  const meta = contextVideoMeta.get(page.context());
+  if (!meta) return;
+  const currentUrl = url || (page && page.url ? page.url() : '');
+  const inferred = inferSceneFromUrl(currentUrl);
+  const resolvedSystem = String(system || (inferred && inferred.system) || '').trim();
+  const resolvedTitle = String(pageTitle || (inferred && inferred.pageTitle) || '').trim();
+  if (!resolvedTitle) return;
+  const rawTimeSec = Math.max(0, (Date.now() - meta.startedAt) / 1000);
+  const isCross = crossSystem !== undefined
+    ? Boolean(crossSystem)
+    : Boolean(meta.lastScene && inferred && meta.lastScene.origin !== inferred.origin);
+  meta.sceneSwitches.push({
+    rawTimeSec: Number(rawTimeSec.toFixed(2)),
+    system: resolvedSystem,
+    pageTitle: resolvedTitle,
+    url: currentUrl,
+    crossSystem: isCross,
+    manual: true,
+  });
+  if (inferred) meta.lastScene = inferred;
+}
+
+function attachSceneTracker(page, meta) {
+  page.on('framenavigated', (frame) => {
+    if (frame !== page.mainFrame()) return;
+    const info = inferSceneFromUrl(frame.url());
+    if (!info) return;
+    const prev = meta.lastScene;
+    meta.lastScene = info;
+    if (!prev) return;
+    const crossOrigin = prev.origin !== info.origin;
+    const crossModule = prev.topRoute !== info.topRoute;
+    if (!crossOrigin && !crossModule) return;
+    const nowSec = Math.max(0, (Date.now() - meta.startedAt) / 1000);
+    const recentManual = meta.sceneSwitches.at(-1);
+    if (recentManual && Math.abs(nowSec - recentManual.rawTimeSec) < 1.4) return;
+    meta.sceneSwitches.push({
+      rawTimeSec: Number(nowSec.toFixed(2)),
+      system: info.system,
+      pageTitle: info.pageTitle,
+      url: info.url,
+      crossSystem: crossOrigin,
+    });
+  });
+}
+
 export function loadConfig(path) {
   return JSON.parse(require('fs').readFileSync(path, 'utf8'));
 }
@@ -122,6 +206,10 @@ export async function launch(cfg, opts = {}) {
     try {
       require('fs').mkdirSync(activeVideoDir, { recursive: true });
       ctxOpts.recordVideo = { dir: activeVideoDir, size: { width: vp.width, height: vp.height } };
+      // 关键防闪烁：Playwright Page.startScreencast 与 page.screenshot 在 deviceScaleFactor=2 下混跑时，
+      // 每次截图都会触发 1~2 帧 200% 物理缓冲区缩放脉冲（页面字体与布局忽然变大一倍又弹回）。
+      // 录屏开启时固定 1:1 像素比，彻底根除截图瞬间画面缩放闪烁。
+      ctxOpts.deviceScaleFactor = opts.videoDeviceScaleFactor || 1;
     } catch (err) {
       activeVideoDir = '';
       lastLaunchVideoDegradedReason = `当前环境无法创建录屏目录（${err.message}），已自动降级为关键帧截图视图`;
@@ -146,9 +234,14 @@ export async function launch(cfg, opts = {}) {
       startedAt: Date.now(),
       chapters: [],
       preserveRanges: [],
+      sceneSwitches: [],
+      lastScene: null,
     });
   }
   const page = await ctx.newPage();
+  if (activeVideoDir && contextVideoMeta.has(ctx)) {
+    attachSceneTracker(page, contextVideoMeta.get(ctx));
+  }
   pageEnvironments.set(page, {
     configuredMobile: Boolean(opts.isMobile),
     deviceName: opts.isMobile ? (opts.deviceName || 'custom-mobile') : 'desktop',
@@ -681,13 +774,20 @@ export async function shot(page, outDir, name, caption, opts = {}) {
   assertOutsideRepo(outDir, '截图输出目录');
   require('fs').mkdirSync(outDir, { recursive: true });
   const path = `${outDir}/${name}.png`;
-  const screenshotOpts = { path, fullPage, style: 'canvas[data-recording-pointer]{visibility:hidden!important}' };
+  const captureCleanScreenshot = async () => {
+    await page.evaluate((h) => window.__setRecordingPointerHidden?.(h), true).catch(() => {});
+    try {
+      await page.screenshot({ path, fullPage });
+    } finally {
+      await page.evaluate((h) => window.__setRecordingPointerHidden?.(h), false).catch(() => {});
+    }
+  };
 
   // 1) 等就绪
   if (!skipReady) await waitForReady(page, { customLoaderSelectors });
 
-  // 2) 第一次截图
-  await page.screenshot(screenshotOpts);
+  // 2) 第一次截图（通过 opacity 瞬时隐去录屏指针画布，避免注入临时 <style> 触发整页重排或缩放闪烁）
+  await captureCleanScreenshot();
 
   // 3) 校验
   let warnings = await validateShot(page, path, expectText, allowBlockingOverlay);
@@ -697,7 +797,7 @@ export async function shot(page, outDir, name, caption, opts = {}) {
     console.log(`  ! ${name} 首次截图有问题：${warnings.join(' | ')} —— 等 2.5s 后重试`);
     await page.waitForTimeout(2500);
     if (!skipReady) await waitForReady(page, { timeout: 8000, customLoaderSelectors });
-    await page.screenshot(screenshotOpts);
+    await captureCleanScreenshot();
     warnings = await validateShot(page, path, expectText, allowBlockingOverlay);
   }
 
@@ -938,11 +1038,12 @@ export async function finalizeVideo(page, ctx, outDir, name = 'walkthrough', opt
   assertOutsideRepo(outDir, '录屏输出目录');
   fs.mkdirSync(outDir, { recursive: true });
   const statusPath = `${outDir}/video-status.json`;
-  const vMeta = contextVideoMeta.get(ctx) || { chapters: [], preserveRanges: [] };
+  const vMeta = contextVideoMeta.get(ctx) || { chapters: [], preserveRanges: [], sceneSwitches: [] };
   const timelinePath = `${outDir}/video-timeline.json`;
   fs.writeFileSync(timelinePath, JSON.stringify({
     chapters: vMeta.chapters,
     preserveRanges: vMeta.preserveRanges,
+    sceneSwitches: vMeta.sceneSwitches || [],
   }, null, 2));
 
   const video = page && page.video && page.video();

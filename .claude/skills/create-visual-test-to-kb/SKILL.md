@@ -1,13 +1,13 @@
 ---
 name: create-visual-test-to-kb
-description: 工业级功能验收/统一视觉验收全流水线（MAP 验收标准 v2）——不另拆独立视频验收，统一包含首屏常驻快节奏实走录屏（极光渐变鼠标轨迹、自动裁去超 1 秒无意义静止帧、环境不支持时自动降级关键帧提示）+ 模拟人类的浏览器取证 + 标准化验收报告 + 归档进 CDS 验收中心并出直达深链。职责分离：验收报告永远按项目归 CDS（平台自带、证据链内置），MAP 等系统通过知识库开放协议从 CDS 拉取展示，技能不再分流到 MAP 知识库。一个技能内含三段：标准/模板、模拟人类浏览器取证（点击导航进入、禁地址栏直达、双主题截图、ZZ 照做风画框标序号 stepClick/stepShot、首屏常驻录屏）、报告归档（命名结构固定，**每次归档强制输出可达地址**：CDS 直达深链 /reports，匿名对外用 /r/token）。默认报告走 **ZZ 照做风**（全大标题 + 一句话一步 + 逐步配图 `{{IMG:}}` + 文字在上图在下 + 变化处画框 + 分支顺序讲，同岗位照做必复现）。归档前有**强制准入校验**：目标/档位/Verdict/截图数/证据完整性/报告结构不达标直接拒收（入口准则，杜绝"什么都能进"）。项目无关，改 acceptance.config.json 即可跨仓库复用；离线只能生成本地诊断草稿，不得作为验收报告交付。触发词："视觉验收"、"验收"、"页面验收"、"功能交付收尾"、"回归验收"、"验收报告"、"报告不符合技能"、"视觉测试"、"验收归档"、"归档验收报告"、"实走录屏"、"create visual test"、"/视觉验收"、"/验收"。
+description: 工业级功能验收/统一视觉验收全流水线（MAP 验收标准 v2）——不另拆独立视频验收，统一包含首屏常驻快节奏实走录屏（极光渐变鼠标轨迹、自动剥离首段白屏与超 1 秒无意义静止帧、跨系统/场景切换约 500ms 悬浮提示、环境不支持时自动降级关键帧提示）+ 视频下方 1:1 对齐 CDS《设计》模块的结构化验收账本（总览/冒烟/对照图/历史易错/流程分组、四步进度栏与行内双栏证据展开）+ 归档进 CDS 验收中心并出直达深链。职责分离：验收报告永远按项目归 CDS（平台自带、证据链内置），MAP 等系统通过知识库开放协议从 CDS 拉取展示，技能不再分流到 MAP 知识库。一个技能内含三段：标准/模板、模拟人类浏览器取证（点击导航进入、禁地址栏直达、双主题截图、ZZ 照做风画框标序号 stepClick/stepShot、首屏常驻录屏）、报告归档（命名结构固定，**每次归档强制输出可达地址**：CDS 直达深链 /reports，匿名对外用 /r/token）。默认报告走 **ZZ 照做风**（全大标题 + 一句话一步 + 逐步配图 `{{IMG:}}` + 文字在上图在下 + 变化处画框 + 分支顺序讲，同岗位照做必复现）。归档前有**强制准入校验**：目标/档位/Verdict/截图数/证据完整性/报告结构不达标直接拒收（入口准则，杜绝"什么都能进"）。项目无关，改 acceptance.config.json 即可跨仓库复用；离线只能生成本地诊断草稿，不得作为验收报告交付。触发词："视觉验收"、"验收"、"页面验收"、"功能交付收尾"、"回归验收"、"验收报告"、"报告不符合技能"、"视觉测试"、"验收归档"、"归档验收报告"、"实走录屏"、"create visual test"、"/视觉验收"、"/验收"。
 metadata:
-  version: 1.1.0
+  version: 1.2.0
 ---
 
 # 验收归档 v2 — 统一视觉验收全流水线
 
-> **版本**：v1.1.0 | **状态**：已落地 | **触发**：`/验收`、`/视觉验收`、"视觉验收"、"验收"、"视觉测试"、"实走录屏"、"验收归档"、"create visual test"
+> **版本**：v1.2.0 | **状态**：已落地 | **触发**：`/验收`、`/视觉验收`、"视觉验收"、"验收"、"视觉测试"、"实走录屏"、"验收归档"、"create visual test"
 
 > 一条不可分的流水线:**标准定义测什么/怎么截/怎么命名 → 模拟人类浏览器取证 → 证据落 CDS 验收中心出直达深链**。
 > 主纲在此,完整规则按需加载(见下"按需文件")。规则 SSOT 先读仓库 `doc/`,外部技能包才读 `references/rules/`;`reference/standard-v2.md` 是执行协议和准入下限,同样必读。
@@ -469,7 +469,9 @@ python3 $SKILL/scripts/archive_report.py --config $SKILL/acceptance.config.json 
 | `../acceptance-test-design/scripts/daily_scope.py` | 每日范围盘点:目标日期 commit、模块、高风险标签、open PR、未发布分支;输出 JSON/Markdown | 每日/昨日自动验收第一步 |
 | `templates/zz-report.md` | **默认** ZZ 照做风骨架(全大标题 + 一句话一步 + `{{IMG:}}` 逐步配图) | 写报告时(首选) |
 | `templates/report-template.md` | 旧版九段骨架(速览卡 + 九段 + 用例表 + `{{EVIDENCE}}` 集中证据) | 要集中证据段时 |
-| `scripts/harness.mjs` | 模拟人类浏览器 helper(点击导航/截图/主题 + ZZ 画框 stepClick/stepShot/box，自动生成 `0..1` `marks`) | 写 driver 时 |
+| `scripts/harness.mjs` | 模拟人类浏览器 helper(点击导航/截图/主题 + ZZ 画框 stepClick/stepShot/box，自动生成 `0..1` `marks`，`holdStatic` 静止豁免与 `sceneSwitch` 跨系统/场景切换登记) | 写 driver 时 |
+| `scripts/prepare_video.py` | 录屏自动剥离首段白屏、`freezedetect` 裁去超 1 秒静止帧、1:1 原生分辨率 `CRF 20 + tune stillimage` 无呼吸闪烁转码及章节/跨系统提示时间轴重映射 | 录屏转码时(由 harness 自动调用) |
+| `scripts/design_ledger_view.py` | HTML 报告视频下方 1:1 像素级对齐 CDS《设计》验收账本视图(`dc-workspace` 总览/冒烟/对照图/历史易错/流程分组与行内双栏证据对照 + 500ms 场景切换悬浮提示) | 报告渲染时(由 archive_report 调用) |
 | `scripts/annotate.mjs` | 通用「框选重点」工具:一条命令对任意页面按 selector/坐标画框+标签再截图(--login/--mobile/--click/--marks-out) | 发任何指向性截图前(§B2 硬要求) |
 | `scripts/design-acceptance.mjs` | Node 侧设计验收任务解析与 `marks` 归一化(`--task-id`/`--design`/`--run`、`cdscli` 租约领取与 commit 核对) | 联动 CDS 设计验收任务时 |
 | `scripts/design_acceptance_bridge.py` | Python 侧 `AcceptanceEvidence` 构建、`0..1` `marks` 校验、`acceptance result` 回填与 `bind-report` 串联 | 维护回填或独立测试时 |

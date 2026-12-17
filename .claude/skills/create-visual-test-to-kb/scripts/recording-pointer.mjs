@@ -203,6 +203,10 @@ export async function installRecordingPointer(context, { touch = false } = {}) {
       repaint();
     }
 
+    window.__setRecordingPointerHidden = (hidden) => {
+      if (canvas) canvas.style.opacity = hidden ? '0' : '1';
+    };
+
     window.addEventListener('pointermove', (event) => mark(event, false), { capture: true, passive: true });
     window.addEventListener('pointerdown', (event) => mark(event, true), { capture: true, passive: true });
     window.addEventListener('pointerout', (event) => {

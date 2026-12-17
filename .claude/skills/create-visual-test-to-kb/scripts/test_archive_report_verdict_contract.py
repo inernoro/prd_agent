@@ -1141,6 +1141,66 @@ class VideoAttachmentTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "超过 5 MiB"):
                 archive_report.read_video_attachment(path)
 
+    def test_design_ledger_alignment_and_500ms_cross_system_toast(self):
+        manifest = [
+            {
+                "name": "01-open-cds",
+                "caption": "步骤 1 · 打开 CDS 设计工作区检索目标稿件",
+                "annotated": True,
+                "pageOrigin": "https://cds.miduo.org",
+                "pagePath": "/design",
+                "testType": "冒烟",
+            },
+            {
+                "name": "02-cross-map",
+                "caption": "步骤 2 · 跨系统进入 MAP 平台核对验收知识库同步结果",
+                "annotated": True,
+                "pageOrigin": "https://map.miduo.org",
+                "pagePath": "/library",
+                "testType": "功能",
+            },
+            {
+                "name": "03-mobile-view",
+                "caption": "步骤 3 · 独立触控移动端核对响应式版式",
+                "annotated": True,
+                "isMobile": True,
+                "viewportClass": "mobile",
+                "testType": "视觉",
+            },
+        ]
+        parts = [
+            archive_report._with_figure_anchor("01-open-cds", "![01](https://assets.example.test/01.png)"),
+            archive_report._with_figure_anchor("02-cross-map", "![02](https://assets.example.test/02.png)"),
+            archive_report._with_figure_anchor("03-mobile-view", "![03](https://assets.example.test/03.png)"),
+        ]
+        md = "## 步骤 1\n\n" + "\n\n## 步骤 2\n\n".join(parts[:2]) + "\n\n## 步骤 3\n\n" + parts[2]
+        html_out = archive_report.build_interactive_html(
+            "跨系统对齐验证",
+            "pass",
+            md,
+            manifest,
+            figure_srcs={
+                "fig-01-open-cds": "https://assets.example.test/01.png",
+                "fig-02-cross-map": "https://assets.example.test/02.png",
+                "fig-03-mobile-view": "https://assets.example.test/03.png",
+            },
+            video_src="data:video/mp4;base64,AAAAGGZ0eXBtcDQyAAAAAG1wNDI=",
+            video_chapters=[
+                {"name": "01-open-cds", "label": "步骤 1", "timeSec": 1.2},
+                {"name": "02-cross-map", "label": "步骤 2", "timeSec": 4.8},
+            ],
+        )
+        # 1) 视频无 loop 循环闪白，且带 ~500ms (540ms) 跨系统场景切换悬浮提示
+        video_tag = html_out.split("<video ", 1)[1].split(">", 1)[0]
+        self.assertNotIn(" loop ", f" {video_tag} ")
+        self.assertIn("data-vw-scene-toast", html_out)
+        self.assertIn("MAP 平台", html_out)
+        self.assertIn("540", html_out)
+        # 2) 视频下方紧接 1:1 对齐《设计》验收页签的 .dc-workspace 账本，原始台账折叠在底部 .dc-rest
+        self.assertLess(html_out.index("data-design-ledger"), html_out.index("data-raw-dossier"))
+        for token in ("一共 3 项检查", "列检查项", "易错清单", 'data-dc-way="overview"', 'data-dc-by="way"', "怎么查的"):
+            self.assertIn(token, html_out)
+
 
 if __name__ == "__main__":
     unittest.main()

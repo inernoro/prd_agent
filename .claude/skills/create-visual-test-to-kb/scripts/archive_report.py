@@ -33,6 +33,7 @@ _SCRIPT_DIR = str(Path(__file__).resolve().parent)
 if _SCRIPT_DIR not in sys.path:
     sys.path.insert(0, _SCRIPT_DIR)
 import design_acceptance_bridge as _design_bridge
+import design_ledger_view as _ledger_view
 
 LOCAL_DEFAULT_OUT_DIR = "/tmp/map-acceptance-local"
 REPORT_KINDS = (
@@ -2670,6 +2671,7 @@ def build_interactive_html(
     video_note="",
     video_chapters=None,
     video_fallback_note="",
+    video_scene_switches=None,
 ):
     """交互式验收 HTML（模板契约 interactive-html-v2 不变，首屏是结论加一张大图）。
 
@@ -2831,14 +2833,16 @@ def build_interactive_html(
             '<button type="button" data-vw-collapse>收起</button>'
             '</div></div>'
             '<div class="vw-vmedia">'
-            f'<video data-acceptance-video aria-labelledby="acceptance-video-title" autoplay muted loop playsinline controls preload="metadata"{poster_attr} src="{html.escape(video_src, quote=True)}"></video>'
+            f'<video data-acceptance-video aria-labelledby="acceptance-video-title" autoplay muted playsinline controls preload="metadata"{poster_attr} src="{html.escape(video_src, quote=True)}"></video>'
+            '<div class="vw-scene-toast" data-vw-scene-toast data-cross="true" aria-live="polite">'
+            '<span class="vw-scene-kind" data-vw-scene-kind></span><strong data-vw-scene-text></strong></div>'
             '</div>'
             f'{chapters_html}'
             '</div></div>'
         )
         shots_drawer = (
             f'<details class="vw-shot-details" data-vw-shot-details>'
-            f'<summary><span>关键帧标注截图核查（共 {len(stage_shots)} 张，点击右侧缩略图自动展开）</span></summary>'
+            f'<summary><span>关键帧标注截图快速切换（共 {len(stage_shots)} 张）</span></summary>'
             f'{shot_inner_html}</details>'
             if shot_inner_html else ""
         )
@@ -3170,6 +3174,23 @@ def build_interactive_html(
         [PLAIN_SUMMARY_SECTION, "操作入口", "验收地址与操作入口", "验收地址", "执行覆盖账本", "昨日工作总结", "缺陷清单"],
         ensure_ascii=False,
     )
+    merged_scene_switches = _ledger_view.build_scene_switches(manifest, video_chapters, video_scene_switches)
+    scene_switches_json = json.dumps(merged_scene_switches, ensure_ascii=False)
+    design_ledger_html = _ledger_view.build_design_ledger_html(
+        title=title,
+        verdict=verdict,
+        markdown_content=render_markdown,
+        manifest=manifest or [],
+        figure_srcs=figure_srcs,
+        video_chapters=video_chapters,
+        report_time=report_time,
+        problem_items=problem_items,
+        figure_key_fn=_figure_key,
+        figure_anchor_fn=_figure_anchor,
+        evidence_caption_fn=_evidence_caption,
+    )
+    ledger_css = _ledger_view.DESIGN_LEDGER_CSS
+    ledger_js = _ledger_view.DESIGN_LEDGER_JS
     result = f"""<!doctype html>
 <!-- map-acceptance-template: interactive-html-v2 -->
 <html lang="zh-CN" data-template="map-acceptance-interactive-html-v2" data-skin="picture-first">
@@ -3178,7 +3199,8 @@ def build_interactive_html(
 <meta name="viewport" content="width=device-width,initial-scale=1"/>
 <meta name="map-acceptance-template" content="interactive-html-v2"/>
 <title>{html.escape(title)}</title>
-<style>{_REPORT_CSS}</style>
+<style>{_REPORT_CSS}
+{ledger_css}</style>
 </head>
 <body data-view="{default_view}">
 <div class="layout">
@@ -3197,25 +3219,31 @@ def build_interactive_html(
 </aside>
 <main>
   <header class="hero">
-    <div class="hero-top"><span class="badge {verdict_class}">{html.escape(verdict_cn)}</span><span class="hero-kind">{report_kind_name}<small class="edition-version">{html.escape(report_version)}</small></span>{report_time_html}{view_switch_html}</div>
+    <div class="hero-top"><span class="badge {verdict_class}">{html.escape(verdict_cn)}</span><span class="hero-kind">{report_kind_name}<small class="edition-version">{html.escape(report_version)}</small></span>{report_time_html}<button class="theme-toggle" type="button" data-theme-toggle>切换深浅色</button>{view_switch_html}</div>
     <h1 class="title">{html.escape(title)}</h1>
     {lead_html}
     <div class="metric-grid">{summary_html}</div>
   </header>
   {viewer_html}
   {video_html}
-  {reviewer_focus_html}
-  {problem_html}
-  <div class="toolbar">
-    <input id="reportFilter" placeholder="筛选表格、缺陷、模块或图号"/>
-    <button data-filter="all" class="active">全部</button>
-    <button data-filter="fail">未通过/P0</button>
-    <button data-filter="risk">有缺陷/P1</button>
-    <button data-filter="gap">未覆盖</button>
-    <span class="filter-count" id="filterCount"></span>
-  </div>
-  <article id="reportBody">{body_html}</article>
-  <section id="evidence-gallery" class="evidence-gallery-wrap"><h2>全部截图</h2><div class="evidence-gallery">{gallery_html}</div></section>
+  {design_ledger_html}
+  <details class="dc-rest" data-raw-dossier>
+    <summary>部署、验收环境与原始书面台账</summary>
+    <div class="dc-rest-body">
+      {reviewer_focus_html}
+      {problem_html}
+      <div class="toolbar">
+        <input id="reportFilter" placeholder="筛选表格、缺陷、模块或图号"/>
+        <button data-filter="all" class="active">全部</button>
+        <button data-filter="fail">未通过/P0</button>
+        <button data-filter="risk">有缺陷/P1</button>
+        <button data-filter="gap">未覆盖</button>
+        <span class="filter-count" id="filterCount"></span>
+      </div>
+      <article id="reportBody">{body_html}</article>
+      <section id="evidence-gallery" class="evidence-gallery-wrap"><h2>全部截图</h2><div class="evidence-gallery">{gallery_html}</div></section>
+    </div>
+  </details>
   <footer class="colophon">{report_kind_name}<small class="edition-version">{html.escape(report_version)}</small> · 截图 {evidence_count} 张 · 归档于 CDS 验收中心</footer>
 </main>
 </div>
@@ -3458,6 +3486,8 @@ def build_interactive_html(
   function jumpToTarget(hash){{
     var t=targetForHash(hash);
     if(!t) return;
+    var pd=t.closest&&t.closest('details');
+    while(pd){{pd.open=true;pd=pd.parentElement&&pd.parentElement.closest&&pd.parentElement.closest('details');}}
     expandSectionForTarget(t);
     var scroll=function(){{
       t.scrollIntoView({{block:'start'}});
@@ -3572,6 +3602,28 @@ def build_interactive_html(
       var pinBtn=videoShell.querySelector('[data-vw-pin]');
       var topBtn=videoShell.querySelector('[data-vw-top]');
       var collapseBtn=videoShell.querySelector('[data-vw-collapse]');
+      var sceneToast=videoShell.querySelector('[data-vw-scene-toast]');
+      var sceneKind=videoShell.querySelector('[data-vw-scene-kind]');
+      var sceneText=videoShell.querySelector('[data-vw-scene-text]');
+      var sceneSwitches={scene_switches_json};
+      var sceneToastTimer=0;
+      var lastVideoTime=0;
+      function flashSceneToast(sw){{
+        if(!sceneToast||!sw) return;
+        sceneToast.setAttribute('data-cross',sw.crossSystem?'true':'false');
+        if(sceneKind) sceneKind.textContent=sw.crossSystem?'跨系统切换':'切换场景';
+        if(sceneText) sceneText.textContent=(sw.system?sw.system+' · ':'')+sw.pageTitle;
+        sceneToast.classList.add('is-visible');
+        if(sceneToastTimer) clearTimeout(sceneToastTimer);
+        sceneToastTimer=setTimeout(function(){{sceneToast.classList.remove('is-visible');}},540);
+      }}
+      function checkSceneSwitchOnSeek(sec){{
+        for(var k=sceneSwitches.length-1;k>=0;k-=1){{
+          var sw=sceneSwitches[k];
+          var st=sw.timeSec||0;
+          if(sec+0.4>=st&&sec-st<=2.4){{flashSceneToast(sw);break;}}
+        }}
+      }}
       rateBtns.forEach(function(btn){{
         btn.addEventListener('click',function(){{
           var r=parseFloat(btn.getAttribute('data-vw-rate')||'1')||1;
@@ -3582,15 +3634,25 @@ def build_interactive_html(
       chapterBtns.forEach(function(btn){{
         btn.addEventListener('click',function(){{
           var sec=parseFloat(btn.getAttribute('data-vw-seek')||'0')||0;
+          lastVideoTime=sec;
           try{{accVideo.currentTime=sec;}}catch(err){{}}
+          checkSceneSwitchOnSeek(sec);
           var p=accVideo.play();
           if(p&&p.catch) p.catch(function(){{}});
           chapterBtns.forEach(function(b){{b.classList.toggle('is-active',b===btn);}});
         }});
       }});
       accVideo.addEventListener('timeupdate',function(){{
-        if(!chapterBtns.length) return;
         var t=accVideo.currentTime||0;
+        if(sceneSwitches.length&&t>=lastVideoTime&&t-lastVideoTime<1.8){{
+          for(var sIdx=0;sIdx<sceneSwitches.length;sIdx+=1){{
+            var sw=sceneSwitches[sIdx];
+            var stSec=sw.timeSec||0;
+            if(lastVideoTime<stSec&&t>=stSec){{flashSceneToast(sw);break;}}
+          }}
+        }}
+        lastVideoTime=t;
+        if(!chapterBtns.length) return;
         var activeIdx=0;
         for(var i=0;i<chapterBtns.length;i+=1){{
           var st=parseFloat(chapterBtns[i].getAttribute('data-vw-seek')||'0')||0;
@@ -3602,8 +3664,8 @@ def build_interactive_html(
         if(!mainEl) return;
         var mr=mainEl.getBoundingClientRect();
         if(window.innerWidth>980){{
-          videoShell.style.setProperty('--vw-pin-left',Math.max(0,Math.round(mr.left+32))+'px');
-          videoShell.style.setProperty('--vw-pin-width',Math.max(320,Math.round(mr.width-52))+'px');
+          videoShell.style.setProperty('--vw-pin-left',Math.max(0,Math.round(mr.left+24))+'px');
+          videoShell.style.setProperty('--vw-pin-width',Math.max(320,Math.round(mr.width-48))+'px');
         }}else{{
           videoShell.style.removeProperty('--vw-pin-left');
           videoShell.style.removeProperty('--vw-pin-width');
@@ -3728,6 +3790,7 @@ def build_interactive_html(
   if(toTop) toTop.addEventListener('click',function(){{window.scrollTo({{top:0,behavior:'smooth'}});}});
   window.addEventListener('scroll',syncReadingState,{{passive:true}});
   syncReadingState();
+{ledger_js}
   if(location.hash){{setTimeout(function(){{jumpToTarget(location.hash);}},50);}}
 }})();
 </script>
@@ -3913,6 +3976,34 @@ def resolve_visual_video_bundle(a, manifest_path, execution_mode, fmt):
     return "", "", [], fallback_reason
 
 
+def resolve_visual_scene_switches(a, manifest_path):
+    if getattr(a, "no_video", False):
+        return []
+    candidates = []
+    if getattr(a, "video", None):
+        candidates.append(Path(a.video).with_suffix(".meta.json"))
+    mdir = Path(manifest_path).resolve().parent
+    candidates.append(mdir / "walkthrough.meta.json")
+    status_file = mdir / "video-status.json"
+    if status_file.is_file():
+        try:
+            st = json.loads(status_file.read_text(encoding="utf-8"))
+            meta = st.get("meta")
+            if isinstance(meta, dict) and isinstance(meta.get("sceneSwitches"), list):
+                return meta["sceneSwitches"]
+        except Exception:
+            pass
+    for meta_file in candidates:
+        if meta_file.is_file():
+            try:
+                meta = json.loads(meta_file.read_text(encoding="utf-8"))
+                if isinstance(meta, dict) and isinstance(meta.get("sceneSwitches"), list):
+                    return meta["sceneSwitches"]
+            except Exception:
+                pass
+    return []
+
+
 def _cds_base():
     host = os.environ.get("CDS_HOST", "").strip().rstrip("/")
     if not host:
@@ -4017,6 +4108,7 @@ def run_cds(
     video_note="",
     video_chapters=None,
     video_fallback_note="",
+    video_scene_switches=None,
     design_ctx=None,
     cds_runner=None,
     observations=None,
@@ -4077,6 +4169,7 @@ def run_cds(
         video_note=video_note or getattr(a, "video_note", ""),
         video_chapters=video_chapters,
         video_fallback_note=video_fallback_note,
+        video_scene_switches=video_scene_switches,
     ) if fmt == "html" else content_md
     size = len(content.encode("utf-8"))
     if size > CDS_REPORT_CAP:
@@ -4173,6 +4266,7 @@ def run_local(
     video_note="",
     video_chapters=None,
     video_fallback_note="",
+    video_scene_switches=None,
 ):
     out_dir = cfg["report"].get("localOutDir") or LOCAL_DEFAULT_OUT_DIR
     os.makedirs(out_dir, exist_ok=True)
@@ -4202,6 +4296,7 @@ def run_local(
         video_note=video_note,
         video_chapters=video_chapters,
         video_fallback_note=video_fallback_note,
+        video_scene_switches=video_scene_switches,
     ) if fmt == "html" else content_md
     ext = "html" if fmt == "html" else "md"
     report_path = os.path.join(out_dir, f"{report_id}.{ext}")
@@ -5157,6 +5252,7 @@ def main():
         video_src, resolved_video_note, video_chapters, video_fallback_note = resolve_visual_video_bundle(
             a, a.manifest, execution_mode, active_fmt
         )
+        video_scene_switches = resolve_visual_scene_switches(a, a.manifest)
     except (OSError, ValueError) as error:
         ap.error(str(error))
     now = datetime.datetime.now().astimezone()
@@ -5202,6 +5298,7 @@ def main():
                 video_note=resolved_video_note,
                 video_chapters=video_chapters,
                 video_fallback_note=video_fallback_note,
+                video_scene_switches=video_scene_switches,
             )
             return
         if a.task_id or a.design:

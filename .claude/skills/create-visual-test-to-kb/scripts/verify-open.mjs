@@ -159,6 +159,8 @@ async function auditEvidenceCards(frame) {
   try {
     if (cardCount !== figureCount) throw new Error(`卡片 ${cardCount} 张，正文图 ${figureCount} 张`);
     if (!cardCount) return { expected: 0, checked, errors: [] };
+    const rawDossier = frame.locator('details[data-raw-dossier]');
+    if (await rawDossier.count()) await rawDossier.evaluate((el) => { el.open = true; });
     const fullView = frame.locator('button[data-view-mode="full"]');
     if (await fullView.isVisible()) await fullView.click({ timeout: 5000 });
     const all = frame.locator('button[data-filter="all"]');
