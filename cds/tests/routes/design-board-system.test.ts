@@ -13,6 +13,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createDesignWorkspaceRouter, normalizedDesignPath } from '../../src/routes/design-workspace.js';
+import { designProjectKeyOwnerUserId } from '../../src/services/engineering-planning-access.js';
 import { projectKeyAllowsRequest, resolveApiLabel } from '../../src/server.js';
 import { DesignBoardService, InMemoryBoardRevisionStore, type DesignBoardCommit } from '../../src/services/design-board.js';
 import { crc32 } from '../../src/utils/zip.js';
@@ -1966,7 +1967,31 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
   }, 30_000);
 
   it('runs newcomer CLI full chain (frameworks -> template -> validate -> create personal board -> upload html/dc.html/zip -> download 6 formats -> visibility team) without design-publish permission', async () => {
-    // Simulate a standard project-key Agent actor WITHOUT designAccess='publish' (only 'read' on design workspace, issued by u-lin)
+    // Verify designProjectKeyOwnerUserId uses verified issuedByAccountId / notificationHandoff.accountId (NOT createdBy/claimedBy display labels)
+    expect(
+      designProjectKeyOwnerUserId({
+        id: 'k1',
+        label: 'Key 1',
+        hash: 'h',
+        scope: 'rw',
+        createdAt: '2026-12-17T00:00:00Z',
+        createdBy: 'github-login-not-account-id',
+        claimedBy: 'operator-login-not-account-id',
+        issuedByAccountId: 'u-lin',
+      }),
+    ).toBe('u-lin');
+    expect(
+      designProjectKeyOwnerUserId({
+        id: 'k2',
+        label: 'Key 2',
+        hash: 'h',
+        scope: 'rw',
+        createdAt: '2026-12-17T00:00:00Z',
+        createdBy: 'github-login-not-account-id',
+      }),
+    ).toBeUndefined();
+
+    // Simulate a standard project-key Agent actor WITHOUT designAccess='publish' (only 'read' on design workspace, verified issuedByAccountId='u-lin')
     const newcomerAgentActor: DesignActor = {
       kind: 'agent',
       id: 'project-key:newcomer-demo-key',
@@ -2071,6 +2096,10 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
       currentActor = otherWriterActor;
       const colleagueBoards = (await (await fetch(`${api}/boards`)).json()).boards as DesignBoardEntry[];
       expect(colleagueBoards).toEqual([]);
+      currentActor = stewardActor;
+      const stewardBoards = (await (await fetch(`${api}/boards`)).json()).boards as DesignBoardEntry[];
+      expect(stewardBoards).toHaveLength(1);
+      expect(stewardBoards[0].title).toBe('无归属旧版智能体草稿');
       currentActor = newcomerAgentActor;
 
       // 5. Upload frame 1a (.html) with structured sticky note

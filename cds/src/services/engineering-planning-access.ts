@@ -5,6 +5,7 @@ import type { StateService } from './state.js';
 import { canHumanAccessProject } from './human-project-access.js';
 import { isAuthenticatedHuman } from './human-auth.js';
 import { dtsCredentialAllowed } from './dts-access.js';
+import { keyNotificationRecipient } from './key-notification-routing.js';
 import type { DesignAuthor } from '../shared/design-workspace.js';
 import type { AgentKey } from '../types.js';
 
@@ -12,6 +13,11 @@ export function designProjectKeyAuthor(credential: AgentKey): DesignAuthor {
   const kind = credential.designAccess === 'publish' ? 'design-agent'
     : credential.designAccess === 'feedback' ? 'impl-agent' : 'agent';
   return { id: credential.principalId ?? `project-key:${credential.designPublisherKeyId ?? credential.id}`, label: credential.label, kind };
+}
+
+export function designProjectKeyOwnerUserId(credential: AgentKey): string | undefined {
+  const recipient = keyNotificationRecipient(credential);
+  return typeof recipient === 'string' && recipient.trim() ? recipient.trim() : undefined;
 }
 
 export function resolveEngineeringPlanningAccess(req: Request, state: StateService, projectId: string,
@@ -33,7 +39,7 @@ export function resolveEngineeringPlanningAccess(req: Request, state: StateServi
     if (!credential) return null;
     const designAuthor = workspace === 'design' ? designProjectKeyAuthor(credential) : undefined;
     const designRole = designAuthor?.kind === 'design-agent' || designAuthor?.kind === 'impl-agent' ? designAuthor.kind : undefined;
-    const keyOwnerId = (credential.claimedBy || credential.createdBy || '').trim() || undefined;
+    const keyOwnerId = designProjectKeyOwnerUserId(credential);
     const identity = { kind: 'agent' as const, id: designAuthor?.id ?? credential.principalId ?? `project-key:${credential.id}`,
       label: credential.label, ...(designRole ? { designRole } : {}), ...(keyOwnerId ? { ownerUserId: keyOwnerId } : {}) };
     if (project.agentKeyCollaboration) {
