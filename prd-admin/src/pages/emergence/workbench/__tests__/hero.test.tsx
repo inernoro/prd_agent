@@ -32,7 +32,7 @@ beforeEach(() => {
   HTMLCanvasElement.prototype.getContext = ((kind: string) => kind === 'webgl2' ? { RENDERER: 1, getExtension: () => null, getParameter: () => 'ANGLE (NVIDIA GeForce RTX 4060)' } : null) as never;
   Range.prototype.getBoundingClientRect = () => new DOMRect();
   reduced = false; scene.webgl = true; localStorage.clear();
-  scene.create.mockReset().mockImplementation((h: { canvas: HTMLCanvasElement }) => ({ canvas: h.canvas, lines: vi.fn(), typed: vi.fn(), pointer: vi.fn(), press: vi.fn(), launch: vi.fn(), land: vi.fn(), redraw: vi.fn(), dispose: vi.fn() }));
+  scene.create.mockReset().mockImplementation((h: { canvas: HTMLCanvasElement }) => ({ canvas: h.canvas, lines: vi.fn(), typed: vi.fn(), pointer: vi.fn(), press: vi.fn(), bloom: vi.fn(), launch: vi.fn(), land: vi.fn(), redraw: vi.fn(), dispose: vi.fn() }));
   api.trees.mockResolvedValue({ success: true, data: { total: 0, items: [] } }); api.material.mockReset();
   useWorkbench.setState(untouched, true);
   host = document.body.appendChild(document.createElement('div')); root = createRoot(host);
@@ -102,6 +102,18 @@ it('系统减少动态：先是静帧，点「播放动效」就动，记在这�
   expect(document.querySelector('[data-testid=play-motion]')).toBeNull();
   await act(async () => root.render(null)); await show();
   expect(given().still, '再来一次不用再点').toBe(false);
+});
+it('点星核只展开和收回星尘，草稿不变，不会开始涌现', async () => {
+  await show();
+  await act(async () => { given().onFirstFrame(); useWorkbench.getState().patch({ draft: '怎么写？' }); });
+  const star = home().querySelector<HTMLButtonElement>('.emw-orbit')!;
+  await act(async () => star.click());
+  expect(made().bloom).toHaveBeenLastCalledWith(true);
+  expect(star.getAttribute('aria-pressed')).toBe('true');
+  await act(async () => star.click());
+  expect(made().bloom).toHaveBeenLastCalledWith(false);
+  expect(made().launch).not.toHaveBeenCalledWith(true);
+  expect(useWorkbench.getState().draft).toBe('怎么写？');
 });
 it('离开首页就释放，画布也拿走', async () => {
   await show();

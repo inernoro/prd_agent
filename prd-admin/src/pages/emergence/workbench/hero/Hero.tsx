@@ -4,6 +4,7 @@
  */
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MutableRefObject } from 'react';
 import { Play } from 'lucide-react';
+import { createPortal } from 'react-dom';
 import stillDesk from '@/assets/emergence/river.webp';
 import stillPhone from '@/assets/emergence/river-phone.webp';
 import { useWorkbench } from '../store';
@@ -71,6 +72,8 @@ export function Hero({ phone, lines, fed, held, flying, flight, onLive, onLanded
   const root = useRef<HTMLDivElement>(null), layout = useRef<Layout>(), scene = useRef<Scene>();
   const still = useStill();
   const [ready, setReady] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const drag = useRef<{ id: number; x: number; moved: boolean }>();
   const now = useRef({ lines, fed, held, flying, onLive, onLanded });
   now.current = { lines, fed, held, flying, onLive, onLanded };
 
@@ -139,6 +142,10 @@ export function Hero({ phone, lines, fed, held, flying, flight, onLive, onLanded
 
   useEffect(() => { scene.current?.lines(lines, fed); }, [lines, fed]);
   useEffect(() => { scene.current?.press(held); }, [held]);
+  useEffect(() => {
+    if (expanded && (flying || held || !ready || still)) setExpanded(false);
+    if (ready && !still) scene.current?.bloom(expanded && !flying && !held);
+  }, [expanded, ready, still, held, flying]);
   useLayoutEffect(() => {
     if (!scene.current) return;
     if (flying) { flight.current = { at: 0, place: strips => scene.current?.land(glyphsOf(strips, root.current!.getBoundingClientRect())) }; }
@@ -149,7 +156,29 @@ export function Hero({ phone, lines, fed, held, flying, flight, onLive, onLanded
     return () => window.clearTimeout(late);
   }, [flying, flight]);
 
+  /* 放在滚动层里，手指从星核上起滑也能浏览最近记录。此按钮绝不发起生成。 */
+  const home = ready && !still && !flying ? pageOf()?.querySelector('.emw-home') : null;
   return <>
+    {home && createPortal(<button type="button" className="emw-orbit" aria-label="展开星尘" aria-pressed={expanded}
+      disabled={held} title={expanded ? '收回星尘' : '展开星尘'}
+      onPointerDown={e => {
+        if (!e.isPrimary || e.button !== 0) return;
+        drag.current = { id: e.pointerId, x: e.clientX, moved: false };
+        e.currentTarget.setPointerCapture(e.pointerId);
+      }}
+      onPointerMove={e => {
+        const active = drag.current;
+        if (!active || active.id !== e.pointerId || !e.currentTarget.hasPointerCapture(e.pointerId)) return;
+        active.moved ||= Math.abs(e.clientX - active.x) > 6;
+        if (e.pointerType === 'touch' && active.moved && root.current) {
+          const box = root.current.getBoundingClientRect();
+          scene.current?.pointer(e.clientX - box.left, e.clientY - box.top, true);
+        }
+      }}
+      onLostPointerCapture={e => { if (e.pointerType === 'touch') scene.current?.pointer(0, 0, false); }}
+      onKeyDown={e => { if (e.key === 'Escape') setExpanded(false); }}
+      onClick={e => { if (!e.detail || !drag.current?.moved) setExpanded(value => !value); }}
+    />, home)}
     <div ref={root} className="emw-hero-fx" data-testid="hero-fx" data-ready={ready || undefined} data-still={still || undefined} aria-hidden="true">
       <img src={phone ? stillPhone : stillDesk} alt="" style={{ '--span': SPAN } as CSSProperties} />
     </div>

@@ -64,6 +64,7 @@
 .emw[data-held] :is(.emw-hero > div:first-child, .emw-recent) { opacity: .3; }
 /* 主视觉：画布铺满整页，画在内容后面。画出第一帧之前、没有 WebGL 时，是核那儿的一张静态图 */
 .emw-hero-fx { position: absolute; z-index: -1; inset: 0; overflow: hidden; pointer-events: none; }
+.emw .emw-orbit { position: absolute; left: var(--cx); top: var(--cy); translate: -50% -50%; width: calc(2 * var(--cr)); aspect-ratio: 1; border-radius: 50%; touch-action: pan-y pinch-zoom; }
 .emw-hero-fx > img { position: absolute; left: var(--cx); top: var(--cy); width: calc(var(--cr) * 2 * var(--span)); max-width: none; aspect-ratio: 1; translate: -50% -50%; -webkit-mask: radial-gradient(closest-side, black 62%, transparent 100%); mask: radial-gradient(closest-side, black 62%, transparent 100%); }
 .emw-hero-fx > canvas { position: absolute; left: 0; top: 0; opacity: 0; transition: opacity .5s ease-out; } .emw-hero-fx[data-ready] > canvas { opacity: 1; }
 /* 首页往下滑，主视觉和它上面的按钮跟着走，不压在文字上 */
