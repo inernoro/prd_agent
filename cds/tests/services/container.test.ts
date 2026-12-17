@@ -1,3 +1,4 @@
+import { healPreviewService, inspectOwnedRuntime, observeRuntime } from '../../src/services/preview-healing.js';
 import { saveBranchStop } from '../../src/services/docker-lifecycle-state.js';
 import { isRemoteExecutorOwned } from '../../src/services/executor-ownership.js';
 import {unitBindMountInspector} from '../helpers/storage-bind-fixture.js';
@@ -1314,18 +1315,25 @@ describe('ContainerService', () => {
       const body = source.slice(source.indexOf('  async function runAutoRestartTick()'), source.indexOf('  // 孤儿容器收割器的 timer'));
       const script = ts.transpileModule(body, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None } }).outputText;
       let cid = 'a'.repeat(64), now = 1_000_000;
-      const svc = { profileId: 'api', containerName: 'same-name', status: 'running' };
-      const exec = vi.fn(async (_command: string) => ({ exitCode: 1, stdout: '', stderr: 'failed' }));
-      let executorId: string | undefined;
+      const svc = { profileId: 'api', containerId: cid, containerName: 'same-name', status: 'running' };
+      const branch = { id: 'b', projectId: 'p', branch: 'b', status: 'running', executorId: undefined as string | undefined, services: { api: svc } };
+      const finishedAt = new Date(100).toISOString();
+      const start = vi.fn(async (_command: string) => ({ exitCode: 1, stdout: '', stderr: 'failed' }));
+      const exec = (command: string) => command.startsWith('docker inspect ')
+        ? Promise.resolve({ exitCode: 0, stdout: [cid,'/same-name','exited',1,false,finishedAt,true,'app','instance','p','b','api'].join('|') })
+        : start(command);
       const save = vi.fn();
       const deps = {
-        config: { mode: 'scheduler' }, isRemoteExecutorOwned, saveBranchStop,
-        restartAttempts: new Map(), lastSuccessfulStartMs: new Map(), SOFT_FAIL_WINDOW_MS: 60_000,
-        stateService: { getAllBranches: () => [{ id: 'b', projectId: 'p', branch: 'b', executorId, services: { api: svc } }], getInfraServices: () => [],
-          save, incrementBranchStat() {}, appendActivityLog() {} },
-        containerService: { discoverAppContainers: async () => new Map([['b/api', { containerName: 'same-name', containerId: cid, running: false }]]),
+        config: { mode: 'scheduler' }, isRemoteExecutorOwned, saveBranchStop, healPreviewService, observeRuntime, inspectOwnedRuntime,
+        computeCdsInstanceId: () => 'instance', nowIso: () => new Date(now).toISOString(), shutdownInProgress: false, isSelfUpdateDraining: () => false,
+        branchEvents: { emitEvent: vi.fn() }, branchOperationCoordinator: { getActiveOperations: () => [] },
+        reconcileBranchStatusFromServices: vi.fn(), restartAttempts: new Map(), lastSuccessfulStartMs: new Map(), SOFT_FAIL_WINDOW_MS: 60_000,
+        stateService: { getAllBranches: () => [branch], getBranch: () => branch, getProject: () => ({}), getBuildProfilesForProject: () => [{id: 'api'}],
+          getInfraServices: () => [], flush: async () => {}, save, incrementBranchStat() {}, appendActivityLog() {} },
+        containerService: { discoverAppContainersWithStatus: async () => ({ok: true, containers: new Map([['b/api',
+          { containerName: 'same-name', containerId: cid, running: false, exitCode: 1, oomKilled: false, finishedAt }]])}),
           discoverInfraContainers: async () => new Map() },
-        shell: { exec }, activeServerEventLogStore: undefined, archiveBranchContainerLogs: async () => {},
+        shell: { exec, execOwnedOperation: exec }, activeServerEventLogStore: undefined, archiveBranchContainerLogs: async () => {},
         beginBackgroundBranchOperation: () => ({ operationId: 'op', assertCurrent() {}, request: {} }),
         completeBackgroundBranchOperation() {},
       };
@@ -1333,18 +1341,20 @@ describe('ContainerService', () => {
       const clock = vi.spyOn(Date, 'now').mockImplementation(() => now);
       try {
         for (let i = 0; i < 3; i++) { await tick(); now += 1_000_000; }
-        expect(exec).toHaveBeenCalledTimes(3);
+        expect(start).toHaveBeenCalledTimes(3);
         cid = 'b'.repeat(64); await tick();
-        expect(exec).toHaveBeenCalledTimes(4);
-        expect(exec.mock.calls[3][0]).toBe(`docker start ${cid}`);
+        expect(start).toHaveBeenCalledTimes(3); // discovery alone cannot grant ownership
+        svc.containerId = cid; svc.status = 'running'; await tick();
+        expect(start).toHaveBeenCalledTimes(4);
+        expect(start.mock.calls[3][0]).toBe(`docker start ${cid}`);
         expect(save).toHaveBeenCalledWith([
           { kind: 'branches', id: 'b' }, { kind: 'projects', id: 'p' }, { kind: 'activityLogs' }, { kind: 'global' },
         ]);
         expect(save.mock.calls.every(([hints]) => hints?.length)).toBe(true);
-        executorId = 'worker-17';
-        cid = 'c'.repeat(64);
+        branch.executorId = 'worker-17';
+        cid = 'c'.repeat(64); svc.containerId = cid; svc.status = 'running';
         await tick();
-        expect(exec).toHaveBeenCalledTimes(4);
+        expect(start).toHaveBeenCalledTimes(4);
         expect(svc.status).toBe('running');
       } finally { clock.mockRestore(); }
     });

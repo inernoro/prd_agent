@@ -4,7 +4,7 @@ import { serveMemberWidget } from './services/member-widget.js';
 import { MemberVersionDispatch, versionDispatchHeader } from './services/member-version-dispatch.js';
 import { lifecycleStopGate } from './services/branch-lifecycle.js';
 import { CodeReviewUserKeys } from './services/code-review-user-keys.js';
-import { createInstanceCatalogRouter } from './routes/instance-catalog.js';
+import { createInstanceCatalogRouter, previewAlternate } from './routes/instance-catalog.js';
 import { internalPendingReplayAuth } from './services/internal-pending-replay-auth.js';
 import express from 'express';
 import { isHostedSitePreviewRequest, omitHostedSitePreviewBody, redactHostedSitePreviewLog, registryCredentialLogPath } from './services/hosted-site-preview-log-policy.js';
@@ -2562,6 +2562,7 @@ export function createServer(deps: ServerDeps): express.Express {
   app.disable('x-powered-by');
   const configuredPublicBaseUrl = process.env.CDS_PUBLIC_BASE_URL?.trim();
   const passkeyOrigin = trustedAuthOrigin(configuredPublicBaseUrl);
+  const memberAlternate = previewAlternate(deps.config.repoRoot, passkeyOrigin?.origin);
   const dashboardPasskeys = process.env.CDS_PASSKEYS_ENABLED === '1';
   const hostedSiteLogin = process.env.CDS_HOSTED_SSO_ENABLED === '1'
     && Boolean(deps.authStore?.oidcArtifacts) && Number(process.versions.node.split('.')[0]) >= 22;
@@ -2897,6 +2898,14 @@ export function createServer(deps: ServerDeps): express.Express {
   //
   const readiness = new ReadinessMonitor(deps.shell);
   app.get('/healthz', async (req, res) => {
+    // Anonymous peer reachability only. This cannot assert branch ownership,
+    // login, or permission to deploy. Never expose the diagnostic body here.
+    if (req.query.probe === 'preview') {
+      const ok = selfMaintenance.isHealthy();
+      res.set({ 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' });
+      res.status(ok ? 200 : 503).json({ ok });
+      return;
+    }
     // ?lightweight=1 跳过所有 shell + fs check,只回最轻的 200 ok,
     // 给监控/forwarder 探活用,避免 docker / fs 调用拖慢心跳。
     if (req.query.lightweight === '1') {
@@ -3657,7 +3666,7 @@ export function createServer(deps: ServerDeps): express.Express {
       void clusterIdentity.authenticate(req, res, caller).then(handled => { if (!handled) next(); }).catch(next);
       return;
     }
-    if (serveMemberWidget(req, res, clusterIdentity, deps.stateService, deploymentRunService, deps.getPublishedRoutes)) return;
+    if (serveMemberWidget(req, res, clusterIdentity, deps.stateService, deploymentRunService, deps.getPublishedRoutes, memberAlternate)) return;
     // Only a replay matched by the process-local operation gate has already been admitted.
     if (clusterIdentity.getConfig()?.role !== 'member'
       || pendingReplayGate.isTrusted(req)

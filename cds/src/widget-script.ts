@@ -20,6 +20,17 @@ ${selector}[aria-busy="true"]::after {
 const v13IntegrationStyles = `
 ${loginProgressStyles('.cds .cds-login')}
 .cds .cds-login[aria-busy="true"] { width:calc(6em + 2px); padding-inline:0; }
+.cds[data-runtime] :is(.cds-rail,.cds-ci,.cds-fresh,.cds-time,.cds-refresh,.cds-login,[data-recover-login],.cds-account,.cds-account-tip,[data-cds-receipt]),
+.cds[data-stale] :is(.cds-links,.cds-foot,.cds-acts,.cds-mark svg),
+.cds[data-runtime] [data-act], .cds[data-runtime] .cds-foot details:has([data-act]) { display:none!important; }
+.cds:is([data-runtime="stopped"],[data-runtime="paused"],[data-runtime="sleeping"]) { --tone:var(--dim); }
+.cds:is([data-runtime="stopped"],[data-runtime="paused"],[data-runtime="sleeping"]) .cds-entry { animation:none; }
+.cds[data-runtime="stopped"] :is(.cds-alert,.cds-mark svg),
+.cds[data-runtime="paused"] :is(.cds-alert,.cds-mark svg),
+.cds[data-runtime="sleeping"] :is(.cds-alert,.cds-mark svg) { display:none!important; }
+.cds[data-runtime] .cds-sub { grid-column:2/-1; }
+.cds .cds-alternate { display:inline-flex; align-items:center; text-decoration:none; }
+.cds .cds-alternate[hidden] { display:none; }
 .cds-bar { max-width:calc(100vw - 24px); flex-wrap:wrap; }
 .cds[data-h="right"] .cds-bar { justify-content:flex-end; }
 .cds-account-tip {
@@ -380,7 +391,8 @@ ${v13PanelSource}
   var v13LastPush='';
   var v13PushNotice='';
   var v13PushTimer=null;
-  var v13RetryTarget='';
+  var v13RetryTarget='',v13RetryRun='';
+  var alternateConsole=null,peerController=null,peerTimer=null,peerStatus='';
   var v13LogSequence=0;
   var v13LogKey='';
   var v13LastFrame=null;
@@ -561,11 +573,11 @@ ${v13PanelSource}
     if(branchInfoFetchTimer){clearTimeout(branchInfoFetchTimer);branchInfoFetchTimer=null;}
   }
 
-  function queueBranchInfoRefresh(delay){
+  function queueBranchInfoRefresh(delay,watchdog){
     if(branchInfoFetchTimer)clearTimeout(branchInfoFetchTimer);
     branchInfoFetchTimer=setTimeout(function(){
       branchInfoFetchTimer=null;
-      fetchBranchInfo();
+      if(!watchdog||!document.hidden)fetchBranchInfo(watchdog);
     },Math.max(0,delay||0));
   }
 
@@ -718,7 +730,7 @@ ${v13PanelSource}
         if(evt.branch&&evt.branch.id===BRANCH_ID&&'runningCommitSha' in evt.branch){
           liveDeliverySnapshot=evt.branch;
           render();
-        }else if(!Object.keys(patch).length||'githubCommitSha' in patch||'ciImageStatus' in patch||'ciDiagnosis' in patch||'ciTargetSha' in patch||'lastDeployDispatchStatus' in patch){
+        }else if(!Object.keys(patch).length||'githubCommitSha' in patch||'ciImageStatus' in patch||'ciDiagnosis' in patch||'ciTargetSha' in patch||'lastDeployDispatchStatus' in patch||'status' in patch||'services' in patch){
           liveDeliverySnapshot=null;
           queueBranchInfoRefresh(1100);
         }else{
@@ -1027,7 +1039,7 @@ ${v13PanelSource}
   function resumePreview(){
     if(document.visibilityState!=='visible')return;
     recheckSiteSignIn();
-    if(v13VisibleDelivery&&branchConnectionState==='connected')queueBranchInfoRefresh(0);
+    if(v13VisibleDelivery&&branchConnectionState!=='forbidden')queueBranchInfoRefresh(0);
   }
 
   function siteActionLabel(){
@@ -1188,7 +1200,7 @@ ${v13PanelSource}
   }
 
   function signInToPreview(choose){
-    if(loginNavigation)return;
+    if(loginNavigation||branchConnectionState==='forbidden'||branchConnectionState==='unavailable'||branchStreamInterrupted)return;
     var entry=authEntry();
     if(!entry||entry!==siteLoginEntry)return;
     if(entry==='bind'&&projectAccount.state==='ineligible')return;
@@ -1454,6 +1466,33 @@ ${v13PanelSource}
   function getPreviewDelivery(facts,runningSha,runtimeStatus){
     var runTarget=facts.previewDeployment?.commitSha;
     var target=runTarget&&runTarget===facts.githubCommitSha?runTarget:facts.targetCommitSha||facts.ciTargetSha||facts.githubCommitSha;
+    var runtime=facts.previewRuntime;
+    // A stopped runtime cannot be inferred from a missing commit, and a
+    // successful build is never proof that a service is still available.
+    var run=facts.previewDeployment;
+    if(!runtime&&runtimeStatus==='stopping')runtime='stopping';
+    if(!runtime&&runtimeStatus==='idle'&&facts.lastStopSource)runtime='stopped';
+    if(!runtime&&runtimeStatus==='error'&&run?.status==='running')runtime='down';
+    var active=run&&run.commitSha===target&&['pending','queued','preparing','building','starting','verifying'].includes(run.status);
+    var runtimeLabels={
+      paused:['项目已暂停','项目恢复后再启动预览。'],
+      stopped:['服务已停止','需要使用时，请在 CDS 分支页启动预览。'],
+      stopping:['正在停止','等待服务停止，不会自动重新部署。'],
+      sleeping:['已休眠','再次访问时由 CDS 核实能否唤醒。'],
+      missing:['未找到服务','原容器不在当前主机，请在分支页核对运行记录。'],
+      unknown:['运行状态待确认','暂时无法核实服务，正在自动复查。'],
+      recovering:['正在恢复','正在核对原服务和就绪状态，无需重复部署。'],
+      failed:['自动恢复未成功','自动重试已停止，请查看服务日志。'],
+      partial:['部分服务异常','请展开服务日志查看异常服务。'],
+      down:['运行异常','服务未正常运行，正在核对停止原因。']
+    };
+    var critical=['paused','stopping','sleeping','recovering','failed','unknown'].includes(runtime)
+      ||(runtime==='stopped'&&(runtimeStatus==='idle'||runtimeStatus==='stopped'));
+    if(Object.prototype.hasOwnProperty.call(runtimeLabels,runtime)&&(critical||
+        (!active&&run?.status!=='failed'&&run?.status!=='cancelled'&&runtimeStatus!=='building'&&runtimeStatus!=='starting'))){
+      var words=runtimeLabels[runtime];
+      return {phase:'runtime_'+runtime,label:words[0],chip:words[0],tone:'failed',target:target||runningSha||'待确认',message:words[1]};
+    }
     if(!target)return null;
     var ci=facts.ciTargetSha===target?facts.ciImageStatus:'';
     var diagnosis=facts.ciDiagnosis&&facts.ciDiagnosis.targetSha===target?facts.ciDiagnosis:null;
@@ -1523,7 +1562,7 @@ ${v13PanelSource}
     var now=performance.now();
     var changed=v13VisibleDelivery?.phase!==candidate.phase;
     var remaining=3000-(now-v13StageShownAt);
-    if(v13VisibleDelivery&&changed&&remaining>0){
+    if(v13VisibleDelivery&&changed&&remaining>0&&!candidate.phase.startsWith('runtime_')){
       // 只在截止时重新读取最新的 CDS 状态。中间回执不排队补播。
       if(!v13StageTimer)v13StageTimer=setTimeout(function(){v13StageTimer=null;render();},Math.ceil(remaining)+16);
       return v13VisibleDelivery;
@@ -1708,10 +1747,11 @@ ${v13PanelSource}
   }
 
   function deployFromV13(action){
-    if(HOSTED_CDS||deploying||v13RollbackPending)return;
+    if(HOSTED_CDS||deploying||v13RollbackPending||branchConnectionState!=='connected'||v13Root.hasAttribute('data-runtime'))return;
     if(action==='redeploy'||action==='recover'){
-      if(action==='recover'&&!v13RetryTarget)return;
-      v13DeployNotice='正在提交部署请求…';doDeploy(undefined,action==='recover'?v13RetryTarget:undefined);return;
+      if(action==='recover'&&(!v13RetryTarget||!v13RetryRun))return;
+      v13DeployNotice='正在提交部署请求…';
+      doDeploy(undefined,action==='recover'?v13RetryTarget:undefined,action==='recover'?v13RetryRun:undefined);return;
     }
     if(action!=='rollback')return;
     v13RollbackPending=true;
@@ -1744,6 +1784,49 @@ ${v13PanelSource}
     }catch(_error){monitor.removeAttribute('href');report.removeAttribute('href');}
   }
 
+  function stopPeerCheck(){
+    if(peerController)peerController.abort();
+    if(peerTimer)clearTimeout(peerTimer);
+    peerController=peerTimer=null;peerStatus='';
+  }
+
+  // The alternate is a public console address projected from CDS's instance
+  // catalog. Never forward this page's URL, cookies, branch IDs or requests.
+  function updateAlternate(stale){
+    var link=v13Root.querySelector('.cds-alternate');
+    var peer=alternateConsole;
+    var lost=stale&&branchConnectionState!=='forbidden'&&branchConnectionState!=='refreshing';
+    // A private network may still reach CDS when the OS reports offline.
+    if(!lost||!peer){
+      stopPeerCheck();link.hidden=true;link.removeAttribute('href');return;
+    }
+    var url;
+    try{
+      url=new URL(peer.url);
+      if((url.protocol!=='https:'&&!(url.protocol==='http:'&&url.hostname==='127.0.0.1'&&location.hostname==='127.0.0.1'))
+        ||url.username||url.password||url.pathname!=='/project-list'||url.search||url.hash||url.origin===consoleOrigin
+        ||!['primary','standby'].includes(peer.role))throw new Error('invalid peer');
+    }catch(_){stopPeerCheck();link.hidden=true;link.removeAttribute('href');return;}
+    link.hidden=peerStatus!=='available';
+    link.textContent=peer.role==='standby'?'打开备用 CDS':'打开主用 CDS';
+    if(link.hidden)link.removeAttribute('href');else link.href=url.href;
+    if(peerController||peerTimer||document.hidden)return;
+    var controller=new AbortController();
+    peerController=controller;
+    var deadline=setTimeout(function(){controller.abort();},4000);
+    fetch(new URL('/healthz?probe=preview',url),{credentials:'omit',referrerPolicy:'no-referrer',cache:'no-store',
+      redirect:'error',signal:controller.signal})
+    .then(function(res){return res.ok?res.json():null;}).catch(function(){return null;})
+    .then(function(data){
+      clearTimeout(deadline);
+      if(controller!==peerController)return;
+      peerController=null;
+      peerStatus=data?.ok===true?'available':'unreachable';
+      peerTimer=setTimeout(function(){peerTimer=null;render();},10000);
+      render();
+    });
+  }
+
   function renderV13(delivery,facts,runningSha){
     if(!v13Panel){
       // 原样加载模板到隔离的样式树，业务页面和已有挂件的 CSS 均不参与模板渲染。
@@ -1767,6 +1850,9 @@ ${v13PanelSource}
       recoveryLogin.setAttribute('data-recover-login','');
       recoveryLogin.onclick=function(){signInToPreview(false);};
       v13Root.querySelector('.cds-bar').append(recoveryLogin);
+      var peerLink=document.createElement('a');
+      peerLink.className='cds-cta cds-alternate';peerLink.hidden=true;peerLink.rel='noopener noreferrer';peerLink.target='_blank';
+      v13Root.querySelector('.cds-bar').append(peerLink);
       var section=document.createElement('details');
       section.className='cds-account';
       section.innerHTML='<summary class="cds-row">'+ICON_LOGIN+'<span>快捷登录</span></summary>'+
@@ -1822,6 +1908,10 @@ ${v13PanelSource}
       recover.setAttribute('data-cds-recovery','');recover.hidden=true;
       recover.addEventListener('click',function(){deployFromV13('recover');});
       v13Root.querySelector('.cds-now').appendChild(recover);
+      var branchLink=document.createElement('a');
+      branchLink.className='cds-act cds-branch-link';branchLink.target='_blank';branchLink.rel='noopener noreferrer';
+      branchLink.textContent='打开分支页';branchLink.hidden=true;
+      v13Root.querySelector('.cds-now').appendChild(branchLink);
       var receipt=document.createElement('button');
       receipt.type='button';receipt.className='cds-cta';receipt.textContent='已收到新提交';
       receipt.setAttribute('data-cds-receipt','');receipt.hidden=true;
@@ -1851,7 +1941,7 @@ ${v13PanelSource}
       runId:facts.previewDeployment?.commitSha===delivery.target?facts.previewDeployment.id:'',
       fast:facts.ciTargetSha===delivery.target&&Boolean(facts.ciImageStatus),
       since:delivery.phase==='pushed'?Date.parse(facts.lastPushAt):delivery.phase==='ci_wait'?Date.parse(facts.ciWaitingSince):undefined});
-    syncV13Log(visible,facts);
+    if(!stale)syncV13Log(visible,facts);
     var phase=visible.phase;
     var ciUrl='';
     if(visible.ciLink){
@@ -1861,7 +1951,9 @@ ${v13PanelSource}
       }catch(_error){}
     }
     var failedPhase=['deploy_failed','deploy_cancelled','compile_failed','code_failed','cds_interrupted','cds_failed'].includes(phase);
-    var stage=phase==='confirming'?'deployed':failedPhase?'build_failed'
+    var runtime=phase.startsWith('runtime_')?phase.slice(8):'';
+    var stage=stale?'ci_wait':runtime?(['recovering','unknown','stopping'].includes(runtime)?'deploying':'build_failed')
+      :phase==='confirming'?'deployed':failedPhase?'build_failed'
       :phase==='await_deploy'||phase==='restarting'?'deploying':phase==='local_building'?'building':phase;
     var length=7;
     if(visible.running&&visible.running!==visible.target){
@@ -1874,7 +1966,7 @@ ${v13PanelSource}
       target:{sha:visible.target.slice(0,length),msg:details},
       running:{sha:(visible.servingVersion||visible.running)?.slice(0,length)||'待确认',revision:visible.running},
       ciUrl:ciUrl,links:{monitor:'',report:''},log:[timing.summary,v13Log].filter(Boolean).join('\\n\\n'),onLoginPage:Boolean(loginEntry()),sessionValid:siteSignInEnabled};
-    var key=JSON.stringify([phase,payload]);
+    var key=JSON.stringify([phase,stale,payload]);
     if(key!==v13Payload){
       v13Panel.update(payload);
       v13Payload=key;
@@ -1907,12 +1999,45 @@ ${v13PanelSource}
       if(phase==='pushed')v13Root.querySelector('.cds-sub').textContent='提交 '+payload.target.sha+' 已送达 CDS，正在确认更新。';
     }
     v13Root.querySelector('.cds-msg').title=details;
-    if(stale){
-      v13Root.querySelector('.cds-status').textContent=branchConnectionState==='forbidden'?'无权读取状态':
-        branchConnectionState==='reconnecting'?'正在重连':'状态待确认';
+    if(stale||runtime)v13Root.setAttribute('data-runtime',stale?'disconnected':runtime);
+    else v13Root.removeAttribute('data-runtime');
+    v13Root.toggleAttribute('data-stale',stale);
+    updateAlternate(stale);
+    var branchLink=v13Root.querySelector('.cds-branch-link');
+    branchLink.hidden=true;branchLink.removeAttribute('href');
+    if(!stale&&['stopped','failed','missing','partial','down','sleeping'].includes(runtime)&&projectId&&consoleOrigin){
+      try{
+        var origin=new URL(consoleOrigin);
+        if(origin.protocol==='https:'&&!origin.username&&!origin.password){
+          var manage=new URL('/branches/'+encodeURIComponent(projectId),origin);
+          manage.searchParams.set('branch',BRANCH_ID);
+          branchLink.href=manage.href;
+          branchLink.hidden=false;
+        }
+      }catch(_){}
+    }
+    if(stale||runtime){
+      var denied=branchConnectionState==='forbidden';
+      var label=!stale?visible.label:denied?'无权读取状态':!alternateConsole&&!navigator.onLine?'网络已断开':
+        peerStatus==='unreachable'?'主备暂不可达':peerStatus==='available'?'当前站失联':
+        branchConnectionState==='refreshing'?'正在核对状态':'正在重连';
+      var hint=!stale?visible.message:denied?'请在 CDS 核对账号权限。':
+        peerStatus==='available'?'可打开另一站核对项目，当前页会继续重连。':'尚无法确认服务是否停止，连接恢复后自动核对。';
+      v13Root.querySelector('.cds-status').textContent=label;
+      var fold=v13Root.querySelector('.cds-fold');
+      if(!v13Root.classList.contains('x')){
+        fold.title='CDS，'+label+'。点击打开，按住可拖动';
+        fold.setAttribute('aria-label',fold.title);
+      }
+      v13Root.querySelector('.cds-head').textContent=label;
+      v13Root.querySelector('.cds-sub').textContent=hint;
+      v13Root.querySelector('.cds-msg').textContent='';
+      v13Root.querySelector('.cds-msg').title='';
     }
     var latestTarget=!facts.githubCommitSha||facts.githubCommitSha===delivery.target;
-    v13RetryTarget=!stale&&!HOSTED_CDS&&latestTarget&&delivery.retry&&delivery.target===visible.target&&phase===delivery.phase?delivery.target:'';
+    v13RetryRun=!stale&&!runtime&&!HOSTED_CDS&&latestTarget&&delivery.retry&&delivery.target===visible.target&&phase===delivery.phase
+      &&facts.previewDeployment?.failure?.owner==='cds'&&visible.runId===facts.previewDeployment.id?visible.runId:'';
+    v13RetryTarget=v13RetryRun?delivery.target:'';
     var recovery=v13Root.querySelector('[data-cds-recovery]');
     recovery.hidden=!v13RetryTarget;
     recovery.disabled=deploying||v13RollbackPending;
@@ -1920,10 +2045,11 @@ ${v13PanelSource}
     pushReceipt.hidden=!v13PushNotice||phase==='pushed'&&facts.githubCommitSha===visible.target;
     pushReceipt.title=v13PushNotice;
     setV13Links();
-    v13Root.querySelectorAll('[data-act]').forEach(function(button){button.disabled=HOSTED_CDS||deploying||v13RollbackPending;});
-    if(v13Host.getAttribute('data-cds-stage')!==phase){
-      v13Host.setAttribute('data-cds-stage',phase);
-      v13StageShownAt=performance.now();
+    v13Root.querySelectorAll('[data-act]').forEach(function(button){button.disabled=stale||Boolean(runtime)||HOSTED_CDS||deploying||v13RollbackPending;});
+    var displayedPhase=stale?'disconnected':phase;
+    if(v13Host.getAttribute('data-cds-stage')!==displayedPhase){
+      v13Host.setAttribute('data-cds-stage',displayedPhase);
+      if(!stale)v13StageShownAt=performance.now();
     }
     v13Host.setAttribute('data-cds-connection',branchConnectionState);
   }
@@ -1978,11 +2104,9 @@ ${v13PanelSource}
       renderV13(v13LastFrame.delivery,v13LastFrame.facts,v13LastFrame.runningSha);return;
     }
     if(delivery&&projectId){
-      // If the final event is lost without a disconnect, re-read while the
-      // deployment is active. Idle pages never need a polling loop.
-      if(branchConnectionState==='connected'&&!document.hidden&&!branchInfoFetchTimer&&
-          ['deploying','local_building','restarting','confirming'].includes(delivery.phase)){
-        queueBranchInfoRefresh(12000);
+      // Missing terminal event or a silent connection. Refresh only while visible.
+      if(branchConnectionState==='connected'&&!document.hidden&&!branchInfoFetchTimer){
+        queueBranchInfoRefresh(['deploying','local_building','restarting','confirming','runtime_recovering','runtime_unknown'].includes(delivery.phase)?12000:45000,true);
       }
       v13LastFrame={delivery:delivery,facts:facts,runningSha:runningSha};
       renderV13(delivery,facts,runningSha);return;
@@ -1994,7 +2118,8 @@ ${v13PanelSource}
       clearTimeout(v13StageTimer);
       clearTimeout(v13PushTimer);
       v13Panel=v13Host=v13Root=v13VisibleDelivery=v13StageTimer=v13LastFrame=v13Layout=null;
-      v13Payload=v13LastPush=v13PushNotice=v13RetryTarget='';
+      v13Payload=v13LastPush=v13PushNotice=v13RetryTarget=v13RetryRun='';
+      stopPeerCheck();
       v13LogKey=v13Log='';v13LogSequence++;
       root.hidden=false;
     }
@@ -2276,6 +2401,9 @@ ${v13PanelSource}
       if(avoidanceFrame)cancelAnimationFrame(avoidanceFrame);
       document.removeEventListener('scroll',scheduleWidgetAvoidance,true);
       if(window.visualViewport){window.visualViewport.removeEventListener('resize',refreshVisualViewport);window.visualViewport.removeEventListener('scroll',refreshVisualViewport);}
+      stopPeerCheck();
+      if(branchEventSource)branchEventSource.close();
+      clearTimeout(branchStreamRetryTimer);invalidateBranchInfoRefresh();
       root.remove();return;
     }
     if(action==='close-panel'||action==='toggle'||action==='expand-compact'){
@@ -2348,6 +2476,7 @@ ${v13PanelSource}
 
   // ── CDS API calls ──
   function fetchBranchInfo(){
+    var watchdog=arguments[0]===true;
     var refreshSequence=++branchInfoFetchSequence;
     var snapshotAtStart=liveDeliverySnapshot;
     // AbortController also works on browsers without AbortSignal.timeout.
@@ -2356,11 +2485,12 @@ ${v13PanelSource}
       var timer=setTimeout(function(){controller.abort();},15000);
       try{
         var response=await fetch(url,{signal:controller.signal});
-        if(!response.ok)throw new Error('branch resource unavailable');
+        if(!response.ok)throw Object.assign(new Error('branch resource unavailable'),{denied:response.status===403||response.status===401});
         return await response.json();
       }finally{clearTimeout(timer);}
     }
     readBranchJson(API+'/branches?branch='+encodeURIComponent(BRANCH_ID)).then(function(branchRes){
+      if(refreshSequence===branchInfoFetchSequence)alternateConsole=branchRes.alternateConsole||null;
       var branchList=(branchRes&&branchRes.branches)||[];
       var found=null;
       for(var i=0;i<branchList.length;i++){
@@ -2376,6 +2506,9 @@ ${v13PanelSource}
         commitSha=found.runningCommitSha||'';
         consoleOrigin=branchRes.consoleOrigin||'';
         render();
+      }
+      if(watchdog&&found&&found.projectId===projectId&&profiles.length){
+        return {branchRes:branchRes,profileRes:{profiles:profiles},found:found};
       }
       var profileUrl=API+'/build-profiles';
       if(found&&found.projectId)profileUrl+='?project='+encodeURIComponent(found.projectId);
@@ -2440,11 +2573,12 @@ ${v13PanelSource}
       }else{
         render();
       }
-    }).catch(function(){
+    }).catch(function(error){
       if(refreshSequence!==branchInfoFetchSequence)return;
       initialBranchPending=false;
-      branchConnectionState='unavailable';
+      branchConnectionState=error?.denied?'forbidden':'unavailable';
       render();
+      if(!error?.denied&&!branchStreamInterrupted&&!branchInfoFetchTimer)queueBranchInfoRefresh(12000);
     });
   }
 
@@ -2475,7 +2609,8 @@ ${v13PanelSource}
     });
   }
 
-  function doDeploy(profileId,commitSha){
+  function doDeploy(profileId,commitSha,recoveryRunId){
+    if(deploying||branchConnectionState!=='connected')return;
     deploying=true;
     deployProfileId=profileId||null;
     steps=[];
@@ -2487,7 +2622,7 @@ ${v13PanelSource}
       ?API+'/branches/'+BRANCH_ID+'/deploy/'+profileId
       :API+'/branches/'+BRANCH_ID+'/deploy';
 
-    var options=commitSha?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({commitSha:commitSha})}:{method:'POST'};
+    var options=commitSha?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({commitSha:commitSha,recoveryRunId:recoveryRunId})}:{method:'POST'};
     fetch(url,options).then(function(res){
       if(!res.ok||!res.body){
         deploying=false;

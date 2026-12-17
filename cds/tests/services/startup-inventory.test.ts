@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import ts from 'typescript';
 import { ContainerService } from '../../src/services/container.js';
+import { observeRuntime, safeExit, intentionalStop } from '../../src/services/preview-healing.js';
 import { servingRuntime } from '../../src/services/service-runtime.js';
 import { isRemoteExecutorOwned } from '../../src/services/executor-ownership.js';
 import { reconcileHostRebootBranch, shouldPruneDeletedBranchStartupResidue } from '../../src/services/startup-reconcile.js';
@@ -37,7 +38,7 @@ async function simulate(app: Inventory, infra: Inventory) {
   const deps = {
     containerService, stateService: { save, getInfraServices: () => [db], getCustomEnv: () => ({}),
       getProjects: () => [], getAllBranches: () => [local, remote] },
-    os, config: { mode: 'scheduler' }, isRemoteExecutorOwned, servingRuntime, reconcileHostRebootBranch,
+    os, config: { mode: 'scheduler' }, observeRuntime, safeExit, intentionalStop, isRemoteExecutorOwned, servingRuntime, reconcileHostRebootBranch,
     shouldPruneDeletedBranchStartupResidue, activeServerEventLogStore: { record }, logStartupStage: vi.fn(),
     reconcileStaleDeployDispatches, dispatchRecoveredWebhookDeploys: vi.fn(),
     console: { log: vi.fn(), error: vi.fn(), warn: vi.fn() },

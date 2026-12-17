@@ -214,7 +214,7 @@ try {
   await panel.getByRole('button', { name: '手动恢复部署' }).click();
   const sent = await recoveryRequest;
   assert.equal(sent.method(), 'POST');
-  assert.deepEqual(sent.postDataJSON(), { commitSha: next });
+  assert.deepEqual(sent.postDataJSON(), { commitSha: next, recoveryRunId: interrupted.id });
   console.log('恢复请求绑定原提交，已在本地截停');
 
   const seen = await page.evaluate(() => (window as unknown as {fixtureStages: {stage: string; at: number}[]}).fixtureStages);

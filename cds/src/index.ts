@@ -175,6 +175,7 @@ import { startRotationRecoveryArtifactCleanup } from './services/infra-local-rec
 (globalThis as unknown as { __CDS_PROCESS_STARTED_AT?: string }).__CDS_PROCESS_STARTED_AT = new Date().toISOString();
 import type { ServerEventLogSink, ServerEventSeverity } from './services/server-event-log-store.js';
 import { DockerEventMonitor } from './services/container-diagnostics.js';
+import { healPreviewService, inspectOwnedRuntime, observeRuntime, safeExit, intentionalStop } from './services/preview-healing.js';
 import { applyDockerStop, saveBranchStop } from './services/docker-lifecycle-state.js';
 import { SystemLogMonitor } from './services/system-log-monitor.js';
 import {
@@ -3278,108 +3279,8 @@ proxyService.setScheduler(schedulerService);
 // CDS_PREVIEW_AUTOWAKE=0 disables it (falls back to the diagnostic page).
 const autoWakeAdmission = new AutoWakeAdmission();
 if (process.env.CDS_PREVIEW_AUTOWAKE !== '0') {
-  // #1 重启中断分支按需自愈：访问到一个被 CDS self-update/崩溃重启打断的 error 分支时，
-  // 走一次完整重部署（中断分支容器可能没建好，docker restart 不够）。demand-driven + 代理侧
-  // 去重，不复活「每 5min 全量补发」的重试风暴。Kill-switch 复用 CDS_PREVIEW_AUTOWAKE=0。
-  proxyService.setOnRecoverInterrupted(async (slug: string) => {
-    const branch = stateService.getBranch(slug);
-    if (!branch) return;
-    // 同步前缀（首个 await 前）：再核一遍仍是「重启中断」error 态，翻 loading 并 save，
-    // 让代理紧接着渲染的等待页立刻显示「正在恢复」而非 error 闪一下。
-    if (branch.status !== 'error' || branch.executorId) return;
-    const marker = '重启中断';
-    const interrupted = (typeof branch.errorMessage === 'string' && branch.errorMessage.includes(marker))
-      || Object.values(branch.services || {}).some((s) => typeof s?.errorMessage === 'string' && s.errorMessage.includes(marker));
-    if (!interrupted) return;
-    const commitSha = branch.githubCommitSha || branch.lastDeployDispatchCommitSha || '';
-    if (!commitSha) return;
-    // Bugbot Medium「Recovery skips operation lease」：乐观翻 loading + 发内部 /deploy 前，
-    // 若分支上已有在跑的操作（部署/重启/降温…）就**不抢状态**——那个操作拥有该分支，交给它，
-    // 避免与在途操作的状态写竞争（cooled-wake 走 lease 互斥，这里用同源的协调器判活兜底；
-    // 内部 /deploy 自己仍会拿真正的 lease）。
-    if ((branchOperationCoordinator.getActiveOperations(branch.id) || []).some((op) => !op.cancelled)) return;
-    // 失败要还原的原始 error 文案（乐观翻 loading 前留存）。
-    const prevErrorMessage = branch.errorMessage;
-    const prevSvcError: Record<string, string | undefined> = {};
-    const recoveryStartedAt = new Date().toISOString();
-    branch.status = 'restarting';
-    branch.lastDeployStartedAt = recoveryStartedAt;
-    for (const [pid, svc] of Object.entries(branch.services || {})) {
-      if (svc) { prevSvcError[pid] = svc.errorMessage; svc.status = 'building'; svc.errorMessage = undefined; }
-    }
-    stateService.save();
-    const requestId = `recover_${slug}_${Date.now()}`;
-    activeServerEventLogStore?.record({
-      category: 'system',
-      severity: 'warn',
-      source: 'proxy.preview-interrupted-recovery',
-      action: 'branch.interrupted.recover-started',
-      message: `按需自愈：重启中断分支 ${slug} 被访问，触发重部署`,
-      projectId: branch.projectId,
-      branchId: branch.id,
-      requestId,
-      details: { commitSha, trigger: 'preview-access' },
-    });
-    try {
-      const response = await fetch(
-        `http://127.0.0.1:${config.masterPort}/api/branches/${encodeURIComponent(slug)}/deploy`,
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-CDS-Internal': '1',
-            'X-CDS-Trigger': 'preview-recovery',
-            'X-CDS-Request-Id': requestId,
-            ...(branch.projectId ? { 'X-CDS-Source-Project-Id': branch.projectId } : {}),
-          },
-          body: JSON.stringify({ commitSha }),
-        },
-      );
-      if (!response.ok) throw new Error(`HTTP ${response.status}: ${(await response.text().catch(() => '')).slice(0, 200)}`);
-      const reader = response.body?.getReader();
-      if (reader) { for (;;) { const { done } = await reader.read(); if (done) break; } }
-    } catch (err) {
-      activeServerEventLogStore?.record({
-        category: 'system',
-        severity: 'error',
-        source: 'proxy.preview-interrupted-recovery',
-        action: 'branch.interrupted.recover-failed',
-        message: `按需自愈重部署失败 ${slug}: ${(err as Error).message}`,
-        projectId: branch.projectId,
-        branchId: branch.id,
-        requestId,
-      });
-    } finally {
-      // Bugbot Medium「Recovery leaves branch restarting」：部署流跑完后，真正接管的部署会把
-      // status 从 restarting 翻走（building→running/error）。若仍停在 restarting，说明部署
-      // 根本没接管（trigger 抛错，或 lease 冲突走 200+SSE error 早退被当成功 drain），此时**必须
-      // 还原成 error**，否则分支永久卡 loading 且因 shouldRecoverInterrupted 要求 error 而再也
-      // 不会被重试。还原后下次访问（过 5s 去重窗）可再触发一次。
-      const cur = stateService.getBranch(slug);
-      if (cur && cur.status === 'restarting') {
-        cur.status = 'error';
-        cur.errorMessage = prevErrorMessage || '自愈重部署未生效，请重试或回控制台手动部署';
-        for (const [pid, svc] of Object.entries(cur.services || {})) {
-          if (svc && svc.status === 'building') {
-            svc.status = 'error';
-            svc.errorMessage = prevSvcError[pid] || cur.errorMessage;
-          }
-        }
-        stateService.save();
-        activeServerEventLogStore?.record({
-          category: 'system',
-          severity: 'warn',
-          source: 'proxy.preview-interrupted-recovery',
-          action: 'branch.interrupted.recover-not-engaged',
-          message: `按需自愈重部署未接管 ${slug}，已还原 error 以便下次重试`,
-          projectId: cur.projectId,
-          branchId: cur.id,
-          requestId,
-        });
-      }
-    }
-  });
-
+  // A page load is never consent to rebuild. Only cooled runtimes can be
+  // woken on access. An interrupted deployment is explicitly retried by run ID.
   proxyService.setOnReviveCooled(async (slug: string) => {
     const branch = stateService.getBranch(slug);
     if (!branch) return;
@@ -4324,7 +4225,11 @@ janitorService.setRemoveFn(async id => {
     if (!appDiscovery?.ok) unavailable('app');
     const appContainers = appDiscovery?.containers ?? new Map<string, never>();
     const local = (branch: BranchEntry) => config.mode === 'executor' || !isRemoteExecutorOwned(branch.executorId);
-    const branches = appDiscovery?.ok ? stateService.getAllBranches().filter(local) : [];
+    const localBranches = stateService.getAllBranches().filter(local);
+    if (!appDiscovery?.ok) for (const branch of localBranches) {
+      for (const svc of Object.values(branch.services || {})) observeRuntime(svc, false);
+    }
+    const branches = appDiscovery?.ok ? localBranches : [];
     const changed = new Set<string>();
     let appReconciled = 0;
     const hostBootedAtMs = Date.now() - os.uptime() * 1000;
@@ -4380,6 +4285,16 @@ janitorService.setRemoveFn(async id => {
         if (servingRuntime(svc)?.staticWeb) continue;
         const key = `${branch.id}/${profileId}`;
         const found = appContainers.get(key);
+        observeRuntime(svc, true, found);
+        if (svc.previewRecovery && svc.previewRecovery.containerId === svc.containerId
+          && svc.previewRecovery.phase === 'starting' && svc.status === 'restarting') {
+          // A prior start may have succeeded before its durable response.
+          // Only the recovery worker can promote it after probing readiness.
+          svc.status = 'error';
+          svc.errorMessage = '正在复核上次恢复结果';
+          changed.add(branch.id);
+          continue;
+        }
         if (found) {
           // Docker "running" only means PID 1 is alive. It does not prove the
           // mapped service port is ready; build-mode containers can spend
@@ -4429,7 +4344,13 @@ janitorService.setRemoveFn(async id => {
               },
             });
             svc.status = 'error';
-            svc.errorMessage = '容器异常退出，疑似崩溃，需重新部署';
+            svc.errorMessage = '容器已退出，请查看服务日志';
+            if (wasStatus === 'running' && !intentionalStop(branch) && safeExit(found)
+              && svc.containerId && found.containerId === svc.containerId && found.containerName === svc.containerName) {
+              branch.lastStopSource = 'crash';
+              branch.lastStoppedAt = found.finishedAt;
+              branch.lastStopReason = svc.errorMessage;
+            }
           } else if (wasStatus === 'error') {
             // 已知失败态(auto-restart 耗尽 / 部署失败)不得在重启后被降级为
             // stopped，否则失败看起来像正常停止，没人去 redeploy。保持 error
@@ -4646,12 +4567,15 @@ janitorService.setRemoveFn(async id => {
   const lastSuccessfulStartMs = new Map<string, number>();
   const SOFT_FAIL_WINDOW_MS = 60_000; // 启动后 60s 内再死 = 真在 crash loop
   let autoRestartHandle: NodeJS.Timeout | null = null;
+  let autoRestartBusy = false;
   function startAutoRestartLoop(): void {
     if (autoRestartHandle) return;
     autoRestartHandle = setInterval(() => {
+      if (autoRestartBusy) return;
+      autoRestartBusy = true;
       void runAutoRestartTick().catch((err) => {
         console.error('[auto-restart] tick failed:', (err as Error).message);
-      });
+      }).finally(() => { autoRestartBusy = false; });
     }, 30_000);
     if (typeof autoRestartHandle.unref === 'function') autoRestartHandle.unref();
     console.log('[auto-restart] loop started (30s tick)');
@@ -4666,196 +4590,94 @@ janitorService.setRemoveFn(async id => {
     const now = Date.now();
     const MAX_RETRIES = 3;
     const BASE_BACKOFF_MS = 30_000; // 30s, 60s, 120s
-    // 崩溃留痕按"分支"去重，本 tick 内一个分支只记一次 stopCount /
-    // lastStop* / 活动日志，与其它停止路径（手动 / scheduler / executor /
-    // auto-lifecycle 均为 once-per-branch）保持一致；docker start 重试仍
-    // 按 service 进行（Cursor Bugbot：多服务同时崩溃会重复计数）。
-    const crashRecordedThisTick = new Set<string>();
-
-    // App 容器
-    const appContainers = await containerService.discoverAppContainers();
-    const branches = stateService.getAllBranches();
-    for (const branch of branches) {
-      if (config.mode !== 'executor' && isRemoteExecutorOwned(branch.executorId)) continue;
+    const discovery = await containerService.discoverAppContainersWithStatus()
+      .catch(() => ({ ok: false, containers: new Map<string, never>() }));
+    const instance = computeCdsInstanceId(config.repoRoot);
+    for (const branch of stateService.getAllBranches()) {
+      const eligible = () => {
+        const project = stateService.getProject(branch.projectId);
+        return !!project && !project.paused && !shutdownInProgress && !isSelfUpdateDraining(Date.now())
+          && stateService.getBranch(branch.id) === branch
+          && (config.mode === 'executor' || !isRemoteExecutorOwned(branch.executorId));
+      };
+      if (!eligible() || branch.archive || branch.deleting) continue;
+      let recorded = false;
       for (const [profileId, svc] of Object.entries(branch.services)) {
-        if (svc.status !== 'running') continue;
-        const key = `${branch.id}/${profileId}`;
-        const found = appContainers.get(key);
-        if (found && found.running) continue;
-        if (!found) continue; // 容器完全不存在 → 已是 error,不在本 loop 范围(走 redeploy)
-
-        // 重试预算属于精确运行身份；重新部署不继承旧容器的失败计数。
-        if (found.containerName !== svc.containerName) continue;
-        if (!found.containerId) continue; // 身份未知时不把预算或命令绑定到可复用名称。
-        const attemptKey = `app:${key}:${found.containerId}`;
-        for (const oldKey of restartAttempts.keys()) if (oldKey.startsWith(`app:${key}:`) && oldKey !== attemptKey) restartAttempts.delete(oldKey);
-        const isNewCrash = !restartAttempts.has(attemptKey);
-        const att = restartAttempts.get(attemptKey) || { count: 0, nextAtMs: 0 };
-        // 容器自行退出（崩溃 / OOM / docker kill）首次被巡检发现：留痕，
-        // 否则用户只看到分支变灰、"停止次数 0"、零日志（莫名其妙停止）。
-        // 同一分支同一 tick 只记一次，避免多服务同崩重复计数 / 覆盖原因。
-        if (isNewCrash && !crashRecordedThisTick.has(branch.id)) {
-          crashRecordedThisTick.add(branch.id);
-          const reason = `容器异常退出（docker 显示未运行），auto-restart 介入尝试拉起：${found.containerName}`;
-          branch.lastStoppedAt = new Date().toISOString();
-          branch.lastStopReason = reason;
-          branch.lastStopSource = 'crash';
-          stateService.incrementBranchStat(branch.id, 'stopCount');
-          try {
-            stateService.appendActivityLog(branch.projectId, {
-              type: 'crash',
-              branchId: branch.id,
-              branchName: branch.branch,
-              actor: 'auto-restart',
-              note: reason,
-            });
-          } catch { /* activity log 是辅助手段，失败不影响主流程 */ }
-          await archiveBranchContainerLogs({
-            stateService,
-            containerService,
-            branch,
-            source: 'crash-detected',
-            profileIds: new Set([profileId]),
-            serverEventLogStore: activeServerEventLogStore,
-            message: reason,
-          });
-          saveBranchStop(stateService, branch, 'local-stop');
-        }
-        if (now < att.nextAtMs) continue;
-        if (att.count >= MAX_RETRIES) {
-          svc.status = 'error';
-          svc.errorMessage = `auto-restart 已尝试 ${MAX_RETRIES} 次仍失败,请手动 redeploy 或查看容器日志(${found.containerName})`;
-          try {
-            stateService.appendActivityLog(branch.projectId, {
-              type: 'deploy-failed',
-              branchId: branch.id,
-              branchName: branch.branch,
-              actor: 'auto-restart',
-              note: `auto-restart 重试 ${MAX_RETRIES} 次仍失败，已标记 error，请手动重新部署`,
-            });
-          } catch { /* 辅助 */ }
-          stateService.save([{ kind: 'branches', id: branch.id }, { kind: 'activityLogs' }]);
-          continue;
-        }
-        let branchOperationLease: BranchOperationLease | null = null;
-        let branchOperationFinalStatus: 'completed' | 'failed' | 'cancelled' = 'completed';
+        if (branch.replicaSets?.[profileId] || svc.pendingRuntime || svc.profileId !== profileId) continue;
+        const found = discovery.containers.get(branch.id + '/' + profileId);
+        observeRuntime(svc, discovery.ok, found);
+        if (!discovery.ok || !found || (found.running && (!svc.previewRecovery || svc.previewRecovery.phase === 'observing'))) continue;
+        if (branchOperationCoordinator.getActiveOperations(branch.id).length) continue;
+        const profile = stateService.getBuildProfilesForProject(branch.projectId).find(p => p.id === profileId);
+        if (!profile) continue;
+        let archive = false;
         try {
-          branchOperationLease = beginBackgroundBranchOperation({
-            branchId: branch.id,
-            kind: 'auto-restart',
-            trigger: 'system',
-            actor: 'auto-restart',
-            profileId,
-            source: 'auto-restart.tick',
-            reason: `容器异常退出后自动拉起：${found.containerName}`,
-          });
-        } catch (err) {
-          activeServerEventLogStore?.record({
-            category: 'container',
-            severity: 'warn',
-            source: 'auto-restart',
-            action: 'app.auto-restart.skipped',
-            message: `auto-restart skipped for ${found.containerName}: ${(err as Error).message}`,
-            projectId: branch.projectId,
-            branchId: branch.id,
-            profileId,
-            containerName: found.containerName,
-            details: {
-              attempt: att.count + 1,
-              maxRetries: MAX_RETRIES,
-              reason: 'branch-operation-busy',
-              error: (err as Error).message,
+          await healPreviewService(branch, svc, found, {
+            eligible,
+            acquire: () => beginBackgroundBranchOperation({
+              branchId: branch.id, kind: 'auto-restart', trigger: 'system', actor: 'auto-restart',
+              profileId, source: 'auto-restart.tick', reason: '复核原预览容器及服务就绪状态',
+            }),
+            release: completeBackgroundBranchOperation,
+            missedCrash() {
+              if (recorded) return;
+              recorded = archive = true;
+              const reason = '预览服务意外退出，准备核对原容器';
+              branch.lastStoppedAt = nowIso();
+              branch.lastStopReason = reason;
+              branch.lastStopSource = 'crash';
+              stateService.incrementBranchStat(branch.id, 'stopCount');
+              stateService.appendActivityLog(branch.projectId, { type: 'crash', branchId: branch.id,
+                branchName: branch.branch, actor: 'auto-restart', note: reason });
+            },
+            async persist(check) {
+              reconcileBranchStatusFromServices(branch);
+              if (archive) {
+                archive = false;
+                await archiveBranchContainerLogs({ stateService, containerService, branch, source: 'crash-detected',
+                  profileIds: new Set([profileId]), serverEventLogStore: activeServerEventLogStore, message: branch.lastStopReason });
+                check();
+                saveBranchStop(stateService, branch, 'local-stop');
+              } else stateService.save([{ kind: 'branches', id: branch.id }]);
+              const progress = svc.previewRecovery!;
+              if (progress.phase === 'observing') {
+                stateService.appendActivityLog(branch.projectId, { type: 'restart', branchId: branch.id,
+                  branchName: branch.branch, actor: 'auto-restart', note: profileId + ' 已恢复并通过就绪检查' });
+                stateService.save([{ kind: 'activityLogs' }]);
+              }
+              await stateService.flush();
+              check();
+              activeServerEventLogStore?.record({ category: 'container', source: 'auto-restart',
+                severity: progress.phase === 'failed' ? 'error' : progress.phase === 'backoff' ? 'warn' : 'info',
+                action: 'app.auto-restart.' + (progress.phase === 'observing' ? 'completed' : progress.phase),
+                projectId: branch.projectId, branchId: branch.id, profileId,
+                message: svc.errorMessage || (progress.phase === 'observing' ? '预览已恢复并就绪' : '正在核对原预览服务'),
+                details: { attempts: progress.attempts, nextAt: progress.nextAt } });
+              branchEvents.emitEvent({ type: 'branch.updated', payload: { branchId: branch.id,
+                projectId: branch.projectId, patch: { status: branch.status, services: branch.services }, ts: nowIso() } });
+            },
+            inspect: id => inspectOwnedRuntime(cmd => shell.exec(cmd, { timeout: 5000, executionLane: 'observation' }),
+              id, branch, profileId, instance),
+            start: async (id, beforeStart) => {
+              if (!('execOwnedOperation' in shell) || !shell.execOwnedOperation) return false;
+              return (await shell.execOwnedOperation('docker start ' + id, { timeout: 20_000, beforeStart })).exitCode === 0;
+            },
+            async ready() {
+              if (profile.startupSignal && !await containerService.waitForStartupSignal(svc.containerName, profile.startupSignal, undefined, 20)) return false;
+              return containerService.waitForReadiness(svc.hostPort, { ...profile.readinessProbe, timeoutSeconds: 20,
+                intervalSeconds: 2 }, undefined, undefined, svc.containerName);
             },
           });
-          continue;
-        }
-        try {
-          branchOperationLease?.assertCurrent(`auto-restart before docker start ${profileId}`);
-          const startRes = await shell.exec(`docker start ${found.containerId}`, {
-            beforeStart: () => branchOperationLease?.assertCurrent(`auto-restart execution ${profileId}`),
-          });
-          branchOperationLease?.assertCurrent(`auto-restart after docker start ${profileId}`);
-          activeServerEventLogStore?.record({
-            category: 'container',
-            severity: startRes.exitCode === 0 ? 'info' : 'error',
-            source: 'auto-restart',
-            action: startRes.exitCode === 0 ? 'app.auto-restart.completed' : 'app.auto-restart.failed',
-            message: `auto-restart docker start ${found.containerName} attempt ${att.count + 1}`,
-            projectId: branch.projectId,
-            branchId: branch.id,
-            profileId,
-            requestId: branchOperationLease?.request.requestId || null,
-            operationId: branchOperationLease?.operationId || null,
-            containerName: found.containerName,
-            command: {
-              name: 'docker start',
-              exitCode: startRes.exitCode,
-              stdoutPreview: startRes.stdout,
-              stderrPreview: startRes.stderr,
-            },
-            details: {
-              operationId: branchOperationLease?.operationId || null,
-              attempt: att.count + 1,
-              maxRetries: MAX_RETRIES,
-              actor: 'auto-restart',
-              trigger: 'system',
-              source: 'auto-restart.tick',
-            },
-          });
-          if (startRes.exitCode === 0) {
-            console.log(`[auto-restart] app ${found.containerName} 已重启(attempt ${att.count + 1})`);
-            restartAttempts.delete(attemptKey);
-            try {
-              stateService.appendActivityLog(branch.projectId, {
-                type: 'restart',
-                branchId: branch.id,
-                branchName: branch.branch,
-                actor: 'auto-restart',
-                note: `容器异常退出后由 auto-restart 自动拉起成功（第 ${att.count + 1} 次尝试）：${found.containerName}`,
-              });
-            } catch { /* 辅助 */ }
-            branchOperationLease?.assertCurrent(`auto-restart before final save ${profileId}`);
-            stateService.save([{ kind: 'activityLogs' }]);
-          } else {
-            branchOperationFinalStatus = 'failed';
-            att.count += 1;
-            att.nextAtMs = now + BASE_BACKOFF_MS * Math.pow(2, att.count - 1);
-            restartAttempts.set(attemptKey, att);
-            console.warn(
-              `[auto-restart] app ${found.containerName} 第 ${att.count}/${MAX_RETRIES} 次重启失败:${(startRes.stderr || startRes.stdout || '').slice(0, 120)}`,
-            );
-          }
-        } catch (err) {
-          if ((err as Error).name === 'BranchOperationSupersededError') {
-            branchOperationFinalStatus = 'cancelled';
-            activeServerEventLogStore?.record({
-              category: 'container',
-              severity: 'warn',
-              source: 'auto-restart',
-              action: 'app.auto-restart.cancelled',
-              message: `auto-restart cancelled for ${found.containerName}: ${(err as Error).message}`,
-              projectId: branch.projectId,
-              branchId: branch.id,
-              profileId,
-              operationId: branchOperationLease?.operationId || null,
-              containerName: found.containerName,
-              details: {
-                operationId: branchOperationLease?.operationId || null,
-                reason: 'branch-operation-superseded',
-                error: (err as Error).message,
-              },
-            });
-          } else {
-            branchOperationFinalStatus = 'failed';
-            throw err;
-          }
-        } finally {
-          completeBackgroundBranchOperation(branchOperationLease, branchOperationFinalStatus);
+        } catch (error) {
+          activeServerEventLogStore?.record({ category: 'container', severity: 'warn', source: 'auto-restart',
+            action: 'app.auto-restart.skipped', projectId: branch.projectId, branchId: branch.id, profileId,
+            message: '本轮恢复未完成，等待下次核对', details: { reason: (error as Error).name } });
         }
       }
     }
 
     // Infra 容器
+    if (shutdownInProgress || isSelfUpdateDraining(Date.now())) return;
     const infraContainers = await containerService.discoverInfraContainers();
     for (const svc of stateService.getInfraServices()) {
       if (svc.status !== 'running') continue;
