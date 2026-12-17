@@ -1147,15 +1147,16 @@ export class DesignBoardService {
       );
       const explicitOwnerId = sanitizeOptionalIdentity(body.ownerId, 120);
       const explicitOwnerLabel = sanitizeOptionalIdentity(body.ownerLabel, 80);
+      const inferredKeyOwnerId = sanitizeOptionalIdentity(actor.ownerUserId, 120);
       const ownerId =
         actorKind === 'human'
           ? actor.id
-          : explicitOwnerId;
+          : (explicitOwnerId ?? inferredKeyOwnerId);
       const ownerLabel =
         actorKind === 'human'
           ? actor.label
-          : explicitOwnerId
-            ? (explicitOwnerLabel ?? explicitOwnerId)
+          : ownerId
+            ? (explicitOwnerLabel ?? ownerId)
             : undefined;
       const teamId = sanitizeOptionalIdentity(body.teamId, 80);
       const teamLabel = sanitizeOptionalIdentity(body.teamLabel, 80);

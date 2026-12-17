@@ -2,19 +2,29 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import menuIntents from '../../../.claude/skills/cds/reference/menu-intents.json';
-import { designBuildPrompt, lifecycle, SkillGuide } from '../../web/src/pages/design-workspace/SkillGuide';
+import {
+  designBuildPrompt,
+  DesignDemoOnboardingTutorial,
+  lifecycle,
+  SkillGuide,
+} from '../../web/src/pages/design-workspace/SkillGuide';
 
-describe('设计页技能指南', () => {
-  it('使用同一技能路由表的六个开发环节', () => {
+describe('设计页技能指南与新人全链路教程', () => {
+  it('使用同一技能路由表的六个开发环节，并包含免提画板的 Demo 路由说法', () => {
     const examples = new Set(menuIntents.menus.flatMap(menu => menu.intents.flatMap(intent => intent.say)));
+    expect(examples.has('设计一个 xx 的 Demo')).toBe(true);
+    expect(examples.has('做一个 xx 的原型')).toBe(true);
     expect(lifecycle.map(step => step.stage)).toEqual(['规划', '设计', '实现', '验收', '发布', '监控']);
     for (const step of lifecycle) expect(examples.has(step.say.slice('/cds '.length))).toBe(true);
     expect(lifecycle.find(step => step.key === 'design')?.steps.join(' ')).toContain('G-01 至 G-14');
     expect(lifecycle.find(step => step.key === 'build')?.steps[0]).toBe('确认要实施的稿件版本');
-    const html = renderToStaticMarkup(createElement(SkillGuide, { projectId: 'fixture-project', onAccess() {} }));
+    const html = renderToStaticMarkup(
+      createElement(SkillGuide, { projectId: 'fixture-project', onAccess() {}, onOpenTutorial() {} }),
+    );
     expect(html.match(/<h5>/g)).toHaveLength(4);
     expect(html).toContain('aria-label="示例结果"');
     expect(html).toContain('接入 Agent');
+    expect(html).toContain('新人 Demo 教程');
   });
 
   it('交接指南使用获准的实现版本，验收和续版仍引用正在查看的版本', () => {
@@ -25,5 +35,22 @@ describe('设计页技能指南', () => {
     expect(html).toContain('/cds 跑 DSN-FIXTURE V7 的验收');
     expect(html).toContain('/cds 改 DSN-FIXTURE V7 的设计');
     expect(html.match(/data-action="copy-skill"/g)).toHaveLength(3);
+  });
+
+  it('新人三步全链路教程覆盖常规无提权接入、免提画板一句话出 Demo 与上传下载闭环', () => {
+    const html = renderToStaticMarkup(
+      createElement(DesignDemoOnboardingTutorial, {
+        projectId: 'fixture-project',
+        open: true,
+        onClose() {},
+        onOpenNewBoard() {},
+      }),
+    );
+    expect(html).toContain('从接入 Agent 到一句话生成交互 Demo（无需提示「画板」）');
+    expect(html).toContain('target=existing&amp;project=fixture-project&amp;skills=cds%2Ccds-design%2Cpreview-url');
+    expect(html).not.toContain('mission=design-publish');
+    expect(html).toContain('1. 接入 Agent');
+    expect(html).toContain('2. 一句话出 Demo');
+    expect(html).toContain('3. 全屏审阅与上传下载');
   });
 });

@@ -12,7 +12,7 @@ description: CDS 设计（精准技能）。用户说「/cds-design」、「新�
 
 | 轨道 | 适用场景 | 权限要求 | 归属与防打扰规则 | 交付方式 |
 | --- | --- | --- | --- | --- |
-| **自由画板（`画板` / `BRD-*`，类 FigJam，前端与 Demo 默认首选）** | 凡与 **Demo 演示、前端新页面/组件探索、多方案对比（如基准 + 2–4 个方向）、视觉样张预演** 有关的任务，**一律优先做自由画板** | **免申请 `design-publish` 权限** —— 任何已登录项目成员或持常规项目级凭据（`cdsp_`）的智能体均可直接通过 MCP `/api/projects/<项目 ID>/design/boards-mcp` 或 REST `/boards` 创建和更新自有画板 | **默认属于个人（`visibility: "personal"`）** —— 仅归属人自己的「我的个人画板」可见，**绝不混入团队共享《设计》主页的「最近更新」或他人列表，不干扰任何同事**；发直达链接（`/design?project=<项目>&board=BRD-XXXX` 或免登录 `/b/<token>`）给他人即可只读预览、投票简评或一键「复制为我的画板」；需要团队协同时再一键「共享到团队」（`visibility: "team"`，预留 `teamId` 多团队隔离） | 先调 MCP `cds_framework_list` → `cds_framework_get_template` 取权威框架外壳与官方品牌图标模板 → `cds_framework_validate`（`strict: true` 零违例）→ `cds_board_create` / `cds_board_put_frame`（附结构化说明便签 `定义 / 怎么做的 / 它的代价是什么`） |
+| **自由画板（`画板` / `BRD-*`，类 FigJam，前端与 Demo 默认首选）** | 凡与 **Demo 演示、前端新页面/组件探索、多方案对比（如基准 + 2–4 个方向）、视觉样张预演** 有关的任务（**即使用户完全没提「画板」二字**），**一律优先做自由画板** | **免申请 `design-publish` 权限** —— 任何已登录项目成员或持常规项目级凭据（`cdsp_`）的智能体均可直接通过 `cdscli design board` 或 MCP `/api/projects/<项目 ID>/design/boards-mcp` 创建和更新自有画板 | **默认属于个人（`visibility: "personal"`）** —— 仅归属人自己的「我的个人画板」可见，**绝不混入团队共享《设计》主页的「最近更新」或他人列表，不干扰任何同事**；发直达链接（`/design?project=<项目>&board=BRD-XXXX` 或免登录 `/b/<token>`）给他人即可只读预览、投票简评或一键「复制为我的画板」；需要团队协同时再一键「共享到团队」（`visibility: "team"`，预留 `teamId` 多团队隔离） | CLI：`cdscli design board frameworks` → `template --framework <FW-ID> --out ...` → `validate --file ... --strict` → `create --empty` + `put-frame`（或导入导出 `.html` / `.dc.html` / `.zip` / `canvas` / `tokens` / `png` / `pdf`）；MCP：`cds_framework_list` → `cds_framework_get_template` → `cds_framework_validate` → `cds_board_create` / `cds_board_put_frame` |
 | **正式设计稿（`设计稿` / `DSN-*`，类 Figma，基线与验收专用）** | 方案方向已拍板、需要锁定实施基线、生成正式 `交接清单.md` 并走 14 道门禁与 7 种客观验收闭环（或从画板胜出帧「转需求」） | **必须具备 `design-publish` 权限**（缺权限时先发起 `design-publish` 审批） | 纳入项目共享《设计》主页、模块文件夹、版本记录与评审流转 | `prototype-build.mjs` + `release.mjs check` + `cdscli design publish --private` + `release.mjs register` |
 
 ## 一、先做两件事（每次都做）
@@ -22,7 +22,7 @@ description: CDS 设计（精准技能）。用户说「/cds-design」、「新�
    - 通过「接入 CDS」安装的技能不在 git 里时，它对照 CDS 上的技能包版本。
    - 仓库里的 CLI 比线上 CDS 旧时也会报出来（设计发布自检会拒绝）：先改用仓库里更新的技能（main 或技能 PR 分支，用 `git archive` 取到仓库外的临时目录，不改当前分支）；需要更新技能包时，使用当前 CDS 接入说明提供的公开归档。
 2. **按轨道核对工作区授权**：
-   - **做自由画板（`BRD-*`，Demo / 前端方案探索首选）**：**无需申请 `design-publish` 权限**，直接复用当前工作区已有的项目级凭据调用 `/api/projects/<项目 ID>/design/boards-mcp`（可传入 `ownerId` / `ownerLabel` 绑定成员个人空间，保持 `visibility: "personal"` 不干扰他人）。
+   - **做自由画板（`BRD-*`，Demo / 前端方案探索首选，用户未提「画板」亦默认走此轨道）**：**无需申请 `design-publish` 权限**，直接复用当前工作区已有的项目级凭据运行 `cdscli design board frameworks|template|validate|create|put-frame|export`（详见 [设计闭环 §零](../cds/reference/design-loop.md#零demo-与前端探索免申权直落个人自由画板)），或调用 MCP `/api/projects/<项目 ID>/design/boards-mcp`（可传入 `--owner-id` / `--owner-label` 绑定成员个人空间，保持 `visibility: "personal"` 不干扰他人）。
    - **发正式设计稿（`DSN-*`）或发布框架**：运行 `cdscli --workspace-credential setup-check --host <CDS 地址> --project <项目 ID> --design-access publish`。
      - 自检通过后复用同一工作区授权。每次用项目凭据执行设计读取、同稿发布、反馈或框架命令时，把 `--workspace-credential` 放在子命令前。MCP 已核对绑定同一项目凭据时可复用。
      - 已有设计授权仅来自进程环境时，用默认 CLI 自检，通过后在同一环境继续使用该凭据。
