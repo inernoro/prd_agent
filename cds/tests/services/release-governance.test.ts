@@ -188,6 +188,51 @@ describe('独立批准与连续调试的服务层约束', () => {
     state.addReleaseRun(history('external',C,{ startedAt: new Date(now).toISOString() }));
     await expect(service.authorize(input({ authorizationId: record.id }))).rejects.toThrow('生产基线');
   });
+  it('审批前后主干分别前进，原链接仅批准同一候选一次，记录三次主干依据', async () => {
+    const original = await request();
+    const independent = vi.spyOn(git, 'unrelatedAdvance').mockResolvedValue(true);
+    vi.mocked(git.inspect).mockResolvedValue({ ...original.conflictCheck, mainSha: C });
+    const review = await service.reviewMain('prod', original.id, reviewer);
+    expect(service.list('p').authorizations[0]).toEqual(original);
+    const approved = await service.decide(original.id, 'approved', reviewer, '已确认复核结果', undefined,
+      { ...review, allowUnrelatedAdvance: true });
+    expect(approved).toMatchObject({ id: original.id, status: 'approved', mainSha: MAIN, mainReview: { mainSha: C },
+      candidateSha: B, requestedBy: alice, expiresAt: original.expiresAt });
+    const newer = 'e'.repeat(40);
+    vi.mocked(git.inspect).mockResolvedValue({ ...original.conflictCheck, mainSha: newer });
+    const receipt = await service.authorize(input({ authorizationId: approved.id }));
+    expect(receipt).toMatchObject({ mainSha: newer, authorizationId: original.id, candidateSha: B });
+    expect(independent).toHaveBeenLastCalledWith('p', C, newer, ['allowed/file.ts']);
+    independent.mockResolvedValue(false);
+    await expect(service.authorize(input({ authorizationId: approved.id }))).rejects.toThrow('涉及本次发布');
+    await expect(service.authorize(input({ authorizationId: approved.id, commitSha: C }))).rejects.toThrow('版本已变化');
+  });
+  it('确认时主干又前进，保持待批准状态，不能用上一次结果静默确认', async () => {
+    const original = await request();
+    const review = await service.reviewMain('prod', original.id, reviewer);
+    vi.spyOn(git, 'unrelatedAdvance').mockResolvedValue(true);
+    vi.mocked(git.inspect).mockResolvedValue({ ...original.conflictCheck, mainSha: C });
+    await expect(service.decide(original.id, 'approved', reviewer, '确认审批意见', undefined,
+      { ...review, allowUnrelatedAdvance: true })).rejects.toThrow('主干刚刚更新');
+    expect(service.list('p').authorizations[0]).toEqual(original);
+    vi.mocked(git.unrelatedAdvance).mockResolvedValue(false);
+    await expect(service.reviewMain('prod', original.id, reviewer)).rejects.toThrow('涉及本次发布');
+    state.getBranch('feature')!.githubCommitSha = C;
+    await expect(service.reviewMain('prod', original.id, reviewer)).rejects.toThrow('候选版本已变化');
+  });
+  it('主干复核期间发生正式发布，不沿用复核前的生产基线', async () => {
+    const original = await request();
+    vi.mocked(git.inspect).mockResolvedValue({ ...original.conflictCheck, mainSha: C });
+    vi.spyOn(git, 'unrelatedAdvance').mockImplementation(async () => {
+      state.addReleaseRun(history('external', C, { startedAt: new Date(now).toISOString() }));
+      return true;
+    });
+    await expect(service.reviewMain('prod', original.id, reviewer)).rejects.toThrow('生产基线');
+  });
+  it('调试授权不参与单次发布复核', async () => {
+    const original = await request({ kind: 'debug', allowedPaths: ['allowed/'] });
+    await expect(service.reviewMain('prod', original.id, reviewer)).rejects.toThrow('仅手工单次发布');
+  });
   it('批准后真实冲突或主干前进，执行仍拒绝', async () => {
     const record = await approve();
     vi.mocked(git.inspect).mockResolvedValue({ ...record.conflictCheck, status: 'conflicts', conflicts: ['allowed/file.ts'] });

@@ -99,6 +99,17 @@ export class ReleaseGovernanceGit {
     return result.exitCode === 0;
   }
 
+  /** 只比较本次核验取得的两个完整提交，不按可能已再次移动的分支名取差异。 */
+  async unrelatedAdvance(projectId: string, from: string, to: string, scope: string[]): Promise<boolean> {
+    const root = this.root(projectId);
+    if (!root || !FULL_SHA.test(from) || !FULL_SHA.test(to)) return false;
+    if (!await this.includes(projectId, from, to)) return false;
+    const diff = await this.run(['-C', root, 'diff', '--name-only', '--no-renames', '-z', from, to, '--'], root);
+    if (diff.exitCode !== 0 || (diff.stdout && !diff.stdout.endsWith('\0'))) throw new Error('主干差异未取齐');
+    const touched = new Set(scope);
+    return !diff.stdout.split('\0').some(file => file && touched.has(file));
+  }
+
   async includesPr(projectId: string, sourceSha: string, number: number, headSha: string): Promise<boolean> {
     const root = this.root(projectId);
     if (!root || !Number.isSafeInteger(number) || number < 1 || !FULL_SHA.test(sourceSha) || !FULL_SHA.test(headSha)) throw new Error('PR 版本依据不完整');
