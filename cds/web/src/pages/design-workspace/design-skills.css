@@ -103,7 +103,7 @@
   border: 1px solid var(--dw-line, rgba(28, 25, 23, 0.14));
   border-radius: 0.875rem;
 }
-.dw-dt-head { display: grid; gap: 0.35rem; }
+.dw-dt-head { display: grid; gap: 0.35rem; padding-right: 2.25rem; }
 .dw-dt-head h2 { margin: 0.25rem 0 0; font-size: 1.125rem; font-weight: 700; line-height: 1.35; }
 .dw-dt-head p { margin: 0.2rem 0 0; font-size: 0.8125rem; color: var(--dw-muted, #57534e); line-height: 1.5; }
 .dw-dt-stepper {
@@ -206,6 +206,10 @@
   border-top: 1px solid var(--dw-line, rgba(28, 25, 23, 0.12));
 }
 .dw-dt-foot-left, .dw-dt-foot-right { display: inline-flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
+@media (max-width: 767px), (max-height: 640px) {
+  .dw-demo-tutorial-dialog { overflow-y: auto; }
+  .dw-dt-body { flex: none; overflow-y: visible; }
+}
 @media (max-width: 767px) {
   .dw-dt-stepper, .dw-dt-grid { grid-template-columns: minmax(0, 1fr); }
   .dw-dt-prompt-item { flex-direction: column; align-items: stretch; }
