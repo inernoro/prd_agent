@@ -2510,6 +2510,38 @@ export function clusterIdentityResolver(options: {
   };
 }
 
+// The normal server authenticates in middleware. The standalone issuer has no
+// such middleware and must verify a durable Agent grant against this request's
+// majority snapshot before sending any registered member URLs to the CLI.
+export function clusterAgentDiscovery(cluster: ClusterIdentityService, state: () => StateService): express.RequestHandler {
+  return (req, res) => {
+    const session = resolveAiSession(req, state());
+    if (!session || !(session.id.startsWith('projkey:') || session.id.startsWith('globalkey:'))) {
+      res.status(401).json({ error: 'cluster_credential_rejected' });
+      return;
+    }
+    sendClusterIdentityStatus(req, res, cluster);
+  };
+}
+
+function sendClusterIdentityStatus(req: express.Request, res: express.Response, clusterIdentity: ClusterIdentityService) {
+  const status = clusterIdentity.status();
+  const context = trustedClusterIdentity(req);
+  if (context?.unavailableProjects && (context.user?.isSystemOwner || context.aiSession?.id === 'static')) {
+    Object.assign(status, { unavailableProjects: context.unavailableProjects });
+  }
+  const projectId = (req as express.Request & { cdsProjectKey?: { projectId: string } }).cdsProjectKey?.projectId;
+  if (projectId && 'members' in status && status.members) {
+    status.members = status.members.map(m => ({ ...m, projects: Object.fromEntries(Object.entries(m.projects).filter(([id]) => id === projectId)) }));
+  }
+  if (projectId && 'projects' in status && status.projects) status.projects = Object.fromEntries(Object.entries(status.projects).filter(([, local]) => local === projectId));
+  const access = (req as express.Request & { cdsAccess?: { access: AgentKeyAccess } }).cdsAccess?.access;
+  if (access && access.projects !== 'all' && !projectId && 'members' in status && status.members) {
+    status.members = status.members.map(m => ({ ...m, projects: Object.fromEntries(Object.entries(m.projects).filter(([id]) => access.projects.includes(id))) }));
+  }
+  res.setHeader('Cache-Control', 'no-store'); res.json(status);
+}
+
 export function createServer(deps: ServerDeps): express.Express {
   const app = express();
   const clusterIdentity = new ClusterIdentityService(deps.config.repoRoot, deps.stateService, deps.serverEventLogStore);
@@ -4680,23 +4712,7 @@ export function createServer(deps: ServerDeps): express.Express {
   app.use('/api', createInstanceCatalogRouter(deps.config.repoRoot,
     path.resolve(__dirname, '..', 'web', 'dist', 'cds-instances.json')));
 
-  app.get('/api/cluster/identity/status', (req, res) => {
-    const status = clusterIdentity.status();
-    const context = trustedClusterIdentity(req);
-    if (context?.unavailableProjects && (context.user?.isSystemOwner || context.aiSession?.id === 'static')) {
-      Object.assign(status, { unavailableProjects: context.unavailableProjects });
-    }
-    const projectId = (req as express.Request & { cdsProjectKey?: { projectId: string } }).cdsProjectKey?.projectId;
-    if (projectId && 'members' in status && status.members) {
-      status.members = status.members.map(m => ({ ...m, projects: Object.fromEntries(Object.entries(m.projects).filter(([id]) => id === projectId)) }));
-    }
-    if (projectId && 'projects' in status && status.projects) status.projects = Object.fromEntries(Object.entries(status.projects).filter(([, local]) => local === projectId));
-    const access = (req as express.Request & { cdsAccess?: { access: AgentKeyAccess } }).cdsAccess?.access;
-    if (access && access.projects !== 'all' && !projectId && 'members' in status && status.members) {
-      status.members = status.members.map(m => ({ ...m, projects: Object.fromEntries(Object.entries(m.projects).filter(([id]) => access.projects.includes(id))) }));
-    }
-    res.setHeader('Cache-Control', 'no-store'); res.json(status);
-  });
+  app.get('/api/cluster/identity/status', (req, res) => sendClusterIdentityStatus(req, res, clusterIdentity));
   app.put('/api/cluster/identity/config', async (req, res) => {
     res.locals.cdsSuppressRequestBodyLog = true;
     if (!isHumanSystemOwner(req) && resolveAiSession(req, deps.stateService)?.id !== 'static') {
