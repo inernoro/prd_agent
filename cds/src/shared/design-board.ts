@@ -1192,7 +1192,7 @@ export function resolveBoardFrameSrcDoc(frame: DesignBoardFrame): string {
 }
 
 function injectPortableFrameBridge(srcDoc: string, frameId: string): string {
-  const bridge = `<style data-cds-portable-bridge>html,body{overscroll-behavior:none}</style><script data-cds-portable-bridge>(function(){var fid=${JSON.stringify(frameId)};window.addEventListener('keydown',function(e){if(e.key==='Escape'){window.parent.postMessage({__cdsPortableBridge:true,frameId:fid,kind:'escape'},'*');}});window.addEventListener('wheel',function(e){if(e.ctrlKey||e.metaKey){e.preventDefault();window.parent.postMessage({__cdsPortableBridge:true,frameId:fid,kind:'pinch',deltaY:e.deltaY,deltaMode:e.deltaMode,clientX:e.clientX,clientY:e.clientY},'*');}},{passive:false});})();</script>`;
+  const bridge = `<style data-cds-portable-bridge>html,body{overscroll-behavior-x:none}</style><script data-cds-portable-bridge>(function(){var fid=${JSON.stringify(frameId)};window.addEventListener('keydown',function(e){if(e.key==='Escape'){window.parent.postMessage({__cdsPortableBridge:true,frameId:fid,kind:'escape'},'*');}});window.addEventListener('wheel',function(e){if(e.ctrlKey||e.metaKey){e.preventDefault();window.parent.postMessage({__cdsPortableBridge:true,frameId:fid,kind:'pinch',deltaY:e.deltaY,deltaMode:e.deltaMode,clientX:e.clientX,clientY:e.clientY},'*');}},{passive:false});})();</script>`;
   if (/<\/body>/i.test(srcDoc)) {
     return srcDoc.replace(/<\/body>/i, `${bridge}</body>`);
   }
@@ -1517,13 +1517,38 @@ ${framesHtml}
         }
       });
 
+      var touchPts={},pinch=null;
+      function touchPair(){
+        var keys=Object.keys(touchPts);
+        if(keys.length<2)return null;
+        return [touchPts[keys[0]],touchPts[keys[1]]];
+      }
+
       stage.addEventListener('pointerdown',function(e){
-        if(drag)return;
         var t=e.target;
         if(!(t instanceof Element))return;
         if(t.closest('.capsule,#interact-banner,button'))return;
+        if(e.pointerType==='touch'){
+          touchPts[e.pointerId]={x:e.clientX,y:e.clientY};
+          var pair=touchPair();
+          if(pair){
+            if(drag){
+              var oldId=drag.id;
+              drag=null;
+              stage.classList.remove('panning');
+              try{if(stage.hasPointerCapture(oldId))stage.releasePointerCapture(oldId);}catch(_){}
+            }
+            stopMotion();
+            userMoved=true;
+            var d0=Math.max(12,Math.hypot(pair[1].x-pair[0].x,pair[1].y-pair[0].y));
+            var mx=(pair[0].x+pair[1].x)/2,my=(pair[0].y+pair[1].y)/2;
+            pinch={d0:d0,z0:zoom,wx:(mx-panX)/zoom,wy:(my-panY)/zoom};
+            return;
+          }
+        }
+        if(drag||pinch)return;
         var handMode=spaceHeld||e.button===1;
-        if(e.button!==0&&e.button!==1)return;
+        if(e.pointerType==='mouse'&&e.button!==0&&e.button!==1)return;
         if(activeFrameId){
           var sec=t.closest('section[data-frame-id]');
           if(!sec||sec.getAttribute('data-frame-id')!==activeFrameId||handMode){
@@ -1547,6 +1572,22 @@ ${framesHtml}
       });
 
       window.addEventListener('pointermove',function(e){
+        if(e.pointerType==='touch'&&touchPts[e.pointerId]){
+          touchPts[e.pointerId]={x:e.clientX,y:e.clientY};
+          if(pinch){
+            var pair=touchPair();
+            if(pair){
+              var d1=Math.max(12,Math.hypot(pair[1].x-pair[0].x,pair[1].y-pair[0].y));
+              var mx=(pair[0].x+pair[1].x)/2,my=(pair[0].y+pair[1].y)/2;
+              var nz=Math.max(0.12,Math.min(2,pinch.z0*(d1/pinch.d0)));
+              zoom=nz;
+              panX=mx-pinch.wx*nz;
+              panY=my-pinch.wy*nz;
+              scheduleApply();
+            }
+            return;
+          }
+        }
         if(!drag||e.pointerId!==drag.id)return;
         var dx=e.clientX-drag.sx,dy=e.clientY-drag.sy;
         if(!drag.moved&&Math.hypot(dx,dy)<2.5)return;
@@ -1569,6 +1610,10 @@ ${framesHtml}
 
       function endDrag(e){
         if(e&&e.type==='lostpointercapture'&&e.target!==stage)return;
+        if(e&&e.pointerId!==undefined&&touchPts[e.pointerId]){
+          delete touchPts[e.pointerId];
+          if(pinch&&!touchPair())pinch=null;
+        }
         if(!drag||(e&&e.pointerId!==undefined&&e.pointerId!==drag.id))return;
         var finished=drag;
         drag=null;
@@ -1641,6 +1686,8 @@ ${framesHtml}
       });
       window.addEventListener('blur',function(){
         spaceHeld=false;
+        touchPts={};
+        pinch=null;
         if(drag)endDrag();
       });
       window.addEventListener('message',function(ev){
