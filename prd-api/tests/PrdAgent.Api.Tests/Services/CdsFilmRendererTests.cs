@@ -6,6 +6,8 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.Caching.Memory;
 using Moq;
+using MongoDB.Driver;
+using Microsoft.Extensions.Logging;
 using PrdAgent.Infrastructure.Services.AssetStorage;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
@@ -18,6 +20,26 @@ namespace PrdAgent.Api.Tests.Services;
 
 public sealed class CdsFilmRendererTests
 {
+    [Fact]
+    public async Task AuditTimeoutLogsOnceWithoutRejectingSuccessfulCopyOrExposingExceptionText()
+    {
+        var logs = new Mock<IMongoCollection<ApiRequestLog>>(MockBehavior.Strict);
+        logs.Setup(x => x.InsertOneAsync(It.IsAny<ApiRequestLog>(), It.IsAny<InsertOneOptions>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TimeoutException("private-url"));
+        var logger = new Mock<ILogger>();
+        var receipt = new FilmStorageReceipt("copy-trace", "control", DateTime.UtcNow, "copy", "PUT", 200,
+            "cos-182", null, null, null, null, 20, "complete");
+
+        await FilmStorageAudit.SaveAsync(logs.Object, receipt, logger.Object);
+        var entry = Assert.Single(logger.Invocations, i => i.Method.Name == "Log");
+        Assert.Equal(LogLevel.Error, (LogLevel)entry.Arguments[0]);
+        Assert.Contains("copy-trace", entry.Arguments[2].ToString());
+        Assert.Contains("TimeoutException", entry.Arguments[2].ToString());
+        Assert.DoesNotContain("private-url", entry.Arguments[2].ToString());
+        Assert.Null(entry.Arguments[3]);
+        Assert.Single(logs.Invocations);
+    }
+
     private sealed class TestClock : TimeProvider
     {
         public long Seconds { get; set; }

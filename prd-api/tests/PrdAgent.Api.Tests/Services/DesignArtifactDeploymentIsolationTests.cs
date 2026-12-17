@@ -159,7 +159,7 @@ public sealed class DesignArtifactDeploymentIsolationTests : IAsyncLifetime
             resource = "copy", status = 403, outcome = "rejected", code = "AccessDenied", requestId = "cos-128",
             reason = "https://private/access?q-signature=hidden", elapsed = 44,
         }), trace, "control") with { Method = "PUT" };
-        await FilmStorageAudit.SaveAsync(_db.ApiRequestLogs, fact, source, destination);
+        await FilmStorageAudit.SaveAsync(_db.ApiRequestLogs, fact, NullLogger.Instance, source, destination);
         var saved = await _db.ApiRequestLogs.Find(x => x.RequestId == trace).SingleAsync();
         Assert.Equal("outbound", saved.Direction);
         Assert.Equal(403, saved.StatusCode);

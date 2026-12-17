@@ -79,7 +79,7 @@ public static class FilmStorageAudit
             Number("elapsed", 0, 3600000) ?? 0, Safe("outcome", "[a-z_]{1,24}") ?? "invalid");
     }
 
-    public static async Task SaveAsync(IMongoCollection<ApiRequestLog> logs, FilmStorageReceipt receipt,
+    public static async Task SaveAsync(IMongoCollection<ApiRequestLog> logs, FilmStorageReceipt receipt, ILogger logger,
         string? source = null, string? destination = null)
     {
         var ok = receipt.Outcome is "complete" or "verified";
@@ -99,8 +99,22 @@ public static class FilmStorageAudit
                 bodyOmitted = "metadata only", evidenceLimit = 160, recovery = ok ? "proceed" : "reject",
             }),
         };
+        await TryRecordAsync(receipt, logger, token => logs.InsertOneAsync(log, cancellationToken: token));
+    }
+
+    // COS 已经返回结果，记录失败必须告警，但不能让调用方重复执行文件操作。
+    public static async Task TryRecordAsync(FilmStorageReceipt receipt, ILogger logger, Func<CancellationToken, Task> persist)
+    {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        await logs.InsertOneAsync(log, cancellationToken: deadline.Token);
+        try
+        {
+            await persist(deadline.Token).WaitAsync(deadline.Token);
+        }
+        catch (Exception e)
+        {
+            logger.LogError("影片存储审计写入失败 trace={Trace} method={Method} resource={Resource} outcome={Outcome} status={Status} request={Request} failure={Type}",
+                receipt.Trace, receipt.Method, receipt.Resource, receipt.Outcome, receipt.Status, receipt.RequestId, e.GetType().Name);
+        }
     }
 }
 
@@ -134,7 +148,7 @@ public sealed partial class TencentCosStorage : IFilmRenderStorage
             bytes = int.TryParse(Header("Content-Length"), out var size) ? (int?)size : null,
         });
         var receipt = FilmStorageAudit.ReadReceipt(row, trace, "control") with { Method = copy ? "PUT" : "DELETE" };
-        await FilmStorageAudit.SaveAsync(logs, receipt, source, destination);
+        await FilmStorageAudit.SaveAsync(logs, receipt, _logger, source, destination);
         ct.ThrowIfCancellationRequested();
         if (!matched) throw new IOException(copy ? "封面复制未成功" : "渲染自检清理失败");
     }

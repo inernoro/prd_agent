@@ -66,15 +66,17 @@ public sealed class CdsFilmRenderer(IConfiguration config, ILogger<CdsFilmRender
     private async Task RecordAsync(Job job, FilmStorageReceipt receipt)
     {
         if (db == null) return;
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        var update = await db.DesignArtifactRuns.UpdateOneAsync(run => run.Id == job.Run && run.UserId == job.Owner,
-            Builders<DesignArtifactRun>.Update.PushEach(r => r.BrowserFilmStorageReceipts, new[] { receipt }, slice: -32),
-            cancellationToken: deadline.Token);
-        if (update.MatchedCount != 1) throw new IOException("存储回执未关联到任务");
+        await FilmStorageAudit.TryRecordAsync(receipt, logger, async token =>
+        {
+            var update = await db.DesignArtifactRuns.UpdateOneAsync(run => run.Id == job.Run && run.UserId == job.Owner,
+                Builders<DesignArtifactRun>.Update.PushEach(r => r.BrowserFilmStorageReceipts, new[] { receipt }, slice: -32),
+                cancellationToken: token);
+            if (update.MatchedCount != 1) throw new IOException("存储回执未关联到任务");
+        });
     }
 
     private Task ProbeReceiptAsync(FilmStorageReceipt receipt) => db == null
-        ? Task.CompletedTask : FilmStorageAudit.SaveAsync(db.ApiRequestLogs, receipt);
+        ? Task.CompletedTask : FilmStorageAudit.SaveAsync(db.ApiRequestLogs, receipt, logger);
 
     private async Task VerifyAsync(FilmWrite write, Job? job, CancellationToken ct, string? probeTrace = null)
     {
