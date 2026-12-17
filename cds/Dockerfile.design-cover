@@ -1,4 +1,6 @@
-FROM node:20-slim
+# Same Docker Official Image via ECR Public. Offline builders can supply a verified mirror.
+ARG CDS_NODE_BASE=public.ecr.aws/docker/library/node:20-slim
+FROM ${CDS_NODE_BASE}
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends chromium fonts-noto-cjk \
