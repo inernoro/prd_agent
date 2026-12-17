@@ -189,7 +189,7 @@ export function RelationCardSkeleton({
           <div className="flex items-center gap-2 text-[1.0625rem] font-bold">关系<span className="inline-flex h-[1.3rem] items-center rounded-full border border-[hsl(var(--hairline-strong))] px-2 text-[0.75rem] font-semibold text-muted-foreground">{badge}</span></div>
           <div className="min-w-[12rem] flex-1 truncate text-[0.8125rem] text-muted-foreground">正在算服务关系、前缀归属与跨项目引用…</div>
         </div>
-        {expectedServiceCount !== undefined ? (
+        {expectedServiceCount !== undefined && expectedServiceCount > 0 ? (
           <div className="flex flex-col gap-1.5" aria-hidden>
             <div className="cds-loading-skeleton-line h-[1.375rem] w-[min(100%,26rem)] rounded" />
             <div className="cds-loading-skeleton-line h-[1.125rem] w-[min(100%,20rem)] rounded" />
@@ -253,6 +253,7 @@ export function RelationCard({
     if (prevBranchIdRef.current !== branchId) {
       prevBranchIdRef.current = branchId;
       setOpen(false);
+      setViewMode('flow');
     }
     if (initialExpanded) {
       restoreExpanded.current = true;
@@ -265,14 +266,16 @@ export function RelationCard({
     setOpen(true); onExpandedRestored?.();
   }, [state.status, onExpandedRestored]);
   useLayoutEffect(() => {
-    if (state.status !== 'ok' || typeof window === 'undefined') return;
+    if (state.status !== 'ok' || viewMode !== 'flow' || typeof window === 'undefined') return;
     const el = cardHostRef.current;
     if (!el) return;
+    const svcCount = state.data.graph.nodes.filter((n) => n.kind === 'service').length;
+    if (svcCount === 0) return;
     const h = el.getBoundingClientRect().height;
     if (h <= 0) return;
     const rootFont = parseFloat(window.getComputedStyle(document.documentElement).fontSize) || 16;
     settledHeightRemRef.current = `${(h / rootFont).toFixed(4)}rem`;
-    settledServiceCountRef.current = state.data.graph.nodes.filter((n) => n.kind === 'service').length;
+    settledServiceCountRef.current = svcCount;
   }, [state, viewMode]);
   const navigate = useNavigate();
   useEffect(() => {

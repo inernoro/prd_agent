@@ -510,7 +510,7 @@ export function RelationFlowSkeleton({
       style={{ maxWidth: w, height: h, animationDelay: `${i * 120}ms` }}
     />
   );
-  if (expectedServiceCount === undefined) {
+  if (expectedServiceCount === undefined || expectedServiceCount <= 0) {
     return (
       <div className="relative flex flex-col overflow-hidden rounded-[0.75rem] border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] px-4 pb-4 pt-3.5" data-testid="relation-strip-skeleton">
         {/* 与真实流向条同一副外形：一行泳道标题 + 一排 chip，数据到了只换内容不换高度 */}
@@ -521,9 +521,7 @@ export function RelationFlowSkeleton({
     );
   }
   const subCount = Math.max(0, expectedSubdomainCount ?? 0);
-  const memberRows = expectedServiceCount <= 0
-    ? 1
-    : Math.max(1, Math.min(5, expectedServiceCount - 1 - subCount));
+  const memberRows = Math.max(1, Math.min(5, expectedServiceCount - 1 - subCount));
   const infraRows = expectedServiceCount >= 3 ? 2 : 1;
   return (
     <div className="flex min-w-0 flex-col gap-2.5" data-testid="relation-strip-skeleton">

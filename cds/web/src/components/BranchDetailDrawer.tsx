@@ -1480,10 +1480,12 @@ export function BranchDetailDrawer({
   useEffect(() => {
     if (!open || !branchId) {
       prevOpenSessionBranchRef.current = null;
+      setMetricsSessionBranchId(null);
       return;
     }
+    const branchOrSessionChanged = prevOpenSessionBranchRef.current !== branchId;
     const isSeamlessSwitch =
-      prevOpenSessionBranchRef.current !== null && prevOpenSessionBranchRef.current !== branchId;
+      prevOpenSessionBranchRef.current !== null && branchOrSessionChanged;
     const explicitDeepLink =
       (focusNonce > 0 && focusNonce !== lastConsumedFocusNonceRef.current) ||
       Boolean(initialResourceId) ||
@@ -1532,22 +1534,23 @@ export function BranchDetailDrawer({
     setBranchEnvEditorOpen(false);
     setWebEntryConfigOpen(false);
     setConfirmDelete(false);
-    setMetricsSessionBranchId(branchId);
-    setMetricsState(IDLE_METRICS_STATE);
-    setLastGoodMetrics(null);
-    setTriggerLogsState({ status: 'idle' });
-    triggerLogsGateRef.current.newSession();
-    triggerLogsLoadMoreInFlightRef.current = false;
+    if (branchOrSessionChanged) {
+      setMetricsSessionBranchId(branchId);
+      setMetricsState(IDLE_METRICS_STATE);
+      setLastGoodMetrics(null);
+      setTriggerLogsState({ status: 'idle' });
+      triggerLogsGateRef.current.newSession();
+      triggerLogsLoadMoreInFlightRef.current = false;
+      setMetricSeries(EMPTY_METRIC_SERIES);
+      setLiveStats(EMPTY_LIVE_STATS);
+      setSeriesMeta(null);
+      setSeriesError(null);
+      setFailureDiag(null);
+      seriesGateRef.current.newSession();
+      lastMetricsTsRef.current = 0;
+      lastMetricsByServiceRef.current = {};
+    }
     setCopiedFailurePrompt(false);
-    setMetricSeries(EMPTY_METRIC_SERIES);
-    setLiveStats(EMPTY_LIVE_STATS);
-    setSeriesMeta(null);
-    setSeriesError(null);
-    setFailureDiag(null);
-    // 换分支开新会话：在飞的旧请求作废，水位清零，序号仍全局单调。
-    seriesGateRef.current.newSession();
-    lastMetricsTsRef.current = 0;
-    lastMetricsByServiceRef.current = {};
   }, [open, branchId, canManageConsole, initialTab, initialConfigSection, initialResourceId, initialLogProfileId, initialLogIssuesOnly, focusNonce]);
 
   useEffect(() => {
@@ -1577,6 +1580,7 @@ export function BranchDetailDrawer({
       setFailureDiag(null);
       return;
     }
+    setFailureDiag(null);
     let cancelled = false;
     (async () => {
       try {
