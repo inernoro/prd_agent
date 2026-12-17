@@ -385,13 +385,29 @@ def build_case_submission(
                 f"检查项 {cid} 截图 commit ({obs_commit}) 与任务锁定 commit ({locked_commit}) 不一致。",
             )
 
+    def _is_entry_blocking_failed(e: dict[str, Any]) -> bool:
+        e_warns = [str(w) for w in (e.get("warnings") or []) if str(w).strip()]
+        e_manual_fail = (
+            str(e.get("manualStatus") or "").strip().lower() in fail_tokens
+            or str(e.get("status") or "").strip().lower() in fail_tokens
+        )
+        e_fsev = str(e.get("failureSeverity") or "").strip().upper()
+        e_nonblock = bool(e.get("failureEvidence")) and e_fsev in {"P2", "P3"} and not e_manual_fail
+        return (not e_nonblock) and (
+            str(e.get("automatedStatus") or "").strip().lower() in fail_tokens
+            or e_manual_fail
+            or bool(e_warns)
+            or bool(e.get("failureEvidence"))
+        )
+
     extra_obs = extra_observations or {}
     evidence: list[dict[str, Any]] = []
     for assertion in assertions:
         aid = str(assertion.get("id") or "")
         atype = assertion.get("scoring") or assertion.get("type")
         explicit_entry = next((e for e in matched_entries if e.get("assertionId") == aid), None)
-        entry = explicit_entry or matched_entries[0]
+        fallback_entry = next((e for e in matched_entries if _is_entry_blocking_failed(e)), matched_entries[0])
+        entry = explicit_entry or fallback_entry
         can_use_entry_scalar = explicit_entry is not None or len(assertions) == 1
 
         entry_name = str(entry.get("name") or "")
@@ -628,9 +644,7 @@ def resolve_task_context(
                 hb_data = runner(["acceptance", "heartbeat", tid])
                 if isinstance(hb_data, dict) and isinstance(hb_data.get("task"), dict):
                     hb_task = hb_data["task"]
-                    if not hb_task.get("cases") and task.get("cases"):
-                        hb_task = {**hb_task, "cases": task["cases"]}
-                    task = hb_task
+                    task = {**task, **{k: v for k, v in hb_task.items() if v is not None and v != [] and v != {}}}
                 lease_claimed = True
                 reused_existing = True
             except DesignAcceptanceError:
@@ -639,9 +653,7 @@ def resolve_task_context(
             claim_data = runner(["acceptance", "claim", tid, "--agent", agent or "create-visual-test-to-kb"])
             if isinstance(claim_data, dict) and isinstance(claim_data.get("task"), dict):
                 claimed_task = claim_data["task"]
-                if not claimed_task.get("cases") and task.get("cases"):
-                    claimed_task = {**claimed_task, "cases": task["cases"]}
-                task = claimed_task
+                task = {**task, **{k: v for k, v in claimed_task.items() if v is not None and v != [] and v != {}}}
             lease_claimed = True
 
     return {

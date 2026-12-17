@@ -4503,17 +4503,20 @@ def resolve_visual_video_bundle(a, manifest_path, execution_mode, fmt):
             except Exception:
                 pass
         mp4_target = webm_file.with_suffix(".mp4")
-        meta = _pv.compact_and_transcode(
-            [(webm_file, 0.0, _pv.probe_duration(webm_file, ffprobe_bin=caps["ffprobe"]))],
-            mp4_target,
-            auto_compact=True,
-            preserve_ranges=preserve_ranges,
-            chapters=chapters,
-            scene_switches=scene_switches,
-            subtitles=subtitles,
-            overwrite=True,
-        )
-        return mp4_target, meta, ""
+        try:
+            meta = _pv.compact_and_transcode(
+                [(webm_file, 0.0, _pv.probe_duration(webm_file, ffprobe_bin=caps["ffprobe"]))],
+                mp4_target,
+                auto_compact=True,
+                preserve_ranges=preserve_ranges,
+                chapters=chapters,
+                scene_switches=scene_switches,
+                subtitles=subtitles,
+                overwrite=True,
+            )
+            return mp4_target, meta, ""
+        except Exception as exc:
+            return None, None, f"实走录屏转码失败（{str(exc)[:120]}），已自动降级为关键帧截图视图"
 
     explicit_video = getattr(a, "video", None)
     if explicit_video:
@@ -4522,12 +4525,15 @@ def resolve_visual_video_bundle(a, manifest_path, execution_mode, fmt):
         vpath = Path(explicit_video)
         if vpath.suffix.lower() == ".webm" and vpath.is_file():
             mp4_out, meta, reason = _try_transcode_webm(vpath)
-            if mp4_out and mp4_out.is_file():
-                src = read_video_attachment(mp4_out)
-                return src, _note_from_meta(meta), (meta or {}).get("chapters") or [], ""
+            if mp4_out and mp4_out.is_file() and mp4_out.stat().st_size <= CDS_VIDEO_CAP:
+                try:
+                    src = read_video_attachment(mp4_out)
+                    return src, _note_from_meta(meta), (meta or {}).get("chapters") or [], ""
+                except ValueError:
+                    pass
             if vpath.stat().st_size <= CDS_VIDEO_CAP:
                 return read_video_attachment(vpath), explicit_note or reason, [], ""
-            return "", "", [], explicit_fallback or reason
+            return "", "", [], explicit_fallback or reason or "实走录屏体积超过 5 MiB 上限，已自动降级为关键帧截图视图"
         src = read_video_attachment(vpath)
         meta = _load_meta_for(vpath)
         return src, _note_from_meta(meta), (meta or {}).get("chapters") or [], ""
@@ -4588,6 +4594,14 @@ def _resolve_video_meta_field(a, manifest_path, field_name):
         candidates.append(Path(a.video).with_suffix(".meta.json"))
     mdir = Path(manifest_path).resolve().parent
     candidates.append(mdir / "walkthrough.meta.json")
+    for meta_file in candidates:
+        if meta_file.is_file():
+            try:
+                meta = json.loads(meta_file.read_text(encoding="utf-8"))
+                if isinstance(meta, dict) and isinstance(meta.get(field_name), list):
+                    return meta[field_name]
+            except Exception:
+                pass
     status_file = mdir / "video-status.json"
     if status_file.is_file():
         try:
@@ -4597,14 +4611,6 @@ def _resolve_video_meta_field(a, manifest_path, field_name):
                 return meta[field_name]
         except Exception:
             pass
-    for meta_file in candidates:
-        if meta_file.is_file():
-            try:
-                meta = json.loads(meta_file.read_text(encoding="utf-8"))
-                if isinstance(meta, dict) and isinstance(meta.get(field_name), list):
-                    return meta[field_name]
-            except Exception:
-                pass
     return []
 
 
@@ -4825,6 +4831,11 @@ def run_cds(
             rid,
             has_lease=bool(design_ctx.get("leaseClaimed")),
         )
+        design_ctx["leaseClaimed"] = False
+    elif design_ctx and getattr(a, "skip_design_bind", False) and not getattr(a, "defer_bind", False) and design_ctx.get("leaseClaimed"):
+        if cds_runner is None:
+            cds_runner = _cds_task_runner(getattr(a, "cds_cli", ""))
+        _safe_release_lease(cds_runner, design_ctx)
         design_ctx["leaseClaimed"] = False
 
     base = _cds_base()

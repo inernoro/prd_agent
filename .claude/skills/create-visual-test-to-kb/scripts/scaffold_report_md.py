@@ -186,6 +186,8 @@ def build_scaffold_markdown(
     # 自动归并 manifest 中标记了 failureEvidence 或 warnings 的步骤，防止漏登缺陷导致数字对不上
     for rec in shot_records:
         if rec["isFailed"] and rec["name"] not in covered_failed_shots:
+            raw_fsev = str(rec["shot"].get("failureSeverity") or "").strip().upper()
+            auto_sev = raw_fsev if raw_fsev in {"P0", "P1"} else "P1"
             reason = str(
                 rec["shot"].get("failureReason")
                 or rec["shot"].get("actualText")
@@ -194,7 +196,7 @@ def build_scaffold_markdown(
             defects.append(
                 {
                     "id": f"D{len(defects) + 1:02d}",
-                    "severity": "P1",
+                    "severity": auto_sev,
                     "page": rec["caption"][:40],
                     "detail": reason,
                     "evidence": rec["link"],
