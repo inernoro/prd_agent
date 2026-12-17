@@ -5,6 +5,7 @@ using PrdAgent.Core.Interfaces;
 using PrdAgent.Core.Models;
 using PrdAgent.Infrastructure.Database;
 using PrdAgent.Infrastructure.Services;
+using PrdAgent.Infrastructure.Services.AssetStorage;
 
 namespace PrdAgent.Api.Controllers.Api;
 
@@ -31,14 +32,16 @@ public class PublicProfileController : ControllerBase
 {
     private readonly MongoDbContext _db;
     private readonly IHostedSiteService _siteService;
+    private readonly IAssetStorage? _storage;
 
     // 每个领域一次拉取上限，足够首屏展示；真正深度浏览由各自详情页承担
     private const int PerSectionLimit = 24;
 
-    public PublicProfileController(MongoDbContext db, IHostedSiteService siteService)
+    public PublicProfileController(MongoDbContext db, IHostedSiteService siteService, IAssetStorage? storage = null)
     {
         _db = db;
         _siteService = siteService;
+        _storage = storage;
     }
 
     /// <summary>获取个人公开页聚合数据（用户信息 + 8 个领域的公开资源）</summary>
@@ -131,7 +134,7 @@ public class PublicProfileController : ControllerBase
                     title = s.Title,
                     description = s.Description,
                     siteUrl = s.SiteUrl,
-                    coverImageUrl = s.CoverImageUrl,
+                    coverImageUrl = (_storage?.DirectFilms).Resolve(s.Id, s.CoverImageUrl),
                     tags = s.Tags,
                     viewCount = s.ViewCount,
                     publishedAt = s.PublishedAt,

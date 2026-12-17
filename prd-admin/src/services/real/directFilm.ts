@@ -11,7 +11,7 @@ export function preferredFilmAudio() {
 
 export type FilmGrant =
   | { state: 'preparing' | 'failed' | 'busy' }
-  | { state: 'ready'; codec: 'aac' | 'opus'; scenesUrl: string; audioUrl: string; shell: string };
+  | { state: 'ready'; codec: 'aac' | 'opus'; scenesUrl: string; audioUrl: string; posterUrl?: string | null; shell: string };
 
 export class FilmDeliveryError extends Error {}
 class ExpiredGrant extends Error {}
@@ -52,15 +52,33 @@ function base64(blob: Blob): Promise<string> {
   });
 }
 
+// 在父页面拉取私有封面。沙箱只接收图像，不获得 COS 地址；封面失败不影响影片。
+async function posterPart(url: string | null | undefined, signal: AbortSignal) {
+  if (!url) return '';
+  try {
+    const response = await part(url, signal);
+    const size = Number(response.headers.get('content-length'));
+    if (response.headers.get('content-type') !== 'image/webp' || !(size >= 24 && size <= 96 * 1024)) return '';
+    const image = await response.blob();
+    return image.size === size ? await base64(image) : '';
+  } catch { return ''; }
+}
+
 async function ready(grant: Extract<FilmGrant, { state: 'ready' }>, signal: AbortSignal | undefined, timeout: number) {
   const controller = new AbortController();
   const stop = () => controller.abort();
   const timer = setTimeout(stop, timeout);
   signal?.addEventListener('abort', stop, { once: true });
-  const [frames, audio] = await Promise.all([
+  // 封面与必需资源同时请求，只在画面、音轨齐备后开始限制额外等待时间。
+  const posterRequest = posterPart(grant.posterUrl, controller.signal);
+  const [frames, audio, poster] = await Promise.all([
     part(grant.scenesUrl, controller.signal).then(res => res.json() as Promise<QcPlayBundle>),
     part(grant.audioUrl, controller.signal).then(res => res.blob()).then(base64),
-  ]).catch(error => {
+  ]).then(async ([frames, audio]) => {
+    const grace = setTimeout(stop, 1000);
+    try { return [frames, audio, await posterRequest] as const; }
+    finally { clearTimeout(grace); }
+  }).catch(error => {
     signal?.throwIfAborted();
     if (controller.signal.aborted) throw new FilmDeliveryError('存储服务响应超时，请稍后重新打开影片。');
     if (error instanceof ExpiredGrant || error instanceof FilmDeliveryError) throw error;
@@ -76,7 +94,9 @@ async function ready(grant: Extract<FilmGrant, { state: 'ready' }>, signal: Abor
   }
   const bundle = { ...frames, aac: '', opus: '', [grant.codec]: audio };
   const payload = JSON.stringify(bundle).replace(/</g, '\\u003c');
-  const html = grant.shell.replace('__MAP_FILM_DATA__', () => payload);
+  const html = grant.shell.replace('src="data:image/webp;base64,__MAP_FILM_POSTER__"',
+    () => poster ? 'src="data:image/webp;base64,' + poster + '"' : 'hidden')
+    .replace('__MAP_FILM_DATA__', () => payload);
   return { html, bundle };
 }
 

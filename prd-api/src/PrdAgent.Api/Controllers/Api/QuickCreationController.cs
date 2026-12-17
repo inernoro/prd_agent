@@ -606,11 +606,12 @@ public sealed partial class DesignArtifactsController
         var runs = await _db.DesignArtifactRuns.Find(owned)
             .SortByDescending(row => row.CreatedAt).Limit(60).ToListAsync(ct);
         var published = runs.Select(run => run.QuickCreationPublishedSiteId).OfType<string>().Distinct().ToArray();
+        var direct = HttpContext.RequestServices?.GetService<IAssetStorage>()?.DirectFilms;
         var covers = published.Length == 0
             ? new Dictionary<string, string?>()
             : (await _db.HostedSites.Find(site => site.OwnerUserId == userId && published.Contains(site.Id))
                 .Project(site => new { site.Id, site.CoverImageUrl }).ToListAsync(ct))
-                .ToDictionary(site => site.Id, site => site.CoverImageUrl);
+                .ToDictionary(site => site.Id, site => direct.Resolve(site.Id, site.CoverImageUrl));
         return Ok(ApiResponse<object>.Ok(new
         {
             items = runs.Select(run => new
@@ -679,6 +680,7 @@ public sealed partial class DesignArtifactsController
                     & Builders<HostedSite>.Filter.Ne(site => site.CoverImageUrl, null))
                 .Project(site => new { site.Id, site.CoverImageUrl, site.SourceRef, site.OwnerUserId }).ToListAsync(ct);
             var covers = sites.ToDictionary(site => site.Id, StringComparer.Ordinal);
+            var direct = HttpContext.RequestServices?.GetService<IAssetStorage>()?.DirectFilms;
 
             foreach (var run in runs)
             {
@@ -701,7 +703,7 @@ public sealed partial class DesignArtifactsController
                 var template = QuickCreationCatalog.Find(input.TemplateId);
                 var cover = run.QuickCreationPublishedSiteId is { } publishedSiteId && covers.TryGetValue(publishedSiteId, out var sourceSite)
                     && sourceSite.OwnerUserId == run.UserId && sourceSite.SourceRef == "code-film:" + run.Id
-                    ? sourceSite.CoverImageUrl : null;
+                    ? direct.Resolve(sourceSite.Id, sourceSite.CoverImageUrl) : null;
                 result.Add(new
                 {
                     id = run.Id, runId = run.Id, run.Title, kind = QuickKind(run), templateId = input.TemplateId, aspect = input.Aspect,
@@ -787,17 +789,15 @@ public sealed partial class DesignArtifactsController
         var attempt = new QuickCreationCoverAttempt { At = DateTime.UtcNow, Attempts = (run.BrowserFilmCover?.Attempts ?? 0) + 1, Scene = request.Scene };
         try
         {
-            var bytes = await narration.ReadPlaybackAsync(run, broker, ct);
-            using var bundle = JsonDocument.Parse(bytes);
-            var times = request.Scene == 1 && bundle.RootElement.TryGetProperty("openingCover", out var opening)
-                && opening.ValueKind == JsonValueKind.True ? new[] { 0d }
-                : QuickCreationHostingWorker.SelectCoverTimes(bundle.RootElement.GetProperty("scenes"), request.Scene);
-            if (times.Length == 0)
+            if (request.Scene < 1)
                 return BadRequest(ApiResponse<object>.Fail("QUICK_CREATION_COVER_SCENE", "请选择影片里已有的一幕"));
-            var image = await renderer.RenderFilmCoverAsync(run.CodeFilmRuntimeSlot, bytes, times, attempt, ct);
-            if (image == null)
+            var cover = await renderer.CreateFilmCoverAsync(run, broker, narration, attempt, ct);
+            if (attempt.Result == "scene")
+                return BadRequest(ApiResponse<object>.Fail("QUICK_CREATION_COVER_SCENE", "请选择影片里已有的一幕"));
+            if (attempt.HttpStatus == 409)
+                return Conflict(ApiResponse<object>.Fail("QUICK_CREATION_COVER_WAITING", "封面服务正在准备，请稍后再试。"));
+            if (cover == null)
                 return StatusCode(503, ApiResponse<object>.Fail("QUICK_CREATION_COVER_UNAVAILABLE", "这幕暂时取不到合适的封面，可以换一幕或稍后重试"));
-            var cover = "data:image/webp;base64," + Convert.ToBase64String(image);
             var filter = Builders<HostedSite>.Filter.Where(site => site.Id == run.QuickCreationPublishedSiteId
                 && site.OwnerUserId == run.UserId && site.SourceRef == sourceRef);
             var result = await _db.HostedSites.UpdateOneAsync(filter, Builders<HostedSite>.Update.Set(site => site.CoverImageUrl, cover), cancellationToken: ct);

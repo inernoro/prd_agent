@@ -20,6 +20,53 @@ const serve = (url: string) => Promise.resolve({ ok: true, status: 200,
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.clearAllMocks(); });
 
 describe('影片只用短时 COS 地址分发', () => {
+  it('私有封面随画面并行获取，签名不进入播放器，封面损坏仍可播放', async () => {
+    const posterUrl = host + 'cover.webp?q-signature=poster';
+    const withCover = { ...grant, posterUrl, shell: '<img src="data:image/webp;base64,__MAP_FILM_POSTER__">' + grant.shell };
+    const image = new Blob([new Uint8Array(32)], { type: 'image/webp' });
+    let available = true;
+    const fetchPart = vi.fn((url: string) => url === posterUrl ? Promise.resolve({
+      ok: available, status: available ? 200 : 404, blob: async () => image,
+      headers: new Headers({ 'content-type': 'image/webp', 'content-length': '32' }),
+    }) : serve(url));
+    vi.stubGlobal('fetch', fetchPart);
+    const result = await readDirectFilm(withCover, vi.fn());
+    expect(result.html).toContain('src="data:image/webp;base64,AAAA');
+    expect(result.html).not.toMatch(/q-signature|__MAP_FILM_POSTER__/);
+    expect(fetchPart).toHaveBeenCalledWith(posterUrl, expect.objectContaining({ credentials: 'omit', redirect: 'error' }));
+    available = false;
+    expect((await readDirectFilm(withCover, vi.fn())).html).toContain('<img hidden>');
+  });
+
+  it('慢网络下先等待画面和配音，封面仍未返回时只多等一秒', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    try {
+      // 固定文件解码耗时，单独检验网络等待窗口，不让真实 FileReader 事件落在模拟时钟之后。
+      vi.stubGlobal('FileReader', class {
+        result = 'data:audio/mp4;base64,YWI=';
+        onload?: () => void;
+        readAsDataURL() { this.onload?.(); }
+      });
+      const posterUrl = host + 'slow.webp?q-signature=poster';
+      const aborted = vi.fn();
+      vi.stubGlobal('fetch', (url: string, init: RequestInit) => {
+        if (url !== posterUrl) return serve(url).then(res => url === scenesUrl ? {
+          ...res, json: () => new Promise(resolve => setTimeout(() => resolve(frames), 5000)),
+        } : res);
+        return new Promise((_, reject) => init.signal?.addEventListener('abort', () => {
+          aborted();
+          reject(new Error('stopped'));
+        }));
+      });
+      const read = readDirectFilm({ ...grant, posterUrl }, vi.fn());
+      await vi.advanceTimersByTimeAsync(5500);
+      expect(aborted).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(501);
+      expect((await read).html).toContain('YWI=');
+      expect(aborted).toHaveBeenCalledOnce();
+    } finally { vi.useRealTimers(); }
+  });
+
   it('分享页分开读取画面和兼容配音，不附带 MAP 凭据，播放器内不含签名', async () => {
     const remote = vi.fn(serve);
     vi.stubGlobal('fetch', remote);
