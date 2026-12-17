@@ -304,6 +304,22 @@ class ScaffoldReportMdTests(unittest.TestCase):
             errs = archive_report.validate_inputs(args, md_text, manifest, cfg=cfg)
             self.assertEqual([], errs, f"scaffold pass report failed validate_inputs: {errs}")
 
+            # 复杂验收触发词（如 PR # / 视觉回归 / 发布前验收）同样自动补齐六张设计矩阵表并通过 validate_inputs
+            complex_target = "PR #2301 任务看板视觉回归验收"
+            complex_md, complex_meta = scaffold_report_md.build_scaffold_markdown(
+                manifest=manifest,
+                target=complex_target,
+                url="https://example.test/board",
+            )
+            complex_args = SimpleNamespace(
+                target=complex_target,
+                tier="L1",
+                verdict=complex_meta["verdict"],
+                report_version="v0.9",
+            )
+            complex_errs = archive_report.validate_inputs(complex_args, complex_md, manifest, cfg=cfg)
+            self.assertEqual([], complex_errs, f"scaffold complex report failed validate_inputs: {complex_errs}")
+
     def test_scaffold_multi_defect_fail_report_passes_gates_and_rejects_pass_override(self):
         with tempfile.TemporaryDirectory() as tmp:
             out_dir, manifest = self._make_shots_dir(Path(tmp))

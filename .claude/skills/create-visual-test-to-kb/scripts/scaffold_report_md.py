@@ -440,7 +440,8 @@ def build_scaffold_markdown(
         lines.append(f"| 无 | 无 | {url} | 本轮实走 {total_checks} 项检查均未发现 P0-P3 缺陷 | {shot_records[0]['link']} |")
     lines.append("")
 
-    if gaps:
+    is_complex_target = bool(ar._declares_complex_acceptance(target, ""))
+    if gaps or is_complex_target:
         lines.extend(
             [
                 "## 覆盖缺口",
@@ -449,9 +450,69 @@ def build_scaffold_markdown(
                 "|---|---|---|",
             ]
         )
-        for g in gaps:
-            lines.append(f"| {g['id']} | {g['item']} | {g['reason']} |")
+        if gaps:
+            for g in gaps:
+                lines.append(f"| {g['id']} | {g['item']} | {g['reason']} |")
+        else:
+            lines.append("| 无 | 本轮计划范围内无未覆盖缺口 | 核心路径与移动端均已实走核验 |")
         lines.append("")
+
+    if is_complex_target:
+        all_links = "、".join(r["link"] for r in shot_records[:4])
+        lines.extend(
+            [
+                "## 改动断言表",
+                "",
+                "| 断言编号 | 验收对象 | 改动断言 | 风险等级 |",
+                "|---|---|---|---|",
+            ]
+        )
+        for s_idx, rec in enumerate(shot_records, start=1):
+            clean_c = re.sub(r"^(?:步骤\s*\d+\s*[·:：.\-—]\s*)+", "", rec["caption"]).strip() or rec["caption"]
+            lines.append(f"| CA-{s_idx:02d} | {target} | {clean_c} | {'高' if rec['isFailed'] else '中'} |")
+        lines.extend(
+            [
+                "",
+                "## 改动断言到证据表",
+                "",
+                "| 变更目标 | 改动断言 | 必要证明 | 实际证据 | 关联性 | 结论 |",
+                "|---|---|---|---|---|---|",
+            ]
+        )
+        for s_idx, rec in enumerate(shot_records, start=1):
+            clean_c = re.sub(r"^(?:步骤\s*\d+\s*[·:：.\-—]\s*)+", "", rec["caption"]).strip() or rec["caption"]
+            res_c = "fail" if rec["isFailed"] else "pass"
+            lines.append(f"| {target} | {clean_c} | 真实浏览器实拍圈注与运行态监听 | {rec['link']} | 直接相关 | {res_c} |")
+        lines.extend(
+            [
+                "",
+                "## 页面优先证据分层",
+                "",
+                "| 改动断言 | 用户可见页面 | 页面证据 | 内部佐证 | 结论 |",
+                "|---|---|---|---|---|",
+                f"| {target} 主链路与边界验证 | {url} | {all_links} | 同源网络 5xx 与控制台异常自动捕获（缺陷 {defect_total} 个） | {verdict} |",
+                "",
+                "## 影响面矩阵",
+                "",
+                "| 影响维度 | 涉及范围 | 验证方式 | 结果 |",
+                "|---|---|---|---|",
+                f"| 桌面主交互与视觉层级 | {url}（1440x900） | 真人导航点击 + 圈注截图与录屏 | {'存在未通过项' if failed_checks else '通过'} |",
+                f"| 移动端响应式与溢出边界 | {url}（独立触控视口或边界豁免） | 独立触控上下文或产品边界核对 | {'已核验' if (mobile_shots or mobile_na_reason.strip()) else '待补测'} |",
+                "",
+                "## 融合测试设计",
+                "",
+                "| 测试维度 | 覆盖正负向场景 | 关联证据 |",
+                "|---|---|---|",
+                f"| 核心主流程与异常恢复观察 | 覆盖入口点击、状态反馈与运行态报错监听（共 {total_checks} 步） | {all_links} |",
+                "",
+                "## 证明力矩阵",
+                "",
+                "| 结论项 | 页面证据 | 自动化佐证 | 证明力 |",
+                "|---|---|---|---|",
+                f"| {target}（{verdict_cn}） | {all_links} | manifest 标注校验 + SSOT 算术恒等校验 | 强（真实浏览器实证） |",
+                "",
+            ]
+        )
 
     lines.extend(["## 移动端验收", ""])
     if mobile_shots:

@@ -2,3 +2,4 @@
 | feat | create-visual-test-to-kb | 统一合并视频与截图为单一视觉验收流水线，新增双态同步讲解字幕（动作预告与重点标记微驻留）、恢复首屏右侧验收图片列表与视频/大图原位切换，并重构右侧分层卡片目录 |
 | fix | create-visual-test-to-kb, cds | 修复报告看图翻页触发整页跳回顶部与沙箱内「打开被测页面」外链无法弹出的问题（补齐 ReportsPage iframe allow-popups 权限并提供严格沙箱自动复制地址浮层兜底） |
 | feat | create-visual-test-to-kb | 建立全报告唯一算术真源 SSOT 守卫、新增轻量模型防呆报告骨架生成器 scaffold_report_md.py，并基于双轻量模型实跑与三角色陌生人盲测修复筛选联动、紧凑常驻小窗及目录断号体验 |
+| docs | doc, create-visual-test-to-kb | 沉淀统一视觉验收与结构化账本设计文档 design.acceptance.unified-visual-ledger.md，并补齐 verify-open 深链自动回退与复杂回归骨架矩阵生成 |

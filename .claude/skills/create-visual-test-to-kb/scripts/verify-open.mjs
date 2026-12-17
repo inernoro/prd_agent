@@ -363,6 +363,22 @@ async function auditInteractiveReports() {
 async function runAttempt(attempt) {
   await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 45000 });
   await sleep(1500);
+  // 持项目级/AI 访问密钥直验 /reports?...&report=<id> 深链时，若无人类浏览器登录 Cookie 会被重定向到 /login；
+  // 此时在同一可信 CDS 主机内自动切换核验 /api/reports/<id>/raw 不可变报告正文端点。
+  if (cdsAccessKey && trustedTargetHost) {
+    try {
+      const origParsed = new URL(url);
+      const repId = origParsed.pathname === '/reports' ? (origParsed.searchParams.get('report') || '').trim() : '';
+      const landedOnLogin = repId
+        ? await page.evaluate(() => location.pathname.startsWith('/login')).catch(() => false)
+        : false;
+      if (repId && landedOnLogin) {
+        const rawReportUrl = `${origParsed.origin}/api/reports/${encodeURIComponent(repId)}/raw`;
+        await page.goto(rawReportUrl, { waitUntil: 'domcontentloaded', timeout: 45000 });
+        await sleep(1200);
+      }
+    } catch {}
+  }
   // 分享是库级目录页：若给了必现文字，点左侧目录里匹配的那篇打开
   if (mustText) {
     await page.getByText(new RegExp(mustText)).first().click({ timeout: 8000 }).catch(() => {});

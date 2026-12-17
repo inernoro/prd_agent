@@ -80,6 +80,7 @@
 - [验收报告知识库 · 设计](./design.acceptance.kb.md) `design.acceptance.kb`
 - [MAP 自动化验收知识库治理 · 设计](./design.acceptance.knowledge-governance.md) `design.acceptance.knowledge-governance`
 - [功能验收体系 · 设计](./design.acceptance.system.md) `design.acceptance.system`
+- [统一视觉验收与结构化账本 · 设计](./design.acceptance.unified-visual-ledger.md) `design.acceptance.unified-visual-ledger`
 - [智能体宇宙 · 设计](./design.agent-universe.md) `design.agent-universe`
 - [AI 百宝箱 · 设计](./design.ai-toolbox.md) `design.ai-toolbox`
 - [AI 竞技场 · 设计](./design.arena.md) `design.arena`
