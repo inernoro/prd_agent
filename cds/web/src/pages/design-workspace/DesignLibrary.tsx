@@ -452,7 +452,7 @@ function DesignBoardCard({ board, projectId, theme }: { board: DesignBoardEntry;
   );
 }
 
-export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', query, onChange, mode, viewer, frameworkList, onFramework, onReview, onLarge, headerActions, command }: {
+export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', query, onChange, mode, viewer, frameworkList, onFramework, onReview, onLarge, headerActions, command, onOpenTutorial }: {
   workspace: DesignWorkspace;
   boards?: DesignBoardEntry[];
   kindFilter?: LibraryKindFilter;
@@ -462,6 +462,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
   onReview: (entry: DesignEntry, comment: DesignComment, version: DesignVersion) => void; onLarge: CardProps['onLarge'];
   headerActions?: ReactNode;
   command?: DesignCommand;
+  onOpenTutorial?: () => void;
 }) {
   const theme = usePageTheme();
   const { frameworks, permissions, projectId } = workspace;
@@ -554,15 +555,15 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
   const selected = showDesigns ? selectedDesigns : [];
   const visibleBoards = showBoards ? selectedBoards : [];
 
-  const mineBoards = selectedBoards.filter(b => isBoardOwnedByActor(b, permissions.actorId));
+  const mineBoards = selectedBoards.filter(b => isBoardOwnedByActor(b, permissions.actorId, permissions.ownerUserId));
   const teamBoards = selectedBoards.filter(b => effectiveBoardVisibility(b) === 'team');
   const agentDraftBoards = selectedBoards.filter(b => effectiveBoardVisibility(b) === 'personal' && isAgentAuthoredBoard(b));
   const myPersonalBoards = visibleBoards.filter(
-    b => effectiveBoardVisibility(b) === 'personal' && isBoardOwnedByActor(b, permissions.actorId),
+    b => effectiveBoardVisibility(b) === 'personal' && isBoardOwnedByActor(b, permissions.actorId, permissions.ownerUserId),
   );
   const filteredTabBoards =
     boardScope === 'mine'
-      ? visibleBoards.filter(b => isBoardOwnedByActor(b, permissions.actorId))
+      ? visibleBoards.filter(b => isBoardOwnedByActor(b, permissions.actorId, permissions.ownerUserId))
       : boardScope === 'team'
         ? visibleBoards.filter(b => effectiveBoardVisibility(b) === 'team')
         : boardScope === 'agent'
@@ -754,7 +755,17 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
             <section aria-label="我的个人画板" data-testid="section-personal-boards">
               <div className="db-personal-sec-head">
                 <h2>我的个人画板 <small>{myPersonalBoards.length}</small></h2>
-                <span className="db-personal-sec-hint">免申请权限 · 仅自己列表可见，不打扰团队主页 · 定向后可在画板内一键共享到团队</span>
+                <span className="db-personal-sec-hint">
+                  免申请权限 · 仅自己列表可见，不打扰团队主页 · 定向后可在画板内一键共享到团队
+                  {onOpenTutorial && (
+                    <>
+                      {' · '}
+                      <button type="button" className="db-inline-guide-link" data-testid="personal-boards-guide-link" onClick={onOpenTutorial}>
+                        新人三步指南
+                      </button>
+                    </>
+                  )}
+                </span>
               </div>
               <div className={layout}>
                 {myPersonalBoards.slice(0, 4).map(board => (

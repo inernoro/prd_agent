@@ -3,6 +3,7 @@
   "kind": "prebuilt-release-inputs",
   "directories": [
     "scripts",
-    "deploy"
+    "deploy",
+    "design-runtime/opendesign"
   ]
 }

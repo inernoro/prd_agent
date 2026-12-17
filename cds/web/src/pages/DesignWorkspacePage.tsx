@@ -2,7 +2,7 @@ import { useExperienceReady } from '@/lib/experience-diagnostics';
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
-import { BookOpen, ChevronLeft, Layers, Link2, Maximize, MoreHorizontal, PanelRightOpen, Upload, X } from 'lucide-react';
+import { ChevronLeft, Layers, Link2, Maximize, MoreHorizontal, PanelRightOpen, Upload, X } from 'lucide-react';
 import { AppShell, TopBar, Workspace } from '@/components/layout/AppShell';
 import { MotionLink, rememberRouteFocus, useCardOrigin } from '@/components/layout/RouteMotion';
 import { cardSnapshot } from '@/components/layout/CardVisit';
@@ -882,6 +882,7 @@ export function DesignWorkspacePage() {
   const boardActor = permissions
     ? {
         id: permissions.actorId,
+        ownerUserId: permissions.ownerUserId,
         steward: permissions.steward,
         permissions: ['read', ...(permissions.write ? ['write'] : [])],
       }
@@ -1478,7 +1479,6 @@ export function DesignWorkspacePage() {
         }
         onToggleFullscreen={nextFull => onChange({ full: nextFull ? '1' : '' }, true)}
         onBackToLibrary={() => onChange({ board: '', frame: '', note: '', minimap: '', mode: '', panel: '', full: '' })}
-        onOpenTutorial={() => onChange({ panel: 'tutorial' }, true)}
         onOpenDesign={designId => selectEntry(designId)}
         onOpenBrief={designKey => onChange({ board: '', frame: '', mode: '', panel: '', brief: designKey })}
         onUpdateBoard={persistBoardUpdate}
@@ -1491,8 +1491,8 @@ export function DesignWorkspacePage() {
         types={params.get('types') === '1'} canWrite={Boolean(permissions?.write)} onChange={fields => onChange(fields, true)} /> : <>
         <DesignLibrary workspace={workspace} boards={boards} kindFilter={kindFilter} query={query} onChange={changeLibrary} mode={mode}
           viewer={viewer} frameworkList={frameworkList} onFramework={selectFramework} command={command}
+          onOpenTutorial={() => onChange({ panel: 'tutorial' })}
           onReview={openReview} onLarge={openLarge} headerActions={demo ? <span className="ep-caption">只读演示</span> : <>
-            <button className="ep-button" type="button" data-testid="open-demo-tutorial-btn" title="新人全链路教程：从接入 Agent 到免提画板一句话生成 Demo、上传下载与全屏审阅" onClick={() => onChange({ panel: 'tutorial' })}><BookOpen />新人教程</button>
             <DesignSkillsMenu linked={panel === 'cli' || panel === 'skills'} projectId={workspace.projectId}
               dismiss={() => { if (panel === 'cli' || panel === 'skills') dismissPanel(panel); }} onAccess={() => requestAgentAccess('design-publish')} onOpenTutorial={() => onChange({ panel: 'tutorial' })} />
             {Boolean(permissions) && <button className="ep-button" type="button" data-testid="open-new-board-btn" title="自由画板免申请权限，默认保存在个人画板空间不打扰他人" onClick={() => onChange({ panel: 'new-board' })}><BoardCanvasGlyph size={14} />新建画板</button>}

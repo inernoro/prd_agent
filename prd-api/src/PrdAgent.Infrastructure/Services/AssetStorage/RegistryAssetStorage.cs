@@ -25,6 +25,7 @@ public sealed class RegistryAssetStorage : IAssetStorage, IAssetStorageRuntimeIn
     private readonly ILogger<RegistryAssetStorage> _logger;
 
     public string ProviderName => _providerName;
+    public IDirectFilmStorage? DirectFilms => _inner.DirectFilms;
 
     /// <summary>
     /// AsyncLocal 允许调用方在特定上下文中覆盖 scope（如 Worker 中标记 "generated"）。

@@ -141,14 +141,21 @@ export function DesignSkillsMenu({ linked, dismiss, projectId, onAccess, onOpenT
   linked: boolean; dismiss: () => void; projectId: string; onAccess: () => void; onOpenTutorial?: () => void;
 }) {
   const [open, setOpen] = useState(linked);
-  return <details className="ep-new dw-skills" data-design-panel="cli" open={linked || undefined}
+  const detailsRef = useRef<HTMLDetailsElement>(null);
+  const handleOpenTutorial = onOpenTutorial ? () => {
+    if (detailsRef.current) detailsRef.current.open = false;
+    setOpen(false);
+    if (linked) dismiss();
+    onOpenTutorial();
+  } : undefined;
+  return <details ref={detailsRef} className="ep-new dw-skills" data-design-panel="cli" open={linked || undefined}
     onToggle={event => {
       const visible = event.currentTarget.open;
       setOpen(visible);
       if (!visible && linked) dismiss();
     }}>
-    <summary className="ep-button" data-action="design-skills"><Sparkles />用技能</summary>
-    {(open || linked) && <SkillGuide projectId={projectId} onAccess={onAccess} onOpenTutorial={onOpenTutorial} />}
+    <summary className="ep-button" data-action="design-skills" data-testid="design-skills-trigger"><Sparkles />用技能</summary>
+    {(open || linked) && <SkillGuide projectId={projectId} onAccess={onAccess} onOpenTutorial={handleOpenTutorial} />}
   </details>;
 }
 
@@ -485,6 +492,12 @@ export function DesignDemoOnboardingTutorial({
     </>
   );
 
+  const tutorialDialogStyle = {
+    width: '68rem',
+    maxWidth: 'min(68rem, calc(100vw - 2.5rem))',
+    maxHeight: 'min(86dvh, 48rem)',
+  } as const;
+
   if (typeof document === 'undefined') {
     return (
       <div
@@ -492,6 +505,7 @@ export function DesignDemoOnboardingTutorial({
         aria-label="新人全链路教程"
         className="dw-demo-tutorial-dialog ep-dialog"
         data-testid="demo-onboarding-tutorial-dialog"
+        style={tutorialDialogStyle}
       >
         {tutorialInner}
       </div>
@@ -501,8 +515,10 @@ export function DesignDemoOnboardingTutorial({
   return (
     <Dialog open onOpenChange={nextOpen => { if (!nextOpen) onClose(); }}>
       <DialogContent
+        frame
         className="dw-demo-tutorial-dialog ep-dialog"
         data-testid="demo-onboarding-tutorial-dialog"
+        style={tutorialDialogStyle}
       >
         {tutorialInner}
       </DialogContent>

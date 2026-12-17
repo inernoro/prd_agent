@@ -168,6 +168,8 @@ public interface IAssetStorageRuntimeInfo
 
 public interface IAssetStorage
 {
+    IDirectFilmStorage? DirectFilms => null;
+
     /// <summary>
     /// 保存 bytes 并返回稳定可访问 URL。
     /// 重要：若提供 domain/type，则会把对象存储到 {domain}/{type}/...（全小写）。
