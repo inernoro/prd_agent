@@ -1534,13 +1534,13 @@ export function BranchDetailDrawer({
     setBranchEnvEditorOpen(false);
     setWebEntryConfigOpen(false);
     setConfirmDelete(false);
+    setTriggerLogsState({ status: 'idle' });
+    triggerLogsGateRef.current.newSession();
+    triggerLogsLoadMoreInFlightRef.current = false;
     if (branchOrSessionChanged) {
       setMetricsSessionBranchId(branchId);
       setMetricsState(IDLE_METRICS_STATE);
       setLastGoodMetrics(null);
-      setTriggerLogsState({ status: 'idle' });
-      triggerLogsGateRef.current.newSession();
-      triggerLogsLoadMoreInFlightRef.current = false;
       setMetricSeries(EMPTY_METRIC_SERIES);
       setLiveStats(EMPTY_LIVE_STATS);
       setSeriesMeta(null);
@@ -1564,15 +1564,15 @@ export function BranchDetailDrawer({
   // 要再切 tab + 选 service 才看到 ERROR 日志。智能默认让 0 click 直接看错误。
   // 仅在每个 drawer session 第一次加载到失败状态时跳一次,之后用户切 tab 我们不抢。
   useEffect(() => {
-    if (!open || !branch || failureAutoSwitchedRef.current) return;
-    if (branch.status !== 'error') return;
-    const failed = Object.values(branch.services || {}).find((s) => s.status === 'error');
+    if (!open || !liveBranch || failureAutoSwitchedRef.current) return;
+    if (liveBranch.status !== 'error') return;
+    const failed = Object.values(liveBranch.services || {}).find((s) => s.status === 'error');
     if (!failed?.profileId) return;
     failureAutoSwitchedRef.current = true;
     setActiveTab('logs');
     setLogsMode('container');
     setSelectedServiceId(failed.profileId);
-  }, [open, branch]);
+  }, [open, liveBranch]);
 
   // 失败诊断 lazy-load:status === 'error' 时拉一次。轮询不必要,失败状态稳定。
   useEffect(() => {

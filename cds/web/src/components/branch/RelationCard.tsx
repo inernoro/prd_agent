@@ -252,8 +252,10 @@ export function RelationCard({
   useEffect(() => {
     if (prevBranchIdRef.current !== branchId) {
       prevBranchIdRef.current = branchId;
+      restoreExpanded.current = Boolean(initialExpanded);
       setOpen(false);
       setViewMode('flow');
+      return;
     }
     if (initialExpanded) {
       restoreExpanded.current = true;
@@ -327,7 +329,7 @@ export function RelationCard({
       <>
         <div className="flex items-center gap-2 text-base font-bold">关系<span className="inline-flex h-[1.3rem] items-center rounded-full border border-destructive/60 px-2 text-[0.75rem] font-semibold text-bad">读取失败</span><span className="flex-1" /><Button variant="ghost" size="sm" onClick={reload}>重试</Button></div>
         <div className="text-[0.92rem] text-bad">关系图读取失败：{state.message}</div>
-        <RelationFlowSkeleton note="拿不到服务图，流向条画不出来；重试或看容器日志" tone="bad" />
+        <RelationFlowSkeleton note="拿不到服务图，流向条画不出来；重试或看容器日志" tone="bad" expectedServiceCount={expectedServiceCount} expectedSubdomainCount={expectedSubdomainCount} />
       </>
     ));
   }
