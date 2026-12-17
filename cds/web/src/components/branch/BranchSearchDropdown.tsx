@@ -79,6 +79,7 @@ export function BranchSearchDropdown<T extends TrackedBranchOption>({
   return (<><span ref={fallbackRef} aria-hidden />
     <AnchoredPopover open anchorRef={effectiveAnchor} onDismiss={onDismiss} width="anchor" minWidthRem={20} maxHeightRem={30} tabIntoPanel={false}
       id={id}
+      data-keep-drawer-open=""
       className="cds-overlay-anim z-[300] rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-raised))] shadow-2xl"
       onKeyDown={event => {
         if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key) || !(event.target as HTMLElement).hasAttribute('data-branch-choice')) return;

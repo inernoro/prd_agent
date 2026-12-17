@@ -668,4 +668,37 @@ describe('分支详情 B+ 六域工业工作台契约', () => {
     expect(steadyDeployHtml).toContain('展开容器日志');
     expect(steadyDeployHtml).not.toContain('还没有容器日志');
   });
+
+  it('主从单列导览轨专项：当前查看强选中态、跨列重排视口跟随、撤回抽屉保留选中定位与搜索栏下沉至左侧列表顶部', () => {
+    const listPage = stripComments(read('pages/BranchListPage.tsx'));
+    const drawer = stripComments(read('components/BranchDetailDrawer.tsx'));
+    const surfaceCard = stripComments(read('components/layout/SurfaceCard.tsx'));
+    const searchDropdown = stripComments(read('components/branch/BranchSearchDropdown.tsx'));
+    const styles = read('index.css');
+
+    // 1. 展开抽屉（masterRailOpen）时顶栏让出搜索框，改为停靠在左侧竖排分支列表顶部（sticky top-0）
+    expect(listPage).toContain("center={masterRailOpen ? undefined : renderBranchSearchBox('topbar')}");
+    expect(listPage).toContain('data-testid="master-rail-search-dock"');
+    expect(listPage).toContain("renderBranchSearchBox('rail')");
+    expect(listPage).toContain('data-testid="rail-remote-dropdown-toggle"');
+    expect(listPage).toContain('effectiveGridFilterQuery');
+    expect(searchDropdown).toContain('data-keep-drawer-open=""');
+    expect(drawer).toContain('.cds-topbar, [data-cds-anchored-popover]');
+
+    // 2. 选中态清晰区分且不残留双高亮：当前抽屉分支展示「当前查看」徽标与双主题激活底色，停机卡被选中时不暗淡
+    expect(listPage).toContain('data-testid="branch-active-viewing-badge"');
+    expect(listPage).toContain('当前查看');
+    expect(listPage).toContain('cds-card-drawer-active');
+    expect(listPage).toContain('!activeInDrawer && !highlighted');
+    expect(styles).toContain('.cds-card-drawer-active');
+    expect(styles).toContain('[data-theme="light"] .cds-card-drawer-active');
+
+    // 3. 撤回（关闭右侧详情抽屉）时保留刚查看分支的选中高亮、触发脉冲反馈并按重排后网格坐标还原焦点与视口
+    expect(listPage).toContain('const closeBranchDetail = useCallback');
+    expect(listPage).toContain('setHighlightedBranchId(closingId)');
+    expect(listPage).toContain('setHighlightPulseBranchId(closingId)');
+    expect(listPage).toContain('onClose={closeBranchDetail}');
+    expect(surfaceCard).toContain('id ? () => findSurfaceCard(id) : null');
+    expect(surfaceCard).toContain("returned.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' })");
+  });
 });
