@@ -10,7 +10,8 @@ import type { StateService } from './state.js';
 /** A published preview may read its own delivery status. This never installs a user,
  * forwards a session or grants access to the management router. */
 export function serveMemberWidget(req: Request, res: Response, cluster: ClusterIdentityService,
-  state: StateService, runs: DeploymentRunService, routes?: () => RouteRecord[]): boolean {
+  state: StateService, runs: DeploymentRunService, routes?: () => RouteRecord[],
+  alternateConsole?: { role: 'primary' | 'standby'; url: string }): boolean {
   const proof = req.get(widgetProofHeader);
   if (!proof || cluster.getConfig()?.role !== 'member') return false;
   const host = req.get('x-cds-source-host') || '';
@@ -36,13 +37,13 @@ export function serveMemberWidget(req: Request, res: Response, cluster: ClusterI
   if (req.path === '/api/branches') {
     const { id, status, githubCommitSha, ciTargetSha, ciImageStatus, ciWorkflowConclusion,
       lastDeployDispatchStatus, lastDeployDispatchCommitSha, lastDeployDispatchAt } = branch;
-    const { previewDeployment, verifiedServingManifest, runningCommitSha, targetCommitSha } =
+    const { previewRuntime, previewDeployment, verifiedServingManifest, runningCommitSha, targetCommitSha } =
       branchDeliveryFacts(branch, state, runs);
     const failure = previewDeployment?.failure;
-    res.json({ branches: [{
+    res.json({ ...(alternateConsole && { alternateConsole }), branches: [{
       id, branch: branch.branch, projectId, status, githubCommitSha, ciTargetSha, ciImageStatus, ciWorkflowConclusion,
       lastDeployDispatchStatus, lastDeployDispatchCommitSha, lastDeployDispatchAt,
-      runningCommitSha, targetCommitSha, verifiedServingManifest,
+      runningCommitSha, targetCommitSha, verifiedServingManifest, previewRuntime,
       previewDeployment: previewDeployment && { ...previewDeployment,
         failure: failure && { code: failure.code, owner: failure.owner, retryable: failure.retryable } },
     }] });
