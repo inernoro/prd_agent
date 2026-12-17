@@ -278,12 +278,12 @@ describe('普通卡自然排布、网格按行拉齐、复制集成员工作区�
 
   it('红用例：骨架退回旧固定卡高，守卫变红', () => {
     const skeleton = read('components/skeletons/PageSkeletons.tsx');
-    expectGuardRedOnMutation(skeletonNatural, skeleton, mutate(skeleton, 'flex flex-col overflow-hidden rounded-md', 'flex h-[15.25rem] flex-col overflow-hidden rounded-md'));
+    expectGuardRedOnMutation(skeletonNatural, skeleton, mutate(skeleton, 'flex flex-col overflow-hidden rounded-xl', 'flex h-[15.25rem] flex-col overflow-hidden rounded-xl'));
   });
 
   it('红用例：骨架页脚退回自动撑空槽，守卫变红', () => {
     const skeleton = read('components/skeletons/PageSkeletons.tsx');
-    expectGuardRedOnMutation(skeletonNatural, skeleton, mutate(skeleton, '<footer className="flex h-[3.5rem]', '<footer className="mt-auto flex h-[3.5rem]'));
+    expectGuardRedOnMutation(skeletonNatural, skeleton, mutate(skeleton, '<footer className="relative flex h-[3.5rem]', '<footer className="mt-auto relative flex h-[3.5rem]'));
   });
 
   it('复制集派生卡保留有界成员工作区，不借普通骨架强制等高', () => {

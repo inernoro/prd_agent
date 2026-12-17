@@ -2876,7 +2876,7 @@ export function BranchDetailDrawer({
       if (panel.contains(target)) return;
       if (
         target.closest(
-          '[data-branch-card-id], [data-branch-compact-row], [data-testid="branch-overview-bar"], [data-keep-drawer-open], .cds-topbar, [data-cds-anchored-popover], [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper]',
+          '[data-branch-card-id], [data-branch-compact-row], [data-testid="branch-overview-bar"], [data-keep-drawer-open], .cds-rail-footer, .cds-rail-action-entry, .cds-topbar, [data-cds-anchored-popover], [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper]',
         )
       ) {
         return;
@@ -2899,7 +2899,7 @@ export function BranchDetailDrawer({
       />
       <div
         ref={drawerPanel}
-        className={`cds-branch-detail-drawer cds-drawer-anim pointer-events-auto relative z-10 ml-auto flex h-full w-full flex-col bg-[hsl(var(--surface-base))] shadow-2xl ${effectiveWideDrawer ? 'md:w-[min(96vw,90rem)] md:border-l' : 'md:w-2/3 md:border-l'} md:border-[hsl(var(--hairline))]`}
+        className={`cds-branch-detail-drawer cds-drawer-anim pointer-events-auto relative z-10 ml-auto flex h-full w-full flex-col bg-[hsl(var(--surface-base))] shadow-[-0.75rem_0_2rem_-1rem_hsl(var(--scrim)/0.24)] ${effectiveWideDrawer ? 'md:w-[min(96vw,90rem)] md:border-l' : 'md:w-2/3 md:border-l'} md:border-[hsl(var(--hairline-strong))]`}
         style={{ minHeight: 0 }}
       >
         <header className="cds-branch-detail-header flex min-h-14 shrink-0 items-center justify-between gap-3 border-b border-[hsl(var(--hairline))] px-4 py-2">
