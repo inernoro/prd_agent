@@ -3483,7 +3483,7 @@ export function DesignBoardCanvas({
                   style={{
                     width: `${frame.width}px`,
                     height: `${frame.height}px`,
-                    borderRadius: frame.width <= 440 && frame.height >= 620 ? '28px' : '18px',
+                    borderRadius: frame.width <= 440 && frame.height >= 620 ? '1.75rem' : '1.125rem',
                   }}
                 >
                   <MemoBoardFrameIframe frame={frame} interactive={isThisFrameInteractive} />
