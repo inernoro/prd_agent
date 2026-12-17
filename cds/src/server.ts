@@ -65,7 +65,7 @@ import { createScheduledJobsRouter } from './routes/scheduled-jobs.js';
 import { createReportsRouter, createPublicReportShareRouter } from './routes/reports.js';
 import { createCodeReviewsRouter } from './routes/code-reviews.js';
 import { createEngineeringPlanningRouter, normalizedPlanningPath } from './routes/engineering-planning.js';
-import { designProjectKeyAuthor, resolveEngineeringPlanningAccess } from './services/engineering-planning-access.js';
+import { designProjectKeyAuthor, designProjectKeyOwnerUserId, resolveEngineeringPlanningAccess } from './services/engineering-planning-access.js';
 import { createPullRequestMerges } from './services/pull-request-merges.js';
 import { createCommitContainment } from './services/commit-containment.js';
 import { createDesignGitHubAncestry, createDesignPullRequestPaths, createDesignShippingLookup, readDesignProductionRelease } from './services/design-shipping.js';
@@ -6570,7 +6570,14 @@ export function createServer(deps: ServerDeps): express.Express {
           const credential = deps.stateService.getAgentKeys(projectId).find(item => item.id === projKey.keyId);
           if (credential) {
             const author = designProjectKeyAuthor(credential);
-            return { kind: 'agent', id: author.id, label: author.label, permissions: ['read'] };
+            const ownerUserId = designProjectKeyOwnerUserId(credential);
+            return {
+              kind: 'agent',
+              id: author.id,
+              label: author.label,
+              ...(ownerUserId ? { ownerUserId } : {}),
+              permissions: ['read'],
+            };
           }
         }
       }

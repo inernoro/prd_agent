@@ -1,7 +1,9 @@
 /* CDS 设计 · 自由画板 2D 多 HTML 沙箱画布、方案便签与流程连线、画框投票拍板、免登录签名分享、MCP 交接与多格式真导出工作台 */
 import {
   Award,
+  BookOpen,
   Check,
+  ChevronLeft,
   Copy,
   Download,
   Edit3,
@@ -13,7 +15,9 @@ import {
   Link2,
   Lock,
   Map as MapIcon,
+  Maximize2,
   MessageSquare,
+  Minimize2,
   Minus,
   MousePointer,
   Play,
@@ -387,6 +391,7 @@ export function DesignBoardCanvas({
   initialNoteId,
   initialMinimapOpen = false,
   presentMode,
+  fullscreenMode,
   embedMode = false,
   canWrite = true,
   canManageOwnership,
@@ -397,6 +402,9 @@ export function DesignBoardCanvas({
   onSelectBoard,
   onOpenPanel,
   onTogglePresent,
+  onToggleFullscreen,
+  onBackToLibrary,
+  onOpenTutorial,
   onOpenDesign,
   onOpenBrief,
   onUpdateBoard,
@@ -412,6 +420,7 @@ export function DesignBoardCanvas({
   initialNoteId?: string;
   initialMinimapOpen?: boolean;
   presentMode: boolean;
+  fullscreenMode?: boolean;
   embedMode?: boolean;
   canWrite?: boolean;
   canManageOwnership?: boolean;
@@ -422,6 +431,9 @@ export function DesignBoardCanvas({
   onSelectBoard: (boardId: string) => void;
   onOpenPanel: (next: BoardPanelKind) => void;
   onTogglePresent: (present: boolean, frameCode?: string) => void;
+  onToggleFullscreen?: (fullscreen: boolean) => void;
+  onBackToLibrary?: () => void;
+  onOpenTutorial?: () => void;
   onOpenDesign: (designId: string) => void;
   onOpenBrief?: (designKey: string) => void;
   onUpdateBoard: (updated: DesignBoardEntry) => void;
@@ -472,6 +484,19 @@ export function DesignBoardCanvas({
   const [marquee, setMarquee] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
   const [multiSelectedIds, setMultiSelectedIds] = useState<string[]>([]);
   const [minimapOpen, setMinimapOpen] = useState(() => Boolean(initialMinimapOpen));
+  const [localFullscreen, setLocalFullscreen] = useState(false);
+  const isFullscreen = Boolean(fullscreenMode ?? localFullscreen);
+  const toggleFullscreenCanvas = useCallback(
+    (next?: boolean) => {
+      const target = typeof next === 'boolean' ? next : !isFullscreen;
+      if (onToggleFullscreen) {
+        onToggleFullscreen(target);
+      } else {
+        setLocalFullscreen(target);
+      }
+    },
+    [isFullscreen, onToggleFullscreen],
+  );
 
   // Dialog states for Note Editor, Single-Frame Editor, and Frame Review/Vote
   const [editingNote, setEditingNote] = useState<DesignBoardNote | null>(() =>
@@ -840,11 +865,12 @@ export function DesignBoardCanvas({
       let minY = Infinity;
       let maxX = -Infinity;
       let maxY = -Infinity;
+      const frameFooterH = embedMode ? 42 : 76;
       for (const f of frames) {
         minX = Math.min(minX, f.x);
         minY = Math.min(minY, f.y);
         maxX = Math.max(maxX, f.x + f.width);
-        maxY = Math.max(maxY, f.y + f.height + 86);
+        maxY = Math.max(maxY, f.y + f.height + frameFooterH);
       }
       for (const n of notes ?? []) {
         minX = Math.min(minX, n.x);
@@ -852,14 +878,14 @@ export function DesignBoardCanvas({
         maxX = Math.max(maxX, n.x + n.width);
         maxY = Math.max(maxY, n.y + n.height);
       }
-      // Include top-left editorial board header above frames
-      minY -= 96;
+      // Include compact single-row editorial board header above frames without downward bias
+      minY -= 60;
 
       const contentW = Math.max(240, maxX - minX);
       const contentH = Math.max(240, maxY - minY);
-      const padX = 44;
-      const padTop = embedMode ? 28 : 68;
-      const padBottom = 78;
+      const padX = 28;
+      const padTop = 22;
+      const padBottom = 58;
       const availW = Math.max(200, rect.width - padX * 2);
       const availH = Math.max(200, rect.height - padTop - padBottom);
       const nextZoom = Number(
@@ -888,6 +914,7 @@ export function DesignBoardCanvas({
       const sliceCount = hasWideDesktop ? Math.min(2, ordered.length) : Math.min(4, ordered.length);
       const slice = ordered.slice(0, sliceCount);
       const sliceIds = new Set(slice.map(f => f.id));
+      const frameFooterH = embedMode ? 42 : 76;
 
       let minX = Infinity;
       let minY = Infinity;
@@ -897,7 +924,7 @@ export function DesignBoardCanvas({
         minX = Math.min(minX, f.x);
         minY = Math.min(minY, f.y);
         maxX = Math.max(maxX, f.x + f.width);
-        maxY = Math.max(maxY, f.y + f.height + 64);
+        maxY = Math.max(maxY, f.y + f.height + frameFooterH);
       }
       const sliceMinX = minX;
       const sliceMaxX = maxX;
@@ -912,24 +939,20 @@ export function DesignBoardCanvas({
           maxY = Math.max(maxY, n.y + n.height);
         }
       }
-      // Include top-left editorial board header above frames
-      minY -= 98;
+      // Include compact editorial board header cleanly without pushing frames toward bottom dock
+      minY -= 60;
 
       const contentW = Math.max(240, maxX - minX);
       const contentH = Math.max(240, maxY - minY);
-      const padLeft = 48;
-      const padRight = ordered.length > slice.length ? 84 : 48;
-      const padTop = embedMode ? 28 : 66;
-      const padBottom = 78;
-      const availW = Math.max(200, rect.width - padLeft - padRight);
+      const padX = 28;
+      const padTop = 22;
+      const padBottom = 58;
+      const availW = Math.max(200, rect.width - padX * 2);
       const availH = Math.max(200, rect.height - padTop - padBottom);
       const nextZoom = Number(
         Math.min(1, Math.max(0.28, Math.min(availW / contentW, availH / contentH))).toFixed(4),
       );
-      const targetX =
-        ordered.length > slice.length
-          ? Math.round(padLeft - minX * nextZoom)
-          : Math.round((rect.width - contentW * nextZoom) / 2 - minX * nextZoom);
+      const targetX = Math.round((rect.width - contentW * nextZoom) / 2 - minX * nextZoom);
       const targetY = Math.round(padTop + (availH - contentH * nextZoom) / 2 - minY * nextZoom);
       animateCameraTo(targetX, targetY, nextZoom, immediate);
     },
@@ -947,11 +970,11 @@ export function DesignBoardCanvas({
       const rect = el.getBoundingClientRect();
       const linkedNote = (board.notes ?? []).find(n => n.linkedFrameId === target.id);
       const topWorldY = linkedNote ? Math.min(target.y, linkedNote.y) : target.y;
-      const bottomWorldY = target.y + target.height + 86;
+      const bottomWorldY = target.y + target.height + (embedMode ? 44 : 78);
       const boxH = Math.max(240, bottomWorldY - topWorldY);
-      const padTop = embedMode ? 28 : 68;
-      const padBottom = 80;
-      const padX = 48;
+      const padTop = 22;
+      const padBottom = 58;
+      const padX = 28;
       const availW = Math.max(200, rect.width - padX * 2);
       const availH = Math.max(200, rect.height - padTop - padBottom);
       const nextZoom = Number(
@@ -991,18 +1014,23 @@ export function DesignBoardCanvas({
     openSmartInitialCamera(currentBoard.frames, currentBoard.notes);
     const el = stageRef.current;
     if (!el || typeof ResizeObserver === 'undefined') return undefined;
-    let lastW = Math.round(el.getBoundingClientRect().width);
+    const initRect = el.getBoundingClientRect();
+    let lastW = Math.round(initRect.width);
+    let lastH = Math.round(initRect.height);
     const ro = new ResizeObserver(entries => {
-      const w = Math.round(entries[0]?.contentRect.width ?? 0);
-      if (!dragStateRef.current && w >= 720 && Math.abs(w - lastW) > 16) {
+      const cr = entries[0]?.contentRect;
+      const w = Math.round(cr?.width ?? 0);
+      const h = Math.round(cr?.height ?? 0);
+      if (!dragStateRef.current && w >= 720 && (Math.abs(w - lastW) > 16 || Math.abs(h - lastH) > 16)) {
         lastW = w;
+        lastH = h;
         const latest = gestureCtxRef.current.activeBoard;
         openSmartInitialCamera(latest.frames, latest.notes);
       }
     });
     ro.observe(el);
     return () => ro.disconnect();
-  }, [activeBoard.id, presentMode, initialFrameCode, fitAllFrames, fitReadingView, focusSingleFrame]);
+  }, [activeBoard.id, isFullscreen, presentMode, initialFrameCode, fitAllFrames, fitReadingView, focusSingleFrame]);
 
   // 120fps GPU Pan/Zoom, Canvas-First Hit Shield, Local-Draft Node Drag (single commit on mouseup), and Smooth Exponential Pinch/Wheel
   useEffect(() => {
@@ -1335,13 +1363,19 @@ export function DesignBoardCanvas({
       stage.removeEventListener('wheel', onWheel);
       resetDragUi();
     };
-  }, [presentMode, activeBoard.id, applyCameraDom, stopCameraAnim]);
+  }, [presentMode, isFullscreen, activeBoard.id, applyCameraDom, stopCameraAnim]);
 
   // International FigJam / Claude Design Keyboard Shortcuts
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
       if (target?.matches('input, textarea, select')) return;
+      const modalVisible =
+        typeof document !== 'undefined' &&
+        [...document.querySelectorAll('[role="dialog"]')].some(
+          dialog => !dialog.closest('details:not([open])') && dialog.getClientRects().length > 0,
+        );
+      if (modalVisible) return;
 
       if (presentMode) {
         const idx = activeBoard.frames.findIndex(f => f.id === selectedFrame?.id);
@@ -1362,10 +1396,26 @@ export function DesignBoardCanvas({
         if (interactiveFrameId) {
           setInteractiveFrameId(null);
           announce('已退出帧内交互模式，恢复全画布自由平移与缩放');
+          return;
+        }
+        if (isFullscreen && !panel) {
+          toggleFullscreenCanvas(false);
+          announce('已退出全屏画布模式');
+          return;
         }
         setConnectSourceId(null);
         setMultiSelectedIds([]);
         if (toolMode === 'connect') setToolMode('select');
+      } else if (
+        event.code === 'KeyF' &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.altKey &&
+        !embedMode &&
+        !panel
+      ) {
+        event.preventDefault();
+        toggleFullscreenCanvas();
       } else if (event.code === 'Space' && !spaceHeld) {
         event.preventDefault();
         setInteractiveFrameId(null);
@@ -1426,11 +1476,14 @@ export function DesignBoardCanvas({
     projectId,
     shareOrigin,
     embedMode,
+    isFullscreen,
+    panel,
     fitAllFrames,
     focusSingleFrame,
     animateCameraTo,
     onOpenPanel,
     onTogglePresent,
+    toggleFullscreenCanvas,
     copyToClipboard,
     announce,
   ]);
@@ -2438,8 +2491,8 @@ export function DesignBoardCanvas({
       minY = Math.min(minY, n.y);
       maxX = Math.max(maxX, n.x + n.width);
     }
-    const spanW = Math.max(960, Math.min(2200, maxX - minX));
-    return { x: minX, y: minY - 94, width: spanW };
+    const spanW = Math.max(420, Math.min(2200, maxX - minX));
+    return { x: minX, y: minY - 56, width: spanW };
   }, [effectiveFrames, effectiveNotes]);
 
   // =========================================================================
@@ -2635,10 +2688,11 @@ export function DesignBoardCanvas({
     );
   };
 
-  return (
+  const boardSectionNode = (
     <section
-      className="db-board-root flex-1"
+      className={`db-board-root flex-1${isFullscreen && !embedMode ? ' db-board-root--fullscreen' : ''}`}
       data-board-screen={`canvas-${activeBoard.id}`}
+      data-fullscreen={isFullscreen || undefined}
       data-embed={embedMode || undefined}
       aria-label={`自由画板 ${activeBoard.title}`}
     >
@@ -2727,7 +2781,216 @@ export function DesignBoardCanvas({
         </header>
       )}
 
-      {/* Borderless 2D Pannable Dot-Grid Canvas + Floating Glass Capsules */}
+      {/* Desktop Unified Non-Occluding Slim Topbar (zero floating bars covering top of canvas!) */}
+      {!isMobile && embedMode && (
+        <header className="db-canvas-topbar" data-testid="board-embed-topbar">
+          <div className="db-canvas-topbar-group" role="region" aria-label="免登录只读嵌入信息">
+            <CdsGem mode="brand" detail="simple" className="db-brand-gem--sm" aria-hidden />
+            <span className="db-topbar-tag" data-testid="board-embed-badge">免登录只读分享</span>
+            <strong className="truncate">{activeBoard.id} · {activeBoard.title}</strong>
+          </div>
+          <div className="db-canvas-topbar-group" role="toolbar" aria-label="只读嵌入操作">
+            <button
+              type="button"
+              className="db-dock-btn db-dock-btn--outline"
+              data-testid="embed-open-present-btn"
+              onClick={() => onTogglePresent(true, selectedFrame?.code)}
+            >
+              <Play size={13} />
+              全屏演示 (Present)
+            </button>
+          </div>
+        </header>
+      )}
+
+      {!isMobile && !embedMode && (
+        <header className="db-canvas-topbar" data-testid="board-canvas-topbar">
+          <div className="db-canvas-topbar-group" role="toolbar" aria-label="画面排布预设">
+            {isFullscreen && (
+              <>
+                {onBackToLibrary && (
+                  <button
+                    type="button"
+                    className="db-topbar-back"
+                    data-testid="fullscreen-back-library-btn"
+                    onClick={onBackToLibrary}
+                  >
+                    <ChevronLeft size={14} />
+                    返回主页
+                  </button>
+                )}
+                <select
+                  aria-label="切换画板"
+                  data-testid="fullscreen-board-switcher"
+                  className="db-board-select"
+                  value={activeBoard.id}
+                  onChange={event => onSelectBoard(event.target.value)}
+                >
+                  {boards.map(item => (
+                    <option key={item.id} value={item.id}>
+                      {item.id} · {item.title}
+                    </option>
+                  ))}
+                </select>
+                <span className="db-float-divider" aria-hidden="true" />
+              </>
+            )}
+            <span className="db-float-label">画面排布</span>
+            <button
+              type="button"
+              className="db-dock-btn"
+              data-testid="layout-preset-row"
+              aria-pressed={layoutMode === 'row'}
+              onClick={() => applyPresetLayout('row')}
+            >
+              <Rows3 size={13} />
+              一行并排
+            </button>
+            <button
+              type="button"
+              className="db-dock-btn"
+              data-testid="layout-preset-grid"
+              aria-pressed={layoutMode === 'grid'}
+              onClick={() => applyPresetLayout('grid')}
+            >
+              <Grid2X2 size={13} />
+              双排矩阵
+            </button>
+            <button
+              type="button"
+              className="db-dock-btn"
+              data-testid="layout-preset-freeform"
+              aria-pressed={layoutMode === 'freeform'}
+              onClick={() => applyPresetLayout('freeform')}
+            >
+              <LayoutGrid size={13} />
+              自由错落
+            </button>
+          </div>
+
+          <div className="db-canvas-topbar-group" role="toolbar" aria-label="画板标准动作">
+            {allowOwnershipManage && !isLockedTeamByDesignRef ? (
+              <button
+                type="button"
+                className="db-dock-btn db-dock-btn--outline"
+                data-testid="board-visibility-toggle-btn"
+                data-vis={boardVisibility}
+                onClick={toggleBoardVisibility}
+                title={
+                  boardVisibility === 'team'
+                    ? '当前已在团队《设计》主页共享；点击收回为仅自己列表可见的个人画板'
+                    : '当前为个人画板（免申请权限 · 不打扰他人列表）；点击一键共享到团队主页'
+                }
+              >
+                {boardVisibility === 'team' ? <Users size={13} /> : <Lock size={13} />}
+                {boardVisibility === 'team'
+                  ? (activeBoard.teamLabel ? `团队 · ${activeBoard.teamLabel}` : '团队共享')
+                  : '个人画板 · 共享到团队'}
+              </button>
+            ) : (
+              <span
+                className="db-vis-badge"
+                data-testid="board-visibility-badge"
+                data-vis={boardVisibility}
+                title={
+                  boardVisibility === 'team'
+                    ? '该画板已共享到团队（或已被正式设计稿引用）'
+                    : `该画板归属于 ${activeBoard.ownerLabel ?? activeBoard.author.label}（直达链接只读预览）`
+                }
+              >
+                {boardVisibility === 'team' ? <Users size={12} /> : <Lock size={12} />}
+                {boardVisibility === 'team'
+                  ? (activeBoard.teamLabel ? `团队 · ${activeBoard.teamLabel}` : '团队共享')
+                  : `个人 · ${activeBoard.ownerLabel ?? activeBoard.author.label}`}
+              </span>
+            )}
+            {!canWrite && onForkBoard && (
+              <button
+                type="button"
+                className="db-dock-btn db-dock-btn--outline"
+                data-testid="board-fork-personal-btn"
+                onClick={() => void onForkBoard(activeBoard)}
+                title="复制一份到你的个人画板空间（免申请权限，不干扰原作者与团队）"
+              >
+                <Copy size={13} />
+                复制为我的画板
+              </button>
+            )}
+            {canWrite && (
+              <button
+                type="button"
+                className="db-dock-btn db-dock-btn--outline"
+                data-testid="board-import-html-btn"
+                onClick={handleImportClick}
+              >
+                <Plus size={13} />
+                导入 HTML / .dc.html
+              </button>
+            )}
+            <button
+              type="button"
+              className="db-dock-btn db-dock-btn--outline"
+              data-testid="board-open-present-btn"
+              onClick={() => onTogglePresent(true, selectedFrame?.code)}
+            >
+              <Play size={13} />
+              演示
+            </button>
+            <button
+              type="button"
+              className="db-dock-btn db-dock-btn--outline"
+              data-testid="board-open-share-btn"
+              onClick={() => onOpenPanel('share')}
+            >
+              <Share2 size={13} />
+              深链与嵌入
+            </button>
+            <button
+              type="button"
+              className="db-dock-btn db-dock-btn--primary"
+              data-testid="board-open-export-btn"
+              onClick={() => onOpenPanel('export')}
+            >
+              <Download size={13} />
+              导出 / Handoff
+            </button>
+            {onOpenTutorial && (
+              <button
+                type="button"
+                className="db-dock-btn db-dock-btn--outline"
+                data-testid="board-open-tutorial-btn"
+                onClick={onOpenTutorial}
+                title="查看新人接入 Agent 到一句话生成 Demo 的全链路教程"
+              >
+                <BookOpen size={13} />
+                新人教程
+              </button>
+            )}
+            <button
+              type="button"
+              className="db-dock-btn db-dock-btn--outline"
+              data-testid="board-open-spec-btn"
+              onClick={() => onOpenPanel('spec')}
+            >
+              <Info size={13} />
+              规范
+            </button>
+            <button
+              type="button"
+              className="db-dock-btn db-dock-btn--outline"
+              data-testid="board-fullscreen-toggle-btn"
+              aria-pressed={isFullscreen}
+              onClick={() => toggleFullscreenCanvas()}
+              title={isFullscreen ? '退出全屏画布 (F / Esc)' : '隐藏侧栏与外层顶栏，铺满整个屏幕无遮挡查看画布 (F)'}
+            >
+              {isFullscreen ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
+              {isFullscreen ? '退出全屏' : '全屏画布'}
+            </button>
+          </div>
+        </header>
+      )}
+
+      {/* Borderless 2D Pannable Dot-Grid Canvas (100% Unobscured Top/Left/Right Stage!) */}
       <div
         ref={stageRef}
         className="db-canvas-stage"
@@ -2743,163 +3006,6 @@ export function DesignBoardCanvas({
           backgroundPosition: `${pan.x}px ${pan.y}px`,
         }}
       >
-        {!isMobile && embedMode && (
-          <div className="db-float-top-row" data-testid="board-embed-topbar">
-            <div className="db-float-bar db-float-bar--tl" role="region" aria-label="免登录只读嵌入信息">
-              <CdsGem mode="brand" detail="simple" className="db-brand-gem--sm" aria-hidden />
-              <span className="db-topbar-tag" data-testid="board-embed-badge">免登录只读分享</span>
-              <strong>{activeBoard.id} · {activeBoard.title}</strong>
-            </div>
-            <div className="db-float-bar db-float-bar--tr" role="toolbar" aria-label="只读嵌入操作">
-              <button
-                type="button"
-                className="db-dock-btn db-dock-btn--outline"
-                data-testid="embed-open-present-btn"
-                onClick={() => onTogglePresent(true, selectedFrame?.code)}
-              >
-                <Play size={13} />
-                全屏演示 (Present)
-              </button>
-            </div>
-          </div>
-        )}
-
-        {!isMobile && !embedMode && (
-          <div className="db-float-top-row">
-            {/* Top-Left Floating Capsule: Layout Presets */}
-            <div className="db-float-bar db-float-bar--tl" role="toolbar" aria-label="画面排布预设">
-              <span className="db-float-label">画面排布</span>
-              <button
-                type="button"
-                className="db-dock-btn"
-                data-testid="layout-preset-row"
-                aria-pressed={layoutMode === 'row'}
-                onClick={() => applyPresetLayout('row')}
-              >
-                <Rows3 size={13} />
-                一行并排
-              </button>
-              <button
-                type="button"
-                className="db-dock-btn"
-                data-testid="layout-preset-grid"
-                aria-pressed={layoutMode === 'grid'}
-                onClick={() => applyPresetLayout('grid')}
-              >
-                <Grid2X2 size={13} />
-                双排矩阵
-              </button>
-              <button
-                type="button"
-                className="db-dock-btn"
-                data-testid="layout-preset-freeform"
-                aria-pressed={layoutMode === 'freeform'}
-                onClick={() => applyPresetLayout('freeform')}
-              >
-                <LayoutGrid size={13} />
-                自由错落
-              </button>
-            </div>
-
-            {/* Top-Right Floating Capsule: Visibility / Fork / Import / Present / Share / Export / Spec */}
-            <div className="db-float-bar db-float-bar--tr" role="toolbar" aria-label="画板标准动作">
-              {allowOwnershipManage && !isLockedTeamByDesignRef ? (
-                <button
-                  type="button"
-                  className="db-dock-btn db-dock-btn--outline"
-                  data-testid="board-visibility-toggle-btn"
-                  data-vis={boardVisibility}
-                  onClick={toggleBoardVisibility}
-                  title={
-                    boardVisibility === 'team'
-                      ? '当前已在团队《设计》主页共享；点击收回为仅自己列表可见的个人画板'
-                      : '当前为个人画板（免申请权限 · 不打扰他人列表）；点击一键共享到团队主页'
-                  }
-                >
-                  {boardVisibility === 'team' ? <Users size={13} /> : <Lock size={13} />}
-                  {boardVisibility === 'team'
-                    ? (activeBoard.teamLabel ? `团队 · ${activeBoard.teamLabel}` : '团队共享')
-                    : '个人画板 · 共享到团队'}
-                </button>
-              ) : (
-                <span
-                  className="db-vis-badge"
-                  data-testid="board-visibility-badge"
-                  data-vis={boardVisibility}
-                  title={
-                    boardVisibility === 'team'
-                      ? '该画板已共享到团队（或已被正式设计稿引用）'
-                      : `该画板归属于 ${activeBoard.ownerLabel ?? activeBoard.author.label}（直达链接只读预览）`
-                  }
-                >
-                  {boardVisibility === 'team' ? <Users size={12} /> : <Lock size={12} />}
-                  {boardVisibility === 'team'
-                    ? (activeBoard.teamLabel ? `团队 · ${activeBoard.teamLabel}` : '团队共享')
-                    : `个人 · ${activeBoard.ownerLabel ?? activeBoard.author.label}`}
-                </span>
-              )}
-              {!canWrite && onForkBoard && (
-                <button
-                  type="button"
-                  className="db-dock-btn db-dock-btn--outline"
-                  data-testid="board-fork-personal-btn"
-                  onClick={() => void onForkBoard(activeBoard)}
-                  title="复制一份到你的个人画板空间（免申请权限，不干扰原作者与团队）"
-                >
-                  <Copy size={13} />
-                  复制为我的画板
-                </button>
-              )}
-              {canWrite && (
-                <button
-                  type="button"
-                  className="db-dock-btn db-dock-btn--outline"
-                  data-testid="board-import-html-btn"
-                  onClick={handleImportClick}
-                >
-                  <Plus size={13} />
-                  导入 HTML / .dc.html
-                </button>
-              )}
-              <button
-                type="button"
-                className="db-dock-btn db-dock-btn--outline"
-                data-testid="board-open-present-btn"
-                onClick={() => onTogglePresent(true, selectedFrame?.code)}
-              >
-                <Play size={13} />
-                演示 (Present)
-              </button>
-              <button
-                type="button"
-                className="db-dock-btn db-dock-btn--outline"
-                data-testid="board-open-share-btn"
-                onClick={() => onOpenPanel('share')}
-              >
-                <Share2 size={13} />
-                深链与嵌入
-              </button>
-              <button
-                type="button"
-                className="db-dock-btn db-dock-btn--primary"
-                data-testid="board-open-export-btn"
-                onClick={() => onOpenPanel('export')}
-              >
-                <Download size={13} />
-                导出 / Handoff
-              </button>
-              <button
-                type="button"
-                className="db-dock-btn db-dock-btn--outline"
-                data-testid="board-open-spec-btn"
-                onClick={() => onOpenPanel('spec')}
-              >
-                <Info size={13} />
-                规范
-              </button>
-            </div>
-          </div>
-        )}
 
         {!isMobile && activeInteractiveFrame && (
           <div className="db-interact-banner" role="status" data-testid="board-interact-banner">
@@ -4328,6 +4434,8 @@ export function DesignBoardCanvas({
       )}
     </section>
   );
+
+  return boardSectionNode;
 }
 
 export function DesignBoardCreateDialog({

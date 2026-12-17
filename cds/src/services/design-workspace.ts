@@ -53,6 +53,8 @@ import {
 
 export type DesignActor = PlanningActor & { steward?: boolean; feedbackSupplement?: boolean; gitPublishOnly?: boolean; requireGitSource?: boolean; feedback?: boolean;
   designRole?: 'design-agent' | 'impl-agent';
+  /** 签发或认领该 Agent Key 的已验证成员编号（个人画板默认绑定到该成员空间）。 */
+  ownerUserId?: string;
   /** 请求头 X-CDS-Design-Session：同一把 Key 的两个会话靠它分开。 */
   controlSession?: string };
 type Receipt = {
