@@ -29,7 +29,7 @@ docker image inspect "$image" >/dev/null 2>&1 || docker pull "$image"
 test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image")" = "$CDS_COMMIT_SHA"
 image_id=$(docker image inspect --format '{{.Id}}' "$image")
 limits=(--label "$label=$name" --cpus 2 --memory 3g --memory-swap 3g --pids-limit 256
-  --read-only --cap-drop ALL --cap-add CHOWN --cap-add SETUID --cap-add SETGID --cap-add DAC_OVERRIDE
+  --read-only --cap-drop ALL --cap-add SETUID --cap-add SETGID
   --security-opt no-new-privileges --shm-size 128m --log-driver local --log-opt max-size=5m --log-opt max-file=2
   --tmpfs /tmp:rw,nosuid,nodev,size=768m,mode=1777
   --tmpfs /home/open-design:rw,nosuid,nodev,size=64m,uid=1001,gid=1001,mode=0700)

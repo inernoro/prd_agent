@@ -1,8 +1,22 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
+import { once } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import { runBrowserFilmExport } from './dist/engine/browser-film-export.js';
-import { renderInput } from './dist/film-renderer.js';
+import { enterRendererUser, renderInput } from './dist/film-renderer.js';
+
+// 与取帧进程相同的用户和独立进程组。确保取消时确实能回收，不只检查成功编码的路径。
+const isolation = enterRendererUser();
+{
+  const probe = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 2000)'], {
+    detached: true, stdio: 'ignore',
+  });
+  await once(probe, 'spawn');
+  const exit = once(probe, 'exit');
+  process.kill(-probe.pid, 'SIGKILL');
+  const [, signal] = await exit;
+  if (signal !== 'SIGKILL') throw Error('Renderer did not release its process group');
+}
 
 const root = fs.mkdtempSync(os.tmpdir() + '/map-smoke-');
 const audio = root + '/test.m4a';
@@ -27,7 +41,7 @@ try {
     const work = fs.mkdtempSync(os.tmpdir() + '/map-film-');
     try {
       const file = await runBrowserFilmExport(renderInput(frame, bundle, times), work,
-        { uid: 1001, gid: 1001, home: '/home/open-design' }, AbortSignal.timeout(60_000));
+        isolation, AbortSignal.timeout(60_000));
       if (fs.statSync(file).size < 64) throw Error('Incomplete smoke output');
       execFileSync('ffmpeg', ['-v','error','-xerror','-i',file,'-f','null','-']);
     } finally { fs.rmSync(work, { recursive: true, force: true }); }

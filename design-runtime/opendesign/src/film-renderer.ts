@@ -105,6 +105,21 @@ export async function serveOne(url: string, key: string, isolation: ExportIsolat
   }
 }
 
+// 读取仅 root 可打开的配对文件后，先永久降权，再联网和启动浏览器。
+// 控制器和取帧进程同一普通用户，断线时可回收自己的进程组，不需要跨用户信号权限。
+export function enterRendererUser(): ExportIsolation {
+  const isolation = { uid: 1001, gid: 1001, home: '/home/open-design' };
+  if (process.getuid?.() === 0) {
+    process.setgroups!([]);
+    process.setgid!(isolation.gid);
+    process.setuid!(isolation.uid);
+  }
+  if (process.getuid?.() !== isolation.uid || process.getgid?.() !== isolation.gid
+      || process.getgroups?.().some(group => group !== isolation.gid)) throw new Error('Invalid renderer user');
+  process.env.HOME = isolation.home;
+  return isolation;
+}
+
 async function main() {
   const url = new URL(process.env.MAP_FILM_ENDPOINT || '');
   const key = fs.readFileSync('/run/secrets/map-film-key', 'utf8').trim();
@@ -112,7 +127,7 @@ async function main() {
       url.pathname !== '/api/quick-creation/film-renderer/connect') throw new Error('Invalid film renderer configuration');
   const stop = new AbortController();
   for (const signal of ['SIGTERM', 'SIGINT']) process.once(signal, () => stop.abort());
-  const isolation = { uid: 1001, gid: 1001, home: '/home/open-design' };
+  const isolation = enterRendererUser();
   let delay = 500;
   while (!stop.signal.aborted) {
     const served = await serveOne(url.href, key, isolation, stop.signal).catch(() => false);
