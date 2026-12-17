@@ -254,10 +254,16 @@ try {
   assert.deepEqual(sheets, []);
   await page.mouse.move(460, 320);
   await page.emulateMedia({ reducedMotion: 'no-preference' });
-  const animated = async effect => {
+  const animated = async (effect, opacity = '1') => {
     const image = page.locator(`.cds-topbar-brand [data-effect="${effect}"] > img`);
-    assert.ok(await image.evaluate(img => img.src.startsWith('data:image/webp;base64,')
-      && img.naturalWidth === 768 && img.naturalHeight === 672 && img.getAnimations().length === 1));
+    const frame = await image.evaluate(img => ({
+      webp: img.src.startsWith('data:image/webp;base64,'),
+      width: img.naturalWidth,
+      height: img.naturalHeight,
+      animations: img.getAnimations().length,
+      opacity: getComputedStyle(img).opacity,
+    }));
+    assert.deepEqual(frame, { webp: true, width: 768, height: 672, animations: 1, opacity });
   };
   await animated('orbit');
   assert.equal(sheets.length, 1);
@@ -274,10 +280,12 @@ try {
   const logo = page.locator('.cds-topbar-brand');
   const assertIdle = async () => {
     await page.clock.fastForward(26_000);
-    await animated('orbit');
-    assert.equal(await image.evaluate(el => el.style.opacity), '0.6');
+    await animated('orbit', '0.6');
   };
   await logo.click();
+  // The click image is attached only after decoding. Waiting for detachment
+  // first can succeed before the animation even starts.
+  await animated('orbit');
   await page.mouse.move(460, 320);
   await image.waitFor({ state: 'detached' });
   await assertIdle();
