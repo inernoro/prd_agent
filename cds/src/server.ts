@@ -47,7 +47,7 @@ import { createCredentialSelfCheckRouter } from './routes/credential-self-check.
 import { createIdentityRouter, resolveUserCredential, userCredentialRouteAllowed } from './routes/identity.js';
 import {
   authorityMapConnectionPath, CDS_MAP_CONNECTION_PATH, CLUSTER_MAP_CONNECTION_PATH, CLUSTER_MAP_CONNECTION_PROTOCOL,
-  ClusterIdentityService, clusterProjectRepository, memberBranchTarget,
+  ClusterIdentityService, clusterProjectRepository, isBranchCollectionAction, memberBranchTarget,
 } from './services/cluster-identity.js';
 import { trustedClusterIdentity, type ClusterIdentityContext, type ClusterMapConnection } from './services/cluster-identity-context.js';
 import { canHumanAccessProject as clusterHumanProjectAccess } from './services/human-project-access.js';
@@ -2101,7 +2101,7 @@ export function projectKeyAllowsRequest(
         || (req.method === 'PATCH' && /^\/api\/releases\/targets\/[^/]+$/i.test(url))) return hasProjectAccess || legacy;
       if (/^\/api\/branches\/state-audit$/i.test(url)) return false;
       const branchPath = /^\/api\/branches\/([^/]+)(?:\/|$)/i.exec(url);
-      if (branchPath && !['stream', 'cleanup-damaged-containers', 'cleanup-stopped', 'cleanup-orphan-containers'].includes(branchPath[1].toLowerCase())) {
+      if (branchPath && !isBranchCollectionAction(branchPath[1])) {
         if (member && memberBranchTarget(req)) {
           return (hasProjectAccess || legacy) && !!member.branchProjectId && member.branchProjectId === member.projects[key.projectId];
         }

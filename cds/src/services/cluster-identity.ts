@@ -39,10 +39,14 @@ function origin(value: string): string {
   return url.origin;
 }
 function validId(value: unknown): value is string { return typeof value === 'string' && /^[a-zA-Z0-9_.-]{1,80}$/.test(value); }
+export function isBranchCollectionAction(segment: string): boolean {
+  return ['stream', 'cleanup-damaged-containers', 'cleanup-stopped', 'cleanup-orphan-containers'].includes(segment.toLowerCase());
+}
 // Only these two handlers also validate ownership on the executing member.
 export function memberBranchTarget(req: Pick<Request, 'method' | 'path'>): string | undefined {
   const match = /^\/api\/branches\/([a-zA-Z0-9_.-]+)(\/deploy)?$/.exec(req.path);
   if (!match || req.method !== (match[2] ? 'POST' : 'GET')) return;
+  if (isBranchCollectionAction(match[1]) || match[1].toLowerCase() === 'state-audit') return;
   return match[1];
 }
 function localReturn(value: unknown): string {

@@ -484,6 +484,14 @@ describe('cluster identity through two real HTTP control planes', () => {
     const list = await request(member, '/api/branches?project=local-a', key);
     expect(list.status, list.json.error).toBe(200);
     expect(list.json.branches.map((b: { id: string }) => b.id)).toEqual(['local-a-main']);
+    const stream = await fetch(member.url + '/api/branches/stream?project=local-a', {
+      headers: { 'X-AI-Access-Key': key }, signal: AbortSignal.timeout(4000),
+    });
+    try {
+      expect(stream.status).toBe(200);
+      expect(stream.headers.get('content-type')).toContain('text/event-stream');
+    } finally { await stream.body?.cancel(); }
+    expect((await request(member, '/api/branches/stream?project=local-b', key)).status).toBe(401);
     expect((await request(member, '/api/branches/local-a-main', key)).status).toBe(200);
     // Reject an invalid SHA after authorization without invoking a real deploy.
     expect((await request(member, '/api/branches/local-a-main/deploy', key, 'POST', { commitSha: 'invalid' })).status).toBe(400);
