@@ -242,7 +242,7 @@ function sanitizeComments(raw: unknown, fallback?: DesignBoardFrameComment[]): D
   for (const item of raw.slice(0, 60)) {
     if (!item || typeof item !== 'object') continue;
     const obj = item as Record<string, unknown>;
-    const body = typeof obj.body === 'string' ? obj.body.trim().slice(0, 400) : '';
+    const body = typeof obj.body === 'string' ? obj.body.trim().slice(0, 2000) : '';
     if (!body) continue;
     checkNoSecretInHtml(body);
     const id = typeof obj.id === 'string' && obj.id.trim() ? obj.id.trim().slice(0, 64) : `BFC-${randomUUID().slice(0, 8)}`;
@@ -1914,7 +1914,7 @@ export class DesignBoardService {
         }
 
         if (typeof body.comment === 'string' && body.comment.trim()) {
-          const commentText = planningText(body.comment, '画框简评', 400);
+          const commentText = planningText(body.comment, '画框简评', 2000);
           checkNoSecretInHtml(commentText);
           target.comments = [
             ...(target.comments ?? []),
