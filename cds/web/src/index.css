@@ -654,7 +654,7 @@ html select:not([multiple]):not([size]):not(.appearance-none):dir(rtl) {
     }
   }
   .cds-card-selected-flash {
-    animation: cds-card-selected-flash 720ms cubic-bezier(0.16, 1, 0.3, 1);
+    animation: cds-card-selected-flash 720ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
     animation-duration: 720ms !important;
   }
 

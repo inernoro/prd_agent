@@ -730,6 +730,7 @@ describe('分支详情 B+ 六域工业工作台契约', () => {
     expect(surfaceMotion).toContain('cubic-bezier(0.32, 0.72, 0, 1)');
     expect(styles).toContain('.cds-branch-card::before');
     expect(styles).toContain('.cds-card-selected:not(.cds-card-selected-flash)');
+    expect(styles).toContain('cds-card-selected-flash 720ms cubic-bezier(0.16, 1, 0.3, 1) forwards');
     expect(styles).toContain('.cds-topbar .cds-topbar-center');
     expect(styles).toContain('.cds-master-rail-search-dock');
     expect(styles).not.toContain('cds-detail-motion .cds-cv-auto');
