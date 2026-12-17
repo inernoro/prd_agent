@@ -280,8 +280,10 @@ main.cds-main {
   gap: 0;
 }
 
-.cds-main:has(> .dw-board-workspace) {
-  overflow: hidden;
+@media (min-width: 768px) {
+  .cds-main:has(> .dw-board-workspace) {
+    overflow: hidden;
+  }
 }
 
 :root.cds-surface-motion .cds-main:has(.db-board-root--fullscreen) {
