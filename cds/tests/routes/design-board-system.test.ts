@@ -2279,13 +2279,16 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
     const updatedBoard = ((await decideRes.json()) as { board: DesignBoardEntry }).board;
     expect(updatedBoard.frames[0].comments?.[0]?.body).toBe(patchText);
 
-    // Verify portable .dc.html includes counter-scaled --inv-z / --max-hs, #tweak-capsule, #hud-pill, and compiles valid viewer script
+    // Verify portable .dc.html includes counter-scaled --inv-z / --max-hs, #tweak-capsule, #hud-pill, clean-title, and compiles valid viewer script
     const dcHtml = toPortableDcHtml(updatedBoard, { readOnlyShare: true });
     expect(dcHtml).toContain('--inv-z:1');
     expect(dcHtml).toContain('--max-hs:');
+    expect(dcHtml).toContain('data-clean-title="现状基准 · 单表全宽巡检与侧滑抽屉"');
     expect(dcHtml).toContain('id="tweak-capsule"');
     expect(dcHtml).toContain('id="hud-pill"');
     expect(dcHtml).toContain('批注 1');
+    expect(bridgeMarkup).toContain('isUniqueSelector');
+    expect(bridgeMarkup).toContain('parseTranslatePair');
     expect(EMOJI_OR_CIRCLED_RE.test(dcHtml)).toBe(false);
 
     const viewerScripts = [...dcHtml.matchAll(/<script>([\s\S]*?)<\/script>/gi)];

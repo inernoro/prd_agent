@@ -470,7 +470,7 @@ export function DesignBoardCanvas({
   tweakFrameIdRef.current = tweakFrameId;
   const [pickedElement, setPickedElement] = useState<BoardPickedElementSnapshot | null>(null);
   const [tweaksByFrame, setTweaksByFrame] = useState<Record<string, BoardVisualTweakItem[]>>({});
-  const [tweakIntent, setTweakIntent] = useState('');
+  const [tweakIntentsByFrame, setTweakIntentsByFrame] = useState<Record<string, string>>({});
   const preDrillCamRef = useRef<{ x: number; y: number; zoom: number } | null>(null);
   const [hudToast, setHudToast] = useState<{ kbd?: string; msg: string } | null>(null);
   const hudTimerRef = useRef<number | null>(null);
@@ -639,7 +639,7 @@ export function DesignBoardCanvas({
     tweakFrameIdRef.current = null;
     setPickedElement(null);
     setTweaksByFrame({});
-    setTweakIntent('');
+    setTweakIntentsByFrame({});
     preDrillCamRef.current = null;
     draftGeometryRef.current = null;
     setDraftGeometry(null);
@@ -947,23 +947,36 @@ export function DesignBoardCanvas({
     [animateCameraTo, flashHud],
   );
 
+  const clearTweakSession = useCallback(
+    (restoreCamera: boolean) => {
+      if (tweakFrameIdRef.current) {
+        postFrameBridgeCmd(tweakFrameIdRef.current, { cmd: 'set-inspect', enabled: false });
+      }
+      tweakFrameIdRef.current = null;
+      setTweakFrameId(null);
+      setPickedElement(null);
+      if (preDrillCamRef.current) {
+        const restore = preDrillCamRef.current;
+        preDrillCamRef.current = null;
+        if (restoreCamera) {
+          animateCameraTo(restore.x, restore.y, restore.zoom);
+        }
+      }
+    },
+    [animateCameraTo, postFrameBridgeCmd],
+  );
+
   const toggleFrameTweakMode = useCallback(
     (fid: string | null) => {
       const prevTweak = tweakFrameIdRef.current;
+      if (!fid) {
+        clearTweakSession(true);
+        return;
+      }
       if (prevTweak && prevTweak !== fid) {
         postFrameBridgeCmd(prevTweak, { cmd: 'set-inspect', enabled: false });
         setPickedElement(null);
-      }
-      if (!fid) {
-        tweakFrameIdRef.current = null;
-        setTweakFrameId(null);
-        setPickedElement(null);
-        if (preDrillCamRef.current) {
-          const restore = preDrillCamRef.current;
-          preDrillCamRef.current = null;
-          animateCameraTo(restore.x, restore.y, restore.zoom);
-        }
-        return;
+        preDrillCamRef.current = null;
       }
       setSelectedFrameId(fid);
       setInteractiveFrameId(fid);
@@ -975,31 +988,21 @@ export function DesignBoardCanvas({
         announce(`已开启「${targetFrame.code}」元素微调模式：单击元素实时调样式，双击直达 200% 精修视角`);
       }
     },
-    [animateCameraTo, announce, postFrameBridgeCmd],
+    [announce, clearTweakSession, postFrameBridgeCmd],
   );
 
   const exitInteractiveAndTweak = useCallback(() => {
     const hadDrill = Boolean(preDrillCamRef.current);
     const hadTweak = Boolean(tweakFrameIdRef.current);
-    if (tweakFrameIdRef.current) {
-      postFrameBridgeCmd(tweakFrameIdRef.current, { cmd: 'set-inspect', enabled: false });
-    }
-    tweakFrameIdRef.current = null;
-    setTweakFrameId(null);
-    setPickedElement(null);
+    clearTweakSession(true);
     setInteractiveFrameId(null);
-    if (preDrillCamRef.current) {
-      const restore = preDrillCamRef.current;
-      preDrillCamRef.current = null;
-      animateCameraTo(restore.x, restore.y, restore.zoom);
-    }
     if (hadTweak || hadDrill) {
       flashHud('Esc', hadDrill ? '已退出元素微调并还原视角' : '已退出元素微调模式');
     } else {
       flashHud('Esc', '已返回全画布自由平移与缩放');
     }
     announce('已退出帧内交互模式，恢复全画布自由平移与缩放');
-  }, [animateCameraTo, announce, flashHud, postFrameBridgeCmd]);
+  }, [announce, clearTweakSession, flashHud]);
 
   // Present spotlight ResizeObserver for crisp proportional artboard fitting
   useEffect(() => {
@@ -1343,12 +1346,7 @@ export function DesignBoardCanvas({
       if (ctx.interactiveFrameId) {
         const ownerArticle = target.closest<HTMLElement>('.db-frame-node');
         if (!ownerArticle || ownerArticle.dataset.frameId !== ctx.interactiveFrameId || handActive) {
-          if (tweakFrameIdRef.current) {
-            postFrameBridgeCmd(tweakFrameIdRef.current, { cmd: 'set-inspect', enabled: false });
-            tweakFrameIdRef.current = null;
-            setTweakFrameId(null);
-            setPickedElement(null);
-          }
+          clearTweakSession(true);
           setInteractiveFrameId(null);
         }
       }
@@ -1783,12 +1781,7 @@ export function DesignBoardCanvas({
         toggleFullscreenCanvas();
       } else if (event.code === 'Space' && !spaceHeld) {
         event.preventDefault();
-        if (tweakFrameIdRef.current) {
-          postFrameBridgeCmd(tweakFrameIdRef.current, { cmd: 'set-inspect', enabled: false });
-          tweakFrameIdRef.current = null;
-          setTweakFrameId(null);
-          setPickedElement(null);
-        }
+        clearTweakSession(false);
         setInteractiveFrameId(null);
         setSpaceHeld(true);
       } else if (event.shiftKey && event.code === 'Digit1') {
@@ -1858,8 +1851,8 @@ export function DesignBoardCanvas({
     toggleFullscreenCanvas,
     copyToClipboard,
     announce,
+    clearTweakSession,
     exitInteractiveAndTweak,
-    postFrameBridgeCmd,
   ]);
 
   const zoomAroundCenter = useCallback(
@@ -2553,7 +2546,10 @@ export function DesignBoardCanvas({
   };
 
   // Frame-level voting, 1-line comment, winner selection & requirement promotion
-  const executeFrameDecision = async (frame: DesignBoardFrame, input: BoardFrameDecisionInput) => {
+  const executeFrameDecision = async (
+    frame: DesignBoardFrame,
+    input: BoardFrameDecisionInput,
+  ): Promise<boolean> => {
     if (onDecideFrame && !isOfflineSandboxHost()) {
       try {
         const remote = await onDecideFrame(frame.id, input);
@@ -2567,13 +2563,13 @@ export function DesignBoardCanvas({
                   ? `已记录对画框 ${frame.code} 的评审简评`
                   : `已更新画框 ${frame.code} 赞同票数`,
           );
-          return;
+          return true;
         }
         announce('画框决策未生效，请检查登录状态或权限后重试');
-        return;
+        return false;
       } catch (err) {
         announce(err instanceof Error ? err.message : '画框决策请求失败，请稍后重试');
-        return;
+        return false;
       }
     }
 
@@ -2636,6 +2632,7 @@ export function DesignBoardCanvas({
             ? `已添加对画框 ${frame.code} 的一句话评审意见`
             : `已更新画框 ${frame.code} 的赞同投票`,
     );
+    return true;
   };
 
   const triggerDownload = (filename: string, body: string, mime: string) => {
@@ -3033,6 +3030,7 @@ export function DesignBoardCanvas({
   const activeInteractiveFrame = interactiveFrameId ? frameById.get(interactiveFrameId) : undefined;
   const activeTweakFrame = tweakFrameId ? frameById.get(tweakFrameId) : undefined;
   const activeTweakList = activeTweakFrame ? tweaksByFrame[activeTweakFrame.id] ?? [] : [];
+  const activeTweakIntent = activeTweakFrame ? tweakIntentsByFrame[activeTweakFrame.id] ?? '' : '';
   const isDrilledIn = Boolean(preDrillCamRef.current && zoom >= 1.85);
 
   const applySelectedElementTweak = (
@@ -3050,7 +3048,7 @@ export function DesignBoardCanvas({
 
   const handleExportVisualTweakPatch = async (saveToComment: boolean) => {
     if (!activeTweakFrame) return;
-    if (activeTweakList.length === 0 && !tweakIntent.trim()) {
+    if (activeTweakList.length === 0 && !activeTweakIntent.trim()) {
       flashHud('提示', '请先点选画面元素调整样式或补充设计意图');
       return;
     }
@@ -3059,18 +3057,26 @@ export function DesignBoardCanvas({
       frameCode: activeTweakFrame.code,
       frameTitle: activeTweakFrame.title,
       tweaks: activeTweakList,
-      intentNote: tweakIntent,
+      intentNote: activeTweakIntent,
     });
     await copyToClipboard(patchText);
     if (saveToComment && !embedMode && canWrite) {
-      await executeFrameDecision(activeTweakFrame, {
+      const commentBody =
+        patchText.length <= 1980
+          ? patchText
+          : `${patchText.slice(0, 1935)}\n...（完整补丁已复制到剪贴板）`;
+      const saved = await executeFrameDecision(activeTweakFrame, {
         action: 'comment',
-        comment: patchText,
+        comment: commentBody,
       });
-      flashHud(
-        '已归档',
-        `已写入「${activeTweakFrame.code}」批注并复制 ${activeTweakList.length || 1} 项微调补丁`,
-      );
+      if (saved) {
+        flashHud(
+          '已归档',
+          `已写入「${activeTweakFrame.code}」批注并复制 ${activeTweakList.length || 1} 项微调补丁`,
+        );
+      } else {
+        flashHud('已复制', '批注保存未生效，完整微调补丁已复制到剪贴板');
+      }
     } else {
       flashHud(
         '已复制',
@@ -3649,8 +3655,14 @@ export function DesignBoardCanvas({
               className="db-tweak-input"
               data-testid="tweak-intent-input"
               placeholder="补充一句设计意图（可选）"
-              value={tweakIntent}
-              onChange={e => setTweakIntent(e.target.value)}
+              value={activeTweakIntent}
+              onChange={e => {
+                const val = e.target.value;
+                setTweakIntentsByFrame(prev => ({
+                  ...prev,
+                  [activeTweakFrame.id]: val,
+                }));
+              }}
             />
 
             <div className="db-tweak-foot">
@@ -3682,7 +3694,7 @@ export function DesignBoardCanvas({
                   type="button"
                   className="db-tweak-primary"
                   data-testid="tweak-save-comment-patch-btn"
-                  data-has={activeTweakList.length > 0 || Boolean(tweakIntent.trim()) ? 'true' : undefined}
+                  data-has={activeTweakList.length > 0 || Boolean(activeTweakIntent.trim()) ? 'true' : undefined}
                   onClick={() => void handleExportVisualTweakPatch(true)}
                 >
                   {activeTweakList.length > 0
@@ -3984,15 +3996,7 @@ export function DesignBoardCanvas({
                           if (interactiveFrameId === frame.id && tweakFrameId !== frame.id) {
                             exitInteractiveAndTweak();
                           } else {
-                            if (tweakFrameIdRef.current) {
-                              postFrameBridgeCmd(tweakFrameIdRef.current, {
-                                cmd: 'set-inspect',
-                                enabled: false,
-                              });
-                              tweakFrameIdRef.current = null;
-                              setTweakFrameId(null);
-                              setPickedElement(null);
-                            }
+                            clearTweakSession(false);
                             setSelectedFrameId(frame.id);
                             setInteractiveFrameId(frame.id);
                             announce(
