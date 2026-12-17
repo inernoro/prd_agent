@@ -13,6 +13,7 @@ export async function verifyLoadingRefresh(browser, base, out) {
   const errors = [];
   let governanceRecords = [], governanceGate, releaseGovernance, governanceRequestSeen, holdGovernanceOnce = false, failGovernance = false;
   let approvalViewerIsApplicant = false;
+  let approvalHead = '1'.repeat(40);
   await context.route('**/api/**', async route => {
     const p = new URL(route.request().url()).pathname.replace(/^\/_cds/, '');
     if (isEventStream(p) || p === '/api/activity-stream') return route.fulfill({ contentType: 'text/event-stream', body: ': fixture\n\n' });
@@ -28,7 +29,18 @@ export async function verifyLoadingRefresh(browser, base, out) {
       if (holdGovernanceOnce) { holdGovernanceOnce = false; governanceRequestSeen?.(); await governanceGate; }
       payload = snapshot;
     }
+    if (p === '/api/releases/authorizations/fixture-approval/recheck') {
+      payload = { review: { mainSha: approvalHead, candidateSha: governanceRecords[0].candidateSha, checkedAt: new Date().toISOString() } };
+    }
     if (p === '/api/releases/authorizations/fixture-approval/approve') {
+      const { mainReview } = route.request().postDataJSON();
+      assert.equal(mainReview.candidateSha, governanceRecords[0].candidateSha);
+      assert.equal(mainReview.mainSha, approvalHead);
+      assert.equal(mainReview.allowUnrelatedAdvance, true);
+      if (approvalHead.startsWith('1')) {
+        approvalHead = '2'.repeat(40);
+        return route.fulfill({ status: 409, json: { code: 'release_main_changed', message: '主干刚刚更新' } });
+      }
       governanceRecords[0] = { ...governanceRecords[0], status: 'approved', decidedBy: 'user:reviewer:Reviewer', decidedAt: new Date().toISOString(), decisions: [{ action: 'approved', by: 'user:reviewer:Reviewer', at: new Date().toISOString(), reason: '独立核对测试范围' }] };
       payload = { authorization: governanceRecords[0] };
     }
@@ -217,10 +229,17 @@ export async function verifyLoadingRefresh(browser, base, out) {
     await dialog.getByRole('button',{name:'刷新申请',exact:true}).click(); await requested(governanceRequested);
     await dialog.getByRole('button',{name:'批准申请',exact:true}).click();
     await dialog.getByRole('textbox',{name:/审批意见/}).fill('独立核对测试范围');
+    const approvalUrl = page.url();
+    await dialog.getByText(/更新至 1111111111/).waitFor();
     await Promise.all([
       page.waitForEvent('requestfailed', request => new URL(request.url()).pathname.endsWith('/authorizations/fixture-approval')),
       dialog.getByRole('button',{name:'确认批准',exact:true}).click(),
     ]);
+    await dialog.getByText(/更新至 2222222222/).waitFor();
+    assert.equal(page.url(), approvalUrl);
+    assert.equal(await dialog.getByRole('textbox',{name:/审批意见/}).inputValue(), '独立核对测试范围');
+    assert.equal(governanceRecords[0].status, 'pending');
+    await dialog.getByRole('button',{name:'确认批准',exact:true}).click();
     await dialog.getByText('已批准',{exact:true}).waitFor();
     releaseGovernance(); governanceGate = null;
     await dialog.getByText('批准已保存，申请人可以继续执行',{exact:true}).waitFor();

@@ -1,6 +1,6 @@
 import { Router, type Request, type Response } from 'express';
 import type { StateService } from '../services/state.js';
-import { isReleaseApplicant, ReleaseGovernanceError, type ReleaseGovernanceService } from '../services/release-governance.js';
+import { isReleaseApplicant, ReleaseGovernanceError, ReleaseMainChangedError, type ReleaseGovernanceService } from '../services/release-governance.js';
 import { isAuthenticatedHuman } from '../services/human-auth.js';
 import { resolveReleaseActorFromRequest } from '../services/release-actor.js';
 import { canHumanAccessProject, isScopedHuman } from '../services/human-project-access.js';
@@ -24,7 +24,8 @@ export function createReleaseGovernanceRouter(state: StateService, governance: R
     catch (error) {
       const message = error instanceof ReleaseGovernanceError ? error.message : '发布治理服务暂时不可用，尚未放行；请刷新后重试';
       res.status(error instanceof ReleaseGovernanceError ? 409 : 503).json({
-        code: error instanceof ReleaseGovernanceError ? 'release_governance_rejected' : 'release_governance_unavailable', error: message, message,
+        code: error instanceof ReleaseMainChangedError ? 'release_main_changed'
+          : error instanceof ReleaseGovernanceError ? 'release_governance_rejected' : 'release_governance_unavailable', error: message, message,
       });
     }
   };
@@ -79,7 +80,7 @@ export function createReleaseGovernanceRouter(state: StateService, governance: R
     const detail: ReleaseApprovalDetail = {
       authorization: { id, projectId, targetId, branchId, branchName, kind, action, productionHotfix, rollbackReleaseId, deploymentVersionId,
         candidateSha, mainSha, allowedPaths, requestedBy, scheduledJobId, reason, expiresAt, status, decidedBy,
-        decidedAt, decisionReason, consumedBy, decisions },
+        decidedAt, decisionReason, consumedBy, decisions, mainReview: record.mainReview },
       target: { name: target.name, environment: target.environment },
       viewer: { applicant, mayReview: !applicant && (target.governance?.required === true || productionHotfix === true) && target.isEnabled,
         mayReapply: applicant && !isScopedHuman(req) && (target.governance?.required === true || productionHotfix === true) && target.isEnabled },
@@ -89,6 +90,19 @@ export function createReleaseGovernanceRouter(state: StateService, governance: R
   router.post('/releases/targets/:id/governance/enable', async (req, res) => {
     if (!access(req, res, state.getReleaseTarget(req.params.id)?.projectId, true, true)) return;
     await execute(async request => { await governance.enable(request.params.id, resolveReleaseActorFromRequest(request)); return { ok: true }; })(req, res);
+  });
+  router.post('/releases/authorizations/:id/recheck', async (req, res) => {
+    const record = state.getReleaseGovernance().authorizations[req.params.id];
+    if (!access(req, res, record?.projectId, true, true)) return;
+    if (!record || !canHumanAccessProject(req, state, record.projectId)) {
+      res.status(403).json({ error: '无权复核这笔申请' }); return;
+    }
+    res.setHeader('Cache-Control', 'private, no-store');
+    await execute(async request => {
+      const review = await governance.reviewMain(record.targetId, record.id, resolveReleaseActorFromRequest(request));
+      if (!canHumanAccessProject(request, state, record.projectId)) throw new ReleaseGovernanceError('项目访问范围已变化，请刷新申请');
+      return { review };
+    })(req, res);
   });
   router.post('/releases/targets/:id/conflict-check', async (req, res) => {
     if (!access(req, res, state.getReleaseTarget(req.params.id)?.projectId, true)) return;
@@ -115,7 +129,8 @@ export function createReleaseGovernanceRouter(state: StateService, governance: R
         res.status(403).json({ error: '无权处理这笔申请' }); return;
       }
       await execute(async request => ({ authorization: await governance.decide(request.params.id, decision,
-        resolveReleaseActorFromRequest(request), request.body?.reason, () => canHumanAccessProject(request, state, record.projectId)) }))(req, res);
+        resolveReleaseActorFromRequest(request), request.body?.reason, () => canHumanAccessProject(request, state, record.projectId),
+        request.body?.mainReview) }))(req, res);
     });
   }
   router.post('/releases/targets/:id/merge-back', async (req, res) => {
