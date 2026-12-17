@@ -149,6 +149,30 @@ public sealed class DesignArtifactDeploymentIsolationTests : IAsyncLifetime
     }
 
     [DesignScopeMongoFact]
+    public async Task FilmCopiesHaveIndependentCoversAndOnlyTheOwnerGetsAnAssetThumbnail()
+    {
+        var original = Guid.NewGuid().ToString("N");
+        var siteId = Guid.NewGuid().ToString("N");
+        var cover = FilmPosters.Prefix + Guid.NewGuid().ToString("N");
+        var copy = FilmPosters.Prefix + Guid.NewGuid().ToString("N");
+        var storage = new Mock<IAssetStorage>(MockBehavior.Strict);
+        var cos = new Mock<IFilmRenderStorage>(MockBehavior.Strict);
+        storage.SetupGet(s => s.DirectFilms).Returns(cos.Object);
+        cos.Setup(s => s.CopyCoverAsync(original, siteId, cover, default)).ReturnsAsync(copy);
+        cos.Setup(s => s.SignCover(siteId, copy)).Returns("https://example.invalid/copied.webp");
+        var reference = await storage.Object.CopyAsync(original, siteId, cover, default);
+        Assert.Equal(copy, reference);
+        Assert.Equal("legacy", await storage.Object.CopyAsync(original, siteId, "legacy", default));
+        var asset = new HostedSite { Id = siteId, OwnerUserId = "viewer", CoverImageUrl = reference };
+        await _db.HostedSites.InsertOneAsync(asset);
+        var provider = new PrdAgent.Infrastructure.Services.Assets.WebPageAssetProvider(_db, storage.Object);
+        Assert.Empty(await provider.GetAssetsAsync("other", 8, default));
+        var item = Assert.Single(await provider.GetAssetsAsync("viewer", 8, default));
+        Assert.Equal("https://example.invalid/copied.webp", item.ThumbnailUrl);
+        Assert.Equal(copy, (await _db.HostedSites.Find(x => x.Id == siteId).SingleAsync()).CoverImageUrl);
+    }
+
+    [DesignScopeMongoFact]
     public async Task PreparingCoverKeepsTheLeaseTimeAndDoesNotSpendTheLastRepairAttempt()
     {
         var run = Run("preparing-cover", RunStatuses.Done);

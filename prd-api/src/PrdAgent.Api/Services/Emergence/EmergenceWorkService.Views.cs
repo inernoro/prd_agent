@@ -1,6 +1,7 @@
 using MongoDB.Driver;
 using PrdAgent.Core.Interfaces;
 using PrdAgent.Core.Models;
+using PrdAgent.Infrastructure.Services.AssetStorage;
 
 namespace PrdAgent.Api.Services.Emergence;
 
@@ -143,7 +144,7 @@ public sealed partial class EmergenceWorkService
         var sites = siteIds.Count == 0 ? new Dictionary<string, SiteRow>()
             : (await db.HostedSites.Find(Builders<HostedSite>.Filter.In(x => x.Id, siteIds)).Project<HostedSite>(Builders<HostedSite>.Projection.Include(x => x.Id).Include(x => x.Title).Include(x => x.ContentVersion).Include(x => x.CoverImageUrl)
                 .Include(x => x.SiteUrl).Include(x => x.EntryFile).Include(x => x.WrappedAssetType).Include(x => x.Files)).ToListAsync(CancellationToken.None))
-                .ToDictionary(x => x.Id, x => new SiteRow(x.Id, x.Title, x.ContentVersion) { Cover = x.CoverImageUrl, Page = PageOf(x) });
+                .ToDictionary(x => x.Id, x => new SiteRow(x.Id, x.Title, x.ContentVersion) { Cover = (filmStorage?.DirectFilms).Resolve(x.Id, x.CoverImageUrl), Page = PageOf(x) });
         var posters = await PostersAsync(works.Where(x => x.Kind == EmergenceWorkKind.Poster && x.WorkspaceId != null).ToList());
         var reviews = await ReviewsAsync(Ids(EmergenceWorkKind.Plan));
         var (entries, stores) = await EntriesAsync(works.Select(x => x.EntryId).OfType<string>().ToList());

@@ -1725,7 +1725,7 @@ app.MapGet("/api/quick-creation/film-renderer/connect", (HttpContext context, Pr
     => renderer.AcceptAsync(context)).AllowAnonymous();
 app.MapGet("/api/quick-creation/film-renderer/health", (PrdAgent.Api.Services.CdsFilmRenderer renderer)
     => !renderer.Pairing ? Results.NotFound() : renderer.Connected
-        ? Results.Ok(new { ready = true, dispatch = renderer.Enabled, idle = renderer.Ready, transport = "cos" })
+        ? Results.Ok(new { ready = true, dispatch = renderer.Dispatching, idle = renderer.Ready, transport = "cos" })
         : Results.StatusCode(503))
     .AllowAnonymous();
 app.MapControllers();

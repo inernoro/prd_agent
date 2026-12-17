@@ -1191,6 +1191,7 @@ public partial class WebPagesController : ControllerBase
         try
         {
             var copy = await _siteService.CopyToTeamAsync(id, GetUserId(), req.TeamId, req.GroupId);
+            copy.CoverImageUrl = (_reviewStorage?.DirectFilms).Resolve(copy.Id, copy.CoverImageUrl);
             return Ok(ApiResponse<object>.Ok(copy));
         }
         catch (KeyNotFoundException ex)

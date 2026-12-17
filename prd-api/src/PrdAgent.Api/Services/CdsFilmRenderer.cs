@@ -2,6 +2,9 @@ using System.Net.WebSockets;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
+using MongoDB.Driver;
+using PrdAgent.Infrastructure.Database;
 using PrdAgent.Core.Models;
 using PrdAgent.Infrastructure.Services.AssetStorage;
 
@@ -12,16 +15,16 @@ internal sealed record FilmRenderResult(int Status, string? Reference = null, in
 
 // MAP 只调度、签发精确的临时读写授权、核对对象元数据。反向连接永不传输影片。
 public sealed class CdsFilmRenderer(IConfiguration config, ILogger<CdsFilmRenderer> logger,
-    IAssetStorage storage, QuickCreationFilmDelivery delivery, TimeProvider? clock = null)
+    IAssetStorage storage, QuickCreationFilmDelivery delivery, TimeProvider? clock = null, MongoDbContext? db = null)
 {
     private readonly string _key = config["FilmRenderer:Key"]?.Trim() ?? "";
     private readonly bool _requested = config.GetValue<bool>("FilmRenderer:Enabled");
     private readonly RegistryAssetStorage? _registry = storage as RegistryAssetStorage;
     private readonly IFilmRenderStorage? _cos = storage.DirectFilms as IFilmRenderStorage;
-    private volatile bool _activated;
     public bool Pairing => _key.Length >= 32 && _cos != null;
-    // 允许只配对、验证。首次通过后才切流，断线时保持队列，不把大任务重新压回主站。
-    public bool Enabled => _activated;
+    // 由各实例共享的部署配置决定走哪条队列。启用后即使重启或配对尚未完成也不回落到同机取帧。
+    public bool Enabled => _requested;
+    public bool Dispatching => Enabled && Connected;
     private Session? _session;
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
     private long _offlineSince = (clock ?? TimeProvider.System).GetTimestamp();
@@ -38,8 +41,9 @@ public sealed class CdsFilmRenderer(IConfiguration config, ILogger<CdsFilmRender
     }
 
     // coverScene = null 导出，0 自动取封面，正数选幕。版本从已鉴权任务计算，不接受上报的来源或路径。
-    private sealed record Job(string Version, string? SiteId, string? Poster, int? Selected, int? CoverScene, CancellationToken Cancellation)
+    private sealed record Job(string Run, string Owner, string Version, string? SiteId, string? Poster, int? Selected, int? CoverScene, CancellationToken Cancellation)
     {
+        public string Trace { get; } = Guid.NewGuid().ToString("N");
         public TaskCompletionSource<FilmRenderResult> Done { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
@@ -53,11 +57,31 @@ public sealed class CdsFilmRenderer(IConfiguration config, ILogger<CdsFilmRender
             return new(422, Stage: "site_missing");
         var state = delivery.Schedule(run);
         if (state != "ready") return new(state == "failed" ? 503 : 409, Stage: "source_" + state);
-        var job = new Job(QuickCreationFilmDelivery.Version(run), run.QuickCreationPublishedSiteId,
+        var job = new Job(run.Id, run.UserId, QuickCreationFilmDelivery.Version(run), run.QuickCreationPublishedSiteId,
             selectedCover?.StartsWith(FilmPosters.Prefix, StringComparison.Ordinal) == true ? selectedCover : null,
             run.BrowserFilmCover?.Scene, coverScene, ct);
         if (!session.Next.TrySetResult(job)) return new(409, Stage: "busy");
         return await job.Done.Task;
+    }
+
+    internal static FilmStorageReceipt ReadReceipt(JsonElement row, string trace, string version)
+    {
+        // 服务端再次限定格式，不落原始请求、签名、对象地址和文件内容。
+        string? Safe(string name, string pattern)
+        {
+            if (!row.TryGetProperty(name, out var field) || field.ValueKind != JsonValueKind.String) return null;
+            var text = field.GetString()!;
+            return text.Length <= 160 && Regex.IsMatch(text, @"\A" + pattern + @"\z") ? text : null;
+        }
+        int? Number(string name, int min, int max) => row.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number
+            && v.TryGetInt32(out var value) && value >= min && value <= max ? value : null;
+        var reason = Safe("reason", @"[\p{L}\d ,.!'-]+");
+        if (reason != null && Regex.IsMatch(reason, @"(?i)credential|secret|token|[a-z0-9]{24}")) reason = null;
+        var resource = Safe("resource", "(?:frames|audio|poster|mp4|cover)") ?? throw new InvalidDataException();
+        return new(trace, version, DateTime.UtcNow, resource, resource is "mp4" or "cover" ? "PUT" : "GET",
+            Number("status", 100, 599), Safe("requestId", "[a-zA-Z0-9_-]{1,100}"), Safe("code", "[a-zA-Z][a-zA-Z0-9._-]{0,63}"),
+            reason, Number("bytes", 0, int.MaxValue), Safe("type", @"[a-z0-9.+-]+/[a-z0-9.+-]+"),
+            Number("elapsed", 0, 3600000) ?? 0, Safe("outcome", "[a-z_]{1,24}") ?? "invalid");
     }
 
     private static Task SendControlAsync(WebSocket socket, object value, CancellationToken ct)
@@ -119,7 +143,6 @@ public sealed class CdsFilmRenderer(IConfiguration config, ILogger<CdsFilmRender
             await ProbeAsync(socket, nonce, ct);
             await SendControlAsync(socket, new { kind = "ready" }, ct);
             session.Verified = true;
-            if (_requested) _activated = true;
 
             var buffer = new byte[4096];
             var incoming = socket.ReceiveAsync(buffer.AsMemory(), ct).AsTask();
@@ -143,6 +166,7 @@ public sealed class CdsFilmRenderer(IConfiguration config, ILogger<CdsFilmRender
                 shell = QuickCreationBrowserPlayback.CaptureShell(selected ? QuickCreationBrowserPlayback.PosterMarker : null, selected)
             }, token);
             FilmWrite? write = null;
+            var receipts = new HashSet<string>();
             int size = 0;
             string? sha = null;
             for (;;)
@@ -166,7 +190,19 @@ public sealed class CdsFilmRenderer(IConfiguration config, ILogger<CdsFilmRender
                         Frame: root.TryGetProperty("frame", out var frame) && frame.TryGetInt32(out var n) && n is >= 0 and <= 16560 ? n : null));
                     return;
                 }
-                if (kind == "upload" && write == null)
+                if (kind == "receipt")
+                {
+                    var receipt = ReadReceipt(root, job.Trace, job.Version);
+                    if (!receipts.Add(receipt.Resource)) throw new InvalidDataException("重复的存储回执");
+                    if (db != null)
+                    {
+                        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                        await db.DesignArtifactRuns.UpdateOneAsync(run => run.Id == job.Run && run.UserId == job.Owner,
+                            Builders<DesignArtifactRun>.Update.PushEach(r => r.BrowserFilmStorageReceipts, new[] { receipt }, slice: -32),
+                            cancellationToken: deadline.Token);
+                    }
+                }
+                else if (kind == "upload" && write == null)
                 {
                     // 渲染可能长达 45 分钟，只在输出就绪后签发短期 PUT。
                     size = root.GetProperty("size").GetInt32();

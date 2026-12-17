@@ -24,11 +24,19 @@ public interface IFilmRenderStorage : IDirectFilmStorage
     Task RemoveProbeAsync(FilmWrite probe, CancellationToken ct);
     Task VerifyWriteAsync(FilmWrite write, CancellationToken ct);
     string SignCover(string siteId, string reference);
+    Task<string> CopyCoverAsync(string fromSite, string siteId, string reference, CancellationToken ct);
 }
 
 public static class FilmPosters
 {
     public const string Prefix = "map-cover:";
+    public static async Task<string?> CopyAsync(this IAssetStorage storage, string source, string destination, string? value, CancellationToken ct)
+    {
+        if (value?.StartsWith(Prefix, StringComparison.Ordinal) != true) return value;
+        if (storage.DirectFilms is not IFilmRenderStorage cos) throw new IOException("封面存储暂不可用");
+        return await cos.CopyCoverAsync(source, destination, value, ct);
+    }
+
     public static string? Resolve(this IDirectFilmStorage? storage, string? siteId, string? value)
     {
         if (value?.StartsWith(Prefix, StringComparison.Ordinal) != true) return value;
@@ -48,6 +56,22 @@ public sealed partial class TencentCosStorage : IFilmRenderStorage
     }
 
     public string SignCover(string siteId, string reference) => SignFilmRead(CoverKey(siteId, reference), null);
+
+    public async Task<string> CopyCoverAsync(string fromSite, string siteId, string reference, CancellationToken ct)
+    {
+        var copy = FilmPosters.Prefix + Guid.NewGuid().ToString("N");
+        var source = CoverKey(fromSite, reference);
+        var target = CoverKey(siteId, copy);
+        var prefix = _bucket.LastIndexOf('-');
+        if (prefix <= 0 || fromSite == siteId) throw new InvalidDataException("封面复制目标不正确");
+        var request = new CopyObjectRequest(_bucket, target);
+        request.SetCopySource(new COSXML.Model.Tag.CopySourceStruct(_bucket[(prefix+1)..], _bucket[..prefix], _region, source));
+        request.SetCosACL("private");
+        var result = await Task.Run(() => _cos.CopyObject(request), ct);
+        _logger.LogInformation("影片封面云端复制 site={Site} status={Status}", siteId, result.httpCode);
+        if (result.httpCode != 200) throw new IOException("封面复制未成功");
+        return copy;
+    }
 
     public FilmWrite GrantWrite(FilmOutput output, string? siteId, int size, string sha256, string md5)
     {

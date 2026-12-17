@@ -24,6 +24,27 @@ public sealed class CdsFilmRendererTests
         public override long GetTimestamp() => Seconds * TimestampFrequency;
     }
 
+    [Fact]
+    public void StorageReceiptBindsToTheServerJobAndDropsPrivateDetails()
+    {
+        var receipt = CdsFilmRenderer.ReadReceipt(JsonSerializer.SerializeToElement(new {
+            trace = "worker", resource = "audio", code = "AccessDenied", status = 403, reason = "Access Denied.",
+            requestId = "request-1", outcome = "rejected", url = "https://private?signature=example",
+        }), "job", "hash");
+        Assert.Equal("job", receipt.Trace);
+        Assert.Equal("AccessDenied", receipt.Code);
+        Assert.Equal("Access Denied.", receipt.Reason);
+        Assert.Equal(403, receipt.Status);
+        Assert.DoesNotContain("private", JsonSerializer.Serialize(receipt));
+        var failed = CdsFilmRenderer.ReadReceipt(JsonSerializer.SerializeToElement(new {
+            resource = "mp4", outcome = "no_response", reason = "https://host?signature=secret", code = "q-key=x",
+        }), "other", "hash");
+        Assert.Null(failed.Code);
+        Assert.Null(failed.Status);
+        Assert.Null(failed.Reason);
+        Assert.Equal("PUT", failed.Method);
+    }
+
     [Theory]
     [InlineData("success")]
     [InlineData("cover")]
@@ -90,12 +111,15 @@ public sealed class CdsFilmRendererTests
         await peer.SendAsync(signature.AsMemory(), WebSocketMessageType.Binary, true, ct);
         Assert.Equal("probe", (await Message()).GetProperty("kind").GetString());
         Assert.False(gateway.Connected);
-        Assert.False(gateway.Enabled);
+        Assert.False(gateway.Dispatching);
+        Assert.Equal(scenario != "standby", gateway.Enabled);
+        Assert.Equal(409, (await gateway.RenderAsync(new DesignArtifactRun(), null, null, ct)).Status);
         await Send("verified:" + (scenario == "bad-probe" ? "wrong" : digest));
         if (scenario == "bad-probe")
         {
             Assert.Equal(WebSocketMessageType.Close, (await peer.ReceiveAsync(buffer.AsMemory(), ct)).MessageType);
-            Assert.False(gateway.Enabled);
+            Assert.False(gateway.Dispatching);
+            Assert.True(gateway.Enabled);
             cos.Verify(s => s.RemoveProbeAsync(probe, It.IsAny<CancellationToken>()), Times.Once);
             return;
         }
@@ -125,6 +149,7 @@ public sealed class CdsFilmRendererTests
         Assert.Equal(cover ? null : "read-audio", order.GetProperty("audio").GetString());
         Assert.DoesNotContain("base64,AAAA", order.GetRawText());
         Assert.False(order.TryGetProperty("bytes", out _));
+        await Send("""{"kind":"receipt","resource":"frames","method":"GET","status":200,"outcome":"complete"}""");
         if (scenario == "cancel")
         {
             await caller.CancelAsync();

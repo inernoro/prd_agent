@@ -31,29 +31,62 @@ function cosAddress(value: string) {
   return url;
 }
 
-// 只记录有界证据，不输出地址、授权头、用户数据或上游原始异常。
-async function transfer(url: string, method: 'GET' | 'PUT', signal: AbortSignal, headers?: Record<string,string>, body?: Blob) {
+type Receipt = { method: 'GET' | 'PUT'; status: number | null; requestId?: string; elapsed: number;
+  type?: string; bytes?: number; code?: string; reason?: string; outcome: string };
+type Audit = (receipt: Receipt) => void;
+const logProbe: Audit = receipt => console.log('[film-render] COS', JSON.stringify(receipt));
+
+// 只取 COS 错误 XML 的 Code 和可公开的 Message。路径、签名、对象正文不进入控制连接或日志。
+async function refusal(response: Response) {
+  const reader = response.body?.getReader();
+  if (!reader) return { outcome: 'empty' };
+  const sample = Buffer.alloc(2048);
+  let used = 0;
+  try {
+    while (used < sample.length) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      used += Buffer.from(value.buffer, value.byteOffset, value.byteLength).copy(sample, used);
+    }
+  } catch { return { outcome: 'interrupted' }; }
+  finally { await reader.cancel().catch(() => {}); }
+  const xml = sample.toString('utf8', 0, used);
+  const code = xml.match(/<Code>([a-zA-Z][a-zA-Z0-9._-]{0,63})<\/Code>/)?.[1];
+  const message = xml.match(/<Message>([^<]{1,240})<\/Message>/)?.[1]?.trim();
+  const reason = message && /^[\p{L}\d ,.!'-]{1,160}$/u.test(message) && !/credential|secret|token|[A-Za-z0-9]{24}/i.test(message)
+    ? message : undefined;
+  return { code, reason, outcome: used === sample.length ? 'truncated' : !code ? 'unparsed' : reason ? 'rejected' : 'redacted' };
+}
+
+async function transfer(url: string, method: 'GET' | 'PUT', signal: AbortSignal, audit: Audit,
+  headers?: Record<string,string>, body?: Blob) {
+  const start = Date.now();
   let response: Response;
   try {
     response = await fetch(cosAddress(url), { method, headers, body, signal, redirect: 'error', credentials: 'omit' });
   } catch {
-    console.warn('[film-render] COS', method, signal.aborted ? 'interrupted' : 'no_response');
+    audit({ method, status: null, elapsed: Date.now() - start, outcome: signal.aborted ? 'interrupted' : 'no_response' });
     throw Error('Storage unavailable');
   }
-  const requestId = response.headers.get('x-cos-request-id')?.replace(/[^a-zA-Z0-9-]/g, '').slice(0, 80);
-  console.log('[film-render] COS', method, response.status, requestId, response.headers.get('content-length'));
+  const receipt = {
+    method, status: response.status, elapsed: Date.now() - start,
+    requestId: response.headers.get('x-cos-request-id')?.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 100),
+    type: response.headers.get('content-type')?.split(';')[0]?.slice(0, 50),
+    bytes: response.headers.has('content-length') ? Number(response.headers.get('content-length')) : undefined,
+  };
   if (response.status !== 200) {
-    await response.body?.cancel();
+    audit({ ...receipt, ...await refusal(response) });
     throw Error('Storage refused request');
   }
-  return response;
+  return { response, finish: (outcome: string) => audit({ ...receipt, outcome, elapsed: Date.now() - start }) };
 }
 
-export async function readObject(url: string, max: number, type: string, signal: AbortSignal) {
-  const response = await transfer(url, 'GET', signal);
+export async function readObject(url: string, max: number, type: string, signal: AbortSignal, audit: Audit = logProbe) {
+  const { response, finish } = await transfer(url, 'GET', signal, audit);
   const size = Number(response.headers.get('content-length'));
   if (!Number.isSafeInteger(size) || size <= 0 || size > max || !response.body ||
       response.headers.get('content-type')?.split(';')[0] !== type) {
+    finish('invalid_headers');
     await response.body?.cancel();
     throw Error('Unexpected storage object');
   }
@@ -69,20 +102,26 @@ export async function readObject(url: string, max: number, type: string, signal:
       pos += value.length;
     }
     if (pos !== size) throw Error('Incomplete storage object');
+    finish('complete');
     return data;
+  } catch (error) {
+    finish('interrupted');
+    throw error;
   } finally { await reader.cancel().catch(() => {}); }
 }
 
-export async function putObject(write: Write, blob: Blob, sha: string, md5: string, signal: AbortSignal) {
+export async function putObject(write: Write, blob: Blob, sha: string, md5: string, signal: AbortSignal, audit: Audit = logProbe) {
   // 不透传任意请求头。上传授权仅在摘要、长度及权限与本地文件完全一致时使用。
   const headers = {
     'content-length': String(blob.size), 'content-type': blob.type, 'content-md5': Buffer.from(md5, 'hex').toString('base64'),
     'x-cos-acl': 'private', 'x-cos-forbid-overwrite': 'true', 'x-cos-meta-sha256': sha,
   };
   if (Object.entries(headers).some(([k,v]) => write.headers[k] !== v)) throw Error('Mismatched upload');
-  const response = await transfer(write.url, 'PUT', signal, headers, blob);
+  const { response, finish } = await transfer(write.url, 'PUT', signal, audit, headers, blob);
   await response.body?.cancel();
-  if (response.headers.get('etag')?.replaceAll('"', '').toLowerCase() !== md5) throw Error('Upload integrity check failed');
+  const matches = response.headers.get('etag')?.replaceAll('"', '').toLowerCase() === md5;
+  finish(matches ? 'complete' : 'invalid_etag');
+  if (!matches) throw Error('Upload integrity check failed');
 }
 
 export function captureTimes(film: { scenes: { durationSec: number }[]; openingCover?: boolean }, index: number) {
@@ -166,18 +205,21 @@ export async function serveOne(url: string, key: string, isolation: ExportIsolat
     const heartbeat = setInterval(() => {
       if (socket.readyState === WebSocket.OPEN) socket.send('{"kind":"progress"}');
     }, 12_000);
+    const audit = (resource: string): Audit => receipt => {
+      if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ kind: 'receipt', resource, ...receipt }));
+    };
     let stage = 'read';
     try {
       const [scenes, audio] = await Promise.all([
-        readObject(order.scenes, 64 * MiB, 'application/json', signal),
-        cover ? null : readObject(order.audio!, 12 * MiB, 'audio/mp4', signal),
+        readObject(order.scenes, 64 * MiB, 'application/json', signal, audit('frames')),
+        cover ? null : readObject(order.audio!, 12 * MiB, 'audio/mp4', signal, audit('audio')),
       ]);
       const frames = JSON.parse(scenes.toString('utf8'));
       if (frames.version !== 1 || !Array.isArray(frames.scenes) || !frames.scenes.length) throw Error('Invalid source');
       let shell = order.shell;
       if (!cover && order.selectedScene && order.selectedScene > 1) {
         // 老封面仅有内嵌图片时，按原选幕重取，不让主站传回图像。
-        const image = order.poster ? await readObject(order.poster, 96 * 1024, 'image/webp', signal)
+        const image = order.poster ? await readObject(order.poster, 96 * 1024, 'image/webp', signal, audit('poster'))
           : await fs.promises.readFile(await runBrowserFilmExport(
             renderInput(shell, scenes, captureTimes(frames, order.selectedScene)), dir, isolation, signal));
         shell = shell.replace('__MAP_FILM_POSTER__', image.toString('base64'));
@@ -211,7 +253,7 @@ export async function serveOne(url: string, key: string, isolation: ExportIsolat
         socket.send(JSON.stringify({ kind: 'upload', size: stat.size, ...digest }));
       });
       const blob = await fs.openAsBlob(output, { type: cover ? 'image/webp' : 'video/mp4' });
-      await putObject(grant, blob, digest.sha256, digest.md5, upload);
+      await putObject(grant, blob, digest.sha256, digest.md5, upload, audit(cover ? 'cover' : 'mp4'));
       socket.send('{"kind":"stored"}');
       console.log('[film-render] uploaded', cover ? 'cover' : 'mp4', digest.sha256.slice(0,12));
     } catch (error) {
