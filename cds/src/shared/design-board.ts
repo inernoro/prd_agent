@@ -1319,10 +1319,10 @@ export function toPortableDcHtml(
     #stage.panning .frame-viewport iframe{pointer-events:none!important}
     .frame-shield{position:absolute;inset:0;z-index:4;cursor:grab;background:transparent}
     section.is-interactive .frame-shield{display:none}
-    #interact-banner{position:fixed;top:62px;left:50%;transform:translateX(-50%);z-index:24;display:none;align-items:center;gap:8px;padding:6px 13px;border-radius:999px;background:#1c1917;color:#fafaf9;font-size:12px;font-weight:600;box-shadow:0 10px 28px rgba(0,0,0,0.2);user-select:none;-webkit-user-select:none}
+    #interact-banner{position:fixed;top:62px;left:50%;transform:translateX(-50%);z-index:24;display:none;align-items:center;gap:8px;padding:6px 13px;border-radius:999px;background:rgba(255,255,255,0.95);color:#1c1917;border:1px solid rgba(28,25,23,0.16);font-size:12px;font-weight:600;box-shadow:0 10px 28px rgba(15,23,42,0.12);backdrop-filter:blur(12px);user-select:none;-webkit-user-select:none}
     #interact-banner.visible{display:inline-flex}
-    #interact-banner button{border:1px solid rgba(255,255,255,0.28);background:transparent;color:#fff;padding:1px 8px;border-radius:999px;font-size:11.5px;font-weight:600;cursor:pointer}
-    #interact-banner button:hover{background:rgba(255,255,255,0.12)}
+    #interact-banner button{border:1px solid rgba(28,25,23,0.18);background:#f8f7f3;color:#1c1917;padding:2px 9px;border-radius:999px;font-size:11.5px;font-weight:600;cursor:pointer}
+    #interact-banner button:hover{background:#eceae3}
   </style>
 </head>
 <body>
@@ -1518,6 +1518,7 @@ ${framesHtml}
       });
 
       stage.addEventListener('pointerdown',function(e){
+        if(drag)return;
         var t=e.target;
         if(!(t instanceof Element))return;
         if(t.closest('.capsule,#interact-banner,button'))return;
@@ -1567,9 +1568,11 @@ ${framesHtml}
       });
 
       function endDrag(e){
+        if(e&&e.type==='lostpointercapture'&&e.target!==stage)return;
         if(!drag||(e&&e.pointerId!==undefined&&e.pointerId!==drag.id))return;
         var finished=drag;
         drag=null;
+        stopMotion();
         stage.classList.remove('panning');
         if(e&&e.pointerId!==undefined){
           try{if(stage.hasPointerCapture(e.pointerId))stage.releasePointerCapture(e.pointerId);}catch(_){}

@@ -1109,8 +1109,8 @@ export function DesignBoardCanvas({
 
     const resetDragUi = (pointerId?: number) => {
       const active = dragStateRef.current;
-      if (!active) return;
-      const pid = pointerId ?? active.pointerId;
+      dragStateRef.current = null;
+      const pid = pointerId ?? active?.pointerId;
       try {
         if (typeof pid === 'number' && stage.hasPointerCapture?.(pid)) {
           stage.releasePointerCapture(pid);
@@ -1118,7 +1118,6 @@ export function DesignBoardCanvas({
       } catch {
         /* ignore already released pointer */
       }
-      dragStateRef.current = null;
       setPanning(false);
       setDraggingFrame(false);
       setSnapY(null);
@@ -1135,6 +1134,7 @@ export function DesignBoardCanvas({
 
     const onDown = (event: PointerEvent) => {
       if (window.innerWidth < 768) return;
+      if (dragStateRef.current) return;
       if (event.pointerType === 'mouse' && event.button !== 0 && event.button !== 1) return;
       const target = event.target as HTMLElement | null;
       if (!target || target.closest('.db-float-bar, .db-minimap-dock, .db-interact-banner')) return;
@@ -1390,11 +1390,16 @@ export function DesignBoardCanvas({
     };
 
     const onUp = (event?: PointerEvent | FocusEvent) => {
+      if (event && event.type === 'lostpointercapture' && event.target !== stage) return;
       const dragState = dragStateRef.current;
       if (!dragState) return;
       if (event && 'pointerId' in event && event.pointerId !== dragState.pointerId) return;
       const pendingGeo = draftGeometryRef.current;
       const ctx = gestureCtxRef.current;
+      draftGeometryRef.current = null;
+      setDraftGeometry(null);
+      resetDragUi(dragState.pointerId);
+      stopCameraAnim();
 
       if (dragState.kind === 'pan') {
         if (!dragState.moved && dragState.selectCandidateFrameId) {
@@ -1457,10 +1462,6 @@ export function DesignBoardCanvas({
           ...(nextNotes ? { notes: nextNotes } : {}),
         });
       }
-
-      draftGeometryRef.current = null;
-      setDraftGeometry(null);
-      resetDragUi(dragState.pointerId);
     };
 
     // Smooth Analog Exponential Pinch / Mouse Wheel Zoom + 120fps Two-Finger Trackpad 2D Pan
