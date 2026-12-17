@@ -114,9 +114,9 @@ def build_scaffold_markdown(
         idle_tokens = {"未执行", "not-run", "idle", "pending"}
         fail_tokens = {"不通过", "fail", "failed"}
         is_idle = raw_st in idle_tokens or manual_st in idle_tokens
-        is_non_blocking_evidence = fail_sev in {"P2", "P3"} and raw_st not in fail_tokens and manual_st not in fail_tokens and auto_st != "不通过" and not has_block_warn
-        is_failed = (not is_idle) and bool(
-            (shot.get("failureEvidence") and not is_non_blocking_evidence)
+        is_non_blocking_evidence = bool(shot.get("failureEvidence")) and fail_sev in {"P2", "P3"} and raw_st not in fail_tokens and manual_st not in fail_tokens
+        is_failed = (not is_idle) and (not is_non_blocking_evidence) and bool(
+            shot.get("failureEvidence")
             or raw_st in fail_tokens
             or manual_st in fail_tokens
             or auto_st == "不通过"
@@ -164,10 +164,14 @@ def build_scaffold_markdown(
     for d_idx, d_raw in enumerate(cli_defects or [], start=1):
         matched = _resolve_shot(d_raw.get("shotRef", ""))
         if not matched and d_raw["severity"] in {"P0", "P1", "P2"}:
-            matched = next((r for r in shot_records if r["isFailed"]), shot_records[0])
+            matched = next(
+                (r for r in shot_records if r["isFailed"]),
+                next((r for r in shot_records if not r["isIdle"]), shot_records[0]),
+            )
         if matched:
             covered_failed_shots.add(matched["name"])
             if d_raw["severity"] in {"P0", "P1"}:
+                matched["isIdle"] = False
                 matched["isFailed"] = True
         defects.append(
             {
@@ -226,7 +230,11 @@ def build_scaffold_markdown(
                 if page_errs
                 else f"API HTTP {http_5xx[0].get('status')} ({http_5xx[0].get('url', '')})"
             )
-            fallback_shot = next((r for r in reversed(shot_records) if r["isFailed"]), shot_records[-1])
+            fallback_shot = next(
+                (r for r in reversed(shot_records) if r["isFailed"]),
+                next((r for r in reversed(shot_records) if not r["isIdle"]), shot_records[-1]),
+            )
+            fallback_shot["isIdle"] = False
             fallback_shot["isFailed"] = True
             defects.append(
                 {
@@ -322,42 +330,37 @@ def build_scaffold_markdown(
             f"「{d['page']}（{d['severity']}）」"
             for d in defects
             if d["severity"] in {"P0", "P1"}
-        )[:72]
+        )[:56]
         plain_decision = (
-            f"建议暂缓放行：优先修复 {p0_cnt + p1_cnt} 个阻断/严重问题"
-            + (f"（{blocker_names}）" if blocker_names else "")
-            + "，否则用户执行对应操作会直接报错或功能失效；修复后沿原路径复测"
+            f"建议先修好 {blocker_names or f'{p0_cnt + p1_cnt} 处问题'} 再上线，不修会影响正常使用"
         )
     elif verdict == "conditional":
         plain_usable = (
-            "可以正常使用，已测核心流程均跑通（另有轻微体验细节或外部环境边界待确认）"
+            "可以正常使用，已测核心流程都通了"
             if (failed_checks == 0 and idle_checks == 0 and passed_checks > 0)
             else "这次没测出来，不能保证"
         )
-        risk_names = "、".join(f"「{d['page']}（P2）」" for d in defects if d["severity"] == "P2")[:56]
-        gap_names = "、".join(f"「{g['item']}（{g['id']}）」" for g in gaps)[:56]
+        risk_names = "、".join(f"「{d['page']}」" for d in defects if d["severity"] == "P2")[:48]
+        gap_names = "、".join(f"「{g['item']}」" for g in gaps)[:48]
         if idle_checks > 0:
-            plain_decision = f"建议在具备条件后按执行覆盖账本补跑 {idle_checks} 项未执行检查，否则未执行范围无法提供线上质量保证"
+            plain_decision = f"建议补跑 {idle_checks} 项待测内容后再定，否则这部分无法保底"
         elif p2_cnt > 0 and gap_cnt > 0:
-            plain_decision = (
-                f"建议确认 {p2_cnt} 个一般体验细节（{risk_names}）与 {gap_cnt} 项未覆盖边界（{gap_names}）后带条件放行；"
-                "若不处理，界面保留轻微瑕疵且未覆盖通道需在目标环境补测"
-            )
+            plain_decision = f"建议确认 {risk_names or f'{p2_cnt} 处小问题'} 与 {gap_names or f'{gap_cnt} 项边界'} 能否先放行，不改会有轻微瑕疵"
         elif p2_cnt > 0:
-            plain_decision = f"建议确认 {p2_cnt} 个非阻断一般体验细节（{risk_names}）是否允许先上线后优化，否则排期修复后再放行"
+            plain_decision = f"建议确认 {risk_names or f'{p2_cnt} 处小问题'} 是否先上线后改，不改保留轻微瑕疵"
         else:
-            plain_decision = f"建议确认 {gap_cnt} 项外部环境未覆盖内容（{gap_names}）是否安排上线窗口补测，否则不补测将缺少该通道线上实证"
+            plain_decision = f"建议确认 {gap_names or f'{gap_cnt} 项外部边界'} 是否上线后补测，不测缺少该通道实证"
     else:
         plain_usable = "可以正常使用，走了一遍没发现问题"
         plain_decision = ar.PLAIN_NO_DECISION
 
     if gap_cnt == 0 and idle_checks == 0:
-        plain_done = f"测完了，共核对 {total_checks} 项"
+        plain_done = f"测完了，共 {total_checks} 项"
     elif idle_checks > 0:
-        plain_done = f"没测完，计划 {total_checks} 项中已执行 {total_checks - idle_checks} 项，另有 {idle_checks} 项未执行需重跑" + (f"、{gap_cnt} 项边界未覆盖" if gap_cnt else "")
+        plain_done = f"没测完，还有 {idle_checks} 项未执行需重跑" + (f"、{gap_cnt} 项边界未覆盖" if gap_cnt else "")
     else:
-        plain_done = f"没测完，计划内 {total_checks} 项已全部实走查完，另有 {gap_cnt} 项受环境或迭代边界限制未覆盖"
-    scope_line = yesterday_summary.strip() or f"围绕「{target}」实走核验 {total_checks} 个关键交互与画面节点"
+        plain_done = f"没测完，{gap_cnt} 项外部边界未覆盖"
+    scope_line = yesterday_summary.strip() or f"围绕「{target}」实走核对 {total_checks} 个关键页面与交互"
 
     mobile_shots = [r for r in shot_records if r["isMobile"]]
     tier_suggestion = "L1" if total_checks >= 3 else "L0"
@@ -365,11 +368,8 @@ def build_scaffold_markdown(
     lines = [
         f"# {target} 视觉验收报告",
         "",
-        (
-            f"> Verdict: {verdict}（{verdict_cn}） · 实走检查 {passed_checks}/{total_checks} 项通过 · "
-            f"缺陷共 {defect_total} 个（P0 阻断 {p0_cnt} + P1 严重 {p1_cnt} + P2 一般 {p2_cnt}）"
-            + (f" · 范围边界 {gap_cnt} 项" if gap_cnt else "")
-        ),
+        f"> Verdict: {verdict}（{verdict_cn}） · 通过 {passed_checks}/{total_checks} · P0 {p0_cnt} · P1 {p1_cnt} · P2 {p2_cnt}"
+        + (f" · 缺口 {gap_cnt}" if gap_cnt else ""),
         "",
         f"## {ar.PLAIN_SUMMARY_SECTION}",
         "",
@@ -387,9 +387,8 @@ def build_scaffold_markdown(
         "",
         "## 验收地址与操作入口",
         "",
-        f"- 被测页面地址：{url}",
-        f"- 复现操作路径：{entry_steps.strip() or '打开被测页面地址 -> 按下方实走取证步骤依次操作并核对圈注区域'}",
-        f"- 算术唯一真源核对：共 {total_checks} 项检查 = 通过 {passed_checks} + 未通过 {failed_checks} + 待执行 {idle_checks}；缺陷共 {defect_total} 个 = P0({p0_cnt}) + P1({p1_cnt}) + P2({p2_cnt})。",
+        f"- 被测页面：{url}",
+        f"- 操作路径：{entry_steps.strip() or '打开被测页面 -> 按下方步骤依次操作并核对圈注位置'}",
         "",
     ]
 

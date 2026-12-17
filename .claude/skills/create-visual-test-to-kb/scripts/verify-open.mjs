@@ -13,14 +13,12 @@
 // 默认最多尝试 3 次（首试 + 2 次重试），并打印每次结果；用 VERIFY_OPEN_MAX_ATTEMPTS=1 可关闭重试。
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
-import { createRequire } from 'module';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { resolveCdsCliPath } from './design-acceptance.mjs';
+import { loadPlaywright } from './playwright-runtime.mjs';
 import { isConfiguredCdsTargetHost } from './report-view.mjs';
-const require = createRequire(import.meta.url);
-const PW = process.env.PWPATH || '/opt/node22/lib/node_modules/playwright';
-const { chromium } = require(PW);
+const { chromium } = loadPlaywright();
 
 const rawArgs = process.argv.slice(2);
 function extractFlagValue(flag) {

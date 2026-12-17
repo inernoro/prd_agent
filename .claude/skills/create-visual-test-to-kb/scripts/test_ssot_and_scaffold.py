@@ -152,13 +152,18 @@ class ReportSsotAndParityTests(unittest.TestCase):
         self.assertEqual({"total": 3, "P0": 1, "P1": 1, "P2": 1}, ssot_summary["defects"])
         self.assertEqual(1, ssot_summary["scopeGaps"])
 
-        # 顶栏指标卡、账本汇总算式与右侧目录全部完全一致
-        self.assertIn("<span>检查通过</span><strong>2/4</strong>", html_out)
-        self.assertIn("<span>P0 问题</span><strong>1</strong>", html_out)
+        # 顶栏结构化数字胶囊、账本分级胶囊与右侧目录全部完全一致（零长句复读数字）
+        self.assertIn("<span>通过</span><strong>2/4</strong>", html_out)
+        self.assertIn("<span>P0</span><strong>1</strong>", html_out)
         self.assertIn("<span>P1-P2 风险</span><strong>2</strong>", html_out)
         self.assertIn("<span>缺口</span><strong>1</strong>", html_out)
-        self.assertIn("缺陷分级汇总：共 3 个（P0 阻断 1 + P1 严重 1 + P2 一般 1；P0/P1 判未通过，P2 判带风险通过） · 范围边界 1 项", html_out)
-        self.assertIn('<em class="section-nav-badge fail">2 项未过</em>', html_out)
+        self.assertIn('class="dc-dpill is-bad">P0 <b>1</b></span>', html_out)
+        self.assertIn('class="dc-dpill is-bad">P1 <b>1</b></span>', html_out)
+        self.assertIn('class="dc-dpill is-warn">P2 <b>1</b></span>', html_out)
+        self.assertIn('class="dc-dpill is-gap">缺口 <b>1</b></span>', html_out)
+        self.assertNotIn("缺陷分级汇总：", html_out)
+        self.assertNotIn("阅读说明：", html_out)
+        self.assertIn('<em class="section-nav-badge fail">2 未过</em>', html_out)
         self.assertIn('<em class="dc-risk-pill">P2 风险</em>', html_out)
         self.assertIn('class="dc-shot is-no-img">接口/日志</span>', html_out)
         self.assertNotIn('<img src=""', html_out)
@@ -405,10 +410,12 @@ class ScaffoldReportMdTests(unittest.TestCase):
             mf_ssot = json.loads(re.search(r'<script type="application/json" id="report-ssot-summary">([^<]+)</script>', mf_html).group(1))
             self.assertEqual(1, mf_ssot["failedChecks"])
 
-            # 3) failureEvidence=True 且 failureSeverity='P2' 不得被升级为合成 P1 阻断项；pass 导语遇到 idle 不谎称全部通过
+            # 3) failureEvidence=True 且 failureSeverity='P2'（即便带 warnings 与 automatedStatus='不通过'）不得升级为失败项
             p2_ev_mani = [dict(m) for m in manifest]
             p2_ev_mani[2] = {
                 **p2_ev_mani[2],
+                "automatedStatus": "不通过",
+                "warnings": ["窄屏辅助说明换两行"],
                 "failureEvidence": True,
                 "failureSeverity": "P2",
                 "failureReason": "窄屏辅助说明换两行但主按钮可正常点击",
@@ -427,6 +434,34 @@ class ScaffoldReportMdTests(unittest.TestCase):
             self.assertEqual(0, p2_ssot["defects"]["P1"])
             self.assertEqual(1, p2_ssot["defects"]["P2"])
 
+            # 4) 待执行项被 CLI P0 缺陷或运行态 500 命中回退时必须清除 isIdle，保证通过+失败+待测==总数
+            all_idle_mani = [{**dict(m), "status": "not-run"} for m in manifest]
+            fb_defects = [scaffold_report_md._parse_defect_arg("P0|全局崩溃|首屏直接报错 HTTP 500", 1)]
+            fb_md, fb_meta = scaffold_report_md.build_scaffold_markdown(
+                manifest=all_idle_mani,
+                target="待执行回退互斥校验",
+                url="https://example.test/board",
+                cli_defects=fb_defects,
+            )
+            self.assertEqual("fail", fb_meta["verdict"])
+            self.assertEqual(
+                fb_meta["totalChecks"],
+                fb_meta["passedChecks"] + fb_meta["failedChecks"] + fb_meta["idleChecks"],
+            )
+            self.assertEqual(1, fb_meta["failedChecks"])
+            self.assertEqual(2, fb_meta["idleChecks"])
+
+            # 5) 首屏去负重：冗长数字复读引用块自动收敛为一句短人话，数字由下方胶囊统一承载
+            bloated_md = (
+                "> 实走结论：本轮共 3 项检查全部通过（3/3），阻断与严重缺陷 0 个，另附范围边界说明 1 项，配齐 3 张实拍截图。\n\n"
+                "## 步骤 1\n\n{{IMG:01-nav-entry}}\n\n## 步骤 2\n\n{{IMG:02-action-result}}\n\n## 步骤 3\n\n{{IMG:03-mobile-check}}\n"
+            )
+            clean_hero_html = archive_report.build_interactive_html("去负重测试", "pass", _compile_md(bloated_md, manifest), manifest)
+            hero_block = clean_hero_html.split('<header class="hero">', 1)[1].split("</header>", 1)[0]
+            self.assertIn("走了一遍没发现问题，可以放行。", hero_block)
+            self.assertNotIn("阻断与严重缺陷 0 个", hero_block)
+            self.assertIn("<span>通过</span><strong>3/3</strong>", hero_block)
+
             idle_pass_ssot = design_ledger_view.compute_report_ssot(
                 verdict="pass",
                 markdown_content="",
@@ -440,7 +475,7 @@ class ScaffoldReportMdTests(unittest.TestCase):
                 evidence_caption_fn=archive_report._evidence_caption,
             )
             self.assertNotIn("全部通过", idle_pass_ssot["plain_lead"])
-            self.assertIn("待执行 1 项", idle_pass_ssot["plain_lead"])
+            self.assertIn("待测项", idle_pass_ssot["plain_lead"])
 
 
 if __name__ == "__main__":

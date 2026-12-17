@@ -189,7 +189,7 @@ class MarksAndPayloadTests(unittest.TestCase):
         self.assertEqual(ev["text"], "flow-matched")
         self.assertEqual(ev["marks"], [{"x": 0.1, "y": 0.1, "w": 0.2, "h": 0.2}])
 
-        # Auto failure must NEVER forge expected string!
+        # Auto failure or English manual failure ('fail' / 'failed') must NEVER forge 'flow-matched'
         failed_entry = {**flow_entry, "automatedStatus": "不通过", "warnings": ["500 Internal Error"]}
         failed_sub = bridge.build_case_submission(
             flow_case,
@@ -198,6 +198,26 @@ class MarksAndPayloadTests(unittest.TestCase):
             asset_urls=asset_urls,
         )
         self.assertNotEqual(failed_sub["evidence"][0]["text"], "flow-matched")
+
+        en_manual_fail_entry = {**flow_entry, "automatedStatus": "通过", "manualStatus": "failed"}
+        en_manual_sub = bridge.build_case_submission(
+            flow_case,
+            [en_manual_fail_entry],
+            locked_commit=commit,
+            asset_urls=asset_urls,
+        )
+        self.assertNotEqual(en_manual_sub["evidence"][0]["text"], "flow-matched")
+
+        # Unexecuted entry (status='not-run' / 'idle' / '未执行') MUST be rejected before synthesizing flow success
+        not_run_entry = {**flow_entry, "status": "not-run", "automatedStatus": "通过"}
+        with self.assertRaises(bridge.DesignAcceptanceError) as unexec_ctx:
+            bridge.build_case_submission(
+                flow_case,
+                [not_run_entry],
+                locked_commit=commit,
+                asset_urls=asset_urls,
+            )
+        self.assertEqual(unexec_ctx.exception.code, "unexecuted_entry")
 
         # Real non-sentinel equal string assertion MUST require measured actualText instead of copying expected
         regress_case = {

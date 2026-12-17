@@ -293,12 +293,14 @@ describe('结构化任务 → 既有归档 → 绑定：真实 HTTP 闭环', () 
     });
     expect(nonDesignHtml.status).toBe(422);
 
-    // Short locked task commit accepts full 40-char report commitSha matching that prefix
+    // Bidirectional hex prefix matching (>= 7 chars):
+    // 1) 40-char locked task commit accepts 8-char short commitSha on evidence + report
     const shortCommit = 'a1b2c3d4';
     const fullCommit = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678';
-    const shortTask = await tasks.createDesignTask({
-      projectId: 'p1', designId: 'DSN-SHORT1', designVersion: 1, runId: 'RUN-SHORT1', upgradeId: 'upg-s1',
-      commit: shortCommit, scope: 'all', title: '短提交前缀匹配验证', actorId: 'asker-1',
+    const shortTask = await tasks.ensureDesignTask({
+      id: 'atask_design_short_1',
+      projectId: 'p1', designId: 'DSN-SHORT1', version: 1, upgradeId: 'upg-s1',
+      commit: fullCommit, scope: 'all', title: '短提交前缀匹配验证', actorId: 'asker-1',
       cases: [{
         caseId: 'human/A-02/desktop-light', wayId: 'human', title: '视觉核查', module: '设计', criticality: 'normal',
         environments: ['cds'], breadcrumb: ['设计'], entryPath: '/design', preconditions: [], inputs: [],
@@ -307,14 +309,46 @@ describe('结构化任务 → 既有归档 → 绑定：真实 HTTP 闭环', () 
         evidenceRequired: true, cleanup: 'not-required', cleanupInstructions: '', owner: 'asker-1',
       }],
     });
-    const fullShaReport = await request('POST', '/api/reports', {
-      title: '完整SHA报告', format: 'html', content: validHtml, projectId: 'p1',
-      sourceId: shortTask.id, commitSha: fullCommit, verdict: 'conditional', tier: 'L1',
+    const shortClaimed = await tasks.claim(shortTask.id, 'create-visual-test-to-kb', 'actor-exec-1');
+    await tasks.submit(shortTask.id, 'human/A-02/desktop-light', shortClaimed.leaseToken, {
+      submissionId: 'sub-short-1',
+      evidence: [{ kind: 'image', assertionId: 'review', commit: fullCommit, caption: '短前缀SHA证据', url: 'https://cds.example.test/api/reports/assets/short.png', marks: [{ x: 0.2, y: 0.2, w: 0.3, h: 0.2 }] }],
+    }, 'actor-exec-1');
+    await tasks.complete(shortTask.id, shortClaimed.leaseToken, 'actor-exec-1');
+    const shortShaReport = await request('POST', '/api/reports', {
+      title: '短SHA报告', format: 'html', content: validHtml, projectId: 'p1',
+      sourceId: shortTask.id, commitSha: shortCommit, verdict: 'conditional', tier: 'L1',
     });
-    expect(fullShaReport.status).toBe(201);
+    expect(shortShaReport.status).toBe(201);
     const boundShort = await request('POST', `/api/acceptance/tasks/${shortTask.id}/bind-report`, {
-      reportId: fullShaReport.body.report.id,
+      reportId: shortShaReport.body.report.id,
     });
     expect(boundShort.status).toBe(200);
+
+    // 2) Historical stored task carrying 8-char commit prefix accepts full 40-char report commitSha
+    const legacyTask = await tasks.ensureDesignTask({
+      id: 'atask_design_short_legacy',
+      projectId: 'p1', designId: 'DSN-SHORT2', version: 1, upgradeId: 'upg-s2',
+      commit: fullCommit, scope: 'all', title: '历史短提交任务绑定完整SHA报告', actorId: 'asker-1',
+      cases: [{
+        caseId: 'human/A-03/desktop-light', wayId: 'human', title: '视觉核查', module: '设计', criticality: 'normal',
+        environments: ['cds'], breadcrumb: ['设计'], entryPath: '/design', preconditions: [], inputs: [],
+        steps: [{ id: 's1', action: '查看', expected: '正常' }],
+        assertions: [{ id: 'review', type: 'review', description: '人工判定' }],
+        evidenceRequired: true, cleanup: 'not-required', cleanupInstructions: '', owner: 'asker-1',
+      }],
+    });
+    const storedLegacy = (state.getState().acceptanceTasks ?? []).find((t) => t.id === legacyTask.id);
+    expect(storedLegacy).toBeDefined();
+    storedLegacy!.commit = shortCommit;
+    const fullShaReport = await request('POST', '/api/reports', {
+      title: '完整SHA报告', format: 'html', content: validHtml, projectId: 'p1',
+      sourceId: legacyTask.id, commitSha: fullCommit, verdict: 'conditional', tier: 'L1',
+    });
+    expect(fullShaReport.status).toBe(201);
+    const boundLegacy = await request('POST', `/api/acceptance/tasks/${legacyTask.id}/bind-report`, {
+      reportId: fullShaReport.body.report.id,
+    });
+    expect(boundLegacy.status).toBe(200);
   });
 });

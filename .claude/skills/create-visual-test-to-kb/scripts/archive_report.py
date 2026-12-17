@@ -2117,12 +2117,13 @@ def _collect_problem_items(markdown, manifest):
         num = _figure_number(shot.get("name")) or key
         label = f"图{num.upper()}" if num else (shot.get("name") or "截图")
         cap = _evidence_caption(shot, label)
-        for warning in shot.get("warnings") or []:
-            add(_severity_from_text(warning), f"{label} · {cap}", warning, anchor)
         raw_st = str(shot.get("status") or "").strip().lower()
         auto_st = str(shot.get("automatedStatus") or "").strip()
         manual_st = str(shot.get("manualStatus") or "").strip().lower()
         shot_fail_sev = str(shot.get("failureSeverity") or "").strip().upper()
+        for warning in shot.get("warnings") or []:
+            w_sev = shot_fail_sev if shot_fail_sev in {"P0", "P1", "P2", "P3"} else _severity_from_text(warning)
+            add(w_sev, f"{label} · {cap}", warning, anchor, w_sev)
         has_existing_anchor_prob = any((s, anchor) in seen_anchor_severity for s in ("P0", "P1", "P2", "P3"))
         if (
             shot.get("failureEvidence")
@@ -2674,24 +2675,47 @@ td,th{min-width:88px}
 """
 
 
-def _report_lead(markdown_content):
-    """首屏那句话：优先取一页结论的前两件事，没有就取结论引用块的正文。"""
+_BLOATED_LEAD_RE = re.compile(
+    r"本轮(?:实走)?(?:核验)?共\s*\d+\s*项"
+    r"|阻断与严重缺陷\s*\d+"
+    r"|缺陷共\s*\d+\s*个"
+    r"|P0\s*阻断"
+    r"|[\(（]\d+\s*/\s*\d+[\)）]"
+    r"|配齐\s*\d+\s*张",
+    re.I,
+)
+
+
+def _clean_lead_sentence(raw_text):
+    t = re.sub(r"\s+", " ", str(raw_text or "")).strip()
+    t = re.sub(r"^(?:实走结论|验收结论|本轮结论|结论摘要|总结)\s*[:：]\s*", "", t).strip()
+    return t
+
+
+def _report_lead(markdown_content, has_ssot_metrics=False):
+    """首屏一句话只说人话；所有计数交给下方结构化数字胶囊承担，剔除官腔前缀与数字复读长句。"""
     answers = {
-        _plain_cell(row[0]): _plain_cell(row[1])
+        _plain_cell(row[0]): re.sub(r"\s+", " ", re.sub(r"[`*_]", "", row[1])).strip()
         for row in _section_table_rows(markdown_content, PLAIN_SUMMARY_SECTION)
         if len(row) >= 2
     }
-    usable = answers.get("产品能不能用", "")
+    usable = _clean_lead_sentence(answers.get("产品能不能用", ""))
     if usable:
-        decision = answers.get("需要你决定什么", "")
+        decision = _clean_lead_sentence(answers.get("需要你决定什么", ""))
         lines = [("", usable)]
         if decision and PLAIN_NO_DECISION not in decision:
-            lines.append(("需要你决定", decision))
+            lines.append(("待拍板", decision))
         return lines
     for match in re.finditer(r"^>\s*(.+)$", markdown_content or "", re.M):
-        text = _plain_cell(match.group(1))
-        if text and not re.match(r"Verdict\b", text, re.I):
-            return [("", text)]
+        raw_quote = re.sub(r"\s+", " ", re.sub(r"[`*_]", "", match.group(1))).strip()
+        if not raw_quote or re.match(r"Verdict\b", raw_quote, re.I):
+            continue
+        cleaned = _clean_lead_sentence(raw_quote)
+        if not cleaned:
+            continue
+        if has_ssot_metrics and (len(cleaned) > 48 or _BLOATED_LEAD_RE.search(cleaned)):
+            return []
+        return [("", cleaned)]
     return []
 
 
@@ -2971,7 +2995,8 @@ def build_interactive_html(
             '<button type="button" data-vw-zoom>放大</button></div>'
         )
     if video_src:
-        note_text = html.escape(video_note or "双态讲解字幕（即将操作 + 重点标记核验） · 已裁去超 1 秒空白等待")
+        default_vnote = f"{len(video_chapters)} 步连播 · 已跳过空白等待" if video_chapters else "连播 · 已跳过空白等待"
+        note_text = html.escape(video_note or default_vnote)
         chapter_btns = []
         for idx, ch in enumerate(video_chapters or []):
             t_sec = float(ch.get("timeSec") or 0.0)
@@ -3091,10 +3116,10 @@ def build_interactive_html(
     ledger_nav = _ledger_view.summarize_ledger_navigation(report_ssot)
     primary_nav_items = []
     if viewer_html:
-        stage_badge = f"视频 + {len(stage_shots)} 图" if video_src and stage_shots else ("实走视频" if video_src else f"{len(stage_shots)} 张图")
+        stage_badge = f"{len(stage_shots)} 图" if stage_shots else "视频"
         primary_nav_items.append(
             '<a class="section-nav-item" href="#acceptance-main-stage">'
-            '<span><small>01</small><b class="nav-title-text">视觉验收主舞台</b></span>'
+            '<span><small>01</small><b class="nav-title-text">视频与大图</b></span>'
             f'<em class="section-nav-badge ok">{html.escape(stage_badge)}</em></a>'
         )
     if ledger_nav.get("total", 0) > 0:
@@ -3102,10 +3127,10 @@ def build_interactive_html(
         ld_pass = ledger_nav["passed"]
         ld_fail = ledger_nav["failed"]
         ld_cls = "fail" if ld_fail > 0 else "ok"
-        ld_badge = f"{ld_fail} 项未过" if ld_fail > 0 else f"{ld_pass}/{ld_total} 通过"
+        ld_badge = f"{ld_fail} 未过" if ld_fail > 0 else f"{ld_pass}/{ld_total}"
         primary_nav_items.append(
             '<a class="section-nav-item" href="#design-acceptance-ledger">'
-            f'<span><small>{"02" if viewer_html else "01"}</small><b class="nav-title-text">结构化验收账本</b></span>'
+            f'<span><small>{"02" if viewer_html else "01"}</small><b class="nav-title-text">检查清单</b></span>'
             f'<em class="section-nav-badge {ld_cls}">{html.escape(ld_badge)}</em></a>'
         )
         for w_entry in ledger_nav.get("ways") or []:
@@ -3113,7 +3138,7 @@ def build_interactive_html(
             w_cls = "ok" if w_ok else "fail"
             primary_nav_items.append(
                 f'<a class="section-nav-item is-sub" href="#dc-way-card-{html.escape(w_entry["id"], quote=True)}">'
-                f'<span><b class="nav-title-text">{html.escape(w_entry["name"])} · {html.escape(w_entry["ask"])}</b></span>'
+                f'<span><b class="nav-title-text">{html.escape(w_entry["name"])}</b></span>'
                 f'<em class="section-nav-badge {w_cls}">{w_entry["passed"]}/{w_entry["total"]}</em></a>'
             )
 
@@ -3179,28 +3204,28 @@ def build_interactive_html(
     nav_groups = []
     if primary_nav_items:
         nav_groups.append(
-            '<div class="nav-group"><div class="nav-group-head"><span>本页核心视图</span></div>'
+            '<div class="nav-group"><div class="nav-group-head"><span>总览</span></div>'
             + "".join(primary_nav_items) + '</div>'
         )
     if alert_nav_items:
         nav_groups.append(
-            f'<div class="nav-group"><div class="nav-group-head"><span>重点与范围说明</span><small>{len(alert_nav_items)} 项</small></div>'
+            f'<div class="nav-group"><div class="nav-group-head"><span>问题与缺口</span><small>{len(alert_nav_items)}</small></div>'
             + "".join(alert_nav_items) + '</div>'
         )
     if step_nav_items:
         nav_groups.append(
-            f'<div class="nav-group"><div class="nav-group-head"><span>实走取证步骤</span><small>{len(step_nav_items)} 步</small></div>'
+            f'<div class="nav-group"><div class="nav-group-head"><span>步骤</span><small>{len(step_nav_items)}</small></div>'
             + "".join(step_nav_items) + '</div>'
         )
     if appendix_nav_items:
         if len(appendix_nav_items) > 4 and (primary_nav_items or step_nav_items):
             nav_groups.append(
-                f'<details class="nav-appendix"><summary><span>书面台账与矩阵附录</span><small>{len(appendix_nav_items)} 节</small></summary>'
+                f'<details class="nav-appendix"><summary><span>原始记录</span><small>{len(appendix_nav_items)}</small></summary>'
                 f'<div class="nav-appendix-body">{"".join(appendix_nav_items)}</div></details>'
             )
         else:
             nav_groups.append(
-                f'<div class="nav-group"><div class="nav-group-head"><span>报告章节</span><small>{len(appendix_nav_items)} 节</small></div>'
+                f'<div class="nav-group"><div class="nav-group-head"><span>章节</span><small>{len(appendix_nav_items)}</small></div>'
                 + "".join(appendix_nav_items) + '</div>'
             )
     directory_html = "".join(nav_groups) or '<p class="section-nav-empty">正文没有二级目录</p>'
@@ -3237,15 +3262,25 @@ def build_interactive_html(
         if report_ssot["total"] > 0:
             summary_cards.append(
                 (
-                    "检查通过",
+                    "通过",
                     f'{report_ssot["passed_cnt"]}/{report_ssot["total"]}',
-                    "实走检查项",
+                    "实走检查",
                     "fail" if report_ssot["failed_cnt"] else "pass",
                     "#design-acceptance-ledger",
                 )
             )
+            if report_ssot["idle_cnt"] > 0:
+                summary_cards.append(
+                    (
+                        "待测",
+                        str(report_ssot["idle_cnt"]),
+                        "待执行项",
+                        "risk",
+                        "#design-acceptance-ledger",
+                    )
+                )
         summary_cards.extend([
-            ("P0 问题", str(report_ssot["p0_count"]), "阻断证据", "fail" if report_ssot["p0_count"] else "pass", metric_target(defect_section_anchor or "reportBody"), "@mode:fail"),
+            ("P0", str(report_ssot["p0_count"]), "阻断问题", "fail" if report_ssot["p0_count"] else "pass", metric_target(defect_section_anchor or "reportBody"), "@mode:fail"),
             ("P1-P2 风险", str(report_ssot["p1_count"] + report_ssot["p2_count"]), "风险定位", "risk" if (report_ssot["p1_count"] + report_ssot["p2_count"]) else "pass", metric_target(defect_section_anchor or "reportBody"), "@mode:risk"),
             ("缺口", str(report_ssot["gap_count"]), "未覆盖与弱相关", "gap" if report_ssot["gap_count"] else "pass", metric_target(gap_section_anchor or "reportBody"), "@mode:gap"),
         ])
@@ -3420,7 +3455,13 @@ def build_interactive_html(
             '</section>'
         )
     problem_html = ""
-    if not business_summary and (problem_items or verdict in {"conditional", "fail"}):
+    only_pass_scope_notes = (
+        verdict == "pass"
+        and bool(manifest)
+        and bool(problem_items)
+        and all((it.get("severity") or "") == "P3" for it in problem_items)
+    )
+    if not business_summary and not only_pass_scope_notes and (problem_items or verdict in {"conditional", "fail"}):
         if problem_items:
             cards = []
             for item in problem_items[:8]:
@@ -3498,7 +3539,7 @@ def build_interactive_html(
         if has_plain_summary
         else ""
     )
-    lead_pairs = _report_lead(markdown_content)
+    lead_pairs = _report_lead(markdown_content, has_ssot_metrics=(report_ssot["total"] > 0))
     if not lead_pairs and report_ssot["total"] > 0:
         lead_pairs = [("", report_ssot["plain_lead"])]
     lead_html = "".join(
@@ -3552,7 +3593,6 @@ def build_interactive_html(
   </div>
   <div id="mobile-nav-drawer" class="side-drawer" aria-hidden="false">
     <div id="side-panel-evidence" class="side-panel active" role="tabpanel">
-      {"<p class=\"side-rail-hint\">点任意缩略图在左舞台切高清大图；看视频时自动跟随高亮</p>" if video_src and figures else ""}
       <div class="evidence-nav">{nav_html}</div>
     </div>
     <div id="side-panel-contents" class="side-panel" role="tabpanel"><nav class="section-nav" aria-label="报告目录">{directory_html}</nav></div>
@@ -4433,10 +4473,8 @@ def resolve_visual_video_bundle(a, manifest_path, execution_mode, fmt):
         max_s = meta_obj.get("maxStaticRunSec")
         cuts = meta_obj.get("trimmedStaticCount", 0)
         if raw_d and comp_d is not None:
-            return (
-                f"快节奏实走录屏：{raw_d}s 自动精简至 {comp_d}s"
-                f"（裁去 {cuts} 段超长静止，最大连续静止 {max_s}s <= 1s）"
-            )
+            cut_part = f" · 跳过 {cuts} 段空白等待" if cuts else ""
+            return f"{raw_d}s 自动精简至 {comp_d}s{cut_part}"
         return ""
 
     def _try_transcode_webm(webm_file: Path):

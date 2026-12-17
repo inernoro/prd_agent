@@ -1312,7 +1312,9 @@ class VideoAttachmentTests(unittest.TestCase):
         nav_block = html_out.split('<nav class="section-nav"', 1)[1].split("</nav>", 1)[0]
         self.assertNotIn("`DSN-0E5D8912`", nav_block)
         self.assertIn("在设计工作区检索并打开 DSN-0E5D8912", nav_block)
-        self.assertIn("本页核心视图", nav_block)
+        self.assertIn("总览", nav_block)
+        self.assertIn("视频与大图", nav_block)
+        self.assertIn("检查清单", nav_block)
         self.assertIn('href="#acceptance-main-stage"', nav_block)
         self.assertIn('href="#design-acceptance-ledger"', nav_block)
         # 3) 被测页面外链支持 window.open + 严格沙箱自动复制浮层双保险

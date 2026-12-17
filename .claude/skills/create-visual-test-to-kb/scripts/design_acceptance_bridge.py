@@ -361,6 +361,22 @@ def build_case_submission(
     if not matched_entries:
         raise DesignAcceptanceError("missing_evidence", f"检查项 {cid} 没有匹配的实测截图或观测记录。")
 
+    idle_tokens = {"未执行", "not-run", "idle", "pending"}
+    fail_tokens = {"不通过", "fail", "failed"}
+    executed_entries = [
+        e
+        for e in matched_entries
+        if str(e.get("status") or "").strip().lower() not in idle_tokens
+        and str(e.get("manualStatus") or "").strip().lower() not in idle_tokens
+        and str(e.get("automatedStatus") or "").strip().lower() not in idle_tokens
+    ]
+    if not executed_entries:
+        raise DesignAcceptanceError(
+            "unexecuted_entry",
+            f"检查项 {cid} 对应截图记录为未执行状态（not-run/idle），跳过回填以保留任务覆盖缺口。",
+        )
+    matched_entries = executed_entries
+
     for entry in matched_entries:
         obs_commit = str(entry.get("commit") or "").strip()
         if obs_commit and not commits_match(obs_commit, locked_commit):
@@ -387,7 +403,16 @@ def build_case_submission(
         )
         marks = _extract_entry_marks(entry)
         warnings = [str(w) for w in (entry.get("warnings") or []) if str(w).strip()]
-        auto_failed = entry.get("automatedStatus") == "不通过" or bool(warnings) or bool(entry.get("failureEvidence"))
+        manual_failed = (
+            str(entry.get("manualStatus") or "").strip().lower() in fail_tokens
+            or str(entry.get("status") or "").strip().lower() in fail_tokens
+        )
+        auto_failed = (
+            str(entry.get("automatedStatus") or "").strip().lower() in fail_tokens
+            or manual_failed
+            or bool(warnings)
+            or bool(entry.get("failureEvidence"))
+        )
         base_caption = str(entry.get("caption") or case.get("title") or cid).strip()
         if auto_failed and entry.get("failureReason"):
             caption = f"{base_caption}（失败：{entry['failureReason']}）"
@@ -469,7 +494,7 @@ def build_case_submission(
                 elif (
                     str(expected) == "flow-matched"
                     and entry.get("automatedStatus") == "通过"
-                    and entry.get("manualStatus") != "不通过"
+                    and not manual_failed
                 ):
                     # 仅针对 CDS 内置 handoffPlan 流程哨兵协议词 'flow-matched' 允许由自动流程通过态映射；
                     # 其余真实文本 equal 断言必须由取证方提供实测 actualText，严格恪守答判分离。
@@ -658,7 +683,10 @@ def backfill_task_results(
                 extra_observations=obs_by_case.get(cid),
             )
         except DesignAcceptanceError as exc:
-            errors.append({"caseId": cid, "code": exc.code, "message": exc.message})
+            if exc.code == "unexecuted_entry":
+                unmatched_cases.append(cid)
+            else:
+                errors.append({"caseId": cid, "code": exc.code, "message": exc.message})
             continue
 
         if "leaseToken" in payload:
