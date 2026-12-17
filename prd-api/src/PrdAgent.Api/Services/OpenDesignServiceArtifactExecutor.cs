@@ -70,7 +70,8 @@ public sealed class OpenDesignServiceArtifactExecutor : IDesignArtifactExecutor,
         IDesignArtifactGatewayGrantService gatewayGrants,
         IConfiguration configuration,
         ILogger<OpenDesignServiceArtifactExecutor> logger,
-        QuickCreationFilmCheckpointStorage? filmCheckpoints = null)
+        QuickCreationFilmCheckpointStorage? filmCheckpoints = null,
+        CdsFilmRenderer? filmRenderer = null)
     {
         _httpClientFactory = httpClientFactory;
         _workspaceBroker = workspaceBroker;
@@ -78,6 +79,7 @@ public sealed class OpenDesignServiceArtifactExecutor : IDesignArtifactExecutor,
         _configuration = configuration;
         _logger = logger;
         _filmCheckpoints = filmCheckpoints;
+        _filmRenderer = filmRenderer;
     }
 
     /// <summary>排队与重连之间的等待。测试替换它，免得真等 15 秒。</summary>
@@ -94,21 +96,31 @@ public sealed class OpenDesignServiceArtifactExecutor : IDesignArtifactExecutor,
             : artifactType == DesignArtifactTypes.WebPage
               && operation is DesignArtifactOperations.Generate or DesignArtifactOperations.Edit;
 
-    internal async Task<byte[]?> RenderFilmCoverAsync(string? codeFilmSlot, byte[] bundle, double[] coverTimes,
-        QuickCreationCoverAttempt attempt, CancellationToken ct)
+    private readonly CdsFilmRenderer? _filmRenderer;
+    internal bool CoverAvailable => _filmRenderer is not { Enabled: true } || _filmRenderer.Ready;
+
+    private async Task<HttpResponseMessage> RequestCoverAsync(string? codeFilmSlot, byte[] bundle, double[] coverTimes, CancellationToken ct)
     {
+        if (_filmRenderer is { Enabled: true })
+            return await _filmRenderer.RenderAsync(bundle, null, coverTimes, ct);
         var transport = OpenDesignTransportResolver.ResolveForCodeFilmSlot(_configuration, codeFilmSlot);
         if (transport.Transport != OpenDesignTransport.Service || transport.BaseUrl == null || transport.ApiKey == null || transport.Problem != null)
             throw new InvalidOperationException("Cloud cover service is unavailable");
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeout.CancelAfter(TimeSpan.FromSeconds(40));
         using var request = new HttpRequestMessage(HttpMethod.Post, Endpoint(transport, "v1/film-covers"))
         {
             Content = JsonContent.Create(new { html = QuickCreationBrowserPlayback.RenderSandbox(bundle, captureOnly: true), coverTimes },
                 options: QuickCreationBrowserPlayback.CompactJsonOptions),
         };
         Authorize(request, transport);
-        using var response = await CreateClient().SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+        return await CreateClient().SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+    }
+
+    internal async Task<byte[]?> RenderFilmCoverAsync(string? codeFilmSlot, byte[] bundle, double[] coverTimes,
+        QuickCreationCoverAttempt attempt, CancellationToken ct)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(40));
+        using var response = await RequestCoverAsync(codeFilmSlot, bundle, coverTimes, timeout.Token);
         attempt.HttpStatus = (int)response.StatusCode;
         attempt.Result = response.IsSuccessStatusCode ? "invalid_image" : $"http_{attempt.HttpStatus}";
         if (response.Content.Headers.ContentLength is > 96 * 1024) return null;

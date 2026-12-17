@@ -390,6 +390,44 @@ public sealed class TencentCosStorage : IAssetStorage, IDisposable
         return new StoredAsset(sha, url, bytes.LongLength, safeMime, key) { CreatedNew = existed.HasValue ? !existed.Value : null };
     }
 
+    public async Task<StoredAsset> SaveFilmExportAsync(Stream file, string sha256, string fileName, CancellationToken ct)
+    {
+        ThrowIfDisposed();
+        var size = file.Length;
+        var key = BuildObjectKey("web-hosting", "video", sha256, ".mp4");
+        var existed = await ProbeExistsAsync(key, ct);
+        if (existed != true)
+        {
+            file.Position = 0;
+            var request = new PutObjectRequest(_bucket, key, file);
+            TrySetContentType(request, "video/mp4");
+            await Task.Run(() => _cos.PutObject(request), ct);
+        }
+        return new StoredAsset(sha256, BuildPublicUrl(key), size, "video/mp4", key) { CreatedNew = !existed };
+    }
+
+    public async Task<AssetReadHandle?> TryOpenReadByKeyAsync(string key, CancellationToken ct)
+    {
+        ThrowIfDisposed();
+        var k = NormalizeKey(key);
+        if (!k.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase)) return null;
+        var dir = Directory.CreateTempSubdirectory("map-export-");
+        try
+        {
+            var request = new GetObjectRequest(_bucket, k, dir.FullName, "export.mp4");
+            await Task.Run(() => _cos.GetObject(request), ct);
+            ct.ThrowIfCancellationRequested();
+            var stream = new FileStream(Path.Combine(dir.FullName, "export.mp4"), FileMode.Open, FileAccess.Read,
+                FileShare.Read | FileShare.Delete, 65536, FileOptions.Asynchronous | FileOptions.SequentialScan | FileOptions.DeleteOnClose);
+            return new AssetReadHandle(stream, "video/mp4", stream.Length);
+        }
+        finally
+        {
+            // Linux 立即移除目录项，已打开的只读句柄在响应结束时释放。
+            try { dir.Delete(recursive: true); } catch (IOException) { }
+        }
+    }
+
     public string? TryBuildContentAddressedKey(
         byte[] bytes,
         string mime,
