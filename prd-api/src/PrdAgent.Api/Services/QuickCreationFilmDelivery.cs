@@ -55,7 +55,7 @@ public sealed class QuickCreationFilmDelivery(
     // 调用方必须先独立完成站点、分享或作品的访问校验。签名每次重新生成，不缓存。
     internal object Access(DesignArtifactRun run, string? cover, string? requested, bool hosted)
     {
-        return Grant(Schedule(run), Version(run), run, cover, requested, hosted);
+        return Grant(Schedule(run), Version(run), run, run.QuickCreationPublishedSiteId, cover, requested, hosted);
     }
 
     // 站点落库与任务回写分两步。没有双向关联时只能使用已授权站点自己的快照，不从 SourceRef 查其他作品。
@@ -63,7 +63,7 @@ public sealed class QuickCreationFilmDelivery(
     {
         if (SnapshotKey(site) == null) return null;
         var job = new Job(site.Id, site.OwnerUserId, SnapshotVersion(site), SiteOnly: true);
-        return Grant(Schedule(job), job.Version, null, site.CoverImageUrl, requested, hosted: true);
+        return Grant(Schedule(job), job.Version, null, site.Id, site.CoverImageUrl, requested, hosted: true);
     }
 
     internal static string SnapshotVersion(HostedSite site)
@@ -85,16 +85,19 @@ public sealed class QuickCreationFilmDelivery(
             && f.Size <= DesignArtifactWorkspaceBroker.MaxCodeFilmOutputBytes) ? key : null;
     }
 
-    private object Grant(string state, string version, DesignArtifactRun? run, string? cover, string? requested, bool hosted)
+    private object Grant(string state, string version, DesignArtifactRun? run, string? siteId, string? cover, string? requested, bool hosted)
     {
         if (state != "ready") return new { state };
         var cos = storage.DirectFilms ?? throw new InvalidOperationException("未配置成片直连");
+        var poster = cover?.StartsWith(FilmPosters.Prefix, StringComparison.Ordinal) == true
+            ? cos.Resolve(siteId, cover) : null;
         var part = requested == "opus" ? FilmPart.Opus : FilmPart.Aac;
         return new
         {
             state, codec = part == FilmPart.Opus ? "opus" : "aac",
             scenesUrl = cos.SignPart(version, FilmPart.Scenes), audioUrl = cos.SignPart(version, part),
-            shell = PlaybackShell(run, cover, hosted)
+            posterUrl = poster,
+            shell = PlaybackShell(run, poster == null ? cover : QuickCreationBrowserPlayback.PosterMarker, hosted)
         };
     }
 

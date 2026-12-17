@@ -1724,7 +1724,9 @@ app.UseMiddleware<PrdAgent.Api.Middleware.TaskAdmissionMiddleware>();
 app.MapGet("/api/quick-creation/film-renderer/connect", (HttpContext context, PrdAgent.Api.Services.CdsFilmRenderer renderer)
     => renderer.AcceptAsync(context)).AllowAnonymous();
 app.MapGet("/api/quick-creation/film-renderer/health", (PrdAgent.Api.Services.CdsFilmRenderer renderer)
-    => !renderer.Enabled ? Results.NotFound() : renderer.Connected ? Results.Ok(new { ready = true }) : Results.StatusCode(503))
+    => !renderer.Pairing ? Results.NotFound() : renderer.Connected
+        ? Results.Ok(new { ready = true, dispatch = renderer.Enabled, idle = renderer.Ready, transport = "cos" })
+        : Results.StatusCode(503))
     .AllowAnonymous();
 app.MapControllers();
 

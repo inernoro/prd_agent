@@ -4,6 +4,9 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.Extensions.Caching.Memory;
+using Moq;
+using PrdAgent.Infrastructure.Services.AssetStorage;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -22,12 +25,16 @@ public sealed class CdsFilmRendererTests
     }
 
     [Theory]
-    [InlineData(true, false)]
-    [InlineData(false, false)]
-    [InlineData(false, true)]
-    public async Task OnlyPairedWorkerTakesOneJobAndChecksDigest(bool corrupt, bool cancel)
+    [InlineData("success")]
+    [InlineData("cover")]
+    [InlineData("bad-head")]
+    [InlineData("bad-probe")]
+    [InlineData("standby")]
+    [InlineData("cancel")]
+    [InlineData("binary")]
+    public async Task PairedRendererNeedsStorageReadinessAndOnlyExchangesControlFrames(string scenario)
     {
-        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var ct = stop.Token;
         var key = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
         var builder = WebApplication.CreateBuilder();
@@ -35,10 +42,22 @@ public sealed class CdsFilmRendererTests
         await using var server = builder.Build();
         var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
-            ["FilmRenderer:Enabled"] = "true", ["FilmRenderer:Key"] = key,
+            ["FilmRenderer:Enabled"] = (scenario != "standby").ToString(), ["FilmRenderer:Key"] = key,
         }).Build();
         var clock = new TestClock();
-        var gateway = new CdsFilmRenderer(config, NullLogger<CdsFilmRenderer>.Instance, clock);
+        var storage = new Mock<IAssetStorage>(MockBehavior.Strict);
+        var cos = new Mock<IFilmRenderStorage>(MockBehavior.Strict);
+        storage.SetupGet(s => s.DirectFilms).Returns(cos.Object);
+        var headers = new Dictionary<string, string>();
+        var probe = new FilmWrite("probe-write", headers, "probe", "");
+        var artifact = new FilmWrite("object-write", headers, "server-generated", "stored-result");
+        cos.Setup(s => s.GrantWrite(FilmOutput.Probe, null, 32, It.IsAny<string>(), It.IsAny<string>())).Returns(probe);
+        cos.Setup(s => s.SignProbe(probe)).Returns("probe-read");
+        cos.Setup(s => s.RemoveProbeAsync(probe, It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
+        cos.Setup(s => s.VerifyWriteAsync(probe, It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
+        using var cache = new MemoryCache(new MemoryCacheOptions());
+        using var delivery = new QuickCreationFilmDelivery(null!, storage.Object, cache, NullLogger<QuickCreationFilmDelivery>.Instance);
+        var gateway = new CdsFilmRenderer(config, NullLogger<CdsFilmRenderer>.Instance, storage.Object, delivery, clock);
         server.UseWebSockets();
         server.Run(gateway.AcceptAsync);
         await server.StartAsync(ct);
@@ -54,43 +73,92 @@ public sealed class CdsFilmRendererTests
             Assert.False(gateway.Connected);
         }
         using var peer = await client.ConnectAsync(address, ct);
+        async Task<JsonElement> Message()
+        {
+            var frame = await peer.ReceiveAsync(buffer.AsMemory(), ct);
+            Assert.Equal(WebSocketMessageType.Text, frame.MessageType);
+            Assert.True(frame.EndOfMessage);
+            var message = Encoding.UTF8.GetString(buffer, 0, frame.Count);
+            Assert.DoesNotContain(key, message);
+            Assert.DoesNotContain("server-generated", message);
+            return JsonSerializer.Deserialize<JsonElement>(message);
+        }
+        Task Send(string value) => peer.SendAsync(Encoding.UTF8.GetBytes(value).AsMemory(), WebSocketMessageType.Text, true, ct).AsTask();
         var nonce = await peer.ReceiveAsync(buffer.AsMemory(), ct);
         var signature = HMACSHA256.HashData(Encoding.UTF8.GetBytes(key), buffer.AsSpan(0, nonce.Count));
+        var digest = Convert.ToHexString(SHA256.HashData(SHA256.HashData(buffer.AsSpan(0, nonce.Count)))).ToLowerInvariant();
         await peer.SendAsync(signature.AsMemory(), WebSocketMessageType.Binary, true, ct);
-        var ready = await peer.ReceiveAsync(buffer.AsMemory(), ct);
-        Assert.Equal("ready", Encoding.UTF8.GetString(buffer, 0, ready.Count));
+        Assert.Equal("probe", (await Message()).GetProperty("kind").GetString());
+        Assert.False(gateway.Connected);
+        Assert.False(gateway.Enabled);
+        await Send("verified:" + (scenario == "bad-probe" ? "wrong" : digest));
+        if (scenario == "bad-probe")
+        {
+            Assert.Equal(WebSocketMessageType.Close, (await peer.ReceiveAsync(buffer.AsMemory(), ct)).MessageType);
+            Assert.False(gateway.Enabled);
+            cos.Verify(s => s.RemoveProbeAsync(probe, It.IsAny<CancellationToken>()), Times.Once);
+            return;
+        }
+        Assert.Equal("ready", (await Message()).GetProperty("kind").GetString());
+        while (!gateway.Ready) await Task.Delay(5, ct);
+        cos.Verify(s => s.RemoveProbeAsync(probe, It.IsAny<CancellationToken>()), Times.Once);
+        var run = new DesignArtifactRun { Id = "run", UserId = "owner", QuickCreationPublishedSiteId = Guid.NewGuid().ToString("N") };
+        var version = QuickCreationFilmDelivery.Version(run);
+        run.BrowserFilmDeliveryVersion = version;
+        if (scenario == "standby")
+        {
+            Assert.False(gateway.Enabled);
+            Assert.Equal(409, (await gateway.RenderAsync(run, null, null, ct)).Status);
+            await peer.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "", ct);
+            return;
+        }
+        var cover = scenario == "cover";
+        cos.Setup(s => s.SignPart(version, FilmPart.Scenes)).Returns("read-frames");
+        if (!cover) cos.Setup(s => s.SignPart(version, FilmPart.Aac)).Returns("read-audio");
         using var caller = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var task = gateway.RenderAsync("film"u8.ToArray(), null, null, caller.Token);
+        var task = gateway.RenderAsync(run, "data:image/webp;base64,AAAA", cover ? 2 : null, caller.Token);
         clock.Seconds = 600;
         Assert.False(gateway.OfflineFor(TimeSpan.FromMinutes(2)));
-        using var busy = await gateway.RenderAsync([], null, [0], ct);
-        Assert.Equal(HttpStatusCode.Conflict, busy.StatusCode);
-        var header = await peer.ReceiveAsync(buffer.AsMemory(), ct);
-        Assert.DoesNotContain(key, Encoding.UTF8.GetString(buffer, 0, header.Count));
-        var body = await peer.ReceiveAsync(buffer.AsMemory(), ct);
-        Assert.Equal("film", Encoding.UTF8.GetString(buffer, 0, body.Count));
-        if (cancel)
+        Assert.Equal(409, (await gateway.RenderAsync(run, null, 0, ct)).Status);
+        var order = await Message();
+        Assert.Equal("read-frames", order.GetProperty("scenes").GetString());
+        Assert.Equal(cover ? null : "read-audio", order.GetProperty("audio").GetString());
+        Assert.DoesNotContain("base64,AAAA", order.GetRawText());
+        Assert.False(order.TryGetProperty("bytes", out _));
+        if (scenario == "cancel")
         {
             await caller.CancelAsync();
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => task.WaitAsync(ct));
             Assert.False(gateway.Connected);
+            Assert.True(gateway.Enabled);
             Assert.False(gateway.OfflineFor(TimeSpan.FromMinutes(2)));
             clock.Seconds += 121;
             Assert.True(gateway.OfflineFor(TimeSpan.FromMinutes(2)));
             return;
         }
-        var payload = RandomNumberGenerator.GetBytes(140000);
-        var hash = Convert.ToHexString(SHA256.HashData(payload));
-        await peer.SendAsync(JsonSerializer.SerializeToUtf8Bytes(new { ok = true, size = payload.Length, sha256 = hash })
-            .AsMemory(), WebSocketMessageType.Text, true, ct);
-        if (corrupt) payload[0] ^= 1;
-        await peer.SendAsync(payload.AsMemory(), WebSocketMessageType.Binary, true, ct);
-        if (corrupt) await Assert.ThrowsAsync<IOException>(() => task);
-        else
+        if (scenario == "binary")
         {
-            using var response = await task;
-            Assert.Equal(payload, await response.Content.ReadAsByteArrayAsync(ct));
+            await peer.SendAsync(new byte[64].AsMemory(), WebSocketMessageType.Binary, true, ct);
+            await Assert.ThrowsAsync<IOException>(() => task);
+            return;
         }
+        var sha = new string('a',64);
+        var md5 = new string('b',32);
+        cos.Setup(s => s.GrantWrite(cover ? FilmOutput.Cover : FilmOutput.Video, run.QuickCreationPublishedSiteId, 1200, sha, md5))
+            .Returns(artifact);
+        var verify = cos.Setup(s => s.VerifyWriteAsync(artifact, It.IsAny<CancellationToken>()));
+        if (scenario == "bad-head") verify.ThrowsAsync(new InvalidDataException());
+        else verify.Returns(Task.CompletedTask);
+        await Send("""{"kind":"progress"}""");
+        await Send(JsonSerializer.Serialize(new { kind = "upload", size = 1200, sha256 = sha, md5 }));
+        var write = await Message();
+        Assert.Equal("object-write", write.GetProperty("write").GetProperty("url").GetString());
+        Assert.False(task.IsCompleted);
+        await Send("""{"kind":"stored"}""");
+        var result = await task.WaitAsync(ct);
+        Assert.Equal(scenario == "bad-head" ? 502 : 200, result.Status);
+        Assert.Equal(scenario == "bad-head" ? null : "stored-result", result.Reference);
+        cos.Verify(s => s.VerifyWriteAsync(artifact, It.IsAny<CancellationToken>()), Times.Once);
         Assert.Equal(WebSocketMessageType.Close, (await peer.ReceiveAsync(buffer.AsMemory(), ct)).MessageType);
         Assert.False(gateway.Connected);
     }

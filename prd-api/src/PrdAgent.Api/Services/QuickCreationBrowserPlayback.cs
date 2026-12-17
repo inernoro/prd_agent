@@ -84,6 +84,7 @@ internal static class QuickCreationBrowserPlayback
             .Replace("__MAP_FILM_DATA__", data, StringComparison.Ordinal);
     }
 
+    internal const string PosterMarker = "data:image/webp;base64,__MAP_FILM_POSTER__";
     internal static string CaptureShell(string? cover, bool useSelectedCover) => PlayerShell(cover, true, useSelectedCover, false);
 
     internal static string DirectShell(string? cover, bool selected, bool suppressCaptions)

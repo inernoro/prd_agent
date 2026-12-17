@@ -149,6 +149,21 @@ public sealed class DesignArtifactDeploymentIsolationTests : IAsyncLifetime
     }
 
     [DesignScopeMongoFact]
+    public async Task PreparingCoverKeepsTheLeaseTimeAndDoesNotSpendTheLastRepairAttempt()
+    {
+        var run = Run("preparing-cover", RunStatuses.Done);
+        run.QuickCreation = new() { BrowserFilm = true };
+        run.QuickCreationPublishedSiteId = "published";
+        run.BrowserFilmCover = new() { Attempts = 3, Result = "source_preparing", HttpStatus = 409, At = Now };
+        await InsertAsync(run, CurrentScope);
+        var current = await Read(run.Id);
+        Assert.Null(await QuickCreationHostingWorker.BeginCoverAsync(_db, current, Now.AddSeconds(9), default));
+        var claimed = await QuickCreationHostingWorker.BeginCoverAsync(_db, current, Now.AddSeconds(11), default);
+        Assert.Equal(4, claimed?.Attempts);
+        Assert.Null(await QuickCreationHostingWorker.BeginCoverAsync(_db, current, Now.AddSeconds(12), default));
+    }
+
+    [DesignScopeMongoFact]
     public async Task Legacy422GetsOneRepairOnlyAndNewFailuresRemainBounded()
     {
         var run = Run("old-cover", RunStatuses.Done);
