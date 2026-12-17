@@ -1966,14 +1966,16 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
   }, 30_000);
 
   it('runs newcomer CLI full chain (frameworks -> template -> validate -> create personal board -> upload html/dc.html/zip -> download 6 formats -> visibility team) without design-publish permission', async () => {
-    // Simulate a standard project-key Agent actor WITHOUT designAccess='publish' (only 'read' on design workspace!)
-    currentActor = {
+    // Simulate a standard project-key Agent actor WITHOUT designAccess='publish' (only 'read' on design workspace, issued by u-lin)
+    const newcomerAgentActor: DesignActor = {
       kind: 'agent',
       id: 'project-key:newcomer-demo-key',
       label: 'Newcomer CLI Agent',
+      ownerUserId: 'u-lin',
       steward: false,
       permissions: ['read'],
     };
+    currentActor = newcomerAgentActor;
 
     const baseOrigin = api.replace(`/api/projects/${projectId}/design`, '');
     const cliPath = path.resolve(process.cwd(), '../.claude/skills/cds/cli/cdscli.py');
@@ -2053,7 +2055,23 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
       const boardId = createdRes.data.board.id as string;
       expect(boardId).toMatch(/^BRD-/);
       expect(createdRes.data.board.visibility).toBe('personal');
+      expect(createdRes.data.board.ownerId).toBe('u-lin');
       expect(createdRes.data.board.frames).toHaveLength(0);
+
+      // Verify personal isolation: issuing owner (u-lin) & creating Agent see it, while other colleagues (u-zhou) do NOT see it in list()!
+      // Also verify an unowned legacy agent board (without ownerUserId) stays isolated from human member lists!
+      await boardService.create(
+        projectId,
+        { kind: 'agent', id: 'project-key:legacy-anon-key', label: 'Legacy Agent', permissions: ['read'] },
+        { title: '无归属旧版智能体草稿', empty: true },
+      );
+      currentActor = writerActor;
+      const ownerBoards = (await (await fetch(`${api}/boards`)).json()).boards as DesignBoardEntry[];
+      expect(ownerBoards.map(b => b.id)).toEqual([boardId]);
+      currentActor = otherWriterActor;
+      const colleagueBoards = (await (await fetch(`${api}/boards`)).json()).boards as DesignBoardEntry[];
+      expect(colleagueBoards).toEqual([]);
+      currentActor = newcomerAgentActor;
 
       // 5. Upload frame 1a (.html) with structured sticky note
       const put1a = await runCli(

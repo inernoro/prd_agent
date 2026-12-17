@@ -284,6 +284,10 @@ main.cds-main {
   overflow: hidden;
 }
 
+:root.cds-surface-motion .cds-main:has(.db-board-root--fullscreen) {
+  view-transition-name: none;
+}
+
 .db-board-root--fullscreen {
   position: fixed;
   inset: 0;
@@ -403,6 +407,13 @@ main.cds-main {
 
 .db-float-bar--bc {
   position: static;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.db-float-bar--bc::-webkit-scrollbar {
+  display: none;
 }
 
 .db-float-bottom-row {

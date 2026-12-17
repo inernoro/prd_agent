@@ -180,7 +180,6 @@ export function isBoardVisibleInActorList(
 ): boolean {
   if (effectiveBoardVisibility(board) === 'team') return true;
   if (isBoardOwnedByActor(board, actor.id)) return true;
-  if (isAgentAuthoredBoard(board)) return true;
   return false;
 }
 

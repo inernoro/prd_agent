@@ -1363,7 +1363,7 @@ export function DesignBoardCanvas({
       stage.removeEventListener('wheel', onWheel);
       resetDragUi();
     };
-  }, [presentMode, activeBoard.id, applyCameraDom, stopCameraAnim]);
+  }, [presentMode, isFullscreen, activeBoard.id, applyCameraDom, stopCameraAnim]);
 
   // International FigJam / Claude Design Keyboard Shortcuts
   useEffect(() => {
@@ -4435,9 +4435,7 @@ export function DesignBoardCanvas({
     </section>
   );
 
-  return isFullscreen && !embedMode && typeof document !== 'undefined' && document.body
-    ? createPortal(boardSectionNode, document.body)
-    : boardSectionNode;
+  return boardSectionNode;
 }
 
 export function DesignBoardCreateDialog({
