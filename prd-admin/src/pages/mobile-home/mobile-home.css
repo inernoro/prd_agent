@@ -32,11 +32,13 @@
 .mh-shell > header { --text-primary: var(--mh-ink); --text-secondary: var(--mh-ink); }
 .mh-unread { position: absolute; top: 10px; right: 10px; width: 7px; height: 7px; border-radius: 50%; background: var(--mh-plus); box-shadow: 0 0 0 2px var(--mh-bg); }
 .mobile-home {
-  height: 100%;
+  --dock-gap: calc(var(--mobile-tab-height) + env(safe-area-inset-bottom, 0px));
+  height: calc(100% + var(--dock-gap));
+  scroll-padding-bottom: var(--dock-gap);
   min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;
-  padding: 0 20px 32px;
+  padding: 0 20px calc(32px + var(--dock-gap));
 }
 .mh-section { max-width: 470px; margin: 15px auto 0; }
 .mh-section:first-child { margin-top: 0; }
