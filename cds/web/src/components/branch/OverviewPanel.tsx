@@ -581,10 +581,10 @@ export function MetricsSkeleton({
         </span>
       </header>
       <div className="flex gap-2">
-        <div className="flex w-12 shrink-0 flex-col justify-between text-right font-mono text-[0.75rem] leading-none text-muted-foreground/50" style={{ height: '11rem' }}>
+        <div className="flex w-12 shrink-0 flex-col justify-between text-right font-mono text-[0.75rem] leading-none text-muted-foreground/50" style={{ height: '12.5rem' }}>
           {['', '', '', ''].map((_, i) => <span key={i}>—</span>)}
         </div>
-        <div className="relative min-w-0 flex-1 overflow-hidden rounded" style={{ height: '11rem' }}>
+        <div className="relative min-w-0 flex-1 overflow-hidden rounded" style={{ height: '12.5rem' }}>
           <div className="absolute inset-0 flex flex-col justify-between" aria-hidden>
             {[0, 1, 2, 3].map((i) => <span key={i} className="h-px w-full bg-[hsl(var(--hairline))]" />)}
           </div>
@@ -1622,7 +1622,7 @@ function ServiceTable({
 export function OverviewPanel({
   services: rawServices, running, lifecycle, branchName, commitSha, commitMessage, targetCommitSha, ciImageStatus,
   lastReadyAt, lastDeployAt, deployDurationMs,
-  entries, entryReadStatus, deployments, metricSeries, liveStats, metricsReady, metricsError, seriesError,
+  entries, entryReadStatus, expectedEntryCount, deployments, metricSeries, liveStats, metricsReady, metricsError, seriesError,
   replicaSummary, infraSummary,
   now, windowMinutes, bucketSeconds, rangeStart, rangeEnd,
   onRefreshMetrics, onConfigureEntries, onOpenDeployments, onOpenServiceLogs, onOpenServiceRuntime, relationSlot, initialCpuView = 'area',
@@ -1653,6 +1653,8 @@ export function OverviewPanel({
   deployDurationMs?: number;
   entries: OverviewEntry[];
   entryReadStatus?: 'loading' | 'error';
+  /** 列表快照已知的入口总数：subdomain-aliases 尚未返回前按此预留扩展子域行高，避免延迟插入一行引起顶部状态卡高度跳动 */
+  expectedEntryCount?: number;
   deployments: OverviewDeployment[];
   metricSeries: Record<string, MetricSeries>;
   /**
@@ -2082,29 +2084,39 @@ export function OverviewPanel({
           <div className="flex items-baseline gap-2" data-testid="kpi-cpu"><dt className="text-muted-foreground">CPU 合计</dt><dd className="font-mono font-semibold">{cpuTileValue}</dd></div>
           <div className="flex items-baseline gap-2" data-testid="kpi-mem"><dt className="text-muted-foreground">内存合计</dt><dd className="font-mono font-semibold">{memTileValue}</dd></div>
         </dl>
-        {secondaryEntries.length > 0 ? (
-          <div className="flex flex-wrap items-center gap-2 border-t border-[hsl(var(--hairline))] pt-2.5 text-xs" data-testid="kpi-secondary-entries">
-            <span className="text-muted-foreground">扩展子域直达</span>
-            {secondaryEntries.map((entry) => (
-              <a
-                key={entry.url}
-                href={entry.url}
-                target="_blank"
-                rel="noreferrer"
-                title={entry.url}
-                className={`inline-flex min-h-7 items-center gap-1.5 rounded-md border px-2.5 py-0.5 font-medium transition-colors ${
-                  entriesReachable
-                    ? 'border-[hsl(var(--hairline-strong))] bg-[hsl(var(--surface-sunken))]/70 text-foreground hover:border-primary/50 hover:text-primary'
-                    : 'border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/40 text-muted-foreground'
-                }`}
-              >
-                <span>{entry.name}</span>
-                {entry.subdomain ? <code className="font-mono text-[0.6875rem] text-muted-foreground">{entry.subdomain}</code> : null}
-                <ExternalLink className="h-3 w-3 shrink-0" />
-              </a>
-            ))}
-          </div>
-        ) : null}
+        {(() => {
+          const pendingSecondaryCount = secondaryEntries.length === 0 && entryReadStatus === 'loading'
+            ? Math.max(0, (expectedEntryCount ?? 0) - 1)
+            : 0;
+          if (secondaryEntries.length === 0 && pendingSecondaryCount === 0) return null;
+          return (
+            <div className="flex flex-wrap items-center gap-2 border-t border-[hsl(var(--hairline))] pt-2.5 text-xs" data-testid="kpi-secondary-entries">
+              <span className="text-muted-foreground">扩展子域直达</span>
+              {secondaryEntries.length > 0
+                ? secondaryEntries.map((entry) => (
+                  <a
+                    key={entry.url}
+                    href={entry.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    title={entry.url}
+                    className={`inline-flex min-h-7 items-center gap-1.5 rounded-md border px-2.5 py-0.5 font-medium transition-colors ${
+                      entriesReachable
+                        ? 'border-[hsl(var(--hairline-strong))] bg-[hsl(var(--surface-sunken))]/70 text-foreground hover:border-primary/50 hover:text-primary'
+                        : 'border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/40 text-muted-foreground'
+                    }`}
+                  >
+                    <span>{entry.name}</span>
+                    {entry.subdomain ? <code className="font-mono text-[0.6875rem] text-muted-foreground">{entry.subdomain}</code> : null}
+                    <ExternalLink className="h-3 w-3 shrink-0" />
+                  </a>
+                ))
+                : Array.from({ length: Math.min(3, pendingSecondaryCount) }, (_, idx) => (
+                  <span key={idx} className="cds-loading-skeleton-line inline-flex min-h-7 w-28 rounded-md" aria-hidden />
+                ))}
+            </div>
+          );
+        })()}
         {services.length > 0 && (anyRunning || transitioning || badServices.length > 0) ? (
           <div className="space-y-2 border-t border-[hsl(var(--hairline))] pt-2.5" data-testid="kpi-services-strip">
             <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">

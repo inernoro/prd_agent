@@ -1844,8 +1844,13 @@ function closePreviewTarget(target: PreviewTarget): void {
   }
 }
 
-// 先请求列表，再预热包含日志、数据工作台和配置编辑器的详情抽屉。
-const loadBranchDrawer = () => import('@/components/BranchDetailDrawer');
+// 先请求列表，再预热包含日志、数据工作台和配置编辑器的详情抽屉；缓存已解析模块引用以便点击瞬间零异步跳帧同步展开。
+const loadBranchDrawerModule = () => import('@/components/BranchDetailDrawer');
+let cachedBranchDrawerComponent: Awaited<ReturnType<typeof loadBranchDrawerModule>>['BranchDetailDrawer'] | undefined;
+const loadBranchDrawer = () => loadBranchDrawerModule().then((mod) => {
+  cachedBranchDrawerComponent = mod.BranchDetailDrawer;
+  return mod;
+});
 const LazyBranchDetailDrawer = lazy(() => loadBranchDrawer()
   .then(({ BranchDetailDrawer }) => ({ default: BranchDetailDrawer })));
 function warmBranchDrawer() {
@@ -3379,8 +3384,9 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
 
   // 首次渲染 React.lazy 即便命中浏览器缓存也会挂起。先取回组件，再同步挂载，
   // 让相机过渡捕获真实抽屉。深链、任务恢复等没有相机过渡的入口仍走 Suspense。
-  const [readyDrawer, setReadyDrawer] = useState<Awaited<ReturnType<typeof loadBranchDrawer>>['BranchDetailDrawer']>();
-  const BranchDetailDrawer = readyDrawer ?? LazyBranchDetailDrawer;
+  type LoadedBranchDrawer = Awaited<ReturnType<typeof loadBranchDrawer>>['BranchDetailDrawer'];
+  const [readyDrawer, setReadyDrawer] = useState<LoadedBranchDrawer | undefined>(() => cachedBranchDrawerComponent);
+  const BranchDetailDrawer = readyDrawer ?? cachedBranchDrawerComponent ?? LazyBranchDetailDrawer;
   const drawerRequest = useRef(0);
   const { open: expandCard, retarget: retargetCard, close: collapseCard } = useCardDrawer();
   const railAnchorRef = useRef<{ branchId: string; beforeTop: number | null; mode: 'open' | 'switch' | 'close' } | null>(null);
@@ -3412,6 +3418,15 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
     if (wasOpen) {
       retargetCard(source ?? `branch:${branchId}`);
       commitShow();
+      return;
+    }
+    const warmComponent = readyDrawer ?? cachedBranchDrawerComponent;
+    if (warmComponent) {
+      expandCard(source, () => {
+        if (request !== drawerRequest.current) return;
+        if (!readyDrawer) setReadyDrawer(() => warmComponent);
+        commitShow();
+      });
       return;
     }
     // 加载失败则交给 lazy 的现有错误边界处理；慢网下不冻结整个视图。
@@ -4866,7 +4881,6 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
     return (
       <div
         ref={branchSearchRef}
-        data-rail-search-morph=""
         data-keep-drawer-open={isRail ? '' : undefined}
         className="relative w-full"
         onKeyDown={(event) => {
@@ -5834,6 +5848,11 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
             <BranchDetailDrawer
               open={!!detailDrawerBranchId}
               branchId={detailDrawerBranchId}
+              initialBranch={
+                state.status === 'ok' && detailDrawerBranchId
+                  ? (state.branches.find((b) => b.id === detailDrawerBranchId) ?? null)
+                  : null
+              }
               onEffectiveWideChange={setDrawerEffectiveWide}
               initialTab={
                 detailDrawerLogFocus

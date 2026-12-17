@@ -103,6 +103,7 @@ interface BranchDetailData {
   status: string;
   previewSlug?: string;
   previewUrl?: string;
+  previewUrls?: string[];
   services: Record<string, ServiceState>;
   /** 复制集模式（design.cds.replica-set）：profileId → 配置。用于资源卡特殊标识与「复制集」tab。 */
   replicaSets?: Record<string, ProfileReplicaSetView>;
@@ -145,6 +146,8 @@ interface BranchDetailData {
   /** 播种端的来路说明；以「演示数据」开头即为预览实例的演示分支（isDemoBranch） */
   notes?: string;
 }
+
+export type BranchDetailSeed = Omit<BranchDetailData, 'replicaSets' | 'resources'>;
 
 interface BuildProfileOverride {
   dockerImage?: string;
@@ -945,11 +948,16 @@ export interface BranchDrawerNavContext {
   onSelect?: (branchId: string) => void;
 }
 
+const IDLE_METRICS_STATE: MetricsState = { status: 'idle' };
+const EMPTY_METRIC_SERIES: Record<string, MetricSeries> = {};
+const EMPTY_LIVE_STATS: Record<string, ContainerStatsResponse> = {};
+
 export function BranchDetailDrawer({
   branchId,
   projectId,
   open,
   onClose,
+  initialBranch = null,
   deployments = [],
   activityEvents = [],
   previewUrl = '',
@@ -976,6 +984,8 @@ export function BranchDetailDrawer({
   projectId: string;
   open: boolean;
   onClose: () => void;
+  /** 父列表已持有的分支卡片快照：打开或切换分支首帧立即直出顶栏与服务矩阵，消除整屏假骨架闪白与顶挤重排 */
+  initialBranch?: BranchDetailSeed | null;
   onOpenRelations?: (branchId: string, expanded: boolean) => void;
   initialRelationExpanded?: boolean;
   onRelationRestoreConsumed?: () => void;
@@ -1066,9 +1076,15 @@ export function BranchDetailDrawer({
   const query = open && branchId ? `project=${encodeURIComponent(projectId)}&branch=${encodeURIComponent(branchId)}` : null;
   const base = open && branchId ? `/api/branches/${encodeURIComponent(branchId)}` : null;
   const snapshot = useDrawerRead<{ branches: BranchDetailData[] }>(scope, query ? `/api/branches?${query}&live=false` : null, 2_000);
-  const branch = snapshot.data?.branches?.find(item => item.id === branchId) ?? null;
+  const liveBranch = snapshot.data?.branches?.find(item => item.id === branchId) ?? null;
+  const branchNotFound = Boolean(snapshot.data && !liveBranch);
+  const seededBranch = useMemo<BranchDetailData | null>(
+    () => (!branchNotFound && initialBranch && initialBranch.id === branchId ? { ...initialBranch } : null),
+    [branchId, branchNotFound, initialBranch],
+  );
+  const branch = liveBranch ?? seededBranch;
   const loading = snapshot.pending;
-  const error = snapshot.error || (snapshot.data && !branch ? 'branch_not_found' : '');
+  const error = snapshot.error || (branchNotFound ? 'branch_not_found' : '');
   const factsUpdatedAt = snapshot.updatedAt;
   const showingDeployments = Boolean(branch && query && activeTab === 'deployments');
   const showingResources = Boolean(base && activeTab === 'services');
@@ -1131,7 +1147,8 @@ export function BranchDetailDrawer({
     window.history.replaceState(null, '', `${window.location.pathname}${params.size ? `?${params}` : ''}`);
   }, [branchId]);
   // Phase B — Metrics tab(2026-05-04)
-  const [metricsState, setMetricsState] = useState<MetricsState>({ status: 'idle' });
+  const [metricsSessionBranchId, setMetricsSessionBranchId] = useState<string | null>(branchId);
+  const [rawMetricsState, setMetricsState] = useState<MetricsState>(IDLE_METRICS_STATE);
   /**
    * 最后一次**成功**的 /metrics 响应。
    *
@@ -1143,7 +1160,7 @@ export function BranchDetailDrawer({
    * 错误归错误（照旧在图上方显示提示条），数据归数据：失败时继续用最后一次成功的
    * 那一帧，别退回更陈的快照。切分支时随其它 state 一起清空。
    */
-  const [lastGoodMetrics, setLastGoodMetrics] = useState<MetricsResponse | null>(null);
+  const [rawLastGoodMetrics, setLastGoodMetrics] = useState<MetricsResponse | null>(null);
 
   /**
    * 服务端这次实际给了什么——桶宽（秒）与它真正覆盖的时间窗。
@@ -1156,7 +1173,7 @@ export function BranchDetailDrawer({
    *
    * 一次请求返回什么就用什么，没拿到就是 null（骨架屏那边不给数字，轴退回请求值）。
    */
-  const [seriesMeta, setSeriesMeta] = useState<{ groupSeconds: number; after: number; before: number } | null>(null);
+  const [rawSeriesMeta, setSeriesMeta] = useState<{ groupSeconds: number; after: number; before: number } | null>(null);
   const [triggerLogsState, setTriggerLogsState] = useState<TriggerLogsState>({ status: 'idle' });
   const triggerLogsGateRef = useRef(createLatestWinsGate());
   // 2026-05-14 Codex review P2 修复：loadMore 的 offset 不能从 setState 的
@@ -1171,7 +1188,12 @@ export function BranchDetailDrawer({
   const triggerLogsLoadMoreInFlightRef = useRef(false);
   const [modeSavingProfileId, setModeSavingProfileId] = useState<string | null>(null);
   // ring buffer keyed by profileId,内存级,关抽屉就丢(metrics 是观测,不是审计)
-  const [metricSeries, setMetricSeries] = useState<Record<string, MetricSeries>>({});
+  const [rawMetricSeries, setMetricSeries] = useState<Record<string, MetricSeries>>(EMPTY_METRIC_SERIES);
+  const branchMetricsMatched = metricsSessionBranchId === branchId;
+  const metricsState = branchMetricsMatched ? rawMetricsState : IDLE_METRICS_STATE;
+  const lastGoodMetrics = branchMetricsMatched ? rawLastGoodMetrics : null;
+  const seriesMeta = branchMetricsMatched ? rawSeriesMeta : null;
+  const metricSeries = branchMetricsMatched ? rawMetricSeries : EMPTY_METRIC_SERIES;
   /**
    * 总览的服务清单：**成员集合与状态出自同一个新鲜来源**。
    *
@@ -1212,7 +1234,7 @@ export function BranchDetailDrawer({
   }, [metricsState, lastGoodMetrics, branch?.services, branch?.status]);
 
   /** 图例里的「当前值」走实时快照；图本身只认服务端分桶的 series，两者口径分开。 */
-  const [liveStats, setLiveStats] = useState<Record<string, ContainerStatsResponse>>({});
+  const [rawLiveStats, setLiveStats] = useState<Record<string, ContainerStatsResponse>>(EMPTY_LIVE_STATS);
   /**
    * series 端点自己的失败。
    *
@@ -1221,7 +1243,9 @@ export function BranchDetailDrawer({
    * 两个数据源就要有两个错误面：docker stats 挂了不该藏历史图，历史挂了也不该
    * 假装还在攒点。
    */
-  const [seriesError, setSeriesError] = useState<string | null>(null);
+  const [rawSeriesError, setSeriesError] = useState<string | null>(null);
+  const liveStats = branchMetricsMatched ? rawLiveStats : EMPTY_LIVE_STATS;
+  const seriesError = branchMetricsMatched ? rawSeriesError : null;
   /**
    * 历史轮询的并发取舍（Codex P2 ×3，核对属实）。
    *
@@ -1278,7 +1302,7 @@ export function BranchDetailDrawer({
     : activity.data ? { status: 'ok', logs: Array.isArray(activity.data.logs) ? activity.data.logs : [] }
     : { status: activity.pending ? 'loading' : 'idle' };
   useExperienceReady('branch-detail', open && branchId ? branchId : null,
-    !loading && branch?.id === branchId && Boolean(branch), Boolean(error));
+    !loading && liveBranch?.id === branchId && Boolean(liveBranch), Boolean(error));
   useExperienceReady('system-logs', open && branchId && activeTab === 'logs' && logsMode === 'system' ? branchId : null,
     systemLogsState.status === 'ok', systemLogsState.status === 'error');
   const [selectedBuildLog, setSelectedBuildLog] = useState<BuildLogSelection | null>(null);
@@ -1305,7 +1329,7 @@ export function BranchDetailDrawer({
   const [deploymentsSection, setDeploymentsSection] = useState<'all' | 'pipeline' | 'commits' | 'versions'>('all');
   // 失败诊断(2026-05-04 UX 优化):分支 status === 'error' 时 lazy-load,显示
   // 错误归类 + 最后 5 行 stderr + 责任归属。
-  const [failureDiag, setFailureDiag] = useState<{
+  const [rawFailureDiag, setFailureDiag] = useState<{
     failedServices: Array<{
       profileId: string;
       containerName?: string;
@@ -1315,6 +1339,7 @@ export function BranchDetailDrawer({
       responsibilitySide: 'code' | 'config' | 'cds' | 'unknown';
     }>;
   } | null>(null);
+  const failureDiag = branchMetricsMatched ? rawFailureDiag : null;
   const [copiedFailurePrompt, setCopiedFailurePrompt] = useState(false);
 
   // 写后刷新仍等到对应数据落定，界面无需等最慢的请求才展示已就绪的部分。
@@ -1507,15 +1532,18 @@ export function BranchDetailDrawer({
     setBranchEnvEditorOpen(false);
     setWebEntryConfigOpen(false);
     setConfirmDelete(false);
-    setMetricsState({ status: 'idle' });
+    setMetricsSessionBranchId(branchId);
+    setMetricsState(IDLE_METRICS_STATE);
     setLastGoodMetrics(null);
     setTriggerLogsState({ status: 'idle' });
     triggerLogsGateRef.current.newSession();
     triggerLogsLoadMoreInFlightRef.current = false;
     setCopiedFailurePrompt(false);
-    setMetricSeries({});
-    setLiveStats({});
+    setMetricSeries(EMPTY_METRIC_SERIES);
+    setLiveStats(EMPTY_LIVE_STATS);
+    setSeriesMeta(null);
     setSeriesError(null);
+    setFailureDiag(null);
     // 换分支开新会话：在飞的旧请求作废，水位清零，序号仍全局单调。
     seriesGateRef.current.newSession();
     lastMetricsTsRef.current = 0;
@@ -1557,6 +1585,7 @@ export function BranchDetailDrawer({
           containerName?: string; errorHint?: string; responsibilitySide?: string;
         }> }>(`/api/branches/${encodeURIComponent(branchId)}/failure-diagnosis`);
         if (cancelled) return;
+        setMetricsSessionBranchId(branchId);
         setFailureDiag({
           failedServices: (r.failedServices || []).map((s) => ({
             profileId: s.profileId,
@@ -1644,6 +1673,7 @@ export function BranchDetailDrawer({
       );
       // 切分支后旧请求可能才 resolve,直接丢弃避免污染新分支 ring buffer
       if (!current() || branchIdRef.current !== requestForBranch) return;
+      setMetricsSessionBranchId(requestForBranch);
       if (
         !raw ||
         typeof raw !== 'object' ||
@@ -1682,6 +1712,7 @@ export function BranchDetailDrawer({
     } catch (err) {
       // 同样保护:切分支后旧请求 reject 不要写到新 state
       if (!current() || branchIdRef.current !== requestForBranch) return;
+      setMetricsSessionBranchId(requestForBranch);
       if (err instanceof ApiError && [401, 403, 404].includes(err.status)) {
         setLastGoodMetrics(null);
         setLiveStats({});
@@ -1714,6 +1745,7 @@ export function BranchDetailDrawer({
       if (!current() || branchIdRef.current !== requestForBranch) return;
       // 换过会话、或比已贴上去的更旧 → 丢弃；慢但仍是最新的照常采用。
       if (!seriesGateRef.current.accept(ticket)) return;
+      setMetricsSessionBranchId(requestForBranch);
       setSeriesMeta(
         typeof data?.groupSeconds === 'number' && typeof data?.after === 'number' && typeof data?.before === 'number'
           ? { groupSeconds: data.groupSeconds, after: data.after, before: data.before }
@@ -1737,6 +1769,7 @@ export function BranchDetailDrawer({
       if (!current() || branchIdRef.current !== requestForBranch) return;
       // 同上：旧请求的失败不该抹掉新请求刚拿回来的曲线。
       if (!seriesGateRef.current.accept(ticket)) return;
+      setMetricsSessionBranchId(requestForBranch);
       // 老版本 CDS 没有这个端点也走这里——照样要说出来，否则骨架屏会一直
       // 承诺一条永远不会出现的曲线。面板拿到它就改画「只有实时数字」那一档。
       if (err instanceof ApiError && [401, 403, 404].includes(err.status)) {
@@ -4085,6 +4118,7 @@ export function BranchDetailDrawer({
                     deployDurationMs={latestDeployDurationMs}
                     entries={overviewEntries}
                     entryReadStatus={aliases.pending ? 'loading' : aliases.error ? 'error' : undefined}
+                    expectedEntryCount={Math.max(overviewEntries.length, branch.previewUrls?.length ?? 0)}
                     deployments={overviewDeployments}
                     metricSeries={metricSeries}
                     liveStats={liveStats}
@@ -4112,7 +4146,7 @@ export function BranchDetailDrawer({
                       setMaintenanceFocusProfileId(pid);
                       setActiveTab('run');
                     } : undefined}
-                    relationSlot={branchId ? <RelationCard key={branchId} branchId={branchId} variant="row" previewUrl={primaryEntryUrl || undefined} onConfigure={canManageConsole ? () => setActiveTab('config') : undefined} onOpenRuntime={() => setActiveTab('run')} initialExpanded={initialRelationExpanded} onExpandedRestored={onRelationRestoreConsumed} onFullScreen={onOpenRelations ? expanded => onOpenRelations(branchId, expanded) : undefined} /> : null}
+                    relationSlot={branchId ? <RelationCard branchId={branchId} variant="row" previewUrl={primaryEntryUrl || undefined} expectedServiceCount={overviewServices.length} expectedSubdomainCount={Math.max(0, Math.max(overviewEntries.length, branch.previewUrls?.length ?? 0) - 1)} onConfigure={canManageConsole ? () => setActiveTab('config') : undefined} onOpenRuntime={() => setActiveTab('run')} initialExpanded={initialRelationExpanded} onExpandedRestored={onRelationRestoreConsumed} onFullScreen={onOpenRelations ? expanded => onOpenRelations(branchId, expanded) : undefined} /> : null}
                   />
                 ) : null}
 
