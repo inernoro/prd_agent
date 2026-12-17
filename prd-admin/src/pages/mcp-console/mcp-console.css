@@ -261,3 +261,48 @@
 .mcp-cleanup-group p, .mcp-cleanup-group code { color: var(--text-muted); }
 .mcp-cleanup-group p { margin-top: 4px; }
 .mcp-cleanup-group ul { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 6px; overflow-wrap: anywhere; }
+
+/* 手机单列阅读，顶部只保留四个视图。 */
+@media (max-width: 767px) {
+  .mcp-console { padding: 0 6px 20px; gap: 10px; }
+  .mcp-header { overflow: visible; padding: 0; }
+  .mcp-tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); width: 100%; gap: 0; padding: 0; background: transparent; }
+  .mcp-tabs button { position: relative; justify-content: center; height: 44px; font-size: 14px; padding: 0; font-weight: 500; }
+  .mcp-tabs button > svg, .mcp-tabs button > span { display: none; }
+  .mcp-tabs button[aria-selected=true] { background: transparent; box-shadow: none; color: var(--accent-primary); font-weight: 650; }
+  .mcp-tabs button[aria-selected=true]::after { content: ''; position: absolute; bottom: 0; width: 22px; height: 3px; border-radius: 3px; background: currentColor; }
+  .mcp-tabs button:active { opacity: .6; }
+  .mcp-client-content, .mcp-client-list { gap: 0; }
+  .mcp-list-toolbar { gap: 8px; }
+  .mcp-search { min-width: 0; width: auto; max-width: none; flex: 1; border-radius: var(--radius-control); }
+  .mcp-search input { height: 42px; font-size: 16px; }
+  .mcp-search input::placeholder { font-size: 14px; }
+  .mcp-mobile-filters { display: grid; gap: 12px; padding: 0 20px 20px; }
+  .mcp-mobile-filters select { background: var(--bg-secondary); color: var(--text-primary); border-radius: var(--radius-control); height: 44px; width: 100%; padding: 0 12px; font-size: 16px; }
+  .mcp-mobile-filters .mcp-list-actions { display: grid; width: 100%; }
+  .mcp-mobile-filters button { min-height: 44px; font-size: 15px; }
+  .mcp-mobile-filters button:last-child { color: var(--semantic-danger-text); }
+  .mcp-client-row, .mcp-client-row[data-manual=true] {
+    padding: 16px 0 6px; border-radius: 0; background: transparent; border-bottom: 1px solid var(--border-subtle);
+  }
+  .mcp-client-top { gap: 8px; flex-wrap: nowrap; }
+  .mcp-client-top button { min-height: 44px; flex-shrink: 0; font-size: 14px; }
+  .mcp-client-heading { flex-direction: column; align-items: start; }
+  .mcp-client-identity strong { font-size: 16px; line-height: 1.4; }
+  .mcp-client-mode, .mcp-unavailable, .mcp-client-usage, .mcp-client-last, .mcp-list-footer, .mcp-missing { font-size: 13px; }
+  .mcp-client-avatar { width: 38px; height: 38px; }
+  .mcp-client-bottom { align-items: start; flex-direction: column; gap: 2px; }
+  .mcp-client-usage { flex-wrap: wrap; gap: 4px 16px; }
+  .mcp-client-last { flex-wrap: wrap; }
+  .mcp-client-history { min-height: 44px; }
+  .mcp-mobile-scopes summary, .mcp-mobile-overview summary { cursor: pointer; line-height: 44px; font-size: 14px; color: var(--text-secondary); }
+  .mcp-mobile-scopes[open] { padding-bottom: 10px; }
+  .mcp-client-capabilities { margin-top: 0; }
+  .mcp-capability-label, .mcp-capability-label > span { font-size: 12px; }
+  .mcp-mobile-overview .mcp-rail-card:first-child h2 { display: none; }
+  .mcp-mobile-dialog > div:first-child > div:first-child { flex-shrink: 1; overflow-wrap: anywhere; }
+  .mcp-mobile-dialog .prd-dialog-body { overflow-wrap: anywhere; }
+  .mcp-mobile-dialog .mcp-permission-row { flex-wrap: wrap; gap: 4px; }
+  .mcp-mobile-dialog .mcp-permission-row select { min-height: 44px; max-width: 100%; font-size: 16px; }
+  .mcp-mobile-dialog input:not([type=checkbox]):not([type=radio]) { min-width: 0; min-height: 44px; font-size: 16px; }
+}

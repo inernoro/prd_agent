@@ -52,7 +52,6 @@ import {
   Wand2,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
-import { PaSecretary } from '@/lib/paSecretaryIconRegistry';
 
 const ICON_MAP: Record<string, LucideIcon> = {
   FileText, Palette, PenTool, Bug, Code2, Languages, FileSearch, BarChart3,
@@ -64,7 +63,6 @@ const ICON_MAP: Record<string, LucideIcon> = {
   // 瓦片化后图标是主视觉,缺失会整排回退成 Bot —— Codex P2）
   AudioLines, Blocks, Clapperboard, ClipboardCheck, Factory, FileBarChart,
   GitPullRequest, Link2, ListTree, Mic, Route, Share2, Terminal, Workflow, ScanSearch, Wand2,
-  PaSecretary,
 };
 
 /** 工具图标名来自后端和内置清单；认不出的统一用机器人。 */

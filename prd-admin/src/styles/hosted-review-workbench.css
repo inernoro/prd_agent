@@ -216,3 +216,19 @@
 @media (max-width: 767px) {
   .share-more-menu[data-theme] .share-topbar-btn { min-height: 44px; }
 }
+
+/* 影片默认显示播放器。相关文档与讨论保留触控范围，标题只占一行。 */
+.review-workbench[data-review-layout="mobile"] .review-reader-toolbar[data-film] {
+  padding-inline-start: max(16px, env(safe-area-inset-left, 0px));
+  gap: 0;
+}
+.review-workbench[data-review-layout="mobile"] [data-film] .review-reader-identity { flex: 1; }
+.review-workbench[data-review-layout="mobile"] [data-film] .review-reader-identity-line > span:first-child {
+  display: block;
+  white-space: nowrap;
+  font-size: 15px;
+}
+.review-workbench[data-review-layout="mobile"] [data-film] .related-count {
+  color: var(--selection-text);
+  background: var(--selection-bg);
+}

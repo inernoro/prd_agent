@@ -3,6 +3,7 @@ import { act, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { useAuthStore } from '@/stores/authStore';
 import { MobileTabBar } from './MobileTabBar';
 import { MobileCreateSlot } from '@/components/mobile/createSlot';
 import { CreatePaletteFab } from '@/components/doc-browser/CreatePaletteFab';
@@ -57,5 +58,26 @@ describe('知识库移动导航', () => {
     await act(async () => upload.click());
     expect(create).toHaveBeenCalledOnce();
     expect(dock.getAttribute('aria-expanded')).toBe('false');
+  });
+});
+
+describe('手机快捷操作', () => {
+  it.each([
+    { permissions: ['access'], label: '接入客户端', path: '/mcp-console?create=1', excluded: '添加 PR' },
+    { permissions: ['pr-review.use'], label: '添加 PR', path: '/pr-review?create=1', excluded: '接入客户端' },
+  ])('在加号里按权限显示 $label，点击后直达表单', async ({ permissions, label, path, excluded }) => {
+    useAuthStore.setState({ permissions, isRoot: false });
+    try {
+      await mount();
+      await act(async () => container.querySelector<HTMLButtonElement>('nav [data-tour-id="doc-create-fab"]')!.click());
+      const sheet = document.querySelector('[role="dialog"]')!;
+      expect(sheet.textContent).not.toContain(excluded);
+      const target = [...sheet.querySelectorAll('button')].find(item => item.textContent === label);
+      expect(target).toBeTruthy();
+      await act(async () => target!.click());
+      expect(container.querySelector('output')?.textContent).toBe(path);
+    } finally {
+      useAuthStore.setState({ permissions: [] });
+    }
   });
 });

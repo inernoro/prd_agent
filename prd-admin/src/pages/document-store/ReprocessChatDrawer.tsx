@@ -17,7 +17,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { Button } from '@/components/design/Button';
 import { MapSpinner, MapSectionLoader } from '@/components/ui/VideoLoader';
 import { StreamingText } from '@/components/streaming';
-import { ChatMarkdown } from '@/pages/pa-agent/ChatMarkdown';
+import { ChatMarkdown } from '@/components/markdown/ChatMarkdown';
 import { VisualCreationMiniPanel } from '@/components/visual-creation/VisualCreationMiniPanel';
 import { PosterFeedCardView } from '@/components/weekly-poster/WeeklyPosterModal';
 import type { WeeklyPosterPage } from '@/services/real/weeklyPoster';
@@ -402,7 +402,6 @@ const FOCUSED_TOOLBOX_IDS = [
   // 偏文本对话型 builtin agent 排前；视觉/视频/缺陷管理放后面
   'builtin-literary-agent',
   'builtin-report-agent',
-  'builtin-pa-agent',
   'builtin-pm-agent',
   'builtin-task-tree',
 ];

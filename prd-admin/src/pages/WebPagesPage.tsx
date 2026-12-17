@@ -588,6 +588,7 @@ export default function WebPagesPage() {
   // 用户在列表里找遍菜单也找不到提问配置（形状 2：接线只建了一半）。
   const [askConfigSite, setAskConfigSite] = useState<HostedSite | null>(null);
   const [showMobileFilters, setShowMobileFilters] = useState(false);
+  const [mobileSelecting, setMobileSelecting] = useState(false);
   const [showMobileFolderCreate, setShowMobileFolderCreate] = useState(false);
   const [mobileFolderName, setMobileFolderName] = useState('');
   const [mobileFolderPending, setMobileFolderPending] = useState(false);
@@ -1159,7 +1160,7 @@ export default function WebPagesPage() {
       {(teamScope.scope !== 'team' || myWebHostingRole === 'owner') && (
         <Button size="xs" variant="danger" onClick={handleBatchDelete}><Trash2 size={12} className="mr-1" /> 批量删除</Button>
       )}
-      <Button size="xs" variant="ghost" onClick={() => setSelectedIds(new Set())}>取消选择</Button>
+      <Button size="xs" variant="ghost" onClick={() => { setSelectedIds(new Set()); setMobileSelecting(false); }}>取消选择</Button>
     </>
   );
 
@@ -1190,6 +1191,7 @@ export default function WebPagesPage() {
     : (activeFolder ?? '全部文件夹');
   // 列表上方的结论行：现在按什么组织、看的哪一批、共多少、最近 7 天新增多少
   const headline = useMemo(() => buildLibraryHeadline({
+    compact: isMobile,
     // 标题跟着左栏最后一次缩小范围的那一项走
     scopeLabel: (currentSpace.kind === 'team' ? (activeGroupId ? activeFolderLabel : null) : activeFolder)
       ?? (activeTag ? `#${activeTag}` : null)
@@ -1199,7 +1201,7 @@ export default function WebPagesPage() {
     recentCount: countRecent(spaceSites),
     shown: displaySites.length,
     filtered: !!(activeFolder || activeGroupId || activeTag || activeSource || keyword.trim() || visibilityFilter !== 'all'),
-  }), [currentSpace.kind, activeGroupId, activeFolderLabel, activeFolder, activeTag, activeSource, keyword, total, sites.length, spaceSites, displaySites.length, visibilityFilter]);
+  }), [isMobile, currentSpace.kind, activeGroupId, activeFolderLabel, activeFolder, activeTag, activeSource, keyword, total, sites.length, spaceSites, displaySites.length, visibilityFilter]);
 
   const activeHostingWebRuns = useActiveHostingWebRuns(
     workspaceTab === 'library' && currentSpace.kind === 'personal' && !activeFolder && !activeTag
@@ -1424,6 +1426,7 @@ export default function WebPagesPage() {
               site={site}
               pauseLivePreview={searchFocused}
               size={cardSize}
+              selectionMode={isMobile && (mobileSelecting || selectedIds.size > 0)}
               selected={selectedIds.has(site.id)}
               fresh={freshIds.has(site.id)}
               shared={sharedSiteIds.has(site.id)}
@@ -1726,7 +1729,7 @@ export default function WebPagesPage() {
       <div className="flex flex-col gap-3" style={{ display: workspaceTab === 'library' ? undefined : 'none' }}>
         {/* 搜索 / 筛选：移动端从搜索开始；桌面端默认只保留一条工作台工具区。 */}
         {isMobile ? (
-          <div className="px-2 pt-1 flex flex-col gap-2" data-tour-id="webpages-mobile-toolbar">
+          <div className="flex flex-col gap-1" data-tour-id="webpages-mobile-toolbar">
             <div className="flex items-center gap-2">
               <div className="relative min-w-0 flex-1">
                 <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-token-muted" />
@@ -1773,19 +1776,17 @@ export default function WebPagesPage() {
                 <Upload size={17} />
               </button>
             </div>
-            <div className="flex items-center gap-1.5 overflow-hidden whitespace-nowrap text-[12px] text-token-muted">
-              <span className="truncate">{activeSpaceLabel}</span>
-              <span className="opacity-45">·</span>
-              <span className="truncate">{activeFolderLabel}</span>
-              <span className="opacity-45">·</span>
-              <span>{activeSortLabel}</span>
-              <span className="opacity-45">·</span>
-              <span className="shrink-0">共 {total} 个站点</span>
-              {activeTag && (
-                <>
-                  <span className="opacity-45">·</span>
-                  <span className="truncate">{activeTag}</span>
-                </>
+            <div className="flex items-center gap-2 text-xs text-token-muted">
+              <div className="min-w-0 flex-1 break-words py-1">
+                <span className="font-medium text-token-secondary">{activeSpaceLabel}</span>
+                {headline.lead !== '全部网页' && <span> · {headline.lead}</span>}
+                <span> · {headline.stats}</span>
+              </div>
+              {viewMode === 'grid' && displaySites.length > 0 && !showBatchBar && (
+                <button type="button" aria-pressed={mobileSelecting} onClick={() => setMobileSelecting(value => !value)}
+                  className="h-11 min-w-11 shrink-0 text-[13px] font-medium text-token-secondary active:opacity-70">
+                  {mobileSelecting ? '取消' : '多选'}
+                </button>
               )}
             </div>
           </div>
@@ -2040,7 +2041,7 @@ export default function WebPagesPage() {
 
         {/* 快捷面板收起（或手机）时批量操作放这条横条；面板展开时批量操作在面板里，两处同时出现就是同一件事摆两遍。 */}
         {isMobile && showBatchBar && (
-          <div className="surface-nav-bar flex items-center gap-2" style={{ overflow: 'visible' }}>
+          <div className="surface-nav-bar flex flex-wrap items-center gap-2 [&>button]:min-h-10 [&>button]:whitespace-nowrap" style={{ overflow: 'visible' }}>
             {batchBarActions}
           </div>
         )}
@@ -2185,14 +2186,7 @@ export default function WebPagesPage() {
           </div>
         </div>
       )) : (
-        <div className={isMobile ? 'flex flex-col gap-4' : 'flex flex-col gap-7'}>
-          {/* 桌面的标题行固定在滚动区上方；手机没有那一行，跟着内容一起滚 */}
-          {isMobile && (
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-              <span className="text-[15px] font-semibold text-token-primary">{headline.lead}</span>
-              <span className="text-[12px] text-token-muted">{headline.stats}</span>
-            </div>
-          )}
+        <div className={isMobile ? 'flex flex-col gap-4 pb-20' : 'flex flex-col gap-7'}>
           {viewMode === 'list' ? (
             <SiteListView
               sort={sort}

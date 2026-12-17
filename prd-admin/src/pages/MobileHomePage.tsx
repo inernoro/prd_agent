@@ -1,3 +1,4 @@
+import { MobileToolShortcuts } from '@/components/mobile/MobileToolShortcuts';
 import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { ArrowRight, ChevronRight, GraduationCap, Landmark, Moon, Share2, Sun } from 'lucide-react';
 import mountain from '@/assets/shanye/mountain.jpg';
@@ -202,7 +203,10 @@ function Home({ userId }: { userId: string }) {
           <button type="button" className="mh-link" onClick={() => openRoute('/ai-toolbox')}>全部工具<ChevronRight size={16} /></button>
         </>}
         {sheet === '编辑常用应用' && <EditApps items={apps.available} favorites={apps.favorites} onSave={(keys) => { apps.save(keys); setOpen(false); }} />}
-        {sheet === '快速创建' && <QuickCreate canOpen={canOpen} onOpen={openApp} />}
+        {sheet === '快速创建' && <>
+          <QuickCreate canOpen={canOpen} onOpen={openApp} />
+          <MobileToolShortcuts onClose={() => setOpen(false)} />
+        </>}
         {sheet === '近 7 日用量' && data.stats && <StatsDetail stats={data.stats} initial={metric} />}
         {sheet === '最近工作' && <div className="mh-block">{data.recentWork.map((item) => (
           <WorkRow key={item.route} title={item.title} icon={item.agentKey} progress={item.progress} onClick={() => resume(item)}

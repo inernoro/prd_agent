@@ -26,6 +26,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useIsMobile } from '@/hooks/useBreakpoint';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import { useSearchParams } from 'react-router-dom';
 
@@ -118,6 +119,8 @@ async function copyToClipboard(text: string) {
 }
 
 export default function SystemLogsTab() {
+  const isMobile = useIsMobile();
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [searchParams] = useSearchParams();
   const [loading, setLoading] = useState(true);
   const [queryError, setQueryError] = useState('');
@@ -334,6 +337,11 @@ export default function SystemLogsTab() {
     };
   }, [loadRunning]);
 
+  const mobileItems = isMobile ? [
+    ...(!['completed', 'failed', 'timeout'].includes(qStatus) ? runningItems : []),
+    ...(qStatus !== 'running' ? items : []),
+  ] : [];
+
   const inputStyle: React.CSSProperties = {
     background: 'var(--bg-secondary)',
     border: '1px solid transparent',
@@ -341,11 +349,21 @@ export default function SystemLogsTab() {
   };
 
   return (
-    <div className="h-full min-h-0 flex flex-col gap-4">
+    <div className="h-full min-h-0 flex flex-col gap-4 max-md:gap-2 max-md:overflow-y-auto max-md:overscroll-contain">
+      {isMobile && (
+        <div className="flex shrink-0 items-center gap-2 pl-1">
+          <button type="button" className="inline-flex h-10 items-center gap-1.5 text-sm font-medium text-token-primary" aria-expanded={filtersOpen} onClick={() => setFiltersOpen((open) => !open)}>
+            <Filter size={15} />{filtersOpen ? '收起筛选' : '筛选日志'}
+          </button>
+          <span className="ml-auto text-xs tabular-nums text-token-secondary">{page} / {totalPages} 页</span>
+          <Button variant="ghost" size="sm" aria-label="上一页" disabled={loading || page <= 1} onClick={() => setPage(page - 1)}><ChevronRight size={16} className="rotate-180" /></Button>
+          <Button variant="ghost" size="sm" aria-label="下一页" disabled={loading || page >= totalPages} onClick={() => setPage(page + 1)}><ChevronRight size={16} /></Button>
+        </div>
+      )}
       <LogArchivePanel />
       {queryError && <p role="status" className="text-sm text-token-muted">{queryError}</p>}
-      <GlassCard className="p-4">
-        <div className="grid gap-3 grid-cols-2 sm:grid-cols-4 md:grid-cols-8">
+      {(!isMobile || filtersOpen) && <GlassCard className="p-4 max-md:shrink-0">
+        <div className="grid gap-3 grid-cols-2 sm:grid-cols-4 md:grid-cols-8 max-md:[&>*]:min-w-0 max-md:[&>input]:col-span-full">
           <UserSearchSelect
             value={qUserId}
             onChange={setQUserId}
@@ -497,8 +515,8 @@ export default function SystemLogsTab() {
           )}
         </div>
 
-        <div className="mt-3 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-4">
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-4">
             <div className="text-xs" style={{ color: 'var(--text-muted)' }}>
               共 {total} 条 · 第 {page}/{totalPages} 页
             </div>
@@ -513,7 +531,7 @@ export default function SystemLogsTab() {
             </label>
           </div>
           <div className="flex items-center gap-2">
-            <Button variant="secondary" size="sm" onClick={() => load({ resetPage: true })} disabled={loading}>
+            <Button variant="secondary" size="sm" onClick={() => { void load({ resetPage: true }); setFiltersOpen(false); }} disabled={loading}>
               <Filter size={16} />
               应用过滤
             </Button>
@@ -537,17 +555,37 @@ export default function SystemLogsTab() {
             >
               清空
             </Button>
+            {!isMobile && <>
             <Button variant="secondary" size="sm" onClick={() => setPage((p) => Math.max(1, p - 1))} disabled={loading || page <= 1}>
               上一页
             </Button>
             <Button variant="secondary" size="sm" onClick={() => setPage((p) => Math.min(totalPages, p + 1))} disabled={loading || page >= totalPages}>
               下一页
             </Button>
+            </>}
           </div>
         </div>
-      </GlassCard>
+      </GlassCard>}
 
-      <GlassCard className="p-4 flex-1 min-h-0 flex flex-col overflow-hidden">
+      {isMobile ? (
+        <div key={page} className="min-h-[240px] flex-1 divide-y divide-token-subtle overflow-y-auto">
+          {loading && <div className="flex items-center justify-center gap-2 py-6 text-sm text-token-muted"><MapSpinner size={16} />加载中…</div>}
+          {!loading && mobileItems.length === 0 && !queryError && <p className="py-6 text-center text-sm text-token-muted">当前条件下暂无日志</p>}
+          {mobileItems.map((it) => (
+            <button type="button" key={it.id} onClick={() => void loadDetail(it.id)} className="block w-full space-y-1.5 px-2 py-3 text-left active:bg-token-nested">
+              <span className="flex items-center gap-2">
+                {statusBadge(it.statusCode, it.status)}
+                <span className="ml-auto text-xs tabular-nums text-token-secondary">{formatLocalTime(it.startedAt)}</span>
+              </span>
+              <span className="line-clamp-2 break-all text-sm font-semibold text-token-primary">{it.method} {it.path}</span>
+              <span className="flex items-center gap-3 text-[13px] text-token-secondary">
+                <span className="flex-1 truncate">{it.apiSummary || buildMetaLabel(it) || it.username}</span>
+                {it.durationMs != null && <span>{fmtNum(it.durationMs)} ms</span>}
+              </span>
+            </button>
+          ))}
+        </div>
+      ) : <GlassCard className="p-4 flex-1 min-h-0 flex flex-col overflow-hidden">
         {/* 进行中任务区域（上栏） */}
         {(runningItems.length > 0 || fadingOutIds.size > 0) && qStatus !== 'completed' && qStatus !== 'failed' && qStatus !== 'timeout' && (
           <div
@@ -669,7 +707,7 @@ export default function SystemLogsTab() {
             100% { opacity: 0; transform: translateX(20px); }
           }
         `}</style>
-      </GlassCard>
+      </GlassCard>}
 
       <Dialog
         open={detailOpen}
@@ -677,13 +715,13 @@ export default function SystemLogsTab() {
         title="API 请求日志详情"
         maxWidth={980}
         content={
-          <div className="space-y-3">
-          <div className="flex items-center justify-between gap-3">
+          <div className="space-y-3 max-md:[overflow-wrap:anywhere]">
+          <div className="flex items-center justify-between gap-3 max-md:flex-wrap">
             <div className="min-w-0">
-              <div className="text-sm font-semibold truncate" style={{ color: 'var(--text-primary)' }}>
+              <div className="text-sm font-semibold md:truncate" style={{ color: 'var(--text-primary)' }}>
                 {detail?.method || '-'} {detail?.path || '-'}
               </div>
-              <div className="text-xs truncate" style={{ color: 'var(--text-muted)' }}>
+              <div className="text-xs md:truncate" style={{ color: 'var(--text-muted)' }}>
                 id={selectedId || '-'} · requestId={detail?.requestId || '-'} · {detail?.username ? `${detail.username} (${detail.userId})` : `userId=${detail?.userId || '-'}`}{detail?.clientIp ? ` · IP=${detail.clientIp}` : ''}
               </div>
             </div>

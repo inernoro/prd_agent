@@ -29,7 +29,6 @@
 }
 .mh-shell > header { --text-primary: var(--mh-ink); --text-secondary: var(--mh-ink); }
 .mh-unread { position: absolute; top: 10px; right: 10px; width: 7px; height: 7px; border-radius: 50%; background: var(--mh-plus); box-shadow: 0 0 0 2px var(--mh-bg); }
-.mh-shell nav.entry-shell-chrome { padding-inline: 5px; }
 .mobile-home {
   height: 100%;
   min-height: 0;

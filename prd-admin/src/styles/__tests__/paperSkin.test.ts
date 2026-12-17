@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 
 const SRC = resolve(process.cwd(), 'src');
 /** 保留自己样子的品牌页、海报、画布和已隐藏的旧页面，见设计标准第五节 */
-const OWN_LOOK = /^(pages\/(library|bookshelf|home|weekly-poster|pa-agent|_dev|frontend-partner|ai-chat|arena|project-route-agent|lab-arena)|components\/(effects|weekly-poster|visual-agent))\//;
+const OWN_LOOK = /^(pages\/(library|bookshelf|home|weekly-poster|_dev|frontend-partner|ai-chat|arena|project-route-agent|lab-arena)|components\/(effects|weekly-poster|visual-agent))\//;
 
 const files = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
   const full = resolve(dir, entry.name);

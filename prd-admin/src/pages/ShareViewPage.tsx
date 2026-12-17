@@ -1,5 +1,5 @@
 import { SiteMicroReplace, useSiteTextEdit } from '@/components/context-ask/SiteMicroReplace';
-import { ReviewHistoryHint, ReviewReaderTabs, reviewReaderTint, useReviewReaderWidth, type ReviewHistoryHintValue } from '@/components/web-hosting/ReviewReaderChrome';
+import { ReviewDiscussionIcon, ReviewHistoryHint, ReviewReaderTabs, reviewReaderTint, useReviewReaderWidth, type ReviewHistoryHintValue } from '@/components/web-hosting/ReviewReaderChrome';
 import { ReviewSidebarResizeHandle, useReviewSidebarWidth } from '@/components/web-hosting/ReviewSidebarResizeHandle';
 import { HostedCollectionEditor } from '@/components/web-hosting/HostedCollectionManager';
 import HostedShareCollection from '@/components/web-hosting/HostedShareCollection';
@@ -918,6 +918,20 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
     const iframeHtml = fetchedHtml && canUseSrcDocPreview(fetchedHtml) ? fetchedHtml : null;
     const managedCodeVideo = !review.historical && liveSite.isCodeVideo === true;
     const previewSettled = previewFetch?.siteUrl === site.siteUrl && previewFetch.settled;
+    const mobileFilm = isMobile && (managedCodeVideo || liveSite.wrappedAssetType === 'video');
+    const readerTabs = isMobile && token && !mobileFilm;
+    const askInMenu = mobileFilm && !data.ask?.enabled;
+    const askButton = (!askInMenu || (isAuthenticated && site.viewerCanEdit)) && token && readsSingleSite && data.shareType !== 'collection' && siteSupportsAsk(liveSite.wrappedAssetType) && <AskHeaderButton menu={askInMenu}
+      on={!!data.ask?.enabled} active={showAsk} canEnable={isAuthenticated && site.viewerCanEdit === true} disabled={review.historical}
+      onOpen={() => { setAskEverOpened(true); setShowComments(false); setShowAsk(value => !value); }}
+      onEnable={async () => {
+        const failure = await enableSiteAsk(site.id);
+        if (failure) return failure;
+        const refreshed = await viewSiteShare(token, password || undefined, fixedRevisionId);
+        if (!refreshed.success) return '提问已开启，页面刷新失败，请刷新后再试';
+        setData(refreshed.data);
+        return refreshed.data.ask?.enabled ? null : '提问已开启，这条分享链接暂时还看不到，请刷新后再试';
+      }} />;
     const videoPreviewFailed = managedCodeVideo && previewSettled && !iframeHtml;
     /**
      * 这一刻 iframe 该拿什么当内容源。pending 时**什么都不给**——不知道走哪条路之前
@@ -986,7 +1000,7 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
       >
         {/* 全屏演示隐藏审阅顶栏，给托管内容留出完整空间。 */}
         <div style={{ display: isFullscreen ? 'none' : 'block', gridColumn: '1 / -1' }}>
-          <div className="share-topbar review-reader-toolbar border-b border-b-token-subtle" style={reviewReaderTint(annotations.headerTints)}>
+          <div data-film={mobileFilm || undefined} className="share-topbar review-reader-toolbar border-b border-b-token-subtle" style={reviewReaderTint(annotations.headerTints)}>
             <div className="review-reader-title">
               <span className="review-reader-icon" aria-hidden="true"><BookOpen size={16} /></span>
               <div className="review-reader-identity">
@@ -1003,7 +1017,7 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
                 onNavigate={openRelatedDocument} />
             </div>
             {token && !liveSite.wrappedAssetType && <ReviewVersionBar review={review} canUpload={liveSite.viewerCanEdit === true} readerToolbar mobileMenu={isMobile} readerStage={reviewFrameRef} inputRef={replaceInputRef} />}
-            {isMobile && token && <ReviewReaderTabs discussion={showComments} count={commentCount} asking={showAsk}
+            {readerTabs && <ReviewReaderTabs discussion={showComments} count={commentCount} asking={showAsk}
               documentId={documentPanelId} discussionId={discussionPanelId}
               onChange={discussion => { setShowAsk(false); setShowComments(discussion); }} />}
             {/* 常用操作用图标直达；低频操作收进更多，避免挤压网页标题。 */}
@@ -1025,27 +1039,26 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
                 </div>} />
               <Dialog open={!!relatedOpenError} onOpenChange={open => { if (!open) setRelatedOpenError(''); }}
                 title="无法打开关联文档" content={<p role="alert">{relatedOpenError}</p>} />
-              {token && readsSingleSite && data.shareType !== 'collection' && siteSupportsAsk(liveSite.wrappedAssetType) && <AskHeaderButton
-                on={!!data.ask?.enabled} active={showAsk} canEnable={isAuthenticated && site.viewerCanEdit === true} disabled={review.historical}
-                onOpen={() => { setAskEverOpened(true); setShowComments(false); setShowAsk(value => !value); }}
-                onEnable={async () => {
-                  const failure = await enableSiteAsk(site.id);
-                  if (failure) return failure;
-                  const refreshed = await viewSiteShare(token, password || undefined, fixedRevisionId);
-                  if (!refreshed.success) return '提问已开启，页面刷新失败，请刷新后再试';
-                  setData(refreshed.data);
-                  return refreshed.data.ask?.enabled ? null : '提问已开启，这条分享链接暂时还看不到，请刷新后再试';
-                }} />}
+              {mobileFilm && token && (
+                <button type="button" className="share-topbar-btn"
+                  aria-label={showComments || showAsk ? '返回影片' : '讨论'}
+                  aria-controls={showComments || showAsk ? documentPanelId : discussionPanelId}
+                  onClick={() => { setShowComments(!showComments && !showAsk); setShowAsk(false); }}>
+                  {showComments || showAsk ? <ArrowLeft size={19} /> : <ReviewDiscussionIcon count={commentCount} />}
+                </button>
+              )}
+              {!askInMenu && askButton}
               {token && !isMobile && <ReviewToolbarControls review={review} canUpload={liveSite.viewerCanEdit === true}
                 onOpen={() => setShowComments(value => !value)} expanded={showComments} count={commentCount} showVersions={false} showBubbleToggle={!liveSite.wrappedAssetType} readerLayout
                 />}
               {textEdit.dialog}
-              <SharePageActions site={site} compact menu onSettingsSaved={async () => {
+              <SharePageActions key={askInMenu ? "film-setup" : "reader"} site={site} compact menu onSettingsSaved={async () => {
                 if (!token) return;
                 const result = await viewSiteShare(token, password || undefined);
                 if (!result.success) throw new Error('refresh failed');
                 setData(result.data);
               }}>
+              {askInMenu && askButton}
               {textEdit.menu}
               {isMobile && token && !liveSite.wrappedAssetType && <ReviewMobileMenuItems review={review} />}
               {token && !liveSite.wrappedAssetType && liveSite.viewerCanEdit === true && <ReviewUploadMenuItem review={review} inputRef={replaceInputRef} />}
@@ -1159,7 +1172,7 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
             </div>
           )}
         </div>
-        <div id={documentPanelId} role={isMobile && token ? 'tabpanel' : undefined} aria-labelledby={isMobile && token ? `${documentPanelId}-tab` : undefined}
+        <div id={documentPanelId} role={readerTabs ? 'tabpanel' : mobileFilm ? 'region' : undefined} aria-label={mobileFilm ? '影片' : undefined} aria-labelledby={readerTabs ? `${documentPanelId}-tab` : undefined}
           aria-hidden={isMobile && (showComments || showAsk) && !isFullscreen ? true : undefined}
           className="review-document-stage" style={{ position: 'relative', minHeight: 0, minWidth: 0, gridColumn: 1, gridRow: isFullscreen ? 1 : 2, background: 'var(--review-b-paper)' }}>
           <AnnotationModeBar annotations={annotations} onCancel={() => setShowComments(true)} />
@@ -1300,7 +1313,7 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
           <>
             {/* 右侧抽屉 */}
             <aside
-              id={discussionPanelId} role={isMobile ? 'tabpanel' : undefined} aria-labelledby={isMobile ? `${discussionPanelId}-tab` : undefined}
+              id={discussionPanelId} role={readerTabs ? 'tabpanel' : undefined} aria-label={mobileFilm ? '讨论' : undefined} aria-labelledby={readerTabs ? `${discussionPanelId}-tab` : undefined}
               className="review-sidebar review-b-surface" style={{ position: 'relative', zIndex: 3, gridColumn: sideBySide ? 2 : 1, gridRow: 2, minHeight: 0, width: isMobile ? '100%' : reviewSidebar.width, justifySelf: 'end', height: '100%', display: showComments && !isFullscreen ? 'flex' : 'none', flexDirection: 'column' }}
             >
               {!isMobile && <ReviewSidebarResizeHandle {...reviewSidebar} />}

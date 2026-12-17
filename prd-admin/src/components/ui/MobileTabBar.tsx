@@ -1,5 +1,6 @@
 import { useState, useCallback } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
+import './MobileTabBar.css';
 import { cn } from '@/lib/cn';
 import { BookOpen, Compass, Home, Plus, UserCircle, type LucideIcon } from 'lucide-react';
 import { MobileCreateSheet } from '@/components/mobile/MobileCreateSheet';
@@ -43,17 +44,6 @@ export function MobileTabBar({ className, homeActions, createSlotRef }: MobileTa
   const location = useLocation();
   const navigate = useNavigate();
   const [menuOpen, setMenuOpen] = useState(false);
-  // 视觉值统一由 tokens.css 的主题契约提供；此处不再维护两套明暗分支。
-  const T = {
-    barBg: 'var(--mobile-tab-bg)',
-    barBorder: 'var(--mobile-tab-border)',
-    barHighlight: 'var(--mobile-tab-highlight)',
-    iconActive: 'var(--mobile-tab-active)',
-    iconIdle: 'var(--mobile-tab-idle)',
-    labelActive: 'var(--mobile-tab-active)',
-    labelIdle: 'var(--mobile-tab-idle)',
-  } as const;
-
   const toggleMenu = useCallback(() => {
     setMenuOpen((v) => !v);
   }, []);
@@ -66,32 +56,8 @@ export function MobileTabBar({ className, homeActions, createSlotRef }: MobileTa
     <>
       {!homeActions && <MobileCreateSheet open={menuOpen} onClose={closeMenu} />}
 
-      {/* ── Tab Bar ── */}
-      <nav
-        className={cn('fixed left-0 right-0 bottom-0 z-100', className)}
-        style={{
-          height: 'calc(var(--mobile-tab-height, 60px) + env(safe-area-inset-bottom, 0px))',
-          paddingBottom: 'env(safe-area-inset-bottom, 0px)',
-        }}
-      >
-        {/* 玻璃底座 */}
-        <div
-          className="absolute inset-0"
-          style={{
-            background: T.barBg,
-            borderTop: T.barBorder,
-            backdropFilter: 'blur(48px) saturate(200%)',
-            WebkitBackdropFilter: 'blur(48px) saturate(200%)',
-          }}
-        />
-        {/* 顶部高光线 */}
-        <div
-          className="absolute top-0 left-[12%] right-[12%] h-px"
-          style={{ background: T.barHighlight }}
-        />
-
-        {/* 5 Tabs */}
-        <div className="relative h-[var(--mobile-tab-height,60px)] flex items-stretch">
+      <nav aria-label="主导航" className={cn('mobile-dock fixed inset-x-0 bottom-0 z-100', className)}>
+        <div className="mobile-dock-rail">
           {FIXED_TABS.map((tab) => {
             const prefix = tab.matchPrefix ?? tab.path;
             const active = !tab.isCenter && (
@@ -104,10 +70,10 @@ export function MobileTabBar({ className, homeActions, createSlotRef }: MobileTa
             if (tab.isCenter) {
               /* ── 中间 "+" 按钮（展开创建抽屉） ── */
               return (
-                <div key={tab.key} ref={createSlotRef} className="mobile-create-slot flex flex-1">
+                <div key={tab.key} ref={createSlotRef} className="mobile-create-slot flex">
                   <button type="button" onClick={homeActions?.create ?? toggleMenu}
-                    aria-label="新建" aria-haspopup="dialog" className="mobile-create-trigger">
-                    <span><Icon size={21} strokeWidth={2} /></span>
+                    aria-label="新建" aria-haspopup="dialog" aria-expanded={homeActions ? undefined : menuOpen} className="mobile-create-trigger">
+                    <span><Icon size={24} strokeWidth={2.15} /></span>
                   </button>
                 </div>
               );
@@ -116,7 +82,7 @@ export function MobileTabBar({ className, homeActions, createSlotRef }: MobileTa
             /* ── 常规 Tab ── */
             return (
               <button
-                key={tab.key}
+                type="button" key={tab.key}
                 onClick={() => {
                   if (homeActions && tab.key === 'explore') return homeActions.browse();
                   // 阅读器与列表共用 pathname。重按知识库时清除详情参数，交给历史路由退出。
@@ -130,39 +96,11 @@ export function MobileTabBar({ className, homeActions, createSlotRef }: MobileTa
                   navigate(tab.path, { replace: TAB_ROOT_PATHS.has(location.pathname) });
                 }}
                 aria-current={active ? 'page' : undefined}
-                className="flex-1 flex flex-col items-center justify-center gap-[3px] active:opacity-60"
-                style={{ minHeight: 'var(--mobile-min-touch, 44px)' }}
+                className="mobile-dock-tab"
               >
-                <Icon
-                  size={21}
-                  strokeWidth={active ? 2 : 1.7}
-                  style={{
-                    color: active ? T.iconActive : T.iconIdle,
-                    transition: 'color 0.2s ease',
-                  }}
-                />
-                <span
-                  className="text-[11px] leading-[14px]"
-                  style={{
-                    fontWeight: active ? 650 : 500,
-                    color: active ? T.labelActive : T.labelIdle,
-                    transition: 'color 0.2s ease',
-                  }}
-                >
-                  {tab.label}
-                </span>
-                {/* 激活指示条 */}
-                <div
-                  className="rounded-full transition-all duration-300"
-                  style={{
-                    display: homeActions ? 'none' : undefined,
-                    width: active ? 14 : 0,
-                    height: 2.5,
-                    background: active ? T.iconActive : 'transparent',
-                    boxShadow: active ? `0 0 6px 1px ${T.iconActive}59` : 'none',
-                    opacity: active ? 1 : 0,
-                  }}
-                />
+                <Icon aria-hidden size={22} strokeWidth={active ? 2.25 : 1.85}
+                  fill="currentColor" fillOpacity={active ? 0.16 : 0} />
+                <span>{tab.label}</span>
               </button>
             );
           })}

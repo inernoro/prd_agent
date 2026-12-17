@@ -1,0 +1,52 @@
+/* 内容区和底栏共用 --mobile-tab-height，安全区只在底部另算一次。 */
+.mobile-dock {
+  height: calc(var(--mobile-tab-height) + env(safe-area-inset-bottom, 0px));
+  padding: 4px max(10px, env(safe-area-inset-right, 0px)) 0 max(10px, env(safe-area-inset-left, 0px));
+  color: var(--mobile-tab-idle);
+}
+.mobile-dock-rail {
+  display: grid;
+  grid-template-columns: 1fr 1fr 52px 1fr 1fr;
+  max-width: 480px;
+  margin-inline: auto;
+  height: 58px;
+  padding: 4px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--dialog-surface) 92%, transparent);
+  backdrop-filter: saturate(155%) blur(22px);
+  box-shadow: 0 0 0 1px var(--border-subtle), 0 4px 16px color-mix(in srgb, var(--text-primary) 8%, transparent);
+}
+.mobile-dock-tab {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: 2px;
+  min-height: 44px;
+  min-width: 0;
+  font-size: 11px;
+  line-height: 14px;
+  font-weight: 500;
+  touch-action: manipulation;
+  white-space: nowrap;
+  border-radius: 999px;
+}
+.mobile-dock-tab[aria-current] {
+  color: var(--mobile-tab-active);
+  background: var(--selection-bg);
+  font-weight: 650;
+}
+.mobile-dock :is(.mobile-dock-tab, .mobile-create-trigger):focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: -2px;
+  border-radius: 999px;
+}
+.mobile-dock-tab:active { opacity: .68; }
+@media (prefers-reduced-motion: no-preference) {
+  .mobile-dock-tab { transition: background-color 160ms ease-out, color 160ms ease-out, transform 130ms ease-out; }
+  .mobile-dock-tab:active { transform: scale(.96); }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .mobile-dock-rail { background: var(--dialog-surface); backdrop-filter: none; }
+}

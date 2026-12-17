@@ -50,7 +50,6 @@ import * as LucideIcons from 'lucide-react';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { cn } from '@/lib/cn';
-import { PA_SECRETARY_ICON, PaSecretary } from '@/lib/paSecretaryIconRegistry';
 import { glassPanel, glassMobileHeader } from '@/lib/glassStyles';
 import { useAuthStore } from '@/stores/authStore';
 import { useAgentSwitcherStore } from '@/stores/agentSwitcherStore';
@@ -69,7 +68,7 @@ import { Dialog } from '@/components/ui/Dialog';
 import { MobileDrawer } from '@/components/ui/MobileDrawer';
 import { useEntrySkinStore } from '@/stores/entrySkinStore';
 import { Moon, Sun } from 'lucide-react';
-import { MobilePageTitle, type MobileHeader } from '@/components/mobile/pageTitle';
+import { mobileTitles, MobilePageTitle, type MobileHeader } from '@/components/mobile/pageTitle';
 import { MobileCreateSlot } from '@/components/mobile/createSlot';
 import { MobileTabBar } from '@/components/ui/MobileTabBar';
 import { useMobileThemeStore, useResolvedThemeMode, type MobileThemeMode } from '@/stores/mobileThemeStore';
@@ -170,7 +169,6 @@ const iconMap: Record<string, LucideIcon> = {
   HardDrive,
   Home,
   BarChart3,
-  [PA_SECRETARY_ICON]: PaSecretary,
 };
 
 export default function AppShell() {
@@ -545,8 +543,7 @@ export default function AppShell() {
   const [pageHeader, setPageHeader] = useState<MobileHeader | null>(null);
   const mobileAppName = useMemo(() => {
     if (isHomePage) return 'MAP';
-    const own: Record<string, string> = { '/notifications': '通知', '/profile': '我的', '/pa-agent': '毒舌秘书', '/daily-post': '米多早报', '/weekly-poster': '海报工坊' };
-    return pageHeader?.title ?? activeNavItem?.label ?? own[activeKey]
+    return pageHeader?.title ?? mobileTitles[activeKey] ?? activeNavItem?.label
       ?? getLauncherCatalog({ permissions, isRoot }).find((it) => it.route.split(/[?#]/)[0] === activeKey)?.name ?? 'MAP';
   }, [isHomePage, pageHeader, activeNavItem?.label, activeKey, permissions, isRoot]);
   // 移动端沉浸阅读：DocBrowser 阅读态接管顶栏（文档标题 + 返回），铃铛/汉堡随之隐藏，
@@ -846,7 +843,7 @@ export default function AppShell() {
                       }}
                     >
                       <span style={{ color: active ? '#818cf8' : undefined }}>{it.icon}</span>
-                      <span className="text-sm">{it.label}</span>
+                      <span className="text-sm">{mobileTitles[it.key] ?? it.label}</span>
                     </button>
                   );
                 })}
@@ -1312,9 +1309,9 @@ export default function AppShell() {
             // 半透卡片/玻璃只能折射到平底色)。aurora 自身以 var(--bg-base) 收底,floor 色不变。
             background: 'transparent',
             paddingLeft: mainPadLeft,
-            // 移动端留出顶部 header 和底部 tab 栏空间
-            paddingTop: isMobile ? 'calc(var(--mobile-header-height, 48px) + env(safe-area-inset-top, 0px))' : undefined,
-            paddingBottom: isMobile ? 'calc(var(--mobile-tab-height, 60px) + env(safe-area-inset-bottom, 0px))' : undefined,
+            // 固定导航在滚动视口之外，长列表滚动时也不会透过胶囊边缘或藏在顶栏下。
+            top: isMobile ? 'calc(var(--mobile-header-height) + env(safe-area-inset-top, 0px))' : undefined,
+            height: isMobile ? 'calc(100% - var(--mobile-header-height) - var(--mobile-tab-height) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px))' : undefined,
           }}
         >
           {/*

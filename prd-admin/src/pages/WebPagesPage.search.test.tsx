@@ -78,6 +78,23 @@ function inputText(input: HTMLInputElement, value: string, isComposing = false) 
   input.dispatchEvent(new InputEvent('input', { bubbles: true, isComposing }));
 }
 
+it('手机网格只报一次数量，点多选后整张封面用于勾选，取消后恢复浏览', async () => {
+  viewport.isMobile = true;
+  localStorage.setItem(viewModePreference, 'grid');
+  await act(async () => root.render(<MemoryRouter initialEntries={['/web-pages']}><WebPagesPage /></MemoryRouter>));
+  const button = (label: string) => Array.from(host.querySelectorAll('button')).find(item => item.textContent === label)!;
+  expect(host.textContent?.match(/1 个站点/g)).toHaveLength(1);
+  expect(host.querySelector('[data-site-select]')).toBeNull();
+  expect(host.querySelector('[data-site-details-button]')).not.toBeNull();
+  expect(host.querySelector('[data-site-card-meta]')).toBeNull();
+  await act(async () => button('多选').click());
+  expect(host.querySelector('[data-site-select]')?.getAttribute('aria-pressed')).toBe('false');
+  await act(async () => host.querySelector<HTMLElement>('[data-site-card-thumbnail]')!.click());
+  expect(host.querySelector('[data-site-select]')?.getAttribute('aria-pressed')).toBe('true');
+  await act(async () => button('取消选择').click());
+  expect(host.querySelector('[data-site-select]')).toBeNull();
+});
+
 it.each([
   ['桌面网格', false, 'grid', '搜索标题、描述、标签'],
   ['桌面列表', false, 'list', '搜索标题、描述、标签'],

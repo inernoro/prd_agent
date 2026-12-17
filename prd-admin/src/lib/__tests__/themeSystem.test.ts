@@ -488,7 +488,8 @@ describe('主题系统契约', () => {
   });
 
   it('移动端导航不再在组件内复制明暗色，弱文字也必须使用可读 token', () => {
-    const mobileTabBar = fs.readFileSync(MOBILE_TAB_BAR_PATH, 'utf8');
+    const mobileTabBar = fs.readFileSync(MOBILE_TAB_BAR_PATH, 'utf8')
+      + fs.readFileSync(path.resolve(TEST_DIR, '../../components/ui/MobileTabBar.css'), 'utf8');
     const mobileFab = fs.readFileSync(MOBILE_FAB_PATH, 'utf8');
     const appStoreTokens = fs.readFileSync(APP_STORE_TOKENS_PATH, 'utf8');
     const base = fs.readFileSync(path.resolve(TEST_DIR, '../../styles/base.css'), 'utf8');
@@ -496,7 +497,8 @@ describe('主题系统契约', () => {
     expect(mobileTabBar).not.toContain('useDataTheme');
     expect(mobileTabBar).not.toContain('AS_COLOR');
     expect(mobileTabBar).not.toMatch(/#007aff|rgba\(24,\s*25,\s*28|rgba\(255,\s*255,\s*255,\s*0\.(?:3|35)\)/i);
-    expect(mobileTabBar).toContain("labelIdle: 'var(--mobile-tab-idle)'");
+    expect(mobileTabBar).toContain('color: var(--mobile-tab-idle)');
+    expect(mobileTabBar).toContain('color: var(--mobile-tab-active)');
     expect(mobileFab).toContain("'var(--mobile-fab-from)'");
     expect(mobileFab).not.toMatch(/#0A84FF|#007aff/i);
     expect(appStoreTokens).not.toMatch(/blue:\s*'#(?:0A84FF|007aff)'/i);

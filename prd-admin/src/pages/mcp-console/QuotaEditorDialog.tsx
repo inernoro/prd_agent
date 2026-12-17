@@ -155,6 +155,7 @@ export function QuotaEditorDialog({
 
   return (
     <Dialog
+      contentClassName="mcp-mobile-dialog"
       open={open}
       onOpenChange={changeOpen}
       title="客户端权限与设置"

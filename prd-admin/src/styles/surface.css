@@ -2609,9 +2609,9 @@ button.list-row:focus-visible {
 .mobile-create-trigger > span {
   display: grid;
   place-items: center;
-  width: 40px;
-  height: 34px;
-  border-radius: var(--radius-control);
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
   color: var(--button-primary-fg);
   background: var(--button-primary-bg);
 }
