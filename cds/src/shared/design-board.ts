@@ -1206,6 +1206,14 @@ function stripPortableFrameBridge(srcDoc: string): string {
     .replace(/<script\s+data-cds-portable-bridge>[\s\S]*?<\/script>/gi, '');
 }
 
+function cleanPortableFrameTitle(code: string, rawTitle: string): string {
+  const trimmed = rawTitle.trim();
+  const escaped = code.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  if (!escaped) return trimmed;
+  const stripped = trimmed.replace(new RegExp(`^${escaped}(?:\\s*[·:\\-—]\\s*|\\s+)`, 'i'), '').trim();
+  return stripped || trimmed;
+}
+
 export function toPortableDcHtml(
   board: DesignBoardEntry,
   options?: { singleFrameSelector?: string; readOnlyShare?: boolean; expiresAt?: string },
@@ -1239,6 +1247,21 @@ export function toPortableDcHtml(
     edges: effectiveEdges?.length ? effectiveEdges : undefined,
   };
   const manifestJson = JSON.stringify(toJsonCanvasDocument(scopedBoard), null, 2).replace(/<\//g, '<\\/');
+  const noteByFrameId = new Map<string, DesignBoardNote>();
+  for (const n of effectiveNotes) {
+    if (n.linkedFrameId && !noteByFrameId.has(n.linkedFrameId)) {
+      noteByFrameId.set(n.linkedFrameId, n);
+    }
+  }
+  for (const f of effectiveFrames) {
+    if (!noteByFrameId.has(f.id)) {
+      const nearby = effectiveNotes.find(
+        n => !n.linkedFrameId && Math.abs(n.x - f.x) < 120 && n.y < f.y && f.y - n.y < 320,
+      );
+      if (nearby) noteByFrameId.set(f.id, nearby);
+    }
+  }
+
   const notesHtml = effectiveNotes
     .map(note => {
       const rows = [
@@ -1249,9 +1272,9 @@ export function toPortableDcHtml(
       ]
         .filter(Boolean)
         .join('');
-      return `    <aside data-note-id="${escapeHtmlAttr(note.id)}" style="position:absolute;left:${Math.round(note.x)}px;top:${Math.round(note.y)}px;width:${Math.round(note.width)}px;padding:12px 14px;border-radius:14px;background:#faf9f5;border:1px solid rgba(28,25,23,0.18);box-shadow:0 8px 22px rgba(28,25,23,0.06);font-size:12px;line-height:1.5;color:#292524;">
-      <div style="font-weight:700;font-size:12.5px;margin-bottom:6px;color:#1c1917;">${escapeHtmlAttr(note.title)}</div>
-      <div style="display:flex;flex-direction:column;gap:4px;">${rows}</div>
+      return `    <aside data-note-id="${escapeHtmlAttr(note.id)}" class="note-card" style="position:absolute;left:${Math.round(note.x)}px;top:${Math.round(note.y)}px;width:${Math.round(note.width)}px;">
+      <div class="note-card-title">${escapeHtmlAttr(note.title)}</div>
+      <div class="note-card-rows">${rows}</div>
     </aside>`;
     })
     .join('\n');
@@ -1264,21 +1287,27 @@ export function toPortableDcHtml(
       const srcDocAttr = escapeHtmlAttr(bridgedBody);
       const isWinner = board.winnerFrameId === frame.id;
       const voteBadge = frame.votes?.length ? ` · 赞同 ${frame.votes.length}` : '';
-      const winnerBadge = isWinner
-        ? `<span style="margin-left:6px;padding:1px 7px;border-radius:6px;background:#f4f2ec;border:1px solid rgba(28,25,23,0.2);color:#1c1917;font-size:11px;">已拍板方案</span>`
-        : '';
+      const winnerBadge = isWinner ? `<span class="winner-chip">已拍板</span>` : '';
       const w = Math.round(frame.width);
       const h = Math.round(frame.height);
-      return `    <section data-artboard-id="${escapeHtmlAttr(frame.code)}" data-frame-id="${escapeHtmlAttr(frame.id)}" data-file="${escapeHtmlAttr(frame.file)}" data-title="${escapeHtmlAttr(frame.title)}" data-x="${Math.round(frame.x)}" data-y="${Math.round(frame.y)}" data-width="${w}" data-height="${h}"${frame.template ? ` data-template="${escapeHtmlAttr(frame.template)}"` : ''} style="position:absolute;left:${Math.round(frame.x)}px;top:${Math.round(frame.y)}px;width:${w}px;">
-      <header class="frame-head" data-focus-dbl="${escapeHtmlAttr(frame.id)}" style="border:1px solid ${isWinner ? '#1c1917' : 'rgba(28,25,23,0.14)'};" title="按住任意位置拖移画布；双击标题栏居中聚焦此画面">
-        <span class="frame-head-title"><strong>${escapeHtmlAttr(frame.code)}</strong> · ${escapeHtmlAttr(frame.title)}${winnerBadge}</span>
+      const isMobileShape = w <= 440 && h >= 620;
+      const radiusPx = isMobileShape ? 28 : 18;
+      const cleanTitle = cleanPortableFrameTitle(frame.code, frame.title);
+      const linkedNote = noteByFrameId.get(frame.id);
+      const notePeekBtn = linkedNote
+        ? `<button type="button" class="mini-btn" data-peek-note="${escapeHtmlAttr(linkedNote.id)}" title="查看或收起此画面的方案说明">说明</button>`
+        : '';
+      return `    <section class="${isWinner ? 'is-winner' : ''}" data-artboard-id="${escapeHtmlAttr(frame.code)}" data-frame-id="${escapeHtmlAttr(frame.id)}" data-file="${escapeHtmlAttr(frame.file)}" data-title="${escapeHtmlAttr(frame.title)}" data-x="${Math.round(frame.x)}" data-y="${Math.round(frame.y)}" data-width="${w}" data-height="${h}"${frame.template ? ` data-template="${escapeHtmlAttr(frame.template)}"` : ''} style="position:absolute;left:${Math.round(frame.x)}px;top:${Math.round(frame.y)}px;width:${w}px;">
+      <header class="frame-head" data-focus-dbl="${escapeHtmlAttr(frame.id)}" title="按住任意位置拖移画布；双击标题居中聚焦此画面">
+        <span class="frame-head-title"><span class="frame-dot"></span><span class="frame-code">${escapeHtmlAttr(frame.code)}</span><span class="frame-name">${escapeHtmlAttr(cleanTitle)}</span>${winnerBadge}</span>
         <span class="frame-head-actions">
           <span class="frame-dim">${w}x${h}${escapeHtmlAttr(voteBadge)}</span>
+          ${notePeekBtn}
           <button type="button" class="mini-btn" data-toggle-interact="${escapeHtmlAttr(frame.id)}" data-frame-code="${escapeHtmlAttr(frame.code)}" title="进入或退出画面内部按钮点击交互（也可直接双击画面）">交互</button>
           <button type="button" class="mini-btn" data-focus-btn="${escapeHtmlAttr(frame.id)}" title="平滑居中聚焦此画面">聚焦</button>
         </span>
       </header>
-      <div class="frame-viewport" style="width:${w}px;height:${h}px;border:${isWinner ? '1.5px solid #1c1917' : '1px solid rgba(28,25,23,0.18)'};">
+      <div class="frame-viewport" style="width:${w}px;height:${h}px;border-radius:${radiusPx}px;">
         <iframe sandbox="allow-scripts" referrerpolicy="no-referrer" scrolling="no" title="${escapeHtmlAttr(frame.title)}" srcdoc="${srcDocAttr}"></iframe>
         <div class="frame-shield" data-frame-shield="${escapeHtmlAttr(frame.id)}" data-frame-code="${escapeHtmlAttr(frame.code)}" title="按住任意位置丝滑拖移画布，滚轮无级缩放；双击进入画面内部点击交互"></div>
       </div>
@@ -1287,9 +1316,16 @@ export function toPortableDcHtml(
     })
     .join('\n');
 
+  const shareTooltip = options?.readOnlyShare
+    ? `免登录只读分享视图${options.expiresAt ? ` · 有效期至 ${escapeHtmlAttr(options.expiresAt.slice(0, 16).replace('T', ' '))}` : ''}`
+    : '便携离线画板 (.dc.html)';
   const shareBanner = options?.readOnlyShare
-    ? `<span style="padding:3px 9px;border-radius:99px;background:#f4f2ec;border:1px solid rgba(28,25,23,0.14);color:#44403c;font-size:12px;font-weight:600;">免登录只读分享视图${options.expiresAt ? ` · 有效期至 ${escapeHtmlAttr(options.expiresAt.slice(0, 16).replace('T', ' '))}` : ''}</span>`
-    : `<span style="padding:3px 9px;border-radius:99px;background:#f4f2ec;border:1px solid rgba(28,25,23,0.14);color:#44403c;font-size:12px;font-weight:600;">便携离线画板 (.dc.html)</span>`;
+    ? `<span class="brand-tag" title="${shareTooltip}">只读分享</span>`
+    : `<span class="brand-tag" title="${shareTooltip}">离线画板</span>`;
+  const hasNotes = effectiveNotes.length > 0;
+  const notesToggleBtn = hasNotes
+    ? `<button type="button" class="seg-btn" id="btn-notes-toggle" aria-pressed="false" title="显示或收起画布方案说明便签">说明</button><span class="cap-sep"></span>`
+    : '';
 
   return `<!doctype html>
 <html lang="zh-CN">
@@ -1303,48 +1339,76 @@ export function toPortableDcHtml(
   <title>${escapeHtmlAttr(board.id)} · ${escapeHtmlAttr(board.title)}</title>
   <style>
     *{box-sizing:border-box}
-    html,body{margin:0;width:100%;height:100%;overflow:hidden;overscroll-behavior:none;overscroll-behavior-x:none;background:#efede7;color:#1c1917;font-family:Inter,-apple-system,BlinkMacSystemFont,'PingFang SC',sans-serif}
-    #stage{position:relative;width:100%;height:100%;background-image:radial-gradient(rgba(28,25,23,0.15) 1.15px,transparent 1.15px);background-size:24px 24px;cursor:grab;overflow:hidden;touch-action:none;overscroll-behavior:none;user-select:none;-webkit-user-select:none}
+    html,body{margin:0;width:100%;height:100%;overflow:hidden;overscroll-behavior:none;overscroll-behavior-x:none;background:#f2f0ea;color:#1c1917;font-family:Inter,-apple-system,BlinkMacSystemFont,'PingFang SC',sans-serif;-webkit-font-smoothing:antialiased}
+    #stage{position:relative;width:100%;height:100%;background:#f2f0ea;cursor:grab;overflow:hidden;touch-action:none;overscroll-behavior:none;user-select:none;-webkit-user-select:none}
+    #grid-layer{position:absolute;inset:0;pointer-events:none;background-image:radial-gradient(rgba(28,25,23,0.14) 1.1px,transparent 1.1px);background-size:24px 24px;opacity:0}
     #stage.panning,#stage.panning *{cursor:grabbing!important}
     #world,#world *{user-select:none;-webkit-user-select:none;-webkit-user-drag:none}
     #world{position:absolute;left:0;top:0;transform-origin:0 0;will-change:transform;backface-visibility:hidden}
     .topbar{position:fixed;top:14px;left:16px;right:16px;z-index:20;display:flex;align-items:center;justify-content:space-between;gap:12px;pointer-events:none;user-select:none;-webkit-user-select:none}
-    .capsule{pointer-events:auto;display:inline-flex;align-items:center;gap:8px;padding:7px 12px;border-radius:999px;background:rgba(255,255,255,0.92);border:1px solid rgba(15,23,42,0.12);box-shadow:0 8px 24px rgba(15,23,42,0.08);backdrop-filter:blur(12px)}
-    .btn{border:1px solid rgba(15,23,42,0.14);background:#fff;color:#0f172a;padding:4px 10px;border-radius:999px;font-size:12px;font-weight:600;cursor:pointer;transition:background .15s ease}
-    .btn:hover{background:#f1f5f9}
-    .frame-head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:6px 10px;margin-bottom:8px;border-radius:10px;background:rgba(255,255,255,0.95);font:600 12.5px/1.4 Inter,system-ui,sans-serif;color:#1c1917}
-    .frame-head-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-    .frame-head-actions{display:inline-flex;align-items:center;gap:6px;flex:none}
-    .frame-dim{font-size:11.5px;color:#57534e;margin-right:2px}
-    .mini-btn{border:1px solid rgba(28,25,23,0.16);background:#f8f7f3;color:#44403c;padding:2px 8px;border-radius:6px;font-size:11.5px;font-weight:600;cursor:pointer;line-height:1.4}
-    .mini-btn:hover{background:#eceae3;color:#1c1917}
+    .capsule{pointer-events:auto;display:inline-flex;align-items:center;gap:8px;padding:6px 12px;border-radius:999px;background:rgba(255,255,255,0.92);border:1px solid rgba(28,25,23,0.09);box-shadow:0 8px 24px rgba(28,25,23,0.07),0 1px 2px rgba(28,25,23,0.04);backdrop-filter:blur(14px)}
+    .capsule--ctrl{gap:3px;padding:4px 6px}
+    .brand-id{font-size:13px;font-weight:700;letter-spacing:-0.01em;color:#1c1917;white-space:nowrap}
+    .brand-sep{width:1px;height:13px;background:rgba(28,25,23,0.14);flex:none}
+    .brand-title{font-size:13px;font-weight:600;color:#292524;max-width:min(44vw,460px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .brand-tag{padding:2px 8px;border-radius:999px;background:#f3f1eb;border:1px solid rgba(28,25,23,0.09);color:#57534e;font-size:11px;font-weight:600;white-space:nowrap}
+    .cap-sep{width:1px;height:14px;margin:0 3px;background:rgba(28,25,23,0.12);flex:none}
+    .seg-btn{border:0;background:transparent;color:#44403c;padding:5px 10px;border-radius:999px;font-size:12px;font-weight:600;cursor:pointer;transition:background .14s ease,color .14s ease}
+    .seg-btn:hover{background:rgba(28,25,23,0.06);color:#1c1917}
+    .seg-btn[aria-pressed="true"]{background:#ebe8e0;color:#1c1917}
+    .zoom-btn{border:0;background:rgba(28,25,23,0.045);color:#1c1917;padding:5px 10px;border-radius:999px;font:700 12px/1 'JetBrains Mono',ui-monospace,monospace;font-variant-numeric:tabular-nums;min-width:50px;text-align:center;cursor:pointer;transition:background .14s ease}
+    .zoom-btn:hover{background:rgba(28,25,23,0.09)}
+    .note-card{padding:12px 15px;border-radius:14px;background:rgba(255,255,255,0.88);border:1px solid rgba(28,25,23,0.1);box-shadow:0 12px 28px -8px rgba(28,25,23,0.08);backdrop-filter:blur(10px);font-size:12px;line-height:1.55;color:#292524;transition:opacity .18s ease,transform .18s ease}
+    .note-card-title{font-weight:700;font-size:12.5px;margin-bottom:5px;color:#1c1917}
+    .note-card-rows{display:flex;flex-direction:column;gap:3px}
+    body.notes-folded .note-card:not(.note-peek){opacity:0;pointer-events:none;transform:translateY(6px)}
+    body:not(.notes-folded) [data-peek-note]{display:none}
+    .frame-head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:0 3px;margin-bottom:10px;background:transparent;border:0;font:500 12.5px/1.4 Inter,system-ui,sans-serif;color:#57534e}
+    .frame-head-title{min-width:0;display:inline-flex;align-items:center;gap:7px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .frame-dot{width:6px;height:6px;border-radius:999px;background:#a8a29e;flex:none;transition:background .15s ease,transform .15s ease}
+    .frame-code{font:700 11.5px/1 'JetBrains Mono',ui-monospace,monospace;color:#78716c;flex:none}
+    .frame-name{color:#44403c;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;transition:color .15s ease}
+    section:hover .frame-dot{background:#1c1917;transform:scale(1.15)}
+    section:hover .frame-name{color:#1c1917}
+    section.is-winner .frame-dot{background:#16a34a}
+    section.is-interactive .frame-dot{background:#e05d26;transform:scale(1.2)}
+    section.is-interactive .frame-name{color:#1c1917;font-weight:600}
+    .winner-chip{margin-left:2px;padding:1px 7px;border-radius:999px;background:#dcfce7;color:#15803d;font-size:11px;font-weight:600;flex:none}
+    .frame-head-actions{display:inline-flex;align-items:center;gap:5px;flex:none;opacity:0;transform:translateY(1px);transition:opacity .15s ease,transform .15s ease}
+    section:hover .frame-head-actions,section.is-interactive .frame-head-actions,section.has-peek .frame-head-actions{opacity:1;transform:translateY(0)}
+    .frame-dim{font:500 11px/1 'JetBrains Mono',ui-monospace,monospace;color:#78716c;margin-right:2px}
+    .mini-btn{border:1px solid rgba(28,25,23,0.11);background:rgba(255,255,255,0.88);color:#44403c;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:600;cursor:pointer;line-height:1.4;backdrop-filter:blur(6px);transition:all .14s ease}
+    .mini-btn:hover{background:#fff;border-color:rgba(28,25,23,0.24);color:#1c1917}
     .mini-btn[data-active="true"]{background:#e05d26;border-color:#e05d26;color:#fff}
-    .frame-viewport{position:relative;border-radius:16px;overflow:hidden;background:#141416;box-shadow:0 16px 36px rgba(28,25,23,0.12)}
-    .frame-viewport iframe{width:100%;height:100%;border:0;display:block;pointer-events:none;user-select:none}
-    section.is-interactive .frame-viewport{box-shadow:0 0 0 2.5px #e05d26,0 18px 42px rgba(28,25,23,0.18)}
+    .frame-viewport{position:relative;overflow:hidden;background:#ffffff;border:0;box-shadow:0 28px 60px -14px rgba(28,25,23,0.13),0 6px 18px -4px rgba(28,25,23,0.05),0 0 0 1px rgba(28,25,23,0.075);transition:box-shadow .18s ease}
+    section:hover .frame-viewport{box-shadow:0 32px 68px -14px rgba(28,25,23,0.16),0 8px 22px -4px rgba(28,25,23,0.06),0 0 0 1px rgba(28,25,23,0.15)}
+    section.is-winner .frame-viewport{box-shadow:0 0 0 2px #1c1917,0 28px 60px -14px rgba(28,25,23,0.14)}
+    .frame-viewport iframe{width:100%;height:100%;border:0;display:block;pointer-events:none;user-select:none;background:#ffffff}
+    section.is-interactive .frame-viewport{box-shadow:0 0 0 2px #e05d26,0 32px 68px -12px rgba(28,25,23,0.18)}
     section.is-interactive .frame-viewport iframe{pointer-events:auto}
     #stage.panning .frame-viewport iframe{pointer-events:none!important}
     .frame-shield{position:absolute;inset:0;z-index:4;cursor:grab;background:transparent}
     section.is-interactive .frame-shield{display:none}
-    #interact-banner{position:fixed;top:62px;left:50%;transform:translateX(-50%);z-index:24;display:none;align-items:center;gap:8px;padding:6px 13px;border-radius:999px;background:rgba(255,255,255,0.95);color:#1c1917;border:1px solid rgba(28,25,23,0.16);font-size:12px;font-weight:600;box-shadow:0 10px 28px rgba(15,23,42,0.12);backdrop-filter:blur(12px);user-select:none;-webkit-user-select:none}
+    #interact-banner{position:fixed;top:60px;left:50%;transform:translateX(-50%);z-index:24;display:none;align-items:center;gap:8px;padding:5px 12px;border-radius:999px;background:rgba(255,255,255,0.94);color:#1c1917;border:1px solid rgba(28,25,23,0.12);font-size:12px;font-weight:600;box-shadow:0 10px 26px rgba(28,25,23,0.1);backdrop-filter:blur(12px);user-select:none;-webkit-user-select:none}
     #interact-banner.visible{display:inline-flex}
-    #interact-banner button{border:1px solid rgba(28,25,23,0.18);background:#f8f7f3;color:#1c1917;padding:2px 9px;border-radius:999px;font-size:11.5px;font-weight:600;cursor:pointer}
-    #interact-banner button:hover{background:#eceae3}
+    #interact-banner button{border:1px solid rgba(28,25,23,0.14);background:#f5f4ef;color:#1c1917;padding:2px 9px;border-radius:999px;font-size:11px;font-weight:600;cursor:pointer}
+    #interact-banner button:hover{background:#eae8e1}
   </style>
 </head>
-<body>
+<body class="${hasNotes ? 'notes-folded' : ''}">
   <div class="topbar">
     <div class="capsule">
       <svg viewBox="0 0 192 192" width="20" height="20" role="img" aria-label="CDS" style="flex:none;display:block"><image width="192" height="192" href="${cdsHoleImage}"/></svg>
-      <strong style="font-size:13.5px;">${escapeHtmlAttr(board.id)} · ${escapeHtmlAttr(board.title)}</strong>
+      <span class="brand-id">${escapeHtmlAttr(board.id)}</span>
+      <span class="brand-sep" aria-hidden="true"></span>
+      <span class="brand-title" title="${escapeHtmlAttr(board.title)}">${escapeHtmlAttr(board.title)}</span>
       ${shareBanner}
     </div>
-    <div class="capsule">
-      <span style="font-size:11.5px;color:#57534e;padding-right:4px;">按住任意位置拖移 · 双击画面进入交互</span>
-      <button type="button" class="btn" id="btn-reading">阅读视角</button>
-      <button type="button" class="btn" id="btn-fit-all">适应全部</button>
-      <button type="button" class="btn" id="btn-zoom-100">100%</button>
-      <span id="zoom-lbl" style="font-size:12px;font-weight:700;min-width:42px;text-align:center;">85%</span>
+    <div class="capsule capsule--ctrl">
+      ${notesToggleBtn}
+      <button type="button" class="seg-btn" id="btn-reading" title="舒适双屏阅读视角">阅读</button>
+      <button type="button" class="seg-btn" id="btn-fit-all" title="完整鸟瞰全部画面">全览</button>
+      <button type="button" class="zoom-btn" id="btn-zoom-100" title="点击恢复 100% 原始比例"><span id="zoom-lbl">85%</span></button>
     </div>
   </div>
   <div id="interact-banner" role="status">
@@ -1352,6 +1416,7 @@ export function toPortableDcHtml(
     <button type="button" id="btn-exit-interact">退出交互 (Esc)</button>
   </div>
   <div id="stage">
+    <div id="grid-layer" aria-hidden="true"></div>
     <div id="world">
 ${notesHtml}
 ${framesHtml}
@@ -1360,12 +1425,13 @@ ${framesHtml}
   <script type="application/json" id="json-canvas-manifest">${manifestJson}</script>
   <script>
     (function(){
-      var stage=document.getElementById('stage'),world=document.getElementById('world'),lbl=document.getElementById('zoom-lbl');
+      var stage=document.getElementById('stage'),gridLayer=document.getElementById('grid-layer'),world=document.getElementById('world'),lbl=document.getElementById('zoom-lbl');
       var banner=document.getElementById('interact-banner'),bannerTxt=document.getElementById('interact-banner-text');
-      var panX=48,panY=76,zoom=0.82,drag=null,applyRaf=0,animRaf=0,inertiaRaf=0,lastGridStep=0;
+      var panX=48,panY=76,zoom=0.82,drag=null,applyRaf=0,animRaf=0,inertiaRaf=0,lastGridStep=0,lastGridOp=-1;
       var userMoved=false,spaceHeld=false,activeFrameId=null;
       var reducedMotion=Boolean(window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches);
 
+      function notesVisible(){return !document.body.classList.contains('notes-folded');}
       function clearSelection(){
         try{var s=window.getSelection&&window.getSelection();if(s&&s.rangeCount)s.removeAllRanges();}catch(_){}
       }
@@ -1375,10 +1441,17 @@ ${framesHtml}
       function flushApply(){
         applyRaf=0;
         world.style.transform='translate3d('+panX.toFixed(2)+'px,'+panY.toFixed(2)+'px,0) scale('+zoom.toFixed(5)+')';
-        var step=computeStep(zoom);
-        if(step!==lastGridStep){lastGridStep=step;stage.style.backgroundSize=step+'px '+step+'px';}
-        var mx=((panX%step)+step)%step,my=((panY%step)+step)%step;
-        stage.style.backgroundPosition=mx.toFixed(2)+'px '+my.toFixed(2)+'px';
+        if(gridLayer){
+          var op=zoom<=0.88?0:Math.min(1,(zoom-0.88)/0.5);
+          var opRound=Math.round(op*100)/100;
+          if(opRound!==lastGridOp){lastGridOp=opRound;gridLayer.style.opacity=String(opRound);}
+          if(opRound>0){
+            var step=computeStep(zoom);
+            if(step!==lastGridStep){lastGridStep=step;gridLayer.style.backgroundSize=step+'px '+step+'px';}
+            var mx=((panX%step)+step)%step,my=((panY%step)+step)%step;
+            gridLayer.style.backgroundPosition=mx.toFixed(2)+'px '+my.toFixed(2)+'px';
+          }
+        }
         if(lbl)lbl.textContent=Math.round(zoom*100)+'%';
       }
       function scheduleApply(){if(!applyRaf)applyRaf=requestAnimationFrame(flushApply);}
@@ -1447,7 +1520,8 @@ ${framesHtml}
       }
 
       window.fitAll=function(immediate){
-        var nodes=Array.prototype.slice.call(world.querySelectorAll('section[data-artboard-id],aside[data-note-id]'));
+        var sel=notesVisible()?'section[data-artboard-id],aside[data-note-id]':'section[data-artboard-id]';
+        var nodes=Array.prototype.slice.call(world.querySelectorAll(sel));
         fitNodes(nodes,1.04,immediate);
       };
 
@@ -1461,6 +1535,7 @@ ${framesHtml}
         });
         var hasWide=secs.some(function(s){return (s.offsetWidth||0)>=720;});
         var slice=secs.slice(0,hasWide?Math.min(2,secs.length):Math.min(4,secs.length));
+        if(!notesVisible()){fitNodes(slice,1.0,immediate);return;}
         var minX=1e9,maxX=-1e9;
         slice.forEach(function(s){
           var x=parseFloat(s.style.left)||0,w=s.offsetWidth||375;
@@ -1474,14 +1549,15 @@ ${framesHtml}
       };
 
       function cssEsc(s){return window.CSS&&CSS.escape?CSS.escape(s):String(s).split('"').join('');}
-      function focusFrameById(fid){
+      function focusFrameById(fid,forceNote){
         var sec=world.querySelector('section[data-frame-id="'+cssEsc(fid)+'"]');
         if(!sec)return;
         userMoved=true;
+        if(!notesVisible()&&!forceNote){fitNodes([sec],1.02,false);return;}
         var fx=parseFloat(sec.style.left)||0;
         var notes=Array.prototype.slice.call(world.querySelectorAll('aside[data-note-id]')).filter(function(n){
           var nx=parseFloat(n.style.left)||0;
-          return Math.abs(nx-fx)<80;
+          return Math.abs(nx-fx)<120;
         });
         fitNodes([sec].concat(notes),1.02,false);
       }
@@ -1492,6 +1568,23 @@ ${framesHtml}
       world.addEventListener('click',function(e){
         var t=e.target;
         if(!(t instanceof Element))return;
+        var peekBtn=t.closest('[data-peek-note]');
+        if(peekBtn){
+          e.stopPropagation();
+          var nid=peekBtn.getAttribute('data-peek-note');
+          var noteEl=world.querySelector('aside[data-note-id="'+cssEsc(nid)+'"]');
+          var secEl=peekBtn.closest('section[data-frame-id]');
+          if(noteEl){
+            var on=!noteEl.classList.contains('note-peek');
+            noteEl.classList.toggle('note-peek',on);
+            peekBtn.setAttribute('data-active',on?'true':'false');
+            if(secEl){
+              secEl.classList.toggle('has-peek',on);
+              if(on)focusFrameById(secEl.getAttribute('data-frame-id'),true);
+            }
+          }
+          return;
+        }
         var intBtn=t.closest('[data-toggle-interact]');
         if(intBtn){
           e.stopPropagation();
@@ -1717,10 +1810,21 @@ ${framesHtml}
         }
       });
 
+      var btnNotes=document.getElementById('btn-notes-toggle');
       var btnReading=document.getElementById('btn-reading');
       var btnFit=document.getElementById('btn-fit-all');
       var btn100=document.getElementById('btn-zoom-100');
       var btnExitInt=document.getElementById('btn-exit-interact');
+      if(btnNotes)btnNotes.addEventListener('click',function(){
+        var folded=document.body.classList.toggle('notes-folded');
+        btnNotes.setAttribute('aria-pressed',folded?'false':'true');
+        if(folded){
+          world.querySelectorAll('.note-peek').forEach(function(n){n.classList.remove('note-peek');});
+          world.querySelectorAll('[data-peek-note]').forEach(function(b){b.setAttribute('data-active','false');});
+          world.querySelectorAll('section.has-peek').forEach(function(s){s.classList.remove('has-peek');});
+        }
+        window.fitAll(false);
+      });
       if(btnReading)btnReading.addEventListener('click',function(){userMoved=true;window.fitReading(false);});
       if(btnFit)btnFit.addEventListener('click',function(){userMoved=false;window.fitAll(false);});
       if(btn100)btn100.addEventListener('click',function(){window.setZoom(1,false);});
