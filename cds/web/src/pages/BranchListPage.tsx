@@ -4847,17 +4847,22 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
     const setActiveSearchValue = isRail ? setGridFilterQuery : setManualBranchName;
     const hasFilterValue = Boolean(activeSearchValue);
     const railTrim = isRail ? gridFilterQuery.trim() : '';
+    const railLower = railTrim.toLowerCase();
     const isRailFilterSyntax = railTrim.startsWith(':') || railTrim.startsWith('#');
-    const railExactTracked = railTrim
+    const railExactUntrackedRemote = Boolean(railTrim) && !trackedByName.has(railTrim) && remote.branches.some((r) => r.name === railTrim);
+    const railMatchedTracked = railTrim && !railExactUntrackedRemote
       ? (
           trackedByName.get(railTrim)
-          || branches.find((b) => b.id === railTrim)
-          || branches.find((b) => b.commitSha && b.commitSha.toLowerCase().startsWith(railTrim.toLowerCase()) && railTrim.length >= 7)
+          || sortedBranches.find((b) => b.branch.toLowerCase() === railLower || b.id.toLowerCase() === railLower)
+          || branches.find((b) => b.branch.toLowerCase() === railLower || b.id.toLowerCase() === railLower)
+          || sortedBranches.find((b) => (
+            railLower.length >= 7
+            && [b.commitSha, b.runningCommitSha, b.targetCommitSha].some((sha) => Boolean(sha && sha.toLowerCase().startsWith(railLower)))
+          ))
+          || sortedBranches[0]
         )
       : undefined;
-    const railExactRemote = railTrim ? remote.branches.some((r) => r.name === railTrim) : false;
-    const railCommitLike = /^[0-9a-f]{7,40}$/i.test(railTrim);
-    const canCreateFromRail = Boolean(railTrim) && !isRailFilterSyntax && Boolean(railExactTracked || railExactRemote || railCommitLike || sortedBranches.length === 0);
+    const canCreateFromRail = Boolean(railTrim) && !isRailFilterSyntax && (railExactUntrackedRemote || !railMatchedTracked);
     return (
       <div
         ref={branchSearchRef}
@@ -4876,8 +4881,11 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
             if (isRail) {
               if (!railTrim) return;
               setBranchSearchOpen(false);
-              if (!canCreateFromRail && sortedBranches.length > 0) {
-                openBranchDetail(sortedBranches[0].id);
+              if (!canCreateFromRail && railMatchedTracked) {
+                openBranchDetail(railMatchedTracked.id);
+                if (!sortedBranches.some((b) => b.id === railMatchedTracked.id)) {
+                  focusBranchCard(railMatchedTracked.id);
+                }
                 return;
               }
               if (canCreateFromRail) {
@@ -4978,10 +4986,10 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
               type="submit"
               size="sm"
               className="h-7 shrink-0 px-2"
-              disabled={isRail ? (!canCreateFromRail && sortedBranches.length === 0) : !activeSearchValue.trim()}
+              disabled={isRail ? (!canCreateFromRail && !railMatchedTracked) : !activeSearchValue.trim()}
             >
               <ExternalLink />
-              {isRail && !canCreateFromRail && sortedBranches.length > 0 ? '定位' : (canOpenPreview ? '预览' : '添加分支')}
+              {isRail && !canCreateFromRail && railMatchedTracked ? '定位' : (canOpenPreview ? '预览' : '添加分支')}
             </Button>
             <PaletteHint inlineSearch={searchGlobally} />
           </div>
