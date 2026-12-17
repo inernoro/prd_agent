@@ -45,7 +45,7 @@ describe('identity-only authority', () => {
     const hash = (value: string) => createHash('sha256').update(value).digest('hex');
     const key = { id: 'agent', hash: hash('cdsp_p_test'), scope: 'rw', createdAt: new Date().toISOString(), revokedAt: '' };
     const snapshot = () => StateService.identityView({
-      projects: [{ id: 'p', agentKeys: [{ ...key }] } as Project, { id: 'a' } as Project],
+      projects: [{ id: 'p', agentKeyCollaboration: true, agentKeys: [{ ...key, projectAccess: 'rw' }] } as Project, { id: 'a' } as Project],
       globalAgentKeys: [{ id: 'limited', hash: hash('cdsg_test'), scope: 'rw', label: 'limited', createdAt: key.createdAt,
         access: { canCreateProjects: false, projects: ['a'] } }],
     });
