@@ -307,23 +307,14 @@ export function RelationCard({
   );
   // 加载 / 失败态用同一副骨架，卡片高度不跳（微调 3）。
   // 加载态抽成 RelationCardSkeleton：抽屉整体的加载骨架也用它，两个阶段一个轮廓。
-  if (state.status === 'loading') {
-    const canReuseSettledHeight = Boolean(
-      settledHeightRemRef.current
-      && (expectedServiceCount === undefined || (
-        expectedServiceCount > 0
-        && Math.abs((settledServiceCountRef.current ?? expectedServiceCount) - expectedServiceCount) <= 2
-      )),
-    );
-    return (
-      <RelationCardSkeleton
-        variant={variant}
-        expectedServiceCount={expectedServiceCount}
-        expectedSubdomainCount={expectedSubdomainCount}
-        minHeightRem={canReuseSettledHeight ? settledHeightRemRef.current : undefined}
-      />
-    );
-  }
+  const canReuseSettledHeight = Boolean(
+    settledHeightRemRef.current
+    && (expectedServiceCount === undefined || (
+      expectedServiceCount > 0
+      && Math.abs((settledServiceCountRef.current ?? expectedServiceCount) - expectedServiceCount) <= 2
+    )),
+  );
+  if (state.status === 'loading') return <RelationCardSkeleton variant={variant} expectedServiceCount={expectedServiceCount} expectedSubdomainCount={expectedSubdomainCount} minHeightRem={canReuseSettledHeight ? settledHeightRemRef.current : undefined} />;
   if (state.status === 'error') {
     return shell('border-destructive/50', (
       <>
