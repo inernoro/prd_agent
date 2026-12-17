@@ -1144,6 +1144,7 @@ function buildApiLabelIndex() {
     'POST /releases/targets/:id/governance/enable': '启用发布审批',
     'POST /releases/targets/:id/conflict-check': '核验真实冲突',
     'POST /releases/targets/:id/authorizations': '申请发布批准',
+    'POST /releases/authorizations/:id/recheck': '复核发布主干',
     'POST /releases/authorizations/:id/approve': '批准发布申请',
     'POST /releases/authorizations/:id/reject': '拒绝发布申请',
     'POST /releases/authorizations/:id/revoke': '撤销发布批准',

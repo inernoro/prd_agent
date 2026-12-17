@@ -42,6 +42,8 @@ export interface ReleaseAuthorization {
   decidedBy?: string;
   decidedAt?: string;
   decisionReason?: string;
+  /** 申请依据 mainSha 保留原值。只有人工确认过复核范围的单次发布才有此记录。 */
+  mainReview?: { mainSha: string; checkedAt: string; allowUnrelatedAdvance: true };
   consumedBy?: string;
   decisions?: Array<{ action: 'approved' | 'rejected' | 'revoked'; by: string; at: string; reason: string }>;
   conflictCheck: ReleaseConflictCheck;
@@ -51,7 +53,7 @@ export interface ReleaseAuthorization {
 export interface ReleaseApprovalDetail {
   authorization: Pick<ReleaseAuthorization, 'id' | 'projectId' | 'targetId' | 'branchId' | 'branchName' | 'kind' | 'action'
     | 'rollbackReleaseId' | 'deploymentVersionId' | 'candidateSha' | 'mainSha' | 'allowedPaths' | 'requestedBy' | 'scheduledJobId' | 'productionHotfix'
-    | 'reason' | 'expiresAt' | 'status' | 'decidedBy' | 'decidedAt' | 'decisionReason' | 'consumedBy' | 'decisions'>;
+    | 'reason' | 'expiresAt' | 'status' | 'decidedBy' | 'decidedAt' | 'decisionReason' | 'consumedBy' | 'decisions' | 'mainReview'>;
   target: { name: string; environment?: string };
   viewer: { applicant: boolean; mayReview: boolean; mayReapply: boolean };
 }
