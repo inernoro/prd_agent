@@ -84,6 +84,8 @@ internal static class QuickCreationBrowserPlayback
             .Replace("__MAP_FILM_DATA__", data, StringComparison.Ordinal);
     }
 
+    internal static string CaptureShell(string? cover, bool useSelectedCover) => PlayerShell(cover, true, useSelectedCover, false);
+
     private static string PlayerShell(string? cover, bool captureOnly, bool useSelectedCover, bool suppressCaptionOverlay)
     {
         var coverAttribute = cover?.StartsWith("data:image/webp;base64,", StringComparison.Ordinal) == true
@@ -127,7 +129,7 @@ internal static class QuickCreationBrowserPlayback
     // 保存页中的 srcdoc 已经完成 HTML 转义。仅替换外壳，直接引用原来的数据段。
     // 避免大成片重复做 UTF-16 解码、JSON 解析、双音轨序列化和整页 HTML 编码。
     internal static ReadOnlyMemory<byte>[] HostedPreviewParts(ReadOnlyMemory<byte> html,
-        string? cover, bool suppressCaptionOverlay, bool useSelectedCover)
+        string? cover, bool suppressCaptionOverlay, bool useSelectedCover, string? filmAudio = null)
     {
         var prefix = Encoding.UTF8.GetBytes(HostedPlayerFramePrefix);
         var frame = html.Span.IndexOf(prefix);
@@ -153,9 +155,35 @@ internal static class QuickCreationBrowserPlayback
         var shell = PlayerShell(cover, false, useSelectedCover, suppressCaptionOverlay);
         const string slot = "__MAP_FILM_DATA__";
         var split = shell.IndexOf(slot, StringComparison.Ordinal);
-        return [html[..start], Encoding.UTF8.GetBytes(HtmlEncoder.Default.Encode(shell[..split])),
-            data, Encoding.UTF8.GetBytes(HtmlEncoder.Default.Encode(shell[(split + slot.Length)..])),
-            html[(start + end)..]];
+        var first = Encoding.UTF8.GetBytes(HtmlEncoder.Default.Encode(shell[..split]));
+        var last = Encoding.UTF8.GetBytes(HtmlEncoder.Default.Encode(shell[(split + slot.Length)..]));
+        // 只有播放器主动声明可用编码才裁掉另一条音轨。源文件、下载、导出和旧客户端均保留双轨。
+        // 在转义后的字节上切片，不解析整片或重新分配大型字符串。不认识的旧格式原样保留。
+        if (filmAudio is "aac" or "opus"
+            && TryAudioRange(data.Span, "&quot;aac&quot;:&quot;"u8, out var aac)
+            && TryAudioRange(data.Span, "&quot;opus&quot;:&quot;"u8, out var opus))
+        {
+            var omit = filmAudio == "aac" ? opus : aac;
+            // 只对识别出的成片沙箱开放委托。外层只有用户主动点播才传递播放权限和一次播放指令。
+            var inner = Encoding.UTF8.GetBytes(HostedPlayerFramePrefix.Replace(" srcdoc=", " allow=\"autoplay *\" srcdoc=", StringComparison.Ordinal));
+            return [html[..frame], inner, first, data[..omit.Start], data[omit.End..], last, html[(start + end)..]];
+        }
+        return [html[..start], first, data, last, html[(start + end)..]];
+    }
+
+    private static bool TryAudioRange(ReadOnlySpan<byte> data, ReadOnlySpan<byte> key, out Range value)
+    {
+        value = default;
+        var index = data.IndexOf(key);
+        if (index < 1 || data[index - 1] != '{' && data[index - 1] != ',') return false;
+        var start = index + key.Length;
+        var length = data[start..].IndexOf("&quot;"u8);
+        if (length < 1) return false;
+        var end = start + length;
+        var tail = data[(end + "&quot;"u8.Length)..];
+        if (tail.IsEmpty || tail[0] != ',' && tail[0] != '}' || tail.IndexOf(key) >= 0) return false;
+        value = start..end;
+        return true;
     }
 
     // 仍返回标准 data.html。整页交给 JSON 序列化器会再申请数倍于音轨的连续缓冲区。
@@ -201,12 +229,69 @@ internal static class QuickCreationBrowserPlayback
 
     internal static byte[] BuildHostedHtml(string title, byte[] bundle)
     {
-        var shell = RenderSandbox(bundle);
-        // 发布包只有沙箱外壳入口，避免同源直接访问画面模块入口。
-        var index = "<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
+        // 编码后的 HTML 只保留一份。避免 24 MB 的播放包在字符串替换时生成多个双字节副本。
+        var shell = PlayerShell(null, false, false, false).Split("__MAP_FILM_DATA__", StringSplitOptions.None);
+        var before = Encoding.UTF8.GetBytes("<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
             + $"<title>{HtmlEncoder.Default.Encode(title)}</title><style>html,body,iframe{{margin:0;width:100%;height:100%;border:0;background:#131416}}</style></head>"
-            + $"<body>{HostedPlayerFramePrefix}{HtmlEncoder.Default.Encode(shell)}\" allowfullscreen></iframe></body></html>";
-        return Encoding.UTF8.GetBytes(index);
+            + $"<body>{HostedPlayerFramePrefix}{HtmlEncoder.Default.Encode(shell[0])}");
+        var after = Encoding.UTF8.GetBytes(HtmlEncoder.Default.Encode(shell[1]) + "\" allowfullscreen></iframe></body></html>");
+        return Compose(before, bundle, after, hosted: true);
+    }
+
+    internal static byte[] PlaybackHtml(byte[] bundle, string? cover, bool selected)
+    {
+        var shell = PlayerShell(cover, false, selected, false).Split("__MAP_FILM_DATA__", StringSplitOptions.None);
+        return Compose(Encoding.UTF8.GetBytes(shell[0]), bundle, Encoding.UTF8.GetBytes(shell[1]), hosted: false);
+    }
+
+    private static byte[] Compose(byte[] prefix, byte[] bundle, byte[] suffix, bool hosted)
+    {
+        // 只压缩 JSON 字符串之外的空白，原始 Base64 片段不转成 UTF-16。
+        var data = new byte[bundle.Length];
+        var reader = new Utf8JsonReader(bundle);
+        var length = 0;
+        while (reader.Read())
+        {
+            var start = checked((int)reader.TokenStartIndex);
+            if (reader.TokenType != JsonTokenType.EndArray && reader.TokenType != JsonTokenType.EndObject &&
+                length > 0 && data[length - 1] is not ((byte)'{' or (byte)'[' or (byte)':'))
+                data[length++] = (byte)',';
+            int count = reader.TokenType == JsonTokenType.PropertyName
+                ? checked(reader.ValueSpan.Length + 2) : checked((int)reader.BytesConsumed - start);
+            bundle.AsSpan(start, count).CopyTo(data.AsSpan(length));
+            length += count;
+            if (reader.TokenType == JsonTokenType.PropertyName) data[length++] = (byte)':';
+        }
+        var escaped = new byte[checked(length + data.AsSpan(0, length).Count((byte)'<') * 5)];
+        int pos = 0;
+        foreach (var value in data.AsSpan(0, length))
+        {
+            if (value == '<') { "\\u003c"u8.CopyTo(escaped.AsSpan(pos)); pos += 6; }
+            else escaped[pos++] = value;
+        }
+        var size = hosted ? EncodeHosted(escaped, null, 0) : pos;
+        var html = new byte[checked(prefix.Length + size + suffix.Length)];
+        prefix.CopyTo(html, 0);
+        if (hosted) EncodeHosted(escaped, html, prefix.Length);
+        else escaped.CopyTo(html, prefix.Length);
+        suffix.CopyTo(html, prefix.Length + size);
+        return html;
+    }
+
+    private static int EncodeHosted(ReadOnlySpan<byte> source, byte[]? output, int offset)
+    {
+        Span<byte> scratch = stackalloc byte[4096];
+        var total = 0;
+        while (!source.IsEmpty)
+        {
+            var status = HtmlEncoder.Default.EncodeUtf8(source, output == null ? scratch : output.AsSpan(offset + total),
+                out var consumed, out var written);
+            if (consumed == 0 || status is not (System.Buffers.OperationStatus.Done or System.Buffers.OperationStatus.DestinationTooSmall))
+                throw new InvalidDataException("影片编码异常");
+            source = source[consumed..];
+            total = checked(total + written);
+        }
+        return total;
     }
 
     private const string Sandbox = """
@@ -409,6 +494,10 @@ internal static class QuickCreationBrowserPlayback
         let frames=Promise.resolve();
         window.addEventListener('message',event=>{
           const req=event.data;
+          if(req?.type==='map-film-play'&&event.source===parent.parent&&parent!==parent.parent){
+            if(!asked&&!started&&audio.paused)void togglePlayback();
+            return;
+          }
           if(event.source!==parent||!req||req.type!=='map-film-frame'||typeof req.id!=='string'||!Number.isFinite(req.time))return;
           const reply=(msg,transfer=[])=>parent.postMessage({id:req.id,...msg},'*',transfer);
           asked=true;audio.pause();cancelAnimationFrame(raf);updateControls();
