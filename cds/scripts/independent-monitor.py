@@ -8,6 +8,7 @@ import json
 import math
 import os
 from pathlib import Path
+import sys
 import time
 import urllib.request
 import urllib.parse
@@ -15,6 +16,10 @@ import uuid
 
 
 CATALOG = json.loads((Path(__file__).resolve().parents[1] / 'src/shared/notification-templates.json').read_text(encoding='utf-8'))
+
+# 备用机的 192 MiB 服务约 45 分钟触顶。只在完成整轮并保存状态后换进程，
+# 让解释器及网络库持有的内存一并释放，避免在发送中途被内核终止。
+WORKER_LIFETIME_SECONDS = 600
 
 def iso(now):
     return dt.datetime.fromtimestamp(now, dt.timezone.utc).isoformat()
@@ -190,9 +195,26 @@ def publish(config, snapshot):
                       ACL='public-read', ContentType='application/json; charset=utf-8', CacheControl='no-store')
 
 
+def reconcile_alert(config, state, dispatcher):
+    # 上一轮发送可能已经成功，但下一次检查已恢复正常，不会再调用告警发送逻辑。
+    pending = state.get('pending') or {}
+    event = state.get('incident') or {}
+    transition = pending.get('transition')
+    if dispatcher is None or transition not in ('down', 'escalated') or not (config.get('bark') or {}).get('key'):
+        return
+    if not event.get('id') or event['id'] != state.get('notificationIncidentId'):
+        return
+    sent_at = dispatcher.accepted_at({'bark': config['bark']}, 'platform:' + event['id'] + ':' + transition)
+    if sent_at is not None:
+        delivery = {'at': iso(sent_at), 'incidentId': event['id'], 'transition': transition, 'accepted': True}
+        state['deliveries'] = [delivery, *state.get('deliveries', [])][:200]
+        state.pop('pending', None)
+
+
 def tick(config, state, now, dispatcher=None, persist=lambda: None):
     observation = inspect(config, now)
     observation['failureThreshold'] = config.get('failureThreshold', 3)
+    reconcile_alert(config, state, dispatcher)
     transition = advance(state, observation, now)
     event = state.get('incident')
     eligible = observation.get('notifyEligible', True)
@@ -224,8 +246,33 @@ def main():
     if config_path.stat().st_mode & 0o077:
         raise SystemExit('配置文件必须仅服务账号可读（0600）')
     import fcntl
-    lock = config_path.with_name('monitor.lock').open('w')
-    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    with config_path.with_name('monitor.lock').open('w') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if args.once or sys.platform != 'linux':
+            run_monitor(config_path, once=args.once)
+            return
+        supervise(config_path)
+
+
+def supervise(config_path):
+    # systemd 主进程只持有锁。它不启动线程、不加载发送队列或 SDK。
+    # fork 继承同一个锁，异常退出交给原有的 systemd 重启策略处理。
+    import multiprocessing
+    ctx = multiprocessing.get_context('fork')
+    while True:
+        child = ctx.Process(target=run_monitor, args=(config_path,), kwargs={'bounded': True})
+        child.start()
+        child.join()
+        status = child.exitcode
+        child.close()
+        if status != 0:
+            raise SystemExit(f'监控工作进程意外退出（{status}）')
+
+
+def run_monitor(config_path, *, once=False, bounded=False):
+    if config_path.stat().st_mode & 0o077:
+        raise SystemExit('配置文件必须仅服务账号可读（0600）')
+    deadline = time.monotonic() + WORKER_LIFETIME_SECONDS
     config = json.loads(config_path.read_text(encoding='utf-8'))
     path = config_path.with_name('state.json')
     state = json.loads(path.read_text(encoding='utf-8')) if path.exists() else {}
@@ -242,7 +289,7 @@ def main():
     if cached_channels and relay_state.get('enabled'):
         config['bark'] = cached_channels[0].get('bark', {})
         config['publicUrl'] = cached_channels[0].get('incidentPageUrl') or config['publicUrl']
-    last_inspect = 0
+    last_inspect = state.get('lastPublishedAt', 0) if bounded else 0
     while True:
         started = time.time()
         try:
@@ -261,9 +308,10 @@ def main():
                     print(json.dumps({'at': iso(started), 'result': 'relay-sync-unavailable'}), flush=True)
                 relay.process(relay_state, started, lambda: relay.save(relay_path, relay_state),
                     dispatcher=dispatcher, platform_incident=state.get('incident') if any(d.get('accepted') and d.get('incidentId') == (state.get('incident') or {}).get('id') for d in state.get('deliveries', [])) else None)
-            if started - last_inspect >= config.get('intervalSeconds', 60):
+            if started < last_inspect or started - last_inspect >= config.get('intervalSeconds', 60):
                 tick(config, state, started, dispatcher, lambda: relay.save(path, state))
                 last_inspect = started
+                state['lastPublishedAt'] = started
             dispatcher.flush(started)
             print(json.dumps({'at': iso(started), 'result': 'published', 'incident': bool(state.get('incident'))}), flush=True)
         except Exception as error:
@@ -274,9 +322,11 @@ def main():
             with os.fdopen(fd, 'w') as stream:
                 json.dump(state, stream)
             os.replace(tmp, path)
-        if args.once:
+        if once:
             break
         time.sleep(max(1, 10 - (time.time() - started)))
+        if bounded and time.monotonic() >= deadline:
+            return
 
 
 if __name__ == '__main__':
