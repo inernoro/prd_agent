@@ -1,7 +1,7 @@
 /* CDS 设计 · 自由画板与设计稿同库混排双主题样式
  * 色彩准则：对齐 CDS 原生暖纸中性体系与 Claude Design 无色安静画板宿主——
  * 宿主外壳退为暖石白 / 石墨灰中性色，不设独立电光紫或高饱和标签色，把色彩完整留给沙箱内的业务作品。 */
-:is(.dw-workspace, .dw-surface, .dw-board-dialog, .db-present-theater, .db-embed-shell, .cds-topbar) {
+:is(.dw-workspace, .dw-surface, .dw-board-dialog, .db-present-theater, .db-embed-shell, .db-board-root--fullscreen, .cds-topbar) {
   --db-canvas-bg: #efede7;
   --db-canvas-dot: rgba(28, 25, 23, 0.14);
   --db-glass-float: rgba(255, 255, 255, 0.94);
@@ -27,7 +27,7 @@
   --db-frame-shadow: 0 12px 26px rgba(28, 25, 23, 0.11);
 }
 
-[data-theme='dark'] :is(.dw-workspace, .dw-surface, .dw-board-dialog, .db-present-theater, .db-embed-shell, .cds-topbar) {
+[data-theme='dark'] :is(.dw-workspace, .dw-surface, .dw-board-dialog, .db-present-theater, .db-embed-shell, .db-board-root--fullscreen, .cds-topbar) {
   --db-canvas-bg: #121316;
   --db-canvas-dot: rgba(255, 255, 255, 0.11);
   --db-glass-float: rgba(24, 25, 30, 0.92);
@@ -280,6 +280,48 @@ main.cds-main {
   gap: 0;
 }
 
+.cds-main:has(> .dw-board-workspace) {
+  overflow: hidden;
+}
+
+.db-board-root--fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 46;
+  width: 100vw;
+  height: 100dvh;
+  margin: 0 !important;
+  overflow: hidden;
+  background: var(--db-canvas-bg);
+  color: var(--db-ink);
+}
+
+.db-canvas-topbar {
+  flex: none;
+  min-height: 38px;
+  padding: 4px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: var(--db-glass-float);
+  border-bottom: 1px solid var(--db-line);
+  overflow-x: auto;
+  scrollbar-width: none;
+  z-index: 15;
+}
+
+.db-canvas-topbar::-webkit-scrollbar {
+  display: none;
+}
+
+.db-canvas-topbar-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
 .db-embed-shell {
   position: fixed;
   inset: 0;
@@ -365,15 +407,15 @@ main.cds-main {
 
 .db-float-bottom-row {
   position: absolute;
-  bottom: 14px;
-  left: 16px;
-  right: 16px;
+  bottom: 10px;
+  left: 12px;
+  right: 12px;
   z-index: 20;
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: flex-end;
   justify-content: center;
-  gap: 10px;
+  gap: 8px;
   pointer-events: none;
 }
 
@@ -485,20 +527,20 @@ main.cds-main {
   will-change: transform;
 }
 
-/* Claude-Design-Style Canvas Editorial Board Title Anchor */
+/* Claude-Design-Style Compact Canvas Editorial Board Title Anchor */
 .db-board-editorial-head {
   position: absolute;
   display: flex;
-  align-items: flex-start;
-  gap: 16px;
+  align-items: center;
+  gap: 10px;
   pointer-events: none;
   z-index: 4;
 }
 
 .db-board-editorial-mark {
-  width: 34px;
-  height: 34px;
-  border-radius: 10px;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
   background: var(--db-card-bg);
   border: 1px solid var(--db-line-strong);
   box-shadow: var(--db-float-shadow);
@@ -509,40 +551,45 @@ main.cds-main {
 }
 
 .db-brand-gem {
-  width: 22px;
-  height: 22px;
-  display: block;
-  flex: none;
-}
-
-.db-brand-gem--sm {
   width: 18px;
   height: 18px;
   display: block;
   flex: none;
 }
 
+.db-brand-gem--sm {
+  width: 16px;
+  height: 16px;
+  display: block;
+  flex: none;
+}
+
 .db-board-editorial-copy {
   display: flex;
-  flex-direction: column;
-  gap: 4px;
+  align-items: baseline;
+  gap: 10px;
   min-width: 0;
+  overflow: hidden;
 }
 
 .db-board-editorial-title {
   margin: 0;
-  font-size: 20px;
+  font-size: 16px;
   font-weight: 700;
-  letter-spacing: -0.02em;
-  line-height: 1.3;
+  letter-spacing: -0.015em;
+  line-height: 1.25;
   color: var(--db-ink);
+  white-space: nowrap;
 }
 
 .db-board-editorial-sub {
   margin: 0;
-  font-size: 13.5px;
-  line-height: 1.5;
+  font-size: 12.5px;
+  line-height: 1.35;
   color: var(--db-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .db-snap-line {

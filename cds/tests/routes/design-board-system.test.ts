@@ -1,8 +1,10 @@
 import { once } from 'node:events';
+import { execFile, spawnSync } from 'node:child_process';
+import { promisify } from 'node:util';
 import { createHash, randomUUID } from 'node:crypto';
 import { deflateRawSync, deflateSync } from 'node:zlib';
 import { createRequire } from 'node:module';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import type { Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -764,6 +766,9 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
       ),
     );
     expect(canvasHtml).toContain('sandbox="allow-scripts"');
+    expect(canvasHtml).toContain('data-testid="board-canvas-topbar"');
+    expect(canvasHtml).not.toContain('class="db-float-top-row"');
+    expect(canvasHtml).toContain('data-testid="board-fullscreen-toggle-btn"');
     expect(canvasHtml).toContain('画面排布');
     expect(canvasHtml).toContain('导入 HTML / .dc.html');
     expect(canvasHtml).toContain('交互与摆位');
@@ -1959,4 +1964,159 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
     expect(promotedBrief).toBeDefined();
     expect(promotedBrief!.title.length).toBeLessThanOrEqual(180);
   }, 30_000);
+
+  it('runs newcomer CLI full chain (frameworks -> template -> validate -> create personal board -> upload html/dc.html/zip -> download 6 formats -> visibility team) without design-publish permission', async () => {
+    // Simulate a standard project-key Agent actor WITHOUT designAccess='publish' (only 'read' on design workspace!)
+    currentActor = {
+      kind: 'agent',
+      id: 'project-key:newcomer-demo-key',
+      label: 'Newcomer CLI Agent',
+      steward: false,
+      permissions: ['read'],
+    };
+
+    const baseOrigin = api.replace(`/api/projects/${projectId}/design`, '');
+    const cliPath = path.resolve(process.cwd(), '../.claude/skills/cds/cli/cdscli.py');
+    const candidates = process.platform === 'win32' ? ['python', 'python3'] : ['python3', 'python'];
+    const pythonCmd =
+      candidates.find(cmd => spawnSync(cmd, ['--version'], { encoding: 'utf8' }).status === 0) ?? 'python3';
+    const execFileAsync = promisify(execFile);
+    const workDir = await mkdtemp(path.join(tmpdir(), 'cds-newcomer-board-cli-'));
+
+    const runCli = async (...cliArgs: string[]) => {
+      try {
+        const { stdout } = await execFileAsync(pythonCmd, [cliPath, ...cliArgs], {
+          cwd: workDir,
+          encoding: 'utf8',
+          maxBuffer: 16 * 1024 * 1024,
+          env: {
+            ...process.env,
+            CDS_HOST: baseOrigin,
+            CDS_PROJECT_ID: projectId,
+            CDS_PROJECT_KEY: 'cdsp_newcomer_regular_key',
+            AI_ACCESS_KEY: '',
+          },
+        });
+        return JSON.parse(stdout) as { ok: boolean; data: Record<string, any> };
+      } catch (err: any) {
+        throw new Error(`CLI failed (${cliArgs.join(' ')}): ${err?.stdout ?? ''}\n${err?.stderr ?? err?.message ?? ''}`);
+      }
+    };
+
+    try {
+      // 1. Discover frameworks
+      const fwRes = await runCli('design', 'board', 'frameworks');
+      expect(fwRes.ok).toBe(true);
+      expect(fwRes.data.frameworks.some((f: any) => f.id === 'FW-CDS-UI')).toBe(true);
+
+      // 2. Pull authoritative framework HTML starter template
+      const html1aPath = path.join(workDir, '1a-baseline.html');
+      const tplRes = await runCli(
+        'design',
+        'board',
+        'template',
+        '--framework',
+        'FW-CDS-UI',
+        '--title',
+        '服务健康与证书巡检台',
+        '--out',
+        html1aPath,
+      );
+      expect(tplRes.data.frameworkId).toBe('FW-CDS-UI');
+      expect(tplRes.data.bytes).toBeGreaterThan(1000);
+
+      // 3. Validate starter template against 9-gate framework compliance validator
+      const valRes = await runCli(
+        'design',
+        'board',
+        'validate',
+        '--framework',
+        'FW-CDS-UI',
+        '--file',
+        html1aPath,
+        '--strict',
+      );
+      expect(valRes.data.passed).toBe(true);
+      expect(valRes.data.errorCount).toBe(0);
+
+      // 4. Create personal empty board (zero design-publish permission required!)
+      const createdRes = await runCli(
+        'design',
+        'board',
+        'create',
+        '--title',
+        '服务健康与证书巡检台 Demo',
+        '--layout',
+        'row',
+        '--empty',
+      );
+      const boardId = createdRes.data.board.id as string;
+      expect(boardId).toMatch(/^BRD-/);
+      expect(createdRes.data.board.visibility).toBe('personal');
+      expect(createdRes.data.board.frames).toHaveLength(0);
+
+      // 5. Upload frame 1a (.html) with structured sticky note
+      const put1a = await runCli(
+        'design',
+        'board',
+        'put-frame',
+        boardId,
+        '--code',
+        '1a',
+        '--title',
+        '基准巡检视图',
+        '--file',
+        html1aPath,
+        '--width',
+        '1280',
+        '--height',
+        '800',
+        '--definition',
+        '统一汇总实例探针与证书剩余有效期',
+        '--approach',
+        '单栏高密度表格配顶部异常筛选胶囊',
+        '--tradeoff',
+        '详情日志需点开右侧抽屉查看',
+      );
+      expect(put1a.data.board.frames).toHaveLength(1);
+      expect(put1a.data.board.notes).toHaveLength(1);
+
+      // 6. Download all 6 formats (.dc.html, .zip, .canvas, .tokens.json, png, pdf)
+      const formats: Array<[string, string]> = [
+        ['dc-html', 'export.dc.html'],
+        ['zip', 'export.zip'],
+        ['canvas', 'export.canvas'],
+        ['tokens', 'export.tokens.json'],
+        ['png', 'export.png'],
+        ['pdf', 'export.pdf'],
+      ];
+      for (const [fmt, filename] of formats) {
+        const dest = path.join(workDir, filename);
+        const exp = await runCli('design', 'board', 'export', boardId, '--format', fmt, '--out', dest);
+        expect(exp.data.bytes).toBeGreaterThan(20);
+        const st = await stat(dest);
+        expect(st.size).toBe(exp.data.bytes);
+      }
+
+      // 7. Round-trip upload .zip into a second personal board
+      const zipCreated = await runCli(
+        'design',
+        'board',
+        'create',
+        '--title',
+        'ZIP 回导校验画板',
+        '--zip',
+        path.join(workDir, 'export.zip'),
+      );
+      expect(zipCreated.data.board.frames).toHaveLength(1);
+
+      // 8. Toggle board visibility to team and back to personal via CLI
+      const teamVis = await runCli('design', 'board', 'visibility', boardId, '--set', 'team');
+      expect(teamVis.data.board.visibility).toBe('team');
+      const personalVis = await runCli('design', 'board', 'visibility', boardId, '--set', 'personal');
+      expect(personalVis.data.board.visibility).toBe('personal');
+    } finally {
+      await rm(workDir, { recursive: true, force: true });
+    }
+  }, 45_000);
 });
