@@ -6,6 +6,8 @@ import { listSiteShares } from '@/services';
 import { downloadSiteOfflineHtml, rateHostedSiteRevision } from '@/services/real/webPages';
 import type { HostedSite, HostedSiteRevision, ShareLinkItem } from '@/services/real/webPages';
 import KnowledgeInlineBrowser from '../KnowledgeInlineBrowser';
+import { ChangeDiff, ChangeGroup, groupChanges, RestoreChange } from '../../context-ask/TextHistory';
+import { PublishedPreviewFrame } from '../PublishedPreviewFrame';
 import { QuickSharePopover } from '../QuickSharePopover';
 import { pickQuickShareLink } from '../quickShare';
 import { describeOfflineExportResult } from '../offlineExport';
@@ -192,9 +194,11 @@ export default function SiteEditStage({
     if (!generating) lastDraftRef.current = draftId;
   }, [generating, pendingDraft?.id, resetScreenshots, sentRound, setInstruction]);
 
+  const readingHistory = !!previewedRevision && !previewedRevision.isCurrent;
   useEffect(() => {
+    if (readingHistory && !generating && !recoveryNotice) return;
     conversationEndRef.current?.scrollIntoView({ block: 'end', behavior: 'smooth' });
-  }, [generating, revisions.length, recoveryNotice]);
+  }, [generating, revisions.length, recoveryNotice, readingHistory]);
 
   const send = () => {
     if (!instruction.trim() || generating || sendBlocker) return;
@@ -255,13 +259,19 @@ export default function SiteEditStage({
     return { key: stage.label, label: stage.label, state: complete ? 'done' as const : current ? 'active' as const : 'todo' as const };
   });
 
-  const roundBubbles = ordered.map((revision, index) => {
+  const renderRound = (revision: HostedSiteRevision) => {
+    const index = ordered.indexOf(revision);
     const outcome = roundOutcome(revision);
     const isFirst = index === 0;
     const showIntro = isFirst && intro;
     const completed = completedRounds[revision.id];
     const previewing = previewedRevision?.id === revision.id;
     const canRollback = revision.status === 'published' && !revision.isCurrent;
+    const change = revision.textChange;
+    const latestAtPosition = change && ordered.slice(index + 1).reverse().find(item =>
+      item.status === 'published' && item.textChange?.index === change.index);
+    const canRestoreText = change && !change.undo && revision.status === 'published'
+      && (!latestAtPosition || latestAtPosition.textChange?.after === change.after);
     return (
       <div key={revision.id} className="flex flex-col gap-2">
         {showIntro ? (
@@ -270,34 +280,39 @@ export default function SiteEditStage({
           <UserBubble {...completed} />
         ) : revision.sourceInputs?.instruction ? (
           <UserBubble text={revision.sourceInputs.instruction} chips={revision.sourceInputs.chips} attachments={recordedDesignAttachments(revision.sourceInputs.attachments)} />
-        ) : revision.source === 'ai-edit' && revision.instruction ? (
+        ) : !change && revision.source === 'ai-edit' && revision.instruction ? (
           <UserBubble text={revision.instruction} chips={revision.knowledgeEntryIds.length > 0 ? [`引用了 ${revision.knowledgeEntryIds.length} 篇知识`] : undefined} />
         ) : null}
-        <AssistantBubble tone={outcome.tone}>
+        <AssistantBubble tone={change && revision.status === 'published' ? 'default' : outcome.tone}>
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
               <p className="font-semibold">
-                {showIntro
+                {change ? [revision.versionLabel, change.undo ? '撤回微替换' : '微替换',
+                  '第 ' + (change.index + 1) + ' 段', revision.isCurrent ? '当前版' : null].filter(Boolean).join(' · ') : showIntro
                   ? `网页已生成，用时 ${intro.durationText}`
                   : isFirst ? '最初的版本' : revisionLabel(revision)}
               </p>
-              <p className="text-[12px] text-token-secondary">
+              {(!change || revision.status !== 'published') && <p className="text-[12px] text-token-secondary">
                 {showIntro
                   ? `${intro.runtimeLabel}${intro.styleName ? ` · 风格：${intro.styleName}` : ''}。可以直接说想改哪里，或点「发布给客户」创建分享链接。`
                   : `${outcome.text}。${revision.source === 'ai-edit' ? revisionChangeSummary(revision, null) : ''}`}
-              </p>
-              <p className="mt-0.5 text-[11px] text-token-muted">{formatRevisionTime(revision.publishedAt || revision.createdAt)}</p>
+              </p>}
+              <p className="mt-0.5 text-xs text-token-muted">{formatRevisionTime(revision.publishedAt || revision.createdAt)}</p>
               {isFirst && <RevisionRunRecord siteId={site.id} sourceRunId={revision.sourceRunId} />}
             </div>
             <button
               type="button"
               onClick={() => showRevision(revision.id)}
               disabled={previewing}
-              className="shrink-0 rounded-md px-2 py-1 text-[11px] text-token-secondary hover-bg-soft disabled:opacity-50"
+              className="shrink-0 min-h-8 rounded-lg px-2 py-1 text-xs text-token-secondary hover-bg-soft disabled:bg-token-nested disabled:text-token-primary max-md:min-h-11"
             >
               {previewing ? '正在看' : '看这版'}
             </button>
           </div>
+          {change && <ChangeDiff change={change} />}
+          {canRestoreText &&
+            <RestoreChange web disabled={generating || !!mutatingId || loadingHistory || !!pendingDraft}
+              run={() => session.restoreChange(revision.id)} />}
           {(showIntro ? intro.referenceStyleCheck : revision.sourceInputs?.referenceStyleCheck) === 'mismatch' && (
             <p role="status" className="text-[12px] text-token-secondary">网页已保存。首屏样式和参考网页仍有偏差，可以继续调整标题、留白或正文宽度。</p>
           )}
@@ -325,14 +340,14 @@ export default function SiteEditStage({
               type="button"
               onClick={() => setConfirmRollbackId(revision.id)}
               disabled={mutatingId !== null}
-              className="inline-flex items-center gap-1 self-start text-[12px] text-token-secondary underline-offset-2 hover:underline disabled:opacity-50"
+              className="inline-flex min-h-8 items-center gap-1 self-start text-[12px] max-md:min-h-11 text-token-secondary underline-offset-2 hover:underline disabled:opacity-50"
             >
               {mutatingId === revision.id && mutatingAction === 'rollback' ? <MapSpinner size={12} /> : <RotateCcw size={12} />}
               换回这一版
             </button>
           ))}
         </AssistantBubble>
-        {index === ordered.length - 1 && !generating && !sentRound && (
+        {!change && index === ordered.length - 1 && !generating && !sentRound && (
           <EditRoundFooter
             key={revision.id}
             rating={ratings[revision.id] ?? revision.rating}
@@ -344,6 +359,17 @@ export default function SiteEditStage({
         )}
       </div>
     );
+  };
+
+  const roundBubbles = groupChanges(ordered).map(group => {
+    const latest = group.at(-1)!;
+    if (group.length === 1) return renderRound(latest);
+    return <div className="flex flex-col gap-2" key={group[0].id}>
+      <ChangeGroup count={group.length} label={[group[0].versionLabel, latest.versionLabel].join(' – ')}>
+        <div className="flex flex-col gap-2">{group.slice(0, -1).map(renderRound)}</div>
+      </ChangeGroup>
+      {renderRound(latest)}
+    </div>;
   });
 
   const recoveryLabel = runtimeRecoveryGate
@@ -455,6 +481,8 @@ export default function SiteEditStage({
     : view === 'draft' ? '草稿' : previewedRevision && !previewedRevision.isCurrent ? revisionLabel(previewedRevision) : currentVersionLabel;
   const previewNote = generating
     ? shareLink ? '客户仍会看到原来那版' : '修改完成后会生成一份草稿'
+    : previewedRevision?.status === 'published' && !previewedRevision.isCurrent
+      ? '正在查看历史内容，线上网页保持不变'
     : view === 'draft'
       ? '只有你能看到；发布后客户打开同一个链接就是这一版'
       : shareLink ? '客户打开分享链接看到的就是这一版' : '已存进网页托管，还没有发给客户';
@@ -491,7 +519,7 @@ export default function SiteEditStage({
             }}
             disabled={mutatingId !== null}
             className="inline-flex h-9 items-center gap-1 rounded-lg px-3 text-[13px] text-token-secondary hover-bg-soft disabled:opacity-50"
-            style={{ border: '1px solid var(--border-default)' }}
+            style={{ background: 'var(--nested-block-bg)' }}
           >
             {mutatingId === draftId && mutatingAction === 'reject' ? <MapSpinner size={12} /> : <X size={13} />}
             放弃草稿
@@ -536,7 +564,7 @@ export default function SiteEditStage({
             onClick={(event) => setShareAnchor(event.currentTarget)}
             className="inline-flex h-9 items-center gap-1 rounded-lg px-3 text-[13px] font-semibold"
             style={shareLink
-              ? { border: '1px solid var(--border-default)', color: 'var(--text-primary)' }
+              ? { background: 'var(--nested-block-bg)', color: 'var(--text-primary)' }
               : { background: 'var(--accent-primary)', color: 'var(--accent-on-primary)' }}
           >
             <Share2 size={13} />
@@ -548,6 +576,20 @@ export default function SiteEditStage({
   );
 
   const frameSandbox = previewUrl ? VERIFIED_PACKAGE_PREVIEW_SANDBOX : previewFromEvent ? DESIGN_PREVIEW_EVENT_SANDBOX : AI_STREAM_PREVIEW_SANDBOX;
+  const previewDocument = useMemo(() => {
+    const change = previewedRevision?.textChange;
+    if (!change || previewUrl || previewedRevision?.isCurrent || previewedRevision?.status !== 'published') return previewHtml;
+    // 只标记静态历史预览中能按源坐标精确核实的文字，不改在线页面或已保存的 HTML。
+    const start = change.offset;
+    const end = previewHtml.indexOf('<', start);
+    if (end < start) return previewHtml;
+    const raw = previewHtml.slice(start, end).trimEnd();
+    const decoded = new DOMParser().parseFromString('<body>' + raw, 'text/html').body.textContent;
+    if (!raw || decoded !== change.after) return previewHtml;
+    // 历史作品有自己的配色，随正文取色，保留原文对比度。
+    const mark = '<mark style="color:inherit;background:transparent;text-decoration:underline;text-underline-offset:.22em;text-decoration-thickness:.13em">';
+    return previewHtml.slice(0, start) + mark + raw + '</mark>' + previewHtml.slice(start + raw.length);
+  }, [previewHtml, previewUrl, previewedRevision]);
   const preview = (
     <>
       <WorkbenchPreview
@@ -577,10 +619,12 @@ export default function SiteEditStage({
             />
           </PreviewPanel>
         ) : previewHtml || previewUrl ? (
-          <iframe
-            key={`${previewUrl ? 'url' : 'doc'}-${frameSandbox}`}
+          <PublishedPreviewFrame
+            key={site.id}
+            frameKey={`${previewUrl ? 'url' : 'doc'}-${frameSandbox}`}
+            publicationUrl={previewedRevision?.id} pending={false}
             src={previewUrl || undefined}
-            srcDoc={previewUrl ? undefined : previewHtml}
+            srcDoc={previewUrl ? undefined : previewDocument}
             sandbox={frameSandbox}
             referrerPolicy="no-referrer"
             title={previewedRevision ? `${revisionLabel(previewedRevision)}预览` : '网页预览'}

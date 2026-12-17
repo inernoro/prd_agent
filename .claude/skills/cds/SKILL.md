@@ -1,13 +1,13 @@
 ---
 name: cds
 metadata:
-  version: 0.27.2
+  version: 0.27.3
 description: CDS (Cloud Dev Space) 的唯一入口：用户说「/cds <一句话>」，按 CDS 左侧菜单路由到对应任务，例如 /cds 建项目、/cds 部署这个分支、/cds 发布到 xx 环境、/cds 回滚、/cds 添加一个任务调度、/cds 加一个 xx 的监控、/cds 审查这次改动、/cds 记下这个决策、/cds 记一笔债、/cds 改 xx 模块的设计、/cds 领一个验收任务、/cds 给智能体授权、/cds 更新 CDS。也用于 CDS 授权接入、cdscli 命令、预览地址、部署记录和版本回滚。页面验收和验收报告的取证仍用 create-visual-test-to-kb；报告上传只是传输，不等于验收执行。
 ---
 
 # CDS — 核心技能：安全接入 / cdscli / 托管交付 / self-update / 分诊器
 
-> **版本**：v0.27.2 | **状态**：已落地 | **触发**：`/cds <一句话>`（按菜单路由，见下表）、`/cds`、`/cds-auth`、"接入 CDS"、"CDS 授权"、"部署记录"、"版本回滚"、"预览地址"、"工程规划"、"CDS 设计接入"
+> **版本**：v0.27.3 | **状态**：已落地 | **触发**：`/cds <一句话>`（按菜单路由，见下表）、`/cds`、`/cds-auth`、"接入 CDS"、"CDS 授权"、"部署记录"、"版本回滚"、"预览地址"、"工程规划"、"CDS 设计接入"
 
 > **冷热分离**：
 > - 接入新项目、生成 compose、上传 YAML → **`cds-project-scan`**（冷路径）
@@ -37,7 +37,7 @@ description: CDS (Cloud Dev Space) 的唯一入口：用户说「/cds <一句话
 | 监控中心 | `/cds 加一个 xx 的监控`、`/cds CDS 健康吗`、`/cds 看慢请求和错误` |
 | 代码审查报告 | `/cds 审查这次改动`、`/cds 上传审查报告` |
 | 工程规划 | `/cds 记下这个决策`、`/cds 记一笔债` |
-| 设计 | `/cds 帮我设计一个页面`、`/cds 为 xx 提出设计`、`/cds 帮我实现 DSN-xxx`、`/cds 按交接清单实现` |
+| 设计 | `/cds 设计一个 xx 的 Demo`、`/cds 做一个 xx 的原型`、`/cds 帮我设计一个页面`、`/cds 为 xx 提出设计` |
 | 接入 Agent | `/cds 给智能体授权`、`/cds 提权到另一个项目` |
 | 提交缺陷 | `/cds 提交一个 CDS 缺陷` |
 | CDS 系统设置 | `/cds 配登录和 SSO`、`/cds 接 GitHub`、`/cds 更新或重启 CDS`、`/cds 改系统设置` |
@@ -45,7 +45,7 @@ description: CDS (Cloud Dev Space) 的唯一入口：用户说「/cds <一句话
 完整路由、每个任务要读的技能、命令和步骤见 [按菜单的路由表](reference/menu.md)。
 <!-- cds-menu:end -->
 
-发布框架、出稿或修订时，读取同一技能根下的 [cds-design](../cds-design/SKILL.md)。
+发布框架、创建自由画板、出稿或修订时，读取同一技能根下的 [cds-design](../cds-design/SKILL.md)。凡与 Demo 演示、前端界面探索、多方案视觉对比有关的任务，优先在 CDS 创建自由画板（`BRD-*`）：自由画板免申请 `design-publish` 权限（复用常规项目凭据或登录态即可直接创建），且默认归属个人（`visibility: "personal"`）不混入团队共享《设计》主页、不干扰其他成员；只有发布正式结构化设计稿（`DSN-*`）或将画板胜出方案转为正式设计需求时才需要 `design-publish` 权限。
 
 按 CDS 左侧入口识别任务。「规划」处理决策、计划和债务，「设计」处理需求交接、稿件、框架、反馈和稿件验收。「设计」下说到实现截图或设计方复验时，先读[逐画面对照](reference/design-intake.md#逐画面对照)，从运行回执取得实际提交和目标画面。
 

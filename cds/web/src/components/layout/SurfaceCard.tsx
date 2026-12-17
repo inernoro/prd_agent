@@ -24,19 +24,33 @@ export function cardFocus(card: HTMLElement): HTMLElement | null {
 export function useCardDrawer() {
   const openedFrom = useRef<string | null>(null);
   const open = useCallback((card: HTMLElement | null, mount: () => void) => {
+    const targetId = card?.dataset.surfaceCard ?? null;
     runSurfaceMotion(() => {
-      openedFrom.current = card?.dataset.surfaceCard ?? null;
+      openedFrom.current = targetId;
       flushSync(mount);
     }, card, false, true);
   }, []);
+  const retarget = useCallback((cardOrId: HTMLElement | string | null) => {
+    openedFrom.current = typeof cardOrId === 'string' ? cardOrId : (cardOrId?.dataset.surfaceCard ?? null);
+  }, []);
   const close = useCallback((unmount: () => void) => {
     const id = openedFrom.current;
-    const card = id ? findSurfaceCard(id) : null;
     runSurfaceMotion(() => {
       openedFrom.current = null;
       flushSync(unmount);
-      if (card?.isConnected) cardFocus(card)?.focus({ preventScroll: true });
-    }, card, true, true);
+      const returned = id ? findSurfaceCard(id) : null;
+      if (returned?.isConnected) {
+        const main = returned.closest<HTMLElement>('.cds-main');
+        if (main) {
+          const mainRect = main.getBoundingClientRect();
+          const cardRect = returned.getBoundingClientRect();
+          if (mainRect.height > 0 && (cardRect.bottom <= mainRect.top || cardRect.top >= mainRect.bottom)) {
+            returned.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+          }
+        }
+        cardFocus(returned)?.focus({ preventScroll: true });
+      }
+    }, id ? () => findSurfaceCard(id) : null, true, true);
   }, []);
-  return { open, close };
+  return { open, retarget, close };
 }

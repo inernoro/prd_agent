@@ -1237,6 +1237,7 @@ export const api = {
   },
   // ============ Web Hosting 网页托管 ============
   webPages: {
+    readerChecks: (id: string) => `/api/web-pages/${encodeURIComponent(id)}/edits/reader-checks`,
     upload: () => '/api/web-pages/upload',
     optimizationUploads: () => '/api/web-pages/optimization/uploads',
     optimizationUploadChunk: (sessionId: string, chunkIndex: number) => `/api/web-pages/optimization/uploads/${sessionId}/chunks/${chunkIndex}`,
@@ -1376,6 +1377,7 @@ export const api = {
 
   // ============ Document Store 文档空间 ============
   documentStore: {
+    readerChecks: (id: string) => `/api/document-store/entries/${encodeURIComponent(id)}/reader-checks`,
     trash: {
       list: () => '/api/document-store/stores/trash',
       restore: (kind: 'entry' | 'store', id: string) => `/api/document-store/${kind === 'store' ? 'stores' : 'entries'}/${encodeURIComponent(id)}/restore`,

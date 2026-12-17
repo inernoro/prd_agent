@@ -751,15 +751,20 @@ public sealed partial class DesignArtifactsController
         if (!QuickCreationEnabled()) return NotFound();
         var run = await FindOwnedQuickRunAsync(runId, ct) ?? await FindSharedQuickRunAsync(runId, ct);
         if (run?.QuickCreation?.BrowserFilm != true || run.Status != RunStatuses.Done) return NotFound();
-        var bytes = await narration.ReadPlaybackAsync(run, broker, ct);
         Response.Headers.CacheControl = "private, no-store";
         Response.Headers.Append("X-Content-Type-Options", "nosniff");
-        if (!player) return File(bytes, "application/json");
+        var delivery = HttpContext.RequestServices?.GetService<QuickCreationFilmDelivery>();
+        if (!player && delivery is not { Enabled: true })
+            return File(await narration.ReadPlaybackAsync(run, broker, ct), "application/json");
         Response.Headers.Append("Content-Security-Policy", "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'");
         var cover = run.QuickCreationPublishedSiteId == null ? null : await _db.HostedSites.Find(site =>
                 site.Id == run.QuickCreationPublishedSiteId && site.OwnerUserId == run.UserId && site.SourceRef == "code-film:" + run.Id)
             .Project(site => site.CoverImageUrl).FirstOrDefaultAsync(ct);
-        return Content(QuickCreationBrowserPlayback.RenderSandbox(bytes, cover, useSelectedCover: run.BrowserFilmCover?.Scene > 1), "text/html", Encoding.UTF8);
+        if (delivery is { Enabled: true })
+            return new JsonResult(delivery.Access(run, cover, Request.Query["filmAudio"].ToString(), hosted: false))
+                { ContentType = "application/vnd.map.film+json" };
+        var bytes = await narration.ReadPlaybackAsync(run, broker, ct);
+        return File(QuickCreationBrowserPlayback.PlaybackHtml(bytes, cover, run.BrowserFilmCover?.Scene > 1), "text/html; charset=utf-8");
     }
 
     [HttpPost("/api/quick-creation/runs/{runId}/cover")]
@@ -886,6 +891,8 @@ public sealed partial class DesignArtifactsController
             var updated = await _db.DesignArtifactRuns.FindOneAndUpdateAsync(ownerScope,
                 update, new FindOneAndUpdateOptions<DesignArtifactRun> { ReturnDocument = ReturnDocument.After }, CancellationToken.None);
             if (updated == null) return Conflict(ApiResponse<object>.Fail("NARRATION_SAVE_FAILED", "配音没有保存，旧版本仍可播放。"));
+            if (HttpContext.RequestServices?.GetService<QuickCreationFilmDelivery>() is { Enabled: true } delivery)
+                delivery.Schedule(updated);
             return Ok(ApiResponse<object>.Ok(await ToQuickRunAsync(updated, CancellationToken.None)));
         }
         catch (SpeechException error)
@@ -957,10 +964,21 @@ public sealed partial class DesignArtifactsController
         if (run?.BrowserFilmExport is not { Status: "done", AssetKey: { } key }) return NotFound();
         if (QuickCreationExportWorker.NeedsCaptionRefresh(run))
             return Conflict(ApiResponse<object>.Fail("QUICK_CREATION_EXPORT_CAPTIONS_OUTDATED", "这份导出使用了旧字幕，请回到作品重新导出。"));
-        var bytes = await storage.TryDownloadBytesAsync(key, ct);
-        if (bytes == null) return NotFound();
         Response.Headers.CacheControl = "private, no-store";
-        return File(bytes, "video/mp4", run.Title + ".mp4");
+        if (storage.DirectFilms is { } cos)
+        {
+            Response.Headers["Referrer-Policy"] = "no-referrer";
+            var url = cos.SignExport(key, run.Title ?? "视频");
+            if (Request.Query["delivery"] == "direct")
+                return Ok(ApiResponse<object>.Ok(new { url }));
+            return Redirect(url);
+        }
+        if (Request.Query["delivery"] == "direct")
+            return Ok(ApiResponse<object>.Ok(new { url = (string?)null }));
+        if (await storage.TryOpenReadByKeyAsync(key, ct) is { } file)
+            return File(file.Content, "video/mp4", run.Title + ".mp4", enableRangeProcessing: file.Content.CanSeek);
+        var bytes = await storage.TryDownloadBytesAsync(key, ct);
+        return bytes == null ? NotFound() : File(bytes, "video/mp4", run.Title + ".mp4");
     }
 
     [HttpPost("/api/quick-creation/runs/{runId}/publish")]

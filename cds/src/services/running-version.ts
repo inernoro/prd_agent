@@ -1,3 +1,4 @@
+import { previewRuntime } from './preview-healing.js';
 import { execFile } from 'node:child_process';
 import type { BranchEntry, DeploymentRun, DeploymentVersion } from '../types.js';
 
@@ -6,6 +7,17 @@ export function runningCommitSha(branch: BranchEntry, _version?: DeploymentVersi
   const services = Object.values(branch.services || {}).filter(s => s.status === 'running' && (!profileId || s.profileId === profileId));
   if (!services.length) return undefined;
   const commits = services.map(service => {
+    // Static exports keep the content ID, not a sha-tag. Only use the inspected
+    // revision if the manifest still belongs to the runtime actually serving.
+    if (service.runtimeKind === 'static') {
+      const site = service.staticWeb;
+      if (!site?.id || !site.serviceName || site.id !== service.containerId || site.serviceName !== service.containerName
+        || site.branchId !== branch.id || site.projectId !== (branch.projectId || 'default')
+        || site.profileId !== service.profileId || site.image !== service.deployedImage
+        || !/^(?:[^\s]+@)?sha256:[a-f0-9]{64}$/.test(site.image)
+        || !/^[a-f0-9]{40}$/i.test(site.revision)) return undefined;
+      return site.revision.toLowerCase();
+    }
     // managed-project 的 sha 标签是配置指纹，不是 Git 提交。
     if (service.deployedImage?.startsWith('cds-managed/')) return undefined;
     const imageSha = service.deployedImage?.match(/:sha-([a-f0-9]{40})(?:@sha256:[a-f0-9]+)?$/i)?.[1];
@@ -18,7 +30,7 @@ export function runningCommitSha(branch: BranchEntry, _version?: DeploymentVersi
 export function confirmedRunningRevisionSha(branch: BranchEntry): string | undefined {
   const running = Object.values(branch.services || {}).filter(service => service.status === 'running');
   const revisions = running.map(service => service.deployedImage?.startsWith('cds-managed/') ? undefined
-    : runningCommitSha(branch, undefined, service.profileId) || service.sourceCommitSha);
+    : runningCommitSha(branch, undefined, service.profileId) || (service.runtimeKind === 'static' ? undefined : service.sourceCommitSha));
   return revisions.length && revisions.every(sha => sha && /^[a-f0-9]{40}$/i.test(sha) && sha === revisions[0]) ? revisions[0] : undefined;
 }
 
@@ -27,6 +39,44 @@ export function branchVersionFacts(branch: BranchEntry, version?: DeploymentVers
     runningCommitSha: runningCommitSha(branch, version) ?? null,
     targetCommitSha: branch.ciTargetSha || branch.githubCommitSha || null,
   };
+}
+
+export function branchDeliveryFacts(branch: BranchEntry, stateService: Pick<import('./state.js').StateService, 'getProject' | 'getDeploymentVersion'>,
+  deploymentRunService?: Pick<import('./deployment-run.js').DeploymentRunService, 'get'>) {
+  const run = branch.lastDeploymentRunId ? deploymentRunService?.get(branch.lastDeploymentRunId) : undefined;
+  const version = branch.currentVersionId ? stateService.getDeploymentVersion(branch.currentVersionId) : undefined;
+  const failure = run?.failure;
+  const target = branch.pinnedCommit || branch.githubCommitSha || branch.ciTargetSha;
+  const lastDeploymentCiFailure = run?.status === 'failed' && run.branchId === branch.id
+    && run.projectId === (branch.projectId || 'default') && run.commitSha
+    && (!target || run.commitSha.toLowerCase() === target.toLowerCase())
+    && failure?.owner === 'external' && failure.code.startsWith('upstream.ci.')
+    ? { title: failure.summary, message: failure.suggestedAction, actionUrl: failure.evidenceRefs[0], checkedAt: run.updatedAt }
+    : null;
+  let previewDeployment = null;
+  let verifiedServingManifest;
+  if (run?.branchId === branch.id && run.projectId === (branch.projectId || 'default') && run.commitSha) {
+    const phases = new Map<string, string>();
+    const timedStatuses = new Set(['pending', 'queued', 'preparing', 'building', 'starting', 'verifying', 'running', 'failed', 'cancelled']);
+    for (const event of run.events) {
+      if (timedStatuses.has(event.status) && !phases.has(event.status)) phases.set(event.status, event.at);
+    }
+    const servingVersionVerified = matchesServingDeployment(branch, run, version,
+      stateService.getProject(branch.projectId || 'default')?.repoPath || branch.worktreePath);
+    previewDeployment = {
+      id: run.id, commitSha: run.commitSha, status: run.status,
+      servingVersionVerified,
+      verifiedImageSha: servingVersionVerified ? confirmedRunningRevisionSha(branch) : undefined,
+      phases: Array.from(phases, ([status, at]) => ({ status, at })),
+      failure: failure ? { code: failure.code, owner: failure.owner, retryable: failure.retryable, suggestedAction: failure.suggestedAction } : null,
+    };
+  } else if (!run && deploymentRunService && version && matchesServingDeployment(branch, undefined, version,
+    stateService.getProject(branch.projectId || 'default')?.repoPath || branch.worktreePath)) {
+    verifiedServingManifest = { commitSha: version.commitSha, verifiedImageSha: confirmedRunningRevisionSha(branch) };
+  }
+  const runtime = previewRuntime(branch, !!stateService.getProject?.(branch.projectId || 'default')?.paused);
+  return { ...(runtime && { previewRuntime: runtime }), lastDeploymentCiFailure, previewDeployment, verifiedServingManifest,
+    ...branchVersionFacts(branch, version) };
 }
 
 /** A successful incremental deployment can reuse unchanged images. Verify the
@@ -54,6 +104,7 @@ export function matchesServingDeployment(branch: BranchEntry, run: DeploymentRun
   for (const profile of version.profiles) {
     const service = services[profile.profileId];
     if (service?.status !== 'running' || service.profileId !== profile.profileId ||
+        (service.runtimeKind === 'static' && !runningCommitSha(branch, version, profile.profileId)) ||
         profile.artifactKind !== 'prebuilt-image' || !profile.reusable ||
         service.deployedImage !== profile.artifactImage || !/@sha256:[a-f0-9]{64}$/i.test(profile.artifactImage)) return false;
     if (profile.artifactImage.split('@')[0].endsWith(`:sha-${version.commitSha}`)) hasTarget = true;

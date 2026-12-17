@@ -80,6 +80,13 @@ export function BranchCommitsLedger({
 
   const commits = gitLog.data?.commits ?? [];
   const headSha = targetCommitSha || githubCommitSha || commits[0]?.hash || null;
+  const runningCommitIndex = useMemo(
+    () => (runningCommitSha ? commits.findIndex((item) => isSameCommitSha(item.hash, runningCommitSha)) : -1),
+    [commits, runningCommitSha],
+  );
+  const runningCommitNotInLocalLog = Boolean(
+    runningCommitSha && commits.length > 0 && runningCommitIndex === -1,
+  );
   const hasVersionDrift = Boolean(
     !pinnedCommit && runningCommitSha && headSha && !isSameCommitSha(runningCommitSha, headSha),
   );
@@ -95,7 +102,14 @@ export function BranchCommitsLedger({
     ));
   }, [commits, query]);
 
-  const visibleCommits = expanded || query.trim() ? filteredCommits : filteredCommits.slice(0, 5);
+  const visibleCommits = useMemo(() => {
+    if (expanded || query.trim()) return filteredCommits;
+    const topFive = filteredCommits.slice(0, 5);
+    if (runningCommitIndex >= 5 && filteredCommits[runningCommitIndex]) {
+      return [...topFive, filteredCommits[runningCommitIndex]];
+    }
+    return topFive;
+  }, [expanded, filteredCommits, query, runningCommitIndex]);
 
   const pinToCommit = useCallback(async (commit: BranchGitCommitItem) => {
     if (!canManageConsole || mutatingHash || unpinning) return;
@@ -154,6 +168,10 @@ export function BranchCommitsLedger({
               <span className="inline-flex items-center gap-1 rounded border border-warn/40 bg-warn-soft px-1.5 py-0.5 font-mono text-[0.6875rem] font-medium text-warn">
                 <Lock className="h-3 w-3" />
                 已锁定 {shortSha(pinnedCommit)}
+              </span>
+            ) : runningCommitIndex > 0 ? (
+              <span className="rounded border border-info/35 bg-info-soft px-1.5 py-0.5 font-mono text-[0.6875rem] text-info">
+                当前运行落后 {runningCommitIndex} 个提交
               </span>
             ) : hasVersionDrift && headSha ? (
               <span className="rounded border border-info/35 bg-info-soft px-1.5 py-0.5 font-mono text-[0.6875rem] text-info">
@@ -231,6 +249,12 @@ export function BranchCommitsLedger({
           </Button>
         </div>
       </header>
+
+      {runningCommitNotInLocalLog && runningCommitSha ? (
+        <div className="border-b border-[hsl(var(--hairline))] bg-info-soft/60 px-4 py-2 text-xs text-foreground/85">
+          当前运行提交 <code className="font-mono font-semibold">{shortSha(runningCommitSha)}</code> 不在最近 {commits.length} 条提交范围内（可能落后超过 {commits.length} 个提交，或远端新推送尚未拉取）。
+        </div>
+      ) : null}
 
       {commits.length > 3 ? (
         <div className="border-b border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/35 px-4 py-2">

@@ -2,6 +2,10 @@
 
 从 CDS「设计」页的「接入 Agent」复制标准口令，再交办「请按说明接入并提交当前设计稿」。接入链接使用 `target=existing`、项目 ID、`skills=cds` 和 `mission=design-publish`。交付者和接收者通过项目里的私有稿件、版本和回执协作。
 
+> **权限与防打扰边界（自由画板 vs 正式设计稿）**：
+> - **自由画板（`BRD-*`，Demo 与前端探索首选）**：**免申请 `design-publish` 权限**。任何项目成员登录态或常规项目级凭据（`cdsp_`，无需绑定 `designAccess: "publish"`）均可直接调用 `/api/projects/:projectId/design/boards*` 与 MCP `/api/projects/:projectId/design/boards-mcp`（含 `cds_framework_list`、`cds_framework_get_template`、`cds_framework_validate`、`cds_board_create`、`cds_board_put_frame`）。新建画板默认 `visibility: "personal"`（属于个人工作区，不出现在团队共享《设计》主页或其他同事列表，绝不干扰他人；直达链接仍可只读预览或一键复制为个人副本；需要协同时可一键「共享到团队」，并预留 `teamId` 多团队隔离）。
+> - **正式设计稿（`DSN-*`，实施基线与客观验收）**：发布正式稿件包（`/packages`）、发布框架（`/frameworks/publish`）、程序交接检查与把画板胜出画框转为正式设计需求（`promote-requirement`）**必须具备 `design-publish` 权限**，按下方流程自检或申请。
+
 ## 开工前
 
 1. 在当前工作区运行 `cdscli --workspace-credential setup-check --host <CDS 地址> --project <项目 ID> --design-access publish`。设计发布用 `publish`，实施反馈用 `feedback`，读取资料用 `read`。自检通过即复用授权。当前工作区缺少所需权限时，保持原主机、项目和角色，运行 `cdscli --workspace-credential connect --host <CDS 地址> --project <项目 ID> --design-access publish --agent <智能体名称>`。系统所有者到「项目」页右下角的「授权申请」核对项目和角色后批准。等待中断时，在同一工作区重跑原接入命令继续领取，保存后再次自检。已有可用普通项目绑定且缺设计权限时，从同一仓库的独立工作区接入设计。

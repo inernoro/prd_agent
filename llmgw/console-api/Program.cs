@@ -5829,6 +5829,7 @@ app.MapPost("/gw/pools/migrate-to-models", async (
 
             var physical = await gwModels.Find(fb.And(
                 fb.Eq("TenantId", tenantId),
+                fb.Ne("ManualRoutingOnly", true),
                 fb.Or(
                     fb.Eq("ModelName", memberModelId),
                     fb.Eq("Name", memberModelId),
@@ -10895,6 +10896,42 @@ app.MapPut("/gw/app-callers/{id}", async (HttpContext http, string id, [FromBody
     void AddChange(string field, object? from, object? to) =>
         changes[field] = new BsonDocument { { "from", ToBsonAuditValue(from) }, { "to", ToBsonAuditValue(to) } };
 
+    if (body.DedicatedModelId is { } requestedTarget)
+    {
+        // 只绑定当前租户的启用模型。名称和平台从网关读回，业务端不传平台。
+        var targetId = requestedTarget.Trim();
+        string? publicId = null;
+        string? platformId = null;
+        if (targetId.Length > 0)
+        {
+            var f = Builders<BsonDocument>.Filter;
+            var target = await gwModels.Find(TenantAccess.Filter(http,
+                f.Eq("_id", targetId) & f.Eq("Enabled", true))).FirstOrDefaultAsync();
+            publicId = target?.AsNullableString("ModelName");
+            platformId = target?.AsNullableString("PlatformId");
+            var logicalTarget = await gwLogicalModels.Find(TenantAccess.Filter(http,
+                f.Eq("PublicId", publicId) & f.Eq("ModelType", doc.GetStringOrEmpty("RequestType"))
+                & f.Eq("Enabled", true))).FirstOrDefaultAsync();
+            if (string.IsNullOrWhiteSpace(publicId) || string.IsNullOrWhiteSpace(platformId)
+                || doc.GetStringOrEmpty("RequestType") != "chat" || logicalTarget == null
+                || !LogicalModelCapabilityPolicy.SupportsAppCallerScenario(GetStringArray(logicalTarget, "Capabilities"),
+                    GetStringArray(logicalTarget, "AllowedAppCallerCodes"), doc.GetStringOrEmpty("AppCallerCode"))
+                || !await gwPlatforms.Find(TenantAccess.Filter(http, f.Eq("_id", platformId) & f.Eq("Enabled", true))).AnyAsync())
+                return Json(ApiEnvelope<GatewayAppCallerItem>.Fail("INVALID_INPUT",
+                    "请选择当前调用方可用的同名对话模型，并检查上游是否启用。"), jsonOptions, 400);
+        }
+        foreach (var (field, value) in new (string, string?)[]
+            { ("DedicatedModelId", targetId.Length == 0 ? null : targetId),
+              ("DedicatedPublicId", publicId), ("DedicatedPlatformId", platformId) })
+        {
+            var current = doc.AsNullableString(field);
+            if (value == current) continue;
+            AddChange(field, current, value);
+            updates.Add(value == null ? Builders<BsonDocument>.Update.Unset(field)
+                : Builders<BsonDocument>.Update.Set(field, value));
+        }
+    }
+
     var statusExplicit = body.Status is not null;
     if (body.Status is not null)
     {
@@ -14055,6 +14092,7 @@ app.MapPost("/gw/models", async (HttpContext http, [FromBody] CreateModelRequest
     var id = $"gw-model-{Guid.NewGuid():N}";
     var now = DateTime.UtcNow;
     var document = GatewayConfigurationProvisioning.BuildModelDocument(draft, tenantId, id, encryptedApiKey, now);
+    if (body?.ManualRoutingOnly == true) document["ManualRoutingOnly"] = true;
     /*
       手工新增这条路径同样要盖放行戳，否则它就是名录门的一个盲区：
       管理员一个字一个字敲进来的名录外模型，会被同步进托管默认池，然后在第一次真实请求时
@@ -14075,6 +14113,20 @@ app.MapPost("/gw/models", async (HttpContext http, [FromBody] CreateModelRequest
     catch (MongoWriteException ex) when (ex.WriteError?.Category == ServerErrorCategory.DuplicateKey)
     {
         return Json(ApiEnvelope<CreateModelResult>.Fail("DUPLICATE_MODEL", "当前 Provider 已存在相同上游模型"), jsonOptions, 409);
+    }
+
+    // 只登记物理模型时不改任何共享入口，包含旧池备份。后续批量同步也尊重这份配置。
+    if (body?.ManualRoutingOnly == true)
+    {
+        await WriteOperationAuditAsync(operationAudits, http, action: "model.create",
+            targetType: "llmgw_model", targetId: id, targetName: draft.Name, success: true, reason: null,
+            changes: new BsonDocument
+            {
+                { "platformId", draft.PlatformId }, { "modelName", draft.ModelName },
+                { "protocol", ToBsonAuditValue(draft.Protocol) }, { "hasDedicatedKey", encryptedApiKey is not null },
+                { "manualRoutingOnly", true }, { "modelsAppended", 0 },
+            });
+        return Json(ApiEnvelope<CreateModelResult>.Ok(new CreateModelResult { Item = MapModel(document) }), jsonOptions, 201);
     }
 
     /*
@@ -18294,6 +18346,7 @@ static async Task<(string PublicId, bool CreatedLogical, bool LinkedToExisting, 
         // 两个公开名——而白名单的全部意义就是让它们合成一条。
         ModelCatalog.CatalogOverrides? catalogOverrides)
 {
+    if (model.AsNullableBool("ManualRoutingOnly") == true) return null;
     var modelName = model.GetStringOrEmpty("ModelName");
     if (modelName.Length == 0) return null;
 
@@ -18423,7 +18476,8 @@ static async Task<(int TypesCreated, int PoolsCreated, int ModelsAppended)> Ensu
             .Select(platform => platform.GetStringOrEmpty("_id"))
             .Where(id => id.Length > 0)
             .ToHashSet(StringComparer.Ordinal);
-        candidates.AddRange((await gatewayModels.Find(fb.And(fb.Eq("TenantId", tenantId), fb.Ne("Enabled", false))).ToListAsync())
+        candidates.AddRange((await gatewayModels.Find(fb.And(fb.Eq("TenantId", tenantId),
+                fb.Ne("Enabled", false), fb.Ne("ManualRoutingOnly", true))).ToListAsync())
             .Where(model => enabledPlatformIds.Contains(model.GetStringOrEmpty("PlatformId"))));
         if (string.Equals(tenantId, internalTenantId, StringComparison.Ordinal))
         {
@@ -18938,6 +18992,7 @@ static ModelItem MapModel(BsonDocument d)
     var imageSizeControl = MapImageSizeControl(capsArr.Where(x => x.IsBsonDocument).Select(x => x.AsBsonDocument));
     return new ModelItem
     {
+        ManualRoutingOnly = d.AsNullableBool("ManualRoutingOnly") == true,
         Id = d.GetStringOrEmpty("_id"),
         Name = d.GetStringOrEmpty("Name"),
         ModelName = d.GetStringOrEmpty("ModelName"),
@@ -19492,6 +19547,9 @@ static ExchangeItem MapExchange(BsonDocument d)
 
 static GatewayAppCallerItem MapGatewayAppCaller(BsonDocument d) => new()
 {
+    DedicatedModelId = d.AsNullableString("DedicatedModelId"),
+    DedicatedPublicId = d.AsNullableString("DedicatedPublicId"),
+    DedicatedPlatformId = d.AsNullableString("DedicatedPlatformId"),
     Id = d.GetStringOrEmpty("_id"),
     TeamId = d.AsNullableString("TeamId"),
     AppCallerCode = d.GetStringOrEmpty("AppCallerCode"),

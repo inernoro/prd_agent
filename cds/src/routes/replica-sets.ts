@@ -95,7 +95,7 @@ export interface ReplicaSetsRouterDeps {
   replicaSetService: ReplicaSetService;
   deploymentVersionService: DeploymentVersionService;
   assertProjectAccess: (req: Request, projectId: string) => { status: number; body: unknown } | null;
-  dispatchVersion: (version: DeploymentVersion, trigger: 'manual' | 'rollback') => Promise<VersionDispatchResult>;
+  dispatchVersion: (version: DeploymentVersion, trigger: 'manual' | 'rollback', caller: Request) => Promise<VersionDispatchResult>;
   /** 查部署 run 当前状态（promote 终态门用；running=成功终态，failed/cancelled=失败终态） */
   getDeploymentRunStatus: (runId: string) => string | undefined;
   /** CDS 公网根域清单（config.rootDomains）：分流探测 host 全量归属校验用 */
@@ -683,7 +683,7 @@ export function createReplicaSetsRouter(deps: ReplicaSetsRouterDeps): Router {
       });
       return;
     }
-    const result = await deps.dispatchVersion(version, 'rollback');
+    const result = await deps.dispatchVersion(version, 'rollback', req);
     if (!result.accepted) {
       res.status(result.status || 500).json({ error: result.error || '版本部署未被接受' });
       return;

@@ -32,12 +32,14 @@ description: 重大改动动手前的「效果提前」预览包。产出一个�
 
 ## 交付形态
 
-**两份东西，缺一不可**：
+**两份核心产物（并优先同步推入 CDS 个人自由画板以便在线交互审阅）**：
 
-1. **可交互 HTML** —— 放 `assets/prototypes/{topic}-preview.html`。单文件、零外链、双主题、不含 emoji。这份是给人**看**的。
+1. **可交互 HTML + CDS 个人自由画板（`BRD-*`）**：
+   - 本地归档一份单文件自包含 HTML 到 `assets/prototypes/{topic}-preview.html`（零外链、双主题、不含 emoji）。
+   - **当前工作区已接入 CDS 时，优先同步推入 CDS 自由画板（`/api/projects/<项目>/design/boards-mcp` 的 `cds_board_create` / `cds_board_put_frame`）**：自由画板**无需申请 `design-publish` 权限**（常规项目凭据直接可用），且默认 `visibility: "personal"` 属于个人空间，**不会出现在团队共享《设计》主页或其他成员列表中，绝不打扰他人**；把画板直达链接（或免登录 `/b/<token>` 链接）交给决策者，即可直接在浏览器 2D 画布对比多方案或一键 Present 全屏演示，拍板后再一键「共享到团队」或转入正式设计稿。
 2. **设计文档** —— 放 `doc/design.{appname}.{topic}.md`，遵守文档命名与导读三行规则。这份是给人**改**的，也是后续实现的依据。
 
-HTML 负责「看见」，文档负责「留存与追溯」。只给文档等于没解决「决策者看不见」；只给 HTML 等于没留下可维护的真相源。
+HTML 与自由画板负责「看见」，文档负责「留存与追溯」。只给文档等于没解决「决策者看不见」；只给 HTML 等于没留下可维护的真相源。
 
 ---
 

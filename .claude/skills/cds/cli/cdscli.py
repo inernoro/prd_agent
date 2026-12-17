@@ -60,7 +60,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, Optional
 
-VERSION = "0.27.2"  # ← bundled cli 变更时 bump；服务端自动读这一行
+VERSION = "0.27.3"  # ← bundled cli 变更时 bump；服务端自动读这一行
 
 CDS_SKILLS = ("cds", "cds-design", "cds-build", "cds-project-scan", "cds-deploy-pipeline", "cds-release", "preview-url")
 
@@ -5889,7 +5889,113 @@ def cmd_design_board(args: argparse.Namespace) -> None:
         except UnicodeDecodeError:
             die(f"文件 {target.name} 须为 UTF-8 编码 HTML")
 
+    def board_mcp_call(tool_name: str, arguments: dict[str, Any] | None = None) -> dict[str, Any]:
+        mcp_path = "/api/projects/" + urllib.parse.quote(project, safe="") + "/design/boards-mcp"
+        rpc_req = {
+            "jsonrpc": "2.0",
+            "id": secrets.token_hex(6),
+            "method": "tools/call",
+            "params": {"name": tool_name, "arguments": arguments or {}},
+        }
+        status, rpc_res, _ = _request(
+            "POST",
+            mcp_path,
+            rpc_req,
+            timeout=60,
+            extra_headers=identity_headers,
+            follow_redirects=False,
+            fatal_network_errors=False,
+        )
+        if not 200 <= status < 300 or not isinstance(rpc_res, dict):
+            msg = rpc_res.get("message") if isinstance(rpc_res, dict) else None
+            die(msg or f"CDS 画板框架接口返回 HTTP {status}", code=2 if 400 <= status < 500 else 3)
+        if isinstance(rpc_res.get("error"), dict):
+            die(str(rpc_res["error"].get("message") or "CDS 画板框架调用失败"), code=2)
+        res_obj = rpc_res.get("result") if isinstance(rpc_res.get("result"), dict) else {}
+        content_list = res_obj.get("content") if isinstance(res_obj.get("content"), list) else []
+        first_text = content_list[0].get("text") if content_list and isinstance(content_list[0], dict) else ""
+        if res_obj.get("isError"):
+            die(str(first_text or "CDS 画板框架工具执行失败"), code=2)
+        try:
+            parsed = json.loads(first_text) if isinstance(first_text, str) and first_text.strip() else {}
+        except ValueError:
+            die("CDS 画板框架工具返回了非 JSON 结果", code=3)
+        return parsed if isinstance(parsed, dict) else {"result": parsed}
+
     sub_action = args.board_action
+    if sub_action == "frameworks":
+        res = board_mcp_call("cds_framework_list")
+        if _HUMAN:
+            for fw in res.get("frameworks") or []:
+                print(f"{fw.get('id')}\tV{fw.get('adoptedVersion') or fw.get('latestVersion') or 1}\t{fw.get('activeTier')}\t{fw.get('displayTitle')}")
+            return
+        ok(res)
+
+    if sub_action == "template":
+        t_args: dict[str, Any] = {"target": getattr(args, "target", "all") or "all"}
+        if getattr(args, "framework", None):
+            t_args["frameworkId"] = args.framework.strip().upper()
+        if getattr(args, "title", None):
+            t_args["featureTitle"] = args.title.strip()
+        if getattr(args, "subtitle", None):
+            t_args["featureSubtitle"] = args.subtitle.strip()
+        if getattr(args, "slug", None):
+            t_args["featureSlug"] = args.slug.strip()
+        if getattr(args, "route", None):
+            t_args["featureRoute"] = args.route.strip()
+        if getattr(args, "nav_key", None):
+            t_args["navActiveKey"] = args.nav_key.strip()
+        res = board_mcp_call("cds_framework_get_template", t_args)
+        out_path = getattr(args, "out", None)
+        if out_path:
+            dest = Path(out_path)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            cf = res.get("codeFramework") if isinstance(res.get("codeFramework"), dict) else {}
+            lower_out = dest.name.lower()
+            if lower_out.endswith(".tsx") or t_args["target"] == "react-tsx":
+                text_out = str(cf.get("reactPageTemplateTsx") or "")
+            elif lower_out.endswith(".css"):
+                text_out = str(cf.get("tokensCss") or "")
+            elif lower_out.endswith(".json"):
+                text_out = json.dumps(res, ensure_ascii=False, indent=2)
+            else:
+                text_out = str(cf.get("htmlPrototypeTemplate") or "")
+            raw_out = text_out.encode("utf-8")
+            dest.write_bytes(raw_out)
+            ok({
+                "projectId": project,
+                "frameworkId": res.get("frameworkId"),
+                "activeTier": res.get("activeTier"),
+                "savedTo": str(dest),
+                "bytes": len(raw_out),
+            })
+        ok(res)
+
+    if sub_action == "validate":
+        fname, source_text = read_text_file(args.file)
+        v_args: dict[str, Any] = {
+            "strict": bool(getattr(args, "strict", False)),
+        }
+        if getattr(args, "framework", None):
+            v_args["frameworkId"] = args.framework.strip().upper()
+        if getattr(args, "tier", None):
+            v_args["tier"] = args.tier.strip()
+        lower_name = fname.lower()
+        if lower_name.endswith((".tsx", ".jsx", ".ts")):
+            v_args["tsx"] = source_text
+        elif lower_name.endswith(".css"):
+            v_args["css"] = source_text
+        else:
+            v_args["html"] = source_text
+        res = board_mcp_call("cds_framework_validate", v_args)
+        if not res.get("passed"):
+            die(
+                str(res.get("summary") or "框架合规门禁未通过"),
+                code=2,
+                extra={"validation": res},
+            )
+        ok(res)
+
     if sub_action == "list":
         res = board_request("GET", "?view=summary" if getattr(args, "summary", False) else "")
         if _HUMAN:
@@ -5921,6 +6027,18 @@ def cmd_design_board(args: argparse.Namespace) -> None:
             payload["scope"] = {"systemId": args.system.strip(), "moduleId": args.module.strip()}
         if args.group:
             payload["group"] = args.group.strip()
+        if getattr(args, "visibility", None):
+            payload["visibility"] = args.visibility.strip()
+        if getattr(args, "owner_id", None):
+            payload["ownerId"] = args.owner_id.strip()
+        if getattr(args, "owner_label", None):
+            payload["ownerLabel"] = args.owner_label.strip()
+        if getattr(args, "team_id", None):
+            payload["teamId"] = args.team_id.strip()
+        if getattr(args, "team_label", None):
+            payload["teamLabel"] = args.team_label.strip()
+        if getattr(args, "empty", False):
+            payload["empty"] = True
         if args.dc_html:
             fname, content = read_text_file(args.dc_html)
             payload["dcHtml"] = content
@@ -6062,9 +6180,9 @@ def cmd_design_board(args: argparse.Namespace) -> None:
                 dest.write_bytes(raw_bytes)
                 byte_len = len(raw_bytes)
             else:
-                text_val = str(res.get("content") or "")
-                dest.write_text(text_val, encoding="utf-8")
-                byte_len = len(text_val.encode("utf-8"))
+                raw_text = str(res.get("content") or "").encode("utf-8")
+                dest.write_bytes(raw_text)
+                byte_len = len(raw_text)
             ok({
                 "projectId": project,
                 "boardId": res.get("boardId"),
@@ -6074,6 +6192,26 @@ def cmd_design_board(args: argparse.Namespace) -> None:
                 "bytes": byte_len,
             })
         ok(res)
+
+    if sub_action == "visibility":
+        board_id = urllib.parse.quote(args.id.strip().upper(), safe="")
+        current_res = board_request("GET", f"/{board_id}")
+        current_board = current_res.get("board") if isinstance(current_res.get("board"), dict) else {}
+        req_id = getattr(args, "request_id", None) or secrets.token_hex(16)
+        put_payload: dict[str, Any] = {
+            "requestId": req_id,
+            "expectedRevision": current_board.get("revision") or 1,
+            "visibility": args.set,
+        }
+        if getattr(args, "owner_id", None):
+            put_payload["ownerId"] = args.owner_id.strip()
+        if getattr(args, "owner_label", None):
+            put_payload["ownerLabel"] = args.owner_label.strip()
+        if getattr(args, "team_id", None):
+            put_payload["teamId"] = args.team_id.strip()
+        if getattr(args, "team_label", None):
+            put_payload["teamLabel"] = args.team_label.strip()
+        ok(board_request("PUT", f"/{board_id}", put_payload))
 
     if sub_action == "delete":
         board_id = urllib.parse.quote(args.id.strip().upper(), safe="")
@@ -6102,32 +6240,58 @@ def _register_design_parser(sub: Any) -> None:
     preview.add_argument("--theme", choices=("light", "dark"), default="light")
     preview.add_argument("--port", type=int, default=0, help="环回端口，默认自动选择")
 
-    board = design.add_parser("board", help="自由画板（多 HTML 2D 画布、.dc.html / .zip / PNG / PDF / JSON Canvas 1.0 / MCP）")
+    board = design.add_parser("board", help="自由画板（多 HTML 2D 画布、框架模板、合规校验、.dc.html / .zip / PNG / PDF / JSON Canvas 1.0 / MCP）")
     board_sub = board.add_subparsers(dest="board_action", required=True)
-    for b_action in ("list", "show", "create", "put-frame", "decide", "share", "pull", "export", "delete", "mcp-stdio"):
+    for b_action in ("list", "show", "create", "put-frame", "decide", "share", "visibility", "pull", "export", "delete", "frameworks", "template", "validate", "mcp-stdio"):
         b_parser = board_sub.add_parser(b_action)
         b_parser.set_defaults(func=cmd_design_board)
         b_parser.add_argument("--project", help="默认使用当前仓库绑定的项目")
         b_parser.add_argument("--host", help="使用 --workspace-credential 时核对已绑定的 CDS 主机")
         b_parser.add_argument("--as-user", help="由 CDS 成员在交互终端登录后执行")
-        if b_action not in ("list", "create", "mcp-stdio"):
+        if b_action not in ("list", "create", "frameworks", "template", "validate", "mcp-stdio"):
             b_parser.add_argument("id", help="画板编号（如 BRD-9F2A）")
         if b_action == "list":
             b_parser.add_argument("--summary", action="store_true", help="仅读取摘要元数据，省去画框内联 HTML")
-        if b_action in ("create", "put-frame", "decide", "share", "delete"):
+        if b_action in ("create", "put-frame", "decide", "share", "visibility", "delete"):
             b_parser.add_argument("--request-id")
+        if b_action == "template":
+            b_parser.add_argument("--framework", default="FW-CDS-UI", help="框架编号（FW-CDS-UI / FW-MAP-ADMIN / FW-LLMGW / FW-FIELD-MOBILE）")
+            b_parser.add_argument("--title", help="功能标题")
+            b_parser.add_argument("--subtitle", help="一句话副标题")
+            b_parser.add_argument("--slug", help="英文短横线代号")
+            b_parser.add_argument("--route", help="前端路由路径")
+            b_parser.add_argument("--nav-key", help="左侧导航激活项 key")
+            b_parser.add_argument("--target", choices=("all", "html-prototype", "react-tsx", "prototype-bundle"), default="all")
+            b_parser.add_argument("--out", help="可选：直接将模板写入目标 .html / .tsx / .css / .json 文件")
+        if b_action == "validate":
+            b_parser.add_argument("--framework", default="FW-CDS-UI", help="目标设计框架编号")
+            b_parser.add_argument("--file", required=True, help="待校验的 .html / .tsx / .css 源码文件路径")
+            b_parser.add_argument("--tier", choices=("strict", "standard", "loose"), help="可选覆盖约束档位")
+            b_parser.add_argument("--strict", action="store_true", help="开启零告警严格阻断模式")
         if b_action == "create":
             b_parser.add_argument("--id", help="可选指定画板编号（如 BRD-9F2A）")
             b_parser.add_argument("--title", required=True, help="自由画板标题")
             b_parser.add_argument("--system", help="归属系统编号")
             b_parser.add_argument("--module", help="归属模块编号")
             b_parser.add_argument("--group", help="归属文件夹名")
+            b_parser.add_argument("--visibility", choices=("personal", "team"), help="可见性：默认 personal（仅本人可见不打扰团队），team 为团队共享")
+            b_parser.add_argument("--owner-id", help="可选归属成员编号")
+            b_parser.add_argument("--owner-label", help="可选归属成员展示名")
+            b_parser.add_argument("--team-id", help="可选团队空间编号")
+            b_parser.add_argument("--team-label", help="可选团队空间展示名")
+            b_parser.add_argument("--empty", action="store_true", help="创建 0 占位画框的纯净空画板，随后用 put-frame 推入")
             b_parser.add_argument("--layout", choices=("row", "grid", "freeform"), default="row")
             b_parser.add_argument("--dc-html", help="从便携多画框 .dc.html 创建整张画板")
             b_parser.add_argument("--zip", dest="zip_file", help="从标准多文件画板 .zip 包创建整张画板")
             b_parser.add_argument("--html", action="append", help="挂载一个或多个独立 .html 文件（可重复指定）")
             b_parser.add_argument("--width", type=int, help="初始画框宽度")
             b_parser.add_argument("--height", type=int, help="初始画框高度")
+        if b_action == "visibility":
+            b_parser.add_argument("--set", required=True, choices=("personal", "team"), help="切换画板可见性（personal 个人空间 / team 共享到团队）")
+            b_parser.add_argument("--owner-id", help="可选归属成员编号")
+            b_parser.add_argument("--owner-label", help="可选归属成员展示名")
+            b_parser.add_argument("--team-id", help="可选团队空间编号")
+            b_parser.add_argument("--team-label", help="可选团队空间展示名")
         if b_action == "put-frame":
             b_parser.add_argument("--file", required=True, help="要推入画板的 .html / .dc.html / .zip 文件路径")
             b_parser.add_argument("--code", help="画框代号（如 1b 或 方案A；同名则更新，否则新增）")

@@ -86,6 +86,7 @@ public sealed class QuickCreationNarrationMix
 
 public sealed class QuickCreationBrowserExport
 {
+    public int Interruptions { get; set; }
     public string Status { get; set; } = "queued";
     public int CaptionPolicyVersion { get; set; }
     public DateTime QueuedAt { get; set; } = DateTime.UtcNow;

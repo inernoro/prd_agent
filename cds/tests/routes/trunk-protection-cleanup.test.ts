@@ -13,7 +13,7 @@ import {unitBindMountInspector} from '../helpers/storage-bind-fixture.js';
  * POST /api/branches/cleanup-stopped、POST /api/factory-reset。
  */
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import express from 'express';
 import http from 'node:http';
 import fs from 'node:fs';
@@ -186,6 +186,34 @@ describe('一键清理路径的主干保护（事故回归）', () => {
   // ── POST /api/cleanup ──
 
   describe('POST /api/cleanup', () => {
+    it('删除在日志归档后失败，收尾仍落盘活动和归档，保留分支且不复制全量状态', async () => {
+      addProject('acme', { gitDefaultBranch: 'main' });
+      addBranch('acme-feat', 'feat/login', 'acme');
+      stateService.save();
+      await stateService.flush();
+      const save = vi.spyOn(stateService, 'save');
+      const remove = vi.spyOn(stateService, 'removeBranch').mockImplementationOnce((id) => {
+        stateService.appendActivityLog('acme', { type: 'stop', actor: 'test', branchId: id });
+        stateService.appendContainerLogArchive(id, { projectId: 'acme', profileId: 'api',
+          source: 'branch-delete', masked: true, logs: 'retained after interruption' });
+        throw new Error('fixture cleanup interrupted');
+      });
+      try {
+        const res = await request(server, 'POST', '/api/cleanup?project=acme');
+        expect(completeOf(res.raw).removedCount).toBe(0);
+        expect(remove).toHaveBeenCalledWith('acme-feat');
+        expect(save.mock.calls.every(([hints]) => hints?.length)).toBe(true);
+        expect(save).toHaveBeenCalledWith(expect.arrayContaining([{ kind: 'global' }, { kind: 'activityLogs' }]));
+        await stateService.flush();
+        const restored = new StateService(path.join(tmpDir, 'state.json'));
+        restored.load();
+        expect(restored.getBranch('acme-feat')).toBeDefined();
+        expect(restored.getActivityLogs('acme')[0]).toMatchObject({ type: 'stop', branchId: 'acme-feat' });
+        expect(restored.getContainerLogArchives('acme-feat')).toContainEqual(
+          expect.objectContaining({ logs: 'retained after interruption' }));
+      } finally { save.mockRestore(); remove.mockRestore(); }
+    });
+
     it('事故值：项目 gitDefaultBranch=main、全局 defaultBranch 未配置时，选中该项目清理不会删掉 main', async () => {
       addProject('acme', { gitDefaultBranch: 'main' });
       addBranch('acme-main', 'main', 'acme');

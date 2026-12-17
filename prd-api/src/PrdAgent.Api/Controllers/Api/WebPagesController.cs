@@ -1316,6 +1316,22 @@ public partial class WebPagesController : ControllerBase
 
     private async Task<IActionResult> FetchSiteHtmlResultAsync(HostedSite site, bool preview)
     {
+        // 个人与分享入口已各自校验权限。仅双向绑定且归属一致时才允许读取任务的工作区。
+        if (IsFilmPreview(site, preview) && HttpContext.RequestServices?.GetService<QuickCreationFilmDelivery>() is { Enabled: true } delivery)
+        {
+            Response.Headers.CacheControl = "private, no-store";
+            var id = site.SourceRef!["code-film:".Length..];
+            var scope = DesignArtifactTimingStats.ScopeFilter(DeploymentScope.CurrentDurable)
+                & Builders<DesignArtifactRun>.Filter.Where(r => r.Id == id && r.UserId == site.OwnerUserId
+                    && r.QuickCreationPublishedSiteId == site.Id && r.Status == RunStatuses.Done
+                    && r.QuickCreation != null && r.QuickCreation.BrowserFilm && !r.QuickCreation.Trial);
+            var run = await _db.DesignArtifactRuns.Find(scope).FirstOrDefaultAsync(HttpContext.RequestAborted);
+            var audio = Request.Query["filmAudio"].ToString();
+            var directFilm = run == null ? delivery.AccessSavedSite(site, audio)
+                : delivery.Access(run, site.CoverImageUrl, audio, hosted: true);
+            if (directFilm == null) return NotFound(ApiResponse<object>.Fail(ErrorCodes.NOT_FOUND, "关联影片不存在或无权查看"));
+            return Ok(ApiResponse<object>.Ok(new { siteId = site.Id, title = site.Title, contentType = "text/html", directFilm }));
+        }
         // 只拒「壳子里没有正文」的那几类：PDF / 视频壳本身只是一个指向同目录资产的容器，
         // 取回它的 HTML 没有意义，而且它必须以托管域名为文档源才能加载那份资产。
         // Markdown 包装站不同 —— 它的壳子**就是**正文：服务端把 .md 渲染成完整 HTML、
@@ -1460,7 +1476,8 @@ public partial class WebPagesController : ControllerBase
             }
         }
         var parts = QuickCreationBrowserPlayback.HostedPreviewParts(saved, site.CoverImageUrl,
-            !QuickCreationCatalog.ShowCaptionsByDefault(run?.QuickCreation?.TemplateId), run?.BrowserFilmCover?.Scene > 1);
+            !QuickCreationCatalog.ShowCaptionsByDefault(run?.QuickCreation?.TemplateId), run?.BrowserFilmCover?.Scene > 1,
+            Request.Query["filmAudio"].ToString());
         await QuickCreationBrowserPlayback.WriteResponseAsync(Response, site, parts, ct);
         return new EmptyResult();
     }

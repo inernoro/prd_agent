@@ -131,6 +131,7 @@ jobs:
             # 设计执行服务（design-runtime/opendesign）：tsc + vitest。移植过来的纯函数测试读
             # 仓库根 scripts/fixtures 下的三份共享夹具，夹具改了也要跑。
             design_runtime:
+              - 'deploy/release-inputs.json'
               - 'design-runtime/**'
               - 'scripts/fixtures/generated-html-normalization-v1.json'
               - 'scripts/fixtures/opendesign-task-v1.json'
@@ -180,6 +181,9 @@ jobs:
               - 'scripts/tests/test_skills_audit_contract.py'
               - '.github/workflows/ci.yml'
             release_scripts:
+              - 'deploy/release-inputs.json'
+              - 'cds/src/services/release-source-preparation.py'
+              - 'design-runtime/opendesign/**'
               - 'fast.sh'
               - 'docker-compose.yml'
               - 'deploy/systemd/prd-agent-*.service'
@@ -452,6 +456,17 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Verify MAP film release from the CDS sparse checkout
+        run: |
+          set -euo pipefail
+          target="$(mktemp -d "$RUNNER_TEMP/map-film.XXXXXXXX")/source"
+          script=design-runtime/opendesign/scripts/cds-release.sh
+          python3 cds/src/services/release-source-preparation.py \
+            --repo . --worktree "$target" --commit "$(git rev-parse HEAD)" \
+            --required-file "$script" --apply
+          trap 'git worktree remove "$target"' EXIT
+          bash "$target/$script" check
+
       - name: Static release layout
         run: sh scripts/tests/static-release-layout.test.sh
 
@@ -542,6 +557,17 @@ jobs:
           pnpm --dir cds install --frozen-lockfile
           sudo python3 "${{ github.workspace }}/scripts/ci/normalize-ubuntu-apt-sources.py" --root / --mirror canonical
           pnpm --dir cds exec playwright install --with-deps chromium
+      - name: Prepare the pinned Nginx test image
+        if: needs.changes.outputs.release_scripts == 'true'
+        shell: bash
+        run: |
+          digest=sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10
+          image="mirror.gcr.io/library/nginx@$digest"
+          if ! timeout --kill-after=5s 45s docker pull "$image"; then
+            image="docker.io/library/nginx@$digest"
+            timeout --kill-after=5s 60s docker pull "$image"
+          fi
+          docker tag "$image" nginx:1.27-alpine
       - name: Static release through nginx worker and browser
         if: needs.changes.outputs.release_scripts == 'true'
         env:
@@ -587,7 +613,8 @@ jobs:
     timeout-minutes: 6
     services:
       mongodb:
-        image: mongo:8.0
+        # 与 CDS 的真实 MongoDB 检查使用同一份官方 8.0 镜像，启动时只拉取已核对的摘要。
+        image: mirror.gcr.io/library/mongo:8.0@sha256:409c6c0c62512e19f2b24460e17d5114ed147d555ef4b782d72c902cb816c81c
         ports:
           - 27017:27017
         options: >-
@@ -1130,6 +1157,9 @@ jobs:
 
       - name: Type check
         run: pnpm exec tsc --noEmit && pnpm run typecheck
+
+      - name: Check dedicated MAP film release
+        run: bash scripts/cds-release.sh check
 
       - name: Run tests
         run: pnpm test

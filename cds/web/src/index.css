@@ -543,6 +543,38 @@ html select:not([multiple]):not([size]):not(.appearance-none):dir(rtl) {
     gap: var(--cds-branch-card-gap);
   }
 
+  /* 桌面端主从同屏导览轨：右侧 2/3 详情抽屉打开时，左侧主列表区收缩至 1/3 可见轨内并自适应单列，
+     彻底消除抽屉左边界把卡片操作按钮、过滤工具栏或紧凑表列切成半截的硬遮挡。 */
+  @media (min-width: 48rem) {
+    .cds-branch-master-rail {
+      padding-right: calc(66.6667vw - var(--cds-main-px, 1.5rem) + 0.75rem) !important;
+    }
+    .cds-branch-master-rail .cds-branch-card-grid {
+      --cds-branch-card-min: 14rem;
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  @media (min-width: 112rem) {
+    .cds-branch-master-rail .cds-branch-card-grid {
+      grid-template-columns: repeat(auto-fill, minmax(min(100%, 19rem), 1fr));
+    }
+  }
+
+  /* 展开态左侧竖排导览轨置顶搜索托架：向上吃满 .cds-main 顶内边距防止滚动时上方漏出卡片残影，
+     同时在上下两侧留出宽裕呼吸间距，避免与上方顶栏「分支」面包屑或下方分支标题/卡片拥挤贴边。 */
+  .cds-master-rail-search-dock {
+    position: sticky;
+    top: calc(-1 * var(--cds-main-pt, 1.5rem));
+    z-index: 30;
+    margin-top: calc(-1 * var(--cds-main-pt, 1.5rem));
+    margin-left: -0.5rem;
+    margin-right: -0.5rem;
+    margin-bottom: 1.45rem;
+    padding: 1.15rem 0.5rem 1rem;
+    background-color: hsl(var(--surface-base));
+    border-bottom: 1px solid hsl(var(--hairline));
+  }
+
   /* 2026-07-09 性能：离屏卡片跳过 layout/paint（大列表不引虚拟化库的轻量替代，
      auto-fill 变高网格 + 两段式 enter/leave 动画与虚拟化不兼容）。
      注意 content-visibility 附带 paint containment 会裁剪卡片 overflow 的浮层——
@@ -562,6 +594,16 @@ html select:not([multiple]):not([size]):not(.appearance-none):dir(rtl) {
     box-shadow:
       0 0 0 1px hsl(var(--primary) / 0.35),
       0 1.125rem 2.625rem -1.875rem hsl(var(--primary) / 0.75) !important;
+  }
+  .cds-card-drawer-active {
+    border-color: hsl(var(--primary)) !important;
+    background-color: hsl(var(--primary) / 0.07) !important;
+    box-shadow:
+      0 0 0 1.5px hsl(var(--primary) / 0.55),
+      0 1.125rem 2.625rem -1.75rem hsl(var(--primary) / 0.65) !important;
+  }
+  [data-theme="light"] .cds-card-drawer-active {
+    background-color: hsl(var(--primary-soft) / 0.72) !important;
   }
   @keyframes cds-card-selected-flash {
     0% {
@@ -3259,6 +3301,13 @@ html select:not([multiple]):not([size]):not(.appearance-none):dir(rtl) {
     padding-right: 1.16rem;
     gap: .05rem;
     background-color: hsl(var(--surface-sunken));
+  }
+
+  @media (min-width: 768px) {
+    .cds-topbar .cds-topbar-center {
+      margin-left: 1.4rem;
+      margin-right: 1rem;
+    }
   }
 
   .cds-topbar-brand {
@@ -6420,6 +6469,26 @@ body:has([role='dialog'][data-state='open'] [data-agent-starter='true']) .cds-ag
 
 :root.cds-surface-motion::view-transition-old(root) { opacity: 0; z-index: 0; }
 :root.cds-surface-motion::view-transition-new(root) { z-index: 1; }
+
+/* 主从抽屉开合的轻量 GPU 合成过渡：保留 .cds-cv-auto 离屏卡片裁剪（避免在 macOS Retina 下唤醒全部离屏卡片），
+   不创建逐卡片位图快照，仅对主容器做短促合成器交叉淡入并对右侧抽屉做 1:1 侧滑展开。 */
+@keyframes cds-detail-backdrop-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+@keyframes cds-detail-backdrop-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+:root.cds-detail-motion::view-transition-group(cds-content) { z-index: 1; }
+:root.cds-detail-motion::view-transition-old(cds-content) {
+  animation: cds-detail-backdrop-out 150ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+:root.cds-detail-motion::view-transition-new(cds-content) {
+  animation: cds-detail-backdrop-in 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+:root.cds-detail-motion::view-transition-group(cds-detail) { z-index: 40; }
 
 /* 关系画布保留可用空间；共享Dialog末尾关闭按钮在此工作区提供44px触区。 */
 .cds-relation-sheet > button:last-child { min-width: 3.25rem; min-height: 3.25rem; right: .5rem; top: .5rem; display: inline-flex; align-items: center; justify-content: center; }

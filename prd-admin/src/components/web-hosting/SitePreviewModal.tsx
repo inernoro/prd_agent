@@ -1,5 +1,7 @@
-import { SiteMicroReplace, useSiteTextEdit } from '@/components/context-ask/SiteMicroReplace';
-import { ReviewHistoryHint, ReviewReaderTabs, reviewReaderTint, useReviewReaderWidth, type ReviewHistoryHintValue } from './ReviewReaderChrome';
+import { MicroReplace } from '@/components/context-ask/MicroReplace';
+import { PublishedPreviewFrame } from './PublishedPreviewFrame';
+import { useSiteTextEdit } from '@/components/context-ask/SiteMicroReplace';
+import { ReviewHistoryHint, ReviewReaderTabs, useReviewReaderWidth, type ReviewHistoryHintValue } from './ReviewReaderChrome';
 import { ReviewSidebarResizeHandle, useReviewSidebarWidth } from './ReviewSidebarResizeHandle';
 import RelatedDocumentsBar from './RelatedDocumentsBar';
 import { useHostedSiteWindow } from './useHostedSiteWindow';
@@ -7,7 +9,7 @@ import { useHostedPdfDownload, HostedPdfDownloadStatus } from './useHostedPdfDow
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, useId } from 'react';
 import { shouldCloseOnEscape } from '@/lib/escapeLayering';
 import { createPortal } from 'react-dom';
-import { X, ExternalLink, FileWarning, BookOpen, Settings2 } from 'lucide-react';
+import { X, ExternalLink, FileWarning, Settings2 } from 'lucide-react';
 import { MapSpinner, MapSectionLoader } from '@/components/ui/VideoLoader';
 import type { HostedSite } from '../../services/real/webPages';
 import { getSite, getSiteAskConfig, setSiteCommentsEnabled } from '../../services/real/webPages';
@@ -99,7 +101,6 @@ export default function SitePreviewModal({
     if (review.historical) setRightPanel(panel => panel === 'ask' ? 'none' : panel);
   }, [review.historical]);
   const showComments = rightPanel === 'comments';
-  const textEdit = useSiteTextEdit(review, canToggleComments && !site.wrappedAssetType, () => setRightPanel('none'));
   const reviewSidebar = useReviewSidebarWidth(readerWidth);
   const setShowComments = (next: boolean | ((v: boolean) => boolean)) => {
     const want = typeof next === 'function' ? next(rightPanel === 'comments') : next;
@@ -114,6 +115,10 @@ export default function SitePreviewModal({
   // 三态：站点未表态时先按系统默认关闭展示，再读取 owner 自己的全局默认。
   // 站点明确设置过 true / false 时优先，不让个人默认覆盖单站点选择。
   const [askEnabled, setAskEnabled] = useState(site.askEnabled === true);
+  const textEdit = useSiteTextEdit(review, canToggleComments && !site.wrappedAssetType, isMobile, open => {
+    if (open) setAskEverOpened(true);
+    setRightPanel(open ? 'ask' : 'none');
+  });
   const [commentsEnabled, setCommentsEnabled] = useState(site.commentsEnabled !== false);
   const [togglingComments, setTogglingComments] = useState(false);
 
@@ -153,6 +158,7 @@ export default function SitePreviewModal({
    * （与 ShareViewPage 的取舍一致）。这里必须是latch，不能写成 `srcDoc && !超时` 这种会翻回去的表达式。
    */
   const [renderMode, setRenderMode] = useState<'waiting' | 'srcdoc' | 'direct'>('waiting');
+  const [renderUrl, setRenderUrl] = useState(site.siteUrl);
   const currentPreviewFetchable = shouldFetchPreviewHtml({ ...originalSite, ...review.liveSite });
   useEffect(() => {
     if (review.historical || managedCodeVideo) return;
@@ -166,10 +172,11 @@ export default function SitePreviewModal({
   const previewFrameKey = `${review.historical ? review.selected?.id : 'live'}:${useSrcDoc ? 'srcdoc' : 'direct'}`;
   const previewFrameSrc = historicalLoading || useSrcDoc || managedCodeVideo || packageReader.pending || (review.historical && !site.siteUrl)
     ? undefined : packageReader.url || previewSource.src;
-  const previewFrameSrcDoc = !historicalLoading && useSrcDoc && srcDoc ? pdfDownload.decorateHtml(withAnnotationRuntime(srcDoc)) : undefined;
+  const previewFrameSrcDoc = !historicalLoading && useSrcDoc && srcDoc ? pdfDownload.decorateHtml(withAnnotationRuntime(srcDoc, review.publication?.top)) : undefined;
 
   // 地址和历史选择只负责重新选源，加载状态由下方实际 iframe 输入统一管理。
   useEffect(() => {
+    setRenderUrl(site.siteUrl);
     setRenderMode('waiting');
     if (review.historical || managedCodeVideo) return;
     const timer = window.setTimeout(() => setRenderMode((mode) => (mode === 'waiting' ? 'direct' : mode)), SRCDOC_WAIT_MS);
@@ -273,7 +280,7 @@ export default function SitePreviewModal({
 
   const modal = (
     <div
-      className="fixed inset-0 z-[100] flex items-center justify-center bg-[var(--modal-overlay)] backdrop-blur-sm sm:p-4"
+      className="fixed inset-0 z-[100] flex items-center justify-center bg-[var(--modal-overlay)] sm:p-4"
       onClick={event => { if (event.target === event.currentTarget) onClose(); }}
     >
       <div
@@ -282,16 +289,15 @@ export default function SitePreviewModal({
         aria-modal="true"
         aria-labelledby="site-preview-dialog-title"
         tabIndex={-1}
-        className="review-workbench review-b-surface relative isolate flex flex-col overflow-hidden shadow-2xl sm:rounded-3xl sm:border sm:border-token-subtle"
+        className="review-workbench review-b-surface relative isolate flex flex-col overflow-hidden md:rounded-3xl"
         data-theme={theme}
         data-review-layout={isMobile ? 'mobile' : 'desktop'}
-        style={{ width: viewportMobile ? '100vw' : '90vw', height: viewportMobile ? '100dvh' : '90dvh', maxWidth: '1400px' }}
+        style={{ width: viewportMobile ? '100vw' : '90vw', height: viewportMobile ? '100dvh' : '90dvh', maxWidth: '1400px', boxShadow: 'var(--paper-lift-3)' }}
         onClick={(e) => e.stopPropagation()}
       >
         {/* 头部 */}
-        <div className="hosted-preview-toolbar review-reader-toolbar border-b border-token-subtle" style={reviewReaderTint(annotations.headerTints)}>
+        <div className="hosted-preview-toolbar review-reader-toolbar">
           <div className="review-reader-title">
-            <span className="review-reader-icon" aria-hidden="true"><BookOpen size={16} /></span>
             <div className="review-reader-identity">
               <h3 id="site-preview-dialog-title" className="review-reader-identity-line"><span>{site.title}</span></h3>
               {site.description && <span className="review-reader-source">{site.description}</span>}
@@ -315,7 +321,6 @@ export default function SitePreviewModal({
               }} />}
             {!isMobile && <ReviewToolbarControls review={review} canUpload={canToggleComments} onOpen={() => setShowComments(value => !value)}
               expanded={showComments} count={commentCount} showVersions={false} showBubbleToggle={!originalSite.wrappedAssetType} readerLayout />}
-            {textEdit.dialog}
             <ShareMoreMenu adaptive>
               {textEdit.menu}
               {isMobile && !originalSite.wrappedAssetType && <ReviewMobileMenuItems review={review} />}
@@ -349,7 +354,8 @@ export default function SitePreviewModal({
             className="review-document-stage flex-1 min-w-0 min-h-0 relative" style={{ background: 'var(--review-b-paper)' }}>
             {/* loading 遮罩只在「还没到慢提示阈值」时盖住——超过阈值就让位给 iframe，
                 因为此时页面大概率已经画出来了，只是 load 事件还没来。 */}
-            {!needsPlayerHtml && (historicalLoading || (loading && !slow)) && (
+            {!managedCodeVideo && !review.publication && (historicalLoading || (loading && !slow)
+              || (!review.historical && !managedCodeVideo && renderMode === 'waiting' && currentPreviewFetchable)) && (
               <div className="absolute inset-0 flex items-center justify-center bg-token-nested">
                 <MapSectionLoader text="正在加载站点…" />
               </div>
@@ -370,7 +376,7 @@ export default function SitePreviewModal({
               </div>
             )}
             {/* 加载慢：角标提示，不遮挡内容。措辞只说「较慢」，不谎报「失败」。 */}
-            {!needsPlayerHtml && loading && slow && !errored && (
+            {!managedCodeVideo && loading && slow && !errored && (
               <div className="absolute left-3 bottom-3 z-10 flex items-center gap-2 rounded-lg border border-token-subtle bg-token-card px-3 py-1.5 text-[12px] text-token-secondary shadow-lg backdrop-blur-sm">
                 <MapSpinner size={14} />
                 <span>加载较慢，内容可能仍在陆续显示</span>
@@ -381,19 +387,19 @@ export default function SitePreviewModal({
             )}
             <AnnotationModeBar annotations={annotations} onCancel={() => setRightPanel('comments')} />
             <HostedPdfDownloadStatus status={pdfDownload.status} />
-            {needsPlayerHtml ? (
+            {needsPlayerHtml && currentHtmlSettled ? (
               <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-token-nested" role="status">
-                {currentHtmlSettled ? (
-                  <>
-                    <p className="m-0 text-sm text-token-secondary">{previewError || '播放器未能加载，请重新打开。'}</p>
-                    <button type="button" className="rounded-lg border border-token-subtle px-4 py-2 text-sm" onClick={retryPreviewHtml}>重新打开</button>
-                  </>
-                ) : <MapSectionLoader text="正在加载视频播放器…" />}
+                <p className="m-0 text-sm text-token-secondary">{previewError || '播放器未能加载，请重新打开。'}</p>
+                <button type="button" className="rounded-lg border border-token-subtle px-4 py-2 text-sm" onClick={retryPreviewHtml}>重新打开</button>
               </div>
-            ) : <iframe
+            ) : <PublishedPreviewFrame
+              key={site.id}
+              film={managedCodeVideo ? site : undefined}
+              publicationUrl={review.publication?.siteUrl}
+              pending={!managedCodeVideo && (renderUrl !== site.siteUrl || renderMode === 'waiting' || packageReader.pending)}
               ref={iframeRef}
               // waiting 与 direct 都已加载同一个原地址，结束等待不能重建文档、清空用户输入。
-              key={previewFrameKey}
+              frameKey={previewFrameKey}
               src={previewFrameSrc}
               srcDoc={previewFrameSrcDoc}
               className="w-full h-full"
@@ -470,15 +476,18 @@ export default function SitePreviewModal({
               流式输出中途切走还会让那次请求无人认领地跑完。 */}
           {askEverOpened && (
             <aside
-              className={isMobile ? 'absolute inset-0 z-20 flex min-h-0 w-full flex-col' : 'flex min-h-0 flex-col sm:w-[380px] sm:shrink-0 sm:border-l sm:border-token-subtle'}
+              data-ask-visible={rightPanel === 'ask' && !review.historical || undefined}
+              className={isMobile ? 'absolute inset-0 z-20 flex min-h-0 w-full flex-col' : 'flex min-h-0 flex-col sm:w-[380px] sm:shrink-0'}
               style={{
-                background: 'var(--bg-elevated)',
+                background: 'var(--ask-edit-background, var(--dialog-surface))',
                 display: rightPanel === 'ask' && !review.historical ? 'flex' : 'none',
               }}
             >
-              <AskPanelInline siteId={site.id} title={site.title}
-                actions={canToggleComments && !site.wrappedAssetType && <SiteMicroReplace review={review} siteId={site.id}
-                  title={site.title} setAskOpen={open => setRightPanel(open ? 'ask' : 'none')} />} />
+              {!askEnabled && textEdit.edit ? <div className="micro-standalone">
+                <MicroReplace key={site.id} {...textEdit.edit} onDismiss={() => setRightPanel('none')} />
+              </div> : <AskPanelInline siteId={site.id} title={site.title}
+                canEditSite={canToggleComments && !site.wrappedAssetType && !review.historical}
+                edit={textEdit.edit} />}
             </aside>
           )}
 

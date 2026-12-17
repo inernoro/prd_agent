@@ -4,9 +4,39 @@
 
 用户只说一句话，例如「/cds 修复工程规划的看板，把逾期债务排到最前」。属于菜单「设计」。剩下的由本流程完成。
 
-**交付物是 CDS 上的稿件地址**：发布之前不改正式代码，样张和本地 HTML 不能代替稿件。没有设计发布授权时，第一步只能是申请授权。用户同时要求实现时，先发布稿件，再按本稿的 `交接清单.md` 实现（第六节）。
+**先区分自由画板与正式设计稿**：
+- **Demo / 前端探索 / 多方向视觉选型 → 优先做自由画板（`BRD-*`，免申请 `design-publish` 权限，默认个人空间不干扰他人）**：即使用户只说「帮我设计一个 XX 的 Demo」而**只字未提「画板」**，也直接走自由画板轨道！复用常规项目凭据调用 `cdscli design board`（或 MCP `/api/projects/<项目 ID>/design/boards-mcp`）：`frameworks` → `template` → `validate --strict` → `create --empty` → `put-frame`（默认 `visibility: "personal"`，仅归属人列表可见、不污染团队《设计》主页；直达链接 `/design?project=<项目 ID>&board=BRD-XXXX` 可发给用户全屏无遮挡审阅或 Present 演示，需要团队协作时再一键「共享到团队」）。
+- **方向定稿 / 锁定实施基线 / 7 种客观验收 → 发布正式设计稿（`DSN-*`，需 `design-publish` 权限）**：发布之前不改正式代码；没有设计发布授权时先申请 `design-publish` 授权。用户同时要求实现时，先完成设计确认，再按本稿的 `交接清单.md` 实现（第六节）。
 
 **交接在 CDS 完成。** 从原需求、评论和交接清单读取背景。将实施反馈和验收结果写回原线程。用户说明任务、确认产品取舍，必要时完成独立复核与签收。
+
+## 零、Demo 与前端探索（免申权直落个人自由画板）
+
+新人或任意已按普通项目接入（`setup-check` 通过）的智能体，收到「帮我设计一个 XX 的 Demo」「做一个 XX 的交互原型」「给两个前端方向对比」时（**无需用户提到「画板」，也无需申请 `design-publish` 权限**），直接用现有项目凭据执行以下四步闭环：
+
+```bash
+CLI="python3 <技能根>/cds/cli/cdscli.py"
+
+# 1. 查询当前项目可用设计框架（FW-CDS-UI / FW-MAP-ADMIN / FW-LLMGW / FW-FIELD-MOBILE）
+$CLI design board frameworks --project <项目 ID>
+
+# 2. 拉取权威框架外壳与官方品牌图标 HTML 起始模板（严禁手捏品牌图标或暗色硬编码）
+$CLI design board template --project <项目 ID> --framework FW-CDS-UI --title "<Demo 标题>" --out /tmp/demo-1a.html
+
+# 3. 基于模板编写 1 张基准 + 1~3 张对比方向 HTML 后，逐张跑 9 道框架合规门禁（零告警通过）
+$CLI design board validate --project <项目 ID> --framework FW-CDS-UI --file /tmp/demo-1a.html --strict
+
+# 4. 创建个人自由画板（默认 visibility=personal 不打扰团队）并推入多张画框与说明便签
+$CLI design board create --project <项目 ID> --title "<Demo 标题>" --layout row --empty
+$CLI design board put-frame <BRD-XXXX> --project <项目 ID> --code 1a --title "基准方案" --file /tmp/demo-1a.html \
+  --width 1280 --height 800 --definition "这块屏幕解决什么" --approach "核心交互做法" --tradeoff "取舍与边界"
+
+# 上传与下载全链路（支持 .html / .dc.html / .zip 导入，以及 dc-html / zip / canvas / tokens / png / pdf 六格式导出）
+$CLI design board put-frame <BRD-XXXX> --project <项目 ID> --file /tmp/bundle.zip
+$CLI design board export <BRD-XXXX> --project <项目 ID> --format zip --out /tmp/board-export.zip
+```
+
+交付给用户时直接附上全屏无遮挡画板深链：`<CDS 地址>/design?project=<项目 ID>&board=<BRD-XXXX>`（需要免密外发审阅时运行 `$CLI design board share <BRD-XXXX>`，需要团队共享时运行 `$CLI design board visibility <BRD-XXXX> --set team`）。
 
 ## 一、找到稿件
 
@@ -46,7 +76,7 @@
    - 状态：每个画面的空、加载、出错、没权限，以及选中、拖动、滚到头各是什么样。
    - 去处：每个输入、每个选择的结果写到哪里，能不能改、能不能再来一次，关掉再回来还在不在。「选了有问题」就要有地方写是什么问题。
    - 最短的路：从入口到拿到结果最少几步，第一条要打通的就是它。
-2. **重大视觉先让用户挑一次**：首页主视觉、新的整体风格、第一次出现的交互方式，先做 2 到 4 套能点、能拖、用真实数据的样张，放在同一个入口里切换，每套一句话说差别。自己先在窄窗口、没有显卡和减少动态下都打开过，再给他挑。挑定以后不再换方向。
+2. **重大视觉先用个人自由画板让用户挑一次**：首页主视觉、新的整体风格、第一次出现的交互方式，先在 CDS 创建一张**个人自由画板**（`BRD-*`，免申请权限，默认 `visibility: "personal"` 不打扰团队其他成员），放 1 张现状基准 + 2 到 4 套能点、能拖、用真实数据与权威框架模板（`cds_framework_get_template` + `cds_framework_validate`）做出来的方案画框，每框上方配一张结构化说明便签（`定义 / 怎么做的 / 它的代价是什么`）。自己先在窄窗口、没有显卡和减少动态下都打开过，再把画板直达链接给他挑。挑定以后拍板胜出画框，不再换方向。
 3. **先打通最短的那条路，再把全部能力展开为独立画面**：原型从入口走到结果，中间没有假按钮。走通了再铺开别的画面，不要先把画面都画完再接。稿件承诺或与用户对齐的每一项独立视图、关键弹窗、浮层与视口态都必须在 `screens[]` 与 `demo[]` 中展开为可由 URL 或 `entryActions` 直达的独立画面，严禁只放少数基础页而把其余界面藏在二次点击后。
 4. **七种验收方式与检查项默认开启，给用户看之前自己先审完缩略图与检查项**：按 `acceptancePolicy` 填齐 `acceptancePlan`、`handoff`、`goals`、`risks` 与 `demoData` 后，七种验收方式（冒烟覆盖全部画面、对照图、视觉、流程、历史易错、人工、MECE 覆盖）及逐项检查默认自动启用，无需额外手写 `ways` 申明（仅不适用或暂停时在 `acceptancePlan` 或 `waysOff` 写明理由）。按角色和任务亲自点一遍并核对每张画面缩略图与实际打开内容一致，再跑第四节的检查，全部通过才给链接。
 

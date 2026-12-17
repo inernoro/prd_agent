@@ -12,7 +12,7 @@ export interface VersionDispatchResult {
 export interface DeploymentVersionsRouterDeps {
   deploymentVersionService: DeploymentVersionService;
   assertProjectAccess: (req: Request, projectId: string) => { status: number; body: unknown } | null;
-  dispatchVersion: (version: DeploymentVersion, trigger: 'manual' | 'rollback') => Promise<VersionDispatchResult>;
+  dispatchVersion: (version: DeploymentVersion, trigger: 'manual' | 'rollback', caller: Request) => Promise<VersionDispatchResult>;
 }
 
 export function createDeploymentVersionsRouter(deps: DeploymentVersionsRouterDeps): Router {
@@ -57,7 +57,7 @@ export function createDeploymentVersionsRouter(deps: DeploymentVersionsRouterDep
       });
       return;
     }
-    const result = await deps.dispatchVersion(version, 'manual');
+    const result = await deps.dispatchVersion(version, 'manual', req);
     if (!result.accepted) {
       res.status(result.status || 500).json({ error: result.error || '版本部署未被接受', versionId: version.id });
       return;
@@ -83,7 +83,7 @@ export function createDeploymentVersionsRouter(deps: DeploymentVersionsRouterDep
       res.status(409).json({ error: 'deployment_version_not_reusable', message: (err as Error).message, versionId: version.id });
       return;
     }
-    const result = await deps.dispatchVersion(version, 'rollback');
+    const result = await deps.dispatchVersion(version, 'rollback', req);
     if (!result.accepted) {
       res.status(result.status || 500).json({ error: result.error || '版本回滚未被接受', versionId: version.id });
       return;

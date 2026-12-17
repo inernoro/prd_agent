@@ -10,6 +10,7 @@ import { isReleaseRunInFlight, isSuccessfulReleaseRun } from './release-retentio
 import { peekReleaseTargetLock } from './release-target-lock.js';
 
 export class ReleaseGovernanceError extends Error {}
+export class ReleaseMainChangedError extends ReleaseGovernanceError {}
 
 export type MergeBackReader = (projectId: string, number: number) => Promise<Omit<ReleaseMergeBack,
   'id' | 'projectId' | 'targetId' | 'sourceSha' | 'owner' | 'linkedBy'>>;
@@ -209,7 +210,39 @@ export class ReleaseGovernanceService {
     if (Object.keys(data.authorizations).length >= 5000) throw new ReleaseGovernanceError('审批记录容量已满，请先归档历史记录');
     data.authorizations[record.id] = record; await this.persist(data); return record;
   }
-  async decide(authorizationId: string, decision: 'approved' | 'rejected' | 'revoked', actor: string, reason: string, stillAllowed?: () => boolean): Promise<ReleaseAuthorization> {
+  private checkFixedCandidate(record: ReleaseAuthorization): void {
+    if (record.kind !== 'single' || record.action !== 'release' || record.scheduledJobId) {
+      throw new ReleaseGovernanceError('仅手工单次发布可以在原申请复核主干');
+    }
+    const branch = this.state.getBranch(record.branchId);
+    if (!record.deploymentVersionId && (branch?.pinnedCommit || branch?.githubCommitSha) !== record.candidateSha) {
+      throw new ReleaseGovernanceError('候选版本已变化，请核对新版本后重新申请');
+    }
+  }
+  private validatePending(record: ReleaseAuthorization): void {
+    if (record.status !== 'pending') throw new ReleaseGovernanceError('申请状态已变化，请刷新后重试');
+    this.validate(record, { projectId: record.projectId, targetId: record.targetId, branchId: record.branchId,
+      commitSha: record.candidateSha, operator: executionActor(record), action: record.action, rollbackReleaseId: record.rollbackReleaseId, runId: '' }, false);
+  }
+  /** 由审批人打开确认表单触发。只核验，不修改审批状态或有效期。 */
+  async reviewMain(targetId: string, authorizationId: string, actor: string) {
+    const record = this.state.getReleaseGovernance().authorizations[authorizationId];
+    if (!record || record.targetId !== targetId || !human(actor) || isReleaseApplicant(actor, record.requestedBy)) {
+      throw new ReleaseGovernanceError('请由该环境的另一位审批人核对申请');
+    }
+    this.validatePending(record);
+    this.checkFixedCandidate(record);
+    const check = await this.git.inspect(record.projectId, record.candidateSha, record.basisSha);
+    await this.saveCheck(targetId, check);
+    await this.validateCheck(record, check, record.mainSha);
+    const current = this.state.getReleaseGovernance().authorizations[authorizationId];
+    if (JSON.stringify(current) !== JSON.stringify(record)) throw new ReleaseGovernanceError('申请已变化，请刷新后重试');
+    this.validatePending(current);
+    this.checkFixedCandidate(current);
+    return { mainSha: check.mainSha, candidateSha: check.candidateSha, checkedAt: check.checkedAt };
+  }
+  async decide(authorizationId: string, decision: 'approved' | 'rejected' | 'revoked', actor: string, reason: string, stillAllowed?: () => boolean,
+    review?: { mainSha: string; candidateSha: string; allowUnrelatedAdvance: boolean }): Promise<ReleaseAuthorization> {
     const original = this.state.getReleaseGovernance().authorizations[authorizationId];
     if (!original) throw new ReleaseGovernanceError('审批申请不存在');
     if (!human(actor) && !(decision === 'revoked' && known(actor) && actorId(actor) === actorId(original.requestedBy))) {
@@ -219,20 +252,30 @@ export class ReleaseGovernanceService {
     if (decision === 'rejected' && !(Date.parse(original.expiresAt) > this.now().getTime())) throw new ReleaseGovernanceError('申请已到期，请由申请人重新发起');
     if (decision === 'approved' && isReleaseApplicant(actor, original.requestedBy)) throw new ReleaseGovernanceError('不能批准自己发起的申请，请由另一位项目成员批准');
     if (typeof reason !== 'string' || reason.trim().length < 4 || reason.length > 2000) throw new ReleaseGovernanceError('请填写至少 4 字的审批意见');
+    let mainReview: ReleaseAuthorization['mainReview'];
     if (decision === 'approved') {
-      this.validate(original, { projectId: original.projectId, targetId: original.targetId, branchId: original.branchId,
-        commitSha: original.candidateSha, operator: executionActor(original), action: original.action, rollbackReleaseId: original.rollbackReleaseId, runId: '' }, false);
+      this.validatePending(original);
+      if (review) {
+        this.checkFixedCandidate(original);
+        if (review.allowUnrelatedAdvance !== true || review.candidateSha !== original.candidateSha || !FULL_SHA.test(review.mainSha)) {
+          throw new ReleaseGovernanceError('确认的版本与申请不符，请刷新后复核');
+        }
+      }
       const check = await this.git.inspect(original.projectId, original.candidateSha, original.basisSha);
       await this.saveCheck(original.targetId, check);
-      this.validateCheck(original, check);
-      this.validate(original, { projectId: original.projectId, targetId: original.targetId, branchId: original.branchId,
-        commitSha: original.candidateSha, operator: executionActor(original), action: original.action, rollbackReleaseId: original.rollbackReleaseId, runId: '' }, false);
+      await this.validateCheck(original, check, review ? original.mainSha : undefined);
+      this.validatePending(original);
+      if (review) {
+        this.checkFixedCandidate(original);
+        if (review.mainSha !== check.mainSha) throw new ReleaseMainChangedError('主干刚刚更新，尚未批准。请核对最新结果后确认');
+        mainReview = { mainSha: check.mainSha, checkedAt: check.checkedAt, allowUnrelatedAdvance: true };
+      }
     }
     if (stillAllowed && !stillAllowed()) throw new ReleaseGovernanceError('项目访问权限已变化，未保存审批决定');
     const data = this.state.getReleaseGovernance(), current = data.authorizations[authorizationId];
     if (JSON.stringify(current) !== JSON.stringify(original)) throw new ReleaseGovernanceError('申请已被其他操作更新，请刷新后重试');
     const at = this.now().toISOString();
-    const next = { ...current, status: decision, decidedBy: actor, decidedAt: at, decisionReason: reason.trim(),
+    const next = { ...current, ...(mainReview ? { mainReview } : {}), status: decision, decidedBy: actor, decidedAt: at, decisionReason: reason.trim(),
       decisions: [...(current.decisions || []), { action: decision, by: actor, at, reason: reason.trim() }] };
     data.authorizations[authorizationId] = next; await this.persist(data, decision === 'revoked'); return next;
   }
@@ -270,9 +313,18 @@ export class ReleaseGovernanceService {
     if ((baseline?.releaseId || null) !== record.baselineReleaseId
       && !(record.kind === 'debug' && baseline?.governance?.authorizationId === record.id)) throw new ReleaseGovernanceError('生产基线已被其他发布改变，批准已失效');
   }
-  private validateCheck(record: ReleaseAuthorization, check: ReleaseConflictCheck): void {
+  private async validateCheck(record: ReleaseAuthorization, check: ReleaseConflictCheck, reviewedMain?: string): Promise<void> {
     if (check.status !== 'clean') throw new ReleaseGovernanceError(check.status === 'conflicts' ? '实际合并存在冲突，请解决后重新申请' : check.reason || '冲突检查不可用');
-    if (check.mainSha !== record.mainSha) throw new ReleaseGovernanceError('主干已前进，请重新核验并申请批准');
+    if (reviewedMain) {
+      this.checkFixedCandidate(record);
+      if (check.projectId !== record.projectId || check.candidateSha !== record.candidateSha || !FULL_SHA.test(check.mainSha)) {
+        throw new ReleaseGovernanceError('未核实本次发布版本，请刷新后重试');
+      }
+      if (check.mainSha !== reviewedMain && !await this.git.unrelatedAdvance(record.projectId, reviewedMain,
+        check.mainSha, record.conflictCheck.changedPaths)) {
+        throw new ReleaseGovernanceError('主干改动涉及本次发布，或历史已重写。请核对后重新申请');
+      }
+    } else if (check.mainSha !== record.mainSha) throw new ReleaseGovernanceError('主干已前进，请重新核验并申请批准');
     if (record.action === 'release' && record.baselineReleaseId && !check.includesBaseline) throw new ReleaseGovernanceError('候选未包含批准时的生产基线');
     if (record.kind === 'debug' && (!check.includesBaseline || check.changedPaths.some(p => !pathAllowed(p, record.allowedPaths)))) throw new ReleaseGovernanceError('累计改动已越过批准范围或分支改写了历史，调试发布被拒绝');
   }
@@ -303,10 +355,12 @@ export class ReleaseGovernanceService {
       authorizationId = record.id; this.validate(record, input);
       const check = await this.git.inspect(input.projectId, input.commitSha, record.basisSha);
       await this.saveCheck(record.targetId, check);
-      this.validateCheck(record, check);
+      const reviewedMain = record.mainReview?.allowUnrelatedAdvance ? record.mainReview.mainSha : undefined;
+      await this.validateCheck(record, check, reviewedMain);
       // Re-read after every asynchronous boundary: revocation/config/baseline changes win.
       const current = this.state.getReleaseGovernance().authorizations[record.id];
       this.validate(current, input);
+      if (reviewedMain) this.checkFixedCandidate(current);
       if (JSON.stringify(current) !== JSON.stringify(record)) throw new ReleaseGovernanceError('批准记录已变化，请重新发布');
       return { authorizationId: record.id, kind: record.kind, action: record.action, rollbackReleaseId: record.rollbackReleaseId,deploymentVersionId:record.deploymentVersionId,requestedBy: record.requestedBy,
         approvedBy: record.decidedBy!, approvedAt: record.decidedAt!, expiresAt: record.expiresAt,

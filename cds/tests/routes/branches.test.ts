@@ -3375,6 +3375,24 @@ describe('Branch Routes', () => {
       }
     });
 
+    it('keeps both widget links on the current configured origin even on a cached list', async () => {
+      const primary = 'https://cds.example.test', standby = 'https://standby.example.test';
+      fs.writeFileSync(path.join(config.repoRoot, 'cds-instances.json'), JSON.stringify({
+        version: 1, cluster: { id: 'demo', authorityId: 'primary' },
+        instances: [
+          { id: 'primary', name: 'Primary', role: 'primary', url: primary },
+          { id: 'standby', name: 'Standby', role: 'standby', url: standby },
+        ],
+      }));
+      const list = async () => (await request(server, 'GET', '/api/branches?project=default')).body;
+      config.publicBaseUrl = primary;
+      expect(await list()).toMatchObject({ consoleOrigin: primary, alternateConsole: { role: 'standby', url: standby + '/project-list' } });
+      config.publicBaseUrl = standby;
+      expect(await list()).toMatchObject({ consoleOrigin: standby, alternateConsole: { role: 'primary', url: primary + '/project-list' } });
+      config.publicBaseUrl = 'https://unknown.example.test';
+      expect(await list()).not.toHaveProperty('alternateConsole');
+    });
+
     it('returns named Web pages, deduplicates the main profile, and excludes stopped routes', async () => {
       const now = new Date().toISOString();
       config.rootDomains = ['hidden-backup.example.test', 'example.test'];
@@ -7517,12 +7535,15 @@ describe('Branch Routes', () => {
       });
       stateService.save();
 
+      const saves = vi.spyOn(stateService, 'save');
       stateService.flush = async () => {
         operationEvents.push({ action: 'test.state-flushed', branchId: 'flush-empty-cleanup' });
       };
 
       const res = await request(server, 'POST', '/api/branches/flush-empty-cleanup/deploy');
 
+      expect(saves).toHaveBeenCalledWith([{ kind: 'branches', id: 'flush-empty-cleanup' }]);
+      expect(saves.mock.calls.filter(([hints]) => !hints?.length)).toEqual([]);
       expect(res.status).toBe(200);
       expect(String(res.body)).toContain('complete');
       expect(stateService.getBranch('flush-empty-cleanup')?.services.obsolete).toBeUndefined();
@@ -7578,9 +7599,17 @@ describe('Branch Routes', () => {
         operationEvents.push({ action: 'test.state-flushed', branchId: 'flush-delete' });
       };
 
+      const save = vi.spyOn(stateService, 'save');
       const del = await request(server, 'DELETE', '/api/branches/flush-delete');
       expect(del.status).toBe(200);
       expect(stateService.getBranch('flush-delete')).toBeUndefined();
+      // The intent and final removal must both remain durable without an unscoped save.
+      const writes = save.mock.calls.map(([hints]) => hints);
+      expect(writes.every(hints => hints?.length)).toBe(true);
+      const branchWrites = writes.filter(hints => hints?.some(h => h.kind === 'branches' && h.id === 'flush-delete'));
+      expect(branchWrites).toHaveLength(2);
+      expect(branchWrites[1]).toEqual(expect.arrayContaining([{ kind: 'global' }, { kind: 'activityLogs' }]));
+      save.mockRestore();
 
       const actions = operationEvents
         .filter((event) => event.branchId === 'flush-delete')
@@ -7950,6 +7979,69 @@ describe('Branch Routes', () => {
       if (noHttp) expect(http).not.toHaveBeenCalled();
       else expect(http).toHaveBeenCalledWith('127.0.0.1', expect.any(Number), branchProbe.path, 1000);
       expect(stateService.getBranch(id)?.services.api.status).toBe('running');
+    });
+
+    it.each(['/deploy', '/deploy/api'].flatMap(endpoint =>
+      [false, true].map(superseded => ({ endpoint, superseded }))))
+    ('部署异常按范围保存分支与操作日志，重载不覆盖继任者 ($endpoint, superseded=$superseded)', async ({ endpoint, superseded }) => {
+      const id = 'deploy-error-save';
+      stateService.addBuildProfile({ id: 'api', projectId: 'default', name: 'API', dockerImage: 'node',
+        workDir: '.', command: 'node server.js', containerPort: 3000 });
+      stateService.addBranch({ id, projectId: 'default', branch: 'feature/deploy-error-save',
+        worktreePath: path.join(tmpDir, 'worktrees', id), status: 'idle', createdAt: new Date().toISOString(), services: {} });
+      const root = stateService.getProjectSourceRoot.bind(stateService);
+      const saves = vi.spyOn(stateService, 'save');
+      const append = vi.spyOn(stateService, 'appendLog');
+      let injected = false;
+      vi.spyOn(stateService, 'getProjectSourceRoot').mockImplementation((project, fallback) => {
+        const entry = stateService.getBranch(id)!;
+        if (!entry.lastDeployStartedAt || injected) return root(project, fallback);
+        injected = true;
+        if (!superseded) throw new Error('测试准备源码失败');
+        Object.assign(entry, { status: 'starting', errorMessage: '继任者诊断' });
+        stateService.save([{ kind: 'branches', id }]);
+        throw new BranchOperationSupersededError('original-operation', id, 'source');
+      });
+      const response = await request(server, 'POST', `/api/branches/${id}${endpoint}`, { commitSha: 'a'.repeat(40) });
+      expect(injected).toBe(true);
+      expect(String(response.body)).toContain(superseded ? 'cancelled' : '测试准备源码失败');
+      expect(append).toHaveBeenCalledWith(id, expect.objectContaining({ status: 'error' }));
+      const logWrite = saves.mock.invocationCallOrder.findIndex(order => order > append.mock.invocationCallOrder[0]);
+      expect(saves.mock.calls[logWrite]?.[0]).toEqual(expect.arrayContaining([{ kind: 'branches', id }, { kind: 'global' }]));
+      expect(saves.mock.calls.filter(([hints]) => !hints?.length)).toEqual([]);
+      await stateService.flush();
+      const reloaded = new StateService(path.join(tmpDir, 'state.json'));
+      reloaded.load();
+      expect(reloaded.getLogs(id).at(-1)).toMatchObject({ status: 'error', finishedAt: expect.any(String) });
+      expect(reloaded.getBranch(id)).toMatchObject(superseded
+        ? { status: 'starting', errorMessage: '继任者诊断' }
+        : { status: 'error', errorMessage: '测试准备源码失败' });
+    });
+
+    it('记录部署活动后发生异常时仍保存已修改的项目计数与活动', async () => {
+      const id = 'deploy-late-error';
+      stateService.addBuildProfile({ id: 'api', projectId: 'default', name: 'API', dockerImage: 'node',
+        workDir: '.', command: 'node server.js', containerPort: 3000 });
+      stateService.addBranch({ id, projectId: 'default', branch: 'feature/deploy-late-error',
+        worktreePath: path.join(tmpDir, 'worktrees', id), status: 'idle', createdAt: new Date().toISOString(), services: {} });
+      const saves = vi.spyOn(stateService, 'save');
+      const append = stateService.appendActivityLog.bind(stateService);
+      vi.spyOn(stateService, 'appendActivityLog').mockImplementation((project, item) => {
+        append(project, item);
+        if (item.branchId === id && item.type === 'deploy') throw new Error('测试部署活动异常');
+      });
+      const response = await request(server, 'POST', `/api/branches/${id}/deploy`, { commitSha: 'a'.repeat(40) });
+      expect(String(response.body)).toContain('测试部署活动异常');
+      expect(saves).toHaveBeenCalledWith(expect.arrayContaining([
+        { kind: 'branches', id }, { kind: 'projects', id: 'default' }, { kind: 'activityLogs' }, { kind: 'global' },
+      ]));
+      expect(saves.mock.calls.filter(([hints]) => !hints?.length)).toEqual([]);
+      await stateService.flush();
+      const reloaded = new StateService(path.join(tmpDir, 'state.json'));
+      reloaded.load();
+      expect(reloaded.getBranch(id)).toMatchObject({ status: 'error', deployCount: 1 });
+      expect(reloaded.getProject('default')?.deployCount).toBe(1);
+      expect(reloaded.getState().activityLogs?.default).toContainEqual(expect.objectContaining({ branchId: id, type: 'deploy' }));
     });
 
     it.each(['/deploy', '/deploy/api'].flatMap(endpoint =>

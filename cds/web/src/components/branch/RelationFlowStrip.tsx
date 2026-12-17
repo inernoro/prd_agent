@@ -491,15 +491,74 @@ function LaneHead({ title, note, mono, action }: { title: string; note: string; 
   );
 }
 
-/** 加载 / 失败态用同一副骨架：卡片不会在算完那一刻突然长出 200px，把下面的入口卡顶跑。 */
-export function RelationFlowSkeleton({ note, tone = 'muted' }: { note?: string; tone?: 'muted' | 'bad' }): JSX.Element {
-  const ghost = (w: number, i: number) => <div key={i} className="min-w-0 flex-1 rounded-[0.75rem] cds-loading-skeleton-panel" style={{ maxWidth: w, height: ROW_H, animationDelay: `${i * 120}ms` }} />;
+/** 加载 / 失败态用同一副骨架：已知分支服务规模时按真实四泳道列高与子域泳道等高预留，避免数据到达瞬间卡片暴涨顶飞下方图表。 */
+export function RelationFlowSkeleton({
+  note,
+  tone = 'muted',
+  expectedServiceCount,
+  expectedSubdomainCount,
+}: {
+  note?: string;
+  tone?: 'muted' | 'bad';
+  expectedServiceCount?: number;
+  expectedSubdomainCount?: number;
+}): JSX.Element {
+  const ghost = (w: number, i: number, h = ROW_H) => (
+    <div
+      key={i}
+      className="min-w-0 flex-1 rounded-[0.75rem] cds-loading-skeleton-panel"
+      style={{ maxWidth: w, height: h, animationDelay: `${i * 120}ms` }}
+    />
+  );
+  if (expectedServiceCount === undefined || expectedServiceCount <= 0) {
+    return (
+      <div className="relative flex flex-col overflow-hidden rounded-[0.75rem] border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] px-4 pb-4 pt-3.5" data-testid="relation-strip-skeleton">
+        {/* 与真实流向条同一副外形：一行泳道标题 + 一排 chip，数据到了只换内容不换高度 */}
+        <div className="mb-3 cds-loading-skeleton-line h-[1.125rem] w-40 rounded" />
+        <div className="flex items-center justify-center gap-8">{[W.entry, W.shell, W.member, W.infra].map((w, i) => ghost(w, i))}</div>
+        {note ? <div className={`absolute inset-x-0 bottom-1.5 text-center text-[0.8125rem] ${tone === 'bad' ? 'text-bad' : 'text-muted-foreground'}`}>{note}</div> : null}
+      </div>
+    );
+  }
+  const subCount = Math.max(0, expectedSubdomainCount ?? 0);
+  const memberRows = Math.max(1, Math.min(5, expectedServiceCount - 1 - subCount));
+  const infraRows = expectedServiceCount >= 3 ? 2 : 1;
   return (
-    <div className="relative flex flex-col overflow-hidden rounded-[0.75rem] border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] px-4 pb-4 pt-3.5" data-testid="relation-strip-skeleton">
-      {/* 与真实流向条同一副外形：一行泳道标题 + 一排 chip，数据到了只换内容不换高度 */}
-      <div className="mb-3 cds-loading-skeleton-line h-[1.125rem] w-40 rounded" />
-      <div className="flex items-center justify-center gap-8">{[W.entry, W.shell, W.member, W.infra].map((w, i) => ghost(w, i))}</div>
-      {note ? <div className={`absolute inset-x-0 bottom-1.5 text-center text-[0.8125rem] ${tone === 'bad' ? 'text-bad' : 'text-muted-foreground'}`}>{note}</div> : null}
+    <div className="flex min-w-0 flex-col gap-2.5" data-testid="relation-strip-skeleton">
+      <div className="relative flex flex-col overflow-hidden rounded-[0.75rem] border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] px-3.5 pb-4 pt-3.5">
+        <div className="mb-2.5 flex items-center justify-between gap-3">
+          <div className="cds-loading-skeleton-line h-[1.125rem] w-48 rounded" />
+          <div className="hidden cds-loading-skeleton-line h-[1.125rem] w-56 rounded lg:block" />
+        </div>
+        <div className="mb-2 flex items-center justify-between gap-6">
+          {[0, 1, 2, 3].map((i) => <div key={i} className="cds-loading-skeleton-line h-3.5 w-20 rounded" />)}
+        </div>
+        <div className="flex items-center justify-center gap-8" style={{ minHeight: colH(Math.max(memberRows, infraRows)) }}>
+          {ghost(W.entry, 0)}
+          {ghost(W.shell, 1)}
+          <div className="flex min-w-0 flex-1 flex-col justify-center" style={{ maxWidth: W.member, gap: ROW_GAP }}>
+            {Array.from({ length: memberRows }, (_, idx) => (
+              <div key={idx} className="w-full rounded-[0.75rem] cds-loading-skeleton-panel" style={{ height: ROW_H, animationDelay: `${(idx + 2) * 90}ms` }} />
+            ))}
+          </div>
+          <div className="flex min-w-0 flex-1 flex-col justify-center" style={{ maxWidth: W.infra, gap: ROW_GAP }}>
+            {Array.from({ length: infraRows }, (_, idx) => (
+              <div key={idx} className="w-full rounded-[0.75rem] cds-loading-skeleton-panel" style={{ height: ROW_H, animationDelay: `${(idx + 3) * 100}ms` }} />
+            ))}
+          </div>
+        </div>
+        {note ? <div className={`absolute inset-x-0 bottom-1.5 text-center text-[0.8125rem] ${tone === 'bad' ? 'text-bad' : 'text-muted-foreground'}`}>{note}</div> : null}
+      </div>
+      {subCount > 0 ? (
+        <div className="rounded-[0.75rem] border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] px-4 py-3">
+          <div className="mb-2.5 cds-loading-skeleton-line h-[1.125rem] w-28 rounded" />
+          <div className="flex flex-wrap gap-2.5">
+            {Array.from({ length: Math.min(3, subCount) }, (_, idx) => (
+              <div key={idx} className="min-w-[12rem] flex-1 rounded-[0.75rem] cds-loading-skeleton-panel" style={{ maxWidth: 260, height: ROW_H }} />
+            ))}
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

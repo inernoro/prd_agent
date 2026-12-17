@@ -428,6 +428,7 @@ public static class DataSyncScope
         ["github_user_connections"] = "凭据/票据/分享令牌：跨实例复制等于复制访问权",
         ["group_message_counters"] = "运行时会话/缓存/派生数据：跨实例没有意义，重新跑一次即可",
         ["hosted_site_deletion_tasks"] = "运行时清理任务：只对源站对象与删除围栏有效，跨实例复制可能误删目标站内容",
+        ["reader_questions"] = "作者个人试问，包含私有提问和站内资源引用，不跨实例导出",
         ["hosted_site_ask_messages"] = "运行时会话/缓存/派生数据：跨实例没有意义，重新跑一次即可",
         ["hosted_site_ask_sessions"] = "运行时会话/缓存/派生数据：跨实例没有意义，重新跑一次即可",
         ["hosted_site_optimization_sessions"] = "运行时上传与预览会话：包含私有源包引用且会自动过期，跨实例没有意义",

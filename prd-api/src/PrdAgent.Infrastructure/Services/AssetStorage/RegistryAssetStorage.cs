@@ -25,6 +25,7 @@ public sealed class RegistryAssetStorage : IAssetStorage, IAssetStorageRuntimeIn
     private readonly ILogger<RegistryAssetStorage> _logger;
 
     public string ProviderName => _providerName;
+    public IDirectFilmStorage? DirectFilms => _inner.DirectFilms;
 
     /// <summary>
     /// AsyncLocal 允许调用方在特定上下文中覆盖 scope（如 Worker 中标记 "generated"）。
@@ -66,6 +67,13 @@ public sealed class RegistryAssetStorage : IAssetStorage, IAssetStorageRuntimeIn
     private sealed class ScopeRestorer : IDisposable
     {
         public void Dispose() => _scopeOverride.Value = null;
+    }
+
+    public async Task<StoredAsset> SaveFilmExportAsync(Stream file, string sha256, string fileName, CancellationToken ct)
+    {
+        var result = await _inner.SaveFilmExportAsync(file, sha256, fileName, ct);
+        await LogRegistryAsync("write", null, result.Sha256, result.Url, "web-hosting", "video", result.Mime, result.SizeBytes);
+        return result;
     }
 
     public async Task<StoredAsset> SaveAsync(byte[] bytes, string mime, CancellationToken ct, string? domain = null, string? type = null, string? fileName = null, string? extensionHint = null)

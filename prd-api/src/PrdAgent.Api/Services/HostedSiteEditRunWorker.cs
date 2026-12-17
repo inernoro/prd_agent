@@ -302,6 +302,13 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
             if (executor == null)
                 throw new InvalidOperationException("所选设计执行器尚未部署或不支持当前任务，请先使用 MAP 模型");
 
+            // 在直连、运行时代理与 MAP 执行器分流前处理旧许可。只有持有该任务租约的执行者才能替换调用方。
+            if (run.QuickCreation != null && run.Operation == DesignArtifactOperations.Generate
+                && TaskExecutionContext.Current?.Lease is { } currentLease)
+                await DesignArtifactGatewayGrantService.UpgradeQueuedCallerAsync(
+                    scope.ServiceProvider.GetRequiredService<LlmGatewayDataContext>().Database,
+                    scope.ServiceProvider.GetRequiredService<IConfiguration>(), run, currentLease, executionCts.Token);
+
             HostedSiteEditableEntry? editable = null;
             HostedSiteRevision? parent = null;
             if (run.Operation == DesignArtifactOperations.Edit)

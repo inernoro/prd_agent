@@ -24,6 +24,23 @@ const images = await page.evaluate(async () => {
     const runner = new Runner({ canvas, still: true, startAt: 23.5, fixedDpr: dpr, layout: () => layout, signals: () => sig, onFirstFrame() {}, create: stage => createRiver(stage, 'sans-serif') });
     runner.render(0);
     const px = Math.round(side * dpr), pic = document.createElement('canvas'), ctx = pic.getContext('2d'); pic.width = pic.height = px; ctx.drawImage(canvas, 0, 0);
+    if (!icon && !launch) {
+      // 在球面内对称取样，避开日冕。金色星尘的蓝通道有明显局部亮点，平滑的球面没有。
+      const radius = r * .9 * dpr, center = Math.floor(px / 2), pixels = ctx.getImageData(0, 0, px, px).data;
+      const sparkles = direction => {
+        let hits = 0;
+        for (let y = Math.round(radius * .5); y < radius * .83; y++) {
+          for (let x = -Math.floor(radius * .4); x <= radius * .4; x++) {
+            const i = ((center + y * direction) * px + center + x) * 4 + 2;
+            const neighbors = (pixels[i - 4] + pixels[i + 4] + pixels[i - px * 4] + pixels[i + px * 4]) / 4;
+            if (pixels[i] > neighbors + 12) hits++;
+          }
+        }
+        return hits;
+      };
+      const front = sparkles(1), back = sparkles(-1);
+      if (front < 10 || back > front * .1) throw new Error(`${phone ? '手机' : '桌面'}星尘遮挡异常，近侧 ${front}，远侧 ${back}`);
+    }
     if (clear) {
       /* 画布是不透明的深色底。把底色减掉换成透明度，放到任何底上都不露方框，光晕照样是加上去的 */
       const img = ctx.getImageData(0, 0, px, px), d = img.data, bg = [20, 20, 24];

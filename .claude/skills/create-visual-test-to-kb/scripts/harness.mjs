@@ -779,13 +779,42 @@ async function validateShot(page, path, expectText, allowBlockingOverlay = false
           const cutTop = r.top < -8;                         // 顶部被切（"天上去了"）
           const cutBottom = r.bottom > vh + 8;               // 底部超出视口（主操作够不到）
           if ((cutTop || cutBottom) && !selfScroll && !innerScroll) {
-            return `modal 高 ${Math.round(r.height)}px 超出视口 ${vh}px（top=${Math.round(r.top)} bottom=${Math.round(r.bottom)}），且无内部滚动 → 疑似撑破/内容飞出，主操作可能够不到`;
+            return {
+              kind: 'overflow',
+              detail: `modal 高 ${Math.round(r.height)}px 超出视口 ${vh}px（top=${Math.round(r.top)} bottom=${Math.round(r.bottom)}），且无内部滚动 → 疑似撑破/内容飞出，主操作可能够不到`,
+            };
+          }
+          // 桌面端多列弹窗横向挤压检测（2026-12-17 反哺）：防止 DialogContent 默认 max-w-lg (32rem) 未覆盖，
+          // 把承载多列正文/列表的双栏教程或配置面板挤压成 < 600px 的窄条。
+          const vw = window.innerWidth;
+          if (vw >= 1024 && r.width < 600 && r.height >= 340) {
+            for (const g of Array.from(el.querySelectorAll('div, section'))) {
+              const gst = getComputedStyle(g);
+              if (gst.display !== 'grid') continue;
+              const tracks = (gst.gridTemplateColumns || '')
+                .trim()
+                .split(/\s+/)
+                .map((v) => parseFloat(v))
+                .filter((n) => Number.isFinite(n) && n >= 80);
+              if (tracks.length >= 2 && g.querySelectorAll('h3, h4, p, ul, ol, pre').length >= 2) {
+                const minCol = Math.min(...tracks);
+                if (minCol < 250) {
+                  return {
+                    kind: 'squeeze',
+                    detail: `modal 宽 ${Math.round(r.width)}px 在 ${vw}px 桌面视口下承载 ${tracks.length} 列正文网格（最窄列仅 ${Math.round(minCol)}px），疑似未覆盖默认 max-w-lg 导致横向挤压`,
+                  };
+                }
+              }
+            }
           }
         }
       }
       return null;
     });
-    if (layout) warnings.push(`版式撑破(P0,frontend-modal.md): ${layout}`);
+    if (layout) {
+      const prefix = layout.kind === 'squeeze' ? '版式挤压(P1,frontend-modal.md)' : '版式撑破(P0,frontend-modal.md)';
+      warnings.push(`${prefix}: ${layout.detail}`);
+    }
   } catch { /* 评估失败不阻塞 */ }
 
   return warnings;

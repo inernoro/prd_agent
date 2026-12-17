@@ -26,7 +26,8 @@ public interface IDocumentVersionSnapshotWriter
         string userId,
         string? userName,
         string? restoredFromVersionId = null,
-        CancellationToken ct = default);
+        CancellationToken ct = default,
+        TextChangeDetail? textChange = null);
 }
 
 public class DocumentVersionService : IDocumentVersionSnapshotWriter
@@ -53,7 +54,8 @@ public class DocumentVersionService : IDocumentVersionSnapshotWriter
         string userId,
         string? userName,
         string? restoredFromVersionId = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        TextChangeDetail? textChange = null)
     {
         content ??= string.Empty;
 
@@ -78,6 +80,7 @@ public class DocumentVersionService : IDocumentVersionSnapshotWriter
             CharCount = decision.CharCount,
             SizeBytes = decision.SizeBytes,
             Source = source,
+            TextChange = textChange,
             RestoredFromVersionId = restoredFromVersionId,
             CreatedBy = userId,
             CreatedByName = userName,

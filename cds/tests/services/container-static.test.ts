@@ -7,9 +7,11 @@ import ts from 'typescript';
 import { ContainerService, resolveEffectiveProfile } from '../../src/services/container.js';
 import { servingRuntime } from '../../src/services/service-runtime.js';
 import { StaticWebService } from '../../src/services/static-web.js';
+import { beginRuntimeScan, intentionalStop, previewRuntime, safeExit } from '../../src/services/preview-healing.js';
 import { MockShellExecutor } from '../../src/services/shell-executor.js';
 import type { ObservationStreamExecutor } from '../../src/services/observation-stream-executor.js';
 import type { ContainerLogStreamHub } from '../../src/services/container-log-stream-hub.js';
+import { isRemoteExecutorOwned } from '../../src/services/executor-ownership.js';
 import { reconcileHostRebootBranch, shouldPruneDeletedBranchStartupResidue } from '../../src/services/startup-reconcile.js';
 import type { BranchEntry, BuildProfile, CdsConfig, ServiceState } from '../../src/types.js';
 
@@ -177,9 +179,9 @@ describe('正常部署入口的非容器前端', () => {
     await f.manager.closeStaticWebRuntimes();
     const restored = new ContainerService(f.shell, f.config); managers.push(restored);
     await restored.restoreStaticWebRuntimes([f.entry]);
-    f.entry.services.api = { profileId: 'api', containerName: 'missing-api', hostPort: 1234, status: 'running' };
+    f.entry.services.api = { profileId: 'api', containerName: 'missing-api', containerId: 'd'.repeat(64), hostPort: 1234, status: 'running' };
     const source = fs.readFileSync(new URL('../../src/index.ts', import.meta.url), 'utf8');
-    const start = source.indexOf('    const appDiscovery = await containerService.discoverAppContainersWithStatus();');
+    const start = source.indexOf('    const appReconcileStartedAt = performance.now()');
     const end = source.indexOf('    // Log orphan app containers', start);
     expect(start).toBeGreaterThan(0); expect(end).toBeGreaterThan(start);
     const script = ts.transpileModule(`(async () => { ${source.slice(start, end)} })()`, {
@@ -187,7 +189,8 @@ describe('正常部署入口的非容器前端', () => {
     }).outputText;
     await vm.runInNewContext(script, {
       containerService: restored, stateService: { getAllBranches: () => [f.entry], getProjects: () => [] },
-      os, Date, activeServerEventLogStore: null, console: { warn: vi.fn() },
+      os, Date, performance, beginRuntimeScan, intentionalStop, safeExit,
+      config: f.config, isRemoteExecutorOwned, activeServerEventLogStore: null, console: { warn: vi.fn() },
       reconcileHostRebootBranch, shouldPruneDeletedBranchStartupResidue, servingRuntime,
     });
     expect(f.service.status).toBe('running');
@@ -195,6 +198,7 @@ describe('正常部署入口的非容器前端', () => {
     expect((await fetch(`http://127.0.0.1:${port}/`)).status).toBe(200);
     expect(f.entry.services.api.status).toBe('error');
     expect(f.entry.services.api.errorMessage).toBe('容器已丢失，需重新部署');
+    expect(previewRuntime(f.entry, false)).toBe('missing');
   });
 
   it.each(['idle', 'stopped', 'stopping'] as const)('冷恢复%s静态站不打开监听，保留原端口供正常重启', async status => {

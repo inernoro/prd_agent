@@ -12,6 +12,9 @@ namespace PrdAgent.Core.Models;
 /// </summary>
 public class HostedSiteRevision
 {
+    [System.Text.Json.Serialization.JsonIgnore]
+    public TextChangeDetail? TextChange { get; set; }
+
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
 
     public string SiteId { get; set; } = string.Empty;

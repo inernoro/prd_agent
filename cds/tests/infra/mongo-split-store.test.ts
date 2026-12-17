@@ -1,3 +1,4 @@
+import { resumeMaintenanceDeploys, SelfUpdateDeferredError } from '../../src/services/webhook-maintenance-retry.js';
 import { stuckDeploySaveHints } from '../../src/services/async-stuck-deploy-reconciler.js';
 import { applyDockerStop, saveBranchStop } from '../../src/services/docker-lifecycle-state.js';
 import { ExecutorRegistry } from '../../src/scheduler/executor-registry.js';
@@ -321,6 +322,111 @@ describe('MongoSplitStateBackingStore', () => {
     await store.flush();
     expect(samples().at(-1)).toEqual(full);
   });
+
+  it.each(['normal', 'pending-partial', 'pending-full'] as const)('persists branch removal and its related state without dropping %s writes', async mode => {
+    const handle = new FakeSplitHandle(), store = new MongoSplitStateBackingStore(handle);
+    await store.init();
+    const seed = emptyState();
+    const at = '2026-07-21T00:00:00.000Z';
+    seed.projects = [{ id: 'prd-agent', slug: 'prd-agent', name: 'PRD' } as Project];
+    seed.branches.b = { id: 'b', projectId: 'prd-agent', branch: 'feature/remove', worktreePath: '/unused',
+      status: 'idle', createdAt: at, services: {} };
+    seed.branches.other = { ...seed.branches.b, id: 'other', branch: 'feature/other' };
+    seed.defaultBranch = 'b';
+    seed.deploymentRuns = { keep: makeRun('keep', 'other') };
+    seed.githubWebhookDeliveries = [makeDelivery('prior', at)];
+    store.save(seed); await store.flush();
+    const state = new StateService('/tmp/cds-remove-unused/state.json', undefined, store);
+    state.load();
+    state.updateProject('prd-agent', { previewAddresses: {
+      'feature/remove': { customSubdomain: 'retiring' }, 'feature/other': { customSubdomain: 'unchanged' },
+    } });
+    for (const branchId of ['b', 'other']) {
+      state.upsertUptimeMonitor({ id: branchId, name: branchId, kind: 'health-json', enabled: true,
+        projectId: 'prd-agent', boundBranchId: branchId, url: 'https://service.test/health', createdAt: at, updatedAt: at });
+    }
+    state.getState().logs.b = [];
+    state.save(); await state.flush();
+    const clones = vi.spyOn(globalThis, 'structuredClone');
+    try {
+      if (mode !== 'normal') {
+        state.getBranch('other')!.status = 'running';
+        state.save(mode === 'pending-full' ? undefined : [{ kind: 'branches', id: 'other' }]);
+      }
+      state.appendActivityLog('prd-agent', { type: 'branch-deleted', branchId: 'b', branchName: 'feature/remove', actor: 'test' });
+      state.removeLogs('b');
+      expect(state.removeBranch('b')).toEqual(['b']);
+      await state.flush();
+      expect(clones.mock.calls.filter(([v]) => v === state.getState())).toHaveLength(mode === 'pending-full' ? 1 : 0);
+      clones.mockRestore();
+      const reopened = new MongoSplitStateBackingStore(handle); await reopened.init();
+      try {
+        const durable = reopened.load()!;
+        expect(durable.branches.b).toBeUndefined();
+        expect(durable.branches.other.status).toBe(mode === 'normal' ? 'idle' : 'running');
+        expect(durable.defaultBranch).toBeNull();
+        expect(durable.logs.b).toBeUndefined();
+        const project = durable.projects!.find(p => p.id === 'prd-agent')!;
+        expect(project.previewAddresses).toEqual({ 'feature/other': { customSubdomain: 'unchanged' } });
+        expect(project.previewAddressAudit?.at(-1)).toMatchObject({ branchId: 'b', action: 'release' });
+        expect(durable.uptimeMonitors?.b).toBeUndefined();
+        expect(durable.uptimeMonitors?.other?.boundBranchId).toBe('other');
+        expect(durable.activityLogs?.['prd-agent']?.at(-1)).toMatchObject({ type: 'branch-deleted', branchId: 'b' });
+        expect(durable.deploymentRuns?.keep.branchId).toBe('other');
+        expect(durable.githubWebhookDeliveries?.[0]?.id).toBe('prior');
+      } finally { await reopened.close(); }
+    } finally { clones.mockRestore(); await store.close(); }
+  });
+
+  it.each(['accepted', 'deferred', 'ambiguous', 'claimed', 'obsolete', 'pending-full'] as const)(
+    'maintenance webhook %s checkpoints only the affected branch and keeps unrelated writes', async mode => {
+      const handle = new FakeSplitHandle(), store = new MongoSplitStateBackingStore(handle);
+      await store.init();
+      const seed = emptyState();
+      const createdAt = '2026-07-21T00:00:00.000Z';
+      seed.projects = [{ id: 'prd-agent', slug: 'prd-agent', name: 'PRD' } as Project];
+      seed.branches.b = { id: 'b', projectId: 'prd-agent', branch: 'feature/retry', worktreePath: '/unused',
+        status: 'idle', createdAt, services: {}, githubCommitSha: mode === 'obsolete' ? 'new' : 'abc',
+        lastDeployDispatchCommitSha: 'abc', lastDeployDispatchStatus: 'failed', lastDeployDispatchSource: 'webhook',
+        maintenanceDeferredDeploy: { commitSha: 'abc', createdAt, attempts: 0, claimed: mode === 'claimed' } };
+      seed.branches.other = { id: 'other', projectId: 'prd-agent', branch: 'feature/other', worktreePath: '/unused',
+        status: 'idle', createdAt, services: {} };
+      seed.deploymentRuns = { keep: makeRun('keep', 'other') };
+      seed.githubWebhookDeliveries = [makeDelivery('prior', createdAt)];
+      store.save(seed); await store.flush();
+      const state = new StateService('/tmp/cds-maintenance-unused/state.json', undefined, store);
+      state.load(); await state.flush();
+      const readDurable = async () => {
+        const reader = new MongoSplitStateBackingStore(handle);
+        await reader.init();
+        try { return reader.load()!; } finally { await reader.close(); }
+      };
+      const clones = vi.spyOn(globalThis, 'structuredClone');
+      try {
+        state.getBranch('other')!.status = 'running';
+        state.save(mode === 'pending-full' ? undefined : [{ kind: 'branches', id: 'other' }]);
+        const claims: unknown[] = [];
+        await resumeMaintenanceDeploys(state, {
+          now: () => Date.parse(createdAt) + 60_000, draining: () => false,
+          dispatch: async () => {
+            claims.push((await readDurable()).branches.b.maintenanceDeferredDeploy);
+            if (mode === 'deferred') throw new SelfUpdateDeferredError('draining');
+            if (mode === 'ambiguous') throw new Error('timeout');
+          },
+        });
+        const sends = mode !== 'claimed' && mode !== 'obsolete';
+        expect(claims).toEqual(sends ? [{ commitSha: 'abc', createdAt, attempts: 1, claimed: true }] : []);
+        const durable = await readDurable();
+        const branch = durable.branches.b;
+        expect(branch.lastDeployDispatchStatus).toBe(mode === 'accepted' || mode === 'pending-full' ? 'accepted' : 'failed');
+        expect(branch.maintenanceDeferredDeploy).toEqual(mode === 'deferred'
+          ? { commitSha: 'abc', createdAt, attempts: 1, claimed: false } : undefined);
+        expect(durable.branches.other.status).toBe('running');
+        expect(durable.deploymentRuns?.keep.branchId).toBe('other');
+        expect(durable.githubWebhookDeliveries?.[0]?.id).toBe('prior');
+        expect(clones.mock.calls.filter(([value]) => value === state.getState())).toHaveLength(mode === 'pending-full' ? 1 : 0);
+      } finally { clones.mockRestore(); await store.close(); }
+    });
 
   it.each(['touch-only', 'pending-global-hint', 'pending-full'] as const)('scheduler access persists only its branch while preserving %s work', async mode => {
     const handle = new FakeSplitHandle(), store = new MongoSplitStateBackingStore(handle);

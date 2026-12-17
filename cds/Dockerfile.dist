@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1.19.0@sha256:b6afd42430b15f2d2a4c5a02b919e98a525b785b1aaff16747d2f623364e39b6
+# syntax=mirror.gcr.io/docker/dockerfile:1.19.0@sha256:b6afd42430b15f2d2a4c5a02b919e98a525b785b1aaff16747d2f623364e39b6
 # COPY --exclude 需要 1.19，不能依赖各台 runner 内置的解析器版本。
 # cds/Dockerfile.dist —— CDS 自更新「极速版」产物载体（不是运行镜像）。
 #

@@ -100,6 +100,9 @@ public class DesignArtifactRun : PrdAgent.Core.Interfaces.ITaskAuthorizedRun
     public bool QuickCreationHostedNarrationOverride { get; set; }
     [System.Text.Json.Serialization.JsonIgnore]
     public string? QuickCreationNarrationError { get; set; }
+    // 仅存已发布的不可变播放版本，不保存签名地址。
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? BrowserFilmDeliveryVersion { get; set; }
     public QuickCreationBrowserExport? BrowserFilmExport { get; set; }
     [System.Text.Json.Serialization.JsonIgnore]
     public List<QuickCreationExportAttempt> BrowserFilmExportAttempts { get; set; } = new();

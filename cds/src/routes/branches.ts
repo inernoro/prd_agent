@@ -132,7 +132,9 @@ import { recordMainThreadSection, timeMainThreadSection } from '../services/main
 import { workloadCgroupFlags } from '../services/workload-cgroup.js';
 import { isHumanSystemOwner } from '../services/human-auth.js';
 import { branchPinActor, createBranchPin, mayChangePin } from '../services/branch-pin.js';
-import { branchVersionFacts, confirmedRunningRevisionSha, matchesServingDeployment } from '../services/running-version.js';
+import { previewAlternate } from './instance-catalog.js';
+import { canRetryPreview } from '../services/preview-healing.js';
+import { branchDeliveryFacts, branchVersionFacts, confirmedRunningRevisionSha } from '../services/running-version.js';
 import { trustedAuthOrigin } from './passkeys.js';
 import { buildStandbyBranchConfiguration } from '../services/standby-mirror.js';
 import { canHumanAccessProject, isScopedHuman, profileForHumanView, branchForHumanView, resourceForHumanView, logPayloadForHumanView } from '../services/human-project-access.js';
@@ -166,7 +168,7 @@ import {
 import { combinedOutput } from '../types.js';
 import { topoSortLayers } from '../services/topo-sort.js';
 import { detectStack, type DatabaseInitRecommendation, type StackDetection } from '../services/stack-detector.js';
-import { buildInfraDataExec, detectInfraDataKind, maskSecretValues, runDockerExec } from './infra-data.js';
+import { buildInfraDataExec, detectInfraDataKind, extractRedisCommandPassword, maskSecretValues, runDockerExec } from './infra-data.js';
 import { dropReplicaDb } from '../services/replica-db-clone.js';
 import { markDropped, settleBranchDbsOnDelete, type BranchDbDeleteChoice } from '../services/db-ledger.js';
 import { realDbLedgerOps } from '../services/db-ledger-ops.js';
@@ -192,6 +194,7 @@ import { planImportedEnvSeedWrites } from '../services/config-authority.js';
 import { cdsEventsBus } from '../services/cds-events-bus.js';
 import { installSelfUpdateEventProjector } from '../services/self-update-event-projector.js';
 import { nodeModulesVolumePrefix } from '../util/node-modules-volume.js';
+import { confirmWebTarget, isolatedDeployments, planConcurrentWebUpdate } from '../services/self-update-web-admission.js';
 import { analyzeChangeImpact, isWebOnlyChange } from '../services/change-impact-analyzer.js';
 import { computeBundleFreshness } from '../services/bundle-freshness.js';
 import { SELF_UPDATE_CHECKPOINT_TIMEOUT_MS, waitForSelfUpdateCheckpoint, waitForFlushWithTimeout, type BoundedFlushResult } from '../services/bounded-flush.js';
@@ -2288,6 +2291,7 @@ async function tryApplyCdsPrebuiltForSelfUpdate(input: {
   repoRoot: string;
   targetFullSha: string;
   webOnly?: boolean;
+  beforeWebSwap?: () => Promise<void>;
   send: (step: string, status: string, title: string) => void;
   createCleanup: (stagingRoot: string) => MaintenanceArtifactCleanup;
 }, phases: PrebuiltTimings): Promise<{ applied: boolean; reason?: string }> {
@@ -2359,6 +2363,7 @@ async function tryApplyCdsPrebuiltForSelfUpdate(input: {
     if (input.webOnly) {
       const stamp = await fs.promises.readFile(path.join(fetched.webDistDir, '.build-sha'), 'utf8');
       if (stamp.trim() !== targetFullSha) return { applied: false, reason: '预构建前端提交与目标不一致' };
+      await input.beforeWebSwap?.();
       await timePrebuilt(phases, 'swapMs', () => replaceDirectoriesAtomically([webSwap], cleanup));
     } else {
       await timePrebuilt(phases, 'swapMs', () => replaceDirectoriesAtomically([
@@ -2414,6 +2419,18 @@ export function createBranchRouter(deps: RouterDeps): Router {
     next();
   });
   const selfMaintenance = deps.selfMaintenanceRuntime ?? new SelfMaintenanceRuntime(shell, config.repoRoot);
+
+  function guardPreviewRecovery(req: Request, res: Response, entry: BranchEntry) {
+    const id = req.body?.recoveryRunId;
+    if (id === undefined) return true;
+    const project = stateService.getProject(entry.projectId || 'default');
+    if (branchOperationCoordinator && project && !project.paused && entry === stateService.getBranch(entry.id)
+        && typeof id === 'string' && id === entry.lastDeploymentRunId
+        && !branchOperationCoordinator.getActiveOperations(entry.id).length
+        && canRetryPreview(entry, deploymentRunService?.get(id), req.body.commitSha)) return true;
+    res.status(409).json({ error: 'recovery_target_changed', message: '预览状态已变化，请重新核对部署记录。' });
+    return false;
+  }
 
   function guardStandbyRuntimeSnapshot(req: Request, res: Response, entry: BranchEntry, operation: 'deploy' | 'stop'): boolean {
     const expected = req.body?.standbyExpected;
@@ -2984,6 +3001,13 @@ export function createBranchRouter(deps: RouterDeps): Router {
         ...(typeof event.detail?.profileId === 'string' ? [`service:${run.branchId}:${event.detail.profileId}`] : []),
       ],
     });
+  }
+
+  // 整分支和单服务共用异常收尾。日志及容器归档属于 global，分支按 id 从当前状态取值。
+  // 取代或删除发生后，不能把旧操作持有的 entry 重新写回。
+  function saveFailedDeployLog(id: string, opLog: OperationLog): void {
+    stateService.appendLog(id, opLog);
+    stateService.save([{ kind: 'branches', id }, { kind: 'global' }]);
   }
 
   function failDeploymentRun(runId: string | undefined, message: string | DeploymentFailure, phase: string): void {
@@ -3633,9 +3657,11 @@ export function createBranchRouter(deps: RouterDeps): Router {
           ...(storage && { code: denied.code, reason: storageDeclarationReason(denied.code), retryable: false }), message, failure: denied });
         return { started: false, lease: null, run: undefined };
       }
+      // Recheck after asynchronous preparation, in the same turn as lease acquisition.
+      if (!guardPreviewRecovery(req, res, entry)) return { started: false, lease: null, run: undefined };
       // 协调先行：重复和拒绝请求不创建占位记录，也不触发全量状态落盘。
       decision = branchOperationCoordinator?.begin(buildBranchOperationRequest(req, entry, input), {
-        waitForArtifacts, requireImmediate: req.body?.standbyExpected !== undefined,
+        waitForArtifacts, requireImmediate: req.body?.standbyExpected !== undefined || req.body?.recoveryRunId !== undefined,
       });
     } catch (error) {
       if (!res.destroyed && !res.headersSent) res.status(error instanceof BranchOperationSupersededError ? 409 : 503).json({
@@ -3991,6 +4017,11 @@ export function createBranchRouter(deps: RouterDeps): Router {
 
   function assertBranchOperationCurrent(lease: BranchOperationLease | null | undefined, step: string): void {
     lease?.assertCurrent(step);
+  }
+
+  // 成功删除时 removeBranch 已提交分支本身。部分失败仍可能留下容器归档、活动日志或数据库台账。
+  function saveBranchCleanupRecords(): void {
+    stateService.save([{ kind: 'global' }, { kind: 'activityLogs' }]);
   }
 
   async function persistBranchCancellation(entry: Pick<BranchEntry, 'id' | 'projectId'>, lease: BranchOperationLease | null | undefined): Promise<void> {
@@ -4985,39 +5016,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
    * extraProfiles、漏了 profileOverrides）。状态层保持明文供 deploy 直读。
    */
   function branchForView<T extends BranchEntry>(branch: T): T {
-    const run = branch.lastDeploymentRunId ? deploymentRunService?.get(branch.lastDeploymentRunId) : undefined;
-    const version = branch.currentVersionId ? stateService.getDeploymentVersion(branch.currentVersionId) : undefined;
-    const failure = run?.failure;
-    const target = branch.pinnedCommit || branch.githubCommitSha || branch.ciTargetSha;
-    const lastDeploymentCiFailure = run?.status === 'failed' && run.branchId === branch.id
-      && run.projectId === (branch.projectId || 'default') && run.commitSha
-      && (!target || run.commitSha.toLowerCase() === target.toLowerCase())
-      && failure?.owner === 'external' && failure.code.startsWith('upstream.ci.')
-      ? { title: failure.summary, message: failure.suggestedAction, actionUrl: failure.evidenceRefs[0], checkedAt: run.updatedAt }
-      : null;
-    let previewDeployment = null;
-    let verifiedServingManifest;
-    if (run?.branchId === branch.id && run.projectId === (branch.projectId || 'default') && run.commitSha) {
-      const phases = new Map<string, string>();
-      const timedStatuses = new Set(['pending', 'queued', 'preparing', 'building', 'starting', 'verifying', 'running', 'failed', 'cancelled']);
-      for (const event of run.events) {
-        if (timedStatuses.has(event.status) && !phases.has(event.status)) phases.set(event.status, event.at);
-      }
-      const servingVersionVerified = matchesServingDeployment(branch, run, version,
-        stateService.getProject(branch.projectId || 'default')?.repoPath || branch.worktreePath);
-      previewDeployment = {
-        id: run.id, commitSha: run.commitSha, status: run.status,
-        servingVersionVerified,
-        verifiedImageSha: servingVersionVerified ? confirmedRunningRevisionSha(branch) : undefined,
-        phases: Array.from(phases, ([status, at]) => ({ status, at })),
-        failure: failure ? { code: failure.code, owner: failure.owner, retryable: failure.retryable, suggestedAction: failure.suggestedAction } : null,
-      };
-    } else if (!run && deploymentRunService && version && matchesServingDeployment(branch, undefined, version,
-      stateService.getProject(branch.projectId || 'default')?.repoPath || branch.worktreePath)) {
-      verifiedServingManifest = { commitSha: version.commitSha, verifiedImageSha: confirmedRunningRevisionSha(branch) };
-    }
-    return maskBranchExtraProfilesEnv({ ...branch, lastDeploymentCiFailure, previewDeployment, verifiedServingManifest,
-      ...branchVersionFacts(branch, version) });
+    return maskBranchExtraProfilesEnv({ ...branch, ...branchDeliveryFacts(branch, stateService, deploymentRunService) });
   }
 
   function isSqlInitInfra(service: InfraService): boolean {
@@ -5861,8 +5860,23 @@ export function createBranchRouter(deps: RouterDeps): Router {
   const branchesListCache = new Map<string, { at: number; result: BranchesListResult }>();
   const branchesListInflight = new Map<string, Promise<BranchesListResult>>();
 
+  // Public URLs can be resolved after router creation. Keep both ends of
+  // each response on one origin snapshot without reading the catalog per poll.
+  let lastOrigin: string | undefined;
+  let alternateConsole: ReturnType<typeof previewAlternate>;
+  function widgetEndpoints() {
+    const consoleOrigin = trustedAuthOrigin(config.publicBaseUrl)?.origin
+      ?? trustedAuthOrigin(`https://${config.dashboardDomain || config.mainDomain || ''}`)?.origin;
+    if (consoleOrigin !== lastOrigin) {
+      alternateConsole = previewAlternate(config.repoRoot, consoleOrigin);
+      lastOrigin = consoleOrigin;
+    }
+    return { consoleOrigin, alternateConsole };
+  }
+
   async function computeBranchesListPayload(
     opts: { projectFilter: string | null; branchFilter?: string; live: boolean; requestId?: string },
+    endpoints: ReturnType<typeof widgetEndpoints>,
   ): Promise<BranchesListResult> {
     const { projectFilter, branchFilter, live, requestId } = opts;
     const startedAt = Date.now();
@@ -6154,8 +6168,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
     const payload = {
       // 列表序列化同样给 extraProfiles env 脱敏（Codex P1），避免分支列表泄露额外服务原始密钥。
       branches: branchesWithSubject.map(branchForView),
-      consoleOrigin: trustedAuthOrigin(config.publicBaseUrl)?.origin
-        ?? trustedAuthOrigin(`https://${config.dashboardDomain || config.mainDomain || ''}`)?.origin,
+      ...endpoints,
       defaultBranch: state.defaultBranch,
       capacity: { maxContainers, runningContainers, totalMemGB },
       tabTitleEnabled: stateService.isTabTitleEnabled(),
@@ -6173,19 +6186,20 @@ export function createBranchRouter(deps: RouterDeps): Router {
     // P4 Part 3b: optional ?project=<id> filter（缺省=全部，与历史一致）。
     const { projectKey, projectFilter, branchFilter, denied } = branchReadScope(req);
     if (denied) { res.status(denied.status).json(denied.body); return; }
+    const endpoints = widgetEndpoints();
     let result: BranchesListResult;
     // Narrow reads stay outside the project-list cache, including unknown or removed branch IDs.
     if (branchFilter || live || req.query.fresh === '1' || BRANCHES_CACHE_TTL_MS === 0) {
-      result = await computeBranchesListPayload({ projectFilter, branchFilter, live, requestId });
+      result = await computeBranchesListPayload({ projectFilter, branchFilter, live, requestId }, endpoints);
     } else {
-      const key = projectFilter || 'all';
+      const key = JSON.stringify([projectFilter, endpoints.consoleOrigin]);
       const cached = branchesListCache.get(key);
       if (cached && Date.now() - cached.at < BRANCHES_CACHE_TTL_MS) {
         result = cached.result;
       } else {
         let inflight = branchesListInflight.get(key);
         if (!inflight) {
-          inflight = computeBranchesListPayload({ projectFilter, live: false, requestId })
+          inflight = computeBranchesListPayload({ projectFilter, live: false, requestId }, endpoints)
             .then((r) => { branchesListCache.set(key, { at: Date.now(), result: r }); return r; })
             .finally(() => { branchesListInflight.delete(key); });
           branchesListInflight.set(key, inflight);
@@ -6746,7 +6760,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
     }
 
     if (removed.length > 0) {
-      stateService.save();
+      saveBranchCleanupRecords();
       for (const item of removed) {
         branchEvents.emitEvent({
           type: 'branch.removed',
@@ -7905,9 +7919,75 @@ export function createBranchRouter(deps: RouterDeps): Router {
     return ref.schema ? `${sqlIdent(ref.schema)}.${sqlIdent(ref.table)}` : sqlIdent(ref.table);
   }
 
-  function redisPassword(service: InfraService): string {
-    const env = resolvedInfraEnv(service);
-    return env.REDIS_PASSWORD || env.REDIS_PASS || env.REDISCLI_AUTH || '';
+  function extractPasswordFromRedisConnectionVars(vars: Record<string, string>, service: InfraService): string {
+    const distinctServiceId = service.id && service.id.trim().toLowerCase() !== 'redis' ? service.id.trim() : '';
+    const hostHints = [
+      service.containerName,
+      distinctServiceId,
+      service.hostPort ? `:${service.hostPort}` : '',
+    ]
+      .filter((item): item is string => Boolean(item && String(item).trim()))
+      .map((item) => item.toLowerCase());
+    if (hostHints.length === 0) return '';
+    for (const [k, raw] of Object.entries(vars)) {
+      if (!/redis/i.test(k) || !raw) continue;
+      const val = String(raw).trim();
+      const lower = val.toLowerCase();
+      if (!hostHints.some((hint) => lower.includes(hint))) continue;
+      const uriMatch = val.match(/^rediss?:\/\/(?:[^:@]*):([^@]+)@/i);
+      if (uriMatch?.[1]) {
+        try { return decodeURIComponent(uriMatch[1]); } catch { return uriMatch[1]; }
+      }
+      const kvMatch = val.match(/(?:^|[,;])\s*password\s*=\s*([^,;]+)/i);
+      if (kvMatch?.[1]) return kvMatch[1].trim();
+    }
+    return '';
+  }
+
+  function redisCredentials(service: InfraService, branch?: BranchEntry): { user: string; password: string } {
+    const projectId = service.projectId || branch?.projectId || 'default';
+    const env = resolvedInfraEnv(service, branch);
+    const vars = branch ? getMergedEnv(projectId, branch.id) : getMergedEnv(projectId);
+    if (branch) {
+      const foreignKeys = foreignBranchDbEnvKeys(stateService.getCustomEnvScope(branch.id), service.id);
+      if (foreignKeys.length) {
+        const withoutBranchScope = getMergedEnv(projectId);
+        for (const key of foreignKeys) {
+          if (key in withoutBranchScope) vars[key] = withoutBranchScope[key];
+          else delete vars[key];
+        }
+      }
+    }
+    const prefix = service.id.toUpperCase().replace(/-/g, '_');
+    const isPrimaryRedis = service.id === 'redis' || service.containerName === 'cds-infra-redis';
+
+    const rawUser = (
+      env.REDIS_USERNAME
+      || env.REDIS_USER
+      || vars[`CDS_${prefix}_USER`]
+      || (isPrimaryRedis ? vars.CDS_REDIS_USER : '')
+      || ''
+    ).trim();
+    const user = rawUser && rawUser !== 'default' ? rawUser : '';
+
+    const directPw = env.REDIS_PASSWORD || env.REDIS_PASS || env.REDISCLI_AUTH || '';
+    if (directPw) return { user, password: directPw };
+
+    const fromCmd = extractRedisCommandPassword(service.command, vars);
+    if (fromCmd) return { user, password: fromCmd };
+
+    const prefixPw = vars[`CDS_${prefix}_PASSWORD`] || '';
+    if (prefixPw) return { user, password: prefixPw };
+
+    if (isPrimaryRedis) {
+      const fromVars = vars.CDS_REDIS_PASSWORD || vars.REDIS_PASSWORD || extractPasswordFromRedisConnectionVars(vars, service);
+      if (fromVars) return { user, password: fromVars };
+    }
+    return { user, password: extractPasswordFromRedisConnectionVars(vars, service) };
+  }
+
+  function redisPassword(service: InfraService, branch?: BranchEntry): string {
+    return redisCredentials(service, branch).password;
   }
 
   function mongoDatabaseForBranch(service: InfraService, branch: BranchEntry): string {
@@ -8189,20 +8269,106 @@ export function createBranchRouter(deps: RouterDeps): Router {
     return { collection, verb, isWrite: false, script: `JSON.stringify((${withoutTrailing}))` };
   }
 
-  async function runRedisCli(service: InfraService, args: string[], timeoutMs = 15_000): Promise<string> {
+  const inspectedRedisCredentials = new Map<string, { user: string; password: string }>();
+  const REDIS_NON_PAYLOAD_VERBS = new Set([
+    'SCAN', 'TYPE', 'TTL', 'PTTL', 'DBSIZE', 'LLEN', 'SCARD', 'ZCARD', 'HLEN', 'XLEN', 'PING', 'INFO', 'MEMORY',
+  ]);
+
+  async function inspectLiveRedisContainerCredentials(
+    containerName: string,
+    forceRefresh = false,
+  ): Promise<{ user: string; password: string }> {
+    if (!containerName || !/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(containerName)) {
+      return { user: '', password: '' };
+    }
+    if (!forceRefresh && inspectedRedisCredentials.has(containerName)) {
+      return inspectedRedisCredentials.get(containerName) || { user: '', password: '' };
+    }
+    try {
+      const res = await shell.exec(
+        `docker inspect --format '{{json .Config}}' ${routeShellQuote(containerName)}`,
+        { timeout: 5_000 },
+      );
+      if (res.exitCode !== 0 || !res.stdout) {
+        if (forceRefresh) inspectedRedisCredentials.delete(containerName);
+        return { user: '', password: '' };
+      }
+      const parsed = JSON.parse(res.stdout.trim()) as {
+        Env?: unknown;
+        Cmd?: unknown;
+        Entrypoint?: unknown;
+      } | null;
+      const envMap: Record<string, string> = {};
+      if (Array.isArray(parsed?.Env)) {
+        for (const entry of parsed!.Env) {
+          const text = String(entry || '');
+          const eq = text.indexOf('=');
+          if (eq > 0) envMap[text.slice(0, eq)] = text.slice(eq + 1);
+        }
+      }
+      const rawUser = (envMap.REDIS_USERNAME || envMap.REDIS_USER || '').trim();
+      const user = rawUser && rawUser !== 'default' ? rawUser : '';
+      const cmdPw = Array.isArray(parsed?.Cmd)
+        ? extractRedisCommandPassword(parsed!.Cmd.map((x) => String(x)), envMap)
+        : typeof parsed?.Cmd === 'string'
+          ? extractRedisCommandPassword(parsed.Cmd, envMap)
+          : '';
+      const entryPw = Array.isArray(parsed?.Entrypoint)
+        ? extractRedisCommandPassword(parsed!.Entrypoint.map((x) => String(x)), envMap)
+        : typeof parsed?.Entrypoint === 'string'
+          ? extractRedisCommandPassword(parsed.Entrypoint, envMap)
+          : '';
+      const password = envMap.REDIS_PASSWORD || envMap.REDIS_PASS || envMap.REDISCLI_AUTH || cmdPw || entryPw || '';
+      const creds = { user, password };
+      if (password || user) inspectedRedisCredentials.set(containerName, creds);
+      else inspectedRedisCredentials.delete(containerName);
+      return creds;
+    } catch {
+      return { user: '', password: '' };
+    }
+  }
+
+  async function runRedisCli(service: InfraService, args: string[], timeoutMs = 15_000, branch?: BranchEntry): Promise<string> {
     if (service.status !== 'running') {
       throw new Error(`Redis 服务当前未运行（status=${service.status}）`);
     }
-    const password = redisPassword(service);
-    const invocation = buildSecureRedisDockerInvocation(service.containerName || '', ['--raw', ...args], password);
-    const result = await shell.exec(
-      invocationShellCommand(invocation),
-      { timeout: timeoutMs, stdin: invocation.stdinPrefix },
-    );
+    const containerName = service.containerName || '';
+    const verb = String(args[0] || '').toUpperCase();
+    const isNonPayloadCommand = REDIS_NON_PAYLOAD_VERBS.has(verb);
+    const configured = redisCredentials(service, branch);
+    const cached = inspectedRedisCredentials.get(containerName);
+    let user = cached ? cached.user : configured.user;
+    let password = cached ? (cached.password || configured.password) : configured.password;
+    const executeOnce = async (u: string, pw: string) => {
+      const cliArgs = u ? ['--user', u, '--raw', ...args] : ['--raw', ...args];
+      const invocation = buildSecureRedisDockerInvocation(containerName, cliArgs, pw);
+      return shell.exec(
+        invocationShellCommand(invocation),
+        { timeout: timeoutMs, stdin: invocation.stdinPrefix },
+      );
+    };
+    let result = await executeOnce(user, password);
+    if (
+      containerName
+      && isNonPayloadCommand
+      && /^(?:NOAUTH|WRONGPASS|ERR invalid password|ERR operation not permitted)\b/i.test((result.stdout || result.stderr || '').trim())
+    ) {
+      const live = await inspectLiveRedisContainerCredentials(containerName, true);
+      const nextUser = live.user;
+      const nextPw = live.password || password;
+      if (nextPw && (nextPw !== password || nextUser !== user)) {
+        user = nextUser;
+        password = nextPw;
+        result = await executeOnce(user, password);
+      }
+    }
     const output = maskTextSecrets((result.stdout || '').trim(), [password]);
     const error = maskTextSecrets((result.stderr || '').trim(), [password]);
     if (result.exitCode !== 0) {
       throw new Error(error || output || 'Redis 命令执行失败');
+    }
+    if (isNonPayloadCommand && /^(?:NOAUTH|WRONGPASS|ERR|NOPERM)\b/.test(output)) {
+      throw new Error(output);
     }
     return output;
   }
@@ -8213,11 +8379,11 @@ export function createBranchRouter(deps: RouterDeps): Router {
     return value;
   }
 
-  async function redisKeyMeta(service: InfraService, key: string): Promise<{ key: string; type: string; ttl: number; memoryBytes: number | null }> {
+  async function redisKeyMeta(service: InfraService, key: string, branch?: BranchEntry): Promise<{ key: string; type: string; ttl: number; memoryBytes: number | null }> {
     const [type, ttlRaw, memoryRaw] = await Promise.all([
-      runRedisCli(service, ['TYPE', key]),
-      runRedisCli(service, ['TTL', key]),
-      runRedisCli(service, ['MEMORY', 'USAGE', key]).catch(() => ''),
+      runRedisCli(service, ['TYPE', key], 15_000, branch),
+      runRedisCli(service, ['TTL', key], 15_000, branch),
+      runRedisCli(service, ['MEMORY', 'USAGE', key], 15_000, branch).catch(() => ''),
     ]);
     const memoryBytes = Number(memoryRaw);
     return {
@@ -8228,25 +8394,25 @@ export function createBranchRouter(deps: RouterDeps): Router {
     };
   }
 
-  async function redisValuePreview(service: InfraService, key: string, type: string): Promise<{ kind: string; values: string[]; truncated: boolean }> {
+  async function redisValuePreview(service: InfraService, key: string, type: string, branch?: BranchEntry): Promise<{ kind: string; values: string[]; truncated: boolean }> {
     if (type === 'string') {
-      const value = await runRedisCli(service, ['GET', key]);
+      const value = await runRedisCli(service, ['GET', key], 15_000, branch);
       return { kind: 'string', values: [value], truncated: value.length > 4096 };
     }
     if (type === 'list') {
-      const value = await runRedisCli(service, ['LRANGE', key, '0', '49']);
+      const value = await runRedisCli(service, ['LRANGE', key, '0', '49'], 15_000, branch);
       return { kind: 'list', values: value ? value.split('\n') : [], truncated: false };
     }
     if (type === 'set') {
-      const value = await runRedisCli(service, ['SMEMBERS', key]);
+      const value = await runRedisCli(service, ['SMEMBERS', key], 15_000, branch);
       return { kind: 'set', values: value ? value.split('\n').slice(0, 50) : [], truncated: value.split('\n').length > 50 };
     }
     if (type === 'zset') {
-      const value = await runRedisCli(service, ['ZRANGE', key, '0', '49', 'WITHSCORES']);
+      const value = await runRedisCli(service, ['ZRANGE', key, '0', '49', 'WITHSCORES'], 15_000, branch);
       return { kind: 'zset', values: value ? value.split('\n') : [], truncated: false };
     }
     if (type === 'hash') {
-      const value = await runRedisCli(service, ['HGETALL', key]);
+      const value = await runRedisCli(service, ['HGETALL', key], 15_000, branch);
       return { kind: 'hash', values: value ? value.split('\n').slice(0, 100) : [], truncated: value.split('\n').length > 100 };
     }
     return { kind: type || 'unknown', values: [], truncated: false };
@@ -9930,8 +10096,11 @@ export function createBranchRouter(deps: RouterDeps): Router {
       return `mongodb://${auth}${host}:${port}/${encodeURIComponent(database)}${authSource}`;
     }
     if (runtime === 'redis') {
-      const password = branchEnv.REDIS_PASSWORD || env.REDIS_PASSWORD || env.REDIS_PASS || env.REDISCLI_AUTH || '';
-      return password ? `redis://:${encodeURIComponent(password)}@${host}:${port}` : `redis://${host}:${port}`;
+      const creds = redisCredentials(service, branch);
+      const user = (branchEnv.REDIS_USERNAME || branchEnv.REDIS_USER || creds.user || '').trim();
+      const password = branchEnv.REDIS_PASSWORD || creds.password || '';
+      const userPart = user && user !== 'default' ? encodeURIComponent(user) : '';
+      return password ? `redis://${userPart}:${encodeURIComponent(password)}@${host}:${port}` : `redis://${host}:${port}`;
     }
     return `${host}:${port}`;
   }
@@ -11126,11 +11295,11 @@ export function createBranchRouter(deps: RouterDeps): Router {
     const countRaw = Number(req.query.count);
     const count = Number.isFinite(countRaw) ? Math.min(Math.max(Math.floor(countRaw), 10), 200) : 100;
     try {
-      const output = await runRedisCli(ctx.service, ['SCAN', cursor, 'MATCH', pattern, 'COUNT', String(count)]);
+      const output = await runRedisCli(ctx.service, ['SCAN', cursor, 'MATCH', pattern, 'COUNT', String(count)], 15_000, ctx.branch);
       const lines = output ? output.split('\n') : ['0'];
       const nextCursor = lines[0] || '0';
       const names = lines.slice(1).filter(Boolean);
-      const keys = await Promise.all(names.slice(0, count).map((key) => redisKeyMeta(ctx.service, key).catch(() => ({
+      const keys = await Promise.all(names.slice(0, count).map((key) => redisKeyMeta(ctx.service, key, ctx.branch).catch(() => ({
         key,
         type: 'unknown',
         ttl: -2,
@@ -11153,8 +11322,8 @@ export function createBranchRouter(deps: RouterDeps): Router {
       return;
     }
     try {
-      const meta = await redisKeyMeta(ctx.service, key);
-      const preview = await redisValuePreview(ctx.service, key, meta.type);
+      const meta = await redisKeyMeta(ctx.service, key, ctx.branch);
+      const preview = await redisValuePreview(ctx.service, key, meta.type, ctx.branch);
       stateService.appendActivityLog(ctx.projectId, {
         type: 'resource-data-query',
         branchId: ctx.branch.id,
@@ -11176,7 +11345,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
     const ctx = await resolveRedisDataResourceForRequest(req, res);
     if (!ctx) return;
     try {
-      const info = await runRedisCli(ctx.service, ['INFO', 'memory']);
+      const info = await runRedisCli(ctx.service, ['INFO', 'memory'], 15_000, ctx.branch);
       const memory: Record<string, string> = {};
       for (const line of info.split('\n')) {
         const trimmed = line.trim();
@@ -13120,7 +13289,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
       entry.lastStoppedAt = deleteStartedAt;
       entry.lastStopSource = trigger === 'webhook' ? 'system' : 'cds';
       entry.lastStopReason = `删除分支流程已开始：${deleteReason}`;
-      stateService.save();
+      stateService.save([{ kind: 'branches', id }]);
     } catch (err) {
       entry.status = previousDeleteIntent.status;
       entry.deleting = undefined;
@@ -13224,7 +13393,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
           // 丢弃失败：库还在、分支没了——如实转孤儿条目，别让它顶着一个已删分支的「活跃」标签
           try {
             stateService.upsertDbLedgerEntry({ ...derived, status: 'orphaned', orphanedAt: new Date().toISOString(), updatedAt: new Date().toISOString(), note: `删分支时丢弃失败：${(err as Error).message}` });
-            stateService.save();
+            saveBranchCleanupRecords();
           } catch { /* 记账尽力而为 */ }
           serverEventLogStore?.record({
             category: 'container', severity: 'warn', source: 'branch-delete', action: 'branch.delete.derived-db-drop-failed',
@@ -13299,7 +13468,6 @@ export function createBranchRouter(deps: RouterDeps): Router {
       await containerService.removeBranchNetwork(id, entry.replacementNetworks).catch(() => { /* best-effort */ });
       stateService.removeLogs(id);
       stateService.removeBranch(id);
-      stateService.save();
       const deleteStateFlushTimeoutMs = getDeleteStateFlushTimeoutMs();
       const flushResult = await Promise.race([
         stateService.flush().then(() => 'flushed' as const).catch((err) => {
@@ -13477,7 +13645,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
           entry.lastStoppedAt = previousDeleteIntent.lastStoppedAt;
           entry.lastStopSource = previousDeleteIntent.lastStopSource;
           entry.lastStopReason = previousDeleteIntent.lastStopReason;
-          stateService.save();
+          stateService.save([{ kind: 'branches', id }, { kind: 'activityLogs' }, { kind: 'global' }]);
           await stateService.flush();
           sendSSE(res,'error',{code:'storage_retained_branch_delete_refused',message:'执行器保留了私有存储，主节点保留原分支配置；请改用停止。'});
           return;
@@ -13952,7 +14120,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
       if (m) { res.status(m.status).json(m.body); return; }
     }
 
-    if (!guardStandbyRuntimeSnapshot(req, res, entry, 'deploy')) return;
+    if (!guardStandbyRuntimeSnapshot(req, res, entry, 'deploy') || !guardPreviewRecovery(req, res, entry)) return;
     if (req.body?.commitSha !== undefined && (typeof req.body.commitSha !== 'string' || !/^[0-9a-f]{7,40}$/i.test(req.body.commitSha))) {
       res.status(400).json({ error: '目标提交必须是有效的 Git SHA' });
       return;
@@ -14189,7 +14357,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
           entry.status = 'idle';
           entry.errorMessage = undefined;
           entry.currentVersionId = undefined;
-          stateService.save();
+          stateService.save([{ kind: 'branches', id: entry.id }]);
           const flushResult = await flushBranchStateBeforeSuccess({
             source: 'branch-deploy',
             actionPrefix: 'branch.deploy-empty-cleanup',
@@ -14438,7 +14606,12 @@ export function createBranchRouter(deps: RouterDeps): Router {
       const materialized = deploymentVersionService!.materializeProfiles(version, currentProfiles, inputBranch());
       try {
         // 同B的fallback可正常前移；旧快照只有仍匹配本轮已核验内容才可自动替代。
-        for (const profile of materialized) admittedArtifactProfile(profile, deploymentInput.artifactAdmission);
+        for (const profile of materialized) {
+          const admitted = admittedArtifactProfile(profile, deploymentInput.artifactAdmission);
+          // No remote admission was required for a local input. An older remote
+          // snapshot cannot silently replace it before the storage preflight.
+          if (admitted.prebuiltImage && !admitted.localArtifact) return undefined;
+        }
       } catch { return undefined; }
       return materialized;
     };
@@ -15706,18 +15879,22 @@ export function createBranchRouter(deps: RouterDeps): Router {
       }
       logDeploy(id, `部署完成: ${completeMsg}`);
       // PR_C.3: 部署计数 + 时间戳 + activity log（成功/失败分别记）
-      stateService.incrementBranchStat(id, 'deployCount');
-      if (!hasError) stateService.stampBranchTimestamp(id, 'lastDeployAt');
-      stateService.appendActivityLog(entry.projectId, {
-        type: hasError ? 'deploy-failed' : 'deploy',
-        branchId: id,
-        branchName: entry.branch,
-        actor: resolveActorForActivity(req),
-        note: hasError ? `失败服务: ${failedNames.join(', ')}` : undefined,
-      });
-      // 计数、最近部署时间同时写项目与分支。version-create 还可能追加到已挂载的全局操作日志。
-      stateService.save([{ kind: 'branches', id: entry.id }, { kind: 'projects', id: stateService.getProject(entry.projectId)?.id },
-        { kind: 'activityLogs' }, { kind: 'global' }]);
+      // 即使追加活动时抛错，也要保存已修改的计数和时间戳，不能依赖异常路径全量保存。
+      try {
+        stateService.incrementBranchStat(id, 'deployCount');
+        if (!hasError) stateService.stampBranchTimestamp(id, 'lastDeployAt');
+        stateService.appendActivityLog(entry.projectId, {
+          type: hasError ? 'deploy-failed' : 'deploy',
+          branchId: id,
+          branchName: entry.branch,
+          actor: resolveActorForActivity(req),
+          note: hasError ? `失败服务: ${failedNames.join(', ')}` : undefined,
+        });
+      } finally {
+        // 计数、最近部署时间同时写项目与分支。version-create 还可能追加到已挂载的全局操作日志。
+        stateService.save([{ kind: 'branches', id: entry.id }, { kind: 'projects', id: stateService.getProject(entry.projectId)?.id },
+          { kind: 'activityLogs' }, { kind: 'global' }]);
+      }
       const flushResult = await flushBranchStateBeforeSuccess({
         source: 'branch-deploy',
         actionPrefix: 'branch.deploy',
@@ -15857,8 +16034,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
         });
         opLog.status = 'error';
         opLog.finishedAt = new Date().toISOString();
-        stateService.appendLog(id, opLog);
-        stateService.save();
+        saveFailedDeployLog(id, opLog);
         // 2026-07-23: 被取代的部署此前直接 return，本轮打开的 check run 永远停在
         // in_progress（GitHub 上黄灯转圈、既不报错也不成功）。按**本轮记下的显式
         // id** 收尾为 cancelled——不能依赖 entry.githubCheckRunId 等值判断：新部署
@@ -15902,8 +16078,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
       opLog.status = 'error';
       opLog.finishedAt = new Date().toISOString();
       opLog.containerLogSnapshots ||= await captureContainerLogSnapshots(entry, 'deploy-error');
-      stateService.appendLog(id, opLog);
-      stateService.save();
+      saveFailedDeployLog(id, opLog);
       logDeploy(id, `部署失败: ${errMsg}`);
       // 2026-06-21 Bug A 修复：向 /branches/stream 订阅者广播状态翻转到 error，
       // 让分支卡片立即停止"构建中"转圈并切到失败态，无需手动刷新页面。
@@ -16672,8 +16847,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
         });
         opLog.status = 'error';
         opLog.finishedAt = new Date().toISOString();
-        stateService.appendLog(id, opLog);
-        stateService.save();
+        saveFailedDeployLog(id, opLog);
         sendSSE(res, 'error', { message: errMsg, operationStatus: 'cancelled' });
         return;
       }
@@ -16683,8 +16857,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
       opLog.status = 'error';
       opLog.finishedAt = new Date().toISOString();
       opLog.containerLogSnapshots ||= await captureContainerLogSnapshots(entry, 'deploy-error', new Set([profile.id]));
-      stateService.appendLog(id, opLog);
-      stateService.save();
+      saveFailedDeployLog(id, opLog);
       // 失败也要推一条：比如排构建槽时被取消，服务停在 building、分支已判 error，
       // 不推的话已打开的列表一直停在「构建中」直到整页刷新（Codex P2，PR #1646）。
       branchEvents.emitEvent({
@@ -19649,11 +19822,86 @@ export function createBranchRouter(deps: RouterDeps): Router {
       const metadataRepo = metadataOnlyGitRepository(entry);
       const target = metadataRepo
         ? await worktreeService.resolveDeploymentCommit(entry.branch, entry.worktreePath, entry.pinnedCommit, metadataRepo) : undefined;
+      let logCwd = metadataRepo || entry.worktreePath;
+      let logTipSha = target?.afterFull;
+      if (!metadataRepo) {
+        const version = entry.currentVersionId ? stateService.getDeploymentVersion(entry.currentVersionId) : undefined;
+        const versionFacts = branchVersionFacts(entry, version);
+        const projectRepo = stateService.getProjectSourceRoot(entry.projectId || 'default', config.repoRoot);
+        const candidateCwds = [
+          entry.worktreePath,
+          ...(projectRepo && path.resolve(projectRepo) !== path.resolve(entry.worktreePath) && fs.existsSync(projectRepo)
+            ? [projectRepo]
+            : []),
+        ];
+        if (entry.pinnedCommit) {
+          for (const cwd of candidateCwds) {
+            const verified = await shell.exec(
+              `git rev-parse --verify --quiet ${shellQuote(`${entry.pinnedCommit}^{commit}`)}`,
+              { cwd, timeout: 5_000 },
+            );
+            const sha = verified.stdout.trim();
+            if (verified.exitCode === 0 && /^[0-9a-f]{40}$/i.test(sha)) {
+              logCwd = cwd;
+              logTipSha = sha;
+              break;
+            }
+          }
+        } else {
+          // 按分支身份权威优先级选择提交历史起点（targetCommitSha -> githubCommitSha -> origin/<branch> -> runningCommitSha -> HEAD），
+          // 不按提交时间戳排序，避免时钟偏移或回退/强推导致运行中旧镜像反客为主覆盖目标分支历史。
+          const priorityRefs = Array.from(new Set([
+            versionFacts.targetCommitSha,
+            entry.githubCommitSha,
+            `origin/${entry.branch}`,
+            versionFacts.runningCommitSha,
+          ].filter((v): v is string => Boolean(v && v.trim()))));
+          for (const ref of priorityRefs) {
+            let matched = false;
+            for (const cwd of candidateCwds) {
+              const verified = await shell.exec(
+                `git rev-parse --verify --quiet ${shellQuote(`${ref}^{commit}`)}`,
+                { cwd, timeout: 5_000 },
+              );
+              const sha = verified.stdout.trim();
+              if (verified.exitCode === 0 && /^[0-9a-f]{40}$/i.test(sha)) {
+                logCwd = cwd;
+                logTipSha = sha;
+                matched = true;
+                break;
+              }
+            }
+            if (matched) break;
+          }
+          // 若源码工作树本地存在基于该目标提交继续演进的未推送提交（HEAD 是 logTipSha 的严格后代），保留本地最新 HEAD。
+          if (logTipSha) {
+            const headVerified = await shell.exec(
+              'git rev-parse --verify --quiet HEAD^{commit}',
+              { cwd: entry.worktreePath, timeout: 5_000 },
+            );
+            const headSha = headVerified.stdout.trim();
+            if (
+              headVerified.exitCode === 0
+              && /^[0-9a-f]{40}$/i.test(headSha)
+              && headSha.toLowerCase() !== logTipSha.toLowerCase()
+            ) {
+              const ancestor = await shell.exec(
+                `git merge-base --is-ancestor ${shellQuote(logTipSha)} ${shellQuote(headSha)}`,
+                { cwd: entry.worktreePath, timeout: 5_000 },
+              );
+              if (ancestor.exitCode === 0) {
+                logCwd = entry.worktreePath;
+                logTipSha = headSha;
+              }
+            }
+          }
+        }
+      }
       const SEP = '<SEP>';
       const format = ['%h', '%s', '%an', '%ar'].join(SEP);
       const result = await shell.exec(
-        `git log -${count} --format="${format}"${target ? ` ${shellQuote(target.afterFull)}` : ''}`,
-        { cwd: metadataRepo || entry.worktreePath, timeout: 10_000 },
+        `git log -${count} --format="${format}"${logTipSha ? ` ${shellQuote(logTipSha)}` : ''}`,
+        { cwd: logCwd, timeout: 10_000 },
       );
       if (metadataRepo && result.exitCode !== 0) throw new Error('提交历史读取失败');
       const commits = result.stdout
@@ -21755,7 +22003,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
           completeBranchOperation(branchOperationLease, branchOperationFinalStatus);
         }
       }
-      stateService.save();
+      saveBranchCleanupRecords();
       const protectedSuffix = skippedProtected.length > 0
         ? `，已保护 ${skippedProtected.length} 个分支（${skippedProtected.map((n) => `${n.branchName}:${n.reasonText}`).join('、')}）`
         : '';
@@ -21957,7 +22205,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
 
       const cleaned = cleanedOrphans.length;
 
-      stateService.save();
+      saveBranchCleanupRecords();
       sendSSE(res, 'complete', {
         message: `已清理 ${cleaned} 个孤儿分支`
           + (skippedProtected.length > 0 ? `，已保护 ${skippedProtected.length} 个分支` : '')
@@ -25905,7 +26153,7 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
     // 2026-05-13 复查用结构化耗时:每个 step 独立计时,最后落到 history.timings。
     const startedAt = Date.now();
     const timingRecorder = createSelfUpdateTimingRecorder(startedAt);
-    let transitionMode: string | undefined;
+    let transitionMode: import('../types.js').SelfUpdateRecord['transitionMode'];
     let acceptedTransitionReason: string | undefined;
     let requestedTargetSha = '';
     let requestedBaseSha: string | undefined;
@@ -26028,20 +26276,109 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
         return;
       }
       const selectedBranch = branch;
+      const finishWebUpdate = (newHead: string, webOnlyFiles: number) => {
+        const webElapsed = Math.floor((Date.now() - startedAt) / 1000);
+        send('web-only', 'done', `cds/web/dist 已更新到 ${newHead} (${webElapsed}s) — daemon 不重启,前端立即生效`);
+        sendSSE(res, 'done', {
+          message: `零停机前端更新完成 (${webElapsed}s) — HEAD=${newHead},刷新页面即看到新版`,
+          commitHash: newHead,
+          mode: 'web-only',
+          webOnlyFiles,
+        });
+        res.end();
+        recordSelfUpdate({
+          ts: new Date().toISOString(), branch: selectedBranch, fromSha, toSha: newHead,
+          trigger: 'manual', status: 'success', durationMs: Date.now() - startedAt, actor,
+          updateMode: 'web-only', transitionMode, transitionReason: acceptedTransitionReason,
+        });
+      };
+      const pinWaitingTarget = async () => {
+        if (requestedBaseSha !== undefined) return;
+        requestedBaseSha = (await shell.exec('git rev-parse HEAD', { cwd: repoRoot })).stdout.trim().toLowerCase();
+        requestedTargetSha = await worktreeService.resolveLatestRemoteHead(
+          repoRoot, selectedBranch, AbortSignal.timeout(Math.ceil(safeWindowMs)),
+        ).catch(() => { throw targetUnconfirmed; });
+      };
+      // Only a pinned, same-branch, prebuilt web update can share the window with independent previews.
+      // Never fall through to a build or restart once the concurrent checkout has been entered.
+      const revalidate = deps.revalidateSelfUpdate;
+      const writers = branchOperationCoordinator && { state: stateService, coordinator: branchOperationCoordinator, repoRoot };
+      const prepareAt = Date.now();
+      if (writers && revalidate && explicitBranch && selectedBranch === 'main'
+        && !forceMode && !transitionIntent && !transitionReason && safeWindowMs > 0
+        && (expectedFromSha === undefined || (typeof expectedFromSha === 'string' && isFullCommitSha(expectedFromSha)))
+        && selfUpdatePrebuiltEnabled() && !hasLocalWebBuildConfig(repoRoot) && await isolatedDeployments(writers)) {
+        await pinWaitingTarget();
+        if (!requestedBaseSha || (expectedFromSha !== undefined && requestedBaseSha !== expectedFromSha.trim().toLowerCase())
+          || !fromSha || !requestedBaseSha.startsWith(fromSha)) {
+          failWith('gate', { code: 'expected_from_sha_mismatch', message: '当前版本已变化，请刷新页面后重新确认。' });
+          return;
+        }
+        const target = { shell, repoRoot, base: requestedBaseSha, target: requestedTargetSha, env: (await gitAuthForRepo(repoRoot)).env };
+        const files = await planConcurrentWebUpdate(target);
+        if (files) {
+          send('analyze', 'done', '仅前端源码和前端测试有变化。其他项目继续构建，正在核对目标版本的前端产物。');
+          // Normally created by the checkpoint. Staging precedes it for concurrent web updates.
+          await fs.promises.mkdir(path.join(repoRoot, 'cds', '.cds'), { recursive: true });
+          let enteringCommit = false;
+          let failureCode = 'self_update_web_commit_failed';
+          const prebuilt = await timingRecorder.applyPrebuilt({
+            shell, repoRoot, targetFullSha: requestedTargetSha, webOnly: true, send,
+            createCleanup: stagingRoot => maintenanceArtifactCleanup(maintenanceOwner, 'prebuilt', stagingRoot),
+            beforeWebSwap: async () => {
+              enteringCommit = true;
+              const backupAt = Date.now();
+              const saved = await createSelfUpdateCheckpoint(selfMaintenance, maintenanceOwner, repoRoot, { deferArtifacts: true });
+              try {
+                const backup = await saved.captureArtifacts(target.target);
+                timingRecorder.merge({ backupMs: Date.now() - backupAt, dependenciesBackedUp: backup.dependenciesSaved });
+                if (!await confirmWebTarget(target) || hasLocalWebBuildConfig(repoRoot)) {
+                  failureCode = 'self_update_target_changed';
+                  throw new Error('当前版本、远端提交或构建输入已变化，请刷新后再更新。');
+                }
+                if (!await revalidate(req)) {
+                  failureCode = 'self_update_authorization_expired';
+                  throw new Error('本次更新的授权已到期或被撤销。请重新取得授权。');
+                }
+                beginSelfUpdateDrain(Date.now(), DRAIN_GATE_MAX_HOLD_MS, () => selfMaintenance.observe()?.id === maintenanceOwner.id);
+                if (!await isolatedDeployments(writers, true)) {
+                  failureCode = 'self_update_writers_changed';
+                  throw new Error('切换前出现需排空的操作，已保留原版本，请在操作完成后重试。');
+                }
+                checkpoint = saved;
+                const reset = await shell.exec(`git reset --keep ${target.target}`, { cwd: repoRoot, timeout: 30_000 });
+                const head = await shell.exec('git rev-parse HEAD', { cwd: repoRoot });
+                if (reset.exitCode || head.exitCode || head.stdout.trim() !== target.target) {
+                  throw new Error('前端源码对齐失败，已停止切换。');
+                }
+              } finally {
+                // Nothing live was changed until checkpoint was handed to the existing rollback path.
+                if (!checkpoint) await saved.commit();
+              }
+            },
+          });
+          if (prebuilt.applied) {
+            transitionMode = 'fast-forward';
+            timingRecorder.merge({ concurrentWebUpdate: true, drainMs: 0, webBuildSkipped: true, webBuildReason: 'verified-prebuilt' });
+            finishWebUpdate(requestedTargetSha.slice(0, 8), files);
+            return;
+          }
+          if (enteringCommit) {
+            failWith('gate', { code: failureCode, message: prebuilt.reason || '前端切换条件已变化，已停止更新。' });
+            return;
+          }
+          send('prebuilt', 'warning', '未取得可验证的前端产物，转入常规排空流程。');
+        }
+      }
       const drainStartedAt = Date.now();
       selfMaintenance.setPhase(maintenanceOwner, 'drain');
       await drainDeploysBeforeSelfUpdateRestart({
         trigger: 'manual', branch: selectedBranch, source: 'api.self-update',
-        timeoutMs: safeWindowMs, waitForIdleWindow: true,
+        timeoutMs: Math.max(0, safeWindowMs - (drainStartedAt - prepareAt)), waitForIdleWindow: true,
         ownerActive: () => selfMaintenance.observe()?.id === maintenanceOwner.id,
         isQueuedPreserved: id => Boolean(branchOperationCoordinator && deploymentRunService?.canPreserveQueuedRun(id, branchOperationCoordinator)),
         onProgress: (status, title) => send('drain-deploys', status, title),
-        onFirstWait: async () => {
-          requestedBaseSha = (await shell.exec('git rev-parse HEAD', { cwd: repoRoot })).stdout.trim().toLowerCase();
-          requestedTargetSha = await worktreeService.resolveLatestRemoteHead(
-            repoRoot, selectedBranch, AbortSignal.timeout(Math.ceil(safeWindowMs)),
-          ).catch(() => { throw targetUnconfirmed; });
-        },
+        onFirstWait: pinWaitingTarget,
       });
       timingRecorder.merge({ drainMs: Date.now() - drainStartedAt });
       if (requestedBaseSha !== undefined && deps.revalidateSelfUpdate && !await deps.revalidateSelfUpdate(req)) {
@@ -26367,11 +26704,11 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
       if (fromSha && isSafeGitRef(fromSha)) {
         try {
           const diffRes = await shell.exec(
-            `git diff --name-only ${fromSha}..HEAD`,
+            `git diff --name-only -z --no-renames --no-ext-diff --ignore-submodules=none ${fromSha}..HEAD`,
             { cwd: repoRoot, timeout: 15_000 },
           );
-          if (diffRes.exitCode === 0) {
-            suChangedPaths = diffRes.stdout.split('\n').map((s) => s.trim()).filter(Boolean);
+          if (diffRes.exitCode === 0 && diffRes.stdout.endsWith('\0')) {
+            suChangedPaths = diffRes.stdout.slice(0, -1).split('\0');
             suDiffOk = true;
           }
         } catch { /* tolerate */ }
@@ -26383,7 +26720,7 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
       // path 都该绕开 — 否则用户改了 .ts push 后 force,看见 200 OK 但进程还是
       // 老代码,无法判断"我提交的改动有没有进 production"。
       if (!forceMode && suDiffOk && isWebOnlyChange(suImpact, suChangedPaths)) {
-        send('analyze', 'done', `本次改动 ${suChangedPaths.length} 文件全部在 cds/web/src/** — 走零停机前端更新路径(跳过 validate / 后端 build / systemd 重启)`);
+        send('analyze', 'done', `本次改动 ${suChangedPaths.length} 文件仅涉及网页及不影响运行的配套文件 — 走零停机前端更新路径(跳过 validate / 后端 build / systemd 重启)`);
         try {
           const prebuilt = await timingRecorder.applyPrebuilt({
             shell, repoRoot, targetFullSha: newFullHead, webOnly: true, send,
@@ -26401,30 +26738,7 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
           recordFailure(`web-only build 失败: ${(webBuildErr as Error).message}`);
           return;
         }
-        const webElapsed = Math.floor((Date.now() - startedAt) / 1000);
-        send('web-only', 'done', `cds/web/dist 已更新到 ${newHead} (${webElapsed}s) — daemon 不重启,前端立即生效`);
-        sendSSE(res, 'done', {
-          message: `零停机前端更新完成 (${webElapsed}s) — HEAD=${newHead},刷新页面即看到新版`,
-          commitHash: newHead,
-          mode: 'web-only',
-          webOnlyFiles: suChangedPaths.length,
-        });
-        res.end();
-        recordSelfUpdate({
-          ts: new Date().toISOString(),
-          branch: branch || '',
-          fromSha,
-          toSha: newHead,
-          trigger: 'manual',
-          status: 'success',
-          durationMs: Date.now() - startedAt,
-          actor,
-          ...({
-            updateMode: 'web-only',
-            transitionMode,
-            transitionReason: acceptedTransitionReason,
-          } as Record<string, unknown>),
-        });
+        finishWebUpdate(newHead, suChangedPaths.length);
         return;
       }
 
@@ -27249,11 +27563,11 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
       if (fromSha && isSafeGitRef(fromSha)) {
         try {
           const diffRes = await shell.exec(
-            `git diff --name-only ${fromSha}..HEAD`,
+            `git diff --name-only -z --no-renames --no-ext-diff --ignore-submodules=none ${fromSha}..HEAD`,
             { cwd: repoRoot, timeout: 15_000 },
           );
-          if (diffRes.exitCode === 0) {
-            changedPaths = diffRes.stdout.split('\n').map((s) => s.trim()).filter(Boolean);
+          if (diffRes.exitCode === 0 && diffRes.stdout.endsWith('\0')) {
+            changedPaths = diffRes.stdout.slice(0, -1).split('\0');
             diffOk = true;
           }
         } catch { /* tolerate */ }
@@ -27266,7 +27580,7 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
       // 0 停机。同 doc-only 路径但要真的跑 vite build。
       // 详细审计见 doc/report.cds.self-update-timing-audit.md Phase A。
       if (diffOk && isWebOnlyChange(impact, changedPaths)) {
-        send('analyze', 'done', `本次改动 ${changedPaths.length} 文件全部在 cds/web/src/** — 走零停机前端更新路径`);
+        send('analyze', 'done', `本次改动 ${changedPaths.length} 文件仅涉及网页及不影响运行的配套文件 — 走零停机前端更新路径`);
         // 跑 in-process vite build → atomic rename web/dist → 写 .build-sha。
         // 失败时 runInProcessWebBuild 会 sendSSE error + res.end + throw,
         // 我们用 try/catch 捕获,记录失败流水,直接 return(daemon 不重启)。
@@ -27776,7 +28090,7 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
   // consistent "disabled" payload so Dashboard UIs can degrade gracefully.
   // ─────────────────────────────────────────────────────────────────────
 
-  router.get('/scheduler/state', async (_req, res) => {
+  router.get('/scheduler/state', async (req, res) => {
     if (!schedulerService) {
       res.json({
         enabled: false,
@@ -27787,8 +28101,11 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
       });
       return;
     }
-    await schedulerService.refreshMemoryCapacity();
-    res.json(schedulerService.getSnapshot());
+    // HttpSnapshotFetcher 与旧客户依赖默认接口的实时读数。仅显示视图限制等待。
+    const capacity = req.query.view === 'display'
+      ? await schedulerService.readDisplayCapacity()
+      : await schedulerService.refreshMemoryCapacity();
+    res.json(schedulerService.getSnapshot(capacity));
   });
 
   // ── PUT /api/scheduler/enabled — flip scheduler on/off from the UI ──
@@ -27983,8 +28300,8 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
     const nodes = registry?.getAll() || [];
     const runningContainers = nodes.reduce((sum, n) => sum + (n.runningContainers ?? n.branches.length), 0);
 
-    await schedulerService?.refreshMemoryCapacity();
-    const snap = schedulerService?.getHealthSummary();
+    const capacity = await schedulerService?.readDisplayCapacity();
+    const snap = schedulerService?.getHealthSummary(capacity);
     const scheduler = snap
       ? { wired: true, ...snap }
       : { wired: false, enabled: false, maxHotBranches: 0, idleTTLSeconds: 0, hotCount: 0 };
