@@ -455,6 +455,25 @@ describe('POST /v1/tasks', () => {
       expect(store.capture('first', 'owner', 'inputs', work)).toBe(true);
       fs.rmSync(work, { recursive: true, force: true });
       const recoveredStore = new FilmProjectCheckpointStore(store.directory);
+      const owner = sha256(Buffer.from('owner'));
+      expect(recoveredStore.preview('first', sha256(Buffer.from('other')))).toBeUndefined();
+      const preview = recoveredStore.preview('first', owner)!;
+      expect(store.preview('first', owner)?.snapshot()).toEqual(preview.snapshot());
+      const revision = sha256(Buffer.from(finished));
+      expect(preview.snapshot()).toEqual([
+        { index: 1, status: 'ready', previewRevision: revision },
+        { index: 2, status: 'waiting' },
+        { index: 3, status: 'waiting' },
+      ]);
+      expect(preview.read(1, revision)?.toString()).toBe(finished);
+      expect(preview.read(1, 'stale')).toBeUndefined();
+      expect(preview.read(2, revision)).toBeUndefined();
+      expect(recoveredStore.preview('first', '0'.repeat(64))).toBeUndefined();
+      const original = path.join(store.directory, 'first.json');
+      const expired = new Date(Date.now() - 25 * 60 * 60 * 1000);
+      fs.utimesSync(original, expired, expired);
+      expect(recoveredStore.preview('first', owner)).toBeUndefined();
+      fs.utimesSync(original, new Date(), new Date());
       expect(recoveredStore.restore('first', 'another-owner', 'inputs', next)).toBeUndefined();
       expect(recoveredStore.restore('first', 'owner', 'other-inputs', next)).toBeUndefined();
       const restored = recoveredStore.restore('first', 'owner', 'inputs', next)!;

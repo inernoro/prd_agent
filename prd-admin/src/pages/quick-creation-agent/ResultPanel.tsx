@@ -31,6 +31,7 @@ function SceneFrame({ runId, scene, template, portrait }: { runId: string; scene
   const [visible, setVisible] = useState(false);
   const [loaded, setLoaded] = useState<{ revision: string; html: string }>();
   const revision = scene.previewRevision;
+  const [unavailable, setUnavailable] = useState<string>();
   useEffect(() => {
     if (!revision || !container.current || visible) return;
     const observer = new IntersectionObserver(entries => {
@@ -44,7 +45,9 @@ function SceneFrame({ runId, scene, template, portrait }: { runId: string; scene
     if (!revision || !visible) return;
     const controller = new AbortController();
     void readQuickCreationScenePreview(runId, scene.index, revision, controller.signal).then(response => {
-      if (response.success && !controller.signal.aborted) setLoaded({ revision, html: response.data.html });
+      if (controller.signal.aborted) return;
+      if (response.success) setLoaded({ revision, html: response.data.html });
+      else setUnavailable(revision);
     });
     return () => controller.abort();
   }, [revision, runId, scene.index, visible]);
@@ -54,15 +57,21 @@ function SceneFrame({ runId, scene, template, portrait }: { runId: string; scene
     {loaded?.revision === revision
       ? <iframe title={`${scene.title}的生成预览`} sandbox="allow-scripts" srcDoc={loaded.html}
           tabIndex={-1} data-qc="live-scene-frame" className="pointer-events-none block h-full w-full border-0" />
-      : <FrameSkeleton portrait={portrait} />}
+      : unavailable === revision ? <div className="grid h-full place-items-center text-center text-xs text-token-secondary">预览暂不可用</div>
+        : <FrameSkeleton portrait={portrait} />}
   </div>;
 }
 
 /** 生成中：视频是「当前这一幕的大画面 + 分镜胶片」，网页是「正在写的页面 + 大纲」 */
 export function ProgressPreview({ run, template }: { run: QcRun; template: QcTemplate }) {
-  if (run.status === 'paused' || run.pausing) {
-    return <div className="grid h-full place-items-center p-5 text-center text-sm text-token-secondary">
-      {run.pausing ? '正在等待生成服务确认暂停' : run.failure?.message}
+  const [selected, setSelected] = useState<{ runId: string; index: number }>();
+  const paused = run.status === 'paused';
+  if ((paused || run.pausing) && !run.scenes?.some(scene => scene.previewRevision)) {
+    return <div className="grid h-full place-items-center p-5 text-center text-sm text-token-secondary" data-qc="paused-empty">
+      {run.pausing ? '正在暂停' : run.pause?.from === 'queued' ? '继续排队后，制作进度会显示在这里。'
+        : run.pause?.progressUnknown ? '暂时无法读取预览，请稍后重新检查。'
+        : run.kind === 'web' ? '继续制作后，这里会显示网页预览。'
+        : run.failure?.completedScenes ? '已保留画面，暂时无法预览。' : '这次还没有可预览的画面。'}
     </div>;
   }
   const stage = run.stages.find(item => item.status === 'running');
@@ -117,7 +126,8 @@ export function ProgressPreview({ run, template }: { run: QcRun; template: QcTem
   }
   const scenes = run.scenes ?? [];
   const portrait = run.aspect === 'portrait';
-  const focus = scenes.find(s => s.status === 'failed') ?? scenes.find(s => s.status === 'voicing') ?? scenes.find(s => s.status === 'drawing')
+  const chosen = paused && selected?.runId === run.id ? scenes.find(s => s.index === selected.index && s.previewRevision) : null;
+  const focus = chosen ?? scenes.find(s => s.status === 'failed') ?? scenes.find(s => s.status === 'voicing') ?? scenes.find(s => s.status === 'drawing')
     ?? [...scenes].reverse().find(s => s.status !== 'waiting');
   const ready = scenes.filter(s => s.status === 'ready').length;
   return (
@@ -153,24 +163,27 @@ export function ProgressPreview({ run, template }: { run: QcRun; template: QcTem
       </div>
       {scenes.length > 0 && <div>
         <div className="mb-2 flex items-center justify-between text-[12px]">
-          <span className="font-medium text-token-secondary">分镜 · {ready} / {scenes.length} 幕已完成</span>
+          <span className="font-medium text-token-secondary">{paused ? '已暂停' : '制作进度'} · {ready} / {scenes.length} 幕已完成</span>
         </div>
         <div className="grid grid-cols-3 gap-2.5 xl:grid-cols-6">
           {scenes.map(s => {
             const on = s.index === focus?.index;
             return (
-              <figure key={s.index} className="m-0" data-scene={s.index} data-scene-status={s.status}>
+              <figure key={s.index} className="relative m-0" data-scene={s.index} data-scene-status={s.status}>
                 <div className={cn('overflow-hidden rounded-md border',
                   s.status === 'failed' ? 'border-[color:var(--accent-fg-error)]' : on ? 'border-[color:var(--accent-primary)] shadow-[0_0_0_1px_var(--accent-primary)]' : 'border-token-subtle',
                   s.status === 'drawing' && 'qc-shimmer')}>
-                  {s.status === 'waiting' ? <FrameSkeleton portrait={portrait} /> : <div className={cn(s.status === 'drawn' && 'opacity-80')}><SceneFrame runId={run.id} scene={s} template={template} portrait={portrait} /></div>}
+                  {paused && s.status === 'waiting' ? <div aria-hidden className={cn('bg-token-nested', portrait ? 'aspect-[9/16]' : 'aspect-video')} />
+                    : s.status === 'waiting' ? <FrameSkeleton portrait={portrait} /> : <div className={cn(s.status === 'drawn' && 'opacity-80')}><SceneFrame runId={run.id} scene={s} template={template} portrait={portrait} /></div>}
                 </div>
                 <figcaption className="mt-1.5 px-0.5 text-[11.5px] leading-4">
                   <span className="tabular-nums text-token-muted">{s.frameScene == null ? s.title : `第 ${s.index} 幕`}</span>
                   <span className="mt-0.5 flex items-center gap-1" style={{ color: s.status === 'ready' ? 'var(--accent-fg-success)' : s.status === 'failed' ? 'var(--accent-fg-error)' : s.status === 'voicing' || s.status === 'drawing' ? 'var(--accent-primary)' : 'var(--text-muted)' }}>
-                    {s.status === 'voicing' && <Wave />}{SCENE_STATUS[s.status]}
+                    {s.status === 'voicing' && <Wave />}{paused && s.status === 'waiting' ? '待制作' : SCENE_STATUS[s.status]}
                   </span>
                 </figcaption>
+              {paused && s.previewRevision && <button type="button" className="absolute inset-0 rounded-md focus-visible:outline-offset-2"
+                aria-label={'查看' + s.title} aria-pressed={on} onClick={() => setSelected({ runId: run.id, index: s.index })} />}
               </figure>
             );
           })}

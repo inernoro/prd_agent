@@ -585,7 +585,7 @@ public sealed partial class DesignArtifactsController
     {
         if (!QuickCreationEnabled()) return NotFound();
         var run = await FindOwnedQuickRunAsync(runId, ct);
-        if (run is not { Status: RunStatuses.Running, QuickCreation: { BrowserFilm: true } }) return NotFound();
+        if (run == null || !CanReadQuickScene(run)) return NotFound();
         var source = await executor.ReadFilmSceneAsync(run, scene, revision, ct);
         if (source == null) return NotFound();
         Response.Headers.CacheControl = "private, no-store";
@@ -1028,19 +1028,27 @@ public sealed partial class DesignArtifactsController
             return BadRequest(ApiResponse<object>.Fail("QUICK_CREATION_NOTE_EMPTY", "请输入要补充的要求"));
         var run = await FindOwnedQuickRunAsync(runId, ct);
         if (run?.QuickCreation == null || (run.ArtifactType != DesignArtifactTypes.WebPage && !run.QuickCreation.BrowserFilm)) return NotFound();
-        // Trial approval and note persistence must agree on which run owns new requirements.
-        await using var lease = await VideoAssetMutationLease.AcquireAsync(_db, "quick-creation-trial:" + run.Id, ct);
+        // Serialize a paused note with retry so it cannot be acknowledged on an abandoned parent.
+        var paused = UserPaused(run);
+        var key = paused ? "quick-creation-retry:" : "quick-creation-trial:";
+        await using var lease = await VideoAssetMutationLease.AcquireAsync(_db, key + run.Id, ct);
         run = await FindOwnedQuickRunAsync(runId, ct);
         if (run?.QuickCreation == null || (run.ArtifactType != DesignArtifactTypes.WebPage && !run.QuickCreation.BrowserFilm)) return NotFound();
         if (run.QuickCreationNotes.Any(note => note.Id == request.Id))
             return Ok(ApiResponse<object>.Ok(await ToQuickRunAsync(run, ct)));
         var filter = Builders<DesignArtifactRun>.Filter;
+        if (paused && (!UserPaused(run) || await _db.DesignArtifactRuns.Find(QuickCreationScope()
+            & filter.Where(row => row.UserId == run.UserId && row.RetryOfRunId == run.Id
+                && row.Status != RunStatuses.Error && row.Status != RunStatuses.Cancelled)).AnyAsync(ct)))
+            return Conflict(ApiResponse<object>.Fail("QUICK_CREATION_NOTE_MOVED", "任务已经继续，请从「我的作品」打开最新任务再补充。"));
         if (run.QuickCreation.Trial && await _db.DesignArtifactRuns.Find(QuickCreationScope()
             & filter.Where(row => row.UserId == run.UserId && row.ResumeFilmFromRunId == run.Id
                 && row.QuickCreation != null && !row.QuickCreation.Trial)).AnyAsync(ct))
             return Conflict(ApiResponse<object>.Fail("QUICK_CREATION_NOTE_MOVED", "任务已进入续做。请在新任务里补充要求"));
         var eligible = filter.Where(row => row.Id == run.Id && row.UserId == run.UserId
-            && (row.Status == RunStatuses.Queued || row.Status == RunStatuses.Running
+            && ((row.CancelRequestedAt == null && (row.Status == RunStatuses.Queued || row.Status == RunStatuses.Running))
+                || (paused && row.Status == RunStatuses.Cancelled && row.CancelRequestedAt != null
+                    && row.CancelRequestedByUserId == run.UserId)
                 || (row.Status == RunStatuses.Done && row.QuickCreation!.Trial)))
             & !filter.ElemMatch(row => row.QuickCreationNotes, note => note.Id == request.Id);
         var note = new QuickCreationRunNote(request.Id!, request.Text, DateTime.UtcNow);
@@ -1129,6 +1137,14 @@ public sealed partial class DesignArtifactsController
             return Conflict(ApiResponse<object>.Fail("STYLE_CHANGED", "原风格版本已变化，请先回看原稿再新建"));
 
         await using var lease = await VideoAssetMutationLease.AcquireAsync(_db, "quick-creation-retry:" + run.Id, ct);
+        if (UserPaused(run))
+        {
+            // A note could have finished saving between the initial read and acquiring the lease.
+            var latest = await FindOwnedQuickRunAsync(run.Id, ct);
+            if (latest?.QuickCreation == null || !UserPaused(latest))
+                return Conflict(ApiResponse<object>.Fail("QUICK_CREATION_PAUSE_CHANGED", "任务状态已变化，请刷新查看最新进度。"));
+            run = latest;
+        }
         var revisionParent = run.QuickCreation.Revision is { } revision
             ? await FindOwnedQuickRunAsync(revision.ParentRunId, ct) : null;
         if (run.QuickCreation.Revision != null && revisionParent == null)
@@ -1275,6 +1291,10 @@ public sealed partial class DesignArtifactsController
     }
 
     // 只把本人明确要求停止、且执行器已确认停止的任务当作可继续的暂停。
+    internal static bool CanReadQuickScene(DesignArtifactRun run) =>
+        run.QuickCreation?.BrowserFilm == true && (run.Status == RunStatuses.Running
+            || (run.IsPausedByOwner() && run.ExecutionStartedAt.HasValue));
+
     internal static bool UserPaused(DesignArtifactRun run) => run.IsPausedByOwner();
 
     internal static bool CanRecoverQuickRun(DesignArtifactRun run) => run.Status == RunStatuses.Error || UserPaused(run);
@@ -1371,7 +1391,7 @@ public sealed partial class DesignArtifactsController
         }
         var elapsedSec = ElapsedSeconds(run, now);
         var remainSec = status == "running" && estimate.HasValue ? Math.Max(0, estimate.Value - elapsedSec) : (int?)null;
-        var sceneProgress = includePrivate && run.Status == RunStatuses.Running && input.BrowserFilm
+        var sceneProgress = includePrivate && CanReadQuickScene(run)
             ? await HttpContext.RequestServices.GetRequiredService<OpenDesignServiceArtifactExecutor>().ReadFilmSceneProgressAsync(run, ct)
             : null;
         var scenes = sceneProgress?.Select(scene => new
@@ -1380,10 +1400,20 @@ public sealed partial class DesignArtifactsController
             title = scene.Index == 1 ? "片头" : $"第 {scene.Index - 1} 幕",
         });
         var stageStatus = status switch { "done" or "trial-ready" => "done", "failed" => "failed", "running" => "running", _ => "pending" };
-        var checkpoint = includePrivate && CanRecoverQuickRun(run) && run.ArtifactType == DesignArtifactTypes.CodeFilm
-            && (run.Status == RunStatuses.Error || run.ExecutionStartedAt.HasValue)
-            ? (await HttpContext.RequestServices.GetRequiredService<OpenDesignServiceArtifactExecutor>().ReadFilmProjectAsync(run, ct)).Checkpoint
-            : null;
+        var checkProgress = includePrivate && CanRecoverQuickRun(run) && run.ArtifactType == DesignArtifactTypes.CodeFilm
+            && (run.Status == RunStatuses.Error || run.ExecutionStartedAt.HasValue);
+        var recovery = checkProgress
+            ? await HttpContext.RequestServices.GetRequiredService<OpenDesignServiceArtifactExecutor>().ReadFilmProjectAsync(run, ct)
+            : default;
+        var checkpoint = recovery.Checkpoint;
+        var pause = includePrivate && status == "paused" ? new
+        {
+            at = run.CancelledAt ?? run.UpdatedAt,
+            from = run.ExecutionStartedAt.HasValue ? "running" : "queued",
+            total = sceneProgress?.Count is > 0 ? sceneProgress.Count : input.Trial ? 2 : input.PlannedScenes,
+            // A network timeout is not proof that a checkpoint was deleted.
+            progressUnknown = checkProgress && checkpoint == null && !recovery.NotRetained,
+        } : null;
         var saved = new List<string> { "稿件", "创作要求", "所选风格" };
         if (checkpoint is { CompletedScenes: > 0 }) saved.Add($"已完成的 {checkpoint.CompletedScenes} 幕");
         if (checkpoint is { NarrationClips: > 0 }) saved.Add($"已生成的 {checkpoint.NarrationClips} 段配音");
@@ -1443,11 +1473,12 @@ public sealed partial class DesignArtifactsController
             revision = includePrivate ? input.Revision : null,
             canPause = includePrivate && !run.CancelRequestedAt.HasValue && run.Status is RunStatuses.Running or RunStatuses.Queued,
             pausing = includePrivate && run.CancelRequestedAt.HasValue && run.Status == RunStatuses.Running,
-            canAddNotes = includePrivate && !run.CancelRequestedAt.HasValue && (input.BrowserFilm || run.ArtifactType == DesignArtifactTypes.WebPage) && status is "queued" or "running" or "trial-ready",
+            canAddNotes = includePrivate && (input.BrowserFilm || run.ArtifactType == DesignArtifactTypes.WebPage)
+                && (status == "paused" || (!run.CancelRequestedAt.HasValue && status is "queued" or "running" or "trial-ready")),
             ask = includePrivate ? input.Ask : string.Empty,
             briefUserRequests = includePrivate ? input.BriefUserRequests : null,
             attachments = input.AttachmentIds.Where(byId.ContainsKey).Select(id => ToQuickAttachment(byId[id])),
-            status, queue, elapsedSec, failure, remainSec,
+            status, queue, elapsedSec, failure, remainSec, pause,
             expectedCompleteAt = remainSec is > 0 && run.ExecutionStartedAt.HasValue ? now.AddSeconds(remainSec.Value) : (DateTime?)null,
             estimateBasis = workEstimate?.Basis,
             durationSec = run.QuickCreationNarrationMix?.DurationSec ?? run.QuickCreationMedia?.DurationSec,

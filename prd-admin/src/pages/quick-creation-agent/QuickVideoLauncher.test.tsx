@@ -7,7 +7,7 @@ import { quickVideoJobLabel, QuickVideoLauncher } from './QuickVideoLauncher';
 
 it('网页托管和知识库的已暂停任务不显示预计完成时间', () => {
   const job = { runId: 'film', linked: false, expectedAt: new Date(Date.now() + 60000).toISOString() };
-  expect(quickVideoJobLabel({ ...job, status: 'paused' })).toBe('视频已暂停 · 查看任务');
+  expect(quickVideoJobLabel({ ...job, status: 'paused' })).toBe('视频已暂停 · 点开继续');
   expect(quickVideoJobLabel({ ...job, status: 'running' })).toContain('正在生成视频');
 });
 

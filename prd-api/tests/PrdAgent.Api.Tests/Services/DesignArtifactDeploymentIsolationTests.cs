@@ -122,6 +122,53 @@ public sealed class DesignArtifactDeploymentIsolationTests : IAsyncLifetime
     }
 
     [DesignScopeMongoFact]
+    public async Task QuickCreationQueue_OnlyContinuousIdleNotifiesEligibleAdminsOnce()
+    {
+        var audience = new Mock<IAdminNotificationAudience>();
+        audience.Setup(a => a.CanReceiveAdminAsync("enabled", It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        using var provider = new ServiceCollection()
+            .AddSingleton(_db)
+            .AddSingleton<IConfiguration>(new ConfigurationBuilder().Build())
+            .AddSingleton(audience.Object)
+            .AddSingleton(new AdminNotificationEventService(_db, new AdminPushDispatchSignal(), NullLogger<AdminNotificationEventService>.Instance))
+            .BuildServiceProvider();
+        foreach (var id in new[] { "enabled", "no-permission" })
+            await _db.Users.InsertOneAsync(new User { UserId = id, Username = id, Role = UserRole.ADMIN });
+        var watch = new QuickCreationQueueWatch();
+        var at = Now;
+        async Task Scan(int seconds, params Uri[] slots)
+            => await watch.CheckAsync(provider, slots, at.AddSeconds(seconds), NullLogger.Instance, default);
+        var pending = Run("preview", RunStatuses.Queued);
+        pending.ArtifactType = DesignArtifactTypes.CodeFilm;
+        pending.QuickCreation = new();
+        await InsertAsync(pending, CurrentScope);
+        for (var i = 0; i <= 75; i += 15) await Scan(i);
+        Assert.Empty(await _db.AdminNotifications.Find(_ => true).ToListAsync());
+
+        Environment.SetEnvironmentVariable("CDS_PROJECT_ID", null);
+        pending.Id = "pending";
+        await InsertAsync(pending, null);
+        var web = Run("web", RunStatuses.Committing);
+        web.ArtifactType = DesignArtifactTypes.WebPage;
+        await InsertAsync(web, null);
+        for (var i = 90; i <= 165; i += 15) await Scan(i);
+        // 网页仍在占用共享执行器。启用独立视频槽后，才开始计算连续空闲时间。
+        var video = new Uri("http://film.invalid/");
+        for (var i = 180; i <= 225; i += 15) await Scan(i, video);
+        Assert.Empty(await _db.AdminNotifications.Find(_ => true).ToListAsync());
+        await Scan(240, video);
+        await Scan(255, video);
+        var alert = Assert.Single(await _db.AdminNotifications.Find(_ => true).ToListAsync());
+        Assert.Equal("enabled", alert.TargetUserId);
+        Assert.Equal(AdminNotificationSections.Admin, alert.Section);
+        Assert.Contains("排队异常", alert.Title);
+        await _db.DesignArtifactRuns.UpdateOneAsync(r => r.Id == pending.Id,
+            Builders<DesignArtifactRun>.Update.Set(r => r.CancelRequestedAt, at));
+        for (var i = 270; i <= 345; i += 15) await Scan(i, video);
+        audience.Verify(a => a.CanReceiveAdminAsync("enabled", It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [DesignScopeMongoFact]
     public async Task QuickCreationCover_InterruptedRenderConsumesAnAttemptAndCannotOverwriteUserCover()
     {
         var original = Run("cover", RunStatuses.Done);
@@ -323,7 +370,7 @@ public sealed class DesignArtifactDeploymentIsolationTests : IAsyncLifetime
         run.Operation = DesignArtifactOperations.Generate;
         run.ArtifactType = kind;
         run.Runtime = DesignArtifactRuntimes.OpenDesign;
-        run.QuickCreation = new QuickCreationInput { Ask = "把第二幕换成水彩", TemplateId = "sketchnote" };
+        run.QuickCreation = new QuickCreationInput { Ask = "把第二幕换成水彩", TemplateId = "sketchnote", BrowserFilm = kind == DesignArtifactTypes.CodeFilm };
         var busy = OrphanedGeneration("another-user");
         busy.UserId = "other";
         busy.Title = "别人的稿件";
@@ -360,6 +407,21 @@ public sealed class DesignArtifactDeploymentIsolationTests : IAsyncLifetime
         Assert.False(paused.GetProperty("canPause").GetBoolean());
         Assert.Equal(run.QuickCreation.Ask, paused.GetProperty("ask").GetString());
         Assert.Equal("requeue", paused.GetProperty("failure").GetProperty("actions")[0].GetString());
+        Assert.Equal("queued", paused.GetProperty("pause").GetProperty("from").GetString());
+        Assert.True(paused.GetProperty("canAddNotes").GetBoolean());
+        var note = new QuickCreationNoteRequest(Guid.NewGuid().ToString("N"), "突出日落时的光线");
+        Assert.IsType<OkObjectResult>(await controller.AddQuickCreationNote(run.Id, note, default));
+        Assert.IsType<OkObjectResult>(await controller.AddQuickCreationNote(run.Id, note, default));
+        var retained = await Read(run.Id);
+        Assert.Equal(RunStatuses.Cancelled, retained.Status);
+        Assert.Equal(note.Text, Assert.Single(retained.QuickCreationNotes).Text);
+        var continuation = Run("continued-quick", RunStatuses.Queued);
+        continuation.RetryOfRunId = run.Id;
+        continuation.QuickCreation = run.QuickCreation;
+        await InsertAsync(continuation, CurrentScope);
+        Assert.IsType<ConflictObjectResult>(await controller.AddQuickCreationNote(run.Id,
+            new QuickCreationNoteRequest(Guid.NewGuid().ToString("N"), "不要写回旧任务"), default));
+        Assert.Single((await Read(run.Id)).QuickCreationNotes);
         Assert.Equal(RunStatuses.Running, (await Read(busy.Id)).Status);
     }
 

@@ -9,6 +9,13 @@ import type { QcTemplate, QcWork } from './types';
 
 type Filter = 'all' | 'active' | 'attention' | 'published';
 
+export function inFilter(w: QcWork, filter: Filter) {
+  if (filter === 'all') return true;
+  if (filter === 'active') return w.status === 'paused' || w.status === 'queued' || w.status === 'running';
+  if (filter === 'attention') return w.status !== 'paused' && (w.status === 'failed' || w.status === 'trial-ready' || w.publishStatus === 'failed');
+  return w.publishStatus === 'done';
+}
+
 export function workStatus(w: QcWork): { label: string; variant: 'subtle' | 'success' | 'danger' | 'warning' | 'new' } {
   if (w.status === 'paused') return { label: '已暂停', variant: 'subtle' };
   if (w.status === 'queued') return { label: '排队中', variant: 'new' };
@@ -29,14 +36,11 @@ export function WorksList({ works, total, templates, onOpen, onCreate }: {
 }) {
   const [filter, setFilter] = useState<Filter>('all');
   const counts = useMemo(() => ({
-    active: works.filter(w => w.status === 'queued' || w.status === 'running').length,
-    attention: works.filter(w => w.status === 'paused' || w.status === 'failed' || w.status === 'trial-ready' || w.publishStatus === 'failed').length,
-    published: works.filter(w => w.publishStatus === 'done').length,
+    active: works.filter(w => inFilter(w, 'active')).length,
+    attention: works.filter(w => inFilter(w, 'attention')).length,
+    published: works.filter(w => inFilter(w, 'published')).length,
   }), [works]);
-  const shown = works.filter(w => filter === 'all'
-    || (filter === 'active' && (w.status === 'queued' || w.status === 'running'))
-    || (filter === 'attention' && (w.status === 'paused' || w.status === 'failed' || w.status === 'trial-ready' || w.publishStatus === 'failed'))
-    || (filter === 'published' && w.publishStatus === 'done'));
+  const shown = works.filter(w => inFilter(w, filter));
   const tpl = (id: string) => templates.find(t => t.id === id);
 
   return (

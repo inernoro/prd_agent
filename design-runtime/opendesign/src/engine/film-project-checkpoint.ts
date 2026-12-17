@@ -129,12 +129,67 @@ function summarize(checkpoint: ProjectCheckpoint, saved = completedAssets(checkp
   };
 }
 
+function savedFilmProgress(checkpoint: ProjectCheckpoint, confirmed?: Set<string>) {
+  const manifest = checkpoint.files.find(file => file.path === 'browser-film.json');
+  const indexes = manifest ? parseBrowserFilmSceneIndexes(decode(manifest).toString('utf8')) : undefined;
+  if (!indexes?.length) return;
+  // Only show what restore() will actually protect, including gaps in the middle.
+  const completed = confirmed ? checkpoint.files.filter(file => confirmed.has(file.path)) : completedAssets(checkpoint);
+  let size = 0;
+  const programs = new Map<number, { revision: string; source: Buffer }>();
+  const scenes = indexes.map(index => {
+    const file = completed.find(entry => entry.path === `scenes/${index}.mjs`);
+    if (!file) return { index, status: 'waiting' };
+    const source = decode(file);
+    size += source.byteLength;
+    programs.set(index, { revision: file.sha, source });
+    return { index, status: 'ready', previewRevision: file.sha };
+  });
+  return {
+    size, snapshot: () => scenes,
+    read(index: number, revision: string) {
+      const program = programs.get(index);
+      return program?.revision === revision ? program.source : undefined;
+    },
+  };
+}
+
 export class FilmProjectCheckpointStore {
-  // The API fetches the snapshot just after capture. Remember counts only, keyed by the
-  // exact bytes. A restart or a different digest always goes through full validation.
-  private latest?: { digest: string; summary: ReturnType<typeof summarize> };
+  // Reuse validated counts and scene paths only for the exact snapshot we just captured.
+  private latest?: { digest: string; confirmed: Set<string>; summary: ReturnType<typeof summarize> };
+
+  // A paused tab requests the manifest and several individual frames. Cache only the
+  // validated scene modules for the last checkpoint, never its audio or the JSON snapshot.
+  private lastPreview?: { identity: string; progress: NonNullable<ReturnType<typeof savedFilmProgress>> };
+  private releasePreview?: NodeJS.Timeout;
 
   constructor(readonly directory: string) {}
+
+  preview(runId: string, ownerDigest: string) {
+    const target = this.file(runId);
+    if (!target || !/^[a-f0-9]{64}$/.test(ownerDigest)) return;
+    try {
+      const stat = fs.lstatSync(target, { throwIfNoEntry: false });
+      if (!stat?.isFile() || Date.now() - stat.mtimeMs >= RETENTION_MS) return;
+      const identity = [runId, ownerDigest, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs].join(':');
+      if (this.lastPreview?.identity === identity) return this.lastPreview.progress;
+      const bytes = this.exportSnapshot(runId);
+      if (!bytes) return;
+      const checkpoint = JSON.parse(bytes.toString('utf8')) as ProjectCheckpoint;
+      if (sha256(Buffer.from(checkpoint.owner)) !== ownerDigest) return;
+      const confirmed = this.latest?.digest === sha256(bytes) ? this.latest.confirmed : undefined;
+      const progress = savedFilmProgress(checkpoint, confirmed);
+      if (progress && progress.size <= 8 * MIB) {
+        clearTimeout(this.releasePreview);
+        this.lastPreview = { identity, progress };
+        this.releasePreview = setTimeout(() => { this.lastPreview = undefined; }, 45_000).unref();
+      }
+      return progress;
+    } catch {
+      // A rotated or damaged checkpoint cannot be used for preview.
+      return;
+    }
+  }
 
   capture(runId: string, owner: string, inputHash: string, workspace: string): boolean {
     const output = this.file(runId);
@@ -187,7 +242,7 @@ export class FilmProjectCheckpointStore {
     // walk already checked the media headers and sizes. Program checks still apply.
     const media = files.filter(file => isNarration(file.path) || isSceneVideo(file.path));
     const saved = auditPrograms(checkpoint, media).completed;
-    this.latest = { digest: hash.digest('hex'), summary: summarize(checkpoint, saved) };
+    this.latest = { digest: hash.digest('hex'), confirmed: new Set(saved.map(file => file.path)), summary: summarize(checkpoint, saved) };
     return true;
   }
 

@@ -350,8 +350,12 @@ public sealed class OpenDesignServiceArtifactExecutor : IDesignArtifactExecutor,
             || transport.BaseUrl == null || transport.ApiKey == null) return null;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(2));
+        var retained = run.IsPausedByOwner();
+        if (retained) query += (query.Length == 0 ? "?" : "&") + "retained=true";
         using var request = new HttpRequestMessage(HttpMethod.Get,
             Endpoint(transport, $"v1/tasks/{Uri.EscapeDataString(run.Id)}/film-preview{query}"));
+        if (retained)
+            request.Headers.Add("X-Film-Owner-Sha256", Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(run.UserId))).ToLowerInvariant());
         Authorize(request, transport);
         try
         {
