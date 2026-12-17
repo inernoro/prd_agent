@@ -485,7 +485,12 @@ export const MarketplacePage: React.FC = () => {
   const scopeTabs = (
     <SegmentPills
       ariaLabel="市场范围"
-      options={(Object.keys(MARKETPLACE_VIEWS) as MarketplaceSkillScope[]).map(view => ({ value: view, label: MARKETPLACE_VIEWS[view].label }))}
+      className={isMobile ? 'min-w-0' : undefined}
+      options={(Object.keys(MARKETPLACE_VIEWS) as MarketplaceSkillScope[]).map(view => ({
+        value: view,
+        label: isMobile ? { all: '全部', favorites: '收藏', mine: '我的' }[view] : MARKETPLACE_VIEWS[view].label,
+        title: MARKETPLACE_VIEWS[view].label,
+      }))}
       value={scope}
       onChange={updateScope}
     />

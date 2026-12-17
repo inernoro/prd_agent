@@ -129,7 +129,7 @@ function LandingInner() {
       {/* 顶栏 */}
       <nav className="fixed top-0 left-0 right-0 z-50">
         <div
-          className="mx-auto px-6 py-4"
+          className="mx-auto px-4 md:px-6 py-4"
           style={{
             // 素色材质下 blur 被全局清除：渐变主体加深，导航文字不再靠 blur 才能压住滚动内容
             background:
@@ -138,7 +138,7 @@ function LandingInner() {
             WebkitBackdropFilter: 'blur(12px)',
           }}
         >
-          <div className="max-w-[1440px] mx-auto flex items-center justify-between gap-4">
+          <div className="max-w-[1440px] mx-auto flex items-center justify-between gap-2 md:gap-4">
             {/* Logo —— 品牌文字只在 xl+ 显示（英文品牌长，避免溢出）*/}
             <div className="flex items-center gap-3 shrink-0">
               <MapMarkGlyph size={32} tone={HERO_GRADIENT_STOPS[1]} />
@@ -167,12 +167,12 @@ function LandingInner() {
             </div>
 
             {/* 右上角：语言切换 + 登录 + 移动 hamburger */}
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-2 md:gap-3">
               <LanguageToggle />
 
               <button
                 onClick={handleGetStarted}
-                className="px-4 py-2 rounded-full text-[13px] font-medium transition-all duration-200 hover:scale-[1.02]"
+                className="shrink-0 whitespace-nowrap px-3 md:px-4 py-2 rounded-full text-[13px] font-medium transition-all duration-200 hover:scale-[1.02]"
                 style={{
                   background: HERO_GRADIENT,
                   color: HERO_GRADIENT_FG,

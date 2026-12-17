@@ -43,10 +43,17 @@ export function SegmentPills<T extends string>({
     const group = groupRef.current;
     const selected = selectedRef.current;
     if (!group || !selected) return;
-    const groupBox = group.getBoundingClientRect();
-    const box = selected.getBoundingClientRect();
-    if (box.left < groupBox.left) group.scrollLeft -= groupBox.left - box.left;
-    else if (box.right > groupBox.right) group.scrollLeft += box.right - groupBox.right;
+    const reveal = () => {
+      const groupBox = group.getBoundingClientRect();
+      const box = selected.getBoundingClientRect();
+      if (box.left < groupBox.left) group.scrollLeft -= groupBox.left - box.left;
+      else if (box.right > groupBox.right) group.scrollLeft += box.right - groupBox.right;
+    };
+    reveal();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(reveal);
+    observer.observe(group);
+    return () => observer.disconnect();
   }, [value]);
 
   return (

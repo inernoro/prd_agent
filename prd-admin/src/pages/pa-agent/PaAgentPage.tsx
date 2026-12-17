@@ -1,3 +1,4 @@
+import { useIsMobile } from '@/hooks/useBreakpoint';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import {
   MessageSquare, LayoutGrid, Plus, Trash2, Edit2, Check, X,
@@ -264,7 +265,10 @@ export function PaAgentPage() {
   const [sessions, setSessions] = useState<PaSessionInfo[]>([]);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [boardRefreshKey, setBoardRefreshKey] = useState(0);
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const mobile = useIsMobile();
+  const [desktopSidebar, setDesktopSidebar] = useState(true);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const sidebarOpen = mobile ? historyOpen : desktopSidebar;
   const [loading, setLoading] = useState(true);
   const [profileOpen, setProfileOpen] = useState(false);
   const [reviewOpen, setReviewOpen] = useState(false);
@@ -315,6 +319,7 @@ export function PaAgentPage() {
     if (res.success && res.data) {
       setSessions(prev => [res.data!, ...prev]);
       setActiveSessionId(res.data.id);
+      setHistoryOpen(false);
       setTab('chat');
     }
   }, []);
@@ -370,10 +375,17 @@ export function PaAgentPage() {
       <div
         className="pa-agent-sidebar flex flex-col shrink-0 transition-all duration-200 overflow-hidden"
         style={{
-          width: sidebarOpen ? 220 : 0,
+          width: mobile ? 'calc(100% - 16px)' : sidebarOpen ? 220 : 0,
+          borderRadius: mobile ? 18 : undefined,
+          display: mobile && !historyOpen ? 'none' : undefined,
           borderRight: sidebarOpen ? '1px solid var(--border-default)' : 'none',
         }}
       >
+        {mobile && (
+          <button type="button" className="flex min-h-11 items-center px-3 text-sm" onClick={() => setHistoryOpen(false)}>
+            <ChevronLeft size={16} /> 返回
+          </button>
+        )}
         {/* Sidebar header */}
         <div
           className="shrink-0 flex items-center justify-between px-3 py-2.5"
@@ -416,7 +428,7 @@ export function PaAgentPage() {
             <GroupedSessions
               sessions={sessions}
               activeSessionId={activeSessionId}
-              onSelect={id => { setActiveSessionId(id); setTab('chat'); }}
+              onSelect={id => { setActiveSessionId(id); setHistoryOpen(false); setTab('chat'); }}
               onDelete={handleDeleteSession}
               onRename={handleRenameSession}
             />
@@ -426,16 +438,18 @@ export function PaAgentPage() {
       </div>
 
       {/* ── Main area（四角圆角内容区） ── */}
-      <div className="pa-agent-main flex-1 flex flex-col min-w-0 min-h-0">
+      <div className="pa-agent-main flex-1 flex flex-col min-w-0 min-h-0" style={mobile && historyOpen ? { display: 'none' } : undefined}>
         {/* Top bar */}
         <div
-          className="pa-agent-topbar shrink-0 flex items-center gap-2 px-3 py-2"
+          className="pa-agent-topbar shrink-0 flex items-center gap-2 px-3 py-2 max-md:flex-wrap max-md:gap-1"
           style={{ borderBottom: '1px solid var(--border-default)' }}
         >
           {/* Sidebar toggle */}
           <button
-            onClick={() => setSidebarOpen(v => !v)}
-            className="p-1.5 rounded-lg transition-colors"
+            aria-label={sidebarOpen ? '收起会话列表' : '打开会话列表'}
+            aria-expanded={sidebarOpen}
+            onClick={() => mobile ? setHistoryOpen(true) : setDesktopSidebar(v => !v)}
+            className="p-1.5 rounded-lg transition-colors max-md:size-10"
             style={{ color: 'var(--text-muted)' }}
             onMouseEnter={e => { e.currentTarget.style.background = 'var(--bg-elevated)'; }}
             onMouseLeave={e => { e.currentTarget.style.background = 'transparent'; }}
@@ -445,7 +459,7 @@ export function PaAgentPage() {
 
           <div className="flex-1 min-w-0">
             {tab === 'chat' && activeSession ? (
-              <span className="text-sm font-medium truncate" style={{ color: 'var(--text-primary)' }}>
+              <span className="block text-sm font-medium truncate" style={{ color: 'var(--text-primary)' }}>
                 {activeSession.title || '新对话'}
               </span>
             ) : (
@@ -457,7 +471,7 @@ export function PaAgentPage() {
 
           {/* Tab switcher - compact */}
           <div
-            className="flex items-center rounded-xl p-0.5"
+            className="flex items-center rounded-xl p-0.5 max-md:order-last max-md:w-full max-md:[&>button]:flex-1 max-md:[&>button]:justify-center max-md:[&>button]:min-h-9"
             style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border-default)' }}
           >
             {tabs.map(t => (
@@ -518,7 +532,7 @@ export function PaAgentPage() {
             className="pa-toolbar-btn"
             data-active={theme !== 'gemini'}
             title={themeToggleMeta[theme].title}
-            style={{ width: 28, height: 28, padding: 0 }}
+            style={{ width: mobile ? 40 : 28, height: mobile ? 40 : 28, padding: 0 }}
           >
             {themeToggleMeta[theme].icon}
           </button>
@@ -527,8 +541,8 @@ export function PaAgentPage() {
             className="pa-toolbar-btn flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl"
             title="毒舌秘书会跨会话记得的事 — 角色 / 项目 / 节奏 / 偏好"
           >
-            <Brain size={13} />
-            我的画像
+            <Brain size={mobile ? 16 : 13} />
+            <span className="max-md:sr-only">我的画像</span>
           </button>
 
           {/* New chat button (visible when sidebar collapsed) */}
@@ -538,8 +552,8 @@ export function PaAgentPage() {
               className="flex items-center gap-1 text-xs px-2.5 py-1.5 rounded-xl transition-all whitespace-nowrap"
               style={{ background: 'linear-gradient(135deg,#4338ca,#5b21b6)', color: '#fff' }}
             >
-              <Plus size={13} />
-              新对话
+              <Plus size={mobile ? 16 : 13} />
+              <span className="max-md:sr-only">新对话</span>
             </button>
           )}
         </div>
@@ -563,7 +577,7 @@ export function PaAgentPage() {
                   <MessageSquare size={20} style={{ color: 'var(--text-muted)' }} />
                 </div>
                 <p className="text-sm" style={{ color: 'var(--text-muted)' }}>
-                  点击左上角 <strong>+</strong> 开新对话，毒舌秘书在等你的难题。
+                  {mobile ? '新建对话，把难题交给秘书。' : <>点击左上角 <strong>+</strong> 开新对话，毒舌秘书在等你的难题。</>}
                 </p>
                 <button
                   onClick={() => void handleNewSession()}

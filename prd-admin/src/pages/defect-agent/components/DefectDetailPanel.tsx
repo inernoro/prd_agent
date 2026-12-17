@@ -141,6 +141,7 @@ export function DefectDetailPanel({ onClose }: DefectDetailPanelProps) {
   } = useDefectStore(useShallow((s) => ({ defects: s.defects, selectedDefectId: s.selectedDefectId, setSelectedDefectId: s.setSelectedDefectId, updateDefectInList: s.updateDefectInList, removeDefectFromList: s.removeDefectFromList, loadDefects: s.loadDefects, loadStats: s.loadStats })));
   const userId = useAuthStore((s) => s.user?.userId);
   const { isMobile } = useBreakpoint();
+  const [mobileChat, setMobileChat] = useState(false);
 
   const [lightboxImage, setLightboxImage] = useState<string | null>(null);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
@@ -212,7 +213,7 @@ export function DefectDetailPanel({ onClose }: DefectDetailPanelProps) {
     if (scrollRef.current) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
-  }, [messages]);
+  }, [messages, mobileChat]);
 
   const defectId = defect?.id;
 
@@ -485,7 +486,7 @@ export function DefectDetailPanel({ onClose }: DefectDetailPanelProps) {
           }
           style={{
             ...(isMobile
-              ? { width: '100vw', height: '100vh' }
+              ? { width: '100%', height: '100dvh', paddingBottom: 'env(safe-area-inset-bottom, 0px)' }
               : {
                   width: showChat ? '900px' : '600px',
                   height: showChat ? '620px' : '520px',
@@ -500,12 +501,21 @@ export function DefectDetailPanel({ onClose }: DefectDetailPanelProps) {
         <button
           onClick={handleClose}
           aria-label="关闭"
-          className="hover-bg-soft absolute top-3 right-3 z-10 p-1.5 rounded-lg text-token-muted transition-colors"
+          className="hover-bg-soft absolute top-3 right-3 z-10 p-1.5 rounded-lg text-token-muted transition-colors max-md:top-1 max-md:right-1 max-md:p-3.5"
         >
           <X size={16} />
         </button>
-        {/* 左侧：缺陷信息 */}
-        <div className={`flex flex-col ${showChat ? (isMobile ? 'w-full' : 'w-[55%]') : 'w-full'}`}>
+        {/* 手机上在详情和评论之间切换，保留两边的滚动位置与输入内容。 */}
+        {isMobile && showChat && (
+          <button
+            type="button"
+            className="absolute top-1 right-12 z-10 h-11 px-2 text-[13px] text-token-secondary"
+            onClick={() => setMobileChat(!mobileChat)}
+          >
+            {mobileChat ? '返回详情' : '评论'}
+          </button>
+        )}
+        <div className={`flex-col ${isMobile ? (showChat && mobileChat ? 'hidden' : 'flex min-h-0 flex-1') : showChat ? 'flex w-[55%]' : 'flex w-full'}`}>
           {/* Header - 固定高度 52px */}
           <div className="surface-panel-header flex items-center justify-between px-5 h-[52px] flex-shrink-0">
             {/* 左侧：Bug icon + 缺陷编号 */}
@@ -517,7 +527,7 @@ export function DefectDetailPanel({ onClose }: DefectDetailPanelProps) {
             </div>
             {/* 右侧：时间（关闭按钮移至整个对话框右上角，避免 showChat 时出现在中间） */}
             <div
-              className={`flex items-center gap-1.5 text-[11px] text-token-muted ${showChat ? '' : 'mr-10'}`}
+              className={`flex items-center gap-1.5 text-[11px] text-token-muted max-md:hidden ${showChat ? '' : 'mr-10'}`}
             >
               <Clock size={12} />
               <span>{formatDateTime(defect.createdAt)}</span>
@@ -526,6 +536,7 @@ export function DefectDetailPanel({ onClose }: DefectDetailPanelProps) {
 
           {/* Content */}
           <div className="flex-1 min-h-0 px-5 py-4 overflow-y-auto space-y-4">
+            {isMobile && <div className="flex items-center gap-1.5 text-[12px] text-token-muted"><Clock size={12} />{formatDateTime(defect.createdAt)}</div>}
             {/* 截图/图片附件 - 横向滚动列表 */}
             {imageAttachments.length > 0 && (
               <div>
@@ -717,7 +728,7 @@ export function DefectDetailPanel({ onClose }: DefectDetailPanelProps) {
           </div>
 
           {/* Actions - 最小高度 60px，与右侧对齐 */}
-          <div className={`surface-panel-footer px-5 min-h-[60px] flex ${isMobile ? 'flex-col gap-2 py-3' : 'items-center justify-between'} flex-shrink-0`}>
+          <div className={`surface-panel-footer px-5 min-h-[60px] flex ${isMobile ? 'flex-col gap-2 py-3 max-h-[38dvh] overflow-y-auto' : 'items-center justify-between'} flex-shrink-0`}>
             {/* Left: 严重程度 + 人员信息 + 删除按钮 */}
             <div className={`flex items-center gap-3 ${isMobile ? 'flex-wrap' : ''}`}>
               {/* 严重程度（可点击修改） */}
@@ -880,7 +891,7 @@ export function DefectDetailPanel({ onClose }: DefectDetailPanelProps) {
             </div>
 
             {/* Right: Status Actions */}
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 max-md:flex-wrap">
               {canProcess && (
                 <Button variant="primary" size="sm" onClick={handleProcess}>
                   <Play size={14} />
@@ -943,7 +954,7 @@ export function DefectDetailPanel({ onClose }: DefectDetailPanelProps) {
         {/* 右侧：聊天面板 */}
         {showChat && (
           <div
-            className={`${isMobile ? 'w-full border-t border-token-nested' : 'w-[45%] border-l border-token-nested'} flex flex-col`}
+            className={`flex-col ${isMobile ? (mobileChat ? 'flex min-h-0 flex-1' : 'hidden') : 'flex w-[45%] border-l border-token-nested'}`}
           >
             {/* Chat Header - 与左侧 Header 高度对齐 (52px) */}
             <div className="surface-panel-header px-4 h-[52px] flex items-center gap-2 flex-shrink-0">

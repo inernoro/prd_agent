@@ -753,11 +753,12 @@ export default function MobileVisualAgentEditor(props: { workspaceId: string; on
           modelOptions.length > 1 ? (
             <button
               type="button"
-              className="h-8 px-2.5 rounded-lg text-[11px] inline-flex items-center gap-1.5 max-w-[150px] active:opacity-70"
+              className="h-8 px-2.5 rounded-lg text-[11px] inline-flex items-center gap-1.5 max-w-[min(28vw,150px)] active:opacity-70"
+              aria-label={`选择模型，当前为${pickedPool.name}`}
               style={{ color: 'rgba(255,255,255,0.6)', background: 'rgba(255,255,255,0.06)' }}
               onClick={() => setPoolSheetOpen(true)}
             >
-              <VisualModelIcon model={pickedPool} size={14} /><span className="truncate">{pickedPool.name}</span>
+              <VisualModelIcon model={pickedPool} size={14} /><span className="truncate max-[359px]:hidden">{pickedPool.name}</span>
             </button>
           ) : (
             <span className="text-[11px] font-mono truncate max-w-[120px]" style={{ color: 'rgba(255,255,255,0.55)' }}>
@@ -901,7 +902,8 @@ export default function MobileVisualAgentEditor(props: { workspaceId: string; on
         {(!pickedPool?.enabled || !capabilitiesReady) && <p role="status" className="text-xs" style={{ color: 'var(--text-secondary)' }}>
           {!pickedPool?.enabled ? '请先选择已开放模型；管理员可在视觉创作首页配置默认模型。' : capabilityError || '正在读取模型能力…'}
         </p>}
-        <div className="flex items-end gap-2">
+        {/* 分支预览的 CDS 浮标停靠在左下角，给参考图按钮留出点击空间。 */}
+        <div className="flex items-end gap-2 [body:has(#cds-v13-widget)_&]:pl-11">
           <button
             type="button"
             className="h-10 w-10 shrink-0 inline-flex items-center justify-center rounded-xl active:opacity-70"
@@ -927,7 +929,7 @@ export default function MobileVisualAgentEditor(props: { workspaceId: string; on
             onChange={(e) => setInput(e.target.value)}
             rows={1}
             placeholder={refImage ? '描述要怎么改这张图…' : '描述你想生成的画面…'}
-            className="flex-1 resize-none rounded-xl px-3 py-2.5 text-[14px] outline-none"
+            className="min-w-0 flex-1 resize-none rounded-xl px-3 py-2.5 text-[14px] outline-none"
             style={{
               background: 'rgba(255,255,255,0.06)',
               color: 'rgba(255,255,255,0.9)',

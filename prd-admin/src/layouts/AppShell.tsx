@@ -1,6 +1,7 @@
 import { useShallow } from 'zustand/react/shallow';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
+  ArrowLeft,
   LayoutDashboard,
   Users,
   Cpu,
@@ -68,6 +69,7 @@ import { Dialog } from '@/components/ui/Dialog';
 import { MobileDrawer } from '@/components/ui/MobileDrawer';
 import { useEntrySkinStore } from '@/stores/entrySkinStore';
 import { Moon, Sun } from 'lucide-react';
+import { MobilePageTitle, type MobileHeader } from '@/components/mobile/pageTitle';
 import { MobileCreateSlot } from '@/components/mobile/createSlot';
 import { MobileTabBar } from '@/components/ui/MobileTabBar';
 import { useMobileThemeStore, useResolvedThemeMode, type MobileThemeMode } from '@/stores/mobileThemeStore';
@@ -540,12 +542,13 @@ export default function AppShell() {
   const activeKey = location.pathname === '/' ? '/' : `/${location.pathname.split('/')[1]}`;
   const activeNavItem = visibleItems.find((it) => it.key === activeKey);
   // 不在导航里的页面也要写自己的名字：先查全部入口的目录，两个只有手机才有的页面单列
+  const [pageHeader, setPageHeader] = useState<MobileHeader | null>(null);
   const mobileAppName = useMemo(() => {
     if (isHomePage) return 'MAP';
-    const own: Record<string, string> = { '/notifications': '通知', '/profile': '我的' };
-    return activeNavItem?.label ?? own[activeKey]
+    const own: Record<string, string> = { '/notifications': '通知', '/profile': '我的', '/pa-agent': '毒舌秘书', '/daily-post': '米多早报', '/weekly-poster': '海报工坊' };
+    return pageHeader?.title ?? activeNavItem?.label ?? own[activeKey]
       ?? getLauncherCatalog({ permissions, isRoot }).find((it) => it.route.split(/[?#]/)[0] === activeKey)?.name ?? 'MAP';
-  }, [isHomePage, activeNavItem?.label, activeKey, permissions, isRoot]);
+  }, [isHomePage, pageHeader, activeNavItem?.label, activeKey, permissions, isRoot]);
   // 移动端沉浸阅读：DocBrowser 阅读态接管顶栏（文档标题 + 返回），铃铛/汉堡随之隐藏，
   // 返回一步恢复（stores/readerChromeStore.ts）
   const readerOverride = useReaderChromeStore((s) => s.override);
@@ -718,21 +721,26 @@ export default function AppShell() {
         <header
           className="entry-shell-chrome fixed top-0 left-0 right-0 z-100 grid items-center px-3"
           style={{
-            ...(mobileHome ? { background: 'var(--mh-bg)', paddingInline: 11 } : glassMobileHeader),
-            gridTemplateColumns: '44px minmax(0, 1fr) 92px',
-            columnGap: mobileHome ? 3 : 8,
+            ...(mobileHome ? {
+              background: 'var(--mh-bg)', paddingInline: 11,
+              gridTemplateColumns: '44px minmax(0, 1fr) 92px', columnGap: 3,
+            } : {
+              ...glassMobileHeader,
+              // 短标题居中，长标题只使用两侧触控区之间的剩余宽度。
+              gridTemplateColumns: 'minmax(44px, 1fr) minmax(0, max-content) minmax(92px, 1fr)', columnGap: 4,
+            }),
             height: 'calc(var(--mobile-header-height, 48px) + env(safe-area-inset-top, 0px))',
             paddingTop: 'env(safe-area-inset-top, 0px)',
           }}
         >
           <button
             type="button"
-            onClick={() => setMobileDrawerOpen(true)}
+            onClick={pageHeader?.back?.run ?? (() => setMobileDrawerOpen(true))}
             className="h-11 w-11 shrink-0 inline-flex items-center justify-center rounded-xl"
             style={{ color: 'var(--text-primary)' }}
-            aria-label="打开导航菜单"
+            aria-label={pageHeader?.back?.label ?? '打开导航菜单'}
           >
-            <Menu size={20} />
+            {pageHeader?.back ? <ArrowLeft size={20} /> : <Menu size={20} />}
           </button>
           <div className={cn('min-w-0 flex items-center', !mobileHome && 'justify-center')}>
             <span
@@ -1349,7 +1357,9 @@ export default function AppShell() {
               <MobileSafeBoundary resetKey={location.pathname}>
                 <Suspense fallback={<InlinePageLoader />}>
                   <MobileCreateSlot.Provider value={createSlot}>
-                    <Outlet />
+                    <MobilePageTitle.Provider value={isMobile && !readerOverride ? setPageHeader : null}>
+                      <Outlet />
+                    </MobilePageTitle.Provider>
                   </MobileCreateSlot.Provider>
                 </Suspense>
               </MobileSafeBoundary>

@@ -28,6 +28,29 @@ describe('SegmentPills', () => {
     expect(onChange.mock.calls[0][0]).toBe('b');
   });
 
+  it('可用宽度缩窄时只滚动分段栏，让选中项留在视口内', () => {
+    let resize = () => {};
+    const disconnect = vi.fn();
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(callback: () => void) { resize = callback; }
+      observe() {}
+      disconnect = disconnect;
+    });
+    try {
+      act(() => root.render(<SegmentPills options={options} value="b" onChange={vi.fn()} />));
+      const group = host.querySelector<HTMLElement>('[role="group"]')!;
+      group.getBoundingClientRect = () => new DOMRect(0, 0, 120, 34);
+      group.querySelector('button[aria-pressed="true"]')!.getBoundingClientRect = () => new DOMRect(90, 0, 60, 34);
+      resize();
+      expect(group.scrollLeft).toBe(30);
+      expect(host.scrollLeft).toBe(0);
+      act(() => root.render(null));
+      expect(disconnect).toHaveBeenCalledOnce();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('值不在选项里时整条都不选中；页签语义走 aria-selected', () => {
     act(() => root.render(<SegmentPills semantics="tabs" ariaLabel="分区" options={options} value={null} onChange={() => {}} />));
     expect(host.querySelector('[role="tablist"]')).not.toBeNull();

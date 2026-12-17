@@ -85,6 +85,7 @@ export default function OpenPlatformTabsPage() {
         activeKey={activeTab}
         onChange={handleTabChange}
         actions={getCurrentActions()}
+        actionsFit={activeTab === 'auth'}
       />
 
       <div className="flex-1 min-h-0">
