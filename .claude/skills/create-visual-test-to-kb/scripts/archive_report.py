@@ -2965,7 +2965,7 @@ def build_interactive_html(
         )
 
     normalized_subtitles = _normalize_video_subtitles(video_subtitles, video_chapters, manifest) if video_src else []
-    subtitles_json = json.dumps(normalized_subtitles, ensure_ascii=False)
+    subtitles_json = json.dumps(normalized_subtitles, ensure_ascii=False).replace("</", "<\\/")
 
     # 统一视觉验收首屏：左主舞台支持「带双态讲解字幕的实走视频 <-> 高清圈注大图」原位切换，
     # 右侧保留验收图片列表；无视频时优雅降级为关键帧大图并给出轻量提示。
@@ -3549,9 +3549,9 @@ def build_interactive_html(
     brief_sections_json = json.dumps(
         [PLAIN_SUMMARY_SECTION, "操作入口", "验收地址与操作入口", "验收地址", "执行覆盖账本", "昨日工作总结", "缺陷清单"],
         ensure_ascii=False,
-    )
+    ).replace("</", "<\\/")
     merged_scene_switches = _ledger_view.build_scene_switches(manifest, video_chapters, video_scene_switches)
-    scene_switches_json = json.dumps(merged_scene_switches, ensure_ascii=False)
+    scene_switches_json = json.dumps(merged_scene_switches, ensure_ascii=False).replace("</", "<\\/")
     design_ledger_html = _ledger_view.build_design_ledger_html(
         title=title,
         verdict=verdict,

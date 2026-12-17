@@ -390,7 +390,9 @@ def build_case_submission(
     for assertion in assertions:
         aid = str(assertion.get("id") or "")
         atype = assertion.get("scoring") or assertion.get("type")
-        entry = next((e for e in matched_entries if e.get("assertionId") == aid), matched_entries[0])
+        explicit_entry = next((e for e in matched_entries if e.get("assertionId") == aid), None)
+        entry = explicit_entry or matched_entries[0]
+        can_use_entry_scalar = explicit_entry is not None or len(assertions) == 1
 
         entry_name = str(entry.get("name") or "")
         entry_path = str(entry.get("path") or "")
@@ -407,11 +409,20 @@ def build_case_submission(
             str(entry.get("manualStatus") or "").strip().lower() in fail_tokens
             or str(entry.get("status") or "").strip().lower() in fail_tokens
         )
+        fail_sev = str(entry.get("failureSeverity") or "").strip().upper()
+        non_blocking_fe = (
+            bool(entry.get("failureEvidence"))
+            and fail_sev in {"P2", "P3"}
+            and not manual_failed
+        )
         auto_failed = (
-            str(entry.get("automatedStatus") or "").strip().lower() in fail_tokens
-            or manual_failed
-            or bool(warnings)
-            or bool(entry.get("failureEvidence"))
+            not non_blocking_fe
+            and (
+                str(entry.get("automatedStatus") or "").strip().lower() in fail_tokens
+                or manual_failed
+                or bool(warnings)
+                or bool(entry.get("failureEvidence"))
+            )
         )
         base_caption = str(entry.get("caption") or case.get("title") or cid).strip()
         if auto_failed and entry.get("failureReason"):
@@ -423,10 +434,10 @@ def build_case_submission(
         caption = caption[:1000] if caption else cid
 
         obs_for_aid = extra_obs.get(aid) if isinstance(extra_obs.get(aid), dict) else {}
-        actual_text = entry.get("actualText")
+        actual_text = entry.get("actualText") if can_use_entry_scalar else None
         if actual_text is None and "text" in obs_for_aid:
             actual_text = obs_for_aid.get("text")
-        actual_value = entry.get("actualValue")
+        actual_value = entry.get("actualValue") if can_use_entry_scalar else None
         if actual_value is None and "value" in obs_for_aid:
             actual_value = obs_for_aid.get("value")
 
@@ -493,7 +504,7 @@ def build_case_submission(
                     text_val = f"failed: {warnings[0] if warnings else (entry.get('failureReason') or caption)}"
                 elif (
                     str(expected) == "flow-matched"
-                    and entry.get("automatedStatus") == "通过"
+                    and (entry.get("automatedStatus") == "通过" or non_blocking_fe)
                     and not manual_failed
                 ):
                     # 仅针对 CDS 内置 handoffPlan 流程哨兵协议词 'flow-matched' 允许由自动流程通过态映射；
@@ -611,13 +622,27 @@ def resolve_task_context(
     lease_claimed = False
     status = str(task.get("status") or "")
     if claim and status not in ("completed", "cancelled"):
-        claim_data = runner(["acceptance", "claim", tid, "--agent", agent or "create-visual-test-to-kb"])
-        if isinstance(claim_data, dict) and isinstance(claim_data.get("task"), dict):
-            claimed_task = claim_data["task"]
-            if not claimed_task.get("cases") and task.get("cases"):
-                claimed_task = {**claimed_task, "cases": task["cases"]}
-            task = claimed_task
-        lease_claimed = True
+        reused_existing = False
+        if status == "running":
+            try:
+                hb_data = runner(["acceptance", "heartbeat", tid])
+                if isinstance(hb_data, dict) and isinstance(hb_data.get("task"), dict):
+                    hb_task = hb_data["task"]
+                    if not hb_task.get("cases") and task.get("cases"):
+                        hb_task = {**hb_task, "cases": task["cases"]}
+                    task = hb_task
+                lease_claimed = True
+                reused_existing = True
+            except DesignAcceptanceError:
+                reused_existing = False
+        if not reused_existing:
+            claim_data = runner(["acceptance", "claim", tid, "--agent", agent or "create-visual-test-to-kb"])
+            if isinstance(claim_data, dict) and isinstance(claim_data.get("task"), dict):
+                claimed_task = claim_data["task"]
+                if not claimed_task.get("cases") and task.get("cases"):
+                    claimed_task = {**claimed_task, "cases": task["cases"]}
+                task = claimed_task
+            lease_claimed = True
 
     return {
         "taskId": str(task["id"]),

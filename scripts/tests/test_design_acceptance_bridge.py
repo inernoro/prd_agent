@@ -219,6 +219,64 @@ class MarksAndPayloadTests(unittest.TestCase):
             )
         self.assertEqual(unexec_ctx.exception.code, "unexecuted_entry")
 
+        # Non-blocking P2 failureEvidence with warnings must NOT rewrite passing flow/equal observation into failure
+        p2_nonblocking_entry = {
+            **flow_entry,
+            "automatedStatus": "不通过",
+            "warnings": ["次要提示换两行"],
+            "failureEvidence": True,
+            "failureSeverity": "P2",
+        }
+        p2_sub = bridge.build_case_submission(
+            flow_case,
+            [p2_nonblocking_entry],
+            locked_commit=commit,
+            asset_urls=asset_urls,
+        )
+        self.assertEqual(p2_sub["evidence"][0]["text"], "flow-matched")
+
+        # Multi-assertion case with a single shared entry (no assertionId) must NOT leak actualText across assertions
+        multi_case = {
+            "caseId": "regress/R-MULTI",
+            "wayId": "regress",
+            "title": "多断言核对",
+            "assertions": [
+                {"id": "a1", "type": "equal", "expected": "标题A"},
+                {"id": "a2", "type": "equal", "expected": "标题B"},
+            ],
+        }
+        shared_entry = {
+            "name": "01-flow",
+            "caseId": "regress/R-MULTI",
+            "caption": "共享截图",
+            "automatedStatus": "通过",
+            "actualText": "标题A",
+            "marks": [{"x": 0.1, "y": 0.1, "w": 0.2, "h": 0.2}],
+        }
+        with self.assertRaises(bridge.DesignAcceptanceError) as multi_leak_ctx:
+            bridge.build_case_submission(
+                multi_case,
+                [shared_entry],
+                locked_commit=commit,
+                asset_urls=asset_urls,
+            )
+        self.assertEqual(multi_leak_ctx.exception.code, "missing_observation")
+
+        # resolve_task_context reuses active preparation lease via heartbeat when task is already running
+        calls_seen = []
+        def fake_runner(cmd):
+            calls_seen.append(cmd)
+            if cmd[:2] == ["acceptance", "get"]:
+                return {"task": {"id": "atask_prep", "projectId": "p1", "commit": commit, "status": "running", "cases": [flow_case]}}
+            if cmd[:2] == ["acceptance", "heartbeat"]:
+                return {"task": {"id": "atask_prep", "projectId": "p1", "commit": commit, "status": "running"}}
+            raise bridge.DesignAcceptanceError("task_claimed", "already claimed")
+
+        reused_ctx = bridge.resolve_task_context(fake_runner, task_id="atask_prep", claim=True)
+        self.assertTrue(reused_ctx["leaseClaimed"])
+        self.assertEqual(len(reused_ctx["task"]["cases"]), 1)
+        self.assertFalse(any(c[:2] == ["acceptance", "claim"] for c in calls_seen))
+
         # Real non-sentinel equal string assertion MUST require measured actualText instead of copying expected
         regress_case = {
             "caseId": "regress/R-01",

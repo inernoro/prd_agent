@@ -1229,7 +1229,7 @@ def build_design_ledger_html(
             "scopeGaps": gap_count,
         },
         ensure_ascii=False,
-    )
+    ).replace("</", "<\\/")
     check_done = ' data-done' if idle_cnt == 0 else ''
 
     return (

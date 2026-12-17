@@ -1246,7 +1246,7 @@ class VideoAttachmentTests(unittest.TestCase):
                 {
                     "phase": "verify",
                     "badge": "重点核验 #2",
-                    "text": "核验标记 ②：221 项检查与四步状态栏已绿灯锁定",
+                    "text": "核验标记 ②：221 项检查与四步状态栏已绿灯锁定 </script>",
                     "startSec": 3.8,
                     "endSec": 4.9,
                     "shotName": "02-accept-tab",
@@ -1254,10 +1254,11 @@ class VideoAttachmentTests(unittest.TestCase):
                 },
             ],
         )
-        # 1) 双态同步讲解字幕坞 + WebVTT 标准轨道 + 字幕开关
+        # 1) 双态同步讲解字幕坞 + WebVTT 标准轨道 + 字幕开关 + </script> 内联脚本转义保护
         self.assertIn("data-vw-subtitle-dock", html_out)
         self.assertIn("即将点击目标设计稿卡片", html_out)
         self.assertIn("核验标记 ②：221 项检查与四步状态栏已绿灯锁定", html_out)
+        self.assertIn(r"<\/script>", html_out)
         self.assertIn('kind="captions"', html_out)
         self.assertIn("data:text/vtt;charset=utf-8,", html_out)
         self.assertIn("data-vw-cc", html_out)
