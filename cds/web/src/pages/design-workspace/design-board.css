@@ -1321,6 +1321,23 @@ main.cds-main {
   color: var(--db-sub);
 }
 
+.db-inline-guide-link {
+  display: inline;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--db-sub);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.db-inline-guide-link:hover {
+  color: var(--db-ink);
+}
+
 .db-board-scope-bar {
   display: flex;
   flex-wrap: wrap;
