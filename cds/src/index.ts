@@ -4567,15 +4567,12 @@ janitorService.setRemoveFn(async id => {
   const lastSuccessfulStartMs = new Map<string, number>();
   const SOFT_FAIL_WINDOW_MS = 60_000; // 启动后 60s 内再死 = 真在 crash loop
   let autoRestartHandle: NodeJS.Timeout | null = null;
-  let autoRestartBusy = false;
   function startAutoRestartLoop(): void {
     if (autoRestartHandle) return;
     autoRestartHandle = setInterval(() => {
-      if (autoRestartBusy) return;
-      autoRestartBusy = true;
       void runAutoRestartTick().catch((err) => {
         console.error('[auto-restart] tick failed:', (err as Error).message);
-      }).finally(() => { autoRestartBusy = false; });
+      });
     }, 30_000);
     if (typeof autoRestartHandle.unref === 'function') autoRestartHandle.unref();
     console.log('[auto-restart] loop started (30s tick)');
@@ -4586,26 +4583,50 @@ janitorService.setRemoveFn(async id => {
       autoRestartHandle = null;
     }
   }
+  let autoInventoryBusy = false;
+  let autoRestartBusy = false;
+  function canInspectPreview(branch: BranchEntry) {
+    const project = stateService.getProject(branch.projectId);
+    return !!project && !project.paused && !shutdownInProgress && !isSelfUpdateDraining(Date.now())
+      && !branch.archive && !branch.deleting && stateService.getBranch(branch.id) === branch
+      && (config.mode === 'executor' || !isRemoteExecutorOwned(branch.executorId));
+  }
   async function runAutoRestartTick(): Promise<void> {
+    if (autoInventoryBusy) return;
+    autoInventoryBusy = true;
+    let discovery: Awaited<ReturnType<ContainerService['discoverAppContainersWithStatus']>>;
+    try {
+      discovery = await containerService.discoverAppContainersWithStatus()
+        .catch(() => ({ ok: false, containers: new Map<string, never>() }));
+      // Refresh the whole snapshot before any readiness waits. A slow repair
+      // must neither age unrelated observations nor admit a second repair.
+      for (const branch of stateService.getAllBranches()) {
+        if (!canInspectPreview(branch)) continue;
+        for (const [profileId, svc] of Object.entries(branch.services)) {
+          if (branch.replicaSets?.[profileId] || svc.pendingRuntime || svc.profileId !== profileId) continue;
+          observeRuntime(svc, discovery.ok, discovery.containers.get(branch.id + '/' + profileId));
+        }
+      }
+    } finally {
+      autoInventoryBusy = false;
+    }
+    if (autoRestartBusy) return;
+    autoRestartBusy = true;
+    try { await repairAfterInventory(discovery); }
+    finally { autoRestartBusy = false; }
+  }
+  async function repairAfterInventory(discovery: Awaited<ReturnType<ContainerService['discoverAppContainersWithStatus']>>) {
     const now = Date.now();
     const MAX_RETRIES = 3;
     const BASE_BACKOFF_MS = 30_000; // 30s, 60s, 120s
-    const discovery = await containerService.discoverAppContainersWithStatus()
-      .catch(() => ({ ok: false, containers: new Map<string, never>() }));
     const instance = computeCdsInstanceId(config.repoRoot);
     for (const branch of stateService.getAllBranches()) {
-      const eligible = () => {
-        const project = stateService.getProject(branch.projectId);
-        return !!project && !project.paused && !shutdownInProgress && !isSelfUpdateDraining(Date.now())
-          && stateService.getBranch(branch.id) === branch
-          && (config.mode === 'executor' || !isRemoteExecutorOwned(branch.executorId));
-      };
-      if (!eligible() || branch.archive || branch.deleting) continue;
+      const eligible = () => canInspectPreview(branch);
+      if (!eligible()) continue;
       let recorded = false;
       for (const [profileId, svc] of Object.entries(branch.services)) {
         if (branch.replicaSets?.[profileId] || svc.pendingRuntime || svc.profileId !== profileId) continue;
         const found = discovery.containers.get(branch.id + '/' + profileId);
-        observeRuntime(svc, discovery.ok, found);
         if (!discovery.ok || !found || (found.running && (!svc.previewRecovery || svc.previewRecovery.phase === 'observing'))) continue;
         if (branchOperationCoordinator.getActiveOperations(branch.id).length) continue;
         let archive = false;

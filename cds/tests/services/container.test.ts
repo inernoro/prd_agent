@@ -1,4 +1,4 @@
-import { healPreviewService, inspectOwnedRuntime, observeRuntime } from '../../src/services/preview-healing.js';
+import { healPreviewService, inspectOwnedRuntime, observeRuntime, previewRuntime } from '../../src/services/preview-healing.js';
 import { saveBranchStop } from '../../src/services/docker-lifecycle-state.js';
 import { isRemoteExecutorOwned } from '../../src/services/executor-ownership.js';
 import { mergeBranchProfiles } from '../../src/services/branch-extra-services.js';
@@ -1311,10 +1311,41 @@ describe('ContainerService', () => {
   });
 
   describe('discoverAppContainersWithStatus', () => {
-    it('巡检按不可变 ID 恢复分支额外服务，重置替换容器预算并应用分支探针', async () => {
+    function createTick(deps: Record<string, unknown>): () => Promise<void> {
       const source = fs.readFileSync(new URL('../../src/index.ts', import.meta.url), 'utf8');
-      const body = source.slice(source.indexOf('  async function runAutoRestartTick()'), source.indexOf('  // 孤儿容器收割器的 timer'));
+      const body = source.slice(source.indexOf('  let autoInventoryBusy'), source.indexOf('  // 孤儿容器收割器的 timer'));
       const script = ts.transpileModule(body, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None } }).outputText;
+      return new Function(...Object.keys(deps), `${script};return runAutoRestartTick;`)(...Object.values(deps));
+    }
+
+    it('慢恢复跨越两分钟时继续刷新其他分支，但不并发开启第二轮恢复', async () => {
+      const branches = ['slow', 'healthy'].map(id => ({ id, projectId: 'p', status: 'running',
+        services: { api: { containerId: id, containerName: id, profileId: 'api', status: 'running' } } } as BranchEntry));
+      const containers = new Map(branches.map(({ id }) => [id + '/api', { containerId: id, containerName: id, running: id === 'healthy' }]));
+      let release!: () => void;
+      const held = new Promise<void>(resolve => { release = resolve; });
+      const heal = vi.fn(() => held);
+      const tick = createTick({
+        config: { mode: 'scheduler' }, shutdownInProgress: false, isSelfUpdateDraining: () => false, isRemoteExecutorOwned,
+        computeCdsInstanceId: () => 'instance', observeRuntime, healPreviewService: heal, resolveEffectiveProfile,
+        stateService: { getAllBranches: () => branches, getBranch: (id: string) => branches.find(b => b.id === id),
+          getProject: () => ({}), getEffectiveProfilesForBranch: () => [{ id: 'api' }], getInfraServices: () => [] },
+        branchOperationCoordinator: { getActiveOperations: () => [] }, completeBackgroundBranchOperation() {},
+        containerService: { discoverAppContainersWithStatus: async () => ({ ok: true, containers }), discoverInfraContainers: async () => new Map() },
+      });
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(1000);
+      const first = tick();
+      try {
+        await vi.waitFor(() => expect(heal).toHaveBeenCalledOnce());
+        clock.mockReturnValue(122000);
+        expect(previewRuntime(branches[1], false)).toBe('unknown');
+        await tick();
+        expect(previewRuntime(branches[1], false)).toBeUndefined();
+        expect(heal).toHaveBeenCalledOnce();
+      } finally { release(); clock.mockRestore(); await first; }
+    });
+
+    it('巡检按不可变 ID 恢复分支额外服务，重置替换容器预算并应用分支探针', async () => {
       let cid = 'a'.repeat(64), now = 1_000_000;
       const svc = { profileId: 'api', containerId: cid, containerName: 'same-name', hostPort: 8166, status: 'running' };
       const branch = { id: 'b', projectId: 'p', branch: 'b', status: 'running', executorId: undefined as string | undefined, services: { api: svc },
@@ -1342,7 +1373,7 @@ describe('ContainerService', () => {
         beginBackgroundBranchOperation: () => ({ operationId: 'op', assertCurrent() {}, request: {} }),
         completeBackgroundBranchOperation() {},
       };
-      const tick = new Function(...Object.keys(deps), `${script};return runAutoRestartTick;`)(...Object.values(deps));
+      const tick = createTick(deps);
       const clock = vi.spyOn(Date, 'now').mockImplementation(() => now);
       try {
         for (let i = 0; i < 3; i++) { await tick(); now += 1_000_000; }
