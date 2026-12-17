@@ -132,6 +132,8 @@ import { recordMainThreadSection, timeMainThreadSection } from '../services/main
 import { workloadCgroupFlags } from '../services/workload-cgroup.js';
 import { isHumanSystemOwner } from '../services/human-auth.js';
 import { branchPinActor, createBranchPin, mayChangePin } from '../services/branch-pin.js';
+import { previewAlternate } from './instance-catalog.js';
+import { canRetryPreview } from '../services/preview-healing.js';
 import { branchDeliveryFacts, branchVersionFacts, confirmedRunningRevisionSha } from '../services/running-version.js';
 import { trustedAuthOrigin } from './passkeys.js';
 import { buildStandbyBranchConfiguration } from '../services/standby-mirror.js';
@@ -2418,6 +2420,22 @@ export function createBranchRouter(deps: RouterDeps): Router {
   });
   const selfMaintenance = deps.selfMaintenanceRuntime ?? new SelfMaintenanceRuntime(shell, config.repoRoot);
 
+  const widgetConsoleOrigin = trustedAuthOrigin(config.publicBaseUrl)?.origin
+    ?? trustedAuthOrigin(`https://${config.dashboardDomain || config.mainDomain || ''}`)?.origin;
+  const widgetPeer = previewAlternate(config.repoRoot, widgetConsoleOrigin);
+
+  function guardPreviewRecovery(req: Request, res: Response, entry: BranchEntry) {
+    const id = req.body?.recoveryRunId;
+    if (id === undefined) return true;
+    const project = stateService.getProject(entry.projectId || 'default');
+    if (branchOperationCoordinator && project && !project.paused && entry === stateService.getBranch(entry.id)
+        && typeof id === 'string' && id === entry.lastDeploymentRunId
+        && !branchOperationCoordinator.getActiveOperations(entry.id).length
+        && canRetryPreview(entry, deploymentRunService?.get(id), req.body.commitSha)) return true;
+    res.status(409).json({ error: 'recovery_target_changed', message: '预览状态已变化，请重新核对部署记录。' });
+    return false;
+  }
+
   function guardStandbyRuntimeSnapshot(req: Request, res: Response, entry: BranchEntry, operation: 'deploy' | 'stop'): boolean {
     const expected = req.body?.standbyExpected;
     if (expected === undefined) return true; // 人工操作保持原有合同。
@@ -3643,9 +3661,11 @@ export function createBranchRouter(deps: RouterDeps): Router {
           ...(storage && { code: denied.code, reason: storageDeclarationReason(denied.code), retryable: false }), message, failure: denied });
         return { started: false, lease: null, run: undefined };
       }
+      // Recheck after asynchronous preparation, in the same turn as lease acquisition.
+      if (!guardPreviewRecovery(req, res, entry)) return { started: false, lease: null, run: undefined };
       // 协调先行：重复和拒绝请求不创建占位记录，也不触发全量状态落盘。
       decision = branchOperationCoordinator?.begin(buildBranchOperationRequest(req, entry, input), {
-        waitForArtifacts, requireImmediate: req.body?.standbyExpected !== undefined,
+        waitForArtifacts, requireImmediate: req.body?.standbyExpected !== undefined || req.body?.recoveryRunId !== undefined,
       });
     } catch (error) {
       if (!res.destroyed && !res.headersSent) res.status(error instanceof BranchOperationSupersededError ? 409 : 503).json({
@@ -6137,8 +6157,8 @@ export function createBranchRouter(deps: RouterDeps): Router {
     const payload = {
       // 列表序列化同样给 extraProfiles env 脱敏（Codex P1），避免分支列表泄露额外服务原始密钥。
       branches: branchesWithSubject.map(branchForView),
-      consoleOrigin: trustedAuthOrigin(config.publicBaseUrl)?.origin
-        ?? trustedAuthOrigin(`https://${config.dashboardDomain || config.mainDomain || ''}`)?.origin,
+      consoleOrigin: widgetConsoleOrigin,
+      ...(widgetPeer && { alternateConsole: widgetPeer }),
       defaultBranch: state.defaultBranch,
       capacity: { maxContainers, runningContainers, totalMemGB },
       tabTitleEnabled: stateService.isTabTitleEnabled(),
@@ -14089,7 +14109,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
       if (m) { res.status(m.status).json(m.body); return; }
     }
 
-    if (!guardStandbyRuntimeSnapshot(req, res, entry, 'deploy')) return;
+    if (!guardStandbyRuntimeSnapshot(req, res, entry, 'deploy') || !guardPreviewRecovery(req, res, entry)) return;
     if (req.body?.commitSha !== undefined && (typeof req.body.commitSha !== 'string' || !/^[0-9a-f]{7,40}$/i.test(req.body.commitSha))) {
       res.status(400).json({ error: '目标提交必须是有效的 Git SHA' });
       return;
