@@ -46,8 +46,47 @@ it('没有 WebGL：有静态图，不建画布，开始涌现照样能点', asyn
   expect(scene.create).not.toHaveBeenCalled();
   expect(document.querySelector('[data-testid=hero-fx] canvas')).toBeNull();
   expect(document.querySelector('[data-testid=launch]'), '首页只留输入框里一个开始涌现').toBeNull();
-  expect(document.querySelector('[data-testid=compose-launch]')!.tagName).toBe('BUTTON');
-  expect(home().textContent).toContain('不写也能涌现：从本系统长出 1 个原点、3 个方向');
+  const launch = document.querySelector<HTMLButtonElement>('[data-testid=compose-launch]')!;
+  expect(launch.disabled).toBe(false);
+  expect(launch.getAttribute('aria-label')).toBe('开始涌现');
+  expect(launch.title).toContain('留空也能从本系统生成方向');
+  expect(home().querySelectorAll('.emw-compose button')).toHaveLength(2);
+  expect(home().querySelector('[data-testid=scope]')).toBeNull();
+});
+it('首次打开和重新打开材料菜单时，第一项获得焦点前就已定位到加号', async () => {
+  await show();
+  const add = home().querySelector<HTMLButtonElement>('[data-testid=add-material]')!;
+  const positions: string[][] = [];
+  const record = () => {
+    const menu = document.querySelector<HTMLElement>('[role=menu]')!;
+    positions.push([menu.style.left, menu.style.top]);
+  };
+  for (const left of [120, 240]) {
+    add.getBoundingClientRect = () => new DOMRect(left, 100, 36, 36);
+    document.addEventListener('focusin', record, { once: true });
+    await act(async () => add.click());
+    await act(async () => add.click());
+  }
+  expect(positions).toEqual([['120px', '142px'], ['240px', '142px']]);
+});
+it('加号按需展示材料入口，保留草稿和本系统的范围开关', async () => {
+  await show();
+  const add = home().querySelector<HTMLButtonElement>('[data-testid=add-material]')!;
+  const actions = () => [...document.querySelectorAll<HTMLButtonElement>('[role=menuitem]')];
+  const setSystem = vi.fn();
+  api.material.mockResolvedValue({ success: true, data: { paragraphs: ['访谈正文'] } });
+  await act(async () => add.click());
+  expect(actions().map(b => b.textContent)).toEqual(['选知识库', '上传材料']);
+  await act(async () => add.click());
+  expect(actions()).toHaveLength(0);
+  await act(async () => useWorkbench.setState(s => ({ setSystem, session: { ...s.session, system: false, materials: [material] }, draft: '怎么写？' })));
+  expect(home().querySelector('[data-testid=scope-material]')?.textContent).toContain(material.title);
+  expect(home().querySelector('[data-testid=suggestion]')).toBeNull();
+  await act(async () => add.click());
+  await act(async () => actions().find(b => b.textContent === '加入本系统')!.click());
+  expect(setSystem).toHaveBeenCalledWith(true);
+  expect(useWorkbench.getState().draft).toBe('怎么写？');
+  expect(actions()).toHaveLength(0);
 });
 it('系统减少动态：先是静帧，点「播放动效」就动，记在这个浏览器里', async () => {
   reduced = true;
@@ -90,7 +129,8 @@ it('放进材料还在首页；原文没读到前用系统能力的，读到就�
   expect(sent().every(x => SYSTEM_LINES.includes(x))).toBe(true);
   await act(async () => useWorkbench.setState(s => ({ session: { ...s.session, id: 't', system: false, materials: [material] } })));
   expect(home().dataset.mode).toBe('home');
-  expect(home().textContent).toContain('从这 1 份材料长出 1 个原点、3 个方向');
+  expect(home().querySelectorAll('[data-testid=scope-material]')).toHaveLength(1);
+  expect(home().querySelector('[data-testid=compose-launch]')?.getAttribute('title')).toContain('留空也能从所选材料生成方向');
   expect(sent().every(x => SYSTEM_LINES.includes(x))).toBe(true);
   await act(async () => answer({ success: true, data: { paragraphs: ['受访者丙：要是一开始就问我几个人用，我十秒就能选好。', '买完才发现基础套餐没有审阅。'] } }));
   expect(sent(), '短的先进河').toEqual(['买完才发现基础套餐没有审阅。', '受访者丙：要是一开始就问我几个人用，我十秒就能选好。']);

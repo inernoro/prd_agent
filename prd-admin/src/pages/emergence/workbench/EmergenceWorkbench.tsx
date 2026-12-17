@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { ArrowLeft, ArrowRight, ArrowUp, BookOpen, ChevronRight, Download, FilePen, History, Maximize2, Minimize2, Orbit, Paperclip, Plus, Sparkles, Square, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, ArrowUp, BookOpen, ChevronRight, CornerDownLeft, Download, FilePen, History, Maximize2, Minimize2, Orbit, Paperclip, Plus, Sparkles, Square, X } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { Button } from '@/components/design/Button';
+import ContextMenu from '@/components/ui/ContextMenu';
 import { StreamingText } from '@/components/streaming/StreamingText';
 import { ReadAgain } from '@/components/emergence/ReadAgain';
 import { whereOf } from '@/components/emergence/paragraph';
@@ -57,7 +58,44 @@ function useWholeScreen() {
 
 const QUESTIONS = ['几份材料哪里矛盾？', '真正的问题是什么？', '从哪里破局，能产生什么价值？'];
 
-/* ── 输入框只管提问。涌现是另一件事，有自己的位置：首页在星系核下面，聊天时接在回答下面 ── */
+/** 菜单挂到页面外，避免被首页滚动区或讨论区裁剪。 */
+function MaterialMenu({ busy, adding, onPick, onUpload, hasMaterials }: {
+  busy: boolean; adding: boolean; onPick: () => void; onUpload: () => void; hasMaterials: boolean;
+}) {
+  const system = useWorkbench(s => s.session.system);
+  const anchor = useRef<HTMLButtonElement>(null);
+  const [pos, setPos] = useState<{ x: number; y: number; above: boolean }>();
+  const open = Boolean(pos);
+  const width = 184;
+  const place = useCallback(() => {
+    if (!anchor.current) return;
+    const rect = anchor.current.getBoundingClientRect();
+    const above = window.innerHeight - rect.bottom < 170 && rect.top > 170;
+    setPos({ x: rect.left + (above ? width : 0), y: above ? rect.top - 6 : rect.bottom + 6, above });
+  }, []);
+  useLayoutEffect(() => {
+    if (!open) return;
+    window.addEventListener('resize', place);
+    window.addEventListener('scroll', place, true);
+    return () => { window.removeEventListener('resize', place); window.removeEventListener('scroll', place, true); };
+  }, [open, place]);
+  useEffect(() => { if (busy) setPos(undefined); }, [busy]);
+  return <>
+    <Button ref={anchor} variant="ghost" className="emw-round emw-add rounded-full" data-testid="add-material" data-tour-id="emergence-scope"
+      aria-haspopup="menu" aria-expanded={open} aria-label="添加材料" title="添加材料" disabled={busy} onClick={() => open ? setPos(undefined) : place()}>
+      {adding ? <MapSpinner size={18} /> : <Plus size={21} aria-hidden />}
+    </Button>
+    {pos && !busy && <ContextMenu anchorRef={anchor} x={pos.x} y={pos.y} minWidth={width} placement={pos.above ? 'above' : 'below'}
+      label="添加材料" className="surface-tone-dark" note={hasMaterials ? undefined : '当前范围为本系统'}
+      onClose={() => setPos(undefined)} items={[
+        { key: 'knowledge', label: '选知识库', icon: <BookOpen size={16} />, onClick: onPick },
+        { key: 'upload', label: '上传材料', icon: <Paperclip size={16} />, onClick: onUpload },
+        ...(hasMaterials ? [{ key: 'system', label: system ? '移除本系统' : '加入本系统', icon: <Orbit size={16} />, onClick: () => void useWorkbench.getState().setSystem(!system) }] : []),
+      ]} />}
+  </>;
+}
+
+/* 回车继续提问，右下角箭头带着当前问题发起涌现。 */
 function Composer({ studio, onLaunch }: { studio: boolean; onLaunch: () => void }) {
   const session = useSession();
   const { draft, note, waiting } = useWorkbench(useShallow(s => ({ draft: s.draft, note: s.note, waiting: s.busy })));
@@ -71,39 +109,40 @@ function Composer({ studio, onLaunch }: { studio: boolean; onLaunch: () => void 
   const typed = draft.trim(), again = session.directions.length > 0, canLaunch = session.canEdit && run?.kind !== 'discuss';
   /* 写的那句就是这次要解决的问题：带着它涌现，输入框清空 */
   const launch = () => { useWorkbench.setState(s => ({ session: { ...s.session, focus: typed }, draft: '' })); onLaunch(); };
-  const suggestions = own.length && !asked.length ? QUESTIONS.slice(own.length > 1 ? 0 : 1).filter(q => !asked.includes(q)) : [];
+  const suggestions = own.length && !typed && !asked.length ? QUESTIONS.slice(own.length > 1 ? 0 : 1) : [];
   const partial = halfRead(session);
+  const launchLabel = typed ? (again ? '用这句再涌现一次' : '用这句开始涌现') : again ? '再涌现一次' : '开始涌现';
+  const hint = again ? '已有方向会保留在历史里' : typed ? '用这个问题生成方向' : `留空也能从${own.length ? '所选材料' : '本系统'}生成方向`;
 
   return (
     <div className="emw-compose" data-studio={studio || undefined} data-tour-id="emergence-seed-input">
-      <Slide className="emw-scope" data-testid="scope" data-tour-id="emergence-scope" data-count={session.materials.length}>
-        <span>本次范围</span>
+      {own.length > 0 && <Slide className="emw-scope" data-testid="scope" aria-label="本次范围" role="group" data-count={session.materials.length}>
         {/* 范围只有两种：你放进来的资料，和本系统自己能做什么。没放资料就只看本系统；放了资料就只看资料，要连本系统一起看再点开 */}
-        <button type="button" className="emw-chip" data-testid="scope-system" aria-pressed={session.system} disabled={busy || (session.system && !own.length)}
-          title={own.length ? '连本系统能做什么一起看' : '还没放资料，就看本系统能做什么。上传或选知识库，就改成看你的资料'}
-          style={session.system ? toneOf(session.materials.length ? toneVar(session, 'system') : 'var(--emw-m0)') : undefined} onClick={() => void setSystem(!session.system)}>
-          {session.system ? <i aria-hidden /> : <Plus size={12} aria-hidden />}本系统</button>
+        {session.system && <span className="emw-chip" data-testid="scope-system" style={toneOf(toneVar(session, 'system'))}>
+          <i aria-hidden />本系统<button type="button" aria-label="移除本系统" disabled={busy} onClick={() => void setSystem(false)}><X size={12} /></button>
+        </span>}
         {own.map(m => (
           <span key={m.id} className="emw-chip" data-testid="scope-material" data-state={m.state} title={m.message ?? (m.readTo < m.paragraphs ? `共 ${m.paragraphs} 段，一次只读得完前 ${m.readTo} 段` : undefined)} style={tone(session, m.id)}><i aria-hidden />
             <button type="button" onClick={() => patch({ reading: { materialId: m.id, paragraph: 1, materialTitle: m.title, quote: '', hash: '' } })}>{m.title}</button>
             <button type="button" aria-label={`移除 ${m.title}`} disabled={busy || m.kind === 'seed'} onClick={() => void removeMaterial(m.id)}><X size={12} /></button></span>))}
         {session.materials.length > 0 && <em>{paragraphCount(session)} 段</em>}
-      </Slide>
+      </Slide>}
       {partial.length > 0 && <p className="emw-partial" data-testid="partial">材料太长，一次读不完：{partial.map(m => `《${clip(m.title, 14)}》读到第 ${m.readTo} 段，共 ${m.paragraphs} 段`).join('；')}。没读到的不会被引用。</p>}
       {own.some(m => m.state !== 'ok') && <p className="emw-error" role="alert">{own.filter(m => m.state !== 'ok').map(m => `《${m.title}》：${m.message}`).join('；')}</p>}
       <label className="emw-question"><span className="sr-only">围绕材料提问</span>
-        <textarea data-testid="question" rows={1} value={draft} placeholder={!canLaunch ? '接着问' : asked.length ? '接着问，或者写下这次要解决的问题' : '这次要解决什么问题？写一句就能涌现'} onChange={e => patch({ draft: e.target.value })}
+        <textarea data-testid="question" rows={1} value={draft} placeholder={!canLaunch ? '接着问' : asked.length ? '接着问，或写下新的问题' : '这次想解决什么问题？'} onChange={e => patch({ draft: e.target.value })}
           onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); if (!busy) void ask(draft); } }} /></label>
       {suggestions.length > 0 && <Slide className="emw-suggest">{suggestions.map(q => <button type="button" key={q} data-testid="suggestion" disabled={busy} onClick={() => patch({ draft: q })}>{q}</button>)}</Slide>}
       <div className="emw-tools" data-tour-id="emergence-steps">
-        <Button variant="ghost" size="sm" data-testid="open-picker" aria-label="选知识库" disabled={busy} onClick={() => setPicking(true)}><BookOpen size={16} />选知识库</Button>
-        <Button variant="ghost" size="sm" data-testid="upload" aria-label="上传材料" disabled={busy} onClick={() => file.current?.click()}>{adding ? <MapSpinner size={14} /> : <Paperclip size={16} />}上传材料</Button>
-        <span />
-        {(typed || !canLaunch) && <Button variant="secondary" size="sm" data-testid="ask" disabled={busy || !typed} onClick={() => void ask(draft)}>{run?.kind === 'discuss' ? <MapSpinner size={14} /> : <ArrowUp size={15} />}问一句</Button>}
-        {canLaunch && <Button variant="primary" size="sm" data-testid="compose-launch" data-tour-id={studio ? undefined : 'emergence-dimensions'} disabled={busy} onClick={launch}><Sparkles size={15} />{typed ? (again ? '用这句再涌现一次' : '用这句开始涌现') : again ? '再涌现一次' : '开始涌现'}</Button>}
+        <MaterialMenu busy={busy} adding={adding} hasMaterials={own.length > 0} onPick={() => setPicking(true)} onUpload={() => file.current?.click()} />
+        {typed && canLaunch && <Button variant="ghost" size="sm" data-testid="ask" disabled={busy} onClick={() => void ask(draft)}>问一句<CornerDownLeft size={14} aria-hidden /></Button>}
+        {canLaunch
+          ? <Button variant="primary" className="emw-round rounded-full" data-testid="compose-launch" data-tour-id={studio ? undefined : 'emergence-dimensions'}
+              aria-label={launchLabel} title={`${launchLabel}，${hint}`} disabled={busy} onClick={launch}><ArrowUp size={21} strokeWidth={2.3} aria-hidden /></Button>
+          : <Button variant="primary" className="emw-round rounded-full" data-testid="ask" aria-label="问一句" title="问一句" disabled={busy || !typed} onClick={() => void ask(draft)}>
+              {run?.kind === 'discuss' ? <MapSpinner size={16} /> : <ArrowUp size={21} aria-hidden />}</Button>}
       </div>
-      <input ref={file} data-testid="files" hidden type="file" multiple accept=".txt,.md,.markdown,.csv,.json,.yaml,.yml,.log,.pdf,.docx" onChange={async e => { const list = Array.from(e.currentTarget.files ?? []); e.currentTarget.value = ''; setAdding(true); await addFiles(list); setAdding(false); }} />
-      {canLaunch && <p className="emw-launch-hint" data-testid="launch-hint">{typed ? '回车是提问；点「开始涌现」就带着这句去长方向' : again ? '再涌现一次会另开一次，已有的方向留在历史里' : `不写也能涌现：从${own.length ? `这 ${own.length} 份材料` : '本系统'}长出 1 个原点、3 个方向`}</p>}
+      <input ref={file} data-testid="files" hidden type="file" multiple accept=".txt,.md,.markdown,.csv,.json,.yaml,.yml,.log,.pdf,.docx" onChange={async e => { const list = Array.from(e.currentTarget.files ?? []); e.currentTarget.value = ''; setAdding(true); try { await addFiles(list); } finally { setAdding(false); } }} />
       {note && <p className="emw-error" role="alert" data-testid="upload-error">{note}</p>}
       {picking && <ScopePicker onClose={() => setPicking(false)} />}
     </div>
