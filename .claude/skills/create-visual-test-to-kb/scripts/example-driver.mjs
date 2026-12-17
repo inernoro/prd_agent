@@ -16,7 +16,7 @@
 
 import {
   loadConfig, launch, createMobileContext, login, gotoByClick, click, type, setTheme,
-  shot, stepClick, stepShot, prepareDesignTask, writeManifest,
+  shot, stepClick, stepShot, holdStatic, finalizeVideo, prepareDesignTask, writeManifest,
 } from './harness.mjs';
 
 const CFG_PATH = new URL('../acceptance.config.json', import.meta.url).pathname;
@@ -30,7 +30,7 @@ if (!BASE) { console.error('用法: node example-driver.mjs <预览域名>'); pr
 //     ? prepareDesignTask({ taskId: process.env.TASK_ID, designId: process.env.DESIGN_ID, runId: process.env.RUN_ID })
 //     : null;
 //
-const { browser, page } = await launch(cfg);
+const { browser, ctx, page } = await launch(cfg, { outDir: OUT });
 try {
   // === 1. 登录（表单，不注入 token）===
   await login(page, BASE, cfg);
@@ -77,7 +77,8 @@ try {
     await mobile.ctx.close();
   }
 
-  // === 6. 写清单（必做，archive 脚本要读）===
+  // === 6. 收尾保存快节奏实走录屏（自动去超 1s 静止帧，无 ffmpeg 时自动降级）与清单 ===
+  await finalizeVideo(page, ctx, OUT);
   writeManifest(OUT);
   console.log('取证完成 ->', OUT);
 } finally {

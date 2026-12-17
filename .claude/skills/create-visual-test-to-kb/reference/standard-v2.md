@@ -258,9 +258,12 @@ doc-store 归档是两步:`POST /entries`(建标题条目)→ `PUT /entries/{id}
 - 探测到 `supportsLight=false`(dark-only) → **单图 + 报告注明"本页 dark-only,light 无效(亮度差 N)"**,**不计 fail**,不要求两张暗图。
 - 结果写进 `result.json.themeSupport`,验收用例表"双主题"列据此填"双跑/dark-only 单图"。
 
-## 5.5 过程录屏（可选）
+## 5.5 统一视觉验收：首屏常驻快节奏录屏与优雅降级（v1.1）
 
-用 `launch(cfg, { recordVideoDir })` 和 `finalizeVideo()` 生成本地录屏，默认关闭。用户明确要求同报告回放时，按 [video-check](../../video-check/SKILL.md) 裁去与结论无关的等待。CDS HTML 报告可附一段最大 5 MiB 的 MP4，使用 `verify-open.mjs --video` 实际验证回放。截图数量、图文连线与结论判据照常执行。
+不单独拆分“视频验收”技能——过程录屏与关键帧标注截图统一归入**视觉验收**：
+- **默认开启与快节奏去静止**：`launch(cfg, { outDir })` 默认在仓库外目录开启浏览器录制并绘制极光渐变鼠标轨迹（手机端只绘真实触点）；`finalizeVideo(page, ctx, outDir)` 自动调用内置 `scripts/prepare_video.py`，利用 `freezedetect` 将所有超过 `0.85s` 的无意义等待静止帧压缩至 `0.42s`（保证非豁免静止画面不超过 `1.0s`），同时生成步骤时间戳跳点。确需保留静止观察（如倒计时、自动消失提示）的区间通过 `holdStatic(page, ms, reason)` 或 `{ holdMs, allowStatic: true }` 豁免。
+- **第一屏与顶部常驻**：HTML 报告直接将实走视频置于**第一屏主舞台**（无需下滑寻找），向下滚动浏览表格与证据时自动吸附为无布局抖动的顶部常驻播放器（支持 `1x/1.5x/2x` 倍速、步骤跳点与一键收起）；CDS HTML 报告内嵌视频上限 `5 MiB`，可用 `verify-open.mjs --video` 实际解码验证回放。
+- **环境自适应优雅降级**：若当前模型沙箱或机器未安装 `ffmpeg`/`libx264` 或不支持录屏，`finalizeVideo` 与 `archive_report.py` 自动回退至关键帧大图并在首屏展示一行轻量降级提示，不报错阻断。截图数量、图文连线与结论判据照常执行。
 
 ---
 

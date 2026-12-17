@@ -1059,12 +1059,73 @@ class VideoAttachmentTests(unittest.TestCase):
         args = ("工具验证", "pass", "## 步骤\n\n保留证据。", [])
         self.assertNotIn("data-acceptance-video", archive_report.build_interactive_html(*args))
         report = archive_report.build_interactive_html(
-            *args, video_src="data:video/mp4;base64,AAAA", video_note="<等待>已剪去",
+            *args,
+            video_src="data:video/mp4;base64,AAAA",
+            video_note="<等待>已剪去",
+            video_chapters=[
+                {"label": "步骤 1 · 打开设计工作区", "timeSec": 0.0},
+                {"label": "步骤 2 · 切换验收页签", "timeSec": 1.45},
+            ],
         )
         self.assertIn("data-acceptance-video", report)
+        self.assertIn("data-vw-video-shell", report)
+        self.assertIn('data-vw-seek="1.45"', report)
         self.assertIn("map-acceptance-template", report)
         self.assertIn("&lt;等待&gt;已剪去", report)
+        # 视频必须在第一屏 viewer 内、位于正文 reportBody 之前，而不是沉在底部需要下滑
+        self.assertLess(report.index("data-acceptance-video"), report.index('id="reportBody"'))
         self.assertEqual([], archive_report._interactive_evidence_errors(report, []))
+
+    def test_video_graceful_degradation_shows_subtle_fallback_tip(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            shot_file = pathlib.Path(temp_dir) / "01-home.png"
+            shot_file.write_bytes(b"\x89PNG\r\n\x1a\n" + b"0" * 1200)
+            manifest = [{"name": "01-home", "caption": "步骤 1 · 打开首页验证入口可见", "path": str(shot_file), "annotated": True}]
+            shot_md = archive_report._with_figure_anchor(
+                "01-home",
+                "**步骤 1 · 打开首页验证入口可见**\n\n![步骤 1 · 打开首页验证入口可见](https://assets.example.test/01-home.png)",
+            )
+            md = f"## 步骤 1\n\n{shot_md}\n"
+            report = archive_report.build_interactive_html(
+                "降级验证",
+                "pass",
+                md,
+                manifest,
+                figure_srcs={"fig-01-home": "https://assets.example.test/01-home.png"},
+                video_fallback_note="当前环境未安装 ffmpeg，已自动降级为关键帧截图视图",
+            )
+            self.assertNotIn("data-acceptance-video", report)
+            self.assertIn("data-video-fallback", report)
+            self.assertIn("当前环境未安装 ffmpeg，已自动降级为关键帧截图视图", report)
+
+    def test_resolve_visual_video_bundle_autodiscovers_and_degrades(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            mdir = pathlib.Path(temp_dir)
+            manifest_path = mdir / "manifest.json"
+            manifest_path.write_text("[]", encoding="utf-8")
+            dummy_args = type("Args", (), {"video": None, "video_note": "", "no_video": False, "video_fallback_note": "", "local_diagnostic": True})()
+            # 1) 无录屏但有降级状态记录时，自动返回该降级提示且不报错
+            (mdir / "video-status.json").write_text(
+                '{"status": "degraded", "reason": "沙箱未安装 ffmpeg，已降级为关键帧截图"}',
+                encoding="utf-8",
+            )
+            v_src, v_note, v_ch, v_fb = archive_report.resolve_visual_video_bundle(dummy_args, str(manifest_path), "local", "html")
+            self.assertEqual("", v_src)
+            self.assertIn("沙箱未安装 ffmpeg", v_fb)
+
+            # 2) 同目录存在 walkthrough.mp4 与 .meta.json 时，自动装配首屏视频与步骤跳点
+            mp4_file = mdir / "walkthrough.mp4"
+            mp4_file.write_bytes(b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00")
+            (mdir / "walkthrough.meta.json").write_text(
+                '{"rawDurationSec": 14.2, "compactDurationSec": 6.1, "trimmedStaticCount": 4, "maxStaticRunSec": 0.44, "chapters": [{"label": "步骤1", "timeSec": 0.3}]}',
+                encoding="utf-8",
+            )
+            (mdir / "video-status.json").unlink()
+            v_src2, v_note2, v_ch2, v_fb2 = archive_report.resolve_visual_video_bundle(dummy_args, str(manifest_path), "cds", "html")
+            self.assertTrue(v_src2.startswith("data:video/mp4;base64,"))
+            self.assertIn("14.2s 自动精简至 6.1s", v_note2)
+            self.assertEqual(1, len(v_ch2))
+            self.assertEqual("", v_fb2)
 
     def test_video_input_rejects_invalid_or_oversized_files(self):
         with tempfile.TemporaryDirectory() as temp_dir:

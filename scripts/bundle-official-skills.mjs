@@ -70,8 +70,7 @@ const INCLUDE = new Set([
   'acceptance-test-design',  // 通用验收测试设计
   'acceptance-scenario-orchestrator', // 通用验收场景编排
   'acceptance-checklist',    // 通用 UAT 清单
-  'create-visual-test-to-kb',// 通用视觉验收取证 + 报告归档
-  'video-check',             // 可选的验收录屏与回放
+  'create-visual-test-to-kb',// 通用视觉验收（含首屏常驻录屏、双主题截图与报告归档）
   'task-handoff-checklist',  // 通用交接清单
   'game-over',               // 通用 PR 评审、修复、验证与交付闭环
   'work-budget',             // 通用开工估算与预算跟踪
@@ -96,7 +95,6 @@ const DISPLAY_NAME = {
   'conflict-resolution': 'conflict-resolution · Git 冲突解决',
   'create-skill-file': 'create-skill-file · 技能文件生成',
   'create-visual-test-to-kb': 'create-visual-test-to-kb · 视觉验收归档',
-  'video-check': 'video-check · 视频验收',
   'doc-writer': 'doc-writer · 仓库自适应文档',
   'find-skills': 'find-skills · 技能发现',
   'flow-trace': 'flow-trace · 端到端链路追踪',
@@ -135,8 +133,7 @@ const DISPLAY_SUMMARY = {
   'code-hygiene': '十个维度扫技术债：死代码、兼容垫片、命名残留、冗余参数、配置漂移',
   'conflict-resolution': '动态识别默认分支，分级解决冲突并保留可恢复锚点',
   'create-skill-file': '按规范生成 SKILL.md 并打分，头部格式、渐进披露、触发词一并校验',
-  'create-visual-test-to-kb': '工业级视觉验收全流水线：模拟真人浏览器取证、双主题截图、报告归档出深链',
-  'video-check': '录下关键操作与结果，裁去等待，随视觉验收报告归档并验证播放',
+  'create-visual-test-to-kb': '统一视觉验收流水线：首屏常驻快节奏录屏、渐变指针轨迹、双主题截图与报告归档出深链',
   'doc-writer': '先识别目标仓库的文档约定，再生成适合业务和工程协作的清晰文档',
   'find-skills': '按你的能力需求搜索并推荐可安装的第三方技能',
   'flow-trace': '从前端一路追到数据库的端到端链路图，含大白话版和技术版',
@@ -190,7 +187,6 @@ const TAG_OVERRIDE = {
   'risk-matrix': ['分析'],
   'acceptance-checklist': ['分析'],
   'create-visual-test-to-kb': ['分析'],
-  'video-check': ['分析'],
   'skill-validation': ['需求'],
   'sdd-init': ['需求', '精英'],
   'phase0-guard': ['需求', '精英'],

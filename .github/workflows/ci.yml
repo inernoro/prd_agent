@@ -331,10 +331,12 @@ jobs:
               - 'scripts/check-acceptance-rule-ssot.py'
               - 'scripts/sync-acceptance-rule-snapshots.py'
               - '.claude/skills/create-visual-test-to-kb/scripts/archive_report.py'
+              - '.claude/skills/create-visual-test-to-kb/scripts/prepare_video.py'
               - '.claude/skills/create-visual-test-to-kb/scripts/design-acceptance.mjs'
               - '.claude/skills/create-visual-test-to-kb/scripts/design_acceptance_bridge.py'
               - '.claude/skills/create-visual-test-to-kb/scripts/test_archive_report_verdict_contract.py'
               - 'scripts/tests/test_design_acceptance_bridge.py'
+              - 'scripts/tests/test_visual_video_compaction.py'
               - '.claude/skills/create-visual-test-to-kb/reference/**'
               - '.claude/skills/create-visual-test-to-kb/templates/**'
               - '.claude/skills/*/references/rules/**'
@@ -570,6 +572,9 @@ jobs:
 
       - name: Design acceptance skill bridge contract
         run: python3 scripts/tests/test_design_acceptance_bridge.py
+
+      - name: Visual acceptance video compaction contract
+        run: python3 scripts/tests/test_visual_video_compaction.py
 
   # 后端服务构建和测试
   server-build:
