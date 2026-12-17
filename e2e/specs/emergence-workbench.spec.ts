@@ -96,6 +96,26 @@ for (const [name, viewport] of [['桌面', { width: 1440, height: 900 }], ['手�
       expect((await sent).postDataJSON()).toMatchObject({ kind: 'discuss', prompt: '新方案\nA' });
     });
 
+    test('首页滚动后仍能在星核中心展开星尘', async ({ page }) => {
+      await page.setViewportSize({ width: viewport.width, height: phone ? 480 : 520 });
+      await home(page);
+      await page.getByTestId('play-motion').click();
+      const orbit = page.getByRole('button', { name: '展开星尘' });
+      await expect(orbit).toBeVisible({ timeout: 20_000 });
+      const fx = page.getByTestId('hero-fx');
+      const top = (await fx.boundingBox())!.y;
+      await page.locator('.emw-home').evaluate(el => { el.scrollTop = 64; });
+      await expect.poll(async () => (await fx.boundingBox())!.y).toBeLessThan(top - 30);
+      const center = await fx.evaluate(el => {
+        const box = el.getBoundingClientRect(), css = getComputedStyle(el);
+        return { x: box.left + parseFloat(css.getPropertyValue('--cx')), y: box.top + parseFloat(css.getPropertyValue('--cy')) };
+      });
+      const hit = (await orbit.boundingBox())!;
+      expect(Math.abs(hit.y + hit.height / 2 - center.y)).toBeLessThan(1);
+      await page.mouse.click(center.x, center.y);
+      await expect(orbit).toHaveAttribute('aria-pressed', 'true');
+    });
+
     test('点过「播放动效」就整页照常动，字飞到句子站着的地方', async ({ page }) => {
       await home(page);
       await expect(page.locator('body')).toHaveAttribute('data-emw-motion', 'still');
