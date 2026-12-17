@@ -325,9 +325,10 @@ function cleanFrameDisplayTitle(code: string, rawTitle: string): string {
 }
 
 function injectBoardCanvasBridge(srcDoc: string, frameId: string): string {
-  const bridge = `<script>(function(){var fid=${JSON.stringify(frameId)};window.addEventListener('keydown',function(e){if(e.key==='Escape'){window.parent.postMessage({__cdsBoardBridge:true,frameId:fid,kind:'escape'},'*');}});window.addEventListener('wheel',function(e){if(e.ctrlKey||e.metaKey){e.preventDefault();window.parent.postMessage({__cdsBoardBridge:true,frameId:fid,kind:'pinch',deltaY:e.deltaY,deltaMode:e.deltaMode,clientX:e.clientX,clientY:e.clientY},'*');}},{passive:false});})();</script>`;
-  if (/<\/body>/i.test(srcDoc)) {
-    return srcDoc.replace(/<\/body>/i, `${bridge}</body>`);
+  const bridge = `<style data-cds-bridge-style>html,body{overscroll-behavior-x:none}</style><script>(function(){var fid=${JSON.stringify(frameId)};window.addEventListener('keydown',function(e){if(e.key==='Escape'){window.parent.postMessage({__cdsBoardBridge:true,frameId:fid,kind:'escape'},'*');}});window.addEventListener('wheel',function(e){if(e.ctrlKey||e.metaKey){e.preventDefault();window.parent.postMessage({__cdsBoardBridge:true,frameId:fid,kind:'pinch',deltaY:e.deltaY,deltaMode:e.deltaMode,clientX:e.clientX,clientY:e.clientY},'*');}},{passive:false});})();</script>`;
+  const lastBodyIdx = srcDoc.toLowerCase().lastIndexOf('</body>');
+  if (lastBodyIdx >= 0) {
+    return `${srcDoc.slice(0, lastBodyIdx)}${bridge}${srcDoc.slice(lastBodyIdx)}`;
   }
   return `${srcDoc}${bridge}`;
 }
@@ -464,7 +465,12 @@ export function DesignBoardCanvas({
   const [pan, setPan] = useState({ x: 48, y: 78 });
   const cameraRef = useRef({ x: 48, y: 78, zoom: 0.86 });
   const camAnimRafRef = useRef<number | null>(null);
+  const inertiaRafRef = useRef<number | null>(null);
   const camStateRafRef = useRef<number | null>(null);
+  const camSettleTimerRef = useRef<number | null>(null);
+  const lastGridStepRef = useRef<number>(0);
+  const zoomReadoutRef = useRef<HTMLSpanElement | null>(null);
+  const userMovedCameraRef = useRef<boolean>(false);
   const dragRafRef = useRef<number | null>(null);
   const [draftGeometry, setDraftGeometry] = useState<{
     frames: Map<string, { x: number; y: number; width: number; height: number }>;
@@ -633,15 +639,18 @@ export function DesignBoardCanvas({
   const dragStateRef = useRef<
     | {
         kind: 'pan';
+        pointerId: number;
         startX: number;
         startY: number;
         origX: number;
         origY: number;
         selectCandidateFrameId?: string;
         moved: boolean;
+        samples: Array<{ x: number; y: number; t: number }>;
       }
     | {
         kind: 'move-nodes';
+        pointerId: number;
         primaryId: string;
         startX: number;
         startY: number;
@@ -651,6 +660,7 @@ export function DesignBoardCanvas({
       }
     | {
         kind: 'resize-frame';
+        pointerId: number;
         frameId: string;
         startX: number;
         startY: number;
@@ -662,6 +672,7 @@ export function DesignBoardCanvas({
       }
     | {
         kind: 'marquee';
+        pointerId: number;
         stageLeft: number;
         stageTop: number;
         startX: number;
@@ -695,10 +706,25 @@ export function DesignBoardCanvas({
   };
 
   const stopCameraAnim = useCallback(() => {
-    if (camAnimRafRef.current !== null && typeof window !== 'undefined') {
-      window.cancelAnimationFrame(camAnimRafRef.current);
-      camAnimRafRef.current = null;
+    if (typeof window !== 'undefined') {
+      if (camAnimRafRef.current !== null) {
+        window.cancelAnimationFrame(camAnimRafRef.current);
+        camAnimRafRef.current = null;
+      }
+      if (inertiaRafRef.current !== null) {
+        window.cancelAnimationFrame(inertiaRafRef.current);
+        inertiaRafRef.current = null;
+      }
     }
+  }, []);
+
+  const flushCameraReactState = useCallback(() => {
+    if (typeof window !== 'undefined' && camSettleTimerRef.current !== null) {
+      window.clearTimeout(camSettleTimerRef.current);
+      camSettleTimerRef.current = null;
+    }
+    setZoom(cameraRef.current.zoom);
+    setPan({ x: Math.round(cameraRef.current.x), y: Math.round(cameraRef.current.y) });
   }, []);
 
   const applyCameraDom = useCallback((nextX: number, nextY: number, nextZ: number, syncReact = true) => {
@@ -708,24 +734,45 @@ export function DesignBoardCanvas({
     gestureCtxRef.current.zoom = clampedZ;
 
     if (worldRef.current) {
-      worldRef.current.style.transform = `translate3d(${nextX.toFixed(1)}px, ${nextY.toFixed(1)}px, 0) scale(${clampedZ})`;
+      worldRef.current.style.transform = `translate3d(${nextX.toFixed(2)}px, ${nextY.toFixed(2)}px, 0) scale(${clampedZ})`;
     }
     if (stageRef.current) {
       const step = computeAdaptiveGridStep(clampedZ);
-      stageRef.current.style.backgroundSize = `${step}px ${step}px`;
-      stageRef.current.style.backgroundPosition = `${nextX.toFixed(1)}px ${nextY.toFixed(1)}px`;
+      if (step !== lastGridStepRef.current) {
+        lastGridStepRef.current = step;
+        stageRef.current.style.backgroundSize = `${step}px ${step}px`;
+      }
+      const modX = ((nextX % step) + step) % step;
+      const modY = ((nextY % step) + step) % step;
+      stageRef.current.style.backgroundPosition = `${modX.toFixed(2)}px ${modY.toFixed(2)}px`;
+    }
+    if (zoomReadoutRef.current) {
+      zoomReadoutRef.current.textContent = `${Math.round(clampedZ * 100)}%`;
     }
 
-    if (syncReact && typeof window !== 'undefined') {
-      if (camStateRafRef.current === null) {
-        camStateRafRef.current = window.requestAnimationFrame(() => {
-          camStateRafRef.current = null;
-          setZoom(cameraRef.current.zoom);
-          setPan({ x: Math.round(cameraRef.current.x), y: Math.round(cameraRef.current.y) });
-        });
+    if (typeof window !== 'undefined') {
+      if (syncReact) {
+        if (camSettleTimerRef.current !== null) {
+          window.clearTimeout(camSettleTimerRef.current);
+          camSettleTimerRef.current = null;
+        }
+        if (camStateRafRef.current === null) {
+          camStateRafRef.current = window.requestAnimationFrame(() => {
+            camStateRafRef.current = null;
+            flushCameraReactState();
+          });
+        }
+      } else {
+        if (camSettleTimerRef.current !== null) {
+          window.clearTimeout(camSettleTimerRef.current);
+        }
+        camSettleTimerRef.current = window.setTimeout(() => {
+          camSettleTimerRef.current = null;
+          flushCameraReactState();
+        }, 90);
       }
     }
-  }, []);
+  }, [flushCameraReactState]);
 
   const animateCameraTo = useCallback(
     (targetX: number, targetY: number, targetZoom: number, immediate = false) => {
@@ -772,11 +819,16 @@ export function DesignBoardCanvas({
   useEffect(() => {
     return () => {
       stopCameraAnim();
-      if (camStateRafRef.current !== null && typeof window !== 'undefined') {
-        window.cancelAnimationFrame(camStateRafRef.current);
-      }
-      if (dragRafRef.current !== null && typeof window !== 'undefined') {
-        window.cancelAnimationFrame(dragRafRef.current);
+      if (typeof window !== 'undefined') {
+        if (camStateRafRef.current !== null) {
+          window.cancelAnimationFrame(camStateRafRef.current);
+        }
+        if (camSettleTimerRef.current !== null) {
+          window.clearTimeout(camSettleTimerRef.current);
+        }
+        if (dragRafRef.current !== null) {
+          window.cancelAnimationFrame(dragRafRef.current);
+        }
       }
     };
   }, [stopCameraAnim]);
@@ -810,6 +862,7 @@ export function DesignBoardCanvas({
         const stage = stageRef.current;
         if (!stage) return;
         stopCameraAnim();
+        userMovedCameraRef.current = true;
         const rect = stage.getBoundingClientRect();
         const cur = cameraRef.current;
         let sx = rect.width / 2;
@@ -890,6 +943,7 @@ export function DesignBoardCanvas({
       );
       const centeredX = Math.round((rect.width - contentW * nextZoom) / 2 - minX * nextZoom);
       const centeredY = Math.round(padTop + (availH - contentH * nextZoom) / 2 - minY * nextZoom);
+      if (!immediate) userMovedCameraRef.current = true;
       animateCameraTo(centeredX, centeredY, nextZoom, immediate);
     },
     [embedMode, animateCameraTo],
@@ -951,6 +1005,7 @@ export function DesignBoardCanvas({
       );
       const targetX = Math.round((rect.width - contentW * nextZoom) / 2 - minX * nextZoom);
       const targetY = Math.round(padTop + (availH - contentH * nextZoom) / 2 - minY * nextZoom);
+      if (!immediate) userMovedCameraRef.current = true;
       animateCameraTo(targetX, targetY, nextZoom, immediate);
     },
     [embedMode, animateCameraTo],
@@ -979,6 +1034,7 @@ export function DesignBoardCanvas({
       );
       const targetPanX = Math.round(rect.width / 2 - (target.x + target.width / 2) * nextZoom);
       const targetPanY = Math.round(padTop + availH / 2 - ((topWorldY + bottomWorldY) / 2) * nextZoom);
+      userMovedCameraRef.current = true;
       animateCameraTo(targetPanX, targetPanY, nextZoom, immediate);
       announce(`已居中聚焦画框 ${target.code} · ${cleanFrameDisplayTitle(target.code, target.title)}`);
     },
@@ -987,6 +1043,7 @@ export function DesignBoardCanvas({
 
   useEffect(() => {
     if (presentMode) return undefined;
+    userMovedCameraRef.current = false;
     const currentBoard = gestureCtxRef.current.activeBoard;
     if (initialFrameCode) {
       const hit = currentBoard.frames.find(
@@ -1011,14 +1068,18 @@ export function DesignBoardCanvas({
     openSmartInitialCamera(currentBoard.frames, currentBoard.notes);
     const el = stageRef.current;
     if (!el || typeof ResizeObserver === 'undefined') return undefined;
-    const initRect = el.getBoundingClientRect();
-    let lastW = Math.round(initRect.width);
-    let lastH = Math.round(initRect.height);
+    let lastW = Math.round(el.clientWidth);
+    let lastH = Math.round(el.clientHeight);
     const ro = new ResizeObserver(entries => {
       const cr = entries[0]?.contentRect;
       const w = Math.round(cr?.width ?? 0);
       const h = Math.round(cr?.height ?? 0);
-      if (!dragStateRef.current && w >= 720 && (Math.abs(w - lastW) > 16 || Math.abs(h - lastH) > 16)) {
+      if (
+        !dragStateRef.current &&
+        !userMovedCameraRef.current &&
+        w >= 720 &&
+        (Math.abs(w - lastW) > 24 || Math.abs(h - lastH) > 24)
+      ) {
         lastW = w;
         lastH = h;
         const latest = gestureCtxRef.current.activeBoard;
@@ -1035,17 +1096,51 @@ export function DesignBoardCanvas({
     const stage = stageRef.current;
     if (!stage) return undefined;
 
-    const resetDragUi = () => {
-      if (!dragStateRef.current) return;
+    const clearNativeSelection = () => {
+      try {
+        const sel = window.getSelection?.();
+        if (sel && sel.rangeCount > 0) sel.removeAllRanges();
+      } catch {
+        /* ignore selection access errors */
+      }
+    };
+
+    const preventNativeDragOrSelect = (event: Event) => {
+      if (window.innerWidth < 768) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest('input, textarea, [contenteditable="true"]')) return;
+      event.preventDefault();
+    };
+
+    const resetDragUi = (pointerId?: number) => {
+      const active = dragStateRef.current;
       dragStateRef.current = null;
+      const pid = pointerId ?? active?.pointerId;
+      try {
+        if (typeof pid === 'number' && stage.hasPointerCapture?.(pid)) {
+          stage.releasePointerCapture(pid);
+        }
+      } catch {
+        /* ignore already released pointer */
+      }
       setPanning(false);
       setDraggingFrame(false);
       setSnapY(null);
       setMarquee(null);
     };
 
-    const onDown = (event: MouseEvent) => {
+    const captureStagePointer = (pointerId: number) => {
+      try {
+        stage.setPointerCapture?.(pointerId);
+      } catch {
+        /* synthetic test events without hardware pointerId proceed cleanly */
+      }
+    };
+
+    const onDown = (event: PointerEvent) => {
       if (window.innerWidth < 768) return;
+      if (dragStateRef.current) return;
+      if (event.pointerType === 'mouse' && event.button !== 0 && event.button !== 1) return;
       const target = event.target as HTMLElement | null;
       if (!target || target.closest('.db-float-bar, .db-minimap-dock, .db-interact-banner')) return;
       const ctx = gestureCtxRef.current;
@@ -1062,14 +1157,17 @@ export function DesignBoardCanvas({
       if (resizer && ctx.canWrite && !ctx.embedMode && !handActive && event.button === 0) {
         event.preventDefault();
         event.stopPropagation();
+        clearNativeSelection();
         stopCameraAnim();
         const frameId = resizer.dataset.frameResize!;
         const frame = ctx.activeBoard.frames.find(f => f.id === frameId);
         if (!frame) return;
+        captureStagePointer(event.pointerId);
         setSelectedFrameId(frameId);
         setDraggingFrame(true);
         dragStateRef.current = {
           kind: 'resize-frame',
+          pointerId: event.pointerId,
           frameId,
           startX: event.clientX,
           startY: event.clientY,
@@ -1094,6 +1192,7 @@ export function DesignBoardCanvas({
         !target.closest('button')
       ) {
         event.preventDefault();
+        clearNativeSelection();
         stopCameraAnim();
         const primaryId = frameHandle ? frameHandle.dataset.frameDrag! : noteHandle!.dataset.noteDrag!;
         if (frameHandle) setSelectedFrameId(primaryId);
@@ -1114,6 +1213,7 @@ export function DesignBoardCanvas({
         setDraggingFrame(true);
         dragStateRef.current = {
           kind: 'move-nodes',
+          pointerId: event.pointerId,
           primaryId,
           startX: event.clientX,
           startY: event.clientY,
@@ -1133,7 +1233,9 @@ export function DesignBoardCanvas({
         !target.closest('.db-frame-node, .db-note-card, .db-edge-pill')
       ) {
         event.preventDefault();
+        clearNativeSelection();
         stopCameraAnim();
+        captureStagePointer(event.pointerId);
         const rect = stage.getBoundingClientRect();
         const sx = event.clientX - rect.left;
         const sy = event.clientY - rect.top;
@@ -1141,6 +1243,7 @@ export function DesignBoardCanvas({
         setMarquee({ x: sx, y: sy, w: 0, h: 0 });
         dragStateRef.current = {
           kind: 'marquee',
+          pointerId: event.pointerId,
           stageLeft: rect.left,
           stageTop: rect.top,
           startX: sx,
@@ -1161,16 +1264,19 @@ export function DesignBoardCanvas({
             !target.closest('.db-frame-node, .db-note-card, .db-edge-pill, button')))
       ) {
         event.preventDefault();
+        clearNativeSelection();
         stopCameraAnim();
         const cur = cameraRef.current;
         dragStateRef.current = {
           kind: 'pan',
+          pointerId: event.pointerId,
           startX: event.clientX,
           startY: event.clientY,
           origX: cur.x,
           origY: cur.y,
           selectCandidateFrameId: shield?.dataset.frameShield,
           moved: false,
+          samples: [{ x: event.clientX, y: event.clientY, t: performance.now() }],
         };
       }
     };
@@ -1190,19 +1296,27 @@ export function DesignBoardCanvas({
       });
     };
 
-    const onMove = (event: MouseEvent) => {
+    const onMove = (event: PointerEvent) => {
       const dragState = dragStateRef.current;
-      if (!dragState) return;
+      if (!dragState || event.pointerId !== dragState.pointerId) return;
       const ctx = gestureCtxRef.current;
       if (dragState.kind === 'pan') {
         const dxScreen = event.clientX - dragState.startX;
         const dyScreen = event.clientY - dragState.startY;
-        if (!dragState.moved && Math.hypot(dxScreen, dyScreen) < 3) return;
+        if (!dragState.moved && Math.hypot(dxScreen, dyScreen) < 2.5) return;
         if (!dragState.moved) {
           dragState.moved = true;
+          userMovedCameraRef.current = true;
+          captureStagePointer(event.pointerId);
+          clearNativeSelection();
           setPanning(true);
         }
-        applyCameraDom(dragState.origX + dxScreen, dragState.origY + dyScreen, cameraRef.current.zoom, true);
+        const now = performance.now();
+        dragState.samples.push({ x: event.clientX, y: event.clientY, t: now });
+        while (dragState.samples.length > 6 || (dragState.samples.length > 2 && now - dragState.samples[0].t > 90)) {
+          dragState.samples.shift();
+        }
+        applyCameraDom(dragState.origX + dxScreen, dragState.origY + dyScreen, cameraRef.current.zoom, false);
       } else if (dragState.kind === 'resize-frame') {
         const dw = (event.clientX - dragState.startX) / cameraRef.current.zoom;
         const dh = (event.clientY - dragState.startY) / cameraRef.current.zoom;
@@ -1222,7 +1336,10 @@ export function DesignBoardCanvas({
         let dx = Math.round((event.clientX - dragState.startX) / cameraRef.current.zoom);
         let dy = Math.round((event.clientY - dragState.startY) / cameraRef.current.zoom);
         if (!dragState.moved && Math.abs(dx) < 2 && Math.abs(dy) < 2) return;
-        dragState.moved = true;
+        if (!dragState.moved) {
+          dragState.moved = true;
+          captureStagePointer(event.pointerId);
+        }
         let aligned: number | null = null;
         const primaryOrig = dragState.frameOrigins.get(dragState.primaryId);
         if (primaryOrig && dragState.frameOrigins.size === 1) {
@@ -1277,15 +1394,59 @@ export function DesignBoardCanvas({
       }
     };
 
-    const onUp = () => {
+    const onUp = (event?: PointerEvent | FocusEvent) => {
+      if (event && event.type === 'lostpointercapture' && event.target !== stage) return;
       const dragState = dragStateRef.current;
+      if (!dragState) return;
+      if (event && 'pointerId' in event && event.pointerId !== dragState.pointerId) return;
       const pendingGeo = draftGeometryRef.current;
       const ctx = gestureCtxRef.current;
+      draftGeometryRef.current = null;
+      setDraftGeometry(null);
+      resetDragUi(dragState.pointerId);
+      stopCameraAnim();
 
-      if (dragState?.kind === 'pan' && !dragState.moved && dragState.selectCandidateFrameId) {
-        setSelectedFrameId(dragState.selectCandidateFrameId);
+      if (dragState.kind === 'pan') {
+        if (!dragState.moved && dragState.selectCandidateFrameId) {
+          setSelectedFrameId(dragState.selectCandidateFrameId);
+        } else if (dragState.moved && dragState.samples.length >= 2) {
+          const reducedMotion = Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+          const first = dragState.samples[0];
+          const last = dragState.samples[dragState.samples.length - 1];
+          const now = performance.now();
+          const dt = last.t - first.t;
+          if (!reducedMotion && dt >= 8 && now - last.t < 65) {
+            let vx = Math.max(-64, Math.min(64, ((last.x - first.x) / dt) * 16.667));
+            let vy = Math.max(-64, Math.min(64, ((last.y - first.y) / dt) * 16.667));
+            if (Math.hypot(vx, vy) > 1.6) {
+              let prevT = now;
+              const glide = (ts: number) => {
+                const frameDt = Math.min(48, Math.max(1, ts - prevT));
+                prevT = ts;
+                const scale = frameDt / 16.667;
+                const nextX = cameraRef.current.x + vx * scale;
+                const nextY = cameraRef.current.y + vy * scale;
+                const decay = Math.pow(0.91, scale);
+                vx *= decay;
+                vy *= decay;
+                if (Math.hypot(vx, vy) >= 0.22) {
+                  applyCameraDom(nextX, nextY, cameraRef.current.zoom, false);
+                  inertiaRafRef.current = window.requestAnimationFrame(glide);
+                } else {
+                  inertiaRafRef.current = null;
+                  applyCameraDom(nextX, nextY, cameraRef.current.zoom, true);
+                }
+              };
+              inertiaRafRef.current = window.requestAnimationFrame(glide);
+            } else {
+              flushCameraReactState();
+            }
+          } else {
+            flushCameraReactState();
+          }
+        }
       } else if (
-        (dragState?.kind === 'move-nodes' || dragState?.kind === 'resize-frame') &&
+        (dragState.kind === 'move-nodes' || dragState.kind === 'resize-frame') &&
         dragState.moved &&
         pendingGeo
       ) {
@@ -1306,10 +1467,6 @@ export function DesignBoardCanvas({
           ...(nextNotes ? { notes: nextNotes } : {}),
         });
       }
-
-      draftGeometryRef.current = null;
-      setDraftGeometry(null);
-      resetDragUi();
     };
 
     // Smooth Analog Exponential Pinch / Mouse Wheel Zoom + 120fps Two-Finger Trackpad 2D Pan
@@ -1317,6 +1474,7 @@ export function DesignBoardCanvas({
       if (window.innerWidth < 768) return;
       event.preventDefault();
       stopCameraAnim();
+      userMovedCameraRef.current = true;
       const cur = cameraRef.current;
       const isPinchOrCtrl = event.ctrlKey || event.metaKey;
       const normY =
@@ -1339,25 +1497,34 @@ export function DesignBoardCanvas({
         );
         const wx = (sx - cur.x) / cur.zoom;
         const wy = (sy - cur.y) / cur.zoom;
-        applyCameraDom(sx - wx * nextZoom, sy - wy * nextZoom, nextZoom, true);
+        applyCameraDom(sx - wx * nextZoom, sy - wy * nextZoom, nextZoom, false);
       } else {
         const dx = event.shiftKey && event.deltaX === 0 ? normY : event.deltaX;
         const dy = event.shiftKey && event.deltaX === 0 ? 0 : normY;
-        applyCameraDom(cur.x - dx, cur.y - dy, cur.zoom, true);
+        applyCameraDom(cur.x - dx, cur.y - dy, cur.zoom, false);
       }
     };
 
-    stage.addEventListener('mousedown', onDown);
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
+    stage.addEventListener('pointerdown', onDown);
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+    stage.addEventListener('lostpointercapture', onUp);
+    stage.addEventListener('dragstart', preventNativeDragOrSelect);
+    stage.addEventListener('selectstart', preventNativeDragOrSelect);
     window.addEventListener('blur', onUp);
     stage.addEventListener('wheel', onWheel, { passive: false });
     return () => {
-      stage.removeEventListener('mousedown', onDown);
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
+      stage.removeEventListener('pointerdown', onDown);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      stage.removeEventListener('lostpointercapture', onUp);
+      stage.removeEventListener('dragstart', preventNativeDragOrSelect);
+      stage.removeEventListener('selectstart', preventNativeDragOrSelect);
       window.removeEventListener('blur', onUp);
       stage.removeEventListener('wheel', onWheel);
+      stopCameraAnim();
       resetDragUi();
     };
   }, [presentMode, isFullscreen, activeBoard.id, applyCameraDom, stopCameraAnim]);
@@ -1425,6 +1592,7 @@ export function DesignBoardCanvas({
         focusSingleFrame(selectedFrame.id);
       } else if ((event.ctrlKey || event.metaKey) && event.code === 'Digit0') {
         event.preventDefault();
+        userMovedCameraRef.current = true;
         const stageEl = stageRef.current;
         if (stageEl) {
           const r = stageEl.getBoundingClientRect();
@@ -1487,6 +1655,7 @@ export function DesignBoardCanvas({
 
   const zoomAroundCenter = useCallback(
     (targetZoom: number) => {
+      userMovedCameraRef.current = true;
       const clamped = Number(
         Math.min(MAX_CANVAS_ZOOM, Math.max(MIN_CANVAS_ZOOM, targetZoom)).toFixed(4),
       );
@@ -2654,7 +2823,10 @@ export function DesignBoardCanvas({
       : theaterNode;
   }
 
-  const gridStep = computeAdaptiveGridStep(zoom);
+  const liveCam = cameraRef.current;
+  const gridStep = computeAdaptiveGridStep(liveCam.zoom);
+  const gridModX = ((liveCam.x % gridStep) + gridStep) % gridStep;
+  const gridModY = ((liveCam.y % gridStep) + gridStep) % gridStep;
   const handleFontPx =
     !isMobile && zoom < 0.76 ? Math.min(54, Math.ceil(11 / Math.max(0.16, zoom))) : 13;
 
@@ -2982,13 +3154,14 @@ export function DesignBoardCanvas({
         data-pannable={isMobile ? undefined : 'true'}
         data-hand={toolMode === 'hand' || spaceHeld || undefined}
         data-panning={panning || undefined}
+        data-dragging={draggingFrame || undefined}
         data-drop-active={dropActive || undefined}
         onDragOver={handleCanvasDragOver}
         onDragLeave={handleCanvasDragLeave}
         onDrop={handleCanvasDrop}
         style={{
           backgroundSize: `${gridStep}px ${gridStep}px`,
-          backgroundPosition: `${pan.x}px ${pan.y}px`,
+          backgroundPosition: `${gridModX.toFixed(2)}px ${gridModY.toFixed(2)}px`,
         }}
       >
 
@@ -3021,7 +3194,7 @@ export function DesignBoardCanvas({
           ref={worldRef}
           className="db-canvas-world"
           style={{
-            transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
+            transform: `translate3d(${liveCam.x.toFixed(2)}px, ${liveCam.y.toFixed(2)}px, 0) scale(${liveCam.zoom})`,
           }}
         >
           {!isMobile && editorialAnchor && (
@@ -3513,7 +3686,9 @@ export function DesignBoardCanvas({
               >
                 <Minus size={13} />
               </button>
-              <span className="db-zoom-readout">{Math.round(zoom * 100)}%</span>
+              <span ref={zoomReadoutRef} className="db-zoom-readout">
+                {Math.round(liveCam.zoom * 100)}%
+              </span>
               <button
                 type="button"
                 className="db-dock-btn"
@@ -3575,6 +3750,7 @@ export function DesignBoardCanvas({
                     const wx = worldBounds.minX - 80 + rx * spanW;
                     const wy = worldBounds.minY - 80 + ry * spanH;
                     const sRect = stageEl.getBoundingClientRect();
+                    userMovedCameraRef.current = true;
                     animateCameraTo(
                       Math.round(sRect.width / 2 - wx * cameraRef.current.zoom),
                       Math.round(sRect.height / 2 - wy * cameraRef.current.zoom),
