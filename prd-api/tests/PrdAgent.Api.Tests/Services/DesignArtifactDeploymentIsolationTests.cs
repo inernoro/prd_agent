@@ -149,6 +149,67 @@ public sealed class DesignArtifactDeploymentIsolationTests : IAsyncLifetime
     }
 
     [DesignScopeMongoFact]
+    public async Task FilmCopyEvidenceLinksBothSitesAndNeverSavesPrivateCosParameters()
+    {
+        var source = Guid.NewGuid().ToString("N");
+        var destination = Guid.NewGuid().ToString("N");
+        var trace = Guid.NewGuid().ToString("N");
+        var fact = FilmStorageAudit.ReadReceipt(JsonSerializer.SerializeToElement(new
+        {
+            resource = "copy", status = 403, outcome = "rejected", code = "AccessDenied", requestId = "cos-128",
+            reason = "https://private/access?q-signature=hidden", elapsed = 44,
+        }), trace, "control") with { Method = "PUT" };
+        await FilmStorageAudit.SaveAsync(_db.ApiRequestLogs, fact, NullLogger.Instance, source, destination);
+        var saved = await _db.ApiRequestLogs.Find(x => x.RequestId == trace).SingleAsync();
+        Assert.Equal("outbound", saved.Direction);
+        Assert.Equal(403, saved.StatusCode);
+        Assert.Equal("AccessDenied", saved.ErrorCode);
+        Assert.Contains(source, saved.ResponseBody);
+        Assert.Contains(destination, saved.ResponseBody);
+        Assert.Contains("cos-128", saved.ResponseBody);
+        Assert.DoesNotContain("private", saved.ResponseBody);
+    }
+
+    [DesignScopeMongoFact]
+    public async Task FilmCopiesHaveIndependentCoversAndOnlyTheOwnerGetsAnAssetThumbnail()
+    {
+        var original = Guid.NewGuid().ToString("N");
+        var siteId = Guid.NewGuid().ToString("N");
+        var cover = FilmPosters.Prefix + Guid.NewGuid().ToString("N");
+        var copy = FilmPosters.Prefix + Guid.NewGuid().ToString("N");
+        var storage = new Mock<IAssetStorage>(MockBehavior.Strict);
+        var cos = new Mock<IFilmRenderStorage>(MockBehavior.Strict);
+        storage.SetupGet(s => s.DirectFilms).Returns(cos.Object);
+        cos.Setup(s => s.CopyCoverAsync(original, siteId, cover, default)).ReturnsAsync(copy);
+        cos.Setup(s => s.SignCover(siteId, copy)).Returns("https://example.invalid/copied.webp");
+        var reference = await storage.Object.CopyAsync(original, siteId, cover, default);
+        Assert.Equal(copy, reference);
+        Assert.Equal("legacy", await storage.Object.CopyAsync(original, siteId, "legacy", default));
+        var asset = new HostedSite { Id = siteId, OwnerUserId = "viewer", CoverImageUrl = reference };
+        await _db.HostedSites.InsertOneAsync(asset);
+        var provider = new PrdAgent.Infrastructure.Services.Assets.WebPageAssetProvider(_db, storage.Object);
+        Assert.Empty(await provider.GetAssetsAsync("other", 8, default));
+        var item = Assert.Single(await provider.GetAssetsAsync("viewer", 8, default));
+        Assert.Equal("https://example.invalid/copied.webp", item.ThumbnailUrl);
+        Assert.Equal(copy, (await _db.HostedSites.Find(x => x.Id == siteId).SingleAsync()).CoverImageUrl);
+    }
+
+    [DesignScopeMongoFact]
+    public async Task PreparingCoverKeepsTheLeaseTimeAndDoesNotSpendTheLastRepairAttempt()
+    {
+        var run = Run("preparing-cover", RunStatuses.Done);
+        run.QuickCreation = new() { BrowserFilm = true };
+        run.QuickCreationPublishedSiteId = "published";
+        run.BrowserFilmCover = new() { Attempts = 3, Result = "source_preparing", HttpStatus = 409, At = Now };
+        await InsertAsync(run, CurrentScope);
+        var current = await Read(run.Id);
+        Assert.Null(await QuickCreationHostingWorker.BeginCoverAsync(_db, current, Now.AddSeconds(9), default));
+        var claimed = await QuickCreationHostingWorker.BeginCoverAsync(_db, current, Now.AddSeconds(11), default);
+        Assert.Equal(4, claimed?.Attempts);
+        Assert.Null(await QuickCreationHostingWorker.BeginCoverAsync(_db, current, Now.AddSeconds(12), default));
+    }
+
+    [DesignScopeMongoFact]
     public async Task Legacy422GetsOneRepairOnlyAndNewFailuresRemainBounded()
     {
         var run = Run("old-cover", RunStatuses.Done);
