@@ -5,7 +5,6 @@ import type { StateService } from './state.js';
 import { canHumanAccessProject } from './human-project-access.js';
 import { isAuthenticatedHuman } from './human-auth.js';
 import { dtsCredentialAllowed } from './dts-access.js';
-import { keyNotificationRecipient } from './key-notification-routing.js';
 import type { DesignAuthor } from '../shared/design-workspace.js';
 import type { AgentKey } from '../types.js';
 
@@ -16,8 +15,13 @@ export function designProjectKeyAuthor(credential: AgentKey): DesignAuthor {
 }
 
 export function designProjectKeyOwnerUserId(credential: AgentKey): string | undefined {
-  const recipient = keyNotificationRecipient(credential);
-  return typeof recipient === 'string' && recipient.trim() ? recipient.trim() : undefined;
+  const principal = credential.principalId?.trim();
+  if (principal?.startsWith('human:')) {
+    const boundUserId = principal.slice('human:'.length).trim();
+    if (boundUserId) return boundUserId;
+  }
+  const issuedBy = typeof credential.issuedByAccountId === 'string' ? credential.issuedByAccountId.trim() : '';
+  return issuedBy || undefined;
 }
 
 export function resolveEngineeringPlanningAccess(req: Request, state: StateService, projectId: string,

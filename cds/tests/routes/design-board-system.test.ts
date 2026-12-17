@@ -1967,7 +1967,18 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
   }, 30_000);
 
   it('runs newcomer CLI full chain (frameworks -> template -> validate -> create personal board -> upload html/dc.html/zip -> download 6 formats -> visibility team) without design-publish permission', async () => {
-    // Verify designProjectKeyOwnerUserId uses verified issuedByAccountId / notificationHandoff.accountId (NOT createdBy/claimedBy display labels)
+    // Verify designProjectKeyOwnerUserId prefers human:<userId> principalId, then issuedByAccountId, ignoring notificationHandoff and createdBy/claimedBy labels
+    expect(
+      designProjectKeyOwnerUserId({
+        id: 'k0',
+        label: 'Device Bound Key',
+        hash: 'h',
+        scope: 'rw',
+        createdAt: '2026-12-17T00:00:00Z',
+        principalId: 'human:u-zhou',
+        issuedByAccountId: 'u-admin',
+      }),
+    ).toBe('u-zhou');
     expect(
       designProjectKeyOwnerUserId({
         id: 'k1',
@@ -1978,6 +1989,13 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
         createdBy: 'github-login-not-account-id',
         claimedBy: 'operator-login-not-account-id',
         issuedByAccountId: 'u-lin',
+        notificationHandoff: {
+          accountId: 'u-admin',
+          previousAccountId: 'u-lin',
+          byAccountId: 'u-admin',
+          reason: 'oncall',
+          at: '2026-12-17T01:00:00Z',
+        },
       }),
     ).toBe('u-lin');
     expect(
