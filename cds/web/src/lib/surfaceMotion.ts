@@ -115,15 +115,16 @@ export function runSurfaceMotion(
       return;
     }
     if (detail) {
-      // Side drawer keeps 1:1 native text scale and unrounded rectangular bounds so macOS Retina
-      // compositors animate pure translate3d + opacity without per-frame rounded clip-mask rasterization.
+      // Apple Split-View damped sheet glide: full spatial travel synced with viewport-visible rail cards,
+      // keeping 1:1 crisp text scale and unrounded rectangular bounds so macOS Retina skips mask rasterization.
       const detailFrames = [
-        { transform: 'translate3d(1.5rem, 0px, 0px)', clipPath: 'inset(0px 0px 0px 0px)', opacity: 0, zIndex: 2 },
+        { transform: 'translate3d(11rem, 0px, 0px)', clipPath: 'inset(0px 0px 0px 0px)', opacity: 0, zIndex: 2 },
+        { opacity: 0.96, offset: reverse ? 0.76 : 0.24, zIndex: 2 },
         { transform: 'translate3d(0px, 0px, 0px)', clipPath: 'inset(0px 0px 0px 0px)', opacity: 1, zIndex: 2 },
       ];
       root.animate(reverse ? [...detailFrames].reverse() : detailFrames, {
-        duration: reverse ? 170 : 210,
-        easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+        duration: reverse ? 240 : 290,
+        easing: 'cubic-bezier(0.32, 0.72, 0, 1)',
         fill: 'both',
         pseudoElement: `::view-transition-${reverse ? 'old' : 'new'}(cds-detail)`,
       });
