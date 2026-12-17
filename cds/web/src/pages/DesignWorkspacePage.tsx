@@ -882,6 +882,7 @@ export function DesignWorkspacePage() {
   const boardActor = permissions
     ? {
         id: permissions.actorId,
+        ownerUserId: permissions.ownerUserId,
         steward: permissions.steward,
         permissions: ['read', ...(permissions.write ? ['write'] : [])],
       }
