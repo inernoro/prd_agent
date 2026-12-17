@@ -399,10 +399,10 @@ export function DesignDemoOnboardingTutorial({
             <div className="dw-dt-pane dw-dt-pane--card">
               <h4>Agent 在后台自动替你完成的 4 步</h4>
               <ol className="dw-sg-steps">
-                <li><b>1</b>识别属于前端 Demo 探索，自动路由至零申权自由画板轨道</li>
-                <li><b>2</b>调用 <code>cdscli design board frameworks</code> 与 <code>template</code> 拉取项目权威框架与真实企业图标</li>
-                <li><b>3</b>调用 <code>cdscli design board validate --strict</code> 通过 9 道视觉与双主题合规门禁</li>
-                <li><b>4</b>调用 <code>create --empty</code> 与 <code>put-frame</code> 生成个人画板及「定义/做法/代价」便签，返回直达深链</li>
+                <li><b>1</b><span>识别属于前端 Demo 探索，自动路由至零申权自由画板轨道</span></li>
+                <li><b>2</b><span>调用 <code>cdscli design board frameworks</code> 与 <code>template</code> 拉取项目权威框架与真实企业图标</span></li>
+                <li><b>3</b><span>调用 <code>cdscli design board validate --strict</code> 通过 9 道视觉与双主题合规门禁</span></li>
+                <li><b>4</b><span>调用 <code>create --empty</code> 与 <code>put-frame</code> 生成个人画板及「定义/做法/代价」便签，返回直达深链</span></li>
               </ol>
             </div>
           </div>
