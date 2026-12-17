@@ -1146,9 +1146,10 @@ export default function WebPagesPage() {
   ) : null;
 
   const showBatchBar = selectedIds.size > 0 && (isMobile || quickRail.collapsed);
+  const cancelBatch = () => { setSelectedIds(new Set()); setMobileSelecting(false); };
   const batchBarActions = (
     <>
-      <span className="text-sm text-token-muted">已选 {selectedIds.size} 项</span>
+      {!isMobile && <span className="text-sm text-token-muted">已选 {selectedIds.size} 项</span>}
       {/* 团队作用域按角色门控批量操作；个人作用域全开（站点都是自己的）。后端是最终权威。 */}
       {(teamScope.scope !== 'team' || canShareInWebHosting(myWebHostingRole)) && (
         <Button size="xs" variant="secondary" onClick={handleBatchShare}><Share2 size={12} className="mr-1" /> 创建合集</Button>
@@ -1160,7 +1161,7 @@ export default function WebPagesPage() {
       {(teamScope.scope !== 'team' || myWebHostingRole === 'owner') && (
         <Button size="xs" variant="danger" onClick={handleBatchDelete}><Trash2 size={12} className="mr-1" /> 批量删除</Button>
       )}
-      <Button size="xs" variant="ghost" onClick={() => { setSelectedIds(new Set()); setMobileSelecting(false); }}>取消选择</Button>
+      {!isMobile && <Button size="xs" variant="ghost" onClick={cancelBatch}>取消选择</Button>}
     </>
   );
 
@@ -1777,11 +1778,18 @@ export default function WebPagesPage() {
               </button>
             </div>
             <div className="flex items-center gap-2 text-xs text-token-muted">
-              <div className="min-w-0 flex-1 break-words py-1">
-                <span className="font-medium text-token-secondary">{activeSpaceLabel}</span>
-                {headline.lead !== '全部网页' && <span> · {headline.lead}</span>}
-                <span> · {headline.stats}</span>
-              </div>
+              {showBatchBar ? (
+                <>
+                  <span className="flex-1 text-sm">已选 {selectedIds.size} 项</span>
+                  <button type="button" onClick={cancelBatch} className="h-11 px-2 text-[13px] font-medium text-token-secondary active:opacity-70">取消选择</button>
+                </>
+              ) : (
+                <div className="min-w-0 flex-1 break-words py-1">
+                  <span className="font-medium text-token-secondary">{activeSpaceLabel}</span>
+                  {headline.lead !== '全部网页' && <span> · {headline.lead}</span>}
+                  <span> · {headline.stats}</span>
+                </div>
+              )}
               {viewMode === 'grid' && displaySites.length > 0 && !showBatchBar && (
                 <button type="button" aria-pressed={mobileSelecting} onClick={() => setMobileSelecting(value => !value)}
                   className="h-11 min-w-11 shrink-0 text-[13px] font-medium text-token-secondary active:opacity-70">
@@ -1792,7 +1800,7 @@ export default function WebPagesPage() {
           </div>
         ) : null}
 
-        {isMobile && (currentSpace.kind !== 'team' || canEditInWebHosting(myWebHostingRole)) && (
+        {isMobile && !mobileSelecting && !showBatchBar && (currentSpace.kind !== 'team' || canEditInWebHosting(myWebHostingRole)) && (
           <MobileFab onClick={openQuickCreation} icon={Sparkles} label="生成" tourId="webpages-mobile-generate" />
         )}
 
@@ -2041,7 +2049,7 @@ export default function WebPagesPage() {
 
         {/* 快捷面板收起（或手机）时批量操作放这条横条；面板展开时批量操作在面板里，两处同时出现就是同一件事摆两遍。 */}
         {isMobile && showBatchBar && (
-          <div className="surface-nav-bar flex flex-wrap items-center gap-2 [&>button]:min-h-10 [&>button]:whitespace-nowrap" style={{ overflow: 'visible' }}>
+          <div className="flex flex-wrap items-center gap-2 [&>button]:min-h-11 [&>button]:flex-1 [&>button]:whitespace-nowrap [&>select]:h-11 [&>select]:w-full">
             {batchBarActions}
           </div>
         )}

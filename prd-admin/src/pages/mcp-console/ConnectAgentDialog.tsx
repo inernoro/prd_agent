@@ -430,7 +430,7 @@ export function ConnectAgentDialog({
 
 function ClientTabs({ value, onChange }: { value: ClientKind; onChange: (kind: ClientKind) => void }) {
   return (
-    <div className="flex flex-wrap gap-1 rounded-lg p-1" style={{ background: 'var(--tab-container-bg)' }} aria-label="接入客户端">
+    <div className="grid grid-cols-2 gap-1 rounded-lg p-1 md:flex md:flex-wrap" style={{ background: 'var(--tab-container-bg)' }} aria-label="接入客户端">
       {CLIENT_KINDS.map((kind) => (
         <button
           key={kind}
