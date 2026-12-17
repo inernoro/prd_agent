@@ -149,6 +149,28 @@ public sealed class DesignArtifactDeploymentIsolationTests : IAsyncLifetime
     }
 
     [DesignScopeMongoFact]
+    public async Task FilmCopyEvidenceLinksBothSitesAndNeverSavesPrivateCosParameters()
+    {
+        var source = Guid.NewGuid().ToString("N");
+        var destination = Guid.NewGuid().ToString("N");
+        var trace = Guid.NewGuid().ToString("N");
+        var fact = FilmStorageAudit.ReadReceipt(JsonSerializer.SerializeToElement(new
+        {
+            resource = "copy", status = 403, outcome = "rejected", code = "AccessDenied", requestId = "cos-128",
+            reason = "https://private/access?q-signature=hidden", elapsed = 44,
+        }), trace, "control") with { Method = "PUT" };
+        await FilmStorageAudit.SaveAsync(_db.ApiRequestLogs, fact, source, destination);
+        var saved = await _db.ApiRequestLogs.Find(x => x.RequestId == trace).SingleAsync();
+        Assert.Equal("outbound", saved.Direction);
+        Assert.Equal(403, saved.StatusCode);
+        Assert.Equal("AccessDenied", saved.ErrorCode);
+        Assert.Contains(source, saved.ResponseBody);
+        Assert.Contains(destination, saved.ResponseBody);
+        Assert.Contains("cos-128", saved.ResponseBody);
+        Assert.DoesNotContain("private", saved.ResponseBody);
+    }
+
+    [DesignScopeMongoFact]
     public async Task FilmCopiesHaveIndependentCoversAndOnlyTheOwnerGetsAnAssetThumbnail()
     {
         var original = Guid.NewGuid().ToString("N");

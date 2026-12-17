@@ -2,7 +2,6 @@ using System.Net.WebSockets;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using MongoDB.Driver;
 using PrdAgent.Infrastructure.Database;
 using PrdAgent.Core.Models;
@@ -64,26 +63,6 @@ public sealed class CdsFilmRenderer(IConfiguration config, ILogger<CdsFilmRender
         return await job.Done.Task;
     }
 
-    internal static FilmStorageReceipt ReadReceipt(JsonElement row, string trace, string version)
-    {
-        // 服务端再次限定格式，不落原始请求、签名、对象地址和文件内容。
-        string? Safe(string name, string pattern)
-        {
-            if (!row.TryGetProperty(name, out var field) || field.ValueKind != JsonValueKind.String) return null;
-            var text = field.GetString()!;
-            return text.Length <= 160 && Regex.IsMatch(text, @"\A" + pattern + @"\z") ? text : null;
-        }
-        int? Number(string name, int min, int max) => row.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number
-            && v.TryGetInt32(out var value) && value >= min && value <= max ? value : null;
-        var reason = Safe("reason", @"[\p{L}\d ,.!'-]+");
-        if (reason != null && Regex.IsMatch(reason, @"(?i)credential|secret|token|[a-z0-9]{24}")) reason = null;
-        var resource = Safe("resource", "(?:frames|audio|poster|mp4|cover)") ?? throw new InvalidDataException();
-        return new(trace, version, DateTime.UtcNow, resource, resource is "mp4" or "cover" ? "PUT" : "GET",
-            Number("status", 100, 599), Safe("requestId", "[-a-zA-Z0-9_+/]{1,100}={0,2}"), Safe("code", "[a-zA-Z][a-zA-Z0-9._-]{0,63}"),
-            reason, Number("bytes", 0, int.MaxValue), Safe("type", @"[a-z0-9.+-]+/[a-z0-9.+-]+"),
-            Number("elapsed", 0, 3600000) ?? 0, Safe("outcome", "[a-z_]{1,24}") ?? "invalid");
-    }
-
     private async Task RecordAsync(Job job, FilmStorageReceipt receipt)
     {
         if (db == null) return;
@@ -94,20 +73,22 @@ public sealed class CdsFilmRenderer(IConfiguration config, ILogger<CdsFilmRender
         if (update.MatchedCount != 1) throw new IOException("存储回执未关联到任务");
     }
 
-    private async Task VerifyAsync(FilmWrite write, Job? job, CancellationToken ct)
+    private Task ProbeReceiptAsync(FilmStorageReceipt receipt) => db == null
+        ? Task.CompletedTask : FilmStorageAudit.SaveAsync(db.ApiRequestLogs, receipt);
+
+    private async Task VerifyAsync(FilmWrite write, Job? job, CancellationToken ct, string? probeTrace = null)
     {
         var start = _clock.GetTimestamp();
         var head = await _cos!.InspectWriteAsync(write, ct);
-        if (job != null)
+        var row = JsonSerializer.SerializeToElement(new
         {
-            var row = JsonSerializer.SerializeToElement(new
-            {
-                resource = job.CoverScene == null ? "mp4" : "cover", status = head.Status, requestId = head.RequestId,
-                code = head.Code, reason = head.Reason, bytes = head.Bytes, type = head.Type, outcome = head.Outcome,
-                elapsed = (int)_clock.GetElapsedTime(start).TotalMilliseconds,
-            });
-            await RecordAsync(job, ReadReceipt(row, job.Trace, job.Version) with { Method = "HEAD" });
-        }
+            resource = job == null ? "probe" : job.CoverScene == null ? "mp4" : "cover",
+            status = head.Status, requestId = head.RequestId, code = head.Code, reason = head.Reason,
+            bytes = head.Bytes, type = head.Type, outcome = head.Outcome, elapsed = (int)_clock.GetElapsedTime(start).TotalMilliseconds,
+        });
+        var receipt = FilmStorageAudit.ReadReceipt(row, job?.Trace ?? probeTrace!, job?.Version ?? "control") with { Method = "HEAD" };
+        if (job != null) await RecordAsync(job, receipt);
+        else await ProbeReceiptAsync(receipt);
         ct.ThrowIfCancellationRequested();
         if (!head.Verified) throw new InvalidDataException("对象存储核验未通过");
     }
@@ -129,12 +110,26 @@ public sealed class CdsFilmRenderer(IConfiguration config, ILogger<CdsFilmRender
         try
         {
             await SendControlAsync(socket, new { kind = "probe", write = probe, read = _cos.SignProbe(probe) }, limit.Token);
-            var buffer = new byte[256];
-            var reply = await socket.ReceiveAsync(buffer.AsMemory(), limit.Token);
-            if (reply.MessageType != WebSocketMessageType.Text || !reply.EndOfMessage
-                || Encoding.UTF8.GetString(buffer, 0, reply.Count) != "verified:" + sha)
-                throw new IOException("渲染器读写自检未通过");
-            await VerifyAsync(probe, null, limit.Token);
+            var buffer = new byte[2048];
+            var verified = false;
+            foreach (var method in new[] { "PUT", "GET", "done" })
+            {
+                var reply = await socket.ReceiveAsync(buffer.AsMemory(), limit.Token);
+                if (reply.MessageType != WebSocketMessageType.Text || !reply.EndOfMessage) break;
+                if (method == "done")
+                {
+                    verified = Encoding.UTF8.GetString(buffer, 0, reply.Count) == "verified:" + sha;
+                    break;
+                }
+                using var message = JsonDocument.Parse(buffer.AsMemory(0, reply.Count));
+                var row = message.RootElement;
+                var receipt = FilmStorageAudit.ReadReceipt(row, sha, "control") with { Method = method };
+                if (receipt.Resource != "probe" || row.GetProperty("method").GetString() != method) break;
+                await ProbeReceiptAsync(receipt);
+                if (receipt.Status != 200 || receipt.Outcome != "complete") break;
+            }
+            if (!verified) throw new IOException("渲染器读写自检未通过");
+            await VerifyAsync(probe, null, limit.Token, sha);
         }
         finally
         {
@@ -220,7 +215,8 @@ public sealed class CdsFilmRenderer(IConfiguration config, ILogger<CdsFilmRender
                 }
                 if (kind == "receipt")
                 {
-                    var receipt = ReadReceipt(root, job.Trace, job.Version);
+                    var receipt = FilmStorageAudit.ReadReceipt(root, job.Trace, job.Version);
+                    if (receipt.Resource is "probe" or "copy") throw new InvalidDataException("任务存储回执类型错误");
                     if (!receipts.Add(receipt.Resource)) throw new InvalidDataException("重复的存储回执");
                     await RecordAsync(job, receipt);
                 }

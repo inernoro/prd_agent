@@ -1,4 +1,7 @@
 using System.Globalization;
+using System.Text.Json;
+using MongoDB.Driver;
+using PrdAgent.Core.Models;
 using COSXML.CosException;
 using System.Security.Cryptography;
 using System.Text;
@@ -53,8 +56,89 @@ public static class FilmPosters
     }
 }
 
+// 影片读写记录随任务保存。复制和配对并不属于某次创作，使用现有出站请求日志。
+public static class FilmStorageAudit
+{
+    public static FilmStorageReceipt ReadReceipt(JsonElement row, string trace, string version)
+    {
+        // 服务端再次限定格式，不落原始请求、签名、对象地址和文件内容。
+        string? Safe(string name, string pattern)
+        {
+            if (!row.TryGetProperty(name, out var field) || field.ValueKind != JsonValueKind.String) return null;
+            var text = field.GetString()!;
+            return text.Length <= 160 && Regex.IsMatch(text, @"\A" + pattern + @"\z") ? text : null;
+        }
+        int? Number(string name, int min, int max) => row.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number
+            && v.TryGetInt32(out var value) && value >= min && value <= max ? value : null;
+        var reason = Safe("reason", @"[\p{L}\d ,.!'-]+");
+        if (reason != null && Regex.IsMatch(reason, @"(?i)credential|secret|token|[a-z0-9]{24}")) reason = null;
+        var resource = Safe("resource", "(?:frames|audio|poster|mp4|cover|probe|copy)") ?? throw new InvalidDataException();
+        return new(trace, version, DateTime.UtcNow, resource, resource is "mp4" or "cover" ? "PUT" : "GET",
+            Number("status", 100, 599), Safe("requestId", "[-a-zA-Z0-9_+/]{1,100}={0,2}"), Safe("code", "[a-zA-Z][a-zA-Z0-9._-]{0,63}"),
+            reason, Number("bytes", 0, int.MaxValue), Safe("type", @"[a-z0-9.+-]+/[a-z0-9.+-]+"),
+            Number("elapsed", 0, 3600000) ?? 0, Safe("outcome", "[a-z_]{1,24}") ?? "invalid");
+    }
+
+    public static async Task SaveAsync(IMongoCollection<ApiRequestLog> logs, FilmStorageReceipt receipt,
+        string? source = null, string? destination = null)
+    {
+        var ok = receipt.Outcome is "complete" or "verified";
+        var id = Guid.NewGuid().ToString("N");
+        var log = new ApiRequestLog
+        {
+            Id = id, RequestId = receipt.Trace, AppName = "quick-creation", AppId = "quick-creation",
+            ClientType = "server", Direction = "outbound", UserId = "system", Method = receipt.Method,
+            Path = "/film/" + receipt.Resource, TargetHost = "tencent-cos", ApiSummary = "film." + receipt.Resource,
+            StartedAt = receipt.At.AddMilliseconds(-receipt.ElapsedMs), EndedAt = receipt.At, DurationMs = receipt.ElapsedMs,
+            StatusCode = receipt.Status ?? 0, Status = ok ? "completed" : receipt.Outcome == "timeout" ? "timeout" : "failed",
+            ErrorCode = ok ? null : receipt.Code ?? receipt.Outcome, ResponseContentType = receipt.Type,
+            ResponseBody = JsonSerializer.Serialize(new
+            {
+                provider = "tencent-cos", source, destination, receipt, received = receipt.Status.HasValue,
+                instance = Environment.MachineName, build = typeof(FilmStorageAudit).Assembly.GetName().Version?.ToString(),
+                bodyOmitted = "metadata only", evidenceLimit = 160, recovery = ok ? "proceed" : "reject",
+            }),
+        };
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await logs.InsertOneAsync(log, cancellationToken: deadline.Token);
+    }
+}
+
 public sealed partial class TencentCosStorage : IFilmRenderStorage
 {
+    public IMongoCollection<ApiRequestLog>? FilmAudit { private get; init; }
+
+    private async Task ControlCallAsync(string trace, Func<COSXML.Model.CosResult> send,
+        CancellationToken ct, string? source = null, string? destination = null)
+    {
+        var logs = FilmAudit ?? throw new InvalidOperationException("缺少影片存储审计配置");
+        var copy = destination != null;
+        var start = System.Diagnostics.Stopwatch.StartNew();
+        COSXML.Model.CosResult? result = null;
+        Exception? failure = null;
+        try { result = await Task.Run(send, ct); }
+        catch (Exception error) { failure = error; }
+        var server = failure as CosServerException;
+        string? Header(string name) => result?.responseHeaders?.FirstOrDefault(h =>
+            string.Equals(h.Key, name, StringComparison.OrdinalIgnoreCase)).Value?.FirstOrDefault();
+        var status = result?.httpCode ?? server?.statusCode;
+        var matched = copy ? status == 200 && result is CopyObjectResult copied && !string.IsNullOrWhiteSpace(copied.copyObject?.eTag)
+            : status is (>= 200 and < 300) or 404;
+        var outcome = matched ? "complete" : status == 200 ? "missing_etag" : server != null || result != null ? "rejected"
+            : ct.IsCancellationRequested ? "cancelled" : failure is TimeoutException or OperationCanceledException ? "timeout" : "no_response";
+        var row = JsonSerializer.SerializeToElement(new
+        {
+            resource = copy ? "copy" : "probe", status, outcome, elapsed = (int)start.ElapsedMilliseconds,
+            requestId = server?.requestId ?? Header("x-cos-request-id"), type = Header("Content-Type")?.Split(';')[0],
+            code = server?.errorCode ?? failure?.GetType().Name, reason = server?.errorMessage ?? server?.statusMessage ?? result?.httpMessage,
+            bytes = int.TryParse(Header("Content-Length"), out var size) ? (int?)size : null,
+        });
+        var receipt = FilmStorageAudit.ReadReceipt(row, trace, "control") with { Method = copy ? "PUT" : "DELETE" };
+        await FilmStorageAudit.SaveAsync(logs, receipt, source, destination);
+        ct.ThrowIfCancellationRequested();
+        if (!matched) throw new IOException(copy ? "封面复制未成功" : "渲染自检清理失败");
+    }
+
     private string CoverKey(string? siteId, string reference)
     {
         if (!Guid.TryParseExact(siteId, "N", out _) || !reference.StartsWith(FilmPosters.Prefix, StringComparison.Ordinal)
@@ -75,9 +159,7 @@ public sealed partial class TencentCosStorage : IFilmRenderStorage
         var request = new CopyObjectRequest(_bucket, target);
         request.SetCopySource(new COSXML.Model.Tag.CopySourceStruct(_bucket[(prefix+1)..], _bucket[..prefix], _region, source));
         request.SetCosACL("private");
-        var result = await Task.Run(() => _cos.CopyObject(request), ct);
-        _logger.LogInformation("影片封面云端复制 site={Site} status={Status}", siteId, result.httpCode);
-        if (result.httpCode != 200) throw new IOException("封面复制未成功");
+        await ControlCallAsync(Guid.NewGuid().ToString("N"), () => _cos.CopyObject(request), ct, fromSite, siteId);
         return copy;
     }
 
@@ -135,8 +217,7 @@ public sealed partial class TencentCosStorage : IFilmRenderStorage
     public async Task RemoveProbeAsync(FilmWrite probe, CancellationToken ct)
     {
         var request = new DeleteObjectRequest(_bucket, ProbeKey(probe));
-        var result = await Task.Run(() => _cos.DeleteObject(request), ct);
-        if (result.httpCode is not (>= 200 and < 300) and not 404) throw new IOException("渲染自检清理失败");
+        await ControlCallAsync(probe.Headers["x-cos-meta-sha256"], () => _cos.DeleteObject(request), ct);
     }
 
     public async Task<FilmHead> InspectWriteAsync(FilmWrite write, CancellationToken ct)

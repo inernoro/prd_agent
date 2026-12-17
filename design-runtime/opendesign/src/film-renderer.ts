@@ -142,13 +142,13 @@ export function captureTimes(film: { scenes: { durationSec: number }[]; openingC
   return times;
 }
 
-async function probe(write: Write, read: string, nonce: Buffer, signal: AbortSignal) {
+async function probe(write: Write, read: string, nonce: Buffer, signal: AbortSignal, audit: Audit) {
   const sample = createHash('sha256').update(nonce).digest();
   const hash = createHash('sha256').update(sample).digest('hex');
   const md5 = createHash('md5').update(sample).digest('hex');
   const type = 'application/octet-stream';
-  await putObject(write, new Blob([new Uint8Array(sample)], { type }), hash, md5, signal);
-  const saved = await readObject(read, sample.length, type, signal);
+  await putObject(write, new Blob([new Uint8Array(sample)], { type }), hash, md5, signal, audit);
+  const saved = await readObject(read, sample.length, type, signal, audit);
   if (!sample.equals(saved)) throw Error('Readback mismatch');
   return 'verified:' + hash;
 }
@@ -180,7 +180,9 @@ export async function serveOne(url: string, key: string, isolation: ExportIsolat
       const message = JSON.parse(data);
       if (state === 'probe' && message.kind === 'probe') {
         state = 'verifying';
-        void probe(message.write, message.read, challenge, controller.signal).then(result => {
+        void probe(message.write, message.read, challenge, controller.signal, receipt => {
+          if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ resource: 'probe', ...receipt }));
+        }).then(result => {
           state = 'verified';
           socket.send(result);
         }).catch(cancel);

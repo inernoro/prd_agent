@@ -46,7 +46,7 @@ public sealed class CdsFilmRendererTests
     [Fact]
     public void StorageReceiptBindsToTheServerJobAndDropsPrivateDetails()
     {
-        var receipt = CdsFilmRenderer.ReadReceipt(JsonSerializer.SerializeToElement(new {
+        var receipt = FilmStorageAudit.ReadReceipt(JsonSerializer.SerializeToElement(new {
             trace = "worker", resource = "audio", code = "AccessDenied", status = 403, reason = "Access Denied.",
             requestId = "cmVxdWVzdC0xMg==", outcome = "rejected", url = "https://private?signature=example",
         }), "job", "hash");
@@ -56,7 +56,7 @@ public sealed class CdsFilmRendererTests
         Assert.Equal("Access Denied.", receipt.Reason);
         Assert.Equal(403, receipt.Status);
         Assert.DoesNotContain("private", JsonSerializer.Serialize(receipt));
-        var failed = CdsFilmRenderer.ReadReceipt(JsonSerializer.SerializeToElement(new {
+        var failed = FilmStorageAudit.ReadReceipt(JsonSerializer.SerializeToElement(new {
             resource = "mp4", outcome = "no_response", reason = "https://host?signature=secret", code = "q-key=x",
         }), "other", "hash");
         Assert.Null(failed.Code);
@@ -70,6 +70,7 @@ public sealed class CdsFilmRendererTests
     [InlineData("cover")]
     [InlineData("bad-head")]
     [InlineData("bad-probe")]
+    [InlineData("failed-probe-read")]
     [InlineData("standby")]
     [InlineData("cancel")]
     [InlineData("binary")]
@@ -134,6 +135,16 @@ public sealed class CdsFilmRendererTests
         Assert.False(gateway.Dispatching);
         Assert.Equal(scenario != "standby", gateway.Enabled);
         Assert.Equal(409, (await gateway.RenderAsync(new DesignArtifactRun(), null, null, ct)).Status);
+        await Send("""{"resource":"probe","method":"PUT","outcome":"complete","status":200}""");
+        if (scenario == "failed-probe-read")
+        {
+            await Send("""{"resource":"probe","method":"GET","outcome":"rejected","status":403}""");
+            Assert.Equal(WebSocketMessageType.Close, (await peer.ReceiveAsync(buffer.AsMemory(), ct)).MessageType);
+            Assert.False(gateway.Dispatching);
+            cos.Verify(s => s.RemoveProbeAsync(probe, It.IsAny<CancellationToken>()), Times.Once);
+            return;
+        }
+        await Send("""{"resource":"probe","method":"GET","outcome":"complete","status":200}""");
         await Send("verified:" + (scenario == "bad-probe" ? "wrong" : digest));
         if (scenario == "bad-probe")
         {
