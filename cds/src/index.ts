@@ -175,7 +175,7 @@ import { startRotationRecoveryArtifactCleanup } from './services/infra-local-rec
 (globalThis as unknown as { __CDS_PROCESS_STARTED_AT?: string }).__CDS_PROCESS_STARTED_AT = new Date().toISOString();
 import type { ServerEventLogSink, ServerEventSeverity } from './services/server-event-log-store.js';
 import { DockerEventMonitor } from './services/container-diagnostics.js';
-import { healPreviewService, inspectOwnedRuntime, observeRuntime, safeExit, intentionalStop } from './services/preview-healing.js';
+import { beginRuntimeScan, healPreviewService, inspectOwnedRuntime, safeExit, intentionalStop } from './services/preview-healing.js';
 import { applyDockerStop, saveBranchStop } from './services/docker-lifecycle-state.js';
 import { SystemLogMonitor } from './services/system-log-monitor.js';
 import {
@@ -4221,6 +4221,7 @@ janitorService.setRemoveFn(async id => {
 
     // ── Discover and reconcile app containers ──
     const appReconcileStartedAt = performance.now();
+    const observeRuntime = beginRuntimeScan();
     const appDiscovery = await containerService.discoverAppContainersWithStatus().catch(() => undefined);
     if (!appDiscovery?.ok) unavailable('app');
     const appContainers = appDiscovery?.containers ?? new Map<string, never>();
@@ -4594,6 +4595,8 @@ janitorService.setRemoveFn(async id => {
   async function runAutoRestartTick(): Promise<void> {
     if (autoInventoryBusy) return;
     autoInventoryBusy = true;
+    const observeRuntime = beginRuntimeScan();
+    const observationOnly = autoRestartBusy;
     let discovery: Awaited<ReturnType<ContainerService['discoverAppContainersWithStatus']>>;
     try {
       discovery = await containerService.discoverAppContainersWithStatus()
@@ -4610,7 +4613,7 @@ janitorService.setRemoveFn(async id => {
     } finally {
       autoInventoryBusy = false;
     }
-    if (autoRestartBusy) return;
+    if (observationOnly || autoRestartBusy) return;
     autoRestartBusy = true;
     try { await repairAfterInventory(discovery); }
     finally { autoRestartBusy = false; }

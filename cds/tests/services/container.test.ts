@@ -1,4 +1,4 @@
-import { healPreviewService, inspectOwnedRuntime, observeRuntime, previewRuntime } from '../../src/services/preview-healing.js';
+import { beginRuntimeScan, healPreviewService, inspectOwnedRuntime, previewRuntime } from '../../src/services/preview-healing.js';
 import { saveBranchStop } from '../../src/services/docker-lifecycle-state.js';
 import { isRemoteExecutorOwned } from '../../src/services/executor-ownership.js';
 import { mergeBranchProfiles } from '../../src/services/branch-extra-services.js';
@@ -1327,7 +1327,7 @@ describe('ContainerService', () => {
       const heal = vi.fn(() => held);
       const tick = createTick({
         config: { mode: 'scheduler' }, shutdownInProgress: false, isSelfUpdateDraining: () => false, isRemoteExecutorOwned,
-        computeCdsInstanceId: () => 'instance', observeRuntime, healPreviewService: heal, resolveEffectiveProfile,
+        computeCdsInstanceId: () => 'instance', beginRuntimeScan, healPreviewService: heal, resolveEffectiveProfile,
         stateService: { getAllBranches: () => branches, getBranch: (id: string) => branches.find(b => b.id === id),
           getProject: () => ({}), getEffectiveProfilesForBranch: () => [{ id: 'api' }], getInfraServices: () => [] },
         branchOperationCoordinator: { getActiveOperations: () => [] }, completeBackgroundBranchOperation() {},
@@ -1359,7 +1359,7 @@ describe('ContainerService', () => {
         : start(command);
       const save = vi.fn();
       const deps = {
-        config: { mode: 'scheduler' }, isRemoteExecutorOwned, saveBranchStop, healPreviewService, observeRuntime, inspectOwnedRuntime, resolveEffectiveProfile,
+        config: { mode: 'scheduler' }, isRemoteExecutorOwned, saveBranchStop, healPreviewService, beginRuntimeScan, inspectOwnedRuntime, resolveEffectiveProfile,
         computeCdsInstanceId: () => 'instance', nowIso: () => new Date(now).toISOString(), shutdownInProgress: false, isSelfUpdateDraining: () => false,
         branchEvents: { emitEvent: vi.fn() }, branchOperationCoordinator: { getActiveOperations: () => [] },
         reconcileBranchStatusFromServices: vi.fn(), restartAttempts: new Map(), lastSuccessfulStartMs: new Map(), SOFT_FAIL_WINDOW_MS: 60_000,

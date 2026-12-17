@@ -20,13 +20,21 @@ export interface HealingPorts {
 
 // Only facts from this controller's local inventory. No outage can change
 // desired state, and an observation cannot outlive a replacement runtime.
-type Observation = { id: string; state: 'unknown' | 'missing' | 'down' | 'up'; at: number };
+type Observation = { id: string; state: 'unknown' | 'missing' | 'down' | 'up'; at: number; order: number };
 const observed = new WeakMap<ServiceState, Observation>();
-export function observeRuntime(svc: ServiceState, ok: boolean, found?: ObservedContainer) {
+let observationOrder = 0;
+// Reserve the order before awaiting Docker. A successful readiness check may
+// publish a newer fact while this scan is still waiting for its response.
+export function beginRuntimeScan() {
+  const order = ++observationOrder;
+  return (svc: ServiceState, ok: boolean, found?: ObservedContainer) => observeRuntime(svc, ok, found, order);
+}
+export function observeRuntime(svc: ServiceState, ok: boolean, found?: ObservedContainer, order = ++observationOrder) {
   if (!svc.containerId || svc.staticWeb || svc.runtimeKind === 'static') return;
+  if ((observed.get(svc)?.order ?? 0) > order) return;
   const state = !ok ? 'unknown' : !found ? 'missing' : found.containerId !== svc.containerId
     || found.containerName !== svc.containerName ? 'unknown' : found.running ? 'up' : 'down';
-  observed.set(svc, { id: svc.containerId, state, at: Date.now() });
+  observed.set(svc, { id: svc.containerId, state, at: Date.now(), order });
 }
 
 export function previewRuntime(branch: BranchEntry, paused: boolean) {

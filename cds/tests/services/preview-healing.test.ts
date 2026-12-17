@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { BranchOperationCoordinator } from '../../src/services/branch-operation-coordinator.js';
 import { applyDockerStop } from '../../src/services/docker-lifecycle-state.js';
-import { canRetryPreview, healPreviewService, inspectOwnedRuntime, observeRuntime, previewRuntime,
+import { beginRuntimeScan, canRetryPreview, healPreviewService, inspectOwnedRuntime, observeRuntime, previewRuntime,
   type HealingPorts, type ObservedContainer } from '../../src/services/preview-healing.js';
 import type { BranchEntry, DeploymentRun, ServiceState } from '../../src/types.js';
 
@@ -29,6 +29,21 @@ function setup() {
 }
 
 describe('恢复只操作原预览，不创建部署', () => {
+  it('恢复期间发起的旧盘点迟到，不覆盖新就绪结果，后续新故障仍生效', async () => {
+    const t = setup();
+    const down = { ...t.record };
+    let stale!: ReturnType<typeof beginRuntimeScan>;
+    t.io.ready = async () => { stale = beginRuntimeScan(); return true; };
+    await t.tick();
+    stale(t.svc, true, down);
+    stale(t.svc, true);
+    stale(t.svc, false);
+    expect(previewRuntime(t.branch, false)).toBeUndefined();
+    beginRuntimeScan()(t.svc, true, down);
+    expect(previewRuntime(t.branch, false)).toBe('down');
+    expect(t.start).toHaveBeenCalledTimes(1);
+  });
+
   it('两路并发只有一方获得租约，持久化先于启动，探测通过才发布', async () => {
     const t = setup();
     t.io.ready = async () => {
