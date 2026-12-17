@@ -86,6 +86,9 @@ internal static class QuickCreationBrowserPlayback
 
     internal static string CaptureShell(string? cover, bool useSelectedCover) => PlayerShell(cover, true, useSelectedCover, false);
 
+    internal static string DirectShell(string? cover, bool selected, bool suppressCaptions)
+        => PlayerShell(cover, false, selected, suppressCaptions);
+
     private static string PlayerShell(string? cover, bool captureOnly, bool useSelectedCover, bool suppressCaptionOverlay)
     {
         var coverAttribute = cover?.StartsWith("data:image/webp;base64,", StringComparison.Ordinal) == true
@@ -375,7 +378,7 @@ internal static class QuickCreationBrowserPlayback
         const selectedCoverReady=useSelectedCover&&cover.hasAttribute('src')
           ?cover.decode().then(()=>true,()=>false):Promise.resolve(false);
         if(!captureOnly){
-          const aac=audio.canPlayType('audio/mp4; codecs="mp4a.40.2"');
+          const aac=film.aac&&(!film.opus||audio.canPlayType('audio/mp4; codecs="mp4a.40.2"'));
           audio.src=aac?'data:audio/mp4;base64,'+film.aac:'data:audio/webm;base64,'+film.opus;
         }
         const captionSource=film.captionSource ?? (__MAP_SUPPRESS_CAPTION_OVERLAY__ || film.defaultCaptions===false ? 'embedded' : 'overlay');

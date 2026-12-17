@@ -164,11 +164,16 @@ export function isAgentAuthoredBoard(
 export function isBoardOwnedByActor(
   board: Pick<DesignBoardEntry, 'author' | 'ownerId'>,
   actorId?: string,
+  ownerUserId?: string,
 ): boolean {
-  if (!actorId) return false;
+  const cleanActor = actorId?.trim();
+  const cleanOwnerUser = ownerUserId?.trim();
+  if (!cleanActor && !cleanOwnerUser) return false;
   const assignedOwner = board.ownerId?.trim();
-  if (assignedOwner && assignedOwner === actorId) return true;
-  return board.author.id === actorId;
+  if (assignedOwner && (assignedOwner === cleanActor || (cleanOwnerUser && assignedOwner === cleanOwnerUser))) {
+    return true;
+  }
+  return Boolean(cleanActor && board.author.id === cleanActor);
 }
 
 export function isBoardVisibleInActorList(
@@ -176,20 +181,20 @@ export function isBoardVisibleInActorList(
     DesignBoardEntry,
     'author' | 'ownerId' | 'visibility' | 'referencedByDesignId' | 'referencedByDesignIds' | 'promotedDesignKey'
   >,
-  actor: { id?: string; kind?: 'human' | 'agent'; steward?: boolean },
+  actor: { id?: string; ownerUserId?: string; kind?: 'human' | 'agent'; steward?: boolean },
 ): boolean {
   if (effectiveBoardVisibility(board) === 'team') return true;
-  if (isBoardOwnedByActor(board, actor.id)) return true;
+  if (isBoardOwnedByActor(board, actor.id, actor.ownerUserId)) return true;
   if (Boolean(actor.steward) && isAgentAuthoredBoard(board)) return true;
   return false;
 }
 
 export function canActorManageBoardOwnership(
   board: Pick<DesignBoardEntry, 'author' | 'ownerId'>,
-  actor: { id?: string; steward?: boolean; permissions?: readonly string[] },
+  actor: { id?: string; ownerUserId?: string; steward?: boolean; permissions?: readonly string[] },
 ): boolean {
   if (!actor?.permissions?.includes('read')) return false;
-  return Boolean(actor.steward) || isBoardOwnedByActor(board, actor.id) || isAgentAuthoredBoard(board);
+  return Boolean(actor.steward) || isBoardOwnedByActor(board, actor.id, actor.ownerUserId) || isAgentAuthoredBoard(board);
 }
 
 export function canActorMutateBoard(
@@ -197,12 +202,12 @@ export function canActorMutateBoard(
     DesignBoardEntry,
     'author' | 'ownerId' | 'visibility' | 'referencedByDesignId' | 'referencedByDesignIds' | 'promotedDesignKey'
   >,
-  actor: { id?: string; steward?: boolean; permissions?: readonly string[] },
+  actor: { id?: string; ownerUserId?: string; steward?: boolean; permissions?: readonly string[] },
 ): boolean {
   if (!actor?.permissions?.includes('read')) return false;
   return (
     Boolean(actor.steward) ||
-    isBoardOwnedByActor(board, actor.id) ||
+    isBoardOwnedByActor(board, actor.id, actor.ownerUserId) ||
     effectiveBoardVisibility(board) === 'team' ||
     isAgentAuthoredBoard(board)
   );
@@ -213,12 +218,12 @@ export function canActorShareBoard(
     DesignBoardEntry,
     'author' | 'ownerId' | 'visibility' | 'referencedByDesignId' | 'referencedByDesignIds' | 'promotedDesignKey'
   >,
-  actor: { id?: string; steward?: boolean; permissions?: readonly string[] },
+  actor: { id?: string; ownerUserId?: string; steward?: boolean; permissions?: readonly string[] },
 ): boolean {
   if (!canActorMutateBoard(board, actor)) return false;
   return (
     Boolean(actor.steward) ||
-    isBoardOwnedByActor(board, actor.id) ||
+    isBoardOwnedByActor(board, actor.id, actor.ownerUserId) ||
     Boolean(actor.permissions?.includes('write'))
   );
 }
@@ -2092,13 +2097,20 @@ export function renderBoardReviewDocumentHtml(
         const linked = notes.find(n => n.linkedFrameId === frame.id);
         const isWinner = board.winnerFrameId === frame.id;
         const srcDocAttr = escapeHtmlAttr(resolveBoardFrameSrcDoc(frame));
+        const rawW = Math.max(1, Math.round(frame.width));
+        const rawH = Math.max(1, Math.round(frame.height));
+        const maxStageW = 940;
+        const maxStageH = linked ? 410 : 510;
+        const pdfZoom = Number(Math.min(1, maxStageW / rawW, maxStageH / rawH).toFixed(4));
+        const scaledW = Math.max(1, Math.round(rawW * pdfZoom));
+        const scaledH = Math.max(1, Math.round(rawH * pdfZoom));
         return `<section class="pdf-page">
           <header class="pdf-head">
             <div>
               <div class="eyebrow">${escapeHtmlAttr(board.id)} · ${escapeHtmlAttr(board.title)} · 第 ${index + 1}/${frames.length} 页</div>
               <h1>${escapeHtmlAttr(frame.code)} · ${escapeHtmlAttr(frame.title)} ${isWinner ? '<span class="win">已拍板胜出方案</span>' : ''}</h1>
             </div>
-            <div class="meta">${Math.round(frame.width)}×${Math.round(frame.height)} · ${escapeHtmlAttr(frame.file)}${frame.votes?.length ? ` · 赞同 ${frame.votes.length}` : ''}</div>
+            <div class="meta">${rawW}×${rawH} · ${escapeHtmlAttr(frame.file)}${frame.votes?.length ? ` · 赞同 ${frame.votes.length}` : ''}</div>
           </header>
           ${
             linked
@@ -2112,7 +2124,9 @@ export function renderBoardReviewDocumentHtml(
               : ''
           }
           <div class="frame-stage">
-            <iframe sandbox="allow-scripts" referrerpolicy="no-referrer" srcdoc="${srcDocAttr}" style="width:${Math.round(frame.width)}px;height:${Math.round(frame.height)}px;border-radius:16px;border:1px solid rgba(15,23,42,0.18);background:#111319;"></iframe>
+            <div style="width:${scaledW}px;height:${scaledH}px;position:relative;overflow:hidden;border-radius:14px;">
+              <iframe sandbox="allow-scripts" referrerpolicy="no-referrer" srcdoc="${srcDocAttr}" style="width:${rawW}px;height:${rawH}px;border-radius:16px;border:1px solid rgba(15,23,42,0.18);background:#111319;display:block;transform:scale(${pdfZoom});transform-origin:0 0;"></iframe>
+            </div>
           </div>
         </section>`;
       })
@@ -2126,15 +2140,15 @@ export function renderBoardReviewDocumentHtml(
         @page{size:A4 landscape;margin:12mm}
         *{box-sizing:border-box}
         body{margin:0;background:#ffffff;color:#0f172a;font-family:Inter,-apple-system,'PingFang SC','Microsoft YaHei',sans-serif}
-        .pdf-page{page-break-after:always;padding:16px 20px;display:flex;flex-direction:column;gap:12px;min-height:94vh}
-        .pdf-page:last-child{page-break-after:auto}
-        .pdf-head{display:flex;justify-content:space-between;align-items:flex-end;border-bottom:1px solid #e2e8f0;padding-bottom:10px}
-        .eyebrow{font-size:11.5px;color:#57534e;font-weight:600}
-        h1{margin:4px 0 0;font-size:18px;display:flex;align-items:center;gap:8px}
-        .win{padding:2px 8px;border-radius:6px;background:#f4f2ec;border:1px solid #d6d3cd;color:#1c1917;font-size:11px}
-        .meta{font-size:12px;color:#57534e;font-family:monospace}
-        .note-box{padding:10px 14px;border-radius:10px;background:#faf9f5;border:1px solid #d6d3cd;font-size:12px;line-height:1.5;display:grid;gap:3px}
-        .frame-stage{flex:1;display:flex;align-items:center;justify-content:center;background:#efede7;border-radius:16px;padding:16px}
+        .pdf-page{page-break-after:always;break-after:page;page-break-inside:avoid;break-inside:avoid;padding:12px 16px;display:flex;flex-direction:column;gap:10px;height:184mm;max-height:184mm;overflow:hidden}
+        .pdf-page:last-child{page-break-after:auto;break-after:auto}
+        .pdf-head{flex:none;display:flex;justify-content:space-between;align-items:flex-end;gap:12px;border-bottom:1px solid #e2e8f0;padding-bottom:8px}
+        .eyebrow{font-size:11.5px;color:#57534e;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+        h1{margin:3px 0 0;font-size:17px;line-height:1.25;max-height:44px;overflow:hidden}
+        .win{display:inline-block;vertical-align:middle;padding:2px 8px;border-radius:6px;background:#f4f2ec;border:1px solid #d6d3cd;color:#1c1917;font-size:11px}
+        .meta{flex:none;font-size:12px;color:#57534e;font-family:monospace;white-space:nowrap}
+        .note-box{flex:none;padding:8px 12px;border-radius:10px;background:#faf9f5;border:1px solid #d6d3cd;font-size:11.5px;line-height:1.42;display:grid;gap:2px;max-height:88px;overflow:hidden}
+        .frame-stage{flex:1;min-height:0;overflow:hidden;display:flex;align-items:center;justify-content:center;background:#efede7;border-radius:16px;padding:12px}
       </style></head><body>${pages}</body></html>`,
     };
   }

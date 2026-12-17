@@ -704,6 +704,18 @@ describe('分支详情 B+ 六域工业工作台契约', () => {
     expect(listPage).toContain('setHighlightPulseBranchId(closingId)');
     expect(listPage).toContain('onClose={closeBranchDetail}');
     expect(surfaceCard).toContain('id ? () => findSurfaceCard(id) : null');
-    expect(surfaceCard).toContain("returned.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' })");
+    expect(surfaceCard).toContain('cardRect.bottom <= mainRect.top || cardRect.top >= mainRect.bottom');
+
+    // 4. 间距呼吸感与纯 GPU 空间连续过渡：彻底移除逐帧重排的 transition-[padding]，启用 rail-card-0..11 与 rail-search-bar 合成器过渡及顶栏/置顶托架呼吸间距
+    const surfaceMotion = stripComments(read('lib/surfaceMotion.ts'));
+    expect(listPage).not.toContain('transition-[padding]');
+    expect(listPage).toContain('className="cds-master-rail-search-dock"');
+    expect(listPage).toContain('data-rail-search-morph=""');
+    expect(surfaceCard).toContain('createDetailCardMorph');
+    expect(surfaceMotion).toContain('cds-detail-motion');
+    expect(styles).toContain('.cds-topbar .cds-topbar-center');
+    expect(styles).toContain('.cds-master-rail-search-dock');
+    expect(styles).toContain('view-transition-group(rail-search-bar)');
+    expect(styles).toContain('view-transition-group(rail-card-0)');
   });
 });

@@ -141,14 +141,21 @@ export function DesignSkillsMenu({ linked, dismiss, projectId, onAccess, onOpenT
   linked: boolean; dismiss: () => void; projectId: string; onAccess: () => void; onOpenTutorial?: () => void;
 }) {
   const [open, setOpen] = useState(linked);
-  return <details className="ep-new dw-skills" data-design-panel="cli" open={linked || undefined}
+  const detailsRef = useRef<HTMLDetailsElement>(null);
+  const handleOpenTutorial = onOpenTutorial ? () => {
+    if (detailsRef.current) detailsRef.current.open = false;
+    setOpen(false);
+    if (linked) dismiss();
+    onOpenTutorial();
+  } : undefined;
+  return <details ref={detailsRef} className="ep-new dw-skills" data-design-panel="cli" open={linked || undefined}
     onToggle={event => {
       const visible = event.currentTarget.open;
       setOpen(visible);
       if (!visible && linked) dismiss();
     }}>
-    <summary className="ep-button" data-action="design-skills"><Sparkles />用技能</summary>
-    {(open || linked) && <SkillGuide projectId={projectId} onAccess={onAccess} onOpenTutorial={onOpenTutorial} />}
+    <summary className="ep-button" data-action="design-skills" data-testid="design-skills-trigger"><Sparkles />用技能</summary>
+    {(open || linked) && <SkillGuide projectId={projectId} onAccess={onAccess} onOpenTutorial={handleOpenTutorial} />}
   </details>;
 }
 
@@ -399,10 +406,10 @@ export function DesignDemoOnboardingTutorial({
             <div className="dw-dt-pane dw-dt-pane--card">
               <h4>Agent 在后台自动替你完成的 4 步</h4>
               <ol className="dw-sg-steps">
-                <li><b>1</b>识别属于前端 Demo 探索，自动路由至零申权自由画板轨道</li>
-                <li><b>2</b>调用 <code>cdscli design board frameworks</code> 与 <code>template</code> 拉取项目权威框架与真实企业图标</li>
-                <li><b>3</b>调用 <code>cdscli design board validate --strict</code> 通过 9 道视觉与双主题合规门禁</li>
-                <li><b>4</b>调用 <code>create --empty</code> 与 <code>put-frame</code> 生成个人画板及「定义/做法/代价」便签，返回直达深链</li>
+                <li><b>1</b><span>识别属于前端 Demo 探索，自动路由至零申权自由画板轨道</span></li>
+                <li><b>2</b><span>调用 <code>cdscli design board frameworks</code> 与 <code>template</code> 拉取项目权威框架与真实企业图标</span></li>
+                <li><b>3</b><span>调用 <code>cdscli design board validate --strict</code> 通过 9 道视觉与双主题合规门禁</span></li>
+                <li><b>4</b><span>调用 <code>create --empty</code> 与 <code>put-frame</code> 生成个人画板及「定义/做法/代价」便签，返回直达深链</span></li>
               </ol>
             </div>
           </div>
@@ -485,6 +492,12 @@ export function DesignDemoOnboardingTutorial({
     </>
   );
 
+  const tutorialDialogStyle = {
+    width: '68rem',
+    maxWidth: 'min(68rem, calc(100vw - 2.5rem))',
+    maxHeight: 'min(86dvh, 48rem)',
+  } as const;
+
   if (typeof document === 'undefined') {
     return (
       <div
@@ -492,6 +505,7 @@ export function DesignDemoOnboardingTutorial({
         aria-label="新人全链路教程"
         className="dw-demo-tutorial-dialog ep-dialog"
         data-testid="demo-onboarding-tutorial-dialog"
+        style={tutorialDialogStyle}
       >
         {tutorialInner}
       </div>
@@ -501,8 +515,10 @@ export function DesignDemoOnboardingTutorial({
   return (
     <Dialog open onOpenChange={nextOpen => { if (!nextOpen) onClose(); }}>
       <DialogContent
+        frame
         className="dw-demo-tutorial-dialog ep-dialog"
         data-testid="demo-onboarding-tutorial-dialog"
+        style={tutorialDialogStyle}
       >
         {tutorialInner}
       </DialogContent>

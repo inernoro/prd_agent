@@ -328,6 +328,25 @@ main.cds-main {
   flex-shrink: 0;
 }
 
+.db-board-root--fullscreen .db-canvas-topbar {
+  padding-inline: 8px;
+  gap: 6px;
+}
+
+.db-board-root--fullscreen .db-canvas-topbar .db-float-label {
+  display: none;
+}
+
+.db-board-root--fullscreen .db-canvas-topbar .db-board-select {
+  max-width: 168px !important;
+}
+
+.db-board-root--fullscreen .db-canvas-topbar .db-dock-btn,
+.db-board-root--fullscreen .db-canvas-topbar .db-topbar-back {
+  padding-inline: 7px;
+  font-size: 12px;
+}
+
 .db-embed-shell {
   position: fixed;
   inset: 0;
@@ -1300,6 +1319,23 @@ main.cds-main {
 .db-personal-sec-hint {
   font-size: 12px;
   color: var(--db-sub);
+}
+
+.db-inline-guide-link {
+  display: inline;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--db-sub);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.db-inline-guide-link:hover {
+  color: var(--db-ink);
 }
 
 .db-board-scope-bar {

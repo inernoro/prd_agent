@@ -3515,8 +3515,8 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
         ? main.querySelector<HTMLElement>('[data-testid="master-rail-search-dock"]')
         : null;
       const dockBottom = dock ? dock.getBoundingClientRect().bottom : mainRect.top;
-      const safeTop = Math.max(mainRect.top + 12, dockBottom + 10);
-      const safeBottom = mainRect.bottom - 12;
+      const safeTop = Math.max(mainRect.top + 16, dockBottom + 16);
+      const safeBottom = mainRect.bottom - 14;
       const cardRect = card.getBoundingClientRect();
 
       if (isFollowUpFrame && settledDesiredTop !== null) {
@@ -4866,6 +4866,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
     return (
       <div
         ref={branchSearchRef}
+        data-rail-search-morph=""
         data-keep-drawer-open={isRail ? '' : undefined}
         className="relative w-full"
         onKeyDown={(event) => {
@@ -5135,7 +5136,16 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
             the old left "tracked / remote" two-list panel which the user
             said wasn't useful. Daily flow: focus the input, see all branches,
             type a few characters, click a row OR press Enter to preview. */}
-        <div key={projectId} className={masterRailOpen ? 'cds-branch-master-rail transition-[padding] duration-200' : undefined}>
+        <div key={projectId} className={masterRailOpen ? 'cds-branch-master-rail' : undefined}>
+        {state.status === 'ok' && masterRailOpen ? (
+          <div
+            data-testid="master-rail-search-dock"
+            data-keep-drawer-open
+            className="cds-master-rail-search-dock"
+          >
+            {renderBranchSearchBox('rail')}
+          </div>
+        ) : null}
         {state.status === 'loading' ? <BranchListSkeleton /> : null}
         {state.status === 'unavailable' ? (
           <div className="mt-6 rounded-lg border border-border bg-card p-6" role="status">
@@ -5169,16 +5179,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
         {/* Branch tile grid — keeps cards readable while filling wider screens
             with more columns before falling back to stretched rows. */}
         {state.status === 'ok' ? (
-          <div className={masterRailOpen ? 'mt-2' : 'mt-6'}>
-            {masterRailOpen ? (
-              <div
-                data-testid="master-rail-search-dock"
-                data-keep-drawer-open
-                className="sticky top-0 z-30 -mx-2 mb-3 border-b border-[hsl(var(--hairline))] bg-[hsl(var(--surface-base))]/95 px-2 pb-2.5 pt-2 backdrop-blur-md"
-              >
-                {renderBranchSearchBox('rail')}
-              </div>
-            ) : null}
+          <div className={masterRailOpen ? 'mt-0' : 'mt-6'}>
             {/* 统计、视图和标签共用骨架已预留的工具条，返回数据不会再插入一行挤下卡片。 */}
             {branches.length > 0 || viewPreferencesKey ? (
               /* 一句话汇总（2026-09-29）：先说「所以呢」——几个要处理、几个在动——再把每张卡都
