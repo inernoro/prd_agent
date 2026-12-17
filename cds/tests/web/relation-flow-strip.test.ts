@@ -11,6 +11,7 @@ import path from 'node:path';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { FlowFacts, layoutFlow, RelationFlowStrip, RelationFlowSkeleton } from '../../web/src/components/branch/RelationFlowStrip.js';
+import { RelationCardSkeleton } from '../../web/src/components/branch/RelationCard.js';
 import { formatDeployedAgo, formatUptime } from '../../web/src/components/branch/OverviewPanel.js';
 import { relationHeadline, type RelationPayload } from '../../web/src/components/branch/RelationGraph.js';
 
@@ -389,5 +390,24 @@ describe('抽屉宽度紧凑四泳道与未引用存储折叠（2026-12-15）', 
     expect(card).toContain('onOpenRuntime');
     const drawer = stripComments(fs.readFileSync(path.join(SRC, 'components/BranchDetailDrawer.tsx'), 'utf8'));
     expect(drawer).toMatch(/<RelationCard[\s\S]{0,400}onOpenRuntime=\{\(\)\s*=>\s*setActiveTab\('run'\)\}/);
+  });
+
+  it('关系卡骨架按已知服务数与子域数等高预留，零服务分支保持紧凑单排不额外虚撑高度', () => {
+    const rich = renderToStaticMarkup(createElement(RelationCardSkeleton, {
+      variant: 'row',
+      expectedServiceCount: 6,
+      expectedSubdomainCount: 1,
+    }));
+    expect(rich).toContain('min-height:244px');
+    expect(rich).toContain('w-[min(100%,26rem)]');
+
+    const empty = renderToStaticMarkup(createElement(RelationCardSkeleton, {
+      variant: 'row',
+      expectedServiceCount: 0,
+      expectedSubdomainCount: 0,
+    }));
+    expect(empty).toContain('data-testid="relation-strip-skeleton"');
+    expect(empty).not.toContain('min-height:244px');
+    expect(empty).not.toContain('w-[min(100%,26rem)]');
   });
 });

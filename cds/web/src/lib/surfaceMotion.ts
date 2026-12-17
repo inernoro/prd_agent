@@ -114,6 +114,21 @@ export function runSurfaceMotion(
       transition.skipTransition();
       return;
     }
+    if (detail) {
+      // Side drawer keeps 1:1 native text scale and unrounded rectangular bounds so macOS Retina
+      // compositors animate pure translate3d + opacity without per-frame rounded clip-mask rasterization.
+      const detailFrames = [
+        { transform: 'translate3d(1.5rem, 0px, 0px)', clipPath: 'inset(0px 0px 0px 0px)', opacity: 0, zIndex: 2 },
+        { transform: 'translate3d(0px, 0px, 0px)', clipPath: 'inset(0px 0px 0px 0px)', opacity: 1, zIndex: 2 },
+      ];
+      root.animate(reverse ? [...detailFrames].reverse() : detailFrames, {
+        duration: reverse ? 170 : 210,
+        easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+        fill: 'both',
+        pseudoElement: `::view-transition-${reverse ? 'old' : 'new'}(cds-detail)`,
+      });
+      return;
+    }
     const start = cardWindow(card, { x: area.left, y: area.top, w: area.width, h: area.height });
     if (!start) return;
     // Keep the list and navigation still behind the single moving window.
@@ -125,7 +140,7 @@ export function runSurfaceMotion(
     root.animate(reverse ? frames.reverse() : frames, {
       duration: reverse ? SURFACE_MOTION.cardExit : SURFACE_MOTION.cardEnter,
       easing: SURFACE_MOTION.ease, fill: 'both',
-      pseudoElement: `::view-transition-${reverse ? 'old' : 'new'}(${detail ? 'cds-detail' : 'cds-content'})`,
+      pseudoElement: `::view-transition-${reverse ? 'old' : 'new'}(cds-content)`,
     });
   }).catch(() => undefined);
   void transition.finished.catch(() => undefined).finally(() => {

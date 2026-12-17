@@ -706,16 +706,19 @@ describe('分支详情 B+ 六域工业工作台契约', () => {
     expect(surfaceCard).toContain('id ? () => findSurfaceCard(id) : null');
     expect(surfaceCard).toContain('cardRect.bottom <= mainRect.top || cardRect.top >= mainRect.bottom');
 
-    // 4. 间距呼吸感与纯 GPU 空间连续过渡：彻底移除逐帧重排的 transition-[padding]，启用 rail-card-0..11 与 rail-search-bar 合成器过渡及顶栏/置顶托架呼吸间距
+    // 4. 间距呼吸感、macOS Retina 轻量 1:1 合成器过渡与右侧抽屉种子数据零重排直出：
+    //    保留离屏卡片 content-visibility: auto，禁用逐卡片位图变形与抽屉 scale 缩小放大，并通过 initialBranch 消灭整屏假骨架闪白
     const surfaceMotion = stripComments(read('lib/surfaceMotion.ts'));
     expect(listPage).not.toContain('transition-[padding]');
     expect(listPage).toContain('className="cds-master-rail-search-dock"');
-    expect(listPage).toContain('data-rail-search-morph=""');
-    expect(surfaceCard).toContain('createDetailCardMorph');
+    expect(listPage).toContain('initialBranch={');
+    expect(drawer).toContain('const branch = liveBranch ?? seededBranch');
+    expect(surfaceCard).not.toContain('createDetailCardMorph');
     expect(surfaceMotion).toContain('cds-detail-motion');
+    expect(surfaceMotion).toContain('translate3d(1.5rem, 0px, 0px)');
     expect(styles).toContain('.cds-topbar .cds-topbar-center');
     expect(styles).toContain('.cds-master-rail-search-dock');
-    expect(styles).toContain('view-transition-group(rail-search-bar)');
-    expect(styles).toContain('view-transition-group(rail-card-0)');
+    expect(styles).not.toContain('cds-detail-motion .cds-cv-auto');
+    expect(styles).not.toContain('view-transition-group(rail-card-0)');
   });
 });
