@@ -1,4 +1,5 @@
 using System.Globalization;
+using COSXML.CosException;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -17,12 +18,19 @@ public sealed record FilmWrite(string Url, IReadOnlyDictionary<string, string> H
     public override string ToString() => "FilmWrite";
 }
 
+// 仅供核验和审计，禁止将响应头集合、对象键或 SDK 异常写入任务。
+public sealed record FilmHead(string Outcome, int? Status = null, string? RequestId = null,
+    string? Code = null, string? Reason = null, int? Bytes = null, string? Type = null)
+{
+    public bool Verified => Status == 200 && Outcome == "verified";
+}
+
 public interface IFilmRenderStorage : IDirectFilmStorage
 {
     FilmWrite GrantWrite(FilmOutput output, string? siteId, int size, string sha256, string md5);
     string SignProbe(FilmWrite probe);
     Task RemoveProbeAsync(FilmWrite probe, CancellationToken ct);
-    Task VerifyWriteAsync(FilmWrite write, CancellationToken ct);
+    Task<FilmHead> InspectWriteAsync(FilmWrite write, CancellationToken ct);
     string SignCover(string siteId, string reference);
     Task<string> CopyCoverAsync(string fromSite, string siteId, string reference, CancellationToken ct);
 }
@@ -131,24 +139,51 @@ public sealed partial class TencentCosStorage : IFilmRenderStorage
         if (result.httpCode is not (>= 200 and < 300) and not 404) throw new IOException("渲染自检清理失败");
     }
 
-    public async Task VerifyWriteAsync(FilmWrite write, CancellationToken ct)
+    public async Task<FilmHead> InspectWriteAsync(FilmWrite write, CancellationToken ct)
     {
-        ct.ThrowIfCancellationRequested();
-        var result = await Task.Run(() => _cos.HeadObject(new HeadObjectRequest(_bucket, write.Key)), ct);
-        ct.ThrowIfCancellationRequested();
-        var headers = result.responseHeaders;
-        string? Header(string name) => headers?.FirstOrDefault(h =>
-            string.Equals(h.Key, name, StringComparison.OrdinalIgnoreCase)).Value?.FirstOrDefault();
-        var matches = VerifyMetadata(write, result.httpCode, Header("Content-Length"), Header("Content-Type"),
-            Header("ETag"), Header("x-cos-meta-sha256"));
-        _logger.LogInformation("影片对象核验 sha={Sha} status={Status} request={Request} matched={Matched}",
-            write.Headers["x-cos-meta-sha256"][..12], result.httpCode, Header("x-cos-request-id"), matches);
-        if (!matches) throw new InvalidDataException("对象存储返回的文件信息与渲染结果不一致");
+        try
+        {
+            var result = await Task.Run(() => _cos.HeadObject(new HeadObjectRequest(_bucket, write.Key)), ct);
+            var headers = result.responseHeaders;
+            string? Header(string name) => headers?.FirstOrDefault(h =>
+                string.Equals(h.Key, name, StringComparison.OrdinalIgnoreCase)).Value?.FirstOrDefault();
+            return InspectMetadata(write, result.httpCode, Header("x-cos-request-id"), Header("Content-Length"),
+                Header("Content-Type"), Header("ETag"), Header("x-cos-meta-sha256"));
+        }
+        catch (CosServerException ex)
+        {
+            // 只携带通用错误字段，记录时还会经过与渲染器回执相同的白名单。
+            return new("rejected", ex.statusCode, ex.requestId, ex.errorCode, ex.errorMessage ?? ex.statusMessage);
+        }
+        catch (Exception e) when (e is OperationCanceledException or TimeoutException)
+        {
+            return new(ct.IsCancellationRequested ? "cancelled" : "timeout");
+        }
+        catch (Exception e)
+        {
+            return new("no_response", Code: e.GetType().Name);
+        }
     }
 
     internal static bool VerifyMetadata(FilmWrite write, int status, string? length, string? type, string? etag, string? sha256)
-        => status == 200 && length == write.Headers["content-length"] && type == write.Headers["content-type"]
-            && sha256 == write.Headers["x-cos-meta-sha256"]
-            && string.Equals(etag?.Trim('"'), Convert.ToHexString(Convert.FromBase64String(write.Headers["content-md5"])),
-                StringComparison.OrdinalIgnoreCase);
+        => InspectMetadata(write, status, null, length, type, etag, sha256).Verified;
+
+    internal static FilmHead InspectMetadata(FilmWrite write, int status, string? requestId,
+        string? length, string? type, string? etag, string? sha256)
+    {
+        var failures = new List<string>();
+        void Check(string field, string? actual, string expected, StringComparison comparison = StringComparison.Ordinal)
+        {
+            if (!string.Equals(actual, expected, comparison))
+                failures.Add(field + (actual == null ? " missing" : actual.Length == 0 ? " empty" : " mismatch"));
+        }
+        Check("length", length, write.Headers["content-length"]);
+        Check("type", type, write.Headers["content-type"]);
+        Check("sha256", sha256, write.Headers["x-cos-meta-sha256"]);
+        Check("etag", etag?.Trim('"'), Convert.ToHexString(Convert.FromBase64String(write.Headers["content-md5"])),
+            StringComparison.OrdinalIgnoreCase);
+        return new(status != 200 ? "rejected" : failures.Count == 0 ? "verified" : "mismatch",
+            status, requestId, Reason: failures.Count == 0 ? null : string.Join(", ", failures),
+            Bytes: int.TryParse(length, NumberStyles.None, CultureInfo.InvariantCulture, out var count) ? count : null, Type: type);
+    }
 }

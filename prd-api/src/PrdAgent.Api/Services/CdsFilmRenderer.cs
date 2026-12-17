@@ -84,6 +84,34 @@ public sealed class CdsFilmRenderer(IConfiguration config, ILogger<CdsFilmRender
             Number("elapsed", 0, 3600000) ?? 0, Safe("outcome", "[a-z_]{1,24}") ?? "invalid");
     }
 
+    private async Task RecordAsync(Job job, FilmStorageReceipt receipt)
+    {
+        if (db == null) return;
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var update = await db.DesignArtifactRuns.UpdateOneAsync(run => run.Id == job.Run && run.UserId == job.Owner,
+            Builders<DesignArtifactRun>.Update.PushEach(r => r.BrowserFilmStorageReceipts, new[] { receipt }, slice: -32),
+            cancellationToken: deadline.Token);
+        if (update.MatchedCount != 1) throw new IOException("存储回执未关联到任务");
+    }
+
+    private async Task VerifyAsync(FilmWrite write, Job? job, CancellationToken ct)
+    {
+        var start = _clock.GetTimestamp();
+        var head = await _cos!.InspectWriteAsync(write, ct);
+        if (job != null)
+        {
+            var row = JsonSerializer.SerializeToElement(new
+            {
+                resource = job.CoverScene == null ? "mp4" : "cover", status = head.Status, requestId = head.RequestId,
+                code = head.Code, reason = head.Reason, bytes = head.Bytes, type = head.Type, outcome = head.Outcome,
+                elapsed = (int)_clock.GetElapsedTime(start).TotalMilliseconds,
+            });
+            await RecordAsync(job, ReadReceipt(row, job.Trace, job.Version) with { Method = "HEAD" });
+        }
+        ct.ThrowIfCancellationRequested();
+        if (!head.Verified) throw new InvalidDataException("对象存储核验未通过");
+    }
+
     private static Task SendControlAsync(WebSocket socket, object value, CancellationToken ct)
     {
         var data = JsonSerializer.SerializeToUtf8Bytes(value, QuickCreationBrowserPlayback.CompactJsonOptions);
@@ -106,7 +134,7 @@ public sealed class CdsFilmRenderer(IConfiguration config, ILogger<CdsFilmRender
             if (reply.MessageType != WebSocketMessageType.Text || !reply.EndOfMessage
                 || Encoding.UTF8.GetString(buffer, 0, reply.Count) != "verified:" + sha)
                 throw new IOException("渲染器读写自检未通过");
-            await _cos.VerifyWriteAsync(probe, limit.Token);
+            await VerifyAsync(probe, null, limit.Token);
         }
         finally
         {
@@ -194,13 +222,7 @@ public sealed class CdsFilmRenderer(IConfiguration config, ILogger<CdsFilmRender
                 {
                     var receipt = ReadReceipt(root, job.Trace, job.Version);
                     if (!receipts.Add(receipt.Resource)) throw new InvalidDataException("重复的存储回执");
-                    if (db != null)
-                    {
-                        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-                        await db.DesignArtifactRuns.UpdateOneAsync(run => run.Id == job.Run && run.UserId == job.Owner,
-                            Builders<DesignArtifactRun>.Update.PushEach(r => r.BrowserFilmStorageReceipts, new[] { receipt }, slice: -32),
-                            cancellationToken: deadline.Token);
-                    }
+                    await RecordAsync(job, receipt);
                 }
                 else if (kind == "upload" && write == null)
                 {
@@ -215,7 +237,7 @@ public sealed class CdsFilmRenderer(IConfiguration config, ILogger<CdsFilmRender
                 {
                     try
                     {
-                        await _cos.VerifyWriteAsync(write, token);
+                        await VerifyAsync(write, job, token);
                         if (_registry != null) await _registry.RecordFilmWriteAsync(write, size);
                         token.ThrowIfCancellationRequested();
                     }

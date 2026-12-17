@@ -25,6 +25,25 @@ public sealed class CdsFilmRendererTests
     }
 
     [Fact]
+    public void HeadCheckKeepsMismatchDetailsWithoutStoringHashesOrPaths()
+    {
+        var data = new Dictionary<string, string>
+        {
+            ["content-length"] = "753", ["content-type"] = "video/mp4",
+            ["x-cos-meta-sha256"] = new string('a', 64), ["content-md5"] = Convert.ToBase64String(new byte[16]),
+        };
+        var write = new FilmWrite("private-url", data, "private-key", "private-id");
+        var check = TencentCosStorage.InspectMetadata(write, 200, "cos-123", "750", "video/mp4", "private-etag", null);
+        Assert.False(check.Verified);
+        Assert.Equal("cos-123", check.RequestId);
+        Assert.Equal(750, check.Bytes);
+        Assert.Equal("length mismatch, sha256 missing, etag mismatch", check.Reason);
+        Assert.DoesNotContain("private", JsonSerializer.Serialize(check));
+        Assert.False(new FilmHead("rejected", 404).Verified);
+        Assert.False(new FilmHead("no_response").Verified);
+    }
+
+    [Fact]
     public void StorageReceiptBindsToTheServerJobAndDropsPrivateDetails()
     {
         var receipt = CdsFilmRenderer.ReadReceipt(JsonSerializer.SerializeToElement(new {
@@ -75,7 +94,7 @@ public sealed class CdsFilmRendererTests
         cos.Setup(s => s.GrantWrite(FilmOutput.Probe, null, 32, It.IsAny<string>(), It.IsAny<string>())).Returns(probe);
         cos.Setup(s => s.SignProbe(probe)).Returns("probe-read");
         cos.Setup(s => s.RemoveProbeAsync(probe, It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
-        cos.Setup(s => s.VerifyWriteAsync(probe, It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
+        cos.Setup(s => s.InspectWriteAsync(probe, It.IsAny<CancellationToken>())).ReturnsAsync(new FilmHead("verified", 200));
         using var cache = new MemoryCache(new MemoryCacheOptions());
         using var delivery = new QuickCreationFilmDelivery(null!, storage.Object, cache, NullLogger<QuickCreationFilmDelivery>.Instance);
         var gateway = new CdsFilmRenderer(config, NullLogger<CdsFilmRenderer>.Instance, storage.Object, delivery, clock);
@@ -171,9 +190,8 @@ public sealed class CdsFilmRendererTests
         var md5 = new string('b',32);
         cos.Setup(s => s.GrantWrite(cover ? FilmOutput.Cover : FilmOutput.Video, run.QuickCreationPublishedSiteId, 1200, sha, md5))
             .Returns(artifact);
-        var verify = cos.Setup(s => s.VerifyWriteAsync(artifact, It.IsAny<CancellationToken>()));
-        if (scenario == "bad-head") verify.ThrowsAsync(new InvalidDataException());
-        else verify.Returns(Task.CompletedTask);
+        cos.Setup(s => s.InspectWriteAsync(artifact, It.IsAny<CancellationToken>())).ReturnsAsync(
+            scenario == "bad-head" ? new FilmHead("mismatch", 200, Reason: "etag mismatch") : new FilmHead("verified", 200));
         await Send("""{"kind":"progress"}""");
         await Send(JsonSerializer.Serialize(new { kind = "upload", size = 1200, sha256 = sha, md5 }));
         var write = await Message();
@@ -183,7 +201,7 @@ public sealed class CdsFilmRendererTests
         var result = await task.WaitAsync(ct);
         Assert.Equal(scenario == "bad-head" ? 502 : 200, result.Status);
         Assert.Equal(scenario == "bad-head" ? null : "stored-result", result.Reference);
-        cos.Verify(s => s.VerifyWriteAsync(artifact, It.IsAny<CancellationToken>()), Times.Once);
+        cos.Verify(s => s.InspectWriteAsync(artifact, It.IsAny<CancellationToken>()), Times.Once);
         Assert.Equal(WebSocketMessageType.Close, (await peer.ReceiveAsync(buffer.AsMemory(), ct)).MessageType);
         Assert.False(gateway.Connected);
     }
