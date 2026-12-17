@@ -861,6 +861,7 @@ export function DesignBoardCanvas({
         const stage = stageRef.current;
         if (!stage) return;
         stopCameraAnim();
+        userMovedCameraRef.current = true;
         const rect = stage.getBoundingClientRect();
         const cur = cameraRef.current;
         let sx = rect.width / 2;
@@ -941,6 +942,7 @@ export function DesignBoardCanvas({
       );
       const centeredX = Math.round((rect.width - contentW * nextZoom) / 2 - minX * nextZoom);
       const centeredY = Math.round(padTop + (availH - contentH * nextZoom) / 2 - minY * nextZoom);
+      if (!immediate) userMovedCameraRef.current = true;
       animateCameraTo(centeredX, centeredY, nextZoom, immediate);
     },
     [embedMode, animateCameraTo],
@@ -1002,6 +1004,7 @@ export function DesignBoardCanvas({
       );
       const targetX = Math.round((rect.width - contentW * nextZoom) / 2 - minX * nextZoom);
       const targetY = Math.round(padTop + (availH - contentH * nextZoom) / 2 - minY * nextZoom);
+      if (!immediate) userMovedCameraRef.current = true;
       animateCameraTo(targetX, targetY, nextZoom, immediate);
     },
     [embedMode, animateCameraTo],
@@ -1030,6 +1033,7 @@ export function DesignBoardCanvas({
       );
       const targetPanX = Math.round(rect.width / 2 - (target.x + target.width / 2) * nextZoom);
       const targetPanY = Math.round(padTop + availH / 2 - ((topWorldY + bottomWorldY) / 2) * nextZoom);
+      userMovedCameraRef.current = true;
       animateCameraTo(targetPanX, targetPanY, nextZoom, immediate);
       announce(`已居中聚焦画框 ${target.code} · ${cleanFrameDisplayTitle(target.code, target.title)}`);
     },
@@ -1261,7 +1265,6 @@ export function DesignBoardCanvas({
         event.preventDefault();
         clearNativeSelection();
         stopCameraAnim();
-        userMovedCameraRef.current = true;
         const cur = cameraRef.current;
         dragStateRef.current = {
           kind: 'pan',
@@ -1302,6 +1305,7 @@ export function DesignBoardCanvas({
         if (!dragState.moved && Math.hypot(dxScreen, dyScreen) < 2.5) return;
         if (!dragState.moved) {
           dragState.moved = true;
+          userMovedCameraRef.current = true;
           captureStagePointer(event.pointerId);
           clearNativeSelection();
           setPanning(true);
@@ -1519,6 +1523,7 @@ export function DesignBoardCanvas({
       stage.removeEventListener('selectstart', preventNativeDragOrSelect);
       window.removeEventListener('blur', onUp);
       stage.removeEventListener('wheel', onWheel);
+      stopCameraAnim();
       resetDragUi();
     };
   }, [presentMode, isFullscreen, activeBoard.id, applyCameraDom, stopCameraAnim]);
@@ -1586,6 +1591,7 @@ export function DesignBoardCanvas({
         focusSingleFrame(selectedFrame.id);
       } else if ((event.ctrlKey || event.metaKey) && event.code === 'Digit0') {
         event.preventDefault();
+        userMovedCameraRef.current = true;
         const stageEl = stageRef.current;
         if (stageEl) {
           const r = stageEl.getBoundingClientRect();
@@ -1648,6 +1654,7 @@ export function DesignBoardCanvas({
 
   const zoomAroundCenter = useCallback(
     (targetZoom: number) => {
+      userMovedCameraRef.current = true;
       const clamped = Number(
         Math.min(MAX_CANVAS_ZOOM, Math.max(MIN_CANVAS_ZOOM, targetZoom)).toFixed(4),
       );
@@ -3742,6 +3749,7 @@ export function DesignBoardCanvas({
                     const wx = worldBounds.minX - 80 + rx * spanW;
                     const wy = worldBounds.minY - 80 + ry * spanH;
                     const sRect = stageEl.getBoundingClientRect();
+                    userMovedCameraRef.current = true;
                     animateCameraTo(
                       Math.round(sRect.width / 2 - wx * cameraRef.current.zoom),
                       Math.round(sRect.height / 2 - wy * cameraRef.current.zoom),

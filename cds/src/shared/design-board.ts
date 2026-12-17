@@ -1535,7 +1535,6 @@ ${framesHtml}
         e.preventDefault();
         clearSelection();
         stopMotion();
-        userMoved=true;
         drag={
           id:e.pointerId,
           sx:e.clientX,
@@ -1553,6 +1552,7 @@ ${framesHtml}
         if(!drag.moved&&Math.hypot(dx,dy)<2.5)return;
         if(!drag.moved){
           drag.moved=true;
+          userMoved=true;
           try{stage.setPointerCapture(e.pointerId);}catch(_){}
           stage.classList.add('panning');
           clearSelection();
@@ -1668,7 +1668,7 @@ ${framesHtml}
       var btn100=document.getElementById('btn-zoom-100');
       var btnExitInt=document.getElementById('btn-exit-interact');
       if(btnReading)btnReading.addEventListener('click',function(){userMoved=true;window.fitReading(false);});
-      if(btnFit)btnFit.addEventListener('click',function(){userMoved=true;window.fitAll(false);});
+      if(btnFit)btnFit.addEventListener('click',function(){userMoved=false;window.fitAll(false);});
       if(btn100)btn100.addEventListener('click',function(){window.setZoom(1,false);});
       if(btnExitInt)btnExitInt.addEventListener('click',function(){setInteractiveFrame(null);});
 
