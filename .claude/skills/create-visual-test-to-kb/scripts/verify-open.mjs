@@ -362,20 +362,26 @@ async function auditInteractiveReports() {
 
 async function runAttempt(attempt) {
   await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 45000 });
-  await sleep(1500);
-  // 持项目级/AI 访问密钥直验 /reports?...&report=<id> 深链时，若无人类浏览器登录 Cookie 会被重定向到 /login；
+  await sleep(2200);
+  // 持项目级/AI 访问密钥直验 /reports?...&report=<id> 深链时，无人类登录 Cookie 的 SPA 壳不会挂载报告 iframe（无 #reportBody）；
   // 此时在同一可信 CDS 主机内自动切换核验 /api/reports/<id>/raw 不可变报告正文端点。
   if (cdsAccessKey && trustedTargetHost) {
     try {
       const origParsed = new URL(url);
       const repId = origParsed.pathname === '/reports' ? (origParsed.searchParams.get('report') || '').trim() : '';
-      const landedOnLogin = repId
-        ? await page.evaluate(() => location.pathname.startsWith('/login')).catch(() => false)
-        : false;
-      if (repId && landedOnLogin) {
-        const rawReportUrl = `${origParsed.origin}/api/reports/${encodeURIComponent(repId)}/raw`;
-        await page.goto(rawReportUrl, { waitUntil: 'domcontentloaded', timeout: 45000 });
-        await sleep(1200);
+      if (repId) {
+        let hasReportBody = false;
+        for (const f of page.frames()) {
+          if ((await f.locator('#reportBody').count().catch(() => 0)) > 0) {
+            hasReportBody = true;
+            break;
+          }
+        }
+        if (!hasReportBody) {
+          const rawReportUrl = `${origParsed.origin}/api/reports/${encodeURIComponent(repId)}/raw`;
+          await page.goto(rawReportUrl, { waitUntil: 'domcontentloaded', timeout: 45000 });
+          await sleep(1200);
+        }
       }
     } catch {}
   }
