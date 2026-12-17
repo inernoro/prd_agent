@@ -53,6 +53,22 @@ it('没有 WebGL：有静态图，不建画布，开始涌现照样能点', asyn
   expect(home().querySelectorAll('.emw-compose button')).toHaveLength(2);
   expect(home().querySelector('[data-testid=scope]')).toBeNull();
 });
+it('首次打开和重新打开材料菜单时，第一项获得焦点前就已定位到加号', async () => {
+  await show();
+  const add = home().querySelector<HTMLButtonElement>('[data-testid=add-material]')!;
+  const positions: string[][] = [];
+  const record = () => {
+    const menu = document.querySelector<HTMLElement>('[role=menu]')!;
+    positions.push([menu.style.left, menu.style.top]);
+  };
+  for (const left of [120, 240]) {
+    add.getBoundingClientRect = () => new DOMRect(left, 100, 36, 36);
+    document.addEventListener('focusin', record, { once: true });
+    await act(async () => add.click());
+    await act(async () => add.click());
+  }
+  expect(positions).toEqual([['120px', '142px'], ['240px', '142px']]);
+});
 it('加号按需展示材料入口，保留草稿和本系统的范围开关', async () => {
   await show();
   const add = home().querySelector<HTMLButtonElement>('[data-testid=add-material]')!;

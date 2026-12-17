@@ -64,30 +64,30 @@ function MaterialMenu({ busy, adding, onPick, onUpload, hasMaterials }: {
 }) {
   const system = useWorkbench(s => s.session.system);
   const anchor = useRef<HTMLButtonElement>(null);
-  const [open, setOpen] = useState(false);
-  const [pos, setPos] = useState({ x: 0, y: 0, above: false });
+  const [pos, setPos] = useState<{ x: number; y: number; above: boolean }>();
+  const open = Boolean(pos);
   const width = 184;
+  const place = useCallback(() => {
+    if (!anchor.current) return;
+    const rect = anchor.current.getBoundingClientRect();
+    const above = window.innerHeight - rect.bottom < 170 && rect.top > 170;
+    setPos({ x: rect.left + (above ? width : 0), y: above ? rect.top - 6 : rect.bottom + 6, above });
+  }, []);
   useLayoutEffect(() => {
     if (!open) return;
-    const place = () => {
-      const rect = anchor.current!.getBoundingClientRect();
-      const above = window.innerHeight - rect.bottom < 170 && rect.top > 170;
-      setPos({ x: rect.left + (above ? width : 0), y: above ? rect.top - 6 : rect.bottom + 6, above });
-    };
-    place();
     window.addEventListener('resize', place);
     window.addEventListener('scroll', place, true);
     return () => { window.removeEventListener('resize', place); window.removeEventListener('scroll', place, true); };
-  }, [open]);
-  useEffect(() => { if (busy) setOpen(false); }, [busy]);
+  }, [open, place]);
+  useEffect(() => { if (busy) setPos(undefined); }, [busy]);
   return <>
     <Button ref={anchor} variant="ghost" className="emw-round emw-add rounded-full" data-testid="add-material" data-tour-id="emergence-scope"
-      aria-haspopup="menu" aria-expanded={open} aria-label="添加材料" title="添加材料" disabled={busy} onClick={() => setOpen(!open)}>
+      aria-haspopup="menu" aria-expanded={open} aria-label="添加材料" title="添加材料" disabled={busy} onClick={() => open ? setPos(undefined) : place()}>
       {adding ? <MapSpinner size={18} /> : <Plus size={21} aria-hidden />}
     </Button>
-    {open && !busy && <ContextMenu anchorRef={anchor} x={pos.x} y={pos.y} minWidth={width} placement={pos.above ? 'above' : 'below'}
+    {pos && !busy && <ContextMenu anchorRef={anchor} x={pos.x} y={pos.y} minWidth={width} placement={pos.above ? 'above' : 'below'}
       label="添加材料" className="surface-tone-dark" note={hasMaterials ? undefined : '当前范围为本系统'}
-      onClose={() => setOpen(false)} items={[
+      onClose={() => setPos(undefined)} items={[
         { key: 'knowledge', label: '选知识库', icon: <BookOpen size={16} />, onClick: onPick },
         { key: 'upload', label: '上传材料', icon: <Paperclip size={16} />, onClick: onUpload },
         ...(hasMaterials ? [{ key: 'system', label: system ? '移除本系统' : '加入本系统', icon: <Orbit size={16} />, onClick: () => void useWorkbench.getState().setSystem(!system) }] : []),
