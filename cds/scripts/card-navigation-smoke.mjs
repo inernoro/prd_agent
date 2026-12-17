@@ -271,14 +271,23 @@ try {
   };
   await mark.hover();
   await assertNoIdle();
-  await page.locator('.cds-topbar-brand').focus();
+  const logo = page.locator('.cds-topbar-brand');
+  const assertIdle = async () => {
+    await page.clock.fastForward(26_000);
+    await animated('orbit');
+    assert.equal(await image.evaluate(el => el.style.opacity), '0.6');
+  };
+  await logo.click();
   await page.mouse.move(460, 320);
+  await image.waitFor({ state: 'detached' });
+  await assertIdle();
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Shift+Tab');
+  assert.ok(await logo.evaluate(el => el.matches(':focus-visible')));
   await animated('orbit');
   await assertNoIdle();
   await page.keyboard.press('Tab');
-  await page.clock.fastForward(26_000);
-  await animated('orbit');
-  assert.equal(await image.evaluate(el => el.style.opacity), '0.6');
+  await assertIdle();
   assert.equal(sheets.length, 1);
   await page.locator('.cds-rail .cds-account-trigger').click();
   await page.locator('.cds-account-scale [data-ui-scale-option][data-active="false"]').first().click();

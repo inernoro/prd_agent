@@ -27,7 +27,8 @@ export function NavigationMark({ drawerOpen }: { drawerOpen?: boolean }): JSX.El
     if (!mark || !trigger || drawerOpen === false || !mark.animate) return;
     const system = window.matchMedia('(prefers-reduced-motion: reduce)');
     const disabled = () => document.hidden || reducedSurfaceMotion() || !mark.getClientRects().length;
-    const interacting = () => trigger.matches(':hover, :focus');
+    // Mouse clicks can leave focus on the link long after the pointer moves away.
+    const interacting = () => trigger.matches(':hover, :focus-visible');
     let entered = false;
     let timer: number | undefined;
     let running: { image: HTMLImageElement; animation?: Animation; effect: keyof typeof effects; subtle: boolean } | undefined;
