@@ -25,28 +25,31 @@ export default function PortfolioShowcasePage() {
     setSearchOpen(false);
     searchButton.current?.focus();
   };
+  const searching = mobile && showSearch;
   const keyword = useDebounce(search, 300);
   const changeType = (next: string) => setParams(next ? { type: next } : {}, { replace: true });
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-2 md:gap-5">
-      <div data-tour-id="showcase-tabs" className="shrink-0 md:contents max-md:[&>header]:flex-nowrap max-md:[&>header]:gap-x-1 max-md:[&_.surface-segment]:min-h-9 max-md:[&_.surface-segment]:px-2!">
-        <PageHeader title="作品广场" tabs={SHOWCASE_TYPES} activeTab={type} onTabChange={changeType}
+      <div data-tour-id="showcase-tabs" data-searching={searching || undefined} className="shrink-0 md:contents max-md:[&>header]:flex-nowrap max-md:[&>header]:gap-x-1 max-md:[&_.surface-segment]:min-h-9 max-md:[&_.surface-segment]:px-2!">
+        <PageHeader title="作品广场" tabs={searching ? undefined : SHOWCASE_TYPES} activeTab={type} onTabChange={changeType}
           actions={mobile ? (
-            <button type="button" ref={searchButton} aria-expanded={showSearch}
-              aria-label={showSearch ? '关闭搜索' : '搜作品名或作者'}
-              data-tour-id={showSearch ? undefined : 'showcase-search'}
-              onClick={() => showSearch ? closeSearch() : setSearchOpen(true)}
-              className="inline-flex size-11 items-center justify-center rounded-xl bg-token-nested text-token-secondary active:opacity-70">
-              {showSearch ? <X size={18} /> : <Search size={18} />}
-            </button>
+            <>
+              {searching && (
+                <div ref={searchRow} className="showcase-query min-w-0 flex-1" onKeyDown={event => { if (event.key === 'Escape') closeSearch(); }}>
+                  <SearchField value={search} onChange={setSearch} placeholder="搜作品名或作者" className="!w-full [&>input]:h-11" dataTourId="showcase-search" />
+                </div>
+              )}
+              <button type="button" ref={searchButton} aria-expanded={showSearch}
+                aria-label={showSearch ? '关闭搜索' : '搜作品名或作者'}
+                data-tour-id={showSearch ? undefined : 'showcase-search'}
+                onClick={() => showSearch ? closeSearch() : setSearchOpen(true)}
+                className="inline-flex size-11 items-center justify-center rounded-xl bg-token-nested text-token-secondary active:opacity-70">
+                {showSearch ? <X size={18} /> : <Search size={18} />}
+              </button>
+            </>
           ) : <SearchField value={search} onChange={setSearch} placeholder="搜作品名或作者" className="sm:w-[240px]" dataTourId="showcase-search" />} />
       </div>
-      {mobile && showSearch && (
-        <div ref={searchRow} onKeyDown={event => { if (event.key === 'Escape') closeSearch(); }}>
-          <SearchField value={search} onChange={setSearch} placeholder="搜作品名或作者" className="sm:w-full [&>input]:h-11" dataTourId="showcase-search" />
-        </div>
-      )}
       {/* 作者筛选随搜索展开。已经选中的作者保留在作品上方，方便直接取消。 */}
       <div className={`min-h-0 flex-1 overflow-y-auto max-md:[&>[data-tour-id=showcase-gallery]]:gap-3 ${mobile && !showSearch ? '[&_[data-tour-id=showcase-creators]:not(:has([aria-pressed=true]))]:hidden' : ''}`} style={{ overscrollBehavior: 'contain' }}>
         <ShowcaseGallery type={type} search={keyword} onShowAll={() => { setSearch(''); changeType(''); }} />

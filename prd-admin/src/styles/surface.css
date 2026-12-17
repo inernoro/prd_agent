@@ -376,6 +376,7 @@
 
 /* 分段控件：一条浅底槽，选中的那段浮起来。只靠底色与一层轻投影区分，不给每段描边。 */
 .surface-choice-group {
+  isolation: isolate;
   display: inline-flex;
   align-items: center;
   gap: 2px;
@@ -408,6 +409,7 @@
 
 /* 段的尺寸只在这里定一次；页面不再各自写高度与字号。 */
 .surface-segment {
+  position: relative;
   display: inline-flex;
   flex-shrink: 0;
   align-items: center;
@@ -418,6 +420,21 @@
   padding: 0 12px;
   border-radius: var(--radius-item);
   font-size: 13px;
+}
+
+/* 一条可变宽的选中底色，不让文字和图标跟着拉伸。 */
+.surface-choice.surface-segment:has(> .surface-segment-marker) {
+  background: transparent;
+  box-shadow: none;
+}
+.surface-segment-marker {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  border-radius: inherit;
+  background: var(--segment-selected-bg);
+  box-shadow: var(--shadow-card-active);
 }
 
 .surface-segment[data-icon-only] {
@@ -2632,4 +2649,49 @@ button.list-row:focus-visible {
 @media (prefers-reduced-motion: no-preference) {
   .mobile-create-trigger > span, .reader-ask > span { transition: transform 125ms ease-out; }
   .mobile-create-trigger:active > span, .reader-ask:active > span { transform: scale(.97); }
+}
+
+/* 手机搜索复用分类所在的行，工具栏不向下挤压画廊。 */
+[data-tour-id="showcase-tabs"][data-searching] .toolbar-actions {
+  flex: 1 1 auto;
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+.kb-paper-icon {
+  position: relative;
+  flex: none;
+  isolation: isolate;
+}
+.kb-paper-icon::before, .kb-paper-icon::after {
+  content: "";
+  position: absolute;
+  inset: 0 3px 2px;
+  z-index: -1;
+  border-radius: var(--radius-item);
+  background: color-mix(in srgb, var(--accent-primary) 14%, var(--dialog-surface));
+  transform: translateY(-2px) rotate(-6deg);
+  transform-origin: 50% 85%;
+  pointer-events: none;
+}
+.kb-paper-icon::after {
+  background: var(--dialog-surface);
+  box-shadow: inset 0 0 0 1px var(--border-subtle);
+  transform: translateY(-1px) rotate(4deg);
+}
+.kb-paper-icon > span { position: relative; }
+@media (prefers-reduced-motion: no-preference) {
+  .showcase-query { animation: showcase-search-in 190ms cubic-bezier(.2,.8,.25,1); }
+  @keyframes showcase-search-in {
+    from { clip-path: inset(-4px -4px -4px 84% round var(--radius-control)); opacity: .4; }
+    to { clip-path: inset(-4px round var(--radius-control)); }
+  }
+  .kb-paper-icon::before, .kb-paper-icon::after {
+    transition: transform 210ms cubic-bezier(.23,.85,.27,1);
+  }
+  .kb-store-card:is(:active, :focus-visible) .kb-paper-icon::before { transform: translateY(-5px) rotate(-13deg); }
+  .kb-store-card:is(:active, :focus-visible) .kb-paper-icon::after { transform: translateY(-4px) rotate(11deg); }
+}
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .kb-store-card:hover .kb-paper-icon::before { transform: translateY(-5px) rotate(-13deg); }
+  .kb-store-card:hover .kb-paper-icon::after { transform: translateY(-4px) rotate(11deg); }
 }

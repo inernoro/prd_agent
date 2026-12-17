@@ -6,6 +6,7 @@
 }
 .mobile-dock-rail {
   display: grid;
+  isolation: isolate;
   grid-template-columns: 1fr 1fr 52px 1fr 1fr;
   max-width: 480px;
   margin-inline: auto;
@@ -18,7 +19,6 @@
 }
 .mobile-dock-tab {
   position: relative;
-  isolation: isolate;
   display: grid;
   place-items: center;
   align-content: center;
@@ -34,8 +34,15 @@
 }
 .mobile-dock-tab[aria-current] {
   color: var(--mobile-tab-active);
-  background: var(--selection-bg);
   font-weight: 650;
+}
+.mobile-dock-marker {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  border-radius: inherit;
+  background: var(--selection-bg);
 }
 .mobile-dock :is(.mobile-dock-tab, .mobile-create-trigger):focus-visible {
   outline: 2px solid var(--border-focus);

@@ -1,3 +1,4 @@
+import { useSelectionGlide } from '@/components/design/useSelectionGlide';
 import { useState, useCallback } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import './MobileTabBar.css';
@@ -43,6 +44,7 @@ const TAB_ROOT_PATHS = new Set(
 export function MobileTabBar({ className, homeActions, createSlotRef }: MobileTabBarProps) {
   const location = useLocation();
   const navigate = useNavigate();
+  const marker = useSelectionGlide(location.pathname);
   const [menuOpen, setMenuOpen] = useState(false);
   const toggleMenu = useCallback(() => {
     setMenuOpen((v) => !v);
@@ -98,6 +100,7 @@ export function MobileTabBar({ className, homeActions, createSlotRef }: MobileTa
                 aria-current={active ? 'page' : undefined}
                 className="mobile-dock-tab"
               >
+                {active && <span ref={marker} aria-hidden className="mobile-dock-marker" />}
                 <Icon aria-hidden size={22} strokeWidth={active ? 2.25 : 1.85}
                   fill="currentColor" fillOpacity={active ? 0.16 : 0} />
                 <span>{tab.label}</span>

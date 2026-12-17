@@ -28,6 +28,32 @@ describe('SegmentPills', () => {
     expect(onChange.mock.calls[0][0]).toBe('b');
   });
 
+  it('切换时只移动底色，减弱动画模式立即切换', () => {
+    const select = (value: string) => act(() => root.render(<SegmentPills options={options} value={value} onChange={vi.fn()} />));
+    const animate = vi.fn(() => ({ cancel: vi.fn() }));
+    const original = HTMLElement.prototype.animate;
+    try {
+      Object.defineProperty(HTMLElement.prototype, 'animate', { configurable: true, value: animate });
+      vi.stubGlobal('matchMedia', () => ({ matches: false }));
+      select('a');
+      const [first, second] = [...host.querySelectorAll('button')];
+      first.getBoundingClientRect = () => new DOMRect(0, 0, 90, 40);
+      second.getBoundingClientRect = () => new DOMRect(92, 0, 48, 40);
+      select('b');
+      expect(animate).toHaveBeenCalledOnce();
+      expect(second.querySelector('.surface-segment-marker')).not.toBeNull();
+      expect(first.querySelector('.surface-segment-marker')).toBeNull();
+      vi.stubGlobal('matchMedia', () => ({ matches: true }));
+      select('a');
+      expect(animate).toHaveBeenCalledOnce();
+      expect(first.getAttribute('aria-pressed')).toBe('true');
+    } finally {
+      if (original) Object.defineProperty(HTMLElement.prototype, 'animate', { configurable: true, value: original });
+      else Reflect.deleteProperty(HTMLElement.prototype, 'animate');
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('可用宽度缩窄时只滚动分段栏，让选中项留在视口内', () => {
     let resize = () => {};
     const disconnect = vi.fn();

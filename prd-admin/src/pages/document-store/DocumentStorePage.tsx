@@ -4815,7 +4815,9 @@ export function DocumentStorePage() {
                     }}>
                     <div className="flex items-start gap-2.5">
                       {/* 类别图标：按模板/标签反映知识库类别（验收→清单、周报→报纸、教程→学士帽…） */}
-                      <AppIcon Icon={CatIcon} hue={iconHue} size={36} inCard />
+                      <span className="kb-paper-icon" aria-hidden>
+                        <AppIcon Icon={CatIcon} hue={iconHue} size={36} inCard />
+                      </span>
                       <div className="min-w-0 flex-1">
                         <h3 className="m-0 min-w-0 truncate text-[14px] font-semibold" style={{ color: 'var(--text-primary)' }}>
                           {s.name}

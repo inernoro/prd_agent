@@ -159,7 +159,14 @@
 
 @media (prefers-reduced-motion: no-preference) {
   .mh-app, .mh-work, .mh-row { transition: transform 160ms ease-out; }
-  .mh-app:active { transform: scale(.95); }
+  /* 手作图标受力，底下的字和整格热区保持不动。 */
+  .mh-app .mh-icon { transform-origin: 50% 86%; transition: transform 220ms cubic-bezier(.2,1.5,.36,1); }
+  .mh-app:active .mh-icon { transform: translateY(2px) rotate(-5deg) scale(.92); transition: transform 90ms ease-out; }
+  .mh-app[aria-pressed=true] .mh-icon { animation: mh-pick 280ms ease-out; }
+  @keyframes mh-pick {
+    38% { transform: translateY(-4px) rotate(5deg); }
+    75% { transform: translateY(1px) rotate(-2deg); }
+  }
   .mh-work:active, .mh-row:active { transform: scale(.985); }
   .mh-sheet { animation: mh-in 240ms cubic-bezier(.2,.8,.24,1); transition: transform 190ms cubic-bezier(.2,.8,.24,1); }
   .mh-sheet[data-state=closed] { animation: mh-out 165ms ease-out; }
