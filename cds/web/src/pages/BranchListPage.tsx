@@ -1941,7 +1941,16 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
   const [detailDrawerBranchId, setDetailDrawerBranchId] = useState<string | null>(() => restoredRelationTask?.branchId || returnBranchId);
   const detailDrawerBranchIdRef = useRef<string | null>(detailDrawerBranchId);
   detailDrawerBranchIdRef.current = detailDrawerBranchId;
-  const [drawerEffectiveWide, setDrawerEffectiveWide] = useState(false);
+  const readStoredDrawerWide = useCallback((): boolean => {
+    try {
+      return typeof window !== 'undefined' && window.localStorage.getItem('cds_drawer_wide') === '1';
+    } catch {
+      return false;
+    }
+  }, []);
+  const [drawerEffectiveWide, setDrawerEffectiveWide] = useState<boolean>(() => (
+    Boolean(restoredRelationTask?.branchId || returnBranchId) && readStoredDrawerWide()
+  ));
   useEffect(() => {
     if (!detailDrawerBranchId) setDrawerEffectiveWide(false);
   }, [detailDrawerBranchId]);
@@ -2192,7 +2201,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
   const branchSearchRef = useRef<HTMLDivElement | null>(null);
   const searchGlobally = () => {
     setBranchSearchOpen(false);
-    openCommandPalette(manualBranchName);
+    openCommandPalette(masterRailOpen ? (gridFilterQuery || manualBranchName) : manualBranchName);
   };
   const actionRef = useRef<Record<string, BranchAction>>({});
   const highlightPulseTimerRef = useRef<number | null>(null);
@@ -3003,8 +3012,8 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
     [branches],
   );
   const effectiveGridFilterQuery = useMemo(
-    () => (masterRailOpen ? (manualBranchName.trim() || gridFilterQuery.trim()) : gridFilterQuery.trim()).toLowerCase(),
-    [gridFilterQuery, manualBranchName, masterRailOpen],
+    () => gridFilterQuery.trim().toLowerCase(),
+    [gridFilterQuery],
   );
   const sortedBranches = useMemo(() => {
     const q = effectiveGridFilterQuery;
@@ -3045,17 +3054,14 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
       return haystack.includes(q);
     });
   }, [actions, baseSortedBranches, effectiveGridFilterQuery, projectProfileIds, statusFilter]);
+  const sortedBranchIdsRef = useRef<Set<string>>(new Set());
+  sortedBranchIdsRef.current = new Set(sortedBranches.map((branch) => branch.id));
   useEffect(() => {
     if (!masterRailOpen) return;
-    if (!manualBranchName && gridFilterQuery) {
-      setManualBranchName(gridFilterQuery);
-      setGridFilterQuery('');
-      return;
-    }
-    if (manualBranchName.trim().length > 0 && sortedBranches.length === 0) {
+    if (gridFilterQuery.trim().length > 0 && sortedBranches.length === 0) {
       setBranchSearchOpen(true);
     }
-  }, [gridFilterQuery, manualBranchName, masterRailOpen, sortedBranches.length]);
+  }, [gridFilterQuery, masterRailOpen, sortedBranches.length]);
   const selectedBranchIdSet = useMemo(() => new Set(selectedBranchIds), [selectedBranchIds]);
   const toggleSelectBranchId = useCallback((branchId: string) => {
     setSelectedBranchIds((current) => (
@@ -3388,6 +3394,9 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
     const beforeTop = source ? source.getBoundingClientRect().top : null;
     const wasOpen = Boolean(detailDrawerBranchIdRef.current);
     const commitShow = () => {
+      if (!wasOpen) {
+        setDrawerEffectiveWide(readStoredDrawerWide());
+      }
       railAnchorRef.current = {
         branchId,
         beforeTop: source?.isConnected ? source.getBoundingClientRect().top : beforeTop,
@@ -3413,7 +3422,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
       if (module) setReadyDrawer(() => module.BranchDetailDrawer);
       commitShow();
     });
-  }, [expandCard, retargetCard]);
+  }, [expandCard, readStoredDrawerWide, retargetCard]);
 
   useEffect(() => {
     if (!detailDrawerBranchId) return;
@@ -3438,6 +3447,11 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
       : null;
     collapseCard(() => {
       if (closingId) {
+        if (!sortedBranchIdsRef.current.has(closingId)) {
+          setActiveTagFilter(null);
+          setStatusFilter('all');
+          setGridFilterQuery('');
+        }
         if (dormantIdsRef.current.has(closingId)) setDormantCollapsed(false);
         revealInGroupsRef.current(closingId);
         setSelectedBranchId(closingId);
@@ -3452,7 +3466,6 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
         }, 950);
       }
       setBranchSearchOpen(false);
-      setManualBranchName('');
       setDetailDrawerBranchId(null);
       setDetailDrawerResourceFocus(null);
       setDetailDrawerLogFocus(null);
@@ -3476,7 +3489,9 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
     const targetBranchId = detailDrawerBranchId ?? (wasRailOpen && !masterRailOpen ? (pending?.branchId ?? prevBranchId) : null);
     if (!targetBranchId) return undefined;
 
-    const layoutChanged = wasRailOpen !== masterRailOpen;
+    const withdrewDrawer = wasRailOpen && !masterRailOpen && !detailDrawerBranchId;
+    const enteredRail = !wasRailOpen && masterRailOpen && Boolean(detailDrawerBranchId);
+    const layoutChanged = enteredRail || withdrewDrawer;
     const branchSwitched = Boolean(masterRailOpen && detailDrawerBranchId && prevBranchId !== detailDrawerBranchId);
     if (!layoutChanged && !branchSwitched) {
       if (detailDrawerBranchId) {
@@ -3530,7 +3545,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
         if (Math.abs(delta) > 1) {
           main.scrollTop += delta;
         }
-      } else if (wasRailOpen && !masterRailOpen) {
+      } else if (withdrewDrawer) {
         // 撤回抽屉（单列长串恢复为多列网格）：锁定刚查看的那张分支卡回到用户视线内。
         const maxTop = Math.max(safeTop, safeBottom - Math.min(cardRect.height, (safeBottom - safeTop) * 0.78));
         const hasValidBefore = pending?.beforeTop !== null && pending?.beforeTop !== undefined
@@ -4828,7 +4843,21 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
 
   const renderBranchSearchBox = (placement: 'topbar' | 'rail'): JSX.Element => {
     const isRail = placement === 'rail';
-    const hasFilterValue = Boolean(manualBranchName || (isRail && gridFilterQuery));
+    const activeSearchValue = isRail ? gridFilterQuery : manualBranchName;
+    const setActiveSearchValue = isRail ? setGridFilterQuery : setManualBranchName;
+    const hasFilterValue = Boolean(activeSearchValue);
+    const railTrim = isRail ? gridFilterQuery.trim() : '';
+    const isRailFilterSyntax = railTrim.startsWith(':') || railTrim.startsWith('#');
+    const railExactTracked = railTrim
+      ? (
+          trackedByName.get(railTrim)
+          || branches.find((b) => b.id === railTrim)
+          || branches.find((b) => b.commitSha && b.commitSha.toLowerCase().startsWith(railTrim.toLowerCase()) && railTrim.length >= 7)
+        )
+      : undefined;
+    const railExactRemote = railTrim ? remote.branches.some((r) => r.name === railTrim) : false;
+    const railCommitLike = /^[0-9a-f]{7,40}$/i.test(railTrim);
+    const canCreateFromRail = Boolean(railTrim) && !isRailFilterSyntax && Boolean(railExactTracked || railExactRemote || railCommitLike || sortedBranches.length === 0);
     return (
       <div
         ref={branchSearchRef}
@@ -4844,6 +4873,18 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
           className="flex min-w-0 items-center gap-1.5"
           onSubmit={(event) => {
             event.preventDefault();
+            if (isRail) {
+              if (!railTrim) return;
+              setBranchSearchOpen(false);
+              if (!canCreateFromRail && sortedBranches.length > 0) {
+                openBranchDetail(sortedBranches[0].id);
+                return;
+              }
+              if (canCreateFromRail) {
+                void previewBranchByName(railTrim, configSourceBranchId);
+              }
+              return;
+            }
             if (manualBranchName.trim()) {
               setBranchSearchOpen(false);
               void previewBranchByName(manualBranchName, configSourceBranchId);
@@ -4857,10 +4898,10 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
           }`}>
             <Search className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
             <input
-              value={manualBranchName}
+              value={activeSearchValue}
               onChange={(event) => {
                 const next = event.target.value;
-                setManualBranchName(next);
+                setActiveSearchValue(next);
                 if (!isRail) {
                   if (!branchSearchOpen) setBranchSearchOpen(true);
                 } else if (!next.trim()) {
@@ -4881,8 +4922,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
                   if (hasFilterValue) {
                     event.preventDefault();
                     event.stopPropagation();
-                    setManualBranchName('');
-                    if (isRail) setGridFilterQuery('');
+                    setActiveSearchValue('');
                     return;
                   }
                 }
@@ -4907,7 +4947,6 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
                 type="button"
                 tabIndex={-1}
                 onClick={() => {
-                  setManualBranchName('');
                   setGridFilterQuery('');
                   setBranchSearchOpen(false);
                 }}
@@ -4935,9 +4974,14 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
                 <span>远程</span>
               </button>
             ) : null}
-            <Button type="submit" size="sm" className="h-7 shrink-0 px-2" disabled={!manualBranchName.trim()}>
+            <Button
+              type="submit"
+              size="sm"
+              className="h-7 shrink-0 px-2"
+              disabled={isRail ? (!canCreateFromRail && sortedBranches.length === 0) : !activeSearchValue.trim()}
+            >
               <ExternalLink />
-              {canOpenPreview ? '预览' : '添加分支'}
+              {isRail && !canCreateFromRail && sortedBranches.length > 0 ? '定位' : (canOpenPreview ? '预览' : '添加分支')}
             </Button>
             <PaletteHint inlineSearch={searchGlobally} />
           </div>
@@ -4948,8 +4992,8 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
             describeTracked={(branch) => { const time = branchTimeBadge(branch); return `${statusLabel(branch.status)} · 服务 ${runningServiceCount(branch)}/${serviceCount(branch)} · ${time.label} ${time.text}`; }}
             trackedStatusClass={(branch) => statusRailClass(branch.status)}
             trackedBusy={isBusy}
-            emptyHint={`没有匹配的分支。按 Enter 直接尝试以「${manualBranchName.trim() || '...'}」预览。`}
-            query={manualBranchName}
+            emptyHint={`没有匹配的分支。按 Enter 直接尝试以「${activeSearchValue.trim() || '...'}」预览。`}
+            query={activeSearchValue}
             tracked={branches}
             remote={remote.branches}
             remoteLoading={remote.loading}
@@ -4971,6 +5015,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
             onPickRemote={(remote) => {
               setBranchSearchOpen(false);
               setManualBranchName('');
+              if (isRail) setGridFilterQuery('');
               void previewRemoteBranch(remote, configSourceBranchId);
             }}
             onForceFetchRemote={() => void remote.refresh()}

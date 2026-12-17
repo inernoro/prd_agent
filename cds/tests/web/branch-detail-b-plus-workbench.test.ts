@@ -682,6 +682,11 @@ describe('分支详情 B+ 六域工业工作台契约', () => {
     expect(listPage).toContain("renderBranchSearchBox('rail')");
     expect(listPage).toContain('data-testid="rail-remote-dropdown-toggle"');
     expect(listPage).toContain('effectiveGridFilterQuery');
+    expect(listPage).toContain('const activeSearchValue = isRail ? gridFilterQuery : manualBranchName');
+    expect(listPage).toContain('if (!sortedBranchIdsRef.current.has(closingId))');
+    expect(listPage).toContain('const withdrewDrawer = wasRailOpen && !masterRailOpen && !detailDrawerBranchId');
+    expect(listPage).toContain('const canCreateFromRail =');
+    expect(surfaceCard).toContain('cardRect.bottom <= mainRect.top || cardRect.top >= mainRect.bottom');
     expect(searchDropdown).toContain('data-keep-drawer-open=""');
     expect(drawer).toContain('.cds-topbar, [data-cds-anchored-popover]');
 

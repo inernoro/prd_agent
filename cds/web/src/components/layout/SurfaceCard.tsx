@@ -43,7 +43,7 @@ export function useCardDrawer() {
         if (main) {
           const mainRect = main.getBoundingClientRect();
           const cardRect = returned.getBoundingClientRect();
-          if (mainRect.height > 0 && (cardRect.top < mainRect.top + 12 || cardRect.bottom > mainRect.bottom - 12)) {
+          if (mainRect.height > 0 && (cardRect.bottom <= mainRect.top || cardRect.top >= mainRect.bottom)) {
             returned.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
           }
         }
