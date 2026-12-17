@@ -164,11 +164,16 @@ export function isAgentAuthoredBoard(
 export function isBoardOwnedByActor(
   board: Pick<DesignBoardEntry, 'author' | 'ownerId'>,
   actorId?: string,
+  ownerUserId?: string,
 ): boolean {
-  if (!actorId) return false;
+  const cleanActor = actorId?.trim();
+  const cleanOwnerUser = ownerUserId?.trim();
+  if (!cleanActor && !cleanOwnerUser) return false;
   const assignedOwner = board.ownerId?.trim();
-  if (assignedOwner && assignedOwner === actorId) return true;
-  return board.author.id === actorId;
+  if (assignedOwner && (assignedOwner === cleanActor || (cleanOwnerUser && assignedOwner === cleanOwnerUser))) {
+    return true;
+  }
+  return Boolean(cleanActor && board.author.id === cleanActor);
 }
 
 export function isBoardVisibleInActorList(
@@ -176,20 +181,20 @@ export function isBoardVisibleInActorList(
     DesignBoardEntry,
     'author' | 'ownerId' | 'visibility' | 'referencedByDesignId' | 'referencedByDesignIds' | 'promotedDesignKey'
   >,
-  actor: { id?: string; kind?: 'human' | 'agent'; steward?: boolean },
+  actor: { id?: string; ownerUserId?: string; kind?: 'human' | 'agent'; steward?: boolean },
 ): boolean {
   if (effectiveBoardVisibility(board) === 'team') return true;
-  if (isBoardOwnedByActor(board, actor.id)) return true;
+  if (isBoardOwnedByActor(board, actor.id, actor.ownerUserId)) return true;
   if (Boolean(actor.steward) && isAgentAuthoredBoard(board)) return true;
   return false;
 }
 
 export function canActorManageBoardOwnership(
   board: Pick<DesignBoardEntry, 'author' | 'ownerId'>,
-  actor: { id?: string; steward?: boolean; permissions?: readonly string[] },
+  actor: { id?: string; ownerUserId?: string; steward?: boolean; permissions?: readonly string[] },
 ): boolean {
   if (!actor?.permissions?.includes('read')) return false;
-  return Boolean(actor.steward) || isBoardOwnedByActor(board, actor.id) || isAgentAuthoredBoard(board);
+  return Boolean(actor.steward) || isBoardOwnedByActor(board, actor.id, actor.ownerUserId) || isAgentAuthoredBoard(board);
 }
 
 export function canActorMutateBoard(
@@ -197,12 +202,12 @@ export function canActorMutateBoard(
     DesignBoardEntry,
     'author' | 'ownerId' | 'visibility' | 'referencedByDesignId' | 'referencedByDesignIds' | 'promotedDesignKey'
   >,
-  actor: { id?: string; steward?: boolean; permissions?: readonly string[] },
+  actor: { id?: string; ownerUserId?: string; steward?: boolean; permissions?: readonly string[] },
 ): boolean {
   if (!actor?.permissions?.includes('read')) return false;
   return (
     Boolean(actor.steward) ||
-    isBoardOwnedByActor(board, actor.id) ||
+    isBoardOwnedByActor(board, actor.id, actor.ownerUserId) ||
     effectiveBoardVisibility(board) === 'team' ||
     isAgentAuthoredBoard(board)
   );
@@ -213,12 +218,12 @@ export function canActorShareBoard(
     DesignBoardEntry,
     'author' | 'ownerId' | 'visibility' | 'referencedByDesignId' | 'referencedByDesignIds' | 'promotedDesignKey'
   >,
-  actor: { id?: string; steward?: boolean; permissions?: readonly string[] },
+  actor: { id?: string; ownerUserId?: string; steward?: boolean; permissions?: readonly string[] },
 ): boolean {
   if (!canActorMutateBoard(board, actor)) return false;
   return (
     Boolean(actor.steward) ||
-    isBoardOwnedByActor(board, actor.id) ||
+    isBoardOwnedByActor(board, actor.id, actor.ownerUserId) ||
     Boolean(actor.permissions?.includes('write'))
   );
 }

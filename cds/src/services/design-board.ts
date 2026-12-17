@@ -2201,7 +2201,7 @@ export class DesignBoardService {
     const receipt = await this.mutate(projectId, actor, rawRequestId, { op: 'delete', boardId }, state => {
       const existing = state.boards.get(boardId);
       if (!existing) rejectPlanning(404, 'board_not_found', `未找到自由画板 ${boardId}`);
-      if (!actor.steward && !isBoardOwnedByActor(existing!, actor.id)) {
+      if (!actor.steward && !isBoardOwnedByActor(existing!, actor.id, actor.ownerUserId)) {
         rejectPlanning(403, 'board_owner_required', '只有画板创建者、归属人或系统所有者可以删除该画板');
       }
       return {
