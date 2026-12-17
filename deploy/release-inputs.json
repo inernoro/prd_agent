@@ -3,6 +3,8 @@
   "kind": "prebuilt-release-inputs",
   "directories": [
     "scripts",
-    "deploy"
+    "deploy",
+    "cds/scripts",
+    "cds/src/shared"
   ]
 }

@@ -1,10 +1,13 @@
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
+import sys
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location('release_runtime', Path(__file__).with_name('release-notification-runtime.py'))
 m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
@@ -12,6 +15,44 @@ SOURCE = Path(__file__).resolve().parents[2]
 
 
 class ReleaseTests(unittest.TestCase):
+    def test_memory_receipt_only_includes_service_counters_and_tolerates_missing_metrics(self):
+        sample = 'MemoryCurrent=1234\nMemoryPeak=[not set]\nNRestarts=3\nOther=456\n'
+        with patch.object(m.subprocess, 'check_output', return_value=sample) as read, patch('builtins.print') as record:
+            m.observe_memory('before')
+            self.assertEqual(read.call_args.args[0][:3], ['systemctl', 'show', m.UNIT])
+            self.assertEqual(json.loads(record.call_args.args[0]), {
+                'notificationMemory': 'before', 'counters': {'MemoryCurrent': 1234, 'NRestarts': 3}})
+            read.side_effect = subprocess.TimeoutExpired('systemctl', 5)
+            m.observe_memory('after')
+            self.assertEqual(json.loads(record.call_args.args[0])['counters'], {})
+
+    def test_declared_release_inputs_produce_a_complete_notification_checkout(self):
+        entry = 'cds/scripts/cds-notification-release.sh'
+        inputs = [entry, 'cds/scripts/release-notification-runtime.py', *m.FILES]
+        with tempfile.TemporaryDirectory() as d:
+            repo = Path(d).resolve() / 'repo'
+            worktree = repo.parent / 'release'
+            repo.mkdir()
+            for file in [*inputs, 'deploy/release-inputs.json', 'scripts/assemble-changelog.sh']:
+                dest = repo / file
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(SOURCE / file, dest)
+            git = ['git', '-C', str(repo)]
+            subprocess.run([*git, 'init', '-q'], check=True)
+            subprocess.run([*git, 'add', '.'], check=True)
+            subprocess.run([*git, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+                            '-c', 'commit.gpgsign=false', 'commit', '-qm', '通知发布输入测试'], check=True)
+            revision = subprocess.check_output([*git, 'rev-parse', 'HEAD'], text=True).strip()
+            output = subprocess.check_output([
+                sys.executable, str(SOURCE / 'cds/src/services/release-source-preparation.py'),
+                '--repo', str(repo), '--worktree', str(worktree), '--commit', revision,
+                '--required-file', entry, '--apply',
+            ], text=True)
+            self.assertEqual(json.loads(output)['mode'], 'declared-inputs')
+            for file in inputs:
+                self.assertEqual((worktree / file).read_bytes(), (SOURCE / file).read_bytes(), file)
+            self.assertFalse((worktree / 'cds/src/services').exists())
+
     def fixture(self, root):
         (root / 'independent-monitor.py').write_text("print('legacy')\n")
         for file in ['config.json', 'phone-dispatch-state.json', 'relay-state.json']:
