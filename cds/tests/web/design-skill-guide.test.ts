@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
@@ -24,6 +26,7 @@ describe('设计页技能指南与新人全链路教程', () => {
     expect(html.match(/<h5>/g)).toHaveLength(4);
     expect(html).toContain('aria-label="示例结果"');
     expect(html).toContain('接入 Agent');
+    expect(html).toContain('data-testid="skill-guide-open-tutorial-btn"');
     expect(html).toContain('新人 Demo 教程');
   });
 
@@ -37,7 +40,7 @@ describe('设计页技能指南与新人全链路教程', () => {
     expect(html.match(/data-action="copy-skill"/g)).toHaveLength(3);
   });
 
-  it('新人三步全链路教程覆盖常规无提权接入、免提画板一句话出 Demo 与上传下载闭环', () => {
+  it('新人三步全链路教程覆盖常规无提权接入、免提画板一句话出 Demo 与上传下载闭环，并显式声明 68rem 宽弹窗防挤压', () => {
     const html = renderToStaticMarkup(
       createElement(DesignDemoOnboardingTutorial, {
         projectId: 'fixture-project',
@@ -52,5 +55,16 @@ describe('设计页技能指南与新人全链路教程', () => {
     expect(html).toContain('1. 接入 Agent');
     expect(html).toContain('2. 一句话出 Demo');
     expect(html).toContain('3. 全屏审阅与上传下载');
+    expect(html).toContain('width:68rem');
+    expect(html).toContain('min(68rem, calc(100vw - 2.5rem))');
+  });
+
+  it('顶部主工具栏与画布顶栏不堆放显眼独立教程按钮，统一收敛到「用技能」与个人画板内联引导', () => {
+    const workspaceSrc = readFileSync(resolve(__dirname, '../../web/src/pages/DesignWorkspacePage.tsx'), 'utf8');
+    const canvasSrc = readFileSync(resolve(__dirname, '../../web/src/pages/design-workspace/DesignBoardCanvas.tsx'), 'utf8');
+    const librarySrc = readFileSync(resolve(__dirname, '../../web/src/pages/design-workspace/DesignLibrary.tsx'), 'utf8');
+    expect(workspaceSrc).not.toContain('open-demo-tutorial-btn');
+    expect(canvasSrc).not.toContain('board-open-tutorial-btn');
+    expect(librarySrc).toContain('personal-boards-guide-link');
   });
 });
