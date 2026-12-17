@@ -276,6 +276,15 @@
       },
       "purpose": "既有工作流HTTP集成/视频下载及远程运行工具；LLM能力走网关，工厂出口阻止模型协议直连；保留既有 ffmpeg/ffprobe 媒体处理，新子进程用途须单独审计，进程网络仍需部署层隔离"
     },
+    "prd-api/src/PrdAgent.Api/Services/CdsFilmRenderer.cs": {
+      "calls": {
+        "call:SendAsync:35f514e9f586cc218d12fccd": 1,
+        "call:SendAsync:6646898589be1796a46bf639": 1,
+        "call:SendAsync:704a354d732a03923d0888a0": 1,
+        "call:SendAsync:d4e75d977e99a37d1bd41c08": 1
+      },
+      "purpose": "仅在 MAP 接受的专用 CDS 入站连接上回传配对挑战、就绪消息、渲染参数和分块影片，任务须先验签。无外部地址参数、模型调用或付费出口。"
+    },
     "prd-api/src/PrdAgent.Api/Services/CdsReportImportService.cs": {
       "calls": {
         "call:CreateClient:ca4959a4edf7d258c3ac29e8": 1,

@@ -370,6 +370,7 @@ public sealed class DesignArtifactDeploymentIsolationTests : IAsyncLifetime
                 _db, lifecycle, Mock.Of<IDesignArtifactWorkspaceBroker>(), NullLogger<WebPageDesignArtifactLifecycleAdapter>.Instance))
             .AddSingleton(Mock.Of<IHostedSiteService>()).AddSingleton(Mock.Of<IHostedSiteRevisionService>())
             .AddSingleton(Mock.Of<IActivityActionRecorder>()).AddSingleton(Mock.Of<IDesignKnowledgeSnapshotResolver>())
+            .AddSingleton(_gateway).AddSingleton<IConfiguration>(new ConfigurationBuilder().Build())
             .AddSingleton(executor.Object).BuildServiceProvider();
         using var worker = new HostedSiteEditRunWorker(services.GetRequiredService<IServiceScopeFactory>(),
             _queue, _events, NullLogger<HostedSiteEditRunWorker>.Instance, coordinator);

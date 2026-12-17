@@ -566,16 +566,24 @@ async function renderWithOfflineChromium(
       return null;
     }
     const rendered = renderBoardReviewDocumentHtml(board, options);
+    const scaleFactor =
+      options.format === 'png' ? (rendered.width * rendered.height > 2_400_000 ? 1 : 2) : 1;
     const context = await browser.newContext({
       viewport: { width: rendered.width, height: rendered.height },
-      deviceScaleFactor: options.format === 'png' ? 2 : 1,
+      deviceScaleFactor: scaleFactor,
     });
     try {
-      // Hard SSRF & external network block inside snapshot context
-      await context.route('**/*', route => route.abort());
+      // Hard SSRF & external network block inside snapshot context while preserving inline data: and srcdoc about: frames
+      await context.route('**/*', route => {
+        const url = route.request().url();
+        if (url.startsWith('data:') || url.startsWith('about:')) {
+          return route.continue();
+        }
+        return route.abort();
+      });
       const page = await context.newPage();
-      await page.setContent(rendered.html, { waitUntil: 'load', timeout: 8_000 });
-      await page.waitForTimeout(80);
+      await page.setContent(rendered.html, { waitUntil: 'load', timeout: 12_000 });
+      await page.waitForTimeout(200);
       if (options.format === 'pdf') {
         const pdfBytes = await page.pdf({
           format: 'A4',
@@ -1147,15 +1155,16 @@ export class DesignBoardService {
       );
       const explicitOwnerId = sanitizeOptionalIdentity(body.ownerId, 120);
       const explicitOwnerLabel = sanitizeOptionalIdentity(body.ownerLabel, 80);
+      const inferredKeyOwnerId = sanitizeOptionalIdentity(actor.ownerUserId, 120);
       const ownerId =
         actorKind === 'human'
           ? actor.id
-          : explicitOwnerId;
+          : (explicitOwnerId ?? inferredKeyOwnerId);
       const ownerLabel =
         actorKind === 'human'
           ? actor.label
-          : explicitOwnerId
-            ? (explicitOwnerLabel ?? explicitOwnerId)
+          : ownerId
+            ? (explicitOwnerLabel ?? ownerId)
             : undefined;
       const teamId = sanitizeOptionalIdentity(body.teamId, 80);
       const teamLabel = sanitizeOptionalIdentity(body.teamLabel, 80);

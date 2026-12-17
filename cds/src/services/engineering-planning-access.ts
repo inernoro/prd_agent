@@ -14,9 +14,19 @@ export function designProjectKeyAuthor(credential: AgentKey): DesignAuthor {
   return { id: credential.principalId ?? `project-key:${credential.designPublisherKeyId ?? credential.id}`, label: credential.label, kind };
 }
 
+export function designProjectKeyOwnerUserId(credential: AgentKey): string | undefined {
+  const principal = credential.principalId?.trim();
+  if (principal?.startsWith('human:')) {
+    const boundUserId = principal.slice('human:'.length).trim();
+    if (boundUserId) return boundUserId;
+  }
+  const issuedBy = typeof credential.issuedByAccountId === 'string' ? credential.issuedByAccountId.trim() : '';
+  return issuedBy || undefined;
+}
+
 export function resolveEngineeringPlanningAccess(req: Request, state: StateService, projectId: string,
   workspace: 'planning' | 'design' = 'planning'): (PlanningActor & { gitPublishOnly?: true; requireGitSource?: true; feedback?: true;
-    designRole?: 'design-agent' | 'impl-agent' }) | null {
+    designRole?: 'design-agent' | 'impl-agent'; ownerUserId?: string }) | null {
   const project = state.getProject(projectId);
   if (!project || project.id !== projectId || project.mirror) return null;
   const request = req as Request & {
@@ -33,8 +43,9 @@ export function resolveEngineeringPlanningAccess(req: Request, state: StateServi
     if (!credential) return null;
     const designAuthor = workspace === 'design' ? designProjectKeyAuthor(credential) : undefined;
     const designRole = designAuthor?.kind === 'design-agent' || designAuthor?.kind === 'impl-agent' ? designAuthor.kind : undefined;
+    const keyOwnerId = designProjectKeyOwnerUserId(credential);
     const identity = { kind: 'agent' as const, id: designAuthor?.id ?? credential.principalId ?? `project-key:${credential.id}`,
-      label: credential.label, ...(designRole ? { designRole } : {}) };
+      label: credential.label, ...(designRole ? { designRole } : {}), ...(keyOwnerId ? { ownerUserId: keyOwnerId } : {}) };
     if (project.agentKeyCollaboration) {
       return { ...identity, permissions: ['read', 'propose', 'write'], projectCollaborator: true,
         ...(workspace === 'design' && credential.designAccess === 'publish' ? { requireGitSource: true } : {}) };

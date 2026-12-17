@@ -96,8 +96,10 @@ public sealed class QuickCreationHostingWorker(IServiceScopeFactory scopes, ILog
     {
         var sourceRef = "code-film:" + run.Id;
         await using var lease = await VideoAssetMutationLease.AcquireAsync(db, sourceRef, ct);
+        if (!renderer.CoverAvailable) return;
         var attempt = await BeginCoverAsync(db, run, DateTime.UtcNow, ct);
         if (attempt == null) return;
+        var claimedAttempts = attempt.Attempts;
         attempt.Result = "";
         var siteFilter = Builders<HostedSite>.Filter.Where(site => site.Id == run.QuickCreationPublishedSiteId
             && site.OwnerUserId == run.UserId && site.SourceRef == sourceRef);
@@ -115,8 +117,9 @@ public sealed class QuickCreationHostingWorker(IServiceScopeFactory scopes, ILog
                 using var bundle = JsonDocument.Parse(bytes);
                 var coverTimes = SelectCoverTimes(bundle.RootElement.GetProperty("scenes"));
                 var hasOpeningCover = bundle.RootElement.TryGetProperty("openingCover", out var opening) && opening.ValueKind == JsonValueKind.True;
-                var image = hasOpeningCover ? await renderer.RenderFilmCoverAsync(run.CodeFilmRuntimeSlot, bytes, [0], attempt, token) : null;
-                image ??= await renderer.RenderFilmCoverAsync(run.CodeFilmRuntimeSlot, bytes, coverTimes, attempt, token);
+                var image = await renderer.RenderFilmCoverAsync(run.CodeFilmRuntimeSlot, bytes,
+                    hasOpeningCover ? [0, .. coverTimes] : coverTimes, attempt, token);
+                if (attempt.HttpStatus == 409) attempt.Attempts--;
                 if (image != null)
                 {
                     var cover = "data:image/webp;base64," + Convert.ToBase64String(image);
@@ -132,7 +135,7 @@ public sealed class QuickCreationHostingWorker(IServiceScopeFactory scopes, ILog
             }
         }
         await db.DesignArtifactRuns.UpdateOneAsync(row => row.Id == run.Id && row.UserId == run.UserId
-            && row.BrowserFilmCover!.At == attempt.At && row.BrowserFilmCover.Attempts == attempt.Attempts
+            && row.BrowserFilmCover!.At == attempt.At && row.BrowserFilmCover.Attempts == claimedAttempts
             && row.BrowserFilmCover.Result == "rendering",
             Builders<DesignArtifactRun>.Update.Set(row => row.BrowserFilmCover, attempt), cancellationToken: ct);
     }
@@ -180,7 +183,7 @@ public sealed class QuickCreationHostingWorker(IServiceScopeFactory scopes, ILog
             if (site == null)
             {
                 var bytes = await narration.ReadPlaybackAsync(current, broker, ct);
-                var html = QuickCreationBrowserPlayback.BuildHostedHtml(current.Title, bytes);
+                var html = QuickCreationBrowserPlayback.BuildHostedHtml(current.Title ?? "视频", bytes);
                 site = await sites.CreateFromHtmlIdempotentAsync(run.UserId, html, "index.html", current.Title, null, null,
                     [VideoTag], "quick-creation", sourceRef, CancellationToken.None);
             }

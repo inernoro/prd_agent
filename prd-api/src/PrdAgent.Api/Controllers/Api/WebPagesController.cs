@@ -1460,7 +1460,8 @@ public partial class WebPagesController : ControllerBase
             }
         }
         var parts = QuickCreationBrowserPlayback.HostedPreviewParts(saved, site.CoverImageUrl,
-            !QuickCreationCatalog.ShowCaptionsByDefault(run?.QuickCreation?.TemplateId), run?.BrowserFilmCover?.Scene > 1);
+            !QuickCreationCatalog.ShowCaptionsByDefault(run?.QuickCreation?.TemplateId), run?.BrowserFilmCover?.Scene > 1,
+            Request.Query["filmAudio"].ToString());
         await QuickCreationBrowserPlayback.WriteResponseAsync(Response, site, parts, ct);
         return new EmptyResult();
     }
