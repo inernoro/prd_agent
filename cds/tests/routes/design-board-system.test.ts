@@ -548,7 +548,17 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
     expect(tokensDoc.color.canvas.boardAccent.$type).toBe('color');
     expect(buildW3cDesignTokensJson(boardObj).dimension).toBeDefined();
     expect(toJsonCanvasDocument(boardObj).edges).toEqual([]);
-    expect(toPortableDcHtml(boardObj)).toContain('data-artboard-id="方案 A"');
+    const portableHtml = toPortableDcHtml(boardObj);
+    expect(portableHtml).toContain('data-artboard-id="方案 A"');
+    expect(portableHtml).toContain('overscroll-behavior:none');
+    expect(portableHtml).toContain('touch-action:none');
+    expect(portableHtml).toContain('user-select:none');
+    expect(portableHtml).toContain('class="frame-shield"');
+    expect(portableHtml).toContain('setPointerCapture');
+    expect(portableHtml).toContain('inertiaRaf');
+    const roundtripParsed = parsePortableDcHtml(portableHtml);
+    expect(roundtripParsed.isDcHtml).toBe(true);
+    expect(roundtripParsed.frames[0].html).not.toContain('data-cds-portable-bridge');
   });
 
   it('renders Figma + FigJam mixed library, light cross-references, sandboxed HTML canvas, and Present mode with zero emojis', async () => {

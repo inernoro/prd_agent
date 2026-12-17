@@ -370,6 +370,13 @@ main.cds-main {
   scroll-margin: 14px;
 }
 
+@media (min-width: 768px) {
+  html:has(.dw-board-workspace) {
+    overscroll-behavior: none;
+    overscroll-behavior-x: none;
+  }
+}
+
 .db-canvas-stage {
   flex: 1;
   min-height: 540px;
@@ -379,6 +386,26 @@ main.cds-main {
   background-image: radial-gradient(var(--db-canvas-dot) 1.25px, transparent 1.25px);
   background-size: 24px 24px;
   user-select: none;
+  -webkit-user-select: none;
+  overscroll-behavior: none;
+  touch-action: none;
+}
+
+.db-canvas-stage *,
+.db-canvas-world,
+.db-canvas-world * {
+  -webkit-user-drag: none;
+}
+
+.db-canvas-stage[data-panning='true'] *,
+.db-canvas-stage[data-dragging='true'] * {
+  user-select: none !important;
+  -webkit-user-select: none !important;
+}
+
+.db-canvas-stage[data-panning='true'] .db-frame-iframe,
+.db-canvas-stage[data-dragging='true'] .db-frame-iframe {
+  pointer-events: none !important;
 }
 
 .db-canvas-stage[data-hand='true'] {
@@ -1227,6 +1254,8 @@ main.cds-main {
     min-height: 0;
     overflow: visible;
     padding: 14px 14px 32px;
+    touch-action: pan-y;
+    overscroll-behavior: auto;
   }
 
   .db-canvas-world {
