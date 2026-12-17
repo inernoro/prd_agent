@@ -387,7 +387,7 @@ function TableSectionEditor({
 
   return (
     <div className="px-2 py-1.5">
-      <div style={{ overflowX: 'auto', overscrollBehavior: 'contain' }}>
+      <div style={{ overflowX: 'auto', overscrollBehaviorX: 'contain' }}>
         <table
           className="w-full"
           style={{
@@ -1332,7 +1332,8 @@ export function ReportEditor({ reportId, weekYear, weekNumber, onClose }: Props)
   const progress = totalItems > 0 ? Math.round((filledItems / totalItems) * 100) : 0;
 
   return (
-    <div className="flex flex-col gap-2 md:gap-5 h-full min-h-0">
+    // 手机只保留一层纵向滚动，让提示、工具和正文一起移动，表格仅拦截横向滚动。
+    <div className="flex flex-col gap-2 md:gap-5 h-full min-h-0 max-md:overflow-y-auto max-md:overscroll-y-contain max-md:[&>*]:shrink-0">
       {/* Header toolbar — now in a card */}
       <GlassCard variant="subtle" className="px-5 py-3 max-md:!px-1 max-md:!py-1 max-md:shrink-0">
         {/* flex-wrap + gap-3:窄屏 / zoom 放大 / 多按钮场景下,「提交」按钮不再被挤出可视区 */}
@@ -1491,7 +1492,7 @@ export function ReportEditor({ reportId, weekYear, weekNumber, onClose }: Props)
       )}
 
       {/* Sections（参考 Notion / Linear / Craft：清晰层级 + 可见 bullet + inline source + hover row + 左侧 sticky 大纲） */}
-      <div ref={scrollContainerRef} className="flex-1 min-h-0 overflow-auto">
+      <div ref={scrollContainerRef} className="md:flex-1 md:min-h-0 md:overflow-auto">
         <div className="max-w-[1200px] mx-auto px-2 pb-12 flex gap-8">
           {/* 左侧大纲 - 仅桌面 lg+ 且章节数 ≥3 时显示 */}
           {report.sections.length >= 3 && (

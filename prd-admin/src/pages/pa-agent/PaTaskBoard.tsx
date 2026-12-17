@@ -299,7 +299,7 @@ export function PaTaskBoard({ onOpenReview }: PaTaskBoardProps = {}) {
     <div className="h-full flex flex-col" style={{ color: 'var(--text-primary)' }}>
       {/* Stats bar — 顶部毒舌引导 */}
       <div
-        className="shrink-0 flex items-center justify-between px-4 py-2.5 gap-3"
+        className="shrink-0 flex flex-wrap md:flex-nowrap items-center justify-between px-3 md:px-4 py-2.5 gap-3"
         style={{ borderBottom: '1px solid var(--border-default)' }}
       >
         <div className="flex items-center gap-3 min-w-0">
@@ -311,11 +311,11 @@ export function PaTaskBoard({ onOpenReview }: PaTaskBoardProps = {}) {
               {totalDone} 已完成
             </span>
           )}
-          <span className="text-xs truncate" style={{ color: 'var(--text-muted)' }}>
+          <span className="text-xs truncate max-sm:sr-only" style={{ color: 'var(--text-muted)' }}>
             先干 Q1，再排 Q2，扫掉 Q3，养着 Q4。
           </span>
         </div>
-        <div className="shrink-0 flex items-center gap-2">
+        <div className="shrink-0 flex items-center gap-2 max-md:[&>button]:min-h-10">
           {onOpenReview && (
             <button
               onClick={onOpenReview}
@@ -346,7 +346,7 @@ export function PaTaskBoard({ onOpenReview }: PaTaskBoardProps = {}) {
 
       {/* Board */}
       <div className="flex-1 overflow-auto p-3">
-        <div className="grid grid-cols-2 gap-3 h-full" style={{ minHeight: 360 }}>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:h-full" style={{ minHeight: 360 }}>
           {QUADRANTS.map(q => {
             const qTasks = tasksByQ(q.key);
             return (
@@ -375,7 +375,7 @@ export function PaTaskBoard({ onOpenReview }: PaTaskBoardProps = {}) {
                       {q.icon}
                     </span>
                     <div className="min-w-0">
-                      <div className="text-xs font-semibold flex items-baseline gap-1.5" style={{ color: q.pillText }}>
+                      <div className="text-xs font-semibold flex max-sm:flex-wrap max-sm:[&>span]:whitespace-nowrap items-baseline gap-1.5" style={{ color: q.pillText }}>
                         <span>{q.key}</span>
                         <span>{q.label}</span>
                         <span className="text-[10px] font-normal opacity-70">{q.sub}</span>
@@ -396,7 +396,7 @@ export function PaTaskBoard({ onOpenReview }: PaTaskBoardProps = {}) {
                 </div>
 
                 {/* Tasks */}
-                <div className="flex-1 overflow-auto p-2.5">
+                <div className="flex-1 sm:overflow-auto p-2.5">
                   {loading ? (
                     <div className="text-xs text-center pt-6" style={{ color: 'var(--text-muted)' }}>
                       加载中...
