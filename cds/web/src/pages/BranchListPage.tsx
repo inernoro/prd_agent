@@ -8311,7 +8311,7 @@ const BranchCard = memo(function BranchCard({
         }}
       >
         {!phaseBarSource ? (
-          <span aria-hidden className="pointer-events-none absolute inset-x-4 top-0 h-px bg-[hsl(var(--hairline))/0.68]" />
+          <span aria-hidden className="pointer-events-none absolute inset-x-4 top-0 h-px bg-[hsl(var(--hairline)_/_0.68)]" />
         ) : null}
         {/* 阶段条：页脚顶边一条细线。构建中 / 刚失败 / 刚完成三种时刻才有，平时不画
             （一条不表示任何进度的线只是噪音）。样式与读法见 index.css 的 .cds-phase-bar。 */}
@@ -8619,24 +8619,26 @@ function BranchMoreMenu({
   const deleteConfirmTriggerRef = useRef<HTMLButtonElement | null>(null);
   return (
     <>
-      <ConfirmAction
-        title={`删除分支 ${branch.branch}？`}
-        description={`将停止 ${Object.keys(branch.services || {}).length} 个服务,删除该分支工作区与构建产物 — 此操作不可撤销。git 历史不受影响(仅 CDS 端忘记这个分支),分支可重新部署但 CDS 内的部署历史/日志/指标会丢失。`}
-        confirmLabel="确认删除(不可恢复)"
-        disabled={deleteDisabled}
-        onConfirm={onDelete}
-        trigger={(
-          <button
-            ref={deleteConfirmTriggerRef}
-            type="button"
-            className="pointer-events-none absolute right-8 top-0 inline-flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity hover:bg-destructive/10 hover:text-destructive focus:pointer-events-auto focus:z-20 focus:bg-[hsl(var(--surface-raised))] focus:opacity-100 focus-visible:pointer-events-auto focus-visible:z-20 focus-visible:bg-[hsl(var(--surface-raised))] focus-visible:opacity-100"
-            aria-label="删除分支"
-            title="删除分支"
-          >
-            <Trash2 className="h-4 w-4" />
-          </button>
-        )}
-      />
+      <span className="pointer-events-none absolute right-8 top-0 inline-flex">
+        <ConfirmAction
+          title={`删除分支 ${branch.branch}？`}
+          description={`将停止 ${Object.keys(branch.services || {}).length} 个服务,删除该分支工作区与构建产物 — 此操作不可撤销。git 历史不受影响(仅 CDS 端忘记这个分支),分支可重新部署但 CDS 内的部署历史/日志/指标会丢失。`}
+          confirmLabel="确认删除(不可恢复)"
+          disabled={deleteDisabled}
+          onConfirm={onDelete}
+          trigger={(
+            <button
+              ref={deleteConfirmTriggerRef}
+              type="button"
+              className="pointer-events-none inline-flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity hover:bg-destructive/10 hover:text-destructive focus-visible:pointer-events-auto focus-visible:z-20 focus-visible:bg-[hsl(var(--surface-raised))] focus-visible:opacity-100"
+              aria-label="删除分支"
+              title="删除分支"
+            >
+              <Trash2 className="h-4 w-4" />
+            </button>
+          )}
+        />
+      </span>
       <DropdownMenu
         width={200}
         trigger={

@@ -131,7 +131,7 @@ export function BranchListSkeleton(): JSX.Element {
             </div>
             {/* 尾部:操作条 */}
             <footer className="relative flex h-[3.5rem] shrink-0 items-center justify-between gap-2 border-t border-transparent bg-[hsl(var(--surface-sunken))]/32 px-5">
-              <span aria-hidden className="pointer-events-none absolute inset-x-4 top-0 h-px bg-[hsl(var(--hairline))/0.68]" />
+              <span aria-hidden className="pointer-events-none absolute inset-x-4 top-0 h-px bg-[hsl(var(--hairline)_/_0.68)]" />
               <div className="cds-loading-skeleton-line h-3 w-24" />
               <div className="cds-loading-skeleton-line h-7 w-20 rounded-md" />
             </footer>

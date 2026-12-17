@@ -25,14 +25,24 @@ const VISIBLE_RAIL_SLOTS = 6;
 function createViewportCardGlide(targetSurfaceId: string | null) {
   const pairs: Array<[string, string]> = [];
   const touched = new Set<HTMLElement>();
-  const applyPairs = () => {
+  const applyPairs = (requireInViewport: boolean) => {
+    const main = requireInViewport ? document.querySelector<HTMLElement>('.cds-main') : null;
+    const mainRect = main?.getBoundingClientRect() ?? null;
     for (const [surfaceId, slotName] of pairs) {
       const el = findSurfaceCard(surfaceId);
-      if (el && el.hasAttribute('data-branch-card-id')) {
-        el.style.viewTransitionName = slotName;
-        el.style.contentVisibility = 'visible';
-        touched.add(el);
+      if (!el || !el.hasAttribute('data-branch-card-id')) continue;
+      if (mainRect && mainRect.height > 0 && mainRect.width > 0) {
+        const r = el.getBoundingClientRect();
+        const stillInViewport = r.width > 0 && r.height > 0 && r.bottom > mainRect.top + 4 && r.top < mainRect.bottom - 4;
+        if (!stillInViewport) {
+          el.style.viewTransitionName = '';
+          el.style.contentVisibility = '';
+          continue;
+        }
       }
+      el.style.viewTransitionName = slotName;
+      el.style.contentVisibility = 'visible';
+      touched.add(el);
     }
   };
   return {
@@ -44,26 +54,26 @@ function createViewportCardGlide(targetSurfaceId: string | null) {
       if (mainRect.height <= 0 || mainRect.width <= 0) return;
       const allCards = Array.from(main.querySelectorAll<HTMLElement>('[data-branch-card-id][data-surface-card]'));
       const visible: Array<{ id: string; cx: number; cy: number }> = [];
-      let targetCenter: { cx: number; cy: number } | null = null;
+      let targetInViewportCenter: { cx: number; cy: number } | null = null;
       for (const el of allCards) {
         const id = el.dataset.surfaceCard;
         if (!id) continue;
         const r = el.getBoundingClientRect();
         if (r.width <= 0 || r.height <= 0) continue;
         const inViewport = r.bottom > mainRect.top + 4 && r.top < mainRect.bottom - 4;
+        if (!inViewport) continue;
+        const center = { cx: r.left + r.width / 2, cy: r.top + r.height / 2 };
+        visible.push({ id, ...center });
         if (id === targetSurfaceId) {
-          targetCenter = { cx: r.left + r.width / 2, cy: r.top + r.height / 2 };
-          if (inViewport) visible.push({ id, cx: targetCenter.cx, cy: targetCenter.cy });
-        } else if (inViewport) {
-          visible.push({ id, cx: r.left + r.width / 2, cy: r.top + r.height / 2 });
+          targetInViewportCenter = center;
         }
       }
       const seen = new Set<string>();
-      if (targetCenter) {
+      if (targetInViewportCenter) {
         pairs.push([targetSurfaceId, 'rail-card-0']);
         seen.add(targetSurfaceId);
       }
-      const anchor = targetCenter ?? { cx: mainRect.left + mainRect.width / 3, cy: mainRect.top + mainRect.height / 3 };
+      const anchor = targetInViewportCenter ?? { cx: mainRect.left + mainRect.width / 3, cy: mainRect.top + mainRect.height / 3 };
       const neighbors = visible
         .filter((item) => !seen.has(item.id))
         .sort((a, b) => Math.hypot(a.cx - anchor.cx, a.cy - anchor.cy) - Math.hypot(b.cx - anchor.cx, b.cy - anchor.cy));
@@ -74,10 +84,10 @@ function createViewportCardGlide(targetSurfaceId: string | null) {
         pairs.push([item.id, `rail-card-${slot}`]);
         slot += 1;
       }
-      applyPairs();
+      applyPairs(false);
     },
     afterFlush() {
-      if (pairs.length > 0) applyPairs();
+      if (pairs.length > 0) applyPairs(true);
     },
     cleanup() {
       for (const el of touched) {
@@ -110,7 +120,6 @@ export function useCardDrawer() {
     runSurfaceMotion(() => {
       openedFrom.current = null;
       flushSync(unmount);
-      glide.afterFlush();
       const returned = id ? findSurfaceCard(id) : null;
       if (returned?.isConnected) {
         const main = returned.closest<HTMLElement>('.cds-main');
@@ -123,6 +132,7 @@ export function useCardDrawer() {
         }
         cardFocus(returned)?.focus({ preventScroll: true });
       }
+      glide.afterFlush();
     }, id ? () => findSurfaceCard(id) : null, true, true, glide);
   }, []);
   return { open, retarget, close };
