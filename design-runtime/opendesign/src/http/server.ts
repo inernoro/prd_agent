@@ -147,7 +147,7 @@ async function handle(context: ServerContext, req: http.IncomingMessage, res: ht
 
   if (filmCover) {
     if (!context.exportIsolation) { sendError(res, 503, { code: 'cover_unavailable', message: '云端封面未启用' }); return; }
-    if (context.coverBusy) { sendError(res, 409, { code: 'cover_busy', message: '另一张封面正在生成' }); return; }
+    if (context.coverBusy || context.exportBusy) { sendError(res, 409, { code: 'cover_busy', message: '另一张封面正在生成' }); return; }
     context.coverBusy = true;
     let work: string | undefined;
     const controller = new AbortController();
@@ -171,7 +171,7 @@ async function handle(context: ServerContext, req: http.IncomingMessage, res: ht
 
   if (filmExport) {
     if (!context.exportIsolation) { sendError(res, 503, { code: 'export_unavailable', message: '云端导出未启用' }); return; }
-    if (context.exportBusy) { sendError(res, 409, { code: 'export_busy', message: '云端导出排队中' }); return; }
+    if (context.exportBusy || context.coverBusy) { sendError(res, 409, { code: 'export_busy', message: '云端导出排队中' }); return; }
     context.exportBusy = true;
     let work: string | undefined;
     const controller = new AbortController();

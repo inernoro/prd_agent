@@ -126,6 +126,27 @@ public sealed class QuickCreationBrowserPlaybackTests
             Encoding.UTF8.GetBytes(html), cover, suppressCaptionOverlay, false)
             .Select(part => Encoding.UTF8.GetString(part.Span)));
 
+    [Theory]
+    [InlineData("aac", true, false)]
+    [InlineData("opus", false, true)]
+    [InlineData(null, true, true)]
+    [InlineData("unknown", true, true)]
+    public void BrowserPreviewOnlyTransfersRequestedAudioWithoutChangingOriginal(string? format, bool aac, bool opus)
+    {
+        var bundle = """{"version":1,"scenes":[{"code":"KEEP"}],"aac":"AAC+original","opus":"Opus-original"}"""u8.ToArray();
+        var saved = QuickCreationBrowserPlayback.BuildHostedHtml("影片", bundle);
+        var original = saved.ToArray();
+        var preview = string.Concat(QuickCreationBrowserPlayback.HostedPreviewParts(saved, null, false, false, format)
+            .Select(part => Encoding.UTF8.GetString(part.Span)));
+        var html = System.Net.WebUtility.HtmlDecode(preview);
+        Assert.Contains("map-film-play", html);
+        Assert.Equal(aac != opus, html.Contains("allow=\"autoplay *\"", StringComparison.Ordinal));
+        Assert.Contains("KEEP", html);
+        Assert.Contains(aac ? "\"aac\":\"AAC+original\"" : "\"aac\":\"\"", html);
+        Assert.Contains(opus ? "\"opus\":\"Opus-original\"" : "\"opus\":\"\"", html);
+        Assert.Equal(original, saved);
+    }
+
     [Fact]
     public void HostedPreviewUpgradesOnlyTheSavedPlayerShell()
     {

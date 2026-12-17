@@ -1126,6 +1126,9 @@ jobs:
       - name: Type check
         run: pnpm exec tsc --noEmit && pnpm run typecheck
 
+      - name: Check dedicated MAP film release
+        run: bash scripts/cds-release.sh check
+
       - name: Run tests
         run: pnpm test
 

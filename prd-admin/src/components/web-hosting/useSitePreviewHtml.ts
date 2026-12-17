@@ -48,12 +48,13 @@ function loadSrcDoc(site: SitePreviewHtmlSite, key: string): PreviewRead {
   if (running) return running;
 
   const controller = site.isCodeVideo ? new AbortController() : undefined;
+  const timeout = controller ? window.setTimeout(() => controller.abort(), 65_000) : undefined;
   const task = (async (): Promise<CacheEntry> => {
     try {
+      const filmOptions: [signal?: AbortSignal, codeFilm?: boolean] = controller ? [controller.signal, true] : [];
       const res = site.shareAccess
-        ? await getShareSiteContent(site.shareAccess.token, site.id, site.shareAccess.password,
-          ...(controller ? [controller.signal] : []))
-        : await getSiteContent(site.id, controller ? { preview: true, signal: controller.signal } : { preview: true });
+        ? await getShareSiteContent(site.shareAccess.token, site.id, site.shareAccess.password, ...filmOptions)
+        : await getSiteContent(site.id, controller ? { preview: true, codeFilm: true, signal: controller.signal } : { preview: true });
       if (res.success && res.data?.html) {
         const html = res.data.html;
         // 打包型 SPA（入口是外链 module 脚本）必须留在直链：srcDoc 的不透明源会让模块脚本
@@ -65,6 +66,8 @@ function loadSrcDoc(site: SitePreviewHtmlSite, key: string): PreviewRead {
       return { srcDoc: null, error: res.error?.message || '未能取回网页原文' };
     } catch {
       return { srcDoc: null, error: site.isCodeVideo ? filmPreviewError() : '未能取回网页原文' };
+    } finally {
+      if (timeout !== undefined) window.clearTimeout(timeout);
     }
   })();
 

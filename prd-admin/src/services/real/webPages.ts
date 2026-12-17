@@ -1028,10 +1028,19 @@ export async function getSite(id: string): Promise<ApiResponse<HostedSite>> {
   return apiRequest(api.webPages.byId(encodeURIComponent(id)), { method: 'GET' });
 }
 
+// 与沙箱内的音轨选择一致。无法判断时保留旧协议，只有影片预览主动请求单轨。
+function preferredFilmAudio() {
+  if (typeof document === 'undefined') return undefined;
+  const audio = document.createElement('audio');
+  if (audio.canPlayType('audio/mp4; codecs="mp4a.40.2"')) return 'aac';
+  return audio.canPlayType('audio/webm; codecs="opus"') ? 'opus' : undefined;
+}
+
 /** 读取站点入口 HTML 原文（服务端代理，绕开 CORS）。供知识库「从网页托管导入」使用。 */
-export async function getSiteContent(id: string, options?: { preview?: boolean; signal?: AbortSignal }): Promise<ApiResponse<{ siteId: string; title: string; contentType: string; html: string }>> {
+export async function getSiteContent(id: string, options?: { preview?: boolean; codeFilm?: boolean; signal?: AbortSignal }): Promise<ApiResponse<{ siteId: string; title: string; contentType: string; html: string }>> {
   const path = api.webPages.content(encodeURIComponent(id));
-  return apiRequest(options?.preview ? `${path}?preview=true` : path, { method: 'GET', signal: options?.signal });
+  const audio = options?.codeFilm && preferredFilmAudio();
+  return apiRequest(options?.preview ? `${path}?preview=true${audio ? '&filmAudio=' + audio : ''}` : path, { method: 'GET', signal: options?.signal });
 }
 
 export async function updateSite(id: string, data: {
@@ -1657,8 +1666,11 @@ export async function getShareSiteContent(
   siteId?: string,
   password?: string,
   signal?: AbortSignal,
+  codeFilm = false,
 ): Promise<ApiResponse<{ siteId: string; title: string; contentType: string; siteUrl: string; html: string }>> {
   const params = new URLSearchParams();
+  const audio = codeFilm && preferredFilmAudio();
+  if (audio) params.set('filmAudio', audio);
   if (siteId) params.set('siteId', siteId);
   if (password) params.set('password', password);
   const q = params.toString() ? `?${params.toString()}` : '';

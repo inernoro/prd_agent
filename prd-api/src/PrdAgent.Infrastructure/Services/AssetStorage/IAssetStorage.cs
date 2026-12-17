@@ -180,6 +180,14 @@ public interface IAssetStorage
     /// </summary>
     Task<StoredAsset> SaveAsync(byte[] bytes, string mime, CancellationToken ct, string? domain = null, string? type = null, string? fileName = null, string? extensionHint = null);
 
+    // 云存储可直接上传可定位的临时文件。保留本地和自定义存储的兼容路径。
+    async Task<StoredAsset> SaveFilmExportAsync(Stream file, string sha256, string fileName, CancellationToken ct)
+    {
+        var content = new byte[checked((int)file.Length)];
+        await file.ReadExactlyAsync(content, ct);
+        return await SaveAsync(content, "video/mp4", ct, "web-hosting", "video", fileName, ".mp4");
+    }
+
     /// <summary>
     /// 在实际写入前预演 <see cref="SaveAsync"/> 将返回的精确物理 key。
     /// 需要在对象写入前持久化补偿意图的调用方使用；真实存储实现必须与 SaveAsync 共用同一套 key 规则。

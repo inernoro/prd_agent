@@ -68,6 +68,13 @@ public sealed class RegistryAssetStorage : IAssetStorage, IAssetStorageRuntimeIn
         public void Dispose() => _scopeOverride.Value = null;
     }
 
+    public async Task<StoredAsset> SaveFilmExportAsync(Stream file, string sha256, string fileName, CancellationToken ct)
+    {
+        var result = await _inner.SaveFilmExportAsync(file, sha256, fileName, ct);
+        await LogRegistryAsync("write", null, result.Sha256, result.Url, "web-hosting", "video", result.Mime, result.SizeBytes);
+        return result;
+    }
+
     public async Task<StoredAsset> SaveAsync(byte[] bytes, string mime, CancellationToken ct, string? domain = null, string? type = null, string? fileName = null, string? extensionHint = null)
     {
         var result = await _inner.SaveAsync(bytes, mime, ct, domain, type, fileName, extensionHint);

@@ -759,7 +759,7 @@ public sealed partial class DesignArtifactsController
         var cover = run.QuickCreationPublishedSiteId == null ? null : await _db.HostedSites.Find(site =>
                 site.Id == run.QuickCreationPublishedSiteId && site.OwnerUserId == run.UserId && site.SourceRef == "code-film:" + run.Id)
             .Project(site => site.CoverImageUrl).FirstOrDefaultAsync(ct);
-        return Content(QuickCreationBrowserPlayback.RenderSandbox(bytes, cover, useSelectedCover: run.BrowserFilmCover?.Scene > 1), "text/html", Encoding.UTF8);
+        return File(QuickCreationBrowserPlayback.PlaybackHtml(bytes, cover, run.BrowserFilmCover?.Scene > 1), "text/html; charset=utf-8");
     }
 
     [HttpPost("/api/quick-creation/runs/{runId}/cover")]
@@ -957,10 +957,11 @@ public sealed partial class DesignArtifactsController
         if (run?.BrowserFilmExport is not { Status: "done", AssetKey: { } key }) return NotFound();
         if (QuickCreationExportWorker.NeedsCaptionRefresh(run))
             return Conflict(ApiResponse<object>.Fail("QUICK_CREATION_EXPORT_CAPTIONS_OUTDATED", "这份导出使用了旧字幕，请回到作品重新导出。"));
-        var bytes = await storage.TryDownloadBytesAsync(key, ct);
-        if (bytes == null) return NotFound();
         Response.Headers.CacheControl = "private, no-store";
-        return File(bytes, "video/mp4", run.Title + ".mp4");
+        if (await storage.TryOpenReadByKeyAsync(key, ct) is { } file)
+            return File(file.Content, "video/mp4", run.Title + ".mp4", enableRangeProcessing: file.Content.CanSeek);
+        var bytes = await storage.TryDownloadBytesAsync(key, ct);
+        return bytes == null ? NotFound() : File(bytes, "video/mp4", run.Title + ".mp4");
     }
 
     [HttpPost("/api/quick-creation/runs/{runId}/publish")]
