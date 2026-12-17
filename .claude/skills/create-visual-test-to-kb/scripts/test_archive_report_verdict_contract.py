@@ -1270,6 +1270,56 @@ class VideoAttachmentTests(unittest.TestCase):
         self.assertIn("data-vw-jump-video", html_out)
         self.assertIn("实走结论：双态字幕与首屏右侧图片列表同位切换正常", html_out)
 
+    def test_flip_never_scrolls_to_top_and_directory_strips_backticks_with_ext_fallback(self):
+        manifest = [
+            {
+                "name": "01-open-dsn",
+                "caption": "步骤 1 · 检索打开 DSN-0E5D8912",
+                "annotated": True,
+                "testType": "冒烟",
+            },
+            {
+                "name": "02-flow-check",
+                "caption": "步骤 2 · 展开流程检查项双栏证据",
+                "annotated": True,
+                "testType": "功能",
+            },
+        ]
+        p1 = archive_report._with_figure_anchor("01-open-dsn", "![01](https://assets.example.test/01.png)")
+        p2 = archive_report._with_figure_anchor("02-flow-check", "![02](https://assets.example.test/02.png)")
+        md = (
+            "## 验收地址\n\n- 被测页面：https://cds.miduo.org/design?project=prd-agent&design=DSN-0E5D8912\n\n"
+            "## 步骤 1：在设计工作区检索并打开 `DSN-0E5D8912`\n\n" + p1 + "\n\n"
+            "## 步骤 2：展开 `流程` 检查项明细\n\n" + p2
+        )
+        html_out = archive_report.build_interactive_html(
+            "翻页锁定与目录清洗验证",
+            "pass",
+            md,
+            manifest,
+            figure_srcs={
+                "fig-01-open-dsn": "https://assets.example.test/01.png",
+                "fig-02-flow-check": "https://assets.example.test/02.png",
+            },
+            video_src="data:video/mp4;base64,AAAAGGZ0eXBtcDQyAAAAAG1wNDI=",
+        )
+        # 1) showStage 与 setStageMode 内严禁整页 viewer.scrollIntoView({block:'start'})，根除翻页跳回顶部
+        show_stage_fn = html_out.split("function showStage(", 1)[1].split("if(viewer){", 1)[0]
+        self.assertNotIn("viewer.scrollIntoView", show_stage_fn)
+        set_mode_fn = html_out.split("function setStageMode(", 1)[1].split("function showStage(", 1)[0]
+        self.assertNotIn("viewer.scrollIntoView", set_mode_fn)
+        # 2) 目录面板已剥离原始 Markdown 反引号，并展示本页核心视图与实走步骤分组
+        nav_block = html_out.split('<nav class="section-nav"', 1)[1].split("</nav>", 1)[0]
+        self.assertNotIn("`DSN-0E5D8912`", nav_block)
+        self.assertIn("在设计工作区检索并打开 DSN-0E5D8912", nav_block)
+        self.assertIn("本页核心视图", nav_block)
+        self.assertIn('href="#acceptance-main-stage"', nav_block)
+        self.assertIn('href="#design-acceptance-ledger"', nav_block)
+        # 3) 被测页面外链支持 window.open + 严格沙箱自动复制浮层双保险
+        self.assertIn("data-external-link", html_out)
+        self.assertIn("showExternalUrlFallback", html_out)
+        self.assertIn("data-ext-popover", html_out)
+
 
 if __name__ == "__main__":
     unittest.main()

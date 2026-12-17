@@ -141,6 +141,45 @@ body:not([data-stage-view="image"]) .evidence-nav a.is-video-sync:not(.is-curren
 .nav-copy span b.nav-time{padding:0 5px;border-radius:4px;background:var(--soft-2);color:var(--dw-primary);font-family:var(--mono);font-size:10.5px;font-weight:600}
 body:not([data-stage-view="image"]) .evidence-nav a.is-video-sync .nav-copy span b.nav-time{background:var(--pass-soft);color:var(--dw-ok-ink)}
 .nav-copy small{margin-top:2px;font-size:12px;line-height:1.42;color:var(--dw-ink)}
+.section-nav{gap:10px}
+.nav-group{display:grid;gap:4px}
+.nav-group-head{display:flex;align-items:center;justify-content:space-between;padding:2px 6px 2px;font-size:11px;font-weight:600;letter-spacing:.03em;color:var(--dw-muted)}
+.nav-group-head small{font-weight:500;font-variant-numeric:tabular-nums;color:var(--dw-muted)}
+.section-nav-item{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 9px;border-radius:8px;border:1px solid transparent;background:color-mix(in srgb,var(--dw-pane) 58%,transparent);color:var(--dw-ink);font-size:12.5px;line-height:1.42;text-decoration:none;transition:background .12s ease,border-color .12s ease}
+.section-nav-item:hover{background:var(--dw-pane);border-color:var(--dw-line)}
+.section-nav-item.is-current{background:color-mix(in srgb,var(--dw-primary) 12%,var(--dw-pane));border-color:color-mix(in srgb,var(--dw-primary) 44%,transparent);color:var(--dw-ink);font-weight:600}
+.section-nav-item.is-sub{margin-left:12px;padding:5px 9px;font-size:12px;border-left:2px solid var(--dw-line);border-top-left-radius:3px;border-bottom-left-radius:3px}
+.section-nav-item>span{display:flex;align-items:baseline;gap:7px;min-width:0;flex:1}
+.section-nav-item>span>b.nav-title-text{font-weight:500;color:var(--dw-ink);overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}
+.section-nav-item.is-current>span>b.nav-title-text{font-weight:600}
+.section-nav-item>span small{display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;min-width:24px;padding:1px 5px;border-radius:5px;background:var(--soft-2);color:var(--dw-muted);font-family:var(--mono);font-size:10.5px;font-weight:600;line-height:1.35}
+.section-nav-item.is-current>span small{background:color-mix(in srgb,var(--dw-primary) 20%,transparent);color:var(--dw-primary)}
+.section-nav-badge{flex-shrink:0;padding:1px 7px;border-radius:999px;background:var(--soft-2);color:var(--dw-muted);font-size:11px;font-style:normal;font-weight:600;font-variant-numeric:tabular-nums}
+.section-nav-badge.fail{background:var(--fail-soft);color:var(--dw-bad)}
+.section-nav-badge.risk{background:var(--warn-soft);color:var(--warn)}
+.section-nav-badge.gap{background:var(--soft-2);color:var(--dw-muted)}
+.section-nav-badge.ok{background:var(--pass-soft);color:var(--dw-ok-ink)}
+.nav-appendix{border:1px solid var(--dw-line);border-radius:9px;background:color-mix(in srgb,var(--dw-pane) 42%,transparent);overflow:hidden}
+.nav-appendix>summary{display:flex;align-items:center;justify-content:space-between;padding:8px 10px;cursor:pointer;font-size:12px;font-weight:600;color:var(--dw-muted);list-style:none;user-select:none}
+.nav-appendix>summary::-webkit-details-marker{display:none}
+.nav-appendix>summary small{font-size:11px;font-weight:500;color:var(--dw-muted)}
+.nav-appendix>summary:hover{color:var(--dw-ink);background:var(--soft)}
+.nav-appendix[open]>summary{border-bottom:1px solid var(--dw-line);color:var(--dw-ink)}
+.nav-appendix-body{display:grid;gap:4px;padding:6px}
+@media(max-width:980px){
+  aside#report-navigation{max-height:284px;border-bottom:1px solid var(--dw-line);background:var(--dw-pane)}
+  #report-navigation .side-panel{max-height:212px}
+}
+/* 沙箱外链兜底浮层（严格遵循浅深双主题令牌，白天浅底深字、夜间深底亮字） */
+.dc-ext-popover{position:fixed;right:20px;bottom:20px;z-index:260;display:grid;gap:8px;width:min(440px,calc(100vw - 32px));padding:13px 15px;border:1px solid var(--dw-line);border-radius:11px;background:var(--dw-pane);color:var(--dw-ink);box-shadow:var(--shade)}
+.dc-ext-popover[hidden]{display:none}
+.dc-ext-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.dc-ext-pill{display:inline-flex;align-items:center;padding:2px 8px;border-radius:6px;background:var(--pass-soft);color:var(--dw-ok-ink);font-size:11.5px;font-weight:600}
+.dc-ext-close{padding:2px 8px;border-radius:6px;background:var(--soft);color:var(--dw-muted);font-size:12px}
+.dc-ext-tip{margin:0;font-size:12.5px;line-height:1.5;color:var(--dw-muted)}
+.dc-ext-row{display:flex;gap:6px;align-items:center}
+.dc-ext-input{flex:1;min-width:0;padding:6px 9px;border:1px solid var(--dw-line);border-radius:7px;background:var(--dw-sunken);color:var(--dw-ink);font:12px/1.4 var(--mono)}
+.dc-ext-copy{flex-shrink:0;padding:6px 11px;border:1px solid color-mix(in srgb,var(--dw-primary) 42%,var(--dw-line));border-radius:7px;background:color-mix(in srgb,var(--dw-primary) 12%,var(--dw-pane));color:var(--dw-primary);font-size:12px;font-weight:600}
 .hero{padding:14px 0 10px}
 .title{margin:6px 0 0;font-size:19.5px;font-weight:700;letter-spacing:-.01em}
 .lead{margin:4px 0 0;font-size:13.5px;line-height:1.55;color:var(--dw-muted)}
@@ -627,7 +666,7 @@ def build_design_ledger_html(
             f'{html.escape(w["name"])}<small>{w_pass}/{len(w_items)}</small></button>'
         )
     target_link_html = (
-        f'<a class="dc-target-link" href="{html.escape(target_url, quote=True)}" target="_blank" rel="noopener">打开被测页面 &nearr;</a>'
+        f'<a class="dc-target-link" data-external-link href="{html.escape(target_url, quote=True)}" target="_blank" rel="noopener noreferrer">打开被测页面 &nearr;</a>'
         if target_url
         else ""
     )
@@ -789,9 +828,10 @@ def build_design_ledger_html(
         )
         rows_html = "".join(_render_item_row(it) for it in gitems)
         hidden_attr = "" if mode_name == "way" else " hidden"
+        id_attr = f' id="dc-way-card-{html.escape(gid, quote=True)}"' if mode_name == "way" else ""
         hint_html = f"<small>{html.escape(ghint)}</small>" if ghint else ""
         return (
-            f'<section class="dc-group" data-dc-group-mode="{mode_name}" data-dc-group-id="{html.escape(gid, quote=True)}"{hidden_attr}>'
+            f'<section class="dc-group"{id_attr} data-dc-group-mode="{mode_name}" data-dc-group-id="{html.escape(gid, quote=True)}"{hidden_attr}>'
             f'<header><h4>{html.escape(gname)}{hint_html}</h4>'
             f'<span class="dc-count"><b data-dc-gpass>{gp}</b>/<span data-dc-gtotal>{gt}</span> 通过{fail_em}</span>'
             f'<div class="dc-bar">'
@@ -821,7 +861,7 @@ def build_design_ledger_html(
         group_cards.append(_render_group_card("goal", g_name, g_name, "业务验收目标", g_items))
 
     return (
-        '<section class="dw-acceptance dc-workspace" data-design-ledger aria-label="结构化验收账本">'
+        '<section class="dw-acceptance dc-workspace" id="design-acceptance-ledger" data-design-ledger aria-label="结构化验收账本">'
         f'<div class="dc-tabbar"><div class="dc-tabs" role="tablist" aria-label="验收方式">{"".join(tab_btns)}</div>{target_link_html}</div>'
         '<div class="dc-top">'
         f'<div class="dc-total"><h3>一共 {total} 项检查</h3>'
@@ -857,6 +897,64 @@ def build_design_ledger_html(
         '<p class="dc-empty" data-dc-empty hidden>当前筛选条件下没有检查项。</p>'
         '</section>'
     )
+
+
+def summarize_ledger_navigation(
+    manifest: list[dict] | None,
+    problem_items: list[dict] | None,
+    figure_key_fn,
+    figure_anchor_fn,
+    evidence_caption_fn,
+) -> dict:
+    """提取结构化验收账本的总计与按方式分组摘要，供右侧「目录」面板展示清晰的一级主视图大纲。"""
+    if not manifest:
+        return {"total": 0, "passed": 0, "failed": 0, "ways": []}
+    problem_by_anchor: dict[str, dict] = {}
+    for p in problem_items or []:
+        anc = str(p.get("anchor") or "").strip()
+        if anc and anc not in problem_by_anchor:
+            problem_by_anchor[anc] = p
+
+    way_counts: dict[str, list[int]] = {}
+    total = 0
+    passed = 0
+    failed = 0
+    for idx, shot in enumerate(manifest):
+        raw_name = str(shot.get("name") or "").strip()
+        key = figure_key_fn(raw_name)
+        anchor = figure_anchor_fn(key)
+        if not anchor:
+            continue
+        caption = evidence_caption_fn(shot, f"检查项 {idx + 1}")
+        prob = problem_by_anchor.get(anchor)
+        is_fail = bool(
+            shot.get("failureEvidence")
+            or str(shot.get("automatedStatus") or "") == "不通过"
+            or (prob and str(prob.get("severity") or "") in {"P0", "P1"})
+            or (shot.get("warnings") and len(shot.get("warnings") or []) > 0)
+        )
+        wid = _classify_way(idx, shot, caption)
+        counts = way_counts.setdefault(wid, [0, 0])
+        counts[1] += 1
+        total += 1
+        if is_fail:
+            failed += 1
+        else:
+            counts[0] += 1
+            passed += 1
+
+    ways = []
+    for w in WAY_SPECS:
+        if w["id"] in way_counts:
+            wp, wt = way_counts[w["id"]]
+            ways.append({
+                "id": w["id"],
+                "name": w["name"],
+                "ask": w["ask"],
+                "passed": wp,
+                "total": wt,
+            })
+    return {"total": total, "passed": passed, "failed": failed, "ways": ways}
 
 
 DESIGN_LEDGER_JS = """
@@ -947,6 +1045,15 @@ DESIGN_LEDGER_JS = """
         syncLedger();
       });
     });
+    window.__ensureLedgerWayCardsVisible=function(){
+      dcWay='overview';
+      dcGroupBy='way';
+      dcState='all';
+      wayTabs.forEach(function(t){t.setAttribute('aria-selected',t.getAttribute('data-dc-way')==='overview'?'true':'false');});
+      byBtns.forEach(function(b){b.setAttribute('aria-pressed',b.getAttribute('data-dc-by')==='way'?'true':'false');});
+      stateBtns.forEach(function(b){b.setAttribute('aria-pressed',b.getAttribute('data-dc-filter')==='all'?'true':'false');});
+      syncLedger();
+    };
     ledger.addEventListener('click',function(ev){
       var openWhy=ev.target.closest&&ev.target.closest('[data-dc-open-why]');
       if(openWhy){
@@ -990,4 +1097,60 @@ DESIGN_LEDGER_JS = """
       }
     });
   }
+  // ── 外链打开双保险：宿主沙箱支持 allow-popups 时直接新开标签页；旧版严格沙箱拦截时自动复制地址并给出浅深自适应提示框 ──
+  function copyTextSyncFallback(text){
+    var ok=false;
+    try{
+      var ta=document.createElement('textarea');
+      ta.value=text;
+      ta.setAttribute('readonly','readonly');
+      ta.style.position='fixed';
+      ta.style.top='-9999px';
+      ta.style.opacity='0';
+      document.body.appendChild(ta);
+      ta.select();
+      ok=Boolean(document.execCommand&&document.execCommand('copy'));
+      document.body.removeChild(ta);
+    }catch(err){ok=false;}
+    if(navigator.clipboard&&navigator.clipboard.writeText){
+      navigator.clipboard.writeText(text).catch(function(){});
+    }
+    return ok;
+  }
+  var extPopover=null;
+  function showExternalUrlFallback(url){
+    copyTextSyncFallback(url);
+    if(!extPopover){
+      extPopover=document.createElement('div');
+      extPopover.className='dc-ext-popover';
+      extPopover.setAttribute('data-ext-popover','true');
+      extPopover.innerHTML='<div class="dc-ext-head"><span class="dc-ext-pill" data-ext-pill>已复制被测页面地址</span><button type="button" class="dc-ext-close" data-ext-close>关闭</button></div>'
+        +'<p class="dc-ext-tip">当前嵌入容器沙箱限制直接弹出新窗口，已为您自动复制地址，新建浏览器标签页粘贴即可直达：</p>'
+        +'<div class="dc-ext-row"><input class="dc-ext-input" type="text" readonly data-ext-input/><button type="button" class="dc-ext-copy" data-ext-copy>再次复制</button></div>';
+      document.body.appendChild(extPopover);
+      extPopover.querySelector('[data-ext-close]').addEventListener('click',function(){extPopover.hidden=true;});
+      extPopover.querySelector('[data-ext-copy]').addEventListener('click',function(){
+        var inp=extPopover.querySelector('[data-ext-input]');
+        copyTextSyncFallback(inp.value);
+        inp.focus({preventScroll:true});
+        inp.select();
+        extPopover.querySelector('[data-ext-pill]').textContent='已重新复制地址';
+      });
+    }
+    var inputEl=extPopover.querySelector('[data-ext-input]');
+    inputEl.value=url;
+    extPopover.querySelector('[data-ext-pill]').textContent='已复制被测页面地址';
+    extPopover.hidden=false;
+    try{inputEl.focus({preventScroll:true});inputEl.select();}catch(err){}
+  }
+  document.addEventListener('click',function(ev){
+    var ext=ev.target.closest&&ev.target.closest('a[href^="http://"],a[href^="https://"]');
+    if(!ext) return;
+    var url=ext.getAttribute('href')||'';
+    if(!url) return;
+    ev.preventDefault();
+    var opened=null;
+    try{opened=window.open(url,'_blank','noopener,noreferrer');}catch(err){opened=null;}
+    if(!opened) showExternalUrlFallback(url);
+  });
 """

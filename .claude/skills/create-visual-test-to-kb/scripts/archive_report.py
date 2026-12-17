@@ -3015,7 +3015,7 @@ def build_interactive_html(
             '</div></div>'
         )
         viewer_html = (
-            f'<section class="viewer has-video" data-viewer data-vw-start="{start}" data-stage-mode="video" aria-label="视觉验收主舞台">'
+            f'<section class="viewer has-video" data-viewer id="acceptance-main-stage" data-vw-start="{start}" data-stage-mode="video" aria-label="视觉验收主舞台">'
             f'{video_block}</section>'
         )
     elif stage_shots:
@@ -3026,10 +3026,54 @@ def build_interactive_html(
             if video_fallback_note else ""
         )
         viewer_html = (
-            f'<section class="viewer" data-viewer data-vw-start="{start}" aria-label="验收截图">'
+            f'<section class="viewer" data-viewer id="acceptance-main-stage" data-vw-start="{start}" aria-label="验收截图">'
             f'{fallback_bar}{shot_inner_html}</section>'
         )
-    directory_items = []
+
+    def _clean_nav_title(raw_title):
+        t = re.sub(r"<[^>]+>", " ", str(raw_title or ""))
+        t = re.sub(r"!\[[^\]]*\]\([^)]*\)", "", t)
+        t = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", t)
+        t = re.sub(r"`([^`]*)`", r"\1", t)
+        t = re.sub(r"\*\*([^*]+)\*\*", r"\1", t)
+        t = re.sub(r"[*_`]", "", t)
+        return re.sub(r"\s+", " ", t).strip()
+
+    ledger_nav = _ledger_view.summarize_ledger_navigation(
+        manifest or [],
+        problem_items,
+        _figure_key,
+        _figure_anchor,
+        _evidence_caption,
+    )
+    primary_nav_items = []
+    if viewer_html:
+        stage_badge = f"视频 + {len(stage_shots)} 图" if video_src and stage_shots else ("实走视频" if video_src else f"{len(stage_shots)} 张图")
+        primary_nav_items.append(
+            '<a class="section-nav-item" href="#acceptance-main-stage">'
+            '<span><small>01</small><b class="nav-title-text">视觉验收主舞台</b></span>'
+            f'<em class="section-nav-badge ok">{html.escape(stage_badge)}</em></a>'
+        )
+    if ledger_nav.get("total", 0) > 0:
+        ld_total = ledger_nav["total"]
+        ld_pass = ledger_nav["passed"]
+        ld_fail = ledger_nav["failed"]
+        ld_cls = "fail" if ld_fail > 0 else "ok"
+        ld_badge = f"{ld_fail} 项未过" if ld_fail > 0 else f"{ld_pass}/{ld_total} 通过"
+        primary_nav_items.append(
+            '<a class="section-nav-item" href="#design-acceptance-ledger">'
+            f'<span><small>{"02" if viewer_html else "01"}</small><b class="nav-title-text">结构化验收账本</b></span>'
+            f'<em class="section-nav-badge {ld_cls}">{html.escape(ld_badge)}</em></a>'
+        )
+        for w_entry in ledger_nav.get("ways") or []:
+            w_ok = w_entry["passed"] == w_entry["total"]
+            w_cls = "ok" if w_ok else "fail"
+            primary_nav_items.append(
+                f'<a class="section-nav-item is-sub" href="#dc-way-card-{html.escape(w_entry["id"], quote=True)}">'
+                f'<span><b class="nav-title-text">{html.escape(w_entry["name"])} · {html.escape(w_entry["ask"])}</b></span>'
+                f'<em class="section-nav-badge {w_cls}">{w_entry["passed"]}/{w_entry["total"]}</em></a>'
+            )
+
     indexed_sections = list(enumerate(section_navigation, start=1))
     severity_order = {"P0": 0, "P1": 1, "P2": 1, "P3": 2}
     indexed_sections.sort(
@@ -3038,6 +3082,9 @@ def build_interactive_html(
             item[0],
         )
     )
+    alert_nav_items = []
+    step_nav_items = []
+    appendix_nav_items = []
     for index, section in indexed_sections:
         status_class = _severity_class(section.get("severity") or "")
         item_class = f"section-nav-item is-{status_class}" if status_class else "section-nav-item"
@@ -3049,11 +3096,56 @@ def build_interactive_html(
             f'<em class="section-nav-badge {status_class}">{html.escape(badge_text)}</em>'
             if badge_text else ""
         )
-        directory_items.append(
-            f'<a class="{item_class}" href="#{html.escape(section["id"], quote=True)}">'
-            f'<span><small>{index:02d}</small>{html.escape(section["title"])}</span>{marker}</a>'
+        clean_title = _clean_nav_title(section["title"])
+        step_match = re.match(r"^步骤\s*(\d+)\s*[：:·\-—]?\s*(.*)$", clean_title)
+        if status_class:
+            pill_tag = "!" if status_class == "fail" else ("注" if status_class == "risk" else "界")
+            alert_nav_items.append(
+                f'<a class="{item_class}" href="#{html.escape(section["id"], quote=True)}">'
+                f'<span><small>{pill_tag}</small><b class="nav-title-text">{html.escape(clean_title)}</b></span>{marker}</a>'
+            )
+        elif step_match:
+            s_num = int(step_match.group(1))
+            s_rest = (step_match.group(2) or clean_title).strip()
+            step_nav_items.append(
+                f'<a class="{item_class}" href="#{html.escape(section["id"], quote=True)}">'
+                f'<span><small>S{s_num}</small><b class="nav-title-text">{html.escape(s_rest)}</b></span>{marker}</a>'
+            )
+        else:
+            app_idx = len(appendix_nav_items) + 1
+            appendix_nav_items.append(
+                f'<a class="{item_class}" href="#{html.escape(section["id"], quote=True)}">'
+                f'<span><small>{app_idx:02d}</small><b class="nav-title-text">{html.escape(clean_title)}</b></span>{marker}</a>'
+            )
+
+    nav_groups = []
+    if primary_nav_items:
+        nav_groups.append(
+            '<div class="nav-group"><div class="nav-group-head"><span>本页核心视图</span></div>'
+            + "".join(primary_nav_items) + '</div>'
         )
-    directory_html = "".join(directory_items) or '<p class="section-nav-empty">正文没有二级目录</p>'
+    if alert_nav_items:
+        nav_groups.append(
+            f'<div class="nav-group"><div class="nav-group-head"><span>重点与范围说明</span><small>{len(alert_nav_items)} 项</small></div>'
+            + "".join(alert_nav_items) + '</div>'
+        )
+    if step_nav_items:
+        nav_groups.append(
+            f'<div class="nav-group"><div class="nav-group-head"><span>实走取证步骤</span><small>{len(step_nav_items)} 步</small></div>'
+            + "".join(step_nav_items) + '</div>'
+        )
+    if appendix_nav_items:
+        if len(appendix_nav_items) > 4 and (primary_nav_items or step_nav_items):
+            nav_groups.append(
+                f'<details class="nav-appendix"><summary><span>书面台账与矩阵附录</span><small>{len(appendix_nav_items)} 节</small></summary>'
+                f'<div class="nav-appendix-body">{"".join(appendix_nav_items)}</div></details>'
+            )
+        else:
+            nav_groups.append(
+                f'<div class="nav-group"><div class="nav-group-head"><span>报告章节</span><small>{len(appendix_nav_items)} 节</small></div>'
+                + "".join(appendix_nav_items) + '</div>'
+            )
+    directory_html = "".join(nav_groups) or '<p class="section-nav-empty">正文没有二级目录</p>'
     section_ids = {section["id"] for section in section_navigation}
 
     def metric_target(*candidates):
@@ -3655,6 +3747,9 @@ def build_interactive_html(
   var bodyHeadings=Array.prototype.slice.call(document.querySelectorAll('#reportBody h2'));
   if(bodyHeadings.length>3) bodyHeadings.forEach(function(h){{if(!isBriefHeading(h)) setSectionCollapsed(h,true);}});
   function jumpToTarget(hash){{
+    if(hash&&hash.indexOf('#dc-way-card-')===0&&window.__ensureLedgerWayCardsVisible){{
+      window.__ensureLedgerWayCardsVisible();
+    }}
     var t=targetForHash(hash);
     if(!t) return;
     var pd=t.closest&&t.closest('details');
@@ -3684,6 +3779,10 @@ def build_interactive_html(
     if(a.hasAttribute('data-stage-link')){{
       setStageMode('image');
       showStage(stageLinks.indexOf(a),true);
+      if(viewer){{
+        var vr=viewer.getBoundingClientRect();
+        if(vr.bottom<=80||vr.top>=window.innerHeight-80) viewer.scrollIntoView({{block:'nearest'}});
+      }}
       if(isMobileNavigation()) setMobileNavOpen(false);
       return;
     }}
@@ -3721,7 +3820,6 @@ def build_interactive_html(
   var syncVideoPinFn=null;
   function setStageMode(nextMode){{
     if(!viewer||!viewer.classList.contains('has-video')) return;
-    var wasPinned=Boolean(viewer.querySelector('.vw-video-shell.is-pinned'));
     stageMode=(nextMode==='image')?'image':'video';
     viewer.setAttribute('data-stage-mode',stageMode);
     document.body.setAttribute('data-stage-view',stageMode);
@@ -3737,7 +3835,6 @@ def build_interactive_html(
       stageLinks.forEach(function(item){{item.classList.remove('is-current');}});
     }}
     if(syncVideoPinFn) syncVideoPinFn();
-    if(stageMode==='image'&&wasPinned) viewer.scrollIntoView({{block:'start'}});
   }}
   function showStage(index,reveal){{
     if(!viewer||!stageLinks.length) return;
@@ -3765,12 +3862,13 @@ def build_interactive_html(
       }}
     }}
     if(!reveal) return;
-    // 只滚右侧这一列，不带动整页
+    // 换图严格留在原位：只滚右侧缩略图列表自身滚动条，绝不调用整页 scrollIntoView 跳回顶部
     var panel=document.getElementById('report-navigation');
-    var box=link.getBoundingClientRect(),frame=panel.getBoundingClientRect();
-    if(box.top<frame.top+60) panel.scrollTop-=frame.top+60-box.top;
-    else if(box.bottom>frame.bottom-12) panel.scrollTop+=box.bottom-frame.bottom+12;
-    if(viewer.getBoundingClientRect().top<0) viewer.scrollIntoView({{block:'start'}});
+    if(panel){{
+      var box=link.getBoundingClientRect(),frame=panel.getBoundingClientRect();
+      if(box.top<frame.top+60) panel.scrollTop-=frame.top+60-box.top;
+      else if(box.bottom>frame.bottom-12) panel.scrollTop+=box.bottom-frame.bottom+12;
+    }}
   }}
   if(viewer){{
     var prevStageBtn=viewer.querySelector('[data-vw-prev]');
@@ -3781,10 +3879,10 @@ def build_interactive_html(
     var zoomTopBtn=viewer.querySelector('[data-vw-zoom-top]');
     var jumpVideoBtn=viewer.querySelector('[data-vw-jump-video]');
     var stageImageEl=viewer.querySelector('[data-vw-image]');
-    if(prevStageBtn) prevStageBtn.addEventListener('click',function(){{setStageMode('image');showStage(stageIndex-1,true);}});
-    if(nextStageBtn) nextStageBtn.addEventListener('click',function(){{setStageMode('image');showStage(stageIndex+1,true);}});
-    if(prevTopBtn) prevTopBtn.addEventListener('click',function(){{setStageMode('image');showStage(stageIndex-1,true);}});
-    if(nextTopBtn) nextTopBtn.addEventListener('click',function(){{setStageMode('image');showStage(stageIndex+1,true);}});
+    if(prevStageBtn) prevStageBtn.addEventListener('click',function(ev){{ev.preventDefault();setStageMode('image');showStage(stageIndex-1,true);}});
+    if(nextStageBtn) nextStageBtn.addEventListener('click',function(ev){{ev.preventDefault();setStageMode('image');showStage(stageIndex+1,true);}});
+    if(prevTopBtn) prevTopBtn.addEventListener('click',function(ev){{ev.preventDefault();setStageMode('image');showStage(stageIndex-1,true);}});
+    if(nextTopBtn) nextTopBtn.addEventListener('click',function(ev){{ev.preventDefault();setStageMode('image');showStage(stageIndex+1,true);}});
     if(zoomStageBtn) zoomStageBtn.addEventListener('click',function(){{openLightbox(stageIndex);}});
     if(zoomTopBtn) zoomTopBtn.addEventListener('click',function(){{openLightbox(stageIndex);}});
     if(stageImageEl) stageImageEl.addEventListener('click',function(){{openLightbox(stageIndex);}});
@@ -4051,13 +4149,13 @@ def build_interactive_html(
     lightbox.setAttribute('aria-hidden','false');
     document.body.style.overflow='hidden';
     var close=lightbox.querySelector('[data-lb-next]');
-    if(close&&close.focus) close.focus();
+    if(close&&close.focus) try{{close.focus({{preventScroll:true}});}}catch(e){{close.focus();}}
   }}
   function closeLightbox(){{
     lightbox.hidden=true;
     lightbox.setAttribute('aria-hidden','true');
     document.body.style.overflow='';
-    if(lastFocus&&lastFocus.focus) lastFocus.focus();
+    if(lastFocus&&lastFocus.focus) try{{lastFocus.focus({{preventScroll:true}});}}catch(e){{lastFocus.focus();}}
   }}
   function stepLightbox(delta){{
     if(!plates.length) return;
@@ -4094,8 +4192,9 @@ def build_interactive_html(
   function syncReadingState(){{
     if(toTop) toTop.classList.toggle('is-on',window.scrollY>560);
     var current='';
-    document.querySelectorAll('#reportBody h2').forEach(function(node){{
-      if(node.getBoundingClientRect().top<=140&&node.id) current=node.id;
+    document.querySelectorAll('#acceptance-main-stage,#design-acceptance-ledger,[id^="dc-way-card-"]:not([hidden]),#reportBody h2').forEach(function(node){{
+      if(node.offsetParent===null) return;
+      if(node.getBoundingClientRect().top<=160&&node.id) current=node.id;
     }});
     navLinks.forEach(function(link){{
       var href=link.getAttribute('href')||'';
