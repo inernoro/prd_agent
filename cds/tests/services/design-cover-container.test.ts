@@ -1,7 +1,7 @@
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { gunzipSync } from 'node:zlib';
+import { gunzipSync, gzipSync } from 'node:zlib';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createDesignAcceptanceContainer, createDesignBoardSnapshotContainer, createDesignReferenceContainer } from '../../src/services/design-cover-container.js';
 import { MockShellExecutor } from '../../src/services/shell-executor.js';
@@ -316,13 +316,13 @@ describe('isolated installed design acceptance', () => {
     const shell = new MockShellExecutor();
     const capturedRequests: Array<{ kind: string; htmlGzip: string; width: number; height: number; format: string }> = [];
     const fakePng = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-    const fakePdf = Buffer.from('%PDF-1.4\n%%EOF\n', 'utf8');
+    const fakeLargePdf = Buffer.concat([Buffer.from('%PDF-1.4\n', 'utf8'), Buffer.alloc(10 * 1024 * 1024, 0x20), Buffer.from('\n%%EOF\n', 'utf8')]);
     shell.addResponsePattern(/^docker create /, () => ({ stdout: id, stderr: '', exitCode: 0 }));
     shell.addResponse('docker rm -f ' + id, { stdout: '', stderr: '', exitCode: 0 });
     shell.addResponsePattern(/^docker start /, (_match, options) => {
       const req = JSON.parse(options!.stdin!);
       capturedRequests.push(req);
-      const out = req.format === 'pdf' ? fakePdf : fakePng;
+      const out = req.format === 'pdf' ? gzipSync(fakeLargePdf) : gzipSync(fakePng);
       return { stdout: out.toString('base64'), stderr: '', exitCode: 0 };
     });
 
@@ -336,7 +336,7 @@ describe('isolated installed design acceptance', () => {
       visibility: 'personal' as const,
       author: { id: 'human:admin', label: 'admin' },
       defaultLayout: 'row' as const,
-      deviceHint: '1 张桌面宽屏 HTML',
+      deviceHint: '2 张跨端 HTML',
       frames: [
         {
           id: 'frame-1a',
@@ -349,18 +349,32 @@ describe('isolated installed design acceptance', () => {
           height: 860,
           html: '<!doctype html><html><body><h1>Demo 1a</h1></body></html>',
         },
+        {
+          id: 'frame-1b',
+          code: '1b',
+          title: '微型徽章组件画框',
+          file: '1b.html',
+          x: 1520,
+          y: 180,
+          width: 200,
+          height: 200,
+          html: '<!doctype html><html><body><span>200x200</span></body></html>',
+        },
       ],
     };
 
     const pngOut = await renderSnapshot(sampleBoard, { format: 'png', background: 'dots' });
     const pdfOut = await renderSnapshot(sampleBoard, { format: 'pdf', background: 'solid' });
     expect(pngOut).toEqual(fakePng);
-    expect(pdfOut).toEqual(fakePdf);
+    expect(pdfOut).toEqual(fakeLargePdf);
     expect(capturedRequests).toHaveLength(2);
     expect(capturedRequests[0]).toMatchObject({ kind: 'board-snapshot', format: 'png' });
     expect(capturedRequests[1]).toMatchObject({ kind: 'board-snapshot', format: 'pdf', width: 1200, height: 900 });
     const pdfHtml = gunzipSync(Buffer.from(capturedRequests[1].htmlGzip, 'base64')).toString('utf8');
     expect(pdfHtml).toContain('BRD-123456');
     expect(pdfHtml).toContain('transform:scale(');
+    expect(pdfHtml).toContain('200×200');
+    expect(pdfHtml).toContain('width:200px;height:200px');
+    expect(pdfHtml).toContain('max-height:184mm');
   });
 });

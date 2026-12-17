@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
 import { createInterface } from 'node:readline';
-import { gunzipSync } from 'node:zlib';
+import { gunzipSync, gzipSync } from 'node:zlib';
 import { chromium } from 'playwright';
 import { runDesignHandoff, type DesignHandoffInput } from '../services/design-handoff-browser.js';
 import { captureDesignReference, type DesignReferenceTarget } from '../services/design-framework-browser.js';
@@ -68,12 +68,17 @@ type BoardSnapshotRequest = {
   format: 'png' | 'pdf';
 };
 
+const MAX_BOARD_SNAPSHOT_HTML_BYTES = 64 * 1024 * 1024;
+
 async function renderBoardSnapshot(request: BoardSnapshotRequest, launch = launchBrowser): Promise<string> {
   if (request.format !== 'png' && request.format !== 'pdf') throw new Error('Invalid board snapshot format');
-  const html = gunzipSync(Buffer.from(request.htmlGzip, 'base64'), { maxOutputLength: 12 * 1024 * 1024 }).toString('utf8');
-  const width = Math.max(320, Math.min(3600, Math.round(Number(request.width) || 1200)));
-  const height = Math.max(240, Math.min(2600, Math.round(Number(request.height) || 900)));
-  const deviceScaleFactor = request.format === 'png' ? (width * height > 2_400_000 ? 1 : 2) : 1;
+  const html = gunzipSync(Buffer.from(request.htmlGzip, 'base64'), { maxOutputLength: MAX_BOARD_SNAPSHOT_HTML_BYTES }).toString('utf8');
+  const width = Math.max(200, Math.min(3600, Math.round(Number(request.width) || 1200)));
+  const height = Math.max(200, Math.min(2600, Math.round(Number(request.height) || 900)));
+  const deviceScaleFactor =
+    request.format === 'png'
+      ? Number(Math.min(2, Math.max(1, Math.sqrt(4_800_000 / Math.max(1, width * height)))).toFixed(2))
+      : 1;
   const browser = await launch();
   try {
     const context = await browser.newContext({
@@ -95,13 +100,13 @@ async function renderBoardSnapshot(request: BoardSnapshotRequest, launch = launc
           landscape: true,
           printBackground: true,
         });
-        return Buffer.from(pdfBytes).toString('base64');
+        return gzipSync(Buffer.from(pdfBytes)).toString('base64');
       }
       const pngBytes = await page.screenshot({
         type: 'png',
         fullPage: true,
       });
-      return Buffer.from(pngBytes).toString('base64');
+      return gzipSync(Buffer.from(pngBytes)).toString('base64');
     } finally {
       await context.close().catch(() => {});
     }

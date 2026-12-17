@@ -2092,13 +2092,13 @@ export function renderBoardReviewDocumentHtml(
         const linked = notes.find(n => n.linkedFrameId === frame.id);
         const isWinner = board.winnerFrameId === frame.id;
         const srcDocAttr = escapeHtmlAttr(resolveBoardFrameSrcDoc(frame));
-        const rawW = Math.max(320, Math.round(frame.width));
-        const rawH = Math.max(240, Math.round(frame.height));
+        const rawW = Math.max(1, Math.round(frame.width));
+        const rawH = Math.max(1, Math.round(frame.height));
         const maxStageW = 940;
-        const maxStageH = linked ? 450 : 540;
+        const maxStageH = linked ? 410 : 510;
         const pdfZoom = Number(Math.min(1, maxStageW / rawW, maxStageH / rawH).toFixed(4));
-        const scaledW = Math.round(rawW * pdfZoom);
-        const scaledH = Math.round(rawH * pdfZoom);
+        const scaledW = Math.max(1, Math.round(rawW * pdfZoom));
+        const scaledH = Math.max(1, Math.round(rawH * pdfZoom));
         return `<section class="pdf-page">
           <header class="pdf-head">
             <div>
@@ -2135,15 +2135,15 @@ export function renderBoardReviewDocumentHtml(
         @page{size:A4 landscape;margin:12mm}
         *{box-sizing:border-box}
         body{margin:0;background:#ffffff;color:#0f172a;font-family:Inter,-apple-system,'PingFang SC','Microsoft YaHei',sans-serif}
-        .pdf-page{page-break-after:always;padding:16px 20px;display:flex;flex-direction:column;gap:12px;min-height:94vh}
-        .pdf-page:last-child{page-break-after:auto}
-        .pdf-head{display:flex;justify-content:space-between;align-items:flex-end;border-bottom:1px solid #e2e8f0;padding-bottom:10px}
-        .eyebrow{font-size:11.5px;color:#57534e;font-weight:600}
-        h1{margin:4px 0 0;font-size:18px;display:flex;align-items:center;gap:8px}
-        .win{padding:2px 8px;border-radius:6px;background:#f4f2ec;border:1px solid #d6d3cd;color:#1c1917;font-size:11px}
-        .meta{font-size:12px;color:#57534e;font-family:monospace}
-        .note-box{padding:10px 14px;border-radius:10px;background:#faf9f5;border:1px solid #d6d3cd;font-size:12px;line-height:1.5;display:grid;gap:3px}
-        .frame-stage{flex:1;display:flex;align-items:center;justify-content:center;background:#efede7;border-radius:16px;padding:16px}
+        .pdf-page{page-break-after:always;break-after:page;page-break-inside:avoid;break-inside:avoid;padding:12px 16px;display:flex;flex-direction:column;gap:10px;height:184mm;max-height:184mm;overflow:hidden}
+        .pdf-page:last-child{page-break-after:auto;break-after:auto}
+        .pdf-head{flex:none;display:flex;justify-content:space-between;align-items:flex-end;gap:12px;border-bottom:1px solid #e2e8f0;padding-bottom:8px}
+        .eyebrow{font-size:11.5px;color:#57534e;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+        h1{margin:3px 0 0;font-size:17px;line-height:1.25;max-height:44px;overflow:hidden}
+        .win{display:inline-block;vertical-align:middle;padding:2px 8px;border-radius:6px;background:#f4f2ec;border:1px solid #d6d3cd;color:#1c1917;font-size:11px}
+        .meta{flex:none;font-size:12px;color:#57534e;font-family:monospace;white-space:nowrap}
+        .note-box{flex:none;padding:8px 12px;border-radius:10px;background:#faf9f5;border:1px solid #d6d3cd;font-size:11.5px;line-height:1.42;display:grid;gap:2px;max-height:88px;overflow:hidden}
+        .frame-stage{flex:1;min-height:0;overflow:hidden;display:flex;align-items:center;justify-content:center;background:#efede7;border-radius:16px;padding:12px}
       </style></head><body>${pages}</body></html>`,
     };
   }
