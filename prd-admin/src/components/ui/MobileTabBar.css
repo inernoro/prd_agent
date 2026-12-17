@@ -1,57 +1,21 @@
-/* 外层仍占原来的 70px 和安全区，玻璃、选中镜片和按压反馈均不改变命中范围。 */
+/* 内容区和底栏共用 --mobile-tab-height，安全区只在底部另算一次。 */
 .mobile-dock {
   height: calc(var(--mobile-tab-height) + env(safe-area-inset-bottom, 0px));
-  padding: 0 max(12px, env(safe-area-inset-right, 0px)) 0 max(12px, env(safe-area-inset-left, 0px));
+  padding: 4px max(10px, env(safe-area-inset-right, 0px)) 0 max(10px, env(safe-area-inset-left, 0px));
   color: var(--mobile-tab-idle);
 }
-
-/* 底部渐隐只垫在导航之后，两端仍看得到滚动的内容。 */
-.mobile-dock::before {
-  content: "";
-  position: absolute;
-  inset: -12px 0 0;
-  pointer-events: none;
-  background: linear-gradient(transparent, color-mix(in srgb, var(--bg-base) 42%, transparent) 75%, var(--bg-base));
-}
 .mobile-dock-rail {
-  position: relative;
   display: grid;
   isolation: isolate;
-  grid-template-columns: 1fr 1fr 54px 1fr 1fr;
+  grid-template-columns: 1fr 1fr 52px 1fr 1fr;
   max-width: 480px;
   margin-inline: auto;
-  height: 64px;
-  padding: 5px;
+  height: 58px;
+  padding: 4px;
   border-radius: 999px;
-  background: var(--dialog-surface);
-  box-shadow:
-    0 6px 24px -4px var(--mobile-dock-shade), 0 2px 5px -2px var(--mobile-dock-shade),
-    inset 0 1.5px 1px var(--mobile-dock-shine), inset 0 -2px 4px var(--mobile-dock-shade);
-}
-@supports ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
-  /* 素色工作区也保留这一块浮动玻璃。性能模式和辅助功能下使用实底。 */
-  html:not([data-perf-mode="performance"]) .mobile-dock-rail {
-    --dock-blur: blur(15px) saturate(175%);
-    background: var(--mobile-dock-tint);
-    -webkit-backdrop-filter: var(--dock-blur) !important;
-    backdrop-filter: var(--dock-blur) !important;
-  }
-}
-/* 弧面边缘的亮暗交替，中心保持清透。 */
-@supports (mask-composite: exclude) or (-webkit-mask-composite: xor) {
-  .mobile-dock-rail::after { content: ""; }
-}
-.mobile-dock-rail::after {
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  pointer-events: none;
-  padding: 1.5px;
-  background: linear-gradient(156deg, var(--mobile-dock-shine) 5%, transparent 31%, var(--mobile-dock-shade) 54%, var(--mobile-dock-shine) 92%);
-  -webkit-mask: linear-gradient(white 0 0) content-box, linear-gradient(white 0 0);
-  -webkit-mask-composite: xor;
-  mask: linear-gradient(white 0 0) content-box, linear-gradient(white 0 0);
-  mask-composite: exclude;
+  background: color-mix(in srgb, var(--dialog-surface) 92%, transparent);
+  backdrop-filter: saturate(155%) blur(22px);
+  box-shadow: 0 0 0 1px var(--border-subtle), 0 4px 16px color-mix(in srgb, var(--text-primary) 8%, transparent);
 }
 .mobile-dock-tab {
   position: relative;
@@ -63,7 +27,7 @@
   min-width: 0;
   font-size: 11px;
   line-height: 14px;
-  font-weight: 550;
+  font-weight: 500;
   touch-action: manipulation;
   white-space: nowrap;
   border-radius: 999px;
@@ -78,57 +42,18 @@
   z-index: -1;
   pointer-events: none;
   border-radius: inherit;
-  background: color-mix(in srgb, var(--mobile-tab-active) 13%, transparent);
-  box-shadow: inset 0 1px 2px var(--mobile-dock-shade), inset 0 -1.5px 1px var(--mobile-dock-shine);
-}
-.mobile-dock .mobile-create-trigger > span {
-  width: 46px;
-  height: 46px;
-  background: linear-gradient(155deg, color-mix(in srgb, white 22%, transparent), transparent 55%), var(--button-primary-bg);
-  box-shadow: inset 0 1.5px 2px var(--mobile-dock-shine), inset 0 -2px 4px var(--mobile-dock-shade), 0 2px 6px var(--mobile-dock-shade);
+  background: var(--selection-bg);
 }
 .mobile-dock :is(.mobile-dock-tab, .mobile-create-trigger):focus-visible {
   outline: 2px solid var(--border-focus);
   outline-offset: -2px;
   border-radius: 999px;
 }
-.mobile-dock-tab:active {
-  background: var(--selection-bg);
-}
+.mobile-dock-tab:active { opacity: .68; }
 @media (prefers-reduced-motion: no-preference) {
-  .mobile-dock-tab { transition: background-color 160ms ease-out, color 160ms ease-out; }
-  .mobile-dock-tab > svg, .mobile-dock-marker {
-    transition: scale 300ms cubic-bezier(.2, 1.6, .35, 1);
-  }
-  .mobile-dock-tab:active > svg { scale: 1.12; }
-  .mobile-dock-tab:active .mobile-dock-marker { scale: 1.06 1.1; }
-  /* scale 与共用选中动画的 translateX 独立，文字、图标不随镜片拉伸。 */
-  .mobile-dock-marker { animation: dock-settle 320ms ease-out; }
-  @keyframes dock-settle {
-    0% { scale: .94 1.02; }
-    40% { scale: 1.13 .93; }
-    75% { scale: .98 1.03; }
-    100% { scale: 1; }
-  }
+  .mobile-dock-tab { transition: background-color 160ms ease-out, color 160ms ease-out, transform 130ms ease-out; }
+  .mobile-dock-tab:active { transform: scale(.96); }
 }
-@media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
-  html:not([data-perf-mode="performance"]) .mobile-dock-rail {
-    --dock-blur: none;
-    background: var(--dialog-surface);
-  }
-  .mobile-dock-rail::after { display: none; }
-  .mobile-dock-tab[aria-current] { outline: 2px solid currentColor; outline-offset: -2px; }
-}
-
-/* 只让有独立滚动区的首页和作品广场延伸到底栏后面，保留末项和键盘焦点的空间。 */
-@media (max-width: 767px) {
-  .app-aurora:has(> .mobile-dock) main:has([data-tour-id="showcase-tabs"]) {
-    overflow: visible;
-  }
-  .app-aurora:has(> .mobile-dock) [data-tour-id="showcase-tabs"] + div {
-    --dock-gap: calc(var(--mobile-tab-height) + env(safe-area-inset-bottom, 0px) + 12px);
-    margin-bottom: calc(-1 * var(--dock-gap));
-    padding-bottom: var(--dock-gap);
-    scroll-padding-bottom: var(--dock-gap);
-  }
+@media (prefers-reduced-transparency: reduce) {
+  .mobile-dock-rail { background: var(--dialog-surface); backdrop-filter: none; }
 }
