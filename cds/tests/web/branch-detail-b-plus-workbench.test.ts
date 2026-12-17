@@ -734,6 +734,7 @@ describe('分支详情 B+ 六域工业工作台契约', () => {
     expect(styles).toContain('.cds-topbar .cds-topbar-center');
     expect(styles).toContain('.cds-master-rail-search-dock');
     expect(styles).not.toContain('cds-detail-motion .cds-cv-auto');
+    expect(styles).toContain('view-transition-group(rail-search-dock)');
     expect(styles).toContain('view-transition-group(rail-card-0)');
     expect(styles).toContain('view-transition-group(rail-card-5)');
     expect(styles).not.toContain('view-transition-group(rail-card-6)');

@@ -6499,7 +6499,9 @@ body:has([role='dialog'][data-state='open'] [data-agent-starter='true']) .cds-ag
 /* 主从抽屉开合的视口级空间归位过渡：全局保留 .cds-cv-auto 离屏卡片裁剪（绝不唤醒屏幕外 30+ 张隐藏卡），
    仅对当前视口内可见的最多 6 张卡片（rail-card-0..5）与右侧抽屉执行苹果 Split-View 阻尼空间滑移。 */
 :root.cds-detail-motion .cds-topbar { view-transition-name: rail-topbar; }
-.cds-theme-motion .cds-topbar { view-transition-name: none; }
+:root.cds-detail-motion .cds-master-rail-search-dock { view-transition-name: rail-search-dock; }
+.cds-theme-motion .cds-topbar,
+.cds-theme-motion .cds-master-rail-search-dock { view-transition-name: none; }
 
 @keyframes cds-detail-backdrop-out {
   from { opacity: 1; }
@@ -6529,6 +6531,20 @@ body:has([role='dialog'][data-state='open'] [data-agent-starter='true']) .cds-ag
 :root.cds-detail-motion::view-transition-old(rail-topbar),
 :root.cds-detail-motion::view-transition-new(rail-topbar) {
   animation: none;
+  mix-blend-mode: normal;
+}
+
+:root.cds-detail-motion::view-transition-group(rail-search-dock) {
+  z-index: 25;
+  animation-duration: 220ms;
+  animation-timing-function: cubic-bezier(0.32, 0.72, 0, 1);
+}
+:root.cds-detail-motion::view-transition-old(rail-search-dock) {
+  animation: cds-detail-backdrop-out 160ms cubic-bezier(0.32, 0.72, 0, 1) both;
+  mix-blend-mode: normal;
+}
+:root.cds-detail-motion::view-transition-new(rail-search-dock) {
+  animation: cds-detail-backdrop-in 200ms cubic-bezier(0.32, 0.72, 0, 1) both;
   mix-blend-mode: normal;
 }
 
