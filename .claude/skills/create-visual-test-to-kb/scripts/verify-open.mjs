@@ -221,6 +221,10 @@ async function auditStage(frame) {
 async function auditVideo(frame) {
   const video = frame.locator('video[data-acceptance-video]');
   if (!await video.count()) return false;
+  const videoModeBtn = frame.locator('[data-viewer] [data-vw-mode="video"]');
+  if (await videoModeBtn.count() && await videoModeBtn.first().isVisible()) {
+    await videoModeBtn.first().click({ timeout: 5000 });
+  }
   await video.waitFor({ state: 'visible', timeout: settleTimeoutMs });
   await video.evaluate(async (element, timeout) => {
     element.muted = true;

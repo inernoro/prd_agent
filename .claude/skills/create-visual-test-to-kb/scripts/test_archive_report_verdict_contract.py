@@ -1201,6 +1201,75 @@ class VideoAttachmentTests(unittest.TestCase):
         for token in ("一共 3 项检查", "列检查项", "易错清单", 'data-dc-way="overview"', 'data-dc-by="way"', "怎么查的"):
             self.assertIn(token, html_out)
 
+    def test_dual_state_subtitles_and_right_rail_inplace_image_switch(self):
+        manifest = [
+            {
+                "name": "01-open-dsn",
+                "caption": "步骤 1 · 检索打开 DSN-0E5D8912 V41",
+                "annotated": True,
+                "marks": [{"x": 0.12, "y": 0.2, "w": 0.36, "h": 0.22}],
+            },
+            {
+                "name": "02-accept-tab",
+                "caption": "步骤 2 · 切换至验收页签核对 221 项账本",
+                "annotated": True,
+                "marks": [{"x": 0.08, "y": 0.15, "w": 0.84, "h": 0.3}],
+            },
+        ]
+        parts = [
+            archive_report._with_figure_anchor("01-open-dsn", "![01](https://assets.example.test/01.png)"),
+            archive_report._with_figure_anchor("02-accept-tab", "![02](https://assets.example.test/02.png)"),
+        ]
+        md = "> 实走结论：双态字幕与首屏右侧图片列表同位切换正常。\n\n## 步骤 1\n\n" + parts[0] + "\n\n## 步骤 2\n\n" + parts[1]
+        html_out = archive_report.build_interactive_html(
+            "双态讲解字幕与图片切换测试",
+            "pass",
+            md,
+            manifest,
+            figure_srcs={
+                "fig-01-open-dsn": "https://assets.example.test/01.png",
+                "fig-02-accept-tab": "https://assets.example.test/02.png",
+            },
+            video_src="data:video/mp4;base64,AAAAGGZ0eXBtcDQyAAAAAG1wNDI=",
+            video_chapters=[
+                {"name": "01-open-dsn", "label": "步骤 1", "timeSec": 1.0},
+                {"name": "02-accept-tab", "label": "步骤 2", "timeSec": 3.8},
+            ],
+            video_subtitles=[
+                {
+                    "phase": "intent",
+                    "badge": "步骤 1 · 即将操作",
+                    "text": "即将点击目标设计稿卡片",
+                    "startSec": 0.0,
+                    "endSec": 0.98,
+                },
+                {
+                    "phase": "verify",
+                    "badge": "重点核验 #2",
+                    "text": "核验标记 ②：221 项检查与四步状态栏已绿灯锁定",
+                    "startSec": 3.8,
+                    "endSec": 4.9,
+                    "shotName": "02-accept-tab",
+                    "status": "pass",
+                },
+            ],
+        )
+        # 1) 双态同步讲解字幕坞 + WebVTT 标准轨道 + 字幕开关
+        self.assertIn("data-vw-subtitle-dock", html_out)
+        self.assertIn("即将点击目标设计稿卡片", html_out)
+        self.assertIn("核验标记 ②：221 项检查与四步状态栏已绿灯锁定", html_out)
+        self.assertIn('kind="captions"', html_out)
+        self.assertIn("data:text/vtt;charset=utf-8,", html_out)
+        self.assertIn("data-vw-cc", html_out)
+        # 2) 首屏右侧验收图片列表桌面端可见（不再 display:none）且支持视频/大图原位切换
+        self.assertNotIn("aside#report-navigation{display:none}", html_out)
+        self.assertIn("aside#report-navigation{display:block", html_out)
+        self.assertIn('data-vw-mode="video"', html_out)
+        self.assertIn('data-vw-mode="image"', html_out)
+        self.assertIn("data-vw-image-layer", html_out)
+        self.assertIn("data-vw-jump-video", html_out)
+        self.assertIn("实走结论：双态字幕与首屏右侧图片列表同位切换正常", html_out)
+
 
 if __name__ == "__main__":
     unittest.main()

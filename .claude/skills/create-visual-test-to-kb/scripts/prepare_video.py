@@ -330,6 +330,7 @@ def compact_and_transcode(
     preserve_ranges: list[tuple[float, float]] | None = None,
     chapters: list[dict] | None = None,
     scene_switches: list[dict] | None = None,
+    subtitles: list[dict] | None = None,
     overwrite: bool = False,
 ) -> dict:
     """核心剪辑与转码管线：可供 CLI 与 archive_report.py / harness 共同调用。"""
@@ -495,6 +496,71 @@ def compact_and_transcode(
             }
         )
 
+    remapped_subtitles: list[dict] = []
+    for cue in subtitles or []:
+        text = str(cue.get("text") or "").strip()
+        if not text:
+            continue
+        raw_s = float(cue.get("rawStartSec") if cue.get("rawStartSec") is not None else (cue.get("startSec") or 0.0))
+        raw_e_val = cue.get("rawEndSec") if cue.get("rawEndSec") is not None else cue.get("endSec")
+        s_sec = remap_timestamp(raw_s, global_kept_for_first_clip)
+        e_sec = (
+            remap_timestamp(float(raw_e_val), global_kept_for_first_clip)
+            if raw_e_val is not None
+            else min(round(compact_duration, 2), round(s_sec + 1.25, 2))
+        )
+        entry: dict = {
+            "phase": "verify" if str(cue.get("phase") or "") == "verify" else "intent",
+            "badge": str(cue.get("badge") or ("重点核验" if cue.get("phase") == "verify" else "即将操作")).strip(),
+            "text": text,
+            "startSec": round(max(0.0, min(compact_duration, s_sec)), 2),
+            "endSec": round(max(0.0, min(compact_duration, e_sec)), 2),
+            "rawStartSec": round(raw_s, 2),
+            "status": str(cue.get("status") or "pass"),
+        }
+        if cue.get("stepNo") is not None:
+            entry["stepNo"] = cue.get("stepNo")
+        if cue.get("shotName"):
+            entry["shotName"] = str(cue.get("shotName")).strip()
+        if isinstance(cue.get("marks"), list) and cue.get("marks"):
+            entry["marks"] = cue["marks"]
+        remapped_subtitles.append(entry)
+
+    # 若旧版录屏未采集显式 subtitles，自动从章节信息合成可读讲解轨，确保 100% 向后兼容
+    if not remapped_subtitles and remapped_chapters:
+        for idx, ch in enumerate(remapped_chapters):
+            s_sec = float(ch.get("timeSec") or 0.0)
+            next_s = (
+                float(remapped_chapters[idx + 1].get("timeSec") or compact_duration)
+                if idx + 1 < len(remapped_chapters)
+                else compact_duration
+            )
+            remapped_subtitles.append(
+                {
+                    "phase": "verify",
+                    "badge": f"步骤 {idx + 1} · 重点核验",
+                    "text": str(ch.get("label") or ch.get("name") or f"步骤 {idx + 1}"),
+                    "startSec": round(max(0.0, s_sec - 0.35), 2),
+                    "endSec": round(min(compact_duration, max(s_sec + 0.9, next_s)), 2),
+                    "shotName": str(ch.get("name") or ""),
+                    "status": "pass",
+                }
+            )
+
+    # 归一化相邻字幕时间窗：既不重叠闪烁，也保证每条讲解具备至少 ~0.75s 的人类可读驻留窗口
+    remapped_subtitles.sort(key=lambda item: (item["startSec"], 0 if item["phase"] == "intent" else 1))
+    for idx, item in enumerate(remapped_subtitles):
+        next_start = (
+            remapped_subtitles[idx + 1]["startSec"]
+            if idx + 1 < len(remapped_subtitles)
+            else round(compact_duration, 2)
+        )
+        min_end = min(round(compact_duration, 2), round(item["startSec"] + 0.75, 2))
+        target_end = max(item["endSec"], min_end)
+        if idx + 1 < len(remapped_subtitles) and next_start > item["startSec"] + 0.25:
+            target_end = min(target_end, round(next_start - 0.02, 2))
+        item["endSec"] = round(max(item["startSec"] + 0.2, min(compact_duration, target_end)), 2)
+
     meta = {
         "output": str(output),
         "sizeBytes": output.stat().st_size,
@@ -507,6 +573,7 @@ def compact_and_transcode(
         "maxStaticBudgetSec": max_static,
         "chapters": remapped_chapters,
         "sceneSwitches": remapped_switches,
+        "subtitles": remapped_subtitles,
     }
     meta_path = output.with_suffix(".meta.json")
     meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -571,12 +638,14 @@ def main(argv: list[str] | None = None) -> int:
         ]
         chapters: list[dict] = []
         scene_switches: list[dict] = []
+        subtitles: list[dict] = []
         if args.timeline and args.timeline.is_file():
             tl = json.loads(args.timeline.read_text(encoding="utf-8"))
             for item in tl.get("preserveRanges") or []:
                 preserve_ranges.append((float(item["startSec"]), float(item["endSec"])))
             chapters = list(tl.get("chapters") or [])
             scene_switches = list(tl.get("sceneSwitches") or [])
+            subtitles = list(tl.get("subtitles") or [])
 
         meta = compact_and_transcode(
             clips,
@@ -588,6 +657,7 @@ def main(argv: list[str] | None = None) -> int:
             preserve_ranges=preserve_ranges,
             chapters=chapters,
             scene_switches=scene_switches,
+            subtitles=subtitles,
             overwrite=args.overwrite,
         )
     except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as error:

@@ -235,6 +235,8 @@ export async function launch(cfg, opts = {}) {
       chapters: [],
       preserveRanges: [],
       sceneSwitches: [],
+      subtitles: [],
+      activeIntent: null,
       lastScene: null,
     });
   }
@@ -284,6 +286,10 @@ export async function createMobileContext(browser, cfg, opts = {}) {
       startedAt: Date.now(),
       chapters: [],
       preserveRanges: [],
+      sceneSwitches: [],
+      subtitles: [],
+      activeIntent: null,
+      lastScene: null,
     });
   }
   const page = await ctx.newPage();
@@ -317,25 +323,99 @@ export async function login(page, baseUrl, cfg) {
   return page.url();
 }
 
+// 显式预告「即将做什么」：在鼠标开始移动或点击前切出讲解字幕，给审阅人视线预期锚点。
+export async function announceIntent(page, text, { stepNo = null, badge = '', leadInMs = 180 } = {}) {
+  const cleanText = String(text || '').trim();
+  if (!cleanText) return null;
+  const meta = page && page.context ? contextVideoMeta.get(page.context()) : null;
+  if (!meta) return null;
+  const nowSec = Math.max(0, (Date.now() - meta.startedAt) / 1000);
+  if (meta.activeIntent && meta.activeIntent.rawEndSec == null) {
+    meta.activeIntent.rawEndSec = Number(nowSec.toFixed(2));
+  }
+  const cue = {
+    phase: 'intent',
+    stepNo: stepNo != null ? stepNo : undefined,
+    badge: String(badge || (stepNo != null ? `步骤 ${stepNo} · 即将操作` : '即将操作')),
+    text: cleanText,
+    rawStartSec: Number(nowSec.toFixed(2)),
+    rawEndSec: null,
+  };
+  meta.subtitles.push(cue);
+  meta.activeIntent = cue;
+  if (leadInMs > 0) await page.waitForTimeout(leadInMs);
+  return cue;
+}
+
+function closeActiveIntent(page) {
+  const meta = page && page.context ? contextVideoMeta.get(page.context()) : null;
+  if (!meta || !meta.activeIntent) return;
+  if (meta.activeIntent.rawEndSec == null) {
+    const nowSec = Math.max(0, (Date.now() - meta.startedAt) / 1000);
+    meta.activeIntent.rawEndSec = Number(Math.max(meta.activeIntent.rawStartSec + 0.15, nowSec).toFixed(2));
+  }
+  meta.activeIntent = null;
+}
+
+// 显式讲解「正在核验什么标记」：同步记录归一化圈注框并保留亚秒级（默认 0.82s < 1s）阅读呼吸锚点。
+export async function announceVerify(page, text, {
+  stepNo = null,
+  badge = '',
+  shotName = '',
+  status = 'pass',
+  marks = [],
+  holdMs = 820,
+} = {}) {
+  const cleanText = String(text || '').trim();
+  if (!cleanText) return null;
+  const meta = page && page.context ? contextVideoMeta.get(page.context()) : null;
+  if (!meta) return null;
+  closeActiveIntent(page);
+  const startSec = Math.max(0, (Date.now() - meta.startedAt) / 1000);
+  if (holdMs > 0) {
+    await holdStatic(page, holdMs, `重点核验阅读锚点: ${shotName || cleanText.slice(0, 24)}`);
+  }
+  const endSec = Math.max(startSec + 0.25, (Date.now() - meta.startedAt) / 1000);
+  const cue = {
+    phase: 'verify',
+    stepNo: stepNo != null ? stepNo : undefined,
+    badge: String(badge || (stepNo != null ? `重点核验 #${stepNo}` : '重点核验')),
+    text: cleanText,
+    ...(shotName ? { shotName: String(shotName) } : {}),
+    status: String(status || 'pass'),
+    ...(Array.isArray(marks) && marks.length ? { marks } : {}),
+    rawStartSec: Number(startSec.toFixed(2)),
+    rawEndSec: Number(endSec.toFixed(2)),
+  };
+  meta.subtitles.push(cue);
+  return cue;
+}
+
 // 模拟人类导航：点击可见文本进入目标页。禁止 goto 直达。
 // 找不到入口本身就是一条缺陷（P1）——返回 {found:false} 让 driver 记录。
-export async function gotoByClick(page, navText, { timeout = 8000, settleMs = 380, holdMs = 0, allowStatic = false } = {}) {
+export async function gotoByClick(page, navText, { timeout = 8000, settleMs = 380, holdMs = 0, allowStatic = false, intentText } = {}) {
   const sel = `a:has-text("${navText}"), button:has-text("${navText}"), [role=link]:has-text("${navText}"), [role=button]:has-text("${navText}"), [role=tab]:has-text("${navText}"), nav :text("${navText}")`;
   const loc = page.locator(sel).first();
+  const meta = page && page.context ? contextVideoMeta.get(page.context()) : null;
+  const shouldAutoIntent = intentText !== false && (!meta?.activeIntent || ((Date.now() - meta.startedAt) / 1000 - meta.activeIntent.rawStartSec) > 1.2);
   try {
     await loc.waitFor({ state: 'visible', timeout });
+    if (shouldAutoIntent) await announceIntent(page, intentText || `点击导航「${navText}」进入目标页面`, { leadInMs: 140 });
     await clickWithPointer(page, loc, { timeout });
     if (allowStatic && holdMs > 0) await holdStatic(page, holdMs, `导航等待 ${navText}`);
     else await briskSettle(page, settleMs);
+    if (shouldAutoIntent) closeActiveIntent(page);
     return { found: true, navText };
   } catch {
     for (const opt of [{ exact: true }, { exact: false }]) {
       try {
         const byText = page.getByText(navText, opt).first();
         await byText.waitFor({ state: 'visible', timeout: Math.min(timeout, 4000) });
+        if (shouldAutoIntent) await announceIntent(page, intentText || `点击导航「${navText}」进入目标页面`, { leadInMs: 140 });
         await clickWithPointer(page, byText, { timeout });
         if (allowStatic && holdMs > 0) await holdStatic(page, holdMs, `导航等待 ${navText}`);
         else await briskSettle(page, settleMs);
+        if (shouldAutoIntent) closeActiveIntent(page);
         return { found: true, navText, via: `getByText(${opt.exact ? 'exact' : 'loose'})` };
       } catch { /* 试下一种匹配 */ }
     }
@@ -343,13 +423,17 @@ export async function gotoByClick(page, navText, { timeout = 8000, settleMs = 38
   }
 }
 
-export async function click(page, text, { timeout = 8000, settleMs = 340, holdMs = 0, allowStatic = false } = {}) {
+export async function click(page, text, { timeout = 8000, settleMs = 340, holdMs = 0, allowStatic = false, intentText } = {}) {
   const loc = page.locator(`button:has-text("${text}"), a:has-text("${text}"), [role=button]:has-text("${text}"), [role=tab]:has-text("${text}")`).first();
+  const meta = page && page.context ? contextVideoMeta.get(page.context()) : null;
+  const shouldAutoIntent = intentText !== false && (!meta?.activeIntent || ((Date.now() - meta.startedAt) / 1000 - meta.activeIntent.rawStartSec) > 1.2);
   try {
     await loc.waitFor({ state: 'visible', timeout });
+    if (shouldAutoIntent) await announceIntent(page, intentText || `点击「${text}」`, { leadInMs: 140 });
     await clickWithPointer(page, loc, { timeout });
     if (allowStatic && holdMs > 0) await holdStatic(page, holdMs, `点击等待 ${text}`);
     else await briskSettle(page, settleMs);
+    if (shouldAutoIntent) closeActiveIntent(page);
     return { ok: true, text };
   } catch (e) {
     return { ok: false, text, error: e.message };
@@ -960,6 +1044,16 @@ export async function shot(page, outDir, name, caption, opts = {}) {
       rawTimeSec: Number(rawTimeSec.toFixed(2)),
       anchor: cleanKey ? `#fig-${cleanKey}` : '',
     });
+    if (!opts._suppressAutoSubtitle && opts.verifyText !== false) {
+      await announceVerify(page, opts.verifyText || caption, {
+        stepNo: opts.stepNo ?? null,
+        badge: opts.verifyBadge || (annotated ? '重点核验' : '画面核验'),
+        shotName: name,
+        status: failureEvidence ? 'fail' : 'pass',
+        marks,
+        holdMs: opts.verifyHoldMs ?? (annotated ? 780 : 480),
+      });
+    }
   }
   if (warnings.length > 0) {
     console.log(`  [警告] 截图 ${name} | ${caption} | 仍有警告: ${warnings.join(' | ')}`);
@@ -1038,12 +1132,18 @@ export async function finalizeVideo(page, ctx, outDir, name = 'walkthrough', opt
   assertOutsideRepo(outDir, '录屏输出目录');
   fs.mkdirSync(outDir, { recursive: true });
   const statusPath = `${outDir}/video-status.json`;
-  const vMeta = contextVideoMeta.get(ctx) || { chapters: [], preserveRanges: [], sceneSwitches: [] };
+  const vMeta = contextVideoMeta.get(ctx) || { chapters: [], preserveRanges: [], sceneSwitches: [], subtitles: [] };
+  if (vMeta.activeIntent && vMeta.activeIntent.rawEndSec == null) {
+    const endSec = Math.max(vMeta.activeIntent.rawStartSec + 0.2, (Date.now() - (vMeta.startedAt || Date.now())) / 1000);
+    vMeta.activeIntent.rawEndSec = Number(endSec.toFixed(2));
+    vMeta.activeIntent = null;
+  }
   const timelinePath = `${outDir}/video-timeline.json`;
   fs.writeFileSync(timelinePath, JSON.stringify({
     chapters: vMeta.chapters,
     preserveRanges: vMeta.preserveRanges,
     sceneSwitches: vMeta.sceneSwitches || [],
+    subtitles: vMeta.subtitles || [],
   }, null, 2));
 
   const video = page && page.video && page.video();
@@ -1174,22 +1274,54 @@ export async function clearBoxes(page) {
 // locator 由调用方构造（getByRole/getByText/...），caption 写"点这里去哪"。
 // v2.2: 支持 opts.expectText 透传给 shot()，让"点这里"图也能断言页面已就绪
 // opts.shape='circle' 让"点这里"标记画成圈圈（指向单个按钮更友好）
-export async function stepClick(page, outDir, stepNo, locator, name, caption, { timeout = 10000, expectText, shape = 'circle', color = '#22c55e', settleMs = 380, holdMs = 0, allowStatic = false, ...shotOpts } = {}) {
+export async function stepClick(page, outDir, stepNo, locator, name, caption, { timeout = 10000, expectText, shape = 'circle', color = '#22c55e', settleMs = 380, holdMs = 0, allowStatic = false, intentText, intentBadge, ...shotOpts } = {}) {
   await locator.first().waitFor({ state: 'visible', timeout }).catch(() => {});
+  if (!shotOpts.skipReady) await waitForReady(page, { customLoaderSelectors: shotOpts.customLoaderSelectors });
+  await announceIntent(page, intentText || caption, {
+    stepNo,
+    badge: intentBadge || `步骤 ${stepNo} · 即将操作`,
+    leadInMs: 200,
+  });
   await box(page, locator, stepNo, { shape, color });
-  await shot(page, outDir, name, `步骤 ${stepNo} · ${caption}`, { expectText, ...shotOpts });
+  await shot(page, outDir, name, `步骤 ${stepNo} · ${caption}`, {
+    expectText,
+    ...shotOpts,
+    skipReady: true,
+    _suppressAutoSubtitle: true,
+  });
+  // 让目标圈选在点击前稳定呈现约 0.36s（消除 1 帧闪现），随后清框并执行极光指针移动与点击波纹
+  await holdStatic(page, 360, `目标定位: ${name}`);
   await clearBoxes(page);
   await clickWithPointer(page, locator.first(), { timeout }).catch((e) => console.log('  stepClick 点击失败', name, e.message));
   if (allowStatic && holdMs > 0) await holdStatic(page, holdMs, caption);
   else await briskSettle(page, settleMs);
+  closeActiveIntent(page);
 }
 
 // 结果/验证截图：可选框住"变化处"(toast/卡片/激活态)，序号入 caption。
 // v2.2: 支持 expectText 锁定结果断言（强烈推荐：结果图就是要证明 X 文本出现了）
 // opts.shape: 默认方框框住一片变化区域；指向单个元素时传 'circle'
-export async function stepShot(page, outDir, stepNo, name, caption, highlight, { expectText, shape = 'box', color = '#22c55e', holdMs = 0, allowStatic = false, ...shotOpts } = {}) {
+export async function stepShot(page, outDir, stepNo, name, caption, highlight, { expectText, shape = 'box', color = '#22c55e', holdMs = 0, allowStatic = false, verifyText, verifyBadge, verifyHoldMs = 840, ...shotOpts } = {}) {
+  if (!shotOpts.skipReady) await waitForReady(page, { customLoaderSelectors: shotOpts.customLoaderSelectors });
+  closeActiveIntent(page);
   if (highlight) await box(page, highlight, stepNo, { shape, color });
-  await shot(page, outDir, name, `步骤 ${stepNo} · ${caption}`, { expectText, ...shotOpts });
+  const rec = await shot(page, outDir, name, `步骤 ${stepNo} · ${caption}`, {
+    expectText,
+    ...shotOpts,
+    skipReady: true,
+    _suppressAutoSubtitle: true,
+  });
+  if (verifyText !== false) {
+    await announceVerify(page, verifyText || caption, {
+      stepNo,
+      badge: verifyBadge || `重点核验 #${stepNo}`,
+      shotName: name,
+      status: shotOpts.failureEvidence ? 'fail' : 'pass',
+      marks: rec.marks || [],
+      holdMs: verifyHoldMs,
+    });
+  }
   if (highlight) await clearBoxes(page);
   if (allowStatic && holdMs > 0) await holdStatic(page, holdMs, caption);
+  return rec;
 }
