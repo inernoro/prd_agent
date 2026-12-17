@@ -572,7 +572,7 @@ html select:not([multiple]):not([size]):not(.appearance-none):dir(rtl) {
     margin-bottom: 1.45rem;
     padding: 1.15rem 0.5rem 1rem;
     background-color: hsl(var(--surface-base) / 0.96);
-    backdrop-filter: blur(12px);
+    backdrop-filter: blur(0.75rem);
     border-bottom: 1px solid hsl(var(--hairline));
   }
 
