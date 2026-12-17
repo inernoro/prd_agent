@@ -101,8 +101,6 @@ public sealed class OpenDesignServiceArtifactExecutor : IDesignArtifactExecutor,
 
     private async Task<HttpResponseMessage> RequestCoverAsync(string? codeFilmSlot, byte[] bundle, double[] coverTimes, CancellationToken ct)
     {
-        if (_filmRenderer is { Enabled: true })
-            return await _filmRenderer.RenderAsync(bundle, null, coverTimes, ct);
         var transport = OpenDesignTransportResolver.ResolveForCodeFilmSlot(_configuration, codeFilmSlot);
         if (transport.Transport != OpenDesignTransport.Service || transport.BaseUrl == null || transport.ApiKey == null || transport.Problem != null)
             throw new InvalidOperationException("Cloud cover service is unavailable");
@@ -113,6 +111,37 @@ public sealed class OpenDesignServiceArtifactExecutor : IDesignArtifactExecutor,
         };
         Authorize(request, transport);
         return await CreateClient().SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+    }
+
+    internal async Task<string?> CreateFilmCoverAsync(DesignArtifactRun run, IDesignArtifactWorkspaceBroker broker,
+        QuickCreationNarrationService narration, QuickCreationCoverAttempt attempt, CancellationToken ct)
+    {
+        if (_filmRenderer is { Enabled: true })
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(45));
+            var result = await _filmRenderer.RenderAsync(run, null, attempt.Scene ?? 0, timeout.Token);
+            attempt.HttpStatus = result.Status;
+            attempt.ContentSha256 = result.Sha256;
+            attempt.Result = result.Stage ?? "rendered";
+            return result.Reference;
+        }
+
+        var bytes = await narration.ReadPlaybackAsync(run, broker, ct);
+        using var bundle = JsonDocument.Parse(bytes);
+        var scenes = bundle.RootElement.GetProperty("scenes");
+        var opening = bundle.RootElement.TryGetProperty("openingCover", out var cover) && cover.ValueKind == JsonValueKind.True;
+        var times = attempt.Scene is { } scene
+            ? scene == 1 && opening ? new[] { 0d } : QuickCreationHostingWorker.SelectCoverTimes(scenes, scene)
+            : QuickCreationHostingWorker.SelectCoverTimes(scenes);
+        if (times.Length == 0)
+        {
+            attempt.Result = "scene";
+            return null;
+        }
+        var image = await RenderFilmCoverAsync(run.CodeFilmRuntimeSlot, bytes,
+            opening && attempt.Scene == null ? [0, .. times] : times, attempt, ct);
+        return image == null ? null : "data:image/webp;base64," + Convert.ToBase64String(image);
     }
 
     internal async Task<byte[]?> RenderFilmCoverAsync(string? codeFilmSlot, byte[] bundle, double[] coverTimes,

@@ -64,8 +64,9 @@ candidate=$(docker run -d --name "$name" "${limits[@]}" --network "$network" --r
   -e MAP_FILM_ENDPOINT=wss://map.ebcone.net/api/quick-creation/film-renderer/connect \
   "$image_id" node --max-old-space-size=1024 /opt/map-design-runtime/dist/film-renderer.js)
 for i in $(seq 1 30); do
-  if docker logs --tail 8 "$candidate" 2>&1 | grep -Fq '[film-render] ready' &&
-     curl --fail --silent --max-time 5 https://map.ebcone.net/api/quick-creation/film-renderer/health >/dev/null; then
+  if docker logs --tail 8 "$candidate" 2>&1 | grep -Fq '[film-render] ready cos' &&
+     curl --fail --silent --max-time 5 https://map.ebcone.net/api/quick-creation/film-renderer/health |
+       grep -Eq '"transport"[[:space:]]*:[[:space:]]*"cos"'; then
     trap - EXIT
     if [ -n "$previous" ]; then docker container rm "$previous" >/dev/null; fi
     echo "MAP film renderer connected $CDS_COMMIT_SHA"

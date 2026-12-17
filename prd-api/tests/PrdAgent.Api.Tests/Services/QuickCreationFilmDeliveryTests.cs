@@ -38,6 +38,43 @@ public sealed class QuickCreationFilmDeliveryTests
     }
 
     [Fact]
+    public void OutputPermissionsArePrivateBoundToTheBytesAndNeverAcceptAnExternalKey()
+    {
+        using var cos = Storage();
+        var site = Guid.NewGuid().ToString("N");
+        var sha = new string('e', 64);
+        var md5 = new string('a', 32);
+        var export = cos.GrantWrite(FilmOutput.Video, null, 120000, sha, md5);
+        Assert.NotEqual(export.Key, cos.GrantWrite(FilmOutput.Video, null, 120000, sha, md5).Key);
+        Assert.EndsWith(".mp4", export.Key);
+        Assert.Equal(new Uri(export.Url).AbsolutePath, new Uri(cos.SignExport(export.Reference,"影片")).AbsolutePath);
+        Assert.Equal("private", export.Headers["x-cos-acl"]);
+        Assert.Equal("true", export.Headers["x-cos-forbid-overwrite"]);
+        var grant = QueryHelpers.ParseQuery(new Uri(export.Url).Query);
+        Assert.Equal("content-length;content-md5;content-type;host;x-cos-acl;x-cos-forbid-overwrite;x-cos-meta-sha256",
+            grant["q-header-list"].ToString());
+        Assert.DoesNotContain("test-secret", export.Url);
+        Assert.DoesNotContain("q-signature", export.ToString());
+        Assert.Throws<ArgumentException>(() => cos.SignProbe(export));
+        var poster = cos.GrantWrite(FilmOutput.Cover, site, 245, sha, md5);
+        Assert.DoesNotContain("?", poster.Reference);
+        Assert.Equal(new Uri(poster.Url).AbsolutePath, new Uri(cos.Resolve(site, poster.Reference)!).AbsolutePath);
+        Assert.NotEqual(new Uri(poster.Url).AbsolutePath, new Uri(cos.Resolve(Guid.NewGuid().ToString("N"), poster.Reference)!).AbsolutePath);
+        Assert.Null(cos.Resolve(site, "map-cover:../video"));
+        Assert.Equal("data:image/webp;base64,x", cos.Resolve(site, "data:image/webp;base64,x"));
+        Assert.Throws<ArgumentException>(() => cos.GrantWrite(FilmOutput.Cover, "../path", 245, sha, md5));
+        Assert.Throws<InvalidDataException>(() => cos.GrantWrite(FilmOutput.Cover, site, 96 * 1024 + 1, sha, md5));
+        Assert.Throws<InvalidDataException>(() => cos.GrantWrite(FilmOutput.Video, site, 384 * 1024 * 1024 + 1, sha, md5));
+        Assert.Throws<InvalidDataException>(() => cos.GrantWrite(FilmOutput.Video, site, 120000, "bad", md5));
+        Assert.True(TencentCosStorage.VerifyMetadata(export, 200, "120000", "video/mp4", '"' + md5 + '"', sha));
+        Assert.False(TencentCosStorage.VerifyMetadata(export, 200, "120001", "video/mp4", md5, sha));
+        Assert.False(TencentCosStorage.VerifyMetadata(export, 200, "120000", "image/webp", md5, sha));
+        Assert.False(TencentCosStorage.VerifyMetadata(export, 200, "120000", "video/mp4", new string('0', 32), sha));
+        Assert.False(TencentCosStorage.VerifyMetadata(export, 200, "120000", "video/mp4", md5, null));
+        Assert.False(TencentCosStorage.VerifyMetadata(export, 403, "120000", "video/mp4", md5, sha));
+    }
+
+    [Fact]
     public void RejectsArbitraryStoragePaths()
     {
         using var cos = Storage();
