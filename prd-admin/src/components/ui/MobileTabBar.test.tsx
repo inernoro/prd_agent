@@ -81,3 +81,50 @@ describe('手机快捷操作', () => {
     }
   });
 });
+
+describe('底栏镜片', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  async function start() {
+    vi.stubGlobal('matchMedia', () => ({ matches: true }));
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const index = this.parentElement ? Array.from(this.parentElement.children).indexOf(this) - 1 : 0;
+      return new DOMRect(Math.max(0, index) * 64, 0, this.classList.contains('mobile-dock-rail') ? 320 : 64, 50);
+    });
+    await mount();
+    expect(container.querySelector<HTMLElement>('.mobile-dock-marker')?.style.width).toBe('64px');
+    const tab = container.querySelector<HTMLButtonElement>('.mobile-dock-tab[aria-current]')!;
+    tab.setPointerCapture = vi.fn();
+    const point = (type: string, clientX: number) => {
+      const event = new MouseEvent(type, { bubbles: true, clientX });
+      Object.assign(event, { pointerId: 1, isPrimary: true });
+      tab.dispatchEvent(event);
+    };
+    point('pointerdown', 224);
+    point('pointermove', 160);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    point('pointermove', 32);
+    expect(container.querySelector('[data-under-lens]')?.textContent).toBe('首页');
+    expect(tab.getAttribute('aria-current')).toBe('page');
+    return { point, tab };
+  }
+
+  it('横跨加号，松手才跳转，忽略浏览器补发给起点的点击', async () => {
+    const { point, tab } = await start();
+    await act(async () => point('pointerup', 32));
+    await act(async () => { tab.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 })); });
+    expect(container.querySelector('output')?.textContent).toBe('/');
+    expect(container.querySelector('[aria-current]')?.textContent).toBe('首页');
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+  });
+
+  it('手势取消后镜片复位，不离开当前文章', async () => {
+    const { point, tab } = await start();
+    point('pointercancel', 32);
+    expect(container.querySelector('[data-under-lens]')).toBe(tab);
+    expect(container.querySelector('output')?.textContent).toBe('/document-store?store=a&entry=b');
+  });
+});

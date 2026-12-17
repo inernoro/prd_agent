@@ -13,9 +13,11 @@
   height: 58px;
   padding: 4px;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--dialog-surface) 92%, transparent);
-  backdrop-filter: saturate(155%) blur(22px);
-  box-shadow: 0 0 0 1px var(--border-subtle), 0 4px 16px color-mix(in srgb, var(--text-primary) 8%, transparent);
+  position: relative;
+  background: var(--dock-track);
+  box-shadow: var(--dock-track-shadow);
+  user-select: none;
+  -webkit-user-select: none;
 }
 .mobile-dock-tab {
   position: relative;
@@ -28,32 +30,55 @@
   font-size: 11px;
   line-height: 14px;
   font-weight: 500;
-  touch-action: manipulation;
+  touch-action: pan-y pinch-zoom;
   white-space: nowrap;
   border-radius: 999px;
 }
-.mobile-dock-tab[aria-current] {
-  color: var(--mobile-tab-active);
-  font-weight: 650;
-}
 .mobile-dock-marker {
   position: absolute;
-  inset: 0;
+  inset: 4px auto 4px 0;
   z-index: -1;
   pointer-events: none;
   border-radius: inherit;
-  background: var(--selection-bg);
+  box-shadow: var(--dock-lens-shadow);
+  background: var(--dock-lens-surface);
+}
+/* 光谱只留在镜片的两道窄边，按钮和页面内容不参与滤镜。 */
+.mobile-dock-marker::before,
+.mobile-dock-marker::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 3px;
+  background: conic-gradient(from var(--glint, 0deg), var(--dock-lens-rim));
+  -webkit-mask: linear-gradient(black 0 0) content-box, linear-gradient(black 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  opacity: var(--dock-glint-opacity);
+}
+.mobile-dock-marker::after {
+  inset: 2px;
+  padding: 1.5px;
+  filter: blur(.65px);
+  opacity: var(--dock-highlight-opacity);
+}
+.mobile-dock-tab[data-under-lens] {
+  color: var(--mobile-tab-active);
+  font-weight: 600;
 }
 .mobile-dock :is(.mobile-dock-tab, .mobile-create-trigger):focus-visible {
   outline: 2px solid var(--border-focus);
   outline-offset: -2px;
   border-radius: 999px;
 }
-.mobile-dock-tab:active { opacity: .68; }
-@media (prefers-reduced-motion: no-preference) {
-  .mobile-dock-tab { transition: background-color 160ms ease-out, color 160ms ease-out, transform 130ms ease-out; }
-  .mobile-dock-tab:active { transform: scale(.96); }
-}
-@media (prefers-reduced-transparency: reduce) {
-  .mobile-dock-rail { background: var(--dialog-surface); backdrop-filter: none; }
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
+  .mobile-dock-rail { background: var(--dialog-surface); box-shadow: none; }
+  .mobile-dock-marker {
+    background: var(--selection-bg);
+    box-shadow: none;
+    outline: 1px solid var(--mobile-tab-active);
+    outline-offset: -1px;
+  }
+  .mobile-dock-marker::before, .mobile-dock-marker::after { content: none; }
 }

@@ -1,5 +1,5 @@
 import { MobileToolShortcuts } from '@/components/mobile/MobileToolShortcuts';
-import { useMemo, useRef, useState, type ReactNode } from 'react';
+import { useContext, useImperativeHandle, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ArrowRight, ChevronRight, GraduationCap, Landmark, Moon, Share2, Sun } from 'lucide-react';
 import mountain from '@/assets/shanye/mountain.jpg';
 import { AgentCardArtwork, getAgentCardTask, hasAgentCardArtwork } from '@/components/agent-shell/AgentCardArtwork';
@@ -7,7 +7,7 @@ import { AppGrid, HomeIcon } from '@/components/mobile/AppIcon';
 import { MobileBottomSheet } from '@/components/mobile/MobileBottomSheet';
 import { ColleagueWorks } from '@/components/showcase/ColleagueWorks';
 import { useColleagueWorks } from '@/components/showcase/useColleagueWorks';
-import { MobileTabBar } from '@/components/ui/MobileTabBar';
+import { MobileHomeDock } from '@/components/mobile/createSlot';
 import { accentFor } from '@/lib/agentAccent';
 import { HOME_APPS, type MobileEntry } from '@/lib/mobileEntries';
 import { resolveMobileCompat } from '@/lib/mobileCompatibility';
@@ -77,6 +77,10 @@ function Home({ userId }: { userId: string }) {
       : null;
 
   const browse = () => showSheet('浏览应用');
+  const dock = useContext(MobileHomeDock);
+  useImperativeHandle(dock, () => ({
+    browse, create: () => showSheet('快速创建'), scrollTop: () => scroll.current?.scrollTo(0, 0),
+  }));
   const edit = () => showSheet('编辑常用应用');
   function showStats(index: number) {
     setMetric(index);
@@ -195,7 +199,6 @@ function Home({ userId }: { userId: string }) {
         </Section>
       </div>
 
-      <MobileTabBar className="entry-shell-chrome" homeActions={{ browse, create: () => showSheet('快速创建'), scrollTop: () => scroll.current?.scrollTo(0, 0) }} />
       <MobileBottomSheet variant="home" open={open} title={sheet} onClose={() => setOpen(false)}>
         {sheet === '浏览应用' && <>
           <AppGrid illustrated items={apps.available} onOpen={openApp} unread={data.changelogUnread} />

@@ -24,11 +24,7 @@
   --mobile-tab-bg: var(--mh-paper);
   --mobile-tab-border: 1px solid var(--mh-hair);
   --mobile-tab-highlight: transparent;
-  --mobile-tab-active: var(--mh-accent);
-  --mobile-tab-idle: var(--mh-muted);
 }
-/* 首页由 .mobile-home 单独滚动，固定导航是它的同级，不能被外层滚动边界裁掉。 */
-.mh-shell main:has(.mobile-home) { overflow: visible; }
 .mh-shell > header { --text-primary: var(--mh-ink); --text-secondary: var(--mh-ink); }
 .mh-unread { position: absolute; top: 10px; right: 10px; width: 7px; height: 7px; border-radius: 50%; background: var(--mh-plus); box-shadow: 0 0 0 2px var(--mh-bg); }
 .mobile-home {

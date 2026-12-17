@@ -386,7 +386,19 @@
   --mobile-tab-bg: linear-gradient(0deg, rgba(10, 10, 14, 0.97) 0%, rgba(16, 16, 22, 0.92) 100%);
   --mobile-tab-border: 1px solid rgba(255, 255, 255, 0.08);
   --mobile-tab-highlight: linear-gradient(90deg, transparent 0%, rgba(255,255,255,0.10) 30%, rgba(255,255,255,0.15) 50%, rgba(255,255,255,0.10) 70%, transparent 100%);
-  --mobile-tab-active: var(--selection-text);
+  --mobile-tab-active: #ffc4a9;
+  --dock-lens-shadow: inset 0 0 0 1px #fff8, inset 0 2px 2px #fffb,
+    inset 0 -4px 5px #2222, inset 0 5px 5px #5552, 0 2px 5px #1a272337;
+  --dock-lens-rim:
+    transparent 9%, #fff9 12%, #ffedcd 14%, white 15%, #baedff 16%, transparent 19%,
+    #fff2 22%, #ffe0a6 24%, white 26%, #b8deff 29%, transparent 32% 69%, #a2cdff 71%,
+    white 73%, #ffdfae 74%, transparent 78%, #def 80%, transparent 83%, #ffebc5 85%,
+    white 86%, #b3daff 88%, transparent 90%;
+  --dock-track: #303037;
+  --dock-track-shadow: inset 0 2px 5px #10191428, 0 1px 1px #fff4;
+  --dock-lens-surface: linear-gradient(#faf8ff24, #c4c4d919), #ffffff26;
+  --dock-glint-opacity: .34;
+  --dock-highlight-opacity: .34;
   --mobile-tab-idle: var(--text-muted);
   --mobile-tab-center-bg: var(--bg-card);
   --mobile-tab-center-bg-open: var(--bg-card-hover);
@@ -1235,7 +1247,12 @@
   --mobile-tab-bg: linear-gradient(0deg, rgba(254, 253, 253,0.98) 0%, rgba(253, 252, 251,0.96) 100%);
   --mobile-tab-border: 1px solid var(--border-subtle);
   --mobile-tab-highlight: linear-gradient(90deg, transparent 0%, rgba(28, 28, 30,0.07) 50%, transparent 100%);
-  --mobile-tab-active: var(--selection-text);
+  --mobile-tab-active: #22482d;
+  --dock-track: #e0e3de;
+  --dock-track-shadow: inset 0 2px 5px #10191428, 0 1px 1px white;
+  --dock-lens-surface: linear-gradient(#ffffff52, #ffffff3d 68%, #ffffff21), #ffffff26;
+  --dock-glint-opacity: .57;
+  --dock-highlight-opacity: 1;
   --mobile-tab-idle: var(--text-muted);
   --mobile-tab-center-bg: var(--bg-card-hover);
   --mobile-tab-center-bg-open: var(--selection-bg);
