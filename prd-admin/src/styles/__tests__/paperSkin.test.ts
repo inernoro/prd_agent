@@ -52,6 +52,19 @@ describe('纸张皮肤', () => {
     expect(css).toContain('--app-backdrop: var(--bg-paper)');
   });
 
+  it('桌面浅色复用 9% 原纹，手机和平板保留浅纹，暗色保留原有衰减', () => {
+    const css = readFileSync(resolve(SRC, 'styles/tokens.css'), 'utf8');
+    expect(css).toMatch(/--app-paper-grain: url\(.*opacity='\.09'/);
+    expect(css).toMatch(/--app-paper-faint: url\(.*opacity='\.014'/);
+    expect(css).toMatch(/\.app-aurora::before\s*\{[^}]*var\(--app-paper-grain\)[^}]*opacity: 0\.6;/);
+    expect(css).toMatch(/\[data-theme="light"\] \.app-aurora\s*\{[^}]*background-image: var\(--app-paper-faint\)/);
+    const desktop = css.split('@media screen and (min-width: 1024px)')[1];
+    expect(desktop).toContain('--paper-canvas: #FEFEF9');
+    expect(desktop).toContain('--paper-desk: #F5F7F0');
+    expect(desktop).toContain('--text-muted: #3F4A42');
+    expect(css).toMatch(/@media screen and \(min-width: 1024px\)\s*\{\s*\[data-theme="light"\] \.app-aurora\s*\{\s*background-image: var\(--app-paper-grain\)/);
+  });
+
   it('首页山野白、工作页浅暖灰，卡片比工作页亮', () => {
     const tokens = readFileSync(resolve(SRC, 'styles/tokens.css'), 'utf8');
     const light = tokens.slice(tokens.indexOf('[data-theme="light"] {'));

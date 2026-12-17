@@ -1293,6 +1293,42 @@ html[data-theme="light"]:has(.map-home) {
   --bg-base: var(--bg-paper);
 }
 
+/* 桌面浅色。纸面底色单独补偿纹理带来的压暗，实色面板仍使用合成后的底色。 */
+@media screen and (min-width: 1024px) {
+  html[data-theme="light"] {
+    --bg-base: #F3F3EE;
+    --bg-card: #FEFEFC;
+    --bg-input: rgba(35, 49, 38, 0.078);
+    --bg-input-hover: rgba(35, 49, 38, 0.10);
+    --rail-shade: rgba(29, 47, 35, 0.10);
+    --text-primary: #151E19;
+    --text-secondary: #253129;
+    --text-muted: #3F4A42;
+    --text-tertiary: #4B574E;
+    --media-art-filter: saturate(1) contrast(1.18) brightness(0.93);
+    --media-art-tint-opacity: 0.22;
+    --media-art-tint-opacity-hover: 0.26;
+    --media-art-tint-blend: color;
+    --paper-canvas: #FEFEF9;
+    --paper-desk: #F5F7F0;
+    --tool-placeholder-bg: #DCE4DD;
+    --tool-placeholder-fg: #36513E;
+  }
+
+  html[data-theme="light"] .map-library {
+    --paper-canvas: var(--paper-desk);
+  }
+
+  html[data-theme="light"] .map-library .doc-reading-column {
+    background-color: var(--bg-paper);
+  }
+
+  html[data-theme="light"] .app-aurora input::placeholder {
+    color: var(--text-muted);
+    opacity: 1;
+  }
+}
+
 /* 固定暗色可视化表面：容器声明一次，嵌套卡片沿上下文继承。
    仅用于热力图、趋势图等需要稳定暗色画布的创作型区域。
    涌现页固定深色：页面根节点带这个类；它的弹窗挂在 body 下拿不到类，按 data-emw-night 一并算进暗岛。 */
@@ -1533,13 +1569,18 @@ html:not([data-theme="light"]):not([data-entry-arriving]) .app-aurora::before {
   opacity: 0.6;
 }
 [data-theme="light"] .app-aurora {
-  /* 纸纹只铺在工作区底层。噪点会把底色整体压暗，所以浅色档只留三分之一，页面才是白纸而不是旧纸。 */
-  --app-paper-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100' height='100'%3E%3Cfilter id='grain' color-interpolation-filters='sRGB'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='1' stitchTiles='stitch'/%3E%3CfeColorMatrix type='matrix' values='1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 0 0 0 0 1'/%3E%3C/filter%3E%3Crect width='100' height='100' filter='url(%23grain)' opacity='.014'/%3E%3C/svg%3E");
-  background-color: var(--bg-base);
-  background-image: var(--app-paper-grain);
+  /* 手机和平板保留 1.4% 细纹。桌面复用暗色原纹，直接铺一层 9%。 */
+  --app-paper-faint: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100' height='100'%3E%3Cfilter id='grain' color-interpolation-filters='sRGB'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='1' stitchTiles='stitch'/%3E%3CfeColorMatrix type='matrix' values='1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 0 0 0 0 1'/%3E%3C/filter%3E%3Crect width='100' height='100' filter='url(%23grain)' opacity='.014'/%3E%3C/svg%3E");
+  background-color: var(--paper-canvas, var(--bg-base));
+  background-image: var(--app-paper-faint);
   background-size: 100px 100px;
   background-repeat: repeat;
   animation: none;
+}
+@media screen and (min-width: 1024px) {
+  [data-theme="light"] .app-aurora {
+    background-image: var(--app-paper-grain);
+  }
 }
 @keyframes app-aurora-drift {
   0%   { background-position: 0% 0%; }

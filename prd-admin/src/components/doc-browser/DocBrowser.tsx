@@ -3707,7 +3707,10 @@ export function DocBrowser({
               background: unified || recordingReader ? 'transparent' : 'var(--bg-card)',
             }}>
               {/* 内容列包裹：让进度条 absolute 限定在本列宽度内，不跨到右侧 TOC 列（Bugbot Low） */}
-              <div className="flex-1 min-w-0 relative flex flex-col" style={{ minHeight: 0 }}>
+              <div
+                className={`flex-1 min-w-0 relative flex flex-col ${unified && !recordingReader ? 'doc-reading-column' : ''}`}
+                style={{ minHeight: 0 }}
+              >
               {/* 阅读进度条（仅正文预览态）；切文档时按 key 重挂归零 */}
               {!editMode && !contentLoading && !recordingWorkbench && (
                 <ReadingProgressBar key={selectedEntryId} scrollRef={contentAreaRef} />
