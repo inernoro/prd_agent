@@ -60,6 +60,56 @@ async function captureInstalledBatch({ kind: _kind, jobs, budgetMs, prototypeGzi
   return replies;
 }
 
+type BoardSnapshotRequest = {
+  kind: 'board-snapshot';
+  htmlGzip: string;
+  width: number;
+  height: number;
+  format: 'png' | 'pdf';
+};
+
+async function renderBoardSnapshot(request: BoardSnapshotRequest, launch = launchBrowser): Promise<string> {
+  if (request.format !== 'png' && request.format !== 'pdf') throw new Error('Invalid board snapshot format');
+  const html = gunzipSync(Buffer.from(request.htmlGzip, 'base64'), { maxOutputLength: 12 * 1024 * 1024 }).toString('utf8');
+  const width = Math.max(320, Math.min(3600, Math.round(Number(request.width) || 1200)));
+  const height = Math.max(240, Math.min(2600, Math.round(Number(request.height) || 900)));
+  const deviceScaleFactor = request.format === 'png' ? (width * height > 2_400_000 ? 1 : 2) : 1;
+  const browser = await launch();
+  try {
+    const context = await browser.newContext({
+      viewport: { width, height },
+      deviceScaleFactor,
+    });
+    try {
+      await context.route('**/*', route => {
+        const url = route.request().url();
+        if (url.startsWith('data:') || url.startsWith('about:')) return route.continue();
+        return route.abort();
+      });
+      const page = await context.newPage();
+      await page.setContent(html, { waitUntil: 'load', timeout: 15_000 });
+      await page.waitForTimeout(240);
+      if (request.format === 'pdf') {
+        const pdfBytes = await page.pdf({
+          format: 'A4',
+          landscape: true,
+          printBackground: true,
+        });
+        return Buffer.from(pdfBytes).toString('base64');
+      }
+      const pngBytes = await page.screenshot({
+        type: 'png',
+        fullPage: true,
+      });
+      return Buffer.from(pngBytes).toString('base64');
+    } finally {
+      await context.close().catch(() => {});
+    }
+  } finally {
+    await browser.close().catch(() => {});
+  }
+}
+
 async function snapshot() {
   if (!existsSync('/.dockerenv') || process.getuid?.() !== 1000) throw new Error('Cover worker requires the render container');
   const reader = createInterface({ input: process.stdin });
@@ -70,9 +120,13 @@ async function snapshot() {
   const request = JSON.parse(input) as { prototype: string; target: DesignReferenceTarget }
     | { prototype: string; references: DesignReferenceTarget[]; retry?: boolean }
     | (Omit<DesignHandoffInput, 'prototype'> & { prototype: string })
-    | InstalledDesignCaptureRequest | InstalledDesignCaptureBatch;
+    | InstalledDesignCaptureRequest | InstalledDesignCaptureBatch | BoardSnapshotRequest;
   if ('kind' in request && request.kind === 'installed-acceptance-batch') {
     process.stdout.write(JSON.stringify(await captureInstalledBatch(request)));
+    return;
+  }
+  if ('kind' in request && request.kind === 'board-snapshot') {
+    process.stdout.write(await renderBoardSnapshot(request));
     return;
   }
   const prototype = Buffer.from(request.prototype, 'base64');

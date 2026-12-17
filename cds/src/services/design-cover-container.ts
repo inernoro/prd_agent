@@ -3,6 +3,7 @@ import { availableParallelism } from 'node:os';
 import { promisify } from 'node:util';
 import { gzip } from 'node:zlib';
 import type { IShellExecutor } from '../types.js';
+import { renderBoardReviewDocumentHtml, type DesignBoardEntry } from '../shared/design-board.js';
 import { designHandoffBatchSize, settleDesignHandoff, type DesignHandoffCaseResult } from '../shared/design-handoff.js';
 import type { DesignCoverCapture, DesignReferenceCapture } from './design-framework-browser.js';
 import type { DesignHandoffExecutor } from './design-handoff-browser.js';
@@ -73,6 +74,32 @@ export function createDesignCoverContainer(shell: Shell, resolveImage: Image): D
   return async (prototype, target) => {
     const { output } = await runDesignBrowserContainer(shell, resolveImage, { prototype: prototype.toString('base64'), target }, 40_000);
     if (!output || output.length > 6 * 1024 * 1024 || !/^[A-Za-z0-9+/]+={0,2}$/.test(output)) return undefined;
+    return Buffer.from(output, 'base64');
+  };
+}
+
+export function createDesignBoardSnapshotContainer(shell: Shell, resolveImage: Image) {
+  return async (
+    board: DesignBoardEntry,
+    options: { format: 'png' | 'pdf'; background: 'dots' | 'solid'; frameSelector?: string },
+  ): Promise<Buffer | null> => {
+    const rendered = renderBoardReviewDocumentHtml(board, options);
+    const htmlGzip = (await compress(Buffer.from(rendered.html, 'utf8'))).toString('base64');
+    if (htmlGzip.length > 6 * 1024 * 1024) return null;
+    const { output } = await runDesignBrowserContainer(
+      shell,
+      resolveImage,
+      {
+        kind: 'board-snapshot',
+        htmlGzip,
+        width: rendered.width,
+        height: rendered.height,
+        format: options.format,
+      },
+      50_000,
+      groupCpu,
+    );
+    if (!output || output.length > 9 * 1024 * 1024 || !/^[A-Za-z0-9+/]+={0,2}$/.test(output)) return null;
     return Buffer.from(output, 'base64');
   };
 }

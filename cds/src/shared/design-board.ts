@@ -2092,13 +2092,20 @@ export function renderBoardReviewDocumentHtml(
         const linked = notes.find(n => n.linkedFrameId === frame.id);
         const isWinner = board.winnerFrameId === frame.id;
         const srcDocAttr = escapeHtmlAttr(resolveBoardFrameSrcDoc(frame));
+        const rawW = Math.max(320, Math.round(frame.width));
+        const rawH = Math.max(240, Math.round(frame.height));
+        const maxStageW = 940;
+        const maxStageH = linked ? 450 : 540;
+        const pdfZoom = Number(Math.min(1, maxStageW / rawW, maxStageH / rawH).toFixed(4));
+        const scaledW = Math.round(rawW * pdfZoom);
+        const scaledH = Math.round(rawH * pdfZoom);
         return `<section class="pdf-page">
           <header class="pdf-head">
             <div>
               <div class="eyebrow">${escapeHtmlAttr(board.id)} · ${escapeHtmlAttr(board.title)} · 第 ${index + 1}/${frames.length} 页</div>
               <h1>${escapeHtmlAttr(frame.code)} · ${escapeHtmlAttr(frame.title)} ${isWinner ? '<span class="win">已拍板胜出方案</span>' : ''}</h1>
             </div>
-            <div class="meta">${Math.round(frame.width)}×${Math.round(frame.height)} · ${escapeHtmlAttr(frame.file)}${frame.votes?.length ? ` · 赞同 ${frame.votes.length}` : ''}</div>
+            <div class="meta">${rawW}×${rawH} · ${escapeHtmlAttr(frame.file)}${frame.votes?.length ? ` · 赞同 ${frame.votes.length}` : ''}</div>
           </header>
           ${
             linked
@@ -2112,7 +2119,9 @@ export function renderBoardReviewDocumentHtml(
               : ''
           }
           <div class="frame-stage">
-            <iframe sandbox="allow-scripts" referrerpolicy="no-referrer" srcdoc="${srcDocAttr}" style="width:${Math.round(frame.width)}px;height:${Math.round(frame.height)}px;border-radius:16px;border:1px solid rgba(15,23,42,0.18);background:#111319;"></iframe>
+            <div style="width:${scaledW}px;height:${scaledH}px;position:relative;overflow:hidden;border-radius:14px;">
+              <iframe sandbox="allow-scripts" referrerpolicy="no-referrer" srcdoc="${srcDocAttr}" style="width:${rawW}px;height:${rawH}px;border-radius:16px;border:1px solid rgba(15,23,42,0.18);background:#111319;display:block;transform:scale(${pdfZoom});transform-origin:0 0;"></iframe>
+            </div>
           </div>
         </section>`;
       })

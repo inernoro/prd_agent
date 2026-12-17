@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createDesignAcceptanceContainer, createDesignReferenceContainer } from '../../src/services/design-cover-container.js';
+import { createDesignAcceptanceContainer, createDesignBoardSnapshotContainer, createDesignReferenceContainer } from '../../src/services/design-cover-container.js';
 import { MockShellExecutor } from '../../src/services/shell-executor.js';
 import type { DesignAcceptanceCapture, InstalledDesignCaptureBatch, InstalledDesignCaptureJob, ProgramCaptureInput } from '../../src/services/design-acceptance-browser.js';
 import { createDesignCaptureCache } from '../../src/services/design-capture-cache.js';
@@ -310,5 +310,57 @@ describe('isolated installed design acceptance', () => {
     expect(launched).toHaveLength(3);
     await pool.close();
     expect(launched.map(browser => browser.alive)).toEqual([false, false, false]);
+  });
+
+  it('renders freeform board PNG and PDF exports inside the isolated design browser container', async () => {
+    const shell = new MockShellExecutor();
+    const capturedRequests: Array<{ kind: string; htmlGzip: string; width: number; height: number; format: string }> = [];
+    const fakePng = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const fakePdf = Buffer.from('%PDF-1.4\n%%EOF\n', 'utf8');
+    shell.addResponsePattern(/^docker create /, () => ({ stdout: id, stderr: '', exitCode: 0 }));
+    shell.addResponse('docker rm -f ' + id, { stdout: '', stderr: '', exitCode: 0 });
+    shell.addResponsePattern(/^docker start /, (_match, options) => {
+      const req = JSON.parse(options!.stdin!);
+      capturedRequests.push(req);
+      const out = req.format === 'pdf' ? fakePdf : fakePng;
+      return { stdout: out.toString('base64'), stderr: '', exitCode: 0 };
+    });
+
+    const renderSnapshot = createDesignBoardSnapshotContainer(shell, async () => image);
+    const sampleBoard = {
+      id: 'BRD-123456',
+      title: '测试画板快照导出',
+      createdAt: '2026-12-17T00:00:00.000Z',
+      updatedAt: '2026-12-17T00:00:00.000Z',
+      revision: 1,
+      visibility: 'personal' as const,
+      author: { id: 'human:admin', label: 'admin' },
+      defaultLayout: 'row' as const,
+      deviceHint: '1 张桌面宽屏 HTML',
+      frames: [
+        {
+          id: 'frame-1a',
+          code: '1a',
+          title: '宽屏巡检工作台',
+          file: '1a.html',
+          x: 40,
+          y: 180,
+          width: 1440,
+          height: 860,
+          html: '<!doctype html><html><body><h1>Demo 1a</h1></body></html>',
+        },
+      ],
+    };
+
+    const pngOut = await renderSnapshot(sampleBoard, { format: 'png', background: 'dots' });
+    const pdfOut = await renderSnapshot(sampleBoard, { format: 'pdf', background: 'solid' });
+    expect(pngOut).toEqual(fakePng);
+    expect(pdfOut).toEqual(fakePdf);
+    expect(capturedRequests).toHaveLength(2);
+    expect(capturedRequests[0]).toMatchObject({ kind: 'board-snapshot', format: 'png' });
+    expect(capturedRequests[1]).toMatchObject({ kind: 'board-snapshot', format: 'pdf', width: 1200, height: 900 });
+    const pdfHtml = gunzipSync(Buffer.from(capturedRequests[1].htmlGzip, 'base64')).toString('utf8');
+    expect(pdfHtml).toContain('BRD-123456');
+    expect(pdfHtml).toContain('transform:scale(');
   });
 });
