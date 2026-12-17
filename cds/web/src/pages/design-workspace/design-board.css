@@ -338,7 +338,7 @@ main.cds-main {
 }
 
 .db-board-root--fullscreen .db-canvas-topbar .db-board-select {
-  max-width: 176px;
+  max-width: 168px !important;
 }
 
 .db-board-root--fullscreen .db-canvas-topbar .db-dock-btn,
