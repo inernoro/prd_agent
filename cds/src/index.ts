@@ -4608,10 +4608,11 @@ janitorService.setRemoveFn(async id => {
         observeRuntime(svc, discovery.ok, found);
         if (!discovery.ok || !found || (found.running && (!svc.previewRecovery || svc.previewRecovery.phase === 'observing'))) continue;
         if (branchOperationCoordinator.getActiveOperations(branch.id).length) continue;
-        const profile = stateService.getBuildProfilesForProject(branch.projectId).find(p => p.id === profileId);
-        if (!profile) continue;
         let archive = false;
         try {
+          const raw = stateService.getEffectiveProfilesForBranch(branch).find(p => p.id === profileId);
+          if (!raw) continue;
+          const profile = resolveEffectiveProfile(raw, branch);
           await healPreviewService(branch, svc, found, {
             eligible,
             acquire: () => beginBackgroundBranchOperation({
