@@ -39,14 +39,12 @@ function origin(value: string): string {
   return url.origin;
 }
 function validId(value: unknown): value is string { return typeof value === 'string' && /^[a-zA-Z0-9_.-]{1,80}$/.test(value); }
-export function isBranchCollectionAction(segment: string): boolean {
-  return ['stream', 'cleanup-damaged-containers', 'cleanup-stopped', 'cleanup-orphan-containers'].includes(segment.toLowerCase());
-}
-// Only these two handlers also validate ownership on the executing member.
-export function memberBranchTarget(req: Pick<Request, 'method' | 'path'>): string | undefined {
-  const match = /^\/api\/branches\/([a-zA-Z0-9_.-]+)(\/deploy)?$/.exec(req.path);
-  if (!match || req.method !== (match[2] ? 'POST' : 'GET')) return;
-  if (isBranchCollectionAction(match[1]) || match[1].toLowerCase() === 'state-audit') return;
+// The owner of a branch and all its subresources is determined on the executing node.
+export function branchResourceSegment(url: string): string | undefined {
+  const match = /^\/(?:_cds\/)?api\/branches\/([^/]+)(\/.*)?$/i.exec(url);
+  if (!match) return;
+  if (!match[2]?.replace(/\/+$/, '') && ['stream', 'state-audit', 'cleanup-damaged-containers',
+    'cleanup-stopped', 'cleanup-orphan-containers'].includes(match[1].toLowerCase())) return;
   return match[1];
 }
 function localReturn(value: unknown): string {
@@ -505,7 +503,8 @@ export class ClusterIdentityService {
       // A member may dispatch a version on behalf of an already verified caller.
       // Always ask the authority again about the actual destination operation.
       // Member branch IDs are local. Never forward an owner provided by the caller.
-      const branchId = memberBranchTarget(req);
+      const segment = branchResourceSegment(req.path);
+      const branchId = segment && decodeURIComponent(segment);
       const branchProjectId = branchId ? this.state.getBranch(branchId)?.projectId : undefined;
       const reply = await this.call(caller, '/api/cluster/identity/resolve', { method: req.method, path: req.url, branchProjectId });
       if (reply.status !== 200) {

@@ -493,6 +493,10 @@ describe('cluster identity through two real HTTP control planes', () => {
     } finally { await stream.body?.cancel(); }
     expect((await request(member, '/api/branches/stream?project=local-b', key)).status).toBe(401);
     expect((await request(member, '/api/branches/local-a-main', key)).status).toBe(200);
+    primary.state.addBranch({ id: 'local-b-main', projectId: 'source-a', branch: 'other', status: 'running',
+      worktreePath: primary.dir, services: {}, createdAt: new Date().toISOString() });
+    expect((await request(member, '/api/branches/local-a-main/logs', key)).status).toBe(200);
+    expect((await request(member, '/api/branches/local-b-main/logs', key)).status).toBe(401);
     // Reject an invalid SHA after authorization without invoking a real deploy.
     expect((await request(member, '/api/branches/local-a-main/deploy', key, 'POST', { commitSha: 'invalid' })).status).toBe(400);
     expect((await request(member, '/api/branches/local-b-main', key)).status).toBe(401);
