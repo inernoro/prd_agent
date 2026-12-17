@@ -90,6 +90,12 @@ export default defineConfig({
     },
   },
   build: {
+    // Keep each V13 sheet inside its own lazy import. Direct .webp requests
+    // can be redirected to /login and cached there by the dashboard gateway.
+    assetsInlineLimit(file) {
+      if (/\/src\/components\/brand\/(orbit|echo)\.webp$/.test(file.replaceAll('\\', '/'))) return true;
+      return undefined;
+    },
     outDir: path.resolve(__dirname, './dist'),
     emptyOutDir: true,
     rollupOptions: {
