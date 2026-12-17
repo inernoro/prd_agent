@@ -2839,7 +2839,7 @@ export function BranchDetailDrawer({
       if (panel.contains(target)) return;
       if (
         target.closest(
-          '[data-branch-card-id], [data-branch-compact-row], [data-testid="branch-overview-bar"], [data-keep-drawer-open], [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper]',
+          '[data-branch-card-id], [data-branch-compact-row], [data-testid="branch-overview-bar"], [data-keep-drawer-open], .cds-topbar, [data-cds-anchored-popover], [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper]',
         )
       ) {
         return;
