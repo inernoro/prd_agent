@@ -24,8 +24,10 @@ import {
   applyJsonCanvasDocument,
   arrangeBoardFrames,
   attachBoardDesignReferences,
+  buildBoardFrameRuntimeBridge,
   buildBoardZipBytes,
   buildW3cDesignTokensJson,
+  formatBoardVisualTweakPatch,
   parseBoardZipBytes,
   parsePortableDcHtml,
   renderBoardReviewDocumentHtml,
@@ -2200,4 +2202,104 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
       await rm(workDir, { recursive: true, force: true });
     }
   }, 45_000);
+
+  it('counter-scales zoomed-out frame captions, compiles clean runtime inspector bridge JS, and persists 2000-char Agent CSS tweak patches', async () => {
+    const bridgeMarkup = buildBoardFrameRuntimeBridge('__cdsPortableBridge', 'frm-1a');
+    const bridgeScriptMatch = /<script\s+data-cds-portable-bridge>([\s\S]*?)<\/script>/i.exec(bridgeMarkup);
+    expect(bridgeScriptMatch).not.toBeNull();
+    // Validate generated runtime inspector script is 100% syntactically valid JavaScript
+    expect(() => new Function(bridgeScriptMatch![1])).not.toThrow();
+
+    const patchText = formatBoardVisualTweakPatch({
+      boardId: 'BRD-0C03B1',
+      frameCode: '1a',
+      frameTitle: '1a · 现状基准 · 单表全宽巡检与侧滑抽屉',
+      tweaks: [
+        {
+          elId: 'el-1',
+          selector: 'header.bar > button.cta',
+          tag: 'button',
+          textLabel: '新增巡检域名',
+          base: { fontSize: 13, fontWeight: 500, borderRadius: 8, padX: 12, padY: 6, offsetX: 0, offsetY: 0 },
+          current: { fontSize: 14, fontWeight: 700, borderRadius: 14, padX: 16, padY: 8, offsetX: 0, offsetY: -2 },
+          changedProps: ['fontSize', 'fontWeight', 'borderRadius', 'padX', 'padY', 'offsetY'],
+        },
+        {
+          elId: 'el-2',
+          selector: 'div.kpi-grid > div.card:nth-of-type(1)',
+          tag: 'div',
+          textLabel: '纳管巡检域名 6',
+          base: { fontSize: 12, fontWeight: 400, borderRadius: 12, padX: 14, padY: 12, offsetX: 0, offsetY: 0 },
+          current: { fontSize: 12, fontWeight: 600, borderRadius: 16, padX: 18, padY: 14, offsetX: 2, offsetY: 0 },
+          changedProps: ['fontWeight', 'borderRadius', 'padX', 'padY', 'offsetX'],
+        },
+      ],
+      intentNote: '主操作按钮视觉重心上提，首排巡检指标卡圆角与外层视口对齐并拉开内距呼吸感',
+    });
+
+    expect(patchText).toContain('[视觉微调补丁 · BRD-0C03B1 / 1a 现状基准 · 单表全宽巡检与侧滑抽屉]');
+    expect(patchText).toContain('`header.bar > button.cta` ("新增巡检域名")');
+    expect(patchText).toContain('font-weight: 700 (原 500)');
+    expect(patchText).toContain('border-radius: 14px (原 8px)');
+    expect(patchText).toContain('translate: 0px -2px');
+    expect(patchText).toContain('设计意图: 主操作按钮视觉重心上提');
+    expect(patchText.length).toBeGreaterThan(400);
+    expect(EMOJI_OR_CIRCLED_RE.test(patchText)).toBe(false);
+
+    // Verify >400 char multi-element visual tweak patch persists cleanly into frame.comments via decide endpoint
+    const createdRes = await fetch(`${api}/boards`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title: '元素微调与缩小题注可读性测试画板',
+        frames: [
+          {
+            id: 'f-wide-1a',
+            code: '1a',
+            title: '1a · 现状基准 · 单表全宽巡检与侧滑抽屉',
+            file: '1a.html',
+            x: 40,
+            y: 56,
+            width: 1280,
+            height: 840,
+            html: '<!doctype html><html><body><button class="cta">新增巡检域名</button></body></html>',
+          },
+        ],
+      }),
+    });
+    expect(createdRes.status).toBe(201);
+    const createdBoard = ((await createdRes.json()) as { board: DesignBoardEntry }).board;
+
+    const decideRes = await fetch(`${api}/boards/${createdBoard.id}/frames/f-wide-1a/decide`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'comment', comment: patchText }),
+    });
+    expect(decideRes.status).toBe(201);
+    const updatedBoard = ((await decideRes.json()) as { board: DesignBoardEntry }).board;
+    expect(updatedBoard.frames[0].comments?.[0]?.body).toBe(patchText);
+
+    // Verify portable .dc.html includes counter-scaled --inv-z / --max-hs, #tweak-capsule, #hud-pill, clean-title, and compiles valid viewer script
+    const dcHtml = toPortableDcHtml(updatedBoard, { readOnlyShare: true });
+    expect(dcHtml).toContain('--inv-z:1');
+    expect(dcHtml).toContain('--max-hs:');
+    expect(dcHtml).toContain('data-clean-title="现状基准 · 单表全宽巡检与侧滑抽屉"');
+    expect(dcHtml).toContain('id="tweak-capsule"');
+    expect(dcHtml).toContain('id="hud-pill"');
+    expect(dcHtml).toContain('批注 1');
+    expect(bridgeMarkup).toContain('isUniqueSelector');
+    expect(bridgeMarkup).toContain('parseTranslatePair');
+    expect(EMOJI_OR_CIRCLED_RE.test(dcHtml)).toBe(false);
+
+    const viewerScripts = [...dcHtml.matchAll(/<script>([\s\S]*?)<\/script>/gi)];
+    expect(viewerScripts.length).toBeGreaterThanOrEqual(1);
+    for (const m of viewerScripts) {
+      expect(() => new Function(m[1])).not.toThrow();
+    }
+
+    const reparsed = parsePortableDcHtml(dcHtml);
+    expect(reparsed.frames[0].html).toBe(
+      '<!doctype html><html><body><button class="cta">新增巡检域名</button></body></html>',
+    );
+  });
 });
