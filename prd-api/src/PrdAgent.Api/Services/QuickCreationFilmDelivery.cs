@@ -19,7 +19,7 @@ public sealed class QuickCreationFilmDelivery(
     IServiceScopeFactory scopes, IAssetStorage storage, IMemoryCache cache, ILogger<QuickCreationFilmDelivery> logger)
     : BackgroundService
 {
-    private sealed record Job(string Id, string User, string Version);
+    private sealed record Job(string Id, string User, string Version, bool SiteOnly = false);
     private readonly Channel<Job> _jobs = Channel.CreateBounded<Job>(new BoundedChannelOptions(24) { SingleReader = true });
     private readonly ConcurrentDictionary<string, byte> _pending = new();
     internal bool Enabled => storage.DirectFilms != null;
@@ -37,8 +37,14 @@ public sealed class QuickCreationFilmDelivery(
     {
         var version = Version(run);
         if (run.BrowserFilmDeliveryVersion == version) return "ready";
-        if (cache.TryGetValue("film-delivery:" + version, out string? failure)) return failure!;
-        if (_pending.TryAdd(version, 0) && !_jobs.Writer.TryWrite(new Job(run.Id, run.UserId, version)))
+        return Schedule(new Job(run.Id, run.UserId, version));
+    }
+
+    private string Schedule(Job job)
+    {
+        var version = job.Version;
+        if (cache.TryGetValue("film-delivery:" + version, out string? state)) return state!;
+        if (_pending.TryAdd(version, 0) && !_jobs.Writer.TryWrite(job))
         {
             _pending.TryRemove(version, out _);
             return "busy";
@@ -49,11 +55,41 @@ public sealed class QuickCreationFilmDelivery(
     // 调用方必须先独立完成站点、分享或作品的访问校验。签名每次重新生成，不缓存。
     internal object Access(DesignArtifactRun run, string? cover, string? requested, bool hosted)
     {
-        var cos = storage.DirectFilms ?? throw new InvalidOperationException("未配置成片直连");
-        var state = Schedule(run);
+        return Grant(Schedule(run), Version(run), run, cover, requested, hosted);
+    }
+
+    // 站点落库与任务回写分两步。没有双向关联时只能使用已授权站点自己的快照，不从 SourceRef 查其他作品。
+    internal object? AccessSavedSite(HostedSite site, string? requested)
+    {
+        if (SnapshotKey(site) == null) return null;
+        var job = new Job(site.Id, site.OwnerUserId, SnapshotVersion(site), SiteOnly: true);
+        return Grant(Schedule(job), job.Version, null, site.CoverImageUrl, requested, hosted: true);
+    }
+
+    internal static string SnapshotVersion(HostedSite site)
+    {
+        var data = JsonSerializer.SerializeToUtf8Bytes(new { kind = "hosted-film-v1", DeploymentScope.CurrentDurable,
+            site.OwnerUserId, site.Id, site.SourceRef, site.PublishedRevisionId,
+            // 统一使用 MongoDB 保存的毫秒精度，避免刚保存的对象与后台回读结果不一致。
+            created = site.CreatedAt.Ticks / TimeSpan.TicksPerMillisecond,
+            content = site.ContentVersion.Ticks / TimeSpan.TicksPerMillisecond });
+        return Convert.ToHexString(SHA256.HashData(data)).ToLowerInvariant();
+    }
+
+    private string? SnapshotKey(HostedSite site)
+    {
+        if (site.SourceType != "quick-creation" || !site.IsCodeVideo || string.IsNullOrEmpty(site.OwnerUserId)
+            || !Guid.TryParseExact(site.Id, "N", out _) || site.EntryFile != "index.html") return null;
+        var key = storage.BuildSiteKey(site.Id, site.EntryFile);
+        return site.Files.Any(f => f.Path == site.EntryFile && f.CosKey == key
+            && f.Size <= DesignArtifactWorkspaceBroker.MaxCodeFilmOutputBytes) ? key : null;
+    }
+
+    private object Grant(string state, string version, DesignArtifactRun? run, string? cover, string? requested, bool hosted)
+    {
         if (state != "ready") return new { state };
+        var cos = storage.DirectFilms ?? throw new InvalidOperationException("未配置成片直连");
         var part = requested == "opus" ? FilmPart.Opus : FilmPart.Aac;
-        var version = Version(run);
         return new
         {
             state, codec = part == FilmPart.Opus ? "opus" : "aac",
@@ -63,9 +99,9 @@ public sealed class QuickCreationFilmDelivery(
     }
 
     // 托管历史片须按模板识别内嵌字幕。创作页和本机导出沿用播放包自身的字幕策略。
-    internal static string PlaybackShell(DesignArtifactRun run, string? cover, bool hosted)
-        => QuickCreationBrowserPlayback.DirectShell(cover, run.BrowserFilmCover?.Scene > 1,
-            hosted && !QuickCreationCatalog.ShowCaptionsByDefault(run.QuickCreation?.TemplateId));
+    internal static string PlaybackShell(DesignArtifactRun? run, string? cover, bool hosted)
+        => QuickCreationBrowserPlayback.DirectShell(cover, run?.BrowserFilmCover?.Scene > 1,
+            hosted && !QuickCreationCatalog.ShowCaptionsByDefault(run?.QuickCreation?.TemplateId));
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -80,6 +116,15 @@ public sealed class QuickCreationFilmDelivery(
                 await using var scope = scopes.CreateAsyncScope();
                 var services = scope.ServiceProvider;
                 var db = services.GetRequiredService<MongoDbContext>();
+                if (job.SiteOnly)
+                {
+                    var site = await db.HostedSites.Find(s => s.Id == job.Id && s.OwnerUserId == job.User).FirstOrDefaultAsync(ct);
+                    if (site == null || SnapshotVersion(site) != job.Version || SnapshotKey(site) is not { } key)
+                        throw new InvalidDataException("托管影片已变更");
+                    await SaveAsync(cos, job.Version, ExtractSaved(await storage.TryDownloadBytesAsync(key, ct)), ct);
+                    cache.Set("film-delivery:" + job.Version, "ready", TimeSpan.FromHours(12));
+                    continue;
+                }
                 var owned = DesignArtifactTimingStats.ScopeFilter(DeploymentScope.CurrentDurable)
                     & Builders<DesignArtifactRun>.Filter.Where(row => row.Id == job.Id && row.UserId == job.User
                         && row.Status == RunStatuses.Done && row.ArtifactType == DesignArtifactTypes.CodeFilm
@@ -94,14 +139,12 @@ public sealed class QuickCreationFilmDelivery(
                         .ReadPlaybackAsync(run, services.GetRequiredService<IDesignArtifactWorkspaceBroker>(), ct);
                 }
                 catch (Exception) when (!ct.IsCancellationRequested && run.QuickCreationPublishedSiteId != null
-                    && run.QuickCreationNarrationMix == null)
+                    && !run.QuickCreationHostedNarrationOverride)
                 {
                     // 老片的工作区可能已归档。仅从本人这部已绑定的托管影片中取数据，不沿用其中的脚本。
                     var site = await db.HostedSites.Find(s => s.Id == run.QuickCreationPublishedSiteId
                         && s.OwnerUserId == job.User && s.SourceRef == "code-film:" + job.Id).FirstOrDefaultAsync(ct);
-                    if (site == null || site.EntryFile != "index.html") throw;
-                    var key = storage.BuildSiteKey(site.Id, "index.html");
-                    if (!site.Files.Any(f => f.Path == site.EntryFile && f.CosKey == key)) throw;
+                    if (site == null || SnapshotKey(site) is not { } key) throw;
                     bundle = ExtractSaved(await storage.TryDownloadBytesAsync(key, ct));
                 }
                 await SaveAsync(cos, job.Version, bundle, ct);

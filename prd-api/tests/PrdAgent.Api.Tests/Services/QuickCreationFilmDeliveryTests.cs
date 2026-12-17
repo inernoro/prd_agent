@@ -88,6 +88,33 @@ public sealed class QuickCreationFilmDeliveryTests
         Assert.Contains("film.captionSource ?? (true || film.defaultCaptions===false", hosted);
     }
 
+    [Fact]
+    public void UnboundPreviewUsesOnlyTheAuthorizedSitesOwnVersionedEntry()
+    {
+        using var cos = Storage();
+        using var cache = new Microsoft.Extensions.Caching.Memory.MemoryCache(new Microsoft.Extensions.Caching.Memory.MemoryCacheOptions());
+        using var delivery = new QuickCreationFilmDelivery(null!, cos, cache, NullLogger<QuickCreationFilmDelivery>.Instance);
+        var site = new HostedSite { OwnerUserId = "owner", SourceType = "quick-creation", SourceRef = "code-film:old", EntryFile = "index.html" };
+        var entry = new HostedSiteFile { Path = site.EntryFile, CosKey = cos.BuildSiteKey(site.Id, site.EntryFile) };
+        site.Files.Add(entry);
+        var storedAt = new DateTime(2026, 12, 17, 1, 0, 0, DateTimeKind.Utc);
+        site.CreatedAt = site.ContentVersion = storedAt.AddTicks(319);
+        var version = QuickCreationFilmDelivery.SnapshotVersion(site);
+        site.CreatedAt = site.ContentVersion = storedAt;
+        Assert.Equal(version, QuickCreationFilmDelivery.SnapshotVersion(site));
+        var waiting = JsonSerializer.SerializeToElement(delivery.AccessSavedSite(site, "aac"));
+        Assert.Equal("preparing", waiting.GetProperty("state").GetString());
+        site.ContentVersion = storedAt.AddMilliseconds(1);
+        Assert.NotEqual(version, QuickCreationFilmDelivery.SnapshotVersion(site));
+        entry.CosKey = cos.BuildSiteKey(Guid.NewGuid().ToString("N"), site.EntryFile);
+        Assert.Null(delivery.AccessSavedSite(site, "aac"));
+        entry.CosKey = cos.BuildSiteKey(site.Id, site.EntryFile);
+        entry.Size = DesignArtifactWorkspaceBroker.MaxCodeFilmOutputBytes + 1;
+        Assert.Null(delivery.AccessSavedSite(site, "aac"));
+        site.Files.Clear();
+        Assert.Null(delivery.AccessSavedSite(site, "aac"));
+    }
+
     private sealed class Parts : IDirectFilmStorage
     {
         public Dictionary<FilmPart, byte[]> Saved { get; } = new();

@@ -1316,7 +1316,7 @@ public partial class WebPagesController : ControllerBase
 
     private async Task<IActionResult> FetchSiteHtmlResultAsync(HostedSite site, bool preview)
     {
-        // 个人与分享入口已各自校验权限。只允许签发与本站双向绑定、归属一致的影片。
+        // 个人与分享入口已各自校验权限。仅双向绑定且归属一致时才允许读取任务的工作区。
         if (IsFilmPreview(site, preview) && HttpContext.RequestServices?.GetService<QuickCreationFilmDelivery>() is { Enabled: true } delivery)
         {
             Response.Headers.CacheControl = "private, no-store";
@@ -1326,8 +1326,10 @@ public partial class WebPagesController : ControllerBase
                     && r.QuickCreationPublishedSiteId == site.Id && r.Status == RunStatuses.Done
                     && r.QuickCreation != null && r.QuickCreation.BrowserFilm && !r.QuickCreation.Trial);
             var run = await _db.DesignArtifactRuns.Find(scope).FirstOrDefaultAsync(HttpContext.RequestAborted);
-            if (run == null) return NotFound(ApiResponse<object>.Fail(ErrorCodes.NOT_FOUND, "关联影片不存在或无权查看"));
-            var directFilm = delivery.Access(run, site.CoverImageUrl, Request.Query["filmAudio"].ToString(), hosted: true);
+            var audio = Request.Query["filmAudio"].ToString();
+            var directFilm = run == null ? delivery.AccessSavedSite(site, audio)
+                : delivery.Access(run, site.CoverImageUrl, audio, hosted: true);
+            if (directFilm == null) return NotFound(ApiResponse<object>.Fail(ErrorCodes.NOT_FOUND, "关联影片不存在或无权查看"));
             return Ok(ApiResponse<object>.Ok(new { siteId = site.Id, title = site.Title, contentType = "text/html", directFilm }));
         }
         // 只拒「壳子里没有正文」的那几类：PDF / 视频壳本身只是一个指向同目录资产的容器，
