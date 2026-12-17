@@ -171,25 +171,27 @@
 .emw-cover-works em { display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; border-radius: 999px; font-size: 11px; font-style: normal; color: var(--text-primary); background: color-mix(in srgb, var(--bg-base) 78%, transparent); }
 
 /* 输入框 */
-.emw-compose { padding: 13px 16px 11px; border-radius: var(--radius-panel); border: 1px solid var(--border-default); background: var(--panel-solid); }
+.emw-compose { padding: 6px 12px 12px; border-radius: var(--radius-panel); border: 1px solid var(--border-default); background: var(--panel-solid); }
 .emw-scope { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; }
-.emw-scope > span:first-child { color: var(--text-muted); margin-right: 2px; }
+.emw-compose:has(.emw-scope) { padding-top: 14px; }
 .emw-scope em { font-style: normal; color: var(--text-muted); margin-left: 4px; font-variant-numeric: tabular-nums; }
 .emw .emw-chip { display: inline-flex; align-items: center; gap: 7px; min-height: 28px; max-width: 240px; padding: 0 10px; border-radius: 999px; background: color-mix(in srgb, var(--tone, transparent) 15%, transparent); color: var(--text-secondary); }
-.emw .emw-chip[aria-pressed=true], .emw span.emw-chip { color: var(--text-primary); }
-.emw .emw-chip[aria-pressed=false] { background: transparent; box-shadow: inset 0 0 0 1px var(--border-subtle); }
+.emw span.emw-chip { color: var(--text-primary); }
 .emw-chip > button:first-of-type { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .emw-chip > i, .emw-dots > i { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--tone); }
 .emw-chip > button:last-child { display: grid; place-items: center; width: 22px; height: 26px; margin-right: -6px; color: var(--text-muted); }
-.emw-question textarea { display: block; width: 100%; border: 0; background: transparent; resize: none; padding: 12px 2px 8px; color: var(--text-primary); font-size: 17px; line-height: 1.6; field-sizing: content; max-height: 150px; }
+.emw-question textarea { display: block; width: 100%; border: 0; background: transparent; resize: none; padding: 10px 6px; color: var(--text-primary); font-size: 17px; line-height: 1.6; field-sizing: content; max-height: 150px; }
 .emw .emw-question textarea:focus-visible { outline: none; }
 .emw-compose:has(textarea:focus-visible) { border-color: var(--emw-core); }
 .emw-question textarea::placeholder { color: var(--text-muted); }
 .emw-suggest { display: flex; flex-wrap: wrap; gap: 7px; margin-bottom: 8px; }
 .emw .emw-suggest > button { flex: none; padding: 6px 13px; border-radius: 999px; box-shadow: inset 0 0 0 1px var(--border-default); color: var(--text-secondary); font-size: 13px; white-space: nowrap; }
 .emw .emw-suggest > button:hover { color: var(--text-primary); box-shadow: inset 0 0 0 1px var(--emw-core); }
-.emw-tools { display: flex; align-items: center; gap: 4px; }
-.emw-tools > span { flex: 1; }
+.emw-tools { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
+.emw-tools .map-btn.emw-round { flex: none; width: 36px; height: 36px; padding: 0; }
+.emw-tools .map-btn.emw-add { margin-right: auto; background: var(--bg-card); color: var(--text-secondary); }
+.emw-tools .map-btn.emw-add:is(:hover, [aria-expanded=true]) { background: var(--bg-elevated); color: var(--text-primary); }
+.emw-tools .emw-add[aria-expanded=true] svg { rotate: 45deg; }
 .emw-error { margin: 8px 2px 0; color: var(--semantic-danger-text); font-size: 13px; line-height: 1.6; }
 
 /* 讨论 */
@@ -214,8 +216,6 @@
 .emw .emw-take { position: absolute; top: 2px; right: 0; min-height: 28px; padding: 0 11px; border-radius: 999px; font-size: 12.5px; font-weight: 600; color: var(--emw-core); background: var(--bg-elevated); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--emw-core) 55%, transparent); opacity: 0; transition: opacity .15s; }
 .emw-points > li:hover .emw-take, .emw .emw-take:focus-visible { opacity: 1; }
 .emw .emw-take:hover { background: color-mix(in srgb, var(--emw-core) 12%, var(--bg-elevated)); }
-/* 输入框下面一行：没写字时说不写也能涌现，写了字说回车和按钮的区别 */
-.emw-launch-hint { margin: 8px 4px 0; font-size: 12.5px; color: var(--text-muted); }
 .emw-point-refs { grid-column: 2; display: inline-flex; flex-wrap: wrap; gap: 2px; margin: 0 0 6px -3px; }
 .emw .emw-point-refs .emw-sup { display: inline-grid; place-items: center; min-width: 21px; height: 21px; margin: 0 3px 0 0; padding: 0 5px; border-radius: 999px; font-size: 11.5px; font-weight: 700; text-align: center; color: var(--tone); background: color-mix(in srgb, var(--tone) 18%, transparent); }
 .emw .emw-point-refs .emw-sup[aria-pressed=true] { color: var(--bg-base); background: var(--tone); }
@@ -742,7 +742,7 @@
   .emw-top-actions { gap: 0; }
   :is(.emw, .emw-picker, .emw-panel) .map-btn { min-height: 44px; }
   .emw-top-actions .map-btn { padding-inline: 8px; }
-  .emw-compose { padding: 10px 12px; border-radius: var(--radius-card); }
+  .emw-compose { padding: 4px 9px 9px; border-radius: var(--radius-card); }
   .emw .emw-chip { min-height: 44px; max-width: 100%; }
   .emw-chip > button:first-of-type { min-height: 42px; }
   .emw-chip > button:last-child { width: 40px; height: 42px; min-height: 42px; }
@@ -753,12 +753,9 @@
   .emw .emw-slide[data-more~=start] { --from: 30px; } .emw .emw-slide[data-more~=end] { --to: 30px; }
   .emw .emw-slide[data-more] { mask-image: linear-gradient(to right, transparent, black var(--from), black calc(100% - var(--to)), transparent); }
   .emw .emw-suggest.emw-suggest { --below: 8px; } .emw .emw-lens-row.emw-lens-row { --side: 16px; --below: 10px; } .emw .emw-tips > .emw-slide.emw-slide { --side: 14px; } .emw .emw-recent .emw-history.emw-history { --side: 14px; gap: 12px; }
-  .emw-scope > span:first-child { display: none; }
   .emw .emw-suggest > button { min-height: 44px; }
-  .emw-tools .map-btn { padding-inline: 8px; font-size: 13px; white-space: nowrap; flex: none; }
-  .emw-tools { gap: 0; }
-  /* 手机上选知识库、上传材料只留图标，把地方让给「开始涌现」 */
-  .emw-tools [data-testid=open-picker], .emw-tools [data-testid=upload] { gap: 0; font-size: 0; padding-inline: 10px; }
+  .emw-tools .map-btn.emw-round { width: 44px; height: 44px; }
+  .emw-tools [data-testid=ask] .lucide-corner-down-left { display: none; }
   .emw-core { width: 88px; }
   .emw[data-mode=discussion] .emw-core { left: 50px; top: 85px; transform: translate(-50%, -50%) scale(.23); }
   .emw[data-mode=gather] .emw-core { top: calc(27% + 34px); transform: translate(-50%, -50%) scale(.9); }
