@@ -554,6 +554,10 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
     expect(portableHtml).toContain('touch-action:none');
     expect(portableHtml).toContain('user-select:none');
     expect(portableHtml).toContain('class="frame-shield"');
+    expect(portableHtml).toContain('id="grid-layer"');
+    expect(portableHtml).toContain('class="brand-id"');
+    expect(portableHtml).toContain('class="frame-dot"');
+    expect(portableHtml).not.toContain('按住任意位置拖移 · 双击画面进入交互');
     expect(portableHtml).toContain('setPointerCapture');
     expect(portableHtml).toContain('inertiaRaf');
     const roundtripParsed = parsePortableDcHtml(portableHtml);
@@ -778,6 +782,8 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
     );
     expect(canvasHtml).toContain('sandbox="allow-scripts"');
     expect(canvasHtml).toContain('data-testid="board-canvas-topbar"');
+    expect(canvasHtml).toContain('class="db-canvas-grid-layer"');
+    expect(canvasHtml).not.toContain('class="db-board-editorial-head"');
     expect(canvasHtml).not.toContain('class="db-float-top-row"');
     expect(canvasHtml).toContain('data-testid="board-fullscreen-toggle-btn"');
     expect(canvasHtml).toContain('画面排布');
