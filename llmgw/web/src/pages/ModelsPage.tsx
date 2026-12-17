@@ -27,6 +27,7 @@ import type { CreateModelRequest, ImageSizeControlMode, ImageSizeFieldFormat, Mo
 import { Button, Card, Chip, InlineAlert, SectionLoader, ReadOnlyNotice } from '@/components/ui';
 import { FormGrid, HelpPopover, PageBody, PageHeader, PageShell } from '@/components/PageShell';
 import { EntityPreviewDrawer } from '@/components/EntityPreviewDrawer';
+import { RowActions } from '@/components/RowActions';
 import { ModelPricingDrawer, PRICE_SOURCE_LABELS } from '@/components/ModelPricingDrawer';
 import { boolChip } from '@/components/poolsHelpers';
 import { useDialogs } from '@/components/ConfirmDialog';
@@ -667,7 +668,7 @@ export function ModelsPage() {
                           </div>
                         ) : m.platformId ? <code>{m.platformId}</code> : '—'}
                       </td>
-                      <td data-label="协议" style={td}>{m.protocol || '继承平台'}</td>
+                      <td data-label="协议" style={{ ...td, whiteSpace: 'nowrap' }}>{m.protocol || '继承平台'}</td>
                       <td data-label="能力" style={td}>
                         <span style={{ display: 'inline-flex', gap: GAP.tight, flexWrap: 'wrap' }}>
                           {caps.length ? caps.map((c) => <Chip key={`${m.id}:${c.type}`} label={c.type} color="var(--text-secondary)" bg="var(--bg-elevated)" />) : <span style={{ color: 'var(--text-muted)' }}>—</span>}
@@ -708,15 +709,15 @@ export function ModelsPage() {
                       </td>
                       <td data-label="配置来源" style={td}>
                         {m.authority === 'llm_gateway' ? (
-                          <Chip label="平台配置" color="#7aa2ff" bg="rgba(122,162,255,0.14)" title={m.claimedAt ? `导入于 ${m.claimedAt}` : undefined} />
+                          <Chip label="平台配置" color="var(--info)" bg="var(--info-bg)" title={m.claimedAt ? `导入于 ${m.claimedAt}` : undefined} />
                         ) : (
                           <Chip label="待导入" color="var(--text-muted)" bg="var(--bg-elevated)" />
                         )}
                       </td>
-                      <td data-label="管理状态" style={td}><Chip atomic label={en.label} color={en.color} bg={en.bg} /></td>
-                      <td data-label="密钥" style={td}><Chip atomic label={key.label} color={key.color} bg={key.bg} /></td>
+                      <td data-label="管理状态" style={{ ...td, whiteSpace: 'nowrap' }}><Chip atomic label={en.label} color={en.color} bg={en.bg} /></td>
+                      <td data-label="密钥" style={{ ...td, whiteSpace: 'nowrap' }}><Chip atomic label={key.label} color={key.color} bg={key.bg} /></td>
                       <td data-label="操作" style={{ ...td, whiteSpace: 'nowrap' }}>
-                        {canWrite ? <span style={{ display: 'inline-flex', alignItems: 'center', gap: GAP.normal, flexWrap: 'wrap' }}>
+                        {canWrite ? <span style={{ display: 'inline-flex', alignItems: 'center', gap: GAP.normal, flexWrap: keyEditId === m.id ? 'wrap' : 'nowrap' }}>
                           {keyEditId === m.id ? (
                             <>
                               <input
@@ -735,35 +736,28 @@ export function ModelsPage() {
                               </Button>
                             </>
                           ) : (
-                            <>
-                              {m.authority === 'llm_gateway' ? (
-                                <>
-                                  <Button size="sm" variant="ghost" disabled={busyId === m.id} onClick={() => setEditModel(m)}>
-                                    编辑
-                                  </Button>
-                                  <Button size="sm" variant="ghost" disabled={busyId === m.id} onClick={() => { setKeyEditId(m.id); setKeyValue(''); }}>
-                                    更新密钥
-                                  </Button>
-                                  {m.hasKey ? (
-                                    <Button size="sm" variant="ghost" disabled={busyId === m.id} onClick={() => void clearApiKey(m)}>
-                                      清除密钥
-                                    </Button>
-                                  ) : null}
-                                </>
+                            // 操作列统一走 RowActions：行内只留一个主操作，其余收进「更多」。
+                            // 此前四五个按钮平铺 + flexWrap，1440 宽下也会折成三行，把整行撑高。
+                            <RowActions
+                              label={`${m.name || m.modelName} 更多操作`}
+                              primary={m.authority === 'llm_gateway' ? (
+                                <Button size="sm" variant="ghost" disabled={busyId === m.id} onClick={() => setEditModel(m)}>
+                                  编辑
+                                </Button>
                               ) : (
                                 <Button size="sm" variant="ghost" disabled={busyId === m.id} onClick={() => void claimModel(m)}>
                                   {busyId === m.id ? '处理中…' : '导入到平台'}
                                 </Button>
                               )}
-                              <Button size="sm" variant={m.enabled ? 'ghost' : 'primary'} disabled={busyId === m.id} onClick={() => void toggle(m)}>
-                                {busyId === m.id ? '处理中…' : m.enabled ? '停用' : '启用'}
-                              </Button>
-                              {m.authority === 'llm_gateway' ? (
-                                <Button size="sm" variant="ghost" disabled={busyId === m.id} onClick={() => void removeModel(m)}>
-                                  删除
-                                </Button>
-                              ) : null}
-                            </>
+                              actions={[
+                                ...(m.authority === 'llm_gateway' ? [
+                                  { key: 'key', label: '更新密钥', disabled: busyId === m.id, onSelect: () => { setKeyEditId(m.id); setKeyValue(''); } },
+                                  ...(m.hasKey ? [{ key: 'clear-key', label: '清除密钥', disabled: busyId === m.id, onSelect: () => void clearApiKey(m) }] : []),
+                                ] : []),
+                                { key: 'toggle', label: m.enabled ? '停用' : '启用', disabled: busyId === m.id, onSelect: () => void toggle(m) },
+                                ...(m.authority === 'llm_gateway' ? [{ key: 'delete', label: '删除', danger: true, disabled: busyId === m.id, onSelect: () => void removeModel(m) }] : []),
+                              ]}
+                            />
                           )}
                         </span> : <span style={{ color: 'var(--text-muted)' }}>只读</span>}
                       </td>

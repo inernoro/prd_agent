@@ -145,6 +145,9 @@ const triggerStyle: React.CSSProperties = {
   alignItems: 'center',
   gap: 5,
   width: 'fit-content',
+  // 触发器是一枚行内标签，不得在窄列里被拆成「查看 / Provider」两行。
+  whiteSpace: 'nowrap',
+  flexShrink: 0,
   padding: 0,
   border: 0,
   background: 'transparent',

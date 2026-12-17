@@ -116,7 +116,7 @@ export function ConsumptionAlertsPanel({ refreshToken, alertId }: { refreshToken
       if (!event.currentTarget.open) setChoice(undefined);
     }}
       style={{ minWidth: 0, maxWidth: '100%', flexShrink: 0, border: '1px solid var(--warn)', borderRadius: 8, padding: '8px 12px' }}>
-      <summary style={{ cursor: 'pointer', color: 'var(--warn)' }}>
+      <summary style={{ cursor: 'pointer', color: 'var(--warn-text)' }}>
         <AlertTriangle size={15} aria-hidden="true" style={{ verticalAlign: 'middle', marginRight: 8 }} />
         <span aria-live="polite">{summary}</span>
       </summary>

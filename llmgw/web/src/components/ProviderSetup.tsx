@@ -52,7 +52,7 @@ export function ProviderPresetPicker({
                 onClick={() => onSelect(active ? null : preset)}
                 style={{
                   ...presetCardStyle,
-                  borderColor: active ? 'var(--accent-primary)' : 'var(--border-subtle)',
+                  borderColor: active ? 'var(--accent)' : 'var(--border-subtle)',
                   background: active ? 'var(--bg-elevated)' : 'var(--bg-surface)',
                 }}
               >

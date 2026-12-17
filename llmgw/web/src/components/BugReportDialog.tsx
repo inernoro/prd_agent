@@ -400,7 +400,7 @@ export function BugReportDialog() {
                     borderRadius: 'var(--radius-sm)',
                     fontSize: 'var(--fs-caption)',
                     border: `1px solid ${active ? 'transparent' : 'var(--border-subtle)'}`,
-                    background: active ? 'var(--accent)' : 'var(--bg-input)',
+                    background: active ? 'var(--accent-fill)' : 'var(--bg-input)',
                     color: active ? 'var(--accent-contrast)' : 'var(--text-secondary)',
                   }}
                 >
@@ -558,7 +558,7 @@ export function BugReportDialog() {
               gap: 6,
               borderRadius: 'var(--radius-sm)',
               border: '1px solid transparent',
-              background: 'var(--accent)',
+              background: 'var(--accent-fill)',
               color: 'var(--accent-contrast)',
               fontSize: 'var(--fs-caption)',
               opacity: submitting || (!result && !description.trim()) ? 0.5 : 1,

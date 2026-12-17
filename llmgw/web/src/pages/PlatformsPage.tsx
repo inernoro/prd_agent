@@ -830,7 +830,7 @@ const keyLinkStyle: React.CSSProperties = {
   marginLeft: 8,
   fontSize: 'var(--fs-caption)',
   fontWeight: 400,
-  color: 'var(--accent-primary)',
+  color: 'var(--accent)',
 };
 
 const advancedSummaryStyle: React.CSSProperties = {

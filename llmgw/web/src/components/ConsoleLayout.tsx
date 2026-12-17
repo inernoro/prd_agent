@@ -223,8 +223,8 @@ export function ConsoleLayout() {
               {mobileSearchOpen ? <X size={18} /> : <Search size={18} />}
             </button>
           ) : null}
-          {!isQuickstart && canOpenMapTutorials ? <a className="lg-header-link" href={mapTutorialHref}><BookOpen size={15} /><span>相关教程</span><ExternalLink size={12} /></a> : null}
-          {!isQuickstart && <NavLink className="lg-header-link" to="/learn"><BookOpen size={15} /><span>文档</span></NavLink>}
+          {!isQuickstart && canOpenMapTutorials ? <a className="lg-header-link" href={mapTutorialHref} title="相关教程" aria-label="相关教程"><BookOpen size={15} /><span>相关教程</span><ExternalLink size={12} /></a> : null}
+          {!isQuickstart && <NavLink className="lg-header-link" to="/learn" title="文档" aria-label="文档"><BookOpen size={15} /><span>文档</span></NavLink>}
           {isQuickstart && <GatewaySoundToggle />}
           <details className="lg-user-menu">
             <summary aria-label="打开用户菜单"><span>{who.slice(0, 1).toUpperCase()}</span><strong>{who}</strong><ChevronDown size={13} /></summary>
