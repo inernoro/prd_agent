@@ -90,11 +90,18 @@ float quietBox(vec2 p, vec4 b, float feather){ return mix(smoothstep(0., feather
 float quietEdge(vec2 p, float feather){ float edge = min(min(p.x, uSize.x - p.x), min(p.y, uSize.y - p.y)); return mix(smoothstep(-4., feather, edge), 1., uIcon); }
 `;
 
+/* 光带和光尘用同一条倾斜轨道。手机上盘面张得更开，收小半径。 */
+const INNER_ORBIT = /* glsl */ `
+float orbitRadius(){ return mix(1.68, 1.36, smoothstep(.36, .50, uGeom.z)); }
+float orbitStrength(){ return (1. - uIcon) * (1. - smoothstep(.0, .45, uLaunch)) * uIntro; }
+`;
+
 const BODY = /* glsl */ `
 ${GLSL_COMMON}${GLSL_FRAG_HEAD}${GLSL_NOISE}${GLSL_HEAT}${GLSL_STAR}
 uniform vec4 uGeom;
 uniform float uStarR;
 uniform vec2 uTurn;   // 星体自转到哪了、表面流动到哪了
+${INNER_ORBIT}
 void main(){
   vec2 p = stagePx();
   float R = uStarR * (1. - .04 * uPress) * mix(.88, 1., uIntro);
@@ -105,6 +112,7 @@ void main(){
   float qz = quiet(p, 90.);
   vec3 col = BG;
   float open = 1. - smoothstep(.0, .5, uLaunch) * .6;
+  float orbit = orbitStrength();
   /* 盘面被核照亮：贴近核的地方有一层很薄的光，顺着盘的方向 */
   float plane = (exp(-max(rho - 1., 0.) * 1.1) * .30 + exp(-rho * rho * .05) * .05) * open * smoothstep(.95, 1.2, rad);
   col += mix(vec3(1., .78, .48), vec3(.80, .22, .27), smoothstep(.9, 3.6, rho)) * plane * qz * uIntro * mix(1., .5, uIcon);
@@ -112,12 +120,29 @@ void main(){
   if (rad > 1. - 3. / R){
     float corona = coronaShort(q, uTime * .04, 1. + .5 * uNear + 1.2 * uPress);
     float d = max(rad - 1., 0.);
-    col += (coronaTint(d) * corona + limbGlow(q)) * uIntro * (1. + 2. * lit);
+    /* 留出日冕里的明暗，不让朝向观察者的半圈被白边吞掉 */
+    float lower = smoothstep(-.2, .65, e.y);
+    corona *= 1. - orbit * (.38 + .40 * lower);
+    col += (coronaTint(d) * corona + limbGlow(q) * (1. - .28 * lower * orbit)) * uIntro * (1. + 2. * lit);
     col += vec3(1., .60, .38) * (.10 / (1. + d * d * 14.)) * uIntro * qz;
   }
   if (rad < 1. + 2. / R){
     float aa = starEdge(rad, 1. / R);
-    col = mix(col, starBody(q, uTurn.x, uTurn.y, lit) * mix(.55, 1., uIntro), aa);
+    float shade = orbit * (.055 + .09 * smoothstep(-.1, .95, e.y)) * smoothstep(.0, .15, 1. - rad);
+    col = mix(col, starBody(q, uTurn.x, uTurn.y, lit - shade) * mix(.55, 1., uIntro), aa);
+  }
+  /* 把盘面投回轨道坐标。近侧的尘埃透过星光，背侧只在星体之外可见。 */
+  if (orbit > 0. && rho < 3.){
+    vec2 disk = e * (R / uStarR) / vec2(1., uGeom.z);
+    float radius = length(disk);
+    float front = disk.y / max(radius, .001);
+    float offset = radius / (1. + .07 * front) - orbitRadius();
+    float visible = max(smoothstep(.0, .35, front), smoothstep(.99, 1.12, rad) * .4);
+    float veil = orbit * visible * qz;
+    float belt = exp(-offset * offset * 12.);
+    float ridge = offset - .08;
+    col *= 1. - vec3(.17, .40, .58) * belt * veil;
+    col += mix(GOLD, CREAM, .4) * (.15 * belt + .18 * exp(-ridge * ridge * 110.)) * veil;
   }
   float ring = uLaunch * 2.4;
   if (uLaunch > 0. && ring < 1.) col += GOLD * exp(-pow((rad - 1. - ring * 5.) * R / 2.2, 2.)) * (1. - ring) * (1. - ring) * .7;
@@ -224,12 +249,15 @@ void main(){
 /* 光尘：一份顺着同一条河流，把河的身子显出来；一份贴着核打转，是字散开以后落进去的那一段 */
 const DUST_VERT = /* glsl */ `
 ${GLSL_COMMON}${RIVER}
+${INNER_ORBIT}
 attribute vec4 seed;
 uniform float uFlow, uSwap;
 varying vec4 vCol;
 void main(){
   float rush = smoothstep(.0, .5, uLaunch);
   float inner = step(seed.x, .42);
+  float orbit = orbitStrength();
+  float band = step(seed.x, .15) * (1. - uIcon);
   vec2 pos; float front, alpha; vec3 c;
   if (inner < .5){
     /* 在河里：比字走得快一点，有快有慢 */
@@ -246,22 +274,32 @@ void main(){
     alpha *= quietBox(pos, uQuietA, 26.);
   } else {
     float edge = uGeom.x;
-    float rho = mix(1.02, edge * 1.05, pow(seed.y, .8)) * (1. - rush * .6);
-    float th = -(seed.z * 6.2832 + uTime * .05 * pow(edge / rho, 1.6) + rush * 3.);
+    float spread = seed.y * 2. - 1.;
+    float radius = mix(1.02, edge * 1.05, pow(seed.y, .8));
+    radius = mix(radius, orbitRadius() + .34 * spread * abs(spread), band);
+    /* 角速度以原轨道计算，避免收拢时运行时间越久跳得越快 */
+    float th = -(seed.z * 6.2832 + uTime * .05 * pow(edge / radius, 1.6) + rush * 3.);
+    float rho = radius * (1. - rush * .6);
     vec2 o = vec2(cos(th), sin(th)); front = o.y;
     vec2 e = vec2(o.x, o.y * uGeom.z + (seed.w - .5) * .05) * rho * (1. + front * .07);
     float cw = cos(uGeom.w), sw = sin(uGeom.w);
     pos = uCore.xy + vec2(e.x * cw - e.y * sw, e.x * sw + e.y * cw) * uStarR;
     float near = 1. - smoothstep(1., edge, rho);
     alpha = mix(.10, .62, near * near) * (.6 + .4 * sin(rho * 6.5 + 1.));
+    float sparkle = .8 + .2 * sin(4. * th + 1.7 * uTime + seed.w * 17.);
+    alpha = mix(alpha, mix(.76, .38, smoothstep(.36, .50, uGeom.z)) * sparkle * (1. - .65 * abs(spread)), band);
     c = mix(vec3(.95, .50, .38), vec3(1., .84, .54), near);
     alpha *= quietBox(pos, uQuietA, 60.);
   }
-  float back = smoothstep(.12, -.3, front);
-  float dist = length(pos - uCore.xy);
-  alpha *= mix(1., .5, back) * (.35 + .65 * seed.w) * smoothstep(uStarR * 1.0, uStarR * 1.14, dist);
+  float back = 1. - smoothstep(-.3, .12, front);
+  float dist = length(pos - uCore.xy) / uStarR;
+  float outside = smoothstep(1., 1.14, dist);
+  float crossing = orbit * smoothstep(.08, .42, front) * (1. - outside);
+  alpha *= mix(1., .5, back) * (.35 + .65 * seed.w) * (outside + crossing * (.32 + .68 * band));
   alpha *= quietBox(pos, uQuietB, 70.) * quietEdge(pos, 70.) * uIntro * (1. - rush * rush) * mix(1., .7, uIcon) * (1. + .4 * uNear + .5 * uFed + 2. * uSwap * (1. - uSwap) + .8 * uTyping);
-  vCol = vec4(c * alpha, 1.);
+  /* 外侧仍然叠加星光。掠过亮面时用少许不透明度保住金色颗粒的层次。 */
+  float cover = crossing * clamp(alpha, 0., .9);
+  vCol = vec4(mix(c, mix(GOLD, CREAM, seed.w), crossing) * alpha, cover * .68);
   vec2 clip = pos / uSize * 2. - 1.;
   gl_Position = vec4(clip.x, -clip.y, 0., 1.);
   gl_PointSize = mix(1., 1.9, seed.w * seed.w) * max(uDpr, 1.) * (1. + front * .2) * clamp(uStarR / 50., .6, 1.);
@@ -269,7 +307,7 @@ void main(){
 const DUST_FRAG = /* glsl */ `
 precision highp float;
 varying vec4 vCol;
-void main(){ vec2 d = gl_PointCoord - .5; gl_FragColor = vec4(vCol.rgb * smoothstep(.5, .1, length(d)), 1.); }`;
+void main(){ vec2 d = gl_PointCoord - .5; gl_FragColor = vCol * (1. - smoothstep(.1, .5, length(d))); }`;
 
 /** 斜着看一个圆：沿画面上的弧长匀速走时，角度要怎么修正。返回修正的三个系数和平均的弧长比 */
 function ellipseWarp(c: number) {
@@ -308,7 +346,7 @@ export function createRiver(stage: Stage, font: string): Fx {
   let sd = 11; const rnd = () => { sd = (sd * 16807) % 2147483647; return sd / 2147483647; };
   const DUST = 30000, dseed = new Float32Array(DUST * 4); for (let i = 0; i < dseed.length; i++) dseed[i] = rnd();
   const dustProgram = new Program(gl, { vertex: DUST_VERT, fragment: DUST_FRAG, uniforms: textU, transparent: true, depthTest: false, depthWrite: false });
-  dustProgram.setBlendFunc(gl.ONE, gl.ONE);
+  dustProgram.setBlendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
   const dust = new Mesh(gl, { mode: gl.POINTS, geometry: new Geometry(gl, { seed: { size: 4, data: dseed } }), program: dustProgram });
 
   let now = 0, last = -1, still = false, flow = 0, turn = 0, surf = 0, swap = 1, life = 300;

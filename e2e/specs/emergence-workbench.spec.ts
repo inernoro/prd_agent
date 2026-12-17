@@ -61,6 +61,41 @@ for (const [name, viewport] of [['桌面', { width: 1440, height: 900 }], ['手�
     test.use({ viewport, hasTouch: phone, isMobile: phone, contextOptions: { reducedMotion: 'reduce' } });
     test.beforeEach(async ({ page }) => { await page.addInitScript(watchLanding); await installEmergenceFixture(page, { thinkMs: 9000 }); });
 
+    test('精简输入框用加号选材料，关闭菜单不丢草稿，箭头随问题发起涌现', async ({ page }) => {
+      await home(page);
+      const add = page.getByRole('button', { name: '添加材料' }), question = page.getByTestId('question');
+      await expect(page.locator('.emw-compose button')).toHaveCount(2);
+      await question.fill('怎么写？');
+      await add.click();
+      await expect(page.getByRole('menuitem', { name: '选知识库' })).toBeFocused();
+      await page.keyboard.press('Escape');
+      await expect(add).toBeFocused();
+      await add.click();
+      const chooser = page.waitForEvent('filechooser');
+      await page.getByRole('menuitem', { name: '上传材料' }).click();
+      await (await chooser).setFiles({ name: '空稿.md', mimeType: 'text/markdown', buffer: Buffer.from('') });
+      await expect(page.getByTestId('upload-error')).toContainText('空稿.md');
+      await threeSources(page);
+      await expect(question).toHaveValue('怎么写？');
+      await expect(page.getByTestId('suggestion')).toHaveCount(0);
+      const sent = page.waitForRequest(r => r.method() === 'POST' && r.url().endsWith('/runs'));
+      await page.getByRole('button', { name: '用这句开始涌现' }).click();
+      expect((await sent).postDataJSON()).toMatchObject({ kind: 'launch', focus: '怎么写？' });
+      await expect(page.getByTestId('gather-stage')).toBeVisible();
+    });
+
+    test('精简输入框保留换行和回车提问', async ({ page }) => {
+      await home(page);
+      const question = page.getByTestId('question');
+      await question.fill('新方案');
+      await question.press('Shift+Enter');
+      await question.pressSequentially('A');
+      await expect(page.getByTestId('ask')).toBeVisible();
+      const sent = page.waitForRequest(r => r.method() === 'POST' && r.url().endsWith('/runs'));
+      await question.press('Enter');
+      expect((await sent).postDataJSON()).toMatchObject({ kind: 'discuss', prompt: '新方案\nA' });
+    });
+
     test('点过「播放动效」就整页照常动，字飞到句子站着的地方', async ({ page }) => {
       await home(page);
       await expect(page.locator('body')).toHaveAttribute('data-emw-motion', 'still');
@@ -229,7 +264,8 @@ test('往下拆：每一层都是整卡，横着铺在上一级下面，一排�
 });
 
 const threeSources = async (page: Page) => {
-  await page.locator(id('open-picker')).click();
+  await page.getByTestId('add-material').click();
+  await page.getByRole('menuitem', { name: '选知识库' }).click();
   await page.locator(id('picker-entry')).first().click();
   await page.locator(id('picker-entry')).nth(1).click();
   await page.locator(id('picker-store'), { hasText: '产品资料' }).getByText(/整库/).click();
