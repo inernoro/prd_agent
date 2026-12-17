@@ -51,6 +51,53 @@ describe('影片只用短时 COS 地址分发', () => {
     expect(share).toHaveBeenCalledTimes(2);
   });
 
+  it('最后一次准备轮询拿到的签名仍可用，若已过期还能续签一次', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    try {
+      const fetchPart = vi.fn(serve).mockResolvedValueOnce({ ...await serve(scenesUrl), ok: false, status: 403 });
+      vi.stubGlobal('fetch', fetchPart);
+      let n = 0;
+      const renew = vi.fn(async (): Promise<FilmGrant> => ++n < 40 ? { state: 'preparing' } : grant);
+      const result = readDirectFilm({ state: 'preparing' }, renew);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect((await result).bundle.aac).toBe('YWI=');
+      expect(renew).toHaveBeenCalledTimes(41);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('托管冷片给下载留出时间，首次鉴权和轮询都计时', async () => {
+    vi.useFakeTimers();
+    try {
+      const preparing = ok({ html: '', directFilm: { state: 'preparing' } as const });
+      const request = vi.fn().mockResolvedValue(preparing).mockImplementationOnce(async () => {
+        await new Promise(resolve => setTimeout(resolve, 5000));
+        return preparing;
+      });
+      const started = Date.now();
+      const result = readHostedFilm(request).then(res => ({ res, elapsed: Date.now() - started }));
+      await vi.advanceTimersByTimeAsync(65_000);
+      const { res, elapsed } = await result;
+      expect(res.error?.message).toContain('仍在后台准备');
+      expect(elapsed + 45_000).toBeLessThan(65_000);
+      expect(request.mock.calls.length).toBeGreaterThan(1);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('分享续签遇到断网或取消不会误报权限丢失', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 403 }));
+    const first = ok({ html: '', directFilm: grant });
+    const offline = fail('NETWORK_ERROR', '网络已断开');
+    const request = vi.fn().mockResolvedValueOnce(first).mockResolvedValueOnce(offline);
+    expect(await readHostedFilm(request)).toEqual(offline);
+    const controller = new AbortController();
+    request.mockResolvedValueOnce(first).mockImplementationOnce(async () => {
+      controller.abort();
+      return offline;
+    });
+    const result = await readHostedFilm(request, controller.signal);
+    expect(result.error?.message).toContain('已中止');
+  });
+
   it('某一资源请求失去响应时终止两条直连，不让页面始终等待', async () => {
     vi.useFakeTimers();
     const aborted = vi.fn();

@@ -78,6 +78,16 @@ public sealed class QuickCreationFilmDeliveryTests
         Assert.NotEqual(after, QuickCreationFilmDelivery.Version(run));
     }
 
+    [Fact]
+    public void DirectPlaybackKeepsOwnerAndHostedCaptionPolicies()
+    {
+        var run = new DesignArtifactRun { QuickCreation = new QuickCreationInput { TemplateId = "sketchnote" } };
+        var owner = QuickCreationFilmDelivery.PlaybackShell(run, null, hosted: false);
+        Assert.Contains("film.captionSource ?? (false || film.defaultCaptions===false", owner);
+        var hosted = QuickCreationFilmDelivery.PlaybackShell(run, null, hosted: true);
+        Assert.Contains("film.captionSource ?? (true || film.defaultCaptions===false", hosted);
+    }
+
     private sealed class Parts : IDirectFilmStorage
     {
         public Dictionary<FilmPart, byte[]> Saved { get; } = new();

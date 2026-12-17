@@ -15,6 +15,14 @@ export type FilmGrant =
 
 export class FilmDeliveryError extends Error {}
 class ExpiredGrant extends Error {}
+class GrantRejected extends Error {
+  constructor(readonly response: Extract<ApiResponse<never>, { success: false }>) { super(); }
+}
+
+const TRANSFER_MS = 45_000;
+const POLL_MS = 1_500;
+// 托管和分享页的播放器最多等待 65 秒。计入首次授权和续签，为媒体读取和界面更新预留时间。
+const HOSTED_BUDGET_MS = 63_000;
 
 // 绝不向对象存储转发 MAP 的会话、来源或业务请求头。地址不写浏览器存储，也不传给分幕脚本。
 export function filmAddress(value: string) {
@@ -44,10 +52,10 @@ function base64(blob: Blob): Promise<string> {
   });
 }
 
-async function ready(grant: Extract<FilmGrant, { state: 'ready' }>, signal?: AbortSignal) {
+async function ready(grant: Extract<FilmGrant, { state: 'ready' }>, signal: AbortSignal | undefined, timeout: number) {
   const controller = new AbortController();
   const stop = () => controller.abort();
-  const timer = setTimeout(stop, 45_000);
+  const timer = setTimeout(stop, timeout);
   signal?.addEventListener('abort', stop, { once: true });
   const [frames, audio] = await Promise.all([
     part(grant.scenesUrl, controller.signal).then(res => res.json() as Promise<QcPlayBundle>),
@@ -76,29 +84,40 @@ function wait(signal?: AbortSignal) {
   return new Promise<void>((resolve, reject) => {
     signal?.throwIfAborted();
     const abort = () => { clearTimeout(timer); reject(signal?.reason); };
-    const timer = setTimeout(() => { signal?.removeEventListener('abort', abort); resolve(); }, 1500);
+    const timer = setTimeout(() => { signal?.removeEventListener('abort', abort); resolve(); }, POLL_MS);
     signal?.addEventListener('abort', abort, { once: true });
   });
 }
 
-export async function readDirectFilm(grant: FilmGrant, renew: () => Promise<FilmGrant>, signal?: AbortSignal) {
+export async function readDirectFilm(
+  grant: FilmGrant, renew: () => Promise<FilmGrant>, signal?: AbortSignal, deadline = Infinity,
+) {
   let refreshed = false;
-  for (let attempt = 0; attempt < 40; attempt++) {
+  let polls = 0;
+  for (;;) {
     signal?.throwIfAborted();
     if (grant.state === 'failed') throw new FilmDeliveryError('播放副本暂未备好，原片仍保留。请稍后重新打开。');
     if (grant.state === 'busy') throw new FilmDeliveryError('正在准备其他影片，请稍后重新打开。');
+    const timeLeft = deadline - Date.now();
     if (grant.state === 'ready') {
-      try { return await ready(grant, signal); }
+      if (timeLeft <= 0) throw new FilmDeliveryError('影片加载超时，请重新打开。');
+      try { return await ready(grant, signal, Math.min(TRANSFER_MS, timeLeft)); }
       catch (error) {
         if (!(error instanceof ExpiredGrant)) throw error;
         if (refreshed) throw new FilmDeliveryError('影片链接已失效，请重新打开并确认访问权限。');
         refreshed = true;
       }
-    } else await wait(signal);
+    } else {
+      // 仅限制等待次数，最后一次轮询和过期续签返回的可播放结果仍须消费。
+      if (polls >= 40 || timeLeft < POLL_MS + TRANSFER_MS) {
+        throw new FilmDeliveryError('影片仍在后台准备，原片已保留，请稍后重新打开。');
+      }
+      polls++;
+      await wait(signal);
+    }
     signal?.throwIfAborted();
     grant = await renew();
   }
-  throw new FilmDeliveryError('影片仍在准备，稍后重新打开即可。');
 }
 
 function hostedFrame(html: string) {
@@ -111,16 +130,21 @@ function hostedFrame(html: string) {
 export async function readHostedFilm<T extends { html: string }>(
   request: () => Promise<ApiResponse<T & { directFilm?: FilmGrant }>>, signal?: AbortSignal,
 ): Promise<ApiResponse<T>> {
+  const deadline = Date.now() + HOSTED_BUDGET_MS;
   const response = await request();
   if (!response.success || !response.data.directFilm) return response;
   try {
     const value = await readDirectFilm(response.data.directFilm, async () => {
       const retry = await request();
-      if (!retry.success || !retry.data.directFilm) throw new FilmDeliveryError('无法继续访问影片，请确认分享权限后重新打开。');
+      signal?.throwIfAborted();
+      if (!retry.success) throw new GrantRejected(retry);
+      if (!retry.data.directFilm) throw new FilmDeliveryError('影片已更新，请重新打开。');
       return retry.data.directFilm;
-    }, signal);
+    }, signal, deadline);
     return ok({ ...response.data, directFilm: undefined, html: hostedFrame(value.html) });
   } catch (error) {
+    if (signal?.aborted) return fail('INVALID_FORMAT', '影片加载已中止，请重新打开。');
+    if (error instanceof GrantRejected) return error.response;
     return fail('INVALID_FORMAT', error instanceof FilmDeliveryError ? error.message : '无法直连视频存储，请检查网络后重新打开。');
   }
 }

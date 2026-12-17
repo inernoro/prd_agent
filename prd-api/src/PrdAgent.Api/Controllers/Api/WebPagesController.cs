@@ -1327,7 +1327,7 @@ public partial class WebPagesController : ControllerBase
                     && r.QuickCreation != null && r.QuickCreation.BrowserFilm && !r.QuickCreation.Trial);
             var run = await _db.DesignArtifactRuns.Find(scope).FirstOrDefaultAsync(HttpContext.RequestAborted);
             if (run == null) return NotFound(ApiResponse<object>.Fail(ErrorCodes.NOT_FOUND, "关联影片不存在或无权查看"));
-            var directFilm = delivery.Access(run, site.CoverImageUrl, Request.Query["filmAudio"].ToString());
+            var directFilm = delivery.Access(run, site.CoverImageUrl, Request.Query["filmAudio"].ToString(), hosted: true);
             return Ok(ApiResponse<object>.Ok(new { siteId = site.Id, title = site.Title, contentType = "text/html", directFilm }));
         }
         // 只拒「壳子里没有正文」的那几类：PDF / 视频壳本身只是一个指向同目录资产的容器，

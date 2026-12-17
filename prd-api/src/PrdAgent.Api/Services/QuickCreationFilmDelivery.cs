@@ -47,7 +47,7 @@ public sealed class QuickCreationFilmDelivery(
     }
 
     // 调用方必须先独立完成站点、分享或作品的访问校验。签名每次重新生成，不缓存。
-    internal object Access(DesignArtifactRun run, string? cover, string? requested)
+    internal object Access(DesignArtifactRun run, string? cover, string? requested, bool hosted)
     {
         var cos = storage.DirectFilms ?? throw new InvalidOperationException("未配置成片直连");
         var state = Schedule(run);
@@ -58,10 +58,14 @@ public sealed class QuickCreationFilmDelivery(
         {
             state, codec = part == FilmPart.Opus ? "opus" : "aac",
             scenesUrl = cos.SignPart(version, FilmPart.Scenes), audioUrl = cos.SignPart(version, part),
-            shell = QuickCreationBrowserPlayback.DirectShell(cover, run.BrowserFilmCover?.Scene > 1,
-                !QuickCreationCatalog.ShowCaptionsByDefault(run.QuickCreation?.TemplateId))
+            shell = PlaybackShell(run, cover, hosted)
         };
     }
+
+    // 托管历史片须按模板识别内嵌字幕。创作页和本机导出沿用播放包自身的字幕策略。
+    internal static string PlaybackShell(DesignArtifactRun run, string? cover, bool hosted)
+        => QuickCreationBrowserPlayback.DirectShell(cover, run.BrowserFilmCover?.Scene > 1,
+            hosted && !QuickCreationCatalog.ShowCaptionsByDefault(run.QuickCreation?.TemplateId));
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {

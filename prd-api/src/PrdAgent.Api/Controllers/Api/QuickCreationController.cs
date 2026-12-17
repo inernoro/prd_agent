@@ -761,7 +761,7 @@ public sealed partial class DesignArtifactsController
                 site.Id == run.QuickCreationPublishedSiteId && site.OwnerUserId == run.UserId && site.SourceRef == "code-film:" + run.Id)
             .Project(site => site.CoverImageUrl).FirstOrDefaultAsync(ct);
         if (delivery is { Enabled: true })
-            return new JsonResult(delivery.Access(run, cover, Request.Query["filmAudio"].ToString()))
+            return new JsonResult(delivery.Access(run, cover, Request.Query["filmAudio"].ToString(), hosted: false))
                 { ContentType = "application/vnd.map.film+json" };
         var bytes = await narration.ReadPlaybackAsync(run, broker, ct);
         return File(QuickCreationBrowserPlayback.PlaybackHtml(bytes, cover, run.BrowserFilmCover?.Scene > 1), "text/html; charset=utf-8");
