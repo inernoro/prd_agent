@@ -2420,10 +2420,6 @@ export function createBranchRouter(deps: RouterDeps): Router {
   });
   const selfMaintenance = deps.selfMaintenanceRuntime ?? new SelfMaintenanceRuntime(shell, config.repoRoot);
 
-  const widgetConsoleOrigin = trustedAuthOrigin(config.publicBaseUrl)?.origin
-    ?? trustedAuthOrigin(`https://${config.dashboardDomain || config.mainDomain || ''}`)?.origin;
-  const widgetPeer = previewAlternate(config.repoRoot, widgetConsoleOrigin);
-
   function guardPreviewRecovery(req: Request, res: Response, entry: BranchEntry) {
     const id = req.body?.recoveryRunId;
     if (id === undefined) return true;
@@ -5864,8 +5860,23 @@ export function createBranchRouter(deps: RouterDeps): Router {
   const branchesListCache = new Map<string, { at: number; result: BranchesListResult }>();
   const branchesListInflight = new Map<string, Promise<BranchesListResult>>();
 
+  // Public URLs can be resolved after router creation. Keep both ends of
+  // each response on one origin snapshot without reading the catalog per poll.
+  let lastOrigin: string | undefined;
+  let alternateConsole: ReturnType<typeof previewAlternate>;
+  function widgetEndpoints() {
+    const consoleOrigin = trustedAuthOrigin(config.publicBaseUrl)?.origin
+      ?? trustedAuthOrigin(`https://${config.dashboardDomain || config.mainDomain || ''}`)?.origin;
+    if (consoleOrigin !== lastOrigin) {
+      alternateConsole = previewAlternate(config.repoRoot, consoleOrigin);
+      lastOrigin = consoleOrigin;
+    }
+    return { consoleOrigin, alternateConsole };
+  }
+
   async function computeBranchesListPayload(
     opts: { projectFilter: string | null; branchFilter?: string; live: boolean; requestId?: string },
+    endpoints: ReturnType<typeof widgetEndpoints>,
   ): Promise<BranchesListResult> {
     const { projectFilter, branchFilter, live, requestId } = opts;
     const startedAt = Date.now();
@@ -6157,8 +6168,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
     const payload = {
       // 列表序列化同样给 extraProfiles env 脱敏（Codex P1），避免分支列表泄露额外服务原始密钥。
       branches: branchesWithSubject.map(branchForView),
-      consoleOrigin: widgetConsoleOrigin,
-      ...(widgetPeer && { alternateConsole: widgetPeer }),
+      ...endpoints,
       defaultBranch: state.defaultBranch,
       capacity: { maxContainers, runningContainers, totalMemGB },
       tabTitleEnabled: stateService.isTabTitleEnabled(),
@@ -6176,19 +6186,20 @@ export function createBranchRouter(deps: RouterDeps): Router {
     // P4 Part 3b: optional ?project=<id> filter（缺省=全部，与历史一致）。
     const { projectKey, projectFilter, branchFilter, denied } = branchReadScope(req);
     if (denied) { res.status(denied.status).json(denied.body); return; }
+    const endpoints = widgetEndpoints();
     let result: BranchesListResult;
     // Narrow reads stay outside the project-list cache, including unknown or removed branch IDs.
     if (branchFilter || live || req.query.fresh === '1' || BRANCHES_CACHE_TTL_MS === 0) {
-      result = await computeBranchesListPayload({ projectFilter, branchFilter, live, requestId });
+      result = await computeBranchesListPayload({ projectFilter, branchFilter, live, requestId }, endpoints);
     } else {
-      const key = projectFilter || 'all';
+      const key = JSON.stringify([projectFilter, endpoints.consoleOrigin]);
       const cached = branchesListCache.get(key);
       if (cached && Date.now() - cached.at < BRANCHES_CACHE_TTL_MS) {
         result = cached.result;
       } else {
         let inflight = branchesListInflight.get(key);
         if (!inflight) {
-          inflight = computeBranchesListPayload({ projectFilter, live: false, requestId })
+          inflight = computeBranchesListPayload({ projectFilter, live: false, requestId }, endpoints)
             .then((r) => { branchesListCache.set(key, { at: Date.now(), result: r }); return r; })
             .finally(() => { branchesListInflight.delete(key); });
           branchesListInflight.set(key, inflight);
