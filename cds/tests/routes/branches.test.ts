@@ -3375,6 +3375,24 @@ describe('Branch Routes', () => {
       }
     });
 
+    it('keeps both widget links on the current configured origin even on a cached list', async () => {
+      const primary = 'https://cds.example.test', standby = 'https://standby.example.test';
+      fs.writeFileSync(path.join(config.repoRoot, 'cds-instances.json'), JSON.stringify({
+        version: 1, cluster: { id: 'demo', authorityId: 'primary' },
+        instances: [
+          { id: 'primary', name: 'Primary', role: 'primary', url: primary },
+          { id: 'standby', name: 'Standby', role: 'standby', url: standby },
+        ],
+      }));
+      const list = async () => (await request(server, 'GET', '/api/branches?project=default')).body;
+      config.publicBaseUrl = primary;
+      expect(await list()).toMatchObject({ consoleOrigin: primary, alternateConsole: { role: 'standby', url: standby + '/project-list' } });
+      config.publicBaseUrl = standby;
+      expect(await list()).toMatchObject({ consoleOrigin: standby, alternateConsole: { role: 'primary', url: primary + '/project-list' } });
+      config.publicBaseUrl = 'https://unknown.example.test';
+      expect(await list()).not.toHaveProperty('alternateConsole');
+    });
+
     it('returns named Web pages, deduplicates the main profile, and excludes stopped routes', async () => {
       const now = new Date().toISOString();
       config.rootDomains = ['hidden-backup.example.test', 'example.test'];
