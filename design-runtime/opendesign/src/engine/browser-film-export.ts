@@ -70,7 +70,8 @@ export async function runBrowserFilmExport(job: BrowserFilmExportRequest | Brows
     let settled = false;
     // 浏览器被系统回收或编码器无响应时，父进程及时释放整组工作进程。
     let lastFrame: number | undefined;
-    const watchdog = setTimeout(() => finish(new BrowserFilmExportFailure('worker_stopped', lastFrame)), 60_000);
+    const stopped = () => finish(new BrowserFilmExportFailure('worker_stopped', lastFrame));
+    let watchdog = setTimeout(stopped, 60_000);
     const finish = (error?: Error) => {
       if (settled) return;
       settled = true;
@@ -88,6 +89,12 @@ export async function runBrowserFilmExport(job: BrowserFilmExportRequest | Brows
     browserWorker.once('error', error => finish(error));
     browserWorker.once('exit', () => finish(new BrowserFilmExportFailure('worker_stopped')));
     browserWorker.on('message', (message: unknown) => {
+      // 最后一次写帧之后仍需编码器刷盘和移动 MP4 索引。单独限时，不能靠心跳无限续期。
+      if (message === 'finish_encoder' || message === 'verify_tracks') {
+        clearTimeout(watchdog);
+        watchdog = setTimeout(stopped, message === 'finish_encoder' ? 180_000 : 60_000);
+        return;
+      }
       if (typeof message === 'number') {
         lastFrame = message;
         watchdog.refresh();
@@ -199,7 +206,7 @@ async function renderInIsolatedWorker(job: BrowserFilmExportRequest, work: strin
       iframe.srcdoc = html;
     }), job.html);
     for (frame = 0; frame < Math.ceil(job.durationSec * fps); frame++) {
-      if (frame % 12 === 0) process.send?.(frame);
+      process.send?.(frame);
       stage = 'capture_frame';
       const png = await page.evaluate(({ time, id }) => new Promise<string>((resolve, reject) => {
         const iframe = document.querySelector('iframe')!;
@@ -236,10 +243,12 @@ async function renderInIsolatedWorker(job: BrowserFilmExportRequest, work: strin
       await new Promise<void>((resolve, reject) => ffmpeg.stdin.write(Buffer.from(png, 'base64'), error => error ? reject(error) : resolve()));
     }
     stage = 'finish_encoder';
+    process.send?.(stage);
     ffmpeg.stdin.end();
     const [exit] = await encoderDone;
     if (exit !== 0) throw new Error('FFmpeg could not finish the video');
     stage = 'verify_tracks';
+    process.send?.(stage);
     const probe = await exec('ffprobe', ['-v', 'error', '-protocol_whitelist', 'file,pipe', '-show_entries',
       'stream=codec_type,codec_name,duration', '-of', 'json', output], { timeout: 8_000, maxBuffer: 16_384 });
     verifyTracks(probe.stdout, job.durationSec);

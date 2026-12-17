@@ -15,10 +15,17 @@ namespace PrdAgent.Api.Tests.Services;
 
 public sealed class CdsFilmRendererTests
 {
+    private sealed class TestClock : TimeProvider
+    {
+        public long Seconds { get; set; }
+        public override long GetTimestamp() => Seconds * TimestampFrequency;
+    }
+
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task OnlyPairedWorkerTakesOneJobAndChecksDigest(bool corrupt)
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    public async Task OnlyPairedWorkerTakesOneJobAndChecksDigest(bool corrupt, bool cancel)
     {
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(8));
         var ct = stop.Token;
@@ -30,7 +37,8 @@ public sealed class CdsFilmRendererTests
         {
             ["FilmRenderer:Enabled"] = "true", ["FilmRenderer:Key"] = key,
         }).Build();
-        var gateway = new CdsFilmRenderer(config, NullLogger<CdsFilmRenderer>.Instance);
+        var clock = new TestClock();
+        var gateway = new CdsFilmRenderer(config, NullLogger<CdsFilmRenderer>.Instance, clock);
         server.UseWebSockets();
         server.Run(gateway.AcceptAsync);
         await server.StartAsync(ct);
@@ -51,13 +59,26 @@ public sealed class CdsFilmRendererTests
         await peer.SendAsync(signature.AsMemory(), WebSocketMessageType.Binary, true, ct);
         var ready = await peer.ReceiveAsync(buffer.AsMemory(), ct);
         Assert.Equal("ready", Encoding.UTF8.GetString(buffer, 0, ready.Count));
-        var task = gateway.RenderAsync("film"u8.ToArray(), null, null, ct);
+        using var caller = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var task = gateway.RenderAsync("film"u8.ToArray(), null, null, caller.Token);
+        clock.Seconds = 600;
+        Assert.False(gateway.OfflineFor(TimeSpan.FromMinutes(2)));
         using var busy = await gateway.RenderAsync([], null, [0], ct);
         Assert.Equal(HttpStatusCode.Conflict, busy.StatusCode);
         var header = await peer.ReceiveAsync(buffer.AsMemory(), ct);
         Assert.DoesNotContain(key, Encoding.UTF8.GetString(buffer, 0, header.Count));
         var body = await peer.ReceiveAsync(buffer.AsMemory(), ct);
         Assert.Equal("film", Encoding.UTF8.GetString(buffer, 0, body.Count));
+        if (cancel)
+        {
+            await caller.CancelAsync();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => task.WaitAsync(ct));
+            Assert.False(gateway.Connected);
+            Assert.False(gateway.OfflineFor(TimeSpan.FromMinutes(2)));
+            clock.Seconds += 121;
+            Assert.True(gateway.OfflineFor(TimeSpan.FromMinutes(2)));
+            return;
+        }
         var payload = RandomNumberGenerator.GetBytes(140000);
         var hash = Convert.ToHexString(SHA256.HashData(payload));
         await peer.SendAsync(JsonSerializer.SerializeToUtf8Bytes(new { ok = true, size = payload.Length, sha256 = hash })

@@ -74,7 +74,8 @@ public sealed class QuickCreationExportWorker(IServiceScopeFactory scopes, IHttp
             var renderer = scope.ServiceProvider.GetService<CdsFilmRenderer>();
             if (interrupted >= 2 || renderer is { Enabled: true, Ready: false })
             {
-                var unavailable = renderer is { Connected: false } && now - run.BrowserFilmExport.QueuedAt > TimeSpan.FromMinutes(2);
+                var unavailable = renderer is { Enabled: true } && now - run.BrowserFilmExport.QueuedAt > LeaseTime
+                    && renderer.OfflineFor(LeaseTime);
                 if (interrupted >= 2 || unavailable)
                     await db.DesignArtifactRuns.UpdateOneAsync(sameRun & eligible,
                         updates.Set(row => row.BrowserFilmExport!.Status, "failed")
@@ -93,6 +94,13 @@ public sealed class QuickCreationExportWorker(IServiceScopeFactory scopes, IHttp
             logger.LogInformation("Browser film export claimed run={RunId}", run.Id);
             var owned = Scope & filter.Eq(row => row.Id, run.Id) & filter.Eq(row => row.BrowserFilmExport!.Lease, claim);
             using var active = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
+            // 在最后一次确认的租约到期前停止。续租瞬时失败时仍可在有效期内重试。
+            void ProtectLease(DateTime since)
+            {
+                var left = since.Add(LeaseTime) - DateTime.UtcNow - TimeSpan.FromSeconds(10);
+                active.CancelAfter(left > TimeSpan.Zero ? left : TimeSpan.Zero);
+            }
+            ProtectLease(now);
             var renew = RenewAsync();
             var attempt = new QuickCreationExportAttempt { Id = claim };
             try
@@ -100,8 +108,9 @@ public sealed class QuickCreationExportWorker(IServiceScopeFactory scopes, IHttp
                 var key = await ExportAsync(run, scope.ServiceProvider, attempt, active.Token);
                 await FinishAsync(key == null ? "queued" : "done", key, null);
             }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            catch (Exception) when (active.IsCancellationRequested)
             {
+                attempt.Outcome = stoppingToken.IsCancellationRequested ? "shutdown" : "lease_interrupted";
                 await FinishAsync("queued", null, null);
                 return;
             }
@@ -133,10 +142,19 @@ public sealed class QuickCreationExportWorker(IServiceScopeFactory scopes, IHttp
                     {
                         using var limit = CancellationTokenSource.CreateLinkedTokenSource(active.Token);
                         limit.CancelAfter(TimeSpan.FromSeconds(15));
-                        var result = await db.DesignArtifactRuns.UpdateOneAsync(owned,
-                            updates.Set(row => row.BrowserFilmExport!.ExpiresAt, DateTime.UtcNow.Add(LeaseTime)),
-                            cancellationToken: limit.Token);
-                        if (result.MatchedCount == 0) { await active.CancelAsync(); break; }
+                        var since = DateTime.UtcNow;
+                        try
+                        {
+                            var result = await db.DesignArtifactRuns.UpdateOneAsync(owned,
+                                updates.Set(row => row.BrowserFilmExport!.ExpiresAt, since.Add(LeaseTime)),
+                                cancellationToken: limit.Token);
+                            if (result.MatchedCount == 0) { await active.CancelAsync(); break; }
+                            ProtectLease(since);
+                        }
+                        catch (Exception ex) when (!active.IsCancellationRequested)
+                        {
+                            logger.LogWarning("Browser film export lease retry run={RunId} kind={Type}", run.Id, ex.GetType().Name);
+                        }
                     }
                 }
                 catch (OperationCanceledException) when (active.IsCancellationRequested) { }

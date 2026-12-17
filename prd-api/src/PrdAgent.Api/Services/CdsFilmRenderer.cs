@@ -8,13 +8,19 @@ using System.Text.Json;
 namespace PrdAgent.Api.Services;
 
 // MAP 持有队列和存储。专用容器主动连入，每次只领取一个渲染请求，没有按用户、路径或 URL 取件的接口。
-public sealed class CdsFilmRenderer(IConfiguration config, ILogger<CdsFilmRenderer> logger)
+public sealed class CdsFilmRenderer(IConfiguration config, ILogger<CdsFilmRenderer> logger, TimeProvider? clock = null)
 {
     private const int Block = 128 * 1024;
     private const int MaxVideo = 384 * 1024 * 1024;
     private readonly string _key = config["FilmRenderer:Key"]?.Trim() ?? "";
     public bool Enabled { get; } = config.GetValue<bool>("FilmRenderer:Enabled");
     private Session? _session;
+    // 单次任务完成后容器会重新连入。排队时间不能当成连续离线时间。
+    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
+    private long _offlineSince = (clock ?? TimeProvider.System).GetTimestamp();
+    internal bool OfflineFor(TimeSpan duration) =>
+        !Connected && _clock.GetElapsedTime(Interlocked.Read(ref _offlineSince)) >= duration && !Connected;
+
     public bool Connected => Volatile.Read(ref _session) != null;
     public bool Ready => Volatile.Read(ref _session)?.Next.Task.IsCompleted == false;
 
@@ -120,10 +126,20 @@ public sealed class CdsFilmRenderer(IConfiguration config, ILogger<CdsFilmRender
         }
         finally
         {
-            Interlocked.CompareExchange(ref _session, null, session);
+            if (ReferenceEquals(Volatile.Read(ref _session), session))
+            {
+                Interlocked.Exchange(ref _offlineSince, _clock.GetTimestamp());
+                Interlocked.CompareExchange(ref _session, null, session);
+            }
             session.Next.TrySetCanceled();
             if (session.Next.Task.IsCompletedSuccessfully)
-                session.Next.Task.Result.Done.TrySetException(new IOException("CDS 影片处理连接中断"));
+            {
+                var assigned = session.Next.Task.Result;
+                if (assigned.Cancellation.IsCancellationRequested)
+                    assigned.Done.TrySetCanceled(assigned.Cancellation);
+                else
+                    assigned.Done.TrySetException(new IOException("CDS 影片处理连接中断"));
+            }
             if (socket.State is WebSocketState.Open or WebSocketState.CloseReceived)
             {
                 using var close = new CancellationTokenSource(TimeSpan.FromSeconds(2));
