@@ -441,6 +441,7 @@ export function DesignBoardCanvas({
   onRevokeShare?: (shareId: string) => Promise<DesignBoardEntry | void>;
 }) {
   const stageRef = useRef<HTMLDivElement>(null);
+  const gridLayerRef = useRef<HTMLDivElement>(null);
   const worldRef = useRef<HTMLDivElement>(null);
   const presentSpotlightRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -469,8 +470,12 @@ export function DesignBoardCanvas({
   const camStateRafRef = useRef<number | null>(null);
   const camSettleTimerRef = useRef<number | null>(null);
   const lastGridStepRef = useRef<number>(0);
+  const lastGridOpRef = useRef<number>(-1);
   const zoomReadoutRef = useRef<HTMLSpanElement | null>(null);
   const userMovedCameraRef = useRef<boolean>(false);
+  const [notesVisible, setNotesVisible] = useState<boolean>(() => panel === 'note');
+  const notesVisibleRef = useRef<boolean>(notesVisible);
+  notesVisibleRef.current = notesVisible;
   const dragRafRef = useRef<number | null>(null);
   const [draftGeometry, setDraftGeometry] = useState<{
     frames: Map<string, { x: number; y: number; width: number; height: number }>;
@@ -519,6 +524,7 @@ export function DesignBoardCanvas({
 
   useEffect(() => {
     if (panel === 'note') {
+      setNotesVisible(true);
       setEditingNote(resolveBoardNoteById(activeBoard, initialNoteId));
       setEditingFrame(null);
       setReviewingFrameId(null);
@@ -600,6 +606,10 @@ export function DesignBoardCanvas({
   }, [activeBoard.id, activeBoard.defaultLayout, initialSelected]);
 
   useEffect(() => {
+    setNotesVisible(panel === 'note');
+  }, [activeBoard.id]);
+
+  useEffect(() => {
     setLatestShareUrl('');
   }, [projectId, activeBoard.id]);
 
@@ -624,15 +634,17 @@ export function DesignBoardCanvas({
       maxX = Math.max(maxX, f.x + f.width);
       maxY = Math.max(maxY, f.y + f.height + 86);
     }
-    for (const n of activeBoard.notes ?? []) {
-      minX = Math.min(minX, n.x);
-      minY = Math.min(minY, n.y);
-      maxX = Math.max(maxX, n.x + n.width);
-      maxY = Math.max(maxY, n.y + n.height);
+    if (notesVisible) {
+      for (const n of activeBoard.notes ?? []) {
+        minX = Math.min(minX, n.x);
+        minY = Math.min(minY, n.y);
+        maxX = Math.max(maxX, n.x + n.width);
+        maxY = Math.max(maxY, n.y + n.height);
+      }
     }
     if (!Number.isFinite(minX)) return { minX: 0, minY: 0, maxX: 1200, maxY: 800 };
     return { minX, minY, maxX, maxY };
-  }, [activeBoard.frames, activeBoard.notes]);
+  }, [activeBoard.frames, activeBoard.notes, notesVisible]);
 
   // Keep active drag state & latest gesture inputs in refs so mid-drag state updates
   // never reinstall listeners, drop gestures, or fire mid-drag HTTP PUTs
@@ -736,15 +748,23 @@ export function DesignBoardCanvas({
     if (worldRef.current) {
       worldRef.current.style.transform = `translate3d(${nextX.toFixed(2)}px, ${nextY.toFixed(2)}px, 0) scale(${clampedZ})`;
     }
-    if (stageRef.current) {
-      const step = computeAdaptiveGridStep(clampedZ);
-      if (step !== lastGridStepRef.current) {
-        lastGridStepRef.current = step;
-        stageRef.current.style.backgroundSize = `${step}px ${step}px`;
+    if (gridLayerRef.current) {
+      const rawOp = clampedZ <= 0.88 ? 0 : Math.min(1, (clampedZ - 0.88) / 0.5);
+      const opRound = Math.round(rawOp * 100) / 100;
+      if (opRound !== lastGridOpRef.current) {
+        lastGridOpRef.current = opRound;
+        gridLayerRef.current.style.opacity = String(opRound);
       }
-      const modX = ((nextX % step) + step) % step;
-      const modY = ((nextY % step) + step) % step;
-      stageRef.current.style.backgroundPosition = `${modX.toFixed(2)}px ${modY.toFixed(2)}px`;
+      if (opRound > 0) {
+        const step = computeAdaptiveGridStep(clampedZ);
+        if (step !== lastGridStepRef.current) {
+          lastGridStepRef.current = step;
+          gridLayerRef.current.style.backgroundSize = `${step}px ${step}px`;
+        }
+        const modX = ((nextX % step) + step) % step;
+        const modY = ((nextY % step) + step) % step;
+        gridLayerRef.current.style.backgroundPosition = `${modX.toFixed(2)}px ${modY.toFixed(2)}px`;
+      }
     }
     if (zoomReadoutRef.current) {
       zoomReadoutRef.current.textContent = `${Math.round(clampedZ * 100)}%`;
@@ -915,21 +935,21 @@ export function DesignBoardCanvas({
       let minY = Infinity;
       let maxX = -Infinity;
       let maxY = -Infinity;
-      const frameFooterH = embedMode ? 42 : 76;
+      const frameFooterH = embedMode ? 40 : 74;
       for (const f of frames) {
         minX = Math.min(minX, f.x);
         minY = Math.min(minY, f.y);
         maxX = Math.max(maxX, f.x + f.width);
         maxY = Math.max(maxY, f.y + f.height + frameFooterH);
       }
-      for (const n of notes ?? []) {
-        minX = Math.min(minX, n.x);
-        minY = Math.min(minY, n.y);
-        maxX = Math.max(maxX, n.x + n.width);
-        maxY = Math.max(maxY, n.y + n.height);
+      if (notesVisibleRef.current) {
+        for (const n of notes ?? []) {
+          minX = Math.min(minX, n.x);
+          minY = Math.min(minY, n.y);
+          maxX = Math.max(maxX, n.x + n.width);
+          maxY = Math.max(maxY, n.y + n.height);
+        }
       }
-      // Include compact single-row editorial board header above frames without downward bias
-      minY -= 60;
 
       const contentW = Math.max(240, maxX - minX);
       const contentH = Math.max(240, maxY - minY);
@@ -965,7 +985,7 @@ export function DesignBoardCanvas({
       const sliceCount = hasWideDesktop ? Math.min(2, ordered.length) : Math.min(4, ordered.length);
       const slice = ordered.slice(0, sliceCount);
       const sliceIds = new Set(slice.map(f => f.id));
-      const frameFooterH = embedMode ? 42 : 76;
+      const frameFooterH = embedMode ? 40 : 74;
 
       let minX = Infinity;
       let minY = Infinity;
@@ -979,19 +999,19 @@ export function DesignBoardCanvas({
       }
       const sliceMinX = minX;
       const sliceMaxX = maxX;
-      for (const n of notes ?? []) {
-        const linkedToSlice = Boolean(n.linkedFrameId && sliceIds.has(n.linkedFrameId));
-        const unlinkedNearSlice =
-          !n.linkedFrameId && n.x + n.width >= sliceMinX - 160 && n.x <= sliceMaxX + 160;
-        if (linkedToSlice || unlinkedNearSlice) {
-          minX = Math.min(minX, n.x);
-          minY = Math.min(minY, n.y);
-          maxX = Math.max(maxX, n.x + n.width);
-          maxY = Math.max(maxY, n.y + n.height);
+      if (notesVisibleRef.current) {
+        for (const n of notes ?? []) {
+          const linkedToSlice = Boolean(n.linkedFrameId && sliceIds.has(n.linkedFrameId));
+          const unlinkedNearSlice =
+            !n.linkedFrameId && n.x + n.width >= sliceMinX - 160 && n.x <= sliceMaxX + 160;
+          if (linkedToSlice || unlinkedNearSlice) {
+            minX = Math.min(minX, n.x);
+            minY = Math.min(minY, n.y);
+            maxX = Math.max(maxX, n.x + n.width);
+            maxY = Math.max(maxY, n.y + n.height);
+          }
         }
       }
-      // Include compact editorial board header cleanly without pushing frames toward bottom dock
-      minY -= 60;
 
       const contentW = Math.max(240, maxX - minX);
       const contentH = Math.max(240, maxY - minY);
@@ -1020,9 +1040,11 @@ export function DesignBoardCanvas({
       setSelectedFrameId(frameId);
       if (!el || window.innerWidth < 768) return;
       const rect = el.getBoundingClientRect();
-      const linkedNote = (board.notes ?? []).find(n => n.linkedFrameId === target.id);
+      const linkedNote = notesVisibleRef.current
+        ? (board.notes ?? []).find(n => n.linkedFrameId === target.id)
+        : undefined;
       const topWorldY = linkedNote ? Math.min(target.y, linkedNote.y) : target.y;
-      const bottomWorldY = target.y + target.height + (embedMode ? 44 : 78);
+      const bottomWorldY = target.y + target.height + (embedMode ? 40 : 74);
       const boxH = Math.max(240, bottomWorldY - topWorldY);
       const padTop = 22;
       const padBottom = 58;
@@ -1384,9 +1406,11 @@ export function DesignBoardCanvas({
               hits.push(f.id);
             }
           }
-          for (const n of ctx.activeBoard.notes ?? []) {
-            if (n.x + n.width >= wx0 && n.x <= wx1 && n.y + n.height >= wy0 && n.y <= wy1) {
-              hits.push(n.id);
+          if (notesVisibleRef.current) {
+            for (const n of ctx.activeBoard.notes ?? []) {
+              if (n.x + n.width >= wx0 && n.x <= wx1 && n.y + n.height >= wy0 && n.y <= wy1) {
+                hits.push(n.id);
+              }
             }
           }
           setMultiSelectedIds(hits);
@@ -2162,6 +2186,7 @@ export function DesignBoardCanvas({
 
   // Add or open structured Claude-Design-style explanation sticky note above selected frame
   const openOrCreateNoteForSelected = () => {
+    setNotesVisible(true);
     const anchor = selectedFrame ?? activeBoard.frames[0];
     const existing = anchor
       ? (activeBoard.notes ?? []).find(n => n.linkedFrameId === anchor.id)
@@ -2189,6 +2214,7 @@ export function DesignBoardCanvas({
 
   const saveEditingNote = () => {
     if (!editingNote) return;
+    setNotesVisible(true);
     const existingNotes = activeBoard.notes ?? [];
     const idx = existingNotes.findIndex(n => n.id === editingNote.id);
     const nextNotes =
@@ -2642,24 +2668,6 @@ export function DesignBoardCanvas({
         : activeBoard.notes,
     [activeBoard.notes, draftGeometry],
   );
-  const editorialAnchor = useMemo(() => {
-    if (!effectiveFrames.length) return null;
-    let minX = Infinity;
-    let minY = Infinity;
-    let maxX = -Infinity;
-    for (const f of effectiveFrames) {
-      minX = Math.min(minX, f.x);
-      minY = Math.min(minY, f.y);
-      maxX = Math.max(maxX, f.x + f.width);
-    }
-    for (const n of effectiveNotes ?? []) {
-      minX = Math.min(minX, n.x);
-      minY = Math.min(minY, n.y);
-      maxX = Math.max(maxX, n.x + n.width);
-    }
-    const spanW = Math.max(420, Math.min(2200, maxX - minX));
-    return { x: minX, y: minY - 56, width: spanW };
-  }, [effectiveFrames, effectiveNotes]);
 
   // =========================================================================
   // FULL-VIEWPORT IMMERSIVE THEATER PRESENT MODE (CLAUDE DESIGN / FIGMA PRESENT)
@@ -2827,6 +2835,8 @@ export function DesignBoardCanvas({
   const gridStep = computeAdaptiveGridStep(liveCam.zoom);
   const gridModX = ((liveCam.x % gridStep) + gridStep) % gridStep;
   const gridModY = ((liveCam.y % gridStep) + gridStep) % gridStep;
+  const gridInitOpacity =
+    liveCam.zoom <= 0.88 ? 0 : Math.round(Math.min(1, (liveCam.zoom - 0.88) / 0.5) * 100) / 100;
   const handleFontPx =
     !isMobile && zoom < 0.76 ? Math.min(54, Math.ceil(11 / Math.max(0.16, zoom))) : 13;
 
@@ -3147,7 +3157,7 @@ export function DesignBoardCanvas({
         </header>
       )}
 
-      {/* Borderless 2D Pannable Dot-Grid Canvas (100% Unobscured Top/Left/Right Stage!) */}
+      {/* Borderless 2D Pannable Studio Canvas (Zoom-LOD Dot Grid: tranquil gallery at <=88%, alignment dots on zoom-in) */}
       <div
         ref={stageRef}
         className="db-canvas-stage"
@@ -3156,14 +3166,23 @@ export function DesignBoardCanvas({
         data-panning={panning || undefined}
         data-dragging={draggingFrame || undefined}
         data-drop-active={dropActive || undefined}
+        data-notes-hidden={!isMobile && !notesVisible ? 'true' : undefined}
         onDragOver={handleCanvasDragOver}
         onDragLeave={handleCanvasDragLeave}
         onDrop={handleCanvasDrop}
-        style={{
-          backgroundSize: `${gridStep}px ${gridStep}px`,
-          backgroundPosition: `${gridModX.toFixed(2)}px ${gridModY.toFixed(2)}px`,
-        }}
       >
+        {!isMobile && (
+          <div
+            ref={gridLayerRef}
+            className="db-canvas-grid-layer"
+            aria-hidden="true"
+            style={{
+              opacity: gridInitOpacity,
+              backgroundSize: `${gridStep}px ${gridStep}px`,
+              backgroundPosition: `${gridModX.toFixed(2)}px ${gridModY.toFixed(2)}px`,
+            }}
+          />
+        )}
 
         {!isMobile && activeInteractiveFrame && (
           <div className="db-interact-banner" role="status" data-testid="board-interact-banner">
@@ -3189,7 +3208,7 @@ export function DesignBoardCanvas({
           />
         )}
 
-        {/* 2D Transformed World: Editorial Header + SVG Flow Edges + Multi-Line Sticky Notes + Sandboxed HTML Artboards */}
+        {/* 2D Transformed World: SVG Flow Edges + Collapsible Notes + Sandboxed HTML Artboards */}
         <div
           ref={worldRef}
           className="db-canvas-world"
@@ -3197,28 +3216,6 @@ export function DesignBoardCanvas({
             transform: `translate3d(${liveCam.x.toFixed(2)}px, ${liveCam.y.toFixed(2)}px, 0) scale(${liveCam.zoom})`,
           }}
         >
-          {!isMobile && editorialAnchor && (
-            <header
-              className="db-board-editorial-head"
-              style={{
-                left: `${editorialAnchor.x}px`,
-                top: `${editorialAnchor.y}px`,
-                width: `${editorialAnchor.width}px`,
-              }}
-            >
-              <span className="db-board-editorial-mark" aria-hidden="true">
-                <CdsGem mode="brand" detail="simple" className="db-brand-gem" aria-hidden />
-              </span>
-              <div className="db-board-editorial-copy">
-                <h2 className="db-board-editorial-title">{activeBoard.title}</h2>
-                <p className="db-board-editorial-sub">
-                  {activeBoard.id} · {effectiveFrames.length} 张真实可运行 HTML 画面（{activeBoard.deviceHint}）·
-                  画布任意位置拖拽或双指滑动平移，滚轮无级缩放，双击任意画面进入帧内交互
-                </p>
-              </div>
-            </header>
-          )}
-
           {snapY !== null && <div className="db-snap-line" style={{ top: `${snapY}px` }} />}
 
           {/* JSON Canvas 1.0 SVG Flow Arrow Edges (non-adjacent edges curve smoothly below artboards) */}
@@ -3417,6 +3414,7 @@ export function DesignBoardCanvas({
                   title="按住顶栏拖拽摆位，双击居中聚焦"
                 >
                   <div className="dw-row min-w-0 gap-1.5">
+                    <span className="db-frame-dot" aria-hidden="true" />
                     <span className="db-frame-code">{frame.code}</span>
                     <span className="db-frame-title" title={frame.title}>
                       {cleanTitle}
@@ -3482,7 +3480,11 @@ export function DesignBoardCanvas({
 
                 <div
                   className="db-frame-viewport"
-                  style={{ width: `${frame.width}px`, height: `${frame.height}px` }}
+                  style={{
+                    width: `${frame.width}px`,
+                    height: `${frame.height}px`,
+                    borderRadius: frame.width <= 440 && frame.height >= 620 ? '28px' : '18px',
+                  }}
                 >
                   <MemoBoardFrameIframe frame={frame} interactive={isThisFrameInteractive} />
                   {!isThisFrameInteractive && !isMobile && (
@@ -3698,6 +3700,24 @@ export function DesignBoardCanvas({
                 <Plus size={13} />
               </button>
 
+              {(activeBoard.notes?.length ?? 0) > 0 && (
+                <button
+                  type="button"
+                  className="db-dock-btn"
+                  data-testid="board-toggle-notes-btn"
+                  aria-pressed={notesVisible}
+                  onClick={() => {
+                    const next = !notesVisible;
+                    notesVisibleRef.current = next;
+                    setNotesVisible(next);
+                    window.requestAnimationFrame(() => fitAllFrames());
+                  }}
+                  title="显示或收起画布上的方案说明便签"
+                >
+                  说明
+                </button>
+              )}
+
               <button
                 type="button"
                 className="db-dock-btn"
@@ -3767,7 +3787,7 @@ export function DesignBoardCanvas({
                     const oy = (98 - spanH * scale) / 2 - (worldBounds.minY - pad) * scale;
                     return (
                       <svg width="158" height="98" viewBox="0 0 158 98" aria-hidden="true">
-                        {(activeBoard.notes ?? []).map(n => (
+                        {(notesVisible ? activeBoard.notes ?? [] : []).map(n => (
                           <rect
                             key={`mm-n-${n.id}`}
                             x={n.x * scale + ox}
