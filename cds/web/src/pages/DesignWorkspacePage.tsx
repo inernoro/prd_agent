@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { ChevronLeft, Layers, Link2, Maximize, MoreHorizontal, PanelRightOpen, Upload, X } from 'lucide-react';
 import { AppShell, TopBar, Workspace } from '@/components/layout/AppShell';
-import { MotionLink, rememberRouteFocus, useCardOrigin } from '@/components/layout/RouteMotion';
+import { MotionLink, rememberRouteFocus, useCardOrigin, useCardGroupOrigin } from '@/components/layout/RouteMotion';
 import { cardSnapshot } from '@/components/layout/CardVisit';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { ContentLoading } from '@/components/skeletons/ContentLoading';
@@ -1014,8 +1014,9 @@ export function DesignWorkspacePage() {
     setSwitchNotice({ designId, from: previous.targetVersion, to, upgradeId: result.upgradeId, undoing });
   });
 
+  const frameworkOrigin = useCardGroupOrigin(frameworkId ? `framework:${frameworkId}:` : undefined);
   const sourceList = useCardOrigin(draftId ? `design:${draftId}` : boardId ? `board:${boardId}` :
-    requirementKey ? `brief:${requirementKey}` : undefined);
+    requirementKey ? `brief:${requirementKey}` : undefined) ?? frameworkOrigin;
   const libraryPath = sourceList ?? scopePath(project);
   const [isMobileViewport, setIsMobileViewport] = useState(() => typeof window !== 'undefined' && window.innerWidth < 768);
   useEffect(() => {

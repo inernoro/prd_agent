@@ -79,7 +79,10 @@ describe('mobile web hosting layout', () => {
     expect(previewSource).toContain("aria-hidden={isMobile && rightPanel !== 'none' ? true : undefined}");
     expect(previewSource).toContain("width: isMobile ? '100%' : reviewSidebar.width");
     expect(previewSource).toContain('!isMobile && <ReviewSidebarResizeHandle');
-    expect(previewSource).toContain('sm:w-[380px]');
+    const askStyles = readFileSync(path.resolve(__dirname, '../context-ask/contextAsk.css'), 'utf8');
+    expect(previewSource).toContain("isMobile ? 'absolute inset-0 z-20 flex min-h-0 w-full flex-col'");
+    expect(previewSource).toContain('reader-ask-width');
+    expect(askStyles).toMatch(/\.reader-ask-width, \.reader-ask-room\s*\{[^}]*--reader-width: clamp\(380px, 30vw, 440px\)/);
     expect(previewSource).not.toContain('sm:w-[440px]');
     expect(previewSource).toContain("background: 'var(--ask-edit-background, var(--dialog-surface))'");
     expect(previewSource).not.toContain("background: 'var(--panel-solid, var(--bg-elevated))'");

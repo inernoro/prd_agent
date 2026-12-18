@@ -8,6 +8,7 @@ import { chromium, type Browser, type BrowserContextOptions, type Locator, type 
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { DesignComment, DesignEntry, DesignFeedback, DesignRequirement, DesignRun, DesignScreen, DesignThumbnailStatus, DesignVersion, DesignViewerState, DesignWorkspace } from '../../src/shared/design-workspace';
 import { designHandoffFailureMessages } from '../../src/shared/design-handoff';
+import { PlanDetails } from '../../web/src/pages/engineering-planning/PlanningDecisionViews';
 import type { PlanningBoard } from '../../src/shared/engineering-planning';
 import { compareDesignObservations, designLayoutIssues, measureDesignPage } from '../../src/services/design-acceptance-observations';
 import { measureDesignTextContrast } from '../../src/services/design-text-contrast';
@@ -1590,6 +1591,45 @@ describe('已发布的演示、评论和交付布局', () => {
     }, { viewport: { width, height: 800 }, reducedMotion: 'no-preference' });
   }, 30_000);
 
+  it('记录分段保留原序号，摘要不露 Markdown，时间导航可以跨段回到原话', async () => {
+    const start = { id: 'first', topic: 'topic-long', kind: '提议' as const, version: 2, round: 'demo',
+      author, goal: 'g', milestone: 'm', parents: [], refs: [], lead: '目标', at };
+    const facts = [start, ...Array.from({ length: 41 }, (_, i) => ({
+      ...start, kind: '回复' as const, id: 'reply-' + i, lead: '更新到 **版本** ' + (i + 1) + '，核对 `main`',
+      at: new Date(Date.parse(at) + (i + 1) * 60_000).toISOString(),
+    }))];
+    const draft = { ...historyDraft, comments: [], feedback: [],
+      recordTopics: [{ start, latest: facts.at(-1)!, facts, count: facts.length, next: [] }] };
+    const input = { ...historyWorkspace, designs: [draft] };
+    const css = await layoutStyles(design(`&design=${draft.id}&version=2&tab=log`, input),
+      [...draftHeaderStyles, 'web/src/pages/design-workspace/record-timeline.css']);
+    await withDesignBrowser(() => input, async page => {
+      await page.goto(browserDesignUrl({ design: draft.id, version: '2', tab: 'log' }));
+      await applyFixtureStyles(page, css);
+      await page.locator('[data-all]').click();
+      const body = page.locator('.rt-scroll');
+      expect(await body.locator('.rt-pager small').first().innerText()).toBe('1–20 / 42');
+      expect(await body.locator('[data-node="0"] h2').innerText()).toContain('版本 41，核对 main');
+      expect(await body.innerText()).not.toMatch(/[*][*]|[`]/);
+      await body.getByText('较早记录').first().click();
+      expect(await body.locator('.rt-pager small').first().innerText()).toBe('21–40 / 42');
+      await page.locator('.rt aside .rt-open-map').click();
+      expect(await body.evaluate(el => getComputedStyle(el).overflowY)).toBe('hidden');
+      await page.locator('dialog [data-jump="40"]').click();
+      expect(await page.getByRole('dialog').count()).toBe(0);
+      const row = body.locator('[data-node="40"]');
+      expect(await row.evaluate(el => el.getBoundingClientRect().top < innerHeight && el.getBoundingClientRect().bottom > 0)).toBe(true);
+      await row.getByText('查看原文').click();
+      expect(await page.getByRole('dialog').locator('code').innerText()).toBe('main');
+      await page.keyboard.press('Escape');
+      expect(await body.locator('.rt-pager small').first().innerText()).toBe('41–42 / 42');
+      await body.getByText('较新记录').last().click();
+      expect(await body.locator('.rt-pager small').first().innerText()).toBe('21–40 / 42');
+      await page.locator('[data-home]').click();
+      expect(await body.locator('.rt-pager small').first().innerText()).toBe('1–20 / 42');
+    }, { viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+  }, 25_000);
+
   it.each(['reduce', 'no-preference'] as const)('时间导航页尾定位 %s 保留点击项，展开和手动滚动后可重新定位', async reducedMotion => {
     const topics = Array.from({ length: 7 }, (_, i) => {
       const start = { id: 'proposal-' + i, topic: 'topic-' + i, kind: '提议' as const, version: 2, round: 'demo',
@@ -2634,6 +2674,21 @@ function checkDraftInfoBounds(metrics: Awaited<ReturnType<typeof measureDraftInf
 }
 
 describe('工程规划与设计 V2 前端回归', () => {
+  it('打开原计划可查看调整前的目标与步骤顺序，当前进度保持原样', () => {
+    const plan = { ...board.plans[0], summary: '本轮仅核对新证据', version: 5 };
+    const data: PlanningBoard = { ...board, plans: [plan], events: [
+      { id: 'event-1', type: 'updated', entity: 'plan', entityId: plan.id, projectId, at,
+        actor: { kind: 'human', label: '项目成员', id: 'viewer' }, note: '先看新一轮',
+        previousPlan: { title: '初版计划', summary: '复查所有证据', version: 4, stepOrder: [plan.steps[0].id] } },
+    ] };
+    const html = render(() => createElement(PlanDetails, { plan, board: data, write: true,
+      actionsDisabled: false, onSelect: vi.fn(), onAction: vi.fn() }), '/engineering-planning');
+    expect(html).toContain('本轮仅核对新证据');
+    expect(html).toContain('修订计划');
+    expect(html).toContain('查看调整前的计划 · V4');
+    expect(html).toMatch(/初版计划.*复查所有证据.*核对页面尺寸/s);
+  });
+
   it('A-30 桌面状态筛选标签与工具同排，窄屏组合筛选可读', async () => {
     const markup = design('&status=attention', libraryWorkspace);
     await withLayout(markup, [...draftStyles, 'web/src/pages/design-workspace/design-skills.css'], async page => {

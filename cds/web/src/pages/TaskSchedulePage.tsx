@@ -1,3 +1,4 @@
+import { useCardGroupOrigin, useSurfaceNavigate } from '@/components/layout/RouteMotion';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AlarmClock, ArrowDown, ArrowLeft, ArrowUp, CalendarClock, ChevronDown, Globe2, Pencil, Play, Plus, RefreshCw, Rocket, Save, SlidersHorizontal, Terminal, Trash2, type LucideIcon } from 'lucide-react';
 import { useLocation, useSearchParams } from 'react-router-dom';
@@ -143,6 +144,8 @@ export function TaskSchedulePage(): JSX.Element {
   const location = useLocation();
   const [selectionParams, setSelectionParams] = useSearchParams();
   const selectedId = selectionParams.get('job') || '';
+  const cardOrigin = useCardGroupOrigin(selectedId ? `job:${selectedId}:` : undefined);
+  const navigate = useSurfaceNavigate();
   const section = taskSection(selectionParams);
   const setSection = useCallback((next: TaskSection) => {
     setSelectionParams(previous => {
@@ -153,13 +156,14 @@ export function TaskSchedulePage(): JSX.Element {
     }, { replace: true });
   }, [setSelectionParams]);
   const [rootRef, wide] = useMeasuredWide(1040);
-  const setSelectedId = useCallback((id: string) => {
+  const setSelectedId = useCallback((id: string, fromCard = false) => {
     setSelectionParams(previous => {
       const next = new URLSearchParams(previous);
       if (id) next.set('job', id); else next.delete('job');
       return next;
-    }, { replace: true });
+    }, { replace: !fromCard });
   }, [setSelectionParams]);
+  const closeJob = () => cardOrigin ? navigate(cardOrigin) : setSelectedId('');
   // 只改变任务选择不应重拉目录或重新展示整页加载器。
   const projectSearch = useMemo(() => {
     const params = new URLSearchParams(location.search);
@@ -400,8 +404,8 @@ export function TaskSchedulePage(): JSX.Element {
     [jobs, runsByJob, now, selectedId],
   );
 
-  const selectJob = (job: ScheduledJob): void => {
-    setSelectedId(job.id);
+  const selectJob = (job: ScheduledJob, fromCard = false): void => {
+    setSelectedId(job.id, fromCard);
     setForm(jobToForm(job));
     // 从清单换一个任务，回到观察态。编辑始终是显式动作，不会因为切换而「粘」在表单上。
     setEditorOpen(false);
@@ -670,7 +674,7 @@ export function TaskSchedulePage(): JSX.Element {
               {/* 左：任务索引。窄屏（<xl）退回自然流并限高，桌面才满高填充。 */}
               <section className={`${TASK_LAYOUT.panel} max-xl:hidden`}>
                 <div className={TASK_LAYOUT.indexHeader}>
-                  <button type="button" onClick={() => setSelectedId('')} className="flex h-8 items-center gap-1.5 rounded-md pr-2 text-sm font-semibold hover:text-primary">
+                  <button type="button" onClick={closeJob} className="flex h-8 items-center gap-1.5 rounded-md pr-2 text-sm font-semibold hover:text-primary">
                     <ArrowLeft className="h-4 w-4" />全部任务
                   </button>
                   <span className="font-mono text-xs text-muted-foreground">{jobs.length}</span>
@@ -710,7 +714,7 @@ export function TaskSchedulePage(): JSX.Element {
                       scheduleText={scheduleLabel(selectedJob)}
                       running={runningId === selectedJob.id}
                       togglingId={togglingId}
-                      onBack={() => setSelectedId('')}
+                      onBack={closeJob}
                       onToggle={(job) => void toggleJob(job)}
                       onRun={(id) => void runNow(id)}
                       onEdit={editJob}

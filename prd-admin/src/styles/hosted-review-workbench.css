@@ -154,7 +154,7 @@
 .review-workbench[data-review-layout="mobile"] .review-reader-toolbar .related-video-pin,
 .review-workbench[data-review-layout="mobile"] .review-reader-toolbar .related-trigger > span:not(.related-count),
 .review-workbench[data-review-layout="mobile"] .review-reader-toolbar .related-trigger > svg:last-child:not(:first-child),
-.review-workbench[data-review-layout="mobile"] .review-reader-toolbar .review-ask-trigger > span:not([role="status"]),
+.review-workbench[data-review-layout="mobile"] .review-reader-toolbar .review-ask-trigger > svg:not([role="status"]),
 .review-workbench[data-review-layout="mobile"] .review-reader-toolbar > .review-version-control[data-idle] { display: none; }
 .review-workbench[data-review-layout="mobile"] .review-reader-toolbar > .review-version-control { position: static; }
 .review-workbench[data-review-layout="mobile"] .review-reader-actions,
