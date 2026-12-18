@@ -1,4 +1,6 @@
 import { designContinuation, feedbackRecipient } from '../shared/design-continuation.js';
+import { appendRecord, attachRecordTraces, deploymentItems, milestones, prepareRecord, proofRows, readTopics, type RecordIndex } from './design-record.js';
+import { pendingMilestone, recordStage, type RecordFact } from '../shared/design-record.js';
 import { designHandoffCaseLimit, designHandoffFailureMessages, designHandoffPolicy, designHandoffRetryDelays, designHandoffQuestionExpectation, type DesignHandoffCase, type DesignHandoffCaseResult, type DesignHandoffReceipt, type DesignHandoffState } from '../shared/design-handoff.js';
 import type { DesignHandoffExecutor } from './design-handoff-browser.js';
 import { randomUUID } from 'node:crypto';
@@ -70,7 +72,7 @@ type Receipt = {
 type RequestReceipt = { key: string; fingerprint: string; result: Receipt['result'] };
 export type DesignWorkspaceCommit = {
   projectId: string; revision: number; request: RequestReceipt; assets?: ProjectRevisionAsset[];
-  design?: { id: string; designKey?: string; scope?: DesignScope; version?: DesignVersion; comment?: DesignComment; run?: DesignRun; feedback?: DesignFeedback;
+  design?: { id: string; record?: RecordFact; designKey?: string; scope?: DesignScope; version?: DesignVersion; comment?: DesignComment; run?: DesignRun; feedback?: DesignFeedback;
     control?: DesignControlHistory;
     frozen?: number; freeze?: NonNullable<DesignEntry['freezes']>[number]; unfreeze?: NonNullable<DesignEntry['unfreezes']>[number];
     pullRequest?: number; reviewRequested?: boolean;
@@ -92,6 +94,10 @@ export type DesignWorkspaceCommit = {
 type Changes = Pick<DesignWorkspaceCommit, 'assets' | 'design' | 'framework' | 'frameworkRemoved' | 'frameworkGovernance' | 'system' | 'brief' | 'viewing'>;
 type Preview = { commit: string; url: string };
 type WorkspaceState = {
+  records: Map<string, RecordIndex>;
+  /** 显式关联 PR 当时的实施目标。稿件级 pullRequest 本身会跨版本留存。 */
+  recordLinkVersions: Map<string, number>;
+  acceptanceActors: Map<string, ReadonlySet<string>>;
   revision: number; designs: Map<string, DesignEntry>; frameworks: Map<string, DesignFramework>;
   frameworkGovernance?: DesignFrameworkGovernance;
   requests: Map<string, RequestReceipt>; assets: Map<string, number>;
@@ -253,6 +259,27 @@ function apply(state: WorkspaceState, commit: DesignWorkspaceCommit) {
     const design: DesignEntry = previous ? { ...previous, versions: [...previous.versions], comments: [...previous.comments], runs: [...previous.runs] }
       : { id: update.id, projectId: commit.projectId, versions: [], comments: [], runs: [] };
     state.designs.set(update.id, design);
+    // 只索引稳定身份。保留原评审与被替换的填报人，不将初读本身计入。
+    const run = update.run;
+    const ids = [
+      ...Object.values(run?.coverage ?? {}).map(row => row?.by),
+      ...(run?.flows ?? []).map(row => row.by),
+      ...(run?.smoke ?? []).map(row => row.by),
+      ...Object.values(run?.regress ?? {}).map(row => row.by),
+      ...Object.values(run?.methodSettings ?? {}).map(row => row?.by?.id),
+      ...Object.values(run?.programEvidence ?? {}).flatMap(row => [row?.by, row?.review?.by]),
+      ...(update.reviewers ?? []).map(row => row.id),
+      ...(update.feedback?.attachments ?? []).map(row => row.author.id),
+      update.upgrade?.startedBy, update.knownIssue?.by, update.methodSetting?.setting.by.id,
+    ].filter((id): id is string => Boolean(id));
+    const previousActors = state.acceptanceActors.get(update.id);
+    if (ids.some(id => !previousActors?.has(id))) {
+      state.acceptanceActors.set(update.id, new Set([...(previousActors ?? []), ...ids]));
+    }
+    if (update.record) {
+      design.recordAt = update.record.at;
+      state.records.set(update.id, appendRecord(state.records.get(update.id), update.record));
+    }
     if (update.designKey !== undefined) design.designKey = update.designKey;
     if (update.scope) design.scope = update.scope;
     if (update.version) {
@@ -301,6 +328,13 @@ function apply(state: WorkspaceState, commit: DesignWorkspaceCommit) {
     }
     if (update.pullRequest !== undefined) design.pullRequest = update.pullRequest;
     if (update.upgrade) design.upgrade = update.upgrade;
+    // Explicit PR links belong to the version selected at link time. Pausing a
+    // freeze doesn't erase the link and it must never leak to a different version.
+    if (update.run) state.recordLinkVersions.delete(update.id);
+    else if (update.pullRequest !== undefined) {
+      const linked = design.frozen ?? design.versions.at(-1)?.version;
+      if (linked !== undefined) state.recordLinkVersions.set(update.id, linked);
+    }
     if (update.enabledMethods) design.enabledMethods = update.enabledMethods;
     if (update.methodSetting) {
       const { version, method, setting } = update.methodSetting;
@@ -389,6 +423,11 @@ function implementationVersion(entry: DesignEntry, version: DesignVersion): Desi
     const binding = bindings.get(screen.id);
     return binding ? { ...screen, impl: binding.path, readySelector: binding.readySelector } : screen;
   }) };
+}
+
+function recordSource(entry: DesignEntry, signoff: DesignRun | null | undefined): DesignEntry {
+  return { ...entry, versions: entry.versions.map(version => implementationVersion(entry, version)),
+    currentSignoffRunId: signoff === undefined ? undefined : signoff?.id ?? null };
 }
 
 function designVersionSummary(version: DesignVersion, cover: boolean): DesignVersion {
@@ -683,6 +722,7 @@ export class DesignWorkspaceService {
   private readonly frameworkLocks = new Map<string, Promise<void>>();
 
   constructor(private readonly store: ProjectRevisionStore<DesignWorkspaceCommit>, private readonly deps: {
+    readOnlyExample?: (projectId: string) => DesignEntry | undefined;
     reviewer?: (projectId: string, actorId: string) => Promise<DesignReviewer | undefined>;
     feedbackAssignees?: (projectId: string) => Promise<DesignAuthor[]>;
     sourcePackage?: (projectId: string, commit: string, sourcePath: string) => Promise<Buffer | undefined>;
@@ -858,7 +898,9 @@ export class DesignWorkspaceService {
     const commits = await this.store.read(projectId, base?.revision ?? 0);
     if (base && !commits.length) return base;
     const state: WorkspaceState = { revision: base?.revision ?? 0, requests: new Map(base?.requests),
-      designs: new Map(base?.designs), frameworks: new Map(base?.frameworks),
+      acceptanceActors: new Map(base?.acceptanceActors),
+      recordLinkVersions: new Map(base?.recordLinkVersions),
+      records: new Map(base?.records), designs: new Map(base?.designs), frameworks: new Map(base?.frameworks),
       frameworkGovernance: base?.frameworkGovernance ? structuredClone(base.frameworkGovernance) : undefined,
       assets: new Map(base?.assets), reviewNotices: new Map(base?.reviewNotices),
       requirements: new Map(base?.requirements), systems: new Map(base?.systems), viewers: new Map(base?.viewers), controls: new Map(base?.controls), deliveryFiles: new Map(base?.deliveryFiles) };
@@ -919,20 +961,45 @@ export class DesignWorkspaceService {
     return rejectPlanning(503, 'design_conflict', '稿件正在并发更新，请沿用原请求编号重试');
   }
 
-  private async currentSignoffs(projectId: string, designs: readonly DesignEntry[]) {
+  /** 同一份响应中的部署、签收和可验收权限都基于同一次查询，不跨请求缓存。 */
+  private deploymentLookup(projectId: string) {
     const previews = new Map<number | 'installed', Promise<Preview | undefined>>();
+    return (key: number | 'installed') => {
+      let target = previews.get(key);
+      if (!target) {
+        target = this.resolveRunPreview(projectId, key === 'installed' ? { target: key } : { pullRequest: key }).catch(() => undefined);
+        previews.set(key, target);
+      }
+      return target;
+    };
+  }
+
+  private async recordDeployment(entry: DesignEntry, linkedVersion: number | undefined,
+    lookup: ReturnType<DesignWorkspaceService['deploymentLookup']>): Promise<DesignEntry['recordDeployment']> {
+    const target = designImplementationTargetVersion(entry);
+    const version = entry.versions.find(row => row.version === target);
+    if (!version) return;
+    // 只取本次实施的最后一轮。改回旧 PR 时不复用先前同版运行，取消的实施轮也不能继续出示证据。
+    const latest = entry.runs.filter(row => row.version === target && row.upgradeId === entry.upgrade?.id).at(-1);
+    const run = latest && latest.id === currentDesignRun(entry)?.id && entry.upgrade?.status !== 'cancelled' ? latest : undefined;
+    const key = run ? run.target ?? run.pullRequest : linkedVersion === version.version ? entry.pullRequest : undefined;
+    const preview = key === undefined ? undefined : await lookup(key);
+    const status = !preview ? 'unverified' : run && (preview.commit !== run.commit || preview.url !== run.previewUrl)
+      ? 'changed' : 'verified';
+    return { version: version.version, status,
+      ...(typeof key === 'number' ? { target: 'preview', pullRequest: key } : { target: key ?? 'unbound' }),
+      ...(preview && { commit: preview.commit }), ...(run && { runId: run.id }),
+      items: deploymentItems(entry, implementationVersion(entry, version), status === 'verified' ? run : undefined) };
+  }
+
+  private async currentSignoffs(projectId: string, designs: readonly DesignEntry[], lookup = this.deploymentLookup(projectId)) {
     const signoffs = new Map<string, DesignRun | null>();
     await Promise.all(designs.map(async entry => {
       const run = currentDesignRun(entry);
       if (!run?.signed || run.version !== entry.implementedVersion) return;
       const key = run.target ?? run.pullRequest;
       if (key === undefined) return;
-      let target = previews.get(key);
-      if (!target) {
-        target = this.resolveRunPreview(projectId, run).catch(() => undefined);
-        previews.set(key, target);
-      }
-      const preview = await target;
+      const preview = await lookup(key);
       signoffs.set(entry.id, preview?.commit === run.commit && preview.url === run.previewUrl ? run : null);
     }));
     return signoffs;
@@ -955,6 +1022,15 @@ export class DesignWorkspaceService {
     requireProjectRead(actor);
     const state = await this.feedbackState(projectId);
     const detail = projection && 'designId' in projection ? projection : undefined;
+    // 仅在已授权的成员读视图追加示例。真实同名稿件优先，示例不进入存储、封面队列或写入流程。
+    const candidate = actor.kind === 'human' && projection ? this.deps.readOnlyExample?.(projectId) : undefined;
+    const example = candidate?.projectId === projectId && !state.designs.has(candidate.id)
+      ? { ...candidate, readOnlyDemo: true as const } : undefined;
+    if (example && detail?.designId === example.id && detail.fromVersion === undefined) {
+      if (detail.version !== undefined) versionOf(example, detail.version);
+      return { projectId, designs: [example], frameworks: [],
+        permissions: { actorId: actor.id, write: false, review: false, sign: false, steward: false } };
+    }
     const entries = detail ? [state.designs.get(detail.designId) ?? missing('该稿件不存在')]
       : [...state.designs.values()].sort((a, b) => b.versions.at(-1)!.createdAt.localeCompare(a.versions.at(-1)!.createdAt));
     let coverPending = false;
@@ -963,8 +1039,11 @@ export class DesignWorkspaceService {
         if (this.queueCover(projectId, entry.id, entry.versions.at(-1)!)) coverPending = true;
       }
     }
-    const [signoffs, installed, activity] = await Promise.all([this.currentSignoffs(projectId, entries),
-      this.deps.resolveInstalled?.(projectId).catch(() => undefined), this.recentActivity(projectId)]);
+    const lookup = this.deploymentLookup(projectId);
+    const recordTopics = detail ? readTopics(state.records.get(detail.designId)) : undefined;
+    const [signoffs, installed, activity, recordDeployment] = await Promise.all([this.currentSignoffs(projectId, entries, lookup),
+      lookup('installed'), this.recentActivity(projectId),
+      detail && this.recordDeployment({ ...entries[0], recordTopics }, state.recordLinkVersions.get(detail.designId), lookup)]);
     const visible = await Promise.all(entries.map(async entry => {
       if (projection && 'summary' in projection) return libraryEntry(entry);
       const expanded = detail ? new Set([
@@ -996,11 +1075,16 @@ export class DesignWorkspaceService {
       ]);
       extras = { shipping, activity };
     }
-    const designs = structuredClone(visible.map(entry => {
+    const designs: DesignEntry[] = structuredClone(visible.map(entry => {
       const run = signoffs.get(entry.id);
-      return { ...entry, ...extras, control: { ...this.controlOf(state, entry.id, activity), mine: state.controls.get(entry.id)?.current?.holder.id === actor.id }, versionGap: designVersionGap(entry.frozen, entry.implementedVersion),
+      return { ...entry, ...extras,
+        ...(recordDeployment && { recordDeployment }),
+        ...(recordTopics?.length ? { recordTopics:
+          attachRecordTraces({ ...recordSource(entries[0], run), recordDeployment }, recordTopics) } : {}),
+        control: { ...this.controlOf(state, entry.id, activity), mine: state.controls.get(entry.id)?.current?.holder.id === actor.id }, versionGap: designVersionGap(entry.frozen, entry.implementedVersion),
         ...(run === undefined ? {} : { currentSignoffRunId: run?.id ?? null }) };
     }));
+    if (example && !detail) designs.push(libraryEntry({ ...example, recordTopics: undefined }));
     const templates = this.deps.acceptanceTasks?.listTemplates(projectId) ?? [];
     const judgeTypes = [...new Map(templates.flatMap(template => template.judgeTypes ?? []).map(type => [type.id, type])).values()];
     const ways = [...designQuestionWays, ...templates.flatMap(template => template.designWay
@@ -1294,7 +1378,7 @@ export class DesignWorkspaceService {
     return { projectId, ...target };
   }
 
-  private async resolveRunPreview(projectId: string, run: DesignRun, commit?: string): Promise<Preview | undefined> {
+  private async resolveRunPreview(projectId: string, run: Pick<DesignRun, 'target' | 'pullRequest'>, commit?: string): Promise<Preview | undefined> {
     if (run.target === 'installed') return this.deps.resolveInstalled?.(projectId, commit);
     if (run.pullRequest !== undefined) return this.deps.resolvePreview?.(projectId, run.pullRequest, commit);
   }
@@ -1835,9 +1919,65 @@ export class DesignWorkspaceService {
         at: now, author: who, turn: turn.no, round: turn.round, seat: turn.seat, next, since: turn.at, ...(proof ? { proof } : {}) }] };
   }
 
+  async records(projectId: string, actor: DesignActor, id: string, topic?: string) {
+    requireProjectRead(actor);
+    const state = await this.load(projectId);
+    const entry = state.designs.get(id) ?? missing('该稿件不存在');
+    const run = currentDesignRun(entry);
+    const target = designImplementationTargetVersion(entry);
+    const version = target && versionOf(entry, target);
+    const index = state.records.get(id);
+    const lookup = this.deploymentLookup(projectId);
+    const [signoffs, recordDeployment] = await Promise.all([
+      this.currentSignoffs(projectId, [entry], lookup),
+      this.recordDeployment({ ...entry, recordTopics: Array.from(index?.values() ?? []) }, state.recordLinkVersions.get(id), lookup),
+    ]);
+    const rows = attachRecordTraces({ ...recordSource(entry, signoffs.get(id)), recordDeployment }, readTopics(index, topic, !topic), index?.values());
+    const runsById = new Map(entry.runs.map(item => [item.id, item]));
+    return structuredClone({ projectId, designId: id, target, upgrade: entry.upgrade,
+      goals: version ? milestones(version) : [], run: run && version ? { id: run.id, commit: run.commit, dataset: version.demoData?.sha256,
+        images: proofRows(version, run).map(({ key, shot, proof }) => ({ key, imageId: shot?.imageId, matched: proof?.review?.matched })) } : undefined,
+      topics: rows.map(row => {
+        const proofRun = row.proof && runsById.get(row.proof.round);
+        return { ...row, stage: recordStage(row, proofRun?.version === row.start.version ? proofRun : undefined) };
+      }) });
+  }
+
   async feedback(projectId: string, actor: DesignActor, value: unknown): Promise<Receipt> {
     const input = designRecord(value, '设计反馈');
     const type = input.type;
+    if (type === 'record.append') {
+      designRecord(input, '提交记录', ['type', 'designId', 'requestId', 'fact']);
+      const id = designId(input.designId, '稿件编号');
+      const requestId = designId(input.requestId, '请求编号');
+      const body = designRecord(input.fact, '记录');
+      if (requestId !== body.request) invalidDesign('请沿用记录中的请求编号');
+      return this.mutate(projectId, actor, requestId, input, async ({ state, now }) => {
+        const entry = state.designs.get(id) ?? missing('该稿件不存在');
+        const version = versionOf(entry, body.version);
+        const fact = prepareRecord(entry, version, state.records.get(id) ?? new Map(), actor, authorIdentity(actor), now, body);
+        if (fact.commit && fact.kind !== '回复') await this.requireCurrentPreview(projectId, entry, runOf(entry, fact.round));
+        if (fact.kind === '初读') {
+          if (state.acceptanceActors.get(id)?.has(actor.id)) forbidden('请换一位未参与该稿件验收的读者');
+          // 检查项的判定与退回保存在验收任务中，未必出现在稿件的图证或讨论里。
+          for (const run of entry.runs) {
+            if (!run.taskId) continue;
+            let task: AcceptanceTask | undefined;
+            try { task = this.deps.acceptanceTasks?.getTask(run.taskId); }
+            catch (error) {
+              if (!(error instanceof AcceptanceError && error.code === 'task_not_found')) throw error;
+            }
+            if (!task) return conflict('无法核对原验收任务，请联系项目负责人恢复任务后再提交初读');
+            // 旧运行没有 openedBy，发起人只保存在任务中。
+            const participated = task.startedBy === actor.id || Object.values(task.results).some(result =>
+              result.events?.some(event => event.by === actor.id) || [result, ...(result.attempts ?? [])].some(attempt =>
+                attempt.judgedBy === actor.id || attempt.submittedBy === actor.id || attempt.comparisonReview?.capturedBy === actor.id));
+            if (participated) forbidden('请换一位未参与该稿件验收的读者');
+          }
+        }
+        return { result: { type, designId: id, id: fact.id, version: fact.version }, changes: { design: { id, record: fact } } };
+      }, writeFeedback);
+    }
     if (type === 'brief.claim' || type === 'brief.release') {
       designRecord(input, '设计需求认领', ['type', 'requestId', 'designKey', 'expectedVersion']);
       const requestId = designId(input.requestId, '请求编号');
@@ -2662,7 +2802,7 @@ export class DesignWorkspaceService {
         const rowKey = designVisualKey(screenId, slot);
         const previous = run.programEvidence?.[rowKey];
         if (recheck && !previous) conflict('实现方需先生成此画面的程序证据');
-        if (recheck && previous?.by === actor.id) forbidden('请由不同身份独立复验');
+        if (recheck && (previous?.by === actor.id || run.openedBy === actor.id)) forbidden('请由不同身份独立复验');
         if (recheck && previous?.ruleObservations !== 'declared') {
           conflict('此图证使用历史判定规则。原有取证和判定已保留，请在新一轮复验。');
         }
@@ -3321,9 +3461,11 @@ export class DesignWorkspaceService {
     }
     const changedScreens = target.screens.filter(screen => changed.has(screen.id)).map(screen => screen.id);
     if (changedScreens.length * 2 > target.screens.length) return;
-    // MongoDB can read an unset expected value back as null.
+    // MongoDB persists unset expected values and standards as null. Compare only these optional fields as absent.
     const signature = (row: AcceptanceCase) => stableJson([row.title, row.wayVersion,
-      row.assertions.map(assertion => ({ ...assertion, expected: assertion.expected ?? undefined })),
+      row.assertions.map(assertion => ({
+        ...assertion, expected: assertion.expected ?? undefined, standard: assertion.standard ?? undefined,
+      })),
       row.steps, row.ruleIds, row.screenId, row.slot]);
     const items = cases.filter(item => {
       const former = priorCases.get(item.caseId);
@@ -3372,6 +3514,7 @@ export class DesignWorkspaceService {
       if (requestedScope && entry.upgrade?.status !== 'active') upgrade.id = 'UPG-' + roundKey.slice(0, 32);
       if (requestedScope && upgrade.targetVersion !== version.version) conflict('先切换到要验收的实施版本');
       const taskId = requestedScope ? 'atask_' + roundKey.slice(0, 40) : undefined;
+      let effectiveScope: DesignRun['scope'] = requestedScope === 'all' || requestedScope === 'changed' ? requestedScope : undefined;
       if (requestedScope && taskId) {
         const tasks = this.deps.acceptanceTasks;
         if (!tasks) return rejectPlanning(503, 'acceptance_task_unavailable', '验收中心暂不可用');
@@ -3386,13 +3529,14 @@ export class DesignWorkspaceService {
           const candidates = new Set(carryFrom.items);
           cases = cases.map(item => item.wayId === 'compare' && candidates.has(item.caseId) ? { ...item, versus: 'last' } : item);
         }
+        effectiveScope = carryFrom ? 'changed' : 'all';
         await tasks.ensureDesignTask({ id: taskId, projectId, designId: id, version: version.version,
           upgradeId: upgrade.id, commit: preview.commit, scope: carryFrom ? 'changed' : 'all', cases, ways, carryFrom,
           title: version.title + ' V' + version.version, actorId: actor.id, actorLabel: actor.label });
       }
       run = { id: taskId ? 'RUN-' + roundKey.slice(0, 32) : `RUN-${randomUUID()}`, ...(taskId ? { taskId } : {}),
         version: version.version, ...(installed ? { target: 'installed' as const } : { pullRequest }), commit: preview.commit,
-        previewUrl: preview.url, createdAt: now, cells, verdict: 'needs_evidence', issues: {}, upgradeId: upgrade.id };
+        previewUrl: preview.url, createdAt: now, openedBy: actor.id, scope: effectiveScope, cells, verdict: 'needs_evidence', issues: {}, upgradeId: upgrade.id };
     } else {
       run = structuredClone(runOf(entry, input.runId));
       const version = await this.programVersion(projectId, context.state, implementationVersion(entry, versionOf(entry, run.version)));
@@ -3521,6 +3665,10 @@ export class DesignWorkspaceService {
         if (actor.kind !== 'human') forbidden('此操作需要有写权限的项目成员签收');
         await this.requireCurrentRun(context, entry, run, run.commit);
         if (designDatasetRequired(version) && !version.demoData) conflict('稿件演示数据摘要尚未校验，请设计方核对本版私有归档');
+        const topics = context.state.records.get(id);
+        if (topics && pendingMilestone([...topics.values()], run)) {
+          conflict('本轮还有里程碑缺少交图、独立复验或接手结论，请核对记录');
+        }
         const task = run.taskId && this.deps.acceptanceTasks ? this.deps.acceptanceTasks.getTask(run.taskId) : undefined;
         if (run.taskId && (!task || task.commit !== run.commit || task.version !== run.version
           || task.upgradeId !== run.upgradeId || task.summary.gate !== 'pass')) {

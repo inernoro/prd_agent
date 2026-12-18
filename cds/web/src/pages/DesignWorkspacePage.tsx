@@ -21,6 +21,7 @@ import { arrangeScreens, DesignDeliverySide, readScreenOrder, saveScreenOrder, t
 import { DesignLegacyDeliverySide } from './design-workspace/DesignLegacyDeliverySide';
 import { DesignRationale } from './design-workspace/DesignRationale';
 import { DesignNeed, needTrace } from './design-workspace/DesignNeed';
+import { RecordTimeline } from './design-workspace/RecordTimeline';
 import { DesignRecord } from './design-workspace/DesignRecord';
 import { DesignRequirementView } from './design-workspace/DesignRequirements';
 import { DesignWays } from './design-workspace/DesignWays';
@@ -158,7 +159,7 @@ export function DesignWorkspacePage() {
 
   const previousList = designList.usePrevious();
   const projects = usePlanningRead<WorkspaceProjectList>('/api/projects?view=workspace-picker', 0, previousList?.projects);
-  const demo = projects.data?.workspaceDemoProjectId !== undefined;
+  const publicDemo = projects.data?.workspaceDemoProjectId !== undefined;
   const options = workspaceProjects(projects.data);
   const selector = params.get('project') ?? options[0]?.id ?? '';
   const option = options.find(row => row.id === selector);
@@ -167,17 +168,19 @@ export function DesignWorkspacePage() {
   const selectedVersion = Number(versionParam);
   // The design endpoint resolves the selector and checks access. Start deep-link reads
   // alongside the picker while waiting for its project scope before rendering.
-  const loadPath = !selector || (demo && !option) ? null : draftId
+  const loadPath = !selector || (publicDemo && !option) ? null : draftId
     ? designDetailPath(selector, draftId, Number.isSafeInteger(selectedVersion) && selectedVersion > 0 ? selectedVersion : undefined) + '&view=content'
     : designPath(selector) + '?view=summary';
   const source = usePlanningRead<DesignWorkspace>(loadPath, reload,
     previousList?.path === loadPath ? previousList.summary : undefined);
-  const alias = usePlanningRead<PlanningProject>(!demo && !option && options.length && selector && source.error
+  const alias = usePlanningRead<PlanningProject>(!publicDemo && !option && options.length && selector && source.error
     ? `/api/projects/${encodeURIComponent(selector)}` : null, reload);
   const resolvedProjectId = source.data?.projectId ?? alias.data?.id;
-  const project = option?.id ?? (demo ? '' : options.find(row => row.id === resolvedProjectId)?.id ?? '');
+  const project = option?.id ?? (publicDemo ? '' : options.find(row => row.id === resolvedProjectId)?.id ?? '');
   const authorized = Boolean(project);
   const workspace = source.data?.projectId === project ? source.data : undefined;
+  const entry = workspace?.designs.find(row => row.id === draftId);
+  const demo = publicDemo || entry?.readOnlyDemo === true;
   designList.useRemember(!draftId && loadPath && projects.data && workspace
     ? { path: loadPath, projects: projects.data, summary: workspace } : undefined);
   const isIsolatedOfflineCapture = () =>
@@ -604,7 +607,6 @@ export function DesignWorkspacePage() {
     return () => window.clearTimeout(timer);
   }, [coverPending, project, loadPath, source.loading, source.error, refreshWorkspace]);
   const permissions = workspace?.permissions;
-  const entry = workspace?.designs.find(row => row.id === draftId);
   const openFeedbackCount = entry?.feedback?.filter(row => row.status !== 'closed').length ?? 0;
   const buildPrompt = entry ? designBuildPrompt(entry) : null;
   const requirementKey = params.get('brief');
@@ -719,7 +721,8 @@ export function DesignWorkspacePage() {
   const visibleSwitch = currentSwitch ?? (roundSwitch && entry && activeUpgrade ? {
     designId: entry.id, from: roundSwitch.targetVersion, to: activeUpgrade.targetVersion, upgradeId: activeUpgrade.id, undoing: false,
   } : undefined);
-  const logView = recordDelivery ? 'delivery' : 'versions';
+  const logView = recordDelivery ? 'delivery' : params.get('log') === 'versions' || params.get('thread') ? 'versions' : 'timeline';
+  const recordTabs = (view: string) => onChange({ tab: 'log', log: view, part: '', fb: '', file: '', about: '', thread: '' }, true);
   const comparing = tab === 'delivery' && (requestedTab === 'diff' || params.get('compare') === '1');
   const requestedFull = params.get('full');
   const fullView: DesignFullView | undefined = tab !== 'delivery' ? undefined
@@ -853,6 +856,7 @@ export function DesignWorkspacePage() {
   }, [largeOpen, wakeLarge]);
   const onChange = (fields: Record<string, string>, replace = false) => {
     const next = new URLSearchParams(params);
+    next.delete('recordProof');
     for (const [key, value] of Object.entries(fields)) {
       if (value) next.set(key, value);
       else next.delete(key);
@@ -1035,7 +1039,8 @@ export function DesignWorkspacePage() {
   const failingVersion = entry && failedBaseline(entry);
   const draftState = entry && designStatus(entry);
   const statusText = draftState === 'failed' && failingVersion
-    ? `V${failingVersion} ${statusNames.failed}` : draftState && statusNames[draftState];
+    ? `V${failingVersion} ${statusNames.failed}` : draftState === 'draft' && entry?.upgrade?.status === 'active'
+      ? 'V' + entry.upgrade.targetVersion + ' 实施中' : draftState && statusNames[draftState];
   const breadcrumbs = <TopBar left={<nav className="dw-crumb" aria-label="位置" data-detail={inDetail || undefined}>
     <span className="dw-crumb-desktop"><MotionLink to="/project-list">CDS</MotionLink><span aria-hidden="true">/</span>
       {inDetail ? <MotionLink to={libraryPath}>设计</MotionLink> : <span>设计</span>}<span aria-hidden="true">/</span>
@@ -1309,13 +1314,21 @@ export function DesignWorkspacePage() {
     );
   }
   return <AppShell active="design" topbar={breadcrumbs} wide>
-    <Workspace fluid className={`ep-workspace dw-workspace${entry && !demo ? ' dw-workspace--detail' : ''}${activeBoard ? ' cds-workspace--fill cds-workspace--bleed dw-board-workspace' : ''}${canvas ? ' cds-workspace--fill dw-workspace--canvas' : ''}${entry && !demo && tab === 'log' ? ' cds-workspace--fill dw-workspace--log' : ''}`}>
+    <Workspace fluid className={`ep-workspace dw-workspace${entry && !demo ? ' dw-workspace--detail' : ''}${activeBoard ? ' cds-workspace--fill cds-workspace--bleed dw-board-workspace' : ''}${canvas ? ' cds-workspace--fill dw-workspace--canvas' : ''}${entry && tab === 'log' ? ' cds-workspace--fill dw-workspace--log' : ''}`}>
       {!draftVisible && messages}
       {!workspace ? (projects.error || (authorized && source.error))
         ? <p role="alert" className="dw-placeholder">{projects.error ?? source.error} <button type="button" className="ep-button" onClick={() => refresh(value => value + 1)}>重试</button></p>
         : projects.loading || alias.loading || source.loading ? <DesignWorkspaceSkeleton search={params} />
         : <p className="dw-placeholder">{demo ? '请在页头选择只读演示项目。' : options.length ? '请先在页头选择设计项目，再打开「用技能」接入实施智能体。'
           : '当前没有可查看的设计项目。请项目负责人授予访问权限后，再接入实施智能体。'}</p>
+      : demo && entry && version && tab === 'log' ? <>
+        <nav className="flex flex-wrap items-center gap-2" aria-label="只读演示">
+          <MotionLink className="ep-button" to={libraryPath}>返回稿件库</MotionLink>
+          <button className="ep-button" type="button" onClick={() => onChange({ tab: '', log: '' })}>设计说明</button>
+          <span className="ep-caption">{version.title} · 只读演示</span>
+        </nav>
+        <RecordTimeline key={entry.id} entry={entry} version={version} />
+      </>
       : demo && entry && version ? <article className="dw-surface p-4 space-y-3">
         <MotionLink className="ep-button" to={`/design?project=${encodeURIComponent(project)}`}>返回稿件库</MotionLink>
         <header>
@@ -1323,6 +1336,7 @@ export function DesignWorkspacePage() {
           <p className="ep-caption">只读演示 · V{version.version}</p>
         </header>
         <p>{version.note}</p>
+        <button className="ep-button" type="button" onClick={() => onChange({ tab: 'log', version: String(version.version) })}>查看记录</button>
         <section aria-label="设计说明">
           <h2>设计说明</h2>
           <p>{version.rationale}</p>
@@ -1415,9 +1429,18 @@ export function DesignWorkspacePage() {
             }} onOpenPrototype={() => setOpenGallery(undefined)}
             onSetBaseline={canFreeze && !handoffBlocks && !activeUpgrade ? () => setFreezeTarget({ id: entry.id, version: version.version }) : undefined}
             command={command} onPreviewStale={refreshWorkspace} />}
+          {tab === 'log' && logView === 'timeline' && <RecordTimeline key={entry.id + '/' + version.version}
+            entry={entry} version={version} requirement={draftRequirement} onView={recordTabs}
+            initialProof={entry.runs.find(r => r.version === version.version && r.id === params.get('recordProof'))?.id}
+            onProofVersion={r => onChange({ ...deliveryQuery, tab: 'log', version: String(r.version),
+              recordProof: r.id, thread: '', screen: '', log: '' })}
+            onAccept={() => onChange({ ...deliveryQuery, tab: 'accept', log: '', thread: '' })}
+            onOriginal={(key, number) => onChange({ ...deliveryQuery, version: String(number), tab: 'log',
+              ...(key.startsWith('f:') ? { log: 'delivery', part: 'feedback', fb: key.slice(2) } : { log: 'versions', thread: key }) })} />}
           {tab === 'log' && logView === 'delivery' && <nav className="dr-views" role="tablist" aria-label="记录">
+            <button type="button" role="tab" aria-selected={false} onClick={() => recordTabs('')}>关键决策</button>
             <button type="button" role="tab" aria-selected={logView !== 'delivery'} data-log="versions"
-              onClick={() => onChange({ ...deliveryQuery, tab: 'log', log: '', part: '', fb: '', file: '', about: '' }, true)}>按版本</button>
+              onClick={() => recordTabs('versions')}>按版本</button>
             <button type="button" role="tab" aria-label="反馈和资料" aria-selected={logView === 'delivery'} data-log="delivery"
               onClick={() => onChange({ ...deliveryQuery, tab: 'log', log: 'delivery', thread: '' }, true)}>反馈和资料
               {openFeedbackCount > 0 && <small>{openFeedbackCount} 条反馈进行中</small>}</button>
@@ -1437,11 +1460,11 @@ export function DesignWorkspacePage() {
                 }}
                 openVersion={selected => onChange({ version: String(selected), tab: 'log', log: 'delivery', screen: '',
                   part: 'files', fb: '', file: '', about: '' })} /></div>}
-          {/* V26：记录页从零重新设计（三栏对稿 + 监控中心调性），替换原来的「按版本因果 / 时间线」 */}
           {tab === 'log' && logView === 'versions' && <DesignRecord key={`${readKey}/${entry.id}`} entry={entry} version={version}
             readAt={viewer.designs?.[entry.id]?.recordAt} lead={<nav className="dr-views" role="tablist" aria-label="记录">
+            <button type="button" role="tab" aria-selected={false} onClick={() => recordTabs('')}>关键决策</button>
             <button type="button" role="tab" aria-selected={logView === 'versions'} data-log="versions"
-              onClick={() => onChange({ ...deliveryQuery, tab: 'log', log: '', part: '', fb: '', file: '', about: '' }, true)}>按版本</button>
+              onClick={() => recordTabs('versions')}>按版本</button>
             <button type="button" role="tab" aria-label="反馈和资料" aria-selected={logView !== 'versions'} data-log="delivery"
               onClick={() => onChange({ ...deliveryQuery, tab: 'log', log: 'delivery', thread: '' }, true)}>反馈和资料
               {openFeedbackCount > 0 && <small>{openFeedbackCount} 条反馈进行中</small>}</button>
@@ -1549,7 +1572,7 @@ export function DesignWorkspacePage() {
         }}
       />
     )}
-    {upload && <DesignUpload project={project} entries={workspace?.designs ?? []} close={() => setUpload(false)}
+    {upload && <DesignUpload project={project} entries={workspace?.designs.filter(row => !row.readOnlyDemo) ?? []} close={() => setUpload(false)}
       onPublished={id => { setUpload(false); refreshWorkspace(); refreshControl(value => value + 1); selectEntry(id); }} />}
     {assignment && <DesignReviewerDialog key={`${project}/${assignment.id}`} project={project} entry={assignment} command={command}
       busy={busy} close={() => setAssignReviewers(undefined)} />}

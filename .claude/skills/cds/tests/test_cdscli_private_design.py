@@ -58,6 +58,10 @@ class PrivatePublishCliTest(unittest.TestCase):
                 if urlsplit(self.path).path != API:
                     self.respond(404, {'error': 'fixture_route_missing'})
                     return
+                if parse_qs(urlsplit(self.path).query).get('view') == ['records']:
+                    self.respond(200, {'projectId': PROJECT, 'designId': DESIGN, 'topics': [{'count': 1, 'latest': {
+                        'itemIds': ['A-02'], 'trace': {'owner': '实现', 'result': '待验收'}}}]})
+                    return
                 self.respond(200, {'projectId': PROJECT, 'permissions': {'write': True, 'visual': fixture.can_record,
                                                                         'programRecheck': fixture.can_recheck},
                                    'frameworks': [], 'designs': [{'projectId': PROJECT, 'id': DESIGN,
@@ -100,7 +104,10 @@ class PrivatePublishCliTest(unittest.TestCase):
                         result.update(fixture.program_receipt)
                 elif target.path == f'{API}/feedback':
                     payload = json.loads(body)
-                    result = {'type': payload['type'], 'designId': DESIGN, 'id': payload['feedbackId'], 'version': 8}
+                    if payload['type'] == 'record.append':
+                        result = {'type': 'record.append', 'designId': DESIGN, 'id': 'REC-1', 'version': 9}
+                    else:
+                        result = {'type': payload['type'], 'designId': DESIGN, 'id': payload['feedbackId'], 'version': 8}
                 self.respond(200 if reused else 201, {'projectId': project, 'reused': reused, 'result': result})
 
         server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
@@ -276,6 +283,29 @@ class PrivatePublishCliTest(unittest.TestCase):
         code, output, stderr = self.invoke(*flags)
         self.assertNotEqual(code, 0, output or stderr)
         self.assertIn('回执', output or stderr)
+
+    def test_record_reads_one_topic_and_reuses_its_own_request_id(self):
+        code, result, err = self.invoke('records', DESIGN, '--topic', 'first')
+        self.assertEqual(code, 0, err)
+        topic = json.loads(result)['data']['topics'][0]
+        self.assertEqual(topic['count'], 1)
+        self.assertEqual(topic['latest']['trace'], {'owner': '实现', 'result': '待验收'})
+        fact = dict(request='cli-record', version=9, kind='回复', lead='仍缺图证', topic='first', goal='G',
+                    milestone='MS-1', round='RUN-fixture', parents=[], refs=[], itemIds=['A-02'])
+        file = self.repo / 'fact.json'
+        for bad in ({'trace': {'result': '通过'}}, {'owner': '成员'}, {'itemIds': []},
+                    {'itemIds': ['A-02', 'A-02']}, {'itemIds': 'A-02'}, {'kind': '举证'}):
+            file.write_text(json.dumps({**fact, **bad}))
+            code, _, _ = self.invoke('record-append', DESIGN, '--file', str(file))
+            self.assertNotEqual(code, 0)
+            self.assertFalse(self.writes)
+        file.write_text(json.dumps(fact))
+        for reused in (False, True):
+            code, result, err = self.invoke('record-append', DESIGN, '--file', str(file))
+            self.assertEqual(code, 0, err)
+            self.assertEqual(json.loads(result)['data']['reused'], reused)
+            self.assertEqual(json.loads(self.writes[-1][-1]), dict(type='record.append', designId=DESIGN,
+                                                                  requestId=fact['request'], fact=fact))
 
     def test_supplement_uses_the_feedback_reply_endpoint(self):
         body = '## 诉求\n\n回复入口增加补写。\n\n## 怎么算解决\n\n关闭后仍保留往来。'
