@@ -25,7 +25,11 @@ export interface DesignBoardFrameVote {
   votedAt: string;
 }
 
+/** An authored edit is data, independent from the short comment used in lists. */
+export type BoardVisualPatch = { tweaks: BoardVisualTweakItem[]; intentNote?: string };
+
 export interface DesignBoardFrameComment {
+  visualPatch?: BoardVisualPatch;
   id: string;
   actorId: string;
   label: string;

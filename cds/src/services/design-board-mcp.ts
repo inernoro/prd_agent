@@ -200,6 +200,7 @@ export const DESIGN_BOARD_MCP_TOOLS = [
       type: 'object',
       properties: {
         boardId: { type: 'string', description: '画板编号，如 BRD-9F2A' },
+        handoff: { type: 'integer', minimum: 1, description: '正式需求中的选定快照序号，读取当时选中画框、全部批注与结构化微调' },
         frameCode: { type: 'string', description: '可选：指定画框代号；不填则默认拉取已拍板胜出画框或首张画框' },
       },
       required: ['boardId'],
@@ -601,6 +602,10 @@ async function executeBoardMcpTool(
   }
 
   if (toolName === 'cds_board_pull_winner') {
+    if (args.handoff !== undefined) {
+      if (typeof args.handoff !== 'number' || args.frameCode !== undefined) throw new Error('选定快照请单独指定 handoff 编号');
+      return JSON.stringify(await boardService.handoffSnapshot(projectId, actor, args.boardId, args.handoff));
+    }
     const board = await boardService.get(projectId, actor, args.boardId);
     const selector = typeof args.frameCode === 'string' ? args.frameCode.trim().toLowerCase() : '';
     const target = selector

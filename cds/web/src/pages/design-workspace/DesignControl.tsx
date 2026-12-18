@@ -151,7 +151,12 @@ export function DesignControlBar({ entry, actorId, canWrite, steward, busy, comm
       onClick={() => { onOpen(true); requestAnimationFrame(() => setForm('give')); }}>做完了，交出去</button>}
     {open && <section className="dw-ctl-panel" data-design-panel="control" role="dialog" aria-label="现在谁在做">
       <header><h3>现在谁在做</h3><span className="dw-ctl-state">{stateNames[state]}</span></header>
-      <p className="dw-ctl-you" data-you={mine || late && canReclaim || undefined}>{you}</p>
+      <p className="dw-ctl-you" data-you={mine || undefined}>{you}</p>
+      {control && isAgent(control.holder) && <p className="dw-muted" data-testid="control-next-role">
+        {control.holder.kind === 'impl-agent' ? '实现方完成取证后，交设计方独立复验。'
+          : control.holder.kind === 'design-agent' ? '设计方核对方案和证据，需要修改时直接交给实现方。'
+            : '请在原稿核对智能体角色。'}{!mine && '无需代为接手。'}
+      </p>}
       {control ? <dl>
         <dt>谁</dt><dd><Name person={control.holder} />{mine && <small>（你）</small>}</dd>
         <dt>做什么</dt><dd>{doing}</dd>

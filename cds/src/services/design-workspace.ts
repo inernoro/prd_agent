@@ -1,3 +1,4 @@
+import { designContinuation, assignedFeedback } from '../shared/design-continuation.js';
 import { appendRecord, attachRecordTraces, deploymentItems, milestones, prepareRecord, proofRows, readTopics, type RecordIndex } from './design-record.js';
 import { pendingMilestone, recordStage, type RecordFact } from '../shared/design-record.js';
 import { designHandoffCaseLimit, designHandoffFailureMessages, designHandoffPolicy, designHandoffRetryDelays, designHandoffQuestionExpectation, type DesignHandoffCase, type DesignHandoffCaseResult, type DesignHandoffReceipt, type DesignHandoffState } from '../shared/design-handoff.js';
@@ -1711,7 +1712,8 @@ export class DesignWorkspaceService {
     const items: DesignInboxItem[] = [];
     for (const entry of state.designs.values()) {
       for (const thread of entry.feedback ?? []) {
-        const { stage, since, holder, owed, stalledDays, clock } = feedbackHandover(thread, now);
+        const { stage, since, holder, owed, stalledDays, clock } =
+          assignedFeedback({ control: this.controlOf(state, entry.id, undefined) }, thread, now);
         if (holder?.id === actor.id) items.push({ designId: entry.id, feedbackId: thread.id, version: thread.version,
           title: thread.title, stage, stageAt: since, owed, stalledDays,
           ...(clock ? { turn: clock.turn.no, overdue: clock.overdue, dueAt: new Date(clock.dueAt).toISOString() } : {}) });
@@ -2199,6 +2201,7 @@ export class DesignWorkspaceService {
         designId: entry.id, title: entry.versions.at(-1)!.title, version: entry.versions.at(-1)!.version,
         mine: state.controls.get(entry.id)?.current?.holder.id === actor.id, ...this.controlOf(state, entry.id, activity) })),
       ...details,
+      ...(id !== undefined && { continuation: designContinuation(entries[0], this.controlOf(state, id, activity), authorIdentity(actor)) }),
       agents: [...activity?.values() ?? []].map(({ last, activeAt }) => ({ actor: last.actor, activeAt,
         last: { at: last.at, kind: last.kind, text: last.text, object: last.object, ok: last.ok } }))
         .sort((a, b) => b.last.at.localeCompare(a.last.at)) };
