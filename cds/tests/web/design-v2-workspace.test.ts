@@ -2557,6 +2557,60 @@ async function withDesignBrowser(input: (url?: URL) => DesignWorkspace,
   }
 }
 
+it('多人追加画框后演示仍能直达最后一帧，切换和变宽变窄都能看到画面与当前标签', async () => {
+  const data = { ...workspace, designs: [], boards: undefined };
+  const board = {
+    id: 'BRD-E28B', projectId, revision: 7, title: '多人追加的演示画板与不同版本的处理方案', author,
+    visibility: 'team', defaultLayout: 'row', deviceHint: '', createdAt: at, updatedAt: at,
+    frames: Array.from({ length: 40 }, (_, i) => ({
+      id: 'frame-' + i, code: 'E' + (i + 1), file: 'draft-' + i + '.html',
+      title: '多人共同修订的第三版页面与历史记录', x: i * 400, y: 0,
+      width: 375, height: 812, html: '<main>手机页面</main>',
+    })),
+  };
+  const list = { ...board, frames: board.frames.map(f => ({ ...f, html: '', htmlOmitted: true })) };
+  const css = await layoutStyles(design('', data), [...draftHeaderStyles, 'web/src/pages/design-workspace/design-board.css']);
+  await withDesignBrowser(() => data, async page => {
+    await page.route('**/design/boards**', route => route.fulfill({ json: {
+      projectId, ...(new URL(route.request().url()).pathname.endsWith('/boards') ? { boards: [list] } : { board }),
+    } }));
+    await page.goto(browserDesignUrl({ board: board.id, frame: 'E40', mode: 'present' }));
+    await page.getByTestId('present-board-heading').waitFor();
+    await applyFixtureStyles(page, css);
+    const check = async (code: string) => {
+      const tab = page.getByTestId('present-tab-' + code);
+      await expect.poll(() => tab.getAttribute('aria-pressed')).toBe('true');
+      await expect.poll(() => tab.evaluate(button => {
+        const tabs = button.parentElement!;
+        const header = button.closest('header')!;
+        const stage = document.querySelector('.db-present-stage-box')!.getBoundingClientRect();
+        const track = tabs.getBoundingClientRect();
+        const active = button.getBoundingClientRect();
+        return {
+          headerWidthFits: header.scrollWidth <= header.clientWidth + 1,
+          compactHeader: header.clientHeight < 150,
+          singleRow: track.height < 58,
+          activeInView: active.left >= track.left && active.right <= track.right,
+          visible: stage.height > innerHeight / 2 && stage.top >= header.getBoundingClientRect().bottom - 1 &&
+            stage.bottom <= innerHeight && stage.left >= 0 && stage.right <= innerWidth,
+        };
+      })).toEqual({ headerWidthFits: true, compactHeader: true, singleRow: true, activeInView: true, visible: true });
+    };
+    await check('E40');
+    await page.getByTestId('present-next-btn').click();
+    await check('E1');
+    await page.getByTestId('present-prev-btn').click();
+    await check('E40');
+    for (const width of [1440, 1181, 820, 320]) {
+      await page.setViewportSize({ width, height: 812 });
+      await check('E40');
+    }
+    await page.getByTestId('present-fit-toggle-btn').click();
+    await expect.poll(() => page.locator('.db-present-stage-box').evaluate(box =>
+      box.getBoundingClientRect().left >= 0 && box.getBoundingClientRect().height === 812)).toBe(true);
+  }, { viewport: { width: 375, height: 812 } });
+}, 30_000);
+
 it('画板拒绝混入当前导入批次的旧文件，保留已上线的画框并显示如何继续', async () => {
   const { toPortableDcHtml, buildBoardZipBytes, toJsonCanvasDocument } = await import('../../src/shared/design-board.js');
   const board = {
