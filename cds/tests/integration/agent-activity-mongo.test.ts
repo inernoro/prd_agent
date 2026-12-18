@@ -1,3 +1,6 @@
+import type { CdsState } from '../../src/types.js';
+import { MongoSplitStateBackingStore } from '../../src/infra/state-store/mongo-split-store.js';
+import { RealMongoSplitHandle } from '../../src/infra/state-store/mongo-split-handle.js';
 import { randomUUID } from 'node:crypto';
 import { MongoClient } from 'mongodb';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -23,6 +26,58 @@ describe.skipIf(!uri)('读写记录存进真实 MongoDB', () => {
     await store?.close();
     await client?.db(database).dropDatabase();
     await client?.close();
+  });
+
+  it('restores a pressured release window from split storage after a real connection change', async () => {
+    const handle = new RealMongoSplitHandle({ uri: uri!, databaseName: database });
+    const target = new MongoSplitStateBackingStore(handle);
+    const at = new Date().toISOString();
+    const logs = Array.from({ length: 500 }, (_, i) =>
+      ({ seq: 761 + i, at, level: 'info', message: i + '日志'.repeat(45) }));
+    const state = {
+      projects: [], branches: {}, customEnv: { fixed: 'x'.repeat(12 * 1024 * 1024 - 64 * 1024) },
+      releaseRuns: { a: { releaseId: 'a', projectId: 'p', targetId: 't', status: 'success',
+        startedAt: at, commitSha: 'b'.repeat(40), seq: 1260, firstEventSeq: 761, logs } },
+    } as unknown as CdsState;
+    try {
+      await target.init();
+      target.save(state, [{ kind: 'global' }]);
+      await target.flush();
+      expect((await handle.globalCollection().findOne({ _id: 'global' }))!.state.releaseRuns!.a.logs).toHaveLength(20);
+      expect(await handle.releaseLogWindowsCollection().countDocuments()).toBe(1);
+    } finally { await handle.close(); }
+    const reader = new RealMongoSplitHandle({ uri: uri!, databaseName: database });
+    try {
+      const reopened = new MongoSplitStateBackingStore(reader);
+      await reopened.init();
+      expect(reopened.load()!.releaseRuns!.a).toEqual(state.releaseRuns!.a);
+    } finally { await reader.close(); }
+  }, 30_000);
+
+
+  it('项目最近使用时间只写入同项目同一有效密钥，轮换或撤销后不补建', async () => {
+    const handle = new RealMongoSplitHandle({ uri: uri!, databaseName: database });
+    await handle.connect();
+    try {
+      const col = client.db(database).collection<{ _id: string; doc: unknown; updatedAt: string }>('cds_projects');
+      const at = '2026-12-17T14:00:00.000Z', now = '2026-12-18T14:00:00.000Z';
+      const first = { id: 'key1', hash: 'fixture-a', expiresAt: '2027-01-01T00:00:00Z', expiryMode: 'fixed' };
+      const next = { id: 'key2', hash: 'fixture-b' };
+      const revoked = { id: 'key3', hash: 'fixture-c', revokedAt: at };
+      const doc = { name: 'fixture', agentKeys: [next, first, revoked], envChangeLog: [{ op: 'set' }] };
+      await col.insertMany(['use-a', 'use-b'].map(_id => ({ _id, doc, updatedAt: at })));
+      const stamp = { id: first.id, hash: first.hash, lastUsedAt: now };
+      expect(await handle.recordProjectKeyUse('use-a', stamp, now)).toBe(true);
+      // Different elements of the array must not satisfy the id and hash predicates separately.
+      expect(await handle.recordProjectKeyUse('use-a', { ...stamp, hash: next.hash }, at)).toBe(false);
+      expect(await handle.recordProjectKeyUse('use-a', { ...stamp, id: revoked.id, hash: revoked.hash }, at)).toBe(false);
+      expect(await handle.recordProjectKeyUse('absent', stamp, now)).toBe(false);
+      expect(await col.countDocuments()).toBe(2);
+      expect(await col.findOne({ _id: 'use-b' })).toEqual({ _id: 'use-b', doc, updatedAt: at });
+      expect(await col.findOne({ _id: 'use-a' })).toEqual({
+        _id: 'use-a', updatedAt: now, doc: { ...doc, agentKeys: [next, { ...first, lastUsedAt: now }, revoked] },
+      });
+    } finally { await handle.close(); }
   });
 
   it('索引都建成：14 天过期、合并唯一、按 Key 和稿件查询', async () => {
