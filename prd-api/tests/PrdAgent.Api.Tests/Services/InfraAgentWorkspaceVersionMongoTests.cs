@@ -87,6 +87,23 @@ public class InfraAgentWorkspaceVersionMongoTests
             {
                 (false, null), (false, null), (true, digest), (false, null), (true, null)
             }, cds.Transfers);
+
+            var audit = await db.ApiRequestLogs.Find(row => row.AppId == "cds-workspace").ToListAsync(ct);
+            Assert.Equal(5, audit.Count);
+            var rejected = Assert.Single(audit, row => row.StatusCode == 422);
+            Assert.Equal("workspace_transfer_invalid", rejected.ErrorCode);
+            Assert.Contains("failed", rejected.ResponseBody);
+            Assert.All(audit, row =>
+            {
+                Assert.Equal("outbound", row.Direction);
+                Assert.Contains("create", row.RequestBody);
+                Assert.NotNull(row.EndedAt);
+                var snapshot = JsonSerializer.Serialize(row);
+                Assert.DoesNotContain("test-transfer-token", snapshot);
+                Assert.DoesNotContain("test-model-token", snapshot);
+                Assert.DoesNotContain("input rejected before allocation", snapshot);
+                Assert.DoesNotContain("test-connection-token", snapshot);
+            });
         }
         finally
         {

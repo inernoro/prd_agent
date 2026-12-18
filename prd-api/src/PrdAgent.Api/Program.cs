@@ -158,7 +158,12 @@ builder.Services.AddSingleton(new MongoDbContext(
     mongoDatabaseName,
     llmRequestLogDatabaseName: llmGatewayDatabaseName,
     llmRequestLogConnectionString: llmGatewayMongoConnectionString,
-    llmRequestLogTenantId: llmGatewayInternalTenantId));
+    llmRequestLogTenantId: llmGatewayInternalTenantId,
+    previewBinding: CdsPreviewBinding.Resolve(
+        builder.Configuration["DesignRuntime:OpenDesign:PreviewCdsOrigin"],
+        DeploymentScope.CurrentDurable,
+        builder.Configuration["CDS_PREVIEW_URL"],
+        DesignArtifactWorkspaceBroker.ResolvePublicBaseUrl(builder.Configuration))));
 builder.Services.AddSingleton(new LlmGatewayDataContext(llmGatewayMongoConnectionString, llmGatewayDatabaseName, llmGatewayInternalTenantId));
 builder.Services.AddSingleton<IWatermarkFontAssetSource, MongoWatermarkFontAssetSource>();
 builder.Services.AddSingleton<ISystemRoleCacheService, PrdAgent.Infrastructure.Services.SystemRoleCacheService>();

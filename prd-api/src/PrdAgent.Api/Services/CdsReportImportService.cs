@@ -363,6 +363,9 @@ public class CdsReportImportService
         if (!string.IsNullOrWhiteSpace(opts.CdsBaseUrl) && !string.IsNullOrWhiteSpace(opts.CdsAccessKey))
             return (opts.CdsBaseUrl!.TrimEnd('/'), opts.CdsAccessKey!);
 
+        if (_db.PreviewBinding != null)
+            throw new InvalidOperationException("此预览只授权了工作区执行，不含报告读取权限");
+
         // 复用「系统互联」已授权的 CDS 全局连接
         InfraConnection? conn;
         if (!string.IsNullOrWhiteSpace(opts.ConnectionId))

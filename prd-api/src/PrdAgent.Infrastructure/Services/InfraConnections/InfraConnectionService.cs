@@ -82,6 +82,9 @@ public class InfraConnectionService : IInfraConnectionService
 
         var trimmed = clipboardText.Trim();
         var payload = ParseClipboard(trimmed);
+        if (_db.PreviewBinding is { } binding && !binding.AllowsPairing(payload.CdsBaseUrl, payload.Scopes))
+            throw new InfraConnectionException(InfraConnectionErrorCodes.AuthorizationStateInvalid,
+                "请使用当前预览指定的 CDS，并仅授予工作区执行、实例查看和事件读取权限", StatusCodes.Status403Forbidden);
 
         if (payload.ExpiresAt is { } exp && exp < DateTime.UtcNow)
         {
@@ -124,12 +127,13 @@ public class InfraConnectionService : IInfraConnectionService
         var entity = new InfraConnection
         {
             Id = Guid.NewGuid().ToString("N"),
+            PreviewMapId = _db.PreviewBinding?.MapId,
             Partner = "cds",
             PartnerName = string.IsNullOrWhiteSpace(payload.CdsName) ? payload.CdsId : payload.CdsName!,
             PartnerId = payload.CdsId!,
             PartnerBaseUrl = NormalizeBaseUrl(payload.CdsBaseUrl!),
             LongTokenEncrypted = protectedToken,
-            WorkspaceOnly = acceptResp.WorkspaceOnly,
+            WorkspaceOnly = _db.PreviewBinding != null || acceptResp.WorkspaceOnly,
             LongTokenExpiresAt = acceptResp.CdsLongTokenExpiresAt ?? LifetimeLongTokenExpiresAt,
             ProjectId = acceptResp.ProjectId ?? string.Empty,
             InstanceDiscoveryUrl = acceptResp.InstanceDiscoveryUrl ?? string.Empty,
@@ -164,6 +168,11 @@ public class InfraConnectionService : IInfraConnectionService
                 "CDS 地址不能为空");
         }
 
+        // Primary CDS redirect grants report:read in addition to workspace permissions.
+        // A preview accepts only a deliberately scoped issue/accept pairing.
+        if (_db.PreviewBinding != null)
+            throw new InfraConnectionException(InfraConnectionErrorCodes.AuthorizationStateInvalid,
+                "请由设置管理员为当前预览建立仅含工作区权限的 CDS 配对", StatusCodes.Status403Forbidden);
         var normalized = NormalizeAndValidateHttpBaseUrl(cdsBaseUrl);
         var mapId = await EnsureMapInstanceIdAsync(ct);
         var normalizedMapBaseUrl = string.IsNullOrWhiteSpace(mapBaseUrl)
@@ -210,6 +219,9 @@ public class InfraConnectionService : IInfraConnectionService
         }
 
         var payload = DecodeAuthorizationState(state);
+        if (_db.PreviewBinding != null)
+            throw new InfraConnectionException(InfraConnectionErrorCodes.AuthorizationStateInvalid,
+                "授权不属于当前站点，请从本页重新连接", StatusCodes.Status403Forbidden);
         if (payload.ExpiresAtUnix < DateTimeOffset.UtcNow.ToUnixTimeSeconds())
         {
             throw new InfraConnectionException(
@@ -582,6 +594,8 @@ public class InfraConnectionService : IInfraConnectionService
 
     private async Task<string> EnsureMapInstanceIdAsync(CancellationToken ct)
     {
+        // Re-authorizing the global MAP ID would rotate the credentials of another preview.
+        if (_db.PreviewBinding is { } binding) return binding.MapId;
         var existing = await _db.AppSettings.Find(s => s.Id == "global").FirstOrDefaultAsync(ct);
         if (existing != null && !string.IsNullOrWhiteSpace(existing.MapInstanceId))
         {
@@ -626,6 +640,7 @@ public class InfraConnectionService : IInfraConnectionService
 
     private string ResolveMapBaseUrl()
     {
+        if (_db.PreviewBinding is { } binding) return binding.Origin;
         var ctx = _httpContextAccessor.HttpContext;
         if (ctx == null) return "(unknown)";
         var req = ctx.Request;
@@ -710,7 +725,7 @@ public class InfraConnectionService : IInfraConnectionService
             {
                 Kind = "shared-service",
                 Name = "sidecar-pool",
-                DisplayName = "Claude SDK Sidecar Pool"
+                DisplayName = _db.PreviewBinding?.WorkspaceName ?? "Claude SDK Sidecar Pool"
             }
         };
 

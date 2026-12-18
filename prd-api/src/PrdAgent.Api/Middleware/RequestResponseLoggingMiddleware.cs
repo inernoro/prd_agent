@@ -106,6 +106,9 @@ public class RequestResponseLoggingMiddleware
         // 快速创作补充要求和稿件原话只保存在所属任务记录，不能进入跨预览共用的诊断日志。
         "/api/quick-creation/runs",
         "/api/design-artifacts/information-delivery/runs",
+        // 剪贴板配对票据和一次性授权码均不能进入共用请求日志与 curl。
+        "/api/infra-connections/paste",
+        "/api/infra-connections/cds/authorize",
     };
 
     // 内容预览可能内嵌双音轨。避免在请求日志层再次缓冲整部影片。

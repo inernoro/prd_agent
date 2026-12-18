@@ -622,12 +622,29 @@ public sealed class OpenDesignRemoteArtifactExecutor : IDesignArtifactExecutor, 
             }
             if (run.DeliverySessionContainers)
                 runtimeExecutionRecorded = await TryCaptureDeliveryRuntimeExecutionAsync(run, session, ct);
-            session = await _sessions.SendMessageAsync(
-                run.UserId,
-                session.Id,
-                new SendInfraAgentMessageRequest(DesignArtifactPromptBuilder.BuildRemoteEnvelope(run)),
-                ct) ?? throw new InvalidOperationException(
-                    OpenDesignFailureMessage.Describe(OpenDesignFailureStage.Dispatch, remoteReason: null));
+            InfraAgentDispatchPendingException? pending = null;
+            try
+            {
+                session = await _sessions.SendMessageAsync(
+                    run.UserId,
+                    session.Id,
+                    new SendInfraAgentMessageRequest(DesignArtifactPromptBuilder.BuildRemoteEnvelope(run)),
+                    ct) ?? throw new InvalidOperationException(
+                        OpenDesignFailureMessage.Describe(OpenDesignFailureStage.Dispatch, remoteReason: null));
+            }
+            catch (InfraAgentDispatchPendingException ex) when (
+                ex.SessionId == session.Id && ex.CdsSessionId == session.CdsSessionId
+                && !string.IsNullOrWhiteSpace(ex.CdsSessionId) && !string.IsNullOrWhiteSpace(ex.MessageId))
+            {
+                // The receiver may already be working. Stop would clear ActiveMessageId and
+                // strand the one job that can settle this turn. Never submit another turn.
+                pending = ex;
+            }
+
+            var receiptDeadline = DateTime.UtcNow.AddMinutes(1);
+            var receiptConfirmed = pending == null;
+            if (!receiptConfirmed)
+                yield return new DesignArtifactExecutorChunk("phase", "正在确认工作区是否已收到原消息，请勿重复提交。");
 
             // CDS 运行期间约每 3 秒发一条阶段事件（status），此前这里不认它，run 的进度整段停在 18%。
             // 事件翻译与直连设计执行服务那条传输面共用一份（OpenDesignEventTranslator）。
@@ -644,12 +661,20 @@ public sealed class OpenDesignRemoteArtifactExecutor : IDesignArtifactExecutor, 
                     ct);
                 foreach (var item in events.OrderBy(item => item.Seq))
                 {
+                    // Skip stale events without pinning the cursor on the same full page forever.
+                    afterSeq = Math.Max(afterSeq, item.Seq);
                     if (!string.IsNullOrWhiteSpace(item.CdsSourceSessionId)
                         && !string.Equals(item.CdsSourceSessionId, session.CdsSessionId, StringComparison.Ordinal))
                     {
                         continue;
                     }
-                    afterSeq = Math.Max(afterSeq, item.Seq);
+                    if (pending != null)
+                    {
+                        if (item.SessionId != pending.SessionId || item.CdsSourceSessionId != pending.CdsSessionId
+                            || OpenDesignEventTranslator.ReadPayloadString(item.PayloadJson, "clientMessageId") != pending.MessageId)
+                            continue;
+                        receiptConfirmed = true;
+                    }
                     if (run.DeliverySessionContainers && !runtimeExecutionRecorded
                         && ReadCdsRuntimeImageDigest(item, session.CdsSessionId) is { } imageDigest)
                     {
@@ -744,9 +769,12 @@ public sealed class OpenDesignRemoteArtifactExecutor : IDesignArtifactExecutor, 
                     }
                 }
 
+                if (!receiptConfirmed && DateTime.UtcNow >= receiptDeadline) break;
                 await Task.Delay(250, ct);
             }
 
+            if (!receiptConfirmed)
+                throw new InvalidOperationException("尚未收到原消息的工作区回执，未重新派发。请先在 OpenDesign 运行页核对本次任务状态。");
             throw new InvalidOperationException(OpenDesignFailureMessage.Describe(
                 OpenDesignFailureStage.Deadline(RunTimeout),
                 remoteReason: null));
@@ -971,7 +999,8 @@ public sealed class OpenDesignRemoteArtifactExecutor : IDesignArtifactExecutor, 
                 failure = ex;
             }
 
-            if (failure.UpstreamStatus is >= 400 and < 500 and not (408 or 409 or 429))
+            if (failure.CanReplaceFailedReservation == false
+                || failure.UpstreamStatus is >= 400 and < 500 and not (408 or 409 or 429))
                 throw OpenDesignFailureMessage.Failure(OpenDesignFailureStage.StartupFailed, failure.Message, failure.UpstreamCode);
 
             var settled = await WaitForRuntimeSettledAsync(readProvider, deadline, ct, pollDelay);

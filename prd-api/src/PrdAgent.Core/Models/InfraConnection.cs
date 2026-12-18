@@ -16,6 +16,9 @@ public class InfraConnection
 {
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
 
+    /// <summary>仅显式启用分支配对时保存。普通连接不设置此字段。</summary>
+    public string? PreviewMapId { get; set; }
+
     /// <summary>对端类型："cds" | 未来 "k8s" / "nomad" / "agent-cli"</summary>
     public string Partner { get; set; } = "cds";
 

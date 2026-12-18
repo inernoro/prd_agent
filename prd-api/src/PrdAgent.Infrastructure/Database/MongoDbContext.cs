@@ -34,8 +34,10 @@ public class MongoDbContext
         string databaseName,
         string? llmRequestLogDatabaseName = null,
         string? llmRequestLogConnectionString = null,
-        string? llmRequestLogTenantId = null)
+        string? llmRequestLogTenantId = null,
+        CdsPreviewBinding? previewBinding = null)
     {
+        PreviewBinding = previewBinding;
         // 注册 BSON 类映射（替代注解方式）
         BsonClassMapRegistration.Register();
         
@@ -168,10 +170,23 @@ public class MongoDbContext
 
     // 基础设施连接（MAP 端 —— 与 CDS / 未来执行器的剪贴板配对密钥连接，
     // 详见 spec.cds.map-pairing-protocol）
-    public IMongoCollection<InfraConnection> InfraConnections => _database.GetCollection<InfraConnection>("infra_connections");
+    public CdsPreviewBinding? PreviewBinding { get; }
+    // Older deployments enumerate *all* infra_connections and revoke a pairing on decryption
+    // failure. Keep preview credentials out of that legacy scan, in the same project database.
+    public IMongoCollection<InfraConnection> InfraConnections => PreviewBinding is { } binding
+        ? new ScopedMongoCollection<InfraConnection>(
+            _database.GetCollection<InfraConnection>("infra_preview_connections"),
+            Builders<InfraConnection>.Filter.Eq(c => c.PreviewMapId, binding.MapId))
+        : _database.GetCollection<InfraConnection>("infra_connections");
 
     // 基础设施 Agent 工作台会话（MAP 端 —— 每条会话绑定一个基础设施连接，后续再绑定 CDS 运行实例）
-    public IMongoCollection<InfraAgentSession> InfraAgentSessions => _database.GetCollection<InfraAgentSession>("infra_agent_sessions");
+    // The stop worker claims a session before resolving its connection. Apply the same boundary
+    // to the claim itself, including when another deployment still runs the unscoped worker.
+    public IMongoCollection<InfraAgentSession> InfraAgentSessions => PreviewBinding is { } binding
+        ? new ScopedMongoCollection<InfraAgentSession>(
+            _database.GetCollection<InfraAgentSession>("infra_preview_agent_sessions"),
+            Builders<InfraAgentSession>.Filter.Eq(s => s.PreviewMapId, binding.MapId))
+        : _database.GetCollection<InfraAgentSession>("infra_agent_sessions");
     public IMongoCollection<InfraAgentMessage> InfraAgentMessages => _database.GetCollection<InfraAgentMessage>("infra_agent_messages");
     public IMongoCollection<InfraAgentEvent> InfraAgentEvents => _database.GetCollection<InfraAgentEvent>("infra_agent_events");
     public IMongoCollection<InfraAgentHookProfile> InfraAgentHookProfiles => _database.GetCollection<InfraAgentHookProfile>("infra_agent_hook_profiles");

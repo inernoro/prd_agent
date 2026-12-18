@@ -562,12 +562,14 @@ public class DesignArtifactProviderCatalogTests
     }
 
     [Theory]
-    [InlineData(0, 1)]
-    [InlineData(403, 1)]
-    [InlineData(422, 1)]
-    [InlineData(503, 2)]
+    [InlineData(0, 1, false)]
+    [InlineData(0, 1, true)]
+    [InlineData(403, 1, false)]
+    [InlineData(422, 1, false)]
+    [InlineData(503, 2, false)]
     [Trait("Category", "Integration")]
-    public async Task DeliveryExecutorCapturesTheReadyCdsSessionBeforeSendingTheModelRequest(int stopError, int expectedStops)
+    public async Task DeliveryExecutorCapturesTheReadyCdsSessionBeforeSendingTheModelRequest(
+        int stopError, int expectedStops, bool missingAck)
     {
         await using var mongo = await RunMongoFixture.CreateAsync("delivery_runtime_image");
         var connection = BuildConnection();
@@ -616,10 +618,17 @@ public class DesignArtifactProviderCatalogTests
                 var stored = await mongo.Db.DesignArtifactRuns.Find(item => item.Id == run.Id).SingleAsync();
                 Assert.Equal(new[] { oldExecution, newExecution }, stored.DeliveryRuntimeExecutions);
                 modelSent = true;
+                if (missingAck)
+                    throw new InfraAgentDispatchPendingException(session.Id, session.CdsSessionId!, "original-message");
                 return session;
             });
         sessions.Setup(service => service.ListPersistedEventsAsync(user, session.Id, 0, It.IsAny<int>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync([new InfraAgentEventView("done", session.Id, 3, run.Id, InfraAgentEventTypes.Done, "{}", DateTime.UtcNow, session.CdsSessionId)]);
+            .ReturnsAsync(() =>
+            {
+                sessions.Verify(service => service.StopAsync(user, session.Id, It.IsAny<CancellationToken>()), Times.Never);
+                return [new InfraAgentEventView("done", session.Id, 3, run.Id, InfraAgentEventTypes.Done,
+                    """{"clientMessageId":"original-message"}""", DateTime.UtcNow, session.CdsSessionId)];
+            });
         sessions.Setup(service => service.GetAsync(user, session.Id, CancellationToken.None))
             .ReturnsAsync(session with { Status = InfraAgentSessionStatuses.Failed });
         var stop = sessions.Setup(service => service.StopAsync(user, session.Id, CancellationToken.None));
@@ -639,7 +648,8 @@ public class DesignArtifactProviderCatalogTests
         if (stopError == 0)
         {
             await Execute();
-            Assert.Equal("delta", Assert.Single(chunks).Type);
+            Assert.Equal("delta", Assert.Single(chunks, chunk => chunk.Type != "phase").Type);
+            Assert.Equal(missingAck, chunks.Any(chunk => chunk.Type == "phase" && chunk.Content.Contains("确认")));
         }
         else
         {
@@ -655,9 +665,10 @@ public class DesignArtifactProviderCatalogTests
     }
 
     [Theory]
-    [InlineData(0)]
-    [InlineData(2)]
-    public async Task OpenDesignExecutorSendsVersionedTaskPackageAndStreamsCdsEvents(int pendingStarts)
+    [InlineData(0, false)]
+    [InlineData(2, false)]
+    [InlineData(0, true)]
+    public async Task OpenDesignExecutorSendsVersionedTaskPackageAndStreamsCdsEvents(int pendingStarts, bool missingAck)
     {
         var connection = BuildConnection();
         var remoteSession = BuildSession();
@@ -729,7 +740,9 @@ public class DesignArtifactProviderCatalogTests
                 It.IsAny<SendInfraAgentMessageRequest>(),
                 It.IsAny<CancellationToken>()))
             .Callback<string, string, SendInfraAgentMessageRequest, CancellationToken>((_, _, request, _) => sentEnvelope = request.Content)
-            .ReturnsAsync(remoteSession);
+            .ReturnsAsync(() => missingAck
+                ? throw new InfraAgentDispatchPendingException(remoteSession.Id, remoteSession.CdsSessionId!, "message-1")
+                : remoteSession);
         sessions.Setup(service => service.ListPersistedEventsAsync(
                 "user-1",
                 remoteSession.Id,
@@ -748,6 +761,31 @@ public class DesignArtifactProviderCatalogTests
                 "message-1",
                 It.IsAny<CancellationToken>()))
             .ReturnsAsync(remoteSession);
+        if (missingAck)
+        {
+            // A stale completion sharing only one identifier must not release the workspace.
+            sessions.Setup(service => service.ListPersistedEventsAsync(
+                    "user-1", remoteSession.Id, 0, It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync([
+                    new InfraAgentEventView("old-session", remoteSession.Id, 1, "trace-1", InfraAgentEventTypes.Done,
+                        """{"clientMessageId":"message-1"}""", DateTime.UtcNow, "previous-generation"),
+                    new InfraAgentEventView("old-message", remoteSession.Id, 2, "trace-1", InfraAgentEventTypes.Done,
+                        """{"clientMessageId":"message-0"}""", DateTime.UtcNow, remoteSession.CdsSessionId),
+                    new InfraAgentEventView("no-message", remoteSession.Id, 3, "trace-1", InfraAgentEventTypes.Done,
+                        "{}", DateTime.UtcNow, remoteSession.CdsSessionId),
+                ]);
+            sessions.Setup(service => service.ListPersistedEventsAsync(
+                    "user-1", remoteSession.Id, 3, It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(() =>
+                {
+                    sessions.Verify(service => service.StopAsync(It.IsAny<string>(), It.IsAny<string>(),
+                        It.IsAny<CancellationToken>()), Times.Never);
+                    workspaceBroker.Verify(service => service.ReadResultAsync(It.IsAny<string>(),
+                        It.IsAny<CancellationToken>()), Times.Never);
+                    return [new InfraAgentEventView("ack", remoteSession.Id, 4, "trace-1", InfraAgentEventTypes.Done,
+                        """{"clientMessageId":"message-1"}""", DateTime.UtcNow, remoteSession.CdsSessionId)];
+                });
+        }
         var executor = new OpenDesignRemoteArtifactExecutor(
             connections.Object,
             sessions.Object,
@@ -783,6 +821,7 @@ public class DesignArtifactProviderCatalogTests
 
         Assert.NotNull(createRequest);
         Assert.Equal(pendingStarts + 1, startCalls);
+        if (missingAck) Assert.Contains(chunks, chunk => chunk.Type == "phase" && chunk.Content.Contains("确认"));
         sessions.Verify(service => service.CreateAsync("user-1", It.IsAny<CreateInfraAgentSessionRequest>(), It.IsAny<CancellationToken>()), Times.Once);
         sessions.Verify(service => service.SendMessageAsync("user-1", remoteSession.Id, It.IsAny<SendInfraAgentMessageRequest>(), It.IsAny<CancellationToken>()), Times.Once);
         Assert.Equal(connection.Id, createRequest.ConnectionId);
@@ -814,7 +853,7 @@ public class DesignArtifactProviderCatalogTests
         Assert.DoesNotContain("entry-1", sentEnvelope);
         Assert.DoesNotContain("hash-1", sentEnvelope);
         Assert.DoesNotContain("核心价值是降低配置成本", sentEnvelope);
-        var result = Assert.Single(chunks);
+        var result = Assert.Single(chunks, chunk => chunk.Type != "phase");
         Assert.Equal("delta", result.Type);
         Assert.Equal("<!doctype html>", result.Content);
         Assert.Same(verifiedResultFiles, result.VerifiedFiles);

@@ -23,17 +23,6 @@ namespace PrdAgent.Infrastructure.Services.InfraAgentSessions;
 public class InfraAgentSessionService : IInfraAgentSessionService
 {
     private readonly PrdAgent.Core.Interfaces.ITaskExecutionCoordinator? _taskExecutions;
-    private sealed class CdsMessageDispatchUncertainException : InfraAgentSessionException
-    {
-        public CdsMessageDispatchUncertainException()
-            : base(
-                InfraAgentSessionErrorCodes.MessageDispatchPending,
-                "任务已进入 CDS 发送确认阶段，系统正在按消息标识自动对账；请刷新当前会话，勿重复提交",
-                StatusCodes.Status503ServiceUnavailable)
-        {
-        }
-    }
-
     private static readonly TimeSpan CdsCreateRecoveryTimeout = TimeSpan.FromSeconds(15);
     private static readonly TimeSpan[] CdsCreatePendingPollDelays =
     [
@@ -292,6 +281,7 @@ public class InfraAgentSessionService : IInfraAgentSessionService
         var session = new InfraAgentSession
         {
             Id = sessionId,
+            PreviewMapId = _db.PreviewBinding?.MapId,
             UserId = userId,
             ConnectionId = connection.Id,
             Partner = connection.Partner,
@@ -323,6 +313,11 @@ public class InfraAgentSessionService : IInfraAgentSessionService
             UpdatedAt = now
         };
 
+        if (_db.PreviewBinding != null
+            && (session.Runtime != InfraAgentRuntimes.OpenDesign
+                || session.WorkloadKind != InfraAgentWorkloadKinds.DesignArtifact))
+            throw new InfraAgentSessionException(InfraAgentSessionErrorCodes.RuntimeProfileIncompatible,
+                "当前预览只允许 OpenDesign 托管工作区", StatusCodes.Status403Forbidden);
         await _db.InfraAgentSessions.InsertOneAsync(session, cancellationToken: ct);
         await AppendStatusEventAsync(
             session.Id,
@@ -516,7 +511,8 @@ public class InfraAgentSessionService : IInfraAgentSessionService
                 createHttpResponse = await SendCdsJsonAsync(
                     HttpMethod.Post, connection, token,
                     $"/api/projects/{Uri.EscapeDataString(session.CdsProjectId)}/agent-sessions",
-                    body, ct, allowErrorResponse: true);
+                    body, ct, allowErrorResponse: true,
+                    audit: new(session, "create", ClientId: startAttemptId));
             }
             catch (Exception ex) when (ex is HttpRequestException or IOException)
             {
@@ -764,6 +760,11 @@ public class InfraAgentSessionService : IInfraAgentSessionService
         if (string.IsNullOrWhiteSpace(session.CdsSessionId)
             && session.Status is InfraAgentSessionStatuses.Idle or InfraAgentSessionStatuses.Creating)
         {
+            // Only the executor can issue a managed launch including the frozen workspace and grant.
+            // A bare StartAsync would detach this delivery from both.
+            if (RequiresManagedDesignLaunch(session))
+                throw new InfraAgentSessionException(InfraAgentSessionErrorCodes.CdsRequestFailed,
+                    "托管工作区尚未就绪，没有发送生成请求", StatusCodes.Status409Conflict);
             var started = await StartAsync(userId, id, new StartInfraAgentSessionRequest(session.Runtime, session.Model), ct);
             if (started == null) return null;
             session = FromView(started);
@@ -799,7 +800,7 @@ public class InfraAgentSessionService : IInfraAgentSessionService
             var token = await GetLongTokenAsync(connection.Id, ct);
             cdsItem = await PostMessageToCdsAsync(connection, token, session, request.Content.Trim(), ct);
         }
-        catch (CdsMessageDispatchUncertainException)
+        catch (InfraAgentDispatchPendingException)
         {
             await RunBestEffortRuntimeEnqueueAsync(
                 enqueueCt => _runtimeJobs.EnqueueAsync(
@@ -889,17 +890,10 @@ public class InfraAgentSessionService : IInfraAgentSessionService
                 currentSession.CdsSessionId);
             try
             {
-                using var postResponse = await SendCdsMessageIdempotentlyAsync(
-                    currentConnection,
-                    currentToken,
-                    currentSession,
-                    currentCdsSessionId,
-                    content,
-                    outboundMessage.Id,
-                    cancellationToken);
-                return await ReadCdsItemAsync(postResponse, cancellationToken);
+                return await SendCdsMessageIdempotentlyAsync(
+                    currentConnection, currentToken, currentSession, currentCdsSessionId, content, outboundMessage.Id);
             }
-            catch (InfraAgentSessionException ex) when (IsCdsSessionNotFound(ex))
+            catch (InfraAgentSessionException ex) when (CanRecreateForDispatch(currentSession, ex))
             {
                 await AppendRawEventAsync(
                     currentSession.Id,
@@ -950,15 +944,8 @@ public class InfraAgentSessionService : IInfraAgentSessionService
                     currentSession.CdsSessionId);
                 currentConnection = await GetActiveConnectionAsync(currentSession, cancellationToken);
                 currentToken = await GetLongTokenAsync(currentConnection.Id, cancellationToken);
-                using var retryResponse = await SendCdsMessageIdempotentlyAsync(
-                    currentConnection,
-                    currentToken,
-                    currentSession,
-                    restartedCdsSessionId,
-                    content,
-                    outboundMessage.Id,
-                    cancellationToken);
-                return await ReadCdsItemAsync(retryResponse, cancellationToken);
+                return await SendCdsMessageIdempotentlyAsync(
+                    currentConnection, currentToken, currentSession, restartedCdsSessionId, content, outboundMessage.Id);
             }
         }
     }
@@ -2388,6 +2375,11 @@ public class InfraAgentSessionService : IInfraAgentSessionService
         var connection = await _connections.GetRawAsync(session.ConnectionId, ct);
         if (connection == null)
         {
+            // A missing binding can belong to a different preview. Never dispatch a managed
+            // design task to a connection selected only by the common project name.
+            if (_db.PreviewBinding != null || RequiresManagedDesignLaunch(session))
+                throw new InfraAgentSessionException(InfraAgentSessionErrorCodes.ConnectionNotFound,
+                    "本部署没有任务所绑定的 CDS 工作区连接", StatusCodes.Status404NotFound);
             var replacement = await FindActiveReplacementConnectionAsync(session, ct);
             if (replacement != null)
             {
@@ -2467,6 +2459,13 @@ public class InfraAgentSessionService : IInfraAgentSessionService
         return !string.Equals(connection.Status, "revoked", StringComparison.OrdinalIgnoreCase)
             || HasRecentHealthyProbe(connection);
     }
+
+    private static bool RequiresManagedDesignLaunch(InfraAgentSession session) =>
+        session.Runtime == InfraAgentRuntimes.OpenDesign || session.WorkloadKind == InfraAgentWorkloadKinds.DesignArtifact;
+
+    // A lost session after a possibly accepted POST is not evidence that the model never started.
+    internal static bool CanRecreateForDispatch(InfraAgentSession session, InfraAgentSessionException failure) =>
+        !RequiresManagedDesignLaunch(session) && IsCdsSessionNotFound(failure);
 
     private static bool IsCdsSessionNotFound(InfraAgentSessionException ex)
     {
@@ -2851,7 +2850,8 @@ public class InfraAgentSessionService : IInfraAgentSessionService
         string clientRequestId,
         InfraConnection connection,
         string token,
-        CancellationToken ct)
+        CancellationToken ct,
+        int poll = 1)
     {
         var path = $"/api/projects/{Uri.EscapeDataString(session.CdsProjectId)}/agent-sessions"
             + $"?clientRequestId={Uri.EscapeDataString(clientRequestId)}";
@@ -2862,14 +2862,14 @@ public class InfraAgentSessionService : IInfraAgentSessionService
             path,
             body: null,
             ct,
-            allowErrorResponse: true);
+            allowErrorResponse: true, audit: new(session, "lookup", poll, clientRequestId));
         return await ReadCdsReservationAsync(response, clientRequestId, ct);
     }
 
     internal static async Task<JsonElement?> ReadCdsReservationAsync(
         HttpResponseMessage response, string clientRequestId, CancellationToken ct)
     {
-        var body = await response.Content.ReadAsStringAsync(ct);
+        var body = await CdsWorkspaceAudit.ReadAsync(response, ct);
         if (!response.IsSuccessStatusCode)
         {
             // A proxy 400 on the lookup does not resolve the original create attempt.
@@ -2910,6 +2910,7 @@ public class InfraAgentSessionService : IInfraAgentSessionService
         string token,
         CancellationToken ct)
     {
+        var poll = 0;
         foreach (var delay in CdsCreatePendingPollDelays)
         {
             if (delay > TimeSpan.Zero)
@@ -2921,7 +2922,7 @@ public class InfraAgentSessionService : IInfraAgentSessionService
                 clientRequestId,
                 connection,
                 token,
-                ct);
+                ct, ++poll);
             if (!item.HasValue) continue;
 
             var disposition = ClassifyCdsCreateReplayStatus(GetString(item.Value, "status"));
@@ -2963,8 +2964,8 @@ public class InfraAgentSessionService : IInfraAgentSessionService
                     stopRequest.Path,
                     new { },
                     attemptCts.Token,
-                    allowErrorResponse: true);
-                var body = await response.Content.ReadAsStringAsync(CancellationToken.None);
+                    allowErrorResponse: true, audit: new(session, "stop", attempt + 1));
+                var body = await CdsWorkspaceAudit.ReadAsync(response, attemptCts.Token);
                 var disposition = ClassifyCdsStopResponse((int)response.StatusCode, body);
                 if (disposition == CdsStopResponseDisposition.Success) return;
                 if (disposition == CdsStopResponseDisposition.AlreadyStopped)
@@ -2996,8 +2997,8 @@ public class InfraAgentSessionService : IInfraAgentSessionService
                         readRequest.Path,
                         body: null,
                         ct: readbackCts.Token,
-                        allowErrorResponse: true);
-                    var readbackBody = await readback.Content.ReadAsStringAsync(CancellationToken.None);
+                        allowErrorResponse: true, audit: new(session, "readback", attempt + 1));
+                    var readbackBody = await CdsWorkspaceAudit.ReadAsync(readback, readbackCts.Token);
                     var readbackDisposition = ClassifyCdsStopReadback(
                         (int)readback.StatusCode,
                         readbackBody);
@@ -3072,6 +3073,9 @@ public class InfraAgentSessionService : IInfraAgentSessionService
             StatusCodes.Status502BadGateway);
     }
 
+    private static string? SafeCdsErrorCode(string? code) =>
+        code != null && Regex.IsMatch(code, @"\A[A-Za-z0-9_.-]{1,80}\z", RegexOptions.CultureInvariant) ? code : null;
+
     private static string? ReadCdsErrorCode(string body)
     {
         try
@@ -3082,7 +3086,7 @@ public class InfraAgentSessionService : IInfraAgentSessionService
                 && error.ValueKind == JsonValueKind.Object
                 ? GetString(error, "code")
                 : null;
-            return code != null && Regex.IsMatch(code, "^[A-Za-z0-9_.-]{1,80}$", RegexOptions.CultureInvariant) ? code : null;
+            return SafeCdsErrorCode(code);
         }
         catch (JsonException)
         {
@@ -3098,7 +3102,8 @@ public class InfraAgentSessionService : IInfraAgentSessionService
         object? body,
         CancellationToken ct,
         bool allowErrorResponse = false,
-        InfraAgentSession? dispatchSession = null)
+        InfraAgentSession? dispatchSession = null,
+        CdsWorkspaceAudit.Call? audit = null)
     {
         var baseUrl = connection.PartnerBaseUrl.TrimEnd('/');
         for (var attempt = 0; ; attempt++)
@@ -3109,14 +3114,14 @@ public class InfraAgentSessionService : IInfraAgentSessionService
                 request.Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json");
             if (dispatchSession != null)
                 await PrdAgent.Infrastructure.Security.AuthorizedCdsDesignDispatch.PrepareAsync(request, connection, dispatchSession, _taskExecutions, ct);
-            var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+            var response = await CdsWorkspaceAudit.SendAsync(_db, _logger, _http, request, audit, attempt + 1, ct);
             if (response.IsSuccessStatusCode) return response;
 
             var canRetryRead = method == HttpMethod.Get && attempt < 2 && response.StatusCode == System.Net.HttpStatusCode.BadRequest;
             if (allowErrorResponse && !canRetryRead) return response;
 
             string text;
-            try { text = await response.Content.ReadAsStringAsync(ct); }
+            try { text = await CdsWorkspaceAudit.ReadAsync(response, ct); }
             catch { response.Dispose(); throw; }
             if (!canRetryRead || !IsUnattributedCdsBadRequest(response, text))
             {
@@ -3129,56 +3134,92 @@ public class InfraAgentSessionService : IInfraAgentSessionService
         }
     }
 
-    private async Task<HttpResponseMessage> SendCdsMessageIdempotentlyAsync(
+    private Task<JsonElement> SendCdsMessageIdempotentlyAsync(
         InfraConnection connection,
         string token,
         InfraAgentSession session,
         string cdsSessionId,
         string content,
-        string clientMessageId,
-        CancellationToken requestCt)
+        string clientMessageId)
+        => ConfirmCdsMessageAsync(session, cdsSessionId, clientMessageId, (attempt, ct) => SendCdsJsonAsync(
+            HttpMethod.Post,
+            connection,
+            token,
+            $"/api/projects/{Uri.EscapeDataString(session.CdsProjectId)}/agent-sessions/{Uri.EscapeDataString(cdsSessionId)}/messages",
+            new { content, clientMessageId },
+            ct, allowErrorResponse: true, dispatchSession: session,
+            audit: new(session, "message", attempt, clientMessageId)));
+
+    internal static async Task<JsonElement> ConfirmCdsMessageAsync(
+        InfraAgentSession session, string cdsSessionId, string clientMessageId,
+        Func<int, CancellationToken, Task<HttpResponseMessage>> send, TimeSpan? timeout = null)
     {
-        // ActiveMessageId 已在数据库领取，后续确认不能再受浏览器断连影响。所有重试携带
-        // 同一 clientMessageId；CDS 只会重放原结果，不会再次启动运行时副作用。
-        _ = requestCt;
-        using var recoveryCts = new CancellationTokenSource(CdsCreateRecoveryTimeout);
-        for (var attempt = 0; attempt < 3; attempt++)
+        // ActiveMessageId is already claimed. The whole idempotent exchange, including the
+        // response body, shares one deadline independent of the browser connection.
+        using var recoveryCts = new CancellationTokenSource(timeout ?? CdsCreateRecoveryTimeout);
+        var ct = recoveryCts.Token;
+        var managed = RequiresManagedDesignLaunch(session);
+        InfraAgentDispatchPendingException Pending() => new(session.Id, cdsSessionId, clientMessageId);
+        for (var attempt = 1; attempt <= 3 && !ct.IsCancellationRequested; attempt++)
         {
             try
             {
-                var response = await SendCdsJsonAsync(
-                    HttpMethod.Post,
-                    connection,
-                    token,
-                    $"/api/projects/{Uri.EscapeDataString(session.CdsProjectId)}/agent-sessions/{Uri.EscapeDataString(cdsSessionId)}/messages",
-                    new { content, clientMessageId },
-                    recoveryCts.Token, allowErrorResponse: true, dispatchSession: session);
-                if (response.IsSuccessStatusCode) return response;
-
-                using (response)
+                using var response = await send(attempt, ct);
+                if (response.IsSuccessStatusCode)
                 {
-                    var body = await response.Content.ReadAsStringAsync(recoveryCts.Token);
-                    var unattributed = IsUnattributedCdsBadRequest(response, body);
-                    if ((int)response.StatusCode < 500 && !unattributed)
-                        throw CdsRequestFailed(response, body);
-                    if (unattributed)
+                    try
                     {
-                        _logger.LogWarning("CDS dispatch received HTTP 400 without a CDS response session={SessionId} attempt={Attempt}",
-                            session.Id, attempt + 1);
+                        var text = await CdsWorkspaceAudit.ReadAsync(response, ct);
+                        using var doc = JsonDocument.Parse(text);
+                        var root = doc.RootElement;
+                        if (!managed) return root.GetProperty("item").Clone();
+
+                        // CDS also uses 202 for application-level rejection and idempotent replay.
+                        // An incomplete acknowledgement never proves that a turn was not started.
+                        if (root.ValueKind != JsonValueKind.Object
+                            || !root.TryGetProperty("item", out var item) || item.ValueKind != JsonValueKind.Object
+                            || GetString(item, "id") != cdsSessionId
+                            || !root.TryGetProperty("accepted", out var accepted))
+                            throw Pending();
+                        if (accepted.ValueKind == JsonValueKind.False)
+                            throw CdsRequestFailed(response, text);
+                        if (accepted.ValueKind != JsonValueKind.True
+                            || GetString(item, "status") is not ("queued" or "running" or "idle" or "succeeded"
+                                or "failed" or "stopping" or "stopped"))
+                            throw Pending();
+                        return item.Clone();
+                    }
+                    catch (Exception ex) when (managed && ex is HttpRequestException or IOException
+                        or JsonException or OperationCanceledException or InvalidOperationException)
+                    {
+                        throw Pending();
                     }
                 }
-                if (attempt == 2) throw new CdsMessageDispatchUncertainException();
+                var status = (int)response.StatusCode;
+                string body;
+                try { body = await CdsWorkspaceAudit.ReadAsync(response, ct); }
+                catch (Exception ex) when (status < 500 && ex is HttpRequestException or IOException or OperationCanceledException)
+                {
+                    if (managed && (attempt > 1 || status is 400 or 408)) throw Pending();
+                    throw CdsRequestFailed(response, string.Empty);
+                }
+                if (status < 500 && !IsUnattributedCdsBadRequest(response, body))
+                {
+                    // A later 404, for example after a restart, cannot disprove earlier acceptance.
+                    if (managed && (attempt > 1 || status == 408)) throw Pending();
+                    throw CdsRequestFailed(response, body);
+                }
+                if (attempt < 3)
+                    await Task.Delay(TimeSpan.FromMilliseconds(100 * attempt), ct);
             }
-            catch (Exception ex) when (
-                ex is HttpRequestException or IOException or OperationCanceledException)
+            catch (Exception ex) when (ex is HttpRequestException or IOException or OperationCanceledException)
             {
-                if (attempt == 2) throw new CdsMessageDispatchUncertainException();
+                if (attempt >= 3 || ct.IsCancellationRequested) break;
+                try { await Task.Delay(TimeSpan.FromMilliseconds(100 * attempt), ct); }
+                catch (OperationCanceledException) { break; }
             }
-
-            await Task.Delay(TimeSpan.FromMilliseconds(100 * (attempt + 1)), CancellationToken.None);
         }
-
-        throw new CdsMessageDispatchUncertainException();
+        throw Pending();
     }
 
     internal static async Task<CdsCreateSessionResponse> ProcessCdsCreateResponseAsync(
@@ -3199,9 +3240,10 @@ public class InfraAgentSessionService : IInfraAgentSessionService
         var uncertainStatus = response.IsSuccessStatusCode || (int)response.StatusCode >= 500
             || (int)response.StatusCode == StatusCodes.Status408RequestTimeout;
         CdsCreateSessionResponse createResponse;
+        bool? canReplace = null;
         try
         {
-            var text = await response.Content.ReadAsStringAsync(recoveryCts.Token);
+            var text = await CdsWorkspaceAudit.ReadAsync(response, recoveryCts.Token);
             if (IsUnattributedCdsBadRequest(response, text))
             {
                 createResponse = new CdsCreateSessionResponse(null, "CDS 创建会话未返回可归因的 HTTP 400");
@@ -3248,21 +3290,25 @@ public class InfraAgentSessionService : IInfraAgentSessionService
                 throw new InfraAgentSessionException(InfraAgentSessionErrorCodes.CdsRequestFailed,
                     "CDS 会话恢复查询返回了无法识别的状态", StatusCodes.Status502BadGateway);
             var succeeded = disposition == CdsCreateReplayDisposition.Ready;
+            string? replayCode = null;
+            if (!succeeded)
+                (replayCode, canReplace) = ClassifyFailedReservation(recovered.Value);
             createResponse = new CdsCreateSessionResponse(recovered,
-                succeeded ? null : ReadCdsCreateFailureMessage(recovered.Value), succeeded);
+                succeeded ? null : ReadCdsCreateFailureMessage(recovered.Value), succeeded, replayCode);
         }
         EnsureCdsCreateResponseHasIdentity(createResponse, (int)response.StatusCode);
 
         // Once CDS has returned a remote resource identity, persistence is recovery work rather
         // than request work. Complete it under an independent bounded token before surfacing a
         // non-success response, so caller cancellation cannot orphan the remote session.
-        await persistAsync(createResponse, recoveryCts.Token);
+        await RunCdsRecoveryAsync(writeCt => persistAsync(createResponse, writeCt));
         if (!(createResponse.Succeeded ?? response.IsSuccessStatusCode))
         {
             throw new InfraAgentSessionException(
                 InfraAgentSessionErrorCodes.CdsRequestFailed,
                 createResponse.ErrorMessage ?? "CDS 创建会话失败，远端资源清理待重试",
-                StatusCodes.Status502BadGateway, (int)response.StatusCode, createResponse.ErrorCode);
+                StatusCodes.Status502BadGateway, canReplace.HasValue ? null : (int)response.StatusCode,
+                createResponse.ErrorCode) { CanReplaceFailedReservation = canReplace };
         }
         return createResponse;
     }
@@ -3287,6 +3333,27 @@ public class InfraAgentSessionService : IInfraAgentSessionService
                 "CDS 创建会话失败，未返回可追踪的远端会话",
                 StatusCodes.Status502BadGateway);
         }
+    }
+
+    internal static (string? Code, bool CanReplace) ClassifyFailedReservation(JsonElement item)
+    {
+        // A restart closes this reservation permanently. Only a fresh managed workspace can
+        // resume a pre-dispatch task, after both the reclaim and the owned stop are confirmed.
+        foreach (var field in new[] { "recoveryError", "creationFailure", "error" })
+        {
+            if (!item.TryGetProperty(field, out var error) || error.ValueKind != JsonValueKind.Object) continue;
+            var code = SafeCdsErrorCode(GetString(error, "code"));
+            var reclaimed = item.TryGetProperty("resourceCleanupPending", out var cleanup)
+                && cleanup.ValueKind == JsonValueKind.False;
+            var retryable = field == "recoveryError"
+                ? code == "agent_session_interrupted_by_cds_restart"
+                : field == "creationFailure"
+                    && error.TryGetProperty("retryable", out var retry) && retry.ValueKind == JsonValueKind.True
+                    && code is "workspace_start_failed" or "workspace_container_start_failed" or "workspace_container_address_failed"
+                        or "workspace_network_create_failed" or "workspace_volume_create_failed" or "workspace_runtime_unavailable";
+            return (code, reclaimed && retryable && GetString(item, "status") == "failed");
+        }
+        return (null, false);
     }
 
     private static string ReadCdsCreateFailureMessage(JsonElement item)
@@ -3500,12 +3567,6 @@ public class InfraAgentSessionService : IInfraAgentSessionService
             Fragment = string.Empty
         };
         return builder.Uri.GetLeftPart(UriPartial.Path);
-    }
-
-    private static async Task<JsonElement> ReadCdsItemAsync(HttpResponseMessage response, CancellationToken ct)
-    {
-        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
-        return doc.RootElement.GetProperty("item").Clone();
     }
 
     private async Task TryImportCdsStreamEventsAsync(InfraAgentSession session, CancellationToken ct)

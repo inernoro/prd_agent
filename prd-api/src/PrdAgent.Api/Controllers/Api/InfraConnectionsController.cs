@@ -4,6 +4,8 @@ using Microsoft.AspNetCore.Mvc;
 using PrdAgent.Api.Extensions;
 using PrdAgent.Core.Interfaces;
 using PrdAgent.Core.Models;
+using PrdAgent.Core.Security;
+using PrdAgent.Infrastructure.Database;
 
 namespace PrdAgent.Api.Controllers.Api;
 
@@ -22,9 +24,22 @@ public class InfraConnectionsController : ControllerBase
 {
     private readonly IInfraConnectionService _service;
 
-    public InfraConnectionsController(IInfraConnectionService service)
+    private readonly MongoDbContext _db;
+    private readonly IAdminPermissionService _permissions;
+
+    public InfraConnectionsController(IInfraConnectionService service, MongoDbContext db, IAdminPermissionService permissions)
     {
         _service = service;
+        _db = db;
+        _permissions = permissions;
+    }
+
+    internal async Task<bool> CanManagePreviewAsync(CancellationToken ct)
+    {
+        if (_db.PreviewBinding == null) return true;
+        var permissions = await _permissions.GetEffectivePermissionsAsync(this.GetRequiredUserId(),
+            User.FindFirst("isRoot")?.Value == "1", ct);
+        return permissions.Contains(AdminPermissionCatalog.SettingsWrite) || permissions.Contains(AdminPermissionCatalog.Super);
     }
 
     public class PasteRequest
@@ -58,6 +73,7 @@ public class InfraConnectionsController : ControllerBase
                 "剪贴板内容为空"));
         }
 
+        if (!await CanManagePreviewAsync(ct)) return Forbid();
         var userId = this.GetRequiredUserId();
         try
         {
@@ -86,6 +102,7 @@ public class InfraConnectionsController : ControllerBase
                 "CDS 地址不能为空"));
         }
 
+        if (!await CanManagePreviewAsync(ct)) return Forbid();
         var userId = this.GetRequiredUserId();
         try
         {
@@ -119,6 +136,7 @@ public class InfraConnectionsController : ControllerBase
                 "授权参数不完整"));
         }
 
+        if (!await CanManagePreviewAsync(ct)) return Forbid();
         var userId = this.GetRequiredUserId();
         try
         {
@@ -155,6 +173,7 @@ public class InfraConnectionsController : ControllerBase
     [HttpDelete("{id}")]
     public async Task<IActionResult> Delete(string id, CancellationToken ct)
     {
+        if (!await CanManagePreviewAsync(ct)) return Forbid();
         var deleted = await _service.DeleteAsync(id, ct);
         if (!deleted)
         {
@@ -172,6 +191,7 @@ public class InfraConnectionsController : ControllerBase
     [HttpPost("{id}/probe")]
     public async Task<IActionResult> Probe(string id, CancellationToken ct)
     {
+        if (!await CanManagePreviewAsync(ct)) return Forbid();
         var view = await _service.ProbeAsync(id, ct);
         if (view == null)
         {

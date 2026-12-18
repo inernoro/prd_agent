@@ -7,6 +7,49 @@ namespace PrdAgent.Tests;
 
 public sealed class InfraAgentSessionCreateRecoveryTests
 {
+    [Fact]
+    public async Task ConfirmedIdentityGetsANewBoundedWriteBudgetEvenIfLookupUsedItsDeadline()
+    {
+        using var response = new HttpResponseMessage(System.Net.HttpStatusCode.Accepted);
+        CancellationToken lookup = default;
+        CancellationToken write = default;
+        var result = await InfraAgentSessionService.ProcessCdsCreateResponseAsync(response,
+            (_, token) => { write = token; return Task.CompletedTask; },
+            recoverAsync: token =>
+            {
+                lookup = token;
+                return Task.FromResult<System.Text.Json.JsonElement?>(
+                    System.Text.Json.JsonSerializer.SerializeToElement(new { id = "confirmed", status = "running" }));
+            });
+        Assert.True(result.Succeeded);
+        Assert.True(write.CanBeCanceled);
+        Assert.NotEqual(lookup, write);
+    }
+
+    [Fact]
+    public void AResponseHasEvidenceWithoutEchoingDocumentsOrCredentials()
+    {
+        var call = new CdsWorkspaceAudit.Call(new InfraAgentSession(), "create");
+        using var bad = new HttpResponseMessage(System.Net.HttpStatusCode.BadRequest);
+        var unconfirmed = CdsWorkspaceAudit.Describe(bad, "<html>private text</html>", null, call, out var code);
+        Assert.Null(code);
+        Assert.Contains("\"unconfirmed400\":true", unconfirmed);
+        Assert.Contains("markup", unconfirmed);
+        Assert.DoesNotContain("private", unconfirmed);
+        bad.Headers.Add("X-CDS-Request-Id", "acc43114");
+        const string body = """{"error":{"code":"workspace_transfer_invalid","message":"private text"},"item":{"id":"  "},"key":"credential"}""";
+        var upstream = CdsWorkspaceAudit.Describe(bad, body, null, call, out code);
+        Assert.Equal("workspace_transfer_invalid", code);
+        Assert.Contains("acc43114", upstream);
+        Assert.Contains("whitespace", upstream);
+        Assert.Contains("\"unconfirmed400\":false", upstream);
+        Assert.DoesNotContain("private", upstream);
+        Assert.DoesNotContain("credential", upstream);
+        var none = CdsWorkspaceAudit.Describe(null, null, new IOException("private"), call, out _);
+        Assert.Contains("\"responseReceived\":false", none);
+        Assert.DoesNotContain("private", none);
+    }
+
     [Theory]
     [InlineData("")]
     [InlineData("<html>Bad Request</html>")]
@@ -146,6 +189,115 @@ public sealed class InfraAgentSessionCreateRecoveryTests
         Assert.True(result.Succeeded);
     }
 
+    private static InfraAgentSession ManagedSession() => new()
+    {
+        Id = "map-turn", Runtime = InfraAgentRuntimes.OpenDesign, WorkloadKind = InfraAgentWorkloadKinds.DesignArtifact
+    };
+
+    [Theory]
+    [InlineData("""{"item":null,"accepted":true}""")]
+    [InlineData("""{"item":[],"accepted":true}""")]
+    [InlineData("""{"item":{"id":"other","status":"running"},"accepted":true}""")]
+    [InlineData("""{"item":{"id":"cds-turn"},"accepted":true}""")]
+    [InlineData("""{"item":{"id":"cds-turn","status":"running"}}""")]
+    [InlineData("{")]
+    public async Task UnusableManagedAcknowledgementOnlyReconcilesTheOriginalTurn(string text)
+    {
+        var sends = 0;
+        var pending = await Assert.ThrowsAsync<InfraAgentDispatchPendingException>(() =>
+            InfraAgentSessionService.ConfirmCdsMessageAsync(ManagedSession(), "cds-turn", "msg",
+                (_, _) =>
+                {
+                    sends++;
+                    return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.Accepted)
+                        { Content = new StringContent(text) });
+                }));
+        Assert.Equal(1, sends);
+        Assert.Equal("map-turn", pending.SessionId);
+        Assert.Equal("cds-turn", pending.CdsSessionId);
+        Assert.Equal("msg", pending.MessageId);
+    }
+
+    [Fact]
+    public async Task ManagedMessageBodyUsesTheDispatchDeadlineAndDoesNotResend()
+    {
+        var sends = 0;
+        var content = new StalledDispatchContent();
+        CancellationToken dispatch = default;
+        await Assert.ThrowsAsync<InfraAgentDispatchPendingException>(() =>
+            InfraAgentSessionService.ConfirmCdsMessageAsync(ManagedSession(), "cds-turn", "msg", (_, ct) =>
+            {
+                dispatch = ct;
+                sends++;
+                return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.Accepted) { Content = content });
+            }, TimeSpan.FromMilliseconds(100)));
+        // Observe the actual cancellation. A second wall timer races the xUnit scheduler under load.
+        Assert.Equal(dispatch, content.ReadToken);
+        Assert.True(dispatch.IsCancellationRequested);
+        Assert.Equal(1, sends);
+    }
+
+    private sealed class StalledDispatchContent : HttpContent
+    {
+        protected override Task SerializeToStreamAsync(Stream stream, System.Net.TransportContext? context)
+            => throw new InvalidOperationException("The read must be cancellable");
+        protected override Task SerializeToStreamAsync(Stream stream, System.Net.TransportContext? context,
+            CancellationToken ct)
+        {
+            Assert.True(ct.CanBeCanceled);
+            ReadToken = ct;
+            return Task.Delay(Timeout.Infinite, ct);
+        }
+        public CancellationToken ReadToken { get; private set; }
+        protected override bool TryComputeLength(out long length) { length = 0; return false; }
+    }
+
+    [Theory]
+    [InlineData(400)]
+    [InlineData(502)]
+    public async Task EarlierUncertainMessageCannotBeErasedByLaterMissingSession(int status)
+    {
+        var calls = 0;
+        await Assert.ThrowsAsync<InfraAgentDispatchPendingException>(() =>
+            InfraAgentSessionService.ConfirmCdsMessageAsync(ManagedSession(), "cds-turn", "msg", (attempt, _) =>
+            {
+                calls++;
+                return Task.FromResult(attempt == 1
+                    ? new HttpResponseMessage((System.Net.HttpStatusCode)status) { Content = new StringContent("") }
+                    : new HttpResponseMessage(System.Net.HttpStatusCode.NotFound)
+                        { Content = new StringContent("""{"error":{"code":"session_not_found"}}""") });
+            }));
+        Assert.Equal(2, calls);
+    }
+
+    [Theory]
+    [InlineData(403, """{"error":{"code":"workspace_origin_rejected"}}""", "workspace_origin_rejected")]
+    [InlineData(202, """{"item":{"id":"cds-turn","status":"failed"},"accepted":false,"error":{"code":"runtime_unavailable"}}""", "runtime_unavailable")]
+    public async Task ExplicitDispatchRejectionDoesNotRetry(int status, string body, string code)
+    {
+        var sends = 0;
+        var error = await Assert.ThrowsAsync<InfraAgentSessionException>(() =>
+            InfraAgentSessionService.ConfirmCdsMessageAsync(ManagedSession(), "cds-turn", "msg", (_, _) =>
+            {
+                sends++;
+                return Task.FromResult(new HttpResponseMessage((System.Net.HttpStatusCode)status)
+                    { Content = new StringContent(body) });
+            }));
+        Assert.Equal(1, sends);
+        Assert.Equal(code, error.UpstreamCode);
+    }
+
+    [Fact]
+    public async Task ManagedAcknowledgementForSameSessionCanBeReplayedByCds()
+    {
+        var item = await InfraAgentSessionService.ConfirmCdsMessageAsync(ManagedSession(), "cds-turn", "msg",
+            (_, _) => Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.Accepted)
+            {
+                Content = new StringContent("""{"item":{"id":"cds-turn","status":"running"},"accepted":true,"replayed":true}""")
+            }));
+        Assert.Equal("cds-turn", item.GetProperty("id").GetString());
+    }
+
     private sealed class FailingCreateContent(string failure) : HttpContent
     {
         protected override Task SerializeToStreamAsync(Stream stream, System.Net.TransportContext? context)
@@ -269,6 +421,72 @@ public sealed class InfraAgentSessionCreateRecoveryTests
         };
         if (requestId != null) response.Headers.Add("X-CDS-Request-Id", requestId);
         Assert.Equal(expected, InfraAgentSessionService.IsUnattributedCdsBadRequest(response, body));
+    }
+
+    [Theory]
+    [InlineData(400, "recoveryError", "agent_session_interrupted_by_cds_restart")]
+    [InlineData(202, "creationFailure", "workspace_origin_rejected")]
+    [InlineData(503, "creationFailure", "workspace_start_failed")]
+    public async Task ReservationFailureCarriesItsOwnCodeNotTheEarlierResponseStatus(
+        int initialStatus, string errorField, string code)
+    {
+        using var response = new HttpResponseMessage((System.Net.HttpStatusCode)initialStatus)
+        {
+            Content = new StringContent(initialStatus == 202 ? """{"item":{"status":"creating"}}""" : "")
+        };
+        var replay = System.Text.Json.JsonSerializer.SerializeToElement(new Dictionary<string, object>
+        {
+            ["id"] = "cds-test", ["status"] = "failed", ["resourceCleanupPending"] = false,
+            [errorField] = new { code, message = "中断 token=private-value", retryable = initialStatus == 503 }
+        });
+        var writes = 0;
+        var failure = await Assert.ThrowsAnyAsync<InfraAgentSessionException>(() =>
+            InfraAgentSessionService.ProcessCdsCreateResponseAsync(response,
+                (item, _) =>
+                {
+                    writes++;
+                    Assert.False(item.Succeeded);
+                    Assert.Equal("cds-test", item.Item!.Value.GetProperty("id").GetString());
+                    return Task.CompletedTask;
+                },
+                recoverAsync: _ => Task.FromResult<System.Text.Json.JsonElement?>(replay)));
+        Assert.Equal(1, writes);
+        Assert.Equal(code, failure.UpstreamCode);
+        Assert.Equal(initialStatus != 202, failure.CanReplaceFailedReservation);
+        Assert.Null(failure.UpstreamStatus);
+        Assert.DoesNotContain("private-value", failure.Message);
+    }
+
+    [Theory]
+    [InlineData("failed", false, "agent_session_interrupted_by_cds_restart", true)]
+    [InlineData("failed", true, "agent_session_interrupted_by_cds_restart", false)]
+    [InlineData("stopped", false, "agent_session_interrupted_by_cds_restart", false)]
+    [InlineData("failed", false, "workspace_cleanup_failed", false)]
+    [InlineData("failed", false, "workspace_origin_rejected", false)]
+    [InlineData("failed", false, "token=private-value", false)]
+    public void OnlyReclaimedInterruptedReservationAllowsAReplacement(
+        string status, bool cleanupPending, string code, bool mayReplace)
+    {
+        var item = System.Text.Json.JsonSerializer.SerializeToElement(new
+        {
+            status, resourceCleanupPending = cleanupPending, recoveryError = new { code, retryable = false }
+        });
+        var result = InfraAgentSessionService.ClassifyFailedReservation(item);
+        Assert.Equal(mayReplace, result.CanReplace);
+        Assert.Equal(code.Contains('=') ? null : code, result.Code);
+    }
+
+    [Theory]
+    [InlineData(InfraAgentRuntimes.OpenDesign, InfraAgentWorkloadKinds.DesignArtifact, false)]
+    [InlineData(InfraAgentRuntimes.OpenDesign, InfraAgentWorkloadKinds.General, false)]
+    [InlineData(InfraAgentRuntimes.ClaudeSdk, InfraAgentWorkloadKinds.DesignArtifact, false)]
+    [InlineData(InfraAgentRuntimes.ClaudeSdk, InfraAgentWorkloadKinds.General, true)]
+    public void MissingRemoteSessionNeverRestartsManagedLaunchWithoutWorkspace(
+        string runtime, string workloadKind, bool canUseDefaultStart)
+    {
+        var session = new InfraAgentSession { Runtime = runtime, WorkloadKind = workloadKind };
+        var lost = new InfraAgentSessionException(InfraAgentSessionErrorCodes.CdsRequestFailed, "[session_not_found]", 502, 404);
+        Assert.Equal(canUseDefaultStart, InfraAgentSessionService.CanRecreateForDispatch(session, lost));
     }
 
     [Fact]

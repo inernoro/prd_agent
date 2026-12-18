@@ -444,6 +444,8 @@ public static class DataSyncScope
         ["infra_agent_messages"] = "运行时会话/缓存/派生数据：跨实例没有意义，重新跑一次即可",
         ["infra_agent_runtime_profiles"] = "运行时会话/缓存/派生数据：跨实例没有意义，重新跑一次即可",
         ["infra_agent_sessions"] = "运行时会话/缓存/派生数据：跨实例没有意义，重新跑一次即可",
+        ["infra_preview_connections"] = "预览工作区临时授权只属于该预览，严禁跨站点复制凭据",
+        ["infra_preview_agent_sessions"] = "预览工作区会话与清理租约只对原站点有效",
         ["infra_connections"] = "凭据/票据/分享令牌：跨实例复制等于复制访问权",
         ["invitecodes"] = "凭据/票据/分享令牌：跨实例复制等于复制访问权",
         ["llmrequestlogs"] = "日志与埋点：量大且只对源站有意义",

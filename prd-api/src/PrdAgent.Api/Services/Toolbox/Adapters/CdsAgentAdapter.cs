@@ -87,7 +87,7 @@ public class CdsAgentAdapter : IAgentAdapter
         try
         {
             connection = await _db.InfraConnections
-                .Find(x => x.Partner == "cds"
+                .Find(x => x.Partner == "cds" && x.PreviewMapId == null
                     && (x.Status == "active"
                         || (x.LastProbeOk == true
                             && x.LongTokenExpiresAt > DateTime.UtcNow)))

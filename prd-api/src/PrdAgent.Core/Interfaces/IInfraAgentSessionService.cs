@@ -543,6 +543,18 @@ public static class InfraAgentSessionErrorCodes
     public const string ManualTakeoverRequired = "manual_takeover_required";
 }
 
+/// <summary>A message was sent, but the acknowledgement could not be read. Follow this turn only.</summary>
+public sealed class InfraAgentDispatchPendingException(string sessionId, string cdsSessionId, string messageId)
+    : InfraAgentSessionException(
+        InfraAgentSessionErrorCodes.MessageDispatchPending,
+        "正在按原消息标识向 CDS 确认接收情况，请勿重复提交",
+        503)
+{
+    public string SessionId { get; } = sessionId;
+    public string CdsSessionId { get; } = cdsSessionId;
+    public string MessageId { get; } = messageId;
+}
+
 public class InfraAgentSessionException : Exception
 {
     public string ErrorCode { get; }
@@ -558,6 +570,10 @@ public class InfraAgentSessionException : Exception
     /// </summary>
     public int? UpstreamStatus { get; }
     public string? UpstreamCode { get; }
+
+    // A durable replay describes the reservation, not the HTTP response that caused the lookup.
+    // Do not infer retryability from that earlier transport status.
+    public bool? CanReplaceFailedReservation { get; init; }
 
     public InfraAgentSessionException(
         string errorCode,

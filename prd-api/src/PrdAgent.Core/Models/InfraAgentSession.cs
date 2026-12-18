@@ -8,6 +8,9 @@ public class InfraAgentSession
 {
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
 
+    /// <summary>预览工作区的稳定所有者。普通连接沿用未限定的会话集合。</summary>
+    public string? PreviewMapId { get; set; }
+
     public string UserId { get; set; } = string.Empty;
 
     public string ConnectionId { get; set; } = string.Empty;
