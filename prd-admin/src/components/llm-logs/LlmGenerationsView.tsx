@@ -1,3 +1,5 @@
+import { DurationRuler } from './DurationRuler';
+import { filterDuration } from './durationScale';
 // OpenRouter 风格大模型日志页主体：顶部柱状图 + 时间范围 + 4 子 tab + 表格 + 详情抽屉。
 // 自包含（自己拉数据），挂在「大模型日志」tab 下。视觉走本系统 token，数据缺失项「—」。
 
@@ -45,6 +47,8 @@ export function LlmGenerationsView() {
 
   // generations / upstream 共用列表数据
   const [rows, setRows] = useState<LlmRequestLogListItem[]>([]);
+  const [minimum, setMinimum] = useState(0);
+  const visibleRows = filterDuration(rows, minimum);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(false);
@@ -170,6 +174,7 @@ export function LlmGenerationsView() {
           </span>
         );
       }
+      case 'latency': return <span className="text-xs tabular-nums text-token-secondary">{fmtMs(it.durationMs)}</span>;
       case 'model': {
         const proto = getProtocolMeta(it.protocol);
         return <span className="inline-flex items-center gap-1 min-w-0"><span className="truncate text-[11px] font-medium" style={{ color: 'var(--text-primary)' }} title={it.model}>{it.model || DASH}</span>{proto ? <Chip label={proto.label} color={proto.color} bg={proto.bg} /> : null}</span>;
@@ -251,7 +256,7 @@ export function LlmGenerationsView() {
                 style={{ gridTemplateColumns: gridCols, borderBottom: '1px solid var(--border-faint)' }}
               >
                 {columns.map((c) => (
-                  <div key={c.key} className={`min-w-0 ${c.align === 'right' ? 'text-right' : c.align === 'center' ? 'text-center' : ''}`}>
+                  <div key={c.key} className={`min-w-0 truncate ${c.align === 'right' ? 'text-right' : c.align === 'center' ? 'text-center' : ''}`}>
                     {render(c, t)}
                   </div>
                 ))}
@@ -324,13 +329,14 @@ export function LlmGenerationsView() {
           <div className="flex flex-col gap-3 px-4 pb-4">
             {filters}
             <div className="flex justify-between gap-3">
-              <Button variant="ghost" onClick={() => { if (showRequestFilters) { setFilterModel(''); setFilterStatus(''); } setPresetKey('30d'); setSessPage(1); }}>重置</Button>
+              <Button variant="ghost" onClick={() => { if (showRequestFilters) { setFilterModel(''); setFilterStatus(''); setMinimum(0); } setPresetKey('30d'); setSessPage(1); }}>重置</Button>
               <Button variant="primary" onClick={() => setFiltersOpen(false)}>查看结果</Button>
             </div>
           </div>
         </MobileBottomSheet>
+        {showRequestFilters && <DurationRuler compact rows={rows} minimum={minimum} onChange={setMinimum} />}
         {busy ? <MapSectionLoader text="正在加载日志…" /> : (
-          <MobileLogList view={subtab} rows={rows} sessions={sessions} apps={appRows} onOpen={setSelectedId} />
+          <MobileLogList view={subtab} rows={visibleRows} sessions={sessions} apps={appRows} onOpen={setSelectedId} />
         )}
         {subtab === 'sessions' ? <Pager p={sessPage} setP={setSessPage} tot={sessTotal} busy={busy} />
           : subtab !== 'apps' && <Pager p={page} setP={setPage} tot={total} busy={busy} />}
@@ -353,13 +359,13 @@ export function LlmGenerationsView() {
         </>}
       />
 
-      {/* 手机上只看列表，不画统计图 */}
-      {!isMobile && (
-        <div className="shrink-0">
+      <div className="flex shrink-0 items-center gap-5">
+        <div className="min-w-0 flex-1">
           <div className="px-1 text-[12px] text-token-muted">这段时间共 {totalReq} 次调用</div>
           <EChart option={chartOption as EChartsOption} height={120} />
         </div>
-      )}
+        {showRequestFilters && <DurationRuler rows={rows} minimum={minimum} onChange={setMinimum} />}
+      </div>
 
       {/* 内容 */}
       <GlassCard padding="none" className="flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -367,7 +373,7 @@ export function LlmGenerationsView() {
           <>
             {loading && rows.length === 0 ? <MapSectionLoader text="正在加载…" /> : (
               <Table
-                columns={GENERATIONS_COLUMNS} items={rows} rowKey={(it) => it.id} onRow={(it) => setSelectedId(it.id)}
+                columns={GENERATIONS_COLUMNS} items={visibleRows} rowKey={(it) => it.id} onRow={(it) => setSelectedId(it.id)}
                 render={renderGenerationCell}
                 empty={<div className="py-16 text-center text-[12px]" style={{ color: 'var(--text-muted)' }}>该时间范围内暂无请求</div>}
               />
@@ -379,7 +385,7 @@ export function LlmGenerationsView() {
           <>
             {loading && rows.length === 0 ? <MapSectionLoader text="正在加载…" /> : (
               <Table
-                columns={UPSTREAM_COLUMNS} items={rows} rowKey={(it) => it.id} onRow={(it) => setSelectedId(it.id)}
+                columns={UPSTREAM_COLUMNS} items={visibleRows} rowKey={(it) => it.id} onRow={(it) => setSelectedId(it.id)}
                 render={renderUpstreamCell}
                 empty={<div className="py-16 text-center text-[12px]" style={{ color: 'var(--text-muted)' }}>该时间范围内暂无请求</div>}
               />

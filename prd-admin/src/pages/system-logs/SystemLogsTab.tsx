@@ -1,3 +1,5 @@
+import { DurationRuler } from '@/components/llm-logs/DurationRuler';
+import { filterDuration } from '@/components/llm-logs/durationScale';
 import LogArchivePanel from './LogArchivePanel';
 import { Badge } from '@/components/design/Badge';
 import { Button } from '@/components/design/Button';
@@ -337,9 +339,11 @@ export default function SystemLogsTab() {
     };
   }, [loadRunning]);
 
+  const [minimum, setMinimum] = useState(0);
+  const visibleItems = filterDuration(items, minimum);
   const mobileItems = isMobile ? [
     ...(!['completed', 'failed', 'timeout'].includes(qStatus) ? runningItems : []),
-    ...(qStatus !== 'running' ? items : []),
+    ...(qStatus !== 'running' ? visibleItems : []),
   ] : [];
 
   const inputStyle: React.CSSProperties = {
@@ -539,6 +543,7 @@ export default function SystemLogsTab() {
               variant="ghost"
               size="sm"
               onClick={() => {
+                setMinimum(0);
                 setQUserId('');
                 setQPath('');
                 setQRequestId('');
@@ -567,6 +572,11 @@ export default function SystemLogsTab() {
         </div>
       </GlassCard>}
 
+      {qStatus !== 'running' && (items.length > 0 || minimum > 0) && (
+        <div className="w-full max-w-[410px] shrink-0">
+          <DurationRuler compact rows={items} minimum={minimum} onChange={setMinimum} />
+        </div>
+      )}
       {isMobile ? (
         <div key={page} className="min-h-[240px] flex-1 divide-y divide-token-subtle overflow-y-auto">
           {loading && <div className="flex items-center justify-center gap-2 py-6 text-sm text-token-muted"><MapSpinner size={16} />加载中…</div>}
@@ -652,10 +662,10 @@ export default function SystemLogsTab() {
                 加载中…
               </div>
             )}
-            {!loading && items.length === 0 && (
+            {!loading && visibleItems.length === 0 && (
               <div className="text-sm" style={{ color: 'var(--text-muted)' }}>暂无数据</div>
             )}
-            {items.map((it) => (
+            {visibleItems.map((it) => (
               <button
                 key={it.id}
                 type="button"

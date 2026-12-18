@@ -1,3 +1,4 @@
+import './recording-deck.css';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
@@ -924,33 +925,14 @@ export function RecordAudioSheet({
       const barW = 7;
       const gap = 6;
       const maxBars = Math.floor(width / (barW + gap));
-      /*
-       * 稿面 v2-R3 / cap-A2 的波形是**两段**：左边蓝的是已录到的，右边灰的是还没走到的轨道。
-       * 此前把整条轨道都拿来铺已录数据（`slice(-maxBars)`），录满 8 秒之后右边那截灰的
-       * 就再也不会出现——整条恒定全蓝，读不出「录到哪了」。所以把笔尖钉在约 62% 处：
-       * 蓝的只铺到这里，右边始终留着灰的跑道。灰段不是数据（下面用一条确定的缓起伏画），
-       * 蓝段每一格都是真实峰值。
-       */
-      const headBars = Math.max(1, Math.round(maxBars * 0.66));
+      // 展开原文时保留原有的灰色轨道，磁带窗口用整段宽度显示实测峰值。
+      const headBars = liveTranscriptExpanded ? Math.max(1, Math.round(maxBars * 0.66)) : maxBars;
       const slice = levelsRef.current.slice(-headBars);
       const frozen = stateRef.current === 'paused';
       for (let i = 0; i < maxBars; i++) {
         const x = i * (barW + gap);
         const recorded = i < slice.length;
-        /*
-         * 两段必须读成同一条波形，只是换个颜色（判分连着四块都指到这处）：
-         *   已录段给一个下限——安静的那一格也是一根短柱，不是一个点，
-         *   否则整段退化成「稀疏长柱 + 一条虚线基线」，和右边的占位段不像同一件东西；
-         *   未录段是占位，用一条确定的缓起伏（不是数据，纯粹为了保持同一套律动）——
-         *   振幅要与已录段同一量级：压得太低就读成一条灰色纹理，而不是「同一条波形还没走到」
-         *   （R3 判分记的正是这条）。
-         */
-        const level = recorded
-          ? Math.max(0.22, slice[i])
-          // 逐格跳动而不是一条缓起伏：整段同高的话，即使振幅对了，它读起来仍是一片
-          // 均匀纹理，和左边高低起伏的已录段不像同一条波形（R3 判分连着两轮指到这处）。
-          // 值是确定的（同一格永远同一高度），只是形状上与真实峰值同一种律动。
-          : 0.34 + 0.56 * Math.abs((Math.sin(i * 12.9898) * 43758.5453) % 1);
+        const level = recorded ? Math.max(0.08, slice[i]) : 0.06;
         const h = Math.max(4, level * height);
         g.fillStyle = recorded && !frozen ? activeColor : idleColor;
         g.fillRect(x, (height - h) / 2, barW, h);
@@ -958,7 +940,7 @@ export function RecordAudioSheet({
     };
     rafRef.current = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(rafRef.current);
-  }, [state]);
+  }, [state, liveTranscriptExpanded]);
 
   // ESC 取消（丢弃录音）
   useEffect(() => {
@@ -1277,68 +1259,30 @@ export function RecordAudioSheet({
         </div>
       ) : (
       <>
-      {/* 状态胶囊：稿面把它做成有底色的药丸，而不是一行裸文字——远看就知道现在在录还是停着 */}
-      {/*
-        稿面 cap-S1 的状态条是**一个白底描边容器**，里面「正在录音 12:34」同处一行、
-        下面跟着设备自检那句。此前拆成「裸胶囊 + 裸文本 + 大计时器」三段，
-        状态与时长脱了组（判分记的是「主副顺序反转、失去统一容器」）。
-        大计时器仍然保留——那是稿面 v2-R1/R2 这一屏的主角，两稿各要一样，都给。
-      */}
-      <div
-        className="mx-auto flex w-full max-w-[360px] flex-col items-center gap-1.5 rounded-xl px-4 py-3"
-        style={{ background: 'var(--bg-card)', border: '1px solid var(--border-faint)' }}
-      >
-      {/*
-        状态胶囊的文案是给人看的（「正在录音 00:12」「已暂停 00:12」），会跟稿面一起改；
-        自动化只认 data-state。稳定冒烟 REC-001/002/006 此前按「录音中」的字面匹配，
-        文案一改就全线找不到元素，和权限问题混在一起报成「录制状态未出现」。
-      */}
-      <div className="flex justify-center" data-testid="recording-state" data-state={state}>
-        {state === 'requesting' ? (
-          <span
-            className="inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 text-[13px] font-semibold"
-            style={{ background: 'var(--bg-elevated)', color: 'var(--text-muted)' }}>
-            <MapSpinner size={12} /> 正在请求麦克风权限…
-          </span>
-        ) : state === 'paused' ? (
-          <span
-            className="inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 text-[13px] font-semibold"
-            style={{ background: 'var(--semantic-warning-soft)', color: 'var(--semantic-warning-text)' }}>
-            <Pause size={13} /> 已暂停 {formatElapsed(elapsed)}
-          </span>
-        ) : (
-          <span
-            className="inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 text-[13px] font-semibold"
-            style={{ background: 'var(--semantic-danger-soft)', color: 'var(--semantic-danger)' }}>
-            <motion.span
-              className="h-2 w-2 rounded-full"
-              style={{ background: 'var(--semantic-danger)' }}
-              animate={{ opacity: [1, 0.25, 1] }}
-              transition={{ duration: 1.4, repeat: Infinity }}
-            />
-            正在录音 {formatElapsed(elapsed)}
-          </span>
-        )}
+      <div className="recording-deck" data-testid="recording-state" data-state={state}>
+        <div className="cassette" aria-hidden="true">
+          <div className="deckhead">
+            <i className={state === 'recording' ? 'on' : ''} />
+            <span>FIELD NOTES / A</span><span>60</span>
+          </div>
+          <div className="reels" data-testid="recording-waveform">
+            <i />
+            <canvas ref={canvasRef} width={468} height={128} />
+            <i />
+          </div>
+        </div>
+        <div className="tape-counter">
+          <time data-testid="recording-elapsed" aria-live="off">{formatElapsed(elapsed)}</time>
+          {state === 'requesting' ? <span><MapSpinner size={12} /> 请求麦克风权限</span>
+            : paused ? <span><Pause size={13} /> 已暂停</span>
+            : <span><Mic size={14} /> 正在录音</span>}
+        </div>
       </div>
-
-      {/*
-        设备自检（稿面 cap-S1 的副行）：录音时用户第二怕的事是「我以为在录，其实没收到声」。
-        结论来自这段录音真实的峰值电平，四档各说各的，不一律显示「麦克风正常」。
-      */}
       {state !== 'requesting' && (
         <p className="text-center text-[12px] text-token-muted" data-testid="recording-mic-health">
           {describeMicHealth(peakLevel, elapsed)}
         </p>
       )}
-      </div>
-
-      {/* 计时大字：这一屏唯一的主角，稿面给了近 60px */}
-      <p
-        data-testid="recording-elapsed"
-        className="text-center text-[56px] font-semibold leading-none tracking-tight tabular-nums"
-        style={{ color: state === 'paused' ? 'var(--text-muted)' : 'var(--text-primary)' }}>
-        {formatElapsed(elapsed)}
-      </p>
 
       {/* 三块凭据：已保护 / 本机存了多少 / 传了多少。数字全部来自真实计数，不是占位 */}
       <div className="flex flex-wrap items-center justify-center gap-2" data-testid="recording-guard-chips">
@@ -1419,24 +1363,11 @@ export function RecordAudioSheet({
         </div>
       )}
 
-      {/* 实时电平波形（产物感：屏幕上有持续变化的内容） */}
-      <div data-testid="recording-waveform" className="w-full">
-        <canvas
-          ref={canvasRef}
-          width={1040}
-          height={128}
-          className="w-full"
-          // 降级那一档卡里多压着占位骨架与末行安抚文案，波形按 64 摆的话它们分不到高度；
-          // 稿面 v2-R3 这一档的波形本来也比正常档矮一档。
-          style={{
-            height: liveTranscriptExpanded ? 26 : liveView === 'degraded' ? 46 : 64,
-            color: 'var(--accent-fg-info)',
-          }}
-        />
-        {state === 'paused' && !liveTranscriptExpanded && (
-          <p className="mt-2 text-center text-[12px] text-token-muted">波形已冻结 · 采集暂停中</p>
-        )}
-      </div>
+      {liveTranscriptExpanded && (
+        <div data-testid="recording-waveform">
+          <canvas ref={canvasRef} width={1040} height={128} className="h-[26px] w-full text-token-accent" />
+        </div>
+      )}
 
       {/* 实时原文卡 */}
       {/*

@@ -1,4 +1,14 @@
 :root {
+  /* 山野实物插画。磁带窗口固定深底，机壳和读数成对换色。 */
+  --tape-case: linear-gradient(145deg, #78817a, #484f4a);
+  --tape-counter: #fffcf1;
+  --tape-live: #ffcf9d;
+  --tape-face: linear-gradient(175deg, #4d564c, #23332f);
+  --tape-engraving: #f4e9ca;
+  --tape-well: #101a16;
+  --tape-signal: #f1bc76;
+  --ruler-bar: #98c6ab;
+  --ruler-error: #f59b65;
   /* 移动首页 · 山野手作 */
   --mh-bg: #191917;
   --mh-paper: #262623;
@@ -825,6 +835,11 @@
 }
 /* 浅色模式是全站 token 的唯一覆盖层。运行时只设置 data-theme，不写颜色。 */
 [data-theme="light"] {
+  --tape-case: linear-gradient(145deg, var(--bg-card), #c0bfb5);
+  --tape-counter: #26362f;
+  --tape-live: #893414;
+  --ruler-bar: var(--accent-primary);
+  --ruler-error: #cd5d32;
   /* 移动首页 · 山野手作 */
   --mh-bg: var(--bg-paper);
   --mh-paper: var(--bg-site-card);

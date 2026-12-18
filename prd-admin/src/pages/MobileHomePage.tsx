@@ -1,3 +1,4 @@
+import { DaylightSwitch } from '@/components/ui/DaylightSwitch';
 import { MobileToolShortcuts } from '@/components/mobile/MobileToolShortcuts';
 import { useContext, useImperativeHandle, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ArrowRight, ChevronRight, GraduationCap, Landmark, Moon, Share2, Sun } from 'lucide-react';
@@ -189,12 +190,12 @@ function Home({ userId }: { userId: string }) {
                 <ChevronRight size={16} />
               </button>
             ))}
-            <button type="button" className="mh-row" aria-label="切换外观"
-              onClick={(event) => transitionThemeMode({ mode: isDark ? 'light' : 'dark', pathname: window.location.pathname, origin: event, commit: setThemeMode })}>
+            <div className="mh-row">
               {isDark ? <Moon size={18} /> : <Sun size={18} />}
               <span className="mh-row-title flex-1">外观</span>
-              <span className="mh-row-meta">{isDark ? '深色' : '浅色'}</span>
-            </button>
+              <DaylightSwitch compact dark={isDark} onSelectMode={(mode, event) =>
+                transitionThemeMode({ mode, pathname: window.location.pathname, origin: event, commit: setThemeMode })} />
+            </div>
           </div>
         </Section>
       </div>
