@@ -26,6 +26,7 @@
 //   5. 稿件有人交接过控制权时，以 CDS 上的控制权为准，check 会带回 control 一句话状态：
 //      轮到自己收到 → act（先 cdscli design control-accept 再动手）；对方正在做或还没收到 → wait；可能停了 → human。
 //
+//   6. 主站换版时带回原轮和接手顺序。未指派时只提示补查，不按历史留言领取。
 // 状态存在工作区 .cds/watch/<稿件>.json（.cds 目录不进版本库）。
 // 退出码：0 正常（看 action）；2 参数错误；3 认领失败；4 读线程失败。
 import { spawnSync } from 'node:child_process';
@@ -69,10 +70,25 @@ export function controlTurn(control) {
 }
 
 /* 纯函数：给一条反馈、这一边的状态、我是谁，决定做什么 */
-export function decide({ feedback, side, state = {}, now = Date.now(), maxRounds = 3, mine = [], inbox, control }) {
+export function decide({ feedback, side, state = {}, now = Date.now(), maxRounds = 3, mine = [], inbox, control, continuation }) {
   const me = sides[side];
   const turnByControl = controlTurn(control);
-  if (turnByControl) return turnByControl;
+  const ctl = control?.control;
+  const { deployment, next, targetVersion, controlId } = continuation ?? {};
+  const live = { deployment, next, targetVersion, controlId };
+  if (turnByControl) {
+    if (!continuation) return turnByControl;
+    // A named handoff survives a deployment change. Its owner, role and thread must still match.
+    if (!ctl?.id || ctl.id !== controlId || ctl.feedbackId !== continuation.feedbackId ||
+        !feedback || feedback.id !== ctl.feedbackId || feedback.status === 'closed' || feedback.stage === 'done' ||
+        (control.mine && (
+          ctl.holder?.id !== continuation.actor?.id || kindOf(ctl.holder) !== side ||
+          kindOf(continuation.actor) !== side || continuation.action === 'check-role' ||
+          (control.state === 'waiting' && continuation.action !== 'receive')))) {
+      return { action: 'wait', reason: '指派与当前身份、角色或反馈不一致，请重新核对交接记录' };
+    }
+    return { ...turnByControl, ...live };
+  }
   if (!feedback) return { action: 'human', reason: '找不到这条反馈' };
   if (feedback.status === 'closed') return { action: 'stop', reason: '反馈已关闭' };
   if (claimAlive(state.claim, now)) return { action: 'busy', reason: `${state.claim.by ?? me}在做这一手，${new Date(state.claim.at).toISOString()} 开始，预计 ${Math.round(state.claim.expectMs / 60000)} 分钟` };
@@ -95,6 +111,9 @@ export function decide({ feedback, side, state = {}, now = Date.now(), maxRounds
     turn = next ? (next.who === me ? 'me' : 'other') : (fromMe ? 'other' : 'me');
     if (!next && !fromMe) said.unclear = '最后一条没写「下一手」：先读，确实没有要自己做的就 release --skip，不要回一条空话';
   }
+  if (continuation?.action === 'unassigned' && ['changed', 'unverified'].includes(deployment?.status)) {
+    return { action: 'wait', reason: next || '先核对当前部署与正式指派，保留原轮', ...live };
+  }
   if (turn === 'other') return { action: 'wait', reason: '轮到对方', said };
   if (state.handled === lastKey) return { action: 'wait', reason: '这一条已经处理过，等对方回复', said };
   if (rounds >= maxRounds) return { action: 'human', reason: `今天已经走了 ${rounds} 手，到上限 ${maxRounds}，留给人看`, said };
@@ -114,8 +133,13 @@ function cds(args) {
 function readControl(design) {
   const page = cds(['control', design]);
   const row = page.items?.find(item => item.designId === design);
-  if (!row) throw new Error('未读到该稿件的控制权');
-  return row;
+  const continuation = page.continuation;
+  if (!row || (continuation && (continuation.designId !== design || !page.actorId ||
+      continuation.actor?.id !== page.actorId || continuation.controlId !== row.control?.id))) {
+    console.error('交接回执不一致，请重新读取控制权');
+    process.exit(4);
+  }
+  return { control: row, continuation };
 }
 
 export function pickup({ design, feedback, side, expect, state = {}, now = Date.now() }, api) {
@@ -127,7 +151,7 @@ export function pickup({ design, feedback, side, expect, state = {}, now = Date.
   const page = peek();
   const row = page.items?.find(i => i.designId === design);
   const who = page.continuation, ctl = row?.control;
-  if (!page.projectId || !who || who.designId !== design || !page.actorId ||
+  if (!page.projectId || !row || !who || who.designId !== design || !page.actorId ||
       who.actor?.id !== page.actorId || kindOf(who.actor) !== side)
     return { action: 'hold', reason: '未核对项目和角色，保留原指派' };
   if (!ctl || !row.mine || ctl.holder.id !== page.actorId)
@@ -228,10 +252,12 @@ async function main() {
     const side = opt('side');
     if (!Object.hasOwn(sides, side)) { console.error('--side 只能是 design 或 impl'); process.exit(2); }
     const items = cds(['feedback', design]).items ?? [];
-    const wanted = opt('feedback') ?? state.feedback;
-    const feedback = wanted ? items.find(row => row.id === wanted || row.id.startsWith(wanted)) : undefined;
+    const live = readControl(design);
+    const wanted = opt('feedback') ?? live.control.control?.feedbackId ?? state.feedback;
+    const matches = wanted ? items.filter(row => row.id.startsWith(wanted)) : [];
+    const feedback = matches.find(row => row.id === wanted) ?? (matches.length === 1 ? matches[0] : undefined);
     const inbox = feedback && (feedback.stage || feedback.handler) ? (cds(['inbox']).items ?? []).map(row => row.feedbackId) : undefined;
-    const verdict = decide({ feedback, side, state, now, maxRounds: Number(opt('max-rounds') ?? 3), mine: state.mine ?? [], inbox, control: readControl(design) });
+    const verdict = decide({ feedback, side, state, now, maxRounds: Number(opt('max-rounds') ?? 3), mine: state.mine ?? [], inbox, ...live });
     save({ ...state, side, feedback: feedback?.id ?? wanted, checkedAt: new Date(now).toISOString(), last: verdict.action });
     print({ design, feedback: feedback?.id, ...verdict });
   } else if (command === 'claim') {
