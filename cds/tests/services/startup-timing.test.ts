@@ -99,3 +99,12 @@ it('交接时刻不可靠时仅略过跨进程时差，仍可接收请求', () =
     expect(log).not.toHaveBeenCalled();
   } finally { log.mockRestore(); }
 });
+
+it('延后登记的并行读取使用真实的耗时和结束时间', () => {
+  const end = performance.now() - 150;
+  const before = process.uptime() * 1000;
+  logStartupStage('mongo-cold-read-probe', end - 31, end);
+  const result = startupTimingSnapshot()['mongo-cold-read-probe'];
+  expect(result.durationMs).toBe(31);
+  expect(result.sinceProcessStartMs).toBeLessThanOrEqual(Math.max(0, before - 140));
+});
