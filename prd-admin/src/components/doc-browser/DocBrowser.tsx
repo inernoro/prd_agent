@@ -1315,7 +1315,7 @@ function ReaderColumnFrame({ fullscreen, children }: { fullscreen: boolean; chil
   return createPortal(
     // 100dvh：移动端浏览器工具栏收展时 100vh 会比可视视口高（底部被吃掉一条），
     // dvh 跟随动态视口；不支持 dvh 的浏览器忽略该声明，由 inset-0 兜底撑满。
-    <div className="fixed inset-0 z-[100] flex flex-col" style={{ height: '100dvh', background: 'var(--bg-base)' }}>
+    <div className="doc-reader-fullscreen fixed inset-0 z-[100] flex flex-col" style={{ height: '100dvh', background: 'var(--bg-base)' }}>
       {children}
     </div>,
     document.body,
