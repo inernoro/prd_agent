@@ -1,5 +1,5 @@
-import { filmAddress, preferredFilmAudio, readDirectFilm, type FilmGrant } from './directFilm';
-import { apiDownload, apiRequest, resolveApiUrl } from '@/services/real/apiClient';
+import { FilmDeliveryError, filmAddress, preferredFilmAudio, readDirectFilm, type FilmGrant } from './directFilm';
+import { ApiDownloadError, apiDownload, apiRequest, resolveApiUrl } from '@/services/real/apiClient';
 import { useAuthStore } from '@/stores/authStore';
 import { connectSse } from '@/lib/useSseStream';
 import { fail, type ApiResponse } from '@/types/api';
@@ -89,8 +89,10 @@ export function approveQuickCreationTrial(runId: string) {
 }
 
 async function loadQuickFilm(runId: string, codec: 'aac' | 'opus', player: boolean, signal?: AbortSignal) {
-  const request = () => apiDownload(`${base}/runs/${encodeURIComponent(runId)}/film-bundle?player=${player}&filmAudio=${codec}`, 'film-bundle');
+  const request = () => apiDownload(`${base}/runs/${encodeURIComponent(runId)}/film-bundle?player=${player}&filmAudio=${codec}`, 'film-bundle', false, false, signal);
+  signal?.throwIfAborted();
   const file = await request();
+  signal?.throwIfAborted();
   const mediaType = 'application/vnd.map.film+json';
   const type = file.contentType.split(';')[0];
   if (type === mediaType) {
@@ -133,26 +135,90 @@ export function queueCloudFilmExport(runId: string) {
   return apiRequest<CloudFilmExport>(`${base}/runs/${encodeURIComponent(runId)}/export`, { method: 'POST', body: {} });
 }
 
-export async function downloadCloudFilmExport(runId: string, title: string) {
+async function cloudFilmGrant(runId: string, signal?: AbortSignal) {
   const path = `${base}/runs/${encodeURIComponent(runId)}/export/file`;
-  const grant = await apiRequest<{ url: string | null }>(`${path}?delivery=direct`);
-  if (!grant.success) throw new Error('无法获取导出文件');
+  const grant = await apiRequest<{ url: string | null }>(`${path}?delivery=direct`, { signal, timeoutMs: 65_000 });
+  signal?.throwIfAborted();
+  if (!grant.success) throw new FilmDeliveryError('暂时无法获取下载授权，请重新打开作品后再试。');
+  return { path, url: grant.data.url === null ? null : filmAddress(grant.data.url) };
+}
+
+// 只有用户主动选择时才再次读取文件。浏览器的跨域下载事件无法告诉页面保存是否成功。
+export async function readCloudFilmFile(runId: string, signal: AbortSignal, progress: (percent: number) => void) {
+  signal.throwIfAborted();
+  const { url } = await cloudFilmGrant(runId, signal);
+  signal.throwIfAborted();
+  if (!url) throw new FilmDeliveryError('当前存储不支持这种下载方式，请使用原下载按钮。');
+
+  // MAP 授权与 COS 传输分别计时。开始直连后，只有连续 45 秒没有数据才中止。
+  const controller = new AbortController();
+  const cancel = () => controller.abort();
+  signal.addEventListener('abort', cancel, { once: true });
+  const idleMs = 45_000;
+  let timer = setTimeout(cancel, idleMs);
+  try {
+    const response = await fetch(url, {
+      signal: controller.signal, credentials: 'omit', redirect: 'error', cache: 'no-store', referrerPolicy: 'no-referrer',
+    });
+    if (response.status === 403) throw new FilmDeliveryError('下载链接已失效，请重新下载。');
+    const size = Number(response.headers.get('content-length'));
+    const invalid = new FilmDeliveryError('下载的影片不完整，请重试下载，无需重新导出。');
+    // 与服务器生成 MP4 时的对象大小限制一致。只接收完整文件，不把错误页或分段响应提供给用户。
+    if (response.status !== 200 || !response.body || response.headers.get('content-type')?.split(';')[0] !== 'video/mp4'
+      || !Number.isSafeInteger(size) || size < 32 || size > 384 * 1024 * 1024) throw invalid;
+    let received = 0;
+    const stream = response.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, sink) {
+        received += chunk.byteLength;
+        if (received > size) throw invalid;
+        clearTimeout(timer);
+        timer = setTimeout(cancel, idleMs);
+        progress(Math.floor(received * 100 / size));
+        sink.enqueue(chunk);
+      },
+    }));
+    const file = await new Response(stream, { headers: { 'Content-Type': 'video/mp4' } }).blob();
+    if (file.size !== size || await file.slice(4, 8).text() !== 'ftyp') throw invalid;
+    controller.signal.throwIfAborted();
+    return file;
+  } catch (error) {
+    signal.throwIfAborted();
+    if (controller.signal.aborted) throw new FilmDeliveryError('下载长时间没有进展，请检查网络后重试下载。');
+    // 仅丢弃未读完的响应，避免浏览器把已完成的传输标为取消。
+    controller.abort();
+    throw error;
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener('abort', cancel);
+  }
+}
+
+export async function downloadCloudFilmExport(runId: string, title: string, signal?: AbortSignal) {
+  const { path, url: signedUrl } = await cloudFilmGrant(runId, signal);
+  signal?.throwIfAborted();
   const link = document.createElement('a');
   link.download = `${title}.mp4`;
   link.rel = 'noreferrer';
   link.referrerPolicy = 'no-referrer';
-  if (grant.data.url) {
+  if (signedUrl) {
     // 签名包含 attachment 文件名，由浏览器直接保存，不在页面内缓存整部 MP4。
-    link.href = filmAddress(grant.data.url);
+    link.href = signedUrl;
     link.click();
-    return;
+    return true;
   }
-  const file = await apiDownload(path, link.download);
-  if (!file.contentType.startsWith('video/mp4')) throw new Error('导出文件还没就绪');
+  const file = await apiDownload(path, link.download, false, false, signal).catch((reason: unknown) => {
+    signal?.throwIfAborted();
+    throw new FilmDeliveryError(reason instanceof ApiDownloadError ? reason.message : '文件下载未完成，请稍后重新下载。');
+  });
+  signal?.throwIfAborted();
+  if (file.contentType.split(';')[0].trim().toLowerCase() !== 'video/mp4') {
+    throw new FilmDeliveryError('导出文件还没就绪，请稍后重新下载。');
+  }
   const url = URL.createObjectURL(file.blob);
   link.href = url;
   link.click();
   window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
+  return false;
 }
 
 export function createQuickCreationRun(input: CreateRunInput, filmComparison?: string, requestId?: string) {
