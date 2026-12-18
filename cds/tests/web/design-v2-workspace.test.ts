@@ -2909,6 +2909,55 @@ describe('工程规划与设计 V2 前端回归', () => {
     });
   }, 15_000);
 
+  it('设计库同时展示画板和稿件时，模块筛选不挤掉新建与发布入口', async () => {
+    const scope = { systemId: 'fixture-console', moduleId: 'settings' };
+    const data: DesignWorkspace = {
+      ...libraryWorkspace,
+      systems: [{ id: scope.systemId, name: '示例控制台', modules: [{ id: scope.moduleId, name: libraryFolder }] }],
+      designs: libraryWorkspace.designs.map(draft => ({ ...draft, scope })),
+      boards: [{ id: 'BRD-F00D', projectId, title: '入口方案', scope, author, visibility: 'team',
+        defaultLayout: 'row', deviceHint: '', frames: [], createdAt: at, updatedAt: at }],
+    };
+    const query = { system: scope.systemId, module: scope.moduleId };
+    const css = await layoutStyles(design('&' + new URLSearchParams(query), data),
+      [...draftHeaderStyles, 'web/src/pages/design-workspace/design-board.css', 'web/src/pages/design-workspace/design-skills.css']);
+    await withDesignBrowser(() => data, async page => {
+      await page.goto(browserDesignUrl(query));
+      await page.getByTestId('filter-kind-board').waitFor();
+      await applyFixtureStyles(page, css);
+      const bar = page.locator('.dw-library-bar');
+      const create = bar.getByTestId('open-new-board-btn');
+      const publish = bar.getByRole('button', { name: '发布稿件', exact: true });
+      for (const width of [320, 375, 1240, 1366, 1600, 1280]) {
+        await page.setViewportSize({ width, height: 812 });
+        const bounds = await bar.evaluate(header => {
+          const box = header.getBoundingClientRect();
+          const controls = Array.from(header.querySelectorAll('button, input, select, summary'));
+          return {
+            overflow: header.scrollWidth - header.clientWidth,
+            hidden: controls.filter(control => {
+              const rect = control.getBoundingClientRect();
+              return rect.left < box.left - 1 || rect.right > box.right + 1
+                || !control.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+            }).map(el => el.getAttribute('aria-label') || el.textContent),
+          };
+        });
+        expect(bounds, width + 'px 工具应完整可见且能点击').toEqual({ overflow: 0, hidden: [] });
+        if (width === 1600) {
+          expect(shareRow([(await bar.locator('h1').boundingBox())!, (await publish.boundingBox())!])).toBe(true);
+        }
+      }
+      await bar.getByRole('combobox', { name: '状态', exact: true }).selectOption('review');
+      await bar.getByRole('button', { name: /^清除/ }).waitFor();
+      await create.click();
+      await page.getByTestId('new-board-dialog').waitFor();
+      await page.keyboard.press('Escape');
+      await page.getByTestId('new-board-dialog').waitFor({ state: 'hidden' });
+      await publish.click();
+      await page.getByRole('dialog', { name: '发布设计稿件' }).waitFor();
+    }, { reducedMotion: 'reduce' });
+  }, 30_000);
+
   it('库页搜索、筛选和动作在同排时保持对齐', async () => {
     await withLayout(design('', libraryWorkspace), [...draftStyles, 'web/src/pages/design-workspace/design-skills.css'], async page => {
       await page.getByRole('combobox', { name: '状态', exact: true }).waitFor();

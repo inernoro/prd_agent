@@ -15,7 +15,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { resolveCdsCliPath } from './design-acceptance.mjs';
+import { verifiedReportId } from './design-acceptance.mjs';
 import { loadPlaywright } from './playwright-runtime.mjs';
 import { isConfiguredCdsTargetHost } from './report-view.mjs';
 const { chromium } = loadPlaywright();
@@ -445,58 +445,22 @@ try {
     }
   }
   if (code === 0) {
-    console.log('  结论：报告可正常打开，正文、截图和内部链接交互齐全（exit 0）');
     if (taskId) {
-      let reportId = explicitReportId;
-      if (!reportId) {
-        try {
-          reportId = new URL(url).searchParams.get('report') || '';
-        } catch {}
-      }
-      if (!reportId) {
-        console.error(`  [设计验收绑定失败] 传了 --task-id ${taskId} 但无法从 URL 解析 reportId，请补充 --report-id <id>`);
+      try {
+        const reportId = verifiedReportId(url, page.url(), explicitReportId);
+        const bridge = fileURLToPath(new URL('./design_acceptance_bridge.py', import.meta.url));
+        const pyBin = process.env.CDS_PYTHON || process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
+        const output = execFileSync(pyBin, [
+          bridge, '--task-id', taskId, '--report-id', reportId, '--cds-cli', explicitCdsCli,
+        ], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+        const { leaseAction, taskStatus } = JSON.parse(output);
+        console.log(`  设计验收绑定：task=${taskId} -> report=${reportId} (lease=${leaseAction}, status=${taskStatus})`);
+      } catch (err) {
+        console.error(`  [报告可打开，任务关联待核对] ${String(err?.stderr || err?.message || err).slice(0, 300)}`);
         code = 2;
-      } else {
-        try {
-          const cliPath = resolveCdsCliPath(explicitCdsCli);
-          const pyBin = process.platform === 'win32'
-            ? (process.env.CDS_PYTHON || process.env.PYTHON || 'python')
-            : (process.env.CDS_PYTHON || process.env.PYTHON || 'python3');
-          let leaseAction = 'completed';
-          let currentTaskStatus = '';
-          try {
-            const getRaw = execFileSync(pyBin, [cliPath, 'acceptance', 'get', taskId], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
-            const parsedTask = JSON.parse(getRaw || '{}');
-            const taskObj = parsedTask?.task || parsedTask?.data?.task || parsedTask || {};
-            currentTaskStatus = String(taskObj.status || '').trim().toLowerCase();
-          } catch {}
-          if (currentTaskStatus === 'completed' || currentTaskStatus === 'cancelled') {
-            leaseAction = `already-${currentTaskStatus}`;
-          } else {
-            try {
-              execFileSync(pyBin, [cliPath, 'acceptance', 'complete', taskId], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
-            } catch (completeErr) {
-              const msg = String(completeErr?.stderr || completeErr?.stdout || completeErr?.message || '');
-              if (msg.includes('questions_pending') || msg.includes('缺少') || msg.includes('task_not_running') || msg.includes('没有可用的领取票据')) {
-                try {
-                  execFileSync(pyBin, [cliPath, 'acceptance', 'release', taskId], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
-                  leaseAction = 'released';
-                } catch {
-                  leaseAction = 'skipped';
-                }
-              } else {
-                throw completeErr;
-              }
-            }
-          }
-          execFileSync(pyBin, [cliPath, 'acceptance', 'bind-report', taskId, '--report', reportId], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
-          console.log(`  设计验收绑定：task=${taskId} -> report=${reportId} (lease=${leaseAction})`);
-        } catch (bindErr) {
-          console.error(`  [设计验收绑定失败] ${String(bindErr?.stderr || bindErr?.stdout || bindErr?.message || bindErr).slice(0, 300)}`);
-          code = 2;
-        }
       }
     }
+    if (code === 0) console.log('  结论：报告可正常打开，正文、截图和内部链接交互齐全（exit 0）');
   } else {
     console.log('  结论：打不开、空白、截图缺失或内部链接不可用；已完成允许的重试，验收不算落地（exit 2）');
   }

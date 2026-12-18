@@ -85,8 +85,10 @@ def run_cds_cli_json(
         err_code = "cdscli_failed"
         if isinstance(parsed, dict):
             err_msg = str(parsed.get("error") or parsed.get("message") or "").strip()
-            if parsed.get("code"):
-                err_code = str(parsed["code"])
+            body = parsed.get("body")
+            code = parsed.get("code") or (body.get("error") if isinstance(body, dict) else None)
+            if isinstance(code, str) and code:
+                err_code = code
         detail = err_msg or stderr or stdout or f"exit {proc.returncode}"
         raise DesignAcceptanceError(err_code, f"cdscli {' '.join(args)} 失败：{detail}")
     if not isinstance(parsed, dict):
@@ -596,6 +598,7 @@ def resolve_task_context(
     expected_project: str = "",
     agent: str = "create-visual-test-to-kb",
     claim: bool = True,
+    require_unbound: bool = False,
 ) -> dict[str, Any]:
     """Resolve taskId (--task-id or --design + --run), check commit consistency, and claim lease."""
     tid = (task_id or "").strip()
@@ -657,8 +660,14 @@ def resolve_task_context(
 
     lease_claimed = False
     status = str(task.get("status") or "")
+    if require_unbound:
+        if status == "cancelled":
+            raise DesignAcceptanceError("task_cancelled", f"验收任务 {tid} 已取消，请核对当前轮次。")
+        existing = (task.get("report") or {}).get("id")
+        if existing:
+            raise DesignAcceptanceError("report_conflict", f"验收任务 {tid} 已绑定报告 {existing}，请复用这份报告。")
+    reused_existing = False
     if claim and status not in ("completed", "cancelled"):
-        reused_existing = False
         if status == "running":
             try:
                 hb_data = runner(["acceptance", "heartbeat", tid])
@@ -685,6 +694,7 @@ def resolve_task_context(
         "commit": locked_commit,
         "status": str(task.get("status") or ""),
         "leaseClaimed": lease_claimed,
+        "leaseReused": reused_existing,
         "task": task,
     }
 
@@ -799,33 +809,64 @@ def finalize_and_bind_task(
     has_lease: bool = True,
     release_on_pending: bool = True,
 ) -> dict[str, Any]:
-    """Complete or release task lease and bind archived CDS reportId to taskId."""
-    lease_action = "skipped"
-    if has_lease:
-        try:
-            runner(["acceptance", "complete", task_id])
-            lease_action = "completed"
-        except DesignAcceptanceError as exc:
-            msg = f"{exc.code} {exc.message}"
-            if release_on_pending and ("questions_pending" in msg or "缺少" in msg or "task_not_running" in msg):
-                try:
-                    runner(["acceptance", "release", task_id])
-                    lease_action = "released"
-                except DesignAcceptanceError as rel_exc:
-                    if "task_not_running" in f"{rel_exc.code} {rel_exc.message}" or "lease_invalid" in f"{rel_exc.code} {rel_exc.message}":
-                        lease_action = "already-released"
-                    else:
-                        raise
-            else:
-                raise
+    """Both archive modes bind the same verified HTML report before touching the lease."""
+    task = resolve_task_context(runner, task_id=task_id, claim=False)["task"]
+    status = task.get("status")
+    if status not in ("pending", "running", "completed"):
+        raise DesignAcceptanceError("task_unavailable", f"任务 {task_id} 已取消或状态不明，请核对当前轮次。")
+    existing = (task.get("report") or {}).get("id")
+    if existing and existing != report_id:
+        raise DesignAcceptanceError("report_conflict", f"任务 {task_id} 已绑定报告 {existing}，请保留原报告。")
 
+    # CDS checks the immutable project/task, commit, durable content and competing bindings.
+    # An incomplete standalone Markdown task is ineligible here and stays untouched.
     bound = runner(["acceptance", "bind-report", task_id, "--report", report_id])
-    task = (bound.get("task") if isinstance(bound, dict) else None) or {}
-    report = (bound.get("report") if isinstance(bound, dict) else None) or task.get("report") or {}
+    receipt = bound.get("task") if isinstance(bound, dict) else None
+    if (not isinstance(receipt, dict) or receipt.get("id") != task_id
+            or (receipt.get("report") or {}).get("id") != report_id
+            or (bound.get("report") or receipt["report"]).get("id") != report_id):
+        raise DesignAcceptanceError("receipt_mismatch", "无法确认任务与报告的绑定回执，请回读原任务后重试。")
+
+    action = "skipped"
+    before = status
+    status = receipt.get("status", status)
+    if has_lease and before == status == "running":
+        try:
+            result = runner(["acceptance", "complete", task_id])
+            action = "completed"
+        except DesignAcceptanceError as exc:
+            if not release_on_pending or exc.code != "questions_pending":
+                raise
+            result = runner(["acceptance", "release", task_id])
+            action = "released"
+        settled = result.get("task") if isinstance(result, dict) else None
+        if (not isinstance(settled, dict) or settled.get("id") != task_id
+                or settled.get("status") not in ("pending", "completed")):
+            raise DesignAcceptanceError("receipt_mismatch", "报告已关联，请回读原任务核对处理状态。")
+        status = settled["status"]
+        if action == "completed" and status == "pending":
+            action = "pending-review"
     return {
         "taskId": task_id,
         "reportId": report_id,
-        "leaseAction": lease_action,
-        "taskStatus": task.get("status"),
-        "report": report,
+        "leaseAction": action,
+        "taskStatus": status,
+        "report": receipt["report"],
     }
+
+
+if __name__ == "__main__":
+    import argparse
+
+    parser = argparse.ArgumentParser(description="开页核验后将原报告绑定到本轮设计验收任务")
+    parser.add_argument("--cds-cli", default="")
+    parser.add_argument("--task-id", required=True)
+    parser.add_argument("--report-id", required=True)
+    args = parser.parse_args()
+    try:
+        summary = finalize_and_bind_task(
+            lambda cmd: run_cds_cli_json(cmd, cds_cli=args.cds_cli), args.task_id, args.report_id,
+        )
+    except DesignAcceptanceError as error:
+        sys.exit(f"{error.code} {error.message[:240]}")
+    print(json.dumps(summary, ensure_ascii=False))

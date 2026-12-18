@@ -79,7 +79,9 @@ public class OfficialSkillCatalogTests
 
         Assert.NotNull(entry);
         Assert.Equal("create-visual-test-to-kb", entry.Key);
-        Assert.Equal("1.2.0", entry.Version);
+        // 1.2.1 是首个先绑定报告再结束任务的版本。后续补丁以打包的技能元数据为准。
+        Assert.NotNull(entry.Version);
+        Assert.True(Version.TryParse(entry.Version, out var version) && version >= new Version(1, 2, 1));
 
         var paths = entry.Files.Select(f => f.Path).ToHashSet(StringComparer.Ordinal);
         Assert.Contains("SKILL.md", paths);
@@ -99,7 +101,8 @@ public class OfficialSkillCatalogTests
 
         var skillMd = entry.Files.Single(f => f.Path == "SKILL.md").Content;
         Assert.Contains("name: create-visual-test-to-kb", skillMd);
-        Assert.Contains($"version: {entry.Version}", skillMd);
+        var header = skillMd.ReplaceLineEndings("\n").Split("\n---\n", 2)[0];
+        Assert.Contains($"version: {entry.Version}", header.Split('\n').Select(line => line.Trim()));
     }
 
     [Fact]
@@ -143,7 +146,9 @@ public class OfficialSkillCatalogTests
 
         var item = ReadObject(response!, "item");
         Assert.Equal("official-create-visual-test-to-kb", Read<string>(item, "Id"));
-        Assert.Equal("1.2.0", Read<string>(item, "version"));
+        var entry = OfficialSkillCatalog.Find("create-visual-test-to-kb");
+        Assert.NotNull(entry);
+        Assert.Equal(entry.Version, Read<string>(item, "version"));
     }
 
     [Fact]
@@ -159,6 +164,8 @@ public class OfficialSkillCatalogTests
         var names = zip.Entries.Select(e => e.FullName).ToHashSet(StringComparer.Ordinal);
 
         Assert.Contains("create-visual-test-to-kb/SKILL.md", names);
+        Assert.Contains("create-visual-test-to-kb/scripts/design_acceptance_bridge.py", names);
+        Assert.Contains("create-visual-test-to-kb/scripts/design-acceptance.mjs", names);
         Assert.Contains("acceptance-test-design/SKILL.md", names);
         Assert.Contains("acceptance-test-design/scripts/daily_scope.py", names);
         Assert.Contains("acceptance-scenario-orchestrator/SKILL.md", names);
