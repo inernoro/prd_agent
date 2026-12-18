@@ -113,7 +113,6 @@
   display: inline-flex; align-items: center; gap: 5px; max-width: 100%; padding: 3px 8px;
   border: 1px solid var(--dw-line); border-radius: 20px; background: var(--dw-pane); overflow-wrap: anywhere;
 }
-.dw-folder:hover { border-color: var(--dw-accent); }
 .dw-folder-art[data-count="2"], .dw-folder-art[data-count="3"], .dw-folder-art[data-count="4"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .dw-folder-art[data-count="3"], .dw-folder-art[data-count="4"] { grid-template-rows: repeat(2, minmax(0, 1fr)); }
 .dw-folder-art img, .dw-thumb > img { width: 100%; height: 100%; object-fit: contain; object-position: center; }

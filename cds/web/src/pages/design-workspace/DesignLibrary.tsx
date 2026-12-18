@@ -788,15 +788,18 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
               const waitingDraft = folderRequirements(key).filter(awaitingDraft).length;
               const newVersions = folder.entries.filter(row => newDesignLabel(row, viewer)).length;
               const totalCount = folder.entries.length + folder.boards.length;
-              return <button className="dw-folder dw-surface" type="button" key={key} onClick={() => openFolder(key, folder.scope)}>
-                <span className="dw-folder-art" data-count={Math.min(4, Math.max(1, totalCount))}>
-                  {folder.entries.slice(0, 2).map(row => <span key={row.id}><DesignCover projectId={projectId} entry={row} version={latestDesign(row)}
+              const previews = folder.entries.slice(0, 2);
+              const boards = folder.boards.slice(0, 2);
+              const tone = ['sage', 'sand', 'slate'][Math.abs([...key].reduce((n, c) => (31 * n + c.charCodeAt(0)) | 0, 0)) % 3];
+              return <button className="dw-folder dw-surface" type="button" key={key} data-tone={tone}
+                onClick={() => openFolder(key, folder.scope)}>
+                <span className="dw-folder-art" data-count={previews.length + boards.length}>
+                  {previews.map(row => <span key={row.id}><DesignCover projectId={projectId} entry={row} version={latestDesign(row)}
                     theme={theme} pending={workspace.coverPending} richFallback={hasAnyBoards || isPrototypeBuild()} /></span>)}
-                  {folder.boards.slice(0, 2).map(board => <span key={board.id}><BoardMiniThumbnail board={board} theme={theme} /></span>)}
-                  {!totalCount && <span className="dw-mini-empty"><Folder size={20} /></span>}
+                  {boards.map(board => <span key={board.id}><BoardMiniThumbnail board={board} theme={theme} /></span>)}
                   {newVersions > 0 && <small className="dw-card-new">{newVersions} 份新</small>}
                 </span>
-                <span className="dw-folder-title"><Folder size={15} /><strong>{folder.name}</strong><small>{totalCount} 项</small></span>
+                <span className="dw-folder-title"><strong title={folder.name}>{folder.name}</strong><small>{totalCount} 项</small></span>
                 <span className="dw-folder-meta">
                   <small>{hasAnyBoards ? `${folder.entries.length} 份设计稿 · ${folder.boards.length} 张画板` : `${folder.entries.length} 份稿件`}</small>
                   {waiting > 0 && <small>{waiting} 件等你处理</small>}
