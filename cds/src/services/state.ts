@@ -4184,7 +4184,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
   addAccessRequest(item: AccessRequest): void {
     if (!this.state.accessRequests) this.state.accessRequests = [];
     this.state.accessRequests.push(item);
-    this.save();
+    this.save(HINT_GLOBAL);
   }
 
   /** 申请者离线后仍关闭过期审批与未领取的一次授权，清除待交付明文。 */
@@ -4207,7 +4207,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       expiredIds.push(item.id);
     }
     if (expiredIds.length) {
-      this.save();
+      this.save(HINT_GLOBAL);
       const pendingCount = this.listAccessRequests().filter(item => item.status === 'pending').length;
       for (const requestId of expiredIds) cdsEventsBus.publish('access-request.decided', { requestId, status: 'expired', pendingCount });
     }
@@ -4233,7 +4233,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     const idx = list.findIndex((r) => r.id === id);
     if (idx === -1) throw new Error(`Access request '${id}' not found`);
     list[idx] = { ...list[idx], ...updates };
-    this.save();
+    this.save(HINT_GLOBAL);
   }
 
   /** Drop decided access requests older than olderThanMs. Returns dropped count. */
@@ -4249,7 +4249,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     const dropped = list.length - kept.length;
     if (dropped > 0) {
       this.state.accessRequests = kept;
-      this.save();
+      this.save(HINT_GLOBAL);
     }
     return dropped;
   }
@@ -4353,7 +4353,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
   addPendingImport(item: import('../types.js').PendingImport): void {
     if (!this.state.pendingImports) this.state.pendingImports = [];
     this.state.pendingImports.push(item);
-    this.save();
+    this.save(HINT_GLOBAL);
   }
 
   updatePendingImport(
@@ -4364,7 +4364,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     const idx = list.findIndex((p) => p.id === id);
     if (idx === -1) throw new Error(`Pending import '${id}' not found`);
     list[idx] = { ...list[idx], ...updates };
-    this.save();
+    this.save(HINT_GLOBAL);
   }
 
   /**
@@ -4384,7 +4384,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     const dropped = list.length - kept.length;
     if (dropped > 0) {
       this.state.pendingImports = kept;
-      this.save();
+      this.save(HINT_GLOBAL);
     }
     return dropped;
   }
