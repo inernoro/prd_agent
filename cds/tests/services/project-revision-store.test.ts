@@ -1,3 +1,4 @@
+import { mongoReadMeter } from '../../src/services/mongo-read-meter.js';
 import { describe, expect, it, vi } from 'vitest';
 import { MongoProjectRevisionStore } from '../../src/services/project-revision-store.js';
 
@@ -28,16 +29,19 @@ describe('Mongo 项目修订历史', () => {
     };
     mongo.find.mockReturnValue(cursor);
     const store = createStore();
+    const read = vi.spyOn(mongoReadMeter, 'read');
     try {
       expect(await store.read('project', after)).toEqual(revisions);
       expect(mongo.find).toHaveBeenLastCalledWith(
         { projectId: 'project', revision: { $gt: after } },
         { projection: { 'assets.base64': 0 } },
       );
+      expect(read).toHaveBeenCalledWith('revisions', cursor);
       expect(cursor.sort).toHaveBeenCalledWith({ revision: 1 });
       expect(cursor.batchSize).toHaveBeenCalledTimes(1);
       expect(cursor.batchSize).toHaveBeenCalledWith(32);
     } finally {
+      read.mockRestore();
       await store.close();
     }
   });

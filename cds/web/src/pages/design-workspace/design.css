@@ -113,7 +113,6 @@
   display: inline-flex; align-items: center; gap: 5px; max-width: 100%; padding: 3px 8px;
   border: 1px solid var(--dw-line); border-radius: 20px; background: var(--dw-pane); overflow-wrap: anywhere;
 }
-.dw-folder:hover { border-color: var(--dw-accent); }
 .dw-folder-art[data-count="2"], .dw-folder-art[data-count="3"], .dw-folder-art[data-count="4"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .dw-folder-art[data-count="3"], .dw-folder-art[data-count="4"] { grid-template-rows: repeat(2, minmax(0, 1fr)); }
 .dw-folder-art img, .dw-thumb > img { width: 100%; height: 100%; object-fit: contain; object-position: center; }
@@ -179,6 +178,7 @@
 .dw-brief-list { margin-top: 10px; padding: 10px 14px; }
 .dw-brief-list ul { margin-block-start: 6px; }
 .dw-brief-list li { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; }
+.dw-brief-list li > a { min-width: 0; overflow-wrap: anywhere; }
 .dw-brief { display: grid; gap: 12px; justify-items: start; max-width: 64rem; }
 .dw-brief .dw-surface, .dw-brief > header { width: 100%; min-width: 0; margin: 0; }
 .dw-brief-replies { display: grid; gap: 8px; }

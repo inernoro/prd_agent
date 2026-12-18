@@ -13,7 +13,7 @@ export const previewSetupScript = String.raw`
   function installPreviewSetup(panel){
     var promptText=${JSON.stringify(projectSetupPrompt)};
     var tip=document.createElement('aside');
-    tip.className='cds-account-tip cds-setup-tip';
+    tip.className='cds-setup-tip';
     tip.hidden=true;
     tip.setAttribute('role','status');
     tip.innerHTML='<p></p><footer><button type="button" data-later>不再提醒</button><button type="button" class="cds-cta" data-copy>复制接入提示词</button><a class="cds-cta" target="_blank" rel="noopener noreferrer"></a></footer>';

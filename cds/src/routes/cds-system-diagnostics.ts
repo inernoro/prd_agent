@@ -1,3 +1,4 @@
+import { mongoReadMeter } from '../services/mongo-read-meter.js';
 /**
  * CDS 主线程诊断路由（系统级，2026-10-08 卡顿复盘药方第 1 步）。
  *
@@ -129,6 +130,7 @@ export function createCdsSystemDiagnosticsRouter(archive?: BrowserArchive,
     res.json({
       generatedAt: new Date(now).toISOString(),
       requests: getOperationHotspots(),
+      database: mongoReadMeter.snapshot(),
       thread: {
         current: threadWindow(thread.current),
         previous: thread.previous && threadWindow(thread.previous),

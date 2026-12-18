@@ -1,3 +1,4 @@
+import { mongoReadMeter } from './mongo-read-meter.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { link, mkdir, open, readdir, readFile, unlink } from 'node:fs/promises';
 import path from 'node:path';
@@ -114,7 +115,7 @@ export class MongoProjectRevisionStore<T extends ProjectRevision> implements Pro
 
   async read(projectId: string, after: number) {
     const cursor = await this.revisions(projectId, after);
-    return await cursor.toArray() as unknown as T[];
+    return await mongoReadMeter.read(this.collectionName, cursor) as unknown as T[];
   }
 
   async forEachRevision(projectId: string, after: number, through: number | undefined, visit: (commit: T) => void) {
