@@ -104,10 +104,43 @@ with socket.socket(socket.AF_UNIX) as listener:
         os.unlink(endpoint)
 `;
 
-type FinishHandoff = (exit: () => void) => void;
+type FinishHandoff = ((exit: () => void, remainingMs?: number) => void) & { listening: Promise<void> };
 
-function finishResponses(server: Server, exit: () => void): void {
-  const graceMs = 1500;
+/**
+ * The last flush has already succeeded. Its unused deadline is a fallback,
+ * not a mandatory sleep. Only drain early after the holder has confirmed
+ * ownership, the caller's final response finished and recovery was sealed.
+ */
+export function scheduleDashboardExit(handoff: FinishHandoff | undefined, deadline: number,
+  response: ServerResponse, exit: () => void): () => void {
+  let started = false;
+  let listening = false;
+  let completed = response.writableFinished;
+  let retained = false;
+  const drain = () => {
+    if (started) return;
+    started = true;
+    clearTimeout(timer);
+    response.off('finish', finish);
+    if (handoff) handoff(exit, Math.max(0, deadline - Date.now()));
+    else exit();
+  };
+  const check = () => {
+    // Let other finish listeners (including request accounting) run before exit.
+    if (!started && listening && completed && retained) setImmediate(drain);
+  };
+  const finish = () => { completed = true; check(); };
+  const timer = setTimeout(drain, Math.max(0, deadline - Date.now()));
+  if (handoff) {
+    if (!completed) response.once('finish', finish);
+    void handoff.listening.then(() => { listening = true; check(); });
+  }
+  return () => { retained = true; check(); };
+}
+
+function finishResponses(server: Server, exit: () => void, remainingMs = 0): void {
+  // Early draining must not shorten the response window for in-flight requests.
+  const graceMs = 1500 + Math.min(1000, remainingMs);
   const started = performance.now();
   const active = responses.get(server);
   const check = () => {
@@ -115,10 +148,13 @@ function finishResponses(server: Server, exit: () => void): void {
     let waiting = 0;
     for (const res of active ?? []) {
       if (res.destroyed || res.writableFinished) continue;
-      // Open streams (SSE, logs, chunked downloads) reconnect separately.
-      // Keep requests waiting on headers, known-length bodies and final writes.
-      // Never use Accept to guess whether an unstarted response is a stream.
-      if (res.headersSent && !res.writableEnded && !res.hasHeader('content-length')) continue;
+      // writeHead(status, headers) may send Content-Length without putting
+      // it in getHeader(). Only actual chunked streams can be skipped. An
+      // unidentified stream retains its original time up to the deadline.
+      if (res.headersSent && !res.writableEnded && res.chunkedEncoding && !res.hasHeader('content-length')) {
+        const mime = String(res.getHeader('content-type') ?? '').split(';', 1)[0].trim().toLowerCase();
+        if (mime === 'text/event-stream' || elapsed >= remainingMs) continue;
+      }
       waiting++;
     }
     if (!waiting || elapsed >= graceMs) {
@@ -143,14 +179,19 @@ export function parkDashboard(cdsDir: string, server = dashboard): FinishHandoff
       stdio: ['ignore','pipe','ignore',fd],
     });
     holder.once('error', () => console.warn('[handoff] 监听交接不可用，按常规重启'));
-    holder.stdout?.once('data', () => {
-      // Finish already accepted responses during the existing exit grace period.
-      if (server.listening) server.close();
+    const listening = new Promise<void>(resolve => {
+      holder.stdout?.once('data', () => {
+        if (server.listening) server.close();
+        resolve();
+      });
     });
     holder.unref();
     // The old exit timer can run before Python prints ready if the final
     // checkpoint used its entire budget. The child already inherited fd 3.
-    if (holder.pid) return exit => finishResponses(server, exit);
+    if (holder.pid) return Object.assign(
+      (exit: () => void, remainingMs?: number) => finishResponses(server, exit, remainingMs),
+      { listening },
+    );
   } catch { console.warn('[handoff] 监听交接不可用，按常规重启'); }
 }
 

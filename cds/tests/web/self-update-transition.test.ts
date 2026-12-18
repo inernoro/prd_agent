@@ -365,10 +365,10 @@ describe('自更新重启的结构（源码守卫）', () => {
     const parkAt = launch.indexOf('const finishHandoff = parkDashboard(cdsDir)');
     expect(parkAt).toBeGreaterThan(permitAt);
     expect(exitAt).toBeGreaterThan(parkAt);
-    expect(launch.slice(parkAt).replace(/\s+/g, ' ')).toContain(
-      'setTimeout(() => { const exit = () => process.exit(plannedMasterExitCode(input.source)); '
-      + 'if (finishHandoff) finishHandoff(exit); else exit(); }, Math.max(0, deadline - Date.now()))',
-    );
+    expect(launch.slice(parkAt)).toContain('scheduleDashboardExit(finishHandoff, deadline, input.response,');
+    expect(routes.match(/scheduleDetachedCdsRestart\(\{ response: res,/g)).toHaveLength(3);
+    expect(routes.match(/checkpoint\?\.retainForRestart\(confirmRetained\)/g)).toHaveLength(2);
+    expect(helper).toContain('runtime.retainCheckpoint(owner, checkpoint).then(onRetained)');
     expect(launch).toContain('}, RESTART_GATE_RELEASE_MS).unref?.()');
   });
 

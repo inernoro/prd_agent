@@ -61,7 +61,7 @@ import { ContainerStopUnconfirmedError, resolveEffectiveProfile, resolveDeployRe
 import { dockerRuntimeResourceFlags } from '../services/runtime-resource-limits.js';
 import { diskGuard } from '../services/disk-guard.js';
 import { createJanitorObservationRouter } from './janitor-observation.js';
-import { parkDashboard } from '../services/dashboard-handoff.js';
+import { parkDashboard, scheduleDashboardExit } from '../services/dashboard-handoff.js';
 import { createSelfUpdateCheckpoint, plannedMasterExitCode, prepareDetachedCdsRestart } from '../services/self-update-handoff.js';
 import { settleMemberAfterStop } from '../services/replica-stop.js';
 import { shellQuote } from '../services/sidecar/sidecar-deployer.js';
@@ -2756,13 +2756,14 @@ export function createBranchRouter(deps: RouterDeps): Router {
   }
 
   async function scheduleDetachedCdsRestart(input: {
+    response: Response;
     branchLabel: string;
     source: 'api.self-update' | 'api.self-force-sync' | 'api.self-restart';
     maintenanceOwner: SelfMaintenanceOwner;
     delayMs?: number;
     flushResult: BoundedFlushResult;
     rollback?: () => Promise<void>;
-  }): Promise<void> {
+  }): Promise<() => void> {
       selfMaintenance.setPhase(input.maintenanceOwner, 'handoff');
       await new Promise<void>(resolve => setTimeout(resolve, Math.max(0, input.delayMs || 0)));
       const deadline = Date.now() + SELF_UPDATE_STATE_FLUSH_TIMEOUT_MS;
@@ -2834,13 +2835,8 @@ export function createBranchRouter(deps: RouterDeps): Router {
         }
         await permit.release();
         const finishHandoff = parkDashboard(cdsDir);
-        // Keep the original checkpoint budget. Only an inherited listener may drain
-        // accepted responses beyond it. Never await here: the update SSE must end first.
-        setTimeout(() => {
-          const exit = () => process.exit(plannedMasterExitCode(input.source));
-          if (finishHandoff) finishHandoff(exit);
-          else exit();
-        }, Math.max(0, deadline - Date.now()));
+        const confirm = scheduleDashboardExit(finishHandoff, deadline, input.response,
+          () => process.exit(plannedMasterExitCode(input.source)));
         setTimeout(() => {
           if (releaseSelfMaintenance(input.maintenanceOwner)) {
             endSelfUpdateDrain();
@@ -2850,6 +2846,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
         }, RESTART_GATE_RELEASE_MS).unref?.();
         input.maintenanceOwner.restartScheduled = true;
         selfMaintenance.setPhase(input.maintenanceOwner, 'restart-scheduled');
+        return confirm;
       } catch (error) {
         // 先确认许可子进程已停，再恢复原合法待办；回滚失败不能跳过队列收尾。
         await permit?.cancel();
@@ -25988,8 +25985,9 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
           commitSelfRestartState(true);
         },
       }, maintenanceOwner);
-      await scheduleDetachedCdsRestart({ branchLabel: branch, source: 'api.self-restart', delayMs: 500,
+      const confirmRestart = await scheduleDetachedCdsRestart({ response: res, branchLabel: branch, source: 'api.self-restart', delayMs: 500,
         maintenanceOwner, flushResult: restartFlush });
+      confirmRestart(); // Restart-only has no new artifact checkpoint. The final SSE must still finish.
       sendSSE(res, 'step', {
         step: 'restart',
         status: 'running',
@@ -26133,6 +26131,7 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
     let requestedBaseSha: string | undefined;
     const targetUnconfirmed = new Error('无法核对等待开始时的远端版本。');
     let checkpoint: Awaited<ReturnType<typeof createSelfUpdateCheckpoint>> | undefined, keepUpdate = false;
+    let confirmRetained: (() => void) | undefined;
     const rollbackCheckpoint = async (): Promise<void> => {
       maintenanceComplete = false;
       selfMaintenance.requestStop(maintenanceOwner);
@@ -26985,7 +26984,7 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
           });
         },
       }, maintenanceOwner);
-      await scheduleDetachedCdsRestart({ branchLabel: branch || '', source: 'api.self-update', delayMs: 500,
+      confirmRetained = await scheduleDetachedCdsRestart({ response: res, branchLabel: branch || '', source: 'api.self-update', delayMs: 500,
         maintenanceOwner, flushResult: restartFlush, rollback: rollbackCheckpoint });
       keepUpdate = true;
 
@@ -27044,7 +27043,7 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
     } finally {
       try {
         if (keepUpdate) {
-          if (maintenanceOwner.restartScheduled) checkpoint?.retainForRestart();
+          if (maintenanceOwner.restartScheduled) checkpoint?.retainForRestart(confirmRetained);
           else {
             try { await checkpoint?.commit(); }
             catch (error) { console.warn('[self-update] 更新已保留，但恢复副本清理未确认', error); }
@@ -27227,6 +27226,7 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
     let forceSyncTransitionMode: string | undefined;
     let forceSyncTransitionReason: string | undefined;
     let checkpoint: Awaited<ReturnType<typeof createSelfUpdateCheckpoint>> | undefined, keepUpdate = false;
+    let confirmRetained: (() => void) | undefined;
     const rollbackCheckpoint = async (): Promise<void> => {
       maintenanceComplete = false;
       selfMaintenance.requestStop(maintenanceOwner);
@@ -27982,7 +27982,7 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
           });
         },
       }, maintenanceOwner);
-      await scheduleDetachedCdsRestart({ branchLabel: target, source: 'api.self-force-sync',
+      confirmRetained = await scheduleDetachedCdsRestart({ response: res, branchLabel: target, source: 'api.self-force-sync',
         maintenanceOwner, flushResult: restartFlush, rollback: rollbackCheckpoint });
       keepUpdate = true;
 
@@ -28040,7 +28040,7 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
     } finally {
       try {
         if (keepUpdate) {
-          if (maintenanceOwner.restartScheduled) checkpoint?.retainForRestart();
+          if (maintenanceOwner.restartScheduled) checkpoint?.retainForRestart(confirmRetained);
           else {
             try { await checkpoint?.commit(); }
             catch (error) { console.warn('[self-force-sync] 更新已保留，但恢复副本清理未确认', error); }

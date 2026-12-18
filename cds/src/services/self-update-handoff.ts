@@ -112,14 +112,14 @@ export async function createSelfUpdateCheckpoint(runtime: SelfMaintenanceRuntime
   return {
     commit, captureArtifacts, captureDependencies,
     backupTimings: () => ({ ...backupTiming }),
-    retainForRestart() {
+    retainForRestart(onRetained?: () => void) {
       if (!owner.restartScheduled || !artifactsSaved || !checkpoint) {
         throw new Error('CDS 重启许可或产物恢复点尚未确认，不能结束版本恢复保护。');
       }
       // permit写出后新daemon可立即启动；此处绝不派发深删或借用旧一秒退出窗口。
       finished = true;
       try {
-        return runtime.retainCheckpoint(owner, checkpoint).catch(() => {
+        return runtime.retainCheckpoint(owner, checkpoint).then(onRetained).catch(() => {
           console.warn('[self-update] 重启已交接，恢复副本保留回执未确认，副本保持不动。');
         });
       } catch {
