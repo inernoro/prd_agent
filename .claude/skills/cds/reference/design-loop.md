@@ -36,6 +36,13 @@ $CLI design board put-frame <BRD-XXXX> --project <项目 ID> --file /tmp/bundle.
 $CLI design board export <BRD-XXXX> --project <项目 ID> --format zip --out /tmp/board-export.zip
 ```
 
+### 多人续改同一画框
+
+1. 修改前用 `$CLI design board show <BRD-XXXX>` 或 MCP `cds_board_get` 读取正文与 `revision`，保留起点。核对画框 ID、代号、最近的便签、批注和同页已上线改动。
+2. 在已读版本上合并自己的改动。只改一屏就提交这一屏，用 `$CLI design board put-frame <BRD-XXXX> --code 1a --file <合并后的文件> --expected-revision <起点修订号>`，或给 `cds_board_put_frame` 传 `expectedRevision`。用 `cds_board_put_note` 更新已有便签、连线时也传原修订号。独立新增画框或便签可省略。写完回读确认原改动和本次修改都保留。
+3. 网络中断时复用原请求编号和原参数。遇到 `board_revision_conflict`、`board_revision_required` 或 `board_frame_conflict` 时，比较起点、线上现版与本地修改。自动合并互不影响的内容，重新验证并提交。不可只换修订号强推。若同一处意图冲突，保留双方原始内容，在原反馈说明分歧再请设计方决定。
+4. 新导出的同板 `.dc.html` 和 ZIP 自带修订号。离线期间画板有更新时，从最新导出合入离线增量。旧包缺原修订号时先核对历史，无法确认就导入个人副本比对。正式稿续版仍须核对原稿版本和来源提交。
+
 交付给用户时直接附上全屏无遮挡画板深链：`<CDS 地址>/design?project=<项目 ID>&board=<BRD-XXXX>`（需要免密外发审阅时运行 `$CLI design board share <BRD-XXXX>`，需要团队共享时运行 `$CLI design board visibility <BRD-XXXX> --set team`）。
 
 ## 一、找到稿件

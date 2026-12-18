@@ -939,6 +939,27 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
     expect(putInfo.frameCount).toBe(2);
     expect(putInfo.noteCount).toBe(1);
     expect(putInfo.edgeCount).toBe(1);
+    expect(createdInfo.revision).toBe(1);
+    expect(putInfo.revision).toBe(2);
+    expect(mcpTools.find(t => t.name === 'cds_board_put_frame')).toMatchObject({
+      inputSchema: { properties: { expectedRevision: { type: 'integer', minimum: 1 } } },
+    });
+    const editFrame = async (expectedRevision: number) => {
+      const res = await fetch(`${api}/boards-mcp`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          jsonrpc: '2.0', id: 5, method: 'tools/call',
+          params: { name: 'cds_board_put_frame', arguments: {
+            boardId, code: '1a', title: '现状宫格基准', html: '<main>基准宫格 1a</main>', expectedRevision,
+          } },
+        }),
+      });
+      return (await res.json()).result;
+    };
+    const stale = await editFrame(createdInfo.revision);
+    expect(stale.isError).toBe(true);
+    expect(stale.content[0].text).toContain('board_revision_conflict');
+    expect(JSON.parse((await editFrame(putInfo.revision)).content[0].text).revision).toBe(3);
 
     // 2. J-轻: Vote, leave 1-line comment, mark 1b as winner, and promote to formal DesignRequirement!
     currentActor = readerActor;
@@ -1285,6 +1306,7 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
     });
     const createdFrames = dupZipBoard.board.frames;
     const withLinkedNotes = await concurrentService.update(projectId, writerActor, dupZipBoard.board.id, {
+      expectedRevision: dupZipBoard.board.revision,
       notes: [
         { id: 'note-alpha', title: '甲说明', definition: '仅关联甲方案', linkedFrameId: createdFrames[0].id, x: 40, y: 20, width: 480, height: 140 },
         { id: 'note-beta', title: '乙说明', definition: '仅关联乙方案', linkedFrameId: createdFrames[1].id, x: 560, y: 20, width: 480, height: 140 },
@@ -1399,6 +1421,7 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
     // 8. Round-4 regressions: canvas import enforces secret & limit validation, bundle upsert preserves matching frame codes with distinct IDs, and oversized >2MiB deflated ZIP entry is rejected with 413
     await expect(
       expiryService.update(projectId, writerActor, expiryBoard.board.id, {
+        expectedRevision: (await expiryService.get(projectId, writerActor, expiryBoard.board.id)).revision,
         canvas: {
           nodes: [
             {
@@ -1644,6 +1667,26 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
     expect(afterMcpRace.notes?.map(n => n.title).sort()).toEqual(['乙说明', '独立总览便签', '甲说明']);
     expect(afterMcpRace.edges).toHaveLength(1);
     expect(afterMcpRace.edges?.[0].label).toBe('并发演进');
+    const updateNote = async (expectedRevision?: number) => {
+      const result = await fetch(`${api}/boards-mcp`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          jsonrpc: '2.0', id: 'note-revision', method: 'tools/call',
+          params: { name: 'cds_board_put_note', arguments: {
+            boardId: mcpRaceBoard.board.id, expectedRevision, note: { title: '甲修订', linkedFrameId: '1a' },
+            edge: { fromFrameCode: '1a', toFrameCode: '1b', label: '合并修改' },
+          } },
+        }),
+      });
+      return (await result.json()).result;
+    };
+    expect((await updateNote()).content[0].text).toContain('board_revision_required');
+    expect((await updateNote(afterMcpRace.revision)).isError).toBe(false);
+    expect((await updateNote(afterMcpRace.revision)).content[0].text).toContain('board_revision_conflict');
+    const reread = await boardService.get(projectId, writerActor, mcpRaceBoard.board.id);
+    expect(reread.notes).toHaveLength(3);
+    expect(reread.notes?.find(n => n.title === '甲修订')?.definition).toBe('并发写入甲');
+    expect(reread.edges?.[0].label).toBe('合并修改');
 
     // Same-board round-trip re-import via .dc.html and .zip updates matching frames/notes in place without duplicating (even at 40-frame cap)
     const full40Created = await expiryService.create(projectId, writerActor, {
@@ -1918,6 +1961,7 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
     canvasEocd.writeUInt32LE(canvasLoc.length + canvasDataBytes.length, 16);
     const legacyZipBuf = Buffer.concat([canvasLoc, canvasDataBytes, canvasCen, canvasEocd]);
     const afterLegacyZip = await expiryService.upsertFrame(projectId, writerActor, legacyZipBoard.board.id, {
+      expectedRevision: legacyZipBoard.board.revision,
       zipBase64: legacyZipBuf.toString('base64'),
     });
     expect(afterLegacyZip.board.frames[0].template).toBe('cds-tree');
@@ -2164,6 +2208,12 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
       );
       expect(put1a.data.board.frames).toHaveLength(1);
       expect(put1a.data.board.notes).toHaveLength(1);
+      const editArgs = ['design', 'board', 'put-frame', boardId, '--code', '1a', '--file', html1aPath, '--title', '基准巡检视图'];
+      await expect(runCli(...editArgs)).rejects.toThrow(/board_revision_required.*--expected-revision/);
+      const base = await runCli('design', 'board', 'show', boardId);
+      const edit = [...editArgs, '--expected-revision', String(base.data.board.revision)];
+      expect((await runCli(...edit)).data.board.revision).toBe(base.data.board.revision + 1);
+      await expect(runCli(...edit)).rejects.toThrow(/board_revision_conflict/);
 
       // 6. Download all 6 formats (.dc.html, .zip, .canvas, .tokens.json, png, pdf)
       const formats: Array<[string, string]> = [
