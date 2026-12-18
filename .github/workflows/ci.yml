@@ -1004,6 +1004,10 @@ jobs:
       - name: Install design runtime test dependencies
         run: pnpm -C ../design-runtime/opendesign install --frozen-lockfile
 
+      # Browser tests can move between shards when the suite changes.
+      - name: Install Chromium for CDS browser tests
+        run: pnpm exec playwright install chromium
+
       - name: Type check
         if: matrix.shard == 1
         run: pnpm exec tsc --noEmit
