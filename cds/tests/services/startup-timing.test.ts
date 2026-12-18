@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 import type { Server, ServerResponse } from 'node:http';
 import { expect, it, vi } from 'vitest';
-import { logStartupStage, restoreWithPools, startupTimingSnapshot, watchFirstDashboardRequest } from '../../src/services/startup-timing.js';
+import { logLauncherStages, logStartupStage, restoreWithPools, startupTimingSnapshot, watchFirstDashboardRequest } from '../../src/services/startup-timing.js';
 
 it('保留本进程第一次监听的计时，采样只读且不向诊断写入命令和上下文', () => {
   const log = vi.spyOn(console, 'log').mockImplementation(() => {});
@@ -107,4 +107,24 @@ it('延后登记的并行读取使用真实的耗时和结束时间', () => {
   const result = startupTimingSnapshot()['mongo-cold-read-probe'];
   expect(result.durationMs).toBe(31);
   expect(result.sinceProcessStartMs).toBeLessThanOrEqual(Math.max(0, before - 140));
+});
+
+it('只记录同一主控启动前的安装和同步时间，跳过过期、错进程和乱序读数', () => {
+  const pid = process.pid;
+  const valid = pid + ':1797609000.123000:1797609001.345000:1797609001.490000';
+  const origin = 1797609001555;
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  try {
+    for (const raw of [undefined, '', 'not-a-time', '1' + valid, valid.replace('490000', '044000')]) {
+      logLauncherStages(raw, origin);
+    }
+    logLauncherStages(valid, origin + 600000);
+    logLauncherStages(valid, origin - 200);
+    expect(log).not.toHaveBeenCalled();
+    logLauncherStages(valid, origin);
+    const rows = startupTimingSnapshot();
+    expect(rows['launcher-install'].durationMs).toBe(1222);
+    expect(rows['launcher-sync'].durationMs).toBe(145);
+    expect(JSON.stringify(log.mock.calls)).not.toContain('179760900');
+  } finally { log.mockRestore(); }
 });

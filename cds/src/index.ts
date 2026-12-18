@@ -1,6 +1,6 @@
 import { RouteProbeTiming, scheduleHandoffMonitor } from './services/readiness-monitor.js';
 import { dashboardParkedAt, registerDashboard, takeDashboard } from './services/dashboard-handoff.js';
-import { logStartupStage, restoreWithPools, watchFirstDashboardRequest } from './services/startup-timing.js';
+import { logLauncherStages, logStartupStage, restoreWithPools, watchFirstDashboardRequest } from './services/startup-timing.js';
 import { notificationFunction } from './shared/notification-templates.js';
 import { HOLE_ICON } from './loading-pages/gem.js';
 import { NotificationReportRecorder, systemForProject } from './services/notification-report.js';
@@ -211,6 +211,10 @@ import { selfCheckAuth, SELF_CHECK_HEADER } from './services/self-check-auth.js'
 
 // performance.now() includes Node startup and evaluation of static dependencies.
 logStartupStage('module-load', 0);
+if (process.env.CDS_SYSTEMD_MASTER_PARENT_PID === String(process.ppid)) {
+  logLauncherStages(process.env.CDS_MASTER_LAUNCH_TIMING);
+}
+delete process.env.CDS_MASTER_LAUNCH_TIMING;
 // 尽早区分启动期间真实的事件循环阻塞和可并行的异步等待。模块加载独立计时。
 startMainThreadDiagnostics();
 const configPath = process.argv[2] || undefined;
