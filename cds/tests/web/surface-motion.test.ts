@@ -5,6 +5,17 @@ import { cardWindow, surfaceCamera, SURFACE_MOTION } from '../../web/src/lib/sur
 import { investigationPrompt } from '../../web/src/pages/status/MonitorSampleEvidence.js';
 import type { UptimeTargetSummary } from '../../web/src/lib/monitorCenter.js';
 describe('共享镜头与调查事实', () => {
+  it('同一任务的多个日程卡片使用各自的历史来源，详情关闭只返回发起的那个列表', () => {
+    const entries = new Map([
+      ['first', { key: 'week', url: '/tasks?view=week', cardId: 'job:42:agenda:100:run' }],
+      ['second', { key: 'next-week', url: '/tasks?view=week', cardId: 'job:42:agenda:200:run' }],
+      ['dialog', { key: 'overview', url: '/planning', cardId: 'planning:trunk:decision', dialog: true }],
+    ]);
+    expect(historyMotion(entries, 'first', 'week')).toEqual({ cardId: 'job:42:agenda:100:run', reverse: true });
+    expect(historyMotion(entries, 'next-week', 'second')).toEqual({ cardId: 'job:42:agenda:200:run', reverse: false });
+    expect(historyMotion(entries, 'first', 'next-week')).toBeNull();
+    expect(historyMotion(entries, 'dialog', 'overview')).toEqual({ cardId: 'planning:trunk:decision', reverse: true });
+  });
   it('首帧只有列表骨架时短暂等待原卡片，超时和连续导航都会解除监听', () => {
     vi.useFakeTimers();
     let notify: (() => void) | undefined;

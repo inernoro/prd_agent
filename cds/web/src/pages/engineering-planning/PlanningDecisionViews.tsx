@@ -1,3 +1,4 @@
+import { SurfaceCard } from '@/components/layout/SurfaceCard';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   Bot, CalendarDays, Check, ChevronRight, Clock3, Copy, ExternalLink, FileText, Flag, Flame,
@@ -192,7 +193,7 @@ function DecisionCard({ decision, plans, progress, today, onSelect, review }: {
   const fresh = recentlyChanged(decision.updatedAt, today) || decision.pullRequests?.some(pull => recentlyChanged(pull.updatedAt, today));
   const active = activePullRequests(decision);
   const pulls = active.length ? active : progress.state === 'done' ? decision.pullRequests?.slice(0, 2) ?? [] : [];
-  return <li className="ep-advancement-card" data-card={review ? 'review' : progress.state} data-fresh={fresh || undefined}>
+  return <SurfaceCard asChild data-surface-target="dialog" surfaceId={`planning:decision:${decision.id}:${review ? 'review' : 'progress'}`}><li className="ep-advancement-card" data-card={review ? 'review' : progress.state} data-fresh={fresh || undefined}>
     <div className="ep-decision-tags"><RecordId id={decision.id} /><DecisionKindBadge kind={decision.decisionKind} />
       {review ? <PlanningBadge tone="warning">该复核</PlanningBadge> : <DecisionStatus status={decision.status} />}
       {fresh && !review && <PlanningBadge tone="accent">有更新</PlanningBadge>}
@@ -204,14 +205,14 @@ function DecisionCard({ decision, plans, progress, today, onSelect, review }: {
     {!review && pulls.length > 0 && <div className="ep-advancement-pull-requests">{pulls.map(pull => <PlanningPullRequestBadge key={pull.url} pullRequest={pull} />)}</div>}
     {!review && !decision.pullRequests?.length && decision.pullRequest && <PlanningPullRequestLink reference={decision.pullRequest} />}
     {decision.links?.length ? <PlanningDecisionLinks links={decision.links} limit={1} /> : decision.source.url && <Source source={decision.source} />}
-  </li>;
+  </li></SurfaceCard>;
 }
 
 function StandalonePlanCard({ plan, today, state, onSelect }: {
   plan: PlanningPlan; today: string; state: Progress['state']; onSelect: SelectRecord;
 }) {
   const progress = planProgress(plan, today);
-  return <li className="ep-advancement-card" data-card={state}>
+  return <SurfaceCard asChild data-surface-target="dialog" surfaceId={`planning:plan:${plan.id}`}><li className="ep-advancement-card" data-card={state}>
     <div className="ep-decision-tags"><RecordId id={plan.id} /><PlanningBadge tone="info">落地计划</PlanningBadge>
       <PlanningBadge tone={state === 'stuck' ? 'warning' : 'quiet'}>{planLabel(plan, progress.state)}</PlanningBadge>
     </div>
@@ -222,7 +223,7 @@ function StandalonePlanCard({ plan, today, state, onSelect }: {
       text: progress.late ? `${progress.late} 个步骤逾期` : '计划已逾期', blocked: true,
     }]} />}
     {plan.owner && <p className="ep-advancement-meta"><UserRound aria-hidden />{plan.owner}</p>}
-  </li>;
+  </li></SurfaceCard>;
 }
 
 function ProposalCard({ proposal, decision, relatedDebts, approve, busy, onSelect, onConfirm, onReject }: {
@@ -239,7 +240,7 @@ function ProposalCard({ proposal, decision, relatedDebts, approve, busy, onSelec
   const excerpt = proposal.source.excerpt;
   const plannedDebts = proposal.kind === 'plan' ? proposal.draft.debtIds ?? [] : [];
   const unavailableDebt = plannedDebts.some(id => !relatedDebts?.[id] || closedDebt(relatedDebts[id].status));
-  return <li className="ep-advancement-card ep-advancement-proposal" data-card="proposal">
+  return <SurfaceCard asChild data-surface-target="dialog" surfaceId={`planning:proposal:${proposal.id}`}><li className="ep-advancement-card ep-advancement-proposal" data-card="proposal">
     <div className="ep-decision-tags"><PlanningBadge tone={proposal.kind === 'debt' || decisionKind === 'debt' ? 'accent' : 'info'}>{changeLabel || `${type}提案`}</PlanningBadge></div>
     <p className="ep-advancement-meta"><Actor aria-hidden />{proposal.skill && `${proposal.skill} · `}{proposal.author.label} · <time dateTime={proposal.createdAt}>{monthDay(proposal.createdAt)}</time></p>
     {proposal.confidence !== undefined && <p className="ep-advancement-meta">把握 {Math.round(proposal.confidence * 100)}%</p>}
@@ -274,7 +275,7 @@ function ProposalCard({ proposal, decision, relatedDebts, approve, busy, onSelec
       </button>}
       <button type="button" className="ep-button ep-planning-quiet" disabled={busy} onClick={() => onReject(proposal)}>驳回</button>
     </div> : <p className="ep-advancement-meta">由有审批权限的成员确认</p>}
-  </li>;
+  </li></SurfaceCard>;
 }
 
 export function PlanningBoardView({ data, busy, onSelect, onConfirm, onReject }: {
@@ -473,7 +474,7 @@ function Trunk({ data, onSelect, onBranch }: { data: PlanningBoard; onSelect: Se
         return <li className="ep-trunk-node" key={decision.id} data-state={decision.status} data-kind={decision.decisionKind} data-fresh={fresh > 0 || undefined}>
           <time className="ep-trunk-date" dateTime={sourceDate(decision)}>{monthDay(sourceDate(decision))}<small>{onDay(sourceDate(decision)).slice(0, 4)}</small></time>
           <span className="ep-trunk-dot" aria-hidden />
-          <article className="ep-trunk-card" onClick={event => {
+          <SurfaceCard data-surface-target="dialog" surfaceId={`planning:trunk:${decision.id}`} className="ep-trunk-card" onClick={event => {
             if (event.target instanceof Element && !event.target.closest('button, a')) onSelect({ kind: 'decision', id: decision.id });
           }}>
             <div className="ep-decision-tags"><RecordId id={decision.id} /><DecisionKindBadge kind={decision.decisionKind} />
@@ -494,7 +495,7 @@ function Trunk({ data, onSelect, onBranch }: { data: PlanningBoard; onSelect: Se
                 <CalendarDays aria-hidden /><RecordId id={plan.id} /> {progress.done}/{progress.total} 步
               </button>;
             })}</div>}
-          </article>
+          </SurfaceCard>
           {branch && branchTotal(branch) > 0 ? <BranchCard branch={branch} decisionId={decision.id} onBranch={onBranch} />
             : <p className="ep-trunk-branch ep-trunk-branch--empty">{decision.resolves?.length ? `计划解决 ${decision.resolves.length} 笔债`
               : data.debtBranches ? '还没有分出债务' : '暂无分支统计'}</p>}

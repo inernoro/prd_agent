@@ -6474,6 +6474,7 @@ body:has([role='dialog'][data-state='open'] [data-agent-starter='true']) .cds-ag
 :root.cds-surface-motion::view-transition { pointer-events: none; }
 :root.cds-surface-motion .cds-main { view-transition-name: cds-content; }
 .cds-branch-detail-drawer { view-transition-name: cds-detail; }
+:root.cds-detail-motion [data-surface-dialog] { view-transition-name: cds-detail; animation: none !important; }
 :root.cds-surface-motion::view-transition-new(root),
 :root.cds-surface-motion::view-transition-old(root),
 :root.cds-surface-motion::view-transition-new(cds-content),

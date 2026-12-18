@@ -1,3 +1,4 @@
+import { useCardGroupOrigin, useSurfaceNavigate } from '@/components/layout/RouteMotion';
 import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { CalendarDays, ChartNoAxesColumn, ChevronDown, List, Maximize2, Minimize2, Plus, RefreshCw, Target, Terminal, Triangle } from 'lucide-react';
@@ -90,6 +91,8 @@ export function EngineeringPlanningPage() {
   const q = params.get('q') || '';
   const cursor = pages.at(-1);
   const itemId = params.get('item') || '';
+  const cardOrigin = useCardGroupOrigin(itemId ? 'planning:' : undefined);
+  const navigate = useSurfaceNavigate();
   const itemKind = params.get('kind') || '';
   const selected: PlanningSelection | undefined =
     itemId && (!demo || itemKind === 'decision') && (itemKind === 'debt' || itemKind === 'decision' || itemKind === 'plan') ? { kind: itemKind, id: itemId } : undefined;
@@ -394,7 +397,7 @@ export function EngineeringPlanningPage() {
                 projectLabel={projectLabel}
                 loading={selected.kind === 'debt' && debtDetail.loading && !debtDetail.data} error={selected.kind === 'debt' ? debtDetail.error : undefined}
                 actionsDisabled={busy || board.loading || (selected.kind === 'debt' && debtDetail.loading)}
-                onClose={() => { if (!action) change({ item: '', kind: '' }, true); }} onRetry={refresh} onSelect={selectItem} onAction={openAction} onBranch={selectBranch}
+                onClose={() => { if (!action) { if (cardOrigin) navigate(cardOrigin); else change({ item: '', kind: '' }, true); } }} onRetry={refresh} onSelect={selectItem} onAction={openAction} onBranch={selectBranch}
                 onBack={detailTrail.length && detailTrail.at(-1)?.id !== selected.id ? backDetail : undefined}
                 onOpenList={id => { setPages([]); setSearch(id); change({ view: 'debts', status: 'all', q: id, priority: '', owner: '', source: '', tag: '', tagMatch: '', branch: '', item: '', kind: '', batch: '' }); }} />}
               {action && <PlanningActionDialog key={action.kind} action={action} board={data} busy={busy} error={error}

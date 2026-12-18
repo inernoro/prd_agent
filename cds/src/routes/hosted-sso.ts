@@ -169,15 +169,22 @@ export function createHostedSsoRouter(deps: {
 
   // Only the preview proxy supplies this source host. These public responses
   // never carry a browser session or a CDS identity.
-  function panelSite(req: Request): Site | undefined {
+  function panelHost(req: Request): string | undefined {
     if (!oidcStore || !deps.accepting() || req.get('x-cds-internal') !== '1'
       || !['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress || '')) return;
-    return sso.siteForHost(req.get('x-cds-source-host')?.toLowerCase() ?? '');
+    return req.get('x-cds-source-host')?.toLowerCase();
+  }
+
+  function panelSite(req: Request): Site | undefined {
+    const host = panelHost(req);
+    return host ? sso.siteForHost(host) : undefined;
   }
 
   router.get('/hosted-sso/panel/status', (req, res) => {
-    const site = panelSite(req);
-    res.json(site ? { enabled: true, panelBinding: true, sessionCheckUrl: new URL(`/api${PANEL_SESSION_PATH}`, sso.authority).href } : { enabled: false });
+    const host = panelHost(req);
+    const site = host && sso.siteForHost(host);
+    res.json(site ? { enabled: true, panelBinding: true, sessionCheckUrl: new URL(`/api${PANEL_SESSION_PATH}`, sso.authority).href }
+      : { enabled: false, setup: host ? sso.previewSetup(host) : undefined });
   });
 
   router.get(PANEL_SESSION_PATH, (req, res, next) => { void (async () => {
