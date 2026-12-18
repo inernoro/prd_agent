@@ -4962,22 +4962,44 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     return { kind: 'projects', id: project.id };
   }
 
-  recordEnvironmentAuditEffect(run: import('../types.js').DeploymentRun): void {
-    const project = this.getProject(run.projectId);
-    if (!project?.envChangeLog || run.status !== 'running' || !run.finishedAt || !run.environmentAuditIds?.length) return;
-    const frozen = new Set(run.environmentAuditIds);
-    let applied = false;
-    for (const entry of project.envChangeLog) {
-      for (const fact of entry.facts ?? []) {
-        if (fact.effect.state !== 'pending' || !frozen.has(fact.eventId) || (fact.branchId && fact.branchId !== run.branchId)) continue;
-        fact.effect = { state: 'effective', runId: run.id, at: run.finishedAt };
-        applied = true;
+  recordEnvironmentAuditEffect(run: DeploymentRun): void {
+    this.recordEnvironmentAuditEffects([run]);
+  }
+
+  /** Replay successful runs in caller order. Only frozen event IDs can settle an audit fact. */
+  recordEnvironmentAuditEffects(runs: readonly DeploymentRun[]): void {
+    type Fact = import('../shared/engineering-planning.js').EnvAuditFact;
+    const indexes = new Map<Project, Map<string, Fact[]>>();
+    const targets: { project: Project; runId: string; branchId: string; at: string; ids: string[] }[] = [];
+    for (const run of runs) {
+      if (run.status !== 'running' || !run.finishedAt || !run.environmentAuditIds?.length) continue;
+      const project = this.getProject(run.projectId);
+      if (!project?.envChangeLog) continue;
+      let index = indexes.get(project);
+      if (!index) indexes.set(project, index = new Map());
+      for (const id of run.environmentAuditIds) if (!index.has(id)) index.set(id, []);
+      targets.push({ project, runId: run.id, branchId: run.branchId, at: run.finishedAt, ids: run.environmentAuditIds });
+    }
+    for (const [project, index] of indexes) {
+      for (const entry of project.envChangeLog!) {
+        for (const fact of entry.facts ?? []) {
+          if (fact.effect.state === 'pending') index.get(fact.eventId)?.push(fact);
+        }
       }
     }
-    if (applied) {
-      project.updatedAt = run.finishedAt;
-      this.save();
+    const changed = new Set<string>();
+    for (const { project, runId, branchId, at, ids } of targets) {
+      const index = indexes.get(project)!;
+      for (const id of ids) {
+        for (const fact of index.get(id)!) {
+          if (fact.effect.state !== 'pending' || (fact.branchId && fact.branchId !== branchId)) continue;
+          fact.effect = { state: 'effective', runId, at };
+          project.updatedAt = at;
+          changed.add(project.id);
+        }
+      }
     }
+    if (changed.size) this.save([...changed].map(id => ({ kind: 'projects', id })));
   }
 
   getEnvChangeLog(projectId: string, includeArchive = false, legacyLimit = StateService.ENV_AUDIT_MAX_ENTRIES): import('../types.js').EnvChangeLogEntry[] {

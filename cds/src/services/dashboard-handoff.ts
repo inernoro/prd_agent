@@ -6,13 +6,25 @@
  */
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
-import type { Server } from 'node:http';
+import type { Server, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 
 let dashboard: Server | undefined;
+// server.close() stops accepting new sockets. It does not keep process.exit()
+// from cutting through an already accepted response. Track only live responses,
+// including those waiting on authentication. No request/body copies or timers.
+const responses = new WeakMap<Server, Set<ServerResponse>>();
 export function registerDashboard(server: Server): void {
   dashboard = server;
+  if (responses.has(server)) return;
+  const active = new Set<ServerResponse>();
+  responses.set(server, active);
+  function finished(this: ServerResponse) { active.delete(this); }
+  server.prependListener('request', (_req, res) => {
+    active.add(res);
+    res.once('close', finished);
+  });
   server.once('close', () => { if (dashboard === server) dashboard = undefined; });
 }
 
@@ -92,8 +104,35 @@ with socket.socket(socket.AF_UNIX) as listener:
         os.unlink(endpoint)
 `;
 
+type FinishHandoff = (exit: () => void) => void;
+
+function finishResponses(server: Server, exit: () => void): void {
+  const graceMs = 1500;
+  const started = performance.now();
+  const active = responses.get(server);
+  const check = () => {
+    const elapsed = Math.round(performance.now() - started);
+    let waiting = 0;
+    for (const res of active ?? []) {
+      if (res.destroyed || res.writableFinished) continue;
+      // Open streams (SSE, logs, chunked downloads) reconnect separately.
+      // Keep requests waiting on headers, known-length bodies and final writes.
+      // Never use Accept to guess whether an unstarted response is a stream.
+      if (res.headersSent && !res.writableEnded && !res.hasHeader('content-length')) continue;
+      waiting++;
+    }
+    if (!waiting || elapsed >= graceMs) {
+      if (elapsed || waiting) console.log(`[handoff] response drain waitedMs=${elapsed} remaining=${waiting}`);
+      exit();
+      return;
+    }
+    setTimeout(check, Math.min(20, graceMs - elapsed));
+  };
+  check();
+}
+
 /** Invoke only after the restart permit, never on drain, failed flush or rollback. */
-export function parkDashboard(cdsDir: string, server = dashboard): void {
+export function parkDashboard(cdsDir: string, server = dashboard): FinishHandoff | undefined {
   try {
     if (!server?.listening || !fs.existsSync(path.join(cdsDir,'dist/services/dashboard-handoff.js'))) return;
     const file = endpoint(cdsDir, true);
@@ -109,6 +148,9 @@ export function parkDashboard(cdsDir: string, server = dashboard): void {
       if (server.listening) server.close();
     });
     holder.unref();
+    // The old exit timer can run before Python prints ready if the final
+    // checkpoint used its entire budget. The child already inherited fd 3.
+    if (holder.pid) return exit => finishResponses(server, exit);
   } catch { console.warn('[handoff] 监听交接不可用，按常规重启'); }
 }
 
