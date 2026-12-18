@@ -21,7 +21,7 @@ ${selector}[aria-busy="true"]::after {
 const v13IntegrationStyles = `
 ${loginProgressStyles('.cds .cds-login')}
 .cds .cds-login[aria-busy="true"] { width:calc(6em + 2px); padding-inline:0; }
-.cds[data-runtime] :is(.cds-rail,.cds-ci,.cds-fresh,.cds-time,.cds-refresh,.cds-login,[data-recover-login],.cds-account,.cds-account-tip,[data-cds-receipt]),
+.cds[data-runtime] :is(.cds-rail,.cds-ci,.cds-fresh,.cds-time,.cds-refresh,.cds-login,[data-recover-login],.cds-account,.cds-account-tip,.cds-setup-tip,[data-cds-receipt]),
 .cds[data-stale] :is(.cds-links,.cds-foot,.cds-acts,.cds-mark svg),
 .cds[data-runtime] [data-act], .cds[data-runtime] .cds-foot details:has([data-act]) { display:none!important; }
 .cds:is([data-runtime="stopped"],[data-runtime="paused"],[data-runtime="sleeping"]) { --tone:var(--dim); }
@@ -34,18 +34,18 @@ ${loginProgressStyles('.cds .cds-login')}
 .cds .cds-alternate[hidden] { display:none; }
 .cds-bar { max-width:calc(100vw - 24px); flex-wrap:wrap; }
 .cds[data-h="right"] .cds-bar { justify-content:flex-end; }
-.cds-account-tip {
+:is(.cds-account-tip,.cds-setup-tip) {
   position:absolute; left:0; bottom:calc(100% + 10px); width:min(300px,calc(100vw - 24px));
   padding:14px 16px; background:var(--bg); color:var(--ink); border:1px solid var(--line);
   border-radius:14px; box-shadow:0 6px 20px rgba(0,0,0,.18); overflow-wrap:anywhere;
 }
-.cds[data-h="right"] .cds-account-tip { left:auto; right:0; }
-.cds[data-v="top"] .cds-account-tip { bottom:auto; top:calc(100% + 10px); }
-.cds.open .cds-account-tip { display:none; }
-.cds-account-tip p { margin:0 0 12px; }
-.cds-account-tip footer { display:flex; align-items:center; justify-content:flex-end; gap:14px; }
-.cds-account-tip button { min-height:32px; }
-.cds-account-tip button:first-child { color:var(--dim); }
+.cds[data-h="right"] :is(.cds-account-tip,.cds-setup-tip) { left:auto; right:0; }
+.cds[data-v="top"] :is(.cds-account-tip,.cds-setup-tip) { bottom:auto; top:calc(100% + 10px); }
+.cds.open :is(.cds-account-tip,.cds-setup-tip) { display:none; }
+:is(.cds-account-tip,.cds-setup-tip) p { margin:0 0 12px; }
+:is(.cds-account-tip,.cds-setup-tip) footer { display:flex; align-items:center; justify-content:flex-end; gap:14px; }
+:is(.cds-account-tip,.cds-setup-tip) button { min-height:32px; }
+:is(.cds-account-tip,.cds-setup-tip) button:first-child { color:var(--dim); }
 .cds-setup { font-size:13px; }
 .cds-setup p { color:var(--ink2); line-height:1.55; margin:4px 0 10px; }
 .cds-setup footer { display:flex; gap:12px; flex-wrap:wrap; align-items:center; }
@@ -1642,7 +1642,7 @@ ${previewSetupScript}
       // Keep the saved anchor intact when avoiding sign-in and account menus.
       var left=(viewport?.offsetLeft||0)+8,right=left+(viewport?.width||window.innerWidth)-16;
       var x=bounds.left-dx,y=bounds.top-dy,w=bounds.width,h=bounds.height;
-      var tip=root.querySelector('.cds-account-tip:not([hidden])');
+      var tip=root.querySelector(':is(.cds-account-tip,.cds-setup-tip):not([hidden])');
       if(tip&&!tip.hidden&&tip.offsetWidth){
         var rect=tip.getBoundingClientRect();
         x=Math.min(x,rect.left-dx);y=Math.min(y,rect.top-dy);
@@ -1725,7 +1725,7 @@ ${previewSetupScript}
     });
     var cleanup=new AbortController();
     resize.observe(root);
-    root.querySelectorAll('.cds-account-tip').forEach(function(tip){resize.observe(tip);});
+    root.querySelectorAll(':is(.cds-account-tip,.cds-setup-tip)').forEach(function(tip){resize.observe(tip);});
     move.observe(root,{attributes:true,attributeFilter:['style','data-v','class']});
     window.addEventListener('resize',fit,{signal:cleanup.signal});
     viewport?.addEventListener('resize',fit,{signal:cleanup.signal});
