@@ -1,3 +1,4 @@
+import { MongoDesignBoardStore } from '../../src/services/design-board-store.js';
 import { MongoDesignWorkspaceStore } from '../../src/services/design-review-notices.js';
 import { MongoProjectRevisionStore } from '../../src/services/project-revision-store.js';
 import type { CdsState } from '../../src/types.js';
@@ -29,6 +30,40 @@ describe.skipIf(!uri)('读写记录存进真实 MongoDB', () => {
     await store?.close();
     await client?.db(database).dropDatabase();
     await client?.close();
+  });
+
+  it('restores only live board bodies across batches and retains earlier handoffs and replay receipts', async () => {
+    const name = 'cds_design_board_commits';
+    const store = new MongoDesignBoardStore(uri!, database, name);
+    const projectId = 'board-one';
+    try {
+      const commits = Array.from({ length: 70 }, (_, i) => ({
+        projectId, revision: i + 1,
+        request: { key: 'r' + i, fingerprint: String(i), result: { type: 'edit', boardId: 'b' + i },
+          ...(i === 0 && { pendingBriefPromotion: { title: 'original' } }) },
+        board: { id: 'b' + (i % 35), title: 'at' + (i + 1), frames: [{ html: '<p>content</p>' }] },
+      }));
+      const collection = client.db(database).collection(name);
+      await collection.insertMany([
+        ...[...commits].reverse(), { ...commits[0], projectId: 'other' },
+        { projectId, revision: 71, deletedBoardId: 'b3', request: { key: 'del' } },
+        { projectId, revision: 72, deletedBoardId: 'b6', request: { key: 'retire' } },
+        { ...commits[3], revision: 73, request: { key: 'again' } },
+      ]);
+      const restored = await store.readCurrent(projectId);
+      expect(restored.revision).toBe(73);
+      expect(restored.requests.size).toBe(73);
+      expect(restored.requests.get('r0')).toEqual(commits[0].request);
+      expect(restored.boards.size).toBe(34);
+      expect(restored.boards.get('b0')).toEqual(commits[35].board);
+      expect(restored.boards.has('b6')).toBe(false);
+      expect([...restored.boards.values()].at(-1)).toEqual(commits[3].board);
+      const old: string[] = [];
+      await store.forEachRevision(projectId, 0, 1, row => old.push(row.board!.title));
+      expect(old).toEqual(['at1']);
+      await collection.insertOne({ projectId, revision: 75, deletedBoardId: 'b1' });
+      await expect(store.readCurrent(projectId)).rejects.toThrow(/revision/);
+    } finally { await store.close(); }
   });
 
   it('keeps projected design notices in revision order and excludes workspace bodies', async () => {
