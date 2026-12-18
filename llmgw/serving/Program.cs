@@ -85,6 +85,9 @@ builder.Services.AddSingleton<PrdAgent.Infrastructure.Services.ISafeOutboundHttp
 builder.Services.AddSingleton<PrdAgent.Infrastructure.Services.ISafeOutboundWebSocketConnector,
     PrdAgent.Infrastructure.Services.SafeOutboundWebSocketConnector>();
 builder.Services.AddHttpClient();
+builder.Services.AddHttpClient(OpenAIOnlyPolicy.ClientName)
+    .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false, UseProxy = false, UseCookies = false })
+    .AddHttpMessageHandler(() => new OpenAIOnlyPolicy());
 builder.Services.AddHttpClient("SafeOutbound")
     .ConfigurePrimaryHttpMessageHandler(sp =>
         sp.GetRequiredService<PrdAgent.Infrastructure.Services.ISafeOutboundHttpHandlerFactory>().CreateHandler());

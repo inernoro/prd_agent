@@ -33,6 +33,7 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
     private readonly GatewayProviderConcurrencyCoordinator? _concurrencyCoordinator;
     private readonly IGatewayInvocationAuthority? _invocationAuthority;
     private readonly string _internalTenantId;
+    private readonly bool _openAIOnly;
     private readonly string? _openRouterReferer;
     private readonly int _firstByteTimeoutSeconds;
     private readonly Dictionary<string, IGatewayAdapter> _adapters = new(StringComparer.OrdinalIgnoreCase);
@@ -74,6 +75,7 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
         ISafeOutboundWebSocketConnector? safeWebSocketConnector = null,
         IGatewayInvocationAuthority? invocationAuthority = null)
     {
+        _openAIOnly = OpenAIOnlyPolicy.Enabled(configuration);
         _modelResolver = modelResolver;
         _httpClientFactory = httpClientFactory;
         _logger = logger;
@@ -535,10 +537,12 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
             var gatewayTransport = request.Context?.GatewayTransport ?? GatewayTransports.Http;
             providerAttempts = BuildProviderAttempts(resolution, gatewayTransport);
             var retryResolutions = admit is null ? GetProviderRetryResolutions(resolution, request) : new List<ModelResolutionResult> { resolution };
-            using var outboundClients = new UpstreamProxyClientScope(_httpClientFactory, IsExternalTenant(request.Context?.TenantId));
+            using var outboundClients = new UpstreamProxyClientScope(_httpClientFactory, IsExternalTenant(request.Context?.TenantId), _openAIOnly);
             var httpClient = outboundClients.Get(resolution, request.TimeoutSeconds);
             HttpResponseMessage? response = null;
             var responseBody = string.Empty;
+            const string incomplete = "OpenAI 未返回完整的可用结果，任务已停止。请检查任务记录。";
+            var invalidResult = false;
             var durationMs = 0L;
             var activeResolution = resolution;
             IGatewayAdapter? activeAdapter = adapter;
@@ -553,7 +557,9 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
                 activeResolution = retryResolutions[attemptIndex];
                 resolution = activeResolution;
                 httpClient = outboundClients.Get(activeResolution, request.TimeoutSeconds);
-                activeAdapter = GetAdapterForResolution(activeResolution);
+                activeAdapter = _openAIOnly && OpenAIOnlyPolicy.CanUse(activeResolution)
+                    && SupportsNativeResponsesRoute(activeResolution.IsExchange, activeResolution.Protocol, activeResolution.PlatformType, activeResolution.OfferingEndpointPath)
+                    ? new OpenAIResponsesAdapter() : GetAdapterForResolution(activeResolution);
                 if (activeAdapter == null)
                 {
                     var unsupported = $"不支持的平台类型: {activeResolution.PlatformType}";
@@ -596,7 +602,7 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
                         request.AppCallerCode, activeResolution.ActualModel, cappedMaxTokens.Value);
                 }
 
-                if (TryBuildCapabilityFailure(request, activeResolution, requestBody, out var capabilityError, suppliedParameterNames))
+                if (TryBuildCapabilityFailure(request, activeResolution, requestBody, out var capabilityError, suppliedParameterNames, activeAdapter is OpenAIResponsesAdapter))
                 {
                     var capabilityMessage = capabilityError!.ErrorMessage ?? "模型能力不匹配";
                     if (attemptIndex == 0 && retryResolutions.Count == 1)
@@ -608,6 +614,16 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
                             "previous candidate failed capability gate");
                     }
                     continue;
+                }
+
+                if (activeAdapter is OpenAIResponsesAdapter responses)
+                {
+                    if (!responses.TryPrepare(requestBody, IsThinkingEffective(request.IncludeThinking, request.ModelType), out var prepared, IsStrictParameterPolicy(request.Context)))
+                    {
+                        const string invalid = "当前模型不支持本次消息或工具的格式。请检查输入后重试。";
+                        return GatewayResponse.Fail("OPENAI_RESPONSES_INPUT_INVALID", invalid, 400);
+                    }
+                    requestBody = prepared;
                 }
 
                 var concurrency = await AcquireProviderConcurrencyAsync(request.Context?.TenantId, activeResolution, request.TimeoutSeconds, ct);
@@ -702,8 +718,11 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
                     throw;
                 }
                 responseBody = await response.Content.ReadAsStringAsync(ct);
+                // 保留真实 HTTP 状态和用量。单独记录拒绝或截断，避免切换线路重复消费。
+                invalidResult = response.IsSuccessStatusCode && activeAdapter is OpenAIResponsesAdapter received
+                    && !received.AcceptBuffered(responseBody);
                 var attemptDurationMs = (long)(DateTime.UtcNow - attemptStartedAt).TotalMilliseconds;
-                var attemptError = response.IsSuccessStatusCode
+                var attemptError = invalidResult ? incomplete : response.IsSuccessStatusCode
                     ? null
                     : TryExtractErrorMessage(responseBody) ?? $"HTTP {(int)response.StatusCode}";
                 CaptureBillingAlert(billingAlerts, activeResolution, (int)response.StatusCode, responseBody);
@@ -712,10 +731,16 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
                 if (response.IsSuccessStatusCode)
                 {
                     tokenUsage = activeAdapter.ParseTokenUsage(responseBody);
+                    if (invalidResult)
+                    {
+                        finishReason = "incomplete";
+                        break;
+                    }
                     // 协议保真：提取工具调用（函数调用），归一为 OpenAI 形状（无则 null，不影响纯文本响应）
                     toolCalls = activeAdapter.ParseToolCalls(responseBody);
                     extensions = activeAdapter.ParseExtensions(responseBody);
-                    finishReason = ExtractFinishReason(responseBody);
+                    finishReason = activeAdapter is OpenAIResponsesAdapter
+                        ? toolCalls is null ? "stop" : "tool_calls" : ExtractFinishReason(responseBody);
                 }
 
                 // 4. 更新健康状态
@@ -764,7 +789,9 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
             durationMs = (long)(endedAt - startedAt).TotalMilliseconds;
 
             // 5. 写入日志（完成）
-            await FinishLogAsync(logId, response, responseBody, tokenUsage, durationMs, toolCalls, finishReason, activeResolution, gatewayTransport, ct, providerAttempts);
+            await FinishLogAsync(logId, response, responseBody, tokenUsage, durationMs, toolCalls, finishReason, activeResolution, gatewayTransport, ct, providerAttempts, invalidResult);
+            if (invalidResult)
+                return GatewayResponse.Fail("OPENAI_RESPONSES_INCOMPLETE", incomplete, 422, activeResolution.ToGatewayResolution(billingAlerts));
 
             if (GatewayBillingFailure.Classify((int)response.StatusCode, responseBody) == null)
                 await GatewayQuotaAlertPolicy.NotifyIfNeededAsync(_failoverNotifier, null, null, null, null, _logger, billingAlerts);
@@ -906,7 +933,7 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
             var retryResolutions = admit is null
                 ? GetProviderRetryResolutions(resolution, request)
                 : new List<ModelResolutionResult> { resolution };
-            using var outboundClients = new UpstreamProxyClientScope(_httpClientFactory, IsExternalTenant(request.Context?.TenantId));
+            using var outboundClients = new UpstreamProxyClientScope(_httpClientFactory, IsExternalTenant(request.Context?.TenantId), _openAIOnly);
             var httpClient = outboundClients.Get(resolution, request.TimeoutSeconds);
             HttpResponseMessage? rawResponse = null;
             IGatewayAdapter? adapter = null;
@@ -921,7 +948,9 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
                 resolution = retryResolutions[attemptIndex];
                 httpClient = outboundClients.Get(resolution, request.TimeoutSeconds);
                 gatewayResolution = resolution.ToGatewayResolution(billingAlerts);
-                adapter = GetAdapterForResolution(resolution);
+                adapter = _openAIOnly && OpenAIOnlyPolicy.CanUse(resolution)
+                    && SupportsNativeResponsesRoute(resolution.IsExchange, resolution.Protocol, resolution.PlatformType, resolution.OfferingEndpointPath)
+                    ? new OpenAIResponsesAdapter() : GetAdapterForResolution(resolution);
                 if (adapter == null)
                 {
                     terminalError = $"不支持的平台类型: {resolution.PlatformType}";
@@ -952,7 +981,7 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
                         request.AppCallerCode, resolution.ActualModel, cappedMaxTokens.Value);
                 }
 
-                if (TryBuildCapabilityFailure(request, resolution, requestBody, out var capabilityError, suppliedParameterNames))
+                if (TryBuildCapabilityFailure(request, resolution, requestBody, out var capabilityError, suppliedParameterNames, adapter is OpenAIResponsesAdapter))
                 {
                     terminalError = capabilityError!.ErrorMessage ?? "模型能力不匹配";
                     terminalErrorCode = capabilityError.ErrorCode;
@@ -964,6 +993,17 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
                             "previous candidate failed capability gate");
                     }
                     continue;
+                }
+
+                if (adapter is OpenAIResponsesAdapter responses)
+                {
+                    if (!responses.TryPrepare(requestBody, IsThinkingEffective(request.IncludeThinking, request.ModelType), out var prepared, IsStrictParameterPolicy(request.Context)))
+                    {
+                        const string invalid = "当前模型不支持本次消息或工具的格式。请检查输入后重试。";
+                        yield return GatewayStreamChunk.Fail(invalid, "OPENAI_RESPONSES_INPUT_INVALID");
+                        yield break;
+                    }
+                    requestBody = prepared;
                 }
 
                 var concurrency = await AcquireProviderConcurrencyAsync(request.Context?.TenantId, resolution, request.TimeoutSeconds, ct);
@@ -1293,7 +1333,23 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
                     streamAbortCode = 502;
                     break;
                 }
-                if (chunk.Type == GatewayChunkType.Done) protocolCompleted = true;
+                if (chunk.Type == GatewayChunkType.Done)
+                {
+                    protocolCompleted = true;
+                    if (adapter is OpenAIResponsesAdapter completed)
+                    {
+                        if (completed.Remaining is { Length: > 0 } remaining)
+                        {
+                            textBuilder.Append(remaining);
+                            yield return GatewayStreamChunk.Text(remaining);
+                        }
+                        if (completed.CompletedCalls is { } calls)
+                        {
+                            AccumulateToolCallDeltas(toolCallAccum, calls);
+                            yield return GatewayStreamChunk.ToolCallChunk(calls);
+                        }
+                    }
+                }
 
                 // 空角色帧、注释和用量元数据不是首个可用输出，不能靠心跳延长首字期限。
                 if (firstByteAt is null && (!string.IsNullOrEmpty(chunk.Content)
@@ -1407,7 +1463,7 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
             }
 
             // EOF/空响应不是成功证据。未收到协议终止帧时即使 0 token 也不能重放。
-            if (!streamAborted && string.IsNullOrEmpty(finishReason) && !protocolCompleted && !sseReader.Completed)
+            if (!streamAborted && string.IsNullOrEmpty(finishReason) && !protocolCompleted && (adapter is OpenAIResponsesAdapter || !sseReader.Completed))
             {
                 streamAborted = true;
                 streamAbortMsg = "上游流在完成信号前结束";
@@ -2947,7 +3003,7 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
             logId = await StartRawLogAsync(request, gatewayResolution, endpoint, requestBodyForLog, startedAt, ct);
 
             // 6. 发送请求
-            using var outboundClients = new UpstreamProxyClientScope(_httpClientFactory, IsExternalTenant(request.Context?.TenantId));
+            using var outboundClients = new UpstreamProxyClientScope(_httpClientFactory, IsExternalTenant(request.Context?.TenantId), _openAIOnly);
             var httpClient = outboundClients.Get(resolution, request.TimeoutSeconds);
             var retryResolutions = GetProviderRetryResolutions(resolution, request);
 
@@ -3275,7 +3331,7 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
                         if (submitRequestId != null)
                             queryRequest.Headers.TryAddWithoutValidation("X-Api-Request-Id", submitRequestId);
 
-                        using var queryClients = new UpstreamProxyClientScope(_httpClientFactory, IsExternalTenant(request.Context?.TenantId));
+                        using var queryClients = new UpstreamProxyClientScope(_httpClientFactory, IsExternalTenant(request.Context?.TenantId), _openAIOnly);
                         var queryClient = queryClients.Get(resolution, 30);
                         var queryStartedAt = DateTime.UtcNow;
                         HttpResponseMessage queryResp;
@@ -4524,7 +4580,7 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
                || !string.Equals(effortText, "none", StringComparison.OrdinalIgnoreCase);
     }
 
-    private static bool TryBuildCapabilityFailure(GatewayRequest request, ModelResolutionResult resolution, JsonObject requestBody, out GatewayResponse? error, IReadOnlySet<string>? suppliedParameterNames = null)
+    private static bool TryBuildCapabilityFailure(GatewayRequest request, ModelResolutionResult resolution, JsonObject requestBody, out GatewayResponse? error, IReadOnlySet<string>? suppliedParameterNames = null, bool responses = false)
     {
         error = null;
         var strict = IsStrictParameterPolicy(request.Context);
@@ -4541,14 +4597,14 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
             return true;
         }
 
-        if (UsesOpenAiProtocol(resolution) && IsSolWithResponsesOnlyTools(resolution.ActualModel) && RequestHasTools(requestBody))
+        if (!responses && UsesOpenAiProtocol(resolution) && IsSolWithResponsesOnlyTools(resolution.ActualModel) && RequestHasTools(requestBody))
         {
             error = GatewayResponse.Fail(SolChatToolErrorCode(resolution.ActualModel),
                 "所选模型需要通过 Responses API 使用工具，请切换已配置的 Responses 线路。", 400);
             return true;
         }
 
-        if (HasIncompatibleGpt56ToolReasoning(requestBody, resolution))
+        if (!responses && HasIncompatibleGpt56ToolReasoning(requestBody, resolution))
         {
             error = GatewayResponse.Fail(
                 "GPT56_TOOLS_REQUIRE_REASONING_NONE",
@@ -5148,13 +5204,13 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
         ModelResolutionResult resolution,
         string gatewayTransport,
         CancellationToken ct,
-        List<LlmProviderAttempt>? providerAttempts = null)
+        List<LlmProviderAttempt>? providerAttempts = null, bool invalidResult = false)
     {
         if (_logWriter == null || logId == null) return Task.CompletedTask;
 
         try
         {
-            var status = response.IsSuccessStatusCode ? "succeeded" : "failed";
+            var status = response.IsSuccessStatusCode && !invalidResult ? "succeeded" : "failed";
             var answerText = responseBody.Length > 10000
                 ? responseBody.Substring(0, 10000) + "...[truncated]"
                 : responseBody;
