@@ -127,3 +127,28 @@ it('recognizes title-only author updates and keeps negated deadlines out of the 
   expect(check('16:00前提交', {}, '关闭以首次提交当天16:00前为准。', ['无需在16:00前提交。'])).toContain('关闭');
   expect(check('16:00前提交', {}, '提交截止时间为16:00。', [])).toBeUndefined();
 });
+
+it('separates a mandated compliance decision from an open question about it', () => {
+  const basis = '审核人逐包明确确认';
+  const imposed = '逐包确认内容是否合规';
+  expect(check('确认每个包', {steps: [imposed]}, basis)).toContain('合规');
+  expect(check('是否合规？请作者裁定。', {}, basis)).toBeUndefined();
+  expect(check('是否需要逐包确认内容是否合规？', {}, basis)).toBeUndefined();
+  expect(check(imposed, {}, basis, ['请逐包确认内容是否合规。'])).toBeUndefined();
+  expect(check(imposed, {}, basis, ['请勿逐包确认内容是否合规。'])).toContain('合规');
+  expect(check('无需逐包确认内容是否合规。', {}, basis)).toBeUndefined();
+  expect(check('逐包确认内容是否符合分包数量要求。', {}, basis)).toBeUndefined();
+});
+
+it('rejects a spoken exercise that promises an answer but stops at the introduction', () => {
+  const question = '周三已提交，当天16:10仍未关闭，怎么办？';
+  const solution = '审核人须明确批准并记录超时原因。';
+  const review = (narration: string) => check('练习与参考答案', {
+    steps: ['对照答案核对处理方法'], practice: {question, answer: solution}, narration,
+  });
+  expect(review('周三已提交，仍未关闭的处理方式如下。')).toContain('讲稿');
+  expect(review(question + '参考答案：')).toContain('讲稿');
+  expect(review(question)).toContain('讲稿');
+  expect(review(question + '处理方式如下。' + solution)).toBeUndefined();
+  expect(review(question + '请审核人明确批准，还要记录超时原因。')).toBeUndefined();
+});

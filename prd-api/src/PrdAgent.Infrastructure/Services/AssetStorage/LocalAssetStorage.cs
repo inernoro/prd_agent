@@ -231,9 +231,11 @@ public class LocalAssetStorage : IAssetStorage
 
     public async Task<byte[]?> TryDownloadBytesAsync(string key, CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
         var filePath = ResolveKeyPath(key);
-        if (!File.Exists(filePath)) return null;
-        return await File.ReadAllBytesAsync(filePath, ct);
+        try { return await File.ReadAllBytesAsync(filePath, ct); }
+        catch (FileNotFoundException) { return null; }
+        catch (DirectoryNotFoundException) { return null; }
     }
 
     public Task<bool> ExistsAsync(string key, CancellationToken ct)

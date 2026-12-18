@@ -153,7 +153,8 @@ public sealed class DesignKnowledgeSnapshotResolver : IDesignKnowledgeSnapshotRe
             var binding = originals.References[index];
             var attachment = await ReadMatchingOriginalAsync(userId, binding, ct);
             if (attachment == null) continue;
-            var bytes = await ReadOriginalBytesAsync(attachment, ct, confirming ? binding.File?.LocalArchiveBytes : null);
+            var (bytes, _) = await ReadOriginalBytesAsync(attachment, ct,
+                confirming ? binding.File?.LocalArchiveBytes : null, binding.File!.UsesVerifiedLocalText);
             totalBytes += bytes.LongLength;
             if (totalBytes > DesignArtifactWorkspaceBroker.MaxInputBytes
                 || Sha256Bytes(bytes) != binding.File!.Sha256)
@@ -238,7 +239,7 @@ public sealed class DesignKnowledgeSnapshotResolver : IDesignKnowledgeSnapshotRe
             if (original.File == null) continue;
             var attachment = await ReadMatchingOriginalAsync(userId, original, ct);
             if (attachment == null) throw NotFound();
-            var bytes = await ReadOriginalBytesAsync(attachment, ct, original.File.LocalArchiveBytes);
+            var (bytes, _) = await ReadOriginalBytesAsync(attachment, ct, original.File.LocalArchiveBytes);
             totalOriginalBytes += bytes.LongLength;
             if (totalOriginalBytes > DesignArtifactWorkspaceBroker.MaxInputBytes || Sha256Bytes(bytes) != original.File.Sha256)
                 throw OriginalChanged();
@@ -291,7 +292,22 @@ public sealed class DesignKnowledgeSnapshotResolver : IDesignKnowledgeSnapshotRe
         throw NotFound();
     }
 
-    private async Task<byte[]> ReadOriginalBytesAsync(Attachment attachment, CancellationToken ct, byte[]? archivedBytes = null)
+    // Local document uploads are stored by SHA-256. A complete copy of the exact
+    // UTF-8 bytes can survive in the attachment. Never use editable document text.
+    private byte[]? VerifyLocalText(Attachment attachment)
+    {
+        if (attachment.Type != AttachmentType.Document || attachment.ExtractedText is not { Length: > 0 and <= 50000 } text
+            || !attachment.StorageKey!.StartsWith("prd-agent/doc/", StringComparison.Ordinal)
+            || !attachment.MimeType.StartsWith("text/", StringComparison.OrdinalIgnoreCase)) return null;
+        var bytes = Encoding.UTF8.GetBytes(text);
+        if (bytes.LongLength != attachment.Size) return null;
+        var key = _storage!.TryBuildContentAddressedKey(bytes, attachment.MimeType,
+            AppDomainPaths.DomainPrdAgent, AppDomainPaths.TypeDoc, attachment.FileName);
+        return string.Equals(key, attachment.StorageKey, StringComparison.Ordinal) ? bytes : null;
+    }
+
+    private async Task<(byte[] Bytes, bool UsesVerifiedLocalText)> ReadOriginalBytesAsync(
+        Attachment attachment, CancellationToken ct, byte[]? archivedBytes = null, bool verifyLocalText = false)
     {
         if (_storage == null) throw Invalid("知识原件读取服务不可用，请联系管理员");
         if (string.IsNullOrWhiteSpace(attachment.StorageKey)
@@ -305,16 +321,21 @@ public sealed class DesignKnowledgeSnapshotResolver : IDesignKnowledgeSnapshotRe
         try { bytes = await _storage.TryDownloadBytesAsync(attachment.StorageKey, ct); }
         catch (Exception error) when (error is not OperationCanceledException)
         { throw Invalid("知识原件读取失败，请稍后重试或重新上传"); }
-        // Only a missing local file may use the confirmed copy. A changed live object,
-        // access error or changed attachment must still fail the caller's checks.
+        ct.ThrowIfCancellationRequested();
+        // Keep the source chosen at creation. A later loss of a live file never
+        // changes an in-flight run to a different source. Published copies stay private.
         if (bytes == null && _storage is IAssetStorageRuntimeInfo { ProviderName: "local" })
+        {
+            if (verifyLocalText && archivedBytes == null && VerifyLocalText(attachment) is { } verified)
+                return (verified, true);
             bytes = archivedBytes;
+        }
         if (bytes == null)
             throw new DesignKnowledgeSnapshotException(ContentChangedCode,
                 "知识库仍有正文，但暂时无法读取上传原件。请在知识库重新上传原文件，再移除旧引用并选择新上传的文档。");
         if (bytes.LongLength != attachment.Size)
             throw OriginalChanged();
-        return bytes;
+        return (bytes, false);
     }
 
     /// <summary>
@@ -401,12 +422,12 @@ public sealed class DesignKnowledgeSnapshotResolver : IDesignKnowledgeSnapshotRe
             if (originals != null && sourceAttachment != null && !IsMediaPayload(sourceAttachment))
             {
                 await RequireOriginalReadAccessAsync(userId, sourceAttachment, ct);
-                var bytes = await ReadOriginalBytesAsync(sourceAttachment, ct);
+                var (bytes, verifiedText) = await ReadOriginalBytesAsync(sourceAttachment, ct, verifyLocalText: true);
                 original = new DesignKnowledgeOriginalFile
                 {
                     AttachmentId = sourceAttachment.AttachmentId, StorageKey = sourceAttachment.StorageKey!,
                     FileName = OriginalFileName(sourceAttachment), MimeType = sourceAttachment.MimeType,
-                    Size = bytes.LongLength, Sha256 = Sha256Bytes(bytes),
+                    Size = bytes.LongLength, Sha256 = Sha256Bytes(bytes), UsesVerifiedLocalText = verifiedText,
                 };
             }
             originals?.References.Add(new DesignKnowledgeOriginalBinding { EntryId = entry.Id, StoreId = store.Id, File = original });

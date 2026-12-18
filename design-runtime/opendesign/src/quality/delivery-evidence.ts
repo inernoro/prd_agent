@@ -4,7 +4,8 @@ const compact = (s: string) => s.normalize('NFKC').replace(/&(?:le|leq);/gi, '�
 const split = (s: string) => s.split(/[。！？!?;；,，\n]/).map(compact).filter(Boolean);
 const packageLimit = /(?:每(?:个)?|单)(?:归档|分)?包(?:条目数|数量)?(?:必须|应当|应|需)?(?:少于|小于|低于|不得达到|<)(\d{1,12})(条|件|份|个)/;
 const inclusive = /(?:每(?:个)?|单)(?:归档|分)?包(?:条目数|数量)?(?:最多(?:可|包含|为)?|不(?:得|能)?超过|允许|上限(?:为)?|≤|<=)(\d{1,12})(条|件|份|个)/;
-const mention = /不要|不要求|无需|不需要|不必|不可|不允许|并不|不是|并非|不应|不能(?!超过)|错误|有误|不正确|误写|改掉|删除|移除|禁止|请勿|不得写|未经|纠正|未确定|是否|待确认|未说明/;
+const disclaimed = /不要|不要求|无需|不需要|不必|不可|不允许|并不|不是|并非|不应|不能(?!超过)|错误|有误|不正确|误写|改掉|删除|移除|禁止|请勿|不得写|未经|纠正|未确定|待确认|未说明/;
+const mention = (phrase: string) => disclaimed.test(phrase) || phrase.includes('是否');
 const qualified = /经.{1,24}(?:批准|确认|同意)|仅限|例外|特殊情况|特批|如果|若|当.{1,25}时/;
 
 function publishedTitle(html: string) {
@@ -35,7 +36,7 @@ export function deliveryReaderText(html: string, course: string): string {
 function strictLimit(evidence: string[]) {
   let cap: { count: number; unit: string } | undefined;
   for (const phrase of evidence) {
-    if (mention.test(phrase) || qualified.test(phrase)) continue;
+    if (mention(phrase) || qualified.test(phrase)) continue;
     const strict = packageLimit.exec(phrase);
     if (strict) cap = { count: Number(strict[1]), unit: strict[2] };
     else if (inclusive.test(phrase)) cap = undefined;
@@ -57,7 +58,7 @@ function deadlineGuard(evidence: string[]): (phrase: string) => string | undefin
   const clocks = new Map<string, Set<string>>();
   const allowed = new Set<string>();
   for (const phrase of evidence) {
-    if (mention.test(phrase)) continue;
+    if (mention(phrase)) continue;
     for (const [at, action] of deadlinePairs(phrase)) {
       const actions = clocks.get(at) ?? new Set<string>();
       actions.add(action);
@@ -110,6 +111,11 @@ export function deliveryEvidenceProblem(html: string, course: string, source: st
     for (const [index, chapter] of chapters.entries()) {
       if (typeof chapter?.narration !== 'string' || !chapter?.steps?.length) continue;
       const spoken = compact(chapter.narration);
+      const question = chapter.practice?.question;
+      if (typeof question === 'string' && chapter.practice?.answer
+        && (spoken === compact(question)
+          || /(?:(?:答案|解答|解析|处理方式|处理方法|做法|操作步骤)(?:如下|见下文)|(?:参考答案|答案|解答|解析)(?:为|是)?[:])[。.:!]*$/.test(spoken)))
+        return '第 ' + (index + 1) + ' 章的讲稿在答案前中断。请让 narration 先说出练习题，再完整讲出 practice.answer 中的具体做法、条件和例外。';
       if (/^(?:本章|这一章|本节)(?:说明|介绍|概述|通过|讲解|展示)[^。！？!?]{0,68}(?:步骤|规则|要求|流程|掌握程度|理解程度|操作方法|相关内容)(?:[,，](?:所有|均|都|无|需)[^。！？!?]{0,26})?[。！!]?$/.test(spoken))
         return '第 ' + (index + 1) + ' 章只有章节简介。请逐章检查 narration，直接用完整讲稿说出具体操作、条件、例外，练习章口头说出题目和答案。';
     }
@@ -135,14 +141,19 @@ export function deliveryEvidenceProblem(html: string, course: string, source: st
   }
   const cap = strictLimit(evidence);
   const deadlineProblem = deadlineGuard(evidence);
-  const known = evidence.filter(t => !mention.test(t) && !/不适用于|不包括|排除/.test(t)).join('\n');
+  const known = evidence.filter(t => !mention(t) && !/不适用于|不包括|排除/.test(t)).join('\n');
+  // “确认内容是否合规” is an instruction, even though its object contains 是否.
+  const requiresCompliance = /(?:确认|审查|核查|审核|检查)(?:每个|各)?(?:归档包|材料|文件)?(?:的)?(?:内容)?是否合规/;
+  const complianceInSource = /合规/.test(known) || evidence.some(t =>
+    !disclaimed.test(t) && !t.startsWith('是否') && requiresCompliance.test(t));
   const sameScope = /(?:仅|只)?适用于([^,，。！？；;\n]{4,80})/g;
   for (const piece of reader.split(/[。！!;；，,\n]|(?<=[?？])/)) {
     const phrase = compact(piece);
-    if (mention.test(phrase) || /[?？]/.test(phrase)) continue;
-    if (!/合规/.test(known)
-      && /合规(?:性)?(?:检查|审查|审核)|(?:检查|审查|审核|核查)(?:内容|材料|文件)?(?:的)?合规性/.test(phrase))
+    if (disclaimed.test(phrase) || /[?？]/.test(phrase)) continue;
+    if (!complianceInSource && !phrase.startsWith('是否') && (requiresCompliance.test(phrase)
+      || (!phrase.includes('是否') && /合规(?:性)?(?:检查|审查|审核)|(?:检查|审查|审核|核查)(?:内容|材料|文件)?(?:的)?合规性/.test(phrase))))
       return '没有资料要求额外的合规检查。只写有依据的操作，不要将逐项确认扩写成新的审核或整改要求。';
+    if (phrase.includes('是否')) continue;
     const deadline = deadlineProblem(phrase);
     if (deadline) return deadline;
     for (const scope of phrase.matchAll(sameScope)) {

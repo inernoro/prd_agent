@@ -632,6 +632,11 @@ public sealed class DesignKnowledgeOriginalFile
     [System.Text.Json.Serialization.JsonIgnore]
     public string StorageKey { get; set; } = string.Empty;
 
+    /// <summary>仅新建时已逐字节核验过附件文本的绑定允许继续使用该来源。</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    [MongoDB.Bson.Serialization.Attributes.BsonIgnoreIfDefault]
+    public bool UsesVerifiedLocalText { get; set; }
+
     /// <summary>仅在本地存储的交付任务保留已逐字校验的原件，不供后续新任务使用。</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     [MongoDB.Bson.Serialization.Attributes.BsonIgnoreIfNull]

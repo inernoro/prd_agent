@@ -100,6 +100,52 @@ public sealed class DesignKnowledgeOriginalWorkspaceTests
     }
 
     [Fact]
+    public async Task NewWorkspace_AfterLocalRestart_VerifiesExactTextAgainstOriginalAddressAndFreezesIt()
+    {
+        await using var f = await Fixture.CreateAsync();
+        f.UploadBytes = Encoding.UTF8.GetBytes("# 归档审核规则\r\n\r\n审核人逐包确认。\n");
+        await f.UploadAsync(fileName: "归档审核规则.md", mime: "text/markdown");
+        await f.Local.DeleteByKeyAsync(f.Attachment.StorageKey!, default);
+        var sources = await f.ReferencesAsync();
+        var resolved = await f.Resolver.ResolveWorkspaceForRunAsync("owner", sources, default);
+        var bound = MongoDB.Bson.Serialization.BsonSerializer.Deserialize<DesignKnowledgeOriginalSnapshot>(resolved.Originals.ToBson());
+        var files = await f.Resolver.ReadWorkspaceOriginalsAsync("owner", resolved.KnowledgeReferences, bound, default);
+        var file = Assert.Single(files);
+        Assert.Equal(f.UploadBytes, Convert.FromBase64String(file.ContentBase64));
+        Assert.Equal(Hash(f.UploadBytes), file.Sha256);
+        Assert.Null(await f.Local.TryDownloadBytesAsync(f.Attachment.StorageKey!, default));
+        await Assert.ThrowsAsync<DesignKnowledgeSnapshotException>(() =>
+            f.Resolver.ReadWorkspaceOriginalsAsync("outsider", resolved.KnowledgeReferences, bound, default));
+        await f.Db.Attachments.UpdateOneAsync(a => a.AttachmentId == f.Attachment.AttachmentId,
+            Builders<Attachment>.Update.Set(a => a.ExtractedText, f.Attachment.ExtractedText!.Replace("确认", "拒绝")));
+        await Assert.ThrowsAsync<DesignKnowledgeSnapshotException>(() =>
+            f.Resolver.ReadWorkspaceOriginalsAsync("owner", resolved.KnowledgeReferences, bound, default));
+    }
+
+    [Theory]
+    [InlineData("changed")]
+    [InlineData("missing")]
+    [InlineData("untrusted")]
+    [InlineData("remote")]
+    [InlineData("denied")]
+    public async Task NewWorkspace_MissingLocalOriginal_NeverSubstitutesUnverifiedText(string reason)
+    {
+        await using var f = await Fixture.CreateAsync();
+        await f.UploadAsync();
+        var refs = await f.ReferencesAsync();
+        if (reason == "remote") f.Storage.As<IAssetStorageRuntimeInfo>().SetupGet(m => m.ProviderName).Returns("cos");
+        if (reason == "untrusted") f.Attachment.StorageKey = "_it/stable-smoke-document/" + Hash(f.UploadBytes) + ".txt";
+        if (reason == "missing") f.Attachment.ExtractedText = null;
+        if (reason == "changed") f.Attachment.ExtractedText = new string('x', f.UploadBytes.Length);
+        await f.Db.Attachments.ReplaceOneAsync(a => a.AttachmentId == f.Attachment.AttachmentId, f.Attachment);
+        var download = f.Storage.Setup(x => x.TryDownloadBytesAsync(f.Attachment.StorageKey!, It.IsAny<CancellationToken>()));
+        if (reason == "denied") download.ThrowsAsync(new UnauthorizedAccessException());
+        else download.ReturnsAsync((byte[]?)null);
+        await Assert.ThrowsAsync<DesignKnowledgeSnapshotException>(() =>
+            f.Resolver.ResolveWorkspaceForRunAsync("owner", refs, default));
+    }
+
+    [Fact]
     public async Task OrdinaryUpload_FrozenKnowledge_PrepareContainsOriginalBytesAndNoStorageKey()
     {
         await using var f = await Fixture.CreateAsync();
