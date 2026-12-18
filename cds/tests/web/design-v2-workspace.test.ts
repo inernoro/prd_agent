@@ -3761,6 +3761,74 @@ describe('工程规划与设计 V2 前端回归', () => {
     });
   }, 20_000);
 
+  it('验收页签直接写明未过项数，旧基线可从当前验收页打开，同项跨场景只计一次', async () => {
+    const run = layoutDraft.runs[0];
+    const failed = { ...run, cells: [...run.cells, { ...run.cells[0], slot: 'phone-light' as const }] };
+    const draft: DesignEntry = { ...layoutDraft, pullRequest: 41, runs: [failed] };
+    const input = { ...workspace, designs: [draft] };
+    const location = { design: draft.id, version: '4', tab: 'accept' };
+    const css = await layoutStyles(design('&' + new URLSearchParams(location), input), draftHeaderStyles);
+    await withDesignBrowser(() => input, async page => {
+      await page.goto(browserDesignUrl(location));
+      await applyFixtureStyles(page, css);
+      const tabs = page.getByRole('navigation', { name: '稿件标签' });
+      const accept = tabs.getByRole('button', { name: /^验收/ });
+      expect(await accept.getAttribute('aria-current')).toBe('true');
+      expect(await accept.locator('small').innerText()).toBe('基线 V2 · 1 项未过');
+      for (const width of [320, 375, 820, 1280]) {
+        await page.setViewportSize({ width, height: 812 });
+        expect(await tabs.evaluate(el => el.scrollWidth <= el.clientWidth + 1), width + 'px').toBe(true);
+      }
+      await accept.click();
+      await expect.poll(() => new URL(page.url()).searchParams.get('version')).toBe('2');
+      await expect.poll(() => accept.locator('small').innerText()).toBe('1 项未过');
+      draft.recordDeployment = { status: 'changed', version: 2, target: 'preview', pullRequest: 41, runId: run.id, items: [] };
+      await page.reload();
+      expect(await accept.locator('small').innerText()).toBe('上轮 1 项未过');
+      expect(await accept.getAttribute('aria-label')).toContain('部署已变化，需重验');
+      draft.runs.push({ ...run, id: 'RUN-current', version: 4, verdict: 'needs_evidence',
+        cells: [{ ...run.cells[0], status: 'unverified' }] });
+      await page.goto(browserDesignUrl(location));
+      await accept.waitFor();
+      expect(await accept.innerText()).toBe('验收');
+    }, { viewport: { width: 375, height: 812 } });
+  }, 30_000);
+
+  it.each([false, true])('旧基线未过、交接和换版同时出现时，复制和接手操作互不遮挡（本人 %s）', async mine => {
+    const upgrade = { id: 'UPG-previous', startedAt: at, startedBy: author.id, targetVersion: 2, status: 'active' as const };
+    const draft: DesignEntry = {
+      ...layoutDraft, upgrade, pullRequest: 41, runs: layoutDraft.runs.map(run => ({ ...run, upgradeId: upgrade.id })),
+      control: { mine, state: 'waiting', events: [], needsAttention: false, text: '', control: {
+        id: 'turn', givenAt: at, note: '核对交接', from: { id: 'build', label: '实现', kind: 'impl-agent' },
+        holder: { id: mine ? author.id : 'review', label: 'design-review', kind: 'person' },
+      } },
+    };
+    const markup = design(`&design=${draft.id}&version=4&tab=delivery`, { ...workspace, designs: [draft] });
+    await withLayout(markup, [...draftHeaderStyles, 'web/src/pages/design-workspace/design-control.css'], async page => {
+      const head = page.locator('.dw-head--draft');
+      expect(await head.getByRole('button', { name: /^验收/ }).innerText()).toContain('基线 V2');
+      expect(await head.locator('[data-action=control-accept]').count()).toBe(mine ? 1 : 0);
+      expect(await head.locator('[data-action=switch-upgrade]').count()).toBe(1);
+      expect(await head.getByRole('button', { name: '复制实现提示词' }).count()).toBe(1);
+      for (const width of [320, 375, 768, 853, 880, 1024, 1121, 1280, 1440]) {
+        await page.setViewportSize({ width, height: 812 });
+        const result = await head.evaluate(el => {
+          const blocked = [...el.querySelectorAll('button,select,summary')].filter(control => {
+            const box = control.getBoundingClientRect();
+            return control.checkVisibility() && box.width && box.height
+              && !control.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+          });
+          return { blocked: blocked.map(node => node.className), width: el.scrollWidth - el.clientWidth,
+            holder: el.querySelector('.dw-ctl-line b')!.clientWidth, height: el.offsetHeight };
+        });
+        expect.soft(result.blocked, width + 'px').toEqual([]);
+        expect.soft(result.width, width + 'px').toBeLessThanOrEqual(1);
+        expect.soft(result.holder, width + 'px').toBeGreaterThan(24);
+        if (width === 1440) expect.soft(result.height).toBeLessThanOrEqual(48);
+      }
+    });
+  }, 20_000);
+
   it('A-03 稿件页头的标题、页签和操作可达', async () => {
     for (const version of [4, 2]) {
       const markup = design(`&design=${layoutDraft.id}&version=${version}&tab=preview`, { ...workspace, designs: [layoutDraft] });
