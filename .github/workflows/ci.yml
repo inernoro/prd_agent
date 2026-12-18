@@ -336,6 +336,7 @@ jobs:
               - 'scripts/sync-acceptance-rule-snapshots.py'
               - '.claude/skills/create-visual-test-to-kb/scripts/archive_report.py'
               - '.claude/skills/create-visual-test-to-kb/scripts/prepare_video.py'
+              - '.claude/skills/create-visual-test-to-kb/scripts/prepare_walkthrough.py'
               - '.claude/skills/create-visual-test-to-kb/scripts/design-acceptance.mjs'
               - '.claude/skills/create-visual-test-to-kb/scripts/design_acceptance_bridge.py'
               - '.claude/skills/create-visual-test-to-kb/scripts/test_archive_report_verdict_contract.py'

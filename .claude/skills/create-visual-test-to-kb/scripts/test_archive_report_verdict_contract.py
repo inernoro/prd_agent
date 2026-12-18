@@ -1070,6 +1070,9 @@ class VideoAttachmentTests(unittest.TestCase):
         self.assertIn("data-acceptance-video", report)
         self.assertIn("data-vw-video-shell", report)
         self.assertIn('data-vw-seek="1.45"', report)
+        self.assertIn('data-vw-expand aria-label="放大视频"', report)
+        self.assertIn('videoShell.requestFullscreen()', report)
+        self.assertIn('.vw-video-shell.is-expanded .vw-stage-deck', report)
         self.assertIn("map-acceptance-template", report)
         self.assertIn("&lt;等待&gt;已剪去", report)
         # 视频必须在第一屏 viewer 内、位于正文 reportBody 之前，而不是沉在底部需要下滑

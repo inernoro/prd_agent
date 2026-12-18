@@ -274,6 +274,20 @@ body.video-is-pinned.video-is-collapsed :is(h1,h2,h3,.figure-anchor,#evidence-ga
 .vw-scene-toast strong{color:#fff;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .vw-video-shell.is-pinned .vw-scene-toast{top:6px;padding:3px 9px;font-size:11px;gap:5px}
 .vw-video-shell.is-pinned .vw-scene-kind{font-size:10px;padding:0 5px}
+html.video-expanded,html.video-expanded body{overflow:hidden}
+.vw-video-shell.is-expanded{display:flex;flex-direction:column;position:fixed;inset:0;z-index:1000;width:100%;height:100%;border:0;border-radius:0}
+.vw-video-shell.is-expanded .vw-stage-deck{flex:1;min-height:0;height:auto}
+.vw-video-shell.is-expanded .vw-vmedia,.vw-video-shell.is-expanded .vw-vmedia video{height:100%;max-height:none}
+.vw-video-shell.is-expanded :is(.vw-mode-tabs,.vw-vnote,.vw-chapters,[data-vw-pin]){display:none}
+.vw-video-shell.is-expanded .vw-vhead{padding:4px 8px;flex:none}
+.vw-video-shell.is-expanded .vw-vtools{flex-wrap:wrap;justify-content:flex-end}
+.vw-video-shell:not(.is-expanded) [data-vw-natural]{display:none}
+.vw-video-shell.is-natural .vw-stage-deck{overflow:auto;overscroll-behavior:contain}
+.vw-video-shell.is-natural .vw-vmedia{width:var(--recording-width);height:var(--recording-height);margin:auto}
+.vw-video-shell.is-natural .vw-stage-deck{display:grid;grid-template-columns:100%;grid-template-rows:100%}
+.vw-vtools button[data-vw-expand],.vw-vtools button[data-vw-natural]{font-weight:600;color:var(--dw-ink)}
+@media(max-width:640px){.vw-vtools{flex-wrap:wrap}.vw-vtools button[data-vw-expand]{min-width:44px;min-height:44px}}
+
 
 /* ── 1:1 像素级复刻 DesignQuestionView (.dc-workspace) ── */
 .dc-workspace{display:grid;gap:16px;min-width:0;margin:0 0 18px;color:var(--dw-ink)}

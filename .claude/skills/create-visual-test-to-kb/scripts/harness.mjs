@@ -231,6 +231,7 @@ export async function launch(cfg, opts = {}) {
   if (activeVideoDir) {
     await installRecordingPointer(ctx, { touch: Boolean(opts.isMobile) });
     contextVideoMeta.set(ctx, {
+      device: opts.isMobile ? 'mobile' : 'desktop',
       startedAt: Date.now(),
       chapters: [],
       preserveRanges: [],
@@ -276,6 +277,8 @@ export async function createMobileContext(browser, cfg, opts = {}) {
   };
   const videoDir = opts.recordVideoDir;
   if (videoDir) {
+    assertOutsideRepo(videoDir, '移动端录屏输出目录');
+    ctxOpts.deviceScaleFactor = 1; // 与桌面录屏保持一致，防止截图瞬间切换物理像素比例。
     require('fs').mkdirSync(videoDir, { recursive: true });
     ctxOpts.recordVideo = { dir: videoDir, size: { width: viewport.width, height: viewport.height } };
   }
@@ -283,6 +286,7 @@ export async function createMobileContext(browser, cfg, opts = {}) {
   if (videoDir) {
     await installRecordingPointer(ctx, { touch: true });
     contextVideoMeta.set(ctx, {
+      device: 'mobile',
       startedAt: Date.now(),
       chapters: [],
       preserveRanges: [],
@@ -357,7 +361,7 @@ function closeActiveIntent(page) {
   meta.activeIntent = null;
 }
 
-// 显式讲解「正在核验什么标记」：同步记录归一化圈注框并保留亚秒级（默认 0.82s < 1s）阅读呼吸锚点。
+// 记录圈注和取证锚点。交付视频的字幕阅读时间由 prepare_walkthrough.py 校验。
 export async function announceVerify(page, text, {
   stepNo = null,
   badge = '',
@@ -1169,6 +1173,8 @@ export async function finalizeVideo(page, ctx, outDir, name = 'walkthrough', opt
   }
   const timelinePath = `${outDir}/video-timeline.json`;
   fs.writeFileSync(timelinePath, JSON.stringify({
+    device: vMeta.device,
+    recordedAt: vMeta.startedAt ? new Date(vMeta.startedAt).toISOString() : undefined,
     chapters: vMeta.chapters,
     preserveRanges: vMeta.preserveRanges,
     sceneSwitches: vMeta.sceneSwitches || [],

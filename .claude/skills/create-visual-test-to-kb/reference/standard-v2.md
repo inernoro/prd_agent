@@ -258,10 +258,37 @@ doc-store 归档是两步:`POST /entries`(建标题条目)→ `PUT /entries/{id}
 - 探测到 `supportsLight=false`(dark-only) → **单图 + 报告注明"本页 dark-only,light 无效(亮度差 N)"**,**不计 fail**,不要求两张暗图。
 - 结果写进 `result.json.themeSupport`,验收用例表"双主题"列据此填"双跑/dark-only 单图"。
 
-## 5.5 统一视觉验收：首屏常驻快节奏录屏与优雅降级（v1.1）
+<a id="walkthrough"></a>
+## 5.5 人类视角的验收实录与回读
 
-不单独拆分“视频验收”技能——过程录屏与关键帧标注截图统一归入**视觉验收**：
-- **默认开启与快节奏去静止**：`launch(cfg, { outDir })` 默认在仓库外目录开启浏览器录制并绘制极光渐变鼠标轨迹（手机端只绘真实触点）；`finalizeVideo(page, ctx, outDir)` 自动调用内置 `scripts/prepare_video.py`，利用 `freezedetect` 将所有超过 `0.85s` 的无意义等待静止帧压缩至 `0.42s`（保证非豁免静止画面不超过 `1.0s`），同时生成步骤时间戳跳点。确需保留静止观察（如倒计时、自动消失提示）的区间通过 `holdStatic(page, ms, reason)` 或 `{ holdMs, allowStatic: true }` 豁免。
+执行 `guide.acceptance.report-evidence.md` §4.2。首选新录顺序为电脑端完整流程、手机端完整流程。用独立目录保存每场原片和 `video-timeline.json`。启动时间取 `recordedAt`，保留时区，统一换算到片中注明的时间。触屏模拟写入场景名，重剪、不同账号、并行或逆序分组在开头说明。先检查素材中是否存在敏感信息。
+
+**交付操作**。准备仓库外的 `plan.json`。每场取原片一个连续区间，从 `startSec` 开始，到最后一步的 `endSec` 结束。各步沿用原片的绝对秒数。一个场次内部不拼接、不加速。前后各十秒用三行短句说明用户目标、风险、影响和下一步。以下为字段示例，执行时替换为真实记录。
+
+```json
+{
+  "source": "预览版本及日期 · 北京时间 · 浏览器自动实录",
+  "opening": ["作者能否发布修改", "先核对选区，再检查发布结果", "发布失败，草稿还在"],
+  "closing": ["本次发布失败", "请先检查发布服务，再核对读者看到的内容", "跨端同步未验证"],
+  "runs": [{
+    "file": "/tmp/acceptance/run1/walkthrough.webm",
+    "device": "desktop", "label": "作者发布", "recordedAt": "2026-01-01T09:01:00+08:00",
+    "startSec": 8,
+    "steps": [
+      {"endSec": 14, "action": "选择第二处数字，预览修改", "actual": "只有第二处高亮", "status": "pass", "shotName": "01-preview"},
+      {"endSec": 21, "action": "点发布，检查新版", "actual": "页面报错，草稿保留", "status": "fail", "severity": "P1", "impact": "无法发布", "shotName": "02-error"}
+    ]
+  }]
+}
+```
+
+当实际操作区过小，单场可以加 `crop` 字段，按原片像素写 `[左, 上, 宽, 高]` 四个偶数，整场使用固定取景并自动标注「局部」。必须保留操作、所在位置、结果和异常，完整原片随证据保留。交付前在归档播放器核对默认画幅、放大和原尺寸，读出操作文字和变化的具体数值。预算不够时按连续流程分卷，禁止为塞进单片而牺牲文字可读性。
+
+1. 用 `python3 scripts/prepare_walkthrough.py --plan /tmp/acceptance/plan.json --output /tmp/acceptance/demo.mp4`。需要带 libass、libx264 的 FFmpeg、ffprobe 和可显示中文的字体。脚本检查设备顺序、会话起点和字幕速度，普通步骤至少 3 秒，失败或受阻至少 5 秒。优先缩短文字或在采集时用 `holdStatic` 留时间。关键延迟按真实等待完整保留。内部 `prepare_video.py` 去静止预览仅用于选段。
+2. `device` 用 `desktop` 或 `mobile`。步骤用 `pass`、`observe`、`unverified`、`fail` 或 `blocked`。失败、受阻必须给 `severity` 和 `impact`。按企业规则区分产品缺陷与验收条件受阻。用 `shotName` 关联 manifest 的真实截图名，报告保留全部原始场次时间和跳点。首尾卡、警告文字、真实请求和报告计数要一致。
+3. MP4 同时包含画内字幕与可提取的中文文字轨。可用 `ffmpeg -v error -i /tmp/acceptance/demo.mp4 -map 0:s:0 -f srt -` 复核机器读到的内容。保留 `demo.meta.json`。时间轴的 `startSec/endSec` 是成片时间，`sourceStartSec/sourceEndSec` 是原片时间。先检查原速成片，再按 §4.2 静音复述。逐项验证字幕完整性、首次失败和未覆盖项，明确报告回读方式及局限。仅有解码或 OCR 通过时，不得宣称已通过真人或模型理解测试。
+4. `archive_report.py` 追加 `--video /tmp/acceptance/demo.mp4 --video-note "实际录制与剪辑范围"`。压缩预算不足时，将次要重复场次放回图文报告，保留失败、关键等待与复验，禁止为塞进体积上限而快放。重剪另存报告，保留实测提交和原始记录。
+
 - **第一屏与顶部常驻**：HTML 报告直接将实走视频置于**第一屏主舞台**（无需下滑寻找），向下滚动浏览表格与证据时自动吸附为无布局抖动的顶部常驻播放器（支持 `1x/1.5x/2x` 倍速、步骤跳点与一键收起）；CDS HTML 报告内嵌视频上限 `5 MiB`，可用 `verify-open.mjs --video` 实际解码验证回放。
 - **环境自适应优雅降级**：若当前模型沙箱或机器未安装 `ffmpeg`/`libx264` 或不支持录屏，`finalizeVideo` 与 `archive_report.py` 自动回退至关键帧大图并在首屏展示一行轻量降级提示，不报错阻断。截图数量、图文连线与结论判据照常执行。
 

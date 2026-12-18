@@ -2500,6 +2500,8 @@ aside{position:sticky;top:0;grid-column:2;grid-row:1;height:100vh;overflow:auto;
 .vw-video-shell.is-pinned.is-collapsed .vw-vhead{grid-column:1;padding:0;border-bottom:0}
 body.video-is-pinned :is(h1,h2,h3,.figure-anchor,#evidence-gallery){scroll-margin-top:192px}
 body.video-is-pinned.video-is-collapsed :is(h1,h2,h3,.figure-anchor,#evidence-gallery){scroll-margin-top:58px}
+/* 画内已有字幕时，保留读屏播报和小窗字幕，主画面不再遮挡底部操作区。 */
+.vw-subtitle-dock[data-burned-in]{width:1px;height:1px;padding:0;overflow:hidden;clip-path:inset(50%);pointer-events:none}
 .vw-shot-details{border-radius:12px;background:var(--surface);border:1px solid var(--line);overflow:hidden}
 .vw-shot-details>summary{padding:9px 14px;cursor:pointer;font-size:13px;font-weight:500;color:var(--ink-2);list-style:none;display:flex;align-items:center;justify-content:space-between}
 .vw-shot-details>summary::-webkit-details-marker{display:none}
@@ -3027,6 +3029,11 @@ def build_interactive_html(
         init_badge = html.escape(first_sub["badge"] if first_sub else "实走讲解")
         init_text = html.escape(first_sub["text"] if first_sub else "实走视频已就绪，点击播放查看完整操作与关键标记核验")
         sub_hidden = "" if first_sub else " hidden"
+        burned_in = bool(video_subtitles) and all(cue.get("burnedIn") for cue in video_subtitles)
+        dock_attr = " data-burned-in" if burned_in else ""
+        cc_button = "" if burned_in else (
+            '<button type="button" class="active" data-vw-video-only data-vw-cc aria-pressed="true">字幕：开</button>'
+        )
         mode_tabs_html = (
             '<div class="vw-mode-tabs" role="tablist" aria-label="主舞台视图切换">'
             '<button type="button" role="tab" aria-selected="true" class="vw-mode-btn active" data-vw-mode="video" id="acceptance-video-title">实走视频</button>'
@@ -3046,11 +3053,13 @@ def build_interactive_html(
             f'{mode_tabs_html}'
             f'<span class="vw-vnote" title="{note_text}">{note_text}</span>'
             '<div class="vw-vtools">'
-            '<button type="button" class="active" data-vw-video-only data-vw-cc aria-pressed="true">字幕：开</button>'
+            f'{cc_button}'
             '<button type="button" class="active" data-vw-video-only data-vw-rate="1">1x</button>'
             '<button type="button" data-vw-video-only data-vw-rate="1.5">1.5x</button>'
             '<button type="button" data-vw-video-only data-vw-rate="2">2x</button>'
             '<button type="button" class="active" data-vw-video-only data-vw-pin aria-pressed="true">常驻：开</button>'
+            '<button type="button" data-vw-video-only data-vw-natural aria-pressed="false" title="按录制尺寸查看，可滚动看细节">原尺寸</button>'
+            '<button type="button" data-vw-video-only data-vw-expand aria-label="放大视频" aria-pressed="false">放大</button>'
             '<button type="button" data-vw-video-only data-vw-top>回首屏</button>'
             '<button type="button" data-vw-video-only data-vw-collapse>收起</button>'
             '<button type="button" data-vw-image-only data-vw-prev-top>上一张</button>'
@@ -3063,7 +3072,7 @@ def build_interactive_html(
             '<div class="vw-marker-layer" data-vw-marker-layer aria-hidden="true"></div>'
             '<div class="vw-scene-toast" data-vw-scene-toast data-cross="true" aria-live="polite">'
             '<span class="vw-scene-kind" data-vw-scene-kind></span><strong data-vw-scene-text></strong></div>'
-            f'<div class="vw-subtitle-dock" data-vw-subtitle-dock data-phase="{init_phase}" data-status="{init_status}"{sub_hidden} aria-live="polite">'
+            f'<div class="vw-subtitle-dock" data-vw-subtitle-dock{dock_attr} data-phase="{init_phase}" data-status="{init_status}"{sub_hidden} aria-live="polite">'
             f'<span class="vw-sub-badge" data-vw-sub-badge>{init_badge}</span>'
             f'<span class="vw-sub-text" data-vw-sub-text>{init_text}</span></div>'
             '</div>'
@@ -4244,6 +4253,7 @@ def build_interactive_html(
         }}
       }}
       function syncVideoPin(){{
+        if(videoShell.classList.contains('is-expanded'))return;
         var rect=videoSlot.getBoundingClientRect();
         if(!videoShell.classList.contains('is-pinned')&&rect.height>0&&stageMode==='video'){{
           videoSlot.style.minHeight=Math.round(rect.height)+'px';
@@ -4256,6 +4266,63 @@ def build_interactive_html(
         if(shouldPin) syncPinnedGeometry();
         else videoSlot.style.minHeight='';
       }}
+      // 放大同一个播放器，保留进度、倍速、字幕和暂停状态。旧版宿主禁止全屏时铺满报告可见区。
+      var expandBtn=videoShell.querySelector('[data-vw-expand]');
+      var naturalBtn=videoShell.querySelector('[data-vw-natural]');
+      var videoDeck=videoShell.querySelector('.vw-stage-deck');
+      function setNatural(natural){{
+        videoShell.classList.toggle('is-natural',natural);
+        naturalBtn.setAttribute('aria-pressed',String(natural));
+        naturalBtn.textContent=natural?'适应窗口':'原尺寸';
+        videoDeck.tabIndex=natural?0:-1;
+        videoDeck.scrollLeft=videoDeck.scrollTop=0;
+      }}
+      function syncNaturalSize(){{
+        videoShell.style.setProperty('--recording-width',accVideo.videoWidth+'px');
+        videoShell.style.setProperty('--recording-height',accVideo.videoHeight+'px');
+        naturalBtn.disabled=!accVideo.videoWidth;
+      }}
+      accVideo.addEventListener('loadedmetadata',syncNaturalSize);
+      syncNaturalSize();
+      naturalBtn.addEventListener('click',function(){{
+        setNatural(!videoShell.classList.contains('is-natural'));
+      }});
+      function setExpanded(expand){{
+        if(videoShell.classList.contains('is-expanded')===expand)return;
+        if(expand){{
+          videoSlot.style.minHeight=videoSlot.getBoundingClientRect().height+'px';
+          videoShell.classList.remove('is-pinned','is-collapsed');
+        }}
+        videoShell.classList.toggle('is-expanded',expand);
+        document.documentElement.classList.toggle('video-expanded',expand);
+        expandBtn.setAttribute('aria-pressed',String(expand));
+        expandBtn.setAttribute('aria-label',expand?'退出视频放大':'放大视频');
+        expandBtn.textContent=expand?'退出放大':'放大';
+        if(!expand){{
+          setNatural(false);
+          syncVideoPin();
+          expandBtn.focus({{preventScroll:true}});
+        }}
+      }}
+      function shrinkVideo(){{
+        if(document.fullscreenElement===videoShell)document.exitFullscreen().catch(function(){{setExpanded(false);}});
+        else setExpanded(false);
+      }}
+      expandBtn.addEventListener('click',function(){{
+        if(videoShell.classList.contains('is-expanded')){{shrinkVideo();return;}}
+        setExpanded(true);
+        if(document.fullscreenEnabled&&videoShell.requestFullscreen){{
+          videoShell.requestFullscreen().catch(function(){{ /* 已使用页内放大。 */ }});
+        }}
+      }});
+      document.addEventListener('fullscreenchange',function(){{
+        if(!document.fullscreenElement)setExpanded(false);
+      }});
+      document.addEventListener('keydown',function(ev){{
+        if(!videoShell.classList.contains('is-expanded'))return;
+        if(ev.key==='Escape'){{ev.preventDefault();ev.stopImmediatePropagation();shrinkVideo();}}
+        if(ev.target!==accVideo&&(ev.key==='ArrowLeft'||ev.key==='ArrowRight'))ev.stopImmediatePropagation();
+      }},true);
       syncVideoPinFn=syncVideoPin;
       window.__revealAndSeekVideo=function(sec){{
         setStageMode('video');
@@ -4470,6 +4537,8 @@ def resolve_visual_video_bundle(a, manifest_path, execution_mode, fmt):
             return ""
         raw_d = meta_obj.get("rawDurationSec")
         comp_d = meta_obj.get("compactDurationSec")
+        if meta_obj.get("burnedIn") and comp_d is not None:
+            return f"{comp_d} 秒 · 分场原速实录 · 操作与结果见画内字幕"
         max_s = meta_obj.get("maxStaticRunSec")
         cuts = meta_obj.get("trimmedStaticCount", 0)
         if raw_d and comp_d is not None:
@@ -4587,6 +4656,12 @@ def resolve_visual_video_bundle(a, manifest_path, execution_mode, fmt):
 
 
 def _resolve_video_meta_field(a, manifest_path, field_name):
+    def entries(meta):
+        values = meta[field_name]
+        if field_name == "subtitles" and meta.get("burnedIn") is True:
+            return [dict(cue, burnedIn=True) for cue in values]
+        return values
+
     if getattr(a, "no_video", False):
         return []
     candidates = []
@@ -4599,7 +4674,7 @@ def _resolve_video_meta_field(a, manifest_path, field_name):
             try:
                 meta = json.loads(meta_file.read_text(encoding="utf-8"))
                 if isinstance(meta, dict) and isinstance(meta.get(field_name), list):
-                    return meta[field_name]
+                    return entries(meta)
             except Exception:
                 pass
     status_file = mdir / "video-status.json"
@@ -4608,7 +4683,7 @@ def _resolve_video_meta_field(a, manifest_path, field_name):
             st = json.loads(status_file.read_text(encoding="utf-8"))
             meta = st.get("meta")
             if isinstance(meta, dict) and isinstance(meta.get(field_name), list):
-                return meta[field_name]
+                return entries(meta)
         except Exception:
             pass
     return []
@@ -4620,6 +4695,15 @@ def resolve_visual_scene_switches(a, manifest_path):
 
 def resolve_visual_subtitles(a, manifest_path):
     return _resolve_video_meta_field(a, manifest_path, "subtitles")
+
+
+def check_walkthrough_verdict(verdict, cues):
+    """防止把实录中明确记录的关键失败当成通过。兼容早期没有分级的字幕轨。"""
+    for cue in cues:
+        if cue.get("status") not in {"fail", "blocked"} or not cue.get("severity"):
+            continue
+        if cue["severity"] in {"P0", "P1"} and verdict != "fail":
+            raise ValueError(f"录屏有 {cue['severity']} 严重警告，请核对失败证据并将报告判为不通过")
 
 
 def _cds_base():
@@ -5884,6 +5968,8 @@ def main():
         )
         video_scene_switches = resolve_visual_scene_switches(a, a.manifest)
         video_subtitles = resolve_visual_subtitles(a, a.manifest)
+        if video_src:
+            check_walkthrough_verdict(a.verdict, video_subtitles)
     except (OSError, ValueError) as error:
         ap.error(str(error))
     now = datetime.datetime.now().astimezone()
