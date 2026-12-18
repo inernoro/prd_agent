@@ -18155,44 +18155,33 @@ export function createBranchRouter(deps: RouterDeps): Router {
     return projectBranchPublishedServiceHosts(entry, project, stateService.getEffectiveProfilesForBranch(entry), [root]);
   }
 
-  const findPreviewHostCollisions = (
-    candidateDomains: string[],
-  ): Array<{ domain: string; conflictWith: string; reason: 'preview' | 'alias' | 'service-subdomain' }> => {
-    const rootDomains = config.rootDomains?.length
-      ? config.rootDomains
-      : (config.previewDomain ? [config.previewDomain] : []);
-    if (rootDomains.length === 0) return [];
+  type PreviewCollision = { domain: string; conflictWith: string; reason: 'preview' | 'alias' | 'service-subdomain' };
 
-    const candidates = new Set(candidateDomains.map((domain) => domain.toLowerCase()));
-    const conflicts: Array<{ domain: string; conflictWith: string; reason: 'preview' | 'alias' | 'service-subdomain' }> = [];
-    for (const other of stateService.getAllBranches()) {
-      const projectId = other.projectId || 'default';
-      const project = stateService.getProject(projectId);
-      const previewSlugs = projectBranchPreviewSlugs(other, project);
-      for (const rawRoot of rootDomains) {
+  /** 仅供一次同步校验使用。保留分支、根域、历史别名的原始命中顺序。 */
+  const previewHostLookup = (branches: readonly BranchEntry[], only?: ReadonlySet<string>) => {
+    const roots = config.rootDomains?.length ? config.rootDomains : (config.previewDomain ? [config.previewDomain] : []);
+    const index = new Map<string, Array<{ order: number; hit: PreviewCollision }>>();
+    let order = 0;
+    const add = (domain: string, conflictWith: string, reason: PreviewCollision['reason']) => {
+      if (only && !only.has(domain)) return;
+      const row = { order: order++, hit: { domain, conflictWith, reason } };
+      const rows = index.get(domain);
+      if (rows) rows.push(row);
+      else index.set(domain, [row]);
+    };
+    if (roots.length) for (const other of branches) {
+      const project = stateService.getProject(other.projectId || 'default');
+      const slugs = projectBranchPreviewSlugs(other, project);
+      const aliases = stateService.getBranchSubdomainAliases(other.id);
+      for (const rawRoot of roots) {
         const root = rawRoot.toLowerCase();
-        for (const previewSlug of previewSlugs) {
-          const previewHost = `${previewSlug}.${root}`;
-          if (candidates.has(previewHost)) conflicts.push({ domain: previewHost, conflictWith: other.id, reason: 'preview' });
-        }
-
-        for (const alias of stateService.getBranchSubdomainAliases(other.id)) {
-          const aliasHost = `${alias.toLowerCase()}.${root}`;
-          if (candidates.has(aliasHost)) {
-            conflicts.push({ domain: aliasHost, conflictWith: other.id, reason: 'alias' });
-          }
-        }
-
-        // 必须用「实际发布的全部 host」而不是面板入口清单：历史别名同样被发布、同样占位，
-        // 只比规范名会放行一个与别的分支重复的别名（Codex P1）。
-        for (const host of computeBranchPublishedServiceHosts(other, root)) {
-          if (candidates.has(host)) {
-            conflicts.push({ domain: host, conflictWith: other.id, reason: 'service-subdomain' });
-          }
-        }
+        for (const slug of slugs) add(`${slug}.${root}`, other.id, 'preview');
+        for (const alias of aliases) add(`${alias.toLowerCase()}.${root}`, other.id, 'alias');
+        for (const host of computeBranchPublishedServiceHosts(other, root)) add(host, other.id, 'service-subdomain');
       }
     }
-    return conflicts;
+    return (domains: string[]): PreviewCollision[] => [...new Set(domains.map(domain => domain.toLowerCase()))]
+      .flatMap(domain => index.get(domain) ?? []).sort((a, b) => a.order - b.order).map(row => row.hit);
   };
 
   /**
@@ -18201,7 +18190,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
    * 别名和命名子域挤在同一个命名空间里：别名 `foo-llmgw` 生成的 host 与分支 foo 的
    * 控制台 host 是同一个字符串，forwarder 会收到两条同 host 不同上游的路由。
    *
-   * 为什么单独写而不是直接调 findPreviewHostCollisions：那个还会顺带查 preview slug
+   * 为什么单独写而不是直接调 previewHostLookup：那个还会顺带查 preview slug
    * 与其它分支的别名，而这两项 `stateService.findAliasCollisions` 已经查过，
    * 复用会让同一个冲突报两遍。host 的枚举口径仍然共用 computeBranchPublishedServiceHosts，
    * 不另起一份。
@@ -18209,52 +18198,36 @@ export function createBranchRouter(deps: RouterDeps): Router {
    * **不跳过自己**：别名撞上自己分支的服务 host 同样是「一个 host 两个上游」
    * （别名指向主应用、服务路由指向那个命名服务），并不因为同属一个分支就无害。
    */
-  const findAliasServiceHostCollisions = (
-    candidateAliases: string[],
-  ): Array<{ alias: string; domain: string; conflictWith: string; reason: 'service-subdomain' }> => {
-    const rootDomains = config.rootDomains?.length
-      ? config.rootDomains
-      : (config.previewDomain ? [config.previewDomain] : []);
-    if (rootDomains.length === 0) return [];
+  const aliasHostConflicts = <R extends 'service-subdomain' | 'custom-domain'>(
+    aliases: string[], reason: R, hostsFor: (entry: BranchEntry, root: string) => string[],
+  ): Array<{ alias: string; domain: string; conflictWith: string; reason: R }> => {
+    const roots = (config.rootDomains?.length ? config.rootDomains : (config.previewDomain ? [config.previewDomain] : []))
+      .map(root => root.toLowerCase());
+    if (!aliases.length || !roots.length) return [];
 
-    const conflicts: Array<{ alias: string; domain: string; conflictWith: string; reason: 'service-subdomain' }> = [];
-    for (const alias of candidateAliases) {
-      for (const rawRoot of rootDomains) {
-        const root = rawRoot.toLowerCase();
-        const host = `${alias.toLowerCase()}.${root}`;
-        for (const other of stateService.getAllBranches()) {
-          if (computeBranchPublishedServiceHosts(other, root).includes(host)) {
-            conflicts.push({ alias, domain: host, conflictWith: other.id, reason: 'service-subdomain' });
-          }
-        }
+    // 仅索引候选地址。一个分支下同一地址只报一次，结果仍按别名、根域、分支顺序返回。
+    const branches = stateService.getAllBranches();
+    const matches = new Map<string, Map<string, string[]>>();
+    for (const root of new Set(roots)) {
+      const byHost = new Map<string, string[]>();
+      for (const alias of aliases) byHost.set(`${alias}.${root}`, []);
+      for (const other of branches) {
+        for (const host of new Set(hostsFor(other, root))) byHost.get(host)?.push(other.id);
       }
+      matches.set(root, byHost);
     }
-    return conflicts;
+    return aliases.flatMap(alias => roots.flatMap(root => {
+      const domain = `${alias}.${root}`;
+      return (matches.get(root)?.get(domain) ?? []).map(conflictWith => ({ alias, domain, conflictWith, reason }));
+    }));
   };
 
-  const findAliasCustomDomainCollisions = (
-    branchId: string,
-    candidateAliases: string[],
-  ): Array<{ alias: string; domain: string; conflictWith: string; reason: 'custom-domain' }> => {
-    const rootDomains = config.rootDomains?.length
-      ? config.rootDomains
-      : (config.previewDomain ? [config.previewDomain] : []);
-    if (rootDomains.length === 0) return [];
+  const findAliasServiceHostCollisions = (aliases: string[]) =>
+    aliasHostConflicts(aliases, 'service-subdomain', computeBranchPublishedServiceHosts);
 
-    const conflicts: Array<{ alias: string; domain: string; conflictWith: string; reason: 'custom-domain' }> = [];
-    for (const alias of candidateAliases) {
-      for (const rawRoot of rootDomains) {
-        const host = `${alias.toLowerCase()}.${rawRoot.toLowerCase()}`;
-        for (const other of stateService.getAllBranches()) {
-          if (other.id === branchId) continue;
-          if (other.customDomains?.some((domain) => domain.toLowerCase() === host)) {
-            conflicts.push({ alias, domain: host, conflictWith: other.id, reason: 'custom-domain' });
-          }
-        }
-      }
-    }
-    return conflicts;
-  };
+  const findAliasCustomDomainCollisions = (branchId: string, aliases: string[]) =>
+    aliasHostConflicts(aliases, 'custom-domain', other => other.id === branchId
+      ? [] : (other.customDomains ?? []).map(domain => domain.toLowerCase()));
 
   /**
    * POST /preview-dispatch —— 「这次提交该给哪些预览地址」。
@@ -18501,7 +18474,9 @@ export function createBranchRouter(deps: RouterDeps): Router {
      * 判定必须按结果态做：只跟保存前的状态比，同一次请求里两个服务分别填
      * `llmgw` / `llmgw-web` 会双双放行（Codex review 第四轮 P1）。
      */
-    pendingSubdomains: ReadonlyMap<string, string> = new Map(),
+    pendingSubdomains: ReadonlyMap<string, string>,
+    findPreviewHostCollisions: ReturnType<typeof previewHostLookup>,
+    owners: ReadonlyMap<string, string>,
   ): string[] => {
     const project = stateService.getProject(branch.projectId);
     const slug = buildPreviewUrlForProject('', branch.branch, project, branch.projectId).previewSlug;
@@ -18535,7 +18510,6 @@ export function createBranchRouter(deps: RouterDeps): Router {
       if (collision.conflictWith === branch.id && collision.reason === 'service-subdomain') continue;
       conflicts.push(`"${collision.domain}" 已被分支 "${collision.conflictWith}" 占用`);
     }
-    const owners = occupiedHostOwners(stateService.getAllBranches(), roots);
     for (const host of hosts) {
       const owner = owners.get(host);
       if (owner) conflicts.push(`"${host}" 已被分支 "${owner}" 的子域别名或自定义域名占用`);
@@ -18545,10 +18519,11 @@ export function createBranchRouter(deps: RouterDeps): Router {
 
   /** 存项目档时会跟着变的分支：同项目、且没有用分支档把这个服务的子域钉死的。 */
   const branchesInheritingProfile = (
+    branches: readonly BranchEntry[],
     projectId: string,
     serviceId: string,
     requestingBranchId: string,
-  ): BranchEntry[] => stateService.getAllBranches().filter((b) => {
+  ): BranchEntry[] => branches.filter((b) => {
     if ((b.projectId || 'default') !== projectId) return false;
     // 请求这条分支的覆盖会被本次保存清掉，所以它一定继承项目值。
     if (b.id === requestingBranchId) return true;
@@ -18678,22 +18653,28 @@ export function createBranchRouter(deps: RouterDeps): Router {
     // （Codex review 第四轮 P1）。所以把本次请求的赋值先合进「结果态」，再拿结果去判。
     const pendingSubdomains = new Map(normalized.map((item) => [item.serviceId, item.subdomain]));
     const roots = config.rootDomains?.length ? config.rootDomains : [primaryRoot];
-    for (const item of normalized) {
-      if (!item.subdomain) continue;
-      // 存分支档只影响本分支；存项目档要把**每条会继承这个值的分支**都验一遍。
-      const affected = scope === 'branch'
-        ? [entry]
-        : branchesInheritingProfile(projectId, item.serviceId, id);
-      const collisions = affected.flatMap((b) =>
-        namedHostConflictsOnBranch(b, item.serviceId, item.subdomain, roots, pendingSubdomains)
-          .map((message) => ({ branchId: b.id, message })),
-      );
-      if (collisions.length > 0) {
-        res.status(409).json({
-          error: `子域 "${item.subdomain}" 无法使用：${collisions.map((c) => c.message).join('; ')}`,
-          collisions,
-        });
-        return;
+    // 仅本次保存共享现有占用信息。结果态依然按每个继承分支的配置逐项计算。
+    const addressed = normalized.filter(item => item.subdomain);
+    if (addressed.length) {
+      const branches = stateService.getAllBranches();
+      const lookup = previewHostLookup(branches);
+      const owners = occupiedHostOwners(branches, roots);
+      for (const item of addressed) {
+        // 存分支档只影响本分支；存项目档要把**每条会继承这个值的分支**都验一遍。
+        const affected = scope === 'branch'
+          ? [entry]
+          : branchesInheritingProfile(branches, projectId, item.serviceId, id);
+        const collisions = affected.flatMap((b) =>
+          namedHostConflictsOnBranch(b, item.serviceId, item.subdomain, roots, pendingSubdomains, lookup, owners)
+            .map((message) => ({ branchId: b.id, message })),
+        );
+        if (collisions.length > 0) {
+          res.status(409).json({
+            error: `子域 "${item.subdomain}" 无法使用：${collisions.map((c) => c.message).join('; ')}`,
+            collisions,
+          });
+          return;
+        }
       }
     }
 
@@ -18760,7 +18741,10 @@ export function createBranchRouter(deps: RouterDeps): Router {
           else stateService.setBranchProfileOverride(id, item.serviceId, next);
         }
       }
-      stateService.save();
+      // 项目入口写到全局 buildProfiles，同时清理当前分支的入口覆盖；分支档只写本分支。
+      stateService.save(scope === 'project'
+        ? [{ kind: 'branches', id }, { kind: 'global' }]
+        : [{ kind: 'branches', id }]);
     } catch (err) {
       res.status(500).json({ error: (err as Error).message });
       return;
@@ -18843,7 +18827,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
     }
 
     const collisions = stateService.findCustomDomainCollisions(id, normalized);
-    const previewCollisions = findPreviewHostCollisions(normalized);
+    const previewCollisions = previewHostLookup(stateService.getAllBranches(), new Set(normalized))(normalized);
     const allCollisions = [...collisions, ...previewCollisions];
     if (allCollisions.length > 0) {
       res.status(409).json({
@@ -18855,7 +18839,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
 
     try {
       stateService.setBranchCustomDomains(id, normalized);
-      stateService.save();
+      stateService.save([{ kind: 'branches', id }]);
       res.json({
         message: '已保存完整自定义域名',
         branchId: id,
@@ -18950,7 +18934,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
 
     try {
       stateService.setBranchSubdomainAliases(id, normalized);
-      stateService.save();
+      stateService.save([{ kind: 'branches', id }]);
       // Return the new aliases + preview URLs so the UI can update instantly
       const primaryRoot = config.previewDomain || config.rootDomains?.[0] || 'example.com';
       const webEntries = computeBranchWebEntries(entry, primaryRoot);
