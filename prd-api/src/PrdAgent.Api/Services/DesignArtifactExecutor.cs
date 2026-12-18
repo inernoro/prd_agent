@@ -618,7 +618,7 @@ public sealed class OpenDesignRemoteArtifactExecutor : IDesignArtifactExecutor, 
             {
                 yield return new DesignArtifactExecutorChunk(
                     "phase",
-                    $"执行节点刚结束上一个任务、正在自检，已自动换新会话重试 {startAttempts} 次，现已就绪");
+                    $"已自动换新会话重试 {startAttempts} 次，工作区现已就绪");
             }
             if (run.DeliverySessionContainers)
                 runtimeExecutionRecorded = await TryCaptureDeliveryRuntimeExecutionAsync(run, session, ct);
@@ -950,7 +950,7 @@ public sealed class OpenDesignRemoteArtifactExecutor : IDesignArtifactExecutor, 
             if (attempt >= maxAttempts)
             {
                 throw OpenDesignFailureMessage.Failure(
-                    OpenDesignFailureStage.RuntimeVerifying,
+                    OpenDesignFailureStage.StartupAttemptsExhausted,
                     failure.Message, failure.UpstreamCode);
             }
 

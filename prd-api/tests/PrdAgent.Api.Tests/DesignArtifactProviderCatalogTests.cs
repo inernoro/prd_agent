@@ -1106,7 +1106,7 @@ public class DesignArtifactProviderCatalogTests
     }
 
     [Fact]
-    public async Task StartupRetryIsBoundedAndExplainsTheVerifyingNode()
+    public async Task StartupRetryIsBoundedAndDoesNotDiagnoseVerificationWhenProviderIsReady()
     {
         var starts = 0;
         var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
@@ -1127,7 +1127,32 @@ public class DesignArtifactProviderCatalogTests
                 maxAttempts: 3,
                 pollDelay: TimeSpan.Zero));
         Assert.Equal(3, starts);
-        Assert.Contains("正在做能力自检", error.Message);
+        Assert.Contains("工作区仍未能启动", error.Message);
+        Assert.DoesNotContain("自检", error.Message);
+        Assert.DoesNotContain("verification is running", error.Message);
+    }
+
+    [Fact]
+    public async Task StartupRetryOnlyReportsPendingVerificationWhenConfirmedByCatalog()
+    {
+        var creates = 0;
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            OpenDesignRemoteArtifactExecutor.StartWithTransientRuntimeRetryAsync(
+                BuildSession(),
+                (_, _) => throw new InfraAgentSessionException(
+                    InfraAgentSessionErrorCodes.CdsRequestFailed, "upstream unavailable", 503),
+                _ => Task.FromResult<InfraAgentRuntimeProviderView?>(BuildProvider(verificationPending: true)),
+                _ => { creates++; return Task.FromResult(BuildSession()); },
+                failed => Task.FromResult<InfraAgentSessionView?>(failed with { Status = InfraAgentSessionStatuses.Stopped }),
+                _ => { },
+                DateTime.UtcNow.AddSeconds(-1),
+                CancellationToken.None,
+                pollDelay: TimeSpan.Zero));
+        Assert.Equal(0, creates);
+        Assert.Contains("自检", error.Message);
+        Assert.DoesNotContain("刚结束", error.Message);
+        Assert.DoesNotContain("已自动换新会话", error.Message);
+        Assert.DoesNotContain("自检卡住", error.Message);
     }
 
     [Fact]
