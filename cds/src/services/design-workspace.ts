@@ -3451,9 +3451,11 @@ export class DesignWorkspaceService {
     }
     const changedScreens = target.screens.filter(screen => changed.has(screen.id)).map(screen => screen.id);
     if (changedScreens.length * 2 > target.screens.length) return;
-    // MongoDB can read an unset expected value back as null.
+    // MongoDB persists unset expected values and standards as null. Compare only these optional fields as absent.
     const signature = (row: AcceptanceCase) => stableJson([row.title, row.wayVersion,
-      row.assertions.map(assertion => ({ ...assertion, expected: assertion.expected ?? undefined })),
+      row.assertions.map(assertion => ({
+        ...assertion, expected: assertion.expected ?? undefined, standard: assertion.standard ?? undefined,
+      })),
       row.steps, row.ruleIds, row.screenId, row.slot]);
     const items = cases.filter(item => {
       const former = priorCases.get(item.caseId);
