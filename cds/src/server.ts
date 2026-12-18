@@ -81,6 +81,7 @@ import { hasActiveGrant } from './services/identity.js';
 
 import { PlanningError, rejectPlanning } from './services/engineering-planning-input.js';
 import { createDesignWorkspaceRouter, normalizedDesignPath } from './routes/design-workspace.js';
+import { MongoDesignBoardStore } from './services/design-board-store.js';
 import { DesignBoardService, type DesignBoardCommit } from './services/design-board.js';
 import { toPortableDcHtml } from './shared/design-board.js';
 import { DesignWorkspaceService, type DesignWorkspaceCommit } from './services/design-workspace.js';
@@ -6409,7 +6410,7 @@ export function createServer(deps: ServerDeps): express.Express {
     : new FileProjectRevisionStore<DesignWorkspaceCommit>(path.join(
       path.dirname(deps.stateFile ?? path.join(deps.config.repoRoot, '.cds', 'state.json')), 'design-workspace'));
   const designBoardStore: ProjectRevisionStore<DesignBoardCommit> = planningMongoUri
-    ? new MongoProjectRevisionStore<DesignBoardCommit>(planningMongoUri, process.env.CDS_MONGO_DB || 'cds_state_db', 'cds_design_board_commits')
+    ? new MongoDesignBoardStore(planningMongoUri, process.env.CDS_MONGO_DB || 'cds_state_db', 'cds_design_board_commits')
     : new FileProjectRevisionStore<DesignBoardCommit>(path.join(
       path.dirname(deps.stateFile ?? path.join(deps.config.repoRoot, '.cds', 'state.json')), 'design-boards'));
   const installedWebDist = path.join(deps.config.repoRoot, 'cds', 'web', 'dist');

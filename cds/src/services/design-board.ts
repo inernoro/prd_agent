@@ -102,11 +102,16 @@ export type DesignBoardCommit = {
   deletedBoardId?: string;
 };
 
-type BoardProjectState = {
+export type BoardProjectState = {
   revision: number;
   boards: Map<string, DesignBoardEntry>;
   requests: Map<string, RequestReceipt>;
 };
+
+export interface DesignBoardStore extends ProjectRevisionStore<DesignBoardCommit> {
+  /** A private snapshot, including every idempotency receipt, through a contiguous revision. */
+  readCurrent?(projectId: string): Promise<BoardProjectState>;
+}
 
 export class InMemoryBoardRevisionStore implements ProjectRevisionStore<DesignBoardCommit> {
   private readonly history = new Map<string, DesignBoardCommit[]>();
@@ -841,10 +846,11 @@ function sanitizeAppliedCanvasResult(
 
 export class DesignBoardService {
   private readonly cache = new Map<string, BoardProjectState>();
+  private readonly coldLoads = new Map<string, Promise<BoardProjectState>>();
   private readonly ephemeralShareSecret = randomBytes(32);
 
   constructor(
-    private readonly store: ProjectRevisionStore<DesignBoardCommit> = new InMemoryBoardRevisionStore(),
+    private readonly store: DesignBoardStore = new InMemoryBoardRevisionStore(),
     private readonly deps: {
       now?: () => Date;
       readDesigns?: (projectId: string, actor: DesignActor) => Promise<DesignEntry[]>;
@@ -874,26 +880,50 @@ export class DesignBoardService {
   }
 
   private async load(projectId: string): Promise<BoardProjectState> {
-    let state = this.cache.get(projectId);
-    if (!state) {
-      state = {
-        revision: 0,
-        boards: new Map(),
-        requests: new Map(),
-      };
+    const base = this.cache.get(projectId);
+    if (base) return this.readHistory(projectId, base);
+    const pending = this.coldLoads.get(projectId);
+    if (pending) {
+      // The first caller may already have passed the last row of its cursor.
+      const snapshot = await pending;
+      return this.readHistory(projectId, this.cache.get(projectId) ?? snapshot);
     }
-    const commits = await this.store.read(projectId, state.revision);
-    for (const commit of commits) {
-      state.revision = commit.revision;
-      if (commit.request?.key) state.requests.set(commit.request.key, commit.request);
-      if (commit.deletedBoardId) {
-        state.boards.delete(commit.deletedBoardId);
-      } else if (commit.board) {
-        state.boards.set(commit.board.id, structuredClone(commit.board));
+    const load = this.readHistory(projectId);
+    this.coldLoads.set(projectId, load);
+    try {
+      return await load;
+    } finally {
+      this.coldLoads.delete(projectId);
+    }
+  }
+
+  private async readHistory(projectId: string, base?: BoardProjectState): Promise<BoardProjectState> {
+    let next: BoardProjectState;
+    if (!base && this.store.readCurrent) {
+      next = await this.store.readCurrent(projectId);
+    } else {
+      const commits = await this.store.read(projectId, base?.revision ?? 0);
+      if (base && !commits.length) return this.cache.get(projectId) ?? base;
+      // Never edit the snapshot an in-flight writer used to choose its revision.
+      next = { revision: base?.revision ?? 0, boards: new Map(base?.boards), requests: new Map(base?.requests) };
+      for (const commit of commits) {
+        if (commit.projectId !== projectId || commit.revision !== next.revision + 1) {
+          throw new Error('Board revision history is inconsistent');
+        }
+        next.revision = commit.revision;
+        if (commit.request?.key) next.requests.set(commit.request.key, commit.request);
+        if (commit.deletedBoardId) next.boards.delete(commit.deletedBoardId);
+        else if (commit.board) next.boards.set(commit.board.id, commit.board);
+      }
+      // Only copy surviving new boards. Unchanged boards are immutable between revisions.
+      for (const [id, board] of next.boards) {
+        if (base?.boards.get(id) !== board) next.boards.set(id, structuredClone(board));
       }
     }
-    this.cache.set(projectId, state);
-    return state;
+    const current = this.cache.get(projectId);
+    if (current && current.revision >= next.revision) return current;
+    this.cache.set(projectId, next);
+    return next;
   }
 
   private async mutate(
@@ -988,6 +1018,7 @@ export class DesignBoardService {
   ): Promise<DesignBoardEntry[]> {
     requireRead(actor);
     const state = await this.load(projectId);
+    if (!state.boards.size) return [];
     const ordered = [...state.boards.values()]
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id))
       .map(board => (options?.summary ? summarizeBoardForLibrary(board) : sanitizeBoardForClient(board)));
