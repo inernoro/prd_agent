@@ -22,6 +22,7 @@ import type {
 } from '@/services/contracts/authz';
 import type {
   GetAdminNotificationsContract,
+  ClaimNotificationToastContract,
   HandleAdminNotificationContract,
   HandleBatchAdminNotificationsContract,
   HandleAllAdminNotificationsContract,
@@ -594,6 +595,7 @@ import {
 } from '@/services/real/userPreferences';
 import {
   getAdminNotificationsReal,
+  claimNotificationToastReal,
   handleAdminNotificationReal,
   handleBatchAdminNotificationsReal,
   handleAllAdminNotificationsReal,
@@ -866,6 +868,7 @@ export const resetBuiltInSystemRoles: ResetBuiltInSystemRolesContract = withAuth
 export const getUserAuthz: GetUserAuthzContract = withAuth(getUserAuthzReal);
 export const updateUserAuthz: UpdateUserAuthzContract = withAuth(updateUserAuthzReal);
 export const getAdminNotifications: GetAdminNotificationsContract = withAuth(getAdminNotificationsReal);
+export const claimNotificationToast: ClaimNotificationToastContract = withAuth(claimNotificationToastReal);
 export const handleAdminNotification: HandleAdminNotificationContract = withAuth(handleAdminNotificationReal);
 export const handleAllAdminNotifications: HandleAllAdminNotificationsContract = withAuth(handleAllAdminNotificationsReal);
 export const getAdminPushSubscriptions: GetAdminPushSubscriptionsContract = withAuth(getAdminPushSubscriptionsReal);

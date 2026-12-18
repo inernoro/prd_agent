@@ -144,6 +144,31 @@ export function classifyDesignCases(task) {
   return { answerable, programManaged, byId };
 }
 
+// Check both the requested link and the page Playwright actually verified (including the raw HTML fallback).
+export function verifiedReportId(requestedUrl, openedUrl, explicitId = '') {
+  const ids = new Set(explicitId ? [explicitId] : []);
+  const start = new URL(requestedUrl);
+  for (const href of [requestedUrl, openedUrl]) {
+    const url = new URL(href);
+    if (!['http:', 'https:'].includes(url.protocol)) {
+      throw new Error('本地文件仅供预览，请打开 CDS 在线报告后再关联任务。');
+    }
+    const query = url.searchParams.getAll('report');
+    if (query.length > 1 || (query.length && !query[0].trim())) {
+      throw new Error('报告链接需要唯一的报告编号，请使用归档回执中的直达链接。');
+    }
+    if (query.length) ids.add(query[0]);
+    const raw = url.pathname.match(/^\/api\/reports\/([^/]+)\/raw\/?$/);
+    if (raw) ids.add(decodeURIComponent(raw[1]));
+    if (url.origin !== start.origin || (!query.length && !raw && url.pathname !== start.pathname)) {
+      throw new Error('跳转后无法核对原报告，请用 CDS 归档回执中的直达链接。');
+    }
+  }
+  if (!ids.size) throw new Error('无法识别报告编号，请用直达链接或补充 --report-id。');
+  if (ids.size !== 1) throw new Error('打开的报告与指定的编号不一致，请核对本轮归档回执。');
+  return [...ids][0];
+}
+
 /**
  * Locate cdscli.py relative to the skill directory without hardcoding checkout paths.
  */

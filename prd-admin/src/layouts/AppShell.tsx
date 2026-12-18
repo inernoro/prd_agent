@@ -86,7 +86,7 @@ import {
   AccountMenuRowBody,
   AccountMenuSectionLabel,
 } from '@/components/nav/AccountMenuRow';
-import { getAdminNotifications, uploadMyAvatar } from '@/services';
+import { claimNotificationToast, getAdminNotifications, uploadMyAvatar } from '@/services';
 import type { AdminNotificationItem } from '@/services/contracts/notifications';
 import { SegmentPills } from '@/components/design/SegmentPills';
 import { NotificationList } from '@/components/notifications/NotificationList';
@@ -284,8 +284,10 @@ export default function AppShell() {
   }, [handleUserMenuOpenChange]);
   const [notificationDialogOpen, setNotificationDialogOpen] = useState(false);
   const [notificationDialogTab, setNotificationDialogTab] = useState<'list' | 'subscriptions'>('list');
-  const [notifications, setNotifications] = useState<AdminNotificationItem[]>([]);
-  const [notificationsHaveMore, setNotificationsHaveMore] = useState(false);
+  const viewer = user?.userId ?? '';
+  const [inbox, setInbox] = useState<{ viewer: string; items: AdminNotificationItem[]; more: boolean }>();
+  const notifications = useMemo(() => inbox?.viewer === viewer ? inbox.items : [], [inbox, viewer]);
+  const notificationsHaveMore = inbox?.viewer === viewer && inbox.more;
   const [gatewayOpening, setGatewayOpening] = useState(false);
   const [notificationsLoading, setNotificationsLoading] = useState(false);
   useEffect(() => {
@@ -300,15 +302,8 @@ export default function AppShell() {
   useEffect(() => {
     void loadChangelogCurrentWeek({ daysLimit: 8 });
   }, [loadChangelogCurrentWeek]);
-  // 本会话已关闭的 toast id 黑名单：持久化到 sessionStorage，避免 polling/刷新后重复弹出
-  const [dismissedToastIds, setDismissedToastIds] = useState<Set<string>>(() => {
-    try {
-      const raw = sessionStorage.getItem('dismissedToastIds');
-      return raw ? new Set<string>(JSON.parse(raw) as string[]) : new Set<string>();
-    } catch {
-      return new Set<string>();
-    }
-  });
+  // 当前列表立即收起，跨标签页和设备的展示记录由服务端维护。
+  const [dismissedToastIds, setDismissedToastIds] = useState<Set<string>>(() => new Set());
   const [toastCollapsed, setToastCollapsed] = useState(false);
   const [toastHovering, setToastHovering] = useState(false);
 
@@ -587,30 +582,32 @@ export default function AppShell() {
     }
   }, [gatewayOpening, hasLlmGatewayAccess]);
   const dismissToastKey = useCallback((key: string) => {
-    setDismissedToastIds(previous => {
-      const next = new Set(previous).add(key);
-      try { sessionStorage.setItem('dismissedToastIds', JSON.stringify(Array.from(next))); } catch { /* noop */ }
-      return next;
-    });
+    setDismissedToastIds(previous => new Set(previous).add(key));
   }, []);
+  const claimToast = useCallback(async (request: { id: string; version: string }) => {
+    if (useAuthStore.getState().user?.userId !== viewer) return false;
+    const result = await claimNotificationToast(request);
+    return result.success && result.data.granted && useAuthStore.getState().user?.userId === viewer;
+  }, [viewer]);
   const pendingToastNotification = useNotificationToast({ notifications: activeNotifications, dismissed: dismissedToastIds,
-    paused: entryActive || toastHovering || notificationDialogOpen, snoozed: isSnoozed, collapsed: toastCollapsed,
+    viewer, claim: claimToast,
+    paused: entryActive || suppressFloatingDock || isMobile || toastHovering || notificationDialogOpen, snoozed: isSnoozed, collapsed: toastCollapsed,
     onDismiss: dismissToastKey, onCollapsedChange: setToastCollapsed });
 
   const loadNotifications = useCallback(async (opts?: { silent?: boolean }) => {
     if (!opts?.silent) setNotificationsLoading(true);
     try {
       const res = await getAdminNotifications();
+      if (useAuthStore.getState().user?.userId !== viewer) return;
       if (res.success) {
-        setNotifications(res.data.items ?? []);
-        setNotificationsHaveMore(Boolean(res.data.hasMore));
+        setInbox({ viewer, items: res.data.items ?? [], more: Boolean(res.data.hasMore) });
       } else if (!opts?.silent) toast.error('通知读取失败', res.error?.message ?? '请稍后刷新重试。');
     } catch {
       if (!opts?.silent) toast.error('通知读取失败', '请稍后刷新重试，已有列表已保留。');
     } finally {
       if (!opts?.silent) setNotificationsLoading(false);
     }
-  }, []);
+  }, [viewer]);
 
   const refreshNotifications = useCallback(() => loadNotifications(), [loadNotifications]);
   const closeNotificationAfterNavigation = useCallback(() => setNotificationDialogOpen(false), []);
@@ -639,6 +636,7 @@ export default function AppShell() {
   // 关掉弹出的那一张：只收起提醒，通知仍在列表里，故障状态不变
   const dismissToast = useCallback((item: AdminNotificationItem) => {
     setToastCollapsed(true);
+    setToastHovering(false);
     dismissToastKey(notificationToastKey(item));
   }, [dismissToastKey]);
 
@@ -649,6 +647,8 @@ export default function AppShell() {
   }, [activeNotifications.length]);
 
   useEffect(() => {
+    setDismissedToastIds(new Set());
+    setToastHovering(false);
     if (!user?.userId) return;
     void loadNotifications();
     const timer = window.setInterval(() => {
@@ -679,8 +679,12 @@ export default function AppShell() {
           item={pendingToastNotification}
           others={notificationCount - 1}
           busy={handlingAll || Boolean(handlingId)}
-          onOpen={() => { if (pendingToastNotification.actionUrl) void handleNotification(pendingToastNotification.id, pendingToastNotification.actionUrl); else setNotificationDialogOpen(true); }}
-          onShowAll={() => setNotificationDialogOpen(true)}
+          onOpen={() => {
+            dismissToast(pendingToastNotification);
+            if (pendingToastNotification.actionUrl) void handleNotification(pendingToastNotification.id, pendingToastNotification.actionUrl);
+            else setNotificationDialogOpen(true);
+          }}
+          onShowAll={() => { dismissToast(pendingToastNotification); setNotificationDialogOpen(true); }}
           onDismiss={() => dismissToast(pendingToastNotification)}
           onHover={setToastHovering}
         />

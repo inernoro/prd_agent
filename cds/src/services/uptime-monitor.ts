@@ -1256,13 +1256,46 @@ function restoreSamples(input: UptimeSample[], maxSamples: number): UptimeSample
   return samples;
 }
 
-// 同步构造和主控启动共用一个 v1 解码器。每次只整理一个目标，保留最近 20 条交换证据。
-function* historyRecords(text: string, maxSamples: number): Generator<[string, UptimeTargetRecord]> {
-  const parsed = JSON.parse(text) as UptimeStoreFile;
+// 当前 v1 写入器将目标紧凑地放在数组里。逗号只作为候选切点，完整的 JSON
+// 数组能独立解码才算切分成功。嵌套成员也可能以 id 开头，此时扩大范围再试。
+// 失败后至少把本段跨度翻倍，避免在大量嵌套对象或损坏文件上反复扫描相同前缀。
+const HISTORY_BATCH_BYTES = 128 * 1024;
+function* historyTargets(input: string | Buffer): Generator<UptimeTargetRecord> {
+  if (Buffer.isBuffer(input) && input.length > HISTORY_BATCH_BYTES && input.toString('utf8', input.length - 2) === ']}') {
+    const header = /^\{"version":1,"savedAt":(?:0|[1-9]\d{0,15}),"targets":\[/.exec(input.toString('utf8', 0, 64));
+    if (header) {
+      const end = input.length - 2;
+      let start = header[0].length;
+      let span = HISTORY_BATCH_BYTES;
+      while (start < end) {
+        const next = input.indexOf('},{"id":', start + span);
+        const until = next < 0 ? end : next + 1;
+        let batch: UptimeTargetRecord[];
+        try {
+          batch = JSON.parse('[' + input.toString('utf8', start, until) + ']');
+        } catch (error) {
+          if (next < 0 || !(error instanceof SyntaxError)) throw error;
+          span = (until - start) * 2;
+          continue;
+        }
+        yield* batch;
+        start = until + 1;
+        span = HISTORY_BATCH_BYTES;
+      }
+      return;
+    }
+  }
+  // 旧版、不同键序、带额外字段及小文件仍一次完整解码。
+  const parsed = JSON.parse(typeof input === 'string' ? input : input.toString('utf8')) as UptimeStoreFile;
   if (!Array.isArray(parsed?.targets) || (parsed.version !== undefined && parsed.version !== 1)) {
     throw new Error('存活历史格式无效');
   }
-  for (const record of parsed.targets) {
+  yield* parsed.targets;
+}
+
+// 只在完整读到末段后才发布全部记录。同步构造和主控预读共用同一投影和保留上限。
+function* historyRecords(input: string | Buffer, maxSamples: number): Generator<[string, UptimeTargetRecord]> {
+  for (const record of historyTargets(input)) {
     if (!record || typeof record.id !== 'string') continue;
     record.samples = restoreSamples(record.samples, maxSamples);
     if (record.lastSample) record.lastSample = publicUptimeSample(record.lastSample);
@@ -1303,20 +1336,31 @@ export class UptimeMonitorService {
   private stopping = false;
   private activeProbes = new Set<Promise<unknown>>();
 
-  /** 仅主控在核对本地运行态时预读。JSON.parse 仍是一次同步操作，随后按目标让出事件循环。 */
+  /** 仅主控在核对本地运行态时预读。每批同步解析，按目标让出事件循环。 */
   static async prepareHistory({ storePath, maxSamples }: UptimeMonitorConfig): Promise<PreparedHistory> {
     let restored: HistoryRestore | undefined;
     try {
       const records = new Map<string, UptimeTargetRecord>();
       if (storePath) {
-        const text = await fs.promises.readFile(storePath, 'utf8');
-        let tick = performance.now();
-        for (const [id, record] of historyRecords(text, maxSamples)) {
-          records.set(id, record);
-          if (performance.now() - tick >= 8) {
-            await yieldToLoop();
-            tick = performance.now();
+        const bytes = await fs.promises.readFile(storePath);
+        const restore = async (input: Buffer | string) => {
+          let tick = performance.now();
+          for (const [id, record] of historyRecords(input, maxSamples)) {
+            records.set(id, record);
+            if (performance.now() - tick >= 8) {
+              await yieldToLoop();
+              tick = performance.now();
+            }
           }
+        };
+        try {
+          await restore(bytes);
+        } catch (error) {
+          // 前缀和结尾相同的扩展 v1 仍可能在 targets 后追加数组。清掉已读前缀，
+          // 由完整 JSON 决定最终键值。真正损坏的文件仍走只读保护。
+          if (!(error instanceof SyntaxError) || bytes.length <= HISTORY_BATCH_BYTES) throw error;
+          records.clear();
+          await restore(bytes.toString('utf8'));
         }
       }
       restored = { records };
