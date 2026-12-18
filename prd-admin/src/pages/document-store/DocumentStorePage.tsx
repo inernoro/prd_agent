@@ -69,6 +69,7 @@ import { TipsEntryButton } from '@/components/daily-tips/TipsEntryButton';
 import { useHistoryBackedView } from '@/hooks/useHistoryBackedView';
 import { MobileBottomSheet } from '@/components/mobile/MobileBottomSheet';
 import { FolderArtwork } from '@/components/design/FolderArtwork';
+import './StoreCardHeading.css';
 import { Button } from '@/components/design/Button';
 import { MapSpinner, MapSectionLoader } from '@/components/ui/VideoLoader';
 import { TeamScopeBar, type TeamScope } from '@/components/team/TeamScopeBar';
@@ -4805,29 +4806,31 @@ export function DocumentStorePage() {
                       navigate(`/library/${s.id}`);
                     }
                   }}>
-                  <div className="flex flex-1 flex-col p-4"
+                  <div className="kb-card-body flex flex-1 flex-col p-4"
                     onContextMenu={(e) => {
                       // 右键 = 与三点「更多」同源的完整操作菜单（Finder/Notion 惯例）
                       e.preventDefault();
                       setCardCtxMenu({ x: e.clientX, y: e.clientY, storeId: s.id });
                     }}>
-                    <div className="flex items-start gap-2.5">
+                    <div className="kb-card-heading flex items-start gap-2.5">
                       {/* 类别图标：按模板/标签反映知识库类别（验收→清单、周报→报纸、教程→学士帽…） */}
                       <FolderArtwork Icon={CatIcon} identity={s.id} />
-                      <div className="min-w-0 flex-1">
-                        <h3 className="m-0 min-w-0 truncate text-[14px] font-semibold" style={{ color: 'var(--text-primary)' }}>
+                      <div className="kb-card-name min-w-0 flex-1">
+                        <h3 title={s.name} className="m-0 min-w-0 truncate text-[14px] font-semibold" style={{ color: 'var(--text-primary)' }}>
                           {s.name}
                         </h3>
                         {/* 副标题：分类 · N 篇文章 · 体量（状态徽标移到右上角与置顶/更多同一排对齐） */}
-                        <p className="text-[11px] truncate mt-0.5 flex items-center gap-1" style={{ color: 'var(--text-muted)' }}>
+                        <p className="kb-card-summary text-[11px] truncate mt-0.5 flex items-center gap-1" style={{ color: 'var(--text-muted)' }}>
                           <span
                             className="truncate"
                             title={teamNames.length > 1 ? `共享到：${teamNames.join('、')}` : undefined}
                           >
                             {teamLabel ? `${teamLabel} · ` : category ? `${category} · ` : ownerName ? `@${ownerName} · ` : ''}{s.documentCount} 篇文章
                           </span>
-                          <span aria-hidden>·</span>
-                          <StoreSizeBadge storeId={s.id} variant="compact" />
+                          <span className="kb-card-size inline-flex shrink-0 items-center gap-1">
+                            <span aria-hidden>·</span>
+                            <StoreSizeBadge storeId={s.id} variant="compact" />
+                          </span>
                         </p>
                       </div>
                       {/* 右上角：状态与动作分离（Notion/Drive 惯例）——
