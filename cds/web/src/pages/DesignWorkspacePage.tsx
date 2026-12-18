@@ -514,7 +514,9 @@ export function DesignWorkspacePage() {
     const prevCleanRev = await ensureCleanBoardBeforeSideAction(targetProject, activeBoard.id);
     const res = await apiRequest<{ projectId: string; board: DesignBoardEntry }>(
       `${designPath(targetProject)}/boards/${encodeURIComponent(activeBoard.id)}/frames/${encodeURIComponent(frameId)}/decide`,
-      { method: 'POST', body: input },
+      { method: 'POST', body: input.visualPatch || input.action === 'promote-requirement'
+        ? { ...input, expectedRevision: prevCleanRev ?? activeBoard.revision }
+        : input },
     );
     if (res?.board) {
       const merged = applyServerSideBoardUpdate(targetProject, res.board, 'decide', prevCleanRev);

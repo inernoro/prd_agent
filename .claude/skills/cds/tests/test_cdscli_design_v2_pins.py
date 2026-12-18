@@ -71,6 +71,23 @@ class CliFlags(unittest.TestCase):
                 self.cli.main(list(args))
         return ending.exception.code, json.loads(emitted.getvalue())
 
+    def test_authorized_board_reader_rejects_a_live_export_in_place_of_a_handoff(self):
+        binding = dict(host='https://fixture.invalid', projectId='fixture', projectKey='cdsp_fixture_test')
+        args = ['--workspace-credential', 'design', 'board', 'pull', 'BRD-1234', '--handoff', '3',
+                '--project', 'fixture', '--host', binding['host'], '--out', str(self.root)]
+        snapshot = dict(boardId='BRD-1234', revision=3, frame=dict(html='<main>原画框</main>'))
+        response = dict(projectId='fixture', format='handoff', content=json.dumps(snapshot))
+        with patch.object(self.cli, '_read_local_credentials_file', return_value=binding), \
+                patch.object(self.cli, '_request', return_value=(200, response, {})) as req:
+            status, _ = self.command(*args)
+            self.assertEqual(status, 0)
+            self.assertEqual(req.call_args.args[1], BASE + '/boards/BRD-1234/export?handoff=3')
+            output = self.root / 'BRD-1234-R3.json'
+            self.assertEqual(json.loads(output.read_text(encoding='utf8')), snapshot)
+            response['format'] = 'dc-html'
+            self.assertNotEqual(self.command(*args)[0], 0)
+            self.assertEqual(json.loads(output.read_text(encoding='utf8')), snapshot)
+
     def test_scaffold_old_material_is_utf8_under_a_non_utf8_default(self):
         def non_utf8_default(path, data, encoding=None, errors=None, newline=None):
             return path.write_bytes(data.encode(encoding or 'cp1252', errors or 'strict'))

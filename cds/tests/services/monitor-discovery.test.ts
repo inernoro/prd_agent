@@ -353,3 +353,14 @@ describe('端点自报对外可见', () => {
     expect(r.monitors[0].publicName).toBe('AI 网关');
   });
 });
+
+it('业务解释由声明携带，额外地址不会传给前端，非法文案不能借声明写入', () => {
+  const guidance = { target: '合同导出', issue: '导出没有完成', impact: '文件还不能下载', action: '查看导出队列', windowSeconds: 600 };
+  const input = doc({
+    good: { 'cds:monitor': { ...fullSpec, guidance: { ...guidance, url: 'https://fake.invalid/' } } },
+    bad: { 'cds:monitor': { ...fullSpec, guidance: { ...guidance, action: 'https://fake.invalid/' } } },
+  });
+  const result = discoverMonitors(input, 'https://example.invalid/health');
+  expect(result.monitors.map(m => m.guidance)).toEqual([guidance]);
+  expect(result.rejected.map(r => r.componentId)).toEqual(['bad']);
+});

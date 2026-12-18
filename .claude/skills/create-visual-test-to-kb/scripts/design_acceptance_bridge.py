@@ -593,6 +593,7 @@ def resolve_task_context(
     design_id: str = "",
     run_id: str = "",
     expected_commit: str = "",
+    expected_project: str = "",
     agent: str = "create-visual-test-to-kb",
     claim: bool = True,
 ) -> dict[str, Any]:
@@ -602,34 +603,53 @@ def resolve_task_context(
     rid = (run_id or "").strip()
     resolved_run: dict[str, Any] = {}
 
-    if not tid:
-        if not did:
-            raise DesignAcceptanceError("missing_task_ref", "请传入 --task-id 或 --design 以绑定设计验收任务。")
-        cmd = ["design", "result", did]
+    if not tid and not did:
+        raise DesignAcceptanceError("missing_task_ref", "请传入 --task-id 或 --design 以绑定设计验收任务。")
+
+    def load_run(design: str) -> dict[str, Any]:
+        cmd = ["design", "result", design]
         if rid:
             cmd.extend(["--run", rid])
-        res = runner(cmd)
-        resolved_run = (res.get("run") if isinstance(res, dict) else None) or {}
-        tid = str(resolved_run.get("taskId") or (res.get("taskId") if isinstance(res, dict) else "") or "").strip()
-        if not tid:
-            raise DesignAcceptanceError(
-                "design_task_not_found",
-                f"稿件 {did}{' 轮次 ' + rid if rid else ''} 尚未锁定结构化验收任务 taskId。",
-            )
+        data = runner(cmd)
+        item = data.get("run") or {}
+        if rid and item.get("id") != rid:
+            raise DesignAcceptanceError("run_mismatch", "回读的运行与指定轮次不一致。")
+        return item
+
+    if did:
+        resolved_run = load_run(did)
+        from_run = str(resolved_run.get("taskId") or "").strip()
+        if not from_run:
+            raise DesignAcceptanceError("design_task_not_found", f"稿件 {did} 尚未锁定结构化验收任务。")
+        if tid and tid != from_run:
+            raise DesignAcceptanceError("task_mismatch", "指定任务与设计轮次不一致。")
+        tid = from_run
 
     got = runner(["acceptance", "get", tid])
     task = (got.get("task") if isinstance(got, dict) and "task" in got else got) or {}
-    if not isinstance(task, dict) or not task.get("id"):
-        raise DesignAcceptanceError("task_not_found", f"无法读取结构化验收任务 {tid}。")
-
+    if not isinstance(task, dict) or task.get("id") != tid:
+        raise DesignAcceptanceError("task_not_found", f"无法核对结构化验收任务 {tid}。")
+    if expected_project and task.get("projectId") != expected_project:
+        raise DesignAcceptanceError("project_mismatch", "验收任务与报告的项目不一致，请核对 CDS 项目编号。")
+    if did and task.get("designId") != did:
+        raise DesignAcceptanceError("design_mismatch", "任务不属于指定稿件。")
+    if rid and not did:
+        if not task.get("designId"):
+            raise DesignAcceptanceError("design_mismatch", "独立任务无法绑定其他稿件的轮次。")
+        resolved_run = load_run(task["designId"])
+    if resolved_run and (resolved_run.get("taskId") != tid or
+                         (resolved_run.get("version") is not None and resolved_run["version"] != task.get("version"))):
+        raise DesignAcceptanceError("task_mismatch", "指定任务与设计轮次或版本不一致。")
     locked_commit = str(task.get("commit") or "").strip()
-    if expected_commit and locked_commit and not commits_match(expected_commit, locked_commit):
+    if (expected_commit or resolved_run) and not locked_commit:
+        raise DesignAcceptanceError("commit_mismatch", "缺少可核对的任务提交，不能绑定。")
+    if expected_commit and not commits_match(expected_commit, locked_commit):
         raise DesignAcceptanceError(
             "commit_mismatch",
             f"实测提交 {expected_commit} 与任务 {tid} 锁定提交 {locked_commit} 不一致。",
         )
     run_commit = str(resolved_run.get("commit") or "").strip()
-    if run_commit and locked_commit and not commits_match(run_commit, locked_commit):
+    if resolved_run and not commits_match(run_commit, locked_commit):
         raise DesignAcceptanceError(
             "commit_mismatch",
             f"轮次提交 {run_commit} 与任务 {tid} 锁定提交 {locked_commit} 不一致。",

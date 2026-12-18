@@ -436,6 +436,7 @@ const trunkFilters = [
 ] as const;
 
 function historyLabel(event: PlanningEvent) {
+  if (event.entity === 'plan' && event.previousPlan) return '修订计划';
   return (event.entity === 'decision' && decisionHistoryLabels[event.type]) || events[event.type];
 }
 
@@ -670,10 +671,17 @@ function DecisionOptions({ row }: { row: PlanningDecision }) {
   </div></RecordSection>;
 }
 
-function RecordHistory({ history }: { history: PlanningEvent[] }) {
+function RecordHistory({ history, plan }: { history: PlanningEvent[]; plan?: PlanningPlan }) {
   return history.length > 0 ? <ol className="ep-planning-record-history">{history.map(event => <li key={event.id}>
     <HistoryBadge event={event} />
-    <div>{event.note && <strong>{event.note}</strong>}<p>{event.actor.label} · <time dateTime={event.at}>{fullDate(event.at)} {dateLabel(event.at).slice(-5)}</time></p></div>
+    <div>{event.note && <strong>{event.note}</strong>}<p>{event.actor.label} · <time dateTime={event.at}>{fullDate(event.at)} {dateLabel(event.at).slice(-5)}</time></p>
+      {plan && event.previousPlan && <details>
+        <summary>查看调整前的计划 · V{event.previousPlan.version}</summary>
+        <strong>{event.previousPlan.title}</strong>
+        {event.previousPlan.summary && <p>{event.previousPlan.summary}</p>}
+        <ol>{event.previousPlan.stepOrder.map(id => <li key={id}>{plan.steps.find(step => step.id === id)?.title ?? '原步骤已不可用'}</li>)}</ol>
+      </details>}
+    </div>
   </li>)}</ol> : <p className="ep-record-muted">暂无记录</p>;
 }
 
@@ -851,7 +859,7 @@ export function PlanDetails({ plan, board, write, actionsDisabled, onSelect, onA
           {hitsAvailable && <div><dt>近 30 天被踩</dt><dd>{recentHits.reduce<number>((sum, hit) => sum + (hit ?? 0), 0)}</dd></div>}
           <div><dt>逾期步骤</dt><dd>{progress.late}</dd></div>
         </dl></RecordSection>
-        {history.length > 1 && <RecordSection title="记录"><RecordHistory history={history} /></RecordSection>}
+        {(history.length > 1 || history[0]?.previousPlan) && <RecordSection title="记录"><RecordHistory history={history} plan={plan} /></RecordSection>}
         {plan.source.url && <RecordSection title="计划来源"><Source source={plan.source} /></RecordSection>}
         <PlanningCliRead projectId={board.projectId} />
       </aside>

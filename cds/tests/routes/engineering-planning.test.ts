@@ -890,6 +890,42 @@ describe('engineering planning HTTP contracts', () => {
     expect((await board()).designs[0].signed).toEqual(designVersion.signed);
   });
 
+  it('原计划调整顺序和说明时保留编号、勾选、归属及原证据，拒绝覆盖并发修改', async () => {
+    designVersion = { id: 'DSN-fixture', title: 'Fixture design', version: 2, decisionIds: [] };
+    const initial = await write({ type: 'plan.create', requestId: 'revise-plan-create', title: '旧计划', summary: '旧摘要',
+      source: { type: 'manual', ref: 'plan-fixture' },
+      initialSteps: [{ kind: 'task', title: '准备记录', owner: '设计方' },
+        { kind: 'design', relatedId: designVersion.id, title: '正式签收' }] });
+    const prior = await write({ type: 'plan.step', planId: initial.id, requestId: 'revise-plan-progress',
+      expectedVersion: initial.version, stepId: initial.steps[0].id, status: 'done', note: '已回读原轮次' });
+    const [done, linked] = prior.steps;
+    const input = { type: 'plan.revise', planId: prior.id, expectedVersion: prior.version, requestId: 'revise-plan-apply',
+      title: '本轮目标', summary: '先复验，再签收', stepOrder: [linked.id, done.id], note: '把待复验放在第一项' };
+    for (const [i, patch] of [{ stepOrder: [done.id] }, { stepOrder: [done.id, done.id] },
+      { stepOrder: ['STEP-foreign', linked.id] }, { steps: [] }, { status: 'done' }, { note: ' ' }].entries()) {
+      expect((await call('/commands', { ...input, ...patch, requestId: 'bad-revise-plan-' + i })).status).toBe(400);
+    }
+    const result = await write(input);
+    expect(result).toEqual({ ...prior, version: prior.version + 1, updatedAt: result.updatedAt,
+      title: input.title, summary: input.summary, steps: [linked, done] });
+    expect(await write(input)).toEqual(result);
+    expect((await call('/commands', { ...input, requestId: 'stale-revise-plan' })).status).toBe(409);
+    expect((await call('/commands', { ...input, expectedVersion: result.version, requestId: 'noop-revise-plan' })).status).toBe(409);
+    const revised = await write({ type: 'plan.revise', planId: prior.id, expectedVersion: result.version,
+      requestId: 'revise-plan-summary', summary: '继续复验', note: '补充下一步' });
+    expect(revised.steps).toEqual([linked, done]);
+    expect(revised.title).toBe(input.title);
+    const board = (await call('')).body;
+    expect(board.events).toEqual(expect.arrayContaining([
+      expect.objectContaining({ entityId: prior.id, type: 'updated', note: input.note, previousPlan: {
+        version: prior.version, title: '旧计划', summary: '旧摘要', stepOrder: [done.id, linked.id],
+      } }),
+      expect.objectContaining({ entityId: prior.id, type: 'step_changed', note: '已回读原轮次' }),
+    ]));
+    expect(board.plans[0].steps[1]).toMatchObject({ id: done.id, owner: done.owner, status: 'done' });
+    expect(board.plans[0].steps[0]).toMatchObject({ id: linked.id, relatedId: designVersion.id, status: 'todo' });
+  });
+
   it('cancels an extinct debt step and only completes a debt step with verified repayment', async () => {
     now = new Date('2026-03-02T01:00:00Z');
     const expiredDebt = await write(createCommand('test-planned-extinct-0001', 'synthetic-expired-source'));

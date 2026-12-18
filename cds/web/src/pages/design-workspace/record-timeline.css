@@ -260,3 +260,22 @@
   .rt .rt-followup { margin-top: 6px; }
   .rt .rt-followup > span { gap: 2px; }
 }
+
+
+/* 弹窗期间正文保留原滚动位置。长记录按时间分段，时间导航仍可直达任意事件。 */
+.rt:has(> dialog[open]) > :is(.rt-scroll, aside) { overflow: hidden; }
+.rt .rt-pager { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 0; justify-content: space-between; }
+.rt .rt-pager button { min-height: 36px; padding: 0 8px; border-radius: 6px; font-size: 13px; color: var(--accent); }
+.rt .rt-pager button:disabled { color: var(--soft); opacity: .6; cursor: default; }
+.rt .rt-pager small { font-variant-numeric: tabular-nums; }
+.rt aside .rt-open-map { color: var(--accent); justify-content: space-between; }
+.rt .rt-next b, .rt .rt-next b span { white-space: nowrap; }
+@media (max-width: 735px) {
+  .rt .rt-next { grid-template-columns: max-content minmax(0, 1fr) auto; }
+  .rt .rt-next > span { min-width: 0; }
+}
+@media (min-width: 1021px) and (max-height: 660px) {
+  .rt { --map: 0px; --gap: 0px; --width: min(840px,95%); }
+  .rt aside { display: none; }
+  .rt .rt-top .rt-mobile { display: inline-flex; }
+}

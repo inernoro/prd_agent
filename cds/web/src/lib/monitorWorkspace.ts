@@ -1,5 +1,5 @@
 import { formatLatency, formatRelative, proberLiveness, type UptimeSummary, type UptimeTargetSummary } from './monitorCenter';
-import { explainTarget, homeState, type HomeState } from './statusHome';
+import { explainTarget, homeState, targetStory, type HomeState } from './statusHome';
 import { assessFreshness } from './ownerBoard';
 
 export type WorkspaceState = 'ok' | 'bad' | 'warn' | 'none';
@@ -68,11 +68,12 @@ export function buildWorkspaceModel(targets: readonly UptimeTargetSummary[], now
       && (freshness === 'fresh' || freshness === 'late');
     let state = pendingFailure ? 'warn' as const : STATES[confirmedState];
     if (state === 'ok' && stopped) state = 'warn';
-    const reason = state === 'bad' ? target.lastSample?.err || explainTarget(target).impact
+    const story = target.healthCheck?.guidance ? targetStory(target, now) : undefined;
+    const reason = story?.evidence ? story.evidence : state === 'bad' ? target.lastSample?.err || explainTarget(target).impact
       : state === 'warn' ? pendingFailure ? '最近一次检查未通过，等待连续失败确认' : '检查未持续更新，当前状态待确认'
       : state === 'none' ? target.pausedReason || (target.lastSample?.noData ? '本轮没有可用观测数据' : target.lastSample ? '检查暂停或已排除' : '等待首次观测') : '最近检查通过';
     const service: WorkspaceService = {
-      id: target.id, name: target.name, categoryId, state, custom,
+      id: target.id, name: story?.title ?? target.name, categoryId, state, custom,
       fresh: state === 'none' && !target.lastSample && target.status !== 'paused' && target.enabled !== false && !target.excluded,
       target,
       latency: formatLatency(target.lastSample && !target.lastSample.noData ? target.lastSample.ms : null),

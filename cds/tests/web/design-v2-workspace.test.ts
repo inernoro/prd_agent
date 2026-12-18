@@ -8,6 +8,7 @@ import { chromium, type Browser, type BrowserContextOptions, type Locator, type 
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { DesignComment, DesignEntry, DesignFeedback, DesignRequirement, DesignRun, DesignScreen, DesignThumbnailStatus, DesignVersion, DesignViewerState, DesignWorkspace } from '../../src/shared/design-workspace';
 import { designHandoffFailureMessages } from '../../src/shared/design-handoff';
+import { PlanDetails } from '../../web/src/pages/engineering-planning/PlanningDecisionViews';
 import type { PlanningBoard } from '../../src/shared/engineering-planning';
 import { compareDesignObservations, designLayoutIssues, measureDesignPage } from '../../src/services/design-acceptance-observations';
 import { measureDesignTextContrast } from '../../src/services/design-text-contrast';
@@ -1590,6 +1591,45 @@ describe('已发布的演示、评论和交付布局', () => {
     }, { viewport: { width, height: 800 }, reducedMotion: 'no-preference' });
   }, 30_000);
 
+  it('记录分段保留原序号，摘要不露 Markdown，时间导航可以跨段回到原话', async () => {
+    const start = { id: 'first', topic: 'topic-long', kind: '提议' as const, version: 2, round: 'demo',
+      author, goal: 'g', milestone: 'm', parents: [], refs: [], lead: '目标', at };
+    const facts = [start, ...Array.from({ length: 41 }, (_, i) => ({
+      ...start, kind: '回复' as const, id: 'reply-' + i, lead: '更新到 **版本** ' + (i + 1) + '，核对 `main`',
+      at: new Date(Date.parse(at) + (i + 1) * 60_000).toISOString(),
+    }))];
+    const draft = { ...historyDraft, comments: [], feedback: [],
+      recordTopics: [{ start, latest: facts.at(-1)!, facts, count: facts.length, next: [] }] };
+    const input = { ...historyWorkspace, designs: [draft] };
+    const css = await layoutStyles(design(`&design=${draft.id}&version=2&tab=log`, input),
+      [...draftHeaderStyles, 'web/src/pages/design-workspace/record-timeline.css']);
+    await withDesignBrowser(() => input, async page => {
+      await page.goto(browserDesignUrl({ design: draft.id, version: '2', tab: 'log' }));
+      await applyFixtureStyles(page, css);
+      await page.locator('[data-all]').click();
+      const body = page.locator('.rt-scroll');
+      expect(await body.locator('.rt-pager small').first().innerText()).toBe('1–20 / 42');
+      expect(await body.locator('[data-node="0"] h2').innerText()).toContain('版本 41，核对 main');
+      expect(await body.innerText()).not.toMatch(/[*][*]|[`]/);
+      await body.getByText('较早记录').first().click();
+      expect(await body.locator('.rt-pager small').first().innerText()).toBe('21–40 / 42');
+      await page.locator('.rt aside .rt-open-map').click();
+      expect(await body.evaluate(el => getComputedStyle(el).overflowY)).toBe('hidden');
+      await page.locator('dialog [data-jump="40"]').click();
+      expect(await page.getByRole('dialog').count()).toBe(0);
+      const row = body.locator('[data-node="40"]');
+      expect(await row.evaluate(el => el.getBoundingClientRect().top < innerHeight && el.getBoundingClientRect().bottom > 0)).toBe(true);
+      await row.getByText('查看原文').click();
+      expect(await page.getByRole('dialog').locator('code').innerText()).toBe('main');
+      await page.keyboard.press('Escape');
+      expect(await body.locator('.rt-pager small').first().innerText()).toBe('41–42 / 42');
+      await body.getByText('较新记录').last().click();
+      expect(await body.locator('.rt-pager small').first().innerText()).toBe('21–40 / 42');
+      await page.locator('[data-home]').click();
+      expect(await body.locator('.rt-pager small').first().innerText()).toBe('1–20 / 42');
+    }, { viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+  }, 25_000);
+
   it.each(['reduce', 'no-preference'] as const)('时间导航页尾定位 %s 保留点击项，展开和手动滚动后可重新定位', async reducedMotion => {
     const topics = Array.from({ length: 7 }, (_, i) => {
       const start = { id: 'proposal-' + i, topic: 'topic-' + i, kind: '提议' as const, version: 2, round: 'demo',
@@ -2470,7 +2510,7 @@ const auxiliaryFramework = 'FW-library-other';
 function libraryDraft(id: string, title: string, group: string, day: number, change: Partial<DesignVersion> = {}, review = true): DesignEntry {
   return {
     ...unbound, id: `DSN-fixture-library-${id}`, reviewRequested: review,
-    ...(review ? {} : { pullRequest: 41 }),
+    ...(review ? { reviewers: [author] } : { pullRequest: 41 }),
     versions: [{ ...first, title, group, createdAt: '2026-10-01T00:00:00.000Z', ...change }, {
       ...first, version: 2, title, group, createdAt: `2026-11-${day}T00:00:00.000Z`, ...change,
     }],
@@ -2634,6 +2674,21 @@ function checkDraftInfoBounds(metrics: Awaited<ReturnType<typeof measureDraftInf
 }
 
 describe('工程规划与设计 V2 前端回归', () => {
+  it('打开原计划可查看调整前的目标与步骤顺序，当前进度保持原样', () => {
+    const plan = { ...board.plans[0], summary: '本轮仅核对新证据', version: 5 };
+    const data: PlanningBoard = { ...board, plans: [plan], events: [
+      { id: 'event-1', type: 'updated', entity: 'plan', entityId: plan.id, projectId, at,
+        actor: { kind: 'human', label: '项目成员', id: 'viewer' }, note: '先看新一轮',
+        previousPlan: { title: '初版计划', summary: '复查所有证据', version: 4, stepOrder: [plan.steps[0].id] } },
+    ] };
+    const html = render(() => createElement(PlanDetails, { plan, board: data, write: true,
+      actionsDisabled: false, onSelect: vi.fn(), onAction: vi.fn() }), '/engineering-planning');
+    expect(html).toContain('本轮仅核对新证据');
+    expect(html).toContain('修订计划');
+    expect(html).toContain('查看调整前的计划 · V4');
+    expect(html).toMatch(/初版计划.*复查所有证据.*核对页面尺寸/s);
+  });
+
   it('A-30 桌面状态筛选标签与工具同排，窄屏组合筛选可读', async () => {
     const markup = design('&status=attention', libraryWorkspace);
     await withLayout(markup, [...draftStyles, 'web/src/pages/design-workspace/design-skills.css'], async page => {
@@ -2968,7 +3023,7 @@ describe('工程规划与设计 V2 前端回归', () => {
     const failedTitle = '实施基线验收未通过的合成稿';
     const failedDraft: DesignEntry = { ...layoutDraft, id: 'DSN-fixture-failed-baseline', pullRequest: 41,
       versions: layoutDraft.versions.map(version => ({ ...version, title: failedTitle })) };
-    const input = { ...requirementWorkspace, designs: [
+    const input = { ...requirementWorkspace, requirements: [{ ...awaitingBrief, assignee: author }, publishedBrief], designs: [
       ...requirementWorkspace.designs.map((draft, index) => ({ ...draft, reviewRequested: index === 0 })), failedDraft,
     ] };
     await withDesignBrowser(() => input, async (page, _commands, views) => {
@@ -3029,6 +3084,14 @@ describe('工程规划与设计 V2 前端回归', () => {
     });
   }, 20_000);
 
+  it('未指派的需求只在团队入口展示，管理员也无需认领', () => {
+    const html = design('', { ...requirementWorkspace, permissions: { ...workspace.permissions, human: true, steward: true } });
+    const pending = html.match(/<section\b[^>]*aria-label="等你处理"[^>]*>([\s\S]*?)<\/section>/)?.[1] ?? '';
+    expect(text(pending)).not.toContain(awaitingBrief.title);
+    const group = html.match(/<details\b[^>]*data-testid="team-briefs"[^>]*>([\s\S]*?)<\/details>/)?.[1] ?? '';
+    expect(text(group)).toContain(awaitingBrief.title);
+    expect(text(group)).not.toContain(publishedBrief.title);
+  });
   it('A-33 无稿需求提供回原文件夹和开始出稿，撤回从页尾经二次确认', async () => {
     let input = requirementWorkspace;
     await withDesignBrowser(() => input, async (page, commands) => {
@@ -3230,7 +3293,7 @@ describe('工程规划与设计 V2 前端回归', () => {
       versions: [{ ...first, title: '框架使用示意', group: '框架资料' }],
     };
     const reviewTitle = '旧版被引作示意的普通稿最新待评审';
-    const active: DesignEntry = { ...bound, reviewRequested: true, versions: [first, second,
+    const active: DesignEntry = { ...bound, reviewRequested: true, reviewers: [author], versions: [first, second,
       { ...second, version: 3 }, { ...second, version: 4, title: reviewTitle }] };
     const framework = workspace.frameworks[0];
     const revision = framework.versions.at(-1)!;
@@ -3249,6 +3312,11 @@ describe('工程规划与设计 V2 前端回归', () => {
     expect(visibleText(home)).toContain('框架 1');
     expect(visibleText(home)).not.toContain('框架使用示意');
     const pending = home.match(/<section\b[^>]*aria-label="等你处理"[^>]*>([\s\S]*?)<\/section>/)?.[1] ?? '';
+    const unassigned = design('', { ...input, permissions: { ...input.permissions, human: true, steward: true },
+      designs: [{ ...active, reviewers: [] }, example] });
+    const personal = unassigned.match(/<section\b[^>]*aria-label="等你处理"[^>]*>([\s\S]*?)<\/section>/)?.[1] ?? '';
+    expect(text(personal)).not.toContain(reviewTitle);
+    expect(visibleText(unassigned)).toContain(reviewTitle);
     expect(text(pending)).toContain(reviewTitle);
     expect(text(pending)).toContain('新 V4');
     const frameworks = design('&view=frameworks', input);
