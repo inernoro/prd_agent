@@ -162,6 +162,77 @@ public class InfraAgentSessionsControllerTests
         string? media, string body, bool expected) =>
         InfraAgentSessionService.CanRepeatCdsTransport(new HttpMethod(verb), keyed, status, media, body).ShouldBe(expected);
 
+    [Theory]
+    [InlineData(202, null, "", 202, 1)]
+    [InlineData(400, null, "", 202, 2)]
+    [InlineData(400, "application/json", "", 202, 1)]
+    [InlineData(400, null, "Bad request", 202, 1)]
+    [InlineData(400, null, "", 400, 2)]
+    [InlineData(400, "application/json", "{}", 202, 1)]
+    [InlineData(400, "text/html", "<html>Bad request</html>", 202, 1)]
+    [InlineData(403, null, "", 202, 1)]
+    [InlineData(429, null, "", 202, 1)]
+    [InlineData(408, null, "", 202, 1)]
+    [InlineData(502, null, "", 202, 1)]
+    public async Task NativeDispatch_OnlyRepeatsEmptyRejectionOnceWithOriginalMessage(
+        int status, string? media, string body, int next, int expected)
+    {
+        var transport = new TurnTransport(status, media, body, next);
+        using var http = new HttpClient(transport);
+        var service = new InfraAgentSessionService(null!,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<InfraAgentSessionService>.Instance,
+            null!, null!, null, null!, null!, http);
+        var connection = new InfraConnection { Partner = "cds", ProjectId = "app", Status = "active",
+            PartnerBaseUrl = "https://cds.example" };
+        var turn = new InfraAgentSessionService.CdsAgentTurn("session", "修改骑行说明", "message-01", Native: true);
+        var receipts = new List<InfraAgentSessionService.NativeDelivery>();
+        async Task Send()
+        {
+            using var response = await service.SendPreparedCdsTurnAsync(connection, "test", "app", turn,
+                item => { receipts.Add(item); return Task.CompletedTask; }, CancellationToken.None);
+            ((int)response.StatusCode).ShouldBe(202);
+        }
+        if (status == 202 || (expected == 2 && next == 202))
+            await Send();
+        else
+        {
+            var error = await Should.ThrowAsync<InfraAgentSessionException>(Send);
+            if (expected == 2)
+            {
+                error.Message.ShouldContain("草稿");
+                error.Message.ShouldNotContain("HTTP");
+            }
+            if (status is 408 or 502)
+                error.ErrorCode.ShouldBe(InfraAgentSessionErrorCodes.MessageDispatchPending);
+        }
+        transport.Requests.Count.ShouldBe(expected);
+        receipts.Count.ShouldBe(expected);
+        receipts[0].Status.ShouldBe(status);
+        receipts[0].Result.ShouldBe(expected == 2 ? "retry_empty_rejection" : status == 202 ? "received" : "rejected");
+        if (expected == 2) receipts[1].Result.ShouldBe(next == 202 ? "received" : "rejected");
+        var sent = transport.Requests[0];
+        using var json = System.Text.Json.JsonDocument.Parse(sent.Body);
+        json.RootElement.GetProperty("clientMessageId").GetString().ShouldBe(turn.ClientMessageId);
+        json.RootElement.GetProperty("content").GetString().ShouldBe(turn.Content);
+        if (expected == 2) transport.Requests[1].ShouldBe((sent.Body, true));
+    }
+
+    private sealed class TurnTransport(int status, string? media, string body, int next) : HttpMessageHandler
+    {
+        public List<(string Body, bool Close)> Requests { get; } = [];
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            request.Method.ShouldBe(HttpMethod.Post);
+            request.RequestUri!.AbsoluteUri.ShouldBe("https://cds.example/api/projects/app/agent-sessions/session/messages");
+            Requests.Add((await request.Content!.ReadAsStringAsync(ct), request.Headers.ConnectionClose == true));
+            var result = new HttpResponseMessage((System.Net.HttpStatusCode)(Requests.Count == 1 ? status : next));
+            if (media != null) result.Content = new StringContent(body, System.Text.Encoding.UTF8, media);
+            else if (body.Length > 0) result.Content = new ByteArrayContent(System.Text.Encoding.UTF8.GetBytes(body));
+            return result;
+        }
+    }
+
     [Fact]
     public void LegacyResume_OnlyAddsQuotedHistoryBeforeTheCurrentRequest()
     {

@@ -100,7 +100,7 @@ public partial class InfraAgentSessionService
             ? uri : throw DraftConflict("项目连接配置不完整，请联系管理员检查专用编程池。");
 
     private async Task DocumentOperation(InfraAgentSession session, string action, DateTime start, int? status,
-        string raw, string result, string? upstreamId = null)
+        string raw, string result, string? upstreamId = null, object? dispatch = null)
     {
         // 只保留返回中允许展示的字段。草稿内容、原始文件、凭证不写入事件。
         string? code = null, revision = null;
@@ -131,7 +131,7 @@ public partial class InfraAgentSessionService
         }
         catch (JsonException) { }
         var evidence = new { source = "project-review", action, start, durationMs = (DateTime.UtcNow-start).TotalMilliseconds,
-            status, result, upstreamId, size = Encoding.UTF8.GetByteCount(raw), responseHash = Hash(raw), count,
+            status, result, upstreamId, dispatch, size = Encoding.UTF8.GetByteCount(raw), responseHash = Hash(raw), count,
             revision = Regex.IsMatch(revision ?? "", "^[a-f0-9]{40}$") ? revision : null,
             code = Regex.IsMatch(code ?? "", "^[A-Za-z_]{1,50}$") ? code : null,
             session.UserId, session.GitRepository, session.GitRef, run };

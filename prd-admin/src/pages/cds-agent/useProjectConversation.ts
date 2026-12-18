@@ -40,6 +40,7 @@ const turnErrors = new Map([
   ['project_upstream_unavailable', '上游服务暂时不可用。请切换工具或稍后重新发送。'],
   ['project_upstream_request_rejected', '上游服务未接受本次请求。请核对工具是否支持这项操作，或切换工具后再发送。'],
   ['project_upstream_output_budget_exceeded', '按本轮输出上限估算的费用超出了上游可用额度。请联系管理员核对输出上限和余额。'],
+  ['project_delivery_rejected', '项目连接未能送达本轮消息。草稿已保留，请稍后刷新原对话，核对草稿后再发送。'],
   ['project_turn_not_authorized', '本轮修改未获授权。请核对项目连接，在原对话中重新发送。'],
   ['gateway_runtime_grant_exhausted', '本轮授权次数已用完。请核对草稿后发送新要求，获取新一轮授权。'],
   ['project_execution_failed', '项目修改中断。请核对草稿后再发送新的修改要求。'],

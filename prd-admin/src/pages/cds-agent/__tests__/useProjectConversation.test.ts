@@ -126,6 +126,7 @@ it.each([
   ['project_upstream_unavailable', '上游服务暂时不可用'],
   ['project_upstream_request_rejected', '上游服务未接受本次请求'],
   ['project_upstream_output_budget_exceeded', '费用超出了上游可用额度'],
+  ['project_delivery_rejected', '未能送达本轮消息'],
   ['project_turn_not_authorized', '本轮修改未获授权'],
   ['gateway_runtime_grant_exhausted', '授权次数已用完'],
   ['codex_turn_failed', '编程工具'],
