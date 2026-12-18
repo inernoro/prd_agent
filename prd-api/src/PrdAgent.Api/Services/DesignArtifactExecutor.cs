@@ -768,7 +768,8 @@ public sealed class OpenDesignRemoteArtifactExecutor : IDesignArtifactExecutor, 
                     scheduling
                         ? "登记已完成 OpenDesign 会话清理账本失败 session={SessionId}"
                         : "停止未完成的 OpenDesign 远程会话失败 session={SessionId}",
-                    session.Id));
+                    session.Id),
+                directStopAttempted: completedTurnObserved && run.DeliverySessionContainers);
         }
     }
 
@@ -846,17 +847,50 @@ public sealed class OpenDesignRemoteArtifactExecutor : IDesignArtifactExecutor, 
     private async Task ReleaseDeliverySessionAsync(DesignArtifactRun run, string? sessionId)
     {
         const string retained = "修订文件已保留，CDS 尚未确认工作区停止";
+        if (string.IsNullOrWhiteSpace(sessionId)) throw new InvalidOperationException(retained);
+
+        // 提交结果后，另一清理者可能仍持有停止租约。只回读同一用户的同一会话。
+        // 仅首次停止遇到临时故障且账本已标记失败时，再请求一次幂等停止。
+        InfraAgentSessionException? transient = null;
+        var retryIssued = false;
         try
         {
-            if (sessionId != null && (await _sessions.StopAsync(run.UserId, sessionId, CancellationToken.None))?.Status
-                == InfraAgentSessionStatuses.Stopped)
-                return;
+            InfraAgentSessionView? receipt;
+            try
+            {
+                receipt = await _sessions.StopAsync(run.UserId, sessionId, CancellationToken.None);
+            }
+            catch (InfraAgentSessionException ex) when (
+                ex.ErrorCode == InfraAgentSessionErrorCodes.CdsRequestFailed
+                && (ex.UpstreamStatus ?? ex.HttpStatus) is 408 or 429 or 500 or 502 or 503 or 504)
+            {
+                transient = ex;
+                _logger.LogWarning(ex, "重新核对已提交结果的工作区停止回执 run={RunId} session={SessionId}", run.Id, sessionId);
+                receipt = await _sessions.GetAsync(run.UserId, sessionId, CancellationToken.None);
+            }
+
+            for (var observation = 0; receipt?.Id == sessionId && receipt.UserId == run.UserId; observation++)
+            {
+                if (receipt.Status == InfraAgentSessionStatuses.Stopped) return;
+                if (observation >= 4) break;
+                if (receipt.Status == InfraAgentSessionStatuses.Stopping)
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(1 << observation));
+                    receipt = await _sessions.GetAsync(run.UserId, sessionId, CancellationToken.None);
+                    continue;
+                }
+                if (receipt.Status != InfraAgentSessionStatuses.Failed || transient == null || retryIssued)
+                    break;
+                retryIssued = true;
+                await Task.Delay(TimeSpan.FromSeconds(1));
+                receipt = await _sessions.StopAsync(run.UserId, sessionId, CancellationToken.None);
+            }
         }
         catch (InfraAgentSessionException ex)
         {
             throw new InvalidOperationException(retained, ex);
         }
-        throw new InvalidOperationException(retained);
+        throw new InvalidOperationException(retained, transient);
     }
 
     /// <summary>
@@ -871,7 +905,8 @@ public sealed class OpenDesignRemoteArtifactExecutor : IDesignArtifactExecutor, 
         bool completedTurnObserved,
         Func<CancellationToken, Task<InfraAgentSessionView?>> scheduleStop,
         Func<CancellationToken, Task<InfraAgentSessionView?>> stop,
-        Action<Exception, bool> onFailure)
+        Action<Exception, bool> onFailure,
+        bool directStopAttempted = false)
     {
         if (cleanupScheduled) return true;
         if (completedTurnObserved)
@@ -885,7 +920,8 @@ public sealed class OpenDesignRemoteArtifactExecutor : IDesignArtifactExecutor, 
                 onFailure(ex, true);
             }
         }
-        if (cleanupScheduled) return true;
+        // 完成事件已经执行过有界停止确认。保留清理登记机会，避免在 finally 再次发起停止。
+        if (cleanupScheduled || directStopAttempted) return cleanupScheduled;
         try
         {
             await stop(CancellationToken.None);

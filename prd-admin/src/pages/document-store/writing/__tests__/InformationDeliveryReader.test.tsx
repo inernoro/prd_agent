@@ -108,3 +108,61 @@ it('暂停跳章落入新视频画面，音频和第一章仍精确从原标记�
   await click('第5章');
   expect(container.querySelector('audio')!.currentTime).toBe(chapters[4].start);
 });
+
+it('刷新恢复第五章时再次打开相同媒体，无需重复下载，也不回到第一章', async () => {
+  const key = JSON.stringify(['map-delivery-chapter', 'reader', 'store', 'restoring']);
+  sessionStorage.setItem(key, JSON.stringify({ format: 'video', index: 4 }));
+  let complete!: () => void;
+  vi.mocked(downloadInformationDeliveryMedia).mockImplementationOnce(() => new Promise(resolve => {
+    complete = () => resolve({ blob: new Blob(), fileName: 'lesson.mp4', contentType: 'video/mp4' });
+  }));
+  await renderRun('restoring');
+  const button = Array.from(container.querySelectorAll('button')).find(b => b.textContent === '打开视频教程')!;
+  expect(button.getAttribute('aria-pressed')).toBe('true');
+  await act(async () => button.click());
+  await act(async () => complete());
+  const video = container.querySelector('video')!;
+  act(() => video.dispatchEvent(new Event('loadedmetadata')));
+  expect(downloadInformationDeliveryMedia).toHaveBeenCalledTimes(1);
+  expect(video.currentTime).toBeGreaterThan(chapters[4].start);
+  await act(async () => button.click());
+  expect(downloadInformationDeliveryMedia).toHaveBeenCalledTimes(1);
+  expect(container.querySelector('[aria-current="step"]')?.textContent).toBe('第5章');
+});
+
+it('自动恢复失败后可重试原章节，也可改听音频', async () => {
+  const key = JSON.stringify(['map-delivery-chapter', 'reader', 'store', 'retry']);
+  sessionStorage.setItem(key, JSON.stringify({ format: 'video', index: 4 }));
+  vi.mocked(downloadInformationDeliveryMedia).mockRejectedValueOnce(new Error('连接中断'));
+  await renderRun('retry');
+  const click = async (title: string) => {
+    const button = Array.from(container.querySelectorAll('button')).find(b => b.textContent === title)!;
+    expect(button.disabled).toBe(false);
+    await act(async () => button.click());
+  };
+  expect(container.textContent).toContain('连接中断');
+  await click('打开视频教程');
+  const player = container.querySelector('video')!;
+  act(() => player.dispatchEvent(new Event('loadedmetadata')));
+  expect(player.currentTime).toBeGreaterThan(chapters[4].start);
+  await click('打开音频讲解');
+  expect(container.querySelector('audio')).toBeTruthy();
+});
+
+it('下载完成后播放器解码出错时，可以从原章节重新打开', async () => {
+  await renderRun('decode-retry');
+  const click = async (title: string) => {
+    const b = Array.from(container.querySelectorAll('button')).find(n => n.textContent === title)!;
+    await act(async () => b.click());
+  };
+  await click('打开视频教程');
+  await click('第5章');
+  const v = container.querySelector('video')!;
+  act(() => v.dispatchEvent(new Event('error')));
+  expect(container.textContent).toContain('无法播放');
+  await click('打开视频教程');
+  const retry = container.querySelector('video')!;
+  act(() => retry.dispatchEvent(new Event('loadedmetadata')));
+  expect(downloadInformationDeliveryMedia).toHaveBeenCalledTimes(2);
+  expect(retry.currentTime).toBeGreaterThan(chapters[4].start);
+});

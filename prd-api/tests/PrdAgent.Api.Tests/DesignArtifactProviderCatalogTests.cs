@@ -438,6 +438,80 @@ public class DesignArtifactProviderCatalogTests
             It.IsAny<CancellationToken>()), Times.Once);
     }
 
+    [Theory]
+    [InlineData("busy", true, 1)]
+    [InlineData("temporary", true, 2)]
+    [InlineData("late", true, 1)]
+    [InlineData("denied", false, 1)]
+    [InlineData("unconfirmed", false, 1)]
+    [InlineData("other", false, 1)]
+    [InlineData("otherOwner", false, 1)]
+    [InlineData("missing", false, 1)]
+    public async Task DeliveryReleaseRequiresConfirmedStopOfTheOwnedSessionBeforeReturningSavedFiles(
+        string scenario, bool successful, int expectedStops)
+    {
+        var connections = new Mock<IInfraConnectionService>(MockBehavior.Strict);
+        var sessions = new Mock<IInfraAgentSessionService>(MockBehavior.Strict);
+        var workspace = new Mock<IDesignArtifactWorkspaceBroker>(MockBehavior.Strict);
+        var session = BuildSession();
+        var run = new DesignArtifactRun
+        {
+            Id = session.TraceId, UserId = session.UserId, ArtifactType = DesignArtifactTypes.WebPage,
+            Operation = DesignArtifactOperations.Generate, Runtime = DesignArtifactRuntimes.OpenDesign,
+            RuntimeConnectionId = session.ConnectionId, DeliverySessionContainers = true,
+            DeliveryRuntimeSessionId = session.Id, WorkspaceResultAssetKey = "private/results/run-1.json",
+            Instruction = "读取已提交的教程",
+        };
+        workspace.Setup(w => w.ReadResultAsync(run.Id, CancellationToken.None))
+            .ReturnsAsync(new ParsedDesignWorkspaceResult("confirmed", []));
+        var stopped = session with { Status = InfraAgentSessionStatuses.Stopped };
+        var stopping = session with { Status = InfraAgentSessionStatuses.Stopping };
+        var count = 0;
+        sessions.Setup(s => s.StopAsync(run.UserId, session.Id, CancellationToken.None))
+            .Returns(() =>
+            {
+                count++;
+                if (scenario == "denied" || ((scenario == "temporary" || scenario == "late") && count == 1))
+                    throw new InfraAgentSessionException(InfraAgentSessionErrorCodes.CdsRequestFailed,
+                        "cds stop", 502, scenario == "denied" ? 403 : 503);
+                return Task.FromResult<InfraAgentSessionView?>(scenario switch
+                {
+                    "missing" => null,
+                    "busy" or "unconfirmed" => stopping,
+                    "other" => stopped with { Id = "different" },
+                    "otherOwner" => stopped with { UserId = "different" },
+                    _ => stopped,
+                });
+            });
+        sessions.Setup(s => s.GetAsync(run.UserId, session.Id, CancellationToken.None))
+            .ReturnsAsync(scenario switch
+            {
+                "busy" or "late" => stopped,
+                "temporary" => session with { Status = InfraAgentSessionStatuses.Failed },
+                _ => stopping,
+            });
+        var executor = new OpenDesignRemoteArtifactExecutor(connections.Object, sessions.Object,
+            workspace.Object, BuildConfiguration(), NullLogger<OpenDesignRemoteArtifactExecutor>.Instance);
+        var chunks = new List<DesignArtifactExecutorChunk>();
+        async Task Recover()
+        {
+            await foreach (var chunk in executor.ExecuteAsync(run, null, CancellationToken.None)) chunks.Add(chunk);
+        }
+        if (successful)
+        {
+            await Recover();
+            Assert.Equal("confirmed", Assert.Single(chunks).Content);
+        }
+        else
+        {
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(Recover);
+            Assert.Contains("尚未确认工作区停止", error.Message);
+            Assert.Empty(chunks);
+        }
+        Assert.Equal(expectedStops, count);
+        workspace.Verify(w => w.ReadResultAsync(run.Id, CancellationToken.None), Times.Once);
+        connections.VerifyNoOtherCalls();
+    }
     [Fact]
     public async Task OpenDesignExecutorReusesCommittedWorkspaceResultWithoutStartingAnotherSession()
     {
@@ -487,9 +561,13 @@ public class DesignArtifactProviderCatalogTests
         sessions.VerifyNoOtherCalls();
     }
 
-    [Fact]
+    [Theory]
+    [InlineData(0, 1)]
+    [InlineData(403, 1)]
+    [InlineData(422, 1)]
+    [InlineData(503, 2)]
     [Trait("Category", "Integration")]
-    public async Task DeliveryExecutorCapturesTheReadyCdsSessionBeforeSendingTheModelRequest()
+    public async Task DeliveryExecutorCapturesTheReadyCdsSessionBeforeSendingTheModelRequest(int stopError, int expectedStops)
     {
         await using var mongo = await RunMongoFixture.CreateAsync("delivery_runtime_image");
         var connection = BuildConnection();
@@ -542,16 +620,37 @@ public class DesignArtifactProviderCatalogTests
             });
         sessions.Setup(service => service.ListPersistedEventsAsync(user, session.Id, 0, It.IsAny<int>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync([new InfraAgentEventView("done", session.Id, 3, run.Id, InfraAgentEventTypes.Done, "{}", DateTime.UtcNow, session.CdsSessionId)]);
-        sessions.Setup(service => service.StopAsync(user, session.Id, CancellationToken.None))
-            .ReturnsAsync(session with { Status = InfraAgentSessionStatuses.Stopped });
+        sessions.Setup(service => service.GetAsync(user, session.Id, CancellationToken.None))
+            .ReturnsAsync(session with { Status = InfraAgentSessionStatuses.Failed });
+        var stop = sessions.Setup(service => service.StopAsync(user, session.Id, CancellationToken.None));
+        if (stopError == 0)
+            stop.ReturnsAsync(session with { Status = InfraAgentSessionStatuses.Stopped });
+        else
+            stop.ThrowsAsync(new InfraAgentSessionException(InfraAgentSessionErrorCodes.CdsRequestFailed,
+                "cds stop", 502, stopError));
         var executor = new OpenDesignRemoteArtifactExecutor(connections.Object, sessions.Object, broker.Object,
             BuildConfiguration(), NullLogger<OpenDesignRemoteArtifactExecutor>.Instance, mongo.Db);
 
         var chunks = new List<DesignArtifactExecutorChunk>();
-        await foreach (var chunk in executor.ExecuteAsync(run, null, CancellationToken.None)) chunks.Add(chunk);
-
+        async Task Execute()
+        {
+            await foreach (var chunk in executor.ExecuteAsync(run, null, CancellationToken.None)) chunks.Add(chunk);
+        }
+        if (stopError == 0)
+        {
+            await Execute();
+            Assert.Equal("delta", Assert.Single(chunks).Type);
+        }
+        else
+        {
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(Execute);
+            Assert.Contains("尚未确认工作区停止", error.Message);
+            Assert.Empty(chunks);
+        }
         Assert.True(modelSent);
-        Assert.Equal("delta", Assert.Single(chunks).Type);
+        sessions.Verify(service => service.StopAsync(user, session.Id, CancellationToken.None), Times.Exactly(expectedStops));
+        sessions.Verify(service => service.SendMessageAsync(user, session.Id, It.IsAny<SendInfraAgentMessageRequest>(),
+            It.IsAny<CancellationToken>()), Times.Once);
         sessions.Verify(service => service.ListEventsAsync(user, session.Id, 0, It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 

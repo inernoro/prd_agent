@@ -831,6 +831,7 @@ function DeliveryMediaPreview({ storeId, runId, media, course }: {
 }) {
   const [selected, setSelected] = useState<InformationDeliveryMedia>();
   const [status, setStatus] = useState('');
+  const [loading, setLoading] = useState(false);
   const [url, setUrl] = useState('');
   const [time, setTime] = useState(0);
   const player = useRef<HTMLMediaElement | null>(null);
@@ -846,6 +847,7 @@ function DeliveryMediaPreview({ storeId, runId, media, course }: {
     startAt.current = deliverySeekTime(entry, index);
     setTime(startAt.current);
     setSelected(entry);
+    setLoading(true);
     setStatus('正在读取媒体');
     try {
       const result = await downloadInformationDeliveryMedia(storeId, runId, entry.format);
@@ -854,6 +856,8 @@ function DeliveryMediaPreview({ storeId, runId, media, course }: {
       setStatus('');
     } catch (error) {
       if (current === request.current) setStatus(error instanceof Error ? error.message : '无法读取媒体');
+    } finally {
+      if (current === request.current) setLoading(false);
     }
   }, [storeId, runId]);
   useEffect(() => {
@@ -870,6 +874,11 @@ function DeliveryMediaPreview({ storeId, runId, media, course }: {
     if (startAt.current > 0) element.currentTime = startAt.current;
     startAt.current = 0;
   };
+  const mediaFailed = (element: HTMLMediaElement) => {
+    if (player.current !== element) return;
+    setUrl('');
+    setStatus('无法播放，请重新打开或选择其他形式。');
+  };
   const active = selected?.chapters.reduce((last, chapter, index) =>
     writingMediaTimeReached(time, chapter.start) ? index : last, -1) ?? -1;
   useEffect(() => {
@@ -883,15 +892,25 @@ function DeliveryMediaPreview({ storeId, runId, media, course }: {
   const subtitle = cue && transcript?.narration.slice(cue.offset, cue.offset + cue.length);
   return <section className="my-4 grid gap-3" aria-label="听讲解或看视频">
     <div className="flex flex-wrap gap-2">{media.map((entry) => <Button key={entry.format} variant="secondary"
-      aria-pressed={selected?.format === entry.format} onClick={() => void open(entry)}>
+      aria-pressed={selected?.format === entry.format} disabled={loading && selected?.format === entry.format}
+      onClick={() => {
+        const sameFormat = selected?.format === entry.format;
+        if (sameFormat && url) {
+          player.current?.focus();
+          return;
+        }
+        void open(entry, sameFormat ? Math.max(active, 0) : 0);
+      }}>
       {entry.format === 'video' ? '打开视频教程' : '打开音频讲解'}
     </Button>)}</div>
     {status && <p role="status" className="text-sm text-token-secondary">{status}</p>}
     {url && (selected?.format === 'video'
       ? <video className="max-h-[60vh] w-full rounded-lg" controls playsInline src={url}
+          onError={event => mediaFailed(event.currentTarget)}
           ref={(element) => { player.current = element; }} onLoadedMetadata={event => restoreTime(event.currentTarget)}
           onTimeUpdate={(event) => setTime(event.currentTarget.currentTime)} />
       : <audio className="w-full" controls src={url}
+          onError={event => mediaFailed(event.currentTarget)}
           ref={(element) => { player.current = element; }} onLoadedMetadata={event => restoreTime(event.currentTarget)}
           onTimeUpdate={(event) => setTime(event.currentTarget.currentTime)} />)}
     {url && subtitle && <p className="rounded-lg bg-token-nested p-3 leading-relaxed" aria-label="本段字幕">{subtitle}</p>}

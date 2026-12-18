@@ -3018,10 +3018,13 @@ public class InfraAgentSessionService : IInfraAgentSessionService
                 if (disposition == CdsStopResponseDisposition.Failure
                     || attempt == CdsStopRetryDelays.Length - 1)
                 {
+                    var status = (int)response.StatusCode;
+                    var unknown = IsUnattributedCdsBadRequest(response, body);
                     throw new InfraAgentSessionException(
                         InfraAgentSessionErrorCodes.CdsRequestFailed,
                         failure,
-                        MapCdsStopFailureStatus((int)response.StatusCode));
+                        unknown ? StatusCodes.Status502BadGateway : MapCdsStopFailureStatus(status),
+                        unknown ? null : status, ReadCdsErrorCode(body));
                 }
 
                 await AppendRawEventAsync(
