@@ -1770,6 +1770,7 @@ export interface UptimeCustomMonitor {
    * 一个数组。匹配时先认 componentId 字段，再退回用 checks 的键名。
    */
   healthComponentId?: string;
+  healthGuidance?: import('./shared/monitor-result.js').MonitorGuidance;
   /** health-json：断言取该 check 的哪个字段 */
   healthField?: 'status' | 'observedValue';
   /**
