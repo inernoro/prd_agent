@@ -12,17 +12,25 @@ import type { QcRun } from './types';
 export function BrowserFilmPlayer({ run }: { run: QcRun }) {
   const [html, setHtml] = useState('');
   const [error, setError] = useState<string>();
+  const [slow, setSlow] = useState(false);
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
     setHtml('');
     setError(undefined);
+    setSlow(false);
+    const slowTimer = window.setTimeout(() => setSlow(true), 12_000);
+    const deadline = window.setTimeout(() => {
+      controller.abort();
+      setError('读取预览超时，请重新打开。已有作品和导出任务不受影响。');
+    }, 180_000);
+    const clear = () => { window.clearTimeout(slowTimer); window.clearTimeout(deadline); };
     void readQuickCreationPlayer(run.id, controller.signal).then(value => {
       if (!controller.signal.aborted) setHtml(value);
     }, reason => {
       if (!controller.signal.aborted) setError(reason instanceof FilmDeliveryError ? reason.message : '播放器暂时没读到，作品仍在。');
-    });
-    return () => controller.abort();
+    }).finally(clear);
+    return () => { clear(); controller.abort(); };
   }, [attempt, run.id, run.narrationRevision, run.cover?.revision]);
   const portrait = run.aspect === 'portrait';
   return (
@@ -32,7 +40,9 @@ export function BrowserFilmPlayer({ run }: { run: QcRun }) {
           ? 'aspect-[9/16] max-w-[22rem] lg:max-w-[min(22rem,calc(100cqh*9/16))]'
           : 'aspect-video lg:max-w-[calc(100cqh*16/9)]'}`} />
         : error ? <p role="status" className="flex items-center gap-2 text-sm">{error}<Button size="sm" variant="secondary" onClick={() => setAttempt(n => n + 1)}>重新打开</Button></p>
-          : <p role="status" className="flex items-center gap-2 text-sm"><MapSpinner size={14} />正在读影片画面和配音</p>}
+          : <div role="status" className="flex flex-wrap items-center gap-2 text-sm"><MapSpinner size={14} />
+            {slow ? <>预览仍在读取，重新读取不会打断导出。<Button size="sm" variant="secondary" onClick={() => setAttempt(n => n + 1)}>重新读取预览</Button></> : '正在读影片画面和配音'}
+          </div>}
     </div>
   );
 }
@@ -41,12 +51,16 @@ function SaveCloudFilm({ run }: { run: QcRun }) {
   const [fetching, setFetching] = useState(false);
   const [offeredSave, setOfferedSave] = useState(false);
   const [progress, setProgress] = useState<number>();
-  const [file, setFile] = useState<string>();
+  const [file, setFile] = useState<Blob>();
+  const [url, setUrl] = useState<string>();
   const [error, setError] = useState<string>();
   const job = useRef<AbortController | null>(null);
-  useEffect(() => () => {
-    job.current?.abort();
-    if (file) URL.revokeObjectURL(file);
+  useEffect(() => () => job.current?.abort(), []);
+  useEffect(() => {
+    if (!file) return;
+    const local = URL.createObjectURL(file);
+    setUrl(local);
+    return () => URL.revokeObjectURL(local);
   }, [file]);
 
   const download = async (inline: boolean) => {
@@ -62,9 +76,9 @@ function SaveCloudFilm({ run }: { run: QcRun }) {
       }
       setProgress(0);
       const blob = await readCloudFilmFile(run.id, controller.signal, setProgress);
-      if (!controller.signal.aborted) setFile(URL.createObjectURL(blob));
+      if (!controller.signal.aborted) setFile(blob);
     } catch (reason) {
-      if (!controller.signal.aborted) setError(reason instanceof FilmDeliveryError ? reason.message : '下载中断，请检查网络后重试下载。');
+      if (!controller.signal.aborted) setError(reason instanceof FilmDeliveryError ? reason.message : '本次下载未完成，请重试下载。');
     } finally {
       job.current = null;
       setFetching(false);
@@ -72,7 +86,7 @@ function SaveCloudFilm({ run }: { run: QcRun }) {
     }
   };
 
-  if (file) return <a className="text-sm text-[color:var(--accent-primary)] underline" href={file} download={`${run.title}.mp4`}>保存 MP4 文件</a>;
+  if (url) return <a className="text-sm text-[color:var(--accent-primary)] underline" href={url} download={`${run.title}.mp4`}>保存 MP4 文件</a>;
   if (progress != null) return <div className="flex flex-wrap items-center gap-2 text-xs text-token-secondary">
     <span role="status">正在下载 {progress}%</span>
     <progress aria-label="影片下载进度" value={progress} max={100} className="w-24" />
@@ -98,7 +112,9 @@ function CloudExport({ run, offerRequest }: { run: QcRun; offerRequest: boolean 
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const active = state === 'queued' || state === 'running';
+  const terminal = state === 'done' || state === 'failed';
   useEffect(() => {
+    if (terminal) return;
     const controller = new AbortController();
     let timer: number;
     const poll = async () => {
@@ -112,7 +128,7 @@ function CloudExport({ run, offerRequest }: { run: QcRun; offerRequest: boolean 
     };
     void poll();
     return () => { controller.abort(); window.clearTimeout(timer); };
-  }, [active, run.id, reload]);
+  }, [active, terminal, run.id, reload]);
   const queue = async () => {
     setBusy(true);
     const response = await queueCloudFilmExport(run.id).finally(() => setBusy(false));
@@ -123,7 +139,7 @@ function CloudExport({ run, offerRequest }: { run: QcRun; offerRequest: boolean 
   if (!state) return error && offerRequest ? <div className="flex flex-wrap items-center gap-2 text-xs" role="status">
     {error}<Button size="sm" variant="secondary" onClick={() => { setError(undefined); setReload(n => n + 1); }}>重新查询</Button>
   </div> : null;
-  if (!offerRequest && (state === 'none' || state === 'failed')) return null;
+  if (!offerRequest && state === 'none') return null;
   return <div className="space-y-2" data-qc="cloud-export" data-state={state}>
     {active ? <p className="m-0 text-xs text-token-secondary" role="status">
       {state === 'queued' ? `已交给服务器导出，前面还有 ${ahead} 个${estimatedMinutes ? `，预计约 ${estimatedMinutes} 分钟后可以下载` : ''}。` : '服务器正在合成，可以稍后回来下载。'}
@@ -195,7 +211,7 @@ export function BrowserExport({ run }: { run: QcRun }) {
   if (container === null) return <div className="qc-card mt-3 space-y-1 p-3" data-qc="export-unsupported">
     <div className="text-sm font-medium">这个浏览器不能在本机合成视频</div>
     <p className="m-0 text-xs text-token-secondary">请用电脑上的 Chrome、Edge 或 Safari 打开这一页，也可以排队请服务器导出。</p>
-    <CloudExport key={run.narrationRevision} run={run} offerRequest />
+    <CloudExport key={`${run.id}-${run.narrationRevision}`} run={run} offerRequest />
   </div>;
   return (
     <section className="mt-4 space-y-2" data-qc="export-card" data-state={download ? 'done' : busy ? 'exporting' : 'ready'}>
@@ -217,7 +233,7 @@ export function BrowserExport({ run }: { run: QcRun }) {
         </div> : <Button size="sm" variant="secondary" data-qc="export-start" disabled={!container} onClick={() => void start()}>
           <Download size={14} />导出 {container === 'webm' ? 'WebM' : 'MP4'} 文件
         </Button>}
-        <CloudExport key={run.narrationRevision} run={run} offerRequest={Boolean(container) && !busy && !download} />
+        <CloudExport key={`${run.id}-${run.narrationRevision}`} run={run} offerRequest={Boolean(container) && !busy && (!download || container === 'webm')} />
       </div>
       {error && <p className="m-0 text-xs text-[color:var(--accent-fg-error)]" role="alert">{error}</p>}
     </section>

@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ok, fail } from '@/types/api';
-import { apiDownload, apiRequest } from './apiClient';
-import { filmAddress, readDirectFilm, readHostedFilm, type FilmGrant } from './directFilm';
+import { ApiDownloadError, apiDownload, apiRequest } from './apiClient';
+import { filmAddress, FilmDeliveryError, readDirectFilm, readHostedFilm, type FilmGrant } from './directFilm';
 import { downloadCloudFilmExport, readCloudFilmFile, readQuickCreationExport } from './quickCreation';
 
-vi.mock('./apiClient', () => ({ apiDownload: vi.fn(), apiRequest: vi.fn(), resolveApiUrl: vi.fn() }));
+vi.mock('./apiClient', () => ({ ApiDownloadError: class extends Error {}, apiDownload: vi.fn(), apiRequest: vi.fn(), resolveApiUrl: vi.fn() }));
 vi.mock('@/lib/useSseStream', () => ({ connectSse: vi.fn() }));
 vi.mock('@/stores/authStore', () => ({ useAuthStore: vi.fn() }));
 
@@ -255,6 +255,20 @@ describe('影片只用短时 COS 地址分发', () => {
     expect(apiDownload).toHaveBeenCalledWith(expect.stringContaining('filmAudio=opus'), expect.any(String));
     expect(result.bundle).toMatchObject({ opus: 'YWI=', aac: '' });
     expect(result.html).not.toContain('</script>$');
+  });
+
+  it('本地存储保留已处理的失败原因，屏蔽未知错误和未就绪的下载', async () => {
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    vi.mocked(apiRequest).mockResolvedValue(ok({ url: null }));
+    vi.mocked(apiDownload).mockRejectedValueOnce(new ApiDownloadError('没有权限下载影片。', 'FORBIDDEN', 403))
+      .mockResolvedValueOnce({ contentType: 'application/json', fileName: '', blob: new Blob(['{}']) })
+      .mockRejectedValueOnce(new Error('secret'));
+    for (const reason of ['没有权限', '还没就绪', '下载未完成']) {
+      const error = await downloadCloudFilmExport('run', '月报').catch((e: Error) => e);
+      expect(error).toBeInstanceOf(FilmDeliveryError);
+      expect(String(error)).toContain(reason);
+    }
+    expect(click).not.toHaveBeenCalled();
   });
 
   it('下载点击时才重新取签名，拒绝鉴权时不走二次代理', async () => {

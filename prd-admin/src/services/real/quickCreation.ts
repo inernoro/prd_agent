@@ -1,5 +1,5 @@
 import { FilmDeliveryError, filmAddress, preferredFilmAudio, readDirectFilm, type FilmGrant } from './directFilm';
-import { apiDownload, apiRequest, resolveApiUrl } from '@/services/real/apiClient';
+import { ApiDownloadError, apiDownload, apiRequest, resolveApiUrl } from '@/services/real/apiClient';
 import { useAuthStore } from '@/stores/authStore';
 import { connectSse } from '@/lib/useSseStream';
 import { fail, type ApiResponse } from '@/types/api';
@@ -90,7 +90,9 @@ export function approveQuickCreationTrial(runId: string) {
 
 async function loadQuickFilm(runId: string, codec: 'aac' | 'opus', player: boolean, signal?: AbortSignal) {
   const request = () => apiDownload(`${base}/runs/${encodeURIComponent(runId)}/film-bundle?player=${player}&filmAudio=${codec}`, 'film-bundle');
+  signal?.throwIfAborted();
   const file = await request();
+  signal?.throwIfAborted();
   const mediaType = 'application/vnd.map.film+json';
   const type = file.contentType.split(';')[0];
   if (type === mediaType) {
@@ -201,9 +203,14 @@ export async function downloadCloudFilmExport(runId: string, title: string, sign
     link.click();
     return true;
   }
-  const file = await apiDownload(path, link.download);
+  const file = await apiDownload(path, link.download).catch((reason: unknown) => {
+    signal?.throwIfAborted();
+    throw new FilmDeliveryError(reason instanceof ApiDownloadError ? reason.message : '文件下载未完成，请稍后重新下载。');
+  });
   signal?.throwIfAborted();
-  if (!file.contentType.startsWith('video/mp4')) throw new Error('导出文件还没就绪');
+  if (file.contentType.split(';')[0].trim().toLowerCase() !== 'video/mp4') {
+    throw new FilmDeliveryError('导出文件还没就绪，请稍后重新下载。');
+  }
   const url = URL.createObjectURL(file.blob);
   link.href = url;
   link.click();

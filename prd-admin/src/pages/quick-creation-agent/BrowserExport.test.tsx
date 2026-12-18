@@ -2,14 +2,14 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { BrowserExport } from './BrowserExport';
+import { BrowserExport, BrowserFilmPlayer } from './BrowserExport';
 import type { QcRun } from './types';
 
 const api = vi.hoisted(() => ({
-  detect: vi.fn(), render: vi.fn(), read: vi.fn(), status: vi.fn(), queue: vi.fn(), download: vi.fn(), file: vi.fn(),
+  player: vi.fn(), detect: vi.fn(), render: vi.fn(), read: vi.fn(), status: vi.fn(), queue: vi.fn(), download: vi.fn(), file: vi.fn(),
 }));
 vi.mock('@/services/real/quickCreation', () => ({
-  readQuickCreationExport: api.read, getCloudFilmExport: api.status,
+  readQuickCreationPlayer: api.player, readQuickCreationExport: api.read, getCloudFilmExport: api.status,
   queueCloudFilmExport: api.queue, downloadCloudFilmExport: api.download, readCloudFilmFile: api.file,
 }));
 vi.mock('./filmExportRuntime', () => ({
@@ -134,4 +134,60 @@ it('下载被浏览器拦住后可手动读取，支持取消和重试，换作�
   expect(api.queue).not.toHaveBeenCalled();
   await act(async () => { root.render(null); });
   expect(revoke).toHaveBeenCalledWith('blob:test');
+});
+
+it('排队转为完成时停止查询，保留可用的下载操作', async () => {
+  api.status.mockResolvedValueOnce(status('running')).mockResolvedValueOnce(status('done')).mockResolvedValue({ success: false });
+  await render();
+  expect(find('下载云端导出的 MP4')).toBeDefined();
+  expect(api.status).toHaveBeenCalledTimes(2);
+  expect(host.textContent).not.toContain('暂时无法查询');
+});
+
+it('本机导出 WebM 后仍然可以重试失败的服务器 MP4 任务', async () => {
+  api.detect.mockResolvedValue('webm');
+  api.status.mockResolvedValue(status('failed'));
+  api.render.mockResolvedValue(new Blob(['film']));
+  vi.stubGlobal('URL', { createObjectURL: () => 'blob:test', revokeObjectURL: vi.fn() });
+  await render();
+  await click('导出 WebM 文件');
+  const frame = document.querySelector('iframe')!;
+  await act(async () => {
+    window.dispatchEvent(new MessageEvent('message', { source: frame.contentWindow, data: { type: 'map-film-ready' } }));
+  });
+  expect(host.querySelector('a')?.download).toBe('原片.webm');
+  expect(find('重试服务器导出')).toBeDefined();
+  expect(api.queue).not.toHaveBeenCalled();
+});
+
+it('下载完成与卸载重叠时不遗留影片地址', async () => {
+  api.status.mockResolvedValue(status('done'));
+  api.download.mockResolvedValue(true);
+  api.file.mockResolvedValue(new Blob(['film']));
+  const create = vi.fn(() => 'blob:film');
+  const revoke = vi.fn();
+  vi.stubGlobal('URL', { createObjectURL: create, revokeObjectURL: revoke });
+  await render();
+  await click('下载云端导出的 MP4');
+  await act(async () => {
+    find('换一种方式下载')!.click();
+    await Promise.resolve();
+    root.render(null);
+  });
+  expect(revoke.mock.calls.length).toBe(create.mock.calls.length);
+});
+
+it('预览慢时可以单独重新读取，旧的响应不能覆盖新画面，不重复生成或导出', async () => {
+  vi.useFakeTimers();
+  try {
+    let finish!: (html: string) => void;
+    api.player.mockImplementationOnce(() => new Promise<string>(resolve => { finish = resolve; })).mockResolvedValue('<p>最新画面</p>');
+    await act(async () => { root.render(<BrowserFilmPlayer run={run} />); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(12_000); });
+    await click('重新读取预览');
+    expect(api.player.mock.calls[0][1].aborted).toBe(true);
+    await act(async () => finish('<p>旧画面</p>'));
+    expect(host.querySelector('iframe')?.srcdoc).toContain('最新画面');
+    expect(api.queue).not.toHaveBeenCalled();
+  } finally { vi.useRealTimers(); }
 });
