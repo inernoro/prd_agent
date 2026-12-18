@@ -9,6 +9,8 @@ type ProjectRevision = { projectId: string; revision: number; assets?: ProjectRe
 export interface ProjectRevisionStore<T extends ProjectRevision> {
   read(projectId: string, after: number): Promise<T[]>;
   append(commit: T): Promise<boolean>;
+  /** Scan committed rows in order. A consumer must discard its partial result on failure. */
+  forEachRevision?(projectId: string, after: number, through: number | undefined, visit: (commit: T) => void): Promise<void>;
   readAsset?(projectId: string, revision: number, id: string): Promise<ProjectRevisionAsset | undefined>;
   close?(): Promise<void>;
 }
@@ -101,15 +103,23 @@ export class MongoProjectRevisionStore<T extends ProjectRevision> implements Pro
     return this.connection;
   }
 
-  async read(projectId: string, after: number) {
+  private async revisions(projectId: string, after: number, through?: number) {
     const collection = await this.collection();
-    // BSON decoding is synchronous within a MongoDB batch, including on a cold history read.
-    const records = await collection.find({ projectId, revision: { $gt: after } },
-      { projection: { 'assets.base64': 0 } })
+    const revision = through === undefined ? { $gt: after } : { $gt: after, $lte: through };
+    // Bound synchronous BSON decode work even for projects with long histories.
+    return collection.find({ projectId, revision }, { projection: { 'assets.base64': 0 } })
       .sort({ revision: 1 })
-      .batchSize(PROJECT_REVISION_BATCH_SIZE)
-      .toArray();
-    return records as unknown as T[];
+      .batchSize(PROJECT_REVISION_BATCH_SIZE);
+  }
+
+  async read(projectId: string, after: number) {
+    const cursor = await this.revisions(projectId, after);
+    return await cursor.toArray() as unknown as T[];
+  }
+
+  async forEachRevision(projectId: string, after: number, through: number | undefined, visit: (commit: T) => void) {
+    const cursor = await this.revisions(projectId, after, through);
+    for await (const commit of cursor) visit(commit as unknown as T);
   }
 
   async readAsset(projectId: string, revision: number, id: string) {

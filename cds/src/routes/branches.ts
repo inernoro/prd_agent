@@ -7196,7 +7196,13 @@ export function createBranchRouter(deps: RouterDeps): Router {
           }
         }
       }
-      stateService.save();
+      // A recreated branch can also release a project preview address. Project
+      // defaults use the global env bucket for noncanonical (legacy) scopes.
+      stateService.save([
+        { kind: 'branches', id },
+        ...(targetProject ? [{ kind: 'projects' as const, id: targetProject.id }] : []),
+        ...(targetProject?.id === effectiveProjectId && effectiveProjectId !== '_global' ? [] : [{ kind: 'global' as const }]),
+      ]);
       const flushResult = await flushBranchStateBeforeSuccess({
         source: 'branch-create',
         actionPrefix: 'branch.create',
@@ -9855,6 +9861,16 @@ export function createBranchRouter(deps: RouterDeps): Router {
     return branchDb;
   }
 
+  // Clone records and branch env are global. A scope equal to a canonical
+  // project ID writes project.customEnv instead (StateService.environmentProject).
+  function saveCloneActivity(branch: BranchEntry): void {
+    const project = stateService.getProject(branch.id);
+    stateService.save([
+      { kind: 'global' }, { kind: 'activityLogs' },
+      ...(project?.id === branch.id ? [{ kind: 'projects' as const, id: project.id }] : []),
+    ]);
+  }
+
   async function runMysqlCloneMainTask(params: {
     taskId: string;
     projectId: string;
@@ -9879,7 +9895,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
         progressMessage: `准备从 ${sourceDatabase} 复制到 ${targetDatabase}`,
         log: appendLog(`started mysqldump clone from ${sourceDatabase} to ${targetDatabase}`),
       });
-      stateService.save();
+      stateService.save([{ kind: 'global' }]);
 
       if (service.status !== 'running') {
         throw new Error(`MySQL 服务当前未运行（status=${service.status}）`);
@@ -9898,7 +9914,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
         injectedEnv: branchDb.maskedInjectedEnv,
         log: appendLog(`created target database ${targetDatabase} and branch user ${branchDb.branchUser}`),
       });
-      stateService.save();
+      stateService.save([{ kind: 'global' }]);
 
       const rootPassword = mysqlRootPassword(service);
       const mysqlAuth = mysqlPasswordArg(rootPassword);
@@ -9911,7 +9927,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
         progressMessage: 'mysqldump 导出中，正在导入目标库',
         log: appendLog('running mysqldump | mysql import'),
       });
-      stateService.save();
+      stateService.save([{ kind: 'global' }]);
       const cloneResult = await shell.exec(
         `docker exec ${shq(service.containerName || '')} sh -c ${shq(`${dumpCmd} | ${importCmd}`)}`,
         { timeout: timeoutMs },
@@ -9939,7 +9955,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
         result: 'success',
         note: `${resourceName} clone-main 完成：${completed.progressMessage}`,
       });
-      stateService.save();
+      saveCloneActivity(branch);
     } catch (err) {
       const rootPassword = mysqlRootPassword(service);
       const message = maskTextSecrets((err as Error).message, [rootPassword]);
@@ -9961,7 +9977,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
         result: 'failed',
         note: `${resourceName} clone-main 失败：${failed.errorMessage || message}`,
       });
-      stateService.save();
+      saveCloneActivity(branch);
     }
   }
 
@@ -12098,7 +12114,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
     });
     // active/pending 台账必须先于任何数据库 mutation 耐久落盘；否则进程崩溃或轮换并发
     // 会出现「任务已经动库，撤销门禁却看不见」的窗口。
-    stateService.save();
+    stateService.save([{ kind: 'global' }]);
     await stateService.flush();
 
     let resultTask = task;
@@ -12147,7 +12163,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
           result: 'pending',
           note: `${resource.displayName} clone-main 后台任务已启动：${sourceDatabase} -> ${targetDatabase}`,
         });
-        stateService.save();
+        saveCloneActivity(branch);
         void runMysqlCloneMainTask({
           taskId: task.id,
           projectId,
@@ -12245,7 +12261,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
         result: resultTask.status === 'completed' ? 'success' : 'pending',
         note: `${resource.displayName} ${mode} 任务：${resultTask.progressMessage || resultTask.status}`,
       });
-      stateService.save();
+      saveCloneActivity(branch);
       res.status(201).json({ task: resultTask });
     } catch (err) {
       resultTask = stateService.updateResourceCloneTask(task.id, {
@@ -12266,7 +12282,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
         result: 'failed',
         note: `${resource.displayName} ${mode} 任务失败：${(err as Error).message}`,
       });
-      stateService.save();
+      saveCloneActivity(branch);
       res.status(500).json({ error: (err as Error).message, task: resultTask });
     }
   });
@@ -12899,7 +12915,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
     target.derivedFromBranchId = source.id;
     target.derivedFromBranchName = source.branch;
     target.derivedAt = new Date().toISOString();
-    stateService.save();
+    stateService.save([{ kind: 'branches', id: entry.id }]);
 
     // ?redeploy=1 → 与 extra-services 同款 localhost 自 POST,等 deploy 被「接受」再回包
     const wantRedeploy = req.query?.redeploy === '1' || req.query?.redeploy === 'true';
@@ -18010,9 +18026,9 @@ export function createBranchRouter(deps: RouterDeps): Router {
           ? { webEntry: prevOverride.webEntry } : {}),
       };
       stateService.setBranchProfileOverride(id, profileId, { ...override, ...preserved });
-      appendEnvironmentAudit(stateService, req, id, 'bulk-replace', prevOverride?.env ?? {}, envOverride ?? {}, undefined, { profileId });
+      const audit = appendEnvironmentAudit(stateService, req, id, 'bulk-replace', prevOverride?.env ?? {}, envOverride ?? {}, undefined, { profileId });
       clearSourceModeCiMetadata(id);
-      stateService.save();
+      stateService.save([{ kind: 'branches', id }, ...(audit ? [audit] : [])]);
 
       // Return the new effective profile so the UI can show the merged result
       // without a second round-trip.
@@ -18976,9 +18992,9 @@ export function createBranchRouter(deps: RouterDeps): Router {
       } else {
         stateService.clearBranchProfileOverride(id, profileId);
       }
-      appendEnvironmentAudit(stateService, req, id, 'delete', prev?.env ?? {}, {}, undefined, { profileId });
+      const audit = appendEnvironmentAudit(stateService, req, id, 'delete', prev?.env ?? {}, {}, undefined, { profileId });
       clearSourceModeCiMetadata(id);
-      stateService.save();
+      stateService.save([{ kind: 'branches', id }, ...(audit ? [audit] : [])]);
       res.json({ message: '已恢复为公共配置', profileId, needsRedeploy: true });
     } catch (err) {
       res.status(500).json({ error: (err as Error).message });
@@ -19610,7 +19626,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
       // persisted」）：extraProfiles 已由 setBranchExtraProfiles 持久化,若不 save 这次 override 清除,重启会
       // 重新载入旧 profileOverrides,同 id 新服务又会套上陈旧 env/镜像。
       if (clearedAnyOverride) {
-        stateService.save();
+        stateService.save([{ kind: 'branches', id: entry.id }]);
         updated = stateService.getBranch(entry.id)!;
       }
     }
