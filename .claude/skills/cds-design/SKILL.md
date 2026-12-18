@@ -20,6 +20,8 @@ description: CDS 设计（精准技能）。用户说「/cds-design」、「新�
 | **自由画板（`画板` / `BRD-*`，类 FigJam，前端与 Demo 默认首选）** | 凡与 **Demo 演示、前端新页面/组件探索、多方案对比（如基准 + 2–4 个方向）、视觉样张预演** 有关的任务（**即使用户完全没提「画板」二字**），**一律优先做自由画板** | **免申请 `design-publish` 权限** —— 任何已登录项目成员或持常规项目级凭据（`cdsp_`）的智能体均可直接通过 `cdscli design board` 或 MCP `/api/projects/<项目 ID>/design/boards-mcp` 创建和更新自有画板 | **默认属于个人（`visibility: "personal"`）** —— 仅归属人自己的「我的个人画板」可见，**绝不混入团队共享《设计》主页的「最近更新」或他人列表，不干扰任何同事**；发直达链接（`/design?project=<项目>&board=BRD-XXXX` 或免登录 `/b/<token>`）给他人即可只读预览、投票简评或一键「复制为我的画板」；需要团队协同时再一键「共享到团队」（`visibility: "team"`，预留 `teamId` 多团队隔离） | CLI：`cdscli design board frameworks` → `template --framework <FW-ID> --out ...` → `validate --file ... --strict` → `create --empty` + `put-frame`（或导入导出 `.html` / `.dc.html` / `.zip` / `canvas` / `tokens` / `png` / `pdf`）；MCP：`cds_framework_list` → `cds_framework_get_template` → `cds_framework_validate` → `cds_board_create` / `cds_board_put_frame` |
 | **正式设计稿（`设计稿` / `DSN-*`，类 Figma，基线与验收专用）** | 方案方向已拍板、需要锁定实施基线、生成正式 `交接清单.md` 并走 14 道门禁与 7 种客观验收闭环（或从画板胜出帧「转需求」） | **必须具备 `design-publish` 权限**（缺权限时先发起 `design-publish` 审批） | 纳入项目共享《设计》主页、模块文件夹、版本记录与评审流转 | `prototype-build.mjs` + `release.mjs check` + `cdscli design publish --private` + `release.mjs register` |
 
+多人接力时先按[同一画框的续改流程](../cds/reference/design-loop.md#多人续改同一画框)读原稿、版本与最新改动。更新已有画框带上编辑前的 `--expected-revision` 或 MCP `expectedRevision`，有冲突就重新合并并回读。不要替换他人刚完成的内容。
+
 ## 一、先做两件事（每次都做）
 
 1. **技能是最新的**：`node <技能根>/cds/scripts/skill-fresh.mjs`。用户说「获取最新代码」时也要跑：拉代码不会更新已经加载的技能。

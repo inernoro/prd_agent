@@ -248,6 +248,7 @@ export interface JsonCanvasFileNode {
   height: number;
   x_cds: {
     boardId: string;
+    revision?: number;
     code: string;
     sandbox: string;
     template?: DesignBoardTemplateKind | null;
@@ -368,6 +369,7 @@ export function toJsonCanvasDocument(board: DesignBoardEntry): JsonCanvasDocumen
     height: Math.round(frame.height),
     x_cds: {
       boardId: board.id,
+      revision: board.revision ?? 1,
       code: frame.code,
       sandbox: 'allow-scripts',
       template: frame.template ?? null,
@@ -2973,8 +2975,35 @@ export type ParsedPortableBoardFrame = DesignBoardFrame & {
   templateCleared?: boolean;
 };
 
-export interface ParsedPortableBoard {
+export interface BoardSource {
   sourceBoardId?: string;
+  sourceRevision?: number;
+}
+
+// One import can contain several frames. Never infer a shared revision from just the first one.
+function commonBoardSource(sources: BoardSource[]): BoardSource {
+  const sourceBoardId = sources[0]?.sourceBoardId?.trim();
+  if (!sourceBoardId || sources.some(s => s.sourceBoardId?.trim().toUpperCase() !== sourceBoardId.toUpperCase())) return {};
+  const revisions = new Set(sources.map(s => s.sourceRevision));
+  const revision = sources[0].sourceRevision;
+  // Missing on every node means legacy. Mixed or malformed metadata cannot match any real revision.
+  if (revisions.size === 1 && revision === undefined) return { sourceBoardId };
+  return { sourceBoardId, sourceRevision: revisions.size === 1 && Number.isSafeInteger(revision) && revision! > 0 ? revision : 0 };
+}
+
+export function canvasBoardSource(canvas: Partial<JsonCanvasDocument>): BoardSource {
+  if (!Array.isArray(canvas.nodes)) return {};
+  return commonBoardSource(canvas.nodes.filter(n => n?.type === 'file').map(n => ({
+    sourceBoardId: typeof n.x_cds?.boardId === 'string' ? n.x_cds.boardId : undefined,
+    sourceRevision: n.x_cds?.revision,
+  })));
+}
+
+export function sameBoardSource(board: DesignBoardEntry, source: BoardSource) {
+  return source.sourceBoardId?.trim().toUpperCase() === board.id.toUpperCase();
+}
+
+export interface ParsedPortableBoard extends BoardSource {
   title?: string;
   isDcHtml: boolean;
   frames: ParsedPortableBoardFrame[];
@@ -2998,6 +3027,7 @@ export function parsePortableDcHtml(
   if (!html) return { isDcHtml: false, frames: [] };
 
   const boardIdMeta = /<meta\s+name="cds-board-id"\s+content="([^"]*)"/i.exec(html);
+  let sourceRevision: number | undefined;
   let sourceBoardId = boardIdMeta ? unescapeHtmlAttr(boardIdMeta[1]).trim() || undefined : undefined;
   const boardTitleMeta = /<meta\s+name="cds-board-title"\s+content="([^"]*)"/i.exec(html);
   const docTitleMatch = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html);
@@ -3074,21 +3104,10 @@ export function parsePortableDcHtml(
     if (manifestMatch) {
       try {
         const parsedCanvas = JSON.parse(manifestMatch[1]) as Partial<JsonCanvasDocument>;
-        if (!sourceBoardId && Array.isArray(parsedCanvas.nodes)) {
-          const manifestFileNodes = parsedCanvas.nodes.filter(
-            (n): n is JsonCanvasFileNode => Boolean(n && n.type === 'file'),
-          );
-          const manifestBoardIds = manifestFileNodes
-            .map(n => (typeof n.x_cds?.boardId === 'string' ? n.x_cds.boardId.trim() : ''))
-            .filter(Boolean);
-          if (
-            manifestFileNodes.length > 0 &&
-            manifestBoardIds.length === manifestFileNodes.length &&
-            manifestBoardIds.length === parsedFrames.length &&
-            new Set(manifestBoardIds.map(id => id.toUpperCase())).size === 1
-          ) {
-            sourceBoardId = manifestBoardIds[0];
-          }
+        const origin = canvasBoardSource(parsedCanvas);
+        if (origin.sourceBoardId && parsedCanvas.nodes?.filter(n => n?.type === 'file').length === parsedFrames.length) {
+          sourceBoardId ??= origin.sourceBoardId;
+          sourceRevision = sourceBoardId.toUpperCase() === origin.sourceBoardId.toUpperCase() ? origin.sourceRevision : 0;
         }
         const temp = applyJsonCanvasDocument(
           {
@@ -3112,7 +3131,7 @@ export function parsePortableDcHtml(
       }
     }
     return {
-      ...(sourceBoardId ? { sourceBoardId } : {}),
+      ...(sourceBoardId ? { sourceBoardId, sourceRevision } : {}),
       title: docTitle,
       isDcHtml: true,
       frames: parsedFrames,
@@ -3590,15 +3609,6 @@ export async function parseBoardZipBytes(
 
   if (canvasDoc && Array.isArray(canvasDoc.nodes)) {
     const fileNodes = canvasDoc.nodes.filter((n): n is JsonCanvasFileNode => n?.type === 'file');
-    const fileNodeBoardIds = fileNodes
-      .map(n => (typeof n.x_cds?.boardId === 'string' ? n.x_cds.boardId.trim() : ''))
-      .filter(Boolean);
-    const canvasBoardId =
-      fileNodes.length > 0 &&
-      fileNodeBoardIds.length === fileNodes.length &&
-      new Set(fileNodeBoardIds.map(id => id.toUpperCase())).size === 1
-        ? fileNodeBoardIds[0]
-        : undefined;
     const clearedTemplateIds = new Set<string>();
     const seedFrames: DesignBoardFrame[] = fileNodes.map((n, i) => {
       const cleanBase = (n.file || `frame-${i + 1}.html`).replace(/^frames\//, '');
@@ -3642,7 +3652,7 @@ export async function parseBoardZipBytes(
       clearedTemplateIds.has(f.id) ? { ...f, templateCleared: true } : f,
     );
     return {
-      ...(canvasBoardId ? { sourceBoardId: canvasBoardId } : {}),
+      ...canvasBoardSource(canvasDoc),
       title: readmeTitle || fallbackTitle,
       isDcHtml: true,
       frames: framesWithClearFlag,
@@ -3653,28 +3663,15 @@ export async function parseBoardZipBytes(
   }
 
   const standaloneFrames: DesignBoardFrame[] = [];
-  const detectedBoardIds = new Set<string>();
-  let htmlEntryCount = 0;
-  let everyHtmlIsSameBoardDc = true;
+  const sources: BoardSource[] = [];
   for (const [name, body] of textEntries) {
     if (!/\.html?$/i.test(name)) continue;
-    htmlEntryCount += 1;
     const parsed = parsePortableDcHtml(body, name, startIndex + standaloneFrames.length);
-    if (parsed.isDcHtml && parsed.sourceBoardId) {
-      detectedBoardIds.add(parsed.sourceBoardId.trim());
-    } else {
-      everyHtmlIsSameBoardDc = false;
-    }
+    sources.push(parsed.isDcHtml ? parsed : {});
     standaloneFrames.push(...parsed.frames);
   }
-  const soleBoardId =
-    htmlEntryCount > 0 &&
-    everyHtmlIsSameBoardDc &&
-    new Set([...detectedBoardIds].map(id => id.toUpperCase())).size === 1
-      ? [...detectedBoardIds][0]
-      : undefined;
   return {
-    ...(soleBoardId ? { sourceBoardId: soleBoardId } : {}),
+    ...commonBoardSource(sources),
     title: readmeTitle || fallbackTitle,
     isDcHtml: standaloneFrames.length > 1,
     frames: standaloneFrames,

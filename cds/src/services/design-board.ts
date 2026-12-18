@@ -11,6 +11,7 @@ import {
   canActorManageBoardOwnership,
   canActorMutateBoard,
   canActorShareBoard,
+  canvasBoardSource,
   effectiveBoardVisibility,
   isBoardOwnedByActor,
   isBoardVisibleInActorList,
@@ -18,6 +19,7 @@ import {
   parsePortableDcHtml,
   renderBoardReviewDocumentHtml,
   resolveBoardFrameSrcDoc,
+  sameBoardSource,
   summarizeBoardDeviceHint,
   toJsonCanvasDocument,
   toPortableDcHtml,
@@ -157,6 +159,20 @@ function requireBoardMutation(
       'board_owner_required',
       '此画板为个人画板，仅创建者或归属人可修改；可复制为自己的个人画板后自由编辑',
     );
+  }
+}
+
+// Run inside mutate's retry loop, after receipt replay, against the actual write target.
+export function checkBoardRevision(board: DesignBoardEntry, body: Record<string, unknown>, required: boolean, sourceRevision?: number) {
+  const expected = [body.expectedRevision, body.revision, sourceRevision].filter(v => v !== undefined && v !== null);
+  const revision = board.revision ?? 1;
+  if (required && !expected.length) {
+    rejectPlanning(409, 'board_revision_required',
+      `修改已有内容须先读取画板 ${board.id}，合并他人的改动后带上编辑前的修订号 expectedRevision。`);
+  }
+  if (expected.some(v => (typeof v !== 'number' && typeof v !== 'string') || Number(v) !== revision)) {
+    rejectPlanning(409, 'board_revision_conflict',
+      `画板 ${board.id} 当前为修订 v${revision}，本次未覆盖。请重新读取最新画板，合并后再提交。离线文件请基于最新导出修改。`);
   }
 }
 
@@ -1287,17 +1303,9 @@ export class DesignBoardService {
         );
       }
       const currentRev = current.revision ?? 1;
-      const clientRevRaw = body.expectedRevision ?? body.revision;
-      if (clientRevRaw !== undefined && clientRevRaw !== null) {
-        const clientRev = Number(clientRevRaw);
-        if (!Number.isInteger(clientRev) || clientRev !== currentRev) {
-          rejectPlanning(
-            409,
-            'board_revision_conflict',
-            `自由画板 ${boardId} 已由其他成员或智能体更新至修订 v${currentRev}，请同步最新画板后重试`,
-          );
-        }
-      }
+      const source = body.canvas ? canvasBoardSource(body.canvas as Partial<JsonCanvasDocument>) : {};
+      const editsContent = ['frames', 'notes', 'edges', 'canvas'].some(k => body[k] !== undefined);
+      checkBoardRevision(current, body, editsContent, sameBoardSource(current, source) ? source.sourceRevision : undefined);
       const byId = new Map(current.frames.map(f => [f.id, f]));
       const byCode = new Map(current.frames.map(f => [f.code.toLowerCase(), f]));
       const notesById = new Map((current.notes ?? []).map(n => [n.id, n]));
@@ -1488,12 +1496,8 @@ export class DesignBoardService {
       if (parsedBundle) {
         let lastFrameId = nextFrames.at(-1)?.id;
         let nextWinnerFrameId = current.winnerFrameId;
-        const isSameBoardReimport =
-          body.mode !== 'append' &&
-          Boolean(
-            parsedBundle.sourceBoardId &&
-              parsedBundle.sourceBoardId.trim().toUpperCase() === current.id.toUpperCase(),
-          );
+        const isSameBoardReimport = body.mode !== 'append' && sameBoardSource(current, parsedBundle);
+        checkBoardRevision(current, body, isSameBoardReimport, isSameBoardReimport ? parsedBundle.sourceRevision : undefined);
         const usedNodeIds = new Set<string>([...nextFrames.map(f => f.id), ...nextNotes.map(n => n.id)]);
         const bundleIdMap = new Map<string, string>();
         const allocateUniqueNodeId = (preferred: string, fallbackPrefix: string) => {
@@ -1815,9 +1819,13 @@ export class DesignBoardService {
 
       const codeKey = typeof body.code === 'string' ? body.code.trim().toLowerCase() : '';
       const idKey = typeof body.id === 'string' ? body.id.trim() : '';
-      const hitIndex = nextFrames.findIndex(
-        f => (idKey && f.id === idKey) || (codeKey && f.code.toLowerCase() === codeKey),
-      );
+      const byId = idKey ? nextFrames.findIndex(f => f.id === idKey) : -1;
+      const byCode = codeKey ? nextFrames.findIndex(f => f.code.toLowerCase() === codeKey) : -1;
+      if (idKey && byCode >= 0 && byId !== byCode) {
+        rejectPlanning(409, 'board_frame_conflict', '画框 ID 与代号不匹配，请重新读取画板并确认要修改的画框');
+      }
+      const hitIndex = byId >= 0 ? byId : byCode;
+      checkBoardRevision(current, body, hitIndex >= 0);
       let targetFrame: DesignBoardFrame;
       if (hitIndex >= 0) {
         targetFrame = sanitizeFrame({ ...nextFrames[hitIndex], ...body }, hitIndex, nextFrames[hitIndex]);
@@ -1839,6 +1847,9 @@ export class DesignBoardService {
           },
           nextFrames.length,
         );
+        if (nextFrames.some(f => f.id === targetFrame.id || f.code.toLowerCase() === targetFrame.code.toLowerCase())) {
+          rejectPlanning(409, 'board_frame_conflict', '新增画框的 ID 或代号重复，请重新读取画板后指定不同的代号');
+        }
         nextFrames.push(targetFrame);
       }
 

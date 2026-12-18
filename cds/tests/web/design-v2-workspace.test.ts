@@ -2557,6 +2557,45 @@ async function withDesignBrowser(input: (url?: URL) => DesignWorkspace,
   }
 }
 
+it('画板拒绝混入当前导入批次的旧文件，保留已上线的画框并显示如何继续', async () => {
+  const { toPortableDcHtml, buildBoardZipBytes, toJsonCanvasDocument } = await import('../../src/shared/design-board.js');
+  const board = {
+    id: 'BRD-E28B', projectId, revision: 3, title: '同屏协作', author,
+    visibility: 'team', defaultLayout: 'row', deviceHint: '', createdAt: at, updatedAt: at,
+    frames: [{ id: 'first', code: '1a', file: '1a.html', title: '已保存', x: 32, y: 40,
+      width: 375, height: 660, html: '<main>来自同事的更新</main>' }],
+  } as const;
+  const current = { ...board, frames: [...board.frames] };
+  const prior = { ...current, revision: 2, frames: [{ ...current.frames[0], html: '<main>旧稿</main>' }] };
+  await withDesignBrowser(() => ({ ...workspace, boards: [current] }), async page => {
+    const puts: typeof current[] = [];
+    await page.route('**/design/boards**', route => {
+      if (route.request().method() === 'PUT') puts.push(route.request().postDataJSON());
+      return route.fulfill({ json: { projectId, boards: [current], board: current } });
+    });
+    await page.goto(browserDesignUrl({ board: board.id }));
+    const upload = page.locator('[data-board-screen] input[type=file]').first();
+    const extra = { name: 'extra.html', mimeType: 'text/html', buffer: Buffer.from('<main>另一份新增</main>') };
+    const warning = page.getByRole('alert').filter({ hasText: '未导入' });
+    for (const file of [
+      { name: 'past.dc.html', mimeType: 'text/html', buffer: Buffer.from(toPortableDcHtml(prior)) },
+      { name: 'past.zip', mimeType: 'application/zip', buffer: Buffer.from(buildBoardZipBytes(prior)) },
+      { name: 'past.canvas', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(toJsonCanvasDocument(prior))) },
+    ]) {
+      await upload.setInputFiles([extra, file]);
+      await warning.waitFor({ state: 'visible' });
+      expect(await warning.innerText()).toContain('合并');
+      await warning.getByRole('button', { name: '关闭' }).click();
+    }
+    expect(puts).toHaveLength(0);
+    await upload.setInputFiles(extra);
+    await expect.poll(() => puts.length).toBe(1);
+    expect(puts[0].revision).toBe(3);
+    expect(puts[0].frames).toHaveLength(2);
+    expect(puts[0].frames[0].html).toBe(current.frames[0].html);
+  }, { viewport: { width: 1280, height: 800 } });
+});
+
 function browserDesignUrl(params: Record<string, string> = {}) {
   return browserDesignOrigin + '/design?' + new URLSearchParams({ project: projectId, ...params });
 }
