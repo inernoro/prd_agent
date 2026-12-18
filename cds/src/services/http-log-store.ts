@@ -1,3 +1,4 @@
+import { mongoReadMeter } from './mongo-read-meter.js';
 import { randomUUID } from 'node:crypto';
 import type { IncomingHttpHeaders } from 'node:http';
 import { MongoClient, type Collection, type Sort } from 'mongodb';
@@ -820,7 +821,7 @@ export class HttpLogStore {
     const sort: Sort = filter.sort === 'duration'
       ? { durationMs: -1 as const, ts: -1 as const }
       : { ts: -1 as const };
-    return await this.collection.find(query).sort(sort).limit(limit).toArray();
+    return await mongoReadMeter.read('http-history', this.collection.find(query).sort(sort).limit(limit));
   }
 
   async flush(): Promise<void> {
@@ -867,11 +868,10 @@ export class HttpLogStore {
       const count = await this.collection.countDocuments();
       if (count <= this.maxDocuments) return;
       const overflow = count - this.maxDocuments;
-      const old = await this.collection
+      const old = await mongoReadMeter.read('http-prune', this.collection
         .find({}, { projection: { _id: 1 } })
         .sort({ ts: 1 })
-        .limit(overflow)
-        .toArray();
+        .limit(overflow));
       if (old.length > 0) {
         await this.collection.deleteMany({ _id: { $in: old.map((doc) => doc._id) } });
       }
