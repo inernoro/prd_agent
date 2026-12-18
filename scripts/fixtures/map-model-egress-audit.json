@@ -793,11 +793,11 @@
       },
       "purpose": "既有非模型出站集成/读取与网络工厂调用；新增或改变调用须重新审计，模型协议由统一出口拒绝"
     },
-    "prd-api/src/PrdAgent.Infrastructure/Services/InfraAgentSessions/InfraAgentSessionService.cs": {
+    "prd-api/src/PrdAgent.Infrastructure/Services/InfraAgentSessions/CdsWorkspaceAudit.cs": {
       "calls": {
-        "call:SendAsync:fb81492e0969d7d0e50988a6": 1
+        "call:SendAsync:5af454ba0879dfc265a3204d": 1
       },
-      "purpose": "既有受限sidecar或远程执行合同；不得用于新供应商绕过，运行许可由专用合同校验"
+      "purpose": "从 InfraAgentSessionService 迁移既有 CDS 工作区控制面请求，沿用受限客户端与调度前的任务授权，仅增加脱敏回执审计。不得用于直连模型或绕过网关。"
     },
     "prd-api/src/PrdAgent.Infrastructure/Services/InfraConnections/InfraConnectionService.cs": {
       "calls": {
