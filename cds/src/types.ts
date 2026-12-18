@@ -3476,6 +3476,8 @@ export interface SelfUpdateTimingBreakdown {
   pullMs?: number;
   /** 更新前保存当前版本(失败时恢复用)的耗时，含在 pullMs 里。 */
   backupMs?: number;
+  /** 恢复点分段。各目录 copy 耗时包含在 workerMs 中，旧副本退役仅在实际发生时记录。 */
+  backup?: Record<string, number>;
   /** 依赖没变时先不备份；后来走本机编译才补存的耗时。 */
   dependencyBackupMs?: number;
   resetMs?: number;

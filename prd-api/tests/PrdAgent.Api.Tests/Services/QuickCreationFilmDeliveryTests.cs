@@ -1,8 +1,11 @@
 using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
 using PrdAgent.Api.Services;
+using PrdAgent.Api.Services.BackgroundTasks;
 using PrdAgent.Core.Models;
 using PrdAgent.Infrastructure.Services.AssetStorage;
 using Xunit;
@@ -14,6 +17,35 @@ public sealed class QuickCreationFilmDeliveryTests
     private static TencentCosStorage Storage() => new("film-1234567890", "ap-shanghai",
         "signing-test", "test-secret", "https://unrelated.invalid", "test", null, false, null,
         NullLogger<TencentCosStorage>.Instance);
+
+    [Fact]
+    public async Task HostStartsTheSameFilmDeliveryQueueThatReceivesPlaybackRequests()
+    {
+        using var storage = Storage();
+        using var host = new HostBuilder().ConfigureServices(services =>
+        {
+            services.AddMemoryCache();
+            services.AddSingleton<IAssetStorage>(storage);
+            services.AddSingleton<QuickCreationFilmDelivery>();
+            services.AddHostedService(sp => sp.GetRequiredService<QuickCreationFilmDelivery>());
+            services.EnforceBackgroundTaskAdmission();
+        }).Build();
+        await host.StartAsync();
+        try
+        {
+            var queue = host.Services.GetRequiredService<QuickCreationFilmDelivery>();
+            var registry = host.Services.GetRequiredService<BackgroundTaskAdmissionRegistry>();
+            var admission = Assert.Single(registry.Snapshot(), s => s.Service == typeof(QuickCreationFilmDelivery).FullName);
+            Assert.Equal(BackgroundTaskKind.UserRunConsumer, admission.Kind);
+            Assert.True(admission.Allowed);
+            Assert.NotNull(queue.ExecuteTask);
+            Assert.False(queue.ExecuteTask.IsCompleted);
+        }
+        finally
+        {
+            await host.StopAsync();
+        }
+    }
 
     [Fact]
     public void LinksUsePrivateOriginExpireInFiveMinutesAndCarryAValidAttachmentName()

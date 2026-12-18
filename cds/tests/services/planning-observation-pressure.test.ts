@@ -108,3 +108,78 @@ describe('工程规划 GitHub 并发回执', () => {
     expect(planningPressure.pending).toBe(0);
   });
 });
+
+describe('工程规划的长历史恢复', () => {
+  const merged = (projectId: string, revision: number) => {
+    const data = row(projectId);
+    data.revision = revision;
+    Object.assign(data.pullRequests![0], { state: 'merged', mergedAt: now, mergeCommitSha: String(revision).padStart(40, '1') });
+    return data;
+  };
+  it.each(['gap', 'other-project', 'cursor'])('第一次读取中断不发布不完整状态，允许从头重试 · %s', async fault => {
+    const read = vi.fn(async () => [] as EngineeringPlanningCommit[]);
+    let attempt = 0;
+    const forEachRevision = vi.fn(async (id: string, after: number, through: number | undefined, visit: (commit: EngineeringPlanningCommit) => void) => {
+      expect([id, after, through]).toEqual(['a', 0, undefined]);
+      visit(merged('a', 1));
+      if (++attempt === 1) {
+        if (fault === 'cursor') throw new Error('cursor disconnected');
+        visit(fault === 'gap' ? merged('a', 3) : merged('b', 2));
+      } else visit(merged('a', 2));
+    });
+    const service = new EngineeringPlanningService({ read, append: vi.fn(), forEachRevision }, undefined, { repositoryFor: () => repository });
+    await expect(service.mergedPullRequests('a', [7])).rejects.toThrow(fault === 'cursor' ? 'cursor disconnected' : 'Planning history is incomplete');
+    const result = await service.mergedPullRequests('a', [7]);
+    expect(result).toEqual([{ number: 7, mergedAt: now, commit: '1'.repeat(39) + '2' }]);
+    expect(forEachRevision).toHaveBeenCalledTimes(2);
+    expect(read).not.toHaveBeenCalled();
+    await service.mergedPullRequests('a', [7]);
+    expect(read).toHaveBeenCalledWith('a', 2);
+  });
+
+  it('首读中相同项目只建一个游标，其他项目可完成，后来请求仍核对增量', async () => {
+    let resume!: () => void;
+    const pause = new Promise<void>(resolve => { resume = resolve; });
+    const forEachRevision = vi.fn(async (id: string, _after: number, _through: number | undefined, visit: (commit: EngineeringPlanningCommit) => void) => {
+      visit(merged(id, 1));
+      if (id === 'a') await pause;
+    });
+    const read = vi.fn(async (id: string, after: number) => [merged(id, after + 1)]);
+    const service = new EngineeringPlanningService({ read, append: vi.fn(), forEachRevision }, undefined, { repositoryFor: () => repository });
+    const first = service.mergedPullRequests('a', [7]);
+    const later = service.mergedPullRequests('a', [7]);
+    const other = await service.mergedPullRequests('b', [7]);
+    expect(other[0]?.commit).toBe('1'.repeat(40));
+    expect(forEachRevision).toHaveBeenCalledTimes(2);
+    resume();
+    expect((await first)[0]?.commit).toBe('1'.repeat(40));
+    expect((await later)[0]?.commit).toBe('1'.repeat(39) + '2');
+    expect(read.mock.calls).toEqual([['a', 1]]);
+  });
+
+  it('分页继续读取原版本，同一项目的新修订不被旧页覆盖', async () => {
+    const history = [1, 2, 3].map(revision => {
+      const commit = merged('a', revision);
+      const time = new Date(revision * 1000).toISOString();
+      commit.debts.push({
+        id: 'item-' + revision, version: 1, projectId: 'a', title: '债务 ' + revision, createdAt: time,
+        updatedAt: time, status: 'open', priority: 'mid', criteria: [], reopenCount: 0, hitCount: 0,
+        source: { type: 'manual', ref: 'ref-' + revision },
+      });
+      return commit;
+    });
+    const read = vi.fn(async (_id: string, after: number) => history.slice(after));
+    const forEachRevision = vi.fn(async (_id: string, after: number, through: number | undefined, visit: (commit: EngineeringPlanningCommit) => void) => {
+      for (const commit of history.slice(after, through ?? 2)) visit(commit);
+    });
+    const service = new EngineeringPlanningService({ read, append: vi.fn(), forEachRevision }, () => new Date(now));
+    const first = await service.debts('a', { limit: '1' });
+    expect(first.items.map(item => item.id)).toEqual(['item-2']);
+    const second = await service.debts('a', { limit: '1', cursor: first.nextCursor });
+    expect(second.items.map(item => item.id)).toEqual(['item-1']);
+    expect(second.nextCursor).toBeNull();
+    expect((await service.debts('a', { limit: '1' })).items.map(item => item.id)).toEqual(['item-3']);
+    expect(forEachRevision.mock.calls.map(args => args.slice(0, 3))).toEqual([['a', 0, undefined], ['a', 0, 2]]);
+    expect(read.mock.calls).toEqual([['a', 2], ['a', 3]]);
+  });
+});

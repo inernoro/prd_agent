@@ -2149,6 +2149,9 @@ async function initStateService(): Promise<void> {
     // Seed: 全空 mongo + 有 state.json → 仅在显式 migrate 模式下导入。
     // 新安装默认 fresh，避免旧 repoRoot 里的 .cds/state.json 污染新 CDS。
     logStartupStage('mongo-split-read', splitStartedAt);
+    for (const stage of splitStore.startupStages) {
+      logStartupStage(stage.name, stage.startedAt, stage.endedAt);
+    }
     const splitSeedResult = await seedStateFromJsonIfAllowed(
       stateBootstrapMode,
       splitStore,

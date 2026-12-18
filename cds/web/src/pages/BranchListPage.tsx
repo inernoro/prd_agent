@@ -93,7 +93,7 @@ import { BranchGroupSuggestions, EMPTY_SUGGESTION_DRAFT, type BranchGroupSuggest
 import { BranchViewGroupHeader } from '@/components/branch-groups/BranchSubmitterHeader';
 import { BranchViewManagerDialog } from '@/components/branch-groups/BranchViewManagerDialog';
 import { BRANCH_VIEW_SOURCES, branchViewGroups, branchViewsStorageKey, defaultBranchViews, groupBranchesByView, readBranchViews, type BranchViewGroup, type BranchViewsSettings } from '@/lib/branchViews';
-import { MonitoringDialog } from '@/components/monitoring/MonitoringDialog';
+import { MonitoringDialog, warmMonitoringDialog } from '@/components/monitoring/DeferredMonitoringDialog';
 import { firstRead } from '@/components/monitoring/firstRead';
 import type { PerfHealth, PerfWarning } from '@/components/monitoring/useMonitoringData';
 import { PreviewActionSplitButton } from '@/components/branch/PreviewActionSplitButton';
@@ -5101,6 +5101,8 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
               <Button
                 variant="ghost"
                 size="sm"
+                onPointerEnter={warmMonitoringDialog}
+                onFocus={warmMonitoringDialog}
                 onClick={() => setOpsDrawerOpen(true)}
                 title={perfCriticals.length > 0
                   ? `运维健康告警：${perfCriticals[0].message}${perfCriticals.length > 1 ? `（共 ${perfCriticals.length} 条，点击查看）` : ''}`
@@ -5820,6 +5822,8 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
                   type="button"
                   size="sm"
                   variant="outline"
+                  onPointerEnter={warmMonitoringDialog}
+                  onFocus={warmMonitoringDialog}
                   onClick={() => setOpsDrawerOpen(true)}
                 >
                   <Activity />
@@ -5931,7 +5935,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
           </Suspense>
         )}
 
-        {state.status === 'ok' ? (
+        {state.status === 'ok' && opsDrawerOpen ? (
           <MonitoringDialog
             open={opsDrawerOpen}
             takeHealth={canManageConsole && relationActor ? healthRead.take : undefined}

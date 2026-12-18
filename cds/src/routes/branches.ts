@@ -1140,7 +1140,21 @@ function createSelfUpdateTimingRecorder(startedAt: number) {
       timings.prebuilt = phases;
     }
   };
-  return { mark, merge, mergeValidation, snapshot, applyPrebuilt };
+  const captureBackup = async (
+    checkpoint: Awaited<ReturnType<typeof createSelfUpdateCheckpoint>>, target?: string, start = Date.now(),
+  ) => {
+    let saved: boolean | undefined;
+    try {
+      const result = await checkpoint.captureArtifacts(target);
+      saved = result.dependenciesSaved;
+      return result;
+    } finally {
+      timings.backupMs = Date.now() - start;
+      timings.backup = checkpoint.backupTimings();
+      if (saved !== undefined) timings.dependenciesBackedUp = saved;
+    }
+  };
+  return { mark, merge, mergeValidation, snapshot, applyPrebuilt, captureBackup };
 }
 
 export async function validateBuildReadiness(
@@ -2819,9 +2833,14 @@ export function createBranchRouter(deps: RouterDeps): Router {
           throw new Error('CDS 重启最终保存期间出现新的在途分支操作，已取消重启并保留原操作资格。请等待该操作结束后重试。');
         }
         await permit.release();
-        parkDashboard(cdsDir);
-        // 原一秒退出期限从本次launch开始计算；不串联新的等待预算。
-        setTimeout(() => process.exit(plannedMasterExitCode(input.source)), Math.max(0, deadline - Date.now()));
+        const finishHandoff = parkDashboard(cdsDir);
+        // Keep the original checkpoint budget. Only an inherited listener may drain
+        // accepted responses beyond it. Never await here: the update SSE must end first.
+        setTimeout(() => {
+          const exit = () => process.exit(plannedMasterExitCode(input.source));
+          if (finishHandoff) finishHandoff(exit);
+          else exit();
+        }, Math.max(0, deadline - Date.now()));
         setTimeout(() => {
           if (releaseSelfMaintenance(input.maintenanceOwner)) {
             endSelfUpdateDrain();
@@ -7196,7 +7215,13 @@ export function createBranchRouter(deps: RouterDeps): Router {
           }
         }
       }
-      stateService.save();
+      // A recreated branch can also release a project preview address. Project
+      // defaults use the global env bucket for noncanonical (legacy) scopes.
+      stateService.save([
+        { kind: 'branches', id },
+        ...(targetProject ? [{ kind: 'projects' as const, id: targetProject.id }] : []),
+        ...(targetProject?.id === effectiveProjectId && effectiveProjectId !== '_global' ? [] : [{ kind: 'global' as const }]),
+      ]);
       const flushResult = await flushBranchStateBeforeSuccess({
         source: 'branch-create',
         actionPrefix: 'branch.create',
@@ -9855,6 +9880,16 @@ export function createBranchRouter(deps: RouterDeps): Router {
     return branchDb;
   }
 
+  // Clone records and branch env are global. A scope equal to a canonical
+  // project ID writes project.customEnv instead (StateService.environmentProject).
+  function saveCloneActivity(branch: BranchEntry): void {
+    const project = stateService.getProject(branch.id);
+    stateService.save([
+      { kind: 'global' }, { kind: 'activityLogs' },
+      ...(project?.id === branch.id ? [{ kind: 'projects' as const, id: project.id }] : []),
+    ]);
+  }
+
   async function runMysqlCloneMainTask(params: {
     taskId: string;
     projectId: string;
@@ -9879,7 +9914,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
         progressMessage: `准备从 ${sourceDatabase} 复制到 ${targetDatabase}`,
         log: appendLog(`started mysqldump clone from ${sourceDatabase} to ${targetDatabase}`),
       });
-      stateService.save();
+      stateService.save([{ kind: 'global' }]);
 
       if (service.status !== 'running') {
         throw new Error(`MySQL 服务当前未运行（status=${service.status}）`);
@@ -9898,7 +9933,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
         injectedEnv: branchDb.maskedInjectedEnv,
         log: appendLog(`created target database ${targetDatabase} and branch user ${branchDb.branchUser}`),
       });
-      stateService.save();
+      stateService.save([{ kind: 'global' }]);
 
       const rootPassword = mysqlRootPassword(service);
       const mysqlAuth = mysqlPasswordArg(rootPassword);
@@ -9911,7 +9946,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
         progressMessage: 'mysqldump 导出中，正在导入目标库',
         log: appendLog('running mysqldump | mysql import'),
       });
-      stateService.save();
+      stateService.save([{ kind: 'global' }]);
       const cloneResult = await shell.exec(
         `docker exec ${shq(service.containerName || '')} sh -c ${shq(`${dumpCmd} | ${importCmd}`)}`,
         { timeout: timeoutMs },
@@ -9939,7 +9974,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
         result: 'success',
         note: `${resourceName} clone-main 完成：${completed.progressMessage}`,
       });
-      stateService.save();
+      saveCloneActivity(branch);
     } catch (err) {
       const rootPassword = mysqlRootPassword(service);
       const message = maskTextSecrets((err as Error).message, [rootPassword]);
@@ -9961,7 +9996,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
         result: 'failed',
         note: `${resourceName} clone-main 失败：${failed.errorMessage || message}`,
       });
-      stateService.save();
+      saveCloneActivity(branch);
     }
   }
 
@@ -11130,6 +11165,26 @@ export function createBranchRouter(deps: RouterDeps): Router {
     }
   });
 
+  // 只读查询仅追加活动日志。写入与初始化还会修改破坏性操作记录，不走此路径。
+  function recordReadQuery(
+    req: Request,
+    ctx: { projectId: string; branch: BranchEntry; resourceId: string; resourceName: string },
+    result: 'success' | 'failed',
+    note: string,
+  ): void {
+    stateService.appendActivityLog(ctx.projectId, {
+      type: 'resource-data-query',
+      branchId: ctx.branch.id,
+      branchName: ctx.branch.branch,
+      actor: resolveActorFromRequest(req),
+      resourceId: ctx.resourceId,
+      resourceName: ctx.resourceName,
+      result,
+      note,
+    });
+    stateService.save([{ kind: 'activityLogs' }]);
+  }
+
   router.post('/branches/:id/resources/:resourceId/data/query', async (req, res) => {
     const ctx = await resolveSqlDataResourceForRequest(req, res);
     if (!ctx) return;
@@ -11143,30 +11198,10 @@ export function createBranchRouter(deps: RouterDeps): Router {
     try {
       const database = sqlDataDatabase(ctx.runtime, ctx.service, ctx.branch);
       const result = await runSqlDataQuery(ctx.runtime, ctx.service, ctx.branch, sql);
-      stateService.appendActivityLog(ctx.projectId, {
-        type: 'resource-data-query',
-        branchId: ctx.branch.id,
-        branchName: ctx.branch.branch,
-        actor: resolveActorFromRequest(req),
-        resourceId: ctx.resourceId,
-        resourceName: ctx.resourceName,
-        result: 'success',
-        note: `${ctx.resourceName} 执行只读 SQL：${sql.slice(0, 120)}`,
-      });
-      stateService.save();
+      recordReadQuery(req, ctx, 'success', `${ctx.resourceName} 执行只读 SQL：${sql.slice(0, 120)}`);
       res.json({ branchId: ctx.branch.id, resourceId: ctx.resourceId, runtime: ctx.runtime, database, sql, ...result });
     } catch (err) {
-      stateService.appendActivityLog(ctx.projectId, {
-        type: 'resource-data-query',
-        branchId: ctx.branch.id,
-        branchName: ctx.branch.branch,
-        actor: resolveActorFromRequest(req),
-        resourceId: ctx.resourceId,
-        resourceName: ctx.resourceName,
-        result: 'failed',
-        note: `${ctx.resourceName} 只读 SQL 失败：${(err as Error).message}`,
-      });
-      stateService.save();
+      recordReadQuery(req, ctx, 'failed', `${ctx.resourceName} 只读 SQL 失败：${(err as Error).message}`);
       res.status(500).json({ error: (err as Error).message, ...(err instanceof SqlConsoleExecutionError ? { partialResult: err.partialResult } : {}) });
     }
   });
@@ -11329,17 +11364,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
     try {
       const meta = await redisKeyMeta(ctx.service, key, ctx.branch);
       const preview = await redisValuePreview(ctx.service, key, meta.type, ctx.branch);
-      stateService.appendActivityLog(ctx.projectId, {
-        type: 'resource-data-query',
-        branchId: ctx.branch.id,
-        branchName: ctx.branch.branch,
-        actor: resolveActorFromRequest(req),
-        resourceId: ctx.resourceId,
-        resourceName: ctx.resourceName,
-        result: 'success',
-        note: `${ctx.resourceName} 查看 Redis key：${key.slice(0, 120)}`,
-      });
-      stateService.save();
+      recordReadQuery(req, ctx, 'success', `${ctx.resourceName} 查看 Redis key：${key.slice(0, 120)}`);
       res.json({ branchId: ctx.branch.id, resourceId: ctx.resourceId, ...meta, preview });
     } catch (err) {
       res.status(500).json({ error: (err as Error).message });
@@ -11428,17 +11453,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
     }
     try {
       const data = await runMongoJson(ctx.service, ctx.branch, command.script, database);
-      stateService.appendActivityLog(ctx.projectId, {
-        type: 'resource-data-query',
-        branchId: ctx.branch.id,
-        branchName: ctx.branch.branch,
-        actor: resolveActorFromRequest(req),
-        resourceId: ctx.resourceId,
-        resourceName: ctx.resourceName,
-        result: 'success',
-        note: `${ctx.resourceName} 执行 MongoDB ${command.verb}：${database}.${command.collection}`,
-      });
-      stateService.save();
+      recordReadQuery(req, ctx, 'success', `${ctx.resourceName} 执行 MongoDB ${command.verb}：${database}.${command.collection}`);
       res.json({
         branchId: ctx.branch.id,
         resourceId: ctx.resourceId,
@@ -11449,17 +11464,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
         documents: Array.isArray(data) ? data : data == null ? [] : [data],
       });
     } catch (err) {
-      stateService.appendActivityLog(ctx.projectId, {
-        type: 'resource-data-query',
-        branchId: ctx.branch.id,
-        branchName: ctx.branch.branch,
-        actor: resolveActorFromRequest(req),
-        resourceId: ctx.resourceId,
-        resourceName: ctx.resourceName,
-        result: 'failed',
-        note: `${ctx.resourceName} MongoDB command 失败：${(err as Error).message}`,
-      });
-      stateService.save();
+      recordReadQuery(req, ctx, 'failed', `${ctx.resourceName} MongoDB command 失败：${(err as Error).message}`);
       res.status(500).json({ error: (err as Error).message });
     }
   });
@@ -11490,30 +11495,10 @@ export function createBranchRouter(deps: RouterDeps): Router {
         'JSON.stringify(cursor.toArray())',
       ].join(' ');
       const data = await runMongoJson(ctx.service, ctx.branch, script, database);
-      stateService.appendActivityLog(ctx.projectId, {
-        type: 'resource-data-query',
-        branchId: ctx.branch.id,
-        branchName: ctx.branch.branch,
-        actor: resolveActorFromRequest(req),
-        resourceId: ctx.resourceId,
-        resourceName: ctx.resourceName,
-        result: 'success',
-        note: `${ctx.resourceName} 查询 MongoDB collection：${collection}`,
-      });
-      stateService.save();
+      recordReadQuery(req, ctx, 'success', `${ctx.resourceName} 查询 MongoDB collection：${collection}`);
       res.json({ branchId: ctx.branch.id, resourceId: ctx.resourceId, database, collection, filter, projection, sort, limit, documents: Array.isArray(data) ? data : [] });
     } catch (err) {
-      stateService.appendActivityLog(ctx.projectId, {
-        type: 'resource-data-query',
-        branchId: ctx.branch.id,
-        branchName: ctx.branch.branch,
-        actor: resolveActorFromRequest(req),
-        resourceId: ctx.resourceId,
-        resourceName: ctx.resourceName,
-        result: 'failed',
-        note: `${ctx.resourceName} MongoDB 查询失败：${(err as Error).message}`,
-      });
-      stateService.save();
+      recordReadQuery(req, ctx, 'failed', `${ctx.resourceName} MongoDB 查询失败：${(err as Error).message}`);
       res.status(500).json({ error: (err as Error).message });
     }
   });
@@ -12148,7 +12133,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
     });
     // active/pending 台账必须先于任何数据库 mutation 耐久落盘；否则进程崩溃或轮换并发
     // 会出现「任务已经动库，撤销门禁却看不见」的窗口。
-    stateService.save();
+    stateService.save([{ kind: 'global' }]);
     await stateService.flush();
 
     let resultTask = task;
@@ -12197,7 +12182,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
           result: 'pending',
           note: `${resource.displayName} clone-main 后台任务已启动：${sourceDatabase} -> ${targetDatabase}`,
         });
-        stateService.save();
+        saveCloneActivity(branch);
         void runMysqlCloneMainTask({
           taskId: task.id,
           projectId,
@@ -12295,7 +12280,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
         result: resultTask.status === 'completed' ? 'success' : 'pending',
         note: `${resource.displayName} ${mode} 任务：${resultTask.progressMessage || resultTask.status}`,
       });
-      stateService.save();
+      saveCloneActivity(branch);
       res.status(201).json({ task: resultTask });
     } catch (err) {
       resultTask = stateService.updateResourceCloneTask(task.id, {
@@ -12316,7 +12301,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
         result: 'failed',
         note: `${resource.displayName} ${mode} 任务失败：${(err as Error).message}`,
       });
-      stateService.save();
+      saveCloneActivity(branch);
       res.status(500).json({ error: (err as Error).message, task: resultTask });
     }
   });
@@ -12949,7 +12934,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
     target.derivedFromBranchId = source.id;
     target.derivedFromBranchName = source.branch;
     target.derivedAt = new Date().toISOString();
-    stateService.save();
+    stateService.save([{ kind: 'branches', id: entry.id }]);
 
     // ?redeploy=1 → 与 extra-services 同款 localhost 自 POST,等 deploy 被「接受」再回包
     const wantRedeploy = req.query?.redeploy === '1' || req.query?.redeploy === 'true';
@@ -17329,7 +17314,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
       outcome = 'completed';
       stateService.appendActivityLog(entry.projectId, { type: 'restart', branchId: entry.id, branchName: entry.branch,
         actor: resolveActorFromRequest(req), note: '当前容器归属、独占网络与逐服务就绪均已验证；恢复入口，不改写旧失败运行' });
-      stateService.save();
+      stateService.save([{ kind: 'activityLogs' }]);
       sendSSE(res, 'complete', { ...result, commitSha: expectedCommitSha, operationId: lease?.operationId });
     } catch (error) {
       outcome = error instanceof BranchOperationSupersededError ? 'cancelled' : 'failed';
@@ -17382,7 +17367,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
       entry.status = 'restarting';
       entry.lastDeployStartedAt = restartStartedAt;
       for (const svc of services) svc.status = 'starting';
-      stateService.save();
+      stateService.save([{ kind: 'branches', id }]);
       restartBegan = true;
       emitRestartStatus(previousStatus);
 
@@ -17518,7 +17503,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
           actor: resolveActorForActivity(req),
           note: '手动重新启动（docker restart，未重建代码）',
         });
-        stateService.save();
+        stateService.save([{ kind: 'branches', id }, { kind: 'activityLogs' }]);
         res.json({ message: '所有服务已重新启动' });
       } else {
         branchOperationFinalStatus = 'failed';
@@ -17531,7 +17516,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
           actor: resolveActorForActivity(req),
           note: `重新启动部分失败（${failed.join(', ')}），建议「重新部署」`,
         });
-        stateService.save();
+        stateService.save([{ kind: 'branches', id }, { kind: 'activityLogs' }]);
         res.status(409).json({
           error: `${failed.length} 个容器重启失败，建议改用「重新部署」`,
           failed,
@@ -17548,7 +17533,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
           }
           entry.status = 'error';
           entry.errorMessage = `重新启动异常：${(err as Error).message}`;
-          stateService.save();
+          stateService.save([{ kind: 'branches', id }]);
         }
       } catch { /* 状态恢复尽力而为，不掩盖原始错误 */ }
       res.status(branchOperationFinalStatus === 'cancelled' ? 409 : 500).json({ error: (err as Error).message });
@@ -18060,9 +18045,9 @@ export function createBranchRouter(deps: RouterDeps): Router {
           ? { webEntry: prevOverride.webEntry } : {}),
       };
       stateService.setBranchProfileOverride(id, profileId, { ...override, ...preserved });
-      appendEnvironmentAudit(stateService, req, id, 'bulk-replace', prevOverride?.env ?? {}, envOverride ?? {}, undefined, { profileId });
+      const audit = appendEnvironmentAudit(stateService, req, id, 'bulk-replace', prevOverride?.env ?? {}, envOverride ?? {}, undefined, { profileId });
       clearSourceModeCiMetadata(id);
-      stateService.save();
+      stateService.save([{ kind: 'branches', id }, ...(audit ? [audit] : [])]);
 
       // Return the new effective profile so the UI can show the merged result
       // without a second round-trip.
@@ -18170,44 +18155,33 @@ export function createBranchRouter(deps: RouterDeps): Router {
     return projectBranchPublishedServiceHosts(entry, project, stateService.getEffectiveProfilesForBranch(entry), [root]);
   }
 
-  const findPreviewHostCollisions = (
-    candidateDomains: string[],
-  ): Array<{ domain: string; conflictWith: string; reason: 'preview' | 'alias' | 'service-subdomain' }> => {
-    const rootDomains = config.rootDomains?.length
-      ? config.rootDomains
-      : (config.previewDomain ? [config.previewDomain] : []);
-    if (rootDomains.length === 0) return [];
+  type PreviewCollision = { domain: string; conflictWith: string; reason: 'preview' | 'alias' | 'service-subdomain' };
 
-    const candidates = new Set(candidateDomains.map((domain) => domain.toLowerCase()));
-    const conflicts: Array<{ domain: string; conflictWith: string; reason: 'preview' | 'alias' | 'service-subdomain' }> = [];
-    for (const other of stateService.getAllBranches()) {
-      const projectId = other.projectId || 'default';
-      const project = stateService.getProject(projectId);
-      const previewSlugs = projectBranchPreviewSlugs(other, project);
-      for (const rawRoot of rootDomains) {
+  /** 仅供一次同步校验使用。保留分支、根域、历史别名的原始命中顺序。 */
+  const previewHostLookup = (branches: readonly BranchEntry[], only?: ReadonlySet<string>) => {
+    const roots = config.rootDomains?.length ? config.rootDomains : (config.previewDomain ? [config.previewDomain] : []);
+    const index = new Map<string, Array<{ order: number; hit: PreviewCollision }>>();
+    let order = 0;
+    const add = (domain: string, conflictWith: string, reason: PreviewCollision['reason']) => {
+      if (only && !only.has(domain)) return;
+      const row = { order: order++, hit: { domain, conflictWith, reason } };
+      const rows = index.get(domain);
+      if (rows) rows.push(row);
+      else index.set(domain, [row]);
+    };
+    if (roots.length) for (const other of branches) {
+      const project = stateService.getProject(other.projectId || 'default');
+      const slugs = projectBranchPreviewSlugs(other, project);
+      const aliases = stateService.getBranchSubdomainAliases(other.id);
+      for (const rawRoot of roots) {
         const root = rawRoot.toLowerCase();
-        for (const previewSlug of previewSlugs) {
-          const previewHost = `${previewSlug}.${root}`;
-          if (candidates.has(previewHost)) conflicts.push({ domain: previewHost, conflictWith: other.id, reason: 'preview' });
-        }
-
-        for (const alias of stateService.getBranchSubdomainAliases(other.id)) {
-          const aliasHost = `${alias.toLowerCase()}.${root}`;
-          if (candidates.has(aliasHost)) {
-            conflicts.push({ domain: aliasHost, conflictWith: other.id, reason: 'alias' });
-          }
-        }
-
-        // 必须用「实际发布的全部 host」而不是面板入口清单：历史别名同样被发布、同样占位，
-        // 只比规范名会放行一个与别的分支重复的别名（Codex P1）。
-        for (const host of computeBranchPublishedServiceHosts(other, root)) {
-          if (candidates.has(host)) {
-            conflicts.push({ domain: host, conflictWith: other.id, reason: 'service-subdomain' });
-          }
-        }
+        for (const slug of slugs) add(`${slug}.${root}`, other.id, 'preview');
+        for (const alias of aliases) add(`${alias.toLowerCase()}.${root}`, other.id, 'alias');
+        for (const host of computeBranchPublishedServiceHosts(other, root)) add(host, other.id, 'service-subdomain');
       }
     }
-    return conflicts;
+    return (domains: string[]): PreviewCollision[] => [...new Set(domains.map(domain => domain.toLowerCase()))]
+      .flatMap(domain => index.get(domain) ?? []).sort((a, b) => a.order - b.order).map(row => row.hit);
   };
 
   /**
@@ -18216,7 +18190,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
    * 别名和命名子域挤在同一个命名空间里：别名 `foo-llmgw` 生成的 host 与分支 foo 的
    * 控制台 host 是同一个字符串，forwarder 会收到两条同 host 不同上游的路由。
    *
-   * 为什么单独写而不是直接调 findPreviewHostCollisions：那个还会顺带查 preview slug
+   * 为什么单独写而不是直接调 previewHostLookup：那个还会顺带查 preview slug
    * 与其它分支的别名，而这两项 `stateService.findAliasCollisions` 已经查过，
    * 复用会让同一个冲突报两遍。host 的枚举口径仍然共用 computeBranchPublishedServiceHosts，
    * 不另起一份。
@@ -18224,52 +18198,36 @@ export function createBranchRouter(deps: RouterDeps): Router {
    * **不跳过自己**：别名撞上自己分支的服务 host 同样是「一个 host 两个上游」
    * （别名指向主应用、服务路由指向那个命名服务），并不因为同属一个分支就无害。
    */
-  const findAliasServiceHostCollisions = (
-    candidateAliases: string[],
-  ): Array<{ alias: string; domain: string; conflictWith: string; reason: 'service-subdomain' }> => {
-    const rootDomains = config.rootDomains?.length
-      ? config.rootDomains
-      : (config.previewDomain ? [config.previewDomain] : []);
-    if (rootDomains.length === 0) return [];
+  const aliasHostConflicts = <R extends 'service-subdomain' | 'custom-domain'>(
+    aliases: string[], reason: R, hostsFor: (entry: BranchEntry, root: string) => string[],
+  ): Array<{ alias: string; domain: string; conflictWith: string; reason: R }> => {
+    const roots = (config.rootDomains?.length ? config.rootDomains : (config.previewDomain ? [config.previewDomain] : []))
+      .map(root => root.toLowerCase());
+    if (!aliases.length || !roots.length) return [];
 
-    const conflicts: Array<{ alias: string; domain: string; conflictWith: string; reason: 'service-subdomain' }> = [];
-    for (const alias of candidateAliases) {
-      for (const rawRoot of rootDomains) {
-        const root = rawRoot.toLowerCase();
-        const host = `${alias.toLowerCase()}.${root}`;
-        for (const other of stateService.getAllBranches()) {
-          if (computeBranchPublishedServiceHosts(other, root).includes(host)) {
-            conflicts.push({ alias, domain: host, conflictWith: other.id, reason: 'service-subdomain' });
-          }
-        }
+    // 仅索引候选地址。一个分支下同一地址只报一次，结果仍按别名、根域、分支顺序返回。
+    const branches = stateService.getAllBranches();
+    const matches = new Map<string, Map<string, string[]>>();
+    for (const root of new Set(roots)) {
+      const byHost = new Map<string, string[]>();
+      for (const alias of aliases) byHost.set(`${alias}.${root}`, []);
+      for (const other of branches) {
+        for (const host of new Set(hostsFor(other, root))) byHost.get(host)?.push(other.id);
       }
+      matches.set(root, byHost);
     }
-    return conflicts;
+    return aliases.flatMap(alias => roots.flatMap(root => {
+      const domain = `${alias}.${root}`;
+      return (matches.get(root)?.get(domain) ?? []).map(conflictWith => ({ alias, domain, conflictWith, reason }));
+    }));
   };
 
-  const findAliasCustomDomainCollisions = (
-    branchId: string,
-    candidateAliases: string[],
-  ): Array<{ alias: string; domain: string; conflictWith: string; reason: 'custom-domain' }> => {
-    const rootDomains = config.rootDomains?.length
-      ? config.rootDomains
-      : (config.previewDomain ? [config.previewDomain] : []);
-    if (rootDomains.length === 0) return [];
+  const findAliasServiceHostCollisions = (aliases: string[]) =>
+    aliasHostConflicts(aliases, 'service-subdomain', computeBranchPublishedServiceHosts);
 
-    const conflicts: Array<{ alias: string; domain: string; conflictWith: string; reason: 'custom-domain' }> = [];
-    for (const alias of candidateAliases) {
-      for (const rawRoot of rootDomains) {
-        const host = `${alias.toLowerCase()}.${rawRoot.toLowerCase()}`;
-        for (const other of stateService.getAllBranches()) {
-          if (other.id === branchId) continue;
-          if (other.customDomains?.some((domain) => domain.toLowerCase() === host)) {
-            conflicts.push({ alias, domain: host, conflictWith: other.id, reason: 'custom-domain' });
-          }
-        }
-      }
-    }
-    return conflicts;
-  };
+  const findAliasCustomDomainCollisions = (branchId: string, aliases: string[]) =>
+    aliasHostConflicts(aliases, 'custom-domain', other => other.id === branchId
+      ? [] : (other.customDomains ?? []).map(domain => domain.toLowerCase()));
 
   /**
    * POST /preview-dispatch —— 「这次提交该给哪些预览地址」。
@@ -18516,7 +18474,9 @@ export function createBranchRouter(deps: RouterDeps): Router {
      * 判定必须按结果态做：只跟保存前的状态比，同一次请求里两个服务分别填
      * `llmgw` / `llmgw-web` 会双双放行（Codex review 第四轮 P1）。
      */
-    pendingSubdomains: ReadonlyMap<string, string> = new Map(),
+    pendingSubdomains: ReadonlyMap<string, string>,
+    findPreviewHostCollisions: ReturnType<typeof previewHostLookup>,
+    owners: ReadonlyMap<string, string>,
   ): string[] => {
     const project = stateService.getProject(branch.projectId);
     const slug = buildPreviewUrlForProject('', branch.branch, project, branch.projectId).previewSlug;
@@ -18550,7 +18510,6 @@ export function createBranchRouter(deps: RouterDeps): Router {
       if (collision.conflictWith === branch.id && collision.reason === 'service-subdomain') continue;
       conflicts.push(`"${collision.domain}" 已被分支 "${collision.conflictWith}" 占用`);
     }
-    const owners = occupiedHostOwners(stateService.getAllBranches(), roots);
     for (const host of hosts) {
       const owner = owners.get(host);
       if (owner) conflicts.push(`"${host}" 已被分支 "${owner}" 的子域别名或自定义域名占用`);
@@ -18560,10 +18519,11 @@ export function createBranchRouter(deps: RouterDeps): Router {
 
   /** 存项目档时会跟着变的分支：同项目、且没有用分支档把这个服务的子域钉死的。 */
   const branchesInheritingProfile = (
+    branches: readonly BranchEntry[],
     projectId: string,
     serviceId: string,
     requestingBranchId: string,
-  ): BranchEntry[] => stateService.getAllBranches().filter((b) => {
+  ): BranchEntry[] => branches.filter((b) => {
     if ((b.projectId || 'default') !== projectId) return false;
     // 请求这条分支的覆盖会被本次保存清掉，所以它一定继承项目值。
     if (b.id === requestingBranchId) return true;
@@ -18693,22 +18653,28 @@ export function createBranchRouter(deps: RouterDeps): Router {
     // （Codex review 第四轮 P1）。所以把本次请求的赋值先合进「结果态」，再拿结果去判。
     const pendingSubdomains = new Map(normalized.map((item) => [item.serviceId, item.subdomain]));
     const roots = config.rootDomains?.length ? config.rootDomains : [primaryRoot];
-    for (const item of normalized) {
-      if (!item.subdomain) continue;
-      // 存分支档只影响本分支；存项目档要把**每条会继承这个值的分支**都验一遍。
-      const affected = scope === 'branch'
-        ? [entry]
-        : branchesInheritingProfile(projectId, item.serviceId, id);
-      const collisions = affected.flatMap((b) =>
-        namedHostConflictsOnBranch(b, item.serviceId, item.subdomain, roots, pendingSubdomains)
-          .map((message) => ({ branchId: b.id, message })),
-      );
-      if (collisions.length > 0) {
-        res.status(409).json({
-          error: `子域 "${item.subdomain}" 无法使用：${collisions.map((c) => c.message).join('; ')}`,
-          collisions,
-        });
-        return;
+    // 仅本次保存共享现有占用信息。结果态依然按每个继承分支的配置逐项计算。
+    const addressed = normalized.filter(item => item.subdomain);
+    if (addressed.length) {
+      const branches = stateService.getAllBranches();
+      const lookup = previewHostLookup(branches);
+      const owners = occupiedHostOwners(branches, roots);
+      for (const item of addressed) {
+        // 存分支档只影响本分支；存项目档要把**每条会继承这个值的分支**都验一遍。
+        const affected = scope === 'branch'
+          ? [entry]
+          : branchesInheritingProfile(branches, projectId, item.serviceId, id);
+        const collisions = affected.flatMap((b) =>
+          namedHostConflictsOnBranch(b, item.serviceId, item.subdomain, roots, pendingSubdomains, lookup, owners)
+            .map((message) => ({ branchId: b.id, message })),
+        );
+        if (collisions.length > 0) {
+          res.status(409).json({
+            error: `子域 "${item.subdomain}" 无法使用：${collisions.map((c) => c.message).join('; ')}`,
+            collisions,
+          });
+          return;
+        }
       }
     }
 
@@ -18775,7 +18741,10 @@ export function createBranchRouter(deps: RouterDeps): Router {
           else stateService.setBranchProfileOverride(id, item.serviceId, next);
         }
       }
-      stateService.save();
+      // 项目入口写到全局 buildProfiles，同时清理当前分支的入口覆盖；分支档只写本分支。
+      stateService.save(scope === 'project'
+        ? [{ kind: 'branches', id }, { kind: 'global' }]
+        : [{ kind: 'branches', id }]);
     } catch (err) {
       res.status(500).json({ error: (err as Error).message });
       return;
@@ -18858,7 +18827,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
     }
 
     const collisions = stateService.findCustomDomainCollisions(id, normalized);
-    const previewCollisions = findPreviewHostCollisions(normalized);
+    const previewCollisions = previewHostLookup(stateService.getAllBranches(), new Set(normalized))(normalized);
     const allCollisions = [...collisions, ...previewCollisions];
     if (allCollisions.length > 0) {
       res.status(409).json({
@@ -18870,7 +18839,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
 
     try {
       stateService.setBranchCustomDomains(id, normalized);
-      stateService.save();
+      stateService.save([{ kind: 'branches', id }]);
       res.json({
         message: '已保存完整自定义域名',
         branchId: id,
@@ -18965,7 +18934,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
 
     try {
       stateService.setBranchSubdomainAliases(id, normalized);
-      stateService.save();
+      stateService.save([{ kind: 'branches', id }]);
       // Return the new aliases + preview URLs so the UI can update instantly
       const primaryRoot = config.previewDomain || config.rootDomains?.[0] || 'example.com';
       const webEntries = computeBranchWebEntries(entry, primaryRoot);
@@ -19026,9 +18995,9 @@ export function createBranchRouter(deps: RouterDeps): Router {
       } else {
         stateService.clearBranchProfileOverride(id, profileId);
       }
-      appendEnvironmentAudit(stateService, req, id, 'delete', prev?.env ?? {}, {}, undefined, { profileId });
+      const audit = appendEnvironmentAudit(stateService, req, id, 'delete', prev?.env ?? {}, {}, undefined, { profileId });
       clearSourceModeCiMetadata(id);
-      stateService.save();
+      stateService.save([{ kind: 'branches', id }, ...(audit ? [audit] : [])]);
       res.json({ message: '已恢复为公共配置', profileId, needsRedeploy: true });
     } catch (err) {
       res.status(500).json({ error: (err as Error).message });
@@ -19660,7 +19629,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
       // persisted」）：extraProfiles 已由 setBranchExtraProfiles 持久化,若不 save 这次 override 清除,重启会
       // 重新载入旧 profileOverrides,同 id 新服务又会套上陈旧 env/镜像。
       if (clearedAnyOverride) {
-        stateService.save();
+        stateService.save([{ kind: 'branches', id: entry.id }]);
         updated = stateService.getBranch(entry.id)!;
       }
     }
@@ -26335,8 +26304,7 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
               const backupAt = Date.now();
               const saved = await createSelfUpdateCheckpoint(selfMaintenance, maintenanceOwner, repoRoot, { deferArtifacts: true });
               try {
-                const backup = await saved.captureArtifacts(target.target);
-                timingRecorder.merge({ backupMs: Date.now() - backupAt, dependenciesBackedUp: backup.dependenciesSaved });
+                await timingRecorder.captureBackup(saved, target.target, backupAt);
                 if (!await confirmWebTarget(target) || hasLocalWebBuildConfig(repoRoot)) {
                   failureCode = 'self_update_target_changed';
                   throw new Error('当前版本、远端提交或构建输入已变化，请刷新后再更新。');
@@ -26644,12 +26612,15 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
       // force一定走本机安装，直接一次存全。
       checkpoint ??= await createSelfUpdateCheckpoint(selfMaintenance, maintenanceOwner, repoRoot, { deferArtifacts: true });
       const activeCheckpoint = checkpoint;
-      const backupStartedAt = Date.now();
-      const backup = await activeCheckpoint.captureArtifacts(forceMode ? undefined : remoteFullSha);
-      const backupMs = Date.now() - backupStartedAt;
-      timingRecorder.merge({ backupMs, dependenciesBackedUp: backup.dependenciesSaved });
-      send('pull', 'running', `已保存当前版本用于失败恢复，用时 ${Math.round(backupMs / 1000)} 秒`
-        + (backup.dependenciesSaved ? '' : '（依赖没有变化，未重复备份）'));
+      const backup = await timingRecorder.captureBackup(activeCheckpoint, forceMode ? undefined : remoteFullSha);
+      const { backupMs, backup: stages } = timingRecorder.snapshot();
+      const breakdown = [
+        ['检查依赖', stages?.inputsMs], ['准备恢复点', stages?.prepareMs],
+        ['保存文件', stages?.workerMs], ['登记副本', stages?.recordMs], ['清理旧副本', stages?.retireMs],
+      ].filter(([, ms]) => typeof ms === 'number').map(([label, ms]) => `${label} ${ms} 毫秒`);
+      send('pull', 'running', `已保存当前版本用于失败恢复，用时 ${backupMs} 毫秒`
+        + (backup.dependenciesSaved ? '' : '（依赖没有变化，未重复备份）')
+        + (breakdown.length ? '。' + breakdown.join('，') : ''));
       const ensureDependenciesSaved = async (): Promise<void> => {
         if (backup.dependenciesSaved) return;
         const startedAt = Date.now();
@@ -27552,7 +27523,7 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
       }
 
       // checkout/reset的源码恢复身份已保存；noOp不创建或复制五目录恢复点。
-      await checkpoint.captureArtifacts();
+      await timingRecorder.captureBackup(checkpoint);
 
       // * 2026-05-06 新增 — 改动影响分析,决定走"热重载"还是"完整重启"。
       // 用户反馈:让两种模式同时生效,自动判断。RESTART_PATTERNS(依赖/Docker/
