@@ -132,6 +132,30 @@ describe('设计记录的部署核对', () => {
     expect(deployment).not.toHaveProperty('runId');
   });
 
+  it('先关联再冻结和撤回后重冻都能找回本版 PR，不把 PR 当成验收结果', async () => {
+    const { save, store } = setup();
+    const service = new DesignWorkspaceService(store, {
+      resolvePreview: async () => ({ commit: 'a'.repeat(40), url: 'https://preview.invalid' }),
+    });
+    const unfreeze = { version: 2, by: reader.id, at };
+    save({ version: { ...version, version: 2 }, unfreeze });
+    save({ pullRequest: 45 });
+    for (const round of ['first', 'second']) {
+      save({ frozen: 2, upgrade: { id: round, targetVersion: 2, status: 'active', startedBy: impl.id, startedAt: at } });
+      const [row] = (await service.workspace(project, reader, { designId: id })).designs;
+      expect(row.recordDeployment).toMatchObject({ version: 2, target: 'preview', pullRequest: 45 });
+      expect(row.recordDeployment?.runId).toBeUndefined();
+      save({ unfreeze });
+    }
+  });
+  it('人工验收有图时保留检查结论，不要求程序截图', async () => {
+    const { run, save, service } = setup({ ...version, demoData: undefined });
+    save({ run: { ...run, programEvidence: undefined, visual: undefined, cells: [
+      { itemId: 'A', slot: 'desktop-light', status: 'passed', imageId: 'human-photo' },
+    ] } });
+    const [row] = (await service.workspace(project, reader, { designId: id })).designs;
+    expect(row.recordDeployment?.items[0].slots[0]).toEqual({ slot: 'desktop-light', status: '通过' });
+  });
   it('无运行时只查当前版本显式绑定的 PR，换版不沿用旧 PR 或主用构建，列表不逐稿请求', async () => {
     const { save, store } = setup();
     const calls: number[] = [];
@@ -418,7 +442,7 @@ describe('设计记录的身份、因果与验收', () => {
       reviews: [{ by: reader.id, at, body: '已解决', decision: 'resolved', version: 1 }] } });
     await expect(post(reader, '初读', 'legacy', { path: '原话' })).rejects.toThrow(/换一位/);
   });
-  it.each(['coverage', 'regress', 'known', 'method', 'reviewer', 'attachment', 'upgrade'])('换版后仍排除旧参与者 %s，允许同名独立读者', async kind => {
+  it.each(['flow', 'smoke', 'coverage', 'regress', 'known', 'method', 'reviewer', 'attachment', 'upgrade'])('换版后仍排除旧参与者 %s，允许同名独立读者', async kind => {
     const initial: DesignVersion = { ...version, demoData: undefined, acceptanceMode: 'objective', acceptancePlan: { human: { applicable: true } } };
     const { service, post, run, save, review, read } = setup(initial);
     const actor = { ...reader, permissions: [...reader.permissions, 'approve' as const] };
@@ -430,6 +454,12 @@ describe('设计记录的身份、因果与验收', () => {
       const data = { ...context, dimension: 'correctness', risk: '入口失效', ruleIds: ['A'] };
       await cmd(actor, 'acceptance.coverage', 'old', data);
       await cmd(design, 'acceptance.coverage', 'replace', data);
+    } else if (kind === 'flow' || kind === 'smoke') {
+      const evidence = { id: 'legacy', by: reader.id, at, title: '入口', dimension: 'correctness' as const, status: 'passed' as const };
+      const record = kind === 'flow' ? { flows: [{ ...evidence, role: '读者', steps: [] }] }
+        : { smoke: [{ ...evidence, target: 'page' as const, path: '/', expected: '有标题', actual: '有标题' }] };
+      save({ run: { ...run, ...record } });
+      save({ run });
     } else if (kind === 'known' || kind === 'regress') {
       const issue = await cmd(kind === 'known' ? actor : design, 'known.create', 'create', {
         problem: '入口拥挤', how: '打开项目', check: '标题完整', screenIds: ['desktop'],

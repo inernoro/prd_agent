@@ -181,6 +181,9 @@ export function deploymentItems(entry: DesignEntry, version: DesignVersion, run?
       const screen = rule.screenId ?? designAcceptanceTarget(version, rule, slot)?.id;
       const image = screen && verifiedDesignProgramRow(version, run, screen, slot);
       if (cell?.status === 'failed') return { slot, status: '检查未通过' };
+      if (!designProgramEvidenceRequired(version) && !run.programEvidence) {
+        return status === '缺证' ? { slot, gap: 'capture' as const, status: '缺本项截图' } : { slot, status };
+      }
       if (!image) return { slot, gap: 'capture' as const, status: '缺本轮程序截图' };
       if (cell?.status === 'passed' && (cell.capturedBy !== 'cds' || cell.commit !== run.commit ||
         cell.dataset !== image.source.dataset || cell.imageId !== image.image || !image.source.by ||

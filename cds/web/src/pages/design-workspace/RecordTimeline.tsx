@@ -282,9 +282,8 @@ export function RecordTimeline({ entry, version, requirement, onView, onAccept, 
   const inEffect = (proposal?: Line) => proposal?.fact?.change?.type === '替换' &&
     proposal.version === version.version && !retires(revisions.get(proposal.topic)?.event?.start.change?.type) && !proposal.fact.trace?.retired &&
     revisions.get(proposal.fact.change.from)?.event?.start.id === proposal.id;
-  const adjusted = decision && !retires(decision.type) ? topics.get(decision.from) : undefined;
-  const candidate = adjusted ? source(adjusted) : proposalChange;
-  const replacement = inEffect(candidate) ? candidate : undefined;
+  // A later adjustment to an older topic does not select that topic again.
+  const replacement = all.find(line => line.fact?.kind === '提议' && inEffect(line));
   const original = replacement?.fact?.change;
   const selectedFor = (line: Line) => {
     if (!lateNote(line) || line.version !== version.version) return;

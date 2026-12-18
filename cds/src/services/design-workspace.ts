@@ -262,6 +262,8 @@ function apply(state: WorkspaceState, commit: DesignWorkspaceCommit) {
     const run = update.run;
     const ids = [
       ...Object.values(run?.coverage ?? {}).map(row => row?.by),
+      ...(run?.flows ?? []).map(row => row.by),
+      ...(run?.smoke ?? []).map(row => row.by),
       ...Object.values(run?.regress ?? {}).map(row => row.by),
       ...Object.values(run?.methodSettings ?? {}).map(row => row?.by?.id),
       ...Object.values(run?.programEvidence ?? {}).flatMap(row => [row?.by, row?.review?.by]),
@@ -325,10 +327,12 @@ function apply(state: WorkspaceState, commit: DesignWorkspaceCommit) {
     }
     if (update.pullRequest !== undefined) design.pullRequest = update.pullRequest;
     if (update.upgrade) design.upgrade = update.upgrade;
-    if (update.unfreeze || update.upgrade?.status === 'cancelled' || update.run
-      || previous?.frozen !== design.frozen) state.recordLinkVersions.delete(update.id);
-    if (update.pullRequest !== undefined && !update.run && design.frozen !== undefined) {
-      state.recordLinkVersions.set(update.id, design.frozen);
+    // Explicit PR links belong to the version selected at link time. Pausing a
+    // freeze doesn't erase the link and it must never leak to a different version.
+    if (update.run) state.recordLinkVersions.delete(update.id);
+    else if (update.pullRequest !== undefined) {
+      const linked = design.frozen ?? design.versions.at(-1)?.version;
+      if (linked !== undefined) state.recordLinkVersions.set(update.id, linked);
     }
     if (update.enabledMethods) design.enabledMethods = update.enabledMethods;
     if (update.methodSetting) {
