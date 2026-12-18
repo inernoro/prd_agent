@@ -23,6 +23,7 @@
 //   5. Agent 通过 GET /operator/requests/:id 或 GET /operator/mine 回读脱敏结果
 
 import crypto from 'node:crypto';
+import { RESTORE_LOGS, prepareLogRestore, forgetLogRestore, ReleaseLogWriteUnconfirmed } from './release-log-repair.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { cdsEventsBus } from './cds-events-bus.js';
@@ -50,6 +51,7 @@ function argsHashFor(args: Record<string, unknown> | undefined): string {
 }
 
 function onceOnly(req: PendingRequest): boolean {
+  if (req.opId === RESTORE_LOGS) return true;
   const target = req.args?.databaseTarget as { runtime?: string } | undefined;
   return req.opId === 'database.sql' && target?.runtime === 'sqlserver';
 }
@@ -184,12 +186,19 @@ export class OperatorApprovalService {
       logs: [],
     };
     try {
-      if (op.prepareArgs) req.args = await op.prepareArgs(opts.args);
+      if (op.id === RESTORE_LOGS) {
+        if (!this.stateService) throw new Error('state not initialized');
+        req.args = prepareLogRestore(this.stateService, opts.args);
+      } else if (op.prepareArgs) req.args = await op.prepareArgs(opts.args);
     } catch (error) {
       return this.block(req, error instanceof DatabaseApprovalError ? error.code
         : error instanceof UnsupportedDatabaseApproval ? 'database_engine_unsupported' : 'preflight_failed');
     }
-    this.persist(req);
+    try { this.persist(req); }
+    catch (error) {
+      if (req.opId === RESTORE_LOGS) forgetLogRestore(req.args);
+      throw error;
+    }
 
     // 检查 session 自动通过 — 2026-05-28 session key 加 argsHash,防止
     // "批一条 dmesg 等于授权 7 天任意 root 命令" 的 High 级漏洞。
@@ -251,6 +260,7 @@ export class OperatorApprovalService {
   reject(opts: { requestId: string; approver: string }): PendingRequest | null {
     const req = this.get(opts.requestId);
     if (!req || req.status !== 'pending') return null;
+    if (req.opId === RESTORE_LOGS) forgetLogRestore(req.args);
     req.status = 'rejected';
     req.rejectedAt = new Date().toISOString();
     req.approvedBy = opts.approver;
@@ -398,6 +408,8 @@ export class OperatorApprovalService {
         req.executionReason = 'host_stats_incomplete';
         req.result = { summary: err.message, details: err.samples };
       }
+      if (err instanceof ReleaseLogWriteUnconfirmed) req.executionReason = 'execution_unknown';
+      else if (req.opId === RESTORE_LOGS) req.executionReason = 'release_log_snapshot_changed';
       if (err instanceof DatabaseApprovalError) req.executionReason = err.code;
       req.error = req.executionReason ? messages[req.executionReason] : messages.execution_failed;
       req.finishedAt = new Date().toISOString();
@@ -437,6 +449,7 @@ export class OperatorApprovalService {
   private maybeExpire(requestId: string): void {
     const req = this.requests.get(requestId);
     if (req && req.status === 'pending') {
+      if (req.opId === RESTORE_LOGS) forgetLogRestore(req.args);
       req.status = 'expired';
       req.finishedAt = new Date().toISOString();
       this.persist(req);
@@ -450,6 +463,9 @@ export class OperatorApprovalService {
   }
 
   private restore(): void {
+    for (const previous of this.requests.values()) {
+      if (previous.opId === RESTORE_LOGS) forgetLogRestore(previous.args);
+    }
     this.requests.clear();
     this.sessions.clear();
     if (!this.storagePath || !fs.existsSync(this.storagePath)) return;
@@ -462,6 +478,12 @@ export class OperatorApprovalService {
           req.status = 'failed';
           req.executionReason = 'execution_unknown';
           req.error = interruptedMessage;
+          req.finishedAt = new Date(now).toISOString();
+        }
+        if (req.status === 'pending' && req.opId === RESTORE_LOGS) {
+          // No import bytes are written to the inbox. Never approve a stale digest after restart.
+          req.error = messages.release_log_source_expired;
+          req.status = 'expired';
           req.finishedAt = new Date(now).toISOString();
         }
         if (req.status === 'pending') {
@@ -525,7 +547,8 @@ export class OperatorApprovalService {
       action,
       message,
       details: { requestId: req.id, opId: req.preflightReason === 'unknown_operation' ? 'unknown' : req.opId,
-        actor: req.requestedBy, status: req.status, preflightReason: req.preflightReason },
+        actor: req.requestedBy, status: req.status, preflightReason: req.preflightReason,
+        ...(req.opId === RESTORE_LOGS && req.args ? { importDigest: argsHashFor(req.args) } : {}) },
     });
   }
 }
