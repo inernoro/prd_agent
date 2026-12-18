@@ -232,9 +232,9 @@
   display: block;
 }
 
-/* CDS 预览浮球默认占左下角。手机录音与分页都贴底，避免把主操作放在它下面。 */
+/* CDS 预览浮球默认占左下角。手机分页贴底，避免把主操作放在它下面。 */
 @media (max-width: 767px) {
-  body:has(> #cds-v13-widget) :is(.recording-actions, .request-log-pager) {
+  body:has(> #cds-v13-widget) .request-log-pager {
     padding-inline-start: 60px;
   }
 }

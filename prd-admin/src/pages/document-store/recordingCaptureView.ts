@@ -214,3 +214,37 @@ export function describeRetryCountdown(nextRetryAt: number | null, now: number):
   if (seconds <= 0) return '正在重连';
   return `${seconds}s 后重试`;
 }
+
+// 本机保险箱与实时上传独立，不能因其中一路成功就替另一路作保证。
+export function recordingSyncSummary(input: Parameters<typeof describeCaptureChips>[0]) {
+  const { protection, uploadedBytes, localBytes, paused, vaultPersisted } = input;
+  if (vaultPersisted === false) {
+    return { warning: true, text: protection === 'local' ? '本机保存和上传异常，请勿关闭' : '本机保存异常，请勿关闭' };
+  }
+  if (protection === 'local') {
+    return { warning: true, text: localBytes ? '暂存本机 · 结束后补传' : '实时上传不可用，请勿关闭' };
+  }
+  if (!localBytes) return { text: '正在准备保存' };
+  if (protection === 'pending') return { text: '本机已保存 · 正在连接云端' };
+  if (paused && uploadedBytes >= localBytes) return { text: '本机已保存 · 云端已同步' };
+  if (!paused && isUploadKeepingUp(uploadedBytes, localBytes)) {
+    // 分片每秒到达，追平前后保持同一句话，精确字节数留在状态详情。
+    return { text: uploadedBytes ? '本机已保存 · 云端同步正常' : '本机已保存 · 云端同步中' };
+  }
+  const progress = capturedUploadPercent(uploadedBytes, localBytes);
+  return { text: `本机已保存 · 正在上传 ${progress}%`, progress };
+}
+
+// 转写可能校正句子或因切库重连而清空。标记保留当时的原文，不能错指到新句子。
+export type RecordingMark = { atSec: number; sentence?: LiveSentence };
+
+export function matchesRecordingMark(mark: RecordingMark, sentence: LiveSentence | undefined) {
+  const original = mark.sentence;
+  return !!sentence && !!original && sentence.atSec === original.atSec &&
+    (sentence.text.startsWith(original.text) || original.text.startsWith(sentence.text));
+}
+
+export function toggleRecordingMark(marks: RecordingMark[], sentence: LiveSentence | undefined, atSec: number) {
+  const index = marks.findIndex(m => sentence ? matchesRecordingMark(m, sentence) : !m.sentence && m.atSec === atSec);
+  return index === -1 ? [...marks, { atSec, sentence }] : marks.filter((_, i) => i !== index);
+}
