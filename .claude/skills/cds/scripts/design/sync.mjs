@@ -22,6 +22,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { sameDeliveryTree } from './delivery-tree.mjs';
 
 export const generated = name => /^(dist|checks|screens|changes)\//.test(name) || ['versions.json', '交接清单.md'].includes(name);
 const same = (a, b) => a === undefined ? b === undefined : b !== undefined && a.equals(b);
@@ -159,7 +160,7 @@ function main() {
         if (existing) {
           snapshot = git(['rev-parse', `refs/tags/${tag}^{commit}`]).toString().trim();
           const fromTag = spawnSync('git', ['rev-parse', '--verify', `${snapshot}:${rel}`], { cwd: root, encoding: 'utf8' });
-          if (fromTag.status || fromTag.stdout.trim() !== tree) fail(`已有标签 ${tag} 和本次取回的内容不同。保留原标签，请核对来源。`);
+          if (fromTag.status || !sameDeliveryTree(git, fromTag.stdout.trim(), tree)) fail(`已有标签 ${tag} 和本次取回的内容不同。保留原标签，请核对来源。`);
         } else {
           snapshot = git(['commit-tree', git(['write-tree'], { cwd: root, env: { ...process.env, GIT_INDEX_FILE: nested } }).toString().trim(), '-m', `从 CDS 取回 ${design} V${row.version}（来源提交 ${row.sourceCommit}）`],
             { env: { ...process.env, ...identity } }).toString().trim();

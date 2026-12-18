@@ -44,6 +44,7 @@
     "cds/reference/test-loop.md": "39068274d8a2a2bfd47387867c87f45c347a464eebdf7c587ded6c314a59ea81",
     "cds/scripts/design/browser.mjs": "1e89744aa1e457b3e05dea60a8f57c8997f7acf5b9b6268408dee6be7e4e7b04",
     "cds/scripts/design/changes-index.mjs": "5627bdac670b2b3e5253c8a638db318caca6505e6d6a20a1a2f3f29b085794ec",
+    "cds/scripts/design/delivery-tree.mjs": "9f3e0c29ad9a93533762cca82c2f4106ceb53acce67476aee304a32f64d657f0",
     "cds/scripts/design/gate.mjs": "2c2efee3ebf45847eab9472fcaf0251ea83e3e4dcc9790ea61503760a2829a77",
     "cds/scripts/design/gate.test.mjs": "6c64863d5dc6b5c6ea557483302bdf43e500075b375946991960176ea09678e8",
     "cds/scripts/design/handoff-run.mjs": "54310ba3612861703b4253f43e8bbcf905adc1fe2902f34e5fe1e4bbbaf75f9c",
@@ -57,9 +58,9 @@
     "cds/scripts/design/states-core.mjs": "4f3016f2499cd6b4ccb50c17e00cbb582726f64c5262d84d6b46b183330f66c0",
     "cds/scripts/design/states.mjs": "0e09d788de9b7f1d8d921ae5d3cb46ccc9ee045fc2d68c147acf5fa2a1870d05",
     "cds/scripts/design/states.test.mjs": "1c90d6ee8474501b554b40157e82e3d931f8b451a83a42134f223b067d5b0f67",
-    "cds/scripts/design/sync.mjs": "609500f613247c3a9ade98ac28564f00bd1c8f783671017cc9f8d52c3cc79085",
-    "cds/scripts/design/sync.test.mjs": "8f2849b5a16c7b642ef1627fa97014af723dba558d125c5246426bb77cefda68",
-    "cds/scripts/design/version-diff.mjs": "fcbf9b703e1a7f44981b34558af9d014a96622eb33f6a2dbda1e057883caafe9",
+    "cds/scripts/design/sync.mjs": "38ea9cad453d66183ff2dc7b552afb45977f59e8e86741f70dd60f7b3b27a25e",
+    "cds/scripts/design/sync.test.mjs": "e774ec24abb8cf65fce0936954df684380730fcb6921e96fd85b8abdba81fbc3",
+    "cds/scripts/design/version-diff.mjs": "3d8b3bcd3bae9459bc7653f6dd2271434abcc9dee1d2dc198c44691e8c7fe678",
     "cds/scripts/design/watch.mjs": "f5c12168319b4c491b09b4d01112685016c1490327b2e8075e418dc604a945e6",
     "cds/scripts/design/watch.test.mjs": "082258084648a3df269d8d3ba646f42bb6534a2078153d1d79c5bff2c4111207",
     "cds/scripts/refresh_manifest.py": "1f717c0e1643bdd54e5c3c94144dc8cd3e8eebf6a81ebe06287c87b4418d5a06",
@@ -118,5 +119,5 @@
     "cds-release/SKILL.md": "7a80c34792d75c327d360f5c84963de33b78e43b818465cfbe6213db6b70ee90",
     "preview-url/SKILL.md": "cba546b198bc1e0bad384d447078663d0e6906f1d080722dd29db7b14a33f65b"
   },
-  "generatedAt": "2026-12-18T18:26:58.501Z"
+  "generatedAt": "2026-12-18T18:36:54.495Z"
 }

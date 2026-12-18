@@ -8,6 +8,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { compareHistory, generated, planMerge } from './sync.mjs';
+import { sameDeliveryTree } from './delivery-tree.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const files = rows => new Map(Object.entries(rows).map(([name, text]) => [name, Buffer.isBuffer(text) ? text : Buffer.from(text)]));
@@ -36,6 +37,15 @@ test('两边都改：能按行合并就合并，删改相撞和二进制留给�
   assert.deepEqual(plan.conflicts.map(row => [row.name, row.why]), [['w.md', '对方删了，你改了'], ['z.png', '两边都改了，不是文字，没法按行合并']]);
 });
 
+test('共享标签只忽略普通文件执行位，路径、内容、类型和文件数仍须相同', () => {
+  const row = '100644 blob aaaa\t文档/100755 name\nfile\0';
+  const compare = other => sameDeliveryTree(args => Buffer.from(args.at(-1) === 'left' ? row : other), 'left', 'right');
+  assert.equal(compare(row.replace('100644', '100755')), true);
+  for (const different of [row.replace('100644', '120000'), row.replace('aaaa', 'bbbb'), row.replace('100755', '100644'), row + row]) {
+    assert.equal(compare(different), false);
+  }
+});
+
 test('本地登记和 CDS 对不上就停下，不猜', () => {
   const remote = [{ version: 1, sourceCommit: 'a' }, { version: 2, sourceCommit: 'b' }];
   assert.deepEqual(compareHistory([{ version: 1, commit: 'a' }], remote).missing, [remote[1]]);
@@ -57,7 +67,7 @@ test('别人发了 V2：发布检查先拦下，同步后能合并并生成到 V
     const v1 = git('rev-parse', 'HEAD'), v2 = 'b'.repeat(40);
     writeFileSync(path.join(draft, 'versions.json'), JSON.stringify({ design: 'DSN-0123ABCD', path: 'draft', versions: [{ version: 1, commit: v1 }] }));
     writeFileSync(path.join(draft, '思路.md'), text('开头', '我改的结尾')); git('add', 'draft'); git('commit', '-qm', 'mine');
-    const published = { 'design.json': manifest('2026-01-02'), '思路.md': text('对方改的开头', '结尾') };
+    const published = { 'design.json': manifest('2026-01-02'), '思路.md': text('对方改的开头', '结尾'), 'build.sh': '#!/bin/sh\nexit 0\n' };
     const stub = path.join(root, 'stub.py');
     writeFileSync(stub, `import json, sys, pathlib
 args = sys.argv[1:]
@@ -128,10 +138,33 @@ print(json.dumps({'ok': True, 'data': data}))
     assert.equal(git('status', '--porcelain', '--', 'draft'), '');
     git('tag', '-d', tag);
 
+    // 发布者的标签保留可执行位，CDS 交付包只携带文件路径和内容。
+    const publisher = path.join(root, 'publisher');
+    git('worktree', 'add', '-q', '--detach', publisher, v1);
+    for (const [file, data] of Object.entries(published)) writeFileSync(path.join(publisher, 'draft', file), data);
+    git('-C', publisher, 'add', 'draft');
+    git('-C', publisher, 'update-index', '--chmod=+x', 'draft/build.sh');
+    git('-C', publisher, 'commit', '-qm', '可执行的构建脚本');
+    const executable = git('-C', publisher, 'rev-parse', 'HEAD');
+    git('tag', tag, executable);
+    const receiver = path.join(root, 'receiver');
+    git('worktree', 'add', '-q', '--detach', receiver, 'HEAD');
+    const received = apply(path.join(receiver, 'draft'));
+    assert.equal(received.status, 0, received.stderr);
+    assert.equal(git('rev-parse', tag), executable);
+    assert.equal(JSON.parse(readFileSync(path.join(receiver, 'draft', 'versions.json'), 'utf8')).versions[1].snapshot, executable);
+    git('-C', publisher, 'update-index', '--chmod=-x', 'draft/build.sh');
+    git('-C', publisher, 'commit', '-qm', '同样的内容，普通文件模式');
+    const register = run('version-diff.mjs', '--register', '2', '--dir', path.join(publisher, 'draft'),
+      '--design', 'DSN-0123ABCD', '--commit', git('-C', publisher, 'rev-parse', 'HEAD'));
+    assert.equal(register.status, 0, register.stderr);
+    assert.equal(git('rev-parse', tag), executable);
+    git('tag', '-d', tag);
+
     const synced = run('release.mjs', 'sync', '--dir', 'draft', '--merge');
     assert.equal(synced.status, 0, synced.stderr);
     const report = JSON.parse(synced.stdout);
-    assert.deepEqual([report.latest, report.take, report.combined, report.conflicts], [2, ['design.json'], ['思路.md'], []]);
+    assert.deepEqual([report.latest, report.take, report.combined, report.conflicts], [2, ['build.sh', 'design.json'], ['思路.md'], []]);
     assert.equal(readFileSync(path.join(draft, '思路.md'), 'utf8'), text('对方改的开头', '我改的结尾'));
     const row = JSON.parse(readFileSync(path.join(draft, 'versions.json'), 'utf8')).versions[1];
     assert.equal(row.commit, v2); assert.match(row.snapshot, /^[0-9a-f]{40}$/);
