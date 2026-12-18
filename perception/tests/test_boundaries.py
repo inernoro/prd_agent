@@ -1,7 +1,7 @@
 """Real operator review cases. Never let an unrelated green close an active signal."""
 
 from perception import ledger, sources
-from perception.__main__ import dispatch_sample
+from perception.__main__ import dispatch_sample, signature_of
 from perception.analysis import HOUR, MINUTE
 from perception.sources import BOARD, IMAGE, INSPECTION, MAP, WIDGET, WEBHOOK
 from perception.tests.test_incidents import LedgerFixture, NOW, PROJECTS, direct, point, record, summary
@@ -216,6 +216,14 @@ class Boundaries(LedgerFixture):
         self.assertIn("早于", fresh["evidence"])
         self.assertEqual(fresh["facts"], [])
         self.assertNotIn("活跃", fresh["title"])
+        for field in ("activeDispatch", "activeBlocked", "lastFailureAt"):
+            self.assertNotIn(field, fresh)
+            self.assertNotIn(field, self.view()["cases"][0])
+            self.assertEqual(fresh["previousDispatch"][field], initial[field])
+        self.assertEqual(fresh["previousDispatch"]["checkedAt"], NOW)
+        self.assertEqual(signature_of(fresh), signature_of(dict(initial, taken=True, review="incomplete")))
+        unchanged = self.only(self.run_at(3, record("dispatch", old, NOW+3)))
+        self.assertEqual(unchanged["review"], "incomplete")
         check = self.only(self.run_at(4, record("dispatch", dict(old, active=0, diskBlocked=0), NOW+4)))
         self.assertIn("归档", check["title"])
         self.assertEqual((check["id"], check["taken"], check["review"]), (initial["id"], True, "incomplete"))
@@ -223,6 +231,42 @@ class Boundaries(LedgerFixture):
         self.assertEqual(latest["state"], "verifying")
         self.assertNotIn("受阻", latest["title"])
         self.assertIn("确认恢复", latest["evidence"])
+
+    def test_missing_monitor_and_pending_recovery_do_not_reuse_dispatch_counts(self):
+        row = point(WEBHOOK, 1, status="down", up=False)
+        old = dict(active=1, archived=0, diskBlocked=1, lastActiveAt=NOW-2)
+        first = self.only(self.run_at(0, summary(row), record("dispatch", old)))
+        empty = self.only(self.run_at(1, summary(at=NOW+1)))
+        returned = self.only(self.run_at(2, summary(point(WEBHOOK, 0, at=NOW+2), at=NOW+2)))
+        for card in (empty, returned):
+            self.assertEqual(card["id"], first["id"])
+            self.assertNotIn("受阻", card["title"])
+            self.assertNotIn("activeDispatch", card)
+            self.assertNotIn("activeBlocked", card)
+            self.assertNotIn("lastFailureAt", card)
+            self.assertEqual(card["previousDispatch"]["activeDispatch"], 1)
+
+    def test_dispatch_history_survives_unknown_and_recovery_without_repeat_escalation(self):
+        row = point(WEBHOOK, 1, status="down", up=False)
+        info = dict(active=1, archived=0, diskBlocked=1, lastActiveAt=NOW-2)
+        first = self.only(self.run_at(0, summary(row), record("dispatch", info)))
+        ledger.take(self.db, first["id"], "ops", "monitor", NOW+1)
+        ledger.review(self.db, first["id"], "ops", "tested", "a"*64, NOW+2)
+        for i, (state, params) in enumerate([
+            ("gap", dict(status="unknown", up=True)),
+            ("verifying", dict(status="down", up=True)),
+            ("gap", dict(status="down", up=False, empty=True)),
+            ("verifying", dict(status="up", up=True))]):
+            n = 3+i*2
+            waiting = self.only(self.run_at(n, summary(dict(row, at=NOW+n, **params), at=NOW+n)))
+            self.assertEqual((waiting["state"], waiting["review"]), (state, "tested"))
+            self.assertNotIn("受阻", waiting["title"])
+            self.assertEqual(waiting["previousDispatch"]["activeBlocked"], 1)
+            at = NOW+n+1
+            again = self.only(self.run_at(n+1, summary(dict(row, at=at), at=at), record("dispatch", info, at)))
+            self.assertEqual((again["id"], again["review"]), (first["id"], "tested"))
+        hit = self.only(self.run_at(13, record("dispatch", dict(info, lastActiveAt=NOW+12), NOW+13)))
+        self.assertIsNone(hit["review"])
 
     def test_fresh_dispatch_can_precede_monitor_down_and_does_not_hide_input_gap(self):
         row = point(WEBHOOK, 0, at=NOW)

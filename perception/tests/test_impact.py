@@ -1,6 +1,6 @@
 import json
 
-from perception import sources
+from perception import ledger, sources
 from perception.analysis import HOUR
 from perception.tests.test_incidents import LedgerFixture, NOW, point, record, summary
 
@@ -16,6 +16,62 @@ def blocks(at, *rows, since=NOW-HOUR):
 
 
 class ConfirmedImpact(LedgerFixture):
+    def test_moving_window_cannot_clear_evidence_it_no_longer_covers(self):
+        self.disk(0, 88)
+        hit = self.only(self.run_at(2500, blocks(NOW+2500, log(2000))))
+        self.assertEqual(hit["trail"]["firstBlockedAt"], NOW+2000)
+        self.disk(4500, 88)
+        self.run_at(5500, blocks(NOW+5500, log(-60000, response={}), log(2000)))
+        n = 6*HOUR-10000
+        recent = self.only(self.run_at(n, summary(point(at=NOW+n), at=NOW+n),
+                                      blocks(NOW+n, log(2000), since=NOW-10000)))
+        self.assertNotIn("firstBlockedAt", recent["trail"])
+        self.assertNotIn("firstBlockedAt", self.view()["cases"][0]["trail"])
+        # A full reread which identifies the earlier 507 as unrelated may restore the lead.
+        complete = self.only(self.run_at(n+1, blocks(NOW+n+1, log(-60000, "quota"), log(2000), since=NOW-60000)))
+        self.assertEqual(complete["trail"]["firstBlockedAt"], NOW+2000)
+
+    def test_initial_uncertainty_is_retained_even_before_a_confirmed_rejection(self):
+        self.run_at(0, summary(point()), blocks(NOW, log(-60000, response={})))
+        hit = self.only(self.run_at(3000, blocks(NOW+3000, log(2000), since=NOW-1000)))
+        self.assertEqual(hit["state"], "failed")
+        self.assertNotIn("firstBlockedAt", hit["trail"])
+
+    def test_earlier_evidence_corrects_the_receipt_without_moving_ownership(self):
+        first = self.only(self.disk(0, 88))
+        ledger.take(self.db, first["id"], "ops", "verify", NOW+1)
+        hit = self.only(self.run_at(21, blocks(NOW+21, log(20))))
+        self.assertEqual(hit["trail"]["firstBlockedAt"], NOW+20)
+        ledger.review(self.db, first["id"], "ops", "investigated", "b"*64, NOW+22)
+        later = self.only(self.run_at(31, blocks(NOW+31, log(20), log(30, response={}), log(1, "quota", ts=None))))
+        self.assertEqual(later["review"], "investigated")
+        self.assertEqual(later["trail"]["firstBlockedAt"], NOW+20)
+        revised = self.only(self.run_at(32, blocks(NOW+32, log(10), log(20))))
+        self.assertEqual(revised["trail"]["firstBlockedAt"], NOW+10)
+        self.assertEqual((revised["id"], revised["taken"], revised["review"]), (first["id"], True, None))
+        ledger.review(self.db, first["id"], "ops", "investigated", "c"*64, NOW+33)
+        uncertain = self.only(self.run_at(34, blocks(NOW+34, log(-5, response={}), log(10), log(20))))
+        self.assertNotIn("firstBlockedAt", uncertain["trail"])
+        self.assertNotIn("firstBlockedAt", self.view()["cases"][0]["trail"])
+        self.assertEqual((uncertain["id"], uncertain["taken"], uncertain["review"]), (first["id"], True, None))
+        window = self.only(self.run_at(35, blocks(NOW+35, log(20), since=NOW+12)))
+        self.assertNotIn("firstBlockedAt", window["trail"])
+        kinds = [e["kind"] for e in ledger.history(self.db, first["id"])]
+        self.assertEqual((kinds.count("blocked"), kinds.count("block-revised")), (1, 2))
+
+    def test_backfilled_preexisting_block_cancels_credit_even_after_pressure_falls(self):
+        self.disk(0, 88)
+        self.run_at(21, blocks(NOW+21, log(20)))
+        warn = self.only(self.disk(80, 88))
+        self.assertEqual(warn["state"], "warn")
+        self.assertEqual(warn["trail"]["firstBlockedAt"], NOW+20)
+        for i, rows in enumerate([[log(1, ts=None)], [log(-1), log(20)], [log(20)], []], start=81):
+            c = self.only(self.run_at(i, blocks(NOW+i, *rows)))
+            self.assertNotIn("firstBlockedAt", c["trail"])
+            self.assertNotIn("_rejections", repr(self.view()))
+        self.assertEqual(self.only(self.run_at(86, blocks(NOW+86, log(85))))["state"], "failed")
+        self.assertNotIn("firstBlockedAt", self.view()["cases"][0]["trail"])
+
     def test_sweep_with_no_errors_can_still_be_incomplete(self):
         def sweep(at, delta, sampled=NOW):
             doc = dict(disk=dict(totalBytes=100, freeBytes=10), lastFullSweep=dict(at=sampled, errors=0,

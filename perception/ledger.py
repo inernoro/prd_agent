@@ -30,6 +30,8 @@ CREATE TABLE IF NOT EXISTS reviews (
 CREATE TABLE IF NOT EXISTS confirmations (
   id TEXT NOT NULL REFERENCES cases(id) ON DELETE CASCADE, target TEXT NOT NULL, at INTEGER NOT NULL,
   PRIMARY KEY(id,target));
+CREATE TABLE IF NOT EXISTS block_scope (
+  id TEXT PRIMARY KEY REFERENCES cases(id) ON DELETE CASCADE, since INTEGER NOT NULL, preexisting INTEGER NOT NULL);
 """
 
 
@@ -104,8 +106,9 @@ def event(db, case, at, kind, detail):
     db.execute("INSERT INTO events VALUES (?,?,?,?)", (case, at, kind, encode(detail)))
     db.execute("""DELETE FROM events WHERE id=? AND kind NOT IN ('opened','taken','blocked') AND rowid IN
                (SELECT rowid FROM events WHERE id=? ORDER BY rowid DESC LIMIT -1 OFFSET 64)
+               AND rowid != COALESCE((SELECT MAX(rowid) FROM events WHERE id=? AND kind='block-revised'), -1)
                AND rowid != COALESCE((SELECT MIN(rowid) FROM events WHERE id=? AND kind='changed'
-                  AND json_extract(detail,'$.state')='failed'), -1)""", (case, case, case))
+                  AND json_extract(detail,'$.state')='failed'), -1)""", (case, case, case, case))
 
 
 def take(db, case, owner, work, now):
@@ -176,7 +179,7 @@ def milestones(db, case):
     opened = None
     first_failure = None
     for entry in db.execute("""SELECT at,kind,detail FROM events WHERE id=?
-                            AND kind IN ('opened','taken','reviewed','changed','blocked') ORDER BY rowid""", (case,)):
+                            AND kind IN ('opened','taken','reviewed','changed','blocked','block-revised') ORDER BY rowid""", (case,)):
         if entry["kind"] == "opened":
             first = json.loads(entry["detail"])
             trail.update(firstState=first["state"], firstEvidence=first["evidence"])
@@ -189,9 +192,12 @@ def milestones(db, case):
                     # Never compare the warning to ingestion time or treat this as a customer timestamp.
                     if first_failure > opened:
                         trail["firstFailureAt"] = first_failure
-        elif entry["kind"] == "blocked":
-            if trail.get("firstState") == "warn":
-                trail["firstBlockedAt"] = json.loads(entry["detail"])["first"]
+        elif entry["kind"] in ("blocked", "block-revised"):
+            detail = json.loads(entry["detail"])
+            if trail.get("firstState") == "warn" and detail.get("eligible", True):
+                trail["firstBlockedAt"] = detail["first"]
+            else:
+                trail.pop("firstBlockedAt", None)
         elif entry["kind"] == "taken":
             trail["takenAt"] = entry["at"]
         else:
@@ -205,11 +211,69 @@ def remember(db, case, samples):
         ((case, target, at) for target, at in samples.items()))
 
 
+def block_scope(db, case, opened, blocks):
+    """An older unanswered 507 cannot be cleared by sliding the start of a query past it."""
+    unclear = blocks.get("unclearAt")
+    preexisting = 0 < blocks["first"] <= opened
+    if preexisting or unclear is not None and unclear < opened:
+        db.execute("""INSERT INTO block_scope VALUES (?,?,?) ON CONFLICT(id)
+                      DO UPDATE SET since=min(since,excluded.since), preexisting=max(preexisting,excluded.preexisting)""",
+                   (case, min(opened, unclear or blocks["since"]), preexisting))
+    scope = db.execute("SELECT since,preexisting FROM block_scope WHERE id=?", (case,)).fetchone()
+    return scope or (opened, False)
+
+
+def reconcile_blocks(db, row, blocks, state, now):
+    """Append corrections, retaining the original receipt when the six-hour window rolls forward."""
+    if not blocks:
+        return False
+    since, preexisting = block_scope(db, row["id"], row["opened"], blocks)
+    previous = db.execute("""SELECT detail FROM events WHERE id=? AND kind IN ('blocked','block-revised')
+                             ORDER BY rowid DESC LIMIT 1""", (row["id"],)).fetchone()
+    prior = json.loads(previous[0]) if previous else None
+    if not prior and (state != "failed" or not blocks["count"]):
+        return False
+    first = min(t for t in (blocks["first"], prior and prior["first"]) if t)
+    if first > now:
+        return False
+    unclear = blocks.get("unclearAt")
+    earlier_unknown = unclear is not None and unclear < first
+    if prior and not earlier_unknown and (not blocks["count"] or blocks["first"] > first):
+        return False  # A missing older log is not contrary evidence.
+    complete = not blocks["truncated"] and blocks["since"] <= since
+    if prior and not earlier_unknown and not complete and first == prior["first"]:
+        return False
+    eligible = complete and not preexisting and row["opened"] < first and not earlier_unknown and not blocks.get("uncertainFirst")
+    if prior and (first, eligible) == (prior["first"], prior.get("eligible", True)):
+        return False
+    event(db, row["id"], now, "block-revised" if prior else "blocked",
+          dict(blocks, first=first, eligible=eligible))
+    return True
+
+
+def separate_dispatch(card, previous=None):
+    """An unavailable target or an unconfirmed recovery is not a fresh branch count."""
+    if card["state"] not in ("gap", "verifying"):
+        return card
+    source = card if "activeDispatch" in card or "previousDispatch" in card else previous or {}
+    baseline = source.get("previousDispatch", source)
+    if "activeDispatch" in baseline:
+        card["previousDispatch"] = dict(checkedAt=baseline.get("checkedAt", baseline.get("recheckedAt", 0)),
+                                        activeDispatch=baseline["activeDispatch"],
+                                        activeBlocked=baseline.get("activeBlocked", 0),
+                                        lastFailureAt=baseline.get("lastFailureAt", 0))
+        for field in ("activeDispatch", "activeBlocked", "lastFailureAt", "sampledAt", "recheckedAt"):
+            card.pop(field, None)
+        card["title"] = "代码推送派发"
+    return card
+
+
 def transition(db, card, now):
     project, key = card["projectId"], card["key"]
     row = db.execute("SELECT * FROM cases WHERE project=? AND signal=? AND closed IS NULL",
                      (project, key)).fetchone()
     state, observed = card["state"], card["observedAt"]
+    blocks = card.pop("_rejections", None)
     samples = card.pop("_samples", {target: observed for target in card["targetIds"]})
     if not row:
         if state not in ("failed", "warn", "check", "gap", "verifying"):
@@ -224,8 +288,12 @@ def transition(db, card, now):
                    (case, project, key, now, observed if state != "gap" else 0, encode(card)))
         remember(db, case, samples if state != "gap" else dict.fromkeys(samples, 0))
         event(db, case, now, "opened", card)
+        if blocks and state == "warn":
+            block_scope(db, case, now, blocks)
         return
     case, old = row["id"], json.loads(row["card"])
+    if reconcile_blocks(db, row, blocks, state, now):
+        db.execute("DELETE FROM reviews WHERE id=?", (case,))
     required = dict(db.execute("SELECT target,at FROM confirmations WHERE id=?", (case,)).fetchall())
     if not required and old["targetIds"]:
         # A one-target incident may predate the per-target confirmation table.
@@ -268,23 +336,16 @@ def transition(db, card, now):
         good = 0
     if not card["targetIds"] and old["targetIds"]:
         card = dict(card, targetIds=old["targetIds"])
+    separate_dispatch(card, old)
     seen = row["seen"] if state == "gap" else max(observed, row["seen"])
     db.execute("UPDATE cases SET card=?,seen=?,good=? WHERE id=?", (encode(card), seen, good, case))
-    blocks = card.get("blocks")
-    impact = False
-    if (state == "failed" and blocks and not blocks["truncated"] and not blocks.get("uncertainFirst")
-            and blocks["since"] <= row["opened"] < blocks["first"] <= now
-            and not db.execute("SELECT 1 FROM events WHERE id=? AND kind='blocked'", (case,)).fetchone()):
-        # The receipt must cover the warning, with no earlier rejection already in progress.
-        # A later moving window may shrink. The original causal evidence stays in this case.
-        event(db, case, now, "blocked", blocks)
-        impact = True
+    baseline = old.get("previousDispatch", old)
     pressure = "remainingPoints" in card and card["remainingPoints"] < old.get("remainingPoints", card["remainingPoints"])
-    escalated = (impact or pressure or state == "failed" and old["state"] != "failed"
-                 or card.get("activeDispatch", 0) > old.get("activeDispatch", 0)
-                 or card.get("activeBlocked", 0) > old.get("activeBlocked", 0)
+    escalated = (pressure or state == "failed" and old["state"] != "failed"
+                 or card.get("activeDispatch", 0) > baseline.get("activeDispatch", 0)
+                 or card.get("activeBlocked", 0) > baseline.get("activeBlocked", 0)
                  or card.get("unmatched", 0) > old.get("unmatched", 0) and "unmatched" in old
-                 or card.get("lastFailureAt", 0) > old.get("lastFailureAt", old["observedAt"])
+                 or card.get("lastFailureAt", 0) > baseline.get("lastFailureAt", old["observedAt"])
                  or bool(set(card["targetIds"]) - set(old["targetIds"])) and state in ("failed", "check", "warn"))
     if escalated:
         # Keep the historical receipt and owner. Previous tests did not cover this escalation.
@@ -342,7 +403,7 @@ def _report(db, projects, now, records, path, required):
                 card = dict(json.loads(row["card"]), facts=[], state="gap",
                             evidence="本轮没有取得该目标的有效证据，原问题保留。",
                             action="核对订阅和数据源，等待有效样本。")
-                cards.append(card)
+                cards.append(separate_dispatch(card))
                 current[key] = card
         if path:
             for card in cards:
@@ -351,14 +412,15 @@ def _report(db, projects, now, records, path, required):
                        "ORDER BY closed DESC LIMIT -1 OFFSET 512)")
         for card in cards:
             card.pop("_samples", None)
+            card.pop("_rejections", None)
         cases = []
         for row in db.execute("""SELECT cases.*,reviews.result FROM cases
                             LEFT JOIN reviews USING(id) WHERE closed IS NULL"""):
             card = json.loads(row["card"])
             fact = current.get((row["project"], row["signal"]))
             if fact and fact["state"] == "gap":
-                card = dict(fact, targetIds=fact["targetIds"] or card["targetIds"])
-            cases.append(dict(card, id=row["id"], openedAt=row["opened"], taken=bool(row["owner"]),
+                card = separate_dispatch(dict(fact, targetIds=fact["targetIds"] or card["targetIds"]), card)
+            cases.append(dict(separate_dispatch(card), id=row["id"], openedAt=row["opened"], taken=bool(row["owner"]),
                               work=row["work"], review=row["result"], trail=milestones(db, row["id"])))
         data["cases"] = sorted(cases, key=lambda c: (PRIORITY.index(c["state"]), c["projectId"], c["key"]))
         data["quiet"] = [c for c in cards if c["state"] == "quiet"]

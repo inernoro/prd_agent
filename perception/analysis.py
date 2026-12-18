@@ -164,6 +164,9 @@ def classify(row, now, extra):
 
     def finding(state, text, action, heading=title, when=None):
         result = item(project, key, state, heading, text, action, at if when is None else when, [row["target"]])
+        if project == CDS and name == DISK and "blocks" in extra:
+            # A late log can correct a milestone even after the pressure has subsided.
+            result["_rejections"] = extra["blocks"]
         if state in ("warn", "failed", "check"):
             result["facts"] = [dict(label=label, value=v) for label, v in facts(row, extra)]
             if result["observedAt"] > row["at"]:
@@ -306,8 +309,8 @@ def classify(row, now, extra):
             case = finding("check", text + "分支明细早于这次采样，暂不判断哪些分支仍受阻。",
                            "等待新的分支明细，核对归档时间和同一提交的部署结果。", "派发状态待复核")
             # Keep the comparison baseline so an unchanged recheck cannot revoke a review.
-            case.update(activeDispatch=d["active"], activeBlocked=d.get("diskBlocked", 0),
-                        lastFailureAt=d.get("lastActiveAt", 0))
+            case["previousDispatch"] = dict(checkedAt=d["checked"], activeDispatch=d["active"],
+                                            activeBlocked=d.get("diskBlocked", 0), lastFailureAt=d.get("lastActiveAt", 0))
             return case
         if d and d.get("active") and not d.get("ambiguous"):
             n = d.get("diskBlocked", 0)

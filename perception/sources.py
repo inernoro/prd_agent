@@ -254,24 +254,23 @@ def rejections(doc, since, now):
                                     str(row.get("path", "")).split("?", 1)[0])):
             continue
         at = timestamp(row.get("ts"))
-        if not at:
-            unclear.append(0)
+        if at and not since <= at <= now:
             continue
-        if not since <= at <= now:
-            continue
-        preview = (row.get("response") or {}).get("bodyPreview")
+        response = row.get("response")
+        preview = response.get("bodyPreview") if isinstance(response, dict) else None
         try:
             body = json.loads(preview) if isinstance(preview, str) and len(preview) <= 4096 else None
         except (ValueError, RecursionError):
             body = None
         reason = body.get("error") if isinstance(body, dict) else None
-        if not isinstance(reason, str) or not reason.strip():
+        if not isinstance(reason, str) or not reason.strip() or reason == "disk_low" and not at:
             unclear.append(at)
         elif reason == "disk_low":
             times.append(at)
     first = min(times, default=0)
     # A confirmed block still matters. An earlier unclassified 507 prevents claiming a lead.
-    return dict(since=since, first=first, last=max(times, default=0), uncertainFirst=any(t < first for t in unclear),
+    return dict(since=since, first=first, last=max(times, default=0), unclearAt=min(unclear, default=None),
+                uncertainFirst=any(t < first for t in unclear),
                 count=len(times), truncated=len(doc["logs"]) >= 500)
 
 

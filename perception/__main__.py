@@ -23,7 +23,8 @@ PERIOD = {"overview": 60, "map": 300, "inspections": 300, "board": 3600,
 STATIC_SECONDS = 30
 REVIEWS = {"tested": "本地验证通过，待线上复核", "investigated": "已核查，持续观察", "incomplete": "已核查，待补证据"}
 EVENTS = {"opened": "立项", "taken": "接手", "reviewed": "核查", "changed": "变化",
-          "blocked": "确认拦截", "correlated": "关联", "escalated": "升级", "closed": "结案"}
+          "blocked": "确认拦截", "block-revised": "拦截复核", "correlated": "关联",
+          "escalated": "升级", "closed": "结案"}
 WORK = {"business": "排查业务", "monitor": "排查监控", "verify": "复核现场"}
 
 
@@ -64,8 +65,10 @@ def show(data, structured=False):
     if isinstance(data, list):
         for row in data:
             detail = row["detail"]
-            if row["kind"] == "blocked":
-                description = f"首条部署拦截 {stamp(detail['first'])}，本次核实 {detail['count']} 次磁盘保护拒绝。"
+            if row["kind"] in ("blocked", "block-revised"):
+                description = (f"首条已核实的部署拦截 {stamp(detail['first'])}。"
+                               if detail.get("eligible", True) else
+                               "已核实部署受阻，首次拦截时间或先后关系不足以计算提前量。")
             else:
                 description = " ".join(filter(None, [detail.get("title") or detail.get("owner"),
                     WORK.get(detail.get("work")), REVIEWS.get(detail.get("result")), detail.get("evidence")]))
@@ -172,15 +175,19 @@ def readings(projects, options, once=False):
             yield record
 
 
+def signature_of(card):
+    dispatch = card.get("previousDispatch", card)
+    return (card["state"], card["taken"], card.get("review"), card.get("remainingPoints"),
+            card.get("bursts"), card.get("unmatched"), card["trail"].get("firstBlockedAt"),
+            dispatch.get("lastFailureAt"), dispatch.get("activeDispatch"), dispatch.get("activeBlocked"))
+
+
 def poll(db, path, projects, options):
     previous = None
     for record in readings(projects, options):
         data = report(db, projects, clock(), records=[record] if record else [], path=path,
                       required=() if record else channels(projects))
-        signature = {c["id"]: (c["state"], c["taken"], c.get("review"), c.get("remainingPoints"),
-                               c.get("bursts"), c.get("unmatched"), c["trail"].get("firstBlockedAt"),
-                               c.get("lastFailureAt"), c.get("activeDispatch"), c.get("activeBlocked"))
-                     for c in data["cases"]}
+        signature = {c["id"]: signature_of(c) for c in data["cases"]}
         if previous != signature and (signature or data["sourceAt"]):
             changed = [c for c in data["cases"] if (previous or {}).get(c["id"]) != signature[c["id"]]]
             closed = sorted((previous or {}).keys() - signature.keys())
