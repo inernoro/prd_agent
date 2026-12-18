@@ -2818,6 +2818,8 @@ const containerService = new ContainerService(shell, config, {
   getInfraPublishHosts: () => stateService.getInfraPublishHosts(),
 }, activeServerEventLogStore, startupStreams, userLogHub);
 
+let shutdownInProgress = false;
+let startupInspectionPending = false;
 async function recoverReservations() {
   const runtimeRestoreStartedAt = performance.now();
   const branches = stateService.getAllBranches();
@@ -2828,13 +2830,25 @@ async function recoverReservations() {
     await containerService.restoreStaticWebRuntimes(branches);
     logStartupStage('static-restore', staticStartedAt);
   };
-  // 仅提前读取不可变容器 ID，静态恢复完成后才依据最终状态记账。
-  // memory-recovery 包含等待静态恢复的时间，两项不再相加。
+  // 主控先按最终状态恢复全部未决责任，慢盘点仅延后释放。执行器和预览沿用同步恢复。
+  const currentLocalBranches = config.mode === 'executor' || isPreviewInstance() ? undefined
+    : () => shutdownInProgress ? [] : stateService.getAllBranches().filter(branch => !isRemoteExecutorOwned(branch.executorId));
   const started = performance.now();
   const result = await restoreDeploymentMemoryReservations(localMemoryBranches,
-    branch => stateService.getEffectiveProfilesForBranch(branch), { shell, restoreStatic });
+    branch => stateService.getEffectiveProfilesForBranch(branch), { shell, restoreStatic, currentLocalBranches });
   logStartupStage('memory-recovery', started);
   logStartupStage('runtime-restore', runtimeRestoreStartedAt);
+  if (result.inspection) {
+    startupInspectionPending = true;
+    console.log(`  [deployment-memory] 已恢复 ${result.retained} 项待确认预约，首轮盘点仍在进行`);
+    void result.inspection.then(released => {
+      console.log(`  [deployment-memory] 首轮后台盘点已核实释放 ${released} 项历史预约`);
+    }).catch(() => console.warn('[deployment-memory] 首轮盘点未完成，保留未确认预约'))
+      .finally(() => {
+        startupInspectionPending = false;
+        logStartupStage('memory-inspection', started);
+      });
+  }
   return result;
 }
 
@@ -2851,7 +2865,7 @@ async function detectWorkloadCgroup() {
 const [memoryRecovery, cg, preparedHistory] = await Promise.all([
   recoverReservations(), detectWorkloadCgroup(), preloadedHistory ?? prepareUptimeHistory(),
 ]);
-if (memoryRecovery.confirmedFinished || memoryRecovery.retained) console.log(
+if (!memoryRecovery.inspection && (memoryRecovery.confirmedFinished || memoryRecovery.retained)) console.log(
   `  [deployment-memory] 批量核验已结束 ${memoryRecovery.confirmedFinished} 项历史预约，恢复 ${memoryRecovery.retained} 项待确认预约`,
 );
 console.log(`  [workload-cgroup] ${cg.enabled ? `启用 --cgroup-parent ${cg.parent}` : '未启用'}（driver=${cg.driver}，权重${cg.weightManaged ? '由 systemd 接管' : '未接管'}）：${cg.reason}`);
@@ -3048,12 +3062,11 @@ const resourceShutdownTasks = new Set<() => Promise<void>>();
 resourceShutdownTasks.add(() => containerService.closeStaticWebRuntimes());
 let dashboardHttpServer: http.Server | null = null;
 let workerHttpServer: http.Server | null = null;
-let shutdownInProgress = false;
 // 首轮盘点有读取上限。后台仅续扫原冷恢复预约，不把新操作的额度当历史尾项释放。
 let memoryReconciliationRunning = false;
 let lastMemoryReconciliation = -Infinity;
 function reconcileRecoveredMemory() {
-  if (shutdownInProgress || memoryReconciliationRunning || performance.now() - lastMemoryReconciliation < 15_000) return;
+  if (shutdownInProgress || startupInspectionPending || memoryReconciliationRunning || performance.now() - lastMemoryReconciliation < 15_000) return;
   lastMemoryReconciliation = performance.now();
   memoryReconciliationRunning = true;
   const localBranches = stateService.getAllBranches().filter(branch =>
