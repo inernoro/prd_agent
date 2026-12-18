@@ -341,7 +341,7 @@ export async function startFakeMap(pkg: BuiltPackage, transferToken = 'transfer-
     }
     if (url.pathname === `${prefix}/workspace/preview` && req.method === 'POST') {
       state.previews.push(JSON.parse((await readBody(req)).toString('utf8')));
-      json(res, state.previewStatus, { accepted: true });
+      json(res, state.previewStatus, { accepted: true, revision: state.previews.at(-1)?.revision });
       return;
     }
     if (url.pathname === `${prefix}/workspace/corrections` && req.method === 'POST' && state.correctionsResponder) {

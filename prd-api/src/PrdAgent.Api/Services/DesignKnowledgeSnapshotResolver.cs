@@ -282,7 +282,10 @@ public sealed class DesignKnowledgeSnapshotResolver : IDesignKnowledgeSnapshotRe
         try { bytes = await _storage.TryDownloadBytesAsync(attachment.StorageKey, ct); }
         catch (Exception error) when (error is not OperationCanceledException)
         { throw Invalid("知识原件读取失败，请稍后重试或重新上传"); }
-        if (bytes == null || bytes.LongLength != attachment.Size)
+        if (bytes == null)
+            throw new DesignKnowledgeSnapshotException(ContentChangedCode,
+                "知识库仍有正文，但暂时无法读取上传原件。请在知识库重新上传原文件，再移除旧引用并选择新上传的文档。");
+        if (bytes.LongLength != attachment.Size)
             throw OriginalChanged();
         return bytes;
     }

@@ -1563,7 +1563,14 @@ describe('collecting the deliverable', () => {
 });
 
 describe('information delivery feedback', () => {
-  it.each([true, false])('requires matching author correction receipts before commit (returned=%s)', async (hasReceipt) => {
+  it.each([
+    { hasReceipt: true, reason: '', changed: true, passes: true },
+    { hasReceipt: false, reason: '', changed: true, passes: false },
+    { hasReceipt: true, reason: 'no_artifact', changed: true, passes: true },
+    { hasReceipt: true, reason: 'no_artifact', changed: false, passes: false },
+    { hasReceipt: true, reason: 'invalid_artifact', changed: true, passes: false },
+    { hasReceipt: true, reason: '', changed: true, passes: false, noPractice: true },
+  ])('checks corrected files and author receipts before commit $reason changed=$changed receipt=$hasReceipt negativePractice=$noPractice', async ({ hasReceipt, reason, changed, passes, noPractice }) => {
     harness = await startHarness({ overrides: { browserQualityRunner: { run: async (job) => passingBrowserResult(job) } } });
     const pkg = buildPackage([]);
     map = await startFakeMap(pkg);
@@ -1583,11 +1590,13 @@ describe('information delivery feedback', () => {
       if (corrected) expect(fs.existsSync(coursePath)).toBe(true);
       fs.mkdirSync(path.dirname(coursePath), { recursive: true });
       fs.writeFileSync(coursePath, JSON.stringify({
-        chapters: [{ title: '分包', narration: content, steps: ['按规则提交'], basis: ['资料 A'] }],
+        chapters: [{ title: '分包', narration: content, steps: ['按规则提交'], basis: ['资料 A'],
+          practice: noPractice ? undefined : { question: '谁确认？', answer: '审核人' } }],
         appliedCorrections: corrected && hasReceipt ? [id] : [],
         openQuestions: corrected ? [] : ['等于 200 条怎么办？'],
       }));
-      fs.writeFileSync(path.join(workspaceDir, 'index.html'), `<!doctype html><html><body><main><h1>归档示例</h1><p>${content}</p></main></body></html>`);
+      if (!corrected || changed) fs.writeFileSync(path.join(workspaceDir, 'index.html'), `<!doctype html><html><body><main><h1>归档示例</h1><p>${content}</p></main></body></html>`);
+      if (corrected && reason) return { status: 'succeeded', deliverableValid: false, deliverableValidation: reason };
       return { status: 'succeeded', deliverableEntryFile: 'index.html', deliverableValid: true };
     };
     const submitted = await harness.request('POST', '/v1/tasks', taskRequest(map, pkg, { deliveryCorrections: true }), auth);
@@ -1596,7 +1605,7 @@ describe('information delivery feedback', () => {
       const { body } = await harness!.request('GET', `/v1/tasks/${pkg.runId}`, undefined, auth);
       return body.task?.state === 'running' ? undefined : body.task;
     }, 'information delivery correction to settle', 15_000);
-    if (!hasReceipt) {
+    if (!passes) {
       expect(finished?.state).toBe('failed');
       expect(requests).toEqual([{ appliedRevision: 0, close: false }]);
       expect(map.commits).toHaveLength(0);
@@ -1648,6 +1657,46 @@ describe('live preview delivery', () => {
     }
     expect(posted.map((item) => item.revision)).toEqual([1, 2]);
     expect(posted.every((item) => item.html.includes('Stable page'))).toBe(true);
+    expect(stages).toEqual(['open_design_preview_failed', 'open_design_preview_pushed']);
+  });
+
+  it('retries unchanged course bytes when MAP explicitly declines a draft with HTTP 200', async () => {
+    const workspaceDir = fs.mkdtempSync(path.join(os.tmpdir(), 'design-preview-retry-'));
+    fs.mkdirSync(path.join(workspaceDir, 'assets'));
+    fs.writeFileSync(path.join(workspaceDir, 'assets/delivery.json'), JSON.stringify({ openQuestions: ['截止时间？'] }));
+
+    const posted: Array<{ revision: number; html: string }> = [];
+    const fetchImpl = (async (_url: string, init: RequestInit) => {
+      posted.push(JSON.parse(String(init.body)));
+      return Response.json({ accepted: posted.length > 1, revision: posted.length });
+    }) as unknown as typeof fetch;
+    const executor = new DesignTaskExecutor({
+      paths: { workspaceDir, dataDir: workspaceDir, templatesDir: workspaceDir, outputDir: workspaceDir, webPrototypeSourceDir: workspaceDir, presentationSkillSourceDir: workspaceDir },
+      daemon: { current: () => undefined } as any,
+      fetchImpl,
+      relayPort: 0,
+      llmgwBaseUrl: 'http://gateway/gw/v1',
+    });
+    const stages: string[] = [];
+    let now = 1_000_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now);
+    try {
+      const preview = (executor as any).createPreviewPusher(
+        { deliveryCorrections: true, previewUrl: 'https://map.example.test/api/design-artifacts/runtime/r1/workspace/preview', transfer: { transferToken: 't' } },
+        now + 600_000,
+        (stage: string) => stages.push(stage),
+      ) as { poll: () => Promise<void>; close: () => void };
+      await preview.poll();
+      now += 9_000;
+      await preview.poll();
+      now += 9_000;
+      await preview.poll();
+      preview.close();
+    } finally {
+      clock.mockRestore();
+    }
+    expect(posted.map((item) => item.revision)).toEqual([1, 2]);
+    expect(posted.every((item) => item.html === '')).toBe(true);
     expect(stages).toEqual(['open_design_preview_failed', 'open_design_preview_pushed']);
   });
 

@@ -7,6 +7,7 @@ import type { KnowledgeEntrySelection } from '@/components/knowledge/KnowledgeEn
 import KnowledgeInlineBrowser from '@/components/web-hosting/KnowledgeInlineBrowser';
 import { runtimeFailureRecoveryMessage } from '@/components/web-hosting/siteGenerateProgress';
 import { DESIGN_ATTACHMENT_ACCEPT, MAX_GENERATE_ATTACHMENTS, useDesignAttachmentUploads } from '@/components/web-hosting/designAttachments';
+import { useWorkbenchModelPicker } from '@/components/web-hosting/workbench/useWorkbenchModelPicker';
 import { ComposerSheet, WorkbenchComposer, type ComposerChip } from '@/components/web-hosting/workbench/WorkbenchParts';
 import {
   addInformationDeliveryCorrection, archiveInformationDelivery, assembleInformationDeliveryMedia,
@@ -40,6 +41,7 @@ export default function InformationDeliveryPage() {
   const [template, setTemplate] = useState<InformationDeliveryTemplate>();
   const [view, setView] = useState<'example' | 'outline'>('example');
   const [selected, setSelected] = useState(false);
+  const modelPicker = useWorkbenchModelPicker('generate', selected && !runId);
   const [prompt, setPrompt] = useState('');
   const [mediaFormats, setMediaFormats] = useState<InformationDeliveryFormat[]>([]);
   const [speechAvailable, setSpeechAvailable] = useState<boolean>();
@@ -139,7 +141,7 @@ export default function InformationDeliveryPage() {
       onRemove: () => uploads.remove(item.key),
     })),
   ];
-  const canStart = !!template && !starting && !recovering && !uploads.busy
+  const canStart = !!template && !starting && !recovering && !uploads.busy && !modelPicker.selectionUnavailable
     && (knowledge.length + uploads.readyIds.length > 0)
     && uploads.items.every((item) => item.status === 'ready');
 
@@ -148,7 +150,7 @@ export default function InformationDeliveryPage() {
     startGuard.current = true;
     setStarting(true);
     setError('');
-    const fingerprint = JSON.stringify([template.id, template.version, prompt, knowledge.map(({ entryId, storeId }) => [entryId, storeId]), uploads.readyIds, mediaFormats]);
+    const fingerprint = JSON.stringify([template.id, template.version, prompt, modelPicker.value, knowledge.map(({ entryId, storeId }) => [entryId, storeId]), uploads.readyIds, mediaFormats]);
     if (previousRequest.current?.fingerprint !== fingerprint)
       previousRequest.current = { fingerprint, id: crypto.randomUUID() };
     try {
@@ -157,6 +159,7 @@ export default function InformationDeliveryPage() {
       }
       const result = await createDesignArtifactRun({
         instruction: prompt,
+        modelOptionId: modelPicker.value || undefined,
         sourceSurface: 'knowledge-base',
         knowledgeReferences: knowledge,
         attachmentIds: uploads.readyIds,
@@ -252,8 +255,8 @@ export default function InformationDeliveryPage() {
                 { id: 'upload', title: '上传文件', description: '从设备选择文档', icon: Upload, onPick: () => fileInput.current?.click() },
                 { id: 'knowledge', title: '引用知识库', description: '选择你有权读取的文档', icon: Library, onPick: addKnowledge },
               ]}
-              chips={chips} sendLabel="开始生成" sendDisabled={!canStart} onSend={() => void start()}
-              sendDisabledReason={uploads.busy ? '等待资料上传并读取完成' : '请添加可用资料'} />
+              chips={chips} modelPicker={modelPicker} sendLabel="开始生成" sendDisabled={!canStart} onSend={() => void start()}
+              sendDisabledReason={uploads.busy ? '等待资料上传并读取完成' : modelPicker.selectionUnavailable ? '请重新选择可用模型' : '请添加可用资料'} />
             <p className="mt-2 text-xs text-token-secondary">开始后可查看进度和生成中的文件，随时补充要求。</p>
             {starting && <p role="status" className="mt-3 text-sm text-token-secondary">正在开始生成</p>}
             {showKnowledge && <ComposerSheet title="引用知识库" onClose={() => setShowKnowledge(false)}>
@@ -450,6 +453,10 @@ function DeliveryExecution({ runId, storeId }: { runId: string; storeId: string 
       else setRestartError(response.error?.message || '重试无法开始');
     } finally { setRestarting(false); }
   };
+  if (!hasRun && error) return <div role="alert" className="flex flex-wrap items-center gap-3 text-sm">
+    {error}
+    <Button variant="secondary" onClick={() => { setError(''); setReconnect(v => v + 1); }}>重试</Button>
+  </div>;
   return (
     <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
       <section className={cardClass}>

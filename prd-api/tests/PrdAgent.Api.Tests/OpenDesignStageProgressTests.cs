@@ -15,6 +15,17 @@ namespace PrdAgent.Api.Tests;
 public sealed class OpenDesignStageProgressTests
 {
     [Fact]
+    public void ReportsDraftTransferFailureWithoutLosingTheActiveStage()
+    {
+        var tracker = new OpenDesignStageProgress(editing: false, startProgress: 18);
+        var reviewing = tracker.Observe("open_design_reviewing", 0, null)!;
+        var retry = tracker.Observe("open_design_preview_failed", null, null)!;
+        Assert.Contains("回传未获确认", retry.Phase);
+        Assert.Equal(reviewing.Progress, retry.Progress);
+        Assert.Equal(reviewing.PhaseCode, tracker.Observe("open_design_running", 20, null)!.PhaseCode);
+    }
+
+    [Fact]
     public void AuthorQuestionsAndRevisionsHaveDistinctPhases()
     {
         var tracker = new OpenDesignStageProgress(editing: false, startProgress: 18);

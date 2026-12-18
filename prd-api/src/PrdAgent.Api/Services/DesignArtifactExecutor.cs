@@ -1168,6 +1168,8 @@ internal static class DesignArtifactPromptBuilder
             runId = run.Id,
             workspaceTask = "/workspace/brief/task.json",
             webNotes = run.QuickCreation != null && run.ArtifactType == DesignArtifactTypes.WebPage ? true : (bool?)null,
-            command = "Read the workspace task and referenced files, then implement it now. Continue using tools until /workspace/index.html exists and is complete. Do not stop after analysis, a plan, or a progress summary.",
+            command = run.DeliveryTemplateId != null
+                ? "Read the task and sources together. First write a short grounded course draft with sources and openQuestions to /workspace/assets/delivery.json in a separate tool call. Flag conflicts and uncovered boundaries. Then complete /workspace/index.html and the full course with practice. Keep unresolved points visible in both files for the author."
+                : "Read the workspace task and referenced files, then implement it now. Continue using tools until /workspace/index.html exists and is complete. Do not stop after analysis, a plan, or a progress summary.",
         }, RemoteEnvelopeJsonOptions);
 }

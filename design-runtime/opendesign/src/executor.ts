@@ -822,6 +822,12 @@ export class DesignTaskExecutor {
         editingExistingPage,
         presentation: designContext.presentation,
       });
+      if (task.deliveryCorrections) {
+        platformRules.unshift(
+          'Author the source-based course first. Read the brief and all source files together, then use a dedicated file write to save a short real draft in /workspace/assets/delivery.json BEFORE designing HTML or studying visual references. Include grounded steps, source locations and openQuestions about missing boundaries or conflicting instructions. Never seed a placeholder or infer an answer.',
+          'Preserve every unresolved question through review. Finish the requested chapters, practice and self-contained index.html from the same findings. Mark uncertain actions as pending the author decision in both files.',
+        );
+      }
       if (referenceBrief) platformRules.push(referenceBrief);
       const { systemPrompt, reviewAddendum } = composeOpenDesignPrompts({
         platformRules,
@@ -887,6 +893,7 @@ Read ${webNotesPath} before composing each unfinished page section. Its entries 
         await previewPusher?.poll();
         await webNotes?.poll(status);
       });
+      if (task.deliveryCorrections) await previewPusher.flush();
       // 交付文件由 OpenDesign 指名，一轮里只有产出的那几次会带上它——终审与修复常报
       // no_artifact（它们没新建产物），那不等于上一轮指名的文件失效。所以只往前记，不清空。
       let deliverableEntryFile = runOutcome.deliverableEntryFile;
@@ -946,7 +953,9 @@ Read ${webNotesPath} before composing each unfinished page section. Its entries 
           body: buildRunBody(buildReviewMessage({
             reviewPass,
             editingExistingPage,
-            reviewAddendum: [reviewAddendum, referenceBrief, openingRequirements].filter(Boolean).join('\n\n'),
+            reviewAddendum: [reviewAddendum, referenceBrief, openingRequirements,
+              task.deliveryCorrections ? 'Check assets/delivery.json against the brief after edits. Preserve unresolved openQuestions, include steps and basis in every chapter and at least one source-based practice question with its answer. Keep HTML consistent.' : '',
+            ].filter(Boolean).join('\n\n'),
             presentation: designContext.presentation,
           })),
           signal: signalForDeadline(reviewDeadline, signal),
@@ -1009,11 +1018,7 @@ Read ${webNotesPath} before composing each unfinished page section. Its entries 
         let waitingForAuthor = false;
         while (remainingExecutionMs(executionDeadline) > 25_000) {
           const courseText = this.readDeliveryCourse();
-          let questions: unknown;
-          try { questions = JSON.parse(courseText)?.openQuestions; } catch { /* Report invalid output below. */ }
-          if (!Array.isArray(questions))
-            throw new AgentWorkspaceRuntimeError('design_output_invalid', 'Delivery course is missing openQuestions');
-          const needsAuthor = questions.length > 0;
+          const needsAuthor = courseNeedsAuthor(courseText, appliedIds);
           const feedback = await this.syncDeliveryCorrections(task, appliedRevision, !needsAuthor, executionDeadline, signal);
           if (!feedback) {
             await delay(1000, undefined, { signal });
@@ -1036,11 +1041,15 @@ Read ${webNotesPath} before composing each unfinished page section. Its entries 
             continue;
           }
           waitingForAuthor = false;
+          // A correction may edit the existing entry in place. Compare against the immediately preceding draft.
+          const entry = path.join(workspaceDir, 'index.html');
+          const before = fs.existsSync(entry) ? readRegularFileNoFollow(entry, transfer.maxPublicOutputBytes) : undefined;
           onStage('open_design_delivery_corrections', { count: feedback.messages.length });
           const reply = await client.odJson('/api/runs', {
             method: 'POST',
             body: buildRunBody(
               '将以下作者裁定和纠正应用到当前工作区的实际文件。保留原始来源及未受影响的条件，输出修订后的交付文件。\n'
+              + '同时修改 index.html 和课程文件。移除已解决的问题，保留其余问题，逐章核对操作与依据，至少保留一道有参考答案的练习。\n'
               + '在 assets/delivery.json 的 appliedCorrections 中按顺序记录所有已写入的裁定 ID，保留先前回执，每个 ID 只出现一次。\n'
               + feedback.messages.map((message) => `[${message.revision}] ID ${message.id} ${message.text}`).join('\n'),
             ),
@@ -1052,9 +1061,15 @@ Read ${webNotesPath} before composing each unfinished page section. Its entries 
             throw new AgentWorkspaceRuntimeError('open_design_contract_mismatch', 'OpenDesign correction returned no run id');
           activeRunId = finalRunId = replyRunId;
           runOutcome = await client.waitForRun(replyRunId, executionDeadline, signal, onStage, previewPusher.poll);
-          if (!runOutcome.deliverableValid)
-            throw new AgentWorkspaceRuntimeError('open_design_execution_failed', 'OpenDesign did not produce a valid corrected deliverable');
-          deliverableEntryFile = runOutcome.deliverableEntryFile || deliverableEntryFile;
+          if (!runOutcome.deliverableValid) {
+            if (runOutcome.deliverableValidation !== 'no_artifact' || !before
+              || !canAcceptUntrackedWorkspaceEdit(runOutcome.deliverableValidation, before, readRegularFileNoFollow(entry, transfer.maxPublicOutputBytes))) {
+              throw new AgentWorkspaceRuntimeError('open_design_execution_failed', 'OpenDesign did not produce a valid corrected deliverable');
+            }
+            deliverableEntryFile = 'index.html';
+          } else {
+            deliverableEntryFile = runOutcome.deliverableEntryFile || deliverableEntryFile;
+          }
           appliedIds.push(...feedback.messages.map(message => message.id));
           const corrected = this.readDeliveryCourse();
           let receipts: unknown;
@@ -1636,7 +1651,7 @@ Read ${webNotesPath} before composing each unfinished page section. Its entries 
           body: JSON.stringify({ html, revision, deliveryFiles }),
           signal: AbortSignal.timeout(10_000),
         }, 'workspaceTransfer.previewUrl');
-        await readResponseLimited(response, 4096).catch(() => Buffer.alloc(0));
+        const receipt = await readResponseLimited(response, 4096).catch(() => Buffer.alloc(0));
         if (response.status === 404 || response.status === 405) {
           // 对端 MAP 还没有预览端点（旧版本）：本次运行不再尝试，也不算故障。
           disabled = true;
@@ -1644,6 +1659,11 @@ Read ${webNotesPath} before composing each unfinished page section. Its entries 
           return;
         }
         if (!response.ok) throw new Error(`MAP preview endpoint responded with HTTP ${response.status}`);
+        if (task.deliveryCorrections) {
+          const ack = JSON.parse(receipt.toString('utf8'));
+          if (ack?.accepted !== true || ack.revision !== revision)
+            throw new Error('MAP has not acknowledged this draft revision');
+        }
         lastFingerprint = fingerprint;
         onStage('open_design_preview_pushed', { revision, bytes: Buffer.byteLength(html, 'utf8') });
       } catch (error) {
@@ -1688,6 +1708,29 @@ Read ${webNotesPath} before composing each unfinished page section. Its entries 
       },
     };
   }
+}
+
+// MAP validates the final bytes again. Do not close the feedback channel for a draft
+// that is already known to be inadmissible under InformationDeliveryTemplates.
+function courseNeedsAuthor(text: string, ids: readonly string[]): boolean {
+  const valid = (value: unknown, limit: number) => typeof value === 'string' && value.trim().length > 0 && value.length <= limit;
+  const list = (value: unknown) => Array.isArray(value) && value.length >= 1 && value.length <= 12 && value.every(item => valid(item, 800));
+  let course;
+  try { course = JSON.parse(text); } catch { /* Checked below. */ }
+  const questions = course?.openQuestions;
+  if (!Array.isArray(questions) || questions.length > 12 || !questions.every(item => valid(item, 800)))
+    throw new AgentWorkspaceRuntimeError('design_output_invalid', 'Delivery course is missing valid openQuestions');
+  if (questions.length) return true;
+  const chapters = course.chapters;
+  if (!Array.isArray(chapters) || chapters.length < 1 || chapters.length > 12
+    || !chapters.every(ch => valid(ch?.title, 100) && valid(ch.narration, 1600) && list(ch.steps) && list(ch.basis))
+    || !chapters.some(ch => valid(ch.practice?.question, 300) && valid(ch.practice?.answer, 800)))
+    throw new AgentWorkspaceRuntimeError('design_output_invalid', 'Delivery course requires complete chapters, sources and a practice question and answer');
+  const receipts = course.appliedCorrections;
+  if ((ids.length || receipts !== undefined) && (!Array.isArray(receipts) || receipts.length !== ids.length
+    || ids.some((id, i) => receipts[i] !== id)))
+    throw new AgentWorkspaceRuntimeError('design_output_invalid', 'Missing or out-of-order author correction receipts');
+  return false;
 }
 
 function remainingExecutionMs(deadline: number): number {

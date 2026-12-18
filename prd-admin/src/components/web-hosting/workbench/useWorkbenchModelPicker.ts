@@ -1,13 +1,14 @@
 import { useEffect, useState } from 'react';
 import { listDesignModelOptions, type DesignModelOption } from '@/services/real/webPages';
 
-export function useWorkbenchModelPicker(operation: 'generate' | 'edit') {
+export function useWorkbenchModelPicker(operation: 'generate' | 'edit', enabled = true) {
   const [items, setItems] = useState<DesignModelOption[]>([]);
   const [status, setStatus] = useState<'loading' | 'ready' | 'failed'>('loading');
   const [value, setValue] = useState('');
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
+    if (!enabled) return;
     let active = true;
     void listDesignModelOptions(operation).then((result) => {
       if (!active) return;
@@ -19,7 +20,7 @@ export function useWorkbenchModelPicker(operation: 'generate' | 'edit') {
       }
     }).catch(() => { if (active) setStatus('failed'); });
     return () => { active = false; };
-  }, [operation, attempt]);
+  }, [operation, attempt, enabled]);
 
   return {
     items, status, value, setValue,

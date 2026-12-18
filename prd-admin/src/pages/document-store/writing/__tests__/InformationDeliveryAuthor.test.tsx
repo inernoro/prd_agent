@@ -5,12 +5,19 @@ import { MemoryRouter, Routes, Route } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import InformationDeliveryPage from '../InformationDeliveryPage';
 import { generateSpeech } from '@/services/real/mcpSpeech';
-import { restartDesignArtifactRun } from '@/services/real/webPages';
+import { createDesignArtifactRun, restartDesignArtifactRun } from '@/services/real/webPages';
 
 const session = vi.hoisted(() => ({ status: 'Queued', phase: '等待作者补答', deliveryWaitingSince: '2026-12-17T00:01:00Z' }));
 vi.mock('@/services/real/webPages', () => ({
   restartDesignArtifactRun: vi.fn(),
-  getDesignArtifactRun: async () => ({ success: true, data: {
+  createDesignArtifactRun: vi.fn(),
+  listDesignModelOptions: async () => ({ success: true, data: { items: [{ id: 'alternate', label: '备用模型' }] } }),
+  listInformationDeliveryTemplates: async () => ({ success: true, data: { templates: [{
+    id: 'guide', version: 'v1', title: '说明', useWhen: '培训', exampleTitle: '归档', sections: [],
+  }] } }),
+  getDesignArtifactRun: async () => session.status === 'Denied'
+    ? { success: false, error: { code: 'NOT_FOUND', message: '该任务不可读' } }
+    : ({ success: true, data: {
     runId: 'original', deliveryTemplateId: 'team-tutorial', ...session,
     ...(session.status === 'Done' ? { deliveryResultHash: 'fixed', deliveryMediaFormats: ['video'] } : {}),
   } }),
@@ -21,6 +28,10 @@ vi.mock('@/services/real/webPages', () => ({
       chapters: [{ title: '限制', narration: '首次提交当天关闭。'.repeat(165), steps: [], basis: [] }], openQuestions: [],
     } : { chapters: [], openQuestions: ['恰好 200 条怎么提交？'] }),
   } }),
+}));
+vi.mock('@/components/web-hosting/designAttachments', () => ({
+  DESIGN_ATTACHMENT_ACCEPT: { document: '.md', image: '.png' }, MAX_GENERATE_ATTACHMENTS: 3,
+  useDesignAttachmentUploads: () => ({ readyIds: ['source'], items: [{ key: 'source', fileName: '原文.md', status: 'ready' }] }),
 }));
 vi.mock('@/services/real/mcpSpeech', () => ({
   getSpeechCapabilities: async () => ({ success: true, data: { profiles: [
@@ -50,7 +61,7 @@ afterEach(() => {
   vi.resetAllMocks();
 });
 
-async function renderTask(status: 'Queued' | 'Error' | 'Done') {
+async function renderTask(status: 'Queued' | 'Error' | 'Done' | 'Denied') {
   session.status = status;
   session.deliveryWaitingSince = status === 'Queued' ? '2026-12-17T00:01:00Z' : '';
   await act(async () => root.render(<MemoryRouter initialEntries={['/store/a?run=original']}>
@@ -85,4 +96,35 @@ it('默认配音分段过多时先提示，作者可明确选择能容纳整份�
   await act(async () => alternative!.click());
   expect(generateSpeech).toHaveBeenCalledWith(expect.objectContaining({ profileId: 'long', profileRevision: 3 }));
   expect(container.textContent).not.toContain('确认并归档');
+});
+
+it('无权读取时终止加载，不再展示生成中和空预览', async () => {
+  await renderTask('Denied');
+  expect(container.querySelector('[role=alert]')?.textContent).toContain('该任务不可读');
+  expect(container.textContent).not.toContain('正在读取任务');
+  expect(container.querySelector('[aria-label="文件预览"]')).toBeNull();
+});
+
+it('模板页不显示选择器，使用模板后可留空提示词指定模型，切换模型建立独立请求', async () => {
+  await act(async () => root.render(<MemoryRouter initialEntries={['/store/a']}>
+    <Routes><Route path="/store/:storeId" element={<InformationDeliveryPage />} /></Routes>
+  </MemoryRouter>));
+  expect(container.querySelector('select')).toBeNull();
+  await act(async () => Array.from(container.querySelectorAll('button')).find(b => b.textContent === '使用模板')!.click());
+  const picker = container.querySelector<HTMLSelectElement>('select[aria-label="选择模型"]');
+  expect(picker?.value).toBe('');
+  const create = vi.mocked(createDesignArtifactRun);
+  create.mockResolvedValue({ success: false, data: null as never, error: { code: 'DESIGN_MODEL_UNAVAILABLE', message: '请选择可用模型' } });
+  const start = () => container.querySelector<HTMLButtonElement>('[aria-label="开始生成"]')!.click();
+  await act(async () => start());
+  await act(async () => {
+    picker!.value = 'alternate';
+    picker!.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await act(async () => start());
+  expect(create).toHaveBeenCalledTimes(2);
+  const [first, second] = create.mock.calls.map(([request]) => request);
+  expect(first.modelOptionId).toBeUndefined();
+  expect(second).toMatchObject({ modelOptionId: 'alternate', instruction: '', attachmentIds: ['source'] });
+  expect(second.deliveryRequestId).not.toBe(first.deliveryRequestId);
 });

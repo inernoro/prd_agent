@@ -7,6 +7,19 @@ namespace PrdAgent.Api.Tests.Services;
 public sealed class InformationDeliveryTemplateTests
 {
     [Fact]
+    public void RemoteInstructionSavesSourceBasedQuestionsBeforeTheWebPage()
+    {
+        var run = new PrdAgent.Core.Models.DesignArtifactRun { DeliveryTemplateId = "team-tutorial" };
+        var command = DesignArtifactPromptBuilder.BuildRemoteEnvelope(run);
+        Assert.Contains("assets/delivery.json", command);
+        Assert.Contains("openQuestions", command);
+        Assert.True(command.IndexOf("assets/delivery.json", StringComparison.Ordinal)
+            < command.IndexOf("index.html", StringComparison.Ordinal));
+        run.DeliveryTemplateId = null;
+        Assert.DoesNotContain("assets/delivery.json", DesignArtifactPromptBuilder.BuildRemoteEnvelope(run));
+    }
+
+    [Fact]
     public void CatalogHasAnIllustratedExampleForEverySection()
     {
         Assert.NotEmpty(InformationDeliveryTemplates.All);
