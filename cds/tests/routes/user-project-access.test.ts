@@ -233,6 +233,9 @@ describe('human project grants through the production server', () => {
     const id = 'preview-demo';
     const at = new Date().toISOString();
     state.addProject({ id, slug: id, name: '演示项目', kind: 'git', createdAt: at, updatedAt: at });
+    const designId = 'DSN-preview-navigation';
+    const endpoint = `/api/projects/${id}/design`;
+    const detail = `${endpoint}?view=content&designId=${designId}&version=1`;
     for (const previewMode of ['0', '1']) {
       vi.stubEnv('CDS_PREVIEW_INSTANCE', previewMode);
       expect((await call('GET', '/api/projects')).body.workspaceDemoProjectId).toBeUndefined();
@@ -241,10 +244,37 @@ describe('human project grants through the production server', () => {
       expect(planning.status).toBe(200);
       expect(planning.body).toMatchObject({ projectId: id, decisions: [] });
       expect(planning.body.permissions).toContain('write');
-      expect(design).toMatchObject({ status: 200, body: { projectId: id, designs: [], permissions: { write: true } } });
+      expect(design).toMatchObject({ status: 200, body: { projectId: id, permissions: { write: true } } });
+      expect(design.body.designs.map((row: { id: string }) => row.id)).toEqual(previewMode === '1' ? [designId] : []);
+      expect((await call('GET', detail)).status).toBe(previewMode === '1' ? 200 : 404);
+      expect((await call('GET', detail, member)).status).toBe(404);
+      expect((await call('GET', endpoint + '?view=summary', member)).status).toBe(404);
       expect((await call('GET', `/api/projects/${id}/planning`, member)).status).toBe(404);
       expect((await call('GET', `/api/projects/${id}/design`, member)).status).toBe(404);
     }
+    expect((await grant([id, 'project-a'])).status).toBe(200);
+    const picker = await call('GET', '/api/projects?view=workspace-picker', member);
+    expect(picker.body.workspaceDemoProjectId).toBeUndefined();
+    expect(picker.body.projects.map((row: { id: string }) => row.id).sort()).toEqual([id, 'project-a']);
+    const library = await call('GET', endpoint + '?view=summary', member);
+    expect(library.body).toMatchObject({ permissions: { write: true }, designs: [{ id: designId }] });
+    const example = await call('GET', detail, member);
+    expect(example).toMatchObject({ status: 200, body: {
+      permissions: { actorId: library.body.permissions.actorId, write: false, review: false, sign: false, steward: false },
+      designs: [{ id: designId, runs: [] }],
+    } });
+    expect(example.body.viewer).toBeUndefined();
+    expect(example.body.designs[0].readOnlyDemo).toBe(true);
+    expect((await call('GET', detail.replace('&version=1', ''), member)).body).toEqual(example.body);
+    expect((await call('GET', endpoint + '?designId=' + designId, member)).body).toEqual(example.body);
+    expect(example.body.designs[0].recordTopics).toHaveLength(3);
+    expect((await call('GET', detail.replace('version=1', 'version=2'), member)).status).toBe(404);
+    expect((await call('GET', detail + '&fromVersion=1', member)).status).toBe(404);
+    expect((await call('GET', detail.replace(id, 'project-a'), member)).status).toBe(404);
+    expect((await call('POST', endpoint + '/viewed', member, { kind: 'design', designId, version: 1 })).status).toBe(404);
+    state.getProject(id)!.mirror = { source: 'parent-cds', capturedAt: at };
+    expect((await call('GET', endpoint + '?view=summary', member)).status).toBe(404);
+    expect((await call('GET', detail, member)).status).toBe(404);
   });
 
   it('returns only public preview inputs to members, preserving the owner config', async () => {

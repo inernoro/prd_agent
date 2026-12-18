@@ -1,3 +1,4 @@
+import { assignedFeedback } from '../../../../src/shared/design-continuation';
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { marked, type Tokens } from 'marked';
 import { useLocation, useSearchParams } from 'react-router-dom';
@@ -14,7 +15,7 @@ import { ReadableNotes } from './DesignMarkdown';
 import { ActorTag, actorNames, actorOf } from './DesignActorTag';
 import { DesignFeedbackHandover, DesignFeedbackTurnHistory } from './DesignFeedbackHandover';
 import { designArtifact, designDate, designFeedbackAwaitsViewer, designPath, designPublisherLabel, designSourceNames, slotNames, type DesignCommand } from './design-ui';
-import { DesignMessageForm, handoverOf, plainCheck, stageGlyph, stageNames, type Handover } from './DesignConversation';
+import { DesignMessageForm, plainCheck, stageGlyph, stageNames, type Handover } from './DesignConversation';
 
 const fileNames: Record<DesignDeliveryFile['kind'], string> = {
   manifest: '稿件清单', guide: '交付说明', rationale: '设计思路', document: '设计与开发文档', framework: '框架材料',
@@ -120,13 +121,14 @@ function FeedbackList({ rows, selected, onSelect, onCreate, entry, permissions }
   onSelect: (id: string) => void; onCreate: () => void; entry: DesignEntry; permissions: Permissions;
 }) {
   const now = useNowTick(rows.some(row => row.status !== 'closed'), 30_000);
-  const items = rows.map(row => ({ row, hand: handoverOf(row, now) })).sort((a, b) =>
+  const items = rows.map(row => ({ row, hand: assignedFeedback(entry, row, now) })).sort((a, b) =>
     Number(Boolean(b.hand.clock?.overdue)) - Number(Boolean(a.hand.clock?.overdue))
     || (b.hand.stalledDays - a.hand.stalledDays) || lastActivity(b.row).localeCompare(lastActivity(a.row)));
   const mine = (hand: Handover) => Boolean(hand.holder && hand.holder.id === permissions.actorId);
   const groups = [
     { key: 'mine', label: '轮到你', rows: items.filter(item => item.hand.stage !== 'done' && mine(item.hand)) },
-    { key: 'others', label: '轮到别人', rows: items.filter(item => item.hand.stage !== 'done' && !mine(item.hand)) },
+    { key: 'others', label: '轮到别人', rows: items.filter(item => item.hand.stage !== 'done' && item.hand.holder && !mine(item.hand)) },
+    { key: 'unassigned', label: '待分配', rows: items.filter(item => item.hand.stage !== 'done' && !item.hand.holder) },
   ].filter(group => group.rows.length);
   const done = items.filter(item => item.hand.stage === 'done');
   const item = ({ row, hand }: { row: DesignFeedback; hand: Handover }) => {
@@ -256,7 +258,7 @@ function FeedbackDetail({ row, entry, version, permissions, busy, command, openS
   const hiddenRange = hidden ? [versionAt(history[0].at), versionAt(history[hidden - 1].at)] : [];
   const people = [...new Map([row.author, ...history.map(item => item.author)].map(author => [author.id, author])).values()];
   const figures = figuresOf(row, entry);
-  const hand = handoverOf(row);
+  const hand = assignedFeedback(entry, row);
   const { parts, legacy, supplemented } = feedbackSummary(row);
   const hasBasis = Boolean(row.evidence.length || figures.length || parts.basis);
   const keepResolution = hand.stage === 'done' && !figures.length;
@@ -280,8 +282,8 @@ function FeedbackDetail({ row, entry, version, permissions, busy, command, openS
     <button type="button" className="ep-link dw-dl-back" onClick={onBack}><ArrowLeft />全部反馈</button>
     <header className="dw-dl-detail-head">
       <h3 id={`fb-title-${row.id}`} tabIndex={-1}>{row.title}</h3>
-      <p><span className="dw-fl-stage" data-stage={hand.stage}>{stageNames[hand.stage]}</span>
-        <span>{feedbackNames[row.category]}</span><span className="dw-fl-by"><ActorTag author={row.author} /> · {designDate(row.createdAt)} 提出</span>
+      <p><span className="dw-fl-stage" data-stage={hand.stage}>本条反馈 · {stageNames[hand.stage]}</span>
+        <span>{feedbackNames[row.category]}</span><span className="dw-fl-by"><ActorTag author={row.author} /><time dateTime={row.createdAt}>{designDate(row.createdAt)} 提出</time></span>
         <span>{history.length} 条往来 · {people.length} 方参与{figures.length ? ` · ${figures.length} 张图` : ''}</span>
         <button className="ep-link" type="button" onClick={() => openVersion(row.version)}>V{row.version} 资料</button>
         {row.screenId && <button id={`delivery-feedback-${row.id}`} className="ep-link" type="button"

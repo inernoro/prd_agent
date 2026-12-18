@@ -5939,6 +5939,7 @@ def main():
             design_ctx = _design_bridge.resolve_task_context(
                 cds_runner,
                 task_id=a.task_id,
+                expected_project=_cds_resolve_project(cfg) or "",
                 design_id=a.design,
                 run_id=a.run,
                 expected_commit=(a.commit or "").strip(),

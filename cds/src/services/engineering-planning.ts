@@ -147,6 +147,12 @@ export class EngineeringPlanningService {
   /** Fold a cold scan into an unpublished state. Never cache an interrupted cursor. */
   private async restore(projectId: string, through?: number): Promise<PlanningState> {
     const retainEvidenceBytes = !this.store.readAsset;
+    if (this.store.scanPlanning) {
+      const state = draft(empty());
+      state.pullRequests = await this.store.scanPlanning(projectId, through,
+        commit => applyOne(state, commit, projectId, retainEvidenceBytes));
+      return state;
+    }
     if (!this.store.forEachRevision) {
       const commits = await this.store.read(projectId, 0);
       return apply(empty(), through === undefined ? commits : commits.filter(c => c.revision <= through), projectId, retainEvidenceBytes);
@@ -402,12 +408,12 @@ export class EngineeringPlanningService {
     throw new Error('文件锚点巡检遇到并发更新，下次巡检将重试');
   }
 
-  async sweepDuplicatePairs(projectId: string, through = this.now()): Promise<void> {
+  async sweepDuplicatePairs(projectId: string, through = this.now(), signal?: AbortSignal): Promise<void> {
     let baseline: PlanningState | undefined;
     let retries = 0;
     while (retries < 10) {
       const state = await this.load(projectId);
-      if (state.debts.size === 0) return;
+      if (signal?.aborted || state.debts.size === 0) return;
       if (state.duplicateBaselineRevision === undefined) {
         if (await this.publish(state, { projectId, revision: state.revision + 1, duplicateBaselineRevision: state.revision,
           debts: [], decisions: [], plans: [], proposals: [], events: [] })) return;
@@ -415,18 +421,19 @@ export class EngineeringPlanningService {
         continue;
       }
       baseline ??= await this.load(projectId, state.duplicateBaselineRevision);
+      const baselineDebts = baseline.debts;
       const at = this.now();
       const until = through.getTime() < at.getTime() ? through.toISOString() : at.toISOString();
       const mutation = new PlanningMutation(state, projectId, planningSweepActor, at.toISOString());
       const live = [...state.debts.values()].filter(debt => debt.updatedAt <= until);
-      for (const [left, right] of checkupDuplicatePairs(live)) {
+      await checkupDuplicatePairs(live, (left, right) => {
         const pair = planningDuplicateKey(left.id, right.id);
-        if (state.reportedDuplicatePairs?.has(pair) || duplicatePresentAtBaseline(baseline.debts.get(left.id), baseline.debts.get(right.id))) continue;
+        if (state.reportedDuplicatePairs?.has(pair) || duplicatePresentAtBaseline(baselineDebts.get(left.id), baselineDebts.get(right.id))) return;
         mutation.recordDuplicatePair(left, right);
         // Keep each atomic revision within the storage document budget.
-        if ((mutation.changes.reportedDuplicatePairs?.length ?? 0) === 100) break;
-      }
-      if (!mutation.changes.events.length) return;
+        if ((mutation.changes.reportedDuplicatePairs?.length ?? 0) === 100) return false;
+      }, signal);
+      if (signal?.aborted || !mutation.changes.events.length) return;
       if (await this.publish(state, { projectId, revision: state.revision + 1, ...mutation.changes })) retries = 0;
       else retries++;
     }
@@ -612,7 +619,7 @@ export class EngineeringPlanningService {
     if (branch && branch !== 'none' && !state.decisions.has(branch)) rejectPlanning(404, 'not_found', '此项目没有这条决策');
     const terms = q ? q.split(/\s+/u) : [];
     const scoped = [...state.debts.values()].filter(debt => matchesBranch(debt.decisionId, branch));
-    const duplicates = duplicateDebtIds(state);
+    const duplicates = await duplicateDebtIds(state);
     const matching = scoped.filter(debt => {
       if (tag && !(debt.tags?.length
         ? debt.tags.some(value => value === tag || (!exactTag && value.startsWith(`${tag}/`))) : tag === '未分类')) return false;

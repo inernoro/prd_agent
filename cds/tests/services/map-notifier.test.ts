@@ -131,12 +131,12 @@ describe('通知载荷', () => {
     expect(p.source).toBe('uptime-alert');   // 必须与 MAP SourceCatalog 登记的一致
     expect(p.section).toBe('admin');
     expect(p.level).toBe('warning');
-    expect(p.title).toContain('检查异常');
+    expect(p.title).toContain('检查未通过');
     expect(p.message).toContain('影响范围尚未确认');
     expect(p.message).toContain('查看监控详情');
-    expect(p.title).toBe('LLM Gateway serving · 监控检查异常，原因未明 · 环境待确认 系统待确认');
+    expect(p.title).toBe('LLM Gateway serving · 监控检查未通过，请核对记录 · 环境待确认 系统待确认');
     expect(p.message).not.toContain('下一步');   // 症状 + 下一步，不是只报个错
-    expect(p.title).toContain('原因未明');
+    expect(p.title).toContain('请核对记录');
   });
 
   it('恢复是 info 级，不带下一步', () => {

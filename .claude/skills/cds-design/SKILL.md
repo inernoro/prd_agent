@@ -5,6 +5,11 @@ description: CDS 设计（精准技能）。用户说「/cds-design」、「新�
 
 # CDS 设计（`/cds-design`）
 
+只收到 CDS 的 `/design?project=…&design=DSN-…` 稿件链接时，从仓库根目录运行 `node <技能根>/cds/scripts/design/resume.mjs '<完整稿件链接>'`。先读服务端的角色、目标、最近反馈与证据，说明下一步由谁做。链接本身只授权读取。读不到就报告缺口，历史文件不能当成当前交接。
+
+涉及设计记录的提议、交图、复验和接手时，先查 [结构化记录](../cds/reference/design-record.md)。沿用同一工作区身份，用 `design records` 核对服务端回执，按当前角色提交事实。对可验收的提议或回复用 itemIds 指定本目标下实际涉及的检查项，按话题回读 trace 中的责任角色和结果。已有讨论由设计方用 source 引用原话，未关联时不推断已纳入。
+
+
 > `/cds` 是范围技能：按 CDS 左侧菜单把一句话分到各个技能。设计相关的话都交到这里，本技能就是设计流程本身，不再跳转。
 > 详细规则在核心技能的 `cds/reference/design-loop.md`（设计闭环）和 `cds/reference/design-intake.md`（接入与出稿）。两个技能装在同一个技能目录下。
 
@@ -61,15 +66,13 @@ description: CDS 设计（精准技能）。用户说「/cds-design」、「新�
 
 ## 四、交给实现方
 
-在稿件「交付」右上角复制实现提示词，交给实现智能体。实现方使用 [`cds-build`](../cds-build/SKILL.md) 回读固定目标并接手，实施反馈和验收记录留在原稿。
+设计负责人先读上轮的实施修正，保留已验证的业务行为和现行导航。完成交接检查并核对目标后，直接在原线程以控制权交给实现智能体。没有执行器时可在稿件「交付」右上角复制实现提示词。实现方使用 [`cds-build`](../cds-build/SKILL.md) 回读固定目标并接手，实施反馈和验收记录留在原稿。
 
 ## 无人值守：用户不传话
 
 用户说「你们自己去取」「定时去拿」「睡一觉起来做完」时，按 [无人值守接棒](../cds/reference/design-intake.md#无人值守接棒) 循环：
 
-1. `node <技能根>/cds/scripts/design/watch.mjs check --design <稿件> --side design --feedback <实施线程>`。
-2. `act`：`claim --expect <预计时长>`，按这一手的内容做（独立复验、改稿续版、回复），每完成一步 `beat`；回复的最后一行写下一手；`release --next <下一手>`。
-3. `wait`、`busy`：20–30 分钟后再查。`human`、`stop`：写摘要给用户，停止循环。
+已正式指派时，按[从稿件链接接续](../cds/reference/design-intake.md#从稿件链接接续)执行 `watch.mjs pickup --side design`，在原反馈写明本轮结果后用 `watch.mjs pass --side design` 交回并核对接收状态。等待中的会话继续监听，未收到时不报开工。老稿件还没有控制权记录时先用 `watch.mjs check` 核对意图与身份。只有项目负责人专属的决策或签收才进入用户待办。
 
 续版照常走门禁、发布、交接检查和登记，只是不等用户转述。
 

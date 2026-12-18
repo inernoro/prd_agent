@@ -1750,6 +1750,12 @@ app.MapGet("/health/assets/ready", AssetStorageReadiness);
 // 始终回 200：回 503 会让 CDS 先撞上状态码规则，错误退化成「HTTP 503 不在期望范围」，
 // 而不是「observedValue=3，期望 eq 0」——后者才排得动障。
 app.MapGet("/api/healthz/deep", DeepHealth).AllowAnonymous();
+// 逐笔交付只向已配置的预览采集器开放，不附加到公开健康检查。
+PrdAgent.Api.Services.ImageDeliveryMonitor.Create(
+    PrdAgent.Core.Models.DeploymentScope.CurrentDurable,
+    PrdAgent.Core.Models.DeploymentScope.Current,
+    Environment.GetEnvironmentVariable("MAP_MONITOR_PREVIEW_TOKEN"),
+    Environment.GetEnvironmentVariable("MAP_MONITOR_PREVIEW_UNTIL"))?.Map(app);
 app.MapGet("/api/v", VersionInfo);
 app.MapGet("/api/version", VersionInfo);
 

@@ -38,6 +38,7 @@ import { ARTIFACT_STALL_COMPONENT_ID } from './artifact-verification-stall.js';
 import fs from 'node:fs';
 import { setImmediate as yieldToLoop } from 'node:timers/promises';
 import { createHash } from 'node:crypto';
+import { isPreviewInstance } from './preview-instance.js';
 import { isSelfCheckEndpoint, SELF_PROJECT_ID } from './self-monitoring-bootstrap.js';
 import http from 'node:http';
 import path from 'node:path';
@@ -1029,7 +1030,7 @@ export interface UptimeTargetSummary {
   /** 自定义监控的定义 id（source=custom 时有），前端据此编辑 / 暂停 / 删除 */
   monitorId?: string;
   /** 结构化检查语义；仅摘要展示，不包含地址凭据或请求头。 */
-  healthCheck?: { componentId: string; field: string; op: string; value: string };
+  healthCheck?: { guidance?: import('../shared/monitor-result.js').MonitorGuidance; componentId: string; field: string; op: string; value: string };
   /** 自定义监控的标签 */
   tags?: string[];
   /** 这条业务是否出现在项目的公开面板上（第一屏那行「N 条业务对外」靠它数） */
@@ -1709,7 +1710,7 @@ export class UptimeMonitorService {
       const id = `${legacy ? 'self' : 'health'}-collection-${createHash('sha256').update(legacy ? first.url! : key).digest('hex').slice(0, 16)}`;
       const targetId = `monitor@${id}`;
       members.forEach(t => { t.collectionTargetId = targetId; });
-      const environment = resolveMonitorEnvironment({ source: 'custom', declared: first.monitor?.environment,
+      const environment = isSelfMetric(first) && isPreviewInstance() ? 'preview' : resolveMonitorEnvironment({ source: 'custom', declared: first.monitor?.environment,
         boundBranchId: first.monitor?.boundBranchId, previewBranchId: first.monitor?.previewBranchId });
       targets.push({ ...first, id: targetId, profileId: id, monitor: undefined, collection: true,
         collectionTargetId: undefined, collectionMembers: members.filter(t => t.active).map(t => ({ id: t.id, name: t.name })),
@@ -2348,7 +2349,10 @@ export class UptimeMonitorService {
     const monitor = source === 'custom'
       ? (this.deps.state.getUptimeMonitors?.() || []).find((m) => m.id === record.profileId)
       : undefined;
-    const environment = record.collectionEnvironment ?? resolveMonitorEnvironment({
+    // 仅本实例的自检使用部署事实。预览控制台仍可观察其他环境的目标。
+    const previewSelf = record.projectId === SELF_PROJECT_ID && monitor?.kind === 'health-json'
+      && isSelfCheckEndpoint(monitor.url || '') && isPreviewInstance();
+    const environment = previewSelf ? 'preview' : record.collectionEnvironment ?? resolveMonitorEnvironment({
       source,
       declared: monitor?.environment,
       // 写入时盖的戳优先；没有戳就当场反查一次（存量监控是在这个字段出现之前
@@ -2378,7 +2382,7 @@ export class UptimeMonitorService {
       enabled: monitor ? monitor.enabled : true,
       publicVisible: Boolean(monitor?.publicVisible),
       ...(monitor?.kind === 'health-json' && monitor.healthComponentId ? {
-        healthCheck: { componentId: monitor.healthComponentId, field: monitor.healthField || 'observedValue', op: monitor.healthOp || 'eq', value: monitor.healthValue || '' },
+        healthCheck: { ...(monitor.healthGuidance ? { guidance: monitor.healthGuidance } : {}), componentId: monitor.healthComponentId, field: monitor.healthField || 'observedValue', op: monitor.healthOp || 'eq', value: monitor.healthValue || '' },
       } : {}),
       // 归属跟着定义走，不另存一份：定义改了（比如管理员接管），面板下一轮就跟上。
       ...(monitor

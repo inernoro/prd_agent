@@ -1,6 +1,7 @@
 import type { CdsState } from '../../src/types.js';
 import { MongoSplitStateBackingStore } from '../../src/infra/state-store/mongo-split-store.js';
 import { RealMongoSplitHandle } from '../../src/infra/state-store/mongo-split-handle.js';
+import { MongoEngineeringPlanningStore, type EngineeringPlanningCommit } from '../../src/services/engineering-planning-store.js';
 import { randomUUID } from 'node:crypto';
 import { MongoClient } from 'mongodb';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -26,6 +27,45 @@ describe.skipIf(!uri)('读写记录存进真实 MongoDB', () => {
     await store?.close();
     await client?.db(database).dropDatabase();
     await client?.close();
+  });
+
+  it('restores the latest PRs at the requested revision using the Mongo projection without reading asset bytes', async () => {
+    const planning = new MongoEngineeringPlanningStore(uri!, database);
+    const projectId = 'planning-history';
+    const repository = 'owner/project';
+    const at = new Date(0).toISOString();
+    const snapshot = (number: number, version: number) => ({
+      number, repository, title: 'PR ' + number, url: 'https://github.com/' + repository + '/pull/' + number,
+      state: 'open' as const, headSha: 'a'.repeat(40), headBranch: 'feature', author: 'user', openedAt: at, updatedAt: at,
+      observation: { action: 'opened' }, decisionRefs: [], debtRefs: [],
+      checks: { test: { id: version, action: 'completed', state: 'pass' as const } },
+    });
+    try {
+      const commits: EngineeringPlanningCommit[] = Array.from({ length: 304 }, (_, i) => ({
+        projectId, revision: i + 1, debts: [], decisions: [], plans: [], proposals: [], events: [],
+        pullRequests: [snapshot(i % 150 + 1, i + 1)],
+      }));
+      commits[0].assets = [{ id: 'one', mime: 'image/png', base64: 'AQ==' }];
+      commits[1].duplicateBaselineRevision = 1;
+      commits[1].reportedDuplicatePairs = ['pair'];
+      commits[2].request = { key: 'internal:3', internal: true };
+      commits[300].pullRequests!.push(snapshot(2, 301));
+      await client.db(database).collection('cds_engineering_planning_commits').insertMany([
+        ...commits, { ...commits[0], projectId: 'other' },
+      ]);
+      const seen: EngineeringPlanningCommit[] = [];
+      const earlier = await planning.scanPlanning(projectId, 301, row => seen.push(row));
+      expect(seen).toHaveLength(301);
+      expect(seen[0].assets).toEqual([{ id: 'one', mime: 'image/png' }]);
+      expect(seen[1]).toMatchObject({ duplicateBaselineRevision: 1, reportedDuplicatePairs: ['pair'] });
+      expect(seen[2].request).toEqual(commits[2].request);
+      expect(seen.every((row, i) => row.revision === i + 1 && row.projectId === projectId && !row.pullRequests)).toBe(true);
+      expect([...earlier.values()]).toEqual(Array.from({ length: 150 }, (_, i) => snapshot(i + 1, i < 2 ? 301 : 151 + i)));
+      const latest = await planning.scanPlanning(projectId, undefined, () => {});
+      expect(latest.get(repository + '#2')).toEqual(snapshot(2, 302));
+      expect((await planning.read(projectId, 301)).map(row => row.revision)).toEqual([302, 303, 304]);
+      expect(await planning.readAsset(projectId, 1, 'one')).toEqual(commits[0].assets[0]);
+    } finally { await planning.close(); }
   });
 
   it('restores a pressured release window from split storage after a real connection change', async () => {

@@ -76,6 +76,10 @@ export function createDesignWorkspaceRouter(deps: {
 
   router.get(route, authorized, handle(async (req, res, projectId, actor) => {
     const { view, designId: id, version, fromVersion } = req.query;
+    if (view === 'records' && version === undefined && fromVersion === undefined) {
+      return res.json(await deps.service.records(projectId, actor, designId(id, '稿件编号'),
+        req.query.topic === undefined ? undefined : designId(req.query.topic, '事件')));
+    }
     if (view === 'control' && version === undefined && fromVersion === undefined) {
       return res.json(await deps.service.controls(projectId, actor, id === undefined ? undefined : designId(id, '稿件编号')));
     }
@@ -194,7 +198,7 @@ export function createDesignWorkspaceRouter(deps: {
       const info = await boardService.upsertFrame(projectId, actor, req.params.boardId, req.body);
       res.status(info.reused ? 200 : 201).json(info);
     }));
-  router.post(`${route}/boards/:boardId/frames/:frameId/decide`, authorized, express.json({ limit: '16kb' }),
+  router.post(`${route}/boards/:boardId/frames/:frameId/decide`, authorized, express.json({ limit: '400kb' }),
     handle(async (req, res, projectId, actor) => {
       const info = await boardService.decideFrame(projectId, actor, req.params.boardId, req.params.frameId, req.body);
       res.status(info.reused ? 200 : 201).json(info);
@@ -224,6 +228,14 @@ export function createDesignWorkspaceRouter(deps: {
       res.status(rpc.status).json(rpc.body);
     }));
   router.get(`${route}/boards/:boardId/export`, authorized, handle(async (req, res, projectId, actor) => {
+    if (req.query.handoff !== undefined) {
+      const rev = typeof req.query.handoff === 'string' && /^[1-9][0-9]*$/.test(req.query.handoff) ? Number(req.query.handoff) : 0;
+      const snapshot = await boardService.handoffSnapshot(projectId, actor, req.params.boardId, rev);
+      res.setHeader('Cache-Control', 'private, no-store');
+      res.json({ projectId, boardId: snapshot.boardId, format: 'handoff',
+        filename: snapshot.boardId + '-R' + rev + '.json', mime: 'application/json', content: JSON.stringify(snapshot, null, 2) });
+      return;
+    }
     const rawFmt = typeof req.query.format === 'string' ? req.query.format.trim().toLowerCase() : 'dc-html';
     const validFormats = new Set<DesignBoardExportFormat>(['dc-html', 'canvas', 'tokens', 'zip', 'png', 'pdf']);
     const format = validFormats.has(rawFmt as DesignBoardExportFormat) ? (rawFmt as DesignBoardExportFormat) : undefined;

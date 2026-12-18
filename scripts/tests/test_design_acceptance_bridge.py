@@ -119,6 +119,27 @@ def assert_unit_mark(test_case: unittest.TestCase, mark: dict[str, float]) -> No
 
 
 class MarksAndPayloadTests(unittest.TestCase):
+    def test_preflight_reads_one_source_before_claim(self):
+        task = dict(id="task", projectId="p1", designId="DSN-1", commit="1" * 40, version=4)
+        run = dict(id="run", taskId="task", version=4, commit=task["commit"])
+
+        def runner(args):
+            if args[0:2] == ["acceptance", "get"]:
+                return {"task": task}
+            self.assertEqual(args[0:2], ["design", "result"])
+            return {"run": run}
+
+        for key, value in [("task_id", "other"), ("expected_project", "p2"), ("design_id", "DSN-2"),
+                           ("run_id", "another"), ("expected_commit", "2" * 40)]:
+            options = dict(task_id="task", expected_project="p1", design_id="DSN-1", run_id="run")
+            options[key] = value
+            with self.subTest(key=key), self.assertRaises(bridge.DesignAcceptanceError):
+                bridge.resolve_task_context(runner, **options)
+        self.assertEqual(bridge.resolve_task_context(runner, task_id="task", run_id="run", claim=False)["taskId"], "task")
+        run["version"] = 3
+        with self.assertRaises(bridge.DesignAcceptanceError):
+            bridge.resolve_task_context(runner, design_id="DSN-1", run_id="run")
+
     def test_normalize_mark_box_boundaries_and_overflow_clipping(self):
         vp = {"width": 1440, "height": 900}
         m = bridge.normalize_mark_box({"x": 144, "y": 90, "w": 288, "h": 180}, vp)

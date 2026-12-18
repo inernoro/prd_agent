@@ -60,7 +60,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, Optional
 
-VERSION = "0.27.4"  # ← bundled cli 变更时 bump；服务端自动读这一行
+VERSION = "0.27.6"  # ← bundled cli 变更时 bump；服务端自动读这一行
 
 CDS_SKILLS = ("cds", "cds-design", "cds-build", "cds-project-scan", "cds-deploy-pipeline", "cds-release", "preview-url")
 
@@ -5274,6 +5274,35 @@ def cmd_design_workspace(args: argparse.Namespace) -> None:
             die("CDS 返回的交接记录无效")
         ok(result)
 
+    if action == "records":
+        query = {"view": "records", "designId": args.id}
+        if args.topic:
+            query["topic"] = args.topic
+        result = request("GET", "?" + urllib.parse.urlencode(query))
+        if result.get("designId") != args.id or not isinstance(result.get("topics"), list):
+            die("请核对稿件编号与 CDS 记录接口版本")
+        ok(result)
+
+    if action == "record-append":
+        fact = read_input(args.file)
+        if not isinstance(fact, dict) or not isinstance(fact.get("request"), str) or not fact["request"].strip():
+            die("请在记录文件中填写固定的请求编号 request")
+        if any(key in fact for key in ("trace", "owner", "result", "status")):
+            die("请只提交事实和验收项，责任与判定由 CDS 提供")
+        if "itemIds" in fact:
+            items = fact["itemIds"]
+            if (fact.get("kind") not in ("提议", "回复") or not isinstance(items, list) or not items
+                    or not all(isinstance(item, str) and item.strip() == item and item for item in items)
+                    or len(set(items)) != len(items)):
+                die("请在提议或回复中使用不重复的验收项编号列表")
+        command = {"type": "record.append", "designId": args.id, "requestId": fact["request"], "fact": fact}
+        receipt = request("POST", "/feedback", command, retry_id=fact["request"])
+        result = receipt.get("result") or {}
+        if (result.get("type") != "record.append" or result.get("designId") != args.id
+                or result.get("version") != fact.get("version") or not result.get("id")):
+            die("CDS 返回的记录回执与稿件或版本不符")
+        ok(receipt)
+
     if action in ("feedback-create", "feedback-reply", "feedback-resolve", "feedback-stage"):
         action_type = action.replace("-", ".", 1)
         command = {"type": action_type, "designId": args.id, "body": args.body}
@@ -6172,11 +6201,26 @@ def cmd_design_board(args: argparse.Namespace) -> None:
         board_id = urllib.parse.quote(args.id.strip().upper(), safe="")
         fmt = getattr(args, "format", "dc-html") if sub_action == "export" else "dc-html"
         query = {"format": fmt}
+        handoff = getattr(args, "handoff", None)
+        if handoff is not None:
+            if handoff < 1 or getattr(args, "frame", None):
+                die("请单独指定正整数 --handoff，快照自带选中的画框")
+            query = {"handoff": str(handoff)}
         if getattr(args, "frame", None):
             query["frame"] = args.frame.strip()
         if getattr(args, "bg", None):
             query["bg"] = args.bg.strip()
         res = board_request("GET", f"/{board_id}/export?" + urllib.parse.urlencode(query))
+        if handoff is not None:
+            try:
+                snapshot = json.loads(res.get("content", ""))
+            except (ValueError, TypeError):
+                snapshot = None
+            if (res.get("format") != "handoff" or not isinstance(snapshot, dict)
+                    or snapshot.get("revision") != handoff or snapshot.get("boardId") != args.id.strip().upper()
+                    or not isinstance(snapshot.get("frame"), dict)):
+                die("未读到指定的画框快照。请核对版本和 CDS 服务端，不能用当前画框代替。")
+            res["filename"] = f"{board_id}-R{handoff}.json"
         out_path = getattr(args, "out", None)
         if out_path:
             dest = Path(out_path)
@@ -6323,6 +6367,8 @@ def _register_design_parser(sub: Any) -> None:
             b_parser.add_argument("--expires-hours", type=int, default=168, help="免登录只读分享有效小时数（默认 168=7天）")
             b_parser.add_argument("--label", help="分享用途备注")
             b_parser.add_argument("--revoke", help="要吊销的分享编号 BSH-XXXX")
+        if b_action == "pull":
+            b_parser.add_argument("--handoff", type=int, help="按正式需求中的快照序号拉取当时的源码、便签和完整微调 JSON")
         if b_action in ("pull", "export"):
             b_parser.add_argument("--frame", help="可选指定拉取单张画框的代号或 ID（如 1b）")
             b_parser.add_argument("--out", help="输出文件路径或目录")
@@ -6331,7 +6377,7 @@ def _register_design_parser(sub: Any) -> None:
             b_parser.add_argument("--bg", choices=("dots", "solid"), default="dots", help="PNG 导出背景")
 
     framework = sub.add_parser("framework", help="项目设计框架").add_subparsers(dest="design_action", required=True)
-    for routes, actions in ((design, ("intake", "delivery", "handoff", "brief-reply", "brief-claim", "brief-release", "feedback", "inbox", "feedback-assignees", "feedback-create", "feedback-reply", "feedback-stage", "feedback-resolve", "attach-evidence", "publish", "list", "reviewers", "request-review", "comments", "diff", "accept", "record", "visual", "capture", "recheck", "flow", "smoke", "coverage", "regress", "known-create", "result", "freeze", "unfreeze", "start-upgrade", "switch-upgrade", "cancel-upgrade", "bind", "sign", "scaffold", "extract", "enable-method", "disable-method", "answer", "judge", "return-question", "reask", "versus", "question", "turn-start", "turn-finish", "turn-assign", "control", "control-accept", "control-beat", "control-extend", "control-give", "control-finish", "control-reclaim")),
+    for routes, actions in ((design, ("records", "record-append", "intake", "delivery", "handoff", "brief-reply", "brief-claim", "brief-release", "feedback", "inbox", "feedback-assignees", "feedback-create", "feedback-reply", "feedback-stage", "feedback-resolve", "attach-evidence", "publish", "list", "reviewers", "request-review", "comments", "diff", "accept", "record", "visual", "capture", "recheck", "flow", "smoke", "coverage", "regress", "known-create", "result", "freeze", "unfreeze", "start-upgrade", "switch-upgrade", "cancel-upgrade", "bind", "sign", "scaffold", "extract", "enable-method", "disable-method", "answer", "judge", "return-question", "reask", "versus", "question", "turn-start", "turn-finish", "turn-assign", "control", "control-accept", "control-beat", "control-extend", "control-give", "control-finish", "control-reclaim")),
                             (framework, ("show", "list", "publish", "import"))):
         for action in actions:
             parser = routes.add_parser(action, help="发布项目框架版本" if action == "publish" and routes is framework else None)
@@ -6357,6 +6403,10 @@ def _register_design_parser(sub: Any) -> None:
                     parser.add_argument("--note", required=action != "control-finish", help="要对方做什么、做完了什么，或收回原因")
             if action in ("publish", "request-review", "accept", "record", "visual", "capture", "recheck", "flow", "smoke", "coverage", "regress", "known-create", "freeze", "unfreeze", "start-upgrade", "switch-upgrade", "cancel-upgrade", "bind", "sign", "extract", "import"):
                 parser.add_argument("--request-id")
+            if action == "records":
+                parser.add_argument("--topic", help="只读指定事件及其直接关联")
+            if action == "record-append":
+                parser.add_argument("--file", required=True, help="事实与直接引用的 JSON 文件。提议和回复可用 itemIds 关联本目标的验收项，责任与结果由 CDS 回读")
             if action in ("handoff", "delivery"):
                 parser.add_argument("--version", required=True, type=int, help="已发布的稿件版本")
             if action == "delivery":
@@ -15177,7 +15227,7 @@ def main(argv: list[str] | None = None) -> None:
             parser.error("--workspace-credential 使用当前工作区绑定，不能同时指定其他 --instance")
         if not ((func is cmd_setup_check and args.project is not None)
                 or (func is cmd_connect and args.design_access)
-                or (func is cmd_design_workspace and not args.as_user)):
+                or (func in (cmd_design_workspace, cmd_design_board) and not args.as_user)):
             parser.error("--workspace-credential 用于项目接入自检、设计接入或使用项目凭据的设计操作")
         previous = {key: os.environ.get(key) for key in _EXPLICIT_CREDENTIAL_ENV}
         args.workspace_binding = _bind_workspace_credential(args)
@@ -15185,7 +15235,7 @@ def main(argv: list[str] | None = None) -> None:
         if func is cmd_design_preview or (func is cmd_scan and args.signals_only):
             func(args)
             return
-        if func is cmd_design_workspace and args.host is not None:
+        if func in (cmd_design_workspace, cmd_design_board) and args.host is not None:
             parser.error("设计操作的 --host 须与 --workspace-credential 一起使用")
         _load_local_credentials()
         if args.cmd == "instance" and args.instance_cmd in ("sync", "recommend"):

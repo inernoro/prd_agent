@@ -5,6 +5,11 @@ description: 实现 CDS 中获准的设计稿。用户说「/cds-build 帮我实
 
 # 按 CDS 稿件实现
 
+只收到 CDS 的 `/design?project=…&design=DSN-…` 稿件链接时，从仓库根目录运行 `node <技能根>/cds/scripts/design/resume.mjs '<完整稿件链接>'`。先读服务端的角色、目标、最近反馈与证据，说明下一步由谁做。链接本身只授权读取。读不到就报告缺口，历史文件不能当成当前交接。
+
+涉及设计记录的提议、交图、复验和接手时，先查 [结构化记录](../cds/reference/design-record.md)。沿用同一工作区身份，用 `design records` 核对服务端回执，按当前角色提交事实。对可验收的提议或回复用 itemIds 指定本目标下实际涉及的检查项，按话题回读 trace 中的责任角色和结果。已有讨论由设计方用 source 引用原话，未关联时不推断已纳入。
+
+
 ## 1. 接入当前项目
 
 - 从输入提取稿件编号和可选版本。稿件链接用于定位既有 CDS 实例、项目和固定版，编号或项目冲突时先核对。只有编号时使用当前仓库已绑定的 CDS 项目。
@@ -41,8 +46,6 @@ description: 实现 CDS 中获准的设计稿。用户说「/cds-build 帮我实
 
 用户要求「自己去取」「定时去拿」「睡一觉起来做完」时，按 [无人值守接棒](../cds/reference/design-intake.md#无人值守接棒) 循环：
 
-1. `node <技能根>/cds/scripts/design/watch.mjs check --design <稿件> --side impl --feedback <实施线程>`。
-2. `act`：`claim --expect <预计时长>`（实现常超过 2 小时，按实际估，如 `3h`），按这一手的内容做（实现、部署、在新运行里取证、回复），每完成一步 `beat`；回复的最后一行写下一手（交给设计方复验写 `下一手：设计方`）；`release --next <下一手>`。
-3. `wait`、`busy`：20–30 分钟后再查。`human`、`stop`：写摘要给用户，停止循环。
+已正式指派时，按[从稿件链接接续](../cds/reference/design-intake.md#从稿件链接接续)执行 `watch.mjs pickup --side impl`，在原反馈写明本轮结果后用 `watch.mjs pass --side impl` 交回并核对接收状态。等待中的会话继续监听，未收到时不报开工。老稿件还没有控制权记录时先用 `watch.mjs check` 核对意图与身份。只有项目负责人专属的决策或签收才进入用户待办。
 
 用项目里自己的智能体身份回复，不借用户的账号，否则交接名单里找不到实现方。

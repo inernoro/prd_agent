@@ -7,7 +7,7 @@ import path from 'node:path';
 import type { Router } from 'express';
 import { assertUnscopedAdmin } from './unscoped-admin-guard.js';
 import { independentIncidentUrl } from './alarm-dispatch.js';
-import { notificationChannelSelected, renderAlarmMessage, type AlarmChannelConfig, type AlarmEvent, type MonitorNotificationSettings } from './alarm-route.js';
+import { notificationChannelSelected, renderPhoneMessage, type AlarmChannelConfig, type AlarmEvent, type MonitorNotificationSettings } from './alarm-route.js';
 
 interface Item { id: string; channelId: string; event: AlarmEvent; boardUrl?: string; at: number }
 interface RelayState { enabled: boolean; publicKey: string; channelIds: string[]; challenge: string; readyAt: number; queue: Item[] }
@@ -75,7 +75,7 @@ export class AlarmRelay {
       items: this.state.enabled ? this.state.queue.filter(i => this.unavailableReason(i, selected, notifications) === undefined).slice(0, 100).map(i => {
         const channel = selected.find(c => c.id === i.channelId);
         const url = channel ? independentIncidentUrl(channel, i.event, i.boardUrl) || i.boardUrl : i.boardUrl;
-        return { ...i, message: renderAlarmMessage(i.event, { boardUrl: url }) };
+        return { ...i, message: renderPhoneMessage(i.event, url, i.boardUrl) };
       }) : [] };
     const key = crypto.randomBytes(32), iv = crypto.randomBytes(12);
     const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);

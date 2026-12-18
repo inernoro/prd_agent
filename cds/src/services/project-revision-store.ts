@@ -17,7 +17,7 @@ export interface ProjectRevisionStore<T extends ProjectRevision> {
 
 const directoryKey = (projectId: string) => createHash('sha256').update(projectId).digest('hex');
 const revisionName = (revision: number) => String(revision).padStart(16, '0') + '.json';
-const PROJECT_REVISION_BATCH_SIZE = 32;
+export const PROJECT_REVISION_BATCH_SIZE = 32;
 
 export class FileProjectRevisionStore<T extends ProjectRevision> implements ProjectRevisionStore<T> {
   constructor(private readonly directory: string) {}
@@ -86,7 +86,7 @@ export class MongoProjectRevisionStore<T extends ProjectRevision> implements Pro
   private client?: MongoClient;
   constructor(private readonly uri: string, private readonly database: string, private readonly collectionName: string) {}
 
-  private collection() {
+  protected collection() {
     if (this.connection) return this.connection;
     const client = new MongoClient(this.uri, { serverSelectionTimeoutMS: 5000, maxPoolSize: 4, writeConcern: { w: 'majority' } });
     this.client = client;
