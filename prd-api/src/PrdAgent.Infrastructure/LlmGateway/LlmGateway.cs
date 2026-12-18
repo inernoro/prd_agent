@@ -4843,8 +4843,8 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
 
         var strict = IsStrictParameterPolicy(context);
         if (strict && UsesOpenAiProtocol(resolution) && requestBody["messages"] is JsonArray
-            && IsAstra(resolution.ActualModel) && IsRequestedJsonParameter(requestBody, "temperature")
-            && (!double.TryParse(requestBody["temperature"]?.ToJsonString(), System.Globalization.NumberStyles.Float,
+            && IsAstra(resolution.ActualModel) && requestBody["temperature"] is { } requestedTemperature
+            && (!double.TryParse(requestedTemperature.ToJsonString(), System.Globalization.NumberStyles.Float,
                 System.Globalization.CultureInfo.InvariantCulture, out var temperature) || temperature != 1))
         {
             parameter = "temperature";
