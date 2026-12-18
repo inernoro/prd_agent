@@ -552,12 +552,11 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
     // 回调闭包里的 state 是发起那一刻的旧值，永远看不到超时后的 true。
     directExposedAtRef.current = 0;
     // 到点转直链：此时才第一次向托管域名发文档请求（pending 期间一次都没发过）。
-    const fallbackTimer = window.setTimeout(() => {
+    const fallbackTimer = playerRequest ? undefined : window.setTimeout(() => {
       if (!alive) return;
-      if (playerRequest) { playerRequest.abort(); return; }
       directExposedAtRef.current = Date.now();
       setDirectFallbackFor(site.siteUrl);
-    }, playerRequest ? 65_000 : DIRECT_FALLBACK_TIMEOUT_MS);
+    }, DIRECT_FALLBACK_TIMEOUT_MS);
     getShareSiteContent(token, site.id, password || undefined, playerRequest?.signal, !!playerRequest)
       .then((res) => {
         if (!alive) return;

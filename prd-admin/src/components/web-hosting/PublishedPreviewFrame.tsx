@@ -19,6 +19,20 @@ export const PublishedPreviewFrame = forwardRef<HTMLIFrameElement, Props & { fil
   },
 );
 
+function FilmWaitHint() {
+  const [show, setShow] = useState(false);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setShow(true), 5_000);
+    return () => window.clearTimeout(timer);
+  }, []);
+  return show ? (
+    <span role="status" className="absolute bottom-3 flex max-w-full items-center gap-2 rounded-full px-3 py-1.5 text-xs text-token-primary"
+      style={{ backgroundColor: 'var(--scrim-badge-bg)' }}>
+      <MapSpinner size={14} />正在准备影片，就绪后自动打开
+    </span>
+  ) : null;
+}
+
 // 首屏用列表已有的封面，不等包含配音的 HTML。只在用户主动点击时记住一次播放意图。
 // 切换作品、版本、失败重试都会丢弃这次意图，不把上一个视频的点击带给新片。
 const FilmFrame = forwardRef<HTMLIFrameElement, Props & { film: Film }>(
@@ -53,6 +67,7 @@ const FilmFrame = forwardRef<HTMLIFrameElement, Props & { film: Film }>(
                 aria-label={requested ? '取消播放' : '播放'} aria-pressed={requested} onClick={() => setRequested(v => !v)}>
                 {requested ? <><MapSpinner size={18} />准备好后播放 · 取消</> : <Play size={22} fill="currentColor" />}
               </button>
+              {!requested && <FilmWaitHint />}
             </div>
           </div>
         </div>

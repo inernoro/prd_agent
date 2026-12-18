@@ -53,6 +53,23 @@ it('相同 URL 的站点类型变化不会复用旧正文，迟到响应不能�
   expect(observed).toMatchObject({ srcDoc: null, error: null, loading: false, settled: true });
 });
 
+it('仅慢片提示会自动打开，用户点播后不重复提示，切片时重置', async () => {
+  vi.useFakeTimers();
+  try {
+    const render = (id: string) => <PublishedPreviewFrame film={{ ...site, id, title: '月报' }} frameKey="film" pending />;
+    await act(async () => root.render(render('first')));
+    expect(host.textContent).not.toContain('自动打开');
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    expect(host.textContent).toContain('就绪后自动打开');
+    await act(async () => host.querySelector('button')!.click());
+    expect(host.textContent).toContain('准备好后播放');
+    expect(host.textContent).not.toContain('自动打开');
+    await act(async () => root.render(render('second')));
+    expect(host.textContent).not.toContain('自动打开');
+    expect(host.textContent).not.toContain('准备好后播放');
+  } finally { vi.useRealTimers(); }
+});
+
 it('影片在正文返回前显示封面，主动点播可以取消，实际就绪才撤掉封面', async () => {
   const film = { ...site, title: '月报', coverImageUrl: '/poster.webp' };
   const render = (pending: boolean) => <PublishedPreviewFrame film={film} frameKey="film" pending={pending}
@@ -98,6 +115,21 @@ it('影片重开重新取当前版本，释放长片并允许修复后重试', a
   await act(async () => root.render(<Probe value={film} />));
   expect(getSiteContent).toHaveBeenCalledTimes(2);
   expect(observed.srcDoc).toContain('新配音');
+});
+
+it('托管影片持续准备超过 65 秒仍接收迟到的就绪结果，不要求重开', async () => {
+  vi.useFakeTimers();
+  try {
+    let finish!: (response: Awaited<ReturnType<typeof getSiteContent>>) => void;
+    vi.mocked(getSiteContent).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    await act(async () => root.render(<Probe value={{ ...site, isCodeVideo: true }} />));
+    const signal = vi.mocked(getSiteContent).mock.calls.at(-1)![1]!.signal;
+    await act(async () => { await vi.advanceTimersByTimeAsync(75_000); });
+    expect(signal?.aborted).toBe(false);
+    await act(async () => finish(ok(content('<html><head></head><body>影片就绪</body></html>'))));
+    expect(observed.srcDoc).toContain('影片就绪');
+    expect(observed.error).toBeNull();
+  } finally { vi.useRealTimers(); }
 });
 
 it('关闭最后一个影片窗口才取消传输，立即重开不等待旧请求也不被迟到结果覆盖', async () => {

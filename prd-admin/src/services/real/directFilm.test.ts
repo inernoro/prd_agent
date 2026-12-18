@@ -112,7 +112,33 @@ describe('影片只用短时 COS 地址分发', () => {
     } finally { vi.useRealTimers(); }
   });
 
-  it('托管冷片给下载留出时间，首次鉴权和轮询都计时', async () => {
+  it('托管影片持续准备超过 65 秒后自行就绪，COS 读取仍有完整时间', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    try {
+      vi.stubGlobal('FileReader', class {
+        result = 'data:audio/mp4;base64,YWI=';
+        onload?: () => void;
+        readAsDataURL() { this.onload?.(); }
+      });
+      const remote = vi.fn((url: string, init: RequestInit) => new Promise((resolve, reject) => {
+        init.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+        setTimeout(() => resolve(serve(url)), 40_000);
+      }));
+      vi.stubGlobal('fetch', remote);
+      const start = Date.now();
+      const request = vi.fn(async () => ok({ html: '', directFilm:
+        Date.now() - start >= 178_000 ? grant : { state: 'preparing' } as const }));
+      const result = readHostedFilm(request, new AbortController().signal);
+      await vi.advanceTimersByTimeAsync(75_000);
+      expect(remote).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(150_000);
+      expect((await result).data?.html).toContain('YWI=');
+      expect(remote).toHaveBeenCalledTimes(2);
+      expect(request.mock.calls.length).toBeLessThan(50);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('连续准备三分钟仍未就绪才提示重试，不推测原片状态，也不再轮询', async () => {
     vi.useFakeTimers();
     try {
       const preparing = ok({ html: '', directFilm: { state: 'preparing' } as const });
@@ -122,12 +148,56 @@ describe('影片只用短时 COS 地址分发', () => {
       });
       const started = Date.now();
       const result = readHostedFilm(request).then(res => ({ res, elapsed: Date.now() - started }));
-      await vi.advanceTimersByTimeAsync(65_000);
+      await vi.advanceTimersByTimeAsync(190_000);
       const { res, elapsed } = await result;
-      expect(res.error?.message).toContain('仍在后台准备');
-      expect(elapsed + 45_000).toBeLessThan(65_000);
-      expect(request.mock.calls.length).toBeGreaterThan(1);
+      expect(res.error?.message).toContain('重新打开');
+      expect(res.error?.message).not.toContain('原片');
+      expect(elapsed).toBe(185_000);
+      expect(request.mock.calls.length).toBeLessThan(50);
+      expect(vi.getTimerCount()).toBe(0);
     } finally { vi.useRealTimers(); }
+  });
+
+  it('等待期间分享权限被撤销后立即停止，不继续直连', async () => {
+    vi.useFakeTimers();
+    try {
+      const remote = vi.fn();
+      vi.stubGlobal('fetch', remote);
+      const denied = fail('FORBIDDEN', '分享已撤销');
+      const request = vi.fn().mockResolvedValueOnce(ok({ html: '', directFilm: { state: 'preparing' } }))
+        .mockResolvedValue(denied);
+      const read = readHostedFilm(request, new AbortController().signal);
+      await vi.advanceTimersByTimeAsync(190_000);
+      expect(await read).toEqual(denied);
+      expect(request).toHaveBeenCalledTimes(2);
+      expect(remote).not.toHaveBeenCalled();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('单次授权无响应仍在 65 秒终止，不把网络故障算成后台准备', async () => {
+    vi.useFakeTimers();
+    try {
+      const parent = new AbortController();
+      const request = vi.fn((signal?: AbortSignal) => new Promise<ReturnType<typeof fail>>((_, reject) => {
+        signal?.addEventListener('abort', () => reject(signal.reason));
+      }));
+      const result = readHostedFilm(request, parent.signal);
+      await vi.advanceTimersByTimeAsync(65_000);
+      expect((await result).error?.message).toContain('请求影片超时');
+      expect(parent.signal.aborted).toBe(false);
+      expect(request).toHaveBeenCalledOnce();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('取消时中止正在进行的授权，关闭后不再重试', async () => {
+    const parent = new AbortController();
+    const stop = vi.fn();
+    const result = readHostedFilm(signal => new Promise<ReturnType<typeof fail>>(resolve => {
+      signal?.addEventListener('abort', () => { stop(); resolve(fail('NETWORK_ERROR', '网络失败')); });
+    }), parent.signal);
+    parent.abort();
+    expect((await result).error?.message).toContain('已中止');
+    expect(stop).toHaveBeenCalledOnce();
   });
 
   it('分享续签遇到断网或取消不会误报权限丢失', async () => {
