@@ -58,11 +58,12 @@ public sealed class NotificationsController : ControllerBase
         var hasMore = items.Count > 200;
         items = items.Take(200).ToList();
         var canOpenGateway = await HasGatewayActionPermissionAsync(ct);
+        var viewer = ToastViewer(userId);
         var openItems = items.Where(x => x.Status == "open").ToList();
 
         return Ok(ApiResponse<object>.Ok(new
         {
-            items = items.Select(n => ToNotificationDto(n, canOpenGateway)),
+            items = items.Select(n => ToNotificationDto(n, canOpenGateway, viewer)),
             hasMore,
             summary = new
             {
@@ -240,6 +241,44 @@ public sealed class NotificationsController : ControllerBase
                configuredTarget.Trim(),
                StringComparison.OrdinalIgnoreCase);
 
+    private static string ToastViewer(string userId)
+        => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(userId)));
+
+    private static string? EligibleToastVersion(AdminNotification n, bool canOpenGateway)
+    {
+        if (n.Status != "open" || (n.Level != "error" && !(n.Level == "warning" && !string.IsNullOrWhiteSpace(n.TargetUserId))))
+            return null;
+        if (AdminNotificationAudience.RequiresGatewayObjectPermission(n) && !canOpenGateway)
+            return null;
+        // 连续失败只更新计数和时间。真正复发、升级才可再次打断。
+        return $"{n.PushEpisode}:{n.Level}:{n.IncidentState ?? "unknown"}";
+    }
+
+    [HttpPost("claim-toast")]
+    public async Task<IActionResult> ClaimToast([FromBody] NotificationToastRequest request, CancellationToken ct = default)
+    {
+        var userId = this.GetRequiredUserId();
+        var viewer = ToastViewer(userId);
+        var f = Builders<AdminNotification>.Filter;
+        var visible = BuildVisibleNotificationFilter(userId, DateTime.UtcNow, false,
+            await HasAdminNotificationPermissionAsync(ct)) & f.Eq(n => n.Id, request.Id);
+        var item = await _db.AdminNotifications.Find(visible).FirstOrDefaultAsync(ct);
+        if (item == null || string.IsNullOrWhiteSpace(request.Version)
+            || EligibleToastVersion(item, await HasGatewayActionPermissionAsync(ct)) != request.Version)
+            return Ok(ApiResponse<object>.Ok(new { granted = false }));
+
+        // 多端同时打开时只有一个窗口拿到展示权。只写接收人自己的记录，不更改列表排序或共享确认状态。
+        var receipt = $"{nameof(AdminNotification.ToastReceipts)}.{viewer}";
+        var match = visible & f.Eq(n => n.Level, item.Level) & f.Eq(n => n.Source, item.Source)
+            & f.Eq(n => n.TargetUserId, item.TargetUserId) & f.Eq(n => n.IncidentState, item.IncidentState)
+            & (item.PushEpisode == 0 ? f.Eq(n => n.PushEpisode, 0) | f.Exists(n => n.PushEpisode, false)
+                : f.Eq(n => n.PushEpisode, item.PushEpisode))
+            & f.Ne(receipt, request.Version);
+        var result = await _db.AdminNotifications.UpdateOneAsync(match,
+            Builders<AdminNotification>.Update.Set(receipt, request.Version), cancellationToken: ct);
+        return Ok(ApiResponse<object>.Ok(new { granted = result.ModifiedCount == 1 }));
+    }
+
     [HttpPost("{id}/handle")]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status200OK)]
     public async Task<IActionResult> Handle([FromRoute] string id, CancellationToken ct = default)
@@ -415,7 +454,7 @@ public sealed class NotificationsController : ControllerBase
         return globalPool | explicitAdmin | (absentOrBlank & sourceIsAdmin & builder.Not(personalDataTransfer) & builder.Not(targetedPool));
     }
 
-    private static object ToNotificationDto(AdminNotification n, bool canOpenGateway = false)
+    private static object ToNotificationDto(AdminNotification n, bool canOpenGateway, string viewer)
     {
         var legacyPersonalDataTransfer = string.IsNullOrWhiteSpace(n.Section)
                                          && AdminNotificationSourceCatalog.NormalizeSource(n.Source) == "system"
@@ -426,6 +465,8 @@ public sealed class NotificationsController : ControllerBase
         var presentation = ToUserReadablePresentation(n);
         var gatewayDiagnostic = AdminNotificationAudience.RequiresGatewayObjectPermission(n);
         var restrictDiagnostic = gatewayDiagnostic && !canOpenGateway;
+        var version = EligibleToastVersion(n, canOpenGateway);
+        var claimed = version != null && n.ToastReceipts.TryGetValue(viewer, out var seen) && seen == version;
         if (restrictDiagnostic && !IsLegacyQuotaWithoutStructuredFacts(n))
         {
             // 运营通知可见性不授予网关对象查看权；普通运营管理员只看到适用的影响与下一步。
@@ -449,6 +490,9 @@ public sealed class NotificationsController : ControllerBase
             n.Status,
             n.TargetUserId,
             n.PushEpisode,
+            toastVersion = claimed ? null : version,
+            // 仅让已获准的窗口维持当前提示。收回权限后，两个版本字段都为空。
+            toastClaimedVersion = claimed ? version : null,
             n.IncidentId,
             incidentState = n.IncidentState ?? (IsLegacyIncident(n) ? "unknown" : null),
             requestOutcome = n.RequestOutcome ?? (IsLegacyIncident(n) ? "unknown" : null),
@@ -511,6 +555,8 @@ public sealed class NotificationsController : ControllerBase
     private static bool IsLegacyIncident(AdminNotification n) => n.Source is
         "llm-gateway-quota" or "gateway-alert" or "uptime-alert" or "system-alert" or "api-request-alert" or "model-pool-probe";
 }
+
+public sealed record NotificationToastRequest(string Id, string Version);
 
 public sealed class NotificationBatchHandleRequest
 {
