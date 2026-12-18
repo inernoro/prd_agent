@@ -1272,6 +1272,128 @@ export function formatBoardVisualTweakPatch(params: {
   return lines.join('\n');
 }
 
+export interface BoardProtoNavInput {
+  navKind?: 'placeholder' | 'route' | 'external' | 'form';
+  href?: string;
+  frameHint?: string;
+  label?: string;
+  isNav?: boolean;
+}
+
+export function resolveBoardSiblingFrameTarget<
+  T extends Pick<DesignBoardFrame, 'id' | 'code' | 'title' | 'file'>,
+>(
+  frames: readonly T[],
+  currentFrameId: string,
+  input: BoardProtoNavInput,
+): { kind: 'switch' | 'current'; frame: T } | null {
+  if (!frames.length) return null;
+
+  const matchExplicitToken = (raw: string): T | undefined => {
+    const token = raw.trim();
+    if (!token || token === '#') return undefined;
+    const lower = token.toLowerCase();
+    if (
+      lower.startsWith('javascript:') ||
+      lower.startsWith('http://') ||
+      lower.startsWith('https://') ||
+      lower.startsWith('//') ||
+      lower.startsWith('mailto:') ||
+      lower.startsWith('tel:')
+    ) {
+      return undefined;
+    }
+    const qIdx = token.indexOf('?');
+    if (qIdx >= 0) {
+      const qs = token.slice(qIdx + 1).split('#')[0];
+      const sp = new URLSearchParams(qs);
+      const qFrame = sp.get('frame')?.trim();
+      if (qFrame) {
+        const qLower = qFrame.toLowerCase();
+        const byParam = frames.find(
+          f => f.id.toLowerCase() === qLower || f.code.toLowerCase() === qLower,
+        );
+        if (byParam) return byParam;
+      }
+    }
+    const cleanPath = token
+      .split('#')[0]
+      .split('?')[0]
+      .replace(/^(?:\.\/|\/)+/, '')
+      .replace(/^frames\//i, '')
+      .trim();
+    if (!cleanPath) return undefined;
+    const pathLower = cleanPath.toLowerCase();
+    const stemLower = pathLower.replace(/\.dc\.html$/i, '').replace(/\.html?$/i, '');
+    return frames.find(f => {
+      const fId = f.id.toLowerCase();
+      const fCode = f.code.toLowerCase();
+      const fFile = f.file.replace(/^frames\//i, '').toLowerCase();
+      const fStem = fFile.replace(/\.dc\.html$/i, '').replace(/\.html?$/i, '');
+      return (
+        fId === pathLower ||
+        fCode === pathLower ||
+        fCode === stemLower ||
+        fFile === pathLower ||
+        fStem === stemLower
+      );
+    });
+  };
+
+  const explicitHit =
+    (input.frameHint ? matchExplicitToken(input.frameHint) : undefined) ??
+    (input.href ? matchExplicitToken(input.href) : undefined);
+  if (explicitHit) {
+    return {
+      kind: explicitHit.id === currentFrameId ? 'current' : 'switch',
+      frame: explicitHit,
+    };
+  }
+
+  if (input.isNav && input.label) {
+    const rawLabel = input.label.replace(/\s+/g, ' ').trim();
+    const strippedDigits = rawLabel.replace(/\s*\d+(?:\.\d+)?[kKmM%]?$/, '').trim();
+    const candidates = [strippedDigits, rawLabel].filter(s => s.length >= 2 && s.length <= 20);
+    let bestFrame: T | undefined;
+    let bestScore = 0;
+
+    for (const cand of candidates) {
+      const candLower = cand.toLowerCase();
+      for (const frame of frames) {
+        const cleanTitle = cleanPortableFrameTitle(frame.code, frame.title);
+        const segments = cleanTitle
+          .split(/[·/｜|—\-:：]/)
+          .map(seg => seg.trim())
+          .filter(Boolean);
+        let score = 0;
+        if (cleanTitle.toLowerCase() === candLower) {
+          score = 100;
+        } else if (segments.some(seg => seg.toLowerCase() === candLower)) {
+          // Prefer root/overview screen (fewer sub-state segments) over sub-state detail screens
+          score = Math.max(40, 88 - Math.max(0, segments.length - 1) * 12);
+        }
+        if (score > 0 && frame.id !== currentFrameId) {
+          score += 3;
+        }
+        if (score > bestScore) {
+          bestScore = score;
+          bestFrame = frame;
+        }
+      }
+      if (bestFrame) break;
+    }
+
+    if (bestFrame) {
+      return {
+        kind: bestFrame.id === currentFrameId ? 'current' : 'switch',
+        frame: bestFrame,
+      };
+    }
+  }
+
+  return null;
+}
+
 export function buildBoardFrameRuntimeBridge(
   channelKey: '__cdsPortableBridge' | '__cdsBoardBridge',
   frameId: string,
@@ -1567,8 +1689,30 @@ window.addEventListener('pointermove',function(e){
   var hit=validTarget(e.target);
   if(hit!==hoverEl){hoverEl=hit;syncBoxes();}
 },true);
+var clickMutationSeq=0,clickStartSeq=-1,navObs=null;
+function ensureNavObserver(){
+  if(navObs||typeof MutationObserver==='undefined'||!document.documentElement)return;
+  navObs=new MutationObserver(function(list){
+    for(var i=0;i<list.length;i++){
+      var r=list[i],tg=r.target;
+      if(tg&&tg.nodeType===1&&tg.closest&&tg.closest('[data-cds-inspect-ui]'))continue;
+      if(r.type==='childList'){
+        if((r.addedNodes&&r.addedNodes.length>0)||(r.removedNodes&&r.removedNodes.length>0)){clickMutationSeq++;return;}
+      }else if(r.type==='attributes'&&tg&&tg.getAttribute){
+        if(tg.getAttribute(r.attributeName)!==r.oldValue){clickMutationSeq++;return;}
+      }else if(r.type==='characterData'&&tg){
+        if(tg.nodeValue!==r.oldValue){clickMutationSeq++;return;}
+      }
+    }
+  });
+  navObs.observe(document.documentElement,{subtree:true,childList:true,attributes:true,attributeOldValue:true,characterData:true,characterDataOldValue:true});
+}
 window.addEventListener('click',function(e){
-  if(!inspectOn)return;
+  if(!inspectOn){
+    ensureNavObserver();
+    clickStartSeq=clickMutationSeq;
+    return;
+  }
   var hit=validTarget(e.target);
   if(!hit)return;
   e.preventDefault();
@@ -1580,6 +1724,54 @@ window.addEventListener('click',function(e){
   syncBoxes();
   send({kind:'element-picked',picked:serializeRec(rec,true),tweaks:serializeAllDirty()});
 },true);
+window.addEventListener('click',function(e){
+  if(inspectOn)return;
+  var t=e.target;
+  if(!t||!(t instanceof Element))return;
+  var a=t.closest('a[href],area[href]');
+  if(!a)return;
+  var rawHref=String(a.getAttribute('href')||'').trim();
+  var lowerHref=rawHref.toLowerCase();
+  var frameHint=String(a.getAttribute('data-cds-frame')||a.getAttribute('data-frame')||'').trim();
+  var wasPrevented=e.defaultPrevented;
+  var domChanged=clickStartSeq>=0&&clickMutationSeq!==clickStartSeq;
+  e.preventDefault();
+  if(wasPrevented)return;
+  if(!frameHint&&rawHref.length>1&&rawHref.charAt(0)==='#'){
+    var targetId=rawHref.slice(1);
+    try{targetId=decodeURIComponent(targetId);}catch(_){}
+    var anchorEl=document.getElementById(targetId)||(document.getElementsByName?document.getElementsByName(targetId)[0]:null)||null;
+    if(anchorEl&&anchorEl.scrollIntoView){
+      anchorEl.scrollIntoView({behavior:'smooth',block:'start'});
+      return;
+    }
+  }
+  if(domChanged&&!frameHint)return;
+  var isPlaceholder=!rawHref||rawHref==='#'||lowerHref.indexOf('javascript:')===0;
+  var isExternal=lowerHref.indexOf('http://')===0||lowerHref.indexOf('https://')===0||lowerHref.indexOf('//')===0||lowerHref.indexOf('mailto:')===0||lowerHref.indexOf('tel:')===0;
+  var isNav=Boolean(a.closest('nav,[role="tablist"],[role="navigation"],.fw-sidebar,.sidebar,.tabs,.nav,aside[aria-label*="导航"],aside[class*="side"],aside[class*="nav"]'));
+  send({
+    kind:'proto-nav',
+    navKind:isExternal?'external':(isPlaceholder&&!frameHint?'placeholder':'route'),
+    href:rawHref,
+    frameHint:frameHint,
+    label:extractLabel(a),
+    isNav:isNav
+  });
+},false);
+window.addEventListener('submit',function(e){
+  if(e.defaultPrevented)return;
+  e.preventDefault();
+  var f=e.target instanceof Element?e.target:null;
+  send({
+    kind:'proto-nav',
+    navKind:'form',
+    href:f?String(f.getAttribute('action')||'').trim():'',
+    frameHint:f?String(f.getAttribute('data-cds-frame')||f.getAttribute('data-frame')||'').trim():'',
+    label:f?extractLabel(f):'',
+    isNav:false
+  });
+},false);
 window.addEventListener('dblclick',function(e){
   if(!inspectOn)return;
   var hit=validTarget(e.target);
@@ -1597,7 +1789,13 @@ window.addEventListener('dblclick',function(e){
 window.addEventListener('scroll',function(){if(inspectOn)syncBoxes();},true);
 window.addEventListener('resize',function(){if(inspectOn)syncBoxes();});
 window.addEventListener('keydown',function(e){
-  if(e.key==='Escape'){send({kind:'escape'});}
+  if(e.key==='Escape'){send({kind:'escape'});return;}
+  if((e.key==='ArrowLeft'||e.key==='ArrowRight')&&!e.altKey&&!e.ctrlKey&&!e.metaKey){
+    var ae=document.activeElement;
+    var tag=ae&&ae.tagName?ae.tagName.toLowerCase():'';
+    var editing=tag==='input'||tag==='textarea'||tag==='select'||Boolean(ae&&ae.isContentEditable);
+    if(!editing){send({kind:'arrow-step',key:e.key});}
+  }
 });
 window.addEventListener('wheel',function(e){
   if(e.ctrlKey||e.metaKey){
@@ -2599,6 +2797,62 @@ ${framesHtml}
           postBridgeCmd(d.frameId,{cmd:'set-inspect',enabled:true});
         }
         else if(d.kind==='escape'){handleEscapeKey();}
+        else if(d.kind==='proto-nav'){
+          var secs=Array.prototype.slice.call(world.querySelectorAll('section[data-frame-id]'));
+          var targetSec=null;
+          function stripHtmlExt(v){
+            if(v.slice(-8)==='.dc.html')return v.slice(0,-8);
+            if(v.slice(-5)==='.html')return v.slice(0,-5);
+            if(v.slice(-4)==='.htm')return v.slice(0,-4);
+            return v;
+          }
+          function cleanRelPath(v){
+            var p=v.split('#')[0].split('?')[0].toLowerCase();
+            while(p.indexOf('./')===0)p=p.slice(2);
+            while(p.charAt(0)==='/')p=p.slice(1);
+            if(p.indexOf('frames/')===0)p=p.slice(7);
+            return p;
+          }
+          var hint=String(d.frameHint||d.href||'').trim();
+          var lowerHint=hint.toLowerCase();
+          if(hint&&hint!=='#'&&lowerHint.indexOf('javascript:')!==0&&lowerHint.indexOf('http://')!==0&&lowerHint.indexOf('https://')!==0){
+            var cleanH=cleanRelPath(hint);
+            var stemH=stripHtmlExt(cleanH);
+            for(var si=0;si<secs.length;si++){
+              var sc=secs[si],sfid=(sc.getAttribute('data-frame-id')||'').toLowerCase(),scode=(sc.getAttribute('data-artboard-id')||'').toLowerCase(),sfile=cleanRelPath(sc.getAttribute('data-file')||''),sstem=stripHtmlExt(sfile);
+              if(cleanH&&(sfid===cleanH||scode===cleanH||scode===stemH||sfile===cleanH||sstem===stemH)){targetSec=sc;break;}
+            }
+          }
+          if(!targetSec&&d.isNav&&d.label){
+            var rawL=String(d.label||'').trim().toLowerCase();
+            var endIdx=rawL.length;
+            while(endIdx>0&&'0123456789.km% '.indexOf(rawL.charAt(endIdx-1))>=0)endIdx--;
+            var baseL=(endIdx>=2?rawL.slice(0,endIdx):rawL).trim();
+            if(baseL.length>=2){
+              var seps=['·','/','|','—','-',':','：'];
+              for(var ni=0;ni<secs.length;ni++){
+                var nsc=secs[ni],nt=(nsc.getAttribute('data-clean-title')||nsc.getAttribute('data-title')||'');
+                for(var di=0;di<seps.length;di++)nt=nt.split(seps[di]).join('\\n');
+                var segs=nt.split('\\n');
+                for(var gi=0;gi<segs.length;gi++){if(segs[gi].trim().toLowerCase()===baseL){targetSec=nsc;break;}}
+                if(targetSec)break;
+              }
+            }
+          }
+          if(targetSec){
+            var tfid=targetSec.getAttribute('data-frame-id'),tcode=targetSec.getAttribute('data-artboard-id')||'',ttitle=targetSec.getAttribute('data-clean-title')||targetSec.getAttribute('data-title')||'';
+            if(tfid&&tfid!==d.frameId){
+              setInteractiveFrame(tfid,false);
+              focusFrameById(tfid);
+              flashHud(tcode,'已跳转至关联画面「'+ttitle+'」');
+            }else{
+              flashHud(tcode||'当前','当前已在此画面');
+            }
+          }else{
+            var lblTxt=d.label?('「'+d.label+'」'):'';
+            flashHud('原型占位',d.isNav&&lblTxt?('当前画板未包含'+lblTxt+'独立画面，已保留在当前帧'):(lblTxt?(lblTxt+'为静态原型占位链接，已保留在当前帧'):'静态原型占位链接，已保留在当前帧'));
+          }
+        }
         else if(d.kind==='element-picked'||d.kind==='tweaks-updated'||d.kind==='inspect-state'){
           if(typeof d.frameId==='string'&&Array.isArray(d.tweaks)){
             tweaksByFrame[d.frameId]=d.tweaks;

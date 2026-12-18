@@ -31,6 +31,7 @@ import {
   parseBoardZipBytes,
   parsePortableDcHtml,
   renderBoardReviewDocumentHtml,
+  resolveBoardSiblingFrameTarget,
   sourceBoardIdOfVersion,
   toJsonCanvasDocument,
   toPortableDcHtml,
@@ -2301,5 +2302,104 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
     expect(reparsed.frames[0].html).toBe(
       '<!doctype html><html><body><button class="cta">新增巡检域名</button></body></html>',
     );
+  });
+
+  it('guards srcdoc prototype anchor/form clicks from white-screen iframe navigation and resolves sibling frame jumps cleanly', () => {
+    const boardBridge = buildBoardFrameRuntimeBridge('__cdsBoardBridge', 'frame-6-1e', 'data-cds-board-bridge');
+    const scriptMatch = /<script\s+data-cds-board-bridge>([\s\S]*?)<\/script>/i.exec(boardBridge);
+    expect(scriptMatch).not.toBeNull();
+    expect(() => new Function(scriptMatch![1])).not.toThrow();
+    expect(boardBridge).toContain('proto-nav');
+    expect(boardBridge).toContain('attributeOldValue:true');
+    expect(boardBridge).toContain('arrow-step');
+
+    const brd03Frames = [
+      { id: 'frame-1-1a', code: '1a', file: 'v3-1a-models.html', title: 'A3 · 上游模型' },
+      { id: 'frame-2-1b', code: '1b', file: 'v2-1b-overview.html', title: 'A2 · 概览' },
+      { id: 'frame-3-1c', code: '1c', file: 'v2-1c-keys.html', title: 'A2 · 接入密钥' },
+      { id: 'frame-6-1e', code: '1e', file: 'v3-1e-models-detail.html', title: 'A3 · 上游模型 · 详情' },
+      { id: 'frame-10-1i', code: '1i', file: 'v3-1i-providers.html', title: 'A3 · 供应方 · 密钥一览' },
+    ];
+
+    // Unimplemented nav placeholder ("公开模型") keeps current frame 1e without hijacking to another frame
+    expect(
+      resolveBoardSiblingFrameTarget(brd03Frames, 'frame-6-1e', {
+        navKind: 'placeholder',
+        href: '#',
+        label: '公开模型',
+        isNav: true,
+      }),
+    ).toBeNull();
+
+    // Sibling nav items ("概览", "接入密钥", "供应方 2", "上游模型 125") resolve to their matching frames
+    expect(
+      resolveBoardSiblingFrameTarget(brd03Frames, 'frame-6-1e', {
+        navKind: 'placeholder',
+        href: '#',
+        label: '概览',
+        isNav: true,
+      }),
+    ).toEqual({ kind: 'switch', frame: brd03Frames[1] });
+    expect(
+      resolveBoardSiblingFrameTarget(brd03Frames, 'frame-6-1e', {
+        navKind: 'placeholder',
+        href: '#',
+        label: '接入密钥',
+        isNav: true,
+      }),
+    ).toEqual({ kind: 'switch', frame: brd03Frames[2] });
+    expect(
+      resolveBoardSiblingFrameTarget(brd03Frames, 'frame-6-1e', {
+        navKind: 'placeholder',
+        href: '#',
+        label: '供应方 2',
+        isNav: true,
+      }),
+    ).toEqual({ kind: 'switch', frame: brd03Frames[4] });
+    expect(
+      resolveBoardSiblingFrameTarget(brd03Frames, 'frame-6-1e', {
+        navKind: 'placeholder',
+        href: '#',
+        label: '上游模型 125',
+        isNav: true,
+      }),
+    ).toEqual({ kind: 'switch', frame: brd03Frames[0] });
+
+    // Explicit file / query / data-frame links resolve regardless of isNav
+    expect(
+      resolveBoardSiblingFrameTarget(brd03Frames, 'frame-6-1e', {
+        navKind: 'route',
+        href: './v2-1b-overview.html',
+        label: '返回概览',
+        isNav: false,
+      }),
+    ).toEqual({ kind: 'switch', frame: brd03Frames[1] });
+    expect(
+      resolveBoardSiblingFrameTarget(brd03Frames, 'frame-6-1e', {
+        navKind: 'route',
+        href: '/design?frame=1c',
+        label: '去密钥',
+        isNav: false,
+      }),
+    ).toEqual({ kind: 'switch', frame: brd03Frames[2] });
+    expect(
+      resolveBoardSiblingFrameTarget(brd03Frames, 'frame-6-1e', {
+        navKind: 'placeholder',
+        href: '#',
+        frameHint: '1e',
+        label: '当前',
+        isNav: false,
+      }),
+    ).toEqual({ kind: 'current', frame: brd03Frames[3] });
+
+    // Non-navigation inline link inside a detail drawer does not hijack sibling frame switching by label
+    expect(
+      resolveBoardSiblingFrameTarget(brd03Frames, 'frame-6-1e', {
+        navKind: 'placeholder',
+        href: '#',
+        label: '概览',
+        isNav: false,
+      }),
+    ).toBeNull();
   });
 });
