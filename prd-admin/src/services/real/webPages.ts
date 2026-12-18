@@ -1050,7 +1050,8 @@ export async function getSiteContent(id: string, options?: { preview?: boolean; 
   const path = api.webPages.content(encodeURIComponent(id));
   const audio = options?.codeFilm && preferredFilmAudio();
   return readHostedFilm<{ siteId: string; title: string; contentType: string; html: string }>(
-    () => apiRequest(options?.preview ? `${path}?preview=true${audio ? '&filmAudio=' + audio : ''}` : path, { method: 'GET', signal: options?.signal }), options?.signal);
+    signal => apiRequest(options?.preview ? `${path}?preview=true${audio ? '&filmAudio=' + audio : ''}` : path, { method: 'GET', signal: signal ?? options?.signal }),
+    options?.codeFilm ? options.signal : undefined);
 }
 
 export async function updateSite(id: string, data: {
@@ -1685,17 +1686,17 @@ export async function getShareSiteContent(
   if (password) params.set('password', password);
   const q = params.toString() ? `?${params.toString()}` : '';
   const url = joinUrl(getApiBaseUrl(), `/api/web-pages/shares/view/${encodeURIComponent(token)}/content${q}`);
-  return readHostedFilm<{ siteId: string; title: string; contentType: string; siteUrl: string; html: string }>(async () => {
+  return readHostedFilm<{ siteId: string; title: string; contentType: string; siteUrl: string; html: string }>(async grantSignal => {
     const headers: Record<string, string> = { Accept: 'application/json' };
     const authToken = useAuthStore.getState().token;
     if (authToken) headers.Authorization = `Bearer ${authToken}`;
     try {
-      const res = await fetch(url, { headers, signal });
+      const res = await fetch(url, { headers, signal: grantSignal ?? signal });
       return (await res.json()) as ApiResponse<{ siteId: string; title: string; contentType: string; siteUrl: string; html: string } & { directFilm?: FilmGrant }>;
     } catch {
       return { success: false, data: null as never, error: { code: 'NETWORK_ERROR', message: '网络请求失败' } };
     }
-  }, signal);
+  }, codeFilm ? signal : undefined);
 }
 
 /**

@@ -430,7 +430,8 @@ export default function SitePreviewModal({
                 // 修复"超时已置 errored，但站点随后加载成功，错误遮罩却一直盖住"（Cursor medium）
                 setLoading(false);
                 setErrored(false);
-                if (rightPanel === 'none') focusPreviewFrame();
+                // 影片由封面把焦点交给内层播放器，不能再聚焦外层容器。
+                if (!managedCodeVideo && rightPanel === 'none') focusPreviewFrame();
               }}
               onError={() => {
                 setLoading(false);
