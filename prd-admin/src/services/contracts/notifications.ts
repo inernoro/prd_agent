@@ -11,6 +11,8 @@ export type AdminNotificationItem = {
   id: string;
   targetUserId?: string | null;
   pushEpisode?: number;
+  /** 当前账号尚未展示过的提醒版本。空值仅在通知中心保留。 */
+  toastVersion?: string | null;
   incidentId?: string | null;
   incidentState?: string | null;
   requestOutcome?: string | null;
@@ -168,6 +170,7 @@ export type UpdateAdminPushProfileRequest = Omit<UpdateAdminPushSubscriptionRequ
 
 export type GetAdminNotificationsContract = (args?: { includeHandled?: boolean }) => Promise<ApiResponse<GetAdminNotificationsResponse>>;
 export type HandleAdminNotificationContract = (id: string) => Promise<ApiResponse<{ handled: boolean }>>;
+export type ClaimNotificationToastContract = (args: { id: string; version: string }) => Promise<ApiResponse<{ granted: boolean }>>;
 export type HandleAllAdminNotificationsContract = () => Promise<ApiResponse<{ handled: boolean }>>;
 export type GetAdminPushSubscriptionsContract = () => Promise<ApiResponse<GetAdminPushSubscriptionsResponse>>;
 export type UpdateAdminPushSubscriptionContract = (

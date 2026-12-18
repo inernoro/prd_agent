@@ -18,6 +18,52 @@ namespace PrdAgent.Api.Tests.Services;
 
 public sealed class NotificationIncidentLifecycleTests
 {
+    [Theory]
+    [InlineData("llm-gateway-quota")]
+    [InlineData("gateway-alert")]
+    public async Task Toast_OnlyGatewayOperators_OncePerViewerAndEpisode_WithoutHandling(string source)
+    {
+        await using var db = await AdminPushNotificationServiceTests.AdminPushTestDatabase.TryCreateAsync();
+        var notifications = db.Context.AdminNotifications;
+        await notifications.InsertOneAsync(new AdminNotification {
+            Id = "fault", Source = source, Section = "admin", Level = "error", IncidentState = "active",
+        });
+        var permissions = new Mock<IAdminPermissionService>();
+        var gateway = false;
+        permissions.Setup(p => p.GetEffectivePermissionsAsync(It.IsAny<string>(), false, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => gateway
+                ? new[] { AdminPermissionCatalog.SettingsWrite, AdminPermissionCatalog.LlmGatewayAccess }
+                : new[] { AdminPermissionCatalog.SettingsWrite });
+        NotificationsController Viewer(string id) => new(db.Context, null!, null!, new ConfigurationBuilder().Build(), permissions.Object) {
+            ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity(new[] {
+                new Claim("sub", id), new Claim(ClaimTypes.Role, "ADMIN"),
+            }, "test")) } },
+        };
+        static JsonElement Data(IActionResult result) => JsonSerializer.SerializeToElement(
+            Assert.IsType<OkObjectResult>(result).Value, new JsonSerializerOptions(JsonSerializerDefaults.Web)).GetProperty("data");
+        async Task<string?> Version(string id) => Data(await Viewer(id).List()).GetProperty("items")[0].GetProperty("toastVersion").GetString();
+        async Task<bool> Claim(string id, string version) =>
+            Data(await Viewer(id).ClaimToast(new("fault", version))).GetProperty("granted").GetBoolean();
+        Assert.Null(await Version("a"));
+        gateway = true;
+        var first = Assert.IsType<string>(await Version("a"));
+        gateway = false;
+        Assert.False(await Claim("a", first));
+        gateway = true;
+        var tabs = await Task.WhenAll(Enumerable.Range(0, 6).Select(_ => Claim("a", first)));
+        Assert.Single(tabs, v => v);
+        var stored = await notifications.Find(n => n.Id == "fault").SingleAsync();
+        Assert.Equal("open", stored.Status);
+        Assert.Null(stored.HandledAt);
+        Assert.Equal("active", stored.IncidentState);
+        Assert.True(await Claim("b", first));
+        await notifications.UpdateOneAsync(n => n.Id == "fault", Builders<AdminNotification>.Update.Inc(n => n.OccurrenceCount, 20));
+        Assert.Null(await Version("a"));
+        await notifications.UpdateOneAsync(n => n.Id == "fault", Builders<AdminNotification>.Update.Inc(n => n.PushEpisode, 1));
+        Assert.False(await Claim("a", first));
+        Assert.True(await Claim("a", Assert.IsType<string>(await Version("a"))));
+    }
+
     [Fact]
     public void Digest_DistinguishesNotificationsKnownIncidentsAndOccurrences()
     {

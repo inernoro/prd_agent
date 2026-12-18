@@ -37,6 +37,10 @@ public class AdminNotification
     /// </summary>
     public long PushEpisode { get; set; }
 
+    /// <summary>每个接收人最后展示的弹窗版本。与共享的确认、推送及故障状态互相独立。</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public Dictionary<string, string> ToastReceipts { get; set; } = new();
+
     /// <summary>本代次实际建立的 UTC ticks；只在创建/重开时写入，不随持续故障刷新。</summary>
     public long? PushEpisodeStartedAtUtcTicks { get; set; }
 
