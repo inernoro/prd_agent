@@ -56,6 +56,15 @@ function panelSessionSite(req: Request, sso: HostedSso): Site | undefined {
   if (site && req.get('origin') === site.origin.origin) return site;
 }
 
+// Node fetch adds Sec-Fetch-Mode: cors even for backend requests. Accept that
+// single transport header, never a browser context or forwarded credentials.
+function isPanelBackChannel(req: Request): boolean {
+  const headers = req.headers;
+  if ('origin' in headers || 'referer' in headers || 'cookie' in headers) return false;
+  return Object.keys(headers).every(name => !name.startsWith('sec-fetch-')
+    || (name === 'sec-fetch-mode' && headers[name] === 'cors'));
+}
+
 export function protectHostedSsoControlBrowser(authority: URL, resolveSso: () => HostedSso | undefined,
   verifiedMember?: (req: Request) => boolean, handoffNavigation?: (req: Request) => boolean): RequestHandler {
   const protect = protectControlBrowser(authority, verifiedMember, handoffNavigation);
@@ -203,7 +212,7 @@ export function createHostedSsoRouter(deps: {
   // Back channel only. Do not expose a CDS subject to a browser or accept
   // a browser cookie, a caller-supplied identity or the production client.
   router.post('/hosted-sso/panel/check', (req, res, next) => { void (async () => {
-    if (!oidcStore || !primaryHost(req) || req.get('origin') || req.get('cookie') || req.get('sec-fetch-mode')
+    if (!oidcStore || !primaryHost(req) || !isPanelBackChannel(req)
       || !req.is('application/json')) { res.sendStatus(403); return; }
     const site = clientSite(sso, req.body?.clientId);
     if (!site?.application || site.scope === 'project'
