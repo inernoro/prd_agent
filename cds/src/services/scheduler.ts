@@ -90,6 +90,9 @@ export class SchedulerService {
   private runtimePresence?: () => ReadonlySet<string> | null;
   private operationProtection?: (slug: string) => boolean;
   private readonly cooling = new Set<string>();
+  // One failed stop must not block every other idle preview. This is only
+  // a per-pressure-pass preference, never a cached eligibility decision.
+  private readonly failedCooling = new Set<string>();
   private readonly coolingTasks = new Map<string, Promise<void>>();
   private readonly waking = new Map<string, Promise<void>>();
   private readonly reservations = new Set<string>();
@@ -575,7 +578,9 @@ export class SchedulerService {
     });
     if (hotBranches.length === 0) return null;
 
-    return hotBranches.reduce<BranchEntry | null>((oldest, b) => {
+    const untried = idleThrough === undefined || !this.failedCooling.size
+      ? hotBranches : hotBranches.filter(branch => !this.failedCooling.has(branch.id));
+    return (untried.length ? untried : hotBranches).reduce<BranchEntry | null>((oldest, b) => {
       if (!oldest) return b;
       const oldestTs = oldest.lastAccessedAt ? Date.parse(oldest.lastAccessedAt) : 0;
       const bTs = b.lastAccessedAt ? Date.parse(b.lastAccessedAt) : 0;
@@ -637,10 +642,20 @@ export class SchedulerService {
       const requestedWakeMB = this.requestedWakeMemory();
       const startupPressure = this.hasStartupMemoryPressure?.(capacity.limitMB, requestedWakeMB);
       if (!startupPressure) this.deferredWake = undefined;
-      if (capacity.usedMB < capacity.limitMB && !startupPressure) return;
+      if (capacity.usedMB < capacity.limitMB && !startupPressure) {
+        this.failedCooling.clear();
+        return;
+      }
       this.observedPressure = 'pressure';
       const victim = this.selectLruVictim(undefined, now - idleTTLMs);
-      if (victim) await this.markCold(victim.id);
+      if (!victim || this.failedCooling.has(victim.id)) this.failedCooling.clear();
+      if (!victim) return;
+      try {
+        await this.markCold(victim.id);
+      } catch (error) {
+        this.failedCooling.add(victim.id);
+        throw error;
+      }
       return;
     }
 

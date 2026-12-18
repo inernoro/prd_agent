@@ -890,7 +890,7 @@ if action=='preview' and disk_reserve and local_socket:
  pull_snapshot=pull_budget_report(filesystem_available=docker_filesystem_available(local_socket))
 known_batch=req.get('knownBatch') is True and bool(disk_reserve) and action in ('preview','reconcile')
 observed_receipts=state['images'] if action=='reconcile' and not known_batch else {}
-scan_cursor=None
+scan_cursor=None;scanned_ids=[]
 if known_batch:
  # Only already-owned IDs are eligible. Container inventory and registry
  # proof are still required by the same deletion path below.
@@ -904,7 +904,7 @@ if known_batch:
  for identity in ids:
   # Leave time for the mandatory container inventory and the scan cursor.
   if time.monotonic()>=deadline-12:break
-  scan_cursor=identity
+  scan_cursor=identity;scanned_ids.append(identity)
   try:row=inspect_image(identity,2)
   except (OSError,ValueError,KeyError):continue
   if row:rows.append(row)
@@ -959,6 +959,13 @@ point,_=directory(info['DockerRootDir']);before=os.statvfs(point);out['filesyste
 maximum=max(0,min(8,int(req.get('maxRemovals',2))))
 ordered=sorted(out['candidates'],key=lambda v:v['identity']);cursor=next((i for i,v in enumerate(ordered) if v['identity']>state.get('scanAfterImage','')),0)
 ordered=ordered[cursor:]+ordered[:cursor];out['nextBatch']=ordered[:maximum]
+if known_batch and action=='preview':
+ # Inspect up to four IDs, but only two can be attempted. If those two
+ # cannot be verified, advancing past the whole window can skip the other
+ # candidates on every lap. Resume after the last actual offer instead.
+ if len(ordered)>maximum and maximum:scan_cursor=out['nextBatch'][-1]['identity']
+ out['batchCoverage']={'catalog':len(state['images']),'attempted':len(scanned_ids),'inspected':len(rows),
+                       'unresolved':len(scanned_ids)-len(rows),'unoffered':len(ordered)-len(out['nextBatch'])}
 
 def registry_manifest(reference):
  evidence=req.get('registryProofs',{}).get(reference)

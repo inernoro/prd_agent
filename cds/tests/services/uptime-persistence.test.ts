@@ -194,6 +194,67 @@ describe('主控接管前恢复存活历史', () => {
       expect(fs.readFileSync(fp, 'utf8')).toBe(contents);
     });
 
+  it('主控分段解码现有大历史，逐目标内容与同步冷读一致', async () => {
+    const { fp, config, monitor: expected } = fixture(12);
+    const fullSize = fs.statSync(fp).size;
+    const parse = vi.spyOn(JSON, 'parse');
+    let preparedHistory;
+    try {
+      preparedHistory = await UptimeMonitorService.prepareHistory(config);
+      const portions = parse.mock.calls.filter(([text]) => text.includes('诊断历史'));
+      expect(portions.length).toBeGreaterThan(1);
+      expect(Math.max(...portions.map(([text]) => Buffer.byteLength(text)))).toBeLessThan(fullSize / 2);
+    } finally { parse.mockRestore(); }
+    const monitor = new UptimeMonitorService({ state, config, preparedHistory });
+    for (let i = 0; i < 12; i++) expect(monitor.getRecord('b' + i + '::api')).toEqual(expected.getRecord('b' + i + '::api'));
+  });
+
+  it('嵌套成员、转义文本和重复目标跨分段时与完整 v1 解码一致', async () => {
+    const { fp, config } = fixture(0);
+    const targets = [
+      { id: 'old', name: 'first', samples: [] },
+      { id: 'group', name: '测试'.repeat(66000), collectionMembers: [{ id: 'a', name: '},{"id":' }, { id: 'b', name: '下一项' }], samples: [] },
+      { id: 'old', name: 'last', samples: [] },
+      { id: 'last', samples: [{ t: 1, up: true, ms: 1, code: 200, extra: 'private' }] },
+    ];
+    fs.writeFileSync(fp, JSON.stringify({ version: 1, savedAt: 123, targets }));
+    const expected = new UptimeMonitorService({ state, config });
+    const preparedHistory = await UptimeMonitorService.prepareHistory(config);
+    const monitor = new UptimeMonitorService({ state, config, preparedHistory });
+    for (const id of ['old', 'group', 'last', 'a', 'b']) expect(monitor.getRecord(id)).toEqual(expected.getRecord(id));
+    expect(monitor.getRecord('old')?.name).toBe('last');
+  });
+
+  it('大文件在 targets 后追加数组或重新指定 targets，沿用完整 v1 解码且不留下旧前缀', async () => {
+    const { fp, config } = fixture(0);
+    const prefix = JSON.stringify({ version: 1, savedAt: 12, targets: [
+      { id: 'large', name: '大'.repeat(65000), samples: [] },
+      { id: 'next', samples: [] },
+    ] }).slice(0, -1);
+    for (const suffix of [',"future":[]}', ',"targets":[{"id":"replacement","samples":[]}]}']) {
+      fs.writeFileSync(fp, prefix + suffix);
+      const full = new UptimeMonitorService({ state, config });
+      const preparedHistory = await UptimeMonitorService.prepareHistory(config);
+      const monitor = new UptimeMonitorService({ state, config, preparedHistory });
+      expect(monitor.getCycleHealth().historyReadOnly).toBeUndefined();
+      for (const id of ['large', 'next', 'replacement']) expect(monitor.getRecord(id)).toEqual(full.getRecord(id));
+    }
+  });
+
+  it('末段损坏时丢弃全部临时记录并保护原文件，日志不含探测内容', async () => {
+    const { fp, config, warn } = fixture(0);
+    const head = JSON.stringify({ id: 'good', name: '测'.repeat(150000), samples: [] });
+    const contents = '{"version":1,"savedAt":12,"targets":[' + head + ',{"id":"bad","samples":[only-fixture]}]}';
+    fs.writeFileSync(fp, contents);
+    const preparedHistory = await UptimeMonitorService.prepareHistory(config);
+    const monitor = new UptimeMonitorService({ state, config, preparedHistory, logger: { warn } });
+    expect(monitor.getRecord('good')).toBeUndefined();
+    expect(monitor.getCycleHealth().historyReadOnly).toBe(true);
+    expect(warn.mock.calls[0][0]).not.toContain('only-fixture');
+    await expect(monitor.stop()).rejects.toThrow(/保留原文件/);
+    expect(fs.readFileSync(fp, 'utf8')).toBe(contents);
+  });
+
   it('首次启动缺文件不告警，停机后原路径可再读', async () => {
     const { config, fp, warn } = fixture(0);
     fs.unlinkSync(fp);
