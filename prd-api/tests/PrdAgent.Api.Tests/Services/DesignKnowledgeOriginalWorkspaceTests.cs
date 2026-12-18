@@ -523,7 +523,8 @@ public sealed class DesignKnowledgeOriginalWorkspaceTests
         run.DeliveryMediaFiles = [new() { Format = "audio", ObjectKey = "archived-source-test-audio", Sha256 = Hash(audio) }];
         await f.Db.DesignArtifactRuns.ReplaceOneAsync(x => x.Id == run.Id, run);
 
-        const string html = "<h1>审核人逐包确认</h1>";
+        var html = newArchive ? "<title>审核人归档指南</title><h1>审核人逐包确认</h1>"
+            : (updatedContent == "revised" ? "<title>作者裁定 AUTHOR-1</title>" : "") + "<h1>审核人逐包确认</h1>";
         var course = Encoding.UTF8.GetBytes("""
             {"chapters":[{"title":"审核","narration":"核对后确认","steps":["逐包确认"],"basis":["作者裁定 1"],
               "practice":{"question":"谁来确认？","answer":"审核人"}}],"openQuestions":[]}
@@ -563,6 +564,7 @@ public sealed class DesignKnowledgeOriginalWorkspaceTests
         Assert.Equal(before.GetRawText(), after.GetRawText());
         Assert.Equal(run.WorkspaceResultSha256, after.GetProperty("resultHash").GetString());
         Assert.Equal(html, after.GetProperty("html").GetString());
+        Assert.Equal(newArchive ? "审核人归档指南" : "审核人逐包确认", after.GetProperty("title").GetString());
         var originalSource = Assert.Single(after.GetProperty("sources").EnumerateArray());
         Assert.Equal(original, originalSource.GetProperty("content").GetString());
         Assert.Equal(frozen.KnowledgeReferences[0].ContentHash, originalSource.GetProperty("contentHash").GetString());

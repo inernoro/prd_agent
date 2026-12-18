@@ -78,7 +78,7 @@ public static class OpenDesignTransportResolver
 
     public const string DeliveryReplicasKey = "DesignRuntime:OpenDesign:DeliveryReplicas";
 
-    // 仅允许同一分支网络内 CDS 为原服务生成的副本别名。不能从用户请求或库中取任意目标地址。
+    // 仅允许同一分支内的独立执行服务或 CDS 复制集成员。地址只能从管理员配置的主服务派生。
     internal static IReadOnlyList<Uri> DeliveryReplicas(IConfiguration configuration)
     {
         var raw = Normalize(configuration[DeliveryReplicasKey]);
@@ -88,16 +88,20 @@ public static class OpenDesignTransportResolver
         if (primary.Problem != null || primary.BaseUrl is not { } address || address.UserInfo.Length != 0
             || address.Query.Length != 0 || address.Fragment.Length != 0 || address.AbsolutePath != "/"
             || address.HostNameType != UriHostNameType.Dns || address.Host.Contains('.')
-            || address.IsLoopback || address.Host.Contains("--res-", StringComparison.Ordinal))
+            || address.IsLoopback || address.Host.Contains("--res-", StringComparison.Ordinal)
+            || System.Text.RegularExpressions.Regex.IsMatch(address.Host, @"-worker-[0-9]+\z"))
             throw new InvalidOperationException("信息传递副本须从分支内的 OpenDesign 原服务名派生");
         var occupied = CodeFilmSlots(configuration);
         var replicas = new List<Uri>();
         foreach (var member in raw.Split(',', StringSplitOptions.TrimEntries))
         {
-            if (!System.Text.RegularExpressions.Regex.IsMatch(member, @"\Ares-[1-9][0-9]{0,5}\z")
-                || address.Host.Length + 2 + member.Length > 63)
-                throw new InvalidOperationException("请填写 CDS 复制集成员编号，例如 res-1");
-            var endpoint = new UriBuilder(address) { Host = $"{address.Host}--{member}" }.Uri;
+            // worker-N 是常规分支私有服务，res-N 是 CDS 管理的复制集别名。保留各自的绑定，
+            // 不能因某个实例暂时不可达就让已接单的工作区切换目标。
+            var separator = member.StartsWith("worker-", StringComparison.Ordinal) ? "-" : "--";
+            if (!System.Text.RegularExpressions.Regex.IsMatch(member, @"\A(?:res|worker)-[1-9][0-9]{0,5}\z")
+                || address.Host.Length + separator.Length + member.Length > 63)
+                throw new InvalidOperationException("请填写分支执行服务编号 worker-1 或 CDS 复制集成员编号 res-1");
+            var endpoint = new UriBuilder(address) { Host = $"{address.Host}{separator}{member}" }.Uri;
             if (replicas.Contains(endpoint) || occupied.Contains(endpoint) || replicas.Count >= 3)
                 throw new InvalidOperationException("最多启用三个不同的信息传递副本，不能与代码视频共用");
             replicas.Add(endpoint);

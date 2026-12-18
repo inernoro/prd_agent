@@ -100,7 +100,37 @@ public sealed class OpenDesignServiceArtifactExecutorTests
         OpenDesignTransportResolver.DeliveryReplicas(config).ShouldBeEmpty();
     }
 
+    [Fact]
+    public void DeliveryReplicas_BranchWorkerUsesItsOwnPrivateProfileAndKeepsBoundRunOnIt()
+    {
+        var config = Config(new()
+        {
+            [OpenDesignTransportResolver.BaseUrlKey] = "http://design-opendesign:8093",
+            [OpenDesignTransportResolver.ApiKeyKey] = ApiKey,
+            [OpenDesignTransportResolver.DeliveryReplicasKey] = "worker-1,res-2",
+        });
+        var slots = OpenDesignTransportResolver.DeliveryReplicas(config);
+        slots.Select(s => s.AbsoluteUri).ShouldBe(new[]
+        {
+            "http://design-opendesign-worker-1:8093/",
+            "http://design-opendesign--res-2:8093/",
+        });
+        var run = new DesignArtifactRun
+        {
+            DeliveryTemplateId = "team-tutorial", ArtifactType = DesignArtifactTypes.WebPage,
+            DeliveryServiceSlot = slots[0].AbsoluteUri,
+        };
+        OpenDesignTransportResolver.ResolveForDelivery(config, run).BaseUrl.ShouldBe(slots[0]);
+        config[OpenDesignTransportResolver.DeliveryReplicasKey] = "res-2";
+        OpenDesignTransportResolver.ResolveForDelivery(config, run).Problem.ShouldNotBeNull();
+    }
+
     [Theory]
+    [InlineData("worker-1,worker-1")]
+    [InlineData("worker-0")]
+    [InlineData("worker-1.private")]
+    [InlineData("worker-1/extra")]
+    [InlineData("worker-2@other")]
     [InlineData("res-1,res-1")]
     [InlineData("http://other:8093")]
     [InlineData("res-9@other")]

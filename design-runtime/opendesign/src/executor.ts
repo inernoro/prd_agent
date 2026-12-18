@@ -848,6 +848,7 @@ export class DesignTaskExecutor {
         if (task.deliveryCorrections && !revisingDelivery) {
           platformRules.unshift(
             'Author the source-based course first. Read the brief and all source files together, then use a dedicated file write to save a short real draft in /workspace/assets/delivery.json BEFORE designing HTML or studying visual references. Include grounded steps, source locations and openQuestions about missing boundaries or conflicting instructions. Never seed a placeholder or infer an answer.',
+            'Distinguish a deadline from its starting event. Label the action that is due. Keep only the author’s actual duties, never expand them into extra checks. Put receipt IDs in appliedCorrections only. Never cite a UUID in HTML or chapters; cite the named source section or 作者裁定.',
             'Check every strict quantity limit on both sides AND at equality. Never silently turn a strict inequality into an inclusive one. Ask for the missing equality case in openQuestions. Do not invent scope, compliance checks or counting rules.',
             'Every chapter including practice must have nonempty steps and basis arrays, narration and title. Give at least one full question and answer. Keep receipt IDs only in the appliedCorrections array, never in the reader-visible text.',
             'Preserve every unresolved question through review. Finish the requested chapters, practice and self-contained index.html from the same findings. Mark uncertain actions as pending the author decision in both files.',

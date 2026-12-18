@@ -707,6 +707,12 @@
   .menu-item { min-height: 44px; }
 }
 
+/* 手机预览浮条会同时避让底部导航和菜单按钮。给两行浮条预留空间，
+   避免浮条在它们之间反复重新定位。仅手机端的新增按钮使用这个变量。 */
+body:has(> #cds-v13-widget) .create-fab {
+  --create-fab-preview-gap: 96px;
+}
+
 /* 右下角「+」：这个角只放当前页面的主操作，别的都不许悬浮在这里。 */
 .create-fab {
   position: fixed;

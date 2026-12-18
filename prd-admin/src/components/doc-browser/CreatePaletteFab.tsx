@@ -54,7 +54,7 @@ export function CreatePaletteFab({ items, onDoubleActivation, inlineCorner = fal
 
   // 手机端悬浮在底部 TabBar 之上；桌面端贴右下角
   const bottom = isMobile
-    ? 'calc(env(safe-area-inset-bottom, 0px) + var(--mobile-tab-height, 56px) + 16px)'
+    ? 'calc(env(safe-area-inset-bottom, 0px) + var(--mobile-tab-height, 56px) + 16px + var(--create-fab-preview-gap, 0px))'
     : inlineCorner ? '10px' : '24px';
   const right = isMobile ? '16px' : '24px';
 

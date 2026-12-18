@@ -61,3 +61,18 @@ describe('AppShell CDS preview compatibility', () => {
     expect(topLevelCalls).toHaveLength(1);
   });
 });
+
+describe('知识库手机新增入口与预览浮条', () => {
+  it('底部导航和 CDS 浮条同时存在时给新增菜单留出独立空间', () => {
+    const fab = readFileSync(path.resolve(testDirectory, '../components/doc-browser/CreatePaletteFab.tsx'), 'utf8');
+    const css = stripComments(readFileSync(path.resolve(testDirectory, '../styles/surface.css'), 'utf8'));
+    expect(widgetSource).toContain("v13Host.id='cds-v13-widget'");
+    expect(fab).toContain('aria-haspopup="menu"');
+    expect(fab).toMatch(/isMobile\s*\?\s*'calc\(env\(safe-area-inset-bottom, 0px\) \+ var\(--mobile-tab-height, 56px\) \+ 16px \+ var\(--create-fab-preview-gap, 0px\)\)'/);
+    const rule = css.match(/body:has\(> #cds-v13-widget\) \.create-fab\s*\{[^}]*--create-fab-preview-gap:\s*(\d+)px/);
+    expect(rule).toBeTruthy();
+    // 双行浮条和阴影、弹出菜单的安全间距。
+    expect(Number(rule![1])).toBeGreaterThanOrEqual(88);
+    expect(Number(rule![1])).toBeLessThanOrEqual(112);
+  });
+});

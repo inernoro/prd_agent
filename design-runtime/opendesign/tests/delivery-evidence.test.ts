@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { deliveryEvidenceProblem } from '../src/quality/delivery-evidence.js';
+import { deliveryEvidenceProblem, deliveryReaderText } from '../src/quality/delivery-evidence.js';
 
 const text = '少于 200 条可单包提交。超过 200 条需分包。';
 const answer = '恰好200条要分包。每包必须少于 200 条。';
@@ -67,4 +67,63 @@ it('rejects a chapter label used as the entire spoken instruction', () => {
   const steps = ['核对工单并签字'];
   expect(check('核对工单并签字', { narration: '本章说明需要完成的操作步骤，无额外前提条件。', steps })).toContain('讲稿');
   expect(check('核对工单并签字', { narration: '本章介绍签收。请先核对工单并签字。', steps })).toBeUndefined();
+});
+
+describe('the action that a deadline governs', () => {
+  const close = '归档任务必须在首次提交当天 16:00 前关闭。';
+  const reply = '关闭以首次提交当天 16:00 前为准。超时须审核人明确批准并记录原因。';
+  it.each(['超过 16:00 提交的归档包，必须批准后受理。', '对于超时提交的归档包，提前向审核人说明原因。', '请在16：00前逐包提交。', '16:00 前必须完成审核。'])('rejects a deadline applied to a different step: %s', rule => {
+    expect(check(rule, {}, close, [reply])).toContain('关闭');
+    expect(check(close, { practice: { answer: rule } }, close, [reply])).toContain('关闭');
+    expect(check(close, { narration: rule }, close, [reply])).toContain('关闭');
+  });
+  it('respects distinct deadlines, author exceptions, questions and the event used to start the clock', () => {
+    for (const statement of [close, '首次提交后在当天16:00前关闭', '到16:00仍未关闭，需要审核人批准。', '16:00前提交吗？不是，必须按时关闭。', '不要误写为超时提交。', '16:00 前审核人须确认是否已关闭。'])
+      expect(check(statement, {}, close, [reply])).toBeUndefined();
+    expect(check('16:00前提交', {}, close, [reply, '另有提交期限，必须在 16:00 前提交。'])).toBeUndefined();
+    expect(check('超时提交需批准。', {}, close + '材料在15:00前提交。', [reply])).toBeUndefined();
+    expect(check('超时提交需批准。', {}, close, ['不要写成超时提交。'])).toContain('关闭');
+    expect(check('超时提交需批准。', {}, '任务在规定日期内完成。', [])).toBeUndefined();
+  });
+});
+
+describe('reader-facing decisions', () => {
+  const receipt = '9c580407-be68-4dc6-8a8d-333d94e9a266';
+  const review = (body: string, basis: string) => deliveryEvidenceProblem(
+    body, JSON.stringify({chapters:[{basis:[basis]}],appliedCorrections:[receipt]}), text, [answer],
+  );
+  it('keeps internal identifiers in the receipt array only', () => {
+    expect(review('依据：作者裁定 ' + receipt, '提交数量')).toContain('回执');
+    expect(review('作者裁定', receipt.toUpperCase())).toContain('回执');
+    expect(review('作者裁定', '《归档操作说明》提交数量')).toBeUndefined();
+  });
+  it('does not make the reader perform an unsupported compliance review', () => {
+    const source = '审核人逐包明确确认。';
+    expect(check('收到归档包后逐包审核内容合规性', {}, source)).toContain('合规');
+    expect(check('审核内容合规性', {}, source, ['请删除合规检查'])).toContain('合规');
+    expect(check('收到后逐包审核内容合规性', {}, source, ['审核人需要检查合规性'])).toBeUndefined();
+    expect(check('不要求合规检查', {}, source)).toBeUndefined();
+  });
+});
+
+it('includes the published title in quality review, even when the source contains negated instructions', () => {
+  const receipt = '1c40a6f1-b7b4-4a14-9df5-937f7c80f4fe';
+  const review = (title: string, body: string) => deliveryEvidenceProblem(
+    '<head><title>' + title + '</title></head><body>' + body + '</body>',
+    JSON.stringify({chapters:[{}],appliedCorrections:[receipt]}),
+    '首次提交当天16:00前关闭。', ['不要增加合规检查。'],
+  );
+  expect(review(receipt, '按时关闭')).toContain('回执');
+  expect(review('提交截止时间为16:00', '按时关闭')).toContain('关闭');
+  expect(review('时限', '16:00之后提交需批准')).toContain('关闭');
+  expect(review('时限', '无需在16:00前提交。')).toBeUndefined();
+  expect(review('时限', '按要求进行合规检查。')).toContain('合规');
+});
+
+it('recognizes title-only author updates and keeps negated deadlines out of the source', () => {
+  const revised = (title: string) => deliveryReaderText('<title>' + title + '</title><p>正文</p>', '{}');
+  expect(revised('作者确认版')).not.toBe(revised('草稿'));
+  expect(revised('作者确认版')).toBe(revised(' 作者确认版 '));
+  expect(check('16:00前提交', {}, '关闭以首次提交当天16:00前为准。', ['无需在16:00前提交。'])).toContain('关闭');
+  expect(check('16:00前提交', {}, '提交截止时间为16:00。', [])).toBeUndefined();
 });

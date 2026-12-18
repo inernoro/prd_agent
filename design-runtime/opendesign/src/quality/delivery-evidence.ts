@@ -4,15 +4,19 @@ const compact = (s: string) => s.normalize('NFKC').replace(/&(?:le|leq);/gi, '�
 const split = (s: string) => s.split(/[。！？!?;；,，\n]/).map(compact).filter(Boolean);
 const packageLimit = /(?:每(?:个)?|单)(?:归档|分)?包(?:条目数|数量)?(?:必须|应当|应|需)?(?:少于|小于|低于|不得达到|<)(\d{1,12})(条|件|份|个)/;
 const inclusive = /(?:每(?:个)?|单)(?:归档|分)?包(?:条目数|数量)?(?:最多(?:可|包含|为)?|不(?:得|能)?超过|允许|上限(?:为)?|≤|<=)(\d{1,12})(条|件|份|个)/;
-const mention = /不是|并非|不应|不能(?!超过)|错误|有误|不正确|误写|改掉|删除|移除|禁止|请勿|不得写|未经|纠正|未确定|是否|待确认|未说明/;
+const mention = /不要|不要求|无需|不需要|不必|不可|不允许|并不|不是|并非|不应|不能(?!超过)|错误|有误|不正确|误写|改掉|删除|移除|禁止|请勿|不得写|未经|纠正|未确定|是否|待确认|未说明/;
 const qualified = /经.{1,24}(?:批准|确认|同意)|仅限|例外|特殊情况|特批|如果|若|当.{1,25}时/;
+
+function publishedTitle(html: string) {
+  return decodeHtmlText(/<title\b[^>]*>([\s\S]*?)<\/title\s*>/i.exec(html)?.[1] ?? '');
+}
 
 // Compare reader-facing text only. Changing a stylesheet, a receipt array, JSON
 // formatting or a pending question does not apply the author's decision.
 export function deliveryReaderText(html: string, course: string): string {
   let chapters: unknown = [];
   try { chapters = JSON.parse(course)?.chapters; } catch { /* Validation reports malformed JSON. */ }
-  const texts = [compact(extractVisibleHtmlText(html))];
+  const texts = [compact(publishedTitle(html)), compact(extractVisibleHtmlText(html))];
   if (Array.isArray(chapters)) {
     for (const chapter of chapters) {
       for (const value of [chapter?.title, chapter?.narration, chapter?.steps, chapter?.basis,
@@ -39,6 +43,44 @@ function strictLimit(evidence: string[]) {
   return cap;
 }
 
+// A timestamp in a start condition (e.g. the date of the first submission) is not a
+// deadline for that action. Compare only explicit action/time pairs, never bare times.
+function* deadlinePairs(phrase: string): Generator<[string, string]> {
+  const governed = /(?:超过|晚于)([01]?\d:\d{2}|2[0-3]:\d{2})(?:才)?(提交|审核|关闭)(?!人)|([01]?\d:\d{2}|2[0-3]:\d{2})(?:之?[前后]|以[前后])(?:必须|务必|应当|应|需|须)?(?:逐包|完成)?(提交|审核|关闭)(?!人)/g;
+  for (const pair of phrase.matchAll(governed)) yield [pair[1] || pair[3], pair[2] || pair[4]];
+  const explicit = /(提交|审核|关闭)(?:(?:截止(?:时间)?|时限|期限)(?:是|为|定为|按)?(?:首次提交(?:当日|当天))?|以首次提交(?:当日|当天))([01]?\d:\d{2}|2[0-3]:\d{2})/g;
+  for (const pair of phrase.matchAll(explicit)) yield [pair[2], pair[1]];
+}
+
+function deadlineGuard(evidence: string[]): (phrase: string) => string | undefined {
+  const late = /(?:超时|逾期)(提交|审核|关闭)(?!人)/;
+  const clocks = new Map<string, Set<string>>();
+  const allowed = new Set<string>();
+  for (const phrase of evidence) {
+    if (mention.test(phrase)) continue;
+    for (const [at, action] of deadlinePairs(phrase)) {
+      const actions = clocks.get(at) ?? new Set<string>();
+      actions.add(action);
+      clocks.set(at, actions);
+      allowed.add(action);
+    }
+    const explicit = late.exec(phrase);
+    if (explicit) allowed.add(explicit[1]);
+  }
+  return (phrase) => {
+    if (!clocks.size) return;
+    for (const [at, action] of deadlinePairs(phrase)) {
+      const actual = clocks.get(at);
+      if (actual && !actual.has(action)) {
+        return at + ' 的时限针对“' + [...actual].join('、') + '”，不能改成“' + action + '”。请同时核对网页、步骤、讲稿和练习答案。';
+      }
+    }
+    const action = late.exec(phrase)?.[1];
+    if (action && allowed.size === 1 && !allowed.has(action))
+      return '超时只对“' + [...allowed][0] + '”有明确依据。不要误写为“超时' + action + '”。请逐项核对触发例外时的实际动作。';
+  };
+}
+
 // The original evidence is captured before tools run. Reader text may quote real file names,
 // but must not cite a private execution path as the location of a source.
 export function deliveryEvidenceProblem(html: string, course: string, source: string, replies: string[]): string | undefined {
@@ -47,13 +89,20 @@ export function deliveryEvidenceProblem(html: string, course: string, source: st
     if (/答案|解答|解题|解析|answer/i.test(extractVisibleHtmlText(match[1])))
       return '网页不能执行脚本。练习答案必须直接显示，或使用原生 details 和 summary 展开，不允许用按钮切换。';
   }
-  const chapters = JSON.parse(course).chapters;
-  const texts = [extractVisibleHtmlText(html).replace(/&(?:le|leq);/gi, '≤')];
+  const {chapters, appliedCorrections} = JSON.parse(course);
+  const texts = [publishedTitle(html), extractVisibleHtmlText(html).replace(/&(?:le|leq);/gi, '≤')];
   JSON.stringify(chapters, (_key, value) => {
     if (typeof value === 'string') texts.push(value);
     return value;
   });
   const reader = texts.join('\n');
+  if (Array.isArray(appliedCorrections)) {
+    const visible = compact(decodeHtmlText(html) + '\n' + reader).toLowerCase();
+    for (const id of appliedCorrections) {
+      if (typeof id === 'string' && id.length >= 12 && visible.includes(id.toLowerCase()))
+        return '读者看到了内部回执编号。网页和教程只标注作者裁定及相关小节，回执编号仅保留在 appliedCorrections。';
+    }
+  }
   const internal = /\/workspace\/(?:knowledge|brief|current|assets)\/|(?:knowledge|知识)\/(?:upload-\d{2}-|\d{2}-[0-9a-f]{16,}(?:\.md|\/))/i;
   if (internal.test(decodeHtmlText(html)) || internal.test(reader.replace(/\s+/g, '')))
     return '发现工作区路径。请把网页和课程中的内部引用换成原文实际标题及小节，区分原文和作者裁定。';
@@ -85,11 +134,17 @@ export function deliveryEvidenceProblem(html: string, course: string, source: st
     }
   }
   const cap = strictLimit(evidence);
+  const deadlineProblem = deadlineGuard(evidence);
   const known = evidence.filter(t => !mention.test(t) && !/不适用于|不包括|排除/.test(t)).join('\n');
   const sameScope = /(?:仅|只)?适用于([^,，。！？；;\n]{4,80})/g;
   for (const piece of reader.split(/[。！!;；，,\n]|(?<=[?？])/)) {
     const phrase = compact(piece);
     if (mention.test(phrase) || /[?？]/.test(phrase)) continue;
+    if (!/合规/.test(known)
+      && /合规(?:性)?(?:检查|审查|审核)|(?:检查|审查|审核|核查)(?:内容|材料|文件)?(?:的)?合规性/.test(phrase))
+      return '没有资料要求额外的合规检查。只写有依据的操作，不要将逐项确认扩写成新的审核或整改要求。';
+    const deadline = deadlineProblem(phrase);
+    if (deadline) return deadline;
     for (const scope of phrase.matchAll(sameScope)) {
       if (!phrase.includes('不适用于') && !known.includes(scope[1])) return '适用范围缺少原文依据。删除所有无出处的适用范围、前提和合规检查，不能将“适用于”改写成另一种限制。直接从第一项具体操作讲起。';
     }

@@ -163,9 +163,10 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
                 {
                     if (DateTime.UtcNow >= nextProbeAt)
                     {
+                        var firstProbe = nextProbeAt == DateTime.MinValue;
                         var ready = await ProbeServiceSlotAsync(serviceSlot, stoppingToken);
                         nextProbeAt = DateTime.UtcNow + CodeFilmSlotProbeInterval;
-                        if (slotReady != ready)
+                        if (firstProbe || slotReady != ready)
                             _logger.Log(ready ? LogLevel.Information : LogLevel.Warning,
                                 "OpenDesign 执行槽状态变化 kind={Kind} slot={Slot} ready={Ready}", kind, serviceSlot, ready);
                         slotReady = ready;
