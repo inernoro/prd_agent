@@ -8,7 +8,7 @@
 //       action = act     轮到自己，而且这条还没处理过：先 claim，再做，做完回复并 release
 //       action = busy    自己这一边已经有人在做这一手（认领还在有效期内），这次什么也不做
 //       action = wait    轮到对方，或对方还没回复：过一段时间再查
-//       action = human   轮到人（签收、真机、取舍），或今天的来回已到上限，或最后一条没写下一手：停下来写摘要
+//       action = human   有明确的人工事项，例如签收、真机、取舍
 //       action = stop    写了「下一手：无」或反馈已关闭：双方一致，结束
 //   node watch.mjs claim   --design <稿件> --feedback <反馈编号> --expect <时长，如 3h、90m>
 //     认领这一手。同一边已有人认领且没过期时失败（退出码 3），防止两个会话同时做。
@@ -22,9 +22,9 @@
 //      最后一条没写这一行时：发言的是对方 → act，但带 unclear：先读，确实没有要做的就 release --skip；发言的是自己 → 等对方。
 //   3. 认领有效期 = 认领时声明的时长；期间每次 beat 都把最后心跳往后推。超过「声明时长」且 45 分钟没有心跳，算会话已经中断，下一次 check 可以重新认领。
 //      所以实现 2 小时以上也没关系：定时检查只会看到 busy，不会再开第二个。
-//   4. 每边每天最多 --max-rounds 次 act（默认 3），到了就 human，避免两边一夜来回踢。
+//   4. 旧反馈每天每边最多 --max-rounds 次 act（默认 3），到上限就等下一日再查。
 //   5. 稿件有人交接过控制权时，以 CDS 上的控制权为准，check 会带回 control 一句话状态：
-//      轮到自己收到 → act（先 cdscli design control-accept 再动手）；对方正在做或还没收到 → wait；可能停了 → human。
+//      轮到自己收到 → act。等其他智能体时始终 wait，逾期保留 needsAttention 和控制编号。
 //
 //   6. 主站换版时带回原轮和接手顺序。未指派时只提示补查，不按历史留言领取。
 // 状态存在工作区 .cds/watch/<稿件>.json（.cds 目录不进版本库）。
@@ -62,11 +62,16 @@ export function claimAlive(claim, now) {
 /* 控制权决定谁能动手；没有人交接过时返回 undefined，按反馈线程判断 */
 export function controlTurn(control) {
   if (!control || control.state === 'idle') return undefined;
-  const said = { control: control.text };
-  if (control.state === 'stalled') return { action: control.mine ? 'act' : 'human', reason: control.mine ? '自己上一个会话可能断了：先 control-accept 重新收到' : control.text, ...said };
-  if (control.mine) return control.state === 'waiting' ? { action: 'act', reason: '控制权已交给自己：先 control-accept 写清在做什么、预计多久', ...said }
+  const needsAttention = control.state === 'stalled' || Boolean(control.needsAttention);
+  const said = { control: control.text, controlState: control.state, needsAttention };
+  if (!control.mine) {
+    // 超时只说明接手进度。保持原指派，不能据此把其他智能体的工作转成用户待办。
+    const person = control.control?.holder?.kind === 'person';
+    return { action: needsAttention && person ? 'human' : 'wait', reason: control.text, ...said };
+  }
+  if (control.state === 'stalled') return { action: 'act', reason: '自己的上一个会话可能中断，先核对原控制编号和恢复条件', ...said };
+  return control.state === 'waiting' ? { action: 'act', reason: '控制权已交给自己，先确认接收并说明工作和预计用时', ...said }
     : { action: 'busy', reason: control.text, ...said };
-  return { action: control.needsAttention ? 'human' : 'wait', reason: control.text, ...said };
 }
 
 /* 纯函数：给一条反馈、这一边的状态、我是谁，决定做什么 */
@@ -89,7 +94,7 @@ export function decide({ feedback, side, state = {}, now = Date.now(), maxRounds
     }
     return { ...turnByControl, ...live };
   }
-  if (!feedback) return { action: 'human', reason: '找不到这条反馈' };
+  if (!feedback) return { action: 'wait', needsAttention: true, reason: '未定位反馈，请重新核对原稿与完整反馈编号' };
   if (feedback.status === 'closed') return { action: 'stop', reason: '反馈已关闭' };
   if (claimAlive(state.claim, now)) return { action: 'busy', reason: `${state.claim.by ?? me}在做这一手，${new Date(state.claim.at).toISOString()} 开始，预计 ${Math.round(state.claim.expectMs / 60000)} 分钟` };
   const today = new Date(now).toISOString().slice(0, 10);
@@ -116,7 +121,10 @@ export function decide({ feedback, side, state = {}, now = Date.now(), maxRounds
   }
   if (turn === 'other') return { action: 'wait', reason: '轮到对方', said };
   if (state.handled === lastKey) return { action: 'wait', reason: '这一条已经处理过，等对方回复', said };
-  if (rounds >= maxRounds) return { action: 'human', reason: `今天已经走了 ${rounds} 手，到上限 ${maxRounds}，留给人看`, said };
+  if (rounds >= maxRounds) {
+    const retryAt = new Date(Date.parse(today) + 86_400_000).toISOString();
+    return { action: 'wait', retryAt, reason: `已达到当日 ${maxRounds} 手上限，跨日后重新核对`, said };
+  }
   return { action: 'act', reason: '轮到自己', said, handle: lastKey };
 }
 
