@@ -410,6 +410,12 @@
 
 @media (max-width: 767px) {
   .field-recorder { width: 100%; height: 100dvh; border-radius: 0; }
+  /* 分支预览的浮球固定在左下，给底部弹层里的正文和操作也留出位置。 */
+  body:has(> #cds-v13-widget) .recorder-options.prd-dialog-content {
+    .prd-dialog-body, .prd-dialog-actions, > div:first-child {
+      padding-inline-start: max(20px, calc(60px - max(0px, (100vw - 400px) / 2)));
+    }
+  }
   body:has(> #cds-v13-widget) .field-recorder .recording-actions {
     padding-inline-start: max(0px,calc(60px - 5.2vw));
     .key { gap: 4px; font-size: 14px; }
