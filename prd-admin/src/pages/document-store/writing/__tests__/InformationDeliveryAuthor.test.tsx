@@ -161,7 +161,13 @@ it('未确认成品能带原文与裁定另开修订，保留原结果且同一�
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, '应是关闭超时');
     input!.dispatchEvent(new Event('input', { bubbles: true }));
   });
-  await act(async () => { submit.click(); submit.click(); });
+  // The revision key uses Web Crypto. React's act() cannot flush a pending
+  // digest, so wait for the corresponding request before unmounting the page.
+  await act(async () => {
+    submit.click();
+    submit.click();
+    await vi.waitFor(() => expect(retry).toHaveBeenCalledTimes(1));
+  });
   expect(retry).toHaveBeenCalledTimes(1);
   expect(retry).toHaveBeenCalledWith('original', expect.any(String), { resultHash: 'fixed', correction: '应是关闭超时' });
   expect(input!.value).toBe('应是关闭超时');
@@ -173,7 +179,11 @@ it('未确认成品能带原文与裁定另开修订，保留原结果且同一�
     again.dispatchEvent(new Event('input', { bubbles: true }));
   });
   const button = Array.from(container.querySelectorAll('button')).find(b => b.textContent === '保留原版并修订')!;
-  await act(async () => button.click());
+  await act(async () => {
+    button.click();
+    await vi.waitFor(() => expect(retry).toHaveBeenCalledTimes(2));
+  });
+  expect(retry).toHaveBeenCalledTimes(2);
   expect(retry.mock.calls[0][1]).toEqual(retry.mock.calls[1][1]);
 });
 
