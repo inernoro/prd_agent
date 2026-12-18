@@ -351,7 +351,7 @@ describe('Agent public bootstrap through the real auth gate', () => {
     const target=mission==='service-integration'?'existing&project=proj-a':'system';
     const query='target='+target+'&mission='+mission;
     const manifest=await (await fetch(origin+'/api/agent/setup.json?'+query)).json();
-    expect(manifest.minCliVersion).toBe('0.27.2');
+    expect(manifest.minCliVersion).toBe(mission === 'maintenance' ? '0.27.4' : '0.27.2');
     const task=await (await fetch(origin+'/api/agent/setup.md?'+query+'&stage=task')).text();
     expect(task).toMatch(/operator capabilities.*operator request.*operator wait.*operator mine.*nextAction.*completed/);
     if (mission==='service-integration') expect(task).toContain('db wait');
