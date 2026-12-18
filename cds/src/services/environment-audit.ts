@@ -89,9 +89,13 @@ export function freezeEnvironmentAudit(state: StateService, projectId: string, b
   const projectEnv = state.getCustomEnvScope(projectId);
   const branchEnv = state.getCustomEnvScope(branchId);
   const latest = new Map<string, EnvAuditFact>();
-  for (const fact of environmentAuditFacts(state, projectId, undefined, true)) {
-    if ((fact.branchId && fact.branchId !== branchId) || fact.disposition === 'unchanged' || fact.disposition === 'unknown') continue;
-    latest.set(JSON.stringify([fact.branchId, fact.profileId, fact.key]), fact);
+  // Legacy entries can only yield 'unknown' and never participate in a deployment.
+  // Keep the full audit view (including inferred evidence) on the read path.
+  for (const entry of state.getEnvChangeLog(projectId, true)) {
+    for (const fact of entry.facts ?? []) {
+      if ((fact.branchId && fact.branchId !== branchId) || fact.disposition === 'unchanged' || fact.disposition === 'unknown') continue;
+      latest.set(JSON.stringify([fact.branchId, fact.profileId, fact.key]), fact);
+    }
   }
   return [...latest.values()].filter(fact => {
     if (fact.effect.state !== 'pending') return false;
