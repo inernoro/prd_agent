@@ -118,6 +118,49 @@ describe('设计记录的部署核对', () => {
     expect(JSON.stringify(next)).not.toContain(run.previewUrl);
   });
 
+  it('单链接换版后区分设计方先接手与实现方后补证，读取不转交', async () => {
+    const { service, save, changeDeployment } = setup();
+    const holder = { id: design.id, kind: 'design-agent', label: '设计' } as const;
+    const from = { id: impl.id, kind: 'impl-agent', label: '实现' } as const;
+    const current = { id: 'turn', givenAt: at, holder, from, note: '请直接复验上轮' };
+    save({ control: { current, events: [] } });
+    changeDeployment();
+    const read = async (actor: DesignActor) => (await service.controls(project, actor, id)).continuation!;
+    const before = await read(impl);
+    expect(before).toMatchObject({ controlId: 'turn', action: 'wait', suggested: '设计智能体', holder,
+      targetVersion: 1, baselineVersion: 1, implementedVersion: null, signoffText: '尚未签收' });
+    expect(before.next).toContain('设计智能体先接收');
+    expect(before.next).toContain('交给实现智能体');
+    expect(before.next).not.toContain(current.note);
+    expect(await read(design)).toMatchObject({ action: 'receive', controlId: 'turn', next: before.next });
+    const accepted = { at: new Date().toISOString(), doing: '核对旧画面', expectMinutes: 30 };
+    save({ control: { current: { ...current, accepted }, events: [] } });
+    const working = await read(design);
+    expect(working.action).toBe('busy');
+    expect(working.next).toContain('设计智能体已接收');
+    expect(working.next).not.toContain(accepted.doing);
+    save({ control: { current: { ...current, id: 'next', holder: from, from: holder }, events: [] } });
+    const other = await read(impl);
+    expect(other).toMatchObject({ action: 'receive', controlId: 'next', suggested: '实现智能体' });
+    expect(other.next).toContain('实现智能体先接收');
+    expect(other.next).toContain('仅重查变化项');
+  });
+
+  it('单链接只按签收回执给出已实现版本，主站再变也保留历史签收', async () => {
+    const { run, save, service, changeDeployment } = setup();
+    const read = async () => (await service.controls(project, impl, id)).continuation!;
+    const initial = await read();
+    expect(initial).toMatchObject({ implementedVersion: null, signoffText: '尚未签收' });
+    save({ run: { ...run, signed: { by: reader.id, at, verdict: 'passed' } } });
+    const signed = await read();
+    expect(signed).toMatchObject({ implementedVersion: 1, signoffText: '最近签收 V1' });
+    expect(signed.next).toContain('已签收');
+    changeDeployment();
+    const changed = await read();
+    expect(changed).toMatchObject({ implementedVersion: 1, signoffText: '最近签收 V1' });
+    expect(changed.next).toContain('原轮只供追溯');
+  });
+
   it.each(['commit', 'url', 'absent', 'error'])('预览变化或不可用时保留原轮对照，旧证据不计入部署与追溯进度 %s', async kind => {
     const { run, store, save, post } = setup();
     await post(design, '提议', 'plan', { itemIds: ['A'] });

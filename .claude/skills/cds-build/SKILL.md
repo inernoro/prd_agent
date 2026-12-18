@@ -31,6 +31,8 @@ description: 实现 CDS 中获准的设计稿。用户说「/cds-build 帮我实
 
 ## 3. 实现并回填
 
+- 开始改页和交付前按[同页协作](../cds/reference/design-loop.md#同页协作)核对正式站、主线和同页在途修改。用联合测试证明双方行为都保留，在原线程回写涉及的画面、变更来源和结果。
+
 - 首次写实施反馈（包括交接阻塞说明）前，用 `cdscli --workspace-credential setup-check --host <CDS 地址> --project <项目 ID> --skills cds-build --design-access feedback` 核对同一项目的反馈权限。自检通过就复用现有授权。确认缺少反馈权限（`design_scope_required`）时，运行 `cdscli --workspace-credential connect --host <CDS 地址> --project <项目 ID> --design-access feedback --agent <智能体名称>`。若原工作区有可用的普通项目绑定，按第一节在独立工作区接入。
 - 系统所有者在项目列表右下角「授权申请」核对项目与智能体，点击「批准实施反馈」。等待中断时重跑同一条 connect 继续原申请。领取后再次用 `--design-access feedback` 自检。
 - 实现方不发稿件版本。要改稿就写实施反馈，由设计方并进下一版。你发了新版本，设计方手上会缺这一版的稿件，后面的版本就发不出去。设计方确实不在、用户明确让你代发时，先用 `release.mjs sync` 对齐再发，并在反馈里说明发了哪一版、改了什么。
