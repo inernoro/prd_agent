@@ -668,4 +668,75 @@ describe('分支详情 B+ 六域工业工作台契约', () => {
     expect(steadyDeployHtml).toContain('展开容器日志');
     expect(steadyDeployHtml).not.toContain('还没有容器日志');
   });
+
+  it('主从单列导览轨专项：当前查看强选中态、跨列重排视口跟随、撤回抽屉保留选中定位与搜索栏下沉至左侧列表顶部', () => {
+    const listPage = stripComments(read('pages/BranchListPage.tsx'));
+    const drawer = stripComments(read('components/BranchDetailDrawer.tsx'));
+    const surfaceCard = stripComments(read('components/layout/SurfaceCard.tsx'));
+    const searchDropdown = stripComments(read('components/branch/BranchSearchDropdown.tsx'));
+    const styles = read('index.css');
+
+    // 1. 展开抽屉（masterRailOpen）时顶栏让出搜索框，改为停靠在左侧竖排分支列表顶部（sticky top-0）
+    expect(listPage).toContain("center={masterRailOpen ? undefined : renderBranchSearchBox('topbar')}");
+    expect(listPage).toContain('data-testid="master-rail-search-dock"');
+    expect(listPage).toContain("renderBranchSearchBox('rail')");
+    expect(listPage).toContain('data-testid="rail-remote-dropdown-toggle"');
+    expect(listPage).toContain('effectiveGridFilterQuery');
+    expect(listPage).toContain('const activeSearchValue = isRail ? gridFilterQuery : manualBranchName');
+    expect(listPage).toContain('if (!sortedBranchIdsRef.current.has(closingId))');
+    expect(listPage).toContain('const withdrewDrawer = wasRailOpen && !masterRailOpen && !detailDrawerBranchId');
+    expect(listPage).toContain('const canCreateFromRail =');
+    expect(surfaceCard).toContain('cardRect.bottom <= mainRect.top || cardRect.top >= mainRect.bottom');
+    expect(searchDropdown).toContain('data-keep-drawer-open=""');
+    expect(drawer).toContain('.cds-topbar, [data-cds-anchored-popover]');
+
+    // 2. 选中态清晰区分且不残留双高亮：当前抽屉分支展示「当前查看」徽标与双主题激活底色，停机卡被选中时不暗淡
+    expect(listPage).toContain('data-testid="branch-active-viewing-badge"');
+    expect(listPage).toContain('当前查看');
+    expect(listPage).toContain('cds-card-drawer-active');
+    expect(listPage).toContain('!activeInDrawer && !highlighted');
+    expect(styles).toContain('.cds-card-drawer-active');
+    expect(styles).toContain('[data-theme="light"] .cds-card-drawer-active');
+
+    // 3. 撤回（关闭右侧详情抽屉）时保留刚查看分支的选中高亮、触发脉冲反馈并按重排后网格坐标还原焦点与视口
+    expect(listPage).toContain('const closeBranchDetail = useCallback');
+    expect(listPage).toContain('setHighlightedBranchId(closingId)');
+    expect(listPage).toContain('setHighlightPulseBranchId(closingId)');
+    expect(listPage).toContain('onClose={closeBranchDetail}');
+    expect(surfaceCard).toContain('id ? () => findSurfaceCard(id) : null');
+    expect(surfaceCard).toContain('cardRect.bottom <= mainRect.top || cardRect.top >= mainRect.bottom');
+
+    // 4. 视口内可见卡片（<=6 张）的空间归位过渡、卡片原位微光悬停与精修选中态：
+    //    全局保留离屏卡片 content-visibility: auto，仅对视口内最多 6 张可见卡挂接空间过渡名，配合抽屉 1:1 阻尼侧滑、
+    //    零位移悬停微光层、精修当前查看胶囊与左侧主题栏保活
+    const surfaceMotion = stripComments(read('lib/surfaceMotion.ts'));
+    expect(listPage).not.toContain('transition-[padding]');
+    expect(listPage).not.toContain('hover:-translate-y-0.5');
+    expect(listPage).toContain('className="cds-master-rail-search-dock"');
+    expect(listPage).toContain('initialBranch={');
+    expect(listPage).toContain('rounded-full border border-primary/25');
+    expect(listPage).toContain('bg-[hsl(var(--hairline)_/_0.68)]');
+    expect(listPage).not.toContain('bg-[hsl(var(--hairline))/0.68]');
+    expect(listPage).toContain('deleteConfirmTriggerRef.current?.click()');
+    expect(listPage).toContain('focus-visible:opacity-100');
+    expect(drawer).toContain('const branch = liveBranch ?? seededBranch');
+    expect(drawer).toContain('.cds-rail-footer, .cds-rail-action-entry');
+    expect(surfaceCard).toContain('const VISIBLE_RAIL_SLOTS = 6');
+    expect(surfaceCard).toContain('createViewportCardGlide');
+    expect(surfaceCard).toContain('targetInViewportCenter');
+    expect(surfaceCard).toContain('applyPairs(true)');
+    expect(surfaceMotion).toContain('cds-detail-motion');
+    expect(surfaceMotion).toContain('translate3d(11rem, 0px, 0px)');
+    expect(surfaceMotion).toContain('cubic-bezier(0.32, 0.72, 0, 1)');
+    expect(styles).toContain('.cds-branch-card::before');
+    expect(styles).toContain('.cds-card-selected:not(.cds-card-selected-flash)');
+    expect(styles).toContain('cds-card-selected-flash 720ms cubic-bezier(0.16, 1, 0.3, 1) forwards');
+    expect(styles).toContain('.cds-topbar .cds-topbar-center');
+    expect(styles).toContain('.cds-master-rail-search-dock');
+    expect(styles).not.toContain('cds-detail-motion .cds-cv-auto');
+    expect(styles).toContain('view-transition-group(rail-search-dock)');
+    expect(styles).toContain('view-transition-group(rail-card-0)');
+    expect(styles).toContain('view-transition-group(rail-card-5)');
+    expect(styles).not.toContain('view-transition-group(rail-card-6)');
+  });
 });

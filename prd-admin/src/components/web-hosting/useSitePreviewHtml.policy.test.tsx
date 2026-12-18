@@ -6,6 +6,7 @@ import { getShareSiteContent, getSiteContent, type HostedSite } from '@/services
 import { ok } from '@/types/api';
 import { __resetSitePreviewHtmlCache, useSitePreviewHtml, type SitePreviewHtmlSite } from './useSitePreviewHtml';
 import SitePreviewModal from './SitePreviewModal';
+import { PublishedPreviewFrame } from './PublishedPreviewFrame';
 
 vi.mock('@/services/real/webPages', () => ({ buildApiUrl: (path: string) => path, getSiteContent: vi.fn(), getShareSiteContent: vi.fn(), getSiteAskConfig: vi.fn(), setSiteCommentsEnabled: vi.fn() }));
 vi.mock('./useHostedPdfDownload', async () => {
@@ -50,6 +51,40 @@ it('相同 URL 的站点类型变化不会复用旧正文，迟到响应不能�
   await act(async () => root.render(<Probe value={{ ...site, contentShape: 'multi-file' }} />));
   await act(async () => finish(ok(content('<html><head></head><body>旧正文</body></html>'))));
   expect(observed).toMatchObject({ srcDoc: null, error: null, loading: false, settled: true });
+});
+
+it('影片在正文返回前显示封面，主动点播可以取消，实际就绪才撤掉封面', async () => {
+  const film = { ...site, title: '月报', coverImageUrl: '/poster.webp' };
+  const render = (pending: boolean) => <PublishedPreviewFrame film={film} frameKey="film" pending={pending}
+    srcDoc={pending ? undefined : '<iframe title="影片"></iframe>'} allow="fullscreen" />;
+  await act(async () => root.render(render(true)));
+  expect(host.querySelector('img')?.getAttribute('src')).toBe('/poster.webp');
+  expect(host.querySelector('iframe')).toBeNull();
+  const button = host.querySelector('button')!;
+  await act(async () => button.click());
+  expect(button.getAttribute('aria-label')).toBe('取消播放');
+  await act(async () => button.click());
+  await act(async () => root.render(render(false)));
+  const frame = host.querySelector('iframe')!;
+  expect(frame.getAttribute('allow')).toBe('fullscreen');
+  expect(host.querySelector('[data-film-start]')).not.toBeNull();
+  await act(async () => { frame.dispatchEvent(new Event('load')); });
+  expect(host.querySelector('[data-film-start]')).toBeNull();
+});
+
+it('封面失效显示片名，点播意图只属于当前影片，切换或取消不会误播', async () => {
+  const film = { ...site, title: '月报', coverImageUrl: '/missing.webp' };
+  const render = (id: string, pending: boolean) => <PublishedPreviewFrame film={{ ...film, id }} frameKey="film"
+    pending={pending} srcDoc={pending ? undefined : '<iframe title="影片"></iframe>'} />;
+  await act(async () => root.render(render('first', true)));
+  await act(async () => { host.querySelector('img')!.dispatchEvent(new Event('error')); });
+  expect(host.querySelector('[data-film-title-cover]')?.textContent).toContain('月报');
+  await act(async () => host.querySelector('button')!.click());
+  await act(async () => root.render(render('first', false)));
+  expect(host.querySelector('iframe')?.getAttribute('allow')).toBe('autoplay *');
+  await act(async () => root.render(render('second', false)));
+  expect(host.querySelector('iframe')?.hasAttribute('allow')).toBe(false);
+  expect(host.querySelector('button')?.getAttribute('aria-label')).toBe('播放');
 });
 
 it('影片重开重新取当前版本，释放长片并允许修复后重试', async () => {

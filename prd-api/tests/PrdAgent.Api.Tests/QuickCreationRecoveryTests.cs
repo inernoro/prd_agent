@@ -119,6 +119,23 @@ public sealed class QuickCreationRecoveryTests
     }
 
     [Fact]
+    public void PausedSceneRequiresAStartedFilmAndAnOwnerPause()
+    {
+        var run = new DesignArtifactRun { UserId = "owner", Status = RunStatuses.Cancelled,
+            CancelRequestedAt = DateTime.UtcNow, CancelRequestedByUserId = "owner",
+            QuickCreation = new() { BrowserFilm = true } };
+        Assert.False(Quick.CanReadQuickScene(run));
+        run.ExecutionStartedAt = DateTime.UtcNow;
+        Assert.True(Quick.CanReadQuickScene(run));
+        run.CancelRequestedByUserId = "other";
+        Assert.False(Quick.CanReadQuickScene(run));
+        run.Status = RunStatuses.Running;
+        Assert.True(Quick.CanReadQuickScene(run));
+        run.QuickCreation.BrowserFilm = false;
+        Assert.False(Quick.CanReadQuickScene(run));
+    }
+
+    [Fact]
     public void PauseRequiresBothOwnerRequestAndWorkerAcknowledgement()
     {
         var run = new DesignArtifactRun { UserId = "mine", Status = RunStatuses.Running,

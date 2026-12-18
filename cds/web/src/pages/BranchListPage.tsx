@@ -19,7 +19,7 @@ import { ContentLoading } from '@/components/skeletons/ContentLoading';
 import type { ReleasePreflightResult } from './release-center/types';
 import { projectUnavailable } from '../lib/project-availability.js';
 import { BranchListOverview } from '@/components/branch/BranchListOverview';
-import { Fragment, lazy, memo, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, lazy, memo, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Navigate, useLocation, useParams } from 'react-router-dom';
 import {
@@ -1844,8 +1844,13 @@ function closePreviewTarget(target: PreviewTarget): void {
   }
 }
 
-// 先请求列表，再预热包含日志、数据工作台和配置编辑器的详情抽屉。
-const loadBranchDrawer = () => import('@/components/BranchDetailDrawer');
+// 先请求列表，再预热包含日志、数据工作台和配置编辑器的详情抽屉；缓存已解析模块引用以便点击瞬间零异步跳帧同步展开。
+const loadBranchDrawerModule = () => import('@/components/BranchDetailDrawer');
+let cachedBranchDrawerComponent: Awaited<ReturnType<typeof loadBranchDrawerModule>>['BranchDetailDrawer'] | undefined;
+const loadBranchDrawer = () => loadBranchDrawerModule().then((mod) => {
+  cachedBranchDrawerComponent = mod.BranchDetailDrawer;
+  return mod;
+});
 const LazyBranchDetailDrawer = lazy(() => loadBranchDrawer()
   .then(({ BranchDetailDrawer }) => ({ default: BranchDetailDrawer })));
 function warmBranchDrawer() {
@@ -1941,6 +1946,20 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
   const [detailDrawerBranchId, setDetailDrawerBranchId] = useState<string | null>(() => restoredRelationTask?.branchId || returnBranchId);
   const detailDrawerBranchIdRef = useRef<string | null>(detailDrawerBranchId);
   detailDrawerBranchIdRef.current = detailDrawerBranchId;
+  const readStoredDrawerWide = useCallback((): boolean => {
+    try {
+      return typeof window !== 'undefined' && window.localStorage.getItem('cds_drawer_wide') === '1';
+    } catch {
+      return false;
+    }
+  }, []);
+  const [drawerEffectiveWide, setDrawerEffectiveWide] = useState<boolean>(() => (
+    Boolean(restoredRelationTask?.branchId || returnBranchId) && readStoredDrawerWide()
+  ));
+  useEffect(() => {
+    if (!detailDrawerBranchId) setDrawerEffectiveWide(false);
+  }, [detailDrawerBranchId]);
+  const masterRailOpen = Boolean(detailDrawerBranchId) && !drawerEffectiveWide;
   useEffect(() => { if (returnBranchId) setDetailDrawerBranchId(returnBranchId); }, [location.key, returnBranchId]);
   const [detailDrawerResourceFocus, setDetailDrawerResourceFocus] = useState<{
     resourceId: string;
@@ -2187,7 +2206,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
   const branchSearchRef = useRef<HTMLDivElement | null>(null);
   const searchGlobally = () => {
     setBranchSearchOpen(false);
-    openCommandPalette(manualBranchName);
+    openCommandPalette(masterRailOpen ? (gridFilterQuery || manualBranchName) : manualBranchName);
   };
   const actionRef = useRef<Record<string, BranchAction>>({});
   const highlightPulseTimerRef = useRef<number | null>(null);
@@ -2996,8 +3015,12 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
     () => branches.filter((b) => isBranchIdleOver12h(b)),
     [branches],
   );
+  const effectiveGridFilterQuery = useMemo(
+    () => gridFilterQuery.trim().toLowerCase(),
+    [gridFilterQuery],
+  );
   const sortedBranches = useMemo(() => {
-    const q = gridFilterQuery.trim().toLowerCase();
+    const q = effectiveGridFilterQuery;
     return baseSortedBranches.filter((branch) => {
       if (statusFilter !== 'all') {
         if (statusFilter === 'favorite') {
@@ -3034,7 +3057,15 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
       ].join(' ').toLowerCase();
       return haystack.includes(q);
     });
-  }, [actions, baseSortedBranches, gridFilterQuery, projectProfileIds, statusFilter]);
+  }, [actions, baseSortedBranches, effectiveGridFilterQuery, projectProfileIds, statusFilter]);
+  const sortedBranchIdsRef = useRef<Set<string>>(new Set());
+  sortedBranchIdsRef.current = new Set(sortedBranches.map((branch) => branch.id));
+  useEffect(() => {
+    if (!masterRailOpen) return;
+    if (gridFilterQuery.trim().length > 0 && sortedBranches.length === 0) {
+      setBranchSearchOpen(true);
+    }
+  }, [gridFilterQuery, masterRailOpen, sortedBranches.length]);
   const selectedBranchIdSet = useMemo(() => new Set(selectedBranchIds), [selectedBranchIds]);
   const toggleSelectBranchId = useCallback((branchId: string) => {
     setSelectedBranchIds((current) => (
@@ -3352,18 +3383,49 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
 
   // 首次渲染 React.lazy 即便命中浏览器缓存也会挂起。先取回组件，再同步挂载，
   // 让相机过渡捕获真实抽屉。深链、任务恢复等没有相机过渡的入口仍走 Suspense。
-  const [readyDrawer, setReadyDrawer] = useState<Awaited<ReturnType<typeof loadBranchDrawer>>['BranchDetailDrawer']>();
-  const BranchDetailDrawer = readyDrawer ?? LazyBranchDetailDrawer;
+  type LoadedBranchDrawer = Awaited<ReturnType<typeof loadBranchDrawer>>['BranchDetailDrawer'];
+  const [readyDrawer, setReadyDrawer] = useState<LoadedBranchDrawer | undefined>(() => cachedBranchDrawerComponent);
+  const BranchDetailDrawer = readyDrawer ?? cachedBranchDrawerComponent ?? LazyBranchDetailDrawer;
   const drawerRequest = useRef(0);
   const { open: expandCard, retarget: retargetCard, close: collapseCard } = useCardDrawer();
+  const railAnchorRef = useRef<{ branchId: string; beforeTop: number | null; mode: 'open' | 'switch' | 'close' } | null>(null);
+  const prevMasterRailOpenRef = useRef(masterRailOpen);
+  const prevDrawerBranchIdRef = useRef<string | null>(detailDrawerBranchId);
   useEffect(() => () => { drawerRequest.current++; }, [location.key]);
   const showDrawer = useCallback(async (branchId: string, show: () => void) => {
     beginExperience('branch-detail', branchId);
     const request = ++drawerRequest.current;
     const source = findSurfaceCard(`branch:${branchId}`);
-    if (detailDrawerBranchIdRef.current) {
-      retargetCard(source);
+    const beforeTop = source ? source.getBoundingClientRect().top : null;
+    const wasOpen = Boolean(detailDrawerBranchIdRef.current);
+    const commitShow = () => {
+      if (!wasOpen) {
+        setDrawerEffectiveWide(readStoredDrawerWide());
+      }
+      railAnchorRef.current = {
+        branchId,
+        beforeTop: source?.isConnected ? source.getBoundingClientRect().top : beforeTop,
+        mode: wasOpen ? 'switch' : 'open',
+      };
+      if (dormantIdsRef.current.has(branchId)) setDormantCollapsed(false);
+      revealInGroupsRef.current(branchId);
+      setBranchSearchOpen(false);
+      setSelectedBranchId(branchId);
+      setHighlightedBranchId(branchId);
       show();
+    };
+    if (wasOpen) {
+      retargetCard(source ?? `branch:${branchId}`);
+      commitShow();
+      return;
+    }
+    const warmComponent = readyDrawer ?? cachedBranchDrawerComponent;
+    if (warmComponent) {
+      expandCard(source, () => {
+        if (request !== drawerRequest.current) return;
+        if (!readyDrawer) setReadyDrawer(() => warmComponent);
+        commitShow();
+      });
       return;
     }
     // 加载失败则交给 lazy 的现有错误边界处理；慢网下不冻结整个视图。
@@ -3372,9 +3434,175 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
     expandCard(source, () => {
       if (request !== drawerRequest.current) return;
       if (module) setReadyDrawer(() => module.BranchDetailDrawer);
-      show();
+      commitShow();
     });
-  }, [expandCard, retargetCard]);
+  }, [expandCard, readStoredDrawerWide, retargetCard]);
+
+  useEffect(() => {
+    if (!detailDrawerBranchId) return;
+    setSelectedBranchId(detailDrawerBranchId);
+    setHighlightedBranchId(detailDrawerBranchId);
+    if (dormantIdsRef.current.has(detailDrawerBranchId)) setDormantCollapsed(false);
+    revealInGroupsRef.current(detailDrawerBranchId);
+  }, [detailDrawerBranchId]);
+
+  const closeBranchDetail = useCallback(() => {
+    const closingId = detailDrawerBranchIdRef.current;
+    const closingCard = closingId ? findSurfaceCard(`branch:${closingId}`) : null;
+    if (closingId) {
+      retargetCard(closingCard ?? `branch:${closingId}`);
+    }
+    railAnchorRef.current = closingId
+      ? {
+          branchId: closingId,
+          beforeTop: closingCard ? closingCard.getBoundingClientRect().top : null,
+          mode: 'close',
+        }
+      : null;
+    collapseCard(() => {
+      if (closingId) {
+        if (!sortedBranchIdsRef.current.has(closingId)) {
+          setActiveTagFilter(null);
+          setStatusFilter('all');
+          setGridFilterQuery('');
+        }
+        if (dormantIdsRef.current.has(closingId)) setDormantCollapsed(false);
+        revealInGroupsRef.current(closingId);
+        setSelectedBranchId(closingId);
+        setHighlightedBranchId(closingId);
+        if (highlightPulseTimerRef.current) {
+          window.clearTimeout(highlightPulseTimerRef.current);
+        }
+        setHighlightPulseBranchId(closingId);
+        highlightPulseTimerRef.current = window.setTimeout(() => {
+          setHighlightPulseBranchId((cur) => (cur === closingId ? null : cur));
+          highlightPulseTimerRef.current = null;
+        }, 950);
+      }
+      setBranchSearchOpen(false);
+      setDetailDrawerBranchId(null);
+      setDetailDrawerResourceFocus(null);
+      setDetailDrawerLogFocus(null);
+    });
+    if (returnBranchId) {
+      const next = new URLSearchParams(location.search);
+      for (const key of ['branch', 'branchTab', 'configSection']) next.delete(key);
+      navigate(`${location.pathname}${next.size ? `?${next}` : ''}${location.hash}`, { replace: true, preventScrollReset: true });
+    }
+  }, [collapseCard, location.hash, location.pathname, location.search, navigate, retargetCard, returnBranchId]);
+
+  useLayoutEffect(() => {
+    const wasRailOpen = prevMasterRailOpenRef.current;
+    const prevBranchId = prevDrawerBranchIdRef.current;
+    prevMasterRailOpenRef.current = masterRailOpen;
+    prevDrawerBranchIdRef.current = detailDrawerBranchId;
+
+    const pending = railAnchorRef.current;
+    railAnchorRef.current = null;
+
+    const targetBranchId = detailDrawerBranchId ?? (wasRailOpen && !masterRailOpen ? (pending?.branchId ?? prevBranchId) : null);
+    if (!targetBranchId) return undefined;
+
+    const withdrewDrawer = wasRailOpen && !masterRailOpen && !detailDrawerBranchId;
+    const enteredRail = !wasRailOpen && masterRailOpen && Boolean(detailDrawerBranchId);
+    const layoutChanged = enteredRail || withdrewDrawer;
+    const branchSwitched = Boolean(masterRailOpen && detailDrawerBranchId && prevBranchId !== detailDrawerBranchId);
+    if (!layoutChanged && !branchSwitched) {
+      if (detailDrawerBranchId) {
+        retargetCard(findSurfaceCard(`branch:${detailDrawerBranchId}`) ?? `branch:${detailDrawerBranchId}`);
+      }
+      return undefined;
+    }
+
+    let settledDesiredTop: number | null = null;
+    const alignTargetCard = (isFollowUpFrame = false): boolean => {
+      const card = findSurfaceCard(`branch:${targetBranchId}`);
+      if (!card) return false;
+      if (detailDrawerBranchId) {
+        retargetCard(card);
+      }
+      const main = card.closest<HTMLElement>('.cds-main');
+      if (!main) return true;
+      const mainRect = main.getBoundingClientRect();
+      if (mainRect.height <= 0) return true;
+      const dock = masterRailOpen
+        ? main.querySelector<HTMLElement>('[data-testid="master-rail-search-dock"]')
+        : null;
+      const dockBottom = dock ? dock.getBoundingClientRect().bottom : mainRect.top;
+      const safeTop = Math.max(mainRect.top + 16, dockBottom + 16);
+      const safeBottom = mainRect.bottom - 14;
+      const cardRect = card.getBoundingClientRect();
+
+      if (isFollowUpFrame && settledDesiredTop !== null) {
+        const drift = cardRect.top - settledDesiredTop;
+        if (Math.abs(drift) > 2 && (cardRect.top < safeTop || cardRect.bottom > safeBottom || Math.abs(drift) > 24)) {
+          main.scrollTop += drift;
+        }
+        return true;
+      }
+
+      if (!wasRailOpen && masterRailOpen) {
+        // 多列网格收缩为左侧单列长串：若首屏顶部卡片本身仍在安全可视区内且偏移极小，则保留页头不强滚；
+        // 否则按点击前的屏幕纵向视觉位置锚定，防止后排卡片因变单列瞬间掉出屏幕底部。
+        if (main.scrollTop < 24 && cardRect.top >= safeTop && cardRect.bottom <= safeBottom && (pending?.beforeTop == null || Math.abs(cardRect.top - pending.beforeTop) < 96)) {
+          settledDesiredTop = cardRect.top;
+          return true;
+        }
+        const maxTop = Math.max(safeTop, safeBottom - Math.min(cardRect.height, (safeBottom - safeTop) * 0.78));
+        const hasValidBefore = pending?.beforeTop !== null && pending?.beforeTop !== undefined
+          && pending.beforeTop >= mainRect.top - 24 && pending.beforeTop <= mainRect.bottom;
+        const desiredTop = hasValidBefore
+          ? Math.min(Math.max(pending!.beforeTop!, safeTop), maxTop)
+          : safeTop + Math.max(0, (safeBottom - safeTop - Math.min(cardRect.height, safeBottom - safeTop)) * 0.25);
+        settledDesiredTop = desiredTop;
+        const delta = cardRect.top - desiredTop;
+        if (Math.abs(delta) > 1) {
+          main.scrollTop += delta;
+        }
+      } else if (withdrewDrawer) {
+        // 撤回抽屉（单列长串恢复为多列网格）：锁定刚查看的那张分支卡回到用户视线内。
+        const maxTop = Math.max(safeTop, safeBottom - Math.min(cardRect.height, (safeBottom - safeTop) * 0.78));
+        const hasValidBefore = pending?.beforeTop !== null && pending?.beforeTop !== undefined
+          && pending.beforeTop >= mainRect.top - 24 && pending.beforeTop <= mainRect.bottom;
+        const desiredTop = hasValidBefore
+          ? Math.min(Math.max(pending!.beforeTop!, safeTop), maxTop)
+          : safeTop + Math.max(0, (safeBottom - safeTop - Math.min(cardRect.height, safeBottom - safeTop)) * 0.32);
+        settledDesiredTop = desiredTop;
+        const delta = cardRect.top - desiredTop;
+        if (Math.abs(delta) > 1) {
+          main.scrollTop += delta;
+        }
+      } else if (branchSwitched) {
+        if (cardRect.top < safeTop) {
+          const completelyAbove = cardRect.bottom < safeTop;
+          const desiredTop = completelyAbove
+            ? safeTop + Math.max(0, (safeBottom - safeTop - Math.min(cardRect.height, safeBottom - safeTop)) * 0.25)
+            : safeTop;
+          settledDesiredTop = desiredTop;
+          main.scrollTop += cardRect.top - desiredTop;
+        } else if (cardRect.bottom > safeBottom) {
+          const completelyBelow = cardRect.top > safeBottom;
+          if (completelyBelow) {
+            const desiredTop = safeTop + Math.max(0, (safeBottom - safeTop - Math.min(cardRect.height, safeBottom - safeTop)) * 0.25);
+            settledDesiredTop = desiredTop;
+            main.scrollTop += cardRect.top - desiredTop;
+          } else {
+            main.scrollTop += cardRect.bottom - safeBottom;
+          }
+        }
+      }
+      return true;
+    };
+
+    const alignedNow = alignTargetCard(false);
+    if (!alignedNow || layoutChanged) {
+      const frame = window.requestAnimationFrame(() => {
+        alignTargetCard(alignedNow);
+      });
+      return () => window.cancelAnimationFrame(frame);
+    }
+    return undefined;
+  }, [detailDrawerBranchId, masterRailOpen, retargetCard]);
 
   const openBranchDetail = useCallback((branchId: string) => {
     void showDrawer(branchId, () => {
@@ -4018,6 +4246,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
     setActiveTagFilter(null);
     setStatusFilter('all');
     setGridFilterQuery('');
+    setManualBranchName('');
     // 只临时展开、不写回 localStorage：用户收起分组的偏好不因一次定位被改掉。
     if (dormantIdsRef.current.has(branchId)) setDormantCollapsed(false);
     revealInGroupsRef.current(branchId);
@@ -4027,7 +4256,8 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
       highlightPulseTimerRef.current = null;
     }
     setHighlightPulseBranchId(null);
-    const findCard = () => document.querySelector<HTMLElement>(`[data-branch-card-id="${CSS.escape(branchId)}"]`);
+    const findCard = () => findSurfaceCard(`branch:${branchId}`)
+      ?? document.querySelector<HTMLElement>(`[data-branch-card-id="${CSS.escape(branchId)}"]`);
     requestAnimationFrame(() => {
       const el = findCard();
       if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -4054,11 +4284,14 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
       const branch = branches.find((item) => item.id === detail.branchId);
       if (!branch) return;
       setActiveTagFilter(null);
+      if (detailDrawerBranchIdRef.current) {
+        openBranchDetail(branch.id);
+      }
       focusBranchCard(branch.id);
     };
     window.addEventListener('cds:focus-branch', onFocusBranch);
     return () => window.removeEventListener('cds:focus-branch', onFocusBranch);
-  }, [branches, focusBranchCard, projectId]);
+  }, [branches, focusBranchCard, openBranchDetail, projectId]);
 
   /*
    * Add a remote branch and start its deployment WITHOUT opening a
@@ -4074,9 +4307,10 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
     if (!projectId || state.status !== 'ok') return;
     const existing = trackedByName.get(remote.name);
     if (existing) {
-      // 已跟踪分支:不开新 tab、不跳详情页,本页稳定选中卡片即可。
-      // 用户反馈(2026-05-07):"我不希望跳转到新页面去"——和旧版的搜索框
-      // 体验对齐。要查看预览/详情走卡片上的 [预览] [详情] 按钮。
+      // 已跟踪分支:不开新 tab、不跳详情页;若抽屉已打开则直接切换到该分支,否则稳定选中卡片。
+      if (detailDrawerBranchIdRef.current) {
+        openBranchDetail(existing.id);
+      }
       focusBranchCard(existing.id);
       return;
     }
@@ -4118,9 +4352,12 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
       branches.find((branch) => branch.id === branchName) ||
       branches.find((branch) => branch.commitSha && branch.commitSha.toLowerCase().startsWith(lower) && lower.length >= 7);
     if (existing) {
-      // 用户反馈:已有分支不要跳页,本页稳定选中即可。
+      // 用户反馈:已有分支不要跳页;抽屉已展开时同步切换详情抽屉,否则本页稳定选中即可。
       setManualBranchName('');
       setBranchSearchOpen(false);
+      if (detailDrawerBranchIdRef.current) {
+        openBranchDetail(existing.id);
+      }
       focusBranchCard(existing.id);
       return;
     }
@@ -4298,12 +4535,6 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
     );
   };
 
-  const [drawerEffectiveWide, setDrawerEffectiveWide] = useState(false);
-  useEffect(() => {
-    if (!detailDrawerBranchId) setDrawerEffectiveWide(false);
-  }, [detailDrawerBranchId]);
-  const masterRailOpen = Boolean(detailDrawerBranchId) && !drawerEffectiveWide;
-
   const renderCompactBranchTable = (items: BranchSummary[]): JSX.Element => {
     const selectableItems = items.filter((b) => !b.archive);
     const allChecked = selectableItems.length > 0 && selectableItems.every((b) => selectedBranchIdSet.has(b.id));
@@ -4332,9 +4563,9 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
                 </th>
                 <th className="px-2.5 py-2.5">分支名 / PR</th>
                 <th className="px-2.5 py-2.5">状态与诊断</th>
-                <th className={masterRailOpen ? 'hidden px-2.5 py-2.5 2xl:table-cell' : 'hidden px-2.5 py-2.5 lg:table-cell'}>端口与服务</th>
-                <th className={masterRailOpen ? 'hidden px-2.5 py-2.5 2xl:table-cell' : 'hidden px-2.5 py-2.5 md:table-cell'}>运行提交与说明</th>
-                <th className={masterRailOpen ? 'hidden px-2.5 py-2.5 2xl:table-cell' : 'px-2.5 py-2.5'}>最近活跃</th>
+                <th className={masterRailOpen ? 'hidden' : 'hidden px-2.5 py-2.5 lg:table-cell'}>端口与服务</th>
+                <th className={masterRailOpen ? 'hidden' : 'hidden px-2.5 py-2.5 md:table-cell'}>运行提交与说明</th>
+                <th className={masterRailOpen ? 'hidden' : 'px-2.5 py-2.5'}>最近活跃</th>
                 <th className="py-2.5 pl-2 pr-3 text-right">操作</th>
               </tr>
             </thead>
@@ -4346,9 +4577,9 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
                       <td className="py-2 pl-3.5 pr-2">-</td>
                       <td className="px-2.5 py-2 font-mono">{branch.branch}</td>
                       <td className="px-2.5 py-2" colSpan={2}>已归档分支（切换至卡片网格可恢复或永久清理）</td>
-                      <td className={masterRailOpen ? 'hidden 2xl:table-cell' : 'hidden lg:table-cell'} />
-                      <td className={masterRailOpen ? 'hidden 2xl:table-cell' : 'hidden md:table-cell'} />
-                      <td className={masterRailOpen ? 'hidden 2xl:table-cell' : ''} />
+                      <td className={masterRailOpen ? 'hidden' : 'hidden lg:table-cell'} />
+                      <td className={masterRailOpen ? 'hidden' : 'hidden md:table-cell'} />
+                      <td className={masterRailOpen ? 'hidden' : ''} />
                     </tr>
                   );
                 }
@@ -4358,6 +4589,8 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
                 const isDorm = single.dormant > 0;
                 const isRun = branch.status === 'running' && !isErr;
                 const activeDrawer = detailDrawerBranchId === branch.id;
+                const isHighlighted = highlightedBranchId === branch.id;
+                const isHighlightPulse = highlightPulseBranchId === branch.id;
                 const checked = selectedBranchIdSet.has(branch.id);
                 const busy = actions[branch.id]?.status === 'running' || isBusy(branch);
                 const svcValues = Object.values(branch.services || {});
@@ -4375,12 +4608,15 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
                     key={branch.id}
                     data-branch-compact-row={branch.id}
                     data-surface-card={`branch:${branch.id}`}
+                    data-drawer-active={activeDrawer || undefined}
                     onClick={() => cardHandlers.onDetail(branch)}
                     className={`cursor-pointer transition-colors ${
                       activeDrawer
-                        ? 'bg-primary/10'
-                        : 'hover:bg-[hsl(var(--surface-sunken))]/45'
-                    } ${isDorm && !activeDrawer ? 'opacity-70 hover:opacity-100' : ''}`}
+                        ? 'bg-primary/[0.11] ring-1 ring-inset ring-primary/45'
+                        : isHighlighted
+                          ? 'bg-primary/[0.06] ring-1 ring-inset ring-primary/30'
+                          : 'hover:bg-[hsl(var(--surface-sunken))]/45'
+                    } ${isDorm && !activeDrawer && !isHighlighted ? 'opacity-70 hover:opacity-100' : ''} ${isHighlightPulse ? 'cds-card-selected-flash' : ''}`}
                   >
                     <td className="py-2 pl-3.5 pr-2" onClick={(e) => e.stopPropagation()}>
                       <input
@@ -4391,12 +4627,24 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
                         onChange={() => cardHandlers.onToggleSelect(branch)}
                       />
                     </td>
-                    <td className={masterRailOpen ? 'max-w-[9.5rem] px-2 py-2 2xl:max-w-[16rem]' : 'max-w-[18rem] px-2.5 py-2'}>
+                    <td className={masterRailOpen ? 'max-w-[11rem] px-2 py-2' : 'max-w-[18rem] px-2.5 py-2'}>
                       <div className="flex min-w-0 items-center gap-1.5">
-                        {activeDrawer ? <span className="h-4 w-1 shrink-0 rounded-full bg-primary" aria-hidden /> : null}
+                        {activeDrawer ? (
+                          <span className="h-4 w-1.5 shrink-0 rounded-full bg-primary" aria-hidden />
+                        ) : isHighlighted ? (
+                          <span className="h-4 w-1 shrink-0 rounded-full bg-primary/80" aria-hidden />
+                        ) : null}
                         <span className="min-w-0 truncate font-mono font-semibold text-foreground" title={branch.branch}>
                           {renderSmartBranchNameTokens(branch.branch)}
                         </span>
+                        {activeDrawer ? (
+                          <span
+                            data-testid="branch-active-viewing-badge"
+                            className="shrink-0 rounded border border-primary/45 bg-primary/15 px-1 py-0.5 text-[0.625rem] font-semibold leading-none text-primary"
+                          >
+                            当前查看
+                          </span>
+                        ) : null}
                         {branch.isFavorite ? <Star className="h-3 w-3 shrink-0 fill-current text-warn" /> : null}
                         {branch.githubPrNumber && prHref ? (
                           <a
@@ -4435,7 +4683,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
                         ) : null}
                       </div>
                     </td>
-                    <td className={masterRailOpen ? 'hidden px-2.5 py-2 font-mono text-muted-foreground 2xl:table-cell' : 'hidden px-2.5 py-2 font-mono text-muted-foreground lg:table-cell'}>
+                    <td className={masterRailOpen ? 'hidden' : 'hidden px-2.5 py-2 font-mono text-muted-foreground lg:table-cell'}>
                       {ports.length > 0 ? (
                         <span className="inline-flex items-center gap-1.5">
                           {ports.map((p) => <span key={p.profileId}>:{p.hostPort}</span>)}
@@ -4445,7 +4693,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
                         <span>{isDorm ? '容器保留' : '-'}</span>
                       )}
                     </td>
-                    <td className={masterRailOpen ? 'hidden max-w-[16rem] px-2.5 py-2 2xl:table-cell' : 'hidden max-w-[16rem] px-2.5 py-2 md:table-cell'}>
+                    <td className={masterRailOpen ? 'hidden' : 'hidden max-w-[16rem] px-2.5 py-2 md:table-cell'}>
                       <div className="flex min-w-0 items-center gap-1.5">
                         {runSha ? <code className="shrink-0 font-mono font-semibold text-foreground/85">{runSha}</code> : null}
                         <span className="min-w-0 truncate text-muted-foreground" title={branch.subject || ''}>
@@ -4453,7 +4701,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
                         </span>
                       </div>
                     </td>
-                    <td className={masterRailOpen ? 'hidden whitespace-nowrap px-2.5 py-2 text-muted-foreground 2xl:table-cell' : 'whitespace-nowrap px-2.5 py-2 text-muted-foreground'}>
+                    <td className={masterRailOpen ? 'hidden' : 'whitespace-nowrap px-2.5 py-2 text-muted-foreground'}>
                       {lastActiveText}
                     </td>
                     <td className="whitespace-nowrap py-2 pl-2 pr-3 text-right" onClick={(e) => e.stopPropagation()}>
@@ -4495,11 +4743,13 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
   /* 一个分组区块：组头（与页头同口径的一句话汇总）+ 组内运行中 / 构建中的卡片 + 停止的收成一行。 */
   const renderGroupSection = (group: BranchGroup | null, list: BranchSummary[], submitter?: BranchViewGroup): JSX.Element => {
     const id = submitter?.id ?? (group ? group.id : '__ungrouped__');
-    const collapsed = collapsedGroups.has(id);
+    const forceExpandForFilter = effectiveGridFilterQuery !== '';
+    if (forceExpandForFilter && list.length === 0) return <Fragment key={id} />;
+    const collapsed = !forceExpandForFilter && collapsedGroups.has(id);
     const summary = summarizeBranchStates(list, actions, projectProfileIds);
     const active = list.filter((branch) => !isDormantBranch(branch, actions[branch.id]));
     const dormant = list.filter((branch) => isDormantBranch(branch, actions[branch.id]));
-    const dormantOpen = expandedDormantGroups.has(id);
+    const dormantOpen = forceExpandForFilter || expandedDormantGroups.has(id);
     const dropping = !submitter && groupDropTarget?.id === id ? groupDropTarget : null;
     const dropHint = !dropping
       ? ''
@@ -4605,90 +4855,206 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
     );
   };
 
+  const renderBranchSearchBox = (placement: 'topbar' | 'rail'): JSX.Element => {
+    const isRail = placement === 'rail';
+    const activeSearchValue = isRail ? gridFilterQuery : manualBranchName;
+    const setActiveSearchValue = isRail ? setGridFilterQuery : setManualBranchName;
+    const hasFilterValue = Boolean(activeSearchValue);
+    const railTrim = isRail ? gridFilterQuery.trim() : '';
+    const railLower = railTrim.toLowerCase();
+    const isRailFilterSyntax = railTrim.startsWith(':') || railTrim.startsWith('#');
+    const railExactUntrackedRemote = Boolean(railTrim) && !trackedByName.has(railTrim) && remote.branches.some((r) => r.name === railTrim);
+    const railMatchedTracked = railTrim && !railExactUntrackedRemote
+      ? (
+          trackedByName.get(railTrim)
+          || sortedBranches.find((b) => b.branch.toLowerCase() === railLower || b.id.toLowerCase() === railLower)
+          || branches.find((b) => b.branch.toLowerCase() === railLower || b.id.toLowerCase() === railLower)
+          || sortedBranches.find((b) => (
+            railLower.length >= 7
+            && [b.commitSha, b.runningCommitSha, b.targetCommitSha].some((sha) => Boolean(sha && sha.toLowerCase().startsWith(railLower)))
+          ))
+          || sortedBranches[0]
+        )
+      : undefined;
+    const canCreateFromRail = Boolean(railTrim) && !isRailFilterSyntax && (railExactUntrackedRemote || !railMatchedTracked);
+    return (
+      <div
+        ref={branchSearchRef}
+        data-keep-drawer-open={isRail ? '' : undefined}
+        className="relative w-full"
+        onKeyDown={(event) => {
+          if (!canManageConsole || !isPaletteShortcut(event.nativeEvent)) return;
+          event.preventDefault();
+          searchGlobally();
+        }}
+      >
+        <form
+          className="flex min-w-0 items-center gap-1.5"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (isRail) {
+              if (!railTrim) return;
+              setBranchSearchOpen(false);
+              if (!canCreateFromRail && railMatchedTracked) {
+                openBranchDetail(railMatchedTracked.id);
+                if (!sortedBranches.some((b) => b.id === railMatchedTracked.id)) {
+                  focusBranchCard(railMatchedTracked.id);
+                }
+                return;
+              }
+              if (canCreateFromRail) {
+                void previewBranchByName(railTrim, configSourceBranchId);
+              }
+              return;
+            }
+            if (manualBranchName.trim()) {
+              setBranchSearchOpen(false);
+              void previewBranchByName(manualBranchName, configSourceBranchId);
+            }
+          }}
+        >
+          <div className={`flex h-9 min-w-0 flex-1 items-center gap-1.5 rounded-md border pl-3 pr-1 focus-within:border-ring ${
+            isRail
+              ? 'border-[hsl(var(--hairline-strong))] bg-[hsl(var(--surface-raised))] shadow-sm'
+              : 'border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]'
+          }`}>
+            <Search className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+            <input
+              value={activeSearchValue}
+              onChange={(event) => {
+                const next = event.target.value;
+                setActiveSearchValue(next);
+                if (!isRail) {
+                  if (!branchSearchOpen) setBranchSearchOpen(true);
+                } else if (!next.trim()) {
+                  setBranchSearchOpen(false);
+                }
+              }}
+              onFocus={() => {
+                if (!isRail) setBranchSearchOpen(true);
+              }}
+              onKeyDown={(event) => {
+                if (event.key === 'Escape') {
+                  if (branchSearchOpen) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    setBranchSearchOpen(false);
+                    return;
+                  }
+                  if (hasFilterValue) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    setActiveSearchValue('');
+                    return;
+                  }
+                }
+                if (isRail && event.key === 'ArrowDown' && !branchSearchOpen) {
+                  event.preventDefault();
+                  setBranchSearchOpen(true);
+                }
+              }}
+              className="h-full min-w-0 flex-1 border-0 bg-transparent font-mono text-xs outline-none placeholder:text-muted-foreground focus-visible:ring-0"
+              role="combobox" aria-haspopup="dialog" aria-autocomplete="list" aria-expanded={branchSearchOpen} aria-controls="branch-search-options"
+              aria-label="搜索分支、提交或标签"
+              placeholder={
+                isRail
+                  ? '搜索过滤左侧分支 · 粘贴 commit 回车预览'
+                  : (canOpenPreview ? '搜索分支 · 粘贴 commit / tag · 回车预览' : '搜索或添加分支 · 粘贴 commit / tag')
+              }
+              autoComplete="off"
+              spellCheck={false}
+            />
+            {isRail && hasFilterValue ? (
+              <button
+                type="button"
+                tabIndex={-1}
+                onClick={() => {
+                  setGridFilterQuery('');
+                  setBranchSearchOpen(false);
+                }}
+                className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-[hsl(var(--surface-sunken))] hover:text-foreground"
+                title="清空搜索词"
+                aria-label="清空分支搜索"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            ) : null}
+            {isRail ? (
+              <button
+                type="button"
+                data-testid="rail-remote-dropdown-toggle"
+                aria-expanded={branchSearchOpen}
+                onClick={() => setBranchSearchOpen((open) => !open)}
+                title="展开远程未跟踪分支列表与配置来源选择"
+                className={`inline-flex h-7 shrink-0 items-center gap-1 rounded border px-1.5 text-[0.6875rem] font-medium transition-colors ${
+                  branchSearchOpen
+                    ? 'border-primary/45 bg-primary/10 text-primary'
+                    : 'border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/70 text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                <GitBranch className="h-3 w-3 shrink-0" />
+                <span>远程</span>
+              </button>
+            ) : null}
+            <Button
+              type="submit"
+              size="sm"
+              className="h-7 shrink-0 px-2"
+              disabled={isRail ? (!canCreateFromRail && !railMatchedTracked) : !activeSearchValue.trim()}
+            >
+              <ExternalLink />
+              {isRail && !canCreateFromRail && railMatchedTracked ? '定位' : (canOpenPreview ? '预览' : '添加分支')}
+            </Button>
+            <PaletteHint inlineSearch={searchGlobally} />
+          </div>
+        </form>
+        {branchSearchOpen ? (
+          <BranchSearchDropdown
+            anchorRef={branchSearchRef} id="branch-search-options" onDismiss={() => setBranchSearchOpen(false)}
+            describeTracked={(branch) => { const time = branchTimeBadge(branch); return `${statusLabel(branch.status)} · 服务 ${runningServiceCount(branch)}/${serviceCount(branch)} · ${time.label} ${time.text}`; }}
+            trackedStatusClass={(branch) => statusRailClass(branch.status)}
+            trackedBusy={isBusy}
+            emptyHint={`没有匹配的分支。按 Enter 直接尝试以「${activeSearchValue.trim() || '...'}」预览。`}
+            query={activeSearchValue}
+            tracked={branches}
+            remote={remote.branches}
+            remoteLoading={remote.loading}
+            remoteError={remote.error}
+            trackedByName={trackedByName}
+            actions={actions}
+            configSourceBranchId={configSourceBranchId}
+            onChangeConfigSource={setConfigSourceBranchId}
+            onPickTracked={(branch) => {
+              // 抽屉未展开时在本页稳定选中卡片；抽屉已展开时同步切换详情面板并锚定卡片。
+              setBranchSearchOpen(false);
+              setManualBranchName('');
+              setSelectedBranchId(branch.id);
+              if (detailDrawerBranchIdRef.current) {
+                openBranchDetail(branch.id);
+              }
+              focusBranchCard(branch.id);
+            }}
+            onPickRemote={(remote) => {
+              setBranchSearchOpen(false);
+              setManualBranchName('');
+              if (isRail) setGridFilterQuery('');
+              void previewRemoteBranch(remote, configSourceBranchId);
+            }}
+            onForceFetchRemote={() => void remote.refresh()}
+          />
+        ) : null}
+      </div>
+    );
+  };
+
   return (
     <AppShell
       active="projects"
       wide
       topbar={
         <TopBar
-          centerWide
-          center={
-            <div ref={branchSearchRef} className="relative w-full" onKeyDown={(event) => {
-              if (!canManageConsole || !isPaletteShortcut(event.nativeEvent)) return;
-              event.preventDefault();
-              searchGlobally();
-            }}>
-              <form
-                className="flex min-w-0 items-center gap-1.5"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  if (manualBranchName.trim()) {
-                    setBranchSearchOpen(false);
-                    void previewBranchByName(manualBranchName, configSourceBranchId);
-                  }
-                }}
-              >
-                <div className="flex h-9 min-w-0 flex-1 items-center gap-1.5 rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] pl-3 pr-1 focus-within:border-ring">
-                  <Search className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                  <input
-                    value={manualBranchName}
-                    onChange={(event) => {
-                      setManualBranchName(event.target.value);
-                      if (!branchSearchOpen) setBranchSearchOpen(true);
-                    }}
-                    onFocus={() => setBranchSearchOpen(true)}
-                    onKeyDown={(event) => {
-                      if (event.key === 'Escape') setBranchSearchOpen(false);
-                    }}
-                    className="h-full min-w-0 flex-1 border-0 bg-transparent font-mono text-xs outline-none placeholder:text-muted-foreground focus-visible:ring-0"
-                    role="combobox" aria-haspopup="dialog" aria-autocomplete="list" aria-expanded={branchSearchOpen} aria-controls="branch-search-options"
-                    aria-label="搜索分支、提交或标签"
-                    placeholder={canOpenPreview ? '搜索分支 · 粘贴 commit / tag · 回车预览' : '搜索或添加分支 · 粘贴 commit / tag'}
-                    autoComplete="off"
-                    spellCheck={false}
-                  />
-                  <Button type="submit" size="sm" className="h-7 shrink-0 px-2" disabled={!manualBranchName.trim()}>
-                    <ExternalLink />
-                    {canOpenPreview ? '预览' : '添加分支'}
-                  </Button>
-                  <PaletteHint inlineSearch={searchGlobally} />
-                </div>
-              </form>
-              {branchSearchOpen ? (
-                <BranchSearchDropdown
-                  anchorRef={branchSearchRef} id="branch-search-options" onDismiss={() => setBranchSearchOpen(false)}
-                  describeTracked={(branch) => { const time = branchTimeBadge(branch); return `${statusLabel(branch.status)} · 服务 ${runningServiceCount(branch)}/${serviceCount(branch)} · ${time.label} ${time.text}`; }}
-                  trackedStatusClass={(branch) => statusRailClass(branch.status)}
-                  trackedBusy={isBusy}
-                  emptyHint={`没有匹配的分支。按 Enter 直接尝试以「${manualBranchName.trim() || '...'}」预览。`}
-                  query={manualBranchName}
-                  tracked={branches}
-                  remote={remote.branches}
-                  remoteLoading={remote.loading}
-                  remoteError={remote.error}
-                  trackedByName={trackedByName}
-                  actions={actions}
-                  configSourceBranchId={configSourceBranchId}
-                  onChangeConfigSource={setConfigSourceBranchId}
-                  onPickTracked={(branch) => {
-                    // 用户反馈(2026-05-07):点已跟踪的下拉条目不要跳详情页,
-                    // 在本页选中卡片即可。要查看详情走卡片
-                    // 上的「详情」按钮。
-                    setBranchSearchOpen(false);
-                    setManualBranchName('');
-                    setSelectedBranchId(branch.id);
-                    focusBranchCard(branch.id);
-                  }}
-                  onPickRemote={(remote) => {
-                    setBranchSearchOpen(false);
-                    setManualBranchName('');
-                    void previewRemoteBranch(remote, configSourceBranchId);
-                  }}
-                  onForceFetchRemote={() => void remote.refresh()}
-                />
-              ) : null}
-            </div>
-          }
+          centerWide={!masterRailOpen}
+          center={masterRailOpen ? undefined : renderBranchSearchBox('topbar')}
           left={
             <>
               <Crumb
@@ -4783,7 +5149,16 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
             the old left "tracked / remote" two-list panel which the user
             said wasn't useful. Daily flow: focus the input, see all branches,
             type a few characters, click a row OR press Enter to preview. */}
-        <div key={projectId} className={masterRailOpen ? 'cds-branch-master-rail transition-[padding] duration-200' : undefined}>
+        <div key={projectId} className={masterRailOpen ? 'cds-branch-master-rail' : undefined}>
+        {state.status === 'ok' && masterRailOpen ? (
+          <div
+            data-testid="master-rail-search-dock"
+            data-keep-drawer-open
+            className="cds-master-rail-search-dock"
+          >
+            {renderBranchSearchBox('rail')}
+          </div>
+        ) : null}
         {state.status === 'loading' ? <BranchListSkeleton /> : null}
         {state.status === 'unavailable' ? (
           <div className="mt-6 rounded-lg border border-border bg-card p-6" role="status">
@@ -4817,7 +5192,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
         {/* Branch tile grid — keeps cards readable while filling wider screens
             with more columns before falling back to stretched rows. */}
         {state.status === 'ok' ? (
-          <div className="mt-6">
+          <div className={masterRailOpen ? 'mt-0' : 'mt-6'}>
             {/* 统计、视图和标签共用骨架已预留的工具条，返回数据不会再插入一行挤下卡片。 */}
             {branches.length > 0 || viewPreferencesKey ? (
               /* 一句话汇总（2026-09-29）：先说「所以呢」——几个要处理、几个在动——再把每张卡都
@@ -5002,34 +5377,36 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
             {branches.length > 0 || viewPreferencesKey ? (
               <div className={masterRailOpen ? 'mb-4 flex min-h-8 flex-wrap items-center justify-between gap-1.5' : 'mb-4 flex h-8 items-center justify-between gap-2'} data-testid="branch-quick-filter-bar" data-keep-drawer-open>
                 <div className="flex min-w-0 flex-1 items-center gap-1.5">
-                  <div className="relative flex h-8 min-w-0 max-w-[15.5rem] flex-1 items-center rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-raised))] px-2.5 focus-within:border-primary sm:max-w-[17.5rem]">
-                    <Search className="mr-2 h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
-                    <input
-                      type="search"
-                      value={gridFilterQuery}
-                      onChange={(event) => setGridFilterQuery(event.target.value)}
-                      onKeyDown={(event) => {
-                        if (event.key === 'Escape' && gridFilterQuery) {
-                          event.stopPropagation();
-                          setGridFilterQuery('');
-                        }
-                      }}
-                      placeholder="过滤：名称 / 作者 / SHA / :端口 / #PR…"
-                      aria-label="即时过滤当前分支列表"
-                      className="h-full w-full min-w-0 bg-transparent text-xs font-medium text-foreground outline-none placeholder:font-normal placeholder:text-muted-foreground"
-                    />
-                    {gridFilterQuery ? (
-                      <button
-                        type="button"
-                        onClick={() => setGridFilterQuery('')}
-                        className="ml-1 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-[hsl(var(--surface-sunken))] hover:text-foreground"
-                        title="清空过滤条件"
-                        aria-label="清空过滤条件"
-                      >
-                        <X className="h-3 w-3" />
-                      </button>
-                    ) : null}
-                  </div>
+                  {!masterRailOpen ? (
+                    <div className="relative flex h-8 min-w-0 max-w-[15.5rem] flex-1 items-center rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-raised))] px-2.5 focus-within:border-primary sm:max-w-[17.5rem]">
+                      <Search className="mr-2 h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                      <input
+                        type="search"
+                        value={gridFilterQuery}
+                        onChange={(event) => setGridFilterQuery(event.target.value)}
+                        onKeyDown={(event) => {
+                          if (event.key === 'Escape' && gridFilterQuery) {
+                            event.stopPropagation();
+                            setGridFilterQuery('');
+                          }
+                        }}
+                        placeholder="过滤：名称 / 作者 / SHA / :端口 / #PR…"
+                        aria-label="即时过滤当前分支列表"
+                        className="h-full w-full min-w-0 bg-transparent text-xs font-medium text-foreground outline-none placeholder:font-normal placeholder:text-muted-foreground"
+                      />
+                      {gridFilterQuery ? (
+                        <button
+                          type="button"
+                          onClick={() => setGridFilterQuery('')}
+                          className="ml-1 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-[hsl(var(--surface-sunken))] hover:text-foreground"
+                          title="清空过滤条件"
+                          aria-label="清空过滤条件"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      ) : null}
+                    </div>
+                  ) : null}
 
                   <div
                     className="inline-flex h-8 shrink-0 items-center gap-0.5 rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/55 p-0.5 text-xs"
@@ -5095,14 +5472,14 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
                     </button>
                   ) : null}
 
-                  {(statusFilter !== 'all' || gridFilterQuery.trim() !== '') ? (
-                    <div className="hidden shrink-0 items-center gap-1.5 text-xs sm:flex">
+                  {(statusFilter !== 'all' || effectiveGridFilterQuery !== '') ? (
+                    <div className={masterRailOpen ? 'flex shrink-0 items-center gap-1.5 text-xs' : 'hidden shrink-0 items-center gap-1.5 text-xs sm:flex'}>
                       <span className="font-mono font-semibold text-primary tabular-nums">
                         {sortedBranches.length}/{branches.length}
                       </span>
                       <button
                         type="button"
-                        onClick={() => { setStatusFilter('all'); setGridFilterQuery(''); }}
+                        onClick={() => { setStatusFilter('all'); setGridFilterQuery(''); setManualBranchName(''); }}
                         className="text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
                       >
                         重置
@@ -5218,6 +5595,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
                   onClick={() => {
                     setStatusFilter('all');
                     setGridFilterQuery('');
+                    setManualBranchName('');
                     setActiveTagFilter(null);
                   }}
                 >
@@ -5289,14 +5667,14 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
                         <button
                           type="button"
                           className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-raised))] px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:border-[hsl(var(--hairline-strong))] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
-                          aria-expanded={!dormantCollapsed || statusFilter === 'dormant' || gridFilterQuery.trim() !== ''}
+                          aria-expanded={!dormantCollapsed || statusFilter === 'dormant' || effectiveGridFilterQuery !== ''}
                           onClick={() => {
                             const next = !dormantCollapsed;
                             setDormantCollapsed(next);
                             try { localStorage.setItem(DORMANT_COLLAPSED_KEY, next ? '1' : '0'); } catch { /* 隐私模式：只影响记忆，不影响开合 */ }
                           }}
                         >
-                          <ChevronDown className={`h-3.5 w-3.5 transition-transform ${dormantCollapsed && statusFilter !== 'dormant' && gridFilterQuery.trim() === '' ? '-rotate-90' : ''}`} aria-hidden />
+                          <ChevronDown className={`h-3.5 w-3.5 transition-transform ${dormantCollapsed && statusFilter !== 'dormant' && effectiveGridFilterQuery === '' ? '-rotate-90' : ''}`} aria-hidden />
                           {dormantBranches.every((branch) => canQuickStartBranch(branch)) ? '已停止' : '未运行'} · {dormantBranches.length}
                         </button>
                         <span className="min-w-0 truncate text-xs text-muted-foreground">
@@ -5306,7 +5684,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
                         </span>
                         <span className="h-px min-w-6 flex-1 bg-[hsl(var(--hairline))]" aria-hidden />
                       </div>
-                      {(!dormantCollapsed || statusFilter === 'dormant' || gridFilterQuery.trim() !== '') ? (
+                      {(!dormantCollapsed || statusFilter === 'dormant' || effectiveGridFilterQuery !== '') ? (
                         <div className="cds-branch-card-grid mt-4">
                           {dormantBranches.map(renderBranchTile)}
                         </div>
@@ -5371,8 +5749,11 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
         />
         <DatabaseDirectoryDialog open={databaseDirectoryOpen} onOpenChange={setDatabaseDirectoryOpen} entries={databaseDirectoryEntries} loading={state.status !== 'ok'} onOpen={(entry, detailTab) => {
           setDatabaseDirectoryOpen(false);
-          setDetailDrawerResourceFocus({ resourceId: entry.resource.id, detailTab, directWorkbench: detailTab === 'data' });
-          setDetailDrawerBranchId(entry.branchId);
+          void showDrawer(entry.branchId, () => {
+            setDetailDrawerLogFocus(null);
+            setDetailDrawerResourceFocus({ resourceId: entry.resource.id, detailTab, directWorkbench: detailTab === 'data' });
+            setDetailDrawerBranchId(entry.branchId);
+          });
         }} />
         {(batchSelectMode || selectedBranches.length > 0) && !showArchived ? (
           <div
@@ -5466,6 +5847,11 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
             <BranchDetailDrawer
               open={!!detailDrawerBranchId}
               branchId={detailDrawerBranchId}
+              initialBranch={
+                state.status === 'ok' && detailDrawerBranchId
+                  ? (state.branches.find((b) => b.id === detailDrawerBranchId) ?? null)
+                  : null
+              }
               onEffectiveWideChange={setDrawerEffectiveWide}
               initialTab={
                 detailDrawerLogFocus
@@ -5537,18 +5923,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
                 const target = state.branches.find((b) => b.id === detailDrawerBranchId);
                 return target?.status;
               })()}
-              onClose={() => {
-                collapseCard(() => {
-                  setDetailDrawerBranchId(null);
-                  setDetailDrawerResourceFocus(null);
-                  setDetailDrawerLogFocus(null);
-                });
-                if (returnBranchId) {
-                  const next = new URLSearchParams(location.search);
-                  for (const key of ['branch', 'branchTab', 'configSection']) next.delete(key);
-                  navigate(`${location.pathname}${next.size ? `?${next}` : ''}${location.hash}`, { replace: true, preventScrollReset: true });
-                }
-              }}
+              onClose={closeBranchDetail}
               onToast={setToast}
               onActionComplete={() => void refresh()}
               onRelease={(branchId) => setReleaseBranchId(branchId)}
@@ -6877,7 +7252,7 @@ const BranchCard = memo(function BranchCard({
   const tagInputRef = useRef<HTMLInputElement | null>(null);
   // 整卡淡化:非 running 且非异常(异常需要醒目,不淡化)且非中间态。
   // 中间态保持正常亮度让 loading 动画清晰可见。
-  const dimWholeCard = !isRunning && !isError && !isInterim;
+  const dimWholeCard = !isRunning && !isError && !isInterim && !activeInDrawer && !highlighted;
   const builderLabel = branch.builder?.name || branch.builder?.login || branch.githubSenderLogin || '';
   const builderAvatarUrl = branch.builder?.avatarUrl
     || branch.githubSenderAvatarUrl
@@ -7092,7 +7467,7 @@ const BranchCard = memo(function BranchCard({
       onFocus={warmBranchDrawer}
       data-deploy-phase={deployPhaseAttr}
       draggable={draggableToGroup || undefined}
-      className={`group relative flex cursor-pointer flex-col ${finishAnimating ? 'cds-finish-ring ' : ''}${phase === 'leaving' ? 'cds-branch-card-leave overflow-hidden' : phase === 'entering' ? 'cds-branch-card-enter' : ''} ${tagEditorOpen || tagDeleteTarget || aiPanelOpen || commitMenuOpen || portsPopoverOpen ? 'z-40 overflow-visible' : showsIssue ? 'overflow-visible' : phase ? 'overflow-hidden' : 'overflow-hidden cds-cv-auto'} rounded-md border ${
+      className={`group relative flex cursor-pointer flex-col ${finishAnimating ? 'cds-finish-ring ' : ''}${phase === 'leaving' ? 'cds-branch-card-leave overflow-hidden' : phase === 'entering' ? 'cds-branch-card-enter' : ''} ${tagEditorOpen || tagDeleteTarget || aiPanelOpen || commitMenuOpen || portsPopoverOpen ? 'z-40 overflow-visible' : showsIssue ? 'overflow-visible' : phase || activeInDrawer || highlighted ? 'overflow-hidden' : 'overflow-hidden cds-cv-auto'} rounded-xl border ${
         failedPhase
           // 刚在眼前失败（含单服务部署失败、分支仍 running）：红边框承担「构建失败」信号；
           // 历史错误仍按错误分类配色。
@@ -7100,9 +7475,9 @@ const BranchCard = memo(function BranchCard({
           : showsIssue
             ? branchIssueCardClass(branch, projectProfileIds)
           : 'cds-branch-card border-[hsl(var(--hairline))] bg-[hsl(var(--surface-raised))]'
-      } transition-[border-color,box-shadow,transform,opacity] duration-150 hover:-translate-y-0.5 hover:border-[hsl(var(--hairline-strong))] hover:shadow-md hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60 ${
+      } transition-[border-color,box-shadow,opacity] duration-150 hover:border-[hsl(var(--hairline-strong))] hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60 ${
         dimWholeCard ? 'opacity-60' : ''
-      } ${roleCardClass} ${isInterim ? 'cds-branch-card-busy' : ''} ${isAiActive ? 'cds-ai-active-card' : ''} ${highlighted || activeInDrawer ? 'cds-card-selected' : ''} ${selected ? 'ring-2 ring-primary/55 border-primary/55' : ''} ${highlightPulse ? 'cds-card-selected-flash' : ''}`}
+      } ${roleCardClass} ${isInterim ? 'cds-branch-card-busy' : ''} ${isAiActive ? 'cds-ai-active-card' : ''} ${activeInDrawer ? 'cds-card-drawer-active' : highlighted ? 'cds-card-selected' : ''} ${selected ? 'ring-2 ring-primary/55 border-primary/55' : ''} ${highlightPulse ? 'cds-card-selected-flash' : ''}`}
       role="button"
       tabIndex={0}
       data-drawer-active={activeInDrawer || undefined}
@@ -7116,14 +7491,16 @@ const BranchCard = memo(function BranchCard({
       }}
       aria-label={`打开 ${branch.branch} 详情`}
     >
-      {highlighted || activeInDrawer ? (
-        <div className="pointer-events-none absolute inset-y-0 left-0 w-1 bg-primary shadow-[0_0_1.125rem_hsl(var(--primary)/0.45)]" aria-hidden />
+      {activeInDrawer ? (
+        <div className="pointer-events-none absolute bottom-3.5 left-[0.3125rem] top-3.5 w-[3px] rounded-full bg-primary" aria-hidden />
+      ) : highlighted ? (
+        <div className="pointer-events-none absolute bottom-4 left-[0.3125rem] top-4 w-[2px] rounded-full bg-primary/60" aria-hidden />
       ) : null}
       {isAiActive ? (
         <>
           {/* 环境光：光带缓慢斜掠整卡。自带 overflow-hidden，卡片因浮层打开切到
               overflow-visible 时也不会溢出到相邻卡片上。 */}
-          <div className="cds-ai-card-sweep pointer-events-none absolute inset-0 overflow-hidden rounded-md" aria-hidden>
+          <div className="cds-ai-card-sweep pointer-events-none absolute inset-0 overflow-hidden rounded-xl" aria-hidden>
             <span />
           </div>
           <AiRail state={aiRail} orientation="v" />
@@ -7141,45 +7518,35 @@ const BranchCard = memo(function BranchCard({
                 type="checkbox"
                 checked={selected}
                 aria-label={`选择分支 ${branch.branch}`}
-                className="h-3.5 w-3.5 cursor-pointer accent-primary"
+                className="h-3.5 w-3.5 cursor-pointer rounded accent-primary"
                 onClick={(event) => event.stopPropagation()}
                 onChange={() => onToggleSelect()}
               />
             ) : (
-              <>
-                <input
-                  type="checkbox"
-                  checked={false}
-                  aria-label={`选择分支 ${branch.branch}`}
-                  className="hidden h-3.5 w-3.5 cursor-pointer accent-primary md:group-hover:inline-block"
-                  onClick={(event) => event.stopPropagation()}
-                  onChange={() => onToggleSelect()}
-                />
-                <span className="inline-flex md:group-hover:hidden">
-                  {runtime && (runtime.prebuilt || branch.deployRuntime?.prebuiltCoverage === 'partial') ? (
-                    <PrebuiltRuntimeIcon
-                      partial={branch.deployRuntime?.prebuiltCoverage === 'partial'}
-                      pending={runtime.kind === 'pending'}
-                      label={runtime.label}
-                      className={isInterim ? 'animate-pulse' : ''}
-                    />
-                  ) : runtime ? (
-                    <Rocket
-                      className={`h-4 w-4 ${runtimeIconClass} ${isInterim ? 'animate-pulse' : ''}`}
-                      aria-label={runtime.label}
-                    />
-                  ) : (
-                    <Github
-                      className={`h-4 w-4 ${runtimeIconClass} ${isInterim ? 'animate-pulse' : ''}`}
-                      aria-label="源码版"
-                    />
-                  )}
-                </span>
-              </>
+              <span className="inline-flex">
+                {runtime && (runtime.prebuilt || branch.deployRuntime?.prebuiltCoverage === 'partial') ? (
+                  <PrebuiltRuntimeIcon
+                    partial={branch.deployRuntime?.prebuiltCoverage === 'partial'}
+                    pending={runtime.kind === 'pending'}
+                    label={runtime.label}
+                    className={isInterim ? 'animate-pulse' : ''}
+                  />
+                ) : runtime ? (
+                  <Rocket
+                    className={`h-4 w-4 ${runtimeIconClass} ${isInterim ? 'animate-pulse' : ''}`}
+                    aria-label={runtime.label}
+                  />
+                ) : (
+                  <Github
+                    className={`h-4 w-4 ${runtimeIconClass} ${isInterim ? 'animate-pulse' : ''}`}
+                    aria-label="源码版"
+                  />
+                )}
+              </span>
             )}
           </span>
           <div className="min-w-0 flex-1">
-            <div className="flex min-w-0 items-center gap-1.5">
+            <div className="flex min-w-0 items-start gap-2">
               <h3
                 className="cds-branch-name min-w-0 flex-1 line-clamp-2 break-words [overflow-wrap:anywhere] group-focus-visible:line-clamp-none text-[1.0625rem] font-semibold leading-7"
                 title={branch.branch}
@@ -7187,17 +7554,26 @@ const BranchCard = memo(function BranchCard({
                 {/* 智能词元断行：弱化常见前缀（codex/ 等）并在分隔符处优先断行，防止长后缀数字如 20261212 被硬劈成两半 */}
                 {renderSmartBranchNameTokens(branch.branch)}
               </h3>
-              {branch.isFavorite ? <Star className="h-3 w-3 shrink-0 fill-current text-warn" /> : null}
+              {activeInDrawer ? (
+                <span
+                  data-testid="branch-active-viewing-badge"
+                  className="mt-1 inline-flex h-5 shrink-0 items-center gap-1.5 rounded-full border border-primary/25 bg-primary/[0.08] px-2 text-[0.6875rem] font-medium tracking-tight text-primary"
+                >
+                  <span className="h-[0.3125rem] w-[0.3125rem] rounded-full bg-primary" aria-hidden />
+                  当前查看
+                </span>
+              ) : null}
+              {branch.isFavorite ? <Star className="mt-2 h-3 w-3 shrink-0 fill-current text-warn" /> : null}
               {pinnedGroupName ? (
                 <Pin
-                  className="h-3 w-3 shrink-0 text-primary"
+                  className="mt-2 h-3 w-3 shrink-0 text-primary"
                   aria-label={`已手动钉入「${pinnedGroupName}」`}
                   data-branch-pinned-group={pinnedGroupName}
                 >
                   <title>{`已手动钉入「${pinnedGroupName}」，优先于规则`}</title>
                 </Pin>
               ) : null}
-              {branch.isColorMarked ? <Lightbulb className="h-3 w-3 shrink-0 text-primary" /> : null}
+              {branch.isColorMarked ? <Lightbulb className="mt-2 h-3 w-3 shrink-0 text-primary" /> : null}
               {branch.githubPrNumber && branch.githubRepoFullName ? (() => {
                 const prHref = githubPullRequestUrl(branch.githubRepoFullName, branch.githubPrNumber);
                 return prHref ? (
@@ -7207,7 +7583,7 @@ const BranchCard = memo(function BranchCard({
                     rel="noreferrer"
                     onClick={(event) => event.stopPropagation()}
                     title={`打开关联 GitHub PR #${branch.githubPrNumber}`}
-                    className="inline-flex h-5 shrink-0 items-center rounded border border-primary/35 bg-primary/10 px-1.5 font-mono text-[0.625rem] font-semibold text-primary transition-colors hover:bg-primary/15 hover:underline"
+                    className="mt-1 inline-flex h-5 shrink-0 items-center rounded border border-primary/35 bg-primary/10 px-1.5 font-mono text-[0.625rem] font-semibold text-primary transition-colors hover:bg-primary/15 hover:underline"
                   >
                     #{branch.githubPrNumber}
                   </a>
@@ -7215,7 +7591,7 @@ const BranchCard = memo(function BranchCard({
               })() : null}
               {branch.mirror ? (
                 <span
-                  className="shrink-0 rounded border border-info/40 bg-info-soft px-1 text-[0.5625rem] font-semibold leading-4 text-info"
+                  className="mt-1 shrink-0 rounded border border-info/40 bg-info-soft px-1 text-[0.5625rem] font-semibold leading-4 text-info"
                   title={`父实例镜像：状态是采集时刻（${new Date(branch.mirror.capturedAt).toLocaleString('zh-CN', { hour12: false })}）的状态，本实例上没有对应容器，只读`}
                   data-testid="branch-mirror-badge"
                 >镜像</span>
@@ -7225,7 +7601,7 @@ const BranchCard = memo(function BranchCard({
               {isAiOperated ? (
                 <button
                   type="button"
-                  className={`relative inline-flex h-5 shrink-0 items-center gap-1 rounded border px-1.5 text-[0.625rem] font-semibold transition-colors ${isAiActive ? 'cds-ai-badge-ring' : ''} ${aiBadgeClass(aiState.status)}`}
+                  className={`relative mt-1 inline-flex h-5 shrink-0 items-center gap-1 rounded border px-1.5 text-[0.625rem] font-semibold transition-colors ${isAiActive ? 'cds-ai-badge-ring' : ''} ${aiBadgeClass(aiState.status)}`}
                   title={aiTitle}
                   aria-expanded={aiPanelOpen}
                   onClick={(event) => {
@@ -7244,7 +7620,7 @@ const BranchCard = memo(function BranchCard({
           </div>
         </div>
 
-        <div className="flex shrink-0 items-start" onClick={(event) => event.stopPropagation()}>
+        <div className="relative flex shrink-0 items-start" onClick={(event) => event.stopPropagation()}>
           <BranchMoreMenu
             busy={busy}
             deleteDisabled={deleteBusy}
@@ -7925,7 +8301,7 @@ const BranchCard = memo(function BranchCard({
 
       {handlers.canManageConsole && coolEditOpen ? <CoolPolicyEditorModal onClose={() => setCoolEditOpen(false)} /> : null}
       <footer
-        className={`relative mt-auto flex h-[3.5rem] shrink-0 items-center gap-2.5 border-t border-[hsl(var(--hairline))] px-5 ${buildPhase ? 'bg-[hsl(var(--surface-sunken))]' : 'bg-[hsl(var(--surface-sunken))]/42'}`}
+        className={`relative mt-auto flex h-[3.5rem] shrink-0 items-center gap-2.5 border-t border-transparent px-5 ${buildPhase ? 'bg-[hsl(var(--surface-sunken))]' : 'bg-[hsl(var(--surface-sunken))]/32'}`}
         onClick={(event) => {
           const target = event.target as HTMLElement;
           if (target.closest('button,a,input,textarea,select,[role="menuitem"]')) {
@@ -7933,6 +8309,9 @@ const BranchCard = memo(function BranchCard({
           }
         }}
       >
+        {!phaseBarSource ? (
+          <span aria-hidden className="pointer-events-none absolute inset-x-4 top-0 h-px bg-[hsl(var(--hairline)_/_0.68)]" />
+        ) : null}
         {/* 阶段条：页脚顶边一条细线。构建中 / 刚失败 / 刚完成三种时刻才有，平时不画
             （一条不表示任何进度的线只是噪音）。样式与读法见 index.css 的 .cds-phase-bar。 */}
         {phaseBarSource ? (
@@ -8236,25 +8615,29 @@ function BranchMoreMenu({
   currentGroupId: string | null;
   pinned: boolean;
 }): JSX.Element {
+  const deleteConfirmTriggerRef = useRef<HTMLButtonElement | null>(null);
   return (
     <>
-      <ConfirmAction
-        title={`删除分支 ${branch.branch}？`}
-        description={`将停止 ${Object.keys(branch.services || {}).length} 个服务,删除该分支工作区与构建产物 — 此操作不可撤销。git 历史不受影响(仅 CDS 端忘记这个分支),分支可重新部署但 CDS 内的部署历史/日志/指标会丢失。`}
-        confirmLabel="确认删除(不可恢复)"
-        disabled={deleteDisabled}
-        onConfirm={onDelete}
-        trigger={(
-          <button
-            type="button"
-            className="inline-flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity hover:bg-destructive/10 hover:text-destructive focus:opacity-100 group-hover:opacity-100"
-            aria-label="删除分支"
-            title="删除分支"
-          >
-            <Trash2 className="h-4 w-4" />
-          </button>
-        )}
-      />
+      <span className="pointer-events-none absolute right-8 top-0 inline-flex">
+        <ConfirmAction
+          title={`删除分支 ${branch.branch}？`}
+          description={`将停止 ${Object.keys(branch.services || {}).length} 个服务,删除该分支工作区与构建产物 — 此操作不可撤销。git 历史不受影响(仅 CDS 端忘记这个分支),分支可重新部署但 CDS 内的部署历史/日志/指标会丢失。`}
+          confirmLabel="确认删除(不可恢复)"
+          disabled={deleteDisabled}
+          onConfirm={onDelete}
+          trigger={(
+            <button
+              ref={deleteConfirmTriggerRef}
+              type="button"
+              className="pointer-events-none inline-flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity hover:bg-destructive/10 hover:text-destructive focus-visible:pointer-events-auto focus-visible:z-20 focus-visible:bg-[hsl(var(--surface-raised))] focus-visible:opacity-100"
+              aria-label="删除分支"
+              title="删除分支"
+            >
+              <Trash2 className="h-4 w-4" />
+            </button>
+          )}
+        />
+      </span>
       <DropdownMenu
         width={200}
         trigger={
@@ -8339,6 +8722,19 @@ function BranchMoreMenu({
             打开 PR #{branch.githubPrNumber}
           </DropdownItem>
         ) : null}
+        <DropdownDivider />
+        <DropdownItem
+          disabled={deleteDisabled}
+          destructive
+          onSelect={() => {
+            window.setTimeout(() => {
+              deleteConfirmTriggerRef.current?.click();
+            }, 0);
+          }}
+        >
+          <Trash2 className="h-4 w-4 shrink-0" />
+          删除分支
+        </DropdownItem>
       </DropdownMenu>
     </>
   );

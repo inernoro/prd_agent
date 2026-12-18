@@ -1,3 +1,4 @@
+import { previewRuntime } from './preview-healing.js';
 import { execFile } from 'node:child_process';
 import type { BranchEntry, DeploymentRun, DeploymentVersion } from '../types.js';
 
@@ -73,7 +74,8 @@ export function branchDeliveryFacts(branch: BranchEntry, stateService: Pick<impo
     stateService.getProject(branch.projectId || 'default')?.repoPath || branch.worktreePath)) {
     verifiedServingManifest = { commitSha: version.commitSha, verifiedImageSha: confirmedRunningRevisionSha(branch) };
   }
-  return { lastDeploymentCiFailure, previewDeployment, verifiedServingManifest,
+  const runtime = previewRuntime(branch, !!stateService.getProject?.(branch.projectId || 'default')?.paused);
+  return { ...(runtime && { previewRuntime: runtime }), lastDeploymentCiFailure, previewDeployment, verifiedServingManifest,
     ...branchVersionFacts(branch, version) };
 }
 

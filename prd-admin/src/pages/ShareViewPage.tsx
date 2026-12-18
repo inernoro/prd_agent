@@ -558,7 +558,7 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
       directExposedAtRef.current = Date.now();
       setDirectFallbackFor(site.siteUrl);
     }, playerRequest ? 65_000 : DIRECT_FALLBACK_TIMEOUT_MS);
-    getShareSiteContent(token, site.id, password || undefined, playerRequest?.signal)
+    getShareSiteContent(token, site.id, password || undefined, playerRequest?.signal, !!playerRequest)
       .then((res) => {
         if (!alive) return;
         if (res.success && res.data?.html) {
@@ -1202,6 +1202,7 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
           <HostedPdfDownloadStatus status={pdfDownload.status} />
           <PublishedPreviewFrame
             key={site.id}
+            film={managedCodeVideo && !videoPreviewFailed ? site : undefined}
             publicationUrl={review.publication?.siteUrl}
             pending={previewSource === 'pending'}
             ref={pdfDownload.iframeRef}
@@ -1250,7 +1251,7 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
               发任何请求），所以这块不是「盖住什么」，而是这一刻屏幕上唯一的内容。
               等待有上限——DIRECT_FALLBACK_TIMEOUT_MS 到点即转直链，不会永远停在这里。
               判据抽在 shouldMaskDirectPreview，守卫见 ShareViewPage.preview.test.ts。 */}
-          {!review.publication && shouldMaskDirectPreview({ source: previewSource }) && (
+          {!review.publication && (!managedCodeVideo || videoPreviewFailed) && shouldMaskDirectPreview({ source: previewSource }) && (
             <div style={{
               position: 'absolute',
               inset: 0,
@@ -1272,7 +1273,7 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
               ) : (
                 <>
                   <MapSpinner size={22} />
-                  <div role="status">{managedCodeVideo ? '正在加载视频播放器…' : '正在取回网页原文…'}</div>
+                  <div role="status">正在取回网页原文…</div>
                 </>
               )}
             </div>

@@ -1,6 +1,7 @@
 using MongoDB.Driver;
 using PrdAgent.Core.Interfaces;
 using PrdAgent.Infrastructure.Database;
+using PrdAgent.Infrastructure.Services.AssetStorage;
 
 namespace PrdAgent.Infrastructure.Services.Assets;
 
@@ -10,7 +11,8 @@ namespace PrdAgent.Infrastructure.Services.Assets;
 public class WebPageAssetProvider : IAssetProvider
 {
     private readonly MongoDbContext _db;
-    public WebPageAssetProvider(MongoDbContext db) => _db = db;
+    private readonly IAssetStorage? _storage;
+    public WebPageAssetProvider(MongoDbContext db, IAssetStorage? storage = null) => (_db, _storage) = (db, storage);
 
     public string Source => "网页托管";
     public string[] SupportedCategories => ["webpage"];
@@ -31,7 +33,7 @@ public class WebPageAssetProvider : IAssetProvider
             Summary = FormatSummary(s),
             Source = Source,
             Url = s.SiteUrl,
-            ThumbnailUrl = s.CoverImageUrl,
+            ThumbnailUrl = (_storage?.DirectFilms).Resolve(s.Id, s.CoverImageUrl),
             Mime = "text/html",
             SizeBytes = s.TotalSize,
             CreatedAt = s.CreatedAt,

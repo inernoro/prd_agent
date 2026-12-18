@@ -354,7 +354,7 @@ export default function SitePreviewModal({
             className="review-document-stage flex-1 min-w-0 min-h-0 relative" style={{ background: 'var(--review-b-paper)' }}>
             {/* loading 遮罩只在「还没到慢提示阈值」时盖住——超过阈值就让位给 iframe，
                 因为此时页面大概率已经画出来了，只是 load 事件还没来。 */}
-            {!needsPlayerHtml && !review.publication && (historicalLoading || (loading && !slow)
+            {!managedCodeVideo && !review.publication && (historicalLoading || (loading && !slow)
               || (!review.historical && !managedCodeVideo && renderMode === 'waiting' && currentPreviewFetchable)) && (
               <div className="absolute inset-0 flex items-center justify-center bg-token-nested">
                 <MapSectionLoader text="正在加载站点…" />
@@ -376,7 +376,7 @@ export default function SitePreviewModal({
               </div>
             )}
             {/* 加载慢：角标提示，不遮挡内容。措辞只说「较慢」，不谎报「失败」。 */}
-            {!needsPlayerHtml && loading && slow && !errored && (
+            {!managedCodeVideo && loading && slow && !errored && (
               <div className="absolute left-3 bottom-3 z-10 flex items-center gap-2 rounded-lg border border-token-subtle bg-token-card px-3 py-1.5 text-[12px] text-token-secondary shadow-lg backdrop-blur-sm">
                 <MapSpinner size={14} />
                 <span>加载较慢，内容可能仍在陆续显示</span>
@@ -387,17 +387,14 @@ export default function SitePreviewModal({
             )}
             <AnnotationModeBar annotations={annotations} onCancel={() => setRightPanel('comments')} />
             <HostedPdfDownloadStatus status={pdfDownload.status} />
-            {needsPlayerHtml ? (
+            {needsPlayerHtml && currentHtmlSettled ? (
               <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-token-nested" role="status">
-                {currentHtmlSettled ? (
-                  <>
-                    <p className="m-0 text-sm text-token-secondary">{previewError || '播放器未能加载，请重新打开。'}</p>
-                    <button type="button" className="rounded-lg border border-token-subtle px-4 py-2 text-sm" onClick={retryPreviewHtml}>重新打开</button>
-                  </>
-                ) : <MapSectionLoader text="正在加载视频播放器…" />}
+                <p className="m-0 text-sm text-token-secondary">{previewError || '播放器未能加载，请重新打开。'}</p>
+                <button type="button" className="rounded-lg border border-token-subtle px-4 py-2 text-sm" onClick={retryPreviewHtml}>重新打开</button>
               </div>
             ) : <PublishedPreviewFrame
               key={site.id}
+              film={managedCodeVideo ? site : undefined}
               publicationUrl={review.publication?.siteUrl}
               pending={!managedCodeVideo && (renderUrl !== site.siteUrl || renderMode === 'waiting' || packageReader.pending)}
               ref={iframeRef}

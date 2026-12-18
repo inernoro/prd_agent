@@ -1,4 +1,7 @@
 import { forwardRef, useEffect, useRef, useState, type ComponentPropsWithoutRef } from 'react';
+import { Play } from 'lucide-react';
+import { MapSpinner } from '@/components/ui/VideoLoader';
+import { CodeFilmTitleCover, useCodeFilmPoster, useHostedVideoAspect } from './AssetCardMedia';
 
 type Props = ComponentPropsWithoutRef<'iframe'> & {
   frameKey: string;
@@ -6,11 +9,63 @@ type Props = ComponentPropsWithoutRef<'iframe'> & {
   pending: boolean;
 };
 
+type Film = { id: string; siteUrl: string; title: string; coverImageUrl?: string | null };
+
+export const PublishedPreviewFrame = forwardRef<HTMLIFrameElement, Props & { film?: Film }>(
+  function PublishedPreviewFrame({ film, ...props }, ref) {
+    return film
+      ? <FilmFrame key={film.id + ':' + film.siteUrl} film={film} {...props} ref={ref} />
+      : <PreviewFrame {...props} ref={ref} />;
+  },
+);
+
+// 首屏用列表已有的封面，不等包含配音的 HTML。只在用户主动点击时记住一次播放意图。
+// 切换作品、版本、失败重试都会丢弃这次意图，不把上一个视频的点击带给新片。
+const FilmFrame = forwardRef<HTMLIFrameElement, Props & { film: Film }>(
+  function FilmFrame({ film, onLoad, onError, ...props }, ref) {
+    const [ready, setReady] = useState(false);
+    const [requested, setRequested] = useState(false);
+    const { showTitle, onPosterError } = useCodeFilmPoster(true, film.coverImageUrl ?? undefined);
+    const { portrait, onPosterLoad } = useHostedVideoAspect(true, film.coverImageUrl ?? undefined);
+    return <>
+      {!props.pending && props.srcDoc && <PreviewFrame {...props} ref={ref}
+        allow={requested ? [props.allow, 'autoplay *'].filter(Boolean).join('; ') : props.allow}
+        onLoad={event => {
+          if (!ready && requested) {
+            // 仅传播放动作。外层托管页和内层影片都是独立沙箱，不能读取其中的 DOM。
+            event.currentTarget.contentWindow?.frames[0]?.postMessage({ type: 'map-film-play' }, '*');
+          }
+          setReady(true);
+          onLoad?.(event);
+        }}
+        onError={event => { setReady(true); onError?.(event); }} />}
+      {!ready && (
+        <div className="absolute inset-0 z-10 overflow-hidden bg-token-nested" style={{ containerType: 'size' }} data-film-start="">
+          {/* 跟影片沙箱的窄屏顶对齐、宽屏居中一致，按实际预览区尺寸计算，交接时画面不跳。 */}
+          <div className="flex h-full items-center justify-center @max-[641px]:items-start">
+            <div className="relative grid w-full place-items-center"
+              style={{ aspectRatio: portrait ? '9 / 16' : '16 / 9', maxWidth: portrait ? 'calc(100cqh * 9 / 16)' : 'calc(100cqh * 16 / 9)' }}>
+              {showTitle ? <CodeFilmTitleCover title={film.title} /> :
+                <img alt={film.title + ' 封面'} src={film.coverImageUrl ?? undefined} onError={onPosterError} onLoad={onPosterLoad}
+                  className="absolute inset-0 h-full w-full object-contain" />}
+              <button type="button" className="absolute flex min-h-12 min-w-12 items-center justify-center gap-2 rounded-full px-4 text-sm text-token-primary"
+                style={{ backgroundColor: 'var(--scrim-badge-bg)', border: '1px solid var(--scrim-badge-border)' }}
+                aria-label={requested ? '取消播放' : '播放'} aria-pressed={requested} onClick={() => setRequested(v => !v)}>
+                {requested ? <><MapSpinner size={18} />准备好后播放 · 取消</> : <Play size={22} fill="currentColor" />}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </>;
+  },
+);
+
 /**
  * 仅在当前页面微替换或撤回时保留上一帧。旧页只负责显示，不能接收输入、
  * 标注消息或新版的下载指令。新页按原有的选源、沙箱规则加载一次，绘制后原位接手。
  */
-export const PublishedPreviewFrame = forwardRef<HTMLIFrameElement, Props>(function PublishedPreviewFrame(
+const PreviewFrame = forwardRef<HTMLIFrameElement, Props>(function PreviewFrame(
   { frameKey, publicationUrl, pending, src, srcDoc, sandbox, onLoad, ...props }, ref,
 ) {
   const next = { key: frameKey + ':' + (publicationUrl ?? ''), src, srcDoc, sandbox, publicationUrl };

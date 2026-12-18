@@ -43,7 +43,7 @@ import {
 } from '../../../src/shared/design-board';
 import { DesignShareDialog } from './design-workspace/DesignShareDialog';
 import { DesignFrameworkView, FrameworkBadge, FrameworkFullscreenCanvas, frameworkTabs } from './design-workspace/DesignFramework';
-import { CopyDesignBuildPrompt, designBuildPrompt, DesignSkillsMenu, SkillGuide } from './design-workspace/SkillGuide';
+import { CopyDesignBuildPrompt, designBuildPrompt, DesignDemoOnboardingTutorial, DesignSkillsMenu, SkillGuide } from './design-workspace/SkillGuide';
 import { defaultDesignScreen, designDate, designDetailPath, designFeedbackAwaitsViewer, designPath, designPublisherLabel, designSourceNames, designStatus, emptyDesignViewer, failedBaseline, latestDesign, legacyRequirementGroup, materialNames, openReviews, scopePath, statusNames, type DesignCommand } from './design-workspace/design-ui';
 import './engineering-planning/planning.css';
 import './design-workspace/design.css';
@@ -882,6 +882,7 @@ export function DesignWorkspacePage() {
   const boardActor = permissions
     ? {
         id: permissions.actorId,
+        ownerUserId: permissions.ownerUserId,
         steward: permissions.steward,
         permissions: ['read', ...(permissions.write ? ['write'] : [])],
       }
@@ -1306,7 +1307,7 @@ export function DesignWorkspacePage() {
     );
   }
   return <AppShell active="design" topbar={breadcrumbs} wide>
-    <Workspace fluid className={`ep-workspace dw-workspace${entry && !demo ? ' dw-workspace--detail' : ''}${activeBoard ? ' cds-workspace--fill dw-board-workspace' : ''}${canvas ? ' cds-workspace--fill dw-workspace--canvas' : ''}${entry && !demo && tab === 'log' ? ' cds-workspace--fill dw-workspace--log' : ''}`}>
+    <Workspace fluid className={`ep-workspace dw-workspace${entry && !demo ? ' dw-workspace--detail' : ''}${activeBoard ? ' cds-workspace--fill cds-workspace--bleed dw-board-workspace' : ''}${canvas ? ' cds-workspace--fill dw-workspace--canvas' : ''}${entry && !demo && tab === 'log' ? ' cds-workspace--fill dw-workspace--log' : ''}`}>
       {!draftVisible && messages}
       {!workspace ? (projects.error || (authorized && source.error))
         ? <p role="alert" className="dw-placeholder">{projects.error ?? source.error} <button type="button" className="ep-button" onClick={() => refresh(value => value + 1)}>重试</button></p>
@@ -1458,6 +1459,7 @@ export function DesignWorkspacePage() {
         initialNoteId={params.get('note') ?? undefined}
         initialMinimapOpen={params.get('minimap') === '1'}
         presentMode={boardPresent}
+        fullscreenMode={params.get('full') === '1'}
         canWrite={canMutateActiveBoard}
         canManageOwnership={canManageActiveBoardOwnership}
         canPromoteDesign={canPromoteBoardToDesign}
@@ -1475,6 +1477,8 @@ export function DesignWorkspacePage() {
         onTogglePresent={(nextPresent, frameCode) =>
           onChange({ mode: nextPresent ? 'present' : '', frame: frameCode ?? '', panel: '' })
         }
+        onToggleFullscreen={nextFull => onChange({ full: nextFull ? '1' : '' }, true)}
+        onBackToLibrary={() => onChange({ board: '', frame: '', note: '', minimap: '', mode: '', panel: '', full: '' })}
         onOpenDesign={designId => selectEntry(designId)}
         onOpenBrief={designKey => onChange({ board: '', frame: '', mode: '', panel: '', brief: designKey })}
         onUpdateBoard={persistBoardUpdate}
@@ -1487,14 +1491,23 @@ export function DesignWorkspacePage() {
         types={params.get('types') === '1'} canWrite={Boolean(permissions?.write)} onChange={fields => onChange(fields, true)} /> : <>
         <DesignLibrary workspace={workspace} boards={boards} kindFilter={kindFilter} query={query} onChange={changeLibrary} mode={mode}
           viewer={viewer} frameworkList={frameworkList} onFramework={selectFramework} command={command}
+          onOpenTutorial={() => onChange({ panel: 'tutorial' })}
           onReview={openReview} onLarge={openLarge} headerActions={demo ? <span className="ep-caption">只读演示</span> : <>
             <DesignSkillsMenu linked={panel === 'cli' || panel === 'skills'} projectId={workspace.projectId}
-              dismiss={() => { if (panel === 'cli' || panel === 'skills') dismissPanel(panel); }} onAccess={() => requestAgentAccess('design-publish')} />
+              dismiss={() => { if (panel === 'cli' || panel === 'skills') dismissPanel(panel); }} onAccess={() => requestAgentAccess('design-publish')} onOpenTutorial={() => onChange({ panel: 'tutorial' })} />
             {Boolean(permissions) && <button className="ep-button" type="button" data-testid="open-new-board-btn" title="自由画板免申请权限，默认保存在个人画板空间不打扰他人" onClick={() => onChange({ panel: 'new-board' })}><BoardCanvasGlyph size={14} />新建画板</button>}
             {permissions?.write && <button className="ep-button ep-button--primary" type="button" onClick={() => setUpload(true)}><Upload />发布稿件</button>}
           </>} />
       </>}
     </Workspace>
+    {panel === 'tutorial' && workspace && (
+      <DesignDemoOnboardingTutorial
+        projectId={workspace.projectId}
+        open
+        onClose={() => dismissPanel('tutorial')}
+        onOpenNewBoard={permissions ? () => onChange({ panel: 'new-board' }) : undefined}
+      />
+    )}
     {panel === 'new-board' && workspace && (
       <DesignBoardCreateDialog
         projectId={project}

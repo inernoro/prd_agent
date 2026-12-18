@@ -1,3 +1,4 @@
+import { filmAddress, preferredFilmAudio, readDirectFilm, type FilmGrant } from './directFilm';
 import { apiDownload, apiRequest, resolveApiUrl } from '@/services/real/apiClient';
 import { useAuthStore } from '@/stores/authStore';
 import { connectSse } from '@/lib/useSseStream';
@@ -87,10 +88,39 @@ export function approveQuickCreationTrial(runId: string) {
   });
 }
 
-export async function readQuickCreationBundle(runId: string) {
-  const result = await apiDownload(`${base}/runs/${encodeURIComponent(runId)}/film-bundle`, 'film-bundle.json');
-  if (result.contentType.split(';')[0] !== 'application/json') throw new Error('影片播放包暂未就绪');
-  return await result.blob.text().then(text => JSON.parse(text) as QcPlayBundle);
+async function loadQuickFilm(runId: string, codec: 'aac' | 'opus', player: boolean, signal?: AbortSignal) {
+  const request = () => apiDownload(`${base}/runs/${encodeURIComponent(runId)}/film-bundle?player=${player}&filmAudio=${codec}`, 'film-bundle');
+  const file = await request();
+  const mediaType = 'application/vnd.map.film+json';
+  const type = file.contentType.split(';')[0];
+  if (type === mediaType) {
+    const grant = JSON.parse(await file.blob.text()) as FilmGrant;
+    return readDirectFilm(grant, async () => {
+      const retry = await request();
+      if (retry.contentType.split(';')[0] !== mediaType) throw new Error('请重新打开影片');
+      return JSON.parse(await retry.blob.text()) as FilmGrant;
+    }, signal);
+  }
+  // 非 COS 部署仍使用原有的播放器和播放包。
+  if (player && type === 'text/html') return { html: await file.blob.text(), bundle: undefined };
+  if (!player && type === 'application/json') return { html: '', bundle: JSON.parse(await file.blob.text()) as QcPlayBundle };
+  throw new Error('影片播放器暂未就绪');
+}
+
+export async function readQuickCreationBundle(runId: string, signal?: AbortSignal) {
+  const { bundle } = await loadQuickFilm(runId, preferredFilmAudio() ?? 'aac', false, signal);
+  if (!bundle) throw new Error('影片播放包暂未就绪');
+  return bundle;
+}
+
+export async function readQuickCreationPlayer(runId: string, signal?: AbortSignal) {
+  return (await loadQuickFilm(runId, preferredFilmAudio() ?? 'aac', true, signal)).html;
+}
+
+export async function readQuickCreationExport(runId: string, container: 'mp4' | 'webm', signal: AbortSignal) {
+  const { html, bundle } = await loadQuickFilm(runId, container === 'mp4' ? 'aac' : 'opus', true, signal);
+  signal.throwIfAborted();
+  return { html, bundle: bundle ?? await readQuickCreationBundle(runId, signal) };
 }
 
 type CloudFilmExport = { status: 'none' | 'queued' | 'running' | 'failed' | 'done'; ahead: number; estimatedMinutes?: number; error?: string; downloadAvailable: boolean };
@@ -103,14 +133,26 @@ export function queueCloudFilmExport(runId: string) {
   return apiRequest<CloudFilmExport>(`${base}/runs/${encodeURIComponent(runId)}/export`, { method: 'POST', body: {} });
 }
 
-export function downloadCloudFilmExport(runId: string, title: string) {
-  return apiDownload(`${base}/runs/${encodeURIComponent(runId)}/export/file`, `${title}.mp4`);
-}
-
-export async function readQuickCreationPlayer(runId: string) {
-  const result = await apiDownload(`${base}/runs/${encodeURIComponent(runId)}/film-bundle?player=true`, 'player.html');
-  if (result.contentType.split(';')[0] !== 'text/html') throw new Error('影片播放器暂未就绪');
-  return await result.blob.text();
+export async function downloadCloudFilmExport(runId: string, title: string) {
+  const path = `${base}/runs/${encodeURIComponent(runId)}/export/file`;
+  const grant = await apiRequest<{ url: string | null }>(`${path}?delivery=direct`);
+  if (!grant.success) throw new Error('无法获取导出文件');
+  const link = document.createElement('a');
+  link.download = `${title}.mp4`;
+  link.rel = 'noreferrer';
+  link.referrerPolicy = 'no-referrer';
+  if (grant.data.url) {
+    // 签名包含 attachment 文件名，由浏览器直接保存，不在页面内缓存整部 MP4。
+    link.href = filmAddress(grant.data.url);
+    link.click();
+    return;
+  }
+  const file = await apiDownload(path, link.download);
+  if (!file.contentType.startsWith('video/mp4')) throw new Error('导出文件还没就绪');
+  const url = URL.createObjectURL(file.blob);
+  link.href = url;
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
 }
 
 export function createQuickCreationRun(input: CreateRunInput, filmComparison?: string, requestId?: string) {

@@ -128,6 +128,62 @@ it('重连快照触发真实权威补读，补到离线期间的失败终态', a
   expect(state.syncState.phase).toBe('error');
 });
 
+it('空标题和含空白的分支标签不会反复触发标题观察器，业务更新标题后仍可加前缀', () => {
+  const script = buildWidgetScript('owned', 'main');
+  let title = '';
+  let writes = 0;
+  const document = {
+    get title() { return title; },
+    set title(value: string) { writes++; title = value.trim().replace(/\s+/g, ' '); },
+  };
+  const apply = vm.runInNewContext(script.slice(script.indexOf('function applyTitlePrefix('),
+    script.indexOf('function watchTitle(')) + 'applyTitlePrefix', { document, titlePrefix: 'demo  [main]' });
+  apply();
+  apply();
+  expect(title).toBe('[demo [main]]');
+  expect(writes).toBe(1);
+  title = 'MAP [主页]';
+  apply();
+  apply();
+  expect(title).toBe('[demo [main]] MAP [主页]');
+  expect(writes).toBe(2);
+});
+
+it('直连预览断线后仅收到 snapshot 也能在补读成功后恢复，不沿用旧的部署中', async () => {
+  const { state } = client();
+  Source.instances[0].onerror?.();
+  await vi.advanceTimersByTimeAsync(3000);
+  Source.instances[1].emit('snapshot', {});
+  expect(state.branchConnectionState).not.toBe('connected');
+  await vi.advanceTimersByTimeAsync(1);
+  expect(state.branchConnectionState).toBe('connected');
+  expect(state.branchStatus).toBe('error');
+});
+
+it.each(['running', 'failed'])('同一部署丢失末帧时，后发补读的 %s 取代验证中的快照', async status => {
+  const { state } = client();
+  const target = 'b'.repeat(40);
+  const branch = { id: 'owned', projectId: 'project-owned', status: 'running', runningCommitSha: null,
+    githubCommitSha: target, targetCommitSha: target, ciTargetSha: target, ciImageStatus: 'ready' };
+  const run = { id: 'run', commitSha: target };
+  Source.instances[0].emit('branch.status', { branchId: branch.id, status: branch.status, branch: {
+    ...branch, previewDeployment: { ...run, status: 'verifying' },
+  } });
+  const confirmed = { ...branch, previewDeployment: { ...run, status, servingVersionVerified: status === 'running' } };
+  state.fetch = async () => ({ ok: true, json: async () => ({ tabTitleEnabled: false, branches: [confirmed] }) });
+  await vi.advanceTimersByTimeAsync(500);
+  expect((state.liveDeliverySnapshot || state.deliveryFacts).previewDeployment).toEqual(confirmed.previewDeployment);
+});
+
+it('补读开始之后收到的新推送不能被迟到的旧读取覆盖', async () => {
+  const { state } = client();
+  state.fetchBranchInfo();
+  const newer = { id: 'owned', runningCommitSha: null, githubCommitSha: 'c'.repeat(40), ciImageStatus: 'waiting' };
+  Source.instances[0].emit('branch.updated', { branchId: 'owned', branch: newer });
+  await vi.advanceTimersByTimeAsync(1);
+  expect(state.liveDeliverySnapshot).toEqual(newer);
+});
+
 it('重复错误只安排一个重连，替换后的旧流不能改写当前分支状态', async () => {
   const { state } = client();
   const old = Source.instances[0];

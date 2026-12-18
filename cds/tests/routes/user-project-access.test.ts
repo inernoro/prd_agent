@@ -157,6 +157,49 @@ describe('human project grants through the production server', () => {
     vi.unstubAllEnvs();
   });
 
+  it('工作连续性：管理员刷新项目列表、退出并重新登录后仍能管理原项目', async () => {
+    const checkWorkspace = async (cookie: string) => {
+      const result = await call('GET', '/api/projects', cookie);
+      expect(result.status).toBe(200);
+      expect(result.body.canManageProjects).toBe(true);
+      expect(result.body.projects.map((p: { id: string }) => p.id).sort()).toEqual(['project-a', 'project-b']);
+      expect((await call('GET', '/api/auth/users', cookie)).status).toBe(200);
+    };
+    await checkWorkspace(owner);
+    await checkWorkspace(owner);
+    expect((await call('POST', '/api/auth/logout', owner)).status).toBe(200);
+    const login = await call('POST', '/api/auth/login', '', { username: 'owner', password: 'test-owner-password' });
+    expect(login.status).toBe(200);
+    expect(login.cookie).toBeTruthy();
+    await checkWorkspace(login.cookie);
+  });
+
+  it.each(['成员', 'Agent'])('工作连续性：%s 从项目进入分支，看到预览入口、构建日志和对应部署记录', async role => {
+    const projectId = 'project-a';
+    const branch = state.getBranch('branch-project-a')!;
+    const timestamp = new Date().toISOString();
+    state.appendLog(branch.id, { type: 'build', startedAt: timestamp, status: 'completed',
+      events: [{ step: 'build', status: 'done', log: 'workspace build complete', timestamp }] });
+    const run = await new DeploymentRunService(state).begin({ projectId, branchId: branch.id, trigger: 'manual' });
+    const key = role === 'Agent' ? seedLegacyProjectKey().plaintext : undefined;
+    if (role === '成员') expect((await grant([projectId])).status).toBe(200);
+    const read = async (url: string) => {
+      const result = key ? await credentialCall('GET', url, key) : await call('GET', url, member);
+      expect(result.status, url).toBe(200);
+      return result.body;
+    };
+    const { projects } = await read('/api/projects');
+    expect(projects).toContainEqual(expect.objectContaining({ id: projectId }));
+    const { branches } = await read(`/api/branches?project=${projectId}`);
+    const selected = branches.find((b: { id: string }) => b.id === branch.id);
+    expect(selected).toMatchObject({ projectId, branch: 'feature', previewUrl: 'https://feature-project-a.example.test' });
+    expect(selected.previewUrls).toContain(selected.previewUrl);
+    const { logs } = await read(`/api/branches/${selected.id}/logs`);
+    expect(logs[0].events[0].log).toContain('workspace build complete');
+    const { runs } = await read(`/api/deployment-runs?project=${projectId}&branch=${selected.id}`);
+    expect(runs[0]).toMatchObject({ id: run.id, branchId: selected.id, status: 'pending' });
+  });
+
   it('accepts browser timing from a member through the real access middleware', async () => {
     const view = '4d'.repeat(16);
     const response = await fetch(base + '/api/client-performance', { method: 'POST',

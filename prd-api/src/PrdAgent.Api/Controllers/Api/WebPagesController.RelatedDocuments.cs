@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Mvc;
 using MongoDB.Driver;
 using PrdAgent.Core.Models;
 using PrdAgent.Core.Security;
+using PrdAgent.Infrastructure.Services.AssetStorage;
 
 namespace PrdAgent.Api.Controllers.Api;
 
@@ -80,8 +81,9 @@ public partial class WebPagesController
                 mentions = mentions.GetValueOrDefault(x.Id) ?? new(),
                 preview = new { x.Id, x.SiteUrl, x.EntryFile, x.WrappedAssetType, x.IsCodeVideo,
                     // 已授权的关联影片只附轻量的内嵌选帧，避免展开菜单就下载完整双音轨。
-                    coverImageUrl = x.IsCodeVideo && x.CoverImageUrl?.StartsWith("data:image/webp;base64,", StringComparison.Ordinal) == true
-                        ? x.CoverImageUrl : null,
+                    coverImageUrl = x.IsCodeVideo && (x.CoverImageUrl?.StartsWith("data:image/webp;base64,", StringComparison.Ordinal) == true
+                        || x.CoverImageUrl?.StartsWith(FilmPosters.Prefix, StringComparison.Ordinal) == true)
+                        ? (_reviewStorage?.DirectFilms).Resolve(x.Id, x.CoverImageUrl) : null,
                     contentShape = HostedSiteContentShapeRules.Resolve(x), x.RequiresPreviewBridge,
                     useShareAccess = shareToken != null && sharedIds.Contains(x.Id) },
                 // 视频单独标出来：阅读页把它钉在标题旁，列表不再拿文档名当视频的标签。

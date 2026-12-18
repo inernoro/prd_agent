@@ -14,8 +14,8 @@
 
 1. 需求或提交范围、测试设计和必要的场景编排。
 2. 标准 harness 的取证与 manifest，逐图回读；历史图片只能保留原始来源，不补写未执行的标注或移动端事实。
-3. Markdown 写作源交给标准 `archive_report.py`，通过准入后生成模板 HTML 并归档 CDS。
-4. 运行标准 `verify-open.mjs`，验证线上正文、图片、全部内部链接与跳转结果；采用受保护会话时沿标准脚本支持的认证适配执行。
+3. Markdown 写作源交给标准 `archive_report.py`，通过准入后生成模板 HTML 并归档 CDS（联动设计验收任务时传 `--task-id` 或 `--design DSN-* --run RUN-*`，自动将归一化 `0..1` `marks` 与证据通过 `cdscli acceptance result` 回填并绑定报告）。
+4. 运行标准 `verify-open.mjs`，验证线上正文、图片、全部内部链接与跳转结果（传入 `--task-id` 时可在核验通过后完成/释放租约并执行 `cdscli acceptance bind-report`）；采用受保护会话时沿标准脚本支持的认证适配执行。
 
 `human-verify`、`/uat` 和交接报告只提供上游输入，不能替代这条链。`cdscli report create` 是通用存储命令，上传成功不代表验收合格。禁止自行拼 HTML、补模板标记、自定义档位或用抽查图片替代标准准入与打开校验。
 

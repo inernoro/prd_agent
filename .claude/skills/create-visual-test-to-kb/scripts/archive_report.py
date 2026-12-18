@@ -24,10 +24,16 @@
     --manifest <harness 产出的 manifest.json：[{name,caption,path}]> \
     [--branch xxx --commit xxx --pr 922]
 """
-import argparse, json, os, subprocess, datetime, re, shutil, time, base64, tempfile, html, hashlib
+import argparse, json, os, subprocess, datetime, re, shutil, time, base64, tempfile, html, hashlib, sys
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import unquote
+
+_SCRIPT_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+import design_acceptance_bridge as _design_bridge
+import design_ledger_view as _ledger_view
 
 LOCAL_DEFAULT_OUT_DIR = "/tmp/map-acceptance-local"
 REPORT_KINDS = (
@@ -1012,7 +1018,10 @@ def _warning_evidence_errors(verdict, shot):
             errors.append(f"[证据] 阻断或未分级失败证据必须判 fail：{name}")
         return errors
     if warnings:
-        return [f"[证据] 截图未就绪/有问题：{name} → {' | '.join(warnings)}"]
+        return [
+            f"[证据] 截图未就绪/有问题：{name} → {' | '.join(warnings)}"
+            "（若该警告本身是本次检出的真实缺陷证据且 Verdict=fail，请在该截图记录补充 failureEvidence=true 与至少 8 字的 failureReason，或先运行 scaffold_report_md.py 自动归一化）"
+        ]
     return []
 
 
@@ -1685,12 +1694,13 @@ def _render_table(rows):
     for row in body_rows:
         row_text = " ".join(row)
         cls = []
-        severity = _severity_from_text(row_text)
+        explicit_sev = next((c.strip().upper() for c in row if re.fullmatch(r"P[0-3]", c.strip(), re.I)), "")
+        severity = explicit_sev or _severity_from_text(row_text)
         if severity == "P0":
             cls.append("row-fail")
-        elif severity in {"P1", "P2"} or re.search(r"P1|有缺陷|conditional|风险", _strip_negated_problem_phrases(row_text), re.I):
+        elif severity in {"P1", "P2"} or re.search(r"\bP[12]\b|有缺陷|conditional|风险", _strip_negated_problem_phrases(row_text), re.I):
             cls.append("row-risk")
-        elif re.search(r"未覆盖|not-run|未深测|弱相关|无关", row_text, re.I):
+        elif severity == "P3" or re.search(r"\b(?:GAP[-_ ]?\d+|G\d+)\b|未覆盖|not-run|未深测|弱相关|无关", row_text, re.I):
             cls.append("row-gap")
         tds = "".join(f"<td>{_render_inline(c)}</td>" for c in row)
         body.append(f'<tr class="{" ".join(cls)}">{tds}</tr>')
@@ -2051,6 +2061,24 @@ def _collect_problem_items(markdown, manifest):
             severity.upper(),
         )
 
+    if not defect_rows:
+        in_defect_sec = False
+        for raw_line in (markdown or "").splitlines():
+            st_line = raw_line.strip()
+            if re.match(r"^##\s+(?:\d+\.\s*)?缺陷清单(?:[（(]P0-P3[）)])?\s*$", st_line, re.I):
+                in_defect_sec = True
+                continue
+            if in_defect_sec and st_line.startswith("## "):
+                break
+            if in_defect_sec and not st_line.startswith("|"):
+                bm = re.match(r"^(?:[-*]\s+)?(P[0-3])\s*[:：·\-]\s*(.+)$", st_line, re.I)
+                if bm:
+                    sev_u = bm.group(1).upper()
+                    body_txt = bm.group(2).strip()
+                    anc_m = re.search(r"#(fig-[a-z0-9-]+)", body_txt, re.I)
+                    clean_txt = _plain_cell_text(body_txt)
+                    add(sev_u, clean_txt[:56] or f"{sev_u} 缺陷", clean_txt, anc_m.group(1) if anc_m else "", sev_u)
+
     # `有条件通过` 的重点不仅是已确认缺陷，也包括明确未覆盖的条件。优先读取
     # 总缺口账本，缺失时回退覆盖缺口，并以 P3 展示层级渲染但保留 G1/GAP-01 徽标。
     gap_headers, gap_rows = section_table_rows("总缺口账本")
@@ -2089,8 +2117,23 @@ def _collect_problem_items(markdown, manifest):
         num = _figure_number(shot.get("name")) or key
         label = f"图{num.upper()}" if num else (shot.get("name") or "截图")
         cap = _evidence_caption(shot, label)
+        raw_st = str(shot.get("status") or "").strip().lower()
+        auto_st = str(shot.get("automatedStatus") or "").strip()
+        manual_st = str(shot.get("manualStatus") or "").strip().lower()
+        shot_fail_sev = str(shot.get("failureSeverity") or "").strip().upper()
         for warning in shot.get("warnings") or []:
-            add(_severity_from_text(warning), f"{label} · {cap}", warning, anchor)
+            w_sev = shot_fail_sev if shot_fail_sev in {"P0", "P1", "P2", "P3"} else _severity_from_text(warning)
+            add(w_sev, f"{label} · {cap}", warning, anchor, w_sev)
+        has_existing_anchor_prob = any((s, anchor) in seen_anchor_severity for s in ("P0", "P1", "P2", "P3"))
+        if (
+            shot.get("failureEvidence")
+            or raw_st in {"不通过", "fail", "failed"}
+            or manual_st in {"不通过", "fail", "failed"}
+            or auto_st == "不通过"
+        ) and not has_existing_anchor_prob:
+            synth_sev = shot_fail_sev if shot_fail_sev in {"P0", "P1", "P2", "P3"} else "P1"
+            fail_detail = str(shot.get("failureReason") or shot.get("actualText") or "实走检出失败证据，详见标注截图").strip()
+            add(synth_sev, f"{label} · {cap}", fail_detail, anchor, synth_sev)
 
     order = {"P0": 0, "P1": 1, "P2": 2, "P3": 3}
     return sorted(items, key=lambda it: order.get(it["severity"], 9))
@@ -2425,6 +2468,44 @@ aside{position:sticky;top:0;grid-column:2;grid-row:1;height:100vh;overflow:auto;
 .view-switch button{background:transparent;padding:5px 12px}
 .view-switch button.active{background:var(--surface);color:var(--ink);font-weight:600}
 .viewer{flex-shrink:0;margin:0 0 28px;border-radius:14px;background:var(--surface);overflow:hidden}
+.viewer.has-video{background:transparent;border-radius:0;overflow:visible}
+.vw-fallback-tip{display:flex;align-items:center;gap:8px;padding:7px 14px;border-bottom:1px solid var(--line);background:var(--soft);color:var(--ink-3);font-size:12.5px;line-height:1.45}
+.vw-fallback-dot{width:6px;height:6px;border-radius:50%;background:var(--ink-3);flex-shrink:0;opacity:.7}
+.vw-video-slot{position:relative;margin:0 0 10px}
+.vw-video-shell{border-radius:14px;background:var(--surface);border:1px solid var(--line);overflow:hidden}
+.vw-vhead{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center;padding:8px 14px;border-bottom:1px solid var(--line);font-size:12.5px}
+.vw-vbadge{display:inline-flex;align-items:center;gap:6px;font-weight:600;color:var(--ink)}
+.vw-vbadge::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--pass)}
+.vw-vnote{color:var(--ink-3);font-size:12px;min-width:0;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.vw-vtools{display:inline-flex;align-items:center;gap:4px;margin-left:auto}
+.vw-vtools button{padding:3px 8px;border-radius:6px;font-size:12px}
+.vw-vtools button.active{background:var(--soft-2);color:var(--ink);font-weight:600}
+.vw-vtools [data-vw-top],.vw-vtools [data-vw-collapse]{display:none}
+.vw-vmedia{background:var(--soft);display:flex;justify-content:center;align-items:center}
+.vw-vmedia video{display:block;width:100%;max-height:clamp(260px,calc(100vh - 280px),620px);background:var(--soft);object-fit:contain}
+.vw-chapters{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:8px 14px;background:var(--surface);border-top:1px solid var(--line)}
+.vw-chapter{display:inline-flex;align-items:center;gap:5px;padding:4px 9px;border-radius:7px;background:var(--soft);color:var(--ink-2);font-size:12px;line-height:1.35;max-width:260px}
+.vw-chapter b{font-family:var(--mono);font-size:11.5px;font-weight:600;color:var(--accent);flex-shrink:0}
+.vw-chapter span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.vw-chapter.is-active{background:var(--pass-soft);color:var(--pass);font-weight:600}
+.vw-chapter.is-active b{color:var(--pass)}
+.vw-video-shell.is-pinned{position:fixed;top:0;left:var(--vw-pin-left,16px);width:var(--vw-pin-width,min(920px,calc(100vw - 32px)));z-index:65;display:grid;grid-template-columns:264px minmax(0,1fr);grid-template-rows:auto 1fr;gap:4px 14px;padding:8px 14px;border-radius:0 0 14px 14px;background:color-mix(in srgb,var(--surface) 95%,var(--bg));backdrop-filter:blur(12px);box-shadow:var(--shade)}
+.vw-video-shell.is-pinned .vw-vmedia{grid-column:1;grid-row:1 / 3;border-radius:8px;overflow:hidden;height:152px}
+.vw-video-shell.is-pinned .vw-vmedia video{height:152px;max-height:152px}
+.vw-video-shell.is-pinned .vw-vhead{grid-column:2;grid-row:1;padding:0 0 4px;border-bottom:1px solid var(--line)}
+.vw-video-shell.is-pinned .vw-chapters{grid-column:2;grid-row:2;padding:4px 0 0;border-top:0;background:transparent;align-content:flex-start;max-height:112px;overflow-y:auto}
+.vw-video-shell.is-pinned .vw-vtools [data-vw-top],.vw-video-shell.is-pinned .vw-vtools [data-vw-collapse]{display:inline-block}
+.vw-video-shell.is-pinned.is-collapsed{grid-template-columns:minmax(0,1fr);grid-template-rows:auto;padding:6px 14px}
+.vw-video-shell.is-pinned.is-collapsed .vw-vmedia,.vw-video-shell.is-pinned.is-collapsed .vw-chapters{display:none}
+.vw-video-shell.is-pinned.is-collapsed .vw-vhead{grid-column:1;padding:0;border-bottom:0}
+body.video-is-pinned :is(h1,h2,h3,.figure-anchor,#evidence-gallery){scroll-margin-top:192px}
+body.video-is-pinned.video-is-collapsed :is(h1,h2,h3,.figure-anchor,#evidence-gallery){scroll-margin-top:58px}
+.vw-shot-details{border-radius:12px;background:var(--surface);border:1px solid var(--line);overflow:hidden}
+.vw-shot-details>summary{padding:9px 14px;cursor:pointer;font-size:13px;font-weight:500;color:var(--ink-2);list-style:none;display:flex;align-items:center;justify-content:space-between}
+.vw-shot-details>summary::-webkit-details-marker{display:none}
+.vw-shot-details>summary::after{content:"展开查看关键帧";font-size:12px;color:var(--accent)}
+.vw-shot-details[open]>summary{border-bottom:1px solid var(--line)}
+.vw-shot-details[open]>summary::after{content:"收起关键帧"}
 .vw-stage{position:relative;display:grid;place-items:center;height:clamp(280px,calc(100vh - 250px),920px);background:var(--soft)}
 .vw-stage img{display:block;width:100%;height:100%;min-height:0;object-fit:contain;cursor:zoom-in}
 .vw-arrow{position:absolute;top:50%;display:grid;place-items:center;width:44px;height:44px;padding:0 0 3px;border-radius:50%;background:color-mix(in srgb,var(--surface) 88%,transparent);color:var(--ink);font-size:24px;line-height:1;transform:translateY(-50%);opacity:0;transition:opacity .15s ease}
@@ -2526,7 +2607,7 @@ img{max-width:100%;height:auto;display:block}
 .evidence-card img{width:100%;aspect-ratio:16/10;border-radius:10px;background:var(--soft);object-fit:cover;object-position:top}
 .evidence-card strong{display:block;margin-top:8px;color:var(--ink-3);font-size:12px;font-weight:400}
 .evidence-card span{display:block;font-size:13px;line-height:1.5}
-.card-badge{position:absolute;top:8px;left:8px;padding:2px 8px;border-radius:6px;background:var(--fail);color:var(--bg);font-size:12px;font-style:normal;font-weight:600}
+.card-badge{position:absolute;top:8px;left:8px;padding:2px 8px;border-radius:6px;background:var(--fail);color:#fff;font-size:12px;font-style:normal;font-weight:600}
 .card-badge.risk{background:var(--warn)}
 .empty-note{max-width:none;color:var(--fail)}
 .colophon{margin-top:auto;padding:20px 0 32px;color:var(--ink-3);font-size:12px}
@@ -2558,6 +2639,8 @@ aside{position:sticky;top:0;z-index:20;height:auto;max-height:214px;padding:8px 
 .evidence-nav{flex-direction:row}
 .evidence-nav a{flex:0 0 220px}
 .vw-stage{height:clamp(220px,52vh,640px)}
+.vw-video-shell.is-pinned{left:0;width:100vw;grid-template-columns:176px minmax(0,1fr);padding:6px 12px;border-radius:0}
+.vw-video-shell.is-pinned .vw-vmedia,.vw-video-shell.is-pinned .vw-vmedia video{height:104px;max-height:104px}
 .figure-anchor,#evidence-gallery,h1,h2,h3{scroll-margin-top:210px}
 }
 @media(max-width:640px){
@@ -2592,25 +2675,148 @@ td,th{min-width:88px}
 """
 
 
-def _report_lead(markdown_content):
-    """首屏那句话：优先取一页结论的前两件事，没有就取结论引用块的正文。"""
+_BLOATED_LEAD_RE = re.compile(
+    r"本轮(?:实走)?(?:核验)?共\s*\d+\s*项"
+    r"|阻断与严重缺陷\s*\d+"
+    r"|缺陷共\s*\d+\s*个"
+    r"|P0\s*阻断"
+    r"|[\(（]\d+\s*/\s*\d+[\)）]"
+    r"|配齐\s*\d+\s*张",
+    re.I,
+)
+
+
+def _clean_lead_sentence(raw_text):
+    t = re.sub(r"\s+", " ", str(raw_text or "")).strip()
+    t = re.sub(r"^(?:实走结论|验收结论|本轮结论|结论摘要|总结)\s*[:：]\s*", "", t).strip()
+    return t
+
+
+def _report_lead(markdown_content, has_ssot_metrics=False):
+    """首屏一句话只说人话；所有计数交给下方结构化数字胶囊承担，剔除官腔前缀与数字复读长句。"""
     answers = {
-        _plain_cell(row[0]): _plain_cell(row[1])
+        _plain_cell(row[0]): re.sub(r"\s+", " ", re.sub(r"[`*_]", "", row[1])).strip()
         for row in _section_table_rows(markdown_content, PLAIN_SUMMARY_SECTION)
         if len(row) >= 2
     }
-    usable = answers.get("产品能不能用", "")
+    usable = _clean_lead_sentence(answers.get("产品能不能用", ""))
     if usable:
-        decision = answers.get("需要你决定什么", "")
+        decision = _clean_lead_sentence(answers.get("需要你决定什么", ""))
         lines = [("", usable)]
         if decision and PLAIN_NO_DECISION not in decision:
-            lines.append(("需要你决定", decision))
+            lines.append(("待拍板", decision))
         return lines
     for match in re.finditer(r"^>\s*(.+)$", markdown_content or "", re.M):
-        text = _plain_cell(match.group(1))
-        if text and not re.match(r"Verdict\b", text, re.I):
-            return [("", text)]
+        raw_quote = re.sub(r"\s+", " ", re.sub(r"[`*_]", "", match.group(1))).strip()
+        if not raw_quote or re.match(r"Verdict\b", raw_quote, re.I):
+            continue
+        cleaned = _clean_lead_sentence(raw_quote)
+        if not cleaned:
+            continue
+        if has_ssot_metrics and (len(cleaned) > 48 or _BLOATED_LEAD_RE.search(cleaned)):
+            return []
+        return [("", cleaned)]
     return []
+
+
+def _build_webvtt_data_uri(subtitles):
+    """生成内联标准 WebVTT 字幕轨 Data URI，兼容原生播放器与无障碍辅助读取。"""
+    if not subtitles:
+        return ""
+
+    def _vtt_ts(sec):
+        ms_total = max(0, int(round(float(sec or 0.0) * 1000)))
+        hh = ms_total // 3600000
+        mm = (ms_total % 3600000) // 60000
+        ss = (ms_total % 60000) // 1000
+        ms = ms_total % 1000
+        return f"{hh:02d}:{mm:02d}:{ss:02d}.{ms:03d}"
+
+    lines = ["WEBVTT", ""]
+    for idx, cue in enumerate(subtitles, start=1):
+        s_sec = float(cue.get("startSec") or 0.0)
+        e_sec = max(s_sec + 0.35, float(cue.get("endSec") or (s_sec + 1.2)))
+        badge = str(cue.get("badge") or "").strip()
+        text = str(cue.get("text") or "").strip().replace("\n", " ")
+        if not text:
+            continue
+        prefix = f"[{badge}] " if badge else ""
+        lines.append(str(idx))
+        lines.append(f"{_vtt_ts(s_sec)} --> {_vtt_ts(e_sec)}")
+        lines.append(f"{prefix}{text}")
+        lines.append("")
+    from urllib.parse import quote
+    return "data:text/vtt;charset=utf-8," + quote("\n".join(lines))
+
+
+def _normalize_video_subtitles(video_subtitles, video_chapters, manifest):
+    """归一化双态讲解字幕（即将操作 + 重点核验），缺失时自动从章节与截图清单补齐。"""
+    shots_by_name = {
+        str(s.get("name") or "").strip(): s
+        for s in (manifest or [])
+        if str(s.get("name") or "").strip()
+    }
+    cues = []
+    for raw in video_subtitles or []:
+        text = str(raw.get("text") or "").strip()
+        if not text:
+            continue
+        phase = "verify" if str(raw.get("phase") or "") == "verify" else "intent"
+        shot_name = str(raw.get("shotName") or "").strip()
+        shot = shots_by_name.get(shot_name) if shot_name else None
+        status = str(raw.get("status") or "").strip()
+        if not status and shot:
+            status = "fail" if (shot.get("failureEvidence") or shot.get("warnings")) else "pass"
+        s_sec = round(max(0.0, float(raw.get("startSec") or 0.0)), 2)
+        e_sec = round(max(s_sec + 0.4, float(raw.get("endSec") or (s_sec + 1.2))), 2)
+        item = {
+            "phase": phase,
+            "badge": str(raw.get("badge") or ("重点核验" if phase == "verify" else "即将操作")).strip(),
+            "text": text,
+            "startSec": s_sec,
+            "endSec": e_sec,
+            "shotName": shot_name,
+            "status": status or "pass",
+        }
+        if raw.get("overlayMarks") and isinstance(raw.get("marks"), list):
+            item["marks"] = raw["marks"]
+        cues.append(item)
+
+    if not cues and video_chapters:
+        chs = list(video_chapters)
+        for idx, ch in enumerate(chs):
+            t_sec = round(max(0.0, float(ch.get("timeSec") or 0.0)), 2)
+            next_t = (
+                round(float(chs[idx + 1].get("timeSec") or (t_sec + 2.0)), 2)
+                if idx + 1 < len(chs)
+                else round(t_sec + 2.2, 2)
+            )
+            shot_name = str(ch.get("name") or "").strip()
+            shot = shots_by_name.get(shot_name)
+            label = str(ch.get("label") or (shot and shot.get("caption")) or shot_name or f"步骤 {idx + 1}").strip()
+            status = "fail" if (shot and (shot.get("failureEvidence") or shot.get("warnings"))) else "pass"
+            if idx > 0 and t_sec >= 0.65:
+                intent_start = round(max(cues[-1]["endSec"] if cues else 0.0, t_sec - 0.65), 2)
+                if t_sec - intent_start >= 0.28:
+                    cues.append({
+                        "phase": "intent",
+                        "badge": f"步骤 {idx + 1} · 即将操作",
+                        "text": f"准备进入并核验：{label}",
+                        "startSec": intent_start,
+                        "endSec": round(t_sec - 0.02, 2),
+                        "shotName": shot_name,
+                        "status": "pass",
+                    })
+            cues.append({
+                "phase": "verify",
+                "badge": f"重点核验 #{idx + 1}",
+                "text": label,
+                "startSec": t_sec,
+                "endSec": round(max(t_sec + 0.9, min(next_t - 0.05, t_sec + 2.6)), 2),
+                "shotName": shot_name,
+                "status": status,
+            })
+    return cues
 
 
 def build_interactive_html(
@@ -2623,6 +2829,10 @@ def build_interactive_html(
     report_version="v0.9",
     video_src="",
     video_note="",
+    video_chapters=None,
+    video_fallback_note="",
+    video_scene_switches=None,
+    video_subtitles=None,
 ):
     """交互式验收 HTML（模板契约 interactive-html-v2 不变，首屏是结论加一张大图）。
 
@@ -2663,15 +2873,6 @@ def build_interactive_html(
     body_html = _decorate_problem_figures(markdown_to_html(render_markdown), problem_anchors)
     body_html = _wrap_body_figures(body_html, manifest, figure_srcs)
     video_html = ""
-    if video_src:
-        note = f"<p>{html.escape(video_note)}</p>" if video_note else ""
-        video_html = (
-            '<section class="evidence-gallery-wrap" aria-labelledby="acceptance-video-title">'
-            '<h2 id="acceptance-video-title">操作录屏</h2>'
-            f'{note}<video data-acceptance-video aria-label="操作录屏" controls playsinline preload="metadata" '
-            f'style="display:block;width:100%;max-height:70vh" src="{html.escape(video_src, quote=True)}"></video>'
-            '</section>'
-        )
     section_navigation = _collect_section_navigation(render_markdown, problem_items)
 
     def section_anchor(pattern):
@@ -2703,15 +2904,26 @@ def build_interactive_html(
     report_time_html = (
         f'<time>报告时间 · {html.escape(report_time)}</time>' if report_time else ""
     )
+    def _fmt_mmss(sec):
+        total_s = max(0, int(round(float(sec or 0))))
+        return f"{total_s // 60}:{total_s % 60:02d}"
+
+    chapter_time_by_name = {}
+    for ch in video_chapters or []:
+        ch_name = str(ch.get("name") or "").strip()
+        if ch_name and ch_name not in chapter_time_by_name:
+            chapter_time_by_name[ch_name] = float(ch.get("timeSec") or 0.0)
+
     figures = []
     gallery_cards = []
     stage_shots = []
     for shot in manifest:
-        key = _figure_key(shot.get("name"))
+        shot_name_raw = str(shot.get("name") or "").strip()
+        key = _figure_key(shot_name_raw)
         anchor = _figure_anchor(key)
         if not anchor:
             continue
-        num = _figure_number(shot.get("name")) or key
+        num = _figure_number(shot_name_raw) or key
         label = f"图{num.upper()}"
         cap = html.escape(_evidence_caption(shot, label))
         raw_src = figure_srcs.get(anchor, "")
@@ -2726,17 +2938,40 @@ def build_interactive_html(
         nav_class = f' class="is-{status_class}"' if status_class else ""
         card_class = f"evidence-card is-{status_class}" if status_class else "evidence-card"
         badge = f'<em class="card-badge {status_class}">{html.escape(severity)}</em>' if severity else ""
-        figures.append(
-            f'<a{nav_class} href="#{anchor}" data-stage-link title="{cap}">{nav_thumb}'
-            f'<div class="nav-copy"><span>{label}</span><small>{cap}</small></div></a>'
+        has_ch_time = video_src and shot_name_raw in chapter_time_by_name
+        ch_time_val = chapter_time_by_name.get(shot_name_raw, 0.0)
+        nav_time_html = (
+            f'<b class="nav-time" title="对应实走视频 {_fmt_mmss(ch_time_val)}">{_fmt_mmss(ch_time_val)}</b>'
+            if has_ch_time else ""
         )
-        stage_shots.append({"src": src, "cap": cap, "label": label, "status": status_class})
+        extra_nav_attrs = f' data-shot-name="{html.escape(shot_name_raw, quote=True)}"' if shot_name_raw else ""
+        if has_ch_time:
+            extra_nav_attrs += f' data-shot-seek="{ch_time_val:.2f}"'
+        figures.append(
+            f'<a{nav_class} href="#{anchor}" data-stage-link title="{cap}"{extra_nav_attrs}>{nav_thumb}'
+            f'<div class="nav-copy"><span>{label}{nav_time_html}</span><small>{cap}</small></div></a>'
+        )
+        stage_shots.append({
+            "src": src,
+            "cap": cap,
+            "label": label,
+            "status": status_class,
+            "name": shot_name_raw,
+            "seekSec": ch_time_val if has_ch_time else None,
+        })
         gallery_cards.append(
             f'<a class="{card_class}" href="#{anchor}">{badge}'
             f'{thumb}<strong>{label}</strong><span>{cap}</span></a>'
         )
-    # 首屏默认放第一张有问题的图；都没问题就放第一张。没有脚本时也能看到它。
+
+    normalized_subtitles = _normalize_video_subtitles(video_subtitles, video_chapters, manifest) if video_src else []
+    subtitles_json = json.dumps(normalized_subtitles, ensure_ascii=False).replace("</", "<\\/")
+
+    # 统一视觉验收首屏：左主舞台支持「带双态讲解字幕的实走视频 <-> 高清圈注大图」原位切换，
+    # 右侧保留验收图片列表；无视频时优雅降级为关键帧大图并给出轻量提示。
     viewer_html = ""
+    start = 0
+    shot_inner_html = ""
     if stage_shots:
         start = min(
             range(len(stage_shots)),
@@ -2744,27 +2979,193 @@ def build_interactive_html(
         )
         first = stage_shots[start]
         flag = {"fail": "不通过", "risk": "有问题"}.get(first["status"], "")
-        viewer_html = (
-            f'<section class="viewer" data-viewer data-vw-start="{start}" aria-label="验收截图">'
+        jump_video_btn = (
+            '<button type="button" class="vw-jump-video" data-vw-jump-video>切回此步视频</button>'
+            if video_src else ""
+        )
+        shot_inner_html = (
             f'<div class="vw-stage"><img data-vw-image src="{first["src"]}" alt="{first["cap"]}"/>'
             '<button type="button" class="vw-arrow" data-vw-prev aria-label="上一张">&#8249;</button>'
             '<button type="button" class="vw-arrow" data-vw-next aria-label="下一张">&#8250;</button></div>'
             f'<div class="vw-bar"><span class="vw-no" data-vw-no>{first["label"]}</span>'
             f'<span class="vw-cap" data-vw-cap>{first["cap"]}</span>'
             f'<span class="vw-flag {first["status"]}" data-vw-flag>{flag}</span>'
+            f'{jump_video_btn}'
             f'<span class="vw-count" data-vw-count>{start + 1} / {len(stage_shots)}</span>'
-            '<button type="button" data-vw-zoom>放大</button></div></section>'
+            '<button type="button" data-vw-zoom>放大</button></div>'
         )
-    directory_items = []
-    indexed_sections = list(enumerate(section_navigation, start=1))
+    if video_src:
+        default_vnote = f"{len(video_chapters)} 步连播 · 已跳过空白等待" if video_chapters else "连播 · 已跳过空白等待"
+        note_text = html.escape(video_note or default_vnote)
+        chapter_btns = []
+        for idx, ch in enumerate(video_chapters or []):
+            t_sec = float(ch.get("timeSec") or 0.0)
+            raw_lbl = str(ch.get("label") or ch.get("name") or f"步骤 {idx + 1}").strip()
+            short_lbl = html.escape(raw_lbl[:36] + ("..." if len(raw_lbl) > 36 else ""))
+            ch_shot_attr = (
+                f' data-vw-shot="{html.escape(str(ch.get("name") or ""), quote=True)}"'
+                if ch.get("name") else ""
+            )
+            chapter_btns.append(
+                f'<button type="button" class="vw-chapter{" is-active" if idx == 0 else ""}" '
+                f'data-vw-seek="{t_sec:.2f}"{ch_shot_attr} title="{html.escape(raw_lbl, quote=True)}">'
+                f'<b>{_fmt_mmss(t_sec)}</b><span>{short_lbl}</span></button>'
+            )
+        chapters_html = (
+            f'<div class="vw-chapters" aria-label="视频步骤跳点">{"".join(chapter_btns)}</div>'
+            if chapter_btns else ""
+        )
+        poster_attr = f' poster="{stage_shots[start]["src"]}"' if stage_shots else ""
+        vtt_uri = _build_webvtt_data_uri(normalized_subtitles)
+        track_html = (
+            f'<track kind="captions" srclang="zh" label="验收讲解" src="{html.escape(vtt_uri, quote=True)}"/>'
+            if vtt_uri else ""
+        )
+        first_sub = normalized_subtitles[0] if normalized_subtitles else None
+        init_phase = html.escape(first_sub["phase"] if first_sub else "intent", quote=True)
+        init_status = html.escape(first_sub["status"] if first_sub else "pass", quote=True)
+        init_badge = html.escape(first_sub["badge"] if first_sub else "实走讲解")
+        init_text = html.escape(first_sub["text"] if first_sub else "实走视频已就绪，点击播放查看完整操作与关键标记核验")
+        sub_hidden = "" if first_sub else " hidden"
+        mode_tabs_html = (
+            '<div class="vw-mode-tabs" role="tablist" aria-label="主舞台视图切换">'
+            '<button type="button" role="tab" aria-selected="true" class="vw-mode-btn active" data-vw-mode="video" id="acceptance-video-title">实走视频</button>'
+            f'<button type="button" role="tab" aria-selected="false" class="vw-mode-btn" data-vw-mode="image">验收大图 <small>{len(stage_shots)}</small></button>'
+            '</div>'
+            if stage_shots
+            else '<span class="vw-vbadge" id="acceptance-video-title">实走视频 · 第一屏常驻</span>'
+        )
+        image_layer_html = (
+            f'<div class="vw-image-layer" data-vw-image-layer>{shot_inner_html}</div>'
+            if shot_inner_html else ""
+        )
+        video_block = (
+            '<div class="vw-video-slot" data-vw-video-slot>'
+            '<div class="vw-video-shell" data-vw-video-shell>'
+            '<div class="vw-vhead">'
+            f'{mode_tabs_html}'
+            f'<span class="vw-vnote" title="{note_text}">{note_text}</span>'
+            '<div class="vw-vtools">'
+            '<button type="button" class="active" data-vw-video-only data-vw-cc aria-pressed="true">字幕：开</button>'
+            '<button type="button" class="active" data-vw-video-only data-vw-rate="1">1x</button>'
+            '<button type="button" data-vw-video-only data-vw-rate="1.5">1.5x</button>'
+            '<button type="button" data-vw-video-only data-vw-rate="2">2x</button>'
+            '<button type="button" class="active" data-vw-video-only data-vw-pin aria-pressed="true">常驻：开</button>'
+            '<button type="button" data-vw-video-only data-vw-top>回首屏</button>'
+            '<button type="button" data-vw-video-only data-vw-collapse>收起</button>'
+            '<button type="button" data-vw-image-only data-vw-prev-top>上一张</button>'
+            '<button type="button" data-vw-image-only data-vw-next-top>下一张</button>'
+            '<button type="button" data-vw-image-only data-vw-zoom-top>全屏放大</button>'
+            '</div></div>'
+            '<div class="vw-stage-deck">'
+            '<div class="vw-vmedia">'
+            f'<video data-acceptance-video aria-labelledby="acceptance-video-title" autoplay muted playsinline controls preload="metadata"{poster_attr} src="{html.escape(video_src, quote=True)}">{track_html}</video>'
+            '<div class="vw-marker-layer" data-vw-marker-layer aria-hidden="true"></div>'
+            '<div class="vw-scene-toast" data-vw-scene-toast data-cross="true" aria-live="polite">'
+            '<span class="vw-scene-kind" data-vw-scene-kind></span><strong data-vw-scene-text></strong></div>'
+            f'<div class="vw-subtitle-dock" data-vw-subtitle-dock data-phase="{init_phase}" data-status="{init_status}"{sub_hidden} aria-live="polite">'
+            f'<span class="vw-sub-badge" data-vw-sub-badge>{init_badge}</span>'
+            f'<span class="vw-sub-text" data-vw-sub-text>{init_text}</span></div>'
+            '</div>'
+            f'{image_layer_html}'
+            '</div>'
+            f'<div class="vw-pinned-sub" data-vw-pinned-sub{sub_hidden}>'
+            f'<span class="vw-sub-badge" data-vw-pin-badge>{init_badge}</span>'
+            f'<span data-vw-pin-text>{init_text}</span></div>'
+            f'{chapters_html}'
+            '</div></div>'
+        )
+        viewer_html = (
+            f'<section class="viewer has-video" data-viewer id="acceptance-main-stage" data-vw-start="{start}" data-stage-mode="video" aria-label="视觉验收主舞台">'
+            f'{video_block}</section>'
+        )
+    elif stage_shots:
+        fallback_bar = (
+            '<div class="vw-fallback-tip" data-video-fallback>'
+            '<span class="vw-fallback-dot" aria-hidden="true"></span>'
+            f'<span>{html.escape(video_fallback_note)}</span></div>'
+            if video_fallback_note else ""
+        )
+        viewer_html = (
+            f'<section class="viewer" data-viewer id="acceptance-main-stage" data-vw-start="{start}" aria-label="验收截图">'
+            f'{fallback_bar}{shot_inner_html}</section>'
+        )
+
+    def _clean_nav_title(raw_title):
+        t = re.sub(r"<[^>]+>", " ", str(raw_title or ""))
+        t = re.sub(r"!\[[^\]]*\]\([^)]*\)", "", t)
+        t = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", t)
+        t = re.sub(r"`([^`]*)`", r"\1", t)
+        t = re.sub(r"\*\*([^*]+)\*\*", r"\1", t)
+        t = re.sub(r"[*`]", "", t)
+        t = re.sub(r"(?<!\w)_+|_+(?!\w)", "", t)
+        return re.sub(r"\s+", " ", t).strip()
+
+    report_ssot = _ledger_view.compute_report_ssot(
+        verdict=verdict,
+        markdown_content=render_markdown,
+        manifest=manifest or [],
+        figure_srcs=figure_srcs,
+        video_chapters=video_chapters,
+        problem_items=problem_items,
+        row_gap_count=row_gap_count,
+        figure_key_fn=_figure_key,
+        figure_anchor_fn=_figure_anchor,
+        evidence_caption_fn=_evidence_caption,
+    )
+    ledger_nav = _ledger_view.summarize_ledger_navigation(report_ssot)
+    primary_nav_items = []
+    if viewer_html:
+        stage_badge = f"{len(stage_shots)} 图" if stage_shots else "视频"
+        primary_nav_items.append(
+            '<a class="section-nav-item" href="#acceptance-main-stage">'
+            '<span><small>01</small><b class="nav-title-text">视频与大图</b></span>'
+            f'<em class="section-nav-badge ok">{html.escape(stage_badge)}</em></a>'
+        )
+    if ledger_nav.get("total", 0) > 0:
+        ld_total = ledger_nav["total"]
+        ld_pass = ledger_nav["passed"]
+        ld_fail = ledger_nav["failed"]
+        ld_cls = "fail" if ld_fail > 0 else "ok"
+        ld_badge = f"{ld_fail} 未过" if ld_fail > 0 else f"{ld_pass}/{ld_total}"
+        primary_nav_items.append(
+            '<a class="section-nav-item" href="#design-acceptance-ledger">'
+            f'<span><small>{"02" if viewer_html else "01"}</small><b class="nav-title-text">检查清单</b></span>'
+            f'<em class="section-nav-badge {ld_cls}">{html.escape(ld_badge)}</em></a>'
+        )
+        for w_entry in ledger_nav.get("ways") or []:
+            w_ok = w_entry["passed"] == w_entry["total"]
+            w_cls = "ok" if w_ok else "fail"
+            primary_nav_items.append(
+                f'<a class="section-nav-item is-sub" href="#dc-way-card-{html.escape(w_entry["id"], quote=True)}">'
+                f'<span><b class="nav-title-text">{html.escape(w_entry["name"])}</b></span>'
+                f'<em class="section-nav-badge {w_cls}">{w_entry["passed"]}/{w_entry["total"]}</em></a>'
+            )
+
+    alert_sections = []
+    step_sections = []
+    appendix_sections = []
+    for index, section in enumerate(section_navigation, start=1):
+        clean_title = _clean_nav_title(section["title"])
+        step_match = re.match(r"^步骤\s*(\d+)\s*[：:·\-—]?\s*(.*)$", clean_title)
+        if step_match:
+            s_num = int(step_match.group(1))
+            s_rest = re.sub(r"^(?:步骤\s*\d+\s*[：:·\-—]\s*)+", "", (step_match.group(2) or clean_title).strip())
+            step_sections.append((index, s_num, s_rest or clean_title, section))
+        elif section.get("severity"):
+            alert_sections.append((index, clean_title, section))
+        else:
+            appendix_sections.append((index, clean_title, section))
+
     severity_order = {"P0": 0, "P1": 1, "P2": 1, "P3": 2}
-    indexed_sections.sort(
+    alert_sections.sort(
         key=lambda item: (
-            severity_order.get(str(item[1].get("severity") or "").upper(), 3),
+            severity_order.get(str(item[2].get("severity") or "").upper(), 3),
             item[0],
         )
     )
-    for index, section in indexed_sections:
+
+    def _render_sec_badge(section):
         status_class = _severity_class(section.get("severity") or "")
         item_class = f"section-nav-item is-{status_class}" if status_class else "section-nav-item"
         badges = section.get("badges") or []
@@ -2775,11 +3176,59 @@ def build_interactive_html(
             f'<em class="section-nav-badge {status_class}">{html.escape(badge_text)}</em>'
             if badge_text else ""
         )
-        directory_items.append(
+        return status_class, item_class, marker
+
+    alert_nav_items = []
+    for _, clean_title, section in alert_sections:
+        status_class, item_class, marker = _render_sec_badge(section)
+        pill_tag = "!" if status_class == "fail" else ("注" if status_class == "risk" else "界")
+        alert_nav_items.append(
             f'<a class="{item_class}" href="#{html.escape(section["id"], quote=True)}">'
-            f'<span><small>{index:02d}</small>{html.escape(section["title"])}</span>{marker}</a>'
+            f'<span><small>{pill_tag}</small><b class="nav-title-text">{html.escape(clean_title)}</b></span>{marker}</a>'
         )
-    directory_html = "".join(directory_items) or '<p class="section-nav-empty">正文没有二级目录</p>'
+    step_nav_items = []
+    for _, s_num, s_rest, section in step_sections:
+        _, item_class, marker = _render_sec_badge(section)
+        step_nav_items.append(
+            f'<a class="{item_class}" href="#{html.escape(section["id"], quote=True)}">'
+            f'<span><small>S{s_num}</small><b class="nav-title-text">{html.escape(s_rest)}</b></span>{marker}</a>'
+        )
+    appendix_nav_items = []
+    for app_idx, (_, clean_title, section) in enumerate(appendix_sections, start=1):
+        _, item_class, marker = _render_sec_badge(section)
+        appendix_nav_items.append(
+            f'<a class="{item_class}" href="#{html.escape(section["id"], quote=True)}">'
+            f'<span><small>{app_idx:02d}</small><b class="nav-title-text">{html.escape(clean_title)}</b></span>{marker}</a>'
+        )
+
+    nav_groups = []
+    if primary_nav_items:
+        nav_groups.append(
+            '<div class="nav-group"><div class="nav-group-head"><span>总览</span></div>'
+            + "".join(primary_nav_items) + '</div>'
+        )
+    if alert_nav_items:
+        nav_groups.append(
+            f'<div class="nav-group"><div class="nav-group-head"><span>问题与缺口</span><small>{len(alert_nav_items)}</small></div>'
+            + "".join(alert_nav_items) + '</div>'
+        )
+    if step_nav_items:
+        nav_groups.append(
+            f'<div class="nav-group"><div class="nav-group-head"><span>步骤</span><small>{len(step_nav_items)}</small></div>'
+            + "".join(step_nav_items) + '</div>'
+        )
+    if appendix_nav_items:
+        if len(appendix_nav_items) > 4 and (primary_nav_items or step_nav_items):
+            nav_groups.append(
+                f'<details class="nav-appendix"><summary><span>原始记录</span><small>{len(appendix_nav_items)}</small></summary>'
+                f'<div class="nav-appendix-body">{"".join(appendix_nav_items)}</div></details>'
+            )
+        else:
+            nav_groups.append(
+                f'<div class="nav-group"><div class="nav-group-head"><span>章节</span><small>{len(appendix_nav_items)}</small></div>'
+                + "".join(appendix_nav_items) + '</div>'
+            )
+    directory_html = "".join(nav_groups) or '<p class="section-nav-empty">正文没有二级目录</p>'
     section_ids = {section["id"] for section in section_navigation}
 
     def metric_target(*candidates):
@@ -2809,18 +3258,42 @@ def build_interactive_html(
             ("已采集截图", str(len(manifest)), "可审核不等于通过", "accent" if manifest else "gap", metric_target("evidence-gallery")),
         ]
     else:
-        summary_cards = [
-            ("P0 问题", str(row_fail_count), "阻断证据", "fail" if row_fail_count else "pass", metric_target(defect_section_anchor or "reportBody")),
-            ("P1-P2 风险", str(row_risk_count), "风险定位", "risk" if row_risk_count else "pass", metric_target(defect_section_anchor or "reportBody")),
-            ("缺口", str(row_gap_count), "未覆盖与弱相关", "gap" if row_gap_count else "pass", metric_target(gap_section_anchor or "reportBody")),
-        ]
+        summary_cards = []
+        if report_ssot["total"] > 0:
+            summary_cards.append(
+                (
+                    "通过",
+                    f'{report_ssot["passed_cnt"]}/{report_ssot["total"]}',
+                    "实走检查",
+                    "fail" if report_ssot["failed_cnt"] else "pass",
+                    "#design-acceptance-ledger",
+                )
+            )
+            if report_ssot["idle_cnt"] > 0:
+                summary_cards.append(
+                    (
+                        "待测",
+                        str(report_ssot["idle_cnt"]),
+                        "待执行项",
+                        "risk",
+                        "#design-acceptance-ledger",
+                    )
+                )
+        summary_cards.extend([
+            ("P0", str(report_ssot["p0_count"]), "阻断问题", "fail" if report_ssot["p0_count"] else "pass", metric_target(defect_section_anchor or "reportBody"), "@mode:fail"),
+            ("P1-P2 风险", str(report_ssot["p1_count"] + report_ssot["p2_count"]), "风险定位", "risk" if (report_ssot["p1_count"] + report_ssot["p2_count"]) else "pass", metric_target(defect_section_anchor or "reportBody"), "@mode:risk"),
+            ("缺口", str(report_ssot["gap_count"]), "未覆盖与弱相关", "gap" if report_ssot["gap_count"] else "pass", metric_target(gap_section_anchor or "reportBody"), "@mode:gap"),
+        ])
     summary_fragments = []
     for card in summary_cards:
         label, value, note, tone, href, *report_filter = card
-        filter_attr = (
-            f'data-report-filter="{html.escape(report_filter[0], quote=True)}" '
-            if report_filter else ""
-        )
+        filter_attr = ""
+        if report_filter:
+            rf_val = report_filter[0]
+            if rf_val.startswith("@mode:"):
+                filter_attr = f'data-toolbar-mode="{html.escape(rf_val.split(":", 1)[1], quote=True)}" '
+            else:
+                filter_attr = f'data-report-filter="{html.escape(rf_val, quote=True)}" '
         summary_fragments.append(
             f'<a class="metric{(" is-" + tone) if tone else ""}" href="{html.escape(href, quote=True)}" '
             f'{filter_attr}aria-label="查看{html.escape(label, quote=True)}明细">'
@@ -2982,7 +3455,13 @@ def build_interactive_html(
             '</section>'
         )
     problem_html = ""
-    if not business_summary and (problem_items or verdict in {"conditional", "fail"}):
+    only_pass_scope_notes = (
+        verdict == "pass"
+        and bool(manifest)
+        and bool(problem_items)
+        and all((it.get("severity") or "") == "P3" for it in problem_items)
+    )
+    if not business_summary and not only_pass_scope_notes and (problem_items or verdict in {"conditional", "fail"}):
         if problem_items:
             cards = []
             for item in problem_items[:8]:
@@ -3028,6 +3507,9 @@ def build_interactive_html(
         if verdict == "conditional":
             focus_kicker = "原则性通过重点"
             focus_title = "先看这里：风险证据和未覆盖项"
+        elif verdict == "pass" and problem_items and all((it.get("severity") or "") == "P3" for it in problem_items):
+            focus_kicker = "范围说明"
+            focus_title = "本轮边界与覆盖说明"
         else:
             focus_kicker = "不通过定位"
             focus_title = "先看这里：失败位置和证据"
@@ -3057,14 +3539,37 @@ def build_interactive_html(
         if has_plain_summary
         else ""
     )
+    lead_pairs = _report_lead(markdown_content, has_ssot_metrics=(report_ssot["total"] > 0))
+    if not lead_pairs and report_ssot["total"] > 0:
+        lead_pairs = [("", report_ssot["plain_lead"])]
     lead_html = "".join(
         f'<p class="lead">{"<b>" + html.escape(name) + "</b>" if name else ""}{html.escape(text)}</p>'
-        for name, text in _report_lead(markdown_content)
+        for name, text in lead_pairs
     )
     brief_sections_json = json.dumps(
         [PLAIN_SUMMARY_SECTION, "操作入口", "验收地址与操作入口", "验收地址", "执行覆盖账本", "昨日工作总结", "缺陷清单"],
         ensure_ascii=False,
+    ).replace("</", "<\\/")
+    merged_scene_switches = _ledger_view.build_scene_switches(manifest, video_chapters, video_scene_switches)
+    scene_switches_json = json.dumps(merged_scene_switches, ensure_ascii=False).replace("</", "<\\/")
+    design_ledger_html = _ledger_view.build_design_ledger_html(
+        title=title,
+        verdict=verdict,
+        markdown_content=render_markdown,
+        manifest=manifest or [],
+        figure_srcs=figure_srcs,
+        video_chapters=video_chapters,
+        report_time=report_time,
+        problem_items=problem_items,
+        figure_key_fn=_figure_key,
+        figure_anchor_fn=_figure_anchor,
+        evidence_caption_fn=_evidence_caption,
+        ssot=report_ssot,
+        row_gap_count=row_gap_count,
     )
+    dossier_open_attr = "" if design_ledger_html else " open"
+    ledger_css = _ledger_view.DESIGN_LEDGER_CSS
+    ledger_js = _ledger_view.DESIGN_LEDGER_JS
     result = f"""<!doctype html>
 <!-- map-acceptance-template: interactive-html-v2 -->
 <html lang="zh-CN" data-template="map-acceptance-interactive-html-v2" data-skin="picture-first">
@@ -3073,7 +3578,8 @@ def build_interactive_html(
 <meta name="viewport" content="width=device-width,initial-scale=1"/>
 <meta name="map-acceptance-template" content="interactive-html-v2"/>
 <title>{html.escape(title)}</title>
-<style>{_REPORT_CSS}</style>
+<style>{_REPORT_CSS}
+{ledger_css}</style>
 </head>
 <body data-view="{default_view}">
 <div class="layout">
@@ -3086,31 +3592,39 @@ def build_interactive_html(
     <button class="side-drawer-toggle" type="button" aria-expanded="false" aria-controls="mobile-nav-drawer" data-mobile-nav-toggle>展开导航</button>
   </div>
   <div id="mobile-nav-drawer" class="side-drawer" aria-hidden="false">
-    <div id="side-panel-evidence" class="side-panel active" role="tabpanel"><div class="evidence-nav">{nav_html}</div></div>
+    <div id="side-panel-evidence" class="side-panel active" role="tabpanel">
+      <div class="evidence-nav">{nav_html}</div>
+    </div>
     <div id="side-panel-contents" class="side-panel" role="tabpanel"><nav class="section-nav" aria-label="报告目录">{directory_html}</nav></div>
   </div>
 </aside>
 <main>
   <header class="hero">
-    <div class="hero-top"><span class="badge {verdict_class}">{html.escape(verdict_cn)}</span><span class="hero-kind">{report_kind_name}<small class="edition-version">{html.escape(report_version)}</small></span>{report_time_html}{view_switch_html}</div>
+    <div class="hero-top"><span class="badge {verdict_class}">{html.escape(verdict_cn)}</span><span class="hero-kind">{report_kind_name}<small class="edition-version">{html.escape(report_version)}</small></span>{report_time_html}<button class="theme-toggle" type="button" data-theme-toggle>切换深浅色</button>{view_switch_html}</div>
     <h1 class="title">{html.escape(title)}</h1>
     {lead_html}
     <div class="metric-grid">{summary_html}</div>
   </header>
   {viewer_html}
   {video_html}
+  {design_ledger_html}
   {reviewer_focus_html}
-  {problem_html}
-  <div class="toolbar">
-    <input id="reportFilter" placeholder="筛选表格、缺陷、模块或图号"/>
-    <button data-filter="all" class="active">全部</button>
-    <button data-filter="fail">未通过/P0</button>
-    <button data-filter="risk">有缺陷/P1</button>
-    <button data-filter="gap">未覆盖</button>
-    <span class="filter-count" id="filterCount"></span>
-  </div>
-  <article id="reportBody">{body_html}</article>
-  <section id="evidence-gallery" class="evidence-gallery-wrap"><h2>全部截图</h2><div class="evidence-gallery">{gallery_html}</div></section>
+  <details class="dc-rest" data-raw-dossier{dossier_open_attr}>
+    <summary>书面台账、筛选器与全部截图墙（含缺陷明细表、覆盖矩阵与全文检索）</summary>
+    <div class="dc-rest-body">
+      {problem_html}
+      <div class="toolbar">
+        <input id="reportFilter" placeholder="筛选表格、缺陷、模块或图号"/>
+        <button data-filter="all" class="active">全部</button>
+        <button data-filter="fail">未通过/P0</button>
+        <button data-filter="risk">风险/P1-P2</button>
+        <button data-filter="gap">未覆盖</button>
+        <span class="filter-count" id="filterCount"></span>
+      </div>
+      <article id="reportBody">{body_html}</article>
+      <section id="evidence-gallery" class="evidence-gallery-wrap"><h2>全部截图</h2><div class="evidence-gallery">{gallery_html}</div></section>
+    </div>
+  </details>
   <footer class="colophon">{report_kind_name}<small class="edition-version">{html.escape(report_version)}</small> · 截图 {evidence_count} 张 · 归档于 CDS 验收中心</footer>
 </main>
 </div>
@@ -3156,12 +3670,26 @@ def build_interactive_html(
     // 此时收起全部正文会给出一页空白；宁可退回完整版，也不给空页面。
     if(kept){{hidden.forEach(function(node){{node.classList.add('rb-hidden');}});}}
     else{{document.body.setAttribute('data-view','full');viewSwitch.style.display='none';}}
+    var syncingView=false;
+    var rawDossierEl=document.querySelector('details[data-raw-dossier]');
     var setView=function(mode){{
-      document.body.setAttribute('data-view',mode==='full'?'full':'brief');
+      var nextMode=mode==='full'?'full':'brief';
+      document.body.setAttribute('data-view',nextMode);
+      if(rawDossierEl){{
+        syncingView=true;
+        rawDossierEl.open=(nextMode==='full');
+        syncingView=false;
+      }}
       Array.prototype.slice.call(viewSwitch.querySelectorAll('[data-view-mode]')).forEach(function(btn){{
-        btn.classList.toggle('active',btn.getAttribute('data-view-mode')===mode);
+        btn.classList.toggle('active',btn.getAttribute('data-view-mode')===nextMode);
       }});
     }};
+    if(rawDossierEl){{
+      rawDossierEl.addEventListener('toggle',function(){{
+        if(syncingView) return;
+        setView(rawDossierEl.open?'full':'brief');
+      }});
+    }}
     viewSwitch.addEventListener('click',function(event){{
       var btn=event.target.closest?event.target.closest('[data-view-mode]'):null;
       if(btn){{setView(btn.getAttribute('data-view-mode'));}}
@@ -3239,11 +3767,14 @@ def build_interactive_html(
   function applyFilter(){{
     var q=(filterInput.value||'').toLowerCase();
     var totalRows=0,visibleRows=0;
-    document.querySelectorAll('tbody tr').forEach(function(row){{
+    document.querySelectorAll('#reportBody tbody tr').forEach(function(row){{
       if(row.classList.contains('filter-empty-row')) return;
       totalRows+=1;
       var text=row.textContent.toLowerCase();
-      var modeOk=mode==='all'||(mode==='fail'&&/\\bp0\\b|未通过|\\bfail\\b|阻断/i.test(text))||(mode==='risk'&&/p1|有缺陷|conditional|风险/i.test(text))||(mode==='gap'&&/未覆盖|not-run|未深测|弱相关|无关/i.test(text));
+      var modeOk=mode==='all'
+        ||(mode==='fail'&&(row.classList.contains('row-fail')||/\\bp0\\b|未通过|\\bfail\\b|阻断/i.test(text)))
+        ||(mode==='risk'&&(row.classList.contains('row-risk')||/\\bp[12]\\b|有缺陷|conditional|风险/i.test(text)))
+        ||(mode==='gap'&&(row.classList.contains('row-gap')||/\\b(?:gap[-_ ]?\\d+|g\\d+)\\b|未覆盖|缺口|not-run|未深测|弱相关|无关/i.test(text)));
       var queryOk=!q||text.indexOf(q)>=0;
       var show=modeOk&&queryOk&&matchesMetricFilter(row);
       if(show) visibleRows+=1;
@@ -3272,7 +3803,8 @@ def build_interactive_html(
       totalCards+=1;
       var text=card.textContent.toLowerCase();
       var severityOk=mode==='fail'?card.classList.contains('is-fail')
-        :mode==='risk'?card.classList.contains('is-risk'):true;
+        :mode==='risk'?card.classList.contains('is-risk')
+        :mode==='gap'?card.classList.contains('is-gap'):true;
       var show=severityOk&&(!q||text.indexOf(q)>=0);
       if(show) visibleCards+=1;
       card.classList.toggle('is-hidden', !show);
@@ -3341,6 +3873,7 @@ def build_interactive_html(
     b.className='section-toggle';
     b.type='button';
     b.textContent='收起';
+    b.setAttribute('aria-expanded','true');
     h.appendChild(b);
     h.addEventListener('click', function(){{
       if(document.body.getAttribute('data-view')==='brief') return;
@@ -3351,11 +3884,23 @@ def build_interactive_html(
   var bodyHeadings=Array.prototype.slice.call(document.querySelectorAll('#reportBody h2'));
   if(bodyHeadings.length>3) bodyHeadings.forEach(function(h){{if(!isBriefHeading(h)) setSectionCollapsed(h,true);}});
   function jumpToTarget(hash){{
+    if(hash&&hash.indexOf('#dc-way-card-')===0&&window.__ensureLedgerWayCardsVisible){{
+      window.__ensureLedgerWayCardsVisible();
+    }}
     var t=targetForHash(hash);
     if(!t) return;
+    var pd=t.closest&&t.closest('details');
+    while(pd){{pd.open=true;pd=pd.parentElement&&pd.parentElement.closest&&pd.parentElement.closest('details');}}
     expandSectionForTarget(t);
     var scroll=function(){{
       t.scrollIntoView({{block:'start'}});
+      if(viewer&&viewer.classList.contains('has-video')&&window.innerWidth>980&&stageMode==='video'){{
+        var vRect=viewer.getBoundingClientRect();
+        var tRect=t.getBoundingClientRect();
+        if(vRect.bottom<=0&&tRect.top>=0&&tRect.top<144){{
+          window.scrollBy(0,tRect.top-148);
+        }}
+      }}
       try{{history.replaceState(null,'',hash);}}catch(error){{
         // 沙箱内的 srcdoc 拒绝 History API 改写地址，原生片段替换仍限于报告自身。
         var url=new URL(location.href);
@@ -3376,7 +3921,12 @@ def build_interactive_html(
     if(!t) return;
     ev.preventDefault();
     if(a.hasAttribute('data-stage-link')){{
+      setStageMode('image');
       showStage(stageLinks.indexOf(a),true);
+      if(viewer){{
+        var vr=viewer.getBoundingClientRect();
+        if(vr.bottom<=80||vr.top>=window.innerHeight-80) viewer.scrollIntoView({{block:'nearest'}});
+      }}
       if(isMobileNavigation()) setMobileNavOpen(false);
       return;
     }}
@@ -3384,7 +3934,16 @@ def build_interactive_html(
       var plateIndex=plates.indexOf(t.nextElementSibling);
       if(plateIndex>=0){{openLightbox(plateIndex);return;}}
     }}
-    if(a.hasAttribute('data-report-filter')){{
+    if(a.hasAttribute('data-toolbar-mode')){{
+      mode=a.getAttribute('data-toolbar-mode')||'all';
+      metricFilter='';
+      filterInput.value='';
+      document.querySelectorAll('button[data-filter]').forEach(function(btn){{
+        btn.classList.toggle('active',btn.getAttribute('data-filter')===mode);
+      }});
+      applyFilter();
+      revealMatches();
+    }}else if(a.hasAttribute('data-report-filter')){{
       metricFilter=a.getAttribute('data-report-filter')||'';
       filterInput.value='';
       mode='all';
@@ -3406,10 +3965,30 @@ def build_interactive_html(
     var t=targetForHash(location.hash);
     expandSectionForTarget(t);
   }});
-  // 首屏大图：右侧点一张换一张，左右方向键也行；默认停在第一张有问题的图上。
+  // 首屏双模主舞台：默认播放带双态讲解字幕的实走视频，右侧点选任意图片即在同舞台切高清大图。
   var viewer=document.querySelector('[data-viewer]');
   var stageLinks=Array.prototype.slice.call(document.querySelectorAll('.evidence-nav a[data-stage-link]'));
   var stageIndex=-1;
+  var stageMode=(viewer&&viewer.getAttribute('data-stage-mode'))||'image';
+  var syncVideoPinFn=null;
+  function setStageMode(nextMode){{
+    if(!viewer||!viewer.classList.contains('has-video')) return;
+    stageMode=(nextMode==='image')?'image':'video';
+    viewer.setAttribute('data-stage-mode',stageMode);
+    document.body.setAttribute('data-stage-view',stageMode);
+    Array.prototype.slice.call(viewer.querySelectorAll('[data-vw-mode]')).forEach(function(btn){{
+      var active=btn.getAttribute('data-vw-mode')===stageMode;
+      btn.classList.toggle('active',active);
+      btn.setAttribute('aria-selected',active?'true':'false');
+    }});
+    var vEl=viewer.querySelector('video');
+    if(stageMode==='image'){{
+      if(vEl&&!vEl.paused) try{{vEl.pause();}}catch(err){{}}
+    }}else{{
+      stageLinks.forEach(function(item){{item.classList.remove('is-current');}});
+    }}
+    if(syncVideoPinFn) syncVideoPinFn();
+  }}
   function showStage(index,reveal){{
     if(!viewer||!stageLinks.length) return;
     stageIndex=(index+stageLinks.length)%stageLinks.length;
@@ -3417,35 +3996,305 @@ def build_interactive_html(
     var part=function(name){{return viewer.querySelector('[data-vw-'+name+']');}};
     var caption=link.querySelector('small').textContent;
     var failed=link.classList.contains('is-fail');
+    var labelNode=link.querySelector('.nav-copy span');
+    var labelText=labelNode&&labelNode.childNodes.length?labelNode.childNodes[0].textContent:labelNode.textContent;
     part('image').src=link.querySelector('img').src;
     part('image').alt=caption;
-    part('no').textContent=link.querySelector('.nav-copy span').textContent;
+    part('no').textContent=(labelText||'').trim();
     part('cap').textContent=caption;
     part('flag').textContent=failed?'不通过':link.classList.contains('is-risk')?'有问题':'';
     part('flag').className='vw-flag'+(failed?' fail':'');
     part('count').textContent=(stageIndex+1)+' / '+stageLinks.length;
-    stageLinks.forEach(function(item){{item.classList.toggle('is-current',item===link);}});
+    var jvBtn=part('jump-video');
+    if(jvBtn){{
+      jvBtn.textContent=link.hasAttribute('data-shot-seek')?'切回此步视频':'返回实走视频';
+    }}
+    if(!viewer.classList.contains('has-video')||stageMode==='image'){{
+      stageLinks.forEach(function(item){{item.classList.toggle('is-current',item===link);}});
+      var shotNameAttr=link.getAttribute('data-shot-name')||'';
+      if(shotNameAttr){{
+        Array.prototype.slice.call(viewer.querySelectorAll('.vw-chapter[data-vw-shot]')).forEach(function(chBtn){{
+          chBtn.classList.toggle('is-active',chBtn.getAttribute('data-vw-shot')===shotNameAttr);
+        }});
+      }}
+    }}
     if(!reveal) return;
-    // 只滚右侧这一列，不带动整页
+    // 换图严格留在原位：只滚右侧缩略图列表自身滚动条，绝不调用整页 scrollIntoView 跳回顶部
     var panel=document.getElementById('report-navigation');
-    var box=link.getBoundingClientRect(),frame=panel.getBoundingClientRect();
-    if(box.top<frame.top+60) panel.scrollTop-=frame.top+60-box.top;
-    else if(box.bottom>frame.bottom-12) panel.scrollTop+=box.bottom-frame.bottom+12;
-    if(viewer.getBoundingClientRect().top<0) viewer.scrollIntoView({{block:'start'}});
+    if(panel){{
+      var box=link.getBoundingClientRect(),frame=panel.getBoundingClientRect();
+      if(box.top<frame.top+60) panel.scrollTop-=frame.top+60-box.top;
+      else if(box.bottom>frame.bottom-12) panel.scrollTop+=box.bottom-frame.bottom+12;
+    }}
   }}
   if(viewer){{
-    viewer.querySelector('[data-vw-prev]').addEventListener('click',function(){{showStage(stageIndex-1,true);}});
-    viewer.querySelector('[data-vw-next]').addEventListener('click',function(){{showStage(stageIndex+1,true);}});
-    viewer.querySelector('[data-vw-zoom]').addEventListener('click',function(){{openLightbox(stageIndex);}});
-    viewer.querySelector('[data-vw-image]').addEventListener('click',function(){{openLightbox(stageIndex);}});
+    var prevStageBtn=viewer.querySelector('[data-vw-prev]');
+    var nextStageBtn=viewer.querySelector('[data-vw-next]');
+    var zoomStageBtn=viewer.querySelector('[data-vw-zoom]');
+    var prevTopBtn=viewer.querySelector('[data-vw-prev-top]');
+    var nextTopBtn=viewer.querySelector('[data-vw-next-top]');
+    var zoomTopBtn=viewer.querySelector('[data-vw-zoom-top]');
+    var jumpVideoBtn=viewer.querySelector('[data-vw-jump-video]');
+    var stageImageEl=viewer.querySelector('[data-vw-image]');
+    if(prevStageBtn) prevStageBtn.addEventListener('click',function(ev){{ev.preventDefault();setStageMode('image');showStage(stageIndex-1,true);}});
+    if(nextStageBtn) nextStageBtn.addEventListener('click',function(ev){{ev.preventDefault();setStageMode('image');showStage(stageIndex+1,true);}});
+    if(prevTopBtn) prevTopBtn.addEventListener('click',function(ev){{ev.preventDefault();setStageMode('image');showStage(stageIndex-1,true);}});
+    if(nextTopBtn) nextTopBtn.addEventListener('click',function(ev){{ev.preventDefault();setStageMode('image');showStage(stageIndex+1,true);}});
+    if(zoomStageBtn) zoomStageBtn.addEventListener('click',function(){{openLightbox(stageIndex);}});
+    if(zoomTopBtn) zoomTopBtn.addEventListener('click',function(){{openLightbox(stageIndex);}});
+    if(stageImageEl) stageImageEl.addEventListener('click',function(){{openLightbox(stageIndex);}});
+    Array.prototype.slice.call(viewer.querySelectorAll('[data-vw-mode]')).forEach(function(btn){{
+      btn.addEventListener('click',function(){{
+        var m=btn.getAttribute('data-vw-mode')||'video';
+        setStageMode(m);
+        if(m==='image') showStage(stageIndex>=0?stageIndex:0,false);
+      }});
+    }});
     // 手机上左右滑动换图
     var stage=viewer.querySelector('.vw-stage'),touchX=null;
-    stage.addEventListener('touchstart',function(ev){{touchX=ev.touches.length===1?ev.touches[0].clientX:null;}},{{passive:true}});
-    stage.addEventListener('touchend',function(ev){{
-      var moved=touchX===null?0:ev.changedTouches[0].clientX-touchX;
-      if(Math.abs(moved)>48) showStage(stageIndex+(moved<0?1:-1),true);
-    }},{{passive:true}});
-    showStage(Number(viewer.getAttribute('data-vw-start'))||0,false);
+    if(stage){{
+      stage.addEventListener('touchstart',function(ev){{touchX=ev.touches.length===1?ev.touches[0].clientX:null;}},{{passive:true}});
+      stage.addEventListener('touchend',function(ev){{
+        var moved=touchX===null?0:ev.changedTouches[0].clientX-touchX;
+        if(Math.abs(moved)>48){{setStageMode('image');showStage(stageIndex+(moved<0?1:-1),true);}}
+      }},{{passive:true}});
+      showStage(Number(viewer.getAttribute('data-vw-start'))||0,false);
+    }}
+    // 第一屏视频 + 双态讲解字幕 + 右侧图片列表联动 + 向下滚动无抖动顶部常驻
+    var videoSlot=viewer.querySelector('[data-vw-video-slot]');
+    var videoShell=viewer.querySelector('[data-vw-video-shell]');
+    var accVideo=videoShell&&videoShell.querySelector('video');
+    if(videoSlot&&videoShell&&accVideo){{
+      var pinEnabled=true;
+      var pinCollapsed=false;
+      var ccEnabled=true;
+      var mainEl=document.querySelector('main');
+      var chapterBtns=Array.prototype.slice.call(videoShell.querySelectorAll('[data-vw-seek]'));
+      var rateBtns=Array.prototype.slice.call(videoShell.querySelectorAll('[data-vw-rate]'));
+      var ccBtn=videoShell.querySelector('[data-vw-cc]');
+      var pinBtn=videoShell.querySelector('[data-vw-pin]');
+      var topBtn=videoShell.querySelector('[data-vw-top]');
+      var collapseBtn=videoShell.querySelector('[data-vw-collapse]');
+      var sceneToast=videoShell.querySelector('[data-vw-scene-toast]');
+      var sceneKind=videoShell.querySelector('[data-vw-scene-kind]');
+      var sceneText=videoShell.querySelector('[data-vw-scene-text]');
+      var subDock=videoShell.querySelector('[data-vw-subtitle-dock]');
+      var subBadge=videoShell.querySelector('[data-vw-sub-badge]');
+      var subText=videoShell.querySelector('[data-vw-sub-text]');
+      var pinSub=videoShell.querySelector('[data-vw-pinned-sub]');
+      var pinBadge=videoShell.querySelector('[data-vw-pin-badge]');
+      var pinText=videoShell.querySelector('[data-vw-pin-text]');
+      var markerLayer=videoShell.querySelector('[data-vw-marker-layer]');
+      var sceneSwitches={scene_switches_json};
+      var subtitleCues={subtitles_json};
+      var sceneToastTimer=0;
+      var lastVideoTime=0;
+      var lastSyncedShot='';
+      function syncRightRailForShot(shotName){{
+        if(!shotName||shotName===lastSyncedShot) return;
+        lastSyncedShot=shotName;
+        var matched=null;
+        stageLinks.forEach(function(link){{
+          var hit=link.getAttribute('data-shot-name')===shotName;
+          link.classList.toggle('is-video-sync',hit);
+          if(hit) matched=link;
+        }});
+        if(matched&&stageMode==='video'){{
+          var panel=document.getElementById('report-navigation');
+          if(panel){{
+            var box=matched.getBoundingClientRect(),frame=panel.getBoundingClientRect();
+            if(box.top<frame.top+60) panel.scrollTop-=frame.top+60-box.top;
+            else if(box.bottom>frame.bottom-16) panel.scrollTop+=box.bottom-frame.bottom+16;
+          }}
+        }}
+      }}
+      Array.prototype.slice.call(accVideo.textTracks||[]).forEach(function(tr){{try{{tr.mode='hidden';}}catch(e){{}}}});
+      function syncSubtitleAt(t){{
+        if(!subtitleCues.length||!subDock) return;
+        var exactCue=null,lastPassedCue=null;
+        for(var cIdx=0;cIdx<subtitleCues.length;cIdx+=1){{
+          var cue=subtitleCues[cIdx];
+          if(t+0.06>=cue.startSec&&t<=cue.endSec+0.28) exactCue=cue;
+          if(t>=cue.startSec) lastPassedCue=cue;
+        }}
+        var activeCue=exactCue||lastPassedCue||(t<0.5?subtitleCues[0]:null);
+        if(!activeCue){{
+          subDock.hidden=true;
+          if(pinSub) pinSub.hidden=true;
+          if(markerLayer) markerLayer.innerHTML='';
+          return;
+        }}
+        subDock.hidden=!ccEnabled;
+        subDock.setAttribute('data-phase',activeCue.phase||'intent');
+        subDock.setAttribute('data-status',activeCue.status||'pass');
+        if(subBadge) subBadge.textContent=activeCue.badge||'讲解';
+        if(subText) subText.textContent=activeCue.text||'';
+        if(pinSub){{
+          pinSub.hidden=!ccEnabled;
+          pinSub.setAttribute('data-phase',activeCue.phase||'intent');
+          pinSub.setAttribute('data-status',activeCue.status||'pass');
+          if(pinBadge) pinBadge.textContent=activeCue.badge||'讲解';
+          if(pinText) pinText.textContent=activeCue.text||'';
+        }}
+        if(activeCue.shotName) syncRightRailForShot(activeCue.shotName);
+        if(markerLayer){{
+          if(ccEnabled&&activeCue.phase==='verify'&&Array.isArray(activeCue.marks)&&activeCue.marks.length){{
+            markerLayer.innerHTML=activeCue.marks.map(function(m){{
+              var l=(Math.max(0,Math.min(1,Number(m.x)||0))*100).toFixed(2)+'%';
+              var tp=(Math.max(0,Math.min(1,Number(m.y)||0))*100).toFixed(2)+'%';
+              var w=(Math.max(0.02,Math.min(1,Number(m.w)||0))*100).toFixed(2)+'%';
+              var h=(Math.max(0.02,Math.min(1,Number(m.h)||0))*100).toFixed(2)+'%';
+              return '<div class="vw-marker-spot" data-status="'+(activeCue.status||'pass')+'" style="left:'+l+';top:'+tp+';width:'+w+';height:'+h+'"></div>';
+            }}).join('');
+          }}else{{
+            markerLayer.innerHTML='';
+          }}
+        }}
+      }}
+      function flashSceneToast(sw){{
+        if(!sceneToast||!sw) return;
+        sceneToast.setAttribute('data-cross',sw.crossSystem?'true':'false');
+        if(sceneKind) sceneKind.textContent=sw.crossSystem?'跨系统切换':'切换场景';
+        if(sceneText) sceneText.textContent=(sw.system?sw.system+' · ':'')+sw.pageTitle;
+        sceneToast.classList.add('is-visible');
+        if(sceneToastTimer) clearTimeout(sceneToastTimer);
+        sceneToastTimer=setTimeout(function(){{sceneToast.classList.remove('is-visible');}},540);
+      }}
+      function checkSceneSwitchOnSeek(sec){{
+        for(var k=sceneSwitches.length-1;k>=0;k-=1){{
+          var sw=sceneSwitches[k];
+          var st=sw.timeSec||0;
+          if(sec+0.4>=st&&sec-st<=2.4){{flashSceneToast(sw);break;}}
+        }}
+      }}
+      if(ccBtn) ccBtn.addEventListener('click',function(){{
+        ccEnabled=!ccEnabled;
+        viewer.classList.toggle('cc-off',!ccEnabled);
+        ccBtn.classList.toggle('active',ccEnabled);
+        ccBtn.setAttribute('aria-pressed',ccEnabled?'true':'false');
+        ccBtn.textContent=ccEnabled?'字幕：开':'字幕：关';
+        syncSubtitleAt(accVideo.currentTime||0);
+      }});
+      if(jumpVideoBtn) jumpVideoBtn.addEventListener('click',function(){{
+        var curLink=stageLinks[stageIndex>=0?stageIndex:0];
+        var targetSec=curLink&&curLink.hasAttribute('data-shot-seek')
+          ?parseFloat(curLink.getAttribute('data-shot-seek')||'0')||0
+          :0;
+        setStageMode('video');
+        lastVideoTime=Math.max(0,targetSec-0.45);
+        try{{accVideo.currentTime=Math.max(0,targetSec-0.45);}}catch(err){{}}
+        syncSubtitleAt(accVideo.currentTime||0);
+        var p=accVideo.play();
+        if(p&&p.catch) p.catch(function(){{}});
+      }});
+      rateBtns.forEach(function(btn){{
+        btn.addEventListener('click',function(){{
+          var r=parseFloat(btn.getAttribute('data-vw-rate')||'1')||1;
+          accVideo.playbackRate=r;
+          rateBtns.forEach(function(b){{b.classList.toggle('active',b===btn);}});
+        }});
+      }});
+      chapterBtns.forEach(function(btn){{
+        btn.addEventListener('click',function(){{
+          setStageMode('video');
+          var sec=parseFloat(btn.getAttribute('data-vw-seek')||'0')||0;
+          lastVideoTime=sec;
+          try{{accVideo.currentTime=sec;}}catch(err){{}}
+          checkSceneSwitchOnSeek(sec);
+          syncSubtitleAt(sec);
+          var p=accVideo.play();
+          if(p&&p.catch) p.catch(function(){{}});
+          chapterBtns.forEach(function(b){{b.classList.toggle('is-active',b===btn);}});
+        }});
+      }});
+      accVideo.addEventListener('timeupdate',function(){{
+        var t=accVideo.currentTime||0;
+        if(sceneSwitches.length&&t>=lastVideoTime&&t-lastVideoTime<1.8){{
+          for(var sIdx=0;sIdx<sceneSwitches.length;sIdx+=1){{
+            var sw=sceneSwitches[sIdx];
+            var stSec=sw.timeSec||0;
+            if(lastVideoTime<stSec&&t>=stSec){{flashSceneToast(sw);break;}}
+          }}
+        }}
+        lastVideoTime=t;
+        syncSubtitleAt(t);
+        if(!chapterBtns.length) return;
+        var activeIdx=0;
+        for(var i=0;i<chapterBtns.length;i+=1){{
+          var st=parseFloat(chapterBtns[i].getAttribute('data-vw-seek')||'0')||0;
+          if(t+0.15>=st) activeIdx=i;
+        }}
+        chapterBtns.forEach(function(b,idx){{b.classList.toggle('is-active',idx===activeIdx);}});
+        var activeShot=chapterBtns[activeIdx]&&chapterBtns[activeIdx].getAttribute('data-vw-shot');
+        if(activeShot) syncRightRailForShot(activeShot);
+      }});
+      accVideo.addEventListener('seeked',function(){{
+        syncSubtitleAt(accVideo.currentTime||0);
+      }});
+      syncSubtitleAt(0);
+      function syncPinnedGeometry(){{
+        if(!mainEl) return;
+        var mr=mainEl.getBoundingClientRect();
+        if(window.innerWidth>980){{
+          videoShell.style.setProperty('--vw-pin-left',Math.max(0,Math.round(mr.left+28))+'px');
+          videoShell.style.setProperty('--vw-pin-width',Math.max(320,Math.round(mr.width-50))+'px');
+        }}else{{
+          videoShell.style.removeProperty('--vw-pin-left');
+          videoShell.style.removeProperty('--vw-pin-width');
+        }}
+      }}
+      function syncVideoPin(){{
+        var rect=videoSlot.getBoundingClientRect();
+        if(!videoShell.classList.contains('is-pinned')&&rect.height>0&&stageMode==='video'){{
+          videoSlot.style.minHeight=Math.round(rect.height)+'px';
+        }}
+        var shouldPin=pinEnabled&&window.innerWidth>980&&stageMode==='video'&&rect.bottom<=160;
+        videoShell.classList.toggle('is-pinned',shouldPin);
+        videoShell.classList.toggle('is-collapsed',shouldPin&&pinCollapsed);
+        document.body.classList.toggle('video-is-pinned',shouldPin);
+        document.body.classList.toggle('video-is-collapsed',shouldPin&&pinCollapsed);
+        if(shouldPin) syncPinnedGeometry();
+        else videoSlot.style.minHeight='';
+      }}
+      syncVideoPinFn=syncVideoPin;
+      window.__revealAndSeekVideo=function(sec){{
+        setStageMode('video');
+        if(pinCollapsed){{
+          pinCollapsed=false;
+          if(collapseBtn) collapseBtn.textContent='收起';
+        }}
+        syncVideoPin();
+        if(!pinEnabled||window.innerWidth<=980){{
+          var vr=viewer.getBoundingClientRect();
+          if(vr.bottom<=80||vr.top>=window.innerHeight-80) viewer.scrollIntoView({{block:'start',behavior:'smooth'}});
+        }}
+        lastVideoTime=sec;
+        try{{accVideo.currentTime=sec;}}catch(e){{}}
+        checkSceneSwitchOnSeek(sec);
+        syncSubtitleAt(sec);
+        var p=accVideo.play();
+        if(p&&p.catch) p.catch(function(){{}});
+      }};
+      if(pinBtn) pinBtn.addEventListener('click',function(){{
+        pinEnabled=!pinEnabled;
+        pinCollapsed=false;
+        pinBtn.classList.toggle('active',pinEnabled);
+        pinBtn.setAttribute('aria-pressed',pinEnabled?'true':'false');
+        pinBtn.textContent=pinEnabled?'常驻：开':'常驻：关';
+        syncVideoPin();
+      }});
+      if(collapseBtn) collapseBtn.addEventListener('click',function(){{
+        pinCollapsed=!pinCollapsed;
+        collapseBtn.textContent=pinCollapsed?'展开':'收起';
+        syncVideoPin();
+      }});
+      if(topBtn) topBtn.addEventListener('click',function(){{
+        window.scrollTo({{top:0,behavior:'smooth'}});
+      }});
+      window.addEventListener('scroll',syncVideoPin,{{passive:true}});
+      window.addEventListener('resize',function(){{if(videoShell.classList.contains('is-pinned')) syncPinnedGeometry();}},{{passive:true}});
+      syncVideoPin();
+    }}
   }}
   // 证据大图：正文图版点击即放大，禁用 JS 时「放大查看」退化为直接打开原图链接。
   var lightbox=document.getElementById('evidence-lightbox');
@@ -3478,13 +4327,13 @@ def build_interactive_html(
     lightbox.setAttribute('aria-hidden','false');
     document.body.style.overflow='hidden';
     var close=lightbox.querySelector('[data-lb-next]');
-    if(close&&close.focus) close.focus();
+    if(close&&close.focus) try{{close.focus({{preventScroll:true}});}}catch(e){{close.focus();}}
   }}
   function closeLightbox(){{
     lightbox.hidden=true;
     lightbox.setAttribute('aria-hidden','true');
     document.body.style.overflow='';
-    if(lastFocus&&lastFocus.focus) lastFocus.focus();
+    if(lastFocus&&lastFocus.focus) try{{lastFocus.focus({{preventScroll:true}});}}catch(e){{lastFocus.focus();}}
   }}
   function stepLightbox(delta){{
     if(!plates.length) return;
@@ -3506,9 +4355,10 @@ def build_interactive_html(
   if(nextBtn) nextBtn.addEventListener('click',function(){{stepLightbox(1);}});
   document.addEventListener('keydown',function(ev){{
     if(lightbox.hidden){{
-      if(/^(INPUT|TEXTAREA|SELECT)$/.test(ev.target.tagName||'')||ev.altKey||ev.ctrlKey||ev.metaKey) return;
-      if(ev.key==='ArrowLeft') showStage(stageIndex-1,true);
-      else if(ev.key==='ArrowRight') showStage(stageIndex+1,true);
+      if(/^(INPUT|TEXTAREA|SELECT|VIDEO)$/.test(ev.target.tagName||'')||ev.altKey||ev.ctrlKey||ev.metaKey) return;
+      if(viewer&&viewer.classList.contains('has-video')&&stageMode!=='image') return;
+      if(ev.key==='ArrowLeft'){{setStageMode('image');showStage(stageIndex-1,true);}}
+      else if(ev.key==='ArrowRight'){{setStageMode('image');showStage(stageIndex+1,true);}}
       return;
     }}
     if(ev.key==='Escape'){{ev.preventDefault();closeLightbox();}}
@@ -3521,8 +4371,10 @@ def build_interactive_html(
   function syncReadingState(){{
     if(toTop) toTop.classList.toggle('is-on',window.scrollY>560);
     var current='';
-    document.querySelectorAll('#reportBody h2').forEach(function(node){{
-      if(node.getBoundingClientRect().top<=140&&node.id) current=node.id;
+    var readOffset=(document.body.classList.contains('video-is-pinned')&&!document.body.classList.contains('video-is-collapsed'))?188:160;
+    document.querySelectorAll('#acceptance-main-stage,#design-acceptance-ledger,[id^="dc-way-card-"]:not([hidden]),#reportBody h2').forEach(function(node){{
+      if(node.offsetParent===null) return;
+      if(node.getBoundingClientRect().top<=readOffset&&node.id) current=node.id;
     }});
     navLinks.forEach(function(link){{
       var href=link.getAttribute('href')||'';
@@ -3532,6 +4384,7 @@ def build_interactive_html(
   if(toTop) toTop.addEventListener('click',function(){{window.scrollTo({{top:0,behavior:'smooth'}});}});
   window.addEventListener('scroll',syncReadingState,{{passive:true}});
   syncReadingState();
+{ledger_js}
   if(location.hash){{setTimeout(function(){{jumpToTarget(location.hash);}},50);}}
 }})();
 </script>
@@ -3562,8 +4415,9 @@ CDS_VIDEO_CAP = 5 * 1024 * 1024  # 为 Base64 编码及标准 HTML 正文留出�
 
 def read_video_attachment(path):
     path = Path(path)
-    if path.suffix.lower() != ".mp4":
-        raise ValueError("录屏应为 MP4，可用 /video-check 转换。")
+    suffix = path.suffix.lower()
+    if suffix not in {".mp4", ".webm"}:
+        raise ValueError("录屏应为 MP4（或 WebM），请通过统一视觉验收 prepare_video.py 转码。")
     if is_inside_repo(path):
         raise ValueError("录屏路径必须位于 Git 仓库外。")
     if not path.is_file():
@@ -3572,9 +4426,200 @@ def read_video_attachment(path):
         data = f.read(CDS_VIDEO_CAP + 1)
     if len(data) > CDS_VIDEO_CAP:
         raise ValueError("录屏超过 5 MiB，请缩短保留区间或压缩后重试。")
+    if suffix == ".webm":
+        if len(data) < 4 or data[:4] != b"\x1a\x45\xdf\xa3":
+            raise ValueError("录屏不是可识别的 WebM 文件。")
+        return "data:video/webm;base64," + base64.b64encode(data).decode("ascii")
     if len(data) < 16 or data[4:8] != b"ftyp":
         raise ValueError("录屏不是可识别的 MP4 文件。")
     return "data:video/mp4;base64," + base64.b64encode(data).decode("ascii")
+
+
+def resolve_visual_video_bundle(a, manifest_path, execution_mode, fmt):
+    """统一视觉验收视频自动装配与环境能力优雅降级。
+
+    返回 (video_src, video_note, video_chapters, video_fallback_note)：
+    - 显式传 --no-video 时：不嵌入视频，给出简短降级说明。
+    - 显式传 --video 时：支持 .mp4 直读，或对 .webm 自动调用 prepare_video.py 去静止转码；
+      若当前机器无 ffmpeg，对 <=5MiB 的 .webm 自动降级直嵌 WebM，超大则优雅降级并保留说明。
+    - 未传 --video 时：自动探测 manifest 同目录下的 video-status.json / walkthrough.mp4 / walkthrough.webm；
+      未检出录屏时也不阻断报告生成，仅返回一行轻量降级提示。
+    """
+    explicit_note = (getattr(a, "video_note", "") or "").strip()
+    explicit_fallback = (getattr(a, "video_fallback_note", "") or "").strip()
+    if fmt != "html":
+        if getattr(a, "video", None):
+            raise ValueError("--video 适用于 HTML 格式报告")
+        return "", explicit_note, [], ""
+    if getattr(a, "no_video", False):
+        return "", "", [], explicit_fallback or "本次运行已关闭实走视频，当前展示关键帧截图视图"
+
+    def _load_meta_for(video_file: Path):
+        meta_file = video_file.with_suffix(".meta.json")
+        if meta_file.is_file():
+            try:
+                return json.loads(meta_file.read_text(encoding="utf-8"))
+            except Exception:
+                return None
+        return None
+
+    def _note_from_meta(meta_obj):
+        if explicit_note:
+            return explicit_note
+        if not isinstance(meta_obj, dict):
+            return ""
+        raw_d = meta_obj.get("rawDurationSec")
+        comp_d = meta_obj.get("compactDurationSec")
+        max_s = meta_obj.get("maxStaticRunSec")
+        cuts = meta_obj.get("trimmedStaticCount", 0)
+        if raw_d and comp_d is not None:
+            cut_part = f" · 跳过 {cuts} 段空白等待" if cuts else ""
+            return f"{raw_d}s 自动精简至 {comp_d}s{cut_part}"
+        return ""
+
+    def _try_transcode_webm(webm_file: Path):
+        try:
+            import prepare_video as _pv
+        except Exception:
+            _scripts_dir = str(Path(__file__).resolve().parent)
+            if _scripts_dir not in sys.path:
+                sys.path.insert(0, _scripts_dir)
+            import prepare_video as _pv
+        caps = _pv.detect_video_capabilities()
+        if not caps.get("available"):
+            return None, None, caps.get("reason") or "当前环境未安装 ffmpeg，已自动降级为关键帧截图视图"
+        timeline_file = webm_file.parent / "video-timeline.json"
+        preserve_ranges = []
+        chapters = []
+        scene_switches = []
+        subtitles = []
+        if timeline_file.is_file():
+            try:
+                tl = json.loads(timeline_file.read_text(encoding="utf-8"))
+                preserve_ranges = [(float(x["startSec"]), float(x["endSec"])) for x in (tl.get("preserveRanges") or [])]
+                chapters = list(tl.get("chapters") or [])
+                scene_switches = list(tl.get("sceneSwitches") or [])
+                subtitles = list(tl.get("subtitles") or [])
+            except Exception:
+                pass
+        mp4_target = webm_file.with_suffix(".mp4")
+        try:
+            meta = _pv.compact_and_transcode(
+                [(webm_file, 0.0, _pv.probe_duration(webm_file, ffprobe_bin=caps["ffprobe"]))],
+                mp4_target,
+                auto_compact=True,
+                preserve_ranges=preserve_ranges,
+                chapters=chapters,
+                scene_switches=scene_switches,
+                subtitles=subtitles,
+                overwrite=True,
+            )
+            return mp4_target, meta, ""
+        except Exception as exc:
+            return None, None, f"实走录屏转码失败（{str(exc)[:120]}），已自动降级为关键帧截图视图"
+
+    explicit_video = getattr(a, "video", None)
+    if explicit_video:
+        if execution_mode != "cds" and not getattr(a, "local_diagnostic", False):
+            raise ValueError("--video 适用于 CDS HTML 报告")
+        vpath = Path(explicit_video)
+        if vpath.suffix.lower() == ".webm" and vpath.is_file():
+            mp4_out, meta, reason = _try_transcode_webm(vpath)
+            if mp4_out and mp4_out.is_file() and mp4_out.stat().st_size <= CDS_VIDEO_CAP:
+                try:
+                    src = read_video_attachment(mp4_out)
+                    return src, _note_from_meta(meta), (meta or {}).get("chapters") or [], ""
+                except ValueError:
+                    pass
+            if vpath.stat().st_size <= CDS_VIDEO_CAP:
+                return read_video_attachment(vpath), explicit_note or reason, [], ""
+            return "", "", [], explicit_fallback or reason or "实走录屏体积超过 5 MiB 上限，已自动降级为关键帧截图视图"
+        src = read_video_attachment(vpath)
+        meta = _load_meta_for(vpath)
+        return src, _note_from_meta(meta), (meta or {}).get("chapters") or [], ""
+
+    if explicit_note:
+        raise ValueError("--video-note 需要与 --video 一起传入")
+
+    # 自动探测 manifest 所在目录的统一视觉验收录屏产物
+    mdir = Path(manifest_path).resolve().parent
+    status_file = mdir / "video-status.json"
+    status_obj = {}
+    if status_file.is_file():
+        try:
+            status_obj = json.loads(status_file.read_text(encoding="utf-8"))
+        except Exception:
+            status_obj = {}
+
+    candidate_mp4 = Path(status_obj["videoPath"]) if status_obj.get("videoPath") else (mdir / "walkthrough.mp4")
+    if candidate_mp4.is_file() and not is_inside_repo(candidate_mp4) and candidate_mp4.stat().st_size <= CDS_VIDEO_CAP:
+        try:
+            src = read_video_attachment(candidate_mp4)
+            meta = status_obj.get("meta") or _load_meta_for(candidate_mp4)
+            return src, _note_from_meta(meta), (meta or {}).get("chapters") or [], ""
+        except ValueError:
+            pass
+
+    candidate_webm = Path(status_obj["rawPath"]) if status_obj.get("rawPath") else (mdir / "walkthrough.webm")
+    if candidate_webm.is_file() and not is_inside_repo(candidate_webm):
+        mp4_out, meta, reason = _try_transcode_webm(candidate_webm)
+        if mp4_out and mp4_out.is_file() and mp4_out.stat().st_size <= CDS_VIDEO_CAP:
+            try:
+                src = read_video_attachment(mp4_out)
+                return src, _note_from_meta(meta), (meta or {}).get("chapters") or [], ""
+            except ValueError:
+                pass
+        if candidate_webm.stat().st_size <= CDS_VIDEO_CAP:
+            try:
+                src = read_video_attachment(candidate_webm)
+                return src, reason or "原始实走录屏（当前环境未安装转码器，直接内嵌 WebM）", [], ""
+            except ValueError:
+                pass
+        if reason:
+            return "", "", [], explicit_fallback or reason
+
+    fallback_reason = (
+        explicit_fallback
+        or str(status_obj.get("reason") or "").strip()
+        or "当前运行环境未生成实走录屏，已自动降级为关键帧截图视图"
+    )
+    return "", "", [], fallback_reason
+
+
+def _resolve_video_meta_field(a, manifest_path, field_name):
+    if getattr(a, "no_video", False):
+        return []
+    candidates = []
+    if getattr(a, "video", None):
+        candidates.append(Path(a.video).with_suffix(".meta.json"))
+    mdir = Path(manifest_path).resolve().parent
+    candidates.append(mdir / "walkthrough.meta.json")
+    for meta_file in candidates:
+        if meta_file.is_file():
+            try:
+                meta = json.loads(meta_file.read_text(encoding="utf-8"))
+                if isinstance(meta, dict) and isinstance(meta.get(field_name), list):
+                    return meta[field_name]
+            except Exception:
+                pass
+    status_file = mdir / "video-status.json"
+    if status_file.is_file():
+        try:
+            st = json.loads(status_file.read_text(encoding="utf-8"))
+            meta = st.get("meta")
+            if isinstance(meta, dict) and isinstance(meta.get(field_name), list):
+                return meta[field_name]
+        except Exception:
+            pass
+    return []
+
+
+def resolve_visual_scene_switches(a, manifest_path):
+    return _resolve_video_meta_field(a, manifest_path, "sceneSwitches")
+
+
+def resolve_visual_subtitles(a, manifest_path):
+    return _resolve_video_meta_field(a, manifest_path, "subtitles")
 
 
 def _cds_base():
@@ -3653,7 +4698,40 @@ def _resolve_folder_path(cfg, a):
     return (a.module or "").strip()
 
 
-def run_cds(cfg, a, title, report_id, body, manifest, now, tags=None, video_src=""):
+def _cds_task_runner(cds_cli="", env=None):
+    def _run(cli_args):
+        return _design_bridge.run_cds_cli_json(cli_args, cds_cli=cds_cli, env=env)
+    return _run
+
+
+def _safe_release_lease(runner, design_ctx):
+    if not design_ctx or not design_ctx.get("leaseClaimed"):
+        return
+    try:
+        runner(["acceptance", "release", design_ctx["taskId"]])
+    except Exception:
+        pass
+
+
+def run_cds(
+    cfg,
+    a,
+    title,
+    report_id,
+    body,
+    manifest,
+    now,
+    tags=None,
+    video_src="",
+    video_note="",
+    video_chapters=None,
+    video_fallback_note="",
+    video_scene_switches=None,
+    video_subtitles=None,
+    design_ctx=None,
+    cds_runner=None,
+    observations=None,
+):
     """职责分离主路：把验收报告和独立截图资产入库到 CDS 验收中心。
     报告永远按项目归类；MAP 等系统通过知识库开放协议（peer-sync）从 CDS 拉取展示。"""
     project_id = _cds_resolve_project(cfg)
@@ -3662,12 +4740,39 @@ def run_cds(cfg, a, title, report_id, body, manifest, now, tags=None, video_src=
     # 截图先入 CDS 内容寻址资产库；正文只保留不可变 HTTPS 地址。
     # 这样截图数量由证据需要决定，不再占用 10MB 文本正文额度。
     evid_parts, img_md, figure_srcs = [], {}, {}
+    asset_urls = {}
     for m in manifest:
         uri, asset = _cds_upload_asset(m["path"])
         evid_parts.append(_with_figure_anchor(m["name"], f"**{m['caption']}**\n\n![{m['caption']}]({uri})"))
         img_md[m["name"]] = f"![{m['caption']}]({uri})"
         figure_srcs[_figure_anchor(_figure_key(m["name"]))] = uri
+        if m.get("name"):
+            asset_urls[m["name"]] = uri
+        if m.get("path"):
+            asset_urls[m["path"]] = uri
         print(f"  上传截图 {m['name']} ({asset.get('sizeBytes', os.path.getsize(m['path']))}B) -> {asset.get('name', uri)}")
+
+    backfill_summary = None
+    if design_ctx and not getattr(a, "skip_design_backfill", False):
+        if cds_runner is None:
+            cds_runner = _cds_task_runner(getattr(a, "cds_cli", ""))
+        backfill_summary = _design_bridge.backfill_task_results(
+            cds_runner,
+            design_ctx["task"],
+            manifest,
+            asset_urls,
+            extra_observations=observations,
+        )
+        print(
+            f"  设计验收回填 {design_ctx['taskId']}：提交 {len(backfill_summary['submitted'])} 项，"
+            f"程序托管跳过 {len(backfill_summary['skippedProgram'])} 项，"
+            f"已锁定跳过 {len(backfill_summary['skippedLocked'])} 项，"
+            f"未匹配检查项 {len(backfill_summary['unmatchedCases'])} 项"
+        )
+        if backfill_summary["errors"]:
+            err_lines = "; ".join(f"{e['caseId']}({e['code']}): {e['message']}" for e in backfill_summary["errors"][:5])
+            raise RuntimeError(f"设计验收逐项回填失败：{err_lines}")
+
     meta = build_meta(report_id, now, "cds", a, "")
     content_md = assemble(title, body, "\n\n".join(evid_parts), meta, img_md)
     fmt = report_format(cfg, "cds")
@@ -3680,7 +4785,11 @@ def run_cds(cfg, a, title, report_id, body, manifest, now, tags=None, video_src=
         figure_srcs=figure_srcs,
         report_version=a.report_version,
         video_src=video_src,
-        video_note=getattr(a, "video_note", ""),
+        video_note=video_note or getattr(a, "video_note", ""),
+        video_chapters=video_chapters,
+        video_fallback_note=video_fallback_note,
+        video_scene_switches=video_scene_switches,
+        video_subtitles=video_subtitles,
     ) if fmt == "html" else content_md
     size = len(content.encode("utf-8"))
     if size > CDS_REPORT_CAP:
@@ -3699,6 +4808,10 @@ def run_cds(cfg, a, title, report_id, body, manifest, now, tags=None, video_src=
         payload["branch"] = a.branch.strip()
     if (a.commit or "").strip():
         payload["commitSha"] = a.commit.strip()
+    elif design_ctx and design_ctx.get("commit"):
+        payload["commitSha"] = design_ctx["commit"]
+    if design_ctx and design_ctx.get("taskId") and not getattr(a, "skip_design_bind", False):
+        payload["sourceId"] = design_ctx["taskId"]
     pr = getattr(a, "pr", None)
     if pr:
         payload["prNumber"] = pr
@@ -3707,6 +4820,24 @@ def run_cds(cfg, a, title, report_id, body, manifest, now, tags=None, video_src=
     if not rep or not rep.get("id"):
         raise RuntimeError(f"CDS 入库失败：{json.dumps(resp, ensure_ascii=False)[:300]}")
     rid = rep["id"]
+
+    bind_summary = None
+    if design_ctx and not getattr(a, "skip_design_bind", False) and not getattr(a, "defer_bind", False):
+        if cds_runner is None:
+            cds_runner = _cds_task_runner(getattr(a, "cds_cli", ""))
+        bind_summary = _design_bridge.finalize_and_bind_task(
+            cds_runner,
+            design_ctx["taskId"],
+            rid,
+            has_lease=bool(design_ctx.get("leaseClaimed")),
+        )
+        design_ctx["leaseClaimed"] = False
+    elif design_ctx and getattr(a, "skip_design_bind", False) and not getattr(a, "defer_bind", False) and design_ctx.get("leaseClaimed"):
+        if cds_runner is None:
+            cds_runner = _cds_task_runner(getattr(a, "cds_cli", ""))
+        _safe_release_lease(cds_runner, design_ctx)
+        design_ctx["leaseClaimed"] = False
+
     base = _cds_base()
     # 深链必须用 CDS 返回的**规范 id**：config 给的可能是项目 slug(如 prd-agent)，POST 时 CDS
     # 会把 slug 规范成真实 projectId，但 Reports 页按存储的 projectId 过滤；深链若写回 slug，
@@ -3721,17 +4852,48 @@ def run_cds(cfg, a, title, report_id, body, manifest, now, tags=None, video_src=
         qs.append(f"folder={link_folder}")
     qs.append(f"report={rid}")
     deeplink = f"{base}/reports?" + "&".join(qs)
-    print(json.dumps({
+    summary_obj = {
         "mode": "cds", "title": title, "report_id": report_id, "cdsReportId": rid,
         "projectId": project_id, "folderId": link_folder, "folderPath": folder_path or None,
         "format": fmt, "verdict": a.verdict, "deeplink": deeplink,
-    }, ensure_ascii=False))
+    }
+    if design_ctx:
+        summary_obj["taskId"] = design_ctx.get("taskId")
+        summary_obj["designId"] = design_ctx.get("designId") or None
+        summary_obj["runId"] = design_ctx.get("runId") or None
+        summary_obj["designCommit"] = design_ctx.get("commit") or None
+    if backfill_summary is not None:
+        summary_obj["designBackfill"] = backfill_summary
+    if bind_summary is not None:
+        summary_obj["designBind"] = bind_summary
+    elif design_ctx and getattr(a, "defer_bind", False):
+        summary_obj["designBind"] = {"status": "deferred-until-verify-open", "taskId": design_ctx.get("taskId"), "reportId": rid}
+    print(json.dumps(summary_obj, ensure_ascii=False))
     print("\n===== 验收归档完成 · CDS 验收中心 =====")
     print("直达深链（CDS 登录态可达，按项目+文件夹归类）：" + deeplink)
+    if bind_summary is not None:
+        print(f"设计验收关联：task={bind_summary['taskId']} -> report={bind_summary['reportId']} (lease={bind_summary['leaseAction']})")
+    elif design_ctx and getattr(a, "defer_bind", False):
+        print(f"设计验收待绑定：请运行 verify-open.mjs --task-id {design_ctx['taskId']} 完成线上开页核验并自动绑定 {rid}")
     print("说明：报告已入 CDS（验收能力的唯一归属）；MAP 等系统通过知识库开放协议从 CDS 拉取展示，无需另建验收知识库。")
 
 
-def run_local(cfg, a, title, report_id, body, manifest, now, tags=None):
+def run_local(
+    cfg,
+    a,
+    title,
+    report_id,
+    body,
+    manifest,
+    now,
+    tags=None,
+    video_src="",
+    video_note="",
+    video_chapters=None,
+    video_fallback_note="",
+    video_scene_switches=None,
+    video_subtitles=None,
+):
     out_dir = cfg["report"].get("localOutDir") or LOCAL_DEFAULT_OUT_DIR
     os.makedirs(out_dir, exist_ok=True)
     shot_dir = os.path.join(out_dir, report_id)
@@ -3756,6 +4918,12 @@ def run_local(cfg, a, title, report_id, body, manifest, now, tags=None):
         flavor=_report_flavor(a, body),
         figure_srcs=figure_srcs,
         report_version=a.report_version,
+        video_src=video_src,
+        video_note=video_note,
+        video_chapters=video_chapters,
+        video_fallback_note=video_fallback_note,
+        video_scene_switches=video_scene_switches,
+        video_subtitles=video_subtitles,
     ) if fmt == "html" else content_md
     ext = "html" if fmt == "html" else "md"
     report_path = os.path.join(out_dir, f"{report_id}.{ext}")
@@ -4652,7 +5820,7 @@ def main():
     ap.add_argument("--title-focus", default="", help="标题重点对象；缺省使用 --feature 或 --target")
     ap.add_argument(
         "--report-date",
-        default="",
+        default=None,
         type=_validate_report_date,
         help="标题目标日期，格式 YYYY-MM-DD；缺省从 --target 提取或使用当天",
     )
@@ -4664,8 +5832,10 @@ def main():
     ap.add_argument("--tier", default="L1")
     ap.add_argument("--report-md", required=True, help="正文 md（速览卡+九段，{{EVIDENCE}} 占位）")
     ap.add_argument("--manifest", required=True, help="截图清单 json：[{name,caption,path}]")
-    ap.add_argument("--video", help="向 CDS HTML 报告附上操作录屏（MP4，最多 5 MiB）")
-    ap.add_argument("--video-note", default="", help="录屏范围和剪掉的等待区间说明")
+    ap.add_argument("--video", help="向 HTML 报告附上实走录屏（MP4/WebM，最多 5 MiB；缺省自动探测 manifest 同目录录屏）")
+    ap.add_argument("--video-note", default="", help="录屏范围和去静止精简说明")
+    ap.add_argument("--no-video", action="store_true", help="显式跳过实走录屏嵌入并展示关键帧降级说明")
+    ap.add_argument("--video-fallback-note", default="", help="无录屏或环境不支持转码时的轻量降级提示语")
     ap.add_argument("--branch", default="")
     ap.add_argument("--commit", default="")
     ap.add_argument("--pr", type=int, default=None, help="关联 PR 编号（E1 部署上下文，便于 E4 回写）")
@@ -4680,9 +5850,23 @@ def main():
         action="store_true",
         help="显式生成仓库外本地诊断草稿；要求 report.mode=local，产物不得交付或标记验收完成",
     )
+    ap.add_argument("--task-id", default="", help="绑定 CDS 设计验收结构化任务 AcceptanceTask ID")
+    ap.add_argument("--design", default="", help="绑定 CDS 设计稿编号 (DSN-*)，配合 --run 自动解析 taskId")
+    ap.add_argument("--run", default="", help="设计验收轮次编号 (RUN-*)，与 --design 一起使用")
+    ap.add_argument("--cds-cli", default="", help="cdscli.py 路径（缺省按仓库相对路径自动定位）")
+    ap.add_argument("--design-agent", default="create-visual-test-to-kb", help="领取设计验收任务租约的智能体名称")
+    ap.add_argument("--observations", default="", help="可选：按 caseId/assertionId 提供实测 text/value 的 JSON 文件")
+    ap.add_argument("--skip-design-backfill", action="store_true", help="跳过逐项 acceptance result 回填（仅绑定报告）")
+    ap.add_argument("--skip-design-bind", action="store_true", help="跳过报告绑定到任务（仅回填与建报告）")
+    ap.add_argument("--defer-bind", action="store_true", help="将 bind-report 推迟到 verify-open.mjs 线上核验通过后执行")
     a = ap.parse_args()
+    a.report_date = a.report_date or ""
 
-    cfg = json.load(open(a.config))
+    if a.run and not (a.design or a.task_id):
+        ap.error("--run 需要与 --design 一起传入")
+
+    with open(a.config, encoding="utf-8") as _cfg_fp:
+        cfg = json.load(_cfg_fp)
     # 验收完成态只有 CDS 在线报告。local / doc-store 不能通过正式归档入口，
     # 否则调用方可能把本地草稿或旧知识库条目误记为已完成验收。
     mode = cfg.get("report", {}).get("mode", "cds")
@@ -4690,16 +5874,17 @@ def main():
         execution_mode = resolve_report_execution_mode(mode, a.local_diagnostic)
     except ValueError as error:
         raise SystemExit(str(error)) from error
-    video_src = ""
-    if a.video:
-        if execution_mode != "cds" or report_format(cfg, "cds") != "html":
-            ap.error("--video 适用于 CDS HTML 报告")
-        try:
-            video_src = read_video_attachment(a.video)
-        except (OSError, ValueError) as error:
-            ap.error(str(error))
-    elif a.video_note:
-        ap.error("--video-note 需要与 --video 一起传入")
+    if (a.task_id or a.design) and execution_mode != "cds":
+        raise SystemExit("[归档拒绝] --task-id / --design 设计验收绑定只支持 report.mode=cds。")
+    active_fmt = report_format(cfg, "local" if execution_mode == "local" else "cds")
+    try:
+        video_src, resolved_video_note, video_chapters, video_fallback_note = resolve_visual_video_bundle(
+            a, a.manifest, execution_mode, active_fmt
+        )
+        video_scene_switches = resolve_visual_scene_switches(a, a.manifest)
+        video_subtitles = resolve_visual_subtitles(a, a.manifest)
+    except (OSError, ValueError) as error:
+        ap.error(str(error))
     now = datetime.datetime.now().astimezone()
     dt = now.strftime(cfg["report"].get("datetimeFormat", "%Y-%m-%d %H:%M:%S %Z%z"))
     verdict_cn = {"pass": "通过", "conditional": "原则性通过", "fail": "不通过"}.get(a.verdict, a.verdict)
@@ -4708,7 +5893,8 @@ def main():
     # 项目由 projectId、状态由 verdict、操作方式与档位由 metadata/tags 表达，不再挤占标题。
     tags = [t for t in [verdict_cn, a.report_kind, a.type, a.tier] if (t or "").strip()]
     report_id = f"acc-{cfg['project']}-{now.strftime('%Y%m%d%H%M')}-{slugify(a.target)}"
-    manifest = json.load(open(a.manifest))
+    with open(a.manifest, encoding="utf-8") as _mani_fp:
+        manifest = json.load(_mani_fp)
 
     # 准入校验：不达标直接拒收，不写库（--force 越权但告警）
     errs = validate_inputs(a, body, manifest, cfg)
@@ -4722,15 +5908,74 @@ def main():
 
     preview = (cfg.get("previewUrlOverride") or "").strip()
 
+    design_ctx = None
+    cds_runner = None
+    observations = None
+    if getattr(a, "observations", ""):
+        observations = json.load(open(a.observations, encoding="utf-8"))
+
     try:
         if execution_mode == "local":
-            run_local(cfg, a, title, report_id, body, manifest, now, tags)
+            run_local(
+                cfg,
+                a,
+                title,
+                report_id,
+                body,
+                manifest,
+                now,
+                tags,
+                video_src=video_src,
+                video_note=resolved_video_note,
+                video_chapters=video_chapters,
+                video_fallback_note=video_fallback_note,
+                video_scene_switches=video_scene_switches,
+                video_subtitles=video_subtitles,
+            )
             return
-        run_cds(cfg, a, title, report_id, body, manifest, now, tags, video_src=video_src)
+        if a.task_id or a.design:
+            cds_runner = _cds_task_runner(a.cds_cli)
+            need_lease = not (a.skip_design_backfill and (a.skip_design_bind or a.defer_bind))
+            design_ctx = _design_bridge.resolve_task_context(
+                cds_runner,
+                task_id=a.task_id,
+                design_id=a.design,
+                run_id=a.run,
+                expected_commit=(a.commit or "").strip(),
+                agent=a.design_agent,
+                claim=need_lease,
+            )
+            if not (a.commit or "").strip() and design_ctx.get("commit"):
+                a.commit = design_ctx["commit"]
+            existing_report = (design_ctx.get("task") or {}).get("report")
+            if existing_report and existing_report.get("id") and not a.skip_design_bind:
+                raise RuntimeError(
+                    f"设计验收任务 {design_ctx['taskId']} 已绑定不可变报告 {existing_report['id']}，不能重复绑定。"
+                )
+        run_cds(
+            cfg,
+            a,
+            title,
+            report_id,
+            body,
+            manifest,
+            now,
+            tags,
+            video_src=video_src,
+            video_note=resolved_video_note,
+            video_chapters=video_chapters,
+            video_fallback_note=video_fallback_note,
+            video_scene_switches=video_scene_switches,
+            video_subtitles=video_subtitles,
+            design_ctx=design_ctx,
+            cds_runner=cds_runner,
+            observations=observations,
+        )
     except Exception as e:
+        _safe_release_lease(cds_runner, design_ctx)
         import sys as _sys
         print("\n[归档失败] 写库未完成（常见原因：预览环境 524 / 容器重启 / API 不可达）。")
-        print("  原因：" + str(e)[:200])
+        print("  原因：" + str(e)[:300])
         print("  报告正文与截图已就绪；待预览环境稳定后用同样命令重跑即可（生成新 report_id）。")
         _sys.exit(3)
 

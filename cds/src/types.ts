@@ -1368,6 +1368,15 @@ export interface ServiceRuntimeRef {
 }
 
 export interface ServiceState {
+  /** Bound to a single container. Persist before starting, so a controller restart
+   * must observe the outcome before it can spend another attempt. */
+  previewRecovery?: {
+    containerId: string;
+    phase: 'starting' | 'backoff' | 'failed' | 'observing';
+    attempts: number;
+    changedAt: number;
+    nextAt: number;
+  };
   runtimeKind?: 'static';
   staticWeb?: StaticWebRuntime;
   profileId: string;

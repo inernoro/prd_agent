@@ -1,20 +1,34 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import menuIntents from '../../../.claude/skills/cds/reference/menu-intents.json';
-import { designBuildPrompt, lifecycle, SkillGuide } from '../../web/src/pages/design-workspace/SkillGuide';
+import {
+  designBuildPrompt,
+  DesignDemoOnboardingTutorial,
+  lifecycle,
+  SkillGuide,
+} from '../../web/src/pages/design-workspace/SkillGuide';
+import { isBoardOwnedByActor, isBoardVisibleInActorList } from '../../src/shared/design-board';
 
-describe('设计页技能指南', () => {
-  it('使用同一技能路由表的六个开发环节', () => {
+describe('设计页技能指南与新人全链路教程', () => {
+  it('使用同一技能路由表的六个开发环节，并包含免提画板的 Demo 路由说法', () => {
     const examples = new Set(menuIntents.menus.flatMap(menu => menu.intents.flatMap(intent => intent.say)));
+    expect(examples.has('设计一个 xx 的 Demo')).toBe(true);
+    expect(examples.has('做一个 xx 的原型')).toBe(true);
     expect(lifecycle.map(step => step.stage)).toEqual(['规划', '设计', '实现', '验收', '发布', '监控']);
     for (const step of lifecycle) expect(examples.has(step.say.slice('/cds '.length))).toBe(true);
     expect(lifecycle.find(step => step.key === 'design')?.steps.join(' ')).toContain('G-01 至 G-14');
     expect(lifecycle.find(step => step.key === 'build')?.steps[0]).toBe('确认要实施的稿件版本');
-    const html = renderToStaticMarkup(createElement(SkillGuide, { projectId: 'fixture-project', onAccess() {} }));
+    const html = renderToStaticMarkup(
+      createElement(SkillGuide, { projectId: 'fixture-project', onAccess() {}, onOpenTutorial() {} }),
+    );
     expect(html.match(/<h5>/g)).toHaveLength(4);
     expect(html).toContain('aria-label="示例结果"');
     expect(html).toContain('接入 Agent');
+    expect(html).toContain('data-testid="skill-guide-open-tutorial-btn"');
+    expect(html).toContain('新人 Demo 教程');
   });
 
   it('交接指南使用获准的实现版本，验收和续版仍引用正在查看的版本', () => {
@@ -25,5 +39,44 @@ describe('设计页技能指南', () => {
     expect(html).toContain('/cds 跑 DSN-FIXTURE V7 的验收');
     expect(html).toContain('/cds 改 DSN-FIXTURE V7 的设计');
     expect(html.match(/data-action="copy-skill"/g)).toHaveLength(3);
+  });
+
+  it('新人三步全链路教程覆盖常规无提权接入、免提画板一句话出 Demo 与上传下载闭环，并显式声明 68rem 宽弹窗防挤压', () => {
+    const html = renderToStaticMarkup(
+      createElement(DesignDemoOnboardingTutorial, {
+        projectId: 'fixture-project',
+        open: true,
+        onClose() {},
+        onOpenNewBoard() {},
+      }),
+    );
+    expect(html).toContain('从接入 Agent 到一句话生成交互 Demo（无需提示「画板」）');
+    expect(html).toContain('target=existing&amp;project=fixture-project&amp;skills=cds%2Ccds-design%2Cpreview-url');
+    expect(html).not.toContain('mission=design-publish');
+    expect(html).toContain('1. 接入 Agent');
+    expect(html).toContain('2. 一句话出 Demo');
+    expect(html).toContain('3. 全屏审阅与上传下载');
+    expect(html).toContain('width:68rem');
+    expect(html).toContain('min(68rem, calc(100vw - 2.5rem))');
+  });
+
+  it('顶部主工具栏与画布顶栏不堆放显眼独立教程按钮，统一收敛到「用技能」与个人画板内联引导', () => {
+    const workspaceSrc = readFileSync(resolve(__dirname, '../../web/src/pages/DesignWorkspacePage.tsx'), 'utf8');
+    const canvasSrc = readFileSync(resolve(__dirname, '../../web/src/pages/design-workspace/DesignBoardCanvas.tsx'), 'utf8');
+    const librarySrc = readFileSync(resolve(__dirname, '../../web/src/pages/design-workspace/DesignLibrary.tsx'), 'utf8');
+    expect(workspaceSrc).not.toContain('open-demo-tutorial-btn');
+    expect(canvasSrc).not.toContain('board-open-tutorial-btn');
+    expect(librarySrc).toContain('personal-boards-guide-link');
+  });
+
+  it('同一成员批准的不同常规项目凭据可通过 ownerUserId 共享管理该成员名下的个人画板，且不向其他成员泄露', () => {
+    const personalBoard = {
+      author: { id: 'project-key:first-key', label: 'Agent A', kind: 'agent' as const },
+      ownerId: 'basic:admin',
+      visibility: 'personal' as const,
+    };
+    expect(isBoardOwnedByActor(personalBoard, 'project-key:second-key', 'basic:admin')).toBe(true);
+    expect(isBoardVisibleInActorList(personalBoard, { id: 'project-key:second-key', ownerUserId: 'basic:admin', kind: 'agent' })).toBe(true);
+    expect(isBoardVisibleInActorList(personalBoard, { id: 'project-key:other-key', ownerUserId: 'basic:other', kind: 'agent' })).toBe(false);
   });
 });

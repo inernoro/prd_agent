@@ -1,4 +1,7 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { once } from 'node:events';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { get } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -6,7 +9,7 @@ import { assertSeal, checkTopology, identityProjectProjection, IdentityQuorum, m
 import { StateService } from '../../src/services/state.js';
 import { projectKeyAllowsRequest } from '../../src/server.js';
 import type { Project } from '../../src/types.js';
-import { dashboardUrl, identityEndpoint, publishedRoutes, waitForIdentityDatabase } from '../../src/identity-main.js';
+import { createIdentityReplica, dashboardUrl, identityEndpoint, publishedRoutes, waitForIdentityDatabase } from '../../src/identity-main.js';
 import { Db, MongoClient, MongoNetworkError } from 'mongodb';
 
 it('rechecks the database after a connection failure but never retries an invalid enrollment', async () => {
@@ -33,6 +36,66 @@ const authority: Authority = {
 const enrolled = { _id: 'lab', origin, enabled: true, membership: membershipDigest(authority), signingKeyId: 'lab-key', stateDatabase: 'state' };
 
 describe('identity-only authority', () => {
+  // Boot the issuer only on its supported runtime. The route contract below
+  // also runs in the Node 20 control-plane test suite.
+  it.runIf(Number(process.versions.node.split('.')[0]) >= 22)('serves CLI standby discovery only for a current grant and only for its projects', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'cds-cli-discovery-'));
+    const client = new MongoClient('mongodb://127.0.0.1:27017');
+    const quorum = new IdentityQuorum('unused', 'auth', 'rs');
+    const hash = (value: string) => createHash('sha256').update(value).digest('hex');
+    const key = { id: 'agent', hash: hash('cdsp_p_test'), scope: 'rw', createdAt: new Date().toISOString(), revokedAt: '' };
+    const snapshot = () => StateService.identityView({
+      projects: [{ id: 'p', agentKeyCollaboration: true, agentKeys: [{ ...key, projectAccess: 'rw' }] } as Project, { id: 'a' } as Project],
+      globalAgentKeys: [{ id: 'limited', hash: hash('cdsg_test'), scope: 'rw', label: 'limited', createdAt: key.createdAt,
+        access: { canCreateProjects: false, projects: ['a'] } }],
+    });
+    vi.spyOn(quorum, 'connect').mockResolvedValue(client.db('auth'));
+    const read = vi.spyOn(quorum, 'read').mockImplementation(async (_config, _origin, include = true) =>
+      ({ state: include ? snapshot() : StateService.identityView({}) }));
+    try {
+      for (const name of ['AI_ACCESS_KEY', 'CDS_AI_ACCESS_KEY', 'CDS_PASSWORD']) vi.stubEnv(name, '');
+      await mkdir(path.join(root, '.cds'));
+      await writeFile(path.join(root, '.cds', 'cluster-identity.json'), JSON.stringify(authority));
+      const app = await createIdentityReplica(quorum, { origin, repoRoot: root, webDist: root,
+        previewHost: 'example.test', routesFile: path.join(root, 'routes.json') });
+      const server = app.listen(0, '127.0.0.1');
+      try {
+        await once(server, 'listening');
+        const address = server.address();
+        if (!address || typeof address === 'string') throw new Error('missing listener');
+        const status = (credential: string, host = new URL(origin).host) =>
+          new Promise<{ code?: number; body: string }>((resolve, reject) => {
+            get({ host: '127.0.0.1', port: address.port, path: '/api/cluster/identity/status',
+              headers: { Host: host, 'X-AI-Access-Key': credential } }, response => {
+              let body = '';
+              response.setEncoding('utf8').on('data', chunk => { body += chunk; });
+              response.on('end', () => resolve({ code: response.statusCode, body }));
+            }).on('error', reject);
+          });
+        const result = await status('cdsp_p_test');
+        expect(result.code).toBe(200);
+        const proof = JSON.parse(result.body);
+        expect(proof).toMatchObject({ role: 'authority', enabled: true, clusterId: authority.clusterId,
+          members: [{ nodeId: 'standby', url: authority.members[0].url }] });
+        expect(proof.members[0].projects).toEqual({ p: 'local' });
+        expect(result.body).not.toContain('tokenHash');
+        expect(JSON.parse((await status('cdsg_test')).body).members[0].projects).toEqual({ a: 'second' });
+        expect((await status('cdsp_p_test', 'preview.example.test')).code).toBe(421);
+        expect((await status('')).code).toBe(401);
+        key.revokedAt = new Date().toISOString();
+        expect((await status('cdsp_p_test')).code).toBe(401);
+        read.mockRejectedValueOnce(new Error('identity_replica_no_quorum'));
+        expect((await status('cdsg_test')).code).toBe(503);
+      } finally {
+        server.close();
+      }
+    } finally {
+      vi.unstubAllEnvs();
+      await client.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it.each([true, false])('keeps project collaboration (%s) and inherited environment policy in the replica', collaboration => {
     const key = { projectId: 'p', keyId: 'planning', planningAccess: 'read' as const };
     const project = { id: 'p', agentKeyCollaboration: collaboration, inheritGlobalEnv: true, customEnv: {},
@@ -139,6 +202,8 @@ describe('identity-only authority', () => {
     expect(identityEndpoint('GET', '/api/oidc/.well-known/openid-configuration')).toBe(true);
     expect(identityEndpoint('POST', '/api/oidc/token')).toBe(true);
     expect(identityEndpoint('GET', '/api/credentials/self-check')).toBe(true);
+    expect(identityEndpoint('GET', '/api/cluster/identity/status')).toBe(true);
+    expect(identityEndpoint('POST', '/api/cluster/identity/status')).toBe(false);
     expect(identityEndpoint('POST', '/api/cluster/identity/resolve')).toBe(true);
     expect(identityEndpoint('GET', '/api/cluster/identity/resolve')).toBe(false);
   });

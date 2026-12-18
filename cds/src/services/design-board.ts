@@ -242,7 +242,7 @@ function sanitizeComments(raw: unknown, fallback?: DesignBoardFrameComment[]): D
   for (const item of raw.slice(0, 60)) {
     if (!item || typeof item !== 'object') continue;
     const obj = item as Record<string, unknown>;
-    const body = typeof obj.body === 'string' ? obj.body.trim().slice(0, 400) : '';
+    const body = typeof obj.body === 'string' ? obj.body.trim().slice(0, 2000) : '';
     if (!body) continue;
     checkNoSecretInHtml(body);
     const id = typeof obj.id === 'string' && obj.id.trim() ? obj.id.trim().slice(0, 64) : `BFC-${randomUUID().slice(0, 8)}`;
@@ -566,16 +566,24 @@ async function renderWithOfflineChromium(
       return null;
     }
     const rendered = renderBoardReviewDocumentHtml(board, options);
+    const scaleFactor =
+      options.format === 'png' ? (rendered.width * rendered.height > 2_400_000 ? 1 : 2) : 1;
     const context = await browser.newContext({
       viewport: { width: rendered.width, height: rendered.height },
-      deviceScaleFactor: options.format === 'png' ? 2 : 1,
+      deviceScaleFactor: scaleFactor,
     });
     try {
-      // Hard SSRF & external network block inside snapshot context
-      await context.route('**/*', route => route.abort());
+      // Hard SSRF & external network block inside snapshot context while preserving inline data: and srcdoc about: frames
+      await context.route('**/*', route => {
+        const url = route.request().url();
+        if (url.startsWith('data:') || url.startsWith('about:')) {
+          return route.continue();
+        }
+        return route.abort();
+      });
       const page = await context.newPage();
-      await page.setContent(rendered.html, { waitUntil: 'load', timeout: 8_000 });
-      await page.waitForTimeout(80);
+      await page.setContent(rendered.html, { waitUntil: 'load', timeout: 12_000 });
+      await page.waitForTimeout(200);
       if (options.format === 'pdf') {
         const pdfBytes = await page.pdf({
           format: 'A4',
@@ -1147,15 +1155,16 @@ export class DesignBoardService {
       );
       const explicitOwnerId = sanitizeOptionalIdentity(body.ownerId, 120);
       const explicitOwnerLabel = sanitizeOptionalIdentity(body.ownerLabel, 80);
+      const inferredKeyOwnerId = sanitizeOptionalIdentity(actor.ownerUserId, 120);
       const ownerId =
         actorKind === 'human'
           ? actor.id
-          : explicitOwnerId;
+          : (explicitOwnerId ?? inferredKeyOwnerId);
       const ownerLabel =
         actorKind === 'human'
           ? actor.label
-          : explicitOwnerId
-            ? (explicitOwnerLabel ?? explicitOwnerId)
+          : ownerId
+            ? (explicitOwnerLabel ?? ownerId)
             : undefined;
       const teamId = sanitizeOptionalIdentity(body.teamId, 80);
       const teamLabel = sanitizeOptionalIdentity(body.teamLabel, 80);
@@ -1905,7 +1914,7 @@ export class DesignBoardService {
         }
 
         if (typeof body.comment === 'string' && body.comment.trim()) {
-          const commentText = planningText(body.comment, '画框简评', 400);
+          const commentText = planningText(body.comment, '画框简评', 2000);
           checkNoSecretInHtml(commentText);
           target.comments = [
             ...(target.comments ?? []),
@@ -2192,7 +2201,7 @@ export class DesignBoardService {
     const receipt = await this.mutate(projectId, actor, rawRequestId, { op: 'delete', boardId }, state => {
       const existing = state.boards.get(boardId);
       if (!existing) rejectPlanning(404, 'board_not_found', `未找到自由画板 ${boardId}`);
-      if (!actor.steward && !isBoardOwnedByActor(existing!, actor.id)) {
+      if (!actor.steward && !isBoardOwnedByActor(existing!, actor.id, actor.ownerUserId)) {
         rejectPlanning(403, 'board_owner_required', '只有画板创建者、归属人或系统所有者可以删除该画板');
       }
       return {
