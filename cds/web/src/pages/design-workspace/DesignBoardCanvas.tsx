@@ -317,6 +317,7 @@ function resolveBoardNoteById(board: DesignBoardEntry, noteId?: string): DesignB
   return board.notes?.[0] ?? null;
 }
 
+const BOARD_HINT = '可直接点击画面内部按钮交互 · 支持键盘方向键切帧 · Esc 退出回 2D 画板';
 const MIN_CANVAS_ZOOM = 0.12;
 const MAX_CANVAS_ZOOM = 2;
 
@@ -455,6 +456,7 @@ export function DesignBoardCanvas({
   const gridLayerRef = useRef<HTMLDivElement>(null);
   const worldRef = useRef<HTMLDivElement>(null);
   const presentSpotlightRef = useRef<HTMLDivElement>(null);
+  const activePresentTabRef = useRef<HTMLButtonElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [isMobile, setIsMobile] = useState(
     () => typeof window !== 'undefined' && window.innerWidth < 768,
@@ -573,9 +575,7 @@ export function DesignBoardCanvas({
   const [latestShareUrl, setLatestShareUrl] = useState<string>('');
   const [creatingShare, setCreatingShare] = useState(false);
 
-  const [statusMessage, setStatusMessage] = useState(
-    `可直接点击画面内部按钮交互 · 支持键盘方向键切帧 · Esc 退出回 2D 画板`,
-  );
+  const [statusMessage, setStatusMessage] = useState(BOARD_HINT);
 
   const announce = useCallback((msg: string) => {
     setStatusMessage(msg);
@@ -1020,18 +1020,29 @@ export function DesignBoardCanvas({
   useEffect(() => {
     if (!presentMode) return undefined;
     const el = presentSpotlightRef.current;
-    if (!el || typeof ResizeObserver === 'undefined') return undefined;
+    if (!el) return undefined;
+    const tab = activePresentTabRef.current;
+    const strip = tab?.parentElement;
     const measure = () => {
+      // 只移动画框条，避免直达末帧或切换时把整个演示页卷走。
+      if (tab && strip) {
+        const active = tab.getBoundingClientRect();
+        const bounds = strip.getBoundingClientRect();
+        if (active.left < bounds.left + 4) strip.scrollLeft += active.left - bounds.left - 4;
+        else if (active.right > bounds.right - 4) strip.scrollLeft += active.right - bounds.right + 4;
+      }
       const r = el.getBoundingClientRect();
       if (r.width > 120 && r.height > 120) {
         setPresentStageSize({ w: Math.round(r.width), h: Math.round(r.height) });
       }
     };
     measure();
+    if (typeof ResizeObserver === 'undefined') return undefined;
     const ro = new ResizeObserver(measure);
     ro.observe(el);
+    if (strip) ro.observe(strip);
     return () => ro.disconnect();
-  }, [presentMode, selectedFrame?.id]);
+  }, [presentMode, selectedFrame?.id, activeBoard.frames]);
 
   const focusSingleFrameRef = useRef<(frameId: string, immediate?: boolean) => void>(() => {});
 
@@ -2975,8 +2986,8 @@ export function DesignBoardCanvas({
           <div className="db-present-group">
             <CdsGem mode="brand" detail="simple" className="db-brand-gem--sm" aria-hidden />
             <span className="db-kind-pill db-kind-pill--board">Present 演示模式</span>
-            <strong data-testid="present-board-heading">
-              {activeBoard.id} · {activeBoard.title}
+            <strong data-testid="present-board-heading" title={`${activeBoard.id} · ${activeBoard.title}`}>
+              <span className="db-present-id">{activeBoard.id} · </span>{activeBoard.title}
             </strong>
           </div>
 
@@ -2986,9 +2997,11 @@ export function DesignBoardCanvas({
               return (
                 <button
                   key={frame.id}
+                  ref={frame.id === selectedFrame.id ? activePresentTabRef : undefined}
                   type="button"
                   className="db-dock-btn"
                   data-testid={`present-tab-${frame.code}`}
+                  title={frame.title}
                   aria-pressed={frame.id === selectedFrame.id}
                   onClick={() => setSelectedFrameId(frame.id)}
                 >
@@ -2999,7 +3012,7 @@ export function DesignBoardCanvas({
             })}
           </div>
 
-          <div className="db-present-group">
+          <div className="db-present-group db-present-controls">
             <button
               type="button"
               className="db-dock-btn db-dock-btn--outline"
@@ -3038,6 +3051,8 @@ export function DesignBoardCanvas({
             >
               下一帧
             </button>
+          </div>
+          <div className="db-present-group db-present-actions">
             <button
               type="button"
               className="db-dock-btn db-dock-btn--outline"
@@ -3058,7 +3073,7 @@ export function DesignBoardCanvas({
               data-testid="present-exit-btn"
               onClick={() => onTogglePresent(false)}
             >
-              退出演示 (Esc)
+              退出演示<span className="db-present-shortcut">(Esc)</span>
             </button>
           </div>
         </header>
@@ -3066,7 +3081,7 @@ export function DesignBoardCanvas({
         <div ref={presentSpotlightRef} className="db-present-spotlight">
           <div className="dw-row gap-2" style={{ flex: 'none' }}>
             <span className="db-frame-code">{selectedFrame.code}</span>
-            <strong data-testid="present-active-title">{cleanSelectedTitle}</strong>
+            <strong data-testid="present-active-title" title={cleanSelectedTitle}>{cleanSelectedTitle}</strong>
             {activeBoard.winnerFrameId === selectedFrame.id && (
               <span className="db-winner-pill">已拍板方案</span>
             )}
@@ -3094,7 +3109,7 @@ export function DesignBoardCanvas({
             </div>
           </div>
           <small data-testid="present-status-tip" style={{ flex: 'none' }}>
-            {statusMessage}
+            {isMobile && statusMessage === BOARD_HINT ? '可直接点击画面操作，横滑上方列表选画框' : statusMessage}
           </small>
         </div>
         {hudToast && (
