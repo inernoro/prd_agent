@@ -89,7 +89,7 @@ it('影片在正文返回前显示封面，主动点播可以取消，实际就�
   expect(host.querySelector('[data-film-start]')).toBeNull();
 });
 
-it.each(['封面', '弹窗保留焦点', '讨论', '转去讨论', '关闭影片'])('提前点播后空格只跟随当前操作，不抢讨论焦点（%s）', async area => {
+it.each(['封面', '弹窗保留焦点', '点击工具栏', '就绪后点击工具栏', '讨论', '转去讨论', '关闭影片'])('提前点播后空格只跟随当前操作，不抢讨论焦点（%s）', async area => {
   const comment = document.createElement('textarea');
   document.body.append(host, comment);
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
@@ -110,15 +110,19 @@ it.each(['封面', '弹窗保留焦点', '讨论', '转去讨论', '关闭影片
       expect(document.activeElement).toBe(host);
     } else start.focus();
     await act(async () => start.click());
+    // 模拟鼠标点工具栏没有改变 activeElement，稍后播放器也不应抢回键盘。
+    const pointOutside = () => comment.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    if (area === '点击工具栏') pointOutside();
     if (area === '讨论') comment.focus();
     await act(async () => root.render(render(false)));
     const frame = host.querySelector('iframe')!;
     if (!player.postMessage.mock.calls.length) await act(async () => { frame.dispatchEvent(new Event('load')); });
     expect(player.postMessage).toHaveBeenCalledWith({ type: 'map-film-play' }, '*');
-    expect(player.focus).toHaveBeenCalledTimes(area === '讨论' ? 0 : 1);
+    expect(player.focus).toHaveBeenCalledTimes(area === '讨论' || area === '点击工具栏' ? 0 : 1);
     player.focus.mockClear();
     // 模拟浏览器的跨进程切换让键盘暂时落到外层 iframe。
     if (area !== '讨论') frame.focus();
+    if (area === '就绪后点击工具栏') pointOutside();
     if (area === '转去讨论') comment.focus();
     if (area === '关闭影片') await act(async () => root.render(null));
     await act(async () => { vi.advanceTimersByTime(500); });

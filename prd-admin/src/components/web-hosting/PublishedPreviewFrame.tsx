@@ -40,6 +40,14 @@ const FilmFrame = forwardRef<HTMLIFrameElement, Props & { film: Film }>(
     const [ready, setReady] = useState(false);
     const [requested, setRequested] = useState(false);
     const startButton = useRef<HTMLButtonElement>(null);
+    const focusRequested = useRef(false);
+    useEffect(() => {
+      if (!requested) return;
+      // Safari 点工具栏可能不会改变 activeElement。后续指针操作取消交接与首帧补焦，不取消播放。
+      const releaseFocus = () => { focusRequested.current = false; };
+      document.addEventListener('pointerdown', releaseFocus, { capture: true, once: true });
+      return () => document.removeEventListener('pointerdown', releaseFocus, true);
+    }, [requested]);
     const { showTitle, onPosterError } = useCodeFilmPoster(true, film.coverImageUrl ?? undefined);
     const { portrait, onPosterLoad } = useHostedVideoAspect(true, film.coverImageUrl ?? undefined);
     return <>
@@ -52,11 +60,11 @@ const FilmFrame = forwardRef<HTMLIFrameElement, Props & { film: Film }>(
             player?.postMessage({ type: 'map-film-play' }, '*');
             // 封面撤下时把空格键交给内层播放器。用户在等待期间已切到讨论或工具栏时，保留原焦点。
             const active = document.activeElement;
-            if (player && (active === startButton.current || active === document.body || active === frame)) {
+            if (player && focusRequested.current && (active === startButton.current || active === document.body || active === frame)) {
               player.focus();
               // 跨进程加载的沙箱有时在首帧后又聚焦外框。仅对同一部影片补交一次焦点，不延迟播放。
               window.setTimeout(() => {
-                if (frame.isConnected && document.hasFocus() && document.activeElement === frame &&
+                if (focusRequested.current && frame.isConnected && document.hasFocus() && document.activeElement === frame &&
                   frame.contentWindow?.frames[0] === player) player.focus();
               }, 400);
             }
@@ -79,6 +87,7 @@ const FilmFrame = forwardRef<HTMLIFrameElement, Props & { film: Film }>(
                 ref={startButton} aria-label={requested ? '取消播放' : '播放'} aria-pressed={requested}
                 onClick={event => {
                   // 部分浏览器点击按钮时焦点仍在弹窗。只在点播当下聚焦，等待期间仍可切到讨论。
+                  focusRequested.current = !requested;
                   if (!requested) event.currentTarget.focus({ preventScroll: true });
                   setRequested(v => !v);
                 }}>
