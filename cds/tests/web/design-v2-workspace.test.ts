@@ -1978,6 +1978,27 @@ describe('已发布的演示、评论和交付布局', () => {
     });
   }, 30_000);
 
+  it('手机文件夹长名称最多显示两行，数量独立显示且不列出空画板', async () => {
+    const group = 'CDS 控制台 · 框架实战验证';
+    const markup = design('&kind=design', { ...workspace, designs: [
+      { ...bound, versions: [{ ...first, group }] },
+      { ...unbound, versions: [{ ...first, group: '研发工作区' }] },
+    ] });
+    await withLayout(markup, draftHeaderStyles, async page => {
+      await page.setViewportSize({ width: 390, height: 844 });
+      const folder = page.locator('.dw-folder').filter({ hasText: group });
+      expect(await folder.locator('.dw-folder-meta').innerText()).toContain('1 份设计稿');
+      expect(await folder.innerText()).not.toContain('0 张画板');
+      expect(await folder.locator('.dw-folder-title small').innerText()).toBe('1 项');
+      const lines = () => folder.locator('strong').evaluate(el =>
+        Math.round(el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight)));
+      expect(await lines()).toBe(2);
+      expect(await folder.locator('strong').evaluate(el => el.scrollHeight <= el.clientHeight + 1)).toBe(true);
+      await page.setViewportSize({ width: 1280, height: 800 });
+      expect(await folder.locator('strong').evaluate(el => getComputedStyle(el).whiteSpace)).toBe('nowrap');
+    });
+  });
+
   it('设计库自动读取新封面，稿件和文件夹共用私有图片并保持正常打开入口', async () => {
     const title = '自动生成封面的稿件';
     const group = '接入与授权示例';
