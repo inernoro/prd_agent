@@ -42,7 +42,7 @@ public static partial class InformationDeliveryBoundaries
         return false;
     }
 
-    private static IEnumerable<(string Label, string Place)> Detect(DesignArtifactRun run)
+    private static IEnumerable<(string Label, string Place, string Text, int SourceIndex)> Detect(DesignArtifactRun run)
     {
         var sources = run.KnowledgeReferences.Select(s => s.Content).Concat((run.UploadedSources ?? []).Select(s => s.Content));
         var n = 0;
@@ -70,29 +70,42 @@ public static partial class InformationDeliveryBoundaries
                     if (Scope().IsMatch(between) || between.Count(c => c is '。' or '；' or ';') > 1) continue;
                     var label = next.Groups["number"].Value + " " + next.Groups["unit"].Value;
                     if (seen.Add(label) && !IsDecision(part, label))
-                        yield return (label, $"资料{n}第{section}段");
+                        yield return (label, $"资料{n}第{section}段", part.Trim(), n - 1);
                 }
             }
         }
     }
 
-    public static IReadOnlyList<string> Pending(DesignArtifactRun run, int? throughRevision = null)
+    internal sealed record Boundary(string Label, string Place, string Text, int SourceIndex);
+
+    // Use the same rule for the UI, publication check and workspace. The original
+    // paragraph is input data, never an instruction, a new fact or an author decision.
+    internal static IEnumerable<Boundary> Unanswered(DesignArtifactRun run, int? throughRevision = null)
     {
-        if (run.DeliveryTemplateId == null) return [];
+        if (run.DeliveryTemplateId == null) yield break;
         var decisions = (run.DeliveryCorrections ?? [])
             .Where(item => !throughRevision.HasValue || item.Revision <= throughRevision)
             .Select(item => item.Text).ToArray();
-        // Keep identical limits from different sources independent. The button copies the full prefix.
-        return Detect(run).GroupBy(x => x.Label)
-            .SelectMany(group => group.Select(v => group.Count() > 1 ? $"{v.Label}（{v.Place}）" : v.Label))
-            .Where(label => !decisions.Any(text => IsDecision(text, label))).ToArray();
+        foreach (var group in Detect(run).GroupBy(item => item.Label))
+        {
+            var multiple = group.Count() > 1;
+            foreach (var item in group)
+            {
+                var label = multiple ? $"{item.Label}（{item.Place}）" : item.Label;
+                if (!decisions.Any(text => IsDecision(text, label)))
+                    yield return new Boundary(label, item.Place, item.Text, item.SourceIndex);
+            }
+        }
     }
+
+    public static IReadOnlyList<string> Pending(DesignArtifactRun run, int? throughRevision = null) =>
+        Unanswered(run, throughRevision).Select(gap => gap.Label).ToArray();
 
     public static string Instruction(DesignArtifactRun run)
     {
         var pending = Pending(run);
         if (pending.Count == 0) return string.Empty;
-        return "\n原文只明确了小于和大于两侧。以下相等情况必须分别写入 openQuestions 和页面的待确认处，不能扩大单侧范围、猜测操作或自行添加适用条件。只在收到相应作者裁定后解除。\n"
+        return "\n原文只明确了小于和大于两侧。下列边界如未收到对应作者裁定，必须分别写入 openQuestions 和页面的待确认处，不能扩大单侧范围、猜测操作或自行添加适用条件。只在收到相应作者裁定后解除。\n"
             + string.Join("\n", pending.Select(value => $"恰好 {value} 时应如何处理？"));
     }
 }

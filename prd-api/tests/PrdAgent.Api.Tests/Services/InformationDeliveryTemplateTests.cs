@@ -1,12 +1,67 @@
 using PrdAgent.Api.Services;
 using PrdAgent.Core.Models;
 using System.Text;
+using System.Text.Json;
 using Xunit;
 
 namespace PrdAgent.Api.Tests.Services;
 
 public sealed class InformationDeliveryTemplateTests
 {
+    [Fact]
+    public void AnsweringOneBoundaryKeepsOtherSourcesOpenEvenWithAnEarlierBrief()
+    {
+        var run = new DesignArtifactRun
+        {
+            Id = "partial", UserId = "author", Operation = DesignArtifactOperations.Generate,
+            DeliveryTemplateId = "team-tutorial", DeliverySessionContainers = true,
+            KnowledgeReferences = [new() { Title = "交接", Content = "少于 50 份可交。超过 50 份需签字。" }],
+            UploadedSources = [new() { FileName = "打包.md", Content = "少于 200 条可单包提交。超过 200 条需分包。" }],
+        };
+        run.Instruction = InformationDeliveryBoundaries.Instruction(run);
+        run.DeliveryCorrections = [new("decision", 1, "恰好 200 条也要分包。", DateTime.UtcNow)];
+        var files = DesignArtifactWorkspaceContract.BuildInputPackage(run, null).Files;
+        using var task = JsonDocument.Parse(Convert.FromBase64String(files.Single(f => f.Path == "brief/task.json").ContentBase64));
+        var input = task.RootElement.GetProperty("input");
+        var remaining = Assert.Single(input.GetProperty("pendingBoundaries").EnumerateArray());
+        Assert.Equal("50 份", remaining.GetProperty("label").GetString());
+        Assert.Equal("交接", remaining.GetProperty("sourceTitle").GetString());
+        Assert.Contains("仅以本轮", input.GetProperty("userSupplied").GetProperty("instruction").GetString());
+        Assert.Equal(new[] { "50 份", "200 条" }, InformationDeliveryBoundaries.Pending(run, 0));
+    }
+
+    [Fact]
+    public void SessionBoundaryQuestionCarriesItsOriginalClauseUntilTheAuthorDecides()
+    {
+        const string clause = "少于 200 条可单包提交。超过 200 条需分包。";
+        var run = new DesignArtifactRun
+        {
+            Id = "delivery-boundary", UserId = "author", Operation = DesignArtifactOperations.Generate,
+            DeliveryTemplateId = "team-tutorial", DeliverySessionContainers = true,
+            KnowledgeReferences = [new() { Title = "审核规则", Content = "执行人准备，审核人确认。" }],
+            UploadedSources = [new() { FileName = "归档操作说明.md", Content = "## 提交数量\n\n" + clause }],
+        };
+        JsonElement Input()
+        {
+            var files = DesignArtifactWorkspaceContract.BuildInputPackage(run, null).Files;
+            var brief = files.Single(item => item.Path == "brief/task.json");
+            Assert.Equal(2 + (run.DeliveryCorrections?.Count > 0 ? 1 : 0), files.Count(f => f.Path.StartsWith("knowledge/")));
+            using var task = JsonDocument.Parse(Convert.FromBase64String(brief.ContentBase64));
+            return task.RootElement.GetProperty("input").Clone();
+        }
+
+        var input = Input();
+        var gap = Assert.Single(input.GetProperty("pendingBoundaries").EnumerateArray());
+        Assert.Equal("200 条", gap.GetProperty("label").GetString());
+        Assert.Equal("资料2第2段", gap.GetProperty("place").GetString());
+        Assert.Equal("归档操作说明.md", gap.GetProperty("sourceTitle").GetString());
+        Assert.Equal(clause, gap.GetProperty("sourceText").GetString());
+        Assert.Contains("openQuestions", input.GetProperty("userSupplied").GetProperty("instruction").GetString());
+        run.DeliveryCorrections = [new("decision", 1, "恰好 200 条也要分包。", DateTime.UtcNow)];
+        Assert.Empty(Input().GetProperty("pendingBoundaries").EnumerateArray());
+        Assert.Equal("## 提交数量\n\n" + clause, run.UploadedSources[0].Content);
+    }
+
     [Fact]
     public void AuthorReviewForkRequiresCurrentUnarchivedResultAndKeepsOriginalDecisions()
     {

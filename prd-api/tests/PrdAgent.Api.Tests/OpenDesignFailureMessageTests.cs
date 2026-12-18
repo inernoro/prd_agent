@@ -12,6 +12,16 @@ namespace PrdAgent.Api.Tests;
 public sealed class OpenDesignFailureMessageTests
 {
     [Fact]
+    public void LostCdsSessionIdentifiesTheInterruptionWithoutLeakingDiagnosticText()
+    {
+        var error = OpenDesignFailureMessage.Failure(OpenDesignFailureStage.RemoteRun, "internal session id", "cds_session_lost");
+        Assert.Contains("执行会话已中断", error.Message);
+        Assert.Contains("重新发起", error.Message);
+        Assert.DoesNotContain("internal session id", error.Message);
+        Assert.Contains("internal session id", error.InnerException!.Message);
+    }
+
+    [Fact]
     public void OnlyVerifiedFailedNativeCallsCanOverrideTheFinalRouteError()
     {
         const string audit = """{"_gateway_audit":"native-responses-terminal-usage","status":"failed","error":{"type":"insufficient_quota","code":"credit_balance_exhausted"}}""";

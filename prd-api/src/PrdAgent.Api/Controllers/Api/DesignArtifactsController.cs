@@ -427,7 +427,10 @@ public sealed partial class DesignArtifactsController : ControllerBase
             return KnowledgeReferenceFailure(ex);
         }
 
-        if (deliveryTemplate != null)
+        // A session rebuilds its outstanding questions from the frozen documents
+        // and the latest author decisions on each turn. Do not persist a stale list.
+        var deliverySessions = isDelivery && OpenDesignTransportResolver.Resolve(_configuration).Transport == OpenDesignTransport.CdsSession;
+        if (deliveryTemplate != null && !deliverySessions)
             instruction += InformationDeliveryBoundaries.Instruction(new DesignArtifactRun
             {
                 DeliveryTemplateId = deliveryTemplate.Id, KnowledgeReferences = snapshots.ToList(), UploadedSources = uploadedSources,
@@ -489,7 +492,7 @@ public sealed partial class DesignArtifactsController : ControllerBase
             SourceSurface = sourceSurface,
             DeliveryTemplateId = deliveryTemplate?.Id,
             DeliveryTemplateVersion = deliveryTemplate?.Version,
-            DeliverySessionContainers = isDelivery && OpenDesignTransportResolver.Resolve(_configuration).Transport == OpenDesignTransport.CdsSession,
+            DeliverySessionContainers = deliverySessions,
             DeliveryOriginStoreId = isDelivery ? TrimOptional(request.DeliveryOriginStoreId, 128) : null,
             DeliveryRequestFingerprint = deliveryFingerprint,
             DeliveryMediaFormats = deliveryFormats,
