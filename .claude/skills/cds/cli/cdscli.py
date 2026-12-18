@@ -60,7 +60,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, Optional
 
-VERSION = "0.27.5"  # ← bundled cli 变更时 bump；服务端自动读这一行
+VERSION = "0.27.6"  # ← bundled cli 变更时 bump；服务端自动读这一行
 
 CDS_SKILLS = ("cds", "cds-design", "cds-build", "cds-project-scan", "cds-deploy-pipeline", "cds-release", "preview-url")
 
@@ -6201,11 +6201,26 @@ def cmd_design_board(args: argparse.Namespace) -> None:
         board_id = urllib.parse.quote(args.id.strip().upper(), safe="")
         fmt = getattr(args, "format", "dc-html") if sub_action == "export" else "dc-html"
         query = {"format": fmt}
+        handoff = getattr(args, "handoff", None)
+        if handoff is not None:
+            if handoff < 1 or getattr(args, "frame", None):
+                die("请单独指定正整数 --handoff，快照自带选中的画框")
+            query = {"handoff": str(handoff)}
         if getattr(args, "frame", None):
             query["frame"] = args.frame.strip()
         if getattr(args, "bg", None):
             query["bg"] = args.bg.strip()
         res = board_request("GET", f"/{board_id}/export?" + urllib.parse.urlencode(query))
+        if handoff is not None:
+            try:
+                snapshot = json.loads(res.get("content", ""))
+            except (ValueError, TypeError):
+                snapshot = None
+            if (res.get("format") != "handoff" or not isinstance(snapshot, dict)
+                    or snapshot.get("revision") != handoff or snapshot.get("boardId") != args.id.strip().upper()
+                    or not isinstance(snapshot.get("frame"), dict)):
+                die("未读到指定的画框快照。请核对版本和 CDS 服务端，不能用当前画框代替。")
+            res["filename"] = f"{board_id}-R{handoff}.json"
         out_path = getattr(args, "out", None)
         if out_path:
             dest = Path(out_path)
@@ -6352,6 +6367,8 @@ def _register_design_parser(sub: Any) -> None:
             b_parser.add_argument("--expires-hours", type=int, default=168, help="免登录只读分享有效小时数（默认 168=7天）")
             b_parser.add_argument("--label", help="分享用途备注")
             b_parser.add_argument("--revoke", help="要吊销的分享编号 BSH-XXXX")
+        if b_action == "pull":
+            b_parser.add_argument("--handoff", type=int, help="按正式需求中的快照序号拉取当时的源码、便签和完整微调 JSON")
         if b_action in ("pull", "export"):
             b_parser.add_argument("--frame", help="可选指定拉取单张画框的代号或 ID（如 1b）")
             b_parser.add_argument("--out", help="输出文件路径或目录")
@@ -15210,7 +15227,7 @@ def main(argv: list[str] | None = None) -> None:
             parser.error("--workspace-credential 使用当前工作区绑定，不能同时指定其他 --instance")
         if not ((func is cmd_setup_check and args.project is not None)
                 or (func is cmd_connect and args.design_access)
-                or (func is cmd_design_workspace and not args.as_user)):
+                or (func in (cmd_design_workspace, cmd_design_board) and not args.as_user)):
             parser.error("--workspace-credential 用于项目接入自检、设计接入或使用项目凭据的设计操作")
         previous = {key: os.environ.get(key) for key in _EXPLICIT_CREDENTIAL_ENV}
         args.workspace_binding = _bind_workspace_credential(args)
@@ -15218,7 +15235,7 @@ def main(argv: list[str] | None = None) -> None:
         if func is cmd_design_preview or (func is cmd_scan and args.signals_only):
             func(args)
             return
-        if func is cmd_design_workspace and args.host is not None:
+        if func in (cmd_design_workspace, cmd_design_board) and args.host is not None:
             parser.error("设计操作的 --host 须与 --workspace-credential 一起使用")
         _load_local_credentials()
         if args.cmd == "instance" and args.instance_cmd in ("sync", "recommend"):

@@ -2470,7 +2470,7 @@ const auxiliaryFramework = 'FW-library-other';
 function libraryDraft(id: string, title: string, group: string, day: number, change: Partial<DesignVersion> = {}, review = true): DesignEntry {
   return {
     ...unbound, id: `DSN-fixture-library-${id}`, reviewRequested: review,
-    ...(review ? {} : { pullRequest: 41 }),
+    ...(review ? { reviewers: [author] } : { pullRequest: 41 }),
     versions: [{ ...first, title, group, createdAt: '2026-10-01T00:00:00.000Z', ...change }, {
       ...first, version: 2, title, group, createdAt: `2026-11-${day}T00:00:00.000Z`, ...change,
     }],
@@ -2968,7 +2968,7 @@ describe('工程规划与设计 V2 前端回归', () => {
     const failedTitle = '实施基线验收未通过的合成稿';
     const failedDraft: DesignEntry = { ...layoutDraft, id: 'DSN-fixture-failed-baseline', pullRequest: 41,
       versions: layoutDraft.versions.map(version => ({ ...version, title: failedTitle })) };
-    const input = { ...requirementWorkspace, designs: [
+    const input = { ...requirementWorkspace, requirements: [{ ...awaitingBrief, assignee: author }, publishedBrief], designs: [
       ...requirementWorkspace.designs.map((draft, index) => ({ ...draft, reviewRequested: index === 0 })), failedDraft,
     ] };
     await withDesignBrowser(() => input, async (page, _commands, views) => {
@@ -3029,6 +3029,14 @@ describe('工程规划与设计 V2 前端回归', () => {
     });
   }, 20_000);
 
+  it('未指派的需求只在团队入口展示，管理员也无需认领', () => {
+    const html = design('', { ...requirementWorkspace, permissions: { ...workspace.permissions, human: true, steward: true } });
+    const pending = html.match(/<section\b[^>]*aria-label="等你处理"[^>]*>([\s\S]*?)<\/section>/)?.[1] ?? '';
+    expect(text(pending)).not.toContain(awaitingBrief.title);
+    const group = html.match(/<details\b[^>]*data-testid="team-briefs"[^>]*>([\s\S]*?)<\/details>/)?.[1] ?? '';
+    expect(text(group)).toContain(awaitingBrief.title);
+    expect(text(group)).not.toContain(publishedBrief.title);
+  });
   it('A-33 无稿需求提供回原文件夹和开始出稿，撤回从页尾经二次确认', async () => {
     let input = requirementWorkspace;
     await withDesignBrowser(() => input, async (page, commands) => {
@@ -3230,7 +3238,7 @@ describe('工程规划与设计 V2 前端回归', () => {
       versions: [{ ...first, title: '框架使用示意', group: '框架资料' }],
     };
     const reviewTitle = '旧版被引作示意的普通稿最新待评审';
-    const active: DesignEntry = { ...bound, reviewRequested: true, versions: [first, second,
+    const active: DesignEntry = { ...bound, reviewRequested: true, reviewers: [author], versions: [first, second,
       { ...second, version: 3 }, { ...second, version: 4, title: reviewTitle }] };
     const framework = workspace.frameworks[0];
     const revision = framework.versions.at(-1)!;
@@ -3249,6 +3257,11 @@ describe('工程规划与设计 V2 前端回归', () => {
     expect(visibleText(home)).toContain('框架 1');
     expect(visibleText(home)).not.toContain('框架使用示意');
     const pending = home.match(/<section\b[^>]*aria-label="等你处理"[^>]*>([\s\S]*?)<\/section>/)?.[1] ?? '';
+    const unassigned = design('', { ...input, permissions: { ...input.permissions, human: true, steward: true },
+      designs: [{ ...active, reviewers: [] }, example] });
+    const personal = unassigned.match(/<section\b[^>]*aria-label="等你处理"[^>]*>([\s\S]*?)<\/section>/)?.[1] ?? '';
+    expect(text(personal)).not.toContain(reviewTitle);
+    expect(visibleText(unassigned)).toContain(reviewTitle);
     expect(text(pending)).toContain(reviewTitle);
     expect(text(pending)).toContain('新 V4');
     const frameworks = design('&view=frameworks', input);

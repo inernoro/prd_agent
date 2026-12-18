@@ -123,6 +123,12 @@ describe('稿件控制权', () => {
   it('没收到之前一直写等对方收到；收到后对方马上看得到在做什么、预计多久', async () => {
     expect(await status()).toMatchObject({ state: 'idle', text: '现在没人在做' });
     const id = await give();
+    expect((await get('impl')).body.continuation).toMatchObject({ action: 'receive', designId: design,
+      actor: { kind: 'impl-agent', role: '实现智能体' }, holder: { id: actors.impl.id }, controlId: id });
+    expect((await get('design')).body.continuation).toMatchObject({ action: 'wait',
+      actor: { kind: 'design-agent', role: '设计智能体' }, controlId: id });
+    expect((await get('owner')).body.continuation.action).toBe('wait');
+    expect((await get('owner', '?view=control')).body).not.toHaveProperty('continuation');
     now += 30 * minute;
     expect(await status('impl')).toMatchObject({ state: 'waiting', mine: true, needsAttention: false, text: '等 实现智能体 收到。已等 30 分钟' });
     // 设计库列表的卡片要写「等你收到」，同样带状态和是不是在自己手上。

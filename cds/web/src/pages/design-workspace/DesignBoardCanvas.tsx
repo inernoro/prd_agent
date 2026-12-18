@@ -76,6 +76,7 @@ export type BoardPanelKind = '' | 'export' | 'share' | 'spec' | 'note' | 'frame-
 export interface BoardFrameDecisionInput {
   action: 'vote' | 'comment' | 'select-winner' | 'promote-requirement';
   comment?: string;
+  visualPatch?: { tweaks: BoardVisualTweakItem[]; intentNote?: string };
   winner?: boolean;
   designKey?: string;
   title?: string;
@@ -2595,6 +2596,7 @@ export function DesignBoardCanvas({
             actorId,
             label: actorLabel,
             body: input.comment.trim(),
+            ...(input.visualPatch ? { visualPatch: input.visualPatch } : {}),
             createdAt: now,
           },
         ];
@@ -2611,7 +2613,7 @@ export function DesignBoardCanvas({
     } else if (input.action === 'promote-requirement') {
       nextWinner = frame.id;
       const mod = activeBoard.scope?.moduleId || 'design-board';
-      nextPromoted = `${mod}/${activeBoard.id.toLowerCase()}-${frame.code.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
+      nextPromoted = input.designKey || nextPromoted || `${mod}/${activeBoard.id.toLowerCase()}-${frame.code.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
     }
 
     onUpdateBoard({
@@ -3059,31 +3061,21 @@ export function DesignBoardCanvas({
       tweaks: activeTweakList,
       intentNote: activeTweakIntent,
     });
-    await copyToClipboard(patchText);
     if (saveToComment && !embedMode && canWrite) {
-      const commentBody =
-        patchText.length <= 1980
-          ? patchText
-          : `${patchText.slice(0, 1935)}\n...（完整补丁已复制到剪贴板）`;
+      const intent = activeTweakIntent.trim();
+      const tweaks = activeTweakList.filter(item => item.changedProps.length > 0);
       const saved = await executeFrameDecision(activeTweakFrame, {
         action: 'comment',
-        comment: commentBody,
+        comment: [tweaks.length ? `微调 ${tweaks.length} 处` : '设计意图', intent.length > 100 ? intent.slice(0, 100) + '…' : intent].filter(Boolean).join(' · '),
+        visualPatch: { tweaks, intentNote: intent },
       });
-      if (saved) {
-        flashHud(
-          '已归档',
-          `已写入「${activeTweakFrame.code}」批注并复制 ${activeTweakList.length || 1} 项微调补丁`,
-        );
-      } else {
-        flashHud('已复制', '批注保存未生效，完整微调补丁已复制到剪贴板');
-      }
-    } else {
-      flashHud(
-        '已复制',
-        `已复制 ${activeTweakList.length || 1} 项视觉微调补丁，可直接发给智能体`,
-      );
-      announce(`已复制画框 ${activeTweakFrame.code} 的视觉微调补丁`);
+      if (saved) flashHud('已保存', `已保存至 ${activeTweakFrame.code}，交接时将带上完整修改`);
+      else flashHud('未保存', '修改仍在本页，请核对画板后重试，或复制补丁留存');
+      return;
     }
+    await copyToClipboard(patchText);
+    flashHud('已复制', '本次只复制到剪贴板，写入批注后可随画框交接。');
+    announce(`已复制画框 ${activeTweakFrame.code} 的视觉微调补丁`);
   };
   const boardVisibility = effectiveBoardVisibility(activeBoard);
   const allowOwnershipManage = canManageOwnership ?? canWrite;
@@ -5102,18 +5094,18 @@ export function DesignBoardCanvas({
                     </button>
                   )}
                 </div>
-                {canWrite && (
+                {canWrite && allowPromoteToDesign && (
                   <button
                     type="button"
                     data-testid="dialog-promote-requirement-btn"
                     className="ep-button ep-button--primary"
-                    onClick={() => {
-                      void executeFrameDecision(reviewingFrame, { action: 'promote-requirement' });
+                    onClick={async () => {
+                      if (!await executeFrameDecision(reviewingFrame, { action: 'promote-requirement' })) return;
                       setReviewingFrameId(null);
                       if (panel === 'review') onOpenPanel('');
                     }}
                   >
-                    以此方案发起正式稿需求
+                    {activeBoard.promotedDesignKey ? '用此方案更新原需求' : '以此方案发起正式稿需求'}
                   </button>
                 )}
               </div>
@@ -5127,7 +5119,14 @@ export function DesignBoardCanvas({
                     {(reviewingFrame.comments ?? []).map(c => (
                       <div key={c.id} className="db-share-item">
                         <div className="db-comment-body">
-                          <strong>{c.label}</strong>：{c.body}
+                          <strong>{c.label}</strong>　{c.body}
+                          {c.visualPatch && <details>
+                            <summary>完整微调与设计意图</summary>
+                            <div style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+                              {formatBoardVisualTweakPatch({ boardId: activeBoard.id, frameCode: reviewingFrame.code,
+                                frameTitle: reviewingFrame.title, ...c.visualPatch })}
+                            </div>
+                          </details>}
                         </div>
                         <small>{c.createdAt.slice(5, 16).replace('T', ' ')}</small>
                       </div>
