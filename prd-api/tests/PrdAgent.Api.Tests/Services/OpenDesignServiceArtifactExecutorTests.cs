@@ -65,6 +65,59 @@ public sealed class OpenDesignServiceArtifactExecutorTests
     }
 
     [Fact]
+    public void DeliveryReplicas_AreOptInAndDoNotSplitTheOtherWorkQueues()
+    {
+        var config = Config(new()
+        {
+            [OpenDesignTransportResolver.BaseUrlKey] = "http://design-opendesign:8093",
+            [OpenDesignTransportResolver.ApiKeyKey] = ApiKey,
+        });
+        var run = new DesignArtifactRun { DeliveryTemplateId = "team-tutorial", ArtifactType = DesignArtifactTypes.WebPage };
+        OpenDesignTransportResolver.QueueForRun(run, []).ShouldBe(RunKinds.DesignArtifact);
+        OpenDesignTransportResolver.DeliveryReplicas(config).ShouldBeEmpty();
+        config[OpenDesignTransportResolver.DeliveryReplicasKey] = "res-1,res-2";
+        var slots = OpenDesignTransportResolver.DeliveryReplicas(config);
+        slots.Count.ShouldBe(2);
+        slots[0].AbsoluteUri.ShouldBe("http://design-opendesign--res-1:8093/");
+        OpenDesignTransportResolver.QueueForRun(run, [], true).ShouldBe(RunKinds.InformationDelivery);
+        run.WorkspaceResultAssetKey = "confirmed";
+        OpenDesignTransportResolver.QueueForRun(run, [], true).ShouldBe(RunKinds.DesignArtifact);
+        run.WorkspaceResultAssetKey = null;
+        run.DeliveryServiceSlot = slots[1].AbsoluteUri;
+        OpenDesignTransportResolver.QueueForRun(run, [], true).ShouldBe(RunKinds.DesignArtifact);
+        OpenDesignTransportResolver.ResolveForDelivery(config, run).BaseUrl.ShouldBe(slots[1]);
+        run.DeliveryServiceSlot = "http://outside:8093/";
+        OpenDesignTransportResolver.ResolveForDelivery(config, run).Problem.ShouldNotBeNull();
+        run.DeliveryServiceSlot = null;
+        run.DeliverySessionContainers = true;
+        OpenDesignTransportResolver.QueueForRun(run, [], true).ShouldBe(RunKinds.DesignArtifact);
+        run.DeliverySessionContainers = false;
+        run.DeliveryTemplateId = null;
+        OpenDesignTransportResolver.QueueForRun(run, [], true).ShouldBe(RunKinds.DesignArtifact);
+        run.ArtifactType = DesignArtifactTypes.CodeFilm;
+        OpenDesignTransportResolver.QueueForRun(run, [], true).ShouldBe(RunKinds.CodeFilm);
+        config[OpenDesignTransportResolver.TransportKey] = "cds-session";
+        OpenDesignTransportResolver.DeliveryReplicas(config).ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData("res-1,res-1")]
+    [InlineData("http://other:8093")]
+    [InlineData("res-9@other")]
+    [InlineData("res-1,")]
+    [InlineData("res-0")]
+    public void DeliveryReplicas_RejectInvalidOrRepeatedMembers(string names)
+    {
+        var config = Config(new()
+        {
+            [OpenDesignTransportResolver.BaseUrlKey] = "http://design-opendesign:8093",
+            [OpenDesignTransportResolver.ApiKeyKey] = ApiKey,
+            [OpenDesignTransportResolver.DeliveryReplicasKey] = names,
+        });
+        Should.Throw<InvalidOperationException>(() => OpenDesignTransportResolver.DeliveryReplicas(config));
+    }
+
+    [Fact]
     public void CodeFilmSlots_KeepWebAndLegacyRecoveryOnTheOriginalService()
     {
         var config = Config(new()
@@ -126,25 +179,25 @@ public sealed class OpenDesignServiceArtifactExecutorTests
         {
             ["protocol"] = "map-design-executor-v1", ["healthy"] = false,
         }));
-        (await executor.ProbeCodeFilmSlotAsync(slot, CancellationToken.None)).ShouldBeFalse();
+        (await executor.ProbeServiceSlotAsync(slot, CancellationToken.None)).ShouldBeFalse();
 
         service.OnCapabilities(() => Json(HttpStatusCode.OK, new JsonObject
         {
             ["protocol"] = "other-executor", ["healthy"] = true, ["acceptingTasks"] = true,
         }));
-        (await executor.ProbeCodeFilmSlotAsync(slot, CancellationToken.None)).ShouldBeFalse();
+        (await executor.ProbeServiceSlotAsync(slot, CancellationToken.None)).ShouldBeFalse();
 
         service.OnCapabilities(() => Json(HttpStatusCode.OK, new JsonObject
         {
             ["protocol"] = "map-design-executor-v1", ["healthy"] = true, ["acceptingTasks"] = false,
         }));
-        (await executor.ProbeCodeFilmSlotAsync(slot, CancellationToken.None)).ShouldBeFalse();
+        (await executor.ProbeServiceSlotAsync(slot, CancellationToken.None)).ShouldBeFalse();
 
         service.OnCapabilities(() => Json(HttpStatusCode.OK, new JsonObject
         {
             ["protocol"] = "map-design-executor-v1", ["healthy"] = true, ["acceptingTasks"] = true,
         }));
-        (await executor.ProbeCodeFilmSlotAsync(slot, CancellationToken.None)).ShouldBeTrue();
+        (await executor.ProbeServiceSlotAsync(slot, CancellationToken.None)).ShouldBeTrue();
         service.CapabilityAuthorization.ShouldBeNull();
     }
 

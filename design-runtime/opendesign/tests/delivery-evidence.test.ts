@@ -50,3 +50,21 @@ it('rejects internal source keys but accepts ordinary document titles and sectio
   expect(check('操作', { basis: ['knowledge/upload-01-source-A.md'] })).toContain('工作区');
   expect(check('依据《归档审核规则》分工，参见 source-A.md')).toBeUndefined();
 });
+
+it('does not accept an unchecked action in a course with a closed question list', () => {
+  expect(check('值班长逐件签收', { narration: '签收人待定' }, '', ['值班长逐件签收'])).toContain('待定');
+  expect(check('签收人待定', { narration: '值班长逐件签收' }, '', ['值班长逐件签收'])).toContain('待定');
+  expect(check('状态为待定时联络值班长', { narration: '状态为待定时联络值班长' }, '状态为待定时联络值班长。', ['逐件签收'])).toBeUndefined();
+});
+
+it('checks an explicit chapter count in the latest author decision and honors later changes', () => {
+  expect(check('逐件签收', {}, '', ['请按以下三章讲解'])).toContain('3 章');
+  expect(check('逐件签收', {}, '', ['请按以下三章讲解', '改为一章'])).toBeUndefined();
+  expect(check('逐件签收', {}, '', ['引用第三章的数据'])).toBeUndefined();
+});
+
+it('rejects a chapter label used as the entire spoken instruction', () => {
+  const steps = ['核对工单并签字'];
+  expect(check('核对工单并签字', { narration: '本章说明需要完成的操作步骤，无额外前提条件。', steps })).toContain('讲稿');
+  expect(check('核对工单并签字', { narration: '本章介绍签收。请先核对工单并签字。', steps })).toBeUndefined();
+});

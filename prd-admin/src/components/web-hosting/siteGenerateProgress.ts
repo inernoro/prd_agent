@@ -58,6 +58,12 @@ export function runtimeFailureRecoveryMessage(
   operation: 'generate' | 'edit',
 ): string {
   const failure = run.runtimeFailure;
+  if (failure?.code === 'design_output_invalid') {
+    if (failure.issueCodes?.includes('delivery_scope_unsupported'))
+      return '草稿扩大或缩小了原文的适用范围。请对照原文和裁定，重试时可补充适用对象。';
+    if (failure.issueCodes?.includes('delivery_evidence_inconsistent'))
+      return '网页或教程与原文、作者裁定不一致。请查看保留的预览，重试时可继续纠正。';
+  }
   if (failure?.code === 'design_browser_quality_rejected') {
     const problems: string[] = [];
     if (failure.issueCodes.includes('mobile_navigation_unusable')) problems.push('移动端导航还不能可靠操作');

@@ -1593,6 +1593,49 @@ describe('information delivery feedback', () => {
     expect(harness.daemon.runBodies[0].systemPrompt).not.toContain('少于 78 条可单包。');
   });
 
+  it.each([true, false])('uses queued author answers in the first draft without acknowledging unread decisions %s', async (complete) => {
+    harness = await startHarness({ overrides: { browserQualityRunner: { run: async job => passingBrowserResult(job) } } });
+    const pkg = buildPackage([]);
+    map = await startFakeMap(pkg);
+    const id = 'a4d6ca34-c24b-447d-9707-f09eb7397714';
+    const requests: { appliedRevision: number; close: boolean; peek?: boolean }[] = [];
+    const text = '值班长逐件签收';
+    map.correctionsResponder = request => {
+      requests.push(request);
+      return request.appliedRevision === 0
+        ? { closed: false, messages: [{ id, revision: 1, text }] }
+        : { closed: request.close, messages: [] };
+    };
+    harness.daemon.onRun = ({ body, workspaceDir }) => {
+      const included = String(body.message).includes(text);
+      const content = included ? text : '签收人待定';
+      fs.writeFileSync(path.join(workspaceDir, 'index.html'), '<!doctype html><html><body><main>' + content + '</main></body></html>');
+      fs.writeFileSync(path.join(workspaceDir, 'assets/delivery.json'), JSON.stringify({
+        chapters: [{ title: '签收', narration: content, basis: ['作者裁定'], steps: [content],
+          practice: { question: '谁签收？', answer: content } }],
+        openQuestions: [], appliedCorrections: included && complete ? [id] : [],
+      }));
+      return { status: 'succeeded', deliverableEntryFile: 'index.html', deliverableValid: true };
+    };
+    const submission = await harness.request('POST', '/v1/tasks', taskRequest(map, pkg, { deliveryCorrections: true, timeoutSeconds: 900 }), auth);
+    expect(submission.status).toBe(202);
+    const view = await waitFor(async () => {
+      const { body } = await harness!.request('GET', '/v1/tasks/' + pkg.runId, undefined, auth);
+      return body.task?.state === 'running' ? undefined : body.task;
+    }, 'opening decisions', 15_000);
+    expect(harness.daemon.runBodies[0].message).toContain(text);
+    expect(harness.daemon.runBodies[0].systemPrompt).not.toContain(text);
+    expect(requests[0]).toEqual({ appliedRevision: 0, close: false, peek: true });
+    expect(view.state).toBe(complete ? 'succeeded' : 'failed');
+    if (complete) {
+      expect(requests.slice(1)).toEqual([{ appliedRevision: 1, close: true }]);
+      expect(committedHtml(map.commits[0] as FakeMapCommit)).toContain(text);
+    } else {
+      expect(requests).toHaveLength(1);
+      expect(map.commits).toHaveLength(0);
+    }
+  });
+
   it('lets Codex repair a practice chapter with missing steps without supplying content or dropping a later answer', async () => {
     harness = await startHarness({ overrides: { browserQualityRunner: { run: async job => passingBrowserResult(job) } } });
     const pkg = buildPackage([]);
@@ -1600,6 +1643,7 @@ describe('information delivery feedback', () => {
     const id = 'a4d6ca34-c24b-447d-9707-f09eb7397714';
     const requests: { appliedRevision: number; close: boolean }[] = [];
     map.correctionsResponder = request => {
+      if (request.peek) return { closed: false, messages: [] }; // Answer arrives after the opening request.
       requests.push(request);
       return request.appliedRevision === 0
         ? { closed: false, messages: [{ id, revision: 1, text: '逐包复核' }] }
@@ -1645,7 +1689,10 @@ describe('information delivery feedback', () => {
         textTail: 'private raw model output', errors: ['private raw error'], touchedPaths: ['private file'] }],
     });
     try {
-      const view = await runToEnd(pkg, req => ({ ...req, deliveryCorrections: true }));
+      const view = await runToEnd(pkg, req => {
+        map!.correctionsResponder = () => ({ closed: false, messages: [] });
+        return { ...req, deliveryCorrections: true };
+      });
       expect(view.error.code).toBe('open_design_run_timeout');
       const events = (await harness.request('GET', `/v1/tasks/${pkg.runId}/events`, undefined, auth)).body.events;
       const event = events.find((e: {payload: {reason?: string}}) => e.payload.reason === 'open_design_delivery_interrupted');
@@ -1675,6 +1722,7 @@ describe('information delivery feedback', () => {
     const requests: { appliedRevision: number; close: boolean }[] = [];
     const correction = '恰好 200 条也要分包，由审核人逐包确认';
     map.correctionsResponder = (request) => {
+      if (request.peek) return { closed: false, messages: [] }; // Answer arrives after the opening request.
       requests.push(request);
       if (request.appliedRevision === 0)
         return { closed: false, messages: [{ id, revision: 1, text: correction }] };

@@ -76,8 +76,54 @@ public static class OpenDesignTransportResolver
         return slots;
     }
 
-    internal static string QueueForRun(DesignArtifactRun run, IReadOnlyList<Uri> slots)
+    public const string DeliveryReplicasKey = "DesignRuntime:OpenDesign:DeliveryReplicas";
+
+    // 仅允许同一分支网络内 CDS 为原服务生成的副本别名。不能从用户请求或库中取任意目标地址。
+    internal static IReadOnlyList<Uri> DeliveryReplicas(IConfiguration configuration)
     {
+        var raw = Normalize(configuration[DeliveryReplicasKey]);
+        if (raw == null) return [];
+        var primary = Resolve(configuration);
+        if (primary.Transport != OpenDesignTransport.Service) return [];
+        if (primary.Problem != null || primary.BaseUrl is not { } address || address.UserInfo.Length != 0
+            || address.Query.Length != 0 || address.Fragment.Length != 0 || address.AbsolutePath != "/"
+            || address.HostNameType != UriHostNameType.Dns || address.Host.Contains('.')
+            || address.IsLoopback || address.Host.Contains("--res-", StringComparison.Ordinal))
+            throw new InvalidOperationException("信息传递副本须从分支内的 OpenDesign 原服务名派生");
+        var occupied = CodeFilmSlots(configuration);
+        var replicas = new List<Uri>();
+        foreach (var member in raw.Split(',', StringSplitOptions.TrimEntries))
+        {
+            if (!System.Text.RegularExpressions.Regex.IsMatch(member, @"\Ares-[1-9][0-9]{0,5}\z")
+                || address.Host.Length + 2 + member.Length > 63)
+                throw new InvalidOperationException("请填写 CDS 复制集成员编号，例如 res-1");
+            var endpoint = new UriBuilder(address) { Host = $"{address.Host}--{member}" }.Uri;
+            if (replicas.Contains(endpoint) || occupied.Contains(endpoint) || replicas.Count >= 3)
+                throw new InvalidOperationException("最多启用三个不同的信息传递副本，不能与代码视频共用");
+            replicas.Add(endpoint);
+        }
+        return replicas;
+    }
+
+    internal static bool IsServiceDelivery(DesignArtifactRun run) =>
+        run.DeliveryTemplateId != null && !run.DeliverySessionContainers && run.ArtifactType == DesignArtifactTypes.WebPage;
+
+    internal static OpenDesignTransportResolution ResolveForDelivery(IConfiguration configuration, DesignArtifactRun run)
+    {
+        var primary = Resolve(configuration);
+        if (run.DeliveryServiceSlot == null || !IsServiceDelivery(run)) return primary;
+        if (primary.BaseUrl?.AbsoluteUri == run.DeliveryServiceSlot) return primary;
+        var endpoint = DeliveryReplicas(configuration).SingleOrDefault(uri => uri.AbsoluteUri == run.DeliveryServiceSlot);
+        return endpoint == null
+            ? primary with { Problem = "原信息传递副本已下线，本任务不会自动转交给其他工作区" }
+            : primary with { BaseUrl = endpoint };
+    }
+
+    internal static string QueueForRun(DesignArtifactRun run, IReadOnlyList<Uri> slots, bool separateDelivery = false)
+    {
+        // 已绑定的请求及已提交的结果由主队列恢复，不能交给任意副本重发。
+        if (separateDelivery && IsServiceDelivery(run) && run.DeliveryServiceSlot == null
+            && run.WorkspaceResultAssetKey == null) return RunKinds.InformationDelivery;
         if (run.ArtifactType == DesignArtifactTypes.CodeFilm
             && run.CodeFilmRuntimeSlot is { } boundSlot && slots.Any(slot => slot.AbsoluteUri == boundSlot))
             return RunKinds.CodeFilmSlotQueue(boundSlot);

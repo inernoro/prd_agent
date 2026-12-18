@@ -298,7 +298,7 @@ export interface FakeMap {
   /** 测试可以改：输入包响应（例如 302 重定向）。 */
   inputResponder?: (res: http.ServerResponse) => void;
   previewStatus: number;
-  correctionsResponder?: (request: { appliedRevision: number; close: boolean }) => unknown;
+  correctionsResponder?: (request: { appliedRevision: number; close: boolean; peek?: boolean }) => unknown;
   close(): Promise<void>;
 }
 

@@ -9,6 +9,7 @@ public static class RunKinds
     public const string VideoToDoc = "videoToDoc";
     public const string Arena = "arena";
     public const string DesignArtifact = "designArtifact";
+    public const string InformationDelivery = "informationDelivery";
     public const string CodeFilm = "codeFilm";
 
     private const string CodeFilmSlotPrefix = CodeFilm + ":slot:";

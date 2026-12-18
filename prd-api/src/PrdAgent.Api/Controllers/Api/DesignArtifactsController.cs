@@ -573,7 +573,8 @@ public sealed partial class DesignArtifactsController : ControllerBase
         }
         try
         {
-            await _queue.EnqueueAsync(OpenDesignTransportResolver.QueueForRun(run, OpenDesignTransportResolver.CodeFilmSlots(_configuration)), runId, CancellationToken.None);
+            await _queue.EnqueueAsync(OpenDesignTransportResolver.QueueForRun(run, OpenDesignTransportResolver.CodeFilmSlots(_configuration),
+                OpenDesignTransportResolver.DeliveryReplicas(_configuration).Count > 0), runId, CancellationToken.None);
         }
         catch (Exception ex)
         {
@@ -894,7 +895,8 @@ public sealed partial class DesignArtifactsController : ControllerBase
         }
         try
         {
-            await _queue.EnqueueAsync(OpenDesignTransportResolver.QueueForRun(restarted, OpenDesignTransportResolver.CodeFilmSlots(_configuration)), restarted.Id, CancellationToken.None);
+            await _queue.EnqueueAsync(OpenDesignTransportResolver.QueueForRun(restarted, OpenDesignTransportResolver.CodeFilmSlots(_configuration),
+                OpenDesignTransportResolver.DeliveryReplicas(_configuration).Count > 0), restarted.Id, CancellationToken.None);
         }
         catch (Exception ex)
         {

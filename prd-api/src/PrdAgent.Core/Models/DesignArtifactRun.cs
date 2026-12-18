@@ -312,6 +312,11 @@ public class DesignArtifactRun : PrdAgent.Core.Interfaces.ITaskAuthorizedRun
     public string? RuntimeConnectionId { get; set; }
     public string? CodeFilmRuntimeSlot { get; set; }
 
+    /// <summary>仅由服务端在当前执行租约下写入。一个任务从提交到取消始终使用同一个分支内服务。</summary>
+    [MongoDB.Bson.Serialization.Attributes.BsonIgnoreIfNull]
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? DeliveryServiceSlot { get; set; }
+
     public string Instruction { get; set; } = string.Empty;
 
     /// <summary>

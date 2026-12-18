@@ -68,6 +68,7 @@ public sealed class RedisRunQueueIsolationTests : IAsyncLifetime
 
     [DesignQueueRedisTheory]
     [InlineData(RunKinds.CodeFilm)]
+    [InlineData(RunKinds.InformationDelivery)]
     [InlineData(RunKinds.DesignArtifact)]
     public async Task DesignRecovery_PreservesOriginalQueueOrderAndAllowsRequeueAfterPop(string kind)
     {
@@ -110,7 +111,7 @@ public sealed class RedisRunQueueIsolationTests : IAsyncLifetime
         using var b = new RedisRunQueue(_connection, TaskConfiguration("project-b", "branch-b", "revision-a"));
         foreach (var kind in typeof(RunKinds).GetFields().Where(field => field.IsLiteral)
                      .Select(field => (string)field.GetRawConstantValue()!)
-                     .Where(kind => kind is not (RunKinds.DesignArtifact or RunKinds.CodeFilm))
+                     .Where(kind => kind is not (RunKinds.DesignArtifact or RunKinds.CodeFilm or RunKinds.InformationDelivery))
                      .Append("future-unregistered-business"))
         {
             await a.EnqueueAsync($" {kind} ", "new-run");
@@ -178,7 +179,7 @@ public sealed class RedisRunQueueKeyTests
     [InlineData(null, "unscoped")]
     public void DesignKeys_IsolateScopesAndNeverUseLegacyQueue(string? first, string? second)
     {
-        foreach (var kind in new[] { RunKinds.DesignArtifact, RunKinds.CodeFilm })
+        foreach (var kind in new[] { RunKinds.DesignArtifact, RunKinds.CodeFilm, RunKinds.InformationDelivery })
         {
             var firstKey = RedisRunQueue.BuildKey(kind, first);
             Assert.NotEqual(firstKey, RedisRunQueue.BuildKey(kind, second));
@@ -193,7 +194,7 @@ public sealed class RedisRunQueueKeyTests
     {
         foreach (var kind in typeof(RunKinds).GetFields().Where(field => field.IsLiteral)
                      .Select(field => (string)field.GetRawConstantValue()!)
-                     .Where(kind => kind is not (RunKinds.DesignArtifact or RunKinds.CodeFilm))
+                     .Where(kind => kind is not (RunKinds.DesignArtifact or RunKinds.CodeFilm or RunKinds.InformationDelivery))
                      .Append("future-unregistered-business"))
         {
             var key = RedisRunQueue.BuildKey($" {kind} ", "project::branch");

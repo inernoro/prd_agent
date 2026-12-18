@@ -485,7 +485,7 @@ public sealed class DesignArtifactWorkspaceBroker : IDesignArtifactWorkspaceBrok
         var run = await _db.DesignArtifactRuns.Find(item => item.DeploymentSlug == DeploymentScope.Current && (item.Id == runId)).FirstOrDefaultAsync(ct)
             ?? throw new KeyNotFoundException("设计任务不存在");
         EnsureActiveWorkspaceWindow(run);
-        if (run.DeliverySessionContainers && ticket.WorkspaceLeaseOwner != run.LeaseOwnerId)
+        if (run.DeliveryTemplateId != null && ticket.WorkspaceLeaseOwner != run.LeaseOwnerId)
             throw new UnauthorizedAccessException("本轮工作区的资料授权已失效");
         if (string.IsNullOrWhiteSpace(run.WorkspaceInputAssetKey))
             throw new InvalidOperationException("设计任务输入尚未准备完成，请稍后重试");

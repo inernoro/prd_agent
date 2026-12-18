@@ -422,7 +422,7 @@ public sealed class OpenDesignServiceArtifactExecutor : IDesignArtifactExecutor,
         return Logged(await ProbeCapabilitiesAsync(transport, ct));
     }
 
-    internal async Task<bool> ProbeCodeFilmSlotAsync(Uri slot, CancellationToken ct)
+    internal async Task<bool> ProbeServiceSlotAsync(Uri slot, CancellationToken ct)
     {
         var transport = OpenDesignTransportResolver.Resolve(_configuration);
         if (transport.Transport != OpenDesignTransport.Service || transport.Problem != null || transport.ApiKey == null)
@@ -554,7 +554,7 @@ public sealed class OpenDesignServiceArtifactExecutor : IDesignArtifactExecutor,
 
         var transport = run.ArtifactType == DesignArtifactTypes.CodeFilm
             ? OpenDesignTransportResolver.ResolveForCodeFilmSlot(_configuration, run.CodeFilmRuntimeSlot)
-            : OpenDesignTransportResolver.Resolve(_configuration);
+            : OpenDesignTransportResolver.ResolveForDelivery(_configuration, run);
         _logger.LogInformation(
             "OpenDesign 设计任务开始执行 transport={Transport} run={RunId} operation={Operation} baseUrl={BaseUrl}",
             TransportLogName, run.Id, run.Operation, transport.BaseUrl);

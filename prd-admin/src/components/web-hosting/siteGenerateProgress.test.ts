@@ -298,3 +298,14 @@ describe('恢复轮询要分得清「断线」和「没了」', () => {
     expect(source.slice(branch, branch + 900)).toContain('forgetActiveRun()');
   });
 });
+
+it('tells the teacher about rejected evidence without disclosing raw diagnostics', () => {
+  const message = runtimeFailureRecoveryMessage(run({
+    status: 'Error', error: 'internal-debug',
+    runtimeFailure: { code: 'design_output_invalid', issueCodes: ['delivery_scope_unsupported'] },
+  }), 'generate');
+  expect(message).toContain('适用范围');
+  expect(message).toContain('原文');
+  expect(message).not.toContain('文件不完整');
+  expect(message).not.toContain('internal-debug');
+});

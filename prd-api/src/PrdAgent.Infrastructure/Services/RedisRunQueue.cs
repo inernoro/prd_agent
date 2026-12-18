@@ -40,7 +40,7 @@ public sealed class RedisRunQueue : IRunQueue, IDisposable
     internal static string BuildKey(string? kind, string? scope)
     {
         kind = (kind ?? string.Empty).Trim();
-        if (kind != RunKinds.DesignArtifact && !RunKinds.IsCodeFilmQueue(kind))
+        if (kind != RunKinds.DesignArtifact && kind != RunKinds.InformationDelivery && !RunKinds.IsCodeFilmQueue(kind))
         {
             // 全部现有和未来任务默认走新命名空间；旧进程不能弹走受租约保护的新任务。
             // 普通任务按项目与分支稳定隔离，不含 revision，发布换代和多实例仍消费同一队列。
@@ -61,6 +61,7 @@ public sealed class RedisRunQueue : IRunQueue, IDisposable
     {
         RunKinds.DesignArtifact => _designQueueKey,
         RunKinds.CodeFilm => _codeFilmQueueKey,
+        RunKinds.InformationDelivery => BuildKey(RunKinds.InformationDelivery, _designScope),
         var key when RunKinds.IsCodeFilmQueue(key) => BuildKey(key, _designScope),
         _ => BuildKey(kind, _taskDeploymentIdentity)
     };
@@ -70,7 +71,8 @@ public sealed class RedisRunQueue : IRunQueue, IDisposable
         var id = (runId ?? string.Empty).Trim();
         if (string.IsNullOrWhiteSpace(id)) return;
         var key = Key(kind);
-        if (key == _designQueueKey || RunKinds.IsCodeFilmQueue((kind ?? string.Empty).Trim()))
+        var normalized = (kind ?? string.Empty).Trim();
+        if (key == _designQueueKey || normalized == RunKinds.InformationDelivery || RunKinds.IsCodeFilmQueue(normalized))
         {
             // Mongo 周期补投时，已经等待的任务保留原 FIFO 位置。弹出后仍可补投，
             // 由 Mongo 的原子认领防止重复执行，覆盖弹出后到认领前的进程中断。

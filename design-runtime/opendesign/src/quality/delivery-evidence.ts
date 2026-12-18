@@ -57,7 +57,33 @@ export function deliveryEvidenceProblem(html: string, course: string, source: st
   const internal = /\/workspace\/(?:knowledge|brief|current|assets)\/|(?:knowledge|知识)\/(?:upload-\d{2}-|\d{2}-[0-9a-f]{16,}(?:\.md|\/))/i;
   if (internal.test(decodeHtmlText(html)) || internal.test(reader.replace(/\s+/g, '')))
     return '发现工作区路径。请把网页和课程中的内部引用换成原文实际标题及小节，区分原文和作者裁定。';
+  if (Array.isArray(chapters)) {
+    for (const [index, chapter] of chapters.entries()) {
+      if (typeof chapter?.narration !== 'string' || !chapter?.steps?.length) continue;
+      const spoken = compact(chapter.narration);
+      if (/^(?:本章|这一章|本节)(?:说明|介绍|概述|通过|讲解|展示)[^。！？!?]{0,68}(?:步骤|规则|要求|流程|掌握程度|理解程度|操作方法|相关内容)(?:[,，](?:所有|均|都|无|需)[^。！？!?]{0,26})?[。！!]?$/.test(spoken))
+        return '第 ' + (index + 1) + ' 章只有章节简介。请逐章检查 narration，直接用完整讲稿说出具体操作、条件、例外，练习章口头说出题目和答案。';
+    }
+  }
+  // Only an explicit count in the author's own instruction is a constraint.
+  // Source headings such as “第三章” and quantities in examples are not instructions.
+  let expectedChapters: number | undefined;
+  for (const reply of replies) {
+    for (const item of compact(reply).matchAll(/(?:请按以下|以下是|改为|分为|使用|只要|只保留|请写成|共写)([1-9]\d?|[一二两三四五六七八九十])章/g)) {
+      if (/(?:不要|改掉|禁止|请勿|无需|不再|不必)$/.test(item.input.slice(0, item.index))) continue;
+      expectedChapters = Number(item[1]) || '零一二三四五六七八九十'.indexOf(item[1].replace('两', '二'));
+    }
+  }
+  if (expectedChapters && Array.isArray(chapters) && chapters.length !== expectedChapters)
+    return '作者要求 ' + expectedChapters + ' 章，当前课程为 ' + chapters.length + ' 章。按作者指定顺序组织网页及课程，不能自行增加概述或省去练习。';
   const evidence = [source, ...replies].flatMap(split);
+  if (replies.length) {
+    for (const phrase of split(reader)) {
+      if (/(?:人|者|角色|分工|责任|方式|规则|数量|时间|时限|日期|条件|范围|流程|上限|处理)(?:为|仍|尚|[:：])?(?:待定|待作者确认|有待确认|未确定)$/.test(phrase)
+        && !evidence.includes(phrase))
+        return '正文仍将执行条件或责任标为待定。按作者裁定同步网页、步骤和讲解，确实没有答案时列为待答问题。';
+    }
+  }
   const cap = strictLimit(evidence);
   const known = evidence.filter(t => !mention.test(t) && !/不适用于|不包括|排除/.test(t)).join('\n');
   const sameScope = /(?:仅|只)?适用于([^,，。！？；;\n]{4,80})/g;
@@ -65,7 +91,7 @@ export function deliveryEvidenceProblem(html: string, course: string, source: st
     const phrase = compact(piece);
     if (mention.test(phrase) || /[?？]/.test(phrase)) continue;
     for (const scope of phrase.matchAll(sameScope)) {
-      if (!phrase.includes('不适用于') && !known.includes(scope[1])) return '适用范围缺少原文依据。请引用对应原句或作者裁定，删除自行扩大或缩小的范围。';
+      if (!phrase.includes('不适用于') && !known.includes(scope[1])) return '适用范围缺少原文依据。删除所有无出处的适用范围、前提和合规检查，不能将“适用于”改写成另一种限制。直接从第一项具体操作讲起。';
     }
     const claim = inclusive.exec(phrase);
     if (cap && claim && claim[2] === cap.unit && Number(claim[1]) >= cap.count

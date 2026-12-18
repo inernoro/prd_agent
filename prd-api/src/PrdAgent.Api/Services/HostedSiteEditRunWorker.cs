@@ -47,6 +47,8 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
     private readonly ILogger<HostedSiteEditRunWorker> _logger;
     private readonly IReadOnlyList<Uri> _codeFilmSlots;
     private readonly int _codeFilmMinimumSlots;
+    private readonly IReadOnlyList<Uri> _deliveryReplicas;
+    private readonly Uri? _deliveryPrimary;
     private readonly int _parallelism;
     private readonly string _instanceId = $"{Environment.MachineName}:{Guid.NewGuid():N}";
 
@@ -66,6 +68,8 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
         _codeFilmSlots = configuration == null ? [] : OpenDesignTransportResolver.CodeFilmSlots(configuration);
         _codeFilmMinimumSlots = OpenDesignTransportResolver.CodeFilmMinimumSlots(configuration);
         _parallelism = configuration == null ? 1 : ResolveParallelism(configuration);
+        _deliveryReplicas = configuration == null ? [] : OpenDesignTransportResolver.DeliveryReplicas(configuration);
+        _deliveryPrimary = _deliveryReplicas.Count == 0 ? null : OpenDesignTransportResolver.Resolve(configuration!).BaseUrl;
     }
 
     internal static int ResolveParallelism(IConfiguration configuration)
@@ -80,7 +84,10 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
         var recovery = ReconcileLoopAsync(stoppingToken);
         var workers = Enumerable.Range(0, _parallelism).Select(index =>
             ConsumeQueueAsync(RunKinds.DesignArtifact, null, stoppingToken,
-                secondaryKind: _codeFilmSlots.Count == 0 && index == 0 ? RunKinds.CodeFilm : null));
+                secondaryKind: _codeFilmSlots.Count == 0 && index == 0 ? RunKinds.CodeFilm : null,
+                shareDelivery: _deliveryPrimary != null))
+            .Concat(_deliveryReplicas.Select(replica => ConsumeQueueAsync(
+                RunKinds.InformationDelivery, null, stoppingToken, slotReady: false, deliveryReplica: replica)));
         return Task.WhenAll(_codeFilmSlots.Count == 0
             ? workers.Append(recovery)
             : workers.Append(recovery).Append(ConsumeCodeFilmQueueAsync(stoppingToken)));
@@ -89,7 +96,7 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
     private async Task ConsumeCodeFilmQueueAsync(CancellationToken stoppingToken)
     {
         var startupPlan = await Task.WhenAll(_codeFilmSlots.Select(async slot =>
-            (Slot: slot, Ready: await ProbeCodeFilmSlotAsync(slot, stoppingToken))));
+            (Slot: slot, Ready: await ProbeServiceSlotAsync(slot, stoppingToken))));
         var readyCount = startupPlan.Count(slot => slot.Ready);
         _logger.Log(readyCount < _codeFilmMinimumSlots ? LogLevel.Warning : LogLevel.Information,
             "代码视频启动槽位规划 configured={Configured} ready={Ready} targetMinimum={TargetMinimum}",
@@ -99,11 +106,11 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
             ConsumeQueueAsync(RunKinds.CodeFilm, slot.Slot, stoppingToken, slot.Ready)));
     }
 
-    private async Task<bool> ProbeCodeFilmSlotAsync(Uri slot, CancellationToken ct)
+    private async Task<bool> ProbeServiceSlotAsync(Uri slot, CancellationToken ct)
     {
         using var scope = _scopeFactory.CreateScope();
         var executor = scope.ServiceProvider.GetRequiredService<OpenDesignServiceArtifactExecutor>();
-        return await executor.ProbeCodeFilmSlotAsync(slot, ct);
+        return await executor.ProbeServiceSlotAsync(slot, ct);
     }
 
     private async Task ReconcileLoopAsync(CancellationToken stoppingToken)
@@ -139,25 +146,28 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
 
     private async Task ConsumeQueueAsync(
         string kind, Uri? codeFilmSlot, CancellationToken stoppingToken,
-        bool slotReady = true, string? secondaryKind = null)
+        bool slotReady = true, string? secondaryKind = null, Uri? deliveryReplica = null, bool shareDelivery = false)
     {
-        var nextProbeAt = DateTime.UtcNow + CodeFilmSlotProbeInterval;
+        var serviceSlot = codeFilmSlot ?? deliveryReplica;
+        var nextProbeAt = deliveryReplica == null ? DateTime.UtcNow + CodeFilmSlotProbeInterval : DateTime.MinValue;
         var slotQueue = codeFilmSlot == null ? null : RunKinds.CodeFilmSlotQueue(codeFilmSlot.AbsoluteUri);
         var preferSecondary = false;
+        // 主服务在原有队列与信息传递之间轮转，副本只取信息传递。没有配置副本时沿用原队列。
+        var preferDelivery = false;
         while (!stoppingToken.IsCancellationRequested)
         {
             string? runId = null;
             try
             {
-                if (codeFilmSlot != null)
+                if (serviceSlot != null)
                 {
                     if (DateTime.UtcNow >= nextProbeAt)
                     {
-                        var ready = await ProbeCodeFilmSlotAsync(codeFilmSlot, stoppingToken);
+                        var ready = await ProbeServiceSlotAsync(serviceSlot, stoppingToken);
                         nextProbeAt = DateTime.UtcNow + CodeFilmSlotProbeInterval;
                         if (slotReady != ready)
                             _logger.Log(ready ? LogLevel.Information : LogLevel.Warning,
-                                "代码视频执行槽状态变化 slot={Slot} ready={Ready}", codeFilmSlot, ready);
+                                "OpenDesign 执行槽状态变化 kind={Kind} slot={Slot} ready={Ready}", kind, serviceSlot, ready);
                         slotReady = ready;
                     }
                     if (!slotReady)
@@ -167,7 +177,9 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
                     }
                 }
 
-                if (secondaryKind != null)
+                if (shareDelivery && preferDelivery)
+                    runId = await _queue.DequeueAsync(RunKinds.InformationDelivery, TimeSpan.Zero, stoppingToken);
+                if (runId == null && secondaryKind != null)
                 {
                     var first = preferSecondary ? secondaryKind : kind;
                     var second = preferSecondary ? kind : secondaryKind;
@@ -175,18 +187,24 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
                     runId = await _queue.DequeueAsync(first, TimeSpan.Zero, stoppingToken)
                         ?? await _queue.DequeueAsync(second, TimeSpan.Zero, stoppingToken);
                 }
-                else
+                else if (runId == null)
                 {
                     if (slotQueue != null)
                         runId = await _queue.DequeueAsync(slotQueue, TimeSpan.Zero, stoppingToken);
-                    runId ??= await _queue.DequeueAsync(kind, TimeSpan.FromSeconds(1), stoppingToken);
+                    runId ??= await _queue.DequeueAsync(kind, shareDelivery ? TimeSpan.Zero : TimeSpan.FromSeconds(1), stoppingToken);
+                }
+                if (shareDelivery)
+                {
+                    if (runId == null && !preferDelivery)
+                        runId = await _queue.DequeueAsync(RunKinds.InformationDelivery, TimeSpan.Zero, stoppingToken);
+                    preferDelivery = !preferDelivery;
                 }
                 if (string.IsNullOrWhiteSpace(runId))
                 {
                     await Task.Delay(250, stoppingToken);
                     continue;
                 }
-                await ProcessAsync(runId, CancellationToken.None, codeFilmSlot);
+                await ProcessAsync(runId, CancellationToken.None, codeFilmSlot, deliveryReplica);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
@@ -199,12 +217,27 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
         }
     }
 
-    internal async Task ProcessAsync(string runId, CancellationToken ct, Uri? codeFilmSlot = null)
+    internal async Task ProcessAsync(string runId, CancellationToken ct, Uri? codeFilmSlot = null, Uri? deliveryReplica = null)
     {
         using var scope = _scopeFactory.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<MongoDbContext>();
         var publicLifecycle = scope.ServiceProvider.GetRequiredService<IWebPageDesignArtifactLifecycleAdapter>();
         var lifecycle = scope.ServiceProvider.GetRequiredService<IDesignArtifactLifecycleService>();
+        if (deliveryReplica != null)
+        {
+            if (!_deliveryReplicas.Contains(deliveryReplica)) throw new InvalidOperationException("未配置的信息传递副本");
+            var queued = await db.DesignArtifactRuns.Find(item => item.Id == runId
+                && item.DeploymentSlug == DeploymentScope.Current && item.Status == RunStatuses.Queued
+                && item.DeliveryWaitingSince == null && item.LeaseOwnerId == null && item.CancelRequestedAt == null)
+                .FirstOrDefaultAsync(ct);
+            if (queued == null) return;
+            var target = OpenDesignTransportResolver.QueueForRun(queued, _codeFilmSlots, true);
+            if (target != RunKinds.InformationDelivery)
+            {
+                await _queue.EnqueueAsync(target, runId, ct);
+                return;
+            }
+        }
         if (codeFilmSlot != null)
         {
             // 旧队列消息可能在新版本上线前已写入。认领前转交，避免扣住另一个槽。
@@ -244,7 +277,7 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
         bool acknowledgeStop;
         try
         {
-            acknowledgeStop = await ExecuteClaimedAsync(scope, db, publicLifecycle, run, leaseOwner, codeFilmSlot, ct);
+            acknowledgeStop = await ExecuteClaimedAsync(scope, db, publicLifecycle, run, leaseOwner, codeFilmSlot, deliveryReplica, ct);
         }
         catch (TaskExecutionAdmissionException ex) when (ex.Code == "TASK_EXECUTION_LEASE_INVALID")
         {
@@ -258,7 +291,7 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
 
     private async Task<bool> ExecuteClaimedAsync(
         IServiceScope scope, MongoDbContext db, IWebPageDesignArtifactLifecycleAdapter publicLifecycle,
-        DesignArtifactRun run, string leaseOwner, Uri? codeFilmSlot, CancellationToken ct)
+        DesignArtifactRun run, string leaseOwner, Uri? codeFilmSlot, Uri? deliveryReplica, CancellationToken ct)
     {
         var runId = run.Id;
         // 已经提交的轮次只读取并核验结果，执行器会先结束原会话，不会发出模型请求。
@@ -267,6 +300,21 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
             ? new TaskExecutionAttempt(null, false)
             : await TaskExecutionAttempt.AcquireAsync(_taskExecutions, run.TaskPermitId, run.Id);
         if (taskExecutionAttempt.ShouldSkip) return false;
+        if (_deliveryPrimary != null && OpenDesignTransportResolver.IsServiceDelivery(run)
+            && run.DeliveryServiceSlot == null && run.WorkspaceResultAssetKey == null)
+        {
+            var slot = (deliveryReplica ?? _deliveryPrimary).AbsoluteUri;
+            var now = DateTime.UtcNow;
+            var assigned = await db.DesignArtifactRuns.UpdateOneAsync(
+                item => item.Id == runId && item.DeploymentSlug == DeploymentScope.Current
+                    && item.Status == RunStatuses.Running && item.LeaseOwnerId == leaseOwner
+                    && item.LeaseExpiresAt > now && item.DeliveryServiceSlot == null,
+                Builders<DesignArtifactRun>.Update.Set(item => item.DeliveryServiceSlot, slot),
+                cancellationToken: ct);
+            if (assigned.ModifiedCount != 1) return false;
+            run.DeliveryServiceSlot = slot;
+            _logger.LogInformation("信息传递分配独立工作区 run={RunId} slot={Slot}", runId, slot);
+        }
         if (run.ArtifactType == DesignArtifactTypes.CodeFilm && codeFilmSlot != null
             && run.CodeFilmRuntimeSlot == null && run.ResumeFilmFromRunId == null)
         {
@@ -1347,7 +1395,8 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
             publicLifecycle,
             scope.ServiceProvider.GetRequiredService<IDesignArtifactLifecycleService>(),
             _logger,
-            _codeFilmSlots);
+            _codeFilmSlots,
+            _deliveryPrimary != null);
     }
 
     internal static async Task RecoverSavedDeliveryTurnsAsync(MongoDbContext db, IRunQueue queue,
@@ -2273,7 +2322,8 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
         IWebPageDesignArtifactLifecycleAdapter? publicLifecycle = null,
         IDesignArtifactLifecycleService? lifecycle = null,
         ILogger? logger = null,
-        IReadOnlyList<Uri>? codeFilmSlots = null)
+        IReadOnlyList<Uri>? codeFilmSlots = null,
+        bool separateDelivery = false)
     {
         codeFilmSlots ??= [];
         // 恢复以精确 revision 为主。唯一的跨 revision 动作是下面的「接管上一版的孤儿任务」：
@@ -2367,7 +2417,7 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
                         CancellationToken.None);
                     try
                     {
-                        await queue.EnqueueAsync(OpenDesignTransportResolver.QueueForRun(resumed, codeFilmSlots), resumed.Id, CancellationToken.None);
+                        await queue.EnqueueAsync(OpenDesignTransportResolver.QueueForRun(resumed, codeFilmSlots, separateDelivery), resumed.Id, CancellationToken.None);
                     }
                     catch
                     {
@@ -2489,7 +2539,7 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
                     Builders<DesignArtifactRun>.Update.Set(row => row.DeploymentSlug, currentScope)
                         .Set(row => row.RecoveryEnqueuedAt, now), cancellationToken: ct);
                 if (write.ModifiedCount == 1)
-                    await queue.EnqueueAsync(OpenDesignTransportResolver.QueueForRun(candidate, codeFilmSlots), candidate.Id, CancellationToken.None);
+                    await queue.EnqueueAsync(OpenDesignTransportResolver.QueueForRun(candidate, codeFilmSlots, separateDelivery), candidate.Id, CancellationToken.None);
             }
         }
 
@@ -2513,7 +2563,7 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
                 Builders<DesignArtifactRun>.Update.Set(x => x.RecoveryEnqueuedAt, now),
                 cancellationToken: CancellationToken.None);
             if (write.ModifiedCount == 1)
-                await queue.EnqueueAsync(OpenDesignTransportResolver.QueueForRun(candidate, codeFilmSlots), candidate.Id, CancellationToken.None);
+                await queue.EnqueueAsync(OpenDesignTransportResolver.QueueForRun(candidate, codeFilmSlots, separateDelivery), candidate.Id, CancellationToken.None);
         }
 
         if (activityRecorder != null)
