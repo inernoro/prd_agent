@@ -264,6 +264,7 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
   const [downloadNote, setDownloadNote] = useState<{ text: string; tone: 'info' | 'error'; detail?: string } | null>(null);
   const reviewFrameRef = useRef<HTMLIFrameElement>(null);
   const replaceInputRef = useRef<HTMLInputElement>(null);
+  const moreButtonRef = useRef<HTMLButtonElement>(null);
   const [showComments, setShowComments] = useState(() => !embedded && searchParams.has('review'));
   /** 右侧提问面板。和讨论共用右栏，同一时间只开一个 */
   const [showAsk, setShowAsk] = useState(false);
@@ -1007,7 +1008,7 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
               <RelatedDocumentsBar siteId={liveSite.id} variant="toolbar" reviewReader source={{ token, password: password || undefined }}
                 onNavigate={openRelatedDocument} />
             </div>
-            {token && !liveSite.wrappedAssetType && <ReviewVersionBar review={review} canUpload={liveSite.viewerCanEdit === true} readerToolbar mobileMenu={isMobile} readerStage={reviewFrameRef} inputRef={replaceInputRef} />}
+            {token && !liveSite.wrappedAssetType && <ReviewVersionBar review={review} canUpload={liveSite.viewerCanEdit === true} readerToolbar mobileMenu={isMobile ? moreButtonRef : undefined} readerStage={reviewFrameRef} inputRef={replaceInputRef} />}
             {isMobile && token && <ReviewReaderTabs discussion={showComments} count={commentCount} asking={showAsk}
               documentId={documentPanelId} discussionId={discussionPanelId}
               onChange={discussion => { setShowAsk(false); setShowComments(discussion); }} />}
@@ -1044,7 +1045,7 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
               {token && !isMobile && <ReviewToolbarControls review={review} canUpload={liveSite.viewerCanEdit === true}
                 onOpen={() => setShowComments(value => !value)} expanded={showComments} count={commentCount} showVersions={false} showBubbleToggle={!liveSite.wrappedAssetType} readerLayout
                 />}
-              <SharePageActions site={site} compact menu onSettingsSaved={async () => {
+              <SharePageActions site={site} compact menu menuAnchor={moreButtonRef} onSettingsSaved={async () => {
                 if (!token) return;
                 const result = await viewSiteShare(token, password || undefined);
                 if (!result.success) throw new Error('refresh failed');

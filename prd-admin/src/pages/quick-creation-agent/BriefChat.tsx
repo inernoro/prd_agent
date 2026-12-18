@@ -1,6 +1,7 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import { ArrowRight, Check, Circle, Clapperboard, Play, Sparkles } from 'lucide-react';
 import { Button } from '@/components/design/Button';
+import { Markdown } from '@/components/markdown/Markdown';
 import { StreamingText } from '@/components/streaming';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import { AgentTurn, UserTurn } from './Conversation';
@@ -43,6 +44,16 @@ export interface BriefPending {
   platform?: string;
 }
 
+function renderBriefReply(text: string) {
+  return (
+    <div data-qc="brief-reply" className="space-y-2 text-[14px] leading-6 [overflow-wrap:anywhere] [&_ol]:list-decimal [&_ol]:pl-5 [&_ul]:list-disc [&_ul]:pl-5 [&_pre]:whitespace-pre-wrap">
+      <Markdown allowedElements={['p', 'br', 'strong', 'em', 'del', 'ul', 'ol', 'li', 'blockquote', 'code', 'pre', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6']} unwrapDisallowed>
+        {text}
+      </Markdown>
+    </div>
+  );
+}
+
 export function BriefConversation({ session, pending, templates, disabled, ready, onSend, onPick, onGenerate, targetDuration, trialControl, trialOn }: {
   session: QcBriefSession | null;
   pending: BriefPending | null;
@@ -68,7 +79,7 @@ export function BriefConversation({ session, pending, templates, disabled, ready
         ? <UserTurn key={message.id}><p className="m-0 whitespace-pre-wrap text-[14px]">{message.text}</p></UserTurn>
         : (
           <AgentTurn key={message.id} status={message.model && [message.model, message.platform].filter(Boolean).join(' · ')}>
-            <p className="m-0 whitespace-pre-wrap text-[14px] leading-6">{message.text}</p>
+            {renderBriefReply(message.text)}
             {message === lastMessage && !pending && !!message.quickReplies?.length && (
               <div className="flex flex-wrap gap-1.5" aria-label="可以直接点的回答">
                 {message.quickReplies.map(value => <button key={value} type="button" className="qc-face qc-face-chip relative inline-flex items-center px-3 text-[12.5px] text-token-primary disabled:opacity-50"
@@ -102,7 +113,7 @@ export function BriefConversation({ session, pending, templates, disabled, ready
         {pending.mode === 'message' && <UserTurn><p className="m-0 whitespace-pre-wrap text-[14px]">{pending.text}</p></UserTurn>}
         <AgentTurn status={[pending.model, pending.platform].filter(Boolean).join(' · ')}>
           {pending.reply
-            ? <StreamingText text={pending.reply} streaming />
+            ? <StreamingText text={pending.reply} streaming markdown renderMarkdown={renderBriefReply} />
             : <span className="inline-flex items-center gap-2 text-[13px] text-token-secondary" role="status"><MapSpinner size={14} />{pending.phase}</span>}
         </AgentTurn>
       </>}

@@ -798,6 +798,15 @@ function pptxFixture(text: string) {
   ]);
 }
 
+async function expectImageReferenceRecovery(page: Page) {
+  // 接口和存储仍用 @img2。界面须显示可读的「图2」，并说明哪些输入保留、如何恢复。
+  const notice = page.getByText(/参考图\s*图2\s*无法使用/);
+  await expect(notice).toBeVisible({ timeout: 30_000 });
+  await expect(notice).toContainText('其他输入已保留');
+  await expect(notice).toContainText('重新选择这张图片');
+  await expect(notice).not.toContainText('@img2');
+}
+
 async function createVisualWorkspace(page: Page, token: string, suffix: string) {
   const attemptId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   const response = await page.request.post('/api/visual-agent/image-master/workspaces', {
@@ -5036,7 +5045,7 @@ test.describe('稳定冒烟：双环境合成登录与模块入口', () => {
 
       await picker.setInputFiles([file('dup1.png'), file('dup2.png')]);
       await expect(page.getByTestId('canvas-image')).toHaveCount(2, { timeout: 30_000 });
-      await expect(page.getByText('已把 2 张图片加入画板。你可以选中其中一张作为首帧，或用 @imgN 引用多张图。')).toBeVisible();
+      await expect(page.getByText('已把 2 张图片加入画板。点击图片可添加为参考图，再输入你想怎么修改。')).toBeVisible();
       await expect(page.locator('[data-testid="canvas-image"][alt="dup1.png"]')).toHaveCount(1);
       await expect(page.locator('[data-testid="canvas-image"][alt="dup2.png"]')).toHaveCount(1);
 
@@ -5154,9 +5163,7 @@ test.describe('稳定冒烟：双环境合成登录与模块入口', () => {
 
       await page.goto(`/visual-agent/${workspace.id}`, { waitUntil: 'domcontentloaded' });
       await dismissBlockingTutorial(page);
-      const visibleError = page.getByText(/参考图 @img2 无法使用/);
-      await expect(visibleError).toBeVisible({ timeout: 30_000 });
-      await expect(visibleError).toContainText('其他输入已保留');
+      await expectImageReferenceRecovery(page);
       await testInfo.attach('multi-image-readable-error', { body: await page.screenshot(), contentType: 'image/png' });
     } finally {
       const deleted = await page.request.delete(`/api/visual-agent/image-master/workspaces/${workspace.id}`, {
@@ -5235,8 +5242,7 @@ test.describe('稳定冒烟：双环境合成登录与模块入口', () => {
 
       await page.goto(`/visual-agent/${workspace.id}`, { waitUntil: 'domcontentloaded' });
       await dismissBlockingTutorial(page);
-      await expect(page.getByText(/参考图 @img2 无法使用/)).toBeVisible({ timeout: 30_000 });
-      await expect(page.getByText(/其他输入已保留/)).toBeVisible();
+      await expectImageReferenceRecovery(page);
       await testInfo.attach('multi-image-broken-reference', { body: await page.screenshot(), contentType: 'image/png' });
     } finally {
       const deleted = await page.request.delete(`/api/visual-agent/image-master/workspaces/${workspace.id}`, {

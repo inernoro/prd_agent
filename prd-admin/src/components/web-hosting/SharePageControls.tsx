@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { ArrowLeft, MoreHorizontal, Pencil, Settings2 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { Dialog } from '@/components/ui/Dialog';
@@ -66,10 +66,11 @@ export function SharePageTitle({ site, onRenamed, rename }: {
   </>;
 }
 
-export function SharePageActions({ site, compact, menu, children, onSettingsSaved }: {
+export function SharePageActions({ site, compact, menu, menuAnchor, children, onSettingsSaved }: {
   site: SharedSiteInfo;
   compact: boolean;
   menu?: boolean;
+  menuAnchor?: RefObject<HTMLButtonElement>;
   children?: ReactNode;
   onSettingsSaved: () => Promise<void>;
 }) {
@@ -86,7 +87,7 @@ export function SharePageActions({ site, compact, menu, children, onSettingsSave
     </button>{children}
   </>;
   return <>
-    {menu ? <ShareMoreMenu adaptive>{actions}</ShareMoreMenu> : actions}
+    {menu ? <ShareMoreMenu adaptive menuAnchor={menuAnchor}>{actions}</ShareMoreMenu> : actions}
     {settingsOpen && site.viewerIsOwner && <Suspense fallback={<MapSpinner size={16} />}>
       <SiteSettingsDialog siteId={site.id} siteTitle={site.title} onClose={() => setSettingsOpen(false)}
         onSaved={async () => {
@@ -99,10 +100,11 @@ export function SharePageActions({ site, compact, menu, children, onSettingsSave
 
 
 /** 低频动作放在同一个锚定菜单里，避免占满阅读页顶栏。 */
-export function ShareMoreMenu({ children, adaptive = false }: { children: ReactNode; adaptive?: boolean }) {
+export function ShareMoreMenu({ children, adaptive = false, menuAnchor }: { children: ReactNode; adaptive?: boolean; menuAnchor?: RefObject<HTMLButtonElement> }) {
   const [open, setOpen] = useState(false);
   const theme = useResolvedThemeMode();
-  const anchor = useRef<HTMLButtonElement>(null);
+  const ownAnchor = useRef<HTMLButtonElement>(null);
+  const anchor = menuAnchor ?? ownAnchor;
   const menu = useRef<HTMLDivElement>(null);
   const focusOnOpen = useRef(false);
   useEffect(() => {

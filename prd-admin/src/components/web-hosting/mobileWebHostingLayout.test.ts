@@ -23,7 +23,8 @@ describe('mobile web hosting layout', () => {
     expect(toolbar).toContain('height: calc(48px + env(safe-area-inset-top, 0px))');
     for (const source of [previewSource, shareSource]) {
       expect(source).toContain('<ReviewReaderTabs discussion={showComments}');
-      expect(source).toContain('mobileMenu={isMobile}');
+      expect(source).toContain('mobileMenu={isMobile ? moreButtonRef : undefined}');
+      expect(source).toContain('menuAnchor={moreButtonRef}');
       expect(source).toContain('<ReviewMobileMenuItems review={review} />');
     }
   });
@@ -37,7 +38,7 @@ describe('mobile web hosting layout', () => {
   it('keeps preview actions together and tucks secondary actions into the menu on narrow screens', () => {
     expect(previewSource).toContain('review-reader-toolbar');
     expect(previewSource).toContain('review-reader-actions');
-    expect(previewSource).toContain('<ShareMoreMenu adaptive>');
+    expect(previewSource).toContain('<ShareMoreMenu adaptive menuAnchor={moreButtonRef}>');
     expect(reviewStyles).toMatch(/\.review-reader-actions,\s*[^{}]*\.share-topbar-actions \{[^}]*flex-wrap: nowrap/);
   });
 
