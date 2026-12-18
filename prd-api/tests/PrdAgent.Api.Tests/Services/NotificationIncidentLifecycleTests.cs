@@ -41,7 +41,8 @@ public sealed class NotificationIncidentLifecycleTests
         };
         static JsonElement Data(IActionResult result) => JsonSerializer.SerializeToElement(
             Assert.IsType<OkObjectResult>(result).Value, new JsonSerializerOptions(JsonSerializerDefaults.Web)).GetProperty("data");
-        async Task<string?> Version(string id) => Data(await Viewer(id).List()).GetProperty("items")[0].GetProperty("toastVersion").GetString();
+        async Task<string?> Version(string id, string field = "toastVersion") =>
+            Data(await Viewer(id).List()).GetProperty("items")[0].GetProperty(field).GetString();
         async Task<bool> Claim(string id, string version) =>
             Data(await Viewer(id).ClaimToast(new("fault", version))).GetProperty("granted").GetBoolean();
         Assert.Null(await Version("a"));
@@ -56,11 +57,18 @@ public sealed class NotificationIncidentLifecycleTests
         Assert.Equal("open", stored.Status);
         Assert.Null(stored.HandledAt);
         Assert.Equal("active", stored.IncidentState);
+        Assert.Equal(first, await Version("a", "toastClaimedVersion"));
+        Assert.Null(await Version("b", "toastClaimedVersion"));
+        gateway = false;
+        Assert.Null(await Version("a", "toastClaimedVersion"));
+        Assert.Null(await Version("a"));
+        gateway = true;
         Assert.True(await Claim("b", first));
         await notifications.UpdateOneAsync(n => n.Id == "fault", Builders<AdminNotification>.Update.Inc(n => n.OccurrenceCount, 20));
         Assert.Null(await Version("a"));
         await notifications.UpdateOneAsync(n => n.Id == "fault", Builders<AdminNotification>.Update.Inc(n => n.PushEpisode, 1));
         Assert.False(await Claim("a", first));
+        Assert.Null(await Version("a", "toastClaimedVersion"));
         Assert.True(await Claim("a", Assert.IsType<string>(await Version("a"))));
     }
 

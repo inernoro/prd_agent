@@ -13,6 +13,8 @@ export type AdminNotificationItem = {
   pushEpisode?: number;
   /** 当前账号尚未展示过的提醒版本。空值仅在通知中心保留。 */
   toastVersion?: string | null;
+  /** 只用于当前已成功领取的窗口在轮询时保持显示，不授予新的展示权。 */
+  toastClaimedVersion?: string | null;
   incidentId?: string | null;
   incidentState?: string | null;
   requestOutcome?: string | null;

@@ -244,15 +244,14 @@ public sealed class NotificationsController : ControllerBase
     private static string ToastViewer(string userId)
         => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(userId)));
 
-    private static string? ToastVersion(AdminNotification n, bool canOpenGateway, string viewer)
+    private static string? EligibleToastVersion(AdminNotification n, bool canOpenGateway)
     {
         if (n.Status != "open" || (n.Level != "error" && !(n.Level == "warning" && !string.IsNullOrWhiteSpace(n.TargetUserId))))
             return null;
         if (AdminNotificationAudience.RequiresGatewayObjectPermission(n) && !canOpenGateway)
             return null;
         // 连续失败只更新计数和时间。真正复发、升级才可再次打断。
-        var version = $"{n.PushEpisode}:{n.Level}:{n.IncidentState ?? "unknown"}";
-        return n.ToastReceipts.TryGetValue(viewer, out var seen) && seen == version ? null : version;
+        return $"{n.PushEpisode}:{n.Level}:{n.IncidentState ?? "unknown"}";
     }
 
     [HttpPost("claim-toast")]
@@ -265,7 +264,7 @@ public sealed class NotificationsController : ControllerBase
             await HasAdminNotificationPermissionAsync(ct)) & f.Eq(n => n.Id, request.Id);
         var item = await _db.AdminNotifications.Find(visible).FirstOrDefaultAsync(ct);
         if (item == null || string.IsNullOrWhiteSpace(request.Version)
-            || ToastVersion(item, await HasGatewayActionPermissionAsync(ct), viewer) != request.Version)
+            || EligibleToastVersion(item, await HasGatewayActionPermissionAsync(ct)) != request.Version)
             return Ok(ApiResponse<object>.Ok(new { granted = false }));
 
         // 多端同时打开时只有一个窗口拿到展示权。只写接收人自己的记录，不更改列表排序或共享确认状态。
@@ -466,6 +465,8 @@ public sealed class NotificationsController : ControllerBase
         var presentation = ToUserReadablePresentation(n);
         var gatewayDiagnostic = AdminNotificationAudience.RequiresGatewayObjectPermission(n);
         var restrictDiagnostic = gatewayDiagnostic && !canOpenGateway;
+        var version = EligibleToastVersion(n, canOpenGateway);
+        var claimed = version != null && n.ToastReceipts.TryGetValue(viewer, out var seen) && seen == version;
         if (restrictDiagnostic && !IsLegacyQuotaWithoutStructuredFacts(n))
         {
             // 运营通知可见性不授予网关对象查看权；普通运营管理员只看到适用的影响与下一步。
@@ -489,7 +490,9 @@ public sealed class NotificationsController : ControllerBase
             n.Status,
             n.TargetUserId,
             n.PushEpisode,
-            toastVersion = ToastVersion(n, canOpenGateway, viewer),
+            toastVersion = claimed ? null : version,
+            // 仅让已获准的窗口维持当前提示。收回权限后，两个版本字段都为空。
+            toastClaimedVersion = claimed ? version : null,
             n.IncidentId,
             incidentState = n.IncidentState ?? (IsLegacyIncident(n) ? "unknown" : null),
             requestOutcome = n.RequestOutcome ?? (IsLegacyIncident(n) ? "unknown" : null),

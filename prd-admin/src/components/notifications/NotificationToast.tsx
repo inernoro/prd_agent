@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { X } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import { Button } from '@/components/design/Button';
@@ -19,6 +20,8 @@ export function NotificationToast({ item, others, busy, onOpen, onShowAll, onDis
   onDismiss: () => void;
   onHover: (hovering: boolean) => void;
 }) {
+  // 轮询、切换窗口或权限变化可能直接卸载弹窗，此时没有 mouseleave 事件。
+  useEffect(() => () => onHover(false), [onHover]);
   const type = getNotificationType(item);
   const Icon = type.icon;
   return createPortal(

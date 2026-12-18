@@ -3,6 +3,7 @@ import { act, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import { beginEntryArrival, finishEntryArrival, useEntryArrival } from '@/components/effects/entryArrival';
+import { NotificationToast } from './NotificationToast';
 import { useNotificationToast } from './useNotificationToast';
 import { needsAttention, notificationToastKey } from '@/lib/notificationPresentation';
 import type { AdminNotificationItem } from '@/services/contracts/notifications';
@@ -108,4 +109,42 @@ it('额度提醒只在前台申请一次，换账号、无权限、其他窗口�
     await act(async () => root.render(<Probe key="reopen" />));
     expect(host.textContent).toBe('');
   } finally { vi.restoreAllMocks(); act(() => root.unmount()); }
+});
+
+it('鼠标停在提醒上时刷新移除已展示项，后续新事件仍可提示', async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const dismissed = new Set<string>();
+  const claim = vi.fn(allow);
+  function Probe({ items }: { items: AdminNotificationItem[] }) {
+    const [hovering, setHovering] = useState(false);
+    const current = useNotificationToast({ viewer: 'a', claim, notifications: items,
+      dismissed, paused: hovering, collapsed: false, snoozed: false,
+      onDismiss: vi.fn(), onCollapsedChange: vi.fn() });
+    return current && <NotificationToast item={current} others={0} busy={false}
+      onOpen={vi.fn()} onShowAll={vi.fn()} onDismiss={vi.fn()} onHover={setHovering} />;
+  }
+  try {
+    await act(async () => root.render(<Probe items={[error]} />));
+    const toast = document.querySelector('[role="alert"]');
+    expect(toast?.textContent).toContain(error.title);
+    await act(async () => { toast?.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })); });
+    // 列表刷新时当前窗口仍在阅读，只有它能继续显示这条提醒。
+    const claimed = { ...error, toastVersion: null, toastClaimedVersion: error.toastVersion };
+    await act(async () => root.render(<Probe items={[claimed]} />));
+    expect(document.querySelector('[role="alert"]')).toBe(toast);
+    expect(claim).toHaveBeenCalledTimes(1);
+    // 撤权后不能保留，也不能让悬停状态阻塞下一条。
+    const seen = { ...error, toastVersion: null, toastClaimedVersion: null };
+    await act(async () => root.render(<Probe items={[seen]} />));
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+    const next = { ...error, id: 'second-alert', title: '新的待处理事件' };
+    await act(async () => root.render(<Probe items={[seen, next]} />));
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain(next.title);
+    expect(claim).toHaveBeenCalledTimes(2);
+    await act(async () => root.render(<Probe key="new-window" items={[claimed]} />));
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+    expect(claim).toHaveBeenCalledTimes(2);
+  } finally { act(() => root.unmount()); }
 });

@@ -26,11 +26,16 @@ export function useNotificationToast({ notifications, dismissed, paused, snoozed
     return () => document.removeEventListener('visibilitychange', change);
   }, []);
   const candidate = useMemo(() => {
+    // 保留本窗口已获准且仍可见的同一事件，轮询不能打断阅读或让其他窗口重复展示。
+    const reading = granted && notifications.find(item =>
+      item.toastClaimedVersion && needsAttention(item) && !dismissed.has(notificationToastKey(item))
+      && JSON.stringify([viewer, item.id, item.toastClaimedVersion]) === granted);
+    if (reading) return reading;
     const pending = notifications.filter(item => item.toastVersion && needsAttention(item) && !dismissed.has(notificationToastKey(item)));
     return pending.find(item => item.level === 'error') ?? pending[0];
-  }, [notifications, dismissed]);
+  }, [notifications, dismissed, viewer, granted]);
   const id = candidate?.id;
-  const version = candidate?.toastVersion;
+  const version = candidate?.toastVersion ?? candidate?.toastClaimedVersion;
   const requestKey = JSON.stringify([viewer, id, version]);
   const attempt = useRef<{ key: string; result: Promise<boolean> }>();
   const current = visible && granted === requestKey ? candidate : undefined;
@@ -56,7 +61,7 @@ export function useNotificationToast({ notifications, dismissed, paused, snoozed
       setGranted('');
       return;
     }
-    if (!visible || paused || snoozed || collapsed || granted === requestKey) return;
+    if (granted === requestKey || !candidate?.toastVersion || !visible || paused || snoozed || collapsed) return;
     let cancelled = false;
     // 严格模式和重新渲染共享一次请求。权限变化、其他窗口先展示或请求失败都安静保留在铃铛。
     if (attempt.current?.key !== requestKey) {
@@ -66,7 +71,7 @@ export function useNotificationToast({ notifications, dismissed, paused, snoozed
       if (!cancelled && ok) setGranted(requestKey);
     });
     return () => { cancelled = true; };
-  }, [viewer, id, version, paused, snoozed, collapsed, granted, requestKey, claim, visible]);
+  }, [viewer, id, version, candidate?.toastVersion, paused, snoozed, collapsed, granted, requestKey, claim, visible]);
 
   useEffect(() => {
     if (!currentKey || paused || snoozed || collapsed) return;
