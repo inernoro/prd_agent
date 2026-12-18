@@ -323,6 +323,86 @@ describe('重启后的部署内存预留', () => {
     return { branch, shell, budget };
   }
 
+  function delayedInspection() {
+    const f = fixture('exited');
+    let reply!: (result: { stdout: string; stderr: string; exitCode: number }) => void;
+    const pending = new Promise<Parameters<typeof reply>[0]>(resolve => { reply = resolve; });
+    const exec = vi.spyOn(f.shell, 'exec').mockImplementation(() => pending);
+    const stopped = { id, status: 'exited', running: false, restarting: false, project: 'project', branch: 'branch', profile: 'web' };
+    const finish = (changes = {}) => reply({ stdout: JSON.stringify({ ...stopped, ...changes }), stderr: '', exitCode: 0 });
+    const local = [f.branch];
+    const start = (restoreStatic = async () => {}) => restoreDeploymentMemoryReservations([f.branch], () => [], {
+      ...f, restoreStatic, currentLocalBranches: () => local,
+    });
+    return { ...f, exec, finish, reply, start, local };
+  }
+
+  it('慢盘点不阻塞主控，先恢复内存与 PID 责任，实证停止后才唤醒其他启动', async () => {
+    const f = delayedInspection();
+    const pending = f.start();
+    let initial: Awaited<typeof pending> | undefined;
+    try {
+      pending.then(value => { initial = value; });
+      await new Promise<void>(resolve => setImmediate(resolve));
+      expect(initial).toMatchObject({ confirmedFinished: 0, retained: 1 });
+      expect(f.budget.memorySnapshot()).toMatchObject([{ key: 'old-web', memoryMB: 512, pids: 64 }]);
+      expect(f.budget.hasStartupMemoryHeadroom(600)).toBe(false);
+      const request = f.budget.acquire('start', { projectId: 'other' }, { memoryMB: 600, reservationKey: 'other' });
+      expect(f.budget.snapshot().start.queued).toHaveLength(1);
+      f.finish();
+      expect(await initial!.inspection).toBe(1);
+      const release = await request;
+      release(); f.budget.releaseMemory('other');
+      expect(f.budget.memorySnapshot()).toEqual([]);
+      expect(f.exec).toHaveBeenCalledOnce();
+    } finally { f.finish(); await pending; }
+  });
+
+  it.each(['预约替换', '容器替换', '服务替换', '已在运行', '迁出本机', '分支替换', '同名多项', '标识不符', '重启中', '超时', '不确定'])(
+    '后台收到旧回执时保留责任 · %s', async reason => {
+      const f = delayedInspection();
+      const service = f.branch.services.web;
+      if (reason === '同名多项') f.branch.services.api = { ...service, profileId: 'api', containerId: 'b'.repeat(64) };
+      const clock = vi.spyOn(performance, 'now').mockReturnValue(0);
+      try {
+        const result = await f.start();
+        if (reason === '预约替换') f.budget.reserveKnownMemory('old-web', 768, f.budget.memorySnapshot()[0].owner, 64, true, id);
+        if (reason === '容器替换') service.containerId = 'c'.repeat(64);
+        if (reason === '服务替换') f.branch.services.web = { ...service };
+        if (reason === '已在运行') service.status = 'running';
+        if (reason === '迁出本机') f.local.length = 0;
+        if (reason === '分支替换') f.local[0] = { ...f.branch };
+        if (reason === '超时') clock.mockReturnValue(15_000);
+        if (reason === '不确定') f.reply({ stdout: '', stderr: 'daemon unavailable', exitCode: 1 });
+        else f.finish(reason === '标识不符' ? { profile: 'api' } : reason === '重启中' ? { restarting: true } : {});
+        expect(await result.inspection).toBe(0);
+        expect(f.budget.memorySnapshot()).toMatchObject([{ key: 'old-web', memoryMB: reason === '预约替换' ? 768 : 512 }]);
+      } finally { clock.mockRestore(); f.finish(); }
+    });
+
+  it('仅精确缺失的回执可在后台结清，静态恢复失败后迟到的结果不能记账', async () => {
+    const f = delayedInspection();
+    const result = await f.start();
+    f.reply({ stdout: '', stderr: 'Error: No such container: ' + id, exitCode: 1 });
+    expect(await result.inspection).toBe(1);
+    expect(f.budget.memorySnapshot()).toEqual([]);
+    const failed = delayedInspection();
+    await expect(failed.start(async () => { throw new Error('restore failed'); })).rejects.toThrow('restore failed');
+    failed.finish();
+    await new Promise<void>(resolve => setImmediate(resolve));
+    expect(failed.budget.memorySnapshot()).toEqual([]);
+  });
+
+  it('静态恢复前已到达的停止回执不额外占用启动额度', async () => {
+    const f = delayedInspection();
+    const result = await f.start(async () => {
+      f.finish();
+      await new Promise<void>(resolve => setImmediate(resolve));
+    });
+    expect(result).toEqual({ confirmedFinished: 1, retained: 0 });
+    expect(f.budget.memorySnapshot()).toEqual([]);
+  });
+
   it('静态恢复未结束时允许只读盘点先行，恢复结束后才解析并记账', async () => {
     const f = fixture('running');
     let done!: () => void;
