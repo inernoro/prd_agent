@@ -485,7 +485,9 @@ describe('CDS 可撤销重启交接', () => {
     const warning = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {
       owner.restartScheduled = true;
-      await expect(Promise.resolve(checkpoint.retainForRestart())).resolves.toBeUndefined();
+      const confirmed = vi.fn();
+      await expect(Promise.resolve(checkpoint.retainForRestart(confirmed))).resolves.toBeUndefined();
+      expect(confirmed).not.toHaveBeenCalled();
       await checkpoint.rollback();
       expect(dispatches.map(job => job.action)).toEqual(['snapshot']);
       expect(warning).toHaveBeenCalledWith(expect.stringContaining('回执未确认'));
@@ -532,7 +534,10 @@ describe('CDS 可撤销重启交接', () => {
     const { runtime, dispatches } = realCheckpointRuntime(root);
     const owner = runtime.acquire({ source: 'self-update', actor: 'retention-still-alive' })!;
     const checkpoint = await createSelfUpdateCheckpoint(runtime, owner, root);
-    owner.restartScheduled = true; await checkpoint.retainForRestart();
+    const confirmed = vi.fn();
+    owner.restartScheduled = true;
+    await checkpoint.retainForRestart(confirmed);
+    expect(confirmed).toHaveBeenCalledOnce();
     const file = path.join(root, 'cds/.cds/checkpoint-retention.json'), before = fs.readFileSync(file, 'utf8');
     const record = JSON.parse(before);
     expect(record.slots[0].producer.birth.pid).toBe(process.pid);

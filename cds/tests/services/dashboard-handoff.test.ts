@@ -22,7 +22,7 @@ function setup() {
 }
 async function run(dir: string, source: string, args: string[] = []) {
   const script = `
-    import { parkDashboard,takeDashboard,registerDashboard,dashboardParkedAt } from './dist/services/dashboard-handoff.js';
+    import { parkDashboard,takeDashboard,registerDashboard,dashboardParkedAt,scheduleDashboardExit } from './dist/services/dashboard-handoff.js';
     import http from 'node:http';
     import { once } from 'node:events';
     const host = '127.0.0.1';
@@ -92,6 +92,51 @@ describe.skipIf(process.platform !== 'linux')('主控跨进程交接', () => {
     expect(sent).toBe(mode !== 'stalled');
     if (mode === 'stalled') expect(waited).toBeGreaterThanOrEqual(1450);
     else expect(waited).toBeLessThan(1400);
+  });
+
+  it.each(['direct', 'setHeader', 'chunked', 'late'])('提前排空仍让并行响应写完 %s', async mode => {
+    const root = setup();
+    const result = await run(root, `
+      let pending, retained = false, sse = false, body = false;
+      const server=http.createServer((req,res)=>{
+        if(req.url==='/slow') {
+          pending=res;
+          if (['direct','late'].includes(process.argv[1])) res.writeHead(200,{'Content-Length':6});
+          if (process.argv[1] === 'setHeader') res.setHeader('content-length',6);
+          res.write('one');
+          res.once('finish',()=>{body=true;});
+          return;
+        }
+        const start = performance.now();
+        const handoff = parkDashboard(process.cwd());
+        if (!handoff) throw new Error('not parked');
+        const confirm = scheduleDashboardExit(handoff, Date.now()+3000, res, () => {
+          console.log(JSON.stringify({port,retained,sse,body,ms:performance.now()-start}));
+          process.exit(0);
+        });
+        res.writeHead(200,{'Content-Type':'text/event-stream'});
+        res.once('finish',()=>{sse=true;});
+        setTimeout(()=>{retained=true;confirm();},30);
+        setTimeout(()=>res.end('data: ok\\n\\n'),70);
+        setTimeout(()=>pending.end('two'),process.argv[1]==='late'?1710:130);
+      });
+      server.listen(0,host); await once(server,'listening');
+      const port=server.address().port;
+      registerDashboard(server);
+      const get=path=>http.get({host,port,path,agent:false});
+      const [slow]=await once(get('/slow'),'response');
+      slow.resume();
+      get('/restart').on('response',res=>res.resume());
+    `,[mode]);
+    const status = JSON.parse(result.split('\n').at(-1)!);
+    expect(await run(root, `
+      const h=await takeDashboard(process.cwd(),host,Number(process.argv[1]));
+      if(!h) throw new Error('listener missing');
+      h.close();console.log('claimed');
+    `,[String(status.port)])).toBe('claimed');
+    expect(status).toMatchObject({ sse: true, retained: true, body: true });
+    expect(status.ms).toBeGreaterThanOrEqual(mode === 'late' ? 1690 : 110);
+    expect(status.ms).toBeLessThan(2800);
   });
 
   it('旧进程已退出，接班前没有代答，由同一监督者的新进程按原连接处理一次写请求',async()=>{
