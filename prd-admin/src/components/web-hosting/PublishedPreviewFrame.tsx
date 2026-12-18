@@ -47,12 +47,18 @@ const FilmFrame = forwardRef<HTMLIFrameElement, Props & { film: Film }>(
         allow={requested ? [props.allow, 'autoplay *'].filter(Boolean).join('; ') : props.allow}
         onLoad={event => {
           if (!ready && requested) {
-            const player = event.currentTarget.contentWindow?.frames[0];
+            const frame = event.currentTarget;
+            const player = frame.contentWindow?.frames[0];
             player?.postMessage({ type: 'map-film-play' }, '*');
             // 封面撤下时把空格键交给内层播放器。用户在等待期间已切到讨论或工具栏时，保留原焦点。
             const active = document.activeElement;
-            if (active === startButton.current || active === document.body || active === event.currentTarget) {
-              player?.focus();
+            if (player && (active === startButton.current || active === document.body || active === frame)) {
+              player.focus();
+              // 跨进程加载的沙箱有时在首帧后又聚焦外框。仅对同一部影片补交一次焦点，不延迟播放。
+              window.setTimeout(() => {
+                if (frame.isConnected && document.hasFocus() && document.activeElement === frame &&
+                  frame.contentWindow?.frames[0] === player) player.focus();
+              }, 400);
             }
           }
           setReady(true);
