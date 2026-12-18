@@ -60,7 +60,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, Optional
 
-VERSION = "0.27.3"  # ← bundled cli 变更时 bump；服务端自动读这一行
+VERSION = "0.27.4"  # ← bundled cli 变更时 bump；服务端自动读这一行
 
 CDS_SKILLS = ("cds", "cds-design", "cds-build", "cds-project-scan", "cds-deploy-pipeline", "cds-release", "preview-url")
 
@@ -1588,6 +1588,7 @@ _OPERATOR_REASONS = {
     "sqlserver_target_changed": "目标或凭据已发生变化，请核实原资源，重新申请审批。",
     "sqlserver_execution_failed": "建库结果未知，请先核实数据库是否已存在，勿重复提交。",
     "host_stats_incomplete": "主机采集不完整，核实缺失项，勿将缺失视为零负载。",
+    "release_log_snapshot_changed": "发布记录或快照已变化，请先核对当前日志与备份。",
     "shell_exit_nonzero": "命令返回非零退出码，请检查实际影响，勿重复执行。",
     "request_not_found": "未找到原请求，请在原站点用 operator mine 核实，勿重复提交。",
     "unauthorized": "未确认当前凭据，请用 auth inspect --strict 核对原站点与当前项目。",
@@ -1658,6 +1659,11 @@ def _operator_verification(raw, status, code):
         value = proof.get("exitCode")
         if type(value) is int and abs(value) < 2 ** 53 and (value == 0) == (status == "completed"):
             return {"kind": "process_exit", "exitCode": value}
+    if raw["opId"] == "release.restore-logs" and proof.get("kind") == "release_log_window":
+        runs, restored = proof.get("runs"), proof.get("restored")
+        if (status == "completed" and proof.get("checked") is True and type(runs) is int and
+                1 <= runs <= 4 and type(restored) is int and runs <= restored <= 499 * runs):
+            return {"kind": "release_log_window", "runs": runs, "restored": restored, "checked": True}
     if raw["opId"] == "host.stats" and proof.get("kind") == "host_samples":
         count, missing, checked = proof.get("observed"), proof.get("missing"), proof.get("checked")
         if (type(count) is int and type(checked) is bool and isinstance(missing, list)
@@ -1707,7 +1713,9 @@ def _operator_receipt(payload: Any, *, expected_op: str | None = None, expected_
         elif exit_code != 0:
             status, code = "failed", "shell_exit_nonzero"
     default_code, action, message = _OPERATOR_STATES[status]
-    if status in ("not_accepted", "unknown", "failed", "rejected") and isinstance(code, str) and code in _OPERATOR_REASONS:
+    if status == "expired" and code == "release_log_source_expired" and op == "release.restore-logs":
+        message = "主控重启，待核对的日志原文已清除，未执行。请用原始备份重新申请。"
+    elif status in ("not_accepted", "unknown", "failed", "rejected") and isinstance(code, str) and code in _OPERATOR_REASONS:
         message = ("预检未受理，未进入待审批。" if status == "not_accepted" else "") + _OPERATOR_REASONS[code]
         action = {"database_project_key_required": "use_project_key", "unknown_operation": "discover",
                   "operator_queue_full": "retry_later", "forbidden": "check_access"}.get(code, action)
@@ -1719,7 +1727,8 @@ def _operator_receipt(payload: Any, *, expected_op: str | None = None, expected_
     data = {"id": request_id or expected_id, "opId": op or expected_op, "status": status, "code": code,
             "nextAction": action, "message": message,
             "retryable": modern and raw.get("retryable") is True and status in ("expired", "not_accepted")}
-    if modern and "verification" in raw and op in ("shell.run", "host.stats") and status in ("completed", "failed"):
+    if ((modern and "verification" in raw and op in ("shell.run", "host.stats") and status in ("completed", "failed"))
+            or (op == "release.restore-logs" and status == "completed")):
         proof = _operator_verification(raw, status, code)
         if proof is not None and op == "shell.run" and "result" in legacy:
             result = legacy["result"]
