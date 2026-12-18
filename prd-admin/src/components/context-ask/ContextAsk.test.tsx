@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from 'react';
+import { act, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import { ContextAsk } from './ContextAsk';
@@ -77,6 +77,8 @@ it.each(['55', '55个名额'])('原句内核对模型返回的 %s，确认后只
     expect(el.querySelectorAll('textarea')).toHaveLength(1);
     expect(document.querySelector('dialog[aria-label="微替换"]')).toBeNull();
     expect(el.querySelector('mark')?.textContent).toBe('37');
+    expect(input().value).toBe('37');
+    act(() => button('用 AI 改写').click());
     type('改成 55'); enter();
     expect(el.querySelector('[role=status]')?.textContent).toContain('预计');
     const stream = vi.mocked(streamDirectChat).mock.calls[0][0];
@@ -188,7 +190,7 @@ it.each(['@', '/'])('%s 可以在已有问题中选用个人技能或临时使�
       messages={[]} title="文档" welcome="提问" placeholder="提问" isBusy={false} onPick={submit}
       openingQuestions={[]} refusal={null} onLogin={vi.fn()} onRetry={vi.fn()} onCancel={vi.fn()}
       phaseMessage="" elapsedSeconds={0} />));
-    await type('请审查' + trigger);
+    await type((trigger === '/' ? '请审查 ' : '请审查') + trigger);
     await act(async () => button('我的审查').click());
     expect(select).toHaveBeenCalledWith({ id: 'personal', label: '我的审查', kind: 'quick' });
     await type(trigger);
@@ -302,4 +304,60 @@ it('隐藏提示保留连续撤回，失败后不丢步骤，下一步只使用�
     act(() => vi.advanceTimersByTime(1));
     expect(el.querySelector('.micro-result')).toBeNull();
   } finally { vi.useRealTimers(); dispose(); }
+});
+
+it('实际问句斜线与技能快捷键分开，取消后继续打字不会再拦截，零匹配仍可发', async () => {
+  const { root, el, input, type, button, enter, dispose } = editor();
+  const ask = vi.fn(), chosen = vi.fn();
+  function Reader() {
+    const [draft, setDraft] = useState('');
+    return <ContextAsk title="报名" placeholder="提问" messages={[]} draft={draft} onDraft={setDraft}
+      localSkills={[{ id: 'mine', label: '评审', kind: 'quick' }]} onSkill={chosen} allowMarket={false}
+      isBusy={false} onPick={ask} openingQuestions={[]} refusal={null} onLogin={vi.fn()}
+      onRetry={vi.fn()} onCancel={vi.fn()} phaseMessage="" elapsedSeconds={0} />;
+  }
+  try {
+    await act(async () => root.render(<Reader />));
+    expect(document.activeElement).toBe(input());
+    for (const text of ['线上/线下都能报名吗', '线上/线下都能报名吗？', '5/6', 'https://example.com/path']) {
+      type(text);
+      expect(el.querySelector('.context-skills')).toBeNull();
+      expect(button('发送').disabled).toBe(false);
+      enter();
+      expect(ask).toHaveBeenLastCalledWith(text);
+    }
+    type('请问 /评');
+    expect(button('评审')).toBeTruthy();
+    act(() => { input().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+    type('请问 /评审');
+    expect(el.querySelector('.context-skills')).toBeNull();
+    type('请问 /评审？');
+    enter();
+    expect(ask).toHaveBeenLastCalledWith('请问 /评审？');
+    type('/没有此项');
+    expect(el.querySelector('.context-skills')).toBeTruthy();
+    enter();
+    expect(ask).toHaveBeenLastCalledWith('/没有此项');
+    expect(chosen).not.toHaveBeenCalled();
+    type('帮我@评');
+    enter();
+    expect(chosen).toHaveBeenCalledWith({ id: 'mine', label: '评审', kind: 'quick' });
+    expect(input().value).toBe('帮我');
+  } finally { dispose(); }
+});
+
+it('网页和文档的短数字选区直接选中原值，输入和回车都不发布', async () => {
+  const { root, input, type, enter, button, dispose } = editor();
+  const apply = vi.fn();
+  const fragments = [{ offset: 0, text: '甲 37' }, { offset: 10, text: '乙 37' }];
+  try {
+    await act(async () => root.render(<MicroReplace sourceKey="numbers" startOpen canGenerate
+      load={async () => ({ fragments, initial: { text: '37', offset: 12 }, apply })}/>));
+    await act(async () => { await new Promise(requestAnimationFrame); });
+    expect([input().value, input().selectionStart, input().selectionEnd]).toEqual(['37', 0, 2]);
+    type('55'); enter();
+    expect(button('替换原文')).toBeTruthy();
+    expect(apply).not.toHaveBeenCalled();
+    expect(streamDirectChat).not.toHaveBeenCalled();
+  } finally { dispose(); }
 });
