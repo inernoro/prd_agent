@@ -47,8 +47,21 @@ function strictLimit(evidence: string[]) {
 // A timestamp in a start condition (e.g. the date of the first submission) is not a
 // deadline for that action. Compare only explicit action/time pairs, never bare times.
 function* deadlinePairs(phrase: string): Generator<[string, string]> {
-  const governed = /(?:超过|晚于)([01]?\d:\d{2}|2[0-3]:\d{2})(?:才)?(提交|审核|关闭)(?!人)|([01]?\d:\d{2}|2[0-3]:\d{2})(?:之?[前后]|以[前后])(?:必须|务必|应当|应|需|须)?(?:逐包|完成)?(提交|审核|关闭)(?!人)/g;
-  for (const pair of phrase.matchAll(governed)) yield [pair[1] || pair[3], pair[2] || pair[4]];
+  const governed = /(?:超过|晚于)([01]?\d:\d{2}|2[0-3]:\d{2})(?:才)?|([01]?\d:\d{2}|2[0-3]:\d{2})(?:之?[前后]|以[前后])(?:必须|务必|应当|应|需|须)?/g;
+  // Only follow adjacent, coordinated actions. A role such as 审核人 or an
+  // unrelated clause must not inherit the deadline of the preceding action.
+  const action = /^(?:逐包|完成)?(?:全部|所有|每个|各个|各)?(?:(?:归档包|归档任务|包|材料|文件|任务)的?)?(提交|审核|关闭)(?!人)/;
+  const join = /^(?:归档任务|归档包|任务|工作|材料|文件)?(?:并且|以及|同时|并|和|与|及|、)/;
+  for (const pair of phrase.matchAll(governed)) {
+    let tail = phrase.slice(pair.index + pair[0].length);
+    for (let match = action.exec(tail); match; match = action.exec(tail)) {
+      yield [pair[1] || pair[2], match[1]];
+      tail = tail.slice(match[0].length);
+      const link = join.exec(tail);
+      if (!link) break;
+      tail = tail.slice(link[0].length);
+    }
+  }
   const explicit = /(提交|审核|关闭)(?:(?:截止(?:时间)?|时限|期限)(?:是|为|定为|按)?(?:首次提交(?:当日|当天))?|以首次提交(?:当日|当天))([01]?\d:\d{2}|2[0-3]:\d{2})/g;
   for (const pair of phrase.matchAll(explicit)) yield [pair[2], pair[1]];
 }

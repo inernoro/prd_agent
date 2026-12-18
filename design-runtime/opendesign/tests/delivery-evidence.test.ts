@@ -72,6 +72,25 @@ it('rejects a chapter label used as the entire spoken instruction', () => {
 describe('the action that a deadline governs', () => {
   const close = '归档任务必须在首次提交当天 16:00 前关闭。';
   const reply = '关闭以首次提交当天 16:00 前为准。超时须审核人明确批准并记录原因。';
+  it.each([
+    '在当天16:00前完成全部审核并关闭归档任务',
+    '在首次提交当天16:00前完成所有归档包的审核和关闭工作',
+    '在首次提交当天16:00前完成所有归档包审核和关闭工作',
+    '当天16:00前完成每个包的审核并关闭任务',
+    '16:00前关闭归档任务并完成全部审核',
+  ])('does not let a second action inherit a close-only deadline: %s', rule => {
+    expect(check(rule, {}, close, [reply])).toContain('审核');
+    expect(check(close, { steps: [rule] }, close, [reply])).toContain('审核');
+  });
+  it('distinguishes an explicit joint deadline from a role or an unrelated action', () => {
+    const both = '在首次提交当天16:00前完成所有归档包的审核和关闭工作';
+    expect(check(both, {}, both, [])).toBeUndefined();
+    expect(check('16:00前关闭任务', {}, both, [])).toBeUndefined();
+    expect(check('16:00前关闭归档任务', {}, '16:00前完成全部审核与关闭工作', [])).toBeUndefined();
+    expect(check(both, {}, close, ['另要求16:00前完成审核。'])).toBeUndefined();
+    for (const statement of ['16:00前完成全部关闭工作', '16:00前关闭归档任务并由审核人记录原因', '16:00前完成审核人指派', '无需在16:00前完成全部审核', '16:00前完成全部审核吗？', '16:00前关闭。审核另行办理。'])
+      expect(check(statement, {}, close, [reply])).toBeUndefined();
+  });
   it.each(['超过 16:00 提交的归档包，必须批准后受理。', '对于超时提交的归档包，提前向审核人说明原因。', '请在16：00前逐包提交。', '16:00 前必须完成审核。'])('rejects a deadline applied to a different step: %s', rule => {
     expect(check(rule, {}, close, [reply])).toContain('关闭');
     expect(check(close, { practice: { answer: rule } }, close, [reply])).toContain('关闭');
