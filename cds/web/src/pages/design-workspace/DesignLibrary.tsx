@@ -488,11 +488,12 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
   for (const entry of drafts) {
     const head = latestDesign(entry);
     const href = draftHref(entry);
-    const canManage = permissions.steward || head.publisher.id === permissions.actorId;
-    const review = permissions.review ? openReviews(entry).find(row => permissions.steward || row.comment.author.id === permissions.actorId) : undefined;
-    const canReview = entry.reviewRequested && permissions.review && (!entry.reviewers?.length || entry.reviewers.some(row => row.id === permissions.actorId));
+    // 能管理整个项目不等于每份稿件的处理人。失败项仍可从状态筛选和验收页查看。
+    const canManage = !permissions.human && head.publisher.id === permissions.actorId;
+    const review = permissions.review ? openReviews(entry).find(row => row.comment.author.id === permissions.actorId) : undefined;
+    const canReview = entry.reviewRequested && permissions.review && entry.reviewers?.some(row => row.id === permissions.actorId);
     const failed = canManage ? failedBaseline(entry) : undefined;
-    if (entry.control?.mine && entry.control.state === 'waiting') tasks.set(entry.id, { label: '收到，开始做', href });
+    if (entry.control?.mine && entry.control.state === 'waiting' && entry.control.control?.holder.id === permissions.actorId) tasks.set(entry.id, { label: '收到，开始做', href });
     else if (review) tasks.set(entry.id, { label: '核对评审回复', open: () => onReview(entry, review.comment, review.version) });
     else if (canReview) tasks.set(entry.id, { label: '评审 V' + head.version, href });
     else if (failed !== undefined) tasks.set(entry.id, { label: `V${failed} 未通过`, href: href + '&tab=accept&version=' + failed });
@@ -581,7 +582,8 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
 
   const awaitingDraft = (row: typeof requirements[number]) => !drafts.some(entry => entry.designKey === row.designKey);
   const pendingBriefs = showDesigns && permissions.write ? requirements.filter(row => scopeMatches(row.scope) && awaitingDraft(row)
-    && (!row.assignee || row.assignee.id === permissions.actorId)) : [];
+    && row.assignee && row.assignee.id === permissions.actorId) : [];
+  const teamBriefs = showDesigns ? requirements.filter(row => scopeMatches(row.scope) && awaitingDraft(row) && !row.assignee) : [];
   const pendingTotal = pending.length + pendingBriefs.length;
   const home = kindFilter !== 'board' && !query.search.trim() && (!query.status || query.status === 'all') && !query.group && !query.tag && !query.framework && !query.module;
   const statusGroups = query.module || query.group;
@@ -743,6 +745,11 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
               </SurfaceCard>)}
             </div> : <p className="dw-muted">没有等你处理的事项。</p>}
           </section>}
+          {home && teamBriefs.length > 0 && <details className="dw-muted" data-testid="team-briefs">
+            <summary>设计方待认领 · {teamBriefs.length}</summary>
+            <ul>{teamBriefs.map(brief => <li key={brief.designKey}><Link
+              to={'/design?' + new URLSearchParams({ project: projectId, brief: brief.designKey })}>{isNewDesignRequirement(brief, viewer) && <small>新需求 </small>}{brief.title}</Link></li>)}</ul>
+          </details>}
           {home && mixedRecent.length > 0 && <section aria-label="最近更新" data-testid="section-recent">
             <h2>最近更新</h2>
             <div className={layout} data-testid="recent-mixed-grid">

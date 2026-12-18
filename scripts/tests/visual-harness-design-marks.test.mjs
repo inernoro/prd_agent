@@ -188,3 +188,22 @@ test('harness.mjs exposes design acceptance helpers and records normalized marks
   assert.match(source, /const marks = normalizeMarks\(pixelBoxes, boxViewport\);/);
   assert.match(source, /\.\.\.\(marks\.length \? \{ marks \} : \{\}\),/);
 });
+
+test('standalone checks need no design, mixed task references fail before claim', () => {
+  const task = { id: 'task', projectId: 'p', version: 4, commit: '1'.repeat(40), cases: [] };
+  const run = { id: 'run', taskId: 'task', version: 4, commit: task.commit };
+  const runner = ([group, verb]) => {
+    assert.ok(['result', 'get'].includes(verb), 'must not claim an unrelated task');
+    return group === 'design' ? { run } : { task };
+  };
+  const base = { taskId: 'task', projectId: 'p', runner };
+  assert.equal(prepareDesignTask({ ...base, claim: false }).designId, '');
+  assert.throws(() => prepareDesignTask({ ...base, runId: 'run' }), /Standalone/);
+  task.designId = 'DSN-1';
+  assert.throws(() => prepareDesignTask({ ...base, projectId: 'q' }), /Project/);
+  assert.throws(() => prepareDesignTask({ ...base, designId: 'DSN-2' }), /Design/);
+  assert.throws(() => prepareDesignTask({ ...base, runId: 'bad' }), /run/);
+  assert.throws(() => prepareDesignTask({ ...base, designId: 'DSN-1', taskId: 'bad' }), /Task/);
+  run.version = 3;
+  assert.throws(() => prepareDesignTask({ ...base, designId: 'DSN-1' }), /version/);
+});
