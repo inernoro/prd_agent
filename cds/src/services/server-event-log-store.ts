@@ -1,3 +1,4 @@
+import { mongoReadMeter } from './mongo-read-meter.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { MongoClient, type Collection } from 'mongodb';
 import { ensureIndexWithReconcile } from './mongo-index-reconcile.js';
@@ -464,7 +465,7 @@ export class ServerEventLogStore implements ServerEventLogSink {
     if (!collection) return [];
     const query = buildServerEventQuery(filter);
     const limit = Math.max(1, Math.min(filter.limit ?? 200, 1000));
-    return await collection.find(query).sort({ ts: -1 }).limit(limit).toArray();
+    return await mongoReadMeter.read('server-history', collection.find(query).sort({ ts: -1 }).limit(limit));
   }
 
   async flush(): Promise<void> {
@@ -501,11 +502,10 @@ export class ServerEventLogStore implements ServerEventLogSink {
     try {
       const count = await this.collection.countDocuments();
       if (count <= this.maxDocuments) return;
-      const old = await this.collection
+      const old = await mongoReadMeter.read('server-prune', this.collection
         .find({}, { projection: { _id: 1 } })
         .sort({ ts: 1 })
-        .limit(count - this.maxDocuments)
-        .toArray();
+        .limit(count - this.maxDocuments));
       if (old.length > 0) await this.collection.deleteMany({ _id: { $in: old.map((doc) => doc._id) } });
     } catch (err) {
       console.warn(`[server-event-log] prune failed: ${(err as Error).message}`);
