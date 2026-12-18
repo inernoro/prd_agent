@@ -1223,6 +1223,7 @@ export function DesignWorkspacePage() {
       </div>
     </details>
   </div>;
+  const timeline = tab === 'log' && logView === 'timeline';
   const draftHeader = entry && version && <header className="dw-head dw-head--draft dw-head--v18">
     <div className="dw-draft-bar">
       <div className="dw-draft-heading">
@@ -1413,8 +1414,7 @@ export function DesignWorkspacePage() {
         onAdopt={workspace.permissions.review ? value => command('framework.adopt', { frameworkId: framework.id, version: value }) : undefined} />
       : entry && version ? <>
         {share && <DesignShareDialog key={`${entry.id}/${version.version}`} entry={entry} version={version} busy={busy} command={command} close={() => setShare(false)} />}
-        {draftHeader}
-        {messages}
+        {!timeline && <>{draftHeader}{messages}</>}
         {canvas && permissions && guidedDelivery && version.highlights && !fullView && <div className="dw-hl-top">
           <HighlightStrip version={version} onOpen={() => {
             onChange({ pane: 'points', side: '' }, true);
@@ -1493,7 +1493,8 @@ export function DesignWorkspacePage() {
             }} onOpenPrototype={() => setOpenGallery(undefined)}
             onSetBaseline={canFreeze && !handoffBlocks && !activeUpgrade ? () => setFreezeTarget({ id: entry.id, version: version.version }) : undefined}
             command={command} onPreviewStale={refreshWorkspace} />}
-          {tab === 'log' && logView === 'timeline' && <RecordTimeline key={entry.id + '/' + version.version}
+          {timeline && <RecordTimeline key={entry.id + '/' + version.version}
+            renderHeader={tools => <><div className="rt-bar">{draftHeader}{tools}</div>{messages}</>}
             entry={entry} version={version} requirement={draftRequirement} onView={recordTabs}
             initialProof={entry.runs.find(r => r.version === version.version && r.id === params.get('recordProof'))?.id}
             onProofVersion={r => onChange({ ...deliveryQuery, tab: 'log', version: String(r.version),

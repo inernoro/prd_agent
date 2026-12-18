@@ -1,7 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { ArrowRight, ArrowUp, BookOpen, ChevronDown, ChevronRight, CircleCheck, CircleDashed, CircleX, Clock3, Code2, CornerUpLeft, Diamond,
-  GitBranch, GitFork, Images, Layers, List, Map as MapIcon, MessagesSquare, Network, PenTool, ScanEye, Search, ShieldCheck, Target, User, X } from 'lucide-react';
+  GitBranch, GitFork, History, Images, Layers, List, Map as MapIcon, MessagesSquare, Network, PenTool, ScanEye, Search, ShieldCheck, Target, User, X } from 'lucide-react';
 import type { DesignEntry, DesignRequirement, DesignRun, DesignVersion } from '../../../../src/shared/design-workspace';
 import type { RecordProgress, RecordTrace } from '../../../../src/shared/design-record';
 import { designArtifact } from './design-ui';
@@ -20,8 +20,8 @@ const pageSize = 20;
 const pageOf = (index: number) => Math.floor(Math.max(0, index) / pageSize);
 const roleName = (who: string) => who === '实现' ? '实现人员' : who === '实现或负责人' ? '实现人员或负责人' : who;
 function Role({ who }: { who: string }) {
-  const Icon = who === '设计' ? PenTool : who.startsWith('实现') ? Code2 : who === '审查' ? ScanEye : User;
-  return <span className="rt-role" data-role={who}><Icon />{roleName(who)}</span>;
+  const Icon = who.startsWith('设计') ? PenTool : who.startsWith('实现') ? Code2 : who === '审查' ? ScanEye : User;
+  return <span className="rt-role" data-role={who === '设计智能体' ? '设计' : who === '实现智能体' ? '实现' : who}><Icon />{roleName(who)}</span>;
 }
 const progressNames = {
   requested: '仅提出验收要求', implemented: '已实现，待验收', accepted: '已验收',
@@ -122,12 +122,13 @@ function Modal({ title, close, children }: { title: string; close: () => void; c
 }
 
 type Props = {
+  renderHeader?: (tools: ReactNode) => ReactNode;
   entry: DesignEntry; version: DesignVersion; requirement?: DesignRequirement;
   initialProof?: string; onProofVersion?: (run: DesignRun) => void;
   onView?: (view: string) => void; onAccept?: () => void; onOriginal?: (key: string, version: number) => void;
 };
 
-export function RecordTimeline({ entry, version, requirement, onView, onAccept, onOriginal, initialProof, onProofVersion }: Props) {
+export function RecordTimeline({ renderHeader, entry, version, requirement, onView, onAccept, onOriginal, initialProof, onProofVersion }: Props) {
   const scroll = useRef<HTMLDivElement>(null);
   const bottomJump = useRef<{ index: number; previous: number }>();
   const [active, setActive] = useState(-1);
@@ -380,26 +381,32 @@ export function RecordTimeline({ entry, version, requirement, onView, onAccept, 
     const [id, slot] = key.split('/');
     return (proofVersion.screens.find(screen => screen.id === id)?.name ?? id) + ' · ' + (slotNames[slot] ?? slot);
   };
-  return <div className="rt">
-    <header className="rt-top"><strong>记录</strong><small>V{version.version}</small>
-      <button data-search aria-label="搜索原话" onClick={() => setPanel('搜索原话')}><Search /></button>
-      {onView && <><button data-log="versions" onClick={() => onView('versions')}>按版本</button>
-      <button data-log="delivery" onClick={() => onView('delivery')}>反馈和资料</button></>}
-      <div className="rt-switch">
-        <button data-key aria-pressed={!expanded} onClick={() => expanded ? change() : setOpen([])}><Diamond />关键决策</button>
-        <button data-all aria-pressed={expanded} onClick={() => !expanded && change()}><List />全部记录 <small>{all.length}</small></button>
-      </div>
-      <button className="rt-mobile" aria-label="时间导航" onClick={() => setPanel('时间导航')}><MapIcon /></button>
-      <button data-home aria-label="回到现在" onClick={() => go(-1)}><Target />回到现在</button>
-    </header>
+  const tools = <>
+    <button data-search aria-label="搜索原话" title="搜索原话" onClick={() => setPanel('搜索原话')}><Search /></button>
+    {onView && <>
+      <button data-log="versions" aria-label="按版本" title="按版本" onClick={() => onView('versions')}><History /><span>按版本</span></button>
+      <button data-log="delivery" aria-label="反馈和资料" title="反馈和资料" onClick={() => onView('delivery')}><MessagesSquare /><span>反馈和资料</span></button>
+    </>}
+    <div className="rt-switch">
+      <button data-key aria-pressed={!expanded} onClick={() => expanded ? change() : setOpen([])}><Diamond />关键决策</button>
+      <button data-all aria-pressed={expanded} onClick={() => !expanded && change()}><List />全部记录 <small>{all.length}</small></button>
+    </div>
+    <button className="rt-mobile" aria-label="时间导航" title="时间导航" onClick={() => setPanel('时间导航')}><MapIcon /></button>
+    <button data-home aria-label="回到现在" title="回到现在" onClick={() => go(-1)}><Target /><span>回到现在</span></button>
+  </>;
+  return <>
+    {renderHeader?.(<div className="rt-tools" role="group" aria-label="记录工具">{tools}</div>)}
+    <div className="rt">
+    {!renderHeader && <header className="rt-top"><strong>记录</strong><small>V{version.version}</small>{tools}</header>}
     <div className="rt-scroll" ref={scroll} onScroll={locate} data-view={expanded ? 'all' : 'key'}>
       <div className="rt-future"><div className="rt-wrap"><article data-node="-2"><i><Clock3 /></i><small>后续计划</small>
-        <h2>{plan.action}</h2>
+        <h2><Role who={plan.first} /> {plan.action}</h2>
+        <p><Role who={plan.next} /> {plan.after}。</p>
         {deploymentLink}
         {deployment && <p>{deployment.detail}</p>}
-        <p><Role who={plan.first} /> {plan.action}。{current?.scope === 'changed' && '本轮机器只查有变化的检查项。'}</p>
-        {current && counts.invalid && <p>重新开轮时可选只查变化项。机器检查范围不影响独立复验范围。</p>}
-        <p><Role who={plan.next} /> {plan.after}。</p>
+        {current && (counts.invalid || current.scope === 'changed') && <p>
+          {counts.invalid ? '重开后先核对实际检查范围。' : '本轮机器只查有变化的检查项。'}机器检查范围不影响独立复验范围。
+        </p>}
         <div className="rt-links"><button data-plan onClick={() => setPanel('目标与计划')}><BookOpen />{planTitle}<ChevronRight /></button>
           {onAccept && <button onClick={onAccept}>前往验收<ChevronRight /></button>}</div>
       </article><button className="rt-line" data-future onClick={() => go(active === -2 ? -1 : -2)}>
@@ -622,5 +629,6 @@ export function RecordTimeline({ entry, version, requirement, onView, onAccept, 
           line.fact?.kind === '回复' && line.fact.itemIds?.length)).map(lineButton)}
         <p>计划调整不改变历史轮次的验收结论。</p></>}
     </Modal>}
-  </div>;
+    </div>
+  </>;
 }

@@ -33,19 +33,20 @@ export function feedbackRecipient(entry: Pick<DesignEntry, 'control'>, row: Desi
 }
 
 // A deployment change invalidates evidence, never a named handoff.
-function changedDeploymentNext(view: DesignControlView) {
-  const reason = '部署已变化，原轮只供追溯。';
-  const holder = view.control?.holder;
-  if (!holder) return reason + '尚未指派。建议由实现智能体在当前部署仅重查变化项，再交设计方复验。';
+export function changedDeploymentSteps(view?: Pick<DesignControlView, 'control' | 'state'>) {
+  const holder = view?.control?.holder;
   const who = designRoleName(holder);
-  if (view.state === 'stalled') return reason + who + '仍持有本轮，请先核对原会话是否中断，避免重复开轮。';
+  const steps = (first: string, action: string, next: string, after: string) =>
+    ({ first, action, next, after, text: '部署已变化，原轮只供追溯。' + first + action + '。' + next + after + '。' });
+  if (!holder) return steps('实现智能体', '尚未指派，建议仅重查变化项', '设计智能体', '收到新证据后独立复验');
+  if (view?.state === 'stalled') return steps(who, '仍持有本轮，先核对会话是否中断', who, '确认中断后再恢复，避免重复开轮');
   if (holder.kind !== 'impl-agent' && holder.kind !== 'design-agent') {
-    return reason + '请由当前接手人核对交接记录，再指派实现智能体补查。';
+    return steps('当前接手人', '先核对交接记录', '实现智能体', '获指派后仅重查变化项');
   }
-  const receipt = who + (view.state === 'waiting' ? '先接收本次交接，' : '已接收，');
-  return reason + receipt + (holder.kind === 'design-agent'
-    ? '核对原反馈后交给实现智能体补查变化项，收到新证据后再复验。'
-    : '确认目标版本与当前部署后，仅重查变化项，再交设计方复验。');
+  const receipt = view?.state === 'waiting' ? '先接收本次交接，' : '已接收，';
+  return holder.kind === 'design-agent'
+    ? steps(who, receipt + '核对原反馈后交给实现智能体', '实现智能体', '仅重查变化项，再交设计方复验')
+    : steps(who, receipt + '核对目标和部署，仅重查变化项', '设计智能体', '收到新证据后独立复验');
 }
 
 export function designContinuation(entry: DesignEntry, view: DesignControlView, actor: DesignAuthor) {
@@ -81,7 +82,7 @@ export function designContinuation(entry: DesignEntry, view: DesignControlView, 
   const suggested = current ? designRoleName(current.holder) : signed ? null : !active ? '设计智能体'
     : !run || stale ? '实现智能体' : '设计智能体';
   const unknown = run && deployment?.status === 'unverified';
-  const next = stale ? changedDeploymentNext(view)
+  const next = stale ? changedDeploymentSteps(view).text
     : unknown ? '当前部署暂时无法核实，保留原轮，恢复后先核对提交和入口。'
     : current?.accepted?.doing || current?.note || (signed ? '当前部署对应的本轮已签收，无需再次交接。'
     : !active ? '设计方核对方案和实施目标'
