@@ -799,13 +799,12 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
 
   constructor(private readonly handle: ISplitMongoHandle) {}
 
-  async init(): Promise<void> {
-    if (this.initialized) return;
-    await this.handle.connect();
-    if (this.handle.releaseLogWindowsCollection) {
-      this.windows = new ReleaseLogWindows(this.handle.releaseLogWindowsCollection());
-    }
+  private bootStages: ReadonlyArray<{ name: string; startedAt: number; endedAt: number }> = [];
 
+  /** 只公布本次成功初始化的固定阶段与单调时钟，不携带记录、地址和异常。 */
+  get startupStages() { return this.bootStages; }
+
+  private async prepareIndexes(): Promise<void> {
     // 索引：cds_branches.projectId — per-project 查询是热路径。
     // createIndex 是 idempotent 安全 op，重复创建不会出错。
     try {
@@ -822,7 +821,39 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
     } catch {
       // 如果 driver 不支持 createIndex 或权限不足，跳过 — 索引非功能必需。
     }
+  }
 
+  async init(): Promise<void> {
+    if (this.initialized) return;
+    const stages: Array<{ name: string; startedAt: number; endedAt: number }> = [];
+    const record = (name: string, startedAt: number) => {
+      stages.push({ name, startedAt, endedAt: performance.now() });
+    };
+    const measure = async <T>(name: string, task: () => Promise<T>): Promise<T> => {
+      const start = performance.now();
+      const result = await task();
+      record(name, start);
+      return result;
+    };
+    await measure('mongo-connect', () => this.handle.connect());
+    if (this.handle.releaseLogWindowsCollection) {
+      this.windows = new ReleaseLogWindows(this.handle.releaseLogWindowsCollection());
+    }
+
+    // 冷启动读取没有依赖查询索引。保留串行建索引的上限，与整批读取重叠。
+    // 每条命令仍由 Mongo 驱动限定时长。同步抛错也转成 promise，避免留下无人接收的查询。
+    const pending = [
+      measure('mongo-global', () => this.handle.globalCollection().findOne({ _id: GLOBAL_DOC_ID })),
+      measure('mongo-projects', () => this.handle.projectsCollection().find().toArray()),
+      measure('mongo-branches', () => this.handle.branchesCollection().find().toArray()),
+      measure('mongo-runs', () => this.handle.deploymentRunsCollection().find().toArray()),
+      measure('mongo-versions', () => this.handle.deploymentVersionsCollection().find().toArray()),
+      measure('mongo-updates', () => this.handle.selfUpdateHistoryCollection().find().toArray()),
+      measure('mongo-deliveries', () => this.handle.webhookDeliveriesCollection().find().toArray()),
+      measure('mongo-activity', () => this.handle.activityLogsCollection().find().toArray()),
+      measure('mongo-tasks', () => this.handle.acceptanceTasksCollection().find().toArray()),
+      measure('mongo-indexes', () => this.prepareIndexes()),
+    ] as const;
     const [
       globalDoc,
       projectDocs,
@@ -833,17 +864,12 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
       deliveryDocs,
       activityDocs,
       acceptanceTaskDocs,
-    ] = await Promise.all([
-      this.handle.globalCollection().findOne({ _id: GLOBAL_DOC_ID }),
-      this.handle.projectsCollection().find().toArray(),
-      this.handle.branchesCollection().find().toArray(),
-      this.handle.deploymentRunsCollection().find().toArray(),
-      this.handle.deploymentVersionsCollection().find().toArray(),
-      this.handle.selfUpdateHistoryCollection().find().toArray(),
-      this.handle.webhookDeliveriesCollection().find().toArray(),
-      this.handle.activityLogsCollection().find().toArray(),
-      this.handle.acceptanceTasksCollection().find().toArray(),
-    ]);
+    ] = await Promise.all(pending).catch(async (error: unknown) => {
+      // 显式等待同批请求收尾，避免上一批尚未结束时启动下一批重试。
+      await Promise.allSettled(pending);
+      throw error;
+    });
+    const rebuildStarted = performance.now();
 
     if (
       !globalDoc &&
@@ -935,6 +961,8 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
         ...(acceptanceTasks.length > 0 || restOfState.acceptanceTasks ? { acceptanceTasks } : {}),
       } as CdsState;
       this.cache = rebuilt;
+      record('mongo-rebuild', rebuildStarted);
+      const cacheStarted = performance.now();
 
       // 序列化缓存必须表示「split collection 里现在真的有什么」。legacy 回退
       // 读进内存的数据尚未写入 split collection——对应 kind 的缓存保持为空，
@@ -946,12 +974,15 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
         includeActivity: activityDocs.length > 0,
         savedAcceptanceTasks: splitTasks,
       });
+      record('mongo-serialized-cache', cacheStarted);
       // Project the exact on-disk suffix before replacing it with the verified window in memory.
-      if (this.windows && rebuilt.releaseRuns) rebuilt.releaseRuns = await this.windows.reopen(rebuilt.releaseRuns);
-      this.initialized = true;
-      return;
+      if (this.windows && rebuilt.releaseRuns) {
+        const windowStarted = performance.now();
+        rebuilt.releaseRuns = await this.windows.reopen(rebuilt.releaseRuns);
+        record('mongo-release-windows', windowStarted);
+      }
     }
-    // fresh mongo：缓存保持空，首次持久化即全量 upsert。
+    this.bootStages = stages;
     this.initialized = true;
   }
 
