@@ -155,7 +155,7 @@ export interface QcFailure {
   actions: Array<'retry-unit' | 'retry-step' | 'skip-unit' | 'requeue' | 'resume'>;
 }
 
-export type PublishStatus = 'none' | 'publishing' | 'failed' | 'done';
+export type PublishStatus = 'none' | 'publishing' | 'failed' | 'done' | 'unavailable';
 
 export interface QcPublish {
   status: PublishStatus;
