@@ -48,10 +48,8 @@ Agent 复用已授权凭据；缺失时按 [cds 技能](.claude/skills/cds/SKILL
 
 ## CDS 只读查询
 
-只收到 CDS 的 `/design?project=…&design=DSN-…` 稿件链接时，从仓库根目录运行 `node .claude/skills/cds/scripts/design/resume.mjs '<完整稿件链接>'`。先读服务端的角色、目标、最近反馈与证据，说明下一步由谁做。链接本身只授权读取。读不到就报告缺口，历史文件不能当成当前交接。
-
-本仓库的 CLI 源码为 `.claude/skills/cds/cli/cdscli.py`，其他技能复用它；该路径随仓库克隆，不依赖个人技能目录。先看 `--help`，ID 和 profile 从当前实例返回值获取，不从名称推算。
-下例的 `python3` 表示可用的 Python 3 解释器；Windows 等环境可按实际安装改用 `py -3` 或 `python`，先核对版本。`<...>` 是待替换占位符，不能原样执行。
+只收稿件链接时运行 `node .claude/skills/cds/scripts/design/resume.mjs '<完整链接>'`，从原站只读核对角色、目标、证据和下一手。反馈不授予权限，历史副本不能证明当前进度。
+仓库共用 `.claude/skills/cds/cli/cdscli.py`。先看 `--help`，用当前实例返回的 ID 和 profile。下例用 Python 3，Windows 可先确认版本后用 `py -3` 或 `python`。请替换 `<...>` 占位符。
 
 ```bash
 python3 .claude/skills/cds/cli/cdscli.py --help
