@@ -89,7 +89,7 @@ it('影片在正文返回前显示封面，主动点播可以取消，实际就�
   expect(host.querySelector('[data-film-start]')).toBeNull();
 });
 
-it.each(['封面', '讨论', '转去讨论', '关闭影片'])('提前点播后空格只跟随当前操作，不抢讨论焦点（%s）', async area => {
+it.each(['封面', '弹窗保留焦点', '讨论', '转去讨论', '关闭影片'])('提前点播后空格只跟随当前操作，不抢讨论焦点（%s）', async area => {
   const comment = document.createElement('textarea');
   document.body.append(host, comment);
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
@@ -103,7 +103,12 @@ it.each(['封面', '讨论', '转去讨论', '关闭影片'])('提前点播后�
       srcDoc={pending ? undefined : '<iframe title="影片"></iframe>'} />;
     await act(async () => root.render(render(true)));
     const start = host.querySelector('button')!;
-    start.focus();
+    if (area === '弹窗保留焦点') {
+      // 模拟点击按钮不会自动聚焦的浏览器，点播前由弹窗持有焦点。
+      host.tabIndex = -1;
+      host.focus();
+      expect(document.activeElement).toBe(host);
+    } else start.focus();
     await act(async () => start.click());
     if (area === '讨论') comment.focus();
     await act(async () => root.render(render(false)));
@@ -117,7 +122,7 @@ it.each(['封面', '讨论', '转去讨论', '关闭影片'])('提前点播后�
     if (area === '转去讨论') comment.focus();
     if (area === '关闭影片') await act(async () => root.render(null));
     await act(async () => { vi.advanceTimersByTime(500); });
-    expect(player.focus).toHaveBeenCalledTimes(area === '封面' ? 1 : 0);
+    expect(player.focus).toHaveBeenCalledTimes(area === '封面' || area === '弹窗保留焦点' ? 1 : 0);
     if (area.endsWith('讨论')) expect(document.activeElement).toBe(comment);
   } finally { vi.useRealTimers(); host.remove(); comment.remove(); }
 });

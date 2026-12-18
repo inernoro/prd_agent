@@ -76,7 +76,12 @@ const FilmFrame = forwardRef<HTMLIFrameElement, Props & { film: Film }>(
                   className="absolute inset-0 h-full w-full object-contain" />}
               <button type="button" className="absolute flex min-h-12 min-w-12 items-center justify-center gap-2 rounded-full px-4 text-sm text-token-primary"
                 style={{ backgroundColor: 'var(--scrim-badge-bg)', border: '1px solid var(--scrim-badge-border)' }}
-                ref={startButton} aria-label={requested ? '取消播放' : '播放'} aria-pressed={requested} onClick={() => setRequested(v => !v)}>
+                ref={startButton} aria-label={requested ? '取消播放' : '播放'} aria-pressed={requested}
+                onClick={event => {
+                  // 部分浏览器点击按钮时焦点仍在弹窗。只在点播当下聚焦，等待期间仍可切到讨论。
+                  if (!requested) event.currentTarget.focus({ preventScroll: true });
+                  setRequested(v => !v);
+                }}>
                 {requested ? <><MapSpinner size={18} />准备好后播放 · 取消</> : <Play size={22} fill="currentColor" />}
               </button>
               {!requested && <FilmWaitHint />}
