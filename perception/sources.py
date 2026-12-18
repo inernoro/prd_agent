@@ -352,7 +352,9 @@ def catalog(host, started, timeout):
             break
         try:
             doc = get_json(host + "/api/model-leaderboard/public-snapshot/" + board, None, remaining)
-            captured.append(snapshot(doc))
+            item = snapshot(doc)
+            if max(item["fetched"], item["published"]) <= started + 5000:
+                captured.append(item)
         except (OSError, http.client.HTTPException, OverflowError, KeyError, ValueError, AttributeError, TypeError):
             continue
     if not captured:
@@ -379,7 +381,35 @@ def board_health(check):
         result["sync"] = dict(phase=sync["phase"], ended=timestamp(sync.get("endedAt")),
                               source=number(sync.get("sourceFailures")), storage=number(sync.get("storageFailures")),
                               other=number(sync.get("otherFailures")))
+        issue = sync.get("agentSourceIssue")
+        if (sync["phase"] == "completed" and (result["sync"]["source"] or 0) > 0
+                and issue in ("publication_mismatch", "missing_model_association")):
+            result["sync"]["agentIssue"] = issue
     return result
+
+
+def board_reference(started, timeout):
+    """Public comparison only. Never turn a reference into an observation of production."""
+    reference = origin(os.environ["MAP_CDS_MAIN_HOST"])
+    production = origin(os.environ["MAP_PROD_HOST"])
+    def identity(url):
+        u = parse.urlsplit(url)
+        return u.hostname.rstrip("."), u.port or (443 if u.scheme == "https" else 80)
+    if identity(reference) == identity(production):
+        raise ValueError
+    deadline = time.monotonic() + timeout
+    doc = get_json(reference + "/api/healthz/deep", None, timeout)
+    try:
+        board = map_health(doc).get(BOARD) or {}
+    except (KeyError, TypeError, AttributeError) as exc:
+        raise ValueError from exc
+    if board.get("status", "unknown") == "unknown" or not -5000 <= started - board["at"] <= 900_000:
+        raise ValueError
+    coverage = board.get("coverage")
+    if not coverage:
+        coverage = catalog(reference, started, deadline - time.monotonic())
+    # Drop the other instance's state, targets and measured value at the source boundary.
+    return dict(coverage=coverage, sync=board.get("sync", {}))
 
 
 def collect(source, projects, timeout=10):
@@ -387,6 +417,11 @@ def collect(source, projects, timeout=10):
     started = clock()
     outcome, data = "invalid", None
     try:
+        if source == "boardReference":
+            if MAP not in projects:
+                raise ValueError
+            data = board_reference(started, timeout)
+            return dict(source=source, started=started, at=clock(), outcome="ok", data=data)
         if source in ("map", "board"):
             host, key = origin(os.environ["MAP_PROD_HOST"]), None
             path = "/api/healthz/deep"

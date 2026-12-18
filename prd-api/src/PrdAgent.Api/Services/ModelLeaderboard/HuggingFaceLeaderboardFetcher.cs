@@ -46,10 +46,17 @@ public sealed class HuggingFaceLeaderboardFetcher(
         public TimeSpan Wait { get; } = wait;
     }
 
-    private sealed class ValidationException(string message, string diagnostic) : InvalidOperationException(message)
+    internal enum AssociationIssue { None, PublicationMismatch, MissingModel }
+
+    private sealed class ValidationException(string message, string diagnostic, AssociationIssue issue = AssociationIssue.None)
+        : InvalidOperationException(message)
     {
         public string Diagnostic { get; } = diagnostic;
+        public AssociationIssue Issue { get; } = issue;
     }
+
+    internal static AssociationIssue IssueOf(Exception ex) =>
+        ex is ValidationException validation ? validation.Issue : AssociationIssue.None;
 
     private sealed class CaptureContext
     {
@@ -141,13 +148,15 @@ public sealed class HuggingFaceLeaderboardFetcher(
                 var signalRows = await ReadRowsAsync(signal.Config, context, ct);
                 if (PublishedAt(signalRows) != date)
                     throw new ValidationException("官方榜单与分项发布日期不同，本次保留旧快照。",
-                        JsonSerializer.Serialize(new { kind = "publication_mismatch", aggregateDate = date, signalDate = PublishedAt(signalRows) }));
+                        JsonSerializer.Serialize(new { kind = "publication_mismatch", aggregateDate = date, signalDate = PublishedAt(signalRows) }),
+                        AssociationIssue.PublicationMismatch);
                 var byName = signalRows.ToDictionary(r => Text(r, "model_name"), StringComparer.Ordinal);
                 foreach (var entry in entries)
                 {
                     if (!byName.TryGetValue(entry.Name, out var signalRow))
                         throw new ValidationException("官方榜单缺少模型分项，本次保留旧快照。",
-                            JsonSerializer.Serialize(new { kind = "missing_model_association", model = SafeError(entry.Name) }));
+                            JsonSerializer.Serialize(new { kind = "missing_model_association", model = SafeError(entry.Name) }),
+                            AssociationIssue.MissingModel);
                     signal.Set(entry, Metric(signalRow));
                 }
             }

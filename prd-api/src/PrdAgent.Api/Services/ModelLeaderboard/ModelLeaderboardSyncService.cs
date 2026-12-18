@@ -46,7 +46,11 @@ public class ModelLeaderboardSyncService
     /// 插进 toast，于是 HTTP 地址、Mongo 的 E11000、内部端点会原样弹到用户脸上，
     /// 而且没有任何稳定契约可供前端分支（Codex 在 PR #1538 指出）。异常只进服务端日志。
     /// </summary>
-    public record BoardResult(string Board, bool Ok, int Count, string? ErrorCode, string? Error);
+    public record BoardResult(string Board, bool Ok, int Count, string? ErrorCode, string? Error)
+    {
+        // 管理端保留原有错误码。监控只看类型，不解析错误文案或公开上游响应。
+        internal HuggingFaceLeaderboardFetcher.AssociationIssue Association { get; init; }
+    }
 
     /// <summary>同步失败的稳定错误码。新增分类时前端可按码分支，不必去匹配文案。</summary>
     public static class SyncErrorCodes
@@ -155,7 +159,10 @@ public class ModelLeaderboardSyncService
                 _logger.LogWarning(ex,
                     "模型榜同步：分榜 {Board} 失败，保留上一份快照（页面会显示旧数据的日期）。", board);
                 var (code, message) = ClassifyFailure(ex);
-                results.Add(new BoardResult(board, false, 0, code, message));
+                results.Add(new BoardResult(board, false, 0, code, message)
+                {
+                    Association = HuggingFaceLeaderboardFetcher.IssueOf(ex)
+                });
             }
         }
 

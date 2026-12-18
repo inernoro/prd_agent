@@ -115,6 +115,34 @@ public class ModelLeaderboardMonitorTests
     }
 
     [Fact]
+    public void AssociationFailuresAreSpecificToTheFailedAgentBoardAndLatestRound()
+    {
+        var monitor = new ModelLeaderboardMonitor();
+        var invalid = new ModelLeaderboardSyncService.BoardResult("agent", false, 0,
+            ModelLeaderboardSyncService.SyncErrorCodes.MarkupChanged, "private")
+        {
+            Association = HuggingFaceLeaderboardFetcher.AssociationIssue.PublicationMismatch
+        };
+        monitor.Begin(Now);
+        monitor.End([invalid], Now.AddMinutes(1));
+        var json = JsonSerializer.Serialize(monitor.Latest);
+        Assert.Equal(1, monitor.Latest.SourceFailures);
+        Assert.Contains("\"agentSourceIssue\":\"publication_mismatch\"", json);
+        Assert.DoesNotContain("private", json);
+        monitor.Begin(Now.AddDays(1));
+        Assert.Null(monitor.Latest.AgentSourceIssue);
+        monitor.End([invalid with { Association = HuggingFaceLeaderboardFetcher.AssociationIssue.MissingModel }],
+            Now.AddDays(1).AddMinutes(1));
+        Assert.Equal("missing_model_association", monitor.Latest.AgentSourceIssue);
+        monitor.End([invalid with { Board = "code" }, invalid with { Ok = true },
+            invalid with { ErrorCode = ModelLeaderboardSyncService.SyncErrorCodes.StoreFailed }],
+            Now.AddDays(1).AddMinutes(2));
+        Assert.DoesNotContain("agentSourceIssue", JsonSerializer.Serialize(monitor.Latest));
+        Assert.Equal(HuggingFaceLeaderboardFetcher.AssociationIssue.None,
+            HuggingFaceLeaderboardFetcher.IssueOf(new InvalidOperationException("官方榜单与分项发布日期不同")));
+    }
+
+    [Fact]
     public void RoundExposesOnlyObservedCategorizedResults()
     {
         var monitor = new ModelLeaderboardMonitor();

@@ -98,8 +98,14 @@ public class HuggingFaceLeaderboardFetcherTests
             case "truncated": rows[0]!["truncated_cells"]!.AsArray().Add("score"); break;
         }
         var latest = new Dictionary<string, HuggingFaceLeaderboardFetcher.ResponseEvidence>();
-        await Assert.ThrowsAnyAsync<InvalidOperationException>(() => new HuggingFaceLeaderboardFetcher(Client(fixture),
+        var error = await Assert.ThrowsAnyAsync<InvalidOperationException>(() => new HuggingFaceLeaderboardFetcher(Client(fixture),
             e => { latest[e.AuditId] = e; return Task.CompletedTask; }).FetchAsync("agent", default));
+        Assert.Equal(broken switch
+        {
+            "date" => HuggingFaceLeaderboardFetcher.AssociationIssue.PublicationMismatch,
+            "missing_model" => HuggingFaceLeaderboardFetcher.AssociationIssue.MissingModel,
+            _ => HuggingFaceLeaderboardFetcher.AssociationIssue.None
+        }, HuggingFaceLeaderboardFetcher.IssueOf(error));
         Assert.DoesNotContain(latest.Values, e => e.Outcome == "success");
         if (broken == "missing_model")
             Assert.Contains(latest.Values, e => e.Summary.Contains("missing_model_association"));

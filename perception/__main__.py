@@ -18,7 +18,7 @@ from .analysis import LEVELS, stamp
 from .ledger import TTL, history, open_db, report, review, take
 from .sources import CDS, MAP, WEBHOOK, clock, collect, identifier
 
-PERIOD = {"overview": 60, "map": 300, "inspections": 300, "board": 3600,
+PERIOD = {"overview": 60, "map": 300, "inspections": 300, "board": 3600, "boardReference": 3600,
           "janitor": 300, "blocks": 60, "dispatch": 300}
 STATIC_SECONDS = 30
 REVIEWS = {"tested": "本地验证通过，待线上复核", "investigated": "已核查，持续观察", "incomplete": "已核查，待补证据"}
@@ -45,12 +45,14 @@ def heartbeat(path, now):
         return False
 
 
-def channels(projects, diagnose=False):
+def channels(projects, diagnose=False, compare_board=False):
     result = ["overview"]
     if MAP in projects:
         result.extend(["map", "inspections"])
         if diagnose:
             result.append("board")
+            if compare_board:
+                result.append("boardReference")
     if CDS in projects and diagnose:
         result.extend(["streams", "handoffs", "janitor", "blocks"])
         if MAP in projects:
@@ -97,6 +99,9 @@ def show(data, structured=False):
         print(f"{len(data['quiet'])} 项无有效样本，未据此派发故障。")
     if data["gaps"]:
         print("采集缺口", "、".join(sorted(set(c["title"] for c in data["gaps"]))))
+    reference = data["sources"].get("boardReference")
+    if reference and reference["outcome"] != "ok":
+        print("CDS main 榜单对照不可用。正式环境结论仍以正式数据为准。")
     sys.stdout.flush()
 
 
@@ -112,7 +117,8 @@ def dispatch_sample(record):
 def readings(projects, options, once=False):
     """Keep at most one reader per source. A stuck socket cannot delay the clock or process exit."""
     inbox = Queue()
-    periods = {name: PERIOD.get(name, 600) for name in channels(projects, options.diagnose)}
+    selected = channels(projects, options.diagnose, getattr(options, "compare_board", False))
+    periods = {name: PERIOD.get(name, 600) for name in selected}
     due = dict.fromkeys(periods, 0)
     last_dispatch = 0
     active, deadlines = set(), {}
@@ -208,6 +214,8 @@ def parser():
 以及 MAP_PROD_HOST。使用 HTTPS 站点根地址。只采集已授权的正式目标。
 可将状态目录下的 view 子目录只读挂载到 CDS，设置 CDS_PERCEPTION_VIEW_DIR
 指向挂载点。使用有读取权限的同一用户。不要挂载账本和凭据。
+需要榜单对照时，核对 MAP_CDS_MAIN_HOST 为 CDS main 的业务根地址，
+使用 --diagnose --compare-board。对照读数不能确认正式环境恢复。
 check 和 status 返回 2 表示采集缺口或执行失败。风险以事件状态为准。
 接手和复核只写入本地账本。此进程不对外发送通知。""")
     root.add_argument("--state-dir", type=Path, default=Path(os.getenv("PERCEPTION_STATE_DIR", "perception/.state")),
@@ -220,6 +228,7 @@ check 和 status 返回 2 表示采集缺口或执行失败。风险以事件状
     for name, description in (("check", "立即采样、判断和复核"), ("watch", "独立常驻，按源采集并定期盘查")):
         cmd = subs.add_parser(name, help=description)
         cmd.add_argument("--diagnose", action="store_true", help="另查状态流、磁盘、部署拦截、归档和公开榜单时效")
+        cmd.add_argument("--compare-board", action="store_true", help="诊断时附上 CDS main 的公开榜单对照")
     subs.add_parser("status", help="只读最近结论，离线检查时效")
     subs.add_parser("heartbeat", help="仅核对常驻进程和摘要时效，数据源故障不影响进程心跳")
     trail = subs.add_parser("history", help="最近 100 条处置记录")
@@ -240,6 +249,8 @@ def main():
     args = parser().parse_args()
     os.umask(0o077)
     projects = tuple(sorted(set(args.project or [CDS, MAP])))
+    if getattr(args, "compare_board", False) and (not args.diagnose or MAP not in projects):
+        raise ValueError("榜单对照需包含 MAP 项目并开启 --diagnose。")
     path = args.state_dir
     if args.command == "heartbeat":
         ok = heartbeat(path, clock())

@@ -110,6 +110,27 @@ def reclaim_evidence(extra, now):
     return text + "。"
 
 
+def association_evidence(sync, now):
+    if not recent(sync.get("ended"), now, 48 * HOUR):
+        return ""
+    return {
+        "publication_mismatch": "Agent 总榜与分项发布日期不同，保留旧快照。",
+        "missing_model_association": "Agent 总榜中的模型缺少分项，保留旧快照。",
+    }.get(sync.get("agentIssue"), "")
+
+
+def reference_evidence(reference, production, now):
+    """A reference can explain an existing finding, never confirm or clear one."""
+    coverage = reference.get("coverage", {})
+    count = coverage.get("checked")
+    if not count or count != coverage.get("total") or count != production.get("total"):
+        return ""
+    current = count - coverage["fetchOverdue"]
+    text = f"CDS main 对照中，{current}/{count} 个榜单在 48 小时内抓取。"
+    issue = association_evidence(reference.get("sync", {}), now)
+    return text + ("对照实例的 " + issue if issue else "")
+
+
 def facts(row, extra):
     """Comparable, sanitized readings behind a finding. No fabricated intermediate events."""
     name = row["component"]
@@ -271,20 +292,29 @@ def classify(row, now, extra):
         if recent(sync.get("ended"), now, 48 * HOUR):
             if sync.get("source") or sync.get("storage"):
                 sync_errors = f"本实例最近一轮有 {sync['source'] or 0} 项来源异常、{sync['storage'] or 0} 项存储异常。"
+                sync_errors += association_evidence(sync, now)
             elif sync.get("phase") == "failed" or sync.get("other"):
                 sync_errors = "本实例最近一轮执行异常。"
         if value == 9999:
             return finding("check", "榜单缺失或读取失败，无法计算年龄。" + sync_errors, "先核对榜单覆盖和数据库读取。", when=at)
         if value > limit:
-            evidence = f"最旧榜单已有 {value:g} 小时，时限 {limit:g} 小时。"
+            oldest = f"{int(value // 24)} 天 {int(value % 24)} 小时" if value >= 72 else f"{value:g} 小时"
+            evidence = f"最旧榜单已有 {oldest}，时限 {limit:g} 小时。"
             coverage = (direct or {}).get("coverage") or extra.get("board") or {}
             action = "核对正式环境的同步任务、上游发布日期与落库结果。"
             if coverage.get("checked") and limit == 48:
-                evidence += f"复核 {coverage['checked']}/{coverage['total']} 个榜单，{coverage['stale']} 个已过期。"
+                if coverage["stale"] == coverage["fetchOverdue"] == coverage["checked"] == coverage["total"]:
+                    evidence = f"正式环境 {coverage['total']} 个榜单均超过 48 小时未抓取新快照，最旧已有 {oldest}。"
+                else:
+                    evidence += f"复核 {coverage['checked']}/{coverage['total']} 个榜单，{coverage['stale']} 个已过期。"
+                    if coverage["fetchOverdue"]:
+                        evidence += f"{coverage['fetchOverdue']} 个榜单的抓取时间超期。"
                 if coverage["fetchOverdue"]:
                     action = "核查正式环境的自动同步任务，确认超期榜单是否成功写入。"
                 elif coverage["stale"]:
-                    action = "抓取时间在时限内，请核对上游数据的发布日期。"
+                    evidence += "抓取时间均在时限内，过期的是上游发布日期。"
+                    action = "核对上游最近发布的批次和日期。"
+                evidence += reference_evidence(extra.get("boardReference", {}), coverage, now)
             if sync.get("phase") == "running":
                 evidence += "当前实例正在同步。"
             elif sync.get("phase") == "inactive":

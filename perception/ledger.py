@@ -11,7 +11,7 @@ from pathlib import Path
 
 from .analysis import MINUTE, analyze
 
-TTL = {"overview": 3 * MINUTE, "board": 61 * MINUTE}
+TTL = {"overview": 3 * MINUTE, "board": 61 * MINUTE, "boardReference": 61 * MINUTE}
 PRIORITY = ("warn", "failed", "check", "gap", "verifying")
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS settings (scope TEXT PRIMARY KEY);

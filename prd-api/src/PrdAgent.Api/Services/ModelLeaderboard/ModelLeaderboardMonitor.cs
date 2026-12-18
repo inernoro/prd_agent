@@ -44,7 +44,11 @@ public sealed class ModelLeaderboardMonitor(BackgroundTaskAdmissionRegistry? adm
         [property: JsonPropertyName("succeeded")] int Succeeded = 0,
         [property: JsonPropertyName("sourceFailures")] int SourceFailures = 0,
         [property: JsonPropertyName("storageFailures")] int StorageFailures = 0,
-        [property: JsonPropertyName("otherFailures")] int OtherFailures = 0);
+        [property: JsonPropertyName("otherFailures")] int OtherFailures = 0)
+    {
+        [JsonPropertyName("agentSourceIssue"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? AgentSourceIssue { get; init; }
+    }
 
     private volatile Round _round = new("unobserved", null);
     public Round Latest
@@ -69,7 +73,17 @@ public sealed class ModelLeaderboardMonitor(BackgroundTaskAdmissionRegistry? adm
         var source = errors.Count(e => e is ModelLeaderboardSyncService.SyncErrorCodes.Unreachable
             or ModelLeaderboardSyncService.SyncErrorCodes.MarkupChanged);
         var storage = errors.Count(e => e == ModelLeaderboardSyncService.SyncErrorCodes.StoreFailed);
+        var agent = results.FirstOrDefault(r => r.Board == "agent" && !r.Ok
+            && r.ErrorCode == ModelLeaderboardSyncService.SyncErrorCodes.MarkupChanged);
         _round = new("completed", _round.StartedAt, now, results.Count - errors.Length,
-            source, storage, errors.Length - source - storage);
+            source, storage, errors.Length - source - storage)
+        {
+            AgentSourceIssue = agent?.Association switch
+            {
+                HuggingFaceLeaderboardFetcher.AssociationIssue.PublicationMismatch => "publication_mismatch",
+                HuggingFaceLeaderboardFetcher.AssociationIssue.MissingModel => "missing_model_association",
+                _ => null
+            }
+        };
     }
 }
