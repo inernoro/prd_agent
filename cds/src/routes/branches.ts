@@ -56,7 +56,7 @@ import { ARTIFACT_VERIFICATION_SIGNALS, ARTIFACT_VERIFICATION_SOURCE, ARTIFACT_W
 import { resolveArtifactCommitIdentity } from '../services/artifact-commit-identity.js';
 import { refreshArtifactWaiters, registerArtifactWaitRefresher, requestArtifactWaitRefresh, scheduleArtifactRecheck } from '../services/artifact-admission-wait.js';
 import { ARTIFACT_STALL_FAILURE, ARTIFACT_STALL_STOP_MS, artifactVerificationStalledSince, isArtifactVerifierWait } from '../services/artifact-verification-stall.js';
-import { diagnoseCiImage, mapArtifactProducer } from '../services/ci-image-diagnosis.js';
+import { ciDiagnosisSnapshot, diagnoseCiImage, mapArtifactProducer } from '../services/ci-image-diagnosis.js';
 import { ContainerStopUnconfirmedError, resolveEffectiveProfile, resolveDeployReadinessFloorSeconds, applyDeployReadinessFloor } from '../services/container.js';
 import { dockerRuntimeResourceFlags } from '../services/runtime-resource-limits.js';
 import { diskGuard } from '../services/disk-guard.js';
@@ -14003,6 +14003,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
     const workflowRunUrl = typeof req.body?.workflowRunUrl === 'string' ? req.body.workflowRunUrl.trim() : '';
     const dryRun = req.body?.dryRun === true || req.query?.dryRun === '1' || req.query?.dryRun === 'true';
     const profiles = stateService.getEffectiveProfilesForBranch(entry);
+    const observed = ciDiagnosisSnapshot(entry);
     const plan = preparePrebuiltImageClaim(entry, profiles, {
       commitSha,
       workflowRunUrl,
@@ -14032,13 +14033,26 @@ export function createBranchRouter(deps: RouterDeps): Router {
       res.status(evidence.status).json({ error: evidence.error, message: evidence.message }); return;
     }
     const current = stateService.getBranch(id);
-    if (!current || current !== entry || current.ciTargetSha !== plan.previous.ciTargetSha
+    if (!current || current !== entry || ciDiagnosisSnapshot(current) !== observed || current.ciTargetSha !== plan.previous.ciTargetSha
       || current.githubCommitSha !== plan.previous.githubCommitSha) {
       res.status(409).json({ error: 'ci_target_changed', message: '核对期间分支目标已更新，未覆盖新状态；请重试。' }); return;
     }
 
+    const prior = current.ciRunTiming;
+    const timing = evidence.timing;
+    const sameTarget = prior && prior.targetSha === commitSha;
+    if (sameTarget && (!timing || timing.runId < prior.runId
+      || (timing.runId === prior.runId && timing.attempt < prior.attempt))) {
+      res.status(409).json({ error: 'ci_target_changed', message: '该提交已有更新的构建记录，或当前回执无法确认轮次。请核对最新运行后再认领。' }); return;
+    }
+    const sameRun = sameTarget && timing && prior.runId === timing.runId && prior.attempt === timing.attempt;
+    // 同一 SHA 上的补构建也有自己的时间线。旧回执没有轮次时清空计时，不借用上一轮。
     plan.patch.ciWorkflowRunUrl = evidence.workflowRunUrl;
-    plan.noChange = plan.noChange && plan.previous.ciWorkflowRunUrl === evidence.workflowRunUrl;
+    plan.patch.ciRunTiming = timing ? {
+      ...timing, receivedAt: (sameRun && prior?.receivedAt) || new Date().toISOString(),
+    } : undefined;
+    plan.noChange = plan.noChange && plan.previous.ciWorkflowRunUrl === evidence.workflowRunUrl
+      && Boolean(sameRun || (!prior && !timing));
 
     if (!dryRun) {
       stateService.updateBranchGithubMeta(id, plan.patch);
@@ -14055,6 +14069,9 @@ export function createBranchRouter(deps: RouterDeps): Router {
             ciTargetSha: plan.patch.ciTargetSha,
             ciWorkflowConclusion: plan.patch.ciWorkflowConclusion,
             ciWorkflowRunUrl: plan.patch.ciWorkflowRunUrl,
+            ciImageError: plan.patch.ciImageError,
+            ciWaitingSince: plan.patch.ciWaitingSince,
+            ciDiagnosis: null,
           },
           ts: plan.patch.lastPushAt,
         },
