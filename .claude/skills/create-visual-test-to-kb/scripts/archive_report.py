@@ -3078,7 +3078,7 @@ def build_interactive_html(
             '</div>'
             f'{image_layer_html}'
             '</div>'
-            f'<div class="vw-pinned-sub" data-vw-pinned-sub{sub_hidden}>'
+            f'<div class="vw-pinned-sub" data-vw-pinned-sub{dock_attr}{sub_hidden}>'
             f'<span class="vw-sub-badge" data-vw-pin-badge>{init_badge}</span>'
             f'<span data-vw-pin-text>{init_text}</span></div>'
             f'{chapters_html}'
@@ -4279,6 +4279,9 @@ def build_interactive_html(
       }}
       function syncNaturalSize(){{
         videoShell.style.setProperty('--recording-width',accVideo.videoWidth+'px');
+        if(accVideo.videoWidth&&accVideo.videoHeight){{
+          videoShell.style.setProperty('--recording-ratio',accVideo.videoWidth+'/'+accVideo.videoHeight);
+        }}
         videoShell.style.setProperty('--recording-height',accVideo.videoHeight+'px');
         naturalBtn.disabled=!accVideo.videoWidth;
       }}

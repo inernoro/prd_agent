@@ -74,6 +74,8 @@ class WalkthroughTests(unittest.TestCase):
                     "播放器", "pass", "## 步骤\n\n核对画面", [],
                     video_src="data:video/mp4;base64,AAAA", video_subtitles=track)
                 self.assertEqual(burned, "data-vw-subtitle-dock data-burned-in" in report)
+                self.assertEqual(burned, "data-vw-pinned-sub data-burned-in" in report)
+                self.assertIn(".vw-pinned-sub[data-burned-in]:not([hidden])", report)
                 self.assertEqual(not burned, "data-vw-video-only data-vw-cc" in report)
                 self.assertIn('aria-live="polite"', report)
                 self.assertIn('data-vw-pin-text>核对输入区', report)

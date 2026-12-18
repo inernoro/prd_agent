@@ -286,7 +286,21 @@ html.video-expanded,html.video-expanded body{overflow:hidden}
 .vw-video-shell.is-natural .vw-vmedia{width:var(--recording-width);height:var(--recording-height);margin:auto}
 .vw-video-shell.is-natural .vw-stage-deck{display:grid;grid-template-columns:100%;grid-template-rows:100%}
 .vw-vtools button[data-vw-expand],.vw-vtools button[data-vw-natural]{font-weight:600;color:var(--dw-ink)}
-@media(max-width:640px){.vw-vtools{flex-wrap:wrap}.vw-vtools button[data-vw-expand]{min-width:44px;min-height:44px}}
+@media(max-width:640px){
+  .vw-vtools{flex-wrap:wrap}
+  .viewer[data-stage-mode="video"] .vw-video-shell:not(.is-expanded):not(.is-pinned) .vw-stage-deck{
+    height:auto;min-height:200px;max-height:min(460px,52dvh);aspect-ratio:var(--recording-ratio,4/3)
+  }
+  .vw-vtools button:is([data-vw-expand],[data-vw-natural]){min-width:44px;min-height:44px}
+  /* 电脑画面缩到手机时，画内汉字会小于 10px。用同一条时间轴在画面下排一份可读文本。
+     固定字幕区的高度，换句时播放器和进度条不跳；不盖原视频，也不在看截图时出现。 */
+  .viewer[data-stage-mode="video"] .vw-video-shell:not(.is-pinned) .vw-pinned-sub[data-burned-in]:not([hidden]){
+    display:block;flex:none;box-sizing:border-box;height:calc(7.75em + 20px);overflow:auto;
+    border-top:1px solid var(--dw-line);padding:9px 14px;font-size:15px;line-height:1.55;overflow-wrap:anywhere
+  }
+  .vw-pinned-sub[data-burned-in] span{white-space:normal;overflow:visible}
+  .vw-pinned-sub[data-burned-in] .vw-sub-badge{display:inline;margin-right:7px;font-size:13px;line-height:inherit}
+}
 
 
 /* ── 1:1 像素级复刻 DesignQuestionView (.dc-workspace) ── */
