@@ -2068,7 +2068,8 @@ ${previewSetupScript}
       if(!stale)v13StageShownAt=performance.now();
     }
     v13Host.setAttribute('data-cds-connection',branchConnectionState);
-    if(!stale&&!runtime)previewSetup?.refresh(false);
+    if(stale||runtime)previewSetup?.hide();
+    else previewSetup?.refresh(false);
   }
 
   function renderDelivery(delivery,facts){

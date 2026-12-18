@@ -167,7 +167,7 @@ export class HostedSso {
     if (!branch || branch.archive || branch.deleting || branch.mirror || this.updatingSites.has(branch.id)
       || this.updatingProjects.has(branch.projectId) || !this.originsForBranch(branch.id).includes(`https://${host}`)) return;
     const project = this.state.getProject(branch.projectId);
-    if (!supportsHumanProjectGrant(project) || project.mirror || project.hostedSso?.suspended || branch.hostedSso?.suspended) return;
+    if (!supportsHumanProjectGrant(project) || project.mirror) return;
     const registered = this.site(branch.id);
     if (registered) {
       // A second hostname must never inherit the first hostname's callback, session or permissions.

@@ -111,6 +111,9 @@ describe('CDS hosted SSO', () => {
     routes.push(gateway);
     expect(sso.previewSetup(firstHost)).toBeUndefined();
     expect(sso.previewSetup(gateway.host)).toEqual({ mode: 'portal', url: 'https://' + firstHost });
+    first.hostedSso = { origin: 'https://' + firstHost, revision: 'old', application, deniedUserIds: [], suspended: true };
+    expect(sso.previewSetup(gateway.host)).toEqual({ mode: 'portal', url: 'https://' + firstHost });
+    delete first.hostedSso;
     expect(sso.siteForHost(gateway.host)).toBeUndefined();
     expect(sso.previewSetup('external.shared.test')).toBeUndefined();
     routes.push({ ...gateway, _id: 'conflict', branchId: second.id });

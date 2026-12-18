@@ -107,6 +107,25 @@ describe('预览浮窗的登录接入引导', () => {
     } finally { await page.close(); }
   });
 
+  it('停机后不重弹旧提示，切换到主入口引导时独立计次', async () => {
+    const page = await browser.newPage();
+    try {
+      await show(page, { enabled: false, setup: { mode: 'project', url: settings } });
+      const tip = page.locator('.cds-setup-tip');
+      await page.clock.runFor(2800);
+      expect(await tip.isVisible()).toBe(true);
+      await page.evaluate("document.querySelector('.cds').dataset.runtime='down'; guide.hide()");
+      expect(await tip.isVisible()).toBe(false);
+      await page.evaluate("delete document.querySelector('.cds').dataset.runtime; guide.refresh(false)");
+      await page.clock.runFor(2800);
+      expect(await tip.isVisible()).toBe(false);
+      await page.evaluate("statusData.setup={mode:'portal',url:'https://primary.example.test'}; guide.refresh(true)");
+      await page.clock.runFor(2800);
+      expect(await tip.isVisible()).toBe(true);
+      expect(await tip.locator('a').getAttribute('href')).toBe('https://primary.example.test/');
+    } finally { await page.close(); }
+  });
+
   it('已有主入口的子服务只提供本人返回主入口的链接，不能覆盖项目策略', async () => {
     const page = await browser.newPage();
     try {

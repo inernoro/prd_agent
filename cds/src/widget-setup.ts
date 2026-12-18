@@ -27,6 +27,7 @@ export const previewSetupScript = String.raw`
     section.querySelector('summary').append(panel.querySelector('.cds-foot .cds-chev').cloneNode(true));
     panel.querySelector('.cds-foot').prepend(section);
     var pending=0,delay=0,expiry=0,offer=null,seen=false,scope='',lastRead=0;
+    var shown=new Set();
     var recentLogin=0,checkFrame=0;
     var loginMarker='cds:preview-login-page:v1';
     try{recentLogin=Number(sessionStorage.getItem(loginMarker))||0;}catch(_error){}
@@ -53,6 +54,7 @@ export const previewSetupScript = String.raw`
     }
     function remember(){
       seen=true;
+      shown.add(scope);
       try{localStorage.setItem(scope,'1');}catch(_error){}
     }
     function dismiss(){remember();hide();}
@@ -95,6 +97,7 @@ export const previewSetupScript = String.raw`
       if(portal?(url.href!==url.origin+'/'):(url.origin!==consoleOrigin||url.pathname!=='/cds-settings'||url.searchParams.get('setupProject')!==projectId||url.hash!=='#auth'))return;
       offer=info;
       scope='cds:preview-setup:v1:'+projectId+':'+info.mode;
+      seen=shown.has(scope);
       try{seen=seen||localStorage.getItem(scope)==='1';}catch(_error){}
       var text=portal?'本入口使用独立登录。请先到项目主入口绑定 CDS 账号，再从主入口打开本服务。'
         :'这个项目还没接入一键登录。把提示词交给开发助手，完成接入后由 CDS 系统所有者确认。';
@@ -151,7 +154,7 @@ export const previewSetupScript = String.raw`
     function focus(){refresh(true);}
     window.addEventListener('focus',focus);
     document.addEventListener('visibilitychange',schedule);
-    return {refresh:refresh,schedule:schedule,dispose:function(){
+    return {refresh:refresh,schedule:schedule,hide:hide,dispose:function(){
       pending++;hide();cancelAnimationFrame(checkFrame);
       window.removeEventListener('focus',focus);
       document.removeEventListener('visibilitychange',schedule);

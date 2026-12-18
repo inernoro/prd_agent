@@ -532,7 +532,11 @@ export function isValidationOnlyPath(path) {
 }
 
 export function deployedRuntimeCommit(branch) {
-  const commits = new Set(Object.values(branch?.services || {}).map(deployedImageCommit));
+  // Source builds do not identify an image revision. Keep invalid image
+  // references in the set so they cannot be masked by a valid peer.
+  const commits = new Set(Object.values(branch?.services || {})
+    .filter(service => service?.deployedImage && (!service.deployedMode || service.deployedMode === 'express'))
+    .map(deployedImageCommit));
   return commits.size === 1 ? [...commits][0] : '';
 }
 
