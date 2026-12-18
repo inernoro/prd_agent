@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Configuration;
@@ -119,6 +120,53 @@ public sealed class DesignArtifactDeploymentIsolationTests : IAsyncLifetime
             Environment.SetEnvironmentVariable(name, value);
         }
         Assert.Equal(CurrentScope, DeploymentScope.Current);
+    }
+
+    [DesignScopeMongoFact]
+    public async Task QuickCreationQueue_OnlyContinuousIdleNotifiesEligibleAdminsOnce()
+    {
+        var audience = new Mock<IAdminNotificationAudience>();
+        audience.Setup(a => a.CanReceiveAdminAsync("enabled", It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        using var provider = new ServiceCollection()
+            .AddSingleton(_db)
+            .AddSingleton<IConfiguration>(new ConfigurationBuilder().Build())
+            .AddSingleton(audience.Object)
+            .AddSingleton(new AdminNotificationEventService(_db, new AdminPushDispatchSignal(), NullLogger<AdminNotificationEventService>.Instance))
+            .BuildServiceProvider();
+        foreach (var id in new[] { "enabled", "no-permission" })
+            await _db.Users.InsertOneAsync(new User { UserId = id, Username = id, Role = UserRole.ADMIN });
+        var watch = new QuickCreationQueueWatch();
+        var at = Now;
+        async Task Scan(int seconds, params Uri[] slots)
+            => await watch.CheckAsync(provider, slots, at.AddSeconds(seconds), NullLogger.Instance, default);
+        var pending = Run("preview", RunStatuses.Queued);
+        pending.ArtifactType = DesignArtifactTypes.CodeFilm;
+        pending.QuickCreation = new();
+        await InsertAsync(pending, CurrentScope);
+        for (var i = 0; i <= 75; i += 15) await Scan(i);
+        Assert.Empty(await _db.AdminNotifications.Find(_ => true).ToListAsync());
+
+        Environment.SetEnvironmentVariable("CDS_PROJECT_ID", null);
+        pending.Id = "pending";
+        await InsertAsync(pending, null);
+        var web = Run("web", RunStatuses.Committing);
+        web.ArtifactType = DesignArtifactTypes.WebPage;
+        await InsertAsync(web, null);
+        for (var i = 90; i <= 165; i += 15) await Scan(i);
+        // 网页仍在占用共享执行器。启用独立视频槽后，才开始计算连续空闲时间。
+        var video = new Uri("http://film.invalid/");
+        for (var i = 180; i <= 225; i += 15) await Scan(i, video);
+        Assert.Empty(await _db.AdminNotifications.Find(_ => true).ToListAsync());
+        await Scan(240, video);
+        await Scan(255, video);
+        var alert = Assert.Single(await _db.AdminNotifications.Find(_ => true).ToListAsync());
+        Assert.Equal("enabled", alert.TargetUserId);
+        Assert.Equal(AdminNotificationSections.Admin, alert.Section);
+        Assert.Contains("排队异常", alert.Title);
+        await _db.DesignArtifactRuns.UpdateOneAsync(r => r.Id == pending.Id,
+            Builders<DesignArtifactRun>.Update.Set(r => r.CancelRequestedAt, at));
+        for (var i = 270; i <= 345; i += 15) await Scan(i, video);
+        audience.Verify(a => a.CanReceiveAdminAsync("enabled", It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [DesignScopeMongoFact]
@@ -314,6 +362,121 @@ public sealed class DesignArtifactDeploymentIsolationTests : IAsyncLifetime
 
     private const string RetiredScope = "project-a::branch-a::revision::revision-retired";
 
+    [DesignScopeMongoFact]
+    public async Task QuickCreationPausedPreview_RestoreCanOutlastTheRuntimeProbe()
+    {
+        var run = Run("slow-cloud-preview", RunStatuses.Cancelled);
+        run.CancelRequestedAt = Now;
+        run.CancelRequestedByUserId = run.UserId;
+        var payload = Encoding.UTF8.GetBytes("saved film");
+        var provider = new EphemeralDataProtectionProvider();
+        var encrypted = provider.CreateProtector("map.quick-creation.film-project.v1", run.UserId, run.Id).Protect(payload);
+        run.BrowserFilmCheckpoint = new("checkpoint.bin", HashBytes(payload), Now, 1, 0, 2);
+        var storage = new Mock<IAssetStorage>(MockBehavior.Strict);
+        storage.Setup(x => x.TryDownloadBytesAsync("checkpoint.bin", It.IsAny<CancellationToken>()))
+            .Returns(async (string _, CancellationToken token) =>
+            {
+                // 模拟超过八秒探测窗口的大草稿下载。不延长探测或持有客户端已取消的请求。
+                await Task.Delay(TimeSpan.FromSeconds(8.5), token);
+                return encrypted;
+            });
+        var checkpoints = new QuickCreationFilmCheckpointStorage(_db, storage.Object, provider,
+            NullLogger<QuickCreationFilmCheckpointStorage>.Instance);
+        var bodies = new List<string>();
+        var urls = new List<string>();
+        using var handler = new SequenceHttpMessageHandler(new Queue<(int, string)>([
+            (404, "{}"), (404, """{"error":{"code":"checkpoint_not_retained"}}"""),
+            (204, ""), (200, """{"scenes":[{"index":1,"status":"drawn"}]}""")
+        ]), bodies, urls, []);
+        using var client = new HttpClient(handler);
+        var factory = new Mock<IHttpClientFactory>();
+        factory.Setup(x => x.CreateClient(It.IsAny<string>())).Returns(client);
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            [OpenDesignTransportResolver.BaseUrlKey] = "http://design-opendesign:8093",
+            [OpenDesignTransportResolver.ApiKeyKey] = "test-only-design-service",
+        }).Build();
+        var executor = new OpenDesignServiceArtifactExecutor(factory.Object, Mock.Of<IDesignArtifactWorkspaceBroker>(),
+            Mock.Of<IDesignArtifactGatewayGrantService>(), config, NullLogger<OpenDesignServiceArtifactExecutor>.Instance, checkpoints);
+
+        var progress = await executor.ReadFilmSceneProgressAsync(run, CancellationToken.None);
+
+        Assert.NotNull(progress);
+        Assert.Equal("drawn", Assert.Single(progress).Status);
+        Assert.Equal("saved film", bodies[2]);
+        Assert.Equal(urls[0], urls[3]);
+    }
+
+    private DesignArtifactsController QuickCreationController()
+    {
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["DesignRuntime:QuickCreation:Enabled"] = "true",
+        }).Build();
+        return WithUser(new DesignArtifactsController(
+            _db, _events, _queue, Mock.Of<IDesignArtifactProviderCatalog>(), Mock.Of<IDesignKnowledgeSnapshotResolver>(),
+            _gateway, new DesignArtifactCancellationCoordinator(_db, Lifecycle(), _events), config, Mock.Of<IHostedSiteService>()));
+    }
+
+    [DesignScopeMongoFact]
+    public async Task QuickCreationQueue_ClaimBetweenEnqueueAndReplyDoesNotPutTheRunBehindItself()
+    {
+        var submitted = Run("submitted", RunStatuses.Queued);
+        await InsertAsync(submitted, CurrentScope);
+        var receipt = await Read(submitted.Id);
+        await _db.DesignArtifactRuns.UpdateOneAsync(row => row.Id == submitted.Id,
+            Builders<DesignArtifactRun>.Update.Set(row => row.Status, RunStatuses.Running));
+        await InsertAsync(Run("other", RunStatuses.Running), CurrentScope);
+        await InsertAsync(Run("another-deployment", RunStatuses.Running), RetiredScope);
+        var peers = await _db.DesignArtifactRuns.Find(DesignArtifactsController.QuickQueuePeers(receipt))
+            .Project(row => row.Id).ToListAsync();
+        Assert.Equal("other", Assert.Single(peers));
+    }
+
+    [DesignScopeMongoTheory]
+    [InlineData(RunStatuses.Cancelled, false, false)]
+    [InlineData(RunStatuses.Error, false, false)]
+    [InlineData(RunStatuses.Done, false, false)]
+    [InlineData(RunStatuses.Done, true, true)]
+    public async Task QuickCreationResume_OnlyCompletedTrialCountsAsApproved(string parentStatus, bool trial, bool approved)
+    {
+        var parent = Run("original", parentStatus);
+        parent.ArtifactType = DesignArtifactTypes.CodeFilm;
+        parent.QuickCreation = new QuickCreationInput { BrowserFilm = true, Trial = trial, TemplateId = "sketchnote" };
+        var child = Run("resuming", RunStatuses.Queued);
+        child.Operation = DesignArtifactOperations.Generate;
+        child.ArtifactType = parent.ArtifactType;
+        child.Runtime = DesignArtifactRuntimes.OpenDesign;
+        child.RetryOfRunId = child.ResumeFilmFromRunId = parent.Id;
+        child.QuickCreation = parent.QuickCreation.ApproveTrial();
+        await InsertAsync(parent, CurrentScope);
+        await InsertAsync(child, CurrentScope);
+        var controller = QuickCreationController();
+        await using var services = new ServiceCollection().AddMemoryCache().BuildServiceProvider();
+        controller.HttpContext.RequestServices = services;
+        var response = Assert.IsType<OkObjectResult>(await controller.GetQuickCreationRun(child.Id, default));
+        var data = JsonSerializer.SerializeToElement(response.Value, new JsonSerializerOptions(JsonSerializerDefaults.Web)).GetProperty("data");
+        Assert.Equal(parent.Id, data.GetProperty("recoveryFromRunId").GetString());
+        if (approved) Assert.Equal("approved", data.GetProperty("trial").GetProperty("status").GetString());
+        else Assert.Equal(JsonValueKind.Null, data.GetProperty("trial").ValueKind);
+
+        // 暂停后从暂停点再次续做，试看来源必须能追溯，普通暂停仍不能冒充已确认。
+        await _db.DesignArtifactRuns.UpdateOneAsync(row => row.Id == child.Id,
+            Builders<DesignArtifactRun>.Update.Set(row => row.Status, RunStatuses.Cancelled));
+        var resumed = Run("resumed-again", RunStatuses.Queued);
+        resumed.Operation = child.Operation;
+        resumed.ArtifactType = child.ArtifactType;
+        resumed.Runtime = child.Runtime;
+        resumed.QuickCreation = child.QuickCreation;
+        resumed.RetryOfRunId = resumed.ResumeFilmFromRunId = child.Id;
+        await InsertAsync(resumed, CurrentScope);
+        var again = Assert.IsType<OkObjectResult>(await controller.GetQuickCreationRun(resumed.Id, default));
+        var next = JsonSerializer.SerializeToElement(again.Value, new JsonSerializerOptions(JsonSerializerDefaults.Web)).GetProperty("data");
+        Assert.Equal(child.Id, next.GetProperty("recoveryFromRunId").GetString());
+        if (approved) Assert.Equal("approved", next.GetProperty("trial").GetProperty("status").GetString());
+        else Assert.Equal(JsonValueKind.Null, next.GetProperty("trial").ValueKind);
+    }
+
     [DesignScopeMongoTheory]
     [InlineData(DesignArtifactTypes.CodeFilm, DesignArtifactTypes.WebPage)]
     [InlineData(DesignArtifactTypes.WebPage, DesignArtifactTypes.CodeFilm)]
@@ -323,7 +486,7 @@ public sealed class DesignArtifactDeploymentIsolationTests : IAsyncLifetime
         run.Operation = DesignArtifactOperations.Generate;
         run.ArtifactType = kind;
         run.Runtime = DesignArtifactRuntimes.OpenDesign;
-        run.QuickCreation = new QuickCreationInput { Ask = "把第二幕换成水彩", TemplateId = "sketchnote" };
+        run.QuickCreation = new QuickCreationInput { Ask = "把第二幕换成水彩", TemplateId = "sketchnote", BrowserFilm = kind == DesignArtifactTypes.CodeFilm };
         var busy = OrphanedGeneration("another-user");
         busy.UserId = "other";
         busy.Title = "别人的稿件";
@@ -332,13 +495,7 @@ public sealed class DesignArtifactDeploymentIsolationTests : IAsyncLifetime
         busy.ExecutionStartedAt = Now.AddMinutes(-1);
         await InsertAsync(busy, CurrentScope);
         await InsertAsync(run, CurrentScope);
-        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
-        {
-            ["DesignRuntime:QuickCreation:Enabled"] = "true",
-        }).Build();
-        var controller = WithUser(new DesignArtifactsController(
-            _db, _events, _queue, Mock.Of<IDesignArtifactProviderCatalog>(), Mock.Of<IDesignKnowledgeSnapshotResolver>(),
-            _gateway, new DesignArtifactCancellationCoordinator(_db, Lifecycle(), _events), config, Mock.Of<IHostedSiteService>()));
+        var controller = QuickCreationController();
         await using var services = new ServiceCollection().AddMemoryCache().BuildServiceProvider();
         controller.HttpContext.RequestServices = services;
         async Task<JsonElement> ReadPayload()
@@ -360,6 +517,21 @@ public sealed class DesignArtifactDeploymentIsolationTests : IAsyncLifetime
         Assert.False(paused.GetProperty("canPause").GetBoolean());
         Assert.Equal(run.QuickCreation.Ask, paused.GetProperty("ask").GetString());
         Assert.Equal("requeue", paused.GetProperty("failure").GetProperty("actions")[0].GetString());
+        Assert.Equal("queued", paused.GetProperty("pause").GetProperty("from").GetString());
+        Assert.True(paused.GetProperty("canAddNotes").GetBoolean());
+        var note = new QuickCreationNoteRequest(Guid.NewGuid().ToString("N"), "突出日落时的光线");
+        Assert.IsType<OkObjectResult>(await controller.AddQuickCreationNote(run.Id, note, default));
+        Assert.IsType<OkObjectResult>(await controller.AddQuickCreationNote(run.Id, note, default));
+        var retained = await Read(run.Id);
+        Assert.Equal(RunStatuses.Cancelled, retained.Status);
+        Assert.Equal(note.Text, Assert.Single(retained.QuickCreationNotes).Text);
+        var continuation = Run("continued-quick", RunStatuses.Queued);
+        continuation.RetryOfRunId = run.Id;
+        continuation.QuickCreation = run.QuickCreation;
+        await InsertAsync(continuation, CurrentScope);
+        Assert.IsType<ConflictObjectResult>(await controller.AddQuickCreationNote(run.Id,
+            new QuickCreationNoteRequest(Guid.NewGuid().ToString("N"), "不要写回旧任务"), default));
+        Assert.Single((await Read(run.Id)).QuickCreationNotes);
         Assert.Equal(RunStatuses.Running, (await Read(busy.Id)).Status);
     }
 
