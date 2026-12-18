@@ -4,6 +4,14 @@ const compact = (s: string) => s.normalize('NFKC').replace(/&(?:le|leq);/gi, '�
 const split = (s: string) => s.split(/[。！？!?;；,，\n]/).map(compact).filter(Boolean);
 const packageLimit = /(?:每(?:个)?|单)(?:归档|分)?包(?:条目数|数量)?(?:必须|应当|应|需)?(?:少于|小于|低于|不得达到|<)(\d{1,12})(条|件|份|个)/;
 const inclusive = /(?:每(?:个)?|单)(?:归档|分)?包(?:条目数|数量)?(?:最多(?:可|包含|为)?|不(?:得|能)?超过|允许|上限(?:为)?|≤|<=)(\d{1,12})(条|件|份|个)/;
+const within = /(?:每(?:个)?|单)(?:归档|分)?包(?:的?(?:条目数|数量))?(?:必须|应当|应|需)?(?:控制在|限制在|在)?(\d{1,12})(条|件|份|个)以内/;
+const joinExcludedEndpoint = (text: string) => text.replace(/(以内)[,，]\s*(?=不(?:含|包括)\s*\d)/g, '$1');
+
+function excludedEndpoint(match: RegExpExecArray) {
+  const rest = match.input.slice(match.index + match[0].length);
+  const excluded = /^[(【]?不(?:含|包括)(\d{1,12})(条|件|份|个)?/.exec(rest);
+  return !!excluded && excluded[1] === match[1] && (!excluded[2] || excluded[2] === match[2]);
+}
 const disclaimed = /不要|不要求|无需|不需要|不必|不可|不允许|并不|不是|并非|不应|不能(?!超过)|错误|有误|不正确|误写|改掉|删除|移除|禁止|请勿|不得写|未经|纠正|未确定|待确认|未说明/;
 const mention = (phrase: string) => disclaimed.test(phrase) || phrase.includes('是否');
 const qualified = /经.{1,24}(?:批准|确认|同意)|仅限|例外|特殊情况|特批|如果|若|当.{1,25}时/;
@@ -36,10 +44,11 @@ export function deliveryReaderText(html: string, course: string): string {
 function strictLimit(evidence: string[]) {
   let cap: { count: number; unit: string } | undefined;
   for (const phrase of evidence) {
-    if (mention(phrase) || qualified.test(phrase)) continue;
-    const strict = packageLimit.exec(phrase);
+    if (mention(phrase) || qualified.test(phrase) || /[吗呢]$/.test(phrase)) continue;
+    const threshold = within.exec(phrase);
+    const strict = packageLimit.exec(phrase) ?? (threshold && excludedEndpoint(threshold) ? threshold : undefined);
     if (strict) cap = { count: Number(strict[1]), unit: strict[2] };
-    else if (inclusive.test(phrase)) cap = undefined;
+    else if (inclusive.test(phrase) || threshold) cap = undefined;
   }
   return cap;
 }
@@ -131,7 +140,11 @@ export function deliveryEvidenceProblem(html: string, course: string, source: st
   const publicText = [reader, ...prompts].join('\n');
   if (Array.isArray(appliedCorrections)) {
     const visible = compact(decodeHtmlText(html) + '\n' + publicText).toLowerCase();
+    const citations = new Set([...compact(publicText).toLowerCase().matchAll(/作者裁定(?:编号|id)?[:#]?([a-f0-9]{8})(?![a-f0-9])/g)]
+      .map(match => match[1]));
     for (const id of appliedCorrections) {
+      if (typeof id === 'string' && id.length >= 12 && citations.has(id.slice(0, 8).toLowerCase()))
+        return '读者看到了缩写的回执编号。依据只写作者裁定和真实来源小节，保留 appliedCorrections 中的完整记录。';
       if (typeof id === 'string' && id.length >= 12 && visible.includes(id.toLowerCase()))
         return '读者看到了内部回执编号。网页和教程只标注作者裁定及相关小节，回执编号仅保留在 appliedCorrections。';
     }
@@ -173,32 +186,48 @@ export function deliveryEvidenceProblem(html: string, course: string, source: st
         return '正文仍将执行条件或责任标为待定。按作者裁定同步网页、步骤和讲解，确实没有答案时列为待答问题。';
     }
   }
-  const cap = strictLimit(evidence);
+  const cap = strictLimit([source, ...replies].flatMap(input =>
+    joinExcludedEndpoint(input).split(/[。！!;；\n]|(?<=[?？])/).filter(s => !/[?？]/.test(s)).flatMap(split)));
   const deadlineProblem = deadlineGuard(evidence);
   const known = evidence.filter(t => !mention(t) && !/不适用于|不包括|排除/.test(t)).join('\n');
   // “确认内容是否合规” is an instruction, even though its object contains 是否.
-  const requiresCompliance = /(?:确认|审查|核查|审核|检查)(?:每个|各)?(?:归档包|材料|文件)?(?:的)?(?:内容)?是否合规/;
-  const complianceInSource = [source, ...replies].some(input =>
+  const inspection = /(?:核对|检查|审查|核查|审核|确认)(?:每个|各)?(?:归档包|包|归档|材料|文件)?(?:的)?(?:内容)?(?:的)?/;
+  const requiresCompliance = new RegExp(inspection.source + '(?:是否合规|合规性)');
+  const requiresCompleteness = new RegExp(inspection.source + '(?:完整性|是否完整)');
+  const supports = (action: RegExp, subject: string) => [source, ...replies].some(input =>
     input.split(/[。！!;；\n]|(?<=[?？])/).some(sentence =>
       !/[?？]/.test(sentence) && split(sentence).some(clause =>
-        !disclaimed.test(clause) && !clause.startsWith('是否') && !/不(?:新增|增加|引入|包括|适用于|进行)|排除|是否(?:需要|须|应|必须|要)/.test(clause)
-        && (requiresCompliance.test(clause) || (!clause.includes('是否') && clause.includes('合规'))))));
+        !disclaimed.test(clause) && !clause.startsWith('是否') && !/不(?:新增|增加|引入|包括|适用于|进行|加)|排除|是否(?:需要|须|应|必须|要)/.test(clause)
+        && (action.test(clause) || (!clause.includes('是否') && clause.includes(subject))))));
+  const complianceInSource = supports(requiresCompliance, '合规');
+  const completenessInSource = supports(requiresCompleteness, '完整性');
+  // Give the single repair turn all the distinct issues, including changes to
+  // a role or deadline that may occur after the first quantity error.
+  const issues = new Set<string>();
+  let unsupportedScope = false;
   const sameScope = /(?:仅|只)?适用于([^,，。！？；;\n]{4,80})/g;
-  for (const piece of reader.split(/[。！!;；，,\n]|(?<=[?？])/)) {
+  for (const piece of joinExcludedEndpoint(reader).split(/[。！!;；，,\n]|(?<=[?？])/)) {
     const phrase = compact(piece);
     if (disclaimed.test(phrase) || /[?？]/.test(phrase)) continue;
     if (!complianceInSource && !phrase.startsWith('是否') && (requiresCompliance.test(phrase)
       || (!phrase.includes('是否') && /合规(?:性)?(?:检查|审查|审核)|(?:检查|审查|审核|核查)(?:内容|材料|文件)?(?:的)?合规性/.test(phrase))))
-      return '没有资料要求额外的合规检查。只写有依据的操作，不要将逐项确认扩写成新的审核或整改要求。';
+      issues.add('没有资料要求额外的合规检查。只写有依据的操作，不要将逐项确认扩写成新的审核或整改要求。');
+    if (!completenessInSource && !phrase.startsWith('是否') && requiresCompleteness.test(phrase))
+      issues.add('资料没有要求另行核对内容完整性。删除这项新增操作，保留原本的角色分工。');
     if (phrase.includes('是否')) continue;
     const deadline = deadlineProblem(phrase);
-    if (deadline) return deadline;
+    if (deadline) issues.add(deadline);
     for (const scope of phrase.matchAll(sameScope)) {
-      if (!phrase.includes('不适用于') && !known.includes(scope[1])) return '适用范围缺少原文依据。删除所有无出处的适用范围、前提和合规检查，不能将“适用于”改写成另一种限制。直接从第一项具体操作讲起。';
+      if (!phrase.includes('不适用于') && !known.includes(scope[1])) unsupportedScope = true;
     }
-    const claim = inclusive.exec(phrase);
+    const threshold = within.exec(phrase);
+    const claim = inclusive.exec(phrase) ?? threshold;
     if (cap && claim && claim[2] === cap.unit && Number(claim[1]) >= cap.count
+      && !(claim === threshold && Number(claim[1]) === cap.count && excludedEndpoint(claim))
       && !(qualified.test(phrase) && known.includes(phrase)))
-      return `每包必须少于 ${cap.count} ${cap.unit}。网页、每章和练习答案的容量上限均须满足严格不等式。`;
+      issues.add(`每包必须少于 ${cap.count} ${cap.unit}。网页、每章和练习答案的容量上限均须满足严格不等式。`);
   }
+  const messages = [...issues];
+  if (unsupportedScope) messages.unshift('适用范围缺少原文依据。删除所有无出处的适用范围、前提和合规检查，不能将“适用于”改写成另一种限制。直接从第一项具体操作讲起。');
+  return messages.length ? messages.slice(0, 6).join('\n') : undefined;
 }

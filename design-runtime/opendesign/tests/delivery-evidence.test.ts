@@ -6,6 +6,54 @@ const answer = '恰好200条要分包。每包必须少于 200 条。';
 const check = (body: string, course: object = {}, sources = text, replies: string[] = [answer]) =>
   deliveryEvidenceProblem('<html><body>' + body + '</body></html>', JSON.stringify({ chapters: [course] }), sources, replies);
 describe('delivery reader evidence', () => {
+  it.each(['每包条目数控制在200条以内', '单包需控制在 200 条以内', '每个归档包不得超过200条', '每包条目数最多200条'])('checks inclusive upper bounds stated inside individual steps: %s', rule => {
+    expect(check(answer, { steps: [rule] })).toContain('每包');
+  });
+  it('distinguishes an inclusive limit from a total, a stricter bound or an explicit replacement', () => {
+    for (const rule of ['每包控制在199条以内', '每包必须少于200条', '每包控制在200条以内（不含200条）', '共200条以内也能分包', '每包控制在200条以内吗？'])
+      expect(check(rule)).toBeUndefined();
+    expect(check('每包200条以内', {}, text, [answer,'改为每包控制在200条以内。'])).toBeUndefined();
+  });
+  it('only exempts the excluded endpoint, and only treats an assertion as a new limit', () => {
+    for (const phrase of ['每包200条以内（不包括200条）', '每包200条以内，不含200条'])
+      expect(check(phrase)).toBeUndefined();
+    for (const phrase of ['每包200条以内（不含附件）', '每包201条以内（不含201条）', '每包的条目数控制在200条以内'])
+      expect(check(phrase)).toContain('每包');
+    expect(check('每包最多200条', {}, text, [answer,'每包控制在200条以内吗？'])).toContain('每包');
+  });
+  it('checks exactly matched receipt abbreviations in author citations without banning ordinary reference numbers', () => {
+    const ref = (basis: string) => deliveryEvidenceProblem('', JSON.stringify({
+      chapters:[{basis:[basis]}],appliedCorrections:['c1552c9d-1274-4453-8dd5-16f89f1b3864'],
+    }), '', []);
+    expect(ref('作者裁定 c1552c9d、f0633acb')).toContain('回执');
+    expect(ref('作者裁定 1　《操作说明》提交数量')).toBeUndefined();
+    expect(ref('原文单号 c1552c9d')).toBeUndefined();
+    expect(ref('作者裁定 20261218')).toBeUndefined();
+  });
+  it('reports the independent mistakes from one real draft together for one repair turn', () => {
+    const issues = check('', { steps: ['每包条目数控制在200条以内','审核人负责逐包明确确认归档内容合规性','在当天16:00前完成所有审核并关闭任务'] },
+      '审核人确认。首次提交当天16:00前关闭。');
+    expect(issues).toContain('时限');
+    expect(issues).toContain('合规');
+    expect(issues).toContain('每包');
+    const multiple = check('仅适用于内部归档平台。', { steps: ['每包条目数控制在200条以内'] });
+    expect(multiple).toContain('每包');
+    expect(multiple?.startsWith('适用范围')).toBe(true);
+  });
+  it('keeps content checks when assigned but does not expand confirmation into new work', () => {
+    const source = '执行人准备并提交，审核人确认。';
+    const rule = '逐包核对内容完整性';
+    expect(check(rule, {}, source)).toContain('完整性');
+    expect(check(rule, {}, source, ['无需核对内容完整性。'])).toContain('完整性');
+    expect(check(rule, {}, source, ['要求核对材料的完整性。'])).toBeUndefined();
+    expect(check('核对材料完整性', {}, source + '检查内容完整性。')).toBeUndefined();
+    expect(check('确认归档内容合规性', {}, source, ['请确认内容是否合规。'])).toBeUndefined();
+    expect(check('核对内容完整性吗？', {}, source)).toBeUndefined();
+    expect(check('逐包明确确认', {}, source)).toBeUndefined();
+    expect(check('逐包核对内容完整性', {}, '审核人应核对每个包的内容是否完整。')).toBeUndefined();
+    expect(check('审核人需检查内容合规性', {}, '审核人需核对材料是否合规。')).toBeUndefined();
+    expect(check('审核人需确认归档内容的合规性', {}, source)).toContain('合规');
+  });
   it.each(['每包不得超过200条','每包不能超过200条','每包 &le; 200 条','每包最多多少？答：每包最多200条','每包最多200条','单包不超过200条','每包≤200条','每个归档包最多包含 200 条','每包允许200条','每包不超过 201 条'])('rejects inclusive capacity that contradicts an explicit limit: %s', rule => {
     expect(check(rule)).toContain('每包');
   });
