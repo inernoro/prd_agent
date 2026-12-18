@@ -147,6 +147,12 @@ public class ModelResolver : IModelResolver
         resolved.RetryCandidates = usable;
     }
 
+    public static bool MatchesProjectOpenAI(bool isExchange, string? actualModel, string? apiUrl, string openAiModel) =>
+        !isExchange && !string.IsNullOrWhiteSpace(openAiModel) && actualModel == openAiModel
+        && Uri.TryCreate(apiUrl, UriKind.Absolute, out var uri)
+        && uri.Scheme == Uri.UriSchemeHttps && uri.IsDefaultPort && uri.UserInfo.Length == 0
+        && uri.IdnHost.Equals("api.openai.com", StringComparison.OrdinalIgnoreCase);
+
     // 在名录检查可能提升备用线路前，限制专用实例的原生项目请求。配置缺失的其他实例沿用原策略。
     internal static ModelResolutionResult RestrictNativeProjectUpstream(
         ModelResolutionResult resolved, string appCallerCode, string? openAiModel)
@@ -155,12 +161,8 @@ public class ModelResolver : IModelResolver
             || !string.Equals(appCallerCode, AppCallerRegistry.InfraAgent.NativeProject.Chat, StringComparison.OrdinalIgnoreCase))
             return resolved;
 
-        bool Allowed(ModelResolutionResult candidate) =>
-            candidate.Success && !candidate.IsExchange && !string.IsNullOrWhiteSpace(openAiModel)
-            && candidate.ActualModel == openAiModel
-            && Uri.TryCreate(candidate.ApiUrl, UriKind.Absolute, out var uri)
-            && uri.Scheme == Uri.UriSchemeHttps && uri.IsDefaultPort && uri.UserInfo.Length == 0
-            && uri.IdnHost.Equals("api.openai.com", StringComparison.OrdinalIgnoreCase);
+        bool Allowed(ModelResolutionResult candidate) => candidate.Success
+            && MatchesProjectOpenAI(candidate.IsExchange, candidate.ActualModel, candidate.ApiUrl, openAiModel);
 
         if (!Allowed(resolved))
             return ModelResolutionResult.NotFound(resolved.ExpectedModel,

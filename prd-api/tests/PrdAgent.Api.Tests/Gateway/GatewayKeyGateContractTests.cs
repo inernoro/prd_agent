@@ -44,7 +44,7 @@ namespace PrdAgent.Api.Tests.Gateway;
 /// 端点映射复用生产同一份 MapGatewayServingEndpoints（SSOT，见 GatewayHttpEndpoints）。
 /// 见 doc/design.platform.llm-gateway.physical-isolation.md。
 /// </summary>
-public class GatewayKeyGateContractTests
+public partial class GatewayKeyGateContractTests
 {
     [Theory]
     [InlineData(null, ModelTypes.Chat)]
@@ -1462,13 +1462,14 @@ public class GatewayKeyGateContractTests
     }
 
     private static Mock<IModelResolver> NativeResponsesResolver(bool? functionCalling = true,
-        string model = "native-model", bool? vision = true, string? logicalModelPublicId = null, int? maxTokens = null)
+        string model = "native-model", bool? vision = true, string? logicalModelPublicId = null, int? maxTokens = null,
+        string apiUrl = "https://upstream.test")
     {
         var resolver = new Mock<IModelResolver>();
         resolver.Setup(x => x.ResolveAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string?>(),
             It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>())).ReturnsAsync(new ModelResolutionResult
             {
-                Success = true, ActualModel = model, ActualPlatformId = "native-platform", ApiUrl = "https://upstream.test",
+                Success = true, ActualModel = model, ActualPlatformId = "native-platform", ApiUrl = apiUrl,
                 LogicalModelPublicId = logicalModelPublicId, MaxTokens = maxTokens,
                 ApiKey = "synthetic-provider-key", PlatformType = "openai", Protocol = "openai",
                 SupportsFunctionCalling = functionCalling, SupportsThinking = true, SupportsVision = vision,
@@ -4930,9 +4931,15 @@ public class GatewayKeyGateContractTests
         ILLMRequestContextAccessor? contextAccessor = null,
         LlmGatewayDataContext? gatewayData = null,
         IHttpContextAccessor? httpContextAccessor = null,
-        GatewayBudgetCoordinator? budgetCoordinator = null)
+        GatewayBudgetCoordinator? budgetCoordinator = null,
+        string? projectOpenAIModel = null)
     {
         var builder = WebApplication.CreateBuilder();
+        if (projectOpenAIModel is not null)
+        {
+            builder.Configuration["LlmGateway:InternalTenantId"] = "tenant-test";
+            builder.Configuration["LlmGateway:NativeProjectOpenAIModel"] = projectOpenAIModel;
+        }
         builder.Logging.ClearProviders();
         builder.WebHost.UseTestServer();
         builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.PropertyNamingPolicy = null);
