@@ -11130,6 +11130,26 @@ export function createBranchRouter(deps: RouterDeps): Router {
     }
   });
 
+  // 只读查询仅追加活动日志。写入与初始化还会修改破坏性操作记录，不走此路径。
+  function recordReadQuery(
+    req: Request,
+    ctx: { projectId: string; branch: BranchEntry; resourceId: string; resourceName: string },
+    result: 'success' | 'failed',
+    note: string,
+  ): void {
+    stateService.appendActivityLog(ctx.projectId, {
+      type: 'resource-data-query',
+      branchId: ctx.branch.id,
+      branchName: ctx.branch.branch,
+      actor: resolveActorFromRequest(req),
+      resourceId: ctx.resourceId,
+      resourceName: ctx.resourceName,
+      result,
+      note,
+    });
+    stateService.save([{ kind: 'activityLogs' }]);
+  }
+
   router.post('/branches/:id/resources/:resourceId/data/query', async (req, res) => {
     const ctx = await resolveSqlDataResourceForRequest(req, res);
     if (!ctx) return;
@@ -11143,30 +11163,10 @@ export function createBranchRouter(deps: RouterDeps): Router {
     try {
       const database = sqlDataDatabase(ctx.runtime, ctx.service, ctx.branch);
       const result = await runSqlDataQuery(ctx.runtime, ctx.service, ctx.branch, sql);
-      stateService.appendActivityLog(ctx.projectId, {
-        type: 'resource-data-query',
-        branchId: ctx.branch.id,
-        branchName: ctx.branch.branch,
-        actor: resolveActorFromRequest(req),
-        resourceId: ctx.resourceId,
-        resourceName: ctx.resourceName,
-        result: 'success',
-        note: `${ctx.resourceName} 执行只读 SQL：${sql.slice(0, 120)}`,
-      });
-      stateService.save();
+      recordReadQuery(req, ctx, 'success', `${ctx.resourceName} 执行只读 SQL：${sql.slice(0, 120)}`);
       res.json({ branchId: ctx.branch.id, resourceId: ctx.resourceId, runtime: ctx.runtime, database, sql, ...result });
     } catch (err) {
-      stateService.appendActivityLog(ctx.projectId, {
-        type: 'resource-data-query',
-        branchId: ctx.branch.id,
-        branchName: ctx.branch.branch,
-        actor: resolveActorFromRequest(req),
-        resourceId: ctx.resourceId,
-        resourceName: ctx.resourceName,
-        result: 'failed',
-        note: `${ctx.resourceName} 只读 SQL 失败：${(err as Error).message}`,
-      });
-      stateService.save();
+      recordReadQuery(req, ctx, 'failed', `${ctx.resourceName} 只读 SQL 失败：${(err as Error).message}`);
       res.status(500).json({ error: (err as Error).message, ...(err instanceof SqlConsoleExecutionError ? { partialResult: err.partialResult } : {}) });
     }
   });
@@ -11329,17 +11329,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
     try {
       const meta = await redisKeyMeta(ctx.service, key, ctx.branch);
       const preview = await redisValuePreview(ctx.service, key, meta.type, ctx.branch);
-      stateService.appendActivityLog(ctx.projectId, {
-        type: 'resource-data-query',
-        branchId: ctx.branch.id,
-        branchName: ctx.branch.branch,
-        actor: resolveActorFromRequest(req),
-        resourceId: ctx.resourceId,
-        resourceName: ctx.resourceName,
-        result: 'success',
-        note: `${ctx.resourceName} 查看 Redis key：${key.slice(0, 120)}`,
-      });
-      stateService.save();
+      recordReadQuery(req, ctx, 'success', `${ctx.resourceName} 查看 Redis key：${key.slice(0, 120)}`);
       res.json({ branchId: ctx.branch.id, resourceId: ctx.resourceId, ...meta, preview });
     } catch (err) {
       res.status(500).json({ error: (err as Error).message });
@@ -11428,17 +11418,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
     }
     try {
       const data = await runMongoJson(ctx.service, ctx.branch, command.script, database);
-      stateService.appendActivityLog(ctx.projectId, {
-        type: 'resource-data-query',
-        branchId: ctx.branch.id,
-        branchName: ctx.branch.branch,
-        actor: resolveActorFromRequest(req),
-        resourceId: ctx.resourceId,
-        resourceName: ctx.resourceName,
-        result: 'success',
-        note: `${ctx.resourceName} 执行 MongoDB ${command.verb}：${database}.${command.collection}`,
-      });
-      stateService.save();
+      recordReadQuery(req, ctx, 'success', `${ctx.resourceName} 执行 MongoDB ${command.verb}：${database}.${command.collection}`);
       res.json({
         branchId: ctx.branch.id,
         resourceId: ctx.resourceId,
@@ -11449,17 +11429,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
         documents: Array.isArray(data) ? data : data == null ? [] : [data],
       });
     } catch (err) {
-      stateService.appendActivityLog(ctx.projectId, {
-        type: 'resource-data-query',
-        branchId: ctx.branch.id,
-        branchName: ctx.branch.branch,
-        actor: resolveActorFromRequest(req),
-        resourceId: ctx.resourceId,
-        resourceName: ctx.resourceName,
-        result: 'failed',
-        note: `${ctx.resourceName} MongoDB command 失败：${(err as Error).message}`,
-      });
-      stateService.save();
+      recordReadQuery(req, ctx, 'failed', `${ctx.resourceName} MongoDB command 失败：${(err as Error).message}`);
       res.status(500).json({ error: (err as Error).message });
     }
   });
@@ -11490,30 +11460,10 @@ export function createBranchRouter(deps: RouterDeps): Router {
         'JSON.stringify(cursor.toArray())',
       ].join(' ');
       const data = await runMongoJson(ctx.service, ctx.branch, script, database);
-      stateService.appendActivityLog(ctx.projectId, {
-        type: 'resource-data-query',
-        branchId: ctx.branch.id,
-        branchName: ctx.branch.branch,
-        actor: resolveActorFromRequest(req),
-        resourceId: ctx.resourceId,
-        resourceName: ctx.resourceName,
-        result: 'success',
-        note: `${ctx.resourceName} 查询 MongoDB collection：${collection}`,
-      });
-      stateService.save();
+      recordReadQuery(req, ctx, 'success', `${ctx.resourceName} 查询 MongoDB collection：${collection}`);
       res.json({ branchId: ctx.branch.id, resourceId: ctx.resourceId, database, collection, filter, projection, sort, limit, documents: Array.isArray(data) ? data : [] });
     } catch (err) {
-      stateService.appendActivityLog(ctx.projectId, {
-        type: 'resource-data-query',
-        branchId: ctx.branch.id,
-        branchName: ctx.branch.branch,
-        actor: resolveActorFromRequest(req),
-        resourceId: ctx.resourceId,
-        resourceName: ctx.resourceName,
-        result: 'failed',
-        note: `${ctx.resourceName} MongoDB 查询失败：${(err as Error).message}`,
-      });
-      stateService.save();
+      recordReadQuery(req, ctx, 'failed', `${ctx.resourceName} MongoDB 查询失败：${(err as Error).message}`);
       res.status(500).json({ error: (err as Error).message });
     }
   });

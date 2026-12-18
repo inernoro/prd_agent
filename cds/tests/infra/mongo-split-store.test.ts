@@ -1717,6 +1717,77 @@ describe('MongoSplitStateBackingStore', () => {
     expect(unchangedPayloadSerializations).toBe(1);
   });
 
+  it('大日志只编码尾部，结果与整行转 UTF-8 再截取逐字节相同', async () => {
+    const handle = new FakeSplitHandle();
+    const store = new MongoSplitStateBackingStore(handle);
+    await store.init();
+    const state = emptyState();
+    const lines = [
+      'A'.repeat(4096), 'B'.repeat(4097), '测'.repeat(5000), '𠀀'.repeat(5000),
+      ...Array.from({ length: 10 }, (_, i) => '大日志'.repeat(9000) + '𠀀'.repeat(3) + 'x'.repeat(4045 + i)),
+      '多字节'.repeat(20000) + '\ud800'.repeat(2) + 'x'.repeat(4050),
+    ];
+    state.serviceDeployments = {
+      sample: { id: 'sample', projectId: 'p', hostId: 'h', status: 'running', startedAt: 't', seq: 1,
+        logs: lines.map(message => ({ at: 't', level: 'info', message })) },
+    };
+    store.save(state, [{ kind: 'global' }]);
+    await store.flush();
+    const saved = handle.global.docs.get('global')!.state.serviceDeployments!.sample;
+    expect(saved.logs.map(l => l.message)).toEqual(lines.map(line => {
+      const buffer = Buffer.from(line);
+      if (buffer.length <= 4096) return line;
+      const prefix = `[cds persisted tail: original ${buffer.length} bytes]\n`;
+      const budget = 4096 - Buffer.byteLength(prefix);
+      let tail = buffer.subarray(-budget).toString('utf8');
+      while (Buffer.byteLength(tail) > budget) tail = tail.slice(1);
+      return prefix + tail;
+    }));
+  });
+
+  it('按容量读取操作、容器和部署历史的尾部，保留原始键序', async () => {
+    const handle = new FakeSplitHandle();
+    const store = new MongoSplitStateBackingStore(handle);
+    await store.init();
+    // 剩余约 64 KiB，三类记录的最近五组能放下，最近十组放不下。
+    const state = emptyState();
+    state.customEnv = { FIXED: 'a'.repeat(12 * 1024 * 1024 - 64 * 1024) };
+    const seen = { events: 0, archives: 0, deployments: 0 };
+    const keys = [...Array.from({ length: 180 }, (_, i) => 'branch-' + i), '中文"键', '__proto__', 'constructor'];
+    const events = '事'.repeat(600);
+    const archive = 'a'.repeat(4_000);
+    const message = 'm'.repeat(4_000);
+    state.logs = Object.fromEntries(keys.map(id => [id, [{ id, get events() {
+      seen.events++;
+      return [{ log: events }];
+    } }]])) as any;
+    state.containerLogArchives = Object.fromEntries(keys.map(id => [id, [{ id, get logs() {
+      seen.archives++;
+      return archive;
+    } }]])) as any;
+    state.serviceDeployments = Object.fromEntries(keys.map(id => [id, { id, get logs() {
+      seen.deployments++;
+      return [{ message }];
+    } }])) as any;
+    store.save(state, [{ kind: 'global' }]);
+    await store.flush();
+    const saved = handle.global.docs.get('global')!.state;
+    for (const group of [saved.logs, saved.containerLogArchives, saved.serviceDeployments]) {
+      expect(Object.keys(group!)).toEqual(keys.slice(-5));
+    }
+    expect(saved.logs['__proto__'][0].events[0].log).toBe(events);
+    expect(saved.containerLogArchives!['constructor'][0].logs).toBe(archive);
+    expect(saved.serviceDeployments!['中文"键'].logs[0].message).toBe(message);
+    expect(Buffer.byteLength(JSON.stringify(saved))).toBeLessThanOrEqual(12 * 1024 * 1024);
+    // 每条记录中的 getter 可能在拷贝和截断时各访问一次。未入预算的长前缀不应被读。
+    expect(seen.events).toBeLessThan(90);
+    expect(seen.archives).toBeLessThan(45);
+    expect(seen.deployments).toBeLessThan(30);
+    expect(Object.keys(state.logs)).toEqual(keys);
+  });
+
+
+
   it('keeps batch receipts and referenced release evidence when diagnostic state is compacted', async () => {
     const handle = new FakeSplitHandle();
     const store = new MongoSplitStateBackingStore(handle);
