@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import type { StateService } from './state.js';
 import type { ReleaseLogEntry } from '../types.js';
 import { isReleaseRunTerminal } from './release-retention.js';
-import { RELEASE_MAX_LOGS } from './release-log-buffer.js';
+import { RELEASE_MAX_LOGS, resolveReleaseFirstEventSeq } from './release-log-buffer.js';
 
 export const RESTORE_LOGS = 'release.restore-logs';
 
@@ -41,12 +41,16 @@ function check(state: StateService, batch: Batch) {
     const extra = logs.length - run.logs.length;
     valid(extra > 0 && run.logs.length > 0);
     const first = run.seq - logs.length + 1;
-    valid(run.firstEventSeq === first + extra && run.logs[0].seq === run.firstEventSeq);
+    const boundary = resolveReleaseFirstEventSeq(run);
+    valid(boundary === first + extra && (run.firstEventSeq == null || run.firstEventSeq === boundary));
+    // Cancellation may be recorded before buffered output drains. The last retained row is
+    // authoritative and is checked verbatim below, even when it follows finishedAt.
+    const lastRetainedAt = run.logs[run.logs.length - 1].at;
     let at = run.startedAt;
     for (let i = 0; i < logs.length; i++) {
       const entry = logs[i];
       valid(entry && entry.seq === first + i && typeof entry.at === 'string' &&
-        new Date(entry.at).toISOString() === entry.at && entry.at >= at && entry.at <= run.finishedAt);
+        new Date(entry.at).toISOString() === entry.at && entry.at >= at && entry.at <= lastRetainedAt);
       valid(typeof entry.message === 'string' && ['info', 'warn', 'error'].includes(entry.level) &&
         (entry.phase == null || typeof entry.phase === 'string') &&
         Object.keys(entry).every(key => ['seq', 'level', 'at', 'phase', 'message'].includes(key)));
@@ -87,7 +91,7 @@ export async function restoreReleaseLogs(state: StateService, args?: Args) {
   // Validate every row before touching any run. No await between the second check and the write.
   for (const { run, prefix } of changes) {
     run.logs = [...prefix, ...run.logs];
-    run.firstEventSeq = run.logs[0].seq;
+    run.firstEventSeq = resolveReleaseFirstEventSeq(run);
   }
   try {
     state.save([{ kind: 'global' }]);

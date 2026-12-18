@@ -213,6 +213,26 @@ describe('operator-console 人类鉴权门', () => {
       expect(JSON.stringify(invalid.body)).not.toContain('private-');
     });
 
+    it.each(['legacy missing marker', 'cancellation tail after finish'])('supports %s', async kind => {
+      const body = fixture();
+      const [w] = body.args.windows;
+      const run = get(w.releaseId);
+      if (kind === 'legacy missing marker') {
+        delete run.firstEventSeq;
+      } else {
+        run.status = 'failed';
+        // Cancellation is terminal before all buffered executor output is emitted.
+        w.logs[1].at = '2026-12-18T10:00:00.010Z';
+        w.logs[2].at = '2026-12-18T10:00:00.020Z';
+        run.logs = [{ ...w.logs[2], level: 'info' }];
+      }
+      const accepted = await submit(body);
+      expect(accepted.status).toBe(202);
+      await approve(accepted.body.receipt.id);
+      expect((await poll(accepted.body.receipt.id)).receipt.verification).toMatchObject({ restored: 4, checked: true });
+      expect(get(w.releaseId)).toMatchObject({ firstEventSeq: 1, logs: w.logs, finishedAt: at });
+    });
+
     it('rechecks all targets before mutating any window', async () => {
       const body = fixture();
       const id = (await submit(body)).body.receipt.id;
