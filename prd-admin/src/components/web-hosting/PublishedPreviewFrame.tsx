@@ -39,6 +39,7 @@ const FilmFrame = forwardRef<HTMLIFrameElement, Props & { film: Film }>(
   function FilmFrame({ film, onLoad, onError, ...props }, ref) {
     const [ready, setReady] = useState(false);
     const [requested, setRequested] = useState(false);
+    const startButton = useRef<HTMLButtonElement>(null);
     const { showTitle, onPosterError } = useCodeFilmPoster(true, film.coverImageUrl ?? undefined);
     const { portrait, onPosterLoad } = useHostedVideoAspect(true, film.coverImageUrl ?? undefined);
     return <>
@@ -46,8 +47,13 @@ const FilmFrame = forwardRef<HTMLIFrameElement, Props & { film: Film }>(
         allow={requested ? [props.allow, 'autoplay *'].filter(Boolean).join('; ') : props.allow}
         onLoad={event => {
           if (!ready && requested) {
-            // 仅传播放动作。外层托管页和内层影片都是独立沙箱，不能读取其中的 DOM。
-            event.currentTarget.contentWindow?.frames[0]?.postMessage({ type: 'map-film-play' }, '*');
+            const player = event.currentTarget.contentWindow?.frames[0];
+            player?.postMessage({ type: 'map-film-play' }, '*');
+            // 封面撤下时把空格键交给内层播放器。用户在等待期间已切到讨论或工具栏时，保留原焦点。
+            const active = document.activeElement;
+            if (active === startButton.current || active === document.body || active === event.currentTarget) {
+              player?.focus();
+            }
           }
           setReady(true);
           onLoad?.(event);
@@ -64,7 +70,7 @@ const FilmFrame = forwardRef<HTMLIFrameElement, Props & { film: Film }>(
                   className="absolute inset-0 h-full w-full object-contain" />}
               <button type="button" className="absolute flex min-h-12 min-w-12 items-center justify-center gap-2 rounded-full px-4 text-sm text-token-primary"
                 style={{ backgroundColor: 'var(--scrim-badge-bg)', border: '1px solid var(--scrim-badge-border)' }}
-                aria-label={requested ? '取消播放' : '播放'} aria-pressed={requested} onClick={() => setRequested(v => !v)}>
+                ref={startButton} aria-label={requested ? '取消播放' : '播放'} aria-pressed={requested} onClick={() => setRequested(v => !v)}>
                 {requested ? <><MapSpinner size={18} />准备好后播放 · 取消</> : <Play size={22} fill="currentColor" />}
               </button>
               {!requested && <FilmWaitHint />}

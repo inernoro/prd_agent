@@ -89,6 +89,31 @@ it('影片在正文返回前显示封面，主动点播可以取消，实际就�
   expect(host.querySelector('[data-film-start]')).toBeNull();
 });
 
+it.each(['封面', '讨论'])('提前点播就绪时，焦点在%s区按当前操作分配空格键', async area => {
+  const comment = document.createElement('textarea');
+  document.body.append(host, comment);
+  try {
+    const film = { ...site, title: '月报' };
+    const player = { focus: vi.fn(), postMessage: vi.fn() };
+    const connect = (frame: HTMLIFrameElement | null) => {
+      if (frame) Object.defineProperty(frame, 'contentWindow', { configurable: true, value: { frames: [player] } });
+    };
+    const render = (pending: boolean) => <PublishedPreviewFrame film={film} frameKey="film" ref={connect} pending={pending}
+      srcDoc={pending ? undefined : '<iframe title="影片"></iframe>'} />;
+    await act(async () => root.render(render(true)));
+    const start = host.querySelector('button')!;
+    start.focus();
+    await act(async () => start.click());
+    if (area === '讨论') comment.focus();
+    await act(async () => root.render(render(false)));
+    const frame = host.querySelector('iframe')!;
+    if (!player.postMessage.mock.calls.length) await act(async () => { frame.dispatchEvent(new Event('load')); });
+    expect(player.postMessage).toHaveBeenCalledWith({ type: 'map-film-play' }, '*');
+    expect(player.focus).toHaveBeenCalledTimes(area === '封面' ? 1 : 0);
+    if (area === '讨论') expect(document.activeElement).toBe(comment);
+  } finally { host.remove(); comment.remove(); }
+});
+
 it('封面失效显示片名，点播意图只属于当前影片，切换或取消不会误播', async () => {
   const film = { ...site, title: '月报', coverImageUrl: '/missing.webp' };
   const render = (id: string, pending: boolean) => <PublishedPreviewFrame film={{ ...film, id }} frameKey="film"
