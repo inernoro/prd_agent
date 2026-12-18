@@ -44,7 +44,7 @@ import type { StateService } from '../services/state.js';
 import { projectIdentityResponse, projectIdentityActorFromRequest } from '../services/project-identity-history.js';
 import type { GithubWebhookDelivery, GithubAppWhitelistSettings } from '../types.js';
 import type { WorktreeService } from '../services/worktree.js';
-import type { IShellExecutor, CdsConfig, OperationLog } from '../types.js';
+import type { BranchEntry, IShellExecutor, CdsConfig, OperationLog } from '../types.js';
 import type { ServerEventLogSink } from '../services/server-event-log-store.js';
 import {
   GitHubAppClient,
@@ -247,6 +247,10 @@ export function createGithubWebhookRouter(deps: GitHubWebhookRouterDeps): Router
   const checkRunRunner = githubApp
     ? new CheckRunRunner({ stateService, githubApp, config })
     : undefined;
+
+  // 一次投递的主项目与兄弟项目共用轮次，归属按分支实例分别记录。同一 SHA 也可能再次派发。
+  let nextDeployRound = 0;
+  const latestDeployRound = new WeakMap<BranchEntry, number>();
 
   const noiseCounter = new WebhookNoiseCounter({
     report: ({ suppressed, durationMs, byEvent }) => {
@@ -608,10 +612,14 @@ export function createGithubWebhookRouter(deps: GitHubWebhookRouterDeps): Router
     // 更难发现的一种半接线（predicate-and-wiring-discipline 形状 2）。
     let fanoutDeployDispatched = 0;
     let fanoutDeployFailed = 0;
+    const round = ++nextDeployRound;
     const runDeployDispatch = async (
       request: { branchId: string; commitSha: string },
       isPrimary: boolean,
     ): Promise<void> => {
+      const original = stateService.getBranch(request.branchId);
+      // 等主项目回包期间，兄弟分支可能已经收到新一轮。旧请求不能再发，也不占用去重窗口。
+      if (original && (latestDeployRound.get(original) ?? 0) > round) return;
       if (shouldSkipDuplicateDispatch(request.branchId, request.commitSha)) {
         // outcome.* 描述的是**主结果**这一条链路；fanout 的成败另计，绝不覆盖它，
         // 否则第二个项目的一次去重会把主项目的投递记录写成「跳过」。
@@ -628,17 +636,28 @@ export function createGithubWebhookRouter(deps: GitHubWebhookRouterDeps): Router
         // Use the injected dispatcher for tests; default to a localhost HTTP
         // call to this same CDS instance.
         const dispatcherFn = dispatchDeploy || defaultLocalhostDeploy(config, stateService);
+        if (original) latestDeployRound.set(original, round);
+        const currentDispatch = () => {
+          const branch = stateService.getBranch(request.branchId);
+          if (!branch || latestDeployRound.get(branch) !== round) return;
+          if (branch.lastDeployDispatchSource !== 'webhook' || branch.lastDeployDispatchStatus !== 'dispatching'
+            || branch.lastDeployDispatchCommitSha !== request.commitSha) return;
+          // 看门狗重试会更新派发时刻，保留首轮时刻。
+          if (branch.lastDeployDispatchAt !== branch.deployDispatchFirstAt) return;
+          return branch;
+        };
         try {
           markWebhookDeployDispatch(stateService, request.branchId, request.commitSha, 'dispatching');
           await dispatcherFn(request.branchId, request.commitSha);
-          markWebhookDeployDispatch(stateService, request.branchId, request.commitSha, 'accepted');
+          if (currentDispatch()) markWebhookDeployDispatch(stateService, request.branchId, request.commitSha, 'accepted');
           if (isPrimary) outcome.deployDispatched = true;
           else fanoutDeployDispatched += 1;
         } catch (err) {
+          const branch = currentDispatch();
           if (err instanceof SelfUpdateDeferredError) {
-            const branch = stateService.getBranch(request.branchId);
-            if (branch && branch.lastDeployDispatchCommitSha === request.commitSha) {
-              const pending = { commitSha: request.commitSha, createdAt: new Date().toISOString(), attempts: 0 };
+            const pending = { commitSha: request.commitSha, createdAt: new Date().toISOString(), attempts: 0 };
+            const stillQueued = () => stateService.getBranch(request.branchId)?.maintenanceDeferredDeploy === pending;
+            if (branch) {
               branch.maintenanceDeferredDeploy = pending;
               branch.lastDeployDispatchStatus = 'failed';
               branch.lastDeployDispatchError = 'CDS 自更新中，部署已排队等待有界补发';
@@ -647,17 +666,23 @@ export function createGithubWebhookRouter(deps: GitHubWebhookRouterDeps): Router
                 await stateService.flush();
               } catch {
                 const reason = '自更新补发队列保存失败，请在更新结束后手动重试部署';
-                if (branch.maintenanceDeferredDeploy === pending) {
+                if (stillQueued()) {
                   branch.maintenanceDeferredDeploy = undefined;
                   branch.lastDeployDispatchError = reason;
                   try { stateService.save([{ kind: 'branches', id: request.branchId }]); } catch { /* 保留内存诊断，不把异步异常抛出 Express。 */ }
+                  if (isPrimary) { outcome.deployDispatched = false; outcome.dispatchAction = 'error'; outcome.deployDispatchError = reason; outcome.dispatchReason = reason; }
+                  else fanoutDeployFailed += 1;
+                  return;
                 }
-                if (isPrimary) { outcome.deployDispatched = false; outcome.dispatchAction = 'error'; outcome.deployDispatchError = reason; outcome.dispatchReason = reason; }
-                else fanoutDeployFailed += 1;
-                return;
               }
             }
-            if (isPrimary) { outcome.deployDispatched = false; outcome.dispatchAction = 'skipped'; outcome.dispatchReason = 'CDS 自更新中，部署已排队，结束后自动补发（最多 3 次/30 分钟）'; }
+            if (isPrimary) {
+              outcome.deployDispatched = false;
+              outcome.dispatchAction = 'skipped';
+              outcome.dispatchReason = stillQueued()
+                ? 'CDS 自更新中，部署已排队，结束后自动补发（最多 3 次/30 分钟）'
+                : '本次派发已被取代，未安排补发，请查看最新部署记录。';
+            }
             return;
           }
           const message = (err as Error).message;
@@ -670,12 +695,13 @@ export function createGithubWebhookRouter(deps: GitHubWebhookRouterDeps): Router
           } else {
             fanoutDeployFailed += 1;
           }
-          markWebhookDeployDispatchFailed(stateService, request.branchId, message);
+          if (branch) markWebhookDeployDispatchFailed(stateService, request.branchId, message);
           // 把派发失败写成 GitHub 上的红灯（fire-and-forget，绝不阻塞 webhook
           // 10s 响应窗口）。没有这一步，push 后 PR Checks 面板上什么都不出现。
           if (checkRunRunner) {
             const failedBranch = stateService.getBranch(request.branchId);
-            if (failedBranch) {
+            // 不同提交的失败仍写回原提交；同一 SHA 再次派发后不能给新轮次补挂红灯。
+            if (failedBranch && failedBranch === original && (branch || failedBranch.lastDeployDispatchCommitSha !== request.commitSha)) {
               void checkRunRunner.concludeWithoutDeploy(failedBranch, {
                 conclusion: 'failure',
                 title: 'Deploy dispatch failed',

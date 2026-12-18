@@ -59,6 +59,7 @@ ALLOWED_ROOT_DIRECTORIES = {
     "doc",
     "e2e",
     "llmgw",
+    "perception",
     "prd-admin",
     "prd-api",
     "scripts",

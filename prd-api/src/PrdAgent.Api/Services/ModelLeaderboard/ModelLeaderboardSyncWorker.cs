@@ -53,6 +53,7 @@ public class ModelLeaderboardSyncWorker : BackgroundService
     /// </summary>
     public static string[] Boards => ModelLeaderboardCatalog.Keys;
 
+    private readonly ModelLeaderboardMonitor _monitor;
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly IConfiguration _configuration;
     private readonly ILogger<ModelLeaderboardSyncWorker> _logger;
@@ -60,17 +61,20 @@ public class ModelLeaderboardSyncWorker : BackgroundService
     public ModelLeaderboardSyncWorker(
         IServiceScopeFactory scopeFactory,
         IConfiguration configuration,
+        ModelLeaderboardMonitor monitor,
         ILogger<ModelLeaderboardSyncWorker> logger)
     {
         _scopeFactory = scopeFactory;
         _configuration = configuration;
         _logger = logger;
+        _monitor = monitor;
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         if (!DeploymentAuthority.CanRunModelLeaderboardSync(_configuration))
         {
+            _monitor.Inactive();
             _logger.LogInformation(
                 "模型榜同步：本容器不是榜单同步权威，不跑周期同步（读取不受影响，页面照常显示已有快照）。");
             return;
@@ -89,6 +93,7 @@ public class ModelLeaderboardSyncWorker : BackgroundService
         {
             try
             {
+                _monitor.Begin(DateTime.UtcNow);
                 await SyncAllAsync(stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
@@ -99,6 +104,7 @@ public class ModelLeaderboardSyncWorker : BackgroundService
             {
                 // 整轮兜底：单个榜的失败已经在 SyncAllAsync 里各自处理了，能走到这里说明是
                 // 循环本身出了问题（比如拿不到 scope）。记下来，下一轮继续，不让 worker 死掉。
+                _monitor.Failed(DateTime.UtcNow);
                 _logger.LogError(ex, "模型榜同步：整轮失败。");
             }
 
@@ -120,6 +126,7 @@ public class ModelLeaderboardSyncWorker : BackgroundService
         var service = scope.ServiceProvider.GetRequiredService<ModelLeaderboardSyncService>();
 
         var results = await service.SyncAllAsync(ct);
+        _monitor.End(results, DateTime.UtcNow);
         var succeeded = results.Count(r => r.Ok);
 
         _logger.LogInformation("模型榜同步：本轮完成 {Succeeded}/{Total} 个分榜。", succeeded, results.Count);

@@ -1,0 +1,372 @@
+"""One local incident per project and signal. The CDS view is a replace-only, redacted export."""
+
+from contextlib import contextmanager, nullcontext
+import fcntl
+import json
+import os
+import secrets
+import sqlite3
+import tempfile
+from pathlib import Path
+
+from .analysis import MINUTE, analyze
+
+TTL = {"overview": 3 * MINUTE, "board": 61 * MINUTE}
+PRIORITY = ("warn", "failed", "check", "gap", "verifying")
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS settings (scope TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS samples (
+  source TEXT NOT NULL, started INTEGER NOT NULL, payload TEXT NOT NULL, PRIMARY KEY (source,started));
+CREATE TABLE IF NOT EXISTS cases (
+  id TEXT PRIMARY KEY, project TEXT NOT NULL, signal TEXT NOT NULL, opened INTEGER NOT NULL,
+  seen INTEGER NOT NULL, good INTEGER DEFAULT 0, owner TEXT, work TEXT, closed INTEGER, card TEXT NOT NULL);
+CREATE UNIQUE INDEX IF NOT EXISTS active ON cases(project,signal) WHERE closed IS NULL;
+CREATE TABLE IF NOT EXISTS events (
+  id TEXT NOT NULL REFERENCES cases(id) ON DELETE CASCADE, at INTEGER NOT NULL, kind TEXT NOT NULL,
+  detail TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS trail ON events(id);
+CREATE TABLE IF NOT EXISTS reviews (
+  id TEXT PRIMARY KEY REFERENCES cases(id) ON DELETE CASCADE, result TEXT NOT NULL, digest TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS confirmations (
+  id TEXT NOT NULL REFERENCES cases(id) ON DELETE CASCADE, target TEXT NOT NULL, at INTEGER NOT NULL,
+  PRIMARY KEY(id,target));
+"""
+
+
+def encode(value):
+    return json.dumps(value, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+
+
+def private_directory(path):
+    path = Path(path)
+    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if path.is_symlink() or not path.is_dir() or path.stat().st_mode & 0o077 or path.stat().st_uid != os.getuid():
+        raise ValueError("状态目录须由本进程用户独占，权限设为 0700。")
+    return path
+
+
+@contextmanager
+def writer(path):
+    # A collector, a manual check and a hand-off can commit from different processes.
+    with open(path / "publish.lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def publish(path, report):
+    """Only the view directory is mounted in CDS. It needs no database or write permission."""
+    view = private_directory(path / "view")
+    data = {k: report[k] for k in ("generatedAt", "expiresAt", "sourceAt", "cases")}
+    data["version"] = 1
+    with tempfile.NamedTemporaryFile(dir=view, delete=False, mode="w", encoding="utf-8") as f:
+        try:
+            f.write(encode(data))
+            f.flush()
+            os.fsync(f.fileno())
+            os.replace(f.name, view / "perception.json")
+        finally:
+            Path(f.name).unlink(missing_ok=True)
+
+
+def open_db(path, projects):
+    db = sqlite3.connect(private_directory(path) / "state.sqlite3", timeout=10)
+    db.row_factory = sqlite3.Row
+    db.execute("PRAGMA foreign_keys=ON")
+    db.executescript(SCHEMA)
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        scope = ",".join(sorted(projects))
+        db.execute("INSERT INTO settings SELECT ? WHERE NOT EXISTS (SELECT 1 FROM settings)", (scope,))
+        if db.execute("SELECT scope FROM settings").fetchone()[0] != scope:
+            raise ValueError("目标范围已变，请为新范围指定独立状态目录。")
+    return db
+
+
+def save(db, record):
+    """Ignore a slower response superseded by a more recently started request."""
+    source, begin = record["source"], record["started"]
+    last = db.execute("SELECT MAX(started) FROM samples WHERE source=?", (source,)).fetchone()[0]
+    if last is not None and begin <= last:
+        return
+    db.execute("INSERT INTO samples VALUES (?,?,?)", (source, begin, encode(record)))
+    db.execute("""DELETE FROM samples WHERE source=? AND started IN
+               (SELECT started FROM samples WHERE source=? ORDER BY started DESC LIMIT -1 OFFSET 48)""",
+               (source, source))
+
+
+def latest(db):
+    rows = db.execute("""SELECT s.source,s.payload FROM samples s JOIN
+                      (SELECT source, MAX(started) AS started FROM samples GROUP BY source) USING(source,started)""")
+    return {row["source"]: json.loads(row["payload"]) for row in rows}
+
+
+def event(db, case, at, kind, detail):
+    db.execute("INSERT INTO events VALUES (?,?,?,?)", (case, at, kind, encode(detail)))
+    db.execute("""DELETE FROM events WHERE id=? AND kind NOT IN ('opened','taken','blocked') AND rowid IN
+               (SELECT rowid FROM events WHERE id=? ORDER BY rowid DESC LIMIT -1 OFFSET 64)
+               AND rowid != COALESCE((SELECT MIN(rowid) FROM events WHERE id=? AND kind='changed'
+                  AND json_extract(detail,'$.state')='failed'), -1)""", (case, case, case))
+
+
+def take(db, case, owner, work, now):
+    _receipt(db, case, owner, now, work=work)
+
+
+def review(db, case, owner, result, digest, now):
+    """A test result is not proof of recovery. Only observations may close a case."""
+    _receipt(db, case, owner, now, result=result, digest=digest)
+
+
+def _receipt(db, case, owner, now, work=None, result=None, digest=None):
+    path = Path(db.execute("PRAGMA database_list").fetchone()[2]).parent
+    with writer(path):
+        if work:
+            _take(db, case, owner, work, now)
+        else:
+            with db:
+                db.execute("BEGIN IMMEDIATE")
+                row = db.execute("SELECT owner FROM cases WHERE id=? AND closed IS NULL", (case,)).fetchone()
+                if not row or row["owner"] != owner:
+                    raise ValueError("请由本事件的接手人登记复核结果。")
+                changed = db.execute("""INSERT INTO reviews VALUES (?,?,?) ON CONFLICT(id)
+                                     DO UPDATE SET result=excluded.result,digest=excluded.digest
+                                     WHERE result!=excluded.result OR digest!=excluded.digest""", (case, result, digest))
+                if changed.rowcount:
+                    event(db, case, now, "reviewed", dict(owner=owner, result=result, digest=digest))
+        # A receipt must be visible at once, without extending any sample's lifetime.
+        current = path / "view/perception.json"
+        if current.is_file():
+            view = json.loads(current.read_text(encoding="utf-8"))
+            for card in view["cases"]:
+                if card["id"] == case:
+                    if work:
+                        card.update(taken=True, work=work)
+                    else:
+                        card.update(review=result)
+                    card["trail"] = milestones(db, case)
+                    publish(path, view)
+                    break
+
+
+def _take(db, case, owner, work, now):
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute("SELECT * FROM cases WHERE id=? AND closed IS NULL", (case,)).fetchone()
+        if not row:
+            raise ValueError("未找到进行中的预告。")
+        if row["owner"]:
+            if row["owner"] != owner or row["work"] != work:
+                raise ValueError("已有接手人，请先核对处理记录。")
+            return
+        db.execute("UPDATE cases SET owner=?,work=? WHERE id=?", (owner, work, case))
+        event(db, case, now, "taken", dict(owner=owner, work=work))
+
+
+def history(db, case=None):
+    sql = "SELECT id,at,kind,detail FROM events"
+    if case:
+        sql += " WHERE id=?"
+    items = db.execute(sql + " ORDER BY rowid DESC LIMIT 100", (case,) if case else ())
+    return [dict(row, detail=json.loads(row["detail"])) for row in items]
+
+
+def milestones(db, case):
+    """Export the original decision and receipt times. Never publish identities or test artifacts."""
+    trail = {}
+    opened = None
+    first_failure = None
+    for entry in db.execute("""SELECT at,kind,detail FROM events WHERE id=?
+                            AND kind IN ('opened','taken','reviewed','changed','blocked') ORDER BY rowid""", (case,)):
+        if entry["kind"] == "opened":
+            first = json.loads(entry["detail"])
+            trail.update(firstState=first["state"], firstEvidence=first["evidence"])
+            opened = entry["at"]
+        elif entry["kind"] == "changed":
+            if first_failure is None and trail.get("firstState") == "warn":
+                changed = json.loads(entry["detail"])
+                if changed["state"] == "failed" and not changed.get("blockedOnly"):
+                    first_failure = changed.get("thresholdAt", changed["observedAt"])
+                    # Never compare the warning to ingestion time or treat this as a customer timestamp.
+                    if first_failure > opened:
+                        trail["firstFailureAt"] = first_failure
+        elif entry["kind"] == "blocked":
+            if trail.get("firstState") == "warn":
+                trail["firstBlockedAt"] = json.loads(entry["detail"])["first"]
+        elif entry["kind"] == "taken":
+            trail["takenAt"] = entry["at"]
+        else:
+            trail["reviewedAt"] = entry["at"]
+    return trail
+
+
+def remember(db, case, samples):
+    db.executemany("""INSERT INTO confirmations VALUES (?,?,?)
+        ON CONFLICT(id,target) DO UPDATE SET at=MAX(at,excluded.at)""",
+        ((case, target, at) for target, at in samples.items()))
+
+
+def transition(db, card, now):
+    project, key = card["projectId"], card["key"]
+    row = db.execute("SELECT * FROM cases WHERE project=? AND signal=? AND closed IS NULL",
+                     (project, key)).fetchone()
+    state, observed = card["state"], card["observedAt"]
+    samples = card.pop("_samples", {target: observed for target in card["targetIds"]})
+    if not row:
+        if state not in ("failed", "warn", "check", "gap", "verifying"):
+            return
+        if state != "gap":
+            already_resolved = db.execute("SELECT 1 FROM cases WHERE project=? AND signal=? "
+                "AND closed IS NOT NULL AND seen>=? LIMIT 1", (project, key, observed)).fetchone()
+            if already_resolved:
+                return
+        case = secrets.token_hex(6)
+        db.execute("INSERT INTO cases (id,project,signal,opened,seen,card) VALUES (?,?,?,?,?,?)",
+                   (case, project, key, now, observed if state != "gap" else 0, encode(card)))
+        remember(db, case, samples if state != "gap" else dict.fromkeys(samples, 0))
+        event(db, case, now, "opened", card)
+        return
+    case, old = row["id"], json.loads(row["card"])
+    required = dict(db.execute("SELECT target,at FROM confirmations WHERE id=?", (case,)).fetchall())
+    if not required and old["targetIds"]:
+        # A one-target incident may predate the per-target confirmation table.
+        required = dict.fromkeys(old["targetIds"], row["seen"])
+        remember(db, case, required)
+    if state == "ok" and not required.keys() <= samples.keys():
+        card = dict(old, facts=[], state="gap", evidence="已有通过读数，但原监控项仍缺失。",
+                    action="核对原目标的订阅或采集状态，再复核恢复。")
+        state = "gap"
+    if state == "quiet":
+        # No traffic says nothing about a previously failing service.
+        card = dict(old, facts=[], state="gap", evidence="本窗口没有样本，原问题保留。", action="等待实际结果后复核。")
+        state = "gap"
+    if state == "ok":
+        if required:
+            # Accept a new round only after every involved target has advanced. Never count
+            # a sibling that never failed or reuse one timestamp in both rounds.
+            if any(samples[t] <= last for t, last in required.items()):
+                return
+            samples = {t: samples[t] for t in required}
+            observed = max(samples.values())
+            card = dict(card, targetIds=sorted(required), observedAt=observed)
+        elif not observed or observed <= row["seen"]:
+            return
+        remember(db, case, samples)
+        if row["good"]:
+            db.execute("UPDATE cases SET closed=?,seen=? WHERE id=?", (now, observed, case))
+            event(db, case, now, "closed", card)
+            return
+        card = dict(old, facts=[], state="verifying", observedAt=observed, targetIds=card["targetIds"],
+                    evidence="新样本已通过一次，等待第二次。",
+                    action="等待同一目标的下一次独立采样。")
+        good = observed
+    else:
+        if state != "gap" and observed < row["seen"] and not any(
+                at > required.get(t, -1) for t, at in samples.items()):
+            return
+        if state != "gap":
+            remember(db, case, samples)
+        good = 0
+    if not card["targetIds"] and old["targetIds"]:
+        card = dict(card, targetIds=old["targetIds"])
+    seen = row["seen"] if state == "gap" else max(observed, row["seen"])
+    db.execute("UPDATE cases SET card=?,seen=?,good=? WHERE id=?", (encode(card), seen, good, case))
+    blocks = card.get("blocks")
+    impact = False
+    if (state == "failed" and blocks and not blocks["truncated"] and not blocks.get("uncertainFirst")
+            and blocks["since"] <= row["opened"] < blocks["first"] <= now
+            and not db.execute("SELECT 1 FROM events WHERE id=? AND kind='blocked'", (case,)).fetchone()):
+        # The receipt must cover the warning, with no earlier rejection already in progress.
+        # A later moving window may shrink. The original causal evidence stays in this case.
+        event(db, case, now, "blocked", blocks)
+        impact = True
+    pressure = "remainingPoints" in card and card["remainingPoints"] < old.get("remainingPoints", card["remainingPoints"])
+    escalated = (impact or pressure or state == "failed" and old["state"] != "failed"
+                 or card.get("activeDispatch", 0) > old.get("activeDispatch", 0)
+                 or card.get("activeBlocked", 0) > old.get("activeBlocked", 0)
+                 or card.get("unmatched", 0) > old.get("unmatched", 0) and "unmatched" in old
+                 or card.get("lastFailureAt", 0) > old.get("lastFailureAt", old["observedAt"])
+                 or bool(set(card["targetIds"]) - set(old["targetIds"])) and state in ("failed", "check", "warn"))
+    if escalated:
+        # Keep the historical receipt and owner. Previous tests did not cover this escalation.
+        db.execute("DELETE FROM reviews WHERE id=?", (case,))
+    if (old["state"] != card["state"] or old["title"] != card["title"]
+            or old.get("blockedOnly") and card.get("thresholdAt")):
+        event(db, case, now, "changed", card)
+    elif escalated:
+        event(db, case, now, "escalated", card)
+    elif card.get("bursts") and (old.get("bursts"), old.get("unmatched")) != (card["bursts"], card["unmatched"]):
+        event(db, case, now, "correlated", card)
+
+
+def expire_confirmations(db, projects, now):
+    """After downtime, validate the previous sample before a fresh one can overwrite it."""
+    pending = db.execute("SELECT project,signal,card FROM cases WHERE closed IS NULL AND good>0").fetchall()
+    if not pending:
+        return
+    previous = analyze(latest(db), projects, now, TTL)
+    valid = {(c["projectId"], c["key"]) for c in previous["cards"] if c["state"] == "ok"}
+    for row in pending:
+        if (row["project"], row["signal"]) not in valid:
+            missing = dict(json.loads(row["card"]), state="gap", facts=[],
+                           evidence="前一次恢复读数已失效，无法确认连续恢复。",
+                           action="等待同一目标重新取得两次独立通过。")
+            transition(db, missing, now)
+
+
+def report(db, projects, now, *, records=(), path=None, required=()):
+    """Re-evaluate even on a quiet tick. Offline reads never advance recovery or renew the view."""
+    with writer(path) if path else nullcontext():
+        data = _report(db, projects, now, records, path, required)
+        if path:
+            publish(path, data)
+        return data
+
+
+def _report(db, projects, now, records, path, required):
+    with db:
+        db.execute("BEGIN IMMEDIATE" if path else "BEGIN")
+        if path:
+            if records:
+                expire_confirmations(db, projects, now)
+            for record in records:
+                save(db, record)
+        snapshots = latest(db)
+        for name in required:
+            snapshots.setdefault(name, dict(outcome="missing", at=0, data=None))
+        data = analyze(snapshots, projects, now, TTL)
+        cards = data.pop("cards")
+        current = {(c["projectId"], c["key"]): c for c in cards}
+        for row in db.execute("SELECT * FROM cases WHERE closed IS NULL"):
+            key = (row["project"], row["signal"])
+            if key not in current:
+                card = dict(json.loads(row["card"]), facts=[], state="gap",
+                            evidence="本轮没有取得该目标的有效证据，原问题保留。",
+                            action="核对订阅和数据源，等待有效样本。")
+                cards.append(card)
+                current[key] = card
+        if path:
+            for card in cards:
+                transition(db, card, now)
+            db.execute("DELETE FROM cases WHERE id IN (SELECT id FROM cases WHERE closed IS NOT NULL "
+                       "ORDER BY closed DESC LIMIT -1 OFFSET 512)")
+        for card in cards:
+            card.pop("_samples", None)
+        cases = []
+        for row in db.execute("""SELECT cases.*,reviews.result FROM cases
+                            LEFT JOIN reviews USING(id) WHERE closed IS NULL"""):
+            card = json.loads(row["card"])
+            fact = current.get((row["project"], row["signal"]))
+            if fact and fact["state"] == "gap":
+                card = dict(fact, targetIds=fact["targetIds"] or card["targetIds"])
+            cases.append(dict(card, id=row["id"], openedAt=row["opened"], taken=bool(row["owner"]),
+                              work=row["work"], review=row["result"], trail=milestones(db, row["id"])))
+        data["cases"] = sorted(cases, key=lambda c: (PRIORITY.index(c["state"]), c["projectId"], c["key"]))
+        data["quiet"] = [c for c in cards if c["state"] == "quiet"]
+        data["sources"] = {name: dict(at=r["at"], outcome=r["outcome"]) for name, r in snapshots.items()}
+        # A new positive reading from one source can coexist with a missing original target.
+        # Surface that gap consistently in the CLI, process exit code, and mounted view.
+        gaps = {(c["projectId"], c["key"]): c for c in cards if c["state"] == "gap" or c.get("inputGap")}
+        gaps.update({(c["projectId"], c["key"]): c for c in cases if c["state"] == "gap"})
+        data["gaps"] = list(gaps.values())
+        data["expiresAt"] = now + TTL["overview"]
+    return data

@@ -484,9 +484,9 @@ export class ProxyHandler {
     }
 
     // 仅已解析到分支的两条挂件只读流；未知来源、普通 API 和业务流沿用原契约。
-    if (sourceBranchId && req.method === 'GET'
-      && String(req.headers.accept || '').includes('text/event-stream')
-      && /^\/_cds\/api\/(?:branches\/stream|activity-stream)(?:\?|$)/.test(originalUrl)) {
+    const widgetFeed = req.method === 'GET' && String(req.headers.accept || '').includes('text/event-stream')
+      && /^\/_cds\/api\/(?:branches\/stream|activity-stream)(?:\?|$)/.test(originalUrl);
+    if (sourceBranchId && widgetFeed) {
       let failed = false;
       return this.widgetStreams.serve(req, res, {
         host: upstreamHost, port: upstreamPort, path: outgoingPath,
@@ -513,6 +513,8 @@ export class ProxyHandler {
 
     return new Promise<void>((resolve) => {
       let resolved = false;
+      let liveFeed: IncomingMessage | undefined;
+      let clientCancelledFeed = false;
       const finish = (status: number) => {
         if (resolved) return;
         resolved = true;
@@ -553,6 +555,7 @@ export class ProxyHandler {
           // 被动健康：上游给出任何响应（含 4xx/5xx 业务错误）= 端口活着 → 回池
           if (route.replicaGroup) this.opts.replicaHealth?.noteSuccess(route);
           const contentType = String(upstreamRes.headers['content-type'] || '');
+          if (widgetFeed && status === 200 && /^text\/event-stream(?:;|$)/i.test(contentType)) liveFeed = upstreamRes;
           // 改写后续要透传给客户端的 headers
           const respHeaders: Record<string, string | string[] | undefined> = { ...upstreamRes.headers };
           // 剥掉 hop-by-hop 响应头(RFC 7230 §6.1 / RFC 7540 §8.1.2.2):这些头只对
@@ -631,6 +634,7 @@ export class ProxyHandler {
               if (!suppressPreviewBody && captured < 8 * 1024) previewChunks.push(buf.subarray(0, 8 * 1024 - captured));
             });
             upstreamRes.on('end', () => {
+              if (clientCancelledFeed) return;
               const bodyPreview = isBinaryContentType(contentType)
                 ? ''
                 : Buffer.concat(previewChunks).toString('utf8').replace(/\0/g, '').trim();
@@ -643,6 +647,7 @@ export class ProxyHandler {
               finish(status);
             });
             upstreamRes.on('error', (err) => {
+              if (clientCancelledFeed) return;
               logHttp(502, {}, 'upstream-error', { message: err.message });
               try {
                 if (!res.headersSent) this.respondWaiting(res, 502);
@@ -728,6 +733,13 @@ export class ProxyHandler {
       // 在 Node 20+ 会在 message 结束后触发(即使连接还活着),所以不监听它。
       const onResClose = () => {
         if (res.writableEnded) return;
+        // A browser closing an open status feed makes our own destroy() emit "aborted".
+        // Attribute only cancellations we initiated while the upstream feed was still live.
+        if (!resolved && !upstream.destroyed && liveFeed && !liveFeed.destroyed && !liveFeed.aborted && !liveFeed.complete) {
+          clientCancelledFeed = true;
+          logHttp(499, {}, 'client-error', { code: 'CLIENT_CLOSED_REQUEST', message: 'client closed status feed' });
+          finish(499);
+        }
         if (!upstream.destroyed) upstream.destroy();
       };
       res.on('close', onResClose);

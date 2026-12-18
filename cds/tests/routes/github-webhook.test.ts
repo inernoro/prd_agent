@@ -1,4 +1,4 @@
-import { SelfUpdateDeferredError } from '../../src/services/webhook-maintenance-retry.js';
+import { SelfUpdateDeferredError, unresolvedWebhookDispatches } from '../../src/services/webhook-maintenance-retry.js';
 /**
  * Integration tests for the /api/github/webhook receiver.
  *
@@ -200,7 +200,7 @@ describe('GitHub webhook route', () => {
     const waiting = { state: 'waiting' as const, reason: 'missing' as const, targetCommitSha: sha,
       profileIds: ['api'], checkedAt: '2026-12-11', artifacts: [] };
     coordinator.rememberDeploymentInput(decision.operationId, decision.generation, {
-      profiles: [{ id: 'api', name: 'API', workDir: '.', command: '', containerPort: 3000, prebuiltImage: true,
+      profiles: [{ id: 'api', projectId: 'p', name: 'API', workDir: '.', command: '', containerPort: 3000, prebuiltImage: true,
         dockerImage: `ghcr.io/${repository}/${component}:sha-\${CDS_COMMIT_SHA}` }],
       profileOverrides: undefined, ciTargetSha: sha, targetCommitSha: sha, configuredEnv: {}, artifactAdmission: waiting });
     const retries: boolean[] = [], claimed: string[] = [];
@@ -390,6 +390,79 @@ describe('GitHub webhook route', () => {
     expect(save.mock.calls.slice(-3).map(([hints]) => hints)).toEqual([
       dispatch, [...dispatch, { kind: 'activityLogs' }], [{ kind: 'webhookDeliveries' }],
     ]);
+  });
+
+  it.each([
+    { sameSha: false, late: 'failure', phase: '新轮次完成' },
+    { sameSha: false, late: 'success', phase: '新轮次完成' },
+    { sameSha: false, late: 'deferred', phase: '新轮次完成' },
+    { sameSha: true, late: 'failure', phase: '新轮次完成' },
+    { sameSha: true, late: 'success', phase: '新轮次完成' },
+    { sameSha: true, late: 'deferred', phase: '新轮次完成' },
+    { sameSha: true, late: 'failure', phase: '新轮次在途' },
+    { sameSha: true, late: 'deferred', phase: '旧补发落盘中' },
+  ])('派发回包迟到不改写新轮次（$phase, sameSha=$sameSha, late=$late）', async ({ sameSha, late, phase }) => {
+    stateService.setGithubAppWhitelistOwners(['octocat']);
+    stateService.addProject({ id: 'p', slug: 'sample', name: 'Sample', kind: 'git', createdAt: '', updatedAt: '',
+      githubRepoFullName: 'octocat/repo', githubInstallationId: 42 });
+    const oldSha = 'a'.repeat(40), newSha = sameSha ? oldSha : 'b'.repeat(40);
+    const createCheckRun = vi.fn(async () => ({ id: 1 }));
+    let release!: () => void;
+    let statusWhilePending: string | undefined;
+    const hold = new Promise<void>(resolve => { release = resolve; });
+    const dispatch = vi.fn(async () => {
+      if (dispatch.mock.calls.length === 1) {
+        if (phase === '旧补发落盘中') vi.spyOn(stateService, 'flush').mockReturnValueOnce(hold);
+        else await hold;
+        if (late === 'failure') throw new Error('older failure');
+        if (late === 'deferred') throw new SelfUpdateDeferredError('draining');
+      } else if (phase === '新轮次在途') {
+        release();
+        await older;
+        statusWhilePending = stateService.getBranch('sample-feature')?.lastDeployDispatchStatus;
+      } else if (late === 'success') {
+        throw new Error('current failure');
+      }
+    });
+    server = startServer(undefined, dispatch, undefined, { createCheckRun } as unknown as GitHubWebhookRouterDeps['githubApp']);
+    const push = (sha: string, id: string) => {
+      const body = JSON.stringify({ ref: 'refs/heads/feature', after: sha, repository: { full_name: 'octocat/repo' }, installation: { id: 42 } });
+      return request(server, 'POST', '/api/github/webhook', body, {
+        'X-GitHub-Event': 'push', 'X-GitHub-Delivery': id, 'X-Hub-Signature-256': sign('whsec-test', body),
+      });
+    };
+    const older = push(oldSha, 'older');
+    try {
+      await vi.waitFor(() => expect(dispatch).toHaveBeenCalledOnce());
+      if (phase === '旧补发落盘中') expect(stateService.getBranch('sample-feature')?.maintenanceDeferredDeploy).toBeDefined();
+      // 同一提交超过 30 秒去重期，可合法地开始下一轮派发。
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(Date.now() + 31_000);
+      const current = await push(newSha, 'current');
+      expect(dispatch).toHaveBeenCalledTimes(2);
+      if (phase === '新轮次在途') expect(statusWhilePending).toBe('dispatching');
+      expect(current.body.deployDispatched).toBe(late !== 'success');
+      const branch = stateService.getBranch('sample-feature')!;
+      const expected = late === 'success' ? 'failed' : 'accepted';
+      expect(branch.lastDeployDispatchStatus).toBe(expected);
+      const before = structuredClone(branch);
+      release();
+      const previous = await older;
+      expect(previous.body.deployDispatched).toBe(late === 'success');
+      expect(stateService.getBranch(branch.id)).toEqual(before);
+      expect(unresolvedWebhookDispatches([branch])).toBe(expected === 'failed' ? 1 : 0);
+      const delivery = stateService.getGithubWebhookDeliveries(2).find(d => d.deliveryId === 'older');
+      expect(delivery?.dispatchAction).toBe(late === 'success' ? 'deploy' : late === 'failure' ? 'error' : 'skipped');
+      if (late === 'deferred') expect(delivery?.dispatchReason).toContain('未安排补发');
+      // 不同提交的失败仍归原提交。相同提交已被重新接收时不能补写一个过期红灯。
+      const failedSha = late === 'success' ? newSha : late === 'failure' && !sameSha ? oldSha : undefined;
+      expect(createCheckRun).toHaveBeenCalledTimes(failedSha ? 1 : 0);
+      if (failedSha) expect(createCheckRun).toHaveBeenCalledWith(42, 'octocat', 'repo', expect.objectContaining({ headSha: failedSha }));
+    } finally {
+      release();
+      vi.useRealTimers();
+      await older;
+    }
   });
 
   it('PR 评论在响应结束后才返回时，只补写该分支的评论编号', async () => {
@@ -1192,7 +1265,7 @@ describe('GitHub webhook route · 一仓多项目分发', () => {
   const REPO = 'octocat/monorepo';
   const SHA = 'abc123def456789012345678901234567890aaaa';
 
-  function startServer(): http.Server {
+  function startServer(dispatch?: GitHubWebhookRouterDeps['dispatchDeploy']): http.Server {
     const app = express();
     app.use(express.json({
       verify: (req, _res, buf) => { (req as { rawBody?: Buffer }).rawBody = buf; },
@@ -1206,7 +1279,10 @@ describe('GitHub webhook route · 一仓多项目分发', () => {
       shell,
       config: buildConfig(),
       githubApp: null,
-      dispatchDeploy: async (branchId, commitSha) => { deployCalls.push({ branchId, commitSha }); },
+      dispatchDeploy: async (branchId, commitSha) => {
+        deployCalls.push({ branchId, commitSha });
+        await dispatch?.(branchId, commitSha);
+      },
     }));
     return listenLoopbackFixture(app);
   }
@@ -1266,6 +1342,49 @@ describe('GitHub webhook route · 一仓多项目分发', () => {
     // 响应体要能看出发生了多项目分发，否则投递记录里这件事不可观测
     expect(res.body.fanoutProjects).toBe(1);
     expect(res.body.fanoutDeployDispatched).toBe(1);
+  });
+
+  it.each([true, false])('主项目回包乱序时，兄弟项目只跳过已经被取代的派发（新回包先到=%s）', async newerFirst => {
+    addProject('p-main', 'main-proj', '主项目');
+    addProject('p-self', 'self-proj', '自托管项目');
+    const newerSha = 'b'.repeat(40);
+    let releaseOld!: () => void, releaseNew!: () => void;
+    const oldGate = new Promise<void>(resolve => { releaseOld = resolve; });
+    const newGate = new Promise<void>(resolve => { releaseNew = resolve; });
+    server = startServer(async (_, sha) => {
+      if (deployCalls.length <= 2) await (sha === SHA ? oldGate : newGate);
+    });
+    const push = (sha: string) => {
+      const body = JSON.stringify({ ref: 'refs/heads/feature', after: sha, repository: { id: 1, full_name: REPO } });
+      return request(server, 'POST', '/api/github/webhook', body, {
+        'X-GitHub-Event': 'push', 'X-Hub-Signature-256': sign('whsec-test', body),
+      });
+    };
+    const older = push(SHA);
+    let newer: ReturnType<typeof push> | undefined;
+    try {
+      await vi.waitFor(() => expect(deployCalls).toHaveLength(1));
+      newer = push(newerSha);
+      await vi.waitFor(() => expect(deployCalls).toHaveLength(2));
+      if (newerFirst) { releaseNew(); await newer; }
+      releaseOld();
+      const previous = await older;
+      releaseNew();
+      const current = await newer;
+      expect(previous.body.fanoutDeployDispatched).toBe(newerFirst ? undefined : 1);
+      expect(current.body.fanoutDeployDispatched).toBe(1);
+      expect(deployCalls).toHaveLength(newerFirst ? 3 : 4);
+      const branches = stateService.getAllBranches();
+      expect(branches).toHaveLength(2);
+      for (const branch of branches) {
+        expect(deployCalls.filter(d => d.branchId === branch.id && d.commitSha === newerSha)).toHaveLength(1);
+        expect(branch.lastDeployDispatchCommitSha).toBe(newerSha);
+        expect(branch.lastDeployDispatchStatus).toBe('accepted');
+      }
+    } finally {
+      releaseOld(); releaseNew();
+      await Promise.all([older, newer]);
+    }
   });
 
   it('单项目仓库：只派发一次，且响应体不出现 fanout 字段', async () => {

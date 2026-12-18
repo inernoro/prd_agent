@@ -7,6 +7,8 @@ export const MAINTENANCE_RETRY_MAX_ATTEMPTS = 3;
 
 export function unresolvedWebhookDispatches(branches: readonly BranchEntry[]): number {
   return branches.filter((b) => {
+    // 归档分支不再接收推送。保留失败历史，恢复到活跃列表后重新按原证据核对。
+    if (b.archive) return false;
     if (b.maintenanceDeferredDeploy) return Date.now() - Date.parse(b.maintenanceDeferredDeploy.createdAt) >= MAINTENANCE_RETRY_MAX_AGE_MS;
     if (b.lastDeployDispatchSource !== 'webhook' || b.lastDeployDispatchStatus !== 'failed') return false;
     if (b.githubCommitSha && b.lastDeployDispatchCommitSha && b.githubCommitSha !== b.lastDeployDispatchCommitSha) return false;
@@ -42,7 +44,7 @@ export async function resumeMaintenanceDeploys(state: RetryState, deps: {
   try {
     for (const branch of state.getAllBranches()) {
       const pending = branch.maintenanceDeferredDeploy;
-      if (!pending || deps.draining()) continue;
+      if (!pending || branch.archive || deps.draining()) continue;
       const now = (deps.now ?? Date.now)();
       const obsolete = branch.githubCommitSha !== pending.commitSha || branch.lastDeployDispatchCommitSha !== pending.commitSha
         || Date.parse(branch.lastDeployAt ?? '') >= Date.parse(pending.createdAt);
@@ -59,7 +61,8 @@ export async function resumeMaintenanceDeploys(state: RetryState, deps: {
       pending.claimed = true;
       pending.attempts += 1;
       saveDispatchBranch(state, branch.id); await state.flush(); // 先持久化领取；重启后不盲目重复一个可能已被接收的请求。
-      if (state.getBranch(branch.id)?.maintenanceDeferredDeploy !== pending || branch.githubCommitSha !== pending.commitSha) continue;
+      const current = state.getBranch(branch.id);
+      if (current?.maintenanceDeferredDeploy !== pending || current.archive || current.githubCommitSha !== pending.commitSha) continue;
       try {
         await deps.dispatch(branch.id, pending.commitSha);
         if (state.getBranch(branch.id)?.maintenanceDeferredDeploy !== pending) continue;

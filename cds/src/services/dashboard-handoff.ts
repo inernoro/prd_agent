@@ -15,17 +15,37 @@ let dashboard: Server | undefined;
 // from cutting through an already accepted response. Track only live responses,
 // including those waiting on authentication. No request/body copies or timers.
 const responses = new WeakMap<Server, Set<ServerResponse>>();
+const statusFeeds = new WeakSet<ServerResponse>();
 export function registerDashboard(server: Server): void {
   dashboard = server;
   if (responses.has(server)) return;
   const active = new Set<ServerResponse>();
   responses.set(server, active);
   function finished(this: ServerResponse) { active.delete(this); }
-  server.prependListener('request', (_req, res) => {
+  server.prependListener('request', (req, res) => {
+    // Capture the original URL before Express strips the /api router prefix.
+    if (req.method === 'GET' && /^\/api\/(?:branches\/stream|activity-stream)(?:\?|$)/.test(req.url ?? '')) {
+      statusFeeds.add(res);
+    }
     active.add(res);
     res.once('close', finished);
   });
   server.once('close', () => { if (dashboard === server) dashboard = undefined; });
+}
+
+/** Only called on committed shutdown. Never splice an interrupted business response or infer health. */
+export function endDashboardFeeds(server = dashboard): void {
+  if (!server) return;
+  for (const res of responses.get(server) ?? []) {
+    if (!statusFeeds.has(res) || res.destroyed || res.writableEnded || !res.headersSent || res.statusCode !== 200
+        || res.hasHeader('content-length')) continue;
+    const mime = String(res.getHeader('content-type') ?? '').split(';', 1)[0].trim().toLowerCase();
+    if (mime !== 'text/event-stream') continue;
+    // A normal HTTP EOF lets the forwarder finish the current stream. The next connection
+    // authenticates again and fetches a new snapshot. A real socket reset still reaches the log.
+    try { res.end('event: cds.transport\ndata: {"state":"reconnecting"}\n\n'); }
+    catch { res.destroy(); }
+  }
 }
 
 // Node has no public API for receiving an inherited listener from an unrelated
@@ -142,6 +162,7 @@ function finishResponses(server: Server, exit: () => void, remainingMs = 0): voi
   const active = responses.get(server);
   const check = () => {
     const elapsed = Math.round(performance.now() - started);
+    endDashboardFeeds(server);
     let waiting = 0;
     for (const res of active ?? []) {
       if (res.destroyed || res.writableFinished) continue;

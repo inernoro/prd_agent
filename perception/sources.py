@@ -1,0 +1,448 @@
+"""Bounded, read-only collectors. Never persist requests, raw responses, names or credentials."""
+
+from collections import Counter
+import http.client
+import json
+import math
+import os
+import re
+import time
+from datetime import datetime, timezone
+from urllib import error, parse, request
+
+CDS = "cds-self-monitor"
+MAP = "prd-agent"
+DISK = "host.disk-used-percent"
+WEBHOOK = "webhook.dispatch-unresolved"
+WIDGET = "api.widget-stream-failures-6h"
+CATALOG = "model-catalog.selector-runtime-contract"
+BOARD = "model-leaderboard.staleness"
+INSPECTION = "inspection.freshness."
+IMAGE = "visual-image."
+LIVE = "production"
+EXTRA = (CATALOG, BOARD, IMAGE + "default-route", IMAGE + "recent-outcomes", IMAGE + "latency")
+ID = re.compile(r"[a-zA-Z0-9_.:@-]{1,160}")
+BOARDS = ("agent", "code", "text", "vision", "search", "document", "text-to-image", "image-edit",
+          "text-to-video", "image-to-video", "video-edit")
+IMAGE_SELECTORS = ("文学创作文生图", "文学创作图生图", "百宝箱视觉创作")
+MAX_BYTES = 8 * 1024 * 1024
+
+
+def clock():
+    return time.time_ns() // 1_000_000
+
+
+def timestamp(value):
+    if isinstance(value, str):
+        try:
+            date = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            if date.tzinfo:
+                return round(date.timestamp() * 1000)
+        except (ValueError, OverflowError, OSError):
+            pass
+    if type(value) is int and 0 < value < 253402300800000:
+        return value
+    return 0
+
+
+def number(value):
+    if type(value) in (float, int, str):
+        try:
+            n = float(value)
+            if math.isfinite(n) and abs(n) < 2**53:
+                return int(n) if n.is_integer() else n
+        except (ValueError, OverflowError):
+            pass
+    return None
+
+
+def identifier(s):
+    return s if isinstance(s, str) and ID.fullmatch(s) else ""
+
+
+class NoRedirect(request.HTTPRedirectHandler):
+    # A redirect must never forward the CDS key to another origin.
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def origin(url):
+    u = parse.urlsplit(url)
+    local = u.scheme == "http" and u.hostname in ("127.0.0.1", "::1")
+    if (not (u.scheme == "https" or local) or not u.hostname or u.username is not None
+            or u.query or u.fragment or u.path not in ("", "/")):
+        raise ValueError("invalid source")
+    return url.rstrip("/")
+
+
+def get_json(url, key, timeout):
+    headers = {"Accept": "application/json", "User-Agent": "perception/1"}
+    if key:
+        headers["X-AI-Access-Key"] = key
+    deadline = time.monotonic() + timeout
+    with request.build_opener(NoRedirect()).open(request.Request(url, headers=headers), timeout=timeout) as response:
+        if response.status != 200:
+            raise http.client.HTTPException()
+        expected = response.length
+        if expected is not None and expected > MAX_BYTES:
+            raise OverflowError
+        # read(n) can return a parseable JSON prefix after a premature EOF.
+        # read1 permits deadline checks between packets without buffering an unbounded body.
+        body = bytearray()
+        while True:
+            chunk = response.read1(min(65536, MAX_BYTES + 1 - len(body)))
+            if time.monotonic() >= deadline:
+                raise TimeoutError
+            if not chunk:
+                break
+            body.extend(chunk)
+            if len(body) > MAX_BYTES:
+                raise OverflowError
+        if expected is not None and len(body) != expected:
+            raise http.client.IncompleteRead(b"")
+        result = json.loads(body)
+        if not isinstance(result, dict):
+            raise ValueError
+        return result
+
+
+def overview(doc, projects):
+    """Consume the same subscribed production targets as the monitoring center."""
+    rows = doc["targets"]
+    at = timestamp(doc["generatedAt"])
+    if not isinstance(rows, list) or not at or len(rows) > 5000:
+        raise ValueError
+    raw = {}
+    cycle = doc.get("cycle") or {}
+    prober = doc.get("prober") or {}
+    stale = bool(cycle.get("stale") or prober.get("stalled") or doc.get("enabled") is False)
+    for row in rows:
+        project = row.get("projectId")
+        if (project not in projects or row.get("environment") != LIVE
+                or row.get("overviewIncluded") is not True or row.get("excluded")
+                or row.get("enabled") is False or row.get("status") == "paused"):
+            continue
+        target = identifier(row.get("id"))
+        if not target or target in raw:
+            raise ValueError
+        sample = row.get("lastSample") or {}
+        m = sample.get("measurement") or {}
+        component = identifier((row.get("healthCheck") or {}).get("componentId") or m.get("name"))
+        interval = row.get("intervalSeconds") or doc.get("intervalSeconds")
+        if type(interval) is not int or not 0 < interval <= 31_536_000:
+            raise ValueError
+        # Repeated reads of an old sample do not advance its expiry.
+        raw[target] = dict(
+            project=project, target=target, component=component, interval=interval,
+            parent=identifier(row.get("collectionTargetId")), collection=bool(row.get("collectionMembers")),
+            status=row.get("status") if row.get("status") in ("down", "up", "unknown") else "unknown",
+            since=timestamp(row.get("openIncidentSince")), at=timestamp(sample.get("t")),
+            up=sample.get("up") if type(sample.get("up")) is bool else None,
+            empty=bool(sample.get("noData") or row.get("measured") is False
+                       or any(type(c) is int and c == 0 for c in (sample.get("sampleCount"), row.get("sampleCount")))),
+            value=number(m.get("actual")), limit=number(m.get("expected")),
+            op=m.get("op") if m.get("op") in ("eq", "lte", "gt", "gte", "lt") else "",
+            code=number(sample.get("code")), unavailable=stale,
+        )
+    return {"at": at, "stale": stale, "rows": list(raw.values())}
+
+
+def map_health(doc):
+    facts = {}
+    for entries in doc["checks"].values():
+        for check in entries:
+            key = check.get("componentId")
+            if key not in EXTRA:
+                continue
+            if key in facts:
+                raise ValueError
+            state = check.get("status")
+            metric = dict(at=timestamp(check.get("time")), value=number(check.get("observedValue")),
+                          status=state if state in ("pass", "fail", "warn") else "unknown")
+            if key == CATALOG:
+                # Do not expose model names, providers, user content or diagnostic prose.
+                summary = str(check.get("output", ""))[:2048]
+                metric["duplicates"] = summary.count(":DUPLICATE_PHYSICAL_OFFERING")
+                metric["entries"] = [name for name in IMAGE_SELECTORS
+                                     if name + ":DUPLICATE_PHYSICAL_OFFERING" in summary]
+                metric["selectors"] = number(check.get("targetCount"))
+            if key == BOARD:
+                metric.update(board_health(check))
+            facts[key] = metric
+    if not facts:
+        raise ValueError
+    return facts
+
+
+def inspections(doc):
+    if doc["projectId"] != MAP:
+        raise ValueError
+    facts = {}
+    for row in doc["inspections"]:
+        if not row["enabled"]:
+            continue
+        key = identifier(row["id"])
+        period = row["intervalSeconds"]
+        if not key or key in facts or type(period) is not int or not 60 <= period <= 31536000:
+            raise ValueError
+        start = timestamp(row["registeredAt"])
+        last = timestamp(row.get("lastCompletedAt") or row["registeredAt"])
+        checks = [c for c in row["checks"] if c["outcome"] != "skipped"]
+        times = [last] + [timestamp(c.get("checkedAt") or row["registeredAt"]) for c in checks]
+        if not min(times + [start]):
+            raise ValueError
+        # Mirrors inspectionOverdue: every active item, plus the job, gets a five-minute grace period.
+        facts[INSPECTION + key] = dict(due=min(times) + period * 1000 + 300000,
+            received=timestamp(row.get("receivedAt")), last=timestamp(row.get("lastCompletedAt")),
+            checked=len(checks), unknown=sum(c["outcome"] == "unknown" for c in checks),
+            failed=sum(c["outcome"] == "fail" for c in checks), skipped=len(row["checks"]) - len(checks),
+            # Store only fixed, verifiable coverage flags, never untrusted report text.
+            literarySkipped=any(c.get("id") == "F14" and c.get("name") == "文学创作、保存与回读"
+                                and c.get("outcome") == "skipped" for c in row["checks"]),
+            runnerUnavailable="未暴露 durable 运行面" in str(row.get("executor", "")))
+    return facts
+
+
+def dispatch(doc, projects, now):
+    """The producer counts all visible projects. A scoped subset cannot prove global attribution."""
+    counts = dict(active=0, archived=0, archived507=0)
+    for b in doc["branches"]:
+        pending = b.get("maintenanceDeferredDeploy")
+        at = timestamp(b.get("lastDeployDispatchAt"))
+        if pending:
+            at = timestamp(pending.get("createdAt"))
+            if not at or now - at < 1800000:
+                continue
+        else:
+            if b.get("lastDeployDispatchSource") != "webhook" or b.get("lastDeployDispatchStatus") != "failed":
+                continue
+            sha, tip = b.get("lastDeployDispatchCommitSha"), b.get("githubCommitSha")
+            if (sha and tip and sha != tip) or (at and timestamp(b.get("lastDeployAt")) >= at):
+                continue
+        if b.get("projectId") not in projects:
+            # No identifiers, error details or counts from outside the configured scope.
+            counts["ambiguous"] = True
+            continue
+        archived = timestamp((b.get("archive") or {}).get("archivedAt"))
+        if b.get("archive") is not None and (not at or not archived or archived < at or archived > now):
+            # An archived branch cannot be called active. With missing or conflicting timestamps
+            # the available facts also cannot attribute this failure to the period before archival.
+            counts["ambiguous"] = True
+            continue
+        if at and archived >= at:
+            counts["archived"] += 1
+            if re.search(r"\bHTTP 507\b", str(b.get("lastDeployDispatchError", ""))):
+                counts["archived507"] += 1
+        else:
+            counts["active"] += 1
+            if 0 < at <= now:
+                counts["lastActiveAt"] = max(at, counts.get("lastActiveAt", 0))
+            message = str(b.get("lastDeployDispatchError", ""))
+            if not pending and re.search(r"\bHTTP 507\b", message) and "磁盘" in message and "冻结" in message:
+                counts["diskBlocked"] = counts.get("diskBlocked", 0) + 1
+    return counts
+
+
+def rejections(doc, since, now):
+    """Count only the master's structured disk guard refusals, without exporting request details."""
+    if "message" in doc or not isinstance(doc["logs"], list):
+        raise ValueError
+    times, unclear = [], []
+    for row in doc["logs"]:
+        if (row.get("layer") != "master" or row.get("status") != 507 or row.get("method") != "POST"
+                or not re.fullmatch(r"/api/branches/[^/]+/(?:deploy(?:/[^/]+)?|force-rebuild/[^/]+)/?",
+                                    str(row.get("path", "")).split("?", 1)[0])):
+            continue
+        at = timestamp(row.get("ts"))
+        if not at:
+            unclear.append(0)
+            continue
+        if not since <= at <= now:
+            continue
+        preview = (row.get("response") or {}).get("bodyPreview")
+        try:
+            body = json.loads(preview) if isinstance(preview, str) and len(preview) <= 4096 else None
+        except (ValueError, RecursionError):
+            body = None
+        reason = body.get("error") if isinstance(body, dict) else None
+        if not isinstance(reason, str) or not reason.strip():
+            unclear.append(at)
+        elif reason == "disk_low":
+            times.append(at)
+    first = min(times, default=0)
+    # A confirmed block still matters. An earlier unclassified 507 prevents claiming a lead.
+    return dict(since=since, first=first, last=max(times, default=0), uncertainFirst=any(t < first for t in unclear),
+                count=len(times), truncated=len(doc["logs"]) >= 500)
+
+
+def streams(doc):
+    if "message" in doc or not isinstance(doc["logs"], list):
+        raise ValueError
+    rows = [r for r in doc["logs"] if r.get("layer") == "forwarder" and r["status"] >= 500
+            and re.match(r"^/_cds/api/(branches/stream|activity-stream)(\?|$)", r["path"])]
+    # Only time and error class cross this boundary. Keep millisecond precision at either
+    # end of each handoff; a rounded second can incorrectly absorb an unrelated failure.
+    counts = Counter((timestamp(r.get("ts")), (r.get("error") or {}).get("code") == "ECONNRESET") for r in rows)
+    # The old proxy recorded an abort in both close orders. A returned SSE content type
+    # proves the stream was established, never which side closed first.
+    open_aborts = Counter()
+    for r in rows:
+        if r["status"] != 502 or r.get("outcome") != "upstream-error" or r.get("method") != "GET":
+            continue
+        req = (r.get("request") or {}).get("headers") or {}
+        res = (r.get("response") or {}).get("headers") or {}
+        hint = str((r.get("error") or {}).get("message", "")).lower()
+        at = timestamp(r.get("ts"))
+        if (at and hint in ("aborted", "socket hang up") and "text/event-stream" in str(req.get("accept", ""))
+                and str(res.get("content-type", "")).lower().split(";")[0].strip() == "text/event-stream"):
+            open_aborts[at] += 1
+    seconds = Counter()
+    for (at, _), n in counts.items():
+        if at:
+            seconds[at // 1000] += n
+    return dict(count=len(rows), peak=max(seconds.values(), default=0),
+                reset=sum(n for (_, reset), n in counts.items() if reset),
+                last=max((at for at, _ in counts), default=0), truncated=len(doc["logs"]) >= 5000,
+                samples=[[at, reset, n] for (at, reset), n in sorted(counts.items())],
+                openAborts=sorted(open_aborts.items()))
+
+
+def handoffs(doc, now):
+    """Only closed generation-to-generation handoffs attested by the CDS v2 readiness receipt."""
+    windows = set()
+    if not isinstance(doc["records"], list):
+        raise ValueError
+    for r in doc["records"]:
+        if r.get("status") != "success" or r.get("timingVersion") != 2 or r.get("pendingReady"):
+            continue
+        at, ready = timestamp(r.get("ts")), timestamp(r.get("readyAt"))
+        if 0 < at < ready <= now and ready - at == number(r.get("handoffMs")) and ready - at <= 300_000:
+            windows.add((at, ready))
+    return [list(w) for w in sorted(windows)]
+
+
+def janitor(doc):
+    disk = doc["disk"]
+    free, total = number(disk["freeBytes"]), number(disk["totalBytes"])
+    if free is None or total is None or not 0 <= free <= total or not total:
+        raise ValueError
+    sweep = doc.get("lastFullSweep") or {}
+    images = sweep.get("imageRetention") or {}
+    return dict(free=free, total=total, at=timestamp(sweep.get("at")),
+                percent=number(disk.get("usedPercent")), partial=images.get("scanStatus") == "partial",
+                unknown=number(images.get("unknown")), delta=number((images.get("filesystem") or {}).get("netAvailableBytesDelta")),
+                removed=number(sweep.get("removedBranches")), errors=number(sweep.get("errors")))
+
+
+def snapshot(doc):
+    data = doc.get("data", doc)
+    fetched = timestamp(data["fetchedAt"])
+    published = timestamp(data.get("publishedAt"))
+    if not fetched or data.get("publishedAt") and not published:
+        raise ValueError
+    return dict(fetched=fetched, published=published)
+
+
+def catalog(host, started, timeout):
+    """Backwards-compatible check of the public catalog, with one shared request deadline."""
+    captured = []
+    deadline = time.monotonic() + timeout
+    for board in BOARDS:
+        remaining = deadline - time.monotonic()
+        if remaining < .1:
+            break
+        try:
+            doc = get_json(host + "/api/model-leaderboard/public-snapshot/" + board, None, remaining)
+            captured.append(snapshot(doc))
+        except (OSError, http.client.HTTPException, OverflowError, KeyError, ValueError, AttributeError, TypeError):
+            continue
+    if not captured:
+        raise ValueError
+    cutoff = started - 48 * 3600_000
+    return dict(total=len(BOARDS), checked=len(captured),
+                stale=sum((b["published"] or b["fetched"]) < cutoff for b in captured),
+                fetchOverdue=sum(b["fetched"] < cutoff for b in captured),
+                oldest=min(b["published"] or b["fetched"] for b in captured))
+
+
+def board_health(check):
+    """The MAP endpoint reports only aggregates. A worker observation is local to one instance."""
+    result = {}
+    coverage = check.get("coverage") or {}
+    if all(type(coverage.get(k)) is int and 0 <= coverage[k] <= 1000
+           for k in ("total", "missing", "stale", "fetchOverdue")):
+        count = coverage["total"] - coverage["missing"]
+        if count >= max(coverage["stale"], coverage["fetchOverdue"]) and coverage["total"]:
+            result["coverage"] = dict(total=coverage["total"], checked=count, stale=coverage["stale"],
+                                      fetchOverdue=coverage["fetchOverdue"], oldest=timestamp(coverage.get("oldestAt")))
+    sync = check.get("sync") or {}
+    if sync.get("phase") in ("running", "failed", "completed", "unobserved", "inactive"):
+        result["sync"] = dict(phase=sync["phase"], ended=timestamp(sync.get("endedAt")),
+                              source=number(sync.get("sourceFailures")), storage=number(sync.get("storageFailures")),
+                              other=number(sync.get("otherFailures")))
+    return result
+
+
+def collect(source, projects, timeout=10):
+    """Fixed endpoints only. No probes, model calls, deployment or notification writes."""
+    started = clock()
+    outcome, data = "invalid", None
+    try:
+        if source in ("map", "board"):
+            host, key = origin(os.environ["MAP_PROD_HOST"]), None
+            path = "/api/healthz/deep"
+            project = MAP
+        else:
+            host = origin(os.environ["CDS_HOST"])
+            key = os.environ.get("PERCEPTION_CDS_KEY") or os.environ.get("AI_ACCESS_KEY")
+            if not key:
+                raise KeyError
+            if source == "overview":
+                path = "/api/uptime/summary?segments=1&subscribed=true"
+                project = None
+            elif source == "inspections":
+                path, project = "/api/projects/prd-agent/inspection-checks", MAP
+            elif source == "dispatch":
+                path, project = "/api/branches?fresh=1", CDS
+            elif source == "janitor":
+                path, project = "/api/janitor/state", CDS
+            elif source == "handoffs":
+                path, project = "/api/self-update-history?limit=20", CDS
+            elif source == "blocks":
+                cutoff = started - 21600_000
+                since = datetime.fromtimestamp(cutoff / 1000, timezone.utc).isoformat()
+                path = "/api/http-logs?" + parse.urlencode(dict(layer="master", method="POST", minStatus=507,
+                    pathContains="/api/branches/", since=since, limit=500))
+                project = CDS
+            elif source == "streams":
+                since = datetime.fromtimestamp(started / 1000 - 21600, timezone.utc).isoformat()
+                path = "/api/http-logs?" + parse.urlencode(dict(layer="forwarder", minStatus=500,
+                    pathContains="/_cds/api/", since=since, limit=5000))
+                project = CDS
+            else:
+                raise ValueError
+        if project and project not in projects:
+            raise ValueError
+        response = catalog(host, started, timeout) if source == "board" else get_json(host + path, key, timeout)
+        convert = {"overview": lambda d: overview(d, projects), "map": map_health,
+                   "inspections": inspections, "dispatch": lambda d: dispatch(d, projects, started),
+                   "blocks": lambda d: rejections(d, cutoff, started), "streams": streams,
+                   "board": lambda data: data, "janitor": janitor,
+                   "handoffs": lambda d: handoffs(d, clock())}
+        try:
+            data = convert[source](response)
+            outcome = "ok"
+        except (KeyError, TypeError, ValueError, AttributeError):
+            outcome = "contract"
+    except error.HTTPError as e:
+        e.close()
+        outcome = "http-" + str(e.code)
+    except (TimeoutError, error.URLError, OSError, http.client.HTTPException) as e:
+        outcome = "timeout" if isinstance(getattr(e, "reason", e), TimeoutError) else "transport"
+    except KeyError:
+        outcome = "not-configured"
+    except OverflowError:
+        outcome = "too-large"
+    except (ValueError, RecursionError, TypeError):
+        outcome = "invalid"
+    return {"source": source, "started": started, "at": clock(), "outcome": outcome, "data": data}

@@ -50,6 +50,38 @@ const leave = `
 `;
 
 describe.skipIf(process.platform !== 'linux')('主控跨进程交接', () => {
+  it('交接退出前结束两条状态流，不插入普通业务流或登录回复', async () => {
+    const root = setup();
+    const result = await run(root, `
+      const replies=[];
+      const server=http.createServer((req,res)=>{
+        replies.push(res);
+        res.setHeader('Content-Type',req.url.endsWith('login')?'text/html':'text/event-stream; charset=utf-8');
+        res.write('data: ready\\n\\n');
+      });
+      server.listen(0,host); await once(server,'listening');
+      const port=server.address().port;
+      registerDashboard(server);
+      for (const path of ['/api/branches/stream?branch=owned','/api/activity-stream','/business','/api/branches/stream?login']){
+        const [s]=await once(http.get({host,port,path,headers:{accept:'text/event-stream'},agent:false}),'response');
+        s.resume();
+      }
+      const drain=parkDashboard(process.cwd());
+      await drain.listening;
+      drain(()=>{
+        console.log(JSON.stringify({port,ended:replies.map(r=>r.writableFinished)}));
+        process.exit(0);
+      });
+    `);
+    const { port, ended } = JSON.parse(result.split('\n').at(-1)!);
+    await run(root, `
+      const h=await takeDashboard(process.cwd(),host,Number(process.argv[1]));
+      if(!h) throw new Error('listener missing');
+      h.close();
+    `, [String(port)]);
+    expect(ended).toEqual([true, true, false, false]);
+  });
+
   it.each(['pending', 'stream', 'stalled'] as const)('退出时区分普通响应、长流和无响应的请求 %s', async mode => {
     const root = setup();
     const result = await run(root, `

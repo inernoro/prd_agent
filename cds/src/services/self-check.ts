@@ -29,6 +29,7 @@
  */
 import type { selfStatusCache } from './self-status-cache.js';
 import { SELF_CHECK_PATH } from './self-check-path.js';
+import { DEFAULT_DISK_TIERS, diskUsedPercent, type DiskUsageProbe } from './disk-guard.js';
 import type { SchedulerService, PreviewActivityStatus } from './scheduler.js';
 import type { ServerEventLogSink } from './server-event-log-store.js';
 import type { HttpLogSink } from './http-log-store.js';
@@ -61,7 +62,7 @@ export const API_ERROR_RATE_MAX_PERCENT = 5;
 /** 探测器上一轮距今上限（秒）。轮次 60 秒，3 轮没完成就是停摆。 */
 export const PROBER_STALE_AFTER_SECONDS = 180;
 /** 磁盘占用上限（百分比）。与 disk-guard 的 freeze 档一致：到这里部署会被冻结。 */
-export const DISK_USED_MAX_PERCENT = 90;
+export const DISK_USED_MAX_PERCENT = DEFAULT_DISK_TIERS.freeze;
 /** Docker daemon 响应上限（毫秒）。 */
 export const DOCKER_PING_MAX_MS = 3000;
 /** 读不到 Docker 时写进 observedValue 的哨兵值——它必须落在阈值之外，而不是缺省成 0。 */
@@ -121,6 +122,7 @@ export interface SelfCheckDeps {
   /** 进程启动时刻（毫秒）。拿不到传 null。 */
   processStartedAt: () => number | null;
   diskUsage: () => { totalBytes: number; freeBytes: number } | null;
+  deploymentDiskUsage?: DiskUsageProbe;
   dockerPing: () => Promise<{ ok: boolean; ms: number; detail?: string }>;
   /** 最近一段时间主进程的请求统计。没有日志存储时返回 null。 */
   httpStats: (sinceMs: number) => Promise<{ requests: number; serverErrors: number; branchesP95Ms: number | null; branchesRequests: number; widgetStreamFailures?: number } | null>;
@@ -511,16 +513,22 @@ export async function buildSelfCheck(deps: SelfCheckDeps): Promise<SelfCheckDoc>
   ));
 
   // ── 宿主 ───────────────────────────────────────────────────────────
-  const disk = deps.diskUsage();
-  const usedPercent = disk ? Math.round(((disk.totalBytes - disk.freeBytes) / disk.totalBytes) * 100) : null;
+  // 保留仓库盘，另外纳入部署闸门实际读取的工作盘和 Docker 数据盘。
+  // 自检不触碰闸门状态或有效期，缺盘时仍保留已经观察到的高占用。
+  const deployment = deps.deploymentDiskUsage?.();
+  const readings = [deps.diskUsage(), ...(Array.isArray(deployment) ? deployment : deployment === undefined ? [] : [deployment])];
+  const values = readings.map(diskUsedPercent).filter((n): n is number => n !== null);
+  const usedPercent = values.length ? Math.max(...values) : null;
+  const partial = values.length !== readings.length;
   checks.push(monitored(
     {
       componentId: 'host.disk-used-percent', componentType: 'host',
       publicMessage: `磁盘已使用 ${usedPercent ?? '未知'}%，请检查并清理无用构建产物。`,
       // 读不到就是 null + fail，不写 0：0% 会被读成一块全空的盘。
       observedValue: usedPercent, observedUnit: 'percent',
-      status: usedPercent === null ? 'fail' : usedPercent < DISK_USED_MAX_PERCENT ? 'pass' : 'fail',
-      output: usedPercent === null ? '读不到磁盘占用' : `磁盘已用 ${usedPercent}%${usedPercent >= DISK_USED_MAX_PERCENT ? ' —— 到这里部署会被冻结' : ''}`,
+      status: usedPercent === null || usedPercent >= DISK_USED_MAX_PERCENT ? 'fail' : partial ? 'warn' : 'pass',
+      output: usedPercent === null ? '读不到磁盘占用'
+        : `最高磁盘占用 ${usedPercent}%${partial ? '，部分挂载点缺少读数' : ''}${usedPercent >= DISK_USED_MAX_PERCENT ? '，达到部署冻结线，请核对受影响的挂载点' : ''}`,
     },
     { name: 'CDS · 磁盘占用', publicName: '部署平台磁盘空间', op: 'lt', value: DISK_USED_MAX_PERCENT, failuresToAlarm: 1, severity: 'P0' },
     time,

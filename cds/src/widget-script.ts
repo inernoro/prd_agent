@@ -675,41 +675,64 @@ ${v13PanelSource}
     render();
   }
 
+  // EventSource hides the HTTP status on error. Back off until a fresh branch
+  // read succeeds. An explicit denial also supersedes an earlier opaque error.
+  var branchStreamRetryDelay=3000;
+  function deferBranchStream(denied){
+    var limit=60000;
+    if(branchEventSource)branchEventSource.close();
+    branchEventSource=null;
+    liveDeliverySnapshot=null;
+    branchStreamInterrupted=true;
+    if(denied){
+      initialBranchPending=false;
+      branchConnectionState='forbidden';
+      branchStreamRetryDelay=limit;
+    }else if(branchConnectionState!=='forbidden'&&branchConnectionState!=='unavailable'){
+      branchConnectionState='reconnecting';
+    }
+    invalidateBranchInfoRefresh();
+    if(branchStreamRetryTimer)clearTimeout(branchStreamRetryTimer);
+    branchStreamRetryTimer=setTimeout(initBranchStream,branchStreamRetryDelay);
+    branchStreamRetryDelay=Math.min(limit,branchStreamRetryDelay*2);
+    render();
+  }
+
   function initBranchStream(){
     invalidateBranchInfoRefresh();
     liveDeliverySnapshot=null;
     if(branchStreamRetryTimer){clearTimeout(branchStreamRetryTimer);branchStreamRetryTimer=null;}
     if(branchEventSource)branchEventSource.close();
     var source;
-    try{source=new EventSource(API+'/branches/stream?branch='+encodeURIComponent(BRANCH_ID));}catch(e){branchEventSource=null;return;}
+    try{source=new EventSource(API+'/branches/stream?branch='+encodeURIComponent(BRANCH_ID));}catch(e){deferBranchStream(false);return;}
     branchEventSource=source;
-    var hasTransport=false;
+    var snapshotAllowed=true;
     source.addEventListener('cds.transport',function(msg){
       if(branchEventSource!==source)return;
       try{
         var transport=JSON.parse(msg.data);
-        hasTransport=true;
-        branchStreamInterrupted=transport.state!=='connected';
-        if(branchStreamInterrupted){
-          if(transport.state==='forbidden')initialBranchPending=false;
+        if(transport.state==='forbidden'){deferBranchStream(true);return;}
+        snapshotAllowed=transport.state==='connected';
+        if(!snapshotAllowed){
+          branchStreamInterrupted=true;
           invalidateBranchInfoRefresh();
           liveDeliverySnapshot=null;
         }
         if(transport.state==='connected'){
           if(branchConnectionState!=='connecting'&&branchConnectionState!=='connected')branchConnectionState='refreshing';
         }
-        else if(transport.state==='forbidden'||transport.state==='unavailable')branchConnectionState=transport.state;
+        else if(transport.state==='unavailable')branchConnectionState=transport.state;
         else if(branchConnectionState!=='forbidden'&&branchConnectionState!=='unavailable')branchConnectionState='reconnecting';
         render();
       }catch(e){}
     });
     // 快照只作为重连提示；业务终态仍由受权限约束的GET补读，不把全分支快照当列表权威。
     source.addEventListener('snapshot',function(){
-      if(branchEventSource!==source)return;
+      if(branchEventSource!==source||!snapshotAllowed)return;
       // Direct streams start with snapshot instead of cds.transport. Only a
       // fresh, authorized branch read may confirm recovery on the new stream.
       if(branchStreamInterrupted){
-        if(hasTransport)return;
+        branchInfoFetchSequence++;
         branchStreamInterrupted=false;
         branchConnectionState='refreshing';
       }
@@ -782,17 +805,7 @@ ${v13PanelSource}
 
     source.onerror=function(){
       if(branchEventSource!==source)return;
-      liveDeliverySnapshot=null;
-      branchStreamInterrupted=true;
-      if(branchConnectionState!=='forbidden'&&branchConnectionState!=='unavailable')branchConnectionState='reconnecting';
-      render();
-      invalidateBranchInfoRefresh();
-      source.close();
-      if(branchStreamRetryTimer)return;
-      branchStreamRetryTimer=setTimeout(function(){
-        branchStreamRetryTimer=null;
-        if(branchEventSource===source)initBranchStream();
-      },3000);
+      deferBranchStream(false);
     };
   }
 
@@ -2400,7 +2413,8 @@ ${previewSetupScript}
     if(action==='retry-status'){
       branchConnectionState='refreshing';
       render();
-      fetchBranchInfo();
+      if(branchStreamInterrupted)initBranchStream();
+      else fetchBranchInfo();
       return;
     }
     if(action==='site-sign-in'||action==='site-switch-account'){
@@ -2422,6 +2436,7 @@ ${previewSetupScript}
       if(window.visualViewport){window.visualViewport.removeEventListener('resize',refreshVisualViewport);window.visualViewport.removeEventListener('scroll',refreshVisualViewport);}
       stopPeerCheck();
       if(branchEventSource)branchEventSource.close();
+      branchEventSource=null;
       clearTimeout(branchStreamRetryTimer);invalidateBranchInfoRefresh();
       previewSetup?.dispose();previewSetup=null;
       root.remove();return;
@@ -2541,13 +2556,14 @@ ${previewSetupScript}
     }).then(function(res){
       if(refreshSequence!==branchInfoFetchSequence)return;
       initialBranchPending=false;
-      // An HTTP read (including finishSync's follow-up) cannot reconnect a lost stream.
-      if(!branchStreamInterrupted||branchConnectionState==='refreshing'){
-        branchConnectionState='connected';
-      }
       var branchRes=res.branchRes||{};
       var profileRes=res.profileRes||{};
       var found=res.found||null;
+      // An HTTP read (including finishSync's follow-up) cannot reconnect a lost stream.
+      if(!branchStreamInterrupted){
+        branchConnectionState='connected';
+        if(found&&found.status)branchStreamRetryDelay=3000;
+      }
       // Retire only the event this read supersedes. A push received while
       // the read was in flight must remain visible.
       if(liveDeliverySnapshot===snapshotAtStart)liveDeliverySnapshot=null;
@@ -2596,9 +2612,10 @@ ${previewSetupScript}
     }).catch(function(error){
       if(refreshSequence!==branchInfoFetchSequence)return;
       initialBranchPending=false;
-      branchConnectionState=error?.denied?'forbidden':'unavailable';
+      if(error?.denied){deferBranchStream(true);return;}
+      branchConnectionState='unavailable';
       render();
-      if(!error?.denied&&!branchStreamInterrupted&&!branchInfoFetchTimer)queueBranchInfoRefresh(12000);
+      if(!branchStreamInterrupted&&!branchInfoFetchTimer)queueBranchInfoRefresh(12000);
     });
   }
 

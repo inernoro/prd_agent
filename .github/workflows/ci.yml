@@ -378,6 +378,9 @@ jobs:
       - name: Monitor discovery contract
         run: python3 scripts/tests/test_monitor_discovery_contract.py
 
+      - name: Independent perception process
+        run: python3 -m unittest discover -s perception/tests
+
       - name: cdscli monitor contract
         run: python3 scripts/tests/test_cdscli_monitor.py
 

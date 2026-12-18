@@ -1,0 +1,284 @@
+"""Independent, read-only observation and a local hand-off. Run from the repository root."""
+
+import argparse
+from contextlib import closing
+import fcntl
+import json
+import os
+import re
+from pathlib import Path
+from queue import Empty, Queue
+from threading import Thread
+import signal
+import sqlite3
+import sys
+import time
+
+from .analysis import LEVELS, stamp
+from .ledger import TTL, history, open_db, report, review, take
+from .sources import CDS, MAP, WEBHOOK, clock, collect, identifier
+
+PERIOD = {"overview": 60, "map": 300, "inspections": 300, "board": 3600,
+          "janitor": 300, "blocks": 60, "dispatch": 300}
+STATIC_SECONDS = 30
+REVIEWS = {"tested": "本地验证通过，待线上复核", "investigated": "已核查，持续观察", "incomplete": "已核查，待补证据"}
+EVENTS = {"opened": "立项", "taken": "接手", "reviewed": "核查", "changed": "变化",
+          "blocked": "确认拦截", "correlated": "关联", "escalated": "升级", "closed": "结案"}
+WORK = {"business": "排查业务", "monitor": "排查监控", "verify": "复核现场"}
+
+
+def heartbeat(path, now):
+    """Check the live writer and its publication. Never probe downstream or refresh old observations."""
+    try:
+        with (path / "watch.lock").open("rb") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                return False  # An unlocked file may be left by a terminated process.
+            except BlockingIOError:
+                pass
+            data = json.loads((path / "view/perception.json").read_bytes())
+            start, end = data["generatedAt"], data["expiresAt"]
+            return (data["version"] == 1 and type(start) is int and type(end) is int
+                    and start <= now + 5000 and 0 < end - start <= TTL["overview"] and end > now)
+    except (KeyError, ValueError, OSError, TypeError, RecursionError):
+        return False
+
+
+def channels(projects, diagnose=False):
+    result = ["overview"]
+    if MAP in projects:
+        result.extend(["map", "inspections"])
+        if diagnose:
+            result.append("board")
+    if CDS in projects and diagnose:
+        result.extend(["streams", "handoffs", "janitor", "blocks"])
+        if MAP in projects:
+            result.append("dispatch")
+    return result
+
+
+def show(data, structured=False):
+    if structured:
+        print(json.dumps(data, ensure_ascii=False), flush=True)
+        return
+    if isinstance(data, list):
+        for row in data:
+            detail = row["detail"]
+            if row["kind"] == "blocked":
+                description = f"首条部署拦截 {stamp(detail['first'])}，本次核实 {detail['count']} 次磁盘保护拒绝。"
+            else:
+                description = " ".join(filter(None, [detail.get("title") or detail.get("owner"),
+                    WORK.get(detail.get("work")), REVIEWS.get(detail.get("result")), detail.get("evidence")]))
+            print(stamp(row["at"]), row["id"], EVENTS.get(row["kind"], row["kind"]), description)
+        return
+    if data["sourceAt"]:
+        print(f"CDS 正式环境 · {stamp(data['sourceAt'])} · {data['total']} 个订阅目标 · "
+              f"{data['red']} 红 · {data['unknown']} 未知")
+    else:
+        print("CDS 当前读数不可用，不能确认监控状态。")
+    for card in data["cases"]:
+        progress = REVIEWS.get(card.get("review"), "已接手" if card["taken"] else "待接手")
+        if not card.get("review") and card["trail"].get("reviewedAt"):
+            progress = "风险有变化，需重新核查"
+        print(f"{card['id']}  {LEVELS[card['state']]}  {card['projectId']}  {card['title']}  "
+              f"{progress}\n  {card['evidence']} {card['action']}")
+        if card["trail"].get("firstFailureAt"):
+            seconds = round((card["trail"]["firstFailureAt"] - card["openedAt"]) / 1000)
+            print(f"  预告比首次异常采样早 {seconds//60} 分 {seconds%60} 秒。")
+        if card["trail"].get("firstBlockedAt"):
+            seconds = round((card["trail"]["firstBlockedAt"] - card["openedAt"]) / 1000)
+            print(f"  预告比首条已核实的部署拦截早 {seconds//60} 分 {seconds%60} 秒。")
+    for case in data.get("closed", []):
+        print(case, "已采到两次独立通过，结束跟踪。")
+    if data["quiet"]:
+        print(f"{len(data['quiet'])} 项无有效样本，未据此派发故障。")
+    if data["gaps"]:
+        print("采集缺口", "、".join(sorted(set(c["title"] for c in data["gaps"]))))
+    sys.stdout.flush()
+
+
+def dispatch_sample(record):
+    """Identify a changed production count, never trigger branch lookups from a stale summary."""
+    if record["source"] != "overview" or record["outcome"] != "ok" or record["data"]["stale"]:
+        return None
+    return max((r["at"] for r in record["data"]["rows"]
+                if r["project"] == CDS and r["component"] == WEBHOOK and not r["empty"]
+                and not r["unavailable"] and r["value"] is not None and 0 < r["at"] <= record["at"]), default=None)
+
+
+def readings(projects, options, once=False):
+    """Keep at most one reader per source. A stuck socket cannot delay the clock or process exit."""
+    inbox = Queue()
+    periods = {name: PERIOD.get(name, 600) for name in channels(projects, options.diagnose)}
+    due = dict.fromkeys(periods, 0)
+    last_dispatch = 0
+    active, deadlines = set(), {}
+    stopped = object()
+    if not once:
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            signal.signal(sig, lambda *_: inbox.put(stopped))
+
+    def reader(name):
+        result = collect(name, projects, options.timeout)
+        inbox.put((result, time.monotonic()))
+
+    def timed_out(name):
+        started, _ = deadlines.pop(name)
+        return dict(source=name, started=started, at=clock(), outcome="timeout", data=None)
+
+    tick = time.monotonic() + STATIC_SECONDS
+    while True:
+        for name in list(due):
+            if name not in active and time.monotonic() >= due[name]:
+                due.pop(name)
+                active.add(name)
+                deadlines[name] = (clock(), time.monotonic()+options.timeout)
+                # Readers never touch SQLite, disk or stdout. Late results are discarded.
+                Thread(target=reader, args=(name,), daemon=True, name="read-"+name).start()
+        if once and not deadlines:
+            return
+        wake = min([tick, *due.values(), *(end for _, end in deadlines.values())])
+        try:
+            message = inbox.get(timeout=max(0, wake-time.monotonic()))
+        except Empty:
+            for name, (_, end) in list(deadlines.items()):
+                if time.monotonic() >= end:
+                    yield timed_out(name)
+            if time.monotonic() >= tick:
+                tick = time.monotonic() + STATIC_SECONDS
+                if not once:
+                    yield None
+            continue
+        if message is stopped:
+            return
+        record, finished = message
+        name = record["source"]
+        active.remove(name)
+        if not once:
+            due[name] = finished + periods[name]
+        if name not in deadlines:
+            continue
+        if finished >= deadlines[name][1]:
+            yield timed_out(name)
+        else:
+            deadlines.pop(name)
+            if name == "dispatch":
+                last_dispatch = record["at"]
+            elif "dispatch" in due and not once:
+                # If the monitor has sampled again since the last branch read, advance the next
+                # scheduled lookup once. Replaying a summary must not multiply requests.
+                if (dispatch_sample(record) or 0) > last_dispatch:
+                    due["dispatch"] = 0
+            yield record
+
+
+def poll(db, path, projects, options):
+    previous = None
+    for record in readings(projects, options):
+        data = report(db, projects, clock(), records=[record] if record else [], path=path,
+                      required=() if record else channels(projects))
+        signature = {c["id"]: (c["state"], c["taken"], c.get("review"), c.get("remainingPoints"),
+                               c.get("bursts"), c.get("unmatched"), c["trail"].get("firstBlockedAt"),
+                               c.get("lastFailureAt"), c.get("activeDispatch"), c.get("activeBlocked"))
+                     for c in data["cases"]}
+        if previous != signature and (signature or data["sourceAt"]):
+            changed = [c for c in data["cases"] if (previous or {}).get(c["id"]) != signature[c["id"]]]
+            closed = sorted((previous or {}).keys() - signature.keys())
+            show(dict(data, cases=changed, closed=closed), options.json)
+            previous = signature
+
+
+
+def parser():
+    root = argparse.ArgumentParser(prog="python3 -m perception", description="独立感知服务 · 早于客户发现问题",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="""在项目根目录运行，使用 Python 3.10 及以上的 Linux 或 macOS 环境。
+  python3 -m perception check --diagnose
+  python3 -m perception watch --diagnose
+  python3 -m perception status
+
+通过环境变量设置 CDS_HOST 与只读 PERCEPTION_CDS_KEY（或 AI_ACCESS_KEY），
+以及 MAP_PROD_HOST。使用 HTTPS 站点根地址。只采集已授权的正式目标。
+可将状态目录下的 view 子目录只读挂载到 CDS，设置 CDS_PERCEPTION_VIEW_DIR
+指向挂载点。使用有读取权限的同一用户。不要挂载账本和凭据。
+check 和 status 返回 2 表示采集缺口或执行失败。风险以事件状态为准。
+接手和复核只写入本地账本。此进程不对外发送通知。""")
+    root.add_argument("--state-dir", type=Path, default=Path(os.getenv("PERCEPTION_STATE_DIR", "perception/.state")),
+                      help="独占状态目录，默认使用 PERCEPTION_STATE_DIR 或 perception/.state")
+    root.add_argument("--project", action="append", choices=(CDS, MAP), help="限制目标，可重复。默认同时观测 MAP 和 CDS。")
+    root.add_argument("--json", action="store_true", help="输出结构化数据")
+    root.add_argument("--timeout", type=int, choices=range(1, 31), default=12, metavar="SECONDS",
+                      help="每个来源每轮的总时限，1 至 30 秒，默认 12 秒")
+    subs = root.add_subparsers(dest="command", required=True)
+    for name, description in (("check", "立即采样、判断和复核"), ("watch", "独立常驻，按源采集并定期盘查")):
+        cmd = subs.add_parser(name, help=description)
+        cmd.add_argument("--diagnose", action="store_true", help="另查状态流、磁盘、部署拦截、归档和公开榜单时效")
+    subs.add_parser("status", help="只读最近结论，离线检查时效")
+    subs.add_parser("heartbeat", help="仅核对常驻进程和摘要时效，数据源故障不影响进程心跳")
+    trail = subs.add_parser("history", help="最近 100 条处置记录")
+    trail.add_argument("case", nargs="?")
+    ack = subs.add_parser("take", help="接手一项风险，仅写入本地账本")
+    ack.add_argument("case")
+    ack.add_argument("--owner", required=True)
+    ack.add_argument("--work", choices=["business", "monitor", "verify"], required=True)
+    verify = subs.add_parser("review", help="登记核查结果和脱敏证据摘要，不关闭事件")
+    verify.add_argument("case")
+    verify.add_argument("--owner", required=True)
+    verify.add_argument("--result", choices=REVIEWS, required=True)
+    verify.add_argument("--sha256", required=True)
+    return root
+
+
+def main():
+    args = parser().parse_args()
+    os.umask(0o077)
+    projects = tuple(sorted(set(args.project or [CDS, MAP])))
+    path = args.state_dir
+    if args.command == "heartbeat":
+        ok = heartbeat(path, clock())
+        print(json.dumps({"alive": ok}) if args.json else "感知进程运行中，摘要有效。" if ok else "未确认常驻进程或摘要已失效。")
+        return 0 if ok else 2
+    if args.command in ("history", "take", "review", "status") and not (path / "state.sqlite3").is_file():
+        raise ValueError("尚无观测记录，请先运行 check 或 watch。")
+    with closing(open_db(path, projects)) as db:
+        if args.command == "watch":
+            with open(path / "watch.lock", "a") as lock:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    raise ValueError("同一状态目录已有感知进程。") from None
+                poll(db, path, projects, args)
+            return
+        if args.command == "history":
+            show(history(db, args.case), args.json)
+            return
+        if args.command in ("take", "review"):
+            if not identifier(args.owner) or len(args.owner) > 48:
+                raise ValueError("接手人须使用 1 至 48 位的值班代号。")
+            if args.command == "take":
+                take(db, args.case, args.owner, args.work, clock())
+            else:
+                if not re.fullmatch("[0-9a-f]{64}", args.sha256):
+                    raise ValueError("请提供核查证据的 SHA-256 摘要。")
+                review(db, args.case, args.owner, args.result, args.sha256, clock())
+            show(history(db, args.case), args.json)
+            return
+        records = []
+        if args.command == "check":
+            records = list(readings(projects, args, once=True))
+        data = report(db, projects, clock(), records=records, path=path if records else None,
+                      required=channels(projects))
+        show(data, args.json)
+        if not data["sourceAt"] or data["gaps"]:
+            return 2
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except ValueError as exc:
+        print(exc, file=sys.stderr)
+        sys.exit(2)
+    except (OSError, sqlite3.Error) as exc:
+        print(f"本地感知账本读写失败（{type(exc).__name__}），请检查目录权限及容量。", file=sys.stderr)
+        sys.exit(2)

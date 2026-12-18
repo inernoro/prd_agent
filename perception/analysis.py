@@ -1,0 +1,450 @@
+"""Deterministic decisions on time-stamped facts. No network, notifications or clock reads."""
+
+from datetime import datetime, timezone
+
+from .sources import BOARD, CATALOG, CDS, DISK, EXTRA, IMAGE, INSPECTION, LIVE, MAP, WEBHOOK, WIDGET
+
+MINUTE = 60_000
+HOUR = 60 * MINUTE
+LEVELS = {"warn": "预告", "failed": "异常", "check": "待核查", "gap": "采集缺口",
+          "quiet": "无样本", "verifying": "恢复待确认", "ok": "正常", "closed": "已复核"}
+NAMES = {
+    DISK: "CDS 磁盘容量", WEBHOOK: "代码推送派发", WIDGET: "预览状态连接",
+    "self.bundle-stale": "CDS 前端版本",
+    BOARD: "模型榜快照", CATALOG: "模型选择目录",
+    INSPECTION + "active-models-48h": "在用模型巡检",
+    INSPECTION + "core-business-48h": "核心业务巡检",
+    IMAGE + "default-route": "生图默认路由", IMAGE + "recent-outcomes": "生图调用结果",
+    IMAGE + "latency": "生图响应耗时", IMAGE + "requests": "生图调用量",
+}
+SOURCE_NAMES = {"overview": "CDS 监控中心", "map": "MAP 直接观测", "inspections": "巡检台账"}
+
+
+def stamp(ms):
+    return datetime.fromtimestamp(ms / 1000, timezone.utc).strftime("%m-%d %H:%M:%S UTC") if ms else "暂无记录"
+
+
+def recent(at, now, ttl):
+    return bool(at and -5000 <= now - at <= ttl)
+
+
+def phase(row, now):
+    """A red incident and a current observation are separate pieces of evidence."""
+    ttl = row["interval"] * 1000 + 2 * MINUTE
+    if row["unavailable"] or not recent(row["at"], now, ttl):
+        return "gap"
+    if row["empty"]:
+        return "quiet"
+    if row["up"] is None or row["code"] in (401, 403) or row["status"] == "unknown" and row["up"]:
+        return "gap"
+    if row["up"]:
+        return "verifying" if row["status"] == "down" else "ok"
+    return "failed" if row["status"] == "down" else "warn"
+
+
+def item(project, key, state, title, evidence, action, at, targets=()):
+    return dict(projectId=project, environment=LIVE, key=key, state=state, title=title,
+                evidence=evidence, action=action, observedAt=at, targetIds=list(targets), facts=[])
+
+
+def match_handoffs(log, windows):
+    """Correlation is supporting evidence, never grounds for subtracting an alert."""
+    counts = {}
+    resets = 0
+    for at, reset, n in log.get("samples", []):
+        matches = [start for start, end in windows if start <= at <= end]
+        if len(matches) == 1:
+            start = matches[0]
+            counts[start] = counts.get(start, 0) + n
+            if reset:
+                resets += n
+    return [dict(at=at, count=n) for at, n in sorted(counts.items())], resets
+
+
+def newer_disconnect(row, extra, now):
+    log = extra.get("streams")
+    return (row["project"] == CDS and row["component"] == WIDGET and log
+            and log["count"] and row["at"] < log["last"] <= now + 5000
+            and now - log["last"] < 6 * HOUR)
+
+
+def newer_rejection(row, extra, now):
+    blocks = extra.get("blocks")
+    return (row["project"] == CDS and row["component"] == DISK and blocks
+            and blocks["count"] and row["at"] < blocks["last"] <= now
+            and now - blocks["last"] < 6 * HOUR)
+
+
+def newer_dispatch(row, extra, now):
+    d = extra.get("dispatch")
+    return (row["project"] == CDS and row["component"] == WEBHOOK and d and not d.get("ambiguous")
+            and d.get("active") and row["at"] < d.get("lastActiveAt", 0) <= now)
+
+
+def reclaim_evidence(extra, now):
+    """Report what the image pass actually confirmed. A zero error count cannot establish cleanup."""
+    j = extra.get("janitor", {})
+    if not j.get("partial") or not recent(j.get("at"), now, 2 * HOUR):
+        return ""
+    text = f"上轮盘点有 {j['unknown']} 个镜像对象未确认" if j.get("unknown") else "上轮镜像盘点不完整"
+    delta = j.get("delta")
+    if delta is not None and delta <= 0:
+        text += "，可用空间未增加"
+    return text + "。"
+
+
+def facts(row, extra):
+    """Comparable, sanitized readings behind a finding. No fabricated intermediate events."""
+    name = row["component"]
+    value, limit = row["value"], row["limit"]
+    if row["project"] == CDS:
+        if name == DISK and value is not None and limit is not None:
+            result = [("磁盘已用", f"{value}%"), ("部署冻结线", f"{limit}%")]
+            j = extra.get("janitor")
+            if j:
+                result.append(("工作盘可用", f"{j['free'] / (1024**3):.1f} GiB"))
+            return result
+        if name == WEBHOOK:
+            d = extra.get("dispatch")
+            if d and not d.get("ambiguous") and d.get("checked", 0) >= row["at"]:
+                return [("监控未闭环", f"{value} 项" if value is not None else "缺少样本"),
+                        ("可见已归档", f"{d['archived']} 项"), ("可见活跃", f"{d['active']} 项")]
+        if name == WIDGET:
+            log = extra.get("streams")
+            if log and value is not None:
+                return [("监控采样", f"{value} 次"), ("滚动复核", f"{log['count']} 次"),
+                        ("同秒最多", f"{log['peak']} 次")] if log.get("peak") else []
+    if row["project"] == MAP:
+        plan = extra.get("inspections", {}).get(name)
+        if plan:
+            return [("上轮纳入", f"{plan['checked']} 项"), ("结果未知", f"{plan['unknown']} 项"),
+                    ("上轮失败", f"{plan['failed']} 项")]
+        direct = extra.get("map", {}).get(name)
+        if direct and direct["at"] >= row["at"]:
+            if name == CATALOG and direct.get("selectors") and direct.get("duplicates"):
+                return [("检查选择器", f"{direct['selectors']} 个"), ("目录冲突", f"{direct['value']} 处"),
+                        ("物理模型重复", f"{direct['duplicates']} 处")]
+            value = direct["value"]
+        if name == BOARD and value is not None and limit is not None and value != 9999:
+            coverage = (direct or {}).get("coverage") or extra.get("board") or {}
+            if coverage.get("checked") and limit == 48:
+                return [("已核对", f"{coverage['checked']}/{coverage['total']} 榜"),
+                        ("数据过期", f"{coverage['stale']} 榜"), ("抓取超期", f"{coverage['fetchOverdue']} 榜")]
+            return [("快照年龄", f"{value:g} 小时"), ("最长允许", f"{limit:g} 小时")]
+    return []
+
+
+def classify(row, now, extra):
+    project, name, at = row["project"], row["component"], row["at"]
+    level = phase(row, now)
+    title = NAMES.get(name, "自检数据源" if row.get("collection") else "订阅目标")
+    key = "map." + name if project == MAP and name in EXTRA else row["target"]
+    value, limit = row["value"], row["limit"]
+    newer = newer_disconnect(row, extra, now) or newer_dispatch(row, extra, now)
+    direct = extra.get("map", {}).get(name) if project == MAP else None
+    if direct and (direct["at"] < at or not recent(direct["at"], now, 15 * MINUTE)):
+        direct = None
+
+    def finding(state, text, action, heading=title, when=None):
+        result = item(project, key, state, heading, text, action, at if when is None else when, [row["target"]])
+        if state in ("warn", "failed", "check"):
+            result["facts"] = [dict(label=label, value=v) for label, v in facts(row, extra)]
+            if result["observedAt"] > row["at"]:
+                result.update(sampledAt=row["at"], recheckedAt=result["observedAt"])
+        return result
+
+    if name == DISK and project == CDS:
+        blocks = extra.get("blocks")
+        crossed = (level not in ("gap", "quiet") and row["op"] == "lt" and value is not None
+                   and limit is not None and value >= limit)
+        if crossed or newer_rejection(row, extra, now):
+            text = f"磁盘已用 {value}%，达到 {limit}% 冻结线。" if crossed else ""
+            heading, action = "新部署有被拦截的风险", "检查磁盘治理结果，确认新部署是否被拦截。"
+            confirmed = blocks and blocks["count"] and recent(blocks["last"], now, 6 * HOUR)
+            if confirmed:
+                heading = "磁盘保护已拦截部署"
+                text += f"近 6 小时{'至少' if blocks['truncated'] else ''} {blocks['count']} 次部署请求因磁盘保护被拒绝（HTTP 507）。"
+                if blocks.get("uncertainFirst"):
+                    text += "另有拒绝记录时间或原因不明，首次拦截时间待核实。"
+                action = "检查回收与扩容条件。解除冻结后，核实未派发的提交和部署结果。"
+            text += reclaim_evidence(extra, now)
+            when = max(at if crossed else 0, blocks["last"]) if confirmed else at
+            case = finding("failed", text, action, heading, when)
+            if crossed:
+                case["thresholdAt"] = at
+            else:
+                case["blockedOnly"] = True
+            if confirmed:
+                case["blocks"] = blocks
+            if level in ("gap", "quiet"):
+                case.update(inputGap=True, facts=[])
+            return case
+
+    if level == "gap" and not newer:
+        return finding(level, "缺少有效的新读数，旧结论保留。", "检查采集周期、授权与探针心跳。")
+    if level == "quiet" and not newer:
+        if name == "self.bundle-stale" and project == CDS:
+            return finding(level, "本次没有可比对的前端版本。", "核对启动或自更新进度，等待新版本读数。")
+        return finding(level, "本窗口没有有效样本。", "等待新的业务结果。")
+    if level == "verifying" and not newer and not (direct and direct["status"] in ("fail", "warn")):
+        if name == WEBHOOK and project == CDS:
+            return finding(level, "最新派发计数已通过，监控仍在确认恢复。",
+                           "等待连续有效采样，另按提交核对曾受阻的部署结果。")
+        return finding(level, "最新一次检查通过，原事故仍未关闭。", "继续核对下一次独立采样。")
+
+    if name == DISK and project == CDS and value is not None and limit is not None and row["op"] == "lt":
+        # Align with the existing CDS active reclamation tier. No time-to-full extrapolation.
+        if value >= 85:
+            text = f"磁盘已用 {value}%，距 {limit}% 冻结线仅 {limit-value:g} 个百分点。"
+            action = "核对镜像与构建缓存占用，并检查自动回收结果。"
+            reclaim = reclaim_evidence(extra, now)
+            if reclaim:
+                text += reclaim
+                action = "先核对镜像扫描结果和引用保护记录，再评估扩容。"
+            case = finding("warn", text, action, "构建与部署接近冻结线")
+            case["remainingPoints"] = limit - value
+            return case
+
+    if name.startswith(INSPECTION) and project == MAP:
+        plan = extra.get("inspections", {}).get(name)
+        if plan:
+            due = plan["due"]
+            if now > due:
+                record = f"上次回填 {stamp(plan['received'])}。"
+                if plan.get("runnerUnavailable"):
+                    record += "上轮报告执行环境不可用。"
+                if plan["checked"]:
+                    record += f"纳入 {plan['checked']} 项，{plan['failed']} 项失败，{plan['unknown']} 项未知。"
+                if plan.get("skipped"):
+                    record += f"另跳过 {plan['skipped']} 项" + ("，包括文学创作、保存与回读。" if plan.get("literarySkipped") else "。")
+                action = ("核查执行器能否持续运行，补测创作、保存与回读。" if plan.get("literarySkipped")
+                          else "检查执行记录和逐项回填。不能凭逾期判业务故障。")
+                return finding("check", record, action,
+                               title + "回填逾期")
+            if 0 <= due - now <= row["interval"] * 1000:
+                return finding("warn", f"最早一项将在 {stamp(due)} 到期。",
+                               "在下次监控采样前核对执行器和回填进度。", title + "即将到期")
+            if level == "failed":
+                return finding("verifying", "台账已更新，监控仍保留上次逾期。", "等待同一检查采到新的结果。")
+        elif level != "ok":
+            return finding("check", "巡检完成时间或逐项记录超期。", "先查执行记录，再查回填链路。", title + "回填逾期")
+
+    if direct:
+        if direct["status"] in ("pass", "fail") or name == BOARD and direct["status"] == "warn":
+            # A MAP decision must carry the value and observation time of that same sample.
+            value, at = direct["value"], direct["at"]
+        if direct["status"] == "pass" and level in ("failed", "warn"):
+            return finding("verifying", "MAP 直接复核已通过，监控仍保留上次失败。", "等待原监控用新样本确认。")
+        if direct["status"] == "fail":
+            level = "failed"
+        if name == CATALOG and direct["status"] == "fail" and direct.get("duplicates") and direct["duplicates"] == value:
+            entries = direct.get("entries", [])
+            known = len(entries) == value
+            subject = "、".join(entries) if known else f"MAP 的 {value} 个选择器"
+            return finding("failed", subject + "各自重复列出了同一物理模型。",
+                           "核对默认项、能力与实际线路，仅合并等价选项并复测入口。",
+                           "生图模型重复展示" if known else "模型选择器重复展示", at)
+
+    if name == BOARD and project == MAP and value is not None and limit is not None:
+        sync = (direct or {}).get("sync") or {}
+        sync_errors = ""
+        if recent(sync.get("ended"), now, 48 * HOUR):
+            if sync.get("source") or sync.get("storage"):
+                sync_errors = f"本实例最近一轮有 {sync['source'] or 0} 项来源异常、{sync['storage'] or 0} 项存储异常。"
+            elif sync.get("phase") == "failed" or sync.get("other"):
+                sync_errors = "本实例最近一轮执行异常。"
+        if value == 9999:
+            return finding("check", "榜单缺失或读取失败，无法计算年龄。" + sync_errors, "先核对榜单覆盖和数据库读取。", when=at)
+        if value > limit:
+            evidence = f"最旧榜单已有 {value:g} 小时，时限 {limit:g} 小时。"
+            coverage = (direct or {}).get("coverage") or extra.get("board") or {}
+            action = "核对正式环境的同步任务、上游发布日期与落库结果。"
+            if coverage.get("checked") and limit == 48:
+                evidence += f"复核 {coverage['checked']}/{coverage['total']} 个榜单，{coverage['stale']} 个已过期。"
+                if coverage["fetchOverdue"]:
+                    action = "核查正式环境的自动同步任务，确认超期榜单是否成功写入。"
+                elif coverage["stale"]:
+                    action = "抓取时间在时限内，请核对上游数据的发布日期。"
+            if sync.get("phase") == "running":
+                evidence += "当前实例正在同步。"
+            elif sync.get("phase") == "inactive":
+                evidence += "本实例不负责同步。"
+                action = "定位负责同步的实例，核对最近一轮的执行和入库结果。"
+            return finding("failed", evidence + sync_errors, action, "模型榜数据过期", at)
+        # The worker waits 24 hours *after* each run. Only warn when the current
+        # snapshot may expire before then. A partial failure need not affect the oldest board.
+        if sync_errors and recent(sync["ended"], now, 24 * HOUR):
+            hours_left = 24 - (now - sync["ended"]) / HOUR
+            if value + hours_left >= limit:
+                return finding("warn", sync_errors + f"最旧快照已 {value:g} 小时，下轮同步前可能达到 {limit:g} 小时时限。",
+                               "逐榜核对同步结果，确认最旧榜单能否及时更新。", "模型榜有过期风险", at)
+        if level == "ok" and value + row["interval"] / 3600 > limit:
+            return finding("warn", f"数据已 {value:g} 小时，按当前快照可能在下次采样前超过 {limit:g} 小时。",
+                           "检查最近一次同步是否成功。", "模型榜即将过期", at)
+
+    if name == WEBHOOK and project == CDS and (level != "ok" or newer):
+        d = extra.get("dispatch")
+        if d and not d.get("ambiguous") and d.get("checked", 0) < at:
+            text = f"监控采到 {value} 项未闭环。" if value is not None else ""
+            case = finding("check", text + "分支明细早于这次采样，暂不判断哪些分支仍受阻。",
+                           "等待新的分支明细，核对归档时间和同一提交的部署结果。", "派发状态待复核")
+            # Keep the comparison baseline so an unchanged recheck cannot revoke a review.
+            case.update(activeDispatch=d["active"], activeBlocked=d.get("diskBlocked", 0),
+                        lastFailureAt=d.get("lastActiveAt", 0))
+            return case
+        if d and d.get("active") and not d.get("ambiguous"):
+            n = d.get("diskBlocked", 0)
+            missing = level in ("gap", "quiet") or value is None
+            text = "原监控缺少有效样本。" if missing else f"原采样 {value} 项。"
+            text += f"复核时可见 {d['active']} 项活跃派发未闭环，另有 {d['archived']} 项已归档。"
+            if n:
+                text += f"其中 {n} 项活跃派发明确因磁盘冻结被拒绝。"
+            last = d.get("lastActiveAt", 0)
+            case = finding("check", text, "核对每个提交的部署记录，结果不明的派发不能重复执行。",
+                           "活跃分支派发受阻", max(at, last))
+            case.update(activeDispatch=d["active"], activeBlocked=n, lastFailureAt=last)
+            if d.get("checked") and at:
+                case.update(sampledAt=at, recheckedAt=d["checked"])
+            if missing:
+                case.update(inputGap=True, facts=[])
+            return case
+        if d and not d.get("ambiguous") and d["archived"] and not d["active"] and d["archived"] == value:
+            code = f"其中 {d['archived507']} 项曾因空间不足被拒绝。" if d["archived507"] else ""
+            case = finding("check", f"可见范围内 {value} 项派发失败发生在分支归档前。{code}",
+                           "比对全部分支的待派发数，保留历史记录。", "疑似归档分支遗留告警")
+            if d.get("checked") and at:
+                case.update(sampledAt=at, recheckedAt=d["checked"])
+            return case
+        return finding("check", "仍有未闭环的代码推送。", "核对提交、归档时间和部署记录，避免重复派发。")
+
+    if name == WIDGET and project == CDS and (value is not None or newer):
+        log = extra.get("streams")
+        if level != "ok" or newer:
+            missing = level in ("gap", "quiet") or value is None
+            original = "原监控缺少有效样本。" if missing else f"原采样 {value} 次。"
+            detail = original
+            if log:
+                detail += f"复核近 6 小时{'至少' if log['truncated'] else ''} {log['count']} 次，其中 {log['reset']} 次连接重置。"
+            case = finding("check", detail, "检查当前状态流是否重新收到数据。历史断连无法证明仍在中断。",
+                           "预览进度曾断连", log["last"] if newer else at)
+            if missing:
+                case.update(inputGap=True, facts=[])
+            if log and log.get("checked"):
+                case.update(sampledAt=at, recheckedAt=log["checked"])
+                if log.get("last"):
+                    case["lastFailureAt"] = log["last"]
+                windows = extra.get("handoffs", [])
+                bursts, resets = match_handoffs(log, windows)
+                if bursts:
+                    linked = sum(b["count"] for b in bursts)
+                    other = log["count"] - linked
+                    case.update(bursts=bursts, unmatched=other)
+                    count = "至少" if log["truncated"] else ""
+                    case["evidence"] = (f"{original}近 6 小时复核{count} {log['count']} 次失败，"
+                                        f"{linked} 次落在 {len(bursts)} 次 CDS 自更新交接期间，"
+                                        f"其中有 {resets} 次连接重置。另有 {other} 次未匹配。")
+                    case["action"] = "核对交接前旧流的收尾和新连接的首条数据。"
+                    if other:
+                        case["action"] += f"另查未匹配的 {other} 次失败。"
+                established = sum(n for at_ms, n in log.get("openAborts", [])
+                                  if sum(start <= at_ms <= end for start, end in windows) != 1)
+                if established:
+                    case["evidence"] += f"其中 {established} 次在状态流建立后中断，无法确认哪一端先断开。"
+                    case["action"] = "核对交接时的收尾和重连记录。检查中断前浏览器与上游各自的关闭时间。"
+            return case
+
+    if name == IMAGE + "requests" and value == 0 and project == MAP:
+        return finding("quiet", "窗口内没有真实生图调用。", "等待真实样本，单独核对路由。")
+    if level == "ok":
+        return finding("ok", "最新有效读数通过。", "")
+    evidence = "本次探测未通过。"
+    if value is not None and limit is not None:
+        operator = {"eq": "等于", "lte": "不超过", "gte": "不低于", "gt": "大于", "lt": "小于"}.get(row["op"], "满足阈值")
+        evidence = f"当前值 {value:g}，预期{operator} {limit:g}。"
+    return finding(level, evidence, "核对本次读数、业务结果和最近变更。")
+
+
+def combine_targets(group):
+    """Coalesce one incident without letting an unrelated passing sibling hide a failure."""
+    if len(group) == 1:
+        return group[0]
+    order = ("failed", "warn", "check", "gap", "verifying", "quiet", "ok")
+    lead = min(group, key=lambda c: (order.index(c["state"]), -c["observedAt"], c["targetIds"]))
+    affected = [c for c in group if c["state"] in ("failed", "warn", "check")]
+    if not affected:
+        affected = [c for c in group if c["state"] == lead["state"]]
+    targets = sorted({t for c in affected for t in c["targetIds"]})
+    # The ledger confirms each affected target independently, never a min/max across siblings.
+    samples = {t: c["observedAt"] for c in affected for t in c["targetIds"]}
+    return dict(lead, targetIds=targets, _samples=samples)
+
+
+def analyze(sources, projects, now, ttl):
+    """The worker and an offline query both use the same source-expiration rules."""
+    cards = []
+    extra = {}
+    overview = None
+    for source, response in sources.items():
+        outcome = response["outcome"]
+        if outcome == "ok" and not recent(response["at"], now, ttl.get(source, 15 * MINUTE)):
+            outcome = "expired"
+        if source == "map" and outcome == "ok" and not any(
+                f["status"] != "unknown" and recent(f["at"], now, 15 * MINUTE)
+                for f in response["data"].values()):
+            outcome = "stale"
+        if source == "overview" and outcome == "ok":
+            data = response["data"]
+            if data["stale"] or not recent(data["at"], now, ttl["overview"]):
+                outcome = "stale"
+            else:
+                overview = data
+        elif outcome == "ok":
+            extra[source] = (dict(response["data"], checked=response["at"])
+                             if source in ("streams", "dispatch") else response["data"])
+        if source in SOURCE_NAMES:
+            scope = projects if source == "overview" else (MAP,)
+            for project in scope:
+                missing = source == "overview" and not any(t["project"] == project for t in (overview or {}).get("rows", []))
+                bad = outcome != "ok" or missing
+                problem = "订阅范围没有返回目标。" if missing and outcome == "ok" else ("读取权限不足。" if outcome in ("http-401", "http-403") else "没有获取到有效的新读数。")
+                at = overview["at"] if source == "overview" and overview else response["at"]
+                cards.append(item(project, "source." + source, "gap" if bad else "ok", SOURCE_NAMES[source],
+                                  problem if bad else "采集正常。", "检查来源、时效和可见范围。", at))
+
+    rows = (overview or {}).get("rows", [])
+    by_id = {r["target"]: r for r in rows}
+    grouped = {}
+    for row in rows:
+        name = row["component"]
+        parent = by_id.get(row["parent"])
+        if parent and parent["project"] == row["project"] and phase(parent, now) not in ("ok", "verifying"):
+            # One collection outage must not create one business incident per dependent metric.
+            if not (newer_disconnect(row, extra, now) or newer_rejection(row, extra, now) or newer_dispatch(row, extra, now)):
+                continue
+            row = dict(row, unavailable=True)
+        result = classify(row, now, extra)
+        if row["project"] == MAP and name in EXTRA:
+            grouped.setdefault(name, []).append(result)
+        else:
+            cards.append(result)
+
+    linked = {name: combine_targets(group) for name, group in grouped.items()}
+    # MAP remains an independent input even while the CDS control plane is unavailable.
+    for key, value in extra.get("map", {}).items():
+        current = linked.get(key)
+        if (current and current["state"] not in ("gap", "quiet")) or not recent(value["at"], now, 15 * MINUTE):
+            continue
+        failed = value["status"] == "fail" or key == BOARD and value["status"] == "warn"
+        if failed or (not current and value["status"] == "pass"):
+            synthetic = dict(project=MAP, component=key, target="direct." + key, interval=900,
+                unavailable=False, empty=False, status="down" if failed else "up", up=not failed, at=value["at"],
+                value=value["value"], code=200, op="", limit=48 if key == BOARD else None)
+            point = classify(synthetic, now, extra)
+            point["targetIds"] = current["targetIds"] if current else []
+            linked[key] = point
+
+    cards.extend(linked.values())
+
+    return {"generatedAt": now, "sourceAt": (overview or {}).get("at"), "total": len(rows),
+            "red": sum(r["status"] == "down" for r in rows),
+            "unknown": sum(r["status"] == "unknown" for r in rows), "cards": cards}

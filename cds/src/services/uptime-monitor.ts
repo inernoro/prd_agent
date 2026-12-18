@@ -1,6 +1,7 @@
 import { publicUptimeSample } from './monitor-evidence.js';
 import { decideSelfMonitorAlarm, type SelfMonitorAlarmState } from './self-monitor-alarm-policy.js';
 import { ARTIFACT_STALL_COMPONENT_ID } from './artifact-verification-stall.js';
+import { DEFAULT_DISK_TIERS } from './disk-guard.js';
 /**
  * uptime-monitor — CDS 自建存活监控（Uptime Kuma 风格）的探测器。
  *
@@ -189,6 +190,17 @@ function isSelfMetric(target: ProbeTarget): boolean {
 
 function isArtifactStallMonitor(target: ProbeTarget): boolean {
   return isSelfMetric(target) && target.monitor?.origin === 'discovered' && target.monitor.healthComponentId === ARTIFACT_STALL_COMPONENT_ID;
+}
+
+/** 磁盘保护在真实读数触线时就会拒绝部署。网络失败、缺测以及其他项目不提前变红。 */
+function requiresImmediateDecision(target: ProbeTarget, sample: UptimeSample): boolean {
+  if (isArtifactStallMonitor(target)) return true;
+  const m = sample.measurement;
+  return isSelfMetric(target) && target.monitor?.origin === 'discovered' && target.monitor.environment === 'production' && !isPreviewInstance()
+    && target.monitor.healthComponentId === 'host.disk-used-percent' && !sample.up && !sample.noData
+    && m?.name === 'host.disk-used-percent' && m.field === 'observedValue' && m.unit === 'percent'
+    && m.op === 'lt' && Number(m.expected) === DEFAULT_DISK_TIERS.freeze
+    && typeof m.actual === 'number' && m.actual >= DEFAULT_DISK_TIERS.freeze && m.actual <= 100;
 }
 
 /** 仅合并同项目、环境、地址及请求策略一致的只读自检。 */
@@ -2044,8 +2056,7 @@ export class UptimeMonitorService {
       },
       sample,
       {
-        // The built-in metric already requires five minutes without progress.
-        failureThreshold: isArtifactStallMonitor(target) ? 1 : this.deps.config.failureThreshold,
+        failureThreshold: requiresImmediateDecision(target, sample) ? 1 : this.deps.config.failureThreshold,
         recoveryThreshold: this.deps.config.recoveryThreshold,
       },
     );
@@ -2067,7 +2078,7 @@ export class UptimeMonitorService {
       const decision = decideSelfMonitorAlarm(record.notification ??= {}, {
         at: sample.t, up: sample.up, down: next.status === 'down', intervalMs: target.intervalMs ?? this.deps.config.intervalMs,
         urgent: facet.environment === 'production' && facet.observeMode === 'active'
-          && !target.collection && (isArtifactStallMonitor(target) || target.monitor?.kind !== 'health-json'),
+          && !target.collection && (requiresImmediateDecision(target, sample) || target.monitor?.kind !== 'health-json'),
       });
       if (decision.emit) this.emitAlert(decision.emit === 'down' ? 'uptime.target.down' : 'uptime.target.recovered', target, record, sample.t,
         decision.emit === 'down' ? cause : '指标连续稳定 10 分钟');
@@ -2121,7 +2132,8 @@ export class UptimeMonitorService {
       }
       const facet = this.environmentFacet(record, this.previewBranchLookup());
       const urgent = type === 'uptime.target.down' && facet.environment === 'production'
-        && facet.observeMode === 'active' && !target.collection && (isArtifactStallMonitor(target) || target.monitor?.kind !== 'health-json');
+        && facet.observeMode === 'active' && !target.collection
+        && ((record.lastSample && requiresImmediateDecision(target, record.lastSample)) || target.monitor?.kind !== 'health-json');
       void Promise.resolve(callback(type, {
         targetId: target.id,
         ...(incident ? { incidentId: incident.id } : {}),

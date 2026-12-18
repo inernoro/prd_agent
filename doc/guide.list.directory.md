@@ -169,6 +169,7 @@
 - [MAP MCP 连接器 · 设计](./design.platform.map-mcp-connector.md) `design.platform.map-mcp-connector`
 - [AppCaller 模型池选择与池内调度 · 设计](./design.platform.model-pool.md) `design.platform.model-pool`
 - [通知分类与短讯报告 · 设计](./design.platform.notification.templates.md) `design.platform.notification.templates`
+- [感知系统架构 · 设计](./design.platform.perception.md) `design.platform.perception`
 - [分布式登录与会话审计说明 · 设计](./design.platform.ops-auth.md) `design.platform.ops-auth`
 - [系统级跨节点互传（Peer Sync） · 设计](./design.platform.peer-sync.md) `design.platform.peer-sync`
 - [RBAC 权限系统 · 设计](./design.platform.rbac-permission.md) `design.platform.rbac-permission`

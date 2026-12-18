@@ -101,23 +101,110 @@ it.each(['disconnect', 'reconnecting', 'forbidden', 'unavailable'])('已排队�
   expect(state.branchConnectionState).toBe(reason === 'disconnect' ? 'reconnecting' : reason);
 });
 
-it.each(['forbidden', 'unavailable'])('已知%s随后真实连接关闭的onerror不能抹去原因，下一次授权补读成功才恢复', async reason => {
+it.each([
+  ['forbidden', 60_000, 60_000],
+  ['unavailable', 3000, 6000],
+] as const)('已知%s随后真实连接关闭的onerror不能抹去原因，下一次授权补读成功才恢复', async (reason, first, second) => {
   const { state } = client();
   Source.instances[0].emit('cds.transport', { state: reason });
   Source.instances[0].onerror?.();
   expect(state.branchConnectionState).toBe(reason);
-  await vi.advanceTimersByTimeAsync(3000);
-  expect(Source.instances).toHaveLength(2); // 保留原重连动作，不引入永久禁重连。
+  await vi.advanceTimersByTimeAsync(first - 1);
+  expect(Source.instances).toHaveLength(1);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(Source.instances).toHaveLength(2);
   Source.instances[1].emit('cds.transport', { state: 'reconnecting' });
   Source.instances[1].onerror?.();
   expect(state.branchConnectionState).toBe(reason);
-  await vi.advanceTimersByTimeAsync(3000);
+  await vi.advanceTimersByTimeAsync(second - 1);
+  expect(Source.instances).toHaveLength(2);
+  await vi.advanceTimersByTimeAsync(1);
   expect(Source.instances).toHaveLength(3);
   Source.instances[2].emit('cds.transport', { state: 'connected' });
   Source.instances[2].emit('snapshot', {});
   await vi.advanceTimersByTimeAsync(1);
   expect(state.branchConnectionState).toBe('connected');
   expect(state.branchStatus).toBe('error');
+});
+
+it('浏览器没有给出断流原因时逐次退避，只有当前分支补读成功才恢复首轮 3 秒', async () => {
+  const { state } = client();
+  for (const delay of [3000, 6000, 12_000, 24_000, 48_000, 60_000, 60_000]) {
+    const count = Source.instances.length;
+    const current = Source.instances[count - 1];
+    current.onerror?.();
+    current.onerror?.();
+    current.emit('snapshot', {});
+    expect(current.closed).toBe(true);
+    await vi.advanceTimersByTimeAsync(delay - 1);
+    expect(Source.instances).toHaveLength(count);
+    expect(state.branchConnectionState).toBe('reconnecting');
+    await vi.advanceTimersByTimeAsync(1);
+    expect(Source.instances).toHaveLength(count + 1);
+    Source.instances[count].emit('cds.transport', { state: 'connected' });
+    expect(state.branchConnectionState).toBe('refreshing');
+  }
+  const last = Source.instances.at(-1)!;
+  last.emit('snapshot', {});
+  await vi.advanceTimersByTimeAsync(1);
+  expect(state.branchConnectionState).toBe('connected');
+  last.onerror?.();
+  await vi.advanceTimersByTimeAsync(3000);
+  expect(Source.instances).toHaveLength(9);
+});
+
+it.each([401, 403])('首读返回 %s 会延长已排队的断流重试，人工重新读取可提前恢复，旧计时器不再触发', async status => {
+  const { state } = client();
+  const authorized = state.fetch;
+  state.initialBranchPending = true;
+  state.fetch = async () => ({ ok: false, status });
+  state.fetchBranchInfo();
+  Source.instances[0].onerror?.();
+  await vi.advanceTimersByTimeAsync(59_999);
+  expect(Source.instances).toHaveLength(1);
+  expect(state.branchConnectionState).toBe('forbidden');
+  state.fetch = authorized;
+  const script = buildWidgetScript('owned', 'main');
+  const retry = script.slice(script.indexOf("if(action==='retry-status')"), script.indexOf("if(action==='site-sign-in'"));
+  vm.runInContext("(function(action){" + retry + "})('retry-status');", state);
+  expect(Source.instances).toHaveLength(2);
+  await vi.advanceTimersByTimeAsync(2);
+  expect(Source.instances).toHaveLength(2);
+  expect(state.branchConnectionState).not.toBe('connected');
+  Source.instances[1].emit('snapshot', {});
+  await vi.advanceTimersByTimeAsync(1);
+  expect(state.branchConnectionState).toBe('connected');
+});
+
+it('断流期间单独的 HTTP 补读和握手不能把连接刷绿或重置退避', async () => {
+  const { state } = client();
+  Source.instances[0].onerror?.();
+  await vi.advanceTimersByTimeAsync(3000);
+  Source.instances[1].emit('cds.transport', { state: 'connected' });
+  state.fetchBranchInfo();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(state.branchConnectionState).not.toBe('connected');
+  Source.instances[1].onerror?.();
+  await vi.advanceTimersByTimeAsync(5999);
+  expect(Source.instances).toHaveLength(2);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(Source.instances).toHaveLength(3);
+});
+
+it.each(['other-branch', 'no-status', 'unavailable'])('重连快照的补读结果为 %s 时不能重置退避', async result => {
+  const { state } = client();
+  Source.instances[0].onerror?.();
+  await vi.advanceTimersByTimeAsync(3000);
+  const branch = result === 'other-branch' ? { id: 'other', status: 'running' } : { id: 'owned' };
+  state.fetch = async () => ({ ok: result !== 'unavailable', status: result === 'unavailable' ? 503 : 200,
+    json: async () => ({ tabTitleEnabled: false, branches: [branch], profiles: [] }) });
+  Source.instances[1].emit('snapshot', {});
+  await vi.advanceTimersByTimeAsync(1);
+  Source.instances[1].onerror?.();
+  await vi.advanceTimersByTimeAsync(5999);
+  expect(Source.instances).toHaveLength(2);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(Source.instances).toHaveLength(3);
 });
 
 it('重连快照触发真实权威补读，补到离线期间的失败终态', async () => {

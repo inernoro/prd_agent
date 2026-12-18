@@ -105,6 +105,14 @@ type DiskUsageReading = { totalBytes: number; freeBytes: number };
 /** 可返回单个挂载点，也可返回多个（如 worktree + docker 数据目录），取最紧张的一个。 */
 export type DiskUsageProbe = () => DiskUsageReading | Array<DiskUsageReading | null> | null;
 
+/** 监控和部署保护共享百分比口径，不能把缺少容量或非法读数当作可用空间。 */
+export function diskUsedPercent(usage: DiskUsageReading | null): number | null {
+  if (!usage || !Number.isFinite(usage.totalBytes) || usage.totalBytes <= 0
+      || !Number.isFinite(usage.freeBytes) || usage.freeBytes > usage.totalBytes) return null;
+  // statfs.bavail 可能因预留块返回负数。可用空间已经耗尽，不能退回其他健康盘的读数。
+  return Math.round(((usage.totalBytes - Math.max(usage.freeBytes, 0)) / usage.totalBytes) * 100);
+}
+
 /** 读数被认为「新鲜」的时长；超过则在被问到时就地重测（见 blockReasonForDeploy）。 */
 export const DISK_READING_TTL_MS = 60_000;
 
@@ -149,8 +157,8 @@ class DiskGuardState {
         ? { bytes: Math.min(...list.map(usage => usage!.freeBytes)), at: Date.now() } : null;
       let worst: number | null = null;
       for (const usage of list) {
-        if (!usage || !usage.totalBytes) continue;
-        const pct = Math.round(((usage.totalBytes - usage.freeBytes) / usage.totalBytes) * 100);
+        const pct = diskUsedPercent(usage);
+        if (pct === null) continue;
         if (worst === null || pct > worst) worst = pct;
       }
       if (worst === null) return this.tier;

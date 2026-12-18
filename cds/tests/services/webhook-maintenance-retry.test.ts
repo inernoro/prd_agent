@@ -15,6 +15,31 @@ function fixture() {
   return { branch, state, deps };
 }
 describe('自更新明确拒绝后的有界补发', () => {
+  it('归档前被磁盘保护拒绝的派发只留历史，活跃分支的同类失败仍报红', () => {
+    const { branch } = fixture();
+    branch.maintenanceDeferredDeploy = undefined;
+    branch.lastDeployDispatchError = 'HTTP 507';
+    const active = { ...branch, id: 'active' };
+    branch.archive = { archivedAt: iso(-1), retireAt: iso(60), reason: '闲置归档', actor: 'system:lifecycle' };
+    expect(unresolvedWebhookDispatches([branch, active])).toBe(1);
+    expect(branch.lastDeployDispatchStatus).toBe('failed');
+    expect(branch.lastDeployDispatchError).toBe('HTTP 507');
+    branch.archive = null;
+    expect(unresolvedWebhookDispatches([branch, active])).toBe(2);
+  });
+  it('已归档分支不补发、不累计到期告警，领取后归档也不启动部署', async () => {
+    const archive = { archivedAt: iso(-1), retireAt: iso(60), reason: '闲置归档', actor: 'system:lifecycle' };
+    const a = fixture();
+    a.branch.archive = archive;
+    a.branch.maintenanceDeferredDeploy!.createdAt = iso(-31);
+    expect(unresolvedWebhookDispatches([a.branch])).toBe(0);
+    await resumeMaintenanceDeploys(a.state, a.deps);
+    expect(a.deps.dispatch).not.toHaveBeenCalled();
+    const b = fixture();
+    b.state.flush.mockImplementationOnce(async () => { b.branch.archive = archive; });
+    await resumeMaintenanceDeploys(b.state, b.deps);
+    expect(b.deps.dispatch).not.toHaveBeenCalled();
+  });
   it('排空时不发；排空结束先持久化领取再发；成功后不重发', async () => {
     const { branch, state, deps } = fixture();
     await resumeMaintenanceDeploys(state, { ...deps, draining: () => true }); expect(deps.dispatch).not.toHaveBeenCalled();

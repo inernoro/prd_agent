@@ -366,7 +366,10 @@ describe('自更新重启的结构（源码守卫）', () => {
     expect(parkAt).toBeGreaterThan(permitAt);
     expect(exitAt).toBeGreaterThan(parkAt);
     expect(launch.slice(parkAt)).toContain('if (finishHandoff) confirm = scheduleDashboardExit(finishHandoff, deadline, input.response, exit);');
-    expect(launch.slice(parkAt)).toContain('else setTimeout(exit, Math.max(0, deadline - Date.now()));');
+    expect(launch.slice(0, parkAt)).not.toContain('endDashboardFeeds()');
+    expect(launch.slice(parkAt).replace(/\s+/g, ' ')).toContain(
+      'else { endDashboardFeeds(); setTimeout(exit, Math.max(0, deadline - Date.now())); }',
+    );
     expect(routes.match(/scheduleDetachedCdsRestart\(\{ response: res,/g)).toHaveLength(3);
     expect(routes.match(/checkpoint\?\.retainForRestart\(confirmRetained\)/g)).toHaveLength(2);
     expect(helper).toContain('runtime.retainCheckpoint(owner, checkpoint).then(onRetained)');

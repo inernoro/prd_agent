@@ -61,7 +61,7 @@ import { ContainerStopUnconfirmedError, resolveEffectiveProfile, resolveDeployRe
 import { dockerRuntimeResourceFlags } from '../services/runtime-resource-limits.js';
 import { diskGuard } from '../services/disk-guard.js';
 import { createJanitorObservationRouter } from './janitor-observation.js';
-import { parkDashboard, scheduleDashboardExit } from '../services/dashboard-handoff.js';
+import { endDashboardFeeds, parkDashboard, scheduleDashboardExit } from '../services/dashboard-handoff.js';
 import { createSelfUpdateCheckpoint, plannedMasterExitCode, prepareDetachedCdsRestart } from '../services/self-update-handoff.js';
 import { settleMemberAfterStop } from '../services/replica-stop.js';
 import { shellQuote } from '../services/sidecar/sidecar-deployer.js';
@@ -2840,7 +2840,10 @@ export function createBranchRouter(deps: RouterDeps): Router {
         // tracking. Keep the existing timer, including for unsupervised starts.
         let confirm: (() => void) | undefined;
         if (finishHandoff) confirm = scheduleDashboardExit(finishHandoff, deadline, input.response, exit);
-        else setTimeout(exit, Math.max(0, deadline - Date.now()));
+        else {
+          endDashboardFeeds();
+          setTimeout(exit, Math.max(0, deadline - Date.now()));
+        }
         setTimeout(() => {
           if (releaseSelfMaintenance(input.maintenanceOwner)) {
             endSelfUpdateDrain();
@@ -5735,8 +5738,9 @@ export function createBranchRouter(deps: RouterDeps): Router {
       !('_cdsSourceProject' in req) && !('cdsProjectKey' in req) && isHumanSystemOwner(req)
       ? deps.subscribeBranchActivity : undefined;
 
+    // Keep the MIME visible to the planned handoff even when no middleware set headers.
+    res.setHeader('Content-Type', 'text/event-stream');
     res.writeHead(200, {
-      'Content-Type': 'text/event-stream',
       'Cache-Control': 'no-cache',
       // Connection: close 是刻意的(见 cds-events.ts 同款注释):阻止 nginx/forwarder
       // 把 SSE socket 收进 upstream keepalive 池(防复用已 FIN 的 socket → RST)。

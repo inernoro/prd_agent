@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
 import { ProxyHandler } from '../../src/forwarder/proxy-handler.js';
+import { endDashboardFeeds, registerDashboard } from '../../src/services/dashboard-handoff.js';
 
 const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => { for (const close of cleanups.splice(0).reverse()) await close(); });
@@ -46,7 +47,8 @@ async function fixture(options: { firstUnavailable?: boolean; reject?: boolean; 
     if (options.firstUnavailable && requests.length === 1) { res.writeHead(503); res.end(); return; }
     if (options.reject) { res.writeHead(403); res.end('denied'); return; }
     if (activity) { activity.serve(req, res); return; }
-    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.setHeader('content-type', 'text/event-stream');
+    res.writeHead(200);
     if (options.idle) return; // 与没有历史活动的真实上游一样，等首个心跳才发送 headers。
     res.write('event: snapshot\ndata: {"branches":[{"id":"owned","status":"error"}]}\n\n');
     if (options.partial) res.write('event: branch.status\ndata: {"status":');
@@ -118,6 +120,50 @@ async function stream(port: number, path = '/_cds/api/branches/stream') {
     req.once('error', reject);
   });
 }
+
+it.each(['branches/stream?branch=owned', 'activity-stream'])('计划切换正常收尾 %s，不丢最后一帧、不制造上游失败', async path => {
+  const f = await fixture({ activityRoute: path === 'activity-stream' });
+  await f.start();
+  registerDashboard(f.upstream);
+  const s = await stream(f.port, '/_cds/api/' + path);
+  try {
+    await s.first;
+    f.responses[0].write('event: heartbeat\ndata: {"seq":1}\n\n');
+    endDashboardFeeds(f.upstream);
+    endDashboardFeeds(f.upstream);
+    await s.ended;
+    expect(s.res.complete).toBe(true);
+    expect(s.chunks.join('')).toMatch(/"seq":1[\s\S]*"reconnecting"/);
+    expect(s.chunks.join('').match(/"reconnecting"/g)).toHaveLength(1);
+    expect(f.proxy.getStats().widgetStreams?.upstreamFailures).toBe(0);
+    expect(f.requests).toHaveLength(1);
+  } finally { s.res.destroy(); s.req.destroy(); }
+}, 5000);
+
+it('非计划中断仍留下 503 和连接重置证据', async () => {
+  const f = await fixture();
+  await f.start();
+  registerDashboard(f.upstream);
+  const s = await stream(f.port);
+  await s.first;
+  f.responses[0].destroy();
+  await s.ended;
+  expect(f.proxy.getStats().widgetStreams?.upstreamFailures).toBe(1);
+  expect(f.log).toHaveBeenCalledWith(expect.objectContaining({ status: 503, error: expect.objectContaining({ code: 'ECONNRESET' }) }));
+}, 5000);
+
+it.each(['client', 'upstream'] as const)('普通转发状态流区分浏览器离开与上游断连 %s', async who => {
+  const f = await fixture({ known: false });
+  await f.start();
+  const s = await stream(f.port);
+  await s.first;
+  if (who === 'client') { s.res.destroy(); s.req.destroy(); }
+  else { f.responses[0].destroy(); await s.ended; }
+  await vi.waitFor(() => expect(f.log).toHaveBeenCalled());
+  expect(f.log.mock.calls.map(([entry]) => [entry.status, entry.outcome])).toEqual(
+    who === 'client' ? [[499, 'client-error']] : [[502, 'upstream-error']]);
+  expect(f.requests).toHaveLength(1);
+}, 5000);
 
 it('分支流在首帧前重试时重签当前分支，浏览器凭据不进入只读通道', async () => {
   vi.stubEnv('CDS_WIDGET_STATUS_KEY', 'k'.repeat(43));

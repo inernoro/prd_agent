@@ -1,5 +1,5 @@
 import { RouteProbeTiming, scheduleHandoffMonitor } from './services/readiness-monitor.js';
-import { dashboardParkedAt, registerDashboard, takeDashboard } from './services/dashboard-handoff.js';
+import { dashboardParkedAt, endDashboardFeeds, registerDashboard, takeDashboard } from './services/dashboard-handoff.js';
 import { logLauncherStages, logStartupStage, restoreWithPools, watchFirstDashboardRequest } from './services/startup-timing.js';
 import { notificationFunction } from './shared/notification-templates.js';
 import { HOLE_ICON } from './loading-pages/gem.js';
@@ -3722,12 +3722,13 @@ if (configuredImageCacheBudgetGiB > 0) janitorService.setImageCacheGovernance(im
 // 两个挂载点都量（Codex 第二十九轮 P2）：worktree 与 docker 数据目录常不在同一个
 // 文件系统上，而镜像层/容器可写层/state mongo 卷全落在 docker 那侧——2026-07-27
 // 撑爆的正是 containerd（159GB）。只量 worktree 会在 docker 盘 95% 时报「一切正常」。
-diskGuard.setProbe(() => {
+const deploymentDiskUsage = () => {
   const readings = [defaultDiskUsage(config.worktreeBase)];
   const dockerRoot = resolveDockerDataRoot();
   readings.push(dockerRoot ? defaultDiskUsage(dockerRoot) : null);
   return readings;
-});
+};
+diskGuard.setProbe(deploymentDiskUsage);
 diskGuard.refreshNow();
 // ── AutoLifecycle (项目级 N 分钟自动切发布版；自动停止交给系统级 Scheduler) ──
 // 与 SchedulerService 正交：那个按访问时间降温，这个按"部署完成时间"处理。
@@ -4975,6 +4976,7 @@ async function shutdown(signal: string): Promise<void> {
   if (shutdownInProgress) return;
   shutdownInProgress = true;
   console.log(`[shutdown] received ${signal}, stopping services...`);
+  endDashboardFeeds();
   app.locals.stopAcceptanceLeaseReaper?.();
   branchOperationCoordinator.interruptAll(`CDS process is shutting down (${signal})`, 'process.shutdown', { normalShutdown: true });
   // 已禁止新部署。尽早释放长日志/事件的空闲进程与内存，实际资源确认
@@ -6649,6 +6651,7 @@ ${masterUrl ? `<a class="btn" href="${escHtmlSafe(masterUrl)}" target="_blank" r
       return Number.isFinite(ms) ? ms : null;
     },
     diskUsage: () => defaultDiskUsage(config.repoRoot),
+    deploymentDiskUsage,
     dockerPing: async () => {
       const startedAt = Date.now();
       try {

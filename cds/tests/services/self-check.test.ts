@@ -242,6 +242,28 @@ describe('部署 / 构建 / 页面', () => {
 });
 
 describe('量不到就说量不到（三个哨兵）', () => {
+  it('仓库仍绿时也能读到工作盘与 Docker 盘，并沿用部署保护的取整边界', async () => {
+    const withDisks = (work: number, images: number) => buildSelfCheck(healthyDeps({
+      deploymentDiskUsage: () => [{ totalBytes: 1000, freeBytes: work }, { totalBytes: 1000, freeBytes: images }],
+    }));
+    expect((await withDisks(600, 50)).checks['host.disk-used-percent']).toMatchObject({ observedValue: 95, status: 'fail' });
+    expect((await withDisks(105, 300)).checks['host.disk-used-percent']).toMatchObject({ observedValue: 90, status: 'fail' });
+    expect((await withDisks(106, 300)).checks['host.disk-used-percent']).toMatchObject({ observedValue: 89, status: 'pass' });
+    expect((await withDisks(900, 910)).checks['host.disk-used-percent']).toMatchObject({ observedValue: 40, status: 'pass' });
+  });
+
+  it('部分盘点保留可证实的危险，缺少读数不伪装成全盘健康', async () => {
+    const probe = (freeBytes: number) => buildSelfCheck(healthyDeps({
+      deploymentDiskUsage: () => [null, { totalBytes: 100, freeBytes }],
+    }));
+    expect((await probe(4)).checks['host.disk-used-percent']).toMatchObject({ observedValue: 96, status: 'fail' });
+    expect((await probe(45)).checks['host.disk-used-percent']).toMatchObject({ observedValue: 55, status: 'warn' });
+    const missing = await buildSelfCheck(healthyDeps({
+      diskUsage: () => null, deploymentDiskUsage: () => [null, { totalBytes: 0, freeBytes: 0 }],
+    }));
+    expect(missing.checks['host.disk-used-percent']).toMatchObject({ observedValue: null, status: 'fail' });
+  });
+
   it('磁盘读不到：observedValue 是 null 且 fail，绝不是 0%', async () => {
     const doc = await buildSelfCheck(healthyDeps({ diskUsage: () => null }));
     expect(doc.checks['host.disk-used-percent']).toMatchObject({ observedValue: null, status: 'fail' });

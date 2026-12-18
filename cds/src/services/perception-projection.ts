@@ -1,0 +1,87 @@
+import { constants } from 'node:fs';
+import { open } from 'node:fs/promises';
+import { join } from 'node:path';
+import { perceptionStates, type PerceptionCase, type PerceptionView } from '../shared/perception.js';
+
+type Target = { id: string; environment?: string; projectId?: string; overviewIncluded?: boolean };
+type Projection = { perception?: PerceptionView; perceptionIssue?: string };
+const maxSize = 1024 * 1024;
+const validText = (v: unknown, max: number): v is string =>
+  typeof v === 'string' && v.length > 0 && v.length <= max && !/[\u0000-\u001f\u007f]/.test(v);
+const validTime = (v: number, now: number) => Number.isSafeInteger(v) && v >= 0 && v <= now + 5000;
+
+function projectCase(row: PerceptionCase, now: number): PerceptionCase {
+  if (!validText(row.id, 12) || !/^[0-9a-f]{12}$/.test(row.id) || !validText(row.projectId, 160)
+      || row.environment !== 'production' || !perceptionStates.includes(row.state)
+      || !validText(row.title, 160) || !validText(row.evidence, 512) || !validText(row.action, 512)
+      || !validTime(row.openedAt, now) || !validTime(row.observedAt, now)
+      || (row.sampledAt !== undefined && !validTime(row.sampledAt, now))
+      || (row.recheckedAt !== undefined && !validTime(row.recheckedAt, now))
+      || !Array.isArray(row.facts) || row.facts.length > 3
+      || row.facts.some(f => !validText(f.label, 24) || !validText(f.value, 64))
+      || (row.review != null && (!row.taken || !['tested', 'investigated', 'incomplete'].includes(row.review)))
+      || !(row.taken ? ['business', 'monitor', 'verify'].includes(row.work ?? '') : row.work === null)
+      || typeof row.taken !== 'boolean' || !Array.isArray(row.targetIds)
+      || row.targetIds.length > 32 || !row.targetIds.every(id => validText(id, 160))) {
+    throw new Error('invalid case');
+  }
+  let trail: PerceptionCase['trail'];
+  if (row.trail !== undefined) {
+    const { firstState, firstEvidence, firstFailureAt, firstBlockedAt, takenAt, reviewedAt } = row.trail;
+    if (!perceptionStates.includes(firstState) || !validText(firstEvidence, 512)
+        || (firstFailureAt !== undefined && (firstState !== 'warn' || !validTime(firstFailureAt, now)
+          || firstFailureAt <= row.openedAt))
+        || (firstBlockedAt !== undefined && (firstState !== 'warn' || !validTime(firstBlockedAt, now)
+          || firstBlockedAt <= row.openedAt))
+        || (takenAt !== undefined && (!row.taken || !validTime(takenAt, now) || takenAt < row.openedAt))
+        || (reviewedAt !== undefined && (!validTime(reviewedAt, now) || !takenAt || reviewedAt < takenAt))) {
+      throw new Error('invalid trail');
+    }
+    trail = { firstState, firstEvidence, firstFailureAt, firstBlockedAt, takenAt, reviewedAt };
+  }
+  let bursts: PerceptionCase['bursts'];
+  if (row.bursts !== undefined) {
+    const other = row.unmatched;
+    if (!Array.isArray(row.bursts) || !row.bursts.length || row.bursts.length > 20
+        || typeof other !== 'number' || !Number.isSafeInteger(other) || other < 0
+        || row.bursts.some((b, i, all) => !validTime(b.at, now) || (i > 0 && b.at <= all[i - 1].at)
+          || !Number.isSafeInteger(b.count) || b.count < 1)
+        || row.bursts.reduce((sum, b) => sum + b.count, other) > 5000) throw new Error('invalid handoffs');
+    bursts = row.bursts.map(({ at, count }) => ({ at, count }));
+  }
+  const { id, projectId, environment, state, targetIds, title, evidence, action, openedAt, observedAt, taken, work, review } = row;
+  return { id, projectId, environment, state, targetIds, title, evidence, action, openedAt, observedAt, taken, work, review,
+    sampledAt: row.sampledAt, recheckedAt: row.recheckedAt, trail, bursts, unmatched: bursts && row.unmatched,
+    facts: row.facts.map(({ label, value }) => ({ label, value })) };
+}
+
+/** 只读本机挂载。无挂载时行为不变，读不到或已过期时不把旧预告当成当前判断。 */
+export async function perceptionProjection(
+  scope: string | null, targets: readonly Target[], dir = process.env.CDS_PERCEPTION_VIEW_DIR, now = Date.now(),
+): Promise<Projection> {
+  if (!dir) return {};
+  try {
+    const handle = await open(join(dir, 'perception.json'), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    let doc: PerceptionView & { version: number };
+    try {
+      const stat = await handle.stat();
+      if (!stat.isFile() || stat.size > maxSize) throw new Error('invalid file');
+      doc = JSON.parse(await handle.readFile('utf8'));
+    } finally {
+      await handle.close();
+    }
+    if (doc.version !== 1 || !validTime(doc.generatedAt, now) || !Number.isSafeInteger(doc.expiresAt)
+        || doc.expiresAt <= doc.generatedAt || doc.expiresAt - doc.generatedAt > 180_000
+        || !Array.isArray(doc.cases) || doc.cases.length > 2000) throw new Error('invalid view');
+    if (doc.expiresAt <= now) return { perceptionIssue: '感知结果已过期，请检查感知进程。监控原始读数仍可查看。' };
+    const visible = targets.filter(t => t.environment === 'production' && t.overviewIncluded && (!scope || t.projectId === scope));
+    const projects = new Set(visible.map(t => t.projectId));
+    const targetProjects = new Map(visible.map(t => [t.id, t.projectId]));
+    const cases = doc.cases.filter(c => projects.has(c.projectId))
+      .map(c => projectCase(c, now))
+      .filter(c => c.targetIds.every(id => targetProjects.get(id) === c.projectId));
+    return { perception: { generatedAt: doc.generatedAt, expiresAt: doc.expiresAt, cases } };
+  } catch {
+    return { perceptionIssue: '暂时读不到感知结果，请检查只读挂载。监控原始读数仍可查看。' };
+  }
+}

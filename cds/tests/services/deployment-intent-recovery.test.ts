@@ -383,9 +383,9 @@ describe('已受理部署的持久输入与重启恢复', () => {
     const exit = vi.fn((code: number) => { exitCode = code; atExit = mongo.snapshot(); observeExit(); });
     const selfMaintenance = maintenanceRuntime();
     const maintenanceOwner = selfMaintenance.acquire({ source: 'self-update', actor: 'owned-exit-boundary' })!;
-    const parkDashboard = vi.fn();
+    const parkDashboard = vi.fn(), endDashboardFeeds = vi.fn();
     const schedule = vm.runInNewContext(code.outputText, {
-      parkDashboard,
+      parkDashboard, endDashboardFeeds,
       config: { repoRoot: dir }, path, stateService: state, waitForFlushWithTimeout, plannedMasterExitCode, prepareDetachedCdsRestart, SelfUpdateHandoffError, selfMaintenance,
       process: { env, exit }, console: { warn: vi.fn() },
       getRestartWait: () => null, setRestartWait: vi.fn(), endSelfUpdateDrain: vi.fn(),
@@ -448,6 +448,8 @@ describe('已受理部署的持久输入与重启恢复', () => {
       expect(service.get(run.id)?.status).toBe(preserve || !hasPid ? 'queued' : 'failed');
       expect(exit).toHaveBeenCalledTimes(shouldExit ? 1 : 0);
       expect(parkDashboard.mock.calls).toEqual(shouldExit ? [[cdsDir]] : []);
+      expect(endDashboardFeeds).toHaveBeenCalledTimes(shouldExit ? 1 : 0);
+      if (shouldExit) expect(endDashboardFeeds.mock.invocationCallOrder[0]).toBeGreaterThan(parkDashboard.mock.invocationCallOrder[0]);
       if (!hasPid) {
         expect(blocker.isCurrent()).toBe(true);
         expect(coordinator.hasWaitingOperation(run.operationId!, run.operationGeneration!)).toBe(true);
@@ -558,9 +560,9 @@ describe('已受理部署的持久输入与重启恢复', () => {
       expect(result).toBe(scenario.flush);
       if (scenario.flush !== 'flushed') await writing;
       if (scenario.flush === 'flushed' && scenario.pid) settleAdmissionBlocker(coordinator, blocker);
-      const parkDashboard = vi.fn();
+      const parkDashboard = vi.fn(), endDashboardFeeds = vi.fn();
       const schedule = vm.runInNewContext(code.outputText, {
-        parkDashboard,
+        parkDashboard, endDashboardFeeds,
         config: { repoRoot: dir }, path, stateService: state, waitForFlushWithTimeout, plannedMasterExitCode, prepareDetachedCdsRestart, SelfUpdateHandoffError, selfMaintenance,
         process: { env, exit }, console: { warn: vi.fn() },
         getRestartWait: () => null, setRestartWait: restartWait, endSelfUpdateDrain: releaseGate,
@@ -606,6 +608,8 @@ describe('已受理部署的持久输入与重启恢复', () => {
       }
       expect(outcome === null).toBe(handedOff); expect(exit).not.toHaveBeenCalled();
       expect(parkDashboard.mock.calls).toEqual(handedOff ? [[cdsDir]] : []);
+      expect(endDashboardFeeds).toHaveBeenCalledTimes(handedOff ? 1 : 0);
+      if (handedOff) expect(endDashboardFeeds.mock.invocationCallOrder[0]).toBeGreaterThan(parkDashboard.mock.invocationCallOrder[0]);
       if (handedOff) {
         expect(timers).toHaveLength(2); expect(timers[0].ms).toBeGreaterThanOrEqual(0); expect(timers[0].ms).toBeLessThanOrEqual(1000);
         expect(trace.lastIndexOf(`timer:${timers[0].ms}`)).toBeGreaterThan(trace.indexOf('interrupt'));
@@ -728,9 +732,9 @@ describe('已受理部署的持久输入与重启恢复', () => {
     expect(code.diagnostics?.filter(item => item.category === ts.DiagnosticCategory.Error)).toEqual([]);
     const exit = vi.fn();
     const interrupt = vi.spyOn(coordinator, 'interruptAll');
-    const parkDashboard = vi.fn();
+    const parkDashboard = vi.fn(), endDashboardFeeds = vi.fn();
     const schedule = vm.runInNewContext(code.outputText, {
-      parkDashboard,
+      parkDashboard, endDashboardFeeds,
       config: { repoRoot: dir }, path, stateService: state, waitForFlushWithTimeout, plannedMasterExitCode, prepareDetachedCdsRestart, SelfUpdateHandoffError, selfMaintenance,
       process: { env: { PATH: '/usr/bin:/bin', TZ: 'UTC', LANG: 'C' }, exit }, console: { warn: vi.fn() },
       getRestartWait: () => null, setRestartWait: vi.fn(), endSelfUpdateDrain: () => { trace.push('drain-open'); },
@@ -782,6 +786,7 @@ describe('已受理部署的持久输入与重启恢复', () => {
       expect(maintenanceOwner.restartScheduled).toBe(false); expect(timers).toEqual([]);
       expect(interrupt).toHaveBeenCalledOnce();
       expect(parkDashboard).not.toHaveBeenCalled();
+      expect(endDashboardFeeds).not.toHaveBeenCalled();
       expect(blocker.isCurrent()).toBe(false);
       expect(service.get(run.id)?.status).toBe('queued'); expect(service.get(run.id)?.failure).toBeUndefined();
       expect(state.getState().deploymentIntents![run.id]).toEqual(originalIntent);

@@ -199,6 +199,8 @@ export type ResultView = Pick<UptimeSummary, 'results' | 'resultsIssue' | 'resul
 };
 
 export interface UptimeSummary {
+  perception?: import('../../../src/shared/perception.js').PerceptionView;
+  perceptionIssue?: string;
   monitorReadUntil?: number;
   results?: import('../../../src/shared/monitor-result.js').ResultReading[];
   resultIncident?: import('../../../src/shared/monitor-result.js').ResultIncident;

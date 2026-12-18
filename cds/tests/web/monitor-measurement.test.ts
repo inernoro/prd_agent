@@ -73,6 +73,22 @@ describe('监控真实指标与事件快照', () => {
     expect(buildMeasurementChart([{ t: 1, measurement: m }], m)).toBeNull();
   });
 
+  it('目标为零的派发计数可画时段均值，字符串、负值和缺测均不能画成恢复', () => {
+    const m: UptimeMeasurement = { name: 'webhook.dispatch-unresolved', field: 'observedValue',
+      actual: 4, unit: 'count', op: 'eq', expected: '0' };
+    const rows = [0, 1, 3.66, '00', -1, null, 0, 2].map((actual, t) => ({ t, measurement: { ...m, actual } }));
+    const chart = buildMeasurementChart(rows, m)!;
+    expect(chart.paths).toHaveLength(2);
+    expect(chart.points.map(p => p.failed)).toEqual([false, true, true, false, true]);
+    expect(chart.failingPaths.join(' ')).not.toMatch(/Infinity|NaN/);
+    expect(measurementView({ t: 1, up: false, ms: 1, measurement: m })?.gap).toContain('4 项派发未闭环');
+    for (const variant of [{ actual: '0' }, { expected: '00' }, { expected: '1' },
+      { unit: 'flag' }, { op: 'ne' as const }]) {
+      const other = { ...m, ...variant };
+      expect(buildMeasurementChart([{ t: 1, measurement: other }], other)).toBeNull();
+    }
+  });
+
   it('无读数和更换指标合同的位置断开，曲线失败标记只按指标本身判定', () => {
     const rows = [sample(1, 100), sample(2, 150, { up: false }), sample(3, 999, { noData: true }), sample(4, 500), sample(5, 200, { measurement: { ...measurement, actual: 200, expected: '100' } })];
     const chart = buildMeasurementChart(rows, measurement)!;

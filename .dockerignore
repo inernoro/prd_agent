@@ -15,3 +15,5 @@
 **/*.suo
 **/TestResults
 **/TestResults/**
+perception/.state
+perception/**/__pycache__
