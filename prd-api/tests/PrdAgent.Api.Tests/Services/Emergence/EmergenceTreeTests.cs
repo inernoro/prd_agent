@@ -55,14 +55,58 @@ public class EmergenceTreeTests
     {
         var legacy = new EmergenceNote { Kind = EmergenceNoteKind.Must, Text = "怎么写?" };
         var limit = new EmergenceNote { Kind = EmergenceNoteKind.Limit, Text = "一页内写完" };
-        var question = EmergencePrompts.BranchQuestion("怎么写？", null, new[] { legacy, limit });
+        var selected = new EmergenceNode { Title = "用四张卡片介绍方案" };
+        var question = EmergencePrompts.BranchQuestion(selected, "怎么写？", null, new[] { legacy, limit });
 
-        question.ShouldEndWith("本轮追问：怎么写？");
+        question.ShouldEndWith("针对卡片：用四张卡片介绍方案\n本轮追问：怎么写？");
         question.ShouldContain("限制：一页内写完");
         question.ShouldNotContain("要求：怎么写?");
         legacy.Text.ShouldBe("怎么写?");
-        EmergencePrompts.BranchQuestion("怎么写？", EmergenceNoteKind.Must, new[] { legacy })
+        EmergencePrompts.BranchQuestion(selected, "怎么写？", EmergenceNoteKind.Must, new[] { legacy })
             .ShouldContain("要求：怎么写?");
+    }
+
+    [Fact]
+    public void Continue_and_follow_up_share_the_goal_and_preserve_the_selection_within_each_round()
+    {
+        var seed = Node("s", EmergenceNodeType.Seed);
+        var goal = new string('文', 60) + "只写四项方案首页";
+        seed.Title = EmergencePrompts.Clip(goal, 60);
+        var root = Node("a", EmergenceNodeType.Capability, "s");
+        root.Title = "四张卡片";
+        var draft = Node("d", EmergenceNodeType.Capability, "a");
+        draft.Title = "简洁版";
+        draft.Wish = "怎么写？";
+        draft.RunId = "ask";
+        var first = Node("one", EmergenceNodeType.Capability, "d");
+        var second = Node("two", EmergenceNodeType.Capability, "d");
+        first.Title = "极简首页";
+        second.Title = "引导式首页";
+        first.RunId = second.RunId = "continue";
+        var other = Node("other", EmergenceNodeType.Capability, "d");
+        other.RunId = "another";
+        other.Title = "另外一次探索";
+
+        EmergencePrompts.BranchQuestion(draft, null, null, Array.Empty<EmergenceNote>())
+            .ShouldBe("针对卡片：简洁版\n本轮操作：继续探索");
+        var history = EmergencePrompts.BranchHistory(new[] { seed, root, draft, first, other, second }, first, goal, Sources);
+        history.Where(x => x.Role == "user").Select(x => x.Content)
+            .ShouldBe(new[] { $"目标：{goal}", "追问：怎么写？", "操作：继续探索" });
+        history.Last().Content.ReplaceLineEndings("\n").ShouldBe("当前选中：极简首页\n同轮结果：引导式首页\n");
+        EmergencePrompts.BranchQuestion(first, "怎么写？", null, Array.Empty<EmergenceNote>())
+            .ShouldBe("针对卡片：极简首页\n本轮追问：怎么写？");
+    }
+
+    [Fact]
+    public void Retargeting_uses_the_current_goal_and_only_a_still_readable_source()
+    {
+        var seed = Node("s", EmergenceNodeType.Seed);
+        var child = Node("a", EmergenceNodeType.Capability, "s");
+        var nodes = new[] { seed, child };
+        EmergenceTreeRules.Retarget(seed, "新目标", Sources.Resolve("M1-2"));
+        EmergencePrompts.BranchHistory(nodes, child, "旧目标", Sources).First().Content.ShouldBe("目标：新目标\n依据：M1-2");
+        var changed = EmergenceSources.Plan(Array.Empty<LoadedMaterial>());
+        EmergencePrompts.BranchHistory(nodes, child, "旧目标", changed).First().Content.ShouldBe("目标：新目标");
     }
 
     [Fact]
