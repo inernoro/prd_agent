@@ -419,8 +419,9 @@ curl -sSLo /tmp/acceptance-scenario-orchestrator.zip "$PRD_AGENT_BASE/api/offici
    - `archive_report.py` 先将截图上传到 `/api/reports/assets` 取得不可变 HTTPS URL，由 `scripts/design_acceptance_bridge.py` 组装**无凭据** `AcceptanceSubmission`（仅 `{ submissionId, evidence: [...] }`，每个 `AcceptanceEvidence` 仅含 `kind`、`url`、`assertionId`、`commit`、`caption`、`text`、`value`、`marks`）并逐项调用 `cdscli acceptance result <taskId> --case <caseId> --file <tmp.json>`。
    - 严格查判分离：`human/*`（`review` 判法）仅提交带 `url` 与非空 `marks` 的图片证据，进入 `judging` 状态由评审人独立判定，不预填通过/不通过结论。
 3. **正式报告归档与双向绑定（`archive_report.py` + `verify-open.mjs`）**：
-   - **一步模式（默认）**：`archive_report.py` 回填检查项后以 `sourceId=<taskId>`、`commitSha=<lockedCommit>` 归档交互 HTML 报告获得 `cdsReportId`，随后自动调用 `cdscli acceptance complete <taskId>`（若存在 `judging` / 未运行程序项触发 `questions_pending`，则安全退回 `cdscli acceptance release <taskId>`）并调用 `cdscli acceptance bind-report <taskId> --report <cdsReportId>`，随后运行 `verify-open.mjs` 验证页面与内部链接可打开。
-   - **两段严格模式（先开页验真再绑定）**：归档时传 `--defer-bind` 生成报告与 `cdsReportId`，再在 `verify-open.mjs` 传入 `--task-id <taskId>`，待 `/reports` 页面实际渲染、图片解码与内部链接点击全部通过后，再执行 `complete`/`release` 与 `bind-report`。
+   - **一步模式（默认）**：`archive_report.py` 以 `sourceId=<taskId>`、`commitSha=<lockedCommit>` 归档 HTML。先由 CDS 核对原任务、项目、提交与报告正文，确认 `bind-report` 回执里的任务和报告编号，再结束本轮执行。归档后仍要运行 `verify-open.mjs` 核对图片与内部链接。
+   - **先验真再绑定**：归档时传 `--defer-bind`，再用回执直达链接运行 `verify-open.mjs --task-id <taskId>`。打开的报告、跳转后的编号与显式传入的 `--report-id` 必须一致。验真通过后沿用上述绑定顺序。
+   - **多人接续**：已绑定的报告不可替换。绑定失败或回执不明时用 `cdscli acceptance get <taskId>` 回读，核对原报告再重试，禁止重复归档。只有本轮仍在执行且持有有效领取票据时才提交完成。仅 `questions_pending` 允许主动释放，服务端返回 `pending` 时仍待处理，不能据此签收。
    - **向后兼容**：不传 `--task-id` 与 `--design` 时，完整保留原有独立视觉报告取证、准入与 CDS 归档行为。
 
 ### 命令用法与载荷契约
@@ -438,7 +439,7 @@ PWPATH=$(npm root -g)/playwright node "$SKILL/scripts/annotate.mjs" \
   --boxes '[{"sel":"[data-action=\"export\"]","n":"1","label":"确认导出按钮视觉层级","shape":"circle"}]' \
   --case-id "human/A-02/desktop-light" --marks-out /tmp/acc_shots/human-shot.marks.json
 
-# (3) 一步完成逐项回填、HTML 归档、完成/释放租约与 bind-report（或加 --defer-bind 交由 verify-open 绑定）
+# (3) 一步完成逐项回填、HTML 归档、bind-report 后核对回执再结束执行（或加 --defer-bind 交由 verify-open 绑定）
 python3 "$SKILL/scripts/archive_report.py" \
   --config "$SKILL/acceptance.config.json" \
   --design DSN-0E5D8912 --run RUN-001 \
@@ -521,7 +522,7 @@ python3 $SKILL/scripts/archive_report.py --config $SKILL/acceptance.config.json 
 | `scripts/design-acceptance.mjs` | Node 侧设计验收任务解析与 `marks` 归一化(`--task-id`/`--design`/`--run`、`cdscli` 租约领取与 commit 核对) | 联动 CDS 设计验收任务时 |
 | `scripts/design_acceptance_bridge.py` | Python 侧 `AcceptanceEvidence` 构建、`0..1` `marks` 校验、`acceptance result` 回填与 `bind-report` 串联 | 维护回填或独立测试时 |
 | `scripts/archive_report.py` | 配置驱动归档(支持 `--task-id`/`--design` 逐项回填与 `bind-report`；默认 cds:HTML 交互报告；local 仅排障草稿) | 归档时 |
-| `scripts/verify-open.mjs` | 打开报告并核对可见链接。支持 `--task-id` 在开页验真通过后执行 `complete`/`release` + `bind-report` | 归档后(强制) |
+| `scripts/verify-open.mjs` | 打开报告并核对可见链接。支持 `--task-id` 在开页验真通过后先核对 `bind-report` 回执再结束执行 | 归档后(强制) |
 | `../cds/reference/acceptance-reports.md` | CDS 验收中心:报告/文件夹 API、cdscli report 命令、取证管线、深链格式、10MB/份压图注意 | 归档到 CDS 时 |
 | `acceptance.config.json` | 项目配置(预览域名/登录/CDS 项目与文件夹/截图);跨仓库改这个 | 接新仓库时 |
 
