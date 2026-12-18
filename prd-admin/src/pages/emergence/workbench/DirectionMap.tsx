@@ -3,6 +3,7 @@ import { getBezierPath, getViewportForBounds, Handle, MiniMap, Position, ReactFl
 import '@xyflow/react/dist/style.css';
 import { Check, ChevronsDownUp, ChevronsUpDown, Compass, CornerDownRight, FileText, Maximize, MessagesSquare, Minus, PencilLine, Plus, ShieldCheck, ShoppingBag, Shuffle, Sparkles, Sprout, TriangleAlert, X } from 'lucide-react';
 import { Button } from '@/components/design/Button';
+import { useAuthStore } from '@/stores/authStore';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import type { EmergenceDrive, EmergenceLensKind, EmergenceRef, EmergenceRun, EmergenceWork } from '@/services/contracts/emergence';
 import { kindLabel, kindOf, PROBE_KINDS } from './probeKinds';
@@ -16,11 +17,11 @@ import { NodeBar } from './NodeBar';
 import { Cracks, DreamFace } from './FlatArt';
 import { DreamAsk } from './DreamAsk';
 import { DirectionFace, planetOf, Sun } from './Stars';
-import { inBand, LANE, latestOpen, layoutTree, openingView, pathTo, reveal, revealResults, shelfOf, wholeView, type Box } from './treeLayout';
+import { inBand, LANE, latestOpen, layoutTree, openingView, pathTo, reveal, revealResults, ROW_GAP, shelfOf, tidyOrder, wholeView, type Box } from './treeLayout';
 
 /**
  * 整棵树都在这里：原点、方向、往下拆的、组合、设想，还有每个方向做成的作品。
- * 手势沿用正式涌现画布：两指平移、捏合缩放、拖动节点、「整理」复位，生成时逐条落位、已有的不动。
+ * 两指平移、捏合缩放、拖动节点。「整理」对齐同级卡片，「查看全图」单独调整视野。
  */
 const Dock = ({ id, type, side, style }: { id?: string; type: 'source' | 'target'; side: Position; style?: CSSProperties }) => <Handle id={id} type={type} position={side} className="emw-handle" style={style} />;
 const spine = { left: 15 };
@@ -260,8 +261,18 @@ function JoinEdge({ sourceX: x, sourceY: y, targetX: tx, targetY: ty, data }: Ed
 }
 /** 上一级到下一层：从卡片底边正中落下来，弯进下一张的行星 */
 function BranchEdge({ sourceX, sourceY, targetX, targetY, data }: EdgeProps) {
+  const { out, into } = data as Pick<Box, 'out' | 'into'>;
+  const end = into?.y ?? targetY - ROW_GAP / 2;
   const mid = (sourceY + targetY) / 2;
-  return <path d={`M${sourceX} ${sourceY}C${sourceX} ${mid} ${targetX} ${mid} ${targetX} ${targetY}`} className="emw-strand" pathLength={1} style={{ stroke: data!.color as string }} />;
+  let path = `M${sourceX} ${sourceY}`;
+  if (!out && !into) path += `C${sourceX} ${mid} ${targetX} ${mid} ${targetX} ${targetY}`;
+  else {
+    if (out) path += `V${out.y}H${out.x}`;
+    path += `V${end}H${into?.x ?? targetX}`;
+    if (into) path += `V${targetY - ROW_GAP / 2}H${targetX}`;
+    path += `V${targetY}`;
+  }
+  return <path d={path} className="emw-strand" pathLength={1} style={{ stroke: data!.color as string }} />;
 }
 const nodeTypes = { origin: OriginNode, slot: SlotNode, emergence: DirectionNode, shelf: ShelfNode, ghost: GhostNode };
 const edgeTypes = { strand: StrandEdge, twig: TwigEdge, join: JoinEdge, branch: BranchEdge };
@@ -346,7 +357,22 @@ function useGlide(target: Map<string, Box>) {
     step();
     return () => cancelAnimationFrame(frame);
   }, [target]);
-  return shown;
+  const startAt = (positions: ReadonlyMap<string, { x: number; y: number }>) => {
+    const from = new Map(last.current);
+    for (const [id, at] of positions) if (from.has(id)) from.set(id, { ...from.get(id)!, ...at });
+    last.current = from;
+    setShown(from);
+  };
+  return { shown, startAt };
+}
+
+function readOrder(key: string | undefined): string[] {
+  if (!key) return [];
+  try {
+    const value: unknown = JSON.parse(localStorage.getItem(key) ?? '[]');
+    if (Array.isArray(value) && value.every(id => typeof id === 'string')) return value;
+  } catch { /* 本机不允许存储时沿用原顺序 */ }
+  return [];
 }
 
 type CanvasCapture = { nodes: ReadonlySet<string>; branch?: string; onFramed: () => void };
@@ -371,13 +397,14 @@ function CaptureFrame({ ready }: { ready: () => void }) {
   return null;
 }
 
-function MapInner({ session, narrow = false, capture }: MapProps) {
+function MapInner({ session, narrow = false, capture, orderKey }: MapProps & { orderKey?: string }) {
   const lit = useWorkbench(s => s.lit), selected = useWorkbench(s => s.selected), patch = useWorkbench(s => s.patch);
   const armed = useWorkbench(s => s.armed), probe = useWorkbench(s => s.probe);
   const expandAll = useWorkbench(s => s.expandAll), bagOpen = useWorkbench(s => s.bagOpen);
   const flow = useReactFlow();
   const [sizes, setSizes] = useState<ReadonlyMap<string, { width: number; height: number }>>(new Map());
-  /* 用户自己拖过的位置；「整理」把它们清掉 */
+  /* 拖动是自由摆放，整理后只保存此账号在此画布上的顺序，不写入业务树。 */
+  const [order, setOrder] = useState(() => readOrder(orderKey));
   const [moved, setMoved] = useState<ReadonlyMap<string, { x: number; y: number }>>(new Map());
 
   const picked = session.directions.find(d => d.id === selected);
@@ -398,9 +425,8 @@ function MapInner({ session, narrow = false, capture }: MapProps) {
   useEffect(() => { if (selected && selected !== ORIGIN) setChosen(selected); }, [selected]);
   useEffect(() => { if (exploring) setChosen(exploring); }, [exploring]);
   const open = capture ? capture.branch : exploring ?? chosen;
-  /* 每一层都是完整的卡，放不下就按原大看一部分，往下拖 */
-  const target = useMemo(() => layoutTree({ directions, works }, ghost, id => sizes.get(id)?.height, open, expandAll), [directions, works, ghost, sizes, open, expandAll]);
-  const glide = useGlide(target);
+  const target = useMemo(() => layoutTree({ directions, works }, ghost, id => sizes.get(id)?.height, open, expandAll, order), [directions, works, ghost, sizes, open, expandAll, order]);
+  const { shown: glide, startAt } = useGlide(target);
   const { nodes, edges } = useMemo(() => {
     const boxes = capture ? target : new Map([...target].map(([id, b]) => [id, glide.get(id) ?? b]));
     /* 正在看某一段原文：没用到它的暗下去，通向它们的线也暗 */
@@ -422,7 +448,8 @@ function MapInner({ session, narrow = false, capture }: MapProps) {
       const parent = session.directions.find(x => x.id === d.parentId)!;
       /* 上一级下面挂着作品，线从作品架底下出来，不从架子上穿过去 */
       const shelf = boxes.has(shelfOf(parent.id));
-      return edges.push({ id: `${parent.id}>${d.id}`, source: shelf ? shelfOf(parent.id) : parent.id, ...(shelf ? {} : { sourceHandle: 'c' }), target: d.id, type: 'branch', data: { color: planetVar(session, parent) } });
+      return edges.push({ id: `${parent.id}>${d.id}`, source: shelf ? shelfOf(parent.id) : parent.id, ...(shelf ? {} : { sourceHandle: 'c' }), target: d.id, type: 'branch',
+        data: { color: planetVar(session, parent), out: boxes.get(parent.id)?.out, into: boxes.get(d.id)?.into } });
     };
     const path = new Set(pathTo(session, open));
     for (const d of session.directions) {
@@ -522,12 +549,13 @@ function MapInner({ session, narrow = false, capture }: MapProps) {
     });
     return () => cancelAnimationFrame(handle);
   }, [exploring, capture, selected, directions, ghost, width, height, target, sizes, flow, viewRoom]);
-  /* 按最终位置取景，不按滑到一半的位置。点「整理」就是要看整棵 */
+  /* 按最终位置取景，不按滑到一半的位置。 */
   const frame = useCallback((all = false) => {
     const { width, height } = store.getState(), now = latest.current;
     if (!width || !now.target.size) return;
     const room = { width, height, card: cardSize(), dense: now.dense }, size = (id: string) => now.sizes.get(id)?.height;
-    void flow.setViewport(all ? wholeView(now.target, size, room) : shown(openingView(now.target, size, room, now.focus), now.picked), { duration: isStill() ? 0 : 420 });
+    const boxes = all && held.current.size ? new Map([...now.target].map(([id, box]) => [id, { ...box, ...held.current.get(id) }])) : now.target;
+    void flow.setViewport(all ? wholeView(boxes, size, room) : shown(openingView(boxes, size, room, now.focus), now.picked), { duration: isStill() ? 0 : 420 });
   }, [flow, store, shown]);
   useEffect(() => {
     if (capture) return;
@@ -551,7 +579,17 @@ function MapInner({ session, narrow = false, capture }: MapProps) {
     if (id && el.matches(':focus-visible')) requestAnimationFrame(() => { pane.scrollTo(0, 0); show(id, false); });
   };
   const stopFollowing = () => { follow.current = undefined; };
-  const tidy = () => { stopFollowing(); setMoved(new Map()); frame(true); };
+  const tidy = () => {
+    stopFollowing();
+    if (!moved.size) return;
+    const next = tidyOrder(order, directions, target, moved);
+    startAt(moved);
+    setOrder(next);
+    setMoved(new Map());
+    if (orderKey) {
+      try { localStorage.setItem(orderKey, JSON.stringify(next)); } catch { /* 仍在本次打开期间生效 */ }
+    }
+  };
   /* 从顶栏或袋子跳到一张卡：选中它，镜头带过去 */
   const jump = (id: string) => { setChosen(id); patch({ selected: id }); window.setTimeout(() => show(id), 80); };
 
@@ -574,14 +612,17 @@ function MapInner({ session, narrow = false, capture }: MapProps) {
       {picked && session.canEdit && !armed && !probingRun(session) && <NodeBar direction={picked} />}
       <ArmedHint />
       <div className="emw-zoom" role="group" aria-label="画布">
-        <button type="button" aria-label="缩小" onClick={() => void flow.zoomOut({ duration: isStill() ? 0 : 200 })}><Minus size={15} /></button>
-        <button type="button" aria-label="放大" onClick={() => void flow.zoomIn({ duration: isStill() ? 0 : 200 })}><Plus size={15} /></button>
-        <button type="button" data-testid="tidy" onClick={tidy}><Maximize size={14} aria-hidden />整理</button>
+        <button type="button" aria-label="缩小" onClick={() => { stopFollowing(); void flow.zoomOut({ duration: isStill() ? 0 : 200 }); }}><Minus size={15} /></button>
+        <button type="button" aria-label="放大" onClick={() => { stopFollowing(); void flow.zoomIn({ duration: isStill() ? 0 : 200 }); }}><Plus size={15} /></button>
+        <button type="button" aria-label="查看全图" title="查看全图" onClick={() => { stopFollowing(); frame(true); }}><Maximize size={14} aria-hidden /></button>
+        <button type="button" data-testid="tidy" title="对齐卡片，保留同排的左右顺序" onClick={tidy}>整理</button>
       </div>
       </>}
     </>
   );
 }
 export function DirectionMap(props: MapProps) {
-  return <ReactFlowProvider><div className="emw-map" data-testid={props.capture ? undefined : 'direction-map'}><MapInner key={props.session.id} {...props} /></div></ReactFlowProvider>;
+  const userId = useAuthStore(state => state.user?.userId);
+  const orderKey = userId ? `emergence.order.${userId}.${props.session.id}` : undefined;
+  return <ReactFlowProvider><div className="emw-map" data-testid={props.capture ? undefined : 'direction-map'}><MapInner key={orderKey ?? props.session.id} orderKey={orderKey} {...props} /></div></ReactFlowProvider>;
 }

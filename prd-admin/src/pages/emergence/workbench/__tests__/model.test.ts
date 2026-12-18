@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { EmergenceDetail, EmergenceMaterial, EmergenceNode, EmergenceProbe, EmergenceRef, EmergenceRun } from '@/services/contracts/emergence';
 import { locateParagraph } from '@/components/emergence/paragraph';
 import { cracksOf, gathered, goalRefs, growingAt, kidsOf, openPairs, ORIGIN, toSession, treeMarkdown, unusedCount, usageLine, usesAt } from '../model';
-import { BODY, LANE, latestOpen, layoutTree, openingView, pathTo, READABLE, revealResults, ROW_GAP, wholeView, type Box } from '../treeLayout';
+import { BODY, LANE, latestOpen, layoutTree, openingView, pathTo, READABLE, revealResults, ROW_GAP, tidyOrder, wholeView, type Box } from '../treeLayout';
 import { patternOf } from '../Stars';
 
 const ref = (materialId: string, paragraph: number, quote = `${materialId} 的第 ${paragraph} 段`): EmergenceRef => ({ materialId, paragraph, materialTitle: `材料${materialId}`, quote, hash: `${materialId}${paragraph}` });
@@ -180,6 +180,47 @@ describe('树长大以后谁也不压谁', () => {
   it('旧树只有组合没有主方向，也排得开', () => {
     const t = toSession(detail([seed, node('1'), node('11', { parentId: '1' }), node('12', { parentId: '1' }), node('c', { parentIds: ['11', '12'], nodeType: 'combination' })]));
     expect(clash(layoutTree(t, undefined, tall, '11'))).toEqual([]);
+  });
+  it('靠边的方向能向两侧展开，相邻两组平分让出的空间，不会把末组一直挤到右边', () => {
+    const tree = toSession(detail([seed, node('a'), node('b'), ...['a', 'b'].flatMap(parentId =>
+      [1, 2, 3].map(i => node(parentId + i, { parentId, runId: parentId })))]));
+    const boxes = layoutTree(tree, undefined, tall, undefined, true);
+    const x = (id: string) => boxes.get(id)!.x;
+    expect(x('a2') - x('a')).toBe(x('b') - x('b2'));
+    expect(x('a1')).toBeLessThan(x('a'));
+    expect(x('a3') + LANE).toBeLessThan(x('b1'));
+    expect(clash(boxes)).toEqual([]);
+    const single = layoutTree(tree, undefined, tall, 'a');
+    expect(single.get('a2')!.x).toBe(single.get('a')!.x);
+  });
+  it('同方向多轮追问分排，作品架和下次生成的占位卡不重叠，第一排仍能继续下钻', () => {
+    const tree = toSession(detail([seed, node('a'), node('b'),
+      ...[1, 2, 3].map(i => node('old' + i, { parentId: 'a', runId: 'first' })),
+      node('new', { parentId: 'a', runId: 'r' }), node('deep', { parentId: 'old2' })],
+    { works: [work('old1')], run: run({ nodeId: 'a', landed: 1 }) }));
+    const ghost = growingAt(tree)!;
+    const boxes = layoutTree(tree, ghost, tall, 'old2', true);
+    const at = (id: string) => boxes.get(id)!;
+    expect(at('new').y).toBe(at(ghost.id).y);
+    expect(at('new').y).toBeGreaterThan(at('shelf-old1').y + tall('shelf-old1'));
+    expect((at('new').x + at(ghost.id).x) / 2).toBe(at('a').x);
+    expect(at('new').into!.x).toBeLessThan(at('old1').x);
+    expect(at('old2').out!.x).toBeGreaterThan(at(ghost.id).x + LANE);
+    expect(at('deep').y).toBeGreaterThan(at('new').y + tall('new'));
+    expect(clash(boxes)).toEqual([]);
+  });
+  it('整理只换同级左右顺序，保持父子、作品架和生成顺序，再整理不漂移', () => {
+    const before = layoutTree(s, undefined, tall, undefined, true);
+    const dragged = new Map([['333', { x: -200, y: 800 }], ['1up', { x: -400, y: 100 }]]);
+    const order = tidyOrder([], s.directions, before, dragged);
+    const after = layoutTree(s, undefined, tall, undefined, true, order);
+    expect(after.get('333')!.x).toBeLessThan(after.get('1')!.x);
+    expect(after.get('1up')!.x).toBeLessThan(after.get('1ab')!.x);
+    expect(after.get('1up2')!.y).toBeGreaterThan(after.get('1up')!.y);
+    expect(after.get('shelf-1')!.x - after.get('1')!.x).toBe(before.get('shelf-1')!.x - before.get('1')!.x);
+    expect(kidsOf(s, '1a').map(d => d.id)).toEqual(['1ab', '1up']);
+    expect(tidyOrder(order, s.directions, after, new Map())).toEqual(order);
+    expect(clash(after)).toEqual([]);
   });
 });
 

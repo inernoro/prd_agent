@@ -219,7 +219,7 @@ export function growingAt(s: Session): Direction | undefined {
   const run = s.run;
   if (!run || run.kind === 'discuss' || run.kind === 'launch' || run.kind === 'probe' || run.landed >= run.expected) return undefined;
   const draft: Direction = {
-    id: `ghost-${run.id}-${run.landed}`, parentId: ORIGIN, title: run.draftTitle ?? '', description: run.draftDescription ?? '',
+    id: `ghost-${run.id}-${run.landed}`, runId: run.id, parentId: ORIGIN, title: run.draftTitle ?? '', description: run.draftDescription ?? '',
     task: '', audience: '', unknown: '', refs: [], notes: [], inherited: [], value: 0, difficulty: 0, status: 'idea',
   };
   if (run.kind === 'explore') return s.directions.some((d) => d.id === run.nodeId) ? { ...draft, parentId: run.nodeId! } : undefined;

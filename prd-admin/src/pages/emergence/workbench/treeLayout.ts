@@ -1,16 +1,17 @@
 /**
  * 整棵树的排法。第一排是主方向，组合夹在它的两条中间、低一些，设想排在最右。
- * 往下拆的不往右长：点开哪一张，它的下一层就在它下面横着铺开，每一张都是同样的整卡。一次只展开正在看的那一支，别的支写着「往下 N 条」，点到哪支展开哪支。
+ * 下一层按追问分组，贴着各自的上级居中。全部展开和只看一支使用同一套位置规则。
  * 高度用画布真实量到的数，所以文字多几行、作品多几件，都只会把下面的往下推，不会压住。
  */
 import { getViewportForBounds, type Viewport } from '@xyflow/react';
 import { kidsOf, ORIGIN, rootIndex, rootsOf, type Direction, type Tree } from './model';
 
-export type Box = { x: number; y: number; w: number };
+type Turn = { x: number; y: number };
+export type Box = { x: number; y: number; w: number; into?: Turn; out?: Turn };
 export const LANE = 248, SLOT = 100;
 const GAP = 22, STACK = 12, TWIG = 30, ORIGIN_W = 430, STEP = 152;
 /** 上下两层之间：下一层的行星伸出卡片上沿，再留出画线的地方 */
-export const ROW_GAP = 96;
+export const ROW_GAP = 68;
 export const shelfOf = (id: string) => `shelf-${id}`;
 /** 卡片上最小的正文字号，和 workbench.css 里的一致 */
 export const BODY = 12.5;
@@ -40,7 +41,8 @@ type Room = { width: number; height: number; /** 左上角那块说明 */ card: 
 /** 正好放下整棵树的镜头。第一排和它的连线要落在左上说明的下面 */
 export function wholeView(boxes: Map<string, Box>, size: (id: string) => number | undefined, { width, height, card, dense }: Room): Viewport {
   const all = [...boxes], left = Math.min(...all.map(([, b]) => b.x)), right = Math.max(...all.map(([, b]) => b.x + b.w)), bottom = Math.max(...all.map(([id, b]) => b.y + (size(id) ?? 90)));
-  const bounds = { x: left, y: 0, width: right - left, height: bottom }, fit = dense ? DOCKED : FIT;
+  const y = Math.min(0, ...all.map(([, b]) => b.y));
+  const bounds = { x: left, y, width: right - left, height: bottom - y }, fit = dense ? DOCKED : FIT;
   const first = getViewportForBounds(bounds, width, height, 0.15, 1.25, fit);
   /* 太阳旁边放得下说明，只让第一排避开；放不下，整棵树都往下挪 */
   const sun = boxes.get('origin')!, beside = (sun.x + 40) * first.zoom + first.x > card.width + 24;
@@ -106,8 +108,49 @@ export function reveal(view: Viewport, card: Frame, room: ViewRoom): Viewport {
 /* 还没量到时的估计值，第一帧以后就换成真实高度 */
 const GUESS = { origin: 236, card: 300, work: 70 };
 
-/** open 是正在看的那一条：从第一排到它一路展开，每一层在上一层下面横着排 */
-export function layoutTree(s: Tree, ghost: Direction | undefined, size: (id: string) => number | undefined, open?: string, /** 每一支都展开 */ all = false) {
+/** 整理只记下拖过的同一排里的左右顺序。别的分支、后来新长的卡以及服务端的顺序都不变。 */
+export function tidyOrder(previous: readonly string[], directions: Direction[], boxes: Map<string, Box>, moved: ReadonlyMap<string, Turn>) {
+  const rows = new Map<string, string[]>();
+  for (const d of directions) {
+    const box = boxes.get(d.id);
+    if (!box) continue;
+    const key = JSON.stringify([d.parentId, d.kind, box.y]);
+    if (!rows.has(key)) rows.set(key, []);
+    rows.get(key)!.push(d.id);
+  }
+  const rank = new Set(previous);
+  for (const ids of rows.values()) {
+    if (ids.length < 2 || !ids.some(id => moved.has(id))) continue;
+    const left = (id: string) => (moved.get(id) ?? boxes.get(id)!).x;
+    ids.sort((a, b) => left(a) - left(b) || boxes.get(a)!.x - boxes.get(b)!.x);
+    for (const id of ids) rank.delete(id);
+    for (const id of ids) rank.add(id);
+  }
+  return [...rank];
+}
+
+/** 相邻分支挤在一起时，各往两侧让一部分。空着的地方不用跟着移动。 */
+function balance(groups: { left: number; width: number }[]) {
+  const blocks: { start: number; count: number; offset: number }[] = [];
+  let cursor = 0;
+  groups.forEach((group, i) => {
+    const block = { start: i, count: 1, offset: group.left - cursor };
+    group.left = cursor;
+    cursor += group.width + 2 * GAP;
+    while (blocks.length && blocks.at(-1)!.offset > block.offset) {
+      const prev = blocks.pop()!;
+      block.offset = (prev.offset * prev.count + block.offset * block.count) / (prev.count + block.count);
+      block.start = prev.start;
+      block.count += prev.count;
+    }
+    blocks.push(block);
+  });
+  for (const { start, count, offset } of blocks) {
+    for (let i = start; i < start + count; i++) groups[i].left += offset;
+  }
+}
+
+export function layoutTree(s: Tree, ghost: Direction | undefined, size: (id: string) => number | undefined, open?: string, all = false, order: readonly string[] = []) {
   const boxes = new Map<string, Box>();
   const tree: Tree = ghost ? { ...s, directions: [...s.directions, ghost] } : s;
   const h = (id: string, kind: keyof typeof GUESS) => size(id) ?? GUESS[kind];
@@ -122,9 +165,12 @@ export function layoutTree(s: Tree, ghost: Direction | undefined, size: (id: str
     return bottom;
   };
 
-  const roots = rootsOf(tree), combos = tree.directions.filter(d => d.kind === 'combo'), dreams = tree.directions.filter(d => d.kind === 'dream');
+  const rank = new Map(order.map((id, i) => [id, i]));
+  const sorted = (row: Direction[]) => row.sort((a, b) => (rank.get(a.id) ?? rank.size) - (rank.get(b.id) ?? rank.size));
+  const original = rootsOf(tree), roots = sorted([...original]);
+  const combos = sorted(tree.directions.filter(d => d.kind === 'combo')), dreams = sorted(tree.directions.filter(d => d.kind === 'dream'));
   /* 旧树里的组合可以接自任何一条，按它们各在哪一列算 */
-  const gapOf = (d: Direction) => Math.min(...d.parents!.map(id => rootIndex(tree, id)));
+  const gapOf = (d: Direction) => Math.min(...d.parents!.map(id => roots.indexOf(original[rootIndex(tree, id)])));
   /* 原点下面留出操作条的位置 */
   const top = h('origin', 'origin') + 128;
   let x = 0, floor = top;
@@ -142,34 +188,45 @@ export function layoutTree(s: Tree, ghost: Direction | undefined, size: (id: str
   const middle = first && last ? (first.x + last.x + LANE) / 2 : LANE / 2;
   boxes.set('origin', { x: middle - ORIGIN_W / 2, y: 0, w: ORIGIN_W });
 
-  /* 往下的每一层对着上一级居中，靠边时收在第一排的宽度里，太多才往右伸 */
-  const right = Math.max(LANE, x - GAP);
-  let y = floor + ROW_GAP;
-  if (all) {
-    /* 全部展开：一层一层往下排。每组对着上一级居中，和左边那组挤了就往右让 */
-    let level = [...roots, ...combos, ...dreams].map(d => d.id);
-    while (level.length) {
-      const next: string[] = [];
-      let edge = 0, bottom = y;
-      for (const id of [...level].sort((a, b) => boxes.get(a)!.x - boxes.get(b)!.x)) {
-        const kids = kidsOf(tree, id).filter(k => !boxes.has(k.id));
-        if (!kids.length) continue;
-        const w = kids.length * (LANE + GAP) - GAP, at = boxes.get(id)!, left = Math.max(edge, at.x + LANE / 2 - w / 2);
-        kids.forEach((k, i) => { bottom = Math.max(bottom, place(k.id, left + i * (LANE + GAP), y)); next.push(k.id); });
-        edge = left + w + GAP;
+  const path = new Set(pathTo(tree, open)), pitch = LANE + GAP;
+  let level = [...roots, ...combos, ...dreams];
+  while (level.length) {
+    const groups = level.flatMap(parent => {
+      if (!all && !path.has(parent.id)) return [];
+      const rows: Direction[][] = [];
+      for (const kid of kidsOf(tree, parent.id)) {
+        if (boxes.has(kid.id)) continue;
+        const last = rows.at(-1);
+        if (!last || last.length >= 3 || last[0].runId !== kid.runId) rows.push([kid]);
+        else last.push(kid);
       }
-      if (!next.length) break;
-      level = next; y = bottom + ROW_GAP;
+      if (!rows.length) return [];
+      const width = Math.max(...rows.map(row => row.length)) * pitch - GAP;
+      const left = boxes.get(parent.id)!.x + (LANE - width) / 2;
+      return [{ rows, width, left }];
+    }).sort((a, b) => a.left + a.width / 2 - b.left - b.width / 2);
+    balance(groups);
+    const start = floor + ROW_GAP;
+    level = [];
+    for (const { left, width, rows } of groups) {
+      let y = start;
+      rows.forEach((row, index) => {
+        const rowX = left + (width + GAP - row.length * pitch) / 2;
+        let bottom = y;
+        sorted(row).forEach((kid, i) => {
+          bottom = Math.max(bottom, place(kid.id, rowX + i * pitch, y));
+          level.push(kid);
+        });
+        // 同一方向多次追问时，后排从左侧接入，前排向下探索从右侧绕出。
+        for (const kid of row) {
+          const box = boxes.get(kid.id)!;
+          if (index) box.into = { x: left - GAP / 2, y: start - ROW_GAP / 2 };
+          if (index < rows.length - 1) box.out = { x: left + width + GAP / 2, y: bottom + ROW_GAP / 2 };
+        }
+        floor = Math.max(floor, bottom);
+        y = bottom + ROW_GAP;
+      });
     }
-    return boxes;
-  }
-  for (const id of pathTo(tree, open)) {
-    const kids = kidsOf(tree, id);
-    if (!kids.length) break;
-    const w = kids.length * (LANE + GAP) - GAP, at = boxes.get(id)!, left = Math.max(0, Math.min(right - w, at.x + LANE / 2 - w / 2));
-    let bottom = y;
-    kids.forEach((k, i) => { bottom = Math.max(bottom, place(k.id, left + i * (LANE + GAP), y)); });
-    y = bottom + ROW_GAP;
   }
   return boxes;
 }

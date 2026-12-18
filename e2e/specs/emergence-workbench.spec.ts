@@ -283,6 +283,39 @@ test('往下拆：每一层都是整卡，横着铺在上一级下面，一排�
   await expect(card('d3a')).toBeAttached();
 });
 
+test('拖动后整理就近对齐，保留同级顺序和缩放，重开仍按这个顺序显示', async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 960 });
+  await installEmergenceFixture(page);
+  await page.goto('/emergence?tree=t-deep&node=d1b');
+  const card = (id: string) => page.locator(`.react-flow__node[data-id="${id}"]`);
+  const read = async () => Promise.all(['a', 'd1a', 'd1b', 'd1c'].map(async n => (await card(n).boundingBox())!));
+  await expect(card('d1b')).toBeInViewport();
+  await page.waitForTimeout(650);
+  const [, left, middle] = await read();
+  const y = middle.y + middle.height / 2;
+  await page.mouse.move(middle.x + middle.width / 2, y);
+  await page.mouse.down();
+  await page.mouse.move(left.x + left.width / 2 - 38, y + 29, { steps: 15 });
+  await page.mouse.up();
+  await expect.poll(async () => (await read())[2].x).toBeLessThan(left.x);
+  await page.getByTestId('tidy').click();
+  await page.waitForTimeout(550);
+  const [parent, a, b, c] = await read();
+  expect.soft(b.x, '第二张已拖到最左').toBeLessThan(a.x);
+  expect.soft(a.x).toBeLessThan(c.x);
+  expect.soft(b.width, '整理不缩成整棵树').toBeCloseTo(middle.width, 0);
+  expect.soft((b.x + c.x) / 2, '三张卡对准上级').toBeCloseTo(parent.x, 0);
+  expect.soft(a.x - b.x).toBeCloseTo(c.x - a.x, 0);
+  await expect(card('d1b')).toBeInViewport();
+  await page.getByTestId('tidy').click();
+  await page.waitForTimeout(500);
+  expect(await read()).toEqual([parent, a, b, c]);
+  await page.reload();
+  await expect(card('d1b')).toBeInViewport();
+  const [, first, second] = await read();
+  expect(second.x).toBeLessThan(first.x);
+});
+
 const threeSources = async (page: Page) => {
   await page.getByTestId('add-material').click();
   await page.getByRole('menuitem', { name: '选知识库' }).click();
