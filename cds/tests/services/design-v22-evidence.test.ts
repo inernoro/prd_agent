@@ -1139,7 +1139,7 @@ describe('V37 锁题后的程序取证', () => {
     {
       id: 'V-03', defect: '按钮文字裁切', styles: 'button span { width: 45px; overflow: hidden }'
         + 'body::after { content: ""; position: fixed; top: 0; right: 0; width: 16px; height: 16px; background: #f00 }',
-      markup: '<main data-ready="scene"><button style="width:180px"><span style="display:block;white-space:nowrap">Publish this sample</span></button></main>',
+      markup: '<main data-ready="scene"><button style="width:180px;vertical-align:top;font:14px/20px Arial,sans-serif"><span style="display:block;white-space:nowrap">Publish this sample</span></button></main>',
     },
   ] as const)('仅约 0.1% 像素差但实测$defect 时直接拒绝', async ({ id, markup, styles }) => {
     const { reference, capture } = browserScene(() => styles, markup);
