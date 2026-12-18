@@ -22,12 +22,86 @@
 .dw-card-grid .dw-card-meta { justify-content: space-between; width: 100%; flex-wrap: nowrap; white-space: nowrap; }
 .dw-card-provenance { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; min-width: 0; }
 .dw-card-grid .dw-card-provenance { display: none; }
-.dw-folder { padding: 0; text-align: start; overflow: hidden; }
-.dw-folder-art { position: relative; display: grid; gap: 5px; grid-template-columns: minmax(0, 1fr); aspect-ratio: 2;
-  padding: 8px; align-items: stretch; background: var(--dw-sunken); }
-.dw-folder-art > span { overflow: hidden; border-radius: 4px; min-height: 0; background: var(--dw-pane); }
-.dw-folder-title, .dw-folder-meta { display: flex; min-width: 0; flex-wrap: wrap; align-items: center; gap: 5px; padding: 0 10px 7px; }
-.dw-folder-title { padding-top: 7px; }
+/* 文件夹前片仅叠住缩略图下缘，数量与处理状态始终可读。 */
+.dw-folder.dw-surface {
+  --folder-hue: var(--dw-ok);
+  --folder-back: color-mix(in srgb, var(--folder-hue) 42%, var(--dw-pane));
+  --folder-glass: color-mix(in srgb, var(--folder-hue) 16%, var(--dw-pane));
+  --folder-shadow: color-mix(in srgb, var(--dw-ink) 14%, transparent);
+  --folder-lift: 0px;
+  border: 0;
+  padding: 8px 4px 0;
+  background: transparent;
+  text-align: start;
+  color: var(--dw-ink);
+}
+.dw-folder[data-tone="sand"] { --folder-hue: var(--dw-warn); }
+.dw-folder[data-tone="slate"] { --folder-hue: hsl(var(--info)); }
+.dw-folder-art {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  gap: 4px;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  aspect-ratio: 1.58;
+  padding: 9% 6% 25px;
+}
+.dw-folder-art::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  border-radius: 12px 25px 8px 8px;
+  background: linear-gradient(125deg, var(--dw-pane) -38%, transparent 50%), var(--folder-back);
+  clip-path: polygon(0 0, 31% 0, 33% 1%, 38% 7%, 40% 8%, 100% 8%, 100% 100%, 0 100%);
+}
+.dw-folder-art > span {
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border-radius: 7px;
+  background: var(--dw-pane);
+  box-shadow: 0 1px 5px var(--folder-shadow);
+  transform: translateY(var(--folder-lift));
+}
+.dw-folder-art[data-count="1"] > span {
+  box-shadow: 0 1px 6px var(--folder-shadow), -4px -3px 0 var(--folder-glass), 3px -5px 0 var(--dw-pane);
+}
+.dw-folder-title {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 7%;
+  min-height: 48px;
+  margin-top: -34px;
+  border-radius: 10px;
+  background: linear-gradient(color-mix(in srgb, var(--folder-glass) 80%, transparent), var(--folder-glass));
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  box-shadow: inset 0 1px 1px var(--dw-pane), inset 0 -1px 2px var(--folder-shadow), 0 4px 9px -3px var(--folder-shadow);
+}
+.dw-folder-title::before {
+  content: '';
+  position: absolute;
+  inset: -5px 1% auto auto;
+  width: 38%;
+  height: 6px;
+  border-radius: 9px 9px 0 0;
+  background: color-mix(in srgb, var(--folder-glass) 78%, transparent);
+  transform: skewX(-24deg);
+}
+.dw-folder-title strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dw-folder .dw-folder-title small { flex: none; color: inherit; }
+.dw-folder-meta { display: flex; flex-wrap: wrap; gap: 2px 8px; padding: 8px 4px 0; }
+@media (prefers-reduced-motion: no-preference) {
+  :root:not(.cds-reduced-motion) .dw-folder-art > span { transition: transform .26s cubic-bezier(.2, .85, .25, 1); }
+  :root:not(.cds-reduced-motion) .dw-folder:is(:focus-visible, :active) { --folder-lift: -7px; }
+  @media (hover: hover) {
+    :root:not(.cds-reduced-motion) .dw-folder:hover { --folder-lift: -7px; }
+  }
+}
 .dw-library-bar h1 { margin: 0; }
 .dw-thumb { aspect-ratio: 16 / 10; }
 .dw-list .dw-thumb { width: 148px; min-height: 58px; aspect-ratio: auto; border: 0; flex: none; }
