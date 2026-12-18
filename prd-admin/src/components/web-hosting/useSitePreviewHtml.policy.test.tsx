@@ -53,6 +53,23 @@ it('相同 URL 的站点类型变化不会复用旧正文，迟到响应不能�
   expect(observed).toMatchObject({ srcDoc: null, error: null, loading: false, settled: true });
 });
 
+it('仅慢片提示会自动打开，用户点播后不重复提示，切片时重置', async () => {
+  vi.useFakeTimers();
+  try {
+    const render = (id: string) => <PublishedPreviewFrame film={{ ...site, id, title: '月报' }} frameKey="film" pending />;
+    await act(async () => root.render(render('first')));
+    expect(host.textContent).not.toContain('自动打开');
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    expect(host.textContent).toContain('就绪后自动打开');
+    await act(async () => host.querySelector('button')!.click());
+    expect(host.textContent).toContain('准备好后播放');
+    expect(host.textContent).not.toContain('自动打开');
+    await act(async () => root.render(render('second')));
+    expect(host.textContent).not.toContain('自动打开');
+    expect(host.textContent).not.toContain('准备好后播放');
+  } finally { vi.useRealTimers(); }
+});
+
 it('影片在正文返回前显示封面，主动点播可以取消，实际就绪才撤掉封面', async () => {
   const film = { ...site, title: '月报', coverImageUrl: '/poster.webp' };
   const render = (pending: boolean) => <PublishedPreviewFrame film={film} frameKey="film" pending={pending}
@@ -70,6 +87,48 @@ it('影片在正文返回前显示封面，主动点播可以取消，实际就�
   expect(host.querySelector('[data-film-start]')).not.toBeNull();
   await act(async () => { frame.dispatchEvent(new Event('load')); });
   expect(host.querySelector('[data-film-start]')).toBeNull();
+});
+
+it.each(['封面', '弹窗保留焦点', '点击工具栏', '就绪后点击工具栏', '讨论', '转去讨论', '关闭影片'])('提前点播后空格只跟随当前操作，不抢讨论焦点（%s）', async area => {
+  const comment = document.createElement('textarea');
+  document.body.append(host, comment);
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    const film = { ...site, title: '月报' };
+    const player = { focus: vi.fn(), postMessage: vi.fn() };
+    const connect = (frame: HTMLIFrameElement | null) => {
+      if (frame) Object.defineProperty(frame, 'contentWindow', { configurable: true, value: { frames: [player] } });
+    };
+    const render = (pending: boolean) => <PublishedPreviewFrame film={film} frameKey="film" ref={connect} pending={pending}
+      srcDoc={pending ? undefined : '<iframe title="影片"></iframe>'} />;
+    await act(async () => root.render(render(true)));
+    const start = host.querySelector('button')!;
+    if (area === '弹窗保留焦点') {
+      // 模拟点击按钮不会自动聚焦的浏览器，点播前由弹窗持有焦点。
+      host.tabIndex = -1;
+      host.focus();
+      expect(document.activeElement).toBe(host);
+    } else start.focus();
+    await act(async () => start.click());
+    // 模拟鼠标点工具栏没有改变 activeElement，稍后播放器也不应抢回键盘。
+    const pointOutside = () => comment.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    if (area === '点击工具栏') pointOutside();
+    if (area === '讨论') comment.focus();
+    await act(async () => root.render(render(false)));
+    const frame = host.querySelector('iframe')!;
+    if (!player.postMessage.mock.calls.length) await act(async () => { frame.dispatchEvent(new Event('load')); });
+    expect(player.postMessage).toHaveBeenCalledWith({ type: 'map-film-play' }, '*');
+    expect(player.focus).toHaveBeenCalledTimes(area === '讨论' || area === '点击工具栏' ? 0 : 1);
+    player.focus.mockClear();
+    // 模拟浏览器的跨进程切换让键盘暂时落到外层 iframe。
+    if (area !== '讨论') frame.focus();
+    if (area === '就绪后点击工具栏') pointOutside();
+    if (area === '转去讨论') comment.focus();
+    if (area === '关闭影片') await act(async () => root.render(null));
+    await act(async () => { vi.advanceTimersByTime(500); });
+    expect(player.focus).toHaveBeenCalledTimes(area === '封面' || area === '弹窗保留焦点' ? 1 : 0);
+    if (area.endsWith('讨论')) expect(document.activeElement).toBe(comment);
+  } finally { vi.useRealTimers(); host.remove(); comment.remove(); }
 });
 
 it('封面失效显示片名，点播意图只属于当前影片，切换或取消不会误播', async () => {
@@ -98,6 +157,21 @@ it('影片重开重新取当前版本，释放长片并允许修复后重试', a
   await act(async () => root.render(<Probe value={film} />));
   expect(getSiteContent).toHaveBeenCalledTimes(2);
   expect(observed.srcDoc).toContain('新配音');
+});
+
+it('托管影片持续准备超过 65 秒仍接收迟到的就绪结果，不要求重开', async () => {
+  vi.useFakeTimers();
+  try {
+    let finish!: (response: Awaited<ReturnType<typeof getSiteContent>>) => void;
+    vi.mocked(getSiteContent).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    await act(async () => root.render(<Probe value={{ ...site, isCodeVideo: true }} />));
+    const signal = vi.mocked(getSiteContent).mock.calls.at(-1)![1]!.signal;
+    await act(async () => { await vi.advanceTimersByTimeAsync(75_000); });
+    expect(signal?.aborted).toBe(false);
+    await act(async () => finish(ok(content('<html><head></head><body>影片就绪</body></html>'))));
+    expect(observed.srcDoc).toContain('影片就绪');
+    expect(observed.error).toBeNull();
+  } finally { vi.useRealTimers(); }
 });
 
 it('关闭最后一个影片窗口才取消传输，立即重开不等待旧请求也不被迟到结果覆盖', async () => {
