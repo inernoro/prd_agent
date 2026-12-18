@@ -4138,6 +4138,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     const project = (this.state.projects || []).find((p) => p.id === projectId);
     const entry = project?.agentKeys?.find((k) => k.id === keyId);
     if (!entry) return;
+    const previousExpiry = entry.expiresAt;
     entry.lastUsedAt = new Date().toISOString();
     // 「用即续」必须在这里兑现：只更新 lastUsedAt 而不推 expiresAt，一直在干活的
     // Agent 也会在第 30 天被锁在门外，而文档与界面都写着用一次就续期。
@@ -4150,7 +4151,9 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       if (next) entry.expiresAt = next;
     }
     // Save is best-effort — a failed save here shouldn't block the request.
-    try { this.save([{ kind: 'projects', id: projectId }]); } catch { /* ignore */ }
+    try {
+      this.save([{ kind: 'projects', id: projectId, ...(previousExpiry === entry.expiresAt ? { projectKeyUsed: keyId } : {}) }]);
+    } catch { /* ignore */ }
   }
 
   // ── 授权申请(Access Request)— 顶层队列,平行于 pendingImports ──

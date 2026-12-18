@@ -279,6 +279,8 @@ jobs:
 
       - name: Task health recovery diagnostic
         if: matrix.part == 1
+        env:
+          CDS_TASK_HEALTH_EVIDENCE: ${{ runner.temp }}/cds-task-health-recovery
         run: pnpm run smoke:task-health-recovery
 
       - name: Preserve task health recovery evidence
@@ -286,7 +288,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: task-health-recovery-evidence
-          path: work/task-health-recovery/
+          path: ${{ runner.temp }}/cds-task-health-recovery/
           if-no-files-found: ignore
 
       # 上手向导的窄屏可达性只有真浏览器量得出来：源码守卫能证明主按钮写在
@@ -311,7 +313,7 @@ jobs:
       - name: Project and branch search and card navigation (offline)
         if: matrix.part == 3
         env:
-          CDS_CARD_EVIDENCE: ${{ github.workspace }}/work/card-navigation
+          CDS_CARD_EVIDENCE: ${{ runner.temp }}/cds-card-navigation
         run: |
           pnpm --dir web typecheck
           pnpm --dir web build
@@ -323,11 +325,13 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: cds-card-navigation
-          path: work/card-navigation/
+          path: ${{ runner.temp }}/cds-card-navigation/
           if-no-files-found: ignore
 
       - name: Build and browse the standalone UI demo
         if: matrix.part == 3 && github.event_name == 'workflow_dispatch'
+        env:
+          CDS_TOUR_EVIDENCE: ${{ runner.temp }}/cds-console-tour
         run: node scripts/console-tour.mjs
 
       - name: Preserve the offline demo and screenshots
@@ -335,13 +339,13 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: cds-console-tour
-          path: work/console-tour/
+          path: ${{ runner.temp }}/cds-console-tour/
           if-no-files-found: warn
 
       - name: Report reading and small-data layout regression
         if: matrix.part == 2
         env:
-          CDS_REPORTS_EVIDENCE: ${{ github.workspace }}/work/reports-workflow
+          CDS_REPORTS_EVIDENCE: ${{ runner.temp }}/cds-reports-workflow
         run: pnpm run smoke:reports-workflow
 
       - name: Preserve report reading evidence
@@ -349,7 +353,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: reports-workflow-evidence
-          path: work/reports-workflow/
+          path: ${{ runner.temp }}/cds-reports-workflow/
           if-no-files-found: ignore
 
       - name: Select and dropdown boundary smoke (offline)

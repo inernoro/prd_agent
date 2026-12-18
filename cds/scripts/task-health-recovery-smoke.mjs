@@ -1,5 +1,6 @@
 /** 确定性前端诊断，不能替代同提交预览或真实外部依赖验收。 */
 import assert from 'node:assert/strict';
+import { tmpdir } from 'node:os';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, execFileSync } from 'node:child_process';
@@ -8,7 +9,9 @@ import { chromium } from 'playwright';
 import { resolveFixture, isEventStream } from './fixtures/mobile-layout-fixtures.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const evidence = path.resolve(process.env.CDS_TASK_HEALTH_EVIDENCE || path.join(root, '../work/task-health-recovery'));
+const evidence = process.env.CDS_TASK_HEALTH_EVIDENCE
+  ? path.resolve(process.env.CDS_TASK_HEALTH_EVIDENCE)
+  : fs.mkdtempSync(path.join(tmpdir(), 'cds-task-health-recovery-'));
 fs.mkdirSync(evidence, { recursive: true });
 const port = Number(process.env.CDS_TASK_HEALTH_PORT || 18937), base = `http://127.0.0.1:${port}`;
 const vcs = args => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
