@@ -1,3 +1,4 @@
+import { SurfaceCard } from '@/components/layout/SurfaceCard';
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import {
   Activity,
@@ -73,7 +74,8 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
+import { useCardGroupOrigin, useSurfaceNavigate as useNavigate } from '@/components/layout/RouteMotion';
 import { CdsGem } from '@/components/brand/CdsGem';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { apiRequest } from '@/lib/api';
@@ -5198,6 +5200,7 @@ export function FrameworkFullscreenCanvas({
   const navigate = useNavigate();
   const projectId = params.get('project') || workspace?.projectId || 'prd-agent';
   const fwId = params.get('framework') || workspace?.frameworks[0]?.id || 'FW-CDS-UI';
+  const canvasOrigin = useCardGroupOrigin(`framework:${fwId}:`);
 
   const catalog = useMemo(() => {
     const map = new Map<string, { id: string; label: string; framework?: Framework }>();
@@ -5335,6 +5338,7 @@ export function FrameworkFullscreenCanvas({
   };
 
   const exitCanvas = () => {
+    if (canvasOrigin) { navigate(canvasOrigin); return; }
     if (workspace && !currentFw) {
       navigate(`/design?project=${encodeURIComponent(projectId)}&view=frameworks`);
       return;
@@ -5801,7 +5805,7 @@ export function DesignFrameworkHub({
             const boardTotal = 5 + (prof.customBoards?.length ?? 0);
 
             return (
-              <article
+              <SurfaceCard surfaceId={`framework:${fw.id}:catalog`}
                 key={fw.id}
                 className="fw2-fw-card dw-framework-card"
                 data-framework={fw.id}
@@ -5857,7 +5861,7 @@ export function DesignFrameworkHub({
                     全屏 {boardTotal} 画板
                   </button>
                 </div>
-              </article>
+              </SurfaceCard>
             );
           })}
         </div>
