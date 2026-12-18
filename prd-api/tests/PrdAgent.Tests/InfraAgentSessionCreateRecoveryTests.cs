@@ -8,6 +8,22 @@ namespace PrdAgent.Tests;
 public sealed class InfraAgentSessionCreateRecoveryTests
 {
     [Fact]
+    public void WorkspaceAuditCorrelatesCreateAndLookupWithoutLoggingUntrustedRequestText()
+    {
+        var session = new InfraAgentSession();
+        var message = Guid.NewGuid().ToString("N");
+        var reservation = $"start_{Guid.NewGuid():N}";
+        var create = new CdsWorkspaceAudit.Call(session, "create", ClientId: reservation);
+        Assert.Equal(reservation, create.AuditClientId);
+        Assert.Equal(reservation, (create with { Operation = "lookup", Attempt = 2 }).AuditClientId);
+        Assert.Equal(message, (create with { Operation = "message", ClientId = message }).AuditClientId);
+        Assert.Null((create with { Operation = "message" }).AuditClientId);
+        foreach (var invalid in new[] { null, "start_private", reservation[..^1], reservation + "\n",
+                     reservation + " private", reservation[..^1] + "z", "other_" + message })
+            Assert.Null((create with { ClientId = invalid }).AuditClientId);
+    }
+
+    [Fact]
     public async Task ConfirmedIdentityGetsANewBoundedWriteBudgetEvenIfLookupUsedItsDeadline()
     {
         using var response = new HttpResponseMessage(System.Net.HttpStatusCode.Accepted);

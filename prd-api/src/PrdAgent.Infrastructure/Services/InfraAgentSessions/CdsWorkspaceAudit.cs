@@ -14,7 +14,14 @@ namespace PrdAgent.Infrastructure.Services.InfraAgentSessions;
 /// </summary>
 internal sealed class CdsWorkspaceAudit
 {
-    internal sealed record Call(InfraAgentSession Session, string Operation, int Attempt = 1, string? ClientId = null);
+    internal sealed record Call(InfraAgentSession Session, string Operation, int Attempt = 1, string? ClientId = null)
+    {
+        // Creation and its readback share the server-generated reservation. Never log arbitrary request text.
+        internal string? AuditClientId =>
+            Operation is "create" or "lookup" && ClientId is not null && Regex.IsMatch(ClientId, @"\Astart_[a-f0-9]{32}\z")
+                ? ClientId
+                : Guid.TryParse(ClientId, out var id) ? id.ToString("N") : null;
+    }
     private static readonly HttpRequestOptionsKey<CdsWorkspaceAudit> Key = new("map.cds.workspace-audit");
     private static readonly string? Build = BuildIdentity.ParseBakedCommit(
         typeof(CdsWorkspaceAudit).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion);
@@ -42,7 +49,7 @@ internal sealed class CdsWorkspaceAudit
             RequestBody = JsonSerializer.Serialize(new
             {
                 call.Operation, call.Attempt, readAttempt, project = session.CdsProjectId,
-                clientId = Guid.TryParse(call.ClientId, out var id) ? id.ToString("N") : null,
+                clientId = call.AuditClientId,
                 deployment = DeploymentScope.Current, build = Build, instance = Environment.MachineName,
                 timeout = call.Operation switch { "message" => "15s-per-turn", "create" => "15s-recovery",
                     "stop" or "readback" => "30s", _ => "remaining-recovery-budget" },
