@@ -68,7 +68,7 @@ import { useEdgeToEdgeMain } from '@/hooks/useEdgeToEdgeMain';
 import { TipsEntryButton } from '@/components/daily-tips/TipsEntryButton';
 import { useHistoryBackedView } from '@/hooks/useHistoryBackedView';
 import { MobileBottomSheet } from '@/components/mobile/MobileBottomSheet';
-import { AppIcon } from '@/components/mobile/AppIcon';
+import { FolderArtwork } from '@/components/design/FolderArtwork';
 import { Button } from '@/components/design/Button';
 import { MapSpinner, MapSectionLoader } from '@/components/ui/VideoLoader';
 import { TeamScopeBar, type TeamScope } from '@/components/team/TeamScopeBar';
@@ -4752,8 +4752,6 @@ export function DocumentStorePage() {
                 && (s as DocumentStoreWithPreview).ownerId === currentUserId;
               const ownerName = isInteraction ? (s as InteractionStoreCard).ownerName : undefined;
               const isOwnInteraction = isInteraction && (s as InteractionStoreCard).isOwner;
-              // 按库 id 稳定取一个色相，图标样子和手机上的应用图标同一套
-              const iconHue = [152, 222, 34, 340, 262, 186][Math.abs([...s.id].reduce((a, c) => (a * 31 + c.charCodeAt(0)) | 0, 0)) % 6];
               const category = s.tags?.[0];
               const CatIcon = iconForStore(s as DocumentStoreWithPreview);
               const isPinned = pinnedIds.has(s.id);
@@ -4815,7 +4813,7 @@ export function DocumentStorePage() {
                     }}>
                     <div className="flex items-start gap-2.5">
                       {/* 类别图标：按模板/标签反映知识库类别（验收→清单、周报→报纸、教程→学士帽…） */}
-                      <AppIcon Icon={CatIcon} hue={iconHue} size={36} inCard />
+                      <FolderArtwork Icon={CatIcon} identity={s.id} />
                       <div className="min-w-0 flex-1">
                         <h3 className="m-0 min-w-0 truncate text-[14px] font-semibold" style={{ color: 'var(--text-primary)' }}>
                           {s.name}

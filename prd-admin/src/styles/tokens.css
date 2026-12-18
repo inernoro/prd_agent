@@ -408,6 +408,8 @@
   /* 手机应用图标：底和图形明度各一档，所有图标共用 */
   --app-icon-bg: #2B2B31;
   --app-icon-ink: 68%;
+  --folder-slate: #526580;
+  --folder-sage-ink: #183c30;
   --mobile-fab-from: #C8623A;
   --mobile-fab-to: #E8A87C;
   --mobile-fab-text: #241915;
@@ -1261,6 +1263,8 @@
   --mobile-tab-center-icon: var(--text-primary);
   --app-icon-bg: #FFFFFE;
   --app-icon-ink: 40%;
+  --folder-slate: #252d3e;
+  --folder-sage-ink: #112c23;
   --mobile-fab-from: #587A5E;
   --mobile-fab-to: #3F5D45;
   --mobile-fab-text: #FEFDFD;
