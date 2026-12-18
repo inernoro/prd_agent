@@ -154,10 +154,15 @@ internal static class InformationDeliveryMediaRenderer
     private static async Task<string> LaunchAsync(
         string folder, string executable, IReadOnlyList<string> args, CancellationToken ct)
     {
+        if (executable is not ("ffmpeg" or "ffprobe"))
+            throw new InvalidOperationException("不支持的本地媒体工具");
         using var process = new Process {
             StartInfo = new ProcessStartInfo(executable) { WorkingDirectory = folder, UseShellExecute = false,
                 RedirectStandardError = true, RedirectStandardOutput = true },
         };
+        // The worker needs only local files and executables, never the application's credentials.
+        process.StartInfo.Environment.Clear();
+        process.StartInfo.Environment["PATH"] = Environment.GetEnvironmentVariable("PATH");
         foreach (var arg in args) process.StartInfo.ArgumentList.Add(arg);
         process.Start();
         var output = process.StandardOutput.ReadToEndAsync(ct);

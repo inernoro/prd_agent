@@ -366,6 +366,13 @@
       },
       "purpose": "既有附件/供应商已生成文件/字体下载或对象存储；不提交模型生成请求"
     },
+    "prd-api/src/PrdAgent.Api/Services/InformationDeliveryMediaRenderer.cs": {
+      "calls": {
+        "new:Process:a777074b2df32fd081832a60": 1,
+        "new:ProcessStartInfo:b3459d6b6e5fc76d51c0c7fc": 1
+      },
+      "purpose": "仅对当前用户已校验的课程配音执行本地 ffprobe 时长探测和 ffmpeg 合成。固定工具名，清空继承凭据，参数走 ArgumentList，输入限临时目录和 file、pipe 协议。配音请求由既有语音服务经统一网关授权执行。"
+    },
     "prd-api/src/PrdAgent.Api/Services/ModelLeaderboard/ArenaLeaderboardFetcher.cs": {
       "calls": {
         "call:GetAsync:b6d42cb4f9fee6fb793eb2bb": 1,

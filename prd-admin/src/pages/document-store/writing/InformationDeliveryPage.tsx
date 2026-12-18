@@ -531,6 +531,11 @@ function DeliveryExecution({ runId, storeId }: { runId: string; storeId: string 
 function PrepareDeliveryMedia({ storeId, runId, resultHash, onReady }: {
   storeId: string; runId: string; resultHash: string; onReady: (media: InformationDeliveryMedia[]) => void;
 }) {
+  const voiceKey = `map-delivery-profile:${runId}:${resultHash}`;
+  const [profileId, setProfileId] = useState(() => {
+    try { return sessionStorage.getItem(voiceKey) ?? ''; } catch { return ''; }
+  });
+  const [alternatives, setAlternatives] = useState<{ id: string; name: string }[]>([]);
   const [attempt, setAttempt] = useState(0);
   const [phase, setPhase] = useState('正在读取讲解脚本');
   const [error, setError] = useState('');
@@ -544,12 +549,26 @@ function PrepareDeliveryMedia({ storeId, runId, resultHash, onReady }: {
         if (!course || !course.chapters.length) throw new Error('无法读取已确认的讲解脚本');
         const capabilities = await getSpeechCapabilities();
         if (!active) return;
-        const profile = capabilities.success && capabilities.data.profiles.find(item =>
-          item.isDefault && item.available && item.formats.includes('mp3'));
-        if (!profile) throw new Error('当前没有可用的语音配置，请恢复语音能力后重试');
-        const parts = course.chapters.map(chapter => deliveryNarrationParts(chapter.narration,
-          Math.min(profile.maxTextChars, profile.dailyCharacterQuota)));
-        if (parts.flat().length > 240) throw new Error('讲稿超过单次合成上限，请先拆分课程');
+        if (!capabilities.success) throw new Error('暂时无法检查可用语音配置，请重试');
+        const options = capabilities.data.profiles.filter(item => item.available && item.formats.includes('mp3'));
+        const profile = options.find(item => profileId ? item.id === profileId : item.isDefault);
+        const plan = (item: typeof options[number]) => {
+          try {
+            const parts = course.chapters.map(chapter => deliveryNarrationParts(chapter.narration, item.maxTextChars));
+            if (parts.flat().length <= 240 && parts.flat().reduce((n, text) => n + Array.from(text).length, 0) <= item.dailyCharacterQuota)
+              return parts;
+          } catch { /* This profile cannot represent the complete narration. */ }
+          return null;
+        };
+        const parts = profile && plan(profile);
+        if (!profile || !parts) {
+          const candidates = options.filter(item => item.id !== profile?.id && plan(item));
+          setAlternatives(candidates.map(({ id, name }) => ({ id, name })));
+          throw new Error(candidates.length
+            ? '当前语音配置无法合成完整讲稿。请确认改用以下配置后再配音。'
+            : '当前没有能合成完整讲稿的语音配置。请恢复语音能力或提高单次字数和每日额度后重试，成品已保留。');
+        }
+        setAlternatives([]);
         const ids: string[] = [];
         for (const [index, chapter] of course.chapters.entries()) {
           for (const [part, text] of parts[index].entries()) {
@@ -597,9 +616,17 @@ function PrepareDeliveryMedia({ storeId, runId, resultHash, onReady }: {
     };
     void prepare();
     return () => { active = false; };
-  }, [attempt, onReady, resultHash, runId, storeId]);
-  return <div className="mt-4 rounded-lg border border-token-subtle p-3 text-sm">
-    {error ? <><p role="alert">{error}</p><Button variant="secondary" onClick={() => { setError(''); setAttempt((value) => value + 1); }}>继续查看讲解进度</Button></>
+  }, [attempt, onReady, resultHash, runId, storeId, profileId]);
+  return <div className="mt-4 rounded-lg bg-token-nested p-3 text-sm">
+    {error ? <div className="grid gap-2">
+      <p role="alert">{error}</p>
+      {alternatives.map(item => <Button key={item.id} variant="secondary" onClick={() => {
+        try { sessionStorage.setItem(voiceKey, item.id); } catch { /* Memory still preserves this choice. */ }
+        setError('');
+        setProfileId(item.id);
+      }}>用「{item.name}」配音</Button>)}
+      <Button variant="secondary" onClick={() => { setError(''); setAttempt((value) => value + 1); }}>继续查看讲解进度</Button>
+    </div>
       : <p role="status">{phase}</p>}
   </div>;
 }

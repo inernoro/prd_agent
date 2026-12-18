@@ -1115,7 +1115,7 @@ public sealed partial class DesignArtifactsController : ControllerBase
         string runId, [FromBody] InformationDeliveryCorrectionRequest request, CancellationToken ct)
     {
         var text = (request.Text ?? string.Empty).Trim();
-        if (text.Length is 0 or > 1000 || request.Revision is < 0 or > 8
+        if (text.Length is 0 or > 1000 || request.Revision is < 0 or int.MaxValue
             || !Guid.TryParseExact(request.Id, "D", out var id) || id == Guid.Empty)
             return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, "纠正内容、编号或版本无效"));
         var user = this.GetRequiredUserId();
@@ -1138,8 +1138,11 @@ public sealed partial class DesignArtifactsController : ControllerBase
                 : Conflict(ApiResponse<object>.Fail("DELIVERY_CORRECTION_CONFLICT", "该消息编号已用于另一条纠正"));
         if (current.DeliveryCorrectionsClosedAt != null || current.Status is not (RunStatuses.Queued or RunStatuses.Running))
             return Conflict(ApiResponse<object>.Fail("DELIVERY_CORRECTION_CLOSED", "这轮已停止接收纠正，请查看当前结果"));
-        if (current.DeliveryCorrectionRevision != request.Revision || request.Revision == 8)
-            return Conflict(ApiResponse<object>.Fail("DELIVERY_CORRECTION_CONFLICT", "已收到其他纠正或达到本轮上限，请刷新任务"));
+        if (current.DeliveryCorrectionRevision != request.Revision)
+            return Conflict(ApiResponse<object>.Fail("DELIVERY_CORRECTION_CONFLICT", "已收到其他纠正，请核对后重试"));
+        // Eight outstanding messages per batch. A verified checkpoint releases capacity without losing the audit trail.
+        if (current.DeliveryCorrectionRevision - current.DeliveryAppliedRevision >= 8)
+            return Conflict(ApiResponse<object>.Fail("DELIVERY_CORRECTION_PENDING", "已有 8 条纠正等待应用，草稿更新后可以继续补答"));
 
         var correction = new InformationDeliveryCorrection(id.ToString("D"), request.Revision + 1, text, DateTime.UtcNow);
         var revision = filters.Eq(item => item.DeliveryCorrectionRevision, request.Revision);

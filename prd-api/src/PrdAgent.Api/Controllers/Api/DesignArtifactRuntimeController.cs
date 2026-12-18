@@ -141,7 +141,7 @@ public sealed class DesignArtifactRuntimeController : ControllerBase
             using var request = JsonDocument.Parse(await ReadBoundedBodyAsync(Request, 2048, ct));
             if (request.RootElement.ValueKind != JsonValueKind.Object
                 || !request.RootElement.TryGetProperty("appliedRevision", out var revisionValue)
-                || !revisionValue.TryGetInt32(out var revision) || revision is < 0 or > 8)
+                || !revisionValue.TryGetInt32(out var revision) || revision < 0)
                 return BadRequest(new { error = "delivery_corrections_invalid" });
             var close = request.RootElement.TryGetProperty("close", out var closeValue) && closeValue.ValueKind == JsonValueKind.True;
             var now = DateTime.UtcNow;
@@ -154,7 +154,7 @@ public sealed class DesignArtifactRuntimeController : ControllerBase
             if (revision > current.DeliveryCorrectionRevision)
                 return Conflict(new { error = "delivery_corrections_revision_conflict" });
             var messages = (current.DeliveryCorrections ?? new List<InformationDeliveryCorrection>())
-                .Where(item => item.Revision > revision).OrderBy(item => item.Revision).Select(item => new { item.Id, item.Revision, item.Text }).ToList();
+                .Where(item => item.Revision > revision).OrderBy(item => item.Revision).Take(8).Select(item => new { item.Id, item.Revision, item.Text }).ToList();
             if (current.DeliveryCorrectionsClosedAt != null)
                 return Ok(new { closed = revision == current.DeliveryAppliedRevision, messages });
 
