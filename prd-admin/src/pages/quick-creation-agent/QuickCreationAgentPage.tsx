@@ -1095,7 +1095,7 @@ export function QuickCreationAgentPage() {
       previewNote = [run.kind === 'video' && run.durationSec ? formatClock(run.durationSec) : null,
         run.kind === 'video' && run.voice ? `配音 ${run.voice}` : null, `风格 ${runTemplate.name}`].filter(Boolean).join(' · ');
       nextHint = run.status === 'trial-ready' ? ''
-        : run.kind === 'video' && run.bundleUrl ? (run.videoHome ? '已发布到作品广场。' : '在左边发布到作品广场，可以选择谁能预览。')
+        : run.kind === 'video' && run.bundleUrl ? (run.videoHome ? '已发布到作品广场。' : '')
           : run.publish.status === 'done' ? '已发布，网页托管里能找到它；改了稿件可以用同一份资料再做一个。' : '满意的话在左边发布到网页托管；发布只上传，不会重新生成。';
       body = run.kind === 'video' ? run.bundleUrl ? <BrowserFilmPlayer run={run} /> : <VideoPlayer run={run} template={runTemplate} /> : <WebPreview run={run} template={runTemplate} />;
     } else {
