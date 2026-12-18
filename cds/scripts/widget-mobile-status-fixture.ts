@@ -375,6 +375,7 @@ try {
       document.addEventListener('cds:account-link-confirm', event => {
         window.completeBinding = (event as CustomEvent).detail.complete;
         document.body.dataset.bindingConfirmed = 'yes';
+        document.body.dataset.saveCount = String(Number(document.body.dataset.saveCount || 0) + 1);
       });
       document.dispatchEvent(new CustomEvent('cds:account-link-state', {
         detail: { state: 'ready', account: 'local-editor' },
@@ -468,6 +469,15 @@ try {
     assert.equal(await feedback.isVisible(), false);
     await page.keyboard.press('Escape');
     assert.equal(await consent.isVisible(), true);
+    await page.evaluate(() => {
+      for (const state of ['ready', 'linked', 'confirm']) {
+        document.dispatchEvent(new CustomEvent('cds:account-link-state', {
+          detail: { state, account: 'local-editor', cdsAccount: 'cds-reviewer' },
+        }));
+      }
+    });
+    await consent.getByRole('button', { name: '正在保存…', disabled: true }).waitFor({ timeout: 2000 });
+    assert.equal(await page.locator('body').getAttribute('data-save-count'), '1');
     await page.evaluate(() => window.completeBinding!({ saved: true }));
     await consent.waitFor({ state: 'hidden' });
     await page.evaluate(() => document.dispatchEvent(new CustomEvent('cds:account-link-state', {

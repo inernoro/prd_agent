@@ -7,6 +7,11 @@ import { useAuthStore } from '@/stores/authStore';
 
 type LinkState = 'ready' | 'reauth' | 'linked' | 'busy' | 'confirm' | 'hidden' | 'ineligible';
 type CompleteSave = (result: { saved: boolean | null }) => void;
+type Decision = {
+  epoch: number;
+  response: Promise<{ saved: boolean | null; message: string }>;
+  complete?: CompleteSave;
+};
 
 const outcomes: Record<string, string> = {
   cancelled: '已取消账号绑定',
@@ -27,12 +32,19 @@ export function HostedAccountLink() {
   const location = useLocation();
   const navigate = useNavigate();
   const notice = useRef('');
+  const decision = useRef<Decision | null>(null);
 
   useEffect(() => {
     if (window.top !== window || !authenticated || /^\/login\/?$/.test(location.pathname)) {
+      decision.current = null;
       notice.current = '';
       publishLink('hidden');
       return;
+    }
+    if (decision.current && decision.current.epoch !== epoch) {
+      decision.current = null;
+      notice.current = '';
+      publishLink('hidden');
     }
     const back = location.pathname + location.search;
     const query = new URLSearchParams(location.search);
@@ -101,9 +113,7 @@ export function HostedAccountLink() {
       navigate({ pathname: location.pathname, search: query.toString(), hash: location.hash }, { replace: true });
     }
 
-    async function decide(confirm: boolean, complete?: CompleteSave) {
-      if (busy || result !== 'complete' || current.state !== 'confirm') return;
-      busy = true;
+    async function submit(confirm: boolean) {
       let saved: boolean | null = null;
       let message = confirm ? outcomes.unknown : outcomes.unavailable;
       try {
@@ -126,12 +136,33 @@ export function HostedAccountLink() {
       } catch {
         // A lost response does not establish whether the server committed the write.
       }
-      if (!active) return;
+      return { saved, message };
+    }
+
+    // The write belongs to this session. Route changes transfer only the
+    // observer, never the right to submit the same confirmation again.
+    async function observe(request: Decision) {
+      busy = true;
+      const { saved, message } = await request.response;
+      if (!active || decision.current !== request) return;
+      decision.current = null;
       try {
-        complete?.({ saved });
+        request.complete?.({ saved });
       } finally {
-        finish(message);
+        if (result === 'complete') finish(message);
+        else {
+          busy = false;
+          notice.current = message;
+          void refresh();
+        }
       }
+    }
+
+    function decide(confirm: boolean, complete?: CompleteSave) {
+      if (busy || decision.current || result !== 'complete' || current.state !== 'confirm') return;
+      busy = true;
+      decision.current = { epoch, response: submit(confirm), complete };
+      void observe(decision.current);
     }
 
     function confirmLink(event: Event) {
@@ -145,7 +176,9 @@ export function HostedAccountLink() {
       else if (current.state === 'confirm') show();
     }
 
-    if (result === 'complete') {
+    if (decision.current) {
+      void observe(decision.current);
+    } else if (result === 'complete') {
       void getHostedAccountConfirmation().then((response) => {
         if (!active) return;
         if (!response.success || !response.data.account || !response.data.cdsAccount) {

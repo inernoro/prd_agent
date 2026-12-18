@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { MemoryRouter, useLocation } from 'react-router-dom';
+import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import { HostedAccountLink } from './HostedAccountLink';
 
 const auth = vi.hoisted(() => ({
+  epoch: 1,
   getHostedAccountConfirmation: vi.fn(),
   getHostedAccountLink: vi.fn(),
   completeCdsBinding: vi.fn(),
@@ -13,19 +14,22 @@ const auth = vi.hoisted(() => ({
 }));
 vi.mock('@/services/real/auth', () => auth);
 vi.mock('@/stores/authStore', () => ({
-  useAuthStore: (select: (state: object) => unknown) => select({ isAuthenticated: true, authSessionEpoch: 1 }),
+  useAuthStore: (select: (state: object) => unknown) => select({ isAuthenticated: true, authSessionEpoch: auth.epoch }),
 }));
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 let root: ReturnType<typeof createRoot>;
 afterEach(async () => {
   await act(async () => root.unmount());
+  auth.epoch = 1;
   vi.resetAllMocks();
 });
 
 function Route() {
   const { pathname, search, hash } = useLocation();
-  return <output>{pathname + search + hash}</output>;
+  const navigate = useNavigate();
+  return <><output>{pathname + search + hash}</output>
+    <button aria-label="下一节" onClick={() => navigate({ pathname, search, hash: '#next' })} /></>;
 }
 
 async function openConfirmation() {
@@ -83,4 +87,28 @@ it('旧浮窗确认后正常回跳', async () => {
   await act(async () => { document.dispatchEvent(new Event('cds:account-link-confirm')); });
   expect(auth.completeCdsBinding).toHaveBeenCalledTimes(1);
   expect(host.textContent).toBe('/notes?id=4#today');
+});
+
+it.each([false, true])('保存中切换锚点只提交一次，跨登录会话不交付旧结果 %s', async (changeSession) => {
+  const host = await openConfirmation();
+  const complete = vi.fn();
+  let release!: () => void;
+  auth.completeCdsBinding.mockImplementation(() => new Promise(resolve => {
+    release = () => resolve({ success: true, data: { linked: true } });
+  }));
+  const confirm = () => document.dispatchEvent(new CustomEvent('cds:account-link-confirm', { detail: { complete } }));
+  await act(async () => { confirm(); });
+  if (changeSession) {
+    auth.epoch++;
+    auth.getHostedAccountConfirmation.mockResolvedValue({ success: false });
+  }
+  await act(async () => { host.querySelector('button')!.click(); });
+  await act(async () => { confirm(); release(); });
+  expect(auth.completeCdsBinding).toHaveBeenCalledTimes(1);
+  expect(complete).toHaveBeenCalledTimes(changeSession ? 0 : 1);
+  if (!changeSession) {
+    expect(auth.getHostedAccountConfirmation).toHaveBeenCalledTimes(1);
+    expect(complete).toHaveBeenCalledWith({ saved: true });
+  }
+  expect(host.textContent).toBe('/notes?id=4#next');
 });

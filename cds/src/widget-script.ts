@@ -973,18 +973,14 @@ ${v13PanelSource}
       endSave(saved===true?'saved':saved===false?'failed':'unknown');
       if(projectAccount.state==='confirm'){
         closeAccountConsent();
-        projectAccount={state:'hidden',account:'',notice:'',cdsAccount:'',linked:false};
+        projectAccount=attempt.snapshot||{state:'hidden',account:'',notice:'',cdsAccount:'',linked:false};
         checkSiteSignIn();
       }
       render();
       // Refresh current state separately, including any old link after a failed rebind.
       queueMicrotask(function(){if(root.isConnected&&projectAccount.state==='hidden')probeProjectAccount();});
     }
-    attempt.timer=setTimeout(function(){
-      if(pendingSave!==attempt)return;
-      if(projectAccount.state==='confirm')complete(null);
-      else endSave(); // A legacy adapter already refreshed its state without a receipt.
-    },15000);
+    attempt.timer=setTimeout(function(){complete(null);},15000);
     return {complete:complete};
   }
   function pulseEntry(saved){
@@ -1066,9 +1062,14 @@ ${v13PanelSource}
     if(pendingSave){
       var same=account===pendingSave.account&&(!cdsAccount||cdsAccount===pendingSave.cdsAccount);
       if(next.state==='busy'&&(!account||same))return;
-      if(next.state==='confirm'&&projectAccount.state==='confirm'&&same&&cdsAccount)return;
-      // Snapshots describe the account, never whether this click saved anything.
-      if(!same||(next.state!=='ready'&&next.state!=='linked'))endSave();
+      if(next.state==='confirm'&&same&&cdsAccount)return;
+      // A probe can finish during a write. Keep the disabled dialog until the
+      // receipt arrives, even if that probe is followed by another confirm.
+      if(same&&(next.state==='ready'||next.state==='linked')){
+        pendingSave.snapshot={state:next.state,account:account,notice:notice,cdsAccount:cdsAccount,linked:linked};
+        return;
+      }
+      endSave();
     }
     if(projectAccount.linked===linked&&projectAccount.state===next.state&&projectAccount.account===account&&projectAccount.notice===notice&&projectAccount.cdsAccount===cdsAccount)return;
     accountTip='';
