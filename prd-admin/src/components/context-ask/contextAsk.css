@@ -38,6 +38,7 @@
 .context-ask-row textarea::placeholder, .context-skills input::placeholder { color:var(--text-muted); opacity:1; }
 @media (max-width:767px) {
   .context-ask-tools button,.context-skill-results button { min-height:44px; }
+  .reader-ask-paper button[aria-haspopup="menu"] { min-width:44px; min-height:44px; }
   /* 图标底保持 36，触控范围在输入框内扩展至 44。 */
   .context-ask-row button::before { content:""; position:absolute; inset:-4px; }
   .context-ask-row textarea,.context-skills input { font-size:16px; } .context-ask-input { padding-inline:10px; } }
@@ -46,4 +47,25 @@
   .context-skills { max-height:min(240px, calc(100cqh - 135px)); }
   .context-skills>small { display:none; }
   .context-ask-input { padding-top:6px; }
+}
+
+/* 两个阅读器共用纸面层级。纸面比输入框暗一档，保留宿主文档和网页的底色。 */
+.reader-ask-paper {
+  --reader-paper: color-mix(in srgb, var(--bg-base) 68%, var(--dialog-surface));
+  --nested-block-bg: var(--bg-tertiary);
+}
+.reader-ask-paper .context-ask-row textarea {
+  background: var(--dialog-surface);
+  color: var(--text-primary);
+}
+.reader-ask-paper .context-ask-hint { color: var(--text-secondary); }
+.reader-ask-width, .reader-ask-room { --reader-width: clamp(380px, 30vw, 440px); }
+.reader-ask-width { width: var(--reader-width); flex-shrink: 0; }
+.reader-ask-room { padding-inline-end: var(--reader-width); }
+.reader-ask-docked {
+  position: fixed;
+  inset: 0 0 0 auto;
+  z-index: 35;
+  display: flex;
+  min-height: 0;
 }

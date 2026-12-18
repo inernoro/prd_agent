@@ -337,7 +337,7 @@ export type DocBrowserEntry = {
  */
 const TOOLBAR_BTN = 'h-7 px-2.5 rounded-md text-[11px] font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors flex-shrink-0';
 const TOOLBAR_ICON_BTN = 'h-7 w-7 rounded-md inline-flex items-center justify-center cursor-pointer transition-colors flex-shrink-0';
-const TOOLBAR_ICON_BTN_MOBILE = 'h-8 w-8 rounded-md inline-flex items-center justify-center cursor-pointer transition-colors flex-shrink-0';
+const TOOLBAR_ICON_BTN_MOBILE = 'h-11 w-11 rounded-md inline-flex items-center justify-center cursor-pointer transition-colors flex-shrink-0';
 
 /** 阅读区「更多」菜单项：图标 + 文字，比一排彩色图标钮更好认。 */
 function ReaderMoreItem({ icon, label, onClick }: { icon: ReactNode; label: string; onClick: () => void }) {
@@ -399,6 +399,8 @@ export type DocBrowserProps = {
    */
   enableSelectionAi?: boolean;
   onCreateFolder?: (name: string, parentId?: string) => Promise<void>;
+  /** 阅读侧栏占用右下角时，避免独立挂载的新增按钮拦截输入操作。 */
+  hideCreateFab?: boolean;
   onCreateDocument?: () => void;
   onCreateWriting?: () => void;
   onUploadFile?: () => void;
@@ -1344,6 +1346,7 @@ export function DocBrowser({
   enableSelectionAi,
   loadContent,
   onCreateFolder,
+  hideCreateFab = false,
   onCreateDocument,
   onCreateWriting,
   onUploadFile,
@@ -2862,10 +2865,10 @@ export function DocBrowser({
 
   // 直接用阅读器当前选中的条目。与目录右键共用正文判定，分享阅读器不传 onReprocess。
   const askAction = !editMode && onReprocess && selectedEntryData && canReprocess(selectedEntryData) ? (
-    <Button variant="primary" size="xs" className="shrink-0 whitespace-nowrap gap-1.5 max-md:h-11 max-md:px-2"
-      title="向当前文档提问，可引用技能" aria-haspopup="dialog"
+    <Button variant="primary" size="xs" className="shrink-0 whitespace-nowrap gap-1.5 min-h-[34px] max-md:h-11 max-md:w-11 max-md:px-0"
+      title="问问 AI，可引用技能向当前文档提问"
       onClick={() => onReprocess(selectedEntryData.id)}>
-      <MessageCircleQuestion size={15} aria-hidden /> 问问 AI
+      <MessageCircleQuestion className="max-md:hidden" size={16} aria-hidden /> 提问
     </Button>
   ) : null;
 
@@ -2987,7 +2990,7 @@ export function DocBrowser({
           <button
             type="button"
             onClick={() => { setMobileDetail(false); setMobileDirectoryOpen(false); }}
-            className="h-9 w-9 shrink-0 inline-flex items-center justify-center rounded-xl"
+            className="h-11 w-11 shrink-0 inline-flex items-center justify-center rounded-xl"
             style={{ color: 'var(--text-primary)' }}
             aria-label="返回列表"
           >
@@ -4242,6 +4245,7 @@ export function DocBrowser({
       {/* 库内唯一「新增」入口：右下角竖排 FAB 菜单（有任一写回调才渲染；只读调用方自动无 FAB）。
           偶尔才用的收在「更多」后面。 */}
       {(onCreateDocument || onUploadAudio || onUploadFile || onOpenVideoParser || onCreateFolder || onImportFromHosting)
+        && !hideCreateFab
         && !(isMobile && editMode) /* 手机上正在写字，悬浮按钮会压在正文上 */
         && !(isMobile && selectedEntryData
           && (selectedEntryData.contentType ?? '').toLowerCase().startsWith('audio/')

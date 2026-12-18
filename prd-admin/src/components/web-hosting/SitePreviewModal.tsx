@@ -478,7 +478,7 @@ export default function SitePreviewModal({
           {askEverOpened && (
             <aside
               data-ask-visible={rightPanel === 'ask' && !review.historical || undefined}
-              className={isMobile ? 'absolute inset-0 z-20 flex min-h-0 w-full flex-col' : 'flex min-h-0 flex-col sm:w-[380px] sm:shrink-0'}
+              className={isMobile ? 'absolute inset-0 z-20 flex min-h-0 w-full flex-col' : 'flex min-h-0 flex-col reader-ask-width sm:shrink-0'}
               style={{
                 background: 'var(--ask-edit-background, var(--dialog-surface))',
                 display: rightPanel === 'ask' && !review.historical ? 'flex' : 'none',
@@ -486,7 +486,7 @@ export default function SitePreviewModal({
             >
               {!askEnabled && textEdit.edit ? <div className="micro-standalone">
                 <MicroReplace key={site.id} {...textEdit.edit} onDismiss={() => setRightPanel('none')} />
-              </div> : <AskPanelInline siteId={site.id} title={site.title}
+              </div> : <AskPanelInline hidden={rightPanel !== 'ask' || review.historical} siteId={site.id} title={site.title}
                 canEditSite={canToggleComments && !site.wrappedAssetType && !review.historical}
                 edit={textEdit.edit} />}
             </aside>
