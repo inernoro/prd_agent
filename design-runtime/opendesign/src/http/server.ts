@@ -297,7 +297,9 @@ async function handle(context: ServerContext, req: http.IncomingMessage, res: ht
   if (action === 'film-project' && method === 'PUT') {
     try {
       const bytes = await readBody(req, MAX_CHECKPOINT_BYTES);
-      if (req.headers['x-content-sha256'] === sha256(bytes) && context.filmProjects?.importSnapshot(taskId, bytes)) {
+      const capturedAt = req.headers['x-film-captured-at'];
+      if (req.headers['x-content-sha256'] === sha256(bytes)
+          && context.filmProjects?.importSnapshot(taskId, bytes, capturedAt === undefined ? undefined : Number(capturedAt))) {
         res.writeHead(204, { 'Cache-Control': 'no-store' });
         res.end();
         return;

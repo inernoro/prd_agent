@@ -413,6 +413,22 @@ public sealed class DesignArtifactDeploymentIsolationTests : IAsyncLifetime
         Assert.Equal(parent.Id, data.GetProperty("recoveryFromRunId").GetString());
         if (approved) Assert.Equal("approved", data.GetProperty("trial").GetProperty("status").GetString());
         else Assert.Equal(JsonValueKind.Null, data.GetProperty("trial").ValueKind);
+
+        // 暂停后从暂停点再次续做，试看来源必须能追溯，普通暂停仍不能冒充已确认。
+        await _db.DesignArtifactRuns.UpdateOneAsync(row => row.Id == child.Id,
+            Builders<DesignArtifactRun>.Update.Set(row => row.Status, RunStatuses.Cancelled));
+        var resumed = Run("resumed-again", RunStatuses.Queued);
+        resumed.Operation = child.Operation;
+        resumed.ArtifactType = child.ArtifactType;
+        resumed.Runtime = child.Runtime;
+        resumed.QuickCreation = child.QuickCreation;
+        resumed.RetryOfRunId = resumed.ResumeFilmFromRunId = child.Id;
+        await InsertAsync(resumed, CurrentScope);
+        var again = Assert.IsType<OkObjectResult>(await controller.GetQuickCreationRun(resumed.Id, default));
+        var next = JsonSerializer.SerializeToElement(again.Value, new JsonSerializerOptions(JsonSerializerDefaults.Web)).GetProperty("data");
+        Assert.Equal(child.Id, next.GetProperty("recoveryFromRunId").GetString());
+        if (approved) Assert.Equal("approved", next.GetProperty("trial").GetProperty("status").GetString());
+        else Assert.Equal(JsonValueKind.Null, next.GetProperty("trial").ValueKind);
     }
 
     [DesignScopeMongoTheory]

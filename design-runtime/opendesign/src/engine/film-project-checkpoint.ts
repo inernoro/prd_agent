@@ -254,8 +254,9 @@ export class FilmProjectCheckpointStore {
     return readRegularFileNoFollow(target, MAX_CHECKPOINT_BYTES);
   }
 
-  importSnapshot(runId: string, serialized: Buffer): boolean {
+  importSnapshot(runId: string, serialized: Buffer, capturedAt = Date.now()): boolean {
     const target = this.file(runId);
+    if (!Number.isSafeInteger(capturedAt) || Date.now() - capturedAt >= RETENTION_MS) return false;
     if (!target || serialized.length > MAX_CHECKPOINT_BYTES) return false;
     try {
       const checkpoint = JSON.parse(serialized.toString('utf8')) as ProjectCheckpoint;
@@ -275,13 +276,13 @@ export class FilmProjectCheckpointStore {
       const incoming = summarize(checkpoint, saved);
       const current = this.inspect(runId);
       if (current && current.completedScenes >= incoming.completedScenes && current.narrationClips >= incoming.narrationClips) return true;
-      return this.retain(target, [serialized]);
+      return this.retain(target, [serialized], Math.min(Date.now(), capturedAt));
     } catch {
       return false;
     }
   }
 
-  private retain(output: string, parts: readonly (string | Buffer)[]): boolean {
+  private retain(output: string, parts: readonly (string | Buffer)[], capturedAt?: number): boolean {
     const length = parts.reduce((sum, part) => sum + Buffer.byteLength(part), 0);
     if (length > MAX_CHECKPOINT_BYTES) return false;
     fs.mkdirSync(this.directory, { recursive: true, mode: 0o700 });
@@ -303,6 +304,8 @@ export class FilmProjectCheckpointStore {
       const fd = fs.openSync(pending, 'wx', 0o600);
       try {
         for (const part of parts) fs.writeFileSync(fd, part);
+        // Reopening a cloud checkpoint must not start another day of retention.
+        if (capturedAt !== undefined) fs.futimesSync(fd, capturedAt / 1000, capturedAt / 1000);
       } finally {
         fs.closeSync(fd);
       }

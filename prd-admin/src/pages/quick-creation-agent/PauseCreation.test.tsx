@@ -6,11 +6,31 @@ import { PauseCreation, PausedCreation } from './PauseCreation';
 import { inFilter } from './WorksList';
 import { QueueCard } from './RunProgress';
 import { RunNoteComposer } from './RunNotes';
-import type { QcRun } from './types';
+import { ProgressPreview } from './ResultPanel';
+import type { QcRun, QcTemplate } from './types';
 
-const api = vi.hoisted(() => ({ pause: vi.fn(), retry: vi.fn(), note: vi.fn() }));
+const api = vi.hoisted(() => ({ pause: vi.fn(), retry: vi.fn(), note: vi.fn(), preview: vi.fn() }));
 vi.mock('@/services/real/webPages', () => ({ cancelDesignArtifactRun: api.pause }));
-vi.mock('@/services/real/quickCreation', () => ({ retryQuickCreationRun: api.retry, addQuickCreationRunNote: api.note }));
+vi.mock('@/services/real/quickCreation', () => ({ retryQuickCreationRun: api.retry, addQuickCreationRunNote: api.note, readQuickCreationScenePreview: api.preview }));
+
+it('同一版分镜第一次读取失败时，允许同时重新加载大画面和缩略图', async () => {
+  vi.stubGlobal('IntersectionObserver', class {
+    constructor(private onChange: (entries: { isIntersecting: boolean }[]) => void) {}
+    observe() { this.onChange([{ isIntersecting: true }]); }
+    disconnect() {}
+  });
+  api.preview.mockResolvedValue({ success: false });
+  const paused = { ...run, status: 'paused', stages: [], scenes: [
+    { index: 1, title: '片头', status: 'ready', previewRevision: 'a'.repeat(64) },
+  ] } as QcRun;
+  await act(async () => { root.render(<ProgressPreview run={paused} template={{} as QcTemplate} />); });
+  expect(api.preview).toHaveBeenCalledTimes(2);
+  api.preview.mockResolvedValue({ success: true, data: { html: '<p>已保存的片头</p>' } });
+  await click('重新加载预览');
+  expect(host.querySelectorAll('iframe[data-qc="live-scene-frame"]')).toHaveLength(2);
+  expect(host.textContent).not.toContain('预览暂不可用');
+  expect(api.preview).toHaveBeenCalledTimes(4);
+});
 
 let host: HTMLDivElement;
 let root: Root;

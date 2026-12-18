@@ -1266,6 +1266,24 @@ public sealed partial class DesignArtifactsController
             & (scope == null ? f.Eq(row => row.DeploymentSlug, null) : DesignArtifactTimingStats.ScopeFilter(scope));
     }
 
+    private async Task<bool> ContinuesApprovedTrialAsync(DesignArtifactRun run, CancellationToken ct)
+    {
+        // 只沿本人的实际续做链回查。重新排队、单幕修改和跨环境记录不能继承确认状态。
+        var seen = new HashSet<string>(StringComparer.Ordinal) { run.Id };
+        var id = run.ResumeFilmFromRunId;
+        while (!string.IsNullOrEmpty(id) && seen.Add(id))
+        {
+            var parent = await _db.DesignArtifactRuns.Find(QuickCreationScope() & Builders<DesignArtifactRun>.Filter.Where(row =>
+                    row.Id == id && row.UserId == run.UserId && row.QuickCreation!.BrowserFilm && row.QuickCreation.Revision == null))
+                .Project(row => new { row.Status, row.QuickCreation!.Trial, row.ResumeFilmFromRunId })
+                .FirstOrDefaultAsync(ct);
+            if (parent == null || parent.Trial) return parent is { Status: RunStatuses.Done };
+            if (parent.Status is not (RunStatuses.Cancelled or RunStatuses.Error)) return false;
+            id = parent.ResumeFilmFromRunId;
+        }
+        return false;
+    }
+
     private async Task<DesignArtifactRun?> FindOwnedQuickRunAsync(string runId, CancellationToken ct)
     {
         var userId = this.GetRequiredUserId();
@@ -1329,10 +1347,7 @@ public sealed partial class DesignArtifactsController
         var status = QuickStatus(run);
         // 暂停、失败重试与确认试看都可能沿用原工程。只有已完成的试看才能证明用户确认过试看。
         var trialApproved = includePrivate && (status is "queued" or "running") && !input.Trial
-            && input.BrowserFilm && input.Revision == null && run.ResumeFilmFromRunId is { } parentId
-            && await _db.DesignArtifactRuns.Find(QuickCreationScope() & Builders<DesignArtifactRun>.Filter.Where(row =>
-                row.Id == parentId && row.UserId == run.UserId && row.Status == RunStatuses.Done
-                && row.QuickCreation!.BrowserFilm && row.QuickCreation.Trial)).AnyAsync(ct);
+            && input.BrowserFilm && input.Revision == null && await ContinuesApprovedTrialAsync(run, ct);
         var attachments = includePrivate ? await _db.Attachments.Find(row => row.UploaderId == run.UserId
                 && input.AttachmentIds.Contains(row.AttachmentId)).ToListAsync(ct) : new List<Attachment>();
         var byId = attachments.ToDictionary(row => row.AttachmentId);

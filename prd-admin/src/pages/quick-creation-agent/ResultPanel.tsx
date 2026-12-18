@@ -26,7 +26,9 @@ function FrameSkeleton({ big, portrait }: { big?: boolean; portrait?: boolean })
   );
 }
 
-function SceneFrame({ runId, scene, template, portrait }: { runId: string; scene: QcScene; template: QcTemplate; portrait: boolean }) {
+function SceneFrame({ runId, scene, template, portrait, attempt, retry }: {
+  runId: string; scene: QcScene; template: QcTemplate; portrait: boolean; attempt: number; retry?: () => void;
+}) {
   const container = useRef<HTMLDivElement>(null);
   const [visible, setVisible] = useState(false);
   const [loaded, setLoaded] = useState<{ revision: string; html: string }>();
@@ -42,22 +44,26 @@ function SceneFrame({ runId, scene, template, portrait }: { runId: string; scene
   }, [revision, visible]);
 
   useEffect(() => {
-    if (!revision || !visible) return;
+    if (!revision || !visible || loaded?.revision === revision) return;
     const controller = new AbortController();
+    setUnavailable(undefined);
+    const failed = () => { if (!controller.signal.aborted) setUnavailable(revision); };
     void readQuickCreationScenePreview(runId, scene.index, revision, controller.signal).then(response => {
       if (controller.signal.aborted) return;
       if (response.success) setLoaded({ revision, html: response.data.html });
-      else setUnavailable(revision);
-    });
+      else failed();
+    }, failed);
     return () => controller.abort();
-  }, [revision, runId, scene.index, visible]);
+  }, [revision, runId, scene.index, visible, loaded?.revision, attempt]);
 
   if (!revision) return scene.frameScene == null ? <FrameSkeleton portrait={portrait} /> : <StyleFrame template={template} scene={scene.frameScene} />;
   return <div ref={container} className={cn("w-full", portrait ? "aspect-[9/16]" : "aspect-video")}>
     {loaded?.revision === revision
       ? <iframe title={`${scene.title}的生成预览`} sandbox="allow-scripts" srcDoc={loaded.html}
           tabIndex={-1} data-qc="live-scene-frame" className="pointer-events-none block h-full w-full border-0" />
-      : unavailable === revision ? <div className="grid h-full place-items-center text-center text-xs text-token-secondary">预览暂不可用</div>
+      : unavailable === revision ? <div className="grid h-full place-items-center text-center text-xs text-token-secondary">
+        {retry ? <button type="button" className="min-h-11 rounded-lg border border-token-subtle px-4 text-sm text-token-primary" onClick={retry}>重新加载预览</button> : '预览暂不可用'}
+      </div>
         : <FrameSkeleton portrait={portrait} />}
   </div>;
 }
@@ -65,6 +71,8 @@ function SceneFrame({ runId, scene, template, portrait }: { runId: string; scene
 /** 生成中：视频是「当前这一幕的大画面 + 分镜胶片」，网页是「正在写的页面 + 大纲」 */
 export function ProgressPreview({ run, template }: { run: QcRun; template: QcTemplate }) {
   const [selected, setSelected] = useState<{ runId: string; index: number }>();
+  const [attempt, setAttempt] = useState(0);
+  const retry = () => setAttempt(n => n + 1);
   const paused = run.status === 'paused';
   if ((paused || run.pausing) && !run.scenes?.some(scene => scene.previewRevision)) {
     return <div className="grid h-full place-items-center p-5 text-center text-sm text-token-secondary" data-qc="paused-empty">
@@ -148,7 +156,7 @@ export function ProgressPreview({ run, template }: { run: QcRun; template: QcTem
         <div className={cn('relative overflow-hidden rounded-lg border shadow-[var(--shadow-card-sm)]',
           focus?.status === 'failed' ? 'border-[color:var(--accent-fg-error)]' : 'border-token-subtle')}>
           {focus ? (
-            <div key={focus.index} className={cn('qc-rise', focus.status === 'drawing' && 'qc-shimmer')}><SceneFrame key={`${run.id}-${focus.index}`} runId={run.id} scene={focus} template={template} portrait={portrait} /></div>
+            <div key={focus.index} className={cn('qc-rise', focus.status === 'drawing' && 'qc-shimmer')}><SceneFrame key={`${run.id}-${focus.index}`} runId={run.id} scene={focus} template={template} portrait={portrait} attempt={attempt} retry={retry} /></div>
           ) : <FrameSkeleton big portrait={portrait} />}
           {focus && (
             <>
@@ -174,7 +182,7 @@ export function ProgressPreview({ run, template }: { run: QcRun; template: QcTem
                   s.status === 'failed' ? 'border-[color:var(--accent-fg-error)]' : on ? 'border-[color:var(--accent-primary)] shadow-[0_0_0_1px_var(--accent-primary)]' : 'border-token-subtle',
                   s.status === 'drawing' && 'qc-shimmer')}>
                   {paused && s.status === 'waiting' ? <div aria-hidden className={cn('bg-token-nested', portrait ? 'aspect-[9/16]' : 'aspect-video')} />
-                    : s.status === 'waiting' ? <FrameSkeleton portrait={portrait} /> : <div className={cn(s.status === 'drawn' && 'opacity-80')}><SceneFrame runId={run.id} scene={s} template={template} portrait={portrait} /></div>}
+                    : s.status === 'waiting' ? <FrameSkeleton portrait={portrait} /> : <div className={cn(s.status === 'drawn' && 'opacity-80')}><SceneFrame key={run.id} runId={run.id} scene={s} template={template} portrait={portrait} attempt={attempt} /></div>}
                 </div>
                 <figcaption className="mt-1.5 px-0.5 text-[11.5px] leading-4">
                   <span className="tabular-nums text-token-muted">{s.frameScene == null ? s.title : `第 ${s.index} 幕`}</span>
@@ -183,7 +191,7 @@ export function ProgressPreview({ run, template }: { run: QcRun; template: QcTem
                   </span>
                 </figcaption>
               {paused && s.previewRevision && <button type="button" className="absolute inset-0 rounded-md focus-visible:outline-offset-2"
-                aria-label={'查看' + s.title} aria-pressed={on} onClick={() => setSelected({ runId: run.id, index: s.index })} />}
+                aria-label={'查看' + s.title} aria-pressed={on} onClick={() => { setSelected({ runId: run.id, index: s.index }); retry(); }} />}
               </figure>
             );
           })}
