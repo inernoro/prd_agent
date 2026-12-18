@@ -152,3 +152,25 @@ it('rejects a spoken exercise that promises an answer but stops at the introduct
   expect(review(question + '处理方式如下。' + solution)).toBeUndefined();
   expect(review(question + '请审核人明确批准，还要记录超时原因。')).toBeUndefined();
 });
+
+describe('reviewing questions separately from operational instructions', () => {
+  const action = '逐包确认内容是否合规';
+  const review = (input: string) => check('审核人逐包明确确认', {steps:[action]}, '逐包明确确认', [input]);
+  it('does not make the subject of a question or a rejected addition an instruction', () => {
+    expect(review('审核人是否需要逐包确认内容是否合规？')).toContain('合规');
+    expect(review('不新增合规审查。')).toContain('合规');
+    expect(review('审核人须逐包确认内容是否合规。')).toBeUndefined();
+  });
+  it('does not read a false practice statement as an order or exempt identical instructions', () => {
+    const practice = {question:'判断题：请逐包确认内容是否合规。',answer:'不需要'};
+    expect(check('审核人逐包明确确认', {practice})).toBeUndefined();
+    expect(check('审核人逐包明确确认', {practice,steps:[action]})).toContain('合规');
+    expect(check(action, {practice})).toContain('合规');
+  });
+  it('requires an answer after question labels and incomplete answer transitions', () => {
+    const practice = {question:'周三已提交，当天未关闭，怎么办？',answer:'审核人明确批准并记录超时原因。'};
+    for (const narration of ['练习题：'+practice.question, practice.question+'参考答案是。'])
+      expect(check('审核人逐包明确确认', {practice,narration,steps:['找出例外']})).toContain('讲稿');
+    expect(check('审核人逐包明确确认', {practice, narration:practice.question+practice.answer, steps:['找出例外']})).toBeUndefined();
+  });
+});

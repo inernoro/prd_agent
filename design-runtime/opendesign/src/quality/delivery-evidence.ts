@@ -92,29 +92,34 @@ export function deliveryEvidenceProblem(html: string, course: string, source: st
   }
   const {chapters, appliedCorrections} = JSON.parse(course);
   const texts = [publishedTitle(html), extractVisibleHtmlText(html).replace(/&(?:le|leq);/gi, '≤')];
-  JSON.stringify(chapters, (_key, value) => {
-    if (typeof value === 'string') texts.push(value);
+  // A true/false exercise may deliberately quote a false instruction. Still check
+  // every character of the prompt for private paths and internal receipt identifiers.
+  const prompts: string[] = [];
+  JSON.stringify(chapters, (key, value) => {
+    if (typeof value === 'string') (key === 'question' ? prompts : texts).push(value);
     return value;
   });
   const reader = texts.join('\n');
+  const publicText = [reader, ...prompts].join('\n');
   if (Array.isArray(appliedCorrections)) {
-    const visible = compact(decodeHtmlText(html) + '\n' + reader).toLowerCase();
+    const visible = compact(decodeHtmlText(html) + '\n' + publicText).toLowerCase();
     for (const id of appliedCorrections) {
       if (typeof id === 'string' && id.length >= 12 && visible.includes(id.toLowerCase()))
         return '读者看到了内部回执编号。网页和教程只标注作者裁定及相关小节，回执编号仅保留在 appliedCorrections。';
     }
   }
   const internal = /\/workspace\/(?:knowledge|brief|current|assets)\/|(?:knowledge|知识)\/(?:upload-\d{2}-|\d{2}-[0-9a-f]{16,}(?:\.md|\/))/i;
-  if (internal.test(decodeHtmlText(html)) || internal.test(reader.replace(/\s+/g, '')))
+  if (internal.test(decodeHtmlText(html)) || internal.test(publicText.replace(/\s+/g, '')))
     return '发现工作区路径。请把网页和课程中的内部引用换成原文实际标题及小节，区分原文和作者裁定。';
   if (Array.isArray(chapters)) {
     for (const [index, chapter] of chapters.entries()) {
       if (typeof chapter?.narration !== 'string' || !chapter?.steps?.length) continue;
       const spoken = compact(chapter.narration);
       const question = chapter.practice?.question;
+      const withoutLabel = (t: string) => compact(t).replace(/^(?:练习题|思考题|练习|问题)[:.]/, '');
+      const unanswered = /(?:(?:答案|解答|解析|处理方式|处理方法|做法|操作步骤)(?:如下|见下文)|(?:答案|解答|解析)(?:为|是|:))[。.:!]*$/;
       if (typeof question === 'string' && chapter.practice?.answer
-        && (spoken === compact(question)
-          || /(?:(?:答案|解答|解析|处理方式|处理方法|做法|操作步骤)(?:如下|见下文)|(?:参考答案|答案|解答|解析)(?:为|是)?[:])[。.:!]*$/.test(spoken)))
+        && (withoutLabel(spoken) === withoutLabel(question) || unanswered.test(spoken)))
         return '第 ' + (index + 1) + ' 章的讲稿在答案前中断。请让 narration 先说出练习题，再完整讲出 practice.answer 中的具体做法、条件和例外。';
       if (/^(?:本章|这一章|本节)(?:说明|介绍|概述|通过|讲解|展示)[^。！？!?]{0,68}(?:步骤|规则|要求|流程|掌握程度|理解程度|操作方法|相关内容)(?:[,，](?:所有|均|都|无|需)[^。！？!?]{0,26})?[。！!]?$/.test(spoken))
         return '第 ' + (index + 1) + ' 章只有章节简介。请逐章检查 narration，直接用完整讲稿说出具体操作、条件、例外，练习章口头说出题目和答案。';
@@ -144,8 +149,11 @@ export function deliveryEvidenceProblem(html: string, course: string, source: st
   const known = evidence.filter(t => !mention(t) && !/不适用于|不包括|排除/.test(t)).join('\n');
   // “确认内容是否合规” is an instruction, even though its object contains 是否.
   const requiresCompliance = /(?:确认|审查|核查|审核|检查)(?:每个|各)?(?:归档包|材料|文件)?(?:的)?(?:内容)?是否合规/;
-  const complianceInSource = /合规/.test(known) || evidence.some(t =>
-    !disclaimed.test(t) && !t.startsWith('是否') && requiresCompliance.test(t));
+  const complianceInSource = [source, ...replies].some(input =>
+    input.split(/[。！!;；\n]|(?<=[?？])/).some(sentence =>
+      !/[?？]/.test(sentence) && split(sentence).some(clause =>
+        !disclaimed.test(clause) && !clause.startsWith('是否') && !/不(?:新增|增加|引入|包括|适用于|进行)|排除|是否(?:需要|须|应|必须|要)/.test(clause)
+        && (requiresCompliance.test(clause) || (!clause.includes('是否') && clause.includes('合规'))))));
   const sameScope = /(?:仅|只)?适用于([^,，。！？；;\n]{4,80})/g;
   for (const piece of reader.split(/[。！!;；，,\n]|(?<=[?？])/)) {
     const phrase = compact(piece);
