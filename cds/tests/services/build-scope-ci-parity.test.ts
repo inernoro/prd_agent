@@ -320,6 +320,36 @@ describe('CDS image builder bootstrap', () => {
     expect(recipe.match(/^FROM .+$/gm)).toEqual(['FROM ${DTS_NODE_BASE} AS artifacts', 'FROM ${DTS_NODE_BASE}']);
   });
 
+  it('only retries pulls and keeps the same digest across registries', () => {
+    const script = fs.readFileSync(path.join(repoRoot, 'cds/dts-runtime/smoke.sh'), 'utf8');
+    const start = script.indexOf('resolve_fixture() {');
+    const end = script.indexOf('run_owned -d --name cds-dts-mongo-source-ci');
+    expect(start).toBeGreaterThan(0);
+    expect(end).toBeGreaterThan(start);
+    // Exercise the real preparation block without contacting Docker.
+    const run = (mode: string) => execFileSync('bash', ['-eu', '-c', [
+      'timeout() { [[ "$1 $2 $3" == "60s docker pull" ]] || exit 99; echo "$4" >&3; [[ "$4" == "$SOURCE/"* ]]; }',
+      'exec 3>&1',
+      script.slice(start, end),
+      'echo ready "$mongo_image" "$redis_image" "$mysql_image" "$postgres_image" "$rabbit_image"',
+    ].join('\n')], { encoding: 'utf8', env: { GITHUB_ACTIONS: String(mode !== 'local'), SOURCE: mode },
+      stdio: ['ignore', 'pipe', 'pipe'] }).trim().split('\n');
+    expect(run('local')[0]).toMatch(/^ready mongo:8\.0 redis:7\.4\.2-alpine mysql:8\.0 postgres:16-alpine rabbitmq@sha256:/);
+    const primary = run('public.ecr.aws/docker');
+    const fallback = run('mirror.gcr.io');
+    expect(primary).toHaveLength(6);
+    expect(fallback).toHaveLength(11);
+    for (const [i, name] of ['mongo', 'redis', 'mysql', 'postgres', 'rabbitmq'].entries()) {
+      expect(primary[i]).toMatch(/@sha256:[a-f0-9]{64}$/);
+      expect(fallback[i * 2]).toBe(primary[i]);
+      expect(fallback[i * 2 + 1]).toBe(primary[i].replace('public.ecr.aws/docker', 'mirror.gcr.io'));
+      expect(fallback[i * 2 + 1]).toContain('/library/' + name + '@');
+    }
+    expect(fallback[10]).toBe(primary[5].replaceAll('public.ecr.aws/docker', 'mirror.gcr.io'));
+    expect(run('docker.io')).toHaveLength(16);
+    expect(() => run('unavailable')).toThrow();
+  });
+
   it.each(builds)('%s keeps the primary and uses the same pinned fallback when unavailable', (_, job) => {
     const steps = job.steps ?? [];
     const index = steps.findIndex(step => step.uses === 'docker/setup-buildx-action@v3');
