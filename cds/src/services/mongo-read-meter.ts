@@ -2,6 +2,7 @@
 const labels = new Map([
   ['cds_design_workspace_commits', '设计稿修订'],
   ['design-reviews', '设计评审通知'],
+  ['design-board-index', '设计画板索引'],
   ['cds_design_board_commits', '设计画板修订'],
   ['cds_engineering_planning_commits', '工程规划修订'],
   ['cds_preview_access_requests', '预览访问申请'],

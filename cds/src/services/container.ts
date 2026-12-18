@@ -762,27 +762,60 @@ export class ContainerService {
 
   async restoreStaticWebRuntimes(branches: readonly BranchEntry[]): Promise<void> {
     const restored = new Set<string>();
+    const tasks: { keys: string[]; run: () => Promise<void> }[] = [];
+    const seen = new Set<string>();
+    const shared = new Set<string>();
     for (const branch of branches) for (const service of Object.values(branch.services)) {
       if (branch.executorId && this.config.mode !== 'executor') continue;
-      for (const runtime of serviceRuntimeRefs(service).filter(runtime => runtime === service || runtime === service.servingRuntime)) {
-        if (!runtime.staticWeb || restored.has(runtime.staticWeb.id)) continue;
-        try {
-          if (runtime.staticWeb.branchId !== branch.id || runtime.staticWeb.projectId !== branch.projectId
-            || runtime.staticWeb.profileId !== service.profileId || runtime.containerId !== runtime.staticWeb.id) throw new Error('静态预览恢复归属不一致');
-          if (['idle', 'stopped', 'stopping'].includes(service.status)) {
-            this.stoppedStaticSites.set(runtime.staticWeb.id, { runtime: runtime.staticWeb, port: runtime.hostPort });
-          } else await this.staticWebService().start(runtime.staticWeb, runtime.hostPort);
-          restored.add(runtime.staticWeb.id);
-        } catch (error) {
-          if (runtime.containerName === service.containerName) {
-            service.status = 'error'; service.errorMessage = '静态预览恢复失败，请重新部署该服务';
-          }
-          this.recordContainerEvent({ severity: 'error', source: 'static-web', action: 'static.restore.failed',
-            projectId: branch.projectId, branchId: branch.id, profileId: service.profileId,
-            message: '静态预览恢复失败，该站点需要重新部署', error: { message: (error as Error).message } });
-        }
+      const refs = serviceRuntimeRefs(service).filter(runtime =>
+        runtime.staticWeb && (runtime === service || runtime === service.servingRuntime));
+      if (!refs.length) continue;
+      // Preserve current/serving order within a service. Conflicting records must
+      // retain their original order too, including a retry after an earlier failure.
+      const keys = [...new Set(refs.flatMap(r => [
+        'id:' + r.staticWeb!.id, 'name:' + r.staticWeb!.serviceName, 'port:' + r.hostPort,
+      ]))];
+      for (const key of keys) {
+        if (seen.has(key)) shared.add(key);
+        seen.add(key);
       }
+      const run = async () => {
+        for (const runtime of refs) {
+          if (!runtime.staticWeb || restored.has(runtime.staticWeb.id)) continue;
+          try {
+            if (runtime.staticWeb.branchId !== branch.id || runtime.staticWeb.projectId !== branch.projectId
+              || runtime.staticWeb.profileId !== service.profileId || runtime.containerId !== runtime.staticWeb.id) throw new Error('静态预览恢复归属不一致');
+            if (['idle', 'stopped', 'stopping'].includes(service.status)) {
+              this.stoppedStaticSites.set(runtime.staticWeb.id, { runtime: runtime.staticWeb, port: runtime.hostPort });
+            } else await this.staticWebService().start(runtime.staticWeb, runtime.hostPort);
+            restored.add(runtime.staticWeb.id);
+          } catch (error) {
+            if (runtime.containerName === service.containerName) {
+              service.status = 'error'; service.errorMessage = '静态预览恢复失败，请重新部署该服务';
+            }
+            this.recordContainerEvent({ severity: 'error', source: 'static-web', action: 'static.restore.failed',
+              projectId: branch.projectId, branchId: branch.id, profileId: service.profileId,
+              message: '静态预览恢复失败，该站点需要重新部署', error: { message: (error as Error).message } });
+          }
+        }
+      };
+      tasks.push({ keys, run });
     }
+
+    // One ordered queue for overlapping resources. Other sites can start
+    // independently. Each site already has a bounded batch of file operations.
+    const serial: Array<() => Promise<void>> = [];
+    const independent: Array<() => Promise<void>> = [];
+    for (const { keys, run } of tasks) {
+      (keys.some(key => shared.has(key)) ? serial : independent).push(run);
+    }
+    if (serial.length) independent.unshift(async () => { for (const run of serial) await run(); });
+    let cursor = 0;
+    const worker = async () => {
+      while (cursor < independent.length) await independent[cursor++]();
+    };
+    const results = await Promise.allSettled(Array.from({ length: Math.min(2, independent.length) }, worker));
+    for (const result of results) if (result.status === 'rejected') throw result.reason;
   }
 
   async closeStaticWebRuntimes(): Promise<void> { await this.staticSites?.close(); }

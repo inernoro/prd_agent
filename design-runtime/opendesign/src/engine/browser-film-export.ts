@@ -112,7 +112,10 @@ export async function runBrowserFilmExport(job: BrowserFilmExportRequest | Brows
 // 先提交一个完全由 Playwright 本地响应的父文档，其余请求仍由 context 全部拦截。
 async function openFrameHost(page: Page, width: number, height: number) {
   const url = 'https://frame.map.invalid/';
-  const body = `<!doctype html><iframe sandbox="allow-scripts" hidden></iframe><canvas width="${width}" height="${height}"></canvas>`;
+  // 画面模块可以等待动画帧。让沙箱在视口内参与布局，避免 Chromium 挂起取帧和封面绘制。
+  const body = `<!doctype html><iframe sandbox="allow-scripts" inert tabindex="-1" aria-hidden="true"
+    style="position:fixed;left:0;top:0;width:8px;height:8px;border:0;opacity:0;pointer-events:none"></iframe>
+    <canvas width="${width}" height="${height}"></canvas>`;
   await page.route(url, route => route.fulfill({ contentType: 'text/html; charset=utf-8', body }), { times: 1 });
   await page.goto(url);
 }
