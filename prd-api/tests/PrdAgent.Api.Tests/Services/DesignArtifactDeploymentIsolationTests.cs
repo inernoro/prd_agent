@@ -1198,6 +1198,35 @@ public sealed class DesignArtifactDeploymentIsolationTests : IAsyncLifetime
     }
 
     [DesignScopeMongoFact]
+    public async Task DeliveryCorrection_LimitsPendingBatchWithoutBlockingTheNextAnswer()
+    {
+        var store = new DocumentStore { Id = "writable-store", OwnerId = "owner" };
+        await _db.DocumentStores.InsertOneAsync(store);
+        var knowledge = new Mock<IDesignKnowledgeSnapshotResolver>();
+        knowledge.Setup(s => s.CanWriteDeliveryStoreAsync("owner", It.IsAny<DocumentStore>(), It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        var controller = WithUser(new DesignArtifactsController(
+            _db, _events, _queue, Mock.Of<IDesignArtifactProviderCatalog>(), knowledge.Object, _gateway,
+            new DesignArtifactCancellationCoordinator(_db, Lifecycle()), new ConfigurationBuilder().Build(), Mock.Of<IHostedSiteService>()));
+        ((ClaimsIdentity)controller.User.Identity!).AddClaim(new("permissions", AdminPermissionCatalog.Super));
+        var run = Run("ninth-answer", RunStatuses.Running);
+        run.DeliveryTemplateId = "team-tutorial";
+        run.DeliveryOriginStoreId = store.Id;
+        run.DeliveryCorrections = Enumerable.Range(1, 8)
+            .Select(i => new InformationDeliveryCorrection(Guid.NewGuid().ToString("D"), i, $"补答 {i}", Now)).ToList();
+        run.DeliveryCorrectionRevision = 8;
+        await InsertAsync(run, CurrentScope);
+        var request = new InformationDeliveryCorrectionRequest(Guid.NewGuid().ToString("D"), 8, "超时须书面批准");
+        Assert.IsType<ConflictObjectResult>(await controller.AddDeliveryCorrection(run.Id, request, default));
+        await _db.DesignArtifactRuns.UpdateOneAsync(r => r.Id == run.Id, Builders<DesignArtifactRun>.Update.Set(r => r.DeliveryAppliedRevision, 8));
+        Assert.IsType<OkObjectResult>(await controller.AddDeliveryCorrection(run.Id, request, default));
+        Assert.IsType<OkObjectResult>(await controller.AddDeliveryCorrection(run.Id, request, default));
+        var saved = await Read(run.Id);
+        Assert.Equal(9, saved.DeliveryCorrections!.Count);
+        Assert.Equal(9, saved.DeliveryCorrectionRevision);
+        Assert.Equal(8, saved.DeliveryAppliedRevision);
+    }
+
+    [DesignScopeMongoFact]
     public async Task DeliveryCorrection_RequiresWritePermissionEvenWithoutSessionContainers()
     {
         var run = Run("revoked", RunStatuses.Running);
