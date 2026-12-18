@@ -11,7 +11,7 @@
 //     通过后打印这次该用的发布命令；驳回就按规则编号修，修完重跑。
 //
 //   node release.mjs sync     [--workspace-credential] [--dir <稿件目录>] [--design <稿件编号>] [--merge]
-//     续版前先对齐：别人在你之前发过版本时，从 CDS 取回缺的版本、登记，再和手上的稿子合并（sync.mjs）。
+//     续版前先对齐：别人在你之前发过版本时，默认只预览，带 --merge 时再次核对最新版本，合并成功后登记（sync.mjs）。
 //     check 带 --workspace-credential 时会先看 CDS 有没有更新的版本，有就停下，让你先 sync，不等到发布才被退回。
 //
 //   node release.mjs register [--workspace-credential] --commit <来源提交> [--design <稿件编号>] [--dir <稿件目录>]

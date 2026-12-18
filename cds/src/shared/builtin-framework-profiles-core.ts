@@ -249,7 +249,7 @@ export const FW_CDS_UI_PROFILE: DesignFrameworkProfile = {
   workbenchTitle: '工作台：所有模块的统一入口契约',
   workbenchSubtitle: '容器骨架固定不绑死单一角色，各模块按服务端返回权限集合动态挂载待办与快捷入口。',
   workbenchEntries: [
-    { block: '待我处理', rule: '后端按当前身份返回待办分类与计数，按停留时长排序；0 项显示「没有等你处理的事项」', currentScope: '设计验收、交接接手、框架提议评审', nextScope: '生产热修单次批准、工程债务到期提醒' },
+    { block: '待我处理', rule: '后端按当前身份返回待办分类与计数，按停留时长排序。设计库首页仅在本人有待办时显示。待认领需求从状态筛选或原文件夹查看。', currentScope: '设计验收、交接接手、框架提议评审', nextScope: '生产热修单次批准、工程债务到期提醒' },
     { block: '快捷主动作', rule: '固定在模块页头右侧的唯一实心主按钮，无权限时不渲染', currentScope: '打开全屏五画板工作台 / 收到，开始做', nextScope: '每屏严格限制 1 个主动作' },
     { block: '常用视图', rule: '<= 6 个高频视图平铺，超出收进更多抽屉防折行', currentScope: '设计库、框架画册、作品展示、工程规划', nextScope: '集群拓扑、验收知识库' },
     { block: '全局命令检索', rule: 'Ctrl+K 命令面板按系统分组检索当前授权模块与分支', currentScope: '8 大一级模块全覆盖', nextScope: '多实例跨集群联邦检索' },
