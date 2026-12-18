@@ -70,6 +70,7 @@ import type { StateBackingStore, StateDirtyKind, StateSaveHint } from './backing
 import { performance } from 'node:perf_hooks';
 import { setImmediate as yieldToIO } from 'node:timers/promises';
 import { pruneWebhookDeliveries } from '../../services/webhook-delivery-retention.js';
+import { withReleaseLogWindow } from '../../services/release-log-buffer.js';
 import { isReleaseRunInFlight, isSuccessfulReleaseRun } from '../../services/release-retention.js';
 import { recordMainThreadSection, timeMainThreadSection } from '../../services/main-thread-diagnostics.js';
 import { recordFullSnapshot, snapshotCallers, type FullSnapshotReason } from '../../services/experience-diagnostics.js';
@@ -248,38 +249,57 @@ function takeLastRecordEntries<T>(record: Record<string, T> | undefined, maxEntr
 const MIN_SUCCESSFUL_RELEASE_RUNS = 2;
 
 /**
- * 按发布目标收发布记录：每个目标留最近 `perTarget` 条，外加在途的和最近两次成功的。
- *
- * 原来是全局按键顺序取最后 N 条，再把批次记录拼在后面。重启后读回来的顺序就是
- * 「普通记录在前、批次记录在后」，于是下一次压缩取的「最后 N 条」全是批次记录，
- * 生产环境刚发的那一条反而被丢掉，线上版本变成「从未发布」，也没有可回滚的版本
- * （2026-12-05 MAP 正式环境）。时间顺序只认 startedAt，不认键顺序。
+ * 全局文档压缩只收日志尾部，先保留每笔发布的终态、关联请求和回滚依据。
+ * per-target 的业务保留策略由 StateService 在新增发布时执行，不能因其他项目
+ * 的日志或定时任务变多就提前执行。不得修改内存里的实时流。
  */
 function compactReleaseRuns(
   runs: Record<string, ReleaseRun> | undefined,
-  perTarget: number,
-  maxLogsPerRun: number,
-  protectedIds: Set<string> = new Set(),
+  limit: number,
 ): Record<string, ReleaseRun> {
-  const ordered = Object.entries(runs || {}).sort(([, a], [, b]) => b.startedAt.localeCompare(a.startedAt));
-  const seen = new Map<string, { total: number; successful: number }>();
-  const kept = ordered.filter(([id, run]) => {
-    const count = seen.get(run.targetId) || { total: 0, successful: 0 };
-    seen.set(run.targetId, count);
-    const successful = isSuccessfulReleaseRun(run);
-    return count.total++ < perTarget || protectedIds.has(id) || isReleaseRunInFlight(run)
-      || (successful && count.successful++ < MIN_SUCCESSFUL_RELEASE_RUNS);
-  }).reverse();
-  return Object.fromEntries(kept.map(([id, run]) => [
-    id,
-    {
-      ...run,
-      logs: (run.logs || []).slice(-maxLogsPerRun).map((log) => ({
-        ...log,
-        message: truncateTail(log.message, MAX_SERVICE_DEPLOYMENT_LOG_BYTES) || '',
-      })),
-    },
-  ]));
+  return Object.fromEntries(Object.entries(runs || {}).map(([id, run]) => {
+    const source = run.logs || [];
+    // slice(-0) 等于 slice(0)，在预算最紧时反而会保留所有余下的日志。
+    const logs = limit === 0 ? [] : source.slice(-limit).map((log) => ({
+      ...log,
+      message: truncateTail(log.message, MAX_SERVICE_DEPLOYMENT_LOG_BYTES) || '',
+    }));
+    return [id, source.length > logs.length ? withReleaseLogWindow(run, logs) : { ...run, logs }];
+  }));
+}
+
+/** 去掉所有诊断日志后，账本本身仍超限才进入应急保留。 */
+function essentialReleaseRuns(
+  state: GlobalRest,
+): Record<string, ReleaseRun> {
+  const keep = new Set(Object.values(state.releaseBatches || {}).flatMap(batch => batch.targets.flatMap(row =>
+    [row.previousReleaseId, row.runId, row.rollbackRunId, ...row.attempts.map(attempt => attempt.runId)]
+      .filter((id): id is string => Boolean(id)))));
+  const runs = state.releaseRuns || {};
+  const newestFirst = Object.entries(runs).sort(([, a], [, b]) => b.startedAt.localeCompare(a.startedAt));
+  const seen = new Map<string, { successes: number; failure: boolean }>();
+  for (const [id, run] of newestFirst) {
+    const target = JSON.stringify([run.projectId, run.targetId]);
+    const count = seen.get(target) ?? { successes: 0, failure: false };
+    seen.set(target, count);
+    // 在途、每个目标的最近一次失败、当前版本和上个可回滚版本。
+    if (isReleaseRunInFlight(run)) keep.add(id);
+    else if (isSuccessfulReleaseRun(run)) {
+      if (++count.successes <= MIN_SUCCESSFUL_RELEASE_RUNS) keep.add(id);
+    } else if (!count.failure) {
+      count.failure = true;
+      keep.add(id);
+    }
+  }
+  // 只扩展直接引用，与发布保留策略一致，避免沿 previousReleaseId 保存整条链。
+  for (const id of [...keep]) {
+    const run = runs[id];
+    if (!run) continue;
+    for (const linked of [run.previousReleaseId, run.rollbackTargetReleaseId, run.rollbackOf]) {
+      if (linked) keep.add(linked);
+    }
+  }
+  return Object.fromEntries(Object.entries(runs).filter(([id]) => keep.has(id)));
 }
 
 /**
@@ -388,16 +408,17 @@ function compactGlobalRestToFit(restOfState: GlobalRest, fields?: GlobalFields):
   // These fields are diagnostic/history data. They must never make the
   // control-plane state unflushable; projects/branches already live in split
   // collections and stay intact.
-  // Batch request receipts and rollback evidence must survive diagnostic compaction.
-  const batchRunIds = new Set(Object.values(restOfState.releaseBatches || {}).flatMap(batch => batch.targets.flatMap(row =>
-    [row.previousReleaseId, row.runId, row.rollbackRunId, ...row.attempts.map(attempt => attempt.runId)]
-      .filter((id): id is string => Boolean(id)))));
+  let previousLogLimit = Infinity;
   const retentionSteps = [200, 100, 50, 20, 10, 5, 0];
   for (const maxEntries of retentionSteps) {
     restOfState.logs = takeLastRecordEntries(restOfState.logs, maxEntries);
     restOfState.containerLogArchives = takeLastRecordEntries(restOfState.containerLogArchives, maxEntries);
     restOfState.serviceDeployments = takeLastRecordEntries(restOfState.serviceDeployments, maxEntries);
-    restOfState.releaseRuns = compactReleaseRuns(restOfState.releaseRuns, maxEntries, Math.min(20, Math.max(0, maxEntries)), batchRunIds);
+    const logLimit = Math.max(1, Math.min(20, maxEntries));
+    if (logLimit < previousLogLimit) {
+      restOfState.releaseRuns = compactReleaseRuns(restOfState.releaseRuns, logLimit);
+      previousLogLimit = logLimit;
+    }
     // 定时任务运行史同属「诊断/历史」，也整段嵌在 global 文档里。这道兜底此前对它
     // 视而不见——运行史一旦把文档顶过上限，compact 走完整条阶梯也压不下来，
     // global 文档就此写不进去，连分支/项目的后续变更一起丢（Codex #1471 P1）。
@@ -412,6 +433,10 @@ function compactGlobalRestToFit(restOfState: GlobalRest, fields?: GlobalFields):
     if (fits(maxEntries)) return restOfState;
   }
 
+  // 尽量保留每笔最后一行。连一行都放不下时，先试无日志账本。
+  restOfState.releaseRuns = compactReleaseRuns(restOfState.releaseRuns, 0);
+  if (fits(0)) return restOfState;
+  restOfState.releaseRuns = essentialReleaseRuns(restOfState);
   // 固定部分已超预算时最后一档也可能没有比较 runs。不得复用上一个档位。
   if (fields) {
     fields.set('releaseRuns', JSON.stringify(restOfState.releaseRuns));

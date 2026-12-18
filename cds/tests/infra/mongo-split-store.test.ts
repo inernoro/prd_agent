@@ -1,3 +1,4 @@
+import { buildReleaseLogSnapshot } from '../../src/services/release-log-buffer.js';
 import { resumeMaintenanceDeploys, SelfUpdateDeferredError } from '../../src/services/webhook-maintenance-retry.js';
 import { stuckDeploySaveHints } from '../../src/services/async-stuck-deploy-reconciler.js';
 import { applyDockerStop, saveBranchStop } from '../../src/services/docker-lifecycle-state.js';
@@ -1742,6 +1743,68 @@ describe('MongoSplitStateBackingStore', () => {
     expect(reopened.load()?.releaseBatches?.batch.status).toBe('interrupted');
   });
 
+  it.each(['global', 'full'] as const)('keeps release receipts through the zero-log tier and restarts (%s)', async (mode) => {
+    const handle = new FakeSplitHandle();
+    const state = emptyState();
+    const at = (i: number) => new Date(Date.UTC(2026, 11, 17, 0, i)).toISOString();
+    // 58 份批次证据之外还有一笔失败发布。剩余 48 KiB 能放下账本，放不下每笔一行日志。
+    state.customEnv = { FIXED: 'x'.repeat(12 * 1024 * 1024 - 48 * 1024) };
+    const ids = Array.from({ length: 59 }, (_, i) => 'release-' + i);
+    state.releaseBatches = { batch: { targets: [{ runId: ids[0], attempts: ids.slice(0, 58).map(runId => ({ runId })) }] } } as any;
+    state.releaseRuns = Object.fromEntries(ids.map((releaseId, i) => {
+      const seq = i === 58 ? 83734 : 48;
+      const logs = Array.from({ length: 20 }, (_, j) =>
+        ({ seq: seq - 19 + j, at: at(i), level: 'info', message: 'x'.repeat(1024) }));
+      return [releaseId, { releaseId, targetId: 'target', projectId: 'p', branchId: 'b', commitSha: 'a'.repeat(40),
+        status: i === 58 ? 'failed' : 'success', startedAt: at(i), finishedAt: at(i + 1), seq, logs,
+        firstEventSeq: seq - 19, requestId: 'request-' + i, error: i === 58 ? 'fixture failure' : undefined }];
+    })) as any;
+    let current = state;
+    for (let restart = 0; restart < 3; restart++) {
+      const store = new MongoSplitStateBackingStore(handle);
+      await store.init();
+      store.save(current, mode === 'global' ? [{ kind: 'global' }] : undefined);
+      await store.flush();
+      const persisted = handle.global.docs.get('global')!.state;
+      expect(Object.keys(persisted.releaseRuns ?? {}).sort()).toEqual([...ids].sort());
+      expect(Buffer.byteLength(JSON.stringify(persisted))).toBeLessThanOrEqual(12 * 1024 * 1024);
+      const reopened = new MongoSplitStateBackingStore(handle);
+      await reopened.init();
+      current = reopened.load()!;
+      const failed = current.releaseRuns![ids[58]];
+      expect(failed).toMatchObject({ status: 'failed', seq: 83734, requestId: 'request-58', error: 'fixture failure' });
+      expect(buildReleaseLogSnapshot(failed, 83733)).toEqual({ firstEventSeq: 83735, logs: [], truncated: true });
+      expect(buildReleaseLogSnapshot(failed, 83734).truncated).toBe(false);
+      expect(current.releaseRuns![ids[0]].logs).toHaveLength(0);
+    }
+    expect(state.releaseRuns![ids[58]].logs).toHaveLength(20);
+    expect(state.releaseRuns![ids[58]].firstEventSeq).toBe(83715);
+  });
+
+  it.each([[104, 5], [32, 1]])('retains all failures with %i KiB spare and a tail of %i', async (spare, tail) => {
+    const handle = new FakeSplitHandle();
+    const store = new MongoSplitStateBackingStore(handle);
+    await store.init();
+    const state = emptyState();
+    state.customEnv = { FIXED: 'x'.repeat(12 * 1024 * 1024 - spare * 1024) };
+    state.releaseRuns = Object.fromEntries(Array.from({ length: 14 }, (_, i) => {
+      const releaseId = 'failed-' + i;
+      return [releaseId, { releaseId, targetId: 'prod', status: 'failed', seq: 99,
+        startedAt: new Date(i * 1000).toISOString(),
+        logs: Array.from({ length: 20 }, (_, j) => ({ seq: 80 + j, message: 'x'.repeat(1024) })) }];
+    })) as any;
+    store.save(state);
+    await store.flush();
+    const persisted = handle.global.docs.get('global')!.state;
+    expect(Object.keys(persisted.releaseRuns ?? {})).toHaveLength(14);
+    const first = persisted.releaseRuns!['failed-0'];
+    expect(first.logs).toHaveLength(tail);
+    expect(first.firstEventSeq).toBe(100 - tail);
+    expect(first.logs.at(-1)?.seq).toBe(99);
+    expect(Buffer.byteLength(JSON.stringify(persisted))).toBeLessThanOrEqual(12 * 1024 * 1024);
+  });
+
+
   it('keeps what every environment is running, and the version it can return to, across repeated compactions', async () => {
     const handle = new FakeSplitHandle();
     const at = (day: number) => new Date(Date.UTC(2026, 10, day)).toISOString();
@@ -1756,6 +1819,9 @@ describe('MongoSplitStateBackingStore', () => {
       run('prod-current', 'prod', 'success', 13),
       ...Array.from({ length: 12 }, (_, index) => run(`prod-failed-${index}`, 'prod', 'failed', 14 + index)),
       run('customer-only', 'customer', 'success', 2), run('in-flight', 'other', 'running', 3)]) as any;
+    // 固定字段已单独超预算。紧急保留仍须留下最新失败及直接引用，不能沿整个链无限展开。
+    state.releaseRuns!['prod-failed-11'].previousReleaseId = 'prod-failed-4';
+    state.releaseRuns!['prod-failed-4'].previousReleaseId = 'prod-failed-2';
     state.releaseBatches = { batch: { id: 'batch', status: 'completed', targets: [{ runId: 'batch-0', attempts: batch.map(([id]) => ({ runId: id })) }] } } as any;
     const fixed = 'x'.repeat(13 * 1024 * 1024);
     (state as any).customEnv = { _global: { HUGE: fixed } };
@@ -1772,6 +1838,8 @@ describe('MongoSplitStateBackingStore', () => {
       const kept = Object.keys(current.releaseRuns || {});
       expect(kept).toEqual(expect.arrayContaining(['prod-current', 'prod-previous', 'customer-only', 'in-flight']));
       expect(kept).not.toContain('prod-old');
+      expect(kept).toEqual(expect.arrayContaining(['prod-failed-11', 'prod-failed-4']));
+      expect(kept).not.toContain('prod-failed-2');
     }
   });
 
