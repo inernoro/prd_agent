@@ -1927,6 +1927,77 @@ describe('Branch Routes', () => {
       expect(web.url).toBe(`https://${body.previewSlug}.example.test`);
     });
 
+    it.each(['custom-domains', 'subdomain-aliases'] as const)('入口保存范围仅含本分支，支持写入和清空 %s', async endpoint => {
+      seedProject('proj-a', 'a');
+      seedRunningBranch('branch-a', 'proj-a', 'main', []);
+      const alias = endpoint === 'subdomain-aliases';
+      const save = vi.spyOn(stateService, 'save');
+      for (const values of [[alias ? 'gateway-alt' : 'gateway-alt.example.test'], []]) {
+        save.mockClear();
+        const result = await request(server, 'PUT', '/api/branches/branch-a/' + endpoint,
+          alias ? { aliases: values } : { domains: values }, { 'X-Test-Key': 'A' });
+        expect(result.status).toBe(200);
+        expect(save.mock.calls).toEqual([[[{ kind: 'branches', id: 'branch-a' }]]]);
+        expect(alias ? stateService.getBranchSubdomainAliases('branch-a') : stateService.getBranchCustomDomains('branch-a')).toEqual(values);
+      }
+    });
+
+    it.each(['branch', 'project'] as const)('入口保存范围覆盖分支和相应的项目底座 %s', async scope => {
+      seedProject('proj-a', 'a');
+      seedProfiles('proj-a');
+      seedRunningBranch('branch-a', 'proj-a', 'main', ['web', 'gateway']);
+      stateService.setBranchProfileOverride('branch-a', 'gateway', { subdomain: 'old', command: 'keep' });
+      const save = vi.spyOn(stateService, 'save');
+      const result = await request(server, 'PUT', '/api/branches/branch-a/web-entry-config', {
+        scope, entries: [{ serviceId: 'gateway', name: '入口', subdomain: 'gw', path: '/console' }],
+      }, { 'X-Test-Key': 'A' });
+      expect(result.status).toBe(200);
+      const branch = { kind: 'branches', id: 'branch-a' };
+      expect(save.mock.calls).toEqual([[scope === 'project' ? [branch, { kind: 'global' }] : [branch]]]);
+      const override = stateService.getBranchProfileOverride('branch-a', 'gateway')!;
+      expect(override.command).toBe('keep');
+      expect(override.subdomain).toBe(scope === 'project' ? undefined : 'gw');
+      expect(stateService.getBuildProfile('gateway')!.subdomain).toBe(scope === 'project' ? 'gw' : undefined);
+    });
+
+    it('批量别名按请求顺序报告完整域名、规范名与历史别名，保留自己的服务占用', async () => {
+      seedProject('proj-a', 'a');
+      seedProfiles('proj-a');
+      seedRunningBranch('item-0', 'proj-a', 'main', ['web', 'gateway']);
+      seedRunningBranch('item-1', 'proj-a', 'extra', ['web', 'gateway']);
+      stateService.updateBuildProfile('gateway', { subdomain: 'llmgw' });
+      stateService.setBranchCustomDomains('item-1', ['taken.example.test']);
+      const scan = vi.spyOn(stateService, 'getAllBranches');
+      const published = namedServiceLabel(computePreviewSlug('main', 'a'), 'llmgw');
+      const aliases = [...Array.from({ length: 10 }, (_, i) => 'free' + i), published + '-web', 'taken', published];
+      const result = await request(server, 'PUT', '/api/branches/item-0/subdomain-aliases', { aliases }, { 'X-Test-Key': 'A' });
+      expect(result.status).toBe(409);
+      expect((result.body as any).collisions.map((row: { alias: string }) => row.alias)).toEqual(['taken', published + '-web', published]);
+      expect(scan.mock.calls.length).toBeLessThan(5);
+      expect(stateService.getBranchSubdomainAliases('item-0')).toEqual([]);
+    });
+
+    it('项目入口逐分支校验仅枚举一次已发布地址，下一请求重新计算别名占用', async () => {
+      seedProject('proj-a', 'a');
+      seedProfiles('proj-a');
+      for (let i = 0; i < 24; i++) seedRunningBranch('item-' + i, 'proj-a', 'feature/' + i, ['web', 'gateway']);
+      const scan = vi.spyOn(stateService, 'getAllBranches');
+      const put = (label: string) => request(server, 'PUT', '/api/branches/item-0/web-entry-config', {
+        scope: 'project', entries: [{ serviceId: 'gateway', name: '入口', subdomain: label, path: '/' }],
+      }, { 'X-Test-Key': 'A' });
+      expect((await put('gw')).status).toBe(200);
+      // 读配置和拼响应可以各取分支快照，次数不应随继承项目设置的分支数增长。
+      expect(scan.mock.calls.length).toBeLessThan(10);
+      const slug = computePreviewSlug('feature/23', 'a');
+      stateService.setBranchSubdomainAliases('item-1', [namedServiceLabel(slug, 'next')]);
+      const conflict = await put('next');
+      expect(conflict.status).toBe(409);
+      expect((conflict.body as any).collisions).toEqual(expect.arrayContaining([expect.objectContaining({ branchId: 'item-23' })]));
+      expect(stateService.getBuildProfile('gateway')!.subdomain).toBe('gw');
+      stateService.setBranchSubdomainAliases('item-1', []);
+      expect((await put('next')).status).toBe(200);
+    });
+
     it('PUT scope=project 写进项目构建配置，命名入口立刻出现在入口清单里', async () => {
       seedProject('proj-a', 'a');
       seedProfiles('proj-a');
