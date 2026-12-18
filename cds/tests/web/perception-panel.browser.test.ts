@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { readFile } from 'node:fs/promises';
 import { build } from 'esbuild';
 import { chromium } from 'playwright';
 import { expect, it } from 'vitest';
@@ -56,6 +57,54 @@ it('轮询保留正在看的事件，事件消失或摘要过期后不换单、�
     await open.click();
     await modal.getByRole('button', { name: '查看原监控项' }).click();
     expect(await page.title()).toBe('A');
+  } finally {
+    await browser.close();
+  }
+}, 30_000);
+
+it('多次交接按可用宽度排列，合计与未匹配数保持单行可读', async () => {
+  const bundle = await build({
+    stdin: {
+      resolveDir: path.resolve('web'), loader: 'tsx', contents: `
+        import { createRoot } from 'react-dom/client';
+        import { PerceptionPanel } from './src/pages/status/PerceptionPanel';
+        const scope = { projectId: 'cds-self-monitor', environment: 'production' };
+        const targets = [{ ...scope, id: 'A', overviewIncluded: true }];
+        const incident = { ...scope, id: 's', state: 'check', title: '断连', observedAt: 1, openedAt: 1,
+          targetIds: ['A'], facts: [], unmatched: 3,
+          bursts: Array.from({ length: 13 }, (_, i) => ({ at: (i + 1) * 60000, count: 200 })) };
+        const summary = { perception: { generatedAt: 1, expiresAt: 100, cases: [incident] } };
+        createRoot(document.getElementById('root')).render(
+          <PerceptionPanel summary={summary} targets={targets} now={1} onOpen={() => {}} />);
+      `,
+    },
+    alias: { '@': path.resolve('web/src') }, define: { 'process.env.NODE_ENV': '"production"' },
+    loader: { '.css': 'empty' }, format: 'iife', jsx: 'automatic', bundle: true, write: false,
+  });
+  const browser = await chromium.launch(process.env.CDS_CHROMIUM_PATH
+    ? { executablePath: process.env.CDS_CHROMIUM_PATH } : { channel: 'chrome' });
+  try {
+    const page = await browser.newPage({ reducedMotion: 'reduce' });
+    page.setDefaultTimeout(5000);
+    await page.setContent('<div id="root"></div>');
+    await page.addStyleTag({ content: '*{box-sizing:border-box;margin:0;padding:0}' +
+      await readFile(path.resolve('web/src/pages/status/perception-panel.css'), 'utf8') });
+    await page.addScriptTag({ content: bundle.outputFiles[0].text });
+    await page.getByRole('button', { name: '查看感知系统研判' }).click();
+    const labels = page.locator('.pc-bursts li b');
+    await labels.first().waitFor();
+    for (const width of [320, 1440]) {
+      await page.setViewportSize({ width, height: 800 });
+      const values = await labels.evaluateAll(labels => labels.map(el => {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        const box = el.getBoundingClientRect();
+        return { left: box.left, top: box.top, count: Number(el.textContent), lines: range.getClientRects().length };
+      }));
+      expect(values.map(v => v.count)).toEqual([1400, 200, 200, 200, 200, 200, 200, 3]);
+      const axis = width === 320 ? 'top' : 'left';
+      expect(values.every((v, i) => v.lines === 1 && (!i || v[axis] > values[i - 1][axis]))).toBe(true);
+    }
   } finally {
     await browser.close();
   }

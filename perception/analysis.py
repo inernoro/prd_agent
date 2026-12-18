@@ -78,11 +78,15 @@ def match_handoffs(log, windows):
     return [dict(at=at, count=n) for at, n in sorted(counts.items())], resets
 
 
-def newer_disconnect(row, extra, now):
+def disconnect_at(extra):
     log = extra.get("streams")
-    return (row["project"] == CDS and row["component"] == WIDGET and log
-            and log["count"] and row["at"] < log["last"] <= now + 5000
-            and now - log["last"] < 6 * HOUR)
+    return log.get("retained", log).get("last", 0) if log else 0
+
+
+def newer_disconnect(row, extra, now):
+    last = disconnect_at(extra)
+    return (row["project"] == CDS and row["component"] == WIDGET and
+            row["at"] < last <= now and now - last < 6 * HOUR)
 
 
 def newer_rejection(row, extra, now):
@@ -150,7 +154,7 @@ def facts(row, extra):
         if name == WIDGET:
             log = extra.get("streams")
             if log and value is not None:
-                return [("监控采样", f"{value} 次"), ("滚动复核", f"{log['count']} 次"),
+                return [("监控采样", f"{value} 次"), ("本次查询", f"{log['count']} 次"),
                         ("同秒最多", f"{log['peak']} 次")] if log.get("peak") else []
     if row["project"] == MAP:
         plan = extra.get("inspections", {}).get(name)
@@ -188,6 +192,8 @@ def classify(row, now, extra):
         if project == CDS and name == DISK and "blocks" in extra:
             # A late log can correct a milestone even after the pressure has subsided.
             result["_rejections"] = extra["blocks"]
+        if project == CDS and name == WIDGET:
+            result["_streamLast"] = disconnect_at(extra)
         if state in ("warn", "failed", "check"):
             result["facts"] = [dict(label=label, value=v) for label, v in facts(row, extra)]
             if result["observedAt"] > row["at"]:
@@ -376,27 +382,41 @@ def classify(row, now, extra):
             if log:
                 detail += f"复核近 6 小时{'至少' if log['truncated'] else ''} {log['count']} 次，其中 {log['reset']} 次连接重置。"
             case = finding("check", detail, "检查当前状态流是否重新收到数据。历史断连无法证明仍在中断。",
-                           "预览进度曾断连", log["last"] if newer else at)
+                           "预览进度曾断连", disconnect_at(extra) if newer else at)
             if missing:
                 case.update(inputGap=True, facts=[])
             if log and log.get("checked"):
                 case.update(sampledAt=at, recheckedAt=log["checked"])
-                if log.get("last"):
-                    case["lastFailureAt"] = log["last"]
+                observed = log.get("retained", log)
+                if not observed["count"] and log["count"] and any(not t or t > now for t, _, _ in log.get("samples", [])):
+                    case["evidence"] += "部分日志时间不可核实，暂不关联交接。"
+                    return case
+                if observed.get("last"):
+                    case["lastFailureAt"] = observed["last"]
+                    if observed.get("samples"):
+                        case["lastFailureCount"] = sum(n for t, _, n in observed["samples"] if t == observed["last"])
+                total = observed["count"]
+                count = "至少" if log["truncated"] else ""
+                description = f"{original}近 6 小时复核{count} {total} 次失败，"
+                if observed is not log and observed["samples"] != log["samples"]:
+                    description = (f"{original}本次查询返回{count} {log['count']} 次。"
+                                   f"近 6 小时账本去重后至少 {total} 次失败，")
+                    case["evidence"] = description + f"其中 {observed['reset']} 次连接重置。"
                 windows = extra.get("handoffs", [])
-                bursts, resets = match_handoffs(log, windows)
+                bursts, resets = match_handoffs(observed, windows)
                 if bursts:
                     linked = sum(b["count"] for b in bursts)
-                    other = log["count"] - linked
-                    case.update(bursts=bursts, unmatched=other)
-                    count = "至少" if log["truncated"] else ""
-                    case["evidence"] = (f"{original}近 6 小时复核{count} {log['count']} 次失败，"
+                    other = total - linked
+                    # Keep the text if the full breakdown exceeds the CDS view contract.
+                    if len(bursts) <= 20 and total <= 5000:
+                        case.update(bursts=bursts, unmatched=other)
+                    case["evidence"] = (description +
                                         f"{linked} 次落在 {len(bursts)} 次 CDS 自更新交接期间，"
                                         f"其中有 {resets} 次连接重置。另有 {other} 次未匹配。")
                     case["action"] = "核对交接前旧流的收尾和新连接的首条数据。"
                     if other:
                         case["action"] += f"另查未匹配的 {other} 次失败。"
-                established = sum(n for at_ms, n in log.get("openAborts", [])
+                established = sum(n for at_ms, n in observed.get("openAborts", [])
                                   if sum(start <= at_ms <= end for start, end in windows) != 1)
                 if established:
                     case["evidence"] += f"其中 {established} 次在状态流建立后中断，无法确认哪一端先断开。"

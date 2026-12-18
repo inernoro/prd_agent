@@ -9,7 +9,7 @@ import sqlite3
 import tempfile
 from pathlib import Path
 
-from .analysis import MINUTE, analyze
+from .analysis import HOUR, MINUTE, analyze
 
 TTL = {"overview": 3 * MINUTE, "board": 61 * MINUTE, "boardReference": 61 * MINUTE}
 PRIORITY = ("warn", "failed", "check", "gap", "verifying")
@@ -17,6 +17,8 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS settings (scope TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS samples (
   source TEXT NOT NULL, started INTEGER NOT NULL, payload TEXT NOT NULL, PRIMARY KEY (source,started));
+CREATE TABLE IF NOT EXISTS stream_evidence (
+  at INTEGER NOT NULL, kind INTEGER NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (at,kind)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS cases (
   id TEXT PRIMARY KEY, project TEXT NOT NULL, signal TEXT NOT NULL, opened INTEGER NOT NULL,
   seen INTEGER NOT NULL, good INTEGER DEFAULT 0, owner TEXT, work TEXT, closed INTEGER, card TEXT NOT NULL);
@@ -81,7 +83,41 @@ def open_db(path, projects):
         db.execute("INSERT INTO settings SELECT ? WHERE NOT EXISTS (SELECT 1 FROM settings)", (scope,))
         if db.execute("SELECT scope FROM settings").fetchone()[0] != scope:
             raise ValueError("目标范围已变，请为新范围指定独立状态目录。")
+        if db.execute("PRAGMA user_version").fetchone()[0] == 0:
+            # Seed once from pre-upgrade redacted observations, never from a previous verdict.
+            for row in db.execute("SELECT payload FROM samples WHERE source='streams' ORDER BY started"):
+                remember_streams(db, json.loads(row["payload"]))
+            db.execute("PRAGMA user_version=1")
     return db
+
+
+def remember_streams(db, record):
+    """Repeated queries overlap. Preserve the largest observed multiplicity per ms and class."""
+    if record["outcome"] != "ok":
+        return
+    data, end = record["data"], record["at"]
+    rows = [(at, int(reset), n) for at, reset, n in data.get("samples", [])]
+    # Established aborts are a subset, never additional failures.
+    rows.extend((at, 2, n) for at, n in data.get("openAborts", []))
+    db.executemany("""INSERT INTO stream_evidence VALUES (?,?,?)
+                   ON CONFLICT(at,kind) DO UPDATE SET n=excluded.n WHERE excluded.n>stream_evidence.n""",
+                   (r for r in rows if r[0] > 0 and -5000 <= end - r[0] <= 6 * HOUR))
+    # Bound state even during a storm. Any totals reported from this history are lower bounds.
+    db.execute("""DELETE FROM stream_evidence WHERE at < (SELECT DISTINCT at FROM stream_evidence
+               ORDER BY at DESC LIMIT 1 OFFSET 4999)""")
+
+
+def stream_window(db, now):
+    """Evidence for correlation only. Never refresh a source timestamp or open an incident here."""
+    samples, aborts = [], []
+    for at, kind, n in db.execute("SELECT at,kind,n FROM stream_evidence WHERE at BETWEEN ? AND ? ORDER BY at,kind",
+                                  (now - 6 * HOUR, now)):
+        if kind == 2:
+            aborts.append([at, n])
+        else:
+            samples.append([at, bool(kind), n])
+    return dict(samples=samples, openAborts=aborts, count=sum(n for _, _, n in samples),
+                reset=sum(n for _, reset, n in samples if reset), last=samples[-1][0] if samples else 0)
 
 
 def save(db, record):
@@ -90,6 +126,8 @@ def save(db, record):
     last = db.execute("SELECT MAX(started) FROM samples WHERE source=?", (source,)).fetchone()[0]
     if last is not None and begin <= last:
         return
+    if source == "streams":
+        remember_streams(db, record)
     db.execute("INSERT INTO samples VALUES (?,?,?)", (source, begin, encode(record)))
     db.execute("""DELETE FROM samples WHERE source=? AND started IN
                (SELECT started FROM samples WHERE source=? ORDER BY started DESC LIMIT -1 OFFSET 48)""",
@@ -268,13 +306,39 @@ def separate_dispatch(card, previous=None):
     return card
 
 
+def interrupted_recovery(db, row, card, failure, now):
+    """A late disconnect between two passes invalidates the earlier pass, even just after closure."""
+    at = card["observedAt"]
+    if not failure or failure >= at or card["state"] != "ok":
+        return False
+    if not row:
+        row = db.execute("""SELECT * FROM cases WHERE project=? AND signal=? AND closed IS NOT NULL
+                         AND seen=? ORDER BY closed DESC LIMIT 1""",
+                         (card["projectId"], card["key"], at)).fetchone()
+    if not row or not 0 < row["good"] < failure:
+        return False
+    case = row["id"]
+    old = json.loads(row["card"])
+    updated = dict(card, title=old["title"], state="verifying", lastFailureAt=failure,
+                   evidence="两次通过之间仍有断连，断连后仅通过一次。",
+                   action="等待同一目标再次独立通过。")
+    remember(db, case, {t: at for t in card["targetIds"]})
+    db.execute("UPDATE cases SET closed=NULL,seen=?,good=?,card=? WHERE id=?", (at, at, encode(updated), case))
+    db.execute("DELETE FROM reviews WHERE id=?", (case,))
+    event(db, case, now, "interrupted", updated)
+    return True
+
+
 def transition(db, card, now):
     project, key = card["projectId"], card["key"]
     row = db.execute("SELECT * FROM cases WHERE project=? AND signal=? AND closed IS NULL",
                      (project, key)).fetchone()
     state, observed = card["state"], card["observedAt"]
     blocks = card.pop("_rejections", None)
+    stream_last = card.pop("_streamLast", None)
     samples = card.pop("_samples", {target: observed for target in card["targetIds"]})
+    if stream_last and interrupted_recovery(db, row, card, stream_last, now):
+        return
     if not row:
         if state not in ("failed", "warn", "check", "gap", "verifying"):
             return
@@ -292,6 +356,14 @@ def transition(db, card, now):
             block_scope(db, case, now, blocks)
         return
     case, old = row["id"], json.loads(row["card"])
+    if stream_last is not None and state == "check" and old.get("lastFailureAt"):
+        # The newest query can be empty or unavailable. Keep the original comparison
+        # point without presenting the previous response as a successful recheck.
+        if old["lastFailureAt"] > card.get("lastFailureAt", 0):
+            card["lastFailureAt"] = old["lastFailureAt"]
+            if "lastFailureCount" in old:
+                card["lastFailureCount"] = old["lastFailureCount"]
+        card["observedAt"] = observed = max(observed, card["lastFailureAt"])
     if reconcile_blocks(db, row, blocks, state, now):
         db.execute("DELETE FROM reviews WHERE id=?", (case,))
     required = dict(db.execute("SELECT target,at FROM confirmations WHERE id=?", (case,)).fetchall())
@@ -342,6 +414,8 @@ def transition(db, card, now):
     baseline = old.get("previousDispatch", old)
     pressure = "remainingPoints" in card and card["remainingPoints"] < old.get("remainingPoints", card["remainingPoints"])
     escalated = (pressure or state == "failed" and old["state"] != "failed"
+                 or card.get("lastFailureAt") == old.get("lastFailureAt") and "lastFailureCount" in old
+                 and card.get("lastFailureCount", 0) > old["lastFailureCount"]
                  or card.get("activeDispatch", 0) > baseline.get("activeDispatch", 0)
                  or card.get("activeBlocked", 0) > baseline.get("activeBlocked", 0)
                  or card.get("unmatched", 0) > old.get("unmatched", 0) and "unmatched" in old
@@ -391,7 +465,11 @@ def _report(db, projects, now, records, path, required):
                 expire_confirmations(db, projects, now)
             for record in records:
                 save(db, record)
+            db.execute("DELETE FROM stream_evidence WHERE at < ?", (now - 6 * HOUR,))
         snapshots = latest(db)
+        stream = snapshots.get("streams")
+        if stream and stream["outcome"] == "ok" and "samples" in stream["data"]:
+            stream["data"]["retained"] = stream_window(db, now)
         for name in required:
             snapshots.setdefault(name, dict(outcome="missing", at=0, data=None))
         data = analyze(snapshots, projects, now, TTL)
@@ -413,6 +491,7 @@ def _report(db, projects, now, records, path, required):
         for card in cards:
             card.pop("_samples", None)
             card.pop("_rejections", None)
+            card.pop("_streamLast", None)
         cases = []
         for row in db.execute("""SELECT cases.*,reviews.result FROM cases
                             LEFT JOIN reviews USING(id) WHERE closed IS NULL"""):

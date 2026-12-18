@@ -24,7 +24,7 @@ STATIC_SECONDS = 30
 REVIEWS = {"tested": "本地验证通过，待线上复核", "investigated": "已核查，持续观察", "incomplete": "已核查，待补证据"}
 EVENTS = {"opened": "立项", "taken": "接手", "reviewed": "核查", "changed": "变化",
           "blocked": "确认拦截", "block-revised": "拦截复核", "correlated": "关联",
-          "escalated": "升级", "closed": "结案"}
+          "escalated": "升级", "interrupted": "恢复中断", "closed": "结案"}
 WORK = {"business": "排查业务", "monitor": "排查监控", "verify": "复核现场"}
 
 
@@ -185,7 +185,8 @@ def signature_of(card):
     dispatch = card.get("previousDispatch", card)
     return (card["state"], card["taken"], card.get("review"), card.get("remainingPoints"),
             card.get("bursts"), card.get("unmatched"), card["trail"].get("firstBlockedAt"),
-            dispatch.get("lastFailureAt"), dispatch.get("activeDispatch"), dispatch.get("activeBlocked"))
+            dispatch.get("lastFailureAt"), card.get("lastFailureCount"),
+            dispatch.get("activeDispatch"), dispatch.get("activeBlocked"))
 
 
 def poll(db, path, projects, options):

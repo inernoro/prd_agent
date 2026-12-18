@@ -1,6 +1,7 @@
-from perception import sources
+from perception import ledger, sources
+from perception.analysis import HOUR
 from perception.sources import WIDGET
-from perception.tests.test_incidents import LedgerFixture, NOW, point, record, summary
+from perception.tests.test_incidents import LedgerFixture, NOW, PROJECTS, point, record, summary
 
 
 def receipt(at=NOW, **extra):
@@ -14,6 +15,129 @@ def error(at, code="ECONNRESET"):
 
 
 class TestHandoffs(LedgerFixture):
+    def test_disconnect_between_passes_invalidates_recovery_in_any_arrival_order(self):
+        for i, order in enumerate(("before", "together", "after")):
+            base = 100*i
+            def observation(t, failed=False):
+                at = NOW+base+t
+                return summary(point(WIDGET, int(failed), at=at, up=not failed,
+                                     status="down" if failed else "up"), at=at)
+            initial = self.only(self.run_at(base, observation(0, True)))
+            ledger.take(self.db, initial["id"], "ops", "verify", NOW+base+1)
+            ledger.review(self.db, initial["id"], "ops", "tested", "a"*64, NOW+base+2)
+            self.only(self.run_at(base+3, observation(3)))
+            stream = sources.streams(dict(logs=[error(NOW+base+4)]))
+            if order == "before":
+                self.run_at(base+5, record("streams", stream, NOW+base+5))
+                d = self.run_at(base+6, observation(6))
+            elif order == "together":
+                d = self.run_at(base+6, observation(6), record("streams", stream, NOW+base+6))
+            else:
+                self.run_at(base+6, observation(6))
+                d = self.run_at(base+7, record("streams", stream, NOW+base+7))
+            c = self.only(d)
+            self.assertEqual((c["state"], c["id"], c["taken"], c["review"]),
+                             ("verifying", initial["id"], True, None), order)
+            self.assertEqual(self.only(self.run_at(base+8))["state"], "verifying")
+            self.assertNotIn(initial["id"], [c["id"] for c in self.run_at(base+9, observation(9))["cases"]])
+            self.assertNotIn(initial["id"], [c["id"] for c in self.run_at(base+10)["cases"]])
+
+    def test_late_green_summary_cannot_hide_a_newer_failure_lost_by_upstream(self):
+        stream = sources.streams(dict(logs=[error(NOW+1)]))
+        self.run_at(2, record("overview", None, NOW+2, "timeout"), record("streams", stream, NOW+2))
+        self.run_at(3, record("streams", sources.streams(dict(logs=[])), NOW+3))
+        c = self.only(self.run_at(4, summary(point(WIDGET, 0), at=NOW+4)))
+        self.assertEqual((c["state"], c["lastFailureAt"]), ("check", NOW+1))
+        self.assertIn("本次查询返回 0 次", c["evidence"])
+        again = self.only(self.run_at(5, record("handoffs", [[NOW, NOW+2]], NOW+5)))
+        self.assertEqual(again["bursts"], [dict(at=NOW, count=1)])
+        self.assertEqual((again["id"], again["observedAt"]), (c["id"], NOW+1))
+
+    def test_delayed_failure_after_recheck_timeout_invalidates_earlier_receipt(self):
+        first = sources.streams(dict(logs=[error(NOW+1)]))
+        red = summary(point(WIDGET, 1, at=NOW+10, status="down", up=False), at=NOW+10)
+        c = self.only(self.run_at(10, red, record("streams", first, NOW+10)))
+        ledger.take(self.db, c["id"], "ops", "verify", NOW+11)
+        ledger.review(self.db, c["id"], "ops", "tested", "a"*64, NOW+12)
+        self.run_at(13, record("streams", None, NOW+13, "timeout"))
+        self.assertEqual(self.only(self.run_at(14, record("streams", first, NOW+14)))["review"], "tested")
+        self.run_at(15, record("streams", None, NOW+15, "timeout"))
+        later = sources.streams(dict(logs=[error(NOW+2)]))
+        self.assertIsNone(self.only(self.run_at(16, record("streams", later, NOW+16)))["review"])
+
+    def test_rolling_counts_survive_pruning_restart_and_overlapping_queries(self):
+        rows = [error(NOW+1), error(NOW+1), error(NOW+1, "other"), error(NOW+20)]
+        sample = point(WIDGET, 4, up=False, status="down", interval=21600)
+        stream = sources.streams(dict(logs=rows))
+        c = self.only(self.run_at(25, summary(sample), record("streams", stream, NOW+25),
+                                  record("handoffs", [[NOW, NOW+10]], NOW+25)))
+        ledger.take(self.db, c["id"], "ops", "verify", NOW+26)
+        ledger.review(self.db, c["id"], "ops", "incomplete", "a"*64, NOW+27)
+        # Simulate a database from before the rolling index.
+        with self.db:
+            self.db.execute("DROP TABLE stream_evidence")
+            self.db.execute("PRAGMA user_version=0")
+        self.db.close()
+        self.db = ledger.open_db(self.path, PROJECTS)
+        self.addCleanup(self.db.close)
+        fragment = sources.streams(dict(logs=rows[:1]))
+        for t in range(30, 81):
+            d = self.only(self.run_at(t, record("streams", fragment, NOW+t)))
+            self.assertEqual((d["id"], d["review"], d["lastFailureAt"]), (c["id"], "incomplete", NOW+20))
+        self.assertIn("本次查询返回 1 次", d["evidence"])
+        self.assertIn("账本去重后至少 4 次", d["evidence"])
+        self.assertEqual((d["bursts"], d["unmatched"]), ([dict(at=NOW, count=3)], 1))
+        self.assertEqual(ledger.latest(self.db)["streams"]["data"]["count"], 1)
+        self.assertNotIn("private", repr(ledger.stream_window(self.db, NOW+81)))
+        # Repeating the full query must not escalate or inflate totals.
+        self.assertEqual(self.only(self.run_at(82, record("streams", stream, NOW+82)))["review"], "incomplete")
+        self.assertEqual(ledger.stream_window(self.db, NOW+6*HOUR+1)["count"], 4)
+        self.assertEqual(ledger.stream_window(self.db, NOW+6*HOUR+2)["count"], 1)
+        self.run_at(6*HOUR+21)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM stream_evidence").fetchone()[0], 0)
+
+    def test_historical_evidence_cannot_promote_missing_data_or_block_a_new_pass(self):
+        raw = sources.streams(dict(logs=[error(NOW+1)]))
+        first = self.only(self.run_at(2, summary(point(WIDGET, 1, status="down", up=False)),
+                                     record("streams", raw, NOW+2), record("handoffs", [[NOW, NOW+1]], NOW+2)))
+        missing = self.only(self.run_at(3, record("streams", None, NOW+3, "transport")))
+        self.assertNotIn("bursts", missing)
+        self.assertIn("原采样 1 次", missing["evidence"])
+        self.assertNotIn("账本", missing["evidence"])
+        empty = record("streams", sources.streams(dict(logs=[])), NOW+4)
+        self.assertEqual(self.only(self.run_at(4, empty))["bursts"], first["bursts"])
+        def good(t):
+            return summary(point(WIDGET, 0, at=NOW+t), at=NOW+t)
+        self.assertEqual(self.only(self.run_at(5, good(5)))["state"], "verifying")
+        self.assertNotIn(first["id"], [c["id"] for c in self.run_at(6, good(6))["cases"]])
+
+    def test_untrusted_dates_and_superseded_queries_cannot_enter_the_window(self):
+        self.run_at(5, record("streams", sources.streams(dict(logs=[error(NOW-6*HOUR), error(NOW+5006)])), NOW+5))
+        self.run_at(7, record("streams", sources.streams(dict(logs=[error(NOW+1)])), NOW+2))
+        self.assertEqual(ledger.stream_window(self.db, NOW+7)["count"], 0)
+
+    def test_small_clock_skew_waits_for_event_time_and_new_multiplicity_invalidates_review(self):
+        single = sources.streams(dict(logs=[error(NOW+501)]))
+        before = self.run_at(2, summary(point(WIDGET, 0)), record("streams", single, NOW+2))
+        self.assertFalse(any(c["key"].endswith(WIDGET) for c in before["cases"]))
+        c = self.only(self.run_at(502))
+        self.assertEqual(c["lastFailureAt"], NOW+501)
+        ledger.take(self.db, c["id"], "ops", "verify", NOW+503)
+        ledger.review(self.db, c["id"], "ops", "tested", "a"*64, NOW+504)
+        repeated = sources.streams(dict(logs=[error(NOW+501)]*2))
+        changed = self.only(self.run_at(505, record("streams", repeated, NOW+505)))
+        self.assertIsNone(changed["review"])
+        self.assertEqual(changed["lastFailureCount"], 2)
+
+    def test_too_many_failures_still_produce_readable_evidence(self):
+        stream = sources.streams(dict(logs=[error(NOW+1)]*5000))
+        sample = point(WIDGET, 5000, status="down", up=False)
+        self.run_at(4, summary(sample), record("streams", stream, NOW+4))
+        more = sources.streams(dict(logs=[error(NOW+2)]))
+        c = self.only(self.run_at(5, record("streams", more, NOW+5), record("handoffs", [[NOW, NOW+4]], NOW+5)))
+        self.assertIn("至少 5001 次", c["evidence"])
+        self.assertNotIn("bursts", c)
+
     def test_link_does_not_hide_failures_or_leak_log_fields(self):
         r = [error(NOW-1), error(NOW+1), error(NOW+1), error(NOW+9876, "UPSTREAM"),
              error(NOW+10000), error(NOW+18000, "OTHER")]

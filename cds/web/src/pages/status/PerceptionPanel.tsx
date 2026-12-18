@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type CSSProperties } from 'react';
 import { ArrowUpRight, Check, ChevronRight, Radio, UserRoundCheck } from 'lucide-react';
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import type { PerceptionCase, PerceptionState } from '../../../../src/shared/perception';
@@ -46,9 +46,9 @@ function Evidence({ item }: { item: PerceptionCase }) {
     const max = Math.max(...bars.map(b => b.count));
     return <figure className="pc-bursts">
       <figcaption>每次交接期间的失败数<span>按交接开始时间分组</span></figcaption>
-      <ol>{bars.map(({ name, hint, count }, i) => <li key={hint} title={hint + ' · ' + count + ' 次'}>
-        <div><i style={{ height: count / max * 100 + '%', animationDelay: i * 75 + 'ms' }}><b>{count}</b></i></div>
-        {name}
+      <ol>{bars.map(({ name, hint, count }, i) => <li key={hint + i} title={hint + ' · ' + count + ' 次'}
+        style={{ '--pc-share': count / max * 100 + '%', '--pc-delay': i * 75 + 'ms' } as CSSProperties}>
+        <span>{name}</span><div><i /></div><b>{count}</b>
       </li>)}</ol>
     </figure>;
   }
