@@ -3,6 +3,7 @@ using System.IO;
 using System.Linq;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
 using PrdAgent.Api.Controllers;
 using PrdAgent.Api.Controllers.Api;
 using PrdAgent.Api.Filters;
@@ -144,24 +145,39 @@ public class McpDirectCallGateTests
 /// </summary>
 public class McpLoggedStatusTests
 {
+    [Theory]
+    [InlineData("/api/v1/images/generations", 400, true)]
+    [InlineData("/api/open/models/image", 429, true)]
+    [InlineData("/api/v1/chat/completions", 502, false)]
+    [InlineData("/api/open/models/chat", 400, false)]
+    public void 直接写模型响应时按实际失败状态审计并进入额度退还分支(string path, int statusCode, bool isImage)
+    {
+        var tool = McpBuiltinTools.MatchRequest("POST", path);
+        tool.ShouldNotBeNull();
+        McpUsageService.IsImageTool(tool).ShouldBe(isImage);
+        var response = new DefaultHttpContext().Response;
+        response.StatusCode = statusCode;
+        AgentApiKeyUsageFilter.ResolveLoggedStatus(new EmptyResult(), false, response.StatusCode).ShouldBe(statusCode);
+    }
+
     [Fact]
     public void 抛出去的调用记成_500_不是_200()
     {
-        AgentApiKeyUsageFilter.ResolveLoggedStatus(null, threw: true).ShouldBe(500);
+        AgentApiKeyUsageFilter.ResolveLoggedStatus(null, threw: true, responseStatus: 200).ShouldBe(500);
     }
 
     [Fact]
     public void 正常返回但没带状态码的记成_200()
     {
-        AgentApiKeyUsageFilter.ResolveLoggedStatus(null, threw: false).ShouldBe(200);
+        AgentApiKeyUsageFilter.ResolveLoggedStatus(new EmptyResult(), threw: false, responseStatus: 200).ShouldBe(200);
     }
 
     [Fact]
     public void 结果自己带了状态码就照它记_异常已被接住的情形()
     {
         // 异常被前面的过滤器接住并换成了一个结果：那个结果才是用户真正收到的东西
-        AgentApiKeyUsageFilter.ResolveLoggedStatus(403, threw: true).ShouldBe(403);
-        AgentApiKeyUsageFilter.ResolveLoggedStatus(404, threw: false).ShouldBe(404);
+        AgentApiKeyUsageFilter.ResolveLoggedStatus(new StatusCodeResult(403), threw: true, responseStatus: 200).ShouldBe(403);
+        AgentApiKeyUsageFilter.ResolveLoggedStatus(new StatusCodeResult(404), threw: false, responseStatus: 200).ShouldBe(404);
     }
 }
 

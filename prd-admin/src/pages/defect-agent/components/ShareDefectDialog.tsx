@@ -3,11 +3,12 @@ import { useState } from 'react';
 import { Dialog } from '@/components/ui/Dialog';
 import { Button } from '@/components/design/Button';
 import { Copy, Check, Link2, KeyRound } from 'lucide-react';
+import { resolveApiUrl } from '@/services/real/apiClient';
 import { createDefectShare } from '@/services';
 import { useDefectStore } from '@/stores/defectStore';
 import { toast } from '@/lib/toast';
 import { useNavigate } from 'react-router-dom';
-import { MAP_CONSOLE, defectShareTask, mapTaskPrompt } from '@/lib/agentAccessPrompts';
+import { MAP_CONSOLE, defectShareTask, loadMapTaskPrompt } from '@/lib/agentAccessPrompts';
 import { copyToClipboard } from '@/pages/mcp-console/clipboard';
 
 interface ShareDefectDialogProps {
@@ -54,8 +55,7 @@ export function ShareDefectDialog({ open, onClose, defectId, defectIds }: ShareD
         expiresInDays,
       });
       if (res.success && res.data) {
-        const fullUrl = `${window.location.origin}${res.data.shareUrl}`;
-        setShareUrl(fullUrl);
+        setShareUrl(res.data.shareUrl);
       } else {
         toast.error(res.error?.message || '创建分享失败');
       }
@@ -67,12 +67,17 @@ export function ShareDefectDialog({ open, onClose, defectId, defectIds }: ShareD
   };
 
   const handleCopy = async () => {
-    if (!await copyToClipboard(mapTaskPrompt(defectShareTask(shareUrl)))) {
-      toast.error('复制失败，请重试');
-      return;
+    try {
+      const prompt = await loadMapTaskPrompt(defectShareTask(shareUrl));
+      if (!await copyToClipboard(prompt)) {
+        toast.error('复制失败，请重试');
+        return;
+      }
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : '复制失败，请重试');
     }
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
   };
 
 
@@ -166,7 +171,7 @@ export function ShareDefectDialog({ open, onClose, defectId, defectIds }: ShareD
             <div className="flex items-center gap-2">
               <input
                 readOnly
-                value={shareUrl}
+                value={new URL(resolveApiUrl(shareUrl), window.location.origin).href}
                 className="flex-1 h-9 rounded-lg px-3 text-sm bg-token-nested border border-token-subtle"
                 style={{ color: 'var(--text-primary)' }}
               />
