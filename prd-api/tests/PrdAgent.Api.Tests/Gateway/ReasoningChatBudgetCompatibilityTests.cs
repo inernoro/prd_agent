@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
+using PrdAgent.Api.Services.Emergence;
 using PrdAgent.Core.Interfaces;
 using PrdAgent.Core.LlmGateway;
 using PrdAgent.Core.Models;
@@ -16,6 +17,28 @@ namespace PrdAgent.Api.Tests.Gateway;
 /// <summary>真实网关发送到内存 HTTP 替身；不访问供应商、不消费额度。</summary>
 public sealed class ReasoningChatBudgetCompatibilityTests
 {
+    [Theory]
+    [InlineData(AppCallerRegistry.EmergenceExplorer.Explore.Chat)]
+    [InlineData(AppCallerRegistry.EmergenceExplorer.Emerge.Chat)]
+    public async Task Emergence_AstraStreamsWithDefaultSampling(string caller)
+    {
+        var transport = new StrictReasoningUpstream();
+        var gateway = Gateway(transport, "gpt-6.3-astra");
+        var run = new EmergenceRun { Prompt = "写四项方案首页，怎么写？" };
+        var messages = new JsonArray(new JsonObject { ["role"] = "user", ["content"] = run.Prompt });
+        var request = EmergenceRunner.BuildRequest(run, messages, caller);
+        Assert.Equal(caller, request.AppCallerCode);
+        Assert.Equal(run.Id, request.Context!.RunId);
+        var chunks = new List<GatewayStreamChunk>();
+        await foreach (var chunk in gateway.StreamAsync(request)) chunks.Add(chunk);
+        Assert.Equal(1, transport.Calls);
+        Assert.False(transport.Body!.ContainsKey("temperature"));
+        Assert.Equal("gpt-6.3-astra", transport.Body["model"]!.GetValue<string>());
+        Assert.Equal(run.Prompt, transport.Body["messages"]![0]!["content"]!.GetValue<string>());
+        Assert.DoesNotContain(chunks, c => c.Type == GatewayChunkType.Error);
+        Assert.Contains(chunks, c => c.Content == "合成结果");
+    }
+
     public static IEnumerable<object?[]> StrictGpt56Cases()
     {
         foreach (var route in new[] { "native-json", "native-stream", "raw-json", "raw-stream" })
