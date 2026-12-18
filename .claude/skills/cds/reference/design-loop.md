@@ -1,8 +1,10 @@
 # 设计闭环（`/cds 改 xx 模块的设计`）
 
-> 入口是精准技能 `cds-design`（`/cds-design`），它按本文执行；`/cds` 里说的设计相关的话也会交给它。
+本流程用于用户明确委托的 CDS 设计交付，入口为 `cds-design` 或 `/cds` 的设计菜单。仅征求建议、查看草稿或普通页面修复时不执行发布流程。沿用目标系统设计规范。
 
-用户只说一句话，例如「/cds 修复工程规划的看板，把逾期债务排到最前」。属于菜单「设计」。剩下的由本流程完成。
+**交付物是 CDS 上的稿件地址**。获准出具正式 CDS 稿件时核对设计发布权限，按接入流程办理，不以本地 HTML 代替。发布之前不改正式代码。只有同时受托实现时才按本稿 `交接清单.md` 实施。
+
+**交接在 CDS 完成。** 从原需求、评论与清单读取背景。按委托范围写回实施反馈和验收结果，用户决定产品取舍和必要签收。
 
 **先区分自由画板与正式设计稿**：
 - **Demo / 前端探索 / 多方向视觉选型 → 优先做自由画板（`BRD-*`，免申请 `design-publish` 权限，默认个人空间不干扰他人）**：即使用户只说「帮我设计一个 XX 的 Demo」而**只字未提「画板」**，也直接走自由画板轨道！复用常规项目凭据调用 `cdscli design board`（或 MCP `/api/projects/<项目 ID>/design/boards-mcp`）：`frameworks` → `template` → `validate --strict` → `create --empty` → `put-frame`（默认 `visibility: "personal"`，仅归属人列表可见、不污染团队《设计》主页；直达链接 `/design?project=<项目 ID>&board=BRD-XXXX` 可发给用户全屏无遮挡审阅或 Present 演示，需要团队协作时再一键「共享到团队」）。
@@ -53,7 +55,7 @@ $CLI design board export <BRD-XXXX> --project <项目 ID> --format zip --out /tm
    - 匹配到一份：同稿续版，基于最新版本修改。
    - 匹配到多份：列出候选，问一次。
    - 没有匹配：新建稿件，`cdscli design scaffold --framework <框架编号> --dir design/<目录> --title "<标题>"`，`designKey` 用 `<模块>/<稿件>`。
-4. 本地没有稿件目录时，从 CDS 下载最新版归档，解到 `design/<目录>`，再提交一次作为起点。
+4. 本地没有稿件目录时，从 CDS 下载最新版归档，解到 `design/<目录>`，核对版本与工作区差异，仅在获准提交时记录起点。
 
 ## 二、从 CDS 读上下文
 

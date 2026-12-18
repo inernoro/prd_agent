@@ -2,52 +2,49 @@
 
 > **版本**：v1.0 | **日期**：2026-07-17 | **状态**：已落地
 
-**一句话**：核心技能索引：每个技能说清输入什么、输出什么、什么时候用。
-**谁该读**：想知道该用哪个技能的人和 AI。
-**读完能做什么**：按当前任务挑出对的技能；要全量清单去开发纪律总纲查。
+**一句话**：常用技能按目标分组，名称和适用范围以实际技能文件为准。
+**谁该读**：需要选择、编写或维护项目技能的成员。
+**读完能做什么**：根据交付目标找到入口，核对技能是否存在、适用以及能否在目标宿主使用。
 
----
+## 如何发现技能
 
-> 完整的 Claude Code 技能索引。每个技能说明"输入什么、输出什么、什么时候用"。
+检查项目的 `.claude/skills/` 与 `.agents/skills/`，读取实际 `SKILL.md` 的 name、description 和正文，软链接按真实来源去重。宿主可见列表、市场安装包和运行实例可能版本不同。以下为常用示例，新技能无需在根规则中重复登记。
 
-
-## 技能总览（核心 31 个）
-
-> 本表为核心常用技能摘录，**不是全量清单**——完整且权威的技能列表以根 `CLAUDE.md` 的「质量保障技能链」为准（本文件可能滞后）。
+## 技能总览（选摘）
 
 | # | 分类 | 技能名 | 触发词 | 一句话说明 |
 |---|------|--------|--------|-----------|
-| 1 | 更新 主流程 | skill-validation | `/validate` | 需求质量评估：8 种气味检测 + 雷同排查 + 七维度评分 |
-| 2 | 更新 主流程 | cds-plan | `/cds-plan` | 先列阶段、步骤和验收待办，执行时逐项打勾并更新问题和阻塞 |
-| 3 | 更新 主流程 | risk-matrix | `/risk` | MECE 六维度风险矩阵（正确性/兼容/性能/安全/运维/体验） |
-| 4 | 更新 主流程 | flow-trace | `/trace` | 端到端数据流路径图（大白话版 + 技术细节版） |
-| 5 | 更新 主流程 | human-verify | `/verify` | 四角度模拟人工审查（魔鬼辩护/反向验证/边界/场景） |
-| 6 | 更新 主流程 | scope-check | `/scope-check` | 分支边界审计：文件分类 + 越界检测 |
-| 7 | 更新 主流程 | cds-deploy-pipeline | `/cds-deploy` | CDS 灰度部署 + 就绪等待 + 冒烟测试全链路 |
-| 8 | 更新 主流程 | smoke-test | `/smoke` | 扫描 Controller 生成链式 curl 冒烟脚本 |
-| 9 | 更新 主流程 | preview-url | `/preview` | 分支名 → 预览地址（`分支名.miduo.org`） |
-| 10 | 更新 主流程 | task-handoff-checklist | `/handoff` | 8 维度交接清单（导航/文档/规则/测试/风险等） |
-| 11 | 更新 主流程 | weekly-update-summary | `/weekly` | git + 日报 + 验收 + 缺陷/发布 四源 → 业务向周报（中文） |
-| 12 | 运维 辅助 | conflict-resolution | `/resolve` | 合并 main 到当前分支，AI 解决冲突 |
-| 13 | 运维 辅助 | doc-writer | `/doc` | `doc/` 目录命名 + 表头格式守护，6 种标准模板 |
-| 14 | 运维 辅助 | doc-sync | `/doc-sync` | 扫描 `doc/` 自动对齐 index.yml 和目录文档 |
-| 15 | 运维 辅助 | code-hygiene | `/hygiene` | 10 维度技术债检测（死代码/垫片/残留/冗余等） |
-| 16 | 运维 辅助 | deep-trace | `/deep-trace` | 跨层接缝验证（C#→JSON→React 字段/类型/序列化） |
-| 17 | 运维 辅助 | llm-visibility | `/visibility` | LLM 调用点合规扫描（禁止空白等待原则） |
-| 18 | 运维 辅助 | create-skill-file | `/create-skill` | 生成 SKILL.md 文件 + 质量评分 |
-| 19 | 运维 辅助 | cds-project-scan | `/cds-scan` | 检测技术栈 → 生成 CDS docker-compose YAML |
-| 20 | 运维 辅助 | theme-transition | `/theme-transition` | 添加 View Transition API 圆形水波纹主题切换动效 |
-| 21 | 运维 辅助 | agent-guide | `/help` | Agent 开发新手引导（阶段跟踪 + 技能推荐） |
-| 22 |  专项修复 | map-design | `/map-design` | MAP 后台页面的唯一设计标准：选骨架、用共用件、自动测量，也给 cds-design 出稿用 |
-| 23 |  专项修复 | add-agent-permission | `加权限` | 新增权限：自动同步后端枚举 + 前端类型 + 角色分配 |
-| 24 |  专项修复 | update-model-size | `更新模型尺寸` | 对比官方 API 文档更新模型尺寸配置 |
-| 25 |  专项修复 | release-version | `/release` | 自动检测版本 + 分析变更 + 执行 patch/minor/major 发版 |
-| 26 |  专项修复 | ai-defect-resolve | `修复缺陷` | 通过缺陷链接自动化：列清单→评论→修复→验收 |
-| 27 |  专项修复 | remotion-scene-codegen | `优化场景` | Remotion API 上下文 + 视频场景代码生成 |
-| 28 | 文档 文档写作 | ui-ux-pro-max | — | 67 风格 + 96 配色 + 57 字体搭配设计系统 |
-| 29 |  元技能 | find-skills | `找技能` | 搜索并推荐可安装的第三方技能 |
-| 30 |  元技能 | api-debug | — | 查询真实 API 数据辅助调试 |
-| 31 |  元技能 | dev-setup | `装环境` | 自动检测并安装 SDK + 执行 API 测试 |
+| 1 | 常用 | skill-validation | `/validate` | 需求质量评估：8 种气味检测 + 雷同排查 + 七维度评分 |
+| 2 | 常用 | cds-plan | `/cds-plan` | 先列阶段、步骤和验收待办，执行时逐项打勾并更新问题和阻塞 |
+| 3 | 常用 | risk-matrix | `/risk` | MECE 六维度风险矩阵（正确性/兼容/性能/安全/运维/体验） |
+| 4 | 常用 | flow-trace | `/trace` | 说明实际端到端数据流和关键依赖 |
+| 5 | 验证 | human-verify | `/verify` | 按风险进行只读交叉审查，列出反例和证据 |
+| 6 | 常用 | scope-check | `/scope-check` | 核对文件归属、目标与越界改动 |
+| 7 | 部署 | cds-deploy-pipeline | `/cds-deploy` | 区分只读排障与已授权灰度部署，优先复用已有运行 |
+| 8 | 验证 | smoke-test | `/smoke` | 生成或按授权执行链式冒烟，检查实际业务断言 |
+| 9 | 入口 | preview-url | `/preview` | 从 CDS 查询全部公开入口并核对页面深链 |
+| 10 | 常用 | task-handoff-checklist | `/handoff` | 按任务生成包含测试、入口与风险的交接清单 |
+| 11 | 报告 | weekly-update-summary | `/weekly` | 按主干与六类关联事实写业务周报，发布和分享分别授权 |
+| 12 | 协作 | conflict-resolution | `/resolve` | 核实实际目标分支，按委托预合并并处理冲突 |
+| 13 | 文档 | doc-writer | `/doc` | 按项目规范选择文档类型与导读 |
+| 14 | 文档 | doc-sync | `/doc-sync` | 检查或同步双索引，保留未核实的失效项 |
+| 15 | 辅助 | code-hygiene | `/hygiene` | 10 维度技术债检测（死代码/垫片/残留/冗余等） |
+| 16 | 辅助 | deep-trace | `/deep-trace` | 跨层接缝验证（C#→JSON→React 字段/类型/序列化） |
+| 17 | 辅助 | llm-visibility | `/visibility` | LLM 调用点合规扫描（禁止空白等待原则） |
+| 18 | 辅助 | create-skill-file | `/create-skill` | 生成 SKILL.md 文件 + 质量评分 |
+| 19 | 辅助 | cds-project-scan | `/cds-scan` | 检测技术栈 → 生成 CDS docker-compose YAML |
+| 20 | 辅助 | theme-transition | `/theme-transition` | 添加 View Transition API 圆形水波纹主题切换动效 |
+| 21 | 辅助 | agent-guide | `/help` | Agent 开发新手引导（阶段跟踪 + 技能推荐） |
+| 22 | 专项 | map-design | `/map-design` | MAP 后台页面的唯一设计标准：选骨架、用共用件、自动测量，也给 cds-design 出稿用 |
+| 23 | 专项 | add-agent-permission | `加权限` | 获准后同步权限枚举、前端类型与角色分配 |
+| 24 | 模型 | update-model-size | `更新模型尺寸` | 对照官方资料，仅应用确认的尺寸差异 |
+| 25 | 发版 | release-version | `发布版本` | 确认目标与备料，最终确认后发布 |
+| 26 | 缺陷 | ai-defect-resolve | `缺陷自动化任务` | 按受托工作流领取单个缺陷并验证回写 |
+| 27 | 专项 | remotion-scene-codegen | `优化场景` | 按实际 Remotion 工程生成视频场景代码 |
+| 28 | 设计 | ui-ux-pro-max | `设计资料比较` | 未有既定规范时按需查阅风格、可访问性或图表建议 |
+| 29 | 发现 | find-skills | `找技能` | 先核对本地候选，评估与安装分开 |
+| 30 | 接口 | api-debug | `API 排查` | 按真实身份和目标验证接口 |
+| 31 | 开发 | dev-setup | `环境准备` | 按实际环境和授权核对或准备依赖 |
 
 ---
 
@@ -77,64 +74,13 @@
 | find-skills | 搜索外部技能生态，非循环引用，保留 |
 
 > 2026-05-30 裁剪：`fix-unused-imports`（仅处理 TS6133，`eslint --fix` 即可替代）、`cn-brief-summary`（已并入 `dev-completion-report` Part 1）、`daily-entropy-plan`（`entropy-cleanup` + `doc-sync` 的无人值守编排壳）、`bridge`（Bridge HTTP 轮询默认关闭，验收改走 `/验收` Playwright 直连）一并下线。
->
-> 2026-12-15 裁剪：`add-image-gen-model` 已下线（生图模型统一在模型网关控制台配置逻辑模型与 Offering，操作指引归入网关实战教程）。
 
 ---
 
-## 主流程调用链路
+## 按目标选择
 
-```
-需求阶段          方案阶段          实现阶段          验证阶段            交付阶段
-   │                │                │                │                  │
-   ▼                ▼                ▼                ▼                  ▼
-/validate  →  /cds-plan  →    编写代码    →   /verify       →   /preview
-   │          /risk              │           /scope-check       /handoff
-   │          /trace             │           /cds-deploy        /weekly
-   │                             │           /smoke
-   │                             │
-   │                          可选辅助
-   │                       /doc /hygiene
-   │                    /visibility /resolve
-   │                    /deep-trace
-```
-
-### 典型调用序列
-
-**完整功能开发**：
-```
-/validate → /cds-plan → (用户确认) → 编码 → /verify → /scope-check → /cds-deploy → /smoke → /preview → /handoff
-```
-
-**快速修复**：
-```
-编码 → /verify → /cds-deploy → /smoke
-```
-
-**周末收尾**：
-```
-/weekly → (自动触发 /doc-sync)
-```
-
-**重构/迁移**：
-```
-编码 → /deep-trace → /hygiene → /verify → /scope-check
-```
-
----
+[工作流指南](./guide.skill.workflow.md) 说明不同任务的开始和结束条件。查询在取得证据后结束，代码修改按模块验证。需要正式验收时执行设计、编排、真人路径取证与归档，不用审查或人工清单替代。
 
 ## 维护指引
 
-### 新增技能后
-
-1. 在本文件「技能总览」表中添加一行
-2. 在 `CLAUDE.md` 质量保障技能链的对应分类表中添加一行
-3. 如果是主流程技能，更新流程链的 ASCII 图和典型调用序列
-4. 运行 `/doc-sync` 同步文档索引
-
-### 删除/合并技能后
-
-1. 从本文件和 `CLAUDE.md` 中删除对应行
-2. 检查 `CLAUDE.md` 使用指引中是否引用了被删技能
-3. 检查其他技能的 SKILL.md 中是否交叉引用了被删技能
-4. 运行 `/doc-sync` 同步文档索引
+新增技能时遵循[技能头部规则](./rule.skill.header.md)，检查宿主发现、适用分发包与引用。涉及文档增名或改名时同步双索引。删除、合并或更名须有对应授权，按[删除检查清单](./guide.skill.removal-checklist.md) 核对入口、交叉引用、后端分发、前端、测试和文档。

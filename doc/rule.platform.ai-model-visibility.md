@@ -72,8 +72,8 @@ Service 层若不走 SSE（`SendAsync` 同步调用），应在返回值里带 `
 | 存库用显示名而不是模型 ID | 换显示名时历史记录全废 |
 | SSE 结束后才推送模型信息 | 用户已经看到结果才知道是什么模型 → 晚了 |
 
-## 关联
+## 实现来源与关联文档
 
-- LLM Gateway 接口：`prd-api/src/PrdAgent.Infrastructure/LlmGateway/ILlmGateway.cs`
+- LLM Gateway 接口：`prd-api/src/PrdAgent.Core/LlmGateway/ILlmGateway.cs`，基础契约在 `prd-api/src/PrdAgent.Core/Interfaces/LlmGateway/ILlmGateway.cs`
 - 模型调度日志：[doc/design.platform.llm-gateway.md](./design.platform.llm-gateway.md)
-- 原则补充：与 `rule.llm-visibility.md`（流式可见性）+ [rule.platform.llm-gateway.md](./rule.platform.llm-gateway.md)（调用统一）互补，三位一体保证"用户永远知道 AI 在干什么 / 用什么干"
+- 原则补充：与 [流式文本展示规范](./rule.frontend.streaming-text.md)（流式可见性）+ [rule.platform.llm-gateway.md](./rule.platform.llm-gateway.md)（调用统一）互补，三位一体保证"用户永远知道 AI 在干什么 / 用什么干"

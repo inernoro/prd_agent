@@ -1,8 +1,8 @@
 ---
 name: findmapskills
+description: "搜索、下载、上传和订阅 MAP 海鲜市场技能；区分用户上传与仓库官方目录同步，核验发布后的版本和下载内容。用于找市场技能、安装技能、发布技能、官方上架、同步官方技能或检查更新。按委托登记项目名，更新前复核来源和覆盖范围。"
 metadata:
   version: "1.5.0"
-description: 搜索、下载、上传和订阅 MAP 海鲜市场技能，下载与更新时可登记项目名。区分用户上传与官方目录同步，核验发布后的版本和下载内容。用于找市场技能、安装技能、发布技能、官方上架、同步官方技能或检查更新。
 ---
 
 # 海鲜市场全操作（findmapskills）
@@ -22,7 +22,8 @@ description: 搜索、下载、上传和订阅 MAP 海鲜市场技能，下载�
 
 | 用户目标 | 路径 | 完成依据 |
 |---|---|---|
-| 找技能、下载、检查更新 | 已连接 MAP MCP 优先；公开搜索、详情与 ZIP 下载也可直接调用 | 实际取到包并检查版本、文件内容 |
+| 找技能或检查更新 | 已连接 MAP MCP 优先，公开搜索和详情可匿名查询 | 名称、来源、版本和任务适用性 |
+| 下载或安装 | 按指定范围核验 ZIP 与目标目录，安装仅限已授权项目宿主 | 实际包内容与版本，已安装时回读各目标 |
 | 以自己的身份上传技能 | 本文用户上传流程，同一 owner + slug 幂等覆盖 | 上传响应的 replaced、slug、version，再搜索和下载复核 |
 | 作为平台官方同步、上架或更新技能 | 读取 [官方同步与发布](references/official-publishing.md)；维护仓库目录，随 API 发布生效 | 正式实例能搜到官方版本，下载包与发布提交一致 |
 
@@ -155,7 +156,7 @@ for d in $SKILLS_DIRS; do mkdir -p "$d" && unzip -o "$SKILL_ZIP" -d "$d"; done
 
 需要 `marketplace.skills:write` scope；这是用户发布路径，官方目录维护另见参考文件。
 
-zip 内必须含 `SKILL.md`，≤ 20 MB，上传后默认公开。
+zip 内必须含 `SKILL.md`，≤ 20 MB，上传后默认公开。先核对实例、owner、是否允许公开、当前 slug、旧条目同名回退、已有版本和包内容。未授权公开或覆盖时只交付本地成果，不能用真实上传探测结果。
 
 ```bash
 # 仅新上传生成一次，并保留在本次任务记录中；重试复用原值，不重复生成。
@@ -168,7 +169,7 @@ curl -sS -X POST "$PRD_AGENT_BASE/api/open/marketplace/skills/upload" "${AUTH[@]
   -F 'tagsJson=["AI","效率"]'
 ```
 
-**AI 上传时默认走幂等覆盖**：同一用户用同一 slug 反复上传 = 自动替换原条目，不要每次问用户"要不要覆盖"。slug 自动从 zip 内 `SKILL.md` 的 frontmatter `name:` 提取，所以 SKILL.md 写好 `name:` + `version:` 即可。
+**覆盖语义** 同一用户重复上传同一 slug 默认替换原条目。slug 可取自包内 `SKILL.md` 的 `name:`。已明确授权更新该公开条目且目标、版本与替换影响均确定时，无须重复确认。
 
 这是业务覆盖规则，与请求的操作标识分开：新版本上传是新操作，重试则复用原标识和原始参数。旧条目没有 slug 时，当前服务端还会按同一 owner、显式相同 title 回退匹配并补齐 slug；不是全市场按标题覆盖。
 
@@ -179,12 +180,9 @@ curl -sS -X POST "$PRD_AGENT_BASE/api/open/marketplace/skills/upload" "${AUTH[@]
 如确实需要保留历史所有版本，加 `-F "replaceMode=always-new"`。
 如要显式指定 slug/version，加 `-F "slug=my-cds"` `-F "version=1.2.0"`（优先级高于 frontmatter）。
 
-### AI 上传决策树（无需向用户确认）
+### 验证上传
 
-1. 判断 zip 内 `SKILL.md` 是否有 `name:` frontmatter → 有则 slug 已就位
-2. 判断 frontmatter 是否有 `version:` → 有则版本已就位（手动 bump 一次）
-3. 直接 POST，根据响应 `replaced` 报告"已覆盖 / 新发布"
-4. 不要问"是否覆盖" / "用什么 slug" / "下一版本号是多少"，从 SKILL.md 推断即可
+核对版本来源与包内容，不能凭空提升版本。读取 `replaced`、`slug`、`version` 和目标 ID，再搜索、重新下载并比对关键文件与版本。替换时复查原入口和可见性。结果未知先回查，同次重试复用原标识和参数，不创建重复条目。
 
 ## 收藏（要 Key —— 收藏是绑定到人的操作）
 

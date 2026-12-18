@@ -1,3 +1,11 @@
+---
+paths:
+  - "prd-admin/src/{pages,components}/{settings,model-manage,open-platform,config-management,channels,authz}/**/*.tsx"
+  - "prd-admin/src/**/*{Form,Settings,Setup,Config,Register,Connect,Login}*.tsx"
+  - "cds/web/src/**/*{Form,Settings,Setup,Config,Register,Connect,Login,ProjectList}*.tsx"
+  - "cds/web/src/pages/{cds-settings,project-settings}/**/*.tsx"
+---
+
 # 用户输入最小原则（Minimal User Input）
 
 **一句话**：凡是系统自己查得到、猜得准、能从上游拉回来的值，都不许摆成输入框让用户填；用户只该提供系统无从得知的那几个字段——通常就是密钥和选择。

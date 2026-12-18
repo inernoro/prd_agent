@@ -1,13 +1,13 @@
 ---
 name: ai-defect-resolve
-description: AI 辅助缺陷修复技能。用于缺陷自动化日常任务：通过 MAP/PrdAgent domain 和长期 AgentApiKey 使用缺陷工作流协议领取单个缺陷，完成轻量修复、提交 commit、回写提交信息，并在必要时兼容缺陷分享 agentLaunch。触发词："修复缺陷"、"解决缺陷"、"缺陷自动修复"、"ai-defect-resolve"。
+description: "适用于明确委托 MAP/PrdAgent 缺陷自动化任务、点名 ai-defect-resolve 执行或获准使用有效 agentLaunch 的情形，按协议领取单个缺陷、轻量修复并回写。一般缺陷修复或查询不进入自动化领单。"
 ---
 
 # AI 辅助缺陷修复
 
-> **版本**：v1.9.2 | **状态**：已落地 | **触发**：「修复缺陷」、「缺陷自动修复」、`ai-defect-resolve` | **SSOT**：`doc/design.defect-agent.automation-autonomy.md`
+> **版本**：v1.9.2 | **状态**：已落地 | **触发**：`ai-defect-resolve`、明确委托的 MAP 缺陷自动化任务或已授权的有效 `agentLaunch` | **SSOT**：`doc/design.defect-agent.automation-autonomy.md`
 
-本技能的主目标是自动化闭环，不是让人在更新中心手动关联缺陷。
+仅在本次授权涵盖相应目标和动作时领取一条缺陷并走下述协议。普通代码修复、只读诊断、查看分享或讨论流程不触发领单、回写、通知或提交。自动化执行仍须满足下文的身份、版本、自治分档和通知前置条件。
 
 ## 版本与优先级
 
