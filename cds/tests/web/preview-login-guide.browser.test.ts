@@ -32,34 +32,127 @@ async function show(page: Page, status: object, signedIn = true) {
   ` });
 }
 
+async function mountWidget(page: Page, requests: string[] = [],
+  status: object = { enabled: false, setup: { mode: 'portal', url: 'https://primary.example.test' } }) {
+  const sha = 'c'.repeat(40);
+  const branch = { id: 'example-main', branch: 'main', projectId: 'example', status: 'running',
+    githubCommitSha: sha, targetCommitSha: sha, runningCommitSha: sha };
+  await page.route('**/*', route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/') return route.fulfill({ contentType: 'text/html', body: '<!doctype html><main data-cds-authenticated="false"></main>' });
+    if (path === '/_cds/api/branches') return route.fulfill({ json: { consoleOrigin: 'https://cds.example.test', branches: [branch] } });
+    if (path === '/_cds/api/build-profiles') return route.fulfill({ json: { profiles: [{ projectId: 'example', id: 'api', name: 'API' }] } });
+    if (path === '/_cds/api/hosted-sso/panel/status') {
+      requests.push(route.request().method());
+      return route.fulfill({ json: status });
+    }
+    return route.abort();
+  });
+  await page.goto('https://gateway.example.test/');
+  await page.addScriptTag({ content: 'window.EventSource=class extends EventTarget { close(){} };' });
+  await page.addScriptTag({ content: buildWidgetScript(branch.id, 'main', sha)
+    .replace(/^\s*<script data-cds-widget>/, '').replace(/<\/script>\s*$/, '') });
+  const widget = page.locator('#cds-v13-widget');
+  await widget.locator('.cds-setup:not([hidden])').waitFor({ state: 'attached', timeout: 6000 });
+  return widget;
+}
+
 describe('预览浮窗的登录接入引导', () => {
+  it('已安装绑定适配器但尚未授权时保留项目提示词，服务端启用后立即收起', async () => {
+    const page = await browser.newPage();
+    try {
+      const status = { enabled: false, setup: { mode: 'project', url: settings } };
+      const widget = await mountWidget(page, [], status);
+      await page.evaluate(() => {
+        document.querySelector('main')!.setAttribute('data-cds-authenticated', 'true');
+        document.dispatchEvent(new CustomEvent('cds:account-link-state', { detail: { state: 'ready', account: 'editor' } }));
+      });
+      const button = widget.locator('.cds-setup-tip [data-copy]');
+      await button.waitFor({ state: 'visible', timeout: 6000 });
+      status.enabled = true;
+      await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+      await button.waitFor({ state: 'hidden', timeout: 3000 });
+      expect(await widget.locator('.cds-setup').getAttribute('hidden')).not.toBeNull();
+    } finally { await page.close(); }
+  }, 16000);
+
+  it('直接运行接入提示词的示例，保存不依赖文案，拒绝重绑后旧绑定仍有效', async () => {
+    const page = await browser.newPage();
+    try {
+      const widget = await mountWidget(page);
+      const example = projectSetupPrompt.split('\n').find(line => line.startsWith('async function onCdsConfirm('));
+      expect(example).toBeDefined();
+      await page.addScriptTag({ content: `
+        const attempts = [true, false, new Error('lost')];
+        function savePendingBindingOnce() {
+          const result = attempts.shift();
+          if (result instanceof Error) throw result;
+          return result;
+        }
+        function snapshot(state, notice) {
+          document.dispatchEvent(new CustomEvent('cds:account-link-state', {detail:{
+            state, account:'editor', cdsAccount:'owner', linked:state==='linked', notice
+          }}));
+        }
+        function refreshAccountState() { snapshot('linked', attempts.length===2 ? undefined : 'CDS 账号已绑定'); }
+        ${example}
+        document.addEventListener('cds:account-link-confirm', onCdsConfirm);
+      ` });
+      const feedback = widget.locator('.cds-feedback');
+      for (const result of ['saved', 'failed', 'unknown']) {
+        await page.evaluate("snapshot('confirm')");
+        await page.getByRole('button', { name: '确认绑定' }).click();
+        await feedback.waitFor();
+        expect(await feedback.getAttribute('data-result')).toBe(result);
+      }
+    } finally { await page.close(); }
+  }, 20000);
+
+  it('忽略旧项目文案、过期回执、重复回执和切换账号后的回执，超时不重试', async () => {
+    const page = await browser.newPage();
+    try {
+      await page.clock.install();
+      const widget = await mountWidget(page);
+      const feedback = widget.locator('.cds-feedback');
+      await page.addScriptTag({ content: `
+        const receipts = [];
+        document.addEventListener('cds:account-link-confirm', e => receipts.push(e.detail.complete));
+        function sendState(state, account='editor') {
+          document.dispatchEvent(new CustomEvent('cds:account-link-state', {detail:{
+            state, account, cdsAccount:'owner', notice:'CDS 账号已绑定', linked:state==='linked'
+          }}));
+        }
+      ` });
+      const confirm = async () => {
+        await page.evaluate("sendState('confirm')");
+        await page.getByRole('button', { name: '确认绑定' }).click();
+      };
+      await confirm();
+      await page.evaluate("sendState('hidden'); sendState('linked')");
+      expect(await feedback.isVisible()).toBe(false);
+      await confirm();
+      await page.evaluate('receipts[0]({saved:true})');
+      expect(await page.getByRole('button', { name: '正在保存…' }).isVisible()).toBe(true);
+      await page.clock.fastForward(15100);
+      expect(await feedback.getAttribute('data-result')).toBe('unknown');
+      expect(await page.evaluate('receipts.length')).toBe(2);
+      await confirm();
+      await page.evaluate('receipts[1]({saved:true}); receipts[2]({saved:false}); receipts[2]({saved:true})');
+      expect(await feedback.getAttribute('data-result')).toBe('failed');
+      await confirm();
+      await page.evaluate("sendState('ready','other'); receipts[3]({saved:true})");
+      expect(await feedback.isVisible()).toBe(false);
+    } finally { await page.close(); }
+  }, 20000);
+
   it('真实 V13 浮窗识别网关登录后的用户菜单，提示返回主入口，关闭后可从面板找回', async () => {
     const page = await browser.newPage();
     const errors: string[] = [];
     page.on('pageerror', error => errors.push(error.message));
     try {
-      const sha = 'c'.repeat(40);
-      const branch = { id: 'example-main', branch: 'main', projectId: 'example', status: 'running',
-        githubCommitSha: sha, targetCommitSha: sha, runningCommitSha: sha };
       const requests: string[] = [];
-      await page.route('**/*', route => {
-        const path = new URL(route.request().url()).pathname;
-        if (path === '/') return route.fulfill({ contentType: 'text/html', body: '<!doctype html><main data-cds-authenticated="false"></main>' });
-        if (path === '/_cds/api/branches') return route.fulfill({ json: { consoleOrigin: 'https://cds.example.test', branches: [branch] } });
-        if (path === '/_cds/api/build-profiles') return route.fulfill({ json: { profiles: [{ projectId: 'example', id: 'api', name: 'API' }] } });
-        if (path === '/_cds/api/hosted-sso/panel/status') {
-          requests.push(route.request().method());
-          return route.fulfill({ json: { enabled: false, setup: { mode: 'portal', url: 'https://primary.example.test' } } });
-        }
-        return route.abort();
-      });
-      await page.goto('https://gateway.example.test/');
-      await page.addScriptTag({ content: 'window.EventSource=class extends EventTarget { close(){} };' });
-      await page.addScriptTag({ content: buildWidgetScript(branch.id, 'main', sha)
-        .replace(/^\s*<script data-cds-widget>/, '').replace(/<\/script>\s*$/, '') });
-      const widget = page.locator('#cds-v13-widget');
+      const widget = await mountWidget(page, requests);
       const tip = widget.locator('.cds-setup-tip');
-      await widget.locator('.cds-setup:not([hidden])').waitFor({ state: 'attached', timeout: 6000 });
       expect(await widget.locator('.cds-account-tip').count()).toBe(1);
       expect(await widget.locator('.cds-account-tip.cds-setup-tip').count()).toBe(0);
       expect(await tip.isVisible()).toBe(false);
