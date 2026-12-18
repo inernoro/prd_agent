@@ -376,6 +376,76 @@ public class DesignArtifactProviderCatalogTests
     }
 
     [Fact]
+    public async Task OpenDesignProbeRechecksTheSameTargetAfterASlowVerificationRead()
+    {
+        var connection = BuildConnection();
+        var connections = new Mock<IInfraConnectionService>();
+        connections.Setup(s => s.ListAsync(It.IsAny<CancellationToken>())).ReturnsAsync([connection]);
+        var sessions = new Mock<IInfraAgentSessionService>(MockBehavior.Strict);
+        var reads = 0;
+        sessions.Setup(s => s.ListRuntimeProvidersAsync("user-1", connection.Id, It.IsAny<CancellationToken>()))
+            .Returns(async (string _, string _, CancellationToken token) =>
+            {
+                var attempt = ++reads;
+                if (attempt == 1) return new List<InfraAgentRuntimeProviderView> { BuildPendingOpenDesignRuntime() };
+                if (attempt == 2) await Task.Delay(Timeout.InfiniteTimeSpan, token);
+                return new List<InfraAgentRuntimeProviderView> { BuildOpenDesignRuntime(true) };
+            });
+        var executor = new OpenDesignRemoteArtifactExecutor(connections.Object, sessions.Object,
+            Mock.Of<IDesignArtifactWorkspaceBroker>(), BuildConfiguration(), NullLogger<OpenDesignRemoteArtifactExecutor>.Instance);
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(18));
+        var result = await executor.ProbeAsync("user-1", limit.Token);
+
+        Assert.True(result.Enabled);
+        Assert.Equal(connection.Id, result.ConnectionId);
+        Assert.Equal(3, reads);
+        connections.Verify(s => s.ListAsync(It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task OpenDesignConnectionSelectionHasABudgetAndRequiresALiveAuthorization()
+    {
+        var revoked = BuildConnection() with
+        {
+            Status = "revoked", LastProbeOk = true, LongTokenExpiresAt = DateTime.UtcNow.AddHours(2)
+        };
+        var connections = new Mock<IInfraConnectionService>();
+        connections.Setup(s => s.ListAsync(It.IsAny<CancellationToken>()))
+            .Returns((CancellationToken token) =>
+            {
+                Assert.True(token.CanBeCanceled);
+                return Task.FromResult(new List<InfraConnectionPublicView> { revoked });
+            });
+        var sessions = new Mock<IInfraAgentSessionService>(MockBehavior.Strict);
+        var executor = new OpenDesignRemoteArtifactExecutor(connections.Object, sessions.Object,
+            Mock.Of<IDesignArtifactWorkspaceBroker>(), BuildConfiguration(), NullLogger<OpenDesignRemoteArtifactExecutor>.Instance);
+
+        var result = await executor.ProbeAsync("user-1", CancellationToken.None);
+        Assert.False(result.Enabled);
+        sessions.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task OpenDesignProbeDoesNotRetryAnExplicitCallerCancellation()
+    {
+        var connection = BuildConnection();
+        var connections = new Mock<IInfraConnectionService>();
+        connections.Setup(s => s.ListAsync(It.IsAny<CancellationToken>())).ReturnsAsync([connection]);
+        var sessions = new Mock<IInfraAgentSessionService>(MockBehavior.Strict);
+        using var stop = new CancellationTokenSource();
+        sessions.Setup(s => s.ListRuntimeProvidersAsync("user-1", connection.Id, It.IsAny<CancellationToken>()))
+            .Returns((string _, string _, CancellationToken token) =>
+            {
+                stop.Cancel();
+                return Task.FromCanceled<List<InfraAgentRuntimeProviderView>>(token);
+            });
+        var executor = new OpenDesignRemoteArtifactExecutor(connections.Object, sessions.Object,
+            Mock.Of<IDesignArtifactWorkspaceBroker>(), BuildConfiguration(), NullLogger<OpenDesignRemoteArtifactExecutor>.Instance);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => executor.ProbeAsync("user-1", stop.Token));
+        sessions.Verify(s => s.ListRuntimeProvidersAsync("user-1", connection.Id, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
     public async Task OpenDesignProbeFailsClosedForMultipleTargetsUntilConnectionIsConfigured()
     {
         var first = BuildConnection();

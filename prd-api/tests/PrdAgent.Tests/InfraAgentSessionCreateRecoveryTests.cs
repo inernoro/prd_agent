@@ -42,6 +42,20 @@ public sealed class InfraAgentSessionCreateRecoveryTests
         Assert.NotEqual(lookup, write);
     }
 
+    [Theory]
+    [InlineData("{}", "Undefined")]
+    [InlineData("{\"replayed\":true}", "True")]
+    [InlineData("{\"replayed\":false}", "False")]
+    [InlineData("{\"replayed\":\"private\"}", "present")]
+    public void MessageAuditDistinguishesAReplayedReceiptWithoutRecordingText(string body, string expected)
+    {
+        var call = new CdsWorkspaceAudit.Call(new InfraAgentSession(), "message");
+        using var response = new HttpResponseMessage(System.Net.HttpStatusCode.Accepted);
+        var audit = CdsWorkspaceAudit.Describe(response, body, null, call, out _);
+        Assert.Contains($"\"replayed\":\"{expected}\"", audit);
+        Assert.DoesNotContain("private", audit);
+    }
+
     [Fact]
     public void AResponseHasEvidenceWithoutEchoingDocumentsOrCredentials()
     {

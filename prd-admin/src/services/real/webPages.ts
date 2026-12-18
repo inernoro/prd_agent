@@ -1900,8 +1900,8 @@ export async function regenerateSiteAskQuestions(
 
 // ─── 帮我修改 / 版本 ───
 
-/** 服务端探测执行器最多 8 秒；前端留出余量后封顶，卡住时以失败收场，界面才不会一直停在「正在检测」。 */
-const RUNTIME_CAPABILITIES_TIMEOUT_MS = 15_000;
+/** CDS 工作区冷启动允许 24 秒核验，另留 6 秒给请求往返，避免前端先中断。 */
+const RUNTIME_CAPABILITIES_TIMEOUT_MS = 30_000;
 
 export interface InformationDeliveryTemplate {
   id: string;
@@ -1948,8 +1948,9 @@ export function listInformationDeliveryTemplates() {
   return apiRequest<{ templates: InformationDeliveryTemplate[] }>('/api/design-artifacts/information-delivery/templates');
 }
 
-export function findInformationDeliveryRequest(requestId: string) {
-  return apiRequest<{ runId: string } | null>(`/api/design-artifacts/information-delivery/requests/${encodeURIComponent(requestId)}`);
+export function findInformationDeliveryRequest(requestId: string, remainingMs = 5000) {
+  return apiRequest<{ runId: string } | null>(`/api/design-artifacts/information-delivery/requests/${encodeURIComponent(requestId)}`,
+    { timeoutMs: Math.max(1, Math.min(5000, remainingMs)) });
 }
 
 export function readInformationDeliveryFiles(runId: string, path?: string, signal?: AbortSignal, checkpoint = false) {
@@ -2087,11 +2088,13 @@ export async function updateDesignGenerationSettings(
  */
 export async function resolveDesignKnowledgeReferences(
   references: DesignKnowledgeReferenceInput[],
+  signal?: AbortSignal,
 ): Promise<ApiResponse<{ items: ResolvedDesignKnowledgeReference[] }>> {
   if (references.length === 0) {
     return { success: true, data: { items: [] }, error: null };
   }
   return apiRequest('/api/design-artifacts/knowledge-references/resolve', {
+    signal,
     method: 'POST',
     body: {
       knowledgeReferences: references.map(({ entryId, storeId }) => ({ entryId, storeId })),
@@ -2136,11 +2139,13 @@ export async function createDesignArtifactRun(input: {
   deliveryRequestId?: string;
   deliveryOriginStoreId?: string;
   deliveryMediaFormats?: InformationDeliveryFormat[];
-}): Promise<ApiResponse<DesignArtifactRunSummary>> {
-  const resolved = await resolveDesignKnowledgeReferences(input.knowledgeReferences);
+}, signal?: AbortSignal): Promise<ApiResponse<DesignArtifactRunSummary>> {
+  const resolved = await resolveDesignKnowledgeReferences(input.knowledgeReferences, signal);
   if (!resolved.success) return resolved;
+  if (signal?.aborted) return { success: false, data: null, error: { code: 'ABORTED', message: '已离开生成页面' } };
   const { styleId, designSystemId, referenceSiteId, attachmentIds, ...rest } = input;
   return apiRequest(api.designArtifacts.runs(), {
+    signal,
     method: 'POST',
     body: {
       artifactType: 'web-page',

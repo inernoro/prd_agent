@@ -9,6 +9,36 @@ namespace PrdAgent.Api.Tests.Services;
 public sealed class InformationDeliveryTemplateTests
 {
     [Fact]
+    public void NarrationRemovesInStreamTagsOnlyAtProbedMp3PacketBoundaries()
+    {
+        byte[] tag = [0x49, 0x44, 0x33, 4, 0, 0, 0, 0, 0, 3, 0x54, 0x53, 0x53];
+        byte[] frame = [0xff, 0xf3, 0x84, 0xc4, .. tag, 0xff, 0xf3, 0x84, 0xc4];
+        // The same literal bytes inside a frame are audio, not a reason to splice it.
+        byte[] voice = [.. tag, .. frame, .. tag, .. frame, .. tag, .. frame];
+        const string packets = """
+            {"packets":[{"pos":"13","size":"21"},{"pos":"34","size":"34"},{"pos":"68","size":"34"}]}
+            """;
+        byte[] expected = [.. tag, .. frame, .. frame, .. frame];
+        Assert.Equal(expected, InformationDeliveryMediaRenderer.RemovePacketTags(voice, packets));
+        Assert.Equal(102, voice.Length);
+    }
+
+    [Fact]
+    public void NarrationNeverConsumesBytesFromTheNextPacketOrSkipsInvalidAudio()
+    {
+        byte[] voice = [1, 2, 3, 0x49, 0x44, 0x33, 4, 0, 0, 0, 0, 0, 7, 0x54, 0x53, 0x53, 0xff, 0xf3, 0x84, 0xc4, 0xff, 0xf3, 0x84, 0xc4];
+        const string packets = """
+            {"packets":[{"pos":"3","size":"17"},{"pos":"20","size":"4"}]}
+            """;
+        Assert.Throws<InvalidOperationException>(() => InformationDeliveryMediaRenderer.RemovePacketTags(voice, packets));
+        voice[12] = 0x80;
+        Assert.Throws<InvalidOperationException>(() => InformationDeliveryMediaRenderer.RemovePacketTags(voice, packets));
+        voice[12] = 3;
+        voice[16] = 0;
+        Assert.Throws<InvalidOperationException>(() => InformationDeliveryMediaRenderer.RemovePacketTags(voice, packets));
+    }
+
+    [Fact]
     public void VideoFramesUseEquivalentGlyphsForUnsupportedFullWidthSignsOnly()
     {
         var font = new SixLabors.Fonts.FontCollection().Add(

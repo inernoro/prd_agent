@@ -6,13 +6,14 @@ import { MemoryRouter, Routes, Route } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import InformationDeliveryPage from '../InformationDeliveryPage';
 import { generateSpeech } from '@/services/real/mcpSpeech';
-import { createDesignArtifactRun, restartDesignArtifactRun, archiveInformationDelivery } from '@/services/real/webPages';
+import { createDesignArtifactRun, restartDesignArtifactRun, archiveInformationDelivery, findInformationDeliveryRequest } from '@/services/real/webPages';
 
 const session = vi.hoisted(() => ({ boundaries: [] as string[], questions: [] as string[], hasVideo: true, retryInstruction: '原任务要求' as string | null, status: 'Queued', phase: '等待作者补答', deliveryWaitingSince: '2026-12-17T00:01:00Z' }));
 vi.mock('@/services/real/webPages', () => ({
   restartDesignArtifactRun: vi.fn(),
   archiveInformationDelivery: vi.fn(),
   createDesignArtifactRun: vi.fn(),
+  findInformationDeliveryRequest: vi.fn(),
   listDesignModelOptions: async () => ({ success: true, data: { items: [{ id: 'alternate', label: '备用模型' }] } }),
   listInformationDeliveryTemplates: async () => ({ success: true, data: { templates: [{
     id: 'guide', version: 'v1', title: '说明', useWhen: '培训', exampleTitle: '归档', sections: [],
@@ -192,6 +193,97 @@ it('无权读取时终止加载，不再展示生成中和空预览', async () =
   expect(container.querySelector('[role=alert]')?.textContent).toContain('该任务不可读');
   expect(container.textContent).not.toContain('正在读取任务');
   expect(container.querySelector('[aria-label="文件预览"]')).toBeNull();
+});
+
+it('等待冷启动时刷新，持续回查原请求，直接进入迟到的已受理任务', async () => {
+  vi.useFakeTimers();
+  try {
+    session.status = 'Queued';
+    const requestId = crypto.randomUUID();
+    const key = 'map-information-delivery-admission:author:a';
+    sessionStorage.setItem(key, requestId);
+    const lookup = vi.mocked(findInformationDeliveryRequest);
+    const accepted = Date.now() + 18_000;
+    lookup.mockImplementation(async () => ({
+      success: true, error: null, data: Date.now() < accepted ? null : { runId: 'original' },
+    }));
+    await act(async () => root.render(<MemoryRouter initialEntries={['/store/a']}>
+      <Routes><Route path="/store/:storeId" element={<InformationDeliveryPage />} /></Routes>
+    </MemoryRouter>));
+    await act(async () => vi.advanceTimersByTimeAsync(12_000).then(() => {}));
+    expect(container.textContent).toContain('正在恢复');
+    expect(container.textContent).not.toContain('使用模板');
+    await act(async () => vi.advanceTimersByTimeAsync(10_000).then(() => {}));
+    expect(lookup).toHaveBeenLastCalledWith(requestId, expect.any(Number));
+    expect(container.querySelector('a[href*="run=original"]')).not.toBeNull();
+    expect(createDesignArtifactRun).not.toHaveBeenCalled();
+    expect(sessionStorage.getItem(key)).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('持续断网无法确认接单时保留原编号，手动重查只恢复原任务', async () => {
+  vi.useFakeTimers();
+  try {
+    session.status = 'Queued';
+    const requestId = crypto.randomUUID();
+    const key = 'map-information-delivery-admission:author:a';
+    sessionStorage.setItem(key, requestId);
+    const lookup = vi.mocked(findInformationDeliveryRequest);
+    lookup.mockResolvedValue({ success: false, data: null, error: { code: 'TIMEOUT', message: '读取超时' } });
+    await act(async () => root.render(<MemoryRouter initialEntries={['/store/a']}>
+      <Routes><Route path="/store/:storeId" element={<InformationDeliveryPage />} /></Routes>
+    </MemoryRouter>));
+    await act(async () => vi.advanceTimersByTimeAsync(32_000).then(() => {}));
+    expect(container.textContent).not.toContain('使用模板');
+    expect(sessionStorage.getItem(key)).toBe(requestId);
+    lookup.mockResolvedValue({ success: true, error: null, data: { runId: 'original' } });
+    await act(async () => container.querySelector<HTMLButtonElement>('[role="alert"] button')!.click());
+    expect(lookup).toHaveBeenLastCalledWith(requestId, expect.any(Number));
+    expect(container.querySelector('a[href*="run=original"]')).not.toBeNull();
+    expect(sessionStorage.getItem(key)).toBeNull();
+    expect(createDesignArtifactRun).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('引用资料的请求尚未完成时离开作者页，会取消原请求并保留编号供回查', async () => {
+  await act(async () => root.render(<MemoryRouter initialEntries={['/store/a']}>
+    <Routes><Route path="/store/:storeId" element={<InformationDeliveryPage />} /></Routes>
+  </MemoryRouter>));
+  await act(async () => Array.from(container.querySelectorAll('button')).find(b => b.textContent === '使用模板')!.click());
+  const create = vi.mocked(createDesignArtifactRun);
+  create.mockReturnValueOnce(new Promise(() => {}));
+  await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="开始生成"]')!.click());
+  const [request, signal] = create.mock.calls[0];
+  await act(async () => root.render(<div />));
+  expect(signal?.aborted).toBe(true);
+  expect(sessionStorage.getItem('map-information-delivery-admission:author:a')).toBe(request.deliveryRequestId);
+});
+
+it('核对工作区时不重复提交，未接单时明确说明未创建任务并保留资料', async () => {
+  await act(async () => root.render(<MemoryRouter initialEntries={['/store/a']}>
+    <Routes><Route path="/store/:storeId" element={<InformationDeliveryPage />} /></Routes>
+  </MemoryRouter>));
+  await act(async () => Array.from(container.querySelectorAll('button')).find(b => b.textContent === '使用模板')!.click());
+  const create = vi.mocked(createDesignArtifactRun);
+  let rejectStart!: () => void;
+  create.mockImplementationOnce(() => new Promise(resolve => {
+    rejectStart = () => resolve({ success: false, data: null as never, error: { code: 'RUNTIME_NOT_READY', message: '尚未就绪' } });
+  }));
+  const start = container.querySelector<HTMLButtonElement>('[aria-label="开始生成"]')!;
+  await act(async () => start.click());
+  expect(container.textContent).toContain('核对资料和 OpenDesign 工作区');
+  expect(start.disabled).toBe(true);
+  await act(async () => { start.click(); rejectStart(); });
+  expect(create).toHaveBeenCalledTimes(1);
+  expect(sessionStorage.getItem('map-information-delivery-admission:author:a')).toBeNull();
+  expect(container.textContent).toContain('未创建任务');
+  expect(container.textContent).toContain('资料已保留');
+  expect(container.textContent).toContain('OpenDesign 运行');
+  expect(start.disabled).toBe(false);
 });
 
 it('模板页不显示选择器，使用模板后可留空提示词指定模型，切换模型建立独立请求', async () => {

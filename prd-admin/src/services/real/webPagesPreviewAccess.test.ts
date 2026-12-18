@@ -1,13 +1,53 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { apiRequest } from '@/services/real/apiClient';
-import { createHostedSiteRevisionPreviewAccess, viewShare } from './webPages';
+import { createDesignArtifactRun, createHostedSiteRevisionPreviewAccess, findInformationDeliveryRequest, viewShare } from './webPages';
 
 vi.mock('@/services/real/apiClient', () => ({
   apiRequest: vi.fn(),
 }));
 
 const mockedApiRequest = vi.mocked(apiRequest);
+
+describe('delivery admission', () => {
+  afterEach(() => { mockedApiRequest.mockReset(); });
+
+  it('stops before creating a run if navigation interrupts the reference lookup', async () => {
+    const controller = new AbortController();
+    mockedApiRequest.mockImplementationOnce(async () => {
+      controller.abort();
+      return { success: true, data: { items: [] }, error: null };
+    });
+    const result = await createDesignArtifactRun({
+      sourceSurface: 'knowledge-base', instruction: '', knowledgeReferences: [{ entryId: 'e', storeId: 's' }],
+    }, controller.signal);
+    expect(mockedApiRequest).toHaveBeenCalledTimes(1);
+    expect(mockedApiRequest.mock.calls[0][1]?.signal).toBe(controller.signal);
+    expect(result.error?.code).toBe('ABORTED');
+  });
+
+  it('forwards only the resolved source hash and keeps cancellation on the create request', async () => {
+    const controller = new AbortController();
+    const source = { entryId: 'e', storeId: 's' };
+    const resolved = { ...source, contentHash: 'server-hash' };
+    mockedApiRequest.mockResolvedValueOnce({ success: true, data: { items: [resolved] }, error: null })
+      .mockResolvedValueOnce({ success: true, data: { runId: 'original' }, error: null });
+    await createDesignArtifactRun({
+      sourceSurface: 'knowledge-base', instruction: '', knowledgeReferences: [source],
+    }, controller.signal);
+    expect(mockedApiRequest).toHaveBeenCalledTimes(2);
+    expect(mockedApiRequest.mock.calls[0][1]?.body).toEqual({ knowledgeReferences: [source] });
+    expect(mockedApiRequest.mock.calls[1][1]?.signal).toBe(controller.signal);
+    expect(mockedApiRequest.mock.calls[1][1]?.body).toMatchObject({ knowledgeReferences: [resolved] });
+    expect(mockedApiRequest.mock.calls[1][1]?.body).not.toHaveProperty('signal');
+  });
+
+  it('bounds the wait for an admission receipt', async () => {
+    mockedApiRequest.mockResolvedValueOnce({ success: true, data: null, error: null });
+    await findInformationDeliveryRequest('request');
+    expect(mockedApiRequest.mock.calls[0][1]?.timeoutMs).toBe(5000);
+  });
+});
 
 describe('hosted site verified preview access', () => {
   afterEach(() => {

@@ -131,7 +131,7 @@ public sealed partial class DesignArtifactsController : ControllerBase
     [HttpGet("runtime-capabilities")]
     public async Task<IActionResult> RuntimeCapabilities()
     {
-        var runtimes = (await _providers.ListAsync(this.GetRequiredUserId(), CancellationToken.None))
+        var runtimes = (await _providers.ListAsync(this.GetRequiredUserId(), HttpContext?.RequestAborted ?? CancellationToken.None))
             .Where(item => item.ArtifactTypes.Contains(DesignArtifactTypes.WebPage, StringComparer.Ordinal))
             .ToList();
         return Ok(ApiResponse<object>.Ok(new
@@ -346,7 +346,10 @@ public sealed partial class DesignArtifactsController : ControllerBase
                 userId,
                 DesignArtifactOperations.Generate);
         }
-        var capability = await _providers.FindAsync(userId, runtime, CancellationToken.None);
+        // A refresh during admission must stop the old delivery request. After insert, the
+        // durable run and its queue hand-off remain independent of the browser connection.
+        var admission = isDelivery ? HttpContext.RequestAborted : CancellationToken.None;
+        var capability = await _providers.FindAsync(userId, runtime, admission);
         if (capability == null)
             return Conflict(ApiResponse<object>.Fail("RUNTIME_NOT_READY", "设计服务未配置，请联系管理员检查部署状态"));
         if (!capability.ArtifactTypes.Contains(DesignArtifactTypes.WebPage, StringComparer.Ordinal)
@@ -363,7 +366,7 @@ public sealed partial class DesignArtifactsController : ControllerBase
         try
         {
             uploadedSources = await DesignRunInputAttachments.ResolveSourcesAsync(
-                _db, userId, request.AttachmentIds, CancellationToken.None, quickCreation: quickCreation != null);
+                _db, userId, request.AttachmentIds, admission, quickCreation: quickCreation != null);
             if (isCodeFilm && quickCreation == null)
             {
                 if (uploadedSources.Count != 1
@@ -417,7 +420,7 @@ public sealed partial class DesignArtifactsController : ControllerBase
             if (identities.Count == 0) snapshots = Array.Empty<DesignKnowledgeSnapshot>();
             else
             {
-                var workspace = await _knowledgeSnapshots.ResolveWorkspaceForRunAsync(userId, identities, CancellationToken.None);
+                var workspace = await _knowledgeSnapshots.ResolveWorkspaceForRunAsync(userId, identities, admission);
                 snapshots = workspace.KnowledgeReferences;
                 originals = workspace.Originals;
             }
@@ -454,7 +457,7 @@ public sealed partial class DesignArtifactsController : ControllerBase
             var configuredModel = quickCreation == null ? null : QuickCreationModel();
             requestPolicy = PolicyForNewAttempt(resumeFilm?.LlmRequestPolicy, quickCreation: quickCreation != null)
                 ?? await DesignArtifactModelSelection.CaptureForWebPageAsync(_configuration,
-                _modelResolver, request.ModelOptionId, DesignArtifactOperations.Generate, CancellationToken.None,
+                _modelResolver, request.ModelOptionId, DesignArtifactOperations.Generate, admission,
                 configuredDefault: configuredModel, quickCreation: quickCreation != null);
             var filmReasoningEffort = filmComparison switch
             {
@@ -539,6 +542,7 @@ public sealed partial class DesignArtifactsController : ControllerBase
         if ((quickCreation != null || isDelivery) && run.ToBson().LongLength > maxInitialRunBytes)
             return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT,
                 "这次稿件打包后超出任务存储容量，请减少文件体积后再提交"));
+        admission.ThrowIfCancellationRequested();
         try { await _db.DesignArtifactRuns.InsertOneAsync(run, cancellationToken: CancellationToken.None); }
         catch (MongoWriteException ex) when (emergenceWork != null && ex.WriteError?.Category == ServerErrorCategory.DuplicateKey)
         { return Accepted(ApiResponse<object>.Ok(ToDto(await _db.DesignArtifactRuns.Find(x => x.Id == runId).SingleAsync(CancellationToken.None)))); }

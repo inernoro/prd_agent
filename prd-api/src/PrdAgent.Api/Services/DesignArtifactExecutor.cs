@@ -415,8 +415,8 @@ public sealed class MapGatewayDesignArtifactExecutor : IDesignArtifactExecutor
 /// </summary>
 public sealed class OpenDesignRemoteArtifactExecutor : IDesignArtifactExecutor, IDesignArtifactProviderProbe
 {
-    private static readonly TimeSpan ProviderProbeTimeout = TimeSpan.FromSeconds(8);
-    private static readonly TimeSpan ProviderProbePendingDelay = TimeSpan.FromMilliseconds(250);
+    private static readonly TimeSpan ProviderProbeTimeout = TimeSpan.FromSeconds(24);
+    private static readonly TimeSpan ProviderReadTimeout = TimeSpan.FromSeconds(8);
     private static readonly TimeSpan RunTimeout = TimeSpan.FromMinutes(15);
     private const int EventBatchSize = 500;
     private readonly IInfraConnectionService _connections;
@@ -450,7 +450,10 @@ public sealed class OpenDesignRemoteArtifactExecutor : IDesignArtifactExecutor, 
 
     public async Task<DesignArtifactProviderProbeResult> ProbeAsync(string userId, CancellationToken ct)
     {
-        var selection = await SelectCdsConnectionAsync(ct);
+        using var timeout = new CancellationTokenSource(ProviderProbeTimeout);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, timeout.Token);
+        var selection = await SelectCdsConnectionAsync(linked.Token);
+        linked.Token.ThrowIfCancellationRequested();
         if (selection.Connection == null)
         {
             return new DesignArtifactProviderProbeResult(
@@ -461,17 +464,35 @@ public sealed class OpenDesignRemoteArtifactExecutor : IDesignArtifactExecutor, 
         }
         var connection = selection.Connection;
 
-        using var timeout = new CancellationTokenSource(ProviderProbeTimeout);
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, timeout.Token);
+        // CDS verifies a cold workspace asynchronously. Poll only the selected connection,
+        // never a cached approval, and retry only a read, never task creation or model dispatch.
         InfraAgentRuntimeProviderView? provider;
-        do
+        var delayMs = 250;
+        var retriedTimeout = false;
+        var pendingReads = 0;
+        while (true)
         {
-            var providers = await _sessions.ListRuntimeProvidersAsync(userId, connection.Id, linked.Token);
-            provider = providers.FirstOrDefault(item =>
-                string.Equals(item.Id, Runtime, StringComparison.Ordinal));
-            if (provider?.VerificationPending != true) break;
-            await Task.Delay(ProviderProbePendingDelay, linked.Token);
-        } while (true);
+            using var read = CancellationTokenSource.CreateLinkedTokenSource(linked.Token);
+            read.CancelAfter(ProviderReadTimeout);
+            try
+            {
+                var providers = await _sessions.ListRuntimeProvidersAsync(userId, connection.Id, read.Token);
+                linked.Token.ThrowIfCancellationRequested();
+                provider = providers.FirstOrDefault(item => string.Equals(item.Id, Runtime, StringComparison.Ordinal));
+                if (provider?.VerificationPending != true) break;
+                pendingReads++;
+            }
+            catch (OperationCanceledException) when (read.IsCancellationRequested && !linked.IsCancellationRequested && !retriedTimeout)
+            {
+                retriedTimeout = true;
+                _logger.LogWarning("OpenDesign 就绪检查读取超时，复查同一工作区。此前待核验次数={PendingReads}", pendingReads);
+            }
+            await Task.Delay(delayMs, linked.Token);
+            delayMs = Math.Min(delayMs * 2, 2000);
+        }
+        if (pendingReads > 0 || retriedTimeout)
+            _logger.LogInformation("OpenDesign 就绪复查结束。待核验次数={PendingReads} 读取超时重试={RetriedTimeout} 可选={Selectable}",
+                pendingReads, retriedTimeout, provider?.Selectable);
         if (provider == null)
         {
             return new DesignArtifactProviderProbeResult(
@@ -1163,8 +1184,7 @@ public sealed class OpenDesignRemoteArtifactExecutor : IDesignArtifactExecutor, 
 
     private static bool IsAvailableCdsConnection(InfraConnectionPublicView item) =>
         string.Equals(item.Partner, "cds", StringComparison.OrdinalIgnoreCase)
-        && (string.Equals(item.Status, "active", StringComparison.OrdinalIgnoreCase)
-            || (item.LastProbeOk == true && item.LongTokenExpiresAt > DateTime.UtcNow));
+        && string.Equals(item.Status, "active", StringComparison.OrdinalIgnoreCase);
 
     private sealed record CdsConnectionSelection(
         InfraConnectionPublicView? Connection,

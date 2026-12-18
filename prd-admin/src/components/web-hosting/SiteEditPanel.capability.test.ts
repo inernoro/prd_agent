@@ -31,7 +31,7 @@ describe('网页微调执行器事实接线', () => {
   });
 
   it('网页生成和网页修改都先预检并携带服务端内容哈希', () => {
-    expect(webPagesServiceSource).toContain('resolveDesignKnowledgeReferences(input.knowledgeReferences)');
+    expect(webPagesServiceSource).toContain('resolveDesignKnowledgeReferences(input.knowledgeReferences, signal)');
     expect(webPagesServiceSource).toContain('resolveDesignKnowledgeReferences(knowledgeReferences)');
     expect(webPagesServiceSource.match(/entryId, storeId, contentHash/g)?.length).toBeGreaterThanOrEqual(2);
   });

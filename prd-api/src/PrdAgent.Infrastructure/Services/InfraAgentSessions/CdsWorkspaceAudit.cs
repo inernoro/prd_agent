@@ -48,6 +48,7 @@ internal sealed class CdsWorkspaceAudit
             Path = "/api/projects/{project}/agent-sessions/" + call.Operation,
             RequestBody = JsonSerializer.Serialize(new
             {
+                bodyBytes = request.Content?.Headers.ContentLength,
                 call.Operation, call.Attempt, readAttempt, project = session.CdsProjectId,
                 clientId = call.AuditClientId,
                 deployment = DeploymentScope.Current, build = Build, instance = Environment.MachineName,
@@ -130,6 +131,7 @@ internal sealed class CdsWorkspaceAudit
         var receipt = new
         {
             responseReceived = response != null,
+            httpVersion = response?.Version.ToString(),
             cdsRequestId = requestId != null && Regex.IsMatch(requestId, @"\A[\da-fA-F-]{8,36}\z") ? requestId : null,
             cdsHeader = response?.Headers.Contains("X-CDS-Request-Id") == true,
             failure = failure?.GetType().Name,
@@ -163,6 +165,7 @@ internal sealed class CdsWorkspaceAudit
             {
                 receipt, format = "json", root = root.ValueKind.ToString(), code,
                 items = Shape(items), item = Shape(item), id = Shape(id), idLength = id.ValueKind == JsonValueKind.String ? id.GetString()?.Length : null,
+                replayed = Shape(Field(root, "replayed")),
                 sameSession = id.ValueKind == JsonValueKind.String && id.GetString() == call.Session.CdsSessionId,
                 state = state is "creating" or "queued" or "running" or "idle" or "succeeded" or "failed" or "stopped" or "stopping"
                     ? state : Shape(status), accepted = Shape(accepted), cleanupPending = Shape(Field(item, "resourceCleanupPending")),

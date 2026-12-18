@@ -65,7 +65,7 @@ internal static class InformationDeliveryMediaRenderer
                     var segment = segments[n];
                     var audio = $"voice-{n}.mp3";
                     audioNames.Add(audio);
-                    await File.WriteAllBytesAsync(Path.Combine(working.FullName, audio), voices[n], ct);
+                    await WriteVoiceAsync(working.FullName, audio, voices[n], ct);
                     var duration = await DurationAsync(working.FullName, audio, ct);
                     audioCues.Add(new(audioStart, segment.Offset, segment.Text.Length));
                     audioStart += duration;
@@ -75,7 +75,7 @@ internal static class InformationDeliveryMediaRenderer
                     var video = $"chapter-{n}.mp4";
                     videoNames.Add(video);
                     await LaunchAsync(working.FullName, "ffmpeg", [
-                        "-loglevel", "error", "-nostdin", "-protocol_whitelist", "file,pipe",
+                        "-loglevel", "error", "-xerror", "-nostdin", "-protocol_whitelist", "file,pipe",
                         "-loop", "1", "-framerate", "12", "-i", frame,
                         "-protocol_whitelist", "file,pipe", "-f", "mp3", "-i", audio, "-map", "0:v:0", "-map", "1:a:0",
                         "-c:v", "libx264", "-preset", "ultrafast", "-tune", "stillimage", "-pix_fmt", "yuv420p",
@@ -89,7 +89,15 @@ internal static class InformationDeliveryMediaRenderer
                 videoChapters.Add(new(chapters[i].Title, videoBegin, videoStart - videoBegin) { Cues = videoCues });
             }
             if (formats.Contains("audio"))
-                media.Add(new("audio", await JoinAsync(working.FullName, audioNames, "lesson.mp3", ["-map", "0:a:0", "-c:a", "copy"], ct), audioChapters));
+            {
+                var audio = await JoinAsync(working.FullName, audioNames, "lesson.mp3", ["-map", "0:a:0", "-c:a", "copy"], ct);
+                // Stream copy can succeed even when a decoder will drop a packet at a join.
+                await LaunchAsync(working.FullName, "ffmpeg", [
+                    "-loglevel", "error", "-xerror", "-nostdin", "-protocol_whitelist", "file,pipe",
+                    "-f", "mp3", "-i", "lesson.mp3", "-map", "0:a:0", "-f", "null", "-",
+                ], ct);
+                media.Add(new("audio", audio, audioChapters));
+            }
             if (formats.Contains("video"))
                 media.Add(new("video", await JoinAsync(working.FullName, videoNames, "lesson.mp4", ["-c", "copy", "-movflags", "+faststart"], ct), videoChapters));
             return media;
@@ -143,13 +151,63 @@ internal static class InformationDeliveryMediaRenderer
         image.SaveAsPng(destination);
     }
 
+    // Some speech providers concatenate MP3 chunks with an ID3 header between them.
+    // ffprobe groups such a header with the next audio packet. Only trust packet
+    // boundaries and keep every encoded frame, including any "ID3" inside its payload.
+    internal static byte[] RemovePacketTags(byte[] voice, string packetMap)
+    {
+        using var probe = System.Text.Json.JsonDocument.Parse(packetMap);
+        using var output = new MemoryStream();
+        var copied = 0;
+        foreach (var packet in probe.RootElement.GetProperty("packets").EnumerateArray())
+        {
+            if (!packet.TryGetProperty("pos", out var position) || !int.TryParse(position.ToString(), out var start)
+                || start < copied || start >= voice.Length || !voice.AsSpan(start).StartsWith("ID3"u8)) continue;
+            if (!packet.TryGetProperty("size", out var size) || !int.TryParse(size.ToString(), out var bytes)
+                || bytes < 14 || bytes > voice.Length - start)
+                throw new InvalidOperationException("讲解音轨分段边界无效");
+
+            var data = voice.AsSpan(start, bytes);
+            while (data.StartsWith("ID3"u8))
+            {
+                if (data.Length < 14 || data[3] is < 2 or > 4 || (data[6] | data[7] | data[8] | data[9]) >= 128)
+                    throw new InvalidOperationException("讲解音轨的分段标签无效");
+                // ID3v2 size is four 7-bit integers, excluding the header and optional v2.4 footer.
+                var length = (data[6] << 21) | (data[7] << 14) | (data[8] << 7) | data[9];
+                var skip = 10 + length + (data[3] == 4 && (data[5] & 0x10) != 0 ? 10 : 0);
+                if (skip > data.Length - 4) throw new InvalidOperationException("讲解音轨的分段标签越过音频帧");
+                data = data[skip..];
+            }
+            if (data[0] != 0xff || (data[1] & 0xe6) != 0xe2)
+                throw new InvalidOperationException("讲解音轨缺少有效的 MP3 帧");
+            output.Write(voice, copied, start - copied);
+            copied = start + bytes - data.Length;
+        }
+        if (copied == 0) return voice;
+        output.Write(voice, copied, voice.Length - copied);
+        return output.ToArray();
+    }
+
+    private static async Task WriteVoiceAsync(string folder, string name, byte[] voice, CancellationToken ct)
+    {
+        var path = Path.Combine(folder, name);
+        await File.WriteAllBytesAsync(path, voice, ct);
+        if (voice.Length <= 1 || voice.AsSpan(1).IndexOf("ID3"u8) < 0) return;
+        var packets = await LaunchAsync(folder, "ffprobe", [
+            "-v", "error", "-protocol_whitelist", "file,pipe", "-f", "mp3", "-select_streams", "a:0",
+            "-show_entries", "packet=pos,size", "-of", "json", name,
+        ], ct);
+        var clean = RemovePacketTags(voice, packets);
+        if (!ReferenceEquals(clean, voice)) await File.WriteAllBytesAsync(path, clean, ct);
+    }
+
     private static async Task<byte[]> JoinAsync(
         string folder, IReadOnlyList<string> names, string destination, string[] options, CancellationToken ct)
     {
         var listPath = destination + ".list";
         await File.WriteAllLinesAsync(Path.Combine(folder, listPath), names.Select(name => $"file '{name}'"), ct);
         await LaunchAsync(folder, "ffmpeg", [
-            "-loglevel", "error", "-nostdin", "-protocol_whitelist", "file,pipe",
+            "-loglevel", "error", "-xerror", "-nostdin", "-protocol_whitelist", "file,pipe",
             "-f", "concat", "-safe", "1", "-i", listPath, .. options, destination,
         ], ct);
         var output = new FileInfo(Path.Combine(folder, destination));

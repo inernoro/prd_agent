@@ -34,6 +34,12 @@ const terminal = (status: string) => ['done', 'error', 'cancelled'].includes(sta
 const fileLabels: Record<string, string> = { 'index.html': '网页预览', 'assets/delivery.json': '教程与依据' };
 type DeliveryProgress = { code: string; message: string };
 
+function clearPendingDelivery(key: string, id: string) {
+  try {
+    if (sessionStorage.getItem(key) === id) sessionStorage.removeItem(key);
+  } catch { /* Storage is optional. A confirmed task also has its own URL. */ }
+}
+
 export default function InformationDeliveryPage() {
   useApplyDocumentTheme(useLocation().pathname);
   const { storeId = '' } = useParams();
@@ -58,38 +64,51 @@ export default function InformationDeliveryPage() {
   const [error, setError] = useState('');
   const [starting, setStarting] = useState(false);
   const [recovering, setRecovering] = useState(false);
+  const [recoveryFailed, setRecoveryFailed] = useState(false);
+  const [recoveryAttempt, setRecoveryAttempt] = useState(0);
   const [catalogAttempt, setCatalogAttempt] = useState(0);
   const [loadingRecent, setLoadingRecent] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const startGuard = useRef(false);
+  const admission = useRef<AbortController>();
+  useEffect(() => () => { admission.current?.abort(); }, [pendingKey, runId]);
   const previousRequest = useRef<{ fingerprint: string; id: string }>();
   const uploads = useDesignAttachmentUploads('document', MAX_GENERATE_ATTACHMENTS);
 
   useEffect(() => {
+    setRecovering(false);
+    setRecoveryFailed(false);
     if (runId || !actorId) return;
     let requestId: string | null;
     try { requestId = sessionStorage.getItem(pendingKey); } catch { return; }
     if (!requestId) return;
     const pendingId = requestId;
     let active = true;
+    let timer: number | undefined;
     setRecovering(true);
+    // The workspace check can take 24 seconds. Keep the original request locked during
+    // admission and distinguish a confirmed miss from a failed lookup.
+    const until = Date.now() + 30_000;
     const resume = async () => {
-      for (let attempt = 0; attempt < 5 && active; attempt += 1) {
-        const result = await findInformationDeliveryRequest(pendingId);
-        if (!active) return;
-        if (result.success && result.data) {
-          setParams({ run: result.data.runId }, { replace: true });
-          try { sessionStorage.removeItem(pendingKey); } catch { /* The recovered task remains in the URL. */ }
-          setRecovering(false);
-          return;
-        }
-        await new Promise((resolve) => window.setTimeout(resolve, 1000));
+      const result = await findInformationDeliveryRequest(pendingId, until - Date.now());
+      if (!active) return;
+      if (result.success && result.data) {
+        clearPendingDelivery(pendingKey, pendingId);
+        setParams({ run: result.data.runId }, { replace: true });
+      } else if (until - Date.now() > 3000) {
+        timer = window.setTimeout(resume, 2000);
+        return;
+      } else if (result.success) {
+        clearPendingDelivery(pendingKey, pendingId);
+        setError('没有查到上次提交的任务，请重新选择资料后开始生成。');
+      } else {
+        setRecoveryFailed(true);
       }
-      if (active) setRecovering(false);
+      setRecovering(false);
     };
     void resume();
-    return () => { active = false; };
-  }, [actorId, pendingKey, runId, setParams]);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [actorId, pendingKey, runId, setParams, recoveryAttempt]);
 
   useEffect(() => {
     if (runId) return;
@@ -152,6 +171,8 @@ export default function InformationDeliveryPage() {
   const start = async () => {
     if (startGuard.current || !canStart || !template) return;
     startGuard.current = true;
+    const controller = new AbortController();
+    admission.current = controller;
     setStarting(true);
     setError('');
     const fingerprint = JSON.stringify([template.id, template.version, prompt, modelPicker.value, knowledge.map(({ entryId, storeId }) => [entryId, storeId]), uploads.readyIds, mediaFormats]);
@@ -172,16 +193,20 @@ export default function InformationDeliveryPage() {
         deliveryRequestId: previousRequest.current.id,
         deliveryOriginStoreId: storeId,
         deliveryMediaFormats: mediaFormats,
-      });
+      }, controller.signal);
+      if (controller.signal.aborted) return;
       if (!result.success) {
+        if (['RUNTIME_NOT_READY', 'DESIGN_MODEL_UNAVAILABLE', 'INVALID_FORMAT'].includes(result.error?.code ?? ''))
+          clearPendingDelivery(pendingKey, previousRequest.current.id);
         setError(result.error?.code === 'RUNTIME_NOT_READY'
-          ? 'OpenDesign 暂时无法接单。所选资料已保留，可以稍后从这里重试。'
+          ? 'OpenDesign 尚未就绪，未创建任务。资料已保留，请在“OpenDesign 运行”查看状态后重试。'
           : result.error?.message || '无法开始生成');
         return;
       }
       setParams({ run: result.data.runId }, { replace: true });
-      try { sessionStorage.removeItem(pendingKey); } catch { /* The accepted task remains in the URL. */ }
+      clearPendingDelivery(pendingKey, previousRequest.current.id);
     } finally {
+      admission.current = undefined;
       startGuard.current = false;
       setStarting(false);
     }
@@ -198,7 +223,10 @@ export default function InformationDeliveryPage() {
           </div>
         </header>
         {runId ? <DeliveryExecution key={runId} runId={runId} storeId={storeId} /> : recovering
-          ? <p role="status">正在恢复上次开始的任务</p> : <>
+          ? <p role="status">正在恢复上次开始的任务，请勿重复提交。核对工作区可能需要约半分钟。</p>
+          : recoveryFailed
+            ? <div role="alert">暂时无法确认上次生成是否已接单。<Button onClick={() => setRecoveryAttempt((n) => n + 1)}>重新查询原任务</Button></div>
+            : <>
           {error && <div role="alert" className="mb-4 text-sm text-token-primary">{error}{!templates && <> <Button onClick={() => { setError(''); setCatalogAttempt((v) => v + 1); }}>重试</Button></>}</div>}
           {!templates && !error && <p role="status">正在读取平台模板</p>}
           {templates && !selected && <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
@@ -262,7 +290,7 @@ export default function InformationDeliveryPage() {
               chips={chips} modelPicker={modelPicker} sendLabel="开始生成" sendDisabled={!canStart} onSend={() => void start()}
               sendDisabledReason={uploads.busy ? '等待资料上传并读取完成' : modelPicker.selectionUnavailable ? '请重新选择可用模型' : '请添加可用资料'} />
             <p className="mt-2 text-xs text-token-secondary">开始后可查看进度和生成中的文件，随时补充要求。</p>
-            {starting && <p role="status" className="mt-3 text-sm text-token-secondary">正在开始生成</p>}
+            {starting && <p role="status" className="mt-3 text-sm text-token-secondary">正在开始生成，先核对资料和 OpenDesign 工作区，接单后自动进入进度页。</p>}
             {showKnowledge && <ComposerSheet title="引用知识库" onClose={() => setShowKnowledge(false)}>
               <KnowledgeInlineBrowser recentEntries={recent} loadingRecent={loadingRecent} selectedEntries={knowledge}
                 onChange={(items) => setKnowledge(items.slice(0, 3))} />

@@ -102,7 +102,7 @@ public class InfraAgentSessionService : IInfraAgentSessionService
         CancellationToken ct)
     {
         _ = userId;
-        var connection = await GetActiveConnectionAsync(connectionId, ct);
+        var connection = await GetActiveConnectionAsync(connectionId, ct, exact: true);
         var token = await GetLongTokenAsync(connection.Id, ct);
         using var response = await SendCdsJsonAsync(
             HttpMethod.Get,
@@ -260,7 +260,9 @@ public class InfraAgentSessionService : IInfraAgentSessionService
                 "CDS 连接 ID 不能为空");
         }
 
-        var connection = await GetActiveConnectionAsync(request.ConnectionId, ct);
+        var connection = await GetActiveConnectionAsync(request.ConnectionId, ct,
+            exact: NormalizeWorkloadKind(request.WorkloadKind) == InfraAgentWorkloadKinds.DesignArtifact
+                || request.Runtime == InfraAgentRuntimes.OpenDesign);
 
         var now = DateTime.UtcNow;
         var sessionId = Guid.NewGuid().ToString("N");
@@ -425,7 +427,8 @@ public class InfraAgentSessionService : IInfraAgentSessionService
 
         try
         {
-            var runtimeProfile = await ResolveRuntimeProfileForSessionAsync(userId, session.RuntimeProfileId, ct);
+            var runtimeProfile = await ResolveRuntimeProfileForSessionAsync(userId, session.RuntimeProfileId, ct,
+                managedWorkspace: request.ManagedLaunch != null);
             var runtime = NormalizeRuntime(request.Runtime ?? runtimeProfile?.Runtime ?? session.Runtime);
             var model = NormalizeOptional(request.Model) ?? runtimeProfile?.Model ?? session.Model;
             var managedLaunch = request.ManagedLaunch;
@@ -751,7 +754,10 @@ public class InfraAgentSessionService : IInfraAgentSessionService
                 StatusCodes.Status409Conflict);
         }
 
-        var messageRuntimeProfile = await ResolveRuntimeProfileForSessionAsync(userId, session.RuntimeProfileId, ct);
+        var messageRuntimeProfile = await ResolveRuntimeProfileForSessionAsync(userId, session.RuntimeProfileId, ct,
+            managedWorkspace: session.Runtime == InfraAgentRuntimes.OpenDesign
+                && session.WorkloadKind == InfraAgentWorkloadKinds.DesignArtifact
+                && session.IsolationMode == InfraAgentIsolationModes.SessionContainer);
         EnsureRuntimeProfileCompatibleOrLiteFallback(
             session.Runtime,
             messageRuntimeProfile,
@@ -1025,7 +1031,7 @@ public class InfraAgentSessionService : IInfraAgentSessionService
                     {
                         try
                         {
-                            var connection = await GetActiveConnectionAsync(session, retryCt);
+                            var connection = await GetActiveConnectionAsync(session, retryCt, readOrStop: true);
                             var token = await GetLongTokenAsync(connection.Id, retryCt);
                             return await ImportCdsStreamEventsAsync(
                                 connection,
@@ -1490,7 +1496,7 @@ public class InfraAgentSessionService : IInfraAgentSessionService
                 || session.PendingCdsSessionIds.Count > 0
                 || !string.IsNullOrWhiteSpace(session.StartAttemptId))
             {
-                connection = await GetActiveConnectionAsync(session, CancellationToken.None);
+                connection = await GetActiveConnectionAsync(session, CancellationToken.None, readOrStop: true);
                 token = await GetLongTokenAsync(connection.Id, CancellationToken.None);
             }
             if (!string.IsNullOrWhiteSpace(session.StartAttemptId))
@@ -2215,7 +2221,7 @@ public class InfraAgentSessionService : IInfraAgentSessionService
 
         try
         {
-            var connection = await GetActiveConnectionAsync(session, ct);
+            var connection = await GetActiveConnectionAsync(session, ct, readOrStop: true);
             var token = await GetLongTokenAsync(connection.Id, ct);
             using var response = await SendCdsJsonAsync(
                 HttpMethod.Get,
@@ -2333,7 +2339,21 @@ public class InfraAgentSessionService : IInfraAgentSessionService
             .FirstOrDefaultAsync(ct);
     }
 
-    private async Task<InfraConnection> GetActiveConnectionAsync(string connectionId, CancellationToken ct)
+    // The artifact run freezes one exact connection. Never use a different authorization
+    // (or a positive check from before revocation) to start, probe or resume this workspace.
+    private static InfraConnection RequireFrozenConnection(InfraConnection connection, bool readOrStop = false)
+    {
+        // A transient project probe may mark a live workspace unreachable. Permit only
+        // observation and cleanup on that same binding, never dispatch or a revoked grant.
+        if (readOrStop && string.Equals(connection.Status, "unreachable", StringComparison.OrdinalIgnoreCase))
+            return connection;
+        if (!string.Equals(connection.Status, "active", StringComparison.OrdinalIgnoreCase))
+            throw new InfraAgentSessionException(InfraAgentSessionErrorCodes.ConnectionNotActive,
+                "本次任务绑定的 CDS 工作区连接已不可用，请检查授权", StatusCodes.Status409Conflict);
+        return connection;
+    }
+
+    private async Task<InfraConnection> GetActiveConnectionAsync(string connectionId, CancellationToken ct, bool exact)
     {
         var connection = await _connections.GetRawAsync(connectionId, ct);
         if (connection == null)
@@ -2343,6 +2363,7 @@ public class InfraAgentSessionService : IInfraAgentSessionService
                 "CDS 连接不存在",
                 StatusCodes.Status404NotFound);
         }
+        if (exact) return RequireFrozenConnection(connection);
         if (IsConnectionUsable(connection))
         {
             return connection;
@@ -2370,7 +2391,7 @@ public class InfraAgentSessionService : IInfraAgentSessionService
         return connection;
     }
 
-    private async Task<InfraConnection> GetActiveConnectionAsync(InfraAgentSession session, CancellationToken ct)
+    private async Task<InfraConnection> GetActiveConnectionAsync(InfraAgentSession session, CancellationToken ct, bool readOrStop = false)
     {
         var connection = await _connections.GetRawAsync(session.ConnectionId, ct);
         if (connection == null)
@@ -2397,6 +2418,7 @@ public class InfraAgentSessionService : IInfraAgentSessionService
                 "CDS 连接不存在",
                 StatusCodes.Status404NotFound);
         }
+        if (RequiresManagedDesignLaunch(session)) return RequireFrozenConnection(connection, readOrStop);
         if (IsConnectionUsable(connection))
         {
             return connection;
@@ -3575,7 +3597,7 @@ public class InfraAgentSessionService : IInfraAgentSessionService
 
         try
         {
-            var connection = await GetActiveConnectionAsync(session, ct);
+            var connection = await GetActiveConnectionAsync(session, ct, readOrStop: true);
             var token = await GetLongTokenAsync(connection.Id, ct);
             await ImportCdsStreamEventsAsync(connection, token, session, 0, ct);
         }
@@ -5791,11 +5813,19 @@ public class InfraAgentSessionService : IInfraAgentSessionService
     private async Task<InfraAgentRuntimeProfileSecretView?> ResolveRuntimeProfileForSessionAsync(
         string userId,
         string? runtimeProfileId,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool managedWorkspace = false)
     {
+        // A managed workspace already has an execution policy. ResolveAsync(null) would
+        // import a personal or shared agent's resource limits, even for a different runtime.
+        if (managedWorkspace && string.IsNullOrWhiteSpace(runtimeProfileId)) return null;
         try
         {
-            return await _runtimeProfiles.ResolveAsync(runtimeProfileId, userId, ct);
+            var profile = await _runtimeProfiles.ResolveAsync(runtimeProfileId, userId, ct);
+            if (managedWorkspace && !string.Equals(profile?.Id, runtimeProfileId, StringComparison.Ordinal))
+                throw new InfraAgentSessionException(InfraAgentSessionErrorCodes.RuntimeProfileInvalid,
+                    "指定的运行配置不可用，请重新选择", StatusCodes.Status409Conflict);
+            return profile;
         }
         catch (InfraAgentRuntimeProfileException ex)
         {
