@@ -156,6 +156,33 @@ function stableJson(value: unknown): string {
   return JSON.stringify(value);
 }
 
+// Keep the large body separate from the key list. An acknowledged positional
+// update changes only the latter. Never take a shortcut from the live project,
+// which may have been edited while the database was acknowledging a stamp.
+class SerializedProject {
+  private constructor(private readonly body: string, private readonly keys?: string) {}
+
+  static from({ agentKeys, ...body }: Project): SerializedProject {
+    return new SerializedProject(stableJson(body), agentKeys === undefined ? undefined : stableJson(agentKeys));
+  }
+
+  get length(): number { return this.body.length + (this.keys?.length ?? 0); }
+
+  equals(previous: unknown): boolean {
+    return previous instanceof SerializedProject && previous.keys === this.keys && previous.body === this.body;
+  }
+
+  stamped(stamp: ProjectKeyStamp): SerializedProject | '' {
+    if (!this.keys) return '';
+    const keys: Project['agentKeys'] = JSON.parse(this.keys);
+    if (!Array.isArray(keys)) return '';
+    const matches = keys.filter(k => k?.id === stamp.id && k.hash === stamp.hash && k.revokedAt == null);
+    if (matches.length !== 1) return '';
+    matches[0].lastUsedAt = stamp.lastUsedAt;
+    return new SerializedProject(this.body, stableJson(keys));
+  }
+}
+
 function trimBufferTailToUtf8(buffer: Buffer, maxBytes: number): string {
   let text = buffer.subarray(Math.max(0, buffer.length - maxBytes)).toString('utf8');
   while (Buffer.byteLength(text, 'utf8') > maxBytes) text = text.slice(1);
@@ -747,7 +774,7 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
   // 序列化缓存本体：每实体一条「上次成功落库时的 stableJson」。bulkWrite 成功
   // 后才更新，失败时缓存仍反映 DB 真实内容，重试会重新 diff（崩溃一致性不变）。
   private persistedJson = {
-    projects: new Map<string, string>(),
+    projects: new Map<string, SerializedProject | ''>(),
     branches: new Map<string, string>(),
     deploymentRuns: new Map<string, string>(),
     deploymentVersions: new Map<string, string>(),
@@ -938,7 +965,7 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
     opts: { includeSelfUpdate: boolean; includeDeliveries: boolean; includeActivity: boolean; savedAcceptanceTasks?: ReadonlyMap<string, StoredAcceptanceTask>; storedFields?: GlobalFields | null },
   ): void {
     this.persistedJson.projects = new Map(
-      (state.projects || []).map((project): [string, string] => [project.id, stableJson(project)]),
+      (state.projects || []).map((project): [string, SerializedProject] => [project.id, SerializedProject.from(project)]),
     );
     this.persistedJson.branches = new Map(
       Object.values(state.branches || {}).map((branch): [string, string] => [branch.id, stableJson(branch)]),
@@ -1184,18 +1211,18 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
    * 通用「候选实体 vs 序列化缓存」同步：只 stringify 当前侧，与缓存的上次落库
    * 字符串比较；删除检测 = 缓存 key 集 − 当前 id 集。bulkWrite 成功后才更新缓存。
    */
-  private async syncCollection<T>(input: {
+  private async syncCollection<T, Encoding extends string | SerializedProject = string>(input: {
     /** 主线程诊断里的分段名后缀，例如 branches。 */
     label: string;
     collection: { bulkWrite(operations: Array<unknown>, options?: { ignoreUndefined: boolean }): Promise<unknown> };
-    cache: Map<string, string>;
+    cache: Map<string, Encoding>;
     currentIds: ReadonlySet<string>;
     candidates: Iterable<[string, T]>;
-    serialize: (id: string, entity: T) => { json: string; replacement: Record<string, unknown> };
+    serialize: (id: string, entity: T) => { json: Encoding; replacement: Record<string, unknown> };
     onRemoved?: (id: string) => void;
   }): Promise<void> {
     const ops: unknown[] = [];
-    const upserts: Array<[string, string]> = [];
+    const upserts: Array<[string, Encoding]> = [];
     const removals: string[] = [];
     // 只在不可变快照上分片。小批直接完成，大批即使全命中缓存也要给 HTTP/SSE
     // 处理机会。保持原有单批提交和确认顺序，不把等待调度的时间记为主线程开销。
@@ -1220,7 +1247,8 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
       if (!input.currentIds.has(id)) continue;
       const { json, replacement } = input.serialize(id, entity);
       serializedBytes += json.length;
-      if (input.cache.get(id) === json) continue;
+      const previous = input.cache.get(id);
+      if (typeof json === 'string' ? previous === json : json.equals(previous)) continue;
       ops.push({ replaceOne: { filter: { _id: id }, replacement, upsert: true } });
       upserts.push([id, json]);
     }
@@ -1247,7 +1275,7 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
       currentIds,
       candidates,
       serialize: (id, project) => ({
-        json: stableJson(project),
+        json: SerializedProject.from(project),
         replacement: { _id: id, doc: project, updatedAt: now },
       }),
     });
@@ -1521,9 +1549,12 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
       for (const [id, value] of entities) {
         if (!ids.has(id)) continue;
         if (!(value instanceof ProjectKeyUsageSnapshot)) { replacements.set(id, value); continue; }
-        // 保留删除检测的 id。此后第一次完整写入不能再命中变更前的 JSON。
-        this.persistedJson.projects.set(id, '');
+        // 先保留删除检测的 id，异常或未命中时仍由下次完整保存对账。
+        const cache = this.persistedJson.projects;
+        const previous = cache.get(id);
+        cache.set(id, '');
         const matched = await this.handle.recordProjectKeyUse!(id, value.stamp, now);
+        if (matched && previous && cache.get(id) === '') cache.set(id, previous.stamped(value.stamp));
         recordMainThreadSection(matched ? 'state.persist.project-key-use' : 'state.persist.project-key-missing', 0, 0);
       }
       await this.persistProjects(ids, replacements, now);

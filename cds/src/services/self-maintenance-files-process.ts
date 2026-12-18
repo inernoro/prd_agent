@@ -26,6 +26,8 @@ export interface MaintenanceFilesReceipt {
   ownerId: string;
   existed: boolean[];
   artifactsRestored: boolean;
+  /** Optional for older recovery workers. Includes only copied directories, never their paths. */
+  copiesMs?: Partial<Record<'backend' | 'web' | 'previousWeb' | 'dependencies' | 'webDependencies', number>>;
 }
 
 function sameIdentity(identity: MaintenanceDirectoryIdentity): boolean {
@@ -93,12 +95,19 @@ export async function maintainFiles(input: MaintenanceFilesInput): Promise<Maint
     filter: copy.preserveLinks ? undefined : source => { fs.statSync(source); return true; },
     mode: fs.constants.COPYFILE_FICLONE,
   });
+  const copiesMs: NonNullable<MaintenanceFilesReceipt['copiesMs']> = {};
   if (input.action === 'snapshot') {
     const existing = fs.readdirSync(input.backup.path);
     if (existing.length && (!input.recoveryProgramReady || existing.length !== 1 || existing[0] !== 'maintenance-recovery.mjs')) {
       throw new Error('CDS 维护恢复点并非原准备状态，已停止复制。');
     }
-    for (const copy of covered) if (copy.existed) copyDirectory(copy, copy.nextPath);
+    const names = ['backend', 'web', 'previousWeb', 'dependencies', 'webDependencies'] as const;
+    for (const copy of covered) {
+      if (!copy.existed) continue;
+      const start = performance.now();
+      copyDirectory(copy, copy.nextPath);
+      copiesMs[names[copies.indexOf(copy)]] = Math.round(performance.now() - start);
+    }
     if (input.preserveSourceProgram) {
       await preserveRecoveryProgram(input);
     }
@@ -122,6 +131,7 @@ export async function maintainFiles(input: MaintenanceFilesInput): Promise<Maint
     forgetRetention(input.root, input.ownerId);
   }
   return { action: input.action, ownerId: input.ownerId, existed: copies.map(copy => copy.existed),
+    ...(input.action === 'snapshot' ? { copiesMs } : {}),
     artifactsRestored: input.action === 'restore' };
 }
 
