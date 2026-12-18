@@ -259,3 +259,7 @@
 .dr-tags > span { border-radius: 9px; padding: 0 7px; }
 .dr-shift strong { font-weight: 600; }
 .dr-shift-why { flex-basis: 100%; padding-inline-start: 40px; color: hsl(var(--foreground) / .82); overflow-wrap: anywhere; }
+
+@media (min-width: 900px) and (max-width: 1080px) {
+  .dr-top .dr-views button { padding-inline: 5px; font-size: 12px; }
+}
