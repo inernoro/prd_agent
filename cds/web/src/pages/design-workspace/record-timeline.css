@@ -279,3 +279,87 @@
   .rt aside { display: none; }
   .rt .rt-top .rt-mobile { display: inline-flex; }
 }
+
+/* 稿件已有标题、版本和页签。记录工具借用同一行，接手信息需要空间时另起一行。 */
+.dw-workspace--log > .rt:not(:has(> .rt-top)) { --top: 0px; margin-top: 4px; }
+.rt-bar { min-width: 0; flex: none; }
+.rt-bar .rt-tools {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  min-width: 0;
+  padding-block: 3px;
+  gap: 6px;
+  font-size: 12px;
+}
+.rt-tools button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  line-height: 1.4;
+  min-height: 32px;
+  min-width: 32px;
+  padding-inline: 7px;
+  white-space: nowrap;
+  border-radius: 7px;
+}
+.rt-tools button:hover { background: hsl(var(--foreground) / .05); }
+.rt-tools button:focus-visible { outline: 2px solid hsl(var(--primary)); outline-offset: -2px; }
+.rt-tools svg { width: 16px; height: 16px; stroke-width: 1.7; }
+.rt-tools .rt-switch { gap: 1px; padding: 3px; background: hsl(var(--surface-sunken)); border-radius: 9px; }
+.rt-tools .rt-switch button { min-height: 30px; }
+.rt-tools .rt-switch [aria-pressed=true] {
+  color: color-mix(in srgb, hsl(var(--primary)) 52%, hsl(var(--foreground)));
+  background: hsl(var(--surface-raised));
+  box-shadow: 0 1px 4px hsl(var(--foreground) / .12);
+  font-weight: 600;
+}
+.rt-tools .rt-switch small { font-variant-numeric: tabular-nums; font-size: 12px; }
+@media (min-width: 1021px) and (min-height: 661px) {
+  .rt-tools .rt-mobile { display: none; }
+}
+@supports (grid-template-columns: subgrid) {
+  @media (min-width: 1021px) {
+    .rt-bar:not(:has(.dw-ctl, .dw-implementation-mark)) {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto auto;
+      column-gap: 10px;
+    }
+    .rt-bar:not(:has(.dw-ctl, .dw-implementation-mark)) .dw-head--draft {
+      grid-area: 1 / 1 / 2 / -1;
+      grid-template-columns: subgrid;
+    }
+    .rt-bar:not(:has(.dw-ctl, .dw-implementation-mark)) .dw-draft-bar { grid-column: 3; }
+    .rt-bar:not(:has(.dw-ctl, .dw-implementation-mark)) .rt-tools { grid-area: 1 / 2; align-self: center; }
+  }
+}
+@media (max-width: 1160px) {
+  .rt-tools > button span { display: none; }
+}
+@media (max-width: 767px) {
+  .rt-bar .rt-tools { gap: 2px; justify-content: space-between; }
+  .rt-tools > button { padding-inline: 0; }
+  .rt-tools .rt-switch { order: -1; margin-inline-end: auto; }
+  .rt-tools .rt-switch button { padding-inline: 4px; }
+  .rt-tools .rt-switch svg { display: none; }
+}
+@media (max-width: 735px) {
+  .cds-main .dw-workspace--log > .rt:not(:has(> .rt-top)) {
+    margin-inline: calc(-1 * var(--cds-main-px, 0px));
+    border-radius: 0;
+    border-inline: 0;
+  }
+}
+@media (max-width: 480px) {
+  /* 记录正文已有部署依据，先让窄屏看清在等谁接收。 */
+  .rt-bar .dw-ctl[data-state=waiting] .dw-ctl-live { display: none; }
+}
+@media (max-width: 380px) {
+  .rt-bar .rt-tools { gap: 0; }
+  .rt-tools .rt-switch small { display: none; }
+}
+@media (max-width: 340px) {
+  .rt-tools > button { min-width: 29px; }
+}

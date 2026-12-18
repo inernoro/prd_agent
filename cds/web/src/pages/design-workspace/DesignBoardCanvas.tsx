@@ -46,6 +46,9 @@ import type { DesignModuleRef, DesignSystem } from '../../../../src/shared/desig
 import {
   alignNotesToFrames,
   applyJsonCanvasDocument,
+  canvasBoardSource,
+  sameBoardSource,
+  type BoardSource,
   arrangeBoardFrames,
   buildBoardFrameRuntimeBridge,
   buildBoardZipBytes,
@@ -55,11 +58,13 @@ import {
   parseBoardZipBytes,
   parsePortableDcHtml,
   resolveBoardFrameSrcDoc,
+  resolveBoardSiblingFrameTarget,
   summarizeBoardDeviceHint,
   toJsonCanvasDocument,
   toPortableDcHtml,
   type BoardElementMetrics,
   type BoardPickedElementSnapshot,
+  type BoardProtoNavInput,
   type BoardVisualTweakItem,
   type DesignBoardEdge,
   type DesignBoardEntry,
@@ -739,11 +744,14 @@ export function DesignBoardCanvas({
     pan,
     zoom,
     activeBoard,
+    presentMode,
+    selectedFrame,
     canWrite,
     embedMode,
     multiSelectedIds,
     interactiveFrameId,
     onUpdateBoard,
+    onTogglePresent,
   });
   gestureCtxRef.current = {
     toolMode,
@@ -751,11 +759,14 @@ export function DesignBoardCanvas({
     pan: { x: cameraRef.current.x, y: cameraRef.current.y },
     zoom: cameraRef.current.zoom,
     activeBoard,
+    presentMode,
+    selectedFrame,
     canWrite,
     embedMode,
     multiSelectedIds,
     interactiveFrameId,
     onUpdateBoard,
+    onTogglePresent,
   };
 
   const stopCameraAnim = useCallback(() => {
@@ -1022,7 +1033,9 @@ export function DesignBoardCanvas({
     return () => ro.disconnect();
   }, [presentMode, selectedFrame?.id]);
 
-  // Listen for bridge messages (Escape / Ctrl+Wheel pinch / Real-DOM Inspector) from active sandboxed iframe
+  const focusSingleFrameRef = useRef<(frameId: string, immediate?: boolean) => void>(() => {});
+
+  // Listen for bridge messages (Escape / Arrow / Prototype Nav Guard / Ctrl+Wheel pinch / Real-DOM Inspector) from active sandboxed iframe
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
       const data = event.data;
@@ -1032,7 +1045,66 @@ export function DesignBoardCanvas({
           postFrameBridgeCmd(data.frameId, { cmd: 'set-inspect', enabled: true });
         }
       } else if (data.kind === 'escape') {
-        exitInteractiveAndTweak();
+        if (gestureCtxRef.current.presentMode) {
+          gestureCtxRef.current.onTogglePresent(false);
+        } else {
+          exitInteractiveAndTweak();
+        }
+      } else if (
+        data.kind === 'arrow-step' &&
+        (data.key === 'ArrowLeft' || data.key === 'ArrowRight') &&
+        gestureCtxRef.current.presentMode
+      ) {
+        const frames = gestureCtxRef.current.activeBoard.frames;
+        if (!frames.length) return;
+        const curId = gestureCtxRef.current.selectedFrame?.id ?? frames[0].id;
+        const idx = Math.max(0, frames.findIndex(f => f.id === curId));
+        const nextIdx =
+          data.key === 'ArrowRight'
+            ? (idx + 1) % frames.length
+            : (idx - 1 + frames.length) % frames.length;
+        const nextFrame = frames[nextIdx];
+        if (nextFrame) setSelectedFrameId(nextFrame.id);
+      } else if (data.kind === 'proto-nav') {
+        const board = gestureCtxRef.current.activeBoard;
+        const sourceFrameId =
+          typeof data.frameId === 'string'
+            ? data.frameId
+            : (gestureCtxRef.current.selectedFrame?.id ?? '');
+        const navInput: BoardProtoNavInput = {
+          navKind: data.navKind,
+          href: typeof data.href === 'string' ? data.href : '',
+          frameHint: typeof data.frameHint === 'string' ? data.frameHint : '',
+          label: typeof data.label === 'string' ? data.label : '',
+          isNav: Boolean(data.isNav),
+        };
+        const resolved = resolveBoardSiblingFrameTarget(board.frames, sourceFrameId, navInput);
+        if (resolved?.kind === 'switch') {
+          const target = resolved.frame;
+          const cleanTitle = cleanFrameDisplayTitle(target.code, target.title);
+          setSelectedFrameId(target.id);
+          if (!gestureCtxRef.current.presentMode) {
+            setInteractiveFrameId(target.id);
+            focusSingleFrameRef.current(target.id);
+          }
+          const msg = `已跳转至画板关联画面「${cleanTitle}」`;
+          flashHud(target.code, msg);
+          announce(`${target.code} · ${msg}`);
+        } else if (resolved?.kind === 'current') {
+          flashHud(resolved.frame.code, '当前已在此画面');
+        } else {
+          const labelText = navInput.label ? `「${navInput.label}」` : '';
+          const msg =
+            navInput.navKind === 'external'
+              ? `沙箱演示已拦截外部跳转${labelText}，保持当前画面`
+              : navInput.navKind === 'form'
+                ? '静态原型已拦截表单提交，保持当前画面'
+                : navInput.isNav && labelText
+                  ? `当前画板未包含${labelText}独立画面，已保留在当前帧`
+                  : `${labelText ? `${labelText}为` : '该项为'}静态原型占位链接，已保留在当前帧`;
+          flashHud('原型占位', msg);
+          announce(msg);
+        }
       } else if (
         data.kind === 'element-picked' ||
         data.kind === 'tweaks-updated' ||
@@ -1238,6 +1310,7 @@ export function DesignBoardCanvas({
     },
     [embedMode, announce, animateCameraTo],
   );
+  focusSingleFrameRef.current = focusSingleFrame;
 
   useEffect(() => {
     if (presentMode) return undefined;
@@ -1926,9 +1999,15 @@ export function DesignBoardCanvas({
     window.requestAnimationFrame(() => fitAllFrames(nextFrames, activeBoard.notes));
   };
 
+  const [importIssue, setImportIssue] = useState('');
+  useEffect(() => setImportIssue(''), [activeBoard.id, projectId]);
+  const latestBoardRef = useRef(activeBoard);
+  latestBoardRef.current = activeBoard;
+
   const ingestImportedFiles = async (fileList: FileList | File[]) => {
     const files = Array.from(fileList);
     if (!files.length) return;
+    setImportIssue('');
     let workingBoard: DesignBoardEntry = {
       ...activeBoard,
       frames: [...activeBoard.frames],
@@ -1938,6 +2017,12 @@ export function DesignBoardCanvas({
     let addedCount = 0;
     let firstNewFrameId: string | undefined;
 
+    // Abort before committing any part of a stale multi-file import.
+    const canImport = (source: BoardSource) => {
+      if (!sameBoardSource(activeBoard, source) || source.sourceRevision === (activeBoard.revision ?? 1)) return true;
+      setImportIssue('未导入。无法确认文件与当前画板同版，请从最新导出合并改动，或导入新画板对照。');
+      return false;
+    };
     const appendImportedBundle = (
       currentBoard: DesignBoardEntry,
       parsedBundle: Awaited<ReturnType<typeof parseBoardZipBytes>>,
@@ -1945,10 +2030,7 @@ export function DesignBoardCanvas({
       if (!parsedBundle.frames.length) {
         return { nextBoard: currentBoard, added: 0 };
       }
-      const isSameBoardReimport = Boolean(
-        parsedBundle.sourceBoardId &&
-          parsedBundle.sourceBoardId.trim().toUpperCase() === currentBoard.id.toUpperCase(),
-      );
+      const isSameBoardReimport = sameBoardSource(currentBoard, parsedBundle);
       const usedNodeIds = new Set<string>([
         ...currentBoard.frames.map(f => f.id),
         ...(currentBoard.notes ?? []).map(n => n.id),
@@ -2251,6 +2333,7 @@ export function DesignBoardCanvas({
         try {
           const zipBytes = new Uint8Array(await file.arrayBuffer());
           const parsedZip = await parseBoardZipBytes(zipBytes, file.name, workingBoard.frames.length);
+          if (!canImport(parsedZip)) return;
           const appended = appendImportedBundle(workingBoard, parsedZip);
           if (appended.added > 0) {
             workingBoard = appended.nextBoard;
@@ -2269,6 +2352,7 @@ export function DesignBoardCanvas({
         try {
           const parsed = JSON.parse(content) as Partial<JsonCanvasDocument>;
           if (Array.isArray(parsed.nodes) || Array.isArray(parsed.edges)) {
+            if (!canImport(canvasBoardSource(parsed))) return;
             workingBoard = applyJsonCanvasDocument(workingBoard, parsed);
             announce(`已应用 JSON Canvas 1.0 空间拓扑 ${file.name}`);
             continue;
@@ -2278,6 +2362,7 @@ export function DesignBoardCanvas({
         }
       }
       const parsedBoard = parsePortableDcHtml(content, file.name, workingBoard.frames.length);
+      if (!canImport(parsedBoard)) return;
       const appended = appendImportedBundle(workingBoard, parsedBoard);
       if (appended.added > 0) {
         workingBoard = appended.nextBoard;
@@ -2286,6 +2371,10 @@ export function DesignBoardCanvas({
       }
     }
 
+    if (latestBoardRef.current !== activeBoard) {
+      setImportIssue('读取文件期间画板有更新，请核对最新画板后再导入。');
+      return;
+    }
     const finalized: DesignBoardEntry = {
       ...workingBoard,
       updatedAt: new Date().toISOString(),
@@ -3008,6 +3097,12 @@ export function DesignBoardCanvas({
             {statusMessage}
           </small>
         </div>
+        {hudToast && (
+          <div className="db-hud-pill" role="status" data-testid="board-hud-pill">
+            {hudToast.kbd && <kbd className="db-hud-kbd">{hudToast.kbd}</kbd>}
+            <span>{hudToast.msg}</span>
+          </div>
+        )}
       </main>
     );
     return typeof document !== 'undefined' && document.body
@@ -3120,6 +3215,13 @@ export function DesignBoardCanvas({
         tabIndex={-1}
         onChange={handleFileInputChange}
       />
+
+      {importIssue && (
+        <div className="dw-message ep-error flex items-center justify-between gap-2" role="alert">
+          <span>{importIssue}</span>
+          <button type="button" className="ep-button shrink-0" onClick={() => setImportIssue('')}>关闭</button>
+        </div>
+      )}
 
       {/* Mobile-only compact header (< 768px) */}
       {isMobile && embedMode && (

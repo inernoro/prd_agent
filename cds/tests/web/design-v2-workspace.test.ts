@@ -1136,7 +1136,7 @@ describe('V17 交付工作区', () => {
   it('交付、验收和记录切换时可见页签及原有操作保持原位', async () => {
     const input = { ...workspace, designs: [layoutDraft] };
     const details = `&design=${layoutDraft.id}&version=4&tab=`;
-    await withLayout(design(details + 'delivery', input), draftHeaderStyles, async page => {
+    await withLayout(design(details + 'delivery', input), [...draftHeaderStyles, 'web/src/pages/design-workspace/record-timeline.css'], async page => {
       const layout = async (width: number) => {
         const { titleGroup, actionGroup, headerBox } = await measureDraftHeader(page, boundTitle);
         const tabs = await page.getByRole('navigation', { name: '稿件标签' }).getByRole('button').all();
@@ -2156,6 +2156,96 @@ describe('设计的导航与状态', () => {
     });
   });
 
+  it('记录工具复用稿件页头，手机和桌面都能切换记录、打开旧入口和选版', async () => {
+    const input = { ...historyWorkspace, designs: [historyDraft] };
+    const params = { design: historyDraft.id, version: '2', tab: 'log' };
+    const css = await layoutStyles(design('&' + new URLSearchParams(params), input),
+      [...draftHeaderStyles, 'web/src/pages/design-workspace/design-control.css', 'web/src/pages/design-workspace/record-timeline.css']);
+    await withDesignBrowser(() => input, async page => {
+      await page.goto(browserDesignUrl(params));
+      await applyFixtureStyles(page, css);
+      const tools = page.getByRole('group', { name: '记录工具' });
+      await tools.waitFor();
+      expect(await page.locator('.rt .rt-top').count()).toBe(0);
+      expect(await page.getByRole('combobox', { name: '稿件版本' }).count()).toBe(1);
+      for (const width of [320, 375, 768, 853, 1024, 1280, 1440]) {
+        await page.setViewportSize({ width, height: 800 });
+        if (width <= 375) expect.soft((await tools.boundingBox())?.height, String(width)).toBeLessThanOrEqual(44);
+        const result = await page.locator('.rt-bar').evaluate(head => {
+          const bounds = head.getBoundingClientRect();
+          const rects = [...head.querySelectorAll('button,select,summary')].map(el => el.getBoundingClientRect())
+            .filter(rect => rect.width && rect.height);
+          const overlap = rects.some((a, i) => rects.slice(i + 1).some(b =>
+            Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 &&
+            Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1));
+          const obscured = [...head.querySelectorAll('.rt-tools button')].some(button => {
+            const rect = button.getBoundingClientRect();
+            return rect.width && !button.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+          });
+          return { height: bounds.height, overlap, obscured, overflow: head.scrollWidth > head.clientWidth + 1 };
+        });
+        expect.soft(result.obscured, String(width)).toBe(false);
+        expect.soft(result.overlap, String(width)).toBe(false);
+        expect.soft(result.overflow, String(width)).toBe(false);
+        expect.soft(result.height, String(width)).toBeLessThanOrEqual(width >= 1021 ? 48 : width >= 768 ? 92 : 162);
+      }
+      await page.setViewportSize({ width: 375, height: 812 });
+      await tools.locator('[data-all]').click();
+      expect(await page.locator('.rt-scroll').getAttribute('data-view')).toBe('all');
+      await tools.locator('[data-key]').click();
+      await tools.getByRole('button', { name: '按版本' }).click();
+      await page.waitForURL(url => url.searchParams.get('log') === 'versions');
+      await page.getByRole('tablist', { name: '记录' }).getByRole('tab', { name: '关键决策' }).click();
+      await tools.getByRole('button', { name: '反馈和资料' }).click();
+      await page.waitForURL(url => url.searchParams.get('log') === 'delivery');
+    });
+  }, 30_000);
+
+  it('手机记录页完整显示待接收人，交接入口和记录工具可分别操作', async () => {
+    const input = { ...historyWorkspace, designs: [{ ...historyDraft, control: {
+      state: 'waiting' as const, control: { id: 'turn', givenAt: at, note: '请核对证据',
+        holder: { id: 'art', label: 'design-review', kind: 'design-agent' as const },
+        from: { id: 'build', label: '实现', kind: 'impl-agent' as const } },
+      text: '', events: [], needsAttention: false,
+    } }] };
+    await withLayout(design(`&design=${historyDraft.id}&version=2&tab=log`, input),
+      [...draftHeaderStyles, 'web/src/pages/design-workspace/design-control.css', 'web/src/pages/design-workspace/record-timeline.css'],
+      async page => {
+        const pending = page.locator('[data-action="control-open"]');
+        expect(await pending.locator('b').innerText()).toContain('design-review');
+        expect(await pending.locator('b').evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+        await pending.click({ trial: true });
+        await page.getByRole('button', { name: '搜索原话' }).click({ trial: true });
+      }, { viewport: { width: 375, height: 812 }, hasTouch: true });
+  });
+
+  it('换版后记录与单链接按同一持有人安排下一步，旧反馈和发起者都不会顶替持有人', async () => {
+    const { navigationExample } = await import('../../src/routes/preview-workspace-demo.js');
+    const draft: DesignEntry = { ...navigationExample(), projectId, frozen: 1 };
+    const holder = { id: 'art', label: '设计', kind: 'design-agent' as const };
+    const from = { id: 'build', label: '实现', kind: 'impl-agent' as const };
+    draft.recordDeployment = { ...draft.recordDeployment!, version: 1, target: 'installed', status: 'changed', runId: 'old' };
+    const next = () => text(design(`&design=${draft.id}&version=1&tab=log`, { ...workspace, designs: [draft] })
+      .split('data-node="-1"')[1].split('data-next')[1].split('</button>')[0]);
+    draft.control = { state: 'waiting', control: { id: 'turn', givenAt: at, holder, from, note: '旧提交直接签收' },
+      text: '', events: [], needsAttention: false };
+    expect(next()).toMatch(/设计智能体.*先接收.*实现智能体.*仅重查变化项/);
+    expect(next()).not.toContain('直接签收');
+    const future = text(design(`&design=${draft.id}&version=1&tab=log`, { ...workspace, designs: [draft] })
+      .split('data-node="-2"')[1].split('</article>')[0]);
+    expect(future.match(/先接收本次交接/g)).toHaveLength(1);
+    expect(future).toMatch(/设计智能体.*先接收.*实现智能体.*仅重查变化项/);
+    draft.control.state = 'working';
+    expect(next()).toContain('已接收');
+    draft.control.state = 'stalled';
+    expect(next()).toContain('核对会话是否中断');
+    draft.control.state = 'waiting';
+    draft.control.control = { ...draft.control.control!, holder: from, from: holder };
+    expect(next()).toMatch(/实现智能体.*先接收.*设计智能体.*独立复验/);
+    delete draft.control;
+    expect(next()).toContain('尚未指派');
+  });
+
   it('部署信息只认同版在线核对，部署成功不能证明功能通过，换提交不能沿用签收', async () => {
     const { navigationExample } = await import('../../src/routes/preview-workspace-demo.js');
     const draft = { ...navigationExample(), frozen: 1, projectId, pullRequest: 17 };
@@ -2466,6 +2556,45 @@ async function withDesignBrowser(input: (url?: URL) => DesignWorkspace,
     await page.close();
   }
 }
+
+it('画板拒绝混入当前导入批次的旧文件，保留已上线的画框并显示如何继续', async () => {
+  const { toPortableDcHtml, buildBoardZipBytes, toJsonCanvasDocument } = await import('../../src/shared/design-board.js');
+  const board = {
+    id: 'BRD-E28B', projectId, revision: 3, title: '同屏协作', author,
+    visibility: 'team', defaultLayout: 'row', deviceHint: '', createdAt: at, updatedAt: at,
+    frames: [{ id: 'first', code: '1a', file: '1a.html', title: '已保存', x: 32, y: 40,
+      width: 375, height: 660, html: '<main>来自同事的更新</main>' }],
+  } as const;
+  const current = { ...board, frames: [...board.frames] };
+  const prior = { ...current, revision: 2, frames: [{ ...current.frames[0], html: '<main>旧稿</main>' }] };
+  await withDesignBrowser(() => ({ ...workspace, boards: [current] }), async page => {
+    const puts: typeof current[] = [];
+    await page.route('**/design/boards**', route => {
+      if (route.request().method() === 'PUT') puts.push(route.request().postDataJSON());
+      return route.fulfill({ json: { projectId, boards: [current], board: current } });
+    });
+    await page.goto(browserDesignUrl({ board: board.id }));
+    const upload = page.locator('[data-board-screen] input[type=file]').first();
+    const extra = { name: 'extra.html', mimeType: 'text/html', buffer: Buffer.from('<main>另一份新增</main>') };
+    const warning = page.getByRole('alert').filter({ hasText: '未导入' });
+    for (const file of [
+      { name: 'past.dc.html', mimeType: 'text/html', buffer: Buffer.from(toPortableDcHtml(prior)) },
+      { name: 'past.zip', mimeType: 'application/zip', buffer: Buffer.from(buildBoardZipBytes(prior)) },
+      { name: 'past.canvas', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(toJsonCanvasDocument(prior))) },
+    ]) {
+      await upload.setInputFiles([extra, file]);
+      await warning.waitFor({ state: 'visible' });
+      expect(await warning.innerText()).toContain('合并');
+      await warning.getByRole('button', { name: '关闭' }).click();
+    }
+    expect(puts).toHaveLength(0);
+    await upload.setInputFiles(extra);
+    await expect.poll(() => puts.length).toBe(1);
+    expect(puts[0].revision).toBe(3);
+    expect(puts[0].frames).toHaveLength(2);
+    expect(puts[0].frames[0].html).toBe(current.frames[0].html);
+  }, { viewport: { width: 1280, height: 800 } });
+});
 
 function browserDesignUrl(params: Record<string, string> = {}) {
   return browserDesignOrigin + '/design?' + new URLSearchParams({ project: projectId, ...params });

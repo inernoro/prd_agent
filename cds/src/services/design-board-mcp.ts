@@ -3,7 +3,7 @@ import {
   effectiveBoardVisibility,
   resolveBoardFrameSrcDoc,
 } from '../shared/design-board.js';
-import type { DesignBoardService } from './design-board.js';
+import { checkBoardRevision, type DesignBoardService } from './design-board.js';
 import {
   buildFrameworkCodeTemplate,
   listProjectFrameworksForMcp,
@@ -125,11 +125,13 @@ export const DESIGN_BOARD_MCP_TOOLS = [
   {
     name: 'cds_board_put_frame',
     description:
-      '向指定自由画板推入或更新单张独立 HTML 画框，支持附带画框正上方的结构化方案说明便签（定义/做法/代价）及流程连线。',
+      '新增 HTML 画框可附带便签和连线。修改已有画框前先用 cds_board_get 读原稿，带上原修订号。发生冲突时重新读取并合并改动。',
     inputSchema: {
       type: 'object',
       properties: {
         boardId: { type: 'string', description: '目标画板编号，如 BRD-9F2A' },
+        expectedRevision: { type: 'integer', minimum: 1, description: '修改已有画框时填写开始编辑时的 revision' },
+        requestId: { type: 'string', description: '请求编号，网络重试时沿用' },
         code: { type: 'string', description: '画框短代号，如 1a、1b、方案A' },
         title: { type: 'string', description: '画框标题' },
         file: { type: 'string', description: '文件名，如 1b-queue.html' },
@@ -161,6 +163,7 @@ export const DESIGN_BOARD_MCP_TOOLS = [
       type: 'object',
       properties: {
         boardId: { type: 'string' },
+        expectedRevision: { type: 'integer', minimum: 1, description: '修改已有便签或连线时填写编辑前的画板修订号' },
         note: {
           type: 'object',
           properties: {
@@ -433,6 +436,7 @@ async function executeBoardMcpTool(
           visibility: effectiveBoardVisibility(b),
           ownerId: b.ownerId ?? b.author.id,
           teamId: b.teamId ?? null,
+          revision: b.revision ?? 1,
           frameCount: b.frames.length,
           noteCount: b.notes?.length ?? 0,
           edgeCount: b.edges?.length ?? 0,
@@ -464,6 +468,7 @@ async function executeBoardMcpTool(
         visibility: effectiveBoardVisibility(created.board),
         ownerId: created.board.ownerId ?? created.board.author.id,
         teamId: created.board.teamId ?? null,
+        revision: created.board.revision ?? 1,
         frameCount: created.board.frames.length,
         noteCount: created.board.notes?.length ?? 0,
         edgeCount: created.board.edges?.length ?? 0,
@@ -481,6 +486,8 @@ async function executeBoardMcpTool(
       {
         boardId: upserted.board.id,
         frameId: upserted.result.frameId,
+        reused: upserted.reused,
+        revision: upserted.board.revision ?? 1,
         frameCount: upserted.board.frames.length,
         noteCount: upserted.board.notes?.length ?? 0,
         edgeCount: upserted.board.edges?.length ?? 0,
@@ -494,6 +501,7 @@ async function executeBoardMcpTool(
     const MAX_NOTE_CAS_ATTEMPTS = 8;
     for (let attempt = 0; attempt < MAX_NOTE_CAS_ATTEMPTS; attempt += 1) {
       const current = await boardService.get(projectId, actor, args.boardId);
+      let editsExisting = false;
       const nextNotes = [...(current.notes ?? [])];
       const nextEdges = [...(current.edges ?? [])];
 
@@ -517,7 +525,9 @@ async function executeBoardMcpTool(
           }
         }
         const existingIdx = nextNotes.findIndex(item => item.id === noteId);
-        const height = Number.isFinite(Number(n.height)) ? Math.round(Number(n.height)) : 156;
+        const prior = nextNotes[existingIdx];
+        editsExisting = existingIdx >= 0;
+        const height = Number.isFinite(Number(n.height)) ? Math.round(Number(n.height)) : prior?.height ?? 156;
         const mergedNote = {
           ...(existingIdx >= 0 ? nextNotes[existingIdx] : {}),
           ...n,
@@ -525,19 +535,19 @@ async function executeBoardMcpTool(
           title: typeof n.title === 'string' ? n.title : '方案说明便签',
           x: Number.isFinite(Number(n.x))
             ? Math.round(Number(n.x))
-            : linkedFrame
+            : prior?.x ?? (linkedFrame
               ? linkedFrame.x
-              : 40 + nextNotes.length * 400,
+              : 40 + nextNotes.length * 400),
           y: Number.isFinite(Number(n.y))
             ? Math.round(Number(n.y))
-            : linkedFrame
+            : prior?.y ?? (linkedFrame
               ? linkedFrame.y - height - 16
-              : -160,
+              : -160),
           width: Number.isFinite(Number(n.width))
             ? Math.round(Number(n.width))
-            : linkedFrame
+            : prior?.width ?? (linkedFrame
               ? linkedFrame.width
-              : 375,
+              : 375),
           height,
           ...(linkedFrame ? { linkedFrameId: linkedFrame.id } : {}),
         };
@@ -559,6 +569,7 @@ async function executeBoardMcpTool(
           const nextLabel = typeof e.label === 'string' && e.label.trim() ? e.label.trim() : undefined;
           if (existingEdgeIdx >= 0) {
             if (nextLabel !== undefined) {
+              editsExisting = true;
               nextEdges[existingEdgeIdx] = { ...nextEdges[existingEdgeIdx], label: nextLabel };
             }
           } else {
@@ -572,6 +583,8 @@ async function executeBoardMcpTool(
         }
       }
 
+      // Independent additions may retry. Never promote an edit to a newer base behind the caller's back.
+      checkBoardRevision(current, args, editsExisting);
       try {
         const updated = await boardService.update(projectId, actor, current.id, {
           expectedRevision: current.revision ?? 1,
@@ -581,6 +594,7 @@ async function executeBoardMcpTool(
         return JSON.stringify(
           {
             boardId: updated.board.id,
+            revision: updated.board.revision ?? 1,
             noteCount: updated.board.notes?.length ?? 0,
             edgeCount: updated.board.edges?.length ?? 0,
           },
@@ -591,6 +605,7 @@ async function executeBoardMcpTool(
         if (
           err instanceof PlanningError &&
           err.code === 'board_revision_conflict' &&
+          args.expectedRevision === undefined &&
           attempt + 1 < MAX_NOTE_CAS_ATTEMPTS
         ) {
           continue;

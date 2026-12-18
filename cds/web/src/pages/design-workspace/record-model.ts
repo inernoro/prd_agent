@@ -1,4 +1,5 @@
 import { currentDesignRun, designImplementationTargetVersion, type DesignEntry, type DesignRun, type DesignVersion } from '../../../../src/shared/design-workspace';
+import { changedDeploymentSteps } from '../../../../src/shared/design-continuation';
 import { designProgramStatus } from '../../../../src/shared/design-visual';
 import { pendingMilestone, recordStage, type RecordFact, type RecordTopic, type RecordTrace } from '../../../../src/shared/design-record';
 import { collect } from './DesignRecord';
@@ -124,7 +125,7 @@ export function nextStep(entry: DesignEntry, version: DesignVersion, run?: Desig
   const { failed, invalid, captured, total, reviewed } = roundFacts(version, run);
   const target = designImplementationTargetVersion(entry);
   const pending = run && pendingMilestone(entry.recordTopics ?? [], run);
-  const role = '实现或负责人';
+  const role = '实现智能体';
   const start = '开始新一轮，运行机器检查';
   const review = '逐项判定，独立复验全部 ' + total + ' 组画面';
   const plan = (headline: string, reason: string, first: string, action: string, next: string, after: string) =>
@@ -132,8 +133,10 @@ export function nextStep(entry: DesignEntry, version: DesignVersion, run?: Desig
   if (target !== version.version) return plan('正在查看 V' + version.version, target ? '当前实施目标为 V' + target : '还未锁定实施目标。',
     '负责人', '核对实施版本', '实现', '按锁定的目标交付');
   const deployment = deploymentFor(entry, version);
-  if (deployment?.status === 'changed') return plan('部署已变化，待重新验收', deployment.detail,
-    '实现', '按当前部署重新取证', '设计', '独立复验新提交');
+  if (deployment?.status === 'changed') {
+    const step = changedDeploymentSteps(entry.control);
+    return plan('部署已变化，待重新验收', deployment.detail, step.first, step.action, step.next, step.after);
+  }
   if (deployment?.status === 'unverified' && deployment.target !== 'unbound') return plan('部署尚未核实', deployment.detail,
     '实现', '确认入口和运行提交', '设计', '核实后再使用本轮证据');
   if (deployment && !deployment.runId) return plan(entry.upgrade?.status === 'active' ? '实施中，尚未验收' : '待开始验收',
@@ -148,7 +151,7 @@ export function nextStep(entry: DesignEntry, version: DesignVersion, run?: Desig
     role, '核对部署并开始验收', '设计', '待取证后逐项核对');
   if (invalid || run.verdict === 'failed') return plan('上轮未通过，待重新验收',
     failed ? '同条件重拍与原图证不一致，无法据此判定实现有偏差。请核对设计图重拍和真实页面实拍各自的结果。' : invalid ? '图证来源、构建或数据集不一致。' : '本轮存在未通过的验收项。',
-    role, start, '设计', review);
+    role, invalid ? '重开验收，选择只查变化项' : start, '设计', review);
   const gaps = missingChecks(entry, run);
   if (gaps.length && run.verdict === 'needs_evidence') {
     const first = gaps[0] + (gaps.length > 1 ? '，另有 ' + (gaps.length - 1) + ' 项缺证' : '') + '。';

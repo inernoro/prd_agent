@@ -11,6 +11,7 @@ export interface PrebuiltImageClaimPatch {
   ciWorkflowRunUrl: string;
   ciWaitingSince: string;
   ciImageError: string;
+  ciRunTiming?: BranchEntry['ciRunTiming'];
 }
 
 export type PrebuiltImageClaimPlan =
@@ -102,7 +103,7 @@ export async function verifyPrebuiltWorkflowRun(input: {
   workflowRunUrl: string;
   authorization?: string;
   fetchImpl?: typeof fetch;
-}): Promise<{ ok: true; workflowRunUrl: string } | { ok: false; status: number; error: string; message: string }> {
+}): Promise<{ ok: true; workflowRunUrl: string; timing?: BranchEntry['ciRunTiming'] } | { ok: false; status: number; error: string; message: string }> {
   const invalid = { ok: false as const, status: 400, error: 'ci_evidence_required', message: '请让 Agent 自动查询本仓库的 Branch Image 运行链接，再认领镜像；不需要新人填写。' };
   if (!/^[a-z0-9_.-]+\/[a-z0-9_.-]+$/i.test(input.repository)) return invalid;
   const unavailable = { ok: false as const, status: 503, error: 'ci_evidence_unavailable', message: '暂时无法核对 GitHub 的检查结果，未认领镜像或改变运行版本；请稍后重试。' };
@@ -119,10 +120,10 @@ export async function verifyPrebuiltWorkflowRun(input: {
       });
       if (!listed.ok) return unavailable;
       const { workflow_runs: runs } = await listed.json() as { workflow_runs?: Array<{ id?: number; repository?: { full_name?: string }; head_sha?: string; head_branch?: string; path?: string; name?: string }> };
-      const run = runs?.find(run => Number.isSafeInteger(run.id) && run.id! > 0
+      const run = runs?.filter(run => Number.isSafeInteger(run.id) && run.id! > 0
         && run.repository?.full_name?.toLowerCase() === input.repository.toLowerCase()
         && run.head_sha?.toLowerCase() === input.commitSha.toLowerCase() && run.head_branch === input.branch
-        && isPrebuiltImageWorkflow(run));
+        && isPrebuiltImageWorkflow(run)).sort((a, b) => b.id! - a.id!)[0];
       if (!run) return { ok: false, status: 409, error: 'ci_not_successful', message: '尚未找到该分支和提交的镜像检查回执，未认领镜像或改变运行版本；请稍后重试。' };
       workflowRunUrl = `https://github.com/${input.repository}/actions/runs/${run.id}`;
     }
@@ -135,8 +136,12 @@ export async function verifyPrebuiltWorkflowRun(input: {
       headers, signal, redirect: 'error',
     });
     if (!response.ok) return { ok: false, status: 503, error: 'ci_evidence_unavailable', message: '暂时无法核对 GitHub 的检查结果，未认领镜像或改变运行版本；请稍后重试。' };
-    const run = await response.json() as { status?: string; conclusion?: string; head_sha?: string; head_branch?: string; path?: string; name?: string; repository?: { full_name?: string } };
-    if (run.repository?.full_name?.toLowerCase() !== input.repository.toLowerCase()
+    const run = await response.json() as { id?: number; run_attempt?: number; created_at?: string; run_started_at?: string;
+      head_repository?: { full_name?: string }; status?: string; conclusion?: string; head_sha?: string; head_branch?: string; path?: string; name?: string; repository?: { full_name?: string } };
+    if ((run.id !== undefined && (!Number.isSafeInteger(run.id) || run.id <= 0 || String(run.id) !== match[2]))
+      || (run.run_attempt !== undefined && (!Number.isSafeInteger(run.run_attempt) || run.run_attempt < 1))
+      || (run.head_repository !== undefined && run.head_repository?.full_name?.toLowerCase() !== input.repository.toLowerCase())
+      || run.repository?.full_name?.toLowerCase() !== input.repository.toLowerCase()
       || run.head_sha?.toLowerCase() !== input.commitSha.toLowerCase() || run.head_branch !== input.branch
       || !isPrebuiltImageWorkflow(run)) {
       return { ok: false, status: 409, error: 'ci_evidence_mismatch', message: 'CI 回执与本项目、分支或提交不一致，未认领镜像；请 Agent 重新核对。' };
@@ -144,7 +149,14 @@ export async function verifyPrebuiltWorkflowRun(input: {
     if (run.status !== 'completed' || run.conclusion !== 'success') {
       return { ok: false, status: 409, error: 'ci_not_successful', message: '该提交的 CI 尚未成功，不能认领镜像；当前运行版本保持不变。' };
     }
-    return { ok: true, workflowRunUrl: url.href };
+    // 旧版回执可以没有时间线，但不能把旧运行的时间记在新认领上。
+    if (!run.id || !run.run_attempt) return { ok: true, workflowRunUrl: url.href };
+    const timestamp = (value?: string) => typeof value === 'string' && Number.isFinite(Date.parse(value)) ? value : undefined;
+    return { ok: true, workflowRunUrl: url.href, timing: {
+      targetSha: input.commitSha, runId: run.id, attempt: run.run_attempt,
+      queuedAt: run.run_attempt === 1 ? timestamp(run.created_at) : undefined,
+      startedAt: timestamp(run.run_started_at),
+    } };
   } catch {
     return { ok: false, status: 503, error: 'ci_evidence_unavailable', message: '暂时无法核对 GitHub 的检查结果，未认领镜像或改变运行版本；请稍后重试。' };
   }

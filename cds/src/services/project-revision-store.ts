@@ -9,6 +9,8 @@ type ProjectRevision = { projectId: string; revision: number; assets?: ProjectRe
 
 export interface ProjectRevisionStore<T extends ProjectRevision> {
   read(projectId: string, after: number): Promise<T[]>;
+  /** Ordered histories for an already scoped set of projects. Empty projects may be absent. */
+  readMany?(projectIds: readonly string[]): Promise<Map<string, T[]>>;
   append(commit: T): Promise<boolean>;
   /** Scan committed rows in order. A consumer must discard its partial result on failure. */
   forEachRevision?(projectId: string, after: number, through: number | undefined, visit: (commit: T) => void): Promise<void>;
@@ -104,6 +106,26 @@ export class MongoProjectRevisionStore<T extends ProjectRevision> implements Pro
     return this.connection;
   }
 
+  async readMany(projectIds: readonly string[]): Promise<Map<string, T[]>> {
+    const ids = [...new Set(projectIds)];
+    const groups = new Map<string, T[]>();
+    if (!ids.length) return groups;
+    const collection = await this.collection();
+    // Bound the $in list and use the existing (projectId, revision) index.
+    const size = 64;
+    for (let i = 0; i < ids.length; i += size) {
+      const cursor = collection.find({ projectId: { $in: ids.slice(i, i + size) }, revision: { $gt: 0 } },
+        { projection: { 'assets.base64': 0 } }).sort({ projectId: 1, revision: 1 }).batchSize(PROJECT_REVISION_BATCH_SIZE);
+      const rows = await mongoReadMeter.read(this.collectionName, cursor);
+      for (const row of rows) {
+        const group = groups.get(row.projectId) ?? [];
+        group.push(row as unknown as T);
+        groups.set(row.projectId, group);
+      }
+    }
+    return groups;
+  }
+
   private async revisions(projectId: string, after: number, through?: number) {
     const collection = await this.collection();
     const revision = through === undefined ? { $gt: after } : { $gt: after, $lte: through };
@@ -120,7 +142,7 @@ export class MongoProjectRevisionStore<T extends ProjectRevision> implements Pro
 
   async forEachRevision(projectId: string, after: number, through: number | undefined, visit: (commit: T) => void) {
     const cursor = await this.revisions(projectId, after, through);
-    for await (const commit of cursor) visit(commit as unknown as T);
+    await mongoReadMeter.scan(this.collectionName, cursor, commit => visit(commit as unknown as T));
   }
 
   async readAsset(projectId: string, revision: number, id: string) {

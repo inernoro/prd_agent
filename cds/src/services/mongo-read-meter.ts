@@ -1,6 +1,7 @@
 /** Only fixed labels leave the process. Do not retain filters, records, actor IDs or errors. */
 const labels = new Map([
   ['cds_design_workspace_commits', '设计稿修订'],
+  ['design-reviews', '设计评审通知'],
   ['cds_design_board_commits', '设计画板修订'],
   ['cds_engineering_planning_commits', '工程规划修订'],
   ['cds_preview_access_requests', '预览访问申请'],
@@ -63,17 +64,36 @@ export class MongoReadMeter {
     this.start = start;
   }
 
-  async read<T>(source: string, cursor: { toArray(): Promise<T[]> }): Promise<T[]> {
+  read<T>(source: string, cursor: { toArray(): Promise<T[]> }): Promise<T[]> {
+    return this.measure(source, async recordCount => {
+      const rows = await cursor.toArray();
+      recordCount(rows.length);
+      return rows;
+    });
+  }
+
+  /** End-to-end cursor time includes consumption. Partial rows count even if the draft is discarded. */
+  scan<T>(source: string, cursor: AsyncIterable<T>, visit: (row: T) => void): Promise<void> {
+    return this.measure(source, async recordCount => {
+      let count = 0;
+      for await (const row of cursor) {
+        recordCount(++count);
+        visit(row);
+        if (count % 32 === 0) await new Promise<void>(resolve => setImmediate(resolve));
+      }
+    });
+  }
+
+  private async measure<R>(source: string, run: (count: (value: number) => void) => Promise<R>): Promise<R> {
     const name = labels.get(source) ?? '其他集合';
     const start = this.now();
     this.active.set(name, (this.active.get(name) ?? 0) + 1);
     let count = 0;
     let failed = true;
     try {
-      const rows = await cursor.toArray();
-      count = rows.length;
+      const result = await run(value => { count = value; });
       failed = false;
-      return rows;
+      return result;
     } finally {
       const end = this.now();
       const left = this.active.get(name)! - 1;

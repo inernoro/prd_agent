@@ -39,7 +39,8 @@ import {
   parseDesignDimension, parseDesignHandoffPlan, parseDesignScope, parseFrameworkCharter, readArchivedDesignFile, readDesignFrameworkSource, readDesignPackage,
 } from './design-package.js';
 import { PlanningError, planningText, rejectPlanning } from './engineering-planning-input.js';
-import type { ProjectRevisionAsset, ProjectRevisionStore } from './project-revision-store.js';
+import { addReviewNotices, DesignReviewIndex, type DesignWorkspaceStore } from './design-review-notices.js';
+import type { ProjectRevisionAsset } from './project-revision-store.js';
 import type { DesignBoardService } from './design-board.js';
 import {
   BUILTIN_FRAMEWORK_PROFILES,
@@ -188,8 +189,6 @@ const feedbackStages: Partial<Record<DesignFeedbackAction, { from: DesignFeedbac
   confirm: { from: ['review'], to: 'done', status: 'closed' },
   return: { from: ['review'], to: 'returned', status: 'open' },
 };
-const reviewNoticeWindow = 60 * 60_000;
-const reviewNoticeLimit = 50;
 const write = (actor: DesignActor) => {
   if (!actor.permissions.includes('write')) forbidden('当前身份无权写入稿件');
 };
@@ -354,19 +353,7 @@ function apply(state: WorkspaceState, commit: DesignWorkspaceCommit) {
     if (update.reviewers !== undefined) design.reviewers = update.reviewers;
     if (update.sharePreparation) design.sharePreparations = [...(design.sharePreparations ?? []), update.sharePreparation];
     if (update.notifyReviewersAt && design.reviewRequested) {
-      const at = update.notifyReviewersAt;
-      const version = design.versions.at(-1)!;
-      for (const reviewer of design.reviewers ?? []) {
-        const rows = [...(state.reviewNotices.get(reviewer.id) ?? [])];
-        const index = rows.findIndex(row => row.designId === design.id);
-        const mostRecent = rows[index];
-        const merge = mostRecent && Date.parse(at) - Date.parse(mostRecent.createdAt) < reviewNoticeWindow;
-        if (merge) rows.splice(index, 1);
-        rows.unshift({ id: merge ? mostRecent.id : `${design.id}@${commit.revision}`, projectId: commit.projectId,
-          designId: design.id, version: version.version, title: version.title, createdAt: merge ? mostRecent.createdAt : at,
-          updatedAt: merge && mostRecent.updatedAt > at ? mostRecent.updatedAt : at, occurrences: merge ? mostRecent.occurrences + 1 : 1 });
-        state.reviewNotices.set(reviewer.id, rows.slice(0, reviewNoticeLimit));
-      }
+      addReviewNotices(state.reviewNotices, commit, design.reviewers ?? [], design.versions.at(-1)!);
     }
   }
 }
@@ -707,6 +694,7 @@ function stableJson(value: unknown): string {
 }
 
 export class DesignWorkspaceService {
+  private readonly reviewIndex = new DesignReviewIndex();
   private readonly latest = new Map<string, WorkspaceState>();
   private readonly coldLoads = new Map<string, Promise<WorkspaceState>>();
   private readonly presentations = new Map<string, Promise<DesignPresentation>>();
@@ -721,7 +709,7 @@ export class DesignWorkspaceService {
   private coverQueue = Promise.resolve();
   private readonly frameworkLocks = new Map<string, Promise<void>>();
 
-  constructor(private readonly store: ProjectRevisionStore<DesignWorkspaceCommit>, private readonly deps: {
+  constructor(private readonly store: DesignWorkspaceStore, private readonly deps: {
     readOnlyExample?: (projectId: string) => DesignEntry | undefined;
     reviewer?: (projectId: string, actorId: string) => Promise<DesignReviewer | undefined>;
     feedbackAssignees?: (projectId: string) => Promise<DesignAuthor[]>;
@@ -895,7 +883,8 @@ export class DesignWorkspaceService {
 
   private async readHistory(projectId: string): Promise<WorkspaceState> {
     const base = this.latest.get(projectId);
-    const commits = await this.store.read(projectId, base?.revision ?? 0);
+    const stream = !base && this.store.forEachRevision;
+    const commits = stream ? [] : await this.store.read(projectId, base?.revision ?? 0);
     if (base && !commits.length) return base;
     const state: WorkspaceState = { revision: base?.revision ?? 0, requests: new Map(base?.requests),
       acceptanceActors: new Map(base?.acceptanceActors),
@@ -904,10 +893,12 @@ export class DesignWorkspaceService {
       frameworkGovernance: base?.frameworkGovernance ? structuredClone(base.frameworkGovernance) : undefined,
       assets: new Map(base?.assets), reviewNotices: new Map(base?.reviewNotices),
       requirements: new Map(base?.requirements), systems: new Map(base?.systems), viewers: new Map(base?.viewers), controls: new Map(base?.controls), deliveryFiles: new Map(base?.deliveryFiles) };
-    for (const commit of commits) {
+    const visit = (commit: DesignWorkspaceCommit) => {
       if (commit.projectId !== projectId || commit.revision !== state.revision + 1) throw new Error('Design revision history is inconsistent');
       apply(state, commit);
-    }
+    };
+    if (stream) await stream.call(this.store, projectId, 0, undefined, visit);
+    else for (const commit of commits) visit(commit);
     const cached = this.latest.get(projectId);
     if (cached && cached.revision > state.revision) return cached;
     this.latest.set(projectId, state);
@@ -1315,6 +1306,9 @@ export class DesignWorkspaceService {
   async reviewNotices(projectId: string, actor: DesignActor): Promise<DesignReviewNotice[]> {
     if (actor.kind !== 'human' || !actor.permissions.includes('read') || !actor.permissions.includes('approve')
       || !await this.deps.reviewer?.(projectId, actor.id)) return [];
+    if (this.store.readReviews) {
+      return this.reviewIndex.list(projectId, actor.id, this.store.readReviews.bind(this.store));
+    }
     const state = await this.load(projectId);
     return (state.reviewNotices.get(actor.id) ?? []).filter(notice =>
       state.designs.get(notice.designId)?.reviewers?.some(reviewer => reviewer.id === actor.id));

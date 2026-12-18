@@ -87,6 +87,22 @@ public static class EmergenceTreeRules
     private static IEnumerable<string> ParentIdsOf(EmergenceNode node) =>
         node.ParentId == null ? node.ParentIds : node.ParentIds.Append(node.ParentId);
 
+    /// <summary>只沿选中节点回溯。合流的路径共享祖先，按落卡顺序还原，原点单独作为目标。</summary>
+    public static HashSet<string> BranchIds(IReadOnlyCollection<EmergenceNode> nodes, EmergenceNode selected)
+    {
+        var byId = nodes.ToDictionary(x => x.Id);
+        var branch = new HashSet<string>();
+        var pending = new Stack<EmergenceNode>();
+        pending.Push(selected);
+        while (pending.TryPop(out var node))
+        {
+            if (node.NodeType == EmergenceNodeType.Seed || !branch.Add(node.Id)) continue;
+            foreach (var id in ParentIdsOf(node))
+                if (byId.TryGetValue(id, out var parent)) pending.Push(parent);
+        }
+        return branch;
+    }
+
     /// <summary>追问出来的问题单独做一条。内容就是问出来的那些，不再问一次模型</summary>
     public static EmergenceNode FromProbe(IReadOnlyCollection<EmergenceNode> nodes, EmergenceNode target, EmergenceProbe probe)
     {

@@ -6,6 +6,8 @@
 > - **自由画板（`BRD-*`，Demo 与前端探索首选）**：**免申请 `design-publish` 权限**。任何项目成员登录态或常规项目级凭据（`cdsp_`，无需绑定 `designAccess: "publish"`）均可直接调用 `/api/projects/:projectId/design/boards*` 与 MCP `/api/projects/:projectId/design/boards-mcp`（含 `cds_framework_list`、`cds_framework_get_template`、`cds_framework_validate`、`cds_board_create`、`cds_board_put_frame`）。新建画板默认 `visibility: "personal"`（属于个人工作区，不出现在团队共享《设计》主页或其他同事列表，绝不干扰他人；直达链接仍可只读预览或一键复制为个人副本；需要协同时可一键「共享到团队」，并预留 `teamId` 多团队隔离）。
 > - **正式设计稿（`DSN-*`，实施基线与客观验收）**：发布正式稿件包（`/packages`）、发布框架（`/frameworks/publish`）、程序交接检查与把画板胜出画框转为正式设计需求（`promote-requirement`）**必须具备 `design-publish` 权限**，按下方流程自检或申请。
 
+> 多方修改同页时先读[画框协作步骤](design-loop.md#多人续改同一画框)。画板按原修订号写入，正式稿按原版本续版。已交付的改动、批注与原型需要一起核对。
+
 ## 开工前
 
 1. 在当前工作区运行 `cdscli --workspace-credential setup-check --host <CDS 地址> --project <项目 ID> --design-access publish`。设计发布用 `publish`，实施反馈用 `feedback`，读取资料用 `read`。自检通过即复用授权。当前工作区缺少所需权限时，保持原主机、项目和角色，运行 `cdscli --workspace-credential connect --host <CDS 地址> --project <项目 ID> --design-access publish --agent <智能体名称>`。系统所有者到「项目」页右下角的「授权申请」核对项目和角色后批准。等待中断时，在同一工作区重跑原接入命令继续领取，保存后再次自检。已有可用普通项目绑定且缺设计权限时，从同一仓库的独立工作区接入设计。
@@ -394,9 +396,9 @@ node <技能根>/cds/scripts/design/watch.mjs check --design <稿件> --side <de
 
 | `action` | 做什么 |
 | --- | --- |
-| `act` | 轮到自己。先 `claim --expect <预计时长>`，做，做完发回复（最后一行写下一手），再 `release --next <下一手>`。带 `unclear` 时对方没写下一手：先读，确实没有要自己做的就 `release --skip`，不回空话 |
+| `act` | 有 `controlId` 时按[正式指派流程](#从稿件链接接续)核对角色和线程，先 `pickup` 并回读。旧线程仅在已有执行授权时使用 `claim --expect <预计时长>`，完成后回复并 `release --next <下一手>`。带 `unclear` 时先读，确实无需动作就 `release --skip` |
 | `busy` | 自己这一边已有会话在做这一手。什么也不做 |
-| `wait` | 轮到对方，或这一条已处理过。过一段时间再查 |
+| `wait` | 连同 `next` 和 `deployment` 看。主站换版后按服务端顺序由实现方补查变化项、设计方独立复验。已有指派时保留持有人，尚未指派时只提示建议。历史留言不能分配执行权或触发新一轮 |
 | `human` | 轮到人，或今天已走满 3 手。写一段摘要给用户（做了什么、卡在哪、要人做什么），停止 |
 | `stop` | 双方一致或反馈已关闭。停止 |
 
