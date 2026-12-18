@@ -1511,6 +1511,45 @@ describe('resource database access', () => {
     expect(postgresInitCommand).not.toContain("-d 'shared_pg'");
   });
 
+  it.each([
+    ['mongo/command', false], ['mongo/command', true],
+    ['mongo/query', false], ['mongo/query', true],
+    ['query', false], ['query', true], ['redis/key', false],
+  ] as const)('只读审计仅保存活动日志并在重载后可见 %s，失败=%s', async (route, fail) => {
+    const { stateService, shell, sqlExecutor, app, tmpDir: root } = makeHarness();
+    tmpDir = root;
+    const sql = route === 'query';
+    const redis = route === 'redis/key';
+    const port = sql ? 3306 : redis ? 6379 : 27017;
+    const name = sql ? 'mysql' : redis ? 'redis' : 'mongo';
+    stateService.addInfraService({
+      id: name + '-read', projectId: 'prd-agent', name, dockerImage: name + ':latest',
+      containerPort: port, hostPort: port, containerName: 'cds-' + name + '-read',
+      status: 'running', dbName: 'orders', env: { MYSQL_DATABASE: 'orders' }, volumes: [],
+    });
+    shell.addResponsePattern(/.*/, () => fail
+      ? { stdout: '', stderr: 'fixture failure', exitCode: 1 }
+      : { stdout: redis ? 'string' : '[]', stderr: '', exitCode: 0 });
+    if (sql && fail) sqlExecutor.mockRejectedValueOnce(new Error('fixture failure'));
+    await new Promise<void>(resolve => { server = app.listen(0, '127.0.0.1', resolve); });
+    const save = vi.spyOn(stateService, 'save');
+    const base = '/api/branches/main-branch/resources/infra%3A' + name + '-read/data/';
+    const body = sql ? { sql: 'SELECT 1' } : route === 'mongo/query'
+      ? { database: 'orders', collection: 'items' }
+      : { database: 'orders', command: 'db.getCollection("items").find({}).limit(5);' };
+    const response = await request(server!, redis ? 'GET' : 'POST',
+      base + route + (redis ? '?key=sample' : ''), redis ? undefined : body);
+    expect(response.status).toBe(fail ? 500 : 200);
+    await stateService.flush();
+    const reloaded = new StateService(path.join(root, 'state.json'), root);
+    reloaded.load();
+    const entries = reloaded.getActivityLogs('prd-agent').filter(e => e.type === 'resource-data-query');
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({ branchId: 'main-branch', result: fail ? 'failed' : 'success' });
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(save).toHaveBeenCalledWith([{ kind: 'activityLogs' }]);
+  });
+
   it('runs MongoDB workbench find command and rejects write-like commands', async () => {
     const harness = makeHarness();
     tmpDir = harness.tmpDir;
