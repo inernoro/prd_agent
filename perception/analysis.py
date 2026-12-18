@@ -20,6 +20,23 @@ NAMES = {
 SOURCE_NAMES = {"overview": "CDS 监控中心", "map": "MAP 直接观测", "inspections": "巡检台账"}
 
 
+def source_issue(outcome, source):
+    """Explain the failed observation without exposing upstream error bodies or inferring an outage."""
+    if outcome == "ok":
+        return "订阅范围没有返回目标。", "核对项目范围与启用的正式订阅。"
+    if outcome in ("http-401", "http-403", "not-configured"):
+        return ("未配置采集来源或读凭据。" if outcome == "not-configured" else "读取权限不足。"), "核对来源和项目只读权限。"
+    if outcome.startswith("http-") and len(outcome) == 8 and outcome[5:].isascii() and outcome[5:].isdigit():
+        action = ("先核对 MAP 就绪检查，再复测深度检查，分别确认各项业务状态。"
+                  if source == "map" else "核对服务就绪状态并复查此来源，保留原事件。")
+        return f"采集请求返回 HTTP {outcome[5:]}，本次未取得有效读数。", action
+    return {
+        "timeout": "超过采集时限。", "transport": "连接失败或响应不完整。",
+        "contract": "返回内容缺少必要字段或格式不符。", "too-large": "响应超过采集容量。",
+        "stale": "来源没有提供新的有效样本。", "expired": "上次采集结果已经过期。",
+    }.get(outcome, "没有获取到有效的新读数。"), "检查来源、时效和采集进程心跳。"
+
+
 def stamp(ms):
     return datetime.fromtimestamp(ms / 1000, timezone.utc).strftime("%m-%d %H:%M:%S UTC") if ms else "暂无记录"
 
@@ -406,10 +423,10 @@ def analyze(sources, projects, now, ttl):
             for project in scope:
                 missing = source == "overview" and not any(t["project"] == project for t in (overview or {}).get("rows", []))
                 bad = outcome != "ok" or missing
-                problem = "订阅范围没有返回目标。" if missing and outcome == "ok" else ("读取权限不足。" if outcome in ("http-401", "http-403") else "没有获取到有效的新读数。")
+                problem, action = source_issue(outcome, source) if bad else ("采集正常。", "")
                 at = overview["at"] if source == "overview" and overview else response["at"]
                 cards.append(item(project, "source." + source, "gap" if bad else "ok", SOURCE_NAMES[source],
-                                  problem if bad else "采集正常。", "检查来源、时效和可见范围。", at))
+                                  problem, action, at))
 
     rows = (overview or {}).get("rows", [])
     by_id = {r["target"]: r for r in rows}

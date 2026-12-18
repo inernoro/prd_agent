@@ -57,6 +57,31 @@ public class ModelLeaderboardMonitorTests
     }
 
     [Fact]
+    public void DefaultHealthSerializerExposesTheDocumentedObservationFields()
+    {
+        var payload = new Dictionary<string, object>
+        {
+            ["coverage"] = new ModelLeaderboardMonitor.Coverage(11, 2, 3, 1, Now.AddDays(-3)),
+            ["sync"] = new ModelLeaderboardMonitor.Round("completed", Now, Now.AddMinutes(1), 6, 2, 3, 0),
+        };
+        using var doc = JsonDocument.Parse(JsonSerializer.Serialize(payload));
+        var coverage = doc.RootElement.GetProperty("coverage");
+        Assert.Equal(11, coverage.GetProperty("total").GetInt32());
+        Assert.Equal(2, coverage.GetProperty("missing").GetInt32());
+        Assert.Equal(3, coverage.GetProperty("stale").GetInt32());
+        Assert.Equal(1, coverage.GetProperty("fetchOverdue").GetInt32());
+        Assert.Equal(Now.AddDays(-3), coverage.GetProperty("oldestAt").GetDateTime());
+        var sync = doc.RootElement.GetProperty("sync");
+        Assert.Equal("completed", sync.GetProperty("phase").GetString());
+        Assert.Equal(Now, sync.GetProperty("startedAt").GetDateTime());
+        Assert.Equal(Now.AddMinutes(1), sync.GetProperty("endedAt").GetDateTime());
+        Assert.Equal(6, sync.GetProperty("succeeded").GetInt32());
+        Assert.Equal(2, sync.GetProperty("sourceFailures").GetInt32());
+        Assert.Equal(3, sync.GetProperty("storageFailures").GetInt32());
+        Assert.Equal(0, sync.GetProperty("otherFailures").GetInt32());
+    }
+
+    [Fact]
     public void InactiveReplicaIsDifferentFromAWorkerThatHasNotRunYet()
     {
         var monitor = new ModelLeaderboardMonitor();

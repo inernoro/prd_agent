@@ -110,6 +110,20 @@ class Boundaries(LedgerFixture):
         self.assertEqual((case["state"], case["observedAt"]), ("failed", NOW+2))
         self.assertNotIn("通过", case["evidence"])
 
+    def test_map_503_reports_check_not_outage_and_requires_two_new_successes(self):
+        d = self.run_at(0, record("map", None, NOW, "http-503"))
+        gap = next(c for c in d["cases"] if c["key"] == "source.map")
+        self.assertEqual(gap["state"], "gap")
+        self.assertIn("HTTP 503", gap["evidence"])
+        self.assertIn("就绪检查", gap["action"])
+        next_cases = self.run_at(1, record("map", None, NOW+1, "http-503-private"))["cases"]
+        self.assertNotIn("private", repr(next_cases))
+        self.assertNotIn("HTTP 503", next(c for c in next_cases if c["id"] == gap["id"])["evidence"])
+        first = self.run_at(2, direct(ROUTE, "pass", 1, NOW+2))
+        self.assertEqual(next(c for c in first["cases"] if c["id"] == gap["id"])["state"], "verifying")
+        second = self.run_at(3, direct(ROUTE, "pass", 1, NOW+3))
+        self.assertFalse(any(c["id"] == gap["id"] for c in second["cases"]))
+
     def test_unusable_map_observation_reports_source_gap(self):
         d = self.run_at(0, direct(ROUTE, "unknown", 0, NOW))
         self.assertIn("source.map", {c["key"] for c in d["gaps"]})

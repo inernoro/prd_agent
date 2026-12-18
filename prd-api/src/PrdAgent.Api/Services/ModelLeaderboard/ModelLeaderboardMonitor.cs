@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using PrdAgent.Api.Services.BackgroundTasks;
 
 namespace PrdAgent.Api.Services.ModelLeaderboard;
@@ -9,7 +10,13 @@ public sealed class ModelLeaderboardMonitor(BackgroundTaskAdmissionRegistry? adm
 
     internal sealed record Reading(string Board, DateTime FetchedAt, DateTime? PublishedAt, string? DeploymentSlug);
 
-    internal sealed record Coverage(int Total, int Missing, int Stale, int FetchOverdue, DateTime? OldestAt)
+    // 深度健康检查直接序列化 application/health+json，不经过 MVC 的命名策略。
+    internal sealed record Coverage(
+        [property: JsonPropertyName("total")] int Total,
+        [property: JsonPropertyName("missing")] int Missing,
+        [property: JsonPropertyName("stale")] int Stale,
+        [property: JsonPropertyName("fetchOverdue")] int FetchOverdue,
+        [property: JsonPropertyName("oldestAt")] DateTime? OldestAt)
     {
         // 不能把刚刚超时的样本四舍五入成合格的 48.0，比较时保留原始精度。
         public double AgeHours(DateTime now) => Missing == 0 && OldestAt is { } oldest && oldest <= now
@@ -30,8 +37,14 @@ public sealed class ModelLeaderboardMonitor(BackgroundTaskAdmissionRegistry? adm
     }
 
     // 仅陈述当前进程。区分刚启动、此实例不承担任务和实际执行错误。
-    public sealed record Round(string Phase, DateTime? StartedAt, DateTime? EndedAt = null,
-        int Succeeded = 0, int SourceFailures = 0, int StorageFailures = 0, int OtherFailures = 0);
+    public sealed record Round(
+        [property: JsonPropertyName("phase")] string Phase,
+        [property: JsonPropertyName("startedAt")] DateTime? StartedAt,
+        [property: JsonPropertyName("endedAt")] DateTime? EndedAt = null,
+        [property: JsonPropertyName("succeeded")] int Succeeded = 0,
+        [property: JsonPropertyName("sourceFailures")] int SourceFailures = 0,
+        [property: JsonPropertyName("storageFailures")] int StorageFailures = 0,
+        [property: JsonPropertyName("otherFailures")] int OtherFailures = 0);
 
     private volatile Round _round = new("unobserved", null);
     public Round Latest
