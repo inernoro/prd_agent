@@ -1,5 +1,5 @@
 import type { EditOptions } from '../../context-ask/MicroReplace';
-import { useCallback, useEffect, useState } from 'react';
+import { useRef, useCallback, useEffect, useState } from 'react';
 import { Sparkles, X } from 'lucide-react';
 import { ASK_REFUSAL_REGISTRY, resolveAskRefusal } from './askRefusal';
 import { ReaderLibrary, ReaderCheckTool } from '../../context-ask/ReaderChecks';
@@ -61,10 +61,18 @@ export default function AskPanel({
     return () => window.removeEventListener('resize', resize);
   }, []);
   const [editing, setEditing] = useState(false);
+  const userId = useAuthStore(s => s.user?.userId);
   const [draft, setDraft] = useState('');
+  const pendingDraft = useRef<string>();
   const [skill, setSkill] = useState<ReadingSkill>();
   const token = source.mode === 'share' ? source.token : null;
-  useEffect(() => { setSkill(undefined); setDraft(''); }, [source.siteId, token, isAuthenticated]);
+  useEffect(() => { pendingDraft.current = undefined; setSkill(undefined); setDraft(''); }, [source.siteId, token, isAuthenticated, userId]);
+
+  useEffect(() => {
+    const pending = pendingDraft.current;
+    if (status === 'error' && pending) setDraft(current => current || pending);
+    if (status === 'done' || status === 'error' || status === 'idle') pendingDraft.current = undefined;
+  }, [status]);
 
   // 几种「问不了」各有各的下一步，判定收在 resolveAskRefusal 里（有守卫）
   const refusal = resolveAskRefusal({ isAuthenticated, allowAnonymous, gateErrorCode: gateError?.code });
@@ -84,22 +92,23 @@ export default function AskPanel({
     (text: string) => {
       const q = text.trim();
       if (!q || isBusy || blocked) return;
+      pendingDraft.current = draft === text ? draft : undefined;
       setDraft(current => current === text ? '' : current);
       if (skill) void ask(q, undefined, skill);
       else void ask(q);
     },
-    [ask, isBusy, blocked, skill],
+    [ask, isBusy, blocked, skill, draft],
   );
 
   const author = source.mode === 'site' && canEditSite && canWrite && isAuthenticated;
   return (
     <ReaderLibrary source={author ? { kind: 'web', id: source.siteId } : undefined}>
-    <div
+    <div className="reader-ask-paper"
       style={{
         display: hidden ? 'none' : 'flex',
         flexDirection: 'column',
         // 手机选区保留正文，其余状态使用不透字的纸面。
-        background: embedded ? 'var(--ask-edit-background, var(--dialog-surface))' : 'var(--dialog-surface)',
+        background: 'var(--ask-edit-background, var(--reader-paper))',
         color: 'var(--text-primary)',
         // 嵌入模式由父容器定位；浮层模式自己 fixed（移动端全屏、桌面端右侧抽屉）
         ...(embedded
@@ -210,6 +219,7 @@ export default function AskPanel({
         phaseMessage={phaseMessage}
         elapsedSeconds={elapsedSeconds}
         onCancel={cancel}
+        visible={!hidden}
         draft={draft}
         onDraft={setDraft}
         blocked={blocked}

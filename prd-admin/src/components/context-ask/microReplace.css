@@ -90,3 +90,6 @@
   .change-fold,.change-restore button { min-height:44px; }
   .micro-toolbar button,.micro-result button { min-height:44px; min-width:44px; }
 }
+.micro-preview[data-stacked] { flex-direction:column; gap:4px; }
+.micro-preview[data-stacked] .micro-review { flex:1 1 auto; width:100%; }
+.micro-undo-hint { color:var(--accent-primary); font-weight:600; }

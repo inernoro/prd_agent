@@ -116,3 +116,35 @@ describe('问问 AI', () => {
     expect(api.chat).not.toHaveBeenCalled();
   });
 });
+
+it('在停靠和手机抽屉间重开同一份草稿，文档隔离，清空或发送后不恢复旧文字', async () => {
+  const drafts = new Map();
+  await mount();
+  const open = async (entry: string, docked = false) => {
+    await act(async () => root.render(<ReprocessChatDrawer key={entry + String(docked)} storeId="store"
+      entryId={entry} entryTitle="报名安排" onClose={() => {}} docked={docked} drafts={drafts} />));
+    return document.querySelector<HTMLTextAreaElement>('#reprocess-chat-input')!;
+  };
+  const type = async (el: HTMLTextAreaElement, value: string) => act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(el, value);
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  const input = await open('a', true);
+  expect(document.querySelector('[role=complementary]')).toBeTruthy();
+  expect(document.activeElement).toBe(input);
+  await type(input, '线上/线下都能报名吗');
+  await act(async () => {
+    input.setSelectionRange(3, 3);
+    document.dispatchEvent(new Event('selectionchange'));
+  });
+  expect((await open('b')).value).toBe('');
+  const restored = await open('a');
+  expect(restored.value).toBe('线上/线下都能报名吗');
+  expect(restored.selectionStart).toBe(3);
+  await type(restored, '');
+  expect((await open('a', true)).value).toBe('');
+  await type(await open('b'), '报名截止时间');
+  await act(async () => button('发送').click());
+  expect(api.chat).toHaveBeenCalledOnce();
+  expect((await open('b', true)).value).toBe('');
+});
