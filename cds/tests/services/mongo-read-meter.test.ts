@@ -60,3 +60,20 @@ it('并发独立结束，运行中的计数和单次最大值互不覆盖', asyn
   await a;
   expect(meter.snapshot().current.rows).toMatchObject([{name:'分支状态', totalMs:40, maxMs:30, count:2, documents:4, maxDocuments:3}]);
 });
+
+it('流式读取按实际到达的行数计量，中断也能结清活跃读数', async () => {
+  const meter = new MongoReadMeter(() => 2000);
+  let closed = false;
+  async function* rows() {
+    try {
+      for (let i = 0; i < 80; i++) yield i;
+    } finally { closed = true; }
+  }
+  await expect(meter.scan('design-reviews', rows(), row => {
+    if (row === 40) throw new Error('partial');
+  })).rejects.toThrow('partial');
+  expect(closed).toBe(true);
+  expect(meter.snapshot()).toMatchObject({ active: [], startup: { rows: [
+    { name: '设计评审通知', documents: 41, maxDocuments: 41, count: 1, errors: 1 },
+  ] } });
+});

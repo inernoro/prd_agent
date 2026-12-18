@@ -94,6 +94,7 @@ import { computePublishedBranchWebEntries, publicPreviewHost } from './services/
 import { servingRuntime } from './services/service-runtime.js';
 import { designShareHandoffConfig } from './services/design-share-handoff.js';
 import { readDesignSourceZip } from './services/design-package.js';
+import { MongoDesignWorkspaceStore } from './services/design-review-notices.js';
 import { FileProjectRevisionStore, MongoProjectRevisionStore, type ProjectRevisionStore } from './services/project-revision-store.js';
 import { EngineeringPlanningService, FileEngineeringPlanningStore, MongoEngineeringPlanningStore } from './services/engineering-planning.js';
 import type { EngineeringPlanningStore } from './services/engineering-planning-store.js';
@@ -6404,7 +6405,7 @@ export function createServer(deps: ServerDeps): express.Express {
     },
   }));
   const designStore: ProjectRevisionStore<DesignWorkspaceCommit> = planningMongoUri
-    ? new MongoProjectRevisionStore<DesignWorkspaceCommit>(planningMongoUri, process.env.CDS_MONGO_DB || 'cds_state_db', 'cds_design_workspace_commits')
+    ? new MongoDesignWorkspaceStore(planningMongoUri, process.env.CDS_MONGO_DB || 'cds_state_db', 'cds_design_workspace_commits')
     : new FileProjectRevisionStore<DesignWorkspaceCommit>(path.join(
       path.dirname(deps.stateFile ?? path.join(deps.config.repoRoot, '.cds', 'state.json')), 'design-workspace'));
   const designBoardStore: ProjectRevisionStore<DesignBoardCommit> = planningMongoUri
