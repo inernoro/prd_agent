@@ -8,8 +8,18 @@ import { createDefectShare } from '@/services';
 import { useDefectStore } from '@/stores/defectStore';
 import { toast } from '@/lib/toast';
 import { useNavigate } from 'react-router-dom';
-import { MAP_CONSOLE, defectShareTask, loadMapTaskPrompt } from '@/lib/agentAccessPrompts';
-import { copyToClipboard } from '@/pages/mcp-console/clipboard';
+import { MAP_CONSOLE, defectShareTask, loadMapTaskPrompt, copyMapTask } from '@/lib/agentAccessPrompts';
+
+export function ManualTaskCopy({ text }: { text: string | null }) {
+  if (!text) return null;
+  return (
+    <label className="block shrink-0 text-xs text-token-secondary" role="status">
+      浏览器未允许自动复制，请选中下方的完整任务手动复制。
+      <textarea className="prd-field mt-1 w-full text-xs" readOnly rows={3} value={text}
+        onFocus={event => event.currentTarget.select()} />
+    </label>
+  );
+}
 
 interface ShareDefectDialogProps {
   open: boolean;
@@ -34,6 +44,7 @@ export function ShareDefectDialog({ open, onClose, defectId, defectIds }: ShareD
   const [shareUrl, setShareUrl] = useState('');
   const navigate = useNavigate();
   const [copied, setCopied] = useState(false);
+  const [manualCopy, setManualCopy] = useState<string | null>(null);
 
   const handleGenerate = async () => {
     const ids =
@@ -55,6 +66,7 @@ export function ShareDefectDialog({ open, onClose, defectId, defectIds }: ShareD
         expiresInDays,
       });
       if (res.success && res.data) {
+        setManualCopy(null);
         setShareUrl(res.data.shareUrl);
       } else {
         toast.error(res.error?.message || '创建分享失败');
@@ -68,11 +80,10 @@ export function ShareDefectDialog({ open, onClose, defectId, defectIds }: ShareD
 
   const handleCopy = async () => {
     try {
-      const prompt = await loadMapTaskPrompt(defectShareTask(shareUrl));
-      if (!await copyToClipboard(prompt)) {
-        toast.error('复制失败，请重试');
-        return;
-      }
+      setCopied(false);
+      const fallback = await copyMapTask(loadMapTaskPrompt(defectShareTask(shareUrl)));
+      setManualCopy(fallback);
+      if (fallback) return;
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } catch (error) {
@@ -83,6 +94,7 @@ export function ShareDefectDialog({ open, onClose, defectId, defectIds }: ShareD
 
   const handleClose = () => {
     setShareUrl('');
+    setManualCopy(null);
     setCopied(false);
     setLoading(false);
     onClose();
@@ -180,6 +192,7 @@ export function ShareDefectDialog({ open, onClose, defectId, defectIds }: ShareD
               </Button>
             </div>
 
+            <ManualTaskCopy text={manualCopy} />
             <p className="text-xs text-token-muted">把任务发给已接入 MAP 的智能体。临时协作可在接入台创建仅限缺陷分享的客户端。</p>
             <Button variant="secondary" size="md" onClick={() => {
               handleClose();
