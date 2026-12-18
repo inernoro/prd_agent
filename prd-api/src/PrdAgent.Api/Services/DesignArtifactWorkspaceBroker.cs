@@ -553,6 +553,8 @@ public sealed class DesignArtifactWorkspaceBroker : IDesignArtifactWorkspaceBrok
             if (ids.Length != run.DeliveryCorrectionRevision || InformationDeliveryTemplates.ValidateSessionCourse(parsed, ids,
                 InformationDeliveryBoundaries.Pending(run, run.DeliveryAppliedRevision).Count != 0))
                 throw new InvalidOperationException("课程仍有待作者裁定或尚未写入的问题");
+            if (InformationDeliveryTemplates.EditorialProblem(parsed, run) is { } problem)
+                throw new InvalidOperationException(problem);
         }
         var packageSha = Sha256Hex(packageBytes);
         var manifestSha = parsed.Files.Single(file => file.Path ==
@@ -1349,6 +1351,7 @@ public static class DesignArtifactWorkspaceContract
         if (run.DeliverySessionContainers)
         {
             workspaceInstruction += "\n这轮生成结束前，把网页与课程实际写入 index.html 和 assets/delivery.json。"
+                + "制作和自查要求不能成为正文或依据。逐条核对作者裁定，只能引用真实补答，先前草稿中的错误归因也要纠正。"
                 + "若仍缺作者裁定，留下带来源的 openQuestions 和可读草稿并结束本轮，MAP 会交还执行位。"
                 + "尽早各写出一份可读文件，再完善本轮结果。网页中的数字、单位和适用对象应放在同一句，并用原文支持。"
                 + "练习使用已写明的条件或作者已裁定的边界。若边界未决，就问遇到该情况应查看哪条依据、向谁确认。";

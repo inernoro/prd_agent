@@ -15,7 +15,7 @@
 //
 // 任务结束后的清空（隔离方案 A）不在这里做，由 tasks.ts 统一负责：无论成功、失败、取消还是超时，
 // 都走同一条「停引擎 → 清空目录 → 核对为空 → 重新拉起」的路径。
-import { deliveryEvidenceProblem, deliveryReaderText } from './quality/delivery-evidence.js';
+import { correctionEditingNotes, deliveryEvidenceProblem, deliveryReaderText } from './quality/delivery-evidence.js';
 import { readAcknowledgement } from './workspace/acknowledgement.js';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
@@ -1193,12 +1193,12 @@ Read ${webNotesPath} before composing each unfinished page section. Its entries 
             body: buildRunBody(
               '将以下作者裁定和纠正应用到当前工作区的实际文件。保留原始来源及未受影响的条件，输出修订后的交付文件。\n'
               + '同时修改 index.html 和课程文件。移除已解决的问题，保留其余问题，逐章核对操作与依据，至少保留一道有参考答案的练习。\n'
-              + '只保留原文与裁定直接支持的要求和算例。不要增加适用范围或合规要求。时限只约束原文指定的动作，不得把相邻步骤并入同一时限。角色数量不代表人数。每章讲稿直接讲清条件、操作与例外，不能只说本章介绍什么。依据写真实中文标题和小节或作者裁定，不出现工作区路径。\n'
-              + '逐章比对两份成品，保留作者具体给出的算例、数量、单位和练习答案。不得将相邻步骤的职责转嫁给另一角色，未指定负责人时不推断。只列有依据的真实小节，不杜撰首段说明。\n'
+              + correctionEditingNotes + '\n'
               + '每一章都必须有非空 steps 和 basis，练习章也写具体步骤。回执 ID 仅供系统核对，不得出现在网页、依据或讲稿中。不写修改过程。\n'
               + '在 assets/delivery.json 的 appliedCorrections 中按顺序记录所有已写入的裁定 ID，保留先前回执，每个 ID 只出现一次。\n'
               + '保留 openQuestions 数组字段。全部问题解决后写为 []。用读者能看到的原文标题和小节作为依据，不用任何工作区文件名。'
               + '全部核实后，appliedCorrections 完整数组应为 ' + JSON.stringify([...appliedIds, ...feedback.messages.map(m => m.id)]) + '。\n'
+              + '本轮作者实际发送的消息如下。标记为作者裁定的每项结论都必须能在这些消息或过往作者原话中找到。\n'
               + feedback.messages.map((message) => `[${message.revision}] ID ${message.id} ${message.text}`).join('\n'),
             ),
             signal: signalForDeadline(executionDeadline, signal),

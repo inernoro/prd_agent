@@ -223,11 +223,12 @@
       "calls": {
         "new:HttpClientHandler:4cc61a8a363df91e98c0f903": 1,
         "new:HttpClientHandler:7bea2d90c3b06fea1ad75704": 1,
+        "new:HttpClientHandler:95dfdcb86e19ad990ad43f80": 1,
         "new:HttpClientHandler:9c61d19cea3e678653110bcb": 1,
         "new:SocketsHttpHandler:0a19d9f99aa8623e7c16a558": 1,
         "new:SocketsHttpHandler:d00295f24a464f73b6417fea": 1
       },
-      "purpose": "既有非模型出站集成/读取与网络工厂调用；新增或改变调用须重新审计，模型协议由统一出口拒绝；HistoricalAsset 命名客户端仅探测历史附件，禁自动重定向；CdsSsoClient 命名客户端仅访问已配置的 HTTPS CDS 颁发方，禁用重定向和 Cookie。"
+      "purpose": "既有非模型出站集成/读取与网络工厂调用；新增或改变调用须重新审计，模型协议由统一出口拒绝；HistoricalAsset 命名客户端仅探测历史附件，禁自动重定向；CdsSsoClient 命名客户端仅访问已配置的 HTTPS CDS 颁发方，禁用重定向和 Cookie。预览分支下的两个既有 CDS 客户端共用 PreviewCdsHandler 工厂，限制系统配对与工作区控制请求，禁用重定向和 Cookie，不增加模型出口。"
     },
     "prd-api/src/PrdAgent.Api/Services/AdminPushNotificationService.cs": {
       "calls": {

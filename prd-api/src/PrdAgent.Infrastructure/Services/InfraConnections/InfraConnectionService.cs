@@ -82,9 +82,12 @@ public class InfraConnectionService : IInfraConnectionService
 
         var trimmed = clipboardText.Trim();
         var payload = ParseClipboard(trimmed);
-        if (_db.PreviewBinding is { } binding && !binding.AllowsPairing(payload.CdsBaseUrl, payload.Scopes))
-            throw new InfraConnectionException(InfraConnectionErrorCodes.AuthorizationStateInvalid,
-                "请使用当前预览指定的 CDS，并仅授予工作区执行、实例查看和事件读取权限", StatusCodes.Status403Forbidden);
+        if (_db.PreviewBinding is { } binding)
+        {
+            payload.CdsBaseUrl = binding.PairingEndpoint(payload.CdsBaseUrl, payload.Scopes)
+                ?? throw new InfraConnectionException(InfraConnectionErrorCodes.AuthorizationStateInvalid,
+                    "请使用当前预览指定的 CDS，并仅授予工作区执行、实例查看和事件读取权限", StatusCodes.Status403Forbidden);
+        }
 
         if (payload.ExpiresAt is { } exp && exp < DateTime.UtcNow)
         {

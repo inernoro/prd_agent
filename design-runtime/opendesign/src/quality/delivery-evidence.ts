@@ -2,6 +2,38 @@ import { decodeHtmlText, extractVisibleHtmlText } from './html.js';
 
 const compact = (s: string) => s.normalize('NFKC').replace(/&(?:le|leq);/gi, '≤').replace(/[\s*_`]/g, '');
 const split = (s: string) => s.split(/[。！？!?;；,，\n]/).map(compact).filter(Boolean);
+// Keep process instructions distinct from the user's messages and from the sources cited in the lesson.
+export const correctionEditingNotes = [
+  '以下是编辑检查项，不能引用为业务规则或作者裁定，也不要把这些检查项写进成品。',
+  '只保留原文与裁定直接支持的要求和算例。不要增加适用范围或合规要求。核对时限约束的具体动作，不得把相邻步骤并入同一时限。不要根据角色推测人数。',
+  '每章讲稿直接讲清条件、操作与例外，不能只说本章介绍什么。依据写真实中文标题和小节或作者裁定，不出现工作区路径。',
+  '逐章比对两份成品，保留作者具体给出的算例、数量、单位和练习答案。不得将相邻步骤的职责转嫁给另一角色，未指定负责人时不推断。只列有依据的真实小节，不杜撰首段说明。',
+].join('\n');
+
+// Include prior instructions because an author can resume a workspace containing an earlier draft.
+const privateClauses = [...split(correctionEditingNotes), '角色数量不代表人数', '时限只约束原文指定的动作']
+  .filter(s => s.length >= 8);
+
+function leakedEditingNote(reader: string, source: string, replies: string[]): boolean {
+  const visible = compact(reader);
+  const originals = compact(source);
+  const decisions = replies.map(compact);
+  for (const clause of privateClauses) {
+    if (!visible.includes(clause)) continue;
+    const latest = decisions.filter(decision => decision.includes(clause)).at(-1);
+    if (latest) {
+      const [before, after] = latest.split(clause);
+      if (/(?:删除|去掉|撤回|不要写|勿写|不能引用|取消)[‘“"'「『:]*$/.test(before)
+        || /^[’”"'」』,，。:]*(?:并非|不是|不属于)(?:我的|作者的?)?裁定/.test(after)) return true;
+      continue;
+    }
+    if (!originals.includes(clause)) return true;
+    // Quoting the source is allowed, attributing it to the author requires their own message.
+    if (visible.split(clause).slice(0, -1).some(prefix => /作者裁定[:—–‘“"'「『-]*$/.test(prefix))) return true;
+  }
+  return false;
+}
+
 const packageLimit = /(?:每(?:个)?|单)(?:归档|分)?包(?:条目数|数量)?(?:必须|应当|应|需)?(?:少于|小于|低于|不得达到|<)(\d{1,12})(条|件|份|个)/;
 const inclusive = /(?:每(?:个)?|单)(?:归档|分)?包(?:条目数|数量)?(?:最多(?:可|包含|为)?|不(?:得|能)?超过|允许|上限(?:为)?|≤|<=)(\d{1,12})(条|件|份|个)/;
 const within = /(?:每(?:个)?|单)(?:归档|分)?包(?:的?(?:条目数|数量))?(?:必须|应当|应|需)?(?:控制在|限制在|在)?(\d{1,12})(条|件|份|个)以内/;
@@ -204,6 +236,8 @@ export function deliveryEvidenceProblem(html: string, course: string, source: st
   // Give the single repair turn all the distinct issues, including changes to
   // a role or deadline that may occur after the first quantity error.
   const issues = new Set<string>();
+  if (leakedEditingNote(publicText, source, replies))
+    issues.add('成品引用了编辑检查项。逐一核对网页和教程中的讲解与依据，删除无出处的检查项，只把作者原话支持的结论标为作者裁定，原文有依据的内容请改引实际来源。');
   let unsupportedScope = false;
   const sameScope = /(?:仅|只)?适用于([^,，。！？；;\n]{4,80})/g;
   for (const piece of joinExcludedEndpoint(reader).split(/[。！!;；，,\n]|(?<=[?？])/)) {

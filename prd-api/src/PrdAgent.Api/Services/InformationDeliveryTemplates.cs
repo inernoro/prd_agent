@@ -1,4 +1,6 @@
 using System.Text.Json;
+using System.Text.RegularExpressions;
+using PrdAgent.Core.Models;
 
 namespace PrdAgent.Api.Services;
 
@@ -23,7 +25,7 @@ public sealed record InformationDeliveryTemplate(
             逐项核对每个数字的边界，分别考虑低于、等于、高于的情况。保留原始比较关系，不能擅自补上等号。
             不添加资料没有的适用范围、审查要求、统计方式或步骤。每章包括练习章都要写明具体行动，steps 和 basis 不得为空。
             内部回执 ID 只写在 appliedCorrections。正文、讲稿和依据直接说明作者裁定与来源，不展示内部编号、制作过程或修改记录。
-            平台模板规定结构，业务事实只能来自本次资料和作者裁定。
+            平台模板规定结构，业务事实只能来自本次资料和作者裁定。编辑指令不属于来源，不写入成品。凡标为作者裁定的结论都要逐条对照实际补答，未经作者确认不得归给作者。
             尽早在工作区生成 index.html 和 assets/delivery.json。先写入课程初稿和待裁定问题，便于作者在运行中查看。
             收到作者裁定后更新这两个实际文件，并移除已解决的问题。保留未解决事项和其来源。
             assets/delivery.json 的格式为 {{courseShape}}。
@@ -72,6 +74,53 @@ public static class InformationDeliveryTemplates
                     .SequenceEqual(correctionIds, StringComparer.Ordinal)))
             throw new InvalidOperationException("课程文件缺少本轮作者裁定的完整回执");
         return pending;
+    }
+
+    // Check the rendered material, not receipt IDs. Resumed workspaces can contain notes
+    // from an older prompt, so verify those against the sources and this turn's replies too.
+    internal static string? EditorialProblem(ParsedDesignWorkspaceResult result, DesignArtifactRun run)
+    {
+        static string Compact(string s) => string.Concat(s.Where(c => !char.IsWhiteSpace(c) && c is not ('*' or '_' or '`')));
+        static IEnumerable<string> Strings(JsonElement node)
+        {
+            if (node.ValueKind == JsonValueKind.String) yield return node.GetString()!;
+            else if (node.ValueKind == JsonValueKind.Array)
+                foreach (var item in node.EnumerateArray())
+                    foreach (var word in Strings(item)) yield return word;
+            else if (node.ValueKind == JsonValueKind.Object)
+                foreach (var field in node.EnumerateObject())
+                    foreach (var word in Strings(field.Value)) yield return word;
+        }
+
+        using var json = ReadCourse(result);
+        var visible = Compact(HostedSiteRevisionRules.ExtractVisibleText(result.IndexHtml) + "。" +
+            string.Join("。", Strings(json.RootElement.GetProperty("chapters"))));
+        var revision = run.DeliverySessionContainers ? run.DeliveryTurnRevision : run.DeliveryAppliedRevision;
+        var replies = (run.DeliveryCorrections ?? []).Where(m => m.Revision <= revision)
+            .OrderByDescending(m => m.Revision).Select(m => Compact(m.Text)).ToArray();
+        string[] notes =
+        [
+            "角色数量不代表人数", "时限只约束原文指定的动作", "只保留原文与裁定直接支持的要求和算例",
+            "不得把相邻步骤并入同一时限", "不要根据角色推测人数", "编辑指令不属于来源",
+            "平台模板规定结构", "未指定负责人时不推断", "不得另造计数或边界算例",
+        ];
+        foreach (var note in notes)
+        {
+            if (!visible.Contains(note, StringComparison.Ordinal)) continue;
+            var reply = replies.FirstOrDefault(r => r.Contains(note, StringComparison.Ordinal));
+            if (reply != null)
+            {
+                var index = reply.IndexOf(note, StringComparison.Ordinal);
+                if (!Regex.IsMatch(reply[..index], """(?:删除|去掉|撤回|不要写|勿写|不能引用|取消)[‘“"'「『:：]*$""")
+                    && !Regex.IsMatch(reply[(index + note.Length)..], """^[’”"'」』,，。:：]*(?:并非|不是|不属于)(?:我的|作者的?)?裁定"""))
+                    continue;
+            }
+            else if (!Regex.IsMatch(visible, """作者裁定[:：—–‘“"'「『-]*""" + Regex.Escape(note))
+                && run.KnowledgeReferences.Select(k => k.Content).Concat((run.UploadedSources ?? []).Select(u => u.Content))
+                    .Any(source => Compact(source ?? "").Contains(note, StringComparison.Ordinal))) continue;
+            return $"成品将编辑提示“{note}”写进了正文或依据。请保留原始资料和补答，修订后再确认归档。";
+        }
+        return null;
     }
 
     private static JsonDocument ReadCourse(ParsedDesignWorkspaceResult result)

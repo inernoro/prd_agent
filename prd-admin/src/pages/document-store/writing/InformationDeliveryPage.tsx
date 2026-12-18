@@ -22,6 +22,7 @@ import type { RecentDocumentEntry } from '@/services/contracts/documentStore';
 import { useApplyDocumentTheme } from '@/hooks/useApplyDocumentTheme';
 import { useAuthStore } from '@/stores/authStore';
 import { deliveryNarrationParts } from './deliveryNarration';
+import { deliveryQuestions } from './deliveryQuestions';
 import { writingKnowledgeHref, writingMediaTimeReached } from './writingView';
 
 const cardClass = 'min-w-0 break-words py-3';
@@ -414,8 +415,8 @@ function DeliveryExecution({ runId, storeId }: { runId: string; storeId: string 
     });
     return () => controller.abort();
   }, [runId, fileRevision, hasCourse, selectedFile, run?.deliveryWaitingSince, done, reconnect]);
-  const questions = courseText ? parseCourse(courseText)?.openQuestions ?? [] : [];
-  const limits = run?.deliveryPendingBoundaries ?? [];
+  const questions = deliveryQuestions(run?.deliveryPendingBoundaries ?? [],
+    courseText ? parseCourse(courseText)?.openQuestions ?? [] : []);
   const answerBoundary = (label: string) => {
     const prefix = `恰好 ${label} 时，`;
     setCorrection(value => value.includes(prefix) ? value : (value.trim() ? value.trim() + '\n' : '') + prefix);
@@ -532,14 +533,13 @@ function DeliveryExecution({ runId, storeId }: { runId: string; storeId: string 
           event.preventDefault();
           void sendCorrection();
         }}>
-          {(!!questions.length || !!limits.length) && <section aria-label="待作者裁定" className="rounded-lg bg-token-nested p-3 text-sm">
+          {!!questions.length && <section aria-label="待作者裁定" className="rounded-lg bg-token-nested p-3 text-sm">
             <h3 className="mb-1 font-medium">请核对后补答</h3>
             <ol className="ml-5 list-decimal space-y-2">
-              {limits.map(label => <li key={label}>
-                原文只说明了小于和大于两种情况。恰好 {label} 时怎么做？
-                <button type="button" className="ml-2 underline" disabled={sendingCorrection} onClick={() => answerBoundary(label)}>补答此项</button>
+              {questions.map(({ text, boundary }, index) => <li key={boundary ?? index}>
+                {text}
+                {boundary && <button type="button" className="ml-2 underline" disabled={sendingCorrection} onClick={() => answerBoundary(boundary)}>补答此项</button>}
               </li>)}
-              {questions.map((question, index) => <li key={index}>{question}</li>)}
             </ol>
           </section>}
           <label htmlFor="delivery-correction" className="text-sm font-medium">给这次生成补答或纠正</label>

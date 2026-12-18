@@ -844,6 +844,9 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
             var hasNewCorrection = current.DeliveryCorrectionRevision > current.DeliveryTurnRevision;
             if (!pending && !hasNewCorrection)
             {
+                // Keep in-flight drafts for the next turn. Only an actual final can close corrections.
+                if (InformationDeliveryTemplates.EditorialProblem(result, current) is { } problem)
+                    throw new InvalidOperationException(problem);
                 var closed = await db.DesignArtifactRuns.UpdateOneAsync(active & revision, changes
                     .Set(item => item.DeliveryCorrectionsClosedAt, now)
                     .Set(item => item.DeliveryCorrectionRevision, current.DeliveryTurnRevision)

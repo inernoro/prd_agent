@@ -8,7 +8,7 @@ import InformationDeliveryPage from '../InformationDeliveryPage';
 import { generateSpeech } from '@/services/real/mcpSpeech';
 import { createDesignArtifactRun, restartDesignArtifactRun, archiveInformationDelivery } from '@/services/real/webPages';
 
-const session = vi.hoisted(() => ({ hasVideo: true, retryInstruction: '原任务要求' as string | null, status: 'Queued', phase: '等待作者补答', deliveryWaitingSince: '2026-12-17T00:01:00Z' }));
+const session = vi.hoisted(() => ({ boundaries: [] as string[], questions: [] as string[], hasVideo: true, retryInstruction: '原任务要求' as string | null, status: 'Queued', phase: '等待作者补答', deliveryWaitingSince: '2026-12-17T00:01:00Z' }));
 vi.mock('@/services/real/webPages', () => ({
   restartDesignArtifactRun: vi.fn(),
   archiveInformationDelivery: vi.fn(),
@@ -21,7 +21,7 @@ vi.mock('@/services/real/webPages', () => ({
     ? { success: false, error: { code: 'NOT_FOUND', message: '该任务不可读' } }
     : ({ success: true, data: {
     runId: 'original', deliveryTemplateId: 'team-tutorial', ...session,
-    deliveryPendingBoundaries: session.status === 'Queued' ? ['37 人'] : [],
+    deliveryPendingBoundaries: session.status === 'Queued' ? session.boundaries : [],
     ...(session.status === 'Done' ? { deliveryResultHash: 'fixed', deliveryMediaFormats: session.hasVideo ? ['video'] : [] } : {}),
   } }),
   streamDesignArtifactRun: () => new Promise(() => {}),
@@ -29,7 +29,7 @@ vi.mock('@/services/real/webPages', () => ({
     files: [{ path: 'index.html', draft: true }, { path: 'assets/delivery.json', draft: true }],
     content: path === 'index.html' ? '<p>提交规则</p>' : JSON.stringify(session.status === 'Done' ? {
       chapters: [{ title: '限制', narration: '首次提交当天关闭。'.repeat(165), steps: [], basis: [] }], openQuestions: [],
-    } : { chapters: [], openQuestions: ['恰好 200 条怎么提交？'] }),
+    } : { chapters: [], openQuestions: session.questions }),
   } }),
 }));
 vi.mock('@/components/web-hosting/designAttachments', () => ({
@@ -51,6 +51,8 @@ vi.mock('@/stores/authStore', () => ({ useAuthStore: (pick: (state: object) => u
 let container: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
 beforeEach(() => {
+  session.boundaries = ['37 人'];
+  session.questions = ['恰好 200 条怎么提交？'];
   session.hasVideo = true;
   session.retryInstruction = '原任务要求';
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -88,6 +90,52 @@ it('模型只问了一部分时，作者仍能看到从原文发现的等号缺�
   expect(area.querySelector('textarea')?.value).toBe('恰好 37 人 时，');
   expect(document.activeElement).toBe(area.querySelector('textarea'));
 });
+it('原文与草稿追问同一边界时，在带出处的原问题旁提供一次补答', async () => {
+  session.boundaries = ['200 条'];
+  session.questions = [
+    '恰好 200 条时，应单包提交、分包提交，还是采用其他处理？依据冲突边界：《归档操作说明》“提交数量”只覆盖少于 200 条和超过 200 条。',
+    '归档任务应遵循哪一条关闭时限？',
+    '恰好在首次提交当天 16:00 关闭是否算超时？',
+    '谁负责关闭归档任务？',
+  ];
+  await renderTask('Queued');
+  const rows = Array.from(container.querySelectorAll('section[aria-label="待作者裁定"] li'));
+  expect(rows.map(row => row.textContent?.replace('补答此项', ''))).toEqual(session.questions);
+  const fill = rows[0].querySelector('button')!;
+  await act(async () => { fill.click(); });
+  expect(container.querySelector('textarea')?.value).toBe('恰好 200 条 时，');
+});
+it('不同来源、不同单位、题中提到的数字不能吞掉待补边界，同一数量的追问保留原文', async () => {
+  session.boundaries = ['200 条（资料 1 第 2 段）', '200 人', '20 条', '200 条'];
+  session.questions = ['恰好200条怎么提交？', '恰好 200 条时由谁审核？', '恰好 20 条款的来源是哪里？', '超过 200 人如何处理？'];
+  await renderTask('Queued');
+  const area = container.querySelector('section[aria-label="待作者裁定"]')!;
+  expect(area.querySelectorAll('li')).toHaveLength(7);
+  for (const q of session.questions) expect(area.textContent).toContain(q);
+  expect(area.querySelectorAll('button')).toHaveLength(4);
+  expect(area.textContent).toContain('恰好 200 条（资料 1 第 2 段） 时怎么做？');
+  expect(area.textContent).toContain('恰好 200 人 时怎么做？');
+  expect(area.textContent).toContain('恰好 20 条 时怎么做？');
+});
+it.each(['应该由谁审核？', '应在几点前关闭？', '如何记录超时原因？', '如何处理超时申请？', '如何提交审批记录？'])('只有相关追问“%s”时仍保留数量处置问题', async (followUp) => {
+  session.boundaries = ['200 条'];
+  session.questions = ['恰好 200 条时，' + followUp];
+  await renderTask('Queued');
+  const rows = container.querySelectorAll('section[aria-label="待作者裁定"] li');
+  expect(rows).toHaveLength(2);
+  expect(rows[0].querySelector('button')?.textContent).toBe('补答此项');
+  expect(rows[1].textContent).toBe(session.questions[0]);
+});
+it.each([['200 条', '恰好 200 条时，单包还是分包？'], ['200 小时', '恰好 200 小时怎么处理？']])(
+  '按完整边界匹配“%s”，只给实际的处置问题加上补答', async (label, question) => {
+    session.boundaries = [label];
+    session.questions = [question];
+    await renderTask('Queued');
+    const rows = container.querySelectorAll('section[aria-label="待作者裁定"] li');
+    expect(rows).toHaveLength(1);
+    expect(rows[0].querySelector('button')?.textContent).toBe('补答此项');
+    expect(rows[0].textContent).toContain(question);
+  });
 it('等待补答时直接展示待裁定的问题，作者不必切换文件查找', async () => {
   await renderTask('Queued');
   expect(container.querySelector('form')?.textContent).toContain('恰好 200 条怎么提交？');

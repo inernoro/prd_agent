@@ -9,6 +9,17 @@ namespace PrdAgent.Api.Tests.Services;
 public sealed class InformationDeliveryTemplateTests
 {
     [Fact]
+    public void VideoFramesUseEquivalentGlyphsForUnsupportedFullWidthSignsOnly()
+    {
+        var font = new SixLabors.Fonts.FontCollection().Add(
+            Path.Combine(AppContext.BaseDirectory, "Assets", "Fonts", "default.ttf")).CreateFont(41);
+        const string title = "第五章｜练习和依据：每包＜200 条，超过时分包。";
+        var line = InformationDeliveryMediaRenderer.FrameText(font, title);
+        Assert.Equal("第五章|练习和依据：每包<200 条，超过时分包。", line);
+        Assert.Equal("≠ ≤ ≥ ① 第五章", InformationDeliveryMediaRenderer.FrameText(font, "≠ ≤ ≥ ① 第五章"));
+    }
+
+    [Fact]
     public void AnsweringOneBoundaryKeepsOtherSourcesOpenEvenWithAnEarlierBrief()
     {
         var run = new DesignArtifactRun
@@ -194,6 +205,34 @@ public sealed class InformationDeliveryTemplateTests
         InformationDeliveryTemplates.EnsureReadyCourse(Course("""
             {"chapters":[{"title":"等于阈值","narration":"必须请审核人确认","steps":["通知审核"],"basis":["作者裁定 1"],"practice":{"question":"谁来确认？","answer":"审核人"}}],"openQuestions":[]}
             """));
+    }
+
+    [Fact]
+    public void ReportedCorrectionsCannotTurnEditingInstructionsIntoAnAuthorDecision()
+    {
+        const string note = "角色数量不代表人数";
+        var run = new DesignArtifactRun
+        {
+            DeliverySessionContainers = true, DeliveryTurnRevision = 1,
+            DeliveryCorrections = [new("a", 1, "按原文逐包确认。", DateTime.UtcNow)],
+        };
+        var course = Course("""
+            {"chapters":[{"title":"审核","narration":"按原文逐包确认。","steps":["逐包确认"],"basis":["作者裁定—角色数量不代表人数。"],
+              "practice":{"question":"谁确认？","answer":"审核人"}}],"openQuestions":[],"appliedCorrections":["a"]}
+            """);
+        Assert.False(InformationDeliveryTemplates.ValidateSessionCourse(course, ["a"]));
+        Assert.NotNull(InformationDeliveryTemplates.EditorialProblem(course, run));
+        run.DeliveryCorrections = [new("a", 1, note, DateTime.UtcNow)];
+        Assert.Null(InformationDeliveryTemplates.EditorialProblem(course, run));
+        run.DeliveryCorrections.Add(new("b", 2, "请删除“角色数量不代表人数”，这不是我的裁定。", DateTime.UtcNow));
+        Assert.Null(InformationDeliveryTemplates.EditorialProblem(course, run));
+        run.DeliveryTurnRevision = 2;
+        Assert.NotNull(InformationDeliveryTemplates.EditorialProblem(course, run));
+        var htmlOnly = Course("""
+            {"chapters":[{"title":"审核","narration":"逐包确认","steps":["逐包确认"],"basis":["归档规则"]}],"openQuestions":[]}
+            """) with { IndexHtml = "<p>作者裁定：‘角色数量<b>不代表</b>人数’</p>" };
+        Assert.NotNull(InformationDeliveryTemplates.EditorialProblem(htmlOnly, run));
+        Assert.Null(InformationDeliveryTemplates.EditorialProblem(htmlOnly with { IndexHtml = "<p>逐包确认</p>" }, run));
     }
 
     [Fact]

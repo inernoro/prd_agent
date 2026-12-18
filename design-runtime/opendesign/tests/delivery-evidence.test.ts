@@ -6,6 +6,23 @@ const answer = '恰好200条要分包。每包必须少于 200 条。';
 const check = (body: string, course: object = {}, sources = text, replies: string[] = [answer]) =>
   deliveryEvidenceProblem('<html><body>' + body + '</body></html>', JSON.stringify({ chapters: [course] }), sources, replies);
 describe('delivery reader evidence', () => {
+  it('keeps the correction prompt out of the attributed facts in both files', () => {
+    const unsupported = '角色数量不代表人数';
+    expect(check(answer, { basis: ['作者裁定—' + unsupported + '。'] })).toContain('作者裁定');
+    expect(check('<p>作者裁定—角色数量<b>不代表</b>人数。</p>')).toContain('作者裁定');
+    expect(check(answer, { narration: '只保留原文与裁定直接支持的要求和算例。' })).toContain('作者裁定');
+    expect(check('作者裁定—' + unsupported, {}, text, [unsupported])).toBeUndefined();
+    expect(check(unsupported, { basis: ['《分工》'] }, unsupported, [])).toBeUndefined();
+    expect(check('作者裁定—' + unsupported, {}, unsupported, [])).toContain('作者裁定');
+    expect(check('作者裁定：“' + unsupported + '”', {}, unsupported, [])).toContain('作者裁定');
+    const revoked = '请删除“' + unsupported + '”，这不是我的裁定。';
+    expect(check('作者裁定—' + unsupported, {}, text, [unsupported, revoked])).toContain('作者裁定');
+    expect(check('作者裁定—' + unsupported, {}, text, [revoked, unsupported])).toBeUndefined();
+    const both = check('每包最多 200 条。', { basis: ['作者裁定—' + unsupported] });
+    expect(both).toContain('每包');
+    expect(both).toContain('作者裁定');
+  });
+
   it.each(['每包条目数控制在200条以内', '单包需控制在 200 条以内', '每个归档包不得超过200条', '每包条目数最多200条'])('checks inclusive upper bounds stated inside individual steps: %s', rule => {
     expect(check(answer, { steps: [rule] })).toContain('每包');
   });

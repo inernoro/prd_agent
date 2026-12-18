@@ -91,6 +91,8 @@ public partial class DocumentStoreController
 
         var package = await broker.ReadDeliveryResultAsync(run);
         InformationDeliveryTemplates.EnsureReadyCourse(package);
+        if (archive == null && InformationDeliveryTemplates.EditorialProblem(package, run) is { } problem)
+            return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, problem));
         var scope = Builders<DesignArtifactRun>.Filter.Where(item => item.Id == run.Id
             && item.UserId == actor && item.DeploymentSlug == run.DeploymentSlug
             && item.Status == RunStatuses.Done && item.WorkspaceResultSha256 == request.ResultHash);

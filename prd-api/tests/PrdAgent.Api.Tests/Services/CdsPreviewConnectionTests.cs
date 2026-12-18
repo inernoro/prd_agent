@@ -30,6 +30,29 @@ public class CdsPreviewConnectionTests
         Assert.True(RequestLogRedactionProbe.CarriesCredential(path));
 
     [Fact]
+    public void AdvertisedConsoleIsOptInAndCannotChangeTheCdsRequestDestination()
+    {
+        const string advertised = "https://dashboard.test";
+        string[] required = ["instance:read", "deployment:stream", "shared-service:deploy"];
+        var original = CdsPreviewBinding.Resolve(Cds, "project::branch", Origin, Origin)!;
+        Assert.Null(original.PairingEndpoint(advertised, required));
+        var binding = CdsPreviewBinding.Resolve(Cds, "project::branch", Origin, Origin, advertised)!;
+        Assert.Equal(original.MapId, binding.MapId);
+        Assert.Equal(Cds, binding.PairingEndpoint(advertised + "/", required));
+        Assert.Equal(Cds, binding.PairingEndpoint(Cds, required));
+        Assert.Null(binding.PairingEndpoint(advertised + ".other.test", required));
+        Assert.Null(binding.PairingEndpoint(advertised + "/connect", required));
+        Assert.Null(binding.PairingEndpoint(advertised, [.. required, "report:read"]));
+        Assert.Null(binding.PairingEndpoint(null, required));
+        Assert.Throws<InvalidOperationException>(() =>
+            CdsPreviewBinding.Resolve(null, "project::branch", Origin, Origin, advertised));
+        Assert.Throws<InvalidOperationException>(() =>
+            CdsPreviewBinding.Resolve(Cds, "project::branch", Origin, Origin, advertised + "/connect"));
+        Assert.Throws<InvalidOperationException>(() =>
+            CdsPreviewBinding.Resolve(Cds, "project::branch", Origin, Origin, "http://dashboard.test"));
+    }
+
+    [Fact]
     public void ExistingConnectionsRemainTheDefaultAndPreviewIdentityDoesNotFollowTheCommit()
     {
         Assert.Null(CdsPreviewBinding.Resolve(null, null, null, null));
@@ -41,12 +64,12 @@ public class CdsPreviewConnectionTests
         const string alt = "https://other.map.test";
         Assert.NotEqual(binding.MapId, CdsPreviewBinding.Resolve(Cds, "project::branch", alt, alt)!.MapId);
         string[] required = ["instance:read", "deployment:stream", "shared-service:deploy"];
-        Assert.True(binding.AllowsPairing(Cds + "/", required));
-        Assert.False(binding.AllowsPairing(alt, required));
-        Assert.False(binding.AllowsPairing(Cds, null));
-        Assert.False(binding.AllowsPairing(Cds, [.. required, "report:read"]));
-        Assert.False(binding.AllowsPairing(Cds, required[..2]));
-        Assert.False(binding.AllowsPairing(Cds, [.. required[..2], "instance:read"]));
+        Assert.Equal(Cds, binding.PairingEndpoint(Cds + "/", required));
+        Assert.Null(binding.PairingEndpoint(alt, required));
+        Assert.Null(binding.PairingEndpoint(Cds, null));
+        Assert.Null(binding.PairingEndpoint(Cds, [.. required, "report:read"]));
+        Assert.Null(binding.PairingEndpoint(Cds, required[..2]));
+        Assert.Null(binding.PairingEndpoint(Cds, [.. required[..2], "instance:read"]));
         Assert.Throws<InvalidOperationException>(() =>
             CdsPreviewBinding.Resolve("http://cds.test", "project::branch", Origin, Origin));
     }

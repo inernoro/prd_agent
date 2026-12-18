@@ -163,7 +163,8 @@ builder.Services.AddSingleton(new MongoDbContext(
         builder.Configuration["DesignRuntime:OpenDesign:PreviewCdsOrigin"],
         DeploymentScope.CurrentDurable,
         builder.Configuration["CDS_PREVIEW_URL"],
-        DesignArtifactWorkspaceBroker.ResolvePublicBaseUrl(builder.Configuration))));
+        DesignArtifactWorkspaceBroker.ResolvePublicBaseUrl(builder.Configuration),
+        builder.Configuration["DesignRuntime:OpenDesign:PreviewCdsAdvertisedOrigin"])));
 builder.Services.AddSingleton(new LlmGatewayDataContext(llmGatewayMongoConnectionString, llmGatewayDatabaseName, llmGatewayInternalTenantId));
 builder.Services.AddSingleton<IWatermarkFontAssetSource, MongoWatermarkFontAssetSource>();
 builder.Services.AddSingleton<ISystemRoleCacheService, PrdAgent.Infrastructure.Services.SystemRoleCacheService>();
@@ -1488,10 +1489,16 @@ builder.Services.AddScoped<PrdAgent.Core.Interfaces.IInfraConnectionService,
     PrdAgent.Infrastructure.Services.InfraConnections.InfraConnectionService>();
 // CDS 验收报告导入：复用「系统互联」CDS 全局连接，把 CDS 报告增量同步进知识库（一次鉴权，无握手）。
 builder.Services.AddScoped<PrdAgent.Api.Services.CdsReportImportService>();
-builder.Services.AddHttpClient(
+var connectionClient = builder.Services.AddHttpClient(
     PrdAgent.Infrastructure.Services.InfraConnections.InfraConnectionService.HttpClientName);
-builder.Services.AddHttpClient<PrdAgent.Core.Interfaces.IInfraAgentSessionService,
+var workspaceClient = builder.Services.AddHttpClient<PrdAgent.Core.Interfaces.IInfraAgentSessionService,
     PrdAgent.Infrastructure.Services.InfraAgentSessions.InfraAgentSessionService>();
+if (!string.IsNullOrWhiteSpace(builder.Configuration["DesignRuntime:OpenDesign:PreviewCdsOrigin"]))
+{
+    static HttpClientHandler PreviewCdsHandler() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false };
+    connectionClient.ConfigurePrimaryHttpMessageHandler(PreviewCdsHandler);
+    workspaceClient.ConfigurePrimaryHttpMessageHandler(PreviewCdsHandler);
+}
 builder.Services.AddScoped<PrdAgent.Core.Interfaces.IInfraAgentHookProfileService,
     PrdAgent.Infrastructure.Services.InfraAgentSessions.InfraAgentHookProfileService>();
 builder.Services.AddScoped<PrdAgent.Core.Interfaces.IInfraAgentRuntimeProfileService,

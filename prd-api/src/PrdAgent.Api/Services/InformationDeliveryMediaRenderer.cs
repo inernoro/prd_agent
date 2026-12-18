@@ -100,6 +100,24 @@ internal static class InformationDeliveryMediaRenderer
         }
     }
 
+    // The bundled font lacks some full-width ASCII glyphs. Change only the painted line,
+    // never the source, saved chapter title or narration offsets used by the player.
+    internal static string FrameText(Font font, string content)
+    {
+        var line = string.Join(" ", content.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        return string.Create(line.Length, (line, font), static (span, state) =>
+        {
+            for (var i = 0; i < state.line.Length; i++)
+            {
+                var ch = state.line[i];
+                span[i] = ch is >= '\uFF01' and <= '\uFF5E' &&
+                    (!state.font.TryGetGlyphs(new SixLabors.Fonts.Unicode.CodePoint(ch), out var glyphs)
+                     || glyphs.Count == 0 || glyphs[0].GlyphMetrics.GlyphType == GlyphType.Fallback)
+                    ? (char)(ch - 0xFEE0) : ch;
+            }
+        });
+    }
+
     private static void DrawNarration(FontFamily family, string title, Segment segment, int count, string destination)
     {
         using var image = new Image<Rgba32>(1280, 720, Color.ParseHex("F7F8FC"));
@@ -112,9 +130,10 @@ internal static class InformationDeliveryMediaRenderer
             canvas.DrawText($"第 {segment.Chapter + 1} 章  /  共 {count} 章", family.CreateFont(28), secondary, new PointF(68, 60));
             void Write(string content, int fontSize, int y)
             {
-                var line = string.Join(" ", content.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
-                var style = new RichTextOptions(family.CreateFont(fontSize)) {
-                    Origin = new PointF(68, y), WrappingLength = 1144, WordBreaking = WordBreaking.BreakAll,
+                var font = family.CreateFont(fontSize);
+                var line = FrameText(font, content);
+                var style = new RichTextOptions(font) {
+                    Origin = new PointF(68, y), WrappingLength = 1144, WordBreaking = WordBreaking.BreakWord,
                 };
                 canvas.DrawText(style, line, ink);
             }
