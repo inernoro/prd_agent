@@ -235,6 +235,36 @@ describe('bounded release log windows survive global pressure', () => {
     expect(await reopen(handle)).toBeUndefined();
   });
 
+  it.each(['import', 'global'])('repairs unreadable window parts with a complete %s snapshot even when the new pointer is identical', async mode => {
+    const handle = new WindowHandle();
+    const store = new MongoSplitStateBackingStore(handle);
+    await store.init();
+    const state = windowFixture();
+    await store.forceFullSave(state);
+    handle.windows.docs.clear();
+    const repair = new MongoSplitStateBackingStore(handle);
+    await repair.init();
+    const current = repair.load()!;
+    expect(current.releaseRuns!.a.logs).toHaveLength(20);
+    repair.save(current, [{ kind: 'global' }]);
+    await repair.flush();
+    expect(handle.windows.docs.size).toBe(0);
+    current.releaseRuns!.a = structuredClone(state.releaseRuns!.a);
+    if (mode === 'import') await repair.forceFullSave(current);
+    else {
+      repair.save(current, [{ kind: 'global' }]);
+      await repair.flush();
+    }
+    const restored = await reopen(handle);
+    expect(restored.logs).toHaveLength(500);
+    expect(restored).toEqual(state.releaseRuns!.a);
+    const next = new MongoSplitStateBackingStore(handle);
+    await next.init();
+    next.save(next.load()!, [{ kind: 'global' }]);
+    await next.flush();
+    expect(await reopen(handle)).toEqual(state.releaseRuns!.a);
+  });
+
   it('keeps long messages even when the row count fits, and splits large Unicode payloads', async () => {
     const handle = new WindowHandle();
     const store = new MongoSplitStateBackingStore(handle);

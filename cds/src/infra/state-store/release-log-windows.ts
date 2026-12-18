@@ -61,7 +61,7 @@ export class WindowProjection {
 export class ReleaseLogWindows {
   private readonly present = new Set<string>();
   private readonly staged = new Set<string>();
-  private readonly unavailable = new Map<string, string>();
+  private readonly unavailable = new Map<string, { ref: string; tail: string }>();
   constructor(private readonly collection: Collection) {}
 
   /** A damaged window degrades only this one release. Keep its pointer on unrelated writes. */
@@ -69,8 +69,10 @@ export class ReleaseLogWindows {
     if (!this.unavailable.size || !runs) return runs;
     const copy = { ...runs };
     for (const run of Object.values(runs)) {
-      const ref = this.unavailable.get(identity(run));
-      if (ref) copy[run.releaseId] = { ...run, logWindowRef: ref } as StoredRun;
+      const missing = this.unavailable.get(identity(run));
+      if (missing && missing.tail === JSON.stringify(run.logs)) {
+        copy[run.releaseId] = { ...run, logWindowRef: missing.ref } as StoredRun;
+      }
     }
     return copy;
   }
@@ -102,10 +104,16 @@ export class ReleaseLogWindows {
           }
         } catch { /* Treat a malformed part as unavailable; never fail global startup. */ }
       }
-      this.unavailable.set(identity(run), ref!);
+      this.unavailable.set(identity(run), { ref: ref!, tail: JSON.stringify(run.logs) });
       console.warn('[storage] release log window unavailable, retaining its reference and inline tail');
     }
     return restored;
+  }
+
+  // A verified repair can reproduce the exact same digest and inline suffix.
+  needsWrite(projection: WindowProjection): boolean {
+    for (const id of projection.parts.keys()) if (projection.active.has(id) && !this.present.has(id)) return true;
+    return false;
   }
 
   async prepare(projection: WindowProjection): Promise<void> {
@@ -124,6 +132,12 @@ export class ReleaseLogWindows {
     const obsolete = [...new Set([...this.present, ...this.staged])].filter(id => !projection.active.has(id));
     this.staged.clear();
     for (const id of projection.parts.keys()) if (projection.active.has(id)) this.present.add(id);
+    for (const [run, missing] of this.unavailable) {
+      const ids = partIds(missing.ref);
+      if (ids.length && ids.every(id => !projection.active.has(id) || this.present.has(id))) {
+        this.unavailable.delete(run);
+      }
+    }
     if (!obsolete.length) return;
     try {
       await this.collection.bulkWrite(obsolete.map(_id => ({ deleteOne: { filter: { _id } } })));

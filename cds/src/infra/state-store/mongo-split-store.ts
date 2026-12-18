@@ -1414,8 +1414,8 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
     // flush 可在上一次写尚未确认时排入新的快照（包括 A→B→A）。此时不能相对 A 做差分。
     if (!full && !this.writeInFlight && !this.pendingWrite && !this.forceGlobalRewrite && this.persistedGlobalFields) {
       const changed = changedRoots(this.persistedGlobalFields, fields);
-      if (!changed.length) return;
-      if (this.confirmedGlobalAt && this.handle.updateGlobal
+      if (!changed.length && !(windows && this.windows!.needsWrite(windows))) return;
+      if (changed.length && this.confirmedGlobalAt && this.handle.updateGlobal
         && changed.every(key => /^[a-zA-Z][a-zA-Z0-9_]*$/.test(key) && key !== 'constructor' && key !== 'prototype')) {
         const set: Record<string, unknown> = {};
         const unset: Record<string, ''> = {};
@@ -1453,7 +1453,10 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
         if (!matched) throw new Error('global snapshot version mismatch');
       } else {
         if (!this.forceGlobalRewrite && this.persistedGlobalFields
-          && !changedRoots(this.persistedGlobalFields, snapshot.fields).length) return;
+          && !changedRoots(this.persistedGlobalFields, snapshot.fields).length) {
+          if (snapshot.windows) await this.windows!.committed(snapshot.windows);
+          return;
+        }
         await this.handle.globalCollection().replaceOne(
           { _id: GLOBAL_DOC_ID },
           { _id: GLOBAL_DOC_ID, state: snapshot.state, updatedAt: now },
