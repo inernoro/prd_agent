@@ -8,6 +8,7 @@ interface Props {
   actions?: React.ReactNode;
   edit?: EditOptions;
   canEditSite: boolean;
+  hidden?: boolean;
   siteId: string;
   title: string;
 }
@@ -18,7 +19,7 @@ interface Props {
  * 与分享页的差别只在开场问题的来源：分享页的问题由后端随分享视图算好下发
  * （分享自选优先），站内没有分享链接这一层，直接用站点题库。
  */
-export default function AskPanelInline({ siteId, title, actions, edit, canEditSite }: Props) {
+export default function AskPanelInline({ siteId, title, actions, edit, canEditSite, hidden }: Props) {
   const [loading, setLoading] = useState(true);
   const [welcome, setWelcome] = useState<string | null>(null);
   const [questions, setQuestions] = useState<string[]>([]);
@@ -44,6 +45,7 @@ export default function AskPanelInline({ siteId, title, actions, edit, canEditSi
   return (
     <div style={{ position: 'relative', flex: 1, minHeight: 0, display: 'flex' }}>
       <AskPanel
+        hidden={hidden}
         actions={actions}
         edit={edit}
         canEditSite={canEditSite}
