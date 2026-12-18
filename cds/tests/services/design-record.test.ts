@@ -94,6 +94,30 @@ describe('设计记录的部署核对', () => {
     await expect(post(impl, '回复', 'forged', { recordDeployment: detail.recordDeployment })).rejects.toThrow();
   });
 
+  it('单链接接手只读一次部署，换版仍保留原轮，不能提示按原轮复验', async () => {
+    const { run, store } = setup();
+    let calls = 0;
+    let commit = run.commit;
+    const service = new DesignWorkspaceService(store, { resolveInstalled: async () => {
+      calls++;
+      return { commit, url: run.previewUrl };
+    } });
+    expect((await service.controls(project, impl)).continuation).toBeUndefined();
+    expect(calls).toBe(0);
+    const read = async () => (await service.controls(project, impl, id)).continuation!;
+    const initial = await read();
+    expect(calls).toBe(1);
+    expect(initial.deployment).toMatchObject({ status: 'verified', runId: run.id, commit });
+    expect(initial.deployment).not.toHaveProperty('items');
+    commit = 'c'.repeat(40);
+    const next = await read();
+    expect(calls).toBe(2);
+    expect(next).toMatchObject({ action: 'unassigned', run: { id: run.id, commit: run.commit },
+      deployment: { status: 'changed', runId: run.id, commit, target: 'installed' } });
+    expect(next.next).toContain('仅重查变化项');
+    expect(JSON.stringify(next)).not.toContain(run.previewUrl);
+  });
+
   it.each(['commit', 'url', 'absent', 'error'])('预览变化或不可用时保留原轮对照，旧证据不计入部署与追溯进度 %s', async kind => {
     const { run, store, save, post } = setup();
     await post(design, '提议', 'plan', { itemIds: ['A'] });
@@ -110,6 +134,9 @@ describe('设计记录的部署核对', () => {
     const changed = kind === 'url' || kind === 'commit';
     expect(detail.recordDeployment).toMatchObject({ target: 'preview', version: 1, pullRequest: 27, runId: run.id,
       status: changed ? 'changed' : 'unverified', items: [{ id: 'A', progress: { stage: 'requested' } }, { id: 'B' }] });
+    const follow = (await service.controls(project, impl, id)).continuation!;
+    expect(follow.deployment).toMatchObject({ status: detail.recordDeployment!.status, runId: run.id, pullRequest: 27 });
+    expect(follow.next).toContain(changed ? '部署已变化' : '暂时无法核实');
     if (changed) expect(detail.recordDeployment!.commit).toBe(commit);
     else expect(detail.recordDeployment).not.toHaveProperty('commit');
     const trace = detail.recordTopics![0].start.trace;
