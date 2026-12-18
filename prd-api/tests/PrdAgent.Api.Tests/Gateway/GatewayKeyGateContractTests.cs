@@ -4134,6 +4134,63 @@ public class GatewayKeyGateContractTests
         events.Last().GetProperty("type").GetString().ShouldBe("message_stop");
     }
 
+    [Theory]
+    [InlineData(true, true, GatewayBillingFailure.QuotaExceeded, 403, 402)]
+    [InlineData(false, true, GatewayBillingFailure.QuotaExceeded, 403, 402)]
+    [InlineData(true, true, GatewayBillingFailure.InsufficientBalance, 429, 402)]
+    [InlineData(true, true, GatewayBillingFailure.AccountOverdue, 402, 402)]
+    [InlineData(true, true, GatewayBillingFailure.PaymentRequired, 402, 402)]
+    [InlineData(false, true, "LLM_ERROR", 403, 403)]
+    [InlineData(false, true, "LLM_ERROR", 429, 429)]
+    [InlineData(true, false, GatewayBillingFailure.QuotaExceeded, 403, 200)]
+    [InlineData(false, false, GatewayBillingFailure.QuotaExceeded, 403, 403)]
+    public async Task ProjectClaude_ReportsConfirmedBillingFailureBeforeStartingStream(
+        bool stream, bool project, string errorCode, int upstreamStatus, int expectedStatus)
+    {
+        const string detail = "private-sentinel";
+        var gateway = new Mock<ILlmGateway>();
+        gateway.Setup(g => g.StreamAsync(It.IsAny<GatewayRequest>(), It.IsAny<CancellationToken>()))
+            .Returns(RefuseBeforeFirstByte());
+        gateway.Setup(g => g.SendAsync(It.IsAny<GatewayRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(GatewayResponse.Fail(errorCode, detail, upstreamStatus));
+        var authorizer = new CapturingScopedKeyAuthorizer(_ => true, runtimeGrant: project ? ProjectGrant() : null);
+        await using var app = BuildHostWithGateway(gateway.Object, keyAuthorizer: authorizer,
+            runtimeGrantCallCounter: new CapturingRuntimeGrantCallCounter());
+        await app.StartAsync();
+        try
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Post, "/v1/messages")
+            {
+                Content = JsonContent.Create(new { model = "native-model", max_tokens = 64,
+                    messages = new[] { new { role = "user", content = "edit" } }, stream }),
+            };
+            req.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", GatewayKey);
+            // 只凭调用方请求头不能改变普通会话的错误协议。
+            req.Headers.Add("X-Gateway-App-Caller", AppCallerRegistry.InfraAgent.NativeProject.Chat);
+            using var response = await GatewayAuthorizedTaskFixture.Client(app).SendAsync(req);
+            var body = await response.Content.ReadAsStringAsync();
+            ((int)response.StatusCode).ShouldBe(expectedStatus);
+            if (expectedStatus == 402)
+            {
+                response.Content.Headers.ContentType?.MediaType.ShouldBe("application/json");
+                body.ShouldNotContain("message_start");
+                body.ShouldNotContain(detail);
+                var error = JsonNode.Parse(body)!["error"]!;
+                error["code"]!.GetValue<string>().ShouldBe(errorCode);
+                error["message"]!.GetValue<string>().ShouldContain(GatewayBillingFailure.FromCode(errorCode)!.Reason);
+            }
+            else if (stream) body.ShouldContain("event: error");
+            else JsonNode.Parse(body)!["error"]!["code"]!.GetValue<string>().ShouldBe(errorCode);
+        }
+        finally { await app.StopAsync(); }
+
+        async IAsyncEnumerable<GatewayStreamChunk> RefuseBeforeFirstByte()
+        {
+            await Task.Yield();
+            yield return GatewayStreamChunk.Fail(detail, errorCode);
+        }
+    }
+
     private static async Task<List<JsonElement>> ReadClaudeStreamAsync(EchoingGateway gateway)
     {
         await using var app = BuildHostWithGateway(gateway);

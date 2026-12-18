@@ -5582,6 +5582,22 @@ public static class GatewayHttpEndpoints
         await http.Response.WriteAsync(raw.Content ?? string.Empty);
     }
 
+    // Claude 收到 message_start 之后的 error 会退回非流式再发一次。计费拒绝在首块即可确认，
+    // 只对已验证的项目执行授权返回 SDK 能识别的 402。上游原始状态和审计已在网关核心记录。
+    private static async Task<bool> TryWriteProjectClaudeBillingFailureAsync(HttpContext http, string? code)
+    {
+        var grant = GetVerifiedRuntimeGrant(http);
+        if (!GatewayRuntimeGrantPurposePolicy.IsTaskSidecar(grant)
+            || grant!.AppCallerCode != AppCallerRegistry.InfraAgent.NativeProject.Chat
+            || GatewayBillingFailure.FromCode(code) is not { } billing
+            || http.Response.HasStarted)
+            return false;
+
+        http.Response.Headers.CacheControl = "no-store";
+        await WriteCompatErrorAsync(http, billing.UserMessage, "api_error", billing.Code, StatusCodes.Status402PaymentRequired);
+        return true;
+    }
+
     private static async Task SendClaudeCompatibleAsync(
         HttpContext http,
         PrdAgent.Core.LlmGateway.ILlmGateway gateway,
@@ -5594,6 +5610,7 @@ public static class GatewayHttpEndpoints
         var model = response.Resolution?.ActualModel ?? requestedModel ?? "auto";
         if (!response.Success)
         {
+            if (await TryWriteProjectClaudeBillingFailureAsync(http, response.ErrorCode)) return;
             await WriteCompatErrorAsync(
                 http,
                 response.ErrorMessage ?? "上游模型调用失败",
@@ -5773,6 +5790,8 @@ public static class GatewayHttpEndpoints
             {
                 if (!started)
                 {
+                    if (chunk.Type == GatewayChunkType.Error
+                        && await TryWriteProjectClaudeBillingFailureAsync(http, chunk.ErrorCode)) return;
                     started = true;
                     await WriteEventAsync("message_start", new
                     {
