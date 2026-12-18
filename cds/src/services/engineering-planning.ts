@@ -147,6 +147,12 @@ export class EngineeringPlanningService {
   /** Fold a cold scan into an unpublished state. Never cache an interrupted cursor. */
   private async restore(projectId: string, through?: number): Promise<PlanningState> {
     const retainEvidenceBytes = !this.store.readAsset;
+    if (this.store.scanPlanning) {
+      const state = draft(empty());
+      state.pullRequests = await this.store.scanPlanning(projectId, through,
+        commit => applyOne(state, commit, projectId, retainEvidenceBytes));
+      return state;
+    }
     if (!this.store.forEachRevision) {
       const commits = await this.store.read(projectId, 0);
       return apply(empty(), through === undefined ? commits : commits.filter(c => c.revision <= through), projectId, retainEvidenceBytes);
