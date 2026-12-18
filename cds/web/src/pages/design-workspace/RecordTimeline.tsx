@@ -5,12 +5,19 @@ import { ArrowRight, ArrowUp, BookOpen, ChevronDown, ChevronRight, CircleCheck, 
 import type { DesignEntry, DesignRequirement, DesignRun, DesignVersion } from '../../../../src/shared/design-workspace';
 import type { RecordProgress, RecordTrace } from '../../../../src/shared/design-record';
 import { designArtifact } from './design-ui';
+import { ReadableNotes } from './DesignMarkdown';
 import { deploymentFor, missingChecks, nextStep, recordGroups, roundFacts, slotNames, type Group, type Line, type TraceLink } from './record-model';
 import './record-timeline.css';
 
 const stamp = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false });
 const date = (at: string) => Number.isFinite(Date.parse(at)) ? stamp.format(new Date(at)) : '';
-const brief = (text: string) => text.trim().replace(/^#+\s*/, '').split('\n')[0].slice(0, 100);
+// 摘要位于按钮内，只保留可读文字。原话、代码和链接在详情中按原文渲染。
+const plain = (text: string) => text.replace(/^[ \t]*#{1,6}\s+/gm, '')
+  .replace(/\[([^\]\n]+)\]\([^\n)]+\)/g, '$1').replace(/[\x60]+([^\x60\n]+)[\x60]+/g, '$1')
+  .replace(/(\*\*|__)([^\n]+?)\1/g, '$2');
+const brief = (text: string) => plain(text.trim().split('\n')[0]).slice(0, 100);
+const pageSize = 20;
+const pageOf = (index: number) => Math.floor(Math.max(0, index) / pageSize);
 const roleName = (who: string) => who === '实现' ? '实现人员' : who === '实现或负责人' ? '实现人员或负责人' : who;
 function Role({ who }: { who: string }) {
   const Icon = who === '设计' ? PenTool : who.startsWith('实现') ? Code2 : who === '审查' ? ScanEye : User;
@@ -125,6 +132,7 @@ export function RecordTimeline({ entry, version, requirement, onView, onAccept, 
   const bottomJump = useRef<{ index: number; previous: number }>();
   const [active, setActive] = useState(-1);
   const [expanded, setExpanded] = useState(false);
+  const [page, setPage] = useState(0);
   const [opened, setOpen] = useState<string[]>([]);
   const [panel, setPanel] = useState(initialProof ? '同轮图证' : '');
   const [back, setBack] = useState('');
@@ -138,6 +146,7 @@ export function RecordTimeline({ entry, version, requirement, onView, onAccept, 
   const [unavailable, setUnavailable] = useState<string[]>([]);
   const [pic, setPic] = useState(0);
   const { rows, all } = useMemo(() => recordGroups(entry), [entry]);
+  const firstIndex = expanded ? Math.min(page, pageOf(all.length - 1)) * pageSize : 0;
   const topics = useMemo(() => new Map(rows.map(row => [row.key, row])), [rows]);
   const source = (row: Group) => row.lines.at(-1)!;
   const visible = (row: Group) => row.event || row.decision || opened.includes(row.key);
@@ -173,9 +182,16 @@ export function RecordTimeline({ entry, version, requirement, onView, onAccept, 
     .join(' ').toLowerCase().includes(term.trim().toLowerCase()));
   const node = (n: number) => scroll.current?.querySelector<HTMLElement>('[data-node="' + n + '"]');
   function go(n: number, instant = false) {
+    const switchPage = expanded && pageOf(n) !== pageOf(firstIndex);
+    if (switchPage || (!instant && panel)) {
+      flushSync(() => {
+        if (!instant) setPanel('');
+        if (switchPage) setPage(pageOf(n));
+      });
+      if (switchPage) instant = true;
+    }
     const box = scroll.current, target = node(n);
     if (!box || !target) return;
-    if (!instant) setPanel('');
     const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches || document.documentElement.dataset.motion === 'reduced';
     const top = box.scrollTop + target.getBoundingClientRect().top - box.getBoundingClientRect().top - (n === -1 ? 42 : 4);
     const limit = box.scrollHeight - box.clientHeight;
@@ -213,6 +229,7 @@ export function RecordTimeline({ entry, version, requirement, onView, onAccept, 
       ? rows.findIndex(row => row.key === line.topic) : all.indexOf(line);
     flushSync(() => {
       if (index === undefined) {
+        setPage(pageOf(to));
         setExpanded(!expanded);
         setOpen(expanded && line && !rows[to].event && !rows[to].decision ? [line.topic] : []);
         setActive(to);
@@ -238,6 +255,7 @@ export function RecordTimeline({ entry, version, requirement, onView, onAccept, 
     if (index < 0) return;
     flushSync(() => {
       setPanel('');
+      setPage(pageOf(index));
       setExpanded(separate);
       if (!separate) setOpen(ids => [...ids, line.topic]);
     });
@@ -270,7 +288,7 @@ export function RecordTimeline({ entry, version, requirement, onView, onAccept, 
   }
   const heading = (key: string, title: string) => {
     const change = revisions.get(key)?.event?.start.change;
-    return change ? '已被' + (change.type ?? '调整') + ' · ' + title : title;
+    return (change ? '已被' + (change.type ?? '调整') + ' · ' : '') + plain(title);
   };
   // 回复保留原话题。是否变更方案只看正式提议，不从发言内容或验收状态推断。
   const lateNote = (line: Line) => {
@@ -328,7 +346,7 @@ export function RecordTimeline({ entry, version, requirement, onView, onAccept, 
     return row.event!.next.length + ' 条后续提议' + (replies ? ' · ' + replies + ' 条回复' : '');
   };
   const originTime = (row: Group) => row.event && row.event.start.id !== row.lines[0].id ? date(row.event.start.at) : '';
-  const map = <>{['后续计划', '现在', ...navLabels].map((name, j) => {
+  const jumps = ['后续计划', '现在', ...navLabels].map((name, j) => {
     const index = j - 2, line = timeline[index], row = rows[index];
     if (!expanded && row && !visible(row)) return null;
     const origin = !expanded && row && originTime(row);
@@ -337,8 +355,17 @@ export function RecordTimeline({ entry, version, requirement, onView, onAccept, 
         {line && <small>{expanded ? date(line.at) : date(line.at).slice(0, 5)}</small>}</button>
       {origin && <button className="rt-origin" onClick={() => show(source(row))}>查看 {origin} 原提议</button>}
     </div>;
-  })}
-    <button className="rt-net" onClick={() => graph()}><Network />查看事件关系<ChevronRight /></button></>;
+  }).filter(Boolean);
+  // 时间导航保留邻近节点，完整索引在对话框中按原始位置跳转。
+  const compact = jumps.length > 9;
+  const center = jumps.findIndex(item => item?.key === String(active + 2));
+  const offset = Math.max(0, Math.min(center - 1, jumps.length - 4));
+  const graphButton = <button className="rt-net" onClick={() => graph()}><Network />查看事件关系<ChevronRight /></button>;
+  const pager = expanded && all.length > pageSize && <div className="rt-pager">
+    <button disabled={!firstIndex} onClick={() => go(firstIndex - pageSize)}>较新记录</button>
+    <small>{firstIndex + 1}–{Math.min(all.length, firstIndex + pageSize)} / {all.length}</small>
+    <button disabled={firstIndex + pageSize >= all.length} onClick={() => go(firstIndex + pageSize)}>较早记录</button>
+  </div>;
   const relation = (id: string) => {
     const row = topics.get(id);
     return row ? lineButton(source(row)) : <span key={id}>原事件不可用</span>;
@@ -422,7 +449,9 @@ export function RecordTimeline({ entry, version, requirement, onView, onAccept, 
           <button data-proposal onClick={() => setPanel('目标与计划')}><BookOpen />{requirement ? '工程提案' : '目标与计划'}</button>
         </div>
       </article>
-      {timeline.map((line, i) => {
+      {pager}
+      {(expanded ? timeline.slice(firstIndex, firstIndex + pageSize) : timeline).map((line, offset) => {
+        const i = firstIndex + offset;
         const row = topics.get(line.topic)!;
         if (!expanded && !visible(row)) return null;
         const open = opened.includes(row.key), event = row.event;
@@ -438,7 +467,7 @@ export function RecordTimeline({ entry, version, requirement, onView, onAccept, 
           {supplement && continuity(line)}
           {traceButton(line)}
           {line !== first && <button className="rt-report" onClick={() => locateLine(first)}>
-            <span>关联 {date(first.at)} {event ? '原提议' : '原讨论'} · {supplement ? heading(row.key, row.title) : row.title}</span><ChevronRight /></button>}
+            <span>关联 {date(first.at)} {event ? '原提议' : '原讨论'} · {supplement ? heading(row.key, row.title) : plain(row.title)}</span><ChevronRight /></button>}
           {line.fact?.change && <button className="rt-diff" onClick={() => showChange(row)}>查看计划变更<ChevronRight /></button>}
           <div className="rt-links"><Role who={line.who} />
             <button data-row={line.at} data-index={line.index} onClick={() => show(line)}>查看原文<ChevronRight /></button>
@@ -471,19 +500,26 @@ export function RecordTimeline({ entry, version, requirement, onView, onAccept, 
           {open && <div className="rt-reveal">{row.lines.map(lineButton)}</div>}</article>;
       })}
       {!expanded && rows.some(row => !visible(row)) && <button className="rt-report" onClick={() => change()}>查看全部讨论和回复<ChevronRight /></button>}
+      {pager}
       <footer>{all.length ? (expanded ? '' : '当前 ' + rows.filter(visible).length + ' 组 · ') + '共 ' + all.length + ' 条记录，历史验收结果按原轮次保留。' : '还没有讨论，可在反馈和资料中提出问题。'}</footer>
       </div>
     </div>
-    <aside><h3><MapIcon />时间导航</h3>{map}</aside>
+    <aside><h3><MapIcon />时间导航</h3>
+      {compact ? <>{jumps.slice(offset, offset + 4)}
+        <button className="rt-open-map" onClick={() => setPanel('时间导航')}>全部时间节点 · {jumps.length}<ChevronRight /></button>
+      </> : jumps}
+      {graphButton}
+    </aside>
     {panel && <Modal key={panel} title={panel} close={() => setPanel('')}>
-      {panel === '时间导航' && <nav>{map}</nav>}
+      {panel === '时间导航' && <nav>{jumps}{graphButton}</nav>}
       {panel === '搜索原话' && <><input autoFocus type="search" aria-label="关键词" placeholder="搜索各版本的原话或角色" value={term}
         onChange={e => setTerm(e.currentTarget.value)} />{results.map(lineButton)}{!results.length && <p>没有找到匹配的记录。请换一个词。</p>}</>}
       {panel === '记录原文' && msg && <>
         <div className="rt-links"><Role who={msg.who} />{msg.author} · V{msg.version} · {date(msg.at)} · {msg.action}</div>
         {!crossVersion(msg) && !lateNote(msg) && progress(msg) !== msg.text && <h3>{progress(msg)}</h3>}
         {lateNote(msg) && <><small>{lateNote(msg)}</small>{continuity(msg)}</>}
-        {progress(msg) === msg.text ? <h3>{msg.text}</h3> : <div className="rt-text">{msg.text}</div>}
+        {progress(msg) === msg.text && plain(msg.text) === msg.text ? <h3>{msg.text}</h3>
+          : <div className="rt-text"><ReadableNotes source={msg.text} /></div>}
         {msg.raisedIn && msg.raisedIn !== msg.version && <p>V{msg.raisedIn} 原讨论 · {msg.title}</p>}
         {msg.traces?.map(link => <TraceDetail key={link.fact.id} link={link} entry={entry} open={onProofVersion && showProof} />)}
         {!msg.traces && (msg.original || msg.action === '回复' || msg.action === '提议') && <p>这条发言尚无明确关联的验收项。</p>}
@@ -576,7 +612,7 @@ export function RecordTimeline({ entry, version, requirement, onView, onAccept, 
       {panel === '计划变更' && msg?.fact?.change && <><h3>原计划</h3><p>{msg.fact.change.before}</p>{relation(msg.fact.change.from)}
         <h3>{msg.fact.change.type ?? '调整'}后</h3>{lineButton(msg)}<p>{msg.fact.change.reason}</p><p>以前的验收结果仍按原轮次保留。</p></>}
       {panel === '目标与计划' && <>{requirement && <><h2>{requirement.title}</h2><small>工程提案 {requirement.proposalId} · 计划第 {requirement.planVersion} 版</small>
-        <div className="rt-text">{requirement.requirements}</div></>}
+        <div className="rt-text"><ReadableNotes source={requirement.requirements} /></div></>}
         <h3>V{version.version} 的目标</h3>
         {version.goals?.map(goal => <section key={goal.id}><b>{goal.goal}</b><p>{goal.doneWhen}</p>
           <ul>{goal.items.map(id => <li key={id}>{id}　{version.acceptance.find(item => item.id === id)?.rule}</li>)}</ul>

@@ -89,3 +89,29 @@ test('交出必须有当轮本人结果、相反角色和相同反馈编号，�
   assert.equal(pass(args, api).action, 'hold');
   assert.equal(writes, 1);
 });
+
+test('接收后用最新部署给出下一步，保留原验收编号，不复述过期指派', () => {
+  const { api, continuation } = fixture();
+  const change = { status: 'changed', commit: 'b'.repeat(40), runId: 'RUN-old' };
+  const received = pickup(options, args => {
+    const result = api(args);
+    if (args[0] === 'control-accept') Object.assign(continuation, {
+      next: '本轮只供追溯，请核实新提交', deployment: change, run: { id: 'RUN-old' },
+    });
+    return result;
+  });
+  assert.equal(received.action, 'accepted');
+  assert.equal(received.next, continuation.next);
+  assert.deepEqual(received.deployment, change);
+  assert.equal(received.runId, 'RUN-old');
+});
+
+test('接收回读若已换了任务线程则不执行旧任务', () => {
+  const { api, continuation } = fixture();
+  const received = pickup(options, args => {
+    const result = api(args);
+    if (args[0] === 'control-accept') continuation.feedbackId = 'FDB-changed';
+    return result;
+  });
+  assert.equal(received.action, 'hold');
+});

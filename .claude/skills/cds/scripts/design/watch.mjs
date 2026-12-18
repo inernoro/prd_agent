@@ -144,10 +144,13 @@ export function pickup({ design, feedback, side, expect, state = {}, now = Date.
   if (result?.result?.id !== ctl.id || after.actorId !== page.actorId || after.projectId !== page.projectId ||
       !current?.mine || current.state !== 'working' || current.control?.id !== ctl.id ||
       current.control?.holder.id !== page.actorId || current.control?.feedbackId !== feedback ||
-      after.continuation?.targetVersion !== who.targetVersion)
+      after.continuation?.designId !== design || after.continuation.controlId !== ctl.id ||
+      after.continuation.actor?.id !== page.actorId || kindOf(after.continuation.actor) !== side ||
+      after.continuation.feedbackId !== feedback || after.continuation.targetVersion !== who.targetVersion)
     return { action: 'hold', reason: '接收回读不一致，请核对原稿，勿重复接收' };
   return { action: 'accepted', design, feedback, side, controlId: ctl.id, targetVersion: who.targetVersion,
-    next: current.control.accepted?.doing };
+    next: after.continuation.next ?? current.control.accepted?.doing,
+    deployment: after.continuation.deployment, runId: after.continuation.run?.id };
 }
 
 // 只交给已指派的对方智能体。对方不是上一手时用明确的 --to，不能由留言选择目标。
