@@ -108,10 +108,12 @@ public static class EmergencePrompts
         var goal = origin?.Title;
         if (!string.IsNullOrWhiteSpace(focus) && (origin == null || goal == Clip(focus.Trim(), 60)))
             goal = focus.Trim();
-        if (!string.IsNullOrWhiteSpace(goal)) history.Add(("user", $"目标：{goal}"));
+        if (!string.IsNullOrWhiteSpace(goal)) history.Add(("user", $"{EmergenceDrive.Label(origin?.Drive)}：{goal}"));
 
         var branch = EmergenceTreeRules.BranchIds(nodes, selected);
-        var rounds = nodes.Where(x => !string.IsNullOrWhiteSpace(x.RunId) && x.ParentId != null && !string.IsNullOrWhiteSpace(x.Wish))
+        // 再长一个方向和放开了想也会保存 Wish，只有方向下的追问才回放整轮答案。
+        var rounds = nodes.Where(x => x.NodeType == EmergenceNodeType.Capability && x.ParentId != null
+                && x.ParentId != origin?.Id && !string.IsNullOrWhiteSpace(x.RunId) && !string.IsNullOrWhiteSpace(x.Wish))
             .ToLookup(x => (x.RunId, x.ParentId, x.Wish));
         var shown = new HashSet<string>();
         foreach (var node in nodes.Where(x => branch.Contains(x.Id)))
@@ -120,7 +122,10 @@ public static class EmergencePrompts
             var cards = new StringBuilder();
             if (!string.IsNullOrWhiteSpace(node.Wish))
             {
-                history.Add(("user", Input(node.Wish, node.WishKind)));
+                var input = node.NodeType == EmergenceNodeType.Fantasy ? $"放开了想：{node.Wish}"
+                    : origin != null && (node.ParentId == origin.Id || node.ParentIds.Contains(origin.Id)) ? $"新增方向：{node.Wish}"
+                    : Input(node.Wish, node.WishKind);
+                history.Add(("user", input));
                 foreach (var card in rounds[(node.RunId, node.ParentId, node.Wish)]) Append(card);
             }
             if (cards.Length == 0) Append(node);

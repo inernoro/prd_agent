@@ -114,6 +114,28 @@ public class EmergenceTreeTests
         };
     }
 
+    [Theory]
+    [InlineData(EmergenceDrive.Idea, "想法")]
+    [InlineData(EmergenceDrive.Spark, "点子")]
+    public void Origin_and_creation_inputs_keep_their_intent_in_a_follow_up(string drive, string label)
+    {
+        var seed = Node("s", EmergenceNodeType.Seed);
+        seed.Title = "给首页换一种写法";
+        seed.Drive = drive;
+        var root = Node("a", EmergenceNodeType.Capability, "s");
+        root.Wish = "从用户场景出发";
+        var dream = Node("d", EmergenceNodeType.Fantasy, "a");
+        var other = Node("o", EmergenceNodeType.Fantasy, "a");
+        dream.Wish = other.Wish = "试试互动演示";
+        dream.RunId = other.RunId = "dream";
+        other.Title = "未选的设想";
+
+        var history = EmergencePrompts.BranchHistory(new[] { seed, root, dream, other }, dream, null, Sources);
+        history.Where(x => x.Role == "user").Select(x => x.Content).ShouldBe(
+            new[] { $"{label}：给首页换一种写法", "新增方向：从用户场景出发", "放开了想：试试互动演示" });
+        history.Last().Content.ShouldNotContain(other.Title);
+    }
+
     [Fact]
     public void Merged_paths_keep_shared_history_once_and_never_group_legacy_answers_by_question_alone()
     {
