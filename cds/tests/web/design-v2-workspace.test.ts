@@ -3968,12 +3968,13 @@ describe('工程规划与设计 V2 前端回归', () => {
     const newer = libraryDraft('legacy-unread', '最近发布的示例稿', libraryFolder, 20, {}, false);
     const earlier = '2026-11-17T00:00:00.000Z';
     const staleBrief = { ...awaitingBrief, designKey: 'settings/earlier-reference', title: '上次访问前的示例需求', sharedAt: earlier };
-    const html = design('', {
+    const library = {
       ...workspace,
       designs: [{ ...older, feedback: [{ ...currentFeedback, createdAt: earlier }] }, { ...newer, feedback: [currentFeedback] }],
       requirements: [staleBrief, awaitingBrief],
       viewer: { lastVisitAt: '2026-11-18T00:00:00.000Z' } as DesignViewerState,
-    });
+    };
+    const html = design('', library);
     const cards = [...html.matchAll(/<article\b[^>]*class="[^"]*\bdw-design-card\b[^"]*"[^>]*>([\s\S]*?)<\/article>/g)]
       .map(([, card]) => text(card));
     const olderCard = cards.find(card => card.includes(older.versions.at(-1)!.title));
@@ -3983,7 +3984,10 @@ describe('工程规划与设计 V2 前端回归', () => {
     expect(newerCard).toContain('新 V2');
     expect(newerCard).not.toContain('新反馈');
 
-    const briefRows = [...html.matchAll(/<a\b[^>]*href="[^"]*\bbrief=[^"]+"[^>]*>([\s\S]*?)<\/a>/g)]
+    expect(html).not.toContain(staleBrief.title);
+    expect(html).not.toContain(awaitingBrief.title);
+    const queue = design('&status=unassigned', library);
+    const briefRows = [...queue.matchAll(/<li\b[^>]*>([\s\S]*?)<\/li>/g)]
       .map(([, row]) => text(row));
     const staleRow = briefRows.find(row => row.includes(staleBrief.title));
     expect(staleRow).toBeDefined();
