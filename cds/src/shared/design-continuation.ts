@@ -1,7 +1,7 @@
 import type { DesignControlView } from './design-control.js';
 import { feedbackHandover } from './design-feedback.js';
 import {
-  currentDesignRun, designImplementationTargetVersion,
+  designImplementationTargetVersion,
   type DesignAuthor, type DesignEntry, type DesignFeedback,
 } from './design-workspace.js';
 
@@ -37,7 +37,12 @@ export function designContinuation(entry: DesignEntry, view: DesignControlView, 
   const latest = entry.versions.at(-1)!;
   const target = designImplementationTargetVersion(entry);
   const active = entry.versions.find(v => v.version === target);
-  const run = currentDesignRun(entry);
+  // The record view owns the deployment check. Keep prior evidence discoverable without
+  // directing another agent to recheck an older deployment, even if the commit is unchanged.
+  const deployed = entry.recordDeployment;
+  const run = deployed?.runId ? entry.runs.find(row => row.id === deployed.runId) : undefined;
+  const deployment = deployed && { version: deployed.version, target: deployed.target, status: deployed.status,
+    commit: deployed.commit, pullRequest: deployed.pullRequest, runId: deployed.runId };
   const last = (row: DesignFeedback) => row.replies.at(-1)?.at ?? row.createdAt;
   const open = (entry.feedback ?? []).filter(f => f.status !== 'closed' && f.stage !== 'done')
     .sort((a,b) => last(b).localeCompare(last(a)));
@@ -55,16 +60,21 @@ export function designContinuation(entry: DesignEntry, view: DesignControlView, 
     (actor.kind === 'design-agent' || actor.kind === 'impl-agent');
   const action = !current ? 'unassigned' : !mine ? 'wait' : !roleMatches ? 'check-role'
     : view.state === 'waiting' ? 'receive' : view.state === 'stalled' ? 'check-session' : 'busy';
+  const stale = run && deployment?.status === 'changed';
   const suggested = current ? designRoleName(current.holder) : !active ? '设计智能体'
-    : !run ? '实现智能体' : '设计智能体';
-  const next = current?.accepted?.doing || current?.note || (!active ? '设计方核对方案和实施目标'
+    : !run || stale ? '实现智能体' : '设计智能体';
+  const unknown = run && deployment?.status === 'unverified';
+  const next = stale
+    ? '部署已变化，原轮只供追溯。由实现智能体在当前部署仅重查变化项，再交设计方复验。'
+    : unknown ? '当前部署暂时无法核实，保留原轮，恢复后先核对提交和入口。'
+    : current?.accepted?.doing || current?.note || (!active ? '设计方核对方案和实施目标'
     : !run ? '实现方核对版本、实际部署和未完成的交付项' : '设计方核对该轮检查、部署与独立复验状态');
   return {
     designId: entry.id, title: latest.title, designKey: entry.designKey,
     latestVersion: latest.version, baselineVersion: entry.frozen, implementedVersion: entry.implementedVersion, targetVersion: target,
     goals: (active ?? latest).goals?.map(g => ({ goal: g.goal, doneWhen: g.doneWhen })),
     framework: (active ?? latest).framework, frameworkVersion: (active ?? latest).frameworkVersion,
-    actor: { ...actor, role: designRoleName(actor) }, action, suggested, next,
+    actor: { ...actor, role: designRoleName(actor) }, action, suggested, next, deployment,
     ...(current && { holder: current.holder, controlId: current.id, feedbackId: current.feedbackId }),
     openCount: open.length, threads, pullRequest: entry.pullRequest,
     run: run && run.version === target && entry.upgrade?.status !== 'cancelled'
