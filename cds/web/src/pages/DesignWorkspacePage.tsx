@@ -1127,8 +1127,11 @@ export function DesignWorkspacePage() {
     {inDetail && <MotionLink className="dw-crumb-mobile" to={parent?.href ?? libraryPath}><ChevronLeft size={15} />{parent?.name ?? '设计'}</MotionLink>}
   </nav>} />;
   const versionRun = entry?.runs.filter(run => run.version === version?.version).at(-1);
-  const acceptanceAlerts = (entry && failingVersion && !versionRun
-    ? currentDesignRun(entry) : versionRun)?.cells.filter(cell => cell.status === 'failed') ?? [];
+  const alertRun = entry && failingVersion && !versionRun ? currentDesignRun(entry) : versionRun;
+  const acceptanceAlerts = alertRun?.cells.filter(cell => cell.status === 'failed') ?? [];
+  const deployment = entry?.recordDeployment;
+  const previousDeployment = alertRun && deployment?.status === 'changed'
+    && deployment.version === alertRun.version && deployment.runId === alertRun.id;
   const commentTodos = permissions?.review && entry ? openReviews(entry).filter(({ comment }) =>
     permissions.steward || comment.author.id === permissions.actorId).length : 0;
   const requirementGaps = entry && version && draftRequirement ? needTrace(entry, version, draftRequirement).gaps : 0;
@@ -1136,15 +1139,19 @@ export function DesignWorkspacePage() {
     {tabs.map(([value, label, role]) => {
       const count = value === 'delivery' ? (activeFeedback ?? 0) + commentTodos + requirementGaps
         : value === 'accept' ? new Set(acceptanceAlerts.map(cell => cell.itemId)).size : undefined;
-      const oldFailure = value === 'accept' && !versionRun && failingVersion && failingVersion !== version.version && count;
-      const details = value === 'delivery' ? '条待处理' : `项不通过${oldFailure ? ` · 基线 V${failingVersion}` : ''}`;
+      const failedBase = value === 'accept' && count && alertRun && alertRun.version !== version.version
+        ? alertRun.version : undefined;
+      const prefix = failedBase ? `基线 V${failedBase} · ` : previousDeployment ? '上轮 ' : '';
+      const badge = value === 'accept' ? `${prefix}${count} 项未过` : count;
+      const details = value === 'delivery' ? count + ' 条待处理'
+        : badge + (previousDeployment ? '，部署已变化，需重验' : '');
       return <button type="button" className="dw-tab" key={value} aria-current={tab === value} title={role}
-        aria-label={count ? label + ' ' + count + ' ' + details : undefined} onClick={() => {
-          if (tab === value) { if (value === 'delivery' && fullView) closeFull(); return; }
+        aria-label={count ? label + ' ' + details : undefined} onClick={() => {
+          if (tab === value && !failedBase) { if (value === 'delivery' && fullView) closeFull(); return; }
           onChange({ tab: value, compareFrom: '', from: '', run: '', panel: '', screen: value === 'delivery' ? screenParam ?? '' : scene?.id ?? '',
-            ...(oldFailure ? { version: String(failingVersion) } : {}), ...deliveryQuery });
+            ...(failedBase ? { version: String(failedBase) } : {}), ...deliveryQuery });
         }}>
-        {label}{count ? <small className="dw-tab-todo" data-negative={value === 'accept'} title={count + ' ' + details}>{count}</small> : null}
+        {label}{count ? <small className="dw-tab-todo" data-negative={value === 'accept'} title={details}>{badge}</small> : null}
       </button>;
     })}
   </nav>;
