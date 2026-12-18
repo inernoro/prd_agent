@@ -1587,6 +1587,7 @@ export default function WebPagesPage() {
       {workspaceTab === 'library' && desktopToolbar}
       <div className="ml-auto flex items-center gap-2">
         <TipsEntryButton compact />
+        <Button size="sm" variant="ghost" onClick={() => navigate('/web-pages/opendesign')}>OpenDesign 运行</Button>
         {desktopActions}
       </div>
     </div>
@@ -2020,6 +2021,7 @@ export default function WebPagesPage() {
                     >
                       <Link2 size={15} /> 分享管理
                     </button>
+                    <Button variant="ghost" onClick={() => { setShowMobileFilters(false); navigate('/web-pages/opendesign'); }}>OpenDesign 运行</Button>
                     <button type="button" onClick={() => { setShowMobileFilters(false); setShowCollectionLibrary(true); }} className="h-11 rounded-lg inline-flex items-center justify-center gap-1.5 text-[13px] font-semibold bg-token-nested text-token-primary border border-token-subtle"><FolderOpen size={15} />我的合集</button>
                     {currentSpace.kind === 'team' && canEditInWebHosting(myWebHostingRole) && (
                       <button

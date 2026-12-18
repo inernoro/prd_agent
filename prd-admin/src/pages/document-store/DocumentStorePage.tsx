@@ -1029,6 +1029,8 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
   const canManageTutorialGraph = useAuthStore(state => state.isRoot || state.user?.role === 'ADMIN');
   const currentUserId = useAuthStore(state => state.user?.userId ?? null);
   const hasWritingPermission = useAuthStore(state => state.isRoot || state.permissions.includes('super') || state.permissions.includes('document-store.write'));
+  const hasWebWrite = useAuthStore(state => state.isRoot || state.permissions.includes('super') || state.permissions.includes('web-pages.write'));
+  const canStartInformationDelivery = hasWritingPermission && hasWebWrite;
   const [canWriteEntries, setCanWriteEntries] = useState(false);
   const [store, setStore] = useState<DocumentStore | null>(null);
   const [storeLoadError, setStoreLoadError] = useState('');
@@ -2349,6 +2351,9 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
   const docCount = entries.filter(e => !e.isFolder && e.sourceType !== 'github_directory').length;
   // 常用的四样在前：同步、下载、订阅、公开。其余一个月用不到几次，收在「更多」里
   const storeMenuItems: ContextMenuItem[] = [
+    ...(!store.isPublic && canWriteEntries && canStartInformationDelivery
+      ? [{ key: 'delivery', label: '信息传递', icon: <Wand2 size={15} />, onClick: () => navigate(`/document-store/${storeId}/delivery`) }]
+      : []),
     ...(isMobile ? [] : [{ key: 'sync-center', label: syncButtonLabel === '同步' ? '同步到其他节点' : store.peerSyncStatus === 'error' && !syncBusy ? '处理同步失败' : syncButtonLabel, icon: <ArrowLeftRight size={15} />, onClick: () => setShowSyncCenter(true) }]),
     { key: 'subscribe', label: '添加订阅', icon: <Rss size={15} />, onClick: () => setShowSubscribe(true) },
     { key: 'download', label: downloading ? '导出中…' : '下载文档', icon: <Download size={15} />, disabled: downloading, onClick: () => setShowDownloadDialog(true) },

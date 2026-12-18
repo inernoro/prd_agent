@@ -51,6 +51,7 @@ public interface IDesignArtifactWorkspaceBroker
 
     /// <summary>校验 CDS 推来的实时预览：同一张工作区凭证、任务仍在运行窗口内。</summary>
     Task<long> ValidatePreviewAsync(string runId, string token, CancellationToken ct);
+    Task<string> ValidateDeliveryFeedbackAsync(string runId, string token, CancellationToken ct);
 
     Task<DesignArtifactResultCommit> CommitResultAsync(
         string runId,
@@ -61,6 +62,8 @@ public interface IDesignArtifactWorkspaceBroker
     Task<string> ReadResultHtmlAsync(string runId, CancellationToken ct);
 
     Task<ParsedDesignWorkspaceResult> ReadResultAsync(string runId, CancellationToken ct);
+    Task<ParsedDesignWorkspaceResult> ReadDeliveryResultAsync(DesignArtifactRun authorizedRun);
+    Task<ParsedDesignWorkspaceResult> ReadDeliveryCheckpointAsync(DesignArtifactRun authorizedRun);
 
     Task<ParsedDesignWorkspaceResult> ReadCommittedCodeFilmAsync(DesignArtifactRun ownedRun, CancellationToken ct);
 
@@ -160,7 +163,23 @@ public sealed class DesignArtifactWorkspaceBroker : IDesignArtifactWorkspaceBrok
         var expiresAt = DateTime.UtcNow.Add(isCodeFilm
             ? TimeSpan.FromSeconds((run.QuickCreation?.FilmTimeoutSeconds ?? 3300) + 600)
             : TicketTtl);
-        var currentFiles = await ReadCurrentFilesAsync(run, currentHtml, ct);
+        IReadOnlyList<DesignWorkspaceFile>? currentFiles;
+        if (run.DeliveryCheckpoint != null)
+        {
+            var checkpoint = await ReadDeliveryCheckpointAsync(run);
+            currentHtml = checkpoint.IndexHtml;
+            // 只把作者看到的页面与教程作为续答输入，不混入运行器生成的检查记录。
+            currentFiles = checkpoint.Files
+                .Where(file => file.Path is "index.html" or InformationDeliveryTemplates.CoursePath)
+                .Select(file => file.Path == "index.html"
+                    ? DesignArtifactWorkspaceContract.ToFile("current/index.html", file.MediaType, Encoding.UTF8.GetBytes(checkpoint.IndexHtml))
+                    : file with { Path = "current/" + file.Path })
+                .ToList();
+        }
+        else
+        {
+            currentFiles = await ReadCurrentFilesAsync(run, currentHtml, ct);
+        }
         IReadOnlyList<DesignWorkspaceFile>? originals = null;
         if (run.KnowledgeOriginals != null)
         {
@@ -228,7 +247,7 @@ public sealed class DesignArtifactWorkspaceBroker : IDesignArtifactWorkspaceBrok
                 package.BaseRevision,
                 expiresAt,
                 updatedAt,
-                CancellationToken.None))
+                CancellationToken.None, run.DeliverySessionContainers ? run.DeliveryCorrectionRevision : null))
             throw new DesignArtifactRunLeaseLostException(run.Id);
 
         // 先把精确内容寻址 key 通过租约 CAS 记入 Run，再写对象。
@@ -260,6 +279,7 @@ public sealed class DesignArtifactWorkspaceBroker : IDesignArtifactWorkspaceBrok
         run.WorkspaceRejectedResultCleanupAttemptedAt = null;
         run.WorkspaceRejectedResultCleanupError = null;
         run.RuntimeModelCallCount = 0;
+        run.DeliveryTurnRevision = run.DeliveryCorrectionRevision;
         run.RuntimeTicketExpiresAt = expiresAt;
         run.UpdatedAt = updatedAt;
 
@@ -454,10 +474,12 @@ public sealed class DesignArtifactWorkspaceBroker : IDesignArtifactWorkspaceBrok
 
     public async Task<byte[]> ReadInputPackageAsync(string runId, string token, CancellationToken ct)
     {
-        ValidateTicket(token, runId, "workspace");
+        var ticket = ValidateTicket(token, runId, "workspace");
         var run = await _db.DesignArtifactRuns.Find(item => item.DeploymentSlug == DeploymentScope.Current && (item.Id == runId)).FirstOrDefaultAsync(ct)
             ?? throw new KeyNotFoundException("设计任务不存在");
         EnsureActiveWorkspaceWindow(run);
+        if (run.DeliverySessionContainers && ticket.WorkspaceLeaseOwner != run.LeaseOwnerId)
+            throw new UnauthorizedAccessException("本轮工作区的资料授权已失效");
         if (string.IsNullOrWhiteSpace(run.WorkspaceInputAssetKey))
             throw new InvalidOperationException("设计任务输入尚未准备完成，请稍后重试");
         var bytes = await _storage.TryDownloadBytesAsync(run.WorkspaceInputAssetKey, CancellationToken.None)
@@ -475,11 +497,24 @@ public sealed class DesignArtifactWorkspaceBroker : IDesignArtifactWorkspaceBrok
 
     public async Task<long> ValidatePreviewAsync(string runId, string token, CancellationToken ct)
     {
-        ValidateTicket(token, runId, "workspace");
+        var ticket = ValidateTicket(token, runId, "workspace");
         var run = await _db.DesignArtifactRuns.Find(item => item.DeploymentSlug == DeploymentScope.Current && (item.Id == runId)).FirstOrDefaultAsync(ct)
             ?? throw new KeyNotFoundException("设计任务不存在");
+        if (run.DeliveryTemplateId != null && ticket.WorkspaceLeaseOwner != run.LeaseOwnerId)
+            throw new UnauthorizedAccessException("远程工作区已变化，无法写入预览");
         EnsureActiveWorkspaceWindow(run);
         return ResultLimit(run);
+    }
+
+    public async Task<string> ValidateDeliveryFeedbackAsync(string runId, string token, CancellationToken ct)
+    {
+        var ticket = ValidateTicket(token, runId, "workspace");
+        var run = await _db.DesignArtifactRuns.Find(item => item.DeploymentSlug == DeploymentScope.Current
+            && item.Id == runId && item.DeliveryTemplateId != null).SingleOrDefaultAsync(ct);
+        if (run == null || ticket.WorkspaceLeaseOwner == null || run.LeaseOwnerId != ticket.WorkspaceLeaseOwner)
+            throw new UnauthorizedAccessException("远程工作区已变更，无法读取纠正");
+        EnsureActiveWorkspaceWindow(run);
+        return ticket.WorkspaceLeaseOwner;
     }
 
     public async Task<DesignArtifactResultCommit> CommitResultAsync(
@@ -488,16 +523,28 @@ public sealed class DesignArtifactWorkspaceBroker : IDesignArtifactWorkspaceBrok
         byte[] packageBytes,
         CancellationToken ct)
     {
-        ValidateTicket(token, runId, "workspace");
+        var ticket = ValidateTicket(token, runId, "workspace");
         var run = await _db.DesignArtifactRuns.Find(item => item.DeploymentSlug == DeploymentScope.Current && (item.Id == runId)).FirstOrDefaultAsync(ct)
             ?? throw new KeyNotFoundException("设计任务不存在");
         EnsureActiveWorkspaceWindow(run);
+        if (run.DeliveryTemplateId != null && (ticket.WorkspaceLeaseOwner != run.LeaseOwnerId
+            || (!run.DeliverySessionContainers
+                && (run.DeliveryCorrectionsClosedAt == null || run.DeliveryAppliedRevision != run.DeliveryCorrectionRevision))))
+            throw new UnauthorizedAccessException("交付工作区未完成当前轮次的作者纠正");
         var parsed = DesignArtifactWorkspaceContract.ParseAndValidateResult(
             packageBytes,
             runId,
             run.WorkspaceBaseRevision ?? string.Empty,
             ResultLimit(run),
             run.ArtifactType == DesignArtifactTypes.CodeFilm, run.QuickCreation?.BrowserFilm == true, run.QuickCreation?.Aspect);
+        if (run.DeliverySessionContainers)
+            InformationDeliveryTemplates.ValidateSessionCourse(parsed, DeliverySessionCorrectionIds(run));
+        else if (run.DeliveryTemplateId != null)
+        {
+            var ids = (run.DeliveryCorrections ?? []).OrderBy(item => item.Revision).Select(item => item.Id).ToArray();
+            if (ids.Length != run.DeliveryCorrectionRevision || InformationDeliveryTemplates.ValidateSessionCourse(parsed, ids))
+                throw new InvalidOperationException("课程仍有待作者裁定或尚未写入的问题");
+        }
         var packageSha = Sha256Hex(packageBytes);
         var manifestSha = parsed.Files.Single(file => file.Path ==
             (run.ArtifactType == DesignArtifactTypes.CodeFilm ? run.QuickCreation?.BrowserFilm == true ? "film-bundle.json" : "film.mp4" : "manifest.json")).Sha256;
@@ -714,18 +761,37 @@ public sealed class DesignArtifactWorkspaceBroker : IDesignArtifactWorkspaceBrok
         return ReadCommittedResultAsync(ownedRun, ct);
     }
 
-    private async Task<ParsedDesignWorkspaceResult> ReadCommittedResultAsync(DesignArtifactRun run, CancellationToken ct)
+    public Task<ParsedDesignWorkspaceResult> ReadDeliveryResultAsync(DesignArtifactRun authorizedRun)
     {
-        if (string.IsNullOrWhiteSpace(run.WorkspaceResultAssetKey))
+        if (authorizedRun.DeliveryTemplateId == null || authorizedRun.Status != RunStatuses.Done)
+            throw new InvalidOperationException("交付成品尚未就绪");
+        return ReadCommittedResultAsync(authorizedRun, CancellationToken.None);
+    }
+
+    public Task<ParsedDesignWorkspaceResult> ReadDeliveryCheckpointAsync(DesignArtifactRun authorizedRun)
+    {
+        var checkpoint = authorizedRun.DeliveryCheckpoint;
+        if (!authorizedRun.DeliverySessionContainers || checkpoint == null)
+            throw new InvalidOperationException("任务还没有已保存的工作区草稿");
+        return ReadStoredResultAsync(authorizedRun, checkpoint.AssetKey, checkpoint.PackageSha256, checkpoint.BaseRevision);
+    }
+
+    private Task<ParsedDesignWorkspaceResult> ReadCommittedResultAsync(DesignArtifactRun run, CancellationToken ct) =>
+        ReadStoredResultAsync(run, run.WorkspaceResultAssetKey, run.WorkspaceResultSha256, run.WorkspaceBaseRevision, ct);
+
+    private async Task<ParsedDesignWorkspaceResult> ReadStoredResultAsync(
+        DesignArtifactRun run, string? assetKey, string? resultSha, string? baseRevision, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(assetKey))
             throw new InvalidOperationException("远程设计任务没有提交可用页面，请重试");
-        var bytes = await _storage.TryDownloadBytesAsync(run.WorkspaceResultAssetKey, CancellationToken.None)
+        var bytes = await _storage.TryDownloadBytesAsync(assetKey, ct)
             ?? throw new InvalidOperationException("远程设计结果暂时无法读取，请稍后重试");
-        if (!FixedEquals(run.WorkspaceResultSha256, Sha256Hex(bytes)))
+        if (!FixedEquals(resultSha, Sha256Hex(bytes)))
             throw new InvalidOperationException("远程设计结果校验失败，请重新发起任务");
         var parsed = DesignArtifactWorkspaceContract.ParseAndValidateResult(
                 bytes,
                 run.Id,
-                run.WorkspaceBaseRevision ?? string.Empty,
+                baseRevision ?? string.Empty,
                 ResultLimit(run),
                 run.ArtifactType == DesignArtifactTypes.CodeFilm, run.QuickCreation?.BrowserFilm == true, run.QuickCreation?.Aspect);
         return parsed with
@@ -736,10 +802,12 @@ public sealed class DesignArtifactWorkspaceBroker : IDesignArtifactWorkspaceBrok
 
     public async Task<DesignArtifactRun> ReserveModelCallAsync(string runId, string token, CancellationToken ct)
     {
-        ValidateTicket(token, runId, "model");
+        var ticket = ValidateTicket(token, runId, "model");
         var current = await _db.DesignArtifactRuns.Find(item => item.DeploymentSlug == DeploymentScope.Current && (item.Id == runId)).FirstOrDefaultAsync(ct)
             ?? throw new KeyNotFoundException("设计任务不存在");
         EnsureActiveWorkspaceWindow(current);
+        if (current.DeliverySessionContainers && ticket.WorkspaceLeaseOwner != current.LeaseOwnerId)
+            throw new UnauthorizedAccessException("本轮工作区的模型授权已失效");
         var now = DateTime.UtcNow;
         // 只按凭证与任务租约准入；计数用于审计，不再承担额外次数预算门禁。
         var filter = BuildActiveWorkspaceFilter(runId, current.LeaseOwnerId, now);
@@ -755,10 +823,12 @@ public sealed class DesignArtifactWorkspaceBroker : IDesignArtifactWorkspaceBrok
 
     public async Task<DesignArtifactRun> ValidateModelTicketAsync(string runId, string token, CancellationToken ct)
     {
-        ValidateTicket(token, runId, "model");
+        var ticket = ValidateTicket(token, runId, "model");
         var run = await _db.DesignArtifactRuns.Find(item => item.DeploymentSlug == DeploymentScope.Current && (item.Id == runId)).FirstOrDefaultAsync(ct)
             ?? throw new KeyNotFoundException("设计任务不存在");
         EnsureActiveWorkspaceWindow(run);
+        if (run.DeliverySessionContainers && ticket.WorkspaceLeaseOwner != run.LeaseOwnerId)
+            throw new UnauthorizedAccessException("本轮工作区的模型授权已失效");
         return run;
     }
 
@@ -788,16 +858,11 @@ public sealed class DesignArtifactWorkspaceBroker : IDesignArtifactWorkspaceBrok
         string baseRevision,
         DateTime ticketExpiresAt,
         DateTime updatedAt,
-        CancellationToken ct)
+        CancellationToken ct,
+        int? deliveryTurnRevision = null)
     {
         if (string.IsNullOrWhiteSpace(leaseOwner)) return false;
-        var write = await db.DesignArtifactRuns.UpdateOneAsync(
-            item => item.DeploymentSlug == DeploymentScope.Current && (item.Id == runId
-                    && item.Status == RunStatuses.Running
-                    && item.LeaseOwnerId == leaseOwner
-                    && item.LeaseExpiresAt > updatedAt
-                    && item.WorkspaceInputAssetKey == null),
-            Builders<DesignArtifactRun>.Update
+        var fields = Builders<DesignArtifactRun>.Update
                 .Set(item => item.WorkspaceInputAssetKey, inputAssetKey)
                 .Set(item => item.WorkspaceInputSha256, inputSha256)
                 .Set(item => item.WorkspaceBaseRevision, baseRevision)
@@ -815,7 +880,16 @@ public sealed class DesignArtifactWorkspaceBroker : IDesignArtifactWorkspaceBrok
                 .Set(item => item.WorkspaceRejectedResultCleanupError, null)
                 .Set(item => item.RuntimeModelCallCount, 0)
                 .Set(item => item.RuntimeTicketExpiresAt, ticketExpiresAt)
-                .Max(item => item.UpdatedAt, updatedAt),
+                .Max(item => item.UpdatedAt, updatedAt);
+        if (deliveryTurnRevision.HasValue)
+            fields = fields.Set(item => item.DeliveryTurnRevision, deliveryTurnRevision.Value);
+        var write = await db.DesignArtifactRuns.UpdateOneAsync(
+            item => item.DeploymentSlug == DeploymentScope.Current && (item.Id == runId
+                    && item.Status == RunStatuses.Running
+                    && item.LeaseOwnerId == leaseOwner
+                    && item.LeaseExpiresAt > updatedAt
+                    && item.WorkspaceInputAssetKey == null),
+            fields,
             cancellationToken: ct);
         return write.ModifiedCount == 1;
     }
@@ -826,7 +900,12 @@ public sealed class DesignArtifactWorkspaceBroker : IDesignArtifactWorkspaceBrok
             run.UserId,
             purpose,
             expiresAt,
-            Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant(), TaskExecutionContext.Current)));
+            Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant(), TaskExecutionContext.Current,
+            purpose == "workspace" || run.DeliverySessionContainers ? run.LeaseOwnerId : null)));
+
+    internal static string[] DeliverySessionCorrectionIds(DesignArtifactRun run) =>
+        (run.DeliveryCorrections ?? []).Where(item => item.Revision <= run.DeliveryTurnRevision)
+            .OrderBy(item => item.Revision).Select(item => item.Id).ToArray();
 
     public async Task<TaskExecutionIdentity> RestoreExecutionAsync(string runId, string token, CancellationToken ct)
     {
@@ -840,7 +919,7 @@ public sealed class DesignArtifactWorkspaceBroker : IDesignArtifactWorkspaceBrok
         return identity;
     }
 
-    private void ValidateTicket(string token, string runId, string purpose)
+    private RuntimeTicket ValidateTicket(string token, string runId, string purpose)
     {
         try
         {
@@ -850,6 +929,7 @@ public sealed class DesignArtifactWorkspaceBroker : IDesignArtifactWorkspaceBrok
                 || !FixedEquals(payload.RunId, runId)
                 || !FixedEquals(payload.Purpose, purpose))
                 throw new InvalidOperationException();
+            return payload;
         }
         catch (Exception ex) when (ex is CryptographicException or JsonException or InvalidOperationException)
         {
@@ -1073,7 +1153,7 @@ public sealed class DesignArtifactWorkspaceBroker : IDesignArtifactWorkspaceBrok
         string UserId,
         string Purpose,
         DateTime ExpiresAt,
-        string Nonce, TaskExecutionIdentity? Execution = null);
+        string Nonce, TaskExecutionIdentity? Execution = null, string? WorkspaceLeaseOwner = null);
 }
 
 public static class DesignArtifactWorkspaceContract
@@ -1125,10 +1205,14 @@ public static class DesignArtifactWorkspaceContract
     {
         var visibleTextOccurrenceConstraints = ExtractVisibleTextOccurrenceConstraints(run.Instruction);
         var uploadedSources = run.UploadedSources ?? new List<DesignUploadedSource>();
+        var corrections = run.DeliverySessionContainers
+            ? (run.DeliveryCorrections ?? []).OrderBy(item => item.Revision).ToArray()
+            : [];
+        var workspaceOperation = run.DeliveryCheckpoint == null ? run.Operation : DesignArtifactOperations.Edit;
         var factualSources = new List<string>();
         // 直接上传的文档和知识库条目一样落在 knowledge/ 下，CDS 按「有没有 knowledge/ 文件」核对这一项。
-        if (run.KnowledgeReferences.Count > 0 || uploadedSources.Count > 0) factualSources.Add("server-knowledge");
-        if (run.Operation == DesignArtifactOperations.Edit && !string.IsNullOrWhiteSpace(currentHtml))
+        if (run.KnowledgeReferences.Count > 0 || uploadedSources.Count > 0 || corrections.Length > 0) factualSources.Add("server-knowledge");
+        if (workspaceOperation == DesignArtifactOperations.Edit && !string.IsNullOrWhiteSpace(currentHtml))
             factualSources.Add("server-current-visible-content");
         var semantic = JsonSerializer.SerializeToUtf8Bytes(new
         {
@@ -1199,20 +1283,42 @@ public static class DesignArtifactWorkspaceContract
                 currentFiles = currentFiles?.Select(file => new { file.Path, file.Sha256, file.Size, file.MediaType }),
                 originalFiles = originalFiles?.Select(file => new { file.Path, file.Sha256, file.Size, file.MediaType }),
             }, JsonOptions);
+        if (run.DeliverySessionContainers)
+            semantic = JsonSerializer.SerializeToUtf8Bytes(new
+            {
+                inputRevision = HashBytes(semantic),
+                run.DeliveryTemplateId,
+                run.DeliveryTemplateVersion,
+                draft = run.DeliveryCheckpoint?.PackageSha256,
+                corrections = corrections.Select(item => new { item.Id, item.Revision, item.Text }),
+            }, JsonOptions);
         var baseRevision = Convert.ToHexString(SHA256.HashData(semantic)).ToLowerInvariant();
         var files = new List<DesignWorkspaceFile>();
+        var workspaceInstruction = run.Instruction;
+        if (run.DeliverySessionContainers)
+        {
+            workspaceInstruction += "\n这轮生成结束前，把网页与课程实际写入 index.html 和 assets/delivery.json。"
+                + "若仍缺作者裁定，留下带来源的 openQuestions 和可读草稿并结束本轮，MAP 会交还执行位。"
+                + "尽早各写出一份可读文件，再完善本轮结果。网页中的数字、单位和适用对象应放在同一句，并用原文支持。"
+                + "练习使用已写明的条件或作者已裁定的边界。若边界未决，就问遇到该情况应查看哪条依据、向谁确认。";
+            if (run.DeliveryCheckpoint != null)
+                workspaceInstruction += "\n从 current/ 的已保存草稿继续，在可编辑副本中保留已经核实的内容与依据。";
+            if (corrections.Length > 0)
+                workspaceInstruction += "\n读取 knowledge/author-corrections.md。按编号应用本轮新增裁定，保留原条文并标出裁定位置。"
+                    + "保留草稿中已应用的裁定及其定位，保持原执行含义。课程 JSON 的 appliedCorrections 数组按顺序记录所有已写入的裁定 ID，各只出现一次。";
+        }
         var task = JsonSerializer.SerializeToUtf8Bytes(new
         {
             schemaVersion = DesignArtifactWorkspaceBroker.SchemaVersion,
             runId = run.Id,
             run.ArtifactType,
-            run.Operation,
+            operation = workspaceOperation,
             run.SourceSurface,
             input = new
             {
                 userSupplied = new
                 {
-                    instruction = run.Instruction,
+                    instruction = workspaceInstruction,
                     contentHash = run.UserSuppliedContentHash,
                     authority = DesignArtifactInputAuthorities.UserSupplied,
                 },
@@ -1445,6 +1551,13 @@ public static class DesignArtifactWorkspaceContract
             var item = uploadedSources[index];
             files.Add(ToFile(UploadedSourcePath(index, item), "text/markdown",
                 Encoding.UTF8.GetBytes(DesignRunInputAttachments.ToMarkdown(item))));
+        }
+        if (corrections.Length > 0)
+        {
+            var savedRevision = run.DeliveryCheckpoint?.AppliedRevision ?? 0;
+            var markdown = "# 本任务已收到的作者裁定\n\n" + string.Join("\n\n", corrections.Select(item =>
+                $"## 裁定 {item.Revision} · {(item.Revision <= savedRevision ? "已应用" : "本轮新增")}\n\nID: {item.Id}\n\n{item.Text}"));
+            files.Add(ToFile("knowledge/author-corrections.md", "text/markdown", Encoding.UTF8.GetBytes(markdown)));
         }
         if (referenceFiles != null) files.AddRange(referenceFiles);
         if (originalFiles != null) files.AddRange(originalFiles);

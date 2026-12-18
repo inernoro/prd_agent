@@ -168,6 +168,10 @@ export function normalizeTaskRequest(body: unknown, trustedLlmGwBaseUrl = 'http:
     invalid(`timeoutSeconds must be an integer in [${MIN_TASK_TIMEOUT_SECONDS}, ${maxTimeout}]`);
   }
   const instruction = codeFilm ? envelope.command as string : normalizeEnvelope(envelope, taskId);
+  if (request.deliveryCorrections !== undefined && typeof request.deliveryCorrections !== 'boolean')
+    invalid('deliveryCorrections must be a boolean');
+  const deliveryCorrections = request.deliveryCorrections === true;
+  if (codeFilm && deliveryCorrections) invalid('film tasks cannot accept delivery corrections');
   const fingerprint = sha256(JSON.stringify({
     taskId,
     attempt,
@@ -190,6 +194,7 @@ export function normalizeTaskRequest(body: unknown, trustedLlmGwBaseUrl = 'http:
     ...(typeof retryFilmScene === 'number' ? { retryFilmScene } : {}),
     ...(filmRevision ? { filmRevision } : {}),
     instruction,
+    ...(deliveryCorrections ? { deliveryCorrections } : {}),
   }));
   return {
     taskId,
@@ -206,5 +211,6 @@ export function normalizeTaskRequest(body: unknown, trustedLlmGwBaseUrl = 'http:
     ...(typeof retryFilmScene === 'number' ? { retryFilmScene } : {}),
     ...(filmRevision ? { filmRevision } : {}),
     instruction,
+    ...(deliveryCorrections ? { deliveryCorrections } : {}),
   };
 }

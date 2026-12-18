@@ -12,7 +12,7 @@ import { createPortal } from 'react-dom';
 import { X, ExternalLink, FileWarning, Settings2 } from 'lucide-react';
 import { MapSpinner, MapSectionLoader } from '@/components/ui/VideoLoader';
 import type { HostedSite } from '../../services/real/webPages';
-import { getSite, getSiteAskConfig, setSiteCommentsEnabled } from '../../services/real/webPages';
+import { getSite, getHostedInformationDelivery, getSiteAskConfig, setSiteCommentsEnabled } from '../../services/real/webPages';
 import CommentsSection from './CommentsSection';
 import { withAnnotationRuntime } from './useHostedAnnotations';
 import { useHostedPackageReader } from './useHostedPackageReader';
@@ -85,6 +85,16 @@ export default function SitePreviewModal({
     () => setRightPanel('comments'), onSiteVersionChanged, { dualColumn: true, pinOpensDiscussion: isMobile });
   const pdfDownload = useHostedPdfDownload(review.historical ? null : { ...originalSite, ...review.liveSite }, undefined, iframeRef);
   const site = { ...originalSite, ...review.site };
+  const isInformationDelivery = originalSite.sourceType === 'information-delivery' && !review.historical;
+  const [deliveryLink, setDeliveryLink] = useState<{ siteId: string; path?: string }>();
+  useEffect(() => {
+    if (!isInformationDelivery) return;
+    let active = true;
+    void getHostedInformationDelivery(originalSite.id).then((res) => {
+      if (active) setDeliveryLink({ siteId: originalSite.id, path: res.success ? res.data.readerPath : undefined });
+    });
+    return () => { active = false; };
+  }, [isInformationDelivery, originalSite.id]);
   const annotations = review.annotations;
   const commentCount = annotations.threads.filter(thread => !thread.parentId).length;
   const [historyHint, setHistoryHint] = useState<ReviewHistoryHintValue | null>(null);
@@ -352,6 +362,15 @@ export default function SitePreviewModal({
           <div id={documentPanelId} role={isMobile ? 'tabpanel' : undefined} aria-labelledby={isMobile ? `${documentPanelId}-tab` : undefined}
             aria-hidden={isMobile && rightPanel !== 'none' ? true : undefined}
             className="review-document-stage flex-1 min-w-0 min-h-0 relative" style={{ background: 'var(--review-b-paper)' }}>
+            {isInformationDelivery ? <section className="flex h-full flex-col items-start justify-center gap-4 p-6 sm:p-12">
+              <h4 className="text-lg font-semibold">已归档成品</h4>
+              {deliveryLink?.siteId !== originalSite.id ? <p role="status">正在读取归档入口</p>
+                : deliveryLink.path ? <>
+                  <p className="text-sm text-token-secondary">打开后可查看教程、可用媒体和原文依据。</p>
+                  <a className="rounded-lg border border-token-default px-4 py-2 text-sm font-semibold hover-bg-soft"
+                    href={deliveryLink.path}>打开已归档成品</a>
+                </> : <p role="alert">归档入口已失效或暂时无法读取</p>}
+            </section> : <>
             {/* loading 遮罩只在「还没到慢提示阈值」时盖住——超过阈值就让位给 iframe，
                 因为此时页面大概率已经画出来了，只是 load 事件还没来。 */}
             {!managedCodeVideo && !review.publication && (historicalLoading || (loading && !slow)
@@ -426,6 +445,7 @@ export default function SitePreviewModal({
               title={site.title}
             />}
             <AnnotationBubble annotations={annotations} hidden={showComments || isMobile} />
+            </>}
           </div>
 
           {/* 评论面板 */}

@@ -7,8 +7,10 @@ using Microsoft.AspNetCore.Mvc;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using PrdAgent.Api.Extensions;
+using PrdAgent.Api.Middleware;
 using PrdAgent.Api.Services;
 using PrdAgent.Api.Services.Emergence;
+using PrdAgent.Api.Services.BackgroundTasks;
 using PrdAgent.Core.Interfaces;
 using PrdAgent.Core.LlmGateway;
 using PrdAgent.Core.Models;
@@ -140,6 +142,20 @@ public sealed partial class DesignArtifactsController : ControllerBase
         }));
     }
 
+    [HttpGet("information-delivery/templates")]
+    public IActionResult InformationDeliveryTemplateCatalog() =>
+        Ok(ApiResponse<object>.Ok(new { templates = InformationDeliveryTemplates.All }));
+
+    [HttpGet("information-delivery/requests/{requestId:guid}")]
+    public async Task<IActionResult> FindInformationDeliveryRequest(Guid requestId, CancellationToken ct)
+    {
+        var userId = this.GetRequiredUserId();
+        var runId = DeliveryRunId(userId, requestId);
+        var run = await _db.FindDesignArtifactRunHistoryAsync(
+            item => item.Id == runId && item.UserId == userId && item.DeliveryTemplateId != null, ct);
+        return Ok(ApiResponse<object?>.Ok(run == null ? null : new { runId = run.Id }));
+    }
+
     /// <summary>
     /// 在创建设计任务前读取知识来源的当前权威哈希。响应不返回正文；创建 Run 时仍会二次读取并校验。
     /// </summary>
@@ -193,6 +209,20 @@ public sealed partial class DesignArtifactsController : ControllerBase
         }));
     }
 
+    private async Task<IActionResult?> DeliveryOriginErrorAsync(string? storeId, string userId, CancellationToken ct)
+    {
+        if (!AdminPermissionMiddleware.HasVerifiedPermission(HttpContext, AdminPermissionCatalog.DocumentStoreWrite))
+            return StatusCode(403, ApiResponse<object>.Fail(ErrorCodes.PERMISSION_DENIED, "需要知识库写权限才能继续信息传递任务"));
+        if (string.IsNullOrWhiteSpace(storeId) || storeId.Length > 128 || storeId != storeId.Trim())
+            return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, "请从有写权限的知识库进入信息传递"));
+        var store = await _db.DocumentStores.Find(s => s.Id == storeId).FirstOrDefaultAsync(ct);
+        if (store == null || !await _knowledgeSnapshots.CanWriteDeliveryStoreAsync(userId, store, ct))
+            return NotFound(ApiResponse<object>.Fail(ErrorCodes.NOT_FOUND, "文档空间不存在或当前账号无权写入"));
+        if (store.IsPublic)
+            return Conflict(ApiResponse<object>.Fail("DELIVERY_PUBLIC_STORE", "请在非公开知识库中创建和归档成品"));
+        return null;
+    }
+
     [HttpPost("runs")]
     public Task<IActionResult> CreateRun([FromBody] CreateDesignArtifactRunRequest request) =>
         CreateRunCoreAsync(request);
@@ -221,12 +251,35 @@ public sealed partial class DesignArtifactsController : ControllerBase
                 "运行时模型、网关地址和审计归属由 MAP 统一配置，请移除覆盖字段后重试"));
         }
         var isCodeFilm = request.ArtifactType == DesignArtifactTypes.CodeFilm;
-        var instruction = request.Instruction ?? string.Empty;
-        if (!isCodeFilm) instruction = instruction.Trim();
-        if (string.IsNullOrWhiteSpace(instruction))
+        var authorFocus = isCodeFilm ? request.Instruction ?? string.Empty : (request.Instruction ?? string.Empty).Trim();
+        var isDelivery = request.DeliveryTemplateId != null || request.DeliveryTemplateVersion != null
+            || request.DeliveryRequestId != null || request.DeliveryMediaFormats != null || request.DeliveryOriginStoreId != null;
+        if (isDelivery && (quickCreation != null || isCodeFilm || !string.IsNullOrWhiteSpace(request.EmergenceWorkId)
+            || !string.IsNullOrWhiteSpace(request.ReferenceSiteId)))
+            return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, "请从信息传递入口独立选择模板和资料"));
+        if (isDelivery && request.AttachmentIds is not { Count: > 0 } && request.KnowledgeReferences is not { Count: > 0 })
+            return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, "请先上传资料或引用知识库文档"));
+        var deliveryTemplate = isDelivery
+            ? InformationDeliveryTemplates.Find(request.DeliveryTemplateId, request.DeliveryTemplateVersion)
+            : null;
+        if (isDelivery && deliveryTemplate == null)
+            return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, "模板版本已变更，请重新选择平台模板"));
+        if (isDelivery && await DeliveryOriginErrorAsync(request.DeliveryOriginStoreId, userId, HttpContext.RequestAborted) is { } denied)
+            return denied;
+        var deliveryFormats = request.DeliveryMediaFormats?.Distinct().Order().ToList();
+        if (deliveryFormats?.Any(format => format is not ("audio" or "video")) == true)
+            return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, "不支持所选的讲解格式"));
+        if (string.IsNullOrWhiteSpace(authorFocus) && deliveryTemplate == null)
             return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, "请用两句话说明网页用途和期望效果"));
-        if (instruction.Length > MaxInlineInstructionChars)
+        if (authorFocus.Length > MaxInlineInstructionChars)
             return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, "设计要求不能超过 4000 个字符"));
+        if (isDelivery && !string.IsNullOrWhiteSpace(request.DestinationTeamId))
+            return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, "请在成品就绪后选择交付范围"));
+        var deliveryRequestId = Guid.Empty;
+        if (isDelivery && (!Guid.TryParseExact(request.DeliveryRequestId, "D", out deliveryRequestId)
+                           || deliveryRequestId == Guid.Empty))
+            return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, "缺少有效的任务请求编号"));
+        var instruction = deliveryTemplate?.BuildInstructions(authorFocus) ?? authorFocus;
         if (isCodeFilm && quickCreation == null && (!LegacyCodeFilmEnabled() || request.AttachmentIds?.Count != 1
                 || !string.IsNullOrWhiteSpace(request.DestinationTeamId)
                 || !string.IsNullOrWhiteSpace(request.ReferenceSiteId)
@@ -265,6 +318,23 @@ public sealed partial class DesignArtifactsController : ControllerBase
                     return Accepted(ApiResponse<object>.Ok(ToDto(existing)));
             }
             instruction = EmergenceHandoff.Instruction(emergenceWork, instruction);
+        }
+
+        var deliveryId = isDelivery ? DeliveryRunId(userId, deliveryRequestId) : null;
+        var deliveryFingerprint = isDelivery
+            ? DeliveryHash(new
+            {
+                request.DeliveryTemplateId, request.DeliveryTemplateVersion, authorFocus, request.Title, request.DeliveryOriginStoreId, request.ModelOptionId,
+                request.StyleId, request.DesignSystemId,
+                MediaFormats = deliveryFormats,
+                References = request.KnowledgeReferences ?? new List<DesignKnowledgeReferenceRequest>(),
+                Attachments = request.AttachmentIds ?? new List<string>(),
+            })
+            : null;
+        if (isDelivery)
+        {
+            var existing = await FindDeliveryRequestAsync(deliveryId!);
+            if (existing != null) return ReplayedDelivery(existing, userId, deliveryFingerprint);
         }
 
         var runtimeDecision = WebPageDesignRuntimePolicy.ResolveForNewRun(request.Runtime);
@@ -358,11 +428,11 @@ public sealed partial class DesignArtifactsController : ControllerBase
         }
 
         var sourceSurface = quickCreation != null ? DesignArtifactSourceSurfaces.QuickCreation
-            : string.Equals(request.SourceSurface, DesignArtifactSourceSurfaces.KnowledgeBase, StringComparison.OrdinalIgnoreCase)
+            : isDelivery || string.Equals(request.SourceSurface, DesignArtifactSourceSurfaces.KnowledgeBase, StringComparison.OrdinalIgnoreCase)
             ? DesignArtifactSourceSurfaces.KnowledgeBase
             : DesignArtifactSourceSurfaces.WebHosting;
         // 从方向来的：编号由「第几次做」算出来，两个页面同时点开始也只会建一次
-        var runId = emergenceWork == null ? Guid.NewGuid().ToString("N")
+        var runId = emergenceWork == null ? deliveryId ?? Guid.NewGuid().ToString("N")
             : Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"emergence-web:{emergenceWork.Id}:"
                 + await _db.DesignArtifactRuns.CountDocumentsAsync(x => x.EmergenceWorkId == emergenceWork.Id, cancellationToken: CancellationToken.None))))
                 .ToLowerInvariant()[..32];
@@ -412,6 +482,12 @@ public sealed partial class DesignArtifactsController : ControllerBase
             ArtifactType = isCodeFilm ? DesignArtifactTypes.CodeFilm : DesignArtifactTypes.WebPage,
             Operation = DesignArtifactOperations.Generate,
             SourceSurface = sourceSurface,
+            DeliveryTemplateId = deliveryTemplate?.Id,
+            DeliveryTemplateVersion = deliveryTemplate?.Version,
+            DeliverySessionContainers = isDelivery && OpenDesignTransportResolver.Resolve(_configuration).Transport == OpenDesignTransport.CdsSession,
+            DeliveryOriginStoreId = isDelivery ? TrimOptional(request.DeliveryOriginStoreId, 128) : null,
+            DeliveryRequestFingerprint = deliveryFingerprint,
+            DeliveryMediaFormats = deliveryFormats,
             DestinationTeamId = destinationTeamId,
             Runtime = runtime,
             LlmRequestPolicy = requestPolicy,
@@ -452,12 +528,18 @@ public sealed partial class DesignArtifactsController : ControllerBase
         // MongoDB 的 16 MiB 上限也适用于后续写入。按实际序列化体积检查，
         // 预留后续写入的预览、阶段状态和结果元数据，避免生成成功却无法保存。
         const long maxInitialRunBytes = 14L * 1024 * 1024;
-        if (quickCreation != null && run.ToBson().LongLength > maxInitialRunBytes)
+        if ((quickCreation != null || isDelivery) && run.ToBson().LongLength > maxInitialRunBytes)
             return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT,
                 "这次稿件打包后超出任务存储容量，请减少文件体积后再提交"));
         try { await _db.DesignArtifactRuns.InsertOneAsync(run, cancellationToken: CancellationToken.None); }
         catch (MongoWriteException ex) when (emergenceWork != null && ex.WriteError?.Category == ServerErrorCategory.DuplicateKey)
         { return Accepted(ApiResponse<object>.Ok(ToDto(await _db.DesignArtifactRuns.Find(x => x.Id == runId).SingleAsync(CancellationToken.None)))); }
+        catch (MongoWriteException ex) when (isDelivery && ex.WriteError?.Category == ServerErrorCategory.DuplicateKey)
+        {
+            var existing = await FindDeliveryRequestAsync(runId);
+            if (existing == null) throw;
+            return ReplayedDelivery(existing, userId, deliveryFingerprint);
+        }
 
         var meta = new RunMeta
         {
@@ -496,6 +578,64 @@ public sealed partial class DesignArtifactsController : ControllerBase
         return Accepted(ApiResponse<object>.Ok(quickCreation == null ? ToDto(run) : await ToQuickRunAsync(run, CancellationToken.None)));
     }
 
+    private static string DeliveryHash<T>(T input) =>
+        Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(input))).ToLowerInvariant();
+
+    private static string DeliveryRunId(string userId, Guid requestId) =>
+        DeliveryHash(new { Scope = DeploymentScope.Current, User = userId, Request = requestId })[..32];
+
+    private async Task<DesignArtifactRun?> FindDeliveryRequestAsync(string runId) =>
+        await _db.DesignArtifactRuns.Find(item => item.Id == runId).FirstOrDefaultAsync(CancellationToken.None);
+
+    private IActionResult ReplayedDelivery(DesignArtifactRun existing, string userId, string? fingerprint) =>
+        existing.DeploymentSlug == DeploymentScope.Current && existing.UserId == userId
+            && existing.DeliveryTemplateId != null && existing.DeliveryRequestFingerprint == fingerprint
+            ? Accepted(ApiResponse<object>.Ok(ToDto(existing)))
+            : Conflict(ApiResponse<object>.Fail("DELIVERY_REQUEST_CONFLICT", "这次请求的资料或模板已变更，请重新开始任务"));
+
+    [HttpGet("runs")]
+    public async Task<IActionResult> ListOpenDesignRuns([FromQuery] string? runId, CancellationToken ct)
+    {
+        var userId = this.GetRequiredUserId();
+        var scope = DeploymentScope.CurrentDurable;
+        var filters = Builders<DesignArtifactRun>.Filter;
+        var deployment = filters.Eq(run => run.DeploymentSlug, scope);
+        if (scope != null)
+            deployment |= filters.Regex(run => run.DeploymentSlug, "^" + System.Text.RegularExpressions.Regex.Escape(scope + "::revision::"));
+
+        var ownerScope = deployment & filters.Eq(run => run.UserId, userId)
+            & filters.Eq(run => run.Runtime, DesignArtifactRuntimes.OpenDesign);
+        var runs = await _db.DesignArtifactRuns.Find(ownerScope)
+            .SortByDescending(run => run.CreatedAt).ThenByDescending(run => run.Id)
+            .Limit(40).Project(OpenDesignRunProjection).ToListAsync(ct);
+        var selected = runs.FirstOrDefault(run => run.RunId == runId);
+        if (selected == null && !string.IsNullOrWhiteSpace(runId) && runId.Length <= 128)
+            selected = await _db.DesignArtifactRuns.Find(ownerScope & filters.Eq(run => run.Id, runId))
+                .Project(OpenDesignRunProjection).FirstOrDefaultAsync(ct);
+        return Ok(ApiResponse<object>.Ok(new { items = runs, selected }));
+    }
+
+    private static readonly System.Linq.Expressions.Expression<Func<DesignArtifactRun, OpenDesignRunOverview>> OpenDesignRunProjection =
+        run => new OpenDesignRunOverview(
+            run.Id, run.Title, run.Operation, run.SourceSurface, run.Status, run.Phase, run.PhaseCode,
+            run.CreatedAt, run.LastProgressAt, run.FirstPreviewAt, run.CompletedAt,
+            run.ResolvedModel, run.ResolvedPlatform, run.ProducedArtifactSiteId, run.DeliveryOriginStoreId,
+            run.DeliveryArchive == null || run.DeliveryArchive.ArtifactId == null || run.DeliveryArchive.ArtifactId == ""
+                ? null : run.DeliveryArchive.StoreId,
+            run.RuntimeFailure == null ? run.LifecycleFailureCode : run.RuntimeFailure.Code,
+            run.DeliveryTemplateId != null, run.WorkspaceRef == null ? null : run.WorkspaceRef.WorkspaceId,
+            run.DeploymentSlug, run.DeliveryRuntimeSessionId, run.DeliveryRuntimeExecutions, run.DeliveryWaitingSince,
+            run.Status == RunStatuses.Error ? run.Error : null,
+            run.DeliveryCheckpoint == null ? null : run.DeliveryCheckpoint.PackageSha256);
+
+    private sealed record OpenDesignRunOverview(
+        string RunId, string? Title, string Operation, string SourceSurface, string Status, string Phase, string PhaseCode,
+        DateTime CreatedAt, DateTime? LastProgressAt, DateTime? FirstPreviewAt, DateTime? CompletedAt,
+        string? ResolvedModel, string? ResolvedPlatform, string? ProducedArtifactSiteId, string? DeliveryOriginStoreId,
+        string? DeliveryStoreId, string? FailureCode, bool HasDeliveryWorkspace, string? WorkspaceId, string? DeploymentScope,
+        string? DeliveryRuntimeSessionId, List<InformationDeliveryRuntimeExecution>? DeliveryRuntimeExecutions,
+        DateTime? DeliveryWaitingSince, string? Error, string? DeliveryCheckpointHash);
+
     /// <summary>
     /// 从服务端发现当前用户的活动或可重开任务。客户端显式请求时，也可返回最近一条
     /// 可重试的网页生成失败 Run，或带最后预览的结构化失败 Run。浏览器存储只作加速，
@@ -518,6 +658,7 @@ public sealed partial class DesignArtifactsController : ControllerBase
         var filter = Builders<DesignArtifactRun>.Filter.Eq(item => item.UserId, userId)
                      & Builders<DesignArtifactRun>.Filter.Eq(item => item.ArtifactType, DesignArtifactTypes.WebPage)
                      & Builders<DesignArtifactRun>.Filter.Eq(item => item.Runtime, DesignArtifactRuntimes.OpenDesign)
+                     & Builders<DesignArtifactRun>.Filter.Eq(item => item.DeliveryTemplateId, null)
                      & Builders<DesignArtifactRun>.Filter.Ne(item => item.SourceSurface, DesignArtifactSourceSurfaces.Workflow);
         if (normalizedOperation != null)
             filter &= Builders<DesignArtifactRun>.Filter.Eq(item => item.Operation, normalizedOperation);
@@ -572,6 +713,9 @@ public sealed partial class DesignArtifactsController : ControllerBase
             CancellationToken.None);
         if (source == null)
             return NotFound(ApiResponse<object>.Fail(ErrorCodes.NOT_FOUND, "设计任务不存在"));
+        var isDelivery = source.DeliveryTemplateId != null;
+        if (isDelivery && await DeliveryOriginErrorAsync(source.DeliveryOriginStoreId, userId, HttpContext.RequestAborted) is { } denied)
+            return denied;
         if (source.SourceSurface == DesignArtifactSourceSurfaces.Workflow)
             return Conflict(ApiResponse<object>.Fail("WORKFLOW_RESTART_REQUIRES_NODE",
                 "请回到原工作流，重新运行对应节点；原输入和报告仍然保留"));
@@ -581,7 +725,7 @@ public sealed partial class DesignArtifactsController : ControllerBase
             && (!isWebGeneration || IsWebGenerationRetryScope(source.DeploymentSlug, DeploymentScope.Current, DeploymentScope.CurrentDurable));
         var canRestart = isInterruptedRestart
             || IsRestartableWebGenerationFailure(source);
-        if (!canRestart)
+        if (!canRestart || (isDelivery && source.DeliveryArchive != null))
             return Conflict(ApiResponse<object>.Fail(
                 "DESIGN_ARTIFACT_NOT_RESTARTABLE",
                 "这条任务无法用原资料重试，请回到工作台重新发起"));
@@ -599,6 +743,27 @@ public sealed partial class DesignArtifactsController : ControllerBase
                                           || existing.RestartIdempotencyKeyHash != keyHash)
                 return Conflict(ApiResponse<object>.Fail("DESIGN_ARTIFACT_RESTART_CONFLICT", "重开请求冲突，请刷新后重试"));
             return Accepted(ApiResponse<object>.Ok(ToDto(existing)));
+        }
+
+        if (isDelivery)
+        {
+            try
+            {
+                if (source.KnowledgeOriginals?.References.Any(item => item.File != null) == true)
+                    await _knowledgeSnapshots.ReadWorkspaceOriginalsAsync(userId, source.KnowledgeReferences,
+                        source.KnowledgeOriginals, CancellationToken.None);
+                else if (source.KnowledgeReferences.Count > 0)
+                    await _knowledgeSnapshots.ResolveForRunAsync(userId, source.KnowledgeReferences.Select(item =>
+                        new DesignKnowledgeReferenceIdentity(item.EntryId, item.StoreId ?? string.Empty, item.ContentHash)).ToList(), CancellationToken.None);
+                if (source.UploadedSources?.Count > 0)
+                    await DesignRunInputAttachments.ResolveSourcesAsync(_db, userId,
+                        source.UploadedSources.Select(item => item.AttachmentId).ToList(), CancellationToken.None);
+            }
+            catch (DesignKnowledgeSnapshotException ex) { return KnowledgeReferenceFailure(ex); }
+            catch (DesignRunInputException ex)
+            {
+                return Conflict(ApiResponse<object>.Fail("DESIGN_ARTIFACT_RESTART_INPUT_MISSING", ex.Message));
+            }
         }
 
         var capability = await _providers.FindAsync(userId, DesignArtifactRuntimes.OpenDesign, CancellationToken.None);
@@ -660,6 +825,8 @@ public sealed partial class DesignArtifactsController : ControllerBase
         try
         {
             restarted = CloneForRestart(source, capability, deterministicId, keyHash, now);
+            if (isDelivery)
+                restarted.DeliverySessionContainers = OpenDesignTransportResolver.Resolve(_configuration).Transport == OpenDesignTransport.CdsSession;
         }
         catch (DesignArtifactModelUnavailableException ex)
         {
@@ -840,6 +1007,186 @@ public sealed partial class DesignArtifactsController : ControllerBase
         var alternate = package.Files.SingleOrDefault(file => file.Path == "film-preview.mp4");
         return alternate == null || string.Equals(alternate.Sha256, master.Sha256, StringComparison.OrdinalIgnoreCase)
             ? null : Convert.FromBase64String(alternate.ContentBase64);
+    }
+
+    [HttpGet("information-delivery/runs/{runId}/files")]
+    public async Task<IActionResult> ReadDeliveryFiles(
+        string runId, [FromQuery] string? path, [FromServices] IDesignArtifactWorkspaceBroker broker, CancellationToken ct,
+        [FromQuery] bool checkpoint = false)
+    {
+        var actor = this.GetRequiredUserId();
+        var run = await _db.FindDesignArtifactRunHistoryAsync(
+            item => item.Id == runId && item.UserId == actor && item.DeliveryTemplateId != null, ct);
+        if (run == null)
+            return NotFound(ApiResponse<object>.Fail(ErrorCodes.NOT_FOUND, "信息传递任务不存在"));
+
+        try
+        {
+            await CheckDeliverySourcesAsync(run, actor, ct);
+        }
+        catch (DesignKnowledgeSnapshotException ex)
+        {
+            return KnowledgeReferenceFailure(ex);
+        }
+        catch (DesignRunInputException)
+        {
+            return StatusCode(403, ApiResponse<object>.Fail(ErrorCodes.PERMISSION_DENIED, "本任务的原上传文件已不可读取"));
+        }
+        Response.Headers.CacheControl = "no-store";
+        if (run.DeliveryCheckpoint != null && (checkpoint
+            || (run.Status != RunStatuses.Done && (run.Status != RunStatuses.Running || run.LatestPreviewHtml == null))))
+        {
+            var draft = await broker.ReadDeliveryCheckpointAsync(run);
+            var checkpointFiles = draft.Files.Where(IsDeliveryReadableFile).ToList();
+            var checkpointFile = checkpointFiles.SingleOrDefault(file => file.Path == path);
+            return Ok(ApiResponse<object>.Ok(new
+            {
+                files = checkpointFiles.Select(file => new { file.Path, file.MediaType, draft = true }),
+                content = checkpointFile == null ? null : Encoding.UTF8.GetString(Convert.FromBase64String(checkpointFile.ContentBase64)),
+                checkpointHash = run.DeliveryCheckpoint.PackageSha256,
+            }));
+        }
+        if (run.Status != RunStatuses.Done)
+        {
+            var drafts = run.DeliveryPreviewFiles ?? new List<InformationDeliveryPreviewFile>();
+            var draftFiles = drafts.Select(file => new { path = file.Path, mediaType = "text/plain", draft = true }).ToList();
+            if (run.LatestPreviewHtml != null) draftFiles.Insert(0, new { path = "index.html", mediaType = "text/html", draft = true });
+            return Ok(ApiResponse<object>.Ok(new
+            {
+                files = draftFiles,
+                content = path == "index.html" ? run.LatestPreviewHtml : drafts.SingleOrDefault(file => file.Path == path)?.Content,
+            }));
+        }
+
+        var result = await broker.ReadDeliveryResultAsync(run);
+        var files = result.Files.Where(IsDeliveryReadableFile).ToList();
+        var selected = path == null ? null : files.SingleOrDefault(file => file.Path == path);
+        return Ok(ApiResponse<object>.Ok(new
+        {
+            files = files.Select(file => new { file.Path, file.MediaType, draft = false }),
+            content = selected == null ? null : Encoding.UTF8.GetString(Convert.FromBase64String(selected.ContentBase64)),
+        }));
+    }
+
+    private static bool IsDeliveryReadableFile(DesignWorkspaceFile file) =>
+        file.Path is "index.html" or InformationDeliveryTemplates.CoursePath;
+
+    private async Task CheckDeliverySourcesAsync(DesignArtifactRun run, string actor, CancellationToken ct)
+    {
+        if (run.KnowledgeReferences.Count != 0)
+            await _knowledgeSnapshots.ResolveAsync(actor, run.KnowledgeReferences.Select(source =>
+                new DesignKnowledgeReferenceIdentity(source.EntryId, source.StoreId ?? string.Empty, null)).ToArray(), ct);
+        if (run.UploadedSources?.Count > 0)
+            await DesignRunInputAttachments.ResolveSourcesAsync(_db, actor,
+                run.UploadedSources.Select(source => source.AttachmentId).ToList(), ct);
+    }
+
+    [HttpGet("information-delivery/runs/{runId}/sources")]
+    public async Task<IActionResult> ReadDeliverySources(string runId, CancellationToken ct)
+    {
+        var actor = this.GetRequiredUserId();
+        var run = await _db.FindDesignArtifactRunHistoryAsync(
+            item => item.Id == runId && item.UserId == actor && item.DeliveryTemplateId != null, ct);
+        if (run == null)
+            return NotFound(ApiResponse<object>.Fail(ErrorCodes.NOT_FOUND, "信息传递任务不存在"));
+        try
+        {
+            await CheckDeliverySourcesAsync(run, actor, ct);
+        }
+        catch (DesignKnowledgeSnapshotException ex)
+        {
+            return KnowledgeReferenceFailure(ex);
+        }
+        catch (DesignRunInputException)
+        {
+            return StatusCode(403, ApiResponse<object>.Fail(ErrorCodes.PERMISSION_DENIED, "本任务的原上传文件已不可读取"));
+        }
+        Response.Headers.CacheControl = "no-store";
+        return Ok(ApiResponse<object>.Ok(new
+        {
+            sources = run.KnowledgeReferences.Select(source => new { kind = "knowledge", source.Title, source.Content, source.ContentHash })
+                .Concat((run.UploadedSources ?? new List<DesignUploadedSource>()).Select(source =>
+                    new { kind = "upload", Title = source.FileName, source.Content, source.ContentHash })),
+        }));
+    }
+
+    [HttpPost("information-delivery/runs/{runId}/corrections")]
+    public async Task<IActionResult> AddDeliveryCorrection(
+        string runId, [FromBody] InformationDeliveryCorrectionRequest request, CancellationToken ct)
+    {
+        var text = (request.Text ?? string.Empty).Trim();
+        if (text.Length is 0 or > 1000 || request.Revision is < 0 or > 8
+            || !Guid.TryParseExact(request.Id, "D", out var id) || id == Guid.Empty)
+            return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, "纠正内容、编号或版本无效"));
+        var user = this.GetRequiredUserId();
+        var filters = Builders<DesignArtifactRun>.Filter;
+        var scope = filters.Where(item => item.Id == runId && item.UserId == user && item.DeliveryTemplateId != null)
+            & (filters.Eq(item => item.DeploymentSlug, DeploymentScope.Current) | HostedSiteEditRunWorker.ParkedDeliveryInThisBranch());
+        var current = await _db.DesignArtifactRuns.Find(scope).SingleOrDefaultAsync(ct);
+        if (current == null)
+            return NotFound(ApiResponse<object>.Fail(ErrorCodes.NOT_FOUND, "信息传递任务不存在"));
+        if (await DeliveryOriginErrorAsync(current.DeliveryOriginStoreId, user, ct) is { } denied) return denied;
+        try { await CheckDeliverySourcesAsync(current, user, ct); }
+        catch (DesignKnowledgeSnapshotException ex) { return KnowledgeReferenceFailure(ex); }
+        catch (DesignRunInputException)
+        {
+            return StatusCode(403, ApiResponse<object>.Fail(ErrorCodes.PERMISSION_DENIED, "本任务的原上传文件已不可读取"));
+        }
+        var existing = current.DeliveryCorrections?.SingleOrDefault(item => item.Id == id.ToString("D"));
+        if (existing != null)
+            return existing.Text == text ? Ok(ApiResponse<object>.Ok(ToDto(current)))
+                : Conflict(ApiResponse<object>.Fail("DELIVERY_CORRECTION_CONFLICT", "该消息编号已用于另一条纠正"));
+        if (current.DeliveryCorrectionsClosedAt != null || current.Status is not (RunStatuses.Queued or RunStatuses.Running))
+            return Conflict(ApiResponse<object>.Fail("DELIVERY_CORRECTION_CLOSED", "这轮已停止接收纠正，请查看当前结果"));
+        if (current.DeliveryCorrectionRevision != request.Revision || request.Revision == 8)
+            return Conflict(ApiResponse<object>.Fail("DELIVERY_CORRECTION_CONFLICT", "已收到其他纠正或达到本轮上限，请刷新任务"));
+
+        var correction = new InformationDeliveryCorrection(id.ToString("D"), request.Revision + 1, text, DateTime.UtcNow);
+        var revision = filters.Eq(item => item.DeliveryCorrectionRevision, request.Revision);
+        if (request.Revision == 0) revision |= filters.Exists(item => item.DeliveryCorrectionRevision, false);
+        var active = scope & revision & filters.Eq(item => item.DeploymentSlug, current.DeploymentSlug)
+            & filters.In(item => item.Status, new[] { RunStatuses.Queued, RunStatuses.Running })
+            & filters.Eq(item => item.DeliveryCorrectionsClosedAt, null)
+            & filters.Eq(item => item.CancelRequestedAt, null);
+        var update = Builders<DesignArtifactRun>.Update.Set(item => item.DeliveryCorrectionRevision, correction.Revision)
+            .Push(item => item.DeliveryCorrections, correction);
+        var resumesWorkspace = current.DeliveryWaitingSince != null;
+        if (current.DeliverySessionContainers)
+        {
+            var admission = HttpContext.RequestServices.GetRequiredService<TaskAdmissionService>();
+            var execution = await admission.AdmitAuthenticatedPaidBranchAsync(HttpContext, ct);
+            active &= filters.Eq(item => item.Status, current.Status)
+                & filters.Eq(item => item.DeliveryWaitingSince, current.DeliveryWaitingSince);
+            if (resumesWorkspace)
+            {
+                active &= filters.Eq(item => item.LeaseOwnerId, null) & filters.Ne(item => item.DeliveryCheckpoint, null);
+                update = update.Set(item => item.DeploymentSlug, DeploymentScope.Current)
+                    .Set(item => item.TaskPermitId, execution.PermitId)
+                    .Set(item => item.DeliveryWaitingSince, null)
+                    .Set(item => item.PhaseCode, DesignArtifactPhaseCodes.Queued)
+                    .Set(item => item.Phase, "作者裁定已保存，等待空闲工作区")
+                    .Set(item => item.UpdatedAt, DateTime.UtcNow);
+            }
+            else
+            {
+                update = update.Set(item => item.DeliveryNextPermitId, execution.PermitId);
+            }
+        }
+        var updated = await _db.DesignArtifactRuns.FindOneAndUpdateAsync(active, update,
+            new FindOneAndUpdateOptions<DesignArtifactRun> { ReturnDocument = ReturnDocument.After }, ct);
+        if (updated != null)
+        {
+            if (resumesWorkspace)
+            {
+                try { await _queue.EnqueueAsync(RunKinds.DesignArtifact, runId, CancellationToken.None); }
+                catch (Exception ex) { _logger?.LogWarning(ex, "已保存作者裁定，等待队列恢复 run={RunId}", runId); }
+            }
+            return Ok(ApiResponse<object>.Ok(ToDto(updated)));
+        }
+        var latest = await _db.DesignArtifactRuns.Find(scope).SingleOrDefaultAsync(ct);
+        if (latest?.DeliveryCorrections?.Any(item => item.Id == correction.Id && item.Text == text) == true)
+            return Ok(ApiResponse<object>.Ok(ToDto(latest)));
+        return Conflict(ApiResponse<object>.Fail("DELIVERY_CORRECTION_CONFLICT", "任务已变化，请刷新后重试"));
     }
 
     [HttpPost("runs/{runId}/cancel")]
@@ -1284,7 +1631,15 @@ public sealed partial class DesignArtifactsController : ControllerBase
                 {
                     var siteId = snapshot.ArtifactSiteId ?? snapshot.ProducedArtifactSiteId;
                     var revisionId = snapshot.ArtifactRevisionId ?? snapshot.ProducedArtifactRevisionId;
-                    if (!string.IsNullOrWhiteSpace(siteId))
+                    if (snapshot.DeliveryTemplateId != null && !string.IsNullOrWhiteSpace(snapshot.WorkspaceResultAssetKey)
+                        && snapshot.DeliveryCorrectionsClosedAt != null)
+                    {
+                        await WriteEventAsync(null, "done", JsonSerializer.Serialize(new
+                        {
+                            runId, deliveryDraft = true,
+                        }), ct);
+                    }
+                    else if (!string.IsNullOrWhiteSpace(siteId))
                     {
                         // destinationApplyError 必须跟着走：正常路径的 done 带着它，
                         // 前端据此提醒「页面留在了个人空间」。兜底这条漏掉它，
@@ -1349,6 +1704,18 @@ public sealed partial class DesignArtifactsController : ControllerBase
         run.ArtifactType,
         run.Operation,
         run.SourceSurface,
+        run.DeliveryTemplateId,
+        run.DeliveryTemplateVersion,
+        run.DeliveryCorrectionRevision,
+        run.DeliveryAppliedRevision,
+        run.DeliveryCorrectionsClosedAt,
+        run.DeliveryWaitingSince,
+        run.DeliveryRuntimeSessionId,
+        run.DeliveryCorrections,
+        run.DeliveryArchive,
+        run.DeliveryMediaFormats,
+        run.DeliveryMediaFiles,
+        deliveryResultHash = run.DeliveryTemplateId == null || run.Status != RunStatuses.Done ? null : run.WorkspaceResultSha256,
         run.Runtime,
         instruction = EmergenceHandoff.Visible(run.Instruction),
         // 实际执行的模型与平台：刷新或恢复未完成任务时，面板靠它显示「{模型} · {平台}」，
@@ -1399,8 +1766,9 @@ public sealed partial class DesignArtifactsController : ControllerBase
         run.FirstVisibleFeedbackAt,
         run.FirstPreviewAt,
         // 大页面不能跟着 1.5 秒一次的运行中轮询反复传输；只有终态失败恢复最后成果时才返回。
-        previewHtml = run.Status == RunStatuses.Error ? run.LatestPreviewHtml : null,
-        previewRevision = run.Status == RunStatuses.Error ? run.LatestPreviewRevision : null,
+        previewHtml = run.Status == RunStatuses.Error && run.DeliveryTemplateId == null ? run.LatestPreviewHtml : null,
+        // 作者页按版本回读受权限保护的文件，SSE 暂时断开也能发现已经保存的预览。
+        previewRevision = run.DeliveryTemplateId != null || run.Status == RunStatuses.Error ? run.LatestPreviewRevision : null,
         run.LastProgressAt,
         run.MaxStaticGapSeconds,
         run.StreamReconnectCount,
@@ -1503,6 +1871,12 @@ public sealed partial class DesignArtifactsController : ControllerBase
         BrandPackage = source.BrandPackage,
         DesignContextProvenance = source.DesignContextProvenance,
         UploadedSources = source.UploadedSources,
+        DeliveryTemplateId = source.DeliveryTemplateId,
+        DeliveryTemplateVersion = source.DeliveryTemplateVersion,
+        DeliveryOriginStoreId = source.DeliveryOriginStoreId,
+        DeliveryMediaFormats = source.DeliveryMediaFormats,
+        DeliveryCorrections = source.DeliveryCorrections,
+        DeliveryCorrectionRevision = source.DeliveryCorrectionRevision,
         ReferenceImages = source.ReferenceImages,
         Progress = 2,
         PhaseCode = DesignArtifactPhaseCodes.Queued,
@@ -1640,6 +2014,11 @@ public sealed class CreateDesignArtifactRunRequest
     public string? ModelOptionId { get; set; }
     public string? Instruction { get; set; }
     public string? Title { get; set; }
+    public string? DeliveryTemplateId { get; set; }
+    public string? DeliveryTemplateVersion { get; set; }
+    public string? DeliveryRequestId { get; set; }
+    public string? DeliveryOriginStoreId { get; set; }
+    public List<string>? DeliveryMediaFormats { get; set; }
 
     /// <summary>
     /// 目标团队空间。在请求这一刻冻结，由服务端建站时应用——不要再依赖浏览器的完成回调，
@@ -1672,6 +2051,8 @@ public sealed class CreateDesignArtifactRunRequest
     [JsonExtensionData]
     public Dictionary<string, JsonElement>? AdditionalProperties { get; set; }
 }
+
+public sealed record InformationDeliveryCorrectionRequest(string? Id, int Revision, string? Text);
 
 public sealed class DesignKnowledgeReferenceRequest
 {

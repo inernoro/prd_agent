@@ -59,6 +59,31 @@ public class AdminPermissionMiddlewareTests
         Assert.Equal(allowed ? 200 : 403, context.Response.StatusCode);
     }
 
+    [Theory]
+    [InlineData(false, "permissions", "document-store.write", true)]
+    [InlineData(false, "permissions", "web-pages.write", false)]
+    [InlineData(true, "scope", "document-store:write", true)]
+    [InlineData(true, "permissions", "document-store.write", false)]
+    public void AdditionalPermissionCannotInheritApiKeyOwnerPrivileges(bool apiKey, string claimType, string value, bool allowed)
+    {
+        var identity = new ClaimsIdentity(new[] { new Claim("permissions", AdminPermissionCatalog.Access), new Claim(claimType, value) }, "test");
+        if (apiKey) identity.AddClaim(new Claim("authType", "agent-apikey"));
+        var context = new DefaultHttpContext { User = new ClaimsPrincipal(identity) };
+        Assert.Equal(allowed, AdminPermissionMiddleware.HasVerifiedPermission(context, AdminPermissionCatalog.DocumentStoreWrite));
+    }
+
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public void ObjectAuthorizedRoutesCanSupplyVerifiedUserPermissionsWithoutMiddlewareClaims(bool apiKey, bool allowed)
+    {
+        var identity = new ClaimsIdentity("test");
+        if (apiKey) identity.AddClaim(new Claim("authType", "agent-apikey"));
+        var context = new DefaultHttpContext { User = new ClaimsPrincipal(identity) };
+        Assert.Equal(allowed, AdminPermissionMiddleware.HasVerifiedPermission(context, AdminPermissionCatalog.WebPagesWrite,
+            [AdminPermissionCatalog.Access, AdminPermissionCatalog.WebPagesWrite]));
+    }
+
     /// <summary>
     /// 放行清单与控制器路由是两份判据，漏一条不会红、只会让那条路在 run 票据校验前先 401
     /// （判据与接线纪律 形状 3）。这里反射控制器的真实路由逐条比对，让「新增端点忘了登记」当场判红。
@@ -99,6 +124,7 @@ public class AdminPermissionMiddlewareTests
     [InlineData("POST", "/api/design-artifacts/runtime/run-1/workspace/preview")]
     [InlineData("GET", "/api/design-artifacts/runtime/run-1/workspace/film-notes")]
     [InlineData("POST", "/api/design-artifacts/runtime/run-1/workspace/film-notes")]
+    [InlineData("POST", "/api/design-artifacts/runtime/run-1/workspace/corrections")]
     [InlineData("GET", "/api/design-artifacts/runtime/run-1/llm/v1/models")]
     [InlineData("POST", "/api/design-artifacts/runtime/run-1/llm/v1/chat/completions")]
     // OpenDesign 的 Codex 运行时是 wire_api = "responses"，漏掉这条等于每次真实模型调用先吃 401。
@@ -136,6 +162,8 @@ public class AdminPermissionMiddlewareTests
     [InlineData("GET", "/api/design-artifacts/runtime/run-1/workspace/input-extra", true)]
     [InlineData("GET", "/api/design-artifacts/runtime/run-1/workspace/input/debug", true)]
     [InlineData("POST", "/api/design-artifacts/runtime/run-1/workspace/input", true)]
+    [InlineData("GET", "/api/design-artifacts/runtime/run-1/workspace/corrections", true)]
+    [InlineData("POST", "/api/design-artifacts/runtime/run-1/workspace/corrections/extra", true)]
     [InlineData("GET", "/api/web-pages/public", true)]
     public async Task RequestsOutsideExactDesignRuntimeDataPlaneStillRequireAdminAuthentication(
         string method,

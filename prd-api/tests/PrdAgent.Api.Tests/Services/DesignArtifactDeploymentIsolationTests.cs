@@ -20,6 +20,7 @@ using PrdAgent.Api.Services;
 using PrdAgent.Core.Interfaces;
 using PrdAgent.Core.LlmGateway;
 using PrdAgent.Core.Models;
+using PrdAgent.Core.Security;
 using PrdAgent.Infrastructure.Database;
 using PrdAgent.Infrastructure.Services;
 using PrdAgent.Infrastructure.Services.AssetStorage;
@@ -902,6 +903,152 @@ public sealed class DesignArtifactDeploymentIsolationTests : IAsyncLifetime
         Assert.Equal(before, await Raw(run.Id));
     }
 
+    [DesignScopeMongoTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SavedDeliveryTurn_AdoptsOnlyExpiredSameBranchCheckpointWithoutMintingPermit(bool correctionsClosed)
+    {
+        var now = Now;
+        DesignArtifactRun Ready(string id, DateTime until) => new()
+        {
+            Id = id, UserId = "author", Status = RunStatuses.Running, LeaseOwnerId = "original-worker",
+            LeaseExpiresAt = until, DeliverySessionContainers = true, DeliveryTemplateId = "team-tutorial",
+            DeliveryRuntimeSessionId = "original-session", WorkspaceResultAssetKey = "committed-package",
+            WorkspaceResultSha256 = "package-sha", WorkspaceBaseRevision = "original-base", TaskPermitId = "original-permit",
+        };
+        var expired = Ready("expired-same-branch", now.AddMinutes(-2));
+        if (correctionsClosed)
+        {
+            expired.DeliveryCorrectionsClosedAt = now.AddMinutes(-3);
+            expired.DeliveryTurnRevision = expired.DeliveryAppliedRevision = expired.DeliveryCorrectionRevision = 1;
+        }
+        var live = Ready("live-same-branch", now.AddMinutes(1));
+        var sibling = Ready("expired-sibling", now.AddMinutes(-3));
+        await InsertAsync(expired, RetiredScope);
+        await InsertAsync(live, RetiredScope);
+        await InsertAsync(sibling, "project-a::branch-ab::revision::revision-b");
+        var liveBefore = await Raw(live.Id);
+        var siblingBefore = await Raw(sibling.Id);
+
+        await HostedSiteEditRunWorker.RecoverSavedDeliveryTurnsAsync(_db, _queue, now, default);
+        await HostedSiteEditRunWorker.RecoverSavedDeliveryTurnsAsync(_db, _queue, now, default);
+
+        var adopted = await Read(expired.Id);
+        Assert.Equal(CurrentScope, adopted.DeploymentSlug);
+        Assert.Equal(RunStatuses.Queued, adopted.Status);
+        Assert.Null(adopted.LeaseOwnerId);
+        Assert.Equal(expired.WorkspaceResultAssetKey, adopted.WorkspaceResultAssetKey);
+        Assert.Equal(expired.WorkspaceResultSha256, adopted.WorkspaceResultSha256);
+        Assert.Equal(expired.WorkspaceBaseRevision, adopted.WorkspaceBaseRevision);
+        Assert.Equal(expired.TaskPermitId, adopted.TaskPermitId);
+        Assert.Equal(expired.DeliveryRuntimeSessionId, adopted.DeliveryRuntimeSessionId);
+        Assert.Equal(expired.DeliveryCorrectionsClosedAt, adopted.DeliveryCorrectionsClosedAt);
+        Assert.Equal(expired.DeliveryAppliedRevision, adopted.DeliveryAppliedRevision);
+        Assert.Equal(expired.Id, await _queue.DequeueAsync(RunKinds.DesignArtifact, TimeSpan.Zero));
+        Assert.Null(await _queue.DequeueAsync(RunKinds.DesignArtifact, TimeSpan.Zero));
+        Assert.Equal(liveBefore, await Raw(live.Id));
+        Assert.Equal(siblingBefore, await Raw(sibling.Id));
+    }
+
+    [DesignScopeMongoFact]
+    public async Task FailedDeliveryWithACommittedPackage_RecoversExactlyOnceInTheSameBranch()
+    {
+        DesignArtifactRun Failed(string id) => new()
+        {
+            Id = id, UserId = "author", Status = RunStatuses.Error, Progress = 85,
+            CompletedAt = Now.AddMinutes(-2), Error = "CDS stop rejected", DeliverySessionContainers = true,
+            DeliveryTemplateId = "team-tutorial", DeliveryRuntimeSessionId = "original-session",
+            WorkspaceResultAssetKey = "committed-package", WorkspaceResultSha256 = "package-sha",
+            WorkspaceBaseRevision = "original-base", TaskPermitId = "original-permit", RuntimeModelCallCount = 42,
+        };
+        var original = Failed("saved-after-failed-stop");
+        var alreadyRetried = Failed("already-recovered-once");
+        alreadyRetried.DeliverySavedResultRecoveryAttemptedAt = Now.AddMinutes(-3);
+        var cancelled = Failed("cancelled-after-result");
+        cancelled.CancelRequestedAt = Now.AddMinutes(-3);
+        var cleanup = Failed("cleanup-in-progress");
+        cleanup.CleanupStartedAt = Now.AddSeconds(-15);
+        cleanup.CleanupLeaseOwnerId = "cleanup-worker";
+        var sibling = Failed("saved-in-sibling-branch");
+        foreach (var sameBranch in new[] { original, alreadyRetried, cancelled, cleanup })
+            await InsertAsync(sameBranch, RetiredScope);
+        await InsertAsync(sibling, "project-a::branch-ab::revision::revision-b");
+
+        await HostedSiteEditRunWorker.RecoverSavedDeliveryTurnsAsync(_db, _queue, Now, default);
+        await HostedSiteEditRunWorker.RecoverSavedDeliveryTurnsAsync(_db, _queue, Now, default);
+
+        var recovered = await Read(original.Id);
+        Assert.Equal(RunStatuses.Queued, recovered.Status);
+        Assert.Equal(CurrentScope, recovered.DeploymentSlug);
+        Assert.NotNull(recovered.DeliverySavedResultRecoveryAttemptedAt);
+        Assert.Null(recovered.CompletedAt);
+        Assert.Null(recovered.Error);
+        Assert.Equal(original.WorkspaceResultSha256, recovered.WorkspaceResultSha256);
+        Assert.Equal(original.TaskPermitId, recovered.TaskPermitId);
+        Assert.Equal(original.RuntimeModelCallCount, recovered.RuntimeModelCallCount);
+        Assert.Equal(original.Progress, recovered.Progress);
+        Assert.Equal(original.Id, await _queue.DequeueAsync(RunKinds.DesignArtifact, TimeSpan.Zero));
+        Assert.Null(await _queue.DequeueAsync(RunKinds.DesignArtifact, TimeSpan.Zero));
+        foreach (var untouched in new[] { alreadyRetried, cancelled, cleanup, sibling })
+            Assert.Equal(RunStatuses.Error, (await Read(untouched.Id)).Status);
+    }
+
+    [DesignScopeMongoFact]
+    public async Task OpenDesignOverview_ReadsOnlyOwnedBranchHistory_AndLinksOnlyCommittedDelivery()
+    {
+        var waiting = Run("owner-reserved", RunStatuses.Done);
+        waiting.Runtime = DesignArtifactRuntimes.OpenDesign;
+        waiting.DeliveryOriginStoreId = "author-started-here";
+        waiting.DeliveryArchive = new InformationDeliveryArchive { StoreId = "reserved-only" };
+        await InsertAsync(waiting, RetiredScope);
+
+        var committed = Run("owner-committed", RunStatuses.Done);
+        committed.Runtime = DesignArtifactRuntimes.OpenDesign;
+        committed.DeliveryArchive = new InformationDeliveryArchive { StoreId = "ready-store", ArtifactId = "artifact" };
+        await InsertAsync(committed, CurrentScope);
+
+        var otherBranch = Run("wrong-branch", RunStatuses.Done);
+        otherBranch.Runtime = DesignArtifactRuntimes.OpenDesign;
+        await InsertAsync(otherBranch, "project-a::branch-ab::revision::revision-a");
+        var otherOwner = Run("wrong-owner", RunStatuses.Done);
+        otherOwner.UserId = "another-user";
+        otherOwner.Runtime = DesignArtifactRuntimes.OpenDesign;
+        await InsertAsync(otherOwner, CurrentScope);
+
+        var controller = GenerationController();
+        var response = Assert.IsType<OkObjectResult>(await controller.ListOpenDesignRuns(waiting.Id, default));
+        var json = System.Text.Json.JsonSerializer.Serialize(response.Value);
+        Assert.Contains(waiting.Id, json);
+        Assert.Contains(committed.Id, json);
+        Assert.Contains("author-started-here", json);
+        Assert.Contains("ready-store", json);
+        Assert.DoesNotContain("reserved-only", json);
+        Assert.DoesNotContain(otherBranch.Id, json);
+        Assert.DoesNotContain(otherOwner.Id, json);
+        var foreignResponse = Assert.IsType<OkObjectResult>(await controller.ListOpenDesignRuns(otherOwner.Id, default));
+        Assert.DoesNotContain(otherOwner.Id, System.Text.Json.JsonSerializer.Serialize(foreignResponse.Value));
+    }
+
+    [DesignScopeMongoTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RunningDelivery_ExposesOnlyTheDraftVersionForRefreshFallback(bool informationDelivery)
+    {
+        var run = Run("live-preview", RunStatuses.Running);
+        run.DeliveryTemplateId = informationDelivery ? "team-tutorial" : null;
+        run.LatestPreviewRevision = 7;
+        run.LatestPreviewHtml = "<html>private draft content</html>";
+        await InsertAsync(run, CurrentScope);
+
+        var response = Assert.IsType<OkObjectResult>(await GenerationController().GetRun(run.Id));
+        var serialized = JsonSerializer.SerializeToElement(response.Value, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        var data = serialized.GetProperty("data");
+        Assert.Equal(JsonValueKind.Null, data.GetProperty("previewHtml").ValueKind);
+        var revision = data.GetProperty("previewRevision");
+        if (informationDelivery) Assert.Equal(7, revision.GetInt32());
+        else Assert.Equal(JsonValueKind.Null, revision.ValueKind);
+    }
+
     [DesignScopeMongoFact]
     public async Task LegacyHistory_RemainsReadableThroughAllPublicReads_ButCannotCancelOrAdvanceLifecycle()
     {
@@ -1022,6 +1169,70 @@ public sealed class DesignArtifactDeploymentIsolationTests : IAsyncLifetime
         Assert.All(runs, run => Assert.Equal(CurrentScope, run.DeploymentSlug));
         Assert.Empty(await _db.Database.GetCollection<DesignArtifactRun>("design_artifact_runs")
             .Find(FilterDefinition<DesignArtifactRun>.Empty).ToListAsync());
+    }
+
+    [DesignScopeMongoFact]
+    public async Task DeliveryRequeue_OnlyAdoptsUnclaimedSameBranchIntentAndPreservesPermit()
+    {
+        const string previous = "project-a::branch-a::revision::revision-old";
+        const string other = "project-a::branch-b::revision::revision-old";
+        foreach (var id in new [] { "resume", "waiting", "other", "claimed" })
+        {
+            var run = Run(id, RunStatuses.Queued);
+            run.DeliverySessionContainers = true;
+            run.DeliveryTemplateId = "team-tutorial";
+            run.TaskPermitId = "author-permit";
+            run.DeliveryCorrectionRevision = 1;
+            if (id == "waiting") run.DeliveryWaitingSince = Now;
+            if (id == "claimed") run.LeaseOwnerId = "still-active";
+            await InsertAsync(run, id == "other" ? other : previous);
+        }
+        await HostedSiteEditRunWorker.RecoverInterruptedRunsAsync(_db, _queue, _events, Now, default);
+        Assert.Equal("resume", await _queue.DequeueAsync(RunKinds.DesignArtifact, TimeSpan.Zero));
+        Assert.Null(await _queue.DequeueAsync(RunKinds.DesignArtifact, TimeSpan.Zero));
+        Assert.Equal(CurrentScope, (await Read("resume")).DeploymentSlug);
+        Assert.Equal("author-permit", (await Read("resume")).TaskPermitId);
+        Assert.Equal(previous, (await Read("waiting")).DeploymentSlug);
+        Assert.Equal(previous, (await Read("claimed")).DeploymentSlug);
+        Assert.Equal(other, (await Read("other")).DeploymentSlug);
+    }
+
+    [DesignScopeMongoFact]
+    public async Task DeliveryCorrection_RequiresWritePermissionEvenWithoutSessionContainers()
+    {
+        var run = Run("revoked", RunStatuses.Running);
+        run.DeliveryTemplateId = "team-tutorial";
+        run.DeliveryOriginStoreId = "private-store";
+        await InsertAsync(run, CurrentScope);
+        var response = await GenerationController().AddDeliveryCorrection(run.Id,
+            new(Guid.NewGuid().ToString("D"), 0, "由审核人逐包确认"), CancellationToken.None);
+        Assert.Equal(403, Assert.IsType<ObjectResult>(response).StatusCode);
+        Assert.Equal(0, (await Read(run.Id)).DeliveryCorrectionRevision);
+    }
+
+    [DesignScopeMongoFact]
+    public async Task DeliveryAdmission_ChecksPrivateWritableStoreBeforeAttachmentsOrModel()
+    {
+        var teams = new Mock<ITeamService>();
+        teams.Setup(t => t.GetMyTeamIdsAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync(new List<string>());
+        var knowledge = new DesignKnowledgeSnapshotResolver(_db, teams.Object, Mock.Of<IAdminPermissionService>());
+        var controller = WithUser(new DesignArtifactsController(
+            _db, _events, _queue, Mock.Of<IDesignArtifactProviderCatalog>(), knowledge, _gateway,
+            new DesignArtifactCancellationCoordinator(_db, Lifecycle()), new ConfigurationBuilder().Build(), Mock.Of<IHostedSiteService>()));
+        ((ClaimsIdentity)controller.User.Identity!).AddClaim(new("permissions", AdminPermissionCatalog.Super));
+        var store = new DocumentStore { Id = "published-store", OwnerId = "owner", IsPublic = true };
+        await _db.DocumentStores.InsertOneAsync(store);
+        var request = new CreateDesignArtifactRunRequest {
+            ArtifactType = DesignArtifactTypes.WebPage,
+            DeliveryTemplateId = "team-tutorial", DeliveryTemplateVersion = "1", DeliveryOriginStoreId = store.Id,
+            DeliveryRequestId = Guid.NewGuid().ToString("D"), AttachmentIds = ["unread"],
+        };
+        Assert.Contains("DELIVERY_PUBLIC_STORE", JsonSerializer.Serialize(Assert.IsType<ConflictObjectResult>(
+            await controller.CreateRun(request)).Value));
+        await _db.DocumentStores.UpdateOneAsync(s => s.Id == store.Id,
+            Builders<DocumentStore>.Update.Set(s => s.OwnerId, "another").Set(s => s.IsPublic, false));
+        Assert.IsType<NotFoundObjectResult>(await controller.CreateRun(request));
+        Assert.Empty(await _db.DesignArtifactRuns.Find(FilterDefinition<DesignArtifactRun>.Empty).ToListAsync());
     }
 
     private DesignArtifactLifecycleService Lifecycle() => new(_db, _events);
