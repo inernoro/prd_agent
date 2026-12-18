@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { Blob as NodeBlob } from 'node:buffer';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ok, fail } from '@/types/api';
 import { ApiDownloadError, apiDownload, apiRequest } from './apiClient';
 import { filmAddress, FilmDeliveryError, readDirectFilm, readHostedFilm, type FilmGrant } from './directFilm';
@@ -288,6 +289,9 @@ describe('影片只用短时 COS 地址分发', () => {
 });
 
 describe('在页面中直接下载已导出的 MP4', () => {
+  // Node 24 的 Response 使用全局 Blob，jsdom 的 Blob 切片缺少浏览器的 text()。
+  beforeEach(() => { vi.stubGlobal('Blob', NodeBlob); });
+
   const url = host + 'movie.mp4?q-signature=short';
   const movie = '0000ftyp' + 'a'.repeat(24);
   const mp4 = (body: string, length = body.length, status = 200) => new Response(body, {
