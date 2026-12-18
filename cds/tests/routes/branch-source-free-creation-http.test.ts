@@ -40,3 +40,21 @@ it('manual derived source extra cannot hide behind pure base defaults',async()=>
 it('webhook source keeps original one-fetch retry inside source branch claim',async()=>{seed('source');create.mockRejectedValueOnce(new Error('unknown branch')).mockResolvedValueOnce(undefined);expect((await webhook()).action).toBe('branch-created');expect(create).toHaveBeenCalledTimes(2);expect(commands.filter(c=>c.startsWith('git fetch origin'))).toHaveLength(1);});
 it('manual foreign capability remains denied before source-free publication',async()=>{seed('pure13');expect((await manual({},'foreign')).status).toBe(403);expect(create).not.toHaveBeenCalled();expect(commands).toEqual([]);expect(state.getAllBranches()).toEqual([]);});
 it('invalid default remains refused before pure-image branch publication',async()=>{seed('pure13');state.updateProject('p',{defaultDeployModes:{app0:'removed'}});expect((await manual({})).status).toBe(409);expect(create).not.toHaveBeenCalled();expect(commands).toEqual([]);expect(state.getAllBranches()).toEqual([]);});
+
+it('manual branch creation persists both the branch and inherited project defaults before success', async () => {
+  seed('pure13');
+  state.setDefaultEnv('p', { KEEP_EXISTING: 'default', INHERIT: 'enabled' });
+  state.setCustomEnvVar('KEEP_EXISTING', 'local', 'p');
+  state.save();
+  await state.flush();
+  const save = vi.spyOn(state, 'save');
+  const flush = vi.spyOn(state, 'flush');
+  expect((await manual({})).status).toBe(201);
+  const entry = state.findBranchByProjectAndName('p', 'feature')!;
+  expect(save).toHaveBeenCalledWith([{ kind: 'branches', id: entry.id }, { kind: 'projects', id: 'p' }]);
+  expect(save.mock.invocationCallOrder[0]).toBeLessThan(flush.mock.invocationCallOrder[0]);
+  const restored = new StateService(path.join(root, 'state.json'));
+  restored.load();
+  expect(restored.getBranch(entry.id)?.branch).toBe('feature');
+  expect(restored.getCustomEnvScope('p')).toMatchObject({ KEEP_EXISTING: 'local', INHERIT: 'enabled' });
+});

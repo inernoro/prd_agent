@@ -51,7 +51,7 @@ export function appendEnvironmentAudit(state: StateService, req: Request, scope:
       threadId: isMachine ? identity.threadId : undefined, turnId: isMachine ? identity.turnId : undefined, skillName: isMachine ? identity.skillName : undefined,
       skillVersion: isMachine ? identity.skillVersion : undefined, note, effect };
   });
-  state.appendEnvChangeLog(projectId, { op, keys, actor, source: 'api', facts });
+  return state.appendEnvChangeLog(projectId, { op, keys, actor, source: 'api', facts });
 }
 
 export function environmentAuditFacts(state: StateService, projectId: string, branchId?: string, includeArchive = false,
