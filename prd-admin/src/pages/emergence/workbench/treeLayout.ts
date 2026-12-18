@@ -65,11 +65,30 @@ export function openingView(boxes: Map<string, Box>, size: (id: string) => numbe
 }
 
 type Frame = { l: number; t: number; r: number; b: number };
+type ViewRoom = { width: number; height: number; below: number; over: Frame[] };
+
+/** 只跟随这轮新长出的整排卡。优先平移，挤不下才缩到可读下限，手动缩得更小的保持原样。 */
+export function revealResults(view: Viewport, cards: (Box & { height: number })[], room: ViewRoom): Viewport {
+  if (!cards.length || !room.width || !room.height) return view;
+  const row = {
+    l: Math.min(...cards.map(c => c.x)) - 10, r: Math.max(...cards.map(c => c.x + c.w)) + 10,
+    t: Math.min(...cards.map(c => c.y)) - 44, b: Math.max(...cards.map(c => c.y + c.height)) + 10,
+  };
+  // 顶部的按钮、小地图与底部停靠条都不随画布缩放。
+  const top = Math.max(14, ...room.over.map(o => o.b + 8)), bottom = room.height - Math.max(14, room.below);
+  const fit = Math.min((room.width - 28) / (row.r - row.l), (bottom - top) / (row.b - row.t));
+  const zoom = Math.min(view.zoom, Math.max(READABLE / BODY, fit));
+  // 放不下整排时从第一张开始读，避免把左右两张各切掉一半。
+  const x = Math.min(14 - row.l * zoom, Math.max(view.x, room.width - 14 - row.r * zoom));
+  const y = Math.min(top - row.t * zoom, Math.max(view.y, bottom - row.b * zoom));
+  return zoom === view.zoom && x === view.x && y === view.y ? view : { x, y, zoom };
+}
+
 /**
  * 选中哪条、键盘走到哪条，镜头就把它整个露出来：连外圈和伸出去的行星在内，离画布的边都有空，也不压在左上的说明、右上的小地图和底部的操作条下面。
  * 只挪够用的那一点，不改缩放。比画布还大的，先保证左上看得见。
  */
-export function reveal(view: Viewport, card: Frame, room: { width: number; height: number; /** 底部留给停靠的操作条 */ below: number; /** 浮在上面的东西 */ over: Frame[] }): Viewport {
+export function reveal(view: Viewport, card: Frame, room: ViewRoom): Viewport {
   const pad = 14, z = view.zoom, at = (dx: number, dy: number): Frame => ({ l: card.l * z + view.x + dx, t: card.t * z + view.y + dy, r: card.r * z + view.x + dx, b: card.b * z + view.y + dy });
   const fit = (lo: number, hi: number, min: number, max: number) => lo < min || hi - lo > max - min ? min - lo : hi > max ? max - hi : 0;
   const now = at(0, 0), max = { r: room.width - pad, b: room.height - Math.max(pad, room.below) };

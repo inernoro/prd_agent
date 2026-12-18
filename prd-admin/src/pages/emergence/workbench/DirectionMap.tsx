@@ -7,7 +7,7 @@ import { MapSpinner } from '@/components/ui/VideoLoader';
 import type { EmergenceDrive, EmergenceLensKind, EmergenceRef, EmergenceRun, EmergenceWork } from '@/services/contracts/emergence';
 import { kindLabel, kindOf, PROBE_KINDS } from './probeKinds';
 import ContextMenu from '@/components/ui/ContextMenu';
-import { clip, cracksOf, DRIVE_REGISTRY, foundOf, goalRefs, growingAt, isMain, kidsOf, nearestParent, openPairs, ORIGIN, parentsOf, ROLE_REGISTRY, STANCE_REGISTRY, toneVar, triedOf, WORK_LABEL, type Direction, type Session } from './model';
+import { clip, cracksOf, DRIVE_REGISTRY, foundOf, goalRefs, growingAt, kidsOf, nearestParent, openPairs, ORIGIN, parentsOf, ROLE_REGISTRY, STANCE_REGISTRY, toneVar, triedOf, WORK_LABEL, type Direction, type Session } from './model';
 import { isStill, useStill } from './hero/motion';
 import { ArmedHint } from './LensRail';
 import { growingRun, probingRun, runningOf, useSession, useWorkbench } from './store';
@@ -16,7 +16,7 @@ import { NodeBar } from './NodeBar';
 import { Cracks, DreamFace } from './FlatArt';
 import { DreamAsk } from './DreamAsk';
 import { DirectionFace, planetOf, Sun } from './Stars';
-import { LANE, latestOpen, layoutTree, openingView, pathTo, reveal, shelfOf, wholeView, type Box } from './treeLayout';
+import { inBand, LANE, latestOpen, layoutTree, openingView, pathTo, reveal, revealResults, shelfOf, wholeView, type Box } from './treeLayout';
 
 /**
  * 整棵树都在这里：原点、方向、往下拆的、组合、设想，还有每个方向做成的作品。
@@ -394,7 +394,8 @@ function MapInner({ session, narrow = false, capture }: MapProps) {
   /* 展开哪一支：点到哪条就是哪条，正在往下想的那条先展开，都没有就停在最近拆出来的那一层。关掉右侧也不收起 */
   const [chosen, setChosen] = useState(() => latestOpen(session));
   const exploring = growing?.kind === 'explore' ? growing.nodeId : undefined;
-  useEffect(() => { if (selected && session.directions.some(d => d.id === selected)) setChosen(selected); }, [selected, session.directions]);
+  // 刷新生成结果时，右侧可能还在读上一级，不能让它收起刚展开的分支。
+  useEffect(() => { if (selected && selected !== ORIGIN) setChosen(selected); }, [selected]);
   useEffect(() => { if (exploring) setChosen(exploring); }, [exploring]);
   const open = capture ? capture.branch : exploring ?? chosen;
   /* 每一层都是完整的卡，放不下就按原大看一部分，往下拖 */
@@ -453,8 +454,8 @@ function MapInner({ session, narrow = false, capture }: MapProps) {
     if (dragged.length) setMoved(old => { const next = new Map(old); for (const c of dragged) if (c.type === 'position' && c.position) next.set(c.id, c.position); return next; });
   }, []);
 
-  /* 只在换了一棵树、开始或结束生成、右侧开合时重新取景；生成过程中镜头不动 */
-  const scene = `${session.id}|${narrow}|${growing ? `${growing.id}` : session.directions.length}|${session.directions.filter(isMain).length}|${session.works.length}|${sizes.size > 0}`;
+  /* 只在开场、首排或作品变化时重新取景。深层方向升为主方向时仍留在原来的那一排。 */
+  const scene = `${growing && !exploring ? growing.id : ''}|${directions.filter(inBand).length}|${works.length}|${sizes.size > 0}`;
   const store = useStoreApi();
   /* 卡刚露出来时 React Flow 先量好、记下连接点，我们的尺寸要等下一次更新才跟上。这期间滑动动画每帧都在重建卡片，
      它若收到一张不带尺寸的卡，会当成没量过、把刚记下的连接点丢掉；卡的大小之后不再变，它也不会再量，连向这张卡的线就一直不画。
@@ -468,16 +469,16 @@ function MapInner({ session, narrow = false, capture }: MapProps) {
   /* 关掉右侧以后，镜头还留在刚才看的那一条附近 */
   const seen = useRef(selected); if (selected) seen.current = selected;
   const focus = growing && session.directions.some(d => d.id === growing.nodeId) ? growing.nodeId : ghost?.id ?? selected ?? seen.current;
-  const latest = useRef({ target, sizes, focus, dense, picked: selected });
-  latest.current = { target, sizes, focus, dense, picked: selected };
+  const latest = useRef({ target, sizes, focus, dense, picked: selected, directions });
+  latest.current = { target, sizes, focus, dense, picked: selected, directions };
   const held = useRef(moved); held.current = moved;
-  /* 这张卡整个露出来的镜头。外圈最宽的是论点拖在上面的时候，按那时候留 */
-  /** 一块地方整个露出来：离画布的边有空，不压在浮着的东西下面 */
-  const bare = useCallback((view: Viewport, card: { l: number; t: number; r: number; b: number }) => {
+  /* 卡片与新生成的整排共用实际可见范围。 */
+  const viewRoom = useCallback(() => {
     const { width, height } = store.getState(), map = document.querySelector('[data-testid=direction-map]')!.getBoundingClientRect();
     const over = [...document.querySelectorAll('.emw-mapbar > button, .emw-mini, .emw-zoom')].map(el => el.getBoundingClientRect()).filter(r => r.width > 0).map(r => ({ l: r.left - map.left, t: r.top - map.top, r: r.right - map.left, b: r.bottom - map.top }));
-    return reveal(view, card, { width, height, below: latest.current.dense ? 92 : 14, over });
+    return { width, height, below: latest.current.dense ? 92 : 14, over };
   }, [store]);
+  const bare = useCallback((view: Viewport, card: { l: number; t: number; r: number; b: number }) => reveal(view, card, viewRoom()), [viewRoom]);
   const shown = useCallback((view: Viewport, id?: string): Viewport => {
     const { width, nodeLookup } = store.getState(), now = latest.current, node = id ? nodeLookup.get(id) : undefined, box = id ? now.target.get(id) : undefined;
     if (!id || !box || !width) return view;
@@ -488,11 +489,39 @@ function MapInner({ session, narrow = false, capture }: MapProps) {
   /* 点开一张，先把它自己整个露出来；连下一层一起也放得下、它自己还露全，镜头就带上下一层。键盘走过去只露出那一张 */
   const show = useCallback((id: string, down = true) => {
     const view = flow.getViewport(), now = latest.current, at = now.target.get(id), height = (k: string) => now.sizes.get(k)?.height ?? 300;
-    const row = !down || !at ? [] : kidsOf(session, id).filter(k => now.target.has(k.id)).map(k => ({ id: k.id, ...now.target.get(k.id)! }));
+    const row = !down || !at ? [] : kidsOf(now, id).filter(k => now.target.has(k.id)).map(k => ({ id: k.id, ...now.target.get(k.id)! }));
     const card = shown(view, id), both = row.length ? bare(card, { l: Math.min(at!.x, ...row.map(b => b.x)) - 10, t: at!.y - 44, r: Math.max(at!.x + at!.w, ...row.map(b => b.x + b.w)) + 10, b: Math.max(...row.map(b => b.y + height(b.id))) + 10 }) : card;
     const next = shown(both, id) === both ? both : card;
     if (next !== view) void flow.setViewport(next, { duration: isStill() ? 0 : 260 });
-  }, [flow, shown, bare, session]);
+  }, [flow, shown, bare]);
+
+  // 只跟随正在生成的这一轮。旧画布、同一方向上次的回答和缩略图都不跟随。
+  const follow = useRef<{ id: string; parent: string; selected?: string; previewed: boolean }>();
+  const exploreId = exploring ? growing?.id : undefined;
+  useEffect(() => {
+    if (capture || !exploring || !exploreId) return;
+    follow.current = { id: exploreId, parent: exploring, selected: latest.current.picked, previewed: false };
+  }, [exploreId, exploring, capture]);
+  useEffect(() => {
+    const batch = follow.current;
+    if (!batch || capture) return;
+    if (batch.selected !== selected) { follow.current = undefined; return; }
+    // 开始时露出正在写的卡，结束时按实际尺寸一次摆好整排。逐字更新不追着挪。
+    if (exploring && batch.previewed) return;
+    const row = kidsOf({ directions }, batch.parent, batch.id);
+    if (exploring && ghost) row.push(ghost);
+    if (!row.length) { if (!exploring) follow.current = undefined; return; }
+    if (!width || !height || row.some(d => !target.has(d.id) || !sizes.get(d.id)?.height)) return;
+    const handle = requestAnimationFrame(() => {
+      if (follow.current !== batch) return;
+      const cards = row.map(({ id }) => ({ ...target.get(id)!, ...held.current.get(id), height: sizes.get(id)!.height }));
+      const view = flow.getViewport(), next = revealResults(view, cards, viewRoom());
+      if (exploring) batch.previewed = true;
+      else follow.current = undefined;
+      if (next !== view) void flow.setViewport(next, { duration: isStill() ? 0 : 320, interpolate: 'linear' });
+    });
+    return () => cancelAnimationFrame(handle);
+  }, [exploring, capture, selected, directions, ghost, width, height, target, sizes, flow, viewRoom]);
   /* 按最终位置取景，不按滑到一半的位置。点「整理」就是要看整棵 */
   const frame = useCallback((all = false) => {
     const { width, height } = store.getState(), now = latest.current;
@@ -502,7 +531,7 @@ function MapInner({ session, narrow = false, capture }: MapProps) {
   }, [flow, store, shown]);
   useEffect(() => {
     if (capture) return;
-    const timer = window.setTimeout(() => frame(), 120);
+    const timer = window.setTimeout(() => { if (!follow.current) frame(); }, 120);
     return () => window.clearTimeout(timer);
   }, [scene, frame, capture]);
   /* 手上拿着论点就追问它，没拿就打开它。点和键盘一样 */
@@ -510,26 +539,26 @@ function MapInner({ session, narrow = false, capture }: MapProps) {
     if (type !== 'emergence' && type !== 'origin') return;
     if (armed) void probe(id, armed); else if (type === 'emergence') patch({ selected: id });
   };
-  /* 换一条看，或者窗口变了：不重新取景，只挪够它露全的那一点。右侧刚打开的那一下由上面重新取景，它也会露全 */
-  const was = useRef(narrow);
+  /* 换一条看或者右侧开合时，只平移露出选中卡。流式刷新不能把镜头抢回父卡。 */
   useEffect(() => {
-    const same = was.current === narrow; was.current = narrow;
-    if (!same || !selected) return;
-    const timer = window.setTimeout(() => show(selected), 60);
+    if (capture || !selected) return;
+    const timer = window.setTimeout(() => { if (!follow.current) show(selected); }, 60);
     return () => window.clearTimeout(timer);
-  }, [selected, narrow, width, height, show]);
+  }, [selected, narrow, width, height, show, capture]);
   /* 键盘走到没露全的卡上也一样。浏览器自己滚的那一下会被画布弹回去 */
   const seek = (event: ReactFocusEvent<HTMLElement>) => {
     const el = event.target as HTMLElement, pane = event.currentTarget, id = el.closest<HTMLElement>('.react-flow__node')?.dataset.id;
     if (id && el.matches(':focus-visible')) requestAnimationFrame(() => { pane.scrollTo(0, 0); show(id, false); });
   };
-  const tidy = () => { setMoved(new Map()); frame(true); };
+  const stopFollowing = () => { follow.current = undefined; };
+  const tidy = () => { stopFollowing(); setMoved(new Map()); frame(true); };
   /* 从顶栏或袋子跳到一张卡：选中它，镜头带过去 */
   const jump = (id: string) => { setChosen(id); patch({ selected: id }); window.setTimeout(() => show(id), 80); };
 
   return (
     <>
       <ReactFlow data-armed={armed ? '' : undefined} nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} onNodesChange={onNodesChange} nodeDragThreshold={5}
+        onMoveStart={event => { if (event) stopFollowing(); }} onNodeDragStart={stopFollowing}
         onNodeClick={(_, node) => take(node.id, node.type)} onFocus={seek} autoPanOnNodeFocus={false}
         onKeyDown={event => { const el = event.target as HTMLElement; if (event.key !== 'Enter' || !el.classList.contains('react-flow__node') || !el.dataset.id) return; const node = nodes.find(n => n.id === el.dataset.id); if (node?.type === 'origin' && !armed) patch({ selected: ORIGIN }); else take(el.dataset.id, node?.type); }}
         onPaneClick={() => patch({ selected: undefined })}

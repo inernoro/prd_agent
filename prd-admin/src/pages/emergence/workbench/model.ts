@@ -30,6 +30,8 @@ export const ROLE_REGISTRY: Record<EmergenceRole, { label: string; hint: string 
 };
 export type Direction = {
   id: string;
+  /** 同一方向可以多次追问，按生成批次区分各轮回答。 */
+  runId?: string;
   /** 'origin'、另一条方向的编号，或者 'mix'（由几条合起来的） */
   parentId: string;
   /** combo：两个方向接起来的新东西；dream：先不管做不做得到的设想。两种都挂在 parents 上 */
@@ -104,7 +106,7 @@ export function toSession(detail: EmergenceDetail): Session {
 function toDirection(n: EmergenceNode, byId: Map<string, EmergenceNode>, nextFace: () => number, inherited: InheritedNote[]): Direction {
   const parents = [...new Set([...n.parentIds, ...(n.parentId ? [n.parentId] : [])])].filter((id) => byId.has(id) && id !== n.id);
   const base = {
-    id: n.id, title: n.title, description: n.description, refs: n.refs ?? [],
+    id: n.id, runId: n.runId, title: n.title, description: n.description, refs: n.refs ?? [],
     task: n.task || n.techPlan || n.description, audience: n.audience ?? '',
     unknown: n.unknown || [...n.bridgeAssumptions, ...n.missingCapabilities].join('；'),
     ...(n.refs?.length ? {} : { grounding: n.groundingContent }),
@@ -126,7 +128,8 @@ function loops(id: string, byId: Map<string, EmergenceNode>) {
 
 // ── 在树上找 ──
 export const rootsOf = (s: Pick<Tree, 'directions'>) => s.directions.filter((d) => d.parentId === ORIGIN);
-export const kidsOf = (s: Pick<Tree, 'directions'>, id: string) => s.directions.filter((d) => d.parentId === id);
+export const kidsOf = (s: Pick<Tree, 'directions'>, id: string, runId?: string) =>
+  s.directions.filter(d => d.parentId === id && (!runId || d.runId === runId));
 export const parentsOf = (s: Pick<Tree, 'directions'>, d: Direction) =>
   (d.parents ?? []).map((id) => s.directions.find((x) => x.id === id)).filter((x): x is Direction => Boolean(x));
 /** 组合、设想只连一条线：在画布上、横向离它最近的那一条上级。都不在画布上就不连 */
