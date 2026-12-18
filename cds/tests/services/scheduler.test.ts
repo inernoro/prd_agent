@@ -141,6 +141,40 @@ describe('SchedulerService', () => {
       expect(cooled).toEqual(['idle-old']);
     });
 
+    it('rotates failed idle previews under memory pressure without stopping two per tick', async () => {
+      const idle = (id: string, age: number) => stateService.addBranch(makeBranch(id, 'running', {
+        lastAccessedAt: new Date(clock.now() - age).toISOString(),
+      }));
+      idle('oldest', 4_000_000);
+      idle('second', 3_000_000);
+      idle('third', 2_000_000);
+      idle('just-active', 100);
+      idle('became-active', 2_500_000);
+      const memory: PreviewMemoryCapacity = { scope: 'host', totalMB: 100, limitMB: 85, usedMB: 92 };
+      scheduler.setMemoryCapacityProvider(async () => memory);
+      scheduler.setCoolFn(async id => {
+        cooled.push(id);
+        if (id !== 'third') throw new Error('cooling failed');
+      });
+      await expect(scheduler.tick()).rejects.toThrow('cooling failed');
+      expect(cooled).toEqual(['oldest']);
+      scheduler.touch('became-active');
+      await expect(scheduler.tick()).rejects.toThrow('cooling failed');
+      expect(cooled).toEqual(['oldest', 'second']);
+      await scheduler.tick();
+      expect(cooled).toEqual(['oldest', 'second', 'third']);
+      expect(stateService.getBranch('oldest')?.heatState).toBe('hot');
+      expect(stateService.getBranch('third')?.heatState).toBe('cold');
+      await expect(scheduler.tick()).rejects.toThrow('cooling failed');
+      expect(cooled.at(-1)).toBe('oldest');
+      memory.usedMB = 75;
+      await scheduler.tick();
+      expect(cooled).toHaveLength(4);
+      memory.usedMB = 92;
+      await expect(scheduler.tick()).rejects.toThrow('cooling failed');
+      expect(cooled.at(-1)).toBe('oldest');
+    });
+
     it('releases confirmed idle memory for a queued deployment before physical usage reaches the ceiling', async () => {
       stateService.addBranch(makeBranch('idle', 'running', { lastAccessedAt: new Date(clock.now() - 2_000_000).toISOString() }));
       stateService.addBranch(makeBranch('recent', 'running', { lastAccessedAt: new Date(clock.now()).toISOString() }));
