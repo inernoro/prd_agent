@@ -77,3 +77,48 @@ test('有人交接过控制权时以控制权为准，没有时照旧看反馈�
   assert.equal(check({ state: 'waiting', mine: false, needsAttention: true, text: '等太久' }), 'human');
   assert.equal(check({ state: 'stalled', mine: false, needsAttention: true, text: '可能停了' }), 'human');
 });
+
+test('部署已变且未指派，旧留言不能指挥任一方开轮或复验', () => {
+  const deployment = { status: 'changed', target: 'installed', version: 4, commit: 'b'.repeat(40), runId: 'RUN-old' };
+  for (const side of ['impl', 'design']) {
+    const feedback = thread(say(impl, '2026-12-01T09:00:00Z', '旧轮已交回\n下一手：设计方'));
+    const result = decide({ feedback, side, now: t0, control: { state: 'idle' },
+      continuation: { action: 'unassigned', targetVersion: 4, deployment, next: '实现智能体尚未指派，建议仅重查变化项' } });
+    assert.equal(result.action, 'wait');
+    assert.equal(result.deployment.commit, deployment.commit);
+    assert.match(result.reason, /尚未指派.*仅重查变化项/);
+    assert.equal(result.controlId, undefined);
+  }
+});
+
+test('换版只改变交接提示，具名指派、关闭、已有认领和明确的人工决定优先', () => {
+  const feedback = thread(say(impl, '2026-12-01T09:00:00Z', '请查看\n下一手：实现方'));
+  const control = { state: 'waiting', mine: false, text: '等设计方收到', control: { id: 'CTL-v', holder: design, feedbackId: feedback.id } };
+  const continuation = { action: 'wait', actor: impl, controlId: 'CTL-v', feedbackId: feedback.id, targetVersion: 4,
+    deployment: { status: 'changed', version: 4 }, next: '设计智能体先接收，再交实现智能体' };
+  const check = change => decide({ feedback, side: 'impl', now: t0, control, continuation, ...change });
+  assert.equal(check().action, 'wait');
+  assert.equal(check().controlId, 'CTL-v');
+  assert.equal(check().next, continuation.next);
+  const idle = { control: { state: 'idle' }, continuation: { ...continuation, action: 'unassigned', controlId: undefined } };
+  assert.equal(check({ ...idle, feedback: { ...feedback, status: 'closed' } }).action, 'stop');
+  assert.equal(check({ ...idle, feedback: thread(say(impl, '2026-12-01T09:00:00Z', '下一手：人（选择方向）')) }).action, 'human');
+  assert.equal(check({ ...idle, state: { claim: { at: new Date(t0).toISOString(), expectMs: 60000 } } }).action, 'busy');
+  assert.equal(check({ ...idle, continuation: { ...idle.continuation, deployment: { status: 'unverified' }, next: '部署尚无法核实' } }).action, 'wait');
+  assert.equal(check({ ...idle, continuation: { ...idle.continuation, deployment: { status: 'verified' } } }).action, 'act');
+});
+
+test('即使底层显示本人，身份、角色、控制编号或线程不一致也不能启动', () => {
+  const feedback = thread(say(design, '2026-12-01T09:00:00Z', '下一手：实现方'));
+  const control = { state: 'waiting', mine: true, control: { id: 'CTL-v', holder: impl, feedbackId: feedback.id } };
+  const continuation = { action: 'receive', controlId: 'CTL-v', feedbackId: feedback.id, targetVersion: 4, actor: impl };
+  const check = override => decide({ feedback, side: 'impl', control, continuation: { ...continuation, ...override } });
+  assert.equal(check({}).action, 'act');
+  for (const row of [undefined, { ...feedback, id: 'FDB-other' }, { ...feedback, status: 'closed' }]) {
+    assert.equal(decide({ feedback: row, side: 'impl', control, continuation }).action, 'wait');
+  }
+  for (const wrong of [{ actor: design }, { actor: { ...impl, id: 'other' } }, { action: 'check-role' },
+    { controlId: 'CTL-x' }, { feedbackId: 'FDB-x' }]) {
+    assert.equal(check(wrong).action, 'wait');
+  }
+});
