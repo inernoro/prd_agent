@@ -659,7 +659,6 @@ export const api = {
     },
     automation: {
       console: () => '/api/defect-agent/agent/automation-console',
-      ensureAuthorization: () => '/api/defect-agent/agent/authorization/ensure',
       runs: () => '/api/defect-agent/agent/runs',
       next: () => '/api/defect-agent/agent/next',
     },

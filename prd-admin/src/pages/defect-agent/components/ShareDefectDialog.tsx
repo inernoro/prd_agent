@@ -3,10 +3,12 @@ import { useState } from 'react';
 import { Dialog } from '@/components/ui/Dialog';
 import { Button } from '@/components/design/Button';
 import { Copy, Check, Link2, KeyRound } from 'lucide-react';
-import { createAgentApiKey, createDefectShare } from '@/services';
+import { createDefectShare } from '@/services';
 import { useDefectStore } from '@/stores/defectStore';
 import { toast } from '@/lib/toast';
-import type { DefectAgentLaunch } from '@/services/contracts/defectAgent';
+import { useNavigate } from 'react-router-dom';
+import { MAP_CONSOLE, defectShareTask, mapTaskPrompt } from '@/lib/agentAccessPrompts';
+import { copyToClipboard } from '@/pages/mcp-console/clipboard';
 
 interface ShareDefectDialogProps {
   open: boolean;
@@ -29,29 +31,10 @@ export function ShareDefectDialog({ open, onClose, defectId, defectIds }: ShareD
 
   // Step 2: result
   const [shareUrl, setShareUrl] = useState('');
-  const [agentLaunch, setAgentLaunch] = useState<DefectAgentLaunch | null>(null);
+  const navigate = useNavigate();
   const [copied, setCopied] = useState(false);
-  const [tempApiKey, setTempApiKey] = useState('');
-  const [tempKeyExpiresAt, setTempKeyExpiresAt] = useState<string | null>(null);
-  const [creatingKey, setCreatingKey] = useState(false);
 
-  const createTempKeyForUrl = async (url: string) => {
-    const res = await createAgentApiKey({
-      name: `缺陷修复临时密钥 ${new Date().toLocaleString('zh-CN')}`,
-      description: `缺陷分享临时访问：${url}`,
-      scopes: ['defect-agent:share'],
-      ttlDays: 1,
-    });
-    if (!res.success || !res.data?.apiKey) {
-      throw new Error(res.error?.message || '创建临时密钥失败');
-    }
-    return {
-      key: res.data.apiKey,
-      expiresAt: res.data.item.expiresAt ?? null,
-    };
-  };
-
-  const handleGenerate = async (withTempKey = false) => {
+  const handleGenerate = async () => {
     const ids =
       scope === 'single' && defectId ? [defectId] :
       scope === 'selected' && defectIds ? defectIds :
@@ -63,7 +46,6 @@ export function ShareDefectDialog({ open, onClose, defectId, defectIds }: ShareD
     }
 
     setLoading(true);
-    setCreatingKey(withTempKey);
     try {
       const res = await createDefectShare({
         shareScope: scope,
@@ -73,20 +55,7 @@ export function ShareDefectDialog({ open, onClose, defectId, defectIds }: ShareD
       });
       if (res.success && res.data) {
         const fullUrl = `${window.location.origin}${res.data.shareUrl}`;
-        const launch = res.data.agentLaunch ?? null;
         setShareUrl(fullUrl);
-        setAgentLaunch(launch);
-        if (withTempKey) {
-          const created = await createTempKeyForUrl(fullUrl);
-          setTempApiKey(created.key);
-          setTempKeyExpiresAt(created.expiresAt);
-          navigator.clipboard.writeText(buildAgentPrompt(fullUrl, created.key, created.expiresAt, launch)).catch(() => {});
-          toast.success('分享链接和临时密钥已创建');
-        } else {
-          navigator.clipboard.writeText(buildAgentPrompt(fullUrl, undefined, undefined, launch)).catch(() => {});
-        }
-        setCopied(true);
-        setTimeout(() => setCopied(false), 2000);
       } else {
         toast.error(res.error?.message || '创建分享失败');
       }
@@ -94,44 +63,22 @@ export function ShareDefectDialog({ open, onClose, defectId, defectIds }: ShareD
       toast.error(error instanceof Error ? error.message : '创建分享失败');
     } finally {
       setLoading(false);
-      setCreatingKey(false);
     }
   };
 
-  const handleCopy = () => {
-    const prompt = buildAgentPrompt(shareUrl, tempApiKey || undefined, tempKeyExpiresAt, agentLaunch);
-    navigator.clipboard.writeText(prompt).catch(() => {});
+  const handleCopy = async () => {
+    if (!await copyToClipboard(mapTaskPrompt(defectShareTask(shareUrl)))) {
+      toast.error('复制失败，请重试');
+      return;
+    }
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };
 
-  const handleCreateTempKey = async () => {
-    if (!shareUrl || creatingKey) return;
-    setCreatingKey(true);
-    try {
-      const created = await createTempKeyForUrl(shareUrl);
-      const nextKey = created.key;
-      const expiresAt = created.expiresAt;
-      setTempApiKey(nextKey);
-      setTempKeyExpiresAt(expiresAt);
-      navigator.clipboard.writeText(buildAgentPrompt(shareUrl, nextKey, expiresAt, agentLaunch)).catch(() => {});
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-      toast.success('临时密钥已创建');
-    } catch {
-      toast.error('创建临时密钥失败');
-    } finally {
-      setCreatingKey(false);
-    }
-  };
 
   const handleClose = () => {
     setShareUrl('');
-    setAgentLaunch(null);
     setCopied(false);
-    setTempApiKey('');
-    setTempKeyExpiresAt(null);
-    setCreatingKey(false);
     setLoading(false);
     onClose();
   };
@@ -200,15 +147,11 @@ export function ShareDefectDialog({ open, onClose, defectId, defectIds }: ShareD
               </div>
             </div>
 
-            <Button variant="primary" size="md" onClick={() => handleGenerate(false)} disabled={loading} className="w-full">
+            <Button variant="primary" size="md" onClick={() => handleGenerate()} disabled={loading} className="w-full">
               <Link2 size={14} />
               {loading ? '生成中...' : '生成分享链接'}
             </Button>
 
-            <Button variant="secondary" size="md" onClick={() => handleGenerate(true)} disabled={loading} className="w-full">
-              <KeyRound size={14} />
-              {creatingKey ? '创建中...' : '生成分享链接并创建 1 天临时密钥'}
-            </Button>
           </div>
         ) : (
           <div className="space-y-3 mt-2">
@@ -217,7 +160,7 @@ export function ShareDefectDialog({ open, onClose, defectId, defectIds }: ShareD
               style={{ background: 'rgba(120, 220, 180, 0.1)', border: '1px solid rgba(120, 220, 180, 0.25)' }}
             >
               <Check size={16} style={{ color: 'var(--accent-fg-success)' }} />
-              <span className="text-sm" style={{ color: 'var(--accent-fg-success)' }}>链接已生成并复制到剪贴板</span>
+              <span className="text-sm" style={{ color: 'var(--accent-fg-success)' }}>分享链接已生成</span>
             </div>
 
             <div className="flex items-center gap-2">
@@ -228,38 +171,17 @@ export function ShareDefectDialog({ open, onClose, defectId, defectIds }: ShareD
                 style={{ color: 'var(--text-primary)' }}
               />
               <Button variant="secondary" size="sm" onClick={handleCopy}>
-                {copied ? <Check size={14} /> : <Copy size={14} />}
+                {copied ? <Check size={14} /> : <Copy size={14} />}复制 MAP 任务
               </Button>
             </div>
 
-            <div className="rounded-lg p-3 text-xs bg-token-nested border border-token-subtle" style={{ color: 'var(--text-muted)' }}>
-              <div>域名：{agentLaunch?.domain || window.location.origin}</div>
-              <div>认证：{tempApiKey ? 'Authorization: Bearer <临时密钥>' : '未签发；打开分享链接后一键创建临时密钥'}</div>
-              <div>范围：{agentLaunch?.scope.type || scope} {agentLaunch?.scope.defectCount ? `(${agentLaunch.scope.defectCount} 个缺陷)` : ''}</div>
-              <div>技能：{agentLaunch?.skill.name || 'ai-defect-resolve'} &gt;= {agentLaunch?.skill.minVersion || '1.1.0'}</div>
-            </div>
-
-            <Button variant="secondary" size="md" onClick={handleCreateTempKey} disabled={creatingKey} className="w-full">
-              <KeyRound size={14} />
-              {creatingKey ? '创建中...' : '创建 1 天临时密钥并复制提示词'}
+            <p className="text-xs text-token-muted">把任务发给已接入 MAP 的智能体。临时协作可在接入台创建仅限缺陷分享的客户端。</p>
+            <Button variant="secondary" size="md" onClick={() => {
+              handleClose();
+              navigate(MAP_CONSOLE + '?connect=share', { state: { shareUrl } });
+            }} className="w-full">
+              <KeyRound size={14} />前往接入台授权 1 天
             </Button>
-
-            {tempApiKey && (
-              <div className="space-y-2">
-                <label className="text-xs font-medium block" style={{ color: 'var(--text-secondary)' }}>
-                  临时密钥
-                </label>
-                <input
-                  readOnly
-                  value={tempApiKey}
-                  className="w-full h-9 rounded-lg px-3 text-xs font-mono bg-token-nested border border-token-subtle"
-                  style={{ color: 'var(--text-primary)' }}
-                />
-                <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
-                  明文密钥只显示一次，过期时间：{formatExpiry(tempKeyExpiresAt)}
-                </p>
-              </div>
-            )}
 
             <Button variant="secondary" size="md" onClick={handleClose} className="w-full">
               关闭
@@ -269,47 +191,6 @@ export function ShareDefectDialog({ open, onClose, defectId, defectIds }: ShareD
       }
     />
   );
-}
-
-function buildAgentPrompt(viewUrl: string, accessKey?: string, expiresAt?: string | null, launch?: DefectAgentLaunch | null): string {
-  const domain = launch?.domain || new URL(viewUrl).origin;
-  const shareUrl = launch?.scope.shareUrl || new URL(viewUrl).pathname;
-  const skillName = launch?.skill.name || 'ai-defect-resolve';
-  const minVersion = launch?.skill.minVersion || '1.1.0';
-  const downloadUrl = launch?.skill.downloadUrl || `${domain}/api/official-skills/${skillName}/download`;
-  const scopeText = launch
-    ? `${launch.scope.type}${launch.scope.defectIds?.length ? ` / ${launch.scope.defectIds.length} 个缺陷` : ''}${launch.scope.projectName ? ` / ${launch.scope.projectName}` : ''}`
-    : '当前分享链接覆盖的缺陷';
-  const authLine = accessKey ? `Authorization: Bearer ${accessKey}` : `未提供；不要猜测环境变量或复用旧 key`;
-  return [
-    `使用 ${skillName} 技能处理缺陷。`,
-    ``,
-    `参数：`,
-    `- domain: ${domain}`,
-    `- auth: ${authLine}`,
-    `- scope: ${scopeText}`,
-    `- shareUrl: ${shareUrl}`,
-    ``,
-    `技能：`,
-    `- name: ${skillName}`,
-    `- minVersion: ${minVersion}`,
-    `- download: ${downloadUrl}`,
-    `- priority: repo-builtin > user-installed > official-download > hosted-marketplace`,
-    ``,
-    `如果当前仓库已有内置 ${skillName} 技能，必须使用仓库内置版本，不能用托管/市场技能覆盖。`,
-    `如果没有该技能，请从 download 地址安装后再执行。`,
-    ``,
-    accessKey
-      ? `临时 key 过期时间：${formatExpiry(expiresAt)}`
-      : `缺少认证时：先询问用户“你的 MAP/PrdAgent 主站是什么？”，或让用户打开 ${viewUrl}，点击“创建 1 天临时密钥并复制提示词”后再执行。`,
-  ].filter((line): line is string => line !== null).join('\n');
-}
-
-function formatExpiry(value?: string | null) {
-  if (!value) return '1 天后';
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleString('zh-CN');
 }
 
 function ScopeBtn({ active, onClick, children }: { active: boolean; onClick: () => void; children: React.ReactNode }) {

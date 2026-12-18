@@ -43,7 +43,7 @@ public class AdminOpenApiController : ControllerBase
     public async Task<IActionResult> ListBindings(CancellationToken ct)
     {
         var keys = await _db.AgentApiKeys
-            .Find(k => k.Scopes.Contains(OpenApiController.ScopeCall))
+            .Find(k => k.ScopeMode == AgentApiKeyScopeMode.Auto || k.Scopes.Contains(OpenApiController.ScopeCall))
             .ToListAsync(ct);
 
         var userIds = keys.Select(k => k.OwnerUserId).Where(x => !string.IsNullOrWhiteSpace(x)).Distinct().ToList();

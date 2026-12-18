@@ -250,7 +250,6 @@ import type {
   CreateBatchShareContract,
   GetShareScoresContract,
   GetDefectAutomationConsoleContract,
-  EnsureDefectAutomationAuthorizationContract,
 } from '@/services/contracts/defectAgent';
 import type { IOpenPlatformService } from '@/services/contracts/openPlatform';
 import type { IAutomationsService } from '@/services/contracts/automations';
@@ -572,7 +571,6 @@ import {
   getShareScoresReal,
   rejectDefectFixItemReal,
   getDefectAutomationConsoleReal,
-  ensureDefectAutomationAuthorizationReal,
 } from '@/services/real/defectAgent';
 import { OpenPlatformService } from '@/services/real/openPlatform';
 import { AutomationsService } from '@/services/real/automations';
@@ -1174,7 +1172,6 @@ export const rejectDefectFixItem: RejectDefectFixItemContract = withAuth(rejectD
 export const createBatchShare: CreateBatchShareContract = withAuth(createBatchShareReal);
 export const getShareScores: GetShareScoresContract = withAuth(getShareScoresReal);
 export const getDefectAutomationConsole: GetDefectAutomationConsoleContract = withAuth(getDefectAutomationConsoleReal);
-export const ensureDefectAutomationAuthorization: EnsureDefectAutomationAuthorizationContract = withAuth(ensureDefectAutomationAuthorizationReal);
 
 // ─── Mobile Dashboard ───
 export const getMobileFeed: GetMobileFeedContract = withAuth(getMobileFeedReal);
@@ -1472,7 +1469,7 @@ export const createMarketplaceSkillShare: CreateMarketplaceSkillShareContract = 
 export { viewSkillShare } from '@/services/real/marketplaceSkills';
 export type { ViewSkillShareData, PublicSharedSkillDto, MarketplaceSkillShareLinkDto } from '@/services/contracts/marketplaceSkills';
 
-// Agent 开放接口 API Key 管理（"接入 AI" Dialog）
+// 智能体接入台客户端凭证管理
 import type {
   CreateAgentApiKeyContract,
   DeleteAgentApiKeyContract,

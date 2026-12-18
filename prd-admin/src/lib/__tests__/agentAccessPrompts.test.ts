@@ -1,58 +1,23 @@
-import { describe, it, expect } from 'vitest';
-import { buildDocStoreAgentPrompt, buildKeySecretsBlock } from '../agentAccessPrompts';
+// @vitest-environment jsdom
+import { describe, expect, it } from 'vitest';
+import { defectShareTask, isDefectShareUrl, mapSkillUrl, mapTaskPrompt } from '../agentAccessPrompts';
 
-const KEY = 'sk-ak-test1234567890abcdef';
-const BASE = 'https://map.example.com';
-
-describe('buildKeySecretsBlock', () => {
-  it('包含 Key 明文、chmod 600 与环境变量导入，且写明禁止入仓', () => {
-    const block = buildKeySecretsBlock(KEY, BASE);
-    expect(block).toContain(KEY);
-    expect(block).toContain('chmod 600');
-    expect(block).toContain('umask 077');
-    expect(block).toContain(`export PRD_AGENT_BASE="${BASE}"`);
-    expect(block).toContain('不要写进仓库');
-  });
-});
-
-describe('buildDocStoreAgentPrompt', () => {
-  it('可读可写（默认）：读端点走 /api/open/document-store，写端点走受控发布协议', () => {
-    const p = buildDocStoreAgentPrompt(KEY, { base: BASE });
-    expect(p).toContain('GET  $PRD_AGENT_BASE/api/open/document-store/stores');
-    expect(p).toContain('GET  $PRD_AGENT_BASE/api/open/document-store/stores/{storeId}/entries');
-    expect(p).toContain('GET  $PRD_AGENT_BASE/api/open/document-store/entries/{entryId}/content');
-    expect(p).toContain('PUT    $PRD_AGENT_BASE/api/open/document-store/publisher/stores/{storeId}/nodes/{sourceId}');
-    expect(p).toContain('sourceSha256');
-    // 并发令牌规则：新建不带 expectedUpdatedAt，更新必须从 snapshot 取（否则服务端 409）
-    expect(p).toContain('expectedUpdatedAt');
-    expect(p).toContain('不要带 expectedUpdatedAt');
-    expect(p).toContain('Authorization: Bearer $PRD_AGENT_API_KEY');
-    expect(p).toContain(KEY);
+describe('统一 MAP 技能入口', () => {
+  it('保留部署前缀，丢弃查询参数和片段', () => {
+    expect(mapSkillUrl('https://map.test/path/api/mcp?token=private#secret'))
+      .toBe('https://map.test/path/api/official-skills/map-agent/SKILL.md');
+    expect(() => mapSkillUrl('https://user:pwd@map.test/api/mcp')).toThrow();
+    expect(() => mapSkillUrl('https://map.test/api/wrong')).toThrow();
   });
 
-  it('sk-ak 不可用的 JWT 业务路由绝不出现（PublicRoutes 无身份注入会 401）', () => {
-    const p = buildDocStoreAgentPrompt(KEY, { base: BASE });
-    expect(p).not.toContain('$PRD_AGENT_BASE/api/document-store/');
-    expect(p).not.toContain('新建知识库');
+  it('复用连接，缺陷分享只携带站内路径，不携带页面登录信息', () => {
+    const url = window.location.origin + '/api/defect-agent/share/view/token_2-A?key=hidden';
+    const task = mapTaskPrompt(defectShareTask(url));
+    expect(task).toBe('read ' + window.location.origin + '/api/official-skills/map-agent/SKILL.md\n仅处理此分享范围内的缺陷 /api/defect-agent/share/view/token_2-A');
+    expect(task).not.toMatch(/hidden|Bearer|配对码/);
   });
 
-  it('只读 Key：不给写入端点，避免 AI 照做后 403', () => {
-    const p = buildDocStoreAgentPrompt(KEY, { writable: false, base: BASE });
-    expect(p).toContain('GET  $PRD_AGENT_BASE/api/open/document-store/stores');
-    expect(p).not.toContain('publisher');
-    expect(p).not.toContain('PUT    $PRD_AGENT_BASE');
-  });
-
-  it('只读 Key：收尾指引不邀请写入请求，且提示需另签写权限 Key', () => {
-    const p = buildDocStoreAgentPrompt(KEY, { writable: false, base: BASE });
-    expect(p).not.toContain('存进我的知识库');
-    expect(p).toContain('只读');
-    expect(p).toContain('先签发带写入权限的 Key');
-  });
-
-  it('文档空间指令不引用 marketplace 技能（findmapskills 只覆盖海鲜市场端点）', () => {
-    const p = buildDocStoreAgentPrompt(KEY, { base: BASE });
-    expect(p).not.toContain('findmapskills');
-    expect(p).not.toContain('marketplace');
+  it.each(['https://other.test/api/defect-agent/share/view/abc', '/admin', '/api/defect-agent/share/view/ab%0Acd', null])('拒绝不受信任的分享 %s', value => {
+    expect(isDefectShareUrl(value)).toBe(false);
   });
 });

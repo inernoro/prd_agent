@@ -384,11 +384,9 @@ public class McpRound31WiringTests
     [Fact]
     public void 同级的静态路由_不许被占位段吃掉()
     {
-        // GET /api/open/marketplace/skills/tags 是一条真实存在、但**不是** MCP 工具的接口。
-        // 按原始路径反查时它会被 marketplace_get_skill 的 /skills/{id} 认领，于是白扣一次
-        // 这把密钥的分钟窗口、还在调用记录里留下一条没发生过的调用，反复请求能把人限到 429。
-        // 认领了就是缺陷：非工具接口会白扣额度并在调用记录里留一条假审计。
-        McpBuiltinTools.MatchRouteTemplate("GET", "api/open/marketplace/skills/tags")
+        McpBuiltinTools.MatchRouteTemplate("GET", "api/open/marketplace/skills/tags")!
+            .Name.ShouldBe("map_market_list_tags");
+        McpBuiltinTools.MatchRouteTemplate("GET", "api/open/marketplace/skills/unregistered")
             .ShouldBeNull();
 
         // 真正那条工具照旧认得出（占位对占位）。

@@ -120,7 +120,8 @@ public sealed class AgentApiKeyUsageFilter : IAsyncActionFilter, IOrderedFilter
             // 但算读）在两条路上必须给出同一个答案，否则「同一件事，走网关扣额度、直连不扣」。
             toolName = tool.Name;
             capability = McpCapabilityCatalog.ByScope(tool.RequiredScope)?.Key;
-            isWrite = McpUsageService.IsWriteTool(tool);
+            // 上传指引是 GET，真正的 multipart POST 需独立计入写入额度。
+            isWrite = McpUsageService.IsWriteTool(tool) || (HttpMethods.IsPost(method) && tool.Method == "GET");
             imageCount = McpUsageService.IsImageTool(tool) ? ReadImageCount(context) : 0;
         }
         else

@@ -1,11 +1,11 @@
 ---
 name: ai-defect-resolve
-description: AI 辅助缺陷修复技能。用于缺陷自动化日常任务：通过 MAP/PrdAgent domain 和长期 AgentApiKey 使用缺陷工作流协议领取单个缺陷，完成轻量修复、提交 commit、回写提交信息，并在必要时兼容缺陷分享 agentLaunch。触发词："修复缺陷"、"解决缺陷"、"缺陷自动修复"、"ai-defect-resolve"。
+description: 当用户要领取修复任务、回写进展或处理分享的缺陷时，使用已接入的 MAP MCP 执行日常缺陷修复与分享协作，兼容存量 REST 定时任务。
 ---
 
 # AI 辅助缺陷修复
 
-> **版本**：v1.9.2 | **状态**：已落地 | **触发**：「修复缺陷」、「缺陷自动修复」、`ai-defect-resolve` | **SSOT**：`doc/design.defect-agent.automation-autonomy.md`
+> **版本**：v1.9.3 | **状态**：已落地 | **触发**：「修复缺陷」、「缺陷自动修复」、`ai-defect-resolve` | **SSOT**：`doc/design.defect-agent.automation-autonomy.md`
 
 本技能的主目标是自动化闭环，不是让人在更新中心手动关联缺陷。
 
@@ -16,28 +16,9 @@ description: AI 辅助缺陷修复技能。用于缺陷自动化日常任务：�
 
 ## 主输入
 
-日常任务优先使用正式缺陷页面“缺陷自动化”按钮复制出的 `domain + K`：
+优先复用同一实例的 MAP MCP。读取 `/api/official-skills/map-agent/SKILL.md`，按 MAP 技能的缺陷管理流程使用 `map_defect_connector`、`map_defect_start_next`、`map_defect_complete`、`map_defect_block` 等工具。用户给出分享链接时只调用分享工具。未接入时到左下角「智能体接入台」复制一次短口令，已接入后直接复用每日任务的筛选条件。不要向用户索取密钥，也不要为同一客户端重复签发。
 
-1. `domain`：缺陷系统访问域名，例如 `https://map.ebcone.net`。正式闭环必须使用正式环境 domain；测试环境只允许演练协议，不允许当成正式缺陷处理结果。
-2. `K`：长期 AgentApiKey，推荐名称为“缺陷处理 Agent 授权”。
-3. `scope`：K 必须包含 `defect-agent:use`。
-
-日常执行缺少 domain 或 K 时停止，不要猜测环境变量、历史密钥或默认主站。
-
-首次 setup 推荐在缺陷页面点击“缺陷自动化”按钮，再点击“生成并复制每日任务配置”。这会生成名为“缺陷处理 Agent 授权”的长期 K，并把每日计划内容复制到剪贴板。
-
-接口 setup 允许只提供 domain，但必须处于用户登录态或由用户在主站页面发起：
-
-```http
-POST {domain}/api/defect-agent/agent/authorization/ensure
-Content-Type: application/json
-
-{
-  "forceNew": false
-}
-```
-
-如果已有名为“缺陷处理 Agent 授权”且包含 `defect-agent:use` scope 的可用 Key，接口返回 `created=false` 和 Key 元信息；如果没有则新建永不过期 K 并仅本次返回明文 `apiKey`。后端不保存明文 K，定时任务必须保存这次返回的 K。明文丢失时，重新点击按钮生成新 K。
+以下 REST 示例仅供存量自动化兼容。存量任务沿用已有缺陷实例 domain 和包含 `defect-agent:use` 的 K。仅在这种兼容模式下，日常执行缺少 domain 或 K 时停止，不猜测环境变量或使用历史密钥。新任务在接入台完成授权。
 
 兼容输入：
 
@@ -146,10 +127,10 @@ Authorization: Bearer {K}
 
 - 当前连接器类型：`map-defect-agent`
 - 当前 K 的 `keyId/name/expiresAt`，如果请求来自 AgentApiKey。
-- 长期授权创建建议：优先使用缺陷页面“缺陷自动化”按钮；接口兜底调用 `/api/defect-agent/agent/authorization/ensure`；兼容手动创建 `/api/agent-api-keys`，名称“缺陷处理 Agent 授权”，scope `defect-agent:use`。
+- 同实例 MAP 技能和智能体接入台地址。
 - 自动化端点清单。
 
-后端不保存明文 K。没有可用 K 时，必须先完成 setup 并保存明文；日常任务后续只需要 `domain + K`。
+缺少连接时先回到智能体接入台接入，已授权的 MCP 任务无需 K。
 
 ### 2. 领取单个缺陷
 
