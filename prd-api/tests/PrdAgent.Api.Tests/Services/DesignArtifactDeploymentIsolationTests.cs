@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Configuration;
@@ -360,6 +361,51 @@ public sealed class DesignArtifactDeploymentIsolationTests : IAsyncLifetime
     // ───────────── 分支重新部署后上一版留下的孤儿任务（#135） ─────────────
 
     private const string RetiredScope = "project-a::branch-a::revision::revision-retired";
+
+    [DesignScopeMongoFact]
+    public async Task QuickCreationPausedPreview_RestoreCanOutlastTheRuntimeProbe()
+    {
+        var run = Run("slow-cloud-preview", RunStatuses.Cancelled);
+        run.CancelRequestedAt = Now;
+        run.CancelRequestedByUserId = run.UserId;
+        var payload = Encoding.UTF8.GetBytes("saved film");
+        var provider = new EphemeralDataProtectionProvider();
+        var encrypted = provider.CreateProtector("map.quick-creation.film-project.v1", run.UserId, run.Id).Protect(payload);
+        run.BrowserFilmCheckpoint = new("checkpoint.bin", HashBytes(payload), Now, 1, 0, 2);
+        var storage = new Mock<IAssetStorage>(MockBehavior.Strict);
+        storage.Setup(x => x.TryDownloadBytesAsync("checkpoint.bin", It.IsAny<CancellationToken>()))
+            .Returns(async (string _, CancellationToken token) =>
+            {
+                // 模拟超过八秒探测窗口的大草稿下载。不延长探测或持有客户端已取消的请求。
+                await Task.Delay(TimeSpan.FromSeconds(8.5), token);
+                return encrypted;
+            });
+        var checkpoints = new QuickCreationFilmCheckpointStorage(_db, storage.Object, provider,
+            NullLogger<QuickCreationFilmCheckpointStorage>.Instance);
+        var bodies = new List<string>();
+        var urls = new List<string>();
+        using var handler = new SequenceHttpMessageHandler(new Queue<(int, string)>([
+            (404, "{}"), (404, """{"error":{"code":"checkpoint_not_retained"}}"""),
+            (204, ""), (200, """{"scenes":[{"index":1,"status":"drawn"}]}""")
+        ]), bodies, urls, []);
+        using var client = new HttpClient(handler);
+        var factory = new Mock<IHttpClientFactory>();
+        factory.Setup(x => x.CreateClient(It.IsAny<string>())).Returns(client);
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            [OpenDesignTransportResolver.BaseUrlKey] = "http://design-opendesign:8093",
+            [OpenDesignTransportResolver.ApiKeyKey] = "test-only-design-service",
+        }).Build();
+        var executor = new OpenDesignServiceArtifactExecutor(factory.Object, Mock.Of<IDesignArtifactWorkspaceBroker>(),
+            Mock.Of<IDesignArtifactGatewayGrantService>(), config, NullLogger<OpenDesignServiceArtifactExecutor>.Instance, checkpoints);
+
+        var progress = await executor.ReadFilmSceneProgressAsync(run, CancellationToken.None);
+
+        Assert.NotNull(progress);
+        Assert.Equal("drawn", Assert.Single(progress).Status);
+        Assert.Equal("saved film", bodies[2]);
+        Assert.Equal(urls[0], urls[3]);
+    }
 
     private DesignArtifactsController QuickCreationController()
     {

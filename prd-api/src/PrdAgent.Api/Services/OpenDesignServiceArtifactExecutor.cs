@@ -381,14 +381,13 @@ public sealed class OpenDesignServiceArtifactExecutor : IDesignArtifactExecutor,
             if (allowRestore && retained && response.StatusCode == HttpStatusCode.NotFound && _filmCheckpoints != null
                 && saved is { CompletedScenes: > 0 } checkpoint)
             {
-                using var restore = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                restore.CancelAfter(ProbeTimeout);
-                await PausedPreviewRestore.WaitAsync(restore.Token);
+                // 等待并发名额、探测本地工程、取回云端草稿各自计时，用户离开时仍会取消整个请求。
+                if (!await PausedPreviewRestore.WaitAsync(ProbeTimeout, ct)) return null;
                 try
                 {
                     // 过期版本的单幕也会得到 404。先查询工程，不能用旧云端副本覆盖本地更新。
-                    var (local, missing) = await ReadNativeFilmProjectAsync(transport, run.Id, restore.Token);
-                    if (missing) await RestoreSavedProjectAsync(transport, run, checkpoint, run.Id, restore.Token);
+                    var (local, missing) = await ReadNativeFilmProjectAsync(transport, run.Id, ct);
+                    if (missing) await RestoreSavedProjectAsync(transport, run, checkpoint, run.Id, ct);
                     else if (local == null) return null;
                 }
                 finally { PausedPreviewRestore.Release(); }
