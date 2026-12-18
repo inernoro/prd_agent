@@ -1,3 +1,4 @@
+import { mongoReadMeter } from '../../services/mongo-read-meter.js';
 /**
  * RealMongoSplitHandle — production impl of ISplitMongoHandle wrapping
  * the `mongodb` driver. 配 mongo-split-store.ts 使用，单独成文件方便单测
@@ -263,7 +264,7 @@ export class RealMongoSplitHandle implements ISplitMongoHandle {
         const cursor = col.find((filter as never) || {});
         return {
           async toArray() {
-            return (await cursor.toArray()) as unknown as T[];
+            return (await mongoReadMeter.read(col.collectionName, cursor)) as unknown as T[];
           },
         };
       },

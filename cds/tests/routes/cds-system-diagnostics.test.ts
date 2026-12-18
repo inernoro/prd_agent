@@ -1,3 +1,4 @@
+import { mongoReadMeter } from '../../src/services/mongo-read-meter.js';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -266,6 +267,7 @@ describe('正式浏览器样本收据', () => {
     beginOperationRequest('GET', '/api/branches/private-branch/metrics')?.(503);
     recordMainThreadSection('api.branches.compute', 42);
     recordMainThreadSection('private-branch', 66);
+    await mongoReadMeter.read('cds_design_workspace_commits', { toArray: async () => [{ note: 'private-branch' }] });
     const res = await call(server, 'GET', url + '?project=proj_1', owner);
     expect(res.status).toBe(200);
     const text = JSON.stringify(res.body);
@@ -273,6 +275,8 @@ describe('正式浏览器样本收据', () => {
     const data = res.body as {requests: {current: {rows: unknown[]}; previous?: {rows: unknown[]}}; thread: {current: {rows: unknown[]}; previous?: {rows: unknown[]}}};
     expect([...data.requests.current.rows, ...data.requests.previous?.rows ?? []]).toContainEqual(expect.objectContaining({name:'分支指标', errors:1}));
     expect([...data.thread.current.rows, ...data.thread.previous?.rows ?? []]).toContainEqual(expect.objectContaining({name:'计算分支列表'}));
+    expect(res.body.database).toMatchObject({ current: expect.any(Object), startup: expect.any(Object) });
+    expect(JSON.stringify(res.body.database)).toContain('设计稿修订');
     expect(res.body.services).toBeNull();
   });
 
