@@ -60,12 +60,15 @@ describe('预览浮窗的登录接入引导', () => {
       const widget = page.locator('#cds-v13-widget');
       const tip = widget.locator('.cds-setup-tip');
       await widget.locator('.cds-setup:not([hidden])').waitFor({ state: 'attached', timeout: 6000 });
+      expect(await widget.locator('.cds-account-tip').count()).toBe(1);
+      expect(await widget.locator('.cds-account-tip.cds-setup-tip').count()).toBe(0);
       expect(await tip.isVisible()).toBe(false);
       await page.evaluate(() => {
         document.querySelector('main')!.outerHTML = '<main class="lg-console-shell"><button aria-label="打开用户菜单">账号</button></main>';
       });
       await tip.waitFor({ state: 'visible', timeout: 6500 });
       expect(await tip.innerText()).toContain('模型网关');
+      expect(await widget.locator('.cds-account-tip').isVisible()).toBe(false);
       expect(await tip.locator('a').getAttribute('href')).toBe('https://primary.example.test/');
       expect(await tip.getByText('复制接入提示词').isVisible()).toBe(false);
       await tip.locator('[data-later]').click();
