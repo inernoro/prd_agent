@@ -1,15 +1,17 @@
 // @vitest-environment jsdom
 import { act } from 'react';
+import { webcrypto } from 'node:crypto';
 import { createRoot } from 'react-dom/client';
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import InformationDeliveryPage from '../InformationDeliveryPage';
 import { generateSpeech } from '@/services/real/mcpSpeech';
-import { createDesignArtifactRun, restartDesignArtifactRun } from '@/services/real/webPages';
+import { createDesignArtifactRun, restartDesignArtifactRun, archiveInformationDelivery } from '@/services/real/webPages';
 
-const session = vi.hoisted(() => ({ status: 'Queued', phase: '等待作者补答', deliveryWaitingSince: '2026-12-17T00:01:00Z' }));
+const session = vi.hoisted(() => ({ hasVideo: true, status: 'Queued', phase: '等待作者补答', deliveryWaitingSince: '2026-12-17T00:01:00Z' }));
 vi.mock('@/services/real/webPages', () => ({
   restartDesignArtifactRun: vi.fn(),
+  archiveInformationDelivery: vi.fn(),
   createDesignArtifactRun: vi.fn(),
   listDesignModelOptions: async () => ({ success: true, data: { items: [{ id: 'alternate', label: '备用模型' }] } }),
   listInformationDeliveryTemplates: async () => ({ success: true, data: { templates: [{
@@ -20,7 +22,7 @@ vi.mock('@/services/real/webPages', () => ({
     : ({ success: true, data: {
     runId: 'original', deliveryTemplateId: 'team-tutorial', ...session,
     deliveryPendingBoundaries: session.status === 'Queued' ? ['37 人'] : [],
-    ...(session.status === 'Done' ? { deliveryResultHash: 'fixed', deliveryMediaFormats: ['video'] } : {}),
+    ...(session.status === 'Done' ? { deliveryResultHash: 'fixed', deliveryMediaFormats: session.hasVideo ? ['video'] : [] } : {}),
   } }),
   streamDesignArtifactRun: () => new Promise(() => {}),
   readInformationDeliveryFiles: async (_runId: string, path: string) => ({ success: true, data: {
@@ -49,6 +51,7 @@ vi.mock('@/stores/authStore', () => ({ useAuthStore: (pick: (state: object) => u
 let container: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
 beforeEach(() => {
+  session.hasVideo = true;
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   container = document.createElement('div');
   document.body.appendChild(container);
@@ -143,4 +146,50 @@ it('模板页不显示选择器，使用模板后可留空提示词指定模型�
   expect(first.modelOptionId).toBeUndefined();
   expect(second).toMatchObject({ modelOptionId: 'alternate', instruction: '', attachmentIds: ['source'] });
   expect(second.deliveryRequestId).not.toBe(first.deliveryRequestId);
+});
+
+it('未确认成品能带原文与裁定另开修订，保留原结果且同一次提交只重开一版', async () => {
+  vi.stubGlobal('crypto', webcrypto);
+  await renderTask('Done');
+  const retry = vi.mocked(restartDesignArtifactRun);
+  retry.mockResolvedValue({ success: false, error: { code: 'NETWORK_ERROR', message: '连接中断' } } as never);
+  const input = container.querySelector<HTMLTextAreaElement>('#revise-delivery');
+  expect(input).toBeTruthy();
+  const submit = Array.from(container.querySelectorAll('button')).find(b => b.textContent === '保留原版并修订')!;
+  expect(submit.disabled).toBe(true);
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, '应是关闭超时');
+    input!.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await act(async () => { submit.click(); submit.click(); });
+  expect(retry).toHaveBeenCalledTimes(1);
+  expect(retry).toHaveBeenCalledWith('original', expect.any(String), { resultHash: 'fixed', correction: '应是关闭超时' });
+  expect(input!.value).toBe('应是关闭超时');
+  await act(async () => root.render(null));
+  await renderTask('Done');
+  const again = container.querySelector<HTMLTextAreaElement>('#revise-delivery')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(again, '  应是关闭超时  ');
+    again.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  const button = Array.from(container.querySelectorAll('button')).find(b => b.textContent === '保留原版并修订')!;
+  await act(async () => button.click());
+  expect(retry.mock.calls[0][1]).toEqual(retry.mock.calls[1][1]);
+});
+
+it('归档期间锁定修订，完成后只能打开原来的确认版', async () => {
+  session.hasVideo = false;
+  await renderTask('Done');
+  const archive = vi.mocked(archiveInformationDelivery);
+  let finish!: () => void;
+  archive.mockImplementation(() => new Promise(resolve => {
+    finish = () => resolve({ success: true, data: { readerPath: '/receipt', artifactId: 'original', target: 'knowledge-base' } });
+  }));
+  await act(async () => container.querySelector<HTMLInputElement>('input[type=checkbox]')!.click());
+  await act(async () => Array.from(container.querySelectorAll('button')).find(b => b.textContent === '归档')!.click());
+  expect(archive).toHaveBeenCalledOnce();
+  expect(container.querySelector<HTMLTextAreaElement>('#revise-delivery')?.disabled).toBe(true);
+  await act(async () => finish());
+  expect(container.textContent).toContain('打开已归档成品');
+  expect(container.querySelector('#revise-delivery')).toBeNull();
 });

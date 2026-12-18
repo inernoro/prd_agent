@@ -2218,11 +2218,12 @@ export async function getActiveDesignArtifactRun(input: {
 export async function restartDesignArtifactRun(
   runId: string,
   idempotencyKey: string,
+  review?: { resultHash: string; correction: string },
 ): Promise<ApiResponse<DesignArtifactRunSummary>> {
   return apiRequest(api.designArtifacts.restart(runId), {
     method: 'POST',
     headers: { 'Idempotency-Key': idempotencyKey },
-    body: { idempotencyKey },
+    body: { idempotencyKey, ...review },
   });
 }
 

@@ -442,22 +442,44 @@ function DeliveryExecution({ runId, storeId }: { runId: string; storeId: string 
   };
 
   const fileList = files.length ? files : content ? [{ path: 'index.html', mediaType: 'text/html', draft: !done }] : [];
-  const restart = async () => {
-    if (restarting) return;
+  const [revisionNote, setRevisionNote] = useState('');
+  const [archived, setArchived] = useState(false);
+  const restartingNow = useRef(false);
+  const [archiving, setArchiving] = useState(false);
+  const restart = async (revise = false) => {
+    if (restartingNow.current || archiving) return;
+    const note = revisionNote.trim();
+    const review = revise && note && done && run?.deliveryResultHash && !archived && !run.deliveryArchive
+      ? { resultHash: run.deliveryResultHash, correction: note }
+      : undefined;
+    if (revise && !review) return;
+    restartingNow.current = true;
     setRestarting(true);
     setRestartError('');
     try {
-      try { restartKey.current ??= sessionStorage.getItem(retrySlot) ?? undefined; } catch { /* Memory still protects retries. */ }
-      restartKey.current ??= `information-delivery:${crypto.randomUUID()}`;
-      try { sessionStorage.setItem(retrySlot, restartKey.current); } catch { /* Storage is optional. */ }
-      const response = await restartDesignArtifactRun(runId, restartKey.current);
+      let reviewKey = '';
+      if (review) {
+        // Retrying the same revision after a reload must not bill a second generation.
+        const input = JSON.stringify([author, storeId, runId, review.resultHash, note]);
+        const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(input));
+        reviewKey = 'delivery-review:' + Array.from(new Uint8Array(bytes), x => x.toString(16).padStart(2, '0')).join('');
+      } else {
+        try { restartKey.current ??= sessionStorage.getItem(retrySlot) ?? undefined; } catch { /* Memory still protects retries. */ }
+        restartKey.current ??= `information-delivery:${crypto.randomUUID()}`;
+        try { sessionStorage.setItem(retrySlot, restartKey.current); } catch { /* Storage is optional. */ }
+      }
+      const response = review
+        ? await restartDesignArtifactRun(runId, reviewKey, review)
+        : await restartDesignArtifactRun(runId, restartKey.current!);
       if (response.success || !uncertainResponse(response.error?.code)) {
         restartKey.current = undefined;
         try { sessionStorage.removeItem(retrySlot); } catch { /* Storage is optional. */ }
       }
       if (response.success) navigate({ search: `?run=${encodeURIComponent(response.data.runId)}` });
-      else setRestartError(response.error?.message || '重试无法开始');
-    } finally { setRestarting(false); }
+      else setRestartError(response.error?.message || '暂时无法开始，请重试');
+    } catch {
+      setRestartError('暂时未收到确认，请保留本次内容并重试。');
+    } finally { restartingNow.current = false; setRestarting(false); }
   };
   if (!hasRun && error) return <div role="alert" className="flex flex-wrap items-center gap-3 text-sm">
     {error}
@@ -508,6 +530,7 @@ function DeliveryExecution({ runId, storeId }: { runId: string; storeId: string 
             </ol>
           </section>}
           <label htmlFor="delivery-correction" className="text-sm font-medium">给这次生成补答或纠正</label>
+          <p className="text-xs text-token-secondary">归档后有权读者能查看补答和纠正全文，请勿填写敏感信息或内部路径。</p>
           <textarea id="delivery-correction" className="rounded-lg border border-token-subtle bg-transparent p-2"
             value={correction} onChange={(event) => setCorrection(event.currentTarget.value)} maxLength={1000} rows={3} />
           <Button type="submit" disabled={sendingCorrection || !correction.trim()}>{sendingCorrection ? '正在提交' : '发送纠正'}</Button>
@@ -534,9 +557,23 @@ function DeliveryExecution({ runId, storeId }: { runId: string; storeId: string 
           {sourceStatus && <p className="mt-2 text-sm text-token-secondary" role="status">{sourceStatus}</p>}
           {sources && <DeliverySources sources={sources} />}
         </section>}
+        {done && run?.deliveryResultHash && !run.deliveryArchive && !archived && (
+          <details className="mt-4 rounded-lg border border-token-subtle p-3 text-sm">
+            <summary className="cursor-pointer font-medium">有内容需要纠正</summary>
+            <label htmlFor="revise-delivery" className="mt-3 block">哪里和原文或你的裁定不一致？</label>
+            <textarea id="revise-delivery" className="mt-2 w-full rounded-lg border border-token-subtle bg-transparent p-2"
+              disabled={restarting || archiving} rows={3} maxLength={1000} value={revisionNote}
+              onChange={event => setRevisionNote(event.currentTarget.value)} />
+            <p className="my-2 text-xs text-token-secondary">用原资料、之前的裁定和这条纠正重新生成。原版保留，新版需重新核对后才能归档。归档后有权读者能看到纠正全文。</p>
+            <Button disabled={restarting || archiving || !revisionNote.trim()} variant="secondary" onClick={() => void restart(true)}>
+              {restarting ? '正在创建修订版' : '保留原版并修订'}
+            </Button>
+            {restartError && <p role="alert">{restartError}</p>}
+          </details>
+        )}
         {done && waitingForMedia && run?.deliveryResultHash && <PrepareDeliveryMedia storeId={storeId} runId={runId}
           resultHash={run.deliveryResultHash} onReady={setMediaUpdate} />}
-        {done && run?.deliveryResultHash && !waitingForMedia && <DeliveryArchiveForm storeId={storeId} run={run} />}
+        {done && run?.deliveryResultHash && !waitingForMedia && !revisionNote.trim() && <DeliveryArchiveForm storeId={storeId} run={run} onArchiving={setArchiving} onArchived={() => { setArchived(true); setRevisionNote(''); }} />}
       </section>
       <section className={cardClass} aria-label="文件预览">
         {readyMedia.length > 0 && <DeliveryMediaPreview storeId={storeId} runId={runId} media={readyMedia} course={courseText} />}
@@ -650,7 +687,7 @@ function PrepareDeliveryMedia({ storeId, runId, resultHash, onReady }: {
   </div>;
 }
 
-function DeliveryArchiveForm({ storeId, run }: { storeId: string; run: DesignArtifactRunSummary }) {
+function DeliveryArchiveForm({ storeId, run, onArchiving, onArchived }: { storeId: string; run: DesignArtifactRunSummary; onArchiving: (busy: boolean) => void; onArchived: () => void }) {
   const [target, setTarget] = useState<InformationDeliveryTarget>(run.deliveryArchive?.target ?? 'knowledge-base');
   const [confirmed, setConfirmed] = useState(false);
   const [sharing, setSharing] = useState(run.deliveryArchive?.canShareUploads ?? false);
@@ -663,12 +700,14 @@ function DeliveryArchiveForm({ storeId, run }: { storeId: string; run: DesignArt
   const submit = async () => {
     if (!confirmed || !run.deliveryResultHash || busy) return;
     setBusy(true);
+    onArchiving(true);
     setError('');
     try {
       const result = await archiveInformationDelivery(run.deliveryArchive?.storeId ?? storeId, run.runId, {
         target, resultHash: run.deliveryResultHash, authorConfirmed: confirmed, canShareUploads: sharing,
       });
       if (result.success) {
+        onArchived();
         setPath(result.data.readerPath);
         setArtifactId(result.data.artifactId);
       }

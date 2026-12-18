@@ -4,6 +4,7 @@
 // 容器地址，现在访问同容器的 127.0.0.1；请求、判据与错误码逐字不变。
 import { setTimeout as delay } from 'node:timers/promises';
 
+import { readAcknowledgement } from '../workspace/acknowledgement.js';
 import { redactDigestLeaves, summarizeRunEventStream } from '../diagnostics.js';
 import { AgentWorkspaceRuntimeError, type StageReporter } from '../errors.js';
 import { MAX_PACKAGE_OVERHEAD_BYTES, readResponseLimited } from '../workspace/transfer.js';
@@ -75,7 +76,7 @@ export class OpenDesignClient {
       acceptedStatuses?: number[];
     },
   ): Promise<Record<string, unknown>> {
-    const response = await this.fetchImpl(`${this.baseUrl}${apiPath}`, {
+    const send = () => this.fetchImpl(`${this.baseUrl}${apiPath}`, {
       method: options.method,
       headers: {
         Authorization: `Bearer ${this.token}`,
@@ -85,7 +86,13 @@ export class OpenDesignClient {
       ...(options.body ? { body: JSON.stringify(options.body) } : {}),
       ...(options.signal ? { signal: options.signal } : {}),
     });
-    const bytes = await readResponseLimited(response, MAX_PACKAGE_OVERHEAD_BYTES);
+    const receive = async () => {
+      const response = await send();
+      return { response, bytes: await readResponseLimited(response, MAX_PACKAGE_OVERHEAD_BYTES) };
+    };
+    const { response, bytes } = options.method === 'GET' && /^\/api\/runs\/[^/]+$/.test(apiPath)
+      ? await readAcknowledgement('OpenDesign.runStatus', send, MAX_PACKAGE_OVERHEAD_BYTES, options.signal)
+      : await receive();
     let body: Record<string, unknown> = {};
     try {
       body = bytes.length ? JSON.parse(bytes.toString('utf8')) as Record<string, unknown> : {};

@@ -1564,6 +1564,35 @@ describe('collecting the deliverable', () => {
 });
 
 describe('information delivery feedback', () => {
+  it.each([true, false])('does not deliver private citation paths, accepts a confirmed HTML-only repair=%s', async fixes => {
+    harness = await startHarness({ overrides: { browserQualityRunner: { run: async job => passingBrowserResult(job) } } });
+    const pkg = buildPackage([{ path: 'knowledge/01-test.md', content: '少于 78 条可单包。', mediaType: 'text/markdown' }]);
+    map = await startFakeMap(pkg);
+    map.correctionsResponder = request => ({ closed: request.close, messages: [] });
+    harness.daemon.onRun = ({ body, workspaceDir }) => {
+      const repairing = String(body.message).includes('工作区路径');
+      const citation = repairing && fixes ? '审核规则 · 分工' : '/workspace/knowledge/01-test.md';
+      fs.writeFileSync(path.join(workspaceDir, 'index.html'), '<!doctype html><html><body><main><h1>归档</h1><p>' + citation + '</p></main></body></html>');
+      fs.writeFileSync(path.join(workspaceDir, 'assets/delivery.json'), JSON.stringify({
+        chapters: [{ title: '归档', narration: '审核人确认', basis: ['审核规则'], steps: ['审核'],
+          practice: { question: '谁确认？', answer: '审核人' } }], openQuestions: [],
+      }));
+      return { status: 'succeeded', deliverableEntryFile: 'index.html', deliverableValid: true };
+    };
+    const submission = await harness.request('POST', '/v1/tasks', taskRequest(map, pkg, { deliveryCorrections: true, timeoutSeconds: 900 }), auth);
+    expect(submission.status).toBe(202);
+    const view = await waitFor(async () => {
+      const { body } = await harness!.request('GET', `/v1/tasks/${pkg.runId}`, undefined, auth);
+      return body.task?.state === 'running' ? undefined : body.task;
+    }, 'source path review to finish', 15_000);
+    expect(view.state, JSON.stringify(view.error)).toBe(fixes ? 'succeeded' : 'failed');
+    expect(map.commits).toHaveLength(fixes ? 1 : 0);
+    if (fixes) expect(committedHtml(map.commits[0] as FakeMapCommit)).toContain('审核规则 · 分工');
+    expect(await statusReasons(pkg.runId)).toContain('open_design_delivery_repairing');
+    expect(harness.daemon.runBodies[0].message).toContain('少于 78 条可单包。');
+    expect(harness.daemon.runBodies[0].systemPrompt).not.toContain('少于 78 条可单包。');
+  });
+
   it('lets Codex repair a practice chapter with missing steps without supplying content or dropping a later answer', async () => {
     harness = await startHarness({ overrides: { browserQualityRunner: { run: async job => passingBrowserResult(job) } } });
     const pkg = buildPackage([]);

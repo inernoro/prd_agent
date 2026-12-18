@@ -7,6 +7,35 @@ namespace PrdAgent.Api.Tests.Services;
 
 public sealed class InformationDeliveryTemplateTests
 {
+    [Fact]
+    public void AuthorReviewForkRequiresCurrentUnarchivedResultAndKeepsOriginalDecisions()
+    {
+        var hash = new string('a', 64);
+        var original = new DesignArtifactRun
+        {
+            Status = RunStatuses.Done, DeliveryTemplateId = "team-tutorial", WorkspaceResultSha256 = hash,
+            DeliveryAppliedRevision = 1, DeliveryCorrectionRevision = 1,
+            DeliveryCorrections = [new(Guid.NewGuid().ToString("D"), 1, "分包", DateTime.UtcNow)],
+        };
+        var id = Guid.NewGuid().ToString("N");
+        Assert.True(DeliveryReview.CanRevise(original, hash, "按关闭时间"));
+        var revision = new DesignArtifactRun();
+        DeliveryReview.Append(original, revision, id, "按关闭时间", DateTime.UtcNow);
+        Assert.Single(original.DeliveryCorrections!);
+        Assert.Equal(1, original.DeliveryCorrectionRevision);
+        Assert.Equal(2, revision.DeliveryCorrectionRevision);
+        Assert.Equal(0, revision.DeliveryAppliedRevision);
+        Assert.True(DeliveryReview.Matches(original, revision, id, "按关闭时间"));
+        Assert.False(DeliveryReview.Matches(original, revision, id, "按提交时间"));
+        Assert.False(DeliveryReview.CanRevise(original, hash, "  "));
+        Assert.False(DeliveryReview.CanRevise(original, new string('b', 64), "按关闭时间"));
+        original.Status = RunStatuses.Running;
+        Assert.False(DeliveryReview.CanRevise(original, hash, "按关闭时间"));
+        original.Status = RunStatuses.Done;
+        original.DeliveryArchive = new();
+        Assert.False(DeliveryReview.CanRevise(original, hash, "按关闭时间"));
+    }
+
     [Theory]
     [InlineData("少于 200 条可单包提交。超过 200 条需分包。", "200 条")]
     [InlineData("**少于 ２００ 条**直接交。\n超过 ２００ 条应分包。恰好200条尚未规定。", "200 条")]

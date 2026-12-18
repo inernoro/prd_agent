@@ -704,7 +704,7 @@ public sealed partial class DesignArtifactsController : ControllerBase
         && run.LatestPreviewRevision.HasValue;
 
     /// <summary>
-    /// 以失败 Run 的冻结输入创建新 Run。幂等键决定新 runId，
+    /// 使用失败任务或作者尚未归档的成品创建独立版本。幂等键决定新 runId，
     /// 重复点击只返回同一条新任务；原 Run 的中断原因保持不变。
     /// </summary>
     [HttpPost("runs/{runId}/restart")]
@@ -728,9 +728,19 @@ public sealed partial class DesignArtifactsController : ControllerBase
             && source.Operation == DesignArtifactOperations.Generate;
         var isInterruptedRestart = IsRestartableInterrupted(source)
             && (!isWebGeneration || IsWebGenerationRetryScope(source.DeploymentSlug, DeploymentScope.Current, DeploymentScope.CurrentDurable));
-        var canRestart = isInterruptedRestart
-            || IsRestartableWebGenerationFailure(source);
-        if (!canRestart || (isDelivery && source.DeliveryArchive != null))
+        var review = request.Correction != null || request.ResultHash != null;
+        var note = request.Correction?.Trim() ?? string.Empty;
+        var canRestart = review
+            ? isDelivery && isWebGeneration && source.Runtime == DesignArtifactRuntimes.OpenDesign
+                && source.SourceSurface == DesignArtifactSourceSurfaces.KnowledgeBase
+                && IsWebGenerationRetryScope(source.DeploymentSlug, DeploymentScope.Current, DeploymentScope.CurrentDurable)
+                && DeliveryReview.CanRevise(source, request.ResultHash, note)
+            : isInterruptedRestart || IsRestartableWebGenerationFailure(source);
+        var existingReviewOnly = review && isDelivery && source.DeliveryArchive != null
+            && source.Status == RunStatuses.Done && source.WorkspaceResultSha256 == request.ResultHash
+            && !string.IsNullOrEmpty(request.ResultHash) && note.Length is > 0 and <= 1000
+            && IsWebGenerationRetryScope(source.DeploymentSlug, DeploymentScope.Current, DeploymentScope.CurrentDurable);
+        if (!existingReviewOnly && (!canRestart || (isDelivery && source.DeliveryArchive != null)))
             return Conflict(ApiResponse<object>.Fail(
                 "DESIGN_ARTIFACT_NOT_RESTARTABLE",
                 "这条任务无法用原资料重试，请回到工作台重新发起"));
@@ -745,10 +755,14 @@ public sealed partial class DesignArtifactsController : ControllerBase
         if (existing != null)
         {
             if (existing.UserId != userId || existing.RestartedFromRunId != source.Id
-                                          || existing.RestartIdempotencyKeyHash != keyHash)
+                || existing.RestartIdempotencyKeyHash != keyHash
+                || (review && !DeliveryReview.Matches(source, existing, deterministicId, note)))
                 return Conflict(ApiResponse<object>.Fail("DESIGN_ARTIFACT_RESTART_CONFLICT", "重开请求冲突，请刷新后重试"));
             return Accepted(ApiResponse<object>.Ok(ToDto(existing)));
         }
+
+        if (existingReviewOnly)
+            return Conflict(ApiResponse<object>.Fail("DESIGN_ARTIFACT_NOT_RESTARTABLE", "确认版已经归档，无法继续修订"));
 
         if (isDelivery)
         {
@@ -830,6 +844,7 @@ public sealed partial class DesignArtifactsController : ControllerBase
         try
         {
             restarted = CloneForRestart(source, capability, deterministicId, keyHash, now);
+            if (review) DeliveryReview.Append(source, restarted, deterministicId, note, now);
             if (isDelivery)
                 restarted.DeliverySessionContainers = OpenDesignTransportResolver.Resolve(_configuration).Transport == OpenDesignTransport.CdsSession;
         }
@@ -846,7 +861,8 @@ public sealed partial class DesignArtifactsController : ControllerBase
         {
             existing = await _db.DesignArtifactRuns.Find(item => item.Id == deterministicId).FirstOrDefaultAsync(CancellationToken.None);
             if (existing == null || existing.UserId != userId || existing.RestartedFromRunId != source.Id
-                                 || existing.RestartIdempotencyKeyHash != keyHash)
+                || existing.RestartIdempotencyKeyHash != keyHash
+                || (review && !DeliveryReview.Matches(source, existing, deterministicId, note)))
                 return Conflict(ApiResponse<object>.Fail("DESIGN_ARTIFACT_RESTART_CONFLICT", "重开请求冲突，请刷新后重试"));
             return Accepted(ApiResponse<object>.Ok(ToDto(existing)));
         }
@@ -2013,6 +2029,8 @@ public sealed partial class DesignArtifactsController : ControllerBase
 
 public sealed class RestartDesignArtifactRunRequest
 {
+    public string? ResultHash { get; set; }
+    public string? Correction { get; set; }
     public string? IdempotencyKey { get; set; }
 }
 
