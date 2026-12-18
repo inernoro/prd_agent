@@ -565,6 +565,8 @@ export default function WebPagesPage() {
   const [viewersTarget, setViewersTarget] = useState<{ siteId: string; siteTitle: string } | null>(null);
   const [sitePreview, setSitePreview] = useState<{ site: HostedSite; openComments: boolean } | null>(null);
   const commentSite = sitePreview?.site;
+  // 缩略网页可能在加载完成后自动聚焦，影片打开期间避免它们截走播放器的空格键。
+  const pauseLivePreview = searchFocused || !!commentSite?.isCodeVideo;
   const relatedOpenId = new URLSearchParams(location.search).get('openSite');
   const [relatedOpenError, setRelatedOpenError] = useState('');
   const showSitePreview = useCallback((site: HostedSite) => setSitePreview({ site, openComments: false }), []);
@@ -1423,7 +1425,7 @@ export default function WebPagesPage() {
           <div key={site.id} className="min-w-0">
             <SiteCard
               site={site}
-              pauseLivePreview={searchFocused}
+              pauseLivePreview={pauseLivePreview}
               size={cardSize}
               selected={selectedIds.has(site.id)}
               fresh={freshIds.has(site.id)}
@@ -1448,7 +1450,7 @@ export default function WebPagesPage() {
         {items.map(site => (
           <SiteListItem
             showFolder={groupMode !== 'folder' && currentSpace.kind !== 'team'}
-            pauseLivePreview={searchFocused}
+            pauseLivePreview={pauseLivePreview}
             traffic={siteTraffic[site.id]}
             activity={siteActivity[site.id]}
             relatedSummary={relatedSummaries[site.id]}
@@ -2247,7 +2249,7 @@ export default function WebPagesPage() {
                 site={selectedSite}
                 links={shareLinks}
                 visitorCount={siteVisitors[selectedSite.id]}
-                pauseLivePreview={searchFocused}
+                pauseLivePreview={pauseLivePreview}
                 menuActions={buildCardActionLayers({
                   site: selectedSite,
                   caps: siteCaps(selectedSite),

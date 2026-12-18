@@ -48,7 +48,6 @@ function loadSrcDoc(site: SitePreviewHtmlSite, key: string): PreviewRead {
   if (running) return running;
 
   const controller = site.isCodeVideo ? new AbortController() : undefined;
-  const timeout = controller ? window.setTimeout(() => controller.abort(), 65_000) : undefined;
   const task = (async (): Promise<CacheEntry> => {
     try {
       const filmOptions: [signal?: AbortSignal, codeFilm?: boolean] = controller ? [controller.signal, true] : [];
@@ -66,8 +65,6 @@ function loadSrcDoc(site: SitePreviewHtmlSite, key: string): PreviewRead {
       return { srcDoc: null, error: res.error?.message || '未能取回网页原文' };
     } catch {
       return { srcDoc: null, error: site.isCodeVideo ? filmPreviewError() : '未能取回网页原文' };
-    } finally {
-      if (timeout !== undefined) window.clearTimeout(timeout);
     }
   })();
 
