@@ -1261,9 +1261,13 @@ export function ReprocessChatDrawer({
       // 把权限相关错误（403）特别标注，提示用户去申请 ai-toolbox.use（Codex P2 十轮）
       const rawMsg = msg || '调用失败';
       const isPermError = /\b403\b|权限|forbidden/i.test(rawMsg);
-      const friendlyMsg = isPermError
-        ? 'AI 写作链路需要「百宝箱使用」权限（ai-toolbox.use）。当前账号没有这个权限，请联系管理员开通后再试。'
-        : rawMsg;
+      // 文档问答的流有时直接返回模型路由诊断，面向读者沿用网页问答的配置提示。
+      let friendlyMsg = rawMsg;
+      if (isPermError) {
+        friendlyMsg = 'AI 写作链路需要「百宝箱使用」权限（ai-toolbox.use）。当前账号没有这个权限，请联系管理员开通后再试。';
+      } else if (/\bAppCallerCode\s*=[^,，\n]+[,，]\s*ModelType\s*=/i.test(rawMsg)) {
+        friendlyMsg = '该功能的模型配置尚未就绪，重试无法解决，请联系管理员处理。';
+      }
       // 空回答已在原气泡显示失败原因。仅有部分回答需要保留时另行提示。
       setError(hasAnswerText ? friendlyMsg : null);
       if (submittedInput) setInput(current => current || submittedInput);

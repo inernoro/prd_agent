@@ -82,6 +82,18 @@ describe('问问 AI', () => {
     expect(document.body.textContent?.match(/当前服务额度不足/g)).toHaveLength(1);
     if (partial) expect(document.body.textContent).toContain(partial);
   });
+  it('模型未配置时只给读者展示处理办法，保留可重发的问题', async () => {
+    const input = await mount();
+    await act(async () => button('核心结论').click());
+    const draft = input.value;
+    await act(async () => button('发送').click());
+    await act(async () => api.chat.mock.calls[0][0].onError(
+      '没有对外模型能接住这次请求: AppCallerCode=ai-toolbox.orchestration::chat, ModelType=chat',
+    ));
+    expect(input.value).toBe(draft);
+    expect(document.body.textContent?.match(/模型配置尚未就绪/g)).toHaveLength(1);
+    expect(document.body.textContent).not.toMatch(/AppCallerCode|ModelType/);
+  });
   it('选择快捷技能不会自动发送，发送时把技能和正文一并传递', async () => {
     await mount();
     await act(async () => button('引用技能').click());
