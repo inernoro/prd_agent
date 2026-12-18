@@ -147,6 +147,30 @@ public class ModelResolver : IModelResolver
         resolved.RetryCandidates = usable;
     }
 
+    // 在名录检查可能提升备用线路前，限制专用实例的原生项目请求。配置缺失的其他实例沿用原策略。
+    internal static ModelResolutionResult RestrictNativeProjectUpstream(
+        ModelResolutionResult resolved, string appCallerCode, string? openAiModel)
+    {
+        if (!resolved.Success || openAiModel is null
+            || !string.Equals(appCallerCode, AppCallerRegistry.InfraAgent.NativeProject.Chat, StringComparison.OrdinalIgnoreCase))
+            return resolved;
+
+        bool Allowed(ModelResolutionResult candidate) =>
+            candidate.Success && !candidate.IsExchange && !string.IsNullOrWhiteSpace(openAiModel)
+            && candidate.ActualModel == openAiModel
+            && Uri.TryCreate(candidate.ApiUrl, UriKind.Absolute, out var uri)
+            && uri.Scheme == Uri.UriSchemeHttps && uri.IsDefaultPort && uri.UserInfo.Length == 0
+            && uri.IdnHost.Equals("api.openai.com", StringComparison.OrdinalIgnoreCase);
+
+        if (!Allowed(resolved))
+            return ModelResolutionResult.NotFound(resolved.ExpectedModel,
+                "项目指定的上游与当前线路不一致，修改未开始。请管理员核对项目的模型配置。",
+                GatewayRouteFailure.RouteConfigIncompatible, "native-project-upstream", appCallerCode,
+                resolved.LogicalModelPublicId, resolved.OfferingId);
+        resolved.RetryCandidates?.RemoveAll(candidate => !Allowed(candidate));
+        return resolved;
+    }
+
     /// <summary>
     /// 名录门（白名单的第二道，也是最后一道）。
     ///
@@ -165,6 +189,9 @@ public class ModelResolver : IModelResolver
         bool allowPromotion,
         CancellationToken ct)
     {
+        if (CurrentTenantId == _internalTenantId && string.Equals(appCallerCode,
+                AppCallerRegistry.InfraAgent.NativeProject.Chat, StringComparison.OrdinalIgnoreCase))
+            resolved = RestrictNativeProjectUpstream(resolved, appCallerCode, _config["LlmGateway:NativeProjectOpenAIModel"]);
         if (!resolved.Success) return resolved;
 
         // 主选与整条重试链一次取回。逐个判的话，一个成员全是名录外私有模型的大池

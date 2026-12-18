@@ -4414,7 +4414,7 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
             foreach (var field in SolUnsupportedChatSamplingParameters)
                 requestBody.Remove(field);
 
-        // GPT-5、这些 Sol 型号与已确认的 o 系列使用 max_completion_tokens。
+        // GPT-5、指定的 Sol 和 Astra 型号以及已确认的 o 系列使用 max_completion_tokens。
         // 走共用的那一份，别在这里再写一遍（两份必然漂移，而漂移的表现是上游 400）。
         NormalizeOpenAiChatTokenField(requestBody, resolution);
     }
@@ -4458,7 +4458,8 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
         ["temperature", "top_p", "logprobs", "top_logprobs"];
 
     private static bool UsesCompletionTokenBudget(string? model)
-        => IsGpt5FamilyModel(model) || IsKnownOSeriesModel(model) || IsSolWithResponsesOnlyTools(model);
+        => IsGpt5FamilyModel(model) || IsKnownOSeriesModel(model) || IsSolWithResponsesOnlyTools(model)
+           || NormalizeModelLeaf(model) == "gpt-6.3-astra";
 
     // 仅描述已确认型号的预算与采样规则，不承诺旧型号的 role/stream 等完整协议兼容。
     // 仅接受原名与合法日期快照，不能凭 o 前缀猜未来协议。

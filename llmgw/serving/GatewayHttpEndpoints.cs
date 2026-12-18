@@ -3998,7 +3998,7 @@ public static class GatewayHttpEndpoints
             messages.Add(new JsonObject
             {
                 ["role"] = "system",
-                ["content"] = systemNode.DeepClone(),
+                ["content"] = ConvertClaudeContentToOpenAiContent(systemNode),
             });
         }
 

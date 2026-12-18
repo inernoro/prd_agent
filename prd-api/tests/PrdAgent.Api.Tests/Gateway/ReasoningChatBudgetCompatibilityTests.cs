@@ -134,6 +134,62 @@ public sealed class ReasoningChatBudgetCompatibilityTests
     }
 
     [Theory]
+    [InlineData("https://api.openai.com/v1", "gpt-6.3-astra", true)]
+    [InlineData("https://api.openai.com/v1", "different-model", false)]
+    [InlineData("https://api.openai.com.invalid/v1", "gpt-6.3-astra", false)]
+    [InlineData("https://other.example/v1", "gpt-6.3-astra", false)]
+    [InlineData("http://api.openai.com/v1", "gpt-6.3-astra", false)]
+    [InlineData(null, "gpt-6.3-astra", false)]
+    public void NativeProject_OnlyPermitsDesignatedUpstreamIncludingRetries(string? url, string model, bool allowed)
+    {
+        const string required = "gpt-6.3-astra";
+        var other = new ModelResolutionResult { Success = true, ActualModel = required, ApiUrl = "https://other.example/v1" };
+        var route = new ModelResolutionResult { Success = true, ActualModel = model, ApiUrl = url, RetryCandidates = [other] };
+        const string caller = AppCallerRegistry.InfraAgent.NativeProject.Chat;
+        Assert.Same(route, ModelResolver.RestrictNativeProjectUpstream(route, caller, null));
+        Assert.Same(route, ModelResolver.RestrictNativeProjectUpstream(route, AppCallerRegistry.Desktop.Arena.BattleChat, required));
+        Assert.Single(route.RetryCandidates);
+        var result = ModelResolver.RestrictNativeProjectUpstream(route, caller, required);
+        Assert.Equal(allowed, result.Success);
+        Assert.Empty(result.RetryCandidates ?? []);
+        if (!allowed) Assert.Equal(GatewayRouteFailure.RouteConfigIncompatible, result.FailureCode);
+    }
+
+    [Theory]
+    [InlineData("gpt-6.3-astra", 4096, 1024)]
+    [InlineData("openai/gpt-6.3-astra", 192, 192)]
+    public async Task ProjectMessages_AstraNormalizesBudgetWithoutLosingTools(string model, int requested, int allowed)
+    {
+        var transport = new StrictReasoningUpstream();
+        var gateway = Gateway(transport, model);
+        var native = JsonNode.Parse("""
+            {"system":[{"type":"text","text":"保持其余内容","cache_control":{"type":"ephemeral"}}],
+             "messages":[{"role":"user","content":"改一处标题"}],"stream":true,
+             "tools":[{"name":"Edit","input_schema":{"type":"object","properties":{}}}]}
+            """)!.AsObject();
+        native["max_tokens"] = requested;
+        var convert = typeof(GatewayHttpEndpoints).GetMethod("ConvertClaudeMessagesToOpenAiBody", BindingFlags.NonPublic | BindingFlags.Static)!;
+        var body = (JsonObject)convert.Invoke(null, new object[] { native })!;
+        var request = new GatewayRequest
+        {
+            AppCallerCode = AppCallerRegistry.InfraAgent.NativeProject.Chat, ModelType = ModelTypes.Chat,
+            Stream = true, RequestBody = body, ExpectedModel = "project-model"
+        };
+        var chunks = new List<GatewayStreamChunk>();
+        await foreach (var chunk in gateway.StreamAsync(request)) chunks.Add(chunk);
+        Assert.Equal(1, transport.Calls);
+        AssertWire(transport.Body!, allowed);
+        Assert.Equal(model, transport.Body!["model"]!.GetValue<string>());
+        var system = transport.Body["messages"]![0]!["content"]![0]!.AsObject();
+        Assert.Equal("保持其余内容", system["text"]!.GetValue<string>());
+        Assert.False(system.ContainsKey("cache_control"));
+        Assert.Equal("Edit", transport.Body["tools"]![0]!["function"]!["name"]!.GetValue<string>());
+        Assert.Equal(requested, body["max_tokens"]!.GetValue<int>());
+        Assert.DoesNotContain(chunks, c => c.Type == GatewayChunkType.Error);
+        Assert.Contains(chunks, c => c.Content == "合成结果");
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task BothServingBudgetLayers_PreserveSmallestCapBeforeFinalWire(bool stream)
