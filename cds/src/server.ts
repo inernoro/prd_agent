@@ -6664,7 +6664,7 @@ export function createServer(deps: ServerDeps): express.Express {
       if (signal.aborted) return;
       await planning.scanGithubFileAnchors(projectId);
       if (signal.aborted) return;
-      await planning.sweepDuplicatePairs(projectId, through);
+      await planning.sweepDuplicatePairs(projectId, through, signal);
     },
     onError: () => console.warn('[engineering-planning] 功能消失巡检暂不可用，将重试'),
   });

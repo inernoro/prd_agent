@@ -77,7 +77,7 @@ import { useInfraCatalog } from '@/lib/infraCatalog';
 import { RuntimeValidateButton } from '@/components/deployment/RuntimeValidateButton';
 import { CodePill, ErrorBlock, LoadingBlock } from '@/pages/cds-settings/components';
 import { EnvSetupDialog } from '@/components/env/EnvSetupDialog';
-import { MonitoringDialog } from '@/components/monitoring/MonitoringDialog';
+import { MonitoringDialog, warmMonitoringDialog } from '@/components/monitoring/DeferredMonitoringDialog';
 import { bottomRightToastStyle } from '@/lib/overlayOffsets';
 import { RepoSharingConfirmBody, type RepoSharing } from '@/components/project/RepoSharing';
 
@@ -802,6 +802,8 @@ export function ProjectListPage(): JSX.Element {
               <Button
                 variant="ghost"
                 size="sm"
+                onPointerEnter={warmMonitoringDialog}
+                onFocus={warmMonitoringDialog}
                 onClick={() => setMonitoringOpen(true)}
                 title="运维（性能 / 执行器 / 活动）"
               >

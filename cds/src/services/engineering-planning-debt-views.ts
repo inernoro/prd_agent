@@ -23,17 +23,19 @@ export function matchesDebtView(view: PlanningDebtView, debt: PlanningDebt, toda
   }
 }
 
-const duplicateSnapshots = new WeakMap<PlanningState, Set<string>>();
-export function duplicateDebtIds(state: PlanningState): Set<string> {
+// One scan per immutable revision. Concurrent readers await the same complete set.
+const duplicateSnapshots = new WeakMap<PlanningState, Promise<Set<string>>>();
+export function duplicateDebtIds(state: PlanningState): Promise<Set<string>> {
   const existing = duplicateSnapshots.get(state);
   if (existing) return existing;
   const duplicates = new Set<string>();
-  for (const [left, right] of checkupDuplicatePairs(state.debts.values())) {
+  const pending = checkupDuplicatePairs(state.debts.values(), (left, right) => {
     duplicates.add(left.id);
     duplicates.add(right.id);
-  }
-  duplicateSnapshots.set(state, duplicates);
-  return duplicates;
+  }).then(() => duplicates);
+  duplicateSnapshots.set(state, pending);
+  pending.catch(() => duplicateSnapshots.delete(state));
+  return pending;
 }
 
 export function debtListSummary(scoped: PlanningDebt[], matching: PlanningDebt[], today: string, duplicates: Set<string>, now: number):
