@@ -85,7 +85,7 @@ function DecisionTrail({ item }: { item: PerceptionCase }) {
   </ol>;
 }
 
-function DiskLead({ item }: { item: PerceptionCase }) {
+function DetectionLead({ item, verification = false }: { item: PerceptionCase; verification?: boolean }) {
   const crossed = item.trail?.firstFailureAt;
   const blocked = item.trail?.firstBlockedAt;
   const milestone = blocked ?? crossed;
@@ -97,9 +97,9 @@ function DiskLead({ item }: { item: PerceptionCase }) {
     seconds % 60 + ' 秒',
   ].filter(Boolean).join(' ');
   return <div className="pc-lead">
-    <span>比{blocked ? '首条部署拦截' : '首次触线采样'}早 <b>{lead}</b></span>
+    <span>比{blocked ? '首条部署拦截' : verification ? '核验监控首次报红' : '首次触线采样'}早 <b>{lead}</b></span>
     <span>
-      {crossed && <time dateTime={new Date(crossed).toISOString()} title={clock(crossed)}>触线 {time(crossed)}</time>}
+      {crossed && <time dateTime={new Date(crossed).toISOString()} title={clock(crossed)}>{verification ? '报红' : '触线'} {time(crossed)}</time>}
       {crossed && blocked && '　·　'}
       {blocked && <time dateTime={new Date(blocked).toISOString()} title={clock(blocked)}>拦截 {time(blocked)}</time>}
     </span>
@@ -108,7 +108,7 @@ function DiskLead({ item }: { item: PerceptionCase }) {
 
 /** Show the monitor's actual time buckets. Missing readings break the line. */
 function DiskHistory({ target, item }: { target: UptimeTargetSummary; item: PerceptionCase }) {
-  const fallback = <><Evidence item={item} /><DiskLead item={item} /></>;
+  const fallback = <><Evidence item={item} /><DetectionLead item={item} /></>;
   const buckets = target.buckets;
   const limit = Number(target.healthCheck?.value);
   const start = buckets[0]?.from, end = buckets.at(-1)?.to;
@@ -157,7 +157,7 @@ function DiskHistory({ target, item }: { target: UptimeTargetSummary; item: Perc
       <text className="pc-axis" x="238" y="143" textAnchor="middle">{format((start + end) / 2)}</text>
       <text className="pc-axis" x="465" y="143" textAnchor="end">{format(end)}</text>
     </svg>
-    <DiskLead item={item} />
+    <DetectionLead item={item} />
   </figure>;
 }
 
@@ -206,6 +206,8 @@ export function PerceptionPanel({ summary, targets, now, onOpen }: Props) {
           <p className="pc-proof">{selected.evidence}</p>
           {target?.healthCheck?.componentId === 'host.disk-used-percent'
             ? <DiskHistory target={target} item={selected} /> : <Evidence item={selected} />}
+          {target?.healthCheck?.componentId === 'deploy.artifact-verification-stalled'
+            && <DetectionLead item={selected} verification />}
           <DecisionTrail item={selected} />
           <div className="pc-next">
             <h3>{selected.taken ? <UserRoundCheck size={17} /> : <Radio size={16} />}

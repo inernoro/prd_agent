@@ -1,6 +1,7 @@
 """Bounded, read-only collectors. Never persist requests, raw responses, names or credentials."""
 
 from collections import Counter
+from hashlib import sha256
 import http.client
 import json
 import math
@@ -15,6 +16,7 @@ MAP = "prd-agent"
 DISK = "host.disk-used-percent"
 WEBHOOK = "webhook.dispatch-unresolved"
 WIDGET = "api.widget-stream-failures-6h"
+VERIFIER = "deploy.artifact-verification-stalled"
 CATALOG = "model-catalog.selector-runtime-contract"
 BOARD = "model-leaderboard.staleness"
 INSPECTION = "inspection.freshness."
@@ -75,7 +77,7 @@ def origin(url):
     return url.rstrip("/")
 
 
-def get_json(url, key, timeout):
+def get_json(url, key, timeout, *, budget=None):
     headers = {"Accept": "application/json", "User-Agent": "perception/1"}
     if key:
         headers["X-AI-Access-Key"] = key
@@ -84,19 +86,22 @@ def get_json(url, key, timeout):
         if response.status != 200:
             raise http.client.HTTPException()
         expected = response.length
-        if expected is not None and expected > MAX_BYTES:
+        limit = MAX_BYTES if budget is None else budget["remaining"]
+        if expected is not None and expected > limit:
             raise OverflowError
         # read(n) can return a parseable JSON prefix after a premature EOF.
         # read1 permits deadline checks between packets without buffering an unbounded body.
         body = bytearray()
         while True:
-            chunk = response.read1(min(65536, MAX_BYTES + 1 - len(body)))
+            chunk = response.read1(min(65536, limit + 1 - len(body)))
             if time.monotonic() >= deadline:
                 raise TimeoutError
             if not chunk:
                 break
             body.extend(chunk)
-            if len(body) > MAX_BYTES:
+            if budget is not None:
+                budget["remaining"] = max(0, limit - len(body))
+            if len(body) > limit:
                 raise OverflowError
         if expected is not None and len(body) != expected:
             raise http.client.IncompleteRead(b"")
@@ -241,6 +246,119 @@ def dispatch(doc, projects, now):
             if not pending and re.search(r"\bHTTP 507\b", message) and "磁盘" in message and "冻结" in message:
                 counts["diskBlocked"] = counts.get("diskBlocked", 0) + 1
     return counts
+
+
+def verifier_ref(run_id):
+    # Several admissions can have the same millisecond timestamp. Correlate locally
+    # without publishing or storing the underlying deployment identifier.
+    return sha256(run_id.encode("ascii")).hexdigest()
+
+
+def pull_progress(run, now):
+    """Return the start of the current verifier wait (zero if cleared), and any early warning."""
+    if run["status"] != "queued" or run["phase"] != "artifact-wait":
+        return 0, None
+    events, since = run["events"], timestamp(run["startedAt"])
+    if (not since or not events or run["firstEventSeq"] != 1 or run["seq"] != len(events)
+            or not isinstance(events, list)):
+        raise ValueError
+    waiting, verified, key, rounds, last = True, set(), None, 0, 0
+    previous = since
+    for seq, event in enumerate(events, 1):
+        at, phase = timestamp(event["at"]), event["phase"]
+        if event["seq"] != seq or not previous <= at <= now:
+            raise ValueError
+        previous = at
+        detail = event.get("detail") or {}
+        reason = detail.get("reason")
+        if phase == "artifact-ready":
+            return 0, None
+        if phase == "artifact-wait" and reason:
+            active = reason in ("verification-unavailable", "cache-budget")
+            if reason not in ("verification-unavailable", "cache-budget", "missing", "revision-mismatch",
+                              "platform-mismatch", "target-unresolved", "image-unresolved"):
+                raise ValueError
+            before = len(verified)
+            ids = detail.get("verifiedProfileIds") or []
+            if not isinstance(ids, list) or not all(identifier(p) for p in ids):
+                raise ValueError
+            verified.update(ids)
+            if (not waiting and active) or len(verified) > before:
+                since = at
+            waiting = active
+            if not waiting or key and (key[0] != len(verified) or key[2] != set(detail.get("profileIds") or [])):
+                key, rounds = None, 0
+        if phase != "artifact-check":
+            continue
+        done, total = detail.get("checkpointedProfiles"), detail.get("requiredProfiles")
+        profiles = detail.get("profileIds")
+        if (reason != "verification-unavailable" or not isinstance(detail.get("signals"), list)
+                or "pull-reservation-pending" not in detail["signals"]
+                or type(done) is not int or type(total) is not int or not 0 <= done < total <= 1000
+                or not isinstance(profiles, list) or not profiles or not all(identifier(p) for p in profiles)):
+            key, rounds = None, 0
+            continue
+        new = (done, total, frozenset(profiles))
+        rounds = (rounds + int(at > last)) if new == key else 1
+        key, last = new, at
+    if not waiting:
+        return 0, None
+    if (not key or rounds < 2 or key[0] != len(verified) or key[2] & verified
+            or last < since or now - last > 120_000 or now - since < 240_000):
+        return since, None
+    # Neither the deployment identity, role identifiers nor registry details leave this function.
+    return since, dict(ref=verifier_ref(run["id"]), since=since, last=last, rounds=rounds,
+                       done=key[0], total=key[1], design=key[2] == {"design-opendesign-prd-agent"})
+
+
+def verifier_queue(host, key, timeout):
+    """One scoped list per round. Fetch only plausible waiters and share the request deadline."""
+    deadline = time.monotonic() + timeout - 0.1
+    url = host + "/api/deployment-runs"
+    budget = {"remaining": MAX_BYTES}
+    response = get_json(url + "?project=prd-agent&status=queued&limit=50", key, timeout, budget=budget)
+    rows, now = response["runs"], clock()
+    if not isinstance(rows, list) or len(rows) > 50:
+        raise ValueError
+    queued = []
+    for row in rows:
+        if row["projectId"] != MAP or row["status"] != "queued":
+            raise ValueError
+        if row["phase"] == "artifact-wait":
+            started = timestamp(row["startedAt"])
+            if not started or not re.fullmatch(r"dr_[a-zA-Z0-9_-]{1,80}", row["id"]):
+                raise ValueError
+            if now - started >= 240_000:
+                detail = (row.get("latestEvent") or {}).get("detail") or {}
+                priority = "pull-reservation-pending" in (detail.get("signals") or [])
+                queued.append((not priority, started, row["id"]))
+    # All candidates share one byte and time budget. Inspect explicit hints first,
+    # then recent candidates that could still benefit from an early warning.
+    queued.sort(key=lambda row: (row[0], -row[1]))
+    risks, progress, failure = [], [], None
+    for _, start, ref in queued:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0 or not budget["remaining"]:
+            if not progress:
+                raise TimeoutError
+            break
+        try:
+            run = get_json(url + "/" + ref, key, remaining, budget=budget)["run"]
+            if run["id"] != ref or run["projectId"] != MAP or timestamp(run["startedAt"]) != start:
+                raise ValueError
+            since, risk = pull_progress(run, clock())
+            progress.append([verifier_ref(ref), since])
+            if risk:
+                risks.append(risk)
+        except (KeyError, ValueError, TypeError, AttributeError, OSError, http.client.HTTPException, OverflowError) as exc:
+            if isinstance(exc, error.HTTPError):
+                exc.close()
+            failure = exc
+    if failure and not progress:
+        raise failure
+    return dict(pending=min(risks, key=lambda x: x["since"], default=None),
+                progress=progress, partial=len(progress) < len(queued) or len(rows) == 50
+                or response.get("total", len(rows)) > len(rows))
 
 
 def rejections(doc, since, now):
@@ -431,6 +549,14 @@ def collect(source, projects, timeout=10):
             key = os.environ.get("PERCEPTION_CDS_KEY") or os.environ.get("AI_ACCESS_KEY")
             if not key:
                 raise KeyError
+            if source == "verifier":
+                if MAP not in projects or CDS not in projects:
+                    raise ValueError
+                try:
+                    data = verifier_queue(host, key, timeout)
+                except (KeyError, ValueError, TypeError, AttributeError):
+                    return dict(source=source, started=started, at=clock(), outcome="contract", data=None)
+                return dict(source=source, started=started, at=clock(), outcome="ok", data=data)
             if source == "overview":
                 path = "/api/uptime/summary?segments=1&subscribed=true"
                 project = None

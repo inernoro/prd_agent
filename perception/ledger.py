@@ -11,7 +11,7 @@ from pathlib import Path
 
 from .analysis import HOUR, MINUTE, analyze
 
-TTL = {"overview": 3 * MINUTE, "board": 61 * MINUTE, "boardReference": 61 * MINUTE}
+TTL = {"overview": 3 * MINUTE, "verifier": 2 * MINUTE, "board": 61 * MINUTE, "boardReference": 61 * MINUTE}
 PRIORITY = ("warn", "failed", "check", "gap", "verifying")
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS settings (scope TEXT PRIMARY KEY);
@@ -216,6 +216,7 @@ def milestones(db, case):
     trail = {}
     opened = None
     first_failure = None
+    first_verifier_red = None
     for entry in db.execute("""SELECT at,kind,detail FROM events WHERE id=?
                             AND kind IN ('opened','taken','reviewed','changed','blocked','block-revised') ORDER BY rowid""", (case,)):
         if entry["kind"] == "opened":
@@ -226,6 +227,15 @@ def milestones(db, case):
             if first_failure is None and trail.get("firstState") == "warn":
                 changed = json.loads(entry["detail"])
                 if changed["state"] == "failed" and not changed.get("blockedOnly"):
+                    if first.get("verifierSince"):
+                        # The global counter can turn red for a different deployment. A later
+                        # queue response may corroborate this sample, never replace it.
+                        if first_verifier_red is None:
+                            first_verifier_red = changed.get("sampledAt", changed["observedAt"])
+                        if (changed.get("thresholdAt") != first_verifier_red
+                                or changed.get("verifierRef") != first["verifierRef"]
+                                or changed.get("verifierSince") != first["verifierSince"]):
+                            continue
                     first_failure = changed.get("thresholdAt", changed["observedAt"])
                     # Never compare the warning to ingestion time or treat this as a customer timestamp.
                     if first_failure > opened:
@@ -336,6 +346,7 @@ def transition(db, card, now):
     state, observed = card["state"], card["observedAt"]
     blocks = card.pop("_rejections", None)
     stream_last = card.pop("_streamLast", None)
+    verifier = card.pop("_verifier", None)
     samples = card.pop("_samples", {target: observed for target in card["targetIds"]})
     if stream_last and interrupted_recovery(db, row, card, stream_last, now):
         return
@@ -356,6 +367,19 @@ def transition(db, card, now):
             block_scope(db, case, now, blocks)
         return
     case, old = row["id"], json.loads(row["card"])
+    if old.get("verifierRef"):
+        # A new role verified, a return to upstream waiting, or leaving the queue
+        # ends this stall. A truncated list that missed this deployment proves nothing.
+        ref = old["verifierRef"]
+        card.setdefault("verifierRef", ref)
+        card.setdefault("verifierSince", old["verifierSince"])
+        progress = [s for key, s in (verifier or {}).get("progress", []) if key == ref]
+        clear = (all(s == 0 or s > old["verifierSince"] for s in progress) if progress
+                 else verifier and not verifier["partial"])
+        if state == "ok" and (not clear or verifier["checked"] < old.get("recheckedAt", 0)):
+            state = "gap"
+            card.update(state=state, facts=[], evidence="监控读数已通过，尚未确认原部署的镜像核验恢复进展。",
+                        action="复核 MAP 在途部署和核验回执，再确认恢复。")
     if stream_last is not None and state == "check" and old.get("lastFailureAt"):
         # The newest query can be empty or unavailable. Keep the original comparison
         # point without presenting the previous response as a successful recheck.
@@ -414,6 +438,8 @@ def transition(db, card, now):
     baseline = old.get("previousDispatch", old)
     pressure = "remainingPoints" in card and card["remainingPoints"] < old.get("remainingPoints", card["remainingPoints"])
     escalated = (pressure or state == "failed" and old["state"] != "failed"
+                 or card.get("verifierRef") and (card["verifierRef"] != old.get("verifierRef")
+                                                or card["verifierSince"] > old.get("verifierSince", 0))
                  or card.get("lastFailureAt") == old.get("lastFailureAt") and "lastFailureCount" in old
                  and card.get("lastFailureCount", 0) > old["lastFailureCount"]
                  or card.get("activeDispatch", 0) > baseline.get("activeDispatch", 0)
@@ -425,7 +451,8 @@ def transition(db, card, now):
         # Keep the historical receipt and owner. Previous tests did not cover this escalation.
         db.execute("DELETE FROM reviews WHERE id=?", (case,))
     if (old["state"] != card["state"] or old["title"] != card["title"]
-            or old.get("blockedOnly") and card.get("thresholdAt")):
+            or old.get("blockedOnly") and card.get("thresholdAt")
+            or old.get("verifierSince") and not old.get("thresholdAt") and card.get("thresholdAt")):
         event(db, case, now, "changed", card)
     elif escalated:
         event(db, case, now, "escalated", card)
@@ -492,6 +519,7 @@ def _report(db, projects, now, records, path, required):
             card.pop("_samples", None)
             card.pop("_rejections", None)
             card.pop("_streamLast", None)
+            card.pop("_verifier", None)
         cases = []
         for row in db.execute("""SELECT cases.*,reviews.result FROM cases
                             LEFT JOIN reviews USING(id) WHERE closed IS NULL"""):
@@ -499,11 +527,15 @@ def _report(db, projects, now, records, path, required):
             fact = current.get((row["project"], row["signal"]))
             if fact and fact["state"] == "gap":
                 card = separate_dispatch(dict(fact, targetIds=fact["targetIds"] or card["targetIds"]), card)
+            card.pop("verifierRef", None)
             cases.append(dict(separate_dispatch(card), id=row["id"], openedAt=row["opened"], taken=bool(row["owner"]),
                               work=row["work"], review=row["result"], trail=milestones(db, row["id"])))
         data["cases"] = sorted(cases, key=lambda c: (PRIORITY.index(c["state"]), c["projectId"], c["key"]))
         data["quiet"] = [c for c in cards if c["state"] == "quiet"]
         data["sources"] = {name: dict(at=r["at"], outcome=r["outcome"]) for name, r in snapshots.items()}
+        verifier = snapshots.get("verifier")
+        if verifier and verifier["outcome"] == "ok" and verifier["data"]["partial"]:
+            data["sources"]["verifier"]["outcome"] = "partial"
         # A new positive reading from one source can coexist with a missing original target.
         # Surface that gap consistently in the CLI, process exit code, and mounted view.
         gaps = {(c["projectId"], c["key"]): c for c in cards if c["state"] == "gap" or c.get("inputGap")}

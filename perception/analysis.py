@@ -2,7 +2,7 @@
 
 from datetime import datetime, timezone
 
-from .sources import BOARD, CATALOG, CDS, DISK, EXTRA, IMAGE, INSPECTION, LIVE, MAP, WEBHOOK, WIDGET
+from .sources import BOARD, CATALOG, CDS, DISK, EXTRA, IMAGE, INSPECTION, LIVE, MAP, VERIFIER, WEBHOOK, WIDGET
 
 MINUTE = 60_000
 HOUR = 60 * MINUTE
@@ -10,7 +10,7 @@ LEVELS = {"warn": "预告", "failed": "异常", "check": "待核查", "gap": "�
           "quiet": "无样本", "verifying": "恢复待确认", "ok": "正常", "closed": "已复核"}
 NAMES = {
     DISK: "CDS 磁盘容量", WEBHOOK: "代码推送派发", WIDGET: "预览状态连接",
-    "self.bundle-stale": "CDS 前端版本",
+    "self.bundle-stale": "CDS 前端版本", VERIFIER: "部署镜像核验",
     BOARD: "模型榜快照", CATALOG: "模型选择目录",
     INSPECTION + "active-models-48h": "在用模型巡检",
     INSPECTION + "core-business-48h": "核心业务巡检",
@@ -87,6 +87,14 @@ def newer_disconnect(row, extra, now):
     last = disconnect_at(extra)
     return (row["project"] == CDS and row["component"] == WIDGET and
             row["at"] < last <= now and now - last < 6 * HOUR)
+
+
+def verifier_risk(row, extra, now):
+    if row["project"] == CDS and row["component"] == VERIFIER:
+        risk = extra.get("verifier", {}).get("pending")
+        if risk and recent(risk["last"], now, 2 * MINUTE):
+            return risk
+    return None
 
 
 def newer_rejection(row, extra, now):
@@ -194,6 +202,8 @@ def classify(row, now, extra):
             result["_rejections"] = extra["blocks"]
         if project == CDS and name == WIDGET:
             result["_streamLast"] = disconnect_at(extra)
+        if project == CDS and name == VERIFIER:
+            result["_verifier"] = extra.get("verifier")
         if state in ("warn", "failed", "check"):
             result["facts"] = [dict(label=label, value=v) for label, v in facts(row, extra)]
             if result["observedAt"] > row["at"]:
@@ -226,6 +236,39 @@ def classify(row, now, extra):
             if level in ("gap", "quiet"):
                 case.update(inputGap=True, facts=[])
             return case
+
+    if name == VERIFIER and project == CDS:
+        queue = extra.get("verifier")
+        risk = verifier_risk(row, extra, now)
+        # A read of one project's queue can give a head start. It cannot clear or
+        # attribute a global count, which includes recently ended timeouts.
+        global_count = level in ("failed", "warn") and value is not None and value > 0
+        original = f"CDS 采到 {value:g} 项停滞或近期超时。" if global_count else ""
+        if risk:
+            if level in ("gap", "quiet"):
+                original = "原监控缺少有效样本。"
+            seconds = (queue["checked"] - risk["since"]) // 1000
+            subject = "设计服务镜像" if risk["design"] else "同一批镜像"
+            text = (f"MAP 一次部署已核验 {risk['done']}/{risk['total']} 项。{subject}连续 {risk['rounds']} 轮等待拉取回执。"
+                    f"截至复核已有 {seconds // 60} 分 {seconds % 60} 秒无进展。")
+            text += "满 5 分钟将达到停滞告警线。" if seconds < 300 else "已达到 5 分钟停滞告警线。"
+            state = "failed" if level == "failed" else "warn"
+            title = "部署镜像核验停滞" if global_count else "部署镜像核验持续等待"
+            case = finding(state, original + text, "核对原拉取任务是否结束、回执是否入账。避免并发补拉。", title,
+                           max(at, risk["last"]))
+            case.update(verifierRef=risk["ref"], verifierSince=risk["since"],
+                        sampledAt=at, recheckedAt=queue["checked"],
+                        facts=[dict(label="核验进度", value=f"{risk['done']} / {risk['total']}"),
+                               dict(label="连续等待", value=f"{risk['rounds']} 轮"),
+                               dict(label="停滞告警线", value="5 分钟")])
+            if level == "failed" and global_count and risk["since"] + 5 * MINUTE <= at <= queue["checked"]:
+                case["thresholdAt"] = at
+            if level in ("gap", "quiet"):
+                case["inputGap"] = True
+            return case
+        if global_count:
+            return finding(level, original + "包含核验无进展满 5 分钟的部署和近 15 分钟因核验停滞结束的部署。",
+                           "查看 CDS 系统事件，区分仍在等待和已经超时结束的任务。", "部署镜像核验异常")
 
     if level == "gap" and not newer:
         return finding(level, "缺少有效的新读数，旧结论保留。", "检查采集周期、授权与探针心跳。")
@@ -470,7 +513,7 @@ def analyze(sources, projects, now, ttl):
                 overview = data
         elif outcome == "ok":
             extra[source] = (dict(response["data"], checked=response["at"])
-                             if source in ("streams", "dispatch") else response["data"])
+                             if source in ("streams", "dispatch", "verifier") else response["data"])
         if source in SOURCE_NAMES:
             scope = projects if source == "overview" else (MAP,)
             for project in scope:
@@ -489,7 +532,8 @@ def analyze(sources, projects, now, ttl):
         parent = by_id.get(row["parent"])
         if parent and parent["project"] == row["project"] and phase(parent, now) not in ("ok", "verifying"):
             # One collection outage must not create one business incident per dependent metric.
-            if not (newer_disconnect(row, extra, now) or newer_rejection(row, extra, now) or newer_dispatch(row, extra, now)):
+            if not (newer_disconnect(row, extra, now) or newer_rejection(row, extra, now)
+                    or newer_dispatch(row, extra, now) or verifier_risk(row, extra, now)):
                 continue
             row = dict(row, unavailable=True)
         result = classify(row, now, extra)

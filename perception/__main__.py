@@ -19,7 +19,7 @@ from .ledger import TTL, history, open_db, report, review, take
 from .sources import CDS, MAP, WEBHOOK, clock, collect, identifier
 
 PERIOD = {"overview": 60, "map": 300, "inspections": 300, "board": 3600, "boardReference": 3600,
-          "janitor": 300, "blocks": 60, "dispatch": 300}
+          "janitor": 300, "blocks": 60, "dispatch": 300, "verifier": 60}
 STATIC_SECONDS = 30
 REVIEWS = {"tested": "本地验证通过，待线上复核", "investigated": "已核查，持续观察", "incomplete": "已核查，待补证据"}
 EVENTS = {"opened": "立项", "taken": "接手", "reviewed": "核查", "changed": "变化",
@@ -56,7 +56,7 @@ def channels(projects, diagnose=False, compare_board=False):
     if CDS in projects and diagnose:
         result.extend(["streams", "handoffs", "janitor", "blocks"])
         if MAP in projects:
-            result.append("dispatch")
+            result.extend(["dispatch", "verifier"])
     return result
 
 
@@ -102,6 +102,9 @@ def show(data, structured=False):
     reference = data["sources"].get("boardReference")
     if reference and reference["outcome"] != "ok":
         print("CDS main 榜单对照不可用。正式环境结论仍以正式数据为准。")
+    verifier = data["sources"].get("verifier")
+    if verifier and verifier["outcome"] != "ok":
+        print("镜像核验明细不完整，无法排除其他排队风险。")
     sys.stdout.flush()
 
 
@@ -185,7 +188,7 @@ def signature_of(card):
     dispatch = card.get("previousDispatch", card)
     return (card["state"], card["taken"], card.get("review"), card.get("remainingPoints"),
             card.get("bursts"), card.get("unmatched"), card["trail"].get("firstBlockedAt"),
-            dispatch.get("lastFailureAt"), card.get("lastFailureCount"),
+            dispatch.get("lastFailureAt"), card.get("lastFailureCount"), card.get("verifierSince"),
             dispatch.get("activeDispatch"), dispatch.get("activeBlocked"))
 
 
@@ -228,7 +231,7 @@ check 和 status 返回 2 表示采集缺口或执行失败。风险以事件状
     subs = root.add_subparsers(dest="command", required=True)
     for name, description in (("check", "立即采样、判断和复核"), ("watch", "独立常驻，按源采集并定期盘查")):
         cmd = subs.add_parser(name, help=description)
-        cmd.add_argument("--diagnose", action="store_true", help="另查状态流、磁盘、部署拦截、归档和公开榜单时效")
+        cmd.add_argument("--diagnose", action="store_true", help="另查状态流、磁盘、部署拦截、镜像核验、归档和公开榜单时效")
         cmd.add_argument("--compare-board", action="store_true", help="诊断时附上 CDS main 的公开榜单对照")
     subs.add_parser("status", help="只读最近结论，离线检查时效")
     subs.add_parser("heartbeat", help="仅核对常驻进程和摘要时效，数据源故障不影响进程心跳")

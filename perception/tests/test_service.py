@@ -67,6 +67,17 @@ class Collectors(unittest.TestCase):
 class Worker(unittest.TestCase):
     """Separate OS process and two real loopback HTTP servers, with no inherited credentials."""
 
+    def test_queue_and_details_share_one_read_budget(self):
+        url = self.env["CDS_HOST"] + "/inspection-checks"
+        budget = {"remaining": 1024}
+        sources.get_json(url, None, 2, budget=budget)
+        size = 1024 - budget["remaining"]
+        self.assertGreater(size, 1)
+        budget["remaining"] = size * 2 - 1
+        sources.get_json(url, None, 2, budget=budget)
+        with self.assertRaises(OverflowError):
+            sources.get_json(url, None, 2, budget=budget)
+
     def setUp(self):
         self.requests = []
         self.mode = "cut"
