@@ -462,8 +462,9 @@ export async function apiDownload(
   fallbackFileName: string,
   didRefresh = false,
   allowAnonymous = false,
+  signal?: AbortSignal,
 ): Promise<ApiDownloadedFile> {
-  return apiDownloadInner(path, fallbackFileName, didRefresh, allowAnonymous, captureAuthSession());
+  return apiDownloadInner(path, fallbackFileName, didRefresh, allowAnonymous, captureAuthSession(), signal);
 }
 
 async function apiDownloadInner(
@@ -472,8 +473,10 @@ async function apiDownloadInner(
   didRefresh: boolean,
   allowAnonymous: boolean,
   session: AuthSession,
+  signal?: AbortSignal,
 ): Promise<ApiDownloadedFile> {
   const assertSession = () => {
+    signal?.throwIfAborted();
     if (!isSameAuthSession(session)) throw new ApiDownloadError(sessionChangedMessage, 'AUTH_SESSION_CHANGED', 0);
   };
   assertSession();
@@ -491,7 +494,7 @@ async function apiDownloadInner(
 
   let response: Response;
   try {
-    response = await fetch(resolveApiUrl(path), { headers });
+    response = await fetch(resolveApiUrl(path), { headers, signal });
   } catch {
     assertSession();
     throw new Error('网络连接异常，请检查网络后重试。');
@@ -507,7 +510,7 @@ async function apiDownloadInner(
     const refreshed = !didRefresh && await tryRefreshAdminToken();
     assertSession();
     if (refreshed) {
-      return apiDownloadInner(path, fallbackFileName, true, allowAnonymous, session);
+      return apiDownloadInner(path, fallbackFileName, true, allowAnonymous, session, signal);
     }
     const latestAuth = useAuthStore.getState();
     if (latestAuth.isAuthenticated) {
