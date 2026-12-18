@@ -1,3 +1,5 @@
+import { MongoDesignWorkspaceStore } from '../../src/services/design-review-notices.js';
+import { MongoProjectRevisionStore } from '../../src/services/project-revision-store.js';
 import type { CdsState } from '../../src/types.js';
 import { MongoSplitStateBackingStore } from '../../src/infra/state-store/mongo-split-store.js';
 import { RealMongoSplitHandle } from '../../src/infra/state-store/mongo-split-handle.js';
@@ -27,6 +29,48 @@ describe.skipIf(!uri)('读写记录存进真实 MongoDB', () => {
     await store?.close();
     await client?.db(database).dropDatabase();
     await client?.close();
+  });
+
+  it('keeps projected design notices in revision order and excludes workspace bodies', async () => {
+    const design = new MongoDesignWorkspaceStore(uri!, database, 'cds_design_workspace_commits');
+    const projectId = 'design-one';
+    try {
+      const commits = Array.from({ length: 68 }, (_, i) => ({
+        projectId, revision: i + 1, request: { body: 'private' }, assets: [{ base64: 'private' }],
+        ...(i % 3 ? { design: { id: 'one', version: { title: 'notice', version: i + 1, delivery: { body: 'private' } },
+          reviewers: [{ id: 'actor', label: 'private' }], comment: { body: 'private' }, unfreeze: { version: 1, reason: 'private' },
+          reviewRequested: false, frozen: 1, notifyReviewersAt: '2026-01-01T00:00:00Z' } } : {}),
+      }));
+      await client.db(database).collection('cds_design_workspace_commits').insertMany([
+        ...commits.reverse(), { projectId: 'other', revision: 3 },
+      ]);
+      const seen: Array<{ projectId: string; revision: number }> = [];
+      await design.readReviews(projectId, 2, row => seen.push(row));
+      expect(seen).toHaveLength(66);
+      expect(seen.every((row, i) => row.revision === i + 3 && row.projectId === projectId)).toBe(true);
+      expect(seen[0]).toEqual({ projectId, revision: 3, design: { id: 'one',
+        version: { version: 3, title: 'notice' }, reviewers: [{ id: 'actor' }], reviewRequested: false, frozen: 1,
+        unfreeze: { version: 1 }, notifyReviewersAt: '2026-01-01T00:00:00Z' } });
+      expect(seen[1]).toEqual({ projectId, revision: 4 });
+      expect(JSON.stringify(seen)).not.toContain('private');
+    } finally { await design.close(); }
+  });
+
+  it('reads only the requested projects and observes an approver removal on the next batch', async () => {
+    const access = new MongoProjectRevisionStore<{ projectId: string; revision: number; approverId: string | null }>(
+      uri!, database, 'cds_preview_access_requests');
+    const projects = Array.from({ length: 22 }, (_, i) => 'notice-' + i);
+    try {
+      expect((await access.readMany(projects)).size).toBe(0);
+      for (const projectId of [projects[3], 'unrelated']) {
+        await access.append({ projectId, revision: 1, approverId: 'one' });
+      }
+      const assigned = await access.readMany(projects);
+      expect([...assigned.keys()]).toEqual([projects[3]]);
+      expect(assigned.get(projects[3])?.[0].approverId).toBe('one');
+      await access.append({ projectId: projects[3], revision: 2, approverId: null });
+      expect((await access.readMany(projects)).get(projects[3])?.map(row => row.approverId)).toEqual(['one', null]);
+    } finally { await access.close(); }
   });
 
   it('restores the latest PRs at the requested revision using the Mongo projection without reading asset bytes', async () => {

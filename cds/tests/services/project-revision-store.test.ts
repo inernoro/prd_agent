@@ -78,3 +78,25 @@ describe('Mongo 项目历史流式读取', () => {
     } finally { await store.close(); }
   });
 });
+
+describe('跨项目通知批读', () => {
+  it('按项目与修订号排列，空项目不额外查询，分片限定范围', async () => {
+    const db = createStore();
+    const cursor = { sort: vi.fn().mockReturnThis(), batchSize: vi.fn().mockReturnThis(),
+      toArray: vi.fn().mockResolvedValueOnce([{ projectId: 'p0', revision: 1 }, { projectId: 'p0', revision: 2 }])
+        .mockResolvedValueOnce([{ projectId: 'p64', revision: 1 }]) };
+    mongo.find.mockClear().mockReturnValue(cursor);
+    try {
+      expect(await db.readMany([])).toEqual(new Map());
+      const ids = Array.from({ length: 65 }, (_, i) => 'p' + i);
+      const rows = await db.readMany([...ids, 'p0']);
+      expect(mongo.find).toHaveBeenCalledTimes(2);
+      expect(mongo.find.mock.calls.map(args => args[0].projectId.$in)).toEqual([ids.slice(0, 64), ['p64']]);
+      expect(mongo.find.mock.calls[0][0].revision).toEqual({ $gt: 0 });
+      expect(cursor.sort).toHaveBeenCalledWith({ projectId: 1, revision: 1 });
+      expect(rows.get('p0')?.map(x => x.revision)).toEqual([1, 2]);
+      expect(rows.get('p64')).toEqual([{ projectId: 'p64', revision: 1 }]);
+      expect(cursor.batchSize).toHaveBeenCalledWith(32);
+    } finally { await db.close(); }
+  });
+});
