@@ -102,7 +102,7 @@ describe('通知正文', () => {
     expect(m.body).toContain('MAP 后端');
     expect(m.title).toBe('环境待确认 系统待确认');
     expect(m.body).not.toContain('用户现在用不了');
-    expect(m.body).toContain('检查异常');
+    expect(m.body).toContain('检查未通过');
     expect(m.body).not.toContain('下一步');
     expect(m.url).toBe('https://cds.example.com/status');
     expect(m.level).toBe('active');
@@ -110,7 +110,7 @@ describe('通知正文', () => {
 
   it('基础设施故障不冒充业务故障', () => {
     const m = renderAlarmMessage({ ...EVENT, kind: 'infra-down' });
-    expect(m.body).toContain('原因未明');
+    expect(m.body).toContain('请核对记录');
     expect(m.body).not.toContain('已不可用');
     expect(m.level).toBe('active');
   });

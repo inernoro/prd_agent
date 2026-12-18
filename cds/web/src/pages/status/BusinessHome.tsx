@@ -5,7 +5,7 @@ import { ArrowRight, AlertTriangle, CheckCircle2, Search, Settings2 } from 'luci
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { formatRelative, proberLiveness, SOURCE_META, type UptimeSummary, type UptimeTargetSummary } from '@/lib/monitorCenter';
-import { businessProjects, catalogProjects, explainTarget, HOME_STATES, homeState, sortHomeTargets, type HomeState } from '@/lib/statusHome';
+import { businessProjects, catalogProjects, explainTarget, HOME_STATES, homeState, sortHomeTargets, targetStory, type HomeState } from '@/lib/statusHome';
 
 export function HomeStateBadge({ state }: { state: HomeState }): JSX.Element {
   return <span className={cn('status-home-badge', state === 'down' ? 'text-destructive bg-destructive/10' : state === 'up' ? 'text-ok bg-ok-soft' : 'text-muted-foreground bg-muted')}>{HOME_STATES[state]}</span>;
@@ -33,7 +33,7 @@ export function BusinessHome({ targets, now, summary, onOpen, onProject, onManag
         <div className="status-home-issues">
           {(showAll ? issues : issues.slice(0, 1)).map((target) => <button key={target.id} onClick={() => onOpen(target.id)} className="status-home-issue">
             <div className="flex flex-wrap items-center gap-2"><HomeStateBadge state="down" /><span className="status-home-muted">{target.projectName || target.projectId} · {target.environmentLabel}</span></div>
-            <strong>{target.name}</strong><p>{explainTarget(target).impact}</p>
+            <strong>{targetStory(target, now).title}</strong><p>{explainTarget(target).impact}</p>
             <span className="status-home-link">查看原因与处理建议 <ArrowRight className="h-4 w-4" /></span>
           </button>)}
           {issues.length > 1 && <Button variant="outline" onClick={() => setShowAll(!showAll)}>{showAll ? '收起' : `查看全部 ${issues.length} 项异常`}</Button>}
@@ -45,7 +45,7 @@ export function BusinessHome({ targets, now, summary, onOpen, onProject, onManag
           {projects.map((project) => <button key={project.id} className="status-home-panel status-home-project" onClick={() => onProject(project.id)}>
             <div className="flex items-start justify-between gap-3"><h3>{project.name}</h3><HomeStateBadge state={project.state} /></div>
             <p className="status-home-muted">{project.targets.length} 项检查 · {project.counts.up} 项正常</p>
-            <p>{project.counts.down ? `${project.counts.down} 项待处理：${project.targets[0].name}` : project.counts.overdue + project.counts.unknown ? `${project.counts.overdue + project.counts.unknown} 项缺少足够的最新证据` : project.counts.paused ? `${project.counts.paused} 项暂停，不计为正常` : '已接入的检查均通过'}</p>
+            <p>{project.counts.down ? `${project.counts.down} 项待处理：${targetStory(project.targets[0], now).title}` : project.counts.overdue + project.counts.unknown ? `${project.counts.overdue + project.counts.unknown} 项缺少足够的最新证据` : project.counts.paused ? `${project.counts.paused} 项暂停，不计为正常` : '已接入的检查均通过'}</p>
             <span className="status-home-link">查看监控 <ArrowRight className="h-4 w-4" /></span>
           </button>)}
         </div>
@@ -70,7 +70,7 @@ export function MonitorCatalog({ targets, now, projectId, onProject, onOpen }: {
   const [source, setSource] = useState('custom');
   const [page, setPage] = useState(0);
   const projectOptions = catalogProjects(targets);
-  const shown = sortHomeTargets(targets.filter((t) => (projectId === null || t.projectId === projectId) && (source === 'all' || t.source === source) && (state === 'all' || homeState(t, now) === state) && `${t.name} ${t.projectName || ''} ${t.projectId}`.toLowerCase().includes(query.toLowerCase().trim())), now);
+  const shown = sortHomeTargets(targets.filter((t) => (projectId === null || t.projectId === projectId) && (source === 'all' || t.source === source) && (state === 'all' || homeState(t, now) === state) && `${t.name} ${targetStory(t, now).title} ${t.projectName || ''} ${t.projectId}`.toLowerCase().includes(query.toLowerCase().trim())), now);
   const maxPage = Math.max(0, Math.ceil(shown.length / 20) - 1);
   const currentPage = Math.min(page, maxPage);
   return <section className="status-home-panel status-home-catalog">
@@ -83,7 +83,7 @@ export function MonitorCatalog({ targets, now, projectId, onProject, onOpen }: {
     </div>
     <p className="status-home-muted" role="status">共 {shown.length} 项 · 第 {currentPage + 1} / {maxPage + 1} 页</p>
     <div className="status-home-rows">{shown.slice(currentPage * 20, (currentPage + 1) * 20).map((t) => <button key={t.id} className="status-home-row" onClick={() => onOpen(t.id)}>
-      <HomeStateBadge state={homeState(t, now)} /><div className="min-w-0 flex-1"><strong>{t.name}</strong><p className="status-home-muted">{t.projectName || t.projectId || '未归属项目'} · {t.environmentLabel} · {SOURCE_META[t.source].label}</p><p>{homeState(t, now) === 'down' ? explainTarget(t).impact : homeState(t, now) === 'up' ? '最近检查通过' : homeState(t, now) === 'paused' ? '检查暂停或排除，无法提供当前结论' : '缺少足够的最新检查证据'}</p></div><span className="status-home-muted">{t.lastSample ? formatRelative(t.lastSample.t, now) : '尚无检查'}</span><ArrowRight className="h-5 w-5 shrink-0" />
+      <HomeStateBadge state={homeState(t, now)} /><div className="min-w-0 flex-1"><strong>{targetStory(t, now).title}</strong><p className="status-home-muted">{t.projectName || t.projectId || '未归属项目'} · {t.environmentLabel} · {SOURCE_META[t.source].label}</p><p>{homeState(t, now) === 'down' ? explainTarget(t).impact : homeState(t, now) === 'up' ? '最近检查通过' : homeState(t, now) === 'paused' ? '检查暂停或排除，无法提供当前结论' : '缺少足够的最新检查证据'}</p></div><span className="status-home-muted">{t.lastSample ? formatRelative(t.lastSample.t, now) : '尚无检查'}</span><ArrowRight className="h-5 w-5 shrink-0" />
     </button>)}</div>
     {!shown.length && <p className="py-8 text-center">没有符合条件的监控，请调整筛选或在监控管理中添加。</p>}
     <div className="status-home-pagination"><Button variant="outline" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>上一页</Button><Button variant="outline" disabled={currentPage === maxPage} onClick={() => setPage(currentPage + 1)}>下一页</Button></div>
