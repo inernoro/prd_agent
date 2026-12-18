@@ -2863,15 +2863,27 @@ public class InfraAgentSessionService : IInfraAgentSessionService
             body: null,
             ct,
             allowErrorResponse: true);
+        return await ReadCdsReservationAsync(response, clientRequestId, ct);
+    }
+
+    internal static async Task<JsonElement?> ReadCdsReservationAsync(
+        HttpResponseMessage response, string clientRequestId, CancellationToken ct)
+    {
+        var body = await response.Content.ReadAsStringAsync(ct);
         if (!response.IsSuccessStatusCode)
         {
+            // A proxy 400 on the lookup does not resolve the original create attempt.
+            // Let create recovery keep its clientRequestId, and stop retry the lookup.
+            var status = (int)response.StatusCode;
+            var unknown = IsUnattributedCdsBadRequest(response, body);
             throw new InfraAgentSessionException(
                 InfraAgentSessionErrorCodes.CdsRequestFailed,
-                BuildCdsRequestFailureMessage((int)response.StatusCode, await response.Content.ReadAsStringAsync(ct)),
-                MapCdsStopFailureStatus((int)response.StatusCode));
+                BuildCdsRequestFailureMessage(status, body),
+                unknown ? StatusCodes.Status502BadGateway : MapCdsStopFailureStatus(status),
+                unknown ? null : status, ReadCdsErrorCode(body));
         }
 
-        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+        using var doc = JsonDocument.Parse(body);
         if (!doc.RootElement.TryGetProperty("items", out var items) || items.ValueKind != JsonValueKind.Array)
         {
             throw new InfraAgentSessionException(

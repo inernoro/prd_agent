@@ -279,6 +279,7 @@ function DeliveryExecution({ runId, storeId }: { runId: string; storeId: string 
   const [reconnect, setReconnect] = useState(0);
   const [restarting, setRestarting] = useState(false);
   const [restartError, setRestartError] = useState('');
+  const [restartBlocked, setRestartBlocked] = useState(false);
   const [files, setFiles] = useState<InformationDeliveryFile[]>([]);
   const [selectedFile, setSelectedFile] = useState('index.html');
   const [content, setContent] = useState<string>();
@@ -307,6 +308,10 @@ function DeliveryExecution({ runId, storeId }: { runId: string; storeId: string 
         return null;
       }
       setRun(result.data);
+      // A read may restore the retry action. It must never create or bill a new run.
+      if (result.data.runId === runId && result.data.retryInstruction && !result.data.deliveryArchive) {
+        setRestartBlocked(false);
+      }
       setPhase(result.data.phase);
       setError('');
       if (result.data.previewRevision != null) {
@@ -447,7 +452,7 @@ function DeliveryExecution({ runId, storeId }: { runId: string; storeId: string 
   const restartingNow = useRef(false);
   const [archiving, setArchiving] = useState(false);
   const restart = async (revise = false) => {
-    if (restartingNow.current || archiving) return;
+    if (restartingNow.current || archiving || (!revise && restartBlocked)) return;
     const note = revisionNote.trim();
     const review = revise && note && done && run?.deliveryResultHash && !archived && !run.deliveryArchive
       ? { resultHash: run.deliveryResultHash, correction: note }
@@ -476,7 +481,9 @@ function DeliveryExecution({ runId, storeId }: { runId: string; storeId: string 
         try { sessionStorage.removeItem(retrySlot); } catch { /* Storage is optional. */ }
       }
       if (response.success) navigate({ search: `?run=${encodeURIComponent(response.data.runId)}` });
-      else setRestartError(response.error?.message || '暂时无法开始，请重试');
+      else if (!review && response.error?.code === 'DESIGN_ARTIFACT_NOT_RESTARTABLE') {
+        setRestartBlocked(true);
+      } else setRestartError(response.error?.message || '暂时无法开始，请重试');
     } catch {
       setRestartError('暂时未收到确认，请保留本次内容并重试。');
     } finally { restartingNow.current = false; setRestarting(false); }
@@ -494,10 +501,16 @@ function DeliveryExecution({ runId, storeId }: { runId: string; storeId: string 
           {run.resolvedModel}{run.resolvedPlatform ? ` · ${run.resolvedPlatform}` : ''}
         </p>}
         {failed && run && <div className="mb-4 grid gap-2 text-sm">
-          <p role="alert">{runtimeFailureRecoveryMessage(run, 'generate')}</p>
-          <Button variant="secondary" disabled={restarting} onClick={() => void restart()}>
-            {restarting ? '正在重试' : '用原资料和作者纠正重试'}
-          </Button>
+          {restartBlocked ? <>
+            <p role="alert">当前不能用原资料重试。可先核对任务状态，或返回知识库重新选择资料。</p>
+            <Button variant="secondary" onClick={() => setReconnect(v => v + 1)}>重新核对任务</Button>
+          </> : <>
+            <p role="alert">{runtimeFailureRecoveryMessage(run, 'generate')}</p>
+            <p>重试会保留当前记录，使用原资料和作者纠正创建新任务。</p>
+            <Button variant="secondary" disabled={restarting} onClick={() => void restart()}>
+              {restarting ? '正在重试' : '用原资料和作者纠正重试'}
+            </Button>
+          </>}
           {restartError && <p role="alert">{restartError}</p>}
         </div>}
         {progressLog.length > 1 && <details className="mb-4 text-sm">

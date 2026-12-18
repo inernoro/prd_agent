@@ -8,7 +8,7 @@ import InformationDeliveryPage from '../InformationDeliveryPage';
 import { generateSpeech } from '@/services/real/mcpSpeech';
 import { createDesignArtifactRun, restartDesignArtifactRun, archiveInformationDelivery } from '@/services/real/webPages';
 
-const session = vi.hoisted(() => ({ hasVideo: true, status: 'Queued', phase: '等待作者补答', deliveryWaitingSince: '2026-12-17T00:01:00Z' }));
+const session = vi.hoisted(() => ({ hasVideo: true, retryInstruction: '原任务要求' as string | null, status: 'Queued', phase: '等待作者补答', deliveryWaitingSince: '2026-12-17T00:01:00Z' }));
 vi.mock('@/services/real/webPages', () => ({
   restartDesignArtifactRun: vi.fn(),
   archiveInformationDelivery: vi.fn(),
@@ -52,6 +52,7 @@ let container: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
 beforeEach(() => {
   session.hasVideo = true;
+  session.retryInstruction = '原任务要求';
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   container = document.createElement('div');
   document.body.appendChild(container);
@@ -92,6 +93,24 @@ it('等待补答时直接展示待裁定的问题，作者不必切换文件查�
   expect(container.querySelector('form')?.textContent).toContain('恰好 200 条怎么提交？');
   expect(container.querySelector('iframe')).toBeTruthy();
 });
+it('原资料重试暂时被拒后只核对状态，不自动发起新任务', async () => {
+  await renderTask('Error');
+  const retry = vi.mocked(restartDesignArtifactRun);
+  retry.mockResolvedValue({ success: false, error: { code: 'DESIGN_ARTIFACT_NOT_RESTARTABLE', message: '无法重试' } } as never);
+  const find = (label: string) => Array.from(container.querySelectorAll('button')).find(b => b.textContent?.includes(label));
+  await act(async () => find('用原资料')!.click());
+  expect(find('用原资料')).toBeUndefined();
+  expect(find('重新核对任务')).toBeTruthy();
+  session.retryInstruction = null;
+  await act(async () => find('重新核对任务')!.click());
+  expect(find('用原资料')).toBeUndefined();
+  session.retryInstruction = '原任务要求';
+  await act(async () => find('重新核对任务')!.click());
+  expect(find('用原资料')).toBeTruthy();
+  expect(retry).toHaveBeenCalledTimes(1);
+  expect(container.textContent).toContain('新任务');
+});
+
 it('节点明确拒绝后重试使用新请求，网络结果未知时保持原编号', async () => {
   await renderTask('Error');
   const retry = vi.mocked(restartDesignArtifactRun);

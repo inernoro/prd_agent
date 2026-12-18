@@ -600,17 +600,7 @@ public sealed class OpenDesignRemoteArtifactExecutor : IDesignArtifactExecutor, 
                         await RecordDeliverySessionAsync(run, replacement.Id);
                     return replacement;
                 },
-                async failed =>
-                {
-                    try
-                    {
-                        await _sessions.StopAsync(run.UserId, failed.Id, CancellationToken.None);
-                    }
-                    catch (Exception stopError)
-                    {
-                        _logger.LogWarning(stopError, "丢弃起步失败的 OpenDesign 会话时停止失败 session={SessionId}", failed.Id);
-                    }
-                },
+                failed => _sessions.StopAsync(run.UserId, failed.Id, CancellationToken.None),
                 replacement =>
                 {
                     startAttempts++;
@@ -924,7 +914,7 @@ public sealed class OpenDesignRemoteArtifactExecutor : IDesignArtifactExecutor, 
         Func<InfraAgentSessionView, CancellationToken, Task<InfraAgentSessionView>> startReady,
         Func<CancellationToken, Task<InfraAgentRuntimeProviderView?>> readProvider,
         Func<CancellationToken, Task<InfraAgentSessionView>> createReplacement,
-        Func<InfraAgentSessionView, Task> discard,
+        Func<InfraAgentSessionView, Task<InfraAgentSessionView?>> discard,
         Action<InfraAgentSessionView> onReplaced,
         DateTime deadline,
         CancellationToken ct,
@@ -964,7 +954,12 @@ public sealed class OpenDesignRemoteArtifactExecutor : IDesignArtifactExecutor, 
                     failure.Message, failure.UpstreamCode);
             }
 
-            await discard(current);
+            // Stop may return a still-stopping snapshot if cleanup is leased elsewhere.
+            // Keep this session as the cleanup target until its stop has been confirmed.
+            var stopped = await discard(current);
+            if (stopped?.Status != InfraAgentSessionStatuses.Stopped ||
+                !string.Equals(stopped.Id, current.Id, StringComparison.Ordinal))
+                throw new InvalidOperationException("尚未确认原工作区已停止，本次未创建新会话。请稍后查看运行状态。");
             current = await createReplacement(ct);
             onReplaced(current);
         }

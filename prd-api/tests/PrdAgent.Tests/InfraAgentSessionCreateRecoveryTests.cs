@@ -8,6 +8,46 @@ namespace PrdAgent.Tests;
 public sealed class InfraAgentSessionCreateRecoveryTests
 {
     [Theory]
+    [InlineData("")]
+    [InlineData("<html>Bad Request</html>")]
+    public async Task UnattributedLookupFailureKeepsOriginalReservationPending(string body)
+    {
+        using var creation = new HttpResponseMessage(System.Net.HttpStatusCode.Accepted);
+        using var lookup = new HttpResponseMessage(System.Net.HttpStatusCode.BadRequest)
+            { Content = new StringContent(body) };
+        var persisted = false;
+        var error = await Assert.ThrowsAnyAsync<InfraAgentSessionException>(() =>
+            InfraAgentSessionService.ProcessCdsCreateResponseAsync(creation,
+                (_, _) => { persisted = true; return Task.CompletedTask; },
+                recoverAsync: ct => InfraAgentSessionService.ReadCdsReservationAsync(lookup, "original", ct)));
+        Assert.False(persisted);
+        Assert.Equal(InfraAgentSessionErrorCodes.SessionCreationPending, error.ErrorCode);
+    }
+
+    [Theory]
+    [InlineData(400, false)]
+    [InlineData(400, true)]
+    [InlineData(401, false)]
+    [InlineData(403, false)]
+    public async Task AttributedReservationRejectionPreservesStatusAndCode(int status, bool header)
+    {
+        using var creation = new HttpResponseMessage(System.Net.HttpStatusCode.Accepted);
+        using var lookup = new HttpResponseMessage((System.Net.HttpStatusCode)status)
+        {
+            Content = new StringContent(header ? "Invalid" : """{"error":{"code":"access_denied"}}""")
+        };
+        if (header) lookup.Headers.Add("X-CDS-Request-Id", "response-id");
+        var error = await Assert.ThrowsAnyAsync<InfraAgentSessionException>(() =>
+            InfraAgentSessionService.ProcessCdsCreateResponseAsync(creation,
+                (_, _) => throw new InvalidOperationException("must not persist"),
+                recoverAsync: ct => InfraAgentSessionService.ReadCdsReservationAsync(lookup, "original", ct)));
+        Assert.Equal(InfraAgentSessionErrorCodes.CdsRequestFailed, error.ErrorCode);
+        Assert.Equal(status, error.HttpStatus);
+        Assert.Equal(status, error.UpstreamStatus);
+        if (!header) Assert.Equal("access_denied", error.UpstreamCode);
+    }
+
+    [Theory]
     [InlineData(200, "io")]
     [InlineData(201, "http")]
     [InlineData(202, "cancel")]

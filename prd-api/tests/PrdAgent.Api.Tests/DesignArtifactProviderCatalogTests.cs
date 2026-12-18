@@ -1044,7 +1044,7 @@ public class DesignArtifactProviderCatalogTests
             _ => Task.FromResult<InfraAgentRuntimeProviderView?>(
                 BuildProvider(verificationPending: ++providerReads == 1)),
             _ => Task.FromResult(second),
-            failed => { discarded.Add(failed.Id); return Task.CompletedTask; },
+            failed => { discarded.Add(failed.Id); return Task.FromResult<InfraAgentSessionView?>(failed with { Status = InfraAgentSessionStatuses.Stopped }); },
             replacement => replaced.Add(replacement.Id),
             DateTime.UtcNow.AddSeconds(5),
             CancellationToken.None,
@@ -1055,6 +1055,31 @@ public class DesignArtifactProviderCatalogTests
         Assert.Equal(["session-a"], discarded);
         Assert.Equal(["session-b"], replaced);
         Assert.Equal(2, providerReads);
+    }
+
+    [Theory]
+    [InlineData(null, null)]
+    [InlineData("session-a", "stopping")]
+    [InlineData("session-a", "running")]
+    [InlineData("other-session", "stopped")]
+    public async Task NoReplacementWithoutConfirmedStopOfSameSession(string? id, string? status)
+    {
+        var creates = 0;
+        var first = BuildSession() with { Id = "session-a" };
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            OpenDesignRemoteArtifactExecutor.StartWithTransientRuntimeRetryAsync(
+                first,
+                (_, _) => throw new InfraAgentSessionException(
+                    InfraAgentSessionErrorCodes.CdsRequestFailed, "temporarily unavailable", 502),
+                _ => Task.FromResult<InfraAgentRuntimeProviderView?>(BuildProvider()),
+                _ => { creates++; return Task.FromResult(BuildSession()); },
+                _ => Task.FromResult<InfraAgentSessionView?>(id == null ? null : first with { Id = id, Status = status! }),
+                _ => { },
+                DateTime.UtcNow.AddSeconds(5),
+                CancellationToken.None,
+                pollDelay: TimeSpan.Zero));
+        Assert.Equal(0, creates);
+        Assert.Contains("停止", error.Message);
     }
 
     [Fact]
@@ -1068,7 +1093,7 @@ public class DesignArtifactProviderCatalogTests
                     InfraAgentSessionErrorCodes.CdsRequestFailed, "docker unavailable", 502),
                 _ => Task.FromResult<InfraAgentRuntimeProviderView?>(BuildProvider(healthy: false)),
                 _ => { creates++; return Task.FromResult(BuildSession()); },
-                _ => Task.CompletedTask,
+                failed => Task.FromResult<InfraAgentSessionView?>(failed with { Status = InfraAgentSessionStatuses.Stopped }),
                 _ => { },
                 DateTime.UtcNow.AddSeconds(5),
                 CancellationToken.None,
@@ -1095,7 +1120,7 @@ public class DesignArtifactProviderCatalogTests
                 },
                 _ => Task.FromResult<InfraAgentRuntimeProviderView?>(BuildProvider()),
                 _ => Task.FromResult(BuildSession()),
-                _ => Task.CompletedTask,
+                failed => Task.FromResult<InfraAgentSessionView?>(failed with { Status = InfraAgentSessionStatuses.Stopped }),
                 _ => { },
                 DateTime.UtcNow.AddSeconds(5),
                 CancellationToken.None,
@@ -1115,7 +1140,7 @@ public class DesignArtifactProviderCatalogTests
                 (_, _) => throw new DesignArtifactExecutionCancelledException("stopped"),
                 _ => { reads++; return Task.FromResult<InfraAgentRuntimeProviderView?>(BuildProvider()); },
                 _ => Task.FromResult(BuildSession()),
-                _ => Task.CompletedTask,
+                failed => Task.FromResult<InfraAgentSessionView?>(failed with { Status = InfraAgentSessionStatuses.Stopped }),
                 _ => { },
                 DateTime.UtcNow.AddSeconds(5),
                 CancellationToken.None,
@@ -1136,7 +1161,7 @@ public class DesignArtifactProviderCatalogTests
                     502, 422, "workspace_transfer_origin_mismatch"),
                 _ => { reads++; return Task.FromResult<InfraAgentRuntimeProviderView?>(BuildProvider()); },
                 _ => { creates++; return Task.FromResult(BuildSession()); },
-                _ => Task.CompletedTask,
+                failed => Task.FromResult<InfraAgentSessionView?>(failed with { Status = InfraAgentSessionStatuses.Stopped }),
                 _ => { },
                 DateTime.UtcNow.AddSeconds(5), CancellationToken.None));
         Assert.Equal(0, reads);
