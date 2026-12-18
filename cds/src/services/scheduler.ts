@@ -412,7 +412,7 @@ export class SchedulerService {
     if (!branch.lastAccessedAt) {
       branch.lastAccessedAt = new Date(this.clock.now()).toISOString();
     }
-    this.stateService.save();
+    this.stateService.save([{ kind: 'branches', id: slug }]);
   }
 
   /**
@@ -437,20 +437,20 @@ export class SchedulerService {
 
     this.cooling.add(slug);
     branch.heatState = 'cooling';
-    this.stateService.save();
+    this.stateService.save([{ kind: 'branches', id: slug }]);
 
     try {
       if (this.coolFn) {
         await this.coolFn(slug);
       }
       branch.heatState = 'cold';
-      this.stateService.save();
+      this.stateService.save([{ kind: 'branches', id: slug }]);
       console.log(`[scheduler] cooled branch "${slug}"`);
     } catch (err) {
       console.error(`[scheduler] cool failed for "${slug}":`, (err as Error).message);
       // Revert on failure so we retry next tick.
       branch.heatState = 'hot';
-      this.stateService.save();
+      this.stateService.save([{ kind: 'branches', id: slug }]);
       throw err;
     } finally {
       this.cooling.delete(slug);
@@ -495,7 +495,7 @@ export class SchedulerService {
 
     if (branch) {
       branch.heatState = 'warming';
-      this.stateService.save();
+      this.stateService.save([{ kind: 'branches', id: slug }]);
     }
 
     try {
@@ -506,13 +506,13 @@ export class SchedulerService {
       if (fresh) {
         fresh.heatState = 'hot';
         fresh.lastAccessedAt = new Date(this.clock.now()).toISOString();
-        this.stateService.save();
+        this.stateService.save([{ kind: 'branches', id: slug }]);
       }
     } catch (err) {
       const fresh = this.stateService.getBranch(slug);
       if (fresh) {
         fresh.heatState = 'cold';
-        this.stateService.save();
+        this.stateService.save([{ kind: 'branches', id: slug }]);
       }
       throw err;
     }
@@ -526,7 +526,7 @@ export class SchedulerService {
     if (!branch) throw new Error(`分支 "${slug}" 不存在`);
     branch.pinnedByUser = true;
     branch.userPin = pin;
-    this.stateService.save();
+    this.stateService.save([{ kind: 'branches', id: slug }]);
   }
 
   /**
@@ -537,14 +537,14 @@ export class SchedulerService {
     const branch = this.stateService.getBranch(slug);
     if (!branch) throw new Error(`分支 "${slug}" 不存在`);
     branch.pinnedByUser = false;
-    this.stateService.save();
+    this.stateService.save([{ kind: 'branches', id: slug }]);
   }
 
   reviewConfigPin(slug: string, pin: BranchPin): void {
     const branch = this.stateService.getBranch(slug);
     if (!branch || !this.config.pinnedBranches.includes(slug) || !pin.authorizationRef) throw new Error('仅可复核已登记的配置保护，且必须保留授权依据');
     branch.configPinReview = { ...pin, configuredBranches: [...this.config.pinnedBranches] };
-    this.stateService.save();
+    this.stateService.save([{ kind: 'branches', id: slug }]);
   }
 
   /**

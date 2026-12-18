@@ -2226,6 +2226,72 @@ describe('MongoSplitStateBackingStore', () => {
     return { handle, state, store, write, project: state.getProject('p')! };
   }
 
+  it('keeps an acknowledged key use through full checkpoints without a second project write', async () => {
+    const { handle, state, store, project, write } = await keyStampFixture();
+    for (let i = 0; i < 3; i++) {
+      state.touchAgentKeyLastUsed('p', 'key'); await state.flush();
+      state.save(); await state.flush();
+      state.save([{ kind: 'projects' }]); await state.flush();
+    }
+    expect(write).toHaveBeenCalledTimes(3);
+    expect(handle.projects.bulkWrites).toHaveLength(0);
+    expect(handle.projects.docs.get('p')!.doc).toEqual(project);
+    // A real project change still has to go through the ordinary write path.
+    state.updateProject('p', { name: 'changed' }); await state.flush();
+    expect(handle.projects.bulkWrites).toHaveLength(1);
+    expect(handle.projects.docs.get('p')!.doc).toEqual(state.getProject('p'));
+    await store.close();
+  });
+
+  it('compares the acknowledged versions of all keys, including changes back to earlier timestamps', async () => {
+    const { handle, state, store, project, write } = await keyStampFixture();
+    const keys = project.agentKeys!;
+    keys[0].lastUsedAt = '2020-01-01T00:00:00.000Z';
+    keys.push({ ...keys[0], id: 'key-2', hash: 'another' });
+    state.save([{ kind: 'projects', id: 'p' }]); await state.flush();
+    handle.projects.bulkWrites = [];
+    for (const id of ['key-2', 'key']) {
+      state.touchAgentKeyLastUsed('p', id); await state.flush();
+    }
+    expect(write).toHaveBeenCalledTimes(2);
+    state.save(); await state.flush();
+    expect(handle.projects.bulkWrites).toHaveLength(0);
+    keys[1].lastUsedAt = '2020-01-01T00:00:00.000Z';
+    state.save(); await state.flush();
+    expect(handle.projects.bulkWrites).toHaveLength(1);
+    expect(handle.projects.docs.get('p')!.doc).toEqual(project);
+    await store.close();
+  });
+
+  it('a delayed stamp cannot mark a concurrent change as already saved', async () => {
+    const { handle, state, store, project, write } = await keyStampFixture();
+    const apply = write.getMockImplementation()!;
+    let resume!: () => void;
+    const gate = new Promise<void>(resolve => { resume = resolve; });
+    write.mockImplementationOnce(async (...args) => { await gate; return apply(...args); });
+    state.touchAgentKeyLastUsed('p', 'key');
+    const first = state.flush(); await vi.waitFor(() => expect(write).toHaveBeenCalledTimes(1));
+    project.agentKeys![0].revokedAt = '2026-01-01T00:00:00.000Z';
+    state.save(); const next = state.flush();
+    resume(); await Promise.all([first, next]);
+    expect(handle.projects.bulkWrites).toHaveLength(1);
+    expect(handle.projects.docs.get('p')!.doc).toEqual(project);
+    await store.close();
+  });
+
+  it('does not trust an unacknowledged stamp in the next project comparison', async () => {
+    const { handle, state, store, write } = await keyStampFixture();
+    write.mockResolvedValueOnce(false);
+    state.touchAgentKeyLastUsed('p', 'key'); await state.flush();
+    expect(handle.projects.bulkWrites).toHaveLength(0);
+    expect(handle.projects.docs.get('p')!.doc.agentKeys![0].lastUsedAt).toBeUndefined();
+    // An explicit settings edit is a full project operation.
+    state.updateProject('p', { name: 'new settings' }); await state.flush();
+    expect(handle.projects.bulkWrites).toHaveLength(1);
+    expect(handle.projects.docs.get('p')!.doc).toEqual(state.getProject('p'));
+    await store.close();
+  });
+
   it('only stamps the last use of one existing project key, without copying unrelated project history', async () => {
     const { handle, state, store, project, write } = await keyStampFixture();
     const base = structuredClone(project);
@@ -2312,7 +2378,8 @@ describe('MongoSplitStateBackingStore', () => {
 
   it('only reports slow project copies with sanitized call sites, distinct from full snapshots', async () => {
     const { state, store } = await keyStampFixture();
-    const before = getExperienceSamples().filter(x => x.kind === 'state-snapshot').length;
+    // The 200-entry ring can evict an older full snapshot. Check only newly appended events.
+    const before = new Set(getExperienceSamples());
     const fake = vi.spyOn(performance, 'now');
     let t = performance.now();
     fake.mockImplementation(() => t += 60);
@@ -2320,11 +2387,12 @@ describe('MongoSplitStateBackingStore', () => {
       state.updateProject('p', { name: 'SENSITIVE_TEST_NAME' });
       await state.flush();
     } finally { fake.mockRestore(); }
-    const report = getExperienceSamples().findLast(x => x.kind === 'project-snapshot');
+    const added = getExperienceSamples().filter(x => !before.has(x));
+    const report = added.findLast(x => x.kind === 'project-snapshot');
     expect(report?.cloneMs).toBeGreaterThanOrEqual(50);
     expect(report?.caller.join(' ')).toContain('updateProject');
     expect(JSON.stringify(report)).not.toContain('SENSITIVE_TEST_NAME');
-    expect(getExperienceSamples().filter(x => x.kind === 'state-snapshot')).toHaveLength(before);
+    expect(added.filter(x => x.kind === 'state-snapshot')).toHaveLength(0);
     await store.close();
   });
 
