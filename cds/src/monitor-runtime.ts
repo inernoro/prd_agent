@@ -78,7 +78,7 @@ interface Checkpoint { sources: Record<string, SourceState>; receipts: Receipt[]
 
 async function main() {
   const destination = testDestination(process.env);
-  const root = process.env.CDS_MONITOR_RUNTIME_DIR;
+  const root = process.env.CDS_MONITOR_RUNTIME_DIR ?? '';
   if (!root) throw new Error('需要独立工作目录 CDS_MONITOR_RUNTIME_DIR');
   const stateFile = join(root, 'checkpoint.json');
   const viewDir = join(root, 'view');
@@ -128,8 +128,11 @@ async function main() {
         await save(viewFile, rows);
         if (destination) for (const receipt of result.receipts) {
           delivery = delivery.then(async () => {
-            const status = await notifyTestReceipt(receipt, destination);
+            const status = await notifyTestReceipt(receipt, destination, root);
             if (status) console.log(JSON.stringify({ event: receipt.id, status }));
+          }).catch(() => {
+            // 投递可能已被接收。禁止重发、输出密钥或阻断后续事件。
+            console.error(JSON.stringify({ event: receipt.id, status: 'delivery-evidence-missing' }));
           });
         }
         console.log(JSON.stringify({ startedAt, source: source.id, at: result.state.lastPollAt, samples: result.state.samples,

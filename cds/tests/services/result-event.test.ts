@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { tmpdir } from 'node:os';
-import { mkdtemp, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, stat, writeFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { observe, type FinalResult, type ResultSource, type SourceState } from '../../src/services/monitor-results.js';
 import { monitorProjection, projectResults } from '../../src/services/monitor-projection.js';
@@ -74,6 +74,7 @@ describe('按通知打开同一事件', () => {
   });
 
   it('独立采集默认静默，按项目显式启用测试收件端，Bark 携带原通知链接', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'result-bark-'));
     const send = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{"code":200}'));
     try {
       const first = open();
@@ -84,16 +85,70 @@ describe('按通知打开同一事件', () => {
       const cfg = testDestination(env)!;
       expect(testDestination({})).toBeUndefined();
       expect(() => testDestination({ ...env, CDS_MONITOR_TEST_CONSOLE: 'http://example.invalid' })).toThrow();
-      await notifyTestReceipt(msg);
-      await notifyTestReceipt(msg, { ...cfg, projectId: 'two' });
+      await notifyTestReceipt(msg, undefined, dir);
+      await notifyTestReceipt(msg, { ...cfg, projectId: 'two' }, dir);
       expect(send).not.toHaveBeenCalled();
-      expect(await notifyTestReceipt(msg, cfg)).toBe('accepted');
+      expect(await notifyTestReceipt(msg, cfg, dir)).toBe('accepted');
+      const path = join(dir, 'bark-deliveries.json');
+      expect(JSON.parse(await readFile(path, 'utf8'))).toMatchObject([
+        { receiptId: msg.id, status: 'accepted', stage: 'accepted', response: { http: 200, code: 200 } },
+      ]);
+      expect((await stat(path)).mode & 0o077).toBe(0);
       const url = new URL(String(send.mock.calls[0][0]));
       expect(url.searchParams.get('url')).toBe(env.CDS_MONITOR_TEST_CONSOLE + resultEventPath(msg.id));
       expect(url.searchParams.get('icon')).toContain('monitor-failed.png');
       expect(resultMessage(recovered, cfg.consoleBase)).toMatchObject({ icon: expect.stringContaining('monitor-recovered.png'),
         level: 'passive', url: cfg.consoleBase + resultEventPath(recovered.id) });
-    } finally { send.mockRestore(); }
+    } finally { send.mockRestore(); await rm(dir, { recursive: true, force: true }); }
+  });
+
+  it('私有回执可区分通道拒绝、格式错误、超时和超长正文，不记录带密钥的地址或用户内容', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'result-bark-'));
+    const cfg = { key: 'secret-bark-key', serverUrl: 'https://push.invalid/private-path',
+      consoleBase: 'https://console.invalid', projectId: 'one' };
+    const msg = open().receipts[0];
+    const send = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response('{"code":400,"message":"device not found","data":{"token":"private-key"}}',
+        { headers: { 'content-type': 'application/json', 'x-request-id': 'private-id' } }))
+      .mockResolvedValueOnce(new Response('<html>secret-bark-key account@example.com</html>', { status: 502 }))
+      .mockRejectedValueOnce(new DOMException('secret-bark-key', 'TimeoutError'))
+      .mockResolvedValueOnce(new Response('x'.repeat(70000)))
+      .mockResolvedValueOnce(new Response('{"code":"200","message":"account@example.com"}'));
+    try {
+      for (let i = 0; i < 5; i++) {
+        expect(await notifyTestReceipt({ ...msg, id: msg.id + i }, cfg, dir)).toBe('unconfirmed');
+      }
+      const raw = await readFile(join(dir, 'bark-deliveries.json'), 'utf8');
+      expect(raw).not.toMatch(/secret-bark-key|private-|account@|<html>|xxxx/);
+      expect(JSON.parse(raw)).toMatchObject([
+        { receiptId: msg.id + '0', stage: 'rejected', response: { http: 200, code: 400, reason: 'device not found' } },
+        { stage: 'parse', response: { http: 502, parsed: false, digest: expect.any(String) } },
+        { stage: 'request', failure: 'timeout', response: null },
+        { stage: 'limit', response: { truncated: true } },
+        { stage: 'contract', response: { codeState: 'type', codeType: 'string' } },
+      ]);
+      expect(send).toHaveBeenCalledTimes(5);
+    } finally { send.mockRestore(); await rm(dir, { recursive: true, force: true }); }
+  });
+
+  it('读取中断保留已收到的状态，回执按上限轮换，审计不可写时不重发', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'result-bark-'));
+    const path = join(dir, 'bark-deliveries.json');
+    const cfg = { key: 'test', serverUrl: 'https://push.invalid', consoleBase: 'https://console.invalid', projectId: 'one' };
+    const msg = open().receipts[0];
+    const send = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response(new ReadableStream({ start(c) { c.error(new DOMException('timeout', 'TimeoutError')); } })))
+      .mockResolvedValueOnce(new Response('{"code":200}'));
+    try {
+      await writeFile(path, JSON.stringify(Array.from({ length: 500 }, (_, i) => ({ receiptId: i }))));
+      expect(await notifyTestReceipt(msg, cfg, dir)).toBe('unconfirmed');
+      const rows = JSON.parse(await readFile(path, 'utf8'));
+      expect(rows).toHaveLength(500);
+      expect(rows[0].receiptId).toBe(1);
+      expect(rows[499]).toMatchObject({ stage: 'body', failure: 'timeout', response: { http: 200, truncated: true } });
+      await expect(notifyTestReceipt(msg, cfg, join(dir, 'missing'))).rejects.toThrow();
+      expect(send).toHaveBeenCalledTimes(2);
+    } finally { send.mockRestore(); await rm(dir, { recursive: true, force: true }); }
   });
 
   it('已有常规告警保留事件身份与报告入口，兼容路径前缀和缺失事件', () => {
