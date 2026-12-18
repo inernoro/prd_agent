@@ -921,7 +921,7 @@ test('CDS 同一版本的固定摘要镜像能通过，错误提交、摘要截�
     lastDeployDispatchCommitSha: sha, services: { web: { ...service }, api: service } };
   assert.equal(deployedRuntimeCommit(branch), sha);
   assert.equal(evaluateCdsReadiness(branch, sha).ready, true);
-  for (const image of [valid.slice(0, -1), valid + 'x', valid.replace(sha, 'c'.repeat(40)),
+  for (const image of [valid.slice(0, -1), valid + 'x', valid + digest, valid.replace(sha, 'c'.repeat(40)),
     valid.replace('registry/', 'cds-managed/'), 'registry/app' + digest]) {
     service.deployedImage = image;
     assert.equal(deployedRuntimeCommit(branch), '');

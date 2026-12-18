@@ -1,6 +1,7 @@
 import { chromium, type Page } from 'playwright';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { previewSetupScript, projectSetupPrompt } from '../../src/widget-setup.js';
+import { buildWidgetScript } from '../../src/widget-script.js';
 
 const settings = 'https://cds.example.test/cds-settings?setupProject=example#auth';
 const browserPath = process.env.CDS_CHROMIUM_PATH;
@@ -32,6 +33,50 @@ async function show(page: Page, status: object, signedIn = true) {
 }
 
 describe('预览浮窗的登录接入引导', () => {
+  it('真实 V13 浮窗识别网关登录后的用户菜单，提示返回主入口，关闭后可从面板找回', async () => {
+    const page = await browser.newPage();
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(error.message));
+    try {
+      const sha = 'c'.repeat(40);
+      const branch = { id: 'example-main', branch: 'main', projectId: 'example', status: 'running',
+        githubCommitSha: sha, targetCommitSha: sha, runningCommitSha: sha };
+      const requests: string[] = [];
+      await page.route('**/*', route => {
+        const path = new URL(route.request().url()).pathname;
+        if (path === '/') return route.fulfill({ contentType: 'text/html', body: '<!doctype html><main data-cds-authenticated="false"></main>' });
+        if (path === '/_cds/api/branches') return route.fulfill({ json: { consoleOrigin: 'https://cds.example.test', branches: [branch] } });
+        if (path === '/_cds/api/build-profiles') return route.fulfill({ json: { profiles: [{ projectId: 'example', id: 'api', name: 'API' }] } });
+        if (path === '/_cds/api/hosted-sso/panel/status') {
+          requests.push(route.request().method());
+          return route.fulfill({ json: { enabled: false, setup: { mode: 'portal', url: 'https://primary.example.test' } } });
+        }
+        return route.abort();
+      });
+      await page.goto('https://gateway.example.test/');
+      await page.addScriptTag({ content: 'window.EventSource=class extends EventTarget { close(){} };' });
+      await page.addScriptTag({ content: buildWidgetScript(branch.id, 'main', sha)
+        .replace(/^\s*<script data-cds-widget>/, '').replace(/<\/script>\s*$/, '') });
+      const widget = page.locator('#cds-v13-widget');
+      const tip = widget.locator('.cds-setup-tip');
+      await widget.locator('.cds-setup:not([hidden])').waitFor({ state: 'attached', timeout: 6000 });
+      expect(await tip.isVisible()).toBe(false);
+      await page.evaluate(() => {
+        document.querySelector('main')!.outerHTML = '<main class="lg-console-shell"><button aria-label="打开用户菜单">账号</button></main>';
+      });
+      await tip.waitFor({ state: 'visible', timeout: 6500 });
+      expect(await tip.innerText()).toContain('模型网关');
+      expect(await tip.locator('a').getAttribute('href')).toBe('https://primary.example.test/');
+      expect(await tip.getByText('复制接入提示词').isVisible()).toBe(false);
+      await tip.locator('[data-later]').click();
+      await widget.locator('.cds:not(.x) .cds-fold, .cds.x .cds-open').click({ timeout: 3000 });
+      await widget.getByText('一键登录接入', { exact: true }).click({ timeout: 3000 });
+      expect(await widget.locator('.cds-setup [data-copy]').isVisible()).toBe(true);
+      expect(requests).toEqual(['GET']);
+      expect(errors).toEqual([]);
+    } finally { await page.close(); }
+  }, 25000);
+
   it('登录后延时一次，复制只提供静态接入说明，配置完成后移除入口', async () => {
     const page = await browser.newPage();
     try {

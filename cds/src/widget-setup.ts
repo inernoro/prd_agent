@@ -3,7 +3,9 @@
 export const projectSetupPrompt = [
   '请在当前仓库为项目预览接入 CDS 托管登录。先检查已有的登录服务和 OIDC 实现，复用已有入口，不改正式环境，不修改其他项目或已有授权。',
   '用项目主入口同源 GET /api/v1/auth/cds/start 与 /api/v1/auth/cds/callback，使用授权码和 PKCE S256、一次性 state 和 nonce。后端只信任部署下发的 CdsSso__Enabled、CdsSso__Issuer、CdsSso__ClientId、CdsSso__RedirectUri，严格校验签名、签发者、受众、时效和回调，回跳只允许站内路径。缺配置时保持原登录，不显示接入入口。',
-  '登录页提供同源 a[data-cds-login-entry]，登录后用 cds:account-link-probe、cds:account-link-state、cds:account-link-start、cds:account-link-confirm 和 cds:account-link-cancel 对接浮窗。事件只能触发界面操作，服务端验证两边会话和本人确认后才绑定。项目内复用绑定，区分账号，禁止按用户名或邮箱自动合并。',
+  '仅在同源 /login 页提供 a[data-cds-login-entry]，href 指向登录入口并保留本地 returnUrl。给它设置 data-cds-binding-check="/api/v1/auth/cds/binding/status"。该同源 POST 端点仅在受信任的 CDS 预览配置下启用，校验来源，用后端向签发站点的 /api/hosted-sso/panel/check 提交一次性 ticket、配置的 clientId 和 redirectUri。核对返回的 projectId，只返回 state 为 linked、unbound 或 denied，不返回账号详情。校验失败不授予登录，也不能把查询当成登录。',
+  '项目登录后在 document 监听 cds:account-link-probe、cds:account-link-start、cds:account-link-confirm 和 cds:account-link-cancel。注册后发送 cds:account-link-client-ready，使用 CustomEvent("cds:account-link-state") 回传 detail，包含 state、account、cdsAccount、linked 和 notice。按流程使用 hidden、ready、reauth、ineligible、busy、confirm 和 linked 状态，未登录时隐藏，不向页面暴露票据。',
+  '事件只触发界面操作。服务端对变更做防跨站请求校验，验证两边会话、一次性绑定请求和本人确认后才绑定。按签发者、受信任项目、账号库和稳定主体标识隔离绑定，同项目同账号库内复用，支持多账号选择和撤销，禁止按用户名或邮箱自动合并。无效、过期或取消都保留原登录方式。',
   '告诉我承接回调的服务和路径，等系统所有者在 CDS 批准后，仅在指定预览部署验证。实测首次绑定、退出后一键登录回跳、拒绝和未授权场景。不要索要或输出任何密钥、令牌和密码。'
 ].join('\n');
 
@@ -19,7 +21,9 @@ export const previewSetupScript = String.raw`
     var section=document.createElement('details');
     section.className='cds-setup';
     section.hidden=true;
-    section.innerHTML='<summary>一键登录接入</summary><p></p><footer><button type="button" class="cds-cta" data-copy>复制接入提示词</button><a target="_blank" rel="noopener noreferrer"></a></footer><textarea readonly hidden aria-label="手动复制接入提示词"></textarea>';
+    section.innerHTML='<summary class="cds-row"><span>一键登录接入</span></summary><p></p><footer><button type="button" class="cds-cta" data-copy>复制接入提示词</button><a target="_blank" rel="noopener noreferrer"></a></footer><textarea readonly hidden aria-label="手动复制接入提示词"></textarea>';
+    var icon=panel.querySelector('.cds-account summary .cds-ico');
+    if(icon)section.querySelector('summary').prepend(icon.cloneNode(true));
     section.querySelector('summary').append(panel.querySelector('.cds-foot .cds-chev').cloneNode(true));
     panel.querySelector('.cds-foot').prepend(section);
     var pending=0,delay=0,expiry=0,offer=null,seen=false,scope='',lastRead=0;
@@ -63,6 +67,12 @@ export const previewSetupScript = String.raw`
       if(authEntry()){populate(null);return;}
       if(seen&&tip.hidden)return;
       if(!eligible()){hide();return;}
+      if(!seen&&offer.mode==='portal'&&document.querySelector('.lg-console-shell')){
+        var gatewayHelp='模型网关使用独立账号。请在 MAP 预览绑定 CDS，再从 MAP 的「模型网关」入口进入。';
+        if(tip.querySelector('p').textContent!==gatewayHelp){
+          tip.querySelector('p').textContent=section.querySelector('p').textContent=gatewayHelp;
+        }
+      }
       if(seen||delay||!tip.hidden)return;
       delay=setTimeout(function(){
         delay=0;
@@ -88,7 +98,6 @@ export const previewSetupScript = String.raw`
       try{seen=seen||localStorage.getItem(scope)==='1';}catch(_error){}
       var text=portal?'本入口使用独立登录。请先到项目主入口绑定 CDS 账号，再从主入口打开本服务。'
         :'这个项目还没接入一键登录。把提示词交给开发助手，完成接入后由 CDS 系统所有者确认。';
-      if(portal&&document.querySelector('.lg-console-shell'))text='模型网关使用独立账号。请在 MAP 预览绑定 CDS，再从 MAP 的「模型网关」入口进入。';
       [tip,section].forEach(function(box){
         box.querySelector('p').textContent=text;
         var link=box.querySelector('a');

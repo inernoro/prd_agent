@@ -544,11 +544,18 @@ const serviceBuildScopes = [
   { matches: (name) => name.startsWith('api'), paths: ['prd-api/', '.github/workflows/branch-image.yml'] },
 ];
 
-function deployedImageCommit(service) {
+function deployedImageTag(service) {
   const image = String(service?.deployedImage || '');
   // The sha tag identifies the revision. A registry digest can pin the exact same tag.
   if (image.startsWith('cds-managed/')) return '';
-  return image.match(/:sha-([0-9a-f]{7,40})(?:@sha256:[0-9a-f]{64})?$/i)?.[1] || '';
+  const tag = image.replace(/@sha256:[0-9a-f]{64}$/i, '');
+  return tag.includes('@') ? '' : tag;
+}
+
+function deployedImageCommit(service) {
+  // Inferring a revision still requires a conventional SHA. When the exact target is
+  // known, compare the entire tag instead, including any legacy short revision.
+  return deployedImageTag(service).match(/:sha-([0-9a-f]{7,40})$/i)?.[1] || '';
 }
 
 function serviceNeedsCurrentCommit(serviceName, changedFiles) {
@@ -623,7 +630,7 @@ export function evaluateCdsReadiness(branch, expectedCommit, runtimeExpectation 
     if (service.status !== 'running') reasons.push(`${serviceName} 未运行`);
     const expectedServiceCommit = serviceRuntimeCommits[serviceKey] || runtimeCommit;
     const sourceMode = service.deployedMode && service.deployedMode !== 'express';
-    if (!sourceMode && (!expectedServiceCommit || deployedImageCommit(service) !== expectedServiceCommit)) {
+    if (!sourceMode && (!expectedServiceCommit || !deployedImageTag(service).endsWith(`:sha-${expectedServiceCommit}`))) {
       reasons.push(`${serviceName} 尚未切换到运行时目标镜像`);
     }
   }
