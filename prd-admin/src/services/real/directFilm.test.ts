@@ -250,9 +250,10 @@ describe('影片只用短时 COS 地址分发', () => {
       contentType: 'application/vnd.map.film+json; charset=utf-8', fileName: '', headers: new Headers(),
       blob: { text: async () => JSON.stringify({ ...grant, codec: 'opus' }) } as Blob,
     });
-    const result = await readQuickCreationExport('run', 'webm', new AbortController().signal);
+    const { signal } = new AbortController();
+    const result = await readQuickCreationExport('run', 'webm', signal);
     expect(apiDownload).toHaveBeenCalledTimes(1);
-    expect(apiDownload).toHaveBeenCalledWith(expect.stringContaining('filmAudio=opus'), expect.any(String));
+    expect(apiDownload).toHaveBeenCalledWith(expect.stringContaining('filmAudio=opus'), expect.any(String), false, false, signal);
     expect(result.bundle).toMatchObject({ opus: 'YWI=', aac: '' });
     expect(result.html).not.toContain('</script>$');
   });
@@ -291,6 +292,24 @@ describe('在页面中直接下载已导出的 MP4', () => {
   const movie = '0000ftyp' + 'a'.repeat(24);
   const mp4 = (body: string, length = body.length, status = 200) => new Response(body, {
     status, headers: { 'Content-Type': 'video/mp4', 'Content-Length': String(length) },
+  });
+
+  it('备用下载在授权通过后重新开始计时，首字节仍有完整的等待时间', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.mocked(apiRequest).mockImplementationOnce(async () => {
+        await new Promise(resolve => setTimeout(resolve, 40_000));
+        return ok({ url });
+      });
+      vi.stubGlobal('fetch', vi.fn(async () => {
+        await new Promise(resolve => setTimeout(resolve, 20_000));
+        return mp4(movie);
+      }));
+      const download = readCloudFilmFile('one', new AbortController().signal, vi.fn());
+      const check = expect(download).resolves.toMatchObject({ size: 32 });
+      await vi.advanceTimersByTimeAsync(60_000);
+      await check;
+    } finally { vi.useRealTimers(); }
   });
 
   it('仅直连指定对象，不带登录态与来源信息，完成后才提供文件', async () => {

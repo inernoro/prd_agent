@@ -89,7 +89,7 @@ export function approveQuickCreationTrial(runId: string) {
 }
 
 async function loadQuickFilm(runId: string, codec: 'aac' | 'opus', player: boolean, signal?: AbortSignal) {
-  const request = () => apiDownload(`${base}/runs/${encodeURIComponent(runId)}/film-bundle?player=${player}&filmAudio=${codec}`, 'film-bundle');
+  const request = () => apiDownload(`${base}/runs/${encodeURIComponent(runId)}/film-bundle?player=${player}&filmAudio=${codec}`, 'film-bundle', false, false, signal);
   signal?.throwIfAborted();
   const file = await request();
   signal?.throwIfAborted();
@@ -137,7 +137,7 @@ export function queueCloudFilmExport(runId: string) {
 
 async function cloudFilmGrant(runId: string, signal?: AbortSignal) {
   const path = `${base}/runs/${encodeURIComponent(runId)}/export/file`;
-  const grant = await apiRequest<{ url: string | null }>(`${path}?delivery=direct`, { signal });
+  const grant = await apiRequest<{ url: string | null }>(`${path}?delivery=direct`, { signal, timeoutMs: 65_000 });
   signal?.throwIfAborted();
   if (!grant.success) throw new FilmDeliveryError('暂时无法获取下载授权，请重新打开作品后再试。');
   return { path, url: grant.data.url === null ? null : filmAddress(grant.data.url) };
@@ -145,15 +145,18 @@ async function cloudFilmGrant(runId: string, signal?: AbortSignal) {
 
 // 只有用户主动选择时才再次读取文件。浏览器的跨域下载事件无法告诉页面保存是否成功。
 export async function readCloudFilmFile(runId: string, signal: AbortSignal, progress: (percent: number) => void) {
+  signal.throwIfAborted();
+  const { url } = await cloudFilmGrant(runId, signal);
+  signal.throwIfAborted();
+  if (!url) throw new FilmDeliveryError('当前存储不支持这种下载方式，请使用原下载按钮。');
+
+  // MAP 授权与 COS 传输分别计时。开始直连后，只有连续 45 秒没有数据才中止。
   const controller = new AbortController();
   const cancel = () => controller.abort();
-  signal.throwIfAborted();
   signal.addEventListener('abort', cancel, { once: true });
   const idleMs = 45_000;
   let timer = setTimeout(cancel, idleMs);
   try {
-    const { url } = await cloudFilmGrant(runId, controller.signal);
-    if (!url) throw new FilmDeliveryError('当前存储不支持这种下载方式，请使用原下载按钮。');
     const response = await fetch(url, {
       signal: controller.signal, credentials: 'omit', redirect: 'error', cache: 'no-store', referrerPolicy: 'no-referrer',
     });
@@ -203,7 +206,7 @@ export async function downloadCloudFilmExport(runId: string, title: string, sign
     link.click();
     return true;
   }
-  const file = await apiDownload(path, link.download).catch((reason: unknown) => {
+  const file = await apiDownload(path, link.download, false, false, signal).catch((reason: unknown) => {
     signal?.throwIfAborted();
     throw new FilmDeliveryError(reason instanceof ApiDownloadError ? reason.message : '文件下载未完成，请稍后重新下载。');
   });

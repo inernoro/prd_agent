@@ -191,3 +191,18 @@ it('预览慢时可以单独重新读取，旧的响应不能覆盖新画面，�
     expect(api.queue).not.toHaveBeenCalled();
   } finally { vi.useRealTimers(); }
 });
+it('本机 MP4 成功后仍可查找此前已生成的云端文件', async () => {
+  api.status.mockResolvedValueOnce({ success: false }).mockResolvedValue(status('done'));
+  api.render.mockResolvedValue(new Blob(['film']));
+  vi.stubGlobal('URL', { createObjectURL: () => 'blob:test', revokeObjectURL: vi.fn() });
+  await render();
+  await click('导出 MP4 文件');
+  const frame = document.querySelector('iframe')!;
+  await act(async () => {
+    window.dispatchEvent(new MessageEvent('message', { source: frame.contentWindow, data: { type: 'map-film-ready' } }));
+  });
+  expect(host.querySelector('a')?.download).toBe('原片.mp4');
+  await click('重新查询');
+  expect(find('下载云端导出的 MP4')).toBeDefined();
+  expect(api.queue).not.toHaveBeenCalled();
+});

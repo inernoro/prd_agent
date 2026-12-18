@@ -136,7 +136,7 @@ function CloudExport({ run, offerRequest }: { run: QcRun; offerRequest: boolean 
     else setError(response.error?.message ?? '暂时没有排进去，可以再试');
   };
   // 先读已有任务，避免把尚未返回的状态当作可新建的任务。
-  if (!state) return error && offerRequest ? <div className="flex flex-wrap items-center gap-2 text-xs" role="status">
+  if (!state) return error ? <div className="flex flex-wrap items-center gap-2 text-xs" role="status">
     {error}<Button size="sm" variant="secondary" onClick={() => { setError(undefined); setReload(n => n + 1); }}>重新查询</Button>
   </div> : null;
   if (!offerRequest && state === 'none') return null;
