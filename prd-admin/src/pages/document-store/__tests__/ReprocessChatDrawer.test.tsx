@@ -35,7 +35,7 @@ vi.mock('@/services/real/agentUniverse', () => ({
 vi.mock('@/components/visual-creation/VisualCreationMiniPanel', () => ({ VisualCreationMiniPanel: () => null }));
 vi.mock('@/components/weekly-poster/WeeklyPosterModal', () => ({ PosterFeedCardView: () => null }));
 vi.mock('@/components/ui/VideoLoader', () => ({ MapSpinner: () => null, MapSectionLoader: () => null }));
-vi.mock('@/pages/pa-agent/ChatMarkdown', () => ({ ChatMarkdown: () => null }));
+vi.mock('@/pages/pa-agent/ChatMarkdown', () => ({ ChatMarkdown: ({ content }: { content: string }) => <span>{content}</span> }));
 vi.mock('@/components/streaming', () => ({ StreamingText: () => null }));
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -67,6 +67,20 @@ describe('问问 AI', () => {
     expect(api.chat).toHaveBeenCalledOnce();
     expect(api.chat.mock.calls[0][0].message).toMatch(/下周五提交方案[\s\S]*核心结论/);
     expect(api.invoke).not.toHaveBeenCalled();
+  });
+  it.each(['', '已生成的一段'])('回答中断时只显示一次原因并保留草稿和已有内容 %s', async partial => {
+    const input = await mount();
+    await act(async () => button('核心结论').click());
+    const draft = input.value;
+    await act(async () => button('发送').click());
+    const stream = api.chat.mock.calls[0][0];
+    await act(async () => {
+      if (partial) stream.onText(partial);
+      stream.onError('当前服务额度不足');
+    });
+    expect(input.value).toBe(draft);
+    expect(document.body.textContent?.match(/当前服务额度不足/g)).toHaveLength(1);
+    if (partial) expect(document.body.textContent).toContain(partial);
   });
   it('选择快捷技能不会自动发送，发送时把技能和正文一并传递', async () => {
     await mount();

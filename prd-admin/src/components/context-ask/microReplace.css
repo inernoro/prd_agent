@@ -93,3 +93,5 @@
 .micro-preview[data-stacked] { flex-direction:column; gap:4px; }
 .micro-preview[data-stacked] .micro-review { flex:1 1 auto; width:100%; }
 .micro-undo-hint { color:var(--accent-primary); font-weight:600; }
+/* 单边增删随长句自然换行，让末尾标点跟住原文。前后值成对时仍整体显示。 */
+.micro-preview[data-stacked] .micro-change:has(> :only-child) { display:inline; }

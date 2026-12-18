@@ -1238,8 +1238,10 @@ export function ReprocessChatDrawer({
     const isOwnedByCurrentEntry = () => entryIdRef.current === streamOwnerEntryId;
 
     // 统一流式回调（「智能体宇宙」信封与传统 direct-chat 共用同一套）
+    let hasAnswerText = false;
     const onText = (chunk: string) => {
       if (!isOwnedByCurrentEntry()) return;
+      if (chunk) hasAnswerText = true;
       setMessages((prev) => prev.map((m) =>
         m.id === asstMsgId
           ? { ...m, content: m.content + chunk, phase: 'streaming' }
@@ -1262,7 +1264,8 @@ export function ReprocessChatDrawer({
       const friendlyMsg = isPermError
         ? 'AI 写作链路需要「百宝箱使用」权限（ai-toolbox.use）。当前账号没有这个权限，请联系管理员开通后再试。'
         : rawMsg;
-      setError(friendlyMsg);
+      // 空回答已在原气泡显示失败原因。仅有部分回答需要保留时另行提示。
+      setError(hasAnswerText ? friendlyMsg : null);
       if (submittedInput) setInput(current => current || submittedInput);
       setMessages((prev) => prev.map((m) =>
         m.id === asstMsgId
