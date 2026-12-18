@@ -53,19 +53,83 @@ public class EmergenceTreeTests
     [Fact]
     public void Explore_answers_the_current_question_and_preserves_other_requirements()
     {
-        var parent = new EmergenceNode { Title = "写四项方案首页", Description = "写清目标、验收、起步和边界" };
         var legacy = new EmergenceNote { Kind = EmergenceNoteKind.Must, Text = "怎么写?" };
         var limit = new EmergenceNote { Kind = EmergenceNoteKind.Limit, Text = "一页内写完" };
-        var question = EmergencePrompts.ExploreAnswer(parent, "怎么写？", null, new[] { legacy, limit });
+        var question = EmergencePrompts.BranchQuestion("怎么写？", null, new[] { legacy, limit });
 
-        question.ShouldStartWith("本轮追问：怎么写？");
-        question.ShouldContain("被追问的方向：写四项方案首页");
-        question.ShouldContain("写清目标、验收、起步和边界");
+        question.ShouldEndWith("本轮追问：怎么写？");
         question.ShouldContain("限制：一页内写完");
         question.ShouldNotContain("要求：怎么写?");
         legacy.Text.ShouldBe("怎么写?");
-        EmergencePrompts.ExploreAnswer(parent, "怎么写？", EmergenceNoteKind.Must, new[] { legacy })
+        EmergencePrompts.BranchQuestion("怎么写？", EmergenceNoteKind.Must, new[] { legacy })
             .ShouldContain("要求：怎么写?");
+    }
+
+    [Fact]
+    public void Repeated_question_follows_only_the_selected_branch_and_replays_its_whole_answer_in_order()
+    {
+        const string goal = "写四项方案首页，怎么写？";
+        var seed = Node("s", EmergenceNodeType.Seed);
+        seed.Title = goal;
+        var root = Node("a", EmergenceNodeType.Capability, "s");
+        root.Title = "统一四项方案的写法";
+        root.Description = "让读者一眼看懂每项方案解决什么问题";
+        root.RunId = "launch";
+        var other = Node("b", EmergenceNodeType.Capability, "s");
+        other.RunId = "launch";
+        other.Title = "其他方向";
+        var first = Answer("四项方案统一用五栏", "a", "one");
+        first.Task = "第五栏写操作按钮";
+        var second = Answer("用项目管理示范五栏写法", "a", "one");
+        var nodes = new[] { seed, root, other, Answer("同题另一次回答", "a", "old"),
+            first, Answer("其他分支", "b", "one"), second, Answer("未选路径的下一级", second.Id, "two") };
+
+        var history = EmergencePrompts.BranchHistory(nodes, first, goal, Sources);
+        history.Select(x => x.Role).ShouldBe(new[] { "user", "assistant", "user", "assistant" });
+        history[0].Content.ShouldBe($"目标：{goal}");
+        history[1].Content.ShouldContain(root.Description);
+        history[1].Content.ShouldNotContain(other.Title);
+        history[2].Content.ShouldBe("追问：怎么写？");
+        var cards = history[3].Content;
+        cards.ShouldContain($"当前选中：{first.Title}");
+        cards.ShouldContain(first.Task);
+        cards.ShouldContain($"同轮结果：{second.Title}");
+        cards.ShouldNotContain("其他分支");
+        cards.ShouldNotContain("同题另一次回答");
+        cards.ShouldNotContain("未选路径");
+        var reverseChoice = EmergencePrompts.BranchHistory(nodes, second, goal, Sources).Last().Content;
+        reverseChoice.ShouldContain($"同轮结果：{first.Title}");
+        reverseChoice.ShouldContain($"当前选中：{second.Title}");
+        reverseChoice.IndexOf(first.Title, StringComparison.Ordinal).ShouldBeLessThan(reverseChoice.IndexOf(second.Title, StringComparison.Ordinal));
+        var system = EmergencePrompts.Grow("真实材料", EmergencePrompts.AnswerInBranch, answering: true);
+        system.ShouldContain("真实材料");
+        system.ShouldContain("refs");
+        system.ShouldNotContain("怎么写");
+        system.ShouldNotContain("提纲");
+        system.ShouldNotContain("模板");
+
+        static EmergenceNode Answer(string title, string parent, string run) => new()
+        {
+            Title = title, ParentId = parent, RunId = run, Wish = "怎么写？"
+        };
+    }
+
+    [Fact]
+    public void Merged_paths_keep_shared_history_once_and_never_group_legacy_answers_by_question_alone()
+    {
+        var shared = Node("s", EmergenceNodeType.Capability, "missing", "merged");
+        var left = Node("l", EmergenceNodeType.Capability, "s");
+        left.ParentIds.Clear();
+        left.Wish = "怎么写？";
+        var right = Node("r", EmergenceNodeType.Capability, "s");
+        var other = Node("no", EmergenceNodeType.Capability, "s");
+        other.Wish = left.Wish;
+        var merged = Node("merged", EmergenceNodeType.Combination, "l", "r");
+        var nodes = new[] { shared, left, right, other, merged };
+        foreach (var n in nodes) n.Title = n.Id;
+        var history = EmergencePrompts.BranchHistory(nodes, merged, null, Sources);
+        history.Where(x => x.Role == "assistant").Select(x => x.Content.Trim()).ShouldBe(
+            new[] { "选中方向：s", "选中方向：l", "选中方向：r", "当前选中：merged" });
     }
 
     [Fact]
@@ -81,7 +145,7 @@ public class EmergenceTreeTests
         var answer = EmergenceTreeRules.ReadDirection(item, Sources, answering: true)!;
         answer.Description.ShouldBe(completeAnswer);
         answer.Task.ShouldBe(completeAnswer);
-        EmergencePrompts.ExploreAnswer(answer, "继续写最后一项", null, Array.Empty<EmergenceNote>()).ShouldContain(finalSection);
+        EmergencePrompts.BranchHistory(new[] { answer }, answer, null, Sources).Single().Content.ShouldContain(finalSection);
         EmergenceTreeRules.ReadDirection(item, Sources)!.Description.ShouldNotContain(finalSection);
 
         item["task"] = completeAnswer + "尾";

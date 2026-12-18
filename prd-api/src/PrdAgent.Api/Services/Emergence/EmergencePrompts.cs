@@ -83,29 +83,62 @@ public static class EmergencePrompts
         {{(answering ? AnswerFields : Fields)}}
 
         {{Grounding}}
-        {{Plain}}
+        {{(answering ? string.Empty : Plain)}}
 
         材料：
         {{sources}}
         """;
 
-    public const string AnswerInBranch = """
-        你在回答用户对一张方向卡的本轮追问。先用父卡确认用户指的对象，再直接回答追问。每张新卡的标题和说明都要给出答案的一部分，合起来要覆盖用户问的范围。
-        问「怎么写」时，第一张给完整提纲，列出交付物的全部栏目和每栏怎么写。其余卡给同一交付物的可套用句式、填空模板或短例。提纲里的栏目按父卡每项交付要求的原意写，材料里的细节可以填进对应栏目，不能替换栏目。比如通知要求写时间、地点、报名方式和限制，提纲四项都列，不能只给两种时间写法。
-        问怎么做或先做什么，就按先后给可执行步骤。问证据或风险，就给相应证据或风险。缺的事实用待填项。不要把父卡「还没弄清」的事当成本轮追问。
-        """;
+    public const string AnswerInBranch = "用户在涌现画布上沿选中的分支继续探索。结合材料和这条分支的上下文，回应用户本轮的输入，结果会接在当前选中的卡片下面。";
 
     public const int BranchAnswerTextLimit = 1000;
 
     private static readonly string AnswerFields = $$"""
-        每行一个 JSON 对象，只输出对象：
-        {"title":"这张卡给出的答案，4 到 12 个字","description":"直接给完整提纲、步骤或短例","task":"可照着填或做的具体内容","audience":"给谁用","unknown":"仍缺的事实，可省略","role":"step","refs":["M1-2"],"valueScore":4,"difficultyScore":2,"tags":["关键词"]}
-        - description 必须包含实际答案。写作提纲要在 description 里明列每个栏目和该填的内容，不能只说该达成什么共识。description 和 task 各最多 {{BranchAnswerTextLimit}} 字。
-        - 写作和步骤用 step。回答证据用 evidence，回答反例用 counter。
-        - refs 至少引用一个真实存在的依据。标题、说明和 task 不写材料编号。按要求的条数输出，写完立刻停止。
+        每张卡片一行 JSON，只输出对象：
+        {"title":"标题","description":"正文","task":"任务","audience":"受众","unknown":"待确认信息，可省略","role":"step","refs":["M1-2"],"valueScore":4,"difficultyScore":2,"tags":["关键词"]}
+        title 最多 40 字，description 和 task 各最多 {{BranchAnswerTextLimit}} 字。role 可选 step、evidence、counter。两项评分为 1 到 5 的整数。refs 至少包含一个材料编号。
         """;
 
-    public static string ExploreAnswer(EmergenceNode parent, string question, string? kind, IReadOnlyCollection<EmergenceNote> notes)
+    // nodes 已按落卡时间排序。追问存放在回答卡上，同一轮只还原一次，保留该轮卡片的原始次序。
+    public static List<(string Role, string Content)> BranchHistory(IReadOnlyList<EmergenceNode> nodes,
+        EmergenceNode selected, string? focus, EmergenceSources sources)
+    {
+        var history = new List<(string Role, string Content)>();
+        var origin = EmergenceTreeRules.Origin(nodes);
+        var goal = origin?.Title;
+        if (!string.IsNullOrWhiteSpace(focus) && (origin == null || goal == Clip(focus.Trim(), 60)))
+            goal = focus.Trim();
+        if (!string.IsNullOrWhiteSpace(goal)) history.Add(("user", $"目标：{goal}"));
+
+        var branch = EmergenceTreeRules.BranchIds(nodes, selected);
+        var rounds = nodes.Where(x => !string.IsNullOrWhiteSpace(x.RunId) && x.ParentId != null && !string.IsNullOrWhiteSpace(x.Wish))
+            .ToLookup(x => (x.RunId, x.ParentId, x.Wish));
+        var shown = new HashSet<string>();
+        foreach (var node in nodes.Where(x => branch.Contains(x.Id)))
+        {
+            if (shown.Contains(node.Id)) continue;
+            var cards = new StringBuilder();
+            if (!string.IsNullOrWhiteSpace(node.Wish))
+            {
+                history.Add(("user", Input(node.Wish, node.WishKind)));
+                foreach (var card in rounds[(node.RunId, node.ParentId, node.Wish)]) Append(card);
+            }
+            if (cards.Length == 0) Append(node);
+            history.Add(("assistant", cards.ToString()));
+
+            void Append(EmergenceNode card)
+            {
+                shown.Add(card.Id);
+                var label = card.Id == selected.Id ? "当前选中" : branch.Contains(card.Id) ? "选中方向" : "同轮结果";
+                cards.Append(Describe(card, label, BranchAnswerTextLimit));
+                var refs = card.Refs.Select(sources.CodeOf).OfType<string>().ToList();
+                if (refs.Count > 0) cards.AppendLine($"依据：{string.Join("、", refs)}");
+            }
+        }
+        return history;
+    }
+
+    public static string BranchQuestion(string question, string? kind, IReadOnlyCollection<EmergenceNote> notes)
     {
         if (kind == null)
         {
@@ -115,9 +148,11 @@ public static class EmergencePrompts
                 || !QuestionText(note.Text).Equals(normalized, StringComparison.Ordinal)).ToList();
         }
 
-        return $"本轮追问：{question}\n{Describe(parent, "被追问的方向", BranchAnswerTextLimit)}{Carried(notes)}"
-            + (kind == null ? string.Empty : Wish(question, kind));
+        return Carried(notes) + "本轮" + Input(question, kind);
     }
+
+    private static string Input(string text, string? kind) =>
+        $"{(kind == null ? "追问" : EmergenceNoteKind.Label(kind))}：{text}";
 
     private static string QuestionText(string text) => text.Trim().TrimEnd('?', '？').TrimEnd();
 
@@ -200,15 +235,6 @@ public static class EmergencePrompts
         if (wish != null) sb.AppendLine($"我想往这边放开：{wish}\n画面要落在这个方向上，直接回应这句话。");
         return sb.ToString();
     }
-
-    /// <summary>用户这次补的一句话。三种话管的事不一样</summary>
-    public static string Wish(string wish, string? kind) => kind switch
-    {
-        EmergenceNoteKind.Must => $"我补一条要求：{wish}\n先想怎么做到它。\n",
-        EmergenceNoteKind.Limit => $"我补一条限制：{wish}\n不碰它的前提下怎么做。\n",
-        EmergenceNoteKind.Idea => $"我有个创意：{wish}\n照它换一种做法，只用在这一次。\n",
-        _ => $"我对这条说：{wish}\n往下的每一条都在回答这句话。\n",
-    };
 
     public static string Clip(string text, int size) => text.Length <= size ? text : text[..size] + "…";
 }
