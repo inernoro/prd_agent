@@ -183,7 +183,7 @@ it('归档期间锁定修订，完成后只能打开原来的确认版', async (
   const archive = vi.mocked(archiveInformationDelivery);
   let finish!: () => void;
   archive.mockImplementation(() => new Promise(resolve => {
-    finish = () => resolve({ success: true, data: { readerPath: '/receipt', artifactId: 'original', target: 'knowledge-base' } });
+    finish = () => resolve({ success: true, error: null, data: { readerPath: '/receipt', artifactId: 'original', target: 'knowledge-base' } });
   }));
   await act(async () => container.querySelector<HTMLInputElement>('input[type=checkbox]')!.click());
   await act(async () => Array.from(container.querySelectorAll('button')).find(b => b.textContent === '归档')!.click());
