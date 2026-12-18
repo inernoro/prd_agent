@@ -23,6 +23,8 @@ const audio = root + '/test.m4a';
 const frame = `<!doctype html><script type="application/json">__MAP_FILM_DATA__</script>
 <script>
 onmessage = async ({ data }) => {
+  // 同时覆盖封面、视频首帧依赖浏览器绘制节奏的场景。
+  await new Promise(requestAnimationFrame);
   const c = document.createElement('canvas');
   c.width = 320; c.height = 180;
   const g = c.getContext('2d');
