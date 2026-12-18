@@ -14,6 +14,17 @@ export function logStartupStage(stage: string, startedAt: number, endedAt = perf
   console.log(`[startup-timing] ${JSON.stringify({ stage, ...sample })}`);
 }
 
+/** Launcher and Node use the same PID across exec. Only durations enter diagnostics. */
+export function logLauncherStages(raw: string | undefined, origin = performance.timeOrigin): void {
+  if (!raw || !/^\d{1,10}(:\d{10}[.,]\d{6}){3}$/.test(raw)) return;
+  const [pid, start, install, synced] = raw.replaceAll(',', '.').split(':').map(Number);
+  if (pid !== process.pid || !Number.isFinite(origin) || start > install || install > synced) return;
+  const gap = origin - synced * 1000;
+  if (gap < 0 || gap > 30_000 || synced - start > 300) return;
+  logStartupStage('launcher-install', start * 1000 - origin, install * 1000 - origin);
+  logStartupStage('launcher-sync', install * 1000 - origin, synced * 1000 - origin);
+}
+
 export function startupTimingSnapshot() {
   return Object.fromEntries(Array.from(timings, ([key, value]) => [key, { ...value }]));
 }
