@@ -9996,6 +9996,32 @@ describe('Branch Routes', () => {
       } finally { mock.exec = original; }
     });
 
+    it.each(['ok', 'partial', 'thrown'])('restart writes only the target branch and its own history (%s)', async mode => {
+      const id = 'save-restart';
+      stateService.addBranch({ id, branch: 'test/restart', projectId: 'default', worktreePath: '/tmp/test-restart',
+        services: { api: { profileId: 'api', containerName: 'save-api', hostPort: 10001, status: 'stopped' } },
+        status: 'idle', createdAt: new Date().toISOString() });
+      const restart = vi.spyOn(containerService, 'restartServiceInPlace');
+      if (mode === 'thrown') restart.mockRejectedValueOnce(new Error('interrupted'));
+      else restart.mockResolvedValueOnce(mode === 'ok');
+      const saves = vi.spyOn(stateService, 'save');
+      try {
+        const reply = await request(server, 'POST', '/api/branches/' + id + '/restart');
+        expect(reply.status).toBe(mode === 'ok' ? 200 : mode === 'partial' ? 409 : 500);
+        const branch = stateService.getBranch(id)!;
+        expect(branch.status).toBe(mode === 'ok' ? 'running' : 'error');
+        expect(branch.services.api.status).toBe(branch.status);
+        const writes = saves.mock.calls.map(([hints]) => hints);
+        expect(writes.every(hints => Boolean(hints?.length))).toBe(true);
+        const branchHint = { kind: 'branches', id };
+        expect(writes).toContainEqual([branchHint]);
+        if (mode !== 'thrown') {
+          expect(writes).toContainEqual([branchHint, { kind: 'activityLogs' }]);
+          expect(stateService.getActivityLogs('default')[0]).toMatchObject({ type: 'restart', branchId: id });
+        } else expect(writes.filter(hints => hints?.some(h => h.kind === 'branches' && h.id === id))).toHaveLength(2);
+      } finally { saves.mockRestore(); restart.mockRestore(); }
+    });
+
     it('records manual restart as a fenced branch operation with container operationId', async () => {
       stateService.addBranch({
         id: 'feat-restart',

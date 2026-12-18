@@ -1140,7 +1140,21 @@ function createSelfUpdateTimingRecorder(startedAt: number) {
       timings.prebuilt = phases;
     }
   };
-  return { mark, merge, mergeValidation, snapshot, applyPrebuilt };
+  const captureBackup = async (
+    checkpoint: Awaited<ReturnType<typeof createSelfUpdateCheckpoint>>, target?: string, start = Date.now(),
+  ) => {
+    let saved: boolean | undefined;
+    try {
+      const result = await checkpoint.captureArtifacts(target);
+      saved = result.dependenciesSaved;
+      return result;
+    } finally {
+      timings.backupMs = Date.now() - start;
+      timings.backup = checkpoint.backupTimings();
+      if (saved !== undefined) timings.dependenciesBackedUp = saved;
+    }
+  };
+  return { mark, merge, mergeValidation, snapshot, applyPrebuilt, captureBackup };
 }
 
 export async function validateBuildReadiness(
@@ -17300,7 +17314,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
       outcome = 'completed';
       stateService.appendActivityLog(entry.projectId, { type: 'restart', branchId: entry.id, branchName: entry.branch,
         actor: resolveActorFromRequest(req), note: '当前容器归属、独占网络与逐服务就绪均已验证；恢复入口，不改写旧失败运行' });
-      stateService.save();
+      stateService.save([{ kind: 'activityLogs' }]);
       sendSSE(res, 'complete', { ...result, commitSha: expectedCommitSha, operationId: lease?.operationId });
     } catch (error) {
       outcome = error instanceof BranchOperationSupersededError ? 'cancelled' : 'failed';
@@ -17353,7 +17367,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
       entry.status = 'restarting';
       entry.lastDeployStartedAt = restartStartedAt;
       for (const svc of services) svc.status = 'starting';
-      stateService.save();
+      stateService.save([{ kind: 'branches', id }]);
       restartBegan = true;
       emitRestartStatus(previousStatus);
 
@@ -17489,7 +17503,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
           actor: resolveActorForActivity(req),
           note: '手动重新启动（docker restart，未重建代码）',
         });
-        stateService.save();
+        stateService.save([{ kind: 'branches', id }, { kind: 'activityLogs' }]);
         res.json({ message: '所有服务已重新启动' });
       } else {
         branchOperationFinalStatus = 'failed';
@@ -17502,7 +17516,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
           actor: resolveActorForActivity(req),
           note: `重新启动部分失败（${failed.join(', ')}），建议「重新部署」`,
         });
-        stateService.save();
+        stateService.save([{ kind: 'branches', id }, { kind: 'activityLogs' }]);
         res.status(409).json({
           error: `${failed.length} 个容器重启失败，建议改用「重新部署」`,
           failed,
@@ -17519,7 +17533,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
           }
           entry.status = 'error';
           entry.errorMessage = `重新启动异常：${(err as Error).message}`;
-          stateService.save();
+          stateService.save([{ kind: 'branches', id }]);
         }
       } catch { /* 状态恢复尽力而为，不掩盖原始错误 */ }
       res.status(branchOperationFinalStatus === 'cancelled' ? 409 : 500).json({ error: (err as Error).message });
@@ -26306,8 +26320,7 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
               const backupAt = Date.now();
               const saved = await createSelfUpdateCheckpoint(selfMaintenance, maintenanceOwner, repoRoot, { deferArtifacts: true });
               try {
-                const backup = await saved.captureArtifacts(target.target);
-                timingRecorder.merge({ backupMs: Date.now() - backupAt, dependenciesBackedUp: backup.dependenciesSaved });
+                await timingRecorder.captureBackup(saved, target.target, backupAt);
                 if (!await confirmWebTarget(target) || hasLocalWebBuildConfig(repoRoot)) {
                   failureCode = 'self_update_target_changed';
                   throw new Error('当前版本、远端提交或构建输入已变化，请刷新后再更新。');
@@ -26615,12 +26628,15 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
       // force一定走本机安装，直接一次存全。
       checkpoint ??= await createSelfUpdateCheckpoint(selfMaintenance, maintenanceOwner, repoRoot, { deferArtifacts: true });
       const activeCheckpoint = checkpoint;
-      const backupStartedAt = Date.now();
-      const backup = await activeCheckpoint.captureArtifacts(forceMode ? undefined : remoteFullSha);
-      const backupMs = Date.now() - backupStartedAt;
-      timingRecorder.merge({ backupMs, dependenciesBackedUp: backup.dependenciesSaved });
-      send('pull', 'running', `已保存当前版本用于失败恢复，用时 ${Math.round(backupMs / 1000)} 秒`
-        + (backup.dependenciesSaved ? '' : '（依赖没有变化，未重复备份）'));
+      const backup = await timingRecorder.captureBackup(activeCheckpoint, forceMode ? undefined : remoteFullSha);
+      const { backupMs, backup: stages } = timingRecorder.snapshot();
+      const breakdown = [
+        ['检查依赖', stages?.inputsMs], ['准备恢复点', stages?.prepareMs],
+        ['保存文件', stages?.workerMs], ['登记副本', stages?.recordMs], ['清理旧副本', stages?.retireMs],
+      ].filter(([, ms]) => typeof ms === 'number').map(([label, ms]) => `${label} ${ms} 毫秒`);
+      send('pull', 'running', `已保存当前版本用于失败恢复，用时 ${backupMs} 毫秒`
+        + (backup.dependenciesSaved ? '' : '（依赖没有变化，未重复备份）')
+        + (breakdown.length ? '。' + breakdown.join('，') : ''));
       const ensureDependenciesSaved = async (): Promise<void> => {
         if (backup.dependenciesSaved) return;
         const startedAt = Date.now();
@@ -27523,7 +27539,7 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
       }
 
       // checkout/reset的源码恢复身份已保存；noOp不创建或复制五目录恢复点。
-      await checkpoint.captureArtifacts();
+      await timingRecorder.captureBackup(checkpoint);
 
       // * 2026-05-06 新增 — 改动影响分析,决定走"热重载"还是"完整重启"。
       // 用户反馈:让两种模式同时生效,自动判断。RESTART_PATTERNS(依赖/Docker/
