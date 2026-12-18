@@ -60,7 +60,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, Optional
 
-VERSION = "0.27.5"  # ← bundled cli 变更时 bump；服务端自动读这一行
+VERSION = "0.27.6"  # ← bundled cli 变更时 bump；服务端自动读这一行
 
 CDS_SKILLS = ("cds", "cds-design", "cds-build", "cds-project-scan", "cds-deploy-pipeline", "cds-release", "preview-url")
 
@@ -6211,6 +6211,16 @@ def cmd_design_board(args: argparse.Namespace) -> None:
         if getattr(args, "bg", None):
             query["bg"] = args.bg.strip()
         res = board_request("GET", f"/{board_id}/export?" + urllib.parse.urlencode(query))
+        if handoff is not None:
+            try:
+                snapshot = json.loads(res.get("content", ""))
+            except (ValueError, TypeError):
+                snapshot = None
+            if (res.get("format") != "handoff" or not isinstance(snapshot, dict)
+                    or snapshot.get("revision") != handoff or snapshot.get("boardId") != args.id.strip().upper()
+                    or not isinstance(snapshot.get("frame"), dict)):
+                die("未读到指定的画框快照。请核对版本和 CDS 服务端，不能用当前画框代替。")
+            res["filename"] = f"{board_id}-R{handoff}.json"
         out_path = getattr(args, "out", None)
         if out_path:
             dest = Path(out_path)
@@ -15217,7 +15227,7 @@ def main(argv: list[str] | None = None) -> None:
             parser.error("--workspace-credential 使用当前工作区绑定，不能同时指定其他 --instance")
         if not ((func is cmd_setup_check and args.project is not None)
                 or (func is cmd_connect and args.design_access)
-                or (func is cmd_design_workspace and not args.as_user)):
+                or (func in (cmd_design_workspace, cmd_design_board) and not args.as_user)):
             parser.error("--workspace-credential 用于项目接入自检、设计接入或使用项目凭据的设计操作")
         previous = {key: os.environ.get(key) for key in _EXPLICIT_CREDENTIAL_ENV}
         args.workspace_binding = _bind_workspace_credential(args)
@@ -15225,7 +15235,7 @@ def main(argv: list[str] | None = None) -> None:
         if func is cmd_design_preview or (func is cmd_scan and args.signals_only):
             func(args)
             return
-        if func is cmd_design_workspace and args.host is not None:
+        if func in (cmd_design_workspace, cmd_design_board) and args.host is not None:
             parser.error("设计操作的 --host 须与 --workspace-credential 一起使用")
         _load_local_credentials()
         if args.cmd == "instance" and args.instance_cmd in ("sync", "recommend"):

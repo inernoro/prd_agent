@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 // 无人值守接棒：设计方和实现方各自隔一段时间读同一条反馈线程，只在轮到自己时动手，用户不用传话。
 //
+//   node watch.mjs pickup --side <design|impl> --design <稿件> --feedback <完整编号> --expect 90m [--wait 20m]
+//   node watch.mjs pass --side <design|impl> --design <稿件> --feedback <完整编号> --control-id <当前编号> --note <交接说明> [--to <接手人编号>]
 //   node watch.mjs check   --design <稿件> --side <design|impl> [--feedback <反馈编号>] [--max-rounds 3]
 //     读线程（cdscli design feedback），判断现在该谁走，打印一行 JSON：
 //       action = act     轮到自己，而且这条还没处理过：先 claim，再做，做完回复并 release
@@ -148,17 +150,62 @@ export function pickup({ design, feedback, side, expect, state = {}, now = Date.
     next: current.control.accepted?.doing };
 }
 
+// 只交给已指派的对方智能体。对方不是上一手时用明确的 --to，不能由留言选择目标。
+export function pass({ design, feedback, side, controlId, note, to }, api) {
+  const other = side === 'design' ? 'impl' : 'design';
+  const hold = reason => ({ action: 'hold', reason });
+  if (!Object.hasOwn(sides, side) || !controlId || !feedback || !note?.trim() || note.length > 80)
+    return hold('需要角色、控制权编号、完整反馈编号和不超过 80 字的交接说明');
+  const page = api(['control', design]);
+  const row = page.items?.find(i => i.designId === design);
+  const ctl = row?.control, who = page.continuation;
+  if (!row?.mine || !page.actorId || !page.projectId || row.state !== 'working' ||
+      ctl?.id !== controlId || ctl.holder.id !== page.actorId || kindOf(ctl.holder) !== side ||
+      who?.actor?.id !== page.actorId || kindOf(who.actor) !== side || who.controlId !== ctl.id ||
+      who.feedbackId !== feedback || ctl.feedbackId !== feedback || !ctl.accepted?.at)
+    return hold('当前指派与本次交接不一致');
+  const target = to || ctl.from?.id;
+  const people = api(['feedback-assignees']);
+  if (!target || people.projectId !== page.projectId ||
+      !people.items?.some(a => a.id === target && kindOf(a) === other))
+    return hold('未找到对应角色的接手人，保留当前控制权');
+  const messages = api(['feedback', design]);
+  const thread = messages.items?.find(f => f.id === feedback);
+  const reply = thread?.replies.at(-1);
+  if (messages.projectId !== page.projectId || messages.designId !== design || thread?.status === 'closed' ||
+      !reply || reply.author.id !== page.actorId || Date.parse(reply.at) < Date.parse(ctl.accepted.at) ||
+      nextOf(reply.body)?.who !== sides[other])
+    return hold('先在原线程回写这一手的结果和下一手');
+  const sent = api(['control-give', design, '--control-id', ctl.id, '--feedback-id', feedback, '--to', target, '--note', note]);
+  const after = api(['control', design]);
+  const dest = after.items?.find(i => i.designId === design)?.control;
+  if (!dest || after.projectId !== page.projectId || dest.id === ctl.id || dest.id !== sent?.result?.id ||
+      dest.feedbackId !== feedback || dest.holder.id !== target || kindOf(dest.holder) !== other)
+    return hold('交出后回读未确认，请重新核对原指派，勿重复交出');
+  return { action: 'given', controlId: dest.id, recipient: sides[other], received: Boolean(dest.accepted),
+    handled: reply.at + '|' + page.actorId };
+}
+
 async function main() {
   const [command, ...argv] = process.argv.slice(2);
   const opt = name => { const i = argv.indexOf(`--${name}`); return i >= 0 ? argv[i + 1] : undefined; };
   const design = opt('design');
-  if (!/^DSN-[A-Z0-9-]+$/i.test(design ?? '') || !['check', 'claim', 'beat', 'release', 'pickup'].includes(command)) { console.error('用法见文件开头'); process.exit(2); }
+  if (!/^DSN-[A-Z0-9-]+$/i.test(design ?? '') || !['check', 'claim', 'beat', 'release', 'pickup', 'pass'].includes(command)) { console.error('用法见文件开头'); process.exit(2); }
   const file = path.join(process.cwd(), '.cds', 'watch', `${design}.json`);
   const state = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
   const save = next => { mkdirSync(path.dirname(file), { recursive: true }); writeFileSync(file, JSON.stringify(next, null, 1)); };
   const now = Date.now();
   const print = value => console.log(JSON.stringify(value));
-  if (command === 'pickup') {
+  if (command === 'pass') {
+    const side = opt('side'), feedback = opt('feedback');
+    const result = pass({ design, feedback, side, controlId: opt('control-id'), note: opt('note'), to: opt('to') }, cds);
+    if (result.action === 'given') {
+      const day = new Date().toISOString().slice(0,10);
+      save({ ...state, side, feedback, claim: undefined, handled: result.handled,
+        day, rounds: (state.day === day ? state.rounds ?? 0 : 0) + 1 });
+    } else process.exitCode = 3;
+    print(result);
+  } else if (command === 'pickup') {
     const wait = opt('wait') ? span(opt('wait')) : 0;
     if (wait === undefined || wait > 2 * 3600_000) { console.error('单次等待不超过 2h'); process.exit(2); }
     const until = now + wait;

@@ -15,15 +15,21 @@ export function designRoleName(actor?: DesignAuthor) {
 }
 
 /** An explicit transfer beats an old handler. A legacy reply is never an assignment. */
-export function feedbackRecipient(entry: Pick<DesignEntry, 'control'>, row: DesignFeedback) {
-  if (row.status === 'closed' || row.stage === 'done') return undefined;
+export function assignedFeedback(entry: Pick<DesignEntry, 'control'>, row: DesignFeedback, now = Date.now()) {
+  const hand = feedbackHandover(row, now);
   const ctl = entry.control?.control;
-  if (ctl?.feedbackId === row.id) return ctl.holder;
-  if (row.turn || row.stage || row.handler || row.confirmer) {
-    const hand = feedbackHandover(row);
-    return hand.clock?.holder ?? (hand.stage === 'review' ? row.confirmer : row.handler);
-  }
-  return undefined;
+  const transfer = ctl?.feedbackId === row.id ? ctl : undefined;
+  const holder = row.status === 'closed' || hand.stage === 'done' ? undefined
+    : transfer?.holder ?? hand.clock?.holder ?? (hand.stage === 'review' ? row.confirmer : row.handler);
+  if (holder?.id === hand.holder?.id) return hand;
+  const since = transfer?.givenAt ?? hand.since;
+  const days = Math.max(0, Math.floor((now - Date.parse(since)) / 86_400_000));
+  return { ...hand, holder, since, owed: 0, clock: undefined, stalledDays: days,
+    stall: days >= 7 ? 'bad' as const : days >= 3 ? 'warn' as const : undefined };
+}
+
+export function feedbackRecipient(entry: Pick<DesignEntry, 'control'>, row: DesignFeedback) {
+  return assignedFeedback(entry, row).holder;
 }
 
 export function designContinuation(entry: DesignEntry, view: DesignControlView, actor: DesignAuthor) {

@@ -1,3 +1,4 @@
+import { assignedFeedback } from '../../../../src/shared/design-continuation';
 /* V26 记录页（从零重新设计，替换原来的「按版本因果 / 时间线」和右侧对话）。
  * 用户：这个页面要回答每个版本大家讨论了什么、敲定了什么范围、提了什么问题；不要加工，原始信息放上来，加工只是多一些标签，像对稿一样。
  * 选了「三栏对稿」版式，调性用监控中心：一版一块面板，面板里三栏「提的问题 · 讨论 · 敲定」，全部是原话；
@@ -20,7 +21,7 @@ import { feedbackActionLabels, feedbackClockStatus, feedbackMessageText } from '
 import { designArtifact, designPublisherLabel } from './design-ui';
 import { ReadableNotes } from './DesignMarkdown';
 import { ActorTag, actorOf } from './DesignActorTag';
-import { handoverOf, stageGlyph, stageNames, type Handover, type Stage } from './DesignConversation';
+import { stageGlyph, stageNames, type Handover, type Stage } from './DesignConversation';
 
 type State = Stage;
 type Act = '提问' | '回复' | '补写诉求' | '重开' | '声明处理' | typeof feedbackActionLabels[keyof typeof feedbackActionLabels];
@@ -44,7 +45,7 @@ export function collect(entry: DesignEntry) {
   const screenName = (id?: string) => id ? versions.flatMap(row => row.screens).find(row => row.id === id)?.name : undefined;
   const topics: Topic[] = [], said: Omit<Said, 'v'>[] = [];
   for (const row of entry.feedback ?? []) {
-    const hand = handoverOf(row);
+    const hand = assignedFeedback(entry, row);
     const program = (row.transitions ?? []).flatMap(({ proof }) => proof ? [{ id: proof.imageId, title: '程序截图' }] : []);
     const historic = row.stage ? [] : row.attachments ?? [];
     const topic: Topic = { key: 'f:' + row.id, id: row.id, kind: '反馈', cat: catNames[row.category], title: row.title, screen: screenName(row.screenId), state: hand.stage,

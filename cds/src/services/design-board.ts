@@ -269,11 +269,20 @@ function parseVisualPatch(raw: unknown): BoardVisualPatch {
   return result;
 }
 
+// Keep the ordinary discussion window bounded without discarding saved design adjustments.
+function retainedComments(items: DesignBoardFrameComment[]) {
+  const retained = items.filter((c, i) => c.visualPatch || i >= items.length - 60);
+  if (Buffer.byteLength(JSON.stringify(retained)) > 2 * 1024 * 1024) {
+    rejectPlanning(413, 'board_patch_total', '此画框的微调记录超过 2 MiB。原记录已保留，请在新画框继续。');
+  }
+  return retained;
+}
+
 function sanitizeComments(raw: unknown, fallback?: DesignBoardFrameComment[]): DesignBoardFrameComment[] | undefined {
   if (raw === undefined) return fallback ? structuredClone(fallback) : undefined;
   if (!Array.isArray(raw)) return undefined;
   const out: DesignBoardFrameComment[] = [];
-  for (const item of raw.slice(0, 60)) {
+  for (const item of raw) {
     if (!item || typeof item !== 'object') continue;
     const obj = item as Record<string, unknown>;
     const body = typeof obj.body === 'string' ? obj.body.trim().slice(0, 2000) : '';
@@ -289,7 +298,7 @@ function sanitizeComments(raw: unknown, fallback?: DesignBoardFrameComment[]): D
     const visualPatch = previous?.visualPatch ?? (obj.visualPatch != null ? parseVisualPatch(obj.visualPatch) : undefined);
     out.push({ id, actorId, label, body, createdAt, ...(visualPatch ? { visualPatch } : {}) });
   }
-  return out.length ? out : undefined;
+  return out.length ? retainedComments(out) : undefined;
 }
 
 function sanitizeFrame(
@@ -1964,7 +1973,7 @@ export class DesignBoardService {
         if (typeof body.comment === 'string' && body.comment.trim()) {
           const commentText = planningText(body.comment, '画框简评', 2000);
           checkNoSecretInHtml(commentText);
-          target.comments = [
+          target.comments = retainedComments([
             ...(target.comments ?? []),
             {
               id: `BFC-${randomUUID().slice(0, 8)}`,
@@ -1974,7 +1983,7 @@ export class DesignBoardService {
               ...(visualPatch ? { visualPatch } : {}),
               createdAt: now,
             },
-          ].slice(-60);
+          ]);
         } else if (action === 'comment') {
           rejectPlanning(400, 'invalid_board_comment', '请填写画框评审简评内容');
         }

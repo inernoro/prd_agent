@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseLink, summary } from './resume.mjs';
-import { pickup } from './watch.mjs';
+import { pickup, pass } from './watch.mjs';
 
 const url = 'https://cds.example.test/design?project=app&design=DSN-12BC&version=4';
 const link = parseLink(url);
@@ -60,4 +60,32 @@ test('交接过程中换手，回读失败不报告成功', () => {
     return data;
   });
   assert.equal(result.action,'hold');
+});
+
+test('交出必须有当轮本人结果、相反角色和相同反馈编号，接手与交出独立确认', () => {
+  const { page, row } = fixture();
+  const peer = { id: 'designer', kind: 'design-agent' };
+  const reply = { author: actor, at: '2026-12-01T13:15:00Z', body: '已更新运行\n下一手：设计方' };
+  row.state = 'working';
+  row.control.accepted = { at: '2026-12-01T12:15:00Z' };
+  row.control.from = peer;
+  const args = { ...options, controlId: row.control.id, note: '复验本轮' };
+  let writes = 0;
+  const api = ([command]) => {
+    if (command === 'control') return structuredClone(page);
+    if (command === 'feedback-assignees') return { projectId: link.project, items: [peer, actor] };
+    if (command === 'feedback') return { projectId: link.project, designId: link.design,
+      items: [{ id: options.feedback, replies: [reply] }] };
+    assert.equal(command, 'control-give');
+    writes++;
+    row.control = { id: 'CTL-2', feedbackId: options.feedback, holder: peer };
+    row.mine = false;
+    return { result: { id: 'CTL-2' } };
+  };
+  assert.equal(pass({ ...args, to: actor.id }, api).action, 'hold');
+  assert.equal(pass({ ...args, controlId: 'stale' }, api).action, 'hold');
+  assert.equal(writes, 0);
+  assert.equal(pass(args, api).action, 'given');
+  assert.equal(pass(args, api).action, 'hold');
+  assert.equal(writes, 1);
 });

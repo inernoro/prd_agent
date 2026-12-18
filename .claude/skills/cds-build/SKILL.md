@@ -46,8 +46,6 @@ description: 实现 CDS 中获准的设计稿。用户说「/cds-build 帮我实
 
 用户要求「自己去取」「定时去拿」「睡一觉起来做完」时，按 [无人值守接棒](../cds/reference/design-intake.md#无人值守接棒) 循环：
 
-1. `node <技能根>/cds/scripts/design/watch.mjs check --design <稿件> --side impl --feedback <实施线程>`。
-2. `act`：`claim --expect <预计时长>`（实现常超过 2 小时，按实际估，如 `3h`），按这一手的内容做（实现、部署、在新运行里取证、回复），每完成一步 `beat`；回复的最后一行写下一手（交给设计方复验写 `下一手：设计方`）；`release --next <下一手>`。
-3. `wait`、`busy`：20–30 分钟后再查。`human`、`stop`：写摘要给用户，停止循环。
+已正式指派时，按[从稿件链接接续](../cds/reference/design-intake.md#从稿件链接接续)执行 `watch.mjs pickup --side impl`，在原反馈写明本轮结果后用 `watch.mjs pass --side impl` 交回并核对接收状态。等待中的会话继续监听，未收到时不报开工。老稿件还没有控制权记录时先用 `watch.mjs check` 核对意图与身份。只有项目负责人专属的决策或签收才进入用户待办。
 
 用项目里自己的智能体身份回复，不借用户的账号，否则交接名单里找不到实现方。

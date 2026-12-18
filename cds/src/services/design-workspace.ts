@@ -1,4 +1,4 @@
-import { designContinuation, feedbackRecipient } from '../shared/design-continuation.js';
+import { designContinuation, assignedFeedback } from '../shared/design-continuation.js';
 import { appendRecord, attachRecordTraces, deploymentItems, milestones, prepareRecord, proofRows, readTopics, type RecordIndex } from './design-record.js';
 import { pendingMilestone, recordStage, type RecordFact } from '../shared/design-record.js';
 import { designHandoffCaseLimit, designHandoffFailureMessages, designHandoffPolicy, designHandoffRetryDelays, designHandoffQuestionExpectation, type DesignHandoffCase, type DesignHandoffCaseResult, type DesignHandoffReceipt, type DesignHandoffState } from '../shared/design-handoff.js';
@@ -1712,11 +1712,8 @@ export class DesignWorkspaceService {
     const items: DesignInboxItem[] = [];
     for (const entry of state.designs.values()) {
       for (const thread of entry.feedback ?? []) {
-        const hand = feedbackHandover(thread, now);
-        const { stage, since, stalledDays } = hand;
-        const holder = feedbackRecipient({ control: this.controlOf(state, entry.id, undefined) }, thread);
-        const clock = hand.clock?.holder?.id === holder?.id ? hand.clock : undefined;
-        const owed = hand.holder?.id === holder?.id ? hand.owed : 0;
+        const { stage, since, holder, owed, stalledDays, clock } =
+          assignedFeedback({ control: this.controlOf(state, entry.id, undefined) }, thread, now);
         if (holder?.id === actor.id) items.push({ designId: entry.id, feedbackId: thread.id, version: thread.version,
           title: thread.title, stage, stageAt: since, owed, stalledDays,
           ...(clock ? { turn: clock.turn.no, overdue: clock.overdue, dueAt: new Date(clock.dueAt).toISOString() } : {}) });

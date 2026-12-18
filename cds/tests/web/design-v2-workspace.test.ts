@@ -2470,7 +2470,7 @@ const auxiliaryFramework = 'FW-library-other';
 function libraryDraft(id: string, title: string, group: string, day: number, change: Partial<DesignVersion> = {}, review = true): DesignEntry {
   return {
     ...unbound, id: `DSN-fixture-library-${id}`, reviewRequested: review,
-    ...(review ? {} : { pullRequest: 41 }),
+    ...(review ? { reviewers: [author] } : { pullRequest: 41 }),
     versions: [{ ...first, title, group, createdAt: '2026-10-01T00:00:00.000Z', ...change }, {
       ...first, version: 2, title, group, createdAt: `2026-11-${day}T00:00:00.000Z`, ...change,
     }],
@@ -2490,7 +2490,7 @@ const libraryWorkspace: DesignWorkspace = {
 };
 const awaitingBrief: DesignRequirement = {
   designKey: 'settings/start-workspace', planId: 'PLN-fixture-brief', planVersion: 3, proposalId: 'PRO-fixture-brief',
-  title: '待出稿的示例需求', requirements: '核对首次进入设置的空状态。', sharedAt: at, owner: author,
+  title: '待出稿的示例需求', requirements: '核对首次进入设置的空状态。', sharedAt: at, owner: author, assignee: author,
 };
 const publishedBrief: DesignRequirement = { ...awaitingBrief, designKey: 'settings/already-published', title: '已经出稿的示例需求' };
 const viewerBeforeChanges: DesignViewerState = { firstVisitAt: '2026-11-16T00:00:00.000Z', designs: {}, briefs: {} };

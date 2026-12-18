@@ -57,6 +57,16 @@ describe('画板续作', () => {
     const separate = await decide('1b', { ...promote, requestId: 'separate', designKey: 'cds/other' });
     expect(separate.result.designKey).toBe('cds/other');
   });
+  it('普通讨论超过 60 条后，提交需求仍包含早期微调', async () => {
+    const { service, board, decide } = await prepare();
+    await decide('1a', { action: 'comment', comment: '微调', visualPatch: patch, requestId: 'patch' });
+    for (let i = 0; i < 61; i++)
+      await decide('1a', { action: 'comment', comment: '进展 ' + i, requestId: 'reply-' + i });
+    const receipt = await decide('1a', { action: 'promote-requirement', requestId: 'submit' });
+    const result = await service.handoffSnapshot(project, actor, board.id, receipt.result.handoffRevision!);
+    expect(result.frame.comments?.[0].visualPatch).toEqual(patch);
+    expect(result.frame.comments?.at(-1)?.body).toBe('进展 60');
+  });
   it('拒绝不完整微调、冲突修订和凭据，不留下部分数据', async () => {
     const { board, service, decide } = await prepare();
     const request = { action: 'comment', comment: '微调', visualPatch: patch };
