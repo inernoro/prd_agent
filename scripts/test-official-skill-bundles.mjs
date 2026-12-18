@@ -104,6 +104,8 @@ assert(!skillByKey.has('video-check'), 'video-check 已统一并入 create-visua
 const cvtEntry = cvtEntries.find((entry) => entry.key === 'create-visual-test-to-kb');
 assert(cvtEntry?.files.some((file) => file.path === 'scripts/prepare_video.py'),
   'create-visual-test-to-kb 内置录屏去静止剪辑与转码脚本 scripts/prepare_video.py');
+assert(cvtEntry?.files.some((file) => file.path === 'scripts/prepare_walkthrough.py'),
+  '验收包内置按场次检查真实时序和生成画内字幕的脚本');
 assert(cvtEntry?.files.some((file) => file.path === 'scripts/recording-pointer.mjs'),
   'create-visual-test-to-kb 内置渐变指针轨迹脚本 scripts/recording-pointer.mjs');
 

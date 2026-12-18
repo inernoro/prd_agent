@@ -4470,6 +4470,8 @@ def resolve_visual_video_bundle(a, manifest_path, execution_mode, fmt):
             return ""
         raw_d = meta_obj.get("rawDurationSec")
         comp_d = meta_obj.get("compactDurationSec")
+        if meta_obj.get("burnedIn") and comp_d is not None:
+            return f"{comp_d} 秒 · 分场原速实录 · 操作与结果见画内字幕"
         max_s = meta_obj.get("maxStaticRunSec")
         cuts = meta_obj.get("trimmedStaticCount", 0)
         if raw_d and comp_d is not None:
@@ -4620,6 +4622,15 @@ def resolve_visual_scene_switches(a, manifest_path):
 
 def resolve_visual_subtitles(a, manifest_path):
     return _resolve_video_meta_field(a, manifest_path, "subtitles")
+
+
+def check_walkthrough_verdict(verdict, cues):
+    """防止把实录中明确记录的关键失败当成通过。兼容早期没有分级的字幕轨。"""
+    for cue in cues:
+        if cue.get("status") not in {"fail", "blocked"} or not cue.get("severity"):
+            continue
+        if cue["severity"] in {"P0", "P1"} and verdict != "fail":
+            raise ValueError(f"录屏有 {cue['severity']} 严重警告，请核对失败证据并将报告判为不通过")
 
 
 def _cds_base():
@@ -5883,6 +5894,8 @@ def main():
         )
         video_scene_switches = resolve_visual_scene_switches(a, a.manifest)
         video_subtitles = resolve_visual_subtitles(a, a.manifest)
+        if video_src:
+            check_walkthrough_verdict(a.verdict, video_subtitles)
     except (OSError, ValueError) as error:
         ap.error(str(error))
     now = datetime.datetime.now().astimezone()

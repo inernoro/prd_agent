@@ -15,6 +15,57 @@ if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
 import prepare_video  # noqa: E402
+import prepare_walkthrough  # noqa: E402
+import archive_report  # noqa: E402
+
+
+class WalkthroughTests(unittest.TestCase):
+    @staticmethod
+    def run_data(name="a", device="desktop", hour=9):
+        return {
+            "file": f"{name}.webm", "device": device, "label": "作者编辑",
+            "recordedAt": f"2026-12-19T{hour:02}:00:00+08:00", "startSec": 12,
+            "steps": [{"endSec": 18, "action": "点发布", "actual": "没有答案",
+                       "status": "fail", "severity": "P1", "impact": "无法发布", "shotName": name}],
+        }
+
+    def test_source_time_and_burned_warning_survive_device_grouping(self):
+        plan = dict(source="自动录屏", opening=["发布失败", "手机先录", "电脑先播"],
+                    closing=["没有发布", "请查配置", "同步未验证"],
+                    runs=[self.run_data(), self.run_data("b", "mobile", 8)])
+        _, cues, chapters = prepare_walkthrough.build_timeline(plan)
+        ass, track = prepare_walkthrough.captions(plan, cues)
+        self.assertEqual([10, 16], [c["timeSec"] for c in chapters])
+        self.assertEqual([12, 12], [c["sourceStartSec"] for c in cues])
+        self.assertEqual(32, track[-1]["endSec"])
+        self.assertIn("无法发布", ass)
+        transcript = prepare_walkthrough.transcript(track)
+        self.assertIn("00:00:16,000 --> 00:00:22,000", transcript)
+        self.assertIn("手机 · 作者编辑 · 第 2 场", transcript)
+        self.assertEqual(2, transcript.count("P1 严重 · 失败 · 无法发布"))
+        self.assertEqual(2, ass.count("P1 严重警告"))
+        for verdict in ("pass", "conditional"):
+            with self.assertRaisesRegex(ValueError, "P1"):
+                archive_report.check_walkthrough_verdict(verdict, track)
+        archive_report.check_walkthrough_verdict("fail", track)
+        archive_report.check_walkthrough_verdict("pass", [{"status": "fail"}])
+
+    def test_no_device_ping_pong_session_replay_or_rewind(self):
+        a, b = self.run_data(), self.run_data("b", "mobile")
+        for runs in ([a, b, self.run_data("c")], [a, a], [a, self.run_data("c", hour=8)]):
+            with self.subTest(runs=runs), self.assertRaises(ValueError):
+                prepare_walkthrough.build_timeline({"runs": runs})
+        a["steps"].append(dict(a["steps"][0], endSec=17))
+        with self.assertRaises(ValueError):
+            prepare_walkthrough.build_timeline({"runs": [a]})
+
+    def test_missing_impact_unreadable_or_injected_captions_rejected(self):
+        for change in (dict(status="blocked", severity=""), dict(impact=""), dict(endSec=13),
+                       dict(action=""), dict(actual="误导\\N换行"), dict(status="pass")):
+            run = self.run_data()
+            run["steps"][0].update(change)
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                prepare_walkthrough.build_timeline({"runs": [run]})
 
 
 class VisualVideoCompactionTests(unittest.TestCase):
