@@ -42,6 +42,19 @@ internal sealed record DesignArtifactModelSelection(string? ModelPoolId, string?
 {
     internal DesignArtifactLlmRequestPolicy? Policy { get; init; }
 
+    internal const string QuickCreationDefaultModel = "gpt-6.3-astra";
+    // 仅迁移旧快照和旧环境配置，保留当时的审计记录。上游由网关按调用方确定。
+    private const string LegacyQuickCreationId = "map-quick-creation-openai-gpt-6.3-astra";
+
+    internal static string QuickCreationModelFor(string? configured) =>
+        CurrentDesignModel(configured?.Trim()) is { Length: > 0 } model && model != "gpt-5.6-sol"
+            ? model : QuickCreationDefaultModel;
+
+    internal static string? CurrentDesignModel(string? model) =>
+        string.Equals(model?.Trim(), "gpt-6.2-sol", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(model?.Trim(), LegacyQuickCreationId, StringComparison.OrdinalIgnoreCase)
+            ? QuickCreationDefaultModel : model;
+
     internal static DesignArtifactLlmRequestPolicy CaptureForNewRun(IConfiguration configuration)
     {
         var section = configuration.GetSection("DesignArtifactRuntime:RequestPolicy");
@@ -57,6 +70,12 @@ internal sealed record DesignArtifactModelSelection(string? ModelPoolId, string?
             return parsed;
         }
         var model = Resolve(configuration);
+        if (CurrentDesignModel(model.Model) != model.Model)
+        {
+            if (model.ModelPoolId != null || Text(section["PinnedModelId"]) != null || Text(section["PinnedPlatformId"]) != null)
+                throw new DesignArtifactModelUnavailableException();
+            model = model with { Model = QuickCreationDefaultModel };
+        }
         var strictText = section["RequireDeclaredParameters"];
         if (strictText != null && !bool.TryParse(strictText, out _)) throw InvalidPolicy();
         var snapshot = new DesignArtifactLlmRequestPolicy
@@ -84,6 +103,7 @@ internal sealed record DesignArtifactModelSelection(string? ModelPoolId, string?
         var pools = await resolver.GetAvailablePoolsAsync(caller, ModelTypes.Chat, ct);
         return pools
             .Where(pool => pool.ResolutionType == "LogicalModel" && !string.IsNullOrWhiteSpace(pool.Code)
+                && CurrentDesignModel(pool.Code) == pool.Code
                 && pool.Models.Any(model => model.SupportsNativeResponses))
             .ToArray();
     }
@@ -94,21 +114,23 @@ internal sealed record DesignArtifactModelSelection(string? ModelPoolId, string?
 
     internal static async Task<DesignArtifactLlmRequestPolicy> CaptureForWebPageAsync(
         IConfiguration configuration, IModelResolver? resolver, string? modelOptionId, string operation, CancellationToken ct,
-        string? configuredDefault = null)
+        string? configuredDefault = null, bool quickCreation = false)
     {
         var policy = CaptureForNewRun(configuration);
-        var selectedId = string.IsNullOrWhiteSpace(modelOptionId) ? null : modelOptionId;
+        var selectedId = string.IsNullOrWhiteSpace(modelOptionId) ? null : CurrentDesignModel(modelOptionId);
         if (resolver is null && selectedId is null && string.IsNullOrWhiteSpace(configuredDefault)) return policy;
         if (resolver is null || selectedId is { Length: > 200 })
             throw new DesignArtifactModelUnavailableException();
 
-        var caller = WebPageCaller(operation);
+        var caller = quickCreation && operation == DesignArtifactOperations.Generate
+            ? AppCallerRegistry.Admin.WebHosting.QuickCreationGenerate : WebPageCaller(operation);
         if (selectedId is null && !string.IsNullOrWhiteSpace(configuredDefault))
         {
-            var route = await resolver.ResolveMetadataAsync(caller, ModelTypes.Chat, configuredDefault, ct: ct);
-            if (!route.Success || string.IsNullOrWhiteSpace(route.LogicalModelPublicId))
+            var route = await resolver.ResolveMetadataAsync(caller, ModelTypes.Chat, CurrentDesignModel(configuredDefault), ct: ct);
+            if (!route.Success || string.IsNullOrWhiteSpace(route.LogicalModelPublicId)
+                || (quickCreation && route.LogicalModelPublicId != CurrentDesignModel(configuredDefault)))
                 throw new DesignArtifactModelUnavailableException();
-            selectedId = route.LogicalModelPublicId;
+            selectedId = CurrentDesignModel(route.LogicalModelPublicId);
         }
 
         var pools = await ListWebPagePoolsAsync(resolver, caller, ct);
@@ -127,6 +149,13 @@ internal sealed record DesignArtifactModelSelection(string? ModelPoolId, string?
     {
         if (run.LlmRequestPolicy is not { } snapshot) return Resolve(configuration); // legacy：只读、不回填
         Validate(snapshot);
+        // 发布前已入队的任务可能仍携带旧标识，只更新执行副本，保留原始记录。
+        if (run.QuickCreation != null && snapshot.ModelPoolId == null && snapshot.PinnedModelId == null
+            && snapshot.PinnedPlatformId == null && !string.IsNullOrWhiteSpace(snapshot.Model))
+        {
+            var current = QuickCreationModelFor(snapshot.Model);
+            if (current != snapshot.Model) snapshot = snapshot.WithModel(current);
+        }
         return new(snapshot.ModelPoolId, snapshot.Model) { Policy = snapshot };
     }
 
@@ -246,7 +275,7 @@ internal sealed record DesignArtifactModelSelection(string? ModelPoolId, string?
 internal sealed record DesignArtifactModelOption(string Id, string Label);
 
 internal sealed class DesignArtifactModelUnavailableException()
-    : Exception("所选模型目前无法生成网页，请重新选择模型后发送")
+    : Exception("当前模型暂时无法生成网页。请改选可用模型，或联系管理员检查模型线路和访问权限")
 {
     public const string Code = "DESIGN_MODEL_UNAVAILABLE";
 }
@@ -290,9 +319,7 @@ public sealed class MapGatewayDesignArtifactExecutor : IDesignArtifactExecutor
         var expectedModel = selection.ForMapClient();
         var knowledgeChars = run.KnowledgeReferences.Sum(x => x.Content.Length)
                              + (run.UploadedSources?.Sum(x => x.Content.Length) ?? 0);
-        var caller = run.Operation == DesignArtifactOperations.Edit
-            ? AppCallerRegistry.Admin.WebHosting.EditHtml
-            : AppCallerRegistry.Admin.WebHosting.GenerateHtml;
+        var caller = DesignArtifactGatewayGrantService.CallerFor(run);
         var requestId = Guid.NewGuid().ToString("N");
         var documentChars = (currentHtml?.Length ?? 0) + knowledgeChars;
         var systemPrompt = DesignArtifactPromptBuilder.BuildSystemPrompt(run.Operation);

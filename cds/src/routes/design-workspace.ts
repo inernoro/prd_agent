@@ -220,7 +220,7 @@ export function createDesignWorkspaceRouter(deps: {
     }));
   router.post(`${route}/boards-mcp`, authorized, express.json({ limit: '24mb' }),
     handle(async (req, res, projectId, actor) => {
-      const rpc = await handleDesignBoardMcpRpc(projectId, actor, boardService, req.body);
+      const rpc = await handleDesignBoardMcpRpc(projectId, actor, boardService, req.body, deps.service);
       if (rpc.body === undefined) {
         res.status(rpc.status).end();
         return;

@@ -1,16 +1,20 @@
 // Manual CDS CI only. Render the real UI with in-memory examples for design
 // review. No connection to a control plane and no changes to the web build.
 import assert from 'node:assert/strict';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { clickWithPointer, createMobileContext, finalizeVideo, launch } from '../../.claude/skills/create-visual-test-to-kb/scripts/harness.mjs';
 import { build } from '../web/node_modules/vite/dist/node/index.js';
 import { relationFixtures } from './fixtures/relation-fixtures.mjs';
 
 const web = fileURLToPath(new URL('../web/', import.meta.url));
-const out = fileURLToPath(new URL('../../work/console-tour/', import.meta.url));
+const out = process.env.CDS_TOUR_EVIDENCE
+  ? resolve(process.env.CDS_TOUR_EVIDENCE)
+  : await mkdtemp(join(tmpdir(), 'cds-console-tour-'));
 await mkdir(out, { recursive: true });
+console.log('Console tour evidence:', out);
 process.chdir(web); // Tailwind resolves its content paths from the web root.
 const entry = join(web, 'review-entry.mjs');
 const output = await build({

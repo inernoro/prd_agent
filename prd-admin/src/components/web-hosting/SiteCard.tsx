@@ -24,7 +24,7 @@ import {
 import { QuickVideoJobLink, quickVideoJobLabel } from '@/pages/quick-creation-agent/QuickVideoLauncher';
 import type { QcSourceVideoJob } from '@/pages/quick-creation-agent/types';
 import type { HostedSite, HostedSiteActivity, HostedSiteTraffic, SiteOwnerCard } from '@/services/real/webPages';
-import { useHostedVideoAspect } from './AssetCardMedia';
+import { CodeFilmTitleCover, useCodeFilmPoster, useHostedVideoAspect } from './AssetCardMedia';
 import { SiteDetailsDialog } from './SiteDetailsDialog';
 import { SiteNewBadge } from './SiteActivityMeta';
 import { SitePreview } from '@/components/SitePreview';
@@ -251,6 +251,7 @@ export function SiteCard({
   const formConfig = SITE_FORM_REGISTRY[form];
   const FormIcon = formConfig.icon;
   const video = form === 'code-video' || site.wrappedAssetType === 'video';
+  const { showTitle, onPosterError } = useCodeFilmPoster(form === 'code-video', site.coverImageUrl);
   const { portrait, onPosterLoad } = useHostedVideoAspect(video, site.coverImageUrl);
   const formBadge = siteFormBadge(site);
   const linkCount = shareStats?.activeLinks ?? 0;
@@ -372,14 +373,12 @@ export function SiteCard({
           style={{ aspectRatio: '16 / 10', borderRadius: SPEC.radius }}
           onClick={onVisit}
         >
-          {site.coverImageUrl ? (
-            <img src={site.coverImageUrl} alt="" onLoad={onPosterLoad} className={`absolute h-full ${portrait
+          {showTitle ? (
+            <CodeFilmTitleCover title={site.title} />
+          ) : site.coverImageUrl ? (
+            <img src={site.coverImageUrl} alt="" onLoad={onPosterLoad} onError={onPosterError} className={`absolute h-full ${portrait
               ? 'left-1/2 top-0 aspect-[9/16] max-w-full -translate-x-1/2 object-contain'
               : video ? 'inset-0 w-full object-contain' : 'inset-0 w-full object-cover'}`} />
-          ) : form === 'code-video' ? (
-            <div className="absolute inset-0 grid place-items-center bg-[var(--bg-secondary)] text-token-muted" aria-label="视频封面待就绪">
-              <FormIcon size={30} />
-            </div>
           ) : isPdfSite(site) ? (
             <PdfThumbnail
               sizeBytes={site.files.find((f) => f.path?.toLowerCase().endsWith('.pdf'))?.size ?? site.totalSize}

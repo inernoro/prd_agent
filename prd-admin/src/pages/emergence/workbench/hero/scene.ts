@@ -20,6 +20,7 @@ export interface Scene {
   typed(text: string): void;
   pointer(x: number, y: number, on: boolean): void;
   press(on: boolean): void;
+  bloom(on: boolean): void;
   /** 核走到正中，这几句逐字落到页面上的位置；false 是走回首页 */
   launch(on: boolean): void;
   land(strips: LandStrip[]): void;
@@ -47,9 +48,9 @@ const BACK = 0.9;
 
 export function createScene(host: SceneHost): Scene {
   /* 前面垫着同一颗核的静态图，画布直接以完整的样子淡进来，不从暗变亮 */
-  const sig: Signals = { time: 0, intro: 1, pointer: { x: 0, y: 0, on: 0 }, near: 0, typing: 0, fed: 0, press: 0, launch: 0, still: host.still };
+  const sig: Signals = { time: 0, intro: 1, pointer: { x: 0, y: 0, on: 0 }, near: 0, typing: 0, fed: 0, press: 0, bloom: 0, launch: 0, still: host.still };
   const want = { px: 0, py: 0, on: 0, press: 0, fed: 0, launch: 0 };
-  let fx: Fx | undefined, clock = 0;
+  let fx: Fx | undefined, clock = 0, expanded = false;
   const layout = () => layoutAt(host.home(), sig.launch > 0 ? host.next() : host.home().core, sig.launch);
   const runner = new Runner({
     canvas: host.canvas, still: host.still, startAt: 23.5, onFirstFrame: host.onFirstFrame, onLost: host.onLost, layout,
@@ -63,6 +64,7 @@ export function createScene(host: SceneHost): Scene {
       sig.typing = Math.max(0, sig.typing - dt * 0.7);
       sig.fed += (want.fed - sig.fed) * damp(2.2);
       sig.press += (want.press - sig.press) * damp(want.press ? 16 : 6);
+      sig.bloom = expanded ? Math.min(1, sig.bloom + dt * .7) : Math.max(0, sig.bloom - dt * 1.1);
       if (sig.launch !== want.launch) {
         const was = clock, gone = ((clock = performance.now()) - was) / 1000;
         sig.launch = host.still ? want.launch : want.launch > sig.launch ? Math.min(1, sig.launch + gone / GO) : Math.max(0, sig.launch - gone / BACK);
@@ -79,6 +81,7 @@ export function createScene(host: SceneHost): Scene {
     typed(text) { const more = fx!.typed(text); sig.typing = Math.min(1, sig.typing + 0.34 * more); runner.invalidate(); },
     pointer(x, y, on) { want.px = x; want.py = y; want.on = on ? 1 : 0; runner.invalidate(); },
     press(on) { want.press = on ? 1 : 0; runner.invalidate(); },
+    bloom(on) { expanded = on; },
     launch(on) { want.launch = on ? 1 : 0; clock = performance.now(); runner.invalidate(); },
     land(strips) { fx!.land(strips); },
     redraw() { runner.invalidate(); },

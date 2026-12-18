@@ -503,7 +503,8 @@ export function createPendingImportRouter(deps: PendingImportRouterDeps): Router
       status: 'approved',
       decidedAt: new Date().toISOString(),
     });
-    stateService.save();
+    // 批准还更新了全局构建配置、基础设施及项目的 compose 与环境，覆盖这两处即可。
+    stateService.save([{ kind: 'global' }, { kind: 'projects', id: project.id }]);
 
     try {
       cdsEventsBus.publish('pending-import.decided', {

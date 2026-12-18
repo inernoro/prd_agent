@@ -185,6 +185,7 @@ doc-store 归档是两步:`POST /entries`(建标题条目)→ `PUT /entries/{id}
 - **指向具体元素/区域/问题的截图必须在图上画框 + 标签**(harness `box`/`stepShot`/`stepClick`),不能只靠图外的文字 caption——读者的眼睛在图里,文字说不清"看这里"(见 `SKILL.md` §B2,2026-06-04 反哺)。仅"整体观感"overview 图可豁免。**此规则对任何发给用户的截图都生效,含临时诊断/方案评估/critique/前后对比,不限全流程 driver。**
 - **P0/P1/P2 视觉问题必须有定位三件套**:图内框/圈 + 标签 + 缺陷表解释。缺陷表解释必须包含`页面区域`、`异常物/阻挡物`、`被影响对象`、`用户影响`。例如`P1: 右下缺陷通知卡遮挡知识库卡片操作区,影响卡片按钮重复操作`;不合格:`遮挡问题`、`布局异常`、`看图可知`。
 - **同一张图包含多个有先后关系的操作/状态时,图上标签必须编号**(①②③ 或 1/2/3 均可)。例如 `① 生成连接串`、`② 复制`、`③ 粘贴对端连接串`、`④ 添加按钮禁用/可点`。禁止用「串」「复制」「禁用」「表单」这类无序标签替代顺序,除非该图明确是无序信息盘点。验收者读图时如果需要知道先后,未编号即视为截图标注不合格。
+- **CDS 设计稿账本联动归一化（`marks`）**：当验收联动 `AcceptanceTask`（`--task-id` / `--design`）时，`harness.mjs` 的 `box`/`stepClick`/`stepShot` 及 `annotate.mjs` 自动将目标像素包围盒按当前视口宽高比裁剪并量化为 `[0, 1]` 的 `marks: [{ x, y, w, h }]`（满足 `x,y >= 0`、`w,h > 0`、`x+w <= 1`、`y+h <= 1`）写入 `manifest.json`，再由 `archive_report.py` 与 `design_acceptance_bridge.py` 组装不含凭据的 `AcceptanceEvidence` 回填至 CDS 并在开页验证后调用 `bind-report` 双向绑定。
 - **双主题**(L1 推荐 / L2 强制):核心页面暗 + 亮各一张。应用无亮色主题时,单张 + 在报告里注明"应用暗色 only"。
 - **测试矩阵**:覆盖维度沿用 issues 视觉验收的四轴 —— **视口 × 主题 × 状态 × 交互态**(见 `doc/rule.skill.issues-system.md` §5 / 元 issue #605)。L2 必须按矩阵展开,不是只截一个 happy path。
 
@@ -257,9 +258,12 @@ doc-store 归档是两步:`POST /entries`(建标题条目)→ `PUT /entries/{id}
 - 探测到 `supportsLight=false`(dark-only) → **单图 + 报告注明"本页 dark-only,light 无效(亮度差 N)"**,**不计 fail**,不要求两张暗图。
 - 结果写进 `result.json.themeSupport`,验收用例表"双主题"列据此填"双跑/dark-only 单图"。
 
-## 5.5 过程录屏（可选）
+## 5.5 统一视觉验收：首屏常驻快节奏录屏与优雅降级（v1.1）
 
-用 `launch(cfg, { recordVideoDir })` 和 `finalizeVideo()` 生成本地录屏，默认关闭。用户明确要求同报告回放时，按 [video-check](../../video-check/SKILL.md) 裁去与结论无关的等待。CDS HTML 报告可附一段最大 5 MiB 的 MP4，使用 `verify-open.mjs --video` 实际验证回放。截图数量、图文连线与结论判据照常执行。
+不单独拆分“视频验收”技能——过程录屏与关键帧标注截图统一归入**视觉验收**：
+- **默认开启与快节奏去静止**：`launch(cfg, { outDir })` 默认在仓库外目录开启浏览器录制并绘制极光渐变鼠标轨迹（手机端只绘真实触点）；`finalizeVideo(page, ctx, outDir)` 自动调用内置 `scripts/prepare_video.py`，利用 `freezedetect` 将所有超过 `0.85s` 的无意义等待静止帧压缩至 `0.42s`（保证非豁免静止画面不超过 `1.0s`），同时生成步骤时间戳跳点。确需保留静止观察（如倒计时、自动消失提示）的区间通过 `holdStatic(page, ms, reason)` 或 `{ holdMs, allowStatic: true }` 豁免。
+- **第一屏与顶部常驻**：HTML 报告直接将实走视频置于**第一屏主舞台**（无需下滑寻找），向下滚动浏览表格与证据时自动吸附为无布局抖动的顶部常驻播放器（支持 `1x/1.5x/2x` 倍速、步骤跳点与一键收起）；CDS HTML 报告内嵌视频上限 `5 MiB`，可用 `verify-open.mjs --video` 实际解码验证回放。
+- **环境自适应优雅降级**：若当前模型沙箱或机器未安装 `ffmpeg`/`libx264` 或不支持录屏，`finalizeVideo` 与 `archive_report.py` 自动回退至关键帧大图并在首屏展示一行轻量降级提示，不报错阻断。截图数量、图文连线与结论判据照常执行。
 
 ---
 

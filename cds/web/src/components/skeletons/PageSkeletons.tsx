@@ -54,6 +54,12 @@ export function ProjectListSummarySkeleton(): JSX.Element {
 }
 
 export function BranchListSkeleton(): JSX.Element {
+  let compact = false;
+  try {
+    compact = typeof window !== 'undefined' && window.localStorage.getItem('cds_branch_list_density') === 'compact';
+  } catch {
+    compact = false;
+  }
   return (
     <div className="mt-6" aria-busy="true" aria-live="polite" aria-label="加载项目与本地分支列表">
       <BranchListOverview loading summary={<div className="flex min-h-7 min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
@@ -71,11 +77,39 @@ export function BranchListSkeleton(): JSX.Element {
           <div className="cds-loading-skeleton-panel h-full w-12 rounded-md" />
         </div>
       </BranchListOverview>
+      <div className="mb-4 flex h-8 items-center justify-between gap-2">
+        <div className="cds-loading-skeleton-panel h-8 min-w-0 max-w-md flex-1 rounded-md" />
+        <div className="flex shrink-0 items-center gap-1.5">
+          <div className="cds-loading-skeleton-panel h-8 w-20 rounded-md" />
+          <div className="cds-loading-skeleton-panel h-8 w-24 rounded-md" />
+        </div>
+      </div>
+      {compact ? (
+        <div className="overflow-hidden rounded-lg border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-raised))]">
+          <div className="flex h-9 items-center gap-4 border-b border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/55 px-3.5">
+            <div className="cds-loading-skeleton-line h-3.5 w-3.5 rounded-sm" />
+            <div className="cds-loading-skeleton-line h-3 w-28" />
+            <div className="cds-loading-skeleton-line h-3 w-20" />
+            <div className="ml-auto cds-loading-skeleton-line h-3 w-14" />
+          </div>
+          <div className="divide-y divide-[hsl(var(--hairline))]">
+            {BRANCH_SKELETON_TITLE_WIDTHS.map((width, index) => (
+              <div key={index} className="flex h-10 items-center gap-4 px-3.5" style={{ animationDelay: `${index * 0.05}s` }}>
+                <div className="cds-loading-skeleton-line h-3.5 w-3.5 shrink-0 rounded-sm" />
+                <div className="cds-loading-skeleton-line h-3.5 max-w-[12rem] flex-1" style={{ width }} />
+                <div className="cds-loading-skeleton-line h-4 w-16 shrink-0 rounded" />
+                <div className="hidden md:block cds-loading-skeleton-line h-3 w-28" />
+                <div className="ml-auto cds-loading-skeleton-line h-6 w-16 shrink-0 rounded" />
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : (
       <div className="cds-branch-card-grid">
         {BRANCH_SKELETON_TITLE_WIDTHS.map((width, index) => (
           <article
             key={index}
-            className="flex flex-col overflow-hidden rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-raised))]"
+            className="flex flex-col overflow-hidden rounded-xl border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-raised))]"
           >
             {/* 头部:分支名 + 状态徽标 */}
             <header className="flex min-w-0 items-start justify-between gap-3 px-5 pt-5">
@@ -96,13 +130,15 @@ export function BranchListSkeleton(): JSX.Element {
               <div className="cds-loading-skeleton-line h-3 w-2/5" style={{ animationDelay: '0.26s' }} />
             </div>
             {/* 尾部:操作条 */}
-            <footer className="flex h-[3.5rem] shrink-0 items-center justify-between gap-2 border-t border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/42 px-5">
+            <footer className="relative flex h-[3.5rem] shrink-0 items-center justify-between gap-2 border-t border-transparent bg-[hsl(var(--surface-sunken))]/32 px-5">
+              <span aria-hidden className="pointer-events-none absolute inset-x-4 top-0 h-px bg-[hsl(var(--hairline)_/_0.68)]" />
               <div className="cds-loading-skeleton-line h-3 w-24" />
               <div className="cds-loading-skeleton-line h-7 w-20 rounded-md" />
             </footer>
           </article>
         ))}
       </div>
+      )}
     </div>
   );
 }

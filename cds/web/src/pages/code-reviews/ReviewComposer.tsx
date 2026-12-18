@@ -1,5 +1,5 @@
 import { BranchSearchDropdown } from '@/components/branch/BranchSearchDropdown';
-import { listRemoteBranches, type RemoteBranch } from '@/lib/remoteBranches';
+import { useRemoteBranches } from '@/hooks/useRemoteBranches';
 import { ReviewUserKeyOptions, reviewLimitLabel, reviewProviderName, type UserKeyOptions } from './ReviewUserKeyOptions';
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { ChevronRight, FileArchive, FileText, Upload, X } from 'lucide-react';
@@ -20,9 +20,13 @@ export function ReviewComposer({ mode, projects, projectId: initialProject, capa
   const [origin, setOrigin] = useState<'upload' | 'cds'>('cds'), [source, setSource] = useState<'zip' | 'github'>('zip');
   const [branches, setBranches] = useState<CodeReviewBranch[]>([]), [branchId, setBranchId] = useState('');
   const [branchesLoading, setBranchesLoading] = useState(false), [branchesError, setBranchesError] = useState(''), [branchAttempt, setBranchAttempt] = useState(0);
-  const [remoteBranches, setRemoteBranches] = useState<RemoteBranch[]>([]), [remoteLoading, setRemoteLoading] = useState(false), [remoteError, setRemoteError] = useState('');
   const [remoteBranch, setRemoteBranch] = useState(''), [branchSearch, setBranchSearch] = useState(''), [branchOpen, setBranchOpen] = useState(false);
-  const branchPickerRef = useRef<HTMLDivElement>(null), forceRemote = useRef(false);
+  const branchPickerRef = useRef<HTMLDivElement>(null);
+  const { branches: remoteBranches, loading: remoteLoading, error: remoteError, refresh: refreshRemote } =
+    useRemoteBranches(mode === 'source' && origin === 'cds' ? projectId : undefined, branchOpen);
+  useEffect(() => {
+    setRemoteBranch(previous => remoteBranches.some(branch => branch.name === previous) ? previous : '');
+  }, [remoteBranches]);
   const [branchesLoadedFor, setBranchesLoadedFor] = useState('');
   const [projectSearch, setProjectSearch] = useState('');
   const [file, setFile] = useState<File | null>(null), [github, setGithub] = useState(''), [ref, setRef] = useState('');
@@ -35,12 +39,7 @@ export function ReviewComposer({ mode, projects, projectId: initialProject, capa
   useEffect(() => {
     setBranchesError('');
     if (mode !== 'source' || origin !== 'cds' || !projectId) { setBranchesLoading(false); return; }
-    const controller = new AbortController(); setBranchesLoading(true); setRemoteLoading(true); setRemoteError('');
-    const forceFetch = forceRemote.current; forceRemote.current = false;
-    void listRemoteBranches(projectId, forceFetch, controller.signal).then(value => {
-      if (!controller.signal.aborted) { setRemoteBranches(value); setRemoteBranch(previous => value.some(branch => branch.name === previous) ? previous : ''); }
-    }).catch(() => { if (!controller.signal.aborted) setRemoteError('远程分支读取失败，请刷新重试。'); })
-      .finally(() => { if (!controller.signal.aborted) setRemoteLoading(false); });
+    const controller = new AbortController(); setBranchesLoading(true);
     void listCodeReviewBranches(projectId, controller.signal).then(value => {
       if (!controller.signal.aborted) { setBranches(value); setBranchesLoadedFor(projectId); setBranchId(previous => value.some(branch => branch.id === previous) ? previous : ''); }
     }).catch(() => { if (!controller.signal.aborted) setBranchesError('分支读取失败，或当前账号没有权限。请重试或使用上传源码。'); })
@@ -52,8 +51,8 @@ export function ReviewComposer({ mode, projects, projectId: initialProject, capa
     if (mode === 'import' && file) void file.text().then(content => { if (!cancelled) setPreview(content); }).catch(() => { if (!cancelled) setPreviewError('文件读取失败，请重新选择文件。'); });
     return () => { cancelled = true; };
   }, [file, mode]);
-  const chooseProject = (id: string): void => { setProjectId(id); setBranchId(''); setRemoteBranch(''); setBranches([]); setRemoteBranches([]); setBranchSearch(''); setBranchOpen(false); forceRemote.current = false; setError(''); };
-  const refreshBranches = (): void => { forceRemote.current = true; setBranchAttempt(n => n + 1); };
+  const chooseProject = (id: string): void => { setProjectId(id); setBranchId(''); setRemoteBranch(''); setBranches([]); setBranchSearch(''); setBranchOpen(false); setError(''); };
+  const refreshBranches = (): void => { void refreshRemote(); setBranchAttempt(n => n + 1); };
   const selectedProject = projects.find(project => project.id === projectId);
   const selectedBranch = branches.find(branch => branch.id === branchId);
   const branchName = selectedBranch?.branch || remoteBranch;

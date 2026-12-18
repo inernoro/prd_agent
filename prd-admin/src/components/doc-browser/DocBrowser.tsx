@@ -3727,6 +3727,7 @@ export function DocBrowser({
               })()}
               <div
                 ref={contentAreaRef}
+                data-document-entry={selectedEntryId}
                 className={`flex-1 min-w-0 relative ${recordingWorkbench ? 'flex flex-col' : `${isMobile ? 'px-4' : 'px-6'} py-4`}`
                   // 就地 diff 的着色挂在容器类上：正文里的 <ins>/<del> 会被 sanitize 剥掉 class，
                   // 只能由容器按标签选择（styles/doc-diff.css）。
@@ -3963,7 +3964,18 @@ export function DocBrowser({
                         return;
                       }
                       const offset = frontmatterPrefixOf(preview?.text ?? '', body).length + range.start;
-                      onReprocess(snap.entryId, { offset, text: body.slice(range.start, range.end) });
+                      const selected = window.getSelection();
+                      const live = selected?.rangeCount ? selected.getRangeAt(0).cloneRange() : undefined;
+                      const text = body.slice(range.start, range.end);
+                      onReprocess(snap.entryId, { offset, text, reveal: paragraph => {
+                        const viewport = contentAreaRef.current;
+                        if (viewport?.dataset.documentEntry === snap.entryId) scrollToTextInContainer(viewport, paragraph, true);
+                      }, locate: () => {
+                        const viewport = contentAreaRef.current;
+                        if (!live || !viewport?.contains(live.commonAncestorContainer) || live.toString() !== text) return null;
+                        const rect = live.getBoundingClientRect(), bounds = viewport.getBoundingClientRect();
+                        return rect.top >= bounds.top && rect.bottom <= bounds.bottom ? rect : null;
+                      } });
                       clearLiveSelection();
                     } : undefined}
                     onAiRewrite={selectionAiAvailable ? () => {
@@ -4487,8 +4499,12 @@ function SelectionActionPopover({
  * 批次 D：在容器 DOM 里查找指定文本并 scroll + 闪烁高亮。
  * 使用 TreeWalker 遍历所有 text node，找到第一处匹配即停。
  */
-function scrollToTextInContainer(container: HTMLElement | null, text: string) {
+function scrollToTextInContainer(container: HTMLElement | null, text: string, unique = false) {
   if (!container || !text) return;
+  if (unique) {
+    const body = container.textContent ?? '';
+    if (body.indexOf(text) !== body.lastIndexOf(text)) return;
+  }
   const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
   let node: Node | null;
   while ((node = walker.nextNode())) {
@@ -4499,7 +4515,9 @@ function scrollToTextInContainer(container: HTMLElement | null, text: string) {
       range.setStart(node, idx);
       range.setEnd(node, idx + text.length);
       const el = (node.parentElement ?? container) as HTMLElement;
-      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      el.scrollIntoView({ behavior: reduced ? 'instant' : 'smooth', block: 'center' });
+      if (reduced) return;
       // 闪烁高亮：短暂添加一个 class
       const originalBg = el.style.backgroundColor;
       const originalTransition = el.style.transition;

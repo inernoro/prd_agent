@@ -1,10 +1,25 @@
-import {it,afterEach,expect} from 'vitest';
+import {it,afterEach,afterAll,expect} from 'vitest';
 import fs from 'node:fs';import path from 'node:path';import os from 'node:os';import {execFileSync} from 'node:child_process';import {randomUUID} from 'node:crypto';
 import {buildReleaseInventoryCommand,parseRemoteReleaseInventory,buildReleaseReclaimCommand,parseRemoteReclaimOutcome,releaseArtifactCommitProof} from '../../src/services/release-artifact-retention.js';
 import type {ReleaseTarget,ReleaseStrategy,ReleaseRun} from '../../src/types.js';
 const roots:string[]=[],containers:string[]=[];
 const execute=(command:string)=>execFileSync('bash',['-e','-c',command],{encoding:'utf8',stdio:['pipe','pipe','pipe']});
 const docker=(...args:string[])=>execFileSync('docker',args,{encoding:'utf8',stdio:['pipe','pipe','pipe']}).trim();
+// These fixtures only need stopped containers and real mounts. Use a local,
+// uniquely labelled empty rootfs so Docker never needs to pull a runtime.
+let fixtureImage: string | undefined;
+function stoppedImage(): string {
+  if (!fixtureImage) {
+    const input = execFileSync('tar', ['-c', '--files-from', '/dev/null']);
+    const id = execFileSync('docker', [
+      'image', 'import', '--change', 'LABEL cds.test=' + randomUUID(), '-',
+    ], { input, encoding: 'utf8', timeout: 15_000 }).trim();
+    expect(id).toMatch(/^sha256:[a-f0-9]{64}$/);
+    fixtureImage = id;
+  }
+  return fixtureImage;
+}
+afterAll(() => { if (fixtureImage) docker('image', 'rm', fixtureImage); });
 afterEach(()=>{for(const id of containers.splice(0))docker('rm','-f',id);for(const root of roots.splice(0))fs.rmSync(root,{recursive:true,force:true});});
 function fixture(){
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'owned-remote-reclaim-'));roots.push(root);const repo=path.join(root,'repo');fs.mkdirSync(repo);
@@ -35,7 +50,7 @@ it('a replaced directory and a newly selected current version are retained',()=>
  expect(f.run().heldReasons?.['worktree:'+f.ids[2]]).toBe('current-or-previous');expect(fs.existsSync(f.old)).toBe(true);
 });
 it('native stopped-container references protect the source until that exact fixture container is removed',()=>{
- const f=fixture();const id=docker('create','--name','owned-remote-'+randomUUID(),'--mount',`type=bind,src=${f.old},dst=/source,readonly`,'alpine:3.21','true');containers.push(id);
+ const f=fixture();const id=docker('create','--pull=never','--name','owned-remote-'+randomUUID(),'--mount',`type=bind,src=${f.old},dst=/source,readonly`,stoppedImage(),'/unused');containers.push(id);
  expect(f.run().heldReasons?.['worktree:'+f.ids[2]]).toBe('running-or-stopped-container');docker('rm',id);containers.splice(containers.indexOf(id),1);
  expect(f.run().removedWorktrees).toEqual([f.ids[2]]);
 });
@@ -63,9 +78,9 @@ it('a container that stays listed but cannot be inspected keeps every requested 
  expect(result.queryError).toBe('container-query-incomplete');expect(result.removedWorktrees).toEqual([]);expect(fs.existsSync(f.old)).toBe(true);
 });
 it('a container created while the first listing is inspected still protects its source',()=>{
- const f=fixture(),name='owned-remote-'+randomUUID(),gone='f'.repeat(64);docker('pull','-q','alpine:3.21');containers.push(name);
+ const f=fixture(),name='owned-remote-'+randomUUID(),gone='f'.repeat(64);containers.push(name);
  const result=runWithDockerShim(f,`if [ "$1" = ps ] && [ "$nth" = 1 ]; then "$real" "$@"; echo ${gone}; exit 0; fi
-if [ "$1" = inspect ] && [ "$nth" = 1 ]; then "$real" create --name ${name} --mount type=bind,src=${f.old},dst=/source,readonly alpine:3.21 true >/dev/null; fi`);
+if [ "$1" = inspect ] && [ "$nth" = 1 ]; then "$real" create --pull=never --name ${name} --mount type=bind,src=${f.old},dst=/source,readonly ${stoppedImage()} /unused >/dev/null; fi`);
  expect(result.heldReasons?.['worktree:'+f.ids[2]]).toBe('running-or-stopped-container');expect(fs.existsSync(f.old)).toBe(true);
 });
 it('a host that keeps starting short-lived containers does not starve reclamation',()=>{
@@ -75,19 +90,19 @@ it('a host that keeps starting short-lived containers does not starve reclamatio
 });
 it('a container whose bind source is gone only protects the tree that source belonged to',()=>{
  const f=fixture(),elsewhere=path.join(f.root,'elsewhere'),inside=path.join(f.old,'.mounted');
- for(const source of [elsewhere,inside]){fs.mkdirSync(source);const id=docker('create','--name','owned-remote-'+randomUUID(),'--mount',`type=bind,src=${source},dst=/source,readonly`,'alpine:3.21','true');containers.push(id);fs.rmdirSync(source);}
+ for(const source of [elsewhere,inside]){fs.mkdirSync(source);const id=docker('create','--pull=never','--name','owned-remote-'+randomUUID(),'--mount',`type=bind,src=${source},dst=/source,readonly`,stoppedImage(),'/unused');containers.push(id);fs.rmdirSync(source);}
  expect(f.run().heldReasons?.['worktree:'+f.ids[2]]).toBe('running-or-stopped-container');
  docker('rm',containers.pop()!);expect(f.run().removedWorktrees).toEqual([f.ids[2]]);
 });
 it('an unrelated named volume does not block reclamation',()=>{
- const f=fixture(),volume='owned-remote-'+randomUUID();const id=docker('create','--name',volume,'--mount',`type=volume,src=${volume},dst=/data`,'alpine:3.21','true');containers.push(id);
+ const f=fixture(),volume='owned-remote-'+randomUUID();const id=docker('create','--pull=never','--name',volume,'--mount',`type=volume,src=${volume},dst=/data`,stoppedImage(),'/unused');containers.push(id);
  try{const result=f.run();expect(result.queryError).toBeUndefined();expect(result.removedWorktrees).toEqual([f.ids[2]]);}
  finally{docker('rm','-f',containers.pop()!);docker('volume','rm',volume);}
 });
 it('a named volume that aliases the release tree protects it',()=>{
  const f=fixture(),volume='owned-remote-'+randomUUID();docker('volume','create','--driver','local','--opt','type=none','--opt','o=bind','--opt','device='+f.old,volume);
  try{
-  const id=docker('create','--name',volume,'--mount',`type=volume,src=${volume},dst=/data,volume-nocopy`,'alpine:3.21','true');containers.push(id);
+  const id=docker('create','--pull=never','--name',volume,'--mount',`type=volume,src=${volume},dst=/data,volume-nocopy`,stoppedImage(),'/unused');containers.push(id);
   expect(f.run().heldReasons?.['worktree:'+f.ids[2]]).toBe('running-or-stopped-container');expect(fs.existsSync(f.old)).toBe(true);
  }finally{for(const id of containers.splice(0))docker('rm','-f',id);docker('volume','rm',volume);}
 });

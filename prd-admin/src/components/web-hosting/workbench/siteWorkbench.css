@@ -5,5 +5,16 @@
 .web-workbench-dialog > div:first-child {
   height: 52px;
   padding-top: 0;
-  border-bottom: 1px solid var(--border-subtle);
+  border-bottom: 0;
+}
+
+@media (max-width: 767px) {
+  .web-workbench-dialog.prd-dialog-content {
+    width: 100vw !important;
+    max-width: 100vw !important;
+    height: 100dvh !important;
+    max-height: 100dvh !important;
+    border-radius: 0 !important;
+    padding-block: env(safe-area-inset-top) env(safe-area-inset-bottom);
+  }
 }

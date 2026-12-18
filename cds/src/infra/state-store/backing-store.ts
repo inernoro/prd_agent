@@ -57,6 +57,8 @@ export interface StateSaveHint {
   kind: StateDirtyKind;
   /** 实体级 kind（projects/branches/deploymentRuns/deploymentVersions/acceptanceTasks）可选点名单个实体；缺省 = 整个 kind 脏。 */
   id?: string;
+  /** 仅限已存项目的单个 Agent Key 只改最近使用时间。续期或其他变更必须保存项目。 */
+  projectKeyUsed?: string;
 }
 
 export interface StateBackingStore {

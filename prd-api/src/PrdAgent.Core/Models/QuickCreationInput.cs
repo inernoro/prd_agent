@@ -86,6 +86,7 @@ public sealed class QuickCreationNarrationMix
 
 public sealed class QuickCreationBrowserExport
 {
+    public int Interruptions { get; set; }
     public string Status { get; set; } = "queued";
     public int CaptionPolicyVersion { get; set; }
     public DateTime QueuedAt { get; set; } = DateTime.UtcNow;
@@ -100,6 +101,8 @@ public sealed record QuickCreationRunNote(
 
 public sealed class QuickCreationCoverAttempt
 {
+    // 旧文档没有该字段。只迁移已确认受影响的历史封面，不重置一般失败次数。
+    public int? RendererRevision { get; set; }
     public DateTime At { get; set; }
     public int Attempts { get; set; }
     public string Result { get; set; } = "";

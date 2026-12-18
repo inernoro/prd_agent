@@ -85,6 +85,7 @@ RUN node /tmp/configure-code-film-prompt.mjs \
 COPY THIRD_PARTY_NOTICES.md /usr/share/doc/map-design-runtime/THIRD_PARTY_NOTICES.md
 COPY --from=build /build/dist /opt/map-design-runtime/dist
 COPY scripts/image-browser-smoke.mjs /opt/map-design-runtime/scripts/image-browser-smoke.mjs
+COPY scripts/film-smoke.mjs /opt/map-design-runtime/film-smoke.mjs
 
 # 工作目录与引擎数据目录归引擎用户；浏览器质量证据由同一个降权用户写入专用目录。
 # 产物导出目录仍只归本服务（root），引擎与浏览器子进程读不到也写不进。

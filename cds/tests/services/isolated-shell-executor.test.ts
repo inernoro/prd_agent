@@ -8,7 +8,7 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import * as childProcess from 'node:child_process';
 import { ShellExecutor } from '../../src/services/shell-executor.js';
-import { IsolatedShellExecutor } from '../../src/services/isolated-shell-executor.js';
+import { IsolatedShellExecutor, OperationSlotsBusyError } from '../../src/services/isolated-shell-executor.js';
 import { launchObservationProcess } from '../../src/services/observation-process-launcher.js';
 import { ContainerService } from '../../src/services/container.js';
 import { collectContainerDiagnostics } from '../../src/services/container-diagnostics.js';
@@ -272,6 +272,7 @@ describe('IsolatedShellExecutor 真实进程', () => {
 
   it('在操作授权前回传真实actor、工厂代次和任务身份，取消队列不伪造身份', async () => {
     const e = executor({ isolatedLane: 'operation', concurrency: 2, reservedCleanup: 1 });
+    await expect(e.exec('printf not-ready')).rejects.not.toBeInstanceOf(OperationSlotsBusyError);
     await e.start();
     let assignment: ExecAssignment | undefined;
     const result = await e.exec('printf assigned-operation', { beforeStart: () => {}, onAssigned: value => { assignment = value; } });
@@ -286,6 +287,9 @@ describe('IsolatedShellExecutor 真实进程', () => {
     const active = e.exec('printf queue-blocker; sleep 30', { signal: activeCancellation.signal, beforeStart: () => {}, onData: () => { signalStarted(); } });
     const activeRejected = expect(active).rejects.toMatchObject({ code: 'cancelled' });
     await started;
+    const refused = vi.fn();
+    await expect(e.exec('printf must-not-run', { onAssigned: refused })).rejects.toBeInstanceOf(OperationSlotsBusyError);
+    expect(refused).not.toHaveBeenCalled();
     const cancellation = new AbortController();
     const queuedAssignment = vi.fn();
     const queued = e.exec('printf must-not-start', { signal: cancellation.signal, beforeStart: () => {}, onAssigned: queuedAssignment });

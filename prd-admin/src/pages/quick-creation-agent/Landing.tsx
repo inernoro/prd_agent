@@ -91,6 +91,7 @@ function workStatus(w: QcWork): { text: string; tone: 'live' | 'warn' | 'muted' 
   if (w.status === 'queued') return { text: '排队中', tone: 'live' };
   if (w.status === 'running') return { text: '生成中', tone: 'live' };
   if (w.status === 'trial-ready') return { text: '试看待确认', tone: 'warn' };
+  if (w.status === 'paused') return { text: '已暂停', tone: 'muted' };
   if (w.status === 'failed') return { text: '需要处理', tone: 'warn' };
   if (w.publishStatus === 'done') return { text: '已发布', tone: 'muted' };
   return null;

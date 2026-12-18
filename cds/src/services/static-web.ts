@@ -27,6 +27,7 @@ interface OpenSite {
 const PUBLIC_KEY = /^VITE_[A-Z0-9_]+$/;
 const URL_PREFIX = /^\/(?:[a-z0-9_~.-]+\/)*[a-z0-9_~.-]*$/i;
 const MIME_ASSET = /\.(?:js|mjs|css|map|json|png|jpe?g|webp|avif|gif|svg|ico|woff2?|ttf|wasm)$/i;
+const STAT_BATCH = 16;
 
 function contained(root: string, target: string): boolean {
   const relative = path.relative(root, target);
@@ -38,13 +39,30 @@ async function validateFiles(root: string, basePath: string): Promise<void> {
   let count = 0;
   let bytes = 0;
   async function visit(directory: string): Promise<void> {
-    for (const entry of await fs.readdir(directory, { withFileTypes: true })) {
-      const file = path.join(directory, entry.name);
-      const stat = await fs.lstat(file);
-      if (stat.isSymbolicLink() || !stat.isFile() && !stat.isDirectory()) throw new Error('静态产物包含不支持的文件类型');
-      if (++count > 20_000 || (bytes += stat.isFile() ? stat.size : 0) > 256 * 1024 * 1024) throw new Error('静态产物超过文件或容量限额');
-      if (stat.isDirectory()) { await fs.chmod(file, 0o755); await visit(file); }
-      else if (entry.name !== '.cds-static-owner.json') await fs.chmod(file, 0o644);
+    const entries = await fs.readdir(directory, { withFileTypes: true });
+    count += entries.length;
+    if (count > 20_000) throw new Error('静态产物超过文件或容量限额');
+    for (let offset = 0; offset < entries.length; offset += STAT_BATCH) {
+      const batch = entries.slice(offset, offset + STAT_BATCH);
+      // Settle the entire batch before cleanup on error. No recursion while file work is in flight.
+      const files = batch.filter(entry => !entry.isDirectory());
+      const results = await Promise.allSettled(files.map(async ({ name }) => {
+        const file = path.join(directory, name);
+        const stat = await fs.lstat(file);
+        if (!stat.isFile()) throw new Error('静态产物包含不支持的文件类型');
+        bytes += stat.size;
+        if (bytes > 256 * 1024 * 1024) throw new Error('静态产物超过文件或容量限额');
+        if (name !== '.cds-static-owner.json' && (stat.mode & 0o7777) !== 0o644) await fs.chmod(file, 0o644);
+      }));
+      for (const result of results) if (result.status === 'rejected') throw result.reason;
+      for (const entry of batch) {
+        if (!entry.isDirectory()) continue;
+        const dir = path.join(directory, entry.name);
+        const stat = await fs.lstat(dir);
+        if (!stat.isDirectory()) throw new Error('静态产物包含不支持的文件类型');
+        if ((stat.mode & 0o7777) !== 0o755) await fs.chmod(dir, 0o755);
+        await visit(dir);
+      }
     }
   }
   await visit(root);

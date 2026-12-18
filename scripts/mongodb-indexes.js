@@ -1424,6 +1424,12 @@ db.pa_user_profiles.createIndex(
   { name: "uniq_pa_user_profiles_user", unique: true }
 )
 
+// collection: reader_questions
+db.reader_questions.createIndex(
+  { "UserId": 1, "Scope": 1, "Key": 1 },
+  { name: "uq_reader_question_user_scope_key", unique: true }
+)
+
 // collection: document_store_conversations
 // (UserId, SourceEntryId) 唯一 — 同一用户同一文档最多一条对话，并发重复插入被 unique 索引拦截
 db.document_store_conversations.createIndex(

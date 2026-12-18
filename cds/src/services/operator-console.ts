@@ -11,6 +11,7 @@
 //   - destructive 需要客户端显式 confirm token
 //   - 所有 op 执行写 server-event-log,actor / args / result / output 全留痕
 
+import { RESTORE_LOGS, restoreReleaseLogs } from './release-log-repair.js';
 import type { IShellExecutor } from '../types.js';
 import type { StateService } from './state.js';
 import type { ServerEventLogSink } from './server-event-log-store.js';
@@ -63,6 +64,14 @@ class OperatorOpRegistry {
 }
 
 export const operatorOpRegistry = new OperatorOpRegistry();
+
+operatorOpRegistry.register({
+  id: RESTORE_LOGS,
+  name: '从备份补回发布日志',
+  danger: 'sensitive',
+  description: '仅补齐终态发布记录丢失的日志前缀。请核对备份来源和摘要，不能覆盖现有内容或更改发布状态。',
+  run: (ctx, args) => restoreReleaseLogs(ctx.stateService, args),
+});
 
 // ── 内置 ops ──────────────────────────────────────────────────────────
 

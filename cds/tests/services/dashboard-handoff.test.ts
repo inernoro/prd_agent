@@ -22,7 +22,7 @@ function setup() {
 }
 async function run(dir: string, source: string, args: string[] = []) {
   const script = `
-    import { parkDashboard,takeDashboard,registerDashboard } from './dist/services/dashboard-handoff.js';
+    import { parkDashboard,takeDashboard,registerDashboard,dashboardParkedAt } from './dist/services/dashboard-handoff.js';
     import http from 'node:http';
     import { once } from 'node:events';
     const host = '127.0.0.1';
@@ -50,6 +50,50 @@ const leave = `
 `;
 
 describe.skipIf(process.platform !== 'linux')('主控跨进程交接', () => {
+  it.each(['pending', 'stream', 'stalled'] as const)('退出时区分普通响应、长流和无响应的请求 %s', async mode => {
+    const root = setup();
+    const result = await run(root, `
+      const mode=process.argv[1];
+      let sent=false, started;
+      const server=http.createServer((req,res)=>{
+        if(req.url==='/events'){
+          res.writeHead(200,{'Content-Type':'text/event-stream'});
+          res.write('data: ready\\n\\n');
+          return;
+        }
+        // The last flush consumed the exit budget. Do not rely on helper
+        // readiness or on an Accept header to classify an unstarted reply.
+        const drain=parkDashboard(process.cwd());
+        started=performance.now();
+        const exit=()=>{
+          console.log(JSON.stringify({port,sent,waited:performance.now()-started}));
+          process.exit(0);
+        };
+        res.once('finish',()=>{sent=true;});
+        if(mode==='pending') setTimeout(()=>res.end('healthy'),120);
+        if(mode==='stream') res.end('done');
+        setTimeout(()=>drain ? drain(exit) : exit(),0);
+      });
+      server.listen(0,host); await once(server,'listening');
+      const port=server.address().port;
+      registerDashboard(server);
+      const get=path=>http.get({host,port,path,headers:{accept:'text/event-stream'},agent:false});
+      const [stream]=await once(get('/events'),'response');
+      stream.resume();
+      get('/health').on('response',res=>res.resume());
+    `,[mode]);
+    const { port, sent, waited } = JSON.parse(result.split('\n').at(-1)!);
+    // Reclaim the parked socket even in the forced-exit case.
+    expect(await run(root, `
+      const h=await takeDashboard(process.cwd(),host,Number(process.argv[1]));
+      if(!h) throw new Error('listener missing');
+      h.close();console.log('claimed');
+    `,[String(port)])).toBe('claimed');
+    expect(sent).toBe(mode !== 'stalled');
+    if (mode === 'stalled') expect(waited).toBeGreaterThanOrEqual(1450);
+    else expect(waited).toBeLessThan(1400);
+  });
+
   it('旧进程已退出，接班前没有代答，由同一监督者的新进程按原连接处理一次写请求',async()=>{
     const root=setup();
     const port=Number(await run(root,leave));
@@ -66,6 +110,8 @@ describe.skipIf(process.platform !== 'linux')('主控跨进程交接', () => {
     const count=await run(root,`
       const handle=await takeDashboard(process.cwd(),host,Number(process.argv[1]));
       if(!handle)throw new Error('missing listener');
+      const parkedAt = dashboardParkedAt(handle);
+      if (!(parkedAt > 0 && parkedAt <= Date.now() && Date.now() - parkedAt < 6000)) throw new Error('missing transfer clock');
       let count=0;
       const server=http.createServer(async(req,res)=>{
         count++;let data='';for await(const part of req)data+=part;

@@ -80,6 +80,7 @@
 - [验收报告知识库 · 设计](./design.acceptance.kb.md) `design.acceptance.kb`
 - [MAP 自动化验收知识库治理 · 设计](./design.acceptance.knowledge-governance.md) `design.acceptance.knowledge-governance`
 - [功能验收体系 · 设计](./design.acceptance.system.md) `design.acceptance.system`
+- [统一视觉验收与结构化账本 · 设计](./design.acceptance.unified-visual-ledger.md) `design.acceptance.unified-visual-ledger`
 - [智能体宇宙 · 设计](./design.agent-universe.md) `design.agent-universe`
 - [AI 百宝箱 · 设计](./design.ai-toolbox.md) `design.ai-toolbox`
 - [AI 竞技场 · 设计](./design.arena.md) `design.arena`
@@ -230,6 +231,7 @@
 - [CDS 集群扩容 · 指南](./guide.cds.cluster-setup.md) `guide.cds.cluster-setup`
 - [CDS 部署验收 · 指南](./guide.cds.deploy-acceptance.md) `guide.cds.deploy-acceptance`
 - [CDS 部署方式选择 · 指南](./guide.cds.deploy-three-paths.md) `guide.cds.deploy-three-paths`
+- [CDS 新人接入 Agent 与一句话 Demo 画板全链路 · 指南](./guide.cds.design.demo-onboarding.md) `guide.cds.design.demo-onboarding`
 - [CDS 环境与凭据 · 指南](./guide.cds.env.md) `guide.cds.env`
 - [CDS Forwarder 部署与迁移 · 指南](./guide.cds.forwarder-deploy.md) `guide.cds.forwarder-deploy`
 - [CDS 全栈基础设施冒烟样例指南 · 指南](./guide.cds.fullstack-infra-smoke.md) `guide.cds.fullstack-infra-smoke`

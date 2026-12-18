@@ -10,7 +10,7 @@ using PrdAgent.Infrastructure.Services.AssetStorage;
 namespace PrdAgent.Api.Services;
 
 public sealed class QuickCreationNarrationService(
-    SpeechGenerationService speech, IAssetStorage storage, IDataProtectionProvider protection)
+    SpeechGenerationService speech, IAssetStorage storage, IDataProtectionProvider protection, QuickCreationPlaybackBuffer? buffer = null)
 {
     private const int SampleRate = SpeechCapabilityPolicy.PcmSampleRate;
     private const int BytesPerSecond = SampleRate * 2;
@@ -170,7 +170,10 @@ public sealed class QuickCreationNarrationService(
     private static bool ContainsHan(string value) =>
         value.Any(character => character is >= '\u3400' and <= '\u4dbf' or >= '\u4e00' and <= '\u9fff');
 
-    internal async Task<byte[]> ReadPlaybackAsync(DesignArtifactRun run, IDesignArtifactWorkspaceBroker broker, CancellationToken ct)
+    internal Task<byte[]> ReadPlaybackAsync(DesignArtifactRun run, IDesignArtifactWorkspaceBroker broker, CancellationToken ct)
+        => buffer == null ? LoadPlaybackAsync(run, broker, ct) : buffer.GetAsync(run, () => LoadPlaybackAsync(run, broker, ct), ct);
+
+    private async Task<byte[]> LoadPlaybackAsync(DesignArtifactRun run, IDesignArtifactWorkspaceBroker broker, CancellationToken ct)
     {
         var package = await broker.ReadCommittedCodeFilmAsync(run, ct);
         var bytes = Convert.FromBase64String(package.Files.Single(file => file.Path == "film-bundle.json").ContentBase64);

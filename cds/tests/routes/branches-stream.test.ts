@@ -144,6 +144,31 @@ describe('GET /api/branches/stream', () => {
     branchEvents.removeAllListeners('any');
   });
 
+  it.each([
+    ['default', false],
+    ['another', true],
+  ] as const)('sends only an empty hint for the requested project %s', async (projectId, empty) => {
+    const existing = stateService.getBranch('existing')!;
+    for (let i = 0; i < 20; i++) {
+      stateService.addBranch({ ...existing, id: 'extra-' + i, branch: 'branch-' + i, worktreePath: '/w/' + i });
+    }
+    await collectSseEvents(server, '/api/branches/stream?project=' + projectId + '&snapshot=hint', ev => {
+      if (ev.event !== 'snapshot') return;
+      expect(ev.data).toEqual({ projectId, snapshot: 'hint', empty, ts: expect.any(String), eventId: expect.any(String) });
+      return true;
+    });
+  });
+
+  it.each(['?snapshot=hint', '?project=default', '?project=default&snapshot=unknown'])(
+    'keeps the full initial array for global and legacy streams %s', async query => {
+      await collectSseEvents(server, '/api/branches/stream' + query, ev => {
+        if (ev.event !== 'snapshot') return;
+        expect(ev.data.branches.map((b: BranchEntry) => b.id)).toEqual(['existing']);
+        expect(ev.data).not.toHaveProperty('empty');
+        return true;
+      });
+    });
+
   it('emits an initial snapshot event containing all branches', async () => {
     const seen: any[] = [];
     await collectSseEvents(server, '/api/branches/stream', (ev) => {
@@ -184,7 +209,7 @@ describe('GET /api/branches/stream', () => {
     expect(created.data.source).toBe('github-webhook');
   });
 
-  it('?project=X filters events to that project only', async () => {
+  it.each(['', '&snapshot=hint'])('?project=X%s filters events to that project only', async suffix => {
     const emitCreated = () => {
       branchEvents.emitEvent({
         type: 'branch.created',
@@ -203,7 +228,7 @@ describe('GET /api/branches/stream', () => {
     };
 
     const seen: any[] = [];
-    await collectSseEvents(server, '/api/branches/stream?project=default', async (ev) => {
+    await collectSseEvents(server, '/api/branches/stream?project=default' + suffix, async (ev) => {
       seen.push(ev);
       // 收到快照才发送，避免连接尚未建立时 50ms 定时器先触发而丢事件。
       if (ev.event === 'snapshot') emitCreated();
@@ -217,11 +242,11 @@ describe('GET /api/branches/stream', () => {
     expect(d).toBeDefined();
   });
 
-  it('sends only the selected branch in the initial snapshot and subsequent events', async () => {
+  it.each(['', '&snapshot=hint'])('keeps selected branch details and subsequent events %s', async suffix => {
     const existing = stateService.getBranch('existing')!;
     stateService.addBranch({ ...existing, id: 'other', branch: 'other', worktreePath: '/w/other' });
     const delivered: string[] = [];
-    await collectSseEvents(server, '/api/branches/stream?branch=existing&project=default', (event) => {
+    await collectSseEvents(server, '/api/branches/stream?branch=existing&project=default' + suffix, (event) => {
       if (event.event === 'snapshot') {
         expect(event.data.branches.map((branch: BranchEntry) => branch.id)).toEqual(['existing']);
         for (const branchId of ['other', 'existing']) {

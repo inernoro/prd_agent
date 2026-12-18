@@ -339,6 +339,7 @@ builder.Services.AddScoped<PrdAgent.Infrastructure.Services.KnowledgeRetrievalSe
 
 // 网页托管「向我提问」：站点正文快照（喂给模型的上下文）+ 配额闸（保护 owner 的 token 预算）
 builder.Services.AddScoped<PrdAgent.Core.Interfaces.ISiteContentSnapshotService, PrdAgent.Infrastructure.Services.SiteContentSnapshotService>();
+builder.Services.AddScoped<PrdAgent.Api.Services.ReaderCheckService>();
 builder.Services.AddScoped<PrdAgent.Core.Interfaces.IAskQuotaService, PrdAgent.Infrastructure.Services.AskQuotaService>();
 // 单例：它要在请求结束后继续跑（调用方全在请求路径上，谁都不该为几句开场问题多等一次模型调用），
 // 所以自己持 IServiceScopeFactory 开 scope，而不是蹭调用方那个即将被释放的 scope。
@@ -436,6 +437,10 @@ PrdAgent.Api.Services.OpenDesignTransportServiceCollectionExtensions.AddOpenDesi
 builder.Services.AddSingleton<PrdAgent.Api.Services.IDesignArtifactProviderDefinitionSource, PrdAgent.Api.Services.BuiltInDesignArtifactProviderDefinitionSource>();
 builder.Services.AddScoped<PrdAgent.Api.Services.IDesignArtifactProviderCatalog, PrdAgent.Api.Services.DesignArtifactProviderCatalog>();
 builder.Services.AddHostedService<PrdAgent.Api.Services.HostedSiteEditRunWorker>();
+builder.Services.AddSingleton<PrdAgent.Api.Services.CdsFilmRenderer>();
+builder.Services.AddSingleton<PrdAgent.Api.Services.QuickCreationPlaybackBuffer>();
+builder.Services.AddSingleton<PrdAgent.Api.Services.QuickCreationFilmDelivery>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<PrdAgent.Api.Services.QuickCreationFilmDelivery>());
 builder.Services.AddSingleton<PrdAgent.Api.Services.QuickCreationExportWorker>();
 builder.Services.AddScoped<PrdAgent.Api.Services.QuickCreationNarrationService>();
 builder.Services.AddScoped<PrdAgent.Api.Services.QuickCreationFilmCheckpointStorage>();
@@ -743,7 +748,10 @@ builder.Services.AddSingleton<IAssetStorage>(sp =>
             (region ?? string.Empty).Trim(),
             (prefix ?? string.Empty).Trim(),
             (publicBaseUrl ?? string.Empty).Trim());
-        var cosStorage = new TencentCosStorage(bucket!, region!, secretId!, secretKey!, publicBaseUrl, prefix, tempDir, enableSafeDelete, allow, logger);
+        var cosStorage = new TencentCosStorage(bucket!, region!, secretId!, secretKey!, publicBaseUrl, prefix, tempDir, enableSafeDelete, allow, logger)
+        {
+            FilmAudit = sp.GetRequiredService<MongoDbContext>().ApiRequestLogs,
+        };
         return WrapWithRegistry(cosStorage, "tencentCos");
     }
 
@@ -995,15 +1003,19 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
                     var cdsSettings = services.GetRequiredService<CdsSsoSettings>();
                     var cdsSessions = services.GetRequiredService<CdsSsoSessions>();
                     context.Response.Headers.CacheControl = "no-store";
-                    if (clientType != "admin" || !cdsSettings.IsForRequest(context.Request) ||
-                        !await cdsSessions.IsCurrentAsync(sessionKey!, sub, principal?.FindFirst("role")?.Value,
-                            context.HttpContext.RequestAborted))
+                    var verified = clientType == "admin" && cdsSettings.IsForRequest(context.Request)
+                        ? await cdsSessions.VerifyCurrentAsync(sessionKey!, sub, principal?.FindFirst("role")?.Value,
+                            context.SecurityToken.ValidTo, context.HttpContext.RequestAborted)
+                        : null;
+                    if (verified is null)
                     {
                         PrdAgent.Api.Authentication.AuthorizationFailureContract.Set(
                             context.HttpContext,
                             PrdAgent.Api.Authentication.AuthorizationFailureContract.SessionRevoked);
                         context.Fail("CDS authorization revoked");
+                        return;
                     }
+                    context.HttpContext.Features.Set(verified);
                 }
                 catch (Exception ex)
                 {
@@ -1712,6 +1724,13 @@ app.UseMiddleware<PrdAgent.Api.Middleware.AdminPermissionMiddleware>();
 app.UseMiddleware<PrdAgent.Api.Middleware.PermissionFingerprintMiddleware>();
 // 位于认证、权限之后；未登记的新业务不能从此处取得付费执行来源。
 app.UseMiddleware<PrdAgent.Api.Middleware.TaskAdmissionMiddleware>();
+app.MapGet("/api/quick-creation/film-renderer/connect", (HttpContext context, PrdAgent.Api.Services.CdsFilmRenderer renderer)
+    => renderer.AcceptAsync(context)).AllowAnonymous();
+app.MapGet("/api/quick-creation/film-renderer/health", (PrdAgent.Api.Services.CdsFilmRenderer renderer)
+    => !renderer.Pairing ? Results.NotFound() : renderer.Connected
+        ? Results.Ok(new { ready = true, dispatch = renderer.Dispatching, idle = renderer.Ready, transport = "cos" })
+        : Results.StatusCode(503))
+    .AllowAnonymous();
 app.MapControllers();
 
 // 健康检查端点

@@ -83,6 +83,43 @@ describe('historical metric means retain their actual meaning', () => {
 });
 
 describe('incident snapshots and scoped notification landing', () => {
+  it('同一地址的两个指标只发一次请求，等待响应时其他自定义目标已可见', async () => {
+    let release!: () => void, started!: () => void;
+    const blocked = new Promise<void>(resolve => { release = resolve; });
+    const observed = new Promise<void>(resolve => { started = resolve; });
+    let reads = 0;
+    const url = await listen(async (_req, res) => {
+      reads++;
+      started();
+      await blocked;
+      res.end(JSON.stringify({ checks: { first: { observedValue: 1 }, second: { observedValue: 2 } } }));
+    });
+    const metric = (id: string): UptimeCustomMonitor => ({
+      id, projectId: 'p-a', name: id, enabled: true, kind: 'health-json', url, intervalSeconds: 60,
+      healthComponentId: id, healthField: 'observedValue', healthOp: 'lte', healthValue: '3', createdAt: '', updatedAt: '',
+    });
+    const independent: UptimeCustomMonitor = { id: 'other', projectId: 'p-a', name: '普通目标',
+      enabled: true, kind: 'http', url, method: 'GET', expectedStatus: '200-299', createdAt: '', updatedAt: '' };
+    const service = new UptimeMonitorService({
+      state: { getAllBranches: () => [], getUptimeMonitors: () => [metric('first'), metric('second'), independent] },
+      config: { enabled: true, intervalMs: 60_000, timeoutMs: 2000, failureThreshold: 1, recoveryThreshold: 1,
+        maxSamples: 20, excludePatterns: [], scope: 'all', storePath: '' },
+      probe: async () => ({ up: true, ms: 1, code: 200 }),
+    });
+    const run = service.runCycle();
+    try {
+      await observed;
+      expect(service.getRecord('monitor@other')?.lastSample?.up).toBe(true);
+      expect(service.getRecord('monitor@first')?.lastSample).toBeNull();
+    } finally { release(); await run; }
+    expect(reads).toBe(1);
+    for (const id of ['first', 'second', 'other']) {
+      expect(service.getRecord('monitor@' + id)?.samples).toHaveLength(1);
+      expect(service.getRecord('monitor@' + id)?.lastSample?.up).toBe(true);
+    }
+    expect(service.getSummary(10).prober.lastCycleProbed).toBe(4);
+  });
+
   it.each(['production', 'staging'] as const)('共享采集故障与恢复保留已解析环境：%s', async environment => {
     let unavailable = true, now = Date.UTC(2026, 10, 10);
     const url = await listen((_req, res) => {

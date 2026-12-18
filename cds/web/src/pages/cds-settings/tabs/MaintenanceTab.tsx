@@ -96,6 +96,11 @@ interface SelfUpdateRecord {
     raw: string;
   };
   actor?: string;
+  requestId?: string;
+  operationId?: string;
+  agentIdentity?: { confidence?: 'declared' | 'legacy'; skillName?: string; threadId?: string; operationReason?: string };
+  transitionMode?: 'same-sha' | 'fast-forward' | 'release' | 'rollback';
+  transitionReason?: string;
   /** 用户反馈 2026-05-06 — 让用户看到走了哪种更新模式。
    *  hot-reload = 跳过 validate(节省 50s)+ systemd 软重启,~15-25s。
    *               改动只涉及应用代码(.ts/.tsx),且未触及依赖/配置/路由 schema。
@@ -764,6 +769,20 @@ export function MaintenanceTab({ onToast }: { onToast: (message: string) => void
     });
     return sorted.slice(0, 80);
   }, [selectedBranch, branchState]);
+  const runningBranch = selfStatus.status === 'ok' ? selfStatus.data.currentBranch
+    : branchState.status === 'ok' ? branchState.data.current : '';
+  const targetBranch = selectedBranch.trim() || runningBranch;
+  const targetDetail = branchState.status === 'ok'
+    ? branchState.data.branchDetails?.find(item => item.name === targetBranch) : undefined;
+  const changingBranch = Boolean(runningBranch && targetBranch && runningBranch !== targetBranch);
+  const updateComparison = (
+    <div className="grid gap-1 break-all rounded-lg border px-3 py-2 text-xs">
+      <div>当前 · {runningBranch || '分支未知'} · {forceHeadSha?.slice(0, 10) || '版本未知'}</div>
+      <div>目标 · {targetBranch || '当前分支'} · {targetDetail?.commitHash || '执行时核对远端版本'}</div>
+      {targetDetail?.subject && <div className="text-muted-foreground">{targetDetail.subject}</div>}
+      {changingBranch && <div className="text-warn">将切换整个 CDS 实例的分支。目标分支可能缺少现有功能。</div>}
+    </div>
+  );
   useEffect(() => {
     if (!pickerOpen) return;
     const frame = requestAnimationFrame(() => document.getElementById(`cds-update-branch-option-${highlightedIndex}`)?.scrollIntoView({ block: 'nearest' }));
@@ -1087,7 +1106,9 @@ export function MaintenanceTab({ onToast }: { onToast: (message: string) => void
                 <div className="mt-3 flex flex-wrap gap-2">
                   <ConfirmAction
                     title="更新并重启"
-                    description="拉取最新代码,自动校验依赖与编译,通过后重启 CDS。失败时旧版本继续运行。"
+                    description={<div className="grid gap-2">{updateComparison}
+                      <div>提交以执行时的远端版本为准。校验依赖和编译通过后重启 CDS。</div>
+                    </div>}
                     confirmLabel="执行"
                     pending={runState === 'running'}
                     onConfirm={() => runSelfUpdate('/api/self-update', '更新')}
@@ -1102,12 +1123,9 @@ export function MaintenanceTab({ onToast }: { onToast: (message: string) => void
                     title="强制更新"
                     description={
                       <div className="grid gap-2">
-                        <div>
-                          会 git fetch 后 hard reset 到 origin/{selectedBranch || '当前分支'},丢弃本地未推送的提交,并重新编译重启 CDS。
-                          即使 HEAD 没变也会走完整流程,便于重复触发同一版本验证更新链路。
-                        </div>
-                        <div className="text-[0.6875rem] text-muted-foreground">
-                          当前 {forceHeadSha ? forceHeadSha.slice(0, 7) : '未知'} → origin/{selectedBranch || '当前分支'}
+                        {updateComparison}
+                        <div className="text-destructive">
+                          强制更新会覆盖本机未推送的提交。目标以执行时的远端版本为准，可能回退当前版本。即使版本相同，也会重新构建并重启。
                         </div>
                         {/* 目标不包含当前提交时后端要求声明这是发布还是回滚。
                             前端算不出「包不包含」（self-status 的 ahead 数是拿当前分支比的，
@@ -1139,7 +1157,7 @@ export function MaintenanceTab({ onToast }: { onToast: (message: string) => void
                             className="rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/45 px-2 py-1 text-xs"
                           />
                           <span className="text-[0.6875rem] text-muted-foreground">
-                            仅用于自更新历史的审计记录。留空或格式不符也照样执行 —— 强制更新不设前置条件。
+                          原因会保存在更新历史中。请勿填写账号密码或密钥。
                           </span>
                         </div>
                       </div>
@@ -1877,6 +1895,19 @@ export function SelfUpdateHistoryDetail({ selected }: { selected: SelfUpdateReco
             <div className="grid grid-cols-2 gap-2 text-xs">
               <SelfUpdateDetailMetric label="更新前版本" value={selected.fromSha || '-'} mono />
               <SelfUpdateDetailMetric label="更新后版本" value={selected.toSha || '-'} mono />
+            </div>
+            <div className="grid gap-1 break-all text-xs leading-5 text-muted-foreground">
+              <div>操作来源 · {selected.actor === 'admin' ? 'admin（共享账号，无法确定具体操作者）' : selected.actor || '未记录'}</div>
+              {selected.transitionMode && <div>版本变更 · {({
+                'same-sha': '同一版本', 'fast-forward': '包含原版本', release: '切换版本', rollback: '回滚版本',
+              })[selected.transitionMode]}</div>}
+              {(selected.transitionReason || selected.agentIdentity?.operationReason) &&
+                <div>操作原因 · {selected.transitionReason || selected.agentIdentity?.operationReason}</div>}
+              {selected.agentIdentity?.confidence === 'declared' &&
+                (selected.agentIdentity.skillName || selected.agentIdentity.threadId) &&
+                <div>客户端声明 · {[selected.agentIdentity.skillName, selected.agentIdentity.threadId].filter(Boolean).join(' · ')}</div>}
+              {selected.operationId && <div>操作编号 · {selected.operationId}</div>}
+              {selected.requestId && <div>请求编号 · {selected.requestId}</div>}
             </div>
             <div>
               <div className="mb-1.5 text-xs font-medium text-muted-foreground">更新路径</div>

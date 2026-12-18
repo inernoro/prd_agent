@@ -2477,7 +2477,7 @@ function ReportViewer({
         ) : mdHtml === null ? (
           <div className="p-4"><LoadingBlock label="正在加载报告正文" /></div>
         ) : (
-          <iframe key={report.id} title={report.title} srcDoc={mdHtml} sandbox="allow-scripts" className="h-full w-full border-0" />
+          <iframe key={report.id} title={report.title} srcDoc={mdHtml} sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox" className="h-full w-full border-0" />
         )}
       </div>
     </div>

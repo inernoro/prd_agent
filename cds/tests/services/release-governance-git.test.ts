@@ -38,6 +38,15 @@ describe('发布治理的真实隔离合并', () => {
     git('remote','add','origin',remote); git('push','origin','main');
     reader = new ReleaseGovernanceGit(() => repo, () => 'main', native);
   });
+  it('主干只允许向前且不涉及候选文件，改名也计入旧路径', async () => {
+    const next = commit('其他页面.ts', '无关变更');
+    expect(await reader.unrelatedAdvance('p', basis, next, ['shared.txt'])).toBe(true);
+    expect(await reader.unrelatedAdvance('p', next, basis, ['shared.txt'])).toBe(false);
+    expect(await reader.unrelatedAdvance('p', basis, next, ['其他页面.ts'])).toBe(false);
+    git('mv', 'shared.txt', 'renamed.txt');
+    git('commit', '-m', '移动发布文件');
+    expect(await reader.unrelatedAdvance('p', next, git('rev-parse','HEAD'), ['shared.txt'])).toBe(false);
+  });
   afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
   it('相对本地文件远端使用真实Git且不要求第三方响应存储',async()=>{
     git('remote','set-url','origin',path.relative(repo,path.join(root,'origin.git')));

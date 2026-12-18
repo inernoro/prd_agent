@@ -1368,6 +1368,15 @@ export interface ServiceRuntimeRef {
 }
 
 export interface ServiceState {
+  /** Bound to a single container. Persist before starting, so a controller restart
+   * must observe the outcome before it can spend another attempt. */
+  previewRecovery?: {
+    containerId: string;
+    phase: 'starting' | 'backoff' | 'failed' | 'observing';
+    attempts: number;
+    changedAt: number;
+    nextAt: number;
+  };
   runtimeKind?: 'static';
   staticWeb?: StaticWebRuntime;
   profileId: string;
@@ -3460,10 +3469,15 @@ export interface SelfUpdateRecord {
 export interface SelfUpdateTimingBreakdown {
   totalMs?: number;
   fetchMs?: number;
+  prebuiltMs?: number;
+  /** 预构建内部阶段，单位毫秒，已包含在 prebuiltMs。未执行的步骤不填。 */
+  prebuilt?: Record<string, number>;
   checkoutMs?: number;
   pullMs?: number;
   /** 更新前保存当前版本(失败时恢复用)的耗时，含在 pullMs 里。 */
   backupMs?: number;
+  /** 恢复点分段。各目录 copy 耗时包含在 workerMs 中，旧副本退役仅在实际发生时记录。 */
+  backup?: Record<string, number>;
   /** 依赖没变时先不备份；后来走本机编译才补存的耗时。 */
   dependencyBackupMs?: number;
   resetMs?: number;

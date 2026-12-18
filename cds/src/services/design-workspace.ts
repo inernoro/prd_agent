@@ -55,6 +55,8 @@ import {
 
 export type DesignActor = PlanningActor & { steward?: boolean; feedbackSupplement?: boolean; gitPublishOnly?: boolean; requireGitSource?: boolean; feedback?: boolean;
   designRole?: 'design-agent' | 'impl-agent';
+  /** 签发或认领该 Agent Key 的已验证成员编号（个人画板默认绑定到该成员空间）。 */
+  ownerUserId?: string;
   /** 请求头 X-CDS-Design-Session：同一把 Key 的两个会话靠它分开。 */
   controlSession?: string };
 type Receipt = {
@@ -998,6 +1000,19 @@ export class DesignWorkspaceService {
     return signoffs;
   }
 
+  async frameworksSnapshot(
+    projectId: string,
+    actor: DesignActor,
+  ): Promise<Pick<DesignWorkspace, 'projectId' | 'frameworks' | 'frameworkGovernance'>> {
+    requireProjectRead(actor);
+    const state = await this.feedbackState(projectId);
+    return {
+      projectId,
+      frameworks: structuredClone([...state.frameworks.values()]),
+      ...(state.frameworkGovernance ? { frameworkGovernance: structuredClone(state.frameworkGovernance) } : {}),
+    };
+  }
+
   async workspace(projectId: string, actor: DesignActor, projection?: DesignWorkspaceRead): Promise<DesignWorkspace> {
     requireProjectRead(actor);
     const state = await this.feedbackState(projectId);
@@ -1090,7 +1105,8 @@ export class DesignWorkspaceService {
         sign: actor.kind === 'human' && actor.permissions.includes('write'),
         ...((actor.gitPublishOnly || actor.projectCollaborator || actor.kind === 'human' && actor.permissions.includes('approve')) ? { programRecheck: true } : {}),
         ...(installed ? { installedAcceptance: true } : {}),
-        steward: actor.steward === true, human: actor.kind === 'human', feedbackSupplement: actor.kind === 'human' && actor.feedbackSupplement === true, actorId: actor.id } };
+        steward: actor.steward === true, human: actor.kind === 'human', feedbackSupplement: actor.kind === 'human' && actor.feedbackSupplement === true, actorId: actor.id,
+        ...(actor.ownerUserId ? { ownerUserId: actor.ownerUserId } : {}) } };
   }
 
   async verifyAcceptanceTask(task: AcceptanceTask, writable: boolean): Promise<void> {

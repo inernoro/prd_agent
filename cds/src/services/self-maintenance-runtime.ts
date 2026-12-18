@@ -309,7 +309,7 @@ export class SelfMaintenanceRuntime {
 
   /** withoutDependencies只对snapshot有意义：这次先不存依赖，需要时再用dependencies补存同一恢复点。 */
   async files(ticket: SelfMaintenanceOwner, action: Exclude<MaintenanceFilesAction, 'retire'>, handle: SelfMaintenanceCheckpoint,
-    options: { withoutDependencies?: boolean } = {}): Promise<MaintenanceFilesReceipt> {
+    options: { withoutDependencies?: boolean; snapshotTimings?: Record<string, number> } = {}): Promise<MaintenanceFilesReceipt> {
     const checkpoint = this.checkpoints.get(handle);
     if (!checkpoint || checkpoint.owner !== ticket || checkpoint.busy || checkpoint.discarded || checkpoint.restoreUnconfirmed
       || checkpoint.retirementUnconfirmed) {
@@ -357,6 +357,7 @@ export class SelfMaintenanceRuntime {
       if (capture) owner.filesDeadline ??= performance.now() + timeout;
       let assignment: ExecAssignment | undefined;
       // 显式保持原operation默认有限上界；五目录是一份job，不逐目录重新发预算。
+      const workerAt = performance.now();
       const result = await this.exec(ticket, `${shellQuote(process.execPath)} ${source && !recoveryProgram ? '--import tsx ' : ''}${shellQuote(worker)}`, {
         cwd: fileURLToPath(new URL('../../', import.meta.url)), stdin: JSON.stringify(input), timeout,
         onAssigned: value => { assignment = { ...value }; },
@@ -381,14 +382,27 @@ export class SelfMaintenanceRuntime {
           sha256: createHash('sha256').update(fs.readFileSync(program)).digest('hex') };
       }
       if (action === 'snapshot') {
+        const timing = options.snapshotTimings;
+        const recordAt = performance.now();
+        if (timing) {
+          timing.workerMs = Math.round(recordAt - workerAt);
+          // Keep the worker's numeric breakdown separate from its dispatch time.
+          for (const kind of ['backend', 'web', 'previousWeb', 'dependencies', 'webDependencies'] as const) {
+            const ms = receipt.copiesMs?.[kind];
+            if (typeof ms === 'number' && Number.isSafeInteger(ms) && ms >= 0) timing[kind + 'CopyMs'] = ms;
+          }
+        }
         checkpoint.existed = [...receipt.existed];
         checkpoint.dependenciesSaved = checkpoint.dependenciesStarted = !options.withoutDependencies;
         completeRetention(input.root, ticket.id, receipt.existed, assignment, options.withoutDependencies);
         checkpoint.retirementUnconfirmed = true;
         const retirement = retirementFor(input.root);
+        const retireAt = performance.now();
+        if (timing) timing.recordMs = Math.round(retireAt - recordAt);
         if (retirement) {
           // 从可能开始删除A前就保护B；失败后原capture catch不能把最后保护点当临时副本丢弃。
           await this.retireCheckpoint(ticket, input.root, retirement, checkpoint.recoveryProgram);
+          if (timing) timing.retireMs = Math.round(performance.now() - retireAt);
         }
         checkpoint.retirementUnconfirmed = false;
       }

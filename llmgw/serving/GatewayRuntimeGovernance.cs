@@ -2224,9 +2224,16 @@ public sealed class GatewayDataLifecycleWorker : BackgroundService
             var validTenant = Builders<MongoDB.Bson.BsonDocument>.Filter.And(
                 Builders<MongoDB.Bson.BsonDocument>.Filter.Type(fieldName, MongoDB.Bson.BsonType.String),
                 Builders<MongoDB.Bson.BsonDocument>.Filter.Ne(fieldName, ""));
-            var values = await _data.Database.GetCollection<MongoDB.Bson.BsonDocument>(collectionName)
-                .Distinct<string>(fieldName, validTenant)
-                .ToListAsync(ct);
+            var source = _data.Database.GetCollection<BsonDocument>(collectionName);
+            // 执行记录含完整请求体。按租户前缀索引分组，避免 Distinct 把正文全部读回。
+            // 不强制依赖索引名，新库初始化期间（索引尚未就绪）也能发现租户。
+            var values = collectionName == "llmgw_request_executions"
+                ? (await source.Aggregate(new AggregateOptions { AllowDiskUse = false })
+                    .Match(validTenant)
+                    .Sort(Builders<BsonDocument>.Sort.Ascending(fieldName))
+                    .Group<BsonDocument>(new BsonDocument("_id", "$" + fieldName))
+                    .ToListAsync(ct)).Select(row => row["_id"].AsString)
+                : await source.Distinct<string>(fieldName, validTenant).ToListAsync(ct);
             foreach (var value in values.Where(x => !string.IsNullOrWhiteSpace(x)))
                 tenantIds.Add(value.Trim());
         }

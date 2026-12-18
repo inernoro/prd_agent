@@ -440,6 +440,12 @@ function main() {
       delete profile.livePreview.screenshots;
     }
     const existingTokens = v3?.material?.tokens ?? {};
+    if (Array.isArray(existingTokens?.profile?.customBoards) && existingTokens.profile.customBoards.length > 0) {
+      profile.customBoards = existingTokens.profile.customBoards;
+    }
+    if (existingTokens?.profile?.disabledSections && typeof existingTokens.profile.disabledSections === 'object') {
+      profile.disabledSections = existingTokens.profile.disabledSections;
+    }
     const doc = {
       ...(v3?.charter ? { charter: cleanCharter(v3.charter) } : {}),
       tokens: {

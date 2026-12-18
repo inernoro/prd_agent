@@ -59,6 +59,11 @@ export function createApprovalPollingGate<T>(): { run: (read: ApprovalRead<T>) =
   };
 }
 
+/** 仅收起当前快照的自动提醒，待办仍可在信息中心逐笔打开。 */
+export function deferApprovalBatch(requests: readonly { id: string }[], deferred: Set<string>): void {
+  for (const { id } of requests) deferred.add(id);
+}
+
 /** 保持正在审阅的请求；已暂缓的旧请求不得被 heartbeat 再次自动打开。 */
 export function nextUnseenApproval<T extends { id: string }>(requests: T[], deferred: ReadonlySet<string>, currentId?: string): T | undefined {
   return requests.find(request => request.id === currentId) ?? requests.find(request => !deferred.has(request.id));

@@ -18,13 +18,13 @@ export async function screens({ page, check: audit, phone, url }) {
   await installEmergenceFixture(page);
 
   await group('首页', async (check) => {
-    await go('/emergence'); await t('launch').waitFor(); await wait(800);
+    await go('/emergence'); await t('compose-launch').waitFor(); await wait(800);
     await check('没放材料');
     await t('question').fill('同事能不能一起改同一份稿子？'); await check('打了字'); await t('question').fill('');
     await page.locator('.emw-home').evaluate((e) => { e.scrollTop = e.scrollHeight; }); await wait(200); await check('滚到底', still);
   });
   await group('选材料弹窗', async (check) => {
-    await go('/emergence'); await tap(t('open-picker')); await t('picker-entry').first().waitFor(); await tap(t('picker-entry')); await tap(t('picker-entry').nth(1)); await check('勾了两篇');
+    await go('/emergence'); await tap(t('add-material')); await tap(page.getByRole('menuitem', { name: '选知识库' })); await t('picker-entry').first().waitFor(); await tap(t('picker-entry')); await tap(t('picker-entry').nth(1)); await check('勾了两篇');
     await page.locator('[role=dialog] input').first().fill('套餐'); await wait(700); await check('查找', still); await page.locator('[role=dialog] input').first().fill(''); await wait(600);
     await tap(page.locator('[data-testid=picker-store]', { hasText: '产品资料' }).getByText(/整库/)); await tap(t('picker-apply')); await t('scope-material').nth(2).waitFor(); await wait(900);
     await group('首页', async () => { await audit('首页，放了三份'); await page.locator('.emw-scope').evaluate((e) => { e.scrollLeft = 9999; }); await audit('首页，材料行滑到头', still); });
