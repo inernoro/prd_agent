@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ExternalLink, RefreshCw, Rocket, Server, Settings } from 'lucide-react';
+import { CheckCircle2, Copy, ExternalLink, RefreshCw, Rocket, Server, Settings, TerminalSquare, Wrench } from 'lucide-react';
+import { copyTextToClipboard } from '@/lib/clipboard';
 import { isTransitioning, overviewCopy } from '@/lib/overview-state';
 
 /**
@@ -109,7 +110,7 @@ const seriesColor = (i: number): string => `hsl(var(--series-${i + 1}))`;
 const OTHER_COLOR = 'hsl(var(--muted-foreground) / 0.3)';
 
 /** 堆叠段之间的留白（px）。dataviz：分隔靠表面色的缝，不靠给每段描边。 */
-const STACK_GAP = 2;
+const STACK_GAP = 1.2;
 
 export interface OverviewService {
   profileId: string;
@@ -148,6 +149,145 @@ export function presentRuns(present: boolean[]): Array<[number, number]> {
   return runs;
 }
 
+/**
+ * Fritsch–Carlson 保形三次贝塞尔曲线（与 D3 curveMonotoneX / Grafana 同款）：
+ * 保证任意单调区间绝不过冲、绝不跌破 0 或穿过相邻堆叠层，彻底消除折纸尖角。
+ * 返回不含起点 M 的后续 C 指令串（调用方自行拼 M 或 L 起点）。
+ */
+function monotoneTangents(xs: number[], ys: number[]): number[] {
+  const n = xs.length;
+  if (n < 2) return new Array<number>(n).fill(0);
+  const dx: number[] = [];
+  const m: number[] = [];
+  for (let i = 0; i < n - 1; i += 1) {
+    const dxi = xs[i + 1] - xs[i];
+    dx.push(dxi);
+    m.push(Math.abs(dxi) < 1e-6 ? 0 : (ys[i + 1] - ys[i]) / dxi);
+  }
+  const c1: number[] = new Array<number>(n).fill(0);
+  c1[0] = m[0];
+  c1[n - 1] = m[n - 2];
+  for (let i = 1; i < n - 1; i += 1) {
+    const m0 = m[i - 1];
+    const m1 = m[i];
+    if (m0 * m1 <= 0) {
+      c1[i] = 0;
+    } else {
+      const d0 = dx[i - 1];
+      const d1 = dx[i];
+      const common = d0 + d1;
+      c1[i] = (3 * common) / ((common + d1) / m0 + (common + d0) / m1);
+    }
+  }
+  // Fritsch–Carlson 半径约束（alpha^2 + beta^2 <= 9），防止陡峰附近轻微回摆
+  for (let i = 0; i < n - 1; i += 1) {
+    if (Math.abs(m[i]) < 1e-9) {
+      c1[i] = 0;
+      c1[i + 1] = 0;
+    } else {
+      const a = c1[i] / m[i];
+      const b = c1[i + 1] / m[i];
+      const h2 = a * a + b * b;
+      if (h2 > 9) {
+        const t = 3 / Math.sqrt(h2);
+        c1[i] = t * a * m[i];
+        c1[i + 1] = t * b * m[i];
+      }
+    }
+  }
+  return c1;
+}
+
+function monotoneCubicCommands(xs: number[], ys: number[]): string {
+  const n = xs.length;
+  if (n < 2) return '';
+  const c1 = monotoneTangents(xs, ys);
+  const segs: string[] = [];
+  for (let i = 0; i < n - 1; i += 1) {
+    const step = (xs[i + 1] - xs[i]) / 3;
+    const cx1 = xs[i] + step;
+    const cy1 = ys[i] + c1[i] * step;
+    const cx2 = xs[i + 1] - step;
+    const cy2 = ys[i + 1] - c1[i + 1] * step;
+    segs.push(`C${cx1.toFixed(1)},${cy1.toFixed(1)} ${cx2.toFixed(1)},${cy2.toFixed(1)} ${xs[i + 1].toFixed(1)},${ys[i + 1].toFixed(1)}`);
+  }
+  return segs.join(' ');
+}
+
+interface StackedBezierSeg {
+  x0: number;
+  cx1: number;
+  cx2: number;
+  x3: number;
+  yt: [number, number, number, number];
+  yb: [number, number, number, number];
+}
+
+/**
+ * 逐层单调三次插值并在 Bernstein 控制点空间累加堆叠。
+ *
+ * 直接对累加后的上沿/下沿各自独立做单调插值时，若上层跌至 0 而下层上升（如 [[10,17,30],[7,0,0]]），
+ * 上下边界切线不同会导致三次曲线交叉、画出倒置伪色带（Codex P2）。
+ * 对每层的非负厚度序列单独求 Fritsch–Carlson 控制点（4 个控制点均 >= 0）后再逐层累加，
+ * 并让回程底边严格复用反转控制点 (P3, P2, P1, P0)，由 Bernstein 基函数非负性可保证
+ * 任意 t in [0,1] 恒有 yTop(t) <= yBottom(t)，厚度为 0 的区间严格退化为零面积重合曲线。
+ */
+function buildStackedRunSegments(
+  values: number[][],
+  s: number,
+  e: number,
+  x: (i: number) => number,
+  y: (v: number) => number,
+  last: number,
+): StackedBezierSeg[][] {
+  const len = e - s + 1;
+  const xs = Array.from({ length: len }, (_, k) => x(s + k));
+  const cumCtrl: Array<[number, number, number, number]> = Array.from(
+    { length: len - 1 },
+    () => [0, 0, 0, 0],
+  );
+  return values.map((row, band) => {
+    const deltas = Array.from({ length: len }, (_, k) => Math.max(0, row[s + k] ?? 0));
+    const slopes = monotoneTangents(xs, deltas);
+    const segs: StackedBezierSeg[] = [];
+    for (let k = 0; k < len - 1; k += 1) {
+      const step = (xs[k + 1] - xs[k]) / 3;
+      const d: [number, number, number, number] = [
+        deltas[k],
+        Math.max(0, deltas[k] + slopes[k] * step),
+        Math.max(0, deltas[k + 1] - slopes[k + 1] * step),
+        deltas[k + 1],
+      ];
+      const prev = cumCtrl[k];
+      const next: [number, number, number, number] = [
+        prev[0] + d[0],
+        prev[1] + d[1],
+        prev[2] + d[2],
+        prev[3] + d[3],
+      ];
+      cumCtrl[k] = next;
+      const yb: [number, number, number, number] = [y(prev[0]), y(prev[1]), y(prev[2]), y(prev[3])];
+      const yt = [0, 1, 2, 3].map((m) => {
+        const rawTop = y(next[m]);
+        const span = Math.max(0, yb[m] - rawTop);
+        if (band === last) return rawTop;
+        return span <= STACK_GAP + 0.6
+          ? Math.min(yb[m], rawTop + span * 0.35)
+          : Math.min(yb[m], rawTop + STACK_GAP);
+      }) as [number, number, number, number];
+      segs.push({
+        x0: xs[k],
+        cx1: xs[k] + step,
+        cx2: xs[k + 1] - step,
+        x3: xs[k + 1],
+        yt,
+        yb,
+      });
+    }
+    return segs;
+  });
+}
+
 export function stackAreas(values: number[][], present: boolean[], max: number, h: number): string[] {
   /**
    * 只取各条序列的**最短**长度，且逐点 ?? 0 兜底。
@@ -167,30 +307,106 @@ export function stackAreas(values: number[][], present: boolean[], max: number, 
   const runs = presentRuns(mask);
   const cum = new Array<number>(n).fill(0);
   const last = values.length - 1;
-  return values.map((row, band) => {
-    const subpaths: string[] = [];
-    for (const [s, e] of runs) {
-      // 先按下标把这一段的上下沿算出来（cum 每个下标只累加一次），再决定画在哪些 x 上。
-      const geo: Array<{ yb: number; yt: number }> = [];
-      for (let i = s; i <= e; i += 1) {
+  const subpathsByBand: string[][] = values.map(() => []);
+
+  for (const [s, e] of runs) {
+    if (s === e) {
+      const i = s;
+      const x0 = Math.max(0, x(s) - half);
+      const x1 = Math.min(VB_W, x(s) + half);
+      values.forEach((row, band) => {
         const yBottom = y(cum[i]);
         cum[i] += row[i] ?? 0;
-        // 表面色的缝：把这一段的上沿压下去 2px，让它和上面那段之间露出底色。
-        // 最上面那段没有邻居，压下去只会凭空削掉总量，所以不压。
-        // 段本身比缝还薄时钳到下沿，宁可这一段不可见，也不要画出翻转的路径。
-        const yTop = band === last ? y(cum[i]) : Math.min(yBottom, y(cum[i]) + STACK_GAP);
-        geo.push({ yb: yBottom, yt: yTop });
-      }
-      const xs = s === e
-        ? [Math.max(0, x(s) - half), Math.min(VB_W, x(s) + half)]
-        : Array.from({ length: e - s + 1 }, (_, k) => x(s + k));
-      const g = s === e ? [geo[0], geo[0]] : geo;
-      const top = xs.map((xp, k) => `${xp.toFixed(1)},${g[k].yt.toFixed(1)}`);
-      const bottom = xs.map((xp, k) => `${xp.toFixed(1)},${g[k].yb.toFixed(1)}`).reverse();
-      subpaths.push(`M${top.join(' L')} L${bottom.join(' L')} Z`);
+        const rawTop = y(cum[i]);
+        const span = Math.max(0, yBottom - rawTop);
+        const yTop = band === last
+          ? rawTop
+          : span <= STACK_GAP + 0.6
+            ? Math.min(yBottom, rawTop + span * 0.35)
+            : Math.min(yBottom, rawTop + STACK_GAP);
+        subpathsByBand[band].push(
+          `M${x0.toFixed(1)},${yTop.toFixed(1)} L${x1.toFixed(1)},${yTop.toFixed(1)} L${x1.toFixed(1)},${yBottom.toFixed(1)} L${x0.toFixed(1)},${yBottom.toFixed(1)} Z`,
+        );
+      });
+    } else {
+      const bandSegs = buildStackedRunSegments(values, s, e, x, y, last);
+      bandSegs.forEach((segs, band) => {
+        const first = segs[0];
+        const endSeg = segs[segs.length - 1];
+        const topCmds = segs.map(
+          (g) => `C${g.cx1.toFixed(1)},${g.yt[1].toFixed(1)} ${g.cx2.toFixed(1)},${g.yt[2].toFixed(1)} ${g.x3.toFixed(1)},${g.yt[3].toFixed(1)}`,
+        );
+        const botCmds: string[] = [];
+        for (let k = segs.length - 1; k >= 0; k -= 1) {
+          const g = segs[k];
+          botCmds.push(`C${g.cx2.toFixed(1)},${g.yb[2].toFixed(1)} ${g.cx1.toFixed(1)},${g.yb[1].toFixed(1)} ${g.x0.toFixed(1)},${g.yb[0].toFixed(1)}`);
+        }
+        subpathsByBand[band].push(
+          `M${first.x0.toFixed(1)},${first.yt[0].toFixed(1)} ${topCmds.join(' ')} L${endSeg.x3.toFixed(1)},${endSeg.yb[3].toFixed(1)} ${botCmds.join(' ')} Z`,
+        );
+      });
     }
-    return subpaths.join(' ');
-  });
+  }
+  return subpathsByBand.map((parts) => parts.join(' '));
+}
+
+/** 每层顶边的高亮细色带（纯 fill 几何，不用 stroke，在 preserveAspectRatio="none" 下也不会横向拉伸变形）。 */
+function stackTopRibbons(values: number[][], present: boolean[], max: number, h: number, thickness = 1.6): string[] {
+  const n = values.length === 0 ? 0 : Math.min(...values.map((row) => row.length));
+  if (n < 2 || max <= 0) return values.map(() => '');
+  const x = (i: number): number => (i / (n - 1)) * VB_W;
+  const y = (v: number): number => h - Math.min(1, v / max) * h;
+  const half = VB_W / (n - 1) / 2;
+  const mask = present.length === n ? present : new Array<boolean>(n).fill(true);
+  const runs = presentRuns(mask);
+  const last = values.length - 1;
+  const subpathsByBand: string[][] = values.map(() => []);
+  const hasSignal = values.map((row) => row.some((v, i) => mask[i] && (v ?? 0) > max * 0.004));
+
+  for (const [s, e] of runs) {
+    if (s === e) {
+      let cum = 0;
+      const x0 = Math.max(0, x(s) - half);
+      const x1 = Math.min(VB_W, x(s) + half);
+      values.forEach((row, band) => {
+        const yBottom = y(cum);
+        cum += Math.max(0, row[s] ?? 0);
+        const rawTop = y(cum);
+        const span = Math.max(0, yBottom - rawTop);
+        const yt = band === last
+          ? rawTop
+          : span <= STACK_GAP + 0.6
+            ? Math.min(yBottom, rawTop + span * 0.35)
+            : Math.min(yBottom, rawTop + STACK_GAP);
+        const low = Math.min(yBottom, yt + thickness);
+        subpathsByBand[band].push(
+          `M${x0.toFixed(1)},${yt.toFixed(1)} L${x1.toFixed(1)},${yt.toFixed(1)} L${x1.toFixed(1)},${low.toFixed(1)} L${x0.toFixed(1)},${low.toFixed(1)} Z`,
+        );
+      });
+    } else {
+      const bandSegs = buildStackedRunSegments(values, s, e, x, y, last);
+      bandSegs.forEach((segs, band) => {
+        const first = segs[0];
+        const endSeg = segs[segs.length - 1];
+        const topCmds = segs.map(
+          (g) => `C${g.cx1.toFixed(1)},${g.yt[1].toFixed(1)} ${g.cx2.toFixed(1)},${g.yt[2].toFixed(1)} ${g.x3.toFixed(1)},${g.yt[3].toFixed(1)}`,
+        );
+        const lowCmds: string[] = [];
+        for (let k = segs.length - 1; k >= 0; k -= 1) {
+          const g = segs[k];
+          const l0 = Math.min(g.yb[0], g.yt[0] + thickness);
+          const l1 = Math.min(g.yb[1], g.yt[1] + thickness);
+          const l2 = Math.min(g.yb[2], g.yt[2] + thickness);
+          lowCmds.push(`C${g.cx2.toFixed(1)},${l2.toFixed(1)} ${g.cx1.toFixed(1)},${l1.toFixed(1)} ${g.x0.toFixed(1)},${l0.toFixed(1)}`);
+        }
+        const endLow = Math.min(endSeg.yb[3], endSeg.yt[3] + thickness);
+        subpathsByBand[band].push(
+          `M${first.x0.toFixed(1)},${first.yt[0].toFixed(1)} ${topCmds.join(' ')} L${endSeg.x3.toFixed(1)},${endLow.toFixed(1)} ${lowCmds.join(' ')} Z`,
+        );
+      });
+    }
+  }
+  return subpathsByBand.map((parts, band) => (hasSignal[band] ? parts.join(' ') : ''));
 }
 
 export function areaPath(vals: number[], present: boolean[], max: number, h: number): string {
@@ -201,12 +417,15 @@ export function areaPath(vals: number[], present: boolean[], max: number, h: num
   const half = VB_W / (n - 1) / 2;
   const mask = present.length === n ? present : new Array<boolean>(n).fill(true);
   return presentRuns(mask).map(([s, e]) => {
-    const xs = s === e
-      ? [Math.max(0, x(s) - half), Math.min(VB_W, x(s) + half)]
-      : Array.from({ length: e - s + 1 }, (_, k) => x(s + k));
-    const ys = s === e ? [y(vals[s]), y(vals[s])] : xs.map((_, k) => y(vals[s + k]));
-    const pts = xs.map((xp, k) => `${xp.toFixed(1)},${ys[k].toFixed(1)}`);
-    return `M${pts.join(' L')} L${xs[xs.length - 1].toFixed(1)},${h} L${xs[0].toFixed(1)},${h} Z`;
+    if (s === e) {
+      const x0 = Math.max(0, x(s) - half);
+      const x1 = Math.min(VB_W, x(s) + half);
+      const y0 = y(vals[s]);
+      return `M${x0.toFixed(1)},${y0.toFixed(1)} L${x1.toFixed(1)},${y0.toFixed(1)} L${x1.toFixed(1)},${h} L${x0.toFixed(1)},${h} Z`;
+    }
+    const xs = Array.from({ length: e - s + 1 }, (_, k) => x(s + k));
+    const ys = xs.map((_, k) => y(vals[s + k]));
+    return `M${xs[0].toFixed(1)},${ys[0].toFixed(1)} ${monotoneCubicCommands(xs, ys)} L${xs[xs.length - 1].toFixed(1)},${h} L${xs[0].toFixed(1)},${h} Z`;
   }).join(' ');
 }
 
@@ -227,7 +446,19 @@ function latestPresent(values: number[], mask: boolean[] | undefined): number | 
   return undefined;
 }
 
-/** 两位时分。轴的两端标真实钟点，比「N 分钟前 / 现在」准，也不用读的人换算。 */
+/** 生成多刻度真实钟点数组（始终锚定首尾真实时刻，中间均分刻度，避免 30 分钟横轴空无一物）。 */
+function buildClockTicks(startMs: number, endMs: number, fmt: (ts: number) => string, count = 6): string[] {
+  if (!(endMs > startMs) || count <= 2) return [fmt(startMs), fmt(endMs)];
+  const labels: string[] = [];
+  for (let i = 0; i < count; i += 1) {
+    const ts = Math.round(startMs + ((endMs - startMs) * i) / (count - 1));
+    labels.push(fmt(ts));
+  }
+  // 极短窗口若出现相邻同分钟重复，退回首尾双刻度避免 React key 碰撞与刻度拥挤
+  const unique = new Set(labels);
+  return unique.size === labels.length ? labels : [fmt(startMs), fmt(endMs)];
+}
+/** 两位时分。轴的两端与中间网格标真实钟点，比「N 分钟前 / 现在」准，也不用读的人换算。 */
 function clockLabel(ts: number): string {
   const d = new Date(ts);
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
@@ -350,10 +581,10 @@ export function MetricsSkeleton({
         </span>
       </header>
       <div className="flex gap-2">
-        <div className="flex w-12 shrink-0 flex-col justify-between text-right font-mono text-[0.75rem] leading-none text-muted-foreground/50" style={{ height: '11rem' }}>
+        <div className="flex w-12 shrink-0 flex-col justify-between text-right font-mono text-[0.75rem] leading-none text-muted-foreground/50" style={{ height: '12.5rem' }}>
           {['', '', '', ''].map((_, i) => <span key={i}>—</span>)}
         </div>
-        <div className="relative min-w-0 flex-1 overflow-hidden rounded" style={{ height: '11rem' }}>
+        <div className="relative min-w-0 flex-1 overflow-hidden rounded" style={{ height: '12.5rem' }}>
           <div className="absolute inset-0 flex flex-col justify-between" aria-hidden>
             {[0, 1, 2, 3].map((i) => <span key={i} className="h-px w-full bg-[hsl(var(--hairline))]" />)}
           </div>
@@ -433,7 +664,7 @@ function PlotFrame({
   children: JSX.Element;
 }): JSX.Element {
   return (
-    <div className="flex flex-col gap-1">
+    <div className="flex flex-col gap-1.5">
       <div className="flex gap-2">
         <div
           className="flex w-12 shrink-0 flex-col justify-between whitespace-nowrap text-right font-mono text-[0.75rem] leading-none text-muted-foreground"
@@ -447,11 +678,21 @@ function PlotFrame({
               <span key={label} className="h-px w-full bg-[hsl(var(--hairline))]" />
             ))}
           </div>
+          {xLabels.length > 2 ? (
+            <div className="pointer-events-none absolute inset-0 flex justify-between" aria-hidden>
+              {xLabels.map((label, idx) => (
+                <span
+                  key={`${label}-${idx}`}
+                  className={idx === 0 || idx === xLabels.length - 1 ? 'w-0' : 'h-full border-l border-dashed border-[hsl(var(--hairline))]/70'}
+                />
+              ))}
+            </div>
+          ) : null}
           {children}
         </div>
       </div>
-      <div className="flex justify-between pl-14 font-mono text-[0.75rem] text-muted-foreground">
-        {xLabels.map((label) => <span key={label}>{label}</span>)}
+      <div className="flex justify-between pl-14 font-mono text-[0.75rem] tabular-nums text-muted-foreground">
+        {xLabels.map((label, idx) => <span key={`${label}-${idx}`}>{label}</span>)}
       </div>
     </div>
   );
@@ -539,6 +780,10 @@ function StackedAreaChart({
     () => stackAreas(tweened.map((s) => s.values), present, max, height),
     [tweened, present, max, height],
   );
+  const ribbons = useMemo(
+    () => stackTopRibbons(tweened.map((s) => s.values), present, max, height),
+    [tweened, present, max, height],
+  );
   return (
     <svg
       className="absolute inset-0 h-full w-full"
@@ -546,8 +791,19 @@ function StackedAreaChart({
       preserveAspectRatio="none"
       aria-hidden
     >
+      <defs>
+        {tweened.map((s, i) => (
+          <linearGradient key={s.id} id={`cds-cpu-grad-${i}`} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" style={{ stopColor: s.color }} stopOpacity={0.62} />
+            <stop offset="100%" style={{ stopColor: s.color }} stopOpacity={0.18} />
+          </linearGradient>
+        ))}
+      </defs>
       {paths.map((d, i) => (
-        d ? <path key={tweened[i].id} d={d} style={{ fill: tweened[i].color }} fillOpacity={0.8} /> : null
+        d ? <path key={tweened[i].id} d={d} style={{ fill: `url(#cds-cpu-grad-${i})` }} /> : null
+      ))}
+      {ribbons.map((d, i) => (
+        d ? <path key={`${tweened[i].id}-top`} d={d} style={{ fill: tweened[i].color }} fillOpacity={0.96} /> : null
       ))}
     </svg>
   );
@@ -645,6 +901,319 @@ function SeriesLegend({ series }: { series: StackedSeries[] }): JSX.Element {
   );
 }
 
+export type CpuTelemetryViewMode = 'area' | 'heatmap';
+
+/**
+ * 时序曲线的交互浮层：P95 参考线 + 悬停十字准星 + 分服务时刻读数浮卡。
+ * 与底层 SVG 面积图分离在 HTML 层，文字永不随 preserveAspectRatio 变形。
+ */
+function CpuPlotInteractiveOverlay({
+  max, series, present, rangeStart, rangeEnd,
+}: {
+  max: number;
+  series: StackedSeries[];
+  present: boolean[];
+  rangeStart?: number;
+  rangeEnd?: number;
+}): JSX.Element | null {
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const n = present.length;
+  const totals = useMemo(
+    () => Array.from({ length: n }, (_, i) => (present[i] ? series.reduce((sum, s) => sum + (s.values[i] ?? 0), 0) : null)),
+    [n, present, series],
+  );
+  const p95 = useMemo(() => {
+    const valid = totals.filter((v): v is number => v != null).sort((a, b) => a - b);
+    if (valid.length < 4) return null;
+    const idx = Math.max(0, Math.min(valid.length - 1, Math.ceil(valid.length * 0.95) - 1));
+    return valid[idx];
+  }, [totals]);
+
+  if (n < 2 || max <= 0) return null;
+
+  const bucketTime = (idx: number): string => {
+    if (rangeStart && rangeEnd && rangeEnd > rangeStart) {
+      const ts = Math.round(rangeStart + ((rangeEnd - rangeStart) * idx) / (n - 1));
+      return clockLabel(ts);
+    }
+    return `桶 ${idx + 1}/${n}`;
+  };
+
+  const p95TopPct = p95 != null && p95 > 0 && p95 <= max ? Math.max(2, Math.min(96, (1 - p95 / max) * 100)) : null;
+  const hoverPct = hoverIdx != null ? (hoverIdx / (n - 1)) * 100 : null;
+  const hoverTotal = hoverIdx != null ? totals[hoverIdx] : null;
+  const hoverRows = hoverIdx != null && present[hoverIdx]
+    ? series
+        .map((s) => ({ id: s.id, color: s.color, val: s.values[hoverIdx] ?? 0 }))
+        .filter((r) => r.val > 0.004 || series.length <= 4)
+        .reverse()
+    : [];
+
+  return (
+    <div
+      className="absolute inset-0 select-none"
+      onMouseLeave={() => setHoverIdx(null)}
+      data-testid="cpu-interactive-overlay"
+    >
+      {p95TopPct != null && p95 != null ? (
+        <div
+          className="pointer-events-none absolute inset-x-0 border-t border-dashed border-[hsl(var(--hairline-strong))]"
+          style={{ top: `${p95TopPct.toFixed(1)}%` }}
+          aria-hidden
+        >
+          <span className="absolute -top-4 right-1 rounded bg-[hsl(var(--surface-raised))]/90 px-1 font-mono text-[0.6875rem] tabular-nums text-muted-foreground">
+            P95 {p95.toFixed(p95 >= 10 ? 1 : 2)}%
+          </span>
+        </div>
+      ) : null}
+
+      {hoverIdx != null && hoverPct != null ? (
+        <>
+          <span
+            className="pointer-events-none absolute inset-y-0 w-px border-l border-dashed border-foreground/45"
+            style={{ left: `${hoverPct.toFixed(2)}%` }}
+            aria-hidden
+          />
+          <div
+            className={`pointer-events-none absolute top-2 z-10 min-w-[11.5rem] max-w-[16rem] rounded-lg border border-[hsl(var(--hairline-strong))] bg-[hsl(var(--surface-raised))]/95 px-2.5 py-2 text-[0.75rem] shadow-md backdrop-blur-sm ${
+              hoverPct > 58 ? 'right-2' : 'left-2'
+            }`}
+            data-testid="cpu-hover-tooltip"
+          >
+            <div className="flex items-baseline justify-between gap-3 border-b border-[hsl(var(--hairline))] pb-1 font-mono">
+              <span className="text-muted-foreground">{bucketTime(hoverIdx)}</span>
+              {hoverTotal != null ? (
+                <b className="tabular-nums text-foreground">合计 {hoverTotal.toFixed(2)}%</b>
+              ) : (
+                <span className="text-muted-foreground">该时段无采样</span>
+              )}
+            </div>
+            {hoverTotal != null && hoverRows.length > 0 ? (
+              <ul className="mt-1.5 flex flex-col gap-1 font-mono">
+                {hoverRows.slice(0, 6).map((r) => (
+                  <li key={r.id} className="flex items-center justify-between gap-2">
+                    <span className="flex min-w-0 items-center gap-1.5 truncate text-muted-foreground">
+                      <i className="inline-block h-2 w-2 shrink-0 rounded-[2px]" style={{ background: r.color }} aria-hidden />
+                      <span className="truncate">{r.id}</span>
+                    </span>
+                    <span className="shrink-0 tabular-nums text-foreground">{r.val.toFixed(2)}%</span>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+          </div>
+        </>
+      ) : null}
+
+      <div className="absolute inset-0 flex">
+        {Array.from({ length: n }, (_, idx) => (
+          <span
+            key={idx}
+            className="h-full cursor-crosshair"
+            style={{ flex: idx === 0 || idx === n - 1 ? '0.5 1 0%' : '1 1 0%' }}
+            onMouseEnter={() => setHoverIdx(idx)}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+const STATUS_LABEL: Record<string, string> = { running: '运行中', stopped: '已停止', error: '异常', idle: '未运行', building: '构建中', starting: '启动中', restarting: '重启中', stopping: '停止中' };
+
+/**
+ * 方式 2：服务 × 时间二维负载热力矩阵（Datadog / Grafana Container Heatmap 范式）。
+ *
+ * 解决堆叠面积图在 6~13+ 服务场景下的两个盲区：
+ *   1. 不再把第 6 个以后的服务折叠进「其他 N 个」，全部有样本的服务逐行摊开、按窗口峰值降序排列；
+ *   2. 采用平方根感知强度映射（sqrt scale），让 0.2% 的轻负载脉冲与 20% 的重负载尖峰同时清晰可辨。
+ * 缺采样的空桶画成空槽，未在跑的服务在右栏按 STATUS_LABEL 如实显示真实状态而不端出旧值或误标为停止。
+ */
+function ServiceLoadHeatmap({
+  services, metricSeries, liveStats, anyRunning, sampleCount, xLabels, rangeStart, rangeEnd, colorById,
+}: {
+  services: OverviewService[];
+  metricSeries: Record<string, MetricSeries>;
+  liveStats?: Record<string, { cpuPercent: number; memUsedBytes: number }>;
+  anyRunning: boolean;
+  sampleCount: number;
+  xLabels: string[];
+  rangeStart?: number;
+  rangeEnd?: number;
+  colorById: Map<string, string>;
+}): JSX.Element {
+  const [hoverCol, setHoverCol] = useState<number | null>(null);
+
+  const rows = useMemo(() => {
+    const built = services.map((sv, svcIdx) => {
+      const id = sv.profileId || sv.containerName || `service-${svcIdx + 1}`;
+      const ring = sv.profileId ? metricSeries[sv.profileId] : undefined;
+      const vals = ring && ring.cpu.length === sampleCount ? ring.cpu : new Array<number>(sampleCount).fill(0);
+      const mask = ring && ring.present.length === sampleCount ? ring.present : new Array<boolean>(sampleCount).fill(false);
+      let peak: number | null = null;
+      for (let i = 0; i < sampleCount; i += 1) {
+        if (mask[i]) {
+          const v = vals[i] ?? 0;
+          if (peak == null || v > peak) peak = v;
+        }
+      }
+      const live = sv.profileId ? liveStats?.[sv.profileId] : undefined;
+      const on = anyRunning && sv.status === 'running';
+      const nowValue: number | null = !on ? null : live ? live.cpuPercent : (latestPresent(vals, mask) ?? null);
+      const statusLabel = sv.status !== 'running' ? (STATUS_LABEL[sv.status] ?? sv.status) : '未运行';
+      const statusTone = sv.status === 'error' || sv.status === 'stopped'
+        ? 'font-bold text-bad'
+        : sv.status === 'starting' || sv.status === 'building' || sv.status === 'restarting' || sv.status === 'stopping'
+          ? 'font-semibold text-foreground-muted'
+          : 'text-muted-foreground';
+      return {
+        key: `${id}-${svcIdx}`,
+        id,
+        color: (sv.profileId ? colorById.get(sv.profileId) : undefined) ?? OTHER_COLOR,
+        vals,
+        mask,
+        peak,
+        nowValue,
+        on,
+        statusLabel,
+        statusTone,
+      };
+    });
+    return built.sort((a, b) => {
+      const peakA = a.peak ?? -1;
+      const peakB = b.peak ?? -1;
+      if (peakB !== peakA) return peakB - peakA;
+      const nowA = a.nowValue ?? -1;
+      const nowB = b.nowValue ?? -1;
+      return nowB !== nowA ? nowB - nowA : a.id.localeCompare(b.id);
+    });
+  }, [services, metricSeries, liveStats, anyRunning, sampleCount, colorById]);
+
+  const maxObservedPeak = useMemo(() => {
+    const peaks = rows.map((r) => r.peak).filter((p): p is number => p != null);
+    return peaks.length > 0 ? Math.max(0, ...peaks) : null;
+  }, [rows]);
+  const globalPeak = Math.max(1, maxObservedPeak ?? 0);
+
+  const cellStyle = (val: number): { background: string } => {
+    if (val <= 0.005) {
+      return { background: 'color-mix(in srgb, hsl(var(--series-1)) 7%, hsl(var(--surface-sunken)))' };
+    }
+    const norm = Math.min(1, Math.sqrt(val / globalPeak));
+    const pct = Math.round(16 + norm * 78);
+    // 高热区过渡到 --series-5 暖高对比色阶，全程仅使用数据系列 token（双主题各自配过对比度）
+    const token = norm >= 0.72 ? '--series-5' : norm >= 0.42 ? '--series-2' : '--series-1';
+    return { background: `color-mix(in srgb, hsl(var(${token})) ${pct}%, hsl(var(--surface-sunken)))` };
+  };
+
+  const bucketTime = (idx: number): string => {
+    if (rangeStart && rangeEnd && rangeEnd > rangeStart && sampleCount > 1) {
+      const ts = Math.round(rangeStart + ((rangeEnd - rangeStart) * idx) / (sampleCount - 1));
+      return clockLabel(ts);
+    }
+    return `桶 ${idx + 1}`;
+  };
+
+  const hoverSummary = useMemo(() => {
+    if (hoverCol == null) return null;
+    const active = rows.filter((r) => r.mask[hoverCol]);
+    if (active.length === 0) return `${bucketTime(hoverCol)} · 该时段无采样数据`;
+    const sum = active.reduce((acc, r) => acc + (r.vals[hoverCol] ?? 0), 0);
+    const hottest = active.reduce((best, cur) => ((cur.vals[hoverCol] ?? 0) > (best.vals[hoverCol] ?? 0) ? cur : best), active[0]);
+    return `${bucketTime(hoverCol)} · 合计 ${sum.toFixed(2)}% · 最高 ${hottest.id} ${(hottest.vals[hoverCol] ?? 0).toFixed(2)}%`;
+  }, [hoverCol, rows, rangeStart, rangeEnd, sampleCount]);
+
+  const cellGapClass = sampleCount > 72 ? 'gap-0 sm:gap-px' : sampleCount > 36 ? 'gap-px' : 'gap-px sm:gap-[2px]';
+
+  return (
+    <div className="flex flex-col gap-2" data-testid="cpu-heatmap-matrix" onMouseLeave={() => setHoverCol(null)}>
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[0.75rem] text-muted-foreground">
+        <span>按窗口峰值排序 · 共 {rows.length} 个服务全部展开</span>
+        <span className="font-mono tabular-nums text-foreground-muted">
+          {hoverSummary ?? (maxObservedPeak != null
+            ? `窗口单服务最高峰 ${maxObservedPeak.toFixed(2)}% · 悬停色格查看分时热度`
+            : '当前窗口尚无采样峰值 · 悬停色格查看分时热度')}
+        </span>
+      </div>
+
+      <div className="flex flex-col gap-2 sm:gap-1.5">
+        {rows.map((r) => (
+          <div
+            key={r.key}
+            className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2.5 gap-y-1 sm:grid-cols-[minmax(6.5rem,10.5rem)_minmax(0,1fr)_6.85rem] sm:gap-2.5"
+            data-testid="cpu-heatmap-row"
+            data-heatmap-service={r.id}
+          >
+            <div className="order-1 flex min-w-0 items-center gap-1.5">
+              <span className="h-2.5 w-1 shrink-0 rounded-full" style={{ background: r.color }} aria-hidden />
+              <span className="truncate font-mono text-[0.75rem] text-foreground" title={r.id}>{r.id}</span>
+            </div>
+
+            <div className={`order-3 col-span-2 flex h-5 min-w-0 items-stretch overflow-hidden sm:order-2 sm:col-span-1 ${cellGapClass}`}>
+              {Array.from({ length: sampleCount }, (_, col) => {
+                const hasSample = r.mask[col];
+                const val = r.vals[col] ?? 0;
+                const isHover = hoverCol === col;
+                return hasSample ? (
+                  <span
+                    key={col}
+                    className={`min-w-0 flex-1 cursor-crosshair rounded-[2px] transition-transform ${isHover ? 'ring-1 ring-inset ring-foreground/80' : ''}`}
+                    style={cellStyle(val)}
+                    title={`${bucketTime(col)} · ${r.id}: ${val.toFixed(2)}%`}
+                    onMouseEnter={() => setHoverCol(col)}
+                  />
+                ) : (
+                  <span
+                    key={col}
+                    className={`min-w-0 flex-1 cursor-crosshair rounded-[2px] bg-transparent ring-1 ring-inset ${isHover ? 'ring-foreground/50' : 'ring-[hsl(var(--hairline))]'}`}
+                    data-heatmap-empty="true"
+                    title={`${bucketTime(col)} · ${r.id}: 无采样`}
+                    onMouseEnter={() => setHoverCol(col)}
+                  />
+                );
+              })}
+            </div>
+
+            <div className="order-2 whitespace-nowrap text-right font-mono text-[0.75rem] tabular-nums sm:order-3">
+              {!r.on ? (
+                <span className={r.statusTone}>{r.statusLabel}</span>
+              ) : r.nowValue == null && r.peak == null ? (
+                <span className="text-muted-foreground">—</span>
+              ) : (
+                <>
+                  <b className="text-foreground">{r.nowValue != null ? `${r.nowValue.toFixed(2)}%` : '—'}</b>
+                  <span className="text-muted-foreground"> / {r.peak != null ? r.peak.toFixed(1) : '—'}</span>
+                </>
+              )}
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <div className="grid grid-cols-1 items-center gap-1 pt-0.5 font-mono text-[0.72rem] tabular-nums text-muted-foreground sm:grid-cols-[minmax(6.5rem,10.5rem)_minmax(0,1fr)_6.85rem] sm:gap-2.5">
+        <span className="hidden sm:inline">时间轴</span>
+        <div className="flex justify-between">
+          {xLabels.map((label, idx) => <span key={`${label}-${idx}`}>{label}</span>)}
+        </div>
+        <span className="hidden whitespace-nowrap text-right sm:inline">当前 / 峰</span>
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[hsl(var(--hairline))] pt-2 text-[0.75rem] text-muted-foreground">
+        <div className="flex flex-wrap items-center gap-2">
+          <span>热度色阶（平方根感知映射）：</span>
+          <span className="inline-flex items-center gap-1.5 font-mono text-[0.72rem]">
+            <i className="inline-block h-3 w-3.5 rounded-[2px]" style={{ background: 'color-mix(in srgb, hsl(var(--series-1)) 8%, hsl(var(--surface-sunken)))' }} aria-hidden />0%
+            <i className="inline-block h-3 w-3.5 rounded-[2px]" style={{ background: 'color-mix(in srgb, hsl(var(--series-1)) 42%, hsl(var(--surface-sunken)))' }} aria-hidden />低
+            <i className="inline-block h-3 w-3.5 rounded-[2px]" style={{ background: 'color-mix(in srgb, hsl(var(--series-2)) 66%, hsl(var(--surface-sunken)))' }} aria-hidden />中
+            <i className="inline-block h-3 w-3.5 rounded-[2px]" style={{ background: 'color-mix(in srgb, hsl(var(--series-5)) 88%, hsl(var(--surface-sunken)))' }} aria-hidden />峰值
+            <i className="ml-1 inline-block h-3 w-3.5 rounded-[2px] border border-dashed border-[hsl(var(--hairline))]" aria-hidden />无采样
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 // ── 网络双向面积图 ────────────────────────────────────────────────────────
 
 /**
@@ -682,11 +1251,12 @@ function MirroredPair({
   const max = peak * 1.12;
   return (
     <div className="flex flex-col gap-1.5">
-      <div className="flex items-baseline gap-2">
-        <span className="text-[0.8125rem] font-semibold text-foreground">{label}</span>
-        <span className="font-mono text-[0.75rem] text-muted-foreground">峰值 {formatBytesShort(peak)}/s</span>
-        <div className="flex-1" />
-        <span className="font-mono text-[0.8125rem] text-muted-foreground">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-2.5 gap-y-0.5">
+        <div className="flex items-baseline gap-2 whitespace-nowrap">
+          <span className="shrink-0 text-[0.8125rem] font-semibold text-foreground">{label}</span>
+          <span className="shrink-0 font-mono text-[0.75rem] text-muted-foreground">峰值 {formatBytesShort(peak)}/s</span>
+        </div>
+        <span className="whitespace-nowrap font-mono text-[0.78rem] text-muted-foreground">
           {upNow == null || downNow == null
             ? '当前速率暂不可用'
             : `${upName} ${formatBytesShort(upNow)}/s · ${downName} ${formatBytesShort(downNow)}/s`}
@@ -694,7 +1264,7 @@ function MirroredPair({
       </div>
       <div className="relative" style={{ height: height * 2 + 2 }}>
         <svg className="absolute inset-x-0 top-0 w-full" height={height} viewBox={`0 0 ${VB_W} ${height}`} preserveAspectRatio="none" aria-hidden>
-          <path d={areaPath(up, present, max, height)} style={{ fill: NET_COLOR }} fillOpacity={0.85} />
+          <path d={areaPath(up, present, max, height)} style={{ fill: NET_COLOR }} fillOpacity={0.78} />
         </svg>
         <span className="absolute inset-x-0 h-px bg-[hsl(var(--hairline-strong))]" style={{ top: height }} aria-hidden />
         <svg
@@ -705,7 +1275,7 @@ function MirroredPair({
           preserveAspectRatio="none"
           aria-hidden
         >
-          <path d={areaPath(down, present, max, height)} style={{ fill: NET_COLOR }} fillOpacity={0.4} />
+          <path d={areaPath(down, present, max, height)} style={{ fill: NET_COLOR }} fillOpacity={0.38} />
         </svg>
       </div>
     </div>
@@ -833,7 +1403,7 @@ function DeployHistoryChart({
           <div className="flex-1" />
           {onOpenDeployments ? (
             <button type="button" className="text-xs font-semibold text-primary hover:underline" onClick={onOpenDeployments}>
-              去「部署」看全部 →
+              去「部署与版本」看全部
             </button>
           ) : null}
         </div>
@@ -942,22 +1512,24 @@ function EntryCards({
   );
 }
 
-const STATUS_LABEL: Record<string, string> = { running: '运行中', stopped: '已停止', error: '异常', idle: '未运行', building: '构建中', starting: '启动中', restarting: '重启中', stopping: '停止中' };
-
 /**
  * 服务表：每行一个服务，CPU 与内存都是「数字 + 相对条」——表比图更适合回答「谁在吃资源」。
  * 数字与图例同一个口径（nowValue：实时优先），条的分母是同列最大值，最忙的那一行永远是满条。
  */
 function ServiceTable({
-  services, cpuSeries, memSeries, liveStats, anyRunning, replicaSummary, infraSummary,
+  services, cpuSeries, memSeries, metricSeries, liveStats, anyRunning, replicaSummary, infraSummary,
+  onOpenServiceLogs, onOpenServiceRuntime,
 }: {
   services: OverviewService[];
   cpuSeries: StackedSeries[];
   memSeries: StackedSeries[];
+  metricSeries?: Record<string, MetricSeries>;
   liveStats?: Record<string, { cpuPercent: number; memUsedBytes: number }>;
   anyRunning: boolean;
   replicaSummary: string;
   infraSummary: string;
+  onOpenServiceLogs?: (profileId: string) => void;
+  onOpenServiceRuntime?: (profileId: string) => void;
 }): JSX.Element {
   const cpuById = new Map(cpuSeries.map((x) => [x.id, x]));
   const memById = new Map(memSeries.map((x) => [x.id, x]));
@@ -966,14 +1538,16 @@ function ServiceTable({
     // 退回容器名，再退回序号，表不因为一条缺字段的服务整块不渲染
     const name = sv.profileId || sv.containerName || `service-${i + 1}`;
     const live = liveStats?.[sv.profileId];
+    const ring = metricSeries?.[sv.profileId];
     const on = anyRunning && sv.status === 'running';
-    const cpu = !on ? undefined : cpuById.get(sv.profileId)?.nowValue ?? live?.cpuPercent;
-    const mem = !on ? undefined : memById.get(sv.profileId)?.nowValue ?? live?.memUsedBytes;
+    const cpu = !on ? undefined : cpuById.get(sv.profileId)?.nowValue ?? live?.cpuPercent ?? (ring ? latestPresent(ring.cpu, ring.present) : undefined);
+    const mem = !on ? undefined : memById.get(sv.profileId)?.nowValue ?? live?.memUsedBytes ?? (ring ? latestPresent(ring.memBytes, ring.present) : undefined);
     const color = cpuById.get(sv.profileId)?.color ?? seriesColor(Math.min(i, SERIES_SLOTS - 1));
     return { sv, name, on, cpu, mem, color };
   });
   const cpuMax = Math.max(1e-9, ...rows.map((r) => r.cpu ?? 0));
   const memMax = Math.max(1e-9, ...rows.map((r) => r.mem ?? 0));
+  const memSum = rows.reduce((acc, r) => acc + (r.mem ?? 0), 0);
   // 窄屏（< sm）每个服务折成两行：名字 + 状态一行，CPU / 内存 / 容器一行；
   // sm 起才铺成五列——390px 里五列硬挤会把「运行中」压成竖排（CDS CI 的离线冒烟抓到的）
   const COLS = 'sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1.7fr)_minmax(0,1.7fr)_minmax(0,1.6fr)]';
@@ -997,14 +1571,42 @@ function ServiceTable({
           <div className="col-span-2 flex items-center gap-2.5 sm:col-span-1">
             <span className="w-[2.5rem] shrink-0 text-[0.75rem] font-bold uppercase tracking-[0.08em] text-muted-foreground sm:hidden">CPU</span>
             <span className="w-[3.75rem] shrink-0 text-right font-mono tabular-nums text-foreground">{cpu == null ? '—' : `${cpu.toFixed(1)}%`}</span>
-            <span className="relative h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-[hsl(var(--surface-sunken))]"><span className="absolute inset-y-0 left-0 rounded-full" style={{ width: `${cpu == null ? 0 : (cpu / cpuMax) * 100}%`, background: 'hsl(var(--series-1))' }} /></span>
+            <span className="relative h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-[hsl(var(--surface-sunken))]"><span className="absolute inset-y-0 left-0 rounded-full transition-[width] duration-300" style={{ width: `${cpu == null ? 0 : (cpu / cpuMax) * 100}%`, background: color }} /></span>
           </div>
-          <div className="col-span-2 flex items-center gap-2.5 sm:col-span-1">
+          <div className="col-span-2 flex items-center gap-2.5 sm:col-span-1" title={mem != null && memSum > 0 ? `占在跑服务总内存 ${Math.round((mem / memSum) * 100)}%` : undefined}>
             <span className="w-[2.5rem] shrink-0 text-[0.75rem] font-bold uppercase tracking-[0.08em] text-muted-foreground sm:hidden">内存</span>
             <span className="w-[4.5rem] shrink-0 text-right font-mono tabular-nums text-foreground">{mem == null ? '—' : formatBytesShort(mem)}</span>
-            <span className="relative h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-[hsl(var(--surface-sunken))]"><span className="absolute inset-y-0 left-0 rounded-full" style={{ width: `${mem == null ? 0 : (mem / memMax) * 100}%`, background: 'hsl(var(--series-3))' }} /></span>
+            <span className="relative h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-[hsl(var(--surface-sunken))]"><span className="absolute inset-y-0 left-0 rounded-full transition-[width] duration-300" style={{ width: `${mem == null ? 0 : (mem / memMax) * 100}%`, background: 'hsl(var(--series-3))' }} /></span>
           </div>
-          <span className="col-span-2 truncate font-mono text-[0.8125rem] text-muted-foreground sm:col-span-1" title={sv.containerName}>{sv.containerName}</span>
+          <div className="col-span-2 flex min-w-0 items-center justify-between gap-2 sm:col-span-1">
+            <span className="min-w-0 flex-1 truncate font-mono text-[0.8125rem] text-muted-foreground" title={sv.containerName}>{sv.containerName}</span>
+            {sv.profileId && (onOpenServiceLogs || onOpenServiceRuntime) ? (
+              <span className="flex shrink-0 items-center gap-1">
+                {onOpenServiceLogs ? (
+                  <button
+                    type="button"
+                    className="inline-flex min-h-7 items-center gap-1 rounded border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/60 px-1.5 py-0.5 text-[0.6875rem] text-muted-foreground transition-colors hover:border-[hsl(var(--hairline-strong))] hover:text-foreground"
+                    title={`查看 ${sv.profileId} 容器日志`}
+                    onClick={() => onOpenServiceLogs(sv.profileId)}
+                  >
+                    <TerminalSquare className="h-3 w-3" />
+                    日志
+                  </button>
+                ) : null}
+                {onOpenServiceRuntime ? (
+                  <button
+                    type="button"
+                    className="inline-flex min-h-7 items-center gap-1 rounded border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/60 px-1.5 py-0.5 text-[0.6875rem] text-muted-foreground transition-colors hover:border-[hsl(var(--hairline-strong))] hover:text-foreground"
+                    title={`在架构与副本中定位并操控 ${sv.profileId}`}
+                    onClick={() => onOpenServiceRuntime(sv.profileId)}
+                  >
+                    <Wrench className="h-3 w-3" />
+                    操控
+                  </button>
+                ) : null}
+              </span>
+            ) : null}
+          </div>
         </div>
       ))}
       <div className="flex flex-wrap items-center gap-x-6 gap-y-1 border-t border-[hsl(var(--hairline))] py-2.5 text-[0.8125rem] text-muted-foreground">
@@ -1020,14 +1622,16 @@ function ServiceTable({
 export function OverviewPanel({
   services: rawServices, running, lifecycle, branchName, commitSha, commitMessage, targetCommitSha, ciImageStatus,
   lastReadyAt, lastDeployAt, deployDurationMs,
-  entries, entryReadStatus, deployments, metricSeries, liveStats, metricsReady, metricsError, seriesError,
+  entries, entryReadStatus, expectedEntryCount, deployments, metricSeries, liveStats, metricsReady, metricsError, seriesError,
   replicaSummary, infraSummary,
   now, windowMinutes, bucketSeconds, rangeStart, rangeEnd,
-  onRefreshMetrics, onConfigureEntries, onOpenDeployments, relationSlot,
+  onRefreshMetrics, onConfigureEntries, onOpenDeployments, onOpenServiceLogs, onOpenServiceRuntime, relationSlot, initialCpuView = 'area',
 }: {
   services: OverviewService[];
   /** 「关系」卡：放在判断行之下、入口之上——它回答「这些服务怎么接在一起」，先于「地址是什么」 */
   relationSlot?: ReactNode;
+  /** CPU 遥测区默认视图：area = 保形平滑时序曲线（默认 1），heatmap = 服务 × 时间负载热力矩阵（方式 2） */
+  initialCpuView?: CpuTelemetryViewMode;
   running: boolean;
   /**
    * 分支的原始生命周期状态（Codex P2，核对属实）。
@@ -1049,6 +1653,8 @@ export function OverviewPanel({
   deployDurationMs?: number;
   entries: OverviewEntry[];
   entryReadStatus?: 'loading' | 'error';
+  /** 列表快照已知的入口总数：subdomain-aliases 尚未返回前按此预留扩展子域行高，避免延迟插入一行引起顶部状态卡高度跳动 */
+  expectedEntryCount?: number;
   deployments: OverviewDeployment[];
   metricSeries: Record<string, MetricSeries>;
   /**
@@ -1086,6 +1692,8 @@ export function OverviewPanel({
   onRefreshMetrics: () => void;
   onConfigureEntries?: () => void;
   onOpenDeployments?: () => void;
+  onOpenServiceLogs?: (profileId: string) => void;
+  onOpenServiceRuntime?: (profileId: string) => void;
 }): JSX.Element {
   /*
    * 服务状态先按分支的权威运行态归一，再往下用（Codex P2，第五次抓到同一个判据）。
@@ -1106,6 +1714,7 @@ export function OverviewPanel({
    * 读数是真的。上一版把七档状态折叠成一个布尔值就一刀切归零，等于在部署过程中
    * 谎报「分支未运行 / 0 个就绪 / 没有当前值」。
    */
+  const [cpuView, setCpuView] = useState<CpuTelemetryViewMode>(initialCpuView);
   const transitioning = isTransitioning(lifecycle);
   const services = useMemo<OverviewService[]>(() => (
     running || transitioning
@@ -1282,9 +1891,9 @@ export function OverviewPanel({
   // 合计走 nowValue（实时优先），与旁边每服务的数字同一个口径。
   const cpuTotalNow = cpuSeries.reduce((n, s) => n + (s.stopped ? 0 : s.nowValue), 0);
   const memTotalNow = memSeries.reduce((n, s) => n + (s.stopped ? 0 : s.nowValue), 0);
-  // 上限不再乘一个 1.12 的余量：余量会让刻度落在 13 / 9 / 4 这种不整的数上。
-  // 改成把峰值交给 niceScale 吸附到整数步长，吸附本身就自带头部空间。
-  const cpuPeak = Math.max(2, ...Array.from({ length: sampleCount }, (_, i) => cpuSeries.reduce((n, s) => n + (s.values[i] ?? 0), 0)));
+  // 下限降为 0.6%（原先锁死 2% 会把日常 0.1%~0.4% 的轻负载分支全部压成紧贴底边的 1px 平线），
+  // 再由加密档位后的 niceScale 吸附到紧凑的干净上限（如 32% 峰值吸附到 36% 而非暴跳到 60%）。
+  const cpuPeak = Math.max(0.6, ...Array.from({ length: sampleCount }, (_, i) => cpuSeries.reduce((n, s) => n + (s.values[i] ?? 0), 0)));
 
   /**
    * 轴级「这一桶有没有采到样本」。
@@ -1376,15 +1985,21 @@ export function OverviewPanel({
     if (!Number.isFinite(rawMax) || rawMax <= 0) return { max: 1, steps: [1, 0], labels: ['1', '0'] };
     const rough = rawMax / (ticks - 1);
     const mag = 10 ** Math.floor(Math.log10(rough));
-    const step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((v) => v >= rough) ?? 10 * mag;
-    const top = step * (ticks - 1);
-    const steps = Array.from({ length: ticks }, (_, i) => top - i * step);
-    // 小数位由**步长**定一次，整条轴统一。逐个值判断会打出 15 / 10 / 5.0 / 0.0 这种混排。
-    const digits = step >= 1 ? 0 : Math.min(2, Math.ceil(-Math.log10(step)));
+    // 补齐 1.2 / 1.5 / 3 / 4 / 6 / 8 中间档位：消除峰值 32%（rough=10.68）直接从步长 10 翻倍跳到 20（上限 60%、上半屏全空）的阶跃失真。
+    const step = [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10]
+      .map((m) => Number((m * mag).toPrecision(10)))
+      .find((v) => v >= rough) ?? Number((10 * mag).toPrecision(10));
+    const top = Number((step * (ticks - 1)).toPrecision(10));
+    const steps = Array.from({ length: ticks }, (_, i) => Number((top - i * step).toPrecision(10)));
+    // 小数位由步长定一次，整条轴统一：整数步长（如 12 -> 36/24/12/0）零小数，非整数步长按实际有效小数位统一格式化。
+    const stepText = step.toFixed(6).replace(/0+$/, '').replace(/\.$/, '');
+    const dotAt = stepText.indexOf('.');
+    const digits = Number.isInteger(step) ? 0 : dotAt < 0 ? 0 : Math.min(2, stepText.length - dotAt - 1);
     return { max: top, steps, labels: steps.map((v) => v.toFixed(digits)) };
   };
 
   const cpuScale = niceScale(cpuPeak);
+  const cpuColorById = useMemo(() => new Map(cpuSeries.map((s) => [s.id, s.color])), [cpuSeries]);
 
   /*
    * 补间的触发信号。
@@ -1405,8 +2020,14 @@ export function OverviewPanel({
   const cpuTileValue = hasPlot ? `${cpuTotalNow.toFixed(1)}%` : liveCpuTotal != null ? `${liveCpuTotal.toFixed(1)}%` : '—';
   const memTileValue = hasPlot ? formatBytesShort(memTotalNow) : liveMemTotal != null ? formatBytesShort(liveMemTotal) : '—';
   const primaryEntry = entries.find((e) => e.primary) ?? entries[0];
+  const secondaryEntries = entries.filter((e) => e !== primaryEntry);
   const entryHost = primaryEntry ? primaryEntry.url.replace(/^https?:\/\//, '').replace(/\/.*$/, '') : undefined;
   const uptime = lastReadyAt && running ? formatUptime(lastReadyAt, now) : undefined;
+  const [copiedEntryUrl, setCopiedEntryUrl] = useState<string | null>(null);
+  const [entryDeckExpanded, setEntryDeckExpanded] = useState(false);
+  const [telemetryFocus, setTelemetryFocus] = useState<'all' | 'cpu' | 'mem' | 'io'>('all');
+  const kpiCpuById = useMemo(() => new Map(cpuSeries.map((x) => [x.id, x])), [cpuSeries]);
+  const kpiMemById = useMemo(() => new Map(memSeries.map((x) => [x.id, x])), [memSeries]);
 
   return (
     <div className="flex flex-col gap-3" data-testid="overview-command-deck">
@@ -1424,12 +2045,37 @@ export function OverviewPanel({
             {badServices.length > 0 ? <p className="mt-1 text-sm text-bad">异常服务：{badServices.map(sv => sv.profileId).join('、')}</p> : null}
           </div>
           <div className="min-w-0 max-w-full text-sm" data-testid="kpi-entries">
-            {primaryEntry ? <a href={primaryEntry.url} target="_blank" rel="noreferrer" className={`inline-flex max-w-full items-center gap-2 break-all font-medium hover:underline ${entriesReachable ? 'text-primary' : 'text-muted-foreground'}`} title={primaryEntry.url}><ExternalLink className="h-4 w-4 shrink-0" />{entryHost}</a> : <span className="text-muted-foreground">{entryReadStatus ? '入口' : '尚无入口'}</span>}
-            <p className="mt-1 text-sm text-muted-foreground">
-              {entryReadStatus === 'loading' ? '正在读取入口' : entryReadStatus === 'error' ? '入口列表尚未确认'
-                : <>{entries.length} 个入口 · {copy.entryLabel.replace(/^\s*·\s*/, '')}</>}
-            </p>
-            {onConfigureEntries ? <button type="button" className="mt-1 inline-flex min-h-8 items-center gap-1 text-sm text-muted-foreground hover:text-foreground" onClick={onConfigureEntries}><Settings className="h-4 w-4" />修改地址</button> : null}
+            {primaryEntry ? (
+              <div className="flex max-w-full items-center gap-1.5">
+                <a href={primaryEntry.url} target="_blank" rel="noreferrer" className={`inline-flex max-w-full items-center gap-2 break-all font-medium hover:underline ${entriesReachable ? 'text-primary' : 'text-muted-foreground'}`} title={primaryEntry.url}>
+                  <ExternalLink className="h-4 w-4 shrink-0" />
+                  {entryHost}
+                </a>
+                <button
+                  type="button"
+                  className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/60 text-muted-foreground transition-colors hover:border-[hsl(var(--hairline-strong))] hover:text-foreground"
+                  title="复制主入口链接"
+                  aria-label="复制主入口链接"
+                  onClick={() => {
+                    copyTextToClipboard(primaryEntry.url)
+                      .then(() => {
+                        setCopiedEntryUrl(primaryEntry.url);
+                        window.setTimeout(() => setCopiedEntryUrl((cur) => (cur === primaryEntry.url ? null : cur)), 1400);
+                      })
+                      .catch(() => {});
+                  }}
+                >
+                  {copiedEntryUrl === primaryEntry.url ? <CheckCircle2 className="h-3.5 w-3.5 text-ok" /> : <Copy className="h-3.5 w-3.5" />}
+                </button>
+              </div>
+            ) : <span className="text-muted-foreground">{entryReadStatus ? '入口' : '尚无入口'}</span>}
+            <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-sm text-muted-foreground">
+              <span>
+                {entryReadStatus === 'loading' ? '正在读取入口' : entryReadStatus === 'error' ? '入口列表尚未确认'
+                  : <>{entries.length} 个入口 · {copy.entryLabel.replace(/^\s*·\s*/, '')}</>}
+              </span>
+              {onConfigureEntries ? <button type="button" className="inline-flex min-h-7 items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground" onClick={onConfigureEntries}><Settings className="h-3.5 w-3.5" />修改地址</button> : null}
+            </div>
           </div>
         </div>
         <dl className="flex flex-wrap gap-x-6 gap-y-2 border-t border-[hsl(var(--hairline))] pt-3 text-sm">
@@ -1438,6 +2084,116 @@ export function OverviewPanel({
           <div className="flex items-baseline gap-2" data-testid="kpi-cpu"><dt className="text-muted-foreground">CPU 合计</dt><dd className="font-mono font-semibold">{cpuTileValue}</dd></div>
           <div className="flex items-baseline gap-2" data-testid="kpi-mem"><dt className="text-muted-foreground">内存合计</dt><dd className="font-mono font-semibold">{memTileValue}</dd></div>
         </dl>
+        {(() => {
+          const pendingSecondaryCount = secondaryEntries.length === 0 && entryReadStatus === 'loading'
+            ? Math.max(0, (expectedEntryCount ?? 0) - 1)
+            : 0;
+          if (secondaryEntries.length === 0 && pendingSecondaryCount === 0) return null;
+          return (
+            <div className="flex flex-wrap items-center gap-2 border-t border-[hsl(var(--hairline))] pt-2.5 text-xs" data-testid="kpi-secondary-entries">
+              <span className="text-muted-foreground">扩展子域直达</span>
+              {secondaryEntries.length > 0
+                ? secondaryEntries.map((entry) => (
+                  <a
+                    key={entry.url}
+                    href={entry.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    title={entry.url}
+                    className={`inline-flex min-h-7 items-center gap-1.5 rounded-md border px-2.5 py-0.5 font-medium transition-colors ${
+                      entriesReachable
+                        ? 'border-[hsl(var(--hairline-strong))] bg-[hsl(var(--surface-sunken))]/70 text-foreground hover:border-primary/50 hover:text-primary'
+                        : 'border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/40 text-muted-foreground'
+                    }`}
+                  >
+                    <span>{entry.name}</span>
+                    {entry.subdomain ? <code className="font-mono text-[0.6875rem] text-muted-foreground">{entry.subdomain}</code> : null}
+                    <ExternalLink className="h-3 w-3 shrink-0" />
+                  </a>
+                ))
+                : Array.from({ length: Math.min(3, pendingSecondaryCount) }, (_, idx) => (
+                  <span key={idx} className="cds-loading-skeleton-line inline-flex min-h-7 w-28 rounded-md" aria-hidden />
+                ))}
+            </div>
+          );
+        })()}
+        {services.length > 0 && (anyRunning || transitioning || badServices.length > 0) ? (
+          <div className="space-y-2 border-t border-[hsl(var(--hairline))] pt-2.5" data-testid="kpi-services-strip">
+            <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+              <span className="font-medium text-foreground/85">首屏服务矩阵（单点直达容器日志与运行时操控）</span>
+              <span className="font-mono text-[0.6875rem]">{services.length} 个服务</span>
+            </div>
+            <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2 xl:grid-cols-3">
+              {services.map((sv, idx) => {
+                const name = sv.profileId || sv.containerName || `service-${idx + 1}`;
+                const on = anyRunning && sv.status === 'running';
+                const live = liveStats?.[sv.profileId];
+                const ring = metricSeries?.[sv.profileId];
+                const svcCpu = !on
+                  ? undefined
+                  : kpiCpuById.get(sv.profileId)?.nowValue
+                    ?? live?.cpuPercent
+                    ?? (Array.isArray(ring?.cpu) ? latestPresent(ring.cpu, ring.present) : undefined);
+                const svcMem = !on
+                  ? undefined
+                  : kpiMemById.get(sv.profileId)?.nowValue
+                    ?? live?.memUsedBytes
+                    ?? (Array.isArray(ring?.memBytes) ? latestPresent(ring.memBytes, ring.present) : undefined);
+                const accent = kpiCpuById.get(sv.profileId)?.color ?? seriesColor(Math.min(idx, SERIES_SLOTS - 1));
+                const isErr = sv.status === 'error';
+                return (
+                  <div
+                    key={`${name}-${idx}`}
+                    className={`flex min-w-0 items-center justify-between gap-2 rounded-md border px-2.5 py-1.5 text-xs transition-colors ${
+                      isErr
+                        ? 'border-bad/45 bg-bad-soft'
+                        : 'border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/45 hover:border-[hsl(var(--hairline-strong))]'
+                    }`}
+                  >
+                    <div className="flex min-w-0 items-center gap-2">
+                      <span
+                        className={`h-3.5 w-1 shrink-0 rounded-full ${!on && isErr ? 'bg-bad' : ''}`}
+                        style={on ? { background: accent } : isErr ? undefined : { background: 'hsl(var(--hairline-strong))' }}
+                        aria-hidden
+                      />
+                      <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${on ? 'bg-ok' : isErr ? 'bg-bad' : 'bg-muted-foreground/45'}`} aria-hidden />
+                      <span className="truncate font-mono font-semibold text-foreground" title={name}>{name}</span>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <span className={`font-mono text-[0.6875rem] tabular-nums ${isErr ? 'font-semibold text-bad' : 'text-muted-foreground'}`}>
+                        {on
+                          ? [svcCpu != null ? `${svcCpu.toFixed(1)}%` : null, svcMem != null ? formatBytesShort(svcMem) : null].filter(Boolean).join(' · ') || '运行中'
+                          : (STATUS_LABEL[sv.status] ?? sv.status)}
+                      </span>
+                      {sv.profileId && onOpenServiceLogs ? (
+                        <button
+                          type="button"
+                          onClick={() => onOpenServiceLogs(sv.profileId)}
+                          className="inline-flex h-6 w-6 items-center justify-center rounded border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-raised))] text-muted-foreground transition-colors hover:border-primary/45 hover:text-foreground"
+                          title={`直达 ${sv.profileId} 容器日志`}
+                          aria-label={`直达 ${sv.profileId} 容器日志`}
+                        >
+                          <TerminalSquare className="h-3 w-3" />
+                        </button>
+                      ) : null}
+                      {sv.profileId && onOpenServiceRuntime ? (
+                        <button
+                          type="button"
+                          onClick={() => onOpenServiceRuntime(sv.profileId)}
+                          className="inline-flex h-6 w-6 items-center justify-center rounded border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-raised))] text-muted-foreground transition-colors hover:border-primary/45 hover:text-foreground"
+                          title={`操控 ${sv.profileId} 副本或覆写参数`}
+                          aria-label={`操控 ${sv.profileId} 副本或覆写参数`}
+                        >
+                          <Wrench className="h-3 w-3" />
+                        </button>
+                      ) : null}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        ) : null}
       </section>
 
       {/* 1.5 关系 —— 这些服务怎么接在一起，由抽屉注入（行式变体，一行读完） */}
@@ -1489,43 +2245,136 @@ export function OverviewPanel({
       ) : (
         /* CPU 图满宽，内存构成与吞吐并排在下（方向 A 的 8/4 分栏在抽屉宽度下右栏只剩 340px，吞吐图空一大截） */
         <div className="flex flex-col gap-3" data-testid="metrics-grid">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div
+              className="inline-flex flex-wrap rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] p-0.5 text-xs"
+              role="group"
+              aria-label="遥测图表聚焦筛选"
+              data-testid="telemetry-focus-tabs"
+            >
+              {([
+                ['all', '同屏遥测'],
+                ['cpu', `CPU (${cpuTotalNow.toFixed(1)}%)`],
+                ['mem', `内存 (${formatBytesShort(memTotalNow)})`],
+                ['io', '网络与磁盘'],
+              ] as const).map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  aria-pressed={telemetryFocus === key}
+                  onClick={() => setTelemetryFocus(key)}
+                  className={`inline-flex h-7 items-center rounded px-2.5 font-medium transition-colors ${
+                    telemetryFocus === key
+                      ? 'bg-[hsl(var(--surface-raised))] font-semibold text-foreground shadow-sm'
+                      : 'text-muted-foreground hover:text-foreground'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+          {(telemetryFocus === 'all' || telemetryFocus === 'cpu') ? (
           <div className="min-w-0">
             <ChartShell
               title="CPU 占用"
-              unit={`% · 按服务堆叠 · ${windowLabel}`}
+              unit={cpuView === 'heatmap' ? `% · 服务×时间热力矩阵 · ${windowLabel}` : `% · 按服务堆叠 · ${windowLabel}`}
               headline={`${cpuTotalNow.toFixed(1)}%`}
               headlineSuffix={`${totalledServiceCount} 个在跑服务合计`}
               aside={(
-                <button type="button" className="inline-flex items-center gap-1.5 text-[0.8125rem] text-muted-foreground hover:text-foreground" onClick={onRefreshMetrics}>
-                  <RefreshCw className="h-3 w-3" />立即刷新
-                </button>
-              )}
-              legend={<SeriesLegend series={cpuSeries} />}
-            >
-              <PlotFrame
-                height={200}
-                yTicks={cpuScale.labels}
-                xLabels={rangeStart && rangeEnd
-                  ? [clockLabel(rangeStart), clockLabel(rangeEnd)]
-                  : [windowText.replace('近 ', '') + '前', '现在']}
-              >
-                {/* h-full 不能少：StackedAreaChart 的 svg 是 absolute inset-0，这层包裹没有高度它就是 0 高 */}
-                <div className="relative h-full" data-testid="cpu-plot-host">
-                  <StackedAreaChart height={200} max={cpuScale.max} series={cpuSeries} present={axisPresent} token={dataToken} />
-                  {lastReadyAt && anyRunning && now - new Date(lastReadyAt).getTime() < ACCUMULATING_MS ? (
-                    <div className="pointer-events-none absolute inset-0 flex items-center justify-center" data-testid="metrics-accumulating">
-                      <div className="flex items-center gap-2.5 rounded-lg border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-raised))] px-3 py-2 text-[0.75rem] text-foreground-muted shadow-[0_1px_2px_rgb(0_0_0/.2)]">
-                        <span className="h-2 w-2 shrink-0 rounded-full bg-primary ring-[3px] ring-primary/20 motion-safe:animate-pulse" aria-hidden />
-                        正在积累：自就绪起已采 {formatUptime(lastReadyAt, now)}，满 5 分钟曲线才有参考价值；左侧空白是还没到的时间，不是掉线。
-                      </div>
-                    </div>
-                  ) : null}
+                <div className="flex flex-wrap items-center gap-2">
+                  <div
+                    className="inline-flex rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] p-0.5 text-[0.75rem]"
+                    role="tablist"
+                    aria-label="CPU 遥测显示方式"
+                    data-testid="cpu-view-switcher"
+                  >
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={cpuView === 'area'}
+                      className={`inline-flex min-h-[2.75rem] items-center rounded px-2.5 py-0.5 font-medium transition-colors sm:min-h-6 ${
+                        cpuView === 'area'
+                          ? 'bg-[hsl(var(--surface-raised))] text-foreground shadow-sm'
+                          : 'text-muted-foreground hover:text-foreground'
+                      }`}
+                      onClick={() => setCpuView('area')}
+                      data-testid="cpu-view-area"
+                    >
+                      时序曲线
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={cpuView === 'heatmap'}
+                      className={`inline-flex min-h-[2.75rem] items-center rounded px-2.5 py-0.5 font-medium transition-colors sm:min-h-6 ${
+                        cpuView === 'heatmap'
+                          ? 'bg-[hsl(var(--surface-raised))] text-foreground shadow-sm'
+                          : 'text-muted-foreground hover:text-foreground'
+                      }`}
+                      onClick={() => setCpuView('heatmap')}
+                      data-testid="cpu-view-heatmap"
+                    >
+                      热力矩阵
+                    </button>
+                  </div>
+                  <button type="button" className="inline-flex min-h-[2.75rem] items-center gap-1.5 px-1 text-[0.8125rem] text-muted-foreground hover:text-foreground sm:min-h-6" onClick={onRefreshMetrics}>
+                    <RefreshCw className="h-3.5 w-3.5" />立即刷新
+                  </button>
                 </div>
-              </PlotFrame>
+              )}
+              legend={cpuView === 'area' ? <SeriesLegend series={cpuSeries} /> : undefined}
+            >
+              {cpuView === 'heatmap' ? (
+                <ServiceLoadHeatmap
+                  services={services}
+                  metricSeries={metricSeries}
+                  liveStats={liveStats}
+                  anyRunning={anyRunning}
+                  sampleCount={sampleCount}
+                  xLabels={rangeStart && rangeEnd
+                    ? buildClockTicks(rangeStart, rangeEnd, clockLabel)
+                    : [windowText.replace('近 ', '') + '前', '现在']}
+                  rangeStart={rangeStart}
+                  rangeEnd={rangeEnd}
+                  colorById={cpuColorById}
+                />
+              ) : (
+                <PlotFrame
+                  height={200}
+                  yTicks={cpuScale.labels}
+                  xLabels={rangeStart && rangeEnd
+                    ? buildClockTicks(rangeStart, rangeEnd, clockLabel)
+                    : [windowText.replace('近 ', '') + '前', '现在']}
+                >
+                  {/* h-full 不能少：StackedAreaChart 的 svg 是 absolute inset-0，这层包裹没有高度它就是 0 高 */}
+                  <div className="relative h-full" data-testid="cpu-plot-host">
+                    <StackedAreaChart height={200} max={cpuScale.max} series={cpuSeries} present={axisPresent} token={dataToken} />
+                    <CpuPlotInteractiveOverlay
+                      max={cpuScale.max}
+                      series={cpuSeries}
+                      present={axisPresent}
+                      rangeStart={rangeStart}
+                      rangeEnd={rangeEnd}
+                    />
+                    {lastReadyAt && anyRunning && now - new Date(lastReadyAt).getTime() < ACCUMULATING_MS ? (
+                      <div className="pointer-events-none absolute inset-0 flex items-center justify-center" data-testid="metrics-accumulating">
+                        <div className="flex items-center gap-2.5 rounded-lg border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-raised))] px-3 py-2 text-[0.75rem] text-foreground-muted shadow-[0_1px_2px_rgb(0_0_0/.2)]">
+                          <span className="h-2 w-2 shrink-0 rounded-full bg-primary ring-[3px] ring-primary/20 motion-safe:animate-pulse" aria-hidden />
+                          正在积累：自就绪起已采 {formatUptime(lastReadyAt, now)}，满 5 分钟曲线才有参考价值；左侧空白是还没到的时间，不是掉线。
+                        </div>
+                      </div>
+                    ) : null}
+                  </div>
+                </PlotFrame>
+              )}
             </ChartShell>
           </div>
+          ) : null}
           {/* items-start：两张卡各按自身内容定高，拉伸对齐会在矮的那张里留一大块空洞 */}
-          <div className="grid items-start gap-3 lg:grid-cols-[1.35fr_1fr]">
+          {(telemetryFocus === 'all' || telemetryFocus === 'mem' || telemetryFocus === 'io') ? (
+          <div className={telemetryFocus === 'all' ? 'grid items-start gap-3 lg:grid-cols-[1.35fr_1fr]' : 'grid items-start gap-3'}>
+            {(telemetryFocus === 'all' || telemetryFocus === 'mem') ? (
             <ChartShell
               title="内存占用"
               unit="按服务构成 · 当前"
@@ -1535,12 +2384,16 @@ export function OverviewPanel({
             >
               <CompositionBar series={memSeries} />
             </ChartShell>
+            ) : null}
+            {(telemetryFocus === 'all' || telemetryFocus === 'io') ? (
             <ThroughputChart
               rx={netRx} tx={netTx} read={diskRead} write={diskWrite}
               present={axisRatePresent}
               anyRunning={anyRunning}
             />
+            ) : null}
           </div>
+          ) : null}
         </div>
       )}
 
@@ -1549,20 +2402,47 @@ export function OverviewPanel({
         services={services}
         cpuSeries={cpuSeries}
         memSeries={memSeries}
+        metricSeries={metricSeries}
         liveStats={liveStats}
         anyRunning={anyRunning}
         replicaSummary={replicaSummary}
         infraSummary={infraSummary}
+        onOpenServiceLogs={onOpenServiceLogs}
+        onOpenServiceRuntime={onOpenServiceRuntime}
       />
 
-      {/* 2. 入口 —— 单入口已在指标砖里可点；多入口才列全 */}
+      {/* 2. 入口 —— 首屏指标砖已展示主入口 + 扩展子域直达胶囊；完整大卡矩阵按需展开（超 4 个子域时自动展开），消除首屏与底部重复铺两遍 URL */}
       {entries.length > 1 ? (
-        <EntryCards
-          entries={entries}
-          reachable={entriesReachable}
-          statusLabel={copy.entryLabel}
-          onConfigure={onConfigureEntries}
-        />
+        entries.length > 4 || entryDeckExpanded ? (
+          <div className="space-y-1.5">
+            <EntryCards
+              entries={entries}
+              reachable={entriesReachable}
+              statusLabel={copy.entryLabel}
+              onConfigure={onConfigureEntries}
+            />
+            {entries.length <= 4 ? (
+              <button
+                type="button"
+                className="text-xs text-muted-foreground hover:text-foreground hover:underline"
+                onClick={() => setEntryDeckExpanded(false)}
+              >
+                收起入口详细卡片
+              </button>
+            ) : null}
+          </div>
+        ) : (
+          <div className="flex items-center justify-between rounded-lg border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-raised))] px-4 py-2.5 text-xs text-muted-foreground">
+            <span>全部 {entries.length} 个公开入口已在上方首屏指挥舱直达就绪</span>
+            <button
+              type="button"
+              className="font-semibold text-primary hover:underline"
+              onClick={() => setEntryDeckExpanded(true)}
+            >
+              展开入口卡片矩阵
+            </button>
+          </div>
+        )
       ) : null}
 
       {/* 4. 部署历史 —— 柱子自己会说「构建在变慢」 */}

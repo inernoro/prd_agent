@@ -1206,6 +1206,7 @@ describe('Executor /exec/deploy', () => {
     branch.status = 'running';
     branch.services.api.status = 'running';
     stateService.save();
+    const deletes = vi.spyOn(stateService, 'save');
     const del = await postJson(server, '/exec/delete', {
       branchId: 'exec-owned',
       requestId: 'req-exec-delete',
@@ -1216,5 +1217,8 @@ describe('Executor /exec/deploy', () => {
     expect(del.status).toBe(200);
     expect(containerEvents.find((event) => event.action === 'container.remove.requested')?.operationId).toBe('op-exec-delete');
     expect(stateService.getBranch('exec-owned')).toBeUndefined();
+    expect(deletes.mock.calls.every(([hints]) => hints?.length)).toBe(true);
+    expect(deletes).toHaveBeenCalledWith(expect.arrayContaining([{ kind: 'branches', id: 'exec-owned' }]));
+    deletes.mockRestore();
   });
 });

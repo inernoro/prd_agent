@@ -230,6 +230,26 @@ export class WorktreeService {
     return path.posix.join(base, effectiveProjectId, branchSlug);
   }
 
+  /** Save both halves of the migration together. A current layout does no I/O or state scan. */
+  static migrateStoredLayout(worktreeBase: string, state: StateService): number {
+    const currentVersion = state.getWorktreeLayoutVersion();
+    if ((currentVersion ?? 1) >= CURRENT_WORKTREE_LAYOUT_VERSION) return 0;
+    const changed: string[] = [];
+    return WorktreeService.migrateFlatLayoutIfNeeded({
+      worktreeBase, currentVersion,
+      projectIds: state.getProjects().map(project => project.id),
+      branches: state.getAllBranches(),
+      updateBranchWorktreePath(id, next) {
+        state.setBranchWorktreePath(id, next);
+        changed.push(id);
+      },
+      markMigrated(version) {
+        state.setWorktreeLayoutVersion(version);
+        state.save([{ kind: 'global' }, ...changed.map(id => ({ kind: 'branches' as const, id }))]);
+      },
+    });
+  }
+
   /**
    * One-shot flat→nested layout migration.
    *

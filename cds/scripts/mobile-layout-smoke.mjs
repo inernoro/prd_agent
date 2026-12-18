@@ -754,7 +754,12 @@ async function checkBranchErrorLayout(browser) {
       const reason = detail.getByText(longError, { exact: true });
       await reason.waitFor();
       assertOk(await reason.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), `${label}: 完整原因在详情中可换行阅读`);
-      console.log(`PASS ${label}: 长错误卡高 ${shortCardHeight} → ${layout.cardHeight}px，详情可读完整原因`);
+      // 错误原文来自卡片数据，可能先于异步日志就绪。等到所选分支的记录实际显示再关闭。
+      await detail.getByRole('button', { name: '系统日志', exact: true }).click();
+      const event = detail.getByText('已创建 feature/beta 预览分支', { exact: true });
+      await event.waitFor({ state: 'visible' });
+      assertOk(await event.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), `${label}: 系统日志在详情中可换行阅读`);
+      console.log(`PASS ${label}: 长错误卡高 ${shortCardHeight} → ${layout.cardHeight}px，详情可读完整原因与分支系统日志`);
     } finally {
       await context.close();
     }

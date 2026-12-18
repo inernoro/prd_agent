@@ -1,5 +1,10 @@
 import { beginExperience, useExperienceReady } from '@/lib/experience-diagnostics';
+import { listReadError, type ListReadError } from '@/lib/list-read';
+import { ListReadErrorPanel } from '@/components/ListReadErrorPanel';
 import { MotionLink as Link, useSurfaceNavigate as useNavigate } from '@/components/layout/RouteMotion';
+import { SurfaceCard } from '@/components/layout/SurfaceCard';
+import { cardSnapshot } from '@/components/layout/CardVisit';
+import { afterCardMotion } from '@/lib/surfaceMotion';
 import { ContentLoading } from '@/components/skeletons/ContentLoading';
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
@@ -52,7 +57,7 @@ import rustIconUrl from 'devicon/icons/rust/rust-original.svg';
 import { useCdsEvents } from '@/hooks/useCdsEvents';
 import { useNowTick } from '@/hooks/useNowTick';
 import { readProjectInventoryPreferences, writeProjectInventoryPreferences, type ProjectInventoryPreferences } from '@/lib/projectInventoryPreferences';
-import { AppShell, ProjectListTopBar, Workspace, useCanShowProjectActions } from '@/components/layout/AppShell';
+import { AppShell, PaletteHint, ProjectListTopBar, Workspace, openCommandPalette, useCanShowProjectActions } from '@/components/layout/AppShell';
 import { ProjectListSkeleton } from '@/components/skeletons/PageSkeletons';
 import { ProjectInventorySections } from '@/components/project/ProjectInventorySections';
 import { INITIAL_PROJECT_SELECTION, ProjectInventoryHeader, projectEnvironmentNames, selectInventoryProjects, type ProjectEnvironmentStatus, type ProjectEnvironmentTarget, type ProjectInventorySelection } from '@/components/project/ProjectInventoryHeader';
@@ -72,12 +77,13 @@ import { useInfraCatalog } from '@/lib/infraCatalog';
 import { RuntimeValidateButton } from '@/components/deployment/RuntimeValidateButton';
 import { CodePill, ErrorBlock, LoadingBlock } from '@/pages/cds-settings/components';
 import { EnvSetupDialog } from '@/components/env/EnvSetupDialog';
-import { MonitoringDialog } from '@/components/monitoring/MonitoringDialog';
+import { MonitoringDialog, warmMonitoringDialog } from '@/components/monitoring/DeferredMonitoringDialog';
 import { bottomRightToastStyle } from '@/lib/overlayOffsets';
-import { RepoSharingInline, RepoSharingConfirmBody, type RepoSharing } from '@/components/project/RepoSharing';
+import { RepoSharingConfirmBody, type RepoSharing } from '@/components/project/RepoSharing';
 
 export interface ProjectSummary {
   id: string;
+  iconData?: string;
   slug: string;
   name: string;
   aliasName?: string;
@@ -371,8 +377,17 @@ type PendingImportYamlState =
 
 type LoadState =
   | { status: 'loading' }
-  | { status: 'error'; message: string }
+  | ListReadError
   | { status: 'ok'; projects: ProjectSummary[]; legacy: LegacyCleanupStatus | null; canManageProjects: boolean };
+
+const projectList = cardSnapshot<{
+  projects: ProjectSummary[];
+  canManageProjects: boolean;
+  selection: ProjectInventorySelection;
+  preferences: ProjectInventoryPreferences;
+  targets?: ProjectEnvironmentTarget[];
+  refreshedAt: string | null;
+}>();
 
 function formatRelativeTime(value?: string | null): string {
   if (!value) return '尚未部署';
@@ -438,9 +453,12 @@ export function ProjectListPage(): JSX.Element {
   const canShowProjectActions = useCanShowProjectActions();
   const events = useCdsEvents();
   const navigate = useNavigate();
-  const [state, setState] = useState<LoadState>({ status: 'loading' });
+  const previousList = projectList.usePrevious();
+  const [state, setState] = useState<LoadState>(() => previousList
+    ? { status: 'ok', projects: previousList.projects, canManageProjects: previousList.canManageProjects, legacy: null }
+    : { status: 'loading' });
   const refreshVersion = useRef(0);
-  const lastKnownGoodProjectsRef = useRef<ProjectSummary[]>([]);
+  const lastKnownGoodProjectsRef = useRef<ProjectSummary[]>(previousList?.projects ?? []);
   const [toast, setToast] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
   /** 建项目时填了个已被绑走的仓库：项目建好了但没绑上，这里当场问清楚。 */
@@ -461,24 +479,20 @@ export function ProjectListPage(): JSX.Element {
   const [pendingImportOpen, setPendingImportOpen] = useState(false);
   const [pendingImportFocusId, setPendingImportFocusId] = useState<string | null>(null);
   const [pendingImportError, setPendingImportError] = useState('');
+  const [inventoryPreferences, setInventoryPreferences] = useState<ProjectInventoryPreferences>(() =>
+    previousList?.preferences ?? readProjectInventoryPreferences());
   const [inventorySelection, setInventorySelection] = useState<ProjectInventorySelection>(() => {
+    if (previousList) return previousList.selection;
     try {
       const value = JSON.parse(sessionStorage.getItem(`cds.project-selection:${window.history.state?.key || 'default'}`) || 'null') as ProjectInventorySelection | null;
-      if (value && typeof value.query === 'string' && ['all', 'running', 'paused', 'ready'].includes(value.status) && typeof value.environment === 'string' && ['default', 'recent', 'name'].includes(value.sort) && ['grid', 'list'].includes(value.view)) return value;
+      if (value && typeof value.query === 'string' && ['all', 'running', 'paused', 'ready'].includes(value.status) && typeof value.environment === 'string' && ['default', 'recent', 'name'].includes(value.sort) && ['grid', 'list'].includes(value.view)) return { ...value, view: inventoryPreferences.view };
     } catch { /* optional visit context */ }
-    return INITIAL_PROJECT_SELECTION;
+    return { ...INITIAL_PROJECT_SELECTION, view: inventoryPreferences.view };
   });
-  const [inventoryPreferences, setInventoryPreferences] = useState<ProjectInventoryPreferences>({ view: 'grid', pinnedProjectIds: [] });
   useEffect(() => {
     try { sessionStorage.setItem(`cds.project-selection:${window.history.state?.key || 'default'}`, JSON.stringify(inventorySelection)); } catch { /* optional visit context */ }
   }, [inventorySelection]);
-  const [lastRefreshedAt, setLastRefreshedAt] = useState<string | null>(null);
-
-  useEffect(() => {
-    const preferences = readProjectInventoryPreferences();
-    setInventoryPreferences(preferences);
-    setInventorySelection(selection => ({ ...selection, view: preferences.view }));
-  }, []);
+  const [lastRefreshedAt, setLastRefreshedAt] = useState<string | null>(previousList?.refreshedAt ?? null);
 
   const saveInventoryPreferences = (preferences: ProjectInventoryPreferences): void => {
     setInventoryPreferences(preferences);
@@ -506,11 +520,16 @@ export function ProjectListPage(): JSX.Element {
     }
   };
   const [repositoryImportOpen, setRepositoryImportOpen] = useState(false);
-  const [environmentTargets, setEnvironmentTargets] = useState<ProjectEnvironmentTarget[]>([]);
-  const [environmentStatus, setEnvironmentStatus] = useState<ProjectEnvironmentStatus>('loading');
-  const hasEnvironmentSnapshot = useRef(false);
+  const [environmentTargets, setEnvironmentTargets] = useState<ProjectEnvironmentTarget[]>(previousList?.targets ?? []);
+  const [environmentStatus, setEnvironmentStatus] = useState<ProjectEnvironmentStatus>(previousList?.targets ? 'ready' : 'loading');
+  const hasEnvironmentSnapshot = useRef(Boolean(previousList?.targets));
   const [environmentRefresh, setEnvironmentRefresh] = useState(0);
   const environmentAccess = state.status === 'ok' ? state.canManageProjects : null;
+  projectList.useRemember(state.status === 'ok' ? {
+    projects: state.projects, canManageProjects: state.canManageProjects,
+    selection: inventorySelection, preferences: inventoryPreferences, refreshedAt: lastRefreshedAt,
+    targets: environmentAccess && environmentStatus === 'ready' ? environmentTargets : undefined,
+  } : undefined);
   const [quickRepoUrl, setQuickRepoUrl] = useState('');
   const [quickCreating, setQuickCreating] = useState(false);
   const [pendingImports, setPendingImports] = useState<PendingImportsResponse>({
@@ -532,10 +551,12 @@ export function ProjectListPage(): JSX.Element {
     const timeout = window.setTimeout(() => controller.abort(), 15_000);
     if (!hasEnvironmentSnapshot.current) setEnvironmentStatus('loading');
     void apiRequest<{ targets: ProjectEnvironmentTarget[] }>('/api/releases/targets', { signal: controller.signal })
-      .then(data => {
+      .then(async data => {
+        if (previousList) await afterCardMotion();
         if (cancelled) return;
         hasEnvironmentSnapshot.current = true;
-        setEnvironmentTargets(data.targets || []);
+        setEnvironmentTargets((data.targets || []).map(({ projectId, environment, isEnabled }) =>
+          ({ projectId, environment, isEnabled })));
         setEnvironmentStatus('ready');
       })
       .catch(() => {
@@ -545,7 +566,7 @@ export function ProjectListPage(): JSX.Element {
       })
       .finally(() => window.clearTimeout(timeout));
     return () => { cancelled = true; window.clearTimeout(timeout); controller.abort(); };
-  }, [environmentRefresh, environmentAccess]);
+  }, [environmentRefresh, environmentAccess, previousList]);
 
   const loadPendingImports = useCallback(async (): Promise<PendingImportsResponse | null> => {
     try {
@@ -570,6 +591,7 @@ export function ProjectListPage(): JSX.Element {
     if (showLoading) setState((previous) => previous.status === 'ok' ? previous : { status: 'loading' });
     try {
       const projectsRes = await apiRequest<ProjectsResponse>('/api/projects?view=cards');
+      if (previousList && (projectsRes.canManageProjects !== false || !previousList.canManageProjects)) await afterCardMotion();
       if (version !== refreshVersion.current) return;
       const nextProjects = projectsRes.projects || [];
       const lastKnownGood = lastKnownGoodProjectsRef.current;
@@ -598,10 +620,11 @@ export function ProjectListPage(): JSX.Element {
         ? { ...previous, legacy } : previous);
     } catch (err) {
       if (version !== refreshVersion.current) return;
-      const message = err instanceof ApiError ? err.message : String(err);
-      setState({ status: 'error', message });
+      if (err instanceof ApiError && (err.status === 401 || err.status === 403)) lastKnownGoodProjectsRef.current = [];
+      setState(previous => previous.status === 'ok' && err instanceof ApiError && err.transient
+        ? previous : listReadError('projects', err));
     }
-  }, [loadPendingImports]);
+  }, [loadPendingImports, previousList]);
 
   useEffect(() => {
     if (events.lastAccessRequestEvent?.type === 'progress') void refresh(false);
@@ -623,9 +646,9 @@ export function ProjectListPage(): JSX.Element {
   }, [refresh]);
 
   useEffect(() => {
-    void refresh(true);
+    void refresh(!previousList);
     return () => { refreshVersion.current++; };
-  }, [refresh]);
+  }, [refresh, previousList]);
 
   useEffect(() => {
     // 自调度轮询（2026-07-21 性能修复）：旧写法是裸 setInterval(10s) —— 服务端一慢，
@@ -686,7 +709,7 @@ export function ProjectListPage(): JSX.Element {
     return () => window.clearTimeout(timer);
   }, [toast]);
 
-  useExperienceReady('projects', 'projects', state.status === 'ok', state.status === 'error');
+  const markRetry = useExperienceReady('projects', 'projects', state.status === 'ok', state.status === 'error' && state.failure);
   const projects = state.status === 'ok' ? state.projects : [];
   const canManageProjects = state.status === 'ok' && state.canManageProjects;
   const showProjectCreator = state.status === 'ok' ? state.canManageProjects : canShowProjectActions;
@@ -779,6 +802,8 @@ export function ProjectListPage(): JSX.Element {
               <Button
                 variant="ghost"
                 size="sm"
+                onPointerEnter={warmMonitoringDialog}
+                onFocus={warmMonitoringDialog}
                 onClick={() => setMonitoringOpen(true)}
                 title="运维（性能 / 执行器 / 活动）"
               >
@@ -875,6 +900,7 @@ export function ProjectListPage(): JSX.Element {
 
         {state.status === 'ok' ? <ProjectInventoryHeader
           projects={projects} selection={inventorySelection} onChange={updateInventorySelection}
+          globalSearch={<PaletteHint inlineSearch={() => openCommandPalette(inventorySelection.query)} />}
           targets={environmentTargets} environmentStatus={environmentStatus} canManageProjects={canManageProjects}
           importOpen={repositoryImportOpen} onImport={() => setRepositoryImportOpen(open => !open)}
           onCreate={() => { setCreateAutoPickRepo(false); setCreateOpen(true); }}
@@ -912,7 +938,9 @@ export function ProjectListPage(): JSX.Element {
         ) : null}
         <section aria-label="项目列表">
           {state.status === 'loading' ? <ProjectListSkeleton canManageProjects={showProjectCreator} /> : null}
-          {state.status === 'error' ? <ErrorBlock message={state.message} /> : null}
+          {state.status === 'error' ? (
+            <ListReadErrorPanel error={state} onRetry={() => { markRetry(); void refresh(true); }} />
+          ) : null}
           {state.status === 'ok' && projects.length === 0 ? (
             <EmptyProjects canManageProjects={canManageProjects} onCreate={() => setCreateOpen(true)} />
           ) : null}
@@ -1983,9 +2011,11 @@ export function ProjectCard({
   const stateTone = paused ? 'text-muted-foreground' : project.cloneStatus === 'error' ? 'text-bad'
     : !isReady ? 'text-warn' : totalOnline > 0 ? 'text-ok' : 'text-muted-foreground';
   const monogram = (project.slug || project.name || project.id).slice(0, 2).toLocaleUpperCase();
+  const [failedIcon, setFailedIcon] = useState<string>();
 
   return (
-    <article className="cds-project-card cds-cv-auto" data-project-id={project.id} data-paused={paused || undefined} data-pinned={pinned || undefined}>
+    <SurfaceCard surfaceId={`project:${project.id}`} detailHref={projectHref(project)}
+      className="cds-project-card cds-cv-auto" data-project-id={project.id} data-paused={paused || undefined} data-pinned={pinned || undefined}>
       <a data-surface-route href={projectHref(project)}
         onClick={event => {
           if (project.kind !== 'shared-service' && event.button === 0 && !event.metaKey && !event.ctrlKey
@@ -1993,7 +2023,11 @@ export function ProjectCard({
         }}
         aria-label={project.kind === 'shared-service' ? `管理 ${title} 共享服务` : `查看 ${title} 的分支`} className="cds-project-card-link">
         <header className="cds-project-card-heading">
-          <span className="cds-project-monogram" aria-hidden>{monogram}</span>
+          <span className="cds-project-monogram" aria-hidden>
+            {project.iconData && project.iconData !== failedIcon && /^data:image\/(?:svg\+xml|png);base64,/.test(project.iconData)
+              ? <img className="size-7 rounded-md object-contain" alt="" decoding="async" src={project.iconData} onError={() => setFailedIcon(project.iconData)} />
+              : monogram}
+          </span>
           <h2 title={project.description ? `${title} · ${project.description}` : title}>{title}</h2>
           {pinned ? <Pin className="cds-project-pin" aria-label="已置顶" /> : null}
           <span className={`cds-project-state ${stateTone}`}><i aria-hidden />{stateLabel}</span>
@@ -2025,11 +2059,6 @@ export function ProjectCard({
           <div className="cds-project-clone-error">{project.cloneError}</div>
         ) : null}
       </a>
-      {project.repoSharing ? (
-        <div className="border-t border-[hsl(var(--hairline))] px-4 py-2">
-          <RepoSharingInline sharing={project.repoSharing} selfId={project.id} />
-        </div>
-      ) : null}
       {canManageProjects ? (
         <div className="cds-project-actions">
           <DropdownMenu width={200} trigger={<Button variant="ghost" size="icon" className="h-7 w-7" aria-label={`${title} 项目操作`} title="项目操作"><MoreHorizontal /></Button>}>
@@ -2050,7 +2079,7 @@ export function ProjectCard({
           </DropdownMenu>
         </div>
       ) : null}
-    </article>
+    </SurfaceCard>
   );
 }
 

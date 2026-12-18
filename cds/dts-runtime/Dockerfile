@@ -1,10 +1,11 @@
 # syntax=docker/dockerfile:1.7
-FROM node:22-bookworm-slim AS artifacts
+ARG DTS_NODE_BASE=node:22-bookworm-slim
+FROM ${DTS_NODE_BASE} AS artifacts
 WORKDIR /runtime
 COPY artifacts.json download.mjs ./
 RUN node download.mjs
 
-FROM node:22-bookworm-slim
+FROM ${DTS_NODE_BASE}
 ARG SOURCE_REVISION=unknown
 ARG SOURCE_URL=https://github.com/inernoro/prd_agent
 LABEL org.opencontainers.image.revision=$SOURCE_REVISION org.opencontainers.image.source=$SOURCE_URL

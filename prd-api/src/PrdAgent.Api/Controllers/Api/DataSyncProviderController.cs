@@ -134,8 +134,7 @@ public sealed class DataSyncProviderController : ControllerBase
         // 是「看得见清单但按不下按钮」，等于白送一份数据分布图。
         if (await ResolveAdminIdentityAsync(ct) is null)
         {
-            return StatusCode(StatusCodes.Status403Forbidden,
-                ApiResponse<object>.Fail("DATA_SYNC_ADMIN_REQUIRED", "只有管理员可以查看可授权范围"));
+            return ProviderAccessDenied("只有管理员可以查看可授权范围");
         }
 
         // 这里**不**因为「本站还没开对外同步」就 503。管理员正站在同意页上，
@@ -198,8 +197,7 @@ public sealed class DataSyncProviderController : ControllerBase
     {
         if (await ResolveAdminIdentityAsync(ct) is null)
         {
-            return StatusCode(StatusCodes.Status403Forbidden,
-                ApiResponse<object>.Fail("DATA_SYNC_ADMIN_REQUIRED", "只有管理员可以查看对外同步设置"));
+            return ProviderAccessDenied("只有管理员可以查看对外同步设置");
         }
         var config = await ReadConfigAsync(ct);
         return Ok(ApiResponse<object>.Ok(new
@@ -226,8 +224,7 @@ public sealed class DataSyncProviderController : ControllerBase
         var identity = await ResolveAdminIdentityAsync(ct);
         if (identity is null)
         {
-            return StatusCode(StatusCodes.Status403Forbidden,
-                ApiResponse<object>.Fail("DATA_SYNC_ADMIN_REQUIRED", "只有管理员可以修改对外同步设置"));
+            return ProviderAccessDenied("只有管理员可以修改对外同步设置");
         }
 
         // 名单里的每一条都要能过形状校验，否则存进去的是一条永远匹配不上的死规则，
@@ -419,8 +416,7 @@ public sealed class DataSyncProviderController : ControllerBase
         var identity = await ResolveAdminIdentityAsync(ct);
         if (identity is null)
         {
-            return StatusCode(StatusCodes.Status403Forbidden,
-                ApiResponse<object>.Fail("DATA_SYNC_ADMIN_REQUIRED", "只有管理员可以批准数据导出"));
+            return ProviderAccessDenied("只有管理员可以批准数据导出");
         }
 
         // 当场准入：本站还没开对外同步、或这个来源还不在名单里时，管理员可以在同意页上
@@ -833,9 +829,14 @@ public sealed class DataSyncProviderController : ControllerBase
         return grant;
     }
 
+    private IActionResult ProviderAccessDenied(string reason) =>
+        StatusCode(StatusCodes.Status403Forbidden, FederatedConsoleSessionPolicy.IsCdsLogin(User)
+            ? FederatedConsoleSessionPolicy.IndependentLoginRequired()
+            : ApiResponse<object>.Fail("DATA_SYNC_ADMIN_REQUIRED", reason));
+
     private async Task<(string Subject, string Username, string DisplayName)?> ResolveAdminIdentityAsync(CancellationToken ct)
     {
-        if (!FederatedConsoleSessionPolicy.IsEligibleBrowserSession(User)) return null;
+        if (!FederatedConsoleSessionPolicy.IsIndependentBrowserSession(User)) return null;
         if (string.Equals(User.FindFirst("isRoot")?.Value, "1", StringComparison.Ordinal))
         {
             return ("admin:root", "root", "ROOT");

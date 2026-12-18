@@ -1,3 +1,4 @@
+import { planningPressure } from './planning-pressure.js';
 import { createHash } from 'node:crypto';
 import {
   decisionSubjectKinds, debtPriorities, planningClosureDays, planningDebtSorts, planningDebtViews, planningPermissions, planningSourceTypes, planningVerificationState,
@@ -26,32 +27,38 @@ function empty(): PlanningState {
   return { revision: 0, debts: new Map(), decisions: new Map(), plans: new Map(), proposals: new Map(), events: [], receipts: new Map(), pullRequests: new Map() };
 }
 
-function apply(base: PlanningState, commits: EngineeringPlanningCommit[], projectId: string, retainEvidenceBytes: boolean): PlanningState {
-  if (commits.length === 0) return base;
-  const state = {
+function draft(base: PlanningState) {
+  return {
     revision: base.revision, debts: new Map(base.debts), decisions: new Map(base.decisions),
     plans: new Map(base.plans), proposals: new Map(base.proposals), events: [...base.events], receipts: new Map(base.receipts),
     assets: new Map(base.assets), pullRequests: new Map(base.pullRequests),
     notices: new Map(base.notices), duplicateBaselineRevision: base.duplicateBaselineRevision,
     reportedDuplicatePairs: new Set(base.reportedDuplicatePairs),
   };
-  for (const commit of commits) {
-    if (commit.projectId !== projectId || commit.revision !== state.revision + 1) throw new Error('Planning history is incomplete');
-    for (const row of commit.debts) state.debts.set(row.id, row);
-    for (const row of commit.decisions) state.decisions.set(row.id, row);
-    for (const row of commit.plans) state.plans.set(row.id, row);
-    for (const row of commit.proposals) state.proposals.set(row.id, row);
-    for (const { id, mime, base64 } of commit.assets ?? []) state.assets.set(id, {
-      id, mime, revision: commit.revision, ...(retainEvidenceBytes ? { base64 } : {}),
-    });
-    for (const pullRequest of commit.pullRequests ?? []) state.pullRequests.set(planningPullRequestKey(pullRequest.repository, pullRequest.number), pullRequest);
-    for (const notice of commit.notices ?? []) state.notices.set(notice.id, notice);
-    if (commit.duplicateBaselineRevision !== undefined) state.duplicateBaselineRevision = commit.duplicateBaselineRevision;
-    for (const pair of commit.reportedDuplicatePairs ?? []) state.reportedDuplicatePairs.add(pair);
-    state.events.push(...commit.events);
-    if (commit.request && 'receipt' in commit.request) state.receipts.set(commit.request.key, commit.request);
-    state.revision = commit.revision;
-  }
+}
+
+function applyOne(state: ReturnType<typeof draft>, commit: EngineeringPlanningCommit, projectId: string, retainEvidenceBytes: boolean) {
+  if (commit.projectId !== projectId || commit.revision !== state.revision + 1) throw new Error('Planning history is incomplete');
+  for (const row of commit.debts) state.debts.set(row.id, row);
+  for (const row of commit.decisions) state.decisions.set(row.id, row);
+  for (const row of commit.plans) state.plans.set(row.id, row);
+  for (const row of commit.proposals) state.proposals.set(row.id, row);
+  for (const { id, mime, base64 } of commit.assets ?? []) state.assets.set(id, {
+    id, mime, revision: commit.revision, ...(retainEvidenceBytes ? { base64 } : {}),
+  });
+  for (const pullRequest of commit.pullRequests ?? []) state.pullRequests.set(planningPullRequestKey(pullRequest.repository, pullRequest.number), pullRequest);
+  for (const notice of commit.notices ?? []) state.notices.set(notice.id, notice);
+  if (commit.duplicateBaselineRevision !== undefined) state.duplicateBaselineRevision = commit.duplicateBaselineRevision;
+  for (const pair of commit.reportedDuplicatePairs ?? []) state.reportedDuplicatePairs.add(pair);
+  state.events.push(...commit.events);
+  if (commit.request && 'receipt' in commit.request) state.receipts.set(commit.request.key, commit.request);
+  state.revision = commit.revision;
+}
+
+function apply(base: PlanningState, commits: EngineeringPlanningCommit[], projectId: string, retainEvidenceBytes: boolean): PlanningState {
+  if (commits.length === 0) return base;
+  const state = draft(base);
+  for (const commit of commits) applyOne(state, commit, projectId, retainEvidenceBytes);
   return state;
 }
 
@@ -98,7 +105,15 @@ const counts = (): PlanningCounts => ({
 const dayStamp = (date: string) => Date.parse(`${date}T00:00:00Z`);
 const isoDay = (time: number) => new Date(time).toISOString().slice(0, 10);
 
+interface PendingObservation {
+  observation: PlanningGitHubObservation;
+  resolve: () => void;
+  reject: (error: unknown) => void;
+}
+
 export class EngineeringPlanningService {
+  private readonly coldReads = new Map<string, Promise<PlanningState>>();
+  private readonly observations = new Map<string, PendingObservation[]>();
   private readonly latest = new Map<string, PlanningState>();
 
   constructor(private readonly store: EngineeringPlanningStore, private readonly now = () => new Date(), private readonly github?: {
@@ -110,11 +125,52 @@ export class EngineeringPlanningService {
     const base = this.latest.get(projectId) ?? empty();
     if (base.revision === revision) return base;
     if (revision !== undefined) {
-      const commits = await this.store.read(projectId, 0);
-      return apply(empty(), commits.filter(commit => commit.revision <= revision), projectId, !this.store.readAsset);
+      return this.restore(projectId, revision);
     }
-    const commits = await this.store.read(projectId, base.revision);
-    const state = apply(base, commits, projectId, !this.store.readAsset);
+    if (this.latest.has(projectId)) return this.readLatest(projectId, base);
+    const pending = this.coldReads.get(projectId);
+    if (pending) {
+      planningPressure.joined++;
+      await pending;
+      // Late arrivals may have observed a newer revision outside this process.
+      return this.readLatest(projectId, this.latest.get(projectId)!);
+    }
+    const first = this.readLatest(projectId, base);
+    this.coldReads.set(projectId, first);
+    try {
+      return await first;
+    } finally {
+      this.coldReads.delete(projectId);
+    }
+  }
+
+  /** Fold a cold scan into an unpublished state. Never cache an interrupted cursor. */
+  private async restore(projectId: string, through?: number): Promise<PlanningState> {
+    const retainEvidenceBytes = !this.store.readAsset;
+    if (this.store.scanPlanning) {
+      const state = draft(empty());
+      state.pullRequests = await this.store.scanPlanning(projectId, through,
+        commit => applyOne(state, commit, projectId, retainEvidenceBytes));
+      return state;
+    }
+    if (!this.store.forEachRevision) {
+      const commits = await this.store.read(projectId, 0);
+      return apply(empty(), through === undefined ? commits : commits.filter(c => c.revision <= through), projectId, retainEvidenceBytes);
+    }
+    const state = draft(empty());
+    await this.store.forEachRevision(projectId, 0, through, commit => {
+      if (through === undefined || commit.revision <= through) applyOne(state, commit, projectId, retainEvidenceBytes);
+    });
+    return state;
+  }
+
+  private async readLatest(projectId: string, base: PlanningState): Promise<PlanningState> {
+    const cold = !this.latest.has(projectId);
+    if (cold) planningPressure.coldReads++;
+    const state = cold
+      ? await this.restore(projectId)
+      : apply(base, await this.store.read(projectId, base.revision), projectId, !this.store.readAsset);
+    if (cold) planningPressure.coldRevisions += state.revision;
     const cached = this.latest.get(projectId);
     if (cached && cached.revision > state.revision) return cached;
     this.latest.set(projectId, state);
@@ -155,11 +211,84 @@ export class EngineeringPlanningService {
   async recordGithubObservation(projectId: string, observation: PlanningGitHubObservation): Promise<void> {
     const repository = observation.type === 'pull_request' ? observation.pullRequest.repository : observation.repository;
     if (this.github?.repositoryFor(projectId)?.toLowerCase() !== repository.toLowerCase()) return;
+    return new Promise<void>((resolve, reject) => {
+      const existing = this.observations.get(projectId);
+      const queue = existing ?? [];
+      queue.push({ observation, resolve, reject });
+      planningPressure.pending++;
+      planningPressure.peakPending = Math.max(planningPressure.peakPending, planningPressure.pending);
+      if (existing) return;
+      this.observations.set(projectId, queue);
+      queueMicrotask(() => { void this.drainObservations(projectId, queue); });
+    });
+  }
+
+  // Each batch contains only calls that arrived BEFORE its read. Later arrivals
+  // get a fresh delta. Keep per-delivery CAS, acknowledgement and failure isolation.
+  private async drainObservations(projectId: string, queue: PendingObservation[]) {
+    while (queue.length) {
+      const batch = queue.splice(0, 128);
+      planningPressure.batches++;
+      let state: PlanningState | undefined;
+      try {
+        state = await this.load(projectId);
+      } catch (error) {
+        planningPressure.failed += batch.length;
+        planningPressure.pending -= batch.length;
+        for (const item of batch) item.reject(error);
+        continue;
+      }
+      let wroteSinceRead = false;
+      for (const item of batch) {
+        try {
+          const event = item.observation;
+          const repository = event.type === 'pull_request' ? event.pullRequest.repository : event.repository;
+          if (this.github?.repositoryFor(projectId)?.toLowerCase() === repository.toLowerCase()) {
+            if (!state) {
+              state = await this.load(projectId);
+              wroteSinceRead = false;
+            }
+            let changes = applyPullRequestObservation(state.pullRequests, event);
+            if (!changes.length && wroteSinceRead) {
+              // Another writer can advance the head during our await. A no-op
+              // has no CAS to detect this, so confirm it against a fresh delta.
+              state = await this.load(projectId);
+              wroteSinceRead = false;
+              changes = applyPullRequestObservation(state.pullRequests, event);
+            }
+            if (changes.length) {
+              state = await this.publishObservation(projectId, state, event, changes);
+              wroteSinceRead = true;
+            }
+          }
+          item.resolve();
+        } catch (error) {
+          // A failed append may have committed. Reload before touching another observation.
+          state = undefined;
+          planningPressure.failed++;
+          item.reject(error);
+        } finally {
+          planningPressure.pending--;
+        }
+      }
+    }
+    this.observations.delete(projectId);
+  }
+
+  private async publishObservation(projectId: string, state: PlanningState, observation: PlanningGitHubObservation,
+    pullRequests: ReturnType<typeof applyPullRequestObservation>): Promise<PlanningState> {
     for (let attempts = 0; attempts < 10; attempts++) {
-      const state = await this.load(projectId);
-      const pullRequests = applyPullRequestObservation(state.pullRequests, observation);
-      if (!pullRequests.length || await this.publish(state, { projectId, revision: state.revision + 1,
-        pullRequests, debts: [], decisions: [], plans: [], proposals: [], events: [] })) return;
+      if (attempts) {
+        state = await this.load(projectId);
+        pullRequests = applyPullRequestObservation(state.pullRequests, observation);
+        if (!pullRequests.length) return state;
+      }
+      if (await this.publish(state, { projectId, revision: state.revision + 1,
+        pullRequests, debts: [], decisions: [], plans: [], proposals: [], events: [] })) {
+        planningPressure.committed++;
+        return this.latest.get(projectId)!;
+      }
+      planningPressure.conflicts++;
     }
     throw new Error('PR observation could not acquire a project revision');
   }
@@ -279,12 +408,12 @@ export class EngineeringPlanningService {
     throw new Error('文件锚点巡检遇到并发更新，下次巡检将重试');
   }
 
-  async sweepDuplicatePairs(projectId: string, through = this.now()): Promise<void> {
+  async sweepDuplicatePairs(projectId: string, through = this.now(), signal?: AbortSignal): Promise<void> {
     let baseline: PlanningState | undefined;
     let retries = 0;
     while (retries < 10) {
       const state = await this.load(projectId);
-      if (state.debts.size === 0) return;
+      if (signal?.aborted || state.debts.size === 0) return;
       if (state.duplicateBaselineRevision === undefined) {
         if (await this.publish(state, { projectId, revision: state.revision + 1, duplicateBaselineRevision: state.revision,
           debts: [], decisions: [], plans: [], proposals: [], events: [] })) return;
@@ -292,18 +421,19 @@ export class EngineeringPlanningService {
         continue;
       }
       baseline ??= await this.load(projectId, state.duplicateBaselineRevision);
+      const baselineDebts = baseline.debts;
       const at = this.now();
       const until = through.getTime() < at.getTime() ? through.toISOString() : at.toISOString();
       const mutation = new PlanningMutation(state, projectId, planningSweepActor, at.toISOString());
       const live = [...state.debts.values()].filter(debt => debt.updatedAt <= until);
-      for (const [left, right] of checkupDuplicatePairs(live)) {
+      await checkupDuplicatePairs(live, (left, right) => {
         const pair = planningDuplicateKey(left.id, right.id);
-        if (state.reportedDuplicatePairs?.has(pair) || duplicatePresentAtBaseline(baseline.debts.get(left.id), baseline.debts.get(right.id))) continue;
+        if (state.reportedDuplicatePairs?.has(pair) || duplicatePresentAtBaseline(baselineDebts.get(left.id), baselineDebts.get(right.id))) return;
         mutation.recordDuplicatePair(left, right);
         // Keep each atomic revision within the storage document budget.
-        if ((mutation.changes.reportedDuplicatePairs?.length ?? 0) === 100) break;
-      }
-      if (!mutation.changes.events.length) return;
+        if ((mutation.changes.reportedDuplicatePairs?.length ?? 0) === 100) return false;
+      }, signal);
+      if (signal?.aborted || !mutation.changes.events.length) return;
       if (await this.publish(state, { projectId, revision: state.revision + 1, ...mutation.changes })) retries = 0;
       else retries++;
     }
@@ -489,7 +619,7 @@ export class EngineeringPlanningService {
     if (branch && branch !== 'none' && !state.decisions.has(branch)) rejectPlanning(404, 'not_found', '此项目没有这条决策');
     const terms = q ? q.split(/\s+/u) : [];
     const scoped = [...state.debts.values()].filter(debt => matchesBranch(debt.decisionId, branch));
-    const duplicates = duplicateDebtIds(state);
+    const duplicates = await duplicateDebtIds(state);
     const matching = scoped.filter(debt => {
       if (tag && !(debt.tags?.length
         ? debt.tags.some(value => value === tag || (!exactTag && value.startsWith(`${tag}/`))) : tag === '未分类')) return false;

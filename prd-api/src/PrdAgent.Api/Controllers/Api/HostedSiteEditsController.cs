@@ -20,7 +20,7 @@ namespace PrdAgent.Api.Controllers.Api;
 [Route("api/web-pages/{siteId}/edits")]
 [Authorize]
 [AdminController("web-pages", AdminPermissionCatalog.WebPagesRead, WritePermission = AdminPermissionCatalog.WebPagesWrite)]
-public sealed class HostedSiteEditsController : ControllerBase
+public sealed partial class HostedSiteEditsController : ControllerBase
 {
     private static readonly TimeSpan RunTtl = TimeSpan.FromHours(24);
     private readonly IHostedSiteService _sites;
@@ -1037,6 +1037,9 @@ public sealed class HostedSiteEditsController : ControllerBase
         item.SiteId,
         item.Status,
         item.Source,
+        isCurrent = currentContentVersion.HasValue && item.PublishedContentVersion == currentContentVersion,
+        item.CreatedByUserId,
+        item.TextChange,
         item.ParentRevisionId,
         item.RollbackTargetRevisionId,
         item.SourceRunId,
@@ -1051,7 +1054,6 @@ public sealed class HostedSiteEditsController : ControllerBase
         item.RejectedByUserId,
         item.RejectionReason,
         item.Rating,
-        isCurrent = currentContentVersion.HasValue && item.PublishedContentVersion == currentContentVersion,
         sourceInputs = sourceRun == null ? null : ToSourceInputs(sourceRun),
     };
 

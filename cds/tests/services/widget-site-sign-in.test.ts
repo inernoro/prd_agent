@@ -6,7 +6,80 @@ const projectStatusUrl = '/_cds/api/hosted-sso/panel/status';
 const authoritySessionUrl = 'https://cds.example.test/api/hosted-sso/panel/session';
 const loginEntry = 'https://map.example.test/api/v1/auth/cds/start';
 
-function client(fetch: typeof globalThis.fetch) {
+it('only a verified incremental manifest may stand in for a missing uniform commit', () => {
+  const script = buildWidgetScript('owned', 'main');
+  const code = script.slice(script.indexOf('function getPreviewDelivery('), script.indexOf('function showV13Delivery('));
+  const delivery = vm.runInNewContext('(' + code.trim() + ')');
+  const commitSha = 'a'.repeat(40);
+  const run = { commitSha, status: 'running', servingVersionVerified: true };
+  const facts = { githubCommitSha: commitSha, previewDeployment: run };
+  expect(delivery(facts, null, 'running')).toMatchObject({ phase: 'deployed', servingVersion: commitSha });
+  expect(delivery(facts, 'b'.repeat(40), 'running').phase).toBe('confirming');
+  const reused = { ...facts, previewDeployment: { ...run, verifiedImageSha: 'b'.repeat(40) } };
+  expect(delivery(reused, 'b'.repeat(40), 'running')).toMatchObject({ phase: 'deployed', servingVersion: commitSha });
+  expect(delivery(reused, 'c'.repeat(40), 'running').phase).toBe('confirming');
+  const retained = { githubCommitSha: commitSha, ciTargetSha: commitSha, ciImageStatus: 'ready',
+    verifiedServingManifest: { commitSha, verifiedImageSha: 'b'.repeat(40) } };
+  expect(delivery(retained, 'b'.repeat(40), 'running')).toMatchObject({ phase: 'deployed', servingVersion: commitSha });
+  expect(delivery(retained, 'c'.repeat(40), 'running').phase).toBe('await_deploy');
+  expect(delivery({ ...retained, ciImageStatus: 'failed' }, 'b'.repeat(40), 'running').phase).toBe('build_failed');
+  const next = 'c'.repeat(40);
+  const pushed = { ...retained, githubCommitSha: next, targetCommitSha: next };
+  expect(delivery(pushed, 'b'.repeat(40), 'running')).toMatchObject({ target: next, phase: 'pushed' });
+  expect(delivery({ ...pushed, ciTargetSha: next }, 'b'.repeat(40), 'running'))
+    .toMatchObject({ target: next, phase: 'await_deploy' });
+  expect(delivery({ ...retained, previewDeployment: { commitSha, status: 'starting' } },
+    'b'.repeat(40), 'running').phase).toBe('deploying');
+  expect(delivery(facts, null, 'error').phase).toBe('runtime_down');
+  expect(delivery({ ...facts, previewDeployment: { ...run, servingVersionVerified: false } }, null, 'running').phase).toBe('confirming');
+  expect(delivery({ ...facts, githubCommitSha: 'b'.repeat(40) }, null, 'running').phase).toBe('pushed');
+});
+
+it('V13 用已核实的部署版本确认完成，同时保留镜像来源', () => {
+  const script = buildWidgetScript('owned', 'main');
+  const commitSha = 'a'.repeat(40), runningSha = 'b'.repeat(40);
+  const manifest = { commitSha, verifiedImageSha: runningSha };
+  const update = vi.fn();
+  const render = vm.runInNewContext([
+    script.slice(script.indexOf('function shortSha('), script.indexOf('function syncLabelText(')),
+    script.slice(script.indexOf('function getPreviewDelivery('), script.indexOf('function showV13Delivery(')),
+    script.slice(script.indexOf('function renderV13('), script.indexOf('    syncAccountPanel();', script.indexOf('function renderV13('))) + '}',
+    "(facts, sha) => renderV13(getPreviewDelivery(facts, sha, 'running'), facts, sha)",
+  ].join('\n'), {
+    projectId: 'demo', BRANCH_NAME: 'main', deliveryFacts: {}, branchConnectionState: 'connected',
+    v13Panel: { update }, v13Payload: '', v13LastPush: commitSha, v13DeployNotice: '', v13PushNotice: '',
+    v13Log: '', siteSignInEnabled: false, loginEntry: () => null, syncV13Log: vi.fn(),
+    v13PhaseTiming: () => ({}), showV13Delivery: (candidate: unknown) => candidate,
+  });
+  const facts = { githubCommitSha: commitSha, ciTargetSha: commitSha, ciImageStatus: 'ready' };
+  const panel = script.indexOf('function mountCdsPanel(');
+  const start = script.indexOf('function update(next) {', panel);
+  const updateTitle = vm.runInNewContext(`
+    let loaded, s, label;
+    const root = { dataset: {}, toggleAttribute() {}, style: { setProperty() {} } };
+    ${script.slice(script.indexOf('const STAGE =', panel), script.indexOf('const RING =', panel))}
+    const $ = () => ({}), set = () => {};
+    ${script.slice(start, script.indexOf("set('.cds-sub'", start))}
+      return label;
+    }
+    update
+  `);
+  render(facts, runningSha);
+  expect(updateTitle(update.mock.lastCall?.[0])).toBe('部署中');
+  for (const proof of [{ verifiedServingManifest: manifest },
+    { previewDeployment: { ...manifest, status: 'running', servingVersionVerified: true } }]) {
+    render({ ...facts, ...proof }, runningSha);
+    expect(updateTitle(update.mock.lastCall?.[0])).toBe('部署完成');
+    expect(update.mock.lastCall?.[0]).toMatchObject({ stage: 'deployed', running: { sha: 'aaaaaaa' },
+      target: { sha: 'aaaaaaa', msg: expect.stringContaining('bbbbbbb') } });
+    render({ ...facts, ...proof }, 'c'.repeat(40));
+    expect(update.mock.lastCall?.[0].running.sha).toBe('ccccccc');
+  }
+  render(facts, commitSha);
+  expect(updateTitle(update.mock.lastCall?.[0])).toBe('新版本已上线');
+});
+
+function client(fetch: typeof globalThis.fetch, path?: string, pageUrl = loginEntry) {
   vi.useFakeTimers();
   const script = buildWidgetScript('owned', 'main');
   const start = script.indexOf('async function readSiteSignInStatus(');
@@ -17,6 +90,9 @@ function client(fetch: typeof globalThis.fetch) {
   let entry = loginEntry;
   const state = {
     API: '/_cds/api', authEntry: () => entry, root: { isConnected: true },
+    location: new URL(pageUrl), CustomEvent,
+    document: { querySelector: () => ({ href: entry, hasAttribute: () => path !== undefined, getAttribute: () => path }),
+      dispatchEvent: vi.fn() },
     siteLoginEntry: '', siteSignInCheck: 0, siteSignInPending: false, siteSignInRefresh: false, siteSignInEnabled: false,
     URL, siteAccountAction: '', siteAccountLogin: '', accountTip: '',
     fetch, setTimeout, AbortSignal, render: vi.fn(),
@@ -29,6 +105,78 @@ function client(fetch: typeof globalThis.fetch) {
 afterEach(() => {
   vi.clearAllTimers();
   vi.useRealTimers();
+});
+
+it('跳转被取消或浏览器拒绝时允许手动重试，不会自动重复登录', async () => {
+  vi.useFakeTimers();
+  const script = buildWidgetScript('owned', 'main');
+  const navigation = script.slice(script.indexOf('function syncLoginNavigation('), script.indexOf('  var dragState='));
+  const assign = vi.fn();
+  const button = { disabled: false, lastChild: { nodeValue: '' }, setAttribute: vi.fn(), removeAttribute: vi.fn() };
+  const feedback = { dataset: { result: '' }, textContent: '', replaceChildren() { this.textContent = ''; } };
+  const signIn = vm.runInNewContext(navigation + 'signInToPreview', {
+    root: { isConnected: true }, authEntry: () => loginEntry, siteLoginEntry: loginEntry, siteSignInEnabled: true,
+    branchConnectionState: 'connected', branchStreamInterrupted: false,
+    siteAccountAction: '', loginNavigation: null, feedbackTimer: null, location: { assign }, window: new EventTarget(),
+    v13Root: { querySelector: (selector: string) => selector.includes('.cds-login') ? button :
+      selector === '.cds-feedback' || selector.startsWith('[data-result') ? feedback : null },
+    setTimeout, clearTimeout, setInterval, clearInterval, URL, performance,
+  });
+  const pending = signIn();
+  signIn(true);
+  await vi.advanceTimersByTimeAsync(14999);
+  expect(assign).toHaveBeenCalledOnce();
+  expect(button.disabled).toBe(true);
+  await vi.advanceTimersByTimeAsync(1);
+  await pending;
+  expect(button.disabled).toBe(false);
+  expect(feedback.textContent).toContain('重试');
+  expect(assign).toHaveBeenCalledOnce();
+  assign.mockImplementationOnce(() => { throw new Error('navigation blocked'); });
+  await signIn(true);
+  expect(assign).toHaveBeenLastCalledWith(loginEntry + '?useCurrentAccount=true&chooseProjectAccount=true');
+  expect(button.disabled).toBe(false);
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(feedback.textContent).toBe('');
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it.each(['unbound', 'denied'])('a legacy app does not offer the same rejected login again (%s)', async result => {
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(Response.json({ enabled: true, sessionCheckUrl: authoritySessionUrl }))
+    .mockResolvedValueOnce(Response.json({ ready: true }));
+  const { state } = client(fetch, undefined, 'https://map.example.test/login?cdsSso=' + result);
+  state.location.search = '';
+  await state.checkSiteSignIn();
+  expect(state.siteSignInEnabled).toBe(false);
+  expect(state.siteAccountAction).toBe('');
+  expect(fetch).toHaveBeenCalledTimes(2);
+});
+
+it.each(['linked', 'unbound', 'denied', 'invalid'])('checks the current preview before enabling login (%s)', async result => {
+  const ticket = 'a'.repeat(43);
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(Response.json({ enabled: true, sessionCheckUrl: authoritySessionUrl }))
+    .mockResolvedValueOnce(Response.json({ ready: true, ticket }))
+    .mockResolvedValueOnce(Response.json({ state: result }));
+  const { state } = client(fetch, '/api/v1/auth/cds/binding/status');
+  await state.checkSiteSignIn();
+  expect(fetch.mock.calls[1]?.[0]).toBe(authoritySessionUrl + '?bindingCheck=1');
+  expect(fetch.mock.calls[2]?.[0]).toBe('https://map.example.test/api/v1/auth/cds/binding/status');
+  expect(fetch.mock.calls[2]?.[1]).toMatchObject({ credentials: 'omit', method: 'POST', redirect: 'error', body: JSON.stringify({ ticket }) });
+  expect(state.siteSignInEnabled).toBe(result === 'linked');
+  expect(state.siteAccountAction).toBe(result === 'invalid' ? 'retry' : '');
+  expect(state.document.dispatchEvent.mock.calls[0][0].detail).toBe(result === 'invalid' ? 'retry' : result);
+});
+
+it.each(['//other.example/path', 'https://other.example/path', '/path?next=1'])('never sends a lookup to %s', async path => {
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(Response.json({ enabled: true, sessionCheckUrl: authoritySessionUrl }))
+    .mockResolvedValueOnce(Response.json({ ready: true, ticket: 'A'.repeat(43) }));
+  const { state } = client(fetch, path);
+  await state.checkSiteSignIn();
+  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(state.siteSignInEnabled).toBe(false);
 });
 
 it('recovers both checks on the first page and does not duplicate an in-flight check', async () => {

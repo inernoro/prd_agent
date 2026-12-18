@@ -1,3 +1,4 @@
+import { createWebhookBranchCleanup } from '../services/webhook-branch-cleanup.js';
 import { SelfUpdateDeferredError } from '../services/webhook-maintenance-retry.js';
 /**
  * GitHub webhook receiver + GitHub App integration endpoints.
@@ -216,6 +217,12 @@ export function createGithubWebhookRouter(deps: GitHubWebhookRouterDeps): Router
     serverEventLogStore,
     runPushRules,
   } = deps;
+
+  const dispatchCleanup = createWebhookBranchCleanup(
+    stateService, serverEventLogStore,
+    id => defaultLocalhostStop(config, stateService, id),
+    (id, revision) => defaultLocalhostBranchDelete(config, stateService, id, revision),
+  );
 
   const dispatcher = new GitHubWebhookDispatcher({
     stateService,
@@ -721,45 +728,6 @@ export function createGithubWebhookRouter(deps: GitHubWebhookRouterDeps): Router
      * 报错——dispatcher 把请求算出来了，路由把它丢了。分发器单测只断言载荷，
      * 断不到这一层，所以配套的用例钉在路由上。
      */
-    const runStopDispatch = (r: WebhookDispatchResult): void => {
-      if (!r.stopRequest) return;
-      const stopReq = r.stopRequest;
-      const stopBranch = stateService.getBranch(stopReq.branchId);
-      serverEventLogStore?.record({
-        category: 'container',
-        severity: 'warn',
-        source: 'github-webhook',
-        action: 'github.webhook.stop-dispatch.requested',
-        message: `webhook requested stop for ${stopReq.branchId}`,
-        projectId: stopBranch?.projectId,
-        branchId: stopReq.branchId,
-        details: {
-          webhookEvent: eventName,
-          deliveryId,
-          dispatchAction: r.action,
-          dispatchReason: r.message,
-        },
-      });
-      void defaultLocalhostStop(config, stateService, stopReq.branchId).catch((err) => {
-        serverEventLogStore?.record({
-          category: 'container',
-          severity: 'error',
-          source: 'github-webhook',
-          action: 'github.webhook.stop-dispatch.failed',
-          message: `webhook stop dispatch failed for ${stopReq.branchId}`,
-          projectId: stopBranch?.projectId,
-          branchId: stopReq.branchId,
-          error: { message: (err as Error).message },
-          details: { webhookEvent: eventName, deliveryId },
-        });
-        // eslint-disable-next-line no-console
-        console.warn(
-          `[webhook] stop dispatch failed for branch=${stopReq.branchId}:`,
-          (err as Error).message,
-        );
-      });
-    };
-
     // PR closed → 写一条分支墓碑（previewSlug 为键），让过期分支预览页能区分
     // "已合并到主分支"（引导切主分支）与"已放弃"（跳 PR/commit）。先于 stop/delete
     // 落库即可：墓碑独立于 branch entry，分支随后被删也不受影响。
@@ -795,58 +763,14 @@ export function createGithubWebhookRouter(deps: GitHubWebhookRouterDeps): Router
       }
     };
 
-    // 2026-05-07 用户反馈"分支已删除但 CDS 端没清理":handleDelete 现在
-    // 同时返 stopRequest + branchDeleteRequest。stopRequest 已在上面 fire-and-
-    // forget 跑;这里再 schedule 一次 DELETE /api/branches/:id 彻底清 entry +
-    // worktree。延迟 3s 给 stop 一点时间先把容器干净停掉,再删 entry,避免
-    // 野容器残留(虽然 DELETE 路由内部也会 stop,但顺序排好更可控)。
-    const runBranchDelete = (r: WebhookDispatchResult): void => {
-      if (!r.branchDeleteRequest) return;
-      const delReq = r.branchDeleteRequest;
-      const deleteBranch = stateService.getBranch(delReq.branchId);
-      serverEventLogStore?.record({
-        category: 'container',
-        severity: 'warn',
-        source: 'github-webhook',
-        action: 'github.webhook.branch-delete.scheduled',
-        message: `webhook scheduled branch delete cleanup for ${delReq.branchId}`,
-        projectId: deleteBranch?.projectId,
-        branchId: delReq.branchId,
-        details: {
-          webhookEvent: eventName,
-          deliveryId,
-          delayMs: 3000,
-          dispatchAction: r.action,
-          dispatchReason: r.message,
-        },
-      });
-      setTimeout(() => {
-        void defaultLocalhostBranchDelete(config, stateService, delReq.branchId).catch((err) => {
-          serverEventLogStore?.record({
-            category: 'container',
-            severity: 'error',
-            source: 'github-webhook',
-            action: 'github.webhook.branch-delete.failed',
-            message: `webhook branch delete cleanup failed for ${delReq.branchId}`,
-            projectId: deleteBranch?.projectId,
-            branchId: delReq.branchId,
-            error: { message: (err as Error).message },
-            details: { webhookEvent: eventName, deliveryId },
-          });
-          // eslint-disable-next-line no-console
-          console.warn(
-            `[webhook] branch delete cleanup failed for branch=${delReq.branchId}:`,
-            (err as Error).message,
-          );
-        });
-      }, 3_000);
-    };
-
     // 主结果与 fanout 同等对待——少了这一步，第二个项目就是「收得到事件、没人替它清理」。
     for (const r of [result, ...(result.fanout || [])]) {
-      runStopDispatch(r);
       runTombstone(r);
-      runBranchDelete(r);
+      if (r.stopRequest) {
+        dispatchCleanup(r.stopRequest.branchId, {
+          webhookEvent: eventName, deliveryId, dispatchAction: r.action, dispatchReason: r.message,
+        }, r.branchDeleteRequest?.branchId === r.stopRequest.branchId);
+      }
     }
 
     // Slash commands — run the command + post a reply comment on the PR.
@@ -1449,16 +1373,10 @@ export function defaultLocalhostDeploy(config: CdsConfig, stateService: StateSer
 }
 
 /**
- * POST /api/branches/:id/stop to tear down a branch's preview containers.
- * Called when a PR gets closed (merged or not) so we don't leave stale
- * preview containers eating RAM after the PR is gone.
- */
-/**
  * DELETE /api/branches/:id —— 2026-05-07 GitHub branch 被远端删除时调,
- * 彻底清掉 CDS state.branches[id] + worktree。在 defaultLocalhostStop
- * 之后约 3s 触发(给容器停干净的时间)。
+ * 收到停止完成回执、复核分支身份后才发出，保留删除流直到实际终态。
  */
-async function defaultLocalhostBranchDelete(config: CdsConfig, stateService: StateService, branchId: string): Promise<void> {
+async function defaultLocalhostBranchDelete(config: CdsConfig, stateService: StateService, branchId: string, revision: string): Promise<void> {
   const url = `http://127.0.0.1:${config.masterPort}/api/branches/${encodeURIComponent(branchId)}`;
   const res = await fetch(url, {
     method: 'DELETE',
@@ -1466,6 +1384,7 @@ async function defaultLocalhostBranchDelete(config: CdsConfig, stateService: Sta
       'Content-Type': 'application/json',
       'X-CDS-Internal': '1',
       'X-CDS-Trigger': 'webhook',
+      'X-CDS-Cleanup-Revision': revision,
       ...sourceHeadersForBranch(stateService, branchId),
     },
   });
@@ -1473,7 +1392,18 @@ async function defaultLocalhostBranchDelete(config: CdsConfig, stateService: Sta
   if (!res.ok && res.status !== 404) {
     throw new Error(`DELETE /api/branches/${branchId} -> ${await responseErrorSummary(res)}`);
   }
-  drainResponseBody(res);
+  if (res.status === 404) { drainResponseBody(res); return; }
+  // DELETE 的结果在 SSE 终态，HTTP 200 仅表示已接收请求。
+  const body = (await res.text()).replace(/\r\n/g, '\n');
+  // 只接受完整帧。连接在半个 complete 中断时不可当作已完成。
+  const terminal = body.split(/\n\n+/).slice(0, -1).filter(frame => /^event: *(error|complete) *$/m.test(frame));
+  if (terminal.some(frame => /^event: *error *$/m.test(frame))) {
+    throw new Error('分支删除返回错误事件，请查看删除操作日志');
+  }
+  const payload = terminal[0]?.match(/^data: *(.*)$/m)?.[1];
+  if (!payload || typeof JSON.parse(payload)?.message !== 'string') {
+    throw new Error('分支删除缺少有效终态，请核对分支状态');
+  }
 }
 
 async function defaultLocalhostStop(config: CdsConfig, stateService: StateService, branchId: string): Promise<void> {
@@ -1491,7 +1421,11 @@ async function defaultLocalhostStop(config: CdsConfig, stateService: StateServic
   if (!res.ok) {
     throw new Error(`POST /api/branches/${branchId}/stop -> ${await responseErrorSummary(res)}`);
   }
-  drainResponseBody(res);
+  // 停服接口在状态落盘后发送 JSON。空响应、HTML 和仅返回已受理的响应都不能触发删除。
+  const receipt = await res.json().catch(() => null) as { message?: unknown; error?: unknown } | null;
+  if (res.status !== 200 || receipt?.error || typeof receipt?.message !== 'string') {
+    throw new Error('分支停止缺少完成回执，请检查服务状态');
+  }
 }
 
 /**

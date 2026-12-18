@@ -6,7 +6,7 @@ import type { AcceptanceCase } from '../../src/acceptance-types.js';
 import { AcceptanceError, AcceptanceTaskService } from '../../src/services/acceptance-tasks.js';
 import { designProgramAnswer } from '../../src/services/design-question-evidence.js';
 import { StateService } from '../../src/services/state.js';
-import { designQuestionCases, designQuestionWays, lockedDesignQuestions } from '../../src/shared/design-questions.js';
+import { designActiveQuestionWays, designQuestionCases, designQuestionPlanEnabled, designQuestionWays, lockedDesignQuestions } from '../../src/shared/design-questions.js';
 import type { DesignEntry, DesignRun, DesignVersion } from '../../src/shared/design-workspace.js';
 
 const projectId = 'v37-task-fixture';
@@ -260,5 +260,82 @@ describe('V37 结构化设计验收任务', () => {
 
     await expect(service.submit(taskId, item.caseId, leaseToken, payload, answerer)).rejects.toBeInstanceOf(AcceptanceError);
     expect(service.getTask(taskId).summary).toMatchObject({ pass: 0, fail: 0, notRun: 1, gate: 'fail' });
+  });
+
+  it('带程序取证与验收计划的稿件无需额外申明 ways/highlights/demo，默认开启七种验收方式检查项与全画面冒烟', () => {
+    const version = {
+      version: 1,
+      title: '默认七种验收方式检查项示例',
+      acceptanceMode: 'objective',
+      demoData: { files: ['src/fixtures.ts', 'src/data-design.ts'], sha256: 'c'.repeat(64) },
+      goals: [{ id: 'G-01', goal: '两个画面均可独立到达并验收', doneWhen: 'A-01 与 A-02 均通过', items: ['A-01', 'A-02'] }],
+      screens: [
+        { id: 'library', name: '混排主页', route: '#/design', viewport: 'desktop', themes: ['light', 'dark'], impl: '/design' },
+        { id: 'modal-export', name: '导出弹窗独立画面', route: '#/design?panel=export', viewport: 'desktop', themes: ['light'], impl: '/design?panel=export' },
+      ],
+      acceptance: [
+        { id: 'A-01', rule: '打开导出弹窗显示四层格式', expected: '检查：四层导出格式完整可见。', how: 'measure', interaction: true,
+          screenId: 'modal-export', slots: ['desktop-light'], priority: 'high', dimension: 'correctness' },
+        { id: 'A-02', rule: '混排主页分区层级清晰', expected: '审阅者无需二次展开即可分辨画板与设计稿。', how: 'human',
+          screenId: 'library', slots: ['desktop-light'], priority: 'normal', dimension: 'experience' },
+      ],
+      handoffPlan: {
+        cases: [{
+          id: 'open-export-flow', title: '直达导出弹窗并核对格式', screenId: 'modal-export', ruleIds: ['A-01'], theme: 'light',
+          steps: [{ action: 'click', selector: '[data-tab="json"]' }, { action: 'expect', selector: '[data-export-ready]', check: 'visible' }],
+        }],
+      },
+      risks: [
+        { dimension: 'correctness', risk: '导出格式缺失', ruleIds: ['A-01'] },
+        { dimension: 'experience', risk: '混排区分不清', ruleIds: ['A-02'] },
+      ],
+      acceptancePlan: {
+        mece: { applicable: true },
+        compare: { applicable: true },
+        visual: { applicable: true },
+        regress: { applicable: true },
+        flow: { applicable: true },
+        human: { applicable: true },
+        smoke: { applicable: true },
+        debt: { applicable: false, reason: '本稿全部规则具备明确判定手段' },
+      },
+    } as unknown as DesignVersion;
+    const entry: DesignEntry = {
+      id: designId, projectId, versions: [version], comments: [], runs: [],
+      knownIssues: [{ id: 'K-01', problem: '导出弹窗曾遮挡底栏', sources: [{ kind: 'defect', ref: 'DEF-1', count: 1 }],
+        how: '打开导出弹窗', check: '弹窗完整落在视口内', screenIds: ['modal-export'], at: '2026-12-15T00:00:00Z', by: asker }],
+    };
+
+    expect(version.ways).toBeUndefined();
+    expect(version.highlights).toBeUndefined();
+    expect(version.demo).toBeUndefined();
+    expect(designQuestionPlanEnabled(version)).toBe(true);
+
+    const activeIds = designActiveQuestionWays(entry, version).map(way => way.id);
+    expect(activeIds).toEqual(['smoke', 'compare', 'regress', 'human', 'flow', 'visual', 'mece']);
+
+    const cases = designQuestionCases(entry, version, asker);
+    expect(cases.filter(item => item.wayId === 'smoke').map(item => item.caseId)).toEqual([
+      'smoke/library',
+      'smoke/modal-export',
+    ]);
+    expect(cases.some(item => item.caseId === 'flow/open-export-flow')).toBe(true);
+    expect(cases.some(item => item.wayId === 'visual' && item.screenId === 'modal-export')).toBe(true);
+    expect(cases.some(item => item.wayId === 'mece')).toBe(true);
+    expect(cases.some(item => item.caseId === 'regress/K-01')).toBe(true);
+    expect(cases.some(item => item.caseId === 'human/A-02/desktop-light')).toBe(true);
+
+    const optedOutByPlan = {
+      ...version,
+      acceptancePlan: {
+        ...version.acceptancePlan,
+        flow: { applicable: true, enabled: false, reason: '本轮暂停流程重放' },
+        regress: { applicable: false, reason: '本轮已独立归档旧问题，豁免历史回归' },
+      },
+      waysOff: [{ id: 'visual', reason: '本轮仅核对对照图与冒烟' }],
+    };
+    expect(designActiveQuestionWays(entry, optedOutByPlan).map(way => way.id)).toEqual([
+      'smoke', 'compare', 'human', 'mece',
+    ]);
   });
 });

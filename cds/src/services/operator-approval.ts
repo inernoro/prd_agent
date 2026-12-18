@@ -15,22 +15,24 @@
 //   1. AI POST /operator/request {opId, args} → 检查 session 自动通过 → 直接 run
 //                                              → 否则创建 pending,返 202 + requestId
 //                                                  并 bus.publish 'operator.request.created'
-//   2. 任意页面订阅 cds-events 的 operator.request.* → 全局 Modal 显示
+//   2. 系统所有者在页面订阅 operator.request.*，断线后从 inbox 补读
 //   3. 用户点「允许本次」→ POST /operator/requests/:id/approve {scope:'once'}
 //      用户点「允许 session」→ POST /operator/requests/:id/approve {scope:'session'}
 //      用户点「拒绝」→ POST /operator/requests/:id/reject
 //   4. backend 执行 op,bus.publish 'operator.request.completed'/'failed'
-//   5. AI 通过 GET /operator/requests/:id 轮询或订阅 cds-events 拿结果
+//   5. Agent 通过 GET /operator/requests/:id 或 GET /operator/mine 回读脱敏结果
 
 import crypto from 'node:crypto';
+import { RESTORE_LOGS, prepareLogRestore, forgetLogRestore, ReleaseLogWriteUnconfirmed } from './release-log-repair.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { cdsEventsBus } from './cds-events-bus.js';
-import { operatorOpRegistry, type OperatorOpContext } from './operator-console.js';
+import { HostStatsIncomplete, operatorOpRegistry, type OperatorOpContext } from './operator-console.js';
 import type { IShellExecutor } from '../types.js';
 import type { StateService } from './state.js';
 import type { ServerEventLogSink } from './server-event-log-store.js';
-import { createHash } from 'node:crypto';
+import { DatabaseApprovalError, interruptedMessage, messages, operatorReceipt, type ExecutionReason, type PreflightReason } from './operator-receipt.js';
+export { DatabaseApprovalError } from './operator-receipt.js';
 
 /**
  * 把 args 对象哈希成稳定字符串,用于 session key 第三段。
@@ -45,16 +47,27 @@ function argsHashFor(args: Record<string, unknown> | undefined): string {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
     return Object.fromEntries(Object.keys(value).sort().map((key) => [key, value[key]]));
   });
-  return createHash('sha256').update(canonical).digest('hex');
+  return crypto.createHash('sha256').update(canonical).digest('hex');
 }
+
+function onceOnly(req: PendingRequest): boolean {
+  if (req.opId === RESTORE_LOGS) return true;
+  const target = req.args?.databaseTarget as { runtime?: string } | undefined;
+  return req.opId === 'database.sql' && target?.runtime === 'sqlserver';
+}
+
+export class UnsupportedDatabaseApproval extends Error {
+  constructor() { super(messages.database_engine_unsupported); }
+}
+export class OperatorQueueFull extends Error {}
 
 export type RequestStatus =
   | 'pending'        // 等待审批
   | 'approved'       // 已批,在跑
   | 'completed'      // 跑完成功
   | 'failed'         // 跑完失败
-  | 'rejected'       // 用户拒绝
-  | 'expired';       // 超时未审批(默认 5min)
+  | 'rejected'       // 预检未受理或审批者拒绝
+  | 'expired';       // 24 小时未审批
 
 export interface PendingRequest {
   id: string;
@@ -71,6 +84,10 @@ export interface PendingRequest {
   approvedAt?: string;
   approvedScope?: 'once' | 'session';
   rejectedAt?: string;
+  preflightReason?: PreflightReason;
+  executionReason?: ExecutionReason;
+  /** Legacy host samples did not record command success. */
+  hostProbesChecked?: true;
   startedAt?: string;
   finishedAt?: string;
   result?: { summary: string; details?: Record<string, unknown> };
@@ -126,10 +143,8 @@ export class OperatorApprovalService {
   }
 
   /**
-   * AI agent 调用入口。三种返回:
-   *   - { status: 'completed', requestId, result } — session 已批,直接执行完成
-   *   - { status: 'pending', requestId } — 等用户审批,bus 已通知 dashboard
-   *   - { status: 'rejected', requestId, error } — caller 已被禁用 / 校验失败
+   * pending 只证明进入待批队列。SSE 为刷新提示，无投递回执。
+   * 已有精确授权可直接进入 approved，预检未受理用 preflightReason 区分人工拒绝。
    */
   async submitRequest(opts: {
     opId: string;
@@ -142,8 +157,8 @@ export class OperatorApprovalService {
     if (!op) {
       const req: PendingRequest = {
         id: this.genId(),
-        opId: opts.opId,
-        opName: opts.opId,
+        opId: 'unknown',
+        opName: '未注册的运维操作',
         opDanger: 'safe',
         args: opts.args,
         requestedBy: opts.actor,
@@ -151,11 +166,10 @@ export class OperatorApprovalService {
         requestedAt: new Date().toISOString(),
         callerKey: opts.callerKey,
         status: 'rejected',
-        error: `op '${opts.opId}' not found`,
+        error: messages.unknown_operation,
         logs: [],
       };
-      this.persist(req);
-      return req;
+      return this.block(req, 'unknown_operation');
     }
 
     const req: PendingRequest = {
@@ -172,21 +186,26 @@ export class OperatorApprovalService {
       logs: [],
     };
     try {
-      if (op.prepareArgs) req.args = await op.prepareArgs(opts.args);
+      if (op.id === RESTORE_LOGS) {
+        if (!this.stateService) throw new Error('state not initialized');
+        req.args = prepareLogRestore(this.stateService, opts.args);
+      } else if (op.prepareArgs) req.args = await op.prepareArgs(opts.args);
     } catch (error) {
-      req.status = 'rejected';
-      req.error = (error as Error).message;
-      this.persist(req);
-      return req;
+      return this.block(req, error instanceof DatabaseApprovalError ? error.code
+        : error instanceof UnsupportedDatabaseApproval ? 'database_engine_unsupported' : 'preflight_failed');
     }
-    this.persist(req);
+    try { this.persist(req); }
+    catch (error) {
+      if (req.opId === RESTORE_LOGS) forgetLogRestore(req.args);
+      throw error;
+    }
 
     // 检查 session 自动通过 — 2026-05-28 session key 加 argsHash,防止
     // "批一条 dmesg 等于授权 7 天任意 root 命令" 的 High 级漏洞。
     const argsHash = argsHashFor(req.args);
     const sessionKey = `${opts.callerKey}::${op.id}::${argsHash}`;
     const session = this.sessions.get(sessionKey);
-    if (session && session.expiresAt > Date.now()) {
+    if (!onceOnly(req) && session && session.expiresAt > Date.now()) {
       req.status = 'approved';
       req.approvedBy = session.approvedBy;
       req.approvedAt = new Date().toISOString();
@@ -198,7 +217,7 @@ export class OperatorApprovalService {
       return req;
     }
 
-    publishOperatorEvent('operator.request.created', { request: req });
+    publishOperatorEvent('operator.request.created', { requestId: req.id, request: req });
     this.logEvent('operator.request.created', req, `AI 请求执行 op ${op.id}`);
     // 设 expire 计时器
     setTimeout(() => this.maybeExpire(req.id), REQUEST_TTL_MS + 500).unref?.();
@@ -210,13 +229,13 @@ export class OperatorApprovalService {
     scope: 'once' | 'session';
     approver: string;
   }): PendingRequest | null {
-    const req = this.requests.get(opts.requestId);
+    const req = this.get(opts.requestId);
     if (!req || req.status !== 'pending') return null;
     req.status = 'approved';
     req.approvedBy = opts.approver;
     req.approvedAt = new Date().toISOString();
-    req.approvedScope = opts.scope;
-    if (opts.scope === 'session') {
+    req.approvedScope = onceOnly(req) ? 'once' : opts.scope;
+    if (req.approvedScope === 'session') {
       // 2026-05-28:session 绑定到具体 args(High 级修复)。
       // 用户授权"7 天"= 只对**这条**(caller, op, args) 组合免重复确认,
       // 不再是"对这个 op 任何 args 都免确认"。
@@ -232,15 +251,16 @@ export class OperatorApprovalService {
       });
     }
     this.persist(req);
-    this.logEvent('operator.request.approved', req, `${opts.approver} 已允许(${opts.scope})`);
+    this.logEvent('operator.request.approved', req, `${opts.approver} 已允许(${req.approvedScope})`);
     publishOperatorEvent('operator.request.approved', { request: req });
     void this.executeRequest(req);
     return req;
   }
 
   reject(opts: { requestId: string; approver: string }): PendingRequest | null {
-    const req = this.requests.get(opts.requestId);
+    const req = this.get(opts.requestId);
     if (!req || req.status !== 'pending') return null;
+    if (req.opId === RESTORE_LOGS) forgetLogRestore(req.args);
     req.status = 'rejected';
     req.rejectedAt = new Date().toISOString();
     req.approvedBy = opts.approver;
@@ -251,13 +271,43 @@ export class OperatorApprovalService {
   }
 
   get(requestId: string): PendingRequest | null {
-    return this.requests.get(requestId) ?? null;
+    const req = this.requests.get(requestId);
+    // The event loop may lag past the timer deadline. Never approve a stale request.
+    if (req?.status === 'pending' && Date.parse(req.requestedAt) + REQUEST_TTL_MS <= Date.now()) this.maybeExpire(requestId);
+    return req ?? null;
+  }
+
+  listReceipts(callerKey: string, limit: number) {
+    if (!callerKey) return [];
+    return [...this.requests.values()].reverse()
+      .filter(req => req.callerKey === callerKey)
+      .map(req => operatorReceipt(this.get(req.id)!))
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      .slice(0, limit);
   }
 
   listPending(): PendingRequest[] {
     return [...this.requests.values()]
       .filter((r) => r.status === 'pending')
       .sort((a, b) => b.requestedAt.localeCompare(a.requestedAt));
+  }
+
+  // Owner-only inbox. Never copy SQL, command lines, output or driver errors into an alert.
+  listAlerts() {
+    const since = Date.now() - REQUEST_TTL_MS;
+    return [...this.requests.values()].flatMap(req => {
+      const { status, code, message, updatedAt: eventAt } = operatorReceipt(req);
+      // Keep the five existing inbox labels, with a specific safe explanation for each code.
+      const reason = status === 'not_accepted'
+        ? (code === 'database_engine_unsupported' || code === 'unknown_operation' ? code : 'preflight_failed')
+        : status === 'expired' ? 'expired'
+        : status === 'failed' || status === 'unknown' ? 'execution_failed' : null;
+      if (!reason || !(Date.parse(eventAt) >= since)) return [];
+      const projectId = (req.opId === 'database.sql' || req.opId === 'database.mongo') ? req.args?.projectId : undefined;
+      const projectName = typeof projectId === 'string' ? this.stateService?.getProject?.(projectId)?.name : undefined;
+      return [{ id: req.id, requestedAt: req.requestedAt, eventAt, projectName, reason,
+        opName: operatorOpRegistry.get(req.opId)?.name ?? '未注册的运维操作', message }];
+    }).sort((a, b) => b.eventAt.localeCompare(a.eventAt)).slice(0, 20);
   }
 
   listRecent(limit = 20): PendingRequest[] {
@@ -336,8 +386,14 @@ export class OperatorApprovalService {
           summary: `shell 命令完成 (exit=${r.exitCode})`,
           details: { exitCode: r.exitCode, stdout: r.stdout, stderr: r.stderr },
         };
+        if (r.exitCode !== 0) {
+          req.result = result;
+          req.executionReason = 'shell_exit_nonzero';
+          throw new Error(messages.shell_exit_nonzero);
+        }
       } else {
         result = await op.run(ctx, req.args);
+        if (req.opId === 'host.stats') req.hostProbesChecked = true;
       }
       req.status = 'completed';
       req.result = result;
@@ -347,7 +403,15 @@ export class OperatorApprovalService {
       publishOperatorEvent('operator.request.completed', { request: req });
     } catch (err) {
       req.status = 'failed';
-      req.error = (err as Error).message || String(err);
+      if (err instanceof HostStatsIncomplete && req.opId === 'host.stats') {
+        req.hostProbesChecked = true;
+        req.executionReason = 'host_stats_incomplete';
+        req.result = { summary: err.message, details: err.samples };
+      }
+      if (err instanceof ReleaseLogWriteUnconfirmed) req.executionReason = 'execution_unknown';
+      else if (req.opId === RESTORE_LOGS) req.executionReason = 'release_log_snapshot_changed';
+      if (err instanceof DatabaseApprovalError) req.executionReason = err.code;
+      req.error = req.executionReason ? messages[req.executionReason] : messages.execution_failed;
       req.finishedAt = new Date().toISOString();
       this.persist(req);
       this.logEvent('operator.request.failed', req, req.error);
@@ -355,23 +419,41 @@ export class OperatorApprovalService {
     }
   }
 
+  private block(req: PendingRequest, reason: PreflightReason): PendingRequest {
+    req.status = 'rejected';
+    req.rejectedAt = new Date().toISOString();
+    req.preflightReason = reason;
+    req.error ||= messages[reason];
+    // There is no executable request to approve. Persist only the verified project association.
+    req.args = (req.opId === 'database.sql' || req.opId === 'database.mongo') && typeof req.args?.projectId === 'string'
+      ? { projectId: req.args.projectId } : undefined;
+    this.persist(req);
+    publishOperatorEvent('operator.request.rejected', { requestId: req.id, reason });
+    this.logEvent('operator.request.rejected', req, messages[reason]);
+    return req;
+  }
+
   private persist(req: PendingRequest): void {
-    this.requests.set(req.id, req);
-    // 简单 LRU 清理:超过上限就删最老
-    if (this.requests.size > REQUEST_HISTORY_MAX) {
+    // 已受理请求优先。预检拒绝和其他终态均不能挤掉正在待批或执行的记录。
+    if (!this.requests.has(req.id) && this.requests.size >= REQUEST_HISTORY_MAX) {
       const oldest = [...this.requests.values()]
+        .filter(item => item.status !== 'pending' && item.status !== 'approved')
         .sort((a, b) => a.requestedAt.localeCompare(b.requestedAt))[0];
-      if (oldest) this.requests.delete(oldest.id);
+      if (!oldest) throw new OperatorQueueFull();
+      this.requests.delete(oldest.id);
     }
+    this.requests.set(req.id, req);
     this.persistAll();
   }
 
   private maybeExpire(requestId: string): void {
     const req = this.requests.get(requestId);
     if (req && req.status === 'pending') {
+      if (req.opId === RESTORE_LOGS) forgetLogRestore(req.args);
       req.status = 'expired';
+      req.finishedAt = new Date().toISOString();
       this.persist(req);
-      this.logEvent('operator.request.expired', req, '5 分钟未审批,自动过期');
+      this.logEvent('operator.request.expired', req, messages.expired);
       publishOperatorEvent('operator.request.rejected', { request: req });
     }
   }
@@ -381,6 +463,9 @@ export class OperatorApprovalService {
   }
 
   private restore(): void {
+    for (const previous of this.requests.values()) {
+      if (previous.opId === RESTORE_LOGS) forgetLogRestore(previous.args);
+    }
     this.requests.clear();
     this.sessions.clear();
     if (!this.storagePath || !fs.existsSync(this.storagePath)) return;
@@ -391,13 +476,21 @@ export class OperatorApprovalService {
         if (!req || typeof req.id !== 'string' || typeof req.requestedAt !== 'string') continue;
         if (req.status === 'approved') {
           req.status = 'failed';
-          req.error = '服务重启后执行状态未知，请重新发起该操作';
+          req.executionReason = 'execution_unknown';
+          req.error = interruptedMessage;
+          req.finishedAt = new Date(now).toISOString();
+        }
+        if (req.status === 'pending' && req.opId === RESTORE_LOGS) {
+          // No import bytes are written to the inbox. Never approve a stale digest after restart.
+          req.error = messages.release_log_source_expired;
+          req.status = 'expired';
           req.finishedAt = new Date(now).toISOString();
         }
         if (req.status === 'pending') {
           const expiresAt = new Date(req.requestedAt).getTime() + REQUEST_TTL_MS;
           if (!Number.isFinite(expiresAt) || expiresAt <= now) {
             req.status = 'expired';
+            if (Number.isFinite(expiresAt)) req.finishedAt = new Date(expiresAt).toISOString();
           } else {
             setTimeout(() => this.maybeExpire(req.id), expiresAt - now + 500).unref?.();
           }
@@ -453,7 +546,9 @@ export class OperatorApprovalService {
       source: 'operator-approval',
       action,
       message,
-      details: { requestId: req.id, opId: req.opId, actor: req.requestedBy, status: req.status },
+      details: { requestId: req.id, opId: req.preflightReason === 'unknown_operation' ? 'unknown' : req.opId,
+        actor: req.requestedBy, status: req.status, preflightReason: req.preflightReason,
+        ...(req.opId === RESTORE_LOGS && req.args ? { importDigest: argsHashFor(req.args) } : {}) },
     });
   }
 }

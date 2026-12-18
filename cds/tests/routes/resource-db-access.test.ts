@@ -8,11 +8,14 @@ import os from 'node:os';
 import { DatabasePassService } from '../../src/services/database-pass.js';
 import { createBranchRouter } from '../../src/routes/branches.js';
 import { createOperatorConsoleRouter } from '../../src/routes/operator-console.js';
+import { cdsEventsBus } from '../../src/services/cds-events-bus.js';
 import { StateService } from '../../src/services/state.js';
 import { WorktreeService } from '../../src/services/worktree.js';
 import { ContainerService } from '../../src/services/container.js';
 import { executeSqlConsole } from '../../src/services/sql-console-executor.js';
 import { SqlConsoleExecutionError, type SqlConsoleResult } from '../../src/services/sql-console-results.js';
+import { operatorApprovalService } from '../../src/services/operator-approval.js';
+import { computeCdsInstanceId } from '../../src/services/orphan-container-reaper.js';
 import { MockShellExecutor } from '../../src/services/shell-executor.js';
 import type { BranchEntry, CdsConfig } from '../../src/types.js';
 
@@ -909,6 +912,218 @@ describe('resource database access', () => {
     expect(harness.sqlExecutor).toHaveBeenCalledTimes(1);
   });
 
+  describe('SQL Server 建库审批', () => {
+    const endpoint = '/api/cds-system/operator/request';
+    const owner = { 'x-test-cookie-auth': '1' };
+    const project = { 'x-test-project-key': '1' };
+    const badProject = { 'x-test-project-key': 'other' };
+    const submit = (sql = 'CREATE DATABASE [Preview_2026];', extra = {}, caller = project) =>
+      request(server!, 'POST', endpoint, { opId: 'database.sql', args: {
+        projectId: 'prd-agent', branchId: 'main-branch', resourceId: 'infra:sales', sql, ...extra,
+      } }, caller);
+
+    async function start(preset = false) {
+      const h = makeHarness();
+      tmpDir = h.tmpDir;
+      h.stateService.addInfraService({
+        id: 'sales', projectId: 'prd-agent', name: 'shared', dockerImage: 'mcr.microsoft.com/mssql/server:2022-latest',
+        ...(preset && { basePresetId: 'sqlserver' }),
+        containerPort: 1433, hostPort: 23143, containerName: 'fixture', status: 'running',
+        env: preset ? { MSSQL_SA_PASSWORD: 'private-secret' } : { SA_PASSWORD: 'private-secret' },
+        volumes: [], createdAt: '2026-12-10T00:00:00.000Z',
+      });
+      const container = {
+        id: 'a'.repeat(64), name: '/fixture', image: 'sha256:' + 'c'.repeat(64), running: true, network: 'cds-proj-prd-agent',
+        managed: 'true', type: 'infra', instance: computeCdsInstanceId(h.config.repoRoot), project: 'prd-agent', service: 'sales',
+      };
+      const probe = vi.fn(() => ({ exitCode: 0, stdout: 'CDS_CLIENT_READY\n', stderr: '' }));
+      const create = vi.fn((_stdin: string) => ({ exitCode: 0, stdout: 'CDS_DATABASE_ONLINE\n', stderr: '' }));
+      h.shell.addResponsePattern(/^docker container inspect .* 'fixture'$/, () =>
+        ({ exitCode: 0, stdout: JSON.stringify(container), stderr: '' }));
+      h.shell.addResponsePattern(/^docker image inspect .* sha256:c{64}$/, () => ({
+        exitCode: 0, stdout: JSON.stringify(preset
+          ? [null, ['mcr.microsoft.com/mssql/server@sha256:' + 'd'.repeat(64)]]
+          : [['mcr.microsoft.com/mssql/server:2022-latest'], []]), stderr: '',
+      }));
+      h.shell.addResponsePattern(/^docker exec -i [a-f0-9]{64} \/bin\/sh -s$/, (_, opts) =>
+        opts?.stdin?.includes('CDS_CLIENT_READY') ? probe() : create(opts?.stdin || ''));
+      const attach = () => createOperatorConsoleRouter({ stateService: h.stateService, shell: h.shell, repoRoot: h.tmpDir });
+      h.app.use('/api', attach());
+      await new Promise<void>(resolve => { server = h.app.listen(0, '127.0.0.1', resolve); });
+      const stored = () => fs.readFileSync(path.join(path.dirname(h.stateService.getCacheBase()), 'operator-approvals.json'), 'utf8');
+      const restore = () => {
+        operatorApprovalService.init({ shell: h.shell, stateService: h.stateService, repoRoot: h.tmpDir });
+        attach();
+      };
+      return { ...h, container, probe, create, stored, restore };
+    }
+
+    async function approve(id: string, scope = 'once') {
+      const url = endpoint + 's/' + id;
+      expect((await request(server!, 'POST', url + '/approve', { scope }, owner)).status).toBe(200);
+      for (let i = 0; i < 50; i++) {
+        const { body } = await request(server!, 'GET', url, undefined, project);
+        if (['completed', 'failed'].includes(body.request.status)) return body;
+        await new Promise(resolve => setTimeout(resolve, 5));
+      }
+      throw new Error('未收到终态回执');
+    }
+
+    it.each([true, false])('专属项目建库仅批准一次，跨重启恢复绑定并确认上线，预设=%s', async preset => {
+      const h = await start(preset);
+      const sql = preset ? 'CREATE DATABASE [Preview_2026];' : '  create database Preview_2026\n';
+      const { status, body } = await submit(sql);
+      expect(status).toBe(202);
+      expect(body.receipt).toMatchObject({ status: 'pending', nextAction: 'poll' });
+      expect(body.request.args.databaseTarget).toMatchObject({ action: 'createDatabase', runtime: 'sqlserver',
+        database: 'Preview_2026', containerId: h.container.id, projectId: 'prd-agent', serviceId: 'sales' });
+      expect(body.request.args).not.toHaveProperty('sql');
+      expect(h.probe).toHaveBeenCalledTimes(1);
+      expect(h.create).not.toHaveBeenCalled();
+      const id = body.request.id;
+      h.restore();
+      expect((await request(server!, 'GET', endpoint + 's/' + id, undefined, badProject)).status).toBe(403);
+      expect((await request(server!, 'POST', endpoint + 's/' + id + '/approve', { scope: 'once' }, project)).status).toBe(403);
+      const done = await approve(id, 'session');
+      expect(done.receipt).toMatchObject({ status: 'completed', nextAction: 'done' });
+      expect(done.request).toMatchObject({ approvedScope: 'once', result: { details: {
+        action: 'createDatabase', database: 'Preview_2026', online: true,
+      } } });
+      expect((await request(server!, 'POST', endpoint + 's/' + id + '/approve', { scope: 'once' }, owner)).status).toBe(404);
+      expect((await submit(sql)).status).toBe(202);
+      expect(h.create).toHaveBeenCalledTimes(1);
+      const input = h.create.mock.calls[0][0];
+      expect(input).toContain('-S tcp:127.0.0.1,1433 -d master');
+      expect(input).toContain('CREATE DATABASE [Preview_2026];\nGO\n');
+      expect(input).toContain("name = N'Preview_2026' AND state = 0");
+      expect(input).toContain('/opt/mssql-tools18/bin/sqlcmd');
+      expect(input).toContain('/opt/mssql-tools/bin/sqlcmd');
+      expect(h.shell.commands.filter(c => c.startsWith('docker exec'))).toEqual(Array(3).fill(`docker exec -i ${h.container.id} /bin/sh -s`));
+      expect(h.shell.commands.join(' ')).not.toMatch(/Preview_2026|Config\.Env|sqlcmd/i);
+      expect(JSON.stringify(h.shell.stdins)).not.toContain('private-secret');
+      expect(JSON.stringify([body, done, h.stored()])).not.toMatch(/CREATE DATABASE|private-secret|docker exec|sqlcmd/i);
+      expect(h.sqlExecutor).not.toHaveBeenCalled();
+    });
+
+    it('预检未通过时，所有者可补读脱敏提示，未授权者不能触发或读取提示', async () => {
+      const h = await start();
+      const inbox = endpoint + 's?view=inbox';
+      h.probe.mockReturnValue({ exitCode: 21, stdout: '', stderr: 'private-driver-message' });
+      const events: unknown[] = [];
+      const unsubscribe = cdsEventsBus.subscribe(e => { if (e.type.startsWith('operator.')) events.push(e); });
+      try {
+        expect((await submit(undefined, {}, badProject)).status).toBe(403);
+        expect(events).toEqual([]);
+        expect(h.shell.commands).toEqual([]);
+        const response = await submit('CREATE DATABASE private_sql_canary');
+        expect(response.body).toMatchObject({ ok: false, request: { status: 'rejected', preflightReason: 'sqlserver_client_unavailable' },
+          receipt: { code: 'sqlserver_client_unavailable', status: 'not_accepted' } });
+        const id = response.body.request.id;
+        expect(events).toEqual([expect.objectContaining({
+          type: 'operator.request.rejected', data: { requestId: id, reason: 'sqlserver_client_unavailable' },
+        })]);
+        expect((await request(server!, 'GET', inbox, undefined, project)).status).toBe(403);
+        const snapshot = await request(server!, 'GET', inbox, undefined, owner);
+        expect(snapshot.body).toEqual({ ok: true, pending: [], alerts: [expect.objectContaining({
+          id, projectName: 'prd_agent', reason: 'preflight_failed', message: expect.stringContaining('SQL Server'),
+        })] });
+        expect(JSON.stringify([response.body, events, snapshot.body, h.stored()])).not.toMatch(/private-secret|private_sql_canary|private-driver-message/);
+        expect((await request(server!, 'POST', endpoint + 's/' + id + '/approve', { scope: 'once' }, owner)).status).toBe(404);
+        expect(h.create).not.toHaveBeenCalled();
+      } finally {
+        unsubscribe();
+      }
+    });
+
+    it('拒绝多语句、命令、文件选项、系统库、任意连接参数和伪造的审批快照', async () => {
+      const h = await start();
+      for (const sql of ['CREATE DATABASE foo; DROP DATABASE bar', 'CREATE DATABASE foo\nGO\n:r other.sql',
+        'CREATE DATABASE foo\n!! echo 1', 'CREATE DATABASE [foo] ON PRIMARY', 'CREATE DATABASE master',
+        'CREATE DATABASE [tEmpDb]', 'CREATE DATABASE [a]b]', 'CREATE DATABASE [$(NAME)]', 'CREATE DATABASE bad-name',
+        'CREATE DATABASE ' + 'a'.repeat(129), 'CREATE DATABASE [valid] /*comment*/', 'CREATE LOGIN abc']) {
+        expect((await submit(sql)).body.receipt).toMatchObject({ status: 'not_accepted', code: 'sqlserver_create_only' });
+      }
+      for (const extra of [{ host: 'private-host' }, { port: 1433 }, { databaseTarget: { database: 'forged' } }]) {
+        expect((await submit(undefined, extra)).body.receipt.code).toBe('sqlserver_create_only');
+      }
+      expect(h.shell.commands).toEqual([]);
+      expect(h.stored()).not.toMatch(/private-host|forged|DROP DATABASE|other\.sql/);
+    });
+
+    it.each(['instance', 'project', 'service', 'network', 'image', 'runningImage', 'credentials'])('验证实例归属和配置后才允许探测容器，拒绝 %s 不匹配', async change => {
+      const h = await start(true);
+      if (change === 'image') h.stateService.updateInfraService('sales', { dockerImage: 'other.invalid/mssql/server:2022' });
+      else if (change === 'runningImage') h.shell.addResponsePatternFirst(/^docker image inspect /, () =>
+        ({ exitCode: 0, stdout: '[["other.invalid/mssql/server:2022"],[]]', stderr: '' }));
+      else if (change === 'credentials') h.stateService.updateInfraService('sales', { env: {} });
+      else Object.assign(h.container, { [change]: change === 'network' ? 'host' : 'foreign' });
+      const response = await submit();
+      expect(response.body.receipt.code).toBe(change === 'credentials' ? 'sqlserver_auth_unavailable' : 'sqlserver_target_unavailable');
+      expect(h.probe).not.toHaveBeenCalled();
+      expect(h.create).not.toHaveBeenCalled();
+    });
+
+    it.each(['container', 'password', 'port', 'runtime', 'service'])('批准前 %s 变化时停止，并向发起方返回目标变化', async change => {
+      const h = await start();
+      const { body } = await submit();
+      expect(body.request.status).toBe('pending');
+      if (change === 'container') h.container.id = 'b'.repeat(64);
+      if (change === 'password') h.stateService.updateInfraService('sales', { env: { SA_PASSWORD: 'private-rotated' } });
+      if (change === 'port') h.stateService.updateInfraService('sales', { hostPort: 29000 });
+      if (change === 'runtime') h.stateService.updateInfraService('sales', { dockerImage: 'postgres:17' });
+      if (change === 'service') h.stateService.updateInfraService('sales', { createdAt: '2026-12-15T01:00:00.000Z' });
+      const done = await approve(body.request.id);
+      expect(done.receipt).toMatchObject({ status: 'failed', code: 'sqlserver_target_changed' });
+      expect(h.create).not.toHaveBeenCalled();
+      expect(h.sqlExecutor).not.toHaveBeenCalled();
+      expect(h.stored()).not.toMatch(/private-rotated|private-secret/);
+    });
+
+    it('等待执行槽期间轮换凭据，派发时重新核对并阻止执行', async () => {
+      const h = await start();
+      const { body } = await submit();
+      h.shell.addResponsePatternFirst(/^docker exec -i /, (_, opts) => {
+        h.stateService.updateInfraService('sales', { env: { SA_PASSWORD: 'private-rotated' } });
+        opts?.beforeStart?.();
+        return h.create(opts?.stdin || '');
+      });
+      const done = await approve(body.request.id);
+      expect(done.receipt.code).toBe('sqlserver_target_changed');
+      expect(h.create).not.toHaveBeenCalled();
+    });
+
+    it('建库已执行但本地审计失败时，避免将异常当成可重试的建库失败', async () => {
+      const h = await start();
+      const { body } = await submit();
+      vi.spyOn(h.stateService, 'recordDestructiveOp').mockImplementation(() => { throw new Error('private-storage-message'); });
+      const done = await approve(body.request.id);
+      expect(done.receipt).toMatchObject({ status: 'unknown', code: 'sqlserver_execution_failed', retryable: false });
+      expect(h.create).toHaveBeenCalledTimes(1);
+      expect(JSON.stringify([done, h.stored()])).not.toContain('private-storage-message');
+    });
+
+    it.each([
+      ['Msg 1801, Level 16', 'sqlserver_database_exists', 'failed'],
+      ['Login failed for user', 'sqlserver_auth_unavailable', 'failed'],
+      ['timeout', 'sqlserver_execution_failed', 'unknown'],
+      ['no marker', 'sqlserver_execution_failed', 'unknown'],
+    ])('建库执行 %s 仅返回业务回执，不泄露驱动结果，不自动重放', async (failure, code, status) => {
+      const h = await start();
+      h.create.mockImplementation(() => {
+        if (failure === 'timeout') throw new Error('private-driver-message');
+        return { exitCode: failure === 'no marker' ? 0 : 1, stdout: '', stderr: failure + ' private-driver-message' };
+      });
+      const { body } = await submit();
+      const done = await approve(body.request.id);
+      expect(done.request).toMatchObject({ status: 'failed', executionReason: code });
+      expect(done.receipt).toMatchObject({ status, code, retryable: false });
+      const mine = await request(server!, 'GET', '/api/cds-system/operator/mine', undefined, project);
+      expect(mine.body.receipts[0]).toMatchObject({ id: body.request.id, status, code });
+      expect(JSON.stringify([mine.body, done, h.stored()])).not.toMatch(/private-driver-message|private-secret|CREATE DATABASE|docker exec/i);
+      expect(h.create).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it.each(['mysql', 'mongodb'].flatMap(runtime => ['database', 'port', 'password', 'container', 'runtime', 'service'].map(change => ({ runtime, change }))))(
     'rejects stale $runtime approval after $change changes, without executing', async ({ runtime, change }) => {
       const h = makeHarness(); tmpDir = h.tmpDir;
@@ -1294,6 +1509,102 @@ describe('resource database access', () => {
     expect(mysqlInitCommand).not.toContain("'shared_app'");
     expect(postgresInitCommand).toContain("-d 'branch_pg'");
     expect(postgresInitCommand).not.toContain("-d 'shared_pg'");
+  });
+
+
+  it.each([false, true])('克隆任务先落盘，终态保存环境与审计，不复制全站，失败=%s', async fail => {
+    const { stateService, app, tmpDir: root } = makeHarness();
+    tmpDir = root;
+    stateService.addInfraService({
+      id: 'mongo-copy', projectId: 'prd-agent', name: 'mongo', dockerImage: 'mongo:7',
+      containerPort: 27017, hostPort: 27017, containerName: 'cds-mongo-copy', status: 'running',
+      dbName: 'example', env: {}, volumes: [],
+    });
+    await new Promise<void>(resolve => { server = app.listen(0, '127.0.0.1', resolve); });
+    const save = vi.spyOn(stateService, 'save');
+    const flush = vi.spyOn(stateService, 'flush');
+    const response = await request(server!, 'POST', '/api/branches/main-branch/resources/infra%3Amongo-copy/clone-tasks',
+      { mode: 'connect-existing', connectionString: fail ? '' : 'mongodb://example.invalid:27017/fixture' },
+      { 'x-test-cookie-auth': '1' });
+    expect(response.status).toBe(fail ? 500 : 201);
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(save.mock.invocationCallOrder[0]).toBeLessThan(flush.mock.invocationCallOrder[0]);
+    expect(flush.mock.invocationCallOrder[0]).toBeLessThan(save.mock.invocationCallOrder[1]);
+    await stateService.flush();
+    const restored = new StateService(path.join(root, 'state.json'), root);
+    restored.load();
+    expect(restored.getResourceCloneTask(response.body.task.id)?.status).toBe(fail ? 'failed' : 'completed');
+    expect(restored.getActivityLogs('prd-agent').filter(e => e.type === 'resource-db-clone').map(e => e.result))
+      .toEqual([fail ? 'failed' : 'success']);
+    if (!fail) expect(Object.values(restored.getCustomEnvScope('main-branch'))).toContain('mongodb://example.invalid:27017/fixture');
+    expect(save.mock.calls[0][0]).toEqual([{ kind: 'global' }]);
+    expect(save.mock.calls[1][0]).toEqual(expect.arrayContaining([{ kind: 'global' }, { kind: 'activityLogs' }]));
+  });
+
+  it('临时服务和覆盖配置按分支保存，环境审计跟随所属项目', async () => {
+    const { stateService, app, tmpDir: root } = makeHarness();
+    tmpDir = root;
+    const save = vi.spyOn(stateService, 'save');
+    stateService.setBranchExtraProfiles('main-branch', [{
+      id: 'api-extra', name: 'example', dockerImage: 'example:1', containerPort: 8080,
+    } as import('../../src/types.js').BuildProfile]);
+    await new Promise<void>(resolve => { server = app.listen(0, '127.0.0.1', resolve); });
+    const url = '/api/branches/main-branch/profile-overrides/api-extra';
+    for (const method of ['PUT', 'DELETE']) {
+      const response = await request(server!, method, url, method === 'PUT' ? { env: { EXAMPLE_FLAG: 'abc' } } : undefined,
+        { 'x-test-cookie-auth': '1' });
+      expect(response.status).toBe(200);
+      await stateService.flush();
+      const restored = new StateService(path.join(root, 'state.json'), root);
+      restored.load();
+      expect(restored.getBranch('main-branch')?.extraProfiles?.[0].id).toBe('api-extra');
+      expect(restored.getBranchProfileOverride('main-branch', 'api-extra')?.env?.EXAMPLE_FLAG)
+        .toBe(method === 'PUT' ? 'abc' : undefined);
+      expect(restored.getEnvChangeLog('prd-agent', true).some(log => log.op === (method === 'PUT' ? 'bulk-replace' : 'delete')
+        && log.keys.includes('EXAMPLE_FLAG'))).toBe(true);
+    }
+    const branch = { kind: 'branches', id: 'main-branch' };
+    const project = { kind: 'projects', id: 'prd-agent' };
+    expect(save.mock.calls.map(args => args[0])).toEqual([[branch], [branch, project], [branch, project]]);
+  });
+
+  it.each([
+    ['mongo/command', false], ['mongo/command', true],
+    ['mongo/query', false], ['mongo/query', true],
+    ['query', false], ['query', true], ['redis/key', false],
+  ] as const)('只读审计仅保存活动日志并在重载后可见 %s，失败=%s', async (route, fail) => {
+    const { stateService, shell, sqlExecutor, app, tmpDir: root } = makeHarness();
+    tmpDir = root;
+    const sql = route === 'query';
+    const redis = route === 'redis/key';
+    const port = sql ? 3306 : redis ? 6379 : 27017;
+    const name = sql ? 'mysql' : redis ? 'redis' : 'mongo';
+    stateService.addInfraService({
+      id: name + '-read', projectId: 'prd-agent', name, dockerImage: name + ':latest',
+      containerPort: port, hostPort: port, containerName: 'cds-' + name + '-read',
+      status: 'running', dbName: 'orders', env: { MYSQL_DATABASE: 'orders' }, volumes: [],
+    });
+    shell.addResponsePattern(/.*/, () => fail
+      ? { stdout: '', stderr: 'fixture failure', exitCode: 1 }
+      : { stdout: redis ? 'string' : '[]', stderr: '', exitCode: 0 });
+    if (sql && fail) sqlExecutor.mockRejectedValueOnce(new Error('fixture failure'));
+    await new Promise<void>(resolve => { server = app.listen(0, '127.0.0.1', resolve); });
+    const save = vi.spyOn(stateService, 'save');
+    const base = '/api/branches/main-branch/resources/infra%3A' + name + '-read/data/';
+    const body = sql ? { sql: 'SELECT 1' } : route === 'mongo/query'
+      ? { database: 'orders', collection: 'items' }
+      : { database: 'orders', command: 'db.getCollection("items").find({}).limit(5);' };
+    const response = await request(server!, redis ? 'GET' : 'POST',
+      base + route + (redis ? '?key=sample' : ''), redis ? undefined : body);
+    expect(response.status).toBe(fail ? 500 : 200);
+    await stateService.flush();
+    const reloaded = new StateService(path.join(root, 'state.json'), root);
+    reloaded.load();
+    const entries = reloaded.getActivityLogs('prd-agent').filter(e => e.type === 'resource-data-query');
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({ branchId: 'main-branch', result: fail ? 'failed' : 'success' });
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(save).toHaveBeenCalledWith([{ kind: 'activityLogs' }]);
   });
 
   it('runs MongoDB workbench find command and rejects write-like commands', async () => {

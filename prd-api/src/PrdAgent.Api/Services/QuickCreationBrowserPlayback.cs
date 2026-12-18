@@ -58,21 +58,46 @@ internal static class QuickCreationBrowserPlayback
         }
     }
 
+    private static string FrameData(JsonElement root)
+    {
+        var fields = new Dictionary<string, JsonElement>();
+        foreach (var field in root.EnumerateObject())
+        {
+            if (field.NameEquals("aac") || field.NameEquals("opus")) continue;
+            fields[field.Name] = field.Value;
+        }
+        return JsonSerializer.Serialize(fields, CompactJsonOptions);
+    }
+
     internal static string RenderSandbox(byte[] bundle, string? cover = null, bool captureOnly = false,
         bool useSelectedCover = false, bool suppressCaptionOverlay = false)
     {
         using var document = JsonDocument.Parse(bundle);
         // JSON is inert inside the HTML script element. Escape each less-than sign to
         // prevent supplied captions from ending the element or inserting markup.
-        var data = JsonSerializer.Serialize(document.RootElement, CompactJsonOptions)
+        // 截图只按时间取画面。MP4 由编码器单独合入 AAC，渲染进程无需加载两套完整音轨。
+        var json = captureOnly ? FrameData(document.RootElement)
+            : JsonSerializer.Serialize(document.RootElement, CompactJsonOptions);
+        var data = json
             .Replace("<", "\\u003c", StringComparison.Ordinal);
+        return PlayerShell(cover, captureOnly, useSelectedCover, suppressCaptionOverlay)
+            .Replace("__MAP_FILM_DATA__", data, StringComparison.Ordinal);
+    }
+
+    internal const string PosterMarker = "data:image/webp;base64,__MAP_FILM_POSTER__";
+    internal static string CaptureShell(string? cover, bool useSelectedCover) => PlayerShell(cover, true, useSelectedCover, false);
+
+    internal static string DirectShell(string? cover, bool selected, bool suppressCaptions)
+        => PlayerShell(cover, false, selected, suppressCaptions);
+
+    private static string PlayerShell(string? cover, bool captureOnly, bool useSelectedCover, bool suppressCaptionOverlay)
+    {
         var coverAttribute = cover?.StartsWith("data:image/webp;base64,", StringComparison.Ordinal) == true
             ? $"src=\"{HtmlEncoder.Default.Encode(cover)}\"" : "hidden";
         return Sandbox.Replace("__MAP_FILM_COVER__", coverAttribute, StringComparison.Ordinal)
             .Replace("__MAP_CAPTURE_ONLY__", captureOnly ? "true" : "false", StringComparison.Ordinal)
             .Replace("__MAP_USE_SELECTED_COVER__", useSelectedCover ? "true" : "false", StringComparison.Ordinal)
-            .Replace("__MAP_SUPPRESS_CAPTION_OVERLAY__", suppressCaptionOverlay ? "true" : "false", StringComparison.Ordinal)
-            .Replace("__MAP_FILM_DATA__", data, StringComparison.Ordinal);
+            .Replace("__MAP_SUPPRESS_CAPTION_OVERLAY__", suppressCaptionOverlay ? "true" : "false", StringComparison.Ordinal);
     }
 
     internal static string RenderScenePreview(byte[] source, string? aspect = null)
@@ -105,45 +130,172 @@ internal static class QuickCreationBrowserPlayback
     private const string HostedPlayerFramePrefix = "<iframe title=\"影片\" sandbox=\"allow-scripts\" srcdoc=\"";
     private const string HostedPlayerDataPrefix = "<script type=\"application/json\" id=\"film\">";
 
-    internal static string RefreshHostedPlayer(string html, string? cover, bool suppressCaptionOverlay = false)
+    // 保存页中的 srcdoc 已经完成 HTML 转义。仅替换外壳，直接引用原来的数据段。
+    // 避免大成片重复做 UTF-16 解码、JSON 解析、双音轨序列化和整页 HTML 编码。
+    internal static ReadOnlyMemory<byte>[] HostedPreviewParts(ReadOnlyMemory<byte> html,
+        string? cover, bool suppressCaptionOverlay, bool useSelectedCover, string? filmAudio = null)
     {
-        // A retained site can carry the old player forever. Replace only the inner
-        // shell of a recognized generated player, preserving the saved film and outer site.
-        var frame = html.IndexOf(HostedPlayerFramePrefix, StringComparison.Ordinal);
-        if (frame < 0) return html;
-        var attributeStart = frame + HostedPlayerFramePrefix.Length;
-        var attributeEnd = html.IndexOf('"', attributeStart);
-        if (attributeEnd < 0) return html;
-        var player = WebUtility.HtmlDecode(html[attributeStart..attributeEnd]);
-        var data = player.IndexOf(HostedPlayerDataPrefix, StringComparison.Ordinal);
-        if (data < 0) return html;
-        var dataStart = data + HostedPlayerDataPrefix.Length;
-        var dataEnd = player.IndexOf("</script>", dataStart, StringComparison.Ordinal);
-        if (dataEnd < 0) return html;
-        try
+        var prefix = Encoding.UTF8.GetBytes(HostedPlayerFramePrefix);
+        var frame = html.Span.IndexOf(prefix);
+        if (frame < 0) return [html];
+        var start = frame + prefix.Length;
+        var end = html.Span[start..].IndexOf((byte)'"');
+        if (end < 0) return [html];
+        var player = html.Slice(start, end);
+        var marker = Encoding.UTF8.GetBytes(HtmlEncoder.Default.Encode(HostedPlayerDataPrefix));
+        var tag = player.Span.IndexOf(marker);
+        if (tag < 0) return [html];
+        var data = player[(tag + marker.Length)..];
+        var length = data.Span.IndexOf("&lt;/script&gt;"u8);
+        if (length <= 0) return [html];
+        data = data[..length];
+        if (!data.Span.StartsWith("{"u8) || !data.Span.EndsWith("}"u8)
+            || data.Span.IndexOf("&quot;version&quot;:1,"u8) < 0 && !data.Span.EndsWith("&quot;version&quot;:1}"u8)
+            || data.Span.Contains((byte)'<') || data.Span.IndexOf("&lt;"u8) >= 0
+            || data.Span.IndexOf("&quot;scenes&quot;:["u8) < 0 || data.Span.IndexOf("&quot;aac&quot;:"u8) < 0
+            || data.Span.IndexOf("&quot;opus&quot;:"u8) < 0) return [html];
+
+        // 模板和数据分开编码。保留原有外层页面与沙箱，正文不参与模板替换。
+        var shell = PlayerShell(cover, false, useSelectedCover, suppressCaptionOverlay);
+        const string slot = "__MAP_FILM_DATA__";
+        var split = shell.IndexOf(slot, StringComparison.Ordinal);
+        var first = Encoding.UTF8.GetBytes(HtmlEncoder.Default.Encode(shell[..split]));
+        var last = Encoding.UTF8.GetBytes(HtmlEncoder.Default.Encode(shell[(split + slot.Length)..]));
+        // 只有播放器主动声明可用编码才裁掉另一条音轨。源文件、下载、导出和旧客户端均保留双轨。
+        // 在转义后的字节上切片，不解析整片或重新分配大型字符串。不认识的旧格式原样保留。
+        if (filmAudio is "aac" or "opus"
+            && TryAudioRange(data.Span, "&quot;aac&quot;:&quot;"u8, out var aac)
+            && TryAudioRange(data.Span, "&quot;opus&quot;:&quot;"u8, out var opus))
         {
-            using var bundle = JsonDocument.Parse(player[dataStart..dataEnd]);
-            var root = bundle.RootElement;
-            if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("version", out var version) || version.ValueKind != JsonValueKind.Number || !version.TryGetInt32(out var number) || number != 1
-                || !root.TryGetProperty("scenes", out var scenes) || scenes.ValueKind != JsonValueKind.Array
-                || !root.TryGetProperty("aac", out var aac) || aac.ValueKind != JsonValueKind.String
-                || !root.TryGetProperty("opus", out var opus) || opus.ValueKind != JsonValueKind.String)
-                return html;
-            var shell = HtmlEncoder.Default.Encode(RenderSandbox(Encoding.UTF8.GetBytes(root.GetRawText()), cover,
-                suppressCaptionOverlay: suppressCaptionOverlay));
-            return string.Concat(html.AsSpan(0, attributeStart), shell.AsSpan(), html.AsSpan(attributeEnd));
+            var omit = filmAudio == "aac" ? opus : aac;
+            // 只对识别出的成片沙箱开放委托。外层只有用户主动点播才传递播放权限和一次播放指令。
+            var inner = Encoding.UTF8.GetBytes(HostedPlayerFramePrefix.Replace(" srcdoc=", " allow=\"autoplay *\" srcdoc=", StringComparison.Ordinal));
+            return [html[..frame], inner, first, data[..omit.Start], data[omit.End..], last, html[(start + end)..]];
         }
-        catch (JsonException) { return html; }
+        return [html[..start], first, data, last, html[(start + end)..]];
+    }
+
+    private static bool TryAudioRange(ReadOnlySpan<byte> data, ReadOnlySpan<byte> key, out Range value)
+    {
+        value = default;
+        var index = data.IndexOf(key);
+        if (index < 1 || data[index - 1] != '{' && data[index - 1] != ',') return false;
+        var start = index + key.Length;
+        var length = data[start..].IndexOf("&quot;"u8);
+        if (length < 1) return false;
+        var end = start + length;
+        var tail = data[(end + "&quot;"u8.Length)..];
+        if (tail.IsEmpty || tail[0] != ',' && tail[0] != '}' || tail.IndexOf(key) >= 0) return false;
+        value = start..end;
+        return true;
+    }
+
+    // 仍返回标准 data.html。整页交给 JSON 序列化器会再申请数倍于音轨的连续缓冲区。
+    internal static async Task WriteResponseAsync(HttpResponse response, HostedSite site,
+        IReadOnlyList<ReadOnlyMemory<byte>> parts, CancellationToken ct)
+    {
+        response.ContentType = "application/json; charset=utf-8";
+        response.Headers.CacheControl = "private, no-store";
+        var output = response.BodyWriter;
+        using (var writer = new Utf8JsonWriter(output))
+        {
+            writer.WriteStartObject();
+            writer.WriteBoolean("success", true);
+            writer.WriteStartObject("data");
+            writer.WriteString("siteId", site.Id);
+            writer.WriteString("title", site.Title);
+            writer.WriteString("contentType", "text/html");
+            writer.WriteString("siteUrl", site.SiteUrl);
+            writer.WritePropertyName("html");
+            writer.Flush();
+        }
+        await output.WriteAsync("\""u8.ToArray(), ct);
+        // 独立 application/json 响应，避免将海量 &amp; 等实体再次扩成 Unicode 转义。
+        var encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping;
+        foreach (var part in parts)
+        {
+            var bytes = part;
+            while (!bytes.IsEmpty)
+            {
+                ct.ThrowIfCancellationRequested();
+                var status = encoder.EncodeUtf8(bytes.Span, output.GetSpan(32 * 1024),
+                    out var consumed, out var written);
+                if (consumed == 0 || status is not (System.Buffers.OperationStatus.Done or System.Buffers.OperationStatus.DestinationTooSmall))
+                    throw new InvalidDataException("成片入口编码异常");
+                output.Advance(written);
+                bytes = bytes[consumed..];
+                var flushed = await output.FlushAsync(ct);
+                if (flushed.IsCanceled || flushed.IsCompleted) return;
+            }
+        }
+        await output.WriteAsync("\"},\"error\":null}"u8.ToArray(), ct);
     }
 
     internal static byte[] BuildHostedHtml(string title, byte[] bundle)
     {
-        var shell = RenderSandbox(bundle);
-        // 发布包只有沙箱外壳入口，避免同源直接访问画面模块入口。
-        var index = "<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
+        // 编码后的 HTML 只保留一份。避免 24 MB 的播放包在字符串替换时生成多个双字节副本。
+        var shell = PlayerShell(null, false, false, false).Split("__MAP_FILM_DATA__", StringSplitOptions.None);
+        var before = Encoding.UTF8.GetBytes("<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
             + $"<title>{HtmlEncoder.Default.Encode(title)}</title><style>html,body,iframe{{margin:0;width:100%;height:100%;border:0;background:#131416}}</style></head>"
-            + $"<body>{HostedPlayerFramePrefix}{HtmlEncoder.Default.Encode(shell)}\" allowfullscreen></iframe></body></html>";
-        return Encoding.UTF8.GetBytes(index);
+            + $"<body>{HostedPlayerFramePrefix}{HtmlEncoder.Default.Encode(shell[0])}");
+        var after = Encoding.UTF8.GetBytes(HtmlEncoder.Default.Encode(shell[1]) + "\" allowfullscreen></iframe></body></html>");
+        return Compose(before, bundle, after, hosted: true);
+    }
+
+    internal static byte[] PlaybackHtml(byte[] bundle, string? cover, bool selected)
+    {
+        var shell = PlayerShell(cover, false, selected, false).Split("__MAP_FILM_DATA__", StringSplitOptions.None);
+        return Compose(Encoding.UTF8.GetBytes(shell[0]), bundle, Encoding.UTF8.GetBytes(shell[1]), hosted: false);
+    }
+
+    private static byte[] Compose(byte[] prefix, byte[] bundle, byte[] suffix, bool hosted)
+    {
+        // 只压缩 JSON 字符串之外的空白，原始 Base64 片段不转成 UTF-16。
+        var data = new byte[bundle.Length];
+        var reader = new Utf8JsonReader(bundle);
+        var length = 0;
+        while (reader.Read())
+        {
+            var start = checked((int)reader.TokenStartIndex);
+            if (reader.TokenType != JsonTokenType.EndArray && reader.TokenType != JsonTokenType.EndObject &&
+                length > 0 && data[length - 1] is not ((byte)'{' or (byte)'[' or (byte)':'))
+                data[length++] = (byte)',';
+            int count = reader.TokenType == JsonTokenType.PropertyName
+                ? checked(reader.ValueSpan.Length + 2) : checked((int)reader.BytesConsumed - start);
+            bundle.AsSpan(start, count).CopyTo(data.AsSpan(length));
+            length += count;
+            if (reader.TokenType == JsonTokenType.PropertyName) data[length++] = (byte)':';
+        }
+        var escaped = new byte[checked(length + data.AsSpan(0, length).Count((byte)'<') * 5)];
+        int pos = 0;
+        foreach (var value in data.AsSpan(0, length))
+        {
+            if (value == '<') { "\\u003c"u8.CopyTo(escaped.AsSpan(pos)); pos += 6; }
+            else escaped[pos++] = value;
+        }
+        var size = hosted ? EncodeHosted(escaped, null, 0) : pos;
+        var html = new byte[checked(prefix.Length + size + suffix.Length)];
+        prefix.CopyTo(html, 0);
+        if (hosted) EncodeHosted(escaped, html, prefix.Length);
+        else escaped.CopyTo(html, prefix.Length);
+        suffix.CopyTo(html, prefix.Length + size);
+        return html;
+    }
+
+    private static int EncodeHosted(ReadOnlySpan<byte> source, byte[]? output, int offset)
+    {
+        Span<byte> scratch = stackalloc byte[4096];
+        var total = 0;
+        while (!source.IsEmpty)
+        {
+            var status = HtmlEncoder.Default.EncodeUtf8(source, output == null ? scratch : output.AsSpan(offset + total),
+                out var consumed, out var written);
+            if (consumed == 0 || status is not (System.Buffers.OperationStatus.Done or System.Buffers.OperationStatus.DestinationTooSmall))
+                throw new InvalidDataException("影片编码异常");
+            source = source[consumed..];
+            total = checked(total + written);
+        }
+        return total;
     }
 
     private const string Sandbox = """
@@ -226,8 +378,10 @@ internal static class QuickCreationBrowserPlayback
         cover.addEventListener('error',()=>{cover.removeAttribute('src');cover.hidden=true;paint();});
         const selectedCoverReady=useSelectedCover&&cover.hasAttribute('src')
           ?cover.decode().then(()=>true,()=>false):Promise.resolve(false);
-        const aac=audio.canPlayType('audio/mp4; codecs="mp4a.40.2"');
-        audio.src=aac?'data:audio/mp4;base64,'+film.aac:'data:audio/webm;base64,'+film.opus;
+        if(!captureOnly){
+          const aac=film.aac&&(!film.opus||audio.canPlayType('audio/mp4; codecs="mp4a.40.2"'));
+          audio.src=aac?'data:audio/mp4;base64,'+film.aac:'data:audio/webm;base64,'+film.opus;
+        }
         const captionSource=film.captionSource ?? (__MAP_SUPPRESS_CAPTION_OVERLAY__ || film.defaultCaptions===false ? 'embedded' : 'overlay');
         const canShowCaptions=captionSource==='overlay' && !!film.captions?.length;
         let showCaptions=canShowCaptions, raf=0, rendering=false, asked=captureOnly, started=false, needsPaint=false, activeScene=-1;
@@ -243,6 +397,8 @@ internal static class QuickCreationBrowserPlayback
         const end=film.scenes.map((s,i)=>i===0?s.durationSec:0);
         for(let i=1;i<end.length;i++)end[i]=end[i-1]+film.scenes[i].durationSec;
         const sceneAt=time=>{const index=end.findIndex(value=>time<value);return index<0?end.length-1:index;};
+        const stillOffset=i=>Math.min(1.5,film.scenes[i].durationSec*0.6);
+        let pausedScene=-1;
         async function getScene(i){
           if(!modules.has(i)){
             const code=Uint8Array.from(atob(film.scenes[i].code),v=>v.charCodeAt(0));
@@ -251,11 +407,12 @@ internal static class QuickCreationBrowserPlayback
           }
           return modules.get(i);
         }
-        async function draw(time,subtitles){
+        async function draw(time,subtitles,stillScene=-1){
           const t=Math.max(0,Math.min(time,duration));const i=sceneAt(t);
           const module=await getScene(i);
           if(activeScene!==i){await module.prepare(canvas);activeScene=i;}
-          const local=t-(i?end[i-1]:0);
+          // 暂停换幕时避开转场白帧。只替换画布预览，配音、字幕、进度和导出仍用原时间。
+          const local=i===stillScene?stillOffset(i):t-(i?end[i-1]:0);
           const anchors=film.scenes[i].timeMap;
           let frameTime=local;
           if(anchors?.length){
@@ -276,7 +433,7 @@ internal static class QuickCreationBrowserPlayback
           rendering=true;
           try{
             if(started||cover.hidden){
-              previewFrame=draw(started?audio.currentTime:film.openingCover?0:Math.min(1.5,end[0]*0.6),started&&showCaptions);
+              previewFrame=draw(started?audio.currentTime:film.openingCover?0:stillOffset(0),started&&showCaptions,pausedScene);
               await previewFrame;
             }
           }catch{status.textContent='这一幕暂时无法显示';audio.pause();}
@@ -315,15 +472,22 @@ internal static class QuickCreationBrowserPlayback
           seek.setAttribute('aria-valuetext',clock(audio.currentTime));
           elapsed.textContent=(audio.ended?durationLabel:clock(audio.currentTime))+' / '+durationLabel;
         }
-        audio.addEventListener('play',()=>{started=true;updateControls();cancelAnimationFrame(raf);paint();});
+        audio.addEventListener('play',()=>{pausedScene=-1;started=true;updateControls();cancelAnimationFrame(raf);paint();});
         audio.addEventListener('pause',()=>{updateControls();cancelAnimationFrame(raf);});
         audio.addEventListener('ended',updateControls);
         audio.addEventListener('timeupdate',updateControls);
         audio.addEventListener('seeked',()=>{updateControls();paint();});
         audio.addEventListener('error',()=>{status.textContent='配音暂时无法播放';});
-        seek.oninput=()=>{audio.currentTime=Number(seek.value);};
-        previous.onclick=()=>{audio.currentTime=end[sceneAt(audio.currentTime)-2]??0;};
-        next.onclick=()=>{audio.currentTime=end[sceneAt(audio.currentTime)];};
+        seek.oninput=()=>{pausedScene=-1;audio.currentTime=Number(seek.value);};
+        // 音频时钟会截去小数微秒。跳到幕内最多 1 毫秒，防止暂停时仍停在前一幕。
+        function seekScene(index){
+          if(index<0||index>=end.length)return;
+          pausedScene=audio.paused&&index>0?index:-1;
+          const start=index===0?0:end[index-1];
+          audio.currentTime=index===0?0:start+Math.min(0.001,(end[index]-start)/2);
+        }
+        previous.onclick=()=>seekScene(sceneAt(audio.currentTime)-1);
+        next.onclick=()=>seekScene(sceneAt(audio.currentTime)+1);
         if(canShowCaptions)toggle.onclick=()=>{showCaptions=!showCaptions;toggle.setAttribute('aria-pressed',String(showCaptions));paint();};
         mute.onclick=()=>{
           audio.muted=!audio.muted;
@@ -334,6 +498,10 @@ internal static class QuickCreationBrowserPlayback
         let frames=Promise.resolve();
         window.addEventListener('message',event=>{
           const req=event.data;
+          if(req?.type==='map-film-play'&&event.source===parent.parent&&parent!==parent.parent){
+            if(!asked&&!started&&audio.paused)void togglePlayback();
+            return;
+          }
           if(event.source!==parent||!req||req.type!=='map-film-frame'||typeof req.id!=='string'||!Number.isFinite(req.time))return;
           const reply=(msg,transfer=[])=>parent.postMessage({id:req.id,...msg},'*',transfer);
           asked=true;audio.pause();cancelAnimationFrame(raf);updateControls();

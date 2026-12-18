@@ -4,6 +4,7 @@ import path from 'node:path';
 import type http from 'node:http';
 import express from 'express';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { HttpSnapshotFetcher } from '../../src/scheduler/dispatcher.js';
 import { StateService } from '../../src/services/state.js';
 import { WorktreeService } from '../../src/services/worktree.js';
 import { ContainerService } from '../../src/services/container.js';
@@ -48,6 +49,86 @@ describe('真实HTTP固定授权与期限', () => {
   function request(route: string, body: unknown = {}, role = 'agent', method = 'POST', headers = {}) {
     return fetch(base + route, { method, headers: { 'Content-Type': 'application/json', 'x-fixture-role': role, ...headers }, body: JSON.stringify(body) });
   }
+
+  it('轻量健康查询和活动回执无需构造所有分支的保护明细',async()=>{
+    const full=scheduler.getSnapshot();
+    scheduler.getSnapshot=()=>{ throw new Error('full snapshot should not be called'); };
+    const health=await fetch(base+'/cds-system/perf-health').then(r=>r.json());
+    expect(health.scheduler).toMatchObject({wired:true,hotCount:full.hot.length,
+      enabled:full.enabled,maxHotBranches:full.config.maxHotBranches,idleTTLSeconds:full.config.idleTTLSeconds});
+    expect(await scheduler.readPreviewActivityStatus()).toEqual(full.previewActivity);
+  });
+
+  it('容量读取阻塞时，两种面板及时返回未知，晚到的旧读数不能盖掉新结果', async () => {
+    let reads = 0;
+    let release!: () => void;
+    const blocked = new Promise<void>(resolve => { release = resolve; });
+    const healthy = { scope: 'host' as const, usedMB: 50, totalMB: 100, limitMB: 85 };
+    const over = { ...healthy, usedMB: 90 };
+    scheduler.setMemoryCapacityProvider(async () => {
+      const index = ++reads;
+      if (index === 1) return healthy;
+      if (index === 2) { await blocked; return healthy; }
+      return over;
+    });
+    // 先留下一个有效值，后续显示不能把这次旧值当成实时容量。
+    expect(await scheduler.refreshMemoryCapacity()).toEqual(healthy);
+    const read = (path: string) => fetch(base + path).then(async r => {
+      expect(r.status).toBe(200);
+      return r.json();
+    });
+    const fallback = setTimeout(release, 1600);
+    try {
+      const started = performance.now();
+      const [health, detail] = await Promise.all([read('/cds-system/perf-health'), read('/scheduler/state?view=display')]);
+      expect(performance.now() - started).toBeLessThan(1200);
+      expect(health.scheduler).toMatchObject({ enabled: true, memoryCapacity: null });
+      expect(health.warnings).toContainEqual(expect.objectContaining({ code: 'scheduler-memory-unavailable' }));
+      expect(detail).toMatchObject({ memoryCapacity: null, capacityUsage: { max: null } });
+      expect((await read('/scheduler/state?view=display')).memoryCapacity).toBeNull();
+      expect(reads).toBe(2);
+      // 在途面板读取不能占用调度读数，也不能把显示用超时传入准入逻辑。
+      expect(await scheduler.refreshMemoryCapacity()).toEqual(over);
+      release();
+      await new Promise<void>(resolve => setImmediate(resolve));
+      expect(scheduler.getSnapshot().memoryCapacity).toEqual(over);
+      const next = await read('/cds-system/perf-health');
+      expect(next.scheduler.memoryCapacity).toEqual(over);
+      expect(next.warnings).toContainEqual(expect.objectContaining({ code: 'scheduler-memory-limit' }));
+      expect(reads).toBe(4);
+    } finally { clearTimeout(fallback); release(); }
+  });
+
+  it('执行器派发默认路径等待真实容量，显示的短超时不能排除候选执行器', async () => {
+    const capacity = { scope: 'host' as const, usedMB: 25, totalMB: 100, limitMB: 85 };
+    scheduler.setMemoryCapacityProvider(async () => {
+      await new Promise(resolve => setTimeout(resolve, 400));
+      return capacity;
+    });
+    const client = new HttpSnapshotFetcher();
+    const [candidate, display] = await Promise.all([
+      client.fetch({ host: '127.0.0.1', port: Number(new URL(base).port) } as Parameters<typeof client.fetch>[0]),
+      fetch(base + '/scheduler/state?view=display').then(r => r.json()),
+    ]);
+    expect(candidate?.memoryCapacity).toEqual(capacity);
+    expect(display.memoryCapacity).toBeNull();
+    expect(scheduler.getSnapshot().memoryCapacity).toEqual(capacity);
+  });
+
+  it('面板实时采样失败后下一次可以恢复', async () => {
+    let count = 0;
+    scheduler.setMemoryCapacityProvider(async () => {
+      count++;
+      if (count === 1) throw new Error('unavailable');
+      return { scope: 'docker', usedMB: 25, totalMB: 100, limitMB: 85 };
+    });
+    const load = () => fetch(base + '/cds-system/perf-health').then(r => r.json());
+    const first = await load();
+    expect(first.scheduler.memoryCapacity).toBeNull();
+    expect(first.warnings).toContainEqual(expect.objectContaining({ code: 'scheduler-memory-unavailable' }));
+    expect((await load()).scheduler.memoryCapacity).toMatchObject({ scope: 'docker', usedMB: 25 });
+    expect(count).toBe(2);
+  });
 
   it('读取实时内存额度，旧数量配置和保存空闲时长不影响动态容量', async () => {
     let usedMB = 24 * 1024;

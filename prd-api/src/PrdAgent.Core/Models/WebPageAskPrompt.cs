@@ -30,12 +30,16 @@ public static class WebPageAskPrompt
         return sb.ToString();
     }
     /// <summary>网页资料与问题一同作为用户输入，避免极简正文被模型误当系统提示。</summary>
-    public static string BuildUserMessage(HostedSite site, WebPageAskEvidence evidence, string question)
-        => new JsonObject
+    public static string BuildUserMessage(HostedSite site, WebPageAskEvidence evidence, string question, string? skill = null)
+    {
+        var input = new JsonObject
         {
             ["pageTitle"] = site.Title,
             ["sources"] = JsonNode.Parse(evidence.ToPromptText()),
             ["question"] = question,
-        }.ToJsonString(new JsonSerializerOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
+        };
+        if (skill != null) input["readingSkill"] = skill;
+        return input.ToJsonString(new JsonSerializerOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
+    }
 
 }

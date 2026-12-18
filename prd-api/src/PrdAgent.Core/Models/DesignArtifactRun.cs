@@ -1,5 +1,9 @@
 namespace PrdAgent.Core.Models;
 
+public sealed record FilmStorageReceipt(
+    string Trace, string Version, DateTime At, string Resource, string Method, int? Status,
+    string? RequestId, string? Code, string? Reason, long? Bytes, string? Type, int ElapsedMs, string Outcome);
+
 /// <summary>Run 创建时的非秘密请求快照；可空项未声明时沿用执行器既有行为。</summary>
 public sealed class DesignArtifactLlmRequestPolicy
 {
@@ -15,6 +19,13 @@ public sealed class DesignArtifactLlmRequestPolicy
     /// <summary>仅显式 omit 省略执行器输出 Token 上限；null 保留既有请求，不与 strict 隐式联动。</summary>
     public string? OutputTokenMode { get; set; }
     public bool RequireDeclaredParameters { get; set; }
+
+    public DesignArtifactLlmRequestPolicy WithModel(string model)
+    {
+        var copy = (DesignArtifactLlmRequestPolicy)MemberwiseClone();
+        copy.Model = model;
+        return copy;
+    }
 }
 
 /// <summary>
@@ -93,10 +104,16 @@ public class DesignArtifactRun : PrdAgent.Core.Interfaces.ITaskAuthorizedRun
     public bool QuickCreationHostedNarrationOverride { get; set; }
     [System.Text.Json.Serialization.JsonIgnore]
     public string? QuickCreationNarrationError { get; set; }
+    // 仅存已发布的不可变播放版本，不保存签名地址。
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? BrowserFilmDeliveryVersion { get; set; }
     public QuickCreationBrowserExport? BrowserFilmExport { get; set; }
     [System.Text.Json.Serialization.JsonIgnore]
     public List<QuickCreationExportAttempt> BrowserFilmExportAttempts { get; set; } = new();
     public QuickCreationCoverAttempt? BrowserFilmCover { get; set; }
+    // 仅保留最近的脱敏存储回执。与用户成片及当前封面状态分离，失败或取消仍可按任务核对。
+    [System.Text.Json.Serialization.JsonIgnore]
+    public List<FilmStorageReceipt> BrowserFilmStorageReceipts { get; set; } = new();
     [System.Text.Json.Serialization.JsonIgnore]
     public List<QuickCreationRunNote> QuickCreationNotes { get; set; } = new();
     [System.Text.Json.Serialization.JsonIgnore]
@@ -325,6 +342,9 @@ public class DesignArtifactRun : PrdAgent.Core.Interfaces.ITaskAuthorizedRun
     /// 都不得写入此字段。
     /// </summary>
     public DateTime? CancelRequestedAt { get; set; }
+
+    public bool IsPausedByOwner() => Status == RunStatuses.Cancelled && CancelRequestedAt.HasValue
+        && !string.IsNullOrEmpty(UserId) && CancelRequestedByUserId == UserId;
 
     /// <summary>提交取消意图的用户；当前仅允许任务所有者取消。</summary>
     public string? CancelRequestedByUserId { get; set; }

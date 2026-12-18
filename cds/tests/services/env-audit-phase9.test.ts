@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import type { Request } from 'express';
-import { appendEnvironmentAudit } from '../../src/services/environment-audit.js';
+import { appendEnvironmentAudit, freezeEnvironmentAudit } from '../../src/services/environment-audit.js';
 import { StateService } from '../../src/services/state.js';
 
 import { flushAllJsonStateStores } from '../../src/infra/state-store/json-backing-store.js';
@@ -113,5 +113,91 @@ describe('Phase 9.5 — StateService env audit log', () => {
     const ts = new Date(log[0].ts).getTime();
     expect(ts).toBeGreaterThanOrEqual(before);
     expect(ts).toBeLessThanOrEqual(Date.now() + 1000);
+  });
+
+  const pendingFact = (eventId: string, branchId?: string) => ({
+    eventId, projectId: 'projA', branchId, ts: '2026-03-01T10:00:00Z', key: 'FIELD',
+    disposition: 'changed' as const, effect: { state: 'pending' as const },
+  });
+  const successful = (id: string, branchId: string, environmentAuditIds: string[], n = 1) => ({
+    id, branchId, projectId: 'projA', status: 'running', environmentAuditIds,
+    finishedAt: new Date(1700000000000 + n).toISOString(),
+  } as import('../../src/types.js').DeploymentRun);
+
+  it('成功部署只保存审计所属项目，重复通知和无关分支不写入', async () => {
+    svc.appendEnvChangeLog('projA', { op: 'set', keys: ['FIELD'], facts: [pendingFact('bound', 'a')] });
+    svc.save();
+    await svc.flush();
+    const save = vi.spyOn(svc, 'save');
+    svc.recordEnvironmentAuditEffect(successful('wrong-branch', 'b', ['bound']));
+    svc.recordEnvironmentAuditEffect({ ...successful('failed', 'a', ['bound']), status: 'failed' });
+    svc.recordEnvironmentAuditEffect(successful('not-frozen', 'a', []));
+    expect(save).not.toHaveBeenCalled();
+    const current = successful('first', 'a', ['bound']);
+    svc.recordEnvironmentAuditEffect(current);
+    svc.recordEnvironmentAuditEffect(successful('again', 'a', ['bound'], 2));
+    await svc.flush();
+    const restored = new StateService(path.join(tmpDir, 'state.json'), tmpDir);
+    restored.load();
+    expect(restored.getEnvChangeLog('projA', true)[0].facts?.[0].effect)
+      .toEqual({ state: 'effective', runId: 'first', at: current.finishedAt });
+    expect(save.mock.calls).toEqual([[[{ kind: 'projects', id: 'projA' }]]]);
+  });
+
+  it('批量补记中每个项目仅扫描一次，按首个匹配成功部署结算，同名事件按分支隔离', () => {
+    const facts = [pendingFact('x', 'a'), pendingFact('x', 'b'), pendingFact('y'), pendingFact('other', 'c')];
+    svc.appendEnvChangeLog('projA', { op: 'set', keys: ['FIELD'], facts });
+    const row = svc.getEnvChangeLog('projA', true)[0];
+    const save = vi.spyOn(svc, 'save');
+    const visited = vi.fn(() => facts);
+    Object.defineProperty(row, 'facts', { get: visited, enumerable: true });
+    const last = successful('second', 'a', ['x', 'y'], 2);
+    const runs = [
+      { ...successful('failed', 'a', ['x']), status: 'failed' as const },
+      { ...successful('no-time', 'a', ['x']), finishedAt: undefined },
+      { ...successful('foreign', 'a', ['x', 'y']), projectId: 'projB' },
+      successful('first', 'b', ['x', 'y', 'other']), last,
+      ...Array.from({ length: 60 }, (_, i) => successful('late-' + i, 'a', ['x', 'y'], 3 + i)),
+    ];
+    svc.recordEnvironmentAuditEffects(runs);
+    expect(visited).toHaveBeenCalledTimes(1);
+    expect(facts.map(f => (f.effect as { runId?: string }).runId)).toEqual(['second', 'first', 'first', undefined]);
+    expect(svc.getProject('projA')!.updatedAt).toBe(last.finishedAt);
+    svc.recordEnvironmentAuditEffects(runs);
+    expect(save.mock.calls).toEqual([[[{ kind: 'projects', id: 'projA' }]]]);
+  });
+
+
+  it('同名冻结事件按项目隔离，归一化的项目编号只写一次', async () => {
+    svc.addProject({ ...svc.getProject('projA')!, id: 'projB', slug: 'proj-b', envChangeLog: [] });
+    for (const projectId of ['projA', 'projB']) {
+      const fact = { ...pendingFact('shared'), projectId };
+      svc.appendEnvChangeLog(projectId, { op: 'set', keys: ['FIELD'], facts: [fact] });
+    }
+    await svc.flush();
+    const save = vi.spyOn(svc, 'save');
+    const runA = successful('A', 'a', ['shared', 'shared']);
+    const runB = { ...successful('B', 'a', ['shared']), projectId: 'proj-b' };
+    svc.recordEnvironmentAuditEffects([runB, runA, { ...runB, projectId: 'projB' }]);
+    expect(save.mock.calls).toEqual([[[{ kind: 'projects', id: 'projB' }, { kind: 'projects', id: 'projA' }]]]);
+    await svc.flush();
+    const restored = new StateService(path.join(tmpDir, 'state.json'), tmpDir);
+    restored.load();
+    for (const id of ['A', 'B']) {
+      expect(restored.getEnvChangeLog('proj' + id, true)[0].facts?.[0].effect)
+        .toMatchObject({ state: 'effective', runId: id });
+    }
+  });
+
+  it('冻结部署只使用已有明确事件，不在旧记录上逐次推断部署或计算标识', () => {
+    svc.appendEnvChangeLog('projA', { op: 'set', keys: ['LEGACY_KEY'] });
+    const earlier = pendingFact('previous');
+    const applied = { ...pendingFact('applied'), effect: { state: 'effective' as const } };
+    svc.appendEnvChangeLog('projA', { op: 'set', keys: ['FIELD'], facts: [earlier, applied] });
+    svc.appendEnvChangeLog('projA', { op: 'set', keys: ['FIELD'], facts: [pendingFact('valid', 'a'), pendingFact('other', 'b')] });
+    const runs = vi.spyOn(svc, 'getDeploymentRuns');
+    expect(freezeEnvironmentAudit(svc, 'projA', 'a')).toEqual(['valid']);
+    expect(runs).not.toHaveBeenCalled();
+    expect(svc.getEnvChangeLog('projA', true)).toHaveLength(3);
   });
 });

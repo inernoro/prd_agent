@@ -97,7 +97,8 @@ try {
   await widget.locator('.cds-open').click();
   await wait('pushed', '已收到新提交');
   for (const [name, expected] of Object.entries({
-    'cds-panel.js': '9be962a6123b84f8240692cb50c1bae0e69b7d79cc99c4d8d77fdda75d3ff8c0',
+    // #2368 用 revision 区分镜像复用与页面内容更新，固定该次合入的原文件。
+    'cds-panel.js': '09a4845145ac956ded702712a06b3b95ea5bb2d2edbd03857a060d899afd10d9',
     'cds-panel.css': '285d4a086f9b496a0a81324c20a217132241033d694eacf78c79c8c7cbef2059',
     'cds-hole.js': cdsHoleShaderHash,
   })) {
@@ -156,13 +157,16 @@ try {
   runs.transition(run.id, 'starting', { phase: 'start', message: '启动服务' });
   runs.transition(run.id, 'verifying', { phase: 'verify', message: '验证服务' });
   runs.transition(run.id, 'running', { phase: 'complete', message: '部署流水线完成' });
-  await wait('confirming', '部署中');
+  await wait('confirming', '部署完成，运行版本待确认');
+  assert.equal(await widget.locator('.cds-status').textContent(), '版本待确认');
   assert.equal(await panel.getByRole('button', { name: '刷新页面，查看新版本' }).count(), 0);
   stateService.getBranch(branchId)!.services.web.deployedImage = image(target);
   publish();
   await wait('deployed', '新版本已上线', target);
   await panel.getByRole('button', { name: '刷新页面，查看新版本' }).waitFor();
   await panel.screenshot({ path: path.join(output, 'v13-new-version.png') });
+  // The preview intentionally starts with no title. Repeated reads must settle.
+  assert.equal(await page.title(), '[cds-panel-v13]');
 
   const liveBranch = stateService.getBranch(branchId)!;
   liveBranch.status = 'restarting';
@@ -195,6 +199,9 @@ try {
   await panel.screenshot({ path: path.join(output, 'v13-code-failure.png') });
 
   const interrupted = await runs.begin({ branchId, projectId, trigger: 'manual', commitSha: next });
+  // The new run starts pending. Observe its receipt before advancing it, even
+  // when logging and screenshot capture outlast the previous three-second hold.
+  await wait('await_deploy', '等待部署', target);
   runs.transition(interrupted.id, 'preparing', { phase: 'prepare', message: '准备部署' });
   await wait('deploying', '部署中', target);
   runs.fail(interrupted.id, { code: 'cds.run.interrupted-by-restart', owner: 'cds', retryable: true, summary: 'CDS 重启中断运行', evidenceRefs: [] });
@@ -207,11 +214,11 @@ try {
   await panel.getByRole('button', { name: '手动恢复部署' }).click();
   const sent = await recoveryRequest;
   assert.equal(sent.method(), 'POST');
-  assert.deepEqual(sent.postDataJSON(), { commitSha: next });
+  assert.deepEqual(sent.postDataJSON(), { commitSha: next, recoveryRunId: interrupted.id });
   console.log('恢复请求绑定原提交，已在本地截停');
 
   const seen = await page.evaluate(() => (window as unknown as {fixtureStages: {stage: string; at: number}[]}).fixtureStages);
-  assert.deepEqual(seen.map(item => item.stage), ['pushed','ci_wait','building','build_failed','await_deploy','deploying','confirming','deployed','restarting','pushed','await_deploy','local_building','compile_failed','deploying','cds_interrupted']);
+  assert.deepEqual(seen.map(item => item.stage), ['pushed','ci_wait','building','build_failed','await_deploy','deploying','confirming','deployed','restarting','pushed','await_deploy','local_building','compile_failed','await_deploy','deploying','cds_interrupted']);
   for (let i = 1; i < seen.length; i++) assert.ok(seen[i].at - seen[i-1].at >= 3000, JSON.stringify(seen));
   assert.deepEqual(errors, []);
   const video = page.video();

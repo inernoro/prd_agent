@@ -23,8 +23,10 @@ public partial class WebPagesController
     {
         Response.Headers.CacheControl = "private, no-store, max-age=0";
         Response.Headers["Referrer-Policy"] = "no-referrer";
-        if (!FederatedConsoleSessionPolicy.IsEligibleBrowserSession(User))
-            return StatusCode(StatusCodes.Status403Forbidden, ApiResponse<object>.Fail("CDS_SHARE_HUMAN_REQUIRED", "请使用有权限的 MAP 真人会话"));
+        if (!FederatedConsoleSessionPolicy.IsIndependentBrowserSession(User))
+            return StatusCode(StatusCodes.Status403Forbidden, FederatedConsoleSessionPolicy.IsCdsLogin(User)
+                ? FederatedConsoleSessionPolicy.IndependentLoginRequired()
+                : ApiResponse<object>.Fail("CDS_SHARE_HUMAN_REQUIRED", "请使用有权限的 MAP 真人会话"));
 
         var userId = GetUserId();
         var grant = CdsDesignShareHandoff.Read(request.Grant, userId, configuration, DateTimeOffset.UtcNow);

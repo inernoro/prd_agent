@@ -1,54 +1,82 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import {
+  Activity,
   AlertOctagon,
   AlertTriangle,
   Archive,
   ArrowLeft,
   ArrowUpDown,
   ArrowUpRight,
+  Bell,
+  BookOpen,
   Bot,
+  Box,
+  Bug,
   Building2,
   Camera,
   Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  CircleAlert,
+  CircleDollarSign,
   Clock,
+  Code2,
   Columns2,
+  Contrast,
   Copy,
+  FileClock,
   FileText,
+  FolderGit2,
+  Gauge,
   GitBranch,
   GitCompare,
+  Github,
   Headphones,
   HelpCircle,
   Home,
   Info,
+  KeyRound,
   Layers,
+  Layers3,
+  LayoutDashboard,
   LayoutGrid,
   List,
   Lock,
   LogOut,
   Maximize2,
+  MessageSquare,
   Minus,
   Moon,
+  MoreHorizontal,
   Package,
+  PanelLeftClose,
   Plus,
   QrCode,
   RefreshCw,
   Rows3,
   Search,
+  SearchCode,
+  Server,
+  Settings,
   ShieldCheck,
   SlidersHorizontal,
+  SquareTerminal,
   Sun,
+  Tags,
+  Target,
   Terminal,
   Trash2,
+  Upload,
   User,
   WifiOff,
   X,
   Zap,
 } from 'lucide-react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { CdsGem } from '@/components/brand/CdsGem';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
+import { apiRequest } from '@/lib/api';
 import { applyThemeMode } from '@/lib/theme';
 import type {
   DesignEntry,
@@ -82,9 +110,10 @@ import {
   type StateSpecimenSpec,
 } from '../../../../src/shared/design-framework-profile';
 import { CDS_LIVE_SHOTS } from '../../../../src/shared/cds-live-shots';
-import { designDate, designStatus, latestDesign, materialNames, statusNames, type DesignCommand } from './design-ui';
+import { designDate, designPath, designStatus, latestDesign, materialNames, statusNames, type DesignCommand } from './design-ui';
 import { describeDesignValue } from './design-structure';
 import { ReadableNotes } from './DesignMarkdown';
+import { COMMERCIAL_COMPONENT_DEFS, CommercialUiCatalog } from './CommercialUiCatalog';
 import './design-framework-v2.css';
 
 /* 00 初衷与范围（首页）+ 01 原则架构 + 02 设计规范 + 03 组件 + 04 通用状态 + 05+ 自定义扩展板 + 采用绑定 + 提议版本 */
@@ -569,64 +598,1799 @@ function SectionExemptionBanner({
 }
 
 /* ============================================================================
- * 1:1 真实源码特征渲染的系统外壳实时快照（双主题根令牌驱动，白天绝无暗黑底）
+ * 按框架提取真实品牌色与纸面标本令牌（彻底消除所有框架串成 CDS 橙色与暗灰底的问题）
+ * ============================================================================ */
+function isMobileFramework(profile: DesignFrameworkProfile): boolean {
+  if (profile.systemKey === 'mobile') return true;
+  if (profile.systemKey === 'cds' || profile.systemKey === 'map' || profile.systemKey === 'llmgw') return false;
+  const env = `${profile.targetEnv ?? ''} ${profile.id}`;
+  return !/1440|桌面|desktop/i.test(env) && /375|mobile|移动|手机|PDA/i.test(env);
+}
+
+function frameworkBrandStyle(profile: DesignFrameworkProfile): CSSProperties {
+  const p0 = profile.palettes.primary[0]?.lightHex || profile.livePreview.accentHex;
+  const p1 = profile.palettes.primary[1]?.lightHex || p0;
+  const p2 = profile.palettes.primary[2]?.lightHex || profile.livePreview.accentHex || p0;
+  const p3 = profile.palettes.primary[3]?.lightHex || profile.palettes.primary[0]?.softLightHex;
+  const n0 = profile.palettes.neutral[0]?.lightHex;
+  const n1 = profile.palettes.neutral[1]?.lightHex;
+  const n2 = profile.palettes.neutral[2]?.lightHex;
+  const n3 = profile.palettes.neutral[3]?.lightHex;
+  const n4 = profile.palettes.neutral[4]?.lightHex;
+  const n5 = profile.palettes.neutral[5]?.lightHex;
+  const n6 = profile.palettes.neutral[6]?.lightHex;
+  const sOk = profile.palettes.semantic[0]?.lightHex;
+  const sWarn = profile.palettes.semantic[1]?.lightHex;
+  const sDanger = profile.palettes.semantic[2]?.lightHex;
+  const onBrand = profile.systemKey === 'cds' ? 'rgb(16, 19, 25)' : 'rgb(255, 255, 255)';
+
+  return {
+    ...(p0 ? { '--fw-brand': p0 } : {}),
+    ...(p1 ? { '--fw-brand-active': p1 } : {}),
+    ...(p3 ? { '--fw-brand-soft': p3 } : {}),
+    ...(p2 ? { '--fw-accent': p2 } : {}),
+    '--fw-on-brand': onBrand,
+    ...(n0 ? { '--fw-stage-bg': n0 } : {}),
+    ...(n1 ? { '--fw-stage-card': n1 } : {}),
+    ...(n2 ? { '--fw-stage-line': n2 } : {}),
+    ...(n3 ? { '--fw-stage-line-strong': n3 } : {}),
+    ...(n4 ? { '--fw-stage-ink': n4 } : {}),
+    ...(n5 ? { '--fw-stage-sub': n5 } : {}),
+    ...(n6 ? { '--fw-stage-muted': n6 } : {}),
+    ...(sOk ? { '--fw-ok': sOk } : {}),
+    ...(sWarn ? { '--fw-warn': sWarn } : {}),
+    ...(sDanger ? { '--fw-danger': sDanger } : {}),
+  } as CSSProperties;
+}
+
+function CdsTechGlyph({ kind }: { kind: string }) {
+  switch (kind) {
+    case 'dotnet':
+      return (
+        <svg viewBox="0 0 24 24" className="fw2-cds-tech-svg" aria-hidden="true">
+          <circle cx="5.2" cy="15.8" r="1.9" fill="rgb(19, 132, 200)" />
+          <path d="M9.4 17.5V7.2h2.2l4.8 6.8V7.2h2.2v10.3h-2.1l-4.9-6.9v6.9H9.4Z" fill="rgb(19, 132, 200)" />
+        </svg>
+      );
+    case 'node':
+      return (
+        <svg viewBox="0 0 24 24" className="fw2-cds-tech-svg" aria-hidden="true">
+          <path d="M12 2.4 20.3 7.2v9.6L12 21.6 3.7 16.8V7.2L12 2.4Z" fill="rgb(83, 158, 67)" />
+          <path d="M9.3 15.2V8.8h1.7l3.7 4.5V8.8h1.6v6.4h-1.6l-3.8-4.6v4.6H9.3Z" fill="rgb(255, 255, 255)" opacity="0.92" />
+        </svg>
+      );
+    case 'mongo':
+      return (
+        <svg viewBox="0 0 24 24" className="fw2-cds-tech-svg" aria-hidden="true">
+          <path d="M12 2.5c3.5 3.6 5.2 7 5.2 10.6 0 3.3-2 5.9-4.7 7.1l-.5 1.8-.5-1.8C8.8 19 6.8 16.4 6.8 13.1 6.8 9.5 8.5 6.1 12 2.5Z" fill="rgb(71, 162, 72)" />
+          <path d="M12 4.4v15.4" stroke="rgb(184, 230, 180)" strokeWidth="1.2" />
+        </svg>
+      );
+    case 'redis':
+      return (
+        <svg viewBox="0 0 24 24" className="fw2-cds-tech-svg" aria-hidden="true">
+          <path d="M12 13.8 3.2 17l8.8 3.5L20.8 17 12 13.8Z" fill="rgb(164, 30, 22)" />
+          <path d="M12 9.4 3.2 12.6 12 16l8.8-3.4L12 9.4Z" fill="rgb(196, 36, 26)" />
+          <path d="M12 4.8 3.2 8l8.8 3.4L20.8 8 12 4.8Z" fill="rgb(220, 56, 44)" />
+        </svg>
+      );
+    case 'python':
+      return (
+        <svg viewBox="0 0 24 24" className="fw2-cds-tech-svg" aria-hidden="true">
+          <path d="M11.8 3c-3.8 0-3.6 1.7-3.6 1.7v2h3.7v.7H6.6S3.8 7.1 3.8 11c0 3.9 2.4 3.8 2.4 3.8h1.5v-2.1s-.1-2.4 2.4-2.4h3.9s2.2 0 2.2-2.1V4.9S16.5 3 11.8 3Z" fill="rgb(55, 118, 171)" />
+          <path d="M12.2 21c3.8 0 3.6-1.7 3.6-1.7v-2h-3.7v-.7h5.3s2.8.3 2.8-3.6c0-3.9-2.4-3.8-2.4-3.8h-1.5v2.1s.1 2.4-2.4 2.4h-3.9s-2.2 0-2.2 2.1v3.3S7.5 21 12.2 21Z" fill="rgb(255, 202, 40)" />
+        </svg>
+      );
+    case 'postgres':
+      return (
+        <svg viewBox="0 0 24 24" className="fw2-cds-tech-svg" aria-hidden="true">
+          <rect x="3.5" y="3.5" width="17" height="17" rx="4.5" fill="rgb(51, 103, 145)" />
+          <path d="M8.5 16.5V7.8h3.7c2 0 3.3 1.1 3.3 2.8 0 1.8-1.3 2.9-3.3 2.9h-1.7v3H8.5Zm2-4.7h1.5c.9 0 1.5-.4 1.5-1.2 0-.7-.6-1.1-1.5-1.1h-1.5v2.3Z" fill="rgb(255, 255, 255)" />
+        </svg>
+      );
+    case 'java':
+      return (
+        <svg viewBox="0 0 24 24" className="fw2-cds-tech-svg" aria-hidden="true">
+          <path d="M13.2 4.2c1.2 1.5-1.5 2.7-1.1 4.2.3 1 1.8 1.5 1.1 2.9-.8-.6-2.3-1.3-2-2.7.2-1.2 2.1-2.2 2-4.4Z" fill="rgb(231, 111, 0)" />
+          <path d="M7.2 13.5h9.2c0 2.3-1.8 3.8-4.6 3.8s-4.6-1.5-4.6-3.8Z" fill="rgb(83, 130, 161)" />
+          <path d="M6 19.1h11.6" stroke="rgb(83, 130, 161)" strokeWidth="1.6" strokeLinecap="round" />
+        </svg>
+      );
+    case 'mysql':
+      return (
+        <svg viewBox="0 0 24 24" className="fw2-cds-tech-svg" aria-hidden="true">
+          <path
+            d="M5.5 17.4c.7-5.3 4.1-10.2 9.8-11.8-1.3 2.6-1.4 5-.2 7.2 1.5.5 2.8 1.4 3.6 2.8-2.5-.4-4.3.2-5.5 1.8-1.6-1.8-4.2-2-7.7 0Z"
+            fill="rgb(0, 117, 143)"
+          />
+          <circle cx="13.2" cy="9.4" r="0.8" fill="rgb(255, 255, 255)" />
+        </svg>
+      );
+    case 'rabbit':
+      return (
+        <svg viewBox="0 0 24 24" className="fw2-cds-tech-svg" aria-hidden="true">
+          <path d="M5 4.5h3.5v5.2h2.2V4.5h3.5v5.2H19v9.8H5V4.5Z" fill="rgb(255, 102, 0)" />
+          <rect x="13.5" y="13" width="2.6" height="2.6" rx="0.6" fill="rgb(255, 255, 255)" />
+        </svg>
+      );
+    default:
+      return <Box className="fw2-cds-tech-svg" style={{ color: 'hsl(var(--muted-foreground))' }} />;
+  }
+}
+
+function FrameworkBrandEmblem({
+  systemKey,
+  brandHex,
+  accentHex,
+  size = 24,
+}: {
+  systemKey: DesignFrameworkProfile['systemKey'];
+  brandHex: string;
+  accentHex: string;
+  size?: number;
+}) {
+  if (systemKey === 'cds') {
+    const remSize = `${(size / 16).toFixed(4)}rem`;
+    return <CdsGem mode="brand" detail="simple" style={{ width: remSize, height: remSize }} aria-hidden />;
+  }
+  if (systemKey === 'mobile') {
+    return (
+      <svg width={size} height={size} viewBox="0 0 32 32" fill="none" aria-hidden="true">
+        <rect x="2" y="2" width="28" height="28" rx="8" fill={brandHex} />
+        <rect x="16" y="6.5" width="13.4" height="13.4" rx="3.2" transform="rotate(45 16 6.5)" fill="rgb(255, 255, 255)" />
+        <rect x="13.2" y="13.2" width="5.6" height="5.6" rx="1.4" fill={brandHex} />
+        <circle cx="23.5" cy="23.5" r="2.6" fill={accentHex} />
+      </svg>
+    );
+  }
+  if (systemKey === 'map') {
+    /* 对齐 prd-admin/src/components/ui/MapBrandMark.tsx 真实折叠地图 M 字形 */
+    return (
+      <svg width={size} height={size} viewBox="0 0 32 32" fill={brandHex} aria-hidden="true" style={{ flexShrink: 0 }}>
+        <path d="m10 12.6 6 6.2v6.6l-6-6.2ZM22 12.6l-6 6.2v6.6l6-6.2Z" opacity="0.5" />
+        <path d="M5 7.4 10 12.8v12.8H5ZM27 7.4 22 12.8v12.8h5Z" stroke={brandHex} strokeWidth="1.8" strokeLinejoin="round" />
+      </svg>
+    );
+  }
+  if (systemKey === 'llmgw') {
+    const remSize = `${(size / 16).toFixed(4)}rem`;
+    return (
+      <span
+        className="fw2-lg-brand-mark"
+        style={{ width: remSize, height: remSize, color: brandHex }}
+        aria-hidden="true"
+      >
+        <Activity size={Math.max(12, Math.round(size * 0.62))} />
+      </span>
+    );
+  }
+  return (
+    <svg width={size} height={size} viewBox="0 0 32 32" fill="none" aria-hidden="true">
+      <rect x="2" y="2" width="28" height="28" rx="8" fill={brandHex} />
+      <circle cx="16" cy="16" r="7.5" stroke="rgb(255,255,255)" strokeWidth="2.2" />
+      <circle cx="16" cy="16" r="2.8" fill={accentHex} />
+    </svg>
+  );
+}
+
+/* ============================================================================
+ * 1:1 真实源码同源系统外壳舞台（CDS 正式 AppShell / MAP 纸感 AppShell / LLMGW ConsoleLayout / 移动端三联真机）
  * ============================================================================ */
 function LiveSystemShellSnapshot({
   profile,
   compact,
+  activePin,
+  stageTheme = 'light',
+  onToggleStageTheme,
 }: {
   profile: DesignFrameworkProfile;
   compact?: boolean;
+  activePin?: string;
+  stageTheme?: 'light' | 'dark';
+  onToggleStageTheme?: () => void;
 }) {
   const p = profile.livePreview;
-  return (
-    <div className="fw2-shell-mockup" data-sys={profile.systemKey} aria-label={`${profile.systemName} 实时外壳快照`}>
-      <div className="fw2-mockup-frame" style={compact ? { minHeight: '9.875rem' } : undefined}>
-        <aside className="fw2-mockup-rail" aria-label="全局导航示意">
-          <div style={{ fontWeight: 700, padding: '0.125rem 0.375rem', color: 'var(--dw-link-ink)' }}>
-            {profile.systemKey.toUpperCase()}
-          </div>
-          {p.railItems.slice(0, compact ? 5 : 7).map((item, idx) => (
-            <div key={item} className="fw2-mockup-nav-item" data-active={idx === 1 || undefined}>
-              {item}
-            </div>
-          ))}
-        </aside>
-        <div className="fw2-mockup-body">
-          <div className="fw2-mockup-topbar">
-            <strong style={{ fontSize: '0.75rem' }}>01/02 {p.topBarBreadcrumb}</strong>
-            <div className="fw2-btn-row">
-              {!compact &&
-                p.topBarPills.slice(0, 2).map(pill => (
-                  <span
-                    key={pill}
-                    style={{
-                      fontSize: '0.75rem',
-                      opacity: 0.85,
-                      padding: '1px 0.375rem',
-                      borderRadius: '0.3125rem',
-                      background: 'hsl(var(--surface-raised))',
-                      border: '1px solid hsl(var(--hairline))',
-                    }}
-                  >
-                    {pill}
-                  </span>
-                ))}
-              <span className="fw2-mockup-cta">{p.primaryCta}</span>
-            </div>
-          </div>
-          <div className="fw2-mockup-rows">
-            {p.workspaceRows.slice(0, compact ? 2 : 3).map(row => (
-              <div key={row.title} className="fw2-mockup-row">
-                <div style={{ minWidth: 0 }}>
-                  <div style={{ fontWeight: 600 }}>{row.title}</div>
-                  {!compact && <div className="dw-muted">{row.meta}</div>}
-                </div>
-                <span className="fw2-stag" data-tone={row.tone}>
-                  {row.status}
+  const mobile = isMobileFramework(profile);
+  const isCds = profile.systemKey === 'cds' || p.kind === 'cds-real';
+  const isMap = profile.systemKey === 'map' || p.kind === 'map-paper';
+  const isLlmgw = profile.systemKey === 'llmgw' || p.kind === 'llmgw-telemetry';
+  const [heroQty, setHeroQty] = useState(11800);
+  const [cdsActiveNav, setCdsActiveNav] = useState('项目');
+
+  if (compact) {
+    return (
+      <div
+        className="fw2-shell-mockup"
+        data-sys={profile.systemKey}
+        data-stage-theme="light"
+        style={frameworkBrandStyle(profile)}
+        aria-label={`${profile.systemName} 实时外壳快照`}
+      >
+        {mobile ? (
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+              gap: '0.5rem',
+              padding: '0.625rem',
+              background: 'var(--fw-stage-bg)',
+              color: 'var(--fw-stage-ink)',
+            }}
+          >
+            <div className="fw2-device-card" style={{ padding: '0.4375rem 0.5rem' }}>
+              <div className="fw2-btn-row" style={{ justifyContent: 'space-between' }}>
+                <strong style={{ fontSize: '0.75rem' }}>{p.topBarBreadcrumb}</strong>
+                <span className="fw2-stag" data-tone="info">
+                  375 × 812
                 </span>
               </div>
+              <div style={{ fontWeight: 700, color: 'var(--fw-brand)', fontSize: '0.875rem' }}>12,000 张</div>
+              <span className="fw2-brand-btn" style={{ minHeight: '1.625rem', padding: '0 0.5rem', fontSize: '0.75rem' }}>
+                {p.primaryCta}
+              </span>
+            </div>
+            <div className="fw2-device-card" style={{ padding: '0.4375rem 0.5rem', justifyContent: 'space-between' }}>
+              <div style={{ fontSize: '0.75rem', fontWeight: 650 }}>{p.workspaceRows[0]?.title ?? '扫码抽检核验'}</div>
+              <div style={{ fontSize: '0.75rem', color: 'var(--fw-stage-muted)' }}>底部 3.25rem (52pt) 拇指主栏</div>
+              <div className="fw2-btn-row">
+                {profile.palettes.primary.slice(0, 4).map(sw => (
+                  <i
+                    key={sw.name}
+                    style={{
+                      width: '0.75rem',
+                      height: '0.75rem',
+                      borderRadius: '50%',
+                      backgroundColor: sw.lightHex,
+                      border: '1px solid rgba(128,128,128,0.25)',
+                    }}
+                  />
+                ))}
+              </div>
+            </div>
+          </div>
+        ) : isCds ? (
+          <div
+            className="fw2-cds-real-shell"
+            data-theme="light"
+            data-compact="true"
+            style={{
+              minHeight: '9.5rem',
+              borderRadius: 0,
+              border: 0,
+              boxShadow: 'none',
+            }}
+          >
+            <div className="fw2-cds-topbar">
+              <div className="fw2-cds-topbar-lead">
+                <span className="fw2-cds-brand-slot">
+                  <CdsGem mode="brand" detail="simple" className="fw2-cds-gem" aria-hidden />
+                </span>
+                <span className="fw2-cds-crumb">
+                  <strong>CDS</strong>
+                  <span className="fw2-cds-crumb-sep">|</span>
+                  <span>项目</span>
+                </span>
+              </div>
+              <div className="fw2-cds-topbar-actions">
+                <span className="fw2-cds-ghost">主用 CDS</span>
+                <span className="fw2-cds-bell">
+                  <Bell size={11} />
+                </span>
+              </div>
+            </div>
+            <aside className="fw2-cds-rail" aria-label="全局导航示意">
+              {[
+                { label: '项目', icon: <LayoutGrid size={12} />, active: true },
+                { label: '发布', icon: <Upload size={12} /> },
+                { label: '监控', icon: <Activity size={12} /> },
+                { label: '设计', icon: <Layers size={12} /> },
+              ].map(item => (
+                <span
+                  key={item.label}
+                  className="fw2-cds-rail-btn"
+                  data-active={item.active || undefined}
+                >
+                  {item.icon}
+                  <span>{item.label}</span>
+                </span>
+              ))}
+            </aside>
+            <div className="fw2-cds-main">
+              <div className="fw2-cds-inv-head">
+                <div className="fw2-cds-inv-title-row">
+                  <strong>项目</strong>
+                  <span className="fw2-cds-count-pill">20</span>
+                </div>
+                <span className="fw2-cds-primary-btn">+ 新建项目</span>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '0.375rem' }}>
+                {[
+                  { name: 'MAP平台', stack: '.NET · Node · Mongo' },
+                  { name: '标识中台 4.0', stack: 'MySQL · Redis · MQ' },
+                ].map(card => (
+                  <div key={card.name} className="fw2-cds-proj-card">
+                    <div className="fw2-cds-proj-head">
+                      <strong>{card.name}</strong>
+                      <span className="fw2-cds-run-dot" data-state="running">运行中</span>
+                    </div>
+                    <span style={{ color: 'hsl(var(--muted-foreground))' }}>{card.stack}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        ) : isMap ? (
+          <div
+            className="fw2-map-paper-shell"
+            data-compact="true"
+            style={{ minHeight: '9.5rem', borderRadius: 0, border: 0, boxShadow: 'none' }}
+          >
+            <aside className="fw2-map-rail" aria-label="全局导航示意">
+              <FrameworkBrandEmblem
+                systemKey="map"
+                brandHex={profile.palettes.primary[1]?.lightHex || '#D97757'}
+                accentHex={profile.palettes.primary[0]?.lightHex || '#3F5D45'}
+                size={20}
+              />
+              {['首页', '知识', '缺陷', '周报'].map((item, idx) => (
+                <span key={item} className="fw2-map-rail-item" data-active={idx === 1 || undefined}>
+                  {item}
+                </span>
+              ))}
+            </aside>
+            <div className="fw2-map-sheet" style={{ padding: '0.5625rem 0.6875rem', gap: '0.375rem' }}>
+              <div className="fw2-map-pagehead" style={{ minHeight: '1.75rem' }}>
+                <div className="fw2-btn-row" style={{ gap: '0.375rem' }}>
+                  <strong style={{ fontSize: '0.7813rem' }}>{p.topBarBreadcrumb}</strong>
+                  <span className="fw2-map-seg">
+                    <span data-active="true">全部</span>
+                    <span>已发布</span>
+                  </span>
+                </div>
+                <span className="fw2-brand-btn" style={{ minHeight: '1.5rem', padding: '0 0.5rem', fontSize: '0.75rem' }}>
+                  {p.primaryCta}
+                </span>
+              </div>
+              <div className="fw2-map-list">
+                {p.workspaceRows.slice(0, 3).map(row => (
+                  <div key={row.title} className="fw2-map-row" style={{ padding: '0.3125rem 0' }}>
+                    <span className="fw2-map-row-title" style={{ fontSize: '0.75rem' }}>
+                      {row.title}
+                    </span>
+                    <span className="fw2-stag" data-tone={row.tone}>
+                      {row.status}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        ) : isLlmgw ? (
+          <div className="fw2-lg-real-shell" data-compact="true" style={{ minHeight: '9.5rem', borderRadius: 0, border: 0, boxShadow: 'none' }}>
+            <div className="fw2-lg-header" style={{ minHeight: '2.125rem', padding: '0.25rem 0.5rem' }}>
+              <div className="fw2-lg-brand-row">
+                <span className="fw2-lg-brand-mark" style={{ width: '1.25rem', height: '1.25rem' }}>
+                  <Activity size={11} />
+                </span>
+                <strong style={{ fontSize: '0.75rem' }}>LLM Gateway</strong>
+              </div>
+              <span className="fw2-lg-tenant-box" style={{ height: '1.375rem', fontSize: '0.6875rem' }}>
+                prd-agent-prod
+              </span>
+            </div>
+            <div className="fw2-lg-body" style={{ gridTemplateColumns: '6.25rem minmax(0, 1fr)' }}>
+              <aside className="fw2-lg-sidebar" aria-label="全局导航示意" style={{ padding: '0.375rem' }}>
+                {['概览', '请求记录', '公开模型', '服务网关'].map((item, idx) => (
+                  <span key={item} className="fw2-lg-nav-item" data-active={idx === 1 || undefined} style={{ fontSize: '0.6875rem' }}>
+                    {item}
+                  </span>
+                ))}
+              </aside>
+              <div className="fw2-lg-content" style={{ padding: '0.4375rem 0.5625rem', gap: '0.3125rem' }}>
+                {p.workspaceRows.slice(0, 3).map(row => (
+                  <div key={row.title} className="fw2-btn-row" style={{ justifyContent: 'space-between', fontSize: '0.6875rem' }}>
+                    <span className="fw2-mono" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {row.title.split(' · ')[0]} · {row.title.split(' · ')[1]}
+                    </span>
+                    <span className="fw2-stag" data-tone={row.tone}>
+                      {row.status}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        ) : (
+          <div
+            className="fw2-mockup-frame"
+            style={{
+              minHeight: '9.5rem',
+              background: 'var(--fw-stage-bg)',
+              color: 'var(--fw-stage-ink)',
+            }}
+          >
+            <aside
+              className="fw2-mockup-rail"
+              aria-label="全局导航示意"
+              style={{ background: 'var(--fw-stage-card)', borderColor: 'var(--fw-stage-line)' }}
+            >
+              <div style={{ fontWeight: 700, padding: '0.125rem 0.375rem', color: 'var(--fw-brand)' }}>
+                {profile.systemKey.toUpperCase()}
+              </div>
+              {p.railItems.slice(0, 4).map((item, idx) => (
+                <div
+                  key={item}
+                  className="fw2-mockup-nav-item"
+                  data-active={idx === 1 || undefined}
+                  style={
+                    idx === 1
+                      ? {
+                          background: 'color-mix(in srgb, var(--fw-brand) 14%, var(--fw-stage-card))',
+                          color: 'var(--fw-brand)',
+                        }
+                      : undefined
+                  }
+                >
+                  {item}
+                </div>
+              ))}
+            </aside>
+            <div className="fw2-mockup-body">
+              <div className="fw2-mockup-topbar" style={{ background: 'var(--fw-stage-card)', borderColor: 'var(--fw-stage-line)' }}>
+                <strong style={{ fontSize: '0.75rem' }}>{p.topBarBreadcrumb}</strong>
+                <span className="fw2-mockup-cta" style={{ background: 'var(--fw-brand)', color: 'rgb(255,255,255)' }}>
+                  {p.primaryCta}
+                </span>
+              </div>
+              <div className="fw2-mockup-rows">
+                {p.workspaceRows.slice(0, 2).map(row => (
+                  <div
+                    key={row.title}
+                    className="fw2-mockup-row"
+                    style={{ background: 'var(--fw-stage-card)', border: '1px solid var(--fw-stage-line)' }}
+                  >
+                    <div style={{ fontWeight: 600, minWidth: 0 }}>{row.title}</div>
+                    <span className="fw2-stag" data-tone={row.tone}>
+                      {row.status}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  if (mobile) {
+    return (
+      <div
+        className="fw2-phone-trio"
+        data-stage-theme={stageTheme}
+        aria-label={`${profile.systemName} 实时外壳快照`}
+      >
+        {/* 真机 1：工作台与单手拇指主入口 */}
+        <div className="fw2-device-phone">
+          <div className="fw2-device-screen">
+            <div className="fw2-device-statusbar">
+              <span>09:41</span>
+              <span className="fw2-device-notch" />
+              <span>5G · 98%</span>
+            </div>
+            <div className="fw2-device-appbar" data-highlighted={activePin === '01' || undefined}>
+              <span>{p.topBarBreadcrumb || '标识助手 · 早班工作台'}</span>
+              <span className="fw2-stag" data-tone="info">
+                01 顶栏 3rem
+              </span>
+            </div>
+            <div className="fw2-device-body">
+              <div className="fw2-device-kpis">
+                <div className="fw2-device-kpi">
+                  <b>12</b>
+                  <span>待验收</span>
+                </div>
+                <div className="fw2-device-kpi">
+                  <b style={{ color: 'var(--fw-accent)' }}>2</b>
+                  <span>差异待复核</span>
+                </div>
+                <div className="fw2-device-kpi">
+                  <b style={{ color: 'var(--fw-ok)' }}>38</b>
+                  <span>今日已签</span>
+                </div>
+              </div>
+
+              <div className="fw2-device-card" data-accent="true" data-highlighted={activePin === '03' || undefined}>
+                <div className="fw2-btn-row" style={{ justifyContent: 'space-between' }}>
+                  <span className="fw2-stag" data-tone="info">
+                    03 当前焦点单
+                  </span>
+                  <code className="fw2-mono" style={{ fontWeight: 700 }}>
+                    尾号 [8841]
+                  </code>
+                </div>
+                <strong style={{ fontSize: '0.8438rem' }}>
+                  {p.workspaceRows[0]?.title ?? '500ml 瓶标（正标）· A3 月台'}
+                </strong>
+                <div style={{ color: 'var(--fw-stage-sub)' }}>应收 12,000 张 · 苏州恒印包装</div>
+              </div>
+
+              <div className="fw2-device-grid2">
+                <div className="fw2-device-tile">
+                  <QrCode size={15} style={{ color: 'var(--fw-brand)' }} />
+                  <span>包材验收</span>
+                </div>
+                <div className="fw2-device-tile">
+                  <GitCompare size={15} style={{ color: 'var(--fw-accent)' }} />
+                  <span>数量差异</span>
+                </div>
+                <div className="fw2-device-tile">
+                  <Package size={15} style={{ color: 'var(--fw-brand)' }} />
+                  <span>发码核销</span>
+                </div>
+                <div className="fw2-device-tile">
+                  <Camera size={15} style={{ color: 'var(--fw-ok)' }} />
+                  <span>现场留证</span>
+                </div>
+              </div>
+            </div>
+            <div className="fw2-device-tabbar" data-highlighted={activePin === '05' || undefined}>
+              <div className="fw2-btn-row" style={{ gap: '0.625rem' }}>
+                <strong style={{ color: 'var(--fw-brand)' }}>工作台</strong>
+                <span style={{ color: 'var(--fw-stage-muted)' }}>待办 2</span>
+                <span style={{ color: 'var(--fw-stage-muted)' }}>我的</span>
+              </div>
+              <span className="fw2-brand-btn" style={{ minHeight: '1.9375rem', padding: '0 0.6875rem' }}>
+                05 {p.primaryCta}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        {/* 真机 2：扫码抽检、弱网驻留条与大号步进器 */}
+        <div className="fw2-device-phone">
+          <div className="fw2-device-screen">
+            <div className="fw2-device-statusbar">
+              <span>09:42</span>
+              <span className="fw2-device-notch" />
+              <span>车间弱网</span>
+            </div>
+            <div className="fw2-device-appbar">
+              <span>‹ 验收单详情</span>
+              <span className="fw2-stag" data-tone="active">
+                验收中
+              </span>
+            </div>
+            <div className="fw2-device-banner" data-highlighted={activePin === '02' || undefined}>
+              <span>02 离线已暂存 1 单 · 联网自动补传</span>
+              <WifiOff size={13} />
+            </div>
+            <div className="fw2-device-body">
+              <div className="fw2-device-card">
+                <div className="fw2-device-grid2">
+                  <div>
+                    <div style={{ color: 'var(--fw-stage-muted)' }}>包材应收</div>
+                    <strong className="fw2-mono" style={{ fontSize: '1.0625rem', color: 'var(--fw-brand)' }}>
+                      12,000 张
+                    </strong>
+                  </div>
+                  <div>
+                    <div style={{ color: 'var(--fw-stage-muted)' }}>本批实收</div>
+                    <strong className="fw2-mono" style={{ fontSize: '1.0625rem' }}>
+                      {heroQty.toLocaleString('zh-CN')} 张
+                    </strong>
+                  </div>
+                </div>
+              </div>
+
+              <div className="fw2-device-card" data-accent="true">
+                <strong style={{ color: 'var(--fw-accent)' }}>下一步：扫码抽检（还差 1 件）</strong>
+                <span style={{ color: 'var(--fw-stage-sub)' }}>实收与应收不一致时自动展开留证格</span>
+              </div>
+
+              <div className="fw2-device-card">
+                <div className="fw2-btn-row" style={{ justifyContent: 'space-between' }}>
+                  <span style={{ fontWeight: 600 }}>实收数量步进（3rem / 48pt）</span>
+                  <div className="fw2-btn-row">
+                    <button
+                      type="button"
+                      className="fw2-sec-btn"
+                      style={{ minHeight: '1.75rem', padding: '0 0.5rem' }}
+                      onClick={() => setHeroQty(q => Math.max(11000, q - 100))}
+                      aria-label="样机减少数量"
+                    >
+                      -
+                    </button>
+                    <strong className="fw2-mono">{heroQty.toLocaleString('zh-CN')}</strong>
+                    <button
+                      type="button"
+                      className="fw2-sec-btn"
+                      style={{ minHeight: '1.75rem', padding: '0 0.5rem' }}
+                      onClick={() => setHeroQty(q => Math.min(12000, q + 100))}
+                      aria-label="样机增加数量"
+                    >
+                      +
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div className="fw2-device-tabbar" data-highlighted={activePin === '05' || undefined}>
+              <span className="fw2-sec-btn" style={{ flex: '1 1 0', minHeight: '2.125rem' }}>
+                调减登记
+              </span>
+              <span className="fw2-brand-btn" style={{ flex: '1.4 1 0', minHeight: '2.125rem' }}>
+                确认验收
+              </span>
+            </div>
+          </div>
+        </div>
+
+        {/* 真机 3：75vh 圆角抽屉与 409 防重 */}
+        <div className="fw2-device-phone">
+          <div className="fw2-device-screen">
+            <div className="fw2-device-statusbar">
+              <span>09:44</span>
+              <span className="fw2-device-notch" />
+              <span>5G · 97%</span>
+            </div>
+            <div className="fw2-device-appbar">
+              <span>礼盒外箱 · 抽检决定</span>
+              <span className="fw2-stag" data-tone="warn">
+                少 1 件
+              </span>
+            </div>
+            <div
+              className="fw2-device-body"
+              style={{ background: 'rgba(15, 23, 42, 0.16)', paddingBottom: 0, paddingLeft: '0.375rem', paddingRight: '0.375rem' }}
+            >
+              <div className="fw2-device-card" style={{ opacity: 0.72 }}>
+                <div className="fw2-btn-row" style={{ justifyContent: 'space-between' }}>
+                  <span>原单据锁定快照</span>
+                  <span className="fw2-stag" data-tone="muted">
+                    409 乐观锁保护
+                  </span>
+                </div>
+              </div>
+
+              <div className="fw2-device-sheet" data-highlighted={activePin === '04' || undefined}>
+                <span className="fw2-device-grabber" />
+                <div className="fw2-btn-row" style={{ justifyContent: 'space-between' }}>
+                  <strong>04 底部 75vh 抽屉 · 抽检方式</strong>
+                  <X size={13} />
+                </div>
+                <div
+                  className="fw2-device-card"
+                  style={{
+                    borderColor: 'var(--fw-brand)',
+                    background: 'color-mix(in srgb, var(--fw-brand) 8%, var(--fw-stage-card))',
+                  }}
+                >
+                  <strong style={{ color: 'var(--fw-brand)' }}>只扫外码（推荐）</strong>
+                  <span style={{ color: 'var(--fw-stage-sub)' }}>扫包装外侧条码，1 个码计 1 件</span>
+                </div>
+                <div className="fw2-device-card">
+                  <strong>会拆坏，抽完不能再用</strong>
+                  <span style={{ color: 'var(--fw-danger)' }}>抽检过的码自动作废留档</span>
+                </div>
+                <span className="fw2-brand-btn" style={{ width: '100%', minHeight: '2.1875rem' }}>
+                  保存决定并验收下一单
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (isMap) {
+    const mapDarkBrand = profile.palettes.primary[0]?.darkHex || 'rgb(217, 119, 87)';
+    const mapLightBrand = profile.palettes.primary[0]?.lightHex || 'rgb(63, 93, 69)';
+    const mapStageVars: CSSProperties =
+      stageTheme === 'dark'
+        ? ({
+            '--fw-brand': mapDarkBrand,
+            '--fw-on-brand': 'rgb(28, 20, 17)',
+            '--fw-stage-bg': 'rgb(20, 20, 24)',
+            '--fw-stage-card': 'rgb(30, 30, 36)',
+            '--fw-stage-line': 'rgba(255, 255, 255, 0.1)',
+            '--fw-stage-line-strong': 'rgba(255, 255, 255, 0.2)',
+            '--fw-stage-ink': 'rgb(247, 247, 251)',
+            '--fw-stage-sub': 'rgba(247, 247, 251, 0.84)',
+            '--fw-stage-muted': 'rgba(247, 247, 251, 0.58)',
+            '--fw-map-rail-bg': 'rgb(20, 20, 24)',
+            '--fw-map-well-bg': 'rgba(255, 255, 255, 0.07)',
+          } as CSSProperties)
+        : ({
+            '--fw-brand': mapLightBrand,
+            '--fw-on-brand': 'rgb(254, 253, 252)',
+            '--fw-stage-bg': 'rgb(236, 235, 233)',
+            '--fw-stage-card': 'rgb(253, 252, 251)',
+            '--fw-stage-line': 'rgba(26, 26, 31, 0.1)',
+            '--fw-stage-line-strong': 'rgba(26, 26, 31, 0.2)',
+            '--fw-stage-ink': 'rgb(15, 23, 42)',
+            '--fw-stage-sub': 'rgba(15, 23, 42, 0.82)',
+            '--fw-stage-muted': 'rgba(15, 23, 42, 0.56)',
+            '--fw-map-rail-bg': 'rgb(239, 238, 236)',
+            '--fw-map-well-bg': 'rgb(236, 235, 233)',
+          } as CSSProperties);
+
+    const mapRailShort = [
+      { label: '首页', icon: <Home size={14} /> },
+      { label: '知识', icon: <FileText size={14} />, active: true },
+      { label: '缺陷', icon: <AlertTriangle size={14} /> },
+      { label: '周报', icon: <Clock size={14} /> },
+      { label: '托管', icon: <Layers size={14} /> },
+      { label: '百宝', icon: <LayoutGrid size={14} /> },
+      { label: '视觉', icon: <Camera size={14} /> },
+    ];
+
+    const mapRows: Array<{ title: string; meta: string; status: string; tone: 'active' | 'danger-soft' | 'info' | 'ok' }> = [
+      { title: p.workspaceRows[0]?.title ?? '支付回调重试机制 PRD 与边界验收清单', meta: '产品知识 · 林岚 · 3 分钟前', status: '正在生成', tone: 'active' },
+      { title: '支付回调幂等校验缺陷归因分析（草稿已存，点此重试本段）', meta: '缺陷闭环 · 陈默 · 11 分钟前', status: '同步失败', tone: 'danger-soft' },
+      { title: p.workspaceRows[1]?.title ?? '研发与产品双周周报汇总（自动聚合 42 笔提交）', meta: '周报中心 · 自动汇总 · 25 分钟前', status: '新产出', tone: 'info' },
+      { title: p.workspaceRows[2]?.title ?? '标识助手原型网页托管包剪枝规范', meta: '网页托管 · 周宁 · 1 小时前', status: '已发布', tone: 'ok' },
+      { title: '多模型网关渠道熔断与回退链路评审纪要', meta: '架构评审 · 许航 · 今天 14:20', status: '已发布', tone: 'ok' },
+      { title: '百宝箱新智能体上线前自测与交接核对单', meta: '交付台账 · 沈悦 · 昨天 19:05', status: '已发布', tone: 'ok' },
+      { title: '移动端强光高对比度字阶与单手热区走查记录', meta: '体验走查 · 林岚 · 12-14', status: '已发布', tone: 'ok' },
+    ];
+
+    return (
+      <div
+        className="fw2-map-bento"
+        data-stage-theme={stageTheme}
+        style={mapStageVars}
+        aria-label={`${profile.systemName} 实时外壳快照`}
+      >
+        {/* 1. MAP 桌面端 16:10 真实一叠纸外壳：退后无竖线左栏（折叠地图 M 字标 + 首页置顶 + 留白分组 + 底部铃铛与进度环头像） + 单行 SegmentPills 页头 + 无外框铺满 ListPage */}
+        <div className="fw2-map-paper-shell">
+          <aside className="fw2-map-rail" aria-label="全局导航示意" data-highlighted={activePin === '01' || undefined}>
+            <FrameworkBrandEmblem
+              systemKey="map"
+              brandHex={stageTheme === 'dark' ? mapDarkBrand : 'rgb(217, 119, 87)'}
+              accentHex={stageTheme === 'dark' ? 'rgb(232, 168, 124)' : mapLightBrand}
+              size={24}
+            />
+            {mapRailShort.map((item, idx) => (
+              <div
+                key={item.label}
+                className="fw2-map-rail-item"
+                data-active={item.active || undefined}
+                style={idx === 1 ? { marginTop: '0.375rem' } : undefined}
+              >
+                {item.icon}
+                <span>{item.label}</span>
+              </div>
             ))}
+            <div className="fw2-map-rail-foot" title="data-app-sidebar-account">
+              <span style={{ position: 'relative', display: 'inline-flex', color: 'var(--fw-stage-muted)' }}>
+                <Bell size={15} />
+              </span>
+              <span className="fw2-map-avatar-ring">AD</span>
+            </div>
+          </aside>
+
+          <div className="fw2-map-sheet">
+            <div className="fw2-map-pagehead" data-highlighted={activePin === '02' || activePin === '03' || undefined}>
+              <div className="fw2-btn-row" style={{ gap: '0.5rem' }}>
+                <strong style={{ fontSize: '0.9375rem' }}>{p.topBarBreadcrumb || '知识库'}</strong>
+                <div className="fw2-map-seg" aria-label="SegmentPills">
+                  <span data-active="true">{p.topBarPills[0] ?? '全部文档'}</span>
+                  <span>{p.topBarPills[1] ?? '最近更新'}</span>
+                  <span>{p.topBarPills[2] ?? '已发布'}</span>
+                </div>
+              </div>
+              <div className="fw2-btn-row" style={{ gap: '0.375rem' }}>
+                <span className="fw2-map-search">
+                  <Search size={12} />
+                  <span>查找标题或正文</span>
+                </span>
+                <span
+                  className="fw2-brand-btn"
+                  style={{
+                    minHeight: '1.75rem',
+                    padding: '0 0.625rem',
+                    fontSize: '0.75rem',
+                    color: 'var(--fw-on-brand, rgb(255, 255, 255))',
+                  }}
+                >
+                  {p.primaryCta || '新建资料'}
+                </span>
+                <span className="fw2-map-search" title="ContextMenu 更多菜单 (常用 -> 更多 -> 危险)">
+                  更多
+                </span>
+              </div>
+            </div>
+
+            <div className="fw2-map-stream-bar">
+              <div className="fw2-btn-row" style={{ justifyContent: 'space-between' }}>
+                <span style={{ fontWeight: 600 }}>
+                  R-08 智能体流式核对中 · 第 3/5 节《支付回调边界断言》
+                </span>
+                <span style={{ color: 'var(--fw-stage-muted)' }}>预计 12s · 离开不中断</span>
+              </div>
+              <div className="fw2-map-stream-track">
+                <span className="fw2-map-stream-fill" />
+              </div>
+            </div>
+
+            <div className="fw2-map-list" data-highlighted={activePin === '04' || undefined}>
+              {mapRows.map(row => (
+                <div key={row.title} className="fw2-map-row">
+                  <span className="fw2-map-row-title">{row.title}</span>
+                  <div className="fw2-btn-row" style={{ gap: '0.5rem', flexShrink: 0 }}>
+                    <span style={{ fontSize: '0.6875rem', color: 'var(--fw-stage-muted)' }}>{row.meta}</span>
+                    <span className="fw2-stag" data-tone={row.tone}>
+                      {row.status}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        {/* 2. MAP 移动端 375 × 812 真实手机比例五槽原生外壳 */}
+        <div className="fw2-device-phone" data-stage-theme={stageTheme} data-highlighted={activePin === '05' || undefined}>
+          <div className="fw2-device-screen">
+            <div className="fw2-device-statusbar">
+              <span>09:41</span>
+              <span className="fw2-device-notch" />
+              <span>MAP 移动</span>
+            </div>
+            <div className="fw2-device-appbar">
+              <span>工位</span>
+              <span className="fw2-stag" data-tone="warn">
+                通知 3
+              </span>
+            </div>
+            <div className="fw2-device-body" style={{ gap: '0.4375rem', padding: '0.5rem' }}>
+              <div className="fw2-device-card" style={{ padding: '0.4375rem 0.5rem' }}>
+                <div className="fw2-btn-row" style={{ justifyContent: 'space-between' }}>
+                  <span style={{ fontSize: '0.6875rem', color: 'var(--fw-stage-muted)' }}>继续上次 (1 步直达)</span>
+                  <span
+                    className="fw2-brand-btn"
+                    style={{
+                      minHeight: '1.3125rem',
+                      padding: '0 0.4375rem',
+                      fontSize: '0.6875rem',
+                      color: 'var(--fw-on-brand, rgb(255, 255, 255))',
+                    }}
+                  >
+                    继续
+                  </span>
+                </div>
+                <strong style={{ fontSize: '0.75rem' }}>支付回调重试机制 PRD</strong>
+              </div>
+
+              <div className="fw2-map-appicons" aria-label="AppIcon 单层淡填色宫格">
+                <div className="fw2-map-appicon">
+                  <FileText size={13} style={{ color: 'var(--fw-brand)' }} />
+                  <span>知识</span>
+                </div>
+                <div className="fw2-map-appicon">
+                  <Clock size={13} style={{ color: 'var(--fw-brand)' }} />
+                  <span>周报</span>
+                </div>
+                <div className="fw2-map-appicon">
+                  <AlertTriangle size={13} style={{ color: 'var(--fw-accent)' }} />
+                  <span>缺陷</span>
+                </div>
+                <div className="fw2-map-appicon">
+                  <Layers size={13} style={{ color: 'var(--fw-brand)' }} />
+                  <span>托管</span>
+                </div>
+              </div>
+
+              <div className="fw2-device-card" style={{ padding: '0.4375rem 0.5rem', gap: '0.25rem' }}>
+                <span style={{ fontSize: '0.6875rem', color: 'var(--fw-stage-muted)' }}>今日产出动态</span>
+                <div style={{ fontSize: '0.6875rem', display: 'flex', justifyContent: 'space-between' }}>
+                  <span>双周周报草稿已聚合</span>
+                  <span style={{ color: 'var(--fw-brand)', fontWeight: 650 }}>查看</span>
+                </div>
+                <div style={{ fontSize: '0.6875rem', display: 'flex', justifyContent: 'space-between', color: 'var(--fw-stage-sub)' }}>
+                  <span>网页托管包剪枝就绪</span>
+                  <span>1 小时前</span>
+                </div>
+              </div>
+            </div>
+            <div className="fw2-map-tab5" aria-label="五槽固定底栏">
+              <strong style={{ color: 'var(--fw-brand)' }}>首页</strong>
+              <span>浏览</span>
+              <span className="fw2-map-plus-pill" title="2 步落地说话或打字">
+                +
+              </span>
+              <span>资产</span>
+              <span>我的</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (isCds) {
+    const cdsRailPages = [
+      { label: '项目', icon: <LayoutGrid /> },
+      { label: '发布', icon: <Upload /> },
+      { label: '任务', icon: <Clock /> },
+      { label: '报告', icon: <FileText /> },
+      { label: '监控', icon: <Activity /> },
+      { label: '审查', icon: <SearchCode /> },
+      { label: '规划', icon: <Target /> },
+      { label: '设计', icon: <Layers /> },
+    ];
+
+    const cdsProjects: Array<{
+      monogram: string;
+      monogramTone?: 'map' | 'deepaudit' | 'imp';
+      name: string;
+      statusLabel: string;
+      statusKind: 'running' | 'ready' | 'pending';
+      layout: 'split' | 'dual' | 'wide-service' | 'wide-config' | 'wide-repo';
+      primary?: { label: string; icon: string; sub?: string; count?: string };
+      subs?: Array<{ label: string; icon: string }>;
+      online: string;
+      cpu: string;
+      cpuHot?: boolean;
+      rate: string;
+      env: string;
+      branch?: string;
+      branches: string;
+      ago: string;
+    }> = [
+      {
+        monogram: 'M',
+        monogramTone: 'map',
+        name: 'MAP平台',
+        statusLabel: '运行中',
+        statusKind: 'running',
+        layout: 'split',
+        primary: { label: '.NET', icon: 'dotnet' },
+        subs: [
+          { label: 'Node.js', icon: 'node' },
+          { label: 'MongoDB', icon: 'mongo' },
+          { label: 'Redis', icon: 'redis' },
+        ],
+        online: '180/206 在线',
+        cpu: '398%',
+        cpuHot: true,
+        rate: '0 次构建/时',
+        env: 'production',
+        branch: 'main',
+        branches: '40 分支',
+        ago: '16 分钟前',
+      },
+      {
+        monogram: 'MO',
+        name: 'MOS',
+        statusLabel: '运行中',
+        statusKind: 'running',
+        layout: 'dual',
+        subs: [
+          { label: 'Node.js', icon: 'node' },
+          { label: 'Python', icon: 'python' },
+        ],
+        online: '5/5 在线',
+        cpu: '0%',
+        rate: '0 次构建/时',
+        env: '未配置发布环境',
+        branch: 'main',
+        branches: '1 分支',
+        ago: '尚未部署',
+      },
+      {
+        monogram: 'CD',
+        name: 'CDS 批次发布隔离双目标',
+        statusLabel: '运行中',
+        statusKind: 'running',
+        layout: 'dual',
+        subs: [
+          { label: '隔离演练目标A', icon: 'code' },
+          { label: '隔离演练目标B', icon: 'code' },
+        ],
+        online: '2/2 在线',
+        cpu: '0%',
+        rate: '0 次构建/时',
+        env: '未配置发布环境',
+        branch: 'main',
+        branches: '1 分支',
+        ago: '12 天前',
+      },
+      {
+        monogram: 'DA',
+        monogramTone: 'deepaudit',
+        name: 'DeepAudit',
+        statusLabel: '运行中',
+        statusKind: 'running',
+        layout: 'dual',
+        subs: [
+          { label: 'PostgreSQL', icon: 'postgres' },
+          { label: 'Redis', icon: 'redis' },
+        ],
+        online: '4/4 在线',
+        cpu: '0%',
+        rate: '0 次构建/时',
+        env: '未配置发布环境',
+        branch: 'v3.0.0',
+        branches: '1 分支',
+        ago: '37 天前',
+      },
+      {
+        monogram: 'CO',
+        name: 'CodeActivityCenter',
+        statusLabel: '运行中',
+        statusKind: 'running',
+        layout: 'wide-service',
+        primary: { label: 'Redis', icon: 'redis', sub: '缓存服务', count: '5' },
+        online: '5/5 在线',
+        cpu: '0%',
+        rate: '0 次构建/时',
+        env: '未配置发布环境',
+        branch: 'main',
+        branches: '1 分支',
+        ago: '1 天前',
+      },
+      {
+        monogram: 'BA',
+        name: '拜耳项目工作台',
+        statusLabel: '运行中',
+        statusKind: 'running',
+        layout: 'wide-service',
+        primary: { label: 'Python', icon: 'python', sub: '应用运行时', count: '1' },
+        online: '1/1 在线',
+        cpu: '0%',
+        rate: '0 次构建/时',
+        env: '未配置发布环境',
+        branch: 'main',
+        branches: '2 分支',
+        ago: '20 天前',
+      },
+      {
+        monogram: 'XX',
+        name: 'XXL-JOB-V2.2.0',
+        statusLabel: '运行中',
+        statusKind: 'running',
+        layout: 'dual',
+        subs: [
+          { label: 'Java', icon: 'java' },
+          { label: 'MySQL', icon: 'mysql' },
+        ],
+        online: '2/4 在线',
+        cpu: '1%',
+        rate: '0 次构建/时',
+        env: '未配置发布环境',
+        branch: 'main',
+        branches: '3 分支',
+        ago: '40 天前',
+      },
+      {
+        monogram: 'ME',
+        name: 'metersphere',
+        statusLabel: '运行中',
+        statusKind: 'running',
+        layout: 'split',
+        primary: { label: 'MySQL', icon: 'mysql' },
+        subs: [
+          { label: 'Redis', icon: 'redis' },
+          { label: 'MinIO', icon: 'minio' },
+        ],
+        online: '4/6 在线',
+        cpu: '—',
+        rate: '构建频率 —',
+        env: '未配置发布环境',
+        branch: 'v3.x',
+        branches: '1 分支',
+        ago: '133 天前',
+      },
+      {
+        monogram: 'IM',
+        monogramTone: 'imp',
+        name: '标识中台 4.0 (IMP)',
+        statusLabel: '运行中',
+        statusKind: 'running',
+        layout: 'split',
+        primary: { label: 'MySQL', icon: 'mysql' },
+        subs: [
+          { label: 'Redis', icon: 'redis' },
+          { label: 'RabbitMQ', icon: 'rabbit' },
+        ],
+        online: '4/20 在线',
+        cpu: '—',
+        rate: '构建频率 —',
+        env: '未配置发布环境',
+        branch: 'main',
+        branches: '1 分支',
+        ago: '尚未部署',
+      },
+      {
+        monogram: 'CD',
+        name: 'CDS 自身',
+        statusLabel: '已就绪',
+        statusKind: 'ready',
+        layout: 'wide-config',
+        primary: { label: 'cds-self-monitor', icon: 'folder', sub: '尚未配置应用服务' },
+        online: '0/0 在线',
+        cpu: '—',
+        rate: '构建频率 —',
+        env: '未配置发布环境',
+        branch: 'main',
+        branches: '0 分支',
+        ago: '尚未部署',
+      },
+      {
+        monogram: 'SH',
+        name: '平台阶段1 SDK临时运行池...',
+        statusLabel: '已就绪',
+        statusKind: 'ready',
+        layout: 'wide-config',
+        primary: { label: 'shared-phase1-sdk-acceptance-ru...', icon: 'folder', sub: '尚未配置应用服务' },
+        online: '0/0 在线',
+        cpu: '—',
+        rate: '构建频率 —',
+        env: '未配置发布环境',
+        branch: 'main',
+        branches: '0 分支',
+        ago: '尚未部署',
+      },
+      {
+        monogram: 'WO',
+        name: 'WorkNote',
+        statusLabel: '待克隆',
+        statusKind: 'pending',
+        layout: 'wide-repo',
+        primary: { label: 'worknote', icon: 'github', sub: '已关联仓库' },
+        online: '0/0 在线',
+        cpu: '—',
+        rate: '构建频率 —',
+        env: '未配置发布环境',
+        branches: '0 分支',
+        ago: '尚未部署',
+      },
+    ];
+
+    return (
+      <div
+        className="fw2-cds-real-shell"
+        data-theme={stageTheme}
+        data-stage-theme={stageTheme}
+        aria-label={`${profile.systemName} 实时外壳快照`}
+      >
+        {/* 02 横贯全宽位置顶栏 TopBar（grid-column: 1 / -1）：最左端 CdsGem 黑洞星环标 + 面包屑；右侧无底色透明工具簇 + 1px 竖分隔 + 主用 CDS + 通知铃铛 */}
+        <header className="fw2-cds-topbar" data-highlighted={activePin === '02' || undefined}>
+          <div className="fw2-cds-topbar-lead">
+            <span className="fw2-cds-brand-slot">
+              <CdsGem mode="brand" detail="simple" className="fw2-cds-gem" aria-hidden />
+            </span>
+            <nav className="fw2-cds-crumb" aria-label="CDS 顶栏位置面包屑">
+              <strong>CDS</strong>
+              <span className="fw2-cds-crumb-sep">|</span>
+              <span>{cdsActiveNav}</span>
+            </nav>
+          </div>
+          <div className="fw2-cds-topbar-actions">
+            <span className="fw2-cds-ghost">
+              <Gauge />
+              <span>运维</span>
+            </span>
+            <span className="fw2-cds-ghost">
+              <Activity />
+              <span>资源占用</span>
+            </span>
+            <span className="fw2-cds-ghost" aria-label="刷新">
+              <RefreshCw />
+            </span>
+            <span className="fw2-cds-ghost">
+              <Plus />
+              <span>项目工具</span>
+            </span>
+            <span className="fw2-cds-topbar-divider" aria-hidden="true" />
+            <span className="fw2-cds-ghost">
+              <Server />
+              <span>主用 CDS</span>
+              <ChevronDown />
+            </span>
+            <span className="fw2-cds-bell" title="全局通知中心">
+              <Bell />
+              <i>3</i>
+            </span>
+          </div>
+        </header>
+
+        {/* 01 左侧 4.5rem 极简图标轨 AppRail：上 8 项一级页面（白底抬升 + 图标主色 + 左 3px 主色竖条）+ 自然留白分隔 + 下 5 项同语言无外框工具与账号 */}
+        <aside className="fw2-cds-rail" aria-label="CDS 全局导航轨" data-highlighted={activePin === '01' || activePin === '05' || undefined}>
+          {cdsRailPages.map(item => (
+            <button
+              key={item.label}
+              type="button"
+              className="fw2-cds-rail-btn"
+              data-active={cdsActiveNav === item.label || undefined}
+              onClick={() => setCdsActiveNav(item.label)}
+            >
+              {item.icon}
+              <span>{item.label}</span>
+            </button>
+          ))}
+          <div className="fw2-cds-rail-spacer" />
+          <span className="fw2-cds-rail-btn" title="接入 Agent">
+            <SquareTerminal />
+            <span>Agent</span>
+          </span>
+          <span className="fw2-cds-rail-btn" title="提交缺陷">
+            <CircleAlert />
+            <span>缺陷</span>
+          </span>
+          <span className="fw2-cds-rail-btn" title="CDS 系统设置">
+            <SlidersHorizontal />
+            <span>设置</span>
+          </span>
+          <button
+            type="button"
+            className="fw2-cds-rail-btn"
+            onClick={onToggleStageTheme}
+            title="切换舞台白天与黑天主题"
+          >
+            <Contrast />
+            <span>{stageTheme === 'dark' ? '白天' : '黑天'}</span>
+          </button>
+          <span className="fw2-cds-rail-btn" title="当前登录账号">
+            <span className="fw2-cds-avatar-dot">AD</span>
+            <span>账号</span>
+          </span>
+        </aside>
+
+        {/* 03 + 04 内嵌 1.15rem 大圆角暖纸主工作区 .cds-main：1440×900 (16:10) 等比完整 4×3 十二卡网格 */}
+        <div className="fw2-cds-main">
+          <div className="fw2-cds-inv-head" data-highlighted={activePin === '03' || undefined}>
+            <div>
+              <div className="fw2-cds-inv-title-row">
+                <strong>{cdsActiveNav}</strong>
+                <span className="fw2-cds-count-pill">20</span>
+              </div>
+              <p className="fw2-cds-inv-sub">管理项目、分支环境与部署。</p>
+            </div>
+            <div className="fw2-cds-head-actions">
+              <span className="fw2-cds-outline-btn">
+                <KeyRound />
+                <span>Agent Key</span>
+              </span>
+              <span className="fw2-cds-outline-btn">
+                <FolderGit2 />
+                <span>导入仓库</span>
+              </span>
+              <span className="fw2-cds-primary-btn">
+                <Plus />
+                <span>新建项目</span>
+              </span>
+            </div>
+          </div>
+
+          <div className="fw2-cds-filterbar" data-highlighted={activePin === '03' || undefined}>
+            <div className="fw2-cds-filter-tabs">
+              <span className="fw2-cds-filter-tab" data-active="true">
+                全部项目 <i>20</i>
+              </span>
+              <span className="fw2-cds-filter-tab">
+                运行中 <i>9</i>
+              </span>
+              <span className="fw2-cds-filter-tab">
+                已暂停 <i>7</i>
+              </span>
+              <span className="fw2-cds-filter-tab">
+                已就绪 <i>3</i>
+              </span>
+            </div>
+            <div className="fw2-cds-toolbar-right">
+              <span className="fw2-cds-search-slot">
+                <Search />
+                <span>搜索项目、服务…</span>
+                <span className="fw2-cds-search-trail">
+                  <kbd>/</kbd>
+                  <span>全局</span>
+                  <kbd>Ctrl K</kbd>
+                </span>
+              </span>
+              <span className="fw2-cds-select-pill">
+                <span>全部环境</span>
+                <ChevronDown />
+              </span>
+              <span className="fw2-cds-select-pill">
+                <span>默认排序</span>
+                <ChevronDown />
+              </span>
+              <span className="fw2-cds-view-switch" aria-hidden="true">
+                <span data-active="true">
+                  <LayoutGrid />
+                </span>
+                <span>
+                  <List />
+                </span>
+              </span>
+            </div>
+          </div>
+
+          <div className="fw2-cds-proj-grid" data-highlighted={activePin === '04' || activePin === '06' || undefined}>
+            {cdsProjects.map(proj => (
+              <article key={proj.name} className="fw2-cds-proj-card">
+                <div className="fw2-cds-proj-head">
+                  <div className="fw2-cds-proj-name">
+                    <span className="fw2-cds-monogram" data-tone={proj.monogramTone}>
+                      {proj.monogramTone === 'imp' ? (
+                        <svg viewBox="0 0 32 32" className="fw2-cds-mono-svg" aria-hidden="true">
+                          <rect x="2" y="2" width="28" height="28" rx="8" fill="rgb(27, 58, 92)" />
+                          <rect x="16" y="6.5" width="13.4" height="13.4" rx="3.2" transform="rotate(45 16 6.5)" fill="rgb(255, 255, 255)" />
+                          <rect x="13.2" y="13.2" width="5.6" height="5.6" rx="1.4" fill="rgb(27, 58, 92)" />
+                          <circle cx="23.5" cy="23.5" r="2.8" fill="rgb(217, 119, 6)" />
+                        </svg>
+                      ) : proj.monogramTone === 'deepaudit' ? (
+                        <svg viewBox="0 0 24 24" className="fw2-cds-mono-svg" aria-hidden="true">
+                          <path d="M7.2 17.5a4.2 4.2 0 0 1-.6-8.3A5.6 5.6 0 0 1 17.4 10a3.6 3.6 0 0 1 .4 7.5H7.2Z" fill="rgb(99, 125, 246)" />
+                          <circle cx="13.5" cy="13.8" r="2.2" fill="rgb(244, 114, 150)" />
+                        </svg>
+                      ) : (
+                        proj.monogram
+                      )}
+                    </span>
+                    <span>{proj.name}</span>
+                  </div>
+                  <div className="fw2-cds-proj-status-cluster">
+                    <span className="fw2-cds-run-dot" data-state={proj.statusKind}>
+                      {proj.statusLabel}
+                    </span>
+                    <MoreHorizontal className="fw2-cds-more-ico" />
+                  </div>
+                </div>
+
+                {proj.layout === 'split' && proj.primary && proj.subs && (
+                  <div className="fw2-cds-stack-grid">
+                    <div className="fw2-cds-stack-tile" data-tall="true">
+                      <i className="fw2-cds-tile-dot" aria-hidden="true" />
+                      <CdsTechGlyph kind={proj.primary.icon} />
+                      <span>{proj.primary.label}</span>
+                    </div>
+                    <div className="fw2-cds-stack-col">
+                      {proj.subs.map(svc => (
+                        <div key={svc.label} className="fw2-cds-stack-tile">
+                          <span className="fw2-cds-tile-row-lead">
+                            <CdsTechGlyph kind={svc.icon} />
+                            <span>{svc.label}</span>
+                          </span>
+                          <i aria-hidden="true" />
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {proj.layout === 'dual' && proj.subs && (
+                  <div className="fw2-cds-stack-dual">
+                    {proj.subs.map(svc => (
+                      <div key={svc.label} className="fw2-cds-stack-tile" data-tall="true">
+                        <i className="fw2-cds-tile-dot" aria-hidden="true" />
+                        {svc.icon === 'code' ? <Code2 className="fw2-cds-tech-svg" /> : <CdsTechGlyph kind={svc.icon} />}
+                        <span>{svc.label}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {proj.layout === 'wide-service' && proj.primary && (
+                  <div className="fw2-cds-stack-wide">
+                    <div className="fw2-cds-wide-lead">
+                      <CdsTechGlyph kind={proj.primary.icon} />
+                      <div>
+                        <strong>{proj.primary.label}</strong>
+                        <small>{proj.primary.sub}</small>
+                      </div>
+                    </div>
+                    <div className="fw2-cds-wide-count">
+                      <b>{proj.primary.count}</b>
+                      <small>服务</small>
+                    </div>
+                  </div>
+                )}
+
+                {(proj.layout === 'wide-config' || proj.layout === 'wide-repo') && proj.primary && (
+                  <div className="fw2-cds-stack-wide" data-muted="true">
+                    <div className="fw2-cds-wide-lead">
+                      {proj.layout === 'wide-repo' ? (
+                        <Github className="fw2-cds-tech-svg" />
+                      ) : (
+                        <FolderGit2 className="fw2-cds-tech-svg" />
+                      )}
+                      <div style={{ minWidth: 0 }}>
+                        <small>{proj.layout === 'wide-repo' ? '代码仓库' : '项目配置'}</small>
+                        <strong>{proj.primary.label}</strong>
+                        <small>{proj.primary.sub}</small>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                <div className="fw2-cds-proj-metrics">
+                  <span className="fw2-cds-metric-left">
+                    <Box />
+                    <span>{proj.online}</span>
+                    <Gauge data-hot={proj.cpuHot || undefined} />
+                    <span data-hot={proj.cpuHot || undefined}>{proj.cpu}</span>
+                  </span>
+                  <span>{proj.rate}</span>
+                </div>
+
+                <div className="fw2-cds-proj-foot">
+                  <span className="fw2-cds-foot-left">
+                    <span>{proj.env}</span>
+                    {proj.branch && (
+                      <>
+                        <GitBranch />
+                        <span className="fw2-mono">{proj.branch}</span>
+                      </>
+                    )}
+                    <span>{proj.branches}</span>
+                  </span>
+                  <span style={{ flexShrink: 0 }}>{proj.ago}</span>
+                </div>
+              </article>
+            ))}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (isLlmgw) {
+    const lgStageVars: CSSProperties =
+      stageTheme === 'dark'
+        ? ({
+            '--fw-brand': 'rgb(167, 139, 250)',
+            '--fw-lg-page': 'rgb(3, 8, 10)',
+            '--fw-lg-surface': 'rgb(12, 17, 20)',
+            '--fw-lg-code': 'rgb(9, 16, 20)',
+            '--fw-lg-ink': 'rgb(252, 252, 254)',
+            '--fw-lg-sub': 'rgb(196, 196, 204)',
+            '--fw-lg-muted': 'rgb(161, 161, 170)',
+            '--fw-lg-line': 'rgba(255, 255, 255, 0.1)',
+            '--fw-lg-soft': 'rgba(167, 139, 250, 0.14)',
+          } as CSSProperties)
+        : ({
+            '--fw-brand': 'rgb(124, 58, 237)',
+            '--fw-lg-page': 'rgb(248, 250, 252)',
+            '--fw-lg-surface': 'rgb(255, 255, 255)',
+            '--fw-lg-code': 'rgb(241, 245, 249)',
+            '--fw-lg-ink': 'rgb(17, 24, 39)',
+            '--fw-lg-sub': 'rgb(55, 65, 81)',
+            '--fw-lg-muted': 'rgb(75, 85, 99)',
+            '--fw-lg-line': 'rgb(229, 231, 235)',
+            '--fw-lg-soft': 'rgba(124, 58, 237, 0.1)',
+          } as CSSProperties);
+
+    const lgGroups = [
+      {
+        label: '工作区',
+        items: [
+          { name: '对话', icon: <MessageSquare size={13} /> },
+          { name: '概览', icon: <LayoutDashboard size={13} /> },
+          { name: '请求记录', icon: <Activity size={13} />, active: true },
+          { name: '调用方', icon: <Tags size={13} /> },
+        ],
+      },
+      {
+        label: '路由与开发者',
+        items: [
+          { name: '公开模型', icon: <Layers3 size={13} /> },
+          { name: '上游', icon: <Server size={13} /> },
+          { name: '接入密钥', icon: <KeyRound size={13} /> },
+        ],
+      },
+      {
+        label: '组织 · 治理 · 设置',
+        items: [
+          { name: '团队与成员', icon: <Building2 size={13} /> },
+          { name: '预算与用量', icon: <CircleDollarSign size={13} /> },
+          { name: '审计', icon: <FileClock size={13} /> },
+          { name: '服务网关设置', icon: <SlidersHorizontal size={13} /> },
+          { name: '控制台设置', icon: <Settings size={13} /> },
+        ],
+      },
+    ];
+
+    const lgPulse = [
+      { label: '请求量', value: '18.4 万' },
+      { label: '成功率', value: '99.94%' },
+      { label: 'P95 耗时', value: '412 ms' },
+      { label: '速率（末 15 分）', value: '128 / 分' },
+      { label: 'Token（输入+输出）', value: '4,820 万' },
+      { label: '调用身份（UserID）', value: '36' },
+    ];
+
+    return (
+      <div
+        className="fw2-lg-real-shell"
+        data-stage-theme={stageTheme}
+        style={lgStageVars}
+        aria-label={`${profile.systemName} 实时外壳快照`}
+      >
+        <header className="fw2-lg-header" data-highlighted={activePin === '02' || undefined}>
+          <div className="fw2-btn-row" style={{ gap: '0.625rem' }}>
+            <div className="fw2-lg-brand-row">
+              <span className="fw2-lg-brand-mark">
+                <Activity size={14} />
+              </span>
+              <strong style={{ fontSize: '0.8438rem' }}>LLM Gateway</strong>
+            </div>
+            <span className="fw2-lg-tenant-box">
+              <Building2 size={12} />
+              <span style={{ color: 'var(--fw-lg-muted)' }}>组织</span>
+              <strong>prd-agent-prod</strong>
+              <ChevronDown size={11} />
+            </span>
+          </div>
+
+          <span className="fw2-lg-global-search">
+            <span className="fw2-btn-row" style={{ gap: '0.375rem' }}>
+              <Search size={13} />
+              <span>按 requestId 定位请求</span>
+            </span>
+            <kbd>Enter</kbd>
+          </span>
+
+          <div className="fw2-btn-row" style={{ gap: '0.625rem' }}>
+            <span className="fw2-btn-row" style={{ gap: '0.25rem', color: 'var(--fw-lg-sub)' }}>
+              <BookOpen size={13} />
+              <span>相关教程</span>
+              <ArrowUpRight size={11} />
+            </span>
+            <span className="fw2-btn-row" style={{ gap: '0.25rem', color: 'var(--fw-lg-sub)' }}>
+              <BookOpen size={13} />
+              <span>文档</span>
+            </span>
+            <span className="fw2-lg-tenant-box">
+              <strong>admin</strong>
+              <ChevronDown size={11} />
+            </span>
+          </div>
+        </header>
+
+        <div className="fw2-lg-body">
+          <aside className="fw2-lg-sidebar" aria-label="LLMGW 六组语义侧栏" data-highlighted={activePin === '01' || activePin === '05' || undefined}>
+            <div className="fw2-lg-side-head">
+              <span>工作空间</span>
+              <PanelLeftClose size={14} />
+            </div>
+            {lgGroups.map(group => (
+              <div key={group.label} className="fw2-lg-group">
+                <div className="fw2-lg-group-label">{group.label}</div>
+                {group.items.map(item => (
+                  <span key={item.name} className="fw2-lg-nav-item" data-active={item.active || undefined}>
+                    {item.icon}
+                    <span>{item.name}</span>
+                  </span>
+                ))}
+              </div>
+            ))}
+            <div className="fw2-lg-bug-foot">
+              <span className="fw2-btn-row" style={{ gap: '0.375rem' }}>
+                <Bug size={13} />
+                <span>提交缺陷</span>
+              </span>
+              <kbd>Ctrl+B</kbd>
+            </div>
+          </aside>
+
+          <div className="fw2-lg-content">
+            <div className="fw2-lg-pulse-wrap" data-highlighted={activePin === '03' || undefined}>
+              <div className="fw2-btn-row" style={{ justifyContent: 'space-between' }}>
+                <strong style={{ fontSize: '1rem' }}>请求记录</strong>
+                <div className="fw2-btn-row" style={{ gap: '0.375rem' }}>
+                  <span className="fw2-stag" data-tone="ok">
+                    网关服务可连接 · 上游 12/12
+                  </span>
+                  <span className="fw2-lg-tenant-box" style={{ height: '1.625rem' }}>
+                    <span>24 小时</span>
+                    <strong style={{ color: 'var(--fw-brand)' }}>7 天</strong>
+                    <span>30 天</span>
+                  </span>
+                </div>
+              </div>
+              <div className="fw2-lg-pulse-grid">
+                {lgPulse.map(fact => (
+                  <div key={fact.label} className="fw2-lg-pulse-cell">
+                    <span>{fact.label}</span>
+                    <strong>{fact.value}</strong>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="fw2-lg-work-split" data-highlighted={activePin === '04' || undefined}>
+              <div style={{ overflowX: 'auto' }}>
+                <table className="fw2-lg-table">
+                  <thead>
+                    <tr>
+                      <th>Request ID</th>
+                      <th>调用方</th>
+                      <th>公开模型</th>
+                      <th>TTFT</th>
+                      <th>状态</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td className="fw2-mono">req_9f3a81c2</td>
+                      <td>prd-api.review</td>
+                      <td>claude-sonnet-4</td>
+                      <td>380 ms</td>
+                      <td>
+                        <span className="fw2-stag" data-tone="ok">
+                          200 命中
+                        </span>
+                      </td>
+                    </tr>
+                    <tr data-selected="true">
+                      <td className="fw2-mono" style={{ fontWeight: 700 }}>
+                        req_9f3a81b9
+                      </td>
+                      <td>cds.design-audit</td>
+                      <td>gemini-2.5-pro</td>
+                      <td>640 ms</td>
+                      <td>
+                        <span className="fw2-stag" data-tone="warn">
+                          2 跳 · 故障转移
+                        </span>
+                      </td>
+                    </tr>
+                    <tr>
+                      <td className="fw2-mono">req_9f3a81a4</td>
+                      <td>map.defect-triage</td>
+                      <td>gpt-4.1</td>
+                      <td>290 ms</td>
+                      <td>
+                        <span className="fw2-stag" data-tone="ok">
+                          200 命中
+                        </span>
+                      </td>
+                    </tr>
+                    <tr>
+                      <td className="fw2-mono">req_9f3a8190</td>
+                      <td>prd-api.weekly</td>
+                      <td>claude-sonnet-4</td>
+                      <td>405 ms</td>
+                      <td>
+                        <span className="fw2-stag" data-tone="ok">
+                          200 命中
+                        </span>
+                      </td>
+                    </tr>
+                    <tr>
+                      <td className="fw2-mono">req_9f3a817c</td>
+                      <td>prd-api.doc-diff</td>
+                      <td>gemini-2.5-flash</td>
+                      <td>165 ms</td>
+                      <td>
+                        <span className="fw2-stag" data-tone="ok">
+                          200 命中
+                        </span>
+                      </td>
+                    </tr>
+                    <tr>
+                      <td className="fw2-mono">req_9f3a8163</td>
+                      <td>cds.plan-review</td>
+                      <td>claude-sonnet-4</td>
+                      <td>512 ms</td>
+                      <td>
+                        <span className="fw2-stag" data-tone="ok">
+                          200 命中
+                        </span>
+                      </td>
+                    </tr>
+                    <tr>
+                      <td className="fw2-mono">req_9f3a814e</td>
+                      <td>map.visual-prompt</td>
+                      <td>gpt-4.1-mini</td>
+                      <td>218 ms</td>
+                      <td>
+                        <span className="fw2-stag" data-tone="ok">
+                          200 命中
+                        </span>
+                      </td>
+                    </tr>
+                    <tr>
+                      <td className="fw2-mono">req_9f3a812b</td>
+                      <td>imp.field-ocr</td>
+                      <td>gemini-2.5-flash</td>
+                      <td>244 ms</td>
+                      <td>
+                        <span className="fw2-stag" data-tone="ok">
+                          200 命中
+                        </span>
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+
+              <aside className="fw2-lg-drawer" aria-label="GenerationDetailsDrawer 调用链详情抽屉">
+                <div className="fw2-btn-row" style={{ justifyContent: 'space-between' }}>
+                  <strong>GenerationDetailsDrawer</strong>
+                  <span className="fw2-stag" data-tone="info">
+                    脱敏已落盘
+                  </span>
+                </div>
+                <span style={{ color: 'var(--fw-lg-sub)' }}>
+                  1. 主池 <code>anthropic-hk</code> 429 (180ms) -&gt; 2. 备池 <code>vertex-sg</code> 200 (460ms)
+                </span>
+                <pre className="fw2-lg-code-slot">{`{\n  "requestId": "req_9f3a81b9",\n  "upstream": "vertex-sg",\n  "status": 200,\n  "ttftMs": 640,\n  "auth": "[REDACTED]",\n  "tokens": { "in": 1820, "out": 590 }\n}`}</pre>
+              </aside>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  /* 自定义特殊框架通用外壳兜底（不画假浏览器三圆点） */
+  return (
+    <div
+      className="fw2-desktop-bento"
+      data-stage-theme={stageTheme}
+      aria-label={`${profile.systemName} 实时外壳快照`}
+    >
+      <div className="fw2-browser-win">
+        <div className="fw2-browser-chrome" data-highlighted={activePin === '02' || undefined}>
+          <strong style={{ fontSize: '0.8125rem' }}>{p.topBarBreadcrumb}</strong>
+          <div className="fw2-btn-row">
+            {p.topBarPills.slice(0, 2).map(pill => (
+              <span key={pill} className="fw2-stag" data-tone="info">
+                {pill}
+              </span>
+            ))}
+            <span className="fw2-brand-btn" style={{ minHeight: '1.6875rem', padding: '0 0.625rem', fontSize: '0.75rem' }}>
+              {p.primaryCta}
+            </span>
+          </div>
+        </div>
+
+        <div className="fw2-browser-layout">
+          <aside className="fw2-browser-rail" aria-label="全局导航示意" data-highlighted={activePin === '01' || undefined}>
+            <div style={{ fontWeight: 750, padding: '0.25rem 0.5rem', color: 'var(--fw-brand)', fontSize: '0.7813rem' }}>
+              {profile.systemName}
+            </div>
+            {p.railItems.slice(0, 6).map((item, idx) => (
+              <div key={item} className="fw2-browser-nav" data-active={idx === 0 || undefined}>
+                <span>{item}</span>
+              </div>
+            ))}
+          </aside>
+
+          <div className="fw2-browser-main" data-highlighted={activePin === '04' || activePin === '03' || undefined}>
+            <div className="fw2-browser-cards-grid">
+              {p.workspaceRows.slice(0, 3).map(row => (
+                <div key={row.title} className="fw2-device-card">
+                  <div className="fw2-btn-row" style={{ justifyContent: 'space-between' }}>
+                    <strong>{row.title}</strong>
+                    <span className="fw2-stag" data-tone={row.tone}>
+                      {row.status}
+                    </span>
+                  </div>
+                  <span style={{ color: 'var(--fw-stage-muted)', fontSize: '0.75rem' }}>{row.meta}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div className="fw2-bento-side">
+        <div className="fw2-bento-tile" data-highlighted={activePin === '05' || undefined}>
+          <div className="fw2-btn-row" style={{ justifyContent: 'space-between' }}>
+            <strong style={{ fontSize: '0.8125rem' }}>核心交互控件速览</strong>
+            <code style={{ fontSize: '0.75rem', color: 'var(--fw-stage-muted)' }}>{profile.agentManifest.shellMarker}</code>
+          </div>
+          <div className="fw2-btn-row">
+            <span className="fw2-brand-btn">{p.primaryCta}</span>
+            <span className="fw2-sec-btn">次要操作</span>
+            <span className="fw2-danger-outline-btn">风险拦截</span>
           </div>
         </div>
       </div>
@@ -731,6 +2495,10 @@ function MetaGovernanceDialog({
               </h3>
               <p>{tier.summary}</p>
               <dl className="fw2-tier-dl">
+                <dt>规范粒度</dt>
+                <dd>
+                  <strong>{tier.scopeBadge}</strong> — {tier.coverageSummary}
+                </dd>
                 <dt>缺项策略</dt>
                 <dd>{tier.uncoveredPolicy}</dd>
                 <dt>覆盖权限</dt>
@@ -1024,7 +2792,7 @@ function ArtboardCustomBoard({
   const [copiedCode, setCopiedCode] = useState('');
 
   return (
-    <div className="fw2-paper" data-fw-screen={standalone ? `custom-${board.no}` : undefined} data-testid={`custom-artboard-${board.no}`}>
+    <div className="fw2-paper" style={frameworkBrandStyle(profile)} data-fw-screen={standalone ? `custom-${board.no}` : undefined} data-testid={`custom-artboard-${board.no}`}>
       <header className="fw2-sheet-hero">
         <div className="fw2-sheet-eyebrow-row">
           <span className="fw2-eyebrow-pill">{board.eyebrow ?? `${profile.systemName} · 特殊框架专属扩展画板 ${board.no}`}</span>
@@ -1161,6 +2929,60 @@ function ArtboardCustomBoard({
   );
 }
 
+function TierScopeModeStrip({
+  activeTier,
+  onChangeTier,
+  rightSlot,
+}: {
+  activeTier: GovernanceTierId;
+  onChangeTier?: (next: GovernanceTierId) => void;
+  rightSlot?: ReactNode;
+}) {
+  const spec = GOVERNANCE_TIERS.find(t => t.id === activeTier) ?? GOVERNANCE_TIERS[2];
+  return (
+    <div className="fw2-tier-mode-strip" data-tier={spec.id} data-testid={`tier-mode-strip-${spec.id}`}>
+      <div className="fw2-tier-mode-copy">
+        <div className="fw2-btn-row" style={{ gap: '0.4375rem' }}>
+          <GovernanceTierBadge tier={spec.id} />
+          <strong>{spec.scopeBadge}</strong>
+        </div>
+        <span>{spec.coverageSummary}</span>
+      </div>
+      <div className="fw2-btn-row">
+        {rightSlot}
+        {onChangeTier && (
+          <div className="fw2-seg" role="group" aria-label="切换框架规范粒度等级">
+            <button
+              type="button"
+              data-testid="tier-pill-strict"
+              aria-pressed={activeTier === 'strict'}
+              onClick={() => onChangeTier('strict')}
+            >
+              严格 (36全组件)
+            </button>
+            <button
+              type="button"
+              data-testid="tier-pill-standard"
+              aria-pressed={activeTier === 'standard'}
+              onClick={() => onChangeTier('standard')}
+            >
+              标准 (色彩+参照包)
+            </button>
+            <button
+              type="button"
+              data-testid="tier-pill-loose"
+              aria-pressed={activeTier === 'loose'}
+              onClick={() => onChangeTier('loose')}
+            >
+              宽松 (极简引导)
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 /* ============================================================================
  * 画板 00（框架首页）：实时基准截图 + 01–05 外壳重要元素硬约定 + 初衷边界 + Agent 机器契约
  * ============================================================================ */
@@ -1170,17 +2992,38 @@ function Artboard00Home({
   revision,
   showAgentFirst,
   standalone,
+  onNavigateTab,
+  activeTier = 'loose',
+  onChangeTier,
 }: {
   profile: DesignFrameworkProfile;
   framework?: Framework;
   revision?: FrameworkRevision;
   showAgentFirst?: boolean;
   standalone?: boolean;
+  onNavigateTab?: (tab: (typeof frameworkTabs)[number]) => void;
+  activeTier?: GovernanceTierId;
+  onChangeTier?: (next: GovernanceTierId) => void;
 }) {
   const [copiedCli, setCopiedCli] = useState(false);
+  const [copiedColor, setCopiedColor] = useState('');
+  const [pinnedPin, setPinnedPin] = useState<string>('');
+  const [hoveredPin, setHoveredPin] = useState<string>('');
+  const activePin = hoveredPin || pinnedPin;
+  const [stageTheme, setStageTheme] = useState<'light' | 'dark'>('light');
+  const [stageView, setStageView] = useState<'mockup' | 'shots'>('mockup');
+  const [selectedShotId, setSelectedShotId] = useState<string>('');
   const manifest = profile.agentManifest;
   const charter = charterOf(revision);
+  const rawOnly = hasRawMaterialWithoutProfile(revision);
+  const mobile = isMobileFramework(profile);
   const shots = profile.livePreview.screenshots ?? (profile.id === 'FW-CDS-UI' ? CDS_LIVE_SHOTS : undefined);
+  const activeShot = shots?.find(s => s.id === selectedShotId) ?? shots?.[stageTheme === 'dark' && shots.length > 1 ? 1 : 0];
+  const applyStageTheme = (next: 'light' | 'dark') => {
+    setStageTheme(next);
+    const pairedShot = next === 'dark' ? shots?.[1] : shots?.[0];
+    if (pairedShot) setSelectedShotId(pairedShot.id);
+  };
 
   const copyScaffold = () => {
     setCopiedCli(true);
@@ -1191,45 +3034,174 @@ function Artboard00Home({
     }
   };
 
-  const agentCard = (
-    <section className="fw2-agent-box" aria-label="智能体机器接入契约" data-testid="agent-manifest-card">
-      <div className="fw2-btn-row" style={{ justifyContent: 'space-between' }}>
-        <strong>
-          <Bot size={15} style={{ display: 'inline', verticalAlign: '-2px', marginRight: '0.375rem' }} />
-          给智能体的接入契约（{manifest.frameworkId} v{revision?.version ?? manifest.version}）
-        </strong>
-        <span className="fw2-chip" data-ok="true">
-          shellMarker: {manifest.shellMarker}
-        </span>
-      </div>
-      <dl className="fw2-field-dl">
-        <dt>正式模块</dt>
-        <dd>
-          <code>{manifest.repoModule}</code> · 壳组件 <code>{manifest.shellComponent}</code>
-        </dd>
-        <dt>唯一令牌源</dt>
-        <dd>
-          <code>{manifest.tokensSource}</code>
-        </dd>
-        <dt>权威规则源</dt>
-        <dd>
-          <code>{manifest.rulesSource}</code>
-        </dd>
-        <dt>门禁硬判据</dt>
-        <dd>{manifest.hardGates.join('；')}</dd>
-      </dl>
-      <div className="fw2-agent-cli">
-        <code>{manifest.scaffoldCli}</code>
+  const selectedAnatomy = profile.shellConventions.find(item => item.pin === activePin);
+
+  const agentContractPanel = (
+    <section
+      className="fw2-spec-panel"
+      aria-label="智能体机器接入契约"
+      data-testid="agent-manifest-card"
+    >
+      <div className="fw2-sec-head">
+        <div className="fw2-btn-row">
+          <Bot size={15} style={{ color: 'var(--fw-brand)' }} />
+          <h3 className="fw2-sec-title">
+            给智能体的接入契约（{manifest.frameworkId} v{revision?.version ?? manifest.version}）
+          </h3>
+          <span className="fw2-chip" data-ok="true">
+            shellMarker: {manifest.shellMarker}
+          </span>
+        </div>
         <button type="button" className="ep-button" onClick={copyScaffold}>
           <Copy size={13} />
           {copiedCli ? '已复制口令' : '复制 Agent 脚手架'}
         </button>
       </div>
+      <div className="fw2-clean-table-wrap">
+        <table className="fw2-clean-table">
+          <tbody>
+            <tr>
+              <td className="fw2-kv-key">正式模块</td>
+              <td>
+                <code>{manifest.repoModule}</code> · 壳组件 <code>{manifest.shellComponent}</code>
+              </td>
+            </tr>
+            <tr>
+              <td className="fw2-kv-key">唯一令牌源</td>
+              <td>
+                <code>{manifest.tokensSource}</code>（禁止硬编码私有色值）
+              </td>
+            </tr>
+            <tr>
+              <td className="fw2-kv-key">权威规则源</td>
+              <td>
+                <code>{manifest.rulesSource}</code>
+              </td>
+            </tr>
+            <tr>
+              <td className="fw2-kv-key">门禁硬判据</td>
+              <td>{manifest.hardGates.join('；')}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div className="fw2-agent-cli">
+        <code>{manifest.scaffoldCli}</code>
+      </div>
     </section>
   );
 
+  const charterPanel = (
+    <section className="fw2-spec-panel" aria-label="框架初衷与适用范围">
+      <div className="fw2-sec-head">
+        <h3 className="fw2-sec-title">设计初衷、适用范围与系统边界（Charter）</h3>
+        <span className="fw2-chip">维护：{charter?.owner ?? profile.charterSummary.owner}</span>
+      </div>
+      <div className="fw2-clean-table-wrap">
+        <table className="fw2-clean-table">
+          <tbody>
+            <tr>
+              <td className="fw2-kv-key">设计初衷</td>
+              <td>{charter?.intent ?? profile.charterSummary.intent}</td>
+            </tr>
+            <tr>
+              <td className="fw2-kv-key">适用范围</td>
+              <td>
+                {charter
+                  ? [charter.scope.system, charter.scope.modules.join('、')].filter(Boolean).join(' · ')
+                  : profile.charterSummary.scopeText}
+                （维护：{charter?.owner ?? profile.charterSummary.owner}）
+                {framework && charter?.example && (
+                  <>
+                    {' · '}
+                    <Link
+                      className="ep-link"
+                      to={`/design?project=${encodeURIComponent(framework.projectId)}&design=${encodeURIComponent(charter.example.designId)}&version=${charter.example.version}`}
+                    >
+                      示意稿 {charter.example.designId} · V{charter.example.version}
+                      <ArrowUpRight size={14} />
+                    </Link>
+                  </>
+                )}
+              </td>
+            </tr>
+            <tr>
+              <td className="fw2-kv-key">解决什么</td>
+              <td>{(charter?.problems.length ? charter.problems : profile.charterSummary.problems).join('；')}</td>
+            </tr>
+            <tr>
+              <td className="fw2-kv-key">不解决什么</td>
+              <td className="dw-muted">{(charter?.nonGoals.length ? charter.nonGoals : profile.charterSummary.nonGoals).join('；')}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      {!!charter?.ruleSources?.length && (
+        <div className="fw2-clean-table-wrap" role="region" aria-label="规则来源" tabIndex={0}>
+          <table className="fw2-clean-table">
+            <thead>
+              <tr>
+                <th scope="col">规则来源条款</th>
+                <th scope="col">提炼出处</th>
+                <th scope="col">源码或测试依据</th>
+              </tr>
+            </thead>
+            <tbody>
+              {charter.ruleSources.map(row => (
+                <tr key={row.rule}>
+                  <td className="fw2-kv-key">{row.rule}</td>
+                  <td>{row.from}</td>
+                  <td className="dw-muted">
+                    <code>{row.evidence}</code>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {!!charter?.moduleDiffs?.length && (
+        <div className="fw2-clean-table-wrap" role="region" aria-label="模块差异" tabIndex={0}>
+          <table className="fw2-clean-table">
+            <thead>
+              <tr>
+                <th scope="col">模块</th>
+                <th scope="col">与公共框架差异</th>
+                <th scope="col">业务原因</th>
+                <th scope="col">归属结论</th>
+              </tr>
+            </thead>
+            <tbody>
+              {charter.moduleDiffs.map(row => (
+                <tr key={row.module + row.diff}>
+                  <td className="fw2-kv-key">{row.module}</td>
+                  <td>{row.diff}</td>
+                  <td className="dw-muted">{row.reason}</td>
+                  <td>
+                    <span className="dw-fw-status" data-state={row.decision === 'pending' ? 'draft' : 'adopted'}>
+                      {diffDecision[row.decision]}
+                    </span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+
+  const contractBentoRow = (
+    <div className="fw2-home-contract-grid">
+      {agentContractPanel}
+      {charterPanel}
+    </div>
+  );
+
   return (
-    <div className="fw2-paper" data-fw-screen={standalone ? 'overview' : undefined}>
+    <div className="fw2-paper" style={frameworkBrandStyle(profile)} data-fw-screen={standalone ? 'overview' : undefined}>
       <header className="fw2-sheet-hero">
         <div className="fw2-sheet-eyebrow-row">
           <span className="fw2-eyebrow-pill">
@@ -1243,183 +3215,404 @@ function Artboard00Home({
             ))}
           </div>
         </div>
-        <h2 className="fw2-sheet-title">{profile.displayTitle} · 实时概览与外壳约定</h2>
-        <p className="fw2-sheet-lead">
-          <strong>3 秒辨识特征：</strong>
-          {profile.humanRecognitionOneLiner}。本页既是人类一眼认出系统骨架的视觉首页，也是智能体落稿前必读的外壳挂载契约。
-        </p>
+        <h2 className="fw2-sheet-title">{profile.displayTitle}</h2>
+        <p className="fw2-sheet-lead">{profile.humanRecognitionOneLiner}</p>
       </header>
 
-      {showAgentFirst && agentCard}
+      {showAgentFirst && contractBentoRow}
 
-      <section className="fw2-sec" aria-label="实时更新的系统基准画面截图">
-        <div className="fw2-sec-heading-stack">
-          <h3 className="fw2-sec-title">实时画面截图（随主干构建自动刷新）</h3>
-          <p className="fw2-sec-sub">{profile.livePreview.workspaceHeadline}</p>
-        </div>
-
-        <LiveSystemShellSnapshot profile={profile} />
-
-        {shots && shots.length > 0 && (
-          <div className="fw2-shots-hero-grid" aria-label="正式壳体实拍图集">
-            {shots.map(shot => (
-              <article key={shot.id} className="fw2-live-shot-card">
-                <div className="fw2-live-shot-img-wrap">
-                  <img src={shot.uri} alt={shot.alt} />
-                </div>
-                <div className="fw2-live-shot-meta">
-                  <strong>{shot.title}（实拍）</strong>
-                  <small>{shot.sub}</small>
-                </div>
-              </article>
-            ))}
-          </div>
-        )}
-      </section>
-
-      <section className="fw2-sec" aria-label="核心外壳与重要元素约定">
-        <div className="fw2-sec-heading-stack">
-          <h3 className="fw2-sec-title">重要元素硬约定（全局导航 · 顶部菜单 · 视图切换 · 主内容面 · 移动壳）</h3>
-          <p className="fw2-sec-sub">任何新页面或设计原型只准在 04 主内容面内创作，01-03 与 05 必须原样复用系统公共壳。</p>
-        </div>
-        {profile.disabledSections?.['00.shell'] ? (
-          <SectionExemptionBanner sectionKey="00.shell" label="公共外壳五要素" disabledSections={profile.disabledSections} />
-        ) : (
-          <div className="fw2-anatomy-list">
-            {profile.shellConventions.map(item => (
-              <article key={item.pin} className="fw2-anatomy-card">
-                <span className="fw2-pin-badge">{item.pin}</span>
-                <div style={{ display: 'grid', gap: '0.25rem', minWidth: 0 }}>
-                  <div className="fw2-btn-row" style={{ justifyContent: 'space-between' }}>
-                    <strong>{item.element}</strong>
-                    <code style={{ fontSize: '0.75rem' }} className="dw-muted">
-                      {item.selectorOrFile}
-                    </code>
+      {!rawOnly && (
+        <section className="fw2-sec" aria-label="实时更新的系统基准画面截图">
+          <div className="fw2-showcase-stage">
+            <div className="fw2-showcase-bar">
+              <div className="fw2-sec-heading-stack">
+                <h3 className="fw2-sec-title">{profile.livePreview.workspaceHeadline}</h3>
+                <p className="fw2-sec-sub">
+                  点击下方 01–05 外壳编号即可在实景样机上高亮定位对应区域；样机可直接点击交互。
+                </p>
+              </div>
+              <div className="fw2-btn-row">
+                {shots && shots.length > 0 && (
+                  <div className="fw2-seg" role="group" aria-label="样机与实拍切换">
+                    <button type="button" aria-pressed={stageView === 'mockup'} onClick={() => setStageView('mockup')}>
+                      1:1 真实壳体
+                    </button>
+                    <button type="button" aria-pressed={stageView === 'shots'} onClick={() => setStageView('shots')}>
+                      现网实拍大图 ({shots.length})
+                    </button>
                   </div>
-                  <div style={{ fontSize: '0.7813rem' }}>{item.spec}</div>
-                  <div style={{ fontSize: '0.75rem', color: 'var(--dw-bad-ink)' }}>禁止：{item.forbidden}</div>
+                )}
+                <div className="fw2-seg" role="group" aria-label="样机明暗实景切换">
+                  <button
+                    type="button"
+                    aria-pressed={stageTheme === 'light'}
+                    onClick={() => applyStageTheme('light')}
+                  >
+                    白底实景
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={stageTheme === 'dark'}
+                    onClick={() => applyStageTheme('dark')}
+                  >
+                    深底实景
+                  </button>
                 </div>
-              </article>
-            ))}
-          </div>
-        )}
-      </section>
+              </div>
+            </div>
 
-      <section className="fw2-sec" aria-label="框架初衷与适用范围">
-        <h3 className="fw2-sec-title">设计初衷与系统边界（Charter）</h3>
-        <div className="fw2-clean-table-wrap">
-          <table className="fw2-clean-table">
-            <tbody>
-              <tr>
-                <td className="fw2-kv-key">设计初衷</td>
-                <td>{charter?.intent ?? profile.charterSummary.intent}</td>
-              </tr>
-              <tr>
-                <td className="fw2-kv-key">适用范围</td>
-                <td>
-                  {charter
-                    ? [charter.scope.system, charter.scope.modules.join('、')].filter(Boolean).join(' · ')
-                    : profile.charterSummary.scopeText}
-                  （维护：{charter?.owner ?? profile.charterSummary.owner}）
-                  {framework && charter?.example && (
-                    <>
-                      {' · '}
-                      <Link
-                        className="ep-link"
-                        to={`/design?project=${encodeURIComponent(framework.projectId)}&design=${encodeURIComponent(charter.example.designId)}&version=${charter.example.version}`}
-                      >
-                        示意稿 {charter.example.designId} · V{charter.example.version}
-                        <ArrowUpRight size={14} />
-                      </Link>
-                    </>
-                  )}
-                </td>
-              </tr>
-              <tr>
-                <td className="fw2-kv-key">解决什么</td>
-                <td>{(charter?.problems.length ? charter.problems : profile.charterSummary.problems).join('；')}</td>
-              </tr>
-              <tr>
-                <td className="fw2-kv-key">不解决什么</td>
-                <td className="dw-muted">{(charter?.nonGoals.length ? charter.nonGoals : profile.charterSummary.nonGoals).join('；')}</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
+            {stageView === 'shots' && shots && shots.length > 0 && activeShot ? (
+              <div className="fw2-live-hero-viewer" aria-label="正式壳体实拍图集">
+                <div className="fw2-btn-row" style={{ justifyContent: 'space-between' }}>
+                  <div>
+                    <strong style={{ fontSize: '0.875rem' }}>{activeShot.title}</strong>
+                    <span className="dw-muted" style={{ marginLeft: '0.5rem', fontSize: '0.7813rem' }}>
+                      {activeShot.sub}
+                    </span>
+                  </div>
+                  <button type="button" className="ep-button" onClick={() => setStageView('mockup')}>
+                    返回 1:1 交互壳体
+                  </button>
+                </div>
+                <div className="fw2-live-hero-frame">
+                  <img src={activeShot.uri} alt={activeShot.alt} />
+                </div>
+              </div>
+            ) : (
+              <LiveSystemShellSnapshot
+                profile={profile}
+                activePin={activePin}
+                stageTheme={stageTheme}
+                onToggleStageTheme={() => applyStageTheme(stageTheme === 'dark' ? 'light' : 'dark')}
+              />
+            )}
 
-        {!!charter?.ruleSources?.length && (
-          <div className="fw2-clean-table-wrap" role="region" aria-label="规则来源" tabIndex={0}>
-            <table className="fw2-clean-table">
-              <thead>
-                <tr>
-                  <th scope="col">规则来源条款</th>
-                  <th scope="col">提炼出处</th>
-                  <th scope="col">源码或测试依据</th>
-                </tr>
-              </thead>
-              <tbody>
-                {charter.ruleSources.map(row => (
-                  <tr key={row.rule}>
-                    <td className="fw2-kv-key">{row.rule}</td>
-                    <td>{row.from}</td>
-                    <td className="dw-muted">
-                      <code>{row.evidence}</code>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-
-        {!!charter?.moduleDiffs?.length && (
-          <div className="fw2-clean-table-wrap" role="region" aria-label="模块差异" tabIndex={0}>
-            <table className="fw2-clean-table">
-              <thead>
-                <tr>
-                  <th scope="col">模块</th>
-                  <th scope="col">与公共框架差异</th>
-                  <th scope="col">业务原因</th>
-                  <th scope="col">归属结论</th>
-                </tr>
-              </thead>
-              <tbody>
-                {charter.moduleDiffs.map(row => (
-                  <tr key={row.module + row.diff}>
-                    <td className="fw2-kv-key">{row.module}</td>
-                    <td>{row.diff}</td>
-                    <td className="dw-muted">{row.reason}</td>
-                    <td>
-                      <span className="dw-fw-status" data-state={row.decision === 'pending' ? 'draft' : 'adopted'}>
-                        {diffDecision[row.decision]}
+            {shots && shots.length > 0 && (
+              <div className="fw2-live-filmstrip-wrap" aria-label="现网真实实拍同步胶片条">
+                <div className="fw2-live-filmstrip-head">
+                  <span>现网实拍同步（{shots.length} 张 · 含白天/黑天控制台首页、分支矩阵、监控中心与 375 × 812 手机抽屉）</span>
+                  <span>点击任意缩略图切换实拍原图检视</span>
+                </div>
+                <div className="fw2-live-filmstrip">
+                  {shots.map(shot => (
+                    <button
+                      key={shot.id}
+                      type="button"
+                      className="fw2-live-film-btn"
+                      data-active={(stageView === 'shots' && activeShot?.id === shot.id) || undefined}
+                      onClick={() => {
+                        setSelectedShotId(shot.id);
+                        setStageView('shots');
+                      }}
+                    >
+                      <span className="fw2-live-film-thumb">
+                        <img src={shot.uri} alt={shot.alt} />
                       </span>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+                      <strong>{shot.title}</strong>
+                      <small>{shot.sub}</small>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
-        )}
-      </section>
-
-      {typeof revision?.material?.skeleton === 'string' && revision.material.skeleton.trim() && (
-        <section className="fw2-sec" aria-label="已登记页面骨架">
-          <h3 className="fw2-sec-title">已登记页面骨架（spec/skeleton.html）</h3>
-          <iframe
-            className="dw-skeleton-preview"
-            sandbox=""
-            referrerPolicy="no-referrer"
-            title="页面骨架"
-            srcDoc={`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'none'">${revision.material.skeleton}`}
-          />
-          <details>
-            <summary>查看骨架源码</summary>
-            <pre>{revision.material.skeleton}</pre>
-          </details>
         </section>
       )}
 
-      {!showAgentFirst && agentCard}
+      {!rawOnly && (
+        <TierScopeModeStrip
+          activeTier={activeTier}
+          onChangeTier={onChangeTier}
+          rightSlot={
+            activeTier === 'strict' && onNavigateTab ? (
+              <button type="button" className="ep-button ep-button--primary" onClick={() => onNavigateTab('components')}>
+                浏览全部 {COMMERCIAL_COMPONENT_DEFS.length} 项售卖级 UI 组件
+              </button>
+            ) : activeTier === 'standard' && onNavigateTab ? (
+              <button type="button" className="ep-button" onClick={() => onNavigateTab('tokens')}>
+                查看 02 完整色彩体系
+              </button>
+            ) : undefined
+          }
+        />
+      )}
+
+      {!rawOnly && activeTier === 'standard' && (
+        <section className="fw2-sec" aria-label="核心色彩体系基因速览">
+          <div className="fw2-sec-head">
+            <h3 className="fw2-sec-title">标准色彩体系核心令牌（点击复制，须全员统一遵守）</h3>
+            {copiedColor ? (
+              <span className="fw2-chip" data-ok="true">
+                已复制 {copiedColor}
+              </span>
+            ) : onNavigateTab ? (
+              <button type="button" className="ep-link" onClick={() => onNavigateTab('tokens')}>
+                查看完整 20 色阶与状态色总表
+              </button>
+            ) : null}
+          </div>
+          <div className="fw2-palette-dna-strip">
+            {[
+              ...profile.palettes.primary.slice(0, 3),
+              ...profile.palettes.neutral.slice(0, 2),
+              ...profile.palettes.semantic.slice(0, 2),
+            ].map(sw => (
+              <button
+                key={sw.name}
+                type="button"
+                className="fw2-dna-swatch"
+                onClick={() => {
+                  const val = sw.cssVar || sw.lightHex;
+                  setCopiedColor(val);
+                  try {
+                    void navigator.clipboard?.writeText(val);
+                  } catch {
+                    /* ignore */
+                  }
+                }}
+              >
+                <span className="fw2-dna-chip" style={{ backgroundColor: sw.lightHex }} />
+                <span className="fw2-dna-meta">
+                  <strong>{sw.name}</strong>
+                  <code>{sw.lightHex} · {sw.cssVar}</code>
+                </span>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {!rawOnly && activeTier === 'loose' && (
+        <div className="fw2-loose-bento-2">
+          <section className="fw2-spec-panel" aria-label="核心色彩体系基因速览">
+            <div className="fw2-sec-head">
+              <h3 className="fw2-sec-title">核心品牌色卡基因带（宽松模式锚定主色与表面基调）</h3>
+              {copiedColor ? (
+                <span className="fw2-chip" data-ok="true">
+                  已复制 {copiedColor}
+                </span>
+              ) : onNavigateTab ? (
+                <button type="button" className="ep-link" onClick={() => onNavigateTab('tokens')}>
+                  查看完整 20 色阶
+                </button>
+              ) : null}
+            </div>
+            <div className="fw2-palette-dna-strip">
+              {[
+                ...profile.palettes.primary.slice(0, 3),
+                ...profile.palettes.neutral.slice(0, 2),
+                ...profile.palettes.semantic.slice(0, 2),
+              ].map(sw => (
+                <button
+                  key={sw.name}
+                  type="button"
+                  className="fw2-dna-swatch"
+                  onClick={() => {
+                    const val = sw.cssVar || sw.lightHex;
+                    setCopiedColor(val);
+                    try {
+                      void navigator.clipboard?.writeText(val);
+                    } catch {
+                      /* ignore */
+                    }
+                  }}
+                >
+                  <span className="fw2-dna-chip" style={{ backgroundColor: sw.lightHex }} />
+                  <span className="fw2-dna-meta">
+                    <strong>{sw.name}</strong>
+                    <code>{sw.lightHex} · {sw.cssVar}</code>
+                  </span>
+                </button>
+              ))}
+            </div>
+          </section>
+
+          <section className="fw2-spec-panel" aria-label="宽松模式三条底线劝导">
+            <h3 className="fw2-sec-title">宽松模式 · 三条体验底线（其余组件与版式自由设计）</h3>
+            <div className="fw2-loose-guardrails">
+              <article className="fw2-guardrail-card">
+                <strong>01 双主题可读对比度底线</strong>
+                <p>继承品牌主色与冷/暖中性底色基调；深浅双主题正文对比度不低于 4.5:1，白天浅色严禁暗黑硬编码块。</p>
+              </article>
+              <article className="fw2-guardrail-card">
+                <strong>02 异常直白说人话与恢复出口</strong>
+                <p>空态、弱网与报错界面给出下一步可点动作，不向用户裸露 HTTP 状态码、堆栈或英文枚举。</p>
+              </article>
+              <article className="fw2-guardrail-card">
+                <strong>03 组件形态与多框架自由权</strong>
+                <p>允许自由创造新组件、局部重构及多框架并行混搭；下方外壳与标准画板仅作灵感参考，不做阻断拦截。</p>
+              </article>
+            </div>
+          </section>
+        </div>
+      )}
+
+      {!rawOnly && (
+        <section className="fw2-sec" aria-label="核心外壳与重要元素约定">
+          <div className="fw2-sec-head">
+            <h3 className="fw2-sec-title">
+              {activeTier === 'loose'
+                ? '外壳五要素定位参考（宽松模式不强制，点击可高亮样机区域）'
+                : '外壳五要素结构化定位（点击高亮样机区域）'}
+            </h3>
+            {selectedAnatomy && (
+              <span className="fw2-sec-sub">
+                当前定位 <strong>{selectedAnatomy.pin} {selectedAnatomy.element}</strong> · 禁止：{selectedAnatomy.forbidden}
+              </span>
+            )}
+          </div>
+          {profile.disabledSections?.['00.shell'] ? (
+            <SectionExemptionBanner sectionKey="00.shell" label="公共外壳五要素" disabledSections={profile.disabledSections} />
+          ) : (
+            <div className="fw2-anatomy-grid-5">
+              {profile.shellConventions.map(item => (
+                <button
+                  key={item.pin}
+                  type="button"
+                  className="fw2-anatomy-tile"
+                  data-active={activePin === item.pin || undefined}
+                  aria-pressed={pinnedPin === item.pin}
+                  onMouseEnter={() => setHoveredPin(item.pin)}
+                  onMouseLeave={() => setHoveredPin(prev => (prev === item.pin ? '' : prev))}
+                  onClick={() => {
+                    setPinnedPin(prev => {
+                      const next = prev === item.pin ? '' : item.pin;
+                      if (!next) setHoveredPin('');
+                      return next;
+                    });
+                  }}
+                >
+                  <div className="fw2-btn-row" style={{ justifyContent: 'space-between', width: '100%' }}>
+                    <span className="fw2-pin-badge">{item.pin}</span>
+                    <code style={{ fontSize: '0.75rem' }} className="dw-muted">
+                      {item.selectorOrFile.split(' ')[0]}
+                    </code>
+                  </div>
+                  <strong style={{ fontSize: '0.8125rem' }}>{item.element}</strong>
+                  <small>{item.spec}</small>
+                  <span className="fw2-anatomy-forbid">禁：{item.forbidden}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
+      {!rawOnly && standalone && onNavigateTab && activeTier !== 'loose' && (
+        <section className="fw2-sec" aria-label="四大规范画板视觉导航">
+          <h3 className="fw2-sec-title">
+            {activeTier === 'strict' ? '严格全量规范画板（含 36 项售卖级 UI 组件库）' : '标准规范画板（色彩体系与参照规范包全集）'}
+          </h3>
+          <div className="fw2-pillar-bento-4">
+            <button type="button" className="fw2-pillar-tile" onClick={() => onNavigateTab('principles')}>
+              <div className="fw2-pillar-art" aria-hidden="true">
+                <span className="fw2-pcard-no">1</span>
+                <span style={{ fontSize: '0.75rem', fontWeight: 650 }}>主流程</span>
+                <ChevronRight size={13} />
+                <span className="fw2-stag" data-tone="info">
+                  Tab 1–3
+                </span>
+              </div>
+              <div>
+                <strong>01 交互原则与架构</strong>
+                <div className="dw-muted" style={{ fontSize: '0.75rem' }}>
+                  {profile.principles.length} 条交互铁律 · 闭环流程与信息架构
+                </div>
+              </div>
+            </button>
+
+            <button type="button" className="fw2-pillar-tile" onClick={() => onNavigateTab('tokens')}>
+              <div className="fw2-pillar-art" aria-hidden="true">
+                {profile.palettes.primary.slice(0, 4).map(sw => (
+                  <i
+                    key={sw.name}
+                    style={{
+                      width: '1.125rem',
+                      height: '1.125rem',
+                      borderRadius: '0.3125rem',
+                      backgroundColor: sw.lightHex,
+                      border: '1px solid rgba(128,128,128,0.28)',
+                    }}
+                  />
+                ))}
+                <strong className="fw2-mono" style={{ marginLeft: 'auto', fontSize: '0.875rem' }}>
+                  Aa
+                </strong>
+              </div>
+              <div>
+                <strong>02 色彩体系与设计规范</strong>
+                <div className="dw-muted" style={{ fontSize: '0.75rem' }}>
+                  20 色令牌 · 状态色对照 · 字阶间距阴影 · 32 图标
+                </div>
+              </div>
+            </button>
+
+            <button type="button" className="fw2-pillar-tile" onClick={() => onNavigateTab('components')}>
+              <div className="fw2-pillar-art" aria-hidden="true">
+                <span
+                  className="fw2-brand-btn"
+                  style={{ minHeight: '1.5rem', padding: '0 0.5rem', fontSize: '0.75rem' }}
+                >
+                  主动作
+                </span>
+                <span className="fw2-stag" data-tone="ok">
+                  {activeTier === 'strict' ? '6 大类 36 项' : '14 核心项'}
+                </span>
+              </div>
+              <div>
+                <strong>
+                  {activeTier === 'strict'
+                    ? `03 售卖级全量组件 (${COMMERCIAL_COMPONENT_DEFS.length})`
+                    : `03 标准核心组件 (${profile.componentSpecimens.length})`}
+                </strong>
+                <div className="dw-muted" style={{ fontSize: '0.75rem' }}>
+                  {activeTier === 'strict'
+                    ? '对标商业 UI 组件库完整列举全部 36 项标准控件'
+                    : '对齐参照规范包 14 类业务核心活体组件'}
+                </div>
+              </div>
+            </button>
+
+            <button type="button" className="fw2-pillar-tile" onClick={() => onNavigateTab('states')}>
+              <div className="fw2-pillar-art" aria-hidden="true">
+                <span style={{ width: '42%', height: '0.4375rem', borderRadius: '0.25rem', background: 'rgba(148,163,184,0.38)' }} />
+                <span className="fw2-stag" data-tone="warn" style={{ marginLeft: 'auto' }}>
+                  409 / 弱网
+                </span>
+              </div>
+              <div>
+                <strong>04 通用状态 ({profile.stateSpecimens.length})</strong>
+                <div className="dw-muted" style={{ fontSize: '0.75rem' }}>
+                  10 张微缩屏幕完整演示空态、冲突与断网恢复
+                </div>
+              </div>
+            </button>
+          </div>
+        </section>
+      )}
+
+      {rawOnly && typeof revision?.material?.skeleton === 'string' && revision.material.skeleton.trim() && (
+        <section className="fw2-spec-panel" aria-label="已登记页面骨架">
+          <div className="fw2-sec-head">
+            <h3 className="fw2-sec-title">已登记页面骨架实时沙盒与源码（spec/skeleton.html）</h3>
+            <span className="fw2-chip">{mobile ? '375×812 比例框' : '桌面比例框'}</span>
+          </div>
+          <div className="fw2-skeleton-bento-2">
+            <div className="fw2-skeleton-stage" data-mobile={mobile || undefined}>
+              <iframe
+                className="dw-skeleton-preview"
+                sandbox=""
+                referrerPolicy="no-referrer"
+                title="页面骨架"
+                srcDoc={`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'none'">${revision.material.skeleton}`}
+              />
+            </div>
+            <pre className="fw2-custom-code-box">{revision.material.skeleton}</pre>
+          </div>
+        </section>
+      )}
+
+      {!showAgentFirst && contractBentoRow}
     </div>
   );
 }
@@ -1440,7 +3633,7 @@ function Artboard01Principles({
   const rawRules = typeof revision?.material?.rules === 'string' ? revision.material.rules.trim() : '';
 
   return (
-    <div className="fw2-paper" data-fw-screen={standalone ? 'principles' : undefined}>
+    <div className="fw2-paper" style={frameworkBrandStyle(profile)} data-fw-screen={standalone ? 'principles' : undefined}>
       <header className="fw2-sheet-hero">
         <div className="fw2-sheet-eyebrow-row">
           <span className="fw2-eyebrow-pill">{profile.eyebrow00}</span>
@@ -1464,242 +3657,259 @@ function Artboard01Principles({
       )}
 
       {(!rawOnly || rawRules.length > 0) && (
-      <section className="fw2-sec" aria-label="核心交互原则">
-        <div className="fw2-principles-grid">
-          {profile.principles.map(item => (
-            <article key={item.no} className="fw2-pcard">
-              <div className="fw2-pcard-head">
-                <span className="fw2-pcard-no">{item.no}</span>
-                <strong>{item.title}</strong>
-              </div>
-              <p>{item.body}</p>
-              <small>{item.ref}</small>
-            </article>
-          ))}
-        </div>
-      </section>
-      )}
-
-      {!rawOnly && (
-      <>
-      <section className="fw2-sec" aria-label="核心主流程">
-        <h3 className="fw2-sec-title">{profile.flowTitle}</h3>
-        <div className="fw2-flow-chain">
-          {profile.flowSteps.map((st, idx) => (
-            <div key={st.step} style={{ display: 'inline-flex', alignItems: 'center', gap: '0.375rem' }}>
-              <div className="fw2-flow-node" data-highlight={st.highlight ? 'true' : undefined}>
-                <strong>{st.step}</strong>
-                <span>{st.sub}</span>
-              </div>
-              {idx < profile.flowSteps.length - 1 && (
-                <span className="fw2-flow-arrow" aria-hidden="true">
-                  ›
-                </span>
-              )}
-            </div>
-          ))}
-        </div>
-      </section>
-
-      <div className="fw2-split-2">
-        <section className="fw2-sec" aria-label="跨端信息架构">
-          <h3 className="fw2-sec-title">信息架构</h3>
-          <div className="fw2-arch-cols">
-            {profile.archZones.map(zone => (
-              <article key={zone.zone} className="fw2-arch-card" data-muted={zone.muted ? 'true' : undefined}>
-                <div className="fw2-arch-banner">
-                  <strong>{zone.zone}</strong>
-                  <small>{zone.badge}</small>
+        <section className="fw2-sec" aria-label="核心交互原则">
+          <div className="fw2-principles-grid">
+            {profile.principles.map((item, idx) => (
+              <article key={item.no} className="fw2-pcard">
+                <div className="fw2-pcard-head">
+                  <span className="fw2-pcard-no">{idx + 1}</span>
+                  <strong>{item.title}</strong>
                 </div>
-                <ul>
-                  {zone.items.map(line => (
-                    <li key={line}>{line}</li>
-                  ))}
-                </ul>
+                <p>{item.body}</p>
+                <small>{item.ref}</small>
               </article>
             ))}
           </div>
-          <p className="fw2-info-callout">{profile.archFootnote}</p>
         </section>
+      )}
 
-        <section className="fw2-sec" aria-label="现行规则调整对照">
-          <h3 className="fw2-sec-title">{profile.adjustmentsTitle}</h3>
-          <div className="fw2-clean-table-wrap">
-            <table className="fw2-clean-table">
-              <thead>
-                <tr>
-                  <th scope="col">原规则 / 历史痛点</th>
-                  <th scope="col">本框架方案</th>
-                </tr>
-              </thead>
-              <tbody>
-                {profile.adjustments.map(row => (
-                  <tr key={row.no}>
-                    <td className="dw-muted">
-                      {String(row.no).padStart(2, '0')} {row.before}
-                    </td>
-                    <td>
-                      <strong>{row.after}</strong>
-                    </td>
-                  </tr>
+      {!rawOnly && (
+        <>
+          <section className="fw2-sec" aria-label="核心主流程">
+            <h3 className="fw2-sec-title">{profile.flowTitle}</h3>
+            <div className="fw2-flow-chain">
+              {profile.flowSteps.map((st, idx) => (
+                <div key={st.step} className="fw2-flow-item">
+                  <div className="fw2-flow-node" data-highlight={st.highlight || idx === 0 || idx === profile.flowSteps.length - 1 ? 'true' : undefined}>
+                    <strong>{st.step}</strong>
+                    <span>{st.sub}</span>
+                  </div>
+                  {idx < profile.flowSteps.length - 1 && (
+                    <span className="fw2-flow-arrow" aria-hidden="true">
+                      ›
+                    </span>
+                  )}
+                </div>
+              ))}
+            </div>
+          </section>
+
+          <div className="fw2-split-2">
+            <section className="fw2-sec" aria-label="跨端信息架构">
+              <h3 className="fw2-sec-title">信息架构</h3>
+              <div className="fw2-arch-cols">
+                {profile.archZones.map(zone => (
+                  <article key={zone.zone} className="fw2-arch-card" data-muted={zone.muted ? 'true' : undefined}>
+                    <div className="fw2-arch-banner">
+                      <strong>{zone.zone}</strong>
+                      <small>{zone.badge}</small>
+                    </div>
+                    <ul>
+                      {zone.items.map(line => (
+                        <li key={line}>{line}</li>
+                      ))}
+                    </ul>
+                  </article>
                 ))}
-              </tbody>
-            </table>
+              </div>
+              <p className="fw2-info-callout">{profile.archFootnote}</p>
+            </section>
+
+            <section className="fw2-sec" aria-label="现行规则调整对照">
+              <h3 className="fw2-sec-title">{profile.adjustmentsTitle}</h3>
+              <div className="fw2-clean-table-wrap">
+                <table className="fw2-clean-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">原规则 / 痛点</th>
+                      <th scope="col">本框架方案</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {profile.adjustments.map(row => (
+                      <tr key={row.no}>
+                        <td className="dw-muted">
+                          {row.no}. {row.before}
+                        </td>
+                        <td>
+                          <strong>{row.after}</strong>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              {profile.adjustmentsFootnote && <p className="fw2-footnote">{profile.adjustmentsFootnote}</p>}
+            </section>
           </div>
-          <p className="fw2-footnote">{profile.adjustmentsFootnote}</p>
-        </section>
-      </div>
 
-      <section className="fw2-sec" aria-label="系统术语与界面用语对照">
-        <div className="fw2-sec-heading-stack">
-          <h3 className="fw2-sec-title">用语对照：系统术语 → 界面用语</h3>
-          <p className="fw2-sec-sub">界面只出现中间一列的人话说法；底层接口字段与枚举值保持不变。</p>
-        </div>
-        <div className="fw2-clean-table-wrap">
-          <table className="fw2-clean-table">
-            <thead>
-              <tr>
-                <th scope="col">系统术语（禁上界面）</th>
-                <th scope="col">标准界面用语</th>
-                <th scope="col">补充说明</th>
-              </tr>
-            </thead>
-            <tbody>
-              {profile.terms.map(row => (
-                <tr key={row.systemTerm}>
-                  <td className="dw-muted">{row.systemTerm}</td>
-                  <td>
-                    <strong>{row.uiTerm}</strong>
-                  </td>
-                  <td className="dw-muted">{row.note}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </section>
+          {profile.disabledSections?.['01.workbench'] && (
+            <SectionExemptionBanner sectionKey="01.workbench" label={profile.workbenchTitle} disabledSections={profile.disabledSections} />
+          )}
+          {profile.disabledSections?.['01.specialMode'] && (
+            <SectionExemptionBanner sectionKey="01.specialMode" label={profile.specialModeTitle} disabledSections={profile.disabledSections} />
+          )}
 
-      <section className="fw2-sec" aria-label="可读性底线">
-        <h3 className="fw2-sec-title">可读性底线（所有页面必须满足）</h3>
-        <div className="fw2-clean-table-wrap">
-          <table className="fw2-clean-table">
-            <tbody>
-              {profile.readability.map(row => (
-                <tr key={row.label}>
-                  <td className="fw2-kv-key">{row.label}</td>
-                  <td>{row.spec}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </section>
+          {/* 结构化双列工程规范矩阵：全部默认展开平铺，供人类一眼扫读、供智能体精确对齐字段 */}
+          <div className="fw2-spec-matrix-2" aria-label="实施细则与底线结构化矩阵">
+            <section className="fw2-spec-panel" aria-label="系统术语与界面用语对照">
+              <div className="fw2-sec-head">
+                <h3 className="fw2-sec-title">用语对照：系统术语 → 界面用语</h3>
+                <span className="fw2-chip">{profile.terms.length} 组人话映射</span>
+              </div>
+              <div className="fw2-clean-table-wrap">
+                <table className="fw2-clean-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">系统术语（禁上界面）</th>
+                      <th scope="col">标准界面用语</th>
+                      <th scope="col">补充说明</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {profile.terms.map(row => (
+                      <tr key={row.systemTerm}>
+                        <td className="dw-muted">{row.systemTerm}</td>
+                        <td>
+                          <strong>{row.uiTerm}</strong>
+                        </td>
+                        <td className="dw-muted">{row.note}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
 
-      <section className="fw2-sec" aria-label="工作台统一入口契约">
-        <div className="fw2-sec-heading-stack">
-          <h3 className="fw2-sec-title">{profile.workbenchTitle}</h3>
-          <p className="fw2-sec-sub">{profile.workbenchSubtitle}</p>
-        </div>
-        {profile.disabledSections?.['01.workbench'] ? (
-          <SectionExemptionBanner sectionKey="01.workbench" label={profile.workbenchTitle} disabledSections={profile.disabledSections} />
-        ) : (
-          <div className="fw2-clean-table-wrap">
-            <table className="fw2-clean-table">
-              <thead>
-                <tr>
-                  <th scope="col">模块区块</th>
-                  <th scope="col">结构规则</th>
-                  <th scope="col">本期范围</th>
-                  <th scope="col">下一阶段</th>
-                </tr>
-              </thead>
-              <tbody>
-                {profile.workbenchEntries.map(row => (
-                  <tr key={row.block}>
-                    <td className="fw2-kv-key">{row.block}</td>
-                    <td>{row.rule}</td>
-                    <td>{row.currentScope}</td>
-                    <td className="dw-muted">{row.nextScope}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <section className="fw2-spec-panel" aria-label="可读性底线">
+              <div className="fw2-sec-head">
+                <h3 className="fw2-sec-title">可读性底线（所有页面必须满足）</h3>
+                <span className="fw2-chip">{profile.readability.length} 项硬指标</span>
+              </div>
+              <div className="fw2-clean-table-wrap">
+                <table className="fw2-clean-table">
+                  <tbody>
+                    {profile.readability.map(row => (
+                      <tr key={row.label}>
+                        <td className="fw2-kv-key">{row.label}</td>
+                        <td>{row.spec}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+
+            {!profile.disabledSections?.['01.workbench'] && (
+              <section className="fw2-spec-panel" aria-label="工作台统一入口契约">
+                <div className="fw2-sec-head">
+                  <h3 className="fw2-sec-title">{profile.workbenchTitle}</h3>
+                  <span className="fw2-chip">{profile.workbenchEntries.length} 个区块</span>
+                </div>
+                <p className="fw2-sec-sub">{profile.workbenchSubtitle}</p>
+                <div className="fw2-clean-table-wrap">
+                  <table className="fw2-clean-table">
+                    <thead>
+                      <tr>
+                        <th scope="col">模块区块</th>
+                        <th scope="col">结构规则</th>
+                        <th scope="col">本期范围</th>
+                        <th scope="col">下一阶段</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {profile.workbenchEntries.map(row => (
+                        <tr key={row.block}>
+                          <td className="fw2-kv-key">{row.block}</td>
+                          <td>{row.rule}</td>
+                          <td>{row.currentScope}</td>
+                          <td className="dw-muted">{row.nextScope}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+            )}
+
+            <section className="fw2-spec-panel" aria-label="提醒不重复规则">
+              <div className="fw2-sec-head">
+                <h3 className="fw2-sec-title">提醒规则：同一件事只提醒一次</h3>
+                <span className="fw2-chip">{profile.reminders.length} 处出口</span>
+              </div>
+              <div className="fw2-clean-table-wrap">
+                <table className="fw2-clean-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">位置</th>
+                      <th scope="col">放什么</th>
+                      <th scope="col">形式与规则</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {profile.reminders.map(row => (
+                      <tr key={row.place}>
+                        <td className="fw2-kv-key">{row.place}</td>
+                        <td>{row.content}</td>
+                        <td className="dw-muted">{row.rule}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+
+            <section className="fw2-spec-panel" aria-label="开发实现统一交互约定">
+              <div className="fw2-sec-head">
+                <h3 className="fw2-sec-title">{profile.conventionsTitle}</h3>
+                <span className="fw2-chip">{profile.conventions.length} 条统一约定</span>
+              </div>
+              <div className="fw2-clean-table-wrap">
+                <table className="fw2-clean-table">
+                  <tbody>
+                    {profile.conventions.map(row => (
+                      <tr key={row.label}>
+                        <td className="fw2-kv-key">{row.label}</td>
+                        <td>{row.spec}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+
+            {!profile.disabledSections?.['01.specialMode'] && (
+              <section className="fw2-spec-panel" aria-label="特定场景关怀增强模式">
+                <div className="fw2-sec-head">
+                  <h3 className="fw2-sec-title">{profile.specialModeTitle}</h3>
+                  <span className="fw2-chip">{profile.specialModeRows.length} 项增强</span>
+                </div>
+                <p className="fw2-sec-sub">{profile.specialModeSubtitle}</p>
+                <div className="fw2-clean-table-wrap">
+                  <table className="fw2-clean-table">
+                    <tbody>
+                      {profile.specialModeRows.map(row => (
+                        <tr key={row.label}>
+                          <td className="fw2-kv-key">{row.label}</td>
+                          <td>{row.spec}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+            )}
           </div>
-        )}
-      </section>
-
-      <section className="fw2-sec" aria-label="提醒不重复规则">
-        <h3 className="fw2-sec-title">提醒规则：同一件事只提醒一次</h3>
-        <div className="fw2-clean-table-wrap">
-          <table className="fw2-clean-table">
-            <thead>
-              <tr>
-                <th scope="col">位置</th>
-                <th scope="col">放什么</th>
-                <th scope="col">形式与规则</th>
-              </tr>
-            </thead>
-            <tbody>
-              {profile.reminders.map(row => (
-                <tr key={row.place}>
-                  <td className="fw2-kv-key">{row.place}</td>
-                  <td>{row.content}</td>
-                  <td className="dw-muted">{row.rule}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      <section className="fw2-sec" aria-label="开发实现统一交互约定">
-        <h3 className="fw2-sec-title">{profile.conventionsTitle}</h3>
-        <div className="fw2-clean-table-wrap">
-          <table className="fw2-clean-table">
-            <tbody>
-              {profile.conventions.map(row => (
-                <tr key={row.label}>
-                  <td className="fw2-kv-key">{row.label}</td>
-                  <td>{row.spec}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      <section className="fw2-sec" aria-label="特定场景关怀增强模式">
-        <div className="fw2-sec-heading-stack">
-          <h3 className="fw2-sec-title">{profile.specialModeTitle}</h3>
-          <p className="fw2-sec-sub">{profile.specialModeSubtitle}</p>
-        </div>
-        {profile.disabledSections?.['01.specialMode'] ? (
-          <SectionExemptionBanner sectionKey="01.specialMode" label={profile.specialModeTitle} disabledSections={profile.disabledSections} />
-        ) : (
-          <div className="fw2-clean-table-wrap">
-            <table className="fw2-clean-table">
-              <tbody>
-                {profile.specialModeRows.map(row => (
-                  <tr key={row.label}>
-                    <td className="fw2-kv-key">{row.label}</td>
-                    <td>{row.spec}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
-      </>
+        </>
       )}
 
       {!rawOnly && rawRules && (
-        <details className="dw-surface">
-          <summary>查看已登记规则原文（spec/rules.md）</summary>
+        <section className="fw2-spec-panel" aria-label="已登记规则原文">
+          <h3 className="fw2-sec-title">已登记规则原文（spec/rules.md）</h3>
           <div className="dw-markdown">
             <ReadableNotes source={rawRules} />
           </div>
-        </details>
+        </section>
       )}
     </div>
   );
@@ -1826,8 +4036,11 @@ function Artboard02DesignSpec({
     }
   };
 
+  const brandHex = profile.palettes.primary[0]?.lightHex || profile.livePreview.accentHex || 'rgb(29, 74, 116)';
+  const accentHex = profile.palettes.primary[2]?.lightHex || profile.livePreview.accentHex || 'rgb(201, 119, 41)';
+
   return (
-    <div className="fw2-paper" data-fw-screen={standalone ? 'tokens' : undefined}>
+    <div className="fw2-paper" style={frameworkBrandStyle(profile)} data-fw-screen={standalone ? 'tokens' : undefined}>
       <header className="fw2-sheet-hero">
         <div className="fw2-sheet-eyebrow-row">
           <span className="fw2-eyebrow-pill">{profile.eyebrow01}</span>
@@ -1917,15 +4130,13 @@ function Artboard02DesignSpec({
             <h3 className="fw2-sec-title">品牌标</h3>
             <div className="fw2-brand-showcase">
               <span className="fw2-brand-box" data-size="lg" aria-label="登录页主标">
-                <Layers size={26} />
-                <i className="fw2-brand-dot" style={{ backgroundColor: profile.livePreview.accentHex }} />
+                <FrameworkBrandEmblem systemKey={profile.systemKey} brandHex={brandHex} accentHex={accentHex} size={38} />
               </span>
               <span className="fw2-brand-box" data-size="md" aria-label="导航栏方标">
-                <Layers size={20} />
-                <i className="fw2-brand-dot" style={{ backgroundColor: profile.livePreview.accentHex }} />
+                <FrameworkBrandEmblem systemKey={profile.systemKey} brandHex={brandHex} accentHex={accentHex} size={28} />
               </span>
-              <span className="fw2-brand-box" data-size="round" aria-label="圆形头像标">
-                <Layers size={18} />
+              <span className="fw2-brand-box" data-size="round" aria-label="圆形头像标" style={{ overflow: 'hidden' }}>
+                <FrameworkBrandEmblem systemKey={profile.systemKey} brandHex={brandHex} accentHex={accentHex} size={26} />
               </span>
             </div>
             <p className="fw2-sec-sub">{profile.brandNote}</p>
@@ -1978,41 +4189,51 @@ function Artboard02DesignSpec({
 
           {!rawOnly && (
           <>
-          <section className="fw2-sec" aria-label="间距阶梯">
-            <h3 className="fw2-sec-title">间距</h3>
-            <div className="fw2-space-row">
-              {profile.spacingScale.map(sp => {
-                const boxRem = Number((Math.max(10, sp * 1.1) / 16).toFixed(4));
-                return (
-                  <div key={sp} className="fw2-space-item">
-                    <span className="fw2-space-box" style={{ width: `${boxRem}rem`, height: `${boxRem}rem` }} />
-                    <span className="fw2-mono dw-muted" style={{ fontSize: '0.75rem' }}>
-                      {sp}
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-            <p className="fw2-sec-sub">{profile.spacingRule}</p>
-          </section>
+          <div className="fw2-token-duo">
+            <section className="fw2-sec" aria-label="间距阶梯">
+              <h3 className="fw2-sec-title">间距</h3>
+              <div className="fw2-space-row">
+                {profile.spacingScale.map(sp => {
+                  const barHeightRem = Number((Math.max(8, sp * 1.15) / 16).toFixed(4));
+                  return (
+                    <div key={sp} className="fw2-space-item">
+                      <span
+                        className="fw2-space-box"
+                        style={{
+                          width: '1.5rem',
+                          height: `${barHeightRem}rem`,
+                          background: 'color-mix(in srgb, var(--fw-brand) 26%, transparent)',
+                          borderTop: '2px solid var(--fw-brand)',
+                        }}
+                      />
+                      <span className="fw2-mono dw-muted" style={{ fontSize: '0.75rem' }}>
+                        {sp}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+              <p className="fw2-sec-sub">{profile.spacingRule}</p>
+            </section>
 
-          <section className="fw2-sec" aria-label="圆角规格">
-            <h3 className="fw2-sec-title">圆角</h3>
-            <div className="fw2-radii-row">
-              {profile.radii.map(r => {
-                const radRem = Number((r.radius / 16).toFixed(4));
-                return (
-                  <div key={r.px} className="fw2-radius-item">
-                    <span className="fw2-radius-box" style={{ borderRadius: `${radRem}rem` }} />
-                    <strong style={{ fontSize: '0.7813rem' }}>{r.px}</strong>
-                    <small className="dw-muted" style={{ fontSize: '0.75rem' }}>
-                      {r.target}
-                    </small>
-                  </div>
-                );
-              })}
-            </div>
-          </section>
+            <section className="fw2-sec" aria-label="圆角规格">
+              <h3 className="fw2-sec-title">圆角</h3>
+              <div className="fw2-radii-row">
+                {profile.radii.map(r => {
+                  const radRem = Number((r.radius / 16).toFixed(4));
+                  return (
+                    <div key={r.px} className="fw2-radius-item">
+                      <span className="fw2-radius-box" style={{ borderRadius: `${radRem}rem` }} />
+                      <strong style={{ fontSize: '0.7813rem' }}>{r.px}</strong>
+                      <small className="dw-muted" style={{ fontSize: '0.75rem' }}>
+                        {r.target}
+                      </small>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          </div>
 
           <section className="fw2-sec" aria-label="阴影与抬升层级">
             <h3 className="fw2-sec-title">表面与阴影</h3>
@@ -2043,10 +4264,20 @@ function Artboard02DesignSpec({
             </div>
           </section>
 
-          <section className="fw2-sec" aria-label="底层代码组件对应表">
-            <h3 className="fw2-sec-title">{profile.codeMapTitle}</h3>
+          <section className="fw2-spec-panel" aria-label="底层代码组件对应表">
+            <div className="fw2-sec-head">
+              <h3 className="fw2-sec-title">{profile.codeMapTitle}</h3>
+              <span className="fw2-chip">{profile.codeMappings.length} 项实现绑定</span>
+            </div>
             <div className="fw2-clean-table-wrap">
               <table className="fw2-clean-table">
+                <thead>
+                  <tr>
+                    <th scope="col">界面模式</th>
+                    <th scope="col">标准代码组件</th>
+                    <th scope="col">强制约束规则</th>
+                  </tr>
+                </thead>
                 <tbody>
                   {profile.codeMappings.map(row => (
                     <tr key={row.pattern}>
@@ -2089,9 +4320,11 @@ type CompCategoryFilter = 'all' | ComponentSpecimenCategory;
 function ComponentSpecimenCard({
   spec,
   profileId,
+  stageTheme = 'light',
 }: {
   spec: ComponentSpecimenSpec;
   profileId: string;
+  stageTheme?: 'light' | 'dark';
 }) {
   const [scanMode, setScanMode] = useState<'outer' | 'pair'>('outer');
   const [destructMode, setDestructMode] = useState<'keep' | 'void'>('void');
@@ -2119,43 +4352,31 @@ function ComponentSpecimenCard({
         <small>{spec.subtitle}</small>
       </div>
 
-      <div className="fw2-comp-stage">
+      <div className="fw2-comp-stage" data-authentic="true" data-stage-theme={stageTheme}>
         {spec.kind === 'button' && spec.buttonData && (
           <>
             <div className="fw2-btn-row">
-              <button type="button" className="ep-button ep-button--primary">
+              <button type="button" className="fw2-brand-btn">
                 {spec.buttonData.primaryLabel}
               </button>
-              <button type="button" className="ep-button">
+              <button type="button" className="fw2-sec-btn">
                 {spec.buttonData.secondaryLabel}
               </button>
-              <button type="button" className="ep-button fw2-btn-danger-solid">
+              <button type="button" className="fw2-danger-btn">
                 {spec.buttonData.dangerSolidLabel}
               </button>
             </div>
             <div className="fw2-btn-row">
-              <button type="button" className="ep-button fw2-btn-danger-outline">
+              <button type="button" className="fw2-danger-outline-btn">
                 {spec.buttonData.dangerOutlineLabel}
               </button>
-              <button type="button" className="ep-button" disabled>
+              <button type="button" className="fw2-sec-btn" disabled>
                 {spec.buttonData.disabledLabel}
               </button>
-              <button type="button" className="ep-link">
+              <button type="button" className="fw2-text-link-btn">
                 {spec.buttonData.linkLabel}
               </button>
             </div>
-            <table className="fw2-clean-table" style={{ fontSize: '0.75rem' }}>
-              <tbody>
-                {spec.buttonData.hierarchyRows.map(row => (
-                  <tr key={row.role}>
-                    <td>
-                      <strong>{row.role}</strong>
-                    </td>
-                    <td className="dw-muted">{row.desc}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
           </>
         )}
 
@@ -2361,15 +4582,15 @@ function ComponentSpecimenCard({
         {spec.kind === 'action-bar' && spec.actionBarData && (
           <>
             <div className="fw2-mini-obj">
-              <button type="button" className="ep-button ep-button--primary" style={{ width: '100%', justifyContent: 'center' }}>
+              <button type="button" className="fw2-brand-btn" style={{ width: '100%' }}>
                 {spec.actionBarData.singlePrimary}
               </button>
             </div>
             <div className="fw2-mini-obj" style={{ display: 'grid', gridTemplateColumns: '1fr 1.5fr', gap: '0.5rem' }}>
-              <button type="button" className="ep-button" style={{ justifyContent: 'center' }}>
+              <button type="button" className="fw2-sec-btn">
                 {spec.actionBarData.pairSecondary}
               </button>
-              <button type="button" className="ep-button ep-button--primary" style={{ justifyContent: 'center' }}>
+              <button type="button" className="fw2-brand-btn">
                 {spec.actionBarData.pairPrimary}
               </button>
             </div>
@@ -2378,7 +4599,7 @@ function ComponentSpecimenCard({
                 <span className="dw-muted">{spec.actionBarData.summaryHint}</span>
                 <strong className="fw2-mono">{spec.actionBarData.summaryMetric}</strong>
               </div>
-              <button type="button" className="ep-button ep-button--primary" style={{ width: '100%', justifyContent: 'center' }}>
+              <button type="button" className="fw2-brand-btn" style={{ width: '100%' }}>
                 {spec.actionBarData.confirmPrimary}
               </button>
             </div>
@@ -2399,8 +4620,8 @@ function ComponentSpecimenCard({
             <div className="fw2-sheet-mini-foot">
               <button
                 type="button"
-                className={spec.sheetDialogData.danger !== false ? 'ep-button fw2-btn-danger-solid' : 'ep-button ep-button--primary'}
-                style={{ width: '100%', justifyContent: 'center' }}
+                className={spec.sheetDialogData.danger !== false ? 'fw2-danger-btn' : 'fw2-brand-btn'}
+                style={{ width: '100%' }}
               >
                 {spec.sheetDialogData.confirmLabel}
               </button>
@@ -2414,17 +4635,17 @@ function ComponentSpecimenCard({
               <div className="fw2-btn-row">
                 <button
                   type="button"
-                  className="ep-button"
-                  style={activeFilter === 'active' ? { borderColor: 'hsl(var(--primary))', color: 'var(--dw-link-ink)' } : undefined}
+                  className="fw2-sec-btn"
+                  style={activeFilter === 'active' ? { borderColor: 'var(--fw-brand)', color: 'var(--fw-brand)' } : undefined}
                   onClick={() => setActiveFilter(curr => (curr === 'active' ? 'all' : 'active'))}
                 >
                   {activeFilter === 'active' ? spec.filterBarData.activeLabel : spec.filterBarData.allLabel} <ChevronDown size={13} />
                 </button>
-                <button type="button" className="ep-button">
+                <button type="button" className="fw2-sec-btn">
                   {spec.filterBarData.secondDimension} <ChevronDown size={13} />
                 </button>
               </div>
-              <button type="button" className="ep-button" aria-label="切换排序">
+              <button type="button" className="fw2-sec-btn" aria-label="切换排序">
                 <ArrowUpDown size={14} />
               </button>
             </div>
@@ -2433,7 +4654,7 @@ function ComponentSpecimenCard({
                 <span className="fw2-chip">
                   {spec.filterBarData.chipPrefix}：{spec.filterBarData.activeLabel}
                 </span>
-                <button type="button" className="ep-link" onClick={() => setActiveFilter('all')}>
+                <button type="button" className="fw2-text-link-btn" onClick={() => setActiveFilter('all')}>
                   清除筛选
                 </button>
               </div>
@@ -2534,54 +4755,129 @@ function ComponentSpecimenCard({
         )}
       </div>
 
-      <p className="fw2-comp-rule">{spec.rule}</p>
+      <div className="fw2-comp-spec-open" aria-label={`${spec.title} 规格与层级约束`}>
+        <div>
+          <dt>契约</dt>
+          <dd>{spec.rule}</dd>
+        </div>
+        {spec.kind === 'button' && spec.buttonData && (
+          <table className="fw2-clean-table" style={{ fontSize: '0.75rem', marginTop: '0.25rem' }}>
+            <tbody>
+              {spec.buttonData.hierarchyRows.map(row => (
+                <tr key={row.role}>
+                  <td>
+                    <strong>{row.role}</strong>
+                  </td>
+                  <td className="dw-muted">{row.desc}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
     </article>
   );
 }
+
+const LOOSE_SEED_SPECIMEN_KINDS = new Set([
+  'button',
+  'object-card',
+  'field-row',
+  'status-tag',
+  'notice-bar',
+  'sheet-dialog',
+]);
 
 function Artboard03Components({
   profile,
   revision,
   standalone,
+  activeTier = 'loose',
+  onChangeTier,
 }: {
   profile: DesignFrameworkProfile;
   revision?: FrameworkRevision;
   standalone?: boolean;
+  activeTier?: GovernanceTierId;
+  onChangeTier?: (next: GovernanceTierId) => void;
 }) {
   const [cat, setCat] = useState<CompCategoryFilter>('all');
+  const [stageTheme, setStageTheme] = useState<'light' | 'dark'>('light');
+  const [looseShowAll14, setLooseShowAll14] = useState(false);
   const rawOnly = hasRawMaterialWithoutProfile(revision);
   const rawComponents = typeof revision?.material?.components === 'string' ? revision.material.components.trim() : '';
   const specimens = profile.componentSpecimens;
-  const visible = cat === 'all' ? specimens : specimens.filter(item => item.category === cat);
+  const basePool =
+    activeTier === 'loose' && !looseShowAll14
+      ? specimens.filter(item => LOOSE_SEED_SPECIMEN_KINDS.has(item.kind))
+      : specimens;
+  const visible = cat === 'all' ? basePool : basePool.filter(item => item.category === cat);
+
+  const headingSuffix =
+    activeTier === 'strict'
+      ? `售卖级全量 UI 组件目录（6 大类 ${COMMERCIAL_COMPONENT_DEFS.length} 项）`
+      : activeTier === 'standard'
+        ? `标准核心组件规范（${specimens.length} 项参照基准）`
+        : '基础组件灵感参考（宽松模式不限制新组件）';
 
   return (
-    <div className="fw2-paper" data-fw-screen={standalone ? 'components' : undefined}>
+    <div className="fw2-paper" style={frameworkBrandStyle(profile)} data-fw-screen={standalone ? 'components' : undefined}>
       <header className="fw2-sheet-hero">
         <div className="fw2-sheet-eyebrow-row">
           <span className="fw2-eyebrow-pill">{profile.eyebrow03 || profile.eyebrow02}</span>
-          {!rawOnly && (
-          <div className="fw2-seg" role="group" aria-label="组件分类筛选">
-            <button type="button" aria-pressed={cat === 'all'} onClick={() => setCat('all')}>
-              全部 ({specimens.length})
-            </button>
-            <button type="button" aria-pressed={cat === 'action'} onClick={() => setCat('action')}>
-              动作栏
-            </button>
-            <button type="button" aria-pressed={cat === 'card'} onClick={() => setCat('card')}>
-              卡片字段
-            </button>
-            <button type="button" aria-pressed={cat === 'form'} onClick={() => setCat('form')}>
-              表单上传
-            </button>
-            <button type="button" aria-pressed={cat === 'feedback'} onClick={() => setCat('feedback')}>
-              状态弹窗
-            </button>
+          {!rawOnly && activeTier !== 'strict' && (
+          <div className="fw2-btn-row">
+            <div className="fw2-seg" role="group" aria-label="组件样张底色">
+              <button type="button" aria-pressed={stageTheme === 'light'} onClick={() => setStageTheme('light')}>
+                白底实景
+              </button>
+              <button type="button" aria-pressed={stageTheme === 'dark'} onClick={() => setStageTheme('dark')}>
+                深底实景
+              </button>
+            </div>
+            <div className="fw2-seg" role="group" aria-label="组件分类筛选">
+              <button type="button" aria-pressed={cat === 'all'} onClick={() => setCat('all')}>
+                全部 ({basePool.length})
+              </button>
+              <button type="button" aria-pressed={cat === 'action'} onClick={() => setCat('action')}>
+                动作栏
+              </button>
+              <button type="button" aria-pressed={cat === 'card'} onClick={() => setCat('card')}>
+                卡片字段
+              </button>
+              <button type="button" aria-pressed={cat === 'form'} onClick={() => setCat('form')}>
+                表单上传
+              </button>
+              <button type="button" aria-pressed={cat === 'feedback'} onClick={() => setCat('feedback')}>
+                状态弹窗
+              </button>
+            </div>
           </div>
           )}
         </div>
-        <h2 className="fw2-sheet-title">{profile.displayTitle} · 组件规范</h2>
-        <p className="fw2-sheet-lead">{profile.summary03}</p>
+        <h2 className="fw2-sheet-title">{profile.displayTitle} · {headingSuffix}</h2>
+        <p className="fw2-sheet-lead">
+          {activeTier === 'strict'
+            ? '严格模式执行商业售卖级前端 UI 组件库标准：完整列举通用动作、导航外壳、表单录入、数据展示、筛选命令、反馈浮层共 6 大类 36 项活体控件，未列举组件严禁私造。'
+            : activeTier === 'standard'
+              ? profile.summary03
+              : '宽松模式下仅精选 6 项高频种子控件展示品牌色与质感倾向，业务稿件可自由创造专属新组件形态。'}
+        </p>
       </header>
+
+      {!rawOnly && (
+        <TierScopeModeStrip
+          activeTier={activeTier}
+          onChangeTier={onChangeTier}
+          rightSlot={
+            activeTier === 'loose' ? (
+              <button type="button" className="ep-button" onClick={() => setLooseShowAll14(v => !v)}>
+                {looseShowAll14 ? '收起为 6 项种子参考' : `展开标准 ${specimens.length} 项参考`}
+              </button>
+            ) : undefined
+          }
+        />
+      )}
 
       {rawOnly ? (
         <section className="fw2-sec" aria-label="已登记组件规范全文">
@@ -2596,21 +4892,23 @@ function Artboard03Components({
         </section>
       ) : profile.disabledSections?.['03.components'] ? (
         <SectionExemptionBanner sectionKey="03.components" label="标准业务组件集" disabledSections={profile.disabledSections} />
+      ) : activeTier === 'strict' ? (
+        <CommercialUiCatalog profile={profile} stageTheme={stageTheme} onChangeStageTheme={setStageTheme} />
       ) : (
         <div className="fw2-comp-grid">
           {visible.map(spec => (
-            <ComponentSpecimenCard key={`${profile.id}-${spec.id}`} spec={spec} profileId={profile.id} />
+            <ComponentSpecimenCard key={`${profile.id}-${spec.id}`} spec={spec} profileId={profile.id} stageTheme={stageTheme} />
           ))}
         </div>
       )}
 
       {!rawOnly && rawComponents && (
-        <details className="dw-surface">
-          <summary>查看已登记组件规范原文（spec/components.md）</summary>
+        <section className="fw2-spec-panel" aria-label="已登记组件规范原文">
+          <h3 className="fw2-sec-title">已登记组件规范原文（spec/components.md）</h3>
           <div className="dw-markdown">
             <ReadableNotes source={rawComponents} />
           </div>
-        </details>
+        </section>
       )}
     </div>
   );
@@ -2619,21 +4917,39 @@ function Artboard03Components({
 /* ============================================================================
  * 画板 04：按框架独立结构化的 10 种通用状态与异常恢复契约（profile.stateSpecimens 驱动）
  * ============================================================================ */
-function StateSpecimenViewport({ state }: { state: StateSpecimenSpec }) {
+function StateSpecimenViewport({
+  state,
+  mobile = false,
+  stageTheme = 'light',
+}: {
+  state: StateSpecimenSpec;
+  mobile?: boolean;
+  stageTheme?: 'light' | 'dark';
+}) {
+  const statusStrip = (
+    <div className="fw2-mini-status-strip">
+      <span>{mobile ? '09:41' : 'Workspace'}</span>
+      <span>{state.kind}</span>
+    </div>
+  );
+
   if (state.kind === 'loading') {
     return (
-      <div className="fw2-phone-viewport" style={{ padding: '0.75rem', gap: '0.5625rem' }}>
-        <div className="fw2-skel-card" aria-busy="true">
-          <span className="fw2-skel-line cds-loading-skeleton-line" style={{ width: '62%' }} />
-          <span className="fw2-skel-line cds-loading-skeleton-line" style={{ width: '40%' }} />
-          <span className="fw2-skel-line cds-loading-skeleton-line" style={{ width: '82%' }} />
-        </div>
-        <div className="fw2-skel-card" aria-busy="true">
-          <span className="fw2-skel-line cds-loading-skeleton-line" style={{ width: '54%' }} />
-          <span className="fw2-skel-line cds-loading-skeleton-line" style={{ width: '75%' }} />
-        </div>
-        <div className="dw-muted" style={{ textAlign: 'center', fontSize: '0.75rem', marginTop: 'auto' }}>
-          {state.headline}
+      <div className="fw2-phone-viewport" data-authentic="true" data-stage-theme={stageTheme}>
+        {statusStrip}
+        <div style={{ padding: '0.625rem 0.75rem 0.75rem', display: 'flex', flexDirection: 'column', gap: '0.5rem', flex: 1 }}>
+          <div className="fw2-skel-card" aria-busy="true">
+            <span className="fw2-skel-line cds-loading-skeleton-line" style={{ width: '62%' }} />
+            <span className="fw2-skel-line cds-loading-skeleton-line" style={{ width: '40%' }} />
+            <span className="fw2-skel-line cds-loading-skeleton-line" style={{ width: '82%' }} />
+          </div>
+          <div className="fw2-skel-card" aria-busy="true">
+            <span className="fw2-skel-line cds-loading-skeleton-line" style={{ width: '54%' }} />
+            <span className="fw2-skel-line cds-loading-skeleton-line" style={{ width: '75%' }} />
+          </div>
+          <div className="dw-muted" style={{ textAlign: 'center', fontSize: '0.75rem', marginTop: 'auto' }}>
+            {state.headline}
+          </div>
         </div>
       </div>
     );
@@ -2642,27 +4958,28 @@ function StateSpecimenViewport({ state }: { state: StateSpecimenSpec }) {
   if (state.kind === 'conflict-409' || state.kind === 'single-btn-error') {
     const isConflict = state.kind === 'conflict-409';
     return (
-      <div className="fw2-phone-viewport">
+      <div className="fw2-phone-viewport" data-authentic="true" data-stage-theme={stageTheme}>
+        {statusStrip}
         <div className="fw2-phone-scrim">
           <div className="fw2-phone-dialog">
             {isConflict ? (
-              <RefreshCw size={20} style={{ color: 'var(--dw-info-ink)' }} />
+              <RefreshCw size={20} style={{ color: 'var(--fw-brand)' }} />
             ) : (
-              <AlertTriangle size={20} style={{ color: 'var(--dw-bad-ink)' }} />
+              <AlertTriangle size={20} style={{ color: 'var(--fw-danger)' }} />
             )}
             <strong>{state.headline}</strong>
             <p>{state.description}</p>
             {state.actionLabel && (
               <button
                 type="button"
-                className={isConflict ? 'ep-button ep-button--primary' : 'ep-button'}
-                style={{ width: '100%', justifyContent: 'center', marginTop: '0.25rem' }}
+                className={isConflict ? 'fw2-brand-btn' : 'fw2-sec-btn'}
+                style={{ width: '100%', marginTop: '0.25rem' }}
               >
                 {state.actionLabel}
               </button>
             )}
             {state.secondaryLabel && (
-              <button type="button" className="ep-link" style={{ fontSize: '0.75rem' }}>
+              <button type="button" className="fw2-text-link-btn" style={{ fontSize: '0.75rem' }}>
                 {state.secondaryLabel}
               </button>
             )}
@@ -2674,25 +4991,28 @@ function StateSpecimenViewport({ state }: { state: StateSpecimenSpec }) {
 
   if (state.kind === 'uncertain-timeout') {
     return (
-      <div className="fw2-phone-viewport" style={{ padding: '0.625rem', justifyContent: 'space-between', gap: '0.625rem' }}>
-        <div style={{ display: 'grid', gap: '0.5rem' }}>
-          <div className="fw2-notice" data-tone="warn">
-            <AlertTriangle aria-hidden="true" />
-            <span>{state.headline}</span>
+      <div className="fw2-phone-viewport" data-authentic="true" data-stage-theme={stageTheme}>
+        {statusStrip}
+        <div style={{ padding: '0.625rem', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: '0.5rem', flex: 1 }}>
+          <div style={{ display: 'grid', gap: '0.5rem' }}>
+            <div className="fw2-notice" data-tone="warn">
+              <AlertTriangle aria-hidden="true" />
+              <span>{state.headline}</span>
+            </div>
+            <div className="fw2-skel-card" style={{ fontSize: '0.75rem' }}>
+              <span>{state.description}</span>
+            </div>
           </div>
-          <div className="fw2-skel-card" style={{ fontSize: '0.75rem' }}>
-            <span>{state.description}</span>
-          </div>
-        </div>
-        <div style={{ display: 'grid', gap: '0.375rem' }}>
-          {state.actionLabel && (
-            <button type="button" className="ep-button ep-button--primary" style={{ width: '100%', justifyContent: 'center' }}>
-              {state.actionLabel}
+          <div style={{ display: 'grid', gap: '0.375rem' }}>
+            {state.actionLabel && (
+              <button type="button" className="fw2-brand-btn" style={{ width: '100%' }}>
+                {state.actionLabel}
+              </button>
+            )}
+            <button type="button" className="fw2-sec-btn" disabled style={{ width: '100%' }}>
+              写会话已锁止防重提
             </button>
-          )}
-          <button type="button" className="ep-button" disabled style={{ width: '100%', justifyContent: 'center' }}>
-            写会话已锁止防重提
-          </button>
+          </div>
         </div>
       </div>
     );
@@ -2700,16 +5020,17 @@ function StateSpecimenViewport({ state }: { state: StateSpecimenSpec }) {
 
   if (state.kind === 'weak-network') {
     return (
-      <div className="fw2-phone-viewport" style={{ gap: '0.625rem' }}>
+      <div className="fw2-phone-viewport" data-authentic="true" data-stage-theme={stageTheme}>
+        {statusStrip}
         <div
           className="fw2-notice"
           data-tone="warn"
-          style={{ borderRadius: '0.6875rem 0.6875rem 0 0', borderLeft: 0, borderRight: 0, borderTop: 0 }}
+          style={{ borderRadius: 0, borderLeft: 0, borderRight: 0, borderTop: 0 }}
         >
           <WifiOff aria-hidden="true" />
           <span>{state.headline}</span>
         </div>
-        <div style={{ padding: '0 0.75rem 0.75rem', display: 'grid', gap: '0.5rem', fontSize: '0.75rem' }}>
+        <div style={{ padding: '0.5rem 0.75rem 0.75rem', display: 'grid', gap: '0.5rem', fontSize: '0.75rem' }}>
           <div className="fw2-skel-card">
             <span className="dw-muted">{state.description}</span>
           </div>
@@ -2724,20 +5045,23 @@ function StateSpecimenViewport({ state }: { state: StateSpecimenSpec }) {
 
   if (state.kind === 'toast-receipt') {
     return (
-      <div className="fw2-phone-viewport" style={{ padding: '0.75rem', justifyContent: 'space-between', gap: '0.5rem' }}>
-        <div className="fw2-skel-card">
-          <span className="fw2-skel-line" style={{ width: '60%' }} />
-          <span className="fw2-skel-line" style={{ width: '42%' }} />
-        </div>
-        <div style={{ display: 'grid', placeItems: 'center' }}>
-          <span className="fw2-toast-pill">
-            <Check size={14} /> {state.toastText ?? state.headline}
-          </span>
-        </div>
-        <div className="fw2-skel-card">
-          <span className="dw-muted" style={{ fontSize: '0.75rem' }}>
-            {state.description}
-          </span>
+      <div className="fw2-phone-viewport" data-authentic="true" data-stage-theme={stageTheme}>
+        {statusStrip}
+        <div style={{ padding: '0.625rem 0.75rem 0.75rem', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: '0.5rem', flex: 1 }}>
+          <div className="fw2-skel-card">
+            <span className="fw2-skel-line" style={{ width: '60%' }} />
+            <span className="fw2-skel-line" style={{ width: '42%' }} />
+          </div>
+          <div style={{ display: 'grid', placeItems: 'center' }}>
+            <span className="fw2-toast-pill">
+              <Check size={14} /> {state.toastText ?? state.headline}
+            </span>
+          </div>
+          <div className="fw2-skel-card">
+            <span className="dw-muted" style={{ fontSize: '0.75rem' }}>
+              {state.description}
+            </span>
+          </div>
         </div>
       </div>
     );
@@ -2753,7 +5077,8 @@ function StateSpecimenViewport({ state }: { state: StateSpecimenSpec }) {
           : FileText;
 
   return (
-    <div className="fw2-phone-viewport">
+    <div className="fw2-phone-viewport" data-authentic="true" data-stage-theme={stageTheme}>
+      {statusStrip}
       <div className="fw2-phone-center">
         <span className="fw2-state-icon-circle" data-tone={state.kind === 'load-error' ? 'danger' : undefined}>
           <IconComp size={18} />
@@ -2763,7 +5088,7 @@ function StateSpecimenViewport({ state }: { state: StateSpecimenSpec }) {
         {state.actionLabel && (
           <button
             type="button"
-            className={state.kind === 'load-error' || state.kind === 'empty' ? 'ep-button ep-button--primary' : 'ep-button'}
+            className={state.kind === 'load-error' || state.kind === 'empty' ? 'fw2-brand-btn' : 'fw2-sec-btn'}
           >
             {state.actionLabel}
           </button>
@@ -2773,28 +5098,58 @@ function StateSpecimenViewport({ state }: { state: StateSpecimenSpec }) {
   );
 }
 
+const LOOSE_CORE_STATE_KINDS = new Set(['loading', 'empty', 'load-error', 'toast-receipt']);
+
 function Artboard04UniversalStates({
   profile,
   revision,
   standalone,
+  activeTier = 'loose',
 }: {
   profile: DesignFrameworkProfile;
   revision?: FrameworkRevision;
   standalone?: boolean;
+  activeTier?: GovernanceTierId;
 }) {
+  const [stageTheme, setStageTheme] = useState<'light' | 'dark'>('light');
+  const [looseShowAllStates, setLooseShowAllStates] = useState(false);
+  const mobile = isMobileFramework(profile);
   const rawOnly = hasRawMaterialWithoutProfile(revision);
+  const visibleStates =
+    activeTier === 'loose' && !looseShowAllStates
+      ? profile.stateSpecimens.filter(s => LOOSE_CORE_STATE_KINDS.has(s.kind))
+      : profile.stateSpecimens;
+
   return (
-    <div className="fw2-paper" data-fw-screen={standalone ? 'states' : undefined}>
+    <div className="fw2-paper" style={frameworkBrandStyle(profile)} data-fw-screen={standalone ? 'states' : undefined}>
       <header className="fw2-sheet-hero">
         <div className="fw2-sheet-eyebrow-row">
           <span className="fw2-eyebrow-pill">{profile.eyebrow04}</span>
           {!rawOnly && (
-          <span className="fw2-chip" data-ok="true">
-            {profile.stateSpecimens.length} 态全覆盖 · 零错误码裸露
-          </span>
+          <div className="fw2-btn-row">
+            <div className="fw2-seg" role="group" aria-label="状态样张底色">
+              <button type="button" aria-pressed={stageTheme === 'light'} onClick={() => setStageTheme('light')}>
+                白底实景
+              </button>
+              <button type="button" aria-pressed={stageTheme === 'dark'} onClick={() => setStageTheme('dark')}>
+                深底实景
+              </button>
+            </div>
+            {activeTier === 'loose' ? (
+              <button type="button" className="ep-button" onClick={() => setLooseShowAllStates(v => !v)}>
+                {looseShowAllStates ? '收起为 4 项基础状态' : `展开标准全部 ${profile.stateSpecimens.length} 态`}
+              </button>
+            ) : (
+              <span className="fw2-chip" data-ok="true">
+                {profile.stateSpecimens.length} 态全覆盖 · 零错误码裸露
+              </span>
+            )}
+          </div>
           )}
         </div>
-        <h2 className="fw2-sheet-title">{profile.displayTitle} · 通用状态</h2>
+        <h2 className="fw2-sheet-title">
+          {profile.displayTitle} · {activeTier === 'loose' && !looseShowAllStates ? '核心反馈四态（宽松精简参考）' : '通用状态'}
+        </h2>
         <p className="fw2-sheet-lead">{profile.summary04}</p>
       </header>
 
@@ -2808,13 +5163,13 @@ function Artboard04UniversalStates({
         <SectionExemptionBanner sectionKey="04.states" label="标准十态异常恢复" disabledSections={profile.disabledSections} />
       ) : (
         <div className="fw2-states-grid">
-          {profile.stateSpecimens.map(st => (
+          {visibleStates.map(st => (
             <article key={`${profile.id}-${st.kind}`} className="fw2-state-col">
               <div className="fw2-state-caption">
                 <strong>{st.captionTitle}</strong>
                 <small>{st.captionNote}</small>
               </div>
-              <StateSpecimenViewport state={st} />
+              <StateSpecimenViewport state={st} mobile={mobile} stageTheme={stageTheme} />
               <small className="dw-muted" style={{ fontSize: '0.75rem' }}>
                 {st.ruleContract}
               </small>
@@ -2850,12 +5205,27 @@ export function FrameworkFullscreenCanvas({
       'FW-CDS-UI': 'CDS 交付平台',
       'FW-MAP-ADMIN': 'MAP 产品平台',
       'FW-LLMGW': 'LLMGW 模型网关',
-      'FW-FIELD-MOBILE': '移动参照稿',
+      'FW-FIELD-MOBILE': '标识助手移动端',
     };
-    for (const id of ['FW-CDS-UI', 'FW-MAP-ADMIN', 'FW-LLMGW', 'FW-FIELD-MOBILE']) {
-      map.set(id, { id, label: shortLabels[id] ?? id });
+    if (!workspace) {
+      for (const id of ['FW-CDS-UI', 'FW-MAP-ADMIN', 'FW-LLMGW', 'FW-FIELD-MOBILE']) {
+        map.set(id, { id, label: shortLabels[id] ?? id });
+      }
+      if (!map.has(fwId)) {
+        map.set(fwId, { id: fwId, label: shortLabels[fwId] ?? fwId });
+      }
+      return [...map.values()];
     }
-    for (const fw of workspace?.frameworks ?? []) {
+    const order = [...PRIMARY_SYSTEM_FRAMEWORK_IDS, 'FW-FIELD-MOBILE'];
+    const sorted = [...workspace.frameworks].sort((a, b) => {
+      const ia = order.indexOf(a.id as never);
+      const ib = order.indexOf(b.id as never);
+      if (ia === -1 && ib === -1) return a.id.localeCompare(b.id);
+      if (ia === -1) return 1;
+      if (ib === -1) return -1;
+      return ia - ib;
+    });
+    for (const fw of sorted) {
       const latest = fw.versions.at(-1);
       map.set(fw.id, {
         id: fw.id,
@@ -2864,7 +5234,7 @@ export function FrameworkFullscreenCanvas({
       });
     }
     return [...map.values()];
-  }, [workspace?.frameworks]);
+  }, [workspace, fwId]);
 
   const currentFw = workspace?.frameworks.find(f => f.id === fwId);
   const versionParamRaw = params.get('version');
@@ -2919,12 +5289,23 @@ export function FrameworkFullscreenCanvas({
   const totalBoards = 5 + customBoards.length;
 
   const [viewMode, setViewMode] = useState<'board' | 'single' | 'scroll'>('board');
-  const [boardScale, setBoardScale] = useState<'wall' | 'wide'>('wall');
+  const [boardScale, setBoardScale] = useState<'wall' | 'mid' | 'wide'>('wall');
   const [focusedBoard, setFocusedBoard] = useState<string>('00');
   const [agentFirst, setAgentFirst] = useState(false);
   const [metaGovOpen, setMetaGovOpen] = useState(false);
   const [customModalOpen, setCustomModalOpen] = useState(false);
   const { activeTier, setActiveTier } = useGovernanceState(workspace, command);
+  const urlTier = params.get('tier');
+  const effectiveTier: GovernanceTierId =
+    urlTier === 'strict' || urlTier === 'standard' || urlTier === 'loose' ? urlTier : activeTier;
+  const changeEffectiveTier = (nextTier: GovernanceTierId) => {
+    void setActiveTier(nextTier);
+    if (params.has('tier')) {
+      const next = new URLSearchParams(params);
+      next.set('tier', nextTier);
+      setParams(next);
+    }
+  };
 
   const [theme, setTheme] = useState<'light' | 'dark'>(() =>
     typeof document !== 'undefined' && document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light',
@@ -3051,6 +5432,13 @@ export function FrameworkFullscreenCanvas({
           framework={currentFw}
           revision={currentRev}
           showAgentFirst={agentFirst}
+          activeTier={effectiveTier}
+          onChangeTier={changeEffectiveTier}
+          onNavigateTab={targetTab => {
+            const map: Record<string, string> = { principles: '01', tokens: '02', components: '03', states: '04' };
+            const b = map[targetTab];
+            if (b) openSingleBoard(b);
+          }}
         />
       ),
     },
@@ -3067,12 +5455,19 @@ export function FrameworkFullscreenCanvas({
     {
       no: '03',
       brief: profile.artboardBriefs['03'],
-      render: () => <Artboard03Components profile={profile} revision={currentRev} />,
+      render: () => (
+        <Artboard03Components
+          profile={profile}
+          revision={currentRev}
+          activeTier={effectiveTier}
+          onChangeTier={changeEffectiveTier}
+        />
+      ),
     },
     {
       no: '04',
       brief: profile.artboardBriefs['04'],
-      render: () => <Artboard04UniversalStates profile={profile} revision={currentRev} />,
+      render: () => <Artboard04UniversalStates profile={profile} revision={currentRev} activeTier={effectiveTier} />,
     },
     ...customBoards.map(cb => ({
       no: cb.no,
@@ -3090,7 +5485,7 @@ export function FrameworkFullscreenCanvas({
   const visibleBoards = viewMode === 'single' ? boards.filter(b => b.no === focusedBoard) : boards;
 
   return (
-    <main className="fw2-canvas-page" data-fw-screen="canvas">
+    <main className="fw2-canvas-page" data-fw-screen="canvas" style={frameworkBrandStyle(profile)}>
       <header className="fw2-studio-bar">
         <div className="fw2-studio-left">
           <button type="button" className="ep-button" data-testid="canvas-exit-btn" onClick={exitCanvas}>
@@ -3152,7 +5547,15 @@ export function FrameworkFullscreenCanvas({
                 onClick={() => setBoardScale('wall')}
               >
                 <Columns2 size={13} style={{ display: 'inline', marginRight: '0.25rem', verticalAlign: '-2px' }} />
-                适应同屏
+                全景 55%
+              </button>
+              <button
+                type="button"
+                data-testid="canvas-scale-mid"
+                aria-pressed={boardScale === 'mid'}
+                onClick={() => setBoardScale('mid')}
+              >
+                适中 75%
               </button>
               <button
                 type="button"
@@ -3160,7 +5563,7 @@ export function FrameworkFullscreenCanvas({
                 aria-pressed={boardScale === 'wide'}
                 onClick={() => setBoardScale('wide')}
               >
-                100% 宽幅
+                100% 原寸
               </button>
             </div>
           )}
@@ -3207,7 +5610,7 @@ export function FrameworkFullscreenCanvas({
             {agentFirst ? 'Agent 契约置顶' : '人 + Agent'}
           </button>
 
-          <ConstraintTriggerButton activeTier={activeTier} testId="canvas-open-meta-gov" onClick={() => setMetaGovOpen(true)} />
+          <ConstraintTriggerButton activeTier={effectiveTier} testId="canvas-open-meta-gov" onClick={() => setMetaGovOpen(true)} />
 
           <button type="button" className="ep-button" onClick={toggleTheme} aria-label="切换画布主题">
             {theme === 'dark' ? <Sun size={14} /> : <Moon size={14} />}
@@ -3290,8 +5693,8 @@ export function FrameworkFullscreenCanvas({
 
       <MetaGovernanceDialog
         open={metaGovOpen}
-        activeTier={activeTier}
-        onChangeActiveTier={setActiveTier}
+        activeTier={effectiveTier}
+        onChangeActiveTier={changeEffectiveTier}
         onClose={() => setMetaGovOpen(false)}
         feedback={feedback}
       />
@@ -3352,12 +5755,20 @@ export function DesignFrameworkHub({
   }, [frameworks]);
 
   const primaryCanvasTarget = orderedFrameworks[0]?.id ?? 'FW-CDS-UI';
+  const hasCoreEcosystemTrio = PRIMARY_SYSTEM_FRAMEWORK_IDS.every(id =>
+    orderedFrameworks.some(f => f.id === id),
+  );
+  const hubHeadingText = hasCoreEcosystemTrio
+    ? '设计框架体系总览（MAP 产品平台 · CDS 交付平台 · LLMGW 模型网关）'
+    : orderedFrameworks.length > 0
+      ? `本项目设计标准与框架总览（${orderedFrameworks.map(f => f.versions.at(-1)?.title ?? f.id).join(' · ')}）`
+      : '本项目设计标准与框架总览';
 
   return (
     <div className="fw2-root" data-fw-screen="hub">
       <div className="fw2-toolbar-row">
         <div className="fw2-toolbar-heading">
-          <strong>设计框架体系总览（MAP 产品平台 · CDS 交付平台 · LLMGW 模型网关 · 特殊领域扩展）</strong>
+          <strong>{hubHeadingText}</strong>
           <span className="dw-muted">
             既是给人一眼认出系统气质的实时视觉画册，也是给智能体零偏差落稿的机器契约；支持外层三级约束与 05+ 特殊框架自定义画板。
           </span>
@@ -3395,18 +5806,25 @@ export function DesignFrameworkHub({
                 className="fw2-fw-card dw-framework-card"
                 data-framework={fw.id}
                 data-testid={`fw-card-${fw.id}`}
+                style={frameworkBrandStyle(prof)}
               >
                 <div className="fw2-btn-row" style={{ justifyContent: 'space-between' }}>
                   <FrameworkBadge id={fw.id} version={latest.version} compact />
                   <FrameworkStatus revision={latest} />
                 </div>
 
-                <LiveSystemShellSnapshot profile={prof} compact />
-
-                <div>
-                  <h3>{latest.title}</h3>
-                  <p style={{ marginTop: '0.25rem' }}>{prof.humanRecognitionOneLiner}</p>
-                </div>
+                <button
+                  type="button"
+                  className="fw2-fw-card-hit"
+                  onClick={() => openCanvas(fw.id)}
+                  aria-label={`打开 ${latest.title} 全屏五画板工作台`}
+                >
+                  <LiveSystemShellSnapshot profile={prof} compact />
+                  <div>
+                    <h3>{latest.title}</h3>
+                    <p style={{ marginTop: '0.25rem' }}>{prof.humanRecognitionOneLiner}</p>
+                  </div>
+                </button>
 
                 <div className="fw2-btn-row">
                   <span className="fw2-chip">壳标记: {prof.agentManifest.shellMarker}</span>
@@ -3445,6 +5863,7 @@ export function DesignFrameworkHub({
         </div>
       </section>
 
+      {hasCoreEcosystemTrio && (
       <section className="fw2-sec" aria-label="三大系统设计基因与协同分工对照">
         <div className="fw2-sec-head">
           <div className="fw2-sec-heading-stack">
@@ -3453,11 +5872,6 @@ export function DesignFrameworkHub({
               拒绝千篇一律套同一张后台模板；三套系统按业务心智差异化分工，同时严守同一套无障碍、脱敏审计与可观测底线。
             </p>
           </div>
-          {orderedFrameworks.some(f => f.id === 'FW-FIELD-MOBILE') && (
-            <button type="button" className="ep-button" onClick={() => openCanvas('FW-FIELD-MOBILE')}>
-              查看移动端参照基线（FW-FIELD-MOBILE）
-            </button>
-          )}
         </div>
         <div className="fw2-table-wrap">
           <table className="fw2-table">
@@ -3486,6 +5900,7 @@ export function DesignFrameworkHub({
           </table>
         </div>
       </section>
+      )}
 
       <section className="fw2-sec" aria-label="模块与稿件框架采用速览">
         <div className="fw2-sec-head">
@@ -4101,7 +6516,7 @@ function ProposalsAndHistoryView({
                         {' · '}
                         <Link
                           className="ep-link"
-                          to={`/design?project=${encodeURIComponent(framework.projectId)}&design=${encodeURIComponent(ver.from.designId)}&version=${ver.from.version}`}
+                          to={`/design?project=${encodeURIComponent(ver.from.projectId ?? framework.projectId)}&design=${encodeURIComponent(ver.from.designId)}&version=${ver.from.version}`}
                         >
                           {ver.from.designId} · V{ver.from.version}
                         </Link>
@@ -4281,10 +6696,7 @@ export function DesignMaterialView({ material, tab }: { material: DesignMaterial
             title="页面骨架"
             srcDoc={`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'none'">${detail}`}
           />
-          <details>
-            <summary>查看源码</summary>
-            <pre>{detail}</pre>
-          </details>
+          <pre className="fw2-custom-code-box">{detail}</pre>
         </section>
       );
     }
@@ -4364,12 +6776,29 @@ export function DesignFrameworkView({
     createProposal,
     acceptProposal,
   } = useGovernanceState(workspace, command);
+  const urlTier = params.get('tier');
+  const effectiveTier: GovernanceTierId =
+    urlTier === 'strict' || urlTier === 'standard' || urlTier === 'loose' ? urlTier : activeTier;
+  const changeEffectiveTier = (nextTier: GovernanceTierId) => {
+    void setActiveTier(nextTier);
+    if (params.has('tier')) {
+      const next = new URLSearchParams(params);
+      next.set('tier', nextTier);
+      setParams(next);
+    }
+  };
 
   const [proposalModalOpen, setProposalModalOpen] = useState(false);
   const [propPillar, setPropPillar] = useState('00 外壳与截图');
   const [propFrom, setPropFrom] = useState(() => (designs[0]?.id ? `${designs[0].id}` : `${framework.id} 关联模块`));
   const [propTitle, setPropTitle] = useState('');
   const [propSummary, setPropSummary] = useState('');
+  const [moveOpen, setMoveOpen] = useState(false);
+  const [moveTargets, setMoveTargets] = useState<Array<{ id: string; name: string; slug?: string }>>([]);
+  const [moveTargetId, setMoveTargetId] = useState('');
+  const [moveBusy, setMoveBusy] = useState(false);
+  const [moveError, setMoveError] = useState('');
+  const [mcpCopied, setMcpCopied] = useState(false);
 
   useEffect(() => {
     setSelectedCustomNo(null);
@@ -4441,6 +6870,22 @@ export function DesignFrameworkView({
   );
   const pendingProposals = frameworkProposals.filter(p => p.status === 'pending').length;
   const cli = `cdscli design scaffold --framework ${framework.id} --framework-version ${current.version} --dir design/new-draft --title "新稿件"`;
+  const mcpTemplatePayload = useMemo(() => {
+    const origin = typeof window !== 'undefined' && window.location?.origin ? window.location.origin : '';
+    return JSON.stringify(
+      {
+        endpoint: `${origin}/api/projects/${encodeURIComponent(framework.projectId)}/design/boards-mcp`,
+        tool: 'cds_framework_get_template',
+        arguments: {
+          frameworkId: framework.id,
+          target: 'all',
+        },
+        validateTool: 'cds_framework_validate',
+      },
+      null,
+      2,
+    );
+  }, [framework.id, framework.projectId]);
 
   const switchFramework = (nextId: string) => {
     const next = new URLSearchParams(params);
@@ -4455,6 +6900,66 @@ export function DesignFrameworkView({
     navigate(`/design?project=${encodeURIComponent(framework.projectId)}&framework=${encodeURIComponent(framework.id)}${verSuffix}&mode=canvas`);
   };
 
+  const hasHistoricalOrSystemBlocker = useMemo(() => {
+    const allDesigns = workspace?.designs ?? designs;
+    if (allDesigns.some(entry => entry.versions.some(v => v.framework === framework.id))) return true;
+    if (
+      (workspace?.systems ?? []).some(
+        sys => sys.framework === framework.id || sys.modules.some(m => m.framework === framework.id),
+      )
+    ) {
+      return true;
+    }
+    return false;
+  }, [workspace?.designs, workspace?.systems, designs, framework.id]);
+
+  const canMoveFramework = Boolean(
+    used.length === 0 &&
+      !hasHistoricalOrSystemBlocker &&
+      workspace?.permissions.write &&
+      workspace?.permissions.review,
+  );
+
+  const openMoveDialog = async () => {
+    setMoveError('');
+    setMoveOpen(true);
+    try {
+      const res = await apiRequest<{ projects?: Array<{ id: string; name?: string; slug?: string }> }>('/api/projects');
+      const others = (res?.projects ?? [])
+        .filter(item => item.id && item.id !== framework.projectId)
+        .map(item => ({ id: item.id, name: item.name || item.slug || item.id, slug: item.slug }));
+      setMoveTargets(others);
+      if (others.length > 0 && !others.some(o => o.id === moveTargetId)) {
+        const preferred = others.find(o => /imp/i.test(`${o.slug ?? ''} ${o.name}`)) ?? others[0];
+        setMoveTargetId(preferred.id);
+      }
+    } catch (err) {
+      setMoveError(err instanceof Error ? err.message : '读取目标项目列表失败');
+    }
+  };
+
+  const handleMoveFramework = async () => {
+    if (!moveTargetId || moveBusy) return;
+    setMoveBusy(true);
+    setMoveError('');
+    try {
+      await apiRequest(`${designPath(framework.projectId)}/commands`, {
+        method: 'POST',
+        body: {
+          type: 'framework.move',
+          requestId: `move-${framework.id}-${Date.now()}`,
+          frameworkId: framework.id,
+          targetProjectId: moveTargetId,
+        },
+      });
+      setMoveOpen(false);
+      setMoveBusy(false);
+      navigate(`/design?project=${encodeURIComponent(moveTargetId)}&framework=${encodeURIComponent(framework.id)}&mode=canvas`);
+    } catch (err) {
+      setMoveError(err instanceof Error ? err.message : '跨项目迁移框架失败');
+      setMoveBusy(false);
+    }
+  };
   const openProposalModal = (fromDesign?: string) => {
     if (fromDesign) setPropFrom(fromDesign);
     setProposalModalOpen(true);
@@ -4536,7 +7041,7 @@ export function DesignFrameworkView({
   };
 
   return (
-    <div className="fw2-shell">
+    <div className="fw2-shell" style={frameworkBrandStyle(profile)}>
       <header className="fw2-head">
         <div className="fw2-head-main">
           <div className="fw2-head-title">
@@ -4566,7 +7071,7 @@ export function DesignFrameworkView({
             </select>
           )}
 
-          <ConstraintTriggerButton activeTier={activeTier} testId="detail-open-meta-gov" onClick={() => setMetaGovOpen(true)} />
+          <ConstraintTriggerButton activeTier={effectiveTier} testId="detail-open-meta-gov" onClick={() => setMetaGovOpen(true)} />
 
           {isLatestRevision ? (
             <button
@@ -4598,6 +7103,18 @@ export function DesignFrameworkView({
             生成脚手架
           </button>
 
+          {canMoveFramework && (
+            <button
+              type="button"
+              className="ep-button"
+              data-testid="detail-move-framework-project"
+              onClick={() => void openMoveDialog()}
+            >
+              <Building2 size={14} />
+              迁移项目
+            </button>
+          )}
+
           <button type="button" className="ep-button ep-button--primary" data-testid="detail-open-canvas" onClick={openCanvas}>
             <Maximize2 size={14} />
             全屏 {totalBoardCount} 画板工作台
@@ -4622,6 +7139,22 @@ export function DesignFrameworkView({
           >
             <Copy size={13} />
             {copied ? '已复制命令' : '复制命令'}
+          </button>
+          <button
+            type="button"
+            className="ep-button"
+            data-testid="copy-framework-mcp-template"
+            onClick={async () => {
+              try {
+                await navigator.clipboard?.writeText(mcpTemplatePayload);
+              } catch {
+                /* ignore */
+              }
+              setMcpCopied(true);
+            }}
+          >
+            <Copy size={13} />
+            {mcpCopied ? '已复制 MCP 模板配置' : '复制 MCP 模板配置'}
           </button>
         </div>
       )}
@@ -4652,9 +7185,15 @@ export function DesignFrameworkView({
                   {item.no && <span className="fw2-tab-no">{item.no} </span>}
                   <span>
                     {item.id === 'components'
-                      ? `组件 (${profile.componentSpecimens.length})`
+                      ? effectiveTier === 'strict'
+                        ? `组件全集 (${COMMERCIAL_COMPONENT_DEFS.length})`
+                        : effectiveTier === 'loose'
+                          ? '核心组件 (6)'
+                          : `组件 (${profile.componentSpecimens.length})`
                       : item.id === 'states'
-                        ? `通用状态 (${profile.stateSpecimens.length})`
+                        ? effectiveTier === 'loose'
+                          ? '核心状态 (4)'
+                          : `通用状态 (${profile.stateSpecimens.length})`
                         : item.label}
                   </span>
                 </>
@@ -4691,12 +7230,30 @@ export function DesignFrameworkView({
         ) : (
           <>
             {normalizedTab === 'overview' && (
-              <Artboard00Home profile={profile} framework={framework} revision={current} standalone />
+              <Artboard00Home
+                profile={profile}
+                framework={framework}
+                revision={current}
+                standalone
+                onNavigateTab={onTab}
+                activeTier={effectiveTier}
+                onChangeTier={changeEffectiveTier}
+              />
             )}
             {normalizedTab === 'principles' && <Artboard01Principles profile={profile} revision={current} standalone />}
             {normalizedTab === 'tokens' && <Artboard02DesignSpec profile={profile} revision={current} standalone />}
-            {normalizedTab === 'components' && <Artboard03Components profile={profile} revision={current} standalone />}
-            {normalizedTab === 'states' && <Artboard04UniversalStates profile={profile} revision={current} standalone />}
+            {normalizedTab === 'components' && (
+              <Artboard03Components
+                profile={profile}
+                revision={current}
+                standalone
+                activeTier={effectiveTier}
+                onChangeTier={changeEffectiveTier}
+              />
+            )}
+            {normalizedTab === 'states' && (
+              <Artboard04UniversalStates profile={profile} revision={current} standalone activeTier={effectiveTier} />
+            )}
             {normalizedTab === 'adoption' && (
               <GovernanceAndAdoptionView
                 framework={framework}
@@ -4707,7 +7264,7 @@ export function DesignFrameworkView({
                 onAdopt={onAdopt}
                 allFrameworks={allFrameworks}
                 bindings={bindings}
-                activeTier={activeTier}
+                activeTier={effectiveTier}
                 onSaveBinding={saveBinding}
                 onOpenProposalModal={openProposalModal}
                 onOpenMetaGov={() => setMetaGovOpen(true)}
@@ -4727,8 +7284,8 @@ export function DesignFrameworkView({
 
       <MetaGovernanceDialog
         open={metaGovOpen}
-        activeTier={activeTier}
-        onChangeActiveTier={setActiveTier}
+        activeTier={effectiveTier}
+        onChangeActiveTier={changeEffectiveTier}
         onClose={() => setMetaGovOpen(false)}
       />
 
@@ -4793,6 +7350,51 @@ export function DesignFrameworkView({
                 onClick={submitProposal}
               >
                 提交提议
+              </button>
+            </footer>
+          </DialogContent>
+        </Dialog>
+      )}
+
+      {moveOpen && (
+        <Dialog open onOpenChange={open => !open && !moveBusy && setMoveOpen(false)}>
+          <DialogContent className="dw-modal dw-surface fw2-modal-box" aria-label="迁移框架归属项目">
+            <DialogTitle>迁移设计标准归属项目 · {framework.id}</DialogTitle>
+            <DialogDescription>
+              将当前未绑定本地稿件的设计标准完整迁移至目标项目（保留全部修订历史、五画板结构化数据与已采用状态），并从当前项目中移除。
+            </DialogDescription>
+            <label>
+              目标项目
+              <select
+                data-testid="move-framework-target-select"
+                value={moveTargetId}
+                onChange={e => setMoveTargetId(e.target.value)}
+                disabled={moveBusy || moveTargets.length === 0}
+              >
+                {moveTargets.length === 0 ? (
+                  <option value="">正在读取可选项目...</option>
+                ) : (
+                  moveTargets.map(proj => (
+                    <option key={proj.id} value={proj.id}>
+                      {proj.name} ({proj.slug || proj.id})
+                    </option>
+                  ))
+                )}
+              </select>
+            </label>
+            {moveError && <p className="fw2-info-callout">{moveError}</p>}
+            <footer>
+              <button type="button" className="ep-button" disabled={moveBusy} onClick={() => setMoveOpen(false)}>
+                取消
+              </button>
+              <button
+                type="button"
+                className="ep-button ep-button--primary"
+                data-testid="confirm-move-framework-btn"
+                disabled={!moveTargetId || moveBusy}
+                onClick={() => void handleMoveFramework()}
+              >
+                {moveBusy ? '正在迁移...' : '确认迁移至目标项目'}
               </button>
             </footer>
           </DialogContent>

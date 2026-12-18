@@ -182,6 +182,25 @@ describe('SchedulerService', () => {
       expect(cooled).toHaveLength(1);
     });
 
+    it('writes only the target branch during heat and pin transitions, including failures', async () => {
+      stateService.addBranch(makeBranch('a'));
+      const save = vi.spyOn(stateService, 'save');
+      try {
+        scheduler.markHot('a');
+        scheduler.pin('a'); scheduler.unpin('a');
+        scheduler.setCoolFn(async () => { throw new Error('cool failure'); });
+        await expect(scheduler.markCold('a')).rejects.toThrow('cool failure');
+        scheduler.setCoolFn(async () => {});
+        await scheduler.markCold('a');
+        scheduler.setWakeFn(async () => { throw new Error('wake failure'); });
+        await expect(scheduler.wake('a')).rejects.toThrow('wake failure');
+        scheduler.setWakeFn(async () => {});
+        await scheduler.wake('a');
+        expect(save.mock.calls.length).toBeGreaterThanOrEqual(11);
+        for (const [hints] of save.mock.calls) expect(hints).toEqual([{ kind: 'branches', id: 'a' }]);
+      } finally { save.mockRestore(); }
+    });
+
     it('markHot succeeds when under capacity', () => {
       stateService.addBranch(makeBranch('a'));
       scheduler.markHot('a');

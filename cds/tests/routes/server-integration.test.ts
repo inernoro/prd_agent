@@ -47,7 +47,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import express from 'express';
-import { createServer, installSpaFallback } from '../../src/server.js';
+import { auditApiLabels, createServer, installSpaFallback, resolveApiLabel } from '../../src/server.js';
 import { createClusterRouter } from '../../src/routes/cluster.js';
 import { createSchedulerRouter } from '../../src/scheduler/routes.js';
 import { StateService } from '../../src/services/state.js';
@@ -227,6 +227,23 @@ async function startForwarderActiveServer(active: ActiveHttpRequestRecord[]): Pr
 }
 
 describe('Server route ordering (regression)', () => {
+  it('运维操作名覆盖实际注册的 API 路由', () => {
+    expect(auditApiLabels(buildRealServerWithEvents([]))).toEqual([]);
+  });
+
+  it('运行时区分授权、预览、资源读写和评审重试，不吞相邻路径', () => {
+    const resource = '/api/branches/feature-a/resources/db-1';
+    expect(resolveApiLabel('GET', resource + '/backups')).toBe('列出分支资源备份');
+    expect(resolveApiLabel('POST', resource + '/backups')).toBe('创建分支资源备份');
+    expect(resolveApiLabel('POST', resource + '/data/query-write')).toBe('执行分支数据库写入');
+    expect(resolveApiLabel('GET', resource + '/extra/backups')).toBe('');
+    expect(resolveApiLabel('POST', '/api/projects/demo/agent-sessions/s1/tool-approvals/a1')).toBe('处理智能体工具审批');
+    expect(resolveApiLabel('POST', '/api/branches/demo/preview-address/verify')).toBe('验证分支预览地址');
+    expect(resolveApiLabel('GET', '/api/code-reviews/settings')).toBe('查看代码评审设置');
+    expect(resolveApiLabel('GET', '/api/code-reviews/cr1')).toBe('查看代码评审详情');
+    expect(resolveApiLabel('POST', '/api/code-reviews/cr1/delivery/retry')).toBe('重试投递代码评审结果');
+  });
+
   it('直连健康路径变体脱敏但保留真实故障状态，并兼容显式诊断与深探', async () => {
     const app = buildRealServerWithEvents([]);
     server = await startServer(app);
@@ -425,6 +442,63 @@ describe('Server route ordering (regression)', () => {
       },
     });
   }
+
+  it('关闭站点登录时运维仍验证已批准的配对令牌，撤销即失效', async () => {
+    vi.stubEnv('CDS_AUTH_MODE', 'disabled');
+    vi.stubEnv('CDS_CACHE_BASE', path.join(tmpDir, 'cache'));
+    try {
+      server = await startServer(buildRealServerWithHttpLogs([]));
+      const url = '/api/cds-system/operator/';
+      const pair = await requestJson(server, 'POST', '/api/ai/request-access', {agentName:'fixture-operator'});
+      const { requestId } = JSON.parse(pair.body);
+      expect((await requestJson(server, 'POST', '/api/ai/approve/'+requestId, {})).status).toBe(200);
+      const { token } = JSON.parse((await request(server, '/api/ai/request-status/'+requestId)).body);
+      expect(token).toBeTruthy();
+      const headers = {'X-CDS-AI-Token':token};
+      expect((await request(server,url+'capabilities',headers)).status).toBe(200);
+      const submitted = await requestJson(server,'POST',url+'request',{opId:'host.stats'},headers);
+      expect(submitted.status).toBe(202);
+      const target = url+'requests/'+JSON.parse(submitted.body).receipt.id;
+      expect((await request(server,target,headers)).status).toBe(200);
+      expect((await request(server,url+'mine',headers)).status).toBe(200);
+      expect((await request(server,target,{'X-CDS-AI-Token':'unknown'})).status).toBe(401);
+      expect((await requestJson(server,'DELETE','/api/ai/sessions/'+requestId,{})).status).toBe(200);
+      expect((await request(server,target,headers)).status).toBe(401);
+    } finally { vi.unstubAllEnvs(); }
+  });
+
+  it.each(['disabled', 'basic'])('运维回执始终跟随真实身份且 HTTP 日志不含操作输入输出 (%s)', async mode => {
+    const logs: HttpLogRecord[] = [];
+    vi.stubEnv('CDS_AUTH_MODE', mode);
+    vi.stubEnv('CDS_USERNAME', 'fixture-admin');
+    vi.stubEnv('CDS_PASSWORD', 'fixture-password');
+    vi.stubEnv('CDS_AI_ACCESS_KEY', 'fixture-operator-a');
+    vi.stubEnv('CDS_CACHE_BASE', path.join(tmpDir, 'cache'));
+    try {
+      server=await startServer(buildRealServerWithHttpLogs(logs, [], undefined, true));
+      const url='/api/cds-system/operator/';
+      const headers={'X-AI-Access-Key':'fixture-operator-a'};
+      const ops=await request(server,url+'capabilities',headers);
+      expect(ops.status).toBe(200);
+      expect(JSON.parse(ops.body).ops).toContainEqual(expect.objectContaining({id:'shell.run',requestable:true}));
+      const args={command:'echo private-argument-marker'};
+      const submit=await requestJson(server,'POST',url+'request',{opId:'shell.run',args},
+        {...headers,Authorization:'Bearer decoy-for-log'});
+      expect(submit.status).toBe(202);
+      const {receipt}=JSON.parse(submit.body);
+      expect(receipt.status).toBe('pending');
+      const mine=await request(server,url+'mine',headers);
+      expect(JSON.parse(mine.body).receipts).toContainEqual(expect.objectContaining({id:receipt.id}));
+      expect(mine.body).not.toContain('private-argument-marker');
+      const target=url+'requests/'+receipt.id;
+      expect((await request(server,target,headers)).status).toBe(200);
+      vi.stubEnv('CDS_AI_ACCESS_KEY','fixture-operator-b');
+      expect((await request(server,target,{'X-AI-Access-Key':'fixture-operator-b'})).status).toBe(403);
+      expect((await request(server,url+'mine')).status).toBe(401);
+      expect(logs.map(log=>log.path)).toContain(url+'request');
+      expect(JSON.stringify(logs)).not.toMatch(/private-argument-marker|decoy-for-log|fixture-operator-a/);
+    } finally { vi.unstubAllEnvs(); }
+  });
 
   it.each([68, 512 * 1024])('preserves %i-byte screenshots across asynchronous basic authentication and HTTP logging', async (size) => {
     const logs: HttpLogRecord[] = [];
@@ -2706,6 +2780,35 @@ describe('Server route ordering (regression)', () => {
     expect(hello.status).toBe(404);
     expect(hello.contentType).toContain('text/html');
     expect(hello.body).not.toContain('DASHBOARD');
+  });
+
+  it('keeps warm page and probe reads off the shared file queue, without shadowing root assets', async () => {
+    const app = buildApp();
+    app.locals.browserEvidence = true;
+    const dist = path.join(tmpDir, 'entry');
+    fs.mkdirSync(dist);
+    fs.writeFileSync(path.join(dist, 'index.html'), '<head>CHECK');
+    fs.writeFileSync(path.join(dist, '.build-sha'), 'a'.repeat(40));
+    installSpaFallback(app, webDir, dist);
+    server = await startServer(app);
+    const stat = vi.spyOn(fs, 'stat');
+    const read = vi.spyOn(fs.promises, 'readFile');
+    try {
+      const paths = ['/project-list', '/branch-list', '/task-schedule', '/cds-settings', '/branches/f9e8b956d3dd?tab=ops'];
+      for (const p of paths) {
+        const result = await request(server, p);
+        expect(result.status).toBe(200);
+        expect(result.body).toContain('a'.repeat(40));
+        expect(result.headers['cache-control']).toContain('no-store');
+        expect(result.headers['x-frame-options']).toBe('DENY');
+      }
+      expect(stat).not.toHaveBeenCalled();
+      expect(read).not.toHaveBeenCalled();
+    } finally { stat.mockRestore(); read.mockRestore(); }
+    fs.writeFileSync(path.join(dist, 'reports'), 'ROOT FILE');
+    expect((await request(server, '/reports')).body).toBe('ROOT FILE');
+    fs.unlinkSync(path.join(dist, 'index.html'));
+    expect((await request(server, '/branch-list')).status).toBe(503);
   });
 
   it('uses the served stamp even after a doc-only release, never injects arbitrary stamp data', async () => {

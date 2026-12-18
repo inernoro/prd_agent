@@ -2,11 +2,16 @@ import type { Request, Response, NextFunction } from 'express';
 import type { StateService } from '../services/state.js';
 import { ACCOUNT_NOTIFICATION_SCOPE } from '../services/key-notification-routing.js';
 import { canHumanAccessProject, isScopedHuman, humanPrincipalId, isHumanProjectGrantUpdatePending, logPayloadForHumanView, memberDeviceScope } from '../services/human-project-access.js';
+import { trustedClusterIdentity } from '../services/cluster-identity-context.js';
 
 /** Members enter only project-scoped product routes. Unknown/system routes fail closed. */
 export function createHumanProjectAccessMiddleware(state: StateService, designTaskProject?: (id: string) => string | undefined) {
   return (req: Request, res: Response, next: NextFunction): void => {
-    if (!isScopedHuman(req) || !/^\/api\//i.test(req.path)) { next(); return; }
+    // An existing project with a wrong repository still contains live data.
+    // In this case only serve routes with bounded project reads and writes,
+    // including for otherwise unscoped callers. Deleted projects have no data.
+    const quarantine = trustedClusterIdentity(req)?.unavailableProjects?.some(p => p.reason === 'repository_mismatch');
+    if ((!isScopedHuman(req) && !quarantine) || !/^\/api\//i.test(req.path)) { next(); return; }
     // Every admitted member path can fail before its success projection runs.
     // Reuse the same masker at the error boundary; owner/machine requests and
     // successful JSON remain unchanged, and no new secret syntax is introduced.
@@ -104,7 +109,7 @@ export function createHumanProjectAccessMiddleware(state: StateService, designTa
     }
     if (kind === 'releases' && id === 'authorizations' && segments[2]) {
       const detail = method === 'GET' && segments.length === 3;
-      const decision = method === 'POST' && segments.length === 4 && ['approve', 'reject'].includes(segments[3]);
+      const decision = method === 'POST' && segments.length === 4 && ['approve', 'reject', 'recheck'].includes(segments[3]);
       const record = detail || decision ? state.getReleaseGovernance().authorizations[segments[2]] : undefined;
       if (!record || !checkProject(record.projectId)) { deny(); return; }
       next(); return;

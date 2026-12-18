@@ -79,6 +79,7 @@ export function BranchSearchDropdown<T extends TrackedBranchOption>({
   return (<><span ref={fallbackRef} aria-hidden />
     <AnchoredPopover open anchorRef={effectiveAnchor} onDismiss={onDismiss} width="anchor" minWidthRem={20} maxHeightRem={30} tabIntoPanel={false}
       id={id}
+      data-keep-drawer-open=""
       className="cds-overlay-anim z-[300] rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-raised))] shadow-2xl"
       onKeyDown={event => {
         if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key) || !(event.target as HTMLElement).hasAttribute('data-branch-choice')) return;
@@ -113,9 +114,9 @@ export function BranchSearchDropdown<T extends TrackedBranchOption>({
           </select>
         </div>
       ) : null}
-      {remoteError ? <p role="alert" className="px-4 py-2 text-xs text-destructive">{remoteError}</p> : null}
+      {remoteError ? <p role="alert" className="px-4 py-2 text-xs text-destructive">{remoteError}{remote.length > 0 ? ' 仍显示上次读取的分支。' : null}</p> : null}
       <div className="py-1">
-        {empty ? (
+        {empty && !remoteLoading && !remoteError ? (
           <div className="px-4 py-6 text-center text-sm text-muted-foreground">
             {emptyHint}
           </div>
@@ -162,7 +163,7 @@ export function BranchSearchDropdown<T extends TrackedBranchOption>({
             Bugbot fix(2026-05-04):去掉 `tracked.length === 0` 限制 — 之前
             有任何本地分支 hint 就消失,用户无法发现新远程分支。footer 里的
             「刷新远程」永久按钮兜底 hint 可见性,这里只在空 remote 时给醒目提示。 */}
-        {!remoteLoading && visibleRemote.length === 0 ? (
+        {!remoteLoading && !remoteError && visibleRemote.length === 0 ? (
           <div className="flex items-center justify-between gap-2 border-t border-[hsl(var(--hairline))] px-4 py-2.5 text-[0.6875rem] text-muted-foreground">
             <span>{remote.length ? '没有匹配的远程分支。' : '远程分支缓存为空。'}</span>
             <button

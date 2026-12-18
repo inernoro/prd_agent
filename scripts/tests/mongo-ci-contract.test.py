@@ -19,6 +19,8 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 GUARD = "scripts/tests/mongo-ci-contract.test.py"
 WORKFLOW = ".github/workflows/ci.yml"
+MONGO_IMAGE = ("mirror.gcr.io/library/mongo:8.0@sha256:"
+               "409c6c0c62512e19f2b24460e17d5114ed147d555ef4b782d72c902cb816c81c")
 
 
 def block(text, heading, indent):
@@ -56,7 +58,7 @@ class MongoCiContractTests(unittest.TestCase):
         self.assertIn("needs.changes.outputs.server == 'true'", server)
         self.assertRegex(text, r"(?m)^  DOTNET_VERSION: '8\.0\.x'$")
         mongo = block(block(server, "services", 4), "mongodb", 6)
-        self.assertEqual(re.findall(r"(?m)^        image: (.+)$", mongo), ["mongo:8.0"])
+        self.assertEqual(re.findall(r"(?m)^        image: (.+)$", mongo), [MONGO_IMAGE])
         for required in ("27017:27017", "db.runCommand({ ping: 1 }).ok",
                          "--health-interval 5s", "--health-timeout 5s", "--health-retries 20"):
             self.assertIn(required, mongo)
@@ -77,6 +79,8 @@ class MongoCiContractTests(unittest.TestCase):
         for before, after in (("runs-on: ubuntu-22.04", "runs-on: ubuntu-latest"),
                               ("runs-on: ubuntu-22.04", "runs-on: ubuntu-24.04"),
                               ("mongo:8.0", "mongo:7.0"),
+                              (MONGO_IMAGE, MONGO_IMAGE.split("@")[0]),
+                              (MONGO_IMAGE, MONGO_IMAGE.split("@")[0] + "@sha256:" + "0" * 64),
                               ("--health-retries 20", "--health-retries 1"),
                               ("Category!=Integration&Category!=Manual", "FullyQualifiedName~Smoke"),
                               ("run: dotnet restore PrdAgent.sln", "run: echo # dotnet restore PrdAgent.sln"),

@@ -255,6 +255,7 @@ export class DockerEventMonitor {
     private readonly store: ServerEventLogSink | null | undefined,
     private readonly onManagedEvent?: (event: {
       action: string;
+      containerId?: string;
       containerName?: string;
       branchId?: string;
       profileId?: string;
@@ -408,6 +409,7 @@ export class DockerEventMonitor {
     try {
       await this.onManagedEvent?.({
         action,
+        containerId: evt.Actor?.ID || evt.id,
         containerName,
         branchId,
         profileId,

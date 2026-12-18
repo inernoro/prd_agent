@@ -34,6 +34,39 @@ public sealed class HostedSiteContentTests
         return mock;
     }
 
+    [Theory]
+    [InlineData("/api/web-pages/s/content", "?preview=true", true)]
+    [InlineData("/api/web-pages/s/content", "?preview=false", false)]
+    [InlineData("/api/web-pages/s/content", "", false)]
+    [InlineData("/api/web-pages/shares/view/link/content", "?siteId=s", true)]
+    [InlineData("/api/web-pages/shares/view/link/content/other", "", false)]
+    public void PreviewStreamsAreNotRebufferedInTheRequestLogger(string path, string query, bool preview)
+    {
+        var request = new DefaultHttpContext().Request;
+        request.Path = path;
+        request.QueryString = new QueryString(query);
+        request.Method = "GET";
+        Assert.Equal(preview, PrdAgent.Api.Middleware.RequestResponseLoggingMiddleware.IsHostedPreview(request));
+        request.Method = "POST";
+        Assert.False(PrdAgent.Api.Middleware.RequestResponseLoggingMiddleware.IsHostedPreview(request));
+    }
+
+    [Fact]
+    public async Task DeclaredOversizeFilmRejectedBeforeStreamRead()
+    {
+        var site = Site("https://assets.example/index.html", "index.html");
+        site.SourceType = "quick-creation";
+        site.SourceRef = "code-film:demo";
+        var stream = new UnseekableContent(1024);
+        using var client = new HttpClient(new ContentHandler(stream, 80L * 1024 * 1024 + 1));
+        var factory = new Mock<IHttpClientFactory>();
+        factory.Setup(f => f.CreateClient(It.IsAny<string>())).Returns(client);
+        var result = await Controller(Sites(site).Object, new Mock<IAssetStorage>(MockBehavior.Strict).Object,
+            factory.Object).GetSiteContent("site", preview: true);
+        Assert.Contains("80 MB", JsonSerializer.Serialize(Assert.IsType<BadRequestObjectResult>(result).Value, WebJson));
+        Assert.Equal(0, stream.BytesRead);
+    }
+
     [Fact]
     public async Task LocalEntryReadsActualBodyWithoutResolvingARequestHost()
     {

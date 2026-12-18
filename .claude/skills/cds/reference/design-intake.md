@@ -2,6 +2,10 @@
 
 从 CDS「设计」页的「接入 Agent」复制标准口令，再交办「请按说明接入并提交当前设计稿」。接入链接使用 `target=existing`、项目 ID、`skills=cds` 和 `mission=design-publish`。交付者和接收者通过项目里的私有稿件、版本和回执协作。
 
+> **权限与防打扰边界（自由画板 vs 正式设计稿）**：
+> - **自由画板（`BRD-*`，Demo 与前端探索首选）**：**免申请 `design-publish` 权限**。任何项目成员登录态或常规项目级凭据（`cdsp_`，无需绑定 `designAccess: "publish"`）均可直接调用 `/api/projects/:projectId/design/boards*` 与 MCP `/api/projects/:projectId/design/boards-mcp`（含 `cds_framework_list`、`cds_framework_get_template`、`cds_framework_validate`、`cds_board_create`、`cds_board_put_frame`）。新建画板默认 `visibility: "personal"`（属于个人工作区，不出现在团队共享《设计》主页或其他同事列表，绝不干扰他人；直达链接仍可只读预览或一键复制为个人副本；需要协同时可一键「共享到团队」，并预留 `teamId` 多团队隔离）。
+> - **正式设计稿（`DSN-*`，实施基线与客观验收）**：发布正式稿件包（`/packages`）、发布框架（`/frameworks/publish`）、程序交接检查与把画板胜出画框转为正式设计需求（`promote-requirement`）**必须具备 `design-publish` 权限**，按下方流程自检或申请。
+
 ## 开工前
 
 1. 在当前工作区运行 `cdscli --workspace-credential setup-check --host <CDS 地址> --project <项目 ID> --design-access publish`。设计发布用 `publish`，实施反馈用 `feedback`，读取资料用 `read`。自检通过即复用授权。当前工作区缺少所需权限时，保持原主机、项目和角色，运行 `cdscli --workspace-credential connect --host <CDS 地址> --project <项目 ID> --design-access publish --agent <智能体名称>`。系统所有者到「项目」页右下角的「授权申请」核对项目和角色后批准。等待中断时，在同一工作区重跑原接入命令继续领取，保存后再次自检。已有可用普通项目绑定且缺设计权限时，从同一仓库的独立工作区接入设计。
@@ -51,6 +55,7 @@
 | 原则 | 发布前要回答的问题 |
 | --- | --- |
 | 基线即约束 | 逐画面对照实施基线，每处差异写明有意改动还是回退。首稿以确认的需求、采用的框架和正式页面为依据 |
+| 全能力展开 | 与用户对齐的每一项独立能力、关键弹窗、编辑态、只读嵌入态与窄屏态是否都在 `screens[]` 展开为可直达的独立画面，没有藏在二次点击后？每屏缩略图是否与实际打开画面完全一致？ |
 | 重点优先 | 谁来这一页、第一件事做什么？首屏是否先给这件事？顺序：等我处理 → 新变化 → 进行中 → 参考资料 |
 | 每样东西有根 | 需求和稿件归到哪个模块？写明负责人、状态和下一步 |
 | 变化可见 | 新稿、新版本、新反馈是否有「新」标记，看过之后是否消失？ |
@@ -476,7 +481,7 @@ node <技能根>/cds/scripts/design/watch.mjs check --design <稿件> --side <de
 
 ## 验收检查项
 
-发布新稿后回读默认方式和检查项数。冒烟、对照图和历史易错默认启用。有明确人工要求时自动加入人工。项目成员可以随后追加方式。实施轮次锁住检查项、方式版本、稿件版本和已部署提交。
+发布新稿后回读默认方式和检查项数。客观验收稿件默认启用分方式逐项检查工作台：按 `acceptancePlan` 适用的冒烟（未单独声明 `demo` 时默认覆盖 `screens` 全部画面）、对照图、视觉、流程、历史易错、人工（存在人工规则时）和 MECE 覆盖自动开启并生成检查项，无需在 `design.json` 重复手写 `ways` 申明。仅在某一方式确不适用或本轮暂停时，才通过 `acceptancePlan` 或 `waysOff` 显式写明理由（默认即开启，例外才申明）。项目成员也可追加自定义项目方式。实施轮次锁住检查项、方式版本、稿件版本和已部署提交。
 
 - 在当前目标发起轮次用 `cdscli design accept <稿件> --version <版本> --scope changed --installed`。PR 预览用 `--pr <编号>`。完整重做用 `--scope all`。回读 `cdscli design result <稿件> --run <运行>` 得到 `taskId`，再读 `cdscli acceptance get <任务>`。MCP 用 `cds_design_acceptance` 的 `acceptance.start` 和 `cds_design_read` 的 `{view:"run",task:true}`。
 - 用 `cdscli design answer <稿件> --run <运行>` 请求程序重放，重复的 `--item <检查项编号>` 可限定范围。等待 `task.replay.finishedAt`，再回读逐项结果。原型进入失败、运行提交已变、缺实际截图等情形按反馈归属登记。程序产出的结论来自本轮锁定阈值和测量。

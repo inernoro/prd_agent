@@ -78,6 +78,8 @@ const PUBLIC_PATHS: (string | RegExp)[] = [
   // 只放行读取那一条：`/api/projects/:id/status-page` 那几个开关仍然要登录。
   /^\/api\/public\/status\/[a-f0-9]{32}$/,
   /^\/s\/[a-f0-9]{32}$/,
+  /^\/api\/public\/design-boards\/[a-f0-9]{32}$/,
+  /^\/b\/[a-f0-9]{32}$/,
   // Static assets the login page needs before a session exists.
   /^\/assets\//,
   '/style.css',

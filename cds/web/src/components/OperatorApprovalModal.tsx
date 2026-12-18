@@ -18,9 +18,9 @@ import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
-import { apiRequest } from '@/lib/api';
-import { useCdsEvents } from '@/hooks/useCdsEvents';
-import { nextUnseenApproval, createApprovalPollingGate } from '@/hooks/approvalPolling';
+import { apiRequest, ApiError } from '@/lib/api';
+import { useApprovalWakeup } from '@/hooks/useApprovalWakeup';
+import { nextUnseenApproval, deferApprovalBatch, createApprovalPollingGate, type OperatorInbox, type OperatorAlert } from '@/hooks/approvalPolling';
 
 interface PendingRequest {
   id: string;
@@ -35,17 +35,40 @@ interface PendingRequest {
   status: string;
 }
 
+function LogRestoreSummary({ args }: { args: Record<string, unknown> }) {
+  // 只显示主控预检产生的核对项。即使接口将来增加字段，也不渲染日志原文。
+  const windows: unknown[] = Array.isArray(args.windows) ? args.windows : [];
+  return (
+    <div className="mt-3 space-y-2 break-all text-xs leading-5">
+      <strong>补回 {windows.length} 笔发布的 {String(args.missingLines)} 行日志</strong>
+      <div className="text-muted-foreground">项目 {String(args.projectId)} · 现有日志和发布状态保持不变</div>
+      {windows.map((entry, index) => {
+        if (!entry || typeof entry !== 'object') return null;
+        const item = entry as Record<string, unknown>;
+        return (
+          <section className="border-t border-border pt-2" key={index}>
+            <div className="font-medium">第 {String(item.first)} 至 {String(item.last)} 行 · 末尾 {String(item.overlap)} 行已核对</div>
+            <div className="select-text font-mono">发布 {String(item.releaseId)} · 目标 {String(item.targetId)}</div>
+            <div className="select-text font-mono">提交 {String(item.commitSha)}</div>
+            <div className="text-muted-foreground">完整日志窗口的 SHA-256</div>
+            <code className="block select-all">{String(item.digest)}</code>
+          </section>
+        );
+      })}
+    </div>
+  );
+}
+
 const DANGER_META: Record<string, { label: string; tone: string; icon: React.ReactNode }> = {
   safe: { label: '安全/只读', tone: 'text-ok', icon: <ShieldCheck className="h-4 w-4" /> },
   sensitive: { label: '会改运行时', tone: 'text-warn', icon: <AlertTriangle className="h-4 w-4" /> },
   destructive: { label: '高危', tone: 'text-destructive', icon: <ShieldX className="h-4 w-4" /> },
 };
 
-export function OperatorApprovalModal({ onCountChange, openRequest = 0 }: {
-  onCountChange: (count: number) => void;
-  openRequest?: number;
+export function OperatorApprovalModal({ onInboxChange, openRequest }: {
+  onInboxChange: (inbox: OperatorInbox) => void;
+  openRequest?: { id: string };
 }): JSX.Element | null {
-  const events = useCdsEvents();
   const [pending, setPending] = useState<PendingRequest | null>(null);
   const [busy, setBusy] = useState(false);
   const [requests, setRequests] = useState<PendingRequest[]>([]);
@@ -54,56 +77,55 @@ export function OperatorApprovalModal({ onCountChange, openRequest = 0 }: {
   const deferred = useRef(new Set<string>());
   const unknownResults = useRef(new Set<string>());
   const [refreshError, setRefreshError] = useState('');
-  const [refreshGate] = useState(() => createApprovalPollingGate<{ pending: PendingRequest[] }>());
+  const [refreshGate] = useState(() => createApprovalPollingGate<{ pending: PendingRequest[]; alerts?: OperatorAlert[] }>());
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
 
-  // 拿当前所有 pending request,选最新一条展示
-  const refresh = useCallback(async (requireFresh = false) => {
-    const checkingIds = requireFresh ? new Set(unknownResults.current) : new Set<string>();
+  const refresh = useCallback(async (fresh = false) => {
+    // 仅能用写入结束后发出的新 GET 核验该次操作。
+    const checkingIds = fresh ? new Set(unknownResults.current) : new Set<string>();
     try {
-      const read = () => apiRequest<{ pending: PendingRequest[] }>('/api/cds-system/operator/requests');
-      const result = await (requireFresh ? refreshGate.runFresh(read) : refreshGate.run(read));
+      const read = (signal: AbortSignal) => apiRequest<{ pending: PendingRequest[]; alerts?: OperatorAlert[] }>(
+        '/api/cds-system/operator/requests?view=inbox', { signal });
+      const result = await (fresh ? refreshGate.runFresh(read) : refreshGate.run(read));
       if (!mounted.current) return;
       setRefreshError('');
-      if (requireFresh) { for (const id of checkingIds) unknownResults.current.delete(id); setActionError(''); }
-      if (result.kind === 'forbidden') { setRequests([]); setPending(null); return; }
+      if (checkingIds.size) { for (const id of checkingIds) unknownResults.current.delete(id); setActionError(''); }
+      if (result.kind === 'forbidden') {
+        setRequests([]); setPending(null); onInboxChange({ pending: [], alerts: [] }); return;
+      }
       const data = result.data;
       const list = (data.pending || []).filter((r) => r.status === 'pending');
       setRequests(list);
+      onInboxChange({
+        pending: list.map(({ id, opName, requestedAt }) => ({ id, opName, requestedAt })),
+        alerts: data.alerts ?? [],
+      });
       const activeIds = new Set(list.map(request => request.id));
       for (const id of deferred.current) if (!activeIds.has(id)) deferred.current.delete(id);
       setPending(current => nextUnseenApproval(list, deferred.current, current?.id) ?? null);
     } catch (error) {
-      if (mounted.current) setRefreshError(error instanceof Error ? error.message : '请求失败，请稍后重试');
+      if (!mounted.current) return;
+      if (error instanceof ApiError && error.status === 401) { setRequests([]); setPending(null); onInboxChange({ pending: [], alerts: [] }); }
+      setRefreshError(error instanceof Error ? error.message : '请求失败，请稍后重试');
     }
-  }, [refreshGate]);
+  }, [refreshGate, onInboxChange]);
 
-  useEffect(() => { onCountChange(requests.length); }, [requests.length, onCountChange]);
+  useApprovalWakeup('operator', refresh);
   useEffect(() => {
     if (!openRequest) return;
     setActionError('');
-    setPending(requests[0] ?? null);
-    void refresh();
+    // Only reopen the requested item, even if the newest item changed while the bell was open.
+    setPending(requests.find(row => row.id === openRequest.id) ?? null);
+    void refresh(true);
   }, [openRequest]);
 
   const deferPending = (): void => {
     if (busy) return;
-    if (pending) deferred.current.add(pending.id);
+    deferApprovalBatch(requests, deferred.current);
     setPending(null);
     setActionError('');
   };
-
-  // 初始进页面拉一次
-  useEffect(() => { void refresh(); }, [refresh]);
-
-  // 订阅 cds-events 总线:operator.request.* 事件一来立即 refresh(实时弹窗)。
-  // Codex review(PR #684, P2):此前只盯 lastHeartbeatAt → 新审批请求最多隐身 25s。
-  // 现在 useCdsEvents 单独路由 operator.request.* 到 lastOperatorRequestEvent,
-  // 这里观察它即可秒级反应;heartbeat 仍保留作兜底刷新。
-  useEffect(() => {
-    void refresh();
-  }, [events.lastOperatorRequestEvent, events.lastHeartbeatAt, refresh]);
 
   const approve = useCallback(async (scope: 'once' | 'session') => {
     if (!pending || busy) return;
@@ -116,8 +138,7 @@ export function OperatorApprovalModal({ onCountChange, openRequest = 0 }: {
       });
       deferred.current.add(pending.id);
       setPending(null);
-      // 给后端一点时间 publish completed,再 refresh
-      window.setTimeout(() => void refresh(), 500);
+      void refresh(true);
     } catch (error) {
       unknownResults.current.add(pending.id);
       setActionError(error instanceof Error ? error.message : '请求中断');
@@ -137,7 +158,7 @@ export function OperatorApprovalModal({ onCountChange, openRequest = 0 }: {
       });
       deferred.current.add(pending.id);
       setPending(null);
-      void refresh();
+      void refresh(true);
     } catch (error) {
       unknownResults.current.add(pending.id);
       setActionError(error instanceof Error ? error.message : '请求中断');
@@ -154,6 +175,8 @@ export function OperatorApprovalModal({ onCountChange, openRequest = 0 }: {
   const pendingUnconfirmed = unknownResults.current.has(pending.id);
   const meta = DANGER_META[pending.opDanger] ?? DANGER_META.safe;
   const target = pending.args?.databaseTarget as { runtime?: string; database?: string; port?: number; containerId?: string } | undefined;
+  const createDatabase = pending.opId === 'database.sql' && target?.runtime === 'sqlserver';
+  const restoreLogs = pending.opId === 'release.restore-logs';
   const visibleArgs = pending.args && Object.fromEntries(Object.entries(pending.args).filter(([key]) => key !== 'databaseTarget'));
 
   return (
@@ -168,7 +191,9 @@ export function OperatorApprovalModal({ onCountChange, openRequest = 0 }: {
             需要你的明确授权
           </DialogTitle>
           <DialogDescription>
-            AI 智能体正在等待你决定是否执行运维操作
+            {requests.length > 1
+              ? `共 ${requests.length} 笔待授权。请核对当前申请编号后再决定。`
+              : 'AI 智能体正在等待你决定是否执行运维操作'}
           </DialogDescription>
         </DialogHeader>
 
@@ -196,16 +221,17 @@ export function OperatorApprovalModal({ onCountChange, openRequest = 0 }: {
               <span className="text-sm font-semibold">{pending.opName}</span>
               <span className={`ml-auto inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[0.6875rem] ${meta.tone}`}>
                 {meta.icon}
-                {meta.label}
+                {restoreLogs ? '补写日志' : meta.label}
               </span>
             </div>
-            <div className="text-xs text-muted-foreground">
+            <div className="flex flex-wrap gap-x-3 gap-y-1 break-all text-xs text-muted-foreground">
               <code className="font-mono">{pending.opId}</code>
+              <span>申请编号 <code className="select-all font-mono">{pending.id}</code></span>
             </div>
             {target ? <p className="mt-2 break-words text-xs" role="note">
-              审批目标：{target.runtime} · {target.database} · 端口 {target.port} · 实例 {target.containerId?.slice(0, 12)}
+              {createDatabase ? '仅创建 SQL Server 数据库' : '审批目标 · ' + target.runtime} · {target.database}{target.port ? ' · 端口 ' + target.port : ''} · 实例 {target.containerId?.slice(0, 12)}
             </p> : null}
-            {visibleArgs && Object.keys(visibleArgs).length > 0 ? (
+            {restoreLogs ? <LogRestoreSummary args={pending.args ?? {}} /> : visibleArgs && Object.keys(visibleArgs).length > 0 ? (
               <details className="mt-2" open={pending.opId.startsWith('database.') ? true : undefined}>
                 <summary className="cursor-pointer text-xs text-foreground/70">参数</summary>
                 <pre className="mt-1 max-h-40 whitespace-pre-wrap break-words overflow-auto rounded bg-background/50 p-2 text-[0.625rem]">
@@ -216,9 +242,11 @@ export function OperatorApprovalModal({ onCountChange, openRequest = 0 }: {
           </div>
 
           <p className="text-xs leading-5 text-muted-foreground">
-            关闭仅收起提醒，不会批准或拒绝；刷新页面可再次处理待批请求。<br />
+            关闭会收起当前这批提醒，不会批准或拒绝。可从信息中心按编号逐笔处理。<br />
             选择「<strong>允许本次</strong>」只放行这一次请求。<br />
-            选择「<strong>授权 7 天</strong>」仅放行接下来 7 天内同一发起方、同一操作且参数完全相同的请求；更换目标或 SQL 需要重新批准。
+            {restoreLogs ? '仅补回缺失的日志前缀。请核对备份来源、发布编号、行号及摘要。主控重启后需要重新提交原文。' :
+              createDatabase ? '建库仅限本次。建表、写入数据和开放公网访问均不在本次授权范围内。' :
+              <>选择「<strong>授权 7 天</strong>」仅放行接下来 7 天内同一发起方、同一操作且参数完全相同的请求。更换目标或 SQL 需要重新批准。</>}
           </p>
         </div>
 
@@ -230,16 +258,16 @@ export function OperatorApprovalModal({ onCountChange, openRequest = 0 }: {
           <Button type="button" variant="outline" onClick={reject} disabled={busy || pendingUnconfirmed}>
             拒绝
           </Button>
-          <Button type="button" variant="default" onClick={() => approve('once')} disabled={busy || pendingUnconfirmed}>
-            允许本次
-          </Button>
-          <Button
+          {!createDatabase && !restoreLogs && <Button
             type="button"
-            variant={pending.opDanger === 'destructive' ? 'destructive' : 'default'}
+            variant={pending.opDanger === 'destructive' ? 'destructive' : 'outline'}
             onClick={() => approve('session')}
             disabled={busy || pendingUnconfirmed}
           >
             授权 7 天
+          </Button>}
+          <Button type="button" variant="default" onClick={() => approve('once')} disabled={busy || pendingUnconfirmed}>
+            允许本次
           </Button>
         </DialogFooter>
       </DialogContent>

@@ -34,6 +34,7 @@ export type SsoOptionsResponse = {
   passwordLoginDisabled: boolean;
   cdsEnabled?: boolean;
   cdsProjectStatusUrl?: string | null;
+  cdsPreviewBindingCheck?: boolean;
   cdsProjectBrowserReady?: boolean;
 };
 

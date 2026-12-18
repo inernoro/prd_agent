@@ -149,8 +149,14 @@ describe('fetchCdsPrebuilt', () => {
       if (cmd.includes(':/manifest.json') && step === 'rm') available = false;
       return ok;
     };
-    const result = await fetchCdsPrebuilt(deps, REF, FULL, '/tmp/controlled-stage', { webOnly: true });
+    const timings: Record<string, number> = {};
+    const result = await fetchCdsPrebuilt(deps, REF, FULL, '/tmp/controlled-stage', { webOnly: true, timings });
     expect(result.ok).toBe(false);
+    expect(timings.removePreviousMs).toBeGreaterThanOrEqual(0);
+    expect(timings.removeMs).toBeGreaterThanOrEqual(0);
+    expect(timings).not.toHaveProperty('distCopyMs');
+    expect('webCopyMs' in timings).toBe(step !== 'create');
+    expect('manifestCopyMs' in timings).toBe(step === 'rm');
     expect(attempts.at(-1)).toBe('docker rm -f ' + name);
     expect(created).toBe(step === 'rm');
     if (step === 'rm') {
@@ -191,6 +197,23 @@ describe('fetchCdsPrebuilt', () => {
     const r = await fetchCdsPrebuilt(deps, REF, FULL, '/tmp/stage');
     expect(r.ok).toBe(false);
     expect(r.reason).toContain('docker pull 失败');
+  });
+
+  it('解出产物中断仍记录等待与清理，只写入实际执行的阶段', async () => {
+    const timings: Record<string, number> = {};
+    const { deps } = makeDeps(() => ok, null);
+    deps.exec = async cmd => {
+      if (cmd.startsWith('docker create')) return { ...ok, stdout: 'cafe1234beef' };
+      if (cmd.startsWith('docker cp')) {
+        await new Promise(resolve => setTimeout(resolve, 25));
+        throw new Error('copy interrupted');
+      }
+      return ok;
+    };
+    const outcome = await fetchCdsPrebuilt(deps, REF, FULL, '/tmp/stage', { timings });
+    expect(outcome.ok).toBe(false);
+    expect(timings.distCopyMs).toBeGreaterThanOrEqual(15);
+    expect(Object.keys(timings).sort()).toEqual(['createMs', 'distCopyMs', 'pullMs', 'removeMs', 'stageMs']);
   });
 
   it('manifest SHA 不符 → ok:false', async () => {

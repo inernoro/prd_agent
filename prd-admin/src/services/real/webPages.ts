@@ -1,3 +1,4 @@
+import { preferredFilmAudio, readHostedFilm, type FilmGrant } from './directFilm';
 import { getWebHostingUploadError } from '@/lib/webHostingUploadLimits';
 import { apiDownload, apiMultipartRequest, apiRequest, type ApiDownloadedFile } from '@/services/real/apiClient';
 import type { WebHostingRole } from '@/services/real/teams';
@@ -101,6 +102,10 @@ export interface HostedSite {
 }
 
 export interface HostedSiteRevision {
+  textChange?: import('../contracts/textChange').TextChangeDetail | null;
+  versionLabel?: string | null;
+  contentVersionKey?: string | null;
+  createdByUserId?: string;
   id: string;
   siteId: string;
   status: 'draft' | 'publishing' | 'published' | 'rejected';
@@ -109,7 +114,7 @@ export interface HostedSiteRevision {
   rollbackTargetRevisionId?: string | null;
   sourceRunId?: string | null;
   instruction?: string | null;
-  runtime: 'map-gateway' | 'open-design' | 'codex' | 'manual';
+  runtime: 'map-gateway' | 'open-design' | 'codex' | 'manual' | 'text-change' | 'text-change-undo';
   knowledgeEntryIds: string[];
   sourceInputs?: {
     instruction: string;
@@ -1025,9 +1030,12 @@ export async function getSite(id: string): Promise<ApiResponse<HostedSite>> {
 }
 
 /** 读取站点入口 HTML 原文（服务端代理，绕开 CORS）。供知识库「从网页托管导入」使用。 */
-export async function getSiteContent(id: string, options?: { preview?: boolean }): Promise<ApiResponse<{ siteId: string; title: string; contentType: string; html: string }>> {
+export async function getSiteContent(id: string, options?: { preview?: boolean; codeFilm?: boolean; signal?: AbortSignal }): Promise<ApiResponse<{ siteId: string; title: string; contentType: string; html: string }>> {
   const path = api.webPages.content(encodeURIComponent(id));
-  return apiRequest(options?.preview ? `${path}?preview=true` : path, { method: 'GET' });
+  const audio = options?.codeFilm && preferredFilmAudio();
+  return readHostedFilm<{ siteId: string; title: string; contentType: string; html: string }>(
+    signal => apiRequest(options?.preview ? `${path}?preview=true${audio ? '&filmAudio=' + audio : ''}` : path, { method: 'GET', signal: signal ?? options?.signal }),
+    options?.codeFilm ? options.signal : undefined);
 }
 
 export async function updateSite(id: string, data: {
@@ -1531,6 +1539,10 @@ async function readHostedReview<T>(source: HostedReviewSource, suffix: string): 
   }
 }
 
+export function readPublishedVersion(source: HostedReviewSource) {
+  return readHostedReview<{ contentVersionKey: string }>(source, '/current');
+}
+
 export function listHostedReviewVersions(source: HostedReviewSource): Promise<ApiResponse<HostedReviewVersion[]>> {
   return readHostedReview(source, '');
 }
@@ -1649,21 +1661,26 @@ export async function getShareSiteContent(
   siteId?: string,
   password?: string,
   signal?: AbortSignal,
+  codeFilm = false,
 ): Promise<ApiResponse<{ siteId: string; title: string; contentType: string; siteUrl: string; html: string }>> {
   const params = new URLSearchParams();
+  const audio = codeFilm && preferredFilmAudio();
+  if (audio) params.set('filmAudio', audio);
   if (siteId) params.set('siteId', siteId);
   if (password) params.set('password', password);
   const q = params.toString() ? `?${params.toString()}` : '';
   const url = joinUrl(getApiBaseUrl(), `/api/web-pages/shares/view/${encodeURIComponent(token)}/content${q}`);
-  const headers: Record<string, string> = { Accept: 'application/json' };
-  const authToken = useAuthStore.getState().token;
-  if (authToken) headers.Authorization = `Bearer ${authToken}`;
-  try {
-    const res = await fetch(url, { headers, signal });
-    return (await res.json()) as ApiResponse<{ siteId: string; title: string; contentType: string; siteUrl: string; html: string }>;
-  } catch {
-    return { success: false, data: null as never, error: { code: 'NETWORK_ERROR', message: '网络请求失败' } };
-  }
+  return readHostedFilm<{ siteId: string; title: string; contentType: string; siteUrl: string; html: string }>(async grantSignal => {
+    const headers: Record<string, string> = { Accept: 'application/json' };
+    const authToken = useAuthStore.getState().token;
+    if (authToken) headers.Authorization = `Bearer ${authToken}`;
+    try {
+      const res = await fetch(url, { headers, signal: grantSignal ?? signal });
+      return (await res.json()) as ApiResponse<{ siteId: string; title: string; contentType: string; siteUrl: string; html: string } & { directFilm?: FilmGrant }>;
+    } catch {
+      return { success: false, data: null as never, error: { code: 'NETWORK_ERROR', message: '网络请求失败' } };
+    }
+  }, codeFilm ? signal : undefined);
 }
 
 /**
@@ -2179,6 +2196,20 @@ export async function publishHostedSiteRevision(
   return apiRequest(api.webPages.publishRevision(siteId, revisionId), {
     method: 'POST',
     body: confirmedPrivateSourceFingerprint ? { confirmedPrivateSourceFingerprint } : undefined,
+  });
+}
+
+export function getSiteTextFragments(siteId: string) {
+  return apiRequest<{ contentVersion: string; fragments: { offset: number; text: string }[] }>(
+    api.webPages.textFragments(siteId), { method: 'GET' });
+}
+
+export function prepareSiteTextChange(siteId: string, body: { contentVersion: string } & (
+  { offset: number; original: string; replacement: string } | { undoRevisionId: string; onlyFragment?: boolean }
+)) {
+  // 更新期间旧版服务会直接返回已发布版本，不可重复发布。
+  return apiRequest<{ draftRevisionId: string } | HostedSiteRevisionMutation>(api.webPages.textChange(siteId), {
+    method: 'POST', body: { ...body, prepareOnly: true },
   });
 }
 

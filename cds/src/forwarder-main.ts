@@ -46,7 +46,7 @@ import { installProcessFuse } from './services/process-fuse.js';
 // 数据面同样要总保险丝：forwarder 挂了所有预览域名直接 502，而它承载的恰恰是
 // 「cds-master 重启时业务零抖动」这个承诺。2026-08-18 那次事故里它和 master 一起
 // 报了 exit-code——一个后台失败不该把转发也带走。
-// 这里不接事件汇：forwarder 刻意与 master 解耦、不连 mongo，落 console 由 journal 收。
+// 这里不接事件汇。请求日志使用独立连接，日志不可用时仍须能转发。
 installProcessFuse({ processName: 'cds-forwarder' });
 
 const FORWARDER_PORT = Number.parseInt(
@@ -68,6 +68,10 @@ let routesLoadedAt: number = 0;
 let routesError: string | null = null;
 
 const MASTER_PASSTHROUGH_HOST = process.env.CDS_MASTER_PASSTHROUGH_HOST ?? '127.0.0.1';
+const identityPanelPort = process.env.CDS_FORWARDER_IDENTITY_PORT ? Number(process.env.CDS_FORWARDER_IDENTITY_PORT) : undefined;
+if (identityPanelPort !== undefined && (!Number.isInteger(identityPanelPort) || identityPanelPort < 1 || identityPanelPort > 65535)) {
+  throw new Error('invalid CDS_FORWARDER_IDENTITY_PORT');
+}
 const MASTER_PASSTHROUGH_PORT = Number.parseInt(
   process.env.CDS_MASTER_PASSTHROUGH_PORT ?? process.env.CDS_MASTER_PORT ?? '9900',
   10,
@@ -78,15 +82,9 @@ const FALLBACK_HOST = process.env.CDS_UNKNOWN_HOST_FALLBACK_HOST ?? '127.0.0.1';
 const FALLBACK_PORT_RAW = process.env.CDS_UNKNOWN_HOST_FALLBACK_PORT ?? process.env.CDS_WORKER_PORT ?? '5500';
 const FALLBACK_PORT = Number.parseInt(FALLBACK_PORT_RAW, 10);
 
-let activeHttpLogStore = httpLogStoreFromEnv();
-if (activeHttpLogStore) {
-  try {
-    await activeHttpLogStore.init();
-    console.log('[forwarder] persistent HTTP request logging enabled (collection=cds_http_logs)');
-  } catch (err) {
-    console.warn(`[forwarder] persistent HTTP request logging disabled; active tracking remains in memory: ${(err as Error).message}`);
-  }
-}
+const activeHttpLogStore = httpLogStoreFromEnv();
+// 流量只依赖本地路由表。首次连接、索引和连接失败后的重试均不占用监听窗口。
+activeHttpLogStore?.startInBackground();
 
 // 复制集被动健康注册表（debt #12）：数据面就地摘除死副本，冷却半开回池
 const replicaHealth = new ReplicaHealthRegistry();
@@ -96,6 +94,7 @@ const proxy = new ProxyHandler({
   replicaHealth,
   masterPassthroughHost: MASTER_PASSTHROUGH_HOST,
   masterPassthroughPort: MASTER_PASSTHROUGH_PORT,
+  identityPanelPort,
   unknownHostFallbackHost: FALLBACK_PORT > 0 ? FALLBACK_HOST : undefined,
   unknownHostFallbackPort: FALLBACK_PORT > 0 ? FALLBACK_PORT : undefined,
   waitingPageHtml: buildForwarderWaitingPageHtml(),

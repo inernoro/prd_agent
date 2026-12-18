@@ -7,6 +7,7 @@ import type { DesignVerdict, DesignCellStatus } from '../services/design-accepta
 import type { DesignQuestion, DesignQuestionWay } from './design-questions.js';
 import type { AcceptanceJudgeType } from '../acceptance-types.js';
 import type { DesignFrameworkGovernance } from './design-framework-profile.js';
+import type { DesignBoardEntry } from './design-board.js';
 
 export const designSlots = ['desktop-light', 'desktop-dark', 'phone-light', 'phone-dark'] as const;
 export type DesignSlot = typeof designSlots[number];
@@ -337,7 +338,7 @@ export function currentDesignRun(entry: DesignEntry): DesignRun | undefined {
 export type FrameworkRevision = {
   version: number; title: string; sourceCommit: string; at: string; by: string;
   sourcePath?: string; sourceVerification?: 'git' | 'declared';
-  from?: { designId: string; version: number }; material: DesignMaterial; note?: string;
+  from?: { designId: string; version: number; projectId?: string }; material: DesignMaterial; note?: string;
   charter?: DesignFrameworkCharter;
   resolutions?: FrameworkResolutions;
   /** Omitted for legacy revisions. Null means published and awaiting adoption. */
@@ -386,6 +387,7 @@ export type DesignIntake = {
     versionHistory?: Array<{ version: number; sourceCommit: string }>;
   }>;
   frameworks: Array<{ id: string; title: string; latestVersion: number; adoptedVersion?: number }>;
+  boards?: Array<{ id: string; title: string; frameCount: number; updatedAt: string; scope?: DesignScope }>;
 };
 export type DesignReadMark = { version: number; feedbackAt?: string; recordAt?: string };
 export type DesignViewerState = {
@@ -426,11 +428,12 @@ export type DesignWorkspace = {
   ways?: DesignQuestionWay[];
   judgeTypes?: AcceptanceJudgeType[];
   projectId: string; designs: DesignEntry[]; frameworks: DesignFramework[];
+  boards?: DesignBoardEntry[];
   coverPending?: boolean;
   requirements?: DesignRequirement[];
   systems?: DesignSystem[];
   frameworkGovernance?: DesignFrameworkGovernance;
   viewer?: DesignViewerState;
   permissions: { write: boolean; feedback?: boolean; feedbackSupplement?: boolean; frameworkPublish?: boolean; handoffCheck?: boolean; visual?: boolean; review: boolean; sign?: boolean; human?: boolean;
-    installedAcceptance?: boolean; programRecheck?: boolean; implementation?: boolean; steward: boolean; actorId: string };
+    installedAcceptance?: boolean; programRecheck?: boolean; implementation?: boolean; steward: boolean; actorId: string; ownerUserId?: string };
 };

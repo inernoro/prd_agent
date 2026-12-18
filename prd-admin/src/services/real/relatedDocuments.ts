@@ -17,7 +17,7 @@ export interface RelatedDocument {
   canEditTags?: boolean;
   tags?: string[];
   mentions?: Array<{ commentId: string; authorName: string; sourceSiteId: string; sourceTitle: string; label: string }>;
-  preview?: { id: string; siteUrl: string; entryFile: string; wrappedAssetType?: string; contentShape?: 'self-contained-html' | 'multi-file'; requiresPreviewBridge?: boolean; useShareAccess: boolean };
+  preview?: { id: string; siteUrl: string; entryFile: string; isCodeVideo?: boolean; coverImageUrl?: string | null; wrappedAssetType?: string; contentShape?: 'self-contained-html' | 'multi-file'; requiresPreviewBridge?: boolean; useShareAccess: boolean };
 }
 export interface RelatedDocuments {
   contextLabel?: string;

@@ -1,8 +1,17 @@
+import type { StateSaveHint } from '../infra/state-store/backing-store.js';
 import type { BranchEntry } from '../types.js';
 import { analyzeChangeImpact } from './change-impact-analyzer.js';
 import { isCommitShaLike } from './release-commit-clock.js';
 import type { ReleaseGitRunner } from './release-git-reader.js';
 import { reconcileStuckDeployStates, type ReconcileStuckDeployOptions, type DeployStuckReconcileResult } from './deploy-stuck-reconciler.js';
+
+export function stuckDeploySaveHints(results: readonly Pick<DeployStuckReconcileResult, 'branchId' | 'kind'>[]): StateSaveHint[] {
+  const ids = new Set(results.map(result => result.branchId));
+  const hints: StateSaveHint[] = Array.from(ids, id => ({ kind: 'branches', id }));
+  // Only the divergent HEAD alarm appends a persistent operation log.
+  if (results.some(result => result.kind === 'express-head-divergence')) hints.push({ kind: 'global' });
+  return hints;
+}
 
 interface Options {
   getBranches: () => BranchEntry[];

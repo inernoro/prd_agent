@@ -8,6 +8,7 @@ import { createCdsSystemDiagnosticsRouter } from '../../src/routes/cds-system-di
 import { recordFullSnapshot, snapshotCallers } from '../../src/services/experience-diagnostics.js';
 import { beginOperationRequest } from '../../src/services/operation-hotspots.js';
 import { recordMainThreadSection, sseConnectionTrackerMiddleware } from '../../src/services/main-thread-diagnostics.js';
+import { ReadinessMonitor } from '../../src/services/readiness-monitor.js';
 import { ReleaseCommitRailReader } from '../../src/services/release-commit-rail.js';
 
 async function call(server: http.Server, method: string, urlPath: string, headers: Record<string, string> = {}, body?: unknown) {
@@ -42,12 +43,18 @@ describe('主线程诊断路由', () => {
       if (req.headers['x-test-project-key']) {
         (req as unknown as { cdsProjectKey: { projectId: string; keyId: string } }).cdsProjectKey = { projectId: 'mdimp', keyId: 'k1' };
       }
+      if (req.headers['x-test-owner']) {
+        Object.assign(req, { cdsUser: { id: 'owner', isSystemOwner: true }, cdsSession: { id: 's2' } });
+      }
       if (req.headers['x-test-member']) {
         Object.assign(req, { cdsUser: { id: 'u1', isSystemOwner: false, username: 'member' }, cdsSession: { id: 's1' } });
       }
       next();
     });
-    app.use('/api', createCdsSystemDiagnosticsRouter());
+    const monitor = new ReadinessMonitor({ exec: async () => { throw new Error('fixture-private'); } });
+    const check = await monitor.checkDocker();
+    monitor.record({ docker: check }, check, false);
+    app.use('/api', createCdsSystemDiagnosticsRouter(undefined, undefined, monitor));
     server = app.listen(0, '127.0.0.1');
     await new Promise<void>((resolve) => server.once('listening', () => resolve()));
   });
@@ -96,6 +103,15 @@ describe('主线程诊断路由', () => {
       caller: ['StateService.save state.ts:10:2', 'trigger server.js:12:7'],
     })]));
     expect(JSON.stringify(res.body.experience)).not.toContain('/home/');
+  });
+
+  it('健康失败阶段仅人类系统所有者可见，混入项目密钥也拒绝', async () => {
+    const path = '/api/cds-system/diagnostics/main-thread';
+    expect((await call(server, 'GET', path)).body).not.toHaveProperty('readiness');
+    const owner = await call(server, 'GET', path, { 'x-test-owner': '1' });
+    expect(owner.body.readiness).toMatchObject({ failed: 1, failures: [{ failed: ['docker'] }] });
+    expect(JSON.stringify(owner.body)).not.toContain('fixture-private');
+    expect((await call(server, 'GET', path, { 'x-test-owner': '1', 'x-test-project-key': '1' })).status).toBe(403);
   });
 
   it('项目级 Key 不能读也不能采样', async () => {
@@ -218,10 +234,26 @@ describe('正式浏览器样本收据', () => {
         read: async () => ({ rows: stored }),
       },
     }));
+    app.use((_req, res) => res.status(404).json({ error: "not_found" }));
     server = app.listen(0, '127.0.0.1');
     await new Promise<void>(resolve => server.once('listening', resolve));
   });
   afterAll(async () => { await new Promise<void>(resolve => server.close(() => resolve())); });
+
+  it('历史和实测证据只对系统所有者开放，拒绝任意时间范围和数据源',async()=>{
+    const base='/api/cds-system/diagnostics/ops-';
+    for (const view of ['trend','visits','events']) {
+      for (const role of ['project','member','unknown','sso','both']) {
+        expect((await call(server,'GET',base+view+'?period=1h',{role})).status).toBe(403);
+      }
+    }
+    const owner={role:'owner'};
+    for(const query of ['period=1h&period=30d','period=__proto__','period=365d','period=1h&source=unknown']){
+      expect((await call(server,'GET',base+'visits?'+query,owner)).status).toBe(400);
+    }
+    expect((await call(server,'GET',base+'trend?period=1h',owner)).status).toBe(503);
+    expect((await call(server,'GET',base+'benchmark',owner)).status).toBe(404);
+  });
 
   it('操作热点仅允许系统所有者读取，拒绝混合身份、重复项目参数，不回传路径和追踪信息', async () => {
     const url = '/api/cds-system/diagnostics/operation-hotspots';
@@ -254,6 +286,24 @@ describe('正式浏览器样本收据', () => {
     const response = await call(server, 'GET', path, { role: 'owner' });
     expect(response.body.rows).toEqual([expect.objectContaining({ id, clientBuild: old, receivedBuild: current })]);
     expect(JSON.stringify(response.body.rows)).not.toMatch(/private|unwanted|secret|session|user/);
+  });
+
+  it('保留列表失败的状态和规范请求号，拒收原始错误、路径及任意标识', async () => {
+    const failed = { ...event.sample, phase: 'error', resources: [
+      { ...event.sample.resources[0], httpStatus: 503 }, { ...event.sample.resources[0], httpStatus: 0 },
+    ], readFailure: { resource: 'branches', httpStatus: 503, requestId: 'abcd0123', message: 'private' } };
+    const rows = [failed, { ...failed, readFailure: { ...failed.readFailure, requestId: 'unwanted' } },
+      { ...failed, phase: 'ready' }, { ...failed, readFailure: { ...failed.readFailure, resource: 'projects' } }];
+    const result = await post(rows.map((sample, i) => ({ ...event, sample, id: String(i + 1).repeat(32) })));
+    expect(result.status).toBe(200);
+    const samples = stored.slice(-4).map(x => x.sample);
+    expect(samples[0]).toMatchObject({ readFailure: { resource: 'branches', httpStatus: 503, requestId: 'abcd0123' } });
+    expect(samples[0]).toHaveProperty('resources.0.httpStatus', 503);
+    expect(samples[0]).not.toHaveProperty('resources.1.httpStatus');
+    expect(samples[1]).not.toHaveProperty('readFailure.requestId');
+    expect(samples[2]).not.toHaveProperty('readFailure');
+    expect(samples[3]).not.toHaveProperty('readFailure');
+    expect(JSON.stringify(samples)).not.toMatch(/private|unwanted|secret|session|user/);
   });
 
   it('拒绝未授权、超长批次和重复编号，存储不可用绝不回执', async () => {

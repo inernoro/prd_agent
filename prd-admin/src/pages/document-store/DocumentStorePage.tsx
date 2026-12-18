@@ -102,6 +102,7 @@ import {
   withoutQuickCaptureRequest,
 } from './documentStoreDeepLink';
 import { QuickVideoJobLink, QuickVideoLauncher, useQuickVideoSourceJobs } from '@/pages/quick-creation-agent/QuickVideoLauncher';
+import { restoreDocumentChange } from '@/components/context-ask/documentChanges';
 import { GenerateFromContentDialog } from '@/components/design-launch/GenerateFromContentDialog';
 import { contentSourceEntryId } from '@/components/design-launch/designLaunchAgents';
 import {
@@ -163,7 +164,6 @@ import {
   getRecordingUpload,
   getTutorialLinkGraph,
   resolveTutorialLinkRoute,
-  createLlmGatewaySsoTicket,
 } from '@/services';
 import { ShareToTeamDialog } from '@/components/team/ShareToTeamDialog';
 import { UserAvatar } from '@/components/ui/UserAvatar';
@@ -229,7 +229,7 @@ import { ViewersDrawer } from './ViewersDrawer';
 import { useReprocessRunStore, selectStreamingByEntry } from '@/stores/reprocessRunStore';
 import { parseCdsReportImportDeepLink, withoutCdsReportImportDeepLink } from './cdsReportImportDeepLink';
 import { TutorialLinkGraphDrawer, TutorialLinkedPages } from './TutorialLinkGraphDrawer';
-import { resolveLlmGatewaySso } from '@/lib/llmGatewaySso';
+import { openLlmGateway as openGatewayRoute } from '@/lib/openLlmGateway';
 import { getSharedQuickCaptureRequest, type QuickCaptureRequestHolder } from './quickCaptureRequest';
 
 // 上传白名单：文档 + 音频 + 视频 + 图片（音频进库后可转录/生成字幕；后端 InferMime 已支持这些扩展名）。
@@ -1389,6 +1389,7 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
     id?: string;
     title: string;
     mode?: 'document' | 'short-video';
+    selection?: import('@/components/context-ask/MicroReplace').TextSelection;
     initialInput?: string;
   } | null>(null);
   /** 当前打开的「单篇文档分享」目标（null = 未打开） */
@@ -1683,22 +1684,6 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
     setShowTutorialGraph(false);
     setSelectedEntryId(entry.id);
   }, [entries]);
-
-  const openGatewayRoute = useCallback(async (route: string) => {
-    const ticket = await createLlmGatewaySsoTicket();
-    if (!ticket.success) {
-      toast.error('无法打开 LLM Gateway', ticket.error?.message ?? '当前账号没有管理员跳转权限');
-      return;
-    }
-    // 落点由服务端按平台已发布入口表下发；前端不再自己按 hostname 拼域名。
-    const resolution = resolveLlmGatewaySso(ticket.data.code, ticket.data.console, route);
-    if (!resolution.ok) {
-      toast.error('无法打开 LLM Gateway', resolution.message);
-      return;
-    }
-    const target = resolution.href;
-    window.location.assign(target);
-  }, []);
 
   // ── 文档再加工：页面级任务中枢（关抽屉 / 刷新都不丢） ──
   const dismissRun = useReprocessRunStore((s) => s.dismissRun);
@@ -2062,8 +2047,9 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
     }
   }, [loadEntries, setEntries]);
 
-  const handleSaveContent = useCallback(async (entryId: string, newContent: string) => {
-    const res = await updateDocumentContent(entryId, newContent);
+  const handleSaveContent = useCallback(async (entryId: string, newContent: string, expectedUpdatedAt?: string,
+    range?: import('@/services/real/documentStore').DocumentChangeRange) => {
+    const res = await updateDocumentContent(entryId, newContent, undefined, expectedUpdatedAt, range);
     if (res.success) {
       // 更新本地 entries 中的 summary（前 200 字）
       const summary = newContent.length > 200 ? newContent.slice(0, 200) : newContent;
@@ -2079,7 +2065,7 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
       setKnowledgeIndexCheck(previous => ({ entryId, version: previous?.entryId === entryId ? previous.version + 1 : 1 }));
       if (res.data.knowledgeIndex?.status === 'failed') {
         toast.error('正文已保存，问答索引刷新未确认', res.data.knowledgeIndex.displayMessage);
-      } else {
+      } else if (!range) {
         toast.success('已保存');
       }
       // 返回服务端最新 updatedAt：DocBrowser 用它推进 loadedContentKey，短路掉保存后的内容重拉
@@ -2095,7 +2081,9 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
     list: (entryId: string, page: number, pageSize: number) => listEntryVersions(entryId, page, pageSize),
     get: (entryId: string, versionId: string) => getEntryVersion(entryId, versionId),
     restore: (entryId: string, versionId: string) => restoreEntryVersion(entryId, versionId),
-  }), []);
+    restoreChange: (id: string, snapshot: string, change: import('@/services/contracts/textChange').TextChangeDetail) =>
+      restoreDocumentChange(id, snapshot, change, handleSaveContent),
+  }), [handleSaveContent]);
 
   const loadContent = useCallback(async (entryId: string): Promise<EntryPreview | null> => {
     const res = await getDocumentContent(entryId);
@@ -2436,13 +2424,13 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
         </Button>
       )}
       <span ref={shareAnchorRef} className="inline-flex">
-        <Button variant="secondary" size="xs" onClick={() => setShowShareDialog(v => !v)}>
-          <Share2 size={13} /> 分享
+        <Button variant="secondary" size="xs" onClick={() => setShowShareDialog(v => !v)} title="分享" aria-label="分享" className="@max-[640px]:px-2">
+          <Share2 size={13} /> <span className="@max-[640px]:hidden">分享</span>
         </Button>
       </span>
       {selectedDocEntry && (
-        <Button variant="secondary" size="xs" onClick={() => setShowDesignLauncher(true)} title="用当前文档生成网页或视频">
-          <Wand2 size={13} /> 智能生成
+        <Button variant="secondary" size="xs" onClick={() => setShowDesignLauncher(true)} title="用当前文档生成网页或视频" aria-label="智能生成" className="@max-[560px]:px-2">
+          <Wand2 size={13} /> <span className="@max-[560px]:hidden">智能生成</span>
         </Button>
       )}
     </>
@@ -2707,7 +2695,7 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
           onEntryContentRestored={(entryId, updatedAt) => {
             setEntries(prev => prev.map(e => e.id === entryId ? { ...e, updatedAt } : e));
           }}
-          enableSelectionAi
+          enableSelectionAi={canWriteEntries && hasWritingPermission}
           loadContent={loadContent}
           onCreateFolder={handleCreateFolder}
           onCreateDocument={handleCreateDocument}
@@ -2792,9 +2780,9 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
           }}
           onUploadAudio={() => setShowRecorder(true)}
           onQuickRecord={() => navigate('/document-store?quickRecord=1')}
-          onReprocess={(id) => {
+          onReprocess={(id, selection) => {
             const entry = entries.find(e => e.id === id);
-            if (entry) setReprocessTarget({ id, title: entry.title });
+            if (entry) setReprocessTarget({ id, title: entry.title, selection });
           }}
           onAskRecording={(id) => {
             const entry = entries.find(e => e.id === id);
@@ -3233,6 +3221,8 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
             key={`${reprocessTarget.mode ?? 'document'}:${reprocessTarget.id ?? 'tool'}:${reprocessTarget.initialInput ?? ''}`}
             entryId={reprocessTarget.id}
             entryTitle={reprocessTarget.title}
+            saveSelection={canWriteEntries && hasWritingPermission ? handleSaveContent : undefined}
+            initialSelection={reprocessTarget.selection}
             storeId={storeId}
             initialMode={reprocessTarget.mode ?? 'document'}
             initialInput={reprocessTarget.initialInput}

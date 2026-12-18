@@ -58,8 +58,34 @@ export interface SelfUpdateFailureInput {
   branch?: string;
 }
 
+const HANDOFF_CAUSES = {
+  self_update_checkpoint_timeout: 'CDS 在重启前等待状态写入超时，已取消本次重启。',
+  self_update_checkpoint_failed: 'CDS 在重启前写入状态失败，已取消本次重启。',
+  self_update_final_flush_timeout: 'CDS 在交接前等待最后一次状态写入超时，已取消本次重启。',
+  self_update_final_flush_failed: 'CDS 在交接前写入最终状态失败，已取消本次重启。',
+  self_update_restart_unavailable: 'CDS 未能启动负责交接的进程，已取消本次重启。',
+} as const;
+
+export class SelfUpdateHandoffError extends Error {
+  constructor(readonly code: keyof typeof HANDOFF_CAUSES) {
+    super('CDS 重启未获可靠交接许可，已取消更新与重启。' + HANDOFF_CAUSES[code]);
+  }
+
+  get diagnosis(): SelfUpdateFailureDiagnosis {
+    return diagnoseSelfUpdateFailure({ stage: 'restart', code: this.code, raw: this.message });
+  }
+}
+
+const CHECK_STORAGE = '请管理员查看系统事件中的状态写入错误，核实存储可用且写入恢复后再重试。';
+const CHECK_LATENCY = '请管理员核对主控负载和状态存储写入耗时，确认写入恢复后再重试。';
+
 /** 闸门 code → 恢复动作。message 本身已是中文，这里只补「下一步做什么」。 */
 const GATE_NEXT_ACTIONS: Record<string, string> = {
+  self_update_checkpoint_timeout: CHECK_LATENCY,
+  self_update_checkpoint_failed: CHECK_STORAGE,
+  self_update_final_flush_timeout: CHECK_LATENCY,
+  self_update_final_flush_failed: CHECK_STORAGE,
+  self_update_restart_unavailable: '请管理员检查主控的进程额度和重启脚本能否运行，再重试。',
   self_update_authorization_expired: '重新登录或取得更新授权后，再发起 CDS 更新。',
   self_update_target_changed: '刷新 CDS 更新页面，确认当前和目标版本后重新发起更新。',
   self_update_target_unconfirmed: '检查远端分支和仓库连接后重新发起 CDS 更新。',
@@ -242,6 +268,11 @@ function condenseRaw(raw: string, limit = 1200): string {
 export function diagnoseSelfUpdateFailure(input: SelfUpdateFailureInput): SelfUpdateFailureDiagnosis {
   const raw = condenseRaw(input.raw || '');
   const stage = input.stage;
+
+  if (stage === 'restart' && input.code && Object.hasOwn(HANDOFF_CAUSES, input.code)) {
+    const code = input.code as keyof typeof HANDOFF_CAUSES;
+    return { stage, cause: HANDOFF_CAUSES[code], nextAction: GATE_NEXT_ACTIONS[code], raw };
+  }
 
   // 闸门类失败：message 已经是写好的中文，只需要补一条「下一步」。
   if (input.code && GATE_NEXT_ACTIONS[input.code]) {

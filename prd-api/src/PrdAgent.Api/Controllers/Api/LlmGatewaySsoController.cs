@@ -7,10 +7,12 @@ using MongoDB.Bson;
 using MongoDB.Driver;
 using PrdAgent.Api.Extensions;
 using PrdAgent.Api.Authentication;
+using PrdAgent.Api.Services;
 using PrdAgent.Api.Models.Responses;
 using PrdAgent.Core.Interfaces;
 using PrdAgent.Core.Models;
 using PrdAgent.Core.Security;
+using PrdAgent.GatewayTransport;
 using PrdAgent.Infrastructure.Database;
 using PrdAgent.Infrastructure.Deployment;
 using PrdAgent.Infrastructure.Security;
@@ -58,8 +60,13 @@ public sealed class LlmGatewaySsoController : ControllerBase
                     "SYNTHETIC_SESSION_FEDERATION_FORBIDDEN",
                     "合成测试会话不能进入外部控制台，请使用真人管理员会话登录"));
         }
-        if (!FederatedConsoleSessionPolicy.IsEligibleBrowserSession(User))
+        var preview = MapPreviewGrant.Scope(_configuration["CDS_PROJECT_ID"], _configuration[PlatformEntrypoints.PreviewUrlKey]);
+        if (!FederatedConsoleSessionPolicy.TryGetGatewayAccess(HttpContext, preview, DateTime.UtcNow, out var grant))
         {
+            if (FederatedConsoleSessionPolicy.IsCdsLogin(User))
+                return StatusCode(StatusCodes.Status403Forbidden, preview is null
+                    ? ApiResponse<object>.Fail("MAP_GATEWAY_PREVIEW_REQUIRED", "当前预览缺少网关配置，请联系项目管理员检查预览入口。")
+                    : ApiResponse<object>.Fail("MAP_CDS_SESSION_INVALID", "无法确认当前 CDS 登录状态，请重新一键登录后重试。"));
             return StatusCode(StatusCodes.Status403Forbidden,
                 ApiResponse<object>.Fail("MAP_SSO_BROWSER_SESSION_REQUIRED", "请使用 MAP 管理后台登录后再打开模型网关"));
         }
@@ -78,7 +85,8 @@ public sealed class LlmGatewaySsoController : ControllerBase
             effectivePermissions = await _permissionService.GetEffectivePermissionsAsync(user.UserId, false, ct);
         }
 
-        if (!isRoot && !LlmGatewayConsoleAccessPolicy.CanEnter(user, effectivePermissions))
+        if (!isRoot && (!LlmGatewayConsoleAccessPolicy.CanEnter(user, effectivePermissions)
+            || (grant is not null && user!.MustResetPassword)))
         {
             return StatusCode(StatusCodes.Status403Forbidden,
                 ApiResponse<object>.Fail(
@@ -95,7 +103,7 @@ public sealed class LlmGatewaySsoController : ControllerBase
         var codeHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(code))).ToLowerInvariant();
 
         var tickets = _gatewayData.Database.GetCollection<BsonDocument>(TicketCollectionName);
-        await tickets.InsertOneAsync(new BsonDocument
+        var ticket = new BsonDocument
         {
             { "_id", Guid.NewGuid().ToString("N") },
             { "CodeHash", codeHash },
@@ -110,7 +118,19 @@ public sealed class LlmGatewaySsoController : ControllerBase
             { "CreatedAt", now },
             { "ExpiresAt", expiresAt },
             { "ConsumedAt", BsonNull.Value },
-        }, cancellationToken: ct);
+        };
+        if (grant is not null)
+        {
+            if (HttpContext.Features.Get<CdsSsoSessions.VerifiedLogin>() is not { } verified
+                || User.FindFirst("role")?.Value is not { Length: > 0 } role
+                || !int.TryParse(User.FindFirst("tv")?.Value, out var version) || version < 1)
+                return Unauthorized();
+            grant.ApplyTo(ticket);
+            ticket[MapPreviewGrant.CheckField] = HttpContext.RequestServices.GetRequiredService<CdsSsoSessions>()
+                .ProtectGatewayCheck(verified, role, version);
+        }
+        expiresAt = ticket["ExpiresAt"].ToUniversalTime();
+        await tickets.InsertOneAsync(ticket, cancellationToken: ct);
 
         // 前端只会把 code 放进受控 Gateway 地址的 fragment，静态服务器和 Referer 都不会收到明文。
         return Ok(ApiResponse<object>.Ok(new

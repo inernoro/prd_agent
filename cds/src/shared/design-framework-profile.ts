@@ -16,6 +16,8 @@ export interface GovernanceTierSpec {
   order: number;
   name: string;
   tagline: string;
+  scopeBadge: string;
+  coverageSummary: string;
   summary: string;
   uncoveredPolicy: string;
   overridePolicy: string;
@@ -31,37 +33,46 @@ export const GOVERNANCE_TIERS: GovernanceTierSpec[] = [
     id: 'strict',
     order: 1,
     name: '严格',
-    tagline: '完全遵守框架 · 缺项提议不越界',
-    summary: '适用于核心权限、计费结算与标准作业模块，保证跨团队与多智能体零偏差的一致体验。',
-    uncoveredPolicy: '严禁私自发明，须提交「补充框架提议」获批合入框架后再用',
-    overridePolicy: '禁止覆盖或微调任何框架令牌、外壳结构、组件尺寸与通用状态',
+    tagline: '对标售卖级 UI 组件库 · 36 项全量组件枚举 · 缺项提议不越界',
+    scopeBadge: '6 大类 36 项全量 UI 组件 + 全令牌 + 10 态',
+    coverageSummary:
+      '按商业售卖级前端组件库标准，完整列举通用动作（6）、导航外壳（6）、表单录入（8）、数据展示（7）、筛选命令（3）、反馈浮层（6）共 36 项活体 UI 组件及全套色彩字阶令牌。',
+    summary: '适用于核心权限、计费结算与高一致性标准产品线，执行与商业售卖级 UI 组件库同等的全量组件枚举与零越界标准。',
+    uncoveredPolicy: '严禁私自发明未列举组件，须提交「补充框架提议」入库后再用',
+    overridePolicy: '禁止覆盖或微调任何框架色彩令牌、外壳结构、36 项组件尺寸与 10 态契约',
     multiFrameworkPolicy: '仅限绑定 1 套权威系统框架',
-    gatePolicy: '阻断级门禁：未登记色值、套壳越界或超纲组件直接驳回',
-    bestFor: '账号安全、生产发布审批、现场标准扫码验收流',
+    gatePolicy: '阻断级门禁：未登记色值、套壳越界或 36 项目录外私造组件直接驳回',
+    bestFor: '核心控制台主流程、账号计费安全、标准工业现场扫码验收终端',
   },
   {
     id: 'standard',
     order: 2,
     name: '标准',
-    tagline: '未覆盖允许增补 · 禁覆盖既有框架',
-    summary: '适用于大多数常规业务模块，在守住系统外壳与令牌底线的同时，允许业务专属视图演进。',
-    uncoveredPolicy: '允许在模块内增补专属组件，自动记入「模块增补清单」供审阅',
-    overridePolicy: '禁止覆盖框架已定义的全局导航、顶栏、根令牌、基础组件与状态色',
+    tagline: '定义色彩体系与参照包标准 · 未覆盖允许增补 · 禁覆盖既有规范',
+    scopeBadge: '完整色彩体系 + 参照规范包五画板（14 核心组件）',
+    coverageSummary:
+      '锁定我们定义的公共视觉标准：完整色彩体系（主色/中性表面/语义色/业务状态色对照）+ 参照规范包五画板基准（外壳五要素、8 大交互原则、字阶间距、14 类核心业务组件、10 态异常恢复）。',
+    summary: '适用于绝大多数常规业务模块——我们定义色彩体系与核心规范标准并要求团队共同遵守，未覆盖的专属业务块允许登记增补。',
+    uncoveredPolicy: '框架未覆盖的业务组合块允许在模块内增补，自动记入「模块增补清单」',
+    overridePolicy: '禁止覆盖框架已定义的色彩体系、全局外壳、根字阶、14 类基础组件与状态色',
     multiFrameworkPolicy: '绑定 1 套主系统框架 + 模块登记增补项',
-    gatePolicy: '底线强制门禁：已覆盖外壳与令牌强制校验，新增业务块核对增补说明后放行',
-    bestFor: '知识库子页、工程规划看板、请求分析与常规管理页',
+    gatePolicy: '底线强制门禁：色彩体系、外壳与已覆盖组件强制校验，新增业务块核对说明后放行',
+    bestFor: '知识库、缺陷协作、工程规划看板、模型路由日志与常规管理模块',
   },
   {
     id: 'loose',
     order: 3,
     name: '宽松',
-    tagline: '审美引导与规劝 · 支持多框架并行与局部重构',
-    summary: '适用于跨系统探索、自由画布、全屏作品舞台及重构孵化期；框架扮演高审美顾问而非枷锁。',
-    uncoveredPolicy: '在框架精神范围内自由设计新形态与新交互，无需前置审批',
-    overridePolicy: '允许调整部分框架细节，允许局部或整页版式重构',
+    tagline: '极简品牌气质与主色引导 · 支持自由创新、多框架并行与局部重构',
+    scopeBadge: '极简三要素（实景灵魂 + 核心色卡 + 3 条底线）',
+    coverageSummary:
+      '褪去繁重组件目录与长表约束，仅保留 1 组系统实景气质样机、1 条核心品牌色卡基因带与 3 条可读性/人话防呆底线；组件仅展示 6 项基础种子作灵感启发。',
+    summary: '适用于探索画板、新产品孵化、跨系统融合页及大改版重构期；框架扮演高审美风向标而非限制枷锁。',
+    uncoveredPolicy: '在品牌精神范围内自由设计新组件形态与新交互，无需前置审批',
+    overridePolicy: '允许调整框架局部细节，允许局部或整页版式重构',
     multiFrameworkPolicy: '允许多个系统框架并行（如 MAP + CDS + LLMGW 跨系统联动页）',
-    gatePolicy: '规劝级门禁：偏离项仅生成引导建议不阻断交付，仅保留隐私脱敏与可运行底线',
-    bestFor: '设计全景画板舞台、涌现自由白板、跨系统 SSO 与嵌入式工作台',
+    gatePolicy: '规劝级门禁：偏离项仅生成引导建议不阻断交付，仅守住双主题对比度与人话报错底线',
+    bestFor: '2D 自由探索画板、全屏演示舞台、新业务原型孵化与跨端重构实验',
   },
 ];
 
@@ -84,9 +95,9 @@ export const ECOSYSTEM_SYNERGY_ROWS: EcosystemSynergyRow[] = [
   },
   {
     dimension: '02 全局导航与顶栏',
-    mapSpec: '退后一层纸感目录栏 + 单行 34px 无外框 PageHeader (SegmentPills)',
-    cdsSpec: '56px 极简图标轨 AppRail + 44px 位置面包屑 TopBar（到上一级为止）',
-    llmgwSpec: '6 组语义可折叠侧栏（工作区/路由/开发者/组织/治理/设置）+ 租户/Trace 栏',
+    mapSpec: '退后一层纸感目录栏（无竖线，M 地图折标 + 首页置顶）+ 单行 34px 无外框 PageHeader',
+    cdsSpec: '横贯全宽黑洞星环顶栏 TopBar + 4.5rem 极简图标轨 AppRail（85% 尺度实测 61px，左 3px 竖条激活）',
+    llmgwSpec: '全宽 56px 租户与 RequestID 检索顶栏 + 224px 六组语义侧栏（常驻提交缺陷底栏）',
     sharedInvariant: '页面必须挂在各自正式 AppShell/ConsoleLayout 内，严禁页内再套第二层导航壳',
   },
   {
@@ -884,6 +895,7 @@ function normalizeStoredProfile(raw: Record<string, unknown>, fallback: DesignFr
       : fallback.specialColors;
 
   const rawLive = asObj(raw.livePreview);
+  const rawShots = Array.isArray(rawLive?.screenshots) ? (rawLive.screenshots as LiveSystemShot[]) : undefined;
   const livePreview: SimulatedLivePreviewSpec = {
     ...fallback.livePreview,
     ...(rawLive as Partial<SimulatedLivePreviewSpec>),
@@ -891,11 +903,11 @@ function normalizeStoredProfile(raw: Record<string, unknown>, fallback: DesignFr
     topBarPills: asArr(rawLive?.topBarPills, fallback.livePreview.topBarPills),
     workspaceRows: asArr(rawLive?.workspaceRows, fallback.livePreview.workspaceRows),
     screenshots:
-      rawLive && 'screenshots' in rawLive
-        ? Array.isArray(rawLive.screenshots)
-          ? (rawLive.screenshots as LiveSystemShot[])
-          : undefined
-        : fallback.livePreview.screenshots,
+      rawShots && rawShots.length > 0
+        ? rawShots
+        : rawLive && 'screenshots' in rawLive && rawLive.screenshots === null
+          ? undefined
+          : fallback.livePreview.screenshots,
   };
 
   const rawManifest = asObj(raw.agentManifest);

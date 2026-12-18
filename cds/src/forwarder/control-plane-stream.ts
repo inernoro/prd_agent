@@ -13,7 +13,7 @@ interface StreamTarget {
   host: string;
   port: number;
   path: string;
-  headers: Record<string, string | string[]>;
+  headers: () => Record<string, string | string[]>;
   agent: http.Agent;
   unavailable: (code: string) => void;
   completed: (status: number) => void;
@@ -109,7 +109,7 @@ export class ControlPlaneStreams {
         };
         count++;
         const attempt = http.request({ host: target.host, port: target.port, path: target.path,
-          method: 'GET', headers: target.headers, agent: target.agent }, incoming => {
+          method: 'GET', headers: target.headers(), agent: target.agent }, incoming => {
           if (stopped || retired || upstream !== attempt) { incoming.destroy(); return; }
           clearTimeout(connect); response = incoming;
           const status = incoming.statusCode ?? 502;
@@ -127,6 +127,9 @@ export class ControlPlaneStreams {
             incoming.once('error', () => done(status, true));
             return;
           }
+          // Heartbeats arrive even without deployments. A half-open socket
+          // must enter the same bounded reconnect path as an explicit EOF.
+          incoming.setTimeout(45_000, () => incoming.destroy());
           forwarded = true;
           clearTimeout(deadline);
           if (recoveryActive) { this.recovering--; recoveryActive = false; }

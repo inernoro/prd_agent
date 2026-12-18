@@ -47,13 +47,15 @@ node e2e/edge-audit.mjs --page <网址> --scope "main, [role=dialog]" --out <截
 
 给用户看对比图时，一页一张、原始大小，不拼成小图。
 
-## 四、用 cds-design 给 MAP 出稿
+## 四、用 CDS 自由画板探索方案与用 cds-design 给 MAP 出正式稿
 
-出稿流程照 [`cds-design`](../cds-design/SKILL.md)，MAP 这边只有三点不同：
-
-1. 脚手架指定框架：`cdscli --workspace-credential design scaffold --framework FW-MAP-ADMIN --dir design/<目录> --title "<标题>"`。它会配好 prd-admin 的构建参数，并把 `starter/` 放进稿件的 `src/`，不用从空文件开始。
-2. 先构建一次确认能打开，再把示例页换成要设计的页面。演示数据用 `demoApi(/地址/, () => 数据)` 登记，没登记的请求一律返回失败。
-3. 自检直接写回稿件：在上面的量法里加 `--result design/<目录>/checks/result.json`。标「人工」的规则看过截图后再填。
+1. **前端方案探索 / Demo 预演（优先走 CDS 个人自由画板，免申请权限）**：
+   - 在敲定复杂页面或做多方向对比前，优先通过 CDS 画板 MCP（`/api/projects/<项目>/design/boards-mcp`）调用 `cds_framework_get_template`（`frameworkId: "FW-MAP-ADMIN"`）获取带正版 MAP 折叠 M 品牌徽标与双主题根令牌的代码框架模板，跑通 `cds_framework_validate`（`strict: true`）后用 `cds_board_create` 创建自由画板（`BRD-*`）。
+   - **画板无需申请 `design-publish` 权限**，且默认 `visibility: "personal"` 属于个人空间，不混入团队共享《设计》主页、不打扰他人；直达链接发给用户选定方向后，再写正式产品代码或转入正式设计稿。
+2. **正式结构化设计稿（照 [`cds-design`](../cds-design/SKILL.md) 走，需 `design-publish` 权限）**，MAP 这边只有三点不同：
+   - 脚手架指定框架：`cdscli --workspace-credential design scaffold --framework FW-MAP-ADMIN --dir design/<目录> --title "<标题>"`。它会配好 prd-admin 的构建参数，并把 `starter/` 放进稿件的 `src/`，不用从空文件开始。
+   - 先构建一次确认能打开，再把示例页换成要设计的页面。演示数据用 `demoApi(/地址/, () => 数据)` 登记，没登记的请求一律返回失败。
+   - 自检直接写回稿件：在上面的量法里加 `--result design/<目录>/checks/result.json`。标「人工」的规则看过截图后再填。
 
 ## 五、改标准
 

@@ -9,6 +9,12 @@ import type { AskMessage } from './askTypes';
 import './askThread.css';
 
 interface Props {
+  renderMessage?: (index: number) => React.ReactNode;
+  intro?: React.ReactNode;
+  afterMessages?: React.ReactNode;
+  hideActions?: boolean;
+  editing?: boolean;
+  scrollRef?: React.RefObject<HTMLDivElement>;
   messages: AskMessage[];
   onRate?: (answerId: string, rating: number) => Promise<void>;
   /** 一条都还没问时的开场白；空则用站点标题兜底 */
@@ -43,20 +49,34 @@ interface Props {
 export default function AskThread({
   messages, welcome, title, openingQuestions, onPick, onRate,
   refusal, refusalServerMessage, onLogin, onRetry,
-  isBusy, phaseMessage, elapsedSeconds, onCancel, hideIntro,
+  isBusy, phaseMessage, elapsedSeconds, onCancel, hideIntro, intro, renderMessage, afterMessages, hideActions, scrollRef, editing,
 }: Props) {
-  const innerRef = useRef<HTMLDivElement>(null);
+  const localRef = useRef<HTMLDivElement>(null);
+  const innerRef = scrollRef ?? localRef;
 
   const followsBottom = useRef(true);
+  const hasMessages = messages.length > 0;
+
+  useLayoutEffect(() => {
+    const el = innerRef.current;
+    if (!el || !hasMessages || typeof ResizeObserver === 'undefined') return;
+    // 换行、收放键盘只改变可读高度，不要把正在看的最后一句推到输入框背后。
+    const observer = new ResizeObserver(() => {
+      if (followsBottom.current) el.scrollTop = el.scrollHeight;
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [hasMessages, innerRef]);
 
   useLayoutEffect(() => {
     const el = innerRef.current;
     if (!el) return;
     // 在 DOM 增长前记录用户是否贴底，避免完成区突然增高后误判为用户正在上翻。
     if (messages.length > 0 && followsBottom.current) el.scrollTop = el.scrollHeight;
-  }, [messages, openingQuestions, isBusy]);
+  }, [messages, openingQuestions, isBusy, innerRef, editing]);
 
-  const empty = messages.length === 0;
+  const editingEmpty = editing && messages.length === 0;
+  const empty = !editing && messages.length === 0;
   const showOpening = empty && openingQuestions.length > 0 && !refusal;
   const latest = messages.at(-1);
   const completedAnswer = !isBusy && latest?.role === 'assistant'
@@ -65,29 +85,22 @@ export default function AskThread({
   return (
     <div
       ref={innerRef}
+      data-edit-empty={editingEmpty || undefined}
       onScroll={(event) => {
         const el = event.currentTarget;
         followsBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
       }}
-      style={{ flex: 1, minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain', padding: 14, display: 'flex', flexDirection: 'column' }}
+      style={{ flex: 1, minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain', padding: 14, display: editingEmpty ? 'none' : 'flex', flexDirection: 'column' }}
     >
-      {empty && !hideIntro && (
+      {empty && intro}
+      {empty && !intro && !hideIntro && (
         <div style={{ fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.7 }}>
           {welcome?.trim() || `关于「${title}」，有什么想了解的？`}
-          {/* 「只依据本页正文」是个约束，光说约束等于让人自己去猜后果。
-              把后果写出来（问到没写的会直说没提到），他才知道该期待什么。 */}
-          <div style={{ marginTop: 6, fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.6 }}>
-            回答<strong style={{ color: 'var(--text-secondary)', fontWeight: 600 }}>只依据本页正文</strong>
-            。问到正文没写的，它会直接说「页面里没有提到」，不会替作者猜。
-          </div>
         </div>
       )}
 
       {showOpening && (
         <div style={{ marginTop: hideIntro ? 0 : 14, display: 'flex', flexDirection: 'column', gap: 8 }}>
-          {/* 没有这行标题时，几个按钮看着像 AI 现编的推荐；标明来自站点题库，
-              用户才知道这是作者预备好的问题，点下去大概率有答案。 */}
-          <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>开场问题 · 来自站点题库</div>
           {openingQuestions.map((q) => (
             <button
               key={q}
@@ -95,8 +108,8 @@ export default function AskThread({
               onClick={() => onPick(q)}
               style={{
                 textAlign: 'left', padding: '9px 12px', borderRadius: 'var(--radius-control)',
-                border: '1px solid var(--border-subtle)', background: 'var(--bg-card)',
-                color: 'var(--text-secondary)', fontSize: 13, cursor: 'pointer', lineHeight: 1.5,
+                background: 'var(--nested-block-bg)', minHeight: 44,
+                color: 'var(--text-primary)', fontSize: 14, cursor: 'pointer', lineHeight: 1.5,
               }}
             >
               {q}
@@ -105,7 +118,7 @@ export default function AskThread({
         </div>
       )}
 
-      {refusal && (
+      {!editing && refusal && (
         <AskRefusalCard
           refusal={refusal}
           serverMessage={refusalServerMessage}
@@ -115,10 +128,10 @@ export default function AskThread({
       )}
 
       <div style={{ flexShrink: 0 }}>
-      {messages.map((m) => (
+      {messages.map((m, index) => (
         // id 给历史面板做锚点：点一条历史要能滚回那一轮，而不是只把面板关掉
         <div key={m.id} id={`ask-msg-${m.id}`} style={{ marginTop: 16 }}>
-          {m.role === 'user' ? (
+          {renderMessage ? renderMessage(index) : m.role === 'user' ? (
             <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
               <div
                 style={{
@@ -127,11 +140,12 @@ export default function AskThread({
                   fontSize: 13, lineHeight: 1.6, whiteSpace: 'pre-wrap', wordBreak: 'break-word',
                 }}
               >
+                {m.skill && <div className="text-xs text-token-secondary">@{m.skill.label}</div>}
                 {m.content}
               </div>
             </div>
           ) : (
-            <div style={{ fontSize: 13, lineHeight: 1.7, color: 'var(--text-secondary)', wordBreak: 'break-word' }}>
+            <div style={{ fontSize: 14, lineHeight: 1.7, color: 'var(--text-primary)', wordBreak: 'break-word' }}>
               {m.thinking && <AskThinking text={m.thinking} streaming={!!m.streaming && !m.content} />}
               <StreamingText
                 text={m.streaming ? askStreamingText(m.content) : m.content}
@@ -143,7 +157,7 @@ export default function AskThread({
               />
               {m.error && <div className="ask-response-error">
                 <span role="alert">{m.error}</span>
-                {m === latest && m.retryable && !refusal && !isBusy &&
+                {!editing && m === latest && m.retryable && !refusal && !isBusy &&
                   <button type="button" onClick={onRetry}><RotateCcw size={13} aria-hidden="true" />重试回答</button>}
               </div>}
             </div>
@@ -160,13 +174,14 @@ export default function AskThread({
           <Square size={10} fill="currentColor" />停止
         </button>
       </div>}
-      {completedAnswer && <AskAnswerFooter key={completedAnswer.id} answer={completedAnswer}
-        messages={messages} openingQuestions={openingQuestions} blocked={!!refusal} onAsk={onPick} onRate={onRate} />}
+      {!editing && afterMessages}
+      {!editing && !hideActions && completedAnswer && <AskAnswerFooter key={completedAnswer.id} answer={completedAnswer}
+        messages={messages} blocked={!!refusal} onAsk={onPick} onRate={onRate} />}
     </div>
   );
 }
 
-function AskThinking({ text, streaming }: { text: string; streaming: boolean }) {
+export function AskThinking({ text, streaming }: { text: string; streaming: boolean }) {
   const windowRef = useRef<HTMLDivElement>(null);
   const followsEnd = useRef(true);
   useLayoutEffect(() => {

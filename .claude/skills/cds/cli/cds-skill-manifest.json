@@ -1,6 +1,6 @@
 {
   "format": "agent-skills",
-  "version": "0.26.46",
+  "version": "0.27.4",
   "skills": [
     "cds",
     "cds-design",
@@ -11,7 +11,7 @@
     "preview-url"
   ],
   "files": {
-    "cds/SKILL.md": "9702977bafa095f802bbe2e8c14c177be777b2546f659a018d358cc7160b4b1b",
+    "cds/SKILL.md": "b2f01ccab497989c9dee9715c1af3cedbb992f57918a70acba70bc3631e3e179",
     "cds/cli/acceptance/.gitignore": "5875f28fb25c8a9449faa5ebb5100a488f79ea807932fb21fb52ce48fcab1db0",
     "cds/cli/acceptance/build_report_html.py": "332ef0716bfc531f3c815acc783695121fb1a6fe25c5001312b4cd34ff7ce9af",
     "cds/cli/acceptance/cds-harness.mjs": "be6a9af00cb5ae704a6f08f295795d3921d9f860447bf9b5dc207faf2e9cef75",
@@ -19,7 +19,7 @@
     "cds/cli/acceptance/design-browser.mjs": "1d2e474d5d4a6f93e34f78b52bae070b174a5cbb793871bf4be6e475dc997c97",
     "cds/cli/acceptance/driver.template.mjs": "8da890248268ecb8a578cb37bc3e8c645b916487690f7706d59f9965c38e8dd3",
     "cds/cli/acceptance/proxyroute.mjs": "9800de2267fa8c02aa34350c5c1fbc5652caaa77c65d4b789ec865c40022f8fb",
-    "cds/cli/cdscli.py": "fd0334d07e093826402f16fbd1dd53943b16580d7eaf763ad5d288a563d8a043",
+    "cds/cli/cdscli.py": "2db089e8fd1e7a8359c523f21a51d6f3d867323b09fc39653f15f81bd6aa1f09",
     "cds/cli/design-acceptance-policy.json": "b69c9a397a679b7738d8a3addef4fbd1571ed6bbfd0957eee359be9040eb899c",
     "cds/cli/design-acceptance-standard.mjs": "8d9bd9ff954afeac44c0ddfd548cdd8935c8bb389cb163450c535e6121a69ba2",
     "cds/cli/design-preview-contract.json": "ad2001c40666678216f45c6c9b6fab496a87f34a77f946ac3596ae42aa853a2e",
@@ -27,17 +27,17 @@
     "cds/cli/design_preview.py": "64bff0257bb9fa1bacaacc13460341671b621e09cc0b6a9758ff8b603a31207e",
     "cds/cli/preview_apollo.cjs": "147f1af2d378ecc7b4198380b06d3dfec10caaa9db8e9ffc1b8f532a1cec298c",
     "cds/cli/preview_apollo.py": "9ad774045818744796aa524c069bb0a68978a1d5d619c64b806ac152a063d7cc",
-    "cds/reference/acceptance-reports.md": "dc7a834ec6e41a4eb51be4054cf7e3dea5752a0f4a2892e928c5457cc4ac31d5",
-    "cds/reference/api.md": "91ba242891e388e3421afe97201eea4871f4389194d3ac09225828ffd8acbd93",
+    "cds/reference/acceptance-reports.md": "c0c395aa472b7753295e12c716c1fd6871b7cc378106de322e57d43ee862576f",
+    "cds/reference/api.md": "dd0da4f0136286f407191187d7abd340d69338793a6ed03ff6f0e363a6861d2b",
     "cds/reference/auth.md": "958f28c4f5eaa60e3b245984cd978110b4969f1baf54fd00ed59ef579fe189bd",
-    "cds/reference/design-intake.md": "bdd18f3b8382cfa1d447ccdb7a6895846a5b608d40717f6629065cd94d8e6e2f",
-    "cds/reference/design-loop.md": "b3dfedf02d20e6005152a53710cd3d7ee3e532843c53151e360bb772d0cccda5",
+    "cds/reference/design-intake.md": "db6629c9222111c2333b1cbfa0c797a60370a8e0f248ae65825a3ad0a1338c20",
+    "cds/reference/design-loop.md": "3b43f5e1d4db7bcc23c8e70e459190722e368da2191bfcb237ceaee234672921",
     "cds/reference/diagnose.md": "0b4d1c3957f560c095f3cbca5e43f277e3cc75f92b5573d6833e85a6ce248b78",
     "cds/reference/drop-in.md": "f4cde6d2f3705d3bea763ffc33f01dbafd48e04afdd52da4e29f3eccd98fcbb4",
     "cds/reference/instance-catalog.json": "ba7e9fe58f72fc6eddd2a016ee15ff4cf09d57b588e017d7e99be2f8272fbb92",
     "cds/reference/maintainer.md": "bc2058e1fcff73be9e0561cd506f7968a3c78cd262cb27c29a81c3dc3955df2e",
-    "cds/reference/menu-intents.json": "088d9d3292a59058ffef63cf4fc041d018875ef4f503dbd1bbb176c034b7919b",
-    "cds/reference/menu.md": "8df9fd3e4804f4bd68f34e30fb0a957a935e0502fc28f8012aea93f8dca967d8",
+    "cds/reference/menu-intents.json": "fb234ffa80423da74da8b8589d9815cf37a16bf8d4a9c918ef2063eac84a52b5",
+    "cds/reference/menu.md": "fe60be83d197eae97dd4e14edce0f9f3f8d0f5a9ff8e7f5469569d2851fd04a3",
     "cds/reference/preview-apollo.md": "8d5e23815b2b82ddfc4d5133092d8f15f96017c4565a4e02c04f93ec3515f67b",
     "cds/reference/scan.md": "caac675caeb87cfa06dd7767926d87a5ba657a9e4739067c889393c8b293b95d",
     "cds/reference/smoke.md": "5bf8b1642555d87ccca5525df7f6250c7848c5a64d1b5c2f5b07b562d8326d44",
@@ -70,7 +70,7 @@
     "cds/tests/test_cdscli_deploy_trigger_failure_reason.py": "e0723fdd5f734d6de38b4a6886a5450d94320ba4a40a4bb7ddb91bbd7a5898e3",
     "cds/tests/test_cdscli_deployment_run.py": "f4a4522456d3aeb60b36c30d259c34b1ee09de3f0afb5bc65c5bf15a468e34f1",
     "cds/tests/test_cdscli_deployment_version.py": "9acc9773bba8fe93d1b57781c1b8e6a142820e284d4629e6168ee7ecf20883bf",
-    "cds/tests/test_cdscli_design_scaffold.py": "53492bad903065ed98543ef21f736ac663da0c35800b3c713439b80f7bf033b8",
+    "cds/tests/test_cdscli_design_scaffold.py": "52e2280a6462baa1e464a1042f7555b5b558c369e9fb2069bd496a346abb6601",
     "cds/tests/test_cdscli_design_v2_pins.py": "00e985d51836a60ca6f7351ee59a37ea91b30a6c5d014ea9f86a3dc75f86bb61",
     "cds/tests/test_cdscli_design_version_diff.py": "662199f6aaa61e9c03314cb0a6a4576f4edaadb11dcfa74312f641129c432c10",
     "cds/tests/test_cdscli_disk.py": "9eaa6fd1dc4669f26ba325533fc0497afde5bdda335d35aa6e6f872405f5a42a",
@@ -79,6 +79,7 @@
     "cds/tests/test_cdscli_extra_services.py": "0e211964883584e7168db2662668e681287e688cfd1dc5519cb6f75d9e1679ce",
     "cds/tests/test_cdscli_instances.py": "40f93c945eb58974b86ce789830e440d7708534dcc5dd29d08e810a1d2859f87",
     "cds/tests/test_cdscli_load_advice.py": "06a60909ab73da01bfc1f6046370f13056e5cff295fb5d14197d45a57fb8ad62",
+    "cds/tests/test_cdscli_operator.py": "117fbcc8ac93e9c82325a015de4b5202d8f7b1992452f9588bb72aae32cc52ed",
     "cds/tests/test_cdscli_planning.py": "f943620a0959eade7a3f002e53a85439442a65f9c723756e3e8a84876382245f",
     "cds/tests/test_cdscli_private_design.py": "5fe2ca09f437ed681c1e981d90b45bbcf49dbfc603ad08acc9201839dfdc648d",
     "cds/tests/test_cdscli_profile_prebuilt_modes.py": "a269f862607531666f6a667dcd49ce2bbf889e23879851b325b611c3f10dc27b",
@@ -103,7 +104,7 @@
     "cds/tests/test_verify_score.py": "5f71af819eba0d7c007501f51b170c3919962241f99de8526b438898c46b5666",
     "cds/tests/test_verify_selfheal.py": "c7ea5a0ac11a2d6bbf35fc435029475fc778b31fb4e844dcc2cdc714140c3acc",
     "cds/tests/test_web_entry_contract.py": "f08f361478b6e3232d73090c1edc7616bd34df0823b88958852741374c203636",
-    "cds-design/SKILL.md": "1c39de8cd7cfde4e9c2ae3165232935c0f28c9e32554c9351a71db099873201c",
+    "cds-design/SKILL.md": "09ec229b8c7dcad95f02c179c21a79b21b2041090b6e708c6a3d330c28761fdf",
     "cds-build/SKILL.md": "3df96b51a5787504c5d373bdeb1b3e7e6cf57726341d7518233caf9901053305",
     "cds-project-scan/SKILL.md": "c477dca012753d8f19e627d6602dfeb02dcd8579c64a8236fa43a87d73986207",
     "cds-project-scan/reference/cds-pending-import.md": "edc8381abd3897793d9620e79897972786832b602bb79ef46220046fe1d85531",
@@ -114,5 +115,5 @@
     "cds-release/references/configuration-contract.md": "f25c5b7650f5410780120a56472131dfecd9f3e754d136df4a1706caaf6b572e",
     "preview-url/SKILL.md": "cba546b198bc1e0bad384d447078663d0e6906f1d080722dd29db7b14a33f65b"
   },
-  "generatedAt": "2026-12-14T13:23:18.548556+00:00"
+  "generatedAt": "2026-12-18T12:25:10.865354+00:00"
 }

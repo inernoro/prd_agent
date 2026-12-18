@@ -2,6 +2,8 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using MongoDB.Bson;
 using MongoDB.Driver;
+using PrdAgent.Api.Services;
+using PrdAgent.Core.Security;
 using PrdAgent.Core.LlmGateway;
 using PrdAgent.Core.Models;
 using PrdAgent.Infrastructure.Database;
@@ -37,6 +39,127 @@ public sealed class LogicalOfferingPricingTests
     [Fact]
     public async Task 对外模型解析结果_必须带着物理模型上配的价格()
     {
+        await WithRoutesAsync(async (resolver, _, _, observedAt) =>
+        {
+            var result = await resolver.ResolveAsync(Caller, ModelTypes.Chat);
+            result.Success.ShouldBeTrue(result.ErrorMessage);
+            result.ResolutionType.ShouldBe("LogicalModel");
+            result.ActualModel.ShouldBe(UpstreamModel);
+
+            result.InputPricePerMillion.ShouldBe(
+                2.50m,
+                "对外模型解析丢了输入单价——这条请求会被按「没配价」记账，而且不会有任何报错");
+            result.OutputPricePerMillion.ShouldBe(10.00m);
+            result.CachedInputPricePerMillion.ShouldBe(1.25m);
+            result.CacheWritePricePerMillion.ShouldBe(3.125m);
+            result.PricePerCall.ShouldBe(0.004m);
+            result.PriceCurrency.ShouldBe(
+                "USD",
+                "币种丢了比单价丢了更隐蔽：记账侧会判成币种过期，把这笔调用整条排除在美元成本之外");
+            result.PriceSource.ShouldBe("admin");
+            result.PriceObservedAt.ShouldBe(observedAt);
+            result.MaxTokens.ShouldBe(
+                4096,
+                customMessage: "对外模型解析丢了最大输出上限——模型页上填的那个值保存成功、界面回显正常，"
+                               + "而走对外模型的流量一个都不受它约束");
+        });
+    }
+
+    [Theory]
+    [InlineData(AppCallerRegistry.Admin.WebHosting.QuickCreationGenerate)]
+    [InlineData(AppCallerRegistry.Admin.WebHosting.QuickCreationBrief)]
+    public Task 快速创作同名模型只走绑定上游_故障和指定其他线路均不借用共享池(string caller)
+        => WithRoutesAsync(async (resolver, db, config, _) =>
+        {
+            const string publicId = "gpt-6.3-astra";
+            const string target = "dedicated-model";
+            const string platform = "direct-openai";
+            var logical = db.GetCollection<GatewayLogicalModel>("llmgw_logical_models");
+            await logical.UpdateOneAsync(x => x.Id == LogicalModelId,
+                Builders<GatewayLogicalModel>.Update.Set(x => x.PublicId, publicId)
+                    .Set(x => x.PublicIdNormalized, publicId));
+            (await resolver.ResolveAsync(caller, ModelTypes.Chat, publicId)).Success.ShouldBeFalse();
+            (await resolver.GetAvailablePoolsAsync(caller, ModelTypes.Chat)).ShouldBeEmpty();
+
+            await InsertAsync(db, "llmgw_platforms", new LLMPlatform
+            {
+                Id = platform, Name = "OpenAI", PlatformType = "openai", Enabled = true,
+                ApiUrl = "https://direct.example.test/v1",
+                ApiKeyEncrypted = ApiKeyCryptoKeyRing.Encrypt("sk-dedicated-fixture", config),
+            });
+            await InsertAsync(db, "llmgw_models", new LLMModel
+            {
+                Id = target, Name = publicId, ModelName = publicId, Protocol = "openai",
+                PlatformId = platform, Enabled = true,
+            });
+            await InsertAsync(db, "llmgw_app_callers", new GatewayAppCallerRecord
+            {
+                AppCallerCode = caller, RequestType = ModelTypes.Chat, Status = "configured",
+                DedicatedPublicId = publicId, DedicatedModelId = target, DedicatedPlatformId = platform,
+            });
+
+            var route = await resolver.ResolveAsync(caller, ModelTypes.Chat, publicId);
+            route.Success.ShouldBeTrue(route.ErrorMessage);
+            route.LogicalModelPublicId.ShouldBe(publicId);
+            route.ActualModel.ShouldBe(publicId);
+            route.ActualPlatformId.ShouldBe(platform);
+            route.OfferingId.ShouldBeNull();
+            (route.RetryCandidates?.Count ?? 0).ShouldBe(0);
+            (await resolver.ResolveMetadataAsync(caller, ModelTypes.Chat, publicId)).ActualPlatformId.ShouldBe(platform);
+            (await resolver.GetAvailablePoolsAsync(caller, ModelTypes.Chat)).Single().Code.ShouldBe(publicId);
+            (await resolver.ResolveAsync(caller, ModelTypes.Chat, UpstreamModel)).Success.ShouldBeFalse();
+            (await resolver.ResolveAsync(caller, ModelTypes.Chat, publicId, PlatformId, PhysicalModelId)).Success.ShouldBeFalse();
+            (await resolver.ResolveAsync(Caller, ModelTypes.Chat, publicId)).ActualPlatformId.ShouldBe(PlatformId);
+
+            await db.GetCollection<LLMModel>("llmgw_models").UpdateOneAsync(x => x.Id == target,
+                Builders<LLMModel>.Update.Set(x => x.Enabled, false));
+            (await resolver.ResolveAsync(caller, ModelTypes.Chat, publicId)).Success.ShouldBeFalse();
+            (await resolver.GetAvailablePoolsAsync(caller, ModelTypes.Chat)).ShouldBeEmpty();
+            (await resolver.ResolveAsync(Caller, ModelTypes.Chat)).ActualPlatformId.ShouldBe(PlatformId);
+        });
+
+    [Fact]
+    public Task 已排队的快速创作只换原许可中的生成调用方_保留额度并隔离普通网页()
+        => WithRoutesAsync(async (_, db, config, _) =>
+        {
+            const string ordinary = AppCallerRegistry.Admin.WebHosting.GenerateHtml;
+            const string dedicated = AppCallerRegistry.Admin.WebHosting.QuickCreationGenerate;
+            const string speech = AppCallerRegistry.McpSpeech.Synthesize;
+            var permits = db.GetCollection<GatewayTaskPermitRecord>(GatewayTaskPermitRecord.CollectionName);
+            var until = DateTime.UtcNow.AddHours(1);
+            var permit = new GatewayTaskPermitRecord
+            {
+                TenantId = GatewayTenantDefaults.InternalTenantId, ActorUserId = "owner",
+                SourceDeployment = TaskPermitDeployment.Resolve(config),
+                SourceTask = "PrdAgent.Api.Controllers.Api.DesignArtifactsController.CreateQuickCreationRun",
+                MaxCalls = 16, CallCount = 5, BoundRunIds = ["job"], ExpiresAt = until,
+                AllowedAppCallerCodes = [ordinary, speech],
+                Executions = [new() { RunId = "job", State = TaskExecutionLeaseStates.Running,
+                    Fence = 4, OwnerHash = TaskExecutionCoordinator.OwnerHash("fixture"), LeaseUntil = until }],
+            };
+            await permits.InsertOneAsync(permit);
+            var job = new DesignArtifactRun { Id = "job", TaskPermitId = permit.Id, UserId = "owner",
+                Operation = DesignArtifactOperations.Generate };
+            var lease = new TaskExecutionLeaseProof(permit.Id, "job", "fixture", 4);
+            Task Apply(TaskExecutionLeaseProof proof) =>
+                DesignArtifactGatewayGrantService.UpgradeQueuedCallerAsync(db, config, job, proof, default);
+            Task<GatewayTaskPermitRecord> Read() => permits.Find(x => x.Id == permit.Id).FirstAsync();
+            await Apply(lease);
+            job.QuickCreation = new();
+            await Apply(lease with { Fence = 3 });
+            await Apply(lease with { RunId = "other" });
+            (await Read()).AllowedAppCallerCodes.ShouldBe(new[] { ordinary, speech });
+            await Apply(lease);
+            await Apply(lease);
+            var upgraded = await Read();
+            upgraded.AllowedAppCallerCodes.ShouldBe(new[] { dedicated, speech });
+            upgraded.MaxCalls.ShouldBe(16);
+            upgraded.CallCount.ShouldBe(5);
+            upgraded.ExpiresAt.ShouldBe(permit.ExpiresAt, TimeSpan.FromMilliseconds(1));
+        });
+
+    private static async Task WithRoutesAsync(Func<ModelResolver, IMongoDatabase, IConfiguration, DateTime, Task> check)
+    {
         var connectionString = Environment.GetEnvironmentVariable("MONGODB_TEST_CONNECTION")
                                ?? "mongodb://127.0.0.1:27018";
         var settings = MongoClientSettings.FromConnectionString(connectionString);
@@ -63,27 +186,7 @@ public sealed class LogicalOfferingPricingTests
             var resolver = new ModelResolver(
                 mapData, configuration, NullLogger<ModelResolver>.Instance, gatewayData);
 
-            var result = await resolver.ResolveAsync(Caller, ModelTypes.Chat);
-            result.Success.ShouldBeTrue(result.ErrorMessage);
-            result.ResolutionType.ShouldBe("LogicalModel");
-            result.ActualModel.ShouldBe(UpstreamModel);
-
-            result.InputPricePerMillion.ShouldBe(
-                2.50m,
-                "对外模型解析丢了输入单价——这条请求会被按「没配价」记账，而且不会有任何报错");
-            result.OutputPricePerMillion.ShouldBe(10.00m);
-            result.CachedInputPricePerMillion.ShouldBe(1.25m);
-            result.CacheWritePricePerMillion.ShouldBe(3.125m);
-            result.PricePerCall.ShouldBe(0.004m);
-            result.PriceCurrency.ShouldBe(
-                "USD",
-                "币种丢了比单价丢了更隐蔽：记账侧会判成币种过期，把这笔调用整条排除在美元成本之外");
-            result.PriceSource.ShouldBe("admin");
-            result.PriceObservedAt.ShouldBe(observedAt);
-            result.MaxTokens.ShouldBe(
-                4096,
-                customMessage: "对外模型解析丢了最大输出上限——模型页上填的那个值保存成功、界面回显正常，"
-                               + "而走对外模型的流量一个都不受它约束");
+            await check(resolver, gatewayData.Database, configuration, observedAt);
         }
         finally
         {

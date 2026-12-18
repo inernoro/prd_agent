@@ -5,6 +5,7 @@ import { summarizeBuildActivity, type BuildActivitySummary } from './build-activ
 import { recordContainerSample } from './container-metrics-history.js';
 import { serviceRuntimeRefs, servingRuntime } from './service-runtime.js';
 import { isLocallyOwned } from './executor-ownership.js';
+import type { LoadContext, ServiceLoad } from '../shared/ops-history.js';
 import { maskSecrets } from './secret-masker.js';
 
 /**
@@ -68,13 +69,13 @@ interface StatsProvider {
 
 const DEFAULT_INTERVAL_MS = Math.max(
   15_000,
-  Number.parseInt(process.env.CDS_RESOURCE_SAMPLE_INTERVAL_MS || '', 10) || 45_000,
+  Number.parseInt(process.env.CDS_RESOURCE_SAMPLE_INTERVAL_MS || '', 10) || 30_000,
 );
 
 let latest: ResourceUsageSnapshot | null = null;
 // A single frame, not another metrics history. Names stay private for stop invalidation.
 type ServiceSample = { branch: string; service: string; cpuPercent: number; memUsedMB: number };
-type ServiceFrame = Map<string, Map<string, ServiceSample>>;
+type ServiceFrame = Map<string, Map<string, ServiceSample & { branchId:string }>>;
 const HOTSPOTS_PER_METRIC = 5;
 let serviceFrame: ServiceFrame = new Map();
 let observedRunningNames: ReadonlySet<string> | null = null;
@@ -140,6 +141,25 @@ export function getServiceHotspots(projectId: string): {
 const byCpu = (a: ServiceSample, b: ServiceSample) => b.cpuPercent - a.cpuPercent || b.memUsedMB - a.memUsedMB;
 const byMemory = (a: ServiceSample, b: ServiceSample) => b.memUsedMB - a.memUsedMB || b.cpuPercent - a.cpuPercent;
 
+// Reuse the existing verified frame. Never archive Docker names or branch labels.
+export function collectServiceLoad(now: number): LoadContext['containers'] {
+  if (!latest || now < latest.sampledAt || now-latest.sampledAt >= Math.min(60_000, 2*latest.intervalMs)) return;
+  let cpu: ServiceLoad | undefined, memory: ServiceLoad | undefined;
+  const id = /^[a-zA-Z0-9_-]{1,128}$/;
+  for (const [project, group] of serviceFrame) {
+    if (!id.test(project)) continue;
+    for (const {branchId,service,cpuPercent,memUsedMB} of group.values()) {
+      if (!branchId || !id.test(branchId)) continue;
+      const row={project,branchId,service,cpuPercent,memUsedMB};
+      if (!cpu || cpuPercent > cpu.cpuPercent) cpu=row;
+      if (!memory || memUsedMB > memory.memUsedMB) memory=row;
+    }
+  }
+  if (!cpu || !memory) return;
+  const clean=(s:ServiceLoad)=>({...s,cpuPercent:round1(s.cpuPercent),memUsedMB:Math.round(s.memUsedMB)});
+  return {at:latest.sampledAt,cpu:clean(cpu),memory:clean(memory)};
+}
+
 function safeSampleLabel(label: string): boolean {
   return typeof label === 'string' && /^[\p{L}\p{N}_.+/-]{1,160}$/u.test(label) && maskSecrets(label) === label;
 }
@@ -150,7 +170,7 @@ function collectServiceFrame(branches: BranchEntry[], stats: Map<string, Contain
   running: ReadonlySet<string>, inventory?: ReadonlySet<string> | null): ServiceFrame {
   const frame: ServiceFrame = new Map();
   if (!stats.size) return frame;
-  const candidates = new Map<string, { projectId: string; sample: ServiceSample } | null>();
+  const candidates = new Map<string, { projectId: string; sample: ServiceSample & { branchId:string } } | null>();
   for (const branch of branches) {
     if (!isLocallyOwned(branch.executorId) || branch.remoteDeployment || branch.mirror) continue;
     for (const [id, svc] of Object.entries(branch.services || {})) {
@@ -174,14 +194,14 @@ function collectServiceFrame(branches: BranchEntry[], stats: Map<string, Contain
           : runtime !== svc ? ' · 保留'
           : active || ['building', 'starting', 'restarting'].includes(svc.status) ? ' · 候选'
           : svc.status === 'running' ? '' : ' · 驻留';
-        candidates.set(name, { projectId: branch.projectId, sample: { branch: branch.branch, service: id + role,
+        candidates.set(name, { projectId: branch.projectId, sample: { branchId: branch.id, branch: branch.branch, service: id + role,
           cpuPercent: stat.cpuPercent, memUsedMB: stat.memUsedBytes / 1048576 } });
       }
     }
   }
   // Rank before rounding. Keep only the union of both top fives per project,
   // so CPU-heavy services cannot crowd out a memory hotspot (or another project).
-  const groups = new Map<string, [string, ServiceSample][]>();
+  const groups = new Map<string, [string, ServiceSample & { branchId:string }][]>();
   for (const [name, owner] of candidates) {
     if (!owner) continue;
     const rows = groups.get(owner.projectId) ?? [];

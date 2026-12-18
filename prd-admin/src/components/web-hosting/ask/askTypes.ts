@@ -16,7 +16,11 @@
 
 export type AskRole = 'user' | 'assistant';
 
+export type ReadingSkill = { kind: 'market' | 'quick' | 'toolbox'; id: string; label: string };
+
 export interface AskMessage {
+  followUps?: string[];
+  skill?: ReadingSkill;
   id: string;
   role: AskRole;
   content: string;

@@ -514,6 +514,14 @@ public class WebPageAskController : ControllerBase
             return;
         }
 
+        var skill = req?.ReadingSkill == null ? null : await ReadingSkills.ResolveAsync(_db, HttpContext, userId, req.ReadingSkill);
+        if (req?.ReadingSkill != null && skill == null)
+        {
+            await WriteJsonErrorAsync(400, "SKILL_UNAVAILABLE", ReadingSkills.Unavailable);
+            return;
+        }
+        var followUps = new ReadingAnswerStream(req?.IncludeFollowUps == true);
+
         // 配额也在写流之前判 —— 超限要让前端拿到 429 + Retry-After，而不是流里一条 error。
         //
         // IP 必须走 GetAbuseControlClientIp，不能用 GetRealClientIp。
@@ -630,11 +638,13 @@ public class WebPageAskController : ControllerBase
             var evidence = new WebPageAskEvidence(snapshot.Text);
             var messages = new JsonArray
             {
-                new JsonObject { ["role"] = "system", ["content"] = WebPageAskPrompt.Build(snapshot) },
+                new JsonObject { ["role"] = "system", ["content"] = WebPageAskPrompt.Build(snapshot)
+                    + (skill == null ? "" : ReadingSkills.Instruction)
+                    + (req?.IncludeFollowUps == true ? ReadingAnswerStream.Instruction : "") },
             };
             foreach (var (role, content) in history)
                 messages.Add(new JsonObject { ["role"] = role, ["content"] = content });
-            messages.Add(new JsonObject { ["role"] = "user", ["content"] = WebPageAskPrompt.BuildUserMessage(site, evidence, question) });
+            messages.Add(new JsonObject { ["role"] = "user", ["content"] = WebPageAskPrompt.BuildUserMessage(site, evidence, question, skill) });
 
             // 匿名访客没有 userId：记在站点 owner 账上。提问烧的本来就是 owner 的额度，
             // 账单归属也是对的。这个身份要同时给到 Context（跨进程）与 LlmRequestContext（进程内）。
@@ -700,13 +710,15 @@ public class WebPageAskController : ControllerBase
                 }
                 else if (chunk.Type == GatewayChunkType.Text && !string.IsNullOrEmpty(chunk.Content))
                 {
+                    var text = followUps.Push(chunk.Content);
+                    if (text.Length == 0) continue;
                     var firstText = answer.Length == 0;
-                    answer.Append(chunk.Content);
+                    answer.Append(text);
                     try
                     {
                         if (firstText)
                             await WriteSseAsync("phase", new { phase = "answering", message = "正在回答…" });
-                        await WriteSseAsync("typing", new { text = chunk.Content });
+                        await WriteSseAsync("typing", new { text });
                     }
                     catch (ObjectDisposedException) { /* 客户端走了，继续攒完整答案并落库 */ }
                 }
@@ -724,11 +736,12 @@ public class WebPageAskController : ControllerBase
                 }
             }
 
+            answer.Append(followUps.Remaining);
             // 流正常收尾、却一个字都没吐出来。这不是成功——上游允许这种形状
             // （LlmGateway.StreamAsync 对空响应只记一条 warning 就放行），落到这里如果照旧
             // 报 done，访客看到的是一个空气泡被标成「答完了」，而额度已经扣掉且不会退。
             // 与「网关报错」同样处置：退额度、把失败原因落进消息记录、回 error。
-            if (answer.Length == 0)
+            if (string.IsNullOrWhiteSpace(answer.ToString()))
             {
                 const string emptyReason = "上游流正常结束但没有产出任何内容";
                 _logger.LogWarning("网页托管提问 空答案 site={SiteId}: {Reason}", site.Id, emptyReason);
@@ -752,6 +765,7 @@ public class WebPageAskController : ControllerBase
                     truncated = snapshot.Truncated,
                     // 流结束时以服务端核对编号并附原文后的版本替换临时文本。
                     text = finalText,
+                    followUps = followUps.Questions(),
                     // 消息落库失败时仍返回答案，但不签发无法保存的评分控件。
                     messageId = savedAnswer?.Id,
                     ratingToken = savedAnswer == null ? null : ratingToken,
@@ -960,6 +974,8 @@ public class AskStreamRequest
 {
     /// <summary>问题正文</summary>
     public string? Question { get; set; }
+    public ReadingSkillRef? ReadingSkill { get; set; }
+    public bool IncludeFollowUps { get; set; }
 
     /// <summary>续问时带上，服务端据此把消息挂到同一会话</summary>
     public string? SessionId { get; set; }

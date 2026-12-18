@@ -1,13 +1,13 @@
 ---
 name: cds
 metadata:
-  version: 0.26.46
+  version: 0.27.4
 description: CDS (Cloud Dev Space) 的唯一入口：用户说「/cds <一句话>」，按 CDS 左侧菜单路由到对应任务，例如 /cds 建项目、/cds 部署这个分支、/cds 发布到 xx 环境、/cds 回滚、/cds 添加一个任务调度、/cds 加一个 xx 的监控、/cds 审查这次改动、/cds 记下这个决策、/cds 记一笔债、/cds 改 xx 模块的设计、/cds 领一个验收任务、/cds 给智能体授权、/cds 更新 CDS。也用于 CDS 授权接入、cdscli 命令、预览地址、部署记录和版本回滚。页面验收和验收报告的取证仍用 create-visual-test-to-kb；报告上传只是传输，不等于验收执行。
 ---
 
 # CDS — 核心技能：安全接入 / cdscli / 托管交付 / self-update / 分诊器
 
-> **版本**：v0.26.46 | **状态**：已落地 | **触发**：`/cds <一句话>`（按菜单路由，见下表）、`/cds`、`/cds-auth`、"接入 CDS"、"CDS 授权"、"部署记录"、"版本回滚"、"预览地址"、"工程规划"、"CDS 设计接入"
+> **版本**：v0.27.4 | **状态**：已落地 | **触发**：`/cds <一句话>`（按菜单路由，见下表）、`/cds`、`/cds-auth`、"接入 CDS"、"CDS 授权"、"部署记录"、"版本回滚"、"预览地址"、"工程规划"、"CDS 设计接入"
 
 > **冷热分离**：
 > - 接入新项目、生成 compose、上传 YAML → **`cds-project-scan`**（冷路径）
@@ -37,7 +37,7 @@ description: CDS (Cloud Dev Space) 的唯一入口：用户说「/cds <一句话
 | 监控中心 | `/cds 加一个 xx 的监控`、`/cds CDS 健康吗`、`/cds 看慢请求和错误` |
 | 代码审查报告 | `/cds 审查这次改动`、`/cds 上传审查报告` |
 | 工程规划 | `/cds 记下这个决策`、`/cds 记一笔债` |
-| 设计 | `/cds 帮我设计一个页面`、`/cds 为 xx 提出设计`、`/cds 帮我实现 DSN-xxx`、`/cds 按交接清单实现` |
+| 设计 | `/cds 设计一个 xx 的 Demo`、`/cds 做一个 xx 的原型`、`/cds 帮我设计一个页面`、`/cds 为 xx 提出设计` |
 | 接入 Agent | `/cds 给智能体授权`、`/cds 提权到另一个项目` |
 | 提交缺陷 | `/cds 提交一个 CDS 缺陷` |
 | CDS 系统设置 | `/cds 配登录和 SSO`、`/cds 接 GitHub`、`/cds 更新或重启 CDS`、`/cds 改系统设置` |
@@ -45,7 +45,7 @@ description: CDS (Cloud Dev Space) 的唯一入口：用户说「/cds <一句话
 完整路由、每个任务要读的技能、命令和步骤见 [按菜单的路由表](reference/menu.md)。
 <!-- cds-menu:end -->
 
-发布框架、出稿或修订时，读取同一技能根下的 [cds-design](../cds-design/SKILL.md)。
+发布框架、创建自由画板、出稿或修订时，读取同一技能根下的 [cds-design](../cds-design/SKILL.md)。凡与 Demo 演示、前端界面探索、多方案视觉对比有关的任务，优先在 CDS 创建自由画板（`BRD-*`）：自由画板免申请 `design-publish` 权限（复用常规项目凭据或登录态即可直接创建），且默认归属个人（`visibility: "personal"`）不混入团队共享《设计》主页、不干扰其他成员；只有发布正式结构化设计稿（`DSN-*`）或将画板胜出方案转为正式设计需求时才需要 `design-publish` 权限。
 
 按 CDS 左侧入口识别任务。「规划」处理决策、计划和债务，「设计」处理需求交接、稿件、框架、反馈和稿件验收。「设计」下说到实现截图或设计方复验时，先读[逐画面对照](reference/design-intake.md#逐画面对照)，从运行回执取得实际提交和目标画面。
 
@@ -86,6 +86,27 @@ CDS 部署、拉取或创建分支前执行 `instance recommend`。一分钟负�
 新项目先在主 CDS 创建并建立成员项目绑定，成员不独立创建或签发项目授权。原授权被撤销或主体被停用后，两侧均须拒绝后续请求；不得用旧本地凭据、自助补发或匿名审批绕过。
 
 ## cdscli — 唯一 CLI 入口（其他两个技能也走它）
+
+### 授权运维与审批回执
+
+收到运维、数据库建库或“提交了却没人看见”的请求，先核实原 CDS 站点与项目。能从现有凭据和回执核实的事情由 Agent 自行处理。仅在需要审批、目标有歧义或确实缺少权限时说明所需的人类操作。
+
+```bash
+cdscli operator capabilities
+cdscli operator request <opId> --args-file <私有参数文件.json> --wait 60
+cdscli operator status <requestId>
+cdscli operator wait <requestId> --timeout 60
+cdscli operator mine --limit 20
+```
+
+- 从 `capabilities` 取当前实例的动作 ID、风险、`requestable` 和参数清单。仅对已授权目标、明确操作和获准范围发起申请。用不纳入版本控制的私有 UTF-8 JSON 文件传参数对象，无参动作写 `{}`。例如获授权查看主机状态时用 `host.stats`。禁止在终端参数、报告和对话中暴露 SQL、命令、日志、密钥或审批内容。
+- `request` 先查目录，只提交一次。已有符合条件的精确授权可能直接进入执行，其他申请等系统所有者在 CDS 审批。机器不能自批、扩大范围、直接调管理端执行或拿另一项操作绕过拒绝。
+- 提交后读取 `data.id`、`status`、`code`、`nextAction` 和 `retryable`。仅 `completed` 表示已执行成功。收到编号和 `pending` 才能报告已进入待审批，无法证明通知已送达或已读。`approved` 表示已批准且结果待确认。两者均返回 `ok:false`、退出码 3。Agent 必须用原编号主动 `wait`，不要让用户查状态。提交时可用 `--wait 60` 一并等待。`wait` 只读，默认等 60 秒。超时保留原申请和编号，报告当前阶段，稍后按编号继续查。
+- `release.restore-logs` 只补齐终态发布记录的日志前缀。先从 `operator capabilities` 确认当前身份能申请。使用可信原始备份在受限环境提交 `projectId` 与 `windows`，一次至多四笔同项目、同目标记录，合计不超过 512 KiB，每笔含 `releaseId`、`targetId`、`commitSha`、`startedAt` 和原始 `logs`，保留完整窗口与当前尾部。窗口摘要为每行按序取 `[seq, at, level, message, phase ?? null]`，用 `JSON.stringify` 序列化这些数组组成的列表，再对 UTF-8 字节计算 SHA-256。禁止推测、生成或替换日志。只允许系统所有者在站内逐次批准。审批前如主控重启，待批原文失效，先核实原编号再决定是否重新申请。完成后验证 `data.verification` 中的 `runs`、`restored` 和 `checked`，逐笔回读对照原文，下一次重启后再次核对。申请参数和日志不得贴入评论或报告。
+- 读取 `data.verification` 核对执行证据。`shell.run` 的 `exitCode` 是进程退出码，业务效果仍需按实际目标回读。`host.stats` 的 `observed` 是有记录的项目数，`missing` 列出缺失项。`host_stats_incomplete` 时检查对应采集项，不能按零负载继续。`checked=false` 仅表示旧记录中有文本。旧站没有证据字段时也要单独核实，禁止自动重放。
+- `not_accepted` 说明未进入审批，可能有诊断编号。失败时按 `nextAction` 主动处理。`discover` 查目录，`fix_request` 核对参数和资源，`check_access` 或 `use_project_key` 核对站点和凭据范围，`verify_result` 先验证实际影响，`retry_later` 等待准入条件恢复。`rejected` 停止重复提交。`expired` 需重核任务和权限。`failed` 或 `unknown` 先核实实际状态，尤其注意部分生效。上述情况均非零退出。不能将非零退出或 `retryable` 当成自动重发指令。
+- `operator wait`、`operator request --wait` 和 `db wait` 遇到短暂断线、超时或 HTTP 502/503/504，会在原等待期限内退避查询同一编号。查询恢复后，`interruptedReads` 和 `lastReadError` 说明曾经中断的次数和最近原因。鉴权失败、明确的业务失败、编号或操作不符都立即停止。单次 `status` 和写请求不会自动重发。
+- 等待结束时若 `timedOut=true` 且 `status=unknown`，不能用 `lastKnownStatus` 推断当前结果。Agent 在原站点用原凭据与原编号继续 `operator wait` 或 `db wait`，不要重新提交。仅在响应丢失且没有可靠编号时，先查 `operator mine`，按编号、动作与时间核实，再查原记录。列表查询成功只证明读取成功。多笔相似或未查到时，不能认定未执行。旧站没有目录或最近记录时，已有编号仍可查 `status`，禁止改查所有者收件箱、切站重放或重建同一申请。
 
 ### 账号操作提案
 
@@ -158,9 +179,10 @@ $CLI db tables <branchId> <resourceId> --project <projectId>
 $CLI db query <branchId> <resourceId> --project <projectId> --sql-file read.sql
 $CLI db execute <branchId> <resourceId> --project <projectId> --sql-file change.sql
 $CLI db status <requestId>
+$CLI db wait <requestId> --timeout 60
 # query 复用只读工作台。execute 支持 MySQL/PostgreSQL 多条 SQL，在一条连接内执行。
 # 写入需要目标项目 Key，提交具体 SQL 后由系统所有者在 CDS 批准；机器不能自审自批。
-# pending/approved 返回退出码 3，表示尚未完成；只有 status=completed 才能报告已执行。
+# pending/approved 退出码 3。必须用 db wait 等待原编号，只有 completed 才能报告已执行。
 # 批准仅针对该请求的项目、分支、资源和 SQL。不得改成任意 shell 或转向别的数据库。
 # 遇错即停；MySQL 的已提交修改和 DDL 不保证自动回滚，实际修改前确认范围与恢复方式。
 # JSON 隔离预览没有真实数据库；对当前主机的真实数据库工作台执行，不借用别的环境。
@@ -220,6 +242,8 @@ $CLI report-folder list [--project <id>]
 数据库验收按三轴建立覆盖矩阵：网页、项目 Agent CLI、原生连接；MySQL、PostgreSQL、MongoDB；读取、写入、批量、事务、数据复制与引擎特性。再覆盖身份/审批、运行/过期/失败状态、明暗主题与数据隔离。每格写已通过、失败、未支持、按设计拒绝或未执行及证据，不用一条 SELECT 代替整库通过。
 
 - UI 与 CLI 是数据库管理通道，Agent 写入需要本次具体请求审批。
+- SQL Server 建库从 `db resources` 选择当前项目和分支的托管实例，普通服务类型也可能是 SQL Server，以实际镜像和资源 ID 为准。在支持的站点用 `db execute` 和私有 SQL 文件申请。仅支持一条 `CREATE DATABASE <库名>`，库名为 1 至 128 位英文字母、数字或下划线，首位不能是数字，禁止系统库。可用方括号和一个末尾分号。仅允许本次审批。建库通过不能证明已建表、已导入数据或已开放通用 SQL 管理。
+- 见[授权运维与审批回执](#授权运维与审批回执)。预检不通过时，按 `code` 核对单条建库、资源、受管凭据和客户端。遇到已存在、目标变化或结果不确定时，先核实库与归属。旧站没有建库能力时说明版本限制，切勿让用户等待不存在的审批或转向任意命令。
 - 临时通行证是独立账号、指定库、IP 白名单和最多 30 分钟的只读通道；写入、跨库和到期续连必须拒绝。
 - 克隆保留源库，恢复可能覆盖目标，连接已有仅改配置；三者都不能直接称为「移动完成」。跨主机数据迁移要核对源/目标库名、集合范围、行数、索引和失败回滚。跨引擎转换不支持。
 - 同一连接内执行 SQL 事务；MySQL DDL 有隐式提交，不能承诺所有脚本自动回滚。MongoDB 事务还依赖 replica set，当前 UI/CLI 没有事务入口。
@@ -680,7 +704,7 @@ $CLI self update --branch <branch> \
 
 自更新、强制同步与仅重启都会先等待其他项目的部署、发布和分支写操作结束（默认 5 分钟）。等待超时取消本次更新与重启，并释放部署入口；原项目继续运行，不自动补发或强制重启。请求 `drainTimeoutMs` / `restartDrainTimeoutMs` 可缩短等待，0 表示忙时立即取消，不能绕过保护。取消发生在切换代码和前端产物之前，历史记录为“已中止”；等其他操作结束后重新执行原命令。
 
-注意：self-update 期间 CDS API 短暂不可用（~10s），CDS 内部 state.json 迁移逻辑会自动跑。
+主控交接时，受支持的 Linux 监督进程会短暂保留原监听端口。新连接可能在系统队列中等待，已有连接仍可能中断，客户端超时也可能先于服务器恢复。以新进程的版本、就绪时间和实际请求结果为准。完整 self-status 的 processStartup 中出现 dashboard-adopted 表示成功接管。缺少 Python 3、运行环境不兼容或 CDS_LISTENER_HANDOFF=0 时沿用常规重启。只读查询可按原编号继续，写操作结果不明时先核实回执。
 
 ## 维护者通道（仅 inernoro/prd_agent 仓库所有者）
 

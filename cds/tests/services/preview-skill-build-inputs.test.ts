@@ -74,7 +74,8 @@ describe('preview image bundled skill inputs', () => {
     expect(steps[smokeIndex].run).toContain('python3 cds/scripts/smoke-preview-runtime.py');
     expect(steps[smokeIndex]['continue-on-error']).not.toBe(true);
     expect(steps[publishIndex].if).toBe('success()');
-    expect(steps[publishIndex].run).toBe(`docker push ${image}`);
+    expect(steps[publishIndex].run).toBe('bash cds/scripts/push-cds-image.sh "$IMAGES/cds-preview:candidate-$GITHUB_SHA"');
+    expect(image).toBe('ghcr.io/${{ github.repository_owner }}/${{ github.event.repository.name }}/cds-preview:candidate-${{ github.sha }}');
   });
 });
 
@@ -87,7 +88,12 @@ describe('verified build reuse', () => {
     const limits = String(build['timeout-minutes']).match(manual);
     expect(limits).not.toBeNull();
     const parallel = Math.max(Number(tests['timeout-minutes']), Number(web['timeout-minutes']), Number(limits![2]));
-    expect(Number(prepare['timeout-minutes']) + parallel + Number(publish['timeout-minutes'])).toBeLessThanOrEqual(10);
+    const publication = String(publish['timeout-minutes']).match(/^\$\{\{ needs\.prepare\.outputs\.reuse == 'true' && (\d+) \|\| (\d+) \}\}$/);
+    expect(publication).not.toBeNull();
+    const preparation = Number(prepare['timeout-minutes']);
+    expect(preparation + parallel + Number(publication![2])).toBeLessThanOrEqual(10);
+    expect(preparation + Number(publication![1])).toBeLessThanOrEqual(10);
+    expect(Number(publication![1])).toBeGreaterThan(2);
   });
 
   it('fingerprints exactly the inputs that trigger a build', () => {
@@ -184,6 +190,33 @@ describe('verified build reuse', () => {
     expect(writers[0].run).toContain('-t "$IMAGES/cds-preview:verified-layers" "$IMAGES/cds-preview:candidate-$GITHUB_SHA"');
   });
 
+  it('keeps the stamped revision out of reusable dist assets and the public directories out of the bundle', () => {
+    const lines = fs.readFileSync(path.join(repoRoot, 'cds/Dockerfile.dist'), 'utf8').split(/\r?\n/);
+    // The GitHub runner's built-in frontend rejected --exclude. Keep the parser pinned at the first byte.
+    expect(lines[0]).toBe('# syntax=mirror.gcr.io/docker/dockerfile:1.19.0@sha256:b6afd42430b15f2d2a4c5a02b919e98a525b785b1aaff16747d2f623364e39b6');
+    const copies = lines.filter(line => line.startsWith('COPY '));
+    expect(copies).toEqual([
+      'COPY --link web/dist/tutorials /web-dist/tutorials',
+      'COPY --link web/dist/fonts /web-dist/fonts',
+      'COPY --link --exclude=fonts --exclude=tutorials --exclude=.build-sha web/dist /web-dist',
+      'COPY --link dist /dist',
+      'COPY --link web/dist/.build-sha /web-dist/.build-sha',
+      'COPY --link cds-prebuilt-manifest.json /manifest.json',
+    ]);
+  });
+
+  it('uses an optional verified dist layer cache only after the required release tags have succeeded', () => {
+    const build = workflow.jobs['build-and-push'].steps.find(step => step.with?.file === './cds/Dockerfile.dist')!;
+    expect(build.with!['cache-to']).toBe('type=inline');
+    expect(build.with!['cache-from']).toMatch(/^type=registry,ref=ghcr\.io\/.+\/cds-dist:verified-layers$/);
+    const writers = Object.values(workflow.jobs).flatMap(job =>
+      job.steps.filter(step => step.run?.includes('cds-dist:verified-layers')));
+    expect(writers.map(step => step.name)).toEqual(['Publish the candidate that passed every check']);
+    const script = writers[0].run!;
+    expect(script).toContain('-t "$IMAGES/cds-dist:verified-layers" "$IMAGES/cds-dist:candidate-$GITHUB_SHA"');
+    expect(script.indexOf('cds-dist:verified-layers')).toBeGreaterThan(script.lastIndexOf('wait_all "${pids[@]}"'));
+  });
+
   it('reuses unchanged design cover layers from a cache tag that only a fully passed run moves', () => {
     const cover = workflow.jobs['build-and-push'].steps.find(step => step.with?.file === './cds/Dockerfile.design-cover')!;
     expect(cover.with!['cache-to']).toBe('type=inline');
@@ -247,6 +280,18 @@ describe('parallel build and promotion gates', () => {
     expect(result.status).toBe(failure ? 1 : 0);
   });
 
+  it('a dist cache outage cannot block a release or publish a failed candidate', () => {
+    const invoke = (failure: string) => check(promote.run!, `
+      docker() { echo "$6"; [[ "$6" != *"$FAILURE"* ]]; }
+    `, failure);
+    const cacheFailure = invoke('cds-dist:verified-layers');
+    expect(cacheFailure.status).toBe(0);
+    expect(cacheFailure.stdout).toContain('::warning::Could not update the dist build cache');
+    const failed = invoke('cds-dist:verified-key');
+    expect(failed.status).not.toBe(0);
+    expect(failed.stdout).not.toContain('cds-dist:verified-layers');
+  });
+
   it.each(['', 'cds-runtime:sha', 'cds-preview:sha', 'cds-design-cover:sha', 'cds-dist:sha', 'cds-preview:verified-key'])(
     'publishes dist last and waits for every required tag (%s)', failure => {
       const result = check(promote.run!, `
@@ -264,4 +309,12 @@ describe('parallel build and promotion gates', () => {
       }
     },
   );
+});
+
+it('builds both CDS runtime images with the same Docker Official Image independently of Hub', () => {
+  for (const file of ['Dockerfile.preview', 'Dockerfile.design-cover']) {
+    const input = fs.readFileSync(path.join(repoRoot, 'cds', file), 'utf8');
+    expect(input.match(/^ARG CDS_NODE_BASE=(.+)$/m)?.[1]).toBe('public.ecr.aws/docker/library/node:20-slim');
+    expect(input.match(/^FROM (.+)$/m)?.[1]).toBe('${CDS_NODE_BASE}');
+  }
 });

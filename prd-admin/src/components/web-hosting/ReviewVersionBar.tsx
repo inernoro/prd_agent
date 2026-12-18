@@ -24,10 +24,11 @@ export function ReviewUploadMenuItem({ review, inputRef }: { review: HostedRevie
   </button>;
 }
 
-export function ReviewVersionBar({ review, canUpload, renderPreview = true, readerToolbar = false, readerStage, inputRef }: {
+export function ReviewVersionBar({ review, canUpload, renderPreview = true, readerToolbar = false, readerStage, inputRef, mobileMenu }: {
   review: HostedReview; canUpload: boolean; renderPreview?: boolean; readerToolbar?: boolean; readerStage?: RefObject<HTMLElement>;
   /** 传了就由页头「⋯」里的 ReviewUploadMenuItem 打开文件框，页头不再单独放「替换内容」按钮 */
   inputRef?: RefObject<HTMLInputElement>;
+  mobileMenu?: boolean;
 }) {
   const ownInput = useRef<HTMLInputElement>(null);
   const input = inputRef ?? ownInput, trigger = useRef<HTMLButtonElement>(null), list = useRef<HTMLDivElement>(null);
@@ -76,7 +77,7 @@ export function ReviewVersionBar({ review, canUpload, renderPreview = true, read
   return <div className="review-version-control" onKeyDownCapture={event => {
     if (open && event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setOpen(false); trigger.current?.focus(); }
   }}>
-    <button ref={trigger} type="button" className="review-tool review-version-trigger max-sm:min-h-11" aria-label={`网页版本：${selectedLabel ?? '加载中'}`}
+    {!mobileMenu && <button ref={trigger} type="button" className="review-tool review-version-trigger max-sm:min-h-11" aria-label={`网页版本：${selectedLabel ?? '加载中'}`}
       aria-haspopup={directHistory ? 'dialog' : 'listbox'} aria-expanded={expanded}
       onClick={() => {
         if (!directHistory) setOpen(value => !value);
@@ -92,7 +93,7 @@ export function ReviewVersionBar({ review, canUpload, renderPreview = true, read
         ? '历史版' : restoredFrom ? `由 ${restoredFrom.versionLabel} 恢复` : readerToolbar ? '当前版本' : '当前版'}</span>}
       {review.selected?.publishedAt && <time className="review-version-date" dateTime={review.selected.publishedAt}>{versionDate(review.selected.publishedAt)}</time>}
       <ChevronDown size={12} className={expanded ? 'review-chevron-open' : ''} />
-    </button>
+    </button>}
     <AnchoredMenu open={open && !directHistory} onClose={() => setOpen(false)} anchorRef={trigger} minWidth={260} className={`review-popover review-version-popover${trigger.current?.closest('.surface-tone-dark') ? ' surface-tone-dark' : ''}`} style={{ width: 280, maxWidth: 'calc(100vw - 16px)', maxHeight: 'min(420px, calc(100dvh - 88px))', overflow: 'hidden', display: 'flex', flexDirection: 'column', zIndex: 2147483647 }}>
       <div className="review-popover-heading"><strong>网页版本</strong>{review.versions.some(version => version.historyRestricted) && <p>当前权限仅开放当前版本</p>}</div>
       <div ref={list} role="listbox" aria-label="网页版本" className="review-version-list" onKeyDown={event => {

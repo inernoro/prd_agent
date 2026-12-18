@@ -36,6 +36,9 @@ it('详情各区独立就绪，切换会话丢弃旧读，版本只在所有者�
     const now = new Date().toISOString();
     let failing = false;
     let runs = 0;
+    let holdDEnv = true;
+    let releaseDEnv: (() => void) | null = null;
+    let releaseDReveal: (() => void) | null = null;
     page.on('pageerror', error => errors.push(error.message));
     await page.route('**/*', async route => {
       const { pathname, searchParams } = new URL(route.request().url());
@@ -60,6 +63,31 @@ it('详情各区独立就绪，切换会话丢弃旧读，版本只在所有者�
       if (pathname.endsWith('/logs')) return respond({ logs: [] });
       if (pathname.endsWith('/profile-overrides')) return respond({ profiles: [] });
       if (pathname.endsWith('/resources')) return respond({ resources: [] });
+      if (pathname === '/api/branches/d/effective-env') {
+        if (holdDEnv) {
+          await new Promise<void>(resolve => { releaseDEnv = resolve; });
+        }
+        return respond({
+          variables: [
+            { key: 'APP_TAG', value: 'VAL_FOR_D', source: 'branch', isSecret: false },
+            { key: 'API_SECRET', value: '••••000d', source: 'branch', isSecret: true },
+          ],
+          bySource: { branch: 2, project: 0, global: 0, profile: 0, cds: 0 },
+        });
+      }
+      if (pathname === '/api/branches/d/effective-env/reveal') {
+        await new Promise<void>(resolve => { releaseDReveal = resolve; });
+        return respond({ value: 'SECRET_FROM_D' });
+      }
+      if (pathname === '/api/branches/e/effective-env') {
+        return respond({
+          variables: [
+            { key: 'APP_TAG', value: 'VAL_FOR_E', source: 'branch', isSecret: false },
+            { key: 'API_SECRET', value: '••••000e', source: 'branch', isSecret: true },
+          ],
+          bySource: { branch: 2, project: 0, global: 0, profile: 0, cds: 0 },
+        });
+      }
       return respond({ services: [] });
     });
     const tab = (name: string) => page.locator('.cds-branch-detail-tabs').getByRole('button', { name, exact: true }).click();
@@ -74,14 +102,14 @@ it('详情各区独立就绪，切换会话丢弃旧读，版本只在所有者�
     await page.getByText('activity visible').waitFor();
     expect(calls).toContain('/api/branches/a/subdomain-aliases');
     expect(calls.some(url => /deployment-(versions|runs)|resources$|profile-overrides$/.test(url))).toBe(false);
-    await tab('部署');
+    await tab('部署与版本');
     await page.getByTitle(/^run-a-/).waitFor();
     await expect.poll(() => runs, { timeout: 8_000 }).toBeGreaterThanOrEqual(2);
     expect(calls.filter(url => url === '/api/deployment-versions')).toHaveLength(1);
     expect(await page.getByText(/还没有构建记录/).count()).toBe(0);
     await show('b', true);
     await page.getByText('branch-b', { exact: true }).first().waitFor();
-    await tab('部署');
+    await tab('部署与版本');
     const deploy = page.getByRole('button', { name: '重新部署此版本' });
     await deploy.waitFor();
     expect(await deploy.isEnabled()).toBe(true);
@@ -95,12 +123,36 @@ it('详情各区独立就绪，切换会话丢弃旧读，版本只在所有者�
     const offset = calls.length;
     await show('c', false);
     await page.getByText('branch-c', { exact: true }).first().waitFor();
-    await tab('部署');
+    await tab('部署与版本');
     await page.getByTitle(/^run-c/).waitFor();
     await page.getByText(/不可变部署版本仅系统所有者可用/).waitFor();
-    await tab('资源');
+    await tab('数据存储');
     await expect.poll(() => calls.slice(offset)).toContain('/api/branches/c/resources');
     expect(calls.slice(offset)).not.toContain('/api/deployment-versions');
+
+    // 无缝切分支竞态守卫：d 的在途 effective-env 与 secret reveal 不得回写污染 e
+    await show('d', true);
+    await page.getByText('branch-d', { exact: true }).first().waitFor();
+    await tab('配置');
+    await expect.poll(() => Boolean(releaseDEnv)).toBe(true);
+    await show('e', true);
+    await page.getByText('VAL_FOR_E', { exact: true }).waitFor();
+    releaseDEnv?.();
+    await page.waitForTimeout(80);
+    expect(await page.getByText('VAL_FOR_D').count()).toBe(0);
+    expect(await page.getByText('VAL_FOR_E').count()).toBe(1);
+
+    holdDEnv = false;
+    await show('d', true);
+    await page.getByText('VAL_FOR_D', { exact: true }).waitFor();
+    await page.getByRole('button', { name: '显示值' }).click();
+    await expect.poll(() => Boolean(releaseDReveal)).toBe(true);
+    await show('e', true);
+    await page.getByText('VAL_FOR_E', { exact: true }).waitFor();
+    releaseDReveal?.();
+    await page.waitForTimeout(80);
+    expect(await page.getByText('SECRET_FROM_D').count()).toBe(0);
+
     expect(errors).toEqual([]);
   } finally {
     await browser.close();
