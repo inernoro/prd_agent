@@ -582,6 +582,35 @@ describe('POST /v1/tasks', () => {
     }, 'http://gateway/gw/v1')).toThrow(/model.runId must equal taskId/);
   });
 
+  it('retries a disconnected frozen input read without repeating the agent turn', async () => {
+    harness = await startHarness();
+    const pkg = buildPackage([]);
+    const source = map = await startFakeMap(pkg);
+    source.inputResponder = (res) => {
+      if (source.inputRequests === 1) return void res.destroy();
+      if (source.inputRequests === 2) return void res.writeHead(503).end();
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end(pkg.serialized);
+    };
+    harness.daemon.onRun = writesGoodPage;
+    await harness.request('POST', '/v1/tasks', taskRequest(source, pkg), auth);
+    expect(await terminalView(harness, pkg.runId)).toMatchObject({ attempt: 1, state: 'succeeded' });
+    expect(source.inputRequests).toBe(3);
+    expect(harness.daemon.runBodies).toHaveLength(2); // initial generation and its normal review
+    expect(source.commits).toHaveLength(1);
+  });
+
+  it.each([[403, 1], [503, 3]])('bounds frozen input retries for HTTP %i', async (status, attempts) => {
+    harness = await startHarness();
+    const pkg = buildPackage([]);
+    map = await startFakeMap(pkg);
+    map.inputResponder = (res) => { res.writeHead(status).end(); };
+    await harness.request('POST', '/v1/tasks', taskRequest(map, pkg), auth);
+    expect(await terminalView(harness, pkg.runId)).toMatchObject({ state: 'failed', error: { code: 'workspace_download_failed' } });
+    expect(map.inputRequests).toBe(attempts);
+    expect(harness.daemon.runBodies).toHaveLength(0);
+    expect(map.commits).toHaveLength(0);
+  });
+
   it('runs a task end to end, streams status / text_delta / done, commits to MAP and empties every task directory', async () => {
     harness = await startHarness();
     const pkg = buildPackage([{ path: 'knowledge/source.md', content: 'Product overview for the launch.', mediaType: 'text/markdown' }]);

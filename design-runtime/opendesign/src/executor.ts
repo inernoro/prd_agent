@@ -315,13 +315,21 @@ export class DesignTaskExecutor {
     const { transfer } = task;
     const { workspaceDir } = this.options.paths;
     onStage('workspace_downloading');
-    const response = await this.fetchPartnerTransfer(transfer.inputPackageUrl, {
-      headers: { Authorization: `Bearer ${transfer.transferToken}`, Accept: 'application/json' },
-      signal: AbortSignal.any([
-        signal,
-        AbortSignal.timeout(Math.min(task.timeoutSeconds * 1000, 60_000)),
-      ]),
-    }, 'workspaceTransfer.inputPackageUrl');
+    // The transfer ticket pins this read to the same frozen input. One deadline covers
+    // all reads and backoff. Do not retry the subsequent import or agent creation.
+    const inputSignal = AbortSignal.any([
+      signal,
+      AbortSignal.timeout(Math.min(task.timeoutSeconds * 1000, 60_000)),
+    ]);
+    const { response, bytes: packageBytes } = await readAcknowledgement(
+      'workspaceTransfer.inputPackageUrl',
+      () => this.fetchPartnerTransfer(transfer.inputPackageUrl, {
+        headers: { Authorization: `Bearer ${transfer.transferToken}`, Accept: 'application/json' },
+        signal: inputSignal,
+      }, 'workspaceTransfer.inputPackageUrl'),
+      Math.ceil(transfer.maxInputBytes * 1.5) + MAX_PACKAGE_OVERHEAD_BYTES,
+      inputSignal,
+    );
     if (signal.aborted) {
       throw new AgentWorkspaceRuntimeError(
         'workspace_creation_cancelled',
@@ -336,10 +344,6 @@ export class DesignTaskExecutor {
         response.status >= 500,
       );
     }
-    const packageBytes = await readResponseLimited(
-      response,
-      Math.ceil(transfer.maxInputBytes * 1.5) + MAX_PACKAGE_OVERHEAD_BYTES,
-    );
     const workspacePackage = parseWorkspacePackage(packageBytes, transfer);
     if (workspacePackage.runId !== task.taskId) {
       throw new AgentWorkspaceRuntimeError(

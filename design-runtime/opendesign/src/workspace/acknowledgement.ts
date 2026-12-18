@@ -2,7 +2,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { AgentWorkspaceRuntimeError } from '../errors.js';
 import { readResponseLimited } from './transfer.js';
 
-type RepeatableRequest = 'workspaceTransfer.corrections' | 'workspaceTransfer.resultCommitUrl' | 'OpenDesign.runStatus';
+type RepeatableRequest = 'workspaceTransfer.inputPackageUrl' | 'workspaceTransfer.corrections' | 'workspaceTransfer.resultCommitUrl' | 'OpenDesign.runStatus';
 
 // MAP uses the same lease and revision for corrections, and the same package hash for commits.
 // A lost response must not start another agent turn. Never use this for POST /api/runs.
