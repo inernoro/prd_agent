@@ -12,12 +12,12 @@ function pending() {
   return { ready, handoff: Object.assign(drain, { listening }) };
 }
 
-function fixture(parked = true, remaining = 980) {
+function fixture(remaining = 980) {
   vi.useFakeTimers();
   const response = new EventEmitter() as ServerResponse;
   const { ready, handoff } = pending();
   const exit = vi.fn();
-  const retained = scheduleDashboardExit(parked ? handoff : undefined, Date.now() + remaining, response, exit);
+  const retained = scheduleDashboardExit(handoff, Date.now() + remaining, response, exit);
   return { response, ready, handoff, exit, retained };
 }
 
@@ -39,16 +39,16 @@ describe('计划内主控退出', () => {
     expect(response.listenerCount('finish')).toBe(0);
   });
 
-  it.each(['no-holder', 'no-ready', 'aborted', 'no-receipt'] as const)('缺少证据时只走原截止时间 %s', async mode => {
-    const { response, ready, handoff, exit, retained } = fixture(mode !== 'no-holder');
+  it.each(['no-finish', 'no-ready', 'aborted', 'no-receipt'] as const)('缺少证据时只走原截止时间 %s', async mode => {
+    const { response, ready, handoff, exit, retained } = fixture();
     if (mode !== 'no-ready') ready();
-    response.emit(mode === 'aborted' ? 'close' : 'finish');
+    if (mode !== 'no-finish') response.emit(mode === 'aborted' ? 'close' : 'finish');
     if (mode !== 'no-receipt') retained();
     await vi.advanceTimersByTimeAsync(979);
     expect(exit).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1);
     expect(exit).toHaveBeenCalledOnce();
-    expect(handoff).toHaveBeenCalledTimes(mode === 'no-holder' ? 0 : 1);
+    expect(handoff).toHaveBeenCalledOnce();
     expect(response.listenerCount('finish')).toBe(0);
     retained();
     ready();
@@ -71,7 +71,7 @@ describe('计划内主控退出', () => {
   });
 
   it('最后保存用完预算时仍让调用者先结束 SSE，截止时间不受迟到回执影响', async () => {
-    const { response, ready, exit, handoff, retained } = fixture(true, -10);
+    const { response, ready, exit, handoff, retained } = fixture(-10);
     expect(exit).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(0);
     expect(exit).toHaveBeenCalledOnce();

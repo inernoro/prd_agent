@@ -111,7 +111,7 @@ type FinishHandoff = ((exit: () => void, remainingMs?: number) => void) & { list
  * not a mandatory sleep. Only drain early after the holder has confirmed
  * ownership, the caller's final response finished and recovery was sealed.
  */
-export function scheduleDashboardExit(handoff: FinishHandoff | undefined, deadline: number,
+export function scheduleDashboardExit(handoff: FinishHandoff, deadline: number,
   response: ServerResponse, exit: () => void): () => void {
   let started = false;
   let listening = false;
@@ -122,8 +122,7 @@ export function scheduleDashboardExit(handoff: FinishHandoff | undefined, deadli
     started = true;
     clearTimeout(timer);
     response.off('finish', finish);
-    if (handoff) handoff(exit, Math.max(0, deadline - Date.now()));
-    else exit();
+    handoff(exit, Math.max(0, deadline - Date.now()));
   };
   const check = () => {
     // Let other finish listeners (including request accounting) run before exit.
@@ -131,10 +130,8 @@ export function scheduleDashboardExit(handoff: FinishHandoff | undefined, deadli
   };
   const finish = () => { completed = true; check(); };
   const timer = setTimeout(drain, Math.max(0, deadline - Date.now()));
-  if (handoff) {
-    if (!completed) response.once('finish', finish);
-    void handoff.listening.then(() => { listening = true; check(); });
-  }
+  if (!completed) response.once('finish', finish);
+  void handoff.listening.then(() => { listening = true; check(); });
   return () => { retained = true; check(); };
 }
 

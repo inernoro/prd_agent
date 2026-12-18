@@ -2763,7 +2763,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
     delayMs?: number;
     flushResult: BoundedFlushResult;
     rollback?: () => Promise<void>;
-  }): Promise<() => void> {
+  }): Promise<(() => void) | undefined> {
       selfMaintenance.setPhase(input.maintenanceOwner, 'handoff');
       await new Promise<void>(resolve => setTimeout(resolve, Math.max(0, input.delayMs || 0)));
       const deadline = Date.now() + SELF_UPDATE_STATE_FLUSH_TIMEOUT_MS;
@@ -2835,8 +2835,12 @@ export function createBranchRouter(deps: RouterDeps): Router {
         }
         await permit.release();
         const finishHandoff = parkDashboard(cdsDir);
-        const confirm = scheduleDashboardExit(finishHandoff, deadline, input.response,
-          () => process.exit(plannedMasterExitCode(input.source)));
+        const exit = () => process.exit(plannedMasterExitCode(input.source));
+        // Without an inherited listener there is no early handoff or response
+        // tracking. Keep the existing timer, including for unsupervised starts.
+        let confirm: (() => void) | undefined;
+        if (finishHandoff) confirm = scheduleDashboardExit(finishHandoff, deadline, input.response, exit);
+        else setTimeout(exit, Math.max(0, deadline - Date.now()));
         setTimeout(() => {
           if (releaseSelfMaintenance(input.maintenanceOwner)) {
             endSelfUpdateDrain();
@@ -25987,7 +25991,7 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
       }, maintenanceOwner);
       const confirmRestart = await scheduleDetachedCdsRestart({ response: res, branchLabel: branch, source: 'api.self-restart', delayMs: 500,
         maintenanceOwner, flushResult: restartFlush });
-      confirmRestart(); // Restart-only has no new artifact checkpoint. The final SSE must still finish.
+      confirmRestart?.(); // Restart-only has no new artifact checkpoint. The final SSE must still finish.
       sendSSE(res, 'step', {
         step: 'restart',
         status: 'running',
