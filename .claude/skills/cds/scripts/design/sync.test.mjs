@@ -64,7 +64,13 @@ args = sys.argv[1:]
 files = json.loads(${JSON.stringify(JSON.stringify(published))})
 if 'intake' in args:
     data = {'designs': [{'designId': 'DSN-0123ABCD', 'versionHistory': [{'version': 1, 'sourceCommit': '${v1}'}, {'version': 2, 'sourceCommit': '${v2}'}]}]}
+    if pathlib.Path('advanced').exists():
+        data['designs'][0]['versionHistory'].append({'version': 3, 'sourceCommit': 'c' * 40})
 else:
+    if pathlib.Path('advance-on-read').exists():
+        pathlib.Path('advanced').touch()
+    if pathlib.Path('edit-on-read').exists():
+        pathlib.Path('draft/思路.md').write_text('刚收到的修改', encoding='utf-8')
     out = pathlib.Path(args[args.index('--out') + 1]); out.mkdir(parents=True)
     import hashlib
     rows = []
@@ -79,6 +85,49 @@ print(json.dumps({'ok': True, 'data': data}))
     const blocked = run('release.mjs', 'check', '--workspace-credential', '--dir', 'draft');
     assert.equal(blocked.status, 1); assert.match(blocked.stderr, /已经有 V2，是别人发的/);
 
+    const preview = run('release.mjs', 'sync', '--dir', 'draft');
+    assert.equal(preview.status, 0, preview.stderr);
+    assert.deepEqual(JSON.parse(preview.stdout).combined, ['思路.md']);
+    assert.equal(git('status', '--porcelain', '--', 'draft'), '', '先预览不应登记尚未合入的版本');
+    const tag = 'design/DSN-0123ABCD/v2';
+    assert.equal(git('tag', '-l', tag), '');
+    const apply = (...args) => run('release.mjs', 'sync', '--merge', '--dir', ...args);
+    writeFileSync(path.join(root, 'advance-on-read'), '');
+    const stale = apply('draft');
+    assert.equal(stale.status, 1); assert.match(stale.stderr, /版本已变化/);
+    assert.equal(git('status', '--porcelain', '--', 'draft'), '');
+    assert.equal(git('tag', '-l', tag), '');
+    for (const flag of ['advance-on-read', 'advanced']) rmSync(path.join(root, flag));
+    writeFileSync(path.join(root, 'edit-on-read'), '');
+    const editing = apply('draft');
+    assert.equal(editing.status, 1); assert.match(editing.stderr, /工作区被修改/);
+    assert.equal(readFileSync(path.join(draft, '思路.md'), 'utf8'), '刚收到的修改');
+    assert.equal(git('tag', '-l', tag), '');
+    rmSync(path.join(root, 'edit-on-read'));
+    git('restore', 'draft/思路.md');
+
+    const sibling = path.join(root, 'other');
+    git('worktree', 'add', '-q', '--detach', sibling, 'HEAD');
+    const theirs = path.join(sibling, 'draft');
+    writeFileSync(path.join(theirs, '思路.md'), text('另一人也改了开头', '结尾'));
+    git('-C', sibling, 'commit', '-qam', '同一位置的修改');
+    const conflict = apply(theirs);
+    assert.equal(conflict.status, 1, conflict.stderr);
+    assert.deepEqual(JSON.parse(conflict.stdout).conflicts.map(row => row.name), ['思路.md']);
+    assert.equal(JSON.parse(conflict.stdout).merged, false);
+    assert.equal(git('-C', sibling, 'status', '--porcelain'), '', '同一处冲突时保留整份本地稿与登记');
+    assert.equal(git('tag', '-l', tag), '');
+    git('tag', tag, v1);
+    const mismatched = apply('draft');
+    assert.equal(mismatched.status, 1); assert.match(mismatched.stderr, /已有标签/);
+    assert.equal(git('rev-parse', tag), v1);
+    assert.equal(git('status', '--porcelain', '--', 'draft'), '');
+    const mismatchRegistration = run('version-diff.mjs', '--register', '2', '--dir', 'draft', '--commit', git('rev-parse', 'HEAD'));
+    assert.equal(mismatchRegistration.status, 2); assert.match(mismatchRegistration.stderr, /已有标签/);
+    assert.equal(git('rev-parse', tag), v1);
+    assert.equal(git('status', '--porcelain', '--', 'draft'), '');
+    git('tag', '-d', tag);
+
     const synced = run('release.mjs', 'sync', '--dir', 'draft', '--merge');
     assert.equal(synced.status, 0, synced.stderr);
     const report = JSON.parse(synced.stdout);
@@ -86,6 +135,15 @@ print(json.dumps({'ok': True, 'data': data}))
     assert.equal(readFileSync(path.join(draft, '思路.md'), 'utf8'), text('对方改的开头', '我改的结尾'));
     const row = JSON.parse(readFileSync(path.join(draft, 'versions.json'), 'utf8')).versions[1];
     assert.equal(row.commit, v2); assert.match(row.snapshot, /^[0-9a-f]{40}$/);
+    // 第二个工作区也取回同一版，必须复用相同内容的共享标签。
+    git('-C', sibling, 'restore', '--source=HEAD~1', 'draft');
+    git('-C', sibling, 'commit', '-qam', '把冲突位置让给新稿');
+    const second = apply(theirs);
+    assert.equal(second.status, 0, second.stderr);
+    assert.equal(git('rev-parse', tag), row.snapshot);
+    assert.equal(JSON.parse(readFileSync(path.join(theirs, 'versions.json'), 'utf8')).versions[1].snapshot, row.snapshot);
+    assert.equal(readFileSync(path.join(theirs, '思路.md'), 'utf8'), text('对方改的开头', '我改的结尾'));
+    assert.equal(JSON.parse(run('release.mjs', 'sync', '--dir', 'draft').stdout).sync, 'current');
     assert.equal(createHash('sha256').update(execFileSync('git', ['show', `${row.tag}:draft/design.json`], { cwd: root })).digest('hex'),
       createHash('sha256').update(published['design.json']).digest('hex'));
 
