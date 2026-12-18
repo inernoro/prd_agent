@@ -19,9 +19,12 @@ test('代码视频播放器用空格暂停和继续，焦点在字幕按钮时�
   const film = sandbox.replace('__MAP_FILM_COVER__', 'hidden')
     .replace('__MAP_CAPTURE_ONLY__', 'false')
     .replace('__MAP_USE_SELECTED_COVER__', 'false')
+    .replace('__MAP_SUPPRESS_CAPTION_OVERLAY__', 'false')
     .replace('__MAP_FILM_DATA__', JSON.stringify({
-      durationSec: 18, width: 1920, height: 1080, scenes: [{ code, durationSec: 18 }], captions: [], aac: '', opus: '',
+      durationSec: 18, width: 1920, height: 1080, scenes: [{ code, durationSec: 18 }],
+      captions: [{ fromSec: 0, toSec: 18, text: '测试字幕' }], aac: '', opus: '',
     })).replace('<script type="module">', `${controls}<script type="module">`);
+  expect(film).not.toMatch(/__MAP_[A-Z_]+__/);
   await page.setContent('<iframe title="播放器" sandbox="allow-scripts"></iframe>');
   await page.locator('iframe').evaluate((iframe: HTMLIFrameElement, html) => { iframe.srcdoc = html; }, film);
   const player = page.frameLocator('iframe');
@@ -34,6 +37,7 @@ test('代码视频播放器用空格暂停和继续，焦点在字幕按钮时�
   await page.keyboard.press('Space');
   await expect.poll(paused).toBe(false);
   const captions = player.getByRole('button', { name: '字幕' });
+  await expect(captions).toHaveAttribute('aria-pressed', 'true');
   await captions.focus();
   await page.keyboard.press('Space');
   await expect(captions).toHaveAttribute('aria-pressed', 'false');
@@ -56,7 +60,14 @@ for (const surface of ['网页托管', '原分享链接']) {
     });
     let finishContent!: () => void;
     const contentGate = new Promise<void>(resolve => { finishContent = resolve; });
-    await page.context().route(site.siteUrl, route => route.fulfill({ contentType: 'text/html', body: '<h1>旧播放器</h1>' }));
+    await page.route('**/qa-code-film-cover.webp', route => route.fulfill({
+      contentType: 'image/webp', path: '../prd-admin/public/avatars/nohead.webp',
+    }));
+    let oldPlayerRequests = 0;
+    await page.context().route(site.siteUrl, route => {
+      oldPlayerRequests++;
+      return route.fulfill({ contentType: 'text/html', body: '<h1>旧播放器</h1>' });
+    });
     await page.route('**/api/**', async route => {
       const path = new URL(route.request().url()).pathname;
       let data: unknown = { items: [], folders: [], tags: [], teams: [], total: 0 };
@@ -75,13 +86,28 @@ for (const surface of ['网页托管', '原分享链接']) {
       const hosting = surface === '网页托管';
       await page.goto(hosting ? `/web-pages?openSite=${site.id}` : '/s/wp/qa-retained-video');
       const reader = hosting ? page.getByRole('dialog', { name: site.title, exact: true }) : page;
-      await expect(reader.getByText('正在加载视频播放器…', { exact: true })).toBeVisible();
+      const cover = reader.locator('[data-film-start]');
+      const poster = cover.getByRole('img', { name: site.title + ' 封面', exact: true });
+      await expect(poster).toBeVisible();
+      await expect.poll(() => poster.evaluate(image => (image as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+      const start = cover.getByRole('button', { name: '播放', exact: true });
+      await expect(start).toBeEnabled();
+      const hint = cover.getByRole('status').filter({ hasText: '正在准备影片' });
+      await expect(hint).toHaveCount(0);
+      if (hosting) {
+        await expect(hint).toHaveText('正在准备影片，就绪后自动打开', { timeout: 8_000 });
+      } else {
+        await start.click();
+        await cover.getByRole('button', { name: '取消播放', exact: true }).click();
+        await expect(start).toHaveAttribute('aria-pressed', 'false');
+      }
       const player = reader.locator(`iframe[title="${site.title}"]`);
-      if (hosting) await expect(player).toHaveCount(0);
-      else await expect(player).not.toHaveAttribute('src', site.siteUrl);
+      await expect(player).toHaveCount(0);
       finishContent();
       await expect(player.contentFrame().getByRole('heading', { name: '新版播放器' })).toBeVisible();
       await expect(player).not.toHaveAttribute('src', site.siteUrl);
+      await expect(cover).toHaveCount(0);
+      expect(oldPlayerRequests).toBe(0);
     } finally {
       finishContent();
     }
