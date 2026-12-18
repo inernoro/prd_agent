@@ -89,7 +89,7 @@ public static class EmergencePrompts
         {{sources}}
         """;
 
-    public const string AnswerInBranch = "用户在涌现画布上沿选中的分支继续探索。结合材料和这条分支的上下文，回应用户本轮的输入，结果会接在当前选中的卡片下面。";
+    public const string AnswerInBranch = "涌现帮助用户沿选中的分支推进自己的目标、想法或点子。结合材料和这条分支已有的结果，回应本轮输入，新结果接在当前卡片下面。";
 
     public const int BranchAnswerTextLimit = 1000;
 
@@ -106,27 +106,32 @@ public static class EmergencePrompts
         var history = new List<(string Role, string Content)>();
         var origin = EmergenceTreeRules.Origin(nodes);
         var goal = origin?.Title;
-        if (!string.IsNullOrWhiteSpace(focus) && (origin == null || goal == Clip(focus.Trim(), 60)))
+        if (origin?.GoalRef == null && !string.IsNullOrWhiteSpace(focus) && (origin == null || goal == Clip(focus.Trim(), 60)))
             goal = focus.Trim();
-        if (!string.IsNullOrWhiteSpace(goal)) history.Add(("user", $"{EmergenceDrive.Label(origin?.Drive)}：{goal}"));
+        if (!string.IsNullOrWhiteSpace(goal))
+        {
+            var reference = origin?.GoalRef is { } source && sources.CodeOf(source) is { } code ? $"\n依据：{code}" : "";
+            history.Add(("user", $"{EmergenceDrive.Label(origin?.Drive)}：{goal}{reference}"));
+        }
 
         var branch = EmergenceTreeRules.BranchIds(nodes, selected);
-        // 再长一个方向和放开了想也会保存 Wish，只有方向下的追问才回放整轮答案。
+        // 只有分支上的方向往下长才回放整轮。「继续探索」有生成轮次，但没有用户原话。
         var rounds = nodes.Where(x => x.NodeType == EmergenceNodeType.Capability && x.ParentId != null
-                && x.ParentId != origin?.Id && !string.IsNullOrWhiteSpace(x.RunId) && !string.IsNullOrWhiteSpace(x.Wish))
+                && branch.Contains(x.ParentId) && !string.IsNullOrWhiteSpace(x.RunId))
             .ToLookup(x => (x.RunId, x.ParentId, x.Wish));
         var shown = new HashSet<string>();
         foreach (var node in nodes.Where(x => branch.Contains(x.Id)))
         {
             if (shown.Contains(node.Id)) continue;
             var cards = new StringBuilder();
-            if (!string.IsNullOrWhiteSpace(node.Wish))
+            var round = rounds[(node.RunId, node.ParentId, node.Wish)];
+            if (round.Any() || !string.IsNullOrWhiteSpace(node.Wish))
             {
                 var input = node.NodeType == EmergenceNodeType.Fantasy ? $"放开了想：{node.Wish}"
                     : origin != null && (node.ParentId == origin.Id || node.ParentIds.Contains(origin.Id)) ? $"新增方向：{node.Wish}"
                     : Input(node.Wish, node.WishKind);
                 history.Add(("user", input));
-                foreach (var card in rounds[(node.RunId, node.ParentId, node.Wish)]) Append(card);
+                foreach (var card in round) Append(card);
             }
             if (cards.Length == 0) Append(node);
             history.Add(("assistant", cards.ToString()));
@@ -143,9 +148,9 @@ public static class EmergencePrompts
         return history;
     }
 
-    public static string BranchQuestion(string question, string? kind, IReadOnlyCollection<EmergenceNote> notes)
+    public static string BranchQuestion(EmergenceNode selected, string? question, string? kind, IReadOnlyCollection<EmergenceNote> notes)
     {
-        if (kind == null)
+        if (kind == null && !string.IsNullOrWhiteSpace(question))
         {
             // 旧版会把追问误存为要求。本轮已明确提交了同一句，只在这里按追问使用，不改历史记录。
             var normalized = QuestionText(question);
@@ -153,11 +158,12 @@ public static class EmergencePrompts
                 || !QuestionText(note.Text).Equals(normalized, StringComparison.Ordinal)).ToList();
         }
 
-        return Carried(notes) + "本轮" + Input(question, kind);
+        // 同轮卡片保持原顺序，最后一张不一定是用户点的那张。
+        return Carried(notes) + $"针对卡片：{selected.Title}\n本轮{Input(question, kind)}";
     }
 
-    private static string Input(string text, string? kind) =>
-        $"{(kind == null ? "追问" : EmergenceNoteKind.Label(kind))}：{text}";
+    private static string Input(string? text, string? kind) =>
+        string.IsNullOrWhiteSpace(text) ? "操作：继续探索" : $"{(kind == null ? "追问" : EmergenceNoteKind.Label(kind))}：{text}";
 
     private static string QuestionText(string text) => text.Trim().TrimEnd('?', '？').TrimEnd();
 
