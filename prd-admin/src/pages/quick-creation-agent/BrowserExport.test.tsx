@@ -6,11 +6,11 @@ import { BrowserExport } from './BrowserExport';
 import type { QcRun } from './types';
 
 const api = vi.hoisted(() => ({
-  detect: vi.fn(), render: vi.fn(), read: vi.fn(), status: vi.fn(), queue: vi.fn(), download: vi.fn(),
+  detect: vi.fn(), render: vi.fn(), read: vi.fn(), status: vi.fn(), queue: vi.fn(), download: vi.fn(), file: vi.fn(),
 }));
 vi.mock('@/services/real/quickCreation', () => ({
   readQuickCreationExport: api.read, getCloudFilmExport: api.status,
-  queueCloudFilmExport: api.queue, downloadCloudFilmExport: api.download,
+  queueCloudFilmExport: api.queue, downloadCloudFilmExport: api.download, readCloudFilmFile: api.file,
 }));
 vi.mock('./filmExportRuntime', () => ({
   detectBrowserExport: api.detect, exportFilmInBrowser: api.render,
@@ -103,7 +103,35 @@ it('查不到状态时只允许重新查询，确认已有文件后直接下载'
   expect(find('请服务器导出')).toBeUndefined();
   await click('重新查询');
   await click('下载云端导出的 MP4');
-  expect(api.download.mock.calls).toEqual([[run.id, run.title]]);
+  expect(api.download).toHaveBeenCalledWith(run.id, run.title, expect.any(AbortSignal));
   expect(api.queue).not.toHaveBeenCalled();
   expect(api.read).not.toHaveBeenCalled();
+});
+
+it('下载被浏览器拦住后可手动读取，支持取消和重试，换作品会释放临时文件', async () => {
+  api.status.mockResolvedValue(status('done'));
+  api.download.mockResolvedValue(true);
+  const revoke = vi.fn();
+  vi.stubGlobal('URL', { createObjectURL: () => 'blob:test', revokeObjectURL: revoke });
+  api.file.mockImplementationOnce((_: string, signal: AbortSignal, progress: (percent: number) => void) => {
+    progress(32);
+    return new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason)));
+  }).mockRejectedValueOnce(new Error('interrupted')).mockResolvedValue(new Blob(['film']));
+  await render();
+  await click('下载云端导出的 MP4');
+  expect(api.file).not.toHaveBeenCalled();
+  await click('换一种方式下载');
+  expect(host.querySelector('progress')?.value).toBe(32);
+  expect(find('下载云端导出的 MP4')).toBeUndefined();
+  await click('取消下载');
+  expect(api.file.mock.calls[0][1].aborted).toBe(true);
+  await click('换一种方式下载');
+  expect(host.querySelector('a')).toBeNull();
+  await click('重试下载');
+  const link = host.querySelector('a')!;
+  expect(link.href).toBe('blob:test');
+  expect(link.download).toBe('原片.mp4');
+  expect(api.queue).not.toHaveBeenCalled();
+  await act(async () => { root.render(null); });
+  expect(revoke).toHaveBeenCalledWith('blob:test');
 });

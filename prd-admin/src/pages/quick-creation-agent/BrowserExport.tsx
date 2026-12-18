@@ -4,7 +4,7 @@ import { Download } from 'lucide-react';
 import { Button } from '@/components/design/Button';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import { FilmDeliveryError } from '@/services/real/directFilm';
-import { downloadCloudFilmExport, getCloudFilmExport, queueCloudFilmExport, readQuickCreationExport, readQuickCreationPlayer } from '@/services/real/quickCreation';
+import { downloadCloudFilmExport, getCloudFilmExport, queueCloudFilmExport, readCloudFilmFile, readQuickCreationExport, readQuickCreationPlayer } from '@/services/real/quickCreation';
 import { detectBrowserExport, exportFilmInBrowser, type ExportContainer, type ExportProgress } from './filmExportRuntime';
 import { formatClock } from './format';
 import type { QcRun } from './types';
@@ -37,6 +37,59 @@ export function BrowserFilmPlayer({ run }: { run: QcRun }) {
   );
 }
 
+function SaveCloudFilm({ run }: { run: QcRun }) {
+  const [fetching, setFetching] = useState(false);
+  const [offeredSave, setOfferedSave] = useState(false);
+  const [progress, setProgress] = useState<number>();
+  const [file, setFile] = useState<string>();
+  const [error, setError] = useState<string>();
+  const job = useRef<AbortController | null>(null);
+  useEffect(() => () => {
+    job.current?.abort();
+    if (file) URL.revokeObjectURL(file);
+  }, [file]);
+
+  const download = async (inline: boolean) => {
+    if (job.current) return;
+    const controller = new AbortController();
+    job.current = controller;
+    setError(undefined);
+    setFetching(true);
+    try {
+      if (!inline) {
+        setOfferedSave(await downloadCloudFilmExport(run.id, run.title, controller.signal));
+        return;
+      }
+      setProgress(0);
+      const blob = await readCloudFilmFile(run.id, controller.signal, setProgress);
+      if (!controller.signal.aborted) setFile(URL.createObjectURL(blob));
+    } catch (reason) {
+      if (!controller.signal.aborted) setError(reason instanceof FilmDeliveryError ? reason.message : '下载中断，请检查网络后重试下载。');
+    } finally {
+      job.current = null;
+      setFetching(false);
+      setProgress(undefined);
+    }
+  };
+
+  if (file) return <a className="text-sm text-[color:var(--accent-primary)] underline" href={file} download={`${run.title}.mp4`}>保存 MP4 文件</a>;
+  if (progress != null) return <div className="flex flex-wrap items-center gap-2 text-xs text-token-secondary">
+    <span role="status">正在下载 {progress}%</span>
+    <progress aria-label="影片下载进度" value={progress} max={100} className="w-24" />
+    <Button size="sm" variant="ghost" onClick={() => job.current?.abort()}>取消下载</Button>
+  </div>;
+  return <div className="flex flex-wrap items-center gap-2 text-xs text-token-secondary">
+    <Button size="sm" variant="secondary" disabled={fetching} onClick={() => void download(false)}>
+      {fetching ? '正在获取下载链接' : '下载云端导出的 MP4'}
+    </Button>
+    {error && <span role="alert">{error}</span>}
+    {offeredSave && !fetching && <>
+      {!error && '没有收到文件？'}
+      <Button size="sm" variant="ghost" onClick={() => void download(true)}>{error ? '重试下载' : '换一种方式下载'}</Button>
+    </>}
+  </div>;
+}
+
 function CloudExport({ run, offerRequest }: { run: QcRun; offerRequest: boolean }) {
   const [state, setState] = useState<'none' | 'queued' | 'running' | 'failed' | 'done'>();
   const [reload, setReload] = useState(0);
@@ -66,14 +119,6 @@ function CloudExport({ run, offerRequest }: { run: QcRun; offerRequest: boolean 
     if (response.success) { setState(response.data.status); setAhead(response.data.ahead); setEstimatedMinutes(response.data.estimatedMinutes); setError(response.data.error); }
     else setError(response.error?.message ?? '暂时没有排进去，可以再试');
   };
-  const download = async () => {
-    setBusy(true);
-    try {
-      setError(undefined);
-      await downloadCloudFilmExport(run.id, run.title);
-    } catch { setError('暂时没取回导出文件，可以重试下载'); }
-    finally { setBusy(false); }
-  };
   // 先读已有任务，避免把尚未返回的状态当作可新建的任务。
   if (!state) return error && offerRequest ? <div className="flex flex-wrap items-center gap-2 text-xs" role="status">
     {error}<Button size="sm" variant="secondary" onClick={() => { setError(undefined); setReload(n => n + 1); }}>重新查询</Button>
@@ -82,8 +127,8 @@ function CloudExport({ run, offerRequest }: { run: QcRun; offerRequest: boolean 
   return <div className="space-y-2" data-qc="cloud-export" data-state={state}>
     {active ? <p className="m-0 text-xs text-token-secondary" role="status">
       {state === 'queued' ? `已交给服务器导出，前面还有 ${ahead} 个${estimatedMinutes ? `，预计约 ${estimatedMinutes} 分钟后可以下载` : ''}。` : '服务器正在合成，可以稍后回来下载。'}
-    </p> : <Button size="sm" variant="secondary" disabled={busy} onClick={() => void (state === 'done' ? download() : queue())}>
-      {state === 'done' ? '下载云端导出的 MP4' : state === 'failed' ? '重试服务器导出' : '请服务器导出'}
+    </p> : state === 'done' ? <SaveCloudFilm run={run} /> : <Button size="sm" variant="secondary" disabled={busy} onClick={() => void queue()}>
+      {state === 'failed' ? '重试服务器导出' : '请服务器导出'}
     </Button>}
     {error && <p className="m-0 text-xs" role="alert">{error}</p>}
   </div>;
@@ -150,7 +195,7 @@ export function BrowserExport({ run }: { run: QcRun }) {
   if (container === null) return <div className="qc-card mt-3 space-y-1 p-3" data-qc="export-unsupported">
     <div className="text-sm font-medium">这个浏览器不能在本机合成视频</div>
     <p className="m-0 text-xs text-token-secondary">请用电脑上的 Chrome、Edge 或 Safari 打开这一页，也可以排队请服务器导出。</p>
-    <CloudExport run={run} offerRequest />
+    <CloudExport key={run.narrationRevision} run={run} offerRequest />
   </div>;
   return (
     <section className="mt-4 space-y-2" data-qc="export-card" data-state={download ? 'done' : busy ? 'exporting' : 'ready'}>
@@ -172,7 +217,7 @@ export function BrowserExport({ run }: { run: QcRun }) {
         </div> : <Button size="sm" variant="secondary" data-qc="export-start" disabled={!container} onClick={() => void start()}>
           <Download size={14} />导出 {container === 'webm' ? 'WebM' : 'MP4'} 文件
         </Button>}
-        <CloudExport run={run} offerRequest={Boolean(container) && !busy && !download} />
+        <CloudExport key={run.narrationRevision} run={run} offerRequest={Boolean(container) && !busy && !download} />
       </div>
       {error && <p className="m-0 text-xs text-[color:var(--accent-fg-error)]" role="alert">{error}</p>}
     </section>

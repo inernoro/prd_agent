@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ok, fail } from '@/types/api';
 import { apiDownload, apiRequest } from './apiClient';
 import { filmAddress, readDirectFilm, readHostedFilm, type FilmGrant } from './directFilm';
-import { downloadCloudFilmExport, readQuickCreationExport } from './quickCreation';
+import { downloadCloudFilmExport, readCloudFilmFile, readQuickCreationExport } from './quickCreation';
 
 vi.mock('./apiClient', () => ({ apiDownload: vi.fn(), apiRequest: vi.fn(), resolveApiUrl: vi.fn() }));
 vi.mock('@/lib/useSseStream', () => ({ connectSse: vi.fn() }));
@@ -269,5 +269,53 @@ describe('影片只用短时 COS 地址分发', () => {
     expect(click).toHaveBeenCalledTimes(1);
     expect(apiDownload).not.toHaveBeenCalled();
     expect(apiRequest).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('在页面中直接下载已导出的 MP4', () => {
+  const url = host + 'movie.mp4?q-signature=short';
+  const movie = '0000ftyp' + 'a'.repeat(24);
+  const mp4 = (body: string, length = body.length, status = 200) => new Response(body, {
+    status, headers: { 'Content-Type': 'video/mp4', 'Content-Length': String(length) },
+  });
+
+  it('仅直连指定对象，不带登录态与来源信息，完成后才提供文件', async () => {
+    vi.mocked(apiRequest).mockResolvedValueOnce(ok({ url }));
+    const direct = vi.fn(async (_url: string, _init: RequestInit) => mp4(movie));
+    vi.stubGlobal('fetch', direct);
+    const progress = vi.fn();
+    const file = await readCloudFilmFile('one', new AbortController().signal, progress);
+    expect(file.size).toBe(32);
+    expect(direct.mock.calls[0][1].signal?.aborted).toBe(false);
+    expect(progress).toHaveBeenLastCalledWith(100);
+    expect(direct).toHaveBeenCalledWith(url, expect.objectContaining({
+      credentials: 'omit', redirect: 'error', cache: 'no-store', referrerPolicy: 'no-referrer',
+    }));
+    expect(apiDownload).not.toHaveBeenCalled();
+  });
+
+  it('下载中断、分段内容、伪装文件或过期签名都不保存，也不走应用代理', async () => {
+    const direct = vi.fn().mockResolvedValueOnce(mp4(movie, 40)).mockResolvedValueOnce(mp4(movie, 32, 206))
+      .mockResolvedValueOnce(mp4('a'.repeat(32))).mockResolvedValueOnce(mp4('', 0, 403));
+    vi.stubGlobal('fetch', direct);
+    for (const failure of ['不完整', '不完整', '不完整', '已失效']) {
+      vi.mocked(apiRequest).mockResolvedValueOnce(ok({ url }));
+      await expect(readCloudFilmFile('one', new AbortController().signal, vi.fn())).rejects.toThrow(failure);
+    }
+    expect(apiRequest).toHaveBeenCalledTimes(4);
+    expect(apiDownload).not.toHaveBeenCalled();
+  });
+
+  it('没有权限、错误地址和已经取消的操作均不读取文件', async () => {
+    vi.mocked(apiRequest).mockResolvedValueOnce(fail('DENIED', '拒绝')).mockResolvedValueOnce(ok({ url: 'https://bad.invalid' }));
+    const direct = vi.fn();
+    vi.stubGlobal('fetch', direct);
+    const controller = new AbortController();
+    await expect(readCloudFilmFile('one', controller.signal, vi.fn())).rejects.toThrow('授权');
+    await expect(readCloudFilmFile('one', controller.signal, vi.fn())).rejects.toThrow('地址无效');
+    controller.abort();
+    await expect(readCloudFilmFile('one', controller.signal, vi.fn())).rejects.toThrow();
+    expect(direct).not.toHaveBeenCalled();
+    expect(apiDownload).not.toHaveBeenCalled();
   });
 });
