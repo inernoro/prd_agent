@@ -8,6 +8,7 @@ import { chromium, type Browser, type BrowserContextOptions, type Locator, type 
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { DesignComment, DesignEntry, DesignFeedback, DesignRequirement, DesignRun, DesignScreen, DesignThumbnailStatus, DesignVersion, DesignViewerState, DesignWorkspace } from '../../src/shared/design-workspace';
 import { designHandoffFailureMessages } from '../../src/shared/design-handoff';
+import { PlanDetails } from '../../web/src/pages/engineering-planning/PlanningDecisionViews';
 import type { PlanningBoard } from '../../src/shared/engineering-planning';
 import { compareDesignObservations, designLayoutIssues, measureDesignPage } from '../../src/services/design-acceptance-observations';
 import { measureDesignTextContrast } from '../../src/services/design-text-contrast';
@@ -2673,6 +2674,21 @@ function checkDraftInfoBounds(metrics: Awaited<ReturnType<typeof measureDraftInf
 }
 
 describe('工程规划与设计 V2 前端回归', () => {
+  it('打开原计划可查看调整前的目标与步骤顺序，当前进度保持原样', () => {
+    const plan = { ...board.plans[0], summary: '本轮仅核对新证据', version: 5 };
+    const data: PlanningBoard = { ...board, plans: [plan], events: [
+      { id: 'event-1', type: 'updated', entity: 'plan', entityId: plan.id, projectId, at,
+        actor: { kind: 'human', label: '项目成员', id: 'viewer' }, note: '先看新一轮',
+        previousPlan: { title: '初版计划', summary: '复查所有证据', version: 4, stepOrder: [plan.steps[0].id] } },
+    ] };
+    const html = render(() => createElement(PlanDetails, { plan, board: data, write: true,
+      actionsDisabled: false, onSelect: vi.fn(), onAction: vi.fn() }), '/engineering-planning');
+    expect(html).toContain('本轮仅核对新证据');
+    expect(html).toContain('修订计划');
+    expect(html).toContain('查看调整前的计划 · V4');
+    expect(html).toMatch(/初版计划.*复查所有证据.*核对页面尺寸/s);
+  });
+
   it('A-30 桌面状态筛选标签与工具同排，窄屏组合筛选可读', async () => {
     const markup = design('&status=attention', libraryWorkspace);
     await withLayout(markup, [...draftStyles, 'web/src/pages/design-workspace/design-skills.css'], async page => {
