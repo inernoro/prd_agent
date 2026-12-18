@@ -2999,8 +2999,8 @@ describe('工程规划与设计 V2 前端回归', () => {
     expect(visibleText(design('', empty))).toContain('此项目还没有稿件');
     await withLayout(design('', withoutPending), draftStyles, async page => {
       const first = page.locator('.dw-library > section').first();
-      expect.soft(await first.getByRole('heading').innerText(), '有稿、没有待办时首页仍从待办空态开始').toMatch(/^等你处理(?:\s|$)/);
-      expect.soft(await first.innerText()).toMatch(/(?:没有|暂无)[^。\n]*(?:处理|待办|事项)|全部处理完/);
+      expect(await page.getByTestId('section-attention').count()).toBe(0);
+      expect(await first.getByRole('heading').innerText()).toBe('最近更新');
       const recentTitle = page.getByRole('heading', { name: '最近更新', exact: true });
       const folderTitle = page.getByRole('heading', { name: /^文件夹/ });
       const recent = recentTitle.locator('xpath=ancestor::section[1]');
@@ -3012,11 +3012,13 @@ describe('工程规划与设计 V2 前端回归', () => {
       ]);
       const folderLabels = await folders.getByRole('button').allTextContents();
       expect.soft(folderLabels).toHaveLength(3);
+      expect(await folders.locator('button[data-tone] > .dw-folder-art:not([data-count="0"])').count()).toBe(3);
+      expect(await recent.locator('[data-surface-card^="design:"]').count()).toBe(4);
       for (const group of [libraryFolder, otherFolder, '归档资料']) {
         expect.soft(folderLabels.filter(label => label.includes(group)), `${group} 文件夹卡片`).toHaveLength(1);
       }
-      const rects = await Promise.all([frameworks, first, recent, folders].map(area => area.boundingBox({ timeout: 900 }).catch(() => null)));
-      expect.soft(rects.every(Boolean), '范围入口、待办、最近更新和文件夹均可见').toBe(true);
+      const rects = await Promise.all([frameworks, recent, folders].map(area => area.boundingBox({ timeout: 900 }).catch(() => null)));
+      expect.soft(rects.every(Boolean), '范围入口、最近更新和文件夹均可见').toBe(true);
       if (rects.every(box => box !== null)) {
         for (let i = 1; i < rects.length; i++) expect.soft(rects[i - 1].y).toBeLessThan(rects[i].y);
       }
@@ -3105,13 +3107,43 @@ describe('工程规划与设计 V2 前端回归', () => {
     });
   }, 20_000);
 
-  it('未指派的需求只在团队入口展示，管理员也无需认领', () => {
-    const html = design('', { ...requirementWorkspace, permissions: { ...workspace.permissions, human: true, steward: true } });
-    const pending = html.match(/<section\b[^>]*aria-label="等你处理"[^>]*>([\s\S]*?)<\/section>/)?.[1] ?? '';
-    expect(text(pending)).not.toContain(awaitingBrief.title);
-    const group = html.match(/<details\b[^>]*data-testid="team-briefs"[^>]*>([\s\S]*?)<\/details>/)?.[1] ?? '';
-    expect(text(group)).toContain(awaitingBrief.title);
-    expect(text(group)).not.toContain(publishedBrief.title);
+  it('未指派的需求可从状态筛选和原文件夹找到，首页不另占一行，认领后从待认领中移除', async () => {
+    const input = { ...requirementWorkspace, permissions: { ...workspace.permissions, human: true, steward: true } };
+    const home = design('', input);
+    expect(home).not.toContain('data-testid="team-briefs"');
+    expect(home).not.toContain(awaitingBrief.title);
+    expect(text(design('&status=attention', input))).not.toContain(awaitingBrief.title);
+    expect(text(design('&group=' + encodeURIComponent(libraryFolder), input))).toContain(awaitingBrief.title);
+    const assigned = { ...input, requirements: [{ ...awaitingBrief, assignee: author }] };
+    expect(text(design('&status=unassigned', assigned))).not.toContain(awaitingBrief.title);
+    await withDesignBrowser(() => input, async page => {
+      await page.goto(browserDesignUrl());
+      const status = page.getByRole('combobox', { name: '状态', exact: true });
+      const queue = page.getByRole('link', { name: awaitingBrief.title, exact: true });
+      expect(await status.locator('option[value=unassigned]').innerText()).toContain('待认领需求 1');
+      await status.selectOption('unassigned');
+      await page.waitForURL(url => url.searchParams.get('status') === 'unassigned');
+      await queue.waitFor();
+      expect(await queue.count()).toBe(1);
+      expect(await page.getByText(publishedBrief.title, { exact: true }).count()).toBe(0);
+      expect(await page.locator('.dw-library .dw-placeholder').count()).toBe(0);
+      expect(await page.locator('.dw-library').evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+      await queue.click();
+      await page.getByRole('heading', { name: awaitingBrief.title }).waitFor();
+    }, { viewport: { width: 375, height: 812 } });
+  }, 20_000);
+
+  it('个人筛选与首页各只显示一次本人任务，主动查空队列才出现提示', () => {
+    const one = { ...workspace, designs: [], requirements: [{ ...awaitingBrief, assignee: author }] };
+    const none = { ...one, requirements: [] };
+    expect(design('', none)).not.toContain('没有等你处理');
+    expect(text(design('&status=attention', none))).toContain('没有等你处理');
+    for (const url of ['', '&status=attention']) {
+      const html = design(url, one);
+      expect(text(html).split(awaitingBrief.title)).toHaveLength(2);
+      expect(text(html)).not.toMatch(/此项目还没有稿件|没有匹配/);
+    }
+    expect(text(design('&status=attention&q=unrelated', one))).not.toContain(awaitingBrief.title);
   });
   it('A-33 无稿需求提供回原文件夹和开始出稿，撤回从页尾经二次确认', async () => {
     let input = requirementWorkspace;
