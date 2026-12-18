@@ -3,7 +3,9 @@
 
 from __future__ import annotations
 
+import json
 import pathlib
+from types import SimpleNamespace
 import subprocess
 import sys
 import tempfile
@@ -49,6 +51,24 @@ class WalkthroughTests(unittest.TestCase):
                 archive_report.check_walkthrough_verdict(verdict, track)
         archive_report.check_walkthrough_verdict("fail", track)
         archive_report.check_walkthrough_verdict("pass", [{"status": "fail"}])
+
+    def test_burned_in_captions_keep_accessible_text_without_duplicate_overlay(self):
+        with tempfile.TemporaryDirectory() as folder:
+            video = pathlib.Path(folder) / "walkthrough.mp4"
+            for burned in (True, False):
+                meta = {"subtitles": [{"startSec": 0, "endSec": 6, "text": "核对输入区"}]}
+                if burned:
+                    meta["burnedIn"] = True
+                video.with_suffix(".meta.json").write_text(json.dumps(meta))
+                track = archive_report.resolve_visual_subtitles(SimpleNamespace(video=video), video)
+                report = archive_report.build_interactive_html(
+                    "播放器", "pass", "## 步骤\n\n核对画面", [],
+                    video_src="data:video/mp4;base64,AAAA", video_subtitles=track)
+                self.assertEqual(burned, "data-vw-subtitle-dock data-burned-in" in report)
+                self.assertEqual(not burned, "data-vw-video-only data-vw-cc" in report)
+                self.assertIn('aria-live="polite"', report)
+                self.assertIn('data-vw-pin-text>核对输入区', report)
+                self.assertIn('kind="captions"', report)
 
     def test_no_device_ping_pong_session_replay_or_rewind(self):
         a, b = self.run_data(), self.run_data("b", "mobile")
