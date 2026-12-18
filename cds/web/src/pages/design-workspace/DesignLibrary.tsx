@@ -748,7 +748,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
           {home && teamBriefs.length > 0 && <details className="dw-muted" data-testid="team-briefs">
             <summary>设计方待认领 · {teamBriefs.length}</summary>
             <ul>{teamBriefs.map(brief => <li key={brief.designKey}><Link
-              to={'/design?' + new URLSearchParams({ project: projectId, brief: brief.designKey })}>{brief.title}</Link></li>)}</ul>
+              to={'/design?' + new URLSearchParams({ project: projectId, brief: brief.designKey })}>{isNewDesignRequirement(brief, viewer) && <small>新需求 </small>}{brief.title}</Link></li>)}</ul>
           </details>}
           {home && mixedRecent.length > 0 && <section aria-label="最近更新" data-testid="section-recent">
             <h2>最近更新</h2>

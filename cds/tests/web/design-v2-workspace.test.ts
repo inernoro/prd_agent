@@ -2490,7 +2490,7 @@ const libraryWorkspace: DesignWorkspace = {
 };
 const awaitingBrief: DesignRequirement = {
   designKey: 'settings/start-workspace', planId: 'PLN-fixture-brief', planVersion: 3, proposalId: 'PRO-fixture-brief',
-  title: '待出稿的示例需求', requirements: '核对首次进入设置的空状态。', sharedAt: at, owner: author, assignee: author,
+  title: '待出稿的示例需求', requirements: '核对首次进入设置的空状态。', sharedAt: at, owner: author,
 };
 const publishedBrief: DesignRequirement = { ...awaitingBrief, designKey: 'settings/already-published', title: '已经出稿的示例需求' };
 const viewerBeforeChanges: DesignViewerState = { firstVisitAt: '2026-11-16T00:00:00.000Z', designs: {}, briefs: {} };
@@ -2968,7 +2968,7 @@ describe('工程规划与设计 V2 前端回归', () => {
     const failedTitle = '实施基线验收未通过的合成稿';
     const failedDraft: DesignEntry = { ...layoutDraft, id: 'DSN-fixture-failed-baseline', pullRequest: 41,
       versions: layoutDraft.versions.map(version => ({ ...version, title: failedTitle })) };
-    const input = { ...requirementWorkspace, designs: [
+    const input = { ...requirementWorkspace, requirements: [{ ...awaitingBrief, assignee: author }, publishedBrief], designs: [
       ...requirementWorkspace.designs.map((draft, index) => ({ ...draft, reviewRequested: index === 0 })), failedDraft,
     ] };
     await withDesignBrowser(() => input, async (page, _commands, views) => {
@@ -3029,6 +3029,14 @@ describe('工程规划与设计 V2 前端回归', () => {
     });
   }, 20_000);
 
+  it('未指派的需求只在团队入口展示，管理员也无需认领', () => {
+    const html = design('', { ...requirementWorkspace, permissions: { ...workspace.permissions, human: true, steward: true } });
+    const pending = html.match(/<section\b[^>]*aria-label="等你处理"[^>]*>([\s\S]*?)<\/section>/)?.[1] ?? '';
+    expect(text(pending)).not.toContain(awaitingBrief.title);
+    const group = html.match(/<details\b[^>]*data-testid="team-briefs"[^>]*>([\s\S]*?)<\/details>/)?.[1] ?? '';
+    expect(text(group)).toContain(awaitingBrief.title);
+    expect(text(group)).not.toContain(publishedBrief.title);
+  });
   it('A-33 无稿需求提供回原文件夹和开始出稿，撤回从页尾经二次确认', async () => {
     let input = requirementWorkspace;
     await withDesignBrowser(() => input, async (page, commands) => {
