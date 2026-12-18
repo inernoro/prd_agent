@@ -172,7 +172,7 @@ export default function AskPanel({
           </div>
         )}
         {!editing && <ReaderCheckTool />}
-        {!editing && <AskExportMenu title={title} messages={messages} busy={isBusy} />}
+        {!editing && messages.length > 0 && <AskExportMenu title={title} messages={messages} busy={isBusy} />}
         {!embedded && (
           <button
             onClick={onClose}

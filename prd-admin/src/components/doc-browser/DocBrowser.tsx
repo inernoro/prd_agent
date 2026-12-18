@@ -399,6 +399,8 @@ export type DocBrowserProps = {
    */
   enableSelectionAi?: boolean;
   onCreateFolder?: (name: string, parentId?: string) => Promise<void>;
+  /** 阅读侧栏占用右下角时，避免独立挂载的新增按钮拦截输入操作。 */
+  hideCreateFab?: boolean;
   onCreateDocument?: () => void;
   onCreateWriting?: () => void;
   onUploadFile?: () => void;
@@ -1344,6 +1346,7 @@ export function DocBrowser({
   enableSelectionAi,
   loadContent,
   onCreateFolder,
+  hideCreateFab = false,
   onCreateDocument,
   onCreateWriting,
   onUploadFile,
@@ -2862,10 +2865,10 @@ export function DocBrowser({
 
   // 直接用阅读器当前选中的条目。与目录右键共用正文判定，分享阅读器不传 onReprocess。
   const askAction = !editMode && onReprocess && selectedEntryData && canReprocess(selectedEntryData) ? (
-    <Button variant="primary" size="xs" className="shrink-0 whitespace-nowrap gap-1.5 min-h-[34px] max-md:h-11 max-md:px-2"
-      title="向当前文档提问，可引用技能" aria-haspopup="dialog"
+    <Button variant="primary" size="xs" className="shrink-0 whitespace-nowrap gap-1.5 min-h-[34px] max-md:h-11 max-md:w-11 max-md:px-0"
+      title="问问 AI，可引用技能向当前文档提问"
       onClick={() => onReprocess(selectedEntryData.id)}>
-      <MessageCircleQuestion size={15} aria-hidden /> 问问 AI
+      <MessageCircleQuestion className="max-md:hidden" size={16} aria-hidden /> 提问
     </Button>
   ) : null;
 
@@ -4242,6 +4245,7 @@ export function DocBrowser({
       {/* 库内唯一「新增」入口：右下角竖排 FAB 菜单（有任一写回调才渲染；只读调用方自动无 FAB）。
           偶尔才用的收在「更多」后面。 */}
       {(onCreateDocument || onUploadAudio || onUploadFile || onOpenVideoParser || onCreateFolder || onImportFromHosting)
+        && !hideCreateFab
         && !(isMobile && editMode) /* 手机上正在写字，悬浮按钮会压在正文上 */
         && !(isMobile && selectedEntryData
           && (selectedEntryData.contentType ?? '').toLowerCase().startsWith('audio/')

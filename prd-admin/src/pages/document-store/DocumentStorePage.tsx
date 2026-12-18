@@ -2706,6 +2706,7 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
           enableSelectionAi={canWriteEntries && hasWritingPermission}
           loadContent={loadContent}
           onCreateFolder={handleCreateFolder}
+          hideCreateFab={!!reprocessTarget}
           onCreateDocument={handleCreateDocument}
           onCreateWriting={() => navigate(`/document-store/${storeId}/write`)}
           onUploadFile={() => fileInputRef.current?.click()}

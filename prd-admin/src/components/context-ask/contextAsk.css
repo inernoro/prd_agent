@@ -38,6 +38,7 @@
 .context-ask-row textarea::placeholder, .context-skills input::placeholder { color:var(--text-muted); opacity:1; }
 @media (max-width:767px) {
   .context-ask-tools button,.context-skill-results button { min-height:44px; }
+  .reader-ask-paper button[aria-haspopup="menu"] { min-width:44px; min-height:44px; }
   /* 图标底保持 36，触控范围在输入框内扩展至 44。 */
   .context-ask-row button::before { content:""; position:absolute; inset:-4px; }
   .context-ask-row textarea,.context-skills input { font-size:16px; } .context-ask-input { padding-inline:10px; } }
