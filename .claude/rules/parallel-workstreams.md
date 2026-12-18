@@ -16,3 +16,7 @@ paths:
 - 并行写入分别使用独立 Git worktree 与分支。按 `scope-check` 和 `cross-project-isolation.md` 声明各自负责文件和共享文件，协调共享写入，不能隔离时避免并发写同一工作区。
 - 按 `living-status-board.md` 一轨一行记录依赖、阻塞、下一步与证据。遵守 `blocked-state-circuit-breaker.md`，切换到可独立验证的工作。
 - 每条轨道独立验收，有 UI 时按 `real-visual-acceptance.md` 取证。合流前用 `/resolve` 预合并并做全量回归，遵守根规则 §5 的测试过滤、费用和合并权限。
+
+## 历史背景
+
+网关拆分期间，观测前端曾排在灰度开关之后，CDS 子域路由也跟着等待影子比对。复核依赖发现，这两组工作都可以独立验证。将它们分开推进，能把等待留给真正依赖对方结果的联调。

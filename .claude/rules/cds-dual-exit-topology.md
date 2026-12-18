@@ -67,3 +67,7 @@ paths:
 - `living-status-board.md`：拓扑说明挂进看板。
 - `content-fills-canvas.md` / `full-height-layout.md`：观测前端（llmgw-web）等 UI 出口本身也要满足内容填满 / 撑满高度。
 - 当前部署拓扑和波 2.5 命名子域实施证据可按以下资料核对。 [部署拓扑](../../doc/design.platform.llm-gateway.physical-isolation.md) · [历史证据](https://github.com/inernoro/prd_agent/blob/853023509128fb785541408fd88591db860ce9bf/doc/debt.platform.llm-gateway.isolation.md)
+
+## 历史背景
+
+网关拆分后，主应用和网关在同一预览分支运行，共用 MongoDB 和 Redis。面板只列容器名，用户反复询问网关入口及两个出口的 HTTPS 状态。把每个公开地址与服务职责、共享依赖对应起来，才能看清新的部署边界。
