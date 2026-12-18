@@ -1387,3 +1387,121 @@ describe('image cache orchestration and durable status', () => {
     const result=resumedReclaimExecution(restarted.resourceRetirementJournal('owned-host','images'));expect(result.id).toBe('c'.repeat(32));expect(result.status).toBe('interrupted');
   });
 });
+
+it('rotates beyond two blocked recoveries without skipping the rest of the known image window', async () => {
+  const f = fixture();
+  f.born();
+  const catalog = path.join(f.root, 'catalog', 'images.json');
+  const state = JSON.parse(fs.readFileSync(catalog, 'utf8'));
+  const original = state.images[id];
+  const ids = ['1','2','3','4'].map(n => 'sha256:' + n.repeat(64));
+  state.images = {};
+  f.values.images = ids.map((identity, i) => {
+    const aliases = ['registry.example/test:old-' + i];
+    const digests = ['registry.example/test@' + identity];
+    state.images[identity] = { ...original, id: identity, aliases, digests };
+    return { ...f.image(aliases), Id: identity, RepoDigests: digests };
+  });
+  fs.writeFileSync(catalog, JSON.stringify(state));
+  f.save();
+  const socket = path.join(f.root, 'engine.sock');
+  const server = spawn('python3', ['-c', `
+import socketserver,http.server,json
+class Handler(http.server.BaseHTTPRequestHandler):
+ def log_message(self,*args):pass
+ def do_GET(self):
+  value={'/info':{'ID':'owned-daemon','DockerRootDir':${JSON.stringify(f.root)}},'/containers/json?all=1':[]}[self.path]
+  content=json.dumps(value).encode()
+  self.send_response(200);self.send_header('Content-Length',str(len(content)));self.end_headers();self.wfile.write(content)
+with socketserver.UnixStreamServer(${JSON.stringify(socket)},Handler) as server:
+ print('ready',flush=True);server.serve_forever()
+`], { stdio: ['ignore','pipe','ignore'] });
+  const exited = once(server, 'exit');
+  try {
+    await once(server.stdout!, 'data');
+    const request = (params = {}) => f.request({ diskReserveBytes: 1, knownBatch: true, ...params }, 'unix://' + socket);
+    const first = request();
+    expect(first.nextBatch.map((i: any) => i.identity)).toEqual(ids.slice(0, 2));
+    const failed = request({ action: 'reconcile', targetIdentities: [], attemptedIdentities: ids.slice(0, 2), scanCursor: first.scanCursor });
+    expect(failed.removed).toEqual([]);
+    const next = request();
+    expect(next.nextBatch.map((i: any) => i.identity)).toEqual(ids.slice(2));
+    expect(next.batchCoverage).toMatchObject({ catalog: 4, attempted: 4, inspected: 4, unresolved: 0 });
+    const target = ids[2];
+    const proof = { ['registry.example/test@' + target]: { manifest: { config: { digest: target } }, verifiedAt: Date.now() } };
+    const result = request({ action:'reconcile', scanCursor:next.scanCursor, targetIdentities:[target], registryProofs:proof });
+    expect(result.removed).toEqual([target]);
+    expect(Object.keys(JSON.parse(fs.readFileSync(catalog,'utf8')).images).sort()).toEqual([ids[0],ids[1],ids[3]]);
+  } finally { server.kill(); await exited; }
+}, 20_000);
+
+it('retains the partial inventory evidence, retries the narrow path and eventually rechecks the full inventory', async () => {
+  const service = new ImageCacheGovernance({
+    shell: {} as IShellExecutor, catalog: '/unused', instanceId: 'owner',
+    budgetBytes: 1024, diskReserveBytes: 512, protectedReferences: () => [digest],
+  });
+  const spy = vi.spyOn(Date, 'now').mockReturnValue(100_000);
+  let large = 0, narrow = 0, writes = 0;
+  const coverage = { catalog: 11, attempted: 4, inspected: 3, unresolved: 1, unoffered: 0 };
+  vi.spyOn(service, 'request').mockImplementation(async (op, input) => {
+    const payload = typeof input === 'function' ? input(10_000) : input;
+    if (op === 'publish') return { published: true };
+    if (op === 'reconcile') {
+      writes++;
+      expect(payload?.references).toEqual([digest]);
+      return { knownBatch:payload?.knownBatch, held:[], removed:[], failed:[], pending:[], counts:{} };
+    }
+    expect(op).toBe('preview');
+    if (payload?.knownBatch) {
+      narrow++;
+      return { scanStatus:'partial', knownBatch:true, scanCursor:id, batchCoverage:coverage, nextBatch:[],
+        held:[{ identity:id, reason:'running-or-stopped-container-reference' }] };
+    }
+    large++;
+    return large > 1 ? { scanStatus:'complete', nextBatch:[] } : { catalogError:'docker-query-timeout' };
+  });
+  try {
+    expect(await service.inspect(false)).toMatchObject({
+      inventoryError:'docker-query-timeout', scanCursor:id, batchCoverage:coverage, knownBatch:true,
+      batchHeld:{ 'running-or-stopped-container-reference':1 },
+    });
+    // Older ImageCachePanel builds disable manual reconciliation by catalogError.
+    expect(await service.inspect()).toMatchObject({
+      scanStatus:'partial', knownBatch:true, canExecute:false,
+      inventoryError:'docker-query-timeout', catalogError:'docker-query-timeout', batchCoverage:coverage,
+    });
+    expect([large,narrow,writes]).toEqual([1,2,1]);
+    expect(await service.inspect(false)).toMatchObject({ knownBatch:true });
+    expect([large,narrow,writes]).toEqual([1,3,2]);
+    spy.mockReturnValue(500_000);
+    expect(await service.inspect()).toMatchObject({ scanStatus:'complete' });
+    expect([large,narrow,writes]).toEqual([2,3,2]);
+  } finally { spy.mockRestore(); }
+});
+
+it('does not mask a catalog failure or alter a non-dynamic preview', async () => {
+  for (const [diskReserveBytes,reason] of [[0,'docker-query-timeout'],[512,'catalog-busy']] as const) {
+    const service = new ImageCacheGovernance({ shell:{} as IShellExecutor, catalog:'/unused',
+      instanceId:'owner', budgetBytes:1024, diskReserveBytes, protectedReferences:() => [] });
+    const request = vi.spyOn(service,'request').mockResolvedValue({ catalogError:reason });
+    expect(await service.inspect()).toEqual({ catalogError:reason });
+    expect(request).toHaveBeenCalledTimes(1);
+  }
+});
+
+it('keeps the final inventory failure separate from the earlier Docker timeout', async () => {
+  const service = new ImageCacheGovernance({
+    shell: {} as IShellExecutor, catalog: '/unused', instanceId: 'owner',
+    budgetBytes: 1024, diskReserveBytes: 512, protectedReferences: () => [],
+  });
+  vi.spyOn(service, 'request').mockImplementation(async (op, input) => {
+    const payload = typeof input === 'function' ? input(10_000) : input;
+    if (op === 'publish') return { published: true };
+    if (op === 'reconcile') return { catalogError: 'catalog-busy', scanStatus: 'partial' };
+    return payload?.knownBatch ? { knownBatch: true, nextBatch: [], scanCursor: id }
+      : { catalogError: 'docker-query-timeout' };
+  });
+  expect(await service.inspect(false)).toMatchObject({
+    inventoryError: 'docker-query-timeout', catalogError: 'catalog-busy', scanStatus: 'partial',
+  });
+});

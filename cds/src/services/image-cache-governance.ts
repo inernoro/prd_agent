@@ -243,15 +243,49 @@ export class ImageCacheGovernance {
     this.options.audit?.record({ category: 'system', severity, source: 'image-cache-retention',
       action: `image.cache.pull.${kind}.${severity === 'info' ? 'recovered' : 'alert'}`, message, details });
   }
+  // Back off only the expensive full Docker list. Each fallback reads
+  // current IDs, containers, references and receipts afresh. Registry proofs
+  // and the mandatory final check under the catalog lock are never cached.
+  private inventoryTimeout?: { at: number; reason: string };
+
+  private async previewInventory() {
+    const references = this.options.protectedReferences();
+    const previous = this.inventoryTimeout;
+    const age = previous ? Date.now() - previous.at : -1;
+    let reason: string;
+    if (previous && age >= 0 && age < 3 * 60_000) {
+      reason = previous.reason;
+    } else {
+      const full = await this.request('preview', { references });
+      if (!this.options.diskReserveBytes ||
+          !['docker-query-timeout', 'inspection-budget-exceeded'].includes(full.catalogError)) {
+        this.inventoryTimeout = undefined;
+        return full;
+      }
+      reason = full.catalogError;
+      this.inventoryTimeout = { at: Date.now(), reason };
+    }
+    const partial = await this.request('preview', { references: this.options.protectedReferences(), knownBatch: true });
+    return { ...partial, inventoryError: reason, canExecute: false };
+  }
+
   async inspect(dryRun = true, alreadyLocked = false, executionId?: string) {
     if (!dryRun && !this.options.budgetBytes) throw new Error('宿主总量策略尚未启用。');
     const run = async () => {
-      if (dryRun) return this.request('preview', { references: this.options.protectedReferences() });
+      if (dryRun) {
+        const preview = await this.previewInventory();
+        // Older dashboards gate manual reconciliation on catalogError alone.
+        return preview.inventoryError
+          ? { ...preview, catalogError: preview.catalogError ?? preview.inventoryError, canExecute: false }
+          : preview;
+      }
       await this.publish();
-      const references = this.options.protectedReferences();
-      let preview = await this.request('preview', { references });
-      if (preview.catalogError && this.options.diskReserveBytes) {
-        preview = await this.request('preview', { references, knownBatch: true });
+      let preview = await this.previewInventory();
+      if (preview.catalogError && !preview.inventoryError && this.options.diskReserveBytes) {
+        const inventoryError = preview.catalogError;
+        preview = { ...await this.request('preview', {
+          references: this.options.protectedReferences(), knownBatch: true,
+        }), inventoryError };
       }
       if (preview.catalogError) return preview;
       const batch: any[] = preview.nextBatch || [];
@@ -266,6 +300,19 @@ export class ImageCacheGovernance {
       const report = await this.request('reconcile', () => ({ maxRemovals:2, targetIdentities:batch.filter(item=>!failed.some(f=>f.identity===item.identity)).map(item=>item.identity), attemptedIdentities:batch.map(item=>item.identity), registryProofs:proofs,
         ...(preview.knownBatch ? { knownBatch: true, scanCursor: preview.scanCursor } : {}),
         registryAuditId:audit.operationId, references:this.options.protectedReferences(),...(executionId?{executionId}:{}) }));
+      if (preview.knownBatch) {
+        // Reconcile sees only the offered IDs. Preserve inspection progress
+        // separately so an empty deletion batch cannot look like an empty host.
+        report.inventoryError = preview.inventoryError;
+        report.batchCoverage = preview.batchCoverage;
+        report.scanCursor = preview.scanCursor;
+        const held: Record<string, number> = Object.create(null);
+        for (const row of preview.held || []) held[row.reason] = (held[row.reason] ?? 0) + 1;
+        report.batchHeld = held;
+      }
+      // A second inventory can fail after preview (for instance during
+      // container churn). Return its reason instead of dereferencing absent lists.
+      if (report.catalogError) return report;
       const retainedFailures=failed.filter(f=>!report.held.some((row:any)=>row.identity===f.identity));
       report.pending=report.pending.filter((id:string)=>!retainedFailures.some(f=>f.identity===id));report.counts.pending=report.pending.length;
       report.failed.push(...retainedFailures);report.counts.failed=report.failed.length;if(retainedFailures.length)report.scanStatus='partial';report.registryAuditId=audit.operationId;return report;
