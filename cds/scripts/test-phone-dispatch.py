@@ -19,6 +19,13 @@ class DispatchTests(unittest.TestCase):
         self.guard = m.PhoneDispatch(self.state, lambda: self.snapshots.append(json.loads(json.dumps(self.state))), lambda c, msg: self.calls.append(msg) or True)
     def submit(self, identifier, now=0, level='active'):
         return self.guard.submit(self.channel, {'title': identifier, 'body': 'test', 'level': level, 'url': 'https://status.example/#feed=public'}, identifier, now)
+    def test_important_message_keeps_original_title_icon_environment_and_link(self):
+        for i in range(99): self.submit(str(i))
+        lead = {'title': '文生图连续 3 次未完成', 'body': '测试 MAP', 'url': 'https://status.example/?incident=lead',
+                'icon': 'https://status.example/failed.png', 'level': 'active', 'contentFirst': True}
+        self.guard.submit(self.channel, lead, 'important', 0, urgent_key='independent')
+        self.guard.flush(0)
+        self.assertEqual(self.calls, [{**lead, 'body': '测试 MAP · 另有99条'}])
     def test_hundred_distinct_incidents_one_summary_all_receipts(self):
         for i in range(100): self.submit(str(i))
         self.guard.flush(29); self.assertEqual(self.calls, [])

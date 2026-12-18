@@ -154,17 +154,21 @@ def notify(config, state, transition, now, dispatcher=None):
     function = '入口' if event.get('reason') == 'unreachable' else '监控读取'
     title = CATALOG['environments'][environment] + ' ' + CATALOG['systems']['cds']
     body = CATALOG['templates'][template_id]['text'].replace('{function}', function).replace('{subject}', CATALOG['systems']['cds'])
-    payload = {'device_key': bark['key'], 'title': title, 'body': body,
+    payload = {'device_key': bark['key'], 'title': body, 'body': title,
                'notificationOrigin': {'environment': environment, 'system': 'cds'},
                'url': incident_url(config, event.get('id', '')),
                'group': title, 'level': 'passive' if transition == 'recovered' else 'active'}
     icon = identity.get('observer', {}).get('iconUrl') or bark.get('iconUrl')
+    console = urllib.parse.urlsplit(config.get('publicConsoleUrl') or '')
+    if console.scheme == 'https' and console.hostname and not console.username and not console.password:
+        icon = 'https://' + console.netloc + ('/assets/monitor-recovered.png' if transition == 'recovered' else '/assets/monitor-failed.png')
     if icon:
         parsed = urllib.parse.urlsplit(icon)
         if parsed.scheme == 'https' and not parsed.username and not parsed.password and not parsed.query and not parsed.fragment:
             payload['icon'] = icon
     if dispatcher is not None:
         message = {k: v for k, v in payload.items() if k != 'device_key'}
+        message['contentFirst'] = True
         urgent_key = ('platform:' + identity.get('subject', {}).get('id', 'primary') + ':' + event.get('reason', 'unknown')) if transition != 'recovered' else None
         accepted = dispatcher.submit({'bark': bark}, message, 'platform:' + event['id'] + ':' + transition, now, urgent_key=urgent_key)
         if accepted is None:

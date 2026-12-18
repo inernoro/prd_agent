@@ -45,6 +45,8 @@ export function explainTarget(target: UptimeTargetSummary): { meaning: string; i
     impact: '没有数据不等于业务故障，也不能解除历史故障。',
     action: '查看同项目的“自检数据获取”事件，先恢复采集，再复核本项指标。',
   };
+  const guidance = target.healthCheck?.guidance;
+  if (guidance) return { meaning: guidance.target, impact: guidance.impact, action: guidance.action };
   switch (target.healthCheck?.componentId) {
     case 'webhook.dispatch-unresolved':
       return {
@@ -87,4 +89,37 @@ export function catalogProjects(targets: readonly UptimeTargetSummary[]): Map<st
     projects.set(target.projectId, target.projectName || projects.get(target.projectId) || target.projectId || '未归属项目');
   }
   return projects;
+}
+
+/** 结论依据最近一笔证据，历史窗口与事件处理时长分开表达。 */
+export function targetStory(target: UptimeTargetSummary, now: number) {
+  const state = homeState(target, now);
+  const sample = target.lastSample;
+  const guidance = target.healthCheck?.guidance;
+  const name = guidance?.target || target.name;
+  const window = guidance?.windowSeconds;
+  const unavailable = (title: string, evidence: string) => ({ title, evidence, state, incomplete: true });
+  if (state === 'paused') return unavailable(name + '已暂停检查', target.pausedReason || '暂停期间没有新结果');
+  if (!sample) return unavailable(name + '还没有检查记录', '等待第一次检查');
+  const retained = state === 'down' ? '上次问题尚未关闭。' : '';
+  if (sample.noData) return unavailable(name + '本次未取得读数', retained + '请先核对采集接口。');
+  if (assessFreshness(target, now) !== 'fresh') {
+    return unavailable(name + '没有按时更新', retained + '请核对检查器运行记录。');
+  }
+  if (state === 'unknown') return unavailable(name + '还缺有效样本', retained + '等待新的业务结果。');
+  const reading = sample.measurement;
+  const actual = reading?.actual;
+  if (window && (actual == null || typeof actual === 'boolean' || actual === '')) {
+    return unavailable(name + '本次没有统计值', retained + '请检查采集接口是否返回了这项指标。');
+  }
+  const period = window && (window % 3600 === 0 ? window / 3600 + ' 小时' : window % 60 === 0 ? window / 60 + ' 分钟' : window + ' 秒');
+  const comparison = guidance?.readingLabel && actual != null ? `${guidance.readingLabel} ${actual}` : reading && actual != null
+    ? `读数 ${actual}，要求 ${({ eq: '=', ne: '≠', lt: '<', lte: '≤', gt: '>', gte: '≥' })[reading.op]} ${reading.expected}`
+    : sample.code ? `HTTP ${sample.code}` : '';
+  const evidence = period ? `检查前 ${period} · ${comparison}。当前情况还需要实时检查。` : comparison;
+  const title = !sample.up && guidance ? guidance.issue
+    : sample.up && state === 'down' ? name + '最新检查通过，等待确认恢复'
+    : !sample.up ? name + '最近一次检查未通过'
+    : period ? name + '最近一次统计达标' : name;
+  return { title, evidence, state, incomplete: false };
 }

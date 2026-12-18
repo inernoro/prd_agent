@@ -177,3 +177,48 @@ CDS 暴露 `GET /api/self-check`，每条 check 自带 `cds:monitor`；启动时
 - `cds/src/services/self-check-auth.ts` —— 自检端点的令牌门：只发给自己、只认回环
 - `cds/tests/services/self-check.test.ts` —— CDS 自检文档喂真解析器的一致性守卫
 - `scripts/tests/test_monitor_discovery_contract.py` —— 跨语言契约自检
+
+## 独立测试采集器的可选字段
+
+业务可以在单项声明里添加 `guidance`，提供检查目标 `target`、发生过的问题 `issue`、用户影响 `impact` 与操作建议 `action`。四项都是用于页面展示的短文本。历史统计另给 `windowSeconds` 和 `readingLabel`。例如预览服务声明过去六小时的连接失败次数。页面分别显示统计时段、实际次数和检查时间，事件打开时长只能说明处理进度。
+
+逐笔判定使用同一个检查对象上的 `finalResults` 数组，与 `cds:monitor` 平级。每项给出在该组件内单调递增且连续的 `seq`、稳定业务请求 `id`、Unix 秒时间 `at`、`final: true`、最终结果 `outcome`（delivered 或 failed）、交付线路 `route`（primary 或 backup）。可附 HTTP 状态码 `code`。只有明确阻断交付时才附 `block`（billing、quota 或 rate_block）。普通 429 不附。业务方只返回近五分钟的最终记录，每批至多两千项，单个来源响应不超过 1 MB。没有逐笔记录时返回空数组。旧版聚合读数继续走现有检查。
+
+独立服务只读取管理员登记的测试来源。使用独立目录保存配置与状态，构建 CDS 后以单实例运行 `node dist/monitor-runtime.js`。设置 `CDS_MONITOR_RUNTIME_DIR` 指向该目录。目录下的 `sources.json` 是来源数组，每项填写唯一的 `id`、实际授权项目 `projectId`、`environment`（staging 或 preview）、显示名 `name`、`url`、`intervalSeconds`（远端 30 至 300 秒）、`kind`（results 或 heartbeat）、`keyTasks`（重点任务的组件标识数组）。心跳只确认端点明确返回了 `ok: true`。它不证明具体业务可用。
+
+仅将独立目录中的 `view` 子目录只读挂载给 CDS，并把 `CDS_MONITOR_VIEW_DIR` 指向挂载点。保留同一系统账号或匹配的文件访问权限。系统所有者或全权密钥可查看全部记录，项目密钥仅可查看本项目。匿名访问不返回记录。未配置时原页面保持原有数据来源。测试回执和去重位置共同保存在隔离目录，保留最近五百条回执。移除只读挂载配置即可撤回展示。默认只在本机记录提醒。
+
+### 从 MAP 预览任务读取最终交付
+
+没有单调序号的业务可提供同级的 `finalWindow`。每个组件在一次响应中只用一种协议。字段如下。
+
+| 字段 | 约定 |
+|---|---|
+| `stream` | 同一部署内稳定的来源标识。版本变更或密钥轮换后另起连续计数 |
+| `through` | 读取截止时间，Unix 毫秒。最多滞后 60 秒，时钟偏快容差 5 秒 |
+| `results` | 截止时间往前五分钟的完整终态，左开右闭，按完成时间和稳定标识排序。字段沿用逐笔结果，省略 `seq`，`at` 仍为 Unix 秒，`route` 固定为 `business` |
+
+采集器逐项核对两次读取重合区的摘要，重读不增加失败或成功次数。在末尾补入的同毫秒任务仍会计入。重合区内发生改写、删除或中途插入时提示记录变化，重新建立基线，只计算上次截止点之后的新记录。超过五分钟无重叠时重新累计。乱序、重复、混用两种协议或过期时保留上次业务证据。新的业务记录只说明任务交付情况，不能据此宣称指定模型或线路已恢复。
+
+在带项目、分支和版本标识的预览实例上单独配置 `MAP_MONITOR_PREVIEW_TOKEN` 后，MAP 开放 `GET /api/healthz/delivery`。请求使用独立 Bearer 凭据。缺少配置时不注册该端点，不向公开健康检查追加结果。采集进程需配置同值的 `CDS_MONITOR_PREVIEW_TOKEN`、与来源完全一致的 `CDS_MONITOR_PREVIEW_URL` 和 `CDS_MONITOR_PREVIEW_PROJECT`。只允许一个匹配的 preview 结果来源。通过密钥管理分别注入，不写入配置文件、地址或日志。
+
+临时验证时同时配置 `MAP_MONITOR_PREVIEW_UNTIL`，值为绝对到期时间的 Unix 毫秒整数。到期时拒绝新读取，并在查库完成后再次核对。重启不会延长授权。格式错误时不注册端点。未设置此项时沿用持续采集模式，移除令牌后需让进程重新载入配置。按实际响应复验关闭结果。
+
+采集返回 401、403、404、429 和常见网关错误时显示对应的配置或连接问题。采集 429 只说明读取受到限制。只有业务任务中的明确阻断才可以触发限流故障。
+
+MAP 只读当前部署的文生图和文章配图已完成或失败任务，留两秒等待写入。未完成与取消任务不计。两项合计超过 2000 笔、读取超时或成功标记与数量冲突时返回 503，避免依据残缺数据推断恢复。任务和人员分别以带密钥的摘要去重，不传账号、提示词、图片或原始报错。来源声明业务名称、目标、影响与处理建议。监控配置用 `keyTasks` 设定重点，组件为 `visual-image.text2img` 和 `literary-image.text2img`。
+
+明确余额不足、欠费、付款受限和额度耗尽分别使用 `billing`、`overdue`、`payment`、`quota`。这些阻断与已有的 `rate_block` 均可首笔告警。普通请求限制用 `request_limit`，其他已知原因包括 `invalid_input`、`generation_timeout` 和 `generation_unavailable`。没有业务判据时只说明已证实的失败。通知复核见 [监控通知技能](../.claude/skills/monitor-notifications/SKILL.md)。
+
+### 从通知核对交付
+
+- 可选的 `userKey` 是该项目内稳定的匿名用户标识，最长 200 字符。禁止填写姓名、手机、邮箱、令牌或请求正文。采集器按任务分别计算摘要并在本地去重。挂载给 CDS 的数据只包含人数，不含这些标识及摘要。缺报时展示可证实的最低人数和缺报笔数，全缺时明确说明无法统计。
+- 仅在业务侧确认原因时，失败结果才填写 `reason`。可用值为 `upstream_timeout`、`upstream_unavailable`、`auth_rejected`、`policy_rejected`。其他值忽略。单独一个 HTTP 502 无法证明上游超时。
+- 失败和恢复各有通知编号，指向同一事件。触发时保存当时的证据和影响，后续失败更新累计值。每次事件保留最多 5000 个失败请求的去重摘要，达到上限后改报最低数量。每个来源保留未结束的事件及最近结束的 50 个事件。过期或无权访问时不跳到同名任务。
+- `/status?resultEvent=<通知编号>` 使用原登录会话。摘要请求只在指定通知编号且授权匹配时返回该事件的 `resultIncident`。普通服务检查沿用目标、故障编号与触发时间定位检查证据，已归档的报告在详情下方打开。
+
+### 隔离测试投递
+
+测试进程支持明确指定的单项目收件端。仅为独立进程设置 `CDS_MONITOR_TEST_PROJECT`、`CDS_MONITOR_TEST_CONSOLE`、`CDS_MONITOR_TEST_BARK_SERVER` 与通过密钥管理注入的 `CDS_MONITOR_TEST_BARK_KEY`。控制台使用含部署前缀的基础地址，服务端使用不含密钥的 Bark 基础地址。两者均需使用 HTTPS，本机测试可使用 HTTP 回环。不要复用正式通道。移除测试密钥并重启后只写本地回执。
+
+写入采集位置和可读快照后再投递。测试进程只尝试一次，回执中的 `accepted` 表示接收端确认，`unconfirmed` 表示需核实。发送前进程退出可能导致该条测试推送未发出。不能据此推断手机已收到或点击。接入前先关闭相同测试任务的重复发送者。

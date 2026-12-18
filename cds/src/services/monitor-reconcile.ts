@@ -71,6 +71,7 @@ function toMonitor(
     url: input.endpointUrl,
     method: 'GET',
     healthComponentId: item.componentId,
+    ...(item.guidance ? { healthGuidance: item.guidance } : {}),
     healthField: item.field,
     // health-json 的比较运算是六个的子集；exists / absent 在 discovery 层就该被
     // 挡住（自检端点的 check 字段要么有要么没有，「存在性」不是一条值得告警的判据）。
@@ -103,7 +104,7 @@ function toMonitor(
 /** 两条定义在「会影响探测行为」的字段上是否一致。只比这些，免得每轮都因为 updatedAt 变化而重写台账。 */
 function sameShape(a: UptimeCustomMonitor, b: UptimeCustomMonitor): boolean {
   const pick = (m: UptimeCustomMonitor) => JSON.stringify([
-    m.name, m.url, m.healthComponentId, m.healthField, m.healthOp, m.healthValue,
+    m.name, m.url, m.healthComponentId, m.healthGuidance, m.healthField, m.healthOp, m.healthValue,
     m.intervalSeconds, m.timeoutMs, m.observeMode, m.sampleCountPath, m.publicVisible, m.publicName, m.enabled, m.environment,
   ]);
   return pick(a) === pick(b);

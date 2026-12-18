@@ -14,6 +14,22 @@ const document = (bad = -1) => ({ checks: Object.fromEntries(monitors.map((m, i)
 afterEach(() => vi.unstubAllGlobals());
 
 describe('自检采集故障合并', () => {
+  it('隔离预览的自检和采集状态使用分支预览环境，其他项目保持原环境', async () => {
+    vi.stubEnv('CDS_PREVIEW_INSTANCE', '1');
+    try {
+      vi.stubGlobal('fetch', vi.fn().mockImplementation(() => Promise.resolve(new Response(JSON.stringify(document())))));
+      const other = { ...monitors[0], id: 'unrelated', projectId: 'other', url: 'https://example.invalid/health' };
+      const service = new UptimeMonitorService({
+        state: { getAllBranches: () => [], getUptimeMonitors: () => [...monitors, other] },
+        config: { ...uptimeConfigFromEnv('/tmp'), storePath: '' },
+      });
+      await service.runCycle();
+      const rows = service.getSummary().targets;
+      expect(rows.filter(t => t.projectId === 'cds-self-monitor').map(t => t.environment)).toEqual(Array(14).fill('preview'));
+      expect(rows.find(t => t.projectId === 'other')?.environment).toBe('production');
+    } finally { vi.unstubAllEnvs(); }
+  });
+
   it('13 项指标共享一个真实 HTTP 请求，指标越界保留', async () => {
     let calls = 0;
     const server = http.createServer((_req, res) => { calls++; res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify(document(2))); });

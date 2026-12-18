@@ -318,6 +318,9 @@ describe('接入 / 通知 / 自身', () => {
     const doc = await buildSelfCheck(healthyDeps({ liveAlarmChannels: () => 0 }));
     const c = doc.checks['alarm.live-channels'];
     expect(c).toMatchObject({ observedValue: 0, status: 'fail' });
+    const channel = discoverMonitors(doc, URL_).monitors.find(m => m.componentId === 'alarm.live-channels');
+    expect(channel?.guidance?.readingLabel).toBe('有成功记录的通道');
+    expect(channel?.guidance?.action).toContain('通知设置');
     expect(c.output).toContain('没发成功过的也不算');
     expect(c.output).toContain('演练一次');
   });
