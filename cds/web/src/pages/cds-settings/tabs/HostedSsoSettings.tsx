@@ -38,7 +38,8 @@ const endpoint = '/api/hosted-sso/sites';
 export function HostedSsoSettings(): JSX.Element {
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [selected, setSelected] = useState('');
-  const [projectId, setProjectId] = useState('');
+  // The preview can suggest a project, never paths, roles, denied users or a save action.
+  const [projectId, setProjectId] = useState(() => new URLSearchParams(window.location.search).get('setupProject') ?? '');
   const [message, setMessage] = useState('');
   const [loading, setLoading] = useState(true);
 
@@ -46,8 +47,9 @@ export function HostedSsoSettings(): JSX.Element {
     setLoading(true);
     try {
       setCatalog(await apiRequest<Catalog>(endpoint));
-    } catch {
-      setMessage('无法读取托管站点，请稍后重试。');
+    } catch (error) {
+      setMessage(error instanceof ApiError && (error.status === 401 || error.status === 403)
+        ? '请使用 CDS 系统所有者账号登录后确认项目接入。' : '无法读取托管站点，请稍后重试。');
     } finally {
       setLoading(false);
     }
@@ -56,6 +58,11 @@ export function HostedSsoSettings(): JSX.Element {
   useEffect(() => { void load(); }, []);
   const site = catalog?.sites.find(item => item.id === selected);
   const project = catalog?.projects?.find(item => item.id === projectId);
+  useEffect(() => {
+    if (project && project.id === new URLSearchParams(window.location.search).get('setupProject')) {
+      document.getElementById('cds-setup-project')?.scrollIntoView({ block: 'start' });
+    }
+  }, [project?.id]);
 
   return <section className="space-y-4 rounded-md border border-border bg-card p-4" aria-label="CDS 托管站点登录">
     <div className="space-y-1">
@@ -66,7 +73,8 @@ export function HostedSsoSettings(): JSX.Element {
     {loading ? <ContentLoading label="读取托管站点" variant="rows" /> : null}
     {!catalog && !loading ? <Button variant="outline" type="button" onClick={() => { setMessage(''); void load(); }}>重试读取</Button> : null}
     {catalog ? <>
-      <label className="block text-sm">
+      {projectId && !project ? <p role="status">当前账号没有可配置的对应项目，请核对项目或联系系统所有者。</p> : null}
+      <label className="block text-sm" id="cds-setup-project">
         项目
         <select className="mt-1 block min-h-11 w-full rounded-md border border-border bg-background px-2"
           value={projectId} onChange={event => { setProjectId(event.target.value); setSelected(''); }}>
@@ -90,9 +98,9 @@ export function HostedSsoSettings(): JSX.Element {
 }
 
 function ProjectPolicyForm({ project, issuer, onSaved }: { project: ProjectOption; issuer: string | null; onSaved: () => Promise<void> }): JSX.Element {
-  const [profileId, setProfileId] = useState(project.policy?.apiProfileId ?? '');
-  const [callbackPath, setCallbackPath] = useState(project.policy?.application.callbackPath ?? '');
-  const [loginPath, setLoginPath] = useState(project.policy?.application.loginPath ?? '');
+  const [profileId, setProfileId] = useState(project.policy?.apiProfileId ?? (project.profiles.length === 1 ? project.profiles[0].id : ''));
+  const [callbackPath, setCallbackPath] = useState(project.policy?.application.callbackPath ?? '/api/v1/auth/cds/callback');
+  const [loginPath, setLoginPath] = useState(project.policy?.application.loginPath ?? '/api/v1/auth/cds/start');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const active = Boolean(project.policy && !project.policy.suspended);
@@ -117,7 +125,7 @@ function ProjectPolicyForm({ project, issuer, onSaved }: { project: ProjectOptio
 
   const input = 'mt-1 block min-h-11 w-full rounded-md border border-border bg-background px-2';
   return <div className="space-y-3 rounded-md border border-border p-3 text-sm">
-    <p className="text-muted-foreground">{active ? '已开启项目预览登录。' : '项目预览登录待开启。'} 每个预览使用自己的回调地址。</p>
+    <p className="text-muted-foreground">{active ? '已开启项目预览登录。' : '请核对登录服务已实现下列路径。批准后重新部署该服务，用户可自行绑定账号。'} 仅适用于「{project.name}」的分支预览，每个预览使用自己的回调地址。</p>
     <label className="block">登录服务
       <select value={profileId} onChange={event => setProfileId(event.target.value)} className={input}>
         <option value="">选择承接 SSO 回调的服务</option>

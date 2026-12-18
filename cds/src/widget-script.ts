@@ -1,5 +1,6 @@
 import type { IncomingMessage } from 'node:http';
 import { readFileSync } from 'node:fs';
+import { previewSetupScript } from './widget-setup.js';
 
 const v13PanelSource = readFileSync(new URL('./widget-v13/cds-panel.js', import.meta.url), 'utf8');
 const v13HoleSource = readFileSync(new URL('./widget-v13/cds-hole.js', import.meta.url), 'utf8');
@@ -45,6 +46,13 @@ ${loginProgressStyles('.cds .cds-login')}
 .cds-account-tip footer { display:flex; align-items:center; justify-content:flex-end; gap:14px; }
 .cds-account-tip button { min-height:32px; }
 .cds-account-tip button:first-child { color:var(--dim); }
+.cds-setup { font-size:13px; }
+.cds-setup p { color:var(--ink2); line-height:1.55; margin:4px 0 10px; }
+.cds-setup footer { display:flex; gap:12px; flex-wrap:wrap; align-items:center; }
+.cds-setup a { color:var(--ink); text-decoration:underline; text-underline-offset:3px; }
+.cds-setup textarea { width:100%; min-height:6em; font:inherit; color:inherit; background:transparent; }
+.cds-setup-tip a { text-decoration:none; }
+.cds[data-stale] .cds-setup-tip,.cds[data-runtime] .cds-setup { display:none!important; }
 .cds-account p { color:var(--ink2); font-size:12.5px; padding:2px 0 6px; overflow-wrap:anywhere; }
 .cds-account .cds-acts { flex-wrap:wrap; }
 .cds-feedback {
@@ -380,6 +388,7 @@ ${v13PanelSource}
   var v13Host=null;
   var v13Panel=null;
   var v13Root=null;
+  var previewSetup=null;
   var v13Layout=null;
   var v13Log='';
   var v13DeployNotice='';
@@ -1295,6 +1304,8 @@ ${v13PanelSource}
     root.style.left=previous.left;root.style.bottom=previous.bottom;
   }
 
+${previewSetupScript}
+
   function scheduleWidgetAvoidance(){
     if(avoidanceFrame||!root.isConnected)return;
     avoidanceFrame=requestAnimationFrame(function(){avoidanceFrame=null;avoidSemanticOverlays();});
@@ -1303,9 +1314,10 @@ ${v13PanelSource}
     if(records.some(function(record){return !root.contains(record.target);})){
       scheduleWidgetAvoidance();
       checkSiteSignIn();
+      previewSetup?.schedule();
     }
   });
-  avoidanceObserver.observe(document.body,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['style','class','hidden','role','aria-live','aria-haspopup','href','data-cds-login-entry']});
+  avoidanceObserver.observe(document.body,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['style','class','hidden','role','aria-label','aria-live','aria-haspopup','href','data-cds-login-entry','data-cds-authenticated']});
   document.addEventListener('scroll',scheduleWidgetAvoidance,true);
   document.addEventListener('cds:account-link-client-ready',probeProjectAccount);
   document.addEventListener('cds:account-link-state',projectAccountChanged);
@@ -1562,7 +1574,9 @@ ${v13PanelSource}
     var now=performance.now();
     var changed=v13VisibleDelivery?.phase!==candidate.phase;
     var remaining=3000-(now-v13StageShownAt);
-    if(v13VisibleDelivery&&changed&&remaining>0&&!candidate.phase.startsWith('runtime_')){
+    // A stop, cancellation or failure must interrupt a held, less urgent stage.
+    var urgent=candidate.tone==='failed'||candidate.phase.startsWith('runtime_')||candidate.phase==='deploy_cancelled';
+    if(v13VisibleDelivery&&changed&&remaining>0&&!urgent){
       // 只在截止时重新读取最新的 CDS 状态。中间回执不排队补播。
       if(!v13StageTimer)v13StageTimer=setTimeout(function(){v13StageTimer=null;render();},Math.ceil(remaining)+16);
       return v13VisibleDelivery;
@@ -1628,7 +1642,7 @@ ${v13PanelSource}
       // Keep the saved anchor intact when avoiding sign-in and account menus.
       var left=(viewport?.offsetLeft||0)+8,right=left+(viewport?.width||window.innerWidth)-16;
       var x=bounds.left-dx,y=bounds.top-dy,w=bounds.width,h=bounds.height;
-      var tip=root.querySelector('.cds-account-tip');
+      var tip=root.querySelector('.cds-account-tip:not([hidden])');
       if(tip&&!tip.hidden&&tip.offsetWidth){
         var rect=tip.getBoundingClientRect();
         x=Math.min(x,rect.left-dx);y=Math.min(y,rect.top-dy);
@@ -1700,6 +1714,7 @@ ${v13PanelSource}
     var wasOpen=root.classList.contains('open');
     var move=new MutationObserver(function(){
       var open=root.classList.contains('open');
+      if(open!==wasOpen)previewSetup?.schedule();
       if(wasOpen&&!open){
         root.querySelector('.cds-account').open=false;
         // The session may have become ready while the open panel suppressed the first invitation.
@@ -1710,7 +1725,7 @@ ${v13PanelSource}
     });
     var cleanup=new AbortController();
     resize.observe(root);
-    resize.observe(root.querySelector('.cds-account-tip'));
+    root.querySelectorAll('.cds-account-tip').forEach(function(tip){resize.observe(tip);});
     move.observe(root,{attributes:true,attributeFilter:['style','data-v','class']});
     window.addEventListener('resize',fit,{signal:cleanup.signal});
     viewport?.addEventListener('resize',fit,{signal:cleanup.signal});
@@ -1890,6 +1905,7 @@ ${v13PanelSource}
       feedbackBox.setAttribute('role','status');
       feedbackBox.setAttribute('aria-atomic','true');
       v13Root.querySelector('.cds-bar').before(feedbackBox);
+      previewSetup=installPreviewSetup(v13Root);
       v13Layout=fitV13Panel(v13Root);
       v13Root.querySelector('.cds-seg').addEventListener('click',setV13Links);
       var log=v13Root.querySelector('.cds-log');
@@ -1933,7 +1949,7 @@ ${v13PanelSource}
     }
     var stale=branchConnectionState!=='connected'&&branchConnectionState!=='connecting';
     // Keep both identities in the same frame, including while a previous stage is held.
-    var visible=stale&&v13VisibleDelivery?v13VisibleDelivery:showV13Delivery({phase:delivery.phase,target:delivery.target,
+    var visible=stale&&v13VisibleDelivery?v13VisibleDelivery:showV13Delivery({phase:delivery.phase,target:delivery.target,tone:delivery.tone,
       running:runningSha||delivery.servingVersion,servingVersion:delivery.servingVersion,
       label:delivery.label,ciLink:delivery.ciLink,message:delivery.servingVersion&&runningSha
         ?'部署清单已核实，复用镜像 '+shortSha(runningSha)+'。'
@@ -2052,6 +2068,8 @@ ${v13PanelSource}
       if(!stale)v13StageShownAt=performance.now();
     }
     v13Host.setAttribute('data-cds-connection',branchConnectionState);
+    if(stale||runtime)previewSetup?.hide();
+    else previewSetup?.refresh(false);
   }
 
   function renderDelivery(delivery,facts){
@@ -2112,6 +2130,7 @@ ${v13PanelSource}
       renderV13(delivery,facts,runningSha);return;
     }
     if(v13Panel){
+      previewSetup?.dispose();previewSetup=null;
       v13Layout.dispose();
       dismissOffer();
       v13Panel.destroy();v13Host.remove();
@@ -2404,6 +2423,7 @@ ${v13PanelSource}
       stopPeerCheck();
       if(branchEventSource)branchEventSource.close();
       clearTimeout(branchStreamRetryTimer);invalidateBranchInfoRefresh();
+      previewSetup?.dispose();previewSetup=null;
       root.remove();return;
     }
     if(action==='close-panel'||action==='toggle'||action==='expand-compact'){

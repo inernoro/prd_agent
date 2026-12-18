@@ -29,6 +29,7 @@ import { MonitorCatalog } from './status/BusinessHome';
 import { MonitorWorkspace } from './status/MonitorWorkspace';
 import { MonitorDrawers } from './status/MonitorDrawers';
 import { readStatusLocation, type StatusHomeView } from '@/lib/statusHome';
+import { useCardGroupOrigin, useSurfaceNavigate } from '@/components/layout/RouteMotion';
 import { MonitorViewNav } from '@/components/layout/MonitorViewNav';
 import './status/status-home.css';
 import './status/monitor-fonts.css';
@@ -115,6 +116,8 @@ export function StatusPage(): JSX.Element {
   const canManageNotifications = useCanManageConsole();
   const [searchParams, setSearchParams] = useSearchParams();
   const location = readStatusLocation(searchParams);
+  const cardOrigin = useCardGroupOrigin(location.targetId ? 'monitor:' : undefined);
+  const navigate = useSurfaceNavigate();
   const resultEvent = searchParams.get('resultEvent');
   const [loadedEvent, setLoadedEvent] = useState<string | null>(null);
   const workspaceEntry = useMemo(() => {
@@ -481,7 +484,7 @@ export function StatusPage(): JSX.Element {
               {boardView === 'home' ? <MonitorWorkspace readFailed={!!error} key={effectiveEnvironment} targets={workspaceTargets} now={now} summary={summary} incidents={incidents} entry={workspaceEntry} notificationTarget={workspaceEntry ? targets.find(target => target.id === workspaceEntry.targetId) : undefined} added={searchParams.toString() ? undefined : addedServices} onAddedSeen={() => setAddedServices(undefined)} onAdd={() => setWorkspacePanel({ panel: 'connect' })} onNotify={(targetId) => setWorkspacePanel({ panel: 'notify', targetId })} onManage={(targetId) => targetId ? openTarget(targetId) : setBoardView('owner')} onProbe={async (targetId) => { await probeTarget(targetId); await load(); }} onReload={() => void load()} /> :
                 boardView === 'catalog' ? <><BusinessResults summary={summary} now={now} project={catalogProject} /><MonitorCatalog targets={targets} now={now} projectId={catalogProject} onProject={setCatalogProject} onOpen={openTarget} /></> :
                 boardView === 'history' ? <div><h1>处理记录</h1><p className="status-home-muted mb-4">最近 100 条故障发生与恢复记录。立即检查会追加采样，只有达到恢复判据才会结束故障。</p><IncidentTimeline scrollMode="page" incidents={incidents} filter={incidentFilter} onFilter={setIncidentFilter} onOpenTarget={openTarget} /></div> :
-                boardView === 'detail' ? <div className="status-home-detail">{selected ? <TargetDetail scrollMode="page" key={selected.id} target={selected} incidents={incidents} generatedAt={summary.generatedAt} now={now} actions={actions} busy={busy} onBack={() => setBoardView('catalog')} /> : <div className="status-home-panel"><h1>暂时无法查看这项监控</h1><p>该监控可能已删除，或当前账号没有访问权限。没有改为显示其他监控。</p><Button onClick={() => setBoardView('home')}>返回业务总览</Button></div>}{selected ? <div className="monitor-subscription-control"><span>{selected.collectionMembers ? '采集通道随已订阅指标展示' : selected.subscribed ? selected.overviewIncluded ? '已订阅到业务总览' : '已订阅，当前未启用或已排除，恢复检查后回到总览' : '尚未订阅到业务总览'}</span><Button size="sm" variant="outline" disabled={subscriptionBusy || !!selected.collectionMembers} onClick={() => void subscribe(selected.id, !selected.subscribed)}>{selected.collectionMembers ? '随指标订阅' : subscriptionBusy ? '保存中…' : selected.subscribed ? '取消订阅' : '订阅到总览'}</Button></div> : null}</div> : null}
+                boardView === 'detail' ? <div className="status-home-detail">{selected ? <TargetDetail scrollMode="page" key={selected.id} target={selected} incidents={incidents} generatedAt={summary.generatedAt} now={now} actions={actions} busy={busy} onBack={() => cardOrigin ? navigate(cardOrigin) : setBoardView('catalog')} /> : <div className="status-home-panel"><h1>暂时无法查看这项监控</h1><p>该监控可能已删除，或当前账号没有访问权限。没有改为显示其他监控。</p><Button onClick={() => setBoardView('home')}>返回业务总览</Button></div>}{selected ? <div className="monitor-subscription-control"><span>{selected.collectionMembers ? '采集通道随已订阅指标展示' : selected.subscribed ? selected.overviewIncluded ? '已订阅到业务总览' : '已订阅，当前未启用或已排除，恢复检查后回到总览' : '尚未订阅到业务总览'}</span><Button size="sm" variant="outline" disabled={subscriptionBusy || !!selected.collectionMembers} onClick={() => void subscribe(selected.id, !selected.subscribed)}>{selected.collectionMembers ? '随指标订阅' : subscriptionBusy ? '保存中…' : selected.subscribed ? '取消订阅' : '订阅到总览'}</Button></div> : null}</div> : null}
               {boardView === 'owner' ? (
                 <div className="flex min-h-0 flex-col lg:flex-1">
                   <div className="monitor-management-header"><div><p>MONITORING / MANAGEMENT</p><h1>监控管理</h1><span>订阅决定总览展示，探测决定如何检查，通知决定发到哪里。</span></div><div className="monitor-management-actions"><span><b>{subscribedTargets.length}</b> 已订阅</span><span><b>{targets.length}</b> 探测目标</span><Button variant="outline" onClick={() => setBoardView('all')}>全部探测目标与基础设施</Button></div></div>
@@ -494,7 +497,7 @@ export function StatusPage(): JSX.Element {
                     intervalSeconds={summary?.intervalSeconds}
                     scope={scope}
                     onScope={onScope}
-                    onOpenTarget={(targetId) => { setBoardView('all'); openTarget(targetId); }}
+                    onOpenTarget={openTarget}
                     onAddMonitor={() => setEditor({ open: true, monitor: null })}
                     onReload={() => void load()}
                   />

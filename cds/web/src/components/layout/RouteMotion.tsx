@@ -92,7 +92,7 @@ function restoreVisit(key: string): () => void {
 }
 /** A card owns an edge between two history entries. Equal URLs (different visits)
  * must not accidentally reuse each other's card or scroll position. */
-export interface CardOrigin { key: string; url: string; cardId: string }
+export interface CardOrigin { key: string; url: string; cardId: string; dialog?: boolean }
 export function historyMotion(entries: ReadonlyMap<string, CardOrigin>, from: string, to: string) {
   const back = entries.get(from);
   if (back?.key === to) return { cardId: back.cardId, reverse: true };
@@ -168,7 +168,7 @@ export function SurfaceRouter({ children }: { children: ReactNode }) {
     const id = entering?.getAttribute('data-surface-card');
     const href = entering?.getAttribute('data-surface-href');
     if (id && (!href || href === createPath(next))) {
-      origins.set(next.key, { key: previous.key, url: createPath(previous), cardId: id });
+      origins.set(next.key, { key: previous.key, url: createPath(previous), cardId: id, dialog: entering?.getAttribute('data-surface-target') === 'dialog' });
       const saved = positions.get(previous.key) ?? { scroll: [] };
       saved.focus = anchorFor(source);
       delete saved.revealFocus;
@@ -188,6 +188,7 @@ export function SurfaceRouter({ children }: { children: ReactNode }) {
     runSurfaceMotion(
       () => awaitPage(next.key, move.reverse ? move.cardId : undefined, commit),
       move.reverse ? find : entering ?? find(), move.reverse,
+      origins.get(move.reverse ? previous.key : next.key)?.dialog ? 'dialog' : false,
     );
   }), [history, visits]);
   return (
@@ -213,12 +214,21 @@ export function RouteMotionCommit(): null {
   return null;
 }
 
-/** A detail's close action can reuse the exact filtered list, including its query.
- * Deep links and unrelated entries always use the caller's normal fallback. */
-export function useCardOrigin(cardId: string | undefined): string | undefined {
+function useActiveCard(): CardOrigin | undefined {
   const location = useLocation();
   const cursor = useContext(HistoryEntryContext);
-  const origin = cursor?.current.key === location.key ? origins.get(location.key) : undefined;
+  return cursor?.current.key === location.key ? origins.get(location.key) : undefined;
+}
+
+/** A job or a design can appear at several positions on the same page. Retain the precise instance. */
+export function useCardGroupOrigin(prefix: string | undefined): string | undefined {
+  const origin = useActiveCard();
+  return prefix && origin?.cardId.startsWith(prefix) ? origin.url : undefined;
+}
+
+/** Return to the exact filtered list. A deep link has no paired card. */
+export function useCardOrigin(cardId: string | undefined): string | undefined {
+  const origin = useActiveCard();
   return origin && origin.cardId === cardId ? origin.url : undefined;
 }
 

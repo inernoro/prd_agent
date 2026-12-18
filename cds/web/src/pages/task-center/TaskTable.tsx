@@ -1,3 +1,4 @@
+import { SurfaceCard } from '@/components/layout/SurfaceCard';
 /** 任务中心第一屏：全部任务一张表，状态数可以点着筛选，启停和执行就在行内。 */
 import { useState } from 'react';
 import { Copy, Globe2, MoreHorizontal, Pencil, Play, Rocket, Search, Terminal, Trash2 } from 'lucide-react';
@@ -109,7 +110,7 @@ export interface TaskTableProps {
   wide: boolean;
   runningId: string;
   togglingId: string;
-  onOpen: (job: ScheduledJob) => void;
+  onOpen: (job: ScheduledJob, card?: boolean) => void;
   onOpenRun: (run: ScheduledJobRun) => void;
   onRun: (jobId: string) => void;
   onToggle: (job: ScheduledJob) => void;
@@ -233,8 +234,9 @@ export function TaskTable(props: TaskTableProps): JSX.Element {
           {visible.map((job) => {
             const cell = cells(job);
             return (
-              <div
-                key={job.id} data-job-row={job.id} onClick={() => onOpen(job)}
+              <SurfaceCard key={job.id} surfaceId={`job:${job.id}:list`}
+                data-job-row={job.id} tabIndex={0} onClick={() => onOpen(job, true)}
+                onKeyDown={event => { if (event.key === 'Enter' && event.target === event.currentTarget) onOpen(job, true); }}
                 className={`flex min-w-0 cursor-pointer flex-col rounded-[0.625rem] border p-3 ${taskIsBad(job) ? 'border-bad/30 bg-bad-soft' : 'border-[hsl(var(--hairline))]'}`}
               >
                 {name(job)}
@@ -246,7 +248,7 @@ export function TaskTable(props: TaskTableProps): JSX.Element {
                   <dt>下次执行</dt><dd className="min-w-0">{cell.next}</dd>
                 </dl>
                 <div className="mt-auto pt-3 [&_button:not([role=switch])]:h-11">{operations(job)}</div>
-              </div>
+              </SurfaceCard>
             );
           })}
         </div>

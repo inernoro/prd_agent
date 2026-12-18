@@ -59,7 +59,7 @@ export function runSurfaceMotion(
   change: () => void | Promise<void>,
   source: Element | (() => Element | null) | null,
   reverse = false,
-  detail = false,
+  detail: boolean | 'dialog' = false,
   hooks?: SurfaceMotionHooks,
 ): void {
   const ownGeneration = ++generation;
@@ -73,7 +73,7 @@ export function runSurfaceMotion(
   if (!source || !doc.startViewTransition || root.classList.contains('cds-theme-motion') || reducedSurfaceMotion()) { void change(); return; }
   const initial = typeof source === 'function' ? null : elementRect(source);
   if (initial && (!initial.w || !initial.h)) { void change(); return; }
-  const target = () => document.querySelector(detail ? '.cds-branch-detail-drawer' : '.cds-main')?.getBoundingClientRect();
+  const target = () => document.querySelector(detail === 'dialog' ? '[data-surface-dialog]' : detail ? '.cds-branch-detail-drawer' : '.cds-main')?.getBoundingClientRect();
   const oldArea = reverse ? target() : null;
   root.classList.add('cds-surface-motion');
   if (detail) {
@@ -114,24 +114,8 @@ export function runSurfaceMotion(
       transition.skipTransition();
       return;
     }
-    if (detail) {
-      // Apple Split-View damped sheet glide: full spatial travel synced with viewport-visible rail cards,
-      // keeping 1:1 crisp text scale and unrounded rectangular bounds so macOS Retina skips mask rasterization.
-      const detailFrames = [
-        { transform: 'translate3d(11rem, 0px, 0px)', clipPath: 'inset(0px 0px 0px 0px)', opacity: 0, zIndex: 2 },
-        { opacity: 0.96, offset: reverse ? 0.76 : 0.24, zIndex: 2 },
-        { transform: 'translate3d(0px, 0px, 0px)', clipPath: 'inset(0px 0px 0px 0px)', opacity: 1, zIndex: 2 },
-      ];
-      root.animate(reverse ? [...detailFrames].reverse() : detailFrames, {
-        duration: reverse ? 240 : 290,
-        easing: 'cubic-bezier(0.32, 0.72, 0, 1)',
-        fill: 'both',
-        pseudoElement: `::view-transition-${reverse ? 'old' : 'new'}(cds-detail)`,
-      });
-      return;
-    }
     const start = cardWindow(card, { x: area.left, y: area.top, w: area.width, h: area.height });
-    if (!start) return;
+    if (!start) { transition.skipTransition(); return; }
     // Keep the list and navigation still behind the single moving window.
     const frames = [
       { ...start, opacity: 0, zIndex: 2 },
@@ -141,7 +125,7 @@ export function runSurfaceMotion(
     root.animate(reverse ? frames.reverse() : frames, {
       duration: reverse ? SURFACE_MOTION.cardExit : SURFACE_MOTION.cardEnter,
       easing: SURFACE_MOTION.ease, fill: 'both',
-      pseudoElement: `::view-transition-${reverse ? 'old' : 'new'}(cds-content)`,
+      pseudoElement: `::view-transition-${reverse ? 'old' : 'new'}(${detail ? 'cds-detail' : 'cds-content'})`,
     });
   }).catch(() => undefined);
   void transition.finished.catch(() => undefined).finally(() => {
