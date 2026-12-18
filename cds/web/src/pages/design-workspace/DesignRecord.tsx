@@ -38,7 +38,7 @@ const when = (at: string) => { try { return stamp.format(new Date(at)).replace(/
 const verdicts: Record<string, string> = { passed: '通过', failed: '不通过', pending: '进行中' };
 
 /* 原始数据 → 话题和一句一句的话；只加标签，原文不动 */
-function collect(entry: DesignEntry) {
+export function collect(entry: DesignEntry) {
   const versions = entry.versions.slice().sort((a, b) => a.version - b.version);
   const versionAt = (at: string, fallback: number) => versions.filter(row => row.createdAt <= at).reduce((max, row) => Math.max(max, row.version), 0) || fallback;
   const screenName = (id?: string) => id ? versions.flatMap(row => row.screens).find(row => row.id === id)?.name : undefined;

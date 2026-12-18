@@ -191,6 +191,11 @@ export function supportsHumanProjectGrant(project: Project | undefined): project
 }
 
 export function canHumanAccessProject(req: unknown, state: StateService, projectId: string): boolean {
+  const cluster = trustedClusterIdentity(req);
+  if (cluster?.unavailableProjects?.some(p => p.projectId === projectId)) return false;
+  if (cluster?.projectKey && cluster.projectKey.projectId !== projectId) return false;
+  const granted = cluster?.access?.access.projects;
+  if (Array.isArray(granted) && !granted.includes(projectId)) return false;
   if (!isScopedHuman(req)) return true;
   const device = memberDeviceScope(req);
   if (device) {
@@ -199,7 +204,6 @@ export function canHumanAccessProject(req: unknown, state: StateService, project
       && state.getPrincipal(device.principalId)?.status === 'active'
       && hasActiveGrant(state.getProjectGrants(), device.principalId, projectId);
   }
-  const cluster = trustedClusterIdentity(req);
   if (cluster) return cluster.humanProjects?.includes(projectId) === true;
   const user = (req as { cdsUser?: { id: string; status?: string } }).cdsUser;
   if (!user || user.status === 'disabled') return false;

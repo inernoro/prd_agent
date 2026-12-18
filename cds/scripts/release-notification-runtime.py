@@ -89,6 +89,23 @@ def publish(root, source, revision, service):
     return manifest
 
 
+def observe_memory(stage):
+    # 只记录独立服务的资源计数。观测失败不应中断切换或阻止恢复。
+    fields = ('MemoryCurrent', 'MemoryPeak', 'MemoryMax', 'NRestarts')
+    try:
+        output = subprocess.check_output(
+            ['systemctl', 'show', UNIT, '--property=' + ','.join(fields)],
+            text=True, timeout=5, stderr=subprocess.DEVNULL)
+        values = {}
+        for line in output.splitlines():
+            key, _, value = line.partition('=')
+            if key in fields and value.isdecimal():
+                values[key] = int(value)
+    except (OSError, subprocess.SubprocessError):
+        values = {}
+    print(json.dumps({'notificationMemory': stage, 'counters': values}), flush=True)
+
+
 def main():
     mode = sys.argv[1] if len(sys.argv) == 2 else ''
     if mode not in ('check', 'deploy'): raise SystemExit('只支持 check 或 deploy')
@@ -111,7 +128,10 @@ def main():
             time.sleep(2)
             subprocess.run(['systemctl', 'is-active', '--quiet', UNIT], check=True)
         else: subprocess.run(['systemctl', action, UNIT], check=True)
-    print(json.dumps(publish(root, source, revision, service), ensure_ascii=False))
+    observe_memory('before')
+    result = publish(root, source, revision, service)
+    observe_memory('after')
+    print(json.dumps(result, ensure_ascii=False))
 
 
 if __name__ == '__main__': main()

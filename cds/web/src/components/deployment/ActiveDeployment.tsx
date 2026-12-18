@@ -17,21 +17,21 @@ function lastLines(text: string, n: number): string {
 
 function logLineClass(line: string): string {
   if (/\b(error|failed|fatal|exception|panic|denied)\b|错误|失败|异常|拒绝/i.test(line)) {
-    return 'text-bad';
+    return 'text-bad font-semibold';
   }
   if (/\b(warn|warning|deprecated)\b|警告/i.test(line)) {
-    return 'text-warn';
+    return 'text-[hsl(var(--warn-ink))] font-medium';
   }
   if (/\b(success|succeeded|done|ready|listening|started|completed)\b|成功|完成|就绪|启动/i.test(line)) {
-    return 'text-ok';
+    return 'text-[hsl(var(--ok-ink))] font-medium';
   }
   if (/https?:\/\/|file:\/\/|\/[A-Za-z0-9._~:/?#[\]@!$&'()*+,;=%-]+/.test(line)) {
-    return 'text-info';
+    return 'text-info font-medium';
   }
   if (/^\s*(at |\+|>|npm |pnpm |yarn |dotnet |node )/.test(line)) {
-    return 'text-slate-300';
+    return 'text-foreground font-medium';
   }
-  return 'text-slate-400';
+  return 'text-[hsl(var(--code-fg))] font-medium';
 }
 
 function HighlightedLogBlock({
@@ -61,14 +61,17 @@ function HighlightedLogBlock({
     <div className={`relative min-h-0 ${hasHeightClass ? className : `h-full ${className}`}`}>
       <button
         type="button"
-        className="absolute right-3 top-3 z-10 inline-flex items-center gap-1 rounded border border-[hsl(var(--hairline))] bg-black/80 px-2 py-1 text-[0.6875rem] text-slate-200 shadow hover:border-[hsl(var(--hairline-strong))]"
+        className="absolute right-3 top-3 z-10 inline-flex items-center gap-1 rounded border border-[hsl(var(--hairline-strong))] bg-[hsl(var(--surface-raised))]/95 px-2 py-1 text-xs font-medium text-foreground shadow-sm transition-colors hover:border-primary/50"
         onClick={scrollToBottom}
         title="跳到容器日志底部"
       >
-        <ArrowDownToLine className="h-3 w-3" />
+        <ArrowDownToLine className="h-3.5 w-3.5" />
         底部
       </button>
-      <div ref={viewportRef} className="h-full overflow-auto rounded border border-[hsl(var(--hairline))] bg-black/80 p-3 pr-20 font-mono text-[0.6875rem] leading-5">
+      <div
+        ref={viewportRef}
+        className="h-full overflow-auto rounded border border-[hsl(var(--hairline-strong))]/55 bg-[hsl(var(--code-bg))] p-3 pr-20 font-mono text-xs leading-[1.45rem] text-[hsl(var(--code-fg))]"
+      >
         {lines.map((line, index) => (
           <div key={`${index}-${line.slice(0, 24)}`} className={`whitespace-pre-wrap break-words ${logLineClass(line)}`}>
             {line || ' '}
@@ -103,9 +106,9 @@ function PrimaryContainerLogPanel({
   const hasTabs = !!(containerLogControls && containerLogControls.services.length > 1);
   const [maximized, setMaximized] = useState(false);
   const logs = state?.status === 'ok' ? (state.logs || '') : '';
-  // 日志内容自然撑开，外层部署页负责滚动；只保留最低可读高度，不设置上限。
-  const logViewportClass = 'min-h-80';
-  const emptyLogStateClass = `${logViewportClass} flex items-center justify-center`;
+  // 内嵌日志区锁定合理视窗高度并启用内部滚动，避免 220 行输出把下方部署记录与提交账本顶出数屏；需看全量可点右上角「最大化」。
+  const logViewportClass = 'h-72 max-h-[22rem]';
+  const emptyLogStateClass = 'min-h-48 flex items-center justify-center';
 
   return (
     <section className="flex h-full min-h-0 flex-col rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/45">
@@ -114,11 +117,11 @@ function PrimaryContainerLogPanel({
         {containerLogControls?.onMaximize ? (
           <button
             type="button"
-            className="inline-flex items-center gap-1 rounded border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-raised))] px-2 py-0.5 text-[0.6875rem] hover:border-[hsl(var(--hairline-strong))]"
+            className="inline-flex items-center gap-1 rounded border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-raised))] px-2 py-0.5 text-xs font-medium text-foreground/85 hover:border-[hsl(var(--hairline-strong))] hover:text-foreground"
             onClick={() => setMaximized(true)}
             title="在弹窗中查看完整容器日志"
           >
-            <Maximize2 className="h-3 w-3" />
+            <Maximize2 className="h-3.5 w-3.5" />
             最大化
           </button>
         ) : null}
@@ -137,10 +140,10 @@ function PrimaryContainerLogPanel({
                 key={svc.profileId}
                 type="button"
                 onClick={() => containerLogControls!.onSelect(svc.profileId)}
-                className={`inline-flex items-center gap-1.5 rounded border px-2 py-0.5 text-[0.6875rem] transition-colors ${
+                className={`inline-flex items-center gap-1.5 rounded border px-2.5 py-1 text-xs font-medium transition-colors ${
                   active
-                    ? 'border-primary bg-primary/10 text-foreground'
-                    : 'border-[hsl(var(--hairline))] bg-[hsl(var(--surface-raised))] text-muted-foreground hover:text-foreground'
+                    ? 'border-primary bg-primary/10 font-semibold text-foreground'
+                    : 'border-[hsl(var(--hairline))] bg-[hsl(var(--surface-raised))] text-foreground/75 hover:text-foreground'
                 }`}
               >
                 <span className={`h-1.5 w-1.5 rounded-full ${dot}`} />
@@ -170,7 +173,7 @@ function PrimaryContainerLogPanel({
       </div>
       {maximized ? (
         <div
-          className="fixed inset-0 z-[80] flex items-stretch justify-stretch bg-black/70 p-3"
+          className="fixed inset-0 z-[80] flex items-stretch justify-stretch bg-[hsl(var(--scrim))]/75 p-3"
           role="dialog"
           aria-modal="true"
           aria-label="完整容器日志"
@@ -351,6 +354,13 @@ export function ActiveDeployment({
   const triggerText = triggerSourceLabel(deployment.triggerSource);
   const runtimeDuration = formatRuntimeDuration(deployment, now);
   const isError = displayStatus === 'error';
+  const recentlyFinished = typeof deployment.finishedAt === 'number' && now - deployment.finishedAt <= 60_000;
+  const shouldAutoExpandLogs = displayStatus === 'running' || displayStatus === 'error' || recentlyFinished;
+  const [manualLogsExpanded, setManualLogsExpanded] = useState(false);
+  useEffect(() => {
+    setManualLogsExpanded(false);
+  }, [deployment.key]);
+  const showInlineLogs = shouldAutoExpandLogs || manualLogsExpanded;
 
   return (
     <section
@@ -399,18 +409,31 @@ export function ActiveDeployment({
         </div>
       </header>
 
-      <div className="px-5 py-4">
-        <PrimaryContainerLogPanel
-          containerLogsByPhase={containerLogsByPhase}
-          containerLogControls={containerLogControls}
-        />
-      </div>
+      {showInlineLogs ? (
+        <div className="px-5 py-4">
+          <PrimaryContainerLogPanel
+            containerLogsByPhase={containerLogsByPhase}
+            containerLogControls={containerLogControls}
+          />
+        </div>
+      ) : null}
 
       <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/40 px-5 py-3">
         <div className="min-w-0 truncate text-xs text-muted-foreground">
           {branchErrorMessage || deployment.message || '部署进行中…'}
         </div>
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
+          {!shouldAutoExpandLogs ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              data-testid="toggle-active-deployment-inline-logs"
+              onClick={() => setManualLogsExpanded((cur) => !cur)}
+            >
+              {manualLogsExpanded ? '收起容器日志' : '展开容器日志'}
+            </Button>
+          ) : null}
           <Button type="button" size="sm" variant="outline" onClick={() => onCopyDiagnosis(deployment)}>
             <Copy />
             复制排错摘要

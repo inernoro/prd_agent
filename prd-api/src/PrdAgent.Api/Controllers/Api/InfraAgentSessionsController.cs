@@ -1251,7 +1251,7 @@ public class InfraAgentSessionsController : ControllerBase
 
     private async Task<IActionResult> ChangePoolAccess(string id, string? key, IAdminPermissionService permissions, CancellationToken ct)
     {
-        if (!FederatedConsoleSessionPolicy.IsEligibleBrowserSession(User)) return Forbid();
+        if (!FederatedConsoleSessionPolicy.IsIndependentBrowserSession(User)) return Forbid();
         var userId = this.GetRequiredUserId();
         var grants = await permissions.GetEffectivePermissionsAsync(userId, User.HasClaim("isRoot", "1"), ct);
         if (!grants.Contains(AdminPermissionCatalog.Super)) return Forbid();

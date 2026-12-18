@@ -1174,6 +1174,14 @@ public class AiToolboxController : ControllerBase
             return;
         }
 
+        var skill = request.ReadingSkill == null ? null : await ReadingSkills.ResolveAsync(_db, HttpContext, userId, request.ReadingSkill);
+        if (request.ReadingSkill != null && skill == null)
+        {
+            await WriteSseEventAsync("error", new { message = ReadingSkills.Unavailable });
+            return;
+        }
+        var followUps = new ReadingAnswerStream(request.IncludeFollowUps);
+
         // 确定系统提示词
         string systemPrompt;
         double temperature = 0.7;
@@ -1230,6 +1238,14 @@ public class AiToolboxController : ControllerBase
             // 通用对话
             systemPrompt = "你是 AI 百宝箱的智能体，能够帮助用户完成各种任务。请根据用户的需求提供专业、准确的回答。";
         }
+
+        if (skill != null)
+        {
+            systemPrompt += ReadingSkills.Instruction;
+            message = JsonSerializer.Serialize(new { readingSkill = skill, question = message },
+                new JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
+        }
+        if (request.IncludeFollowUps) systemPrompt += ReadingAnswerStream.Instruction;
 
         // 构建消息列表
         var messages = new JsonArray
@@ -1398,7 +1414,8 @@ public class AiToolboxController : ControllerBase
                 {
                     try
                     {
-                        await WriteSseEventAsync("text", new { content = chunk.Content });
+                        var content = followUps.Push(chunk.Content);
+                        if (content.Length > 0) await WriteSseEventAsync("text", new { content });
                     }
                     catch (OperationCanceledException) { /* 客户端断开 */ }
                     catch (ObjectDisposedException) { /* 连接关闭 */ }
@@ -1414,8 +1431,11 @@ public class AiToolboxController : ControllerBase
                 }
             }
 
+            if (followUps.Remaining.Length > 0)
+                await WriteSseEventAsync("text", new { content = followUps.Remaining });
             await WriteSseEventAsync("done", new
             {
+                followUps = followUps.Questions(),
                 timestamp = DateTime.UtcNow,
                 promptTokens = tokenUsage?.InputTokens,
                 completionTokens = tokenUsage?.OutputTokens,
@@ -1836,6 +1856,8 @@ public class RunToolboxItemRequest
 /// </summary>
 public class DirectChatRequest
 {
+    public ReadingSkillRef? ReadingSkill { get; set; }
+    public bool IncludeFollowUps { get; set; }
     /// <summary>用户消息</summary>
     public string? Message { get; set; }
 

@@ -149,8 +149,25 @@ export function GatherStage({ session, onPhase, lines, flight }: { session: Sess
         node.style.opacity = String(Math.min(1, k * 1.6));
         node.style.transform = `translate(${px}px, ${py}px) translate(-50%, -46px) scale(${(0.25 + k * 0.75) * scale})`;
         if (k <= 0) return;
-        ctx.strokeStyle = colorOf(`var(--emw-planet-${i})`); ctx.lineWidth = 2;
-        ctx.beginPath(); ctx.moveTo(cx, oy); ctx.bezierCurveTo(cx, oy + 34, px, oy - 6, px, Math.max(oy, py - 42 * scale)); ctx.stroke();
+        /* 只连已经返回的方向。光尘沿同一条曲线流向行星，静态模式只保留连线。 */
+        const end = Math.max(oy, py - 42 * scale), span = end - oy;
+        const ink = colorOf(`var(--emw-planet-${i})`);
+        ctx.save();
+        ctx.strokeStyle = ink;
+        ctx.beginPath(); ctx.moveTo(cx, oy); ctx.bezierCurveTo(cx, oy + span * .62, px, oy + span * .38, px, end);
+        ctx.globalAlpha = .24; ctx.lineWidth = 4; ctx.stroke();
+        ctx.globalAlpha = .9; ctx.lineWidth = 1; ctx.stroke();
+        if (!still && span > 0) {
+          ctx.fillStyle = ink;
+          for (let j = 0; j < 96; j++) {
+            const u = (rand(j) + since * .00034) % 1, v = 1 - u;
+            const x = cx + (px - cx) * ease(u), y = oy + span * u * (1.86 * v * v + 1.14 * u * v + u * u);
+            const size = .65 + rand(j + 17) ** 4 * 1.7;
+            ctx.globalAlpha = Math.min(1, u * 6, v * 6) * k;
+            ctx.fillRect(x + (rand(j + 29) - .5) * 14, y + (rand(j + 43) - .5) * 8, size, size);
+          }
+        }
+        ctx.restore();
       });
       if (count > 0 && born.length >= count && now - born[count - 1] > 780) setArrived(true); else if (count > 0) setArrived(false);
     };

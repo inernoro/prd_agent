@@ -1,3 +1,6 @@
+import { MicroReplace } from '@/components/context-ask/MicroReplace';
+import { useSiteTextEdit } from '@/components/context-ask/SiteMicroReplace';
+import { PublishedPreviewFrame } from '@/components/web-hosting/PublishedPreviewFrame';
 import { ReviewHistoryHint, ReviewReaderTabs, reviewReaderTint, useReviewReaderWidth, type ReviewHistoryHintValue } from '@/components/web-hosting/ReviewReaderChrome';
 import { ReviewSidebarResizeHandle, useReviewSidebarWidth } from '@/components/web-hosting/ReviewSidebarResizeHandle';
 import { HostedCollectionEditor } from '@/components/web-hosting/HostedCollectionManager';
@@ -29,7 +32,7 @@ import { withAnnotationRuntime } from '@/components/web-hosting/useHostedAnnotat
 import { useHostedPackageReader } from '@/components/web-hosting/useHostedPackageReader';
 import { AnnotationModeBar } from '@/components/web-hosting/AnnotationModeBar';
 import { useHostedReview } from '@/components/web-hosting/useHostedReview';
-import { ReviewBubbleToggle, ReviewToolbarControls } from '@/components/web-hosting/ReviewToolbarControls';
+import { ReviewMobileMenuItems, ReviewToolbarControls } from '@/components/web-hosting/ReviewToolbarControls';
 import { ReviewUploadMenuItem, ReviewVersionBar } from '@/components/web-hosting/ReviewVersionBar';
 import { AnnotationBubble } from '@/components/web-hosting/AnnotationBubble';
 import AskPanel from '@/components/web-hosting/ask/AskPanel';
@@ -47,6 +50,7 @@ import {
   directPreviewSandbox,
   SRCDOC_PREVIEW_SANDBOX,
   canUseSrcDocPreview,
+  filmPreviewError,
   shouldFetchPreviewHtml,
   resolvePreviewSource,
   withPreviewBase,
@@ -265,7 +269,6 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
   const [showAsk, setShowAsk] = useState(false);
   /** 打开过一次之后只藏不卸：卸载会丢掉对话和进行中的回答（见 AskPanel hidden 注释） */
   const [askEverOpened, setAskEverOpened] = useState(false);
-  useEffect(() => { if (showComments) setShowAsk(false); }, [showComments]);
   const reviewSidebar = useReviewSidebarWidth(readerWidth);
   const [embeddedHtml, setEmbeddedHtml] = useState<{ siteUrl: string; html: string } | null>(null);
   /**
@@ -338,8 +341,14 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
   }, []);
 
   const review = useHostedReview(reviewFrameRef, readsSingleSite ? data!.sites[0] : null,
-    token && readsSingleSite && !data!.sites[0].wrappedAssetType ? { mode: 'share', token, siteId: data.sites[0].id, password: password || undefined } : null,
+    token && readsSingleSite && !fixedRevisionId && !data!.sites[0].wrappedAssetType ? { mode: 'share', token, siteId: data.sites[0].id, password: password || undefined } : null,
     () => setShowComments(true), handleOwnerSitePublished, { dualColumn: true, pinOpensDiscussion: isMobile });
+  const textEdit = useSiteTextEdit(review, !!readsSingleSite && data?.sites[0]?.viewerCanEdit === true && !data.sites[0].wrappedAssetType,
+    !sideBySide, open => {
+      if (open) { setShowComments(false); setAskEverOpened(true); }
+      setShowAsk(open);
+    });
+  useEffect(() => { if (showComments || review.historical) setShowAsk(false); }, [showComments, review.historical]);
   const pdfDownload = useHostedPdfDownload(review.historical || data?.sites.length !== 1 ? null : { ...data.sites[0], ...review.liveSite },
     token ? { token, password: password || undefined } : undefined, reviewFrameRef);
   const annotations = review.annotations;
@@ -543,13 +552,12 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
     // 回调闭包里的 state 是发起那一刻的旧值，永远看不到超时后的 true。
     directExposedAtRef.current = 0;
     // 到点转直链：此时才第一次向托管域名发文档请求（pending 期间一次都没发过）。
-    const fallbackTimer = window.setTimeout(() => {
+    const fallbackTimer = playerRequest ? undefined : window.setTimeout(() => {
       if (!alive) return;
-      if (playerRequest) { playerRequest.abort(); return; }
       directExposedAtRef.current = Date.now();
       setDirectFallbackFor(site.siteUrl);
-    }, playerRequest ? 25_000 : DIRECT_FALLBACK_TIMEOUT_MS);
-    getShareSiteContent(token, site.id, password || undefined, playerRequest?.signal)
+    }, DIRECT_FALLBACK_TIMEOUT_MS);
+    getShareSiteContent(token, site.id, password || undefined, playerRequest?.signal, !!playerRequest)
       .then((res) => {
         if (!alive) return;
         if (res.success && res.data?.html) {
@@ -585,10 +593,10 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
         }
         // 取不回原文时仍回退直链 iframe（多数情况仍能显示），但把原因显式说出来，
         // 不再静默吞掉——用户至少知道「为什么这页可能是空白的」。
-        setEmbeddedHtmlError(res.error?.message || '未能取回网页原文，已回退直接加载');
+        setEmbeddedHtmlError(playerRequest ? filmPreviewError(res.error) : res.error?.message || '未能取回网页原文，已回退直接加载');
       })
       .catch(() => {
-        if (alive) setEmbeddedHtmlError('未能取回网页原文，已回退直接加载');
+        if (alive) setEmbeddedHtmlError(playerRequest ? filmPreviewError() : '未能取回网页原文，已回退直接加载');
       })
       .finally(() => {
         if (alive) setPreviewFetch({ siteUrl: site.siteUrl, settled: true });
@@ -999,10 +1007,10 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
               <RelatedDocumentsBar siteId={liveSite.id} variant="toolbar" reviewReader source={{ token, password: password || undefined }}
                 onNavigate={openRelatedDocument} />
             </div>
-            {token && !liveSite.wrappedAssetType && <ReviewVersionBar review={review} canUpload={liveSite.viewerCanEdit === true} readerToolbar readerStage={reviewFrameRef} inputRef={replaceInputRef} />}
-            {isMobile && token && <ReviewReaderTabs discussion={showComments} count={commentCount}
-              documentId={documentPanelId} discussionId={discussionPanelId} onChange={setShowComments}
-              trailing={!liveSite.wrappedAssetType && <ReviewBubbleToggle annotations={annotations} readerLayout />} />}
+            {token && !liveSite.wrappedAssetType && <ReviewVersionBar review={review} canUpload={liveSite.viewerCanEdit === true} readerToolbar mobileMenu={isMobile} readerStage={reviewFrameRef} inputRef={replaceInputRef} />}
+            {isMobile && token && <ReviewReaderTabs discussion={showComments} count={commentCount} asking={showAsk}
+              documentId={documentPanelId} discussionId={discussionPanelId}
+              onChange={discussion => { setShowAsk(false); setShowComments(discussion); }} />}
             {/* 常用操作用图标直达；低频操作收进更多，避免挤压网页标题。 */}
             <div className="share-topbar-actions">
               {review.showVersionHistory && !isMobile && historyHint && !review.historical && <ReviewHistoryHint value={historyHint} onOpen={id => review.setVersionPreview({ id })} />}
@@ -1042,6 +1050,8 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
                 if (!result.success) throw new Error('refresh failed');
                 setData(result.data);
               }}>
+              {textEdit.menu}
+              {isMobile && token && !liveSite.wrappedAssetType && <ReviewMobileMenuItems review={review} />}
               {token && !liveSite.wrappedAssetType && liveSite.viewerCanEdit === true && <ReviewUploadMenuItem review={review} inputRef={replaceInputRef} />}
               {isMobile && site.viewerIsOwner && <button type="button" role="menuitem" className="share-topbar-btn" onClick={() => setRenameOpen(true)}>
                 <Pencil size={15} />修改标题
@@ -1154,7 +1164,7 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
           )}
         </div>
         <div id={documentPanelId} role={isMobile && token ? 'tabpanel' : undefined} aria-labelledby={isMobile && token ? `${documentPanelId}-tab` : undefined}
-          aria-hidden={isMobile && showComments && !isFullscreen ? true : undefined}
+          aria-hidden={isMobile && (showComments || showAsk) && !isFullscreen ? true : undefined}
           className="review-document-stage" style={{ position: 'relative', minHeight: 0, minWidth: 0, gridColumn: 1, gridRow: isFullscreen ? 1 : 2, background: 'var(--review-b-paper)' }}>
           <AnnotationModeBar annotations={annotations} onCancel={() => setShowComments(true)} />
           {pageFullscreen && (
@@ -1189,9 +1199,13 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
               避免用户上传 HTML 获得 MAP 同源能力。
               PDF 壳子仍走 siteUrl：它需要以托管域名为文档源才加载得到同目录那份 PDF。 */}
           <HostedPdfDownloadStatus status={pdfDownload.status} />
-          <iframe
+          <PublishedPreviewFrame
+            key={site.id}
+            film={managedCodeVideo && !videoPreviewFailed ? site : undefined}
+            publicationUrl={review.publication?.siteUrl}
+            pending={previewSource === 'pending'}
             ref={pdfDownload.iframeRef}
-            key={`${review.historical ? review.selected?.id : 'live'}:${previewSource === 'srcdoc' ? 'srcdoc' : 'direct'}`}
+            frameKey={`${review.historical ? review.selected?.id : 'live'}:${previewSource === 'srcdoc' ? 'srcdoc' : 'direct'}`}
             onLoad={() => {
               pdfDownload.notifyFrame();
               if (previewSource !== 'pending') annotations.notifyFrame();
@@ -1200,7 +1214,7 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
             // iframe 会把分享页自己再加载一遍。下面那块空态提示正是为这种站点准备的。
             src={previewSource === 'direct' ? packageReader.url || site.siteUrl || undefined : undefined}
             srcDoc={previewSource === 'srcdoc' && iframeHtml
-              ? pdfDownload.decorateHtml(withAnnotationRuntime(withSrcDocFragmentHistory(iframeHtml))) : undefined}
+              ? pdfDownload.decorateHtml(withAnnotationRuntime(withSrcDocFragmentHistory(iframeHtml), review.publication?.top)) : undefined}
             title={site.title}
             style={{ border: 'none', height: '100%', minHeight: 0, display: 'block', background: '#fff' }}
             className="w-full"
@@ -1236,7 +1250,7 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
               发任何请求），所以这块不是「盖住什么」，而是这一刻屏幕上唯一的内容。
               等待有上限——DIRECT_FALLBACK_TIMEOUT_MS 到点即转直链，不会永远停在这里。
               判据抽在 shouldMaskDirectPreview，守卫见 ShareViewPage.preview.test.ts。 */}
-          {shouldMaskDirectPreview({ source: previewSource }) && (
+          {!review.publication && (!managedCodeVideo || videoPreviewFailed) && shouldMaskDirectPreview({ source: previewSource }) && (
             <div style={{
               position: 'absolute',
               inset: 0,
@@ -1252,13 +1266,13 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
               {/* 静止的「加载中」超过 2 秒就是体验缺陷（CLAUDE.md §6），这一段最长可到 6 秒 */}
               {videoPreviewFailed ? (
                 <>
-                  <div role="status">暂时打不开视频播放器</div>
+                  <div role="status">{embeddedHtmlError || '播放器未能加载，请重新打开。'}</div>
                   <button type="button" className="rounded-lg border border-token-subtle px-4 py-2 text-sm" onClick={() => setPreviewAttempt(value => value + 1)}>重新打开</button>
                 </>
               ) : (
                 <>
                   <MapSpinner size={22} />
-                  <div role="status">{managedCodeVideo ? '正在加载视频播放器…' : '正在取回网页原文…'}</div>
+                  <div role="status">正在取回网页原文…</div>
                 </>
               )}
             </div>
@@ -1309,13 +1323,19 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
         )}
 
         {/* 提问面板：从页头右上角的「提问」打开，占右栏、不浮在网页上 */}
-        {token && askEverOpened && data.ask?.enabled && (
+        {token && askEverOpened && (data.ask?.enabled || textEdit.edit) && (
           <aside className="review-sidebar review-b-surface" aria-label="提问"
+            data-ask-visible={showAsk && !isFullscreen && !review.historical || undefined}
             style={{ position: 'relative', zIndex: 3, gridColumn: sideBySide ? 2 : 1, gridRow: 2, minHeight: 0, width: isMobile ? '100%' : reviewSidebar.width, justifySelf: 'end', height: '100%',
+              background: 'var(--ask-edit-background, var(--review-b-panel))',
               display: showAsk && !isFullscreen && !review.historical ? 'flex' : 'none', flexDirection: 'column' }}>
-            <AskPanel source={{ mode: 'share', token, siteId: data.ask.siteId, password: password || undefined }}
+            {data.ask?.enabled ? <AskPanel source={{ mode: 'share', token, siteId: data.ask.siteId, password: password || undefined }}
               title={site.title || data.title || '这个页面'} welcome={data.ask.welcome} openingQuestions={data.ask.openingQuestions ?? []}
+              edit={textEdit.edit}
               allowAnonymous={data.ask.allowAnonymous} isMobile={isMobile} onClose={() => setShowAsk(false)} embedded />
+              : textEdit.edit && <div className="micro-standalone">
+                <MicroReplace key={site.id} {...textEdit.edit} onDismiss={() => setShowAsk(false)} />
+              </div>}
           </aside>
         )}
         {/* 网页不在分享页里修改（不稳定）：「帮我修改」只在网页列表的更多菜单里。

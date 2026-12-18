@@ -4,7 +4,7 @@ import { once } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { chromium } from 'playwright-core';
+import { chromium, type Page } from 'playwright-core';
 import { resolveBrowserExecutablePath } from '../quality/browser-runner.js';
 
 const exec = promisify(execFile);
@@ -68,9 +68,14 @@ export async function runBrowserFilmExport(job: BrowserFilmExportRequest | Brows
   });
   return await new Promise<string>((resolve, reject) => {
     let settled = false;
+    // 浏览器被系统回收或编码器无响应时，父进程及时释放整组工作进程。
+    let lastFrame: number | undefined;
+    const stopped = () => finish(new BrowserFilmExportFailure('worker_stopped', lastFrame));
+    let watchdog = setTimeout(stopped, 60_000);
     const finish = (error?: Error) => {
       if (settled) return;
       settled = true;
+      clearTimeout(watchdog);
       signal.removeEventListener('abort', abort);
       if (browserWorker.connected) browserWorker.disconnect();
       if (browserWorker.pid) {
@@ -83,13 +88,33 @@ export async function runBrowserFilmExport(job: BrowserFilmExportRequest | Brows
     signal.addEventListener('abort', abort, { once: true });
     browserWorker.once('error', error => finish(error));
     browserWorker.once('exit', () => finish(new BrowserFilmExportFailure('worker_stopped')));
-    browserWorker.once('message', (message: unknown) => {
+    browserWorker.on('message', (message: unknown) => {
+      // 最后一次写帧之后仍需编码器刷盘和移动 MP4 索引。单独限时，不能靠心跳无限续期。
+      if (message === 'finish_encoder' || message === 'verify_tracks') {
+        clearTimeout(watchdog);
+        watchdog = setTimeout(stopped, message === 'finish_encoder' ? 180_000 : 60_000);
+        return;
+      }
+      if (typeof message === 'number') {
+        lastFrame = message;
+        watchdog.refresh();
+        return;
+      }
       const result = message as ExportResult;
       finish(result.ok ? undefined : new BrowserFilmExportFailure(result.stage ?? 'initialize', result.frame));
     });
     if (signal.aborted) abort();
     else browserWorker.send({ job, work });
   });
+}
+
+// Chromium 158 在 about:blank 上直接 setContent 后加载 sandbox srcdoc 会终止浏览器。
+// 先提交一个完全由 Playwright 本地响应的父文档，其余请求仍由 context 全部拦截。
+async function openFrameHost(page: Page, width: number, height: number) {
+  const url = 'https://frame.map.invalid/';
+  const body = `<!doctype html><iframe sandbox="allow-scripts" hidden></iframe><canvas width="${width}" height="${height}"></canvas>`;
+  await page.route(url, route => route.fulfill({ contentType: 'text/html; charset=utf-8', body }), { times: 1 });
+  await page.goto(url);
 }
 
 async function renderCover(job: BrowserFilmCoverRequest, work: string) {
@@ -99,7 +124,7 @@ async function renderCover(job: BrowserFilmCoverRequest, work: string) {
     const context = await browser.newContext({ serviceWorkers: 'block' });
     await context.route('**/*', route => route.abort());
     const page = await context.newPage();
-    await page.setContent('<!doctype html><iframe sandbox="allow-scripts" hidden></iframe><canvas width="480" height="270"></canvas>');
+    await openFrameHost(page, 480, 270);
     const cover = await page.evaluate(async ({ html, times }) => {
       const iframe = document.querySelector('iframe')!;
       const canvas = document.querySelector('canvas')!;
@@ -137,6 +162,7 @@ async function renderCover(job: BrowserFilmCoverRequest, work: string) {
           }
         }
         if (score > best.score) best = { score, data: canvas.toDataURL('image/webp', .8).split(',')[1] };
+        if (time === 0 && best.score > 0) break;
       }
       return best.data;
     }, { html: job.html, times: job.coverTimes });
@@ -161,14 +187,14 @@ async function renderInIsolatedWorker(job: BrowserFilmExportRequest, work: strin
   const ffmpeg = spawn('ffmpeg', ['-v', 'error', '-nostdin', '-protocol_whitelist', 'file,pipe',
     '-f', 'image2pipe', '-framerate', String(fps), '-vcodec', 'png', '-i', 'pipe:0', '-i', audioPath,
     '-map', '0:v:0', '-map', '1:a:0', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21',
-    '-pix_fmt', 'yuv420p', '-threads', '2', '-c:a', 'copy', '-movflags', '+faststart', '-shortest', output],
+    '-pix_fmt', 'yuv420p', '-threads', '2', '-c:a', 'copy', '-movflags', '+faststart', '-t', String(job.durationSec), output],
     { stdio: ['pipe', 'ignore', 'ignore'] });
   const encoderDone = once(ffmpeg, 'exit');
   ffmpeg.stdin.on('error', () => { /* encoderDone reports the cause */ });
   let frame = 0;
   let stage: ExportStage = 'renderer_ready';
   try {
-    await page.setContent('<!doctype html><iframe sandbox="allow-scripts" hidden></iframe><canvas width="1920" height="1080"></canvas>');
+    await openFrameHost(page, 1920, 1080);
     await page.evaluate(html => new Promise<void>((resolve, reject) => {
       const iframe = document.querySelector('iframe')!;
       const timeout = setTimeout(() => { removeEventListener('message', ready); reject(new Error('Playback renderer unavailable')); }, 15_000);
@@ -180,6 +206,7 @@ async function renderInIsolatedWorker(job: BrowserFilmExportRequest, work: strin
       iframe.srcdoc = html;
     }), job.html);
     for (frame = 0; frame < Math.ceil(job.durationSec * fps); frame++) {
+      process.send?.(frame);
       stage = 'capture_frame';
       const png = await page.evaluate(({ time, id }) => new Promise<string>((resolve, reject) => {
         const iframe = document.querySelector('iframe')!;
@@ -216,13 +243,15 @@ async function renderInIsolatedWorker(job: BrowserFilmExportRequest, work: strin
       await new Promise<void>((resolve, reject) => ffmpeg.stdin.write(Buffer.from(png, 'base64'), error => error ? reject(error) : resolve()));
     }
     stage = 'finish_encoder';
+    process.send?.(stage);
     ffmpeg.stdin.end();
     const [exit] = await encoderDone;
     if (exit !== 0) throw new Error('FFmpeg could not finish the video');
     stage = 'verify_tracks';
+    process.send?.(stage);
     const probe = await exec('ffprobe', ['-v', 'error', '-protocol_whitelist', 'file,pipe', '-show_entries',
-      'stream=codec_type', '-of', 'csv=p=0', output], { timeout: 8_000, maxBuffer: 16_384 });
-    if (!probe.stdout.includes('video') || !probe.stdout.includes('audio')) throw new Error('Export is missing media tracks');
+      'stream=codec_type,codec_name,duration', '-of', 'json', output], { timeout: 8_000, maxBuffer: 16_384 });
+    verifyTracks(probe.stdout, job.durationSec);
     return { ok: true };
   } catch {
     return { ok: false, frame, stage };
@@ -232,7 +261,15 @@ async function renderInIsolatedWorker(job: BrowserFilmExportRequest, work: strin
   }
 }
 
+export function verifyTracks(probe: string, duration: number) {
+  const { streams } = JSON.parse(probe) as { streams: { codec_type: string; codec_name: string; duration: string }[] };
+  const valid = (type: string, codec: string) => streams.some(s => s.codec_type === type && s.codec_name === codec
+    && Number.isFinite(Number(s.duration)) && Math.abs(Number(s.duration) - duration) <= 0.15);
+  if (!valid('video', 'h264') || !valid('audio', 'aac')) throw new Error('Export track duration or format is invalid');
+}
+
 if (process.env.MAP_FILM_EXPORT === '1') {
+  process.once('disconnect', () => process.exit(1));
   process.once('message', async (value: { job: BrowserFilmExportRequest | BrowserFilmCoverRequest; work: string }) => {
     const result = await ('coverTimes' in value.job ? renderCover(value.job, value.work)
       : renderInIsolatedWorker(value.job, value.work)).catch(() => ({ ok: false }));

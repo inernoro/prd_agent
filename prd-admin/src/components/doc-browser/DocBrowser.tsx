@@ -21,7 +21,7 @@ import {
   Search, ChevronRight, ChevronDown, Pin, PinOff,
   Trash2, FilePlus, FolderPlus,
   Pencil, Save, X,
-  Sparkles, Wand2, Tags, Replace, BookOpen, SlidersHorizontal, Share2, ExternalLink, Copy,
+  Sparkles, MessageCircleQuestion, Tags, Replace, BookOpen, SlidersHorizontal, Share2, ExternalLink, Copy,
   Globe, Maximize2, Minimize2, Video, AudioLines, FileUp, FileText, MoreHorizontal,
   ZoomIn, ZoomOut,
 } from 'lucide-react';
@@ -33,6 +33,7 @@ import { MarkdownViewer } from '@/components/file-preview/MarkdownViewer';
 
 // Markdown 所见即所得编辑器（懒加载独立 chunk）。富文本仅对 markdown 类型启用，源码模式仍为 textarea。
 const MDEditor = lazy(() => import('@uiw/react-md-editor'));
+import { Button } from '@/components/design/Button';
 import { SegmentPills } from '@/components/design/SegmentPills';
 import ActionMenu, { type ContextMenuItem as MenuItem } from '@/components/ui/ContextMenu';
 import { commonIconKind, folderDisplayName, resolveRowSlot, rowIconKind, rowTooltip, soleFolderId, splitDocType, type RowSlot } from './docBrowserRow';
@@ -438,8 +439,8 @@ export type DocBrowserProps = {
   transcribeFailure?: FailedTranscriptionNotice | null;
   /** 当前条目那条在途转录 run；有值时结果区顶部显示三阶段进度而不是手动入口 */
   transcribeRun?: TranscribeStatusRun | null;
-  /** 点击"再加工"时触发（仅 text entries 显示） */
-  onReprocess?: (entryId: string) => void;
+  /** 打开当前文档的问答与智能体面板。未提供时只读阅读器不显示入口。 */
+  onReprocess?: (entryId: string, selection?: import('../context-ask/MicroReplace').TextSelection) => void;
   /** 音频原文页的问答入口；可预置带时间引用约束的提问。 */
   onAskRecording?: (entryId: string) => void;
   /** 点击"分享"时触发（仅文档条目显示），分享单篇文档 */
@@ -723,7 +724,7 @@ function ContextMenu({
   onRename?: (entry: DocBrowserEntry) => void;
   onGenerateSubtitle?: (entryId: string) => void;
   onTranscribe?: (entryId: string) => void;
-  onReprocess?: (entryId: string) => void;
+  onReprocess?: (entryId: string, selection?: import('../context-ask/MicroReplace').TextSelection) => void;
   onShareEntry?: (entryId: string) => void;
   onReplaceFile?: (entryId: string) => void;
   categories?: string[];
@@ -746,7 +747,7 @@ function ContextMenu({
     { key: 'ai', label: '', divider: true },
     canTranscribe(entry) && !!onTranscribe && { key: 'transcribe', label: '转录并生成摘要', icon: <AudioLines size={15} />, onClick: () => onTranscribe(entry.id) },
     canGenerateSubtitle(entry) && !!onGenerateSubtitle && { key: 'subtitle', label: '生成字幕', icon: <Sparkles size={15} />, onClick: () => onGenerateSubtitle(entry.id) },
-    canReprocess(entry) && !!onReprocess && { key: 'reprocess', label: '交给智能体处理', icon: <Wand2 size={15} />, onClick: () => onReprocess(entry.id) },
+    canReprocess(entry) && !!onReprocess && { key: 'reprocess', label: '问问 AI', icon: <MessageCircleQuestion size={15} />, onClick: () => onReprocess(entry.id) },
     editable && { key: 'copy', label: '复制链接', icon: <Copy size={15} />, rare: true, onClick: () => { navigator.clipboard.writeText(entryLink()).catch(() => {}); } },
     editable && { key: 'open', label: '在新窗口打开', icon: <ExternalLink size={15} />, rare: true, onClick: () => { window.open(entryLink(), '_blank', 'noopener'); } },
     editable && !!onSetPrimary && !isPrimary && { key: 'primary', label: '设为主文档', icon: <Star size={15} />, rare: true, onClick: () => onSetPrimary(entry.id) },
@@ -2817,7 +2818,7 @@ export function DocBrowser({
     ? 'surface-reading relative flex flex-shrink-0 flex-col rounded-xl overflow-hidden'
     : 'relative flex flex-shrink-0 flex-col';
 
-  // ── 沉浸阅读单行顶栏（移动端）：返回 + 标题 + 字号 + 全屏 + 更多合成一行，
+  // ── 沉浸阅读单行顶栏（移动端）：返回 + 标题 + 问答 + 字号 + 全屏 + 更多合成一行，
   //    替代「AppShell 顶栏 + 阅读工具栏」两行（2026-08-10 用户「还有这么多空间没有利用到」）──
   const mobileImmersiveReading = immersiveActive && mobileDetail && !!selectedEntryData && !selectedEntryData.isFolder;
   const selectedIsHtmlPreview = !!selectedEntryData && !selectedEntryData.isFolder
@@ -2859,13 +2860,21 @@ export function DocBrowser({
     </>
   ) : null;
 
+  // 直接用阅读器当前选中的条目。与目录右键共用正文判定，分享阅读器不传 onReprocess。
+  const askAction = !editMode && onReprocess && selectedEntryData && canReprocess(selectedEntryData) ? (
+    <Button variant="primary" size="xs" className="shrink-0 whitespace-nowrap gap-1.5 max-md:h-11 max-md:px-2"
+      title="向当前文档提问，可引用技能" aria-haspopup="dialog"
+      onClick={() => onReprocess(selectedEntryData.id)}>
+      <MessageCircleQuestion size={15} aria-hidden /> 问问 AI
+    </Button>
+  ) : null;
+
   // 「更多」按钮 + 菜单：桌面渲染在工具栏尾部、移动端渲染在沉浸顶栏——同一份节点，杜绝双份漂移
   const readerMoreNode = (() => {
     const sel = selectedEntryData;
     if (!sel || sel.isFolder) return null;
     const showSubtitle = canGenerateSubtitle(sel) && !!onGenerateSubtitle;
     const showTranscribe = canTranscribe(sel) && !!onTranscribe;
-    const showReprocess = canReprocess(sel) && !!onReprocess;
     const isAcc = !!(sel.metadata?.kind === 'acceptance-report' || sel.metadata?.verdict);
     const showEvidence = isAcc && !!preview?.text && !editMode;
     const showVersions = !!versionApi && !isMobile && !editMode;
@@ -2875,7 +2884,7 @@ export function DocBrowser({
     const isSubscription = canOpenSubscriptionPanel(sel);
     const githubSha = sel.metadata?.github_sha;
     const showSubscription = isSubscription && !!onOpenSubscription;
-    // 移动端把低频动作（目录 / 划词评论 / 编辑）折进菜单，顶栏只留 字号/全屏/更多
+    // 移动端把低频动作（目录 / 划词评论 / 编辑）折进菜单，顶栏保留问答、字号、全屏和更多
     const showDirectoryItem = isMobile;
     const showCommentsItem = isMobile && !!trackedEntryForComments;
     const showEditItem = isMobile && !!onSaveContent
@@ -2894,7 +2903,7 @@ export function DocBrowser({
       infoTags.length > 0 && `标签：${infoTags.join('、')}`,
     ].filter(Boolean);
     const infoAny = !!vc || infoNotes.length > 0;
-    const any = showSubtitle || showTranscribe || showReprocess || showEvidence || showVersions
+    const any = showSubtitle || showTranscribe || showEvidence || showVersions
       || showSubscription || showDirectoryItem || showCommentsItem || showEditItem || infoAny || !!readerMenuExtra;
     if (!any) return null;
     return (
@@ -2943,10 +2952,6 @@ export function DocBrowser({
             <ReaderMoreItem icon={<Sparkles size={13} />} label="生成字幕"
               onClick={() => { setReaderMoreOpen(false); onGenerateSubtitle!(sel.id); }} />
           )}
-          {showReprocess && (
-            <ReaderMoreItem icon={<Wand2 size={13} />} label="用智能体加工"
-              onClick={() => { setReaderMoreOpen(false); onReprocess!(sel.id); }} />
-          )}
           {showEvidence && (
             <ReaderMoreItem icon={<Workflow size={13} />} label="证据板"
               onClick={() => { setReaderMoreOpen(false); setEvidenceGraphOpen(true); }} />
@@ -2968,7 +2973,7 @@ export function DocBrowser({
   return (
     <TagColorsContext.Provider value={tagColorsCtxValue}>
     <div className={rootClass} style={{ minHeight: 0 }}>
-      {/* ── 沉浸阅读单行顶栏（移动端，portal 到 body）：返回 + 标题 + 字号 + 全屏 + 更多。
+      {/* ── 沉浸阅读单行顶栏（移动端，portal 到 body）：返回 + 标题 + 问答 + 字号 + 全屏 + 更多。
           AppShell 顶栏与阅读工具栏两行合一，编辑态只留 返回 + 标题（保存/取消在下方工具栏行）。 ── */}
       {mobileImmersiveReading && !readerFullscreen && createPortal(
         <header
@@ -2997,6 +3002,7 @@ export function DocBrowser({
           </span>
           {!editMode && (
             <>
+              {askAction}
               {zoomControlsNode}
               <button
                 type="button"
@@ -3479,7 +3485,7 @@ export function DocBrowser({
             {(!immersiveActive || editMode) && (
             <div
               className={unified
-                ? 'flex h-12 shrink-0 flex-nowrap items-center gap-1 px-4'
+                ? '@container flex h-12 shrink-0 flex-nowrap items-center gap-1 px-4'
                 : `flex items-center gap-2 py-2.5 ${isMobile ? 'px-3 flex-nowrap overflow-x-auto' : 'px-5 flex-wrap'}`}
               data-reader-header={unified ? 'unified' : undefined}
               style={{
@@ -3654,6 +3660,7 @@ export function DocBrowser({
               {unified && !editMode && unifiedHeader?.actions && (
                 <div className="ml-2 flex shrink-0 items-center gap-1.5">{unifiedHeader.actions}</div>
               )}
+              {askAction}
               {(!isMobile || !immersiveActive) && readerMoreNode}
             </div>
             )}
@@ -3720,6 +3727,7 @@ export function DocBrowser({
               })()}
               <div
                 ref={contentAreaRef}
+                data-document-entry={selectedEntryId}
                 className={`flex-1 min-w-0 relative ${recordingWorkbench ? 'flex flex-col' : `${isMobile ? 'px-4' : 'px-6'} py-4`}`
                   // 就地 diff 的着色挂在容器类上：正文里的 <ins>/<del> 会被 sanitize 剥掉 class，
                   // 只能由容器按标签选择（styles/doc-diff.css）。
@@ -3944,6 +3952,30 @@ export function DocBrowser({
                       const snap = captureSelectionSnapshot();
                       if (!snap) return;
                       setComposer(snap);
+                      clearLiveSelection();
+                    } : undefined}
+                    onMicroReplace={selectionAiAvailable && onReprocess ? () => {
+                      const snap = captureSelectionSnapshot();
+                      if (!snap) return;
+                      const body = selectionRawContent ?? '';
+                      const range = resolveSelectionRange(body, snap.sel);
+                      if (!range || !isReplaceSafe(body, range)) {
+                        toast.warning('无法安全定位', '请重新划选不跨越链接的文字。');
+                        return;
+                      }
+                      const offset = frontmatterPrefixOf(preview?.text ?? '', body).length + range.start;
+                      const selected = window.getSelection();
+                      const live = selected?.rangeCount ? selected.getRangeAt(0).cloneRange() : undefined;
+                      const text = body.slice(range.start, range.end);
+                      onReprocess(snap.entryId, { offset, text, reveal: paragraph => {
+                        const viewport = contentAreaRef.current;
+                        if (viewport?.dataset.documentEntry === snap.entryId) scrollToTextInContainer(viewport, paragraph, true);
+                      }, locate: () => {
+                        const viewport = contentAreaRef.current;
+                        if (!live || !viewport?.contains(live.commonAncestorContainer) || live.toString() !== text) return null;
+                        const rect = live.getBoundingClientRect(), bounds = viewport.getBoundingClientRect();
+                        return rect.top >= bounds.top && rect.bottom <= bounds.bottom ? rect : null;
+                      } });
                       clearLiveSelection();
                     } : undefined}
                     onAiRewrite={selectionAiAvailable ? () => {
@@ -4416,6 +4448,7 @@ function SelectionActionPopover({
   selection,
   onAddComment,
   onAiRewrite,
+  onMicroReplace,
   onAiImage,
 }: {
   selection: ContentSelectionInfo;
@@ -4423,11 +4456,13 @@ function SelectionActionPopover({
   onAddComment?: () => void;
   /** 可写 + 文本类条目时提供：划词 AI 改写 */
   onAiRewrite?: () => void;
+  onMicroReplace?: () => void;
   /** 可写 + 文本类条目时提供：为选中内容配图 */
   onAiImage?: () => void;
 }) {
   const actions = [
     onAddComment && { key: 'comment', icon: <MessageSquarePlus size={13} />, label: '评论', onClick: onAddComment },
+    onMicroReplace && { key: 'micro', icon: <MessageCircleQuestion size={13} />, label: '微替换', onClick: onMicroReplace },
     onAiRewrite && { key: 'rewrite', icon: <Sparkles size={13} />, label: 'AI 改写', onClick: onAiRewrite },
     onAiImage && { key: 'image', icon: <ImagePlus size={13} />, label: '配图', onClick: onAiImage },
   ].filter(Boolean) as Array<{ key: string; icon: ReactNode; label: string; onClick: () => void }>;
@@ -4464,8 +4499,12 @@ function SelectionActionPopover({
  * 批次 D：在容器 DOM 里查找指定文本并 scroll + 闪烁高亮。
  * 使用 TreeWalker 遍历所有 text node，找到第一处匹配即停。
  */
-function scrollToTextInContainer(container: HTMLElement | null, text: string) {
+function scrollToTextInContainer(container: HTMLElement | null, text: string, unique = false) {
   if (!container || !text) return;
+  if (unique) {
+    const body = container.textContent ?? '';
+    if (body.indexOf(text) !== body.lastIndexOf(text)) return;
+  }
   const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
   let node: Node | null;
   while ((node = walker.nextNode())) {
@@ -4476,7 +4515,9 @@ function scrollToTextInContainer(container: HTMLElement | null, text: string) {
       range.setStart(node, idx);
       range.setEnd(node, idx + text.length);
       const el = (node.parentElement ?? container) as HTMLElement;
-      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      el.scrollIntoView({ behavior: reduced ? 'instant' : 'smooth', block: 'center' });
+      if (reduced) return;
       // 闪烁高亮：短暂添加一个 class
       const originalBg = el.style.backgroundColor;
       const originalTransition = el.style.transition;

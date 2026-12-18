@@ -63,6 +63,7 @@ import { recordSiteView } from '@/services/real/webAnalytics';
 import { SiteViewersDrawer } from '@/components/web-hosting/SiteViewersDrawer';
 import { ShareAnalyticsDrawer } from '@/components/web-hosting/ShareAnalyticsDrawer';
 import SitePreviewModal from '@/components/web-hosting/SitePreviewModal';
+import { CodeFilmTitleCover, useCodeFilmPoster } from '@/components/web-hosting/AssetCardMedia';
 import { QuickVideoJobLink, QuickVideoLauncher, quickVideoJobLabel, useQuickVideoSourceJobs } from '@/pages/quick-creation-agent/QuickVideoLauncher';
 import type { QcSourceVideoJob } from '@/pages/quick-creation-agent/types';
 import { ToolbarPopover } from '@/components/design/ToolbarPopover';
@@ -564,6 +565,8 @@ export default function WebPagesPage() {
   const [viewersTarget, setViewersTarget] = useState<{ siteId: string; siteTitle: string } | null>(null);
   const [sitePreview, setSitePreview] = useState<{ site: HostedSite; openComments: boolean } | null>(null);
   const commentSite = sitePreview?.site;
+  // 缩略网页可能在加载完成后自动聚焦，影片打开期间避免它们截走播放器的空格键。
+  const pauseLivePreview = searchFocused || !!commentSite?.isCodeVideo;
   const relatedOpenId = new URLSearchParams(location.search).get('openSite');
   const [relatedOpenError, setRelatedOpenError] = useState('');
   const showSitePreview = useCallback((site: HostedSite) => setSitePreview({ site, openComments: false }), []);
@@ -1422,7 +1425,7 @@ export default function WebPagesPage() {
           <div key={site.id} className="min-w-0">
             <SiteCard
               site={site}
-              pauseLivePreview={searchFocused}
+              pauseLivePreview={pauseLivePreview}
               size={cardSize}
               selected={selectedIds.has(site.id)}
               fresh={freshIds.has(site.id)}
@@ -1447,7 +1450,7 @@ export default function WebPagesPage() {
         {items.map(site => (
           <SiteListItem
             showFolder={groupMode !== 'folder' && currentSpace.kind !== 'team'}
-            pauseLivePreview={searchFocused}
+            pauseLivePreview={pauseLivePreview}
             traffic={siteTraffic[site.id]}
             activity={siteActivity[site.id]}
             relatedSummary={relatedSummaries[site.id]}
@@ -2246,7 +2249,7 @@ export default function WebPagesPage() {
                 site={selectedSite}
                 links={shareLinks}
                 visitorCount={siteVisitors[selectedSite.id]}
-                pauseLivePreview={searchFocused}
+                pauseLivePreview={pauseLivePreview}
                 menuActions={buildCardActionLayers({
                   site: selectedSite,
                   caps: siteCaps(selectedSite),
@@ -3184,6 +3187,7 @@ export function SiteListItem({ site, showFolder = false, pauseLivePreview, selec
   const shareTitle = isPublic && shared ? '已发布到公开页，另有有效的分享链接' : isPublic ? '已发布到公开页' : shared ? '有有效的分享链接' : '还没有分享';
   const editCount = activity?.editCount ?? 0;
   const video = site.isCodeVideo === true || site.wrappedAssetType === 'video';
+  const { showTitle, onPosterError } = useCodeFilmPoster(site.isCodeVideo === true, site.coverImageUrl);
   const videoBusy = Boolean(videoJob && ['queued', 'running', 'trial-ready'].includes(videoJob.status));
   const { onPointerDown } = useDockDrag({
     mime: WEB_PAGE_MIME,
@@ -3221,8 +3225,10 @@ export function SiteListItem({ site, showFolder = false, pauseLivePreview, selec
       </label>
 
       <div className="site-list__thumb" data-video={video ? '' : undefined} aria-hidden>
-        {site.coverImageUrl ? (
-          <img src={site.coverImageUrl} alt="" />
+        {showTitle ? (
+          <CodeFilmTitleCover compact title={site.title} />
+        ) : site.coverImageUrl ? (
+          <img src={site.coverImageUrl} alt="" onError={onPosterError} />
         ) : isPdfSite(site) ? (
           <PdfThumbnail compact />
         ) : (

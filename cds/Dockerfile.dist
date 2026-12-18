@@ -1,3 +1,5 @@
+# syntax=mirror.gcr.io/docker/dockerfile:1.19.0@sha256:b6afd42430b15f2d2a4c5a02b919e98a525b785b1aaff16747d2f623364e39b6
+# COPY --exclude 需要 1.19，不能依赖各台 runner 内置的解析器版本。
 # cds/Dockerfile.dist —— CDS 自更新「极速版」产物载体（不是运行镜像）。
 #
 # CI（.github/workflows/cds-prebuilt.yml）在 GitHub Actions 上把 CDS 编译好
@@ -11,9 +13,14 @@
 # FROM scratch：无运行时、无 base layer，只作产物搬运；CDS 仍以宿主 systemd 进程跑，
 # 不在容器里运行。构建 context = ./cds，故 COPY 路径相对 cds/。
 FROM scratch
-COPY dist /dist
-COPY web/dist /web-dist
-COPY cds-prebuilt-manifest.json /manifest.json
+# 把大且稳定的资源放在前面。版本文件独占一层，后端或提交号变化时，
+# 即使构建器不支持独立层合并，也能沿用已验证的前端层。
+COPY --link web/dist/tutorials /web-dist/tutorials
+COPY --link web/dist/fonts /web-dist/fonts
+COPY --link --exclude=fonts --exclude=tutorials --exclude=.build-sha web/dist /web-dist
+COPY --link dist /dist
+COPY --link web/dist/.build-sha /web-dist/.build-sha
+COPY --link cds-prebuilt-manifest.json /manifest.json
 # scratch 无 CMD/ENTRYPOINT 时 `docker create` 会因 "No command specified" 失败，
 # 导致自更新快路径永远回退本机现编。给一个无害 CMD 兜底（永不执行——只 create+cp+rm）。
 # 运行层（cds-prebuilt-runtime.ts）同时显式传命令，双保险。

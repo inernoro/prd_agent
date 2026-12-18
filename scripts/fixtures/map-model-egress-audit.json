@@ -276,6 +276,13 @@
       },
       "purpose": "既有工作流HTTP集成/视频下载及远程运行工具；LLM能力走网关，工厂出口阻止模型协议直连；保留既有 ffmpeg/ffprobe 媒体处理，新子进程用途须单独审计，进程网络仍需部署层隔离"
     },
+    "prd-api/src/PrdAgent.Api/Services/CdsFilmRenderer.cs": {
+      "calls": {
+        "call:SendAsync:359d8a7f17122855f0a7004b": 1,
+        "call:SendAsync:d4e75d977e99a37d1bd41c08": 1
+      },
+      "purpose": "仅限专用渲染器主动建立的入站连接。二进制仅配对挑战，文本仅自检、就绪、受限渲染参数和短时对象授权；不传影片、不调用模型。"
+    },
     "prd-api/src/PrdAgent.Api/Services/CdsReportImportService.cs": {
       "calls": {
         "call:CreateClient:ca4959a4edf7d258c3ac29e8": 1,

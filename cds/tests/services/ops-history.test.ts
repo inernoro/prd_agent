@@ -33,6 +33,13 @@ describe('运营时间轴的证据边界',()=>{
     expect(points[0]).toMatchObject({at:0,count:2,load:81,peak:125,lag:230,cpu:45,queued:3});
     expect(points[1]).toMatchObject({at:120000,cpu:null,lag:null});
   });
+  it('主机负载峰值与归因同帧，平峰取后一次，历史缺失不补用邻近记录',()=>{
+    const current={load:100,cpu:60,memory:50,lag:null,queued:0,running:1};
+    const sample=(at:number,load:number)=>({...current,at,load,context:{at,spanMs:1000,actions:[]}});
+    const items=[sample(1000,50),sample(2000,98),sample(3000,98),sample(4000,77)];
+    expect(summarizePoints(items,60000)[0].context?.at).toBe(3000);
+    expect(summarizePoints([...items,{...current,at:5000}],60000)[0].context).toBeUndefined();
+  });
   it('独立保留回滚、去重的构建阶段及部署，过滤明细和敏感内容',()=>{
     expect(rows.map(r=>r.kind)).toEqual(['deploy','build','release','update']);
     expect(rows[0]).toMatchObject({status:'ok',project:'p'});

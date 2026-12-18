@@ -1,19 +1,23 @@
+import type { EditOptions } from '../../context-ask/MicroReplace';
 import { useCallback, useEffect, useState } from 'react';
-import { Send, Sparkles, X } from 'lucide-react';
+import { Sparkles, X } from 'lucide-react';
 import { ASK_REFUSAL_REGISTRY, resolveAskRefusal } from './askRefusal';
-import AskThread from './AskThread';
+import { ReaderLibrary, ReaderCheckTool } from '../../context-ask/ReaderChecks';
+import { ContextAsk } from '../../context-ask/ContextAsk';
 import { AskExportMenu } from './AskExportMenu';
 import { AskResizeHandle, useAskWidth } from './AskResizeHandle';
 import { clampAskWidth } from './askDockGeometry';
-import { useImeSubmit } from '@/hooks/useImeSubmit';
-import { MapSpinner } from '@/components/ui/VideoLoader';
+import { hasEffectivePermission } from '@/lib/permissionAccess';
 import { useAuthStore } from '@/stores/authStore';
-import { ASK_MAX_QUESTION_LENGTH, type AskSource } from './askTypes';
+import { ASK_MAX_QUESTION_LENGTH, type ReadingSkill, type AskSource } from './askTypes';
 import { useAskQuota } from './useAskQuota';
 import { useAskStream } from './useAskStream';
 
 interface Props {
   source: AskSource;
+  actions?: React.ReactNode;
+  edit?: EditOptions;
+  canEditSite?: boolean;
   /** 面板标题，通常是站点名 */
   title: string;
   welcome?: string | null;
@@ -44,8 +48,9 @@ interface Props {
  * 而托管内容里 reveal.js 幻灯片恰恰是最常见的形态之一。
  */
 export default function AskPanel({
-  source, title, welcome, openingQuestions, allowAnonymous, onClose, isMobile, embedded, hidden,
+  source, title, welcome, openingQuestions, allowAnonymous, onClose, isMobile, embedded, hidden, actions, edit, canEditSite,
 }: Props) {
+  const canWrite = useAuthStore(s => hasEffectivePermission(s.permissions, 'web-pages.write', s.isRoot));
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
   const { messages, status, phaseMessage, elapsedSeconds, model, gateError, isBusy, ask, retry, cancel, rate } = useAskStream(source);
   const [chatWidth, setChatWidth] = useAskWidth();
@@ -55,8 +60,11 @@ export default function AskPanel({
     window.addEventListener('resize', resize);
     return () => window.removeEventListener('resize', resize);
   }, []);
+  const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState('');
-  const submitKeys = useImeSubmit(() => submit(draft));
+  const [skill, setSkill] = useState<ReadingSkill>();
+  const token = source.mode === 'share' ? source.token : null;
+  useEffect(() => { setSkill(undefined); setDraft(''); }, [source.siteId, token, isAuthenticated]);
 
   // 几种「问不了」各有各的下一步，判定收在 resolveAskRefusal 里（有守卫）
   const refusal = resolveAskRefusal({ isAuthenticated, allowAnonymous, gateErrorCode: gateError?.code });
@@ -76,21 +84,22 @@ export default function AskPanel({
     (text: string) => {
       const q = text.trim();
       if (!q || isBusy || blocked) return;
-      setDraft('');
-      void ask(q);
+      setDraft(current => current === text ? '' : current);
+      if (skill) void ask(q, undefined, skill);
+      else void ask(q);
     },
-    [ask, isBusy, blocked],
+    [ask, isBusy, blocked, skill],
   );
 
+  const author = source.mode === 'site' && canEditSite && canWrite && isAuthenticated;
   return (
+    <ReaderLibrary source={author ? { kind: 'web', id: source.siteId } : undefined}>
     <div
       style={{
         display: hidden ? 'none' : 'flex',
         flexDirection: 'column',
-        // 浮层模式必须**不透明**：--panel-solid 只有 92% 不透明度，抽屉压在访客页顶栏上时，
-        // 「全屏演示 / 评论」那几个按钮会隔着面板幽幽透出来，看着像渲染坏了。
-        // 嵌入模式由父容器给底，保留原来的半透观感。
-        background: embedded ? 'var(--panel-solid, var(--bg-elevated))' : 'var(--bg-elevated)',
+        // 手机选区保留正文，其余状态使用不透字的纸面。
+        background: embedded ? 'var(--ask-edit-background, var(--dialog-surface))' : 'var(--dialog-surface)',
         color: 'var(--text-primary)',
         // 嵌入模式由父容器定位；浮层模式自己 fixed（移动端全屏、桌面端右侧抽屉）
         ...(embedded
@@ -105,8 +114,7 @@ export default function AskPanel({
                     right: 0,
                     bottom: 0,
                     width: clampAskWidth(chatWidth, viewportWidth),
-                    borderLeft: '1px solid var(--border-subtle)',
-                    boxShadow: 'var(--shadow-glass-drawer)',
+                    boxShadow: 'var(--paper-lift-3)',
                   }),
             }),
       }}
@@ -118,9 +126,8 @@ export default function AskPanel({
       {/* 顶栏：模型名必须可见（ai-model-visibility 规则第 1 条） */}
       <div
         style={{
-          display: 'flex', alignItems: 'center', gap: 8,
+          display: 'var(--ask-heading-display, flex)', alignItems: 'center', gap: 8,
           padding: '12px 14px',
-          borderBottom: '1px solid var(--border-faint)',
           flexShrink: 0,
         }}
       >
@@ -131,7 +138,7 @@ export default function AskPanel({
           </div>
           <div
             style={{
-              fontSize: 11, color: 'var(--text-muted)', fontFamily: 'ui-monospace, monospace',
+              fontSize: 12, color: 'var(--text-secondary)',
               overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
             }}
           >
@@ -141,12 +148,12 @@ export default function AskPanel({
         {/* 还剩几次。放顶栏而不是消息区顶部：消息区会随对话滚走，而「还能问几次」
             恰恰是问到第三条时最需要看见的。读不到就整块不渲染——宁可不说，
             也不给一个编的数（no-rootless-tree）。 */}
-        {quota && (
+        {!editing && quota && (
           <div
             title="两层独立计数：站点每日总量 + 你这一小时的额度"
             style={{
               flexShrink: 0, textAlign: 'right', lineHeight: 1.45,
-              fontFamily: 'var(--font-code, ui-monospace, monospace)', fontSize: 9.5,
+              fontFamily: 'var(--font-code, ui-monospace, monospace)', fontSize: 11,
               color: 'var(--text-muted)', fontVariantNumeric: 'tabular-nums',
             }}
           >
@@ -155,7 +162,8 @@ export default function AskPanel({
             你这小时剩 {quota.visitorRemaining} / {quota.visitorLimit}
           </div>
         )}
-        <AskExportMenu title={title} messages={messages} busy={isBusy} />
+        {!editing && <ReaderCheckTool />}
+        {!editing && <AskExportMenu title={title} messages={messages} busy={isBusy} />}
         {!embedded && (
           <button
             onClick={onClose}
@@ -174,7 +182,7 @@ export default function AskPanel({
       {/* 消息区由 AskThread 承担（浮层坞与嵌入面板共用同一份渲染）。
           minHeight:0 在它内部——flex 子元素默认 min-height 是 auto，内容一多就不肯收缩，
           overflow 没机会触发，输入区会被顶出面板（frontend-modal.md 第 3 条硬约束）。 */}
-      <AskThread
+      <ContextAsk
         messages={messages}
         onRate={rate}
         welcome={welcome}
@@ -202,72 +210,20 @@ export default function AskPanel({
         phaseMessage={phaseMessage}
         elapsedSeconds={elapsedSeconds}
         onCancel={cancel}
+        draft={draft}
+        onDraft={setDraft}
+        blocked={blocked}
+        maxLength={ASK_MAX_QUESTION_LENGTH}
+        placeholder={refusal ? ASK_REFUSAL_REGISTRY[refusal].placeholder : '就这一页提个问题'}
+        skill={skill}
+        onSkill={isAuthenticated ? setSkill : undefined}
+        actions={actions}
+        edit={edit && { ...edit, onEditingChange: setEditing }}
+        beforeInput={status === 'error' && gateError && !blocked &&
+          <div role="alert" className="mb-1 break-words text-xs text-token-error">{gateError.message}</div>}
+        hint={'回答仅依据本页内容' + (isAuthenticated ? ' · @ 或 / 引用技能' : '')}
       />
-
-      {/* 输入区。
-          手机端面板铺满视口，而 app 开了 viewport-fit=cover——不补安全区内边距的话，
-          输入框和发送键会落进 iPhone 的手势条区域，主操作被挡住或点不准。
-          与右下角 launcher 用同一套写法（AskWidget 已经这么做了）。 */}
-      <div
-        style={{
-          padding: 12,
-          paddingBottom: isMobile ? 'calc(12px + env(safe-area-inset-bottom, 0px))' : 12,
-          borderTop: '1px solid var(--border-faint)',
-          flexShrink: 0,
-        }}
-      >
-        <div style={{ display: 'flex', gap: 8, alignItems: 'flex-end' }}>
-          <textarea
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            {...submitKeys}
-            // 「问点什么…」没说清能问什么，用户会拿它当通用聊天框问页面外的事然后吃一句
-            // 「页面里没有提到」。把范围写进 placeholder，问之前就知道边界。
-            placeholder={refusal ? ASK_REFUSAL_REGISTRY[refusal].placeholder : '就这一页提个问题'}
-            disabled={blocked}
-            rows={1}
-            // 与后端同一个上限。后端超长直接 400（不静默截断），这里把边界前移到打字时，
-            // 用户不会写完一大段才被拒。
-            maxLength={ASK_MAX_QUESTION_LENGTH}
-            style={{
-              flex: 1, resize: 'none', maxHeight: 120,
-              padding: '9px 11px', borderRadius: 'var(--radius-control)',
-              border: '1px solid transparent', background: 'var(--bg-secondary)',
-              color: 'var(--text-primary)',
-              // 16px 是 iOS 的临界值：小于它 Safari 会在聚焦时自动放大整个页面
-              fontSize: 16,
-              lineHeight: 1.5, outline: 'none', fontFamily: 'inherit',
-            }}
-          />
-          <button
-            onClick={() => submit(draft)}
-            disabled={!draft.trim() || isBusy || blocked}
-            aria-label="发送"
-            style={{
-              display: 'flex', alignItems: 'center', justifyContent: 'center',
-              width: 38, height: 38, borderRadius: 'var(--radius-control)', border: 'none', flexShrink: 0,
-              background: !draft.trim() || isBusy || blocked ? 'var(--bg-tertiary)' : 'var(--button-primary-bg)',
-              color: !draft.trim() || isBusy || blocked ? 'var(--text-muted)' : 'var(--button-primary-fg)',
-              cursor: !draft.trim() || isBusy || blocked ? 'default' : 'pointer',
-            }}
-          >
-            {isBusy ? <MapSpinner size={14} /> : <Send size={15} />}
-          </button>
-        </div>
-        <div style={{ marginTop: 6, display: 'flex', alignItems: 'center', gap: 8, fontSize: 11, color: 'var(--text-muted)' }}>
-          <span style={{ flex: 1, minWidth: 0 }}>
-            {status === 'error' && gateError && !blocked
-              ? gateError.message
-              : '回答由 AI 生成，仅依据本页内容'}
-          </span>
-          {/* 只在快到上限时才出现：平时显示字数是噪音，接近边界时它才是有用的预期管理 */}
-          {draft.length >= ASK_MAX_QUESTION_LENGTH - 50 && (
-            <span style={{ flexShrink: 0, fontVariantNumeric: 'tabular-nums' }}>
-              {draft.length} / {ASK_MAX_QUESTION_LENGTH}
-            </span>
-          )}
-        </div>
-      </div>
     </div>
+    </ReaderLibrary>
   );
 }

@@ -15,8 +15,12 @@
 //   指向"单个具体元素/按钮/输入框"用 shape:"circle"；框一片"区域/差异"用方框。
 // --login 用 env MAP_AI_USER / MAP_ACCEPT_PASS 表单登录；--mobile 用 iPhone 13 视口；--click 截图前先点开某元素。
 import { createRequire } from 'module';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { normalizeMarks } from './design-acceptance.mjs';
+import { loadPlaywright } from './playwright-runtime.mjs';
 const require = createRequire(import.meta.url);
-const { chromium, devices } = require(process.env.PWPATH || '/opt/node22/lib/node_modules/playwright');
+const { chromium, devices } = loadPlaywright();
 
 function arg(name, def) {
   const i = process.argv.indexOf('--' + name);
@@ -32,6 +36,9 @@ const mobile = !!arg('mobile', false);
 const doLogin = !!arg('login', false);
 const waitMs = parseInt(arg('wait', '4000'), 10);
 const clickSel = arg('click', null);
+const marksOut = arg('marks-out', '');
+const caseId = arg('case-id', '');
+const assertionId = arg('assertion-id', '');
 if (!url) { console.error('用法：--url 必填'); process.exit(1); }
 
 const COLORS = { red: '#ff3b30', orange: '#f59e0b', blue: '#3b82f6', green: '#22c55e', purple: '#a855f7' };
@@ -97,6 +104,33 @@ try {
   }, { boxes, COLORS });
   await page.waitForTimeout(500);
   await page.screenshot({ path: out });
+  const viewport = page.viewportSize();
+  const pixelBoxes = boxes
+    .filter((b) => b.x != null && b.y != null && b.w != null && b.h != null)
+    .map((b) => ({ x: b.x, y: b.y, w: b.w, h: b.h, ...(b.label ? { label: b.label } : {}) }));
+  const marks = normalizeMarks(pixelBoxes, viewport);
+  if (marksOut) {
+    mkdirSync(path.dirname(path.resolve(marksOut)), { recursive: true });
+    writeFileSync(
+      marksOut,
+      JSON.stringify(
+        {
+          url,
+          out,
+          viewport,
+          pixelBoxes,
+          marks,
+          ...(caseId ? { caseId } : {}),
+          ...(assertionId ? { assertionId } : {}),
+          generatedAt: new Date().toISOString(),
+        },
+        null,
+        2,
+      ),
+      'utf8',
+    );
+    console.log('已输出归一化标注 ->', marksOut, `(${marks.length} marks)`);
+  }
   console.log('已画框截图 ->', out);
 } finally {
   await browser.close();

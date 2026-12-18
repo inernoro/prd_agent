@@ -39,11 +39,13 @@ def site(tmp_path, monkeypatch, capsys):
             if not replies or self.headers.get("X-AI-Access-Key") != "cdsp_" + PRIVATE:
                 self.send_error(500)
                 return
-            status, payload = replies.pop(0)
+            status, payload, *headers = replies.pop(0)
             if status == 0:  # accepted then disconnected before issuing a receipt
                 self.close_connection = True
                 return
             self.send_response(status)
+            for key, value in headers:
+                self.send_header(key, value)
             if status == 302:
                 self.send_header("Location", "/must-not-follow")
             self.end_headers()
@@ -208,8 +210,150 @@ def test_request_wait_validates_before_post_and_only_polls_original_id(site):
     assert site.calls[3:] == site.calls[:3]
 
 
-def test_interrupted_wait_keeps_exact_id_without_replay(site):
-    site.replies.extend([(200, CATALOG), (202, {"receipt": receipt("pending")}), (0, {})])
+@pytest.fixture()
+def pauses(monkeypatch):
+    delays = []
+    monkeypatch.setattr(cdscli, "time", SimpleNamespace(monotonic=lambda: sum(delays), sleep=delays.append))
+    monkeypatch.setattr(cdscli.secrets, "randbelow", lambda _: 0)
+    return delays
+
+
+def test_interrupted_wait_keeps_exact_id_without_replay(site, pauses):
+    site.replies.extend([(200, CATALOG), (202, {"receipt": receipt("pending")}), (0, {}),
+                         (502, PRIVATE), (503, {"error": PRIVATE})])
     data = site.run(3, "operator", "request", "host.stats", "--args-file", str(site.file), "--wait", "5")
     assert data["id"] == "req-1" and data["status"] == "unknown" and data["nextAction"] == "verify_result"
-    assert [c[0] for c in site.calls] == ["GET", "POST", "GET"]
+    assert data["lastKnownStatus"] == "pending" and data["opId"] == "host.stats"
+    assert data["timedOut"] and not data["retryable"] and data["code"] == "response_unknown"
+    assert data["interruptedReads"] == 3 and data["lastReadError"] == "http_503"
+    assert "operator wait req-1" in data["message"]
+    assert pauses == [1, 2, 2]
+    assert [c[0] for c in site.calls[:2]] == ["GET", "POST"]
+    assert site.calls[2:] == [("GET", BASE + "/requests/req-1", {})] * 3
+
+
+def test_request_wait_recovers_across_control_restart_and_resets_backoff(site, pauses):
+    site.replies.extend([(200, CATALOG), (202, {"receipt": receipt("pending")}),
+                         (502, PRIVATE), (503, {}), (0, {}), (504, {}), (502, {}),
+                         (200, {"receipt": receipt("approved")}), (0, {}),
+                         (200, {"receipt": receipt("completed")})])
+    data = site.run(0, "operator", "request", "host.stats", "--args-file", str(site.file), "--wait", "60")
+    assert data["status"] == "completed" and data["interruptedReads"] == 6
+    assert data["lastReadError"] == "connection" and not data["retryable"]
+    assert pauses == [1, 2, 4, 5, 5, 2, 1]
+    assert [c[0] for c in site.calls[:2]] == ["GET", "POST"]
+    assert site.calls[2:] == [("GET", BASE + "/requests/req-1", {})] * 8
+
+
+def test_db_wait_handles_gateway_restart_and_terminal_failure(site, pauses):
+    site.replies.extend([(200, {"receipt": receipt("approved", opId="database.sql")}), (0, {}), (502, PRIVATE),
+                         (200, {"receipt": receipt("failed", "execution_failed", opId="database.sql")})])
+    data = site.run(1, "db", "wait", "req-1")
+    assert data["status"] == "failed" and data["interruptedReads"] == 2 and not data["retryable"]
+    assert pauses == [2, 1, 2]
+    assert site.calls == [("GET", BASE + "/requests/req-1", {})] * 4
+
+
+def test_db_wait_unknown_is_resumable_only_on_original_id(site, pauses):
+    site.replies.extend([(503, {}), (200, {"receipt": receipt("completed", opId="database.sql")})])
+    data = site.run(3, "db", "wait", "req-1", "--timeout", "1")
+    assert data["status"] == "unknown" and "lastKnownStatus" not in data and data["timedOut"]
+    assert "db wait req-1" in data["message"] and not data["retryable"]
+    assert site.run(0, "db", "wait", data["id"])["status"] == "completed"
+    assert pauses == [1]
+    assert site.calls == [("GET", BASE + "/requests/req-1", {})] * 2
+
+
+@pytest.mark.parametrize("response,exit_code,code", [
+    ((401, {}), 2, "unauthorized"), ((403, {}), 2, "forbidden"),
+    ((401, {}, ("Content-Length", "200")), 2, "unauthorized"),
+    ((200, {"__error__": True, "status": 503}), 3, "response_unknown"),
+    ((404, {}), 2, "request_not_found"), ((429, {}), 2, "operator_queue_full"),
+    ((302, {}), 3, "response_unknown"), ((500, {}), 3, "response_unknown"),
+    ((200, {"receipt": receipt("rejected")}), 1, "rejected"),
+    ((200, {"receipt": receipt("unknown", "execution_unknown")}), 3, "execution_unknown"),
+    ((200, {"receipt": receipt("completed", id="req-2")}), 3, "invalid_receipt"),
+    ((503, {"receipt": receipt("unknown", "execution_unknown")}), 3, "execution_unknown"),
+])
+def test_wait_stops_on_auth_business_response_or_invalid_identity(site, pauses, response, exit_code, code):
+    site.replies.extend([(502, {}), response, (200, {"receipt": receipt("completed")})])
+    data = site.run(exit_code, "operator", "wait", "req-1")
+    assert data["code"] == code and data["id"] == "req-1"
+    assert pauses == [1]
+    assert site.calls == [("GET", BASE + "/requests/req-1", {})] * 2
+
+
+def test_status_and_write_are_always_single_attempt(site, pauses):
+    site.replies.extend([(502, {}), (200, CATALOG), (503, {})])
+    assert site.run(3, "operator", "status", "req-1")["code"] == "response_unknown"
+    data = site.run(3, "operator", "request", "host.stats", "--args-file", str(site.file), "--wait", "60")
+    assert data["code"] == "response_unknown" and "operator mine" in data["message"] and not data["retryable"]
+    assert [c[0] for c in site.calls] == ["GET", "GET", "POST"] and not pauses
+
+
+def test_gateway_delay_honored_within_original_wait_budget(site, pauses):
+    site.replies.extend([(503, {}, ("Retry-After", "4")), (502, {}, ("retry-after", "120"))])
+    data = site.run(3, "operator", "wait", "req-1", "--timeout", "6")
+    assert data["timedOut"] and data["interruptedReads"] == 2
+    assert pauses == [4, 2]
+    assert site.calls == [("GET", BASE + "/requests/req-1", {})] * 2
+
+
+def test_wait_stops_on_credential_error_but_recovers_connection_refused(site, pauses, monkeypatch):
+    errors = [ConnectionRefusedError(PRIVATE), PermissionError(PRIVATE)]
+
+    def open_request(*_, **__):
+        raise cdscli.urllib.error.URLError(errors.pop(0))
+
+    monkeypatch.setattr(cdscli.urllib.request.OpenerDirector, "open", open_request)
+    data = site.run(3, "operator", "wait", "req-1")
+    assert not errors and pauses == [1]
+    assert data["id"] == "req-1" and not data["retryable"] and "timedOut" not in data
+
+
+def test_only_allowlisted_operator_evidence_round_trips(site):
+    missing = dict(kind="host_samples", observed=4, missing=["memory", "docker"], checked=True)
+    exited = dict(kind="process_exit", exitCode=7)
+    for op, code, proof in (("host.stats", "host_stats_incomplete", missing),
+                            ("shell.run", "shell_exit_nonzero", exited)):
+        site.replies.append((200, {"receipt": receipt("failed", code, opId=op,
+                                                      verification={**proof, "stderr": PRIVATE})}))
+        data = site.run(1, "operator", "wait", "req-1", "--timeout", "3")
+        assert data["verification"] == proof and data["code"] == code
+        assert data["nextAction"] == "verify_result" and not data["retryable"]
+    recorded = dict(kind="host_samples", observed=6, missing=[], checked=False)
+    site.replies.append((200, {"receipt": receipt("completed", verification=recorded)}))
+    assert site.run(0, "operator", "status", "req-1")["verification"] == recorded
+
+
+@pytest.mark.parametrize("op,proof", [
+    ("host.stats", dict(kind="host_samples", observed=5, missing=["memory"], checked=True)),
+    ("host.stats", dict(kind="host_samples", observed=5, missing=[PRIVATE], checked=True)),
+    ("host.stats", dict(kind="host_samples", observed=6, missing=[], checked="false")),
+    ("shell.run", dict(kind="process_exit", exitCode=False)),
+    ("shell.run", dict(kind="process_exit", exitCode=1)),
+])
+def test_success_with_conflicting_evidence_never_completes(site, op, proof):
+    site.replies.append((200, {"receipt": receipt("completed", opId=op, verification=proof)}))
+    data = site.run(3, "operator", "status", "req-1")
+    assert data["status"] == "unknown" and data["nextAction"] == "verify_result" and "verification" not in data
+
+
+def test_release_restore_requires_verified_counts_without_private_content(site):
+    op = "release.restore-logs"
+    proof = dict(kind="release_log_window", runs=2, restored=960, checked=True)
+    site.replies.append((200, {"receipt": receipt("completed", opId=op, verification={**proof, "logs": PRIVATE})}))
+    assert site.run(0, "operator", "wait", "req-1", "--timeout", "3")["verification"] == proof
+    for extra in [{}, {"verification": {**proof, "restored": 1000}},
+                  {"verification": {**proof, "checked": False}}, {"verification": {**proof, "runs": True}}]:
+        site.replies.append((200, {"receipt": receipt("completed", opId=op, **extra)}))
+        result = site.run(3, "operator", "status", "req-1")
+        assert result["status"] == "unknown" and result["nextAction"] == "verify_result"
+
+
+def test_operator_restore_expired_source(site):
+    site.replies.append((200, {"receipt": receipt("expired", "release_log_source_expired",
+                                                 opId="release.restore-logs", retryable=True)}))
+    result = site.run(1, "operator", "status", "req-1")
+    assert result["code"] == "release_log_source_expired" and "主控重启" in result["message"]
+    assert result["nextAction"] == "request_again" and result["retryable"] is True

@@ -165,7 +165,7 @@ it('点击重试复用问题气泡与会话，思考增量独立于回答和续�
     expect(retry?.textContent).toBe('重试回答');
     await act(async () => { retry?.click(); retry?.click(); });
     expect(fetcher).toHaveBeenCalledTimes(2);
-    expect(JSON.parse(fetcher.mock.calls[1][1].body)).toEqual({ question: '怎么查？', sessionId: 'same-session', history: [] });
+    expect(JSON.parse(fetcher.mock.calls[1][1].body)).toEqual({ question: '怎么查？', sessionId: 'same-session', history: [], includeFollowUps: true });
     expect(hook!.messages).toHaveLength(2);
     expect(hook!.messages.at(-1)?.content).toBe('基于原文的答案');
     expect(container.querySelector('[aria-label="模型思考内容"]')?.textContent).toBe('核对原文条件');
@@ -178,4 +178,27 @@ it('点击重试复用问题气泡与会话，思考增量独立于回答和续�
     act(() => root.unmount());
     vi.unstubAllGlobals();
   }
+});
+
+it('技能跟随重试，切换站点清空会话及上一站点的追问', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const fetcher = vi.fn()
+    .mockResolvedValueOnce(new Response('event: error\ndata: {"message":"重试"}\n\n'))
+    .mockResolvedValueOnce(new Response('event: done\ndata: {"text":"开放 37 人","followUps":["37 人如何报名？"]}\n\n'));
+  vi.stubGlobal('fetch', fetcher);
+  const root = createRoot(document.createElement('div'));
+  let hook: ReturnType<typeof useAskStream>;
+  function Harness({ id }: { id: string }) {
+    hook = useAskStream({ mode: 'site', siteId: id });
+    return null;
+  }
+  try {
+    await act(async () => root.render(<Harness id="a"/>));
+    await act(async () => { await hook.ask('名额多少？', undefined, { kind: 'market', id: 's', label: '测试' }); });
+    await act(async () => { await hook.retry(); });
+    expect(JSON.parse(fetcher.mock.calls[1][1].body)).toMatchObject({ history: [], readingSkill: { id: 's', kind: 'market' } });
+    expect(hook!.messages.at(-1)?.followUps).toEqual(['37 人如何报名？']);
+    await act(async () => root.render(<Harness id="b"/>));
+    expect(hook!.messages).toEqual([]);
+  } finally { act(() => root.unmount()); vi.unstubAllGlobals(); }
 });

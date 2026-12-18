@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { getSiteContent, getShareSiteContent } from '@/services/real/webPages';
-import { canUseSrcDocPreview, shouldFetchPreviewHtml, withPreviewBase } from './previewHtml';
+import { canUseSrcDocPreview, filmPreviewError, shouldFetchPreviewHtml, withPreviewBase } from './previewHtml';
 
 /**
  * 取回托管站点入口 HTML，备好可以直接塞进 iframe `srcDoc` 的字符串。
@@ -23,10 +23,12 @@ type CacheEntry = { srcDoc: string | null; error: string | null };
  */
 const cache = new Map<string, CacheEntry>();
 /** 同一个键的并发请求合并成一条，避免同屏多张卡片同时打同一个接口 */
-const inflight = new Map<string, Promise<CacheEntry>>();
+type PreviewRead = { task: Promise<CacheEntry>; controller?: AbortController; readers: number };
+const inflight = new Map<string, PreviewRead>();
 
 export interface SitePreviewHtmlSite {
   id: string;
+  isCodeVideo?: boolean;
   siteUrl: string;
   entryFile?: string;
   wrappedAssetType?: string | null;
@@ -38,22 +40,20 @@ export interface SitePreviewHtmlSite {
 }
 
 function cacheKey(site: SitePreviewHtmlSite) {
-  return `${site.shareAccess?.token ?? 'account'}::${site.shareAccess?.password ?? ''}::${site.id}::${site.siteUrl}::${site.contentShape ?? ''}::${site.wrappedAssetType ?? ''}::${shouldFetchPreviewHtml(site)}`;
+  return `${site.shareAccess?.token ?? 'account'}::${site.shareAccess?.password ?? ''}::${site.id}::${!!site.isCodeVideo}::${site.siteUrl}::${site.contentShape ?? ''}::${site.wrappedAssetType ?? ''}::${shouldFetchPreviewHtml(site)}`;
 }
 
-async function loadSrcDoc(site: SitePreviewHtmlSite): Promise<CacheEntry> {
-  const key = cacheKey(site);
-  const cached = cache.get(key);
-  if (cached) return cached;
-
+function loadSrcDoc(site: SitePreviewHtmlSite, key: string): PreviewRead {
   const running = inflight.get(key);
   if (running) return running;
 
+  const controller = site.isCodeVideo ? new AbortController() : undefined;
   const task = (async (): Promise<CacheEntry> => {
     try {
+      const filmOptions: [signal?: AbortSignal, codeFilm?: boolean] = controller ? [controller.signal, true] : [];
       const res = site.shareAccess
-        ? await getShareSiteContent(site.shareAccess.token, site.id, site.shareAccess.password)
-        : await getSiteContent(site.id, { preview: true });
+        ? await getShareSiteContent(site.shareAccess.token, site.id, site.shareAccess.password, ...filmOptions)
+        : await getSiteContent(site.id, controller ? { preview: true, codeFilm: true, signal: controller.signal } : { preview: true });
       if (res.success && res.data?.html) {
         const html = res.data.html;
         // 打包型 SPA（入口是外链 module 脚本）必须留在直链：srcDoc 的不透明源会让模块脚本
@@ -61,20 +61,23 @@ async function loadSrcDoc(site: SitePreviewHtmlSite): Promise<CacheEntry> {
         if (!canUseSrcDocPreview(html)) return { srcDoc: null, error: null };
         return { srcDoc: withPreviewBase(html, site.siteUrl), error: null };
       }
+      if (site.isCodeVideo) return { srcDoc: null, error: filmPreviewError(res.error) };
       return { srcDoc: null, error: res.error?.message || '未能取回网页原文' };
     } catch {
-      return { srcDoc: null, error: '未能取回网页原文' };
+      return { srcDoc: null, error: site.isCodeVideo ? filmPreviewError() : '未能取回网页原文' };
     }
   })();
 
-  inflight.set(key, task);
-  try {
-    const result = await task;
-    cache.set(key, result);
-    return result;
-  } finally {
+  const read = { task, controller, readers: 0 };
+  inflight.set(key, read);
+  void task.then((result) => {
+    // 取消后立即重开同一部影片时，旧请求不能清掉新请求。
+    if (inflight.get(key) !== read) return;
     inflight.delete(key);
-  }
+    // 成片内含完整音轨，关闭后释放。重开时取回最新选帧、配音及重试结果。
+    if (!site.isCodeVideo && !result.error) cache.set(key, result);
+  });
+  return read;
 }
 
 /**
@@ -111,10 +114,20 @@ export function useSitePreviewHtml(site: SitePreviewHtmlSite | null, enabled: bo
 
     let alive = true;
     setLoading(true);
-    loadSrcDoc(site)
+    const read = loadSrcDoc(site, key);
+    read.readers++;
+    read.task
       .then((res) => { if (alive) setEntry({ key, ...res }); })
       .finally(() => { if (alive) setLoading(false); });
-    return () => { alive = false; };
+    return () => {
+      alive = false;
+      // 最后一个窗口离开才释放影片读取位，普通网页仍可继续填充缓存。
+      read.readers--;
+      if (read.controller && !read.readers && inflight.get(key) === read) {
+        inflight.delete(key);
+        read.controller.abort();
+      }
+    };
     // site 是每次渲染新建的对象字面量，依赖它会无限重取；key 已经涵盖 id + siteUrl 的变化。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, enabled, fetchable, attempt]);

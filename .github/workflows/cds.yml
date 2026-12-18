@@ -28,6 +28,9 @@ concurrency:
 env:
   NODE_VERSION: '20'
   PNPM_VERSION: '9'
+  # Docker Hub 限流时仍用原版 Node。更新基线时核对上游与缓存的索引摘要。
+  # node:20-slim 与 node:20-bookworm-slim 当前指向同一清单。
+  CDS_CI_NODE: mirror.gcr.io/library/node@sha256:2cf067cfed83d5ea958367df9f966191a942351a2df77d6f0193e162b5febfc0
 
 jobs:
   changes:
@@ -91,7 +94,7 @@ jobs:
     timeout-minutes: 8
     services:
       mongo:
-        image: mongo:8.0
+        image: mirror.gcr.io/library/mongo:8.0@sha256:409c6c0c62512e19f2b24460e17d5114ed147d555ef4b782d72c902cb816c81c
         ports: ["127.0.0.1:27017:27017"]
         options: >-
           --health-cmd "mongosh --quiet --eval 'db.adminCommand({ping:1}).ok'"
@@ -209,12 +212,13 @@ jobs:
 
       - name: Verify preview asset retention across container replacement
         run: |
-          docker pull node:20-bookworm-slim
+          docker pull "$CDS_CI_NODE"
+          docker tag "$CDS_CI_NODE" node:20-bookworm-slim
           node scripts/preview-compatibility-browser.mjs
 
   # 主干上只有浏览器布局相关输入变化才会自动运行。
   web-smoke:
-    name: Browser Layout Smoke (${{ matrix.part }}/2)
+    name: Browser Layout Smoke (${{ matrix.part }}/3)
     needs: changes
     if: needs.changes.outputs.web == 'true' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
@@ -222,8 +226,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # 每条检查只在一份里跑，两份各约五分钟。新增检查放进较短的那份。
-        part: [1, 2]
+        # 分开执行移动布局、浮层与报告、整站导航，避免串行构建挤占检查时间。
+        part: [1, 2, 3]
     defaults:
       run:
         working-directory: cds
@@ -275,6 +279,8 @@ jobs:
 
       - name: Task health recovery diagnostic
         if: matrix.part == 1
+        env:
+          CDS_TASK_HEALTH_EVIDENCE: ${{ runner.temp }}/cds-task-health-recovery
         run: pnpm run smoke:task-health-recovery
 
       - name: Preserve task health recovery evidence
@@ -282,7 +288,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: task-health-recovery-evidence
-          path: work/task-health-recovery/
+          path: ${{ runner.temp }}/cds-task-health-recovery/
           if-no-files-found: ignore
 
       # 上手向导的窄屏可达性只有真浏览器量得出来：源码守卫能证明主按钮写在
@@ -304,10 +310,42 @@ jobs:
         if: matrix.part == 1
         run: pnpm run smoke:mobile-layout:offline
 
+      - name: Project and branch search and card navigation (offline)
+        if: matrix.part == 3
+        env:
+          CDS_CARD_EVIDENCE: ${{ runner.temp }}/cds-card-navigation
+        run: |
+          pnpm --dir web typecheck
+          pnpm --dir web build
+          pnpm exec vitest run tests/web/{palette-contrast-guard,page-enter-containing-block,navigation-receipt,surface-motion,theme-ripple,topbar-actions-right}.test.ts
+          pnpm run smoke:card-navigation
+
+      - name: Preserve card navigation evidence
+        if: always() && matrix.part == 3
+        uses: actions/upload-artifact@v4
+        with:
+          name: cds-card-navigation
+          path: ${{ runner.temp }}/cds-card-navigation/
+          if-no-files-found: ignore
+
+      - name: Build and browse the standalone UI demo
+        if: matrix.part == 3 && github.event_name == 'workflow_dispatch'
+        env:
+          CDS_TOUR_EVIDENCE: ${{ runner.temp }}/cds-console-tour
+        run: node scripts/console-tour.mjs
+
+      - name: Preserve the offline demo and screenshots
+        if: always() && matrix.part == 3 && github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: cds-console-tour
+          path: ${{ runner.temp }}/cds-console-tour/
+          if-no-files-found: warn
+
       - name: Report reading and small-data layout regression
         if: matrix.part == 2
         env:
-          CDS_REPORTS_EVIDENCE: ${{ github.workspace }}/work/reports-workflow
+          CDS_REPORTS_EVIDENCE: ${{ runner.temp }}/cds-reports-workflow
         run: pnpm run smoke:reports-workflow
 
       - name: Preserve report reading evidence
@@ -315,7 +353,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: reports-workflow-evidence
-          path: work/reports-workflow/
+          path: ${{ runner.temp }}/cds-reports-workflow/
           if-no-files-found: ignore
 
       - name: Select and dropdown boundary smoke (offline)
@@ -360,6 +398,8 @@ jobs:
       - name: Build Docker image
         run: |
           docker build \
+            --build-arg BUILDKIT_SYNTAX=mirror.gcr.io/docker/dockerfile:1.4@sha256:9ba7531bd80fb0a858632727cf7a112fbfd19b17e94c4e84ced81e24ef1a0dbc \
+            --build-arg CDS_NODE_BASE="$CDS_CI_NODE" \
             -f cds/Dockerfile \
             -t cds:ci-${{ github.sha }} \
             cds/

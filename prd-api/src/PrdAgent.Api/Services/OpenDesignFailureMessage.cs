@@ -177,6 +177,8 @@ internal static class OpenDesignFailureMessage
     /// 有远端原因的抛点一律走这里，不再自己 new InvalidOperationException(Describe(...))。
     /// </summary>
     internal const string ResourceCode = "design_output_not_self_contained";
+    internal const string GatewayResponseCode = "design_gateway_response_failed";
+    internal const string GatewayResponseMessage = "生成服务连接上游时没有收到有效响应。请稍后重试，若再次失败，请将任务链接交给管理员排查。";
     internal const string NoRouteCode = "design_model_route_unavailable";
     internal const string NoRouteMessage = "当前生成模型没有可用的上游服务。请联系管理员检查模型线路，恢复后可用原稿重试。";
 
@@ -185,6 +187,12 @@ internal static class OpenDesignFailureMessage
         code is NoRouteCode or "offering_unresolvable" or "model_pool_all_unavailable"
         || ((code is null or "open_design_run_failed" or "open_design_execution_failed")
             && diagnostic?.Contains("逻辑模型没有可用上游 Offering", StringComparison.OrdinalIgnoreCase) == true);
+
+    // 只认执行器明确报告的网关响应，不能由稿件中的数字、通用失败或网关状态推断额度用尽。
+    private static bool GatewayResponseFailed(string? code, string? diagnostic) =>
+        code == GatewayResponseCode
+        || (code is "open_design_run_failed" or "open_design_execution_failed"
+            && diagnostic?.Contains("unexpected status 502 Bad Gateway", StringComparison.OrdinalIgnoreCase) == true);
 
     internal static InvalidOperationException Failure(
         OpenDesignFailureStage stage,
@@ -195,6 +203,7 @@ internal static class OpenDesignFailureMessage
     {
         var diagnostic = string.IsNullOrWhiteSpace(remoteReason) ? null : remoteReason.Trim();
         if (NoRoute(remoteCode, diagnostic)) remoteCode = NoRouteCode;
+        else if (GatewayResponseFailed(remoteCode, diagnostic)) remoteCode = GatewayResponseCode;
         var structuredDiagnostic = diagnostic != null
                                    || !string.IsNullOrWhiteSpace(remoteCode)
                                    || details != null
@@ -212,6 +221,7 @@ internal static class OpenDesignFailureMessage
     {
         var failure = codeFilm ? "视频生成失败" : "网页生成失败";
         if (NoRoute(remoteCode, remoteReason)) return failure + "。" + NoRouteMessage;
+        if (GatewayResponseFailed(remoteCode, remoteReason)) return failure + "。" + GatewayResponseMessage;
         if (!HasReason(remoteReason))
             return $"{failure}：{stage.Happened}，而且远端没有回传原因。下一步：{OpenDesignFailureStage.NextStepWithoutReason}。";
 

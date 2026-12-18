@@ -1193,6 +1193,14 @@ public static class Admin
         public const string GenerateHtml = "prd-agent-web.web-hosting.generate-html::chat";
 
         [AppCallerMetadata(
+            "快速创作-生成作品",
+            "根据确认后的创作要求生成或续做网页、视频",
+            ModelTypes = new[] { ModelTypes.Chat },
+            Category = "Document"
+        )]
+        public const string QuickCreationGenerate = "prd-agent-web.web-hosting.quick-creation-generate::chat";
+
+        [AppCallerMetadata(
             "快速创作-对话起稿",
             "逐轮补齐创作简报、推荐真实风格并拟定可确认的脚本",
             ModelTypes = new[] { ModelTypes.Chat },

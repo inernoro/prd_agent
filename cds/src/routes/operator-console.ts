@@ -5,8 +5,9 @@
 // 本路由提供 CDS Dashboard 一键自助修复运维问题的能力,替代外部 SSH。
 
 import crypto from 'node:crypto';
+import { RESTORE_LOGS } from '../services/release-log-repair.js';
 import path from 'node:path';
-import { Router, type Request, type Response } from 'express';
+import { json, Router, type Request, type Response, type RequestHandler } from 'express';
 import type { StateService } from '../services/state.js';
 import type { AgentKeyAccess, IShellExecutor } from '../types.js';
 import type { ServerEventLogSink } from '../services/server-event-log-store.js';
@@ -59,15 +60,43 @@ function isDatabaseOp(opId: string) {
   return opId === 'database.sql' || opId === 'database.mongo';
 }
 
+function canRequestLogRestore(req: OperatorCaller): boolean {
+  // A deployment permission or access to a project's logs does not grant historical import rights.
+  return isHumanSystemOwner(req) || (!trustedClusterIdentity(req) && !req.cdsProjectKey && !req.cdsAccess &&
+    req._aiSession?.id === 'static' && Boolean(req._aiSession.token));
+}
+
+// Parse only this POST after caller authentication. The control plane's ordinary JSON limit
+// still applies to every other action, including those submitted by a system owner.
+export function isOperatorSubmission(method: string, path: string): boolean {
+  return method === 'POST' && /^\/api\/cds-system\/operator\/request\/?$/i.test(path);
+}
+const ordinaryJson = json();
+const recoveryJson = json({
+  limit: '516kb', // 512 KiB for the verified batch plus a small envelope
+  verify(_req, res, bytes) {
+    (res as Response).locals.largeOperatorRequest = bytes.length > 100 * 1024;
+  },
+});
+const parseSubmission: RequestHandler = (req, res, next) => {
+  const parse = canRequestLogRestore(req) ? recoveryJson : ordinaryJson;
+  parse(req, res, (error?: { status?: number }) => {
+    const oversized = error?.status === 413 || (res.locals.largeOperatorRequest && req.body?.opId !== RESTORE_LOGS);
+    if (!error && !oversized) return next();
+    res.status(oversized ? 413 : 400).json({ ok: false, error: 'invalid_request',
+      receipt: noRequestReceipt('invalid_request') });
+  });
+};
+
 function agentCapabilities(req: OperatorCaller) {
   const access = req.cdsAccess?.access;
   const createOnly = access?.canCreateProjects && Array.isArray(access.projects) && !access.projects.length;
   return operatorOpRegistry.list().map(({ id, name, danger }) => {
     const requiresProjectKey = isDatabaseOp(id);
     const requiredArgs = requiresProjectKey ? ['projectId', 'branchId', 'resourceId', id === 'database.sql' ? 'sql' : 'write']
-      : id === 'shell.run' ? ['command'] : [];
+      : id === RESTORE_LOGS ? ['projectId', 'windows'] : id === 'shell.run' ? ['command'] : [];
     return { id, name: name.split(/[（(]/, 1)[0].trim(), danger, requiredArgs, optionalArgs: [], requiresProjectKey,
-      requestable: !createOnly && (!requiresProjectKey || !!req.cdsProjectKey || isHumanSystemOwner(req)) };
+      requestable: !createOnly && (id !== RESTORE_LOGS || canRequestLogRestore(req)) && (!requiresProjectKey || !!req.cdsProjectKey || isHumanSystemOwner(req)) };
   });
 }
 
@@ -142,13 +171,17 @@ export function createOperatorConsoleRouter(deps: {
   });
 
   // ── 弹窗审批流(AI 发起) ────────────────────────────────────────
-  router.post('/cds-system/operator/request', requireCaller, async (req, res) => {
+  router.post('/cds-system/operator/request', requireCaller, parseSubmission, async (req, res) => {
     const { opId, args } = (req.body ?? {}) as { opId?: string; args?: Record<string, unknown> };
     const invalid = (error: string) => {
       res.status(400).json({ ok: false, error, receipt: noRequestReceipt('invalid_request', opId) });
     };
     if (!opId || typeof opId !== 'string') return invalid('opId 必填');
     if (args !== undefined && (!args || Array.isArray(args) || typeof args !== 'object')) return invalid('args 必须为 JSON object。');
+    if (opId === RESTORE_LOGS && !canRequestLogRestore(req)) {
+      res.status(403).json({ ok: false, error: 'forbidden', receipt: unreadableReceipt('forbidden') });
+      return;
+    }
     if (opId === 'shell.run' && (typeof args?.command !== 'string' || !args.command.trim())) {
       return invalid('args.command 不能为空');
     }
@@ -280,6 +313,10 @@ export function createOperatorConsoleRouter(deps: {
 
     if (!opId || typeof opId !== 'string') {
       res.status(400).json({ ok: false, error: 'opId is required' });
+      return;
+    }
+    if (opId === RESTORE_LOGS) {
+      res.status(403).json({ ok: false, error: 'separate_approval_required' });
       return;
     }
     const op = operatorOpRegistry.get(opId);

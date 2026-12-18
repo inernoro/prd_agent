@@ -117,9 +117,13 @@ export class HostedSso {
   private readonly updatingProjects = new Set<string>();
   private nextBrowserCleanup = 0;
 
-  constructor(readonly authority: URL, private readonly state: StateService, private readonly auth: AuthService,
+  constructor(readonly authority: URL, private readonly stateSource: StateService | (() => StateService), private readonly auth: AuthService,
     private readonly routes: () => RouteRecord[], private readonly persistence?: Collection<OidcArtifact>,
     private readonly previewHost?: string) {}
+
+  private get state(): StateService {
+    return typeof this.stateSource === 'function' ? this.stateSource() : this.stateSource;
+  }
 
   private publishedBranch(host: string): string | undefined {
     const published = this.routes().filter(route => route.host.toLowerCase() === host && route.weight > 0);

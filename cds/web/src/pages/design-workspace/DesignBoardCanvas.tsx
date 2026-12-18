@@ -1,0 +1,5403 @@
+/* CDS 设计 · 自由画板 2D 多 HTML 沙箱画布、方案便签与流程连线、画框投票拍板、免登录签名分享、MCP 交接与多格式真导出工作台 */
+import {
+  Award,
+  Check,
+  ChevronLeft,
+  Copy,
+  Download,
+  Edit3,
+  GitBranch,
+  Grid2X2,
+  Hand,
+  Info,
+  LayoutGrid,
+  Link2,
+  Lock,
+  Map as MapIcon,
+  Maximize2,
+  MessageSquare,
+  Minimize2,
+  Minus,
+  MousePointer,
+  Play,
+  Plus,
+  Rows3,
+  Share2,
+  StickyNote,
+  ThumbsUp,
+  Trash2,
+  Users,
+} from 'lucide-react';
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type DragEvent,
+} from 'react';
+import { createPortal } from 'react-dom';
+import { CdsGem } from '@/components/brand/CdsGem';
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
+import { apiUrl } from '@/lib/api';
+import type { DesignModuleRef, DesignSystem } from '../../../../src/shared/design-workspace';
+import {
+  alignNotesToFrames,
+  applyJsonCanvasDocument,
+  arrangeBoardFrames,
+  buildBoardFrameRuntimeBridge,
+  buildBoardZipBytes,
+  buildW3cDesignTokensJson,
+  effectiveBoardVisibility,
+  formatBoardVisualTweakPatch,
+  parseBoardZipBytes,
+  parsePortableDcHtml,
+  resolveBoardFrameSrcDoc,
+  summarizeBoardDeviceHint,
+  toJsonCanvasDocument,
+  toPortableDcHtml,
+  type BoardElementMetrics,
+  type BoardPickedElementSnapshot,
+  type BoardVisualTweakItem,
+  type DesignBoardEdge,
+  type DesignBoardEntry,
+  type DesignBoardFrame,
+  type DesignBoardLayoutMode,
+  type DesignBoardNote,
+  type DesignBoardShareRecord,
+  type DesignBoardVisibility,
+  type JsonCanvasDocument,
+} from '../../../../src/shared/design-board';
+
+export type BoardPanelKind = '' | 'export' | 'share' | 'spec' | 'note' | 'frame-edit' | 'review';
+
+export interface BoardFrameDecisionInput {
+  action: 'vote' | 'comment' | 'select-winner' | 'promote-requirement';
+  comment?: string;
+  winner?: boolean;
+  designKey?: string;
+  title?: string;
+}
+
+export interface BoardShareCreationResult {
+  share: DesignBoardShareRecord;
+  token?: string;
+  sharePath?: string;
+}
+
+function isOfflineSandboxHost(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    (Boolean(window.location?.hostname?.endsWith('.invalid')) ||
+      window.location?.protocol === 'about:' ||
+      window.location?.origin === 'null' ||
+      Boolean(typeof document !== 'undefined' && document?.querySelector?.('meta[name="cds-prototype-build"]')))
+  );
+}
+
+/**
+ * 浏览器本地离线 2x PNG 光栅化兜底（当处于离线原型沙箱或服务端未启用快照接口时，生成真实 2x PNG 二进制）
+ */
+async function renderBrowser2xBoardPngBlob(
+  board: DesignBoardEntry,
+  background: 'dots' | 'solid',
+  singleFrame?: DesignBoardFrame,
+): Promise<Blob> {
+  const frames = singleFrame ? [singleFrame] : board.frames;
+  const notes = singleFrame
+    ? (board.notes ?? []).filter(n => n.linkedFrameId === singleFrame.id)
+    : board.notes ?? [];
+
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const f of frames) {
+    minX = Math.min(minX, f.x);
+    minY = Math.min(minY, f.y);
+    maxX = Math.max(maxX, f.x + f.width);
+    maxY = Math.max(maxY, f.y + f.height + 84);
+  }
+  for (const n of notes) {
+    minX = Math.min(minX, n.x);
+    minY = Math.min(minY, n.y);
+    maxX = Math.max(maxX, n.x + n.width);
+    maxY = Math.max(maxY, n.y + n.height);
+  }
+  if (!Number.isFinite(minX)) {
+    minX = 0;
+    minY = 0;
+    maxX = 960;
+    maxY = 640;
+  }
+
+  const pad = 44;
+  const topHeader = 54;
+  const logicalW = Math.min(2400, Math.max(540, Math.round(maxX - minX + pad * 2)));
+  const logicalH = Math.min(1800, Math.max(460, Math.round(maxY - minY + pad * 2 + topHeader)));
+  const scale = 2; // 2x Retina PNG
+
+  const canvas = document.createElement('canvas');
+  canvas.width = logicalW * scale;
+  canvas.height = logicalH * scale;
+  const ctx = canvas.getContext('2d')!;
+  ctx.scale(scale, scale);
+
+  // Background
+  ctx.fillStyle = background === 'solid' ? '#f6f5f0' : '#efede7';
+  ctx.fillRect(0, 0, logicalW, logicalH);
+  if (background === 'dots') {
+    ctx.fillStyle = 'rgba(28, 25, 23, 0.14)';
+    for (let y = 16; y < logicalH; y += 24) {
+      for (let x = 16; x < logicalW; x += 24) {
+        ctx.beginPath();
+        ctx.arc(x, y, 1.25, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+
+  const ox = pad - minX;
+  const oy = pad + topHeader - minY;
+
+  // Board Header Capsule
+  ctx.fillStyle = '#ffffff';
+  ctx.strokeStyle = 'rgba(28, 25, 23, 0.16)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.roundRect(24, 16, Math.min(logicalW - 48, 520), 34, 17);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#1c1917';
+  ctx.font = '700 9.75pt Inter, system-ui, sans-serif';
+  ctx.fillText(`${board.id} · ${board.title} (2x PNG 评审快照)`, 38, 37);
+
+  // Notes
+  for (const note of notes) {
+    const nx = note.x + ox;
+    const ny = note.y + oy;
+    ctx.fillStyle = '#faf9f5';
+    ctx.strokeStyle = 'rgba(28, 25, 23, 0.18)';
+    ctx.beginPath();
+    ctx.roundRect(nx, ny, note.width, note.height, 12);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#1c1917';
+    ctx.font = '700 9pt Inter, system-ui, sans-serif';
+    ctx.fillText(note.title.slice(0, 34), nx + 12, ny + 22);
+    ctx.fillStyle = '#57534e';
+    ctx.font = '500 8.25pt Inter, system-ui, sans-serif';
+    if (note.definition) ctx.fillText(`定义：${note.definition.slice(0, 38)}`, nx + 12, ny + 44);
+    if (note.approach) ctx.fillText(`做法：${note.approach.slice(0, 38)}`, nx + 12, ny + 64);
+    if (note.tradeoff) ctx.fillText(`代价：${note.tradeoff.slice(0, 38)}`, nx + 12, ny + 84);
+  }
+
+  // Frames
+  for (const frame of frames) {
+    const fx = frame.x + ox;
+    const fy = frame.y + oy;
+    const isWin = board.winnerFrameId === frame.id;
+    ctx.fillStyle = '#ffffff';
+    ctx.strokeStyle = isWin ? '#1c1917' : 'rgba(28, 25, 23, 0.16)';
+    ctx.lineWidth = isWin ? 1.6 : 1;
+    ctx.beginPath();
+    ctx.roundRect(fx, fy, frame.width, 32, 8);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#1c1917';
+    ctx.font = '700 9pt Inter, system-ui, sans-serif';
+    ctx.fillText(
+      `${frame.code} · ${frame.title.slice(0, 22)}${isWin ? ' [已拍板]' : ''}`,
+      fx + 10,
+      fy + 20,
+    );
+
+    ctx.fillStyle = '#161618';
+    ctx.strokeStyle = isWin ? '#1c1917' : 'rgba(28, 25, 23, 0.2)';
+    ctx.beginPath();
+    ctx.roundRect(fx, fy + 38, frame.width, frame.height, 16);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#222226';
+    ctx.beginPath();
+    ctx.roundRect(fx + 16, fy + 58, frame.width - 32, 68, 12);
+    ctx.fill();
+    ctx.fillStyle = '#f4f4f5';
+    ctx.font = '600 9.75pt Inter, system-ui, sans-serif';
+    ctx.fillText(frame.title.slice(0, 28), fx + 28, fy + 86);
+    ctx.fillStyle = '#a1a1aa';
+    ctx.font = '500 8.25pt monospace';
+    ctx.fillText(`${frame.file} · ${frame.width}x${frame.height}`, fx + 28, fy + 108);
+  }
+
+  return new Promise<Blob>((resolve, reject) => {
+    canvas.toBlob(blob => {
+      if (blob) resolve(blob);
+      else reject(new Error('PNG Blob 生成失败'));
+    }, 'image/png');
+  });
+}
+
+/**
+ * 浏览器本地离线多页 PDF 讲义生成兜底（一帧一页标准 %PDF-1.4）
+ */
+function renderBrowserPdfBlob(board: DesignBoardEntry, singleFrame?: DesignBoardFrame): Blob {
+  const frames = singleFrame ? [singleFrame] : board.frames;
+  const esc = (s: string) =>
+    s
+      .replace(/[^\x20-\x7e]/g, '?')
+      .replace(/\\/g, '\\\\')
+      .replace(/\(/g, '\\(')
+      .replace(/\)/g, '\\)');
+  const objects: string[] = ['<< /Type /Catalog /Pages 2 0 R >>', ''];
+  const pageNums: number[] = [];
+  const fontObj = 3 + frames.length * 2;
+
+  frames.forEach((f, idx) => {
+    const pNum = 3 + idx * 2;
+    const cNum = pNum + 1;
+    pageNums.push(pNum);
+    const isWin = board.winnerFrameId === f.id;
+    const hLine = esc(
+      `${board.id} | Page ${idx + 1}/${frames.length} | ${f.code} (${f.file}) [${f.width}x${f.height}]${isWin ? ' [WINNER]' : ''}`,
+    );
+    const stream = [
+      '0.95 0.96 0.98 rg 24 24 794 547 re f',
+      '0.09 0.11 0.16 rg 56 76 730 400 re f',
+      `BT /F1 14 Tf 0.1 0.12 0.18 rg 44 534 Td (${hLine}) Tj ET`,
+    ].join('\n');
+    objects.push(
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 842 595] /Resources << /Font << /F1 ${fontObj} 0 R >> >> /Contents ${cNum} 0 R >>`,
+    );
+    objects.push(`<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`);
+  });
+  objects[1] = `<< /Type /Pages /Kids [${pageNums.map(n => `${n} 0 R`).join(' ')}] /Count ${pageNums.length} >>`;
+  objects.push('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>');
+
+  let pdf = '%PDF-1.4\n';
+  const offsets = [0];
+  objects.forEach((b, i) => {
+    offsets.push(pdf.length);
+    pdf += `${i + 1} 0 obj\n${b}\nendobj\n`;
+  });
+  const xref = pdf.length;
+  pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  for (let i = 1; i < offsets.length; i++) {
+    pdf += `${String(offsets[i]).padStart(10, '0')} 00000 n \n`;
+  }
+  pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return new Blob([pdf], { type: 'application/pdf' });
+}
+
+function resolveBoardFrameByCode(board: DesignBoardEntry, code?: string): DesignBoardFrame | null {
+  if (code) {
+    const hit = board.frames.find(
+      f => f.code.toLowerCase() === code.toLowerCase() || f.id === code,
+    );
+    if (hit) return hit;
+  }
+  return board.frames[0] ?? null;
+}
+
+function resolveBoardNoteById(board: DesignBoardEntry, noteId?: string): DesignBoardNote | null {
+  if (noteId) {
+    const hit = (board.notes ?? []).find(n => n.id === noteId);
+    if (hit) return hit;
+  }
+  return board.notes?.[0] ?? null;
+}
+
+const MIN_CANVAS_ZOOM = 0.12;
+const MAX_CANVAS_ZOOM = 2;
+
+function computeAdaptiveGridStep(z: number): number {
+  let step = 24 * z;
+  while (step < 16) step *= 2;
+  while (step > 48) step /= 2;
+  return Number(step.toFixed(2));
+}
+
+function cleanFrameDisplayTitle(code: string, rawTitle: string): string {
+  const trimmed = rawTitle.trim();
+  const escaped = code.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  if (!escaped) return trimmed;
+  const stripped = trimmed.replace(new RegExp(`^${escaped}(?:\\s*[·:\\-—]\\s*|\\s+)`, 'i'), '').trim();
+  return stripped || trimmed;
+}
+
+function injectBoardCanvasBridge(srcDoc: string, frameId: string): string {
+  const bridge = buildBoardFrameRuntimeBridge('__cdsBoardBridge', frameId, 'data-cds-bridge-style');
+  const lastBodyIdx = srcDoc.toLowerCase().lastIndexOf('</body>');
+  if (lastBodyIdx >= 0) {
+    return `${srcDoc.slice(0, lastBodyIdx)}${bridge}${srcDoc.slice(lastBodyIdx)}`;
+  }
+  return `${srcDoc}${bridge}`;
+}
+
+const MemoBoardFrameIframe = memo(
+  function BoardFrameIframe({
+    frame,
+    interactive,
+  }: {
+    frame: DesignBoardFrame;
+    interactive: boolean;
+  }) {
+    const usesDefaultDoc = !frame.html && !frame.template;
+    const srcDoc = useMemo(
+      () => injectBoardCanvasBridge(resolveBoardFrameSrcDoc(frame), frame.id),
+      [
+        frame.id,
+        frame.html,
+        frame.template,
+        frame.code,
+        frame.title,
+        frame.file,
+        usesDefaultDoc ? frame.width : 0,
+        usesDefaultDoc ? frame.height : 0,
+      ],
+    );
+    return (
+      <iframe
+        className="db-frame-iframe"
+        title={`${frame.code} ${frame.title}`}
+        sandbox="allow-scripts"
+        referrerPolicy="no-referrer"
+        scrolling={interactive ? 'auto' : 'no'}
+        srcDoc={srcDoc}
+        style={{ pointerEvents: interactive ? 'auto' : 'none' }}
+      />
+    );
+  },
+  (prev, next) => {
+    const usesDefault = !next.frame.html && !next.frame.template;
+    return (
+      prev.interactive === next.interactive &&
+      prev.frame.id === next.frame.id &&
+      prev.frame.html === next.frame.html &&
+      prev.frame.template === next.frame.template &&
+      prev.frame.code === next.frame.code &&
+      prev.frame.title === next.frame.title &&
+      prev.frame.file === next.frame.file &&
+      (!usesDefault ||
+        (prev.frame.width === next.frame.width && prev.frame.height === next.frame.height))
+    );
+  },
+);
+
+export function DesignBoardCanvas({
+  projectId,
+  boards,
+  activeBoard,
+  initialFrameCode,
+  initialNoteId,
+  initialMinimapOpen = false,
+  presentMode,
+  fullscreenMode,
+  embedMode = false,
+  canWrite = true,
+  canManageOwnership,
+  canPromoteDesign,
+  actorId = 'u-member',
+  actorLabel = '成员',
+  panel,
+  onSelectBoard,
+  onOpenPanel,
+  onTogglePresent,
+  onToggleFullscreen,
+  onBackToLibrary,
+  onOpenDesign,
+  onOpenBrief,
+  onUpdateBoard,
+  onForkBoard,
+  onDecideFrame,
+  onCreateShare,
+  onRevokeShare,
+}: {
+  projectId: string;
+  boards: DesignBoardEntry[];
+  activeBoard: DesignBoardEntry;
+  initialFrameCode?: string;
+  initialNoteId?: string;
+  initialMinimapOpen?: boolean;
+  presentMode: boolean;
+  fullscreenMode?: boolean;
+  embedMode?: boolean;
+  canWrite?: boolean;
+  canManageOwnership?: boolean;
+  canPromoteDesign?: boolean;
+  actorId?: string;
+  actorLabel?: string;
+  panel: BoardPanelKind;
+  onSelectBoard: (boardId: string) => void;
+  onOpenPanel: (next: BoardPanelKind) => void;
+  onTogglePresent: (present: boolean, frameCode?: string) => void;
+  onToggleFullscreen?: (fullscreen: boolean) => void;
+  onBackToLibrary?: () => void;
+  onOpenDesign: (designId: string) => void;
+  onOpenBrief?: (designKey: string) => void;
+  onUpdateBoard: (updated: DesignBoardEntry) => void;
+  onForkBoard?: (board: DesignBoardEntry) => void | Promise<void>;
+  onDecideFrame?: (frameId: string, input: BoardFrameDecisionInput) => Promise<DesignBoardEntry | void>;
+  onCreateShare?: (expiresInHours: number, label?: string) => Promise<BoardShareCreationResult | void>;
+  onRevokeShare?: (shareId: string) => Promise<DesignBoardEntry | void>;
+}) {
+  const stageRef = useRef<HTMLDivElement>(null);
+  const gridLayerRef = useRef<HTMLDivElement>(null);
+  const worldRef = useRef<HTMLDivElement>(null);
+  const presentSpotlightRef = useRef<HTMLDivElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [isMobile, setIsMobile] = useState(
+    () => typeof window !== 'undefined' && window.innerWidth < 768,
+  );
+  useEffect(() => {
+    const syncMobile = () => setIsMobile(window.innerWidth < 768);
+    syncMobile();
+    window.addEventListener('resize', syncMobile);
+    return () => window.removeEventListener('resize', syncMobile);
+  }, []);
+
+  const [layoutMode, setLayoutMode] = useState<DesignBoardLayoutMode>(activeBoard.defaultLayout);
+  const [toolMode, setToolMode] = useState<'select' | 'hand' | 'connect'>('select');
+  const [connectSourceId, setConnectSourceId] = useState<string | null>(null);
+  const [spaceHeld, setSpaceHeld] = useState(false);
+  const [interactiveFrameId, setInteractiveFrameId] = useState<string | null>(null);
+  const [tweakFrameId, setTweakFrameId] = useState<string | null>(null);
+  const tweakFrameIdRef = useRef<string | null>(null);
+  tweakFrameIdRef.current = tweakFrameId;
+  const [pickedElement, setPickedElement] = useState<BoardPickedElementSnapshot | null>(null);
+  const [tweaksByFrame, setTweaksByFrame] = useState<Record<string, BoardVisualTweakItem[]>>({});
+  const [tweakIntentsByFrame, setTweakIntentsByFrame] = useState<Record<string, string>>({});
+  const preDrillCamRef = useRef<{ x: number; y: number; zoom: number } | null>(null);
+  const [hudToast, setHudToast] = useState<{ kbd?: string; msg: string } | null>(null);
+  const hudTimerRef = useRef<number | null>(null);
+  const lastInvZRef = useRef<number>(-1);
+  const [presentFit, setPresentFit] = useState<'fit' | 'actual'>('fit');
+  const [presentStageSize, setPresentStageSize] = useState<{ w: number; h: number }>({ w: 1280, h: 720 });
+  const [zoom, setZoom] = useState(0.86);
+  const [pan, setPan] = useState({ x: 48, y: 78 });
+  const cameraRef = useRef({ x: 48, y: 78, zoom: 0.86 });
+  const camAnimRafRef = useRef<number | null>(null);
+  const inertiaRafRef = useRef<number | null>(null);
+  const camStateRafRef = useRef<number | null>(null);
+  const camSettleTimerRef = useRef<number | null>(null);
+  const lastGridStepRef = useRef<number>(0);
+  const lastGridOpRef = useRef<number>(-1);
+  const zoomReadoutRef = useRef<HTMLSpanElement | null>(null);
+  const userMovedCameraRef = useRef<boolean>(false);
+  const [notesVisible, setNotesVisible] = useState<boolean>(() => panel === 'note');
+  const notesVisibleRef = useRef<boolean>(notesVisible);
+  notesVisibleRef.current = notesVisible;
+  const dragRafRef = useRef<number | null>(null);
+  const [draftGeometry, setDraftGeometry] = useState<{
+    frames: Map<string, { x: number; y: number; width: number; height: number }>;
+    notes: Map<string, { x: number; y: number }>;
+  } | null>(null);
+  const draftGeometryRef = useRef<{
+    frames: Map<string, { x: number; y: number; width: number; height: number }>;
+    notes: Map<string, { x: number; y: number }>;
+  } | null>(null);
+  const [snapY, setSnapY] = useState<number | null>(null);
+  const [panning, setPanning] = useState(false);
+  const [draggingFrame, setDraggingFrame] = useState(false);
+  const [dropActive, setDropActive] = useState(false);
+  const [marquee, setMarquee] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
+  const [multiSelectedIds, setMultiSelectedIds] = useState<string[]>([]);
+  const [minimapOpen, setMinimapOpen] = useState(() => Boolean(initialMinimapOpen));
+  const [localFullscreen, setLocalFullscreen] = useState(false);
+  const isFullscreen = Boolean(fullscreenMode ?? localFullscreen);
+  const toggleFullscreenCanvas = useCallback(
+    (next?: boolean) => {
+      const target = typeof next === 'boolean' ? next : !isFullscreen;
+      if (onToggleFullscreen) {
+        onToggleFullscreen(target);
+      } else {
+        setLocalFullscreen(target);
+      }
+    },
+    [isFullscreen, onToggleFullscreen],
+  );
+
+  // Dialog states for Note Editor, Single-Frame Editor, and Frame Review/Vote
+  const [editingNote, setEditingNote] = useState<DesignBoardNote | null>(() =>
+    panel === 'note' ? resolveBoardNoteById(activeBoard, initialNoteId) : null,
+  );
+  const [editingFrame, setEditingFrame] = useState<DesignBoardFrame | null>(() =>
+    panel === 'frame-edit' ? resolveBoardFrameByCode(activeBoard, initialFrameCode) : null,
+  );
+  const [reviewingFrameId, setReviewingFrameId] = useState<string | null>(() =>
+    panel === 'review' ? (resolveBoardFrameByCode(activeBoard, initialFrameCode)?.id ?? null) : null,
+  );
+  const [commentDraft, setCommentDraft] = useState('');
+
+  useEffect(() => {
+    setMinimapOpen(Boolean(initialMinimapOpen));
+  }, [activeBoard.id, initialMinimapOpen]);
+
+  useEffect(() => {
+    if (panel === 'note') {
+      setNotesVisible(true);
+      setEditingNote(resolveBoardNoteById(activeBoard, initialNoteId));
+      setEditingFrame(null);
+      setReviewingFrameId(null);
+    } else if (panel === 'frame-edit') {
+      setEditingFrame(resolveBoardFrameByCode(activeBoard, initialFrameCode));
+      setEditingNote(null);
+      setReviewingFrameId(null);
+    } else if (panel === 'review') {
+      setReviewingFrameId(resolveBoardFrameByCode(activeBoard, initialFrameCode)?.id ?? null);
+      setEditingNote(null);
+      setEditingFrame(null);
+    } else {
+      setEditingNote(null);
+      setEditingFrame(null);
+      setReviewingFrameId(null);
+    }
+  }, [activeBoard.id, panel, initialNoteId, initialFrameCode]);
+
+  // Export & Public Share states
+  const [exportScope, setExportScope] = useState<'all' | 'frame'>('all');
+  const [pngMode, setPngMode] = useState('2x-dots');
+  const [exportingSnapshot, setExportingSnapshot] = useState(false);
+  const [shareHours, setShareHours] = useState(168);
+  const [shareLabel, setShareLabel] = useState('飞书评审文档只读内嵌');
+  const [latestShareUrl, setLatestShareUrl] = useState<string>('');
+  const [creatingShare, setCreatingShare] = useState(false);
+
+  const [statusMessage, setStatusMessage] = useState(
+    `可直接点击画面内部按钮交互 · 支持键盘方向键切帧 · Esc 退出回 2D 画板`,
+  );
+
+  const announce = useCallback((msg: string) => {
+    setStatusMessage(msg);
+  }, []);
+
+  const flashHud = useCallback((kbd: string, msg: string) => {
+    setHudToast({ kbd: kbd || undefined, msg });
+    if (typeof window !== 'undefined') {
+      if (hudTimerRef.current !== null) window.clearTimeout(hudTimerRef.current);
+      hudTimerRef.current = window.setTimeout(() => {
+        hudTimerRef.current = null;
+        setHudToast(null);
+      }, 1750);
+    }
+  }, []);
+
+  const postFrameBridgeCmd = useCallback((fid: string, payload: Record<string, unknown>) => {
+    if (!fid || typeof window === 'undefined') return;
+    const ifr = stageRef.current?.querySelector<HTMLIFrameElement>(
+      `.db-frame-node[data-frame-id="${CSS.escape(fid)}"] iframe`,
+    );
+    ifr?.contentWindow?.postMessage({ __cdsBridgeCmd: true, frameId: fid, ...payload }, '*');
+  }, []);
+
+  const shareOrigin = useMemo(() => {
+    if (
+      typeof window !== 'undefined' &&
+      !isOfflineSandboxHost() &&
+      window.location?.origin
+    ) {
+      return window.location.origin;
+    }
+    return 'https://console.example.org';
+  }, []);
+
+  const copyToClipboard = useCallback(async (text: string) => {
+    try {
+      await navigator.clipboard?.writeText(text);
+    } catch {
+      /* sandboxed or permission-denied fallback keeps status readout */
+    }
+  }, []);
+
+  const initialSelected = useMemo(() => {
+    if (initialFrameCode) {
+      const hit = activeBoard.frames.find(
+        f => f.code.toLowerCase() === initialFrameCode.toLowerCase() || f.id === initialFrameCode,
+      );
+      if (hit) return hit.id;
+    }
+    return (
+      activeBoard.winnerFrameId ??
+      activeBoard.frames[1]?.id ??
+      activeBoard.frames[0]?.id ??
+      ''
+    );
+  }, [activeBoard, initialFrameCode]);
+
+  const [selectedFrameId, setSelectedFrameId] = useState(initialSelected);
+  useEffect(() => {
+    setSelectedFrameId(initialSelected);
+    setLayoutMode(activeBoard.defaultLayout);
+    setMultiSelectedIds([]);
+    setConnectSourceId(null);
+    setInteractiveFrameId(null);
+    setTweakFrameId(null);
+    tweakFrameIdRef.current = null;
+    setPickedElement(null);
+    setTweaksByFrame({});
+    setTweakIntentsByFrame({});
+    preDrillCamRef.current = null;
+    draftGeometryRef.current = null;
+    setDraftGeometry(null);
+  }, [activeBoard.id, activeBoard.defaultLayout, initialSelected]);
+
+  useEffect(() => {
+    setNotesVisible(panel === 'note');
+  }, [activeBoard.id]);
+
+  useEffect(() => {
+    setLatestShareUrl('');
+  }, [projectId, activeBoard.id]);
+
+  const selectedFrame = useMemo(
+    () => activeBoard.frames.find(f => f.id === selectedFrameId) ?? activeBoard.frames[0],
+    [activeBoard.frames, selectedFrameId],
+  );
+
+  const reviewingFrame = useMemo(
+    () => (reviewingFrameId ? activeBoard.frames.find(f => f.id === reviewingFrameId) ?? null : null),
+    [activeBoard.frames, reviewingFrameId],
+  );
+
+  const worldBounds = useMemo(() => {
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const f of activeBoard.frames) {
+      minX = Math.min(minX, f.x);
+      minY = Math.min(minY, f.y);
+      maxX = Math.max(maxX, f.x + f.width);
+      maxY = Math.max(maxY, f.y + f.height + 86);
+    }
+    if (notesVisible) {
+      for (const n of activeBoard.notes ?? []) {
+        minX = Math.min(minX, n.x);
+        minY = Math.min(minY, n.y);
+        maxX = Math.max(maxX, n.x + n.width);
+        maxY = Math.max(maxY, n.y + n.height);
+      }
+    }
+    if (!Number.isFinite(minX)) return { minX: 0, minY: 0, maxX: 1200, maxY: 800 };
+    return { minX, minY, maxX, maxY };
+  }, [activeBoard.frames, activeBoard.notes, notesVisible]);
+
+  // Keep active drag state & latest gesture inputs in refs so mid-drag state updates
+  // never reinstall listeners, drop gestures, or fire mid-drag HTTP PUTs
+  const dragStateRef = useRef<
+    | {
+        kind: 'pan';
+        pointerId: number;
+        startX: number;
+        startY: number;
+        origX: number;
+        origY: number;
+        selectCandidateFrameId?: string;
+        moved: boolean;
+        samples: Array<{ x: number; y: number; t: number }>;
+      }
+    | {
+        kind: 'move-nodes';
+        pointerId: number;
+        primaryId: string;
+        startX: number;
+        startY: number;
+        frameOrigins: Map<string, { x: number; y: number; width: number; height: number }>;
+        noteOrigins: Map<string, { x: number; y: number }>;
+        moved: boolean;
+      }
+    | {
+        kind: 'resize-frame';
+        pointerId: number;
+        frameId: string;
+        startX: number;
+        startY: number;
+        origX: number;
+        origY: number;
+        origW: number;
+        origH: number;
+        moved: boolean;
+      }
+    | {
+        kind: 'marquee';
+        pointerId: number;
+        stageLeft: number;
+        stageTop: number;
+        startX: number;
+        startY: number;
+      }
+    | null
+  >(null);
+  const gestureCtxRef = useRef({
+    toolMode,
+    spaceHeld,
+    pan,
+    zoom,
+    activeBoard,
+    canWrite,
+    embedMode,
+    multiSelectedIds,
+    interactiveFrameId,
+    onUpdateBoard,
+  });
+  gestureCtxRef.current = {
+    toolMode,
+    spaceHeld,
+    pan: { x: cameraRef.current.x, y: cameraRef.current.y },
+    zoom: cameraRef.current.zoom,
+    activeBoard,
+    canWrite,
+    embedMode,
+    multiSelectedIds,
+    interactiveFrameId,
+    onUpdateBoard,
+  };
+
+  const stopCameraAnim = useCallback(() => {
+    if (typeof window !== 'undefined') {
+      if (camAnimRafRef.current !== null) {
+        window.cancelAnimationFrame(camAnimRafRef.current);
+        camAnimRafRef.current = null;
+      }
+      if (inertiaRafRef.current !== null) {
+        window.cancelAnimationFrame(inertiaRafRef.current);
+        inertiaRafRef.current = null;
+      }
+    }
+  }, []);
+
+  const flushCameraReactState = useCallback(() => {
+    if (typeof window !== 'undefined' && camSettleTimerRef.current !== null) {
+      window.clearTimeout(camSettleTimerRef.current);
+      camSettleTimerRef.current = null;
+    }
+    stageRef.current?.removeAttribute('data-moving');
+    if (worldRef.current) {
+      const c = cameraRef.current;
+      worldRef.current.style.transform = `translate(${c.x.toFixed(2)}px, ${c.y.toFixed(2)}px) scale(${c.zoom})`;
+    }
+    setZoom(cameraRef.current.zoom);
+    setPan({ x: Math.round(cameraRef.current.x), y: Math.round(cameraRef.current.y) });
+  }, []);
+
+  const applyCameraDom = useCallback((nextX: number, nextY: number, nextZ: number, syncReact = true) => {
+    const clampedZ = Number(Math.min(MAX_CANVAS_ZOOM, Math.max(MIN_CANVAS_ZOOM, nextZ)).toFixed(4));
+    cameraRef.current = { x: nextX, y: nextY, zoom: clampedZ };
+    gestureCtxRef.current.pan = { x: nextX, y: nextY };
+    gestureCtxRef.current.zoom = clampedZ;
+
+    if (worldRef.current) {
+      const invZ =
+        Math.abs(clampedZ - 1) > 0.01
+          ? Number((1 / Math.max(0.14, Math.min(2.2, clampedZ))).toFixed(3))
+          : 1;
+      if (invZ !== lastInvZRef.current) {
+        lastInvZRef.current = invZ;
+        worldRef.current.style.setProperty('--inv-z', String(invZ));
+      }
+      if (syncReact) {
+        stageRef.current?.removeAttribute('data-moving');
+        worldRef.current.style.transform = `translate(${nextX.toFixed(2)}px, ${nextY.toFixed(2)}px) scale(${clampedZ})`;
+      } else {
+        stageRef.current?.setAttribute('data-moving', 'true');
+        worldRef.current.style.transform = `translate3d(${nextX.toFixed(2)}px, ${nextY.toFixed(2)}px, 0) scale(${clampedZ})`;
+      }
+    }
+    if (gridLayerRef.current) {
+      const rawOp = clampedZ <= 0.88 ? 0 : Math.min(1, (clampedZ - 0.88) / 0.5);
+      const opRound = Math.round(rawOp * 100) / 100;
+      if (opRound !== lastGridOpRef.current) {
+        lastGridOpRef.current = opRound;
+        gridLayerRef.current.style.opacity = String(opRound);
+      }
+      if (opRound > 0) {
+        const step = computeAdaptiveGridStep(clampedZ);
+        if (step !== lastGridStepRef.current) {
+          lastGridStepRef.current = step;
+          gridLayerRef.current.style.backgroundSize = `${step}px ${step}px`;
+        }
+        const modX = ((nextX % step) + step) % step;
+        const modY = ((nextY % step) + step) % step;
+        gridLayerRef.current.style.backgroundPosition = `${modX.toFixed(2)}px ${modY.toFixed(2)}px`;
+      }
+    }
+    if (zoomReadoutRef.current) {
+      zoomReadoutRef.current.textContent = `${Math.round(clampedZ * 100)}%`;
+    }
+
+    if (typeof window !== 'undefined') {
+      if (syncReact) {
+        if (camSettleTimerRef.current !== null) {
+          window.clearTimeout(camSettleTimerRef.current);
+          camSettleTimerRef.current = null;
+        }
+        if (camStateRafRef.current === null) {
+          camStateRafRef.current = window.requestAnimationFrame(() => {
+            camStateRafRef.current = null;
+            flushCameraReactState();
+          });
+        }
+      } else {
+        if (camSettleTimerRef.current !== null) {
+          window.clearTimeout(camSettleTimerRef.current);
+        }
+        camSettleTimerRef.current = window.setTimeout(() => {
+          camSettleTimerRef.current = null;
+          flushCameraReactState();
+        }, 90);
+      }
+    }
+  }, [flushCameraReactState]);
+
+  const animateCameraTo = useCallback(
+    (targetX: number, targetY: number, targetZoom: number, immediate = false) => {
+      stopCameraAnim();
+      const clampedZ = Number(Math.min(MAX_CANVAS_ZOOM, Math.max(MIN_CANVAS_ZOOM, targetZoom)).toFixed(4));
+      const reducedMotion =
+        typeof window !== 'undefined' &&
+        Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+      if (immediate || reducedMotion || typeof window === 'undefined') {
+        applyCameraDom(targetX, targetY, clampedZ, true);
+        return;
+      }
+      const startX = cameraRef.current.x;
+      const startY = cameraRef.current.y;
+      const startZ = cameraRef.current.zoom;
+      if (
+        Math.abs(targetX - startX) < 1 &&
+        Math.abs(targetY - startY) < 1 &&
+        Math.abs(clampedZ - startZ) < 0.002
+      ) {
+        applyCameraDom(targetX, targetY, clampedZ, true);
+        return;
+      }
+      const startTime = performance.now();
+      const durationMs = 200;
+      const tick = (now: number) => {
+        const raw = Math.min(1, (now - startTime) / durationMs);
+        const ease = 1 - Math.pow(1 - raw, 3);
+        const curX = startX + (targetX - startX) * ease;
+        const curY = startY + (targetY - startY) * ease;
+        const curZ = startZ + (clampedZ - startZ) * ease;
+        applyCameraDom(curX, curY, curZ, raw >= 1);
+        if (raw < 1) {
+          camAnimRafRef.current = window.requestAnimationFrame(tick);
+        } else {
+          camAnimRafRef.current = null;
+        }
+      };
+      camAnimRafRef.current = window.requestAnimationFrame(tick);
+    },
+    [applyCameraDom, stopCameraAnim],
+  );
+
+  useEffect(() => {
+    return () => {
+      stopCameraAnim();
+      if (typeof window !== 'undefined') {
+        if (camStateRafRef.current !== null) {
+          window.cancelAnimationFrame(camStateRafRef.current);
+        }
+        if (camSettleTimerRef.current !== null) {
+          window.clearTimeout(camSettleTimerRef.current);
+        }
+        if (dragRafRef.current !== null) {
+          window.cancelAnimationFrame(dragRafRef.current);
+        }
+        if (hudTimerRef.current !== null) {
+          window.clearTimeout(hudTimerRef.current);
+        }
+      }
+    };
+  }, [stopCameraAnim]);
+
+  const drillToPickedElement = useCallback(
+    (fid: string, snap: BoardPickedElementSnapshot) => {
+      const stage = stageRef.current;
+      if (!stage || !snap.rect) return;
+      const vp = stage.querySelector<HTMLElement>(
+        `.db-frame-node[data-frame-id="${CSS.escape(fid)}"] .db-frame-viewport`,
+      );
+      if (!vp) return;
+      if (!preDrillCamRef.current) {
+        preDrillCamRef.current = { ...cameraRef.current };
+      }
+      userMovedCameraRef.current = true;
+      const sRect = stage.getBoundingClientRect();
+      const vRect = vp.getBoundingClientRect();
+      const cur = cameraRef.current;
+      const sx = vRect.left - sRect.left + (snap.rect.x + snap.rect.width / 2) * cur.zoom;
+      const sy = vRect.top - sRect.top + (snap.rect.y + snap.rect.height / 2) * cur.zoom;
+      const wx = (sx - cur.x) / cur.zoom;
+      const wy = (sy - cur.y) / cur.zoom;
+      const targetZ = 2;
+      const availCenterX = Math.max(180, (sRect.width - 300) / 2);
+      const availCenterY = Math.max(150, sRect.height / 2);
+      animateCameraTo(
+        Math.round(availCenterX - wx * targetZ),
+        Math.round(availCenterY - wy * targetZ),
+        targetZ,
+      );
+      flashHud('200%', '元素级像素对齐视角 · 按 Esc 还原');
+    },
+    [animateCameraTo, flashHud],
+  );
+
+  const clearTweakSession = useCallback(
+    (restoreCamera: boolean) => {
+      if (tweakFrameIdRef.current) {
+        postFrameBridgeCmd(tweakFrameIdRef.current, { cmd: 'set-inspect', enabled: false });
+      }
+      tweakFrameIdRef.current = null;
+      setTweakFrameId(null);
+      setPickedElement(null);
+      if (preDrillCamRef.current) {
+        const restore = preDrillCamRef.current;
+        preDrillCamRef.current = null;
+        if (restoreCamera) {
+          animateCameraTo(restore.x, restore.y, restore.zoom);
+        }
+      }
+    },
+    [animateCameraTo, postFrameBridgeCmd],
+  );
+
+  const toggleFrameTweakMode = useCallback(
+    (fid: string | null) => {
+      const prevTweak = tweakFrameIdRef.current;
+      if (!fid) {
+        clearTweakSession(true);
+        return;
+      }
+      if (prevTweak && prevTweak !== fid) {
+        postFrameBridgeCmd(prevTweak, { cmd: 'set-inspect', enabled: false });
+        setPickedElement(null);
+        preDrillCamRef.current = null;
+      }
+      setSelectedFrameId(fid);
+      setInteractiveFrameId(fid);
+      tweakFrameIdRef.current = fid;
+      setTweakFrameId(fid);
+      postFrameBridgeCmd(fid, { cmd: 'set-inspect', enabled: true });
+      const targetFrame = gestureCtxRef.current.activeBoard.frames.find(f => f.id === fid);
+      if (targetFrame) {
+        announce(`已开启「${targetFrame.code}」元素微调模式：单击元素实时调样式，双击直达 200% 精修视角`);
+      }
+    },
+    [announce, clearTweakSession, postFrameBridgeCmd],
+  );
+
+  const exitInteractiveAndTweak = useCallback(() => {
+    const hadDrill = Boolean(preDrillCamRef.current);
+    const hadTweak = Boolean(tweakFrameIdRef.current);
+    clearTweakSession(true);
+    setInteractiveFrameId(null);
+    if (hadTweak || hadDrill) {
+      flashHud('Esc', hadDrill ? '已退出元素微调并还原视角' : '已退出元素微调模式');
+    } else {
+      flashHud('Esc', '已返回全画布自由平移与缩放');
+    }
+    announce('已退出帧内交互模式，恢复全画布自由平移与缩放');
+  }, [announce, clearTweakSession, flashHud]);
+
+  // Present spotlight ResizeObserver for crisp proportional artboard fitting
+  useEffect(() => {
+    if (!presentMode) return undefined;
+    const el = presentSpotlightRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return undefined;
+    const measure = () => {
+      const r = el.getBoundingClientRect();
+      if (r.width > 120 && r.height > 120) {
+        setPresentStageSize({ w: Math.round(r.width), h: Math.round(r.height) });
+      }
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [presentMode, selectedFrame?.id]);
+
+  // Listen for bridge messages (Escape / Ctrl+Wheel pinch / Real-DOM Inspector) from active sandboxed iframe
+  useEffect(() => {
+    const onMessage = (event: MessageEvent) => {
+      const data = event.data;
+      if (!data || typeof data !== 'object' || data.__cdsBoardBridge !== true) return;
+      if (data.kind === 'bridge-ready' && typeof data.frameId === 'string') {
+        if (tweakFrameIdRef.current === data.frameId) {
+          postFrameBridgeCmd(data.frameId, { cmd: 'set-inspect', enabled: true });
+        }
+      } else if (data.kind === 'escape') {
+        exitInteractiveAndTweak();
+      } else if (
+        data.kind === 'element-picked' ||
+        data.kind === 'tweaks-updated' ||
+        data.kind === 'inspect-state'
+      ) {
+        if (typeof data.frameId === 'string' && Array.isArray(data.tweaks)) {
+          const nextList = data.tweaks as BoardVisualTweakItem[];
+          setTweaksByFrame(prev => ({ ...prev, [data.frameId]: nextList }));
+        }
+        if (typeof data.frameId === 'string' && data.frameId === tweakFrameIdRef.current) {
+          if (data.picked !== undefined) {
+            const snap = (data.picked as BoardPickedElementSnapshot | null) ?? null;
+            setPickedElement(snap);
+            if (data.kind === 'element-picked' && snap?.drillRequested) {
+              drillToPickedElement(data.frameId, snap);
+            }
+          }
+        }
+      } else if (data.kind === 'pinch' && typeof data.deltaY === 'number') {
+        const stage = stageRef.current;
+        if (!stage) return;
+        stopCameraAnim();
+        userMovedCameraRef.current = true;
+        const rect = stage.getBoundingClientRect();
+        const cur = cameraRef.current;
+        let sx = rect.width / 2;
+        let sy = rect.height / 2;
+        if (
+          typeof data.frameId === 'string' &&
+          typeof data.clientX === 'number' &&
+          typeof data.clientY === 'number'
+        ) {
+          const frameNode = stage.querySelector<HTMLElement>(
+            `.db-frame-node[data-frame-id="${CSS.escape(data.frameId)}"] .db-frame-viewport`,
+          );
+          if (frameNode) {
+            const fr = frameNode.getBoundingClientRect();
+            sx = fr.left - rect.left + data.clientX * cur.zoom;
+            sy = fr.top - rect.top + data.clientY * cur.zoom;
+          }
+        }
+        const normDy =
+          data.deltaMode === 1
+            ? data.deltaY * 18
+            : data.deltaMode === 2
+              ? data.deltaY * 120
+              : data.deltaY;
+        const nextZ = Math.min(
+          MAX_CANVAS_ZOOM,
+          Math.max(MIN_CANVAS_ZOOM, cur.zoom * Math.exp(-normDy * 0.006)),
+        );
+        const wx = (sx - cur.x) / cur.zoom;
+        const wy = (sy - cur.y) / cur.zoom;
+        applyCameraDom(sx - wx * nextZ, sy - wy * nextZ, nextZ, true);
+      }
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, [applyCameraDom, drillToPickedElement, exitInteractiveAndTweak, postFrameBridgeCmd, stopCameraAnim]);
+
+  const fitAllFrames = useCallback(
+    (
+      frames: readonly DesignBoardFrame[] = gestureCtxRef.current.activeBoard.frames,
+      notes: readonly DesignBoardNote[] | undefined = gestureCtxRef.current.activeBoard.notes,
+      immediate = false,
+    ) => {
+      const el = stageRef.current;
+      if (!el || !frames.length || window.innerWidth < 768) return;
+      const rect = el.getBoundingClientRect();
+      if (rect.width < 120 || rect.height < 120) return;
+
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      const frameFooterH = embedMode ? 40 : 74;
+      for (const f of frames) {
+        minX = Math.min(minX, f.x);
+        minY = Math.min(minY, f.y);
+        maxX = Math.max(maxX, f.x + f.width);
+        maxY = Math.max(maxY, f.y + f.height + frameFooterH);
+      }
+      if (notesVisibleRef.current) {
+        for (const n of notes ?? []) {
+          minX = Math.min(minX, n.x);
+          minY = Math.min(minY, n.y);
+          maxX = Math.max(maxX, n.x + n.width);
+          maxY = Math.max(maxY, n.y + n.height);
+        }
+      }
+
+      const contentW = Math.max(240, maxX - minX);
+      const contentH = Math.max(240, maxY - minY);
+      const padX = 28;
+      const padTop = notesVisibleRef.current ? 24 : 52;
+      const padBottom = 58;
+      const availW = Math.max(200, rect.width - padX * 2);
+      const availH = Math.max(200, rect.height - padTop - padBottom);
+      const nextZoom = Number(
+        Math.min(1.04, Math.max(MIN_CANVAS_ZOOM, Math.min(availW / contentW, availH / contentH))).toFixed(4),
+      );
+      const centeredX = Math.round((rect.width - contentW * nextZoom) / 2 - minX * nextZoom);
+      const centeredY = Math.round(padTop + (availH - contentH * nextZoom) / 2 - minY * nextZoom);
+      preDrillCamRef.current = null;
+      if (!immediate) userMovedCameraRef.current = true;
+      animateCameraTo(centeredX, centeredY, nextZoom, immediate);
+    },
+    [embedMode, animateCameraTo],
+  );
+
+  const fitReadingView = useCallback(
+    (
+      frames: readonly DesignBoardFrame[] = gestureCtxRef.current.activeBoard.frames,
+      notes: readonly DesignBoardNote[] | undefined = gestureCtxRef.current.activeBoard.notes,
+      immediate = false,
+    ) => {
+      const el = stageRef.current;
+      if (!el || !frames.length || window.innerWidth < 768) return;
+      const rect = el.getBoundingClientRect();
+      if (rect.width < 120 || rect.height < 120) return;
+
+      const ordered = [...frames].sort((a, b) => (Math.abs(a.y - b.y) > 120 ? a.y - b.y : a.x - b.x));
+      const hasWideDesktop = ordered.some(f => f.width >= 720);
+      const sliceCount = hasWideDesktop ? Math.min(2, ordered.length) : Math.min(4, ordered.length);
+      const slice = ordered.slice(0, sliceCount);
+      const sliceIds = new Set(slice.map(f => f.id));
+      const frameFooterH = embedMode ? 40 : 74;
+
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      for (const f of slice) {
+        minX = Math.min(minX, f.x);
+        minY = Math.min(minY, f.y);
+        maxX = Math.max(maxX, f.x + f.width);
+        maxY = Math.max(maxY, f.y + f.height + frameFooterH);
+      }
+      const sliceMinX = minX;
+      const sliceMaxX = maxX;
+      if (notesVisibleRef.current) {
+        for (const n of notes ?? []) {
+          const linkedToSlice = Boolean(n.linkedFrameId && sliceIds.has(n.linkedFrameId));
+          const unlinkedNearSlice =
+            !n.linkedFrameId && n.x + n.width >= sliceMinX - 160 && n.x <= sliceMaxX + 160;
+          if (linkedToSlice || unlinkedNearSlice) {
+            minX = Math.min(minX, n.x);
+            minY = Math.min(minY, n.y);
+            maxX = Math.max(maxX, n.x + n.width);
+            maxY = Math.max(maxY, n.y + n.height);
+          }
+        }
+      }
+
+      const contentW = Math.max(240, maxX - minX);
+      const contentH = Math.max(240, maxY - minY);
+      const padX = 28;
+      const padTop = notesVisibleRef.current ? 24 : 52;
+      const padBottom = 58;
+      const availW = Math.max(200, rect.width - padX * 2);
+      const availH = Math.max(200, rect.height - padTop - padBottom);
+      const nextZoom = Number(
+        Math.min(1, Math.max(0.28, Math.min(availW / contentW, availH / contentH))).toFixed(4),
+      );
+      const targetX = Math.round((rect.width - contentW * nextZoom) / 2 - minX * nextZoom);
+      const targetY = Math.round(padTop + (availH - contentH * nextZoom) / 2 - minY * nextZoom);
+      preDrillCamRef.current = null;
+      if (!immediate) userMovedCameraRef.current = true;
+      animateCameraTo(targetX, targetY, nextZoom, immediate);
+    },
+    [embedMode, animateCameraTo],
+  );
+
+  const focusSingleFrame = useCallback(
+    (frameId: string, immediate = false) => {
+      const el = stageRef.current;
+      const board = gestureCtxRef.current.activeBoard;
+      const target = board.frames.find(f => f.id === frameId);
+      if (!target) return;
+      setSelectedFrameId(frameId);
+      if (!el || window.innerWidth < 768) return;
+      const rect = el.getBoundingClientRect();
+      const linkedNote = notesVisibleRef.current
+        ? (board.notes ?? []).find(n => n.linkedFrameId === target.id)
+        : undefined;
+      const topWorldY = linkedNote ? Math.min(target.y, linkedNote.y) : target.y;
+      const bottomWorldY = target.y + target.height + (embedMode ? 40 : 74);
+      const boxH = Math.max(240, bottomWorldY - topWorldY);
+      const padTop = linkedNote ? 24 : 50;
+      const padBottom = 58;
+      const padX = 28;
+      const availW = Math.max(200, rect.width - padX * 2);
+      const availH = Math.max(200, rect.height - padTop - padBottom);
+      const nextZoom = Number(
+        Math.min(1.02, Math.max(0.25, Math.min(availW / target.width, availH / boxH))).toFixed(4),
+      );
+      const targetPanX = Math.round(rect.width / 2 - (target.x + target.width / 2) * nextZoom);
+      const targetPanY = Math.round(padTop + availH / 2 - ((topWorldY + bottomWorldY) / 2) * nextZoom);
+      preDrillCamRef.current = null;
+      userMovedCameraRef.current = true;
+      animateCameraTo(targetPanX, targetPanY, nextZoom, immediate);
+      announce(`已居中聚焦画框 ${target.code} · ${cleanFrameDisplayTitle(target.code, target.title)}`);
+    },
+    [embedMode, announce, animateCameraTo],
+  );
+
+  useEffect(() => {
+    if (presentMode) return undefined;
+    userMovedCameraRef.current = false;
+    const currentBoard = gestureCtxRef.current.activeBoard;
+    if (initialFrameCode) {
+      const hit = currentBoard.frames.find(
+        f => f.code.toLowerCase() === initialFrameCode.toLowerCase() || f.id === initialFrameCode,
+      );
+      if (hit) {
+        focusSingleFrame(hit.id, true);
+        return undefined;
+      }
+    }
+    const openSmartInitialCamera = (
+      frames: readonly DesignBoardFrame[],
+      notes: readonly DesignBoardNote[] | undefined,
+    ) => {
+      const hasManyWideDesktop = frames.length > 2 && frames.some(f => f.width >= 720);
+      if (hasManyWideDesktop) {
+        fitReadingView(frames, notes, true);
+      } else {
+        fitAllFrames(frames, notes, true);
+      }
+    };
+    openSmartInitialCamera(currentBoard.frames, currentBoard.notes);
+    const el = stageRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return undefined;
+    let lastW = Math.round(el.clientWidth);
+    let lastH = Math.round(el.clientHeight);
+    const ro = new ResizeObserver(entries => {
+      const cr = entries[0]?.contentRect;
+      const w = Math.round(cr?.width ?? 0);
+      const h = Math.round(cr?.height ?? 0);
+      if (
+        !dragStateRef.current &&
+        !userMovedCameraRef.current &&
+        w >= 720 &&
+        (Math.abs(w - lastW) > 24 || Math.abs(h - lastH) > 24)
+      ) {
+        lastW = w;
+        lastH = h;
+        const latest = gestureCtxRef.current.activeBoard;
+        openSmartInitialCamera(latest.frames, latest.notes);
+      }
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [activeBoard.id, isFullscreen, presentMode, initialFrameCode, fitAllFrames, fitReadingView, focusSingleFrame]);
+
+  // 120fps GPU Pan/Zoom, Canvas-First Hit Shield, Local-Draft Node Drag (single commit on mouseup), and Smooth Exponential Pinch/Wheel
+  useEffect(() => {
+    if (presentMode) return undefined;
+    const stage = stageRef.current;
+    if (!stage) return undefined;
+
+    const clearNativeSelection = () => {
+      try {
+        const sel = window.getSelection?.();
+        if (sel && sel.rangeCount > 0) sel.removeAllRanges();
+      } catch {
+        /* ignore selection access errors */
+      }
+    };
+
+    const preventNativeDragOrSelect = (event: Event) => {
+      if (window.innerWidth < 768) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest('input, textarea, [contenteditable="true"]')) return;
+      event.preventDefault();
+    };
+
+    const resetDragUi = (pointerId?: number) => {
+      const active = dragStateRef.current;
+      dragStateRef.current = null;
+      const pid = pointerId ?? active?.pointerId;
+      try {
+        if (typeof pid === 'number' && stage.hasPointerCapture?.(pid)) {
+          stage.releasePointerCapture(pid);
+        }
+      } catch {
+        /* ignore already released pointer */
+      }
+      setPanning(false);
+      setDraggingFrame(false);
+      setSnapY(null);
+      setMarquee(null);
+    };
+
+    const captureStagePointer = (pointerId: number) => {
+      try {
+        stage.setPointerCapture?.(pointerId);
+      } catch {
+        /* synthetic test events without hardware pointerId proceed cleanly */
+      }
+    };
+
+    const onDown = (event: PointerEvent) => {
+      if (window.innerWidth < 768) return;
+      if (dragStateRef.current) return;
+      if (event.pointerType === 'mouse' && event.button !== 0 && event.button !== 1) return;
+      const target = event.target as HTMLElement | null;
+      if (!target || target.closest('.db-float-bar, .db-minimap-dock, .db-interact-banner, .db-tweak-capsule')) return;
+      const ctx = gestureCtxRef.current;
+      const handActive = ctx.toolMode === 'hand' || ctx.spaceHeld || event.button === 1;
+
+      if (ctx.interactiveFrameId) {
+        const ownerArticle = target.closest<HTMLElement>('.db-frame-node');
+        if (!ownerArticle || ownerArticle.dataset.frameId !== ctx.interactiveFrameId || handActive) {
+          clearTweakSession(true);
+          setInteractiveFrameId(null);
+        }
+      }
+
+      const resizer = target.closest<HTMLElement>('[data-frame-resize]');
+      if (resizer && ctx.canWrite && !ctx.embedMode && !handActive && event.button === 0) {
+        event.preventDefault();
+        event.stopPropagation();
+        clearNativeSelection();
+        stopCameraAnim();
+        const frameId = resizer.dataset.frameResize!;
+        const frame = ctx.activeBoard.frames.find(f => f.id === frameId);
+        if (!frame) return;
+        captureStagePointer(event.pointerId);
+        setSelectedFrameId(frameId);
+        setDraggingFrame(true);
+        dragStateRef.current = {
+          kind: 'resize-frame',
+          pointerId: event.pointerId,
+          frameId,
+          startX: event.clientX,
+          startY: event.clientY,
+          origX: frame.x,
+          origY: frame.y,
+          origW: frame.width,
+          origH: frame.height,
+          moved: false,
+        };
+        return;
+      }
+
+      const frameHandle = target.closest<HTMLElement>('[data-frame-drag]');
+      const noteHandle = target.closest<HTMLElement>('[data-note-drag]');
+      if (
+        (frameHandle || noteHandle) &&
+        ctx.canWrite &&
+        !ctx.embedMode &&
+        !handActive &&
+        ctx.toolMode !== 'connect' &&
+        event.button === 0 &&
+        !target.closest('button')
+      ) {
+        event.preventDefault();
+        clearNativeSelection();
+        stopCameraAnim();
+        const primaryId = frameHandle ? frameHandle.dataset.frameDrag! : noteHandle!.dataset.noteDrag!;
+        if (frameHandle) setSelectedFrameId(primaryId);
+        const batchSet =
+          ctx.multiSelectedIds.includes(primaryId) && ctx.multiSelectedIds.length > 1
+            ? new Set(ctx.multiSelectedIds)
+            : new Set([primaryId]);
+        const frameOrigins = new Map<string, { x: number; y: number; width: number; height: number }>();
+        const noteOrigins = new Map<string, { x: number; y: number }>();
+        for (const f of ctx.activeBoard.frames) {
+          if (batchSet.has(f.id)) frameOrigins.set(f.id, { x: f.x, y: f.y, width: f.width, height: f.height });
+        }
+        for (const n of ctx.activeBoard.notes ?? []) {
+          if (batchSet.has(n.id) || (n.linkedFrameId && frameOrigins.has(n.linkedFrameId))) {
+            noteOrigins.set(n.id, { x: n.x, y: n.y });
+          }
+        }
+        setDraggingFrame(true);
+        dragStateRef.current = {
+          kind: 'move-nodes',
+          pointerId: event.pointerId,
+          primaryId,
+          startX: event.clientX,
+          startY: event.clientY,
+          frameOrigins,
+          noteOrigins,
+          moved: false,
+        };
+        return;
+      }
+
+      // Shift + Left-Drag on empty canvas => Marquee multi-selection
+      if (
+        ctx.toolMode === 'select' &&
+        event.shiftKey &&
+        !handActive &&
+        event.button === 0 &&
+        !target.closest('.db-frame-node, .db-note-card, .db-edge-pill')
+      ) {
+        event.preventDefault();
+        clearNativeSelection();
+        stopCameraAnim();
+        captureStagePointer(event.pointerId);
+        const rect = stage.getBoundingClientRect();
+        const sx = event.clientX - rect.left;
+        const sy = event.clientY - rect.top;
+        setMultiSelectedIds([]);
+        setMarquee({ x: sx, y: sy, w: 0, h: 0 });
+        dragStateRef.current = {
+          kind: 'marquee',
+          pointerId: event.pointerId,
+          stageLeft: rect.left,
+          stageTop: rect.top,
+          startX: sx,
+          startY: sy,
+        };
+        return;
+      }
+
+      // Claude Design / FigJam natural pan: Left-drag on empty canvas, read-only notes, OR non-interactive frame shield pans immediately!
+      const shield = target.closest<HTMLElement>('[data-frame-shield]');
+      const readOnlyNote = (!ctx.canWrite || ctx.embedMode) && Boolean(target.closest('.db-note-card'));
+      if (
+        handActive ||
+        (event.button === 0 &&
+          ctx.toolMode !== 'connect' &&
+          (Boolean(shield) ||
+            (readOnlyNote && !target.closest('button')) ||
+            !target.closest('.db-frame-node, .db-note-card, .db-edge-pill, button')))
+      ) {
+        event.preventDefault();
+        clearNativeSelection();
+        stopCameraAnim();
+        const cur = cameraRef.current;
+        dragStateRef.current = {
+          kind: 'pan',
+          pointerId: event.pointerId,
+          startX: event.clientX,
+          startY: event.clientY,
+          origX: cur.x,
+          origY: cur.y,
+          selectCandidateFrameId: shield?.dataset.frameShield,
+          moved: false,
+          samples: [{ x: event.clientX, y: event.clientY, t: performance.now() }],
+        };
+      }
+    };
+
+    const scheduleDraftSync = () => {
+      if (dragRafRef.current !== null) return;
+      dragRafRef.current = window.requestAnimationFrame(() => {
+        dragRafRef.current = null;
+        setDraftGeometry(
+          draftGeometryRef.current
+            ? {
+                frames: new Map(draftGeometryRef.current.frames),
+                notes: new Map(draftGeometryRef.current.notes),
+              }
+            : null,
+        );
+      });
+    };
+
+    const onMove = (event: PointerEvent) => {
+      const dragState = dragStateRef.current;
+      if (!dragState || event.pointerId !== dragState.pointerId) return;
+      const ctx = gestureCtxRef.current;
+      if (dragState.kind === 'pan') {
+        const dxScreen = event.clientX - dragState.startX;
+        const dyScreen = event.clientY - dragState.startY;
+        if (!dragState.moved && Math.hypot(dxScreen, dyScreen) < 2.5) return;
+        if (!dragState.moved) {
+          dragState.moved = true;
+          userMovedCameraRef.current = true;
+          captureStagePointer(event.pointerId);
+          clearNativeSelection();
+          setPanning(true);
+        }
+        const now = performance.now();
+        dragState.samples.push({ x: event.clientX, y: event.clientY, t: now });
+        while (dragState.samples.length > 6 || (dragState.samples.length > 2 && now - dragState.samples[0].t > 90)) {
+          dragState.samples.shift();
+        }
+        applyCameraDom(dragState.origX + dxScreen, dragState.origY + dyScreen, cameraRef.current.zoom, false);
+      } else if (dragState.kind === 'resize-frame') {
+        const dw = (event.clientX - dragState.startX) / cameraRef.current.zoom;
+        const dh = (event.clientY - dragState.startY) / cameraRef.current.zoom;
+        const nextW = Math.min(1800, Math.max(280, Math.round(dragState.origW + dw)));
+        const nextH = Math.min(1800, Math.max(280, Math.round(dragState.origH + dh)));
+        dragState.moved = true;
+        const framesMap = new Map<string, { x: number; y: number; width: number; height: number }>();
+        framesMap.set(dragState.frameId, {
+          x: dragState.origX,
+          y: dragState.origY,
+          width: nextW,
+          height: nextH,
+        });
+        draftGeometryRef.current = { frames: framesMap, notes: new Map() };
+        scheduleDraftSync();
+      } else if (dragState.kind === 'move-nodes') {
+        let dx = Math.round((event.clientX - dragState.startX) / cameraRef.current.zoom);
+        let dy = Math.round((event.clientY - dragState.startY) / cameraRef.current.zoom);
+        if (!dragState.moved && Math.abs(dx) < 2 && Math.abs(dy) < 2) return;
+        if (!dragState.moved) {
+          dragState.moved = true;
+          captureStagePointer(event.pointerId);
+        }
+        let aligned: number | null = null;
+        const primaryOrig = dragState.frameOrigins.get(dragState.primaryId);
+        if (primaryOrig && dragState.frameOrigins.size === 1) {
+          const candidateY = primaryOrig.y + dy;
+          for (const sibling of ctx.activeBoard.frames) {
+            if (sibling.id !== dragState.primaryId && Math.abs(sibling.y - candidateY) < 12) {
+              dy = sibling.y - primaryOrig.y;
+              aligned = sibling.y;
+              break;
+            }
+          }
+        }
+        setSnapY(aligned);
+        const framesMap = new Map<string, { x: number; y: number; width: number; height: number }>();
+        for (const [fid, orig] of dragState.frameOrigins) {
+          framesMap.set(fid, { x: orig.x + dx, y: orig.y + dy, width: orig.width, height: orig.height });
+        }
+        const notesMap = new Map<string, { x: number; y: number }>();
+        for (const [nid, orig] of dragState.noteOrigins) {
+          notesMap.set(nid, { x: orig.x + dx, y: orig.y + dy });
+        }
+        draftGeometryRef.current = { frames: framesMap, notes: notesMap };
+        scheduleDraftSync();
+      } else if (dragState.kind === 'marquee') {
+        const cx = event.clientX - dragState.stageLeft;
+        const cy = event.clientY - dragState.stageTop;
+        const x = Math.min(dragState.startX, cx);
+        const y = Math.min(dragState.startY, cy);
+        const w = Math.abs(cx - dragState.startX);
+        const h = Math.abs(cy - dragState.startY);
+        setMarquee({ x, y, w, h });
+
+        if (w > 6 || h > 6) {
+          const cam = cameraRef.current;
+          const wx0 = (x - cam.x) / cam.zoom;
+          const wy0 = (y - cam.y) / cam.zoom;
+          const wx1 = (x + w - cam.x) / cam.zoom;
+          const wy1 = (y + h - cam.y) / cam.zoom;
+          const hits: string[] = [];
+          for (const f of ctx.activeBoard.frames) {
+            if (f.x + f.width >= wx0 && f.x <= wx1 && f.y + f.height + 70 >= wy0 && f.y <= wy1) {
+              hits.push(f.id);
+            }
+          }
+          if (notesVisibleRef.current) {
+            for (const n of ctx.activeBoard.notes ?? []) {
+              if (n.x + n.width >= wx0 && n.x <= wx1 && n.y + n.height >= wy0 && n.y <= wy1) {
+                hits.push(n.id);
+              }
+            }
+          }
+          setMultiSelectedIds(hits);
+        }
+      }
+    };
+
+    const onUp = (event?: PointerEvent | FocusEvent) => {
+      if (event && event.type === 'lostpointercapture' && event.target !== stage) return;
+      const dragState = dragStateRef.current;
+      if (!dragState) return;
+      if (event && 'pointerId' in event && event.pointerId !== dragState.pointerId) return;
+      const pendingGeo = draftGeometryRef.current;
+      const ctx = gestureCtxRef.current;
+      draftGeometryRef.current = null;
+      setDraftGeometry(null);
+      resetDragUi(dragState.pointerId);
+      stopCameraAnim();
+
+      if (dragState.kind === 'pan') {
+        if (!dragState.moved && dragState.selectCandidateFrameId) {
+          setSelectedFrameId(dragState.selectCandidateFrameId);
+        } else if (dragState.moved && dragState.samples.length >= 2) {
+          const reducedMotion = Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+          const first = dragState.samples[0];
+          const last = dragState.samples[dragState.samples.length - 1];
+          const now = performance.now();
+          const dt = last.t - first.t;
+          if (!reducedMotion && dt >= 8 && now - last.t < 65) {
+            let vx = Math.max(-64, Math.min(64, ((last.x - first.x) / dt) * 16.667));
+            let vy = Math.max(-64, Math.min(64, ((last.y - first.y) / dt) * 16.667));
+            if (Math.hypot(vx, vy) > 1.6) {
+              let prevT = now;
+              const glide = (ts: number) => {
+                const frameDt = Math.min(48, Math.max(1, ts - prevT));
+                prevT = ts;
+                const scale = frameDt / 16.667;
+                const nextX = cameraRef.current.x + vx * scale;
+                const nextY = cameraRef.current.y + vy * scale;
+                const decay = Math.pow(0.91, scale);
+                vx *= decay;
+                vy *= decay;
+                if (Math.hypot(vx, vy) >= 0.22) {
+                  applyCameraDom(nextX, nextY, cameraRef.current.zoom, false);
+                  inertiaRafRef.current = window.requestAnimationFrame(glide);
+                } else {
+                  inertiaRafRef.current = null;
+                  applyCameraDom(nextX, nextY, cameraRef.current.zoom, true);
+                }
+              };
+              inertiaRafRef.current = window.requestAnimationFrame(glide);
+            } else {
+              flushCameraReactState();
+            }
+          } else {
+            flushCameraReactState();
+          }
+        }
+      } else if (
+        (dragState.kind === 'move-nodes' || dragState.kind === 'resize-frame') &&
+        dragState.moved &&
+        pendingGeo
+      ) {
+        const nextFrames = ctx.activeBoard.frames.map(f => {
+          const g = pendingGeo.frames.get(f.id);
+          return g ? { ...f, x: g.x, y: g.y, width: g.width, height: g.height } : f;
+        });
+        const nextNotes = ctx.activeBoard.notes?.map(n => {
+          const g = pendingGeo.notes.get(n.id);
+          return g ? { ...n, x: g.x, y: g.y } : n;
+        });
+        ctx.onUpdateBoard({
+          ...ctx.activeBoard,
+          ...(dragState.kind === 'resize-frame'
+            ? { deviceHint: summarizeBoardDeviceHint(nextFrames) }
+            : {}),
+          frames: nextFrames,
+          ...(nextNotes ? { notes: nextNotes } : {}),
+        });
+      }
+    };
+
+    // Smooth Analog Exponential Pinch / Mouse Wheel Zoom + 120fps Two-Finger Trackpad 2D Pan
+    const onWheel = (event: WheelEvent) => {
+      if (window.innerWidth < 768) return;
+      event.preventDefault();
+      stopCameraAnim();
+      userMovedCameraRef.current = true;
+      const cur = cameraRef.current;
+      const isPinchOrCtrl = event.ctrlKey || event.metaKey;
+      const normY =
+        event.deltaMode === 1
+          ? event.deltaY * 18
+          : event.deltaMode === 2
+            ? event.deltaY * 240
+            : event.deltaY;
+      const isMouseWheelZoom =
+        !event.shiftKey && Math.abs(event.deltaX) === 0 && (event.deltaMode !== 0 || Math.abs(normY) >= 24);
+
+      if (isPinchOrCtrl || isMouseWheelZoom) {
+        const rect = stage.getBoundingClientRect();
+        const sx = event.clientX - rect.left;
+        const sy = event.clientY - rect.top;
+        const sensitivity = isPinchOrCtrl ? 0.0068 : 0.0016;
+        const clampedStep = Math.max(-0.22, Math.min(0.22, -normY * sensitivity));
+        const nextZoom = Number(
+          Math.min(MAX_CANVAS_ZOOM, Math.max(MIN_CANVAS_ZOOM, cur.zoom * Math.exp(clampedStep))).toFixed(4),
+        );
+        const wx = (sx - cur.x) / cur.zoom;
+        const wy = (sy - cur.y) / cur.zoom;
+        applyCameraDom(sx - wx * nextZoom, sy - wy * nextZoom, nextZoom, false);
+      } else {
+        const dx = event.shiftKey && event.deltaX === 0 ? normY : event.deltaX;
+        const dy = event.shiftKey && event.deltaX === 0 ? 0 : normY;
+        applyCameraDom(cur.x - dx, cur.y - dy, cur.zoom, false);
+      }
+    };
+
+    stage.addEventListener('pointerdown', onDown);
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+    stage.addEventListener('lostpointercapture', onUp);
+    stage.addEventListener('dragstart', preventNativeDragOrSelect);
+    stage.addEventListener('selectstart', preventNativeDragOrSelect);
+    window.addEventListener('blur', onUp);
+    stage.addEventListener('wheel', onWheel, { passive: false });
+    return () => {
+      stage.removeEventListener('pointerdown', onDown);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      stage.removeEventListener('lostpointercapture', onUp);
+      stage.removeEventListener('dragstart', preventNativeDragOrSelect);
+      stage.removeEventListener('selectstart', preventNativeDragOrSelect);
+      window.removeEventListener('blur', onUp);
+      stage.removeEventListener('wheel', onWheel);
+      stopCameraAnim();
+      resetDragUi();
+    };
+  }, [presentMode, isFullscreen, activeBoard.id, applyCameraDom, stopCameraAnim]);
+
+  // International FigJam / Claude Design Keyboard Shortcuts
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target?.matches('input, textarea, select')) return;
+      const modalVisible =
+        typeof document !== 'undefined' &&
+        [...document.querySelectorAll('[role="dialog"]')].some(
+          dialog => !dialog.closest('details:not([open])') && dialog.getClientRects().length > 0,
+        );
+      if (modalVisible) return;
+
+      if (presentMode) {
+        const idx = activeBoard.frames.findIndex(f => f.id === selectedFrame?.id);
+        if (event.key === 'ArrowRight') {
+          const next = activeBoard.frames[(idx + 1) % activeBoard.frames.length];
+          if (next) setSelectedFrameId(next.id);
+        } else if (event.key === 'ArrowLeft') {
+          const prev =
+            activeBoard.frames[(idx - 1 + activeBoard.frames.length) % activeBoard.frames.length];
+          if (prev) setSelectedFrameId(prev.id);
+        } else if (event.key === 'Escape') {
+          onTogglePresent(false);
+        }
+        return;
+      }
+
+      if (event.key === 'Escape') {
+        if (interactiveFrameId || tweakFrameIdRef.current) {
+          exitInteractiveAndTweak();
+          return;
+        }
+        if (isFullscreen && !panel) {
+          toggleFullscreenCanvas(false);
+          announce('已退出全屏画布模式');
+          return;
+        }
+        setConnectSourceId(null);
+        setMultiSelectedIds([]);
+        if (toolMode === 'connect') setToolMode('select');
+      } else if (
+        event.code === 'KeyF' &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.altKey &&
+        !embedMode &&
+        !panel
+      ) {
+        event.preventDefault();
+        toggleFullscreenCanvas();
+      } else if (event.code === 'Space' && !spaceHeld) {
+        event.preventDefault();
+        clearTweakSession(false);
+        setInteractiveFrameId(null);
+        setSpaceHeld(true);
+      } else if (event.shiftKey && event.code === 'Digit1') {
+        event.preventDefault();
+        fitAllFrames();
+      } else if (event.shiftKey && event.code === 'Digit2' && selectedFrame) {
+        event.preventDefault();
+        focusSingleFrame(selectedFrame.id);
+      } else if ((event.ctrlKey || event.metaKey) && event.code === 'Digit0') {
+        event.preventDefault();
+        userMovedCameraRef.current = true;
+        const stageEl = stageRef.current;
+        if (stageEl) {
+          const r = stageEl.getBoundingClientRect();
+          const cur = cameraRef.current;
+          const cx = r.width / 2;
+          const cy = r.height / 2;
+          const wx = (cx - cur.x) / cur.zoom;
+          const wy = (cy - cur.y) / cur.zoom;
+          animateCameraTo(Math.round(cx - wx), Math.round(cy - wy), 1);
+        } else {
+          setZoom(1);
+        }
+      } else if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.code === 'KeyE' && !embedMode) {
+        event.preventDefault();
+        onOpenPanel('export');
+      } else if ((event.ctrlKey || event.metaKey) && event.code === 'KeyL' && selectedFrame) {
+        event.preventDefault();
+        const link = `${shareOrigin}/design?project=${encodeURIComponent(projectId)}&board=${encodeURIComponent(activeBoard.id)}&frame=${encodeURIComponent(selectedFrame.code)}`;
+        void copyToClipboard(link);
+        announce(
+          `已复制画框直达深链：/design?project=${projectId}&board=${activeBoard.id}&frame=${selectedFrame.code}`,
+        );
+      } else if (event.altKey && event.code === 'KeyP') {
+        event.preventDefault();
+        onTogglePresent(true, selectedFrame?.code);
+      }
+    };
+
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (event.code === 'Space') setSpaceHeld(false);
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+    };
+  }, [
+    presentMode,
+    toolMode,
+    spaceHeld,
+    interactiveFrameId,
+    activeBoard,
+    selectedFrame,
+    projectId,
+    shareOrigin,
+    embedMode,
+    isFullscreen,
+    panel,
+    fitAllFrames,
+    focusSingleFrame,
+    animateCameraTo,
+    onOpenPanel,
+    onTogglePresent,
+    toggleFullscreenCanvas,
+    copyToClipboard,
+    announce,
+    clearTweakSession,
+    exitInteractiveAndTweak,
+  ]);
+
+  const zoomAroundCenter = useCallback(
+    (targetZoom: number) => {
+      userMovedCameraRef.current = true;
+      const clamped = Number(
+        Math.min(MAX_CANVAS_ZOOM, Math.max(MIN_CANVAS_ZOOM, targetZoom)).toFixed(4),
+      );
+      const stageEl = stageRef.current;
+      if (!stageEl) {
+        setZoom(clamped);
+        return;
+      }
+      const r = stageEl.getBoundingClientRect();
+      const cur = cameraRef.current;
+      const cx = r.width / 2;
+      const cy = r.height / 2;
+      const wx = (cx - cur.x) / cur.zoom;
+      const wy = (cy - cur.y) / cur.zoom;
+      animateCameraTo(Math.round(cx - wx * clamped), Math.round(cy - wy * clamped), clamped);
+    },
+    [animateCameraTo],
+  );
+
+  const applyPresetLayout = (mode: DesignBoardLayoutMode) => {
+    setLayoutMode(mode);
+    const hasLinkedNotes = Boolean(activeBoard.notes?.some(n => n.linkedFrameId));
+    const arrangedFrames = arrangeBoardFrames(activeBoard.frames, mode, hasLinkedNotes);
+    const arrangedNotes = alignNotesToFrames(arrangedFrames, activeBoard.notes);
+    onUpdateBoard({
+      ...activeBoard,
+      defaultLayout: mode,
+      frames: arrangedFrames,
+      ...(arrangedNotes ? { notes: arrangedNotes } : {}),
+    });
+    announce(
+      `已按「${mode === 'row' ? '一行并排' : mode === 'grid' ? '双排矩阵' : '自由错落'}」重排全部 HTML 画面`,
+    );
+    window.requestAnimationFrame(() => fitAllFrames(arrangedFrames, arrangedNotes));
+  };
+
+  const appendSample1eFrame = () => {
+    const existing = activeBoard.frames.find(f => f.code === '1e');
+    if (existing) {
+      focusSingleFrame(existing.id);
+      return;
+    }
+    const maxX = Math.max(...activeBoard.frames.map(f => f.x + f.width), 48);
+    const sampleRef = activeBoard.frames[0];
+    const added: DesignBoardFrame = {
+      id: `${activeBoard.id.toLowerCase()}-1e`,
+      code: '1e',
+      title: '方向四：七日产能读数',
+      file: '1e-weekly-metrics.html',
+      x: maxX + 28,
+      y: sampleRef?.y ?? 28,
+      width: sampleRef?.width ?? 375,
+      height: sampleRef?.height ?? 660,
+      template: 'mob-1e',
+    };
+    const nextFrames = [...activeBoard.frames, added];
+    onUpdateBoard({
+      ...activeBoard,
+      updatedAt: new Date().toISOString(),
+      deviceHint: summarizeBoardDeviceHint(nextFrames),
+      frames: nextFrames,
+    });
+    setSelectedFrameId(added.id);
+    announce('已导入外部 1e-weekly-metrics.dc.html 画框并挂载至独立沙箱');
+    window.requestAnimationFrame(() => fitAllFrames(nextFrames, activeBoard.notes));
+  };
+
+  const ingestImportedFiles = async (fileList: FileList | File[]) => {
+    const files = Array.from(fileList);
+    if (!files.length) return;
+    let workingBoard: DesignBoardEntry = {
+      ...activeBoard,
+      frames: [...activeBoard.frames],
+      notes: activeBoard.notes ? [...activeBoard.notes] : undefined,
+      edges: activeBoard.edges ? [...activeBoard.edges] : undefined,
+    };
+    let addedCount = 0;
+    let firstNewFrameId: string | undefined;
+
+    const appendImportedBundle = (
+      currentBoard: DesignBoardEntry,
+      parsedBundle: Awaited<ReturnType<typeof parseBoardZipBytes>>,
+    ): { nextBoard: DesignBoardEntry; added: number; firstFrameId?: string } => {
+      if (!parsedBundle.frames.length) {
+        return { nextBoard: currentBoard, added: 0 };
+      }
+      const isSameBoardReimport = Boolean(
+        parsedBundle.sourceBoardId &&
+          parsedBundle.sourceBoardId.trim().toUpperCase() === currentBoard.id.toUpperCase(),
+      );
+      const usedNodeIds = new Set<string>([
+        ...currentBoard.frames.map(f => f.id),
+        ...(currentBoard.notes ?? []).map(n => n.id),
+      ]);
+      const usedCodes = new Set<string>(currentBoard.frames.map(f => f.code.toLowerCase()));
+      const usedEdgeIds = new Set<string>((currentBoard.edges ?? []).map(e => e.id));
+      const idMap = new Map<string, string>();
+      const stamp = Date.now().toString(36);
+
+      const allocId = (rawId: string, prefix: string) => {
+        let candidate = rawId || `${prefix}-${stamp}`;
+        let seq = 2;
+        while (usedNodeIds.has(candidate)) {
+          candidate = `${rawId || prefix}-${stamp}-${seq}`;
+          seq += 1;
+        }
+        usedNodeIds.add(candidate);
+        if (rawId) idMap.set(rawId, candidate);
+        return candidate;
+      };
+
+      const allocClientCode = (rawCode: string, takenLower: Set<string>): string => {
+        const base = (rawCode || '1a').trim().slice(0, 32) || '1a';
+        if (!takenLower.has(base.toLowerCase())) return base;
+        let seq = 2;
+        while (true) {
+          const suffix = `-${seq}`;
+          const candidate = `${base.slice(0, Math.max(1, 32 - suffix.length))}${suffix}`;
+          if (!takenLower.has(candidate.toLowerCase())) return candidate;
+          seq += 1;
+        }
+      };
+
+      if (isSameBoardReimport) {
+        const nextFrames = currentBoard.frames.map(f => ({ ...f }));
+        const nextNotes = (currentBoard.notes ?? []).map(n => ({ ...n }));
+        const nextEdges = (currentBoard.edges ?? []).map(e => ({ ...e }));
+        const matchedFrameIndices = new Set<number>();
+        const reservedFrameIndicesById = new Set<number>();
+        for (const inc of parsedBundle.frames) {
+          if (inc.id) {
+            const idxById = nextFrames.findIndex(f => f.id === inc.id);
+            if (idxById >= 0) reservedFrameIndicesById.add(idxById);
+          }
+        }
+        const touchedTargetFrameIds = new Set<string>();
+        let touched = 0;
+        let firstTouchedId: string | undefined;
+
+        for (const frame of parsedBundle.frames) {
+          let hitIdx = frame.id
+            ? nextFrames.findIndex((f, idx) => !matchedFrameIndices.has(idx) && f.id === frame.id)
+            : -1;
+          if (hitIdx < 0 && frame.code) {
+            const lower = frame.code.toLowerCase();
+            hitIdx = nextFrames.findIndex(
+              (f, idx) =>
+                !matchedFrameIndices.has(idx) &&
+                !reservedFrameIndicesById.has(idx) &&
+                f.code.toLowerCase() === lower,
+            );
+          }
+          if (hitIdx >= 0) {
+            matchedFrameIndices.add(hitIdx);
+            const prev = nextFrames[hitIdx];
+            if (frame.id) idMap.set(frame.id, prev.id);
+            touchedTargetFrameIds.add(prev.id);
+            const activeCodePeers = new Set(
+              nextFrames
+                .filter(
+                  (_, idx) => idx !== hitIdx && (matchedFrameIndices.has(idx) || !reservedFrameIndicesById.has(idx)),
+                )
+                .map(f => f.code.toLowerCase()),
+            );
+            const nextCode = allocClientCode(frame.code?.trim() || prev.code, activeCodePeers);
+            const resolvedTemplate =
+              frame.template ?? (frame.templateCleared ? undefined : prev.template);
+            const prevRendered = resolveBoardFrameSrcDoc(prev).trim();
+            const projectedRendered = resolveBoardFrameSrcDoc({
+              ...prev,
+              code: nextCode,
+              title: frame.title || prev.title,
+              file: frame.file || prev.file,
+            }).trim();
+            const hasIncomingHtml = typeof frame.html === 'string';
+            const incomingTrimmed = hasIncomingHtml ? frame.html!.trim() : '';
+            const htmlUnchanged =
+              Boolean(incomingTrimmed) &&
+              (resolvedTemplate ?? undefined) === (prev.template ?? undefined) &&
+              (incomingTrimmed === prevRendered || incomingTrimmed === projectedRendered);
+            const preservedHtml = !hasIncomingHtml || htmlUnchanged ? prev.html : frame.html;
+            nextFrames[hitIdx] = {
+              id: prev.id,
+              code: nextCode,
+              title: frame.title || prev.title,
+              file: frame.file || prev.file,
+              x: frame.x,
+              y: frame.y,
+              width: frame.width,
+              height: frame.height,
+              ...(resolvedTemplate ? { template: resolvedTemplate } : {}),
+              ...(preservedHtml !== undefined ? { html: preservedHtml } : {}),
+              ...(prev.votes ? { votes: prev.votes } : {}),
+              ...(prev.comments ? { comments: prev.comments } : {}),
+            };
+            if (!firstTouchedId) firstTouchedId = prev.id;
+            touched += 1;
+          } else {
+            const nextId = allocId(frame.id, 'frame');
+            touchedTargetFrameIds.add(nextId);
+            const activeCodePeers = new Set(
+              nextFrames
+                .filter((_, idx) => matchedFrameIndices.has(idx) || !reservedFrameIndicesById.has(idx))
+                .map(f => f.code.toLowerCase()),
+            );
+            const nextCode = allocClientCode(frame.code, activeCodePeers);
+            matchedFrameIndices.add(nextFrames.length);
+            const { templateCleared: _tc, ...cleanIncomingFrame } = frame;
+            nextFrames.push({ ...cleanIncomingFrame, id: nextId, code: nextCode });
+            if (!firstTouchedId) firstTouchedId = nextId;
+            touched += 1;
+          }
+        }
+        const matchedNoteIndices = new Set<number>();
+        const reservedNoteIndicesById = new Set<number>();
+        for (const incNote of parsedBundle.notes ?? []) {
+          if (incNote.id) {
+            const idxById = nextNotes.findIndex(n => n.id === incNote.id);
+            if (idxById >= 0) reservedNoteIndicesById.add(idxById);
+          }
+        }
+        for (const note of parsedBundle.notes ?? []) {
+          const mappedFrameId = note.linkedFrameId ? idMap.get(note.linkedFrameId) ?? note.linkedFrameId : undefined;
+          let noteIdx = note.id
+            ? nextNotes.findIndex((n, idx) => !matchedNoteIndices.has(idx) && n.id === note.id)
+            : -1;
+          if (noteIdx < 0 && mappedFrameId && (!note.id || note.id === `note-${note.linkedFrameId}`)) {
+            noteIdx = nextNotes.findIndex(
+              (n, idx) =>
+                !matchedNoteIndices.has(idx) &&
+                !reservedNoteIndicesById.has(idx) &&
+                n.linkedFrameId === mappedFrameId,
+            );
+          }
+          if (noteIdx >= 0) {
+            matchedNoteIndices.add(noteIdx);
+            const prevNote = nextNotes[noteIdx];
+            if (note.id) idMap.set(note.id, prevNote.id);
+            nextNotes[noteIdx] = {
+              id: prevNote.id,
+              title: note.title,
+              ...(note.definition ? { definition: note.definition } : {}),
+              ...(note.approach ? { approach: note.approach } : {}),
+              ...(note.tradeoff ? { tradeoff: note.tradeoff } : {}),
+              ...(note.text ? { text: note.text } : {}),
+              x: note.x,
+              y: note.y,
+              width: note.width,
+              height: note.height,
+              color: note.color ?? prevNote.color,
+              ...(mappedFrameId ? { linkedFrameId: mappedFrameId } : {}),
+            };
+          } else {
+            const nextNoteId = allocId(note.id, 'note');
+            matchedNoteIndices.add(nextNotes.length);
+            nextNotes.push({
+              ...note,
+              id: nextNoteId,
+              ...(mappedFrameId ? { linkedFrameId: mappedFrameId } : {}),
+            });
+          }
+        }
+        const matchedEdgeIndices = new Set<number>();
+        for (const [idx, edge] of (parsedBundle.edges ?? []).entries()) {
+          const fromNode = idMap.get(edge.fromNode) ?? edge.fromNode;
+          const toNode = idMap.get(edge.toNode) ?? edge.toNode;
+          let edgeIdx = edge.id
+            ? nextEdges.findIndex((e, eIdx) => !matchedEdgeIndices.has(eIdx) && e.id === edge.id)
+            : -1;
+          if (edgeIdx < 0) {
+            edgeIdx = nextEdges.findIndex(
+              (e, eIdx) => !matchedEdgeIndices.has(eIdx) && e.fromNode === fromNode && e.toNode === toNode,
+            );
+          }
+          if (edgeIdx >= 0) {
+            matchedEdgeIndices.add(edgeIdx);
+            nextEdges[edgeIdx] = {
+              id: nextEdges[edgeIdx].id,
+              fromNode,
+              toNode,
+              ...(edge.label ? { label: edge.label } : {}),
+            };
+          } else {
+            let nextEdgeId = edge.id || `edge-${stamp}-${idx + 1}`;
+            let seq = 2;
+            while (usedEdgeIds.has(nextEdgeId)) {
+              nextEdgeId = `${edge.id || 'edge'}-${stamp}-${seq}`;
+              seq += 1;
+            }
+            usedEdgeIds.add(nextEdgeId);
+            matchedEdgeIndices.add(nextEdges.length);
+            nextEdges.push({
+              id: nextEdgeId,
+              fromNode,
+              toNode,
+              ...(edge.label ? { label: edge.label } : {}),
+            });
+          }
+        }
+        let nextWinnerFrameId = currentBoard.winnerFrameId;
+        if (parsedBundle.winnerFrameId) {
+          const mappedWinner = idMap.get(parsedBundle.winnerFrameId) ?? parsedBundle.winnerFrameId;
+          if (nextFrames.some(f => f.id === mappedWinner)) nextWinnerFrameId = mappedWinner;
+        } else if (nextWinnerFrameId && touchedTargetFrameIds.has(nextWinnerFrameId)) {
+          nextWinnerFrameId = undefined;
+        }
+        return {
+          nextBoard: {
+            ...currentBoard,
+            ...(nextWinnerFrameId ? { winnerFrameId: nextWinnerFrameId } : { winnerFrameId: undefined }),
+            frames: nextFrames,
+            ...(nextNotes.length ? { notes: nextNotes } : { notes: undefined }),
+            ...(nextEdges.length ? { edges: nextEdges } : { edges: undefined }),
+          },
+          added: touched,
+          firstFrameId: firstTouchedId,
+        };
+      }
+
+      let maxX = Math.max(...currentBoard.frames.map(f => f.x + f.width), 12);
+      const baseY = currentBoard.frames[0]?.y ?? 28;
+      const startXOffset = currentBoard.frames.length > 0 ? maxX + 28 - (parsedBundle.frames[0]?.x ?? 0) : 0;
+
+      const relocatedFrames = parsedBundle.frames.map(frame => {
+        const nextId = allocId(frame.id, 'frame');
+        const nextCode = allocClientCode(frame.code, usedCodes);
+        usedCodes.add(nextCode.toLowerCase());
+        const placedX = parsedBundle.isDcHtml
+          ? Math.round(frame.x + startXOffset)
+          : (() => {
+              const x = maxX + 28;
+              maxX = Math.max(maxX, x + frame.width);
+              return x;
+            })();
+        if (parsedBundle.isDcHtml) {
+          maxX = Math.max(maxX, placedX + frame.width);
+        }
+        const { templateCleared: _tc, ...cleanIncomingFrame } = frame;
+        return {
+          ...cleanIncomingFrame,
+          id: nextId,
+          code: nextCode,
+          x: placedX,
+          y: parsedBundle.isDcHtml ? frame.y : baseY,
+        };
+      });
+
+      const relocatedNotes = parsedBundle.notes?.map(note => {
+        const nextNoteId = allocId(note.id, 'note');
+        const mappedFrameId = note.linkedFrameId ? idMap.get(note.linkedFrameId) ?? note.linkedFrameId : undefined;
+        return {
+          ...note,
+          id: nextNoteId,
+          ...(mappedFrameId ? { linkedFrameId: mappedFrameId } : {}),
+          x: parsedBundle.isDcHtml ? Math.round(note.x + startXOffset) : note.x,
+        };
+      });
+
+      const relocatedEdges = parsedBundle.edges?.map((edge, idx) => {
+        let nextEdgeId = edge.id || `edge-${stamp}-${idx + 1}`;
+        let seq = 2;
+        while (usedEdgeIds.has(nextEdgeId)) {
+          nextEdgeId = `${edge.id || 'edge'}-${stamp}-${seq}`;
+          seq += 1;
+        }
+        usedEdgeIds.add(nextEdgeId);
+        return {
+          ...edge,
+          id: nextEdgeId,
+          fromNode: idMap.get(edge.fromNode) ?? edge.fromNode,
+          toNode: idMap.get(edge.toNode) ?? edge.toNode,
+        };
+      });
+
+      return {
+        nextBoard: {
+          ...currentBoard,
+          frames: [...currentBoard.frames, ...relocatedFrames],
+          ...(relocatedNotes?.length ? { notes: [...(currentBoard.notes ?? []), ...relocatedNotes] } : {}),
+          ...(relocatedEdges?.length ? { edges: [...(currentBoard.edges ?? []), ...relocatedEdges] } : {}),
+        },
+        added: relocatedFrames.length,
+        firstFrameId: relocatedFrames[0]?.id,
+      };
+    };
+
+    for (const file of files) {
+      const lower = file.name.toLowerCase();
+      if (lower.endsWith('.zip')) {
+        try {
+          const zipBytes = new Uint8Array(await file.arrayBuffer());
+          const parsedZip = await parseBoardZipBytes(zipBytes, file.name, workingBoard.frames.length);
+          const appended = appendImportedBundle(workingBoard, parsedZip);
+          if (appended.added > 0) {
+            workingBoard = appended.nextBoard;
+            if (!firstNewFrameId && appended.firstFrameId) firstNewFrameId = appended.firstFrameId;
+            addedCount += appended.added;
+            announce(`已无损解压并导入标准 ZIP 画板包 ${file.name}（${appended.added} 张画框）`);
+          }
+        } catch {
+          announce(`ZIP 包 ${file.name} 解析失败，请核对是否包含有效 HTML 或 board.canvas`);
+        }
+        continue;
+      }
+
+      const content = await file.text();
+      if (lower.endsWith('.canvas') || lower.endsWith('.json')) {
+        try {
+          const parsed = JSON.parse(content) as Partial<JsonCanvasDocument>;
+          if (Array.isArray(parsed.nodes) || Array.isArray(parsed.edges)) {
+            workingBoard = applyJsonCanvasDocument(workingBoard, parsed);
+            announce(`已应用 JSON Canvas 1.0 空间拓扑 ${file.name}`);
+            continue;
+          }
+        } catch {
+          /* ignore invalid json */
+        }
+      }
+      const parsedBoard = parsePortableDcHtml(content, file.name, workingBoard.frames.length);
+      const appended = appendImportedBundle(workingBoard, parsedBoard);
+      if (appended.added > 0) {
+        workingBoard = appended.nextBoard;
+        if (!firstNewFrameId && appended.firstFrameId) firstNewFrameId = appended.firstFrameId;
+        addedCount += appended.added;
+      }
+    }
+
+    const finalized: DesignBoardEntry = {
+      ...workingBoard,
+      updatedAt: new Date().toISOString(),
+      deviceHint: summarizeBoardDeviceHint(workingBoard.frames),
+    };
+    onUpdateBoard(finalized);
+    if (firstNewFrameId) setSelectedFrameId(firstNewFrameId);
+    if (addedCount > 0) {
+      announce(`已从本地导入 ${addedCount} 张 HTML 画框并完成独立沙箱挂载`);
+    }
+    window.requestAnimationFrame(() => fitAllFrames(finalized.frames, finalized.notes));
+  };
+
+  const handleImportClick = () => {
+    if (isOfflineSandboxHost()) {
+      appendSample1eFrame();
+      return;
+    }
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+      fileInputRef.current.click();
+    } else {
+      appendSample1eFrame();
+    }
+  };
+
+  const handleFileInputChange = (event: ChangeEvent<HTMLInputElement>) => {
+    if (event.target.files?.length) {
+      void ingestImportedFiles(event.target.files);
+      event.target.value = '';
+    }
+  };
+
+  const handleCanvasDragOver = (event: DragEvent<HTMLDivElement>) => {
+    if (!canWrite || embedMode) return;
+    if (event.dataTransfer?.types?.includes('Files')) {
+      event.preventDefault();
+      if (!dropActive) setDropActive(true);
+    }
+  };
+
+  const handleCanvasDragLeave = () => {
+    if (dropActive) setDropActive(false);
+  };
+
+  const handleCanvasDrop = (event: DragEvent<HTMLDivElement>) => {
+    if (!canWrite || embedMode) return;
+    setDropActive(false);
+    if (event.dataTransfer?.files?.length) {
+      event.preventDefault();
+      void ingestImportedFiles(event.dataTransfer.files);
+    }
+  };
+
+  const cycleViewportWidth = (frame: DesignBoardFrame) => {
+    const presets = frame.height >= 600 ? [375, 430] : [560, 760, 920];
+    const nextWidth = presets[(presets.indexOf(frame.width) + 1) % presets.length] ?? presets[0];
+    const nextFrames = activeBoard.frames.map(f =>
+      f.id === frame.id ? { ...f, width: nextWidth } : f,
+    );
+    onUpdateBoard({
+      ...activeBoard,
+      deviceHint: summarizeBoardDeviceHint(nextFrames),
+      frames: nextFrames,
+    });
+    announce(`已将画框 ${frame.code} 切换至标准响应式视口宽度 ${nextWidth}px`);
+  };
+
+  const copyFrameDeepLink = (frame: DesignBoardFrame) => {
+    setSelectedFrameId(frame.id);
+    const link = `${shareOrigin}/design?project=${encodeURIComponent(projectId)}&board=${encodeURIComponent(activeBoard.id)}&frame=${encodeURIComponent(frame.code)}`;
+    void copyToClipboard(link);
+    announce(
+      `已复制画框直达深链：/design?project=${projectId}&board=${activeBoard.id}&frame=${frame.code}`,
+    );
+  };
+
+  // Add or open structured Claude-Design-style explanation sticky note above selected frame
+  const openOrCreateNoteForSelected = () => {
+    setNotesVisible(true);
+    const anchor = selectedFrame ?? activeBoard.frames[0];
+    const existing = anchor
+      ? (activeBoard.notes ?? []).find(n => n.linkedFrameId === anchor.id)
+      : undefined;
+    if (existing) {
+      setEditingNote({ ...existing });
+      return;
+    }
+    const noteHeight = 148;
+    const draft: DesignBoardNote = {
+      id: anchor ? `note-${anchor.id}` : `note-${Date.now().toString(36)}`,
+      title: anchor ? `${anchor.code} · ${anchor.title}` : '方案说明便签',
+      definition: '这块屏幕回答「用户打开首屏 3 秒内最该处理哪一件事」',
+      approach: '将进行中任务提至首屏主卡，次要应用收进底部快捷横滑条',
+      tradeoff: '低频工具入口退居二线，需要依靠清晰的底部常驻导航兜底',
+      x: anchor ? anchor.x : 40,
+      y: anchor ? anchor.y - noteHeight - 18 : -166,
+      width: anchor ? anchor.width : 375,
+      height: noteHeight,
+      color: 'neutral',
+      ...(anchor ? { linkedFrameId: anchor.id } : {}),
+    };
+    setEditingNote(draft);
+  };
+
+  const saveEditingNote = () => {
+    if (!editingNote) return;
+    setNotesVisible(true);
+    const existingNotes = activeBoard.notes ?? [];
+    const idx = existingNotes.findIndex(n => n.id === editingNote.id);
+    const nextNotes =
+      idx >= 0
+        ? existingNotes.map((n, i) => (i === idx ? editingNote : n))
+        : [...existingNotes, editingNote];
+    onUpdateBoard({
+      ...activeBoard,
+      updatedAt: new Date().toISOString(),
+      notes: nextNotes,
+    });
+    setEditingNote(null);
+    if (panel === 'note') onOpenPanel('');
+    announce(`已保存方案说明便签「${editingNote.title}」并同步至 JSON Canvas 1.0`);
+    window.requestAnimationFrame(() => fitAllFrames(activeBoard.frames, nextNotes));
+  };
+
+  const removeNote = (noteId: string) => {
+    const nextNotes = (activeBoard.notes ?? []).filter(n => n.id !== noteId);
+    onUpdateBoard({
+      ...activeBoard,
+      updatedAt: new Date().toISOString(),
+      notes: nextNotes,
+    });
+    setEditingNote(null);
+    if (panel === 'note') onOpenPanel('');
+    announce('已移除方案说明便签');
+  };
+
+  // Flow Arrow Edge connection handler
+  const handleFrameClickForConnect = (frame: DesignBoardFrame) => {
+    setSelectedFrameId(frame.id);
+    if (toolMode !== 'connect' || !canWrite || embedMode) return;
+    if (!connectSourceId) {
+      setConnectSourceId(frame.id);
+      announce(`已选起点 ${frame.code}，请点击目标画框建立流程箭头连线`);
+      return;
+    }
+    if (connectSourceId === frame.id) {
+      setConnectSourceId(null);
+      return;
+    }
+    const existingEdges = activeBoard.edges ?? [];
+    const duplicate = existingEdges.find(
+      e => e.fromNode === connectSourceId && e.toNode === frame.id,
+    );
+    const nextEdges: DesignBoardEdge[] = duplicate
+      ? existingEdges.filter(e => e.id !== duplicate.id)
+      : [
+          ...existingEdges,
+          {
+            id: `edge-${connectSourceId}-${frame.id}`.slice(0, 60),
+            fromNode: connectSourceId,
+            toNode: frame.id,
+            label: '方案演进',
+          },
+        ];
+    onUpdateBoard({
+      ...activeBoard,
+      updatedAt: new Date().toISOString(),
+      edges: nextEdges,
+    });
+    setConnectSourceId(null);
+    setToolMode('select');
+    announce(duplicate ? '已移除画框间流程连线' : `已建立流程箭头连线 -> ${frame.code}`);
+  };
+
+  const removeEdge = (edgeId: string) => {
+    if (!canWrite || embedMode) return;
+    const nextEdges = (activeBoard.edges ?? []).filter(e => e.id !== edgeId);
+    onUpdateBoard({
+      ...activeBoard,
+      updatedAt: new Date().toISOString(),
+      edges: nextEdges,
+    });
+    announce('已移除流程连线');
+  };
+
+  // Single-Frame Edit / Duplicate / Delete
+  const saveEditingFrame = () => {
+    if (!editingFrame) return;
+    const nextFrames = activeBoard.frames.map(f =>
+      f.id === editingFrame.id
+        ? {
+            ...f,
+            code: editingFrame.code.trim() || f.code,
+            title: editingFrame.title.trim() || f.title,
+            width: Math.min(1600, Math.max(240, Math.round(editingFrame.width))),
+            height: Math.min(1600, Math.max(240, Math.round(editingFrame.height))),
+          }
+        : f,
+    );
+    onUpdateBoard({
+      ...activeBoard,
+      updatedAt: new Date().toISOString(),
+      deviceHint: summarizeBoardDeviceHint(nextFrames),
+      frames: nextFrames,
+    });
+    setEditingFrame(null);
+    if (panel === 'frame-edit') onOpenPanel('');
+    announce(`已更新画框 ${editingFrame.code} 标题与视口尺寸`);
+  };
+
+  const duplicateFrame = (source: DesignBoardFrame) => {
+    const copyCode = `${source.code}-副本`;
+    const clone: DesignBoardFrame = {
+      ...source,
+      id: `${source.id}-copy-${Date.now().toString(36).slice(-4)}`,
+      code: copyCode,
+      title: `${source.title}（衍生变体）`,
+      file: source.file.replace(/\.html?$/i, '-variant.html'),
+      x: source.x + source.width + 28,
+      y: source.y,
+      votes: undefined,
+      comments: undefined,
+    };
+    const nextFrames = [...activeBoard.frames, clone];
+    onUpdateBoard({
+      ...activeBoard,
+      updatedAt: new Date().toISOString(),
+      deviceHint: summarizeBoardDeviceHint(nextFrames),
+      frames: nextFrames,
+    });
+    setSelectedFrameId(clone.id);
+    setEditingFrame(null);
+    if (panel === 'frame-edit') onOpenPanel('');
+    announce(`已复制画框 ${source.code} 生成衍生变体 ${copyCode}`);
+  };
+
+  const deleteSingleFrame = (frameId: string) => {
+    if (activeBoard.frames.length <= 1) {
+      announce('画板至少保留 1 张 HTML 画框');
+      return;
+    }
+    const nextFrames = activeBoard.frames.filter(f => f.id !== frameId);
+    const nextNotes = activeBoard.notes?.filter(n => n.linkedFrameId !== frameId);
+    const nextEdges = activeBoard.edges?.filter(e => e.fromNode !== frameId && e.toNode !== frameId);
+    onUpdateBoard({
+      ...activeBoard,
+      updatedAt: new Date().toISOString(),
+      deviceHint: summarizeBoardDeviceHint(nextFrames),
+      winnerFrameId: activeBoard.winnerFrameId === frameId ? undefined : activeBoard.winnerFrameId,
+      frames: nextFrames,
+      notes: nextNotes ?? [],
+      edges: nextEdges ?? [],
+    });
+    setSelectedFrameId(nextFrames[0]?.id ?? '');
+    setEditingFrame(null);
+    if (panel === 'frame-edit') onOpenPanel('');
+    announce('已从画板移除该画框及其关联连线');
+  };
+
+  // Frame-level voting, 1-line comment, winner selection & requirement promotion
+  const executeFrameDecision = async (
+    frame: DesignBoardFrame,
+    input: BoardFrameDecisionInput,
+  ): Promise<boolean> => {
+    if (onDecideFrame && !isOfflineSandboxHost()) {
+      try {
+        const remote = await onDecideFrame(frame.id, input);
+        if (remote) {
+          announce(
+            input.action === 'promote-requirement'
+              ? `已将胜出方案 ${frame.code} 转入正式待出稿需求 ${remote.promotedDesignKey ?? ''}`
+              : input.action === 'select-winner'
+                ? `已拍板选定画框 ${frame.code} 为本轮胜出方案`
+                : input.action === 'comment'
+                  ? `已记录对画框 ${frame.code} 的评审简评`
+                  : `已更新画框 ${frame.code} 赞同票数`,
+          );
+          return true;
+        }
+        announce('画框决策未生效，请检查登录状态或权限后重试');
+        return false;
+      } catch (err) {
+        announce(err instanceof Error ? err.message : '画框决策请求失败，请稍后重试');
+        return false;
+      }
+    }
+
+    // Optimistic / offline prototype state update
+    const now = new Date().toISOString();
+    let nextWinner = activeBoard.winnerFrameId;
+    let nextPromoted = activeBoard.promotedDesignKey;
+
+    const nextFrames = activeBoard.frames.map(f => {
+      if (f.id !== frame.id) return f;
+      let votes = f.votes ? [...f.votes] : [];
+      let comments = f.comments ? [...f.comments] : [];
+      if (input.action === 'vote') {
+        const hit = votes.findIndex(v => v.actorId === actorId);
+        if (hit >= 0) votes.splice(hit, 1);
+        else votes.push({ actorId, label: actorLabel, votedAt: now });
+      }
+      if (input.comment?.trim()) {
+        comments = [
+          ...comments,
+          {
+            id: `bfc-${Date.now().toString(36)}`,
+            actorId,
+            label: actorLabel,
+            body: input.comment.trim(),
+            createdAt: now,
+          },
+        ];
+      }
+      return {
+        ...f,
+        votes: votes.length ? votes : undefined,
+        comments: comments.length ? comments : undefined,
+      };
+    });
+
+    if (input.action === 'select-winner') {
+      nextWinner = input.winner === false ? undefined : frame.id;
+    } else if (input.action === 'promote-requirement') {
+      nextWinner = frame.id;
+      const mod = activeBoard.scope?.moduleId || 'design-board';
+      nextPromoted = `${mod}/${activeBoard.id.toLowerCase()}-${frame.code.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
+    }
+
+    onUpdateBoard({
+      ...activeBoard,
+      updatedAt: now,
+      winnerFrameId: nextWinner,
+      promotedDesignKey: nextPromoted,
+      frames: nextFrames,
+    });
+    announce(
+      input.action === 'promote-requirement'
+        ? `已将拍板方案 ${frame.code} 一键生成正式待出稿需求（${nextPromoted}）`
+        : input.action === 'select-winner'
+          ? nextWinner
+            ? `已拍板选定画框 ${frame.code} 为胜出方案`
+            : `已取消画框 ${frame.code} 的拍板标记`
+          : input.action === 'comment'
+            ? `已添加对画框 ${frame.code} 的一句话评审意见`
+            : `已更新画框 ${frame.code} 的赞同投票`,
+    );
+    return true;
+  };
+
+  const triggerDownload = (filename: string, body: string, mime: string) => {
+    try {
+      const blob = new Blob([body], { type: mime });
+      triggerBlobDownload(filename, blob);
+    } catch {
+      /* sandboxed preview records receipt in status bar */
+    }
+  };
+
+  const triggerBinaryDownload = (filename: string, bytes: Uint8Array, mime: string) => {
+    try {
+      const copy = new Uint8Array(bytes.byteLength);
+      copy.set(bytes);
+      triggerBlobDownload(filename, new Blob([copy], { type: mime }));
+    } catch {
+      /* sandboxed preview records receipt in status bar */
+    }
+  };
+
+  const triggerBlobDownload = (filename: string, blob: Blob) => {
+    try {
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = filename;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 900);
+    } catch {
+      /* sandboxed preview records receipt in status bar */
+    }
+  };
+
+  const handleRealSnapshotDownload = async () => {
+    const isPdf = pngMode === 'pdf';
+    const bg: 'dots' | 'solid' = pngMode === '2x-solid' ? 'solid' : 'dots';
+    const targetSingle = exportScope === 'frame' ? selectedFrame : undefined;
+    const suffix = targetSingle ? `-${targetSingle.code}` : '';
+    const filename = isPdf
+      ? `${activeBoard.id}${suffix}-review.pdf`
+      : `${activeBoard.id}${suffix}-2x.png`;
+
+    setExportingSnapshot(true);
+    try {
+      if (!isOfflineSandboxHost()) {
+        const qs = new URLSearchParams({
+          format: isPdf ? 'pdf' : 'png',
+          bg,
+          download: 'true',
+          ...(targetSingle ? { frame: targetSingle.code } : {}),
+        });
+        const endpoint = apiUrl(
+          `/api/projects/${encodeURIComponent(projectId)}/design/boards/${encodeURIComponent(activeBoard.id)}/export?${qs.toString()}`,
+        );
+        const res = await fetch(endpoint, { credentials: 'include' });
+        if (res.ok) {
+          const blob = await res.blob();
+          if (blob.size > 0) {
+            triggerBlobDownload(filename, blob);
+            announce(`已真实导出并下载 ${filename} (${Math.round(blob.size / 1024)} KiB)`);
+            return;
+          }
+        }
+      }
+      // Browser-native binary PNG / PDF fallback (works 100% offline too)
+      const blob = isPdf
+        ? renderBrowserPdfBlob(activeBoard, targetSingle)
+        : await renderBrowser2xBoardPngBlob(activeBoard, bg, targetSingle);
+      triggerBlobDownload(filename, blob);
+      announce(`已真实导出并下载 ${filename} (${Math.round(blob.size / 1024)} KiB)`);
+    } catch {
+      announce(`导出 ${filename} 失败，请重试`);
+    } finally {
+      setExportingSnapshot(false);
+    }
+  };
+
+  const handleCreatePublicShare = async () => {
+    setCreatingShare(true);
+    try {
+      if (onCreateShare && !isOfflineSandboxHost()) {
+        try {
+          const created = await onCreateShare(shareHours, shareLabel);
+          if (created?.sharePath) {
+            const fullUrl = `${shareOrigin}${created.sharePath}`;
+            setLatestShareUrl(fullUrl);
+            void copyToClipboard(fullUrl);
+            announce(`已签发免登录只读分享链接并复制：${fullUrl}`);
+            return;
+          }
+          announce('签发免登录只读分享链接未返回有效地址，请重试');
+          return;
+        } catch (err) {
+          announce(err instanceof Error ? err.message : '签发免登录分享链接失败，请稍后重试');
+          return;
+        }
+      }
+      // Offline prototype preview deterministic receipt
+      const demoToken = `${activeBoard.id.replace(/[^A-Z0-9]/gi, '').toLowerCase()}9f2a4c187e05a1b2c3d4e5f60718`.slice(
+        0,
+        32,
+      );
+      const now = new Date();
+      const expiresAt = new Date(now.getTime() + shareHours * 3600 * 1000).toISOString();
+      const demoRecord: DesignBoardShareRecord = {
+        id: `BSH-${Math.random().toString(16).slice(2, 6).toUpperCase()}`,
+        tokenHash: '',
+        tokenPrefix: demoToken.slice(0, 8),
+        label: shareLabel.trim() || undefined,
+        createdAt: now.toISOString(),
+        expiresAt,
+        createdBy: { id: actorId, label: actorLabel },
+      };
+      onUpdateBoard({
+        ...activeBoard,
+        shares: [...(activeBoard.shares ?? []), demoRecord],
+      });
+      const fullUrl = `${shareOrigin}/b/${demoToken}`;
+      setLatestShareUrl(fullUrl);
+      void copyToClipboard(fullUrl);
+      announce(`已签发免登录只读分享链接：${fullUrl}`);
+    } finally {
+      setCreatingShare(false);
+    }
+  };
+
+  const handleRevokePublicShare = async (shareId: string) => {
+    if (onRevokeShare && !isOfflineSandboxHost()) {
+      try {
+        await onRevokeShare(shareId);
+        if (latestShareUrl) setLatestShareUrl('');
+        announce(`已吊销免登录分享链接 ${shareId}，外部访问即刻失效`);
+      } catch (err) {
+        announce(err instanceof Error ? err.message : '吊销分享链接失败，请稍后重试');
+      }
+      return;
+    }
+    const now = new Date().toISOString();
+    onUpdateBoard({
+      ...activeBoard,
+      shares: (activeBoard.shares ?? []).map(s =>
+        s.id === shareId ? { ...s, revokedAt: now } : s,
+      ),
+    });
+    setLatestShareUrl('');
+    announce(`已吊销免登录分享链接 ${shareId}`);
+  };
+
+  const mcpServerJsonConfig = useMemo(
+    () =>
+      JSON.stringify(
+        {
+          mcpServers: {
+            'cds-design-boards': {
+              type: 'streamable-http',
+              url: `${shareOrigin}/api/projects/${encodeURIComponent(projectId)}/design/boards-mcp`,
+              headers: {
+                Authorization: 'Bearer <YOUR_CDS_PROJECT_KEY>',
+              },
+            },
+          },
+        },
+        null,
+        2,
+      ),
+    [shareOrigin, projectId],
+  );
+
+  const scopedExportBoard = useMemo<DesignBoardEntry>(() => {
+    if (exportScope !== 'frame' || !selectedFrame) return activeBoard;
+    const scopedNotes = (activeBoard.notes ?? []).filter(n => n.linkedFrameId === selectedFrame.id);
+    const allowedIds = new Set<string>([selectedFrame.id, ...scopedNotes.map(n => n.id)]);
+    const scopedEdges = (activeBoard.edges ?? []).filter(
+      e => allowedIds.has(e.fromNode) && allowedIds.has(e.toNode),
+    );
+    return {
+      ...activeBoard,
+      winnerFrameId: activeBoard.winnerFrameId === selectedFrame.id ? selectedFrame.id : undefined,
+      frames: [selectedFrame],
+      notes: scopedNotes.length ? scopedNotes : undefined,
+      edges: scopedEdges.length ? scopedEdges : undefined,
+    };
+  }, [activeBoard, exportScope, selectedFrame]);
+
+  const jsonCanvasString = useMemo(
+    () => JSON.stringify(toJsonCanvasDocument(scopedExportBoard), null, 2),
+    [scopedExportBoard],
+  );
+
+  const activeShares = useMemo(
+    () => (activeBoard.shares ?? []).filter(s => !s.revokedAt),
+    [activeBoard.shares],
+  );
+
+  const effectiveFrames = useMemo(
+    () =>
+      draftGeometry
+        ? activeBoard.frames.map(f => {
+            const g = draftGeometry.frames.get(f.id);
+            return g ? { ...f, x: g.x, y: g.y, width: g.width, height: g.height } : f;
+          })
+        : activeBoard.frames,
+    [activeBoard.frames, draftGeometry],
+  );
+  const effectiveNotes = useMemo(
+    () =>
+      draftGeometry && activeBoard.notes
+        ? activeBoard.notes.map(n => {
+            const g = draftGeometry.notes.get(n.id);
+            return g ? { ...n, x: g.x, y: g.y } : n;
+          })
+        : activeBoard.notes,
+    [activeBoard.notes, draftGeometry],
+  );
+
+  // =========================================================================
+  // FULL-VIEWPORT IMMERSIVE THEATER PRESENT MODE (CLAUDE DESIGN / FIGMA PRESENT)
+  // =========================================================================
+  if (presentMode && selectedFrame) {
+    const currentIndex = Math.max(
+      0,
+      activeBoard.frames.findIndex(f => f.id === selectedFrame.id),
+    );
+    const availPresentW = Math.max(120, presentStageSize.w - 32);
+    const availPresentH = Math.max(120, presentStageSize.h - 68);
+    const presentScale =
+      presentFit === 'fit'
+        ? Number(
+            Math.min(
+              1,
+              Math.max(0.08, Math.min(availPresentW / selectedFrame.width, availPresentH / selectedFrame.height)),
+            ).toFixed(4),
+          )
+        : 1;
+    const scaledPresentW = Math.round(selectedFrame.width * presentScale);
+    const scaledPresentH = Math.round(selectedFrame.height * presentScale);
+    const cleanSelectedTitle = cleanFrameDisplayTitle(selectedFrame.code, selectedFrame.title);
+
+    const theaterNode = (
+      <main
+        className="cds-main db-present-theater"
+        data-board-screen="present"
+        aria-label="画板逐帧演示舞台"
+      >
+        <header className="db-present-header">
+          <div className="db-present-group">
+            <CdsGem mode="brand" detail="simple" className="db-brand-gem--sm" aria-hidden />
+            <span className="db-kind-pill db-kind-pill--board">Present 演示模式</span>
+            <strong data-testid="present-board-heading">
+              {activeBoard.id} · {activeBoard.title}
+            </strong>
+          </div>
+
+          <div className="db-present-tabs" role="tablist" aria-label="演示画框切换">
+            {activeBoard.frames.map(frame => {
+              const shortTabTitle = cleanFrameDisplayTitle(frame.code, frame.title).slice(0, 10);
+              return (
+                <button
+                  key={frame.id}
+                  type="button"
+                  className="db-dock-btn"
+                  data-testid={`present-tab-${frame.code}`}
+                  aria-pressed={frame.id === selectedFrame.id}
+                  onClick={() => setSelectedFrameId(frame.id)}
+                >
+                  {frame.code} · {shortTabTitle}
+                  {activeBoard.winnerFrameId === frame.id ? ' [拍板]' : ''}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="db-present-group">
+            <button
+              type="button"
+              className="db-dock-btn db-dock-btn--outline"
+              data-testid="present-fit-toggle-btn"
+              aria-pressed={presentFit === 'fit'}
+              onClick={() => setPresentFit(mode => (mode === 'fit' ? 'actual' : 'fit'))}
+              title="切换适应舞台完整比例或 100% 原始像素"
+            >
+              {presentFit === 'fit' ? `适应 ${Math.round(presentScale * 100)}%` : '100% 像素'}
+            </button>
+            <button
+              type="button"
+              className="db-dock-btn db-dock-btn--outline"
+              data-testid="present-prev-btn"
+              onClick={() => {
+                const prev =
+                  activeBoard.frames[
+                    (currentIndex - 1 + activeBoard.frames.length) % activeBoard.frames.length
+                  ];
+                if (prev) setSelectedFrameId(prev.id);
+              }}
+            >
+              上一帧
+            </button>
+            <code className="db-zoom-readout" data-testid="present-frame-counter">
+              {currentIndex + 1} / {activeBoard.frames.length}
+            </code>
+            <button
+              type="button"
+              className="db-dock-btn db-dock-btn--outline"
+              data-testid="present-next-btn"
+              onClick={() => {
+                const next = activeBoard.frames[(currentIndex + 1) % activeBoard.frames.length];
+                if (next) setSelectedFrameId(next.id);
+              }}
+            >
+              下一帧
+            </button>
+            <button
+              type="button"
+              className="db-dock-btn db-dock-btn--outline"
+              data-testid="present-copy-link-btn"
+              onClick={() => {
+                const link = `${shareOrigin}/design?project=${encodeURIComponent(projectId)}&board=${encodeURIComponent(activeBoard.id)}&mode=present&frame=${encodeURIComponent(selectedFrame.code)}`;
+                void copyToClipboard(link);
+                announce(
+                  `已复制演示链接：/design?project=${projectId}&board=${activeBoard.id}&mode=present&frame=${selectedFrame.code}`,
+                );
+              }}
+            >
+              复制演示链接
+            </button>
+            <button
+              type="button"
+              className="db-dock-btn db-dock-btn--primary"
+              data-testid="present-exit-btn"
+              onClick={() => onTogglePresent(false)}
+            >
+              退出演示 (Esc)
+            </button>
+          </div>
+        </header>
+
+        <div ref={presentSpotlightRef} className="db-present-spotlight">
+          <div className="dw-row gap-2" style={{ flex: 'none' }}>
+            <span className="db-frame-code">{selectedFrame.code}</span>
+            <strong data-testid="present-active-title">{cleanSelectedTitle}</strong>
+            {activeBoard.winnerFrameId === selectedFrame.id && (
+              <span className="db-winner-pill">已拍板方案</span>
+            )}
+            <code>
+              {selectedFrame.file} ({selectedFrame.width}×{selectedFrame.height})
+            </code>
+          </div>
+          <div
+            className="db-present-stage-box"
+            style={{
+              width: `${scaledPresentW}px`,
+              height: `${scaledPresentH}px`,
+            }}
+          >
+            <div
+              className="db-frame-viewport"
+              data-selected="true"
+              style={{
+                width: `${selectedFrame.width}px`,
+                height: `${selectedFrame.height}px`,
+                transform: presentScale < 1 ? `scale(${presentScale})` : undefined,
+              }}
+            >
+              <MemoBoardFrameIframe frame={selectedFrame} interactive />
+            </div>
+          </div>
+          <small data-testid="present-status-tip" style={{ flex: 'none' }}>
+            {statusMessage}
+          </small>
+        </div>
+      </main>
+    );
+    return typeof document !== 'undefined' && document.body
+      ? createPortal(theaterNode, document.body)
+      : theaterNode;
+  }
+
+  const liveCam = cameraRef.current;
+  const gridStep = computeAdaptiveGridStep(liveCam.zoom);
+  const gridModX = ((liveCam.x % gridStep) + gridStep) % gridStep;
+  const gridModY = ((liveCam.y % gridStep) + gridStep) % gridStep;
+  const gridInitOpacity =
+    liveCam.zoom <= 0.88 ? 0 : Math.round(Math.min(1, (liveCam.zoom - 0.88) / 0.5) * 100) / 100;
+  const initialInvZ =
+    Math.abs(liveCam.zoom - 1) > 0.01
+      ? Number((1 / Math.max(0.14, Math.min(2.2, liveCam.zoom))).toFixed(3))
+      : 1;
+  const handleFontPx =
+    !isMobile && zoom < 0.96 ? Math.min(72, Math.ceil(13.5 / Math.max(0.16, zoom))) : 13.5;
+
+  const frameById = new Map(effectiveFrames.map(f => [f.id, f]));
+  const activeInteractiveFrame = interactiveFrameId ? frameById.get(interactiveFrameId) : undefined;
+  const activeTweakFrame = tweakFrameId ? frameById.get(tweakFrameId) : undefined;
+  const activeTweakList = activeTweakFrame ? tweaksByFrame[activeTweakFrame.id] ?? [] : [];
+  const activeTweakIntent = activeTweakFrame ? tweakIntentsByFrame[activeTweakFrame.id] ?? '' : '';
+  const isDrilledIn = Boolean(preDrillCamRef.current && zoom >= 1.85);
+
+  const applySelectedElementTweak = (
+    prop: keyof BoardElementMetrics,
+    opts: { value?: number; delta?: number },
+  ) => {
+    if (!activeTweakFrame || !pickedElement) return;
+    postFrameBridgeCmd(activeTweakFrame.id, {
+      cmd: 'apply-tweak',
+      elId: pickedElement.elId,
+      prop,
+      ...(typeof opts.value === 'number' ? { value: opts.value } : { delta: opts.delta ?? 0 }),
+    });
+  };
+
+  const handleExportVisualTweakPatch = async (saveToComment: boolean) => {
+    if (!activeTweakFrame) return;
+    if (activeTweakList.length === 0 && !activeTweakIntent.trim()) {
+      flashHud('提示', '请先点选画面元素调整样式或补充设计意图');
+      return;
+    }
+    const patchText = formatBoardVisualTweakPatch({
+      boardId: activeBoard.id,
+      frameCode: activeTweakFrame.code,
+      frameTitle: activeTweakFrame.title,
+      tweaks: activeTweakList,
+      intentNote: activeTweakIntent,
+    });
+    await copyToClipboard(patchText);
+    if (saveToComment && !embedMode && canWrite) {
+      const commentBody =
+        patchText.length <= 1980
+          ? patchText
+          : `${patchText.slice(0, 1935)}\n...（完整补丁已复制到剪贴板）`;
+      const saved = await executeFrameDecision(activeTweakFrame, {
+        action: 'comment',
+        comment: commentBody,
+      });
+      if (saved) {
+        flashHud(
+          '已归档',
+          `已写入「${activeTweakFrame.code}」批注并复制 ${activeTweakList.length || 1} 项微调补丁`,
+        );
+      } else {
+        flashHud('已复制', '批注保存未生效，完整微调补丁已复制到剪贴板');
+      }
+    } else {
+      flashHud(
+        '已复制',
+        `已复制 ${activeTweakList.length || 1} 项视觉微调补丁，可直接发给智能体`,
+      );
+      announce(`已复制画框 ${activeTweakFrame.code} 的视觉微调补丁`);
+    }
+  };
+  const boardVisibility = effectiveBoardVisibility(activeBoard);
+  const allowOwnershipManage = canManageOwnership ?? canWrite;
+  const allowPromoteToDesign = canPromoteDesign ?? canWrite;
+  const isLockedTeamByDesignRef = Boolean(
+    activeBoard.referencedByDesignId ||
+      activeBoard.referencedByDesignIds?.length ||
+      activeBoard.promotedDesignKey,
+  );
+  const toggleBoardVisibility = () => {
+    if (!allowOwnershipManage || isLockedTeamByDesignRef) return;
+    const nextVis: DesignBoardVisibility = boardVisibility === 'team' ? 'personal' : 'team';
+    onUpdateBoard({
+      ...activeBoard,
+      visibility: nextVis,
+      ...(nextVis === 'personal' && !activeBoard.ownerId && actorId
+        ? { ownerId: actorId, ownerLabel: actorLabel }
+        : {}),
+    });
+    announce(
+      nextVis === 'team'
+        ? '已将该画板共享到团队《设计》主页，团队成员可在列表中查看与协作'
+        : '已收回为个人画板，仅本人列表可见，不再打扰团队主页',
+    );
+  };
+
+  const boardSectionNode = (
+    <section
+      className={`db-board-root flex-1${isFullscreen && !embedMode ? ' db-board-root--fullscreen' : ''}`}
+      data-board-screen={`canvas-${activeBoard.id}`}
+      data-fullscreen={isFullscreen || undefined}
+      data-embed={embedMode || undefined}
+      aria-label={`自由画板 ${activeBoard.title}`}
+    >
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".html,.htm,.dc.html,.canvas,.json,.zip"
+        multiple
+        className="sr-only"
+        aria-hidden="true"
+        tabIndex={-1}
+        onChange={handleFileInputChange}
+      />
+
+      {/* Mobile-only compact header (< 768px) */}
+      {isMobile && embedMode && (
+        <header className="db-mobile-flow-bar">
+          <span className="db-topbar-tag" data-testid="board-embed-badge">免登录只读分享</span>
+          <strong className="truncate">{activeBoard.id} · {activeBoard.title}</strong>
+          <button
+            type="button"
+            className="db-dock-btn db-dock-btn--outline"
+            data-testid="embed-open-present-btn"
+            onClick={() => onTogglePresent(true, selectedFrame?.code)}
+          >
+            <Play size={13} />
+            演示
+          </button>
+        </header>
+      )}
+      {isMobile && !embedMode && (
+        <header className="db-mobile-flow-bar">
+          <select
+            aria-label="切换画板"
+            data-testid="board-switcher"
+            className="db-board-select"
+            value={activeBoard.id}
+            onChange={event => onSelectBoard(event.target.value)}
+          >
+            {boards.map(item => (
+              <option key={item.id} value={item.id}>
+                {item.id} · {item.title}
+              </option>
+            ))}
+          </select>
+          {activeBoard.referencedByDesignId && (
+            <button
+              type="button"
+              data-testid="board-referenced-by-chip"
+              className="db-topbar-ref"
+              onClick={() => onOpenDesign(activeBoard.referencedByDesignId!)}
+            >
+              <Link2 size={12} />
+              已被设计稿 {activeBoard.referencedByDesignId} 引用
+            </button>
+          )}
+          {canWrite && (
+            <button
+              type="button"
+              className="db-dock-btn db-dock-btn--outline"
+              data-testid="board-import-html-btn"
+              onClick={handleImportClick}
+            >
+              <Plus size={13} />
+              导入 HTML
+            </button>
+          )}
+          <button
+            type="button"
+            className="db-dock-btn db-dock-btn--outline"
+            data-testid="board-open-present-btn"
+            onClick={() => onTogglePresent(true, selectedFrame?.code)}
+          >
+            <Play size={13} />
+            演示
+          </button>
+          <button
+            type="button"
+            className="db-dock-btn db-dock-btn--primary"
+            data-testid="board-open-export-btn"
+            onClick={() => onOpenPanel('export')}
+          >
+            <Download size={13} />
+            导出 / Handoff
+          </button>
+        </header>
+      )}
+
+      {/* Desktop Unified Non-Occluding Slim Topbar (zero floating bars covering top of canvas!) */}
+      {!isMobile && embedMode && (
+        <header className="db-canvas-topbar" data-testid="board-embed-topbar">
+          <div className="db-canvas-topbar-group" role="region" aria-label="免登录只读嵌入信息">
+            <CdsGem mode="brand" detail="simple" className="db-brand-gem--sm" aria-hidden />
+            <span className="db-topbar-tag" data-testid="board-embed-badge">免登录只读分享</span>
+            <strong className="truncate">{activeBoard.id} · {activeBoard.title}</strong>
+          </div>
+          <div className="db-canvas-topbar-group" role="toolbar" aria-label="只读嵌入操作">
+            <button
+              type="button"
+              className="db-dock-btn db-dock-btn--outline"
+              data-testid="embed-open-present-btn"
+              onClick={() => onTogglePresent(true, selectedFrame?.code)}
+            >
+              <Play size={13} />
+              全屏演示 (Present)
+            </button>
+          </div>
+        </header>
+      )}
+
+      {!isMobile && !embedMode && (
+        <header className="db-canvas-topbar" data-testid="board-canvas-topbar">
+          <div className="db-canvas-topbar-group" role="toolbar" aria-label="画面排布预设">
+            {isFullscreen && (
+              <>
+                {onBackToLibrary && (
+                  <button
+                    type="button"
+                    className="db-topbar-back"
+                    data-testid="fullscreen-back-library-btn"
+                    onClick={onBackToLibrary}
+                  >
+                    <ChevronLeft size={14} />
+                    返回主页
+                  </button>
+                )}
+                <select
+                  aria-label="切换画板"
+                  data-testid="fullscreen-board-switcher"
+                  className="db-board-select"
+                  value={activeBoard.id}
+                  onChange={event => onSelectBoard(event.target.value)}
+                >
+                  {boards.map(item => (
+                    <option key={item.id} value={item.id}>
+                      {item.id} · {item.title}
+                    </option>
+                  ))}
+                </select>
+                <span className="db-float-divider" aria-hidden="true" />
+              </>
+            )}
+            <span className="db-float-label">画面排布</span>
+            <button
+              type="button"
+              className="db-dock-btn"
+              data-testid="layout-preset-row"
+              aria-pressed={layoutMode === 'row'}
+              onClick={() => applyPresetLayout('row')}
+            >
+              <Rows3 size={13} />
+              一行并排
+            </button>
+            <button
+              type="button"
+              className="db-dock-btn"
+              data-testid="layout-preset-grid"
+              aria-pressed={layoutMode === 'grid'}
+              onClick={() => applyPresetLayout('grid')}
+            >
+              <Grid2X2 size={13} />
+              双排矩阵
+            </button>
+            <button
+              type="button"
+              className="db-dock-btn"
+              data-testid="layout-preset-freeform"
+              aria-pressed={layoutMode === 'freeform'}
+              onClick={() => applyPresetLayout('freeform')}
+            >
+              <LayoutGrid size={13} />
+              自由错落
+            </button>
+          </div>
+
+          <div className="db-canvas-topbar-group" role="toolbar" aria-label="画板标准动作">
+            {allowOwnershipManage && !isLockedTeamByDesignRef ? (
+              <button
+                type="button"
+                className="db-dock-btn db-dock-btn--outline"
+                data-testid="board-visibility-toggle-btn"
+                data-vis={boardVisibility}
+                onClick={toggleBoardVisibility}
+                title={
+                  boardVisibility === 'team'
+                    ? '当前已在团队《设计》主页共享；点击收回为仅自己列表可见的个人画板'
+                    : '当前为个人画板（免申请权限 · 不打扰他人列表）；点击一键共享到团队主页'
+                }
+              >
+                {boardVisibility === 'team' ? <Users size={13} /> : <Lock size={13} />}
+                {boardVisibility === 'team'
+                  ? (activeBoard.teamLabel ? `团队 · ${activeBoard.teamLabel}` : '团队共享')
+                  : '个人画板 · 共享到团队'}
+              </button>
+            ) : (
+              <span
+                className="db-vis-badge"
+                data-testid="board-visibility-badge"
+                data-vis={boardVisibility}
+                title={
+                  boardVisibility === 'team'
+                    ? '该画板已共享到团队（或已被正式设计稿引用）'
+                    : `该画板归属于 ${activeBoard.ownerLabel ?? activeBoard.author.label}（直达链接只读预览）`
+                }
+              >
+                {boardVisibility === 'team' ? <Users size={12} /> : <Lock size={12} />}
+                {boardVisibility === 'team'
+                  ? (activeBoard.teamLabel ? `团队 · ${activeBoard.teamLabel}` : '团队共享')
+                  : `个人 · ${activeBoard.ownerLabel ?? activeBoard.author.label}`}
+              </span>
+            )}
+            {!canWrite && onForkBoard && (
+              <button
+                type="button"
+                className="db-dock-btn db-dock-btn--outline"
+                data-testid="board-fork-personal-btn"
+                onClick={() => void onForkBoard(activeBoard)}
+                title="复制一份到你的个人画板空间（免申请权限，不干扰原作者与团队）"
+              >
+                <Copy size={13} />
+                复制为我的画板
+              </button>
+            )}
+            {canWrite && (
+              <button
+                type="button"
+                className="db-dock-btn db-dock-btn--outline"
+                data-testid="board-import-html-btn"
+                onClick={handleImportClick}
+              >
+                <Plus size={13} />
+                导入 HTML / .dc.html
+              </button>
+            )}
+            <button
+              type="button"
+              className="db-dock-btn db-dock-btn--outline"
+              data-testid="board-open-present-btn"
+              onClick={() => onTogglePresent(true, selectedFrame?.code)}
+            >
+              <Play size={13} />
+              演示
+            </button>
+            <button
+              type="button"
+              className="db-dock-btn db-dock-btn--outline"
+              data-testid="board-open-share-btn"
+              onClick={() => onOpenPanel('share')}
+            >
+              <Share2 size={13} />
+              深链与嵌入
+            </button>
+            <button
+              type="button"
+              className="db-dock-btn db-dock-btn--primary"
+              data-testid="board-open-export-btn"
+              onClick={() => onOpenPanel('export')}
+            >
+              <Download size={13} />
+              导出 / Handoff
+            </button>
+            <button
+              type="button"
+              className="db-dock-btn db-dock-btn--outline"
+              data-testid="board-open-spec-btn"
+              onClick={() => onOpenPanel('spec')}
+            >
+              <Info size={13} />
+              规范
+            </button>
+            <button
+              type="button"
+              className="db-dock-btn db-dock-btn--outline"
+              data-testid="board-fullscreen-toggle-btn"
+              aria-pressed={isFullscreen}
+              onClick={() => toggleFullscreenCanvas()}
+              title={isFullscreen ? '退出全屏画布 (F / Esc)' : '隐藏侧栏与外层顶栏，铺满整个屏幕无遮挡查看画布 (F)'}
+            >
+              {isFullscreen ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
+              {isFullscreen ? '退出全屏' : '全屏画布'}
+            </button>
+          </div>
+        </header>
+      )}
+
+      {/* Borderless 2D Pannable Studio Canvas (Zoom-LOD Dot Grid: tranquil gallery at <=88%, alignment dots on zoom-in) */}
+      <div
+        ref={stageRef}
+        className="db-canvas-stage"
+        data-pannable={isMobile ? undefined : 'true'}
+        data-hand={toolMode === 'hand' || spaceHeld || undefined}
+        data-panning={panning || undefined}
+        data-dragging={draggingFrame || undefined}
+        data-drop-active={dropActive || undefined}
+        data-notes-hidden={!isMobile && !notesVisible ? 'true' : undefined}
+        onDragOver={handleCanvasDragOver}
+        onDragLeave={handleCanvasDragLeave}
+        onDrop={handleCanvasDrop}
+      >
+        {!isMobile && (
+          <div
+            ref={gridLayerRef}
+            className="db-canvas-grid-layer"
+            aria-hidden="true"
+            style={{
+              opacity: gridInitOpacity,
+              backgroundSize: `${gridStep}px ${gridStep}px`,
+              backgroundPosition: `${gridModX.toFixed(2)}px ${gridModY.toFixed(2)}px`,
+            }}
+          />
+        )}
+
+        {!isMobile && activeInteractiveFrame && !activeTweakFrame && (
+          <div className="db-interact-banner" role="status" data-testid="board-interact-banner">
+            <span>
+              {`正在「${activeInteractiveFrame.code}」帧内交互 · 可直接操作画面按钮与输入`}
+            </span>
+            <button
+              type="button"
+              data-testid="banner-toggle-tweak-btn"
+              onClick={() => toggleFrameTweakMode(activeInteractiveFrame.id)}
+            >
+              元素微调
+            </button>
+            <button type="button" onClick={exitInteractiveAndTweak}>
+              退出交互 (Esc)
+            </button>
+          </div>
+        )}
+
+        {!isMobile && activeTweakFrame && (
+          <aside
+            className="db-tweak-capsule"
+            data-testid="board-tweak-capsule"
+            aria-label="元素视觉微调与智能体补丁"
+          >
+            <div className="db-tweak-head">
+              <span className="db-tweak-title">
+                <span className="db-tweak-dot" aria-hidden="true" />
+                <span>{activeTweakFrame.code} · 元素微调</span>
+              </span>
+              <button
+                type="button"
+                className="db-tweak-btn"
+                data-testid="tweak-close-btn"
+                onClick={exitInteractiveAndTweak}
+              >
+                完成 Esc
+              </button>
+            </div>
+
+            {!pickedElement ? (
+              <div className="db-tweak-hint" data-testid="tweak-empty-hint">
+                移动鼠标悬停画面，单击任意文字、按钮或卡片即可实时微调；双击元素直达 200% 精修视角。
+              </div>
+            ) : (
+              <div className="db-tweak-body" data-testid="tweak-controls-body">
+                <div className="db-tweak-target">
+                  <div className="db-tweak-target-info">
+                    <code className="db-tweak-sel" data-testid="tweak-picked-selector">
+                      {pickedElement.selector}
+                    </code>
+                    <span className="db-tweak-txt">
+                      {pickedElement.textLabel
+                        ? `“${pickedElement.textLabel}”`
+                        : `标签 <${pickedElement.tag}>`}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className="db-tweak-btn"
+                    data-testid="tweak-drill-200-btn"
+                    data-on={isDrilledIn ? 'true' : undefined}
+                    onClick={() => {
+                      if (isDrilledIn && preDrillCamRef.current) {
+                        const prev = preDrillCamRef.current;
+                        preDrillCamRef.current = null;
+                        animateCameraTo(prev.x, prev.y, prev.zoom);
+                        flashHud(`${Math.round(prev.zoom * 100)}%`, '已还原微调前画布视角');
+                      } else {
+                        postFrameBridgeCmd(activeTweakFrame.id, {
+                          cmd: 'measure-picked',
+                          elId: pickedElement.elId,
+                        });
+                        drillToPickedElement(activeTweakFrame.id, pickedElement);
+                      }
+                    }}
+                  >
+                    {isDrilledIn ? '还原视角' : '钻入 200%'}
+                  </button>
+                </div>
+
+                <div className="db-tweak-row">
+                  <span className="db-tweak-lbl">字号</span>
+                  <div className="db-tweak-ctrls">
+                    <button
+                      type="button"
+                      className="db-tweak-btn"
+                      onClick={() => applySelectedElementTweak('fontSize', { delta: -1 })}
+                    >
+                      -
+                    </button>
+                    <span className="db-tweak-val">{`${pickedElement.current.fontSize}px`}</span>
+                    <button
+                      type="button"
+                      className="db-tweak-btn"
+                      onClick={() => applySelectedElementTweak('fontSize', { delta: 1 })}
+                    >
+                      +
+                    </button>
+                  </div>
+                </div>
+
+                <div className="db-tweak-row">
+                  <span className="db-tweak-lbl">字重</span>
+                  <div className="db-tweak-ctrls">
+                    {[400, 500, 600, 700].map(w => (
+                      <button
+                        key={w}
+                        type="button"
+                        className="db-tweak-btn"
+                        data-on={pickedElement.current.fontWeight === w ? 'true' : undefined}
+                        onClick={() => applySelectedElementTweak('fontWeight', { value: w })}
+                      >
+                        {w}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="db-tweak-row">
+                  <span className="db-tweak-lbl">圆角</span>
+                  <div className="db-tweak-ctrls">
+                    {(
+                      [
+                        [0, '0'],
+                        [8, '8'],
+                        [14, '14'],
+                        [999, '胶囊'],
+                      ] as const
+                    ).map(([radVal, radLbl]) => {
+                      const matched =
+                        radVal === 999
+                          ? pickedElement.current.borderRadius >= 100
+                          : pickedElement.current.borderRadius === radVal;
+                      return (
+                        <button
+                          key={radVal}
+                          type="button"
+                          className="db-tweak-btn"
+                          data-on={matched ? 'true' : undefined}
+                          onClick={() =>
+                            applySelectedElementTweak('borderRadius', { value: radVal })
+                          }
+                        >
+                          {radLbl}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="db-tweak-row">
+                  <span className="db-tweak-lbl">内距</span>
+                  <div className="db-tweak-ctrls">
+                    <button
+                      type="button"
+                      className="db-tweak-btn"
+                      onClick={() => applySelectedElementTweak('padX', { delta: -2 })}
+                    >
+                      横-
+                    </button>
+                    <button
+                      type="button"
+                      className="db-tweak-btn"
+                      onClick={() => applySelectedElementTweak('padX', { delta: 2 })}
+                    >
+                      横+
+                    </button>
+                    <button
+                      type="button"
+                      className="db-tweak-btn"
+                      onClick={() => applySelectedElementTweak('padY', { delta: -2 })}
+                    >
+                      纵-
+                    </button>
+                    <button
+                      type="button"
+                      className="db-tweak-btn"
+                      onClick={() => applySelectedElementTweak('padY', { delta: 2 })}
+                    >
+                      纵+
+                    </button>
+                  </div>
+                </div>
+
+                <div className="db-tweak-row">
+                  <span className="db-tweak-lbl">位移</span>
+                  <div className="db-tweak-ctrls">
+                    <button
+                      type="button"
+                      className="db-tweak-btn"
+                      onClick={() => applySelectedElementTweak('offsetX', { delta: -2 })}
+                    >
+                      左
+                    </button>
+                    <button
+                      type="button"
+                      className="db-tweak-btn"
+                      onClick={() => applySelectedElementTweak('offsetY', { delta: -2 })}
+                    >
+                      上
+                    </button>
+                    <button
+                      type="button"
+                      className="db-tweak-btn"
+                      onClick={() => applySelectedElementTweak('offsetY', { delta: 2 })}
+                    >
+                      下
+                    </button>
+                    <button
+                      type="button"
+                      className="db-tweak-btn"
+                      onClick={() => applySelectedElementTweak('offsetX', { delta: 2 })}
+                    >
+                      右
+                    </button>
+                    <span className="db-tweak-val">
+                      {`${pickedElement.current.offsetX},${pickedElement.current.offsetY}`}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            <input
+              type="text"
+              className="db-tweak-input"
+              data-testid="tweak-intent-input"
+              placeholder="补充一句设计意图（可选）"
+              value={activeTweakIntent}
+              onChange={e => {
+                const val = e.target.value;
+                setTweakIntentsByFrame(prev => ({
+                  ...prev,
+                  [activeTweakFrame.id]: val,
+                }));
+              }}
+            />
+
+            <div className="db-tweak-foot">
+              <button
+                type="button"
+                className="db-tweak-btn"
+                data-testid="tweak-reset-btn"
+                onClick={() => {
+                  postFrameBridgeCmd(activeTweakFrame.id, {
+                    cmd: 'reset-tweaks',
+                    scope: pickedElement ? 'element' : 'all',
+                    elId: pickedElement?.elId,
+                  });
+                  flashHud('重置', pickedElement ? '已还原当前元素原始样式' : '已还原全部微调');
+                }}
+              >
+                重置
+              </button>
+              <button
+                type="button"
+                className="db-tweak-btn"
+                data-testid="tweak-copy-patch-btn"
+                onClick={() => void handleExportVisualTweakPatch(false)}
+              >
+                复制补丁
+              </button>
+              {!embedMode && canWrite && (
+                <button
+                  type="button"
+                  className="db-tweak-primary"
+                  data-testid="tweak-save-comment-patch-btn"
+                  data-has={activeTweakList.length > 0 || Boolean(activeTweakIntent.trim()) ? 'true' : undefined}
+                  onClick={() => void handleExportVisualTweakPatch(true)}
+                >
+                  {activeTweakList.length > 0
+                    ? `写入批注 (${activeTweakList.length})`
+                    : '写入批注'}
+                </button>
+              )}
+            </div>
+          </aside>
+        )}
+
+        {!isMobile && hudToast && (
+          <div className="db-hud-pill" role="status" data-testid="board-hud-pill">
+            {hudToast.kbd && <kbd className="db-hud-kbd">{hudToast.kbd}</kbd>}
+            <span>{hudToast.msg}</span>
+          </div>
+        )}
+
+        {marquee && (marquee.w > 3 || marquee.h > 3) && (
+          <div
+            className="db-marquee-rect"
+            data-testid="board-marquee-rect"
+            style={{
+              left: `${marquee.x}px`,
+              top: `${marquee.y}px`,
+              width: `${marquee.w}px`,
+              height: `${marquee.h}px`,
+            }}
+          />
+        )}
+
+        {/* 2D Transformed World: SVG Flow Edges + Collapsible Notes + Sandboxed HTML Artboards */}
+        <div
+          ref={worldRef}
+          className="db-canvas-world"
+          style={{
+            transform: `translate(${liveCam.x.toFixed(2)}px, ${liveCam.y.toFixed(2)}px) scale(${liveCam.zoom})`,
+            ['--inv-z' as string]: String(initialInvZ),
+          }}
+        >
+          {snapY !== null && <div className="db-snap-line" style={{ top: `${snapY}px` }} />}
+
+          {/* JSON Canvas 1.0 SVG Flow Arrow Edges (non-adjacent edges curve smoothly below artboards) */}
+          {!isMobile && (activeBoard.edges?.length ?? 0) > 0 && (
+            <svg className="db-edges-svg" aria-hidden="true">
+              <defs>
+                <marker
+                  id="db-edge-arrow"
+                  viewBox="0 0 10 10"
+                  refX="8"
+                  refY="5"
+                  markerWidth="6"
+                  markerHeight="6"
+                  orient="auto-start-reverse"
+                >
+                  <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--db-sub)" />
+                </marker>
+              </defs>
+              {(activeBoard.edges ?? []).map((edge, edgeIdx) => {
+                const fromF = frameById.get(edge.fromNode);
+                const toF = frameById.get(edge.toNode);
+                if (!fromF || !toF) return null;
+                const isAdjacentRight =
+                  toF.x > fromF.x &&
+                  toF.x - (fromF.x + fromF.width) <= 220 &&
+                  Math.abs(toF.y - fromF.y) < 320;
+                let d: string;
+                if (isAdjacentRight) {
+                  const x1 = fromF.x + fromF.width + 8;
+                  const y1 = fromF.y + Math.round(fromF.height * 0.45);
+                  const x2 = toF.x - 10;
+                  const y2 = toF.y + Math.round(toF.height * 0.45);
+                  const ctrl = Math.max(24, Math.round(Math.abs(x2 - x1) * 0.45));
+                  d = `M ${x1} ${y1} C ${x1 + ctrl} ${y1}, ${x2 - ctrl} ${y2}, ${x2} ${y2}`;
+                } else {
+                  const x1 = Math.round(fromF.x + fromF.width * 0.5);
+                  const y1 = fromF.y + fromF.height + 52;
+                  const x2 = Math.round(toF.x + toF.width * 0.5);
+                  const y2 = toF.y + toF.height + 52;
+                  const arcDrop = 74 + (edgeIdx % 4) * 34;
+                  const arcY = Math.max(y1, y2) + arcDrop;
+                  d = `M ${x1} ${y1} C ${x1} ${arcY}, ${x2} ${arcY}, ${x2} ${y2}`;
+                }
+                return (
+                  <path
+                    key={edge.id}
+                    d={d}
+                    className="db-edge-path"
+                    markerEnd="url(#db-edge-arrow)"
+                  />
+                );
+              })}
+            </svg>
+          )}
+
+          {!isMobile &&
+            (activeBoard.edges ?? []).map((edge, edgeIdx) => {
+              const fromF = frameById.get(edge.fromNode);
+              const toF = frameById.get(edge.toNode);
+              if (!fromF || !toF || !edge.label) return null;
+              const isAdjacentRight =
+                toF.x > fromF.x &&
+                toF.x - (fromF.x + fromF.width) <= 220 &&
+                Math.abs(toF.y - fromF.y) < 320;
+              let mx: number;
+              let my: number;
+              if (isAdjacentRight) {
+                mx = Math.round((fromF.x + fromF.width + toF.x) / 2);
+                my = Math.round((fromF.y + fromF.height * 0.45 + toF.y + toF.height * 0.45) / 2);
+              } else {
+                const x1 = fromF.x + fromF.width * 0.5;
+                const y1 = fromF.y + fromF.height + 52;
+                const x2 = toF.x + toF.width * 0.5;
+                const y2 = toF.y + toF.height + 52;
+                const arcDrop = 74 + (edgeIdx % 4) * 34;
+                const arcY = Math.max(y1, y2) + arcDrop;
+                mx = Math.round((x1 + x2) / 2);
+                my = Math.round(0.25 * ((y1 + y2) / 2) + 0.75 * arcY);
+              }
+              return (
+                <button
+                  key={`pill-${edge.id}`}
+                  type="button"
+                  className="db-edge-pill"
+                  data-testid={`board-edge-pill-${edge.id}`}
+                  style={{ left: `${mx}px`, top: `${my}px`, fontSize: `${Math.min(18, handleFontPx)}px` }}
+                  onClick={() => removeEdge(edge.id)}
+                  title={canWrite && !embedMode ? '点击移除此流程连线' : edge.label}
+                >
+                  {edge.label}
+                </button>
+              );
+            })}
+
+          {/* Claude-Design-Style Multi-Line Structured Sticky Notes (JSON Canvas 1.0 type: "text") */}
+          {(effectiveNotes ?? []).map(note => (
+            <aside
+              key={note.id}
+              className="db-note-card"
+              data-testid={`board-note-${note.id}`}
+              data-note-drag={note.id}
+              data-color={note.color ?? 'neutral'}
+              data-wide={note.width >= 860 ? 'true' : undefined}
+              data-multi-selected={multiSelectedIds.includes(note.id) ? 'true' : undefined}
+              style={{
+                left: `${note.x}px`,
+                top: `${note.y}px`,
+                width: `${note.width}px`,
+                minHeight: `${note.height}px`,
+              }}
+            >
+              <div className="db-note-head">
+                <strong className="db-note-title" title={note.title}>
+                  {note.title}
+                </strong>
+                {!embedMode && canWrite && (
+                  <button
+                    type="button"
+                    className="db-frame-mini-btn"
+                    data-testid={`edit-note-btn-${note.id}`}
+                    onClick={() => setEditingNote({ ...note })}
+                  >
+                    编辑
+                  </button>
+                )}
+              </div>
+              <div className="db-note-body">
+                {note.definition && (
+                  <div className="db-note-row">
+                    <span className="db-note-tag">定义</span>
+                    <span className="db-note-row-copy">{note.definition}</span>
+                  </div>
+                )}
+                {note.approach && (
+                  <div className="db-note-row">
+                    <span className="db-note-tag db-note-tag--how">怎么做的</span>
+                    <span className="db-note-row-copy">{note.approach}</span>
+                  </div>
+                )}
+                {note.tradeoff && (
+                  <div className="db-note-row">
+                    <span className="db-note-tag db-note-tag--cost">它的代价是什么</span>
+                    <span className="db-note-row-copy">{note.tradeoff}</span>
+                  </div>
+                )}
+                {note.text && !note.definition && (
+                  <div className="db-note-row">
+                    <span className="db-note-row-copy">{note.text}</span>
+                  </div>
+                )}
+              </div>
+            </aside>
+          ))}
+
+          {/* Sandboxed Multi-HTML Artboard Nodes */}
+          {effectiveFrames.map(frame => {
+            const isWinner = activeBoard.winnerFrameId === frame.id;
+            const voteCount = frame.votes?.length ?? 0;
+            const votedByMe = Boolean(frame.votes?.some(v => v.actorId === actorId));
+            const commentCount = frame.comments?.length ?? 0;
+            const isConnectSource = connectSourceId === frame.id;
+            const isThisFrameInteractive =
+              isMobile ||
+              (interactiveFrameId === frame.id &&
+                toolMode === 'select' &&
+                !spaceHeld &&
+                !panning &&
+                !draggingFrame &&
+                marquee === null);
+            const cleanTitle = cleanFrameDisplayTitle(frame.code, frame.title);
+            const frameTweaks = tweaksByFrame[frame.id] ?? [];
+            const maxHs = Math.max(2.75, Math.min(8.6, Number((frame.width / 145).toFixed(2))));
+            const maxHbs = frame.width >= 720 ? 5.2 : 2.25;
+
+            return (
+              <article
+                key={frame.id}
+                className="db-frame-node"
+                data-frame-id={frame.id}
+                data-testid={`board-frame-${frame.code}`}
+                data-selected={
+                  frame.id === selectedFrame?.id || isConnectSource ? 'true' : undefined
+                }
+                data-interactive={interactiveFrameId === frame.id ? 'true' : undefined}
+                data-tweaking={tweakFrameId === frame.id ? 'true' : undefined}
+                data-multi-selected={multiSelectedIds.includes(frame.id) ? 'true' : undefined}
+                data-winner={isWinner ? 'true' : undefined}
+                style={{
+                  left: `${frame.x}px`,
+                  top: `${frame.y}px`,
+                  width: `${frame.width}px`,
+                  ['--max-hs' as string]: String(maxHs),
+                  ['--max-hbs' as string]: String(maxHbs),
+                }}
+                onMouseDown={() => handleFrameClickForConnect(frame)}
+              >
+                <header
+                  className="db-frame-handle"
+                  data-frame-drag={frame.id}
+                  onDoubleClick={() => focusSingleFrame(frame.id)}
+                  title="按住顶栏拖拽摆位，双击居中聚焦"
+                >
+                  <div className="dw-row min-w-0 gap-1.5">
+                    <span className="db-frame-dot" aria-hidden="true" />
+                    <span className="db-frame-code">{frame.code}</span>
+                    <span className="db-frame-title" title={frame.title}>
+                      {cleanTitle}
+                    </span>
+                    {frameTweaks.length > 0 && (
+                      <span
+                        className="db-frame-meta-chip db-frame-meta-chip--tweak"
+                        data-testid={`frame-tweak-chip-${frame.code}`}
+                      >
+                        {frameTweaks.length} 处微调
+                      </span>
+                    )}
+                  </div>
+                  <div className="dw-row db-frame-handle-actions flex-none gap-1">
+                    {!embedMode && canWrite ? (
+                      <button
+                        type="button"
+                        data-testid={`frame-viewport-btn-${frame.code}`}
+                        className="db-frame-mini-btn"
+                        onClick={() => cycleViewportWidth(frame)}
+                        title="切换标准响应式视口断点宽度"
+                      >
+                        {frame.width}×{frame.height}
+                      </button>
+                    ) : (
+                      <code>
+                        {frame.width}×{frame.height}
+                      </code>
+                    )}
+                    {!isMobile && (
+                      <button
+                        type="button"
+                        data-testid={`frame-tweak-btn-${frame.code}`}
+                        className="db-frame-mini-btn"
+                        data-active={tweakFrameId === frame.id ? 'true' : undefined}
+                        onClick={() =>
+                          toggleFrameTweakMode(tweakFrameId === frame.id ? null : frame.id)
+                        }
+                        title="点选画面内任意元素进行 200% 精修微调并生成智能体补丁"
+                      >
+                        {tweakFrameId === frame.id ? '退出微调' : '微调'}
+                      </button>
+                    )}
+                    {!isMobile && (
+                      <button
+                        type="button"
+                        data-testid={`frame-interact-btn-${frame.code}`}
+                        className="db-frame-mini-btn"
+                        data-active={
+                          interactiveFrameId === frame.id && tweakFrameId !== frame.id
+                            ? 'true'
+                            : undefined
+                        }
+                        onClick={() => {
+                          if (interactiveFrameId === frame.id && tweakFrameId !== frame.id) {
+                            exitInteractiveAndTweak();
+                          } else {
+                            clearTweakSession(false);
+                            setSelectedFrameId(frame.id);
+                            setInteractiveFrameId(frame.id);
+                            announce(
+                              `已开启「${frame.code}」帧内交互模式，可直接点击画面内部按钮（按 Esc 返回画布平移）`,
+                            );
+                          }
+                        }}
+                        title="开启或退出画面内部 DOM 交互（亦可直接双击画面）"
+                      >
+                        {interactiveFrameId === frame.id && tweakFrameId !== frame.id
+                          ? '退出交互'
+                          : '交互'}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      data-testid={`frame-link-btn-${frame.code}`}
+                      className="db-frame-mini-btn"
+                      onClick={() => copyFrameDeepLink(frame)}
+                      title="复制该画框直达深链 (Ctrl+L)"
+                    >
+                      深链
+                    </button>
+                    <button
+                      type="button"
+                      data-testid={`frame-focus-btn-${frame.code}`}
+                      className="db-frame-mini-btn"
+                      onClick={() => focusSingleFrame(frame.id)}
+                      title="居中聚焦该画框 (Shift+2)"
+                    >
+                      聚焦
+                    </button>
+                  </div>
+                </header>
+
+                <div
+                  className="db-frame-viewport"
+                  style={{
+                    width: `${frame.width}px`,
+                    height: `${frame.height}px`,
+                    borderRadius: frame.width <= 440 && frame.height >= 620 ? '1.75rem' : '1.125rem',
+                  }}
+                >
+                  <MemoBoardFrameIframe frame={frame} interactive={isThisFrameInteractive} />
+                  {!isThisFrameInteractive && !isMobile && (
+                    <div
+                      className="db-frame-hit-shield"
+                      data-frame-shield={frame.id}
+                      onDoubleClick={event => {
+                        event.stopPropagation();
+                        setSelectedFrameId(frame.id);
+                        setInteractiveFrameId(frame.id);
+                        announce(
+                          `已开启「${frame.code}」帧内交互模式，可直接点击画面内部按钮（按 Esc 返回画布平移）`,
+                        );
+                      }}
+                      title="拖拽或滚轮可自由平移缩放画布；双击进入画面内部点击交互"
+                    />
+                  )}
+                  {!embedMode && canWrite && !isMobile && (
+                    <span
+                      className="db-frame-resizer"
+                      data-frame-resize={frame.id}
+                      data-testid={`frame-resizer-${frame.code}`}
+                      title="拖拽自由无级调整画框宽高"
+                      aria-hidden="true"
+                    >
+                      <svg width="10" height="10" viewBox="0 0 10 10" fill="none">
+                        <path d="M9 2L2 9M9 6L6 9" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+                      </svg>
+                    </span>
+                  )}
+                </div>
+
+                {/* Frame-Level Voting, 1-Line Review Comment & Winner -> Formal Requirement Bar */}
+                {!embedMode && (
+                  <footer
+                    className="db-frame-decision"
+                    style={{ fontSize: `${Math.min(18, handleFontPx)}px` }}
+                    aria-label={`画框 ${frame.code} 选型拍板栏`}
+                  >
+                    <div className="dw-row gap-1">
+                      <button
+                        type="button"
+                        className="db-frame-mini-btn"
+                        data-testid={`frame-vote-btn-${frame.code}`}
+                        data-active={votedByMe ? 'true' : undefined}
+                        onClick={() => void executeFrameDecision(frame, { action: 'vote' })}
+                        title="为该方案投赞同票"
+                      >
+                        赞同{voteCount > 0 ? ` ${voteCount}` : ''}
+                      </button>
+                      <button
+                        type="button"
+                        className="db-frame-mini-btn"
+                        data-testid={`frame-comment-btn-${frame.code}`}
+                        onClick={() => {
+                          setReviewingFrameId(frame.id);
+                          setCommentDraft('');
+                        }}
+                        title="查看或填写一句话评审简评"
+                      >
+                        评{commentCount > 0 ? ` ${commentCount}` : ''}
+                      </button>
+                      {canWrite && (
+                        <button
+                          type="button"
+                          data-testid={`frame-edit-btn-${frame.code}`}
+                          className="db-frame-mini-btn"
+                          onClick={() => setEditingFrame({ ...frame })}
+                          title="单帧改名、复制变体或调整尺寸"
+                        >
+                          编辑
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="dw-row gap-1">
+                      {canWrite ? (
+                        <button
+                          type="button"
+                          className={`db-frame-mini-btn ${isWinner ? 'db-frame-mini-btn--winner' : ''}`}
+                          data-testid={`frame-winner-btn-${frame.code}`}
+                          onClick={() =>
+                            void executeFrameDecision(frame, {
+                              action: 'select-winner',
+                              winner: !isWinner,
+                            })
+                          }
+                        >
+                          {isWinner ? '已拍板' : '拍板'}
+                        </button>
+                      ) : (
+                        isWinner && <span className="db-winner-pill">已拍板</span>
+                      )}
+
+                      {isWinner && (
+                        activeBoard.promotedDesignKey && onOpenBrief ? (
+                          <button
+                            type="button"
+                            className="db-frame-mini-btn db-frame-mini-btn--winner"
+                            data-testid={`frame-open-brief-btn-${frame.code}`}
+                            onClick={() => onOpenBrief(activeBoard.promotedDesignKey!)}
+                          >
+                            看需求
+                          </button>
+                        ) : canWrite && allowPromoteToDesign ? (
+                          <button
+                            type="button"
+                            className="db-frame-mini-btn db-frame-mini-btn--winner"
+                            data-testid={`frame-promote-btn-${frame.code}`}
+                            onClick={() =>
+                              void executeFrameDecision(frame, {
+                                action: 'promote-requirement',
+                              })
+                            }
+                            title="以该胜出画框一键生成 CDS 正式待出稿需求并建立轻引用（需设计稿写入权限）"
+                          >
+                            转需求
+                          </button>
+                        ) : null
+                      )}
+                    </div>
+                  </footer>
+                )}
+              </article>
+            );
+          })}
+        </div>
+
+        <span className="sr-only" data-testid="board-status-readout" role="status">
+          {statusMessage}
+        </span>
+
+        {!isMobile && (
+          /* Bottom Floating Row: FigJam Tool & Zoom Capsule + Collapsible Radar Minimap */
+          <div className="db-float-bottom-row">
+            <footer className="db-float-bar db-float-bar--bc" aria-label="画布工具与缩放">
+              <button
+                type="button"
+                className="db-dock-btn"
+                aria-pressed={toolMode === 'select'}
+                onClick={() => {
+                  setToolMode('select');
+                  setConnectSourceId(null);
+                }}
+              >
+                <MousePointer size={13} />
+                交互与摆位
+              </button>
+              <button
+                type="button"
+                className="db-dock-btn"
+                aria-pressed={toolMode === 'hand'}
+                onClick={() => {
+                  setInteractiveFrameId(null);
+                  setToolMode('hand');
+                  setConnectSourceId(null);
+                }}
+              >
+                <Hand size={13} />
+                抓手 (Space)
+              </button>
+              {!embedMode && canWrite && (
+                <>
+                  <button
+                    type="button"
+                    className="db-dock-btn"
+                    data-testid="board-add-note-btn"
+                    onClick={openOrCreateNoteForSelected}
+                    title="为当前画框添加或编辑「定义/做法/代价」说明便签"
+                  >
+                    <StickyNote size={13} />
+                    便签
+                  </button>
+                  <button
+                    type="button"
+                    className="db-dock-btn"
+                    data-testid="tool-connect-btn"
+                    aria-pressed={toolMode === 'connect'}
+                    onClick={() => {
+                      const next = toolMode === 'connect' ? 'select' : 'connect';
+                      setToolMode(next);
+                      setConnectSourceId(null);
+                      if (next === 'connect') {
+                        announce('连线模式已开启：依次点击两张画框即可创建或取消流程箭头连线');
+                      }
+                    }}
+                  >
+                    <GitBranch size={13} />
+                    连线
+                  </button>
+                </>
+              )}
+
+              <span className="db-float-divider" aria-hidden="true" />
+
+              <button
+                type="button"
+                className="db-dock-btn"
+                aria-label="缩小"
+                onClick={() => zoomAroundCenter(cameraRef.current.zoom * 0.84)}
+              >
+                <Minus size={13} />
+              </button>
+              <span ref={zoomReadoutRef} className="db-zoom-readout">
+                {Math.round(liveCam.zoom * 100)}%
+              </span>
+              <button
+                type="button"
+                className="db-dock-btn"
+                aria-label="放大"
+                onClick={() => zoomAroundCenter(cameraRef.current.zoom * 1.19)}
+              >
+                <Plus size={13} />
+              </button>
+
+              {(activeBoard.notes?.length ?? 0) > 0 && (
+                <button
+                  type="button"
+                  className="db-dock-btn"
+                  data-testid="board-toggle-notes-btn"
+                  aria-pressed={notesVisible}
+                  onClick={() => {
+                    const next = !notesVisible;
+                    notesVisibleRef.current = next;
+                    setNotesVisible(next);
+                    window.requestAnimationFrame(() => fitAllFrames());
+                  }}
+                  title="显示或收起画布上的方案说明便签"
+                >
+                  说明
+                </button>
+              )}
+
+              <button
+                type="button"
+                className="db-dock-btn"
+                data-testid="board-fit-reading-btn"
+                onClick={() => fitReadingView()}
+                title="切换到类 Claude 舒适阅读视角"
+              >
+                阅读视角
+              </button>
+              <button
+                type="button"
+                className="db-dock-btn"
+                data-testid="board-fit-all-btn"
+                onClick={() => fitAllFrames()}
+                title="完整鸟瞰全部画框 (Shift+1)"
+              >
+                适应全部
+              </button>
+              <button
+                type="button"
+                className="db-dock-btn"
+                aria-pressed={Math.round(zoom * 100) === 100}
+                onClick={() => zoomAroundCenter(1)}
+              >
+                100%
+              </button>
+
+              <span className="db-float-divider" aria-hidden="true" />
+
+              <span className="db-frame-count" data-testid="board-frame-count">
+                {activeBoard.frames.length} 张 HTML
+              </span>
+            </footer>
+
+            {/* Collapsible Radar Minimap */}
+            <div className="db-minimap-dock">
+              {minimapOpen && (
+                <div
+                  className="db-minimap-panel"
+                  data-testid="board-minimap-panel"
+                  title="点击小地图任意区域快速平移镜头"
+                  onClick={event => {
+                    const stageEl = stageRef.current;
+                    if (!stageEl) return;
+                    const box = event.currentTarget.getBoundingClientRect();
+                    const rx = (event.clientX - box.left) / box.width;
+                    const ry = (event.clientY - box.top) / box.height;
+                    const spanW = Math.max(400, worldBounds.maxX - worldBounds.minX + 160);
+                    const spanH = Math.max(400, worldBounds.maxY - worldBounds.minY + 160);
+                    const wx = worldBounds.minX - 80 + rx * spanW;
+                    const wy = worldBounds.minY - 80 + ry * spanH;
+                    const sRect = stageEl.getBoundingClientRect();
+                    userMovedCameraRef.current = true;
+                    animateCameraTo(
+                      Math.round(sRect.width / 2 - wx * cameraRef.current.zoom),
+                      Math.round(sRect.height / 2 - wy * cameraRef.current.zoom),
+                      cameraRef.current.zoom,
+                    );
+                  }}
+                >
+                  {(() => {
+                    const pad = 80;
+                    const spanW = Math.max(400, worldBounds.maxX - worldBounds.minX + pad * 2);
+                    const spanH = Math.max(400, worldBounds.maxY - worldBounds.minY + pad * 2);
+                    const scale = Math.min(146 / spanW, 86 / spanH);
+                    const ox = (158 - spanW * scale) / 2 - (worldBounds.minX - pad) * scale;
+                    const oy = (98 - spanH * scale) / 2 - (worldBounds.minY - pad) * scale;
+                    return (
+                      <svg width="158" height="98" viewBox="0 0 158 98" aria-hidden="true">
+                        {(notesVisible ? activeBoard.notes ?? [] : []).map(n => (
+                          <rect
+                            key={`mm-n-${n.id}`}
+                            x={n.x * scale + ox}
+                            y={n.y * scale + oy}
+                            width={Math.max(6, n.width * scale)}
+                            height={Math.max(4, n.height * scale)}
+                            rx="2"
+                            fill="rgba(120, 113, 108, 0.28)"
+                          />
+                        ))}
+                        {activeBoard.frames.map(f => {
+                          const isWin = activeBoard.winnerFrameId === f.id;
+                          const isSel = selectedFrame?.id === f.id;
+                          return (
+                            <rect
+                              key={`mm-f-${f.id}`}
+                              x={f.x * scale + ox}
+                              y={f.y * scale + oy}
+                              width={Math.max(8, f.width * scale)}
+                              height={Math.max(10, f.height * scale)}
+                              rx="2.5"
+                              fill={
+                                isWin || isSel
+                                  ? 'rgba(120, 113, 108, 0.55)'
+                                  : 'rgba(120, 113, 108, 0.28)'
+                              }
+                              stroke={isWin || isSel ? 'var(--db-ink)' : 'none'}
+                              strokeWidth="1.2"
+                            />
+                          );
+                        })}
+                      </svg>
+                    );
+                  })()}
+                </div>
+              )}
+              <div className="db-float-bar" style={{ position: 'static', padding: '0.25rem 0.375rem' }}>
+                <button
+                  type="button"
+                  className="db-dock-btn"
+                  data-testid="board-minimap-toggle"
+                  aria-pressed={minimapOpen}
+                  onClick={() => setMinimapOpen(v => !v)}
+                >
+                  <MapIcon size={13} />
+                  小地图
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Dialog 1: 4-Tier International Real Export & MCP / CLI Handoff */}
+      {panel === 'export' && (
+        <Dialog open onOpenChange={open => !open && onOpenPanel('')}>
+          <DialogContent
+            className="ep-dialog dw-board-dialog"
+            data-testid="board-export-dialog"
+          >
+            <DialogTitle>标准导出与智能体交接（兼容 Claude Design / FigJam / JSON Canvas 1.0 / MCP）</DialogTitle>
+            <DialogDescription>
+              零私有二进制格式锁定：全部支持真实文件下载（.dc.html / 标准源码 .zip / board.canvas / 2x PNG / 多页 PDF）与标准 MCP Server 直连。
+            </DialogDescription>
+
+            <div className="dw-row justify-between flex-wrap gap-2 py-2">
+              <div className="dw-segments" aria-label="导出范围">
+                <button
+                  type="button"
+                  data-testid="export-scope-all"
+                  aria-pressed={exportScope === 'all'}
+                  onClick={() => setExportScope('all')}
+                >
+                  整张画板 ({activeBoard.frames.length} 张 HTML)
+                </button>
+                <button
+                  type="button"
+                  data-testid="export-scope-frame"
+                  aria-pressed={exportScope === 'frame'}
+                  onClick={() => setExportScope('frame')}
+                >
+                  当前选中画框 ({selectedFrame?.code ?? '1a'})
+                </button>
+              </div>
+              <code>快捷键 Ctrl+Shift+E</code>
+            </div>
+
+            <div className="db-export-grid">
+              <div className="db-export-card">
+                <div className="space-y-1">
+                  <div className="dw-row justify-between">
+                    <strong>1. 便携单文件画板 (.dc.html)</strong>
+                    <span className="db-topbar-tag">对标 Claude Design</span>
+                  </div>
+                  <small className="block">
+                    封装全部 HTML 画框源码、便签连线与离线 2D 查看器，双击浏览器即开，亦可拖回 CDS 无损还原。
+                  </small>
+                </div>
+                <div className="dw-row justify-between">
+                  <code data-testid="export-dc-filename">
+                    {exportScope === 'all'
+                      ? `${activeBoard.id}.dc.html`
+                      : `${activeBoard.id}-${selectedFrame?.code ?? '1a'}.html`}
+                  </code>
+                  <button
+                    type="button"
+                    data-testid="download-dc-html-btn"
+                    className="ep-button ep-button--primary"
+                    onClick={() => {
+                      const fname =
+                        exportScope === 'all'
+                          ? `${activeBoard.id}.dc.html`
+                          : `${activeBoard.id}-${selectedFrame?.code ?? '1a'}.html`;
+                      const body = toPortableDcHtml(
+                        activeBoard,
+                        exportScope === 'frame' && selectedFrame
+                          ? { singleFrameSelector: selectedFrame.id }
+                          : undefined,
+                      );
+                      triggerDownload(fname, body, 'text/html;charset=utf-8');
+                      setStatusMessage(`已按便携标准导出 ${fname}`);
+                    }}
+                  >
+                    下载 .dc.html
+                  </button>
+                </div>
+              </div>
+
+              <div className="db-export-card">
+                <div className="space-y-1">
+                  <div className="dw-row justify-between">
+                    <strong>2. 标准多文件源码包 (.zip + Canvas)</strong>
+                    <span className="db-topbar-tag">JSON Canvas 1.0</span>
+                  </div>
+                  <small className="block">
+                    一键打包 frames/*.html、board.canvas、W3C DTCG tokens.json 与 README.md，支持拖入 .zip 双向还原。
+                  </small>
+                </div>
+                <div className="dw-row justify-between gap-1.5 flex-wrap">
+                  <code>{activeBoard.id}.zip</code>
+                  <div className="dw-row gap-1.5 flex-wrap">
+                    <button
+                      type="button"
+                      data-testid="download-board-zip-btn"
+                      className="ep-button ep-button--primary"
+                      onClick={() => {
+                        const fname =
+                          exportScope === 'frame' && selectedFrame
+                            ? `${activeBoard.id}-${selectedFrame.code}.zip`
+                            : `${activeBoard.id}.zip`;
+                        const zipBytes = buildBoardZipBytes(scopedExportBoard);
+                        triggerBinaryDownload(fname, zipBytes, 'application/zip');
+                        setStatusMessage(`已导出标准多文件源码包 ${fname}`);
+                      }}
+                    >
+                      下载 .zip
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="download-json-canvas-btn"
+                      className="ep-button"
+                      onClick={() => {
+                        const fname =
+                          exportScope === 'frame' && selectedFrame
+                            ? `${activeBoard.id}-${selectedFrame.code}.canvas`
+                            : `${activeBoard.id}.canvas`;
+                        triggerDownload(
+                          fname,
+                          jsonCanvasString,
+                          'application/json;charset=utf-8',
+                        );
+                        setStatusMessage(`已导出 JSON Canvas 1.0 拓扑文件 ${fname}`);
+                      }}
+                    >
+                      board.canvas
+                    </button>
+                    {!isOfflineSandboxHost() && (
+                      <button
+                        type="button"
+                        data-testid="download-w3c-tokens-btn"
+                        className="ep-button"
+                        onClick={() => {
+                          const fname =
+                            exportScope === 'frame' && selectedFrame
+                              ? `${activeBoard.id}-${selectedFrame.code}.tokens.json`
+                              : `${activeBoard.id}.tokens.json`;
+                          triggerDownload(
+                            fname,
+                            JSON.stringify(buildW3cDesignTokensJson(scopedExportBoard), null, 2),
+                            'application/json;charset=utf-8',
+                          );
+                          setStatusMessage(`已导出 W3C DTCG 设计令牌 ${fname}`);
+                        }}
+                      >
+                        tokens.json
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <div className="db-export-card">
+                <div className="space-y-1">
+                  <div className="dw-row justify-between">
+                    <strong>3. 高清评审快照与多页 PDF 讲义</strong>
+                    <small>对标 FigJam 真导出</small>
+                  </div>
+                  <small className="block">
+                    真实下载 2x 高清 PNG（点阵/纯色底）或一帧一页 A4 横向 PDF 评审讲义；保留语义化 DOM 兼容 html.to.design。
+                  </small>
+                </div>
+                <div className="dw-row justify-between gap-2">
+                  <select
+                    aria-label="快照格式"
+                    value={pngMode}
+                    onChange={event => setPngMode(event.target.value)}
+                  >
+                    <option value="2x-dots">2x PNG · 带点阵网格</option>
+                    <option value="2x-solid">2x PNG · 纯色底</option>
+                    <option value="pdf">多页 PDF 评审讲义</option>
+                  </select>
+                  <button
+                    type="button"
+                    data-testid="download-board-snapshot-btn"
+                    className="ep-button"
+                    disabled={exportingSnapshot}
+                    onClick={() => void handleRealSnapshotDownload()}
+                  >
+                    {exportingSnapshot ? '正在生成...' : '下载快照'}
+                  </button>
+                </div>
+              </div>
+
+              <div className="db-export-card">
+                <div className="space-y-1">
+                  <div className="dw-row justify-between">
+                    <strong>4. 标准 MCP Server 与 CLI 交接</strong>
+                    <small>Claude / Cursor / Codex</small>
+                  </div>
+                  <small className="block">
+                    支持标准 MCP Streamable HTTP 零脚本直连读写画板，或通过 cdscli 按帧拉取胜出方案源码。
+                  </small>
+                </div>
+                <div className="space-y-1.5">
+                  <code className="block truncate" data-testid="export-cli-cmd">
+                    cdscli design board pull {activeBoard.id} --frame {selectedFrame?.code ?? '1b'}
+                  </code>
+                  <div className="dw-row justify-end gap-1.5">
+                    <button
+                      type="button"
+                      data-testid="copy-mcp-config-btn"
+                      className="ep-button"
+                      onClick={() => {
+                        void copyToClipboard(mcpServerJsonConfig);
+                        setStatusMessage('已复制标准 MCP Server 配置 JSON（可直接粘贴至 Claude / Cursor）');
+                      }}
+                    >
+                      复制 MCP 配置
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="copy-agent-cli-btn"
+                      className="ep-button"
+                      onClick={() => {
+                        const cmd = `cdscli design board pull ${activeBoard.id} --frame ${selectedFrame?.code ?? '1b'}`;
+                        void copyToClipboard(cmd);
+                        setStatusMessage(`已复制交接指令：${cmd}`);
+                      }}
+                    >
+                      复制指令
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <footer className="dw-row justify-between pt-2">
+              <span data-testid="export-modal-receipt">{statusMessage}</span>
+              <button type="button" className="ep-button" onClick={() => onOpenPanel('')}>
+                完成
+              </button>
+            </footer>
+          </DialogContent>
+        </Dialog>
+      )}
+
+      {/* Dialog 2: Frame Deep-Link & Expiring Signed Public Read-Only Share / Feishu Embed */}
+      {panel === 'share' && (
+        <Dialog open onOpenChange={open => !open && onOpenPanel('')}>
+          <DialogContent
+            className="ep-dialog dw-board-dialog"
+            data-testid="board-share-dialog"
+          >
+            <DialogTitle>帧级深链、免登录只读签名分享与飞书外部嵌入</DialogTitle>
+            <DialogDescription>
+              除成员直达深链外，支持签发带有效期、可随时吊销的免登录只读分享链接（/b/token），可直接嵌入飞书或外部文档。
+            </DialogDescription>
+            <div className="space-y-3 py-2">
+              <label className="block space-y-1">
+                <span className="font-semibold">1. 团队成员画框直达深链（需登录 CDS · 快捷键 Ctrl+L）：</span>
+                <input
+                  type="text"
+                  readOnly
+                  className="w-full"
+                  value={`${shareOrigin}/design?project=${projectId}&board=${activeBoard.id}&frame=${selectedFrame?.code ?? '1a'}`}
+                />
+              </label>
+
+              {canWrite && (
+                <div className="db-export-card space-y-2">
+                  <div className="dw-row justify-between flex-wrap gap-2">
+                    <strong>2. 免登录只读签名分享与外部 iframe 嵌入（无需登录 · 可随时吊销）</strong>
+                    <span className="db-topbar-tag">Signed Token</span>
+                  </div>
+                  <div className="dw-row gap-2 flex-wrap">
+                    <select
+                      aria-label="分享有效期"
+                      value={shareHours}
+                      onChange={e => setShareHours(Number(e.target.value))}
+                    >
+                      <option value={24}>有效期 24 小时</option>
+                      <option value={168}>有效期 7 天</option>
+                      <option value={720}>有效期 30 天</option>
+                    </select>
+                    <input
+                      type="text"
+                      aria-label="分享用途备注"
+                      className="flex-1 min-w-[11.25rem]"
+                      placeholder="分享备注（如：飞书产品周会评审）"
+                      value={shareLabel}
+                      onChange={e => setShareLabel(e.target.value)}
+                    />
+                    <button
+                      type="button"
+                      data-testid="create-public-share-btn"
+                      className="ep-button ep-button--primary"
+                      disabled={creatingShare}
+                      onClick={() => void handleCreatePublicShare()}
+                    >
+                      {creatingShare ? '签发中...' : '生成免登录分享链接'}
+                    </button>
+                  </div>
+
+                  {latestShareUrl && (
+                    <div className="space-y-1.5 pt-1">
+                      <label className="block space-y-1">
+                        <span>免登录只读访问地址（已自动复制）：</span>
+                        <input
+                          type="text"
+                          readOnly
+                          data-testid="public-share-url-input"
+                          className="w-full"
+                          value={latestShareUrl}
+                        />
+                      </label>
+                      <label className="block space-y-1">
+                        <span>飞书 / Notion / 外部文档免登录 iframe 嵌入代码：</span>
+                        <input
+                          type="text"
+                          readOnly
+                          data-testid="public-share-iframe-input"
+                          className="w-full"
+                          value={`<iframe src="${latestShareUrl}" width="100%" height="640" loading="lazy" allowfullscreen></iframe>`}
+                        />
+                      </label>
+                    </div>
+                  )}
+
+                  {activeShares.length > 0 && (
+                    <div className="space-y-1.5 pt-1">
+                      <small className="font-semibold">生效中的免登录分享令牌（{activeShares.length}）：</small>
+                      {activeShares.map(s => (
+                        <div key={s.id} className="db-share-item" data-testid={`active-share-${s.id}`}>
+                          <div>
+                            <strong>{s.id}</strong>
+                            {s.label ? ` · ${s.label}` : ''}
+                            <small className="block">
+                              前缀 {s.tokenPrefix}... · 有效期至 {s.expiresAt.slice(0, 16).replace('T', ' ')}
+                            </small>
+                          </div>
+                          <button
+                            type="button"
+                            className="ep-button"
+                            data-testid={`revoke-share-btn-${s.id}`}
+                            onClick={() => void handleRevokePublicShare(s.id)}
+                          >
+                            吊销链接
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+            <footer className="dw-row justify-between gap-2">
+              <span>{statusMessage}</span>
+              <div className="dw-row gap-2">
+                <button
+                  type="button"
+                  className="ep-button"
+                  onClick={() => onOpenPanel('')}
+                >
+                  关闭
+                </button>
+                <button
+                  type="button"
+                  className="ep-button ep-button--primary"
+                  onClick={() => {
+                    const link =
+                      latestShareUrl ||
+                      `${shareOrigin}/design?project=${projectId}&board=${activeBoard.id}&frame=${selectedFrame?.code ?? '1a'}`;
+                    void copyToClipboard(link);
+                    announce(`已复制链接：${link}`);
+                    onOpenPanel('');
+                  }}
+                >
+                  复制链接并关闭
+                </button>
+              </div>
+            </footer>
+          </DialogContent>
+        </Dialog>
+      )}
+
+      {/* Dialog 3: Open Spec Live JSON Canvas 1.0 + Sandbox + Shortcuts Inspector */}
+      {panel === 'spec' && (
+        <Dialog open onOpenChange={open => !open && onOpenPanel('')}>
+          <DialogContent
+            className="ep-dialog dw-board-dialog"
+            data-testid="board-spec-dialog"
+          >
+            <DialogTitle>开放规范实时检查器（JSON Canvas 1.0 · Iframe 沙箱 · 触控板与快捷键）</DialogTitle>
+            <DialogDescription>
+              画布上的画框、方案说明便签与流程箭头连线均实时映射为开源标准 board.canvas 节点与边结构。
+            </DialogDescription>
+            <div className="db-export-grid py-2">
+              <div className="space-y-1.5">
+                <strong>实时 board.canvas (JSON Canvas Spec 1.0)</strong>
+                <pre className="db-code-pre" data-testid="live-json-canvas-manifest">
+                  {jsonCanvasString}
+                </pre>
+              </div>
+              <div className="space-y-2.5">
+                <div className="db-export-card">
+                  <strong>对齐 Figma / FigJam 桌面触控板与快捷键</strong>
+                  <div className="space-y-1">
+                    <div className="dw-row justify-between">
+                      <span>Mac 触控板双指滑动 / 捏合</span>
+                      <code>双指平移 · 捏合缩放</code>
+                    </div>
+                    <div className="dw-row justify-between">
+                      <span>空白处拖拽框选多张画框</span>
+                      <code>框选批量移动</code>
+                    </div>
+                    <div className="dw-row justify-between">
+                      <span>临时抓手平移画布</span>
+                      <code>Space + 拖拽</code>
+                    </div>
+                    <div className="dw-row justify-between">
+                      <span>适应全部 / 聚焦单帧</span>
+                      <code>Shift+1 / Shift+2</code>
+                    </div>
+                    <div className="dw-row justify-between">
+                      <span>复制深链 / 打开标准导出</span>
+                      <code>Ctrl+L / Ctrl+Shift+E</code>
+                    </div>
+                    <div className="dw-row justify-between">
+                      <span>全屏逐帧演示模式</span>
+                      <code>Alt + P</code>
+                    </div>
+                  </div>
+                </div>
+                <div className="db-export-card">
+                  <strong>运行时样式与脚本硬隔离规范 (R-12)</strong>
+                  <small>
+                    每张 HTML 画框运行于独立 <code>sandbox=&quot;allow-scripts&quot;</code> 沙箱内，保留被测业务界面真实深浅外观且与宿主根令牌互不污染。
+                  </small>
+                </div>
+              </div>
+            </div>
+            <footer className="dw-row justify-end">
+              <button
+                type="button"
+                className="ep-button"
+                data-testid="close-spec-dialog-btn"
+                onClick={() => onOpenPanel('')}
+              >
+                关闭
+              </button>
+            </footer>
+          </DialogContent>
+        </Dialog>
+      )}
+
+      {/* Dialog 4: Structured Claude-Design-Style Sticky Note Editor */}
+      {editingNote && (
+        <Dialog
+          open
+          onOpenChange={open => {
+            if (!open) {
+              setEditingNote(null);
+              if (panel === 'note') onOpenPanel('');
+            }
+          }}
+        >
+          <DialogContent className="ep-dialog dw-board-dialog" data-testid="board-note-dialog">
+            <DialogTitle>编辑方案说明便签（JSON Canvas 1.0 标准文本节点）</DialogTitle>
+            <DialogDescription>
+              采用「定义 / 做法 / 代价」三段式结构化说明，帮助评审人在 3 秒内看懂每个方向的取舍。
+            </DialogDescription>
+            <div className="space-y-2.5 py-2">
+              <div className="dw-row gap-2">
+                <label className="block flex-1 space-y-1">
+                  <span className="font-semibold">便签标题</span>
+                  <input
+                    type="text"
+                    className="w-full"
+                    data-testid="note-title-input"
+                    value={editingNote.title}
+                    onChange={e => setEditingNote({ ...editingNote, title: e.target.value })}
+                  />
+                </label>
+              </div>
+              <label className="block space-y-1">
+                <span className="font-semibold">定义（这块屏幕本质是什么）</span>
+                <input
+                  type="text"
+                  className="w-full"
+                  data-testid="note-definition-input"
+                  value={editingNote.definition ?? ''}
+                  onChange={e => setEditingNote({ ...editingNote, definition: e.target.value })}
+                />
+              </label>
+              <label className="block space-y-1">
+                <span className="font-semibold">做法（核心信息层级怎么排的）</span>
+                <input
+                  type="text"
+                  className="w-full"
+                  data-testid="note-approach-input"
+                  value={editingNote.approach ?? ''}
+                  onChange={e => setEditingNote({ ...editingNote, approach: e.target.value })}
+                />
+              </label>
+              <label className="block space-y-1">
+                <span className="font-semibold">代价（已知边界与牺牲了什么）</span>
+                <input
+                  type="text"
+                  className="w-full"
+                  data-testid="note-tradeoff-input"
+                  value={editingNote.tradeoff ?? ''}
+                  onChange={e => setEditingNote({ ...editingNote, tradeoff: e.target.value })}
+                />
+              </label>
+            </div>
+            <footer className="dw-row justify-between pt-2">
+              <button
+                type="button"
+                className="ep-button"
+                onClick={() => removeNote(editingNote.id)}
+              >
+                <Trash2 size={14} />
+                删除便签
+              </button>
+              <div className="dw-row gap-2">
+                <button
+                  type="button"
+                  className="ep-button"
+                  onClick={() => {
+                    setEditingNote(null);
+                    if (panel === 'note') onOpenPanel('');
+                  }}
+                >
+                  取消
+                </button>
+                <button
+                  type="button"
+                  data-testid="save-note-btn"
+                  className="ep-button ep-button--primary"
+                  onClick={saveEditingNote}
+                >
+                  <Check size={14} />
+                  保存便签
+                </button>
+              </div>
+            </footer>
+          </DialogContent>
+        </Dialog>
+      )}
+
+      {/* Dialog 5: Single-Frame Rename / Resize / Duplicate / Delete */}
+      {editingFrame && (
+        <Dialog
+          open
+          onOpenChange={open => {
+            if (!open) {
+              setEditingFrame(null);
+              if (panel === 'frame-edit') onOpenPanel('');
+            }
+          }}
+        >
+          <DialogContent
+            className="ep-dialog dw-board-dialog"
+            data-testid="board-frame-edit-dialog"
+          >
+            <DialogTitle>编辑画框属性（支持单帧改名、精确宽高、复制变体与删除）</DialogTitle>
+            <DialogDescription>
+              也可以直接在画布上按住画框右下角拉伸手柄无级调整视口宽高。
+            </DialogDescription>
+            <div className="space-y-3 py-2">
+              <div className="dw-row gap-2">
+                <label className="block w-28 space-y-1">
+                  <span className="font-semibold">画框代号</span>
+                  <input
+                    type="text"
+                    className="w-full"
+                    data-testid="edit-frame-code-input"
+                    value={editingFrame.code}
+                    onChange={e => setEditingFrame({ ...editingFrame, code: e.target.value })}
+                  />
+                </label>
+                <label className="block flex-1 space-y-1">
+                  <span className="font-semibold">画框标题</span>
+                  <input
+                    type="text"
+                    className="w-full"
+                    data-testid="edit-frame-title-input"
+                    value={editingFrame.title}
+                    onChange={e => setEditingFrame({ ...editingFrame, title: e.target.value })}
+                  />
+                </label>
+              </div>
+              <div className="dw-row gap-2">
+                <label className="block flex-1 space-y-1">
+                  <span className="font-semibold">视口宽度 (px)</span>
+                  <input
+                    type="number"
+                    min={240}
+                    max={1600}
+                    className="w-full"
+                    value={editingFrame.width}
+                    onChange={e =>
+                      setEditingFrame({ ...editingFrame, width: Number(e.target.value) || 375 })
+                    }
+                  />
+                </label>
+                <label className="block flex-1 space-y-1">
+                  <span className="font-semibold">视口高度 (px)</span>
+                  <input
+                    type="number"
+                    min={240}
+                    max={1600}
+                    className="w-full"
+                    value={editingFrame.height}
+                    onChange={e =>
+                      setEditingFrame({ ...editingFrame, height: Number(e.target.value) || 660 })
+                    }
+                  />
+                </label>
+              </div>
+            </div>
+            <footer className="dw-row justify-between pt-2 flex-wrap gap-2">
+              <div className="dw-row gap-2">
+                <button
+                  type="button"
+                  className="ep-button"
+                  data-testid="duplicate-frame-btn"
+                  onClick={() => duplicateFrame(editingFrame)}
+                >
+                  <Copy size={14} />
+                  复制为衍生变体
+                </button>
+                {activeBoard.frames.length > 1 && (
+                  <button
+                    type="button"
+                    className="ep-button"
+                    data-testid="delete-frame-btn"
+                    onClick={() => deleteSingleFrame(editingFrame.id)}
+                  >
+                    <Trash2 size={14} />
+                    删除此帧
+                  </button>
+                )}
+              </div>
+              <div className="dw-row gap-2">
+                <button
+                  type="button"
+                  className="ep-button"
+                  onClick={() => {
+                    setEditingFrame(null);
+                    if (panel === 'frame-edit') onOpenPanel('');
+                  }}
+                >
+                  取消
+                </button>
+                <button
+                  type="button"
+                  data-testid="save-frame-edit-btn"
+                  className="ep-button ep-button--primary"
+                  onClick={saveEditingFrame}
+                >
+                  <Edit3 size={14} />
+                  保存修改
+                </button>
+              </div>
+            </footer>
+          </DialogContent>
+        </Dialog>
+      )}
+
+      {/* Dialog 6: Frame-Level Review Comments, Upvotes & Winner -> Formal Requirement */}
+      {reviewingFrame && (
+        <Dialog
+          open
+          onOpenChange={open => {
+            if (!open) {
+              setReviewingFrameId(null);
+              if (panel === 'review') onOpenPanel('');
+            }
+          }}
+        >
+          <DialogContent
+            className="ep-dialog dw-board-dialog"
+            data-testid="board-frame-review-dialog"
+          >
+            <DialogTitle>
+              画框选型简评与拍板 · {reviewingFrame.code} {reviewingFrame.title}
+            </DialogTitle>
+            <DialogDescription>
+              围绕具体画框收集赞同票与一句话选型意见；拍板后可一键转入 CDS 正式待出稿需求。
+            </DialogDescription>
+            <div className="space-y-3 py-2">
+              <div className="dw-row justify-between flex-wrap gap-2">
+                <div className="dw-row gap-2">
+                  <button
+                    type="button"
+                    className="ep-button"
+                    onClick={() => void executeFrameDecision(reviewingFrame, { action: 'vote' })}
+                  >
+                    <ThumbsUp size={14} />
+                    赞同此方案 ({reviewingFrame.votes?.length ?? 0})
+                  </button>
+                  {canWrite && (
+                    <button
+                      type="button"
+                      className="ep-button"
+                      onClick={() =>
+                        void executeFrameDecision(reviewingFrame, {
+                          action: 'select-winner',
+                          winner: activeBoard.winnerFrameId !== reviewingFrame.id,
+                        })
+                      }
+                    >
+                      <Award size={14} />
+                      {activeBoard.winnerFrameId === reviewingFrame.id
+                        ? '已设为拍板胜出方案'
+                        : '设为拍板胜出方案'}
+                    </button>
+                  )}
+                </div>
+                {canWrite && (
+                  <button
+                    type="button"
+                    data-testid="dialog-promote-requirement-btn"
+                    className="ep-button ep-button--primary"
+                    onClick={() => {
+                      void executeFrameDecision(reviewingFrame, { action: 'promote-requirement' });
+                      setReviewingFrameId(null);
+                      if (panel === 'review') onOpenPanel('');
+                    }}
+                  >
+                    以此方案发起正式稿需求
+                  </button>
+                )}
+              </div>
+
+              <div className="space-y-1.5">
+                <strong>评审一句话意见 ({reviewingFrame.comments?.length ?? 0})</strong>
+                {(reviewingFrame.comments?.length ?? 0) === 0 ? (
+                  <p className="dw-muted">还没有简评，写下一句你的选型判断吧。</p>
+                ) : (
+                  <div className="space-y-1.5">
+                    {(reviewingFrame.comments ?? []).map(c => (
+                      <div key={c.id} className="db-share-item">
+                        <div className="db-comment-body">
+                          <strong>{c.label}</strong>：{c.body}
+                        </div>
+                        <small>{c.createdAt.slice(5, 16).replace('T', ' ')}</small>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="dw-row gap-2">
+                <input
+                  type="text"
+                  aria-label="填写一句话简评"
+                  data-testid="frame-comment-input"
+                  className="flex-1"
+                  placeholder="例如：首屏待办队列主次最分明，建议按 1b 收敛正式稿"
+                  value={commentDraft}
+                  onChange={e => setCommentDraft(e.target.value)}
+                />
+                <button
+                  type="button"
+                  data-testid="submit-frame-comment-btn"
+                  className="ep-button ep-button--primary"
+                  disabled={!commentDraft.trim()}
+                  onClick={() => {
+                    void executeFrameDecision(reviewingFrame, {
+                      action: 'comment',
+                      comment: commentDraft.trim(),
+                    });
+                    setCommentDraft('');
+                  }}
+                >
+                  <MessageSquare size={14} />
+                  提交简评
+                </button>
+              </div>
+            </div>
+          </DialogContent>
+        </Dialog>
+      )}
+    </section>
+  );
+
+  return boardSectionNode;
+}
+
+export function DesignBoardCreateDialog({
+  projectId,
+  existingIds = [],
+  systems,
+  actorLabel = '林岚',
+  actorId = 'u-lin',
+  onClose,
+  onCreated,
+}: {
+  projectId: string;
+  existingIds?: string[];
+  systems: DesignSystem[];
+  actorLabel?: string;
+  actorId?: string;
+  onClose: () => void;
+  onCreated: (board: DesignBoardEntry) => void | Promise<void>;
+}) {
+  const [title, setTitle] = useState('MAP 知识库 · 沉浸阅读与目录树双方案画板');
+  const firstScope = systems[0]?.modules[0]
+    ? `${systems[0].id}::${systems[0].modules[0].id}`
+    : '';
+  const [scopePair, setScopePair] = useState(firstScope);
+  const [visibility, setVisibility] = useState<DesignBoardVisibility>('personal');
+  const [uploadedFrames, setUploadedFrames] = useState<DesignBoardFrame[] | null>(null);
+  const [uploadedNotes, setUploadedNotes] = useState<DesignBoardNote[] | undefined>(undefined);
+  const [uploadedEdges, setUploadedEdges] = useState<DesignBoardEdge[] | undefined>(undefined);
+  const [submitting, setSubmitting] = useState(false);
+  const [createError, setCreateError] = useState('');
+
+  const handleCreateFiles = async (event: ChangeEvent<HTMLInputElement>) => {
+    const files = event.target.files;
+    if (!files || !files.length) return;
+    setCreateError('');
+    const collected: DesignBoardFrame[] = [];
+    const collectedNotes: DesignBoardNote[] = [];
+    const collectedEdges: DesignBoardEdge[] = [];
+    for (const file of Array.from(files)) {
+      if (file.name.toLowerCase().endsWith('.zip')) {
+        const parsedZip = await parseBoardZipBytes(
+          new Uint8Array(await file.arrayBuffer()),
+          file.name,
+          collected.length,
+        );
+        if (parsedZip.title && collected.length === 0) setTitle(parsedZip.title);
+        collected.push(...parsedZip.frames);
+        if (parsedZip.notes?.length) collectedNotes.push(...parsedZip.notes);
+        if (parsedZip.edges?.length) collectedEdges.push(...parsedZip.edges);
+        continue;
+      }
+      const content = await file.text();
+      const parsed = parsePortableDcHtml(content, file.name, collected.length);
+      if (parsed.title && collected.length === 0) {
+        setTitle(parsed.title);
+      }
+      collected.push(...parsed.frames);
+      if (parsed.notes?.length) collectedNotes.push(...parsed.notes);
+      if (parsed.edges?.length) collectedEdges.push(...parsed.edges);
+    }
+    if (collected.length) {
+      const arranged = arrangeBoardFrames(collected, 'row', collectedNotes.length > 0);
+      setUploadedFrames(arranged);
+      if (collectedNotes.length) setUploadedNotes(alignNotesToFrames(arranged, collectedNotes));
+      if (collectedEdges.length) setUploadedEdges(collectedEdges);
+    }
+  };
+
+  const commitCreate = async () => {
+    const [systemId, moduleId] = scopePair.split('::');
+    const scope: DesignModuleRef | undefined =
+      systemId && moduleId ? { systemId, moduleId } : undefined;
+    const modName =
+      systems.find(s => s.id === systemId)?.modules.find(m => m.id === moduleId)?.name ??
+      '未分组';
+    const known = new Set(existingIds.map(v => v.toUpperCase()));
+    let nextId = 'BRD-6D19';
+    if (known.has(nextId)) {
+      const rand = Math.random().toString(16).slice(2, 6).toUpperCase();
+      nextId = `BRD-${rand}`;
+    }
+    const now = new Date().toISOString();
+    const frames: DesignBoardFrame[] = uploadedFrames?.length
+      ? uploadedFrames
+      : [
+          {
+            id: `${nextId.toLowerCase()}-a`,
+            code: '方案 A',
+            title: '沉浸单栏阅读方案',
+            file: 'kb-clean-reader.html',
+            x: 40,
+            y: 28,
+            width: 560,
+            height: 430,
+            template: 'cds-tree',
+          },
+          {
+            id: `${nextId.toLowerCase()}-b`,
+            code: '方案 B',
+            title: '双侧目录与锚点批注方案',
+            file: 'kb-toc-notes.html',
+            x: 628,
+            y: 28,
+            width: 560,
+            height: 430,
+            template: 'cds-lanes',
+          },
+        ];
+    const created: DesignBoardEntry = {
+      id: nextId,
+      projectId,
+      title: title.trim() || '未命名自由画板',
+      ...(scope ? { scope } : {}),
+      group: modName,
+      createdAt: now,
+      updatedAt: now,
+      author: { id: actorId, label: actorLabel, kind: 'human' },
+      visibility,
+      ownerId: actorId,
+      ownerLabel: actorLabel,
+      defaultLayout: 'row',
+      deviceHint: summarizeBoardDeviceHint(frames),
+      ...(uploadedNotes?.length ? { notes: uploadedNotes } : {}),
+      ...(uploadedEdges?.length ? { edges: uploadedEdges } : {}),
+      frames,
+    };
+    setSubmitting(true);
+    setCreateError('');
+    try {
+      await onCreated(created);
+    } catch (err) {
+      setCreateError(err instanceof Error ? err.message : '新建自由画板失败，请检查输入内容后重试');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <Dialog open onOpenChange={open => !open && onClose()}>
+      <DialogContent className="ep-dialog dw-board-dialog" data-testid="new-board-dialog">
+        <DialogTitle>新建 / 导入自由画板（免申请权限 · 默认个人空间）</DialogTitle>
+        <DialogDescription>
+          自由画板无需申请设计稿发布权限，默认归属个人列表不打扰团队；支持导入本地 .html、Claude Design .dc.html 及标准 .zip 包，定稿后可一键共享到团队或转为正式设计稿。
+        </DialogDescription>
+        <div className="space-y-3 py-2">
+          <label className="block space-y-1">
+            <span className="font-semibold">画板标题</span>
+            <input
+              type="text"
+              data-testid="new-board-title-input"
+              className="w-full"
+              value={title}
+              onChange={event => setTitle(event.target.value)}
+            />
+          </label>
+          <label className="block space-y-1">
+            <span className="font-semibold">可见范围（防打扰隔离）</span>
+            <select
+              className="w-full"
+              data-testid="new-board-visibility-select"
+              value={visibility}
+              onChange={event => setVisibility(event.target.value === 'team' ? 'team' : 'personal')}
+            >
+              <option value="personal">个人画板（默认 · 仅自己列表可见，不打扰团队主页）</option>
+              <option value="team">团队共享（同步出现在团队《设计》主页与文件夹中）</option>
+            </select>
+          </label>
+          {systems.length > 0 && (
+            <label className="block space-y-1">
+              <span className="font-semibold">归属模块文件夹（与设计稿同库共享）</span>
+              <select
+                className="w-full"
+                value={scopePair}
+                onChange={event => setScopePair(event.target.value)}
+              >
+                {systems.flatMap(sys =>
+                  sys.modules.map(mod => (
+                    <option key={`${sys.id}::${mod.id}`} value={`${sys.id}::${mod.id}`}>
+                      {sys.name} / {mod.name}
+                    </option>
+                  )),
+                )}
+              </select>
+            </label>
+          )}
+          <label className="db-dropzone" data-testid="new-board-dropzone">
+            <span className="font-semibold">
+              导入初始 HTML / .dc.html / .zip 文件（可选，支持多选与双向还原）
+            </span>
+            <small>
+              {uploadedFrames?.length
+                ? `已载入 ${uploadedFrames.length} 张 HTML 画框，创建后立即挂载画布`
+                : '点击此处选择本地 .html、Claude Design .dc.html 或标准 .zip 包；不选文件则创建双方案起始画板'}
+            </small>
+            <input
+              type="file"
+              className="sr-only"
+              accept=".html,.htm,.dc.html,.zip,text/html,application/zip"
+              multiple
+              onChange={event => {
+                void handleCreateFiles(event).catch(err => {
+                  setCreateError(err instanceof Error ? err.message : '解析导入文件失败，请检查文件格式');
+                });
+              }}
+            />
+          </label>
+          {createError && (
+            <div className="dw-message ep-error" role="alert" data-testid="new-board-error">
+              {createError}
+            </div>
+          )}
+          <footer className="dw-row justify-end gap-2 pt-2">
+            <button type="button" className="ep-button" disabled={submitting} onClick={onClose}>
+              取消
+            </button>
+            <button
+              type="button"
+              data-testid="submit-new-board-btn"
+              className="ep-button ep-button--primary"
+              disabled={submitting}
+              onClick={() => void commitCreate()}
+            >
+              {submitting ? '正在创建...' : '创建并进入画板'}
+            </button>
+          </footer>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}

@@ -182,15 +182,15 @@ export function ReferencesPanel({ branchId, onToast }: { branchId: string; onToa
         </div>
       ) : (
         <div className="overflow-x-auto rounded-md border border-[hsl(var(--hairline))]">
-          <table className="w-full text-xs">
+          <table className="w-full min-w-[40rem] text-xs">
             <thead className="bg-[hsl(var(--surface-sunken))] text-[0.625rem] font-bold text-muted-foreground">
               <tr>
-                <th className="px-3 py-2 text-left">服务 · 键</th>
+                <th className="whitespace-nowrap px-3 py-2 text-left">服务 · 键</th>
                 <th className="px-3 py-2 text-left">值</th>
                 <th className="px-3 py-2 text-left">指向</th>
-                <th className="px-3 py-2 text-left">目标状态</th>
-                <th className="px-3 py-2 text-left">来源层</th>
-                <th className="px-3 py-2 text-left">动作</th>
+                <th className="whitespace-nowrap px-3 py-2 text-left">目标状态</th>
+                <th className="whitespace-nowrap px-3 py-2 text-left">来源层</th>
+                <th className="whitespace-nowrap px-3 py-2 text-left">动作</th>
               </tr>
             </thead>
             <tbody>
@@ -216,11 +216,11 @@ export function ReferencesPanel({ branchId, onToast }: { branchId: string; onToa
                         <span>CDS 分支 <b>{item.matchedBranch.branchName}</b>{item.matchedBranch.branchId === branchId ? '（本分支）' : ''}</span>
                       ) : item.kind === 'platform' ? <span className="text-muted-foreground">本分支已发布入口表</span> : <span className="text-muted-foreground">CDS 外部或同分支内网</span>}
                     </td>
-                    <td className="px-3 py-2 align-top">
+                    <td className="whitespace-nowrap px-3 py-2 align-top">
                       {r ? <div className="flex flex-col gap-1">{resolvedList.map((x) => <StatusChip key={x.ref.raw} status={x.status} />)}</div> : item.matchedBranch ? <StatusChip status={item.matchedBranch.status} /> : <span className="text-muted-foreground">—</span>}
                     </td>
-                    <td className="px-3 py-2 align-top text-muted-foreground">{SOURCE_LABEL[item.source] ?? item.source}{item.detail === 'cds-ref' ? '' : item.detail ? ` · ${item.detail}` : ''}</td>
-                    <td className="px-3 py-2 align-top">
+                    <td className="whitespace-nowrap px-3 py-2 align-top text-muted-foreground">{SOURCE_LABEL[item.source] ?? item.source}{item.detail === 'cds-ref' ? '' : item.detail ? ` · ${item.detail}` : ''}</td>
+                    <td className="whitespace-nowrap px-3 py-2 align-top">
                       {r && canManageConsole ? (
                         <div className="flex flex-col gap-1">
                           {resolvedList.map((x) => x.status !== 'missing-project' && x.status !== 'restricted' ? (

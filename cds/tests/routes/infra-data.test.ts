@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { detectInfraDataKind, buildInfraDataExec, maskSecretValues } from '../../src/routes/infra-data.js';
+import { detectInfraDataKind, buildInfraDataExec, extractRedisCommandPassword, maskSecretValues } from '../../src/routes/infra-data.js';
 import type { InfraService } from '../../src/types.js';
 
 /**
@@ -91,6 +91,50 @@ describe('infra-data buildInfraDataExec', () => {
     const ex = buildInfraDataExec(svc('redis:7-alpine'), 'query', 'PING');
     expect(ex.argv).toEqual(['exec', '-i', 'cds-infra-p-db', 'redis-cli']);
     expect(ex.secretValues).toEqual([]);
+  });
+
+  it('redis: extracts --requirepass from command template when svc.env is empty', () => {
+    expect(extractRedisCommandPassword('redis-server --appendonly yes --requirepass ${CDS_REDIS_PASSWORD}', {
+      CDS_REDIS_PASSWORD: 'cmd-derived-redis-pw',
+    })).toBe('cmd-derived-redis-pw');
+    expect(extractRedisCommandPassword(['redis-server', '--requirepass', 'array-redis-pw'])).toBe('array-redis-pw');
+    expect(extractRedisCommandPassword('redis-server --requirepass=eq-redis-pw')).toBe('eq-redis-pw');
+
+    const ex = buildInfraDataExec(
+      svc('redis:7', {}, { command: 'redis-server --requirepass ${CDS_REDIS_PASSWORD}' } as Partial<InfraService>),
+      'schema',
+      '',
+      { CDS_REDIS_PASSWORD: 'cmd-derived-redis-pw' },
+    );
+    expect(JSON.stringify(ex.argv)).not.toContain('cmd-derived-redis-pw');
+    expect(ex.secretValues).toEqual(['cmd-derived-redis-pw']);
+    expect(ex.stdin.endsWith('SCAN 0 COUNT 100')).toBe(true);
+  });
+
+  it('redis: passes --user when REDIS_USERNAME or CDS_REDIS_USER is configured (--aclfile mode)', () => {
+    const acl = buildInfraDataExec(
+      svc('redis:7-alpine', { REDIS_USERNAME: 'prdagent_redis', REDIS_PASSWORD: 'acl-secret-pw' }),
+      'schema',
+      '',
+    );
+    expect(acl.argv).toEqual(expect.arrayContaining(['redis-cli', '--user', 'prdagent_redis']));
+    expect(JSON.stringify(acl.argv)).not.toContain('acl-secret-pw');
+    expect(acl.secretValues).toEqual(['acl-secret-pw']);
+
+    const defaultUser = buildInfraDataExec(
+      svc('redis:7-alpine', { REDIS_USERNAME: 'default', REDIS_PASSWORD: 'default-pw' }),
+      'query',
+      'PING',
+    );
+    expect(defaultUser.argv).not.toContain('--user');
+
+    const cmdBeatsFallback = buildInfraDataExec(
+      svc('redis:7', {}, { id: 'redis', command: ['redis-server', '--requirepass', 'actual-cmd-pw'] } as Partial<InfraService>),
+      'query',
+      'PING',
+      { CDS_REDIS_PASSWORD: 'stale-fallback-pw' },
+    );
+    expect(cmdBeatsFallback.secretValues).toEqual(['actual-cmd-pw']);
   });
 
   it('clickhouse uses --multiquery + credentials', () => {

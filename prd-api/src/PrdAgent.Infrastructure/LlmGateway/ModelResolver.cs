@@ -601,7 +601,20 @@ public class ModelResolver : IModelResolver
           说清是谁的什么配置不再生效、于是这次按什么解析、下一步该做什么
           （external-cause-first：第一句给外因，技术细节靠后）。
         */
-        var stalePoolBinding = caller?.StalePoolBinding;
+        if (caller.Target != null || NeedsDedicatedTarget(appCallerCode))
+        {
+            if (caller.Target is { } target
+                && (string.IsNullOrWhiteSpace(expectedModel) || expectedModel.Trim() == target.PublicId)
+                && string.IsNullOrWhiteSpace(pinnedPlatformId) && string.IsNullOrWhiteSpace(pinnedModelId)
+                && await ResolveCallerTargetAsync(appCallerCode, modelType, target, ct) is { } dedicated)
+                return dedicated;
+
+            return ModelResolutionResult.NotFound(expectedModel,
+                "该调用方的专用上游暂不可用，请在模型网关检查调用方绑定和上游状态。",
+                GatewayRouteFailure.OfferingUnresolvable, "caller-upstream", appCallerCode);
+        }
+
+        var stalePoolBinding = caller.StalePoolBinding;
         if (!string.IsNullOrWhiteSpace(stalePoolBinding))
         {
             _logger.LogWarning(
@@ -778,6 +791,25 @@ public class ModelResolver : IModelResolver
     {
         var caller = await TryGetGatewayAppCallerStatusAsync(appCallerCode, modelType, ct);
         if (caller.TrafficRejected) return [];
+        if (caller.Target != null || NeedsDedicatedTarget(appCallerCode))
+        {
+            if (caller.Target is not { } target
+                || await ResolveCallerTargetAsync(appCallerCode, modelType, target, ct) is not { } result) return [];
+            return [new AvailableModelPool
+            {
+                Id = result.LogicalModelId!, Code = target.PublicId, Name = target.PublicId,
+                ResolutionType = "LogicalModel", IsDefault = true, IsDedicated = true,
+                Capabilities = [modelType],
+                Models = [new PoolModelInfo
+                {
+                    ModelId = target.PublicId, PlatformId = "logical-model", PlatformName = "LLM Gateway",
+                    ActualModelId = result.ActualModel, ActualPlatformId = result.ActualPlatformId,
+                    ParameterCapabilities = result.ParameterCapabilities,
+                    SupportsNativeResponses = LlmGateway.SupportsNativeResponsesRoute(result.IsExchange,
+                        result.Protocol, result.PlatformType, result.OfferingEndpointPath),
+                }],
+            }];
+        }
         return await GetAvailableLogicalModelsAsPoolsAsync(appCallerCode, modelType, ct);
     }
 
@@ -1646,7 +1678,7 @@ public class ModelResolver : IModelResolver
         var apiKeyValue = ApiKeyCryptoKeyRing.DecryptPlainOrNull(encryptedKey, _config);
         var modelResolution = ModelResolutionResult.FromPool(
             "LogicalModel", expectedModel, item, logicalGroup, endpointPlatform, apiKeyValue, model,
-            logical.Id, logical.PublicId, offering.Id, "model", offering.MaxConcurrency,
+            logical.Id, logical.PublicId, string.IsNullOrEmpty(offering.Id) ? null : offering.Id, "model", offering.MaxConcurrency,
             offering.RateLimitPerMinute, offering.EndpointPath);
         modelResolution.AcceptedModelAliases = [.. logical.Aliases];
         return modelResolution;
@@ -2005,7 +2037,7 @@ public class ModelResolver : IModelResolver
                 .SortByDescending(x => x.UpdatedAt)
                 .FirstOrDefaultAsync(ct);
 
-            // 没登记过不等于不放行：这类调用方照样能点名一个公开的对外模型。
+            // 普通调用方沿用公开目录。要求专线的调用方会在解析与目录入口拒绝空绑定。
             if (record is null) return new GatewayCallerStatus(false, null, null);
 
             var stalePool = new[] { record.ModelPoolId, record.DefaultModelPoolId }
@@ -2014,7 +2046,7 @@ public class ModelResolver : IModelResolver
 
             var status = GatewayAppCallerPolicy.NormalizeStatus(record.Status);
             return GatewayAppCallerPolicy.AllowsTraffic(status)
-                ? new GatewayCallerStatus(false, status, null, StalePoolBinding: stalePool)
+                ? new GatewayCallerStatus(false, status, null, StalePoolBinding: stalePool, Target: CallerTarget.Read(record))
                 : new GatewayCallerStatus(true, status, $"appcaller-status-{status}", StalePoolBinding: stalePool);
         }
         catch (Exception ex)
@@ -2040,7 +2072,44 @@ public class ModelResolver : IModelResolver
         /// 池路由已经退场，留着它是为了把「你配的那个绑定不再生效」说出口，
         /// 而不是让它重新影响解析。
         /// </summary>
-        string? StalePoolBinding = null);
+        string? StalePoolBinding = null,
+        CallerTarget? Target = null);
+
+    // 专线只对明确配置的调用方生效。上游缺失时不能掉到默认池或旧配置。
+    private sealed record CallerTarget(string PublicId, string PlatformId, string ModelId)
+    {
+        internal static CallerTarget? Read(GatewayAppCallerRecord record) =>
+            record.DedicatedModelId == null && record.DedicatedPublicId == null && record.DedicatedPlatformId == null
+                ? null : new(record.DedicatedPublicId ?? "", record.DedicatedPlatformId ?? "", record.DedicatedModelId ?? "");
+    }
+
+    private static bool NeedsDedicatedTarget(string caller) =>
+        string.Equals(caller, AppCallerRegistry.Admin.WebHosting.QuickCreationGenerate, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(caller, AppCallerRegistry.Admin.WebHosting.QuickCreationBrief, StringComparison.OrdinalIgnoreCase);
+
+    private async Task<ModelResolutionResult?> ResolveCallerTargetAsync(
+        string caller, string modelType, CallerTarget target, CancellationToken ct)
+    {
+        if (_gatewayDb == null || string.IsNullOrWhiteSpace(target.PublicId)
+            || string.IsNullOrWhiteSpace(target.PlatformId) || string.IsNullOrWhiteSpace(target.ModelId))
+            return null;
+
+        var collection = _gatewayDb.Context.Database.GetCollection<GatewayLogicalModel>("llmgw_logical_models");
+        var tenant = CurrentTenantId;
+        var logical = await collection.Find(x => x.TenantId == tenant && x.ModelType == modelType
+            && x.Enabled && x.PublicId == target.PublicId).FirstOrDefaultAsync(ct);
+        if (logical == null || !SupportsAppCallerScenario(logical, caller)) return null;
+
+        // 绑定的是网关登记的物理模型，不向共享池插入线路，也不继承其重试候选。
+        // 复用同一套租户、启用状态、协议、计价及名录校验。目标迁移后必须重新确认。
+        var result = await TryBuildLogicalOfferingResolutionAsync(logical,
+            new GatewayModelOffering { Id = "", TargetKind = "model", TargetId = target.ModelId },
+            logical.PublicId, ct);
+        if (result == null || string.IsNullOrWhiteSpace(result.ApiKey)
+            || result.ActualPlatformId != target.PlatformId || result.ActualModel != target.PublicId
+            || !await IsLogicalOfferingAllowedForRequestAsync(result, null, ct)) return null;
+        return result;
+    }
 
 
 

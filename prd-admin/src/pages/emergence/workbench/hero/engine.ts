@@ -127,16 +127,6 @@ vec2 stagePx(){ return vec2(gl_FragCoord.x, uSize.y * uDpr - gl_FragCoord.y) / u
 vec3 grain(vec3 c){ float n = hash21(gl_FragCoord.xy + fract(uTime) * 61.); return c + (n - .5) * (1.6 / 255.); }
 `;
 
-/* 温度到颜色：酒红、珊瑚、橙、金、淡金、近白 */
-export const GLSL_HEAT = /* glsl */ `
-vec3 heat(float t){
-  vec3 c = mix(vec3(.20, .035, .08), vec3(.78, .20, .22), smoothstep(.0, .34, t));
-  c = mix(c, vec3(1., .47, .26), smoothstep(.28, .56, t));
-  c = mix(c, GOLD, smoothstep(.5, .78, t));
-  c = mix(c, vec3(1., .90, .63), smoothstep(.74, .98, t));
-  return mix(c, vec3(1., .975, .90), smoothstep(.98, 1.25, t));
-}
-`;
 /* 三维的值噪声和两档分形噪声 */
 export const GLSL_NOISE = /* glsl */ `
 float h1(float n){ return fract(sin(n) * 43758.5453123); }
@@ -150,7 +140,7 @@ float fbm3(vec3 p){ float a = .5, s = 0.; for (int i = 0; i < 5; i++){ s += a * 
 float fbm2(vec3 p){ float a = .5, s = 0.; for (int i = 0; i < 3; i++){ s += a * n3(p); p = p * 2.07 + vec3(1.7, 9.2, 4.1); a *= .5; } return s; }
 `;
 /**
- * 那颗星：对流的表面、边缘压暗、贴着边的一圈细日冕。要先带上 GLSL_NOISE 和 GLSL_HEAT。
+ * 那颗星：对流的表面、向光面和贴着边的一圈细日冕。要先带上 GLSL_NOISE。
  * q 是相对圆心、以星半径为 1 的坐标（y 向下）。
  */
 export const GLSL_STAR = /* glsl */ `
@@ -160,19 +150,17 @@ vec3 starBody(vec2 q, float turn, float t, float lit){
   float ca = cos(turn), sa = sin(turn);
   vec3 s = vec3(n.x * ca + n.z * sa, n.y, -n.x * sa + n.z * ca);
   s = vec3(s.x, s.y * .94 - s.z * .34, s.y * .34 + s.z * .94);
-  float warp = fbm2(s * 1.8 + vec3(0., t, 0.));
-  /* 大的对流团块上面叠一层细的米粒组织 */
-  float cells = fbm3(s * 3.2 + warp * 1.5 + vec3(t * .6, 0., -t));
-  float gran = fbm2(s * 14. + warp * 2. + vec3(0., 0., t * 3.));
-  /* 正中留一块平静的亮面，字压在上面看得清 */
-  float calm = smoothstep(.86, .25, rad);
-  /* 再叠一层很慢很大的明暗起伏，星面才不平 */
-  float swell = fbm2(s * 1.05 + vec3(t * .5, t * .3, 0.));
-  float pat = ((cells - .47) * .62 + (gran - .5) * .20 + (swell - .5) * .26) * mix(1., .42, calm);
-  /* 边缘压暗：从金一路平滑地退到橙红，不留一圈硬线 */
-  float limb = pow(mu, .9);
-  float T = mix(.50, 1.12, limb) + pat * mix(.55, .5, mu) * smoothstep(0., .25, mu) + .05 * dot(n.xy, vec2(-.55, .62)) + lit;
-  return heat(T);
+  /* 法线决定向光面，旋转的三维噪声只带动对流纹理。 */
+  float warp = fbm3(s * 2.4 + vec3(0., t, 0.));
+  float cells = fbm3(s * 3.8 + warp * 3.8 + vec3(t * .6, 0., -t));
+  float gran = fbm2(s * 13. + cells * 5. + vec3(0., 0., t * 2.));
+  float light = dot(n, vec3(-.44, .74, .48)) * .69 + .29 + .22 * mu;
+  float f = cells * .54 + warp * .22 + gran * .24 + .12 * exp(-abs(gran - .48) * 21.);
+  float hot = max(0., (f - .49) * 1.65 + light * .89 + lit + .045);
+  float rim = pow(1. - mu, 3.2) * (.94 + .52 * light);
+  float fil = pow(clamp((f - .53) * 3.6, 0., 1.), 3.);
+  return vec3(.137, .043, .09) + hot * vec3(1.086, .463 + hot * .188, .125 + hot * hot * .169)
+    + rim * vec3(.97, .67, .26) + fil * vec3(.39, .24, .14);
 }
 /* 贴着边缘的短日冕：一根根很细，长短不一，有的地方几乎没有。不是一圈放射的光芒 */
 /* 星体边上那一圈：颜色和星面的边缘接得上（橙红），往外很快淡掉。星体就是靠它融进日冕的，没有白边 */

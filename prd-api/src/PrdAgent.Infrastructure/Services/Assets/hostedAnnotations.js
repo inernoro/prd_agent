@@ -3,6 +3,45 @@
   'use strict';
   if (window.__mapAnnotationsV1 || window.parent === window) return;
   window.__mapAnnotationsV1 = true;
+  // Mobile browsers may finish loading a covered frame before laying out the article.
+  // Stop restoring as soon as the reader interacts, including when the new page is shorter.
+  function restoreReadingPosition() {
+    var script = document.querySelector('script[data-map-annotations][data-reading-top]');
+    var readingTop = Number(script && script.getAttribute('data-reading-top'));
+    if (!Number.isFinite(readingTop) || readingTop <= 0) return;
+    var observer, timer, check, paints = 0;
+    var events = ['pointerdown', 'wheel', 'keydown', 'pagehide'];
+    function stop() {
+      if (observer) observer.disconnect();
+      clearTimeout(timer);
+      cancelAnimationFrame(check);
+      window.removeEventListener('resize', restore);
+      events.forEach(function (name) { window.removeEventListener(name, stop, true); });
+    }
+    function restore() {
+      // A zero-width iframe can temporarily scroll thousands of pixels, then snap
+      // to zero when the browser calculates the real line breaks.
+      if (!innerWidth || !innerHeight) return;
+      if (Math.abs(scrollY - readingTop) >= 1) window.scrollTo({ top: readingTop, behavior: 'instant' });
+      // A cached frame may ignore the first scroll without producing a resize.
+      if (!check && (paints < 2 || Math.abs(scrollY - readingTop) < 1)) {
+        check = requestAnimationFrame(function () {
+          check = 0;
+          paints++;
+          if (innerWidth && innerHeight && Math.abs(scrollY - readingTop) < 1) stop();
+          else restore();
+        });
+      }
+    }
+    window.addEventListener('resize', restore);
+    events.forEach(function (name) { window.addEventListener(name, stop, true); });
+    timer = setTimeout(stop, 2500);
+    if (typeof ResizeObserver !== 'undefined' && document.body) {
+      observer = new ResizeObserver(restore);
+      observer.observe(document.body);
+    }
+    restore();
+  }
   var context = null, host = null, shadow = null, flowLayer = null, hover = null, frame = 0;
   var currentHover = null, pending = null, lastLocations = '', activeId = null;
   var records = new Map(), structureDirty = true, geometryDirty = true, hoverDirty = true, threadsKey = '';
@@ -201,6 +240,22 @@
     var rect = found.range?.getClientRects()[0] || found.el.getBoundingClientRect();
     var top = Math.max(0, scrollY + rect.top - innerHeight * .32);
     if (Math.abs(top - scrollY) > 1) window.scrollTo({ top: top, behavior: behavior });
+  }
+  // 修改后原来的选区已失效。只定位到完整匹配且唯一的正文节点，不创建批注或更改原文。
+  function revealEditedText(value) {
+    if (!document.body || typeof value !== 'string' || !value.trim() || value.length > 8000) return;
+    var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    var node, target;
+    while ((node = walker.nextNode())) {
+      if (node.data.trim() !== value.trim() || !selectable(node.parentElement)) continue;
+      if (target) return;
+      target = node.parentElement;
+    }
+    if (!target) return;
+    scrollToAnchor({ el: target });
+    if (!window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches) {
+      target.animate?.([{ backgroundColor: '#efb24b55' }, { backgroundColor: '#efb24b00' }], { duration: 1500 });
+    }
   }
   function nestedScroller(el) {
     for (var parent = el.parentElement; parent && parent !== document.body; parent = parent.parentElement) {
@@ -597,6 +652,9 @@
     if (data.type === 'map-annotation-init') {
       if (typeof data.nonce !== 'string' || data.nonce.length > 100 || !data.nonce || typeof data.siteId !== 'string' || !data.siteId) return;
       try { new URL(data.siteUrl); } catch (_) { return; }
+      // The first validated handshake also covers cached documents whose load
+      // event ran before the parent could attach the new frame.
+      if (!context) restoreReadingPosition();
       if (!context || context.displayMode !== data.displayMode || context.contentVersion !== data.contentVersion) { previewId = null; dismissedPreview = null; dismissedPreviews.clear(); hidePreview(); }
       var nextKey = JSON.stringify(data.threads || []);
       if (!context || context.nonce !== data.nonce) { paragraphsLast = ''; readingLast = undefined; headerTintsLast = ''; wheelAck = 0; }
@@ -633,6 +691,9 @@
     }
     if (data.type === 'map-annotation-dismiss-selection' && context.suggestSelection) {
       clearSelectionCandidate(); window.getSelection()?.removeAllRanges(); return;
+    }
+    if (data.type === 'map-annotation-reveal-text') {
+      revealEditedText(data.text); return;
     }
     if (data.type === 'map-annotation-focus') {
       var thread = (context.threads || []).find(function (item) { return item.id === data.id; });
@@ -677,7 +738,9 @@
       anchor = selectedTextAnchor(el, range);
     } else anchor = baseAnchor(el);
     pending = anchor; context.enabled = false; currentHover = null;
-    post('map-annotation-selected', { anchor: anchor }); schedule();
+    // 仅回传本次选择在预览中的位置。保存仍由外层按正文版本和原文校验。
+    post('map-annotation-selected', { anchor: anchor, rect: previewRect((range || el).getBoundingClientRect()) });
+    schedule();
   }, true);
   document.addEventListener('keydown', function (event) {
     if (event.key === 'Escape') clearSelectionCandidate();

@@ -1,6 +1,9 @@
 import { ChevronDown } from 'lucide-react';
 import { useId, useState, type ReactNode } from 'react';
 import type { ProjectSummary } from '@/pages/ProjectListPage';
+import { cardSnapshot } from '@/components/layout/CardVisit';
+
+const pausedSection = cardSnapshot<string>();
 
 export function partitionInventoryProjects(projects: readonly ProjectSummary[]): {
   active: ProjectSummary[];
@@ -20,7 +23,9 @@ export function ProjectInventorySections({ projects, view, separatePaused, filte
   filterKey: string;
   renderProject: (project: ProjectSummary) => ReactNode;
 }): JSX.Element {
-  const [collapsedKey, setCollapsedKey] = useState<string | null>(null);
+  const previous = pausedSection.usePrevious();
+  const [collapsedKey, setCollapsedKey] = useState<string | null>(previous ?? null);
+  pausedSection.useRemember(collapsedKey ?? undefined);
   const pausedRegionId = useId();
   const { active, paused } = partitionInventoryProjects(projects);
   const gridClass = `cds-card-grid cds-project-inventory-grid ${view === 'list' ? 'cds-project-inventory--list' : ''}`;

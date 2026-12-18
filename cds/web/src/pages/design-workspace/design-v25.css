@@ -142,7 +142,7 @@
 @media (max-width: 1100px) { .dw-log25 { grid-template-columns: 1fr; } .dw-log25-side { position: static; max-height: none; } }
 /* V26（用户：记录页左右两栏高低不同）：桌面上记录页占满可用高度，左右两栏顶边、底边对齐，各自在栏内滚动 */
 @media (min-width: 1101px) {
-  .dw-workspace--log > :not(.dw-log25, .dr) { flex: none; }
+  .dw-workspace--log > :not(.dw-log25, .dr, .rt) { flex: none; }
   .dw-workspace--log > .dw-log25 { flex: 1 1 auto; min-height: 0; align-items: stretch; }
   .dw-workspace--log .dw-log25 > .dw-history-v17 { min-height: 0; overflow: auto; padding-right: 6px; }
   .dw-workspace--log .dw-log25-side { position: static; max-height: none; min-height: 0; }
@@ -250,3 +250,12 @@
 .dw-fl-plain { font-size: 12px; color: var(--dw-danger-text); max-width: 360px; }
 .dw-fl-plain[data-ok] { color: var(--dw-ok-ink); }
 .dw-fl-hard { padding: 0 6px; border-radius: 4px; font-size: 12px; line-height: 18px; background: hsl(var(--destructive) / .1); color: var(--dw-feedback-danger-text); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.dw-dl-detail-head .dw-fl-by { flex-wrap: wrap; max-width: 100%; min-width: 0; }
+.dw-dl-detail-head .dw-fl-by time { white-space: nowrap; }
+.dw-dl-detail-head .dw-fl-who { min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere; flex-wrap: wrap; }
+.dw-dl-detail-head .dw-fl-handover { min-width: 0; grid-template-columns: minmax(0, 1fr); }
+.dw-dl-detail-head .dw-fl-who-line > span { max-width: 100%; }
+@media (max-width: 540px) {
+  .dw-dl-detail-head .dw-fl-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

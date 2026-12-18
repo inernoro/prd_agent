@@ -24,6 +24,8 @@ import {
   type DesignArtifactRunSummary,
   type DesignRuntimeCapability,
 } from '@/services/real/webPages';
+import { publishTextChange } from '../../context-ask/SiteMicroReplace';
+import { announcePublication, usePublicationSync } from '../usePublicationSync';
 import { runWithPrivateSourceGate } from '@/components/web-hosting/privateSourceConfirm';
 import {
   activeSiteEditRunStorageKey,
@@ -226,6 +228,7 @@ export function useSiteEditSession(site: HostedSite, { onPublished, modelOptionI
   const abortRef = useRef<AbortController | null>(null);
   const capabilitiesRef = useRef<DesignRuntimeCapability[]>([]);
   const previewRequestRef = useRef(0);
+  const pendingPreviewRef = useRef<string | null>(null);
   const restartKeyRef = useRef<{ runId: string; key: string } | null>(null);
 
   useEffect(() => {
@@ -269,23 +272,38 @@ export function useSiteEditSession(site: HostedSite, { onPublished, modelOptionI
       0,
     );
 
-  const loadHistory = useCallback(async () => {
-    setLoadingHistory(true);
+  const historyRequest = useRef(0);
+  const fetchHistory = useCallback(async (background: boolean) => {
+    const request = ++historyRequest.current;
+    if (!background) setLoadingHistory(true);
     const result = await listHostedSiteRevisions(site.id);
+    if (request !== historyRequest.current) return;
     if (result.success) {
       setRevisions(result.data);
       setHistoryError(null);
       setRecoveryNotice((current) => current?.action === 'history' ? null : current);
-    } else {
+    } else if (!background) {
       setHistoryError(revisionHistoryErrorMessage(result.error));
     }
     setLoadingHistory(false);
   }, [site.id]);
 
+  const loadHistory = useCallback(() => fetchHistory(false), [fetchHistory]);
+  const published = revisions.find(item => item.isCurrent);
+  usePublicationSync(loadingHistory || generating || mutatingId ? null : { mode: 'site', siteId: site.id },
+    published?.contentVersionKey ?? undefined, () => fetchHistory(true));
+
+  const cancelSessionRequests = useCallback(() => {
+    historyRequest.current++;
+    previewRequestRef.current++;
+    pendingPreviewRef.current = null;
+    abortRef.current?.abort();
+  }, []);
+
   useEffect(() => {
     void loadHistory();
-    return () => abortRef.current?.abort();
-  }, [loadHistory]);
+    return cancelSessionRequests;
+  }, [loadHistory, cancelSessionRequests]);
 
   useEffect(() => {
     let active = true;
@@ -344,6 +362,7 @@ export function useSiteEditSession(site: HostedSite, { onPublished, modelOptionI
 
   const openRevision = useCallback(async (revisionId: string, completedRunId?: string, completedRun?: DesignArtifactRunSummary) => {
     const requestId = ++previewRequestRef.current;
+    pendingPreviewRef.current = revisionId;
     // 恢复已经读到同一任务与版本的持久化完成记录，不再读取一次后把已知用时丢掉。
     const knownCompleted = completedRun
       && completedRun.runId === completedRunId
@@ -351,10 +370,8 @@ export function useSiteEditSession(site: HostedSite, { onPublished, modelOptionI
       && completedRun.artifactRevisionId === revisionId
       && completedRunDurationSeconds(completedRun) != null ? completedRun : null;
     setPreviewDurationSeconds(knownCompleted ? completedRunDurationSeconds(knownCompleted) : null);
-    setPreviewUrl(null);
+    // 新预览就绪之前继续显示上一版。只清除操作权限，防止误发布旧草稿。
     setPreviewExpiresAt(null);
-    setPreviewHtml('');
-    setPreviewedRevision(null);
     setDraftRevisionId(null);
     setDraftRevisionStatus(null);
     const [result, access, completed] = await Promise.all([
@@ -364,6 +381,7 @@ export function useSiteEditSession(site: HostedSite, { onPublished, modelOptionI
         : completedRunId ? getHostedSiteEditRun(site.id, completedRunId) : Promise.resolve(null),
     ]);
     if (!isLatestPreviewRequest(requestId, previewRequestRef.current)) return;
+    pendingPreviewRef.current = null;
     if (!result.success) {
       const detail = result.error?.message || '请稍后重试';
       setRecoveryNotice({ title: '版本预览失败', detail, action: 'preview', revisionId });
@@ -403,6 +421,15 @@ export function useSiteEditSession(site: HostedSite, { onPublished, modelOptionI
       result.data.revision.status === 'published' ? 'published' : 'draft-ready',
     ));
   }, [site.id]);
+
+  // 只跟随此前正在看的线上版。历史、草稿、正在生成的内容及输入框不被外部发布打断。
+  useEffect(() => {
+    if (pendingPreviewRef.current || !previewedRevision?.isCurrent || !published || published.id === previewedRevision.id
+      || loadingHistory || generating || mutatingId || draftRevisionId) return;
+    if (Date.parse(published.publishedContentVersion ?? '') > Date.parse(previewedRevision.publishedContentVersion ?? '')) {
+      void openRevision(published.id);
+    }
+  }, [published, previewedRevision, loadingHistory, generating, mutatingId, draftRevisionId, openRevision]);
 
   useEffect(() => {
     if (!previewUrl || !previewExpiresAt || !previewedRevision) return;
@@ -847,6 +874,7 @@ export function useSiteEditSession(site: HostedSite, { onPublished, modelOptionI
       if (draftRevisionId === revisionId) await openRevision(revisionId);
       return;
     }
+    announcePublication(site.id);
     onPublished(result.data.site);
     setRecoveryNotice(null);
     setPreviewedRevision(result.data.revision);
@@ -856,6 +884,22 @@ export function useSiteEditSession(site: HostedSite, { onPublished, modelOptionI
     setPhase('新版本已经发布');
     toast.success('新版本已经发布');
     await loadHistory();
+  };
+
+  const restoreChange = async (revisionId: string) => {
+    if (mutatingId || generating || !published?.publishedContentVersion)
+      throw new Error('请等待当前操作完成，刷新版本记录后重试。');
+    setMutatingId(revisionId);
+    setMutatingAction('rollback');
+    try {
+      const result = await publishTextChange(site.id, {
+        contentVersion: published.publishedContentVersion, undoRevisionId: revisionId, onlyFragment: true,
+      });
+      announcePublication(site.id);
+      onPublished(result.site);
+      await Promise.all([loadHistory(), openRevision(result.revision.id)]);
+      toast.success('已还原这处文字并发布');
+    } finally { setMutatingId(null); setMutatingAction(null); }
   };
 
   const rollback = async (revisionId: string, idempotencyKey: string) => {
@@ -880,13 +924,10 @@ export function useSiteEditSession(site: HostedSite, { onPublished, modelOptionI
       setProgress((current) => siteEditDisplayProgress('incomplete', current));
       return;
     }
+    announcePublication(site.id);
     onPublished(result.data.site);
     setRecoveryNotice(null);
-    setPreviewHtml('');
-    setPreviewUrl(null);
-    setPreviewedRevision(null);
-    setDraftRevisionId(null);
-    setDraftRevisionStatus(null);
+    await openRevision(result.data.revision.id);
     setProgress(siteEditDisplayProgress('published'));
     setPhase('旧内容已作为一个新版本重新发布');
     toast.success('已经回退并发布为新版本');
@@ -1025,6 +1066,7 @@ export function useSiteEditSession(site: HostedSite, { onPublished, modelOptionI
     publish,
     rollback,
     reject,
+    restoreChange,
     retryRecovery,
   };
 }

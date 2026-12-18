@@ -1,7 +1,8 @@
 // One projection for POST, polling, missed-event recovery and the owner inbox.
 // Do not forward driver errors, operation arguments, output or caller-controlled IDs.
+import { RESTORE_LOGS } from './release-log-repair.js';
 import type { PendingRequest } from './operator-approval.js';
-import { operatorOpRegistry } from './operator-console.js';
+import { hostProbeNames, operatorOpRegistry } from './operator-console.js';
 
 const databaseMessages = {
   sqlserver_create_only: 'SQL Server 仅支持单条 CREATE DATABASE 建库申请。请核对库名，移除其他语句。',
@@ -32,7 +33,10 @@ export const messages = {
   rejected: '审批人已拒绝请求，未执行。请停止重复提交。',
   rejection_unknown: '记录中没有审批人或预检依据，无法确定拒绝环节。请核对原始记录。',
   expired: '请求在 24 小时内未获审批，已过期。仍需操作时，请重新申请。',
+  host_stats_incomplete: '主机采集不完整，请核实缺失项，勿将缺失视为零负载。',
   shell_exit_nonzero: '命令返回非零退出码。请核实已生效的操作及退出原因，勿直接重放。',
+  release_log_source_expired: '主控重启，待核对的日志原文已清除，未执行。请用原始备份重新申请。',
+  release_log_snapshot_changed: '发布或原始窗口已变化，未补写。请重新读取发布详情和原始证据。',
   execution_failed: '操作执行失败。请核实实际状态和执行记录，避免重复执行。',
   execution_unknown: '执行结果未确认。请核实实际状态，禁止重放。',
   request_not_found: '未找到该运维记录。请用原凭据查询最近回执，勿直接重放。',
@@ -40,7 +44,7 @@ export const messages = {
   unauthorized: '未识别已验证的申请身份。请检查访问凭据。',
 } as const;
 export type PreflightReason = DatabaseReason | 'database_engine_unsupported' | 'preflight_failed' | 'unknown_operation';
-export type ExecutionReason = DatabaseReason | 'shell_exit_nonzero' | 'execution_unknown';
+export type ExecutionReason = DatabaseReason | 'shell_exit_nonzero' | 'host_stats_incomplete' | 'execution_unknown' | 'release_log_snapshot_changed';
 type ReceiptCode = keyof typeof messages;
 type ReceiptStatus = 'not_accepted' | 'pending' | 'approved' | 'completed' | 'rejected' | 'expired' | 'failed' | 'unknown';
 type NextAction = 'poll' | 'done' | 'fix_request' | 'use_project_key' | 'check_access' | 'discover' |
@@ -74,20 +78,51 @@ export function unreadableReceipt(code: 'request_not_found' | 'forbidden' | 'una
   return { id: null, opId: null, ...outcome('unknown', code, 'check_access') };
 }
 
-function requestOutcome(req: PendingRequest) {
+function verification(req: PendingRequest) {
+  if (req.status !== 'completed' && req.status !== 'failed') return;
+  const details = req.result?.details;
+  if (req.opId === RESTORE_LOGS && req.status === 'completed' && details?.verified === true &&
+    typeof details.runs === 'number' && Number.isSafeInteger(details.runs) && details.runs > 0 &&
+    typeof details.lines === 'number' && Number.isSafeInteger(details.lines) && details.lines > 0 &&
+    Array.isArray(req.args?.windows) && details.runs === req.args.windows.length &&
+    details.lines === req.args?.missingLines) {
+    return { kind: 'release_log_window', runs: details.runs, restored: details.lines, checked: true } as const;
+  }
+  if (req.opId === 'shell.run') {
+    const exitCode = details?.exitCode;
+    if (typeof exitCode === 'number' && Number.isSafeInteger(exitCode)) return { kind: 'process_exit', exitCode } as const;
+  }
+  if (req.opId === 'host.stats' && (req.status === 'completed' || req.executionReason === 'host_stats_incomplete')) {
+    const missing = hostProbeNames.filter(name => {
+      const value = details?.[name];
+      return typeof value !== 'string' || value.startsWith('ERR:') || (name !== 'docker' && !value.trim());
+    });
+    return { kind: 'host_samples', observed: hostProbeNames.length - missing.length,
+      missing, checked: req.hostProbesChecked === true } as const;
+  }
+}
+
+function requestOutcome(req: PendingRequest, proof: ReturnType<typeof verification>) {
   switch (req.status) {
     case 'pending':
     case 'approved': return outcome(req.status, req.status, 'poll');
     case 'completed': {
+      if (req.opId === RESTORE_LOGS && proof?.kind !== 'release_log_window') {
+        return outcome('unknown', 'execution_unknown', 'verify_result');
+      }
       // Older controllers reported success on any shell exit, including nonzero.
       if (req.opId === 'shell.run') {
-        const exit = req.result?.details?.exitCode;
-        if (typeof exit !== 'number') return outcome('unknown', 'execution_unknown', 'verify_result');
-        if (exit !== 0) return outcome('failed', 'shell_exit_nonzero', 'verify_result');
+        if (proof?.kind !== 'process_exit') return outcome('unknown', 'execution_unknown', 'verify_result');
+        if (proof.exitCode !== 0) return outcome('failed', 'shell_exit_nonzero', 'verify_result');
+      }
+      if (proof?.kind === 'host_samples' && proof.missing.length > 0) {
+        return outcome('failed', 'host_stats_incomplete', 'verify_result');
       }
       return outcome('completed', 'completed', 'done');
     }
-    case 'expired': return outcome('expired', 'expired', 'request_again', true);
+    case 'expired': return outcome('expired',
+      req.opId === RESTORE_LOGS && req.error === messages.release_log_source_expired ? 'release_log_source_expired' : 'expired',
+      'request_again', true);
     case 'rejected':
       if (!req.approvedBy && (req.preflightReason || (!req.rejectedAt && req.error))) {
         const code = req.preflightReason;
@@ -107,10 +142,12 @@ function requestOutcome(req: PendingRequest) {
 }
 
 export function operatorReceipt(req: PendingRequest) {
+  const proof = verification(req);
   return {
     id: req.id, opId: operatorOpRegistry.get(req.opId)?.id ?? null,
     requestedAt: req.requestedAt,
     updatedAt: req.finishedAt || req.rejectedAt || req.startedAt || req.approvedAt || req.requestedAt,
-    ...requestOutcome(req),
+    ...requestOutcome(req, proof),
+    ...(proof ? { verification: proof } : {}),
   };
 }

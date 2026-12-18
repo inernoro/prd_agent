@@ -34,6 +34,20 @@ describe('首屏并行预取', () => {
     })));
   });
 
+  it('只为当前文档中的标准项目分支预取两项核心数据，沿用当前实例与用户凭据', () => {
+    const id = '123abc456def';
+    for (const flags of [{}, { __CDS_PREVIEW_INSTANCE__: true }]) {
+      const links = hints('/branches/' + id, 'cds.example.org', flags);
+      expect(links.slice(2)).toEqual([
+        '/api/projects/' + id + '?view=branch-list',
+        '/api/branches?project=' + id + '&view=cards&live=false&fresh=0',
+      ].map(path => ({ rel: 'preload', as: 'fetch', crossOrigin: 'use-credentials', href: apiUrl(path) })));
+    }
+    for (const name of ['bad%2Fid', '__proto__', 'access-requests', 'a%3Fx']) {
+      expect(hints('/branches/' + name, 'cds.example.org')).toHaveLength(2);
+    }
+  });
+
   it.each(['/', '/login', '/auth/sso', '/s/hello', '/branches/a/extra', '/project-list-other'])(
     '独立页和未知路由不触发控制台探针 %s',
     path => expect(hints(path, 'cds.example.org')).toEqual([]),

@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
-const [directory, supervisorFile, childFile, callerPid, port, launchedPid] = process.argv.slice(2);
+const [directory, supervisorFile, childFile, callerPid, port, launchedPid, systemdParent] = process.argv.slice(2);
 const cdsDir = fs.realpathSync(directory);
 const runDir = process.env.CDS_RUN_DIR || path.join(cdsDir, '.cds');
 const defaultRecord = [path.join(runDir, 'cds-master.supervisor.pid'), path.join(runDir, 'cds-master.pid')];
@@ -73,6 +73,15 @@ function ownsListener(pid) {
   return sockets.size === 0;
 }
 
+// During a systemd handoff the stable owner is exec_cds.sh master-run.
+// Discover its direct child without relying on a stale PID file or accepting
+// another healthy CDS instance that happens to be serving the same port.
+function unitOwner() {
+  const current = processIdentity(systemdParent);
+  if (current?.cwd === cdsDir && current.argv.length === 3 &&
+      current.argv[2] === 'master-run' && sameScript(current, 'exec_cds.sh')) return current;
+}
+
 async function waitForChild(owner, pidFile) {
   const deadline = Date.now() + 60000;
   const child = () => {
@@ -81,6 +90,7 @@ async function waitForChild(owner, pidFile) {
       && sameScript(next, 'dist/index.js')) return next;
   };
   const stillOwned = () => {
+    if (systemdParent) return unitOwner()?.started === owner.started;
     const current = owners();
     return current.length === 1 && current[0][0].pid === owner.pid && current[0][0].started === owner.started;
   };
@@ -121,6 +131,12 @@ function owners() {
 }
 
 async function main() {
+  if (systemdParent) {
+    const owner = unitOwner();
+    if (!owner || !positivePid(callerPid)) throw new Error('无法确认 systemd 托管的 CDS 主进程');
+    await waitForChild(owner, childFile);
+    return 0;
+  }
   let found = owners();
   if (!found.length && launchedPid) {
     const deadline = Date.now() + 3000;

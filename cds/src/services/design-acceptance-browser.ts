@@ -151,7 +151,7 @@ async function readDemoFixtures(page: Page, project: string): Promise<FixtureSna
     };
     const paths = ['/api/auth/status', '/api/auth/public-status', '/api/instance-mode',
       '/api/cluster/identity/status', '/api/self-status', '/api/projects', '/api/design-review-notices',
-      '/api/preview-access/notices', '/cds-instances.json', base, base + '/reviewers', base + '/intake'];
+      '/api/preview-access/notices', '/cds-instances.json', base, base + '/reviewers', base + '/intake', base + '/boards'];
     const responses = (await Promise.all(paths.map(async path => [path, await reader.read(path)] as [string, unknown])))
       .filter(([, value]) => value !== undefined);
     const artifacts = (window as { __CDS_ARTIFACTS__?: Record<string, string> }).__CDS_ARTIFACTS__ ?? {};
@@ -268,6 +268,28 @@ function isPlaywrightServiceWorkerBlockError(error: Error) {
   return frames?.length === 2 && frames[0] === 'at <anonymous>:3:15' && frames[1] === 'at <anonymous>:5:7';
 }
 
+export function designImplementationReadySelector(target: URL,
+  screen: Pick<DesignScreen, 'readySelector' | 'entryReadySelector'>): string {
+  if (screen.readySelector != null) return screen.readySelector;
+  if (screen.entryReadySelector && !screen.entryReadySelector.startsWith('[data-cds-design-ready=')) {
+    return screen.entryReadySelector;
+  }
+  const tab = target.searchParams.get('tab');
+  if (target.searchParams.has('design')) {
+    if (tab === 'accept') return '.dw-acceptance';
+    if (tab === 'diff') return '.dw-compare';
+    if (tab === 'need') return '.dw-need';
+    return target.searchParams.get('part') ? '.dw-delivery-panel' : '.dw-head--draft';
+  }
+  if (target.searchParams.has('framework')) {
+    // Match the requested board, not the shell that appears while its contents are still loading.
+    const board = tab === 'rules' ? 'principles'
+      : tab && ['principles', 'tokens', 'components', 'states', 'adoption', 'history'].includes(tab) ? tab : 'overview';
+    return `.fw2-shell [data-fw-screen="${board}"], .dw-fw-head`;
+  }
+  return target.searchParams.has('brief') ? '.dw-brief' : '.dw-library';
+}
+
 async function readImplementation(browser: Browser, build: DesignBuild, target: URL, project: string,
   runtime: ProgramCaptureInput, fixtures: FixtureSnapshot, reference: Buffer, date: Date, expectRecordDelivery: boolean,
   onFailure: (message: string, smokeFailure?: DesignSmokeFailure) => void) {
@@ -357,16 +379,7 @@ async function readImplementation(browser: Browser, build: DesignBuild, target: 
         await page.locator('.dw-vc').waitFor({ state: 'visible', timeout: remaining() });
       }
     }
-    const selectedTab = target.searchParams.get('tab');
-    const selectedView = selectedTab === 'accept' ? '.dw-acceptance'
-      : selectedTab === 'diff' ? '.dw-compare'
-        : selectedTab === 'need' ? '.dw-need'
-          : target.searchParams.get('part') ? '.dw-delivery-panel' : '.dw-head--draft';
-    const view = target.searchParams.has('design') ? selectedView
-      : target.searchParams.has('framework') ? '.dw-fw-head'
-        : target.searchParams.has('brief') ? '.dw-brief' : '.dw-library';
-    const ready = screen.readySelector ?? (screen.entryReadySelector
-      && !screen.entryReadySelector.startsWith('[data-cds-design-ready=') ? screen.entryReadySelector : view);
+    const ready = designImplementationReadySelector(target, screen);
     problem = '实现页面在稿件的进入时限内未显示声明的就绪状态。';
     await page.locator('css=' + ready).first().waitFor({ state: 'visible', timeout: remaining() });
     if (expectRecordDelivery) {

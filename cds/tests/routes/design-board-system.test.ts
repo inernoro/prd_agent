@@ -1,0 +1,2305 @@
+import { once } from 'node:events';
+import { execFile, spawnSync } from 'node:child_process';
+import { promisify } from 'node:util';
+import { createHash, randomUUID } from 'node:crypto';
+import { deflateRawSync, deflateSync } from 'node:zlib';
+import { createRequire } from 'node:module';
+import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import type { Server } from 'node:http';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import express from 'express';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { createDesignWorkspaceRouter, normalizedDesignPath } from '../../src/routes/design-workspace.js';
+import { designProjectKeyOwnerUserId } from '../../src/services/engineering-planning-access.js';
+import { projectKeyAllowsRequest, resolveApiLabel } from '../../src/server.js';
+import { DesignBoardService, InMemoryBoardRevisionStore, type DesignBoardCommit } from '../../src/services/design-board.js';
+import { crc32 } from '../../src/utils/zip.js';
+import { designPngDimensions } from '../../src/services/design-package.js';
+import { DesignWorkspaceService, type DesignActor, type DesignWorkspaceCommit } from '../../src/services/design-workspace.js';
+import { FileProjectRevisionStore } from '../../src/services/project-revision-store.js';
+import {
+  applyJsonCanvasDocument,
+  arrangeBoardFrames,
+  attachBoardDesignReferences,
+  buildBoardFrameRuntimeBridge,
+  buildBoardZipBytes,
+  buildW3cDesignTokensJson,
+  formatBoardVisualTweakPatch,
+  parseBoardZipBytes,
+  parsePortableDcHtml,
+  renderBoardReviewDocumentHtml,
+  sourceBoardIdOfVersion,
+  toJsonCanvasDocument,
+  toPortableDcHtml,
+  type DesignBoardEntry,
+} from '../../src/shared/design-board.js';
+import type { DesignEntry, DesignWorkspace } from '../../src/shared/design-workspace.js';
+import { DesignBoardCanvas } from '../../web/src/pages/design-workspace/DesignBoardCanvas.js';
+import { mergeServerMetaIntoPendingDraft } from '../../web/src/pages/DesignWorkspacePage.js';
+import { DesignLibrary } from '../../web/src/pages/design-workspace/DesignLibrary.js';
+
+const fromWeb = createRequire(path.resolve('web/package.json'));
+const { MemoryRouter } = fromWeb('react-router-dom');
+
+const EMOJI_OR_CIRCLED_RE = /[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}\u{2139}\u{2460}-\u{2473}]/u;
+
+const projectId = 'fixture-design-boards';
+const writerActor: DesignActor = {
+  kind: 'human',
+  id: 'u-lin',
+  label: '林岚',
+  steward: false,
+  permissions: ['read', 'write', 'propose'],
+};
+const otherWriterActor: DesignActor = {
+  kind: 'human',
+  id: 'u-zhou',
+  label: '周牧',
+  steward: false,
+  permissions: ['read', 'write'],
+};
+const stewardActor: DesignActor = {
+  kind: 'human',
+  id: 'u-admin',
+  label: '系统管理员',
+  steward: true,
+  permissions: ['read', 'write', 'approve'],
+};
+const readerActor: DesignActor = {
+  kind: 'human',
+  id: 'u-reader',
+  label: '只读成员',
+  steward: false,
+  permissions: ['read'],
+};
+
+describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
+  let directory: string;
+  let server: Server;
+  let api: string;
+  let currentActor: DesignActor;
+  let boardStore: FileProjectRevisionStore<DesignBoardCommit>;
+  let workspaceService: DesignWorkspaceService;
+  let boardService: DesignBoardService;
+
+  beforeEach(async () => {
+    currentActor = writerActor;
+    directory = await mkdtemp(path.join(tmpdir(), 'cds-design-boards-'));
+    const wsStore = new FileProjectRevisionStore<DesignWorkspaceCommit>(path.join(directory, 'ws'));
+    boardStore = new FileProjectRevisionStore<DesignBoardCommit>(path.join(directory, 'boards'));
+    boardService = new DesignBoardService(boardStore, {
+      now: () => new Date('2026-12-14T10:00:00.000Z'),
+      knownProjects: () => [projectId],
+      readDesigns: (pid, actor) => workspaceService.designEntries(pid, actor),
+      promoteBrief: (pid, actor, input) => workspaceService.promoteBoardFrameBrief(pid, actor, input),
+      renderSnapshot: async (board, options) => {
+        const htmlDigest = createHash('sha256')
+          .update(board.frames.map(f => `${f.id}:${f.html ?? ''}`).join('|'))
+          .digest();
+        if (options.format === 'pdf') {
+          const text = `%PDF-1.4\n%digest:${htmlDigest.toString('hex')}\n1 0 obj << /Type /Catalog >> endobj\ntrailer << /Root 1 0 R >>\n%%EOF\n`;
+          return Buffer.from(text, 'ascii');
+        }
+        const width = 560;
+        const height = 400;
+        const stride = width * 4 + 1;
+        const scan = Buffer.alloc(stride * height);
+        for (let y = 0; y < height; y++) {
+          scan[y * stride] = 0;
+          for (let x = 0; x < width; x++) {
+            const p = y * stride + 1 + x * 4;
+            scan[p] = htmlDigest[(x + y) % 32];
+            scan[p + 1] = options.background === 'dots' ? 240 : 255;
+            scan[p + 2] = htmlDigest[(x * 3 + y) % 32];
+            scan[p + 3] = 255;
+          }
+        }
+        const makeChunk = (type: string, data: Buffer) => {
+          const out = Buffer.alloc(12 + data.length);
+          out.writeUInt32BE(data.length, 0);
+          out.write(type, 4, 4, 'ascii');
+          data.copy(out, 8);
+          out.writeUInt32BE(crc32(out.subarray(4, 8 + data.length)), 8 + data.length);
+          return out;
+        };
+        const ihdr = Buffer.alloc(13);
+        ihdr.writeUInt32BE(width, 0);
+        ihdr.writeUInt32BE(height, 4);
+        ihdr[8] = 8;
+        ihdr[9] = 6;
+        return Buffer.concat([
+          Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+          makeChunk('IHDR', ihdr),
+          makeChunk('IDAT', deflateSync(scan)),
+          makeChunk('IEND', Buffer.alloc(0)),
+        ]);
+      },
+    });
+    workspaceService = new DesignWorkspaceService(wsStore, {
+      boards: boardService,
+      now: () => new Date('2026-12-14T10:00:00.000Z'),
+    });
+
+    const app = express();
+    app.use(
+      '/api',
+      createDesignWorkspaceRouter({
+        service: workspaceService,
+        boards: boardService,
+        knownProjects: () => [projectId],
+        resolveAccess: (_req, project) => (project === projectId ? currentActor : null),
+      }),
+    );
+    server = app.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const addr = server.address();
+    if (!addr || typeof addr === 'string') throw new Error('Missing server address');
+    api = `http://127.0.0.1:${addr.port}/api/projects/${projectId}/design`;
+  });
+
+  afterEach(async () => {
+    if (server) await new Promise<void>(resolve => server.close(() => resolve()));
+    if (directory) await rm(directory, { recursive: true, force: true });
+  });
+
+  it('registers segment-safe Chinese API labels and normalized paths for all 7 board endpoints', () => {
+    const cases: Array<[string, string, string, string]> = [
+      ['GET', '/projects/:projectId/design/boards', '/projects/prd-agent/design/boards', '列出自由画板'],
+      ['POST', '/projects/:projectId/design/boards', '/projects/prd-agent/design/boards', '创建自由画板'],
+      ['GET', '/projects/:projectId/design/boards/:boardId', '/projects/prd-agent/design/boards/BRD-9F2A', '读取自由画板'],
+      ['PUT', '/projects/:projectId/design/boards/:boardId', '/projects/prd-agent/design/boards/BRD-9F2A', '更新自由画板'],
+      ['DELETE', '/projects/:projectId/design/boards/:boardId', '/projects/prd-agent/design/boards/BRD-9F2A', '删除自由画板'],
+      [
+        'POST',
+        '/projects/:projectId/design/boards/:boardId/frames',
+        '/projects/prd-agent/design/boards/BRD-9F2A/frames',
+        '写入画板画面',
+      ],
+      [
+        'POST',
+        '/projects/:projectId/design/boards/:boardId/frames/:frameId/decide',
+        '/projects/prd-agent/design/boards/BRD-9F2A/frames/1b/decide',
+        '拍板画板方案',
+      ],
+      [
+        'POST',
+        '/projects/:projectId/design/boards/:boardId/shares',
+        '/projects/prd-agent/design/boards/BRD-9F2A/shares',
+        '创建画板分享',
+      ],
+      [
+        'DELETE',
+        '/projects/:projectId/design/boards/:boardId/shares/:shareId',
+        '/projects/prd-agent/design/boards/BRD-9F2A/shares/BSH-1A2B',
+        '吊销画板分享',
+      ],
+      [
+        'GET',
+        '/projects/:projectId/design/boards/:boardId/export',
+        '/projects/prd-agent/design/boards/BRD-9F2A/export',
+        '导出自由画板',
+      ],
+      [
+        'POST',
+        '/projects/:projectId/design/boards-mcp',
+        '/projects/prd-agent/design/boards-mcp',
+        '调用画板 MCP',
+      ],
+      [
+        'GET',
+        '/public/design-boards/:token',
+        '/public/design-boards/9f2a4c187e05a1b2c3d4e5f607189900',
+        '访问公开画板',
+      ],
+    ];
+
+    for (const [method, expressPattern, runtimePath, expectedLabel] of cases) {
+      expect(resolveApiLabel(method, expressPattern)).toBe(expectedLabel);
+      expect(resolveApiLabel(method, runtimePath)).toBe(expectedLabel);
+    }
+
+    expect(normalizedDesignPath('/api/projects/prd-agent/design/boards')).toBe(
+      '/api/projects/:projectId/design/boards',
+    );
+    expect(normalizedDesignPath('/_cds/api/projects/prd-agent/design/boards/BRD-9F2A')).toBe(
+      '/api/projects/:projectId/design/boards/:boardId',
+    );
+    expect(normalizedDesignPath('/api/projects/prd-agent/design/boards/BRD-9F2A/frames')).toBe(
+      '/api/projects/:projectId/design/boards/:boardId/frames',
+    );
+    expect(normalizedDesignPath('/api/projects/prd-agent/design/boards/BRD-9F2A/export?format=canvas')).toBe(
+      '/api/projects/:projectId/design/boards/:boardId/export',
+    );
+  });
+
+  it('supports board CRUD, requestId idempotency, summary HTML omission without drag data loss, and permission/secret guards', async () => {
+    const reqId = randomUUID();
+    const sampleHtmlA = '<!doctype html><html><head><title>方向一</title></head><body><main>工作队列优先</main></body></html>';
+    const createRes = await fetch(`${api}/boards`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        requestId: reqId,
+        id: 'BRD-9F2A',
+        title: 'MAP 移动端首页四方向探索画板',
+        scope: { systemId: 'map', moduleId: 'mobile-home' },
+        defaultLayout: 'row',
+        frames: [
+          {
+            id: 'f-1a',
+            code: '1a',
+            title: '基准：现状 1:1 还原',
+            file: '1a-baseline.html',
+            x: 32,
+            y: 24,
+            width: 375,
+            height: 640,
+            html: sampleHtmlA,
+          },
+        ],
+      }),
+    });
+    expect(createRes.status).toBe(201);
+    const createdPayload = await createRes.json();
+    expect(createdPayload.reused).toBe(false);
+    expect(createdPayload.board.id).toBe('BRD-9F2A');
+
+    // Idempotent retry with same requestId returns 200 reused: true
+    const retryRes = await fetch(`${api}/boards`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        requestId: reqId,
+        id: 'BRD-9F2A',
+        title: 'MAP 移动端首页四方向探索画板',
+        scope: { systemId: 'map', moduleId: 'mobile-home' },
+        defaultLayout: 'row',
+        frames: [
+          {
+            id: 'f-1a',
+            code: '1a',
+            title: '基准：现状 1:1 还原',
+            file: '1a-baseline.html',
+            x: 32,
+            y: 24,
+            width: 375,
+            height: 640,
+            html: sampleHtmlA,
+          },
+        ],
+      }),
+    });
+    expect(retryRes.status).toBe(200);
+    expect((await retryRes.json()).reused).toBe(true);
+
+    // Upsert 2nd frame via POST /boards/:id/frames
+    const frameRes = await fetch(`${api}/boards/BRD-9F2A/frames`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        code: '1b',
+        title: '方向一：今天的工作队列',
+        file: '1b-queue.html',
+        width: 375,
+        height: 640,
+        html: '<!doctype html><html><body><h1>今天有 3 件事在等你</h1></body></html>',
+      }),
+    });
+    expect(frameRes.status).toBe(201);
+    const afterUpsert = (await frameRes.json()).board as DesignBoardEntry;
+    expect(afterUpsert.frames).toHaveLength(2);
+    expect(afterUpsert.frames[1].code).toBe('1b');
+
+    // Summary projection omits heavy HTML, and dragging a summarized frame preserves stored HTML!
+    const wsSummaryRes = await fetch(`${api}?view=summary`);
+    expect(wsSummaryRes.status).toBe(200);
+    const wsSummary = (await wsSummaryRes.json()) as DesignWorkspace;
+    expect(wsSummary.boards).toHaveLength(1);
+    expect(wsSummary.boards![0].frames[0].html).toBeUndefined();
+    expect(wsSummary.boards![0].frames[0].htmlOmitted).toBe(true);
+
+    // Simulate UI dragging summarized frame (without html field) to new coordinates
+    const movedSummary = {
+      ...wsSummary.boards![0],
+      frames: wsSummary.boards![0].frames.map((f, idx) => (idx === 0 ? { ...f, x: 120, y: 64 } : f)),
+    };
+    const putRes = await fetch(`${api}/boards/BRD-9F2A`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(movedSummary),
+    });
+    expect(putRes.status).toBe(200);
+
+    // Reload from a brand-new DesignBoardService instance on the same FileProjectRevisionStore
+    const reloadedService = new DesignBoardService(boardStore);
+    const reloaded = await reloadedService.get(projectId, writerActor, 'BRD-9F2A');
+    expect(reloaded.frames[0].x).toBe(120);
+    expect(reloaded.frames[0].y).toBe(64);
+    expect(reloaded.frames[0].html).toBe(sampleHtmlA);
+
+    // Secret guard rejects embedded credentials
+    const secretRes = await fetch(`${api}/boards/BRD-9F2A/frames`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        code: '1z',
+        title: '泄露测试',
+        html: '<div>AI_ACCESS_KEY=secret_live_token_123456</div>',
+      }),
+    });
+    expect(secretRes.status).toBe(422);
+
+    // Zero-permission-application personal boards & anti-clutter isolation:
+    // 1. Read-only actor (no design:write) CAN create & edit their own personal board,
+    //    while promoting to a formal DesignEntry requirement STILL requires design:write (403).
+    currentActor = readerActor;
+    const readerPersonalRes = await fetch(`${api}/boards`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: 'BRD-READ01', title: '前端成员个人探索画板' }),
+    });
+    expect(readerPersonalRes.status).toBe(201);
+    const readerPersonal = (await readerPersonalRes.json()).board as DesignBoardEntry;
+    expect(readerPersonal.visibility).toBe('personal');
+    expect(readerPersonal.ownerId).toBe(readerActor.id);
+
+    // Reader sees their own personal board BRD-READ01, while writerActor's personal board BRD-9F2A is isolated from reader's list!
+    const readerList = (await (await fetch(`${api}/boards`)).json()).boards as DesignBoardEntry[];
+    expect(readerList.map(b => b.id)).toEqual(['BRD-READ01']);
+
+    // Direct deep-link GET /boards/BRD-9F2A still works for reader, while mutating writerActor's personal board is blocked (403 board_owner_required)
+    const directReadRes = await fetch(`${api}/boards/BRD-9F2A`);
+    expect(directReadRes.status).toBe(200);
+    const forbiddenMutateOtherPersonal = await fetch(`${api}/boards/BRD-9F2A`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: '越权修改他人个人画板' }),
+    });
+    expect(forbiddenMutateOtherPersonal.status).toBe(403);
+    expect((await forbiddenMutateOtherPersonal.json()).error).toBe('board_owner_required');
+
+    // Reader can select winner on their own personal board, but promote-requirement to formal DesignEntry requires design:write
+    const readerWinnerRes = await fetch(`${api}/boards/BRD-READ01/frames/${encodeURIComponent('方案 A')}/decide`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'select-winner' }),
+    });
+    expect(readerWinnerRes.status).toBe(201);
+    const readerPromoteRes = await fetch(`${api}/boards/BRD-READ01/frames/${encodeURIComponent('方案 A')}/decide`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'promote-requirement' }),
+    });
+    expect(readerPromoteRes.status).toBe(403);
+    expect((await readerPromoteRes.json()).error).toBe('design_write_required');
+
+    // Clean up reader's own personal board
+    const readerDeleteOwn = await fetch(`${api}/boards/BRD-READ01`, { method: 'DELETE' });
+    expect(readerDeleteOwn.status).toBe(200);
+
+    // Non-owner cannot delete writerActor's board; once writerActor shares BRD-9F2A to team, colleagues see it in list()
+    currentActor = otherWriterActor;
+    expect((await (await fetch(`${api}/boards`)).json()).boards).toEqual([]);
+    const forbiddenDelete = await fetch(`${api}/boards/BRD-9F2A`, { method: 'DELETE' });
+    expect(forbiddenDelete.status).toBe(403);
+
+    currentActor = writerActor;
+    const shareTeamRes = await fetch(`${api}/boards/BRD-9F2A`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ visibility: 'team', teamId: 'team-fe', teamLabel: '前端体验组' }),
+    });
+    expect(shareTeamRes.status).toBe(200);
+    currentActor = otherWriterActor;
+    const sharedList = (await (await fetch(`${api}/boards`)).json()).boards as DesignBoardEntry[];
+    expect(sharedList.map(b => b.id)).toEqual(['BRD-9F2A']);
+    expect(sharedList[0].teamLabel).toBe('前端体验组');
+
+    // Read-only non-owner cannot mint unauthenticated public share links on someone else's team board, while team member with write permission can
+    currentActor = readerActor;
+    const forbiddenPublicShare = await fetch(`${api}/boards/BRD-9F2A/shares`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ expiresInHours: 24 }),
+    });
+    expect(forbiddenPublicShare.status).toBe(403);
+    expect((await forbiddenPublicShare.json()).error).toBe('board_owner_required');
+
+    currentActor = otherWriterActor;
+    const allowedTeamShare = await fetch(`${api}/boards/BRD-9F2A/shares`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ expiresInHours: 24 }),
+    });
+    expect(allowedTeamShare.status).toBe(201);
+
+    // Dynamic design reference (tags: ['board:BRD-...']) automatically treats a personal board as team-editable on server mutations
+    const dynService = new DesignBoardService(new InMemoryBoardRevisionStore(), {
+      readDesigns: async () => [
+        {
+          id: 'DSN-99AA01',
+          projectId,
+          comments: [],
+          runs: [],
+          versions: [
+            {
+              version: 1,
+              title: '引用个人画板的正式稿',
+              sourceCommit: 'c'.repeat(40),
+              sha256: '2'.repeat(64),
+              prototypeId: 'p-1',
+              createdAt: '2026-12-17T00:00:00.000Z',
+              publisher: { id: 'u-lin', label: '林岚' },
+              note: '关联画板: BRD-DYN1',
+              screens: [],
+              acceptance: [],
+              rationale: '',
+              spec: {},
+              tags: ['board:BRD-DYN1'],
+              decisionIds: [],
+              resolves: {},
+            },
+          ],
+        },
+      ],
+    });
+    await dynService.create(projectId, writerActor, { id: 'BRD-DYN1', title: '被正式稿动态引用的画板' });
+    const dynUpdated = await dynService.update(projectId, otherWriterActor, 'BRD-DYN1', {
+      title: '团队成员协同修订被正式稿引用的画板',
+    });
+    expect(dynUpdated.board.title).toBe('团队成员协同修订被正式稿引用的画板');
+
+    currentActor = stewardActor;
+    const okDelete = await fetch(`${api}/boards/BRD-9F2A`, { method: 'DELETE' });
+    expect(okDelete.status).toBe(200);
+    expect((await (await fetch(`${api}/boards`)).json()).boards).toEqual([]);
+  });
+
+  it('round-trips Portable .dc.html, JSON Canvas Spec 1.0, and W3C DTCG 2025.10 tokens losslessly', async () => {
+    const html1 = '<!doctype html><html><head><title>方案A</title></head><body><button data-quote="a&quot;b">点击交互</button><script>window.__ok = 1;</script></body></html>';
+    const html2 = '<!doctype html><html><head><title>方案B</title></head><body><section>宽屏矩阵对比 · 中文无损</section></body></html>';
+
+    const createRes = await fetch(`${api}/boards`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        id: 'BRD-4C18',
+        title: 'LLMGW 网关实时遥测双方案画板',
+        frames: [
+          { id: 'gw-a', code: '方案 A', title: '双栏调用链审计', file: 'gw-a.html', x: 32, y: 24, width: 520, height: 420, html: html1 },
+          { id: 'gw-b', code: '方案 B', title: '拓扑降级热力台', file: 'gw-b.html', x: 580, y: 40, width: 520, height: 420, html: html2 },
+        ],
+      }),
+    });
+    expect(createRes.status).toBe(201);
+
+    // 1. Portable .dc.html export & lossless import into a new board
+    const dcRes = await fetch(`${api}/boards/BRD-4C18/export?format=dc-html`);
+    expect(dcRes.status).toBe(200);
+    const dcPayload = await dcRes.json();
+    expect(dcPayload.filename).toBe('BRD-4C18.dc.html');
+    expect(dcPayload.content).toContain('cds-board-format');
+    expect(dcPayload.content).toContain('id="json-canvas-manifest"');
+
+    const parsed = parsePortableDcHtml(dcPayload.content, 'BRD-4C18.dc.html');
+    expect(parsed.isDcHtml).toBe(true);
+    expect(parsed.frames).toHaveLength(2);
+    expect(parsed.frames[0].html).toBe(html1);
+    expect(parsed.frames[1].html).toBe(html2);
+    expect(parsed.frames[1].x).toBe(580);
+
+    // Single-frame export
+    const singleRes = await fetch(`${api}/boards/BRD-4C18/export?format=dc-html&frame=${encodeURIComponent('方案 B')}`);
+    expect(singleRes.status).toBe(200);
+    const singlePayload = await singleRes.json();
+    expect(singlePayload.content).toBe(html2);
+
+    // 2. JSON Canvas Spec 1.0 export & spatial apply
+    const canvasRes = await fetch(`${api}/boards/BRD-4C18/export?format=canvas`);
+    expect(canvasRes.status).toBe(200);
+    const canvasPayload = await canvasRes.json();
+    expect(canvasPayload.filename).toBe('BRD-4C18.canvas');
+    const canvasDoc = JSON.parse(canvasPayload.content);
+    expect(canvasDoc.nodes).toHaveLength(2);
+    expect(canvasDoc.nodes[0]).toMatchObject({
+      id: 'gw-a',
+      type: 'file',
+      file: 'frames/gw-a.html',
+      x: 32,
+      y: 24,
+      width: 520,
+      height: 420,
+      x_cds: { boardId: 'BRD-4C18', code: '方案 A', sandbox: 'allow-scripts' },
+    });
+
+    const boardObj = (await (await fetch(`${api}/boards/BRD-4C18`)).json()).board as DesignBoardEntry;
+    canvasDoc.nodes[0].x = 96;
+    canvasDoc.nodes[0].y = 112;
+    const repositioned = applyJsonCanvasDocument(boardObj, canvasDoc);
+    expect(repositioned.frames[0].x).toBe(96);
+    expect(repositioned.frames[0].y).toBe(112);
+
+    // 3. W3C DTCG 2025.10 tokens.json export
+    const tokensRes = await fetch(`${api}/boards/BRD-4C18/export?format=tokens`);
+    expect(tokensRes.status).toBe(200);
+    const tokensDoc = JSON.parse((await tokensRes.json()).content);
+    expect(tokensDoc.$schema).toBe('https://tr.designtokens.org/format/');
+    expect(tokensDoc.color.canvas.boardAccent.$type).toBe('color');
+    expect(buildW3cDesignTokensJson(boardObj).dimension).toBeDefined();
+    expect(toJsonCanvasDocument(boardObj).edges).toEqual([]);
+    const portableHtml = toPortableDcHtml(boardObj);
+    expect(portableHtml).toContain('data-artboard-id="方案 A"');
+    expect(portableHtml).toContain('overscroll-behavior:none');
+    expect(portableHtml).toContain('touch-action:none');
+    expect(portableHtml).toContain('user-select:none');
+    expect(portableHtml).toContain('class="frame-shield"');
+    expect(portableHtml).toContain('id="grid-layer"');
+    expect(portableHtml).toContain('class="brand-id"');
+    expect(portableHtml).toContain('class="frame-dot"');
+    expect(portableHtml).not.toContain('按住任意位置拖移 · 双击画面进入交互');
+    expect(portableHtml).toContain('setPointerCapture');
+    expect(portableHtml).toContain('inertiaRaf');
+    const roundtripParsed = parsePortableDcHtml(portableHtml);
+    expect(roundtripParsed.isDcHtml).toBe(true);
+    expect(roundtripParsed.frames[0].html).not.toContain('data-cds-portable-bridge');
+  });
+
+  it('renders Figma + FigJam mixed library, light cross-references, sandboxed HTML canvas, and Present mode with zero emojis', async () => {
+    const boardA: DesignBoardEntry = {
+      id: 'BRD-7E05',
+      projectId,
+      title: 'CDS 分支拓扑早期三方案草图画板',
+      scope: { systemId: 'cds', moduleId: 'branches' },
+      createdAt: '2026-12-14T08:00:00.000Z',
+      updatedAt: '2026-12-14T09:00:00.000Z',
+      author: { id: 'u-lin', label: '林岚' },
+      defaultLayout: 'row',
+      deviceHint: '3 张桌面宽屏 HTML',
+      frames: [
+        {
+          id: 'cds-1a',
+          code: '1a',
+          title: '树状拓扑草图',
+          file: '1a-tree.html',
+          x: 32,
+          y: 24,
+          width: 480,
+          height: 400,
+          html: '<!doctype html><html><body><div>沙箱内真实 HTML</div></body></html>',
+        },
+        {
+          id: 'cds-1b',
+          code: '1b',
+          title: '泳道矩阵草图',
+          file: '1b-lanes.html',
+          x: 536,
+          y: 24,
+          width: 480,
+          height: 400,
+          template: 'cds-lanes',
+        },
+      ],
+    };
+
+    const designDraft: DesignEntry = {
+      id: 'DSN-88B310',
+      projectId,
+      scope: { systemId: 'cds', moduleId: 'branches' },
+      reviewRequested: true,
+      comments: [],
+      runs: [],
+      versions: [
+        {
+          version: 1,
+          title: 'CDS 分支预览 · 树状拓扑正式验收稿',
+          sourceCommit: 'a'.repeat(40),
+          sha256: '1'.repeat(64),
+          prototypeId: 'proto-1',
+          createdAt: '2026-12-14T09:30:00.000Z',
+          publisher: { id: 'u-lin', label: '林岚' },
+          note: '收敛自早期画板探索（关联画板: BRD-7E05）',
+          screens: [],
+          acceptance: [],
+          rationale: '',
+          spec: {},
+          tags: ['board:BRD-7E05'],
+          decisionIds: [],
+          resolves: {},
+          framework: 'FW-CDS-UI',
+          frameworkVersion: 3,
+        },
+      ],
+    };
+
+    expect(sourceBoardIdOfVersion(designDraft.versions[0].note, designDraft.versions[0].tags)).toBe('BRD-7E05');
+    const linkedBoards = attachBoardDesignReferences([boardA], [designDraft]);
+    expect(linkedBoards[0].referencedByDesignId).toBe('DSN-88B310');
+
+    const mockWorkspace: DesignWorkspace = {
+      projectId,
+      designs: [designDraft],
+      boards: linkedBoards,
+      frameworks: [
+        {
+          id: 'FW-CDS-UI',
+          projectId,
+          versions: [
+            {
+              version: 3,
+              title: 'CDS 公共界面框架',
+              sourceCommit: 'b'.repeat(40),
+              at: '2026-12-14T00:00:00.000Z',
+              by: 'u-lin',
+              material: {},
+            },
+          ],
+        },
+      ],
+      systems: [
+        {
+          id: 'cds',
+          name: 'CDS 交付控制台',
+          framework: 'FW-CDS-UI',
+          modules: [{ id: 'branches', name: '分支拓扑' }],
+        },
+      ],
+      permissions: {
+        write: true,
+        review: true,
+        steward: true,
+        actorId: 'u-lin',
+      },
+    };
+
+    // 1. Mixed Library ("all") shows Attention section, Design card with "引自画板 BRD-7E05", and Board card with "被 DSN-88B310 引用"
+    const allLibraryHtml = renderToStaticMarkup(
+      createElement(
+        MemoryRouter,
+        null,
+        createElement(DesignLibrary, {
+          workspace: mockWorkspace,
+          boards: linkedBoards,
+          kindFilter: 'all',
+          query: { search: '', group: '', status: '', tag: '', framework: '', system: '', module: '' },
+          onChange: () => {},
+          mode: 'cards',
+          viewer: { designs: {}, briefs: {} },
+          frameworkList: false,
+          onFramework: () => {},
+          onReview: () => {},
+          onLarge: () => {},
+        }),
+      ),
+    );
+    expect(allLibraryHtml).toContain('等你处理');
+    expect(allLibraryHtml).toContain('引自画板 BRD-7E05');
+    expect(allLibraryHtml).toContain('被 DSN-88B310 引用');
+    expect(allLibraryHtml).toContain('1 份设计稿 · 1 张画板');
+
+    // 1b. Personal board owned by current user renders in dedicated "我的个人画板" without polluting shared folders
+    const personalBoardB: DesignBoardEntry = {
+      ...boardA,
+      id: 'BRD-PERS9',
+      title: '我的前端个人草稿画板（不打扰团队）',
+      visibility: 'personal',
+      ownerId: 'u-lin',
+      ownerLabel: '林岚',
+      referencedByDesignId: undefined,
+      referencedByDesignIds: undefined,
+    };
+    const withPersonalHtml = renderToStaticMarkup(
+      createElement(
+        MemoryRouter,
+        null,
+        createElement(DesignLibrary, {
+          workspace: mockWorkspace,
+          boards: [...linkedBoards, personalBoardB],
+          kindFilter: 'all',
+          query: { search: '', group: '', status: '', tag: '', framework: '', system: '', module: '' },
+          onChange: () => {},
+          mode: 'cards',
+          viewer: { designs: {}, briefs: {} },
+          frameworkList: false,
+          onFramework: () => {},
+          onReview: () => {},
+          onLarge: () => {},
+        }),
+      ),
+    );
+    expect(withPersonalHtml).toContain('data-testid="section-personal-boards"');
+    expect(withPersonalHtml).toContain('我的前端个人草稿画板（不打扰团队）');
+    // Folder count stays 1 design + 1 shared board (personalBoardB does not pollute shared folders!)
+    expect(withPersonalHtml).toContain('1 份设计稿 · 1 张画板');
+
+    // 1c. Pending visibility toggle is preserved when an older in-flight PUT response merges back, while decide (promote-requirement) applies server team promotion
+    const pendingWithdrawn: DesignBoardEntry = { ...personalBoardB, visibility: 'personal', revision: 2 };
+    const stalePutServerResp: DesignBoardEntry = { ...personalBoardB, visibility: 'team', revision: 3 };
+    expect(mergeServerMetaIntoPendingDraft(pendingWithdrawn, stalePutServerResp, 'put').visibility).toBe('personal');
+    expect(mergeServerMetaIntoPendingDraft(pendingWithdrawn, stalePutServerResp, 'decide').visibility).toBe('team');
+
+    // 2. Filtering "board" hides "等你处理" while showing boards
+    const boardOnlyHtml = renderToStaticMarkup(
+      createElement(
+        MemoryRouter,
+        null,
+        createElement(DesignLibrary, {
+          workspace: mockWorkspace,
+          boards: linkedBoards,
+          kindFilter: 'board',
+          query: { search: '', group: '', status: '', tag: '', framework: '', system: '', module: '' },
+          onChange: () => {},
+          mode: 'cards',
+          viewer: { designs: {}, briefs: {} },
+          frameworkList: false,
+          onFramework: () => {},
+          onReview: () => {},
+          onLarge: () => {},
+        }),
+      ),
+    );
+    expect(boardOnlyHtml).not.toContain('data-testid="section-attention"');
+    expect(boardOnlyHtml).toContain('CDS 分支拓扑早期三方案草图画板');
+
+    // 3. 2D Board Canvas renders sandbox="allow-scripts" iframe for raw HTML frames and light reference chip
+    const canvasHtml = renderToStaticMarkup(
+      createElement(
+        MemoryRouter,
+        null,
+        createElement(DesignBoardCanvas, {
+          projectId,
+          boards: linkedBoards,
+          activeBoard: linkedBoards[0],
+          presentMode: false,
+          panel: '',
+          onSelectBoard: () => {},
+          onOpenPanel: () => {},
+          onTogglePresent: () => {},
+          onOpenDesign: () => {},
+          onUpdateBoard: () => {},
+        }),
+      ),
+    );
+    expect(canvasHtml).toContain('sandbox="allow-scripts"');
+    expect(canvasHtml).toContain('data-testid="board-canvas-topbar"');
+    expect(canvasHtml).toContain('class="db-canvas-grid-layer"');
+    expect(canvasHtml).not.toContain('class="db-board-editorial-head"');
+    expect(canvasHtml).not.toContain('class="db-float-top-row"');
+    expect(canvasHtml).toContain('data-testid="board-fullscreen-toggle-btn"');
+    expect(canvasHtml).toContain('画面排布');
+    expect(canvasHtml).toContain('导入 HTML / .dc.html');
+    expect(canvasHtml).toContain('交互与摆位');
+    expect(canvasHtml).toContain('2 张 HTML');
+
+    // 4. Board-internal Present mode renders frame counter & step controls
+    const presentHtml = renderToStaticMarkup(
+      createElement(
+        MemoryRouter,
+        null,
+        createElement(DesignBoardCanvas, {
+          projectId,
+          boards: linkedBoards,
+          activeBoard: linkedBoards[0],
+          initialFrameCode: '1b',
+          presentMode: true,
+          panel: '',
+          onSelectBoard: () => {},
+          onOpenPanel: () => {},
+          onTogglePresent: () => {},
+          onOpenDesign: () => {},
+          onUpdateBoard: () => {},
+        }),
+      ),
+    );
+    expect(presentHtml).toContain('Present 演示模式');
+    expect(presentHtml).toContain('2 / 2');
+
+    // 5. Source files strictly zero emojis
+    for (const rel of [
+      'src/shared/design-board.ts',
+      'src/services/design-board.ts',
+      'src/services/design-board-mcp.ts',
+      'web/src/pages/design-workspace/DesignBoardCanvas.tsx',
+      'web/src/pages/design-workspace/DesignLibrary.tsx',
+      'web/src/pages/design-workspace/design-board.css',
+    ]) {
+      const content = await readFile(path.resolve(rel), 'utf8');
+      expect(EMOJI_OR_CIRCLED_RE.test(content), `${rel} must contain zero emojis`).toBe(false);
+    }
+  });
+
+  it('supports H (real ZIP/PNG/PDF exports + ZIP round-trip), I (notes + edges), J (voting + winner -> formal requirement), K (revocable public share tokens), and L (MCP 2025-03-26 JSON-RPC)', async () => {
+    const baseOrigin = api.replace(`/api/projects/${projectId}/design`, '');
+
+    // 1. L: Create board & push frames + notes + edges through Standard MCP JSON-RPC 2.0
+    const mcpInitRes = await fetch(`${api}/boards-mcp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'vitest', version: '1.0' } },
+      }),
+    });
+    expect(mcpInitRes.status).toBe(200);
+    const mcpInit = await mcpInitRes.json();
+    expect(mcpInit.result.protocolVersion).toBe('2025-03-26');
+    expect(mcpInit.result.serverInfo.name).toBe('cds-design-boards');
+
+    const mcpNotif = await fetch(`${api}/boards-mcp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }),
+    });
+    expect(mcpNotif.status).toBe(202);
+
+    const mcpToolsRes = await fetch(`${api}/boards-mcp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list' }),
+    });
+    const mcpTools = (await mcpToolsRes.json()).result.tools as Array<{ name: string }>;
+    expect(mcpTools.map(t => t.name)).toEqual([
+      'cds_board_list',
+      'cds_board_get',
+      'cds_board_create',
+      'cds_board_put_frame',
+      'cds_board_put_note',
+      'cds_board_pull_winner',
+      'cds_framework_list',
+      'cds_framework_get_template',
+      'cds_framework_validate',
+    ]);
+
+    const mcpCreateRes = await fetch(`${api}/boards-mcp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 3,
+        method: 'tools/call',
+        params: {
+          name: 'cds_board_create',
+          arguments: {
+            title: '国际终态全链路验证画板',
+            frames: [
+              {
+                code: '1a',
+                title: '现状宫格基准',
+                file: '1a-base.html',
+                width: 375,
+                height: 640,
+                html: '<!doctype html><html><body><h1>基准宫格 1a</h1></body></html>',
+              },
+            ],
+          },
+        },
+      }),
+    });
+    const createdInfo = JSON.parse((await mcpCreateRes.json()).result.content[0].text);
+    const boardId = createdInfo.boardId as string;
+    expect(boardId).toMatch(/^BRD-/);
+
+    // Push 1b with Claude-Design-style note (definition / approach / tradeoff) + flow edge from 1a!
+    const mcpPutRes = await fetch(`${api}/boards-mcp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 4,
+        method: 'tools/call',
+        params: {
+          name: 'cds_board_put_frame',
+          arguments: {
+            boardId,
+            code: '1b',
+            title: '今日工作队列方案',
+            file: '1b-queue.html',
+            width: 375,
+            height: 640,
+            html: '<!doctype html><html><body><h1>今日工作队列 1b</h1></body></html>',
+            connectFrom: '1a',
+            edgeLabel: '队列重构演进',
+            note: {
+              title: '1b 方案说明卡',
+              definition: '首屏聚焦今日待处理事项',
+              approach: '主队列占首屏 1/3，应用收进底栏',
+              tradeoff: '低频入口退至二线',
+              color: 'violet',
+            },
+          },
+        },
+      }),
+    });
+    const putInfo = JSON.parse((await mcpPutRes.json()).result.content[0].text);
+    expect(putInfo.frameCount).toBe(2);
+    expect(putInfo.noteCount).toBe(1);
+    expect(putInfo.edgeCount).toBe(1);
+
+    // 2. J-轻: Vote, leave 1-line comment, mark 1b as winner, and promote to formal DesignRequirement!
+    currentActor = readerActor;
+    const voteRes = await fetch(`${api}/boards/${boardId}/frames/1b/decide`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'vote',
+        comment: '首屏待办队列主次非常清晰，赞同采用 1b',
+      }),
+    });
+    expect(voteRes.status).toBe(201);
+    const afterVote = (await voteRes.json()).board as DesignBoardEntry;
+    const frame1b = afterVote.frames.find(f => f.code === '1b')!;
+    expect(frame1b.votes).toHaveLength(1);
+    expect(frame1b.comments?.[0].body).toContain('赞同采用 1b');
+
+    currentActor = writerActor;
+    const promoteRes = await fetch(`${api}/boards/${boardId}/frames/1b/decide`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'promote-requirement',
+        designKey: 'mobile-home/today-queue-v1',
+        title: 'MAP 移动端首页 · 今日工作队列正式稿需求',
+      }),
+    });
+    expect(promoteRes.status).toBe(201);
+    const afterPromote = (await promoteRes.json()).board as DesignBoardEntry;
+    expect(afterPromote.winnerFrameId).toBe(frame1b.id);
+    expect(afterPromote.promotedDesignKey).toBe('mobile-home/today-queue-v1');
+
+    // Verify formal DesignRequirement actually landed in DesignWorkspace & DesignIntake!
+    const intakeRes = await fetch(`${api}/intake`);
+    expect(intakeRes.status).toBe(200);
+    const intake = await intakeRes.json();
+    const promotedReq = intake.requirements.find(
+      (r: { designKey: string }) => r.designKey === 'mobile-home/today-queue-v1',
+    );
+    expect(promotedReq).toBeDefined();
+    expect(promotedReq.requirements).toContain(`关联画板: ${boardId}`);
+
+    // Pull winner via MCP tool
+    const mcpPullRes = await fetch(`${api}/boards-mcp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 5,
+        method: 'tools/call',
+        params: { name: 'cds_board_pull_winner', arguments: { boardId } },
+      }),
+    });
+    const pulledWinner = JSON.parse((await mcpPullRes.json()).result.content[0].text);
+    expect(pulledWinner.isWinner).toBe(true);
+    expect(pulledWinner.frame.code).toBe('1b');
+    expect(pulledWinner.note.definition).toBe('首屏聚焦今日待处理事项');
+
+    // 3. H: Real binary exports (.zip, 2x PNG, multi-page PDF) + .zip lossless import into a new board!
+    const zipDownloadRes = await fetch(`${api}/boards/${boardId}/export?format=zip&download=true`);
+    expect(zipDownloadRes.status).toBe(200);
+    expect(zipDownloadRes.headers.get('content-type')).toContain('application/zip');
+    const zipBuf = Buffer.from(await zipDownloadRes.arrayBuffer());
+    expect(zipBuf.subarray(0, 4).toString('hex')).toBe('504b0304'); // PKZIP magic header
+
+    // Import that exact .zip into a brand-new board and verify frames + notes + edges + winner survive!
+    const reimportRes = await fetch(`${api}/boards`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        id: 'BRD-ZIP1',
+        zipBase64: zipBuf.toString('base64'),
+      }),
+    });
+    expect(reimportRes.status).toBe(201);
+    const reimported = (await reimportRes.json()).board as DesignBoardEntry;
+    expect(reimported.frames).toHaveLength(2);
+    expect(reimported.notes).toHaveLength(1);
+    expect(reimported.notes?.[0].definition).toBe('首屏聚焦今日待处理事项');
+    expect(reimported.edges).toHaveLength(1);
+    expect(reimported.winnerFrameId).toBe(frame1b.id);
+
+    // Real 2x PNG binary validation (passes designPngDimensions!)
+    const pngRes = await fetch(`${api}/boards/${boardId}/export?format=png&bg=dots&download=true`);
+    expect(pngRes.status).toBe(200);
+    expect(pngRes.headers.get('content-type')).toContain('image/png');
+    const pngBuf = Buffer.from(await pngRes.arrayBuffer());
+    const dims = designPngDimensions(pngBuf);
+    expect(dims).toBeDefined();
+    expect(dims!.width).toBeGreaterThanOrEqual(520);
+    expect(dims!.height).toBeGreaterThanOrEqual(380);
+
+    // Real multi-page PDF binary validation (%PDF- header & %%EOF trailer)
+    const pdfRes = await fetch(`${api}/boards/${boardId}/export?format=pdf&download=true`);
+    expect(pdfRes.status).toBe(200);
+    expect(pdfRes.headers.get('content-type')).toContain('application/pdf');
+    const pdfBuf = Buffer.from(await pdfRes.arrayBuffer());
+    expect(pdfBuf.subarray(0, 5).toString('ascii')).toBe('%PDF-');
+    expect(pdfBuf.toString('ascii')).toContain('%%EOF');
+
+    // 4. K: Expiring & Revocable Signed Public Read-Only Share Link (/api/public/design-boards/:token)
+    const shareCreateRes = await fetch(`${api}/boards/${boardId}/shares`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ expiresInHours: 72, label: '飞书产品周会外发链接' }),
+    });
+    expect(shareCreateRes.status).toBe(201);
+    const sharePayload = await shareCreateRes.json();
+    expect(sharePayload.token).toMatch(/^[a-f0-9]{32}$/);
+    expect(sharePayload.share.tokenHash).toBe(''); // Never leaks hash to client
+    expect(sharePayload.sharePath).toBe(`/b/${sharePayload.token}`);
+
+    // Unauthenticated visitor (even when currentActor has NO project access) can read public board via token!
+    const savedActor = currentActor;
+    currentActor = null as unknown as DesignActor;
+    const pubRes = await fetch(`${baseOrigin}/api/public/design-boards/${sharePayload.token}`);
+    expect(pubRes.status).toBe(200);
+    const pubData = await pubRes.json();
+    expect(pubData.board.id).toBe(boardId);
+    expect(pubData.board.shares).toBeUndefined(); // Strips share records
+    expect(pubData.board.frames[1].votes[0].actorId).toBe('voter-1'); // Scrubs internal actor IDs
+    expect(pubData.board.notes).toHaveLength(1);
+
+    // Owner revokes the share link -> public access immediately returns 410 Gone!
+    currentActor = savedActor;
+    const revokeRes = await fetch(
+      `${api}/boards/${boardId}/shares/${sharePayload.share.id}`,
+      { method: 'DELETE' },
+    );
+    expect(revokeRes.status).toBe(200);
+
+    currentActor = null as unknown as DesignActor;
+    const revokedPubRes = await fetch(`${baseOrigin}/api/public/design-boards/${sharePayload.token}`);
+    expect(revokedPubRes.status).toBe(410);
+
+    // 5. Review regressions: share idempotent replay keeps token, single-frame dc.html scopes notes, stale snapshot rejected with 409, empty array clears notes/edges, unavailable renderer returns 503, and scoped publish key reaches MCP/decide/shares
+    currentActor = savedActor;
+    const shareReqId = randomUUID();
+    const shareFirst = await (
+      await fetch(`${api}/boards/${boardId}/shares`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ requestId: shareReqId, expiresInHours: 24 }),
+      })
+    ).json();
+    const shareReplay = await (
+      await fetch(`${api}/boards/${boardId}/shares`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ requestId: shareReqId, expiresInHours: 24 }),
+      })
+    ).json();
+    expect(shareReplay.reused).toBe(true);
+    expect(shareReplay.token).toBe(shareFirst.token);
+    expect(shareReplay.sharePath).toBe(`/b/${shareFirst.token}`);
+
+    // Single-frame public share HTML (/b/:token?frame=) only includes notes linked to that frame
+    const boardForSingle = await boardService.get(projectId, writerActor, boardId);
+    const single1aHtml = toPortableDcHtml(boardForSingle, { singleFrameSelector: '1a', readOnlyShare: true });
+    expect(single1aHtml).not.toContain('首屏聚焦今日待处理事项');
+    const single1bHtml = toPortableDcHtml(boardForSingle, { singleFrameSelector: '1b', readOnlyShare: true });
+    expect(single1bHtml).toContain('首屏聚焦今日待处理事项');
+
+    // Stale board snapshot with outdated revision is rejected with 409 instead of deleting concurrent agent frame
+    const staleSnapshot = {
+      ...boardForSingle,
+      revision: (boardForSingle.revision ?? 2) - 1,
+      frames: [boardForSingle.frames[0]],
+    };
+    const stalePut = await fetch(`${api}/boards/${boardId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(staleSnapshot),
+    });
+    expect(stalePut.status).toBe(409);
+    expect((await boardService.get(projectId, writerActor, boardId)).frames).toHaveLength(2);
+
+    // Deleting the last note and last edge via empty arrays persists deletion
+    const latestBoard = await boardService.get(projectId, writerActor, boardId);
+    const clearNotesEdgesRes = await fetch(`${api}/boards/${boardId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...latestBoard, notes: [], edges: [] }),
+    });
+    expect(clearNotesEdgesRes.status).toBe(200);
+    const afterClear = await boardService.get(projectId, writerActor, boardId);
+    expect(afterClear.notes).toBeUndefined();
+    expect(afterClear.edges).toBeUndefined();
+
+    // Unavailable headless renderer returns actionable 503 instead of fabricated placeholder PNG/PDF
+    const noRendererService = new DesignBoardService(boardStore, {
+      renderSnapshot: async () => null,
+    });
+    await expect(
+      noRendererService.exportBoard(projectId, writerActor, boardId, 'png'),
+    ).rejects.toMatchObject({ status: 503, code: 'board_export_renderer_unavailable' });
+    await expect(
+      noRendererService.exportBoard(projectId, writerActor, boardId, 'pdf'),
+    ).rejects.toMatchObject({ status: 503, code: 'board_export_renderer_unavailable' });
+
+    // Non-collaboration project keys (both designAccess: 'publish' AND plain project rw keys without designAccess) permit boards & boards-mcp without requiring design-publish application, while formal design packages remain restricted to designAccess === 'publish'
+    const mockState = {
+      getProject: (id: string) => (id === projectId ? { id: projectId, agentKeyCollaboration: false } : undefined),
+    } as never;
+    const publishKey = {
+      keyId: 'key-design-pub',
+      projectId,
+      designAccess: 'publish',
+    } as never;
+    const plainProjectKey = {
+      keyId: 'key-project-rw',
+      projectId,
+      projectAccess: 'rw',
+    } as never;
+    for (const [method, reqPath] of [
+      ['GET', `/api/projects/${projectId}/design/boards`],
+      ['POST', `/api/projects/${projectId}/design/boards`],
+      ['PUT', `/api/projects/${projectId}/design/boards/${boardId}`],
+      ['POST', `/api/projects/${projectId}/design/boards/${boardId}/frames`],
+      ['POST', `/api/projects/${projectId}/design/boards-mcp`],
+      ['POST', `/api/projects/${projectId}/design/boards/${boardId}/frames/1b/decide`],
+      ['POST', `/api/projects/${projectId}/design/boards/${boardId}/shares`],
+      ['DELETE', `/api/projects/${projectId}/design/boards/${boardId}/shares/BSH-1A2B`],
+    ] as const) {
+      expect(
+        projectKeyAllowsRequest({ method, path: reqPath, query: {} } as never, publishKey, mockState),
+        `publishKey ${method} ${reqPath}`,
+      ).toBe(true);
+      expect(
+        projectKeyAllowsRequest({ method, path: reqPath, query: {} } as never, plainProjectKey, mockState),
+        `plainProjectKey ${method} ${reqPath}`,
+      ).toBe(true);
+    }
+    expect(
+      projectKeyAllowsRequest(
+        { method: 'POST', path: `/api/projects/${projectId}/design/packages`, query: {} } as never,
+        plainProjectKey,
+        mockState,
+      ),
+    ).toBe(false);
+    expect(
+      projectKeyAllowsRequest(
+        { method: 'POST', path: `/api/projects/${projectId}/design/packages`, query: {} } as never,
+        publishKey,
+        mockState,
+      ),
+    ).toBe(true);
+
+    // 6. Round-2 regressions: starter frame CJK slug normalization, colon/slash requestId hashing, retry after transient promoteBrief error, and concurrent createShare CAS replay
+    const promotedPayloads: Array<{ requestId: string; designKey: string }> = [];
+    let shouldFailFirstPromotion = true;
+    const flakyPromotionService = new DesignBoardService(new InMemoryBoardRevisionStore(), {
+      promoteBrief: async (proj, act, payload) => {
+        expect(payload.requestId).toMatch(/^[A-Za-z0-9_.-]+$/);
+        expect(payload.designKey).toMatch(/^[a-z0-9]+(?:-[a-z0-9]+)*\/[a-z0-9]+(?:-[a-z0-9]+)*$/);
+        if (shouldFailFirstPromotion) {
+          shouldFailFirstPromotion = false;
+          throw new Error('transient workspace store outage');
+        }
+        promotedPayloads.push({ requestId: payload.requestId, designKey: payload.designKey });
+        return workspaceService.promoteBoardFrameBrief(proj, act, payload);
+      },
+    });
+    const starterCreated = await flakyPromotionService.create(projectId, writerActor, {
+      title: '默认双画框升级测试',
+      frames: [
+        { code: '方案 A', title: '默认方案甲', html: '<main>甲</main>', width: 375, height: 812 },
+        { code: '方案 B', title: '默认方案乙', html: '<main>乙</main>', width: 375, height: 812 },
+      ],
+    });
+    const complexReqId = 'req:promote/starter-a#1';
+    await expect(
+      flakyPromotionService.decideFrame(projectId, writerActor, starterCreated.board.id, '方案 A', {
+        action: 'promote-requirement',
+        requestId: complexReqId,
+      }),
+    ).rejects.toThrow('transient workspace store outage');
+    expect(promotedPayloads).toHaveLength(0);
+
+    // Retry with same requestId replays receipt AND retries unfinished promoteBrief
+    const retriedPromotion = await flakyPromotionService.decideFrame(
+      projectId,
+      writerActor,
+      starterCreated.board.id,
+      '方案 A',
+      {
+        action: 'promote-requirement',
+        requestId: complexReqId,
+      },
+    );
+    expect(retriedPromotion.reused).toBe(true);
+    expect(promotedPayloads).toHaveLength(1);
+    expect(promotedPayloads[0].designKey).toBe(`design-board/${starterCreated.board.id.toLowerCase()}-a`);
+
+    // Concurrent createShare where second caller loses first CAS append and replays winner receipt
+    const baseStore = new InMemoryBoardRevisionStore();
+    let interceptOnce = true;
+    let concurrentService!: DesignBoardService;
+    let nestedResultPromise: ReturnType<DesignBoardService['createShare']> | undefined;
+    const racingStore = {
+      read: (proj: string, after: number) => baseStore.read(proj, after),
+      append: async (commit: Parameters<InMemoryBoardRevisionStore['append']>[0]) => {
+        if (interceptOnce && commit.request.result.type === 'board.share.create') {
+          interceptOnce = false;
+          // Simulate another concurrent caller with the exact same requestId winning the commit first
+          nestedResultPromise = concurrentService.createShare(projectId, writerActor, commit.request.result.boardId, {
+            requestId: 'concurrent-share-req',
+            expiresInHours: 12,
+          });
+          await nestedResultPromise;
+          return false; // Outer caller loses CAS on attempt 0 and must replay on attempt 1
+        }
+        return baseStore.append(commit);
+      },
+    };
+    concurrentService = new DesignBoardService(racingStore);
+    const raceBoard = await concurrentService.create(projectId, writerActor, {
+      title: '并发分享回放校验',
+      frames: [{ code: '1a', title: '主画面', html: '<main>并发校验</main>' }],
+    });
+    const loserReplay = await concurrentService.createShare(projectId, writerActor, raceBoard.board.id, {
+      requestId: 'concurrent-share-req',
+      expiresInHours: 12,
+    });
+    const winnerResult = await nestedResultPromise!;
+    expect(winnerResult.reused).toBe(false);
+    expect(loserReplay.reused).toBe(true);
+    expect(loserReplay.token).toBe(winnerResult.token);
+    expect(loserReplay.share.id).toBe(winnerResult.share.id);
+    const resolvedPublic = await concurrentService.resolvePublicShare(loserReplay.token, [projectId]);
+    expect(resolvedPublic.board.id).toBe(raceBoard.board.id);
+
+    // 7. Round-3 regressions: duplicate ZIP filenames preserve distinct HTML, >120KB deflate ZIP decompresses without deadlock, >3600px board snapshot scales without clipping, frame-scoped exports exclude unrelated frames/notes/edges, and expired shares free MAX_BOARD_SHARES quota
+    const dupZipBoard = await concurrentService.create(projectId, writerActor, {
+      title: '同名画框与单帧导出隔离校验',
+      frames: [
+        { code: '1a', title: '甲方案', file: 'index.html', html: '<style>:root{--alpha-color:#112233;}</style><main>ALPHA_UNIQUE_BODY</main>', x: 40, y: 200, width: 480, height: 640 },
+        { code: '1b', title: '乙方案', file: 'index.html', html: '<style>:root{--beta-color:#445566;}</style><main>BETA_UNIQUE_BODY</main>', x: 560, y: 200, width: 480, height: 640 },
+      ],
+      notes: [
+        { id: 'note-alpha', title: '甲说明', definition: '仅关联甲方案', linkedFrameId: '', x: 40, y: 20, width: 480, height: 140 },
+        { id: 'note-beta', title: '乙说明', definition: '仅关联乙方案', linkedFrameId: '', x: 560, y: 20, width: 480, height: 140 },
+      ],
+    });
+    const createdFrames = dupZipBoard.board.frames;
+    const withLinkedNotes = await concurrentService.update(projectId, writerActor, dupZipBoard.board.id, {
+      notes: [
+        { id: 'note-alpha', title: '甲说明', definition: '仅关联甲方案', linkedFrameId: createdFrames[0].id, x: 40, y: 20, width: 480, height: 140 },
+        { id: 'note-beta', title: '乙说明', definition: '仅关联乙方案', linkedFrameId: createdFrames[1].id, x: 560, y: 20, width: 480, height: 140 },
+      ],
+      edges: [{ id: 'edge-ab', fromNode: createdFrames[0].id, toNode: createdFrames[1].id, label: '跳转' }],
+    });
+    const dupZipBytes = buildBoardZipBytes(withLinkedNotes.board);
+    const reimportedDup = await parseBoardZipBytes(dupZipBytes);
+    expect(reimportedDup.frames).toHaveLength(2);
+    expect(reimportedDup.frames[0].html).toContain('ALPHA_UNIQUE_BODY');
+    expect(reimportedDup.frames[1].html).toContain('BETA_UNIQUE_BODY');
+
+    // Frame-scoped canvas, tokens, and zip exports strictly exclude other frames, notes, and cross-frame edges
+    const scopedCanvasExport = await concurrentService.exportBoard(projectId, writerActor, dupZipBoard.board.id, 'canvas', '1a');
+    expect(scopedCanvasExport.content).toContain('甲说明');
+    expect(scopedCanvasExport.content).not.toContain('乙说明');
+    expect(scopedCanvasExport.content).not.toContain('edge-ab');
+
+    const scopedTokensExport = await concurrentService.exportBoard(projectId, writerActor, dupZipBoard.board.id, 'tokens', '1a');
+    expect(scopedTokensExport.content).toContain('#112233');
+    expect(scopedTokensExport.content).not.toContain('#445566');
+
+    const scopedZipExport = await concurrentService.exportBoard(projectId, writerActor, dupZipBoard.board.id, 'zip', '1a');
+    const parsedScopedZip = await parseBoardZipBytes(new Uint8Array(scopedZipExport.bytes!));
+    expect(parsedScopedZip.frames).toHaveLength(1);
+    expect(parsedScopedZip.notes ?? []).toHaveLength(1);
+    expect(parsedScopedZip.notes?.[0].definition).toBe('仅关联甲方案');
+    expect(parsedScopedZip.edges ?? []).toHaveLength(0);
+
+    // >120KB Deflate-compressed ZIP entry parses without stream backpressure deadlock
+    const largeHtml = `<!doctype html><html><body>${'<section>LARGE_DEFLATE_BLOCK_0123456789</section>\n'.repeat(3200)}</body></html>`;
+    const rawLargeBytes = Buffer.from(largeHtml, 'utf8');
+    expect(rawLargeBytes.length).toBeGreaterThan(120 * 1024);
+    const compressedLarge = deflateRawSync(rawLargeBytes);
+    const entryName = Buffer.from('frames/large.html', 'utf8');
+    const crc = crc32(rawLargeBytes);
+    const localHeader = Buffer.alloc(30 + entryName.length);
+    localHeader.writeUInt32LE(0x04034b50, 0);
+    localHeader.writeUInt16LE(20, 4);
+    localHeader.writeUInt16LE(0x0800, 6);
+    localHeader.writeUInt16LE(8, 8); // method 8 = Deflate
+    localHeader.writeUInt32LE(crc, 14);
+    localHeader.writeUInt32LE(compressedLarge.length, 18);
+    localHeader.writeUInt32LE(rawLargeBytes.length, 22);
+    localHeader.writeUInt16LE(entryName.length, 26);
+    entryName.copy(localHeader, 30);
+    const centralHeader = Buffer.alloc(46 + entryName.length);
+    centralHeader.writeUInt32LE(0x02014b50, 0);
+    centralHeader.writeUInt16LE(20, 4);
+    centralHeader.writeUInt16LE(20, 6);
+    centralHeader.writeUInt16LE(0x0800, 8);
+    centralHeader.writeUInt16LE(8, 10);
+    centralHeader.writeUInt32LE(crc, 16);
+    centralHeader.writeUInt32LE(compressedLarge.length, 20);
+    centralHeader.writeUInt32LE(rawLargeBytes.length, 24);
+    centralHeader.writeUInt16LE(entryName.length, 28);
+    centralHeader.writeUInt32LE(0, 42);
+    entryName.copy(centralHeader, 46);
+    const eocd = Buffer.alloc(22);
+    eocd.writeUInt32LE(0x06054b50, 0);
+    eocd.writeUInt16LE(1, 8);
+    eocd.writeUInt16LE(1, 10);
+    eocd.writeUInt32LE(centralHeader.length, 12);
+    eocd.writeUInt32LE(localHeader.length + compressedLarge.length, 16);
+    const deflatedZip = Buffer.concat([localHeader, compressedLarge, centralHeader, eocd]);
+    const parsedLarge = await parseBoardZipBytes(new Uint8Array(deflatedZip));
+    expect(parsedLarge.frames).toHaveLength(1);
+    expect(parsedLarge.frames[0].html.length).toBe(largeHtml.length);
+
+    // Oversized >3600px 10-frame board snapshot scales down proportionally to fit 3600px without clipping frame 10
+    const wideBoard: DesignBoardEntry = {
+      ...withLinkedNotes.board,
+      frames: Array.from({ length: 10 }, (_, idx) => ({
+        id: `wf-${idx + 1}`,
+        code: `1${String.fromCharCode(97 + idx)}`,
+        title: `宽画板第${idx + 1}屏`,
+        file: `wf-${idx + 1}.html`,
+        x: 40 + idx * 510,
+        y: 80,
+        width: 480,
+        height: 640,
+        html: `<main>FRAME_${idx + 1}</main>`,
+      })),
+    };
+    const renderedWide = renderBoardReviewDocumentHtml(wideBoard, { background: 'dots' });
+    expect(renderedWide.width).toBe(3600);
+    expect(renderedWide.html).toContain('transform:scale(');
+    expect(renderedWide.html).toContain('FRAME_10');
+
+    // Expired shares do not permanently exhaust MAX_BOARD_SHARES (30)
+    let clockMs = Date.parse('2026-12-15T00:00:00.000Z');
+    const expiryService = new DesignBoardService(new InMemoryBoardRevisionStore(), {
+      now: () => new Date(clockMs),
+    });
+    const expiryBoard = await expiryService.create(projectId, writerActor, {
+      title: '过期分享配额释放校验',
+      frames: [{ code: '1a', title: '主画面', html: '<main>配额校验</main>' }],
+    });
+    for (let i = 0; i < 30; i++) {
+      await expiryService.createShare(projectId, writerActor, expiryBoard.board.id, { expiresInHours: 1 });
+    }
+    await expect(
+      expiryService.createShare(projectId, writerActor, expiryBoard.board.id, { expiresInHours: 1 }),
+    ).rejects.toMatchObject({ status: 422, code: 'board_too_many_shares' });
+    // Advance clock past 1 hour so the 30 shares expire -> creating a new share now succeeds
+    clockMs += 2 * 3600 * 1000;
+    const afterExpiry = await expiryService.createShare(projectId, writerActor, expiryBoard.board.id, {
+      expiresInHours: 24,
+    });
+    expect(afterExpiry.token).toMatch(/^[a-f0-9]{32}$/);
+
+    // 8. Round-4 regressions: canvas import enforces secret & limit validation, bundle upsert preserves matching frame codes with distinct IDs, and oversized >2MiB deflated ZIP entry is rejected with 413
+    await expect(
+      expiryService.update(projectId, writerActor, expiryBoard.board.id, {
+        canvas: {
+          nodes: [
+            {
+              id: 'secret-note',
+              type: 'text',
+              text: '泄露密钥 AI_ACCESS_KEY=secret_leak_value_123456',
+              x: 0,
+              y: 0,
+              width: 300,
+              height: 120,
+            },
+          ],
+          edges: [],
+        },
+      }),
+    ).rejects.toMatchObject({ status: 422, code: 'board_secret_rejected' });
+
+    const targetDefaultBoard = await expiryService.create(projectId, writerActor, {
+      title: '目标默认画板',
+      frames: [{ id: 'brd-target-a', code: '方案 A', title: '既有甲方案', html: '<main>EXISTING_TARGET_A</main>' }],
+    });
+    const otherDefaultBoard = await expiryService.create(projectId, writerActor, {
+      title: '外部导入画板',
+      frames: [{ id: 'brd-other-a', code: '方案 A', title: '外部甲方案', html: '<main>IMPORTED_OTHER_A</main>' }],
+    });
+    const otherDcHtml = toPortableDcHtml(otherDefaultBoard.board);
+    const mergedBundle = await expiryService.upsertFrame(projectId, writerActor, targetDefaultBoard.board.id, {
+      dcHtml: otherDcHtml,
+    });
+    expect(mergedBundle.board.frames).toHaveLength(2);
+    expect(mergedBundle.board.frames[0].html).toContain('EXISTING_TARGET_A');
+    expect(mergedBundle.board.frames[1].code).toBe('方案 A-2');
+    expect(mergedBundle.board.frames[1].html).toContain('IMPORTED_OTHER_A');
+
+    // Oversized >2MiB uncompressed deflate entry inside tiny compressed ZIP rejected with 413
+    const bombRaw = Buffer.alloc(2.5 * 1024 * 1024, 0x41);
+    const bombComp = deflateRawSync(bombRaw);
+    expect(bombComp.length).toBeLessThan(16 * 1024);
+    const bombName = Buffer.from('frames/bomb.html', 'utf8');
+    const bombCrc = crc32(bombRaw);
+    const bombLocal = Buffer.alloc(30 + bombName.length);
+    bombLocal.writeUInt32LE(0x04034b50, 0);
+    bombLocal.writeUInt16LE(20, 4);
+    bombLocal.writeUInt16LE(0x0800, 6);
+    bombLocal.writeUInt16LE(8, 8);
+    bombLocal.writeUInt32LE(bombCrc, 14);
+    bombLocal.writeUInt32LE(bombComp.length, 18);
+    bombLocal.writeUInt32LE(0, 22); // Spoofed 0 header hint to test streaming byte counter enforcement
+    bombLocal.writeUInt16LE(bombName.length, 26);
+    bombName.copy(bombLocal, 30);
+    const bombCentral = Buffer.alloc(46 + bombName.length);
+    bombCentral.writeUInt32LE(0x02014b50, 0);
+    bombCentral.writeUInt16LE(20, 4);
+    bombCentral.writeUInt16LE(20, 6);
+    bombCentral.writeUInt16LE(0x0800, 8);
+    bombCentral.writeUInt16LE(8, 10);
+    bombCentral.writeUInt32LE(bombCrc, 16);
+    bombCentral.writeUInt32LE(bombComp.length, 20);
+    bombCentral.writeUInt32LE(0, 24); // Spoofed 0 central directory hint
+    bombCentral.writeUInt16LE(bombName.length, 28);
+    bombCentral.writeUInt32LE(0, 42);
+    bombName.copy(bombCentral, 46);
+    const bombEocd = Buffer.alloc(22);
+    bombEocd.writeUInt32LE(0x06054b50, 0);
+    bombEocd.writeUInt16LE(1, 8);
+    bombEocd.writeUInt16LE(1, 10);
+    bombEocd.writeUInt32LE(bombCentral.length, 12);
+    bombEocd.writeUInt32LE(bombLocal.length + bombComp.length, 16);
+    const bombZip = Buffer.concat([bombLocal, bombComp, bombCentral, bombEocd]);
+    await expect(
+      expiryService.create(projectId, writerActor, {
+        title: '压缩炸弹拦截校验',
+        zipBase64: bombZip.toString('base64'),
+      }),
+    ).rejects.toMatchObject({ status: 413, code: 'board_zip_too_large' });
+
+    // 9. Round-5 regressions: /b/:token redacts in normalizedDesignPath, >4MiB multi-frame PUT succeeds via router, canvas sanitization remaps dotted IDs across notes/edges/winner, and bundle upsert remaps generic frame-1-1a IDs + 32-char colliding codes
+    expect(normalizedDesignPath('/b/0123456789abcdef0123456789abcdef?frame=1a')).toBe('/b/:token');
+    expect(normalizedDesignPath('/_cds/b/0123456789abcdef0123456789abcdef')).toBe('/b/:token');
+
+    // Router PUT /boards/:boardId accepts >4MiB aggregate board snapshots (e.g. nine 490KiB frames)
+    const heavyBoardCreated = await boardService.create(projectId, writerActor, {
+      title: '九帧大体积保存测试',
+      frames: Array.from({ length: 9 }, (_, idx) => ({
+        id: `hf-${idx + 1}`,
+        code: `1${String.fromCharCode(97 + idx)}`,
+        title: `大画面 ${idx + 1}`,
+        html: `<!doctype html><html><body>${'H'.repeat(490 * 1024)}</body></html>`,
+      })),
+    });
+    const heavyPutRes = await fetch(`${api}/boards/${heavyBoardCreated.board.id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...heavyBoardCreated.board, title: '九帧大体积保存成功' }),
+    });
+    expect(heavyPutRes.status).toBe(200);
+
+    // Canvas import with dotted node IDs preserves linkedFrameId, edges, and winnerFrameId after ID sanitization
+    const dottedCanvasBoard = await expiryService.create(projectId, writerActor, {
+      title: '带点节点 ID 拓扑重映射校验',
+      frames: [
+        { id: 'frame.alpha.1', code: '1a', title: '甲', html: '<main>A</main>' },
+        { id: 'frame.beta.2', code: '1b', title: '乙', html: '<main>B</main>' },
+      ],
+      canvas: {
+        nodes: [
+          {
+            id: 'frame.alpha.1',
+            type: 'file',
+            file: 'frames/a.html',
+            label: '甲',
+            x: 20,
+            y: 180,
+            width: 400,
+            height: 500,
+            x_cds: { boardId: 'BRD-DOTS', code: '1a', sandbox: 'allow-scripts', winner: true },
+          },
+          {
+            id: 'frame.beta.2',
+            type: 'file',
+            file: 'frames/b.html',
+            label: '乙',
+            x: 460,
+            y: 180,
+            width: 400,
+            height: 500,
+            x_cds: { boardId: 'BRD-DOTS', code: '1b', sandbox: 'allow-scripts' },
+          },
+          {
+            id: 'note.alpha.doc',
+            type: 'text',
+            text: '### 甲便签\n- **定义**：校验带点 ID 重映射',
+            x: 20,
+            y: 20,
+            width: 400,
+            height: 140,
+            x_cds: { linkedFrameId: 'frame.alpha.1' },
+          },
+        ],
+        edges: [{ id: 'edge.1', fromNode: 'frame.alpha.1', toNode: 'frame.beta.2', label: '连线' }],
+      },
+    });
+    const cleanAlphaId = dottedCanvasBoard.board.frames[0].id;
+    const cleanBetaId = dottedCanvasBoard.board.frames[1].id;
+    expect(dottedCanvasBoard.board.winnerFrameId).toBe(cleanAlphaId);
+    expect(dottedCanvasBoard.board.notes?.[0].linkedFrameId).toBe(cleanAlphaId);
+    expect(dottedCanvasBoard.board.edges?.[0].fromNode).toBe(cleanAlphaId);
+    expect(dottedCanvasBoard.board.edges?.[0].toNode).toBe(cleanBetaId);
+
+    // Server bundle upsert with colliding generic IDs (frame-1-1a) and 32-char colliding codes appends remapped copies without overwriting
+    const maxLenCode = 'c'.repeat(32);
+    const baseGeneric = await expiryService.create(projectId, writerActor, {
+      title: '通用ID基线画板',
+      frames: [{ id: 'frame-1-1a', code: maxLenCode, title: '原画面', html: '<main>ORIG_GENERIC</main>' }],
+      notes: [{ id: 'note-1', title: '原便签', definition: '保留原便签', linkedFrameId: 'frame-1-1a', x: 0, y: 0, width: 300, height: 120 }],
+    });
+    const incomingGeneric = await expiryService.create(projectId, writerActor, {
+      title: '外部同ID画板',
+      frames: [{ id: 'frame-1-1a', code: maxLenCode, title: '新画面', html: '<main>NEW_GENERIC</main>' }],
+      notes: [{ id: 'note-1', title: '新便签', definition: '关联新画面', linkedFrameId: 'frame-1-1a', x: 0, y: 0, width: 300, height: 120 }],
+      edges: [{ id: 'e-self', fromNode: 'note-1', toNode: 'frame-1-1a' }],
+    });
+    const upsertedGeneric = await expiryService.upsertFrame(projectId, writerActor, baseGeneric.board.id, {
+      dcHtml: toPortableDcHtml(incomingGeneric.board),
+    });
+    expect(upsertedGeneric.board.frames).toHaveLength(2);
+    expect(upsertedGeneric.board.frames[0].html).toContain('ORIG_GENERIC');
+    expect(upsertedGeneric.board.frames[1].html).toContain('NEW_GENERIC');
+    expect(upsertedGeneric.board.frames[1].id).not.toBe(upsertedGeneric.board.frames[0].id);
+    expect(upsertedGeneric.board.frames[1].code).not.toBe(upsertedGeneric.board.frames[0].code);
+    expect(upsertedGeneric.board.frames[1].code.length).toBeLessThanOrEqual(32);
+    expect(upsertedGeneric.board.notes).toHaveLength(2);
+    expect(upsertedGeneric.board.notes?.[1].linkedFrameId).toBe(upsertedGeneric.board.frames[1].id);
+    expect(upsertedGeneric.board.edges?.[0].fromNode).toBe(upsertedGeneric.board.notes?.[1].id);
+    expect(upsertedGeneric.board.edges?.[0].toNode).toBe(upsertedGeneric.board.frames[1].id);
+
+    // 10. Round-6 regressions: concurrent cds_board_put_note MCP calls retry via expectedRevision without lost updates, and same-board .dc.html/.zip round-trip re-import updates frames & notes in place (even at 40-frame capacity)
+    const mcpRaceBoard = await boardService.create(projectId, writerActor, {
+      title: 'MCP 并发便签写入校验',
+      frames: [
+        { id: 'mcp-f1', code: '1a', title: '甲', html: '<main>MCP_A</main>' },
+        { id: 'mcp-f2', code: '1b', title: '乙', html: '<main>MCP_B</main>' },
+      ],
+    });
+    const [mcpNoteResA, mcpNoteResB, mcpNoteResC] = await Promise.all([
+      fetch(`${api}/boards-mcp`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 'race-a',
+          method: 'tools/call',
+          params: {
+            name: 'cds_board_put_note',
+            arguments: {
+              boardId: mcpRaceBoard.board.id,
+              note: { title: '甲说明', definition: '并发写入甲', linkedFrameId: '1a' },
+              edge: { fromFrameCode: '1a', toFrameCode: '1b', label: '并发演进' },
+            },
+          },
+        }),
+      }),
+      fetch(`${api}/boards-mcp`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 'race-b',
+          method: 'tools/call',
+          params: {
+            name: 'cds_board_put_note',
+            arguments: {
+              boardId: mcpRaceBoard.board.id,
+              note: { title: '乙说明', definition: '并发写入乙', linkedFrameId: '1b' },
+            },
+          },
+        }),
+      }),
+      fetch(`${api}/boards-mcp`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 'race-c',
+          method: 'tools/call',
+          params: {
+            name: 'cds_board_put_note',
+            arguments: {
+              boardId: mcpRaceBoard.board.id,
+              note: { title: '独立总览便签', definition: '无关联独立便签' },
+            },
+          },
+        }),
+      }),
+    ]);
+    for (const res of [mcpNoteResA, mcpNoteResB, mcpNoteResC]) {
+      expect(res.status).toBe(200);
+      const rpcJson = (await res.json()) as { result?: { isError?: boolean } };
+      expect(rpcJson.result?.isError).toBe(false);
+    }
+    const afterMcpRace = await boardService.get(projectId, writerActor, mcpRaceBoard.board.id);
+    expect(afterMcpRace.notes).toHaveLength(3);
+    expect(afterMcpRace.notes?.map(n => n.title).sort()).toEqual(['乙说明', '独立总览便签', '甲说明']);
+    expect(afterMcpRace.edges).toHaveLength(1);
+    expect(afterMcpRace.edges?.[0].label).toBe('并发演进');
+
+    // Same-board round-trip re-import via .dc.html and .zip updates matching frames/notes in place without duplicating (even at 40-frame cap)
+    const full40Created = await expiryService.create(projectId, writerActor, {
+      title: '四十帧满载往返同步画板',
+      frames: Array.from({ length: 40 }, (_, idx) => ({
+        id: `rt-f-${idx + 1}`,
+        code: `f${idx + 1}`,
+        title: `画面 ${idx + 1}`,
+        html: `<main>ORIG_RT_${idx + 1}</main>`,
+      })),
+      notes: [
+        {
+          id: 'rt-note-1',
+          title: '首帧便签',
+          definition: '初始定义',
+          linkedFrameId: 'rt-f-1',
+          x: 32,
+          y: 20,
+          width: 360,
+          height: 140,
+        },
+      ],
+    });
+    const editedForDc: DesignBoardEntry = {
+      ...full40Created.board,
+      frames: full40Created.board.frames.map((f, idx) =>
+        idx === 0 ? { ...f, title: '画面 1 已离线修订', html: '<main>UPDATED_VIA_DCHTML_1</main>' } : f,
+      ),
+      notes: [{ ...full40Created.board.notes![0], definition: '离线便携文件修订后的定义' }],
+    };
+    const sameBoardDcHtml = toPortableDcHtml(editedForDc);
+    expect(parsePortableDcHtml(sameBoardDcHtml).sourceBoardId).toBe(full40Created.board.id);
+    const reimportedDc = await expiryService.upsertFrame(projectId, writerActor, full40Created.board.id, {
+      dcHtml: sameBoardDcHtml,
+    });
+    expect(reimportedDc.board.frames).toHaveLength(40);
+    expect(reimportedDc.board.frames[0].title).toBe('画面 1 已离线修订');
+    expect(reimportedDc.board.frames[0].html).toContain('UPDATED_VIA_DCHTML_1');
+    expect(reimportedDc.board.notes).toHaveLength(1);
+    expect(reimportedDc.board.notes?.[0].definition).toBe('离线便携文件修订后的定义');
+
+    const editedForZip: DesignBoardEntry = {
+      ...reimportedDc.board,
+      frames: reimportedDc.board.frames.map((f, idx) =>
+        idx === 39 ? { ...f, title: '画面 40 ZIP 同步', html: '<main>UPDATED_VIA_ZIP_40</main>' } : f,
+      ),
+    };
+    const sameBoardZipBytes = buildBoardZipBytes(editedForZip);
+    expect((await parseBoardZipBytes(sameBoardZipBytes)).sourceBoardId).toBe(full40Created.board.id);
+    const reimportedZip = await expiryService.upsertFrame(projectId, writerActor, full40Created.board.id, {
+      zipBase64: Buffer.from(sameBoardZipBytes).toString('base64'),
+    });
+    expect(reimportedZip.board.frames).toHaveLength(40);
+    expect(reimportedZip.board.frames[39].title).toBe('画面 40 ZIP 同步');
+    expect(reimportedZip.board.frames[39].html).toContain('UPDATED_VIA_ZIP_40');
+    // Unedited fragment frames (e.g. frame 2) preserve their original fragment HTML source instead of wrapped srcDoc
+    expect(reimportedZip.board.frames[1].html).toBe('<main>ORIG_RT_2</main>');
+    expect(reimportedZip.board.notes).toHaveLength(1);
+
+    // 11. Round-7 regressions: >12MiB aggregate board snapshot rejected with 413 before 16MiB BSON cap, canvas-less mixed ZIP not misidentified as same board, code rename + reuse does not overwrite renamed frame, clearing optional fields/template/winner survives round-trip, and unedited template-only frames keep html undefined
+    const round7Board = await expiryService.create(projectId, writerActor, {
+      title: '同源重导入可选字段清空与改名复用校验',
+      frames: [
+        { id: 'r7-tpl', code: '1a', title: '模板画面', template: 'cds-tree' },
+        { id: 'r7-frag', code: '1b', title: '片段画面', html: '<main>R7_FRAGMENT</main>', template: 'cds-lanes' },
+      ],
+      notes: [
+        {
+          id: 'r7-note',
+          title: '待清空可选字段便签',
+          definition: '保留定义',
+          tradeoff: '即将清空的代价',
+          linkedFrameId: 'r7-tpl',
+          x: 32,
+          y: 20,
+          width: 360,
+          height: 140,
+        },
+      ],
+      edges: [{ id: 'r7-edge', fromNode: 'r7-tpl', toNode: 'r7-frag', label: '即将清空的连线标签' }],
+    });
+    await expiryService.decideFrame(projectId, writerActor, round7Board.board.id, '1a', {
+      action: 'select-winner',
+      winner: true,
+    });
+    const beforeClear = await expiryService.get(projectId, writerActor, round7Board.board.id);
+    expect(beforeClear.winnerFrameId).toBe('r7-tpl');
+    expect(beforeClear.frames[0].html).toBeUndefined();
+
+    // Offline edit: rename r7-tpl code 1a -> 1x, add brand-new frame reusing freed code 1a, clear template on r7-frag, clear note.tradeoff & unlink note, clear edge.label, and unset winnerFrameId
+    const offlineEdited: DesignBoardEntry = {
+      ...beforeClear,
+      winnerFrameId: undefined,
+      frames: [
+        { ...beforeClear.frames[0], code: '1x', title: '模板画面已改代号' },
+        { ...beforeClear.frames[1], template: undefined },
+        {
+          id: 'r7-brand-new',
+          code: '1a',
+          title: '复用原 1a 代号的新画面',
+          file: 'new-1a.html',
+          x: 1120,
+          y: 204,
+          width: 480,
+          height: 400,
+          html: '<main>BRAND_NEW_REUSING_1A</main>',
+        },
+      ],
+      notes: [
+        {
+          ...beforeClear.notes![0],
+          tradeoff: undefined,
+          linkedFrameId: undefined,
+        },
+      ],
+      edges: [{ id: 'r7-edge', fromNode: 'r7-tpl', toNode: 'r7-frag' }],
+    };
+    const r7Zip = buildBoardZipBytes(offlineEdited);
+    const afterR7Zip = await expiryService.upsertFrame(projectId, writerActor, round7Board.board.id, {
+      zipBase64: Buffer.from(r7Zip).toString('base64'),
+    });
+    expect(afterR7Zip.board.frames).toHaveLength(3);
+    expect(afterR7Zip.board.frames[0].id).toBe('r7-tpl');
+    expect(afterR7Zip.board.frames[0].code).toBe('1x');
+    expect(afterR7Zip.board.frames[0].title).toBe('模板画面已改代号');
+    // Unedited template-only frame keeps html undefined and template cds-tree
+    expect(afterR7Zip.board.frames[0].html).toBeUndefined();
+    expect(afterR7Zip.board.frames[0].template).toBe('cds-tree');
+    // Cleared template on r7-frag stays cleared
+    expect(afterR7Zip.board.frames[1].template).toBeUndefined();
+    // Newly added frame reusing freed code 1a is appended without overwriting r7-tpl
+    expect(afterR7Zip.board.frames[2].code).toBe('1a');
+    expect(afterR7Zip.board.frames[2].html).toContain('BRAND_NEW_REUSING_1A');
+    // Cleared note.tradeoff, unlinked linkedFrameId, cleared edge.label, and unset winnerFrameId all persist
+    expect(afterR7Zip.board.winnerFrameId).toBeUndefined();
+    expect(afterR7Zip.board.notes?.[0].tradeoff).toBeUndefined();
+    expect(afterR7Zip.board.notes?.[0].linkedFrameId).toBeUndefined();
+    expect(afterR7Zip.board.edges?.[0].label).toBeUndefined();
+
+    // Canvas-less ZIP containing README/dc.html from round7Board plus an unrelated plain HTML file is NOT treated as same-board reimport
+    const mixedFiles: Array<[string, Buffer]> = [
+      ['README.md', Buffer.from(`# ${round7Board.board.id} · 混合无清单包\n`, 'utf8')],
+      ['exported.dc.html', Buffer.from(toPortableDcHtml(afterR7Zip.board), 'utf8')],
+      ['extra.html', Buffer.from('<!doctype html><html><title>独立页面</title><body>EXTRA_PLAIN</body></html>', 'utf8')],
+    ];
+    const mixedLocal: Buffer[] = [];
+    const mixedCentral: Buffer[] = [];
+    let mixedOffset = 0;
+    for (const [name, data] of mixedFiles) {
+      const nb = Buffer.from(name, 'utf8');
+      const c = crc32(data);
+      const loc = Buffer.alloc(30 + nb.length);
+      loc.writeUInt32LE(0x04034b50, 0);
+      loc.writeUInt16LE(20, 4);
+      loc.writeUInt16LE(0x0800, 6);
+      loc.writeUInt16LE(0, 8);
+      loc.writeUInt32LE(c, 14);
+      loc.writeUInt32LE(data.length, 18);
+      loc.writeUInt32LE(data.length, 22);
+      loc.writeUInt16LE(nb.length, 26);
+      nb.copy(loc, 30);
+      const cen = Buffer.alloc(46 + nb.length);
+      cen.writeUInt32LE(0x02014b50, 0);
+      cen.writeUInt16LE(20, 4);
+      cen.writeUInt16LE(20, 6);
+      cen.writeUInt16LE(0x0800, 8);
+      cen.writeUInt16LE(0, 10);
+      cen.writeUInt32LE(c, 16);
+      cen.writeUInt32LE(data.length, 20);
+      cen.writeUInt32LE(data.length, 24);
+      cen.writeUInt16LE(nb.length, 28);
+      cen.writeUInt32LE(mixedOffset, 42);
+      nb.copy(cen, 46);
+      mixedLocal.push(loc, data);
+      mixedCentral.push(cen);
+      mixedOffset += loc.length + data.length;
+    }
+    const mixedCentralSize = mixedCentral.reduce((s, b) => s + b.length, 0);
+    const mixedEocd = Buffer.alloc(22);
+    mixedEocd.writeUInt32LE(0x06054b50, 0);
+    mixedEocd.writeUInt16LE(mixedFiles.length, 8);
+    mixedEocd.writeUInt16LE(mixedFiles.length, 10);
+    mixedEocd.writeUInt32LE(mixedCentralSize, 12);
+    mixedEocd.writeUInt32LE(mixedOffset, 16);
+    const mixedZipBytes = new Uint8Array(Buffer.concat([...mixedLocal, ...mixedCentral, mixedEocd]));
+    const parsedMixedZip = await parseBoardZipBytes(mixedZipBytes);
+    expect(parsedMixedZip.sourceBoardId).toBeUndefined();
+
+    // Aggregate board snapshot exceeding 12 MiB cap is rejected with 413 board_total_size_exceeded before reaching 16 MiB BSON limit
+    const capBoard = await expiryService.create(projectId, writerActor, {
+      title: '单文档聚合体积上限校验',
+      frames: Array.from({ length: 25 }, (_, idx) => ({
+        id: `cap-${idx + 1}`,
+        code: `c${idx + 1}`,
+        title: `接近上限帧 ${idx + 1}`,
+        html: `<!doctype html><html><body>${'M'.repeat(490 * 1024)}</body></html>`,
+      })),
+    });
+    await expect(
+      expiryService.upsertFrame(projectId, writerActor, capBoard.board.id, {
+        code: 'c26',
+        title: '超出12MiB阈值帧',
+        html: `<!doctype html><html><body>${'M'.repeat(490 * 1024)}</body></html>`,
+      }),
+    ).rejects.toMatchObject({ status: 413, code: 'board_total_size_exceeded' });
+
+    // 12. Round-8 regressions: ZIP with missing frame HTML file or omitted x_cds.template key preserves stored HTML and template without wiping them
+    const legacyZipBoard = await expiryService.create(projectId, writerActor, {
+      title: '缺省模板字段与缺失HTML文件保真校验',
+      frames: [
+        { id: 'lz-tpl', code: '1a', title: '既有模板画面', file: 'tpl.html', template: 'cds-tree' },
+        { id: 'lz-html', code: '1b', title: '既有源码画面', file: 'custom.html', html: '<main>KEEP_STORED_HTML</main>' },
+      ],
+    });
+    const canvasWithoutTemplateOrHtmlFile = JSON.stringify({
+      nodes: [
+        {
+          id: 'lz-tpl',
+          type: 'file',
+          file: 'frames/tpl.html',
+          label: '1a · 既有模板画面（旧版无 template 字段）',
+          x: 40,
+          y: 120,
+          width: 480,
+          height: 400,
+          x_cds: { boardId: legacyZipBoard.board.id, code: '1a', sandbox: 'allow-scripts' },
+        },
+        {
+          id: 'lz-html',
+          type: 'file',
+          file: 'frames/missing-file.html',
+          label: '1b · 既有源码画面（ZIP 未附带 HTML 文件）',
+          x: 560,
+          y: 120,
+          width: 480,
+          height: 400,
+          x_cds: { boardId: legacyZipBoard.board.id, code: '1b', sandbox: 'allow-scripts' },
+        },
+      ],
+      edges: [],
+    });
+    const canvasNameBytes = Buffer.from('board.canvas', 'utf8');
+    const canvasDataBytes = Buffer.from(canvasWithoutTemplateOrHtmlFile, 'utf8');
+    const canvasCrc = crc32(canvasDataBytes);
+    const canvasLoc = Buffer.alloc(30 + canvasNameBytes.length);
+    canvasLoc.writeUInt32LE(0x04034b50, 0);
+    canvasLoc.writeUInt16LE(20, 4);
+    canvasLoc.writeUInt16LE(0x0800, 6);
+    canvasLoc.writeUInt16LE(0, 8);
+    canvasLoc.writeUInt32LE(canvasCrc, 14);
+    canvasLoc.writeUInt32LE(canvasDataBytes.length, 18);
+    canvasLoc.writeUInt32LE(canvasDataBytes.length, 22);
+    canvasLoc.writeUInt16LE(canvasNameBytes.length, 26);
+    canvasNameBytes.copy(canvasLoc, 30);
+    const canvasCen = Buffer.alloc(46 + canvasNameBytes.length);
+    canvasCen.writeUInt32LE(0x02014b50, 0);
+    canvasCen.writeUInt16LE(20, 4);
+    canvasCen.writeUInt16LE(20, 6);
+    canvasCen.writeUInt16LE(0x0800, 8);
+    canvasCen.writeUInt16LE(0, 10);
+    canvasCen.writeUInt32LE(canvasCrc, 16);
+    canvasCen.writeUInt32LE(canvasDataBytes.length, 20);
+    canvasCen.writeUInt32LE(canvasDataBytes.length, 24);
+    canvasCen.writeUInt16LE(canvasNameBytes.length, 28);
+    canvasCen.writeUInt32LE(0, 42);
+    canvasNameBytes.copy(canvasCen, 46);
+    const canvasEocd = Buffer.alloc(22);
+    canvasEocd.writeUInt32LE(0x06054b50, 0);
+    canvasEocd.writeUInt16LE(1, 8);
+    canvasEocd.writeUInt16LE(1, 10);
+    canvasEocd.writeUInt32LE(canvasCen.length, 12);
+    canvasEocd.writeUInt32LE(canvasLoc.length + canvasDataBytes.length, 16);
+    const legacyZipBuf = Buffer.concat([canvasLoc, canvasDataBytes, canvasCen, canvasEocd]);
+    const afterLegacyZip = await expiryService.upsertFrame(projectId, writerActor, legacyZipBoard.board.id, {
+      zipBase64: legacyZipBuf.toString('base64'),
+    });
+    expect(afterLegacyZip.board.frames[0].template).toBe('cds-tree');
+    expect(afterLegacyZip.board.frames[0].html).toBeUndefined();
+    expect(afterLegacyZip.board.frames[1].html).toBe('<main>KEEP_STORED_HTML</main>');
+
+    // 13. Mixed-dimension grid layout avoids column/row overlap, and PNG/PDF rendered review documents include freeform note.text
+    const mixedGrid = arrangeBoardFrames(
+      [
+        { id: 'mg-1', code: '1a', title: '桌面宽屏', file: 'a.html', x: 0, y: 0, width: 760, height: 820 },
+        { id: 'mg-2', code: '1b', title: '移动窄屏', file: 'b.html', x: 0, y: 0, width: 375, height: 400 },
+        { id: 'mg-3', code: '1c', title: '次排左屏', file: 'c.html', x: 0, y: 0, width: 375, height: 500 },
+      ],
+      'grid',
+    );
+    expect(mixedGrid[1].x).toBeGreaterThanOrEqual(mixedGrid[0].x + mixedGrid[0].width + 28);
+    expect(mixedGrid[2].y).toBeGreaterThanOrEqual(mixedGrid[0].y + mixedGrid[0].height + 84);
+
+    const freeformNoteBoard: DesignBoardEntry = {
+      ...legacyZipBoard.board,
+      notes: [
+        {
+          id: 'fn-1',
+          title: '自由文本便签',
+          text: 'FREEFORM_CANVAS_NOTE_BODY_VISIBLE',
+          linkedFrameId: legacyZipBoard.board.frames[0].id,
+          x: 40,
+          y: 20,
+          width: 360,
+          height: 120,
+        },
+      ],
+    };
+    expect(renderBoardReviewDocumentHtml(freeformNoteBoard, { format: 'png' }).html).toContain(
+      'FREEFORM_CANVAS_NOTE_BODY_VISIBLE',
+    );
+    expect(renderBoardReviewDocumentHtml(freeformNoteBoard, { format: 'pdf' }).html).toContain(
+      'FREEFORM_CANVAS_NOTE_BODY_VISIBLE',
+    );
+
+    // 14. Promoting a board & frame whose combined titles exceed 180 chars truncates default requirement title cleanly within 180-char contract
+    const longTitleBoard = await boardService.create(projectId, writerActor, {
+      title: '长标题画板'.repeat(24), // 120 chars (within 160-char board title cap)
+      frames: [
+        {
+          code: '1a',
+          title: '长标题探索方案'.repeat(16), // 112 chars (within 160-char frame title cap)
+          html: '<main>LONG_PROMOTE</main>',
+        },
+      ],
+    });
+    const longPromoteRes = await boardService.decideFrame(
+      projectId,
+      writerActor,
+      longTitleBoard.board.id,
+      '1a',
+      { action: 'promote-requirement' },
+    );
+    expect(longPromoteRes.board.promotedDesignKey).toBeTruthy();
+    const afterLongPromoteWs = await workspaceService.workspace(projectId, writerActor);
+    const promotedBrief = afterLongPromoteWs.requirements.find(
+      r => r.designKey === longPromoteRes.board.promotedDesignKey,
+    );
+    expect(promotedBrief).toBeDefined();
+    expect(promotedBrief!.title.length).toBeLessThanOrEqual(180);
+  }, 30_000);
+
+  it('runs newcomer CLI full chain (frameworks -> template -> validate -> create personal board -> upload html/dc.html/zip -> download 6 formats -> visibility team) without design-publish permission', async () => {
+    // Verify designProjectKeyOwnerUserId prefers human:<userId> principalId, then issuedByAccountId, ignoring notificationHandoff and createdBy/claimedBy labels
+    expect(
+      designProjectKeyOwnerUserId({
+        id: 'k0',
+        label: 'Device Bound Key',
+        hash: 'h',
+        scope: 'rw',
+        createdAt: '2026-12-17T00:00:00Z',
+        principalId: 'human:u-zhou',
+        issuedByAccountId: 'u-admin',
+      }),
+    ).toBe('u-zhou');
+    expect(
+      designProjectKeyOwnerUserId({
+        id: 'k1',
+        label: 'Key 1',
+        hash: 'h',
+        scope: 'rw',
+        createdAt: '2026-12-17T00:00:00Z',
+        createdBy: 'github-login-not-account-id',
+        claimedBy: 'operator-login-not-account-id',
+        issuedByAccountId: 'u-lin',
+        notificationHandoff: {
+          accountId: 'u-admin',
+          previousAccountId: 'u-lin',
+          byAccountId: 'u-admin',
+          reason: 'oncall',
+          at: '2026-12-17T01:00:00Z',
+        },
+      }),
+    ).toBe('u-lin');
+    expect(
+      designProjectKeyOwnerUserId({
+        id: 'k2',
+        label: 'Key 2',
+        hash: 'h',
+        scope: 'rw',
+        createdAt: '2026-12-17T00:00:00Z',
+        createdBy: 'github-login-not-account-id',
+      }),
+    ).toBeUndefined();
+
+    // Simulate a standard project-key Agent actor WITHOUT designAccess='publish' (only 'read' on design workspace, verified issuedByAccountId='u-lin')
+    const newcomerAgentActor: DesignActor = {
+      kind: 'agent',
+      id: 'project-key:newcomer-demo-key',
+      label: 'Newcomer CLI Agent',
+      ownerUserId: 'u-lin',
+      steward: false,
+      permissions: ['read'],
+    };
+    currentActor = newcomerAgentActor;
+
+    const baseOrigin = api.replace(`/api/projects/${projectId}/design`, '');
+    const cliPath = path.resolve(process.cwd(), '../.claude/skills/cds/cli/cdscli.py');
+    const candidates = process.platform === 'win32' ? ['python', 'python3'] : ['python3', 'python'];
+    const pythonCmd =
+      candidates.find(cmd => spawnSync(cmd, ['--version'], { encoding: 'utf8' }).status === 0) ?? 'python3';
+    const execFileAsync = promisify(execFile);
+    const workDir = await mkdtemp(path.join(tmpdir(), 'cds-newcomer-board-cli-'));
+
+    const runCli = async (...cliArgs: string[]) => {
+      try {
+        const { stdout } = await execFileAsync(pythonCmd, [cliPath, ...cliArgs], {
+          cwd: workDir,
+          encoding: 'utf8',
+          maxBuffer: 16 * 1024 * 1024,
+          env: {
+            ...process.env,
+            CDS_HOST: baseOrigin,
+            CDS_PROJECT_ID: projectId,
+            CDS_PROJECT_KEY: 'cdsp_newcomer_regular_key',
+            AI_ACCESS_KEY: '',
+          },
+        });
+        return JSON.parse(stdout) as { ok: boolean; data: Record<string, any> };
+      } catch (err: any) {
+        throw new Error(`CLI failed (${cliArgs.join(' ')}): ${err?.stdout ?? ''}\n${err?.stderr ?? err?.message ?? ''}`);
+      }
+    };
+
+    try {
+      // 1. Discover frameworks
+      const fwRes = await runCli('design', 'board', 'frameworks');
+      expect(fwRes.ok).toBe(true);
+      expect(fwRes.data.frameworks.some((f: any) => f.id === 'FW-CDS-UI')).toBe(true);
+
+      // 2. Pull authoritative framework HTML starter template
+      const html1aPath = path.join(workDir, '1a-baseline.html');
+      const tplRes = await runCli(
+        'design',
+        'board',
+        'template',
+        '--framework',
+        'FW-CDS-UI',
+        '--title',
+        '服务健康与证书巡检台',
+        '--out',
+        html1aPath,
+      );
+      expect(tplRes.data.frameworkId).toBe('FW-CDS-UI');
+      expect(tplRes.data.bytes).toBeGreaterThan(1000);
+
+      // 3. Validate starter template against 9-gate framework compliance validator
+      const valRes = await runCli(
+        'design',
+        'board',
+        'validate',
+        '--framework',
+        'FW-CDS-UI',
+        '--file',
+        html1aPath,
+        '--strict',
+      );
+      expect(valRes.data.passed).toBe(true);
+      expect(valRes.data.errorCount).toBe(0);
+
+      // 4. Create personal empty board (zero design-publish permission required!)
+      const createdRes = await runCli(
+        'design',
+        'board',
+        'create',
+        '--title',
+        '服务健康与证书巡检台 Demo',
+        '--layout',
+        'row',
+        '--empty',
+      );
+      const boardId = createdRes.data.board.id as string;
+      expect(boardId).toMatch(/^BRD-/);
+      expect(createdRes.data.board.visibility).toBe('personal');
+      expect(createdRes.data.board.ownerId).toBe('u-lin');
+      expect(createdRes.data.board.frames).toHaveLength(0);
+
+      // Verify personal isolation: issuing owner (u-lin) & creating Agent see it, while other colleagues (u-zhou) do NOT see it in list()!
+      // Also verify an unowned legacy agent board (without ownerUserId) stays isolated from human member lists!
+      await boardService.create(
+        projectId,
+        { kind: 'agent', id: 'project-key:legacy-anon-key', label: 'Legacy Agent', permissions: ['read'] },
+        { title: '无归属旧版智能体草稿', empty: true },
+      );
+      currentActor = writerActor;
+      const ownerBoards = (await (await fetch(`${api}/boards`)).json()).boards as DesignBoardEntry[];
+      expect(ownerBoards.map(b => b.id)).toEqual([boardId]);
+      currentActor = otherWriterActor;
+      const colleagueBoards = (await (await fetch(`${api}/boards`)).json()).boards as DesignBoardEntry[];
+      expect(colleagueBoards).toEqual([]);
+      currentActor = stewardActor;
+      const stewardBoards = (await (await fetch(`${api}/boards`)).json()).boards as DesignBoardEntry[];
+      expect(stewardBoards).toHaveLength(1);
+      expect(stewardBoards[0].title).toBe('无归属旧版智能体草稿');
+      currentActor = newcomerAgentActor;
+
+      // 5. Upload frame 1a (.html) with structured sticky note
+      const put1a = await runCli(
+        'design',
+        'board',
+        'put-frame',
+        boardId,
+        '--code',
+        '1a',
+        '--title',
+        '基准巡检视图',
+        '--file',
+        html1aPath,
+        '--width',
+        '1280',
+        '--height',
+        '800',
+        '--definition',
+        '统一汇总实例探针与证书剩余有效期',
+        '--approach',
+        '单栏高密度表格配顶部异常筛选胶囊',
+        '--tradeoff',
+        '详情日志需点开右侧抽屉查看',
+      );
+      expect(put1a.data.board.frames).toHaveLength(1);
+      expect(put1a.data.board.notes).toHaveLength(1);
+
+      // 6. Download all 6 formats (.dc.html, .zip, .canvas, .tokens.json, png, pdf)
+      const formats: Array<[string, string]> = [
+        ['dc-html', 'export.dc.html'],
+        ['zip', 'export.zip'],
+        ['canvas', 'export.canvas'],
+        ['tokens', 'export.tokens.json'],
+        ['png', 'export.png'],
+        ['pdf', 'export.pdf'],
+      ];
+      for (const [fmt, filename] of formats) {
+        const dest = path.join(workDir, filename);
+        const exp = await runCli('design', 'board', 'export', boardId, '--format', fmt, '--out', dest);
+        expect(exp.data.bytes).toBeGreaterThan(20);
+        const st = await stat(dest);
+        expect(st.size).toBe(exp.data.bytes);
+      }
+
+      // 7. Round-trip upload .zip into a second personal board
+      const zipCreated = await runCli(
+        'design',
+        'board',
+        'create',
+        '--title',
+        'ZIP 回导校验画板',
+        '--zip',
+        path.join(workDir, 'export.zip'),
+      );
+      expect(zipCreated.data.board.frames).toHaveLength(1);
+
+      // 8. Toggle board visibility to team and back to personal via CLI
+      const teamVis = await runCli('design', 'board', 'visibility', boardId, '--set', 'team');
+      expect(teamVis.data.board.visibility).toBe('team');
+      const personalVis = await runCli('design', 'board', 'visibility', boardId, '--set', 'personal');
+      expect(personalVis.data.board.visibility).toBe('personal');
+    } finally {
+      await rm(workDir, { recursive: true, force: true });
+    }
+  }, 45_000);
+
+  it('counter-scales zoomed-out frame captions, compiles clean runtime inspector bridge JS, and persists 2000-char Agent CSS tweak patches', async () => {
+    const bridgeMarkup = buildBoardFrameRuntimeBridge('__cdsPortableBridge', 'frm-1a');
+    const bridgeScriptMatch = /<script\s+data-cds-portable-bridge>([\s\S]*?)<\/script>/i.exec(bridgeMarkup);
+    expect(bridgeScriptMatch).not.toBeNull();
+    // Validate generated runtime inspector script is 100% syntactically valid JavaScript
+    expect(() => new Function(bridgeScriptMatch![1])).not.toThrow();
+
+    const patchText = formatBoardVisualTweakPatch({
+      boardId: 'BRD-0C03B1',
+      frameCode: '1a',
+      frameTitle: '1a · 现状基准 · 单表全宽巡检与侧滑抽屉',
+      tweaks: [
+        {
+          elId: 'el-1',
+          selector: 'header.bar > button.cta',
+          tag: 'button',
+          textLabel: '新增巡检域名',
+          base: { fontSize: 13, fontWeight: 500, borderRadius: 8, padX: 12, padY: 6, offsetX: 0, offsetY: 0 },
+          current: { fontSize: 14, fontWeight: 700, borderRadius: 14, padX: 16, padY: 8, offsetX: 0, offsetY: -2 },
+          changedProps: ['fontSize', 'fontWeight', 'borderRadius', 'padX', 'padY', 'offsetY'],
+        },
+        {
+          elId: 'el-2',
+          selector: 'div.kpi-grid > div.card:nth-of-type(1)',
+          tag: 'div',
+          textLabel: '纳管巡检域名 6',
+          base: { fontSize: 12, fontWeight: 400, borderRadius: 12, padX: 14, padY: 12, offsetX: 0, offsetY: 0 },
+          current: { fontSize: 12, fontWeight: 600, borderRadius: 16, padX: 18, padY: 14, offsetX: 2, offsetY: 0 },
+          changedProps: ['fontWeight', 'borderRadius', 'padX', 'padY', 'offsetX'],
+        },
+      ],
+      intentNote: '主操作按钮视觉重心上提，首排巡检指标卡圆角与外层视口对齐并拉开内距呼吸感',
+    });
+
+    expect(patchText).toContain('[视觉微调补丁 · BRD-0C03B1 / 1a 现状基准 · 单表全宽巡检与侧滑抽屉]');
+    expect(patchText).toContain('`header.bar > button.cta` ("新增巡检域名")');
+    expect(patchText).toContain('font-weight: 700 (原 500)');
+    expect(patchText).toContain('border-radius: 14px (原 8px)');
+    expect(patchText).toContain('translate: 0px -2px');
+    expect(patchText).toContain('设计意图: 主操作按钮视觉重心上提');
+    expect(patchText.length).toBeGreaterThan(400);
+    expect(EMOJI_OR_CIRCLED_RE.test(patchText)).toBe(false);
+
+    // Verify >400 char multi-element visual tweak patch persists cleanly into frame.comments via decide endpoint
+    const createdRes = await fetch(`${api}/boards`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title: '元素微调与缩小题注可读性测试画板',
+        frames: [
+          {
+            id: 'f-wide-1a',
+            code: '1a',
+            title: '1a · 现状基准 · 单表全宽巡检与侧滑抽屉',
+            file: '1a.html',
+            x: 40,
+            y: 56,
+            width: 1280,
+            height: 840,
+            html: '<!doctype html><html><body><button class="cta">新增巡检域名</button></body></html>',
+          },
+        ],
+      }),
+    });
+    expect(createdRes.status).toBe(201);
+    const createdBoard = ((await createdRes.json()) as { board: DesignBoardEntry }).board;
+
+    const decideRes = await fetch(`${api}/boards/${createdBoard.id}/frames/f-wide-1a/decide`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'comment', comment: patchText }),
+    });
+    expect(decideRes.status).toBe(201);
+    const updatedBoard = ((await decideRes.json()) as { board: DesignBoardEntry }).board;
+    expect(updatedBoard.frames[0].comments?.[0]?.body).toBe(patchText);
+
+    // Verify portable .dc.html includes counter-scaled --inv-z / --max-hs, #tweak-capsule, #hud-pill, clean-title, and compiles valid viewer script
+    const dcHtml = toPortableDcHtml(updatedBoard, { readOnlyShare: true });
+    expect(dcHtml).toContain('--inv-z:1');
+    expect(dcHtml).toContain('--max-hs:');
+    expect(dcHtml).toContain('data-clean-title="现状基准 · 单表全宽巡检与侧滑抽屉"');
+    expect(dcHtml).toContain('id="tweak-capsule"');
+    expect(dcHtml).toContain('id="hud-pill"');
+    expect(dcHtml).toContain('批注 1');
+    expect(bridgeMarkup).toContain('isUniqueSelector');
+    expect(bridgeMarkup).toContain('parseTranslatePair');
+    expect(EMOJI_OR_CIRCLED_RE.test(dcHtml)).toBe(false);
+
+    const viewerScripts = [...dcHtml.matchAll(/<script>([\s\S]*?)<\/script>/gi)];
+    expect(viewerScripts.length).toBeGreaterThanOrEqual(1);
+    for (const m of viewerScripts) {
+      expect(() => new Function(m[1])).not.toThrow();
+    }
+
+    const reparsed = parsePortableDcHtml(dcHtml);
+    expect(reparsed.frames[0].html).toBe(
+      '<!doctype html><html><body><button class="cta">新增巡检域名</button></body></html>',
+    );
+  });
+});

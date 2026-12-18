@@ -11,7 +11,7 @@ namespace PrdAgent.Infrastructure.Services.AssetStorage;
 /// <summary>
 /// 腾讯云 COS 资产存储（生命周期集中管理：初始化/上传/下载/删除/存在性检查/URL 构建）。
 /// </summary>
-public sealed class TencentCosStorage : IAssetStorage, IDisposable
+public sealed partial class TencentCosStorage : IAssetStorage, IDisposable
 {
     private readonly string _bucket;
     private readonly string _region;
@@ -65,6 +65,8 @@ public sealed class TencentCosStorage : IAssetStorage, IDisposable
         // 这里使用长期密钥（非 STS 临时密钥）；durationSecond 对签名有效期参数意义不大，给一个合理值即可。
         var credentialProvider = new DefaultQCloudCredentialProvider(sid, sk, 600);
         _cos = new CosXmlServer(config, credentialProvider);
+        _filmAccessId = sid;
+        _filmSigningKey = (time, digest) => Mac(Mac(sk, time), $"sha1\n{time}\n{digest}\n");
     }
 
     public void Dispose()
@@ -388,6 +390,45 @@ public sealed class TencentCosStorage : IAssetStorage, IDisposable
 
         var url = BuildPublicUrl(key);
         return new StoredAsset(sha, url, bytes.LongLength, safeMime, key) { CreatedNew = existed.HasValue ? !existed.Value : null };
+    }
+
+    public async Task<StoredAsset> SaveFilmExportAsync(Stream file, string sha256, string fileName, CancellationToken ct)
+    {
+        ThrowIfDisposed();
+        var size = file.Length;
+        var key = BuildObjectKey("web-hosting", "video", sha256, ".mp4");
+        var existed = await ProbeExistsAsync(key, ct);
+        if (existed != true)
+        {
+            file.Position = 0;
+            var request = new PutObjectRequest(_bucket, key, file);
+            request.SetCosACL("private");
+            TrySetContentType(request, "video/mp4");
+            await Task.Run(() => _cos.PutObject(request), ct);
+        }
+        return new StoredAsset(sha256, BuildPublicUrl(key), size, "video/mp4", key) { CreatedNew = !existed };
+    }
+
+    public async Task<AssetReadHandle?> TryOpenReadByKeyAsync(string key, CancellationToken ct)
+    {
+        ThrowIfDisposed();
+        var k = NormalizeKey(key);
+        if (!k.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase)) return null;
+        var dir = Directory.CreateTempSubdirectory("map-export-");
+        try
+        {
+            var request = new GetObjectRequest(_bucket, k, dir.FullName, "export.mp4");
+            await Task.Run(() => _cos.GetObject(request), ct);
+            ct.ThrowIfCancellationRequested();
+            var stream = new FileStream(Path.Combine(dir.FullName, "export.mp4"), FileMode.Open, FileAccess.Read,
+                FileShare.Read | FileShare.Delete, 65536, FileOptions.Asynchronous | FileOptions.SequentialScan | FileOptions.DeleteOnClose);
+            return new AssetReadHandle(stream, "video/mp4", stream.Length);
+        }
+        finally
+        {
+            // Linux 立即移除目录项，已打开的只读句柄在响应结束时释放。
+            try { dir.Delete(recursive: true); } catch (IOException) { }
+        }
     }
 
     public string? TryBuildContentAddressedKey(

@@ -1,9 +1,88 @@
-import { describe, expect, it } from 'vitest';
-import { isConsoleHref, isSameDocumentFragment } from '../../web/src/components/layout/RouteMotion.js';
-import { surfaceCamera, SURFACE_MOTION } from '../../web/src/lib/surfaceMotion.js';
+import { describe, expect, it, vi } from 'vitest';
+import { detailCard, historyMotion, isConsoleHref, isSameDocumentFragment, waitForReturnCard } from '../../web/src/components/layout/RouteMotion.js';
+import { CardVisits } from '../../web/src/components/layout/CardVisit.js';
+import { cardWindow, surfaceCamera, SURFACE_MOTION } from '../../web/src/lib/surfaceMotion.js';
 import { investigationPrompt } from '../../web/src/pages/status/MonitorSampleEvidence.js';
 import type { UptimeTargetSummary } from '../../web/src/lib/monitorCenter.js';
 describe('共享镜头与调查事实', () => {
+  it('首帧只有列表骨架时短暂等待原卡片，超时和连续导航都会解除监听', () => {
+    vi.useFakeTimers();
+    let notify: (() => void) | undefined;
+    vi.stubGlobal('MutationObserver', class {
+      constructor(callback: () => void) { notify = callback; }
+      observe() {}
+      disconnect() { notify = undefined; }
+    });
+    try {
+      const skip = vi.fn(), root = {} as Node;
+      let visible = false;
+      waitForReturnCard(root, () => visible, skip);
+      notify?.();
+      expect(notify).toBeDefined();
+      visible = true;
+      notify?.();
+      expect(notify).toBeUndefined();
+      waitForReturnCard(root, () => false, skip)();
+      vi.advanceTimersByTime(300);
+      expect(skip).not.toHaveBeenCalled();
+      waitForReturnCard(root, () => false, skip);
+      vi.advanceTimersByTime(300);
+      expect(skip).toHaveBeenCalledTimes(1);
+      expect(notify).toBeUndefined();
+    } finally {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
+  it('只复用从卡片离开的那次访问，快速前进后退不会取错列表，缓存有上限', () => {
+    const visits = new CardVisits(), slot = Symbol(), scope = { user: { id: 'one' } };
+    const original = visits.enter();
+    original.current.set(slot, { scope, value: 'pinned' });
+    visits.leave('first', original);
+    original.current.clear();
+    expect(visits.enter().previous).toBeUndefined();
+    expect(visits.enter('other').previous).toBeUndefined();
+    expect(new CardVisits().enter('first').previous).toBeUndefined();
+    expect(visits.enter('first').previous?.get(slot)?.value).toBe('pinned');
+    expect(visits.enter('first').previous).toBeUndefined();
+    for (let i = 0; i < 5; i++) {
+      const page = visits.enter();
+      page.current.set(slot, { scope, value: i });
+      visits.leave(String(i), page);
+    }
+    expect(visits.enter('0').previous).toBeUndefined();
+    expect(visits.enter('4').previous?.get(slot)?.value).toBe(4);
+  });
+  it('同一条历史路径双向关联，同 URL 的新访问和跨层跳转不复用旧卡片', () => {
+    const visits = new Map([
+      ['map', { key: 'projects', url: '/project-list', cardId: 'project:map' }],
+      ['imp', { key: 'other-list', url: '/project-list', cardId: 'project:imp' }],
+    ]);
+    expect(historyMotion(visits, 'projects', 'map')).toEqual({ cardId: 'project:map', reverse: false });
+    expect(historyMotion(visits, 'map', 'projects')).toEqual({ cardId: 'project:map', reverse: true });
+    expect(historyMotion(visits, 'map', 'other-list')).toBeNull();
+    expect(historyMotion(visits, 'imp', 'projects')).toBeNull();
+  });
+  it('侧栏、移动菜单、普通链接和无来源刷新都不能触发卡片过渡', () => {
+    const card = { closest: (selector: string) => selector === '.cds-main' ? {} : null };
+    const source = (rail: boolean, linked: boolean) => ({
+      closest: (selector: string) => selector.includes('.cds-rail') ? rail && {} : linked ? card : null,
+    }) as unknown as Element;
+    expect(detailCard(null)).toBeNull();
+    expect(detailCard(source(true, true))).toBeNull();
+    expect(detailCard(source(false, false))).toBeNull();
+    expect(detailCard(source(false, true))).toBe(card);
+  });
+  it('详情从原卡片实际边界展开，扣除左栏顶栏，宽高比不一致时不拉伸', () => {
+    const area = { x: 72, y: 60, w: 1000, h: 800 };
+    const card = { x: 172, y: 260, w: 250, h: 120 };
+    expect(cardWindow(card, area)).toEqual({
+      transform: 'translate(100px,160px) scale(0.25)',
+      clipPath: 'inset(160px 0px round 56px)',
+    });
+    expect(cardWindow({ ...card, w: 0 }, area)).toBeUndefined();
+    expect(cardWindow(card, { ...area, h: 0 })).toBeUndefined();
+  });
   it('同页锚点保留原生滚动，跨页、查询条件变化和外站不冒充同一文档', () => {
     const here = 'https://console.invalid/status/project-a?view=detail#checks';
     for (const href of ['#delivery', '#', '/status/project-a?view=detail#inspections']) expect(isSameDocumentFragment(href, here)).toBe(true);

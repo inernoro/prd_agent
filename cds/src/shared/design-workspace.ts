@@ -7,6 +7,7 @@ import type { DesignVerdict, DesignCellStatus } from '../services/design-accepta
 import type { DesignQuestion, DesignQuestionWay } from './design-questions.js';
 import type { AcceptanceJudgeType } from '../acceptance-types.js';
 import type { DesignFrameworkGovernance } from './design-framework-profile.js';
+import type { DesignBoardEntry } from './design-board.js';
 
 export const designSlots = ['desktop-light', 'desktop-dark', 'phone-light', 'phone-dark'] as const;
 export type DesignSlot = typeof designSlots[number];
@@ -250,6 +251,7 @@ export function isDesignRecordDelivery(params: URLSearchParams, hash = ''): bool
 }
 
 export type DesignRun = {
+  openedBy?: string; scope?: 'all' | 'changed';
   taskId?: string;
   id: string; version: number; pullRequest?: number; target?: 'installed'; commit: string; createdAt: string;
   cells: DesignCell[]; verdict: DesignVerdict; previewUrl: string;
@@ -294,6 +296,14 @@ export function designVersionGap(baseline?: number, implemented?: number): Desig
 }
 
 export type DesignEntry = {
+  readOnlyDemo?: true;
+  recordTopics?: import('./design-record.js').RecordTopic[];
+  /** 详情读取时由 CDS 核对。commit 仅指本次查到的实际部署，runId 指被比对的验收轮次。 */
+  recordDeployment?: {
+    version: number; target: 'installed' | 'preview' | 'unbound'; pullRequest?: number; commit?: string; runId?: string;
+    status: 'verified' | 'changed' | 'unverified'; items: import('./design-record.js').RecordTrace['items'];
+  };
+  recordAt?: string;
   id: string; projectId: string; designKey?: string; versions: DesignVersion[]; frozen?: number; pullRequest?: number;
   scope?: DesignScope;
   comments: DesignComment[]; runs: DesignRun[]; feedback?: DesignFeedback[]; reviewRequested?: boolean;
@@ -337,7 +347,7 @@ export function currentDesignRun(entry: DesignEntry): DesignRun | undefined {
 export type FrameworkRevision = {
   version: number; title: string; sourceCommit: string; at: string; by: string;
   sourcePath?: string; sourceVerification?: 'git' | 'declared';
-  from?: { designId: string; version: number }; material: DesignMaterial; note?: string;
+  from?: { designId: string; version: number; projectId?: string }; material: DesignMaterial; note?: string;
   charter?: DesignFrameworkCharter;
   resolutions?: FrameworkResolutions;
   /** Omitted for legacy revisions. Null means published and awaiting adoption. */
@@ -386,6 +396,7 @@ export type DesignIntake = {
     versionHistory?: Array<{ version: number; sourceCommit: string }>;
   }>;
   frameworks: Array<{ id: string; title: string; latestVersion: number; adoptedVersion?: number }>;
+  boards?: Array<{ id: string; title: string; frameCount: number; updatedAt: string; scope?: DesignScope }>;
 };
 export type DesignReadMark = { version: number; feedbackAt?: string; recordAt?: string };
 export type DesignViewerState = {
@@ -406,6 +417,7 @@ export function latestDesignFeedbackAt(entry: DesignEntry): string {
 
 export function latestDesignRecordAt(entry: DesignEntry): string {
   let latest = latestDesignFeedbackAt(entry);
+  if (entry.recordAt && entry.recordAt > latest) latest = entry.recordAt;
   for (const item of entry.comments) {
     for (const at of [item.createdAt, item.replies.at(-1)?.createdAt, item.reviews.at(-1)?.at]) {
       if (at && at > latest) latest = at;
@@ -426,11 +438,12 @@ export type DesignWorkspace = {
   ways?: DesignQuestionWay[];
   judgeTypes?: AcceptanceJudgeType[];
   projectId: string; designs: DesignEntry[]; frameworks: DesignFramework[];
+  boards?: DesignBoardEntry[];
   coverPending?: boolean;
   requirements?: DesignRequirement[];
   systems?: DesignSystem[];
   frameworkGovernance?: DesignFrameworkGovernance;
   viewer?: DesignViewerState;
   permissions: { write: boolean; feedback?: boolean; feedbackSupplement?: boolean; frameworkPublish?: boolean; handoffCheck?: boolean; visual?: boolean; review: boolean; sign?: boolean; human?: boolean;
-    installedAcceptance?: boolean; programRecheck?: boolean; implementation?: boolean; steward: boolean; actorId: string };
+    installedAcceptance?: boolean; programRecheck?: boolean; implementation?: boolean; steward: boolean; actorId: string; ownerUserId?: string };
 };

@@ -12,7 +12,7 @@ import { workBrief } from './projectCreation';
 const FilmPlayer = lazy(() => import('../quick-creation-agent/BrowserExport').then(m => ({ default: m.BrowserFilmPlayer })));
 const VideoPlayer = lazy(() => import('../quick-creation-agent/ResultPanel').then(m => ({ default: m.VideoPlayer })));
 
-const labels = { queued: '排队中', running: '制作中', failed: '未完成', done: '已完成', 'trial-ready': '可试看' };
+const labels = { paused: '已暂停', queued: '排队中', running: '制作中', failed: '未完成', done: '已完成', 'trial-ready': '可试看' };
 
 export function WorkLibrary({ entry, id, select }: { entry: string; id?: string; select: (id: string) => void }) {
   const [works, setWorks] = useState<QcWork[]>();

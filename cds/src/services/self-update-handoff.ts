@@ -2,9 +2,11 @@ import type { spawn } from 'node:child_process';
 import type { Writable } from 'node:stream';
 import type { SelfMaintenanceRuntime, SelfMaintenanceOwner, SelfMaintenanceCheckpoint } from './self-maintenance-runtime.js';
 
-/** 仅已获许可的自更新向直属新版 supervisor 回传 85，其余启动方式保持原来的正常退出码。 */
+/** 已获许可时，systemd 启动脚本可接管三种计划重启，原 supervisor 仍只接管自更新。 */
 export function plannedMasterExitCode(source: string): 0 | 85 {
   const parent = process.ppid;
+  if (parent > 1 && process.env.CDS_SYSTEMD_MASTER_PARENT_PID === String(parent)
+    && ['api.self-update', 'api.self-restart', 'api.self-force-sync'].includes(source)) return 85;
   return source === 'api.self-update' && parent > 1 && process.env.CDS_MASTER_HANDOFF_PARENT_PID === String(parent) ? 85 : 0;
 }
 
@@ -64,19 +66,24 @@ export async function createSelfUpdateCheckpoint(runtime: SelfMaintenanceRuntime
   };
   // Git身份必须在checkout/reset前取得；五目录只在实际改产物/依赖前保存。
   // 给出targetSha且依赖清单未变时只存三份产物；核对不了就照旧全存。
+  const backupTiming: Record<string, number> = {};
   const captureArtifacts = async (targetSha?: string) => {
     if (finished) throw new Error('CDS 版本恢复保护已经结束，已停止保存产物。');
     if (artifactsSaved) return { dependenciesSaved };
     if (checkpoint && !programPrimed) throw new Error('CDS 产物恢复点未完整保存，已停止重复保存。');
+    const inputsAt = performance.now();
     const withoutDependencies = targetSha !== undefined && /^[0-9a-f]{40}$/i.test(targetSha)
       && (await runtime.exec(owner, `git diff --quiet ${sha} ${targetSha} -- ${CDS_DEPENDENCY_INPUTS.join(' ')}`, options)).exitCode === 0;
+    const prepareAt = performance.now();
+    backupTiming.inputsMs = Math.round(prepareAt - inputsAt);
     if (!checkpoint) {
       await runtime.recoverCheckpointRetention(owner);
       checkpoint = runtime.prepareCheckpoint(owner, { sha, branch });
     }
+    backupTiming.prepareMs = Math.round(performance.now() - prepareAt);
     programPrimed = false;
     try {
-      await runtime.files(owner, 'snapshot', checkpoint, { withoutDependencies });
+      await runtime.files(owner, 'snapshot', checkpoint, { withoutDependencies, snapshotTimings: backupTiming });
       artifactsSaved = true; dependenciesSaved = !withoutDependencies;
     } catch (error) {
       runtime.requestStop(owner);
@@ -104,6 +111,7 @@ export async function createSelfUpdateCheckpoint(runtime: SelfMaintenanceRuntime
   if (!captureOptions.deferArtifacts) await captureArtifacts();
   return {
     commit, captureArtifacts, captureDependencies,
+    backupTimings: () => ({ ...backupTiming }),
     retainForRestart() {
       if (!owner.restartScheduled || !artifactsSaved || !checkpoint) {
         throw new Error('CDS 重启许可或产物恢复点尚未确认，不能结束版本恢复保护。');

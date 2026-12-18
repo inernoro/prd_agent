@@ -409,22 +409,20 @@ type RecoveryContainers = Map<string, RecoveryContainerReceipt | 'missing'>;
 async function inspectRecoveryContainers(shell: IShellExecutor, ids: readonly string[]): Promise<RecoveryContainers> {
   const deadline = performance.now() + RECOVERY_INSPECT_BUDGET_MS;
   const verified: RecoveryContainers = new Map();
-  for (let offset = 0; offset < ids.length && offset < RECOVERY_INSPECT_BATCH_SIZE * RECOVERY_INSPECT_MAX_BATCHES;
-    offset += RECOVERY_INSPECT_BATCH_SIZE) {
+  const inspect = async (batch: readonly string[]): Promise<boolean> => {
     const remaining = Math.floor(deadline - performance.now());
-    if (remaining <= 0) break;
-    const batch = ids.slice(offset, offset + RECOVERY_INSPECT_BATCH_SIZE);
+    if (remaining <= 0) return false;
     const expected = new Set(batch);
     try {
       const result = await shell.exec(`docker inspect --type container --format '${RECOVERY_INSPECT_FORMAT}' ${batch.join(' ')}`,
         { timeout: Math.min(5000, remaining), executionLane: 'observation' });
-      if (performance.now() >= deadline) break;
+      if (performance.now() >= deadline) return false;
       const errors = result.stderr.split('\n').map(line => line.trim()).filter(Boolean);
       const missing = errors.map(line => MISSING_CONTAINER.exec(line)?.[1]);
       // Docker can return JSON for containers it found together with one exact error per missing ID.
       // Any other failure leaves the batch unconfirmed and the background reconciler can retry.
-      if (result.exitCode !== 0 && (result.exitCode !== 1 || !missing.length || missing.some(id => !id || !expected.has(id)))) break;
-      if (result.exitCode === 0 && errors.length) break;
+      if (result.exitCode !== 0 && (result.exitCode !== 1 || !missing.length || missing.some(id => !id || !expected.has(id)))) return false;
+      if (result.exitCode === 0 && errors.length) return false;
       const receipts: RecoveryContainers = new Map();
       const conflicts = new Set<string>();
       for (const line of result.stdout.split('\n')) {
@@ -440,19 +438,25 @@ async function inspectRecoveryContainers(shell: IShellExecutor, ids: readonly st
         else if (id) receipts.set(id, 'missing');
       }
       for (const [id, receipt] of receipts) if (!conflicts.has(id)) verified.set(id, receipt);
-    } catch { break; }
+      return true;
+    } catch { return false; }
+  };
+
+  // 启动时最多占用两个普通观测槽。每轮等两批都结束，不提前放行，也不占用部署核对槽。
+  // 两批使用互不相交的完整 ID。故障只影响未证实的预约，且不再派发后续批次。
+  const limit = Math.min(ids.length, RECOVERY_INSPECT_BATCH_SIZE * RECOVERY_INSPECT_MAX_BATCHES);
+  for (let offset = 0; offset < limit; offset += RECOVERY_INSPECT_BATCH_SIZE * 2) {
+    const mid = Math.min(offset + RECOVERY_INSPECT_BATCH_SIZE, limit);
+    const pair = [inspect(ids.slice(offset, mid))];
+    if (mid < limit) pair.push(inspect(ids.slice(mid, Math.min(mid + RECOVERY_INSPECT_BATCH_SIZE, limit))));
+    if (!(await Promise.all(pair)).every(Boolean)) break;
   }
   return verified;
 }
 
-export async function restoreDeploymentMemoryReservations(
-  branches: readonly BranchEntry[], profiles: (branch: BranchEntry) => BuildProfile[],
-  options: { shell?: IShellExecutor; budget?: DeploymentPhaseBudget } = {},
-): Promise<{ confirmedFinished: number; retained: number }> {
-  const budget = options.budget || deploymentPhaseBudget;
-  const candidates: Array<{ branch: BranchEntry; profileId: string; runtime: ServiceRuntimeRef; memoryMB: number }> = [];
+function pendingMemoryReservations(branches: readonly BranchEntry[]) {
+  const candidates: Array<{ branch: BranchEntry; profileId: string; runtime: ServiceRuntimeRef }> = [];
   for (const branch of branches) {
-    const hints = new Map(profiles(branch).map(profile => [profile.id, profile.resources?.memoryMB || 512]));
     for (const service of Object.values(branch.services)) for (const runtime of serviceRuntimeRefs(service)) {
       if (runtime.staticWeb || runtime.runtimeKind === 'static') continue;
       const serving = service.servingRuntime;
@@ -460,13 +464,34 @@ export async function restoreDeploymentMemoryReservations(
         && serving.containerName === runtime.containerName && serving.containerId === runtime.containerId) continue;
       const incomplete = runtime.creationIssued && (runtime === service ? service.status !== 'running'
         : runtime === service.pendingRuntime || !runtime.containerId);
-      if (incomplete) candidates.push({ branch, profileId: service.profileId, runtime, memoryMB: hints.get(service.profileId) || 512 });
+      if (!incomplete) continue;
+      candidates.push({ branch, profileId: service.profileId, runtime });
     }
   }
-  const ids = [...new Set(candidates.map(item => item.runtime.containerId).filter((id): id is string => !!id && CONTAINER_ID.test(id)))];
-  const receipts: RecoveryContainers = options.shell ? await inspectRecoveryContainers(options.shell, ids) : new Map();
+  return candidates;
+}
+
+export async function restoreDeploymentMemoryReservations(
+  branches: readonly BranchEntry[], profiles: (branch: BranchEntry) => BuildProfile[],
+  options: { shell?: IShellExecutor; budget?: DeploymentPhaseBudget; restoreStatic?: () => Promise<void> } = {},
+): Promise<{ confirmedFinished: number; retained: number }> {
+  const budget = options.budget || deploymentPhaseBudget;
+  // Starting static sites can change service status. Overlap only the read by
+  // immutable container ID. No memory is committed until both tasks complete.
+  const initial = pendingMemoryReservations(branches);
+  const ids = [...new Set(initial.map(item => item.runtime.containerId).filter((id): id is string => !!id && CONTAINER_ID.test(id)))];
+  const started = performance.now();
+  const [receipts] = await Promise.all([
+    options.shell ? inspectRecoveryContainers(options.shell, ids) : new Map<string, RecoveryContainerReceipt | 'missing'>(),
+    options.restoreStatic?.(),
+  ]);
+  // If static restore took longer than the original observation budget, hold
+  // reservations for the normal background reconciler, even on an early hit.
+  if (options.restoreStatic && performance.now() - started >= RECOVERY_INSPECT_BUDGET_MS) receipts.clear();
+  const candidates = options.restoreStatic ? pendingMemoryReservations(branches) : initial;
+  const hints = new Map<BranchEntry, Map<string, number>>();
   let confirmedFinished = 0;
-  for (const { branch, profileId, runtime, memoryMB } of candidates) {
+  for (const { branch, profileId, runtime } of candidates) {
     const receipt = runtime.containerId ? receipts.get(runtime.containerId) : undefined;
     const stopped = receipt && receipt !== 'missing' && ['exited', 'dead'].includes(receipt.status)
       && receipt.running === false && receipt.restarting === false
@@ -475,6 +500,14 @@ export async function restoreDeploymentMemoryReservations(
       confirmedFinished += 1;
       continue;
     }
+    // New or replaced IDs have no matching receipt. Resolve their final memory
+    // limits once per branch and retain them until reconciliation.
+    let limits = hints.get(branch);
+    if (!limits) {
+      limits = new Map(profiles(branch).map(profile => [profile.id, profile.resources?.memoryMB || 512]));
+      hints.set(branch, limits);
+    }
+    const memoryMB = limits.get(profileId) || 512;
     budget.reserveKnownMemory(runtime.containerName, memoryMB,
       { projectId: branch.projectId, branchId: branch.id, profileId }, 64, true, runtime.containerId);
   }

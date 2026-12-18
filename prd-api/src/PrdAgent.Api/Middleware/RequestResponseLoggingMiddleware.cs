@@ -110,13 +110,23 @@ public class RequestResponseLoggingMiddleware
         "/api/quick-creation/runs",
     };
 
-    /// <summary>
-    /// 这条路径的请求/响应体是不是「不许落库」的那一类。
-    ///
-    /// 按**路径段**收，不是裸前缀：裸前缀会顺手把名字以它开头的邻居一起挡掉
-    /// （`/api/mcp` 会连 `/api/mcp-console` 一起收走，而那是个普通后台面板接口）。
-    /// 挡得过宽不会有人发现——日志少一段 body 不报错——但排障能力就这么无声地少一块。
-    /// </summary>
+    // 内容预览可能内嵌双音轨。避免在请求日志层再次缓冲整部影片。
+    internal static bool IsHostedPreview(HttpRequest request)
+    {
+        if (!HttpMethods.IsGet(request.Method)
+            || !request.Path.StartsWithSegments("/api/web-pages", out var rest)) return false;
+        var segments = rest.Value!.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        return segments.Length switch
+        {
+            2 => segments[1].Equals("content", StringComparison.OrdinalIgnoreCase)
+                && request.Query["preview"].Any(v => bool.TryParse(v, out var value) && value),
+            4 => segments[0].Equals("shares", StringComparison.OrdinalIgnoreCase)
+                && segments[1].Equals("view", StringComparison.OrdinalIgnoreCase)
+                && segments[3].Equals("content", StringComparison.OrdinalIgnoreCase),
+            _ => false,
+        };
+    }
+
     /// <summary>
     /// OpenDesign 运行时的模型代理路由（`/api/design-artifacts/runtime/{runId}/llm/v1/...`）。
     /// 这两条随时可能以 SSE 返回，且不由请求的 Accept 决定，必须始终按流式放行。
@@ -126,6 +136,13 @@ public class RequestResponseLoggingMiddleware
         && (path.EndsWith("/llm/v1/chat/completions", StringComparison.OrdinalIgnoreCase)
             || path.EndsWith("/llm/v1/responses", StringComparison.OrdinalIgnoreCase));
 
+    /// <summary>
+    /// 这条路径的请求/响应体是不是「不许落库」的那一类。
+    ///
+    /// 按**路径段**收，不是裸前缀：裸前缀会顺手把名字以它开头的邻居一起挡掉
+    /// （`/api/mcp` 会连 `/api/mcp-console` 一起收走，而那是个普通后台面板接口）。
+    /// 挡得过宽不会有人发现——日志少一段 body 不报错——但排障能力就这么无声地少一块。
+    /// </summary>
     private static bool CarriesCredential(string path) =>
         AskAnswerRating.CarriesReceipt(path) || CredentialBearingPathPrefixes.Any(p =>
         {
@@ -252,8 +269,9 @@ public class RequestResponseLoggingMiddleware
                 }, preInsertToken);
             }
 
-            // SSE 流式响应不能缓存整个 body，否则会阻塞/卡住
-            if (isEventStream)
+            // 预览响应可能是内嵌双音轨的影片，只记录状态与耗时，不能在日志层整份缓存。
+            var hostedPreview = IsHostedPreview(context.Request);
+            if (isEventStream || hostedPreview)
             {
                 try
                 {
@@ -278,8 +296,8 @@ public class RequestResponseLoggingMiddleware
                             startedAt,
                             endedAt: DateTime.UtcNow,
                             durationMs: sw.ElapsedMilliseconds,
-                            isEventStream: true,
-                            apiSummary: "stream=text/event-stream",
+                            isEventStream: isEventStream,
+                            apiSummary: hostedPreview ? "hosted-preview" : "stream=text/event-stream",
                             ctx: finalCtx,
                             responseBodyText: null);
                     }
@@ -293,7 +311,7 @@ public class RequestResponseLoggingMiddleware
                         absoluteUrl,
                         context.Response.ContentType,
                         clientIp,
-                        apiSummary: "stream=text/event-stream",
+                        apiSummary: hostedPreview ? "hosted-preview" : "stream=text/event-stream",
                         responseBytes: null);
                 }
                 return;

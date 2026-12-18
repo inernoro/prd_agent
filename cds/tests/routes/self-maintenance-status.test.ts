@@ -12,7 +12,7 @@ import { StateService } from '../../src/services/state.js';
 import { WorktreeService } from '../../src/services/worktree.js';
 import { ContainerService } from '../../src/services/container.js';
 import { MockShellExecutor, ShellExecutor } from '../../src/services/shell-executor.js';
-import { IsolatedShellExecutor, OperationExecutionError } from '../../src/services/isolated-shell-executor.js';
+import { IsolatedShellExecutor, OperationExecutionError, OperationSlotsBusyError } from '../../src/services/isolated-shell-executor.js';
 import { shellQuote } from '../../src/services/sidecar/sidecar-deployer.js';
 import { selfStatusCache } from '../../src/services/self-status-cache.js';
 import { endSelfUpdateDrain } from '../../src/services/deploy-drain.js';
@@ -36,6 +36,7 @@ describe('真实服务器的维护占用观察入口', () => {
   let entered: ReturnType<typeof deferred>;
   let requests: Promise<Reply>[], resourceClosers: Array<() => Promise<void>>;
   let maintenance: SelfMaintenanceRuntime;
+  let localReads: IShellExecutor;
   function releaseFirstGit(): void {
     fs.writeFileSync(path.join(root, 'release-first-git'), 'release');
   }
@@ -89,6 +90,7 @@ describe('真实服务器的维护占用观察入口', () => {
       },
       execBackgroundObservation: operation.execBackgroundObservation.bind(operation),
     };
+    localReads = shell;
     const config: CdsConfig = { repoRoot: root, worktreeBase: path.join(root, 'worktrees'),
       masterPort: 9900, workerPort: 5500, dockerNetwork: 'fixture', portStart: 10001,
       sharedEnv: {}, jwt: { secret: 'fixture', issuer: 'fixture' }, mode: 'standalone',
@@ -154,6 +156,61 @@ describe('真实服务器的维护占用观察入口', () => {
     requests.push(response); void response.catch(() => {});
     return response;
   }
+
+  it('默认版本核对只在普通操作槽确认已满时转交本机 Git，恢复后重新读取', async () => {
+    const commands = ['git rev-parse --abbrev-ref HEAD', 'git symbolic-ref --quiet --short refs/remotes/origin/HEAD',
+      'git rev-parse --short HEAD', 'git log -1 --format=%cI HEAD'];
+    const bundle = path.join(root, 'cds', 'web', 'dist');
+    fs.mkdirSync(bundle, { recursive: true });
+    fs.writeFileSync(path.join(bundle, '.build-sha'), 'a'.repeat(40));
+    const exec = localReads.exec.bind(localReads);
+    let busy = true;
+    const moved: string[] = [];
+    vi.spyOn(localReads, 'exec').mockImplementation(async (cmd, options) => {
+      if (commands.includes(cmd)) {
+        if (!busy && cmd === commands[0]) return ok('next');
+        if (options?.executionLane === 'observation') {
+          moved.push(cmd);
+          expect(options.cwd).toBe(root);
+          expect(options.executionPurpose).toBeUndefined();
+          expect(options.timeout).toBeGreaterThan(0);
+          expect(options.timeout).toBeLessThanOrEqual(3000);
+        } else if (busy) throw new OperationSlotsBusyError();
+      }
+      return exec(cmd, options);
+    });
+    expect((await request('GET', '/api/self-status')).status).toBe(401);
+    expect(moved).toEqual([]);
+    const first = await request('GET', '/api/self-status', undefined, true);
+    expect(first.status).toBe(200);
+    expect(JSON.parse(first.raw)).toMatchObject({ currentBranch: 'main', headSha: 'aaaaaaaa',
+      bundleFreshness: { headEqualsBundle: true }, degraded: null });
+    expect(moved).toEqual(commands);
+    busy = false;
+    const next = await request('GET', '/api/self-status', undefined, true);
+    expect(JSON.parse(next.raw).currentBranch).toBe('next');
+    expect(moved).toEqual(commands);
+  });
+
+  it('普通容量错误、超时、进程不可用、非零退出和观察失败保留降级，不重复执行', async () => {
+    const exec = localReads.exec.bind(localReads);
+    const probe = vi.spyOn(localReads, 'exec');
+    for (const scenario of ['capacity', 'deadline', 'unavailable', 'exit', 'both-busy'] as const) {
+      const lanes: string[] = [];
+      probe.mockImplementation(async (cmd, options) => {
+        if (cmd !== 'git rev-parse --abbrev-ref HEAD') return exec(cmd, options);
+        lanes.push(options?.executionLane ?? 'operation');
+        if (scenario === 'exit') return { ...ok(), exitCode: 128 };
+        if (scenario === 'both-busy') throw new OperationSlotsBusyError();
+        throw new OperationExecutionError(scenario);
+      });
+      const reply = await request('GET', '/api/self-status', undefined, true);
+      const data = JSON.parse(reply.raw);
+      expect(data.currentBranch).toBe('');
+      expect(data.degraded.reasons.some((msg: string) => msg.includes('git rev-parse --abbrev-ref HEAD'))).toBe(true);
+      expect(lanes).toEqual(scenario === 'both-busy' ? ['operation', 'observation'] : ['operation']);
+    }
+  });
 
   it('首Git仍等待时默认和probe状态都显示同票维护来源、认证actor与prepare阶段', async () => {
     expect((await request('GET', '/api/self-status')).status).toBe(401);

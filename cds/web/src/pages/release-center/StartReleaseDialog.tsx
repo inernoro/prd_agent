@@ -72,7 +72,15 @@ export interface StartReleaseDialogProps {
   onToast: (message: string) => void;
 }
 
-export function StartReleaseDialog({
+export function StartReleaseDialog(props: StartReleaseDialogProps): JSX.Element | null {
+  // 关闭时卸载本次发布的订阅和表单。旧请求迟到也不能覆盖下一次打开的弹窗。
+  if (!props.intent) return null;
+  const { row, branchId, expectedCommitSha } = props.intent;
+  const key = JSON.stringify([row.target.projectId, row.target.id, branchId, expectedCommitSha]);
+  return <OpenReleaseDialog key={key} {...props} />;
+}
+
+function OpenReleaseDialog({
   intent,
   branches,
   branchesLoading,
@@ -92,13 +100,12 @@ export function StartReleaseDialog({
   const [starting, setStarting] = useState(false);
 
   useEffect(() => {
-    if (!intent) return;
+    // 通知会钉死分支和提交，列表可以在发布开始后才返回。此时仅更新分支显示信息。
+    if (!intent || run) return;
     setBranchId(intent.branchId || branches[0]?.id || '');
     setPreflight(null);
     setPreflightState('idle');
-    setRun(null);
-    setLogs([]);
-  }, [intent, branches]);
+  }, [intent, branches, run]);
 
   const branch = useMemo(() => branches.find((item) => item.id === branchId), [branches, branchId]);
 
@@ -184,26 +191,31 @@ export function StartReleaseDialog({
     }
   };
 
+  // 每次连接都会立刻收到新快照。若订阅依赖整个 run，写回快照会无限重连。
+  const streamId = run && !isReleaseTerminal(run.status) ? run.releaseId : null;
   useEffect(() => {
-    if (!run || isReleaseTerminal(run.status)) return undefined;
-    const source = new EventSource(apiUrl(`/api/releases/runs/${encodeURIComponent(run.releaseId)}/stream?afterSeq=${run.logs.at(-1)?.seq || 0}`));
+    if (!streamId) return;
+    let closed = false;
+    const source = new EventSource(apiUrl(`/api/releases/runs/${encodeURIComponent(streamId)}/stream?afterSeq=${run?.logs.at(-1)?.seq || 0}`));
     source.addEventListener('snapshot', (event) => {
       const data = parseSseJson<{ run: ReleaseRun }>(event);
-      if (!data?.run) return;
+      if (closed || data?.run?.releaseId !== streamId) return;
       setRun(data.run);
       setLogs(dedupeLogs(data.run.logs || []));
     });
     source.addEventListener('release.log', (event) => {
-      const data = parseSseJson<{ log: ReleaseLogEntry }>(event);
-      if (!data?.log) return;
+      const data = parseSseJson<{ releaseId: string; log: ReleaseLogEntry }>(event);
+      if (closed || data?.releaseId !== streamId || !data.log) return;
       setLogs((current) => dedupeLogs([...current, data.log]));
     });
     source.addEventListener('release.status', (event) => {
       const data = parseSseJson<{ run: ReleaseRun }>(event);
-      if (data?.run) setRun(data.run);
+      if (!closed && data?.run?.releaseId === streamId) setRun(data.run);
     });
-    return () => source.close();
-  }, [run]);
+    return () => { closed = true; source.close(); };
+    // afterSeq 只用于首次订阅，后续日志和进度不能改变连接身份。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [streamId]);
 
   const inFlight = Boolean(run && !isReleaseTerminal(run.status));
   const nowMs = useNowTick(inFlight);

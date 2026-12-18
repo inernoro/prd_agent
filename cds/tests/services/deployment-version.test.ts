@@ -153,6 +153,22 @@ describe('DeploymentVersionService', () => {
     expect(JSON.stringify(first)).not.toContain('secret');
   });
 
+  it('preserves local inspection on an identical prebuilt replay without trusting a different historical tag', () => {
+    const service = new DeploymentVersionService(stateService);
+    const sha = 'a'.repeat(40);
+    const web = profile({ localArtifact: true, dockerImage: 'ghcr.io/acme/web:sha-' + sha,
+      staticWeb: { imagePath: '/app/dist', basePath: '/' } });
+    const input = { projectId: 'p1', branchId: 'b1', commitSha: sha, configHash: service.computeConfigHash([web], {}) };
+    service.create({ ...input, profiles: [web], branch, createdByRunId: 'dr_local' });
+    const version = service.findReusable(input)!;
+    expect(version.profiles[0].artifactKind).toBe('prebuilt-image');
+    const replay = (current: BuildProfile) => service.materializeProfiles(version, [current], branch)[0];
+    expect(replay(web)).toMatchObject({ dockerImage: web.dockerImage, localArtifact: true, staticWeb: web.staticWeb });
+    expect(replay({ ...web, localArtifact: false }).localArtifact).toBe(false);
+    expect(replay({ ...web, dockerImage: web.dockerImage + '-other' }).localArtifact).toBe(false);
+    expect(web.localArtifact).toBe(true);
+  });
+
   it('finds and materializes reusable versions while refusing legacy combined commands', () => {
     const service = new DeploymentVersionService(stateService);
     branch.services.web = {

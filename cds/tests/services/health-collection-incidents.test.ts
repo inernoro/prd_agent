@@ -27,8 +27,9 @@ it('真实 HTTP：五项共同失败仅投递一次、重启不重报、无数�
   const identity=identityForAlarm(parseAlarmIdentity({instance:{name:'检查 A',environment:'测试',iconUrl:'https://static.example/observer-a.png'}}));
   const pending: Promise<unknown>[]=[];
   let service: UptimeMonitorService;
-  const create=()=>new UptimeMonitorService({state:{getAllBranches:()=>[],getUptimeMonitors:()=>defs(base+'/health')},
-    config:{...uptimeConfigFromEnv(dir),storePath:path.join(dir,'uptime.json'),failureThreshold:3},now:()=>now,
+  const config={...uptimeConfigFromEnv(dir),storePath:path.join(dir,'uptime.json'),failureThreshold:3};
+  const create=(preparedHistory?: Awaited<ReturnType<typeof UptimeMonitorService.prepareHistory>>)=>new UptimeMonitorService({state:{getAllBranches:()=>[],getUptimeMonitors:()=>defs(base+'/health')},
+    config,preparedHistory,now:()=>now,
     onAlert:(type,data)=>{ const event:AlarmEvent={...data,identity,kind:type==='uptime.target.down'?'business-down':'business-recovered'};
       pending.push(sendAlarm(channel,event).then(r=>{if(r.ok&&type==='uptime.target.down')return service.markAlarmDelivered(data.targetId,channel.id,data.detectedAt);})); }});
   const cycle=async()=>{await service.runCycle();await Promise.all(pending);now+=60_000;};
@@ -41,7 +42,9 @@ it('真实 HTTP：五项共同失败仅投递一次、重启不重报、无数�
     const member=service.getRecord('monitor@metric-0')!;
     expect(member.samples).toHaveLength(4);expect(member.samples.every(s=>s.noData)).toBe(true);
     expect(service.getSummary().targets.find(t=>t.id===member.id)?.availability24h).toBeNull();
-    service=create();await service.load();await cycle();expect(pushes).toHaveLength(1);
+    service=create(await UptimeMonitorService.prepareHistory(config));
+    expect(service.getRecord(member.id)?.samples).toEqual(member.samples);
+    await cycle();expect(pushes).toHaveLength(1);
     failed=false;for(let i=0;i<12;i++)await cycle();expect(pushes).toHaveLength(2);
     expect(decodeURIComponent(pushes[1].pathname)).toContain('监控读取已恢复');
     expect(pushes[1].searchParams.get('level')).toBe('passive');

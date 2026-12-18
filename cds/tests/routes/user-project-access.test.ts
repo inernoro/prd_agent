@@ -21,6 +21,7 @@ import { DeploymentRunService } from '../../src/services/deployment-run.js';
 import { BranchOperationCoordinator } from '../../src/services/branch-operation-coordinator.js';
 import { multiPreviewUrl } from '../../web/src/lib/previewUrl.js';
 import { flushAllJsonStateStores } from '../../src/infra/state-store/json-backing-store.js';
+import { cdsEventsBus } from '../../src/services/cds-events-bus.js';
 import { branchEvents } from '../../src/services/branch-events.js';
 import { ExecutorRegistry } from '../../src/scheduler/executor-registry.js';
 import type { AccessRequest, CdsConfig } from '../../src/types.js';
@@ -156,6 +157,49 @@ describe('human project grants through the production server', () => {
     vi.unstubAllEnvs();
   });
 
+  it('工作连续性：管理员刷新项目列表、退出并重新登录后仍能管理原项目', async () => {
+    const checkWorkspace = async (cookie: string) => {
+      const result = await call('GET', '/api/projects', cookie);
+      expect(result.status).toBe(200);
+      expect(result.body.canManageProjects).toBe(true);
+      expect(result.body.projects.map((p: { id: string }) => p.id).sort()).toEqual(['project-a', 'project-b']);
+      expect((await call('GET', '/api/auth/users', cookie)).status).toBe(200);
+    };
+    await checkWorkspace(owner);
+    await checkWorkspace(owner);
+    expect((await call('POST', '/api/auth/logout', owner)).status).toBe(200);
+    const login = await call('POST', '/api/auth/login', '', { username: 'owner', password: 'test-owner-password' });
+    expect(login.status).toBe(200);
+    expect(login.cookie).toBeTruthy();
+    await checkWorkspace(login.cookie);
+  });
+
+  it.each(['成员', 'Agent'])('工作连续性：%s 从项目进入分支，看到预览入口、构建日志和对应部署记录', async role => {
+    const projectId = 'project-a';
+    const branch = state.getBranch('branch-project-a')!;
+    const timestamp = new Date().toISOString();
+    state.appendLog(branch.id, { type: 'build', startedAt: timestamp, status: 'completed',
+      events: [{ step: 'build', status: 'done', log: 'workspace build complete', timestamp }] });
+    const run = await new DeploymentRunService(state).begin({ projectId, branchId: branch.id, trigger: 'manual' });
+    const key = role === 'Agent' ? seedLegacyProjectKey().plaintext : undefined;
+    if (role === '成员') expect((await grant([projectId])).status).toBe(200);
+    const read = async (url: string) => {
+      const result = key ? await credentialCall('GET', url, key) : await call('GET', url, member);
+      expect(result.status, url).toBe(200);
+      return result.body;
+    };
+    const { projects } = await read('/api/projects');
+    expect(projects).toContainEqual(expect.objectContaining({ id: projectId }));
+    const { branches } = await read(`/api/branches?project=${projectId}`);
+    const selected = branches.find((b: { id: string }) => b.id === branch.id);
+    expect(selected).toMatchObject({ projectId, branch: 'feature', previewUrl: 'https://feature-project-a.example.test' });
+    expect(selected.previewUrls).toContain(selected.previewUrl);
+    const { logs } = await read(`/api/branches/${selected.id}/logs`);
+    expect(logs[0].events[0].log).toContain('workspace build complete');
+    const { runs } = await read(`/api/deployment-runs?project=${projectId}&branch=${selected.id}`);
+    expect(runs[0]).toMatchObject({ id: run.id, branchId: selected.id, status: 'pending' });
+  });
+
   it('accepts browser timing from a member through the real access middleware', async () => {
     const view = '4d'.repeat(16);
     const response = await fetch(base + '/api/client-performance', { method: 'POST',
@@ -189,6 +233,9 @@ describe('human project grants through the production server', () => {
     const id = 'preview-demo';
     const at = new Date().toISOString();
     state.addProject({ id, slug: id, name: '演示项目', kind: 'git', createdAt: at, updatedAt: at });
+    const designId = 'DSN-preview-navigation';
+    const endpoint = `/api/projects/${id}/design`;
+    const detail = `${endpoint}?view=content&designId=${designId}&version=1`;
     for (const previewMode of ['0', '1']) {
       vi.stubEnv('CDS_PREVIEW_INSTANCE', previewMode);
       expect((await call('GET', '/api/projects')).body.workspaceDemoProjectId).toBeUndefined();
@@ -197,10 +244,37 @@ describe('human project grants through the production server', () => {
       expect(planning.status).toBe(200);
       expect(planning.body).toMatchObject({ projectId: id, decisions: [] });
       expect(planning.body.permissions).toContain('write');
-      expect(design).toMatchObject({ status: 200, body: { projectId: id, designs: [], permissions: { write: true } } });
+      expect(design).toMatchObject({ status: 200, body: { projectId: id, permissions: { write: true } } });
+      expect(design.body.designs.map((row: { id: string }) => row.id)).toEqual(previewMode === '1' ? [designId] : []);
+      expect((await call('GET', detail)).status).toBe(previewMode === '1' ? 200 : 404);
+      expect((await call('GET', detail, member)).status).toBe(404);
+      expect((await call('GET', endpoint + '?view=summary', member)).status).toBe(404);
       expect((await call('GET', `/api/projects/${id}/planning`, member)).status).toBe(404);
       expect((await call('GET', `/api/projects/${id}/design`, member)).status).toBe(404);
     }
+    expect((await grant([id, 'project-a'])).status).toBe(200);
+    const picker = await call('GET', '/api/projects?view=workspace-picker', member);
+    expect(picker.body.workspaceDemoProjectId).toBeUndefined();
+    expect(picker.body.projects.map((row: { id: string }) => row.id).sort()).toEqual([id, 'project-a']);
+    const library = await call('GET', endpoint + '?view=summary', member);
+    expect(library.body).toMatchObject({ permissions: { write: true }, designs: [{ id: designId }] });
+    const example = await call('GET', detail, member);
+    expect(example).toMatchObject({ status: 200, body: {
+      permissions: { actorId: library.body.permissions.actorId, write: false, review: false, sign: false, steward: false },
+      designs: [{ id: designId, runs: [] }],
+    } });
+    expect(example.body.viewer).toBeUndefined();
+    expect(example.body.designs[0].readOnlyDemo).toBe(true);
+    expect((await call('GET', detail.replace('&version=1', ''), member)).body).toEqual(example.body);
+    expect((await call('GET', endpoint + '?designId=' + designId, member)).body).toEqual(example.body);
+    expect(example.body.designs[0].recordTopics).toHaveLength(3);
+    expect((await call('GET', detail.replace('version=1', 'version=2'), member)).status).toBe(404);
+    expect((await call('GET', detail + '&fromVersion=1', member)).status).toBe(404);
+    expect((await call('GET', detail.replace(id, 'project-a'), member)).status).toBe(404);
+    expect((await call('POST', endpoint + '/viewed', member, { kind: 'design', designId, version: 1 })).status).toBe(404);
+    state.getProject(id)!.mirror = { source: 'parent-cds', capturedAt: at };
+    expect((await call('GET', endpoint + '?view=summary', member)).status).toBe(404);
+    expect((await call('GET', detail, member)).status).toBe(404);
   });
 
   it('returns only public preview inputs to members, preserving the owner config', async () => {
@@ -2283,6 +2357,37 @@ describe('human project grants through the production server', () => {
       emit('current-activity');
       expect(await stream.until('current-activity')).toMatch(/prior-activity[\s\S]*event: activity[\s\S]*current-activity/);
     } finally { await stream.close(); }
+
+    // Barrier on the same socket after publishing. Do not rely on a negative
+    // assertion against the first network chunk for restricted audiences.
+    const prior = cdsEventsBus.listenerCount();
+    for (const [cookie, query, key] of [
+      [member, '&activity=1&consoleEvents=1'], [owner, '&consoleEvents=1'],
+      [owner, '&activity=1&consoleEvents=1&branch=branch-project-a'],
+      [owner, '&activity=1&consoleEvents=1&scope=account-notifications'],
+      ['', '&activity=1&consoleEvents=1', seedLegacyProjectKey().plaintext],
+      [owner, '&activity=1'],
+    ]) {
+      const restricted = await open(cookie, query, key);
+      try {
+        await restricted.until('event: snapshot');
+        cdsEventsBus.publish('operator.request.created', { requestId: 'private-approval' });
+        branchEvents.emit('any', { type: 'branch.status', payload: {
+          branchId: 'branch-project-a', projectId: 'project-a', status: 'building', ts: 'branch-barrier',
+        } });
+        expect(await restricted.until('branch-barrier')).not.toMatch(/cds.global|private-approval/);
+      } finally { await restricted.close(); }
+    }
+    const consoleStream = await open(owner, '&activity=1&consoleEvents=1');
+    try {
+      expect(await consoleStream.until('current-activity')).toMatch(/event: snapshot[\s\S]*event: cds.global[\s\S]*self.status[\s\S]*event: activity/);
+      expect(cdsEventsBus.listenerCount()).toBe(prior + 1);
+      cdsEventsBus.publish('operator.request.created', { requestId: 'approval-created' });
+      cdsEventsBus.publish('heartbeat', { marker: 'live-heartbeat' });
+      emit('after-notice');
+      expect(await consoleStream.until('after-notice')).toMatch(/approval-created[\s\S]*live-heartbeat[\s\S]*event: activity/);
+    } finally { await consoleStream.close(); }
+    await vi.waitFor(() => expect(cdsEventsBus.listenerCount()).toBe(prior));
   });
 
   it('filters stream snapshot and live events, rechecking grants after subscription', async () => {

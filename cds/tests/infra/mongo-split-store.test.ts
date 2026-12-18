@@ -1,13 +1,20 @@
+import { buildReleaseLogSnapshot } from '../../src/services/release-log-buffer.js';
+import { resumeMaintenanceDeploys, SelfUpdateDeferredError } from '../../src/services/webhook-maintenance-retry.js';
+import { stuckDeploySaveHints } from '../../src/services/async-stuck-deploy-reconciler.js';
+import { applyDockerStop, saveBranchStop } from '../../src/services/docker-lifecycle-state.js';
+import { ExecutorRegistry } from '../../src/scheduler/executor-registry.js';
 import type { StoredAcceptanceTask } from '../../src/acceptance-types.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { AcceptanceTaskService } from '../../src/services/acceptance-tasks.js';
 import { describe, expect, it, vi } from 'vitest';
-import { MongoSplitStateBackingStore, type ISplitMongoCollection, type ISplitMongoHandle } from '../../src/infra/state-store/mongo-split-store.js';
+import { MongoSplitStateBackingStore, type GlobalUpdate, type ISplitMongoCollection, type ISplitMongoHandle } from '../../src/infra/state-store/mongo-split-store.js';
 import type { BranchEntry, CdsState, DeploymentRun, DeploymentVersion, GithubWebhookDelivery, Project, ProjectActivityLog, SelfUpdateRecord, PersistedDeploymentIntent } from '../../src/types.js';
 import { getExperienceSamples } from '../../src/services/experience-diagnostics.js';
 import { StateService } from '../../src/services/state.js';
+import { WorktreeService, CURRENT_WORKTREE_LAYOUT_VERSION } from '../../src/services/worktree.js';
+import { reconcileStaleDeployDispatches } from '../../src/services/deploy-dispatch-reconciler.js';
 import { SchedulerService } from '../../src/services/scheduler.js';
 import { DeploymentRunService } from '../../src/services/deployment-run.js';
 import { BranchOperationCoordinator } from '../../src/services/branch-operation-coordinator.js';
@@ -146,6 +153,284 @@ function makeActivityLog(projectId: string, seq: number, at: string): ProjectAct
   return { id: `${projectId}:${seq}`, at, type: 'deploy' } as ProjectActivityLog;
 }
 
+class PatchHandle extends FakeSplitHandle {
+  updates: GlobalUpdate[] = [];
+  waitForUpdate?: Promise<void>;
+  loseReceipt = false;
+
+  async updateGlobal(filter: { _id: string; updatedAt: string }, update: GlobalUpdate): Promise<boolean> {
+    this.updates.push(update);
+    await this.waitForUpdate;
+    const doc = this.global.docs.get(filter._id);
+    if (!doc || doc.updatedAt !== filter.updatedAt) return false;
+    // 按驱动的 BSON 编码读回，禁止路径穿过根字段，也不能把原对象直接留在假库中。
+    const wire = BSON.deserialize(BSON.serialize(update)) as GlobalUpdate;
+    for (const [path, value] of Object.entries(wire.$set)) {
+      if (path === 'updatedAt') doc.updatedAt = String(value);
+      else {
+        expect(path).toMatch(/^state\.[a-zA-Z][a-zA-Z0-9_]*$/);
+        Object.assign(doc.state, { [path.slice(6)]: value });
+      }
+    }
+    for (const path of Object.keys(wire.$unset || {})) Reflect.deleteProperty(doc.state, path.slice(6));
+    if (this.loseReceipt) throw new Error('lost acknowledgement');
+    return true;
+  }
+}
+
+class WindowHandle extends PatchHandle {
+  windows = new FakeSplitCollection<{ _id: string; text: string }>();
+  releaseLogWindowsCollection() { return this.windows; }
+}
+
+function windowFixture() {
+  const state = emptyState();
+  state.customEnv = { FIXED: 'x'.repeat(12 * 1024 * 1024 - 64 * 1024) };
+  const at = '2026-12-18T10:00:00.000Z';
+  state.releaseRuns = { a: {
+    releaseId: 'a', projectId: 'p', targetId: 't', status: 'success', startedAt: at,
+    commitSha: 'a'.repeat(40), seq: 1260, firstEventSeq: 761,
+    logs: Array.from({ length: 500 }, (_, i) =>
+      ({ seq: 761 + i, at, level: 'info', message: i + '日志'.repeat(45) })),
+  } } as unknown as CdsState['releaseRuns'];
+  return state;
+}
+
+describe('bounded release log windows survive global pressure', () => {
+  async function reopen(handle: WindowHandle) {
+    const store = new MongoSplitStateBackingStore(handle);
+    await store.init();
+    return store.load()!.releaseRuns!.a;
+  }
+
+  it.each(['global', 'full', 'import'])('keeps 761..1260 across %s, unrelated writes and two restarts', async mode => {
+    const handle = new WindowHandle();
+    const store = new MongoSplitStateBackingStore(handle);
+    await store.init();
+    const state = windowFixture();
+    if (mode === 'import') await store.forceFullSave(state);
+    else {
+      store.save(state, mode === 'global' ? [{ kind: 'global' }] : undefined);
+      await store.flush();
+    }
+    const original = structuredClone(state.releaseRuns!.a);
+    const persisted = handle.global.docs.get('global')!.state;
+    expect(Buffer.byteLength(JSON.stringify(persisted))).toBeLessThanOrEqual(12 * 1024 * 1024);
+    expect(persisted.releaseRuns!.a.logs).toHaveLength(20);
+    const next = new MongoSplitStateBackingStore(handle);
+    await next.init();
+    const current = next.load()!;
+    expect(current.releaseRuns!.a).toEqual(original);
+    expect(buildReleaseLogSnapshot(current.releaseRuns!.a, 760)).toMatchObject({ firstEventSeq: 761, truncated: false });
+    expect(buildReleaseLogSnapshot(current.releaseRuns!.a, 759).truncated).toBe(true);
+    current.customEnv!.OTHER = 'ok';
+    next.save(current, [{ kind: 'global' }]);
+    await next.flush();
+    expect(handle.windows.bulkWrites).toHaveLength(1);
+    expect(await reopen(handle)).toEqual(original);
+    delete current.releaseRuns!.a;
+    next.save(current, [{ kind: 'global' }]);
+    await next.flush();
+    expect(handle.windows.docs.size).toBe(0);
+    expect(await reopen(handle)).toBeUndefined();
+  });
+
+  it.each(['import', 'global'])('repairs unreadable window parts with a complete %s snapshot even when the new pointer is identical', async mode => {
+    const handle = new WindowHandle();
+    const store = new MongoSplitStateBackingStore(handle);
+    await store.init();
+    const state = windowFixture();
+    await store.forceFullSave(state);
+    handle.windows.docs.clear();
+    const repair = new MongoSplitStateBackingStore(handle);
+    await repair.init();
+    const current = repair.load()!;
+    expect(current.releaseRuns!.a.logs).toHaveLength(20);
+    repair.save(current, [{ kind: 'global' }]);
+    await repair.flush();
+    expect(handle.windows.docs.size).toBe(0);
+    current.releaseRuns!.a = structuredClone(state.releaseRuns!.a);
+    if (mode === 'import') await repair.forceFullSave(current);
+    else {
+      repair.save(current, [{ kind: 'global' }]);
+      await repair.flush();
+    }
+    const restored = await reopen(handle);
+    expect(restored.logs).toHaveLength(500);
+    expect(restored).toEqual(state.releaseRuns!.a);
+    const next = new MongoSplitStateBackingStore(handle);
+    await next.init();
+    next.save(next.load()!, [{ kind: 'global' }]);
+    await next.flush();
+    expect(await reopen(handle)).toEqual(state.releaseRuns!.a);
+  });
+
+  it('keeps long messages even when the row count fits, and splits large Unicode payloads', async () => {
+    const handle = new WindowHandle();
+    const store = new MongoSplitStateBackingStore(handle);
+    await store.init();
+    const state = windowFixture();
+    const run = state.releaseRuns!.a;
+    run.logs = run.logs.slice(-1);
+    run.firstEventSeq = 1260;
+    run.logs[0].message = '𠀀'.repeat(620000);
+    store.save(state, [{ kind: 'global' }]);
+    await store.flush();
+    expect(handle.windows.docs.size).toBe(2);
+    expect((await reopen(handle)).logs).toEqual(run.logs);
+  });
+
+  it.each(['corrupt', 'missing', 'wrong project', 'read error'])('isolates one %s window and keeps its pointer across an unrelated update', async kind => {
+    const handle = new WindowHandle();
+    const store = new MongoSplitStateBackingStore(handle);
+    await store.init();
+    const state = windowFixture();
+    await store.forceFullSave(state);
+    const saved = structuredClone(handle.windows.docs);
+    const row = handle.global.docs.get('global')!.state.releaseRuns!.a;
+    const find = handle.windows.find;
+    if (kind === 'corrupt') [...handle.windows.docs.values()][0].text = '[]';
+    if (kind === 'missing') handle.windows.docs.clear();
+    if (kind === 'wrong project') row.projectId = 'other';
+    if (kind === 'read error') handle.windows.find = () => { throw new Error('IO'); };
+    const next = new MongoSplitStateBackingStore(handle);
+    await next.init();
+    const current = next.load()!;
+    expect(current.releaseRuns!.a.logs).toHaveLength(20);
+    expect(current.releaseRuns!.a).not.toHaveProperty('logWindowRef');
+    current.customEnv!.OTHER = 'ok';
+    next.save(current, [{ kind: 'global' }]);
+    await next.flush();
+    handle.windows.docs = saved;
+    handle.windows.find = find;
+    handle.global.docs.get('global')!.state.releaseRuns!.a.projectId = 'p';
+    expect(await reopen(handle)).toEqual(state.releaseRuns!.a);
+  });
+
+  it('commits data before the pointer, and releases only superseded windows after acknowledgement', async () => {
+    const handle = new WindowHandle();
+    const store = new MongoSplitStateBackingStore(handle);
+    await store.init();
+    const state = windowFixture();
+    const save = () => { store.save(state, [{ kind: 'global' }]); return store.flush(); };
+    await save();
+    const original = structuredClone(state.releaseRuns!.a);
+    state.releaseRuns!.a.logs[0].message = 'changed before inline tail';
+    handle.windows.failNextBulkWrite = new Error('window unavailable');
+    await expect(save()).rejects.toThrow('window unavailable');
+    expect(await reopen(handle)).toEqual(original);
+    await save();
+    expect(await reopen(handle)).toEqual(state.releaseRuns!.a);
+    expect(handle.windows.docs.size).toBe(1);
+    handle.loseReceipt = true;
+    state.releaseRuns!.a.logs[1].message = 'other change';
+    await expect(save()).rejects.toThrow('lost acknowledgement');
+    expect(handle.windows.docs.size).toBe(2);
+    expect(await reopen(handle)).toEqual(state.releaseRuns!.a);
+    handle.loseReceipt = false;
+    await save();
+    expect(handle.windows.docs.size).toBe(1);
+  });
+
+  it('does not split small states or read all stored windows', async () => {
+    const handle = new WindowHandle();
+    const store = new MongoSplitStateBackingStore(handle);
+    await store.init();
+    const state = windowFixture();
+    state.customEnv = {};
+    await store.forceFullSave(state);
+    expect(await reopen(handle)).toEqual(state.releaseRuns!.a);
+    expect(handle.windows.findCalls).toBe(0);
+    expect(handle.windows.docs.size).toBe(0);
+  });
+});
+
+
+async function globalFixture() {
+  const handle = new PatchHandle();
+  const store = new MongoSplitStateBackingStore(handle);
+  await store.init();
+  const state = emptyState();
+  state.customEnv = { nested: '原值' };
+  state.scheduledJobRuns = [];
+  const save = () => { store.save(state, [{ kind: 'global' }]); return store.flush(); };
+  await save();
+  expect(handle.global.replaceWrites).toHaveLength(1);
+  return { handle, store, state, save, doc: () => handle.global.docs.get('global')! };
+}
+
+describe('global 文档按确认过的根字段写入', () => {
+  it('只发变化字段，删除使用 unset，更新与旧值都不受异步期间的 live 变化影响', async () => {
+    const { handle, state, save, doc } = await globalFixture();
+    await save();
+    expect(handle.updates).toHaveLength(0);
+    state.customEnv.nested = '确认时刻';
+    delete state.scheduledJobRuns;
+    const writing = save();
+    state.customEnv.nested = '未保存';
+    await writing;
+    expect(handle.updates).toEqual([{
+      $set: { 'state.customEnv': { nested: '确认时刻' }, updatedAt: expect.any(String) },
+      $unset: { 'state.scheduledJobRuns': '' },
+    }]);
+    expect(doc().state.customEnv.nested).toBe('确认时刻');
+    expect(Object.hasOwn(doc().state, 'scheduledJobRuns')).toBe(false);
+    const reopened = new MongoSplitStateBackingStore(handle);
+    await reopened.init();
+    const loaded = reopened.load()!;
+    expect(loaded.customEnv.nested).toBe('确认时刻');
+    // 从库中重建的默认值不能直接作为增量基准。
+    loaded.nextPortIndex++;
+    reopened.save(loaded, [{ kind: 'global' }]);
+    await reopened.flush();
+    expect(handle.global.replaceWrites).toHaveLength(2);
+    expect(handle.updates).toHaveLength(1);
+  });
+
+  it('写入在途时连续 flush，从 A 改成 B 又回到 A，必须等待真实落库', async () => {
+    const { handle, state, save, doc } = await globalFixture();
+    let release!: () => void;
+    handle.waitForUpdate = new Promise(resolve => { release = resolve; });
+    state.nextPortIndex = 1;
+    const first = save();
+    expect(handle.updates).toHaveLength(1);
+    state.nextPortIndex = 0;
+    const second = save();
+    release();
+    await Promise.all([first, second]);
+    expect(doc().state.nextPortIndex).toBe(0);
+    expect(handle.global.replaceWrites).toHaveLength(2);
+  });
+
+  it.each(['lost', 'missing', 'stale'])('未确认的 %s 写不能报成功，恢复时即便值回滚也得重新对账', async fault => {
+    const { handle, state, save, doc } = await globalFixture();
+    if (fault === 'lost') handle.loseReceipt = true;
+    if (fault === 'missing') handle.global.docs.clear();
+    if (fault === 'stale') doc().updatedAt = 'other';
+    state.nextPortIndex = 1;
+    await expect(save()).rejects.toThrow(fault === 'lost' ? 'lost acknowledgement' : 'version mismatch');
+    if (fault === 'lost') expect(doc().state.nextPortIndex).toBe(1);
+    handle.loseReceipt = false;
+    state.nextPortIndex = 0;
+    await save();
+    expect(doc().state.nextPortIndex).toBe(0);
+    expect(handle.global.replaceWrites).toHaveLength(2);
+    state.nextPortIndex = 2;
+    await save();
+    expect(doc().state.nextPortIndex).toBe(2);
+    expect(handle.updates).toHaveLength(2);
+  });
+
+  it('字段名不能拼成路径，未知根键回到整份替换', async () => {
+    const { handle, state, save, doc } = await globalFixture();
+    Object.assign(state, { 'customEnv.nested': 'literal' });
+    await save();
+    expect(handle.updates).toHaveLength(0);
+    expect(doc().state.customEnv.nested).toBe('原值');
+    expect(handle.global.replaceWrites).toHaveLength(2);
+  });
+});
+
 describe('MongoSplitStateBackingStore', () => {
   it.each(['full', 'hint'] as const)('yields during large %s diffs without mixing live writes into the frozen batch', async mode => {
     const handle = new FakeSplitHandle();
@@ -207,6 +492,111 @@ describe('MongoSplitStateBackingStore', () => {
     expect(samples().at(-1)).toEqual(full);
   });
 
+  it.each(['normal', 'pending-partial', 'pending-full'] as const)('persists branch removal and its related state without dropping %s writes', async mode => {
+    const handle = new FakeSplitHandle(), store = new MongoSplitStateBackingStore(handle);
+    await store.init();
+    const seed = emptyState();
+    const at = '2026-07-21T00:00:00.000Z';
+    seed.projects = [{ id: 'prd-agent', slug: 'prd-agent', name: 'PRD' } as Project];
+    seed.branches.b = { id: 'b', projectId: 'prd-agent', branch: 'feature/remove', worktreePath: '/unused',
+      status: 'idle', createdAt: at, services: {} };
+    seed.branches.other = { ...seed.branches.b, id: 'other', branch: 'feature/other' };
+    seed.defaultBranch = 'b';
+    seed.deploymentRuns = { keep: makeRun('keep', 'other') };
+    seed.githubWebhookDeliveries = [makeDelivery('prior', at)];
+    store.save(seed); await store.flush();
+    const state = new StateService('/tmp/cds-remove-unused/state.json', undefined, store);
+    state.load();
+    state.updateProject('prd-agent', { previewAddresses: {
+      'feature/remove': { customSubdomain: 'retiring' }, 'feature/other': { customSubdomain: 'unchanged' },
+    } });
+    for (const branchId of ['b', 'other']) {
+      state.upsertUptimeMonitor({ id: branchId, name: branchId, kind: 'health-json', enabled: true,
+        projectId: 'prd-agent', boundBranchId: branchId, url: 'https://service.test/health', createdAt: at, updatedAt: at });
+    }
+    state.getState().logs.b = [];
+    state.save(); await state.flush();
+    const clones = vi.spyOn(globalThis, 'structuredClone');
+    try {
+      if (mode !== 'normal') {
+        state.getBranch('other')!.status = 'running';
+        state.save(mode === 'pending-full' ? undefined : [{ kind: 'branches', id: 'other' }]);
+      }
+      state.appendActivityLog('prd-agent', { type: 'branch-deleted', branchId: 'b', branchName: 'feature/remove', actor: 'test' });
+      state.removeLogs('b');
+      expect(state.removeBranch('b')).toEqual(['b']);
+      await state.flush();
+      expect(clones.mock.calls.filter(([v]) => v === state.getState())).toHaveLength(mode === 'pending-full' ? 1 : 0);
+      clones.mockRestore();
+      const reopened = new MongoSplitStateBackingStore(handle); await reopened.init();
+      try {
+        const durable = reopened.load()!;
+        expect(durable.branches.b).toBeUndefined();
+        expect(durable.branches.other.status).toBe(mode === 'normal' ? 'idle' : 'running');
+        expect(durable.defaultBranch).toBeNull();
+        expect(durable.logs.b).toBeUndefined();
+        const project = durable.projects!.find(p => p.id === 'prd-agent')!;
+        expect(project.previewAddresses).toEqual({ 'feature/other': { customSubdomain: 'unchanged' } });
+        expect(project.previewAddressAudit?.at(-1)).toMatchObject({ branchId: 'b', action: 'release' });
+        expect(durable.uptimeMonitors?.b).toBeUndefined();
+        expect(durable.uptimeMonitors?.other?.boundBranchId).toBe('other');
+        expect(durable.activityLogs?.['prd-agent']?.at(-1)).toMatchObject({ type: 'branch-deleted', branchId: 'b' });
+        expect(durable.deploymentRuns?.keep.branchId).toBe('other');
+        expect(durable.githubWebhookDeliveries?.[0]?.id).toBe('prior');
+      } finally { await reopened.close(); }
+    } finally { clones.mockRestore(); await store.close(); }
+  });
+
+  it.each(['accepted', 'deferred', 'ambiguous', 'claimed', 'obsolete', 'pending-full'] as const)(
+    'maintenance webhook %s checkpoints only the affected branch and keeps unrelated writes', async mode => {
+      const handle = new FakeSplitHandle(), store = new MongoSplitStateBackingStore(handle);
+      await store.init();
+      const seed = emptyState();
+      const createdAt = '2026-07-21T00:00:00.000Z';
+      seed.projects = [{ id: 'prd-agent', slug: 'prd-agent', name: 'PRD' } as Project];
+      seed.branches.b = { id: 'b', projectId: 'prd-agent', branch: 'feature/retry', worktreePath: '/unused',
+        status: 'idle', createdAt, services: {}, githubCommitSha: mode === 'obsolete' ? 'new' : 'abc',
+        lastDeployDispatchCommitSha: 'abc', lastDeployDispatchStatus: 'failed', lastDeployDispatchSource: 'webhook',
+        maintenanceDeferredDeploy: { commitSha: 'abc', createdAt, attempts: 0, claimed: mode === 'claimed' } };
+      seed.branches.other = { id: 'other', projectId: 'prd-agent', branch: 'feature/other', worktreePath: '/unused',
+        status: 'idle', createdAt, services: {} };
+      seed.deploymentRuns = { keep: makeRun('keep', 'other') };
+      seed.githubWebhookDeliveries = [makeDelivery('prior', createdAt)];
+      store.save(seed); await store.flush();
+      const state = new StateService('/tmp/cds-maintenance-unused/state.json', undefined, store);
+      state.load(); await state.flush();
+      const readDurable = async () => {
+        const reader = new MongoSplitStateBackingStore(handle);
+        await reader.init();
+        try { return reader.load()!; } finally { await reader.close(); }
+      };
+      const clones = vi.spyOn(globalThis, 'structuredClone');
+      try {
+        state.getBranch('other')!.status = 'running';
+        state.save(mode === 'pending-full' ? undefined : [{ kind: 'branches', id: 'other' }]);
+        const claims: unknown[] = [];
+        await resumeMaintenanceDeploys(state, {
+          now: () => Date.parse(createdAt) + 60_000, draining: () => false,
+          dispatch: async () => {
+            claims.push((await readDurable()).branches.b.maintenanceDeferredDeploy);
+            if (mode === 'deferred') throw new SelfUpdateDeferredError('draining');
+            if (mode === 'ambiguous') throw new Error('timeout');
+          },
+        });
+        const sends = mode !== 'claimed' && mode !== 'obsolete';
+        expect(claims).toEqual(sends ? [{ commitSha: 'abc', createdAt, attempts: 1, claimed: true }] : []);
+        const durable = await readDurable();
+        const branch = durable.branches.b;
+        expect(branch.lastDeployDispatchStatus).toBe(mode === 'accepted' || mode === 'pending-full' ? 'accepted' : 'failed');
+        expect(branch.maintenanceDeferredDeploy).toEqual(mode === 'deferred'
+          ? { commitSha: 'abc', createdAt, attempts: 1, claimed: false } : undefined);
+        expect(durable.branches.other.status).toBe('running');
+        expect(durable.deploymentRuns?.keep.branchId).toBe('other');
+        expect(durable.githubWebhookDeliveries?.[0]?.id).toBe('prior');
+        expect(clones.mock.calls.filter(([value]) => value === state.getState())).toHaveLength(mode === 'pending-full' ? 1 : 0);
+      } finally { clones.mockRestore(); await store.close(); }
+    });
+
   it.each(['touch-only', 'pending-global-hint', 'pending-full'] as const)('scheduler access persists only its branch while preserving %s work', async mode => {
     const handle = new FakeSplitHandle(), store = new MongoSplitStateBackingStore(handle);
     await store.init();
@@ -248,6 +638,309 @@ describe('MongoSplitStateBackingStore', () => {
         expect(durable.githubWebhookDeliveries).toHaveLength(20);
       } finally { await reopened.close(); }
     } finally { clones.mockRestore(); scheduler.stop(); await store.close(); }
+  });
+
+  it.each(['scoped', 'pending-full'] as const)('boot heat and image claims preserve %s state across reopen', async mode => {
+    const handle = new FakeSplitHandle(), store = new MongoSplitStateBackingStore(handle);
+    await store.init();
+    const seed = emptyState();
+    seed.projects = [{ id: 'prd-agent', slug: 'prd-agent', name: 'PRD' } as Project];
+    const running: BranchEntry = { id: 'b', projectId: 'prd-agent', branch: 'main', worktreePath: '/unused',
+      status: 'running', createdAt: '2026-07-21T00:00:00.000Z', services: {} };
+    seed.branches = { b: running, cold: { ...running, id: 'cold', branch: 'cold', heatState: 'cold' },
+      idle: { ...running, id: 'idle', branch: 'idle', status: 'idle' }, another: { ...running, id: 'another', branch: 'another' } };
+    seed.deploymentRuns = Object.fromEntries(Array.from({ length: 20 }, (_, i) => {
+      const run = makeRun('kept-' + i, 'cold'); run.events[0].message = 'history'.repeat(1024); return [run.id, run];
+    }));
+    store.save(seed); await store.flush();
+    const state = new StateService('/tmp/cds-boot-unused/state.json', undefined, store);
+    state.load(); await state.flush();
+    const scheduler = new SchedulerService(state, { enabled: true, maxHotBranches: 3,
+      idleTTLSeconds: 900, tickIntervalSeconds: 60, pinnedBranches: [] });
+    const clones = vi.spyOn(globalThis, 'structuredClone');
+    const saves = vi.spyOn(state, 'save');
+    try {
+      state.getState().buildProfiles.push({ id: 'web', projectId: 'prd-agent', name: 'web',
+        dockerImage: 'node', workDir: '.', containerPort: 8080 } as CdsState['buildProfiles'][number]);
+      state.getState().infraServices.push({ id: 'db', projectId: 'prd-agent', status: 'running' } as CdsState['infraServices'][number]);
+      if (mode === 'pending-full') state.save();
+      state.save([{ kind: 'global' }]);
+      scheduler.restoreRunningHeat();
+      expect(saves).toHaveBeenLastCalledWith(expect.arrayContaining([
+        { kind: 'branches', id: 'b' }, { kind: 'branches', id: 'another' },
+      ]));
+      saves.mockClear();
+      scheduler.restoreRunningHeat();
+      expect(saves).not.toHaveBeenCalled();
+      state.updateBranchGithubMeta('b', { ciTargetSha: 'a'.repeat(40), ciImageStatus: 'ready' });
+      state.save([{ kind: 'branches', id: 'b' }]);
+      await state.flush();
+      expect(clones.mock.calls.filter(([v]) => v === state.getState())).toHaveLength(mode === 'scoped' ? 0 : 1);
+      clones.mockRestore();
+      const reopened = new MongoSplitStateBackingStore(handle); await reopened.init();
+      try {
+        const durable = reopened.load()!;
+        expect(durable.branches.b).toMatchObject({ heatState: 'hot', ciTargetSha: 'a'.repeat(40), ciImageStatus: 'ready' });
+        expect(durable.branches.b.lastAccessedAt).toBeUndefined();
+        expect(durable.branches.another.heatState).toBe('hot');
+        expect(durable.branches.cold.heatState).toBe('cold');
+        expect(durable.branches.idle.heatState).toBeUndefined();
+        expect(durable.buildProfiles).toContainEqual(expect.objectContaining({ id: 'web' }));
+        expect(durable.infraServices).toContainEqual(expect.objectContaining({ id: 'db', status: 'running' }));
+        expect(Object.keys(durable.deploymentRuns ?? {})).toHaveLength(20);
+        for (const run of Object.values(durable.deploymentRuns ?? {})) expect(run.events[0].message).toBe('history'.repeat(1024));
+      } finally { await reopened.close(); }
+    } finally { saves.mockRestore(); clones.mockRestore(); scheduler.stop(); await store.close(); }
+  });
+
+  it.each([false, true])('分支移除记录只更新全局字段，保留别名、历史及待写全量 pending=%s', async pending => {
+    const handle = new FakeSplitHandle(), store = new MongoSplitStateBackingStore(handle);
+    await store.init();
+    const seed = emptyState();
+    seed.deploymentRuns = { prior: makeRun('prior', 'b') };
+    store.save(seed); await store.flush();
+    const state = new StateService('/unused/state.json', undefined, store);
+    state.load(); await state.flush();
+    const clones = vi.spyOn(globalThis, 'structuredClone');
+    try {
+      if (pending) {
+        state.getState().nextPortIndex = 271;
+        state.save();
+      }
+      const removed = { previewSlug: 'app-test', branch: 'test', branchId: 'b', projectId: 'proj',
+        reason: 'merged' as const, removedAt: '2026-12-15T00:00:00.000Z', prNumber: 42 };
+      state.recordRemovedBranch(removed);
+      state.recordRemovedBranch({ ...removed, branchId: 'canonical', removedAt: '2026-12-15T00:00:01.000Z' });
+      state.recordRemovedBranch({ ...removed, reason: 'abandoned', removedAt: '2026-12-15T00:00:02.000Z' });
+      await state.flush();
+      expect(clones.mock.calls.filter(([obj]) => obj === state.getState())).toHaveLength(pending ? 1 : 0);
+      const reopened = new MongoSplitStateBackingStore(handle);
+      await reopened.init();
+      try {
+        const result = reopened.load()!;
+        expect(result.removedBranches?.['app-test']).toMatchObject({
+          branchId: 'b', aliases: ['canonical'], prNumber: 42, reason: 'merged',
+        });
+        expect(result.deploymentRuns?.prior.id).toBe('prior');
+        if (pending) expect(result.nextPortIndex).toBe(271);
+      } finally { await reopened.close(); }
+    } finally { clones.mockRestore(); await store.close(); }
+  });
+
+  it.each([false, true])('容器停止只持久化所属分支、统计和活动，保留待写全量 pending=%s', async pending => {
+    const handle = new FakeSplitHandle(), store = new MongoSplitStateBackingStore(handle);
+    await store.init();
+    const seed = emptyState();
+    seed.projects = [{ id: 'prd-agent', slug: 'prd-agent', name: 'PRD' } as Project];
+    seed.branches.b = { id: 'b', projectId: 'prd-agent', branch: 'main', worktreePath: '/unused',
+      status: 'running', createdAt: '2026-07-21T00:00:00.000Z', services: {
+        api: { profileId: 'api', status: 'running', hostPort: 9051, containerName: 'api-main' },
+        web: { profileId: 'web', status: 'running', hostPort: 9052, containerName: 'web-main' },
+      } };
+    seed.deploymentRuns = { prior: makeRun('prior', 'b') };
+    store.save(seed); await store.flush();
+    const state = new StateService('/unused/state.json', undefined, store);
+    state.load(); await state.flush();
+    const clones = vi.spyOn(globalThis, 'structuredClone');
+    try {
+      if (pending) {
+        state.getState().nextPortIndex = 271;
+        state.save();
+      }
+      const oom = { branchId: 'b', profileId: 'api', containerName: 'api-main', action: 'oom', oomKilled: true, attrs: {} };
+      expect(applyDockerStop(state, { ...oom, containerName: 'stale' })).toBeUndefined();
+      expect(applyDockerStop(state, oom)?.classified.unexpected).toBe(true);
+      expect(applyDockerStop(state, { ...oom, action: 'die' })).toBeUndefined();
+      await state.flush();
+      expect(handle.branches.docs.get('b')?.doc.status).toBe('running');
+      expect(handle.branches.docs.get('b')?.doc.services.web.status).toBe('running');
+      expect(handle.branches.docs.get('b')?.doc.services.api.status).toBe('error');
+      const final = applyDockerStop(state, { ...oom, profileId: 'web', containerName: 'web-main' });
+      expect(final?.branch.status).toBe('error');
+      await state.flush();
+      expect(clones.mock.calls.filter(([obj]) => obj === state.getState())).toHaveLength(pending ? 1 : 0);
+      const reopened = new MongoSplitStateBackingStore(handle);
+      await reopened.init();
+      try {
+        const result = reopened.load()!;
+        expect(result.branches.b).toMatchObject({ status: 'error', stopCount: 2, lastStopReason: final!.classified.reason });
+        expect(result.projects.find(project => project.id === 'prd-agent')?.stopCount).toBe(2);
+        expect(result.activityLogs?.['prd-agent'].filter(row => row.type === 'crash')).toHaveLength(2);
+        expect(result.deploymentRuns?.prior.id).toBe('prior');
+        if (pending) expect(result.nextPortIndex).toBe(271);
+      } finally { await reopened.close(); }
+    } finally { clones.mockRestore(); await store.close(); }
+  });
+
+  it('卡住恢复按分支去重，镜像落后时同时保留告警和旧部署历史', async () => {
+    const handle = new FakeSplitHandle(), store = new MongoSplitStateBackingStore(handle);
+    await store.init();
+    const seed = emptyState();
+    const now = '2026-07-21T00:00:00.000Z';
+    for (const id of ['a', 'b']) {
+      seed.branches[id] = { id, projectId: 'default', branch: id, worktreePath: '/unused',
+        status: 'building', createdAt: now, services: {} };
+    }
+    seed.deploymentRuns = { prior: makeRun('prior', 'a') };
+    store.save(seed); await store.flush();
+    const state = new StateService('/unused/state.json', undefined, store);
+    state.load(); await state.flush();
+    const clones = vi.spyOn(globalThis, 'structuredClone');
+    try {
+      const changes = [
+        { kind: 'service-status-finalized', branchId: 'a' },
+        { kind: 'branch-status-finalized', branchId: 'a' },
+      ] as const;
+      expect(stuckDeploySaveHints(changes)).toEqual([{ kind: 'branches', id: 'a' }]);
+      state.getBranch('a')!.status = 'error';
+      state.getBranch('b')!.ciImageError = 'outdated';
+      state.appendLog('b', { type: 'build', startedAt: now, status: 'error', events: [] });
+      const hints = stuckDeploySaveHints([...changes, { kind: 'express-head-divergence', branchId: 'b' }]);
+      expect(hints).toEqual([{ kind: 'branches', id: 'a' }, { kind: 'branches', id: 'b' }, { kind: 'global' }]);
+      state.save(hints);
+      await state.flush();
+      expect(clones.mock.calls.filter(([obj]) => obj === state.getState())).toHaveLength(0);
+      const reopened = new MongoSplitStateBackingStore(handle);
+      await reopened.init();
+      try {
+        const result = reopened.load()!;
+        expect(result.branches.a.status).toBe('error');
+        expect(result.branches.b.ciImageError).toBe('outdated');
+        expect(result.logs.b.at(-1)?.status).toBe('error');
+        expect(result.deploymentRuns?.prior.id).toBe('prior');
+      } finally { await reopened.close(); }
+    } finally { clones.mockRestore(); await store.close(); }
+  });
+
+  it.each(['scheduler', 'local-stop'] as const)('%s 提交分支、统计、活动和容器日志归档，不复制部署历史', async source => {
+    const handle = new FakeSplitHandle(), store = new MongoSplitStateBackingStore(handle);
+    await store.init();
+    const seed = emptyState();
+    seed.projects = [{ id: 'prd-agent', slug: 'prd-agent', name: 'PRD' } as Project];
+    seed.branches.b = { id: 'b', projectId: 'prd-agent', branch: 'main', worktreePath: '/unused',
+      status: 'running', createdAt: '2026-07-21T00:00:00.000Z', services: {} };
+    seed.deploymentRuns = { prior: makeRun('prior', 'b') };
+    store.save(seed); await store.flush();
+    const state = new StateService('/unused/state.json', undefined, store);
+    state.load(); await state.flush();
+    const clones = vi.spyOn(globalThis, 'structuredClone');
+    try {
+      const branch = state.getBranch('b')!;
+      branch.status = 'idle';
+      state.incrementBranchStat('b', 'stopCount');
+      state.appendActivityLog('prd-agent', { type: 'stop', actor: 'scheduler', branchId: 'b' });
+      state.appendContainerLogArchive('b', { projectId: 'prd-agent', profileId: 'web', source: 'scheduler-stop',
+        masked: true, logs: 'log from cooling' });
+      saveBranchStop(state, branch, source);
+      await state.flush();
+      expect(clones.mock.calls.filter(([obj]) => obj === state.getState())).toHaveLength(0);
+      const reopened = new MongoSplitStateBackingStore(handle);
+      await reopened.init();
+      try {
+        const result = reopened.load()!;
+        expect(result.branches.b).toMatchObject({ status: 'idle', stopCount: 1 });
+        expect(result.projects.find(project => project.id === 'prd-agent')?.stopCount).toBe(1);
+        expect(result.activityLogs?.['prd-agent'].at(-1)?.type).toBe('stop');
+        expect(result.containerLogArchives?.b[0].logs).toBe('log from cooling');
+        expect(result.deploymentRuns?.prior.id).toBe('prior');
+      } finally { await reopened.close(); }
+    } finally { clones.mockRestore(); await store.close(); }
+  });
+
+  it.each([false, true])('执行器注册、心跳、失联和移除只保存关联实体，不吞掉待写全量变更 pending=%s', async pending => {
+    const handle = new FakeSplitHandle(), store = new MongoSplitStateBackingStore(handle);
+    await store.init();
+    const seed = emptyState();
+    seed.branches.kept = { id: 'kept', branch: 'kept', worktreePath: '/unused', status: 'idle', services: {},
+      createdAt: '2026-07-21T00:00:00Z', projectId: 'default' };
+    seed.deploymentRuns = { retained: makeRun('retained', 'kept') };
+    store.save(seed); await store.flush();
+    const state = new StateService('/tmp/cds-registry-unused/state.json', undefined, store);
+    state.load(); await state.flush();
+    const registry = new ExecutorRegistry(state);
+    const clones = vi.spyOn(globalThis, 'structuredClone');
+    try {
+      if (pending) {
+        state.getState().nextPortIndex = 137;
+        state.save();
+      }
+      const local = registry.registerEmbeddedMaster(9900, 'demo');
+      await state.flush();
+      const node = registry.register({ id: 'remote', host: 'localhost', port: 9901,
+        capacity: { maxBranches: 4, memoryMB: 4096, cpuCores: 2 } });
+      await state.flush();
+      const load = { memoryUsedMB: 13, cpuPercent: 5 };
+      const branches = { kept: { status: 'running', services: {} }, fresh: { status: 'idle', services: {} } };
+      expect(registry.heartbeat(node.id, { load, branches })).toBe(true);
+      await state.flush();
+      expect(handle.branches.docs.get('kept')?.doc.status).toBe('running');
+      expect(handle.branches.docs.get('fresh')?.doc.executorId).toBe(node.id);
+      state.getExecutor(node.id)!.lastHeartbeat = new Date(Date.now() - 3_600_000).toISOString();
+      registry['checkHealth']();
+      await state.flush();
+      expect(handle.global.docs.get('global')?.state.executors?.remote.status).toBe('offline');
+      registry.remove(node.id);
+      await state.flush();
+      expect(clones.mock.calls.filter(([v]) => v === state.getState())).toHaveLength(pending ? 1 : 0);
+      const reopened = new MongoSplitStateBackingStore(handle);
+      await reopened.init();
+      try {
+        const result = reopened.load()!;
+        if (pending) expect(result.nextPortIndex).toBe(137);
+        expect(result.executors?.[local.id]?.role).toBe('embedded');
+        expect(result.executors?.remote).toBeUndefined();
+        expect(result.branches.kept.status).toBe('error');
+        expect(result.branches.fresh.status).toBe('error');
+        expect(result.deploymentRuns?.retained?.id).toBe('retained');
+      } finally { await reopened.close(); }
+    } finally { clones.mockRestore(); registry.stopHealthChecks(); await store.close(); }
+  });
+
+  it('persists migration, dispatch recovery, reports and alarm receipts without cloning unrelated history', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cds-scoped-notifications-'));
+    const base = path.join(dir, 'worktrees'), legacy = path.join(base, 'preview');
+    fs.mkdirSync(legacy, { recursive: true });
+    const handle = new FakeSplitHandle(), store = new MongoSplitStateBackingStore(handle);
+    await store.init();
+    const seed = emptyState();
+    seed.branches.b = { id: 'b', branch: 'preview', worktreePath: legacy, status: 'idle', services: {},
+      createdAt: '2026-07-21T00:00:00Z', lastDeployDispatchAt: '2026-07-21T00:01:00Z', lastDeployDispatchStatus: 'dispatching' };
+    seed.deploymentRuns = { kept: makeRun('kept', 'b') };
+    store.save(seed); await store.flush();
+    const state = new StateService(path.join(dir, 'state.json'), dir, store);
+    state.load(); await state.flush();
+    const clones = vi.spyOn(globalThis, 'structuredClone'), saves = vi.spyOn(state, 'save');
+    try {
+      expect(WorktreeService.migrateStoredLayout(base, state)).toBe(1);
+      await state.flush();
+      saves.mockClear();
+      expect(WorktreeService.migrateStoredLayout(base, state)).toBe(0);
+      expect(saves).not.toHaveBeenCalled();
+      const record = await state.createAcceptanceReportAsync({ title: 'initial', format: 'md', content: 'first' });
+      await state.flush();
+      await state.updateAcceptanceReportAsync(record.id, { title: 'updated', content: 'second' });
+      await state.flush();
+      state.upsertAlarmChannel({ id: 'receipt', name: 'receipt', kind: 'bark', enabled: true, projects: [],
+        events: ['business-down'], createdAt: 1, updatedAt: 2 });
+      await state.flush();
+      expect(reconcileStaleDeployDispatches(state, { now: new Date('2026-07-21T01:00:00Z') })).toHaveLength(1);
+      await state.flush();
+      expect(clones.mock.calls.some(([v]) => v === state.getState())).toBe(false);
+      expect(saves).not.toHaveBeenCalledWith();
+      const reopened = new MongoSplitStateBackingStore(handle); await reopened.init();
+      try {
+        const durable = reopened.load()!;
+        expect(durable.worktreeLayoutVersion).toBe(CURRENT_WORKTREE_LAYOUT_VERSION);
+        expect(durable.branches.b).toMatchObject({ worktreePath: path.join(base, 'default', 'preview'),
+          lastDeployDispatchStatus: 'interrupted' });
+        expect(durable.logs.b.at(-1)?.events[0]?.step).toBe('webhook-dispatch');
+        expect(durable.acceptanceReports).toContainEqual(expect.objectContaining({ id: record.id, title: 'updated' }));
+        expect(durable.alarmChannels?.[0]?.id).toBe('receipt');
+        expect(durable.deploymentRuns?.kept?.id).toBe('kept');
+      } finally { await reopened.close(); }
+    } finally {
+      saves.mockRestore(); clones.mockRestore(); await store.close(); fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   async function acceptedRunFixture() {
@@ -1179,7 +1872,8 @@ describe('MongoSplitStateBackingStore', () => {
     try {
       store.save(state, [{ kind: 'global' }]);
       await store.flush();
-      unchangedPayloadSerializations = stringify.mock.calls.filter(([value]) => value?.customEnv?.PAYLOAD === payload).length;
+      unchangedPayloadSerializations = stringify.mock.calls.filter(([value]) =>
+        value?.PAYLOAD === payload || value?.customEnv?.PAYLOAD === payload || value === payload).length;
     } finally {
       stringify.mockRestore();
     }
@@ -1187,9 +1881,80 @@ describe('MongoSplitStateBackingStore', () => {
     expect(persisted.customEnv.PAYLOAD).toBe(payload);
     expect(Object.keys(persisted.containerLogArchives || {})).toHaveLength(10);
     expect(Buffer.byteLength(JSON.stringify(persisted), 'utf8')).toBeLessThanOrEqual(12 * 1024 * 1024);
-    // One size check for the fixed fields and one canonical serialization for the write.
-    expect(unchangedPayloadSerializations).toBe(2);
+    // 预算检查和落库比较必须复用同一次编码，不管经历了几档历史压缩。
+    expect(unchangedPayloadSerializations).toBe(1);
   });
+
+  it('大日志只编码尾部，结果与整行转 UTF-8 再截取逐字节相同', async () => {
+    const handle = new FakeSplitHandle();
+    const store = new MongoSplitStateBackingStore(handle);
+    await store.init();
+    const state = emptyState();
+    const lines = [
+      'A'.repeat(4096), 'B'.repeat(4097), '测'.repeat(5000), '𠀀'.repeat(5000),
+      ...Array.from({ length: 10 }, (_, i) => '大日志'.repeat(9000) + '𠀀'.repeat(3) + 'x'.repeat(4045 + i)),
+      '多字节'.repeat(20000) + '\ud800'.repeat(2) + 'x'.repeat(4050),
+    ];
+    state.serviceDeployments = {
+      sample: { id: 'sample', projectId: 'p', hostId: 'h', status: 'running', startedAt: 't', seq: 1,
+        logs: lines.map(message => ({ at: 't', level: 'info', message })) },
+    };
+    store.save(state, [{ kind: 'global' }]);
+    await store.flush();
+    const saved = handle.global.docs.get('global')!.state.serviceDeployments!.sample;
+    expect(saved.logs.map(l => l.message)).toEqual(lines.map(line => {
+      const buffer = Buffer.from(line);
+      if (buffer.length <= 4096) return line;
+      const prefix = `[cds persisted tail: original ${buffer.length} bytes]\n`;
+      const budget = 4096 - Buffer.byteLength(prefix);
+      let tail = buffer.subarray(-budget).toString('utf8');
+      while (Buffer.byteLength(tail) > budget) tail = tail.slice(1);
+      return prefix + tail;
+    }));
+  });
+
+  it('按容量读取操作、容器和部署历史的尾部，保留原始键序', async () => {
+    const handle = new FakeSplitHandle();
+    const store = new MongoSplitStateBackingStore(handle);
+    await store.init();
+    // 剩余约 64 KiB，三类记录的最近五组能放下，最近十组放不下。
+    const state = emptyState();
+    state.customEnv = { FIXED: 'a'.repeat(12 * 1024 * 1024 - 64 * 1024) };
+    const seen = { events: 0, archives: 0, deployments: 0 };
+    const keys = [...Array.from({ length: 180 }, (_, i) => 'branch-' + i), '中文"键', '__proto__', 'constructor'];
+    const events = '事'.repeat(600);
+    const archive = 'a'.repeat(4_000);
+    const message = 'm'.repeat(4_000);
+    state.logs = Object.fromEntries(keys.map(id => [id, [{ id, get events() {
+      seen.events++;
+      return [{ log: events }];
+    } }]])) as any;
+    state.containerLogArchives = Object.fromEntries(keys.map(id => [id, [{ id, get logs() {
+      seen.archives++;
+      return archive;
+    } }]])) as any;
+    state.serviceDeployments = Object.fromEntries(keys.map(id => [id, { id, get logs() {
+      seen.deployments++;
+      return [{ message }];
+    } }])) as any;
+    store.save(state, [{ kind: 'global' }]);
+    await store.flush();
+    const saved = handle.global.docs.get('global')!.state;
+    for (const group of [saved.logs, saved.containerLogArchives, saved.serviceDeployments]) {
+      expect(Object.keys(group!)).toEqual(keys.slice(-5));
+    }
+    expect(saved.logs['__proto__'][0].events[0].log).toBe(events);
+    expect(saved.containerLogArchives!['constructor'][0].logs).toBe(archive);
+    expect(saved.serviceDeployments!['中文"键'].logs[0].message).toBe(message);
+    expect(Buffer.byteLength(JSON.stringify(saved))).toBeLessThanOrEqual(12 * 1024 * 1024);
+    // 每条记录中的 getter 可能在拷贝和截断时各访问一次。未入预算的长前缀不应被读。
+    expect(seen.events).toBeLessThan(90);
+    expect(seen.archives).toBeLessThan(45);
+    expect(seen.deployments).toBeLessThan(30);
+    expect(Object.keys(state.logs)).toEqual(keys);
+  });
+
+
 
   it('keeps batch receipts and referenced release evidence when diagnostic state is compacted', async () => {
     const handle = new FakeSplitHandle();
@@ -1217,6 +1982,68 @@ describe('MongoSplitStateBackingStore', () => {
     expect(reopened.load()?.releaseBatches?.batch.status).toBe('interrupted');
   });
 
+  it.each(['global', 'full'] as const)('keeps release receipts through the zero-log tier and restarts (%s)', async (mode) => {
+    const handle = new FakeSplitHandle();
+    const state = emptyState();
+    const at = (i: number) => new Date(Date.UTC(2026, 11, 17, 0, i)).toISOString();
+    // 58 份批次证据之外还有一笔失败发布。剩余 48 KiB 能放下账本，放不下每笔一行日志。
+    state.customEnv = { FIXED: 'x'.repeat(12 * 1024 * 1024 - 48 * 1024) };
+    const ids = Array.from({ length: 59 }, (_, i) => 'release-' + i);
+    state.releaseBatches = { batch: { targets: [{ runId: ids[0], attempts: ids.slice(0, 58).map(runId => ({ runId })) }] } } as any;
+    state.releaseRuns = Object.fromEntries(ids.map((releaseId, i) => {
+      const seq = i === 58 ? 83734 : 48;
+      const logs = Array.from({ length: 20 }, (_, j) =>
+        ({ seq: seq - 19 + j, at: at(i), level: 'info', message: 'x'.repeat(1024) }));
+      return [releaseId, { releaseId, targetId: 'target', projectId: 'p', branchId: 'b', commitSha: 'a'.repeat(40),
+        status: i === 58 ? 'failed' : 'success', startedAt: at(i), finishedAt: at(i + 1), seq, logs,
+        firstEventSeq: seq - 19, requestId: 'request-' + i, error: i === 58 ? 'fixture failure' : undefined }];
+    })) as any;
+    let current = state;
+    for (let restart = 0; restart < 3; restart++) {
+      const store = new MongoSplitStateBackingStore(handle);
+      await store.init();
+      store.save(current, mode === 'global' ? [{ kind: 'global' }] : undefined);
+      await store.flush();
+      const persisted = handle.global.docs.get('global')!.state;
+      expect(Object.keys(persisted.releaseRuns ?? {}).sort()).toEqual([...ids].sort());
+      expect(Buffer.byteLength(JSON.stringify(persisted))).toBeLessThanOrEqual(12 * 1024 * 1024);
+      const reopened = new MongoSplitStateBackingStore(handle);
+      await reopened.init();
+      current = reopened.load()!;
+      const failed = current.releaseRuns![ids[58]];
+      expect(failed).toMatchObject({ status: 'failed', seq: 83734, requestId: 'request-58', error: 'fixture failure' });
+      expect(buildReleaseLogSnapshot(failed, 83733)).toEqual({ firstEventSeq: 83735, logs: [], truncated: true });
+      expect(buildReleaseLogSnapshot(failed, 83734).truncated).toBe(false);
+      expect(current.releaseRuns![ids[0]].logs).toHaveLength(0);
+    }
+    expect(state.releaseRuns![ids[58]].logs).toHaveLength(20);
+    expect(state.releaseRuns![ids[58]].firstEventSeq).toBe(83715);
+  });
+
+  it.each([[104, 5], [32, 1]])('retains all failures with %i KiB spare and a tail of %i', async (spare, tail) => {
+    const handle = new FakeSplitHandle();
+    const store = new MongoSplitStateBackingStore(handle);
+    await store.init();
+    const state = emptyState();
+    state.customEnv = { FIXED: 'x'.repeat(12 * 1024 * 1024 - spare * 1024) };
+    state.releaseRuns = Object.fromEntries(Array.from({ length: 14 }, (_, i) => {
+      const releaseId = 'failed-' + i;
+      return [releaseId, { releaseId, targetId: 'prod', status: 'failed', seq: 99,
+        startedAt: new Date(i * 1000).toISOString(),
+        logs: Array.from({ length: 20 }, (_, j) => ({ seq: 80 + j, message: 'x'.repeat(1024) })) }];
+    })) as any;
+    store.save(state);
+    await store.flush();
+    const persisted = handle.global.docs.get('global')!.state;
+    expect(Object.keys(persisted.releaseRuns ?? {})).toHaveLength(14);
+    const first = persisted.releaseRuns!['failed-0'];
+    expect(first.logs).toHaveLength(tail);
+    expect(first.firstEventSeq).toBe(100 - tail);
+    expect(first.logs.at(-1)?.seq).toBe(99);
+    expect(Buffer.byteLength(JSON.stringify(persisted))).toBeLessThanOrEqual(12 * 1024 * 1024);
+  });
+
+
   it('keeps what every environment is running, and the version it can return to, across repeated compactions', async () => {
     const handle = new FakeSplitHandle();
     const at = (day: number) => new Date(Date.UTC(2026, 10, day)).toISOString();
@@ -1231,6 +2058,9 @@ describe('MongoSplitStateBackingStore', () => {
       run('prod-current', 'prod', 'success', 13),
       ...Array.from({ length: 12 }, (_, index) => run(`prod-failed-${index}`, 'prod', 'failed', 14 + index)),
       run('customer-only', 'customer', 'success', 2), run('in-flight', 'other', 'running', 3)]) as any;
+    // 固定字段已单独超预算。紧急保留仍须留下最新失败及直接引用，不能沿整个链无限展开。
+    state.releaseRuns!['prod-failed-11'].previousReleaseId = 'prod-failed-4';
+    state.releaseRuns!['prod-failed-4'].previousReleaseId = 'prod-failed-2';
     state.releaseBatches = { batch: { id: 'batch', status: 'completed', targets: [{ runId: 'batch-0', attempts: batch.map(([id]) => ({ runId: id })) }] } } as any;
     const fixed = 'x'.repeat(13 * 1024 * 1024);
     (state as any).customEnv = { _global: { HUGE: fixed } };
@@ -1247,6 +2077,8 @@ describe('MongoSplitStateBackingStore', () => {
       const kept = Object.keys(current.releaseRuns || {});
       expect(kept).toEqual(expect.arrayContaining(['prod-current', 'prod-previous', 'customer-only', 'in-flight']));
       expect(kept).not.toContain('prod-old');
+      expect(kept).toEqual(expect.arrayContaining(['prod-failed-11', 'prod-failed-4']));
+      expect(kept).not.toContain('prod-failed-2');
     }
   });
 
@@ -1378,6 +2210,252 @@ describe('MongoSplitStateBackingStore', () => {
     handle.branches.bulkWrites = []; handle.deploymentRuns.bulkWrites = [];
     return { handle, store, state };
   }
+
+  it.each(['imports', 'requests'] as const)('审批队列 %s 的提交、处理和保留期清理不复制分支与部署记录', async kind => {
+    const { handle, state, store } = await hotMutatorFixture();
+    const persistedBefore = handle.deploymentRuns.docs.get('unrelated')!.doc.events![0].message;
+    expect(persistedBefore).toBeTruthy();
+    const old = '2000-01-01T00:00:00.000Z';
+    const recent = new Date().toISOString();
+    const base = { projectId: 'p', agentName: 'agent', purpose: 'test', status: 'pending' } as const;
+    const clone = vi.spyOn(globalThis, 'structuredClone');
+    const prune = () => kind === 'imports' ? state.prunePendingImports(86_400_000) : state.pruneAccessRequests(86_400_000);
+    try {
+      for (const id of ['pending', 'old', 'recent', 'undated']) {
+        if (kind === 'imports') state.addPendingImport({ ...base, id, submittedAt: old, composeYaml: 'name: test',
+          summary: { addedProfiles: [], addedInfra: [], addedEnvKeys: [] } });
+        else state.addAccessRequest({ ...base, id, createdAt: old, pollTokenHash: 'fixture' });
+      }
+      await state.flush();
+      for (const id of ['old', 'recent', 'undated']) {
+        const change = { status: 'rejected' as const, ...(id === 'undated' ? {} : { decidedAt: id === 'recent' ? recent : old }) };
+        if (kind === 'imports') state.updatePendingImport(id, change);
+        else state.updateAccessRequest(id, change);
+      }
+      await state.flush();
+      expect(prune()).toBe(1);
+      await state.flush();
+      expect(prune()).toBe(0);
+      expect(clone.mock.calls.filter(([value]) => value === state.getState())).toHaveLength(0);
+      expect(handle.deploymentRuns.bulkWrites).toHaveLength(0);
+    } finally { clone.mockRestore(); }
+    const reopened = new MongoSplitStateBackingStore(handle);
+    await reopened.init();
+    const data = reopened.load()!;
+    const items = kind === 'imports' ? data.pendingImports : data.accessRequests;
+    expect(items?.map(item => [item.id, item.status])).toEqual([
+      ['pending', 'pending'], ['recent', 'rejected'], ['undated', 'rejected'],
+    ]);
+    expect(data.deploymentRuns?.unrelated.events?.[0].message).toBe(persistedBefore);
+    await reopened.close(); await store.close();
+  });
+
+  it('临时准入过期同时清除待领取内容、撤销签发记录并冷读核验', async () => {
+    const { handle, state, store } = await hotMutatorFixture();
+    const at = '2000-01-01T00:00:00.000Z';
+    state.addAccessRequest({ id: 'expired', kind: 'bootstrap', agentName: 'test', purpose: 'test', projectId: 'p',
+      status: 'approved', issuedKeyId: 'global-key', issuedKeyPlaintext: 'never-retain', createdAt: at, pollTokenHash: 'fixture' });
+    await state.flush();
+    const clone = vi.spyOn(globalThis, 'structuredClone');
+    try {
+      state.expireBootstrapAccessRequests();
+      await state.flush();
+      expect(clone.mock.calls.some(([value]) => value === state.getState())).toBe(false);
+    } finally { clone.mockRestore(); }
+    const reopened = new MongoSplitStateBackingStore(handle);
+    await reopened.init();
+    const data = reopened.load()!;
+    expect(data.accessRequests?.[0]).toMatchObject({ status: 'expired', id: 'expired' });
+    expect(data.accessRequests?.[0].issuedKeyPlaintext).toBeUndefined();
+    expect(data.globalAgentKeys?.[0].revokedAt).toBe(data.accessRequests?.[0].decidedAt);
+    expect(data.globalAgentKeys?.[0].revokedAt).toBeTruthy();
+    await reopened.close(); await store.close();
+  });
+
+  async function keyStampFixture() {
+    const { handle, state, store } = await hotMutatorFixture();
+    const write = vi.fn<NonNullable<ISplitMongoHandle['recordProjectKeyUse']>>(async (id, stamp, at) => {
+      const row = handle.projects.docs.get(id);
+      const key = row?.doc.agentKeys?.find(k => k.id === stamp.id && k.hash === stamp.hash && !k.revokedAt);
+      if (!key || !row) return false;
+      key.lastUsedAt = stamp.lastUsedAt;
+      row.updatedAt = at;
+      return true;
+    });
+    Object.assign(handle, { recordProjectKeyUse: write });
+    handle.projects.bulkWrites = [];
+    return { handle, state, store, write, project: state.getProject('p')! };
+  }
+
+  it('keeps an acknowledged key use through full checkpoints without a second project write', async () => {
+    const { handle, state, store, project, write } = await keyStampFixture();
+    for (let i = 0; i < 3; i++) {
+      state.touchAgentKeyLastUsed('p', 'key'); await state.flush();
+      state.save(); await state.flush();
+      state.save([{ kind: 'projects' }]); await state.flush();
+    }
+    expect(write).toHaveBeenCalledTimes(3);
+    expect(handle.projects.bulkWrites).toHaveLength(0);
+    expect(handle.projects.docs.get('p')!.doc).toEqual(project);
+    // A real project change still has to go through the ordinary write path.
+    state.updateProject('p', { name: 'changed' }); await state.flush();
+    expect(handle.projects.bulkWrites).toHaveLength(1);
+    expect(handle.projects.docs.get('p')!.doc).toEqual(state.getProject('p'));
+    await store.close();
+  });
+
+  it('compares the acknowledged versions of all keys, including changes back to earlier timestamps', async () => {
+    const { handle, state, store, project, write } = await keyStampFixture();
+    const keys = project.agentKeys!;
+    keys[0].lastUsedAt = '2020-01-01T00:00:00.000Z';
+    keys.push({ ...keys[0], id: 'key-2', hash: 'another' });
+    state.save([{ kind: 'projects', id: 'p' }]); await state.flush();
+    handle.projects.bulkWrites = [];
+    for (const id of ['key-2', 'key']) {
+      state.touchAgentKeyLastUsed('p', id); await state.flush();
+    }
+    expect(write).toHaveBeenCalledTimes(2);
+    state.save(); await state.flush();
+    expect(handle.projects.bulkWrites).toHaveLength(0);
+    keys[1].lastUsedAt = '2020-01-01T00:00:00.000Z';
+    state.save(); await state.flush();
+    expect(handle.projects.bulkWrites).toHaveLength(1);
+    expect(handle.projects.docs.get('p')!.doc).toEqual(project);
+    await store.close();
+  });
+
+  it('a delayed stamp cannot mark a concurrent change as already saved', async () => {
+    const { handle, state, store, project, write } = await keyStampFixture();
+    const apply = write.getMockImplementation()!;
+    let resume!: () => void;
+    const gate = new Promise<void>(resolve => { resume = resolve; });
+    write.mockImplementationOnce(async (...args) => { await gate; return apply(...args); });
+    state.touchAgentKeyLastUsed('p', 'key');
+    const first = state.flush(); await vi.waitFor(() => expect(write).toHaveBeenCalledTimes(1));
+    project.agentKeys![0].revokedAt = '2026-01-01T00:00:00.000Z';
+    state.save(); const next = state.flush();
+    resume(); await Promise.all([first, next]);
+    expect(handle.projects.bulkWrites).toHaveLength(1);
+    expect(handle.projects.docs.get('p')!.doc).toEqual(project);
+    await store.close();
+  });
+
+  it('does not trust an unacknowledged stamp in the next project comparison', async () => {
+    const { handle, state, store, write } = await keyStampFixture();
+    write.mockResolvedValueOnce(false);
+    state.touchAgentKeyLastUsed('p', 'key'); await state.flush();
+    expect(handle.projects.bulkWrites).toHaveLength(0);
+    expect(handle.projects.docs.get('p')!.doc.agentKeys![0].lastUsedAt).toBeUndefined();
+    // An explicit settings edit is a full project operation.
+    state.updateProject('p', { name: 'new settings' }); await state.flush();
+    expect(handle.projects.bulkWrites).toHaveLength(1);
+    expect(handle.projects.docs.get('p')!.doc).toEqual(state.getProject('p'));
+    await store.close();
+  });
+
+  it('only stamps the last use of one existing project key, without copying unrelated project history', async () => {
+    const { handle, state, store, project, write } = await keyStampFixture();
+    const base = structuredClone(project);
+    // No clone of the project at snapshot time, even if the caller flushes immediately.
+    const copy = vi.spyOn(globalThis, 'structuredClone');
+    try {
+      state.touchAgentKeyLastUsed('p', 'key'); state.touchAgentKeyLastUsed('p', 'key');
+      await state.flush();
+      expect(copy.mock.calls.some(call => call[0] === project)).toBe(false);
+    } finally { copy.mockRestore(); }
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(handle.projects.bulkWrites).toHaveLength(0);
+    const reopened = new MongoSplitStateBackingStore(handle); await reopened.init();
+    expect(reopened.load()!.projects![0]).toEqual(project);
+    expect(project.agentKeys![0].lastUsedAt).toBeTruthy();
+    await reopened.close();
+    // A restore to the bytes from before the stamp must not hit the stale diff cache.
+    Object.assign(project, base);
+    state.save([{ kind: 'projects', id: 'p' }]); await state.flush();
+    expect(handle.projects.docs.get('p')!.doc).toEqual(base);
+    expect(handle.projects.bulkWrites).toHaveLength(1);
+    await store.close();
+  });
+
+  it.each(['settings-first', 'settings-last', 'two-keys', 'renew', 'revoke', 'whole-kind', 'full'])(
+    'does not narrow a mixed project save (%s)', async mode => {
+      const { handle, state, store, project, write } = await keyStampFixture();
+      if (mode === 'settings-first') state.updateProject('p', { name: 'new' });
+      if (mode === 'renew') project.agentKeys![0].expiresAt = new Date(Date.now() + 60_000).toISOString();
+      if (mode === 'two-keys') project.agentKeys!.push({ ...project.agentKeys![0], id: 'other' });
+      state.touchAgentKeyLastUsed('p', 'key');
+      if (mode === 'two-keys') state.touchAgentKeyLastUsed('p', 'other');
+      if (mode === 'settings-last') state.updateProject('p', { name: 'new' });
+      if (mode === 'whole-kind') state.save([{ kind: 'projects' }]);
+      if (mode === 'full') state.save();
+      if (mode === 'revoke') state.revokeAgentKey('p', 'key');
+      await state.flush();
+      expect(write).not.toHaveBeenCalled();
+      expect(handle.projects.docs.get('p')!.doc).toEqual(state.getProject('p'));
+      if (mode === 'renew') expect(Date.parse(project.agentKeys![0].expiresAt!)).toBeGreaterThan(Date.now() + 86400000);
+      if (mode === 'revoke') expect(handle.projects.docs.get('p')!.doc.agentKeys![0].revokedAt).toBeTruthy();
+      await store.close();
+    });
+
+  it('merging a newer key stamp cannot erase a project update waiting behind another write', async () => {
+    const { handle, state, store, write } = await keyStampFixture();
+    let release!: () => void;
+    handle.projects.bulkWriteGate = new Promise(resolve => { release = resolve; });
+    state.updateProject('p', { name: 'first' });
+    const first = state.flush(); await vi.waitFor(() => expect(handle.projects.bulkWriteGate).toBeNull());
+    state.updateProject('p', { name: 'latest' }); const second = state.flush();
+    state.touchAgentKeyLastUsed('p', 'key'); const third = state.flush();
+    release(); await Promise.all([first, second, third]);
+    expect(write).not.toHaveBeenCalled();
+    expect(handle.projects.docs.get('p')!.doc).toEqual(state.getProject('p'));
+    expect(handle.projects.docs.get('p')!.doc.name).toBe('latest');
+    await store.close();
+  });
+
+  it('does not reinsert or un-revoke a missing, rotated or revoked key on a stamp miss', async () => {
+    const { handle, state, store, write } = await keyStampFixture();
+    const row = handle.projects.docs.get('p')!;
+    const original = row.doc.agentKeys![0];
+    for (const keys of [[], [{ ...original, hash: 'changed' }], [{ ...original, revokedAt: 'revoked' }]]) {
+      row.doc.agentKeys = keys;
+      const before = structuredClone(row.doc);
+      state.touchAgentKeyLastUsed('p', 'key'); await state.flush();
+      expect(row.doc).toEqual(before);
+    }
+    expect(write).toHaveBeenCalledTimes(3);
+    expect(handle.projects.bulkWrites).toHaveLength(0);
+    await store.close();
+  });
+
+  it('reports a failed stamp to flush and reconciles the touched project after an IO error', async () => {
+    const { handle, state, store, write } = await keyStampFixture();
+    write.mockRejectedValueOnce(new Error('stamp IO'));
+    state.touchAgentKeyLastUsed('p', 'key');
+    await expect(state.flush()).rejects.toThrow('stamp IO');
+    await state.flush();
+    expect(handle.projects.docs.get('p')!.doc).toEqual(state.getProject('p'));
+    await store.close();
+  });
+
+  it('only reports slow project copies with sanitized call sites, distinct from full snapshots', async () => {
+    const { state, store } = await keyStampFixture();
+    // The 200-entry ring can evict an older full snapshot. Check only newly appended events.
+    const before = new Set(getExperienceSamples());
+    const fake = vi.spyOn(performance, 'now');
+    let t = performance.now();
+    fake.mockImplementation(() => t += 60);
+    try {
+      state.updateProject('p', { name: 'SENSITIVE_TEST_NAME' });
+      await state.flush();
+    } finally { fake.mockRestore(); }
+    const added = getExperienceSamples().filter(x => !before.has(x));
+    const report = added.findLast(x => x.kind === 'project-snapshot');
+    expect(report?.cloneMs).toBeGreaterThanOrEqual(50);
+    expect(report?.caller.join(' ')).toContain('updateProject');
+    expect(JSON.stringify(report)).not.toContain('SENSITIVE_TEST_NAME');
+    expect(added.filter(x => x.kind === 'state-snapshot')).toHaveLength(0);
+    await store.close();
+  });
 
   it('saves paired projects, rotated connections and schedules without copying unrelated deployment history', async () => {
     const { handle, state, store } = await hotMutatorFixture();
@@ -1586,6 +2664,7 @@ describe('MongoSplitStateBackingStore', () => {
       b: { id: 'b', projectId: 'prd-agent', branch: 'b', worktreePath: '/b', services: {}, status: 'idle', createdAt: 't' },
     };
     state.deploymentRuns = { 'dr-1': makeRun('dr-1', 'a') };
+    state.customEnv = { sentinel: 'global-cache-hit' };
     store.save(state);
     await store.flush();
 
@@ -1600,7 +2679,7 @@ describe('MongoSplitStateBackingStore', () => {
     store.save(again); // 无 hint → 全量快照路径
     await store.flush();
     const cloneArgs = cloneSpy.mock.calls.map((call) => call[0]);
-    const stringifyCalls = stringifySpy.mock.calls.length;
+    const encoded = stringifySpy.mock.calls.map(([value]) => value);
     cloneSpy.mockRestore();
     stringifySpy.mockRestore();
 
@@ -1613,9 +2692,10 @@ describe('MongoSplitStateBackingStore', () => {
     // takeSnapshot 克隆一次 live state；persist 完成后没有第二次全量克隆。
     expect(cloneArgs).toHaveLength(1);
     expect(cloneArgs[0]).toBe(again);
-    // 单侧 stringify：4 个实体（1 project + 2 branches + 1 run）+ global rest
-    // 的 compact 字节检查与 diff 各 1 次 ≈ 6。旧实现双侧 stringify 至少 2 倍。
-    expect(stringifyCalls).toBeLessThanOrEqual(8);
+    // 分根字段计数，键名的转义与数 MB 业务内容不再混算。双侧编码或全局二次编码均应失败。
+    expect(encoded.map(v => v?.run?.id ?? v?.id).filter(Boolean).sort()).toEqual(['a', 'b', 'dr-1', 'prd-agent']);
+    expect(encoded.filter(v => v?.sentinel === 'global-cache-hit')).toHaveLength(1);
+    expect(encoded.some(v => v?.customEnv)).toBe(false);
   });
 
   it('recovers dropped changes with a full resync after a failed partial write', async () => {
@@ -1751,5 +2831,69 @@ describe('验收记录单独存放', () => {
       await store.flush();
       fs.rmSync(directory, { recursive: true, force: true });
     }
+  });
+});
+
+describe('Mongo 分片冷启动', () => {
+  it('索引不挡集合读取，所有准备结束前不对外提供状态', async () => {
+    const handle = new FakeSplitHandle();
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const create = vi.fn(() => gate);
+    Object.assign(handle.branches, { createIndex: create });
+    const store = new MongoSplitStateBackingStore(handle);
+    let ready = false;
+    const task = store.init().then(() => { ready = true; });
+    await new Promise(resolve => setImmediate(resolve));
+    const during = { reads: handle.projects.findCalls, ready };
+    release();
+    await task;
+    expect(during).toEqual({ reads: 1, ready: false });
+    expect(create).toHaveBeenCalledOnce();
+    await store.init();
+    expect(handle.projects.findCalls).toBe(1);
+    expect(store.startupStages.map(row => row.name)).toEqual(expect.arrayContaining([
+      'mongo-connect', 'mongo-indexes', 'mongo-global', 'mongo-projects', 'mongo-branches',
+      'mongo-runs', 'mongo-versions', 'mongo-updates', 'mongo-deliveries', 'mongo-activity', 'mongo-tasks',
+    ]));
+    expect(store.startupStages.every(item => item.endedAt >= item.startedAt)).toBe(true);
+  });
+
+  it('必需集合失败时等当前批次结束才重试，错误和内容不进入耗时记录', async () => {
+    const handle = new FakeSplitHandle();
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const error = new Error('test project details');
+    vi.spyOn(handle.projects, 'find').mockImplementationOnce(() => ({ toArray: async () => { throw error; } }));
+    vi.spyOn(handle.activityLogs, 'find').mockImplementationOnce(() => ({ toArray: async () => { await gate; return []; } }));
+    const store = new MongoSplitStateBackingStore(handle);
+    let failed = false;
+    const task = store.init().catch(e => { failed = true; return e; });
+    await new Promise(resolve => setImmediate(resolve));
+    const before = failed;
+    release();
+    expect(await task).toBe(error);
+    expect(before).toBe(false);
+    expect(store.startupStages).toEqual([]);
+    await store.init();
+    expect(store.startupStages.filter(row => row.name === 'mongo-projects')).toHaveLength(1);
+    expect(JSON.stringify(store.startupStages)).not.toContain('test project details');
+  });
+
+  it('可选索引失败不丢现有分片，所有集合只读取一次', async () => {
+    const handle = new FakeSplitHandle();
+    const writer = new MongoSplitStateBackingStore(handle);
+    await writer.init();
+    writer.save({ ...emptyState(), deploymentRuns: { r: makeRun('r', 'b') } });
+    await writer.flush();
+    Object.assign(handle.branches, { createIndex: async () => { throw new Error('index unavailable'); } });
+    const store = new MongoSplitStateBackingStore(handle);
+    await store.init();
+    expect(store.load()?.deploymentRuns?.r.events[0].message).toBe('building');
+    expect(handle.deploymentRuns.findCalls).toBe(2);
+    expect(store.startupStages.map(row => row.name)).toEqual(expect.arrayContaining([
+      'mongo-rebuild', 'mongo-serialized-cache',
+    ]));
+    expect(store.startupStages.every(row => Object.keys(row).sort().join() === 'endedAt,name,startedAt')).toBe(true);
   });
 });
