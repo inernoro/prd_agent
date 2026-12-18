@@ -427,6 +427,11 @@ public sealed partial class DesignArtifactsController : ControllerBase
             return KnowledgeReferenceFailure(ex);
         }
 
+        if (deliveryTemplate != null)
+            instruction += InformationDeliveryBoundaries.Instruction(new DesignArtifactRun
+            {
+                DeliveryTemplateId = deliveryTemplate.Id, KnowledgeReferences = snapshots.ToList(), UploadedSources = uploadedSources,
+            });
         var sourceSurface = quickCreation != null ? DesignArtifactSourceSurfaces.QuickCreation
             : isDelivery || string.Equals(request.SourceSurface, DesignArtifactSourceSurfaces.KnowledgeBase, StringComparison.OrdinalIgnoreCase)
             ? DesignArtifactSourceSurfaces.KnowledgeBase
@@ -1709,6 +1714,8 @@ public sealed partial class DesignArtifactsController : ControllerBase
         run.SourceSurface,
         run.DeliveryTemplateId,
         run.DeliveryTemplateVersion,
+        deliveryPendingBoundaries = run.DeliveryTemplateId != null && run.DeliveryCorrectionsClosedAt == null
+            ? InformationDeliveryBoundaries.Pending(run) : null,
         run.DeliveryCorrectionRevision,
         run.DeliveryAppliedRevision,
         run.DeliveryCorrectionsClosedAt,

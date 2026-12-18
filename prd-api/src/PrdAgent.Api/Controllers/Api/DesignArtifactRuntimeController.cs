@@ -163,7 +163,8 @@ public sealed class DesignArtifactRuntimeController : ControllerBase
             if (lastRevision == 0) revisionFilter |= filters.Exists(item => item.DeliveryCorrectionRevision, false);
             var updateFilter = active & revisionFilter & filters.Eq(item => item.LeaseOwnerId, current.LeaseOwnerId)
                 & filters.Eq(item => item.DeliveryCorrectionsClosedAt, null);
-            var closed = close && revision == lastRevision;
+            var needsAuthor = InformationDeliveryBoundaries.Pending(current, revision).Count != 0;
+            var closed = close && revision == lastRevision && !needsAuthor;
             var update = Builders<DesignArtifactRun>.Update.Max(item => item.DeliveryAppliedRevision, revision);
             if (closed) update = update.Set(item => item.DeliveryCorrectionsClosedAt, now)
                 .Set(item => item.DeliveryCorrectionRevision, revision);
@@ -172,6 +173,7 @@ public sealed class DesignArtifactRuntimeController : ControllerBase
             return Ok(new
             {
                 closed,
+                needsAuthor,
                 messages,
             });
         }

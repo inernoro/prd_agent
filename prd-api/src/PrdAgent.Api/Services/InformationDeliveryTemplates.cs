@@ -20,6 +20,9 @@ public sealed record InformationDeliveryTemplate(
             按平台模板《{{Title}}》组织这次的资料。先给结论和下一步，再提供可定位的详情与原文依据。
             保留关键数字、适用范围、条件、例外、行动角色和作者确认的判断。引用必须指向实际使用的来源和位置。
             遇到会改变执行结果的缺口或冲突，指出双方依据并请求作者裁定，不猜测答案。
+            逐项核对每个数字的边界，分别考虑低于、等于、高于的情况。保留原始比较关系，不能擅自补上等号。
+            不添加资料没有的适用范围、审查要求、统计方式或步骤。每章包括练习章都要写明具体行动，steps 和 basis 不得为空。
+            内部回执 ID 只写在 appliedCorrections。正文、讲稿和依据直接说明作者裁定与来源，不展示内部编号、制作过程或修改记录。
             平台模板规定结构，业务事实只能来自本次资料和作者裁定。
             尽早在工作区生成 index.html 和 assets/delivery.json。先写入课程初稿和待裁定问题，便于作者在运行中查看。
             收到作者裁定后更新这两个实际文件，并移除已解决的问题。保留未解决事项和其来源。
@@ -56,11 +59,11 @@ public static class InformationDeliveryTemplates
         return ReadChapters(course, requirePractice: true);
     }
 
-    internal static bool ValidateSessionCourse(ParsedDesignWorkspaceResult result, IReadOnlyList<string> correctionIds)
+    internal static bool ValidateSessionCourse(ParsedDesignWorkspaceResult result, IReadOnlyList<string> correctionIds, bool unresolvedBoundary = false)
     {
         using var json = ReadCourse(result);
         var course = json.RootElement;
-        var pending = ReadQuestions(course).GetArrayLength() > 0;
+        var pending = ReadQuestions(course).GetArrayLength() > 0 || unresolvedBoundary;
         _ = ReadChapters(course, requirePractice: !pending);
         if ((correctionIds.Count != 0 || course.TryGetProperty("appliedCorrections", out _))
             && (!course.TryGetProperty("appliedCorrections", out var applied) || applied.ValueKind != JsonValueKind.Array

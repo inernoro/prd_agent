@@ -538,11 +538,13 @@ public sealed class DesignArtifactWorkspaceBroker : IDesignArtifactWorkspaceBrok
             ResultLimit(run),
             run.ArtifactType == DesignArtifactTypes.CodeFilm, run.QuickCreation?.BrowserFilm == true, run.QuickCreation?.Aspect);
         if (run.DeliverySessionContainers)
-            InformationDeliveryTemplates.ValidateSessionCourse(parsed, DeliverySessionCorrectionIds(run));
+            InformationDeliveryTemplates.ValidateSessionCourse(parsed, DeliverySessionCorrectionIds(run),
+                InformationDeliveryBoundaries.Pending(run, run.DeliveryTurnRevision).Count != 0);
         else if (run.DeliveryTemplateId != null)
         {
             var ids = (run.DeliveryCorrections ?? []).OrderBy(item => item.Revision).Select(item => item.Id).ToArray();
-            if (ids.Length != run.DeliveryCorrectionRevision || InformationDeliveryTemplates.ValidateSessionCourse(parsed, ids))
+            if (ids.Length != run.DeliveryCorrectionRevision || InformationDeliveryTemplates.ValidateSessionCourse(parsed, ids,
+                InformationDeliveryBoundaries.Pending(run, run.DeliveryAppliedRevision).Count != 0))
                 throw new InvalidOperationException("课程仍有待作者裁定或尚未写入的问题");
         }
         var packageSha = Sha256Hex(packageBytes);

@@ -1564,6 +1564,47 @@ describe('collecting the deliverable', () => {
 });
 
 describe('information delivery feedback', () => {
+  it('lets Codex repair a practice chapter with missing steps without supplying content or dropping a later answer', async () => {
+    harness = await startHarness({ overrides: { browserQualityRunner: { run: async job => passingBrowserResult(job) } } });
+    const pkg = buildPackage([]);
+    map = await startFakeMap(pkg);
+    const id = 'a4d6ca34-c24b-447d-9707-f09eb7397714';
+    const requests: { appliedRevision: number; close: boolean }[] = [];
+    map.correctionsResponder = request => {
+      requests.push(request);
+      return request.appliedRevision === 0
+        ? { closed: false, messages: [{ id, revision: 1, text: '逐包复核' }] }
+        : { closed: request.close, messages: [] };
+    };
+    let repairMessage = '';
+    harness.daemon.onRun = ({ body, workspaceDir }) => {
+      const repair = String(body.message).includes('第 1 章的 steps');
+      if (repair) repairMessage = String(body.message);
+      const corrected = String(body.message).includes('逐包复核');
+      const entry = path.join(workspaceDir, 'index.html');
+      if (!repair) fs.writeFileSync(entry, '<!doctype html><html><body><main><h1>归档</h1><p>' + (corrected ? '逐包复核' : '归档练习') + '</p></main></body></html>');
+      fs.writeFileSync(path.join(workspaceDir, 'assets/delivery.json'), JSON.stringify({
+        chapters: [{ title: '练习', narration: '核对归档要求', basis: ['资料'], steps: repair || corrected ? ['核对原文'] : [],
+          practice: { question: '谁确认？', answer: '审核人' } }],
+        openQuestions: [], appliedCorrections: corrected ? [id] : [],
+      }));
+      return repair ? { status: 'succeeded', deliverableValid: false, deliverableValidation: 'no_artifact' }
+        : { status: 'succeeded', deliverableEntryFile: 'index.html', deliverableValid: true };
+    };
+    const submission = await harness.request('POST', '/v1/tasks', taskRequest(map, pkg, { deliveryCorrections: true, timeoutSeconds: 900 }), auth);
+    expect(submission.status).toBe(202);
+    const view = await waitFor(async () => {
+      const { body } = await harness!.request('GET', `/v1/tasks/${pkg.runId}`, undefined, auth);
+      return body.task?.state === 'running' ? undefined : body.task;
+    }, 'repair and answer to finish', 15_000);
+    expect(view.state, JSON.stringify(view.error)).toBe('succeeded');
+    expect(repairMessage).toContain('第 1 章的 steps');
+    expect(await statusReasons(pkg.runId)).toContain('open_design_delivery_repairing');
+    expect(requests).toEqual([{ appliedRevision: 0, close: true }, { appliedRevision: 1, close: true }]);
+    expect(map.commits).toHaveLength(1);
+    expect(committedHtml(map.commits[0] as FakeMapCommit)).toContain('逐包复核');
+  });
+
   it('records only counts and workspace presence on a first-round timeout', async () => {
     harness = await startHarness();
     const pkg = buildPackage([]);

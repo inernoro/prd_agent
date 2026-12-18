@@ -19,6 +19,7 @@ vi.mock('@/services/real/webPages', () => ({
     ? { success: false, error: { code: 'NOT_FOUND', message: '该任务不可读' } }
     : ({ success: true, data: {
     runId: 'original', deliveryTemplateId: 'team-tutorial', ...session,
+    deliveryPendingBoundaries: session.status === 'Queued' ? ['37 人'] : [],
     ...(session.status === 'Done' ? { deliveryResultHash: 'fixed', deliveryMediaFormats: ['video'] } : {}),
   } }),
   streamDesignArtifactRun: () => new Promise(() => {}),
@@ -73,6 +74,16 @@ it('作者直达页使用当前主题的不透明底色，避免白天深色文�
   expect(container.querySelector('main')?.classList.contains('bg-[var(--bg-primary)]')).toBe(true);
 });
 
+it('模型只问了一部分时，作者仍能看到从原文发现的等号缺口', async () => {
+  await renderTask('Queued');
+  const area = container.querySelector('form')!;
+  expect(area.textContent).toContain('恰好 37 人');
+  expect(area.textContent).toContain('恰好 200 条怎么提交？');
+  const fill = Array.from(area.querySelectorAll('button')).find(b => b.textContent === '补答此项')!;
+  await act(async () => { fill.click(); fill.click(); });
+  expect(area.querySelector('textarea')?.value).toBe('恰好 37 人 时，');
+  expect(document.activeElement).toBe(area.querySelector('textarea'));
+});
 it('等待补答时直接展示待裁定的问题，作者不必切换文件查找', async () => {
   await renderTask('Queued');
   expect(container.querySelector('form')?.textContent).toContain('恰好 200 条怎么提交？');

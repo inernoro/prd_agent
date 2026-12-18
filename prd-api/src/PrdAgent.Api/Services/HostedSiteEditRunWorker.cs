@@ -771,7 +771,8 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
         RunMeta meta, CancellationToken ct)
     {
         var pending = InformationDeliveryTemplates.ValidateSessionCourse(result,
-            DesignArtifactWorkspaceBroker.DeliverySessionCorrectionIds(run));
+            DesignArtifactWorkspaceBroker.DeliverySessionCorrectionIds(run),
+            InformationDeliveryBoundaries.Pending(run, run.DeliveryTurnRevision).Count != 0);
         var filters = Builders<DesignArtifactRun>.Filter;
         var changes = Builders<DesignArtifactRun>.Update;
         for (var attempt = 0; attempt < 9; attempt++)

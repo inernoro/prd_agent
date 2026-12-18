@@ -828,6 +828,8 @@ export class DesignTaskExecutor {
         if (task.deliveryCorrections && !revisingDelivery) {
           platformRules.unshift(
             'Author the source-based course first. Read the brief and all source files together, then use a dedicated file write to save a short real draft in /workspace/assets/delivery.json BEFORE designing HTML or studying visual references. Include grounded steps, source locations and openQuestions about missing boundaries or conflicting instructions. Never seed a placeholder or infer an answer.',
+            'Check every strict quantity limit on both sides AND at equality. Never silently turn a strict inequality into an inclusive one. Ask for the missing equality case in openQuestions. Do not invent scope, compliance checks or counting rules.',
+            'Every chapter including practice must have nonempty steps and basis arrays, narration and title. Give at least one full question and answer. Keep receipt IDs only in the appliedCorrections array, never in the reader-visible text.',
             'Preserve every unresolved question through review. Finish the requested chapters, practice and self-contained index.html from the same findings. Mark uncertain actions as pending the author decision in both files.',
           );
         }
@@ -1050,9 +1052,43 @@ Read ${webNotesPath} before composing each unfinished page section. Its entries 
         const appliedIds: string[] = [];
         let closed = false;
         let waitingForAuthor = false;
+        let repairAttempted = false;
         while (remainingExecutionMs(executionDeadline) > 25_000) {
           const courseText = this.readDeliveryCourse();
-          const needsAuthor = courseNeedsAuthor(courseText, appliedIds);
+          let needsAuthor: boolean;
+          try {
+            needsAuthor = courseNeedsAuthor(courseText, appliedIds);
+          } catch (error) {
+            if (!(error instanceof AgentWorkspaceRuntimeError) || !error.details?.courseField
+              || repairAttempted || remainingExecutionMs(executionDeadline) < 60_000) throw error;
+            repairAttempted = true;
+            onStage('open_design_delivery_repairing', {});
+            // Only Codex edits the existing draft. Re-read the actual bytes and poll for new
+            // author decisions before closing. A schema repair can never invent a receipt.
+            const repair = await client.odJson('/api/runs', {
+              method: 'POST',
+              body: buildRunBody(
+                '当前课程未通过结构校验。' + error.message
+                + '请用文件工具修订现有 assets/delivery.json，保留已经核实的事实、待答问题、作者裁定和既有回执。'
+                + '练习章也要有实际步骤和依据，题目与答案完整。每章都须有 title、narration、非空字符串数组 steps 和 basis。'
+                + '只使用资料和已收到的作者裁定。不要生成占位内容。不要把回执或修订过程写入读者内容。核对并保留一致的 index.html。',
+              ),
+              signal: signalForDeadline(executionDeadline, signal),
+              acceptedStatuses: [200, 202],
+            });
+            const repairId = typeof repair.runId === 'string' ? repair.runId : typeof repair.id === 'string' ? repair.id : '';
+            if (!repairId) throw new AgentWorkspaceRuntimeError('open_design_contract_mismatch', 'Course review returned no run id');
+            activeRunId = finalRunId = repairId;
+            const repaired = await client.waitForRun(repairId, executionDeadline, signal, onStage, previewPusher.poll);
+            if ((!repaired.deliverableValid && repaired.deliverableValidation !== 'no_artifact')
+              || this.readDeliveryCourse() === courseText) throw error;
+            if (repaired.deliverableValid) {
+              this.promoteDeliverableEntry(repaired.deliverableEntryFile, prepared, transfer.maxPublicOutputBytes, onStage);
+              runOutcome = repaired;
+            }
+            await previewPusher.flush();
+            continue;
+          }
           const feedback = await this.syncDeliveryCorrections(task, appliedRevision, !needsAuthor, executionDeadline, signal);
           if (!feedback) {
             await delay(1000, undefined, { signal });
@@ -1063,6 +1099,7 @@ Read ${webNotesPath} before composing each unfinished page section. Its entries 
             break;
           }
           const lastMessage = feedback.messages.at(-1);
+          needsAuthor ||= feedback.needsAuthor;
           if (!lastMessage) {
             if (needsAuthor && !waitingForAuthor) {
               waitingForAuthor = true;
@@ -1084,6 +1121,7 @@ Read ${webNotesPath} before composing each unfinished page section. Its entries 
             body: buildRunBody(
               '将以下作者裁定和纠正应用到当前工作区的实际文件。保留原始来源及未受影响的条件，输出修订后的交付文件。\n'
               + '同时修改 index.html 和课程文件。移除已解决的问题，保留其余问题，逐章核对操作与依据，至少保留一道有参考答案的练习。\n'
+              + '每一章都必须有非空 steps 和 basis，练习章也写具体步骤。回执 ID 仅供系统核对，不得出现在网页、依据或讲稿中。不写修改过程。\n'
               + '在 assets/delivery.json 的 appliedCorrections 中按顺序记录所有已写入的裁定 ID，保留先前回执，每个 ID 只出现一次。\n'
               + feedback.messages.map((message) => `[${message.revision}] ID ${message.id} ${message.text}`).join('\n'),
             ),
@@ -1295,7 +1333,7 @@ Read ${webNotesPath} before composing each unfinished page section. Its entries 
     close: boolean,
     deadline: number,
     signal: AbortSignal,
-  ): Promise<{ closed: boolean; messages: { id: string; revision: number; text: string }[] } | undefined> {
+  ): Promise<{ closed: boolean; needsAuthor: boolean; messages: { id: string; revision: number; text: string }[] } | undefined> {
     const url = new URL(task.transfer.resultCommitUrl);
     if (!url.pathname.endsWith('/workspace/result'))
       throw new AgentWorkspaceRuntimeError('workspace_transfer_invalid', 'Invalid delivery workspace result URL');
@@ -1314,13 +1352,15 @@ Read ${webNotesPath} before composing each unfinished page section. Its entries 
     if (response.status === 409) return undefined;
     if (!response.ok)
       throw new AgentWorkspaceRuntimeError('open_design_execution_failed', `Author correction service returned HTTP ${response.status}`);
-    const feedback = JSON.parse(body.toString('utf8')) as { closed?: unknown; messages?: unknown };
+    const feedback = JSON.parse(body.toString('utf8')) as { closed?: unknown; needsAuthor?: unknown; messages?: unknown };
     if (typeof feedback.closed !== 'boolean' || !Array.isArray(feedback.messages)
+      || (feedback.needsAuthor !== undefined && typeof feedback.needsAuthor !== 'boolean')
+      || (feedback.closed && (!close || feedback.needsAuthor || feedback.messages.length))
       || feedback.messages.length > 8 || feedback.messages.some((message, index) => !message
         || typeof message.id !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(message.id)
         || message.revision !== appliedRevision + index + 1 || typeof message.text !== 'string'))
       throw new AgentWorkspaceRuntimeError('open_design_contract_mismatch', 'Author correction response is invalid');
-    return { closed: feedback.closed, messages: feedback.messages };
+    return { closed: feedback.closed, needsAuthor: feedback.needsAuthor === true, messages: feedback.messages };
   }
 
   private readDeliveryCourse(): string {
@@ -1767,16 +1807,24 @@ function courseNeedsAuthor(text: string, ids: readonly string[]): boolean {
   const questions = course?.openQuestions;
   if (!Array.isArray(questions) || questions.length > 12 || !questions.every(item => valid(item, 800)))
     throw new AgentWorkspaceRuntimeError('design_output_invalid', 'Delivery course is missing valid openQuestions');
-  if (questions.length) return true;
-  const chapters = course.chapters;
-  if (!Array.isArray(chapters) || chapters.length < 1 || chapters.length > 12
-    || !chapters.every(ch => valid(ch?.title, 100) && valid(ch.narration, 1600) && list(ch.steps) && list(ch.basis))
-    || !chapters.some(ch => valid(ch.practice?.question, 300) && valid(ch.practice?.answer, 800)))
-    throw new AgentWorkspaceRuntimeError('design_output_invalid', 'Delivery course requires complete chapters, sources and a practice question and answer');
   const receipts = course.appliedCorrections;
   if ((ids.length || receipts !== undefined) && (!Array.isArray(receipts) || receipts.length !== ids.length
     || ids.some((id, i) => receipts[i] !== id)))
     throw new AgentWorkspaceRuntimeError('design_output_invalid', 'Missing or out-of-order author correction receipts');
+  if (questions.length) return true;
+  const chapters = course.chapters;
+  const invalid = (field: string): never => {
+    throw new AgentWorkspaceRuntimeError('design_output_invalid', field + ' 缺失或不符合课程规范。', false, { courseField: field });
+  };
+  if (!Array.isArray(chapters) || chapters.length < 1 || chapters.length > 12) invalid('chapters');
+  for (const [i, ch] of chapters.entries()) {
+    if (!valid(ch?.title, 100)) invalid(`第 ${i + 1} 章的 title`);
+    if (!valid(ch?.narration, 1600)) invalid(`第 ${i + 1} 章的 narration`);
+    if (!list(ch?.steps)) invalid(`第 ${i + 1} 章的 steps`);
+    if (!list(ch?.basis)) invalid(`第 ${i + 1} 章的 basis`);
+  }
+  if (!chapters.some((ch: { practice?: { question?: unknown; answer?: unknown } }) =>
+    valid(ch.practice?.question, 300) && valid(ch.practice?.answer, 800))) invalid('练习题及参考答案');
   return false;
 }
 

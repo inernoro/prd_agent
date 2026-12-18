@@ -1,4 +1,5 @@
 using PrdAgent.Api.Services;
+using PrdAgent.Core.Models;
 using System.Text;
 using Xunit;
 
@@ -6,6 +7,41 @@ namespace PrdAgent.Api.Tests.Services;
 
 public sealed class InformationDeliveryTemplateTests
 {
+    [Theory]
+    [InlineData("少于 200 条可单包提交。超过 200 条需分包。", "200 条")]
+    [InlineData("**少于 ２００ 条**直接交。\n超过 ２００ 条应分包。恰好200条尚未规定。", "200 条")]
+    [InlineData("数量 < 30 条单包，> 30 条需审批。", "30 条")]
+    [InlineData("超过10人走审批，少于 10 人直接参与。", "10 人")]
+    [InlineData("低于 2.5 万元组长确认，高于 2.5 万元经理确认。", "2.5 万元")]
+    public void StrictLimitsRequireAnActualDecision(string text, string expected)
+    {
+        var run = new DesignArtifactRun { DeliveryTemplateId = "team-tutorial", UploadedSources = [new() { Content = text }] };
+        var gaps = InformationDeliveryBoundaries.Pending(run);
+        Assert.Equal(expected, Assert.Single(gaps));
+        Assert.Contains("恰好 " + expected, InformationDeliveryBoundaries.Instruction(run));
+        run.DeliveryCorrections = [new(Guid.NewGuid().ToString(), 1, $"请比较恰好 {expected} 怎么处理？", DateTime.UtcNow)];
+        Assert.Single(InformationDeliveryBoundaries.Pending(run));
+        run.DeliveryCorrections.Add(new(Guid.NewGuid().ToString(), 2, $"恰好{expected}如何处理尚未明确。请把时限改为17点。", DateTime.UtcNow));
+        Assert.Single(InformationDeliveryBoundaries.Pending(run));
+        run.DeliveryCorrections.Add(new(Guid.NewGuid().ToString(), 3, $"恰好 {expected} 时也需送审。", DateTime.UtcNow));
+        Assert.Single(InformationDeliveryBoundaries.Pending(run, 2));
+        Assert.Empty(InformationDeliveryBoundaries.Pending(run));
+    }
+
+    [Theory]
+    [InlineData("每批少于 200 条可直接提交，累计超过 200 条先审批。")]
+    [InlineData("不超过 200 条可一次交，超过 200 条应拆包。")]
+    [InlineData("少于 200 条可一次交，超过 200 人需审批。")]
+    [InlineData("少于 20 条可一次交，超过 200 条应拆包。")]
+    [InlineData("少于 200 条可单包提交。超过 200 条需分包。等于 200 条时走人工审批。")]
+    [InlineData("少于 200 条可单包提交。\n\n## 其他事项\n超过 200 条须审核。")]
+    [InlineData("不少于 200 条可提交。超过 200 条需分包。")]
+    public void CompleteOrUnrelatedRulesAreNotBlocked(string text)
+    {
+        var run = new DesignArtifactRun { DeliveryTemplateId = "team-tutorial", KnowledgeReferences = [new() { Content = text }] };
+        Assert.Empty(InformationDeliveryBoundaries.Pending(run));
+    }
+
     [Fact]
     public void RemoteInstructionSavesSourceBasedQuestionsBeforeTheWebPage()
     {

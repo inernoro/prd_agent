@@ -216,6 +216,7 @@ export interface DesignArtifactRunSummary {
   runtime: string;
   deliveryTemplateId?: string | null;
   deliveryTemplateVersion?: string | null;
+  deliveryPendingBoundaries?: string[] | null;
   deliveryCorrectionRevision?: number;
   deliveryAppliedRevision?: number;
   deliveryCorrectionsClosedAt?: string | null;

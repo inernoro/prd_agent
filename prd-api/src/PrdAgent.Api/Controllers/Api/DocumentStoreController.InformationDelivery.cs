@@ -54,6 +54,8 @@ public partial class DocumentStoreController
         if (run.DeliveryMediaFormats?.Any(format => run.DeliveryMediaFiles?.Any(file => file.Format == format) != true) == true)
             return Conflict(ApiResponse<object>.Fail("DELIVERY_MEDIA_NOT_READY", "请等已选的音频和视频生成完毕再归档"));
         var archive = run.DeliveryArchive;
+        if (archive == null && InformationDeliveryBoundaries.Pending(run, run.DeliveryAppliedRevision).Count != 0)
+            return Conflict(ApiResponse<object>.Fail("DELIVERY_BOUNDARY_UNRESOLVED", "原文的相等条件还没有明确裁定，请先补答"));
         List<DesignKnowledgeArchiveAuthority>? sourceAuthority = null;
         if (archive == null || run.DeliveryArchiveSourceAuthority == null)
         {

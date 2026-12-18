@@ -70,6 +70,8 @@ public sealed class OpenDesignStageProgress
             _resumingFilm = true;
             return new OpenDesignProgressUpdate(_progress, DesignArtifactPhaseCodes.PreparingWorkspace, "已取回上次保存的内容，正在继续");
         }
+        if (reason == "open_design_delivery_repairing")
+            return new OpenDesignProgressUpdate(_progress, DesignArtifactPhaseCodes.ComposingPage, "课程校验发现缺项，正在原工作区补齐并复核");
         if (reason is "open_design_preview_failed" or "open_design_preview_unsupported")
             return new OpenDesignProgressUpdate(_progress, DesignArtifactPhaseCodes.ComposingPage,
                 reason == "open_design_preview_failed" ? "草稿回传未获确认，正在重试，生成仍在继续" : "当前工作区无法回传实时预览，生成仍在继续");
