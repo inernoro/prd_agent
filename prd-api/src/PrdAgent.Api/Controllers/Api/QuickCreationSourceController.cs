@@ -50,18 +50,20 @@ public sealed partial class DesignArtifactsController
                 || row.Status == RunStatuses.Done || row.UpdatedAt >= recent)))
             .SortByDescending(row => row.CreatedAt).ToListAsync(ct);
         var items = new Dictionary<string, object>(StringComparer.Ordinal);
-        foreach (var group in runs.GroupBy(row => row.QuickCreation!.Source!.Id, StringComparer.Ordinal))
+        var latest = runs.DistinctBy(row => row.QuickCreation!.Source!.Id, StringComparer.Ordinal).ToArray();
+        var filmSites = await ExistingQuickSitesAsync(latest, ct);
+        foreach (var run in latest)
         {
-            var run = group.First();
+            var siteId = run.QuickCreation!.BrowserFilm ? filmSites.GetValueOrDefault(run.Id)?.Id : run.QuickCreationPublishedSiteId;
             var status = QuickStatus(run);
             var estimate = status == "running" ? await QuickCreationWorkEstimateAsync(run, ct) : null;
             var expectedAt = run.ExecutionStartedAt.HasValue && estimate != null
                 ? run.ExecutionStartedAt.Value.AddSeconds(estimate.Seconds) : (DateTime?)null;
-            items[group.Key] = new
+            items[run.QuickCreation.Source!.Id] = new
             {
                 runId = run.Id, status, expectedAt,
-                linked = run.QuickCreationPublishedSiteId != null && run.QuickCreationSourceLinkedAt.HasValue,
-                siteId = run.QuickCreationPublishedSiteId,
+                linked = siteId != null && run.QuickCreationSourceLinkedAt.HasValue,
+                siteId,
             };
         }
         return Ok(ApiResponse<object>.Ok(new { items }));

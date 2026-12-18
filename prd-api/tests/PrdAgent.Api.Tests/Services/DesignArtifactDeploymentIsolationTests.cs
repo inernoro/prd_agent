@@ -413,10 +413,65 @@ public sealed class DesignArtifactDeploymentIsolationTests : IAsyncLifetime
         var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["DesignRuntime:QuickCreation:Enabled"] = "true",
+            ["DesignRuntime:QuickCreation:BrowserFilmEnabled"] = "true",
         }).Build();
         return WithUser(new DesignArtifactsController(
             _db, _events, _queue, Mock.Of<IDesignArtifactProviderCatalog>(), Mock.Of<IDesignKnowledgeSnapshotResolver>(),
             _gateway, new DesignArtifactCancellationCoordinator(_db, Lifecycle(), _events), config, Mock.Of<IHostedSiteService>()));
+    }
+
+    [DesignScopeMongoTheory]
+    [InlineData("valid", true)]
+    [InlineData("valid-archive-only", true)]
+    [InlineData("deleted", false)]
+    [InlineData("deleted-archive-only", false)]
+    [InlineData("another-user", false)]
+    [InlineData("another-run", false)]
+    public async Task QuickCreationFilm_HostingMustStillMatchWithoutRecreatingRemovedSites(string scenario, bool live)
+    {
+        var run = Run("film", RunStatuses.Done);
+        run.ArtifactType = DesignArtifactTypes.CodeFilm;
+        run.QuickCreation = new() { BrowserFilm = true, TemplateId = "sketchnote", Source = new("site", "source", "原文") };
+        run.QuickCreationPublishedSiteId = "host";
+        run.QuickCreationPublishedAt = run.QuickCreationSourceLinkedAt = Now;
+        var onHome = !scenario.EndsWith("-archive-only", StringComparison.Ordinal);
+        if (onHome) run.QuickCreationVideoHomeAt = Now;
+        await InsertAsync(run, CurrentScope);
+        var deleted = scenario.StartsWith("deleted", StringComparison.Ordinal);
+        if (!deleted)
+            await _db.HostedSites.InsertOneAsync(new HostedSite
+            {
+                Id = "host", OwnerUserId = scenario == "another-user" ? "other" : run.UserId,
+                SourceRef = scenario == "another-run" ? "code-film:different" : "code-film:film",
+                CoverImageUrl = scenario == "another-run" ? "/wrong-cover.jpg" : null
+            });
+
+        var controller = QuickCreationController();
+        await using var services = new ServiceCollection().AddMemoryCache().BuildServiceProvider();
+        controller.HttpContext.RequestServices = services;
+        static JsonElement Data(IActionResult response) => JsonSerializer.SerializeToElement(
+            Assert.IsType<OkObjectResult>(response).Value, new JsonSerializerOptions(JsonSerializerDefaults.Web)).GetProperty("data");
+
+        var detail = Data(await controller.GetQuickCreationRun(run.Id, default));
+        Assert.Equal("done", detail.GetProperty("status").GetString());
+        Assert.EndsWith("/film-bundle", detail.GetProperty("bundleUrl").GetString());
+        Assert.Equal(onHome ? JsonValueKind.Object : JsonValueKind.Null, detail.GetProperty("videoHome").ValueKind);
+        var publish = detail.GetProperty("publish");
+        Assert.Equal(live ? "done" : "unavailable", publish.GetProperty("status").GetString());
+        Assert.Equal(live ? "host" : null, publish.GetProperty("siteId").GetString());
+        var works = Data(await controller.ListQuickCreationWorks(default));
+        var expectedPublication = onHome || live ? "done" : "none";
+        Assert.Equal(expectedPublication, works.GetProperty("items")[0].GetProperty("publishStatus").GetString());
+        Assert.Null(works.GetProperty("items")[0].GetProperty("posterUrl").GetString());
+        var assets = Data(await controller.ListQuickCreationAssets("mine", Mock.Of<ITeamService>(), default, "video"));
+        Assert.Equal(expectedPublication, assets.GetProperty("items")[0].GetProperty("publishStatus").GetString());
+        Assert.Equal(live ? "host" : null, assets.GetProperty("items")[0].GetProperty("siteId").GetString());
+        var jobs = Data(await controller.GetQuickCreationSourceJobs("site", "source", null, default));
+        var job = jobs.GetProperty("items").GetProperty("source");
+        Assert.Equal(live, job.GetProperty("linked").GetBoolean());
+        Assert.Equal(live ? "host" : null, job.GetProperty("siteId").GetString());
+        Assert.Equal("host", (await Read(run.Id)).QuickCreationPublishedSiteId);
+        if (deleted) Assert.Equal(0, await _db.HostedSites.CountDocumentsAsync(FilterDefinition<HostedSite>.Empty));
     }
 
     [DesignScopeMongoFact]
