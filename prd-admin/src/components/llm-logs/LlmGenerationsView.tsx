@@ -272,7 +272,7 @@ export function LlmGenerationsView() {
     const pages = Math.max(1, Math.ceil(tot / PAGE_SIZE));
     return (
       <div
-        className="shrink-0 flex items-center justify-between py-2 pl-3 text-xs md:text-[11px]"
+        className="request-log-pager shrink-0 flex items-center justify-between py-2 pl-3 text-xs md:text-[11px]"
         style={{
           color: 'var(--text-muted)',
           borderTop: '1px solid var(--border-subtle)',

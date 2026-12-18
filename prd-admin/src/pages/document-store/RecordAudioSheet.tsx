@@ -1697,7 +1697,7 @@ export function RecordAudioSheet({
         */}
         {capturing && (
           <div
-            className="shrink-0 px-4 pb-4 pt-3"
+            className="recording-actions shrink-0 px-4 pb-4 pt-3"
             style={{ borderTop: '1px solid var(--border-faint)' }}>
             {state === 'paused' ? (
               <div className="flex items-center gap-3">
