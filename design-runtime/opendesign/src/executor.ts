@@ -369,6 +369,7 @@ export class DesignTaskExecutor {
     if (initialIndex !== undefined) {
       fs.writeFileSync(path.join(workspaceDir, 'index.html'), initialIndex, { mode: 0o644, flag: 'wx' });
     }
+    if (task.deliveryCorrections) fs.mkdirSync(path.join(workspaceDir, 'assets'), { recursive: true, mode: 0o755 });
     this.chownForEngine(workspaceDir);
     onStage('workspace_materialized', {
       fileCount: files.length,
@@ -817,37 +818,42 @@ export class DesignTaskExecutor {
         ? budget.finalizationDeadline - budget.minimumQualityPassMs
         : budget.finalizationDeadline;
       const hasReferenceImages = prepared.inputFiles.some((file) => file.path.startsWith('reference/'));
-      const platformRules = buildPlatformRules({
-        knowledgeFiles,
-        editingExistingPage,
-        presentation: designContext.presentation,
-      });
-      if (task.deliveryCorrections) {
-        platformRules.unshift(
-          'Author the source-based course first. Read the brief and all source files together, then use a dedicated file write to save a short real draft in /workspace/assets/delivery.json BEFORE designing HTML or studying visual references. Include grounded steps, source locations and openQuestions about missing boundaries or conflicting instructions. Never seed a placeholder or infer an answer.',
-          'Preserve every unresolved question through review. Finish the requested chapters, practice and self-contained index.html from the same findings. Mark uncertain actions as pending the author decision in both files.',
-        );
-      }
-      if (referenceBrief) platformRules.push(referenceBrief);
-      const { systemPrompt, reviewAddendum } = composeOpenDesignPrompts({
-        platformRules,
-        // 演示稿的视觉与检查合同由已选中的原生 deck skill 定义。目录风格仍提供
-        // designSystemId/品牌上下文，但通用网页的 generate/edit/review 提示不能叠加进来。
-        direction: isPresentation ? undefined : designDirection,
-        brief: designContext.brief,
-        brand: designContext.brand,
-        editingExistingPage,
-        hasReferenceImages,
-      });
+      const promptsForRound = (revisingDelivery: boolean) => {
+        const platformRules = buildPlatformRules({
+          knowledgeFiles,
+          revisingDelivery,
+          editingExistingPage: revisingDelivery || editingExistingPage,
+          presentation: designContext.presentation,
+        });
+        if (task.deliveryCorrections && !revisingDelivery) {
+          platformRules.unshift(
+            'Author the source-based course first. Read the brief and all source files together, then use a dedicated file write to save a short real draft in /workspace/assets/delivery.json BEFORE designing HTML or studying visual references. Include grounded steps, source locations and openQuestions about missing boundaries or conflicting instructions. Never seed a placeholder or infer an answer.',
+            'Preserve every unresolved question through review. Finish the requested chapters, practice and self-contained index.html from the same findings. Mark uncertain actions as pending the author decision in both files.',
+          );
+        }
+        if (referenceBrief) platformRules.push(referenceBrief);
+        return composeOpenDesignPrompts({
+          platformRules,
+          // 演示稿的视觉与检查合同由已选中的原生 deck skill 定义。目录风格仍提供
+          // designSystemId/品牌上下文，但通用网页的 generate/edit/review 提示不能叠加进来。
+          direction: isPresentation ? undefined : designDirection,
+          brief: designContext.brief,
+          brand: designContext.brand,
+          editingExistingPage: revisingDelivery || editingExistingPage,
+          hasReferenceImages,
+        });
+      };
+      const { systemPrompt, reviewAddendum } = promptsForRound(false);
+      const followUpPrompt = task.deliveryCorrections ? promptsForRound(true).systemPrompt : systemPrompt;
       // designSystemId 让 OpenDesign 把 /app/design-systems/<id> 的 DESIGN.md、tokens 与组件注入它自己的提示词。
       let activeConversationId = conversationId;
-      const buildRunBody = (message: string) => ({
+      const buildRunBody = (message: string, prompt = followUpPrompt) => ({
         projectId,
         conversationId: activeConversationId,
         agentId: 'codex',
         model: model.model,
         message,
-        systemPrompt,
+        systemPrompt: prompt,
         ...(designContext.brand || designDirection
           ? { designSystemId: designContext.brand?.designSystemId ?? designDirection!.designSystemId }
           : {}),
@@ -875,7 +881,7 @@ Read ${webNotesPath} before composing each unfinished page section. Its entries 
       onStage('open_design_run_starting', { projectId });
       const run = await client.odJson('/api/runs', {
         method: 'POST',
-        body: buildRunBody(generationMessage),
+        body: buildRunBody(generationMessage, systemPrompt),
         signal: signalForDeadline(executionDeadline, signal),
         acceptedStatuses: [200, 202],
       });
@@ -889,10 +895,36 @@ Read ${webNotesPath} before composing each unfinished page section. Its entries 
       }
       activeRunId = runId;
       let finalRunId = runId;
-      let runOutcome: OpenDesignRunOutcome = await client.waitForRun(runId, mainRunDeadline, signal, onStage, async status => {
-        await previewPusher?.poll();
-        await webNotes?.poll(status);
-      });
+      let runOutcome: OpenDesignRunOutcome;
+      try {
+        runOutcome = await client.waitForRun(runId, mainRunDeadline, signal, onStage, async status => {
+          await previewPusher?.poll();
+          await webNotes?.poll(status);
+        });
+      } catch (error) {
+        if (task.deliveryCorrections && !signal?.aborted && error instanceof AgentWorkspaceRuntimeError
+          && ['open_design_run_timeout', 'open_design_run_failed'].includes(error.code)
+          && remainingExecutionMs(executionDeadline) > 5_000) {
+          // A running task can disappear on cleanup. Keep only evidence of work, never tool inputs or output.
+          try {
+            const digest = await client.captureRunTranscriptDigest([runId], () => 3_000);
+            const first = Array.isArray(digest.runs) ? digest.runs[0] : undefined;
+            const count = (kind: string) => {
+              const value = first?.agentTypeCounts?.[kind] ?? 0;
+              return first?.available === true && Number.isSafeInteger(value) && value >= 0 ? value : null;
+            };
+            const page = fs.lstatSync(path.join(workspaceDir, 'index.html'), { throwIfNoEntry: false });
+            const evidence = {
+              toolUses: count('tool_use'), toolResults: count('tool_result'), agentErrors: count('error'),
+              htmlBytes: page?.isFile() ? page.size : 0,
+              courseBytes: Buffer.byteLength(this.readDeliveryCourse()),
+            };
+            onStage('open_design_delivery_interrupted', evidence);
+            this.options.log?.(`[delivery-interrupted] ${JSON.stringify({ sessionId, ...evidence })}`);
+          } catch { /* Diagnostics cannot replace the original failure. */ }
+        }
+        throw error;
+      }
       if (task.deliveryCorrections) await previewPusher.flush();
       // 交付文件由 OpenDesign 指名，一轮里只有产出的那几次会带上它——终审与修复常报
       // no_artifact（它们没新建产物），那不等于上一轮指名的文件失效。所以只往前记，不清空。
@@ -1012,6 +1044,8 @@ Read ${webNotesPath} before composing each unfinished page section. Its entries 
         }
       }
       if (task.deliveryCorrections) {
+        this.promoteDeliverableEntry(deliverableEntryFile, prepared, transfer.maxPublicOutputBytes, onStage);
+        deliverableEntryFile = 'index.html';
         let appliedRevision = 0;
         const appliedIds: string[] = [];
         let closed = false;
@@ -1068,7 +1102,10 @@ Read ${webNotesPath} before composing each unfinished page section. Its entries 
             }
             deliverableEntryFile = 'index.html';
           } else {
-            deliverableEntryFile = runOutcome.deliverableEntryFile || deliverableEntryFile;
+            this.promoteDeliverableEntry(runOutcome.deliverableEntryFile, prepared, transfer.maxPublicOutputBytes, onStage);
+            if (before?.equals(readRegularFileNoFollow(entry, transfer.maxPublicOutputBytes))) {
+              throw new AgentWorkspaceRuntimeError('design_output_invalid', 'The author correction left the webpage unchanged');
+            }
           }
           appliedIds.push(...feedback.messages.map(message => message.id));
           const corrected = this.readDeliveryCourse();
@@ -1596,6 +1633,7 @@ Read ${webNotesPath} before composing each unfinished page section. Its entries 
     const indexPath = path.join(this.options.paths.workspaceDir, 'index.html');
     let lastCheckAt = 0;
     let lastFingerprint = '';
+    let acknowledgedCourse = false;
     let revision = 0;
     let failureReported = false;
     let disabled = !previewUrl;
@@ -1628,6 +1666,13 @@ Read ${webNotesPath} before composing each unfinished page section. Its entries 
         };
         const html = readPreview(indexPath, PREVIEW_MAX_BYTES);
         const course = task.deliveryCorrections ? this.readDeliveryCourse() : '';
+        // A course may be temporarily empty or truncated during a save. Do not clear the
+        // last acknowledged questions by posting an HTML-only revision over that snapshot.
+        if (task.deliveryCorrections && (course.trim() || acknowledgedCourse)) {
+          let valid = false;
+          try { valid = Array.isArray(JSON.parse(course)?.openQuestions); } catch { /* Retry after the write. */ }
+          if (!valid) throw new Error('Awaiting a readable course draft with openQuestions');
+        }
         const deliveryFiles = task.deliveryCorrections
           ? course.trim() ? [{ path: 'assets/delivery.json', content: course }] : []
           : undefined;
@@ -1665,6 +1710,8 @@ Read ${webNotesPath} before composing each unfinished page section. Its entries 
             throw new Error('MAP has not acknowledged this draft revision');
         }
         lastFingerprint = fingerprint;
+        acknowledgedCourse = !!deliveryFiles?.length;
+        failureReported = false;
         onStage('open_design_preview_pushed', { revision, bytes: Buffer.byteLength(html, 'utf8') });
       } catch (error) {
         if (!failureReported) {

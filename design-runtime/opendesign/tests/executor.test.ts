@@ -2,6 +2,7 @@
 // 里依赖 fake shell 的运行时用例：原来断言「发出了哪条 docker 命令」，现在断言真实结果——工作区里
 // 铺了什么、引擎收到了什么、MAP 收到了什么、失败时报了什么码。全部经由真实的 HTTP 层与任务槽。
 import fs from 'node:fs';
+import { OpenDesignClient } from '../src/engine/client.js';
 import os from 'node:os';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
@@ -1563,8 +1564,30 @@ describe('collecting the deliverable', () => {
 });
 
 describe('information delivery feedback', () => {
+  it('records only counts and workspace presence on a first-round timeout', async () => {
+    harness = await startHarness();
+    const pkg = buildPackage([]);
+    const run = vi.spyOn(OpenDesignClient.prototype, 'waitForRun').mockRejectedValueOnce(
+      new AgentWorkspaceRuntimeError('open_design_run_timeout', 'deadline exceeded', true),
+    );
+    const digest = vi.spyOn(OpenDesignClient.prototype, 'captureRunTranscriptDigest').mockResolvedValueOnce({
+      runs: [{ available: true, agentTypeCounts: { tool_use: 4, tool_result: 3, error: 1 },
+        textTail: 'private raw model output', errors: ['private raw error'], touchedPaths: ['private file'] }],
+    });
+    try {
+      const view = await runToEnd(pkg, req => ({ ...req, deliveryCorrections: true }));
+      expect(view.error.code).toBe('open_design_run_timeout');
+      const events = (await harness.request('GET', `/v1/tasks/${pkg.runId}/events`, undefined, auth)).body.events;
+      const event = events.find((e: {payload: {reason?: string}}) => e.payload.reason === 'open_design_delivery_interrupted');
+      expect(event?.payload).toMatchObject({ toolUses: 4, toolResults: 3, agentErrors: 1, courseBytes: 0 });
+      expect(JSON.stringify(events)).not.toContain('private');
+      expect(map!.commits).toHaveLength(0);
+    } finally { run.mockRestore(); digest.mockRestore(); }
+  });
+
   it.each([
     { hasReceipt: true, reason: '', changed: true, passes: true },
+    { hasReceipt: true, reason: '', changed: false, passes: false },
     { hasReceipt: false, reason: '', changed: true, passes: false },
     { hasReceipt: true, reason: 'no_artifact', changed: true, passes: true },
     { hasReceipt: true, reason: 'no_artifact', changed: false, passes: false },
@@ -1583,10 +1606,12 @@ describe('information delivery feedback', () => {
         return { closed: false, messages: [{ id, revision: 1, text: correction }] };
       return { closed: request.close, messages: [] };
     };
+    let assetsReady = false;
     harness.daemon.onRun = ({ body, workspaceDir }) => {
       const corrected = String(body.message).includes(correction);
       const content = corrected ? correction : '待确认 200 条的规则';
       const coursePath = path.join(workspaceDir, 'assets', 'delivery.json');
+      if (harness!.daemon.runBodies.length === 1) assetsReady = fs.existsSync(path.dirname(coursePath));
       if (corrected) expect(fs.existsSync(coursePath)).toBe(true);
       fs.mkdirSync(path.dirname(coursePath), { recursive: true });
       fs.writeFileSync(coursePath, JSON.stringify({
@@ -1613,6 +1638,15 @@ describe('information delivery feedback', () => {
     }
     expect(finished?.state, JSON.stringify(finished?.error)).toBe('succeeded');
     expect(requests).toEqual([{ appliedRevision: 0, close: false }, { appliedRevision: 1, close: true }]);
+    const [opening, ...edits] = harness.daemon.runBodies;
+    expect.soft(assetsReady).toBe(true);
+    expect(opening.systemPrompt).toContain('Author the source-based course first');
+    expect(edits.length).toBeGreaterThan(0);
+    for (const edit of edits) {
+      expect.soft(edit.systemPrompt).not.toContain('Author the source-based course first');
+      expect.soft(edit.systemPrompt).not.toContain('does not exist yet');
+      expect.soft(edit.systemPrompt).toContain('author decisions');
+    }
     expect(map.commits).toHaveLength(1);
     expect(committedHtml(map.commits[0] as FakeMapCommit)).toContain(correction);
     expect(map.commits[0].files.some((file: { path: string }) => file.path === 'assets/delivery.json')).toBe(true);
@@ -1691,13 +1725,23 @@ describe('live preview delivery', () => {
       await preview.poll();
       now += 9_000;
       await preview.poll();
+      fs.writeFileSync(path.join(workspaceDir, 'assets/delivery.json'), 'x'.repeat(24001));
+      fs.writeFileSync(path.join(workspaceDir, 'index.html'), '<main>changed</main>');
+      now += 9_000;
+      await preview.poll();
+      fs.writeFileSync(path.join(workspaceDir, 'assets/delivery.json'), '{"openQuestions":[');
+      now += 9_000;
+      await preview.poll();
+      fs.writeFileSync(path.join(workspaceDir, 'assets/delivery.json'), '{"openQuestions":[]}');
+      now += 9_000;
+      await preview.poll();
       preview.close();
     } finally {
       clock.mockRestore();
     }
-    expect(posted.map((item) => item.revision)).toEqual([1, 2]);
-    expect(posted.every((item) => item.html === '')).toBe(true);
-    expect(stages).toEqual(['open_design_preview_failed', 'open_design_preview_pushed']);
+    expect(posted.map((item) => item.revision)).toEqual([1, 2, 3]);
+    expect(posted.map((item) => item.html)).toEqual(['', '', '<main>changed</main>']);
+    expect(stages).toEqual(['open_design_preview_failed', 'open_design_preview_pushed', 'open_design_preview_failed', 'open_design_preview_pushed']);
   });
 
   it('pushes file changes from fs.watch before polling and cleans the watcher on close', async () => {
