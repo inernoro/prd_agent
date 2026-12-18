@@ -42,7 +42,11 @@ test('实现两个多小时：认领期间定时检查只看到 busy，不开第
 test('处理过的那条不再处理；每天的手数有上限', () => {
   const feedback = thread(say(impl, '2026-12-01T09:00:00Z', '新运行\n\n下一手：设计方'));
   assert.equal(decide({ feedback, side: 'design', state: { handled: '2026-12-01T09:00:00Z|p:impl' }, now: t0 }).action, 'wait');
-  assert.equal(decide({ feedback, side: 'design', state: { day: '2026-12-01', rounds: 3 }, now: t0 }).action, 'human');
+  const paused = decide({ feedback, side: 'design', state: { day: '2026-12-01', rounds: 3 }, now: t0 });
+  assert.equal(paused.action, 'wait');
+  assert.equal(paused.retryAt, '2026-12-02T00:00:00.000Z');
+  assert.equal(decide({ feedback, side: 'design', state: { day: '2026-12-01', rounds: 3 },
+    now: Date.parse(paused.retryAt) }).action, 'act');
   assert.equal(decide({ feedback, side: 'design', state: { day: '2026-11-30', rounds: 3 }, now: t0 }).action, 'act');
 });
 
@@ -74,8 +78,38 @@ test('有人交接过控制权时以控制权为准，没有时照旧看反馈�
   assert.equal(check({ state: 'waiting', mine: true, text: '等 实现智能体 收到' }), 'act');
   assert.equal(check({ state: 'working', mine: true, text: '正在做' }), 'busy');
   assert.equal(check({ state: 'working', mine: false, text: '正在做' }), 'wait');
-  assert.equal(check({ state: 'waiting', mine: false, needsAttention: true, text: '等太久' }), 'human');
-  assert.equal(check({ state: 'stalled', mine: false, needsAttention: true, text: '可能停了' }), 'human');
+  for (const state of ['waiting', 'stalled']) {
+    assert.equal(check({ state, mine: false, needsAttention: true, control: { holder: admin } }), 'human');
+    assert.equal(check({ state, mine: true, needsAttention: true, control: { holder: impl } }), 'act');
+  }
+});
+
+test('智能体超时仍按原指派等待，保留控制编号和部署依据，不能让用户代接', () => {
+  const feedback = thread(say(impl, '2026-12-01T08:00:00Z', '历史留言\n下一手：人（已决定）'));
+  for (const holder of [design, impl, { ...impl, kind: 'agent' }, { id: 'legacy' }]) {
+    const actor = holder === impl ? design : impl;
+    for (const state of ['waiting', 'stalled']) {
+      const control = { state, mine: false, needsAttention: true, text: '等待原接手人',
+        control: { id: 'CTL-2', holder, feedbackId: feedback.id } };
+      const continuation = { action: 'wait', feedbackId: feedback.id, controlId: 'CTL-2',
+        targetVersion: 4, deployment: { status: 'changed' }, next: '原接手人先接收', actor, holder };
+      const result = decide({ side: actor === impl ? 'impl' : 'design', feedback, control, continuation });
+      assert.equal(result.action, 'wait');
+      assert.equal(result.controlId, 'CTL-2');
+      assert.equal(result.controlState, state);
+      assert.equal(result.needsAttention, true);
+      assert.equal(result.reason, control.text);
+      assert.equal(result.next, continuation.next);
+      assert.equal(result.deployment.status, 'changed');
+      assert.equal(result.handle, undefined);
+    }
+  }
+});
+
+test('未定位反馈不向人派工，明确的人工决定即使超出当日上限仍要提示', () => {
+  assert.equal(decide({ side: 'design', now: t0 }).action, 'wait');
+  const feedback = thread(say(impl, '2026-12-01T09:00:00Z', '下一手：人（签收）'));
+  assert.equal(decide({ feedback, side: 'design', state: { day: '2026-12-01', rounds: 3 }, now: t0 }).action, 'human');
 });
 
 test('部署已变且未指派，旧留言不能指挥任一方开轮或复验', () => {

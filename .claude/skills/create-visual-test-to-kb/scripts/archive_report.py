@@ -4825,6 +4825,7 @@ def run_cds(
     if design_ctx and not getattr(a, "skip_design_bind", False) and not getattr(a, "defer_bind", False):
         if cds_runner is None:
             cds_runner = _cds_task_runner(getattr(a, "cds_cli", ""))
+        design_ctx["archivedReportId"] = rid
         bind_summary = _design_bridge.finalize_and_bind_task(
             cds_runner,
             design_ctx["taskId"],
@@ -5945,13 +5946,14 @@ def main():
                 expected_commit=(a.commit or "").strip(),
                 agent=a.design_agent,
                 claim=need_lease,
+                require_unbound=not a.skip_design_bind,
             )
             if not (a.commit or "").strip() and design_ctx.get("commit"):
                 a.commit = design_ctx["commit"]
             existing_report = (design_ctx.get("task") or {}).get("report")
             if existing_report and existing_report.get("id") and not a.skip_design_bind:
-                raise RuntimeError(
-                    f"设计验收任务 {design_ctx['taskId']} 已绑定不可变报告 {existing_report['id']}，不能重复绑定。"
+                raise _design_bridge.DesignAcceptanceError(
+                    "report_conflict", f"设计验收任务 {design_ctx['taskId']} 已绑定不可变报告 {existing_report['id']}，不能重复绑定。"
                 )
         run_cds(
             cfg,
@@ -5973,8 +5975,18 @@ def main():
             observations=observations,
         )
     except Exception as e:
-        _safe_release_lease(cds_runner, design_ctx)
         import sys as _sys
+        if design_ctx and design_ctx.get("archivedReportId"):
+            tid, rid = design_ctx["taskId"], design_ctx["archivedReportId"]
+            print(f"\n[任务状态待核对] 报告 {rid} 已归档。请回读任务 {tid}，保留已绑定的报告。")
+            print("  原因：" + str(e)[:300])
+            print(f"  若确认仍需关联，请用 verify-open.mjs {_cds_base()}/reports?report={rid} --task-id {tid} 重试，勿重复归档。")
+            _sys.exit(3)
+        if design_ctx and not design_ctx.get("leaseReused"):
+            _safe_release_lease(cds_runner, design_ctx)
+        if isinstance(e, _design_bridge.DesignAcceptanceError):
+            print(f"\n[验收任务待核对] {e.message[:300]}")
+            _sys.exit(3)
         print("\n[归档失败] 写库未完成（常见原因：预览环境 524 / 容器重启 / API 不可达）。")
         print("  原因：" + str(e)[:300])
         print("  报告正文与截图已就绪；待预览环境稳定后用同样命令重跑即可（生成新 report_id）。")

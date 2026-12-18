@@ -221,10 +221,6 @@ public sealed class EmergenceRunner(
     private async Task<string?> GrowAsync(EmergenceRun run, EmergenceTree tree, EmergenceSources sources, CancellationToken ct)
     {
         var nodes = await NodesAsync(tree.Id);
-        var answering = run.Kind == EmergenceRunKind.Explore && Wish(run) != null;
-        // 追问沿选中的分支回放，不拼接全树标题。
-        var exists = answering ? string.Empty
-            : $"已经有的，不要重复：{string.Join("、", nodes.Where(x => x.NodeType != EmergenceNodeType.Seed).TakeLast(40).Select(x => x.Title))}\n";
         var plan = run.Kind switch
         {
             EmergenceRunKind.Explore => await ExploreAsync(run, tree, nodes, sources),
@@ -232,13 +228,17 @@ public sealed class EmergenceRunner(
             EmergenceRunKind.Combine => Combine(run, nodes),
             _ => Dream(run, nodes),
         };
-        var goal = !answering && EmergenceTreeRules.Origin(nodes) is { } origin ? $"{EmergenceDrive.Label(origin.Drive)}：{origin.Title}\n" : string.Empty;
+        // 继续探索和手动追问共用分支历史。只有整棵树上的操作才需要其他方向的标题。
+        var inBranch = plan.History != null;
+        var exists = inBranch ? string.Empty
+            : $"已经有的，不要重复：{string.Join("、", nodes.Where(x => x.NodeType != EmergenceNodeType.Seed).TakeLast(40).Select(x => x.Title))}\n";
+        var goal = !inBranch && EmergenceTreeRules.Origin(nodes) is { } origin ? $"{EmergenceDrive.Label(origin.Drive)}：{origin.Title}\n" : string.Empty;
         var repeated = new List<(string Title, string Match)>();
-        await WriteObjectsAsync(run, tree, _ => EmergencePrompts.Grow(sources.ToPrompt(), plan.Job, answering),
-            count => answering ? $"卡片数：{count}\n{plan.Ask}" : $"{goal}{plan.Ask}\n{exists}{RetryNote()}写出 {count} 条。", plan.Caller,
+        await WriteObjectsAsync(run, tree, _ => EmergencePrompts.Grow(sources.ToPrompt(), plan.Job, inBranch),
+            count => inBranch ? $"卡片数：{count}\n{plan.Ask}" : $"{goal}{plan.Ask}\n{exists}{RetryNote()}写出 {count} 条。", plan.Caller,
             async item =>
             {
-                if (Landed().Count >= run.Expected || EmergenceTreeRules.ReadDirection(item, sources, plan.Only, answering) is not { } node) return;
+                if (Landed().Count >= run.Expected || EmergenceTreeRules.ReadDirection(item, sources, plan.Only, inBranch) is not { } node) return;
                 if (plan.Repeats?.Invoke(node) is { } same) { repeated.Add((node.Title, same)); return; }
                 plan.Place(item, node);
                 await LandAsync(run, tree, node, nodes);
@@ -264,15 +264,11 @@ public sealed class EmergenceRunner(
                 Builders<EmergenceNode>.Update.Set(x => x.Main, true).Set(x => x.Face, face), cancellationToken: CancellationToken.None);
         }
         var wish = Wish(run);
-        const string exploreJob = "你在帮用户把一个方向往下想：它要做成，先得把哪几件具体的事想清楚、做出来。每一条都能单独动手，合起来让这个方向更容易成。"
-            + "每个对象多写一个 \"role\"，说它回答上一级的哪个问题：step（拆步骤：要做到它，先做哪一步）、evidence（补证据：凭什么相信它成立，去查或去证实什么）、counter（找反例：什么情况下它不成立，怎么提前挡住）。"
-            + "几条里尽量不全是同一种。";
-        var ask = wish == null ? EmergencePrompts.Describe(parent) + Notes(nodes, parent)
-            : EmergencePrompts.BranchQuestion(wish, run.PromptKind, NotesOf(nodes, parent));
-        return new(wish == null ? exploreJob : EmergencePrompts.AnswerInBranch, ask,
+        var ask = EmergencePrompts.BranchQuestion(parent, wish, run.PromptKind, NotesOf(nodes, parent));
+        return new(EmergencePrompts.AnswerInBranch, ask,
             AppCallerRegistry.EmergenceExplorer.Explore.Chat,
             (item, node) => { node.ParentId = parent.Id; node.ParentIds = new List<string> { parent.Id }; node.Wish = wish; node.WishKind = wish == null ? null : run.PromptKind; node.Role = EmergenceRole.Parse(EmergenceTreeRules.Text(item, "role", 10)); },
-            History: wish == null ? null : EmergencePrompts.BranchHistory(nodes, parent, tree.Focus, sources));
+            History: EmergencePrompts.BranchHistory(nodes, parent, tree.Focus, sources));
     }
 
     private static GrowPlan Root(EmergenceRun run, List<EmergenceNode> nodes, EmergenceSources sources)
