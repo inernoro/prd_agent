@@ -1,3 +1,4 @@
+import { feedbackRecipient } from '../../../../src/shared/design-continuation';
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { marked, type Tokens } from 'marked';
 import { useLocation, useSearchParams } from 'react-router-dom';
@@ -120,13 +121,18 @@ function FeedbackList({ rows, selected, onSelect, onCreate, entry, permissions }
   onSelect: (id: string) => void; onCreate: () => void; entry: DesignEntry; permissions: Permissions;
 }) {
   const now = useNowTick(rows.some(row => row.status !== 'closed'), 30_000);
-  const items = rows.map(row => ({ row, hand: handoverOf(row, now) })).sort((a, b) =>
+  const items = rows.map(row => {
+    const hand = handoverOf(row, now);
+    const holder = feedbackRecipient(entry, row);
+    return { row, hand: { ...hand, holder, clock: holder && hand.clock?.holder?.id === holder.id ? hand.clock : undefined } };
+  }).sort((a, b) =>
     Number(Boolean(b.hand.clock?.overdue)) - Number(Boolean(a.hand.clock?.overdue))
     || (b.hand.stalledDays - a.hand.stalledDays) || lastActivity(b.row).localeCompare(lastActivity(a.row)));
   const mine = (hand: Handover) => Boolean(hand.holder && hand.holder.id === permissions.actorId);
   const groups = [
     { key: 'mine', label: '轮到你', rows: items.filter(item => item.hand.stage !== 'done' && mine(item.hand)) },
-    { key: 'others', label: '轮到别人', rows: items.filter(item => item.hand.stage !== 'done' && !mine(item.hand)) },
+    { key: 'others', label: '轮到别人', rows: items.filter(item => item.hand.stage !== 'done' && item.hand.holder && !mine(item.hand)) },
+    { key: 'unassigned', label: '待分配', rows: items.filter(item => item.hand.stage !== 'done' && !item.hand.holder) },
   ].filter(group => group.rows.length);
   const done = items.filter(item => item.hand.stage === 'done');
   const item = ({ row, hand }: { row: DesignFeedback; hand: Handover }) => {

@@ -21,6 +21,8 @@ import {
   summarizeBoardDeviceHint,
   toJsonCanvasDocument,
   toPortableDcHtml,
+  type BoardElementMetrics,
+  type BoardVisualPatch,
   type DesignBoardEdge,
   type DesignBoardEntry,
   type DesignBoardFrame,
@@ -70,6 +72,7 @@ export type DesignBoardReceiptResult = {
   frameCount?: number;
   shareId?: string;
   designKey?: string;
+  handoffRevision?: number;
 };
 
 type PendingBriefPromotion = {
@@ -235,6 +238,37 @@ function sanitizeVotes(raw: unknown, fallback?: DesignBoardFrameVote[]): DesignB
   return out.length ? out : undefined;
 }
 
+function parseVisualPatch(raw: unknown): BoardVisualPatch {
+  const invalid = (): never => rejectPlanning(400, 'invalid_board_patch', '微调内容不完整，请保留原修改并重新保存');
+  const obj = (item: unknown) => item && typeof item === 'object' && !Array.isArray(item)
+    ? item as Record<string, unknown> : invalid();
+  const text = (v: unknown, max: number, optional = false) =>
+    typeof v === 'string' && v.length <= max && (optional || v.trim()) ? v : invalid();
+  const patch = obj(raw);
+  if (Buffer.byteLength(JSON.stringify(patch)) > 384 * 1024) {
+    rejectPlanning(413, 'board_patch_too_large', '单次微调超过 384 KiB，未保存。请分组提交，不会截断。');
+  }
+  const keys = ['fontSize', 'fontWeight', 'borderRadius', 'padX', 'padY', 'offsetX', 'offsetY'] as const;
+  const metrics = (v: unknown) => {
+    const fields = obj(v);
+    return Object.fromEntries(keys.map(k => [k, Number.isFinite(fields[k]) ? fields[k] : invalid()])) as unknown as BoardElementMetrics;
+  };
+  if (!Array.isArray(patch.tweaks)) return invalid();
+  const intentNote = patch.intentNote == null ? '' : text(patch.intentNote, 8000, true);
+  const tweaks = patch.tweaks.map(value => {
+    const item = obj(value);
+    const base = metrics(item.base), current = metrics(item.current);
+    const changedProps = keys.filter(k => base[k] !== current[k]);
+    if (!changedProps.length) return invalid();
+    return { elId: text(item.elId, 256), selector: text(item.selector, 4096), tag: text(item.tag, 100),
+      textLabel: text(item.textLabel, 2000, true), base, current, changedProps };
+  });
+  if (!tweaks.length && !intentNote.trim()) return invalid();
+  const result = { tweaks, ...(intentNote ? { intentNote } : {}) };
+  checkNoSecretInHtml(JSON.stringify(result));
+  return result;
+}
+
 function sanitizeComments(raw: unknown, fallback?: DesignBoardFrameComment[]): DesignBoardFrameComment[] | undefined {
   if (raw === undefined) return fallback ? structuredClone(fallback) : undefined;
   if (!Array.isArray(raw)) return undefined;
@@ -250,7 +284,10 @@ function sanitizeComments(raw: unknown, fallback?: DesignBoardFrameComment[]): D
     const label = typeof obj.label === 'string' && obj.label.trim() ? obj.label.trim().slice(0, 64) : actorId;
     const createdAt =
       typeof obj.createdAt === 'string' && obj.createdAt.trim() ? obj.createdAt.trim().slice(0, 40) : new Date().toISOString();
-    out.push({ id, actorId, label, body, createdAt });
+    const previous = fallback?.find(c => c.id === id);
+    // A list projection omits patch payloads. Never erase them on the next layout save.
+    const visualPatch = previous?.visualPatch ?? (obj.visualPatch != null ? parseVisualPatch(obj.visualPatch) : undefined);
+    out.push({ id, actorId, label, body, createdAt, ...(visualPatch ? { visualPatch } : {}) });
   }
   return out.length ? out : undefined;
 }
@@ -437,11 +474,13 @@ function summarizeBoardForLibrary(board: DesignBoardEntry): DesignBoardEntry {
         }
       : {}),
     frames: board.frames.map(frame => {
-      if (!frame.html) return { ...frame };
+      const comments = frame.comments?.map(({ visualPatch: _patch, ...comment }) => comment);
+      if (!frame.html) return { ...frame, comments };
       const htmlBytes = Buffer.byteLength(frame.html, 'utf8');
       const { html: _omitted, ...rest } = frame;
       return {
         ...rest,
+        comments,
         htmlBytes,
         htmlOmitted: true,
       };
@@ -630,6 +669,7 @@ function composePromotedDesignKey(
     }
     return candidate;
   }
+  if (board.promotedDesignKey) return board.promotedDesignKey;
   const moduleSlug = normalizeIntakeSegment(board.scope?.moduleId || 'design-board', 'design-board', 64);
   const boardSlug = normalizeIntakeSegment(board.id, 'board', 28);
   const frameSlug =
@@ -649,6 +689,7 @@ function buildBriefPromotionInput(
   designKey: string,
   rawTitle: unknown,
   rawRequestId: unknown,
+  revision: number,
 ): PendingBriefPromotion {
   const linkedNote = (board.notes ?? []).find(n => n.linkedFrameId === target.id);
   const fallbackTitle = `${board.title} · 拍板方案 ${target.code}（${target.title}）`.slice(0, 180).trim();
@@ -660,10 +701,12 @@ function buildBriefPromotionInput(
     [
       `由自由画板 ${board.id}（${board.title}）拍板选定画框 ${target.code} · ${target.title}（${target.width}×${target.height}，文件 ${target.file}）转入正式结构化设计稿需求。`,
       `关联画板: ${board.id}`,
+      `选定快照 R${revision} · ${target.comments?.filter(c => c.visualPatch).length ?? 0} 条微调。先读原画框、完整批注和设计意图，保留既有设计标识 ${designKey}。`,
+      `cdscli design board pull ${board.id} --handoff ${revision}`,
       ...(linkedNote?.definition ? [`方案定义：${linkedNote.definition}`] : []),
       ...(linkedNote?.approach ? [`实现做法：${linkedNote.approach}`] : []),
       ...(linkedNote?.tradeoff ? [`已知取舍：${linkedNote.tradeoff}`] : []),
-      `智能体拉取胜出画框源码：cdscli design board pull ${board.id} --frame ${target.code}`,
+      `查看画板当前内容（可能已有后续改动）可用 cdscli design board pull ${board.id} --frame ${target.code}`,
     ]
       .join('\n')
       .slice(0, 8_000),
@@ -1902,6 +1945,11 @@ export class DesignBoardService {
         if (!frame) rejectPlanning(404, 'board_frame_not_found', `画板 ${boardId} 中未找到画框 ${selector}`);
         const target = frame!;
 
+        const visualPatch = body.visualPatch == null ? undefined : parseVisualPatch(body.visualPatch);
+        if (visualPatch && action !== 'comment') rejectPlanning(400, 'invalid_board_patch', '微调请随批注保存');
+        if (body.expectedRevision !== undefined && body.expectedRevision !== (current.revision ?? 1)) {
+          rejectPlanning(409, 'board_revision_conflict', '画板已更新。先核对当前方案，再保存修改。');
+        }
         if (action === 'vote') {
           const votes = [...(target.votes ?? [])];
           const existingIdx = votes.findIndex(v => v.actorId === actor.id);
@@ -1923,6 +1971,7 @@ export class DesignBoardService {
               actorId: actor.id,
               label: actor.label,
               body: commentText,
+              ...(visualPatch ? { visualPatch } : {}),
               createdAt: now,
             },
           ].slice(-60);
@@ -1940,7 +1989,7 @@ export class DesignBoardService {
           current.winnerFrameId = target.id;
           current.visibility = 'team';
           designKey = composePromotedDesignKey(current, target, body.designKey);
-          briefPromotion = buildBriefPromotionInput(current, target, designKey, body.title, body.requestId);
+          briefPromotion = buildBriefPromotionInput(current, target, designKey, body.title, body.requestId, state.revision + 1);
           current.promotedDesignKey = designKey;
         }
 
@@ -1952,7 +2001,7 @@ export class DesignBoardService {
             boardId,
             frameId: target.id,
             frameCount: current.frames.length,
-            ...(designKey ? { designKey } : {}),
+            ...(designKey ? { designKey, handoffRevision: state.revision + 1 } : {}),
           },
           board: current,
           ...(briefPromotion ? { pendingBriefPromotion: briefPromotion } : {}),
@@ -1970,8 +2019,8 @@ export class DesignBoardService {
             f.code.toLowerCase() === selector.toLowerCase(),
         );
         const resolvedKey = receipt.result.designKey ?? receipt.board.promotedDesignKey;
-        if (targetFrame && resolvedKey) {
-          promotion = buildBriefPromotionInput(receipt.board, targetFrame, resolvedKey, body.title, body.requestId);
+        if (targetFrame && resolvedKey && receipt.result.handoffRevision) {
+          promotion = buildBriefPromotionInput(receipt.board, targetFrame, resolvedKey, body.title, body.requestId, receipt.result.handoffRevision!);
         }
       }
       if (promotion) {
@@ -2210,6 +2259,32 @@ export class DesignBoardService {
       };
     });
     return { projectId: receipt.projectId, reused: receipt.reused, result: receipt.result };
+  }
+
+  /** Read only the selected frame of an actual promotion in this project. */
+  async handoffSnapshot(projectId: string, actor: DesignActor, rawBoardId: unknown, revision: number) {
+    requireRead(actor);
+    const boardId = normalizeBoardId(rawBoardId);
+    const missing = (): never => rejectPlanning(404, 'board_handoff_missing', '选定画框快照不存在，请回读原需求');
+    if (!Number.isSafeInteger(revision) || revision < 1) return missing();
+    const state = await this.load(projectId);
+    const current = state.boards.get(boardId);
+    if (!current || revision > state.revision) return missing();
+    let commit: DesignBoardCommit | undefined;
+    if (this.store.forEachRevision) {
+      await this.store.forEachRevision(projectId, revision - 1, revision, row => { commit = row; });
+    } else {
+      commit = (await this.store.read(projectId, revision - 1))[0];
+    }
+    const board = commit?.board;
+    if (!board || board.id !== boardId || board.createdAt !== current.createdAt ||
+        commit?.projectId !== projectId || commit.revision !== revision ||
+        commit.request.result.type !== 'board.frame.promote-requirement' || !commit.request.pendingBriefPromotion) return missing();
+    const frame = board.frames.find(row => row.id === commit!.request.result.frameId);
+    if (!frame || frame.id !== board.winnerFrameId) return missing();
+    return { boardId, revision, boardRevision: board.revision, designKey: commit.request.result.designKey,
+      frame: { ...structuredClone(frame), html: resolveBoardFrameSrcDoc(frame) },
+      notes: board.notes?.filter(row => row.linkedFrameId === frame.id) ?? [] };
   }
 
   async exportBoard(

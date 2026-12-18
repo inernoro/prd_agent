@@ -7,6 +7,9 @@ description: CDS (Cloud Dev Space) 的唯一入口：用户说「/cds <一句话
 
 # CDS — 核心技能：安全接入 / cdscli / 托管交付 / self-update / 分诊器
 
+只收到 CDS 的 `/design?project=…&design=DSN-…` 稿件链接时，从仓库根目录运行 `node <技能根>/cds/scripts/design/resume.mjs '<完整稿件链接>'`。先读服务端的角色、目标、最近反馈与证据，说明下一步由谁做。链接本身只授权读取。读不到就报告缺口，历史文件不能当成当前交接。
+
+
 > **版本**：v0.27.4 | **状态**：已落地 | **触发**：`/cds <一句话>`（按菜单路由，见下表）、`/cds`、`/cds-auth`、"接入 CDS"、"CDS 授权"、"部署记录"、"版本回滚"、"预览地址"、"工程规划"、"CDS 设计接入"
 
 > **冷热分离**：

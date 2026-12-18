@@ -2660,7 +2660,7 @@ describe('工程规划与设计 V2 前端回归', () => {
       versions: [{ ...first, title: '框架使用示意', group: '框架资料' }],
     };
     const reviewTitle = '旧版被引作示意的普通稿最新待评审';
-    const active: DesignEntry = { ...bound, reviewRequested: true, versions: [first, second,
+    const active: DesignEntry = { ...bound, reviewRequested: true, reviewers: [author], versions: [first, second,
       { ...second, version: 3 }, { ...second, version: 4, title: reviewTitle }] };
     const framework = workspace.frameworks[0];
     const revision = framework.versions.at(-1)!;
@@ -2679,6 +2679,11 @@ describe('工程规划与设计 V2 前端回归', () => {
     expect(visibleText(home)).toContain('框架 1');
     expect(visibleText(home)).not.toContain('框架使用示意');
     const pending = home.match(/<section\b[^>]*aria-label="等你处理"[^>]*>([\s\S]*?)<\/section>/)?.[1] ?? '';
+    const unassigned = design('', { ...input, permissions: { ...input.permissions, human: true, steward: true },
+      designs: [{ ...active, reviewers: [] }, example] });
+    const personal = unassigned.match(/<section\b[^>]*aria-label="等你处理"[^>]*>([\s\S]*?)<\/section>/)?.[1] ?? '';
+    expect(text(personal)).not.toContain(reviewTitle);
+    expect(visibleText(unassigned)).toContain(reviewTitle);
     expect(text(pending)).toContain(reviewTitle);
     expect(text(pending)).toContain('新 V4');
     const frameworks = design('&view=frameworks', input);

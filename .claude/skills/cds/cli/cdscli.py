@@ -6172,6 +6172,11 @@ def cmd_design_board(args: argparse.Namespace) -> None:
         board_id = urllib.parse.quote(args.id.strip().upper(), safe="")
         fmt = getattr(args, "format", "dc-html") if sub_action == "export" else "dc-html"
         query = {"format": fmt}
+        handoff = getattr(args, "handoff", None)
+        if handoff is not None:
+            if handoff < 1 or getattr(args, "frame", None):
+                die("请单独指定正整数 --handoff，快照自带选中的画框")
+            query = {"handoff": str(handoff)}
         if getattr(args, "frame", None):
             query["frame"] = args.frame.strip()
         if getattr(args, "bg", None):
@@ -6323,6 +6328,8 @@ def _register_design_parser(sub: Any) -> None:
             b_parser.add_argument("--expires-hours", type=int, default=168, help="免登录只读分享有效小时数（默认 168=7天）")
             b_parser.add_argument("--label", help="分享用途备注")
             b_parser.add_argument("--revoke", help="要吊销的分享编号 BSH-XXXX")
+        if b_action == "pull":
+            b_parser.add_argument("--handoff", type=int, help="按正式需求中的快照序号拉取当时的源码、便签和完整微调 JSON")
         if b_action in ("pull", "export"):
             b_parser.add_argument("--frame", help="可选指定拉取单张画框的代号或 ID（如 1b）")
             b_parser.add_argument("--out", help="输出文件路径或目录")
