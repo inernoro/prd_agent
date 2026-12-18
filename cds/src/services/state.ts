@@ -4655,7 +4655,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     } else {
       branch.extraProfiles = sanitized;
     }
-    this.save();
+    this.save([{ kind: 'branches', id: branchId }]);
     return branch;
   }
 
@@ -4948,17 +4948,18 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
   appendEnvChangeLog(
     projectId: string,
     entry: Omit<import('../types.js').EnvChangeLogEntry, 'ts'>,
-  ): void {
+  ): StateSaveHint | undefined {
     const now = new Date();
     const row = { ts: now.toISOString(), ...entry };
     if (projectId === '_global') {
       (this.state.globalEnvironmentChangeLog ??= []).push(row);
-      return;
+      return { kind: 'global' };
     }
     const project = this.getProject(projectId);
     if (!project) return;
     (project.envChangeLog ??= []).push(row);
     project.updatedAt = now.toISOString();
+    return { kind: 'projects', id: project.id };
   }
 
   recordEnvironmentAuditEffect(run: import('../types.js').DeploymentRun): void {

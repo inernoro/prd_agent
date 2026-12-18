@@ -1511,6 +1511,63 @@ describe('resource database access', () => {
     expect(postgresInitCommand).not.toContain("-d 'shared_pg'");
   });
 
+
+  it.each([false, true])('克隆任务先落盘，终态保存环境与审计，不复制全站，失败=%s', async fail => {
+    const { stateService, app, tmpDir: root } = makeHarness();
+    tmpDir = root;
+    stateService.addInfraService({
+      id: 'mongo-copy', projectId: 'prd-agent', name: 'mongo', dockerImage: 'mongo:7',
+      containerPort: 27017, hostPort: 27017, containerName: 'cds-mongo-copy', status: 'running',
+      dbName: 'example', env: {}, volumes: [],
+    });
+    await new Promise<void>(resolve => { server = app.listen(0, '127.0.0.1', resolve); });
+    const save = vi.spyOn(stateService, 'save');
+    const flush = vi.spyOn(stateService, 'flush');
+    const response = await request(server!, 'POST', '/api/branches/main-branch/resources/infra%3Amongo-copy/clone-tasks',
+      { mode: 'connect-existing', connectionString: fail ? '' : 'mongodb://example.invalid:27017/fixture' },
+      { 'x-test-cookie-auth': '1' });
+    expect(response.status).toBe(fail ? 500 : 201);
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(save.mock.invocationCallOrder[0]).toBeLessThan(flush.mock.invocationCallOrder[0]);
+    expect(flush.mock.invocationCallOrder[0]).toBeLessThan(save.mock.invocationCallOrder[1]);
+    await stateService.flush();
+    const restored = new StateService(path.join(root, 'state.json'), root);
+    restored.load();
+    expect(restored.getResourceCloneTask(response.body.task.id)?.status).toBe(fail ? 'failed' : 'completed');
+    expect(restored.getActivityLogs('prd-agent').filter(e => e.type === 'resource-db-clone').map(e => e.result))
+      .toEqual([fail ? 'failed' : 'success']);
+    if (!fail) expect(Object.values(restored.getCustomEnvScope('main-branch'))).toContain('mongodb://example.invalid:27017/fixture');
+    expect(save.mock.calls[0][0]).toEqual([{ kind: 'global' }]);
+    expect(save.mock.calls[1][0]).toEqual(expect.arrayContaining([{ kind: 'global' }, { kind: 'activityLogs' }]));
+  });
+
+  it('临时服务和覆盖配置按分支保存，环境审计跟随所属项目', async () => {
+    const { stateService, app, tmpDir: root } = makeHarness();
+    tmpDir = root;
+    const save = vi.spyOn(stateService, 'save');
+    stateService.setBranchExtraProfiles('main-branch', [{
+      id: 'api-extra', name: 'example', dockerImage: 'example:1', containerPort: 8080,
+    } as import('../../src/types.js').BuildProfile]);
+    await new Promise<void>(resolve => { server = app.listen(0, '127.0.0.1', resolve); });
+    const url = '/api/branches/main-branch/profile-overrides/api-extra';
+    for (const method of ['PUT', 'DELETE']) {
+      const response = await request(server!, method, url, method === 'PUT' ? { env: { EXAMPLE_FLAG: 'abc' } } : undefined,
+        { 'x-test-cookie-auth': '1' });
+      expect(response.status).toBe(200);
+      await stateService.flush();
+      const restored = new StateService(path.join(root, 'state.json'), root);
+      restored.load();
+      expect(restored.getBranch('main-branch')?.extraProfiles?.[0].id).toBe('api-extra');
+      expect(restored.getBranchProfileOverride('main-branch', 'api-extra')?.env?.EXAMPLE_FLAG)
+        .toBe(method === 'PUT' ? 'abc' : undefined);
+      expect(restored.getEnvChangeLog('prd-agent', true).some(log => log.op === (method === 'PUT' ? 'bulk-replace' : 'delete')
+        && log.keys.includes('EXAMPLE_FLAG'))).toBe(true);
+    }
+    const branch = { kind: 'branches', id: 'main-branch' };
+    const project = { kind: 'projects', id: 'prd-agent' };
+    expect(save.mock.calls.map(args => args[0])).toEqual([[branch], [branch, project], [branch, project]]);
+  });
+
   it.each([
     ['mongo/command', false], ['mongo/command', true],
     ['mongo/query', false], ['mongo/query', true],

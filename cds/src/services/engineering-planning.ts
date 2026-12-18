@@ -27,32 +27,38 @@ function empty(): PlanningState {
   return { revision: 0, debts: new Map(), decisions: new Map(), plans: new Map(), proposals: new Map(), events: [], receipts: new Map(), pullRequests: new Map() };
 }
 
-function apply(base: PlanningState, commits: EngineeringPlanningCommit[], projectId: string, retainEvidenceBytes: boolean): PlanningState {
-  if (commits.length === 0) return base;
-  const state = {
+function draft(base: PlanningState) {
+  return {
     revision: base.revision, debts: new Map(base.debts), decisions: new Map(base.decisions),
     plans: new Map(base.plans), proposals: new Map(base.proposals), events: [...base.events], receipts: new Map(base.receipts),
     assets: new Map(base.assets), pullRequests: new Map(base.pullRequests),
     notices: new Map(base.notices), duplicateBaselineRevision: base.duplicateBaselineRevision,
     reportedDuplicatePairs: new Set(base.reportedDuplicatePairs),
   };
-  for (const commit of commits) {
-    if (commit.projectId !== projectId || commit.revision !== state.revision + 1) throw new Error('Planning history is incomplete');
-    for (const row of commit.debts) state.debts.set(row.id, row);
-    for (const row of commit.decisions) state.decisions.set(row.id, row);
-    for (const row of commit.plans) state.plans.set(row.id, row);
-    for (const row of commit.proposals) state.proposals.set(row.id, row);
-    for (const { id, mime, base64 } of commit.assets ?? []) state.assets.set(id, {
-      id, mime, revision: commit.revision, ...(retainEvidenceBytes ? { base64 } : {}),
-    });
-    for (const pullRequest of commit.pullRequests ?? []) state.pullRequests.set(planningPullRequestKey(pullRequest.repository, pullRequest.number), pullRequest);
-    for (const notice of commit.notices ?? []) state.notices.set(notice.id, notice);
-    if (commit.duplicateBaselineRevision !== undefined) state.duplicateBaselineRevision = commit.duplicateBaselineRevision;
-    for (const pair of commit.reportedDuplicatePairs ?? []) state.reportedDuplicatePairs.add(pair);
-    state.events.push(...commit.events);
-    if (commit.request && 'receipt' in commit.request) state.receipts.set(commit.request.key, commit.request);
-    state.revision = commit.revision;
-  }
+}
+
+function applyOne(state: ReturnType<typeof draft>, commit: EngineeringPlanningCommit, projectId: string, retainEvidenceBytes: boolean) {
+  if (commit.projectId !== projectId || commit.revision !== state.revision + 1) throw new Error('Planning history is incomplete');
+  for (const row of commit.debts) state.debts.set(row.id, row);
+  for (const row of commit.decisions) state.decisions.set(row.id, row);
+  for (const row of commit.plans) state.plans.set(row.id, row);
+  for (const row of commit.proposals) state.proposals.set(row.id, row);
+  for (const { id, mime, base64 } of commit.assets ?? []) state.assets.set(id, {
+    id, mime, revision: commit.revision, ...(retainEvidenceBytes ? { base64 } : {}),
+  });
+  for (const pullRequest of commit.pullRequests ?? []) state.pullRequests.set(planningPullRequestKey(pullRequest.repository, pullRequest.number), pullRequest);
+  for (const notice of commit.notices ?? []) state.notices.set(notice.id, notice);
+  if (commit.duplicateBaselineRevision !== undefined) state.duplicateBaselineRevision = commit.duplicateBaselineRevision;
+  for (const pair of commit.reportedDuplicatePairs ?? []) state.reportedDuplicatePairs.add(pair);
+  state.events.push(...commit.events);
+  if (commit.request && 'receipt' in commit.request) state.receipts.set(commit.request.key, commit.request);
+  state.revision = commit.revision;
+}
+
+function apply(base: PlanningState, commits: EngineeringPlanningCommit[], projectId: string, retainEvidenceBytes: boolean): PlanningState {
+  if (commits.length === 0) return base;
+  const state = draft(base);
+  for (const commit of commits) applyOne(state, commit, projectId, retainEvidenceBytes);
   return state;
 }
 
@@ -119,8 +125,7 @@ export class EngineeringPlanningService {
     const base = this.latest.get(projectId) ?? empty();
     if (base.revision === revision) return base;
     if (revision !== undefined) {
-      const commits = await this.store.read(projectId, 0);
-      return apply(empty(), commits.filter(commit => commit.revision <= revision), projectId, !this.store.readAsset);
+      return this.restore(projectId, revision);
     }
     if (this.latest.has(projectId)) return this.readLatest(projectId, base);
     const pending = this.coldReads.get(projectId);
@@ -139,12 +144,27 @@ export class EngineeringPlanningService {
     }
   }
 
+  /** Fold a cold scan into an unpublished state. Never cache an interrupted cursor. */
+  private async restore(projectId: string, through?: number): Promise<PlanningState> {
+    const retainEvidenceBytes = !this.store.readAsset;
+    if (!this.store.forEachRevision) {
+      const commits = await this.store.read(projectId, 0);
+      return apply(empty(), through === undefined ? commits : commits.filter(c => c.revision <= through), projectId, retainEvidenceBytes);
+    }
+    const state = draft(empty());
+    await this.store.forEachRevision(projectId, 0, through, commit => {
+      if (through === undefined || commit.revision <= through) applyOne(state, commit, projectId, retainEvidenceBytes);
+    });
+    return state;
+  }
+
   private async readLatest(projectId: string, base: PlanningState): Promise<PlanningState> {
     const cold = !this.latest.has(projectId);
     if (cold) planningPressure.coldReads++;
-    const commits = await this.store.read(projectId, base.revision);
-    if (cold) planningPressure.coldRevisions += commits.length;
-    const state = apply(base, commits, projectId, !this.store.readAsset);
+    const state = cold
+      ? await this.restore(projectId)
+      : apply(base, await this.store.read(projectId, base.revision), projectId, !this.store.readAsset);
+    if (cold) planningPressure.coldRevisions += state.revision;
     const cached = this.latest.get(projectId);
     if (cached && cached.revision > state.revision) return cached;
     this.latest.set(projectId, state);
