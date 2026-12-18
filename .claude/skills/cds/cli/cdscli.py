@@ -60,7 +60,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, Optional
 
-VERSION = "0.27.8"  # ← bundled cli 变更时 bump；服务端自动读这一行
+VERSION = "0.27.9"  # ← bundled cli 变更时 bump；服务端自动读这一行
 
 CDS_SKILLS = ("cds", "cds-design", "cds-build", "cds-project-scan", "cds-deploy-pipeline", "cds-release", "preview-url")
 
@@ -5909,6 +5909,11 @@ def cmd_design_board(args: argparse.Namespace) -> None:
         )
         if not 200 <= status < 300:
             message = result.get("message") if isinstance(result, dict) else None
+            if status == 409 and isinstance(result, dict) and result.get("error") in (
+                "board_revision_required", "board_revision_conflict", "board_frame_conflict"
+            ):
+                hint = "请用 design board show 读取画板，合并后用 --expected-revision 提交。" if sub_action == "put-frame" else ""
+                die(f"[{result['error']}] {message or '画板冲突'} {hint}".strip(), code=2)
             die(message or "CDS 暂未确认本次自由画板操作，请检查连接与权限", code=2 if 400 <= status < 500 else 3)
         if not isinstance(result, dict) or result.get("projectId") != project:
             die("CDS 返回的自由画板记录不属于当前项目")
@@ -6139,6 +6144,10 @@ def cmd_design_board(args: argparse.Namespace) -> None:
                     **({"connectFrom": args.connect_from.strip()} if getattr(args, "connect_from", None) else {}),
                     **({"note": note_obj} if note_obj else {}),
                 }
+        if args.expected_revision is not None:
+            if args.expected_revision < 1:
+                die("--expected-revision 必须是正整数")
+            payload["expectedRevision"] = args.expected_revision
         ok(board_request("POST", f"/{board_id}/frames", payload))
 
     if sub_action == "decide":
@@ -6347,7 +6356,8 @@ def _register_design_parser(sub: Any) -> None:
             b_parser.add_argument("--team-label", help="可选团队空间展示名")
         if b_action == "put-frame":
             b_parser.add_argument("--file", required=True, help="要推入画板的 .html / .dc.html / .zip 文件路径")
-            b_parser.add_argument("--code", help="画框代号（如 1b 或 方案A；同名则更新，否则新增）")
+            b_parser.add_argument("--code", help="画框代号（如 1b 或 方案A），同名更新需提供编辑前的修订号")
+            b_parser.add_argument("--expected-revision", type=int, help="编辑前 design board show 读到的 board.revision，冲突时先合并最新改动")
             b_parser.add_argument("--title", help="画框标题")
             b_parser.add_argument("--width", type=int)
             b_parser.add_argument("--height", type=int)
