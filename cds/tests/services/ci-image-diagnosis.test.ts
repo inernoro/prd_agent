@@ -154,3 +154,40 @@ describe('预构建部署的 GitHub 完成回执', () => {
     expect(patch.ciWorkflowConclusion).not.toBe('success');
   });
 });
+
+describe('CI 成功到镜像确认之间的等待窗口', () => {
+  const success = { ...run, conclusion: 'success', run_attempt: 1,
+    repository: { full_name: 'owner/repo' }, head_repository: { full_name: 'owner/repo' } };
+
+  it.each([41_128, 881_128, 899_999])('经过 %i ms 不发失败结论，仍需独立核验镜像', async waitedMs => {
+    const { input, audit, fetchImpl } = fixture([[200, { workflow_runs: [success] }]]);
+    const patch = await diagnoseCiImage({ ...input, waitedMs });
+    expect(patch).toMatchObject({ ciImageStatus: 'waiting', ciWorkflowConclusion: 'success',
+      ciDiagnosis: { code: 'result_unsynced', targetSha: sha }, ciWorkflowRunUrl: 'https://github.com/owner/repo/actions/runs/42' });
+    expect(patch.ciImageError).not.toMatch(/超时|请重新/);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(audit.recordImmediate).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([900_000, 900_001])('达到预算 %i ms 后明确是 CDS 等回执超时，保留 GitHub 成功结论', async waitedMs => {
+    const { input } = fixture([[200, { workflow_runs: [success] }]]);
+    expect(await diagnoseCiImage({ ...input, waitedMs })).toMatchObject({
+      ciImageStatus: 'failed', ciWorkflowConclusion: 'success',
+      ciDiagnosis: { code: 'result_unsynced', title: expect.stringMatching(/CDS.*超时/) },
+    });
+  });
+
+  it('使用配置的等待上限，真实构建失败不延后', async () => {
+    const { input } = fixture([[200, { workflow_runs: [success] }], [200, { workflow_runs: [{ ...success, conclusion: 'failure' }] }]]);
+    expect(await diagnoseCiImage({ ...input, waitedMs: 2000, timeoutMs: 2000 })).toMatchObject({ ciImageStatus: 'failed' });
+    expect(await diagnoseCiImage({ ...input, waitedMs: 1 })).toMatchObject({ ciImageStatus: 'failed', ciDiagnosis: { code: 'build_failed' } });
+  });
+
+  it('同提交同地址重跑改变快照，旧响应不能覆盖刚到的进度', () => {
+    const ciRunTiming = { targetSha: sha, runId: 42, attempt: 1 };
+    const branch = { projectId: 'p', branch: 'feature/test', ciTargetSha: sha, ciRunTiming, ciImageStatus: 'waiting' } as BranchEntry;
+    for (const change of [{ runId: 44 }, { attempt: 2 }, { receivedAt: '2026-12-18T17:00:20Z' }]) {
+      expect(ciDiagnosisSnapshot({ ...branch, ciRunTiming: { ...ciRunTiming, ...change } })).not.toBe(ciDiagnosisSnapshot(branch));
+    }
+  });
+});

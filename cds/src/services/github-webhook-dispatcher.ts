@@ -1194,17 +1194,23 @@ export class GitHubWebhookDispatcher {
     const timestamp = (value?: string) => value && Number.isFinite(Date.parse(value)) ? value : undefined;
     const timing = Number.isSafeInteger(run.id) && run.id > 0 ? {
       targetSha: headSha, runId: run.id, attempt,
-      queuedAt: timestamp(run.created_at) || (sameRun ? previous.queuedAt : target.ciWaitingSince),
+      queuedAt: attempt > 1 ? undefined : timestamp(run.created_at) || (sameRun ? previous.queuedAt : target.ciWaitingSince),
       startedAt: timestamp(run.run_started_at) || (sameRun ? previous.startedAt : undefined),
       receivedAt: event.action === 'completed' ? (sameRun ? previous.receivedAt : undefined) || at : undefined,
     } : undefined;
+    // 同一 SHA 可以有多次构建。新轮次一旦被确认，迟到的旧终态不能再触发部署或把它写成失败。
+    if (timing && previous && (run.id < previous.runId || (run.id === previous.runId && attempt < previous.attempt))) {
+      return { action: 'workflow-acknowledged', branchId, message: '已忽略旧一轮构建的回执' };
+    }
+    const newerRun = previous && (run.id > previous.runId || (run.id === previous.runId && attempt > previous.attempt));
     if (event.action === 'in_progress') {
-      const newerRun = previous && (run.id > previous.runId || (run.id === previous.runId && attempt > previous.attempt));
       if (!dryRun && timing && run.head_branch === target.branch && headSha.length === 40 && run.status === 'in_progress'
         && (target.ciImageStatus === 'waiting' || newerRun) && (!previous || newerRun || (sameRun && !previous.receivedAt))) {
         const actionUrl = run.html_url || `https://github.com/${repoFullName}/actions/runs/${run.id}`;
         this.deps.stateService.updateBranchGithubMeta(branchId, {
           ciImageStatus: 'waiting', ciWorkflowRunUrl: actionUrl, ciWorkflowConclusion: '', ciImageError: '', ciRunTiming: timing,
+          // 仅新一轮获得独立等待期。重复的进度通知不能延长超时。
+          ...(newerRun ? { ciWaitingSince: at } : {}),
           ciDiagnosis: { code: 'building', targetSha: headSha, checkedAt: at, title: 'CI 正在构建',
             message: 'GitHub 已开始构建镜像，完成后自动部署。', actionUrl, actionLabel: '查看构建' },
         });

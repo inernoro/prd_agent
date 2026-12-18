@@ -322,6 +322,33 @@ describe('一仓多项目 push 分发', () => {
   });
 
   describe('后续事件同样分发到仓库下每个项目', () => {
+    it('相同提交只有新一轮构建能重置等待时间，迟到的失败不得覆盖正在运行的新轮次', async () => {
+      addProject('p-main', 'mainp', 'MAP');
+      addPrebuiltProfile('p-main', 'api');
+      const d = dispatcher();
+      await d.handle('push', push(['src/app.ts']));
+      const branch = () => stateService.findBranchByProjectAndName('p-main', 'feature/x')!;
+      const emit = (attempt: number, done = false) => d.handle('workflow_run', {
+        action: done ? 'completed' : 'in_progress', repository: { full_name: REPO },
+        workflow_run: { id: 99, path: '.github/workflows/branch-image.yml', head_sha: SHA, head_branch: 'feature/x',
+          status: done ? 'completed' : 'in_progress', run_attempt: attempt, conclusion: done ? 'failure' : undefined },
+      });
+      await emit(1);
+      const old = '2000-01-01T00:00:00.000Z';
+      stateService.updateBranchGithubMeta(branch().id, { ciWaitingSince: old });
+      await emit(1);
+      expect(branch().ciWaitingSince).toBe(old);
+      const at = Date.now();
+      await emit(2);
+      const started = branch().ciWaitingSince!;
+      expect(Date.parse(started)).toBeGreaterThanOrEqual(at);
+      await emit(2);
+      await emit(1, true);
+      expect(branch()).toMatchObject({ ciWaitingSince: started, ciImageStatus: 'waiting', ciRunTiming: { runId: 99, attempt: 2 } });
+      await emit(2, true);
+      expect(branch().ciImageStatus).toBe('failed');
+    });
+
     it('CI 进度、失败和重跑只保存各自命中的分支，并在重启后保留成功回执', async () => {
       addProject('p-main', 'mainp', 'MAP');
       addProject('p-self', 'selfp', 'CDS Self');
