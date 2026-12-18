@@ -53,3 +53,58 @@ describe('运维面板首读',()=>{
     await expect(page.take(controller.signal)).rejects.toMatchObject({name:'AbortError'});
   });
 });
+
+describe('面板代码和当前负载并行读取', () => {
+  it('优先使用页面告警，点击后只发一次新读，手动刷新或关闭会中止该读', async () => {
+    const read = firstRead<number>();
+    const start = vi.fn((_signal: AbortSignal) => Promise.resolve(2));
+    read.offer(Promise.resolve(1));
+    expect(read.start(start)).toBeUndefined();
+    expect(start).not.toHaveBeenCalled();
+    const panel = new AbortController();
+    expect(await read.take(panel.signal)).toBe(1);
+
+    const close = read.start(start);
+    expect(read.start(start)).toBeUndefined();
+    expect(await read.take(panel.signal)).toBe(2);
+    expect(read.take(panel.signal)).toBeUndefined();
+    expect(start).toHaveBeenCalledOnce();
+    close?.();
+    const request = vi.fn((_signal: AbortSignal) => new Promise<number>(() => {}));
+    const cancel = read.start(request);
+    const wait = expect(read.take(panel.signal)).rejects.toMatchObject({ name: 'AbortError' });
+    panel.abort();
+    await wait;
+    expect(request.mock.calls[0][0].aborted).toBe(true);
+    cancel?.();
+  });
+
+  it('未接管时取消过期读取，接管后由面板决定超时', async () => {
+    vi.useFakeTimers();
+    const read = firstRead<number>();
+    const start = vi.fn((_signal: AbortSignal) => new Promise<number>(() => {}));
+    const close = read.start(start);
+    close?.();
+    expect(start.mock.calls[0][0].aborted).toBe(true);
+    const old = read.start(start);
+    vi.advanceTimersByTime(5000);
+    expect(start.mock.calls[1][0].aborted).toBe(true);
+    const clear = read.start(start);
+    old?.();
+    const panel = new AbortController();
+    const wait = expect(read.take(panel.signal)).rejects.toMatchObject({ name: 'AbortError' });
+    vi.advanceTimersByTime(5100);
+    expect(start.mock.calls[2][0].aborted).toBe(false);
+    panel.abort();
+    await wait;
+    clear?.();
+  });
+
+  it('面板代码就绪前已失败的读要展示错误，避免自动连续重发', async () => {
+    const read = firstRead<number>();
+    const close = read.start(async () => { throw new Error('暂不可用'); });
+    await Promise.resolve();
+    await expect(read.take(new AbortController().signal)).rejects.toThrow('暂不可用');
+    close?.();
+  });
+});

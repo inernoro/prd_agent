@@ -1,0 +1,119 @@
+/** Only fixed labels leave the process. Do not retain filters, records, actor IDs or errors. */
+const labels = new Map([
+  ['cds_design_workspace_commits', '设计稿修订'],
+  ['design-reviews', '设计评审通知'],
+  ['cds_design_board_commits', '设计画板修订'],
+  ['cds_engineering_planning_commits', '工程规划修订'],
+  ['cds_preview_access_requests', '预览访问申请'],
+  ['cds_projects', '项目状态'], ['cds_branches', '分支状态'],
+  ['cds_deployment_runs', '部署记录'], ['cds_deployment_versions', '部署版本'],
+  ['cds_self_update_history', '更新记录'], ['cds_webhook_deliveries', '推送回执'],
+  ['cds_activity_logs', '项目活动'], ['cds_acceptance_tasks', '验收任务'],
+  ['http-history', 'HTTP 请求历史'], ['server-history', '系统事件历史'],
+  ['http-prune', 'HTTP 日志回收'], ['server-prune', '系统事件回收'],
+  ['account-reads', '账号与成员'],
+]);
+interface Stat {
+  name: string;
+  count: number;
+  documents: number;
+  maxDocuments: number;
+  totalMs: number;
+  maxMs: number;
+  errors: number;
+}
+type Bucket = Map<string, Stat>;
+const minute = 60_000;
+const warmup = 2 * minute;
+
+function record(bucket: Bucket, name: string, elapsed: number, documents: number, error: boolean) {
+  let stat = bucket.get(name);
+  if (!stat) {
+    stat = { name, count: 0, documents: 0, maxDocuments: 0, totalMs: 0, maxMs: 0, errors: 0 };
+    bucket.set(name, stat);
+  }
+  stat.count++;
+  stat.documents += documents;
+  stat.maxDocuments = Math.max(stat.maxDocuments, documents);
+  stat.totalMs += elapsed;
+  stat.maxMs = Math.max(stat.maxMs, elapsed);
+  if (error) stat.errors++;
+}
+
+function snapshot(bucket: Bucket, offset: number, durationMs: number) {
+  const rows = Array.from(bucket.values(), row => ({
+    ...row, totalMs: Math.round(row.totalMs * 10) / 10, maxMs: Math.round(row.maxMs * 10) / 10,
+  })).sort((a, b) => b.totalMs - a.totalMs || b.documents - a.documents);
+  return { startedAt: new Date(performance.timeOrigin + offset).toISOString(), durationMs: Math.floor(durationMs), rows };
+}
+
+/** Cursor wall time includes waiting and decoding. Attribute to the minute of completion. */
+export class MongoReadMeter {
+  private start = 0;
+  private current: Bucket = new Map();
+  private previous: Bucket = new Map();
+  private readonly startup: Bucket = new Map();
+  private readonly active = new Map<string, number>();
+  constructor(private readonly now = () => performance.now()) {}
+
+  private rotate(now: number) {
+    const start = Math.floor(now / minute) * minute;
+    if (start <= this.start) return;
+    this.previous = start === this.start + minute ? this.current : new Map();
+    this.current = new Map();
+    this.start = start;
+  }
+
+  read<T>(source: string, cursor: { toArray(): Promise<T[]> }): Promise<T[]> {
+    return this.measure(source, async recordCount => {
+      const rows = await cursor.toArray();
+      recordCount(rows.length);
+      return rows;
+    });
+  }
+
+  /** End-to-end cursor time includes consumption. Partial rows count even if the draft is discarded. */
+  scan<T>(source: string, cursor: AsyncIterable<T>, visit: (row: T) => void): Promise<void> {
+    return this.measure(source, async recordCount => {
+      let count = 0;
+      for await (const row of cursor) {
+        recordCount(++count);
+        visit(row);
+        if (count % 32 === 0) await new Promise<void>(resolve => setImmediate(resolve));
+      }
+    });
+  }
+
+  private async measure<R>(source: string, run: (count: (value: number) => void) => Promise<R>): Promise<R> {
+    const name = labels.get(source) ?? '其他集合';
+    const start = this.now();
+    this.active.set(name, (this.active.get(name) ?? 0) + 1);
+    let count = 0;
+    let failed = true;
+    try {
+      const result = await run(value => { count = value; });
+      failed = false;
+      return result;
+    } finally {
+      const end = this.now();
+      const left = this.active.get(name)! - 1;
+      if (left) this.active.set(name, left);
+      else this.active.delete(name);
+      this.rotate(end);
+      record(this.current, name, end - start, count, failed);
+      if (end < warmup) record(this.startup, name, end - start, count, failed);
+    }
+  }
+
+  snapshot() {
+    const at = this.now();
+    this.rotate(at);
+    return {
+      current: snapshot(this.current, this.start, at - this.start),
+      previous: this.start ? snapshot(this.previous, this.start - minute, minute) : null,
+      startup: snapshot(this.startup, 0, Math.min(at, warmup)),
+      active: Array.from(this.active, ([name, count]) => ({ name, count })),
+    };
+  }
+}
+export const mongoReadMeter = new MongoReadMeter();

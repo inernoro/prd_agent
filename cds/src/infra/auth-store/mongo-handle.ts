@@ -1,3 +1,4 @@
+import { mongoReadMeter } from '../../services/mongo-read-meter.js';
 /**
  * RealAuthMongoHandle — the production MongoDB driver wrapper for
  * the auth store (FU-02). Mirrors the pattern used by
@@ -117,7 +118,7 @@ function adaptCollection<TEntity>(col: Collection<any>): IAuthCollection<TEntity
       if (options?.sort) cursor = cursor.sort(options.sort);
       if (typeof options?.skip === 'number') cursor = cursor.skip(options.skip);
       if (typeof options?.limit === 'number') cursor = cursor.limit(options.limit);
-      const docs = await cursor.toArray();
+      const docs = await mongoReadMeter.read('account-reads', cursor);
       return docs.map((d) => stripId(d as Record<string, unknown>));
     },
 

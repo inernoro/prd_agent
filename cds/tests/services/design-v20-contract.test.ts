@@ -589,3 +589,73 @@ describe('V20 自动生成对照图', () => {
     }
   });
 });
+
+describe('评审通知的独立冷读', () => {
+  const subject = { id: reviewer.id, label: reviewer.label };
+  const make = (revision: number, patch: Partial<DesignWorkspaceCommit['design']>): DesignWorkspaceCommit => ({
+    projectId: project, revision, request: { key: 'k' + revision, fingerprint: 'x', result: { type: 'fixture' } },
+    design: { ...patch, id: designId },
+  });
+  const first = make(1, { version: published(1), reviewers: [subject], reviewRequested: true, notifyReviewersAt: publishedAt });
+  const second = make(2, { version: published(2), notifyReviewersAt: '2026-11-25T00:19:00Z' });
+  it('仅需通知时不读取完整设计，增量保留合并、冻结、移除和再次授权规则', async () => {
+    const rows = [first, second];
+    let member = true;
+    const deps = { reviewer: async () => member ? subject : undefined };
+    const read = vi.fn(async (_id: string, after: number) => rows.slice(after));
+    const baseline = new DesignWorkspaceService({ read, append: async () => false }, deps);
+    const full = vi.fn(async () => { throw new Error('loaded full workspace for a notice'); });
+    const readReviews = vi.fn(async (_id: string, after: number, visit: (row: DesignWorkspaceCommit) => void) => {
+      for (const row of rows.slice(after)) visit(row);
+    });
+    const store = { read: full, readReviews, append: async () => false };
+    const service = new DesignWorkspaceService(store, deps);
+    const compare = async () => {
+      const expected = await baseline.reviewNotices(project, reviewer);
+      expect(await service.reviewNotices(project, reviewer)).toEqual(expected);
+      return expected;
+    };
+    expect(await compare()).toMatchObject([{ version: 2, occurrences: 2, createdAt: publishedAt }]);
+    rows.push(make(3, { frozen: 2, reviewRequested: true, notifyReviewersAt: enabledAt }));
+    expect(await compare()).toMatchObject([{ occurrences: 2 }]);
+    rows.push(make(4, { reviewers: [] }));
+    expect(await compare()).toEqual([]);
+    member = false;
+    expect(await compare()).toEqual([]);
+    member = true;
+    rows.push(make(5, { version: published(3), reviewers: [subject], reviewRequested: true, notifyReviewersAt: enabledAt }));
+    expect(await compare()).toHaveLength(2);
+    expect(readReviews.mock.calls.map(([, after]) => after)).toEqual([0, 2, 3, 4]);
+    expect(full).not.toHaveBeenCalled();
+  });
+
+  it('读取中断或序号断档时不发布半份数据，后续请求能补读', async () => {
+    let count = 0;
+    const store = { read: async () => [], append: async () => false,
+      readReviews: async (_id: string, after: number, visit: (row: DesignWorkspaceCommit) => void) => {
+        expect(after).toBe(0);count++;
+        if (count === 2) { visit(second); return; }
+        visit(first);
+        if (count === 1) throw new Error('interrupted');
+      } };
+    const service = new DesignWorkspaceService(store, { reviewer: async () => subject });
+    await expect(service.reviewNotices(project, reviewer)).rejects.toThrow('interrupted');
+    await expect(service.reviewNotices(project, reviewer)).rejects.toThrow(/inconsistent/);
+    expect(await service.reviewNotices(project, reviewer)).toMatchObject([{ version: 1 }]);
+  });
+
+  it('打开完整设计时流式回放修订，失败重读，缓存不回退', async () => {
+    const read = vi.fn(async (_id: string, after: number) => [first, second].slice(after));
+    let count = 0;
+    const service = new DesignWorkspaceService({ read, append: async () => false,
+      forEachRevision: async (_id, after, through, visit) => {
+        expect(after).toBe(0);expect(through).toBeUndefined();
+        visit(first); if (++count === 1) throw new Error('partial');visit(second);
+      } });
+    await expect(service.planningLinks(project)).rejects.toThrow('partial');
+    expect(await service.planningLinks(project)).toMatchObject([{ version: 2 }]);
+    expect(read).not.toHaveBeenCalled();
+    expect(await service.planningLinks(project)).toMatchObject([{ version: 2 }]);
+    expect(read.mock.calls).toEqual([[project, 2]]);
+  });
+});
