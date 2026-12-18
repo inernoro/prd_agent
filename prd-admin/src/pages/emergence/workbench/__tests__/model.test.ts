@@ -249,6 +249,13 @@ describe('一直往下拆：每一层都是整卡，横着铺在上一级下面'
     expect(kidsOf(s, '1', 'cancelled')).toEqual([]);
     expect(kidsOf(s, '1').map(d => d.id)).toEqual(['old', 'past', 'b', 'a']);
   });
+  it('新卡已经露全就保持原地，只差高度时只向上移刚好够用的距离', () => {
+    const screen = { width: 960, height: 640, below: 92, over: [] };
+    const row = [{ x: 180, y: 1160, w: LANE, height: 264 }, { x: 450, y: 1160, w: LANE, height: 252 }];
+    const visible = { x: 45, y: -970, zoom: 1 };
+    expect(revealResults(visible, row, screen)).toBe(visible);
+    expect(revealResults({ ...visible, y: -800 }, row, screen)).toEqual({ ...visible, y: 640 - 92 - 1160 - 264 - 10 });
+  });
   it('窄画布只为本轮结果缩小，重复追问时不把左边已有的方向也算进来', () => {
     const screen = { width: 700, height: 640, below: 92, over: [{ l: 0, t: 8, r: 680, b: 56 }] };
     const row = [4, 5, 6].map(i => ({ x: i * 270, y: 1900, w: LANE, height: 252 }));

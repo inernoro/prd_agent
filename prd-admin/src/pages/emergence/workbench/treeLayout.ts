@@ -79,8 +79,8 @@ export function revealResults(view: Viewport, cards: (Box & { height: number })[
   const fit = Math.min((room.width - 28) / (row.r - row.l), (bottom - top) / (row.b - row.t));
   const zoom = Math.min(view.zoom, Math.max(READABLE / BODY, fit));
   // 放不下整排时从第一张开始读，避免把左右两张各切掉一半。
-  const x = Math.min(14 - row.l * zoom, Math.max(view.x, room.width - 14 - row.r * zoom));
-  const y = Math.min(top - row.t * zoom, Math.max(view.y, bottom - row.b * zoom));
+  const x = Math.max(14 - row.l * zoom, Math.min(view.x, room.width - 14 - row.r * zoom));
+  const y = Math.max(top - row.t * zoom, Math.min(view.y, bottom - row.b * zoom));
   return zoom === view.zoom && x === view.x && y === view.y ? view : { x, y, zoom };
 }
 
