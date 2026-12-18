@@ -832,13 +832,10 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
                 && item.LeaseExpiresAt > now && item.CancelRequestedAt == null && item.WorkspaceResultAssetKey != null);
             var current = await db.DesignArtifactRuns.Find(active).SingleOrDefaultAsync(ct)
                 ?? throw new DesignArtifactRunLeaseLostException(run.Id);
-            if (current.DeliveryCorrectionsClosedAt.HasValue)
-            {
-                if (pending || current.DeliveryAppliedRevision != current.DeliveryTurnRevision
-                    || current.DeliveryTurnRevision != current.DeliveryCorrectionRevision)
-                    throw new InvalidOperationException("已确认的作者裁定与恢复的课程版本不一致");
-                return true;
-            }
+            var wasClosed = current.DeliveryCorrectionsClosedAt.HasValue;
+            if (wasClosed && (pending || current.DeliveryAppliedRevision != current.DeliveryTurnRevision
+                || current.DeliveryTurnRevision != current.DeliveryCorrectionRevision))
+                throw new InvalidOperationException("已确认的作者裁定与恢复的课程版本不一致");
             var revision = filters.Eq(item => item.DeliveryCorrectionRevision, current.DeliveryCorrectionRevision);
             if (current.DeliveryCorrectionRevision == 0) revision |= filters.Exists(item => item.DeliveryCorrectionRevision, false);
             var hasNewCorrection = current.DeliveryCorrectionRevision > current.DeliveryTurnRevision;
@@ -847,6 +844,8 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
                 // Keep in-flight drafts for the next turn. Only an actual final can close corrections.
                 if (InformationDeliveryTemplates.EditorialProblem(result, current) is { } problem)
                     throw new InvalidOperationException(problem);
+                // A prior process can have closed replies but stopped before publishing the result.
+                if (wasClosed) return true;
                 var closed = await db.DesignArtifactRuns.UpdateOneAsync(active & revision, changes
                     .Set(item => item.DeliveryCorrectionsClosedAt, now)
                     .Set(item => item.DeliveryCorrectionRevision, current.DeliveryTurnRevision)

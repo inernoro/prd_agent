@@ -208,6 +208,26 @@ public sealed class InformationDeliveryTemplateTests
     }
 
     [Fact]
+    public void FinalAndRecoveredDeliveryCheckTheTitleThatTheReaderWillSee()
+    {
+        var clean = Course("""
+            {"chapters":[{"title":"审核","narration":"逐包确认","steps":["逐包确认"],"basis":["归档规则"]}],"openQuestions":[]}
+            """);
+        var titleOnly = clean with
+        {
+            IndexHtml = "<head><title>作者裁定—角色数量不代表人数</title></head><body><h1>逐包确认</h1></body>"
+        };
+        var run = new DesignArtifactRun { DeliverySessionContainers = true };
+        Assert.NotNull(InformationDeliveryTemplates.EditorialProblem(titleOnly, run));
+        run.DeliveryCorrectionsClosedAt = DateTime.UtcNow;
+        Assert.NotNull(InformationDeliveryTemplates.EditorialProblem(titleOnly, run));
+        Assert.Null(InformationDeliveryTemplates.EditorialProblem(clean with
+        {
+            IndexHtml = "<head><title>审核指南</title><!--角色数量不代表人数--></head><body><h1>逐包确认</h1></body>"
+        }, run));
+    }
+
+    [Fact]
     public void ReportedCorrectionsCannotTurnEditingInstructionsIntoAnAuthorDecision()
     {
         const string note = "角色数量不代表人数";

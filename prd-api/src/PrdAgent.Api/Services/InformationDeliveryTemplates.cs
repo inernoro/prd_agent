@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using AngleSharp.Html.Parser;
 using PrdAgent.Core.Models;
 
 namespace PrdAgent.Api.Services;
@@ -76,6 +77,21 @@ public static class InformationDeliveryTemplates
         return pending;
     }
 
+    // Lists may be visible to users who cannot read the sources. Identify the edition without disclosing a source title.
+    // 仅在复核来源、权限及作者确认的结果包之后读取成品标题。列表继续使用中性标题，
+    // 避免将原文件名或敏感正文暴露给无权查看原文快照的成员。
+    internal static string ConfirmedDeliveryTitle(string html, DesignArtifactRun run)
+    {
+        var parser = new HtmlParser(new HtmlParserOptions { IsScripting = false });
+        using var document = parser.ParseDocument(html);
+        return new[] { document.Title, document.Body?.QuerySelector("h1")?.TextContent, run.Title }
+            .Select(t => t?.Trim())
+            .FirstOrDefault(t => !string.IsNullOrWhiteSpace(t)
+                && !t.Contains("/workspace/", StringComparison.OrdinalIgnoreCase)
+                && !(run.DeliveryCorrections ?? []).Any(c => !string.IsNullOrEmpty(c.Id)
+                    && t.Contains(c.Id, StringComparison.OrdinalIgnoreCase))) ?? "信息传递";
+    }
+
     // Check the rendered material, not receipt IDs. Resumed workspaces can contain notes
     // from an older prompt, so verify those against the sources and this turn's replies too.
     internal static string? EditorialProblem(ParsedDesignWorkspaceResult result, DesignArtifactRun run)
@@ -93,7 +109,8 @@ public static class InformationDeliveryTemplates
         }
 
         using var json = ReadCourse(result);
-        var visible = Compact(HostedSiteRevisionRules.ExtractVisibleText(result.IndexHtml) + "。" +
+        var visible = Compact(ConfirmedDeliveryTitle(result.IndexHtml, run) + "。" +
+            HostedSiteRevisionRules.ExtractVisibleText(result.IndexHtml) + "。" +
             string.Join("。", Strings(json.RootElement.GetProperty("chapters"))));
         var revision = run.DeliverySessionContainers ? run.DeliveryTurnRevision : run.DeliveryAppliedRevision;
         var replies = (run.DeliveryCorrections ?? []).Where(m => m.Revision <= revision)

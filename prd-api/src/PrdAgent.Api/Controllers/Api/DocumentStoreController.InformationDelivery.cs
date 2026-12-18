@@ -1,7 +1,6 @@
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
-using AngleSharp.Html.Parser;
 using Microsoft.AspNetCore.Mvc;
 using MongoDB.Driver;
 using PrdAgent.Api.Services;
@@ -199,7 +198,7 @@ public partial class DocumentStoreController
         Response.Headers.CacheControl = "no-store";
         return Ok(ApiResponse<object>.Ok(new
         {
-            title = ConfirmedDeliveryTitle(package.IndexHtml, run),
+            title = InformationDeliveryTemplates.ConfirmedDeliveryTitle(package.IndexHtml, run),
             archive.ConfirmedAt,
             archive.ResultHash,
             media = run.DeliveryMediaFiles,
@@ -212,21 +211,6 @@ public partial class DocumentStoreController
                 .Concat((run.UploadedSources ?? new List<DesignUploadedSource>()).Select(source =>
                     new { kind = "upload", Title = source.FileName, source.Content, source.ContentHash })),
         }));
-    }
-
-    // Lists may be visible to users who cannot read the sources. Identify the edition without disclosing a source title.
-    // 仅在复核来源、权限及作者确认的结果包之后读取成品标题。列表继续使用中性标题，
-    // 避免将原文件名或敏感正文暴露给无权查看原文快照的成员。
-    private static string ConfirmedDeliveryTitle(string html, DesignArtifactRun run)
-    {
-        var parser = new HtmlParser(new HtmlParserOptions { IsScripting = false });
-        using var document = parser.ParseDocument(html);
-        return new[] { document.Title, document.Body?.QuerySelector("h1")?.TextContent, run.Title }
-            .Select(t => t?.Trim())
-            .FirstOrDefault(t => !string.IsNullOrWhiteSpace(t)
-                && !t.Contains("/workspace/", StringComparison.OrdinalIgnoreCase)
-                && !(run.DeliveryCorrections ?? []).Any(c => !string.IsNullOrEmpty(c.Id)
-                    && t.Contains(c.Id, StringComparison.OrdinalIgnoreCase))) ?? "信息传递";
     }
 
     private static string DeliveryPublicationTitle(InformationDeliveryArchive archive) =>

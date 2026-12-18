@@ -25,6 +25,9 @@ import { deliveryNarrationParts } from './deliveryNarration';
 import { deliveryQuestions } from './deliveryQuestions';
 import { writingKnowledgeHref, writingMediaTimeReached } from './writingView';
 
+// 触屏预览底部有悬浮入口。末行来源和聚焦的操作都要能滚到入口上方。
+const pageClass = 'h-dvh overflow-y-auto bg-[var(--bg-primary)] px-4 pt-6 text-token-primary sm:px-8 '
+  + 'pb-[calc(4.5rem+env(safe-area-inset-bottom,0px))] scroll-pb-[calc(4.5rem+env(safe-area-inset-bottom,0px))] md:pb-6 md:scroll-pb-6';
 const cardClass = 'min-w-0 break-words py-3';
 const uncertainResponse = (code?: string) => !code || ['DISCONNECTED', 'NETWORK_ERROR', 'TIMEOUT', 'UNKNOWN'].includes(code);
 const terminal = (status: string) => ['done', 'error', 'cancelled'].includes(status.toLowerCase());
@@ -185,7 +188,7 @@ export default function InformationDeliveryPage() {
   };
 
   return (
-    <main className="h-dvh overflow-y-auto bg-[var(--bg-primary)] px-4 py-6 text-token-primary sm:px-8">
+    <main className={pageClass}>
       <div className="mx-auto max-w-5xl">
         <header className="mb-6 flex flex-wrap items-center justify-between gap-4">
           <h1 className="text-2xl font-semibold">信息传递</h1>
@@ -778,7 +781,7 @@ function InformationDeliveryReader({ storeId, runId }: { storeId: string; runId:
     });
     return () => { active = false; };
   }, [storeId, runId]);
-  return <main className="h-dvh overflow-y-auto bg-[var(--bg-primary)] px-4 py-6 text-token-primary sm:px-8">
+  return <main className={pageClass}>
     <div className="mx-auto max-w-4xl">
       <Link className="text-sm text-token-secondary underline" to={writingKnowledgeHref(storeId)}>返回知识库</Link>
       {error && <p role="alert" className="mt-4">{error}</p>}

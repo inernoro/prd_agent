@@ -46,9 +46,12 @@ async function renderRun(runId: string) {
     <Routes><Route path="/read/:storeId/:runId" element={<InformationDeliveryReaderPage />} /></Routes>
   </MemoryRouter>));
 }
-it('读者直达页使用当前主题的不透明底色，避免白天深色文字叠在黑底上', async () => {
+it('读者直达页使用当前主题的不透明底色，末行和焦点为手机悬浮入口留出空间', async () => {
   await renderRun('a');
   expect(container.querySelector('main')?.classList.contains('bg-[var(--bg-primary)]')).toBe(true);
+  const page = container.querySelector('main')!;
+  expect(page.classList.contains('pb-[calc(4.5rem+env(safe-area-inset-bottom,0px))]')).toBe(true);
+  expect(page.classList.contains('scroll-pb-[calc(4.5rem+env(safe-area-inset-bottom,0px))]')).toBe(true);
 });
 
 it('点击第五章后媒体时钟取整不会退回第四章，刷新只恢复同一份课程', async () => {

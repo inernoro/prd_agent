@@ -75,9 +75,12 @@ async function renderTask(status: 'Queued' | 'Error' | 'Done' | 'Denied') {
     <Routes><Route path="/store/:storeId" element={<InformationDeliveryPage />} /></Routes>
   </MemoryRouter>));
 }
-it('作者直达页使用当前主题的不透明底色，避免白天深色文字叠在黑底上', async () => {
+it('作者直达页使用当前主题的不透明底色，末行和焦点为手机悬浮入口留出空间', async () => {
   await renderTask('Queued');
   expect(container.querySelector('main')?.classList.contains('bg-[var(--bg-primary)]')).toBe(true);
+  const page = container.querySelector('main')!;
+  expect(page.classList.contains('pb-[calc(4.5rem+env(safe-area-inset-bottom,0px))]')).toBe(true);
+  expect(page.classList.contains('scroll-pb-[calc(4.5rem+env(safe-area-inset-bottom,0px))]')).toBe(true);
 });
 
 it('模型只问了一部分时，作者仍能看到从原文发现的等号缺口', async () => {
