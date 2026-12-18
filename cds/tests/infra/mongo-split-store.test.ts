@@ -2211,6 +2211,67 @@ describe('MongoSplitStateBackingStore', () => {
     return { handle, store, state };
   }
 
+  it.each(['imports', 'requests'] as const)('审批队列 %s 的提交、处理和保留期清理不复制分支与部署记录', async kind => {
+    const { handle, state, store } = await hotMutatorFixture();
+    const persistedBefore = handle.deploymentRuns.docs.get('unrelated')!.doc.events![0].message;
+    expect(persistedBefore).toBeTruthy();
+    const old = '2000-01-01T00:00:00.000Z';
+    const recent = new Date().toISOString();
+    const base = { projectId: 'p', agentName: 'agent', purpose: 'test', status: 'pending' } as const;
+    const clone = vi.spyOn(globalThis, 'structuredClone');
+    const prune = () => kind === 'imports' ? state.prunePendingImports(86_400_000) : state.pruneAccessRequests(86_400_000);
+    try {
+      for (const id of ['pending', 'old', 'recent', 'undated']) {
+        if (kind === 'imports') state.addPendingImport({ ...base, id, submittedAt: old, composeYaml: 'name: test',
+          summary: { addedProfiles: [], addedInfra: [], addedEnvKeys: [] } });
+        else state.addAccessRequest({ ...base, id, createdAt: old, pollTokenHash: 'fixture' });
+      }
+      await state.flush();
+      for (const id of ['old', 'recent', 'undated']) {
+        const change = { status: 'rejected' as const, ...(id === 'undated' ? {} : { decidedAt: id === 'recent' ? recent : old }) };
+        if (kind === 'imports') state.updatePendingImport(id, change);
+        else state.updateAccessRequest(id, change);
+      }
+      await state.flush();
+      expect(prune()).toBe(1);
+      await state.flush();
+      expect(prune()).toBe(0);
+      expect(clone.mock.calls.filter(([value]) => value === state.getState())).toHaveLength(0);
+      expect(handle.deploymentRuns.bulkWrites).toHaveLength(0);
+    } finally { clone.mockRestore(); }
+    const reopened = new MongoSplitStateBackingStore(handle);
+    await reopened.init();
+    const data = reopened.load()!;
+    const items = kind === 'imports' ? data.pendingImports : data.accessRequests;
+    expect(items?.map(item => [item.id, item.status])).toEqual([
+      ['pending', 'pending'], ['recent', 'rejected'], ['undated', 'rejected'],
+    ]);
+    expect(data.deploymentRuns?.unrelated.events?.[0].message).toBe(persistedBefore);
+    await reopened.close(); await store.close();
+  });
+
+  it('临时准入过期同时清除待领取内容、撤销签发记录并冷读核验', async () => {
+    const { handle, state, store } = await hotMutatorFixture();
+    const at = '2000-01-01T00:00:00.000Z';
+    state.addAccessRequest({ id: 'expired', kind: 'bootstrap', agentName: 'test', purpose: 'test', projectId: 'p',
+      status: 'approved', issuedKeyId: 'global-key', issuedKeyPlaintext: 'never-retain', createdAt: at, pollTokenHash: 'fixture' });
+    await state.flush();
+    const clone = vi.spyOn(globalThis, 'structuredClone');
+    try {
+      state.expireBootstrapAccessRequests();
+      await state.flush();
+      expect(clone.mock.calls.some(([value]) => value === state.getState())).toBe(false);
+    } finally { clone.mockRestore(); }
+    const reopened = new MongoSplitStateBackingStore(handle);
+    await reopened.init();
+    const data = reopened.load()!;
+    expect(data.accessRequests?.[0]).toMatchObject({ status: 'expired', id: 'expired' });
+    expect(data.accessRequests?.[0].issuedKeyPlaintext).toBeUndefined();
+    expect(data.globalAgentKeys?.[0].revokedAt).toBe(data.accessRequests?.[0].decidedAt);
+    expect(data.globalAgentKeys?.[0].revokedAt).toBeTruthy();
+    await reopened.close(); await store.close();
+  });
+
   async function keyStampFixture() {
     const { handle, state, store } = await hotMutatorFixture();
     const write = vi.fn<NonNullable<ISplitMongoHandle['recordProjectKeyUse']>>(async (id, stamp, at) => {
