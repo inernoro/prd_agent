@@ -3,10 +3,11 @@ import type { Server } from 'node:http';
 /** Current process only. Durations can overlap. No command lines, paths or request data. */
 const timings = new Map<string, { durationMs: number; sinceProcessStartMs: number }>();
 
-export function logStartupStage(stage: string, startedAt: number): void {
+export function logStartupStage(stage: string, startedAt: number, endedAt = performance.now()): void {
   const sample = {
-    durationMs: Math.max(0, Math.round(performance.now() - startedAt)),
-    sinceProcessStartMs: Math.round(process.uptime() * 1000),
+    durationMs: Math.max(0, Math.round(endedAt - startedAt)),
+    // 并行恢复的分段在整批成功后才发布，保留实际结束时刻。
+    sinceProcessStartMs: Math.max(0, Math.round(process.uptime() * 1000 - (performance.now() - endedAt))),
   };
   // Keep the first observation, including the original listen time on port retries.
   if (!timings.has(stage)) timings.set(stage, sample);

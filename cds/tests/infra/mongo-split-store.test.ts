@@ -2833,3 +2833,67 @@ describe('验收记录单独存放', () => {
     }
   });
 });
+
+describe('Mongo 分片冷启动', () => {
+  it('索引不挡集合读取，所有准备结束前不对外提供状态', async () => {
+    const handle = new FakeSplitHandle();
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const create = vi.fn(() => gate);
+    Object.assign(handle.branches, { createIndex: create });
+    const store = new MongoSplitStateBackingStore(handle);
+    let ready = false;
+    const task = store.init().then(() => { ready = true; });
+    await new Promise(resolve => setImmediate(resolve));
+    const during = { reads: handle.projects.findCalls, ready };
+    release();
+    await task;
+    expect(during).toEqual({ reads: 1, ready: false });
+    expect(create).toHaveBeenCalledOnce();
+    await store.init();
+    expect(handle.projects.findCalls).toBe(1);
+    expect(store.startupStages.map(row => row.name)).toEqual(expect.arrayContaining([
+      'mongo-connect', 'mongo-indexes', 'mongo-global', 'mongo-projects', 'mongo-branches',
+      'mongo-runs', 'mongo-versions', 'mongo-updates', 'mongo-deliveries', 'mongo-activity', 'mongo-tasks',
+    ]));
+    expect(store.startupStages.every(item => item.endedAt >= item.startedAt)).toBe(true);
+  });
+
+  it('必需集合失败时等当前批次结束才重试，错误和内容不进入耗时记录', async () => {
+    const handle = new FakeSplitHandle();
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const error = new Error('test project details');
+    vi.spyOn(handle.projects, 'find').mockImplementationOnce(() => ({ toArray: async () => { throw error; } }));
+    vi.spyOn(handle.activityLogs, 'find').mockImplementationOnce(() => ({ toArray: async () => { await gate; return []; } }));
+    const store = new MongoSplitStateBackingStore(handle);
+    let failed = false;
+    const task = store.init().catch(e => { failed = true; return e; });
+    await new Promise(resolve => setImmediate(resolve));
+    const before = failed;
+    release();
+    expect(await task).toBe(error);
+    expect(before).toBe(false);
+    expect(store.startupStages).toEqual([]);
+    await store.init();
+    expect(store.startupStages.filter(row => row.name === 'mongo-projects')).toHaveLength(1);
+    expect(JSON.stringify(store.startupStages)).not.toContain('test project details');
+  });
+
+  it('可选索引失败不丢现有分片，所有集合只读取一次', async () => {
+    const handle = new FakeSplitHandle();
+    const writer = new MongoSplitStateBackingStore(handle);
+    await writer.init();
+    writer.save({ ...emptyState(), deploymentRuns: { r: makeRun('r', 'b') } });
+    await writer.flush();
+    Object.assign(handle.branches, { createIndex: async () => { throw new Error('index unavailable'); } });
+    const store = new MongoSplitStateBackingStore(handle);
+    await store.init();
+    expect(store.load()?.deploymentRuns?.r.events[0].message).toBe('building');
+    expect(handle.deploymentRuns.findCalls).toBe(2);
+    expect(store.startupStages.map(row => row.name)).toEqual(expect.arrayContaining([
+      'mongo-rebuild', 'mongo-serialized-cache',
+    ]));
+    expect(store.startupStages.every(row => Object.keys(row).sort().join() === 'endedAt,name,startedAt')).toBe(true);
+  });
+});
