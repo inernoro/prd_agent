@@ -105,6 +105,7 @@ public class RequestResponseLoggingMiddleware
         "/api/design-artifacts/runtime",
         // 快速创作补充要求和稿件原话只保存在所属任务记录，不能进入跨预览共用的诊断日志。
         "/api/quick-creation/runs",
+        "/api/design-artifacts/information-delivery/runs",
     };
 
     // 内容预览可能内嵌双音轨。避免在请求日志层再次缓冲整部影片。
@@ -141,7 +142,10 @@ public class RequestResponseLoggingMiddleware
     /// 挡得过宽不会有人发现——日志少一段 body 不报错——但排障能力就这么无声地少一块。
     /// </summary>
     private static bool CarriesCredential(string path) =>
-        AskAnswerRating.CarriesReceipt(path) || CredentialBearingPathPrefixes.Any(p =>
+        AskAnswerRating.CarriesReceipt(path)
+        || (path.StartsWith("/api/document-store/stores/", StringComparison.OrdinalIgnoreCase)
+            && path.Contains("/information-delivery/", StringComparison.OrdinalIgnoreCase))
+        || CredentialBearingPathPrefixes.Any(p =>
         {
             var prefix = p.TrimEnd('/');
             return path.Equals(prefix, StringComparison.OrdinalIgnoreCase)

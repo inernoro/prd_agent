@@ -47,6 +47,7 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
     private readonly ILogger<HostedSiteEditRunWorker> _logger;
     private readonly IReadOnlyList<Uri> _codeFilmSlots;
     private readonly int _codeFilmMinimumSlots;
+    private readonly int _parallelism;
     private readonly string _instanceId = $"{Environment.MachineName}:{Guid.NewGuid():N}";
 
     public HostedSiteEditRunWorker(
@@ -64,19 +65,25 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
         _logger = logger;
         _codeFilmSlots = configuration == null ? [] : OpenDesignTransportResolver.CodeFilmSlots(configuration);
         _codeFilmMinimumSlots = OpenDesignTransportResolver.CodeFilmMinimumSlots(configuration);
+        _parallelism = configuration == null ? 1 : ResolveParallelism(configuration);
+    }
+
+    internal static int ResolveParallelism(IConfiguration configuration)
+    {
+        if (OpenDesignTransportResolver.Resolve(configuration).Transport != OpenDesignTransport.CdsSession)
+            return 1;
+        return Math.Clamp(configuration.GetValue<int?>("DesignRuntime:OpenDesign:SessionConcurrency") ?? 1, 1, 8);
     }
 
     protected override Task ExecuteAsync(CancellationToken stoppingToken)
     {
         var recovery = ReconcileLoopAsync(stoppingToken);
-        if (_codeFilmSlots.Count == 0)
-        {
-            // 共享执行器只能同时执行一项。交替从两类队列取任务，避免一类长期占满。
-            return Task.WhenAll(recovery,
-                ConsumeQueueAsync(RunKinds.DesignArtifact, null, stoppingToken, secondaryKind: RunKinds.CodeFilm));
-        }
-        return Task.WhenAll(recovery, ConsumeQueueAsync(RunKinds.DesignArtifact, null, stoppingToken),
-            ConsumeCodeFilmQueueAsync(stoppingToken));
+        var workers = Enumerable.Range(0, _parallelism).Select(index =>
+            ConsumeQueueAsync(RunKinds.DesignArtifact, null, stoppingToken,
+                secondaryKind: _codeFilmSlots.Count == 0 && index == 0 ? RunKinds.CodeFilm : null));
+        return Task.WhenAll(_codeFilmSlots.Count == 0
+            ? workers.Append(recovery)
+            : workers.Append(recovery).Append(ConsumeCodeFilmQueueAsync(stoppingToken)));
     }
 
     private async Task ConsumeCodeFilmQueueAsync(CancellationToken stoppingToken)
@@ -187,7 +194,7 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "设计产物 Run 执行失败 runId={RunId}", runId);
+                _logger.LogError(ex, "设计产物队列读取或恢复失败");
             }
         }
     }
@@ -254,7 +261,11 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
         DesignArtifactRun run, string leaseOwner, Uri? codeFilmSlot, CancellationToken ct)
     {
         var runId = run.Id;
-        await using var taskExecutionAttempt = await TaskExecutionAttempt.AcquireAsync(_taskExecutions, run.TaskPermitId, run.Id);
+        // 已经提交的轮次只读取并核验结果，执行器会先结束原会话，不会发出模型请求。
+        var recoveringSavedTurn = run.DeliverySessionContainers && run.WorkspaceResultAssetKey != null;
+        await using var taskExecutionAttempt = recoveringSavedTurn
+            ? new TaskExecutionAttempt(null, false)
+            : await TaskExecutionAttempt.AcquireAsync(_taskExecutions, run.TaskPermitId, run.Id);
         if (taskExecutionAttempt.ShouldSkip) return false;
         if (run.ArtifactType == DesignArtifactTypes.CodeFilm && codeFilmSlot != null
             && run.CodeFilmRuntimeSlot == null && run.ResumeFilmFromRunId == null)
@@ -290,18 +301,15 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
 
         meta.Status = RunStatuses.Running;
         meta.StartedAt ??= DateTime.UtcNow;
-        await projection.WriteAsync(() => _events.SetRunAsync(RunKinds.DesignArtifact, meta, RunTtl, ct: CancellationToken.None));
-        await UpdatePhaseAsync(db, run, leaseOwner, publicLifecycle, projection, 8,
-            run.Operation == DesignArtifactOperations.Edit ? "正在读取当前页面" : "正在整理知识与页面目标",
-            DesignArtifactPhaseCodes.ReadingSources);
 
         var sites = scope.ServiceProvider.GetRequiredService<IHostedSiteService>();
         var revisions = scope.ServiceProvider.GetRequiredService<IHostedSiteRevisionService>();
         var activityRecorder = scope.ServiceProvider.GetRequiredService<IActivityActionRecorder>();
         var knowledgeSnapshots = scope.ServiceProvider.GetRequiredService<IDesignKnowledgeSnapshotResolver>();
-        var executor = scope.ServiceProvider
-            .GetServices<IDesignArtifactExecutor>()
-            .FirstOrDefault(x => x.Runtime == run.Runtime && x.Supports(run.ArtifactType, run.Operation));
+        var executor = run.DeliverySessionContainers
+            ? scope.ServiceProvider.GetRequiredService<OpenDesignRemoteArtifactExecutor>()
+            : scope.ServiceProvider.GetServices<IDesignArtifactExecutor>()
+                .FirstOrDefault(x => x.Runtime == run.Runtime && x.Supports(run.ArtifactType, run.Operation));
 
         using var executionCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var initialLeaseDeadline = run.LeaseExpiresAt ?? DateTime.UtcNow;
@@ -310,6 +318,10 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
         try
         {
             executionCts.Token.ThrowIfCancellationRequested();
+            await projection.WriteAsync(() => _events.SetRunAsync(RunKinds.DesignArtifact, meta, RunTtl, ct: CancellationToken.None));
+            await UpdatePhaseAsync(db, run, leaseOwner, publicLifecycle, projection, 8,
+                run.Operation == DesignArtifactOperations.Edit ? "正在读取当前页面" : "正在整理知识与页面目标",
+                DesignArtifactPhaseCodes.ReadingSources);
             if (executor == null)
                 throw new InvalidOperationException("所选设计执行器尚未部署或不支持当前任务，请先使用 MAP 模型");
 
@@ -503,6 +515,20 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
                 return false;
             }
 
+            if (run.DeliverySessionContainers)
+            {
+                if (verifiedFiles == null)
+                    throw new InvalidOperationException("CDS 未提交可校验的课程文件");
+                if (!await FinishDeliveryTurnAsync(db, run,
+                        new ParsedDesignWorkspaceResult(output.ToString(), verifiedFiles), publicLifecycle, projection, meta,
+                        executionCts.Token))
+                    return false;
+            }
+            if (run.DeliveryTemplateId != null && !await db.DesignArtifactRuns.Find(item => item.Id == run.Id
+                    && item.LeaseOwnerId == leaseOwner && item.DeliveryCorrectionsClosedAt != null
+                    && item.DeliveryAppliedRevision == item.DeliveryCorrectionRevision
+                    && item.CancelRequestedAt == null).AnyAsync(executionCts.Token))
+                throw new InvalidOperationException("作者纠正尚未全部处理，交付草稿未就绪");
             var html = HardenExecutorOutput(output.ToString(), verifiedFiles);
             var browserQuality = ParseBrowserQualitySummary(
                 verifiedFiles,
@@ -520,7 +546,8 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
                     throw new DesignArtifactRunLeaseLostException(run.Id);
             }
             await UpdatePhaseAsync(db, run, leaseOwner, publicLifecycle, projection, 88,
-                run.Operation == DesignArtifactOperations.Edit ? "正在校验并保存草稿" : "正在校验并保存托管网页",
+                run.Operation == DesignArtifactOperations.Edit || run.DeliveryTemplateId != null
+                    ? "正在校验并保存草稿" : "正在校验并保存托管网页",
                 DesignArtifactPhaseCodes.SavingResult);
             executionCts.Token.ThrowIfCancellationRequested();
 
@@ -543,6 +570,20 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
                     verifiedFiles,
                     new DesignArtifactLifecycleLeaseAuthority(leaseOwner),
                     CancellationToken.None);
+            }
+
+            if (run.DeliveryTemplateId != null)
+            {
+                await publicLifecycle.CompleteAsync(
+                    run.Id, new DesignArtifactLifecycleLeaseAuthority(leaseOwner), CancellationToken.None);
+                meta.Status = RunStatuses.Done;
+                meta.EndedAt = DateTime.UtcNow;
+                await projection.WriteAsync(() => _events.SetRunAsync(
+                    RunKinds.DesignArtifact, meta, RunTtl, ct: CancellationToken.None));
+                await projection.WriteAsync(() => _events.AppendEventAsync(
+                    RunKinds.DesignArtifact, run.Id, "done",
+                    new { runId = run.Id, deliveryDraft = true }, RunTtl, CancellationToken.None));
+                return false;
             }
 
             executionCts.Token.ThrowIfCancellationRequested();
@@ -725,6 +766,79 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
         return false;
     }
 
+    private async Task<bool> FinishDeliveryTurnAsync(MongoDbContext db, DesignArtifactRun run,
+        ParsedDesignWorkspaceResult result, IWebPageDesignArtifactLifecycleAdapter lifecycle, RunProjection projection,
+        RunMeta meta, CancellationToken ct)
+    {
+        var pending = InformationDeliveryTemplates.ValidateSessionCourse(result,
+            DesignArtifactWorkspaceBroker.DeliverySessionCorrectionIds(run));
+        var filters = Builders<DesignArtifactRun>.Filter;
+        var changes = Builders<DesignArtifactRun>.Update;
+        for (var attempt = 0; attempt < 9; attempt++)
+        {
+            var now = DateTime.UtcNow;
+            var active = filters.Where(item => item.Id == run.Id && item.DeploymentSlug == DeploymentScope.Current
+                && item.Status == RunStatuses.Running && item.LeaseOwnerId == run.LeaseOwnerId
+                && item.LeaseExpiresAt > now && item.CancelRequestedAt == null && item.WorkspaceResultAssetKey != null);
+            var current = await db.DesignArtifactRuns.Find(active).SingleOrDefaultAsync(ct)
+                ?? throw new DesignArtifactRunLeaseLostException(run.Id);
+            if (current.DeliveryCorrectionsClosedAt.HasValue)
+            {
+                if (pending || current.DeliveryAppliedRevision != current.DeliveryTurnRevision
+                    || current.DeliveryTurnRevision != current.DeliveryCorrectionRevision)
+                    throw new InvalidOperationException("已确认的作者裁定与恢复的课程版本不一致");
+                return true;
+            }
+            var revision = filters.Eq(item => item.DeliveryCorrectionRevision, current.DeliveryCorrectionRevision);
+            if (current.DeliveryCorrectionRevision == 0) revision |= filters.Exists(item => item.DeliveryCorrectionRevision, false);
+            var hasNewCorrection = current.DeliveryCorrectionRevision > current.DeliveryTurnRevision;
+            if (!pending && !hasNewCorrection)
+            {
+                var closed = await db.DesignArtifactRuns.UpdateOneAsync(active & revision, changes
+                    .Set(item => item.DeliveryCorrectionsClosedAt, now)
+                    .Set(item => item.DeliveryCorrectionRevision, current.DeliveryTurnRevision)
+                    .Set(item => item.DeliveryAppliedRevision, current.DeliveryTurnRevision), cancellationToken: ct);
+                if (closed.MatchedCount != 0) return true;
+                continue;
+            }
+
+            if (hasNewCorrection && string.IsNullOrWhiteSpace(current.DeliveryNextPermitId))
+                throw new InvalidOperationException("作者裁定已保存，但本轮没有有效的续跑执行许可");
+            if (current.WorkspaceResultSha256 == null || current.WorkspaceBaseRevision == null || current.WorkspaceInputSha256 == null)
+                throw new InvalidOperationException("CDS 草稿缺少原文或文件校验记录");
+            var checkpoint = new InformationDeliveryCheckpoint(current.WorkspaceResultAssetKey!, current.WorkspaceResultSha256,
+                current.WorkspaceBaseRevision, current.WorkspaceInputSha256, current.DeliveryTurnRevision, current.DeploymentSlug, now);
+            var phase = hasNewCorrection ? "作者裁定已保存，等待空闲工作区" : "已保存工作区草稿并释放执行位，等待作者补答";
+            var phaseCode = hasNewCorrection ? DesignArtifactPhaseCodes.Queued : DesignArtifactPhaseCodes.WaitingForAuthor;
+            await UpdatePhaseAsync(db, run, run.LeaseOwnerId!, lifecycle, projection, run.Progress, phase, phaseCode);
+            var write = await db.DesignArtifactRuns.UpdateOneAsync(active & revision, changes
+                .Set(item => item.DeliveryCheckpoint, checkpoint)
+                .Set(item => item.DeliveryWaitingSince, hasNewCorrection ? null : now)
+                .Set(item => item.DeliveryAppliedRevision, current.DeliveryTurnRevision)
+                .Set(item => item.DeliveryNextPermitId, null)
+                .Set(item => item.TaskPermitId, current.DeliveryNextPermitId ?? current.TaskPermitId)
+                .Set(item => item.Status, RunStatuses.Queued)
+                .Set(item => item.LeaseOwnerId, null)
+                .Set(item => item.LeaseExpiresAt, null)
+                .Set(item => item.RuntimeTicketExpiresAt, null)
+                .Set(item => item.WorkspaceInputAssetKey, null)
+                .Set(item => item.WorkspaceResultAssetKey, null)
+                .Set(item => item.WorkspaceResultSha256, null)
+                .Set(item => item.WorkspaceManifestSha256, null)
+                .Set(item => item.DeliverySavedResultRecoveryAttemptedAt, null)
+                .Set(item => item.LatestPreviewHtml, null)
+                .Set(item => item.DeliveryPreviewFiles, null)
+                .Set(item => item.UpdatedAt, now), cancellationToken: ct);
+            if (write.MatchedCount == 0) continue;
+            meta.Status = RunStatuses.Queued;
+            meta.TaskPermitId = current.DeliveryNextPermitId ?? current.TaskPermitId;
+            await projection.WriteAsync(() => _events.SetRunAsync(RunKinds.DesignArtifact, meta, RunTtl, ct: CancellationToken.None));
+            if (hasNewCorrection) await _queue.EnqueueAsync(RunKinds.DesignArtifact, run.Id, CancellationToken.None);
+            return false;
+        }
+        throw new DesignArtifactRunLeaseLostException(run.Id);
+    }
+
     internal static string BuildQualityEvidence(DesignArtifactRun run, HostedSiteEditableEntry? editable) =>
         string.Join(
             "\n",
@@ -812,8 +926,9 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
         string message,
         string phaseCode)
     {
-        // 同一已存结果恢复保存时保留已确认进度，不把读取/保存提示倒退成新一轮执行。
-        if (!string.IsNullOrWhiteSpace(run.WorkspaceResultAssetKey))
+        // 补答接续和已提交结果恢复都沿用原任务的进度；新一轮仍可更新当前阶段和说明。
+        if (run.DeliverySessionContainers
+            || !string.IsNullOrWhiteSpace(run.WorkspaceResultAssetKey))
             progress = Math.Max(run.Progress, progress);
         var now = DateTime.UtcNow;
         run.Progress = progress;
@@ -883,6 +998,8 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
             || current.ProducedArtifactRevisionId != null)
             return;
 
+        // 记录取消意图时已撤销付费租约。此处只结算同一任务的取消状态，由业务租约和原取消意图校验。
+        using var cancellationScope = TaskExecutionContext.Enter(null);
         DesignArtifactRun? cancelled = null;
         if (current.ContractVersion == DesignArtifactContractVersions.Current)
         {
@@ -1214,6 +1331,7 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
         using var scope = _scopeFactory.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<MongoDbContext>();
         var publicLifecycle = scope.ServiceProvider.GetRequiredService<IWebPageDesignArtifactLifecycleAdapter>();
+        await RecoverSavedDeliveryTurnsAsync(db, _queue, DateTime.UtcNow, stoppingToken: ct);
         await publicLifecycle.RecoverPendingAsync(100, CancellationToken.None);
         await RecoverInterruptedRunsAsync(
             db,
@@ -1229,6 +1347,69 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
             scope.ServiceProvider.GetRequiredService<IDesignArtifactLifecycleService>(),
             _logger,
             _codeFilmSlots);
+    }
+
+    internal static async Task RecoverSavedDeliveryTurnsAsync(MongoDbContext db, IRunQueue queue,
+        DateTime now, CancellationToken stoppingToken)
+    {
+        var filters = Builders<DesignArtifactRun>.Filter;
+        var current = DeploymentScope.Current;
+        var scope = filters.Eq(item => item.DeploymentSlug, current);
+        var failed = filters.Where(item => item.Status == RunStatuses.Error && item.CompletedAt != null
+            && item.DeliverySavedResultRecoveryAttemptedAt == null
+            && (item.LeaseExpiresAt == null || item.LeaseExpiresAt <= now));
+        if (DeploymentScope.CurrentDurable is { } stable && stable != current)
+        {
+            var older = filters.Regex(item => item.DeploymentSlug, "^" + System.Text.RegularExpressions.Regex.Escape(stable + "::revision::"));
+            var retirementCutoff = now - RetiredRevisionAdoptionGrace;
+            scope |= older & (filters.Lt(item => item.LeaseExpiresAt, retirementCutoff)
+                | (failed & filters.Lt(item => item.CompletedAt, (DateTime?)retirementCutoff)));
+        }
+        var interrupted = filters.Where(item => item.Status == RunStatuses.Running
+            && item.LeaseExpiresAt != null && item.LeaseExpiresAt <= now);
+        var recoverable = scope & (interrupted | failed) & filters.Where(item => item.DeliverySessionContainers
+            && item.CancelRequestedAt == null && item.DeliveryArchive == null && item.DeliveryRuntimeSessionId != null
+            && item.CleanupStartedAt == null && item.CleanupLeaseOwnerId == null
+            && item.WorkspaceResultAssetKey != null && item.WorkspaceResultSha256 != null && item.WorkspaceBaseRevision != null
+            && item.ProducedArtifactSiteId == null && item.ProducedArtifactRevisionId == null);
+        var candidates = await db.DesignArtifactRuns.Find(recoverable).Limit(16).ToListAsync(stoppingToken);
+        foreach (var candidate in candidates)
+        {
+            var fence = filters.Where(item => item.Id == candidate.Id && item.Status == candidate.Status
+                && item.DeploymentSlug == candidate.DeploymentSlug && item.LifecycleVersion == candidate.LifecycleVersion
+                && item.LeaseOwnerId == candidate.LeaseOwnerId && item.LeaseExpiresAt == candidate.LeaseExpiresAt
+                && item.WorkspaceResultAssetKey == candidate.WorkspaceResultAssetKey
+                && item.WorkspaceResultSha256 == candidate.WorkspaceResultSha256);
+            var recovery = Builders<DesignArtifactRun>.Update
+                .Set(item => item.DeploymentSlug, current)
+                .Set(item => item.Status, RunStatuses.Queued)
+                .Set(item => item.PhaseCode, DesignArtifactPhaseCodes.Queued)
+                .Set(item => item.Phase, "已保留修订文件，等待确认工作区停止与保存结果")
+                .Set(item => item.LeaseOwnerId, null)
+                .Set(item => item.LeaseExpiresAt, null)
+                .Set(item => item.RuntimeTicketExpiresAt, null)
+                .Set(item => item.CompletedAt, null)
+                .Set(item => item.Error, null)
+                .Set(item => item.RuntimeFailure, null)
+                .Set(item => item.LifecycleFailureCode, null)
+                .Set(item => item.RecoveryEnqueuedAt, now)
+                .Set(item => item.UpdatedAt, now);
+            // 已失败的提交结果只自动重验一次。文件损坏或来源被撤权时，由常规失败路径如实结束。
+            if (candidate.Status == RunStatuses.Error)
+                recovery = recovery.Set(item => item.DeliverySavedResultRecoveryAttemptedAt, now);
+            var write = await db.DesignArtifactRuns.UpdateOneAsync(recoverable & fence, recovery, cancellationToken: stoppingToken);
+            if (write.MatchedCount != 0) await queue.EnqueueAsync(RunKinds.DesignArtifact, candidate.Id, CancellationToken.None);
+        }
+    }
+
+    internal static FilterDefinition<DesignArtifactRun> ParkedDeliveryInThisBranch()
+    {
+        var filters = Builders<DesignArtifactRun>.Filter;
+        var stableScope = DeploymentScope.CurrentDurable;
+        if (stableScope == null) return filters.Where(item => false);
+        return filters.Regex(item => item.DeploymentSlug, "^" + System.Text.RegularExpressions.Regex.Escape(stableScope + "::revision::"))
+            & filters.Where(item => item.DeliverySessionContainers && item.Status == RunStatuses.Queued
+                && item.DeliveryWaitingSince != null && item.DeliveryCheckpoint != null && item.LeaseOwnerId == null);
     }
 
     internal static async Task<PersistedDesignArtifact> PersistArtifactWithLeaseAsync(
@@ -1861,7 +2042,7 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
             .FirstOrDefaultAsync(ct);
         if (candidate?.ContractVersion != DesignArtifactContractVersions.Current)
             return await TryClaimAsync(db, runId, leaseOwner, now, leaseDuration, ct);
-        if (candidate.Status != RunStatuses.Queued) return null;
+        if (candidate.Status != RunStatuses.Queued || candidate.DeliveryWaitingSince != null) return null;
         try
         {
             return await lifecycle.StartAsync(
@@ -2289,13 +2470,15 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
                 CancellationToken.None);
         }
 
-        // 快捷创作的排队意图跨同一预览分支的部署继续存活。仅迁移尚未领走的任务，
+        // 快捷创作和信息传递的排队意图跨同一预览分支的部署继续存活。仅迁移尚未领走的任务，
         // 已领走的仍受原版本租约保护。入队断线则由下一轮当前版本扫描收敛。
         if (DeploymentScope.CurrentDurable is { } durableScope && DeploymentScope.Current is { } currentScope)
         {
             var f = Builders<DesignArtifactRun>.Filter;
             var earlier = DesignArtifactTimingStats.ScopeFilter(durableScope)
-                & f.Where(row => row.DeploymentSlug != currentScope && row.QuickCreation != null
+                & f.Where(row => row.DeploymentSlug != currentScope
+                    && (row.QuickCreation != null || (row.DeliveryTemplateId != null && row.DeliveryWaitingSince == null
+                        && row.TaskPermitId != null && row.TaskPermitId != ""))
                     && row.Status == RunStatuses.Queued && row.LeaseOwnerId == null && row.CancelRequestedAt == null);
             var queued = await db.DesignArtifactRuns.Find(earlier).SortBy(row => row.CreatedAt).Limit(50).ToListAsync(ct);
             foreach (var candidate in queued)
@@ -2312,6 +2495,7 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
         var queueCandidates = await db.DesignArtifactRuns
             .Find(x => x.DeploymentSlug == DeploymentScope.Current && (x.Status == RunStatuses.Queued
                        && x.LeaseOwnerId == null && x.CancelRequestedAt == null
+                       && x.DeliveryWaitingSince == null
                        && x.UpdatedAt <= now - QueueRecoveryDelay
                        && (x.RecoveryEnqueuedAt == null || x.RecoveryEnqueuedAt <= now - RecoveryInterval)))
             .SortBy(x => x.RecoveryEnqueuedAt).ThenBy(x => x.CreatedAt).ThenBy(x => x.Id)
@@ -2323,6 +2507,7 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
                 x => x.DeploymentSlug == DeploymentScope.Current && (x.Id == candidate.Id
                      && x.Status == RunStatuses.Queued
                      && x.LeaseOwnerId == null && x.CancelRequestedAt == null
+                     && x.DeliveryWaitingSince == null
                      && x.RecoveryEnqueuedAt == candidate.RecoveryEnqueuedAt),
                 Builders<DesignArtifactRun>.Update.Set(x => x.RecoveryEnqueuedAt, now),
                 cancellationToken: CancellationToken.None);

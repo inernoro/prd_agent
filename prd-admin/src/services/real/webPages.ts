@@ -214,6 +214,17 @@ export interface DesignArtifactRunSummary {
   operation: 'generate' | 'edit';
   sourceSurface: 'web-hosting' | 'knowledge-base' | 'html-ppt';
   runtime: string;
+  deliveryTemplateId?: string | null;
+  deliveryTemplateVersion?: string | null;
+  deliveryCorrectionRevision?: number;
+  deliveryAppliedRevision?: number;
+  deliveryCorrectionsClosedAt?: string | null;
+  deliveryWaitingSince?: string | null;
+  deliveryCorrections?: { id: string; revision: number; text: string; receivedAt: string }[] | null;
+  deliveryResultHash?: string | null;
+  deliveryMediaFormats?: InformationDeliveryFormat[] | null;
+  deliveryMediaFiles?: InformationDeliveryMedia[] | null;
+  deliveryArchive?: { target: InformationDeliveryTarget; storeId: string; artifactId?: string | null; canShareUploads: boolean } | null;
   title?: string | null;
   instruction?: string | null;
   progress: number;
@@ -1027,6 +1038,10 @@ export async function listSites(params?: {
 
 export async function getSite(id: string): Promise<ApiResponse<HostedSite>> {
   return apiRequest(api.webPages.byId(encodeURIComponent(id)), { method: 'GET' });
+}
+
+export async function getHostedInformationDelivery(id: string): Promise<ApiResponse<{ readerPath: string }>> {
+  return apiRequest(api.webPages.informationDelivery(id), { method: 'GET' });
 }
 
 /** 读取站点入口 HTML 原文（服务端代理，绕开 CORS）。供知识库「从网页托管导入」使用。 */
@@ -1886,6 +1901,109 @@ export async function regenerateSiteAskQuestions(
 /** 服务端探测执行器最多 8 秒；前端留出余量后封顶，卡住时以失败收场，界面才不会一直停在「正在检测」。 */
 const RUNTIME_CAPABILITIES_TIMEOUT_MS = 15_000;
 
+export interface InformationDeliveryTemplate {
+  id: string;
+  version: string;
+  title: string;
+  useWhen: string;
+  exampleTitle: string;
+  sections: { title: string; purpose: string; example: string }[];
+}
+
+export interface InformationDeliveryFile {
+  path: string;
+  mediaType: string;
+  draft: boolean;
+}
+
+export type InformationDeliveryTarget = 'web-hosting' | 'knowledge-base';
+export type InformationDeliveryFormat = 'audio' | 'video';
+
+export interface InformationDeliveryMedia {
+  format: InformationDeliveryFormat;
+  chapters: { title: string; start: number; duration: number; cues?: { start: number; offset: number; length: number }[] }[];
+}
+
+export interface InformationDeliverySource {
+  kind: string;
+  title: string;
+  content: string;
+  contentHash: string;
+}
+
+export interface InformationDeliveryArchive {
+  title: string;
+  confirmedAt: string;
+  resultHash: string;
+  html: string;
+  course: string;
+  sources: InformationDeliverySource[];
+  authorDecisions?: { id: string; revision: number; text: string }[];
+  media?: InformationDeliveryMedia[] | null;
+}
+
+export function listInformationDeliveryTemplates() {
+  return apiRequest<{ templates: InformationDeliveryTemplate[] }>('/api/design-artifacts/information-delivery/templates');
+}
+
+export function findInformationDeliveryRequest(requestId: string) {
+  return apiRequest<{ runId: string } | null>(`/api/design-artifacts/information-delivery/requests/${encodeURIComponent(requestId)}`);
+}
+
+export function readInformationDeliveryFiles(runId: string, path?: string, signal?: AbortSignal, checkpoint = false) {
+  const params = new URLSearchParams();
+  if (path) params.set('path', path);
+  if (checkpoint) params.set('checkpoint', 'true');
+  const query = params.size ? `?${params}` : '';
+  return apiRequest<{ files: InformationDeliveryFile[]; content: string | null }>(
+    `/api/design-artifacts/information-delivery/runs/${encodeURIComponent(runId)}/files${query}`,
+    { signal, timeoutMs: 8000 },
+  );
+}
+
+export function readInformationDeliverySources(runId: string) {
+  return apiRequest<{ sources: InformationDeliverySource[] }>(
+    `/api/design-artifacts/information-delivery/runs/${encodeURIComponent(runId)}/sources`,
+  );
+}
+
+const informationDeliveryArchiveEndpoint = (storeId: string, runId: string) =>
+  `/api/document-store/stores/${encodeURIComponent(storeId)}/information-delivery/${encodeURIComponent(runId)}/archive`;
+
+export function archiveInformationDelivery(
+  storeId: string, runId: string,
+  input: { target: InformationDeliveryTarget; resultHash: string; authorConfirmed: boolean; canShareUploads: boolean },
+) {
+  return apiRequest<{ artifactId: string; readerPath: string; target: InformationDeliveryTarget }>(
+    informationDeliveryArchiveEndpoint(storeId, runId), { method: 'POST', body: input },
+  );
+}
+
+export function readInformationDeliveryArchive(storeId: string, runId: string) {
+  return apiRequest<InformationDeliveryArchive>(informationDeliveryArchiveEndpoint(storeId, runId));
+}
+
+const informationDeliveryMediaEndpoint = (storeId: string, runId: string) =>
+  `/api/document-store/stores/${encodeURIComponent(storeId)}/information-delivery/${encodeURIComponent(runId)}/media`;
+
+export function assembleInformationDeliveryMedia(storeId: string, runId: string, speechRunIds: string[]) {
+  return apiRequest<{ media: InformationDeliveryMedia[] }>(informationDeliveryMediaEndpoint(storeId, runId), {
+    method: 'POST', body: { speechRunIds }, timeoutMs: 300_000,
+  });
+}
+
+export function downloadInformationDeliveryMedia(storeId: string, runId: string, format: InformationDeliveryFormat) {
+  return apiDownload(`${informationDeliveryMediaEndpoint(storeId, runId)}/${format}`,
+    format === 'video' ? '教程.mp4' : '讲解.mp3');
+}
+
+export function addInformationDeliveryCorrection(runId: string, input: { id: string; revision: number; text: string }) {
+  return apiRequest<DesignArtifactRunSummary>(
+    `/api/design-artifacts/information-delivery/runs/${encodeURIComponent(runId)}/corrections`,
+    { method: 'POST', headers: { 'Idempotency-Key': input.id }, body: input },
+  );
+}
+
 export async function getDesignRuntimeCapabilities(): Promise<ApiResponse<{
   defaultRuntime: string;
   runtimes: DesignRuntimeCapability[];
@@ -2011,6 +2129,11 @@ export async function createDesignArtifactRun(input: {
   attachmentIds?: string[];
   /** 从涌现的一条方向带来的内容；有它就不用再给资料 */
   emergenceWorkId?: string;
+  deliveryTemplateId?: string;
+  deliveryTemplateVersion?: string;
+  deliveryRequestId?: string;
+  deliveryOriginStoreId?: string;
+  deliveryMediaFormats?: InformationDeliveryFormat[];
 }): Promise<ApiResponse<DesignArtifactRunSummary>> {
   const resolved = await resolveDesignKnowledgeReferences(input.knowledgeReferences);
   if (!resolved.success) return resolved;
@@ -2038,6 +2161,47 @@ export async function getDesignArtifactRun(
   return apiRequest(api.designArtifacts.byId(runId));
 }
 
+export type OpenDesignRun = Pick<DesignArtifactRunSummary,
+  'runId' | 'title' | 'status' | 'phase' | 'phaseCode' | 'createdAt' | 'completedAt' | 'lastProgressAt' |
+  'firstPreviewAt' | 'resolvedModel' | 'resolvedPlatform' | 'producedArtifactSiteId'> & {
+  operation: string;
+  sourceSurface: string;
+  deliveryStoreId?: string | null;
+  deliveryOriginStoreId?: string | null;
+  failureCode?: string | null;
+  hasDeliveryWorkspace?: boolean;
+  workspaceId?: string | null;
+  deploymentScope?: string | null;
+  deliveryRuntimeSessionId?: string | null;
+  deliveryRuntimeExecutions?: {
+    cdsSessionId: string;
+    imageDigest: string;
+    deploymentScope?: string | null;
+  }[] | null;
+  deliveryWaitingSince?: string | null;
+  deliveryCheckpointHash?: string | null;
+  error?: string | null;
+};
+
+export interface OpenDesignRunEvent {
+  sequence: number;
+  type: string;
+  phase?: string | null;
+  phaseCode?: string | null;
+  occurredAt: string;
+}
+
+export function listOpenDesignRuns(runId: string | null, signal: AbortSignal) {
+  const query = runId ? `?${new URLSearchParams({ runId })}` : '';
+  return apiRequest<{ items: OpenDesignRun[]; selected?: OpenDesignRun | null }>(`${api.designArtifacts.runs()}${query}`, { signal, timeoutMs: 8000 });
+}
+
+export function readOpenDesignRunEvents(runId: string, afterSeq: number, signal: AbortSignal) {
+  return apiRequest<{ items: OpenDesignRunEvent[]; nextSeq: number; lastAvailableSeq: number }>(
+    `${api.designArtifacts.byId(encodeURIComponent(runId))}/contract/events?afterSeq=${afterSeq}`, { signal, timeoutMs: 8000 },
+  );
+}
+
 export async function getActiveDesignArtifactRun(input: {
   operation: 'generate' | 'edit';
   targetSiteId?: string;
@@ -2055,6 +2219,7 @@ export async function restartDesignArtifactRun(
 ): Promise<ApiResponse<DesignArtifactRunSummary>> {
   return apiRequest(api.designArtifacts.restart(runId), {
     method: 'POST',
+    headers: { 'Idempotency-Key': idempotencyKey },
     body: { idempotencyKey },
   });
 }

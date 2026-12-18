@@ -401,6 +401,9 @@ public sealed class WebPageDesignArtifactLifecycleAdapter : IWebPageDesignArtifa
             try
             {
                 var current = candidate;
+                if (current.DeliveryTemplateId != null && (current.DeliveryCorrectionsClosedAt == null
+                    || current.DeliveryAppliedRevision != current.DeliveryCorrectionRevision))
+                    continue;
                 if (current.Status == RunStatuses.Running
                     && !string.IsNullOrWhiteSpace(current.WorkspaceResultAssetKey))
                 {
@@ -408,6 +411,16 @@ public sealed class WebPageDesignArtifactLifecycleAdapter : IWebPageDesignArtifa
                     var recoveryLease = RecoveryLease(current);
                     await CommitManifestAsync(current.Id, files, recoveryLease, CancellationToken.None);
                     current = await RequireManagedAsync(current.Id);
+                }
+
+                if (current.DeliveryTemplateId != null)
+                {
+                    if (current.Status == RunStatuses.Committing)
+                    {
+                        await CompleteAsync(current.Id, RecoveryLease(current), CancellationToken.None);
+                        recovered++;
+                    }
+                    continue;
                 }
 
                 var revision = await FindProducedRevisionAsync(current);

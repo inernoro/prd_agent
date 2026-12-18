@@ -91,6 +91,16 @@ public sealed class AdminPermissionMiddleware
                 && string.Equals(parts[1], "renew", StringComparison.OrdinalIgnoreCase)));
     }
 
+    internal static bool HasVerifiedPermission(HttpContext context, string permission, IReadOnlyCollection<string>? effectivePermissions = null)
+    {
+        var user = context.User;
+        if (user.Identity?.IsAuthenticated != true) return false;
+        if (user.HasClaim("authType", "agent-apikey")) return HasScopeGrant(context, permission);
+        var permissions = effectivePermissions ?? user.FindAll("permissions").Select(claim => claim.Value).ToArray();
+        return IsRoot(context) || permissions.Contains(AdminPermissionCatalog.Super)
+            || (permissions.Contains(AdminPermissionCatalog.Access) && permissions.Contains(permission));
+    }
+
     internal static bool HasDefectShareScopeGrant(
         IEnumerable<string> scopes,
         string requiredPermission,
@@ -383,6 +393,7 @@ public sealed class AdminPermissionMiddleware
                    && (string.Equals(operationPath, "workspace/result", StringComparison.OrdinalIgnoreCase)
                        || string.Equals(operationPath, "workspace/preview", StringComparison.OrdinalIgnoreCase)
                        || string.Equals(operationPath, "workspace/film-notes", StringComparison.OrdinalIgnoreCase)
+                       || string.Equals(operationPath, "workspace/corrections", StringComparison.OrdinalIgnoreCase)
                        || string.Equals(operationPath, "llm/v1/chat/completions", StringComparison.OrdinalIgnoreCase)
                        || string.Equals(operationPath, "llm/v1/responses", StringComparison.OrdinalIgnoreCase)));
     }

@@ -42,6 +42,12 @@ export function writingCitationLocation(source: WritingSource | undefined, quote
   return writingSourceBlocks(source).find(block => block.text.includes(quote))?.location ?? '';
 }
 
+// A seek can report a truncated millisecond. Keep the requested chapter and caption at that boundary.
+export function writingMediaTimeReached(time: number, boundary: number) {
+  return Number.isFinite(time) && Number.isFinite(boundary)
+    && time >= boundary - 0.001;
+}
+
 export function writingSourceHasSnapshot(source: WritingSource) {
   return source.status === 'read' && !!source.content.trim();
 }

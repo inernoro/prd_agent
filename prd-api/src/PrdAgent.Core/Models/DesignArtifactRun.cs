@@ -141,6 +141,78 @@ public class DesignArtifactRun : PrdAgent.Core.Interfaces.ITaskAuthorizedRun
 
     public string SourceSurface { get; set; } = DesignArtifactSourceSurfaces.WebHosting;
 
+    /// <summary>Platform template runs stage a verified result before a separate delivery action.</summary>
+    [MongoDB.Bson.Serialization.Attributes.BsonIgnoreIfNull]
+    public string? DeliveryTemplateId { get; set; }
+
+    [MongoDB.Bson.Serialization.Attributes.BsonIgnoreIfNull]
+    public string? DeliveryTemplateVersion { get; set; }
+
+    /// <summary>进入作者界面时的库，仅用于导航。归档权限继续由目标库校验。</summary>
+    [MongoDB.Bson.Serialization.Attributes.BsonIgnoreIfNull]
+    public string? DeliveryOriginStoreId { get; set; }
+
+    [MongoDB.Bson.Serialization.Attributes.BsonIgnoreIfNull]
+    public string? DeliveryRequestFingerprint { get; set; }
+
+    [MongoDB.Bson.Serialization.Attributes.BsonIgnoreIfNull]
+    public List<InformationDeliveryCorrection>? DeliveryCorrections { get; set; }
+
+    [MongoDB.Bson.Serialization.Attributes.BsonIgnoreIfDefault]
+    public int DeliveryCorrectionRevision { get; set; }
+
+    [MongoDB.Bson.Serialization.Attributes.BsonIgnoreIfDefault]
+    public int DeliveryAppliedRevision { get; set; }
+
+    [MongoDB.Bson.Serialization.Attributes.BsonIgnoreIfNull]
+    public DateTime? DeliveryCorrectionsClosedAt { get; set; }
+
+    [MongoDB.Bson.Serialization.Attributes.BsonIgnoreIfNull]
+    public List<InformationDeliveryPreviewFile>? DeliveryPreviewFiles { get; set; }
+
+    [MongoDB.Bson.Serialization.Attributes.BsonIgnoreIfDefault]
+    public bool DeliverySessionContainers { get; set; }
+
+    [MongoDB.Bson.Serialization.Attributes.BsonIgnoreIfDefault]
+    public int DeliveryTurnRevision { get; set; }
+
+    [MongoDB.Bson.Serialization.Attributes.BsonIgnoreIfNull]
+    public string? DeliveryNextPermitId { get; set; }
+
+    [MongoDB.Bson.Serialization.Attributes.BsonIgnoreIfNull]
+    public DateTime? DeliveryWaitingSince { get; set; }
+
+    [MongoDB.Bson.Serialization.Attributes.BsonIgnoreIfNull]
+    public string? DeliveryRuntimeSessionId { get; set; }
+
+    [MongoDB.Bson.Serialization.Attributes.BsonIgnoreIfNull]
+    public List<InformationDeliveryRuntimeExecution>? DeliveryRuntimeExecutions { get; set; }
+
+    [MongoDB.Bson.Serialization.Attributes.BsonIgnoreIfNull]
+    public DateTime? DeliverySavedResultRecoveryAttemptedAt { get; set; }
+
+    [MongoDB.Bson.Serialization.Attributes.BsonIgnoreIfNull]
+    public InformationDeliveryCheckpoint? DeliveryCheckpoint { get; set; }
+
+    [MongoDB.Bson.Serialization.Attributes.BsonIgnoreIfNull]
+    public InformationDeliveryArchive? DeliveryArchive { get; set; }
+
+    /// <summary>作者确认时经服务器验证的原条目、库和正文版本。借用其他条目权限的引用不保存此证明。</summary>
+    [MongoDB.Bson.Serialization.Attributes.BsonIgnoreIfNull]
+    public List<DesignKnowledgeArchiveAuthority>? DeliveryArchiveSourceAuthority { get; set; }
+
+    [MongoDB.Bson.Serialization.Attributes.BsonIgnoreIfNull]
+    public List<string>? DeliveryMediaFormats { get; set; }
+
+    [MongoDB.Bson.Serialization.Attributes.BsonIgnoreIfNull]
+    public List<InformationDeliveryMediaFile>? DeliveryMediaFiles { get; set; }
+
+    [MongoDB.Bson.Serialization.Attributes.BsonIgnoreIfNull]
+    public DateTime? DeliveryMediaLeaseUntil { get; set; }
+
+    [MongoDB.Bson.Serialization.Attributes.BsonIgnoreIfNull]
+    public string? DeliveryMediaLeaseId { get; set; }
+
     /// <summary>仅工作流服务器创建的原调用身份；不从用户变量或远端请求推断。</summary>
     [MongoDB.Bson.Serialization.Attributes.BsonIgnoreIfNull]
     public WorkflowDesignSource? WorkflowSource { get; set; }
@@ -607,6 +679,8 @@ public static class DesignArtifactPhaseCodes
     public const string CollectingArtifact = "collecting-artifact";
     public const string CommittingArtifact = "committing-artifact";
     public const string SavingResult = "saving-result";
+    public const string WaitingForAuthor = "open-design-delivery-waiting";
+    public const string ApplyingAuthorCorrection = "open-design-delivery-corrections";
     public const string Completed = "completed";
     public const string Interrupted = "interrupted";
     public const string Failed = "failed";
@@ -641,4 +715,43 @@ public sealed class WorkflowDesignSource
     public string NodeId { get; set; } = string.Empty;
     public string NodeType { get; set; } = string.Empty;
     public string InputFingerprint { get; set; } = string.Empty;
+}
+
+public sealed record InformationDeliveryCorrection(
+    string Id, int Revision, string Text, DateTime ReceivedAt);
+
+public sealed record InformationDeliveryRuntimeExecution(
+    string CdsSessionId, string ImageDigest, string? DeploymentScope);
+
+public sealed record InformationDeliveryCheckpoint(
+    string AssetKey, string PackageSha256, string BaseRevision, string InputSha256,
+    int AppliedRevision, string? DeploymentSlug, DateTime SavedAt);
+
+public sealed record InformationDeliveryPreviewFile(string Path, string Content);
+
+public sealed class InformationDeliveryArchive
+{
+    public string Target { get; set; } = string.Empty;
+    public string StoreId { get; set; } = string.Empty;
+    public string ResultHash { get; set; } = string.Empty;
+    public bool CanShareUploads { get; set; }
+    public string? ArtifactId { get; set; }
+    public DateTime ConfirmedAt { get; set; }
+}
+
+public sealed record DesignKnowledgeArchiveAuthority(string EntryId, string StoreId, string ContentHash);
+
+public sealed record InformationDeliveryCue(double Start, int Offset, int Length);
+public sealed record InformationDeliveryChapterTime(string Title, double Start, double Duration)
+{
+    public List<InformationDeliveryCue> Cues { get; set; } = new();
+}
+
+public sealed class InformationDeliveryMediaFile
+{
+    public string Format { get; set; } = string.Empty;
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string ObjectKey { get; set; } = string.Empty;
+    public string Sha256 { get; set; } = string.Empty;
+    public List<InformationDeliveryChapterTime> Chapters { get; set; } = new();
 }
