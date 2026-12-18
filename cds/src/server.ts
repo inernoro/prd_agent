@@ -6383,9 +6383,9 @@ export function createServer(deps: ServerDeps): express.Express {
         }
       }
       const runs = deps.stateService.getDeploymentRuns({ projectId, branchId, status: 'running' });
-      for (const run of runs.slice().sort((a, b) => (a.finishedAt ?? '').localeCompare(b.finishedAt ?? ''))) {
-        deps.stateService.recordEnvironmentAuditEffect(run);
-      }
+      deps.stateService.recordEnvironmentAuditEffects(
+        runs.slice().sort((a, b) => (a.finishedAt ?? '').localeCompare(b.finishedAt ?? '')),
+      );
       const policyKeys = branchId ? (await previewPolicyDecision(projectId))?.appliesTo
         ?.filter(item => item.kind === 'config').map(item => item.ref) : undefined;
       const facts = environmentAuditFacts(deps.stateService, projectId, branchId, includeArchive, policyKeys ? new Set(policyKeys) : undefined);

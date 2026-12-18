@@ -2819,9 +2819,14 @@ export function createBranchRouter(deps: RouterDeps): Router {
           throw new Error('CDS 重启最终保存期间出现新的在途分支操作，已取消重启并保留原操作资格。请等待该操作结束后重试。');
         }
         await permit.release();
-        parkDashboard(cdsDir);
-        // 原一秒退出期限从本次launch开始计算；不串联新的等待预算。
-        setTimeout(() => process.exit(plannedMasterExitCode(input.source)), Math.max(0, deadline - Date.now()));
+        const finishHandoff = parkDashboard(cdsDir);
+        // Keep the original checkpoint budget. Only an inherited listener may drain
+        // accepted responses beyond it. Never await here: the update SSE must end first.
+        setTimeout(() => {
+          const exit = () => process.exit(plannedMasterExitCode(input.source));
+          if (finishHandoff) finishHandoff(exit);
+          else exit();
+        }, Math.max(0, deadline - Date.now()));
         setTimeout(() => {
           if (releaseSelfMaintenance(input.maintenanceOwner)) {
             endSelfUpdateDrain();
