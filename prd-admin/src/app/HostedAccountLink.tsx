@@ -6,12 +6,14 @@ import {
 import { useAuthStore } from '@/stores/authStore';
 
 type LinkState = 'ready' | 'reauth' | 'linked' | 'busy' | 'confirm' | 'hidden' | 'ineligible';
+type CompleteSave = (result: { saved: boolean | null }) => void;
 
 const outcomes: Record<string, string> = {
   cancelled: '已取消账号绑定',
   denied: '无法验证账号，请重新绑定',
   expired: '绑定已过期，请重新开始',
   unavailable: '暂时无法绑定，请稍后重试',
+  unknown: '暂时无法确认保存结果，请在「快捷登录」中核对',
 };
 
 function publishLink(state: LinkState, account = '', notice = '', cdsAccount = '', linked = false) {
@@ -99,24 +101,47 @@ export function HostedAccountLink() {
       navigate({ pathname: location.pathname, search: query.toString(), hash: location.hash }, { replace: true });
     }
 
-    async function decide(confirm: boolean) {
+    async function decide(confirm: boolean, complete?: CompleteSave) {
       if (busy || result !== 'complete' || current.state !== 'confirm') return;
       busy = true;
+      let saved: boolean | null = null;
+      let message = confirm ? outcomes.unknown : outcomes.unavailable;
       try {
         if (confirm) {
           const response = await completeCdsBinding();
-          finish(response.success ? 'CDS 账号已绑定' : outcomes.expired);
+          if (response.success && typeof response.data?.linked === 'boolean') {
+            saved = response.data.linked;
+            message = saved ? 'CDS 账号已绑定' : outcomes.denied;
+          } else if (!response.success) {
+            const code = response.error?.code;
+            if (code === 'CDS_BINDING_DENIED' || code === 'CDS_BINDING_EXPIRED') {
+              saved = false;
+              message = code === 'CDS_BINDING_EXPIRED' ? outcomes.expired : outcomes.denied;
+            }
+          }
         } else {
           const response = await cancelHostedAccountLink();
-          finish(response.success ? outcomes.cancelled : outcomes.unavailable);
+          if (response.success) message = outcomes.cancelled;
         }
-      } catch { finish(outcomes.unavailable); }
+      } catch {
+        // A lost response does not establish whether the server committed the write.
+      }
+      if (!active) return;
+      try {
+        complete?.({ saved });
+      } finally {
+        finish(message);
+      }
     }
 
-    function confirmLink() { void decide(true); }
+    function confirmLink(event: Event) {
+      const complete = (event as CustomEvent<{ complete?: CompleteSave }>).detail?.complete;
+      void decide(true, typeof complete === 'function' ? complete : undefined);
+    }
     function cancelLink() { void decide(false); }
     function onProbe() {
-      if (!busy && !result) void refresh();
+      if (busy) return;
+      if (!result) void refresh();
       else if (current.state === 'confirm') show();
     }
 

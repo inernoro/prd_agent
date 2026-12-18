@@ -21,6 +21,7 @@ const { chromium } = loadPlaywright();
 
 declare global {
   interface Window {
+    completeBinding?: (result: { saved: boolean }) => void;
     widgetFixture: { calls: string[]; unknown: string[]; status: string; accountEnabled?: boolean; cdsSessionReady?: boolean; switchAccount?: boolean; copied?: string; runningSha: string; delivery: Record<string, unknown>; updateDelivery: (patch: Record<string, unknown>) => void; emit: (status: string) => void; showOwnedPanel?: (kind: 'handshake' | 'navigate') => void; detachedReads?: number };
   }
 }
@@ -371,7 +372,8 @@ try {
           detail: { state: 'confirm', account: 'local-editor', cdsAccount: 'cds-reviewer' },
         }));
       });
-      document.addEventListener('cds:account-link-confirm', () => {
+      document.addEventListener('cds:account-link-confirm', event => {
+        window.completeBinding = (event as CustomEvent).detail.complete;
         document.body.dataset.bindingConfirmed = 'yes';
       });
       document.dispatchEvent(new CustomEvent('cds:account-link-state', {
@@ -466,12 +468,10 @@ try {
     assert.equal(await feedback.isVisible(), false);
     await page.keyboard.press('Escape');
     assert.equal(await consent.isVisible(), true);
-    await page.evaluate(() => document.dispatchEvent(new CustomEvent('cds:account-link-state', {
-      detail: { state: 'hidden', notice: 'CDS 账号已绑定' },
-    })));
+    await page.evaluate(() => window.completeBinding!({ saved: true }));
     await consent.waitFor({ state: 'hidden' });
     await page.evaluate(() => document.dispatchEvent(new CustomEvent('cds:account-link-state', {
-      detail: { state: 'linked', account: 'local-editor', notice: 'CDS 账号已绑定' },
+      detail: { state: 'linked', account: 'local-editor', notice: '已保存快捷登录' },
     })));
     await feedback.getByText('已保存，下次可一键登录').waitFor({ timeout: 2000 });
     await page.waitForTimeout(3000);
@@ -481,7 +481,7 @@ try {
     await quiet();
     await openAccount();
     assert.equal(await account.locator('summary').innerText(), '快捷登录');
-    assert.equal(await account.locator('p').innerText(), 'local-editor · CDS 账号已绑定');
+    assert.equal(await account.locator('p').innerText(), 'local-editor · 已保存快捷登录');
     assert.doesNotMatch(await widget.locator('.cds-msg').innerText(), /绑定/);
     await account.getByRole('button', { name: '切换 CDS 账号' }).waitFor();
     await account.getByRole('button', { name: '重新绑定', exact: true }).waitFor();
@@ -489,9 +489,12 @@ try {
     await page.screenshot({ path: path.join(output, 'project-account-link.png'), animations: 'disabled' });
     await widget.getByRole('button', { name: '重新绑定', exact: true }).click();
     await consent.getByRole('button', { name: '确认绑定' }).click();
-    await page.evaluate(() => document.dispatchEvent(new CustomEvent('cds:account-link-state', {
-      detail: { state: 'linked', linked: true, account: 'local-editor', notice: '暂时无法绑定，请稍后重试' },
-    })));
+    await page.evaluate(() => {
+      window.completeBinding!({ saved: false });
+      document.dispatchEvent(new CustomEvent('cds:account-link-state', {
+        detail: { state: 'linked', linked: true, account: 'local-editor', notice: 'CDS 账号已绑定' },
+      }));
+    });
     await widget.locator('.cds-feedback[data-result="failed"]').waitFor({ timeout: 2000 });
     assert.doesNotMatch(await feedback.innerText(), /已保存/);
     await openAccount();

@@ -939,6 +939,7 @@ ${v13PanelSource}
     siteSignInPending=false;
     if(authEntry()!==entry)return checkSiteSignIn();
     if(siteSignInRefresh)return checkSiteSignIn(true);
+    if(entry==='bind')previewSetup?.acceptStatus(status);
     var enabled=Boolean(session&&session.ready===true&&(verify?binding==='linked':!rejectedLoginReturn));
     if(verify)document.dispatchEvent(new CustomEvent('cds:binding-status',{detail:binding}));
     // A recovery action never enables login or account binding.
@@ -955,8 +956,37 @@ ${v13PanelSource}
   function closeAccountConsent(){
     if(accountConsent){accountConsent.remove();accountConsent=null;}
   }
-  var saveAccount='';
+  // The closure is a per-click receipt, never an identity or a login grant.
+  var pendingSave=null;
   var feedback=null,feedbackTimer;
+  function endSave(outcome){
+    clearTimeout(pendingSave.timer);
+    pendingSave=null;
+    if(outcome)feedback={outcome:outcome,shown:false};
+  }
+  function beginSave(){
+    var attempt={account:projectAccount.account,cdsAccount:projectAccount.cdsAccount};
+    pendingSave=attempt;
+    function complete(result){
+      if(pendingSave!==attempt)return;
+      var saved=result?.saved;
+      endSave(saved===true?'saved':saved===false?'failed':'unknown');
+      if(projectAccount.state==='confirm'){
+        closeAccountConsent();
+        projectAccount={state:'hidden',account:'',notice:'',cdsAccount:'',linked:false};
+        checkSiteSignIn();
+      }
+      render();
+      // Refresh current state separately, including any old link after a failed rebind.
+      queueMicrotask(function(){if(root.isConnected&&projectAccount.state==='hidden')probeProjectAccount();});
+    }
+    attempt.timer=setTimeout(function(){
+      if(pendingSave!==attempt)return;
+      if(projectAccount.state==='confirm')complete(null);
+      else endSave(); // A legacy adapter already refreshed its state without a receipt.
+    },15000);
+    return {complete:complete};
+  }
   function pulseEntry(saved){
     var entry=v13Root&&v13Root.querySelector('.cds-entry');
     if(!entry||!entry.animate||matchMedia('(prefers-reduced-motion: reduce)').matches)return;
@@ -970,17 +1000,22 @@ ${v13PanelSource}
     if(!v13Root||!feedback||feedback.shown)return;
     feedback.shown=true;
     var box=v13Root.querySelector('.cds-feedback');
-    box.dataset.result=feedback.saved?'saved':'failed';
-    if(feedback.saved)box.innerHTML='<svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m4 10 4 4 8-9"/></svg>';
+    var saved=feedback.outcome==='saved';
+    box.dataset.result=feedback.outcome;
+    if(saved)box.innerHTML='<svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m4 10 4 4 8-9"/></svg>';
     else box.replaceChildren();
-    box.append(document.createTextNode(feedback.saved?'已保存，下次可一键登录':'未确认保存，请从「快捷登录」重试'));
-    if(feedback.saved)pulseEntry(true);
+    box.append(document.createTextNode(saved?'已保存，下次可一键登录':
+      feedback.outcome==='failed'?'绑定未保存，请从「快捷登录」重试':'暂时无法确认保存结果，请在「快捷登录」中核对'));
+    if(saved)pulseEntry(true);
     clearTimeout(feedbackTimer);
-    feedbackTimer=setTimeout(function(){box.replaceChildren();feedback=null;},feedback.saved?3400:5000);
+    feedbackTimer=setTimeout(function(){box.replaceChildren();feedback=null;},saved?3400:5000);
   }
   function updateAccountConsent(){
     closeAccountConsent();
     if(projectAccount.state!=='confirm'||!projectAccount.account||!projectAccount.cdsAccount)return;
+    clearTimeout(feedbackTimer);
+    feedback=null;
+    v13Root?.querySelector('.cds-feedback')?.replaceChildren();
     var dialog=document.createElement('dialog');
     dialog.id='cds-account-confirmation';
     dialog.setAttribute('aria-labelledby','cds-account-confirmation-title');
@@ -995,10 +1030,9 @@ ${v13PanelSource}
     cdsText.textContent='CDS 账号 '+projectAccount.cdsAccount;
     var actions=document.createElement('footer');
     function decide(confirm){
-      if(actions.firstElementChild.disabled)return;
+      if(actions.firstElementChild.disabled||dialog!==accountConsent)return;
       actions.querySelectorAll('button').forEach(function(button){button.disabled=true;});
       if(confirm){
-        saveAccount=projectAccount.account;
         var submit=actions.lastElementChild;
         submit.textContent='正在保存…';
         submit.setAttribute('aria-busy','true');
@@ -1006,7 +1040,9 @@ ${v13PanelSource}
           submit.animate([{opacity:1},{opacity:.55},{opacity:1}],{duration:1000,iterations:Infinity});
         }
       }
-      document.dispatchEvent(new Event(confirm?'cds:account-link-confirm':'cds:account-link-cancel'));
+      document.dispatchEvent(confirm
+        ?new CustomEvent('cds:account-link-confirm',{detail:beginSave()})
+        :new Event('cds:account-link-cancel'));
     }
     [['取消',false],['确认绑定',true]].forEach(function(action){
       var button=document.createElement('button');
@@ -1027,16 +1063,15 @@ ${v13PanelSource}
     var notice=typeof next.notice==='string'?next.notice.slice(0,160):'';
     var cdsAccount=typeof next.cdsAccount==='string'?next.cdsAccount.slice(0,120):'';
     var linked=next.state==='linked'||next.linked===true;
+    if(pendingSave){
+      var same=account===pendingSave.account&&(!cdsAccount||cdsAccount===pendingSave.cdsAccount);
+      if(next.state==='busy'&&(!account||same))return;
+      if(next.state==='confirm'&&projectAccount.state==='confirm'&&same&&cdsAccount)return;
+      // Snapshots describe the account, never whether this click saved anything.
+      if(!same||(next.state!=='ready'&&next.state!=='linked'))endSave();
+    }
     if(projectAccount.linked===linked&&projectAccount.state===next.state&&projectAccount.account===account&&projectAccount.notice===notice&&projectAccount.cdsAccount===cdsAccount)return;
     accountTip='';
-    // Only acknowledge the explicit confirmation. A passive linked status (including
-    // the old link after a failed rebind) is not a successful save receipt.
-    if(saveAccount&&next.state!=='busy'){
-      if((next.state==='hidden'||account===saveAccount)&&next.state!=='confirm'&&notice){
-        feedback={saved:notice==='CDS 账号已绑定',shown:false};
-      }
-      saveAccount='';
-    }
     projectAccount={state:next.state,account:account,notice:notice,cdsAccount:cdsAccount,linked:linked};
     updateAccountConsent();
     checkSiteSignIn();
@@ -2413,6 +2448,8 @@ ${previewSetupScript}
       if(deliveryNoticeTimer)clearTimeout(deliveryNoticeTimer);
       document.removeEventListener('cds:account-link-client-ready',probeProjectAccount);
       document.removeEventListener('cds:account-link-state',projectAccountChanged);
+      if(pendingSave)endSave();
+      clearTimeout(feedbackTimer);
       closeAccountConsent();
       window.removeEventListener('focus',recheckSiteSignIn);
       window.removeEventListener('pageshow',recheckSiteSignIn);

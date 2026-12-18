@@ -114,6 +114,7 @@ function client(fetch: typeof globalThis.fetch, path?: string, pageUrl = loginEn
     document: { querySelector: () => ({ href: entry, hasAttribute: () => path !== undefined, getAttribute: () => path }),
       dispatchEvent: vi.fn() },
     siteLoginEntry: '', siteSignInCheck: 0, siteSignInPending: false, siteSignInRefresh: false, siteSignInEnabled: false,
+    previewSetup: { acceptStatus: vi.fn() },
     URL, siteAccountAction: '', siteAccountLogin: '', accountTip: '',
     fetch, setTimeout, AbortSignal, render: vi.fn(),
     checkSiteSignIn: (_force?: boolean) => Promise.resolve(),
@@ -269,6 +270,7 @@ it('offers a switch without binding, then rechecks in the same document', async 
   const { state, setEntry } = client(fetch);
   setEntry('bind');
   await state.checkSiteSignIn();
+  expect(state.previewSetup.acceptStatus).toHaveBeenCalledWith({ enabled: true, sessionCheckUrl: authoritySessionUrl });
   expect(state.siteSignInEnabled).toBe(false);
   expect(state.siteAccountAction).toBe('switch');
   await state.checkSiteSignIn(true);
