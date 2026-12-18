@@ -103,6 +103,7 @@
 - [CDS 数据库隔离三档（共享库 / 分支独立库 / 隔离库）· 设计](./design.cds.database-isolation.md) `design.cds.database-isolation`
 - [CDS 工程债务 · 设计](./design.cds.debt.md) `design.cds.debt`
 - [CDS FU-02 MapAuthStore（Mongo 后端） · 设计](./design.cds.fu-02-auth-store-mongo.md) `design.cds.fu-02-auth-store-mongo`
+- [从想法到上线：三期三门流程 · 设计](./design.cds.idea-flow.md) `design.cds.idea-flow`
 - [CDS 生命周期原子性 · 架构设计（对账收敛取代命令式级联） · 设计](./design.cds.lifecycle-atomicity.md) `design.cds.lifecycle-atomicity`
 - [CDS 托管交付契约 · 设计](./design.cds.managed-delivery.md) `design.cds.managed-delivery`
 - [CDS 监控中心与独立监控服务 · 设计](./design.cds.monitor.runtime.md) `design.cds.monitor.runtime`

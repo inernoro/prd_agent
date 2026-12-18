@@ -258,6 +258,9 @@ jobs:
               - '.claude/skills/weekly-update-summary/reference/data-collection.md'
               - '.agents/skills/prototype-export/scripts/audit_prototype_package.py'
               - '.agents/skills/prototype-export/tests/test_audit_prototype_package.py'
+              # 想法门禁：判据、安装脚本和模板都要登记——只改模板（比如表头）的 PR
+              # 会让判据认不出新格式，测试正是用模板搭仓库来抓这种漂移的。
+              - '.claude/skills/idea-to-ready/**'
               # cdscli 的冒烟覆盖守卫盯的是这个脚本本身：不把它登记进来，
               # 只改 cdscli 的 PR 就完全跳过这道闸，而假绿恰恰是在那里回潮的
               # （形状 7：守卫自己没接上线）。
@@ -519,6 +522,9 @@ jobs:
 
       - name: Prototype export audit tests
         run: python3 .agents/skills/prototype-export/tests/test_audit_prototype_package.py
+
+      - name: Idea gate check tests
+        run: python3 .claude/skills/idea-to-ready/tests/test_idea_check.py
 
       # 依赖 Playwright 的录制指针和诊断报告测试在主干浏览器任务验证。
       - name: Script guards (node --test)
