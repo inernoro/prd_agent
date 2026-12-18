@@ -33,6 +33,7 @@ import {
   isHttpsReportUrl,
   parseEnvFile,
   parseRunnerArgs,
+  assertMainPreview,
   removeStaleLockIfSafe,
   runnerHelpText,
   resolveRuntimeExpectation,
@@ -894,6 +895,38 @@ test('正式环境允许地址由独立凭据绑定注入', () => {
     service === binding.keychainService ? 'https://production.example.test' : ''
   ));
   assert.equal(values.STABLE_SMOKE_PROD_ALLOWED_BASE_URL, 'https://production.example.test');
+});
+
+test('独立核对主干只允许生成计划或预检，不能改变执行分支、操作休眠项目或解除互斥锁', () => {
+  const args = ['--cds-main-id', 'from-cds', '--cds-only'];
+  for (const option of ['--dry-run', '--preflight']) {
+    assert.equal(parseRunnerArgs([...args, option]).read('--cds-main-id'), 'from-cds');
+  }
+  assert.throws(() => parseRunnerArgs(args));
+  assert.throws(() => parseRunnerArgs([...args, '--dry-run', '--force-unlock']));
+  assert.throws(() => parseRunnerArgs(['--cds-main-id', 'from-cds', '--preflight']));
+  const branch = { id: 'from-cds', projectId: 'prd-agent', branch: 'main', status: 'running' };
+  assertMainPreview(branch, branch.id);
+  for (const diff of [{ id: 'wrong' }, { projectId: 'other' }, { status: 'sleeping' }, { branch: 'other' }, { mirror: true }]) {
+    assert.throws(() => assertMainPreview({ ...branch, ...diff }, branch.id));
+  }
+});
+
+test('CDS 同一版本的固定摘要镜像能通过，错误提交、摘要截断和配置指纹不能冒充运行代码', () => {
+  const sha = 'a'.repeat(40);
+  const digest = '@sha256:' + 'b'.repeat(64);
+  const valid = `registry/app:sha-${sha}${digest}`;
+  const service = { status: 'running', deployedImage: valid };
+  const branch = { status: 'running', commitSha: sha, ciTargetSha: sha, ciImageStatus: 'ready',
+    lastDeployDispatchCommitSha: sha, services: { web: { ...service }, api: service } };
+  assert.equal(deployedRuntimeCommit(branch), sha);
+  assert.equal(evaluateCdsReadiness(branch, sha).ready, true);
+  for (const image of [valid.slice(0, -1), valid + 'x', valid.replace(sha, 'c'.repeat(40)),
+    valid.replace('registry/', 'cds-managed/'), 'registry/app' + digest]) {
+    service.deployedImage = image;
+    assert.equal(deployedRuntimeCommit(branch), '');
+    assert.equal(evaluateCdsReadiness(branch, sha).ready, false);
+  }
 });
 
 test('CDS 地址始终来自 preview-url 并拒绝过期缓存', () => {

@@ -106,10 +106,30 @@ describe('CDS hosted SSO', () => {
     expect(sso.site(first.id)?.id).toBe(first.id);
     expect(sso.site(second.id)?.id).toBe(second.id);
     expect(sso.siteForHost('external.shared.test')).toBeUndefined();
+    const firstHost = routes[0].host;
+    const gateway = { ...routes[0], _id: 'gateway', host: 'gateway.shared.test' };
+    routes.push(gateway);
+    expect(sso.previewSetup(firstHost)).toBeUndefined();
+    expect(sso.previewSetup(gateway.host)).toEqual({ mode: 'portal', url: 'https://' + firstHost });
+    expect(sso.siteForHost(gateway.host)).toBeUndefined();
+    expect(sso.previewSetup('external.shared.test')).toBeUndefined();
+    routes.push({ ...gateway, _id: 'conflict', branchId: second.id });
+    expect(sso.previewSetup(gateway.host)).toBeUndefined();
+    routes.pop();
+    routes.pop();
+    const { hostedSso, ...unregistered } = project;
+    const unconfigured = new HostedSso(authority, { ...state, getProject: () => unregistered } as unknown as StateService,
+      auth, () => routes, undefined, 'shared.test');
+    expect(unconfigured.previewSetup(firstHost)).toEqual({ mode: 'project', url: 'https://cds.shared.test/cds-settings?setupProject=map#auth' });
+    expect(unconfigured.siteForHost(firstHost)).toBeUndefined();
+    const suspended = new HostedSso(authority, { ...state, getProject: () => ({ ...project, hostedSso: { ...hostedSso, suspended: true } }) } as unknown as StateService,
+      auth, () => routes, undefined, 'shared.test');
+    expect(suspended.previewSetup(firstHost)).toBeUndefined();
 
     const blocked = { ...routes[3], _id: 'misrouted-callback', pathPrefix: application.callbackPath, profileId: 'web' };
     routes.push(blocked);
     expect(sso.site(second.id)).toBeUndefined();
+    expect(sso.previewSetup(routes[3].host)).toBeUndefined();
     expect(sso.site(first.id)?.id).toBe(first.id);
   });
 

@@ -1,5 +1,6 @@
 import { Folder, Grid2X2, Layers, Link2, List, Lock, Maximize, MessageSquare, Search, Users, X } from 'lucide-react';
 import { MotionLink as Link } from '@/components/layout/RouteMotion';
+import { cardSnapshot } from '@/components/layout/CardVisit';
 import { SurfaceCard } from '@/components/layout/SurfaceCard';
 import { useEffect, useState, type ReactNode } from 'react';
 import { cdsHoleImage } from '../../../../src/shared/cds-hole';
@@ -452,6 +453,8 @@ function DesignBoardCard({ board, projectId, theme }: { board: DesignBoardEntry;
   );
 }
 
+const frameworkDrawer = cardSnapshot<string>();
+
 export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', query, onChange, mode, viewer, frameworkList, onFramework, onReview, onLarge, headerActions, command, onOpenTutorial }: {
   workspace: DesignWorkspace;
   boards?: DesignBoardEntry[];
@@ -614,14 +617,16 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
   const visibleFrameworkIds = new Set(system ? [system.framework, ...system.modules.filter(row => !module || row.id === module.id).map(row => row.framework),
     ...scoped.map(row => latestDesign(row).framework)] : frameworks.map(row => row.id));
   const visibleFrameworks = frameworks.filter(row => visibleFrameworkIds.has(row.id));
-  const [frameworksOpen, setFrameworksOpen] = useState(false);
+  const previousDrawer = frameworkDrawer.usePrevious();
+  const [frameworksOpen, setFrameworksOpen] = useState(previousDrawer === workspace.projectId);
+  frameworkDrawer.useRemember(frameworksOpen ? workspace.projectId : undefined);
   const frameworkTiles = (surface: 'drawer' | 'page' | 'tile') => visibleFrameworks.map(row => {
     const latest = row.versions.at(-1)!;
     const charter = charterOf(latest);
     const used = frameworkUses(row.id, drafts);
     const adopted = adoptedFrameworkVersion(row);
     const outdated = adopted === undefined ? 0 : used.filter(({ binding }) => binding.frameworkVersion !== undefined && binding.frameworkVersion < adopted).length;
-    if (surface !== 'tile') return <button type="button" key={row.id} className="dw-surface dw-framework-card dw-fwc" data-framework={row.id}
+    if (surface !== 'tile') return <SurfaceCard asChild key={row.id} surfaceId={`framework:${row.id}:${surface}`}><button type="button" className="dw-surface dw-framework-card dw-fwc" data-framework={row.id}
       title={charter?.intent} onClick={() => onFramework(row.id)}>
       <span className="dw-fwc-preview"><FrameworkPreview material={latest.material} /></span>
       <span className="dw-fwc-info">
@@ -629,12 +634,12 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
         <span className="dw-fwc-meta"><FrameworkStatus revision={latest} /><code>{row.id} v{latest.version}</code>
           <em>{used.length} 份稿件{outdated ? ` · ${outdated} 份可升级` : ''}</em></span>
       </span>
-    </button>;
-    return <button type="button" key={row.id} className="dw-surface dw-fw-tile" onClick={() => onFramework(row.id)}>
+    </button></SurfaceCard>;
+    return <SurfaceCard asChild key={row.id} surfaceId={`framework:${row.id}:${surface}`}><button type="button" className="dw-surface dw-fw-tile" onClick={() => onFramework(row.id)}>
       <span className="dw-row"><FrameworkBadge id={row.id} version={latest.version} compact /><FrameworkStatus revision={latest} /></span>
       <strong>{latest.title}</strong>
       <small>{charter?.intent ?? '还没有写设计初衷'}</small><small>{used.length} 份稿件在用</small>
-    </button>;
+    </button></SurfaceCard>;
   });
 
   const totalDesignCount = selectedDesigns.length;
