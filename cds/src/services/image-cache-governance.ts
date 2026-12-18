@@ -272,7 +272,13 @@ export class ImageCacheGovernance {
   async inspect(dryRun = true, alreadyLocked = false, executionId?: string) {
     if (!dryRun && !this.options.budgetBytes) throw new Error('宿主总量策略尚未启用。');
     const run = async () => {
-      if (dryRun) return this.previewInventory();
+      if (dryRun) {
+        const preview = await this.previewInventory();
+        // Older dashboards gate manual reconciliation on catalogError alone.
+        return preview.inventoryError
+          ? { ...preview, catalogError: preview.catalogError ?? preview.inventoryError, canExecute: false }
+          : preview;
+      }
       await this.publish();
       let preview = await this.previewInventory();
       if (preview.catalogError && !preview.inventoryError && this.options.diskReserveBytes) {

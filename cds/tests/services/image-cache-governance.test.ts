@@ -1465,7 +1465,11 @@ it('retains the partial inventory evidence, retries the narrow path and eventual
       inventoryError:'docker-query-timeout', scanCursor:id, batchCoverage:coverage, knownBatch:true,
       batchHeld:{ 'running-or-stopped-container-reference':1 },
     });
-    expect(await service.inspect()).toMatchObject({ scanStatus:'partial', knownBatch:true, canExecute:false, inventoryError:'docker-query-timeout' });
+    // Older ImageCachePanel builds disable manual reconciliation by catalogError.
+    expect(await service.inspect()).toMatchObject({
+      scanStatus:'partial', knownBatch:true, canExecute:false,
+      inventoryError:'docker-query-timeout', catalogError:'docker-query-timeout', batchCoverage:coverage,
+    });
     expect([large,narrow,writes]).toEqual([1,2,1]);
     expect(await service.inspect(false)).toMatchObject({ knownBatch:true });
     expect([large,narrow,writes]).toEqual([1,3,2]);
