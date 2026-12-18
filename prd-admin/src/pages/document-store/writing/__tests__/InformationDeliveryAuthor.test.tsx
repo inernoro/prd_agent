@@ -68,6 +68,11 @@ async function renderTask(status: 'Queued' | 'Error' | 'Done' | 'Denied') {
     <Routes><Route path="/store/:storeId" element={<InformationDeliveryPage />} /></Routes>
   </MemoryRouter>));
 }
+it('作者直达页使用当前主题的不透明底色，避免白天深色文字叠在黑底上', async () => {
+  await renderTask('Queued');
+  expect(container.querySelector('main')?.classList.contains('bg-[var(--bg-primary)]')).toBe(true);
+});
+
 it('等待补答时直接展示待裁定的问题，作者不必切换文件查找', async () => {
   await renderTask('Queued');
   expect(container.querySelector('form')?.textContent).toContain('恰好 200 条怎么提交？');

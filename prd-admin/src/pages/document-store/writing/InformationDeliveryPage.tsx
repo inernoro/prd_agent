@@ -184,7 +184,7 @@ export default function InformationDeliveryPage() {
   };
 
   return (
-    <main className="h-dvh overflow-y-auto px-4 py-6 text-token-primary sm:px-8">
+    <main className="h-dvh overflow-y-auto bg-[var(--bg-primary)] px-4 py-6 text-token-primary sm:px-8">
       <div className="mx-auto max-w-5xl">
         <header className="mb-6 flex flex-wrap items-center justify-between gap-4">
           <h1 className="text-2xl font-semibold">信息传递</h1>
@@ -714,7 +714,7 @@ function InformationDeliveryReader({ storeId, runId }: { storeId: string; runId:
     });
     return () => { active = false; };
   }, [storeId, runId]);
-  return <main className="h-dvh overflow-y-auto px-4 py-6 text-token-primary sm:px-8">
+  return <main className="h-dvh overflow-y-auto bg-[var(--bg-primary)] px-4 py-6 text-token-primary sm:px-8">
     <div className="mx-auto max-w-4xl">
       <Link className="text-sm text-token-secondary underline" to={writingKnowledgeHref(storeId)}>返回知识库</Link>
       {error && <p role="alert" className="mt-4">{error}</p>}

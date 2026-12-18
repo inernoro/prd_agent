@@ -46,6 +46,11 @@ async function renderRun(runId: string) {
     <Routes><Route path="/read/:storeId/:runId" element={<InformationDeliveryReaderPage />} /></Routes>
   </MemoryRouter>));
 }
+it('读者直达页使用当前主题的不透明底色，避免白天深色文字叠在黑底上', async () => {
+  await renderRun('a');
+  expect(container.querySelector('main')?.classList.contains('bg-[var(--bg-primary)]')).toBe(true);
+});
+
 it('点击第五章后媒体时钟取整不会退回第四章，刷新只恢复同一份课程', async () => {
   await renderRun('a');
   const click = async (label: string) => {
