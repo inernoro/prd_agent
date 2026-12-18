@@ -158,6 +158,10 @@ public sealed class DesignArtifactRuntimeController : ControllerBase
             if (current.DeliveryCorrectionsClosedAt != null)
                 return Ok(new { closed = revision == current.DeliveryAppliedRevision, messages });
 
+            // Reading pending input for a rejected draft must not advance the receipt.
+            if (request.RootElement.TryGetProperty("peek", out var peek) && peek.ValueKind == JsonValueKind.True)
+                return Ok(new { closed = false, needsAuthor = InformationDeliveryBoundaries.Pending(current, revision).Count != 0, messages });
+
             var lastRevision = current.DeliveryCorrectionRevision;
             var revisionFilter = filters.Eq(item => item.DeliveryCorrectionRevision, lastRevision);
             if (lastRevision == 0) revisionFilter |= filters.Exists(item => item.DeliveryCorrectionRevision, false);

@@ -145,6 +145,11 @@ public class DesignArtifactRun : PrdAgent.Core.Interfaces.ITaskAuthorizedRun
     [MongoDB.Bson.Serialization.Attributes.BsonIgnoreIfNull]
     public string? DeliveryTemplateId { get; set; }
 
+    /// <summary>仅本地存储下随交付任务保存的原始结果包，空数组表示超出本地留存上限。读取仍须按任务、版本及摘要验证。</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    [MongoDB.Bson.Serialization.Attributes.BsonIgnoreIfNull]
+    public byte[]? LocalDeliveryResultPackage { get; set; }
+
     [MongoDB.Bson.Serialization.Attributes.BsonIgnoreIfNull]
     public string? DeliveryTemplateVersion { get; set; }
 
@@ -621,6 +626,11 @@ public sealed class DesignKnowledgeOriginalFile
     /// <summary>仅内部持久化；禁止投影到客户端或远程工作区。</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public string StorageKey { get; set; } = string.Empty;
+
+    /// <summary>仅在本地存储的交付任务保留已逐字校验的原件，不供后续新任务使用。</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    [MongoDB.Bson.Serialization.Attributes.BsonIgnoreIfNull]
+    public byte[]? LocalArchiveBytes { get; set; }
 }
 
 public static class DesignArtifactTypes

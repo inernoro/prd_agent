@@ -237,6 +237,13 @@ public sealed class DesignArtifactWorkspaceBroker : IDesignArtifactWorkspaceBrok
             extensionHint: ".json")
             ?? throw new InvalidOperationException("当前对象存储无法预演远程设计输入路径，请联系管理员检查存储配置");
 
+        DesignKnowledgeOriginalSnapshot? localOriginals = null;
+        if (run.DeliveryTemplateId != null && originals != null && run.KnowledgeOriginals != null
+            && _storage is IAssetStorageRuntimeInfo { ProviderName: "local" })
+        {
+            localOriginals = run.KnowledgeOriginals;
+            DesignKnowledgeSnapshotResolver.RetainDeliveryOriginals(localOriginals, originals);
+        }
         var updatedAt = DateTime.UtcNow;
         if (!await PersistPreparedWorkspaceAsync(
                 _db,
@@ -247,7 +254,7 @@ public sealed class DesignArtifactWorkspaceBroker : IDesignArtifactWorkspaceBrok
                 package.BaseRevision,
                 expiresAt,
                 updatedAt,
-                CancellationToken.None, run.DeliverySessionContainers ? run.DeliveryCorrectionRevision : null))
+                CancellationToken.None, run.DeliverySessionContainers ? run.DeliveryCorrectionRevision : null, localOriginals))
             throw new DesignArtifactRunLeaseLostException(run.Id);
 
         // 先把精确内容寻址 key 通过租约 CAS 记入 Run，再写对象。
@@ -699,6 +706,12 @@ public sealed class DesignArtifactWorkspaceBroker : IDesignArtifactWorkspaceBrok
             .Set(item => item.WorkspaceRejectedResultCleanupAttemptedAt, null)
             .Set(item => item.WorkspaceRejectedResultCleanupError, null)
             .Set(item => item.UpdatedAt, completedAt);
+        // A preview container's local files can disappear at the next deployment. Keep a
+        // bounded exact copy with the winning commit, not a reconstruction from preview HTML.
+        // Leave headroom for the rest of the run under the 16 MiB BSON document limit.
+        if (run.DeliveryTemplateId != null && _storage is IAssetStorageRuntimeInfo { ProviderName: "local" })
+            update = update.Set(item => item.LocalDeliveryResultPackage,
+                packageBytes.LongLength <= MaxPublicOutputBytes ? packageBytes : Array.Empty<byte>());
         var write = await _db.DesignArtifactRuns.UpdateOneAsync(
             Builders<DesignArtifactRun>.Filter.Eq(item => item.DeploymentSlug, DeploymentScope.Current) & (Builders<DesignArtifactRun>.Filter.And(
                 BuildActiveWorkspaceFilter(runId, run.LeaseOwnerId, completedAt),
@@ -786,8 +799,14 @@ public sealed class DesignArtifactWorkspaceBroker : IDesignArtifactWorkspaceBrok
     {
         if (string.IsNullOrWhiteSpace(assetKey))
             throw new InvalidOperationException("远程设计任务没有提交可用页面，请重试");
-        var bytes = await _storage.TryDownloadBytesAsync(assetKey, ct)
-            ?? throw new InvalidOperationException("远程设计结果暂时无法读取，请稍后重试");
+        var bytes = await _storage.TryDownloadBytesAsync(assetKey, ct);
+        if (bytes == null && _storage is IAssetStorageRuntimeInfo { ProviderName: "local" }
+            && run.Status == RunStatuses.Done && run.DeliveryTemplateId != null
+            && assetKey == run.WorkspaceResultAssetKey && resultSha == run.WorkspaceResultSha256
+            && baseRevision == run.WorkspaceBaseRevision)
+            bytes = run.LocalDeliveryResultPackage is { Length: > 0 } ? run.LocalDeliveryResultPackage : null;
+        if (bytes == null)
+            throw new InvalidOperationException("远程设计结果暂时无法读取，请稍后重试");
         if (!FixedEquals(resultSha, Sha256Hex(bytes)))
             throw new InvalidOperationException("远程设计结果校验失败，请重新发起任务");
         var parsed = DesignArtifactWorkspaceContract.ParseAndValidateResult(
@@ -861,7 +880,7 @@ public sealed class DesignArtifactWorkspaceBroker : IDesignArtifactWorkspaceBrok
         DateTime ticketExpiresAt,
         DateTime updatedAt,
         CancellationToken ct,
-        int? deliveryTurnRevision = null)
+        int? deliveryTurnRevision = null, DesignKnowledgeOriginalSnapshot? localOriginals = null)
     {
         if (string.IsNullOrWhiteSpace(leaseOwner)) return false;
         var fields = Builders<DesignArtifactRun>.Update
@@ -869,6 +888,7 @@ public sealed class DesignArtifactWorkspaceBroker : IDesignArtifactWorkspaceBrok
                 .Set(item => item.WorkspaceInputSha256, inputSha256)
                 .Set(item => item.WorkspaceBaseRevision, baseRevision)
                 .Set(item => item.WorkspaceResultAssetKey, null)
+                .Unset(item => item.LocalDeliveryResultPackage)
                 .Set(item => item.WorkspaceResultSha256, null)
                 .Set(item => item.WorkspaceManifestSha256, null)
                 .Set(item => item.WorkspacePendingResultAssetKey, null)
@@ -883,6 +903,7 @@ public sealed class DesignArtifactWorkspaceBroker : IDesignArtifactWorkspaceBrok
                 .Set(item => item.RuntimeModelCallCount, 0)
                 .Set(item => item.RuntimeTicketExpiresAt, ticketExpiresAt)
                 .Max(item => item.UpdatedAt, updatedAt);
+        if (localOriginals != null) fields = fields.Set(item => item.KnowledgeOriginals, localOriginals);
         if (deliveryTurnRevision.HasValue)
             fields = fields.Set(item => item.DeliveryTurnRevision, deliveryTurnRevision.Value);
         var write = await db.DesignArtifactRuns.UpdateOneAsync(

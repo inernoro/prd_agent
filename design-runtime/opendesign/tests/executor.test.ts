@@ -1657,13 +1657,17 @@ describe('information delivery feedback', () => {
 
   it.each([
     { hasReceipt: true, reason: '', changed: true, passes: true },
+    { hasReceipt: true, reason: '', changed: true, passes: false, styleOnly: true },
+    { hasReceipt: true, reason: '', changed: true, passes: true, missingQuestions: true },
     { hasReceipt: true, reason: '', changed: false, passes: false },
+    { hasReceipt: false, reason: '', changed: true, passes: true, repairReceipt: true },
+    { hasReceipt: false, reason: '', changed: true, passes: false, shortDeadline: true },
     { hasReceipt: false, reason: '', changed: true, passes: false },
     { hasReceipt: true, reason: 'no_artifact', changed: true, passes: true },
     { hasReceipt: true, reason: 'no_artifact', changed: false, passes: false },
     { hasReceipt: true, reason: 'invalid_artifact', changed: true, passes: false },
     { hasReceipt: true, reason: '', changed: true, passes: false, noPractice: true },
-  ])('checks corrected files and author receipts before commit $reason changed=$changed receipt=$hasReceipt negativePractice=$noPractice', async ({ hasReceipt, reason, changed, passes, noPractice }) => {
+  ])('checks corrected files and author receipts before commit $reason changed=$changed receipt=$hasReceipt negativePractice=$noPractice', async ({ hasReceipt, reason, changed, passes, noPractice, repairReceipt, shortDeadline, styleOnly, missingQuestions }) => {
     harness = await startHarness({ overrides: { browserQualityRunner: { run: async (job) => passingBrowserResult(job) } } });
     const pkg = buildPackage([]);
     map = await startFakeMap(pkg);
@@ -1678,8 +1682,15 @@ describe('information delivery feedback', () => {
     };
     let assetsReady = false;
     harness.daemon.onRun = ({ body, workspaceDir }) => {
-      const corrected = String(body.message).includes(correction);
-      const content = corrected ? correction : '待确认 200 条的规则';
+      const repairing = String(body.message).includes('回执缺失或顺序错误');
+      if (repairing) {
+        expect(String(body.message)).toContain(JSON.stringify([id]));
+        expect(String(body.message)).toContain(correction);
+        expect(requests).toEqual([{ appliedRevision: 0, close: false }]);
+      }
+      const restoreQuestions = String(body.message).includes('恢复 openQuestions');
+      const corrected = restoreQuestions || String(body.message).includes(correction);
+      const content = corrected && !styleOnly ? correction : '待确认 200 条的规则';
       const coursePath = path.join(workspaceDir, 'assets', 'delivery.json');
       if (harness!.daemon.runBodies.length === 1) assetsReady = fs.existsSync(path.dirname(coursePath));
       if (corrected) expect(fs.existsSync(coursePath)).toBe(true);
@@ -1687,19 +1698,20 @@ describe('information delivery feedback', () => {
       fs.writeFileSync(coursePath, JSON.stringify({
         chapters: [{ title: '分包', narration: content, steps: ['按规则提交'], basis: ['资料 A'],
           practice: noPractice ? undefined : { question: '谁确认？', answer: '审核人' } }],
-        appliedCorrections: corrected && hasReceipt ? [id] : [],
-        openQuestions: corrected ? [] : ['等于 200 条怎么办？'],
+        appliedCorrections: corrected && (hasReceipt || (repairing && repairReceipt)) ? [id] : [],
+        openQuestions: missingQuestions && corrected && !restoreQuestions ? undefined : corrected ? [] : ['等于 200 条怎么办？'],
       }));
-      if (!corrected || changed) fs.writeFileSync(path.join(workspaceDir, 'index.html'), `<!doctype html><html><body><main><h1>归档示例</h1><p>${content}</p></main></body></html>`);
+      if (!corrected || changed) fs.writeFileSync(path.join(workspaceDir, 'index.html'), `<!doctype html><html><body><main><h1>归档示例</h1><p${styleOnly && corrected ? ' style="color:green"' : ''}>${content}</p></main></body></html>`);
       if (corrected && reason) return { status: 'succeeded', deliverableValid: false, deliverableValidation: reason };
       return { status: 'succeeded', deliverableEntryFile: 'index.html', deliverableValid: true };
     };
-    const submitted = await harness.request('POST', '/v1/tasks', taskRequest(map, pkg, { deliveryCorrections: true }), auth);
+    const submitted = await harness.request('POST', '/v1/tasks', taskRequest(map, pkg, { deliveryCorrections: true, timeoutSeconds: shortDeadline ? 60 : 900 }), auth);
     expect(submitted.status).toBe(202);
     const finished = await waitFor(async () => {
       const { body } = await harness!.request('GET', `/v1/tasks/${pkg.runId}`, undefined, auth);
       return body.task?.state === 'running' ? undefined : body.task;
     }, 'information delivery correction to settle', 15_000);
+    if (!hasReceipt) expect(harness.daemon.runBodies.filter(r => String(r.message).includes('回执缺失或顺序错误'))).toHaveLength(shortDeadline ? 0 : 1);
     if (!passes) {
       expect(finished?.state).toBe('failed');
       expect(requests).toEqual([{ appliedRevision: 0, close: false }]);

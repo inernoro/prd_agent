@@ -15,7 +15,7 @@
 //
 // 任务结束后的清空（隔离方案 A）不在这里做，由 tasks.ts 统一负责：无论成功、失败、取消还是超时，
 // 都走同一条「停引擎 → 清空目录 → 核对为空 → 重新拉起」的路径。
-import { deliveryEvidenceProblem } from './quality/delivery-evidence.js';
+import { deliveryEvidenceProblem, deliveryReaderText } from './quality/delivery-evidence.js';
 import { readAcknowledgement } from './workspace/acknowledgement.js';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
@@ -1082,6 +1082,8 @@ Read ${webNotesPath} before composing each unfinished page section. Its entries 
         let closed = false;
         let waitingForAuthor = false;
         let repairAttempted = false;
+        let receiptReviewAttempted = false;
+        let priorReaderText: string | undefined;
         while (remainingExecutionMs(executionDeadline) > 25_000) {
           const courseText = this.readDeliveryCourse();
           let needsAuthor: boolean;
@@ -1089,12 +1091,14 @@ Read ${webNotesPath} before composing each unfinished page section. Its entries 
           let queued: Awaited<ReturnType<DesignTaskExecutor['syncDeliveryCorrections']>>;
           try {
             needsAuthor = courseNeedsAuthor(courseText, appliedIds);
+            if (priorReaderText !== undefined && deliveryReaderText(readHtml(), courseText) === priorReaderText)
+              throw new AgentWorkspaceRuntimeError('design_output_invalid', 'The author correction only changed presentation or metadata');
             if (!needsAuthor) {
               htmlBeforeCheck = readHtml();
               const issue = deliveryEvidenceProblem(htmlBeforeCheck, courseText, prepared.deliverySource ?? '', appliedTexts);
               if (issue) {
                 // Pending author instructions take precedence over a separate correction pass.
-                queued = await this.syncDeliveryCorrections(task, appliedRevision, false, executionDeadline, signal);
+                queued = await this.syncDeliveryCorrections(task, appliedRevision, false, executionDeadline, signal, true);
                 if (!queued) { await delay(1000, undefined, { signal }); continue; }
                 if (!queued.messages.length && !queued.needsAuthor)
                   throw new AgentWorkspaceRuntimeError('design_output_invalid', issue, false, { courseField: 'evidence' });
@@ -1102,8 +1106,11 @@ Read ${webNotesPath} before composing each unfinished page section. Its entries 
             }
           } catch (error) {
             if (!(error instanceof AgentWorkspaceRuntimeError) || !error.details?.courseField
-              || repairAttempted || remainingExecutionMs(executionDeadline) < 60_000) throw error;
-            repairAttempted = true;
+              || remainingExecutionMs(executionDeadline) < 60_000) throw error;
+            const reviewReceipts = error.details.courseField === 'appliedCorrections';
+            if (reviewReceipts ? receiptReviewAttempted : repairAttempted) throw error;
+            if (reviewReceipts) receiptReviewAttempted = true;
+            else repairAttempted = true;
             onStage('open_design_delivery_repairing', {});
             // Only Codex edits the existing draft. Re-read the actual bytes and poll for new
             // author decisions before closing. A schema repair can never invent a receipt.
@@ -1111,6 +1118,10 @@ Read ${webNotesPath} before composing each unfinished page section. Its entries 
               method: 'POST',
               body: buildRunBody(
                 '当前交付未通过检查。' + error.message
+                + (reviewReceipts ? '回执缺失或顺序错误。请先逐条对照下列作者意见和两份成品，实际改正遗漏的内容。'
+                  + '仅在全部落实后，将 assets/delivery.json 的 appliedCorrections 写为 ' + JSON.stringify(appliedIds)
+                  + '。不要只填回执。作者意见依次是 ' + JSON.stringify(appliedTexts) + '\n' : '')
+                + (appliedIds.length && !reviewReceipts ? '保留已逐条核对的回执 ' + JSON.stringify(appliedIds) + '。' : '')
                 + '请用文件工具修订有问题的 index.html 或 assets/delivery.json，保留已经核实的事实、待答问题、作者裁定和既有回执。'
                 + '练习章也要有实际步骤和依据，题目与答案完整。每章都须有 title、narration、非空字符串数组 steps 和 basis。'
                 + '只使用资料和已收到的作者裁定。不要生成占位内容。不要把回执或修订过程写入读者内容。核对并保留一致的 index.html。',
@@ -1157,6 +1168,7 @@ Read ${webNotesPath} before composing each unfinished page section. Its entries 
           // A correction may edit the existing entry in place. Compare against the immediately preceding draft.
           const entry = path.join(workspaceDir, 'index.html');
           const before = fs.existsSync(entry) ? readRegularFileNoFollow(entry, transfer.maxPublicOutputBytes) : undefined;
+          priorReaderText = before ? deliveryReaderText(before.toString('utf8'), courseText) : undefined;
           onStage('open_design_delivery_corrections', { count: feedback.messages.length });
           const reply = await client.odJson('/api/runs', {
             method: 'POST',
@@ -1166,6 +1178,8 @@ Read ${webNotesPath} before composing each unfinished page section. Its entries 
               + '只保留原文与裁定直接支持的要求和算例。不要增加适用范围或合规要求，时限针对的动作不可偷换。每章讲稿直接讲清如何判断和操作，不能只说本章介绍什么。依据写真实中文标题和小节或作者裁定，不出现工作区路径。\n'
               + '每一章都必须有非空 steps 和 basis，练习章也写具体步骤。回执 ID 仅供系统核对，不得出现在网页、依据或讲稿中。不写修改过程。\n'
               + '在 assets/delivery.json 的 appliedCorrections 中按顺序记录所有已写入的裁定 ID，保留先前回执，每个 ID 只出现一次。\n'
+              + '保留 openQuestions 数组字段。全部问题解决后写为 []。用读者能看到的原文标题和小节作为依据，不用任何工作区文件名。'
+              + '全部核实后，appliedCorrections 完整数组应为 ' + JSON.stringify([...appliedIds, ...feedback.messages.map(m => m.id)]) + '。\n'
               + feedback.messages.map((message) => `[${message.revision}] ID ${message.id} ${message.text}`).join('\n'),
             ),
             signal: signalForDeadline(executionDeadline, signal),
@@ -1190,12 +1204,8 @@ Read ${webNotesPath} before composing each unfinished page section. Its entries 
           }
           appliedIds.push(...feedback.messages.map(message => message.id));
           appliedTexts.push(...feedback.messages.map(message => message.text));
-          const corrected = this.readDeliveryCourse();
-          let receipts: unknown;
-          try { receipts = JSON.parse(corrected)?.appliedCorrections; } catch { /* Invalid course, refuse to close. */ }
-          if (!Array.isArray(receipts) || receipts.length !== appliedIds.length
-            || appliedIds.some((id, index) => receipts[index] !== id))
-            throw new AgentWorkspaceRuntimeError('design_output_invalid', 'Missing or out-of-order author correction receipts');
+          // This is a local expectation only. courseNeedsAuthor verifies the actual
+          // file before syncDeliveryCorrections may acknowledge any revision to MAP.
           appliedRevision = lastMessage.revision;
         }
         if (!closed)
@@ -1379,6 +1389,7 @@ Read ${webNotesPath} before composing each unfinished page section. Its entries 
     close: boolean,
     deadline: number,
     signal: AbortSignal,
+    peek = false,
   ): Promise<{ closed: boolean; needsAuthor: boolean; messages: { id: string; revision: number; text: string }[] } | undefined> {
     const url = new URL(task.transfer.resultCommitUrl);
     if (!url.pathname.endsWith('/workspace/result'))
@@ -1393,7 +1404,7 @@ Read ${webNotesPath} before composing each unfinished page section. Its entries 
           'Content-Type': 'application/json',
           Accept: 'application/json',
         },
-        body: JSON.stringify({ appliedRevision, close }),
+        body: JSON.stringify({ appliedRevision, close, peek: peek || undefined }),
         signal: transferSignal,
       }, 'workspaceTransfer.corrections'), 48_000, transferSignal,
     );
@@ -1862,11 +1873,13 @@ function courseNeedsAuthor(text: string, ids: readonly string[]): boolean {
   try { course = JSON.parse(text); } catch { /* Checked below. */ }
   const questions = course?.openQuestions;
   if (!Array.isArray(questions) || questions.length > 12 || !questions.every(item => valid(item, 800)))
-    throw new AgentWorkspaceRuntimeError('design_output_invalid', 'Delivery course is missing valid openQuestions');
+    throw new AgentWorkspaceRuntimeError('design_output_invalid',
+      '请恢复 openQuestions 字符串数组。还有未解决的问题就逐项保留，全部裁定后也必须写入空数组 []。', false, { courseField: 'openQuestions' });
   const receipts = course.appliedCorrections;
   if ((ids.length || receipts !== undefined) && (!Array.isArray(receipts) || receipts.length !== ids.length
     || ids.some((id, i) => receipts[i] !== id)))
-    throw new AgentWorkspaceRuntimeError('design_output_invalid', 'Missing or out-of-order author correction receipts');
+    throw new AgentWorkspaceRuntimeError('design_output_invalid', 'Missing or out-of-order author correction receipts', false,
+      ids.length ? { courseField: 'appliedCorrections' } : undefined);
   if (questions.length) return true;
   const chapters = course.chapters;
   const invalid = (field: string): never => {

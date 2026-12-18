@@ -113,7 +113,7 @@ public sealed class DesignKnowledgeSnapshotResolver : IDesignKnowledgeSnapshotRe
         var (content, title, _, _) = await ReadAuthorizedContentAsync(entry, store, userId, teams, ct, Permissions);
         if (string.IsNullOrWhiteSpace(content))
             throw Invalid($"知识「{entry.Title}」没有可读取的正文，请更换条目");
-        return new(entry.Id, store.Id, store.Name, NormalizeTitle(entry.Title, title),
+        return new(entry.Id, store.Id, store.Name, NormalizeTitle(ReferenceTitle(entry), title),
             EntryContentWriteService.ToIndexableText(content, entry.ContentType));
     }
 
@@ -132,8 +132,13 @@ public sealed class DesignKnowledgeSnapshotResolver : IDesignKnowledgeSnapshotRe
         return new(snapshots, originals);
     }
 
-    public async Task<IReadOnlyList<DesignWorkspaceFile>> ReadWorkspaceOriginalsAsync(
+    public Task<IReadOnlyList<DesignWorkspaceFile>> ReadWorkspaceOriginalsAsync(
         string userId, IReadOnlyList<DesignKnowledgeSnapshot> snapshots, DesignKnowledgeOriginalSnapshot originals, CancellationToken ct)
+        => ReadBoundOriginalsAsync(userId, snapshots, originals, false, ct);
+
+    private async Task<IReadOnlyList<DesignWorkspaceFile>> ReadBoundOriginalsAsync(
+        string userId, IReadOnlyList<DesignKnowledgeSnapshot> snapshots, DesignKnowledgeOriginalSnapshot originals,
+        bool confirming, CancellationToken ct)
     {
         if (originals.Version != 1 || originals.References.Count != snapshots.Count
             || snapshots.Where((x, index) => x.EntryId != originals.References[index].EntryId || x.StoreId != originals.References[index].StoreId).Any())
@@ -148,7 +153,7 @@ public sealed class DesignKnowledgeSnapshotResolver : IDesignKnowledgeSnapshotRe
             var binding = originals.References[index];
             var attachment = await ReadMatchingOriginalAsync(userId, binding, ct);
             if (attachment == null) continue;
-            var bytes = await ReadOriginalBytesAsync(attachment, ct);
+            var bytes = await ReadOriginalBytesAsync(attachment, ct, confirming ? binding.File?.LocalArchiveBytes : null);
             totalBytes += bytes.LongLength;
             if (totalBytes > DesignArtifactWorkspaceBroker.MaxInputBytes
                 || Sha256Bytes(bytes) != binding.File!.Sha256)
@@ -172,8 +177,26 @@ public sealed class DesignKnowledgeSnapshotResolver : IDesignKnowledgeSnapshotRe
         var identities = snapshots.Select(x => new DesignKnowledgeReferenceIdentity(x.EntryId, x.StoreId ?? string.Empty, x.ContentHash)).ToList();
         await ResolveInternalAsync(userId, identities, requireExpectedHash: true, ct, archiveAuthority: authority);
         if (originals?.References.Any(item => item.File != null) == true)
-            await ReadWorkspaceOriginalsAsync(userId, snapshots, originals, ct);
+        {
+            var files = await ReadBoundOriginalsAsync(userId, snapshots, originals, true, ct);
+            if (_storage is IAssetStorageRuntimeInfo { ProviderName: "local" })
+                RetainDeliveryOriginals(originals, files);
+        }
         return authority;
+    }
+
+    internal static void RetainDeliveryOriginals(DesignKnowledgeOriginalSnapshot originals, IReadOnlyList<DesignWorkspaceFile> files)
+    {
+        // Only files just re-read with verified permissions, binding and SHA. Document-only
+        // entries have no corresponding file. Total size was bounded during the read.
+        var index = 0;
+        foreach (var binding in originals.References)
+        {
+            if (binding.File == null) continue;
+            if (index >= files.Count || files[index].Sha256 != binding.File.Sha256) throw OriginalChanged();
+            binding.File.LocalArchiveBytes = Convert.FromBase64String(files[index++].ContentBase64);
+        }
+        if (index != files.Count) throw OriginalChanged();
     }
 
     public async Task RequireArchiveReadAccessAsync(
@@ -215,7 +238,7 @@ public sealed class DesignKnowledgeSnapshotResolver : IDesignKnowledgeSnapshotRe
             if (original.File == null) continue;
             var attachment = await ReadMatchingOriginalAsync(userId, original, ct);
             if (attachment == null) throw NotFound();
-            var bytes = await ReadOriginalBytesAsync(attachment, ct);
+            var bytes = await ReadOriginalBytesAsync(attachment, ct, original.File.LocalArchiveBytes);
             totalOriginalBytes += bytes.LongLength;
             if (totalOriginalBytes > DesignArtifactWorkspaceBroker.MaxInputBytes || Sha256Bytes(bytes) != original.File.Sha256)
                 throw OriginalChanged();
@@ -268,7 +291,7 @@ public sealed class DesignKnowledgeSnapshotResolver : IDesignKnowledgeSnapshotRe
         throw NotFound();
     }
 
-    private async Task<byte[]> ReadOriginalBytesAsync(Attachment attachment, CancellationToken ct)
+    private async Task<byte[]> ReadOriginalBytesAsync(Attachment attachment, CancellationToken ct, byte[]? archivedBytes = null)
     {
         if (_storage == null) throw Invalid("知识原件读取服务不可用，请联系管理员");
         if (string.IsNullOrWhiteSpace(attachment.StorageKey)
@@ -282,6 +305,10 @@ public sealed class DesignKnowledgeSnapshotResolver : IDesignKnowledgeSnapshotRe
         try { bytes = await _storage.TryDownloadBytesAsync(attachment.StorageKey, ct); }
         catch (Exception error) when (error is not OperationCanceledException)
         { throw Invalid("知识原件读取失败，请稍后重试或重新上传"); }
+        // Only a missing local file may use the confirmed copy. A changed live object,
+        // access error or changed attachment must still fail the caller's checks.
+        if (bytes == null && _storage is IAssetStorageRuntimeInfo { ProviderName: "local" })
+            bytes = archivedBytes;
         if (bytes == null)
             throw new DesignKnowledgeSnapshotException(ContentChangedCode,
                 "知识库仍有正文，但暂时无法读取上传原件。请在知识库重新上传原文件，再移除旧引用并选择新上传的文档。");
@@ -388,7 +415,7 @@ public sealed class DesignKnowledgeSnapshotResolver : IDesignKnowledgeSnapshotRe
                 EntryId = entry.Id,
                 StoreId = store.Id,
                 StoreName = store.Name,
-                Title = NormalizeTitle(entry.Title, sourceTitle),
+                Title = NormalizeTitle(ReferenceTitle(entry), sourceTitle),
                 Content = content,
                 ContentHash = contentHash,
             });
@@ -645,6 +672,17 @@ public sealed class DesignKnowledgeSnapshotResolver : IDesignKnowledgeSnapshotRe
         }
 
         return false;
+    }
+
+    // The knowledge reader displays a heading even when a manually created document
+    // still has its initial placeholder. Keep explicit names (including file names) intact.
+    internal static string ReferenceTitle(DocumentEntry entry)
+    {
+        if (entry.Title != "新建文档" || string.IsNullOrWhiteSpace(entry.Summary)) return entry.Title;
+        var line = entry.Summary.TrimStart().Split(['\r', '\n'], 2)[0].Trim();
+        if (!line.StartsWith("# ", StringComparison.Ordinal)) return entry.Title;
+        var heading = line[2..].Trim();
+        return heading.Length is > 0 and <= 180 ? heading : entry.Title;
     }
 
     private static string NormalizeTitle(string? entryTitle, string? sourceTitle)

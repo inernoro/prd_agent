@@ -35,6 +35,71 @@ public sealed class DesignKnowledgeOriginalWorkspaceTests
     public DesignKnowledgeOriginalWorkspaceTests(ITestOutputHelper output) => _output = output;
 
     [Fact]
+    public async Task LocalDelivery_KnowledgePickerAndSnapshotUseManualHeadingWithoutRenamingEntry()
+    {
+        await using var f = await Fixture.CreateAsync();
+        await f.UploadAsync();
+        await f.Db.DocumentEntries.UpdateOneAsync(e => e.Id == f.Entry.Id,
+            Builders<DocumentEntry>.Update.Set(e => e.Title, "新建文档").Set(e => e.Summary, "# 归档审核规则\n\n## 分工"));
+        var result = Assert.IsType<OkObjectResult>(await f.DocumentController("owner").ListEntries(f.Store.Id, all: true, excludeFolders: true));
+        Assert.Equal("归档审核规则", JsonSerializer.SerializeToElement(result.Value, new JsonSerializerOptions(JsonSerializerDefaults.Web)).GetProperty("data").GetProperty("items")[0].GetProperty("title").GetString());
+        var frozen = await f.Resolver.ResolveWorkspaceForRunAsync("owner", await f.ReferencesAsync(), default);
+        Assert.Equal("归档审核规则", Assert.Single(frozen.KnowledgeReferences).Title);
+        Assert.Equal("新建文档", (await f.Db.DocumentEntries.Find(e => e.Id == f.Entry.Id).SingleAsync()).Title);
+    }
+
+    [Fact]
+    public async Task LocalDelivery_CheckingForMoreCorrectionsDoesNotAcknowledgeARejectedDraft()
+    {
+        await using var f = await Fixture.CreateAsync();
+        var run = await f.NewRunAsync([]);
+        await f.Db.DesignArtifactRuns.UpdateOneAsync(x => x.Id == run.Id, Builders<DesignArtifactRun>.Update
+            .Set(x => x.DeliveryTemplateId, "team-tutorial").Set(x => x.DeliveryCorrectionRevision, 1));
+        var broker = new Mock<IDesignArtifactWorkspaceBroker>();
+        broker.Setup(b => b.ValidateDeliveryFeedbackAsync(run.Id, "ticket", It.IsAny<CancellationToken>())).ReturnsAsync("worker");
+        var api = new DesignArtifactRuntimeController(broker.Object, Mock.Of<IHttpClientFactory>(), new ConfigurationBuilder().Build(),
+            NullLogger<DesignArtifactRuntimeController>.Instance, db: f.Db);
+        async Task<DesignArtifactRun> Check(bool peek)
+        {
+            var http = new DefaultHttpContext();
+            http.Request.Headers.Authorization = "Bearer ticket";
+            http.Request.Body = new MemoryStream(JsonSerializer.SerializeToUtf8Bytes(new { appliedRevision = 1, close = false, peek }));
+            api.ControllerContext = new ControllerContext { HttpContext = http };
+            Assert.IsType<OkObjectResult>(await api.SyncDeliveryCorrections(run.Id, default));
+            return await f.Db.DesignArtifactRuns.Find(x => x.Id == run.Id).SingleAsync();
+        }
+        var pending = await Check(true);
+        Assert.Equal(0, pending.DeliveryAppliedRevision);
+        Assert.Null(pending.DeliveryCorrectionsClosedAt);
+        Assert.Equal(1, (await Check(false)).DeliveryAppliedRevision);
+    }
+
+    [Fact]
+    public async Task LocalDelivery_ArchiveOriginalSurvivesOnlyWithUnchangedBindingAndPermission()
+    {
+        await using var f = await Fixture.CreateAsync();
+        await f.UploadAsync();
+        var frozen = await f.Resolver.ResolveWorkspaceForRunAsync("owner", await f.ReferencesAsync(), default);
+        var authority = await f.Resolver.CaptureArchiveAuthorityAsync("owner", frozen.KnowledgeReferences, frozen.Originals, default);
+        var stamp = DateTime.UtcNow;
+        var binding = MongoDB.Bson.Serialization.BsonSerializer.Deserialize<DesignKnowledgeOriginalSnapshot>(frozen.Originals.ToBson());
+        f.Storage.Setup(x => x.TryDownloadBytesAsync(f.Attachment.StorageKey!, It.IsAny<CancellationToken>())).ReturnsAsync((byte[]?)null);
+        Task Read(string user) => f.Resolver.RequireArchiveReadAccessAsync(user, frozen.KnowledgeReferences, binding, authority, stamp, default);
+        await Read("owner");
+        Assert.DoesNotContain(Convert.ToBase64String(f.UploadBytes), System.Text.Json.JsonSerializer.Serialize(binding));
+        await Assert.ThrowsAsync<DesignKnowledgeSnapshotException>(() => Read("outsider"));
+        await Assert.ThrowsAsync<DesignKnowledgeSnapshotException>(() => f.Resolver.ReadWorkspaceOriginalsAsync("owner", frozen.KnowledgeReferences, binding, default));
+        var replaced = f.UploadBytes.ToArray();
+        replaced[0] ^= 1;
+        f.Storage.Setup(x => x.TryDownloadBytesAsync(f.Attachment.StorageKey!, It.IsAny<CancellationToken>())).ReturnsAsync(replaced);
+        await Assert.ThrowsAsync<DesignKnowledgeSnapshotException>(() => Read("owner"));
+        f.Storage.Setup(x => x.TryDownloadBytesAsync(f.Attachment.StorageKey!, It.IsAny<CancellationToken>())).ReturnsAsync((byte[]?)null);
+        await f.Db.Attachments.UpdateOneAsync(a => a.AttachmentId == f.Attachment.AttachmentId,
+            Builders<Attachment>.Update.Set(a => a.StorageKey, "changed.txt"));
+        await Assert.ThrowsAsync<DesignKnowledgeSnapshotException>(() => Read("owner"));
+    }
+
+    [Fact]
     public async Task OrdinaryUpload_FrozenKnowledge_PrepareContainsOriginalBytesAndNoStorageKey()
     {
         await using var f = await Fixture.CreateAsync();
@@ -73,10 +138,10 @@ public sealed class DesignKnowledgeOriginalWorkspaceTests
         var document = run.ToBsonDocument();
         var old = BsonSerializer.Deserialize<LegacyRunShape>(document);
         Assert.Equal(run.KnowledgeReferences[0].ContentHash, old.KnowledgeReferences[0].ContentHash);
-        // This proves adding fields to the old nested type would fail; the Run
-        // level is the actual deployed extension boundary, not a new annotation.
-        document["KnowledgeReferences"].AsBsonArray[0].AsBsonDocument["OriginalFileSnapshotVersion"] = 1;
-        Assert.Throws<FormatException>(() => BsonSerializer.Deserialize<LegacyRunShape>(document));
+        // A rolling deployment must not rely on the reader's global ignore-extra-fields
+        // convention. Verify the actual frozen source still uses only the legacy fields.
+        var fields = typeof(LegacyKnowledgeShape).GetProperties().Select(p => p.Name).ToHashSet();
+        Assert.All(document["KnowledgeReferences"].AsBsonArray[0].AsBsonDocument.Names, name => Assert.Contains(name, fields));
         await f.Broker().PrepareAsync(run, null, default);
         var original = Assert.Single((await f.PackageAsync(run)).Files, x => x.Path.EndsWith("/source.docx", StringComparison.Ordinal));
         Assert.Equal(f.UploadBytes, Convert.FromBase64String(original.ContentBase64));
@@ -287,17 +352,16 @@ public sealed class DesignKnowledgeOriginalWorkspaceTests
     [InlineData(true, DesignArtifactRuntimes.OpenDesign, true)]
     [InlineData(false, DesignArtifactRuntimes.MapGateway, true)]
     [InlineData(true, DesignArtifactRuntimes.MapGateway, true)]
-    public async Task CreationEntryPoints_FreezeOnlyWorkspaceRuntime_BeforeQueueing_AndRejectMissingKey(bool edit, string runtime, bool missingKey)
+    public async Task CreationEntryPoints_AlwaysFreezeForOpenDesignEvenForLegacyRuntime_BeforeQueueing_AndRejectMissingKey(bool edit, string runtime, bool missingKey)
     {
         await using var f = await Fixture.CreateAsync();
         await f.UploadAsync();
         if (missingKey) await f.Db.Attachments.UpdateOneAsync(x => x.AttachmentId == f.Attachment.AttachmentId, Builders<Attachment>.Update.Set(x => x.StorageKey, null));
         var refs = await f.ReferencesAsync();
         var provider = new Mock<IDesignArtifactProviderCatalog>(MockBehavior.Strict);
-        provider.Setup(x => x.FindAsync("owner", runtime, CancellationToken.None)).ReturnsAsync(new DesignArtifactProviderCapability(
-            runtime, runtime, runtime == DesignArtifactRuntimes.OpenDesign ? DesignArtifactAdapterKinds.RemoteAgent : DesignArtifactAdapterKinds.InProcess,
-            runtime == DesignArtifactRuntimes.OpenDesign ? DesignArtifactExecutionOwners.CdsRemoteAgent : DesignArtifactExecutionOwners.Map,
-            runtime == DesignArtifactRuntimes.OpenDesign ? DesignArtifactIsolationModes.SessionContainer : DesignArtifactIsolationModes.Process,
+        provider.Setup(x => x.FindAsync("owner", DesignArtifactRuntimes.OpenDesign, CancellationToken.None)).ReturnsAsync(new DesignArtifactProviderCapability(
+            DesignArtifactRuntimes.OpenDesign, "OpenDesign", DesignArtifactAdapterKinds.RemoteAgent,
+            DesignArtifactExecutionOwners.CdsRemoteAgent, DesignArtifactIsolationModes.SessionContainer,
             [DesignArtifactTypes.WebPage], [DesignArtifactOperations.Edit, DesignArtifactOperations.Generate], [DesignArtifactSourceSurfaces.WebHosting],
             Configured: true, Healthy: true, Enabled: true, Reason: null, ConnectionId: "test-connection"));
         var queue = new Mock<IRunQueue>(MockBehavior.Strict);
@@ -305,7 +369,7 @@ public sealed class DesignKnowledgeOriginalWorkspaceTests
             .Returns(async (string kind, string id, CancellationToken ct) =>
             {
                 var persisted = await f.Db.DesignArtifactRuns.Find(x => x.Id == id).SingleAsync(ct);
-                Assert.Equal(runtime == DesignArtifactRuntimes.OpenDesign, persisted.KnowledgeOriginals != null);
+                Assert.NotNull(persisted.KnowledgeOriginals);
                 if (persisted.KnowledgeOriginals != null)
                     Assert.Equal(f.Attachment.StorageKey, Assert.Single(persisted.KnowledgeOriginals.References).File!.StorageKey);
             });
@@ -326,7 +390,7 @@ public sealed class DesignKnowledgeOriginalWorkspaceTests
             var controller = new DesignArtifactsController(f.Db, Mock.Of<IRunEventStore>(), queue.Object, provider.Object, f.Resolver, null!, null!, new ConfigurationBuilder().Build(), Mock.Of<IHostedSiteService>()) { ControllerContext = context };
             result = await controller.CreateRun(new CreateDesignArtifactRunRequest { ArtifactType = DesignArtifactTypes.WebPage, Runtime = runtime, Instruction = "Use the synthetic source", KnowledgeReferences = [new() { EntryId = f.Entry.Id, StoreId = f.Store.Id, ContentHash = refs[0].ExpectedContentHash }] });
         }
-        if (missingKey && runtime == DesignArtifactRuntimes.OpenDesign)
+        if (missingKey)
         {
             var rejected = Assert.IsType<BadRequestObjectResult>(result);
             Assert.Contains("可信存储引用", JsonSerializer.Serialize(rejected.Value, new JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));
@@ -338,10 +402,10 @@ public sealed class DesignKnowledgeOriginalWorkspaceTests
             var accepted = Assert.IsType<AcceptedResult>(result);
             Assert.DoesNotContain(f.Attachment.StorageKey!, JsonSerializer.Serialize(accepted.Value));
             var persisted = await f.Db.DesignArtifactRuns.Find(_ => true).SingleAsync();
-            Assert.Equal(runtime == DesignArtifactRuntimes.OpenDesign, persisted.KnowledgeOriginals != null);
+            Assert.NotNull(persisted.KnowledgeOriginals);
             queue.Verify(x => x.EnqueueAsync(RunKinds.DesignArtifact, persisted.Id, CancellationToken.None), Times.Once);
         }
-        if (runtime == DesignArtifactRuntimes.MapGateway) Assert.Empty(f.Reads);
+        if (!missingKey) Assert.NotEmpty(f.Reads);
     }
 
     [Fact]
@@ -580,6 +644,7 @@ public sealed class DesignKnowledgeOriginalWorkspaceTests
             _client = new MongoClient(connection);
             Db = new MongoDbContext(connection, _database);
             Local = new LocalAssetStorage(_root);
+            Storage.As<IAssetStorageRuntimeInfo>().SetupGet(m => m.ProviderName).Returns("local");
             Storage.Setup(s => s.SaveAsync(It.IsAny<byte[]>(), It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<string?>()))
                 .Returns((byte[] bytes, string mime, CancellationToken ct, string? domain, string? type, string? name, string? ext) => Local.SaveAsync(bytes, mime, ct, domain, type, name, ext));
             Storage.Setup(s => s.TryBuildContentAddressedKey(It.IsAny<byte[]>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<string?>()))

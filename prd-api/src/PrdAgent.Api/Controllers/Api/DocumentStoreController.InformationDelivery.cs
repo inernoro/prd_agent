@@ -54,6 +54,8 @@ public partial class DocumentStoreController
         if (run.DeliveryMediaFormats?.Any(format => run.DeliveryMediaFiles?.Any(file => file.Format == format) != true) == true)
             return Conflict(ApiResponse<object>.Fail("DELIVERY_MEDIA_NOT_READY", "请等已选的音频和视频生成完毕再归档"));
         var archive = run.DeliveryArchive;
+        if (archive == null && run.LocalDeliveryResultPackage is { Length: 0 })
+            return Conflict(ApiResponse<object>.Fail("DELIVERY_STORAGE_REQUIRED", "当前临时存储无法长期保留这份超过 6 MiB 的完整成品包。请精简后重新生成，或先配置持久存储。"));
         if (archive == null && InformationDeliveryBoundaries.Pending(run, run.DeliveryAppliedRevision).Count != 0)
             return Conflict(ApiResponse<object>.Fail("DELIVERY_BOUNDARY_UNRESOLVED", "原文的相等条件还没有明确裁定，请先补答"));
         List<DesignKnowledgeArchiveAuthority>? sourceAuthority = null;
@@ -104,7 +106,8 @@ public partial class DocumentStoreController
             run = await _db.DesignArtifactRuns.FindOneAndUpdateAsync(
                 scope & Builders<DesignArtifactRun>.Filter.Eq(item => item.DeliveryArchive, null),
                 Builders<DesignArtifactRun>.Update.Set(item => item.DeliveryArchive, reservation)
-                    .Set(item => item.DeliveryArchiveSourceAuthority, sourceAuthority),
+                    .Set(item => item.DeliveryArchiveSourceAuthority, sourceAuthority)
+                    .Set(item => item.KnowledgeOriginals, run.KnowledgeOriginals),
                 new FindOneAndUpdateOptions<DesignArtifactRun> { ReturnDocument = ReturnDocument.After }, ct)
                 ?? await _db.DesignArtifactRuns.Find(scope).FirstOrDefaultAsync(ct);
             archive = run?.DeliveryArchive;
@@ -120,7 +123,8 @@ public partial class DocumentStoreController
                 item.DeliveryArchiveSourceAuthority == null && item.DeliveryArchive != null
                 && item.DeliveryArchive.StoreId == store.Id && item.DeliveryArchive.Target == request.Target
                 && item.DeliveryArchive.ResultHash == request.ResultHash && item.DeliveryArchive.CanShareUploads == request.CanShareUploads),
-                Builders<DesignArtifactRun>.Update.Set(item => item.DeliveryArchiveSourceAuthority, sourceAuthority),
+                Builders<DesignArtifactRun>.Update.Set(item => item.DeliveryArchiveSourceAuthority, sourceAuthority)
+                    .Set(item => item.KnowledgeOriginals, run.KnowledgeOriginals),
                 cancellationToken: ct);
         }
 

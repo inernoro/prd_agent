@@ -929,6 +929,10 @@ public partial class DocumentStoreController : ControllerBase
                 .Skip((page - 1) * pageSize).Limit(pageSize).ToListAsync(HttpContext.RequestAborted);
         }
 
+        if (all && excludeFolders && !navigation)
+            foreach (var item in items)
+                item.Title = DesignKnowledgeSnapshotResolver.ReferenceTitle(item);
+
         // 标黄用：本批文档里哪些存在「单篇」有效分享（未撤销 + 未过期）
         // 过期判定放内存做，规避可空 DateTime 进 Mongo 表达式树
         var now = DateTime.UtcNow;

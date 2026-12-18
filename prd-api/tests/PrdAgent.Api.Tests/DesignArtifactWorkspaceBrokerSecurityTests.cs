@@ -18,6 +18,29 @@ public sealed class DesignArtifactWorkspaceBrokerSecurityTests
 {
     [Fact]
     [Trait("Category", TestCategories.Integration)]
+    public async Task LocalDelivery_OnlyRecoversExactCompletedPackageAfterStorageRecreation()
+    {
+        await using var fixture = await BrokerFixture.CreateAsync();
+        const string id = "run-delivery";
+        var workspace = await fixture.PrepareAsync(id, delivery: true);
+        var original = BuildResult(id, workspace.BaseRevision, "当天十六点前关闭", withCourse: true);
+        await fixture.Broker.CommitResultAsync(id, workspace.TransferToken, original, default);
+        var saved = await fixture.Db.DesignArtifactRuns.Find(x => x.Id == id).SingleAsync();
+        fixture.Storage.MissingKey = saved.WorkspaceResultAssetKey;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => fixture.Broker.ReadDeliveryResultAsync(saved));
+        saved.Status = RunStatuses.Done;
+        var result = await fixture.Broker.ReadDeliveryResultAsync(saved);
+        Assert.Contains("当天十六点前关闭", result.IndexHtml);
+        Assert.DoesNotContain(Convert.ToBase64String(original), JsonSerializer.Serialize(saved));
+        fixture.Storage.Replacement = [1, 2, 3];
+        await Assert.ThrowsAsync<InvalidOperationException>(() => fixture.Broker.ReadDeliveryResultAsync(saved));
+        fixture.Storage.Replacement = null;
+        saved.WorkspaceResultSha256 = new string('0', 64);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => fixture.Broker.ReadDeliveryResultAsync(saved));
+    }
+
+    [Fact]
+    [Trait("Category", TestCategories.Integration)]
     public async Task PrepareCasFailureDoesNotWriteUnownedInputObject()
     {
         await using var fixture = await BrokerFixture.CreateAsync();
@@ -498,7 +521,7 @@ public sealed class DesignArtifactWorkspaceBrokerSecurityTests
         Assert.Equal(128, persisted.RuntimeModelCallCount);
     }
 
-    private static byte[] BuildResult(string runId, string baseRevision, string body)
+    private static byte[] BuildResult(string runId, string baseRevision, string body, bool withCourse = false)
     {
         var html = Encoding.UTF8.GetBytes($"<!doctype html><html><body>{body}</body></html>");
         var htmlFile = new DesignWorkspaceFile(
@@ -507,10 +530,13 @@ public sealed class DesignArtifactWorkspaceBrokerSecurityTests
             Hash(html),
             html.LongLength,
             "text/html");
-        var manifestFiles = new[]
+        var files = new List<DesignWorkspaceFile> { htmlFile };
+        if (withCourse)
         {
-            new DesignArtifactManifestFile(htmlFile.Path, htmlFile.Sha256, htmlFile.Size, htmlFile.MediaType),
-        };
+            var json = """{"chapters":[{"title":"时限","narration":"当天关闭","steps":["按时关闭"],"basis":["原文"],"practice":{"question":"几时？","answer":"当天十六点前"}}],"openQuestions":[],"appliedCorrections":[]}""";
+            files.Add(DesignArtifactWorkspaceContract.ToFile(InformationDeliveryTemplates.CoursePath, "application/json", Encoding.UTF8.GetBytes(json)));
+        }
+        var manifestFiles = files.Select(file => new DesignArtifactManifestFile(file.Path, file.Sha256, file.Size, file.MediaType)).ToArray();
         var manifestValue = new DesignArtifactManifest(
             DesignArtifactWorkspaceBroker.ManifestSchemaVersion,
             DesignArtifactWorkspaceContract.ComputePublicArtifactRevision(manifestFiles),
@@ -530,7 +556,7 @@ public sealed class DesignArtifactWorkspaceBrokerSecurityTests
                 DesignArtifactWorkspaceBroker.SchemaVersion,
                 runId,
                 baseRevision,
-                [htmlFile, manifestFile]),
+                [.. files, manifestFile]),
             DesignArtifactWorkspaceContract.JsonOptions);
     }
 
@@ -647,7 +673,7 @@ public sealed class DesignArtifactWorkspaceBrokerSecurityTests
             return new BrokerFixture(client, connectionString, databaseName, assetRoot, keyRoot);
         }
 
-        internal async Task<PreparedDesignArtifactWorkspace> PrepareAsync(string runId)
+        internal async Task<PreparedDesignArtifactWorkspace> PrepareAsync(string runId, bool delivery = false)
         {
             var now = DateTime.UtcNow;
             var run = new DesignArtifactRun
@@ -657,6 +683,8 @@ public sealed class DesignArtifactWorkspaceBrokerSecurityTests
                 Status = RunStatuses.Running,
                 LeaseOwnerId = "worker-1",
                 LeaseExpiresAt = now.AddMinutes(5),
+                DeliveryTemplateId = delivery ? "team-tutorial" : null,
+                DeliveryCorrectionsClosedAt = delivery ? now : null,
                 Instruction = "生成页面",
                 KnowledgeReferences = [],
             };
@@ -672,8 +700,12 @@ public sealed class DesignArtifactWorkspaceBrokerSecurityTests
         }
     }
 
-    internal sealed class BlockingAssetStorage(IAssetStorage inner) : IAssetStorage
+    internal sealed class BlockingAssetStorage(IAssetStorage inner) : IAssetStorage, IAssetStorageRuntimeInfo
     {
+        public string ProviderName => "local";
+        public string? MissingKey { get; set; }
+        public byte[]? Replacement { get; set; }
+
         private TaskCompletionSource? _saveStarted;
         private TaskCompletionSource? _releaseSave;
         private TaskCompletionSource? _innerSaveCompleted;
@@ -776,7 +808,7 @@ public sealed class DesignArtifactWorkspaceBrokerSecurityTests
             string? type = null) => inner.TryBuildUrlBySha(sha256, mime, domain, type);
 
         public Task<byte[]?> TryDownloadBytesAsync(string key, CancellationToken ct) =>
-            inner.TryDownloadBytesAsync(key, ct);
+            key == MissingKey ? Task.FromResult(Replacement) : inner.TryDownloadBytesAsync(key, ct);
 
         public Task<bool> ExistsAsync(string key, CancellationToken ct) => inner.ExistsAsync(key, ct);
 

@@ -44,3 +44,9 @@ describe('delivery reader evidence', () => {
     expect(check('适用范围未说明，请作者确认。')).toBeUndefined();
   });
 });
+
+it('rejects internal source keys but accepts ordinary document titles and sections', () => {
+  expect(check('依据《知识/01-bd55776944f347c48c2b9c5e548a154a.md》')).toContain('工作区');
+  expect(check('操作', { basis: ['knowledge/upload-01-source-A.md'] })).toContain('工作区');
+  expect(check('依据《归档审核规则》分工，参见 source-A.md')).toBeUndefined();
+});

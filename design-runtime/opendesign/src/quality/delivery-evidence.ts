@@ -7,6 +7,25 @@ const inclusive = /(?:每(?:个)?|单)(?:归档|分)?包(?:条目数|数量)?(?:
 const mention = /不是|并非|不应|不能(?!超过)|错误|有误|不正确|误写|改掉|删除|移除|禁止|请勿|不得写|未经|纠正|未确定|是否|待确认|未说明/;
 const qualified = /经.{1,24}(?:批准|确认|同意)|仅限|例外|特殊情况|特批|如果|若|当.{1,25}时/;
 
+// Compare reader-facing text only. Changing a stylesheet, a receipt array, JSON
+// formatting or a pending question does not apply the author's decision.
+export function deliveryReaderText(html: string, course: string): string {
+  let chapters: unknown = [];
+  try { chapters = JSON.parse(course)?.chapters; } catch { /* Validation reports malformed JSON. */ }
+  const texts = [compact(extractVisibleHtmlText(html))];
+  if (Array.isArray(chapters)) {
+    for (const chapter of chapters) {
+      for (const value of [chapter?.title, chapter?.narration, chapter?.steps, chapter?.basis,
+        chapter?.practice?.question, chapter?.practice?.answer]) {
+        for (const text of Array.isArray(value) ? value : [value]) {
+          if (typeof text === 'string') texts.push(compact(text));
+        }
+      }
+    }
+  }
+  return JSON.stringify(texts);
+}
+
 // Only definite per-package limits count. An instruction to split a total at N implies
 // nothing about the capacity of an individual package. An exception is not a new default.
 function strictLimit(evidence: string[]) {
@@ -35,7 +54,7 @@ export function deliveryEvidenceProblem(html: string, course: string, source: st
     return value;
   });
   const reader = texts.join('\n');
-  const internal = /\/workspace\/(?:knowledge|brief|current|assets)\//i;
+  const internal = /\/workspace\/(?:knowledge|brief|current|assets)\/|(?:knowledge|知识)\/(?:upload-\d{2}-|\d{2}-[0-9a-f]{16,}(?:\.md|\/))/i;
   if (internal.test(decodeHtmlText(html)) || internal.test(reader.replace(/\s+/g, '')))
     return '发现工作区路径。请把网页和课程中的内部引用换成原文实际标题及小节，区分原文和作者裁定。';
   const evidence = [source, ...replies].flatMap(split);
