@@ -304,3 +304,83 @@ describe('跳过分支构建前核实 branch-main 实际发布版本', () => {
     expect(unknown.decisions).toEqual(result.decisions);
   });
 });
+
+describe('CDS image builder bootstrap', () => {
+  const dts = readYaml('.github/workflows/cds-dts-runtime.yml').jobs as Record<string, WorkflowJob>;
+  const builds = Object.keys(JOB_TO_SERVICE).map(id => [id, jobs[id]] as const);
+  builds.push(['dts', dts['build-test-publish']]);
+
+  it('uses the same Node base in both DTS build stages and keeps local defaults', () => {
+    const steps = dts['build-test-publish'].steps ?? [];
+    const build = steps.find(step => step.uses === 'docker/build-push-action@v6');
+    const args = (build?.with as Record<string, string>)?.['build-args'] ?? '';
+    expect(args.split('\n')).toContain('DTS_NODE_BASE=public.ecr.aws/docker/library/node:22-bookworm-slim');
+    const recipe = fs.readFileSync(path.join(repoRoot, 'cds/dts-runtime/Dockerfile'), 'utf8');
+    expect(recipe).toMatch(/^ARG DTS_NODE_BASE=node:22-bookworm-slim$/m);
+    expect(recipe.match(/^FROM .+$/gm)).toEqual(['FROM ${DTS_NODE_BASE} AS artifacts', 'FROM ${DTS_NODE_BASE}']);
+  });
+
+  it('only retries pulls and keeps the same digest across registries', () => {
+    const script = fs.readFileSync(path.join(repoRoot, 'cds/dts-runtime/smoke.sh'), 'utf8');
+    const start = script.indexOf('resolve_fixture() {');
+    const end = script.indexOf('run_owned -d --name cds-dts-mongo-source-ci');
+    expect(start).toBeGreaterThan(0);
+    expect(end).toBeGreaterThan(start);
+    // Exercise the real preparation block without contacting Docker.
+    const run = (mode: string) => execFileSync('bash', ['-eu', '-c', [
+      'timeout() { [[ "$1 $2 $3" == "60s docker pull" ]] || exit 99; echo "$4" >&3; [[ "$4" == "$SOURCE/"* ]]; }',
+      'exec 3>&1',
+      script.slice(start, end),
+      'echo ready "$mongo_image" "$redis_image" "$mysql_image" "$postgres_image" "$rabbit_image"',
+    ].join('\n')], { encoding: 'utf8', env: { GITHUB_ACTIONS: String(mode !== 'local'), SOURCE: mode },
+      stdio: ['ignore', 'pipe', 'pipe'] }).trim().split('\n');
+    expect(run('local')[0]).toMatch(/^ready mongo:8\.0 redis:7\.4\.2-alpine mysql:8\.0 postgres:16-alpine rabbitmq@sha256:/);
+    const primary = run('public.ecr.aws/docker');
+    const fallback = run('mirror.gcr.io');
+    expect(primary).toHaveLength(6);
+    expect(fallback).toHaveLength(11);
+    for (const [i, name] of ['mongo', 'redis', 'mysql', 'postgres', 'rabbitmq'].entries()) {
+      expect(primary[i]).toMatch(/@sha256:[a-f0-9]{64}$/);
+      expect(fallback[i * 2]).toBe(primary[i]);
+      expect(fallback[i * 2 + 1]).toBe(primary[i].replace('public.ecr.aws/docker', 'mirror.gcr.io'));
+      expect(fallback[i * 2 + 1]).toContain('/library/' + name + '@');
+    }
+    expect(fallback[10]).toBe(primary[5].replaceAll('public.ecr.aws/docker', 'mirror.gcr.io'));
+    expect(run('docker.io')).toHaveLength(16);
+    expect(() => run('unavailable')).toThrow();
+  });
+
+  it.each(builds)('%s keeps the primary and uses the same pinned fallback when unavailable', (_, job) => {
+    const steps = job.steps ?? [];
+    const index = steps.findIndex(step => step.uses === 'docker/setup-buildx-action@v3');
+    const probe = steps.findIndex(step => step.id === 'buildkit_source');
+    expect(probe).toBeGreaterThanOrEqual(0);
+    expect(index).toBeGreaterThan(probe);
+    expect(steps[index].with).toMatchObject({
+      'driver-opts': '${{ steps.buildkit_source.outputs.driver }}',
+      'buildkitd-config-inline': '${{ steps.buildkit_source.outputs.config }}',
+    });
+    const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'cds-buildkit-'));
+    try {
+      const output = path.join(temp, 'output');
+      const fake = '#!/bin/sh\n[ "$*" = "pull moby/buildkit:buildx-stable-1" ] || exit 99\necho invoked >> "$PROBES"\nexit "$RESULT"';
+      fs.writeFileSync(path.join(temp, 'docker'), fake, { mode: 0o700 });
+      for (const result of ['0', '1']) {
+        fs.writeFileSync(output, '');
+        const probes = path.join(temp, 'calls-' + result);
+        execFileSync('bash', ['-e', '-c', String(steps[probe].run)], { timeout: 5000,
+          env: { PATH: temp + ':' + process.env.PATH, GITHUB_OUTPUT: output, RESULT: result, PROBES: probes },
+        });
+        expect(fs.readFileSync(probes, 'utf8')).toBe('invoked\n');
+        const lines = fs.readFileSync(output, 'utf8').trim();
+        if (result === '0') expect(lines).toBe('');
+        else expect(lines).toBe([
+          'driver=image=mirror.gcr.io/moby/buildkit@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c',
+          'config<<TOML', '[registry."docker.io"]', '  mirrors = ["mirror.gcr.io"]', 'TOML',
+        ].join('\n'));
+      }
+    } finally {
+      fs.rmSync(temp, { recursive: true, force: true });
+    }
+  });
+});

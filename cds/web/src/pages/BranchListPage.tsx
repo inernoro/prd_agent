@@ -120,7 +120,7 @@ import { apiRequest, ApiError, apiUrl } from '@/lib/api';
 import { canQuickStartBranch } from '@/lib/branch-quick-actions';
 import { branchCardPhase, deployOutcome, deployingServiceIds, isDeployPhase, isDeployStartedPhase, type BranchCardPhase } from '@/lib/branchCardPhase';
 import { profileColor, profileShortName } from '@/lib/replica-colors';
-import { reduceBranchListState, type BranchListAction, type BranchListSlice } from '@/lib/branch-list-state';
+import { branchSnapshotEmpty, reduceBranchListState, type BranchSnapshotFrame, type BranchListAction, type BranchListSlice } from '@/lib/branch-list-state';
 import { releaseCenterHref } from '@/lib/releaseCenter';
 import { branchPreviewUrls } from '@/lib/releaseDialogAddress';
 import { multiPreviewUrl, simplePreviewUrl } from '@/lib/previewUrl';
@@ -2757,7 +2757,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
       return;
     }
     const query = combineActivity ? '&activity=1&consoleEvents=1' : '';
-    const path = `/api/branches/stream?project=${encodeURIComponent(projectId)}${query}`;
+    const path = `/api/branches/stream?project=${encodeURIComponent(projectId)}&snapshot=hint${query}`;
     const diagnostics = observeExperienceStream(combineActivity ? apiUrl(path) : path);
     const source = new EventSource(diagnostics.url);
     let activityConfirmed = false;
@@ -2793,21 +2793,20 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
       if (needsEmptyRecheck) void confirmEmptyBranchList(action.type === 'sseSnapshot' ? action.source : '实时事件');
     };
     source.addEventListener('snapshot', (ev) => {
-      const data = diagnostics.frame((ev as MessageEvent).data, () => parseSseJson<{ branches?: BranchSummary[]; projectId?: string; activity?: boolean }>(ev));
+      const data = diagnostics.frame((ev as MessageEvent).data, () => parseSseJson<BranchSnapshotFrame>(ev));
       if (!data) {
         applySseAction({ type: 'sseMalformed', source: '实时快照' });
         return;
       }
-      if (data.projectId && data.projectId !== projectId) return;
-      if (Array.isArray(data.branches)) {
-        deadline.stop();
-        streamFailures.current = 0;
-        activityConfirmed = combineActivity && data.activity === true;
-        if (activityConfirmed) releaseConsole ??= followBranchConsole(source, handleFailure);
-        setSeparateActivity(combineActivity && !activityConfirmed);
-        setStreamState(current => current === 'offline' || current === 'resuming' ? 'recovering' : current);
-      }
-      applySseAction({ type: 'sseSnapshot', branches: data.branches, source: '实时快照' });
+      const empty = branchSnapshotEmpty(data, projectId);
+      if (empty === undefined) return;
+      deadline.stop();
+      streamFailures.current = 0;
+      activityConfirmed = combineActivity && data.activity === true;
+      if (activityConfirmed) releaseConsole ??= followBranchConsole(source, handleFailure);
+      setSeparateActivity(combineActivity && !activityConfirmed);
+      setStreamState(current => current === 'offline' || current === 'resuming' ? 'recovering' : current);
+      if (empty) applySseAction({ type: 'sseSnapshot', empty, source: '实时快照' });
     });
     source.addEventListener('branch.created', (ev) => {
       const data = parseSseJson<{ branch?: BranchSummary }>(ev);

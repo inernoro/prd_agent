@@ -70,6 +70,7 @@ import type { StateBackingStore, StateDirtyKind, StateSaveHint } from './backing
 import { performance } from 'node:perf_hooks';
 import { setImmediate as yieldToIO } from 'node:timers/promises';
 import { pruneWebhookDeliveries } from '../../services/webhook-delivery-retention.js';
+import { withReleaseLogWindow } from '../../services/release-log-buffer.js';
 import { isReleaseRunInFlight, isSuccessfulReleaseRun } from '../../services/release-retention.js';
 import { recordMainThreadSection, timeMainThreadSection } from '../../services/main-thread-diagnostics.js';
 import { recordFullSnapshot, snapshotCallers, type FullSnapshotReason } from '../../services/experience-diagnostics.js';
@@ -158,7 +159,10 @@ function truncateTail(value: string | undefined, maxBytes: number): string | und
   if (bytes <= maxBytes) return value;
   const prefix = `[cds persisted tail: original ${bytes} bytes]\n`;
   const tailBudget = Math.max(0, maxBytes - Buffer.byteLength(prefix, 'utf8'));
-  return `${prefix}${trimBufferTailToUtf8(Buffer.from(value), tailBudget)}`;
+  // UTF-8 的字节数至少等于 UTF-16 码元数。多取一个码元，切片即使从
+  // 代理对中间开始，也不会改变预算内的尾部字节或旧版的边界替换字符。
+  const suffix = value.slice(-(tailBudget + 1));
+  return `${prefix}${trimBufferTailToUtf8(Buffer.from(suffix), tailBudget)}`;
 }
 
 function sanitizeEvent(event: OperationLogEvent): OperationLogEvent {
@@ -237,49 +241,61 @@ function jsonByteLength(value: unknown): number {
   return Buffer.byteLength(JSON.stringify(value), 'utf8');
 }
 
-function takeLastRecordEntries<T>(record: Record<string, T> | undefined, maxEntries: number): Record<string, T> {
-  if (!record || maxEntries <= 0) return {};
-  const entries = Object.entries(record);
-  if (entries.length <= maxEntries) return record;
-  return Object.fromEntries(entries.slice(-maxEntries)) as Record<string, T>;
-}
-
 /** 再怎么压缩也留下的成功记录数：线上这一版，加上能退回去的上一版。 */
 const MIN_SUCCESSFUL_RELEASE_RUNS = 2;
 
 /**
- * 按发布目标收发布记录：每个目标留最近 `perTarget` 条，外加在途的和最近两次成功的。
- *
- * 原来是全局按键顺序取最后 N 条，再把批次记录拼在后面。重启后读回来的顺序就是
- * 「普通记录在前、批次记录在后」，于是下一次压缩取的「最后 N 条」全是批次记录，
- * 生产环境刚发的那一条反而被丢掉，线上版本变成「从未发布」，也没有可回滚的版本
- * （2026-12-05 MAP 正式环境）。时间顺序只认 startedAt，不认键顺序。
+ * 全局文档压缩只收日志尾部，先保留每笔发布的终态、关联请求和回滚依据。
+ * per-target 的业务保留策略由 StateService 在新增发布时执行，不能因其他项目
+ * 的日志或定时任务变多就提前执行。不得修改内存里的实时流。
  */
 function compactReleaseRuns(
   runs: Record<string, ReleaseRun> | undefined,
-  perTarget: number,
-  maxLogsPerRun: number,
-  protectedIds: Set<string> = new Set(),
+  limit: number,
 ): Record<string, ReleaseRun> {
-  const ordered = Object.entries(runs || {}).sort(([, a], [, b]) => b.startedAt.localeCompare(a.startedAt));
-  const seen = new Map<string, { total: number; successful: number }>();
-  const kept = ordered.filter(([id, run]) => {
-    const count = seen.get(run.targetId) || { total: 0, successful: 0 };
-    seen.set(run.targetId, count);
-    const successful = isSuccessfulReleaseRun(run);
-    return count.total++ < perTarget || protectedIds.has(id) || isReleaseRunInFlight(run)
-      || (successful && count.successful++ < MIN_SUCCESSFUL_RELEASE_RUNS);
-  }).reverse();
-  return Object.fromEntries(kept.map(([id, run]) => [
-    id,
-    {
-      ...run,
-      logs: (run.logs || []).slice(-maxLogsPerRun).map((log) => ({
-        ...log,
-        message: truncateTail(log.message, MAX_SERVICE_DEPLOYMENT_LOG_BYTES) || '',
-      })),
-    },
-  ]));
+  return Object.fromEntries(Object.entries(runs || {}).map(([id, run]) => {
+    const source = run.logs || [];
+    // slice(-0) 等于 slice(0)，在预算最紧时反而会保留所有余下的日志。
+    const logs = limit === 0 ? [] : source.slice(-limit).map((log) => ({
+      ...log,
+      message: truncateTail(log.message, MAX_SERVICE_DEPLOYMENT_LOG_BYTES) || '',
+    }));
+    return [id, source.length > logs.length ? withReleaseLogWindow(run, logs) : { ...run, logs }];
+  }));
+}
+
+/** 去掉所有诊断日志后，账本本身仍超限才进入应急保留。 */
+function essentialReleaseRuns(
+  state: GlobalRest,
+): Record<string, ReleaseRun> {
+  const keep = new Set(Object.values(state.releaseBatches || {}).flatMap(batch => batch.targets.flatMap(row =>
+    [row.previousReleaseId, row.runId, row.rollbackRunId, ...row.attempts.map(attempt => attempt.runId)]
+      .filter((id): id is string => Boolean(id)))));
+  const runs = state.releaseRuns || {};
+  const newestFirst = Object.entries(runs).sort(([, a], [, b]) => b.startedAt.localeCompare(a.startedAt));
+  const seen = new Map<string, { successes: number; failure: boolean }>();
+  for (const [id, run] of newestFirst) {
+    const target = JSON.stringify([run.projectId, run.targetId]);
+    const count = seen.get(target) ?? { successes: 0, failure: false };
+    seen.set(target, count);
+    // 在途、每个目标的最近一次失败、当前版本和上个可回滚版本。
+    if (isReleaseRunInFlight(run)) keep.add(id);
+    else if (isSuccessfulReleaseRun(run)) {
+      if (++count.successes <= MIN_SUCCESSFUL_RELEASE_RUNS) keep.add(id);
+    } else if (!count.failure) {
+      count.failure = true;
+      keep.add(id);
+    }
+  }
+  // 只扩展直接引用，与发布保留策略一致，避免沿 previousReleaseId 保存整条链。
+  for (const id of [...keep]) {
+    const run = runs[id];
+    if (!run) continue;
+    for (const linked of [run.previousReleaseId, run.rollbackTargetReleaseId, run.rollbackOf]) {
+      if (linked) keep.add(linked);
+    }
+  }
+  return Object.fromEntries(Object.entries(runs).filter(([id]) => keep.has(id)));
 }
 
 /**
@@ -326,23 +342,33 @@ function leanScheduledRun(run: ScheduledJobRun): ScheduledJobRun {
   };
 }
 
-// 与 takeLastRecordEntries 使用同一键序。每档只保留前一档的尾部，条目本身
-// 不变，故可在本次快照中复用后缀字节数。超出预算即停，避免编码必丢的旧条目。
-function tailByteCounter(record: Record<string, unknown> | undefined) {
-  const entries = Object.entries(record || {});
+// 每档只保留前一档的尾部。按相反键序计算预算，超限即停，避免为无论如何
+// 都会被丢弃的历史截取日志、分配 Buffer。只在本次同步快照内复用已处理的条目。
+function historyTail<T>(record: Record<string, T>, sanitize: (value: T) => T) {
+  const keys = Object.keys(record);
+  const tail: [string, T][] = [];
   const bytes = [0];
-  return (limit: number, budget: number): number => {
-    const count = Math.min(limit, entries.length);
-    while (bytes.length <= count) {
-      const previous = bytes[bytes.length - 1];
+  function measure(limit: number, budget: number): number {
+    const count = Math.min(limit, keys.length);
+    while (tail.length < count) {
+      const previous = bytes[tail.length];
       if (previous > budget) return Infinity;
-      const [key, value] = entries[entries.length - bytes.length];
+      const key = keys[keys.length - tail.length - 1];
+      const value = sanitize(record[key]);
+      tail.push([key, value]);
       // 保留 JSON 键值转义和 undefined 省略规则，减掉外层 {}，非空项间补逗号。
       const item = jsonByteLength({ [key]: value }) - 2;
       bytes.push(previous + item + Number(previous > 0 && item > 0));
     }
     return bytes[count];
-  };
+  }
+  // 只有通过预算的档位才能落库。恢复输入顺序，保留数字键和 __proto__ 等自有属性。
+  function materialize(limit: number): Record<string, T> {
+    const count = Math.min(limit, keys.length);
+    if (count > tail.length) throw new Error('Unmeasured history tail');
+    return Object.fromEntries(tail.slice(0, count).reverse());
+  }
+  return { measure, materialize };
 }
 
 // 以整个根字段为比较和写入单位。数组顺序、嵌套键、授权数据等仍按原有 JSON 语义比较。
@@ -361,13 +387,24 @@ function encodeFields(source: object, fields: GlobalFields): number {
 }
 
 function compactGlobalRestToFit(restOfState: GlobalRest, fields?: GlobalFields): GlobalRest {
-  const counters = [
-    tailByteCounter(restOfState.logs),
-    tailByteCounter(restOfState.containerLogArchives),
-    tailByteCounter(restOfState.serviceDeployments),
-  ];
-  // globalRestOf 已为这三类生成对象；先计入键和 {}，上方只累计括号内的字节。
-  const fixed = { ...restOfState, logs: {}, containerLogArchives: {}, serviceDeployments: {} };
+  const logs = historyTail(restOfState.logs || {}, entries =>
+    (entries || []).slice(-MAX_LOGS_PER_BRANCH).map(sanitizeOperationLog));
+  const archives = historyTail(restOfState.containerLogArchives || {}, entries =>
+    (entries || []).slice(-MAX_CONTAINER_ARCHIVES_PER_BRANCH).map(sanitizeContainerArchive));
+  const deployments = historyTail(restOfState.serviceDeployments || {}, sanitizeServiceDeployment);
+  const counters = [logs.measure, archives.measure, deployments.measure];
+  // 在可能新增 releaseRuns 等字段前占位，保持既有的文档键序。原始三张表不改动。
+  restOfState.logs = {};
+  restOfState.containerLogArchives = {};
+  restOfState.serviceDeployments = {};
+  const finish = (limit: number): GlobalRest => {
+    restOfState.logs = logs.materialize(limit);
+    restOfState.containerLogArchives = archives.materialize(limit);
+    restOfState.serviceDeployments = deployments.materialize(limit);
+    return restOfState;
+  };
+  // 先计入键和 {}，上方只累计括号内的字节。
+  const fixed = { ...restOfState };
   delete fixed.releaseRuns;
   delete fixed.scheduledJobRuns;
   // 保留预算检查已经产生的 JSON，避免在克隆后再次编码数 MB 的相同内容。
@@ -383,21 +420,19 @@ function compactGlobalRestToFit(restOfState: GlobalRest, fields?: GlobalFields):
     const extra = (fields ? encodeFields(runs, fields) : jsonByteLength(runs)) - 2;
     return extra + Number(extra > 0) <= budget;
   };
-  if (fits()) return restOfState;
+  if (fits()) return finish(Infinity);
 
   // These fields are diagnostic/history data. They must never make the
   // control-plane state unflushable; projects/branches already live in split
   // collections and stay intact.
-  // Batch request receipts and rollback evidence must survive diagnostic compaction.
-  const batchRunIds = new Set(Object.values(restOfState.releaseBatches || {}).flatMap(batch => batch.targets.flatMap(row =>
-    [row.previousReleaseId, row.runId, row.rollbackRunId, ...row.attempts.map(attempt => attempt.runId)]
-      .filter((id): id is string => Boolean(id)))));
+  let previousLogLimit = Infinity;
   const retentionSteps = [200, 100, 50, 20, 10, 5, 0];
   for (const maxEntries of retentionSteps) {
-    restOfState.logs = takeLastRecordEntries(restOfState.logs, maxEntries);
-    restOfState.containerLogArchives = takeLastRecordEntries(restOfState.containerLogArchives, maxEntries);
-    restOfState.serviceDeployments = takeLastRecordEntries(restOfState.serviceDeployments, maxEntries);
-    restOfState.releaseRuns = compactReleaseRuns(restOfState.releaseRuns, maxEntries, Math.min(20, Math.max(0, maxEntries)), batchRunIds);
+    const logLimit = Math.max(1, Math.min(20, maxEntries));
+    if (logLimit < previousLogLimit) {
+      restOfState.releaseRuns = compactReleaseRuns(restOfState.releaseRuns, logLimit);
+      previousLogLimit = logLimit;
+    }
     // 定时任务运行史同属「诊断/历史」，也整段嵌在 global 文档里。这道兜底此前对它
     // 视而不见——运行史一旦把文档顶过上限，compact 走完整条阶梯也压不下来，
     // global 文档就此写不进去，连分支/项目的后续变更一起丢（Codex #1471 P1）。
@@ -409,15 +444,19 @@ function compactGlobalRestToFit(restOfState: GlobalRest, fields?: GlobalFields):
       restOfState.scheduledJobs,
       maxEntries,
     );
-    if (fits(maxEntries)) return restOfState;
+    if (fits(maxEntries)) return finish(maxEntries);
   }
 
+  // 尽量保留每笔最后一行。连一行都放不下时，先试无日志账本。
+  restOfState.releaseRuns = compactReleaseRuns(restOfState.releaseRuns, 0);
+  if (fits(0)) return finish(0);
+  restOfState.releaseRuns = essentialReleaseRuns(restOfState);
   // 固定部分已超预算时最后一档也可能没有比较 runs。不得复用上一个档位。
   if (fields) {
     fields.set('releaseRuns', JSON.stringify(restOfState.releaseRuns));
     fields.set('scheduledJobRuns', JSON.stringify(restOfState.scheduledJobRuns));
   }
-  return restOfState;
+  return finish(0);
 }
 
 function globalRestOf(state: CdsState, fields?: GlobalFields): GlobalRest {
@@ -427,18 +466,6 @@ function globalRestOf(state: CdsState, fields?: GlobalFields): GlobalRest {
   delete (restOfState as Partial<CdsState>).deploymentRuns;
   delete (restOfState as Partial<CdsState>).deploymentIntents;
   delete (restOfState as Partial<CdsState>).deploymentVersions;
-  restOfState.logs = Object.fromEntries(
-    Object.entries(state.logs || {}).map(([branchId, logs]) => [
-      branchId,
-      (logs || []).slice(-MAX_LOGS_PER_BRANCH).map(sanitizeOperationLog),
-    ]),
-  );
-  restOfState.containerLogArchives = Object.fromEntries(
-    Object.entries(state.containerLogArchives || {}).map(([branchId, archives]) => [
-      branchId,
-      (archives || []).slice(-MAX_CONTAINER_ARCHIVES_PER_BRANCH).map(sanitizeContainerArchive),
-    ]),
-  );
   // 2026-07-09（debt.cds.state-json #1/#2）：这两类日志字段已拆独立 collection
   // （cds_activity_logs / cds_webhook_deliveries），global doc 不再携带——追加一条
   // 日志不再重写整份 global 文档。
@@ -446,12 +473,6 @@ function globalRestOf(state: CdsState, fields?: GlobalFields): GlobalRest {
   delete (restOfState as Partial<CdsState>).githubWebhookDeliveries;
   delete (restOfState as Partial<CdsState>).selfUpdateHistory;
   delete (restOfState as Partial<CdsState>).acceptanceTasks;
-  restOfState.serviceDeployments = Object.fromEntries(
-    Object.entries(state.serviceDeployments || {}).map(([deploymentId, deployment]) => [
-      deploymentId,
-      sanitizeServiceDeployment(deployment),
-    ]),
-  );
   // executor.runningContainers 是运行期派生字段（executor-registry 每次心跳重算，
   // 读取处以 `?? branches.length` 兜底），绝不应进入持久化文档。broadcastState
   // （唯一的 onSave 监听器）会在 save() 之后同步把它重新戳到 live state 上；写入
