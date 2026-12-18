@@ -394,6 +394,8 @@ CDS 按以下规则校验稿件。驳回回执返回规则编号。用 `intake` 
 node <技能根>/cds/scripts/design/watch.mjs check --design <稿件> --side <design|impl> --feedback <反馈编号>
 ```
 
+`check` 先核对指派。确认轮到另一位智能体，且稿件、控制权和反馈编号一致时，只读摘要等待。准备动手时再读本稿原文，复查指派。检查记录与认领分开保存。短暂断线时，交接查询在原时限内最多重读一次。写入结果不明时，按请求编号和控制权回读，禁止自动重发。
+
 | `action` | 做什么 |
 | --- | --- |
 | `act` | 有 `controlId` 时按[正式指派流程](#从稿件链接接续)核对角色和线程，先 `pickup` 并回读。旧线程仅在已有执行授权时使用 `claim --expect <预计时长>`，完成后回复并 `release --next <下一手>`。带 `unclear` 时先读，确实无需动作就 `release --skip` |

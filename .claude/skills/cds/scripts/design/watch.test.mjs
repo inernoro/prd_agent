@@ -1,7 +1,7 @@
 // node --test .claude/skills/cds/scripts/design/watch.test.mjs
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { claimAlive, decide, nextOf, span } from './watch.mjs';
+import { claimAlive, decide, nextOf, span, waitingThread } from './watch.mjs';
 
 const t0 = Date.parse('2026-12-01T10:00:00Z');
 const design = { id: 'p:design', label: '设计智能体', kind: 'design-agent' };
@@ -9,6 +9,24 @@ const impl = { id: 'p:impl', label: '实现智能体', kind: 'impl-agent' };
 const admin = { id: 'basic:admin', label: 'admin', kind: 'person' };
 const thread = (...replies) => ({ id: 'FDB-1', status: 'responded', author: impl, createdAt: '2026-11-30T00:00:00Z', body: '## 诉求\n\n请复核', replies });
 const say = (author, at, body) => ({ author, at, body });
+
+test('只在完整指派给另一位智能体且线程仍开放时按摘要等待', () => {
+  const task = thread();
+  const ctl = { id: 'CTL-1', holder: design, feedbackId: task.id };
+  const row = { mine: false, state: 'waiting', control: ctl };
+  const summary = { action: 'wait', controlId: ctl.id, feedbackId: task.id, actor: impl, holder: design, threads: [task] };
+  const check = (control = row, continuation = summary, id = task.id) => waitingThread({ control, continuation }, id);
+  assert.equal(check(), task);
+  assert.equal(check({ ...row, state: 'stalled' }), task);
+  assert.equal(check({ ...row, mine: true }), undefined);
+  assert.equal(check({ ...row, control: { ...ctl, holder: admin } }, { ...summary, holder: admin }), undefined);
+  assert.equal(check(row, summary, 'FDB-'), undefined);
+  for (const change of [{ actor: design }, { actor: null }, { holder: impl }, { holder: { ...design, kind: impl.kind } },
+    { controlId: 'CTL-2' }, { feedbackId: 'FDB-2' }, { action: 'receive' }, { threads: {} }, { threads: [] },
+    { threads: [{ ...task, stage: 'done' }] }, { threads: [{ ...task, status: 'closed' }] }]) {
+    assert.equal(check(row, { ...summary, ...change }), undefined);
+  }
+});
 
 test('读最后几行的「下一手」', () => {
   assert.deepEqual(nextOf('正文\n\n下一手：设计方'), { who: '设计方', why: '' });
