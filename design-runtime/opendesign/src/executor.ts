@@ -839,7 +839,7 @@ export class DesignTaskExecutor {
         });
         if (task.deliveryCorrections) {
           platformRules.unshift(
-            'The narration text alone will be read aloud. Each narration must contain the actual actionable instruction from the chapter. The practice narration speaks the question and its correct answer. Never use a chapter description or refer to the screen in place of narration.',
+            'The narration text alone will be read aloud. Each narration must contain the actual actionable instruction from the chapter. For a dedicated practice chapter, read practice.question followed by the full practice.answer in narration. Do not stop after describing the scenario. Never use a chapter description or refer to the screen in place of narration.',
             'The reader blocks all scripts. Show answers in plain text or native <details><summary> elements. No script, onclick, or button to show an answer.',
             'Read the actual instruction in brief/task.json, including the author focus and number of chapters. Use headings from the documents for citations. The original source and its Markdown snapshot describe ONE source. No workspace paths or internal IDs in the page, questions, course, or speech.',
             'Do not add formal scope, compliance checks, notifications or new deadlines. Distinguish the event a deadline governs from other steps. Copy a stated scope verbatim. Cite each new rule from the author as 作者裁定. Narrate the actual steps and rules, not a chapter description.',

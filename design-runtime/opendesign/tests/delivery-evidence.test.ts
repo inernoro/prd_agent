@@ -174,3 +174,23 @@ describe('reviewing questions separately from operational instructions', () => {
     expect(check('审核人逐包明确确认', {practice, narration:practice.question+practice.answer, steps:['找出例外']})).toBeUndefined();
   });
 });
+
+describe('practice narration must do more than restate the scenario', () => {
+  const practice = {
+    question: '练习题：周三上午已逐包提交归档任务，当天16:10仍未关闭，应该如何处理？',
+    answer: '审核人必须明确批准归档超时，并记录超时原因。',
+  };
+  const review = (narration: string) => check('规则练习', {practice, narration, steps:['判断应执行的操作']});
+  it('rejects a scene description disguised as a complete exercise even when it ends in a period', () => {
+    expect(review('通过给定场景练习规则应用：周三上午已逐包提交归档任务，当天16:10仍未关闭的处理方式。')).toContain('讲稿');
+  });
+  it('detects an abbreviated prompt after spacing and punctuation changes', () => {
+    expect(review('练习：当天 １６：１０ 仍未关闭，怎么办？')).toContain('讲稿');
+  });
+  it('keeps an actual answer, including a paraphrase or a quote of the chosen option', () => {
+    expect(review(practice.question + practice.answer)).toBeUndefined();
+    expect(review('周三上午已逐包提交归档任务，当天16:10仍未关闭。审核人应批准并留因，这是正确的处理方式。')).toBeUndefined();
+    expect(check('核对示例', {practice: {question:'应选择立即停止工作还是继续？',answer:'立即停止工作'}, steps:['选择'], narration:'立即停止工作。'})).toBeUndefined();
+    expect(check('说明', {practice:{question:'',answer:''}, steps:['阅读'],narration:'介绍时间冲突的处理方式。'})).toBeUndefined();
+  });
+});

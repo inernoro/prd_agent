@@ -82,6 +82,21 @@ function deadlineGuard(evidence: string[]): (phrase: string) => string | undefin
   };
 }
 
+// A polished introduction can repeat the question as a statement and omit
+// the whole answer. Only reject a bare scenario, never require a verbatim
+// answer or assume that a normal instructional chapter needs an exercise.
+function onlyPracticePrompt(spoken: string, question: string, answer: string) {
+  const end = /(?:的(?:处理方式|处理方法|解决办法|做法|操作步骤)|(?:应当|应该|应|要)?(?:如何处理|怎么处理|怎么办))[。.!?]*$/;
+  if (!end.test(spoken)) return false;
+  const plain = (value: string) => value.replace(/\p{P}/gu, '');
+  const scenario = (value: string) => plain(value
+    .replace(/^[^,。.!?:]{0,20}(?:练习|场景|思考题|问题)[^,。.!?:]{0,20}:(?!\d)/, '')
+    .replace(end, ''));
+  const subject = scenario(spoken);
+  return subject.length >= 8 && scenario(compact(question)).endsWith(subject)
+    && plain(spoken) !== plain(compact(answer));
+}
+
 // The original evidence is captured before tools run. Reader text may quote real file names,
 // but must not cite a private execution path as the location of a source.
 export function deliveryEvidenceProblem(html: string, course: string, source: string, replies: string[]): string | undefined {
@@ -118,8 +133,9 @@ export function deliveryEvidenceProblem(html: string, course: string, source: st
       const question = chapter.practice?.question;
       const withoutLabel = (t: string) => compact(t).replace(/^(?:练习题|思考题|练习|问题)[:.]/, '');
       const unanswered = /(?:(?:答案|解答|解析|处理方式|处理方法|做法|操作步骤)(?:如下|见下文)|(?:答案|解答|解析)(?:为|是|:))[。.:!]*$/;
-      if (typeof question === 'string' && chapter.practice?.answer
-        && (withoutLabel(spoken) === withoutLabel(question) || unanswered.test(spoken)))
+      if (typeof question === 'string' && question.trim() && typeof chapter.practice.answer === 'string' && chapter.practice.answer.trim()
+        && (withoutLabel(spoken) === withoutLabel(question) || unanswered.test(spoken)
+          || onlyPracticePrompt(spoken, question, chapter.practice.answer)))
         return '第 ' + (index + 1) + ' 章的讲稿在答案前中断。请让 narration 先说出练习题，再完整讲出 practice.answer 中的具体做法、条件和例外。';
       if (/^(?:本章|这一章|本节)(?:说明|介绍|概述|通过|讲解|展示)[^。！？!?]{0,68}(?:步骤|规则|要求|流程|掌握程度|理解程度|操作方法|相关内容)(?:[,，](?:所有|均|都|无|需)[^。！？!?]{0,26})?[。！!]?$/.test(spoken))
         return '第 ' + (index + 1) + ' 章只有章节简介。请逐章检查 narration，直接用完整讲稿说出具体操作、条件、例外，练习章口头说出题目和答案。';
