@@ -2,14 +2,35 @@
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
-import { PauseCreation } from './PauseCreation';
+import { PauseCreation, PausedCreation } from './PauseCreation';
+import { inFilter } from './WorksList';
 import { QueueCard } from './RunProgress';
 import { RunNoteComposer } from './RunNotes';
-import type { QcRun } from './types';
+import { ProgressPreview } from './ResultPanel';
+import type { QcRun, QcTemplate } from './types';
 
-const api = vi.hoisted(() => ({ pause: vi.fn(), retry: vi.fn() }));
+const api = vi.hoisted(() => ({ pause: vi.fn(), retry: vi.fn(), note: vi.fn(), preview: vi.fn() }));
 vi.mock('@/services/real/webPages', () => ({ cancelDesignArtifactRun: api.pause }));
-vi.mock('@/services/real/quickCreation', () => ({ retryQuickCreationRun: api.retry }));
+vi.mock('@/services/real/quickCreation', () => ({ retryQuickCreationRun: api.retry, addQuickCreationRunNote: api.note, readQuickCreationScenePreview: api.preview }));
+
+it('同一版分镜第一次读取失败时，允许同时重新加载大画面和缩略图', async () => {
+  vi.stubGlobal('IntersectionObserver', class {
+    constructor(private onChange: (entries: { isIntersecting: boolean }[]) => void) {}
+    observe() { this.onChange([{ isIntersecting: true }]); }
+    disconnect() {}
+  });
+  api.preview.mockResolvedValue({ success: false });
+  const paused = { ...run, status: 'paused', stages: [], scenes: [
+    { index: 1, title: '片头', status: 'ready', previewRevision: 'a'.repeat(64) },
+  ] } as QcRun;
+  await act(async () => { root.render(<ProgressPreview run={paused} template={{} as QcTemplate} />); });
+  expect(api.preview).toHaveBeenCalledTimes(2);
+  api.preview.mockResolvedValue({ success: true, data: { html: '<p>已保存的片头</p>' } });
+  await click('重新加载预览');
+  expect(host.querySelectorAll('iframe[data-qc="live-scene-frame"]')).toHaveLength(2);
+  expect(host.textContent).not.toContain('预览暂不可用');
+  expect(api.preview).toHaveBeenCalledTimes(4);
+});
 
 let host: HTMLDivElement;
 let root: Root;
@@ -39,14 +60,14 @@ it('只对本人且仍能停下的任务展示暂停，确认前不发请求，�
     expect(host.textContent).toBe('');
   }
   render(<PauseCreation run={run} />);
-  await click('暂停创作');
+  await click('暂停');
   await click('取消');
   expect(api.pause).not.toHaveBeenCalled();
-  await click('暂停创作');
+  await click('暂停');
   api.pause.mockResolvedValueOnce({ success: true, data: { cancelRequested: true } });
   await click('确认暂停');
   expect(api.pause).toHaveBeenCalledWith(run.id);
-  expect(host.textContent).toContain('等待生成服务确认');
+  expect(host.textContent).toContain('正在暂停');
   expect(host.querySelector('button')).toBeNull();
   render(<PauseCreation run={{ ...run, status: 'paused' }} />);
   expect(host.textContent).toBe('');
@@ -54,30 +75,38 @@ it('只对本人且仍能停下的任务展示暂停，确认前不发请求，�
 
 it('排队时解释退出队列，冲突时显示真实错误', async () => {
   render(<PauseCreation run={{ ...run, status: 'queued' }} />);
-  await click('暂停创作');
-  expect(host.textContent).toContain('退出队列');
+  await click('退出排队');
+  expect(host.textContent).toContain('位置让给下一位');
   api.pause.mockResolvedValueOnce({ success: false, error: { message: '已进入保存' } });
-  await click('确认暂停');
+  await click('确认退出排队');
   expect(host.querySelector('[role="alert"]')?.textContent).toBe('已进入保存');
 });
 
 it.each([
-  [true, false, '从断点继续', 'resume'],
-  [false, false, '用原稿重新排队', 'requeue'],
-  [true, true, '用原稿重新排队', 'requeue'],
-] as const)('有断点 %s，手动重来 %s，补充要求随继续提交', async (retained, restart, button, action) => {
+  [true, false, 'resume'],
+  [false, false, 'requeue'],
+  [true, true, 'requeue'],
+] as const)('有断点 %s，手动重来 %s，补充要求随继续提交', async (retained, restart, action) => {
   const failure = { actions: retained ? ['resume', 'requeue'] : ['requeue'] };
   const saved = vi.fn();
   const changed = { id: 'next' };
+  const paused = { ...run, status: 'paused', failure, canAddNotes: true } as QcRun;
   api.retry.mockResolvedValueOnce({ success: true, data: changed });
-  render(<RunNoteComposer run={{ ...run, status: 'paused', failure } as QcRun} onSaved={saved} onOpenWebEdit={vi.fn()} />);
+  render(<><PausedCreation run={paused} busy={false} onRefresh={vi.fn()} />
+    <RunNoteComposer run={paused} onSaved={saved} onOpenWebEdit={vi.fn()} /></>);
   const text = host.querySelector('textarea')!;
   act(() => {
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(text, '第二幕改成水彩');
     text.dispatchEvent(new Event('input', { bubbles: true }));
   });
-  if (restart) act(() => host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
-  await click(button);
+  if (restart) {
+    await click('从头重新做');
+    await click('取消');
+    expect(api.retry).not.toHaveBeenCalled();
+    await click('从头重新做');
+    expect(api.retry).not.toHaveBeenCalled();
+    await click('确认从头做');
+  } else await click('继续');
   expect(api.retry).toHaveBeenCalledTimes(1);
   expect(api.retry).toHaveBeenCalledWith('original', expect.objectContaining({ action, note: '第二幕改成水彩', noteId: expect.stringMatching(/^[a-f0-9]{32}$/) }));
   expect(saved).toHaveBeenCalledWith(changed);
@@ -86,8 +115,83 @@ it.each([
 it('有空位但没有接单时不承诺即将开始，不展示其他人的明细', () => {
   const queue = { capacity: 1, position: 1, ahead: 0, running: 0, startInSec: 0, waitedSec: 73, shared: true };
   render(<QueueCard run={{ ...run, status: 'queued', queue }} />);
-  expect(host.textContent).toContain('还未接单');
+  expect(host.textContent).toContain('还没开始处理');
   expect(host.textContent).toContain('01:13');
   expect(host.textContent).not.toContain('即将开始');
   expect(host.querySelector('button')).toBeNull();
+});
+
+it('暂停时单独发送只保存要求，不会开始制作', async () => {
+  const paused = { ...run, status: 'paused', canAddNotes: true } as QcRun;
+  api.note.mockResolvedValueOnce({ success: true, data: paused });
+  render(<RunNoteComposer run={paused} onSaved={vi.fn()} onOpenWebEdit={vi.fn()} />);
+  const text = host.querySelector('textarea')!;
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(text, '换成暖色');
+    text.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await click('发送');
+  expect(api.note).toHaveBeenCalledWith(run.id, expect.any(String), '换成暖色');
+  expect(api.retry).not.toHaveBeenCalled();
+  expect(host.textContent).toContain('继续时一起用上');
+});
+
+it('退出排队没有断点时可直接重新排队，不出现从头做', async () => {
+  const paused = { ...run, status: 'paused', pause: { from: 'queued' }, failure: { actions: ['requeue'] } } as QcRun;
+  api.retry.mockResolvedValueOnce({ success: true, data: { id: 'next' } });
+  render(<><PausedCreation run={paused} busy={false} onRefresh={vi.fn()} />
+    <RunNoteComposer run={paused} onSaved={vi.fn()} onOpenWebEdit={vi.fn()} /></>);
+  expect(host.textContent).not.toContain('从头重新做');
+  await click('重新排队');
+  expect(api.retry).toHaveBeenCalledWith(run.id, expect.objectContaining({ action: 'requeue' }));
+});
+
+it('进度暂时不可查时不会无提示地重新制作', async () => {
+  const refresh = vi.fn();
+  const paused = { ...run, status: 'paused', pause: { progressUnknown: true }, failure: { actions: ['requeue'] } } as QcRun;
+  render(<PausedCreation run={paused} busy={false} onRefresh={refresh} />);
+  await click('重新检查进度');
+  expect(refresh).toHaveBeenCalledOnce();
+  await click('从头重新做');
+  await click('取消');
+  expect(api.retry).not.toHaveBeenCalled();
+});
+
+it('生成服务未就绪时保留补充内容，说明暂时不能继续，重试只发一次', async () => {
+  const paused = { ...run, status: 'paused', failure: { actions: ['resume', 'requeue'] } } as QcRun;
+  const failed = vi.fn();
+  const saved = vi.fn();
+  api.retry.mockResolvedValueOnce({ success: false, error: { code: 'RUNTIME_NOT_READY', message: '请检查输入' } })
+    .mockResolvedValueOnce({ success: true, data: { id: 'new' } });
+  render(<><PausedCreation run={paused} busy={false} onRefresh={vi.fn()} />
+    <RunNoteComposer run={paused} onActionError={failed} onSaved={saved} onOpenWebEdit={vi.fn()} /></>);
+  const text = host.querySelector('textarea')!;
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(text, '最后一幕用暖色');
+    text.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await click('继续');
+  expect(failed).toHaveBeenLastCalledWith(expect.stringContaining('生成服务暂时不可用'));
+  expect(text.value).toBe('最后一幕用暖色');
+  expect(saved).not.toHaveBeenCalled();
+  await click('继续');
+  expect(api.retry).toHaveBeenCalledTimes(2);
+  expect(api.retry.mock.calls[1]).toEqual(api.retry.mock.calls[0]);
+  expect(saved).toHaveBeenCalledOnce();
+});
+
+it('暂停归入进行中，失败、试看确认仍需处理', () => {
+  const item = { status: 'paused' } as Parameters<typeof inFilter>[0];
+  expect(inFilter(item, 'active')).toBe(true);
+  expect(inFilter(item, 'attention')).toBe(false);
+  expect(inFilter({ ...item, status: 'failed' }, 'attention')).toBe(true);
+  expect(inFilter({ ...item, status: 'trial-ready' }, 'attention')).toBe(true);
+});
+
+it('满员时说明容量和位置，不承诺没有依据的开始时间', () => {
+  render(<QueueCard run={{ ...run, status: 'queued', queue: { capacity: 2, position: 2, ahead: 1, running: 2, shared: true } }} />);
+  expect(host.textContent).toContain('排队中 · 第 2 位');
+  expect(host.textContent).toContain('同时最多生成 2 个');
+  expect(host.textContent).toContain('网页和视频轮流制作');
+  expect(host.textContent).not.toContain('接单');
 });

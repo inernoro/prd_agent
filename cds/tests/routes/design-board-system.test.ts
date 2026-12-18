@@ -1,8 +1,10 @@
 import { once } from 'node:events';
+import { execFile, spawnSync } from 'node:child_process';
+import { promisify } from 'node:util';
 import { createHash, randomUUID } from 'node:crypto';
 import { deflateRawSync, deflateSync } from 'node:zlib';
 import { createRequire } from 'node:module';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import type { Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -11,6 +13,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createDesignWorkspaceRouter, normalizedDesignPath } from '../../src/routes/design-workspace.js';
+import { designProjectKeyOwnerUserId } from '../../src/services/engineering-planning-access.js';
 import { projectKeyAllowsRequest, resolveApiLabel } from '../../src/server.js';
 import { DesignBoardService, InMemoryBoardRevisionStore, type DesignBoardCommit } from '../../src/services/design-board.js';
 import { crc32 } from '../../src/utils/zip.js';
@@ -21,8 +24,10 @@ import {
   applyJsonCanvasDocument,
   arrangeBoardFrames,
   attachBoardDesignReferences,
+  buildBoardFrameRuntimeBridge,
   buildBoardZipBytes,
   buildW3cDesignTokensJson,
+  formatBoardVisualTweakPatch,
   parseBoardZipBytes,
   parsePortableDcHtml,
   renderBoardReviewDocumentHtml,
@@ -545,7 +550,21 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
     expect(tokensDoc.color.canvas.boardAccent.$type).toBe('color');
     expect(buildW3cDesignTokensJson(boardObj).dimension).toBeDefined();
     expect(toJsonCanvasDocument(boardObj).edges).toEqual([]);
-    expect(toPortableDcHtml(boardObj)).toContain('data-artboard-id="方案 A"');
+    const portableHtml = toPortableDcHtml(boardObj);
+    expect(portableHtml).toContain('data-artboard-id="方案 A"');
+    expect(portableHtml).toContain('overscroll-behavior:none');
+    expect(portableHtml).toContain('touch-action:none');
+    expect(portableHtml).toContain('user-select:none');
+    expect(portableHtml).toContain('class="frame-shield"');
+    expect(portableHtml).toContain('id="grid-layer"');
+    expect(portableHtml).toContain('class="brand-id"');
+    expect(portableHtml).toContain('class="frame-dot"');
+    expect(portableHtml).not.toContain('按住任意位置拖移 · 双击画面进入交互');
+    expect(portableHtml).toContain('setPointerCapture');
+    expect(portableHtml).toContain('inertiaRaf');
+    const roundtripParsed = parsePortableDcHtml(portableHtml);
+    expect(roundtripParsed.isDcHtml).toBe(true);
+    expect(roundtripParsed.frames[0].html).not.toContain('data-cds-portable-bridge');
   });
 
   it('renders Figma + FigJam mixed library, light cross-references, sandboxed HTML canvas, and Present mode with zero emojis', async () => {
@@ -764,6 +783,11 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
       ),
     );
     expect(canvasHtml).toContain('sandbox="allow-scripts"');
+    expect(canvasHtml).toContain('data-testid="board-canvas-topbar"');
+    expect(canvasHtml).toContain('class="db-canvas-grid-layer"');
+    expect(canvasHtml).not.toContain('class="db-board-editorial-head"');
+    expect(canvasHtml).not.toContain('class="db-float-top-row"');
+    expect(canvasHtml).toContain('data-testid="board-fullscreen-toggle-btn"');
     expect(canvasHtml).toContain('画面排布');
     expect(canvasHtml).toContain('导入 HTML / .dc.html');
     expect(canvasHtml).toContain('交互与摆位');
@@ -1959,4 +1983,323 @@ describe('CDS Design Freeform Board (FigJam + Open Standards) Contract', () => {
     expect(promotedBrief).toBeDefined();
     expect(promotedBrief!.title.length).toBeLessThanOrEqual(180);
   }, 30_000);
+
+  it('runs newcomer CLI full chain (frameworks -> template -> validate -> create personal board -> upload html/dc.html/zip -> download 6 formats -> visibility team) without design-publish permission', async () => {
+    // Verify designProjectKeyOwnerUserId prefers human:<userId> principalId, then issuedByAccountId, ignoring notificationHandoff and createdBy/claimedBy labels
+    expect(
+      designProjectKeyOwnerUserId({
+        id: 'k0',
+        label: 'Device Bound Key',
+        hash: 'h',
+        scope: 'rw',
+        createdAt: '2026-12-17T00:00:00Z',
+        principalId: 'human:u-zhou',
+        issuedByAccountId: 'u-admin',
+      }),
+    ).toBe('u-zhou');
+    expect(
+      designProjectKeyOwnerUserId({
+        id: 'k1',
+        label: 'Key 1',
+        hash: 'h',
+        scope: 'rw',
+        createdAt: '2026-12-17T00:00:00Z',
+        createdBy: 'github-login-not-account-id',
+        claimedBy: 'operator-login-not-account-id',
+        issuedByAccountId: 'u-lin',
+        notificationHandoff: {
+          accountId: 'u-admin',
+          previousAccountId: 'u-lin',
+          byAccountId: 'u-admin',
+          reason: 'oncall',
+          at: '2026-12-17T01:00:00Z',
+        },
+      }),
+    ).toBe('u-lin');
+    expect(
+      designProjectKeyOwnerUserId({
+        id: 'k2',
+        label: 'Key 2',
+        hash: 'h',
+        scope: 'rw',
+        createdAt: '2026-12-17T00:00:00Z',
+        createdBy: 'github-login-not-account-id',
+      }),
+    ).toBeUndefined();
+
+    // Simulate a standard project-key Agent actor WITHOUT designAccess='publish' (only 'read' on design workspace, verified issuedByAccountId='u-lin')
+    const newcomerAgentActor: DesignActor = {
+      kind: 'agent',
+      id: 'project-key:newcomer-demo-key',
+      label: 'Newcomer CLI Agent',
+      ownerUserId: 'u-lin',
+      steward: false,
+      permissions: ['read'],
+    };
+    currentActor = newcomerAgentActor;
+
+    const baseOrigin = api.replace(`/api/projects/${projectId}/design`, '');
+    const cliPath = path.resolve(process.cwd(), '../.claude/skills/cds/cli/cdscli.py');
+    const candidates = process.platform === 'win32' ? ['python', 'python3'] : ['python3', 'python'];
+    const pythonCmd =
+      candidates.find(cmd => spawnSync(cmd, ['--version'], { encoding: 'utf8' }).status === 0) ?? 'python3';
+    const execFileAsync = promisify(execFile);
+    const workDir = await mkdtemp(path.join(tmpdir(), 'cds-newcomer-board-cli-'));
+
+    const runCli = async (...cliArgs: string[]) => {
+      try {
+        const { stdout } = await execFileAsync(pythonCmd, [cliPath, ...cliArgs], {
+          cwd: workDir,
+          encoding: 'utf8',
+          maxBuffer: 16 * 1024 * 1024,
+          env: {
+            ...process.env,
+            CDS_HOST: baseOrigin,
+            CDS_PROJECT_ID: projectId,
+            CDS_PROJECT_KEY: 'cdsp_newcomer_regular_key',
+            AI_ACCESS_KEY: '',
+          },
+        });
+        return JSON.parse(stdout) as { ok: boolean; data: Record<string, any> };
+      } catch (err: any) {
+        throw new Error(`CLI failed (${cliArgs.join(' ')}): ${err?.stdout ?? ''}\n${err?.stderr ?? err?.message ?? ''}`);
+      }
+    };
+
+    try {
+      // 1. Discover frameworks
+      const fwRes = await runCli('design', 'board', 'frameworks');
+      expect(fwRes.ok).toBe(true);
+      expect(fwRes.data.frameworks.some((f: any) => f.id === 'FW-CDS-UI')).toBe(true);
+
+      // 2. Pull authoritative framework HTML starter template
+      const html1aPath = path.join(workDir, '1a-baseline.html');
+      const tplRes = await runCli(
+        'design',
+        'board',
+        'template',
+        '--framework',
+        'FW-CDS-UI',
+        '--title',
+        '服务健康与证书巡检台',
+        '--out',
+        html1aPath,
+      );
+      expect(tplRes.data.frameworkId).toBe('FW-CDS-UI');
+      expect(tplRes.data.bytes).toBeGreaterThan(1000);
+
+      // 3. Validate starter template against 9-gate framework compliance validator
+      const valRes = await runCli(
+        'design',
+        'board',
+        'validate',
+        '--framework',
+        'FW-CDS-UI',
+        '--file',
+        html1aPath,
+        '--strict',
+      );
+      expect(valRes.data.passed).toBe(true);
+      expect(valRes.data.errorCount).toBe(0);
+
+      // 4. Create personal empty board (zero design-publish permission required!)
+      const createdRes = await runCli(
+        'design',
+        'board',
+        'create',
+        '--title',
+        '服务健康与证书巡检台 Demo',
+        '--layout',
+        'row',
+        '--empty',
+      );
+      const boardId = createdRes.data.board.id as string;
+      expect(boardId).toMatch(/^BRD-/);
+      expect(createdRes.data.board.visibility).toBe('personal');
+      expect(createdRes.data.board.ownerId).toBe('u-lin');
+      expect(createdRes.data.board.frames).toHaveLength(0);
+
+      // Verify personal isolation: issuing owner (u-lin) & creating Agent see it, while other colleagues (u-zhou) do NOT see it in list()!
+      // Also verify an unowned legacy agent board (without ownerUserId) stays isolated from human member lists!
+      await boardService.create(
+        projectId,
+        { kind: 'agent', id: 'project-key:legacy-anon-key', label: 'Legacy Agent', permissions: ['read'] },
+        { title: '无归属旧版智能体草稿', empty: true },
+      );
+      currentActor = writerActor;
+      const ownerBoards = (await (await fetch(`${api}/boards`)).json()).boards as DesignBoardEntry[];
+      expect(ownerBoards.map(b => b.id)).toEqual([boardId]);
+      currentActor = otherWriterActor;
+      const colleagueBoards = (await (await fetch(`${api}/boards`)).json()).boards as DesignBoardEntry[];
+      expect(colleagueBoards).toEqual([]);
+      currentActor = stewardActor;
+      const stewardBoards = (await (await fetch(`${api}/boards`)).json()).boards as DesignBoardEntry[];
+      expect(stewardBoards).toHaveLength(1);
+      expect(stewardBoards[0].title).toBe('无归属旧版智能体草稿');
+      currentActor = newcomerAgentActor;
+
+      // 5. Upload frame 1a (.html) with structured sticky note
+      const put1a = await runCli(
+        'design',
+        'board',
+        'put-frame',
+        boardId,
+        '--code',
+        '1a',
+        '--title',
+        '基准巡检视图',
+        '--file',
+        html1aPath,
+        '--width',
+        '1280',
+        '--height',
+        '800',
+        '--definition',
+        '统一汇总实例探针与证书剩余有效期',
+        '--approach',
+        '单栏高密度表格配顶部异常筛选胶囊',
+        '--tradeoff',
+        '详情日志需点开右侧抽屉查看',
+      );
+      expect(put1a.data.board.frames).toHaveLength(1);
+      expect(put1a.data.board.notes).toHaveLength(1);
+
+      // 6. Download all 6 formats (.dc.html, .zip, .canvas, .tokens.json, png, pdf)
+      const formats: Array<[string, string]> = [
+        ['dc-html', 'export.dc.html'],
+        ['zip', 'export.zip'],
+        ['canvas', 'export.canvas'],
+        ['tokens', 'export.tokens.json'],
+        ['png', 'export.png'],
+        ['pdf', 'export.pdf'],
+      ];
+      for (const [fmt, filename] of formats) {
+        const dest = path.join(workDir, filename);
+        const exp = await runCli('design', 'board', 'export', boardId, '--format', fmt, '--out', dest);
+        expect(exp.data.bytes).toBeGreaterThan(20);
+        const st = await stat(dest);
+        expect(st.size).toBe(exp.data.bytes);
+      }
+
+      // 7. Round-trip upload .zip into a second personal board
+      const zipCreated = await runCli(
+        'design',
+        'board',
+        'create',
+        '--title',
+        'ZIP 回导校验画板',
+        '--zip',
+        path.join(workDir, 'export.zip'),
+      );
+      expect(zipCreated.data.board.frames).toHaveLength(1);
+
+      // 8. Toggle board visibility to team and back to personal via CLI
+      const teamVis = await runCli('design', 'board', 'visibility', boardId, '--set', 'team');
+      expect(teamVis.data.board.visibility).toBe('team');
+      const personalVis = await runCli('design', 'board', 'visibility', boardId, '--set', 'personal');
+      expect(personalVis.data.board.visibility).toBe('personal');
+    } finally {
+      await rm(workDir, { recursive: true, force: true });
+    }
+  }, 45_000);
+
+  it('counter-scales zoomed-out frame captions, compiles clean runtime inspector bridge JS, and persists 2000-char Agent CSS tweak patches', async () => {
+    const bridgeMarkup = buildBoardFrameRuntimeBridge('__cdsPortableBridge', 'frm-1a');
+    const bridgeScriptMatch = /<script\s+data-cds-portable-bridge>([\s\S]*?)<\/script>/i.exec(bridgeMarkup);
+    expect(bridgeScriptMatch).not.toBeNull();
+    // Validate generated runtime inspector script is 100% syntactically valid JavaScript
+    expect(() => new Function(bridgeScriptMatch![1])).not.toThrow();
+
+    const patchText = formatBoardVisualTweakPatch({
+      boardId: 'BRD-0C03B1',
+      frameCode: '1a',
+      frameTitle: '1a · 现状基准 · 单表全宽巡检与侧滑抽屉',
+      tweaks: [
+        {
+          elId: 'el-1',
+          selector: 'header.bar > button.cta',
+          tag: 'button',
+          textLabel: '新增巡检域名',
+          base: { fontSize: 13, fontWeight: 500, borderRadius: 8, padX: 12, padY: 6, offsetX: 0, offsetY: 0 },
+          current: { fontSize: 14, fontWeight: 700, borderRadius: 14, padX: 16, padY: 8, offsetX: 0, offsetY: -2 },
+          changedProps: ['fontSize', 'fontWeight', 'borderRadius', 'padX', 'padY', 'offsetY'],
+        },
+        {
+          elId: 'el-2',
+          selector: 'div.kpi-grid > div.card:nth-of-type(1)',
+          tag: 'div',
+          textLabel: '纳管巡检域名 6',
+          base: { fontSize: 12, fontWeight: 400, borderRadius: 12, padX: 14, padY: 12, offsetX: 0, offsetY: 0 },
+          current: { fontSize: 12, fontWeight: 600, borderRadius: 16, padX: 18, padY: 14, offsetX: 2, offsetY: 0 },
+          changedProps: ['fontWeight', 'borderRadius', 'padX', 'padY', 'offsetX'],
+        },
+      ],
+      intentNote: '主操作按钮视觉重心上提，首排巡检指标卡圆角与外层视口对齐并拉开内距呼吸感',
+    });
+
+    expect(patchText).toContain('[视觉微调补丁 · BRD-0C03B1 / 1a 现状基准 · 单表全宽巡检与侧滑抽屉]');
+    expect(patchText).toContain('`header.bar > button.cta` ("新增巡检域名")');
+    expect(patchText).toContain('font-weight: 700 (原 500)');
+    expect(patchText).toContain('border-radius: 14px (原 8px)');
+    expect(patchText).toContain('translate: 0px -2px');
+    expect(patchText).toContain('设计意图: 主操作按钮视觉重心上提');
+    expect(patchText.length).toBeGreaterThan(400);
+    expect(EMOJI_OR_CIRCLED_RE.test(patchText)).toBe(false);
+
+    // Verify >400 char multi-element visual tweak patch persists cleanly into frame.comments via decide endpoint
+    const createdRes = await fetch(`${api}/boards`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title: '元素微调与缩小题注可读性测试画板',
+        frames: [
+          {
+            id: 'f-wide-1a',
+            code: '1a',
+            title: '1a · 现状基准 · 单表全宽巡检与侧滑抽屉',
+            file: '1a.html',
+            x: 40,
+            y: 56,
+            width: 1280,
+            height: 840,
+            html: '<!doctype html><html><body><button class="cta">新增巡检域名</button></body></html>',
+          },
+        ],
+      }),
+    });
+    expect(createdRes.status).toBe(201);
+    const createdBoard = ((await createdRes.json()) as { board: DesignBoardEntry }).board;
+
+    const decideRes = await fetch(`${api}/boards/${createdBoard.id}/frames/f-wide-1a/decide`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'comment', comment: patchText }),
+    });
+    expect(decideRes.status).toBe(201);
+    const updatedBoard = ((await decideRes.json()) as { board: DesignBoardEntry }).board;
+    expect(updatedBoard.frames[0].comments?.[0]?.body).toBe(patchText);
+
+    // Verify portable .dc.html includes counter-scaled --inv-z / --max-hs, #tweak-capsule, #hud-pill, clean-title, and compiles valid viewer script
+    const dcHtml = toPortableDcHtml(updatedBoard, { readOnlyShare: true });
+    expect(dcHtml).toContain('--inv-z:1');
+    expect(dcHtml).toContain('--max-hs:');
+    expect(dcHtml).toContain('data-clean-title="现状基准 · 单表全宽巡检与侧滑抽屉"');
+    expect(dcHtml).toContain('id="tweak-capsule"');
+    expect(dcHtml).toContain('id="hud-pill"');
+    expect(dcHtml).toContain('批注 1');
+    expect(bridgeMarkup).toContain('isUniqueSelector');
+    expect(bridgeMarkup).toContain('parseTranslatePair');
+    expect(EMOJI_OR_CIRCLED_RE.test(dcHtml)).toBe(false);
+
+    const viewerScripts = [...dcHtml.matchAll(/<script>([\s\S]*?)<\/script>/gi)];
+    expect(viewerScripts.length).toBeGreaterThanOrEqual(1);
+    for (const m of viewerScripts) {
+      expect(() => new Function(m[1])).not.toThrow();
+    }
+
+    const reparsed = parsePortableDcHtml(dcHtml);
+    expect(reparsed.frames[0].html).toBe(
+      '<!doctype html><html><body><button class="cta">新增巡检域名</button></body></html>',
+    );
+  });
 });

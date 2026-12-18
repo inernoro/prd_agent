@@ -30,7 +30,7 @@ it('only a verified incremental manifest may stand in for a missing uniform comm
     .toMatchObject({ target: next, phase: 'await_deploy' });
   expect(delivery({ ...retained, previewDeployment: { commitSha, status: 'starting' } },
     'b'.repeat(40), 'running').phase).toBe('deploying');
-  expect(delivery(facts, null, 'error').phase).toBe('deploy_failed');
+  expect(delivery(facts, null, 'error').phase).toBe('runtime_down');
   expect(delivery({ ...facts, previewDeployment: { ...run, servingVersionVerified: false } }, null, 'running').phase).toBe('confirming');
   expect(delivery({ ...facts, githubCommitSha: 'b'.repeat(40) }, null, 'running').phase).toBe('pushed');
 });
@@ -105,6 +105,40 @@ function client(fetch: typeof globalThis.fetch, path?: string, pageUrl = loginEn
 afterEach(() => {
   vi.clearAllTimers();
   vi.useRealTimers();
+});
+
+it('跳转被取消或浏览器拒绝时允许手动重试，不会自动重复登录', async () => {
+  vi.useFakeTimers();
+  const script = buildWidgetScript('owned', 'main');
+  const navigation = script.slice(script.indexOf('function syncLoginNavigation('), script.indexOf('  var dragState='));
+  const assign = vi.fn();
+  const button = { disabled: false, lastChild: { nodeValue: '' }, setAttribute: vi.fn(), removeAttribute: vi.fn() };
+  const feedback = { dataset: { result: '' }, textContent: '', replaceChildren() { this.textContent = ''; } };
+  const signIn = vm.runInNewContext(navigation + 'signInToPreview', {
+    root: { isConnected: true }, authEntry: () => loginEntry, siteLoginEntry: loginEntry, siteSignInEnabled: true,
+    branchConnectionState: 'connected', branchStreamInterrupted: false,
+    siteAccountAction: '', loginNavigation: null, feedbackTimer: null, location: { assign }, window: new EventTarget(),
+    v13Root: { querySelector: (selector: string) => selector.includes('.cds-login') ? button :
+      selector === '.cds-feedback' || selector.startsWith('[data-result') ? feedback : null },
+    setTimeout, clearTimeout, setInterval, clearInterval, URL, performance,
+  });
+  const pending = signIn();
+  signIn(true);
+  await vi.advanceTimersByTimeAsync(14999);
+  expect(assign).toHaveBeenCalledOnce();
+  expect(button.disabled).toBe(true);
+  await vi.advanceTimersByTimeAsync(1);
+  await pending;
+  expect(button.disabled).toBe(false);
+  expect(feedback.textContent).toContain('重试');
+  expect(assign).toHaveBeenCalledOnce();
+  assign.mockImplementationOnce(() => { throw new Error('navigation blocked'); });
+  await signIn(true);
+  expect(assign).toHaveBeenLastCalledWith(loginEntry + '?useCurrentAccount=true&chooseProjectAccount=true');
+  expect(button.disabled).toBe(false);
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(feedback.textContent).toBe('');
+  expect(vi.getTimerCount()).toBe(0);
 });
 
 it.each(['unbound', 'denied'])('a legacy app does not offer the same rejected login again (%s)', async result => {

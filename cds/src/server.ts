@@ -4,7 +4,7 @@ import { serveMemberWidget } from './services/member-widget.js';
 import { MemberVersionDispatch, versionDispatchHeader } from './services/member-version-dispatch.js';
 import { lifecycleStopGate } from './services/branch-lifecycle.js';
 import { CodeReviewUserKeys } from './services/code-review-user-keys.js';
-import { createInstanceCatalogRouter } from './routes/instance-catalog.js';
+import { createInstanceCatalogRouter, previewAlternate } from './routes/instance-catalog.js';
 import { internalPendingReplayAuth } from './services/internal-pending-replay-auth.js';
 import express from 'express';
 import { isHostedSitePreviewRequest, omitHostedSitePreviewBody, redactHostedSitePreviewLog, registryCredentialLogPath } from './services/hosted-site-preview-log-policy.js';
@@ -47,7 +47,7 @@ import { createCredentialSelfCheckRouter } from './routes/credential-self-check.
 import { createIdentityRouter, resolveUserCredential, userCredentialRouteAllowed } from './routes/identity.js';
 import {
   authorityMapConnectionPath, CDS_MAP_CONNECTION_PATH, CLUSTER_MAP_CONNECTION_PATH, CLUSTER_MAP_CONNECTION_PROTOCOL,
-  ClusterIdentityService, clusterProjectRepository,
+  ClusterIdentityService, branchResourceSegment, clusterProjectRepository,
 } from './services/cluster-identity.js';
 import { trustedClusterIdentity, type ClusterIdentityContext, type ClusterMapConnection } from './services/cluster-identity-context.js';
 import { canHumanAccessProject as clusterHumanProjectAccess } from './services/human-project-access.js';
@@ -65,7 +65,7 @@ import { createScheduledJobsRouter } from './routes/scheduled-jobs.js';
 import { createReportsRouter, createPublicReportShareRouter } from './routes/reports.js';
 import { createCodeReviewsRouter } from './routes/code-reviews.js';
 import { createEngineeringPlanningRouter, normalizedPlanningPath } from './routes/engineering-planning.js';
-import { designProjectKeyAuthor, resolveEngineeringPlanningAccess } from './services/engineering-planning-access.js';
+import { designProjectKeyAuthor, designProjectKeyOwnerUserId, resolveEngineeringPlanningAccess } from './services/engineering-planning-access.js';
 import { createPullRequestMerges } from './services/pull-request-merges.js';
 import { createCommitContainment } from './services/commit-containment.js';
 import { createDesignGitHubAncestry, createDesignPullRequestPaths, createDesignShippingLookup, readDesignProductionRelease } from './services/design-shipping.js';
@@ -84,7 +84,7 @@ import { DesignBoardService, type DesignBoardCommit } from './services/design-bo
 import { toPortableDcHtml } from './shared/design-board.js';
 import { DesignWorkspaceService, type DesignWorkspaceCommit } from './services/design-workspace.js';
 import { createDesignFrameworkBrowser, createDesignReferenceBrowser } from './services/design-framework-browser.js';
-import { createDesignAcceptanceContainer, createDesignCoverContainer, createDesignHandoffContainer, createDesignReferenceContainer } from './services/design-cover-container.js';
+import { createDesignAcceptanceContainer, createDesignBoardSnapshotContainer, createDesignCoverContainer, createDesignHandoffContainer, createDesignReferenceContainer } from './services/design-cover-container.js';
 import { computeCdsPrebuiltImageRef } from './services/cds-prebuilt.js';
 import { createDesignAcceptanceBrowser } from './services/design-acceptance-browser.js';
 import { createDesignCaptureCache } from './services/design-capture-cache.js';
@@ -1144,6 +1144,7 @@ function buildApiLabelIndex() {
     'POST /releases/targets/:id/governance/enable': '启用发布审批',
     'POST /releases/targets/:id/conflict-check': '核验真实冲突',
     'POST /releases/targets/:id/authorizations': '申请发布批准',
+    'POST /releases/authorizations/:id/recheck': '复核发布主干',
     'POST /releases/authorizations/:id/approve': '批准发布申请',
     'POST /releases/authorizations/:id/reject': '拒绝发布申请',
     'POST /releases/authorizations/:id/revoke': '撤销发布批准',
@@ -2048,11 +2049,12 @@ function presentedAiAccessKey(req: express.Request): string | undefined {
       })();
 }
 
+type IdentityMember = PairingMember & { branchProjectId?: string };
 export function projectKeyAllowsRequest(
   req: express.Request,
   key: NonNullable<ReturnType<StateService['findAgentKeyForAuth']>>,
   state: StateService,
-  member?: PairingMember,
+  member?: IdentityMember,
 ): boolean {
   if (key.memberPrincipalId) {
     // These routes also pass through the member project guard and its response projections.
@@ -2078,8 +2080,9 @@ export function projectKeyAllowsRequest(
   if (collaboration) {
     if (!dtsCredentialAllowed(state, { kind: 'project-key', id: key.keyId }, key.projectId)) return false;
     if ([req.query.project, req.query.projectId].some(target => target !== undefined
-      && (typeof target !== 'string' || state.getProject(target)?.id !== key.projectId))) return false;
+      && (typeof target !== 'string' || (member ? member.projects[key.projectId] !== target : state.getProject(target)?.id !== key.projectId)))) return false;
     if (!projectPath) {
+      if (req.method === 'GET' && req.path === '/api/cluster/identity/status') return hasProjectAccess || legacy;
       if (!/^\/api(?:\/|$)/i.test(url) || isPublicAccessRequestRoute(req.method, url)) return true;
       if (/^\/api\/projects$/i.test(url)) return req.method === 'GET' || req.method === 'HEAD';
       if (/^\/api\/config$/i.test(url)) return req.method === 'GET' || req.method === 'HEAD';
@@ -2097,10 +2100,13 @@ export function projectKeyAllowsRequest(
       if ((req.method === 'POST' && /^\/api\/releases\/targets(?:\/local-prod|\/[^/]+\/reclaim)?$/i.test(url))
         || (req.method === 'PATCH' && /^\/api\/releases\/targets\/[^/]+$/i.test(url))) return hasProjectAccess || legacy;
       if (/^\/api\/branches\/state-audit$/i.test(url)) return false;
-      const branchPath = /^\/api\/branches\/([^/]+)(?:\/|$)/i.exec(url);
-      if (branchPath && !['stream', 'cleanup-damaged-containers', 'cleanup-stopped', 'cleanup-orphan-containers'].includes(branchPath[1].toLowerCase())) {
+      const segment = branchResourceSegment(url);
+      if (segment) {
+        if (member) {
+          return (hasProjectAccess || legacy) && !!member.branchProjectId && member.branchProjectId === member.projects[key.projectId];
+        }
         try {
-          const branch = state.getBranch(decodeURIComponent(branchPath[1]));
+          const branch = state.getBranch(decodeURIComponent(segment));
           if (!branch || (branch.projectId || 'default') !== key.projectId) return false;
           if (hasProjectAccess || legacy) return true;
           if (/\/database-init\/run$/i.test(url)) return false;
@@ -2181,7 +2187,7 @@ export function projectKeyAllowsRequest(
 }
 
 /** Check if a request is from an approved AI session */
-function resolveAiSession(req: express.Request, stateService?: StateService, member?: PairingMember): ApprovedAiSession | null {
+function resolveAiSession(req: express.Request, stateService?: StateService, member?: IdentityMember): ApprovedAiSession | null {
   const cluster = trustedClusterIdentity(req);
   if (cluster) return cluster.aiSession ?? null;
   const headerKey = presentedAiAccessKey(req);
@@ -2470,7 +2476,8 @@ export function clusterIdentityResolver(options: {
       }
       if (user && !session) session = { createdAt: new Date().toISOString(), expiresAt: new Date(Date.now() + sessionTtlMs).toISOString() };
       const legacyMachine = !user && legacy && tokenMatches(req.headers['x-cds-token'] as string | undefined, legacy.token());
-      const aiSession = user ? null : resolveAiSession(virtual, stateService, member) || (legacyMachine
+      const branchProjectId = typeof req.body.branchProjectId === 'string' ? req.body.branchProjectId : undefined;
+      const aiSession = user ? null : resolveAiSession(virtual, stateService, { ...member, branchProjectId }) || (legacyMachine
         ? { id: 'legacy-machine', agentName: 'AI (legacy machine credential)', token: '', approvedAt: '', expiresAt: '' } : null);
       if (!user && !aiSession) { res.status(401).json({ error: 'cluster_credential_rejected' }); return; }
       const stamps = virtual as express.Request & {
@@ -2510,6 +2517,38 @@ export function clusterIdentityResolver(options: {
   };
 }
 
+// The normal server authenticates in middleware. The standalone issuer has no
+// such middleware and must verify a durable Agent grant against this request's
+// majority snapshot before sending any registered member URLs to the CLI.
+export function clusterAgentDiscovery(cluster: ClusterIdentityService, state: () => StateService): express.RequestHandler {
+  return (req, res) => {
+    const session = resolveAiSession(req, state());
+    if (!session || !(session.id.startsWith('projkey:') || session.id.startsWith('globalkey:'))) {
+      res.status(401).json({ error: 'cluster_credential_rejected' });
+      return;
+    }
+    sendClusterIdentityStatus(req, res, cluster);
+  };
+}
+
+function sendClusterIdentityStatus(req: express.Request, res: express.Response, clusterIdentity: ClusterIdentityService) {
+  const status = clusterIdentity.status();
+  const context = trustedClusterIdentity(req);
+  if (context?.unavailableProjects && (context.user?.isSystemOwner || context.aiSession?.id === 'static')) {
+    Object.assign(status, { unavailableProjects: context.unavailableProjects });
+  }
+  const projectId = (req as express.Request & { cdsProjectKey?: { projectId: string } }).cdsProjectKey?.projectId;
+  if (projectId && 'members' in status && status.members) {
+    status.members = status.members.map(m => ({ ...m, projects: Object.fromEntries(Object.entries(m.projects).filter(([id]) => id === projectId)) }));
+  }
+  if (projectId && 'projects' in status && status.projects) status.projects = Object.fromEntries(Object.entries(status.projects).filter(([, local]) => local === projectId));
+  const access = (req as express.Request & { cdsAccess?: { access: AgentKeyAccess } }).cdsAccess?.access;
+  if (access && access.projects !== 'all' && !projectId && 'members' in status && status.members) {
+    status.members = status.members.map(m => ({ ...m, projects: Object.fromEntries(Object.entries(m.projects).filter(([id]) => access.projects.includes(id))) }));
+  }
+  res.setHeader('Cache-Control', 'no-store'); res.json(status);
+}
+
 export function createServer(deps: ServerDeps): express.Express {
   const app = express();
   const clusterIdentity = new ClusterIdentityService(deps.config.repoRoot, deps.stateService, deps.serverEventLogStore);
@@ -2530,6 +2569,7 @@ export function createServer(deps: ServerDeps): express.Express {
   app.disable('x-powered-by');
   const configuredPublicBaseUrl = process.env.CDS_PUBLIC_BASE_URL?.trim();
   const passkeyOrigin = trustedAuthOrigin(configuredPublicBaseUrl);
+  const memberAlternate = previewAlternate(deps.config.repoRoot, passkeyOrigin?.origin);
   const dashboardPasskeys = process.env.CDS_PASSKEYS_ENABLED === '1';
   const hostedSiteLogin = process.env.CDS_HOSTED_SSO_ENABLED === '1'
     && Boolean(deps.authStore?.oidcArtifacts) && Number(process.versions.node.split('.')[0]) >= 22;
@@ -2768,6 +2808,10 @@ export function createServer(deps: ServerDeps): express.Express {
   app.use((req, res, next) => {
     const key = presentedAiAccessKey(req);
     const match = key?.startsWith('cdsp_') ? deps.stateService.findAgentKeyForAuth(key) : null;
+    // A paired member forwards the original credential. The resolver authenticates
+    // the member again and checks the actual method, resource and project.
+    if (match && !match.memberPrincipalId && req.method === 'POST' && req.path === '/api/cluster/identity/resolve'
+      && clusterIdentity.memberOf(req)) return next();
     if (match && !projectKeyAllowsRequest(req, match, deps.stateService)) {
       const error = match.projectAccess || (match.planningAccess && match.designAccess) ? 'project_key_scope'
         : match.designAccess ? 'design_key_scope' : 'planning_key_scope';
@@ -2865,6 +2909,14 @@ export function createServer(deps: ServerDeps): express.Express {
   //
   const readiness = new ReadinessMonitor(deps.shell);
   app.get('/healthz', async (req, res) => {
+    // Anonymous peer reachability only. This cannot assert branch ownership,
+    // login, or permission to deploy. Never expose the diagnostic body here.
+    if (req.query.probe === 'preview') {
+      const ok = selfMaintenance.isHealthy();
+      res.set({ 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' });
+      res.status(ok ? 200 : 503).json({ ok });
+      return;
+    }
     // ?lightweight=1 跳过所有 shell + fs check,只回最轻的 200 ok,
     // 给监控/forwarder 探活用,避免 docker / fs 调用拖慢心跳。
     if (req.query.lightweight === '1') {
@@ -3625,7 +3677,7 @@ export function createServer(deps: ServerDeps): express.Express {
       void clusterIdentity.authenticate(req, res, caller).then(handled => { if (!handled) next(); }).catch(next);
       return;
     }
-    if (serveMemberWidget(req, res, clusterIdentity, deps.stateService, deploymentRunService, deps.getPublishedRoutes)) return;
+    if (serveMemberWidget(req, res, clusterIdentity, deps.stateService, deploymentRunService, deps.getPublishedRoutes, memberAlternate)) return;
     // Only a replay matched by the process-local operation gate has already been admitted.
     if (clusterIdentity.getConfig()?.role !== 'member'
       || pendingReplayGate.isTrusted(req)
@@ -4680,23 +4732,7 @@ export function createServer(deps: ServerDeps): express.Express {
   app.use('/api', createInstanceCatalogRouter(deps.config.repoRoot,
     path.resolve(__dirname, '..', 'web', 'dist', 'cds-instances.json')));
 
-  app.get('/api/cluster/identity/status', (req, res) => {
-    const status = clusterIdentity.status();
-    const context = trustedClusterIdentity(req);
-    if (context?.unavailableProjects && (context.user?.isSystemOwner || context.aiSession?.id === 'static')) {
-      Object.assign(status, { unavailableProjects: context.unavailableProjects });
-    }
-    const projectId = (req as express.Request & { cdsProjectKey?: { projectId: string } }).cdsProjectKey?.projectId;
-    if (projectId && 'members' in status && status.members) {
-      status.members = status.members.map(m => ({ ...m, projects: Object.fromEntries(Object.entries(m.projects).filter(([id]) => id === projectId)) }));
-    }
-    if (projectId && 'projects' in status && status.projects) status.projects = Object.fromEntries(Object.entries(status.projects).filter(([, local]) => local === projectId));
-    const access = (req as express.Request & { cdsAccess?: { access: AgentKeyAccess } }).cdsAccess?.access;
-    if (access && access.projects !== 'all' && !projectId && 'members' in status && status.members) {
-      status.members = status.members.map(m => ({ ...m, projects: Object.fromEntries(Object.entries(m.projects).filter(([id]) => access.projects.includes(id))) }));
-    }
-    res.setHeader('Cache-Control', 'no-store'); res.json(status);
-  });
+  app.get('/api/cluster/identity/status', (req, res) => sendClusterIdentityStatus(req, res, clusterIdentity));
   app.put('/api/cluster/identity/config', async (req, res) => {
     res.locals.cdsSuppressRequestBodyLog = true;
     if (!isHumanSystemOwner(req) && resolveAiSession(req, deps.stateService)?.id !== 'static') {
@@ -6364,11 +6400,6 @@ export function createServer(deps: ServerDeps): express.Express {
     ? new MongoProjectRevisionStore<DesignBoardCommit>(planningMongoUri, process.env.CDS_MONGO_DB || 'cds_state_db', 'cds_design_board_commits')
     : new FileProjectRevisionStore<DesignBoardCommit>(path.join(
       path.dirname(deps.stateFile ?? path.join(deps.config.repoRoot, '.cds', 'state.json')), 'design-boards'));
-  const designBoards = new DesignBoardService(designBoardStore, {
-    readDesigns: (projectId, actor) => designWorkspace.designEntries(projectId, actor),
-    knownProjects: () => deps.stateService.getProjects().map(project => project.id),
-    promoteBrief: (projectId, actor, input) => designWorkspace.promoteBoardFrameBrief(projectId, actor, input),
-  });
   const installedWebDist = path.join(deps.config.repoRoot, 'cds', 'web', 'dist');
   const isolatedDesignBrowser = !isPreviewInstance() && clusterIdentity.getConfig()?.role !== 'member'
     && fs.existsSync(path.join(installedWebDist, '.build-sha'));
@@ -6380,6 +6411,12 @@ export function createServer(deps: ServerDeps): express.Express {
     const image = origin.exitCode === 0 && computeCdsPrebuiltImageRef(parseGitHubRepoFullName(origin.stdout), sha);
     return image ? image.replace('/cds-dist:', '/cds-design-cover:') : undefined;
   };
+  const designBoards = new DesignBoardService(designBoardStore, {
+    readDesigns: (projectId, actor) => designWorkspace.designEntries(projectId, actor),
+    knownProjects: () => deps.stateService.getProjects().map(project => project.id),
+    promoteBrief: (projectId, actor, input) => designWorkspace.promoteBoardFrameBrief(projectId, actor, input),
+    ...(isolatedDesignBrowser ? { renderSnapshot: createDesignBoardSnapshotContainer(deps.shell, resolveDesignBrowserImage) } : {}),
+  });
   const siteContains = new Map<string, ReturnType<typeof createCommitContainment>>();
   const remoteSiteContains = createDesignGitHubAncestry(deps.stateService, githubAppClient, undefined, deps.serverEventLogStore);
   const pullRequestMerges = createPullRequestMerges({ recorded: (projectId, numbers) => planning.mergedPullRequests(projectId, numbers),
@@ -6554,7 +6591,14 @@ export function createServer(deps: ServerDeps): express.Express {
           const credential = deps.stateService.getAgentKeys(projectId).find(item => item.id === projKey.keyId);
           if (credential) {
             const author = designProjectKeyAuthor(credential);
-            return { kind: 'agent', id: author.id, label: author.label, permissions: ['read'] };
+            const ownerUserId = designProjectKeyOwnerUserId(credential);
+            return {
+              kind: 'agent',
+              id: author.id,
+              label: author.label,
+              ...(ownerUserId ? { ownerUserId } : {}),
+              permissions: ['read'],
+            };
           }
         }
       }

@@ -5,10 +5,38 @@
 用户只说一句话，例如「/cds 修复工程规划的看板，把逾期债务排到最前」。属于菜单「设计」。剩下的由本流程完成。
 
 **先区分自由画板与正式设计稿**：
-- **Demo / 前端探索 / 多方向视觉选型 → 优先做自由画板（`BRD-*`，免申请 `design-publish` 权限，默认个人空间不干扰他人）**：直接复用常规项目凭据调用 MCP `cds_framework_get_template` → `cds_framework_validate` → `cds_board_create`（默认 `visibility: "personal"`，仅归属人列表可见、不污染团队《设计》主页；直达链接 `/design?project=<项目 ID>&board=BRD-XXXX` 可发给用户审阅或 Present 演示，需要团队协作时再一键「共享到团队」）。
+- **Demo / 前端探索 / 多方向视觉选型 → 优先做自由画板（`BRD-*`，免申请 `design-publish` 权限，默认个人空间不干扰他人）**：即使用户只说「帮我设计一个 XX 的 Demo」而**只字未提「画板」**，也直接走自由画板轨道！复用常规项目凭据调用 `cdscli design board`（或 MCP `/api/projects/<项目 ID>/design/boards-mcp`）：`frameworks` → `template` → `validate --strict` → `create --empty` → `put-frame`（默认 `visibility: "personal"`，仅归属人列表可见、不污染团队《设计》主页；直达链接 `/design?project=<项目 ID>&board=BRD-XXXX` 可发给用户全屏无遮挡审阅或 Present 演示，需要团队协作时再一键「共享到团队」）。
 - **方向定稿 / 锁定实施基线 / 7 种客观验收 → 发布正式设计稿（`DSN-*`，需 `design-publish` 权限）**：发布之前不改正式代码；没有设计发布授权时先申请 `design-publish` 授权。用户同时要求实现时，先完成设计确认，再按本稿的 `交接清单.md` 实现（第六节）。
 
 **交接在 CDS 完成。** 从原需求、评论和交接清单读取背景。将实施反馈和验收结果写回原线程。用户说明任务、确认产品取舍，必要时完成独立复核与签收。
+
+## 零、Demo 与前端探索（免申权直落个人自由画板）
+
+新人或任意已按普通项目接入（`setup-check` 通过）的智能体，收到「帮我设计一个 XX 的 Demo」「做一个 XX 的交互原型」「给两个前端方向对比」时（**无需用户提到「画板」，也无需申请 `design-publish` 权限**），直接用现有项目凭据执行以下四步闭环：
+
+```bash
+CLI="python3 <技能根>/cds/cli/cdscli.py"
+
+# 1. 查询当前项目可用设计框架（FW-CDS-UI / FW-MAP-ADMIN / FW-LLMGW / FW-FIELD-MOBILE）
+$CLI design board frameworks --project <项目 ID>
+
+# 2. 拉取权威框架外壳与官方品牌图标 HTML 起始模板（严禁手捏品牌图标或暗色硬编码）
+$CLI design board template --project <项目 ID> --framework FW-CDS-UI --title "<Demo 标题>" --out /tmp/demo-1a.html
+
+# 3. 基于模板编写 1 张基准 + 1~3 张对比方向 HTML 后，逐张跑 9 道框架合规门禁（零告警通过）
+$CLI design board validate --project <项目 ID> --framework FW-CDS-UI --file /tmp/demo-1a.html --strict
+
+# 4. 创建个人自由画板（默认 visibility=personal 不打扰团队）并推入多张画框与说明便签
+$CLI design board create --project <项目 ID> --title "<Demo 标题>" --layout row --empty
+$CLI design board put-frame <BRD-XXXX> --project <项目 ID> --code 1a --title "基准方案" --file /tmp/demo-1a.html \
+  --width 1280 --height 800 --definition "这块屏幕解决什么" --approach "核心交互做法" --tradeoff "取舍与边界"
+
+# 上传与下载全链路（支持 .html / .dc.html / .zip 导入，以及 dc-html / zip / canvas / tokens / png / pdf 六格式导出）
+$CLI design board put-frame <BRD-XXXX> --project <项目 ID> --file /tmp/bundle.zip
+$CLI design board export <BRD-XXXX> --project <项目 ID> --format zip --out /tmp/board-export.zip
+```
+
+交付给用户时直接附上全屏无遮挡画板深链：`<CDS 地址>/design?project=<项目 ID>&board=<BRD-XXXX>`（需要免密外发审阅时运行 `$CLI design board share <BRD-XXXX>`，需要团队共享时运行 `$CLI design board visibility <BRD-XXXX> --set team`）。
 
 ## 一、找到稿件
 

@@ -237,6 +237,74 @@ try {
   await project.waitFor();
   assert.equal(new URL(page.url()).pathname, '/project-list');
   console.log('通过：连续点击两个项目后，面包屑返回列表。');
+
+  // Exercise the built dashboard, including the two lazy imports. A bare
+  // WebP URL can receive a cached login redirect from the deployed gateway.
+  const mark = page.locator('.cds-topbar-brand .cds-navigation-mark');
+  const sheets = [];
+  page.on('request', request => {
+    const path = new URL(request.url()).pathname;
+    if (/^\/assets\/(orbit|echo)(Sheet)?-/.test(path)) sheets.push(path);
+  });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.clock.install();
+  await page.reload();
+  await mark.waitFor();
+  await mark.hover();
+  assert.deepEqual(sheets, []);
+  await page.mouse.move(460, 320);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const animated = async (effect, opacity = '1') => {
+    const image = page.locator(`.cds-topbar-brand [data-effect="${effect}"] > img`);
+    const frame = await image.evaluate(img => ({
+      webp: img.src.startsWith('data:image/webp;base64,'),
+      width: img.naturalWidth,
+      height: img.naturalHeight,
+      animations: img.getAnimations().length,
+      opacity: getComputedStyle(img).opacity,
+    }));
+    assert.deepEqual(frame, { webp: true, width: 768, height: 672, animations: 1, opacity });
+  };
+  await animated('orbit');
+  assert.equal(sheets.length, 1);
+  // Advance past the longest idle delay while the user still targets the logo.
+  const image = mark.locator('img');
+  const assertNoIdle = async () => {
+    await image.waitFor({ state: 'detached' });
+    await page.clock.fastForward(26_000);
+    await page.waitForTimeout(200); // Allow the cached image to decode.
+    assert.equal(await image.count(), 0);
+  };
+  await mark.hover();
+  await assertNoIdle();
+  const logo = page.locator('.cds-topbar-brand');
+  const assertIdle = async () => {
+    await page.clock.fastForward(26_000);
+    await animated('orbit', '0.6');
+  };
+  await logo.click();
+  // The click image is attached only after decoding. Waiting for detachment
+  // first can succeed before the animation even starts.
+  await animated('orbit');
+  await page.mouse.move(460, 320);
+  await image.waitFor({ state: 'detached' });
+  await assertIdle();
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Shift+Tab');
+  assert.ok(await logo.evaluate(el => el.matches(':focus-visible')));
+  await animated('orbit');
+  await assertNoIdle();
+  await page.keyboard.press('Tab');
+  await assertIdle();
+  assert.equal(sheets.length, 1);
+  await page.locator('.cds-rail .cds-account-trigger').click();
+  await page.locator('.cds-account-scale [data-ui-scale-option][data-active="false"]').first().click();
+  await animated('echo');
+  assert.equal(sheets.length, 2);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await mark.locator('img').waitFor({ state: 'detached' });
+  await mark.waitFor();
+  console.log('通过：左上角流光与保存回声分开按需加载，减少动态效果时停播。');
   assert.deepEqual(errors, []);
   console.log('通过：合并搜索、权限、详情往返、窗口变化后退和前进、左栏和减少动效。');
 } finally {

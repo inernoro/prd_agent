@@ -1,3 +1,4 @@
+import { preferredFilmAudio, readHostedFilm, type FilmGrant } from './directFilm';
 import { getWebHostingUploadError } from '@/lib/webHostingUploadLimits';
 import { apiDownload, apiMultipartRequest, apiRequest, type ApiDownloadedFile } from '@/services/real/apiClient';
 import type { WebHostingRole } from '@/services/real/teams';
@@ -1029,9 +1030,11 @@ export async function getSite(id: string): Promise<ApiResponse<HostedSite>> {
 }
 
 /** 读取站点入口 HTML 原文（服务端代理，绕开 CORS）。供知识库「从网页托管导入」使用。 */
-export async function getSiteContent(id: string, options?: { preview?: boolean; signal?: AbortSignal }): Promise<ApiResponse<{ siteId: string; title: string; contentType: string; html: string }>> {
+export async function getSiteContent(id: string, options?: { preview?: boolean; codeFilm?: boolean; signal?: AbortSignal }): Promise<ApiResponse<{ siteId: string; title: string; contentType: string; html: string }>> {
   const path = api.webPages.content(encodeURIComponent(id));
-  return apiRequest(options?.preview ? `${path}?preview=true` : path, { method: 'GET', signal: options?.signal });
+  const audio = options?.codeFilm && preferredFilmAudio();
+  return readHostedFilm<{ siteId: string; title: string; contentType: string; html: string }>(
+    () => apiRequest(options?.preview ? `${path}?preview=true${audio ? '&filmAudio=' + audio : ''}` : path, { method: 'GET', signal: options?.signal }), options?.signal);
 }
 
 export async function updateSite(id: string, data: {
@@ -1657,21 +1660,26 @@ export async function getShareSiteContent(
   siteId?: string,
   password?: string,
   signal?: AbortSignal,
+  codeFilm = false,
 ): Promise<ApiResponse<{ siteId: string; title: string; contentType: string; siteUrl: string; html: string }>> {
   const params = new URLSearchParams();
+  const audio = codeFilm && preferredFilmAudio();
+  if (audio) params.set('filmAudio', audio);
   if (siteId) params.set('siteId', siteId);
   if (password) params.set('password', password);
   const q = params.toString() ? `?${params.toString()}` : '';
   const url = joinUrl(getApiBaseUrl(), `/api/web-pages/shares/view/${encodeURIComponent(token)}/content${q}`);
-  const headers: Record<string, string> = { Accept: 'application/json' };
-  const authToken = useAuthStore.getState().token;
-  if (authToken) headers.Authorization = `Bearer ${authToken}`;
-  try {
-    const res = await fetch(url, { headers, signal });
-    return (await res.json()) as ApiResponse<{ siteId: string; title: string; contentType: string; siteUrl: string; html: string }>;
-  } catch {
-    return { success: false, data: null as never, error: { code: 'NETWORK_ERROR', message: '网络请求失败' } };
-  }
+  return readHostedFilm<{ siteId: string; title: string; contentType: string; siteUrl: string; html: string }>(async () => {
+    const headers: Record<string, string> = { Accept: 'application/json' };
+    const authToken = useAuthStore.getState().token;
+    if (authToken) headers.Authorization = `Bearer ${authToken}`;
+    try {
+      const res = await fetch(url, { headers, signal });
+      return (await res.json()) as ApiResponse<{ siteId: string; title: string; contentType: string; siteUrl: string; html: string } & { directFilm?: FilmGrant }>;
+    } catch {
+      return { success: false, data: null as never, error: { code: 'NETWORK_ERROR', message: '网络请求失败' } };
+    }
+  }, signal);
 }
 
 /**

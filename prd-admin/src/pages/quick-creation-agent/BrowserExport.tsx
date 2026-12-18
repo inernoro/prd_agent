@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { Download } from 'lucide-react';
 import { Button } from '@/components/design/Button';
 import { MapSpinner } from '@/components/ui/VideoLoader';
-import { downloadCloudFilmExport, getCloudFilmExport, queueCloudFilmExport, readQuickCreationBundle, readQuickCreationPlayer } from '@/services/real/quickCreation';
+import { FilmDeliveryError } from '@/services/real/directFilm';
+import { downloadCloudFilmExport, getCloudFilmExport, queueCloudFilmExport, readQuickCreationExport, readQuickCreationPlayer } from '@/services/real/quickCreation';
 import { detectBrowserExport, exportFilmInBrowser, type ExportContainer, type ExportProgress } from './filmExportRuntime';
 import { formatClock } from './format';
 import type { QcRun } from './types';
@@ -12,13 +13,15 @@ export function BrowserFilmPlayer({ run }: { run: QcRun }) {
   const [error, setError] = useState<string>();
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
-    let current = true;
+    const controller = new AbortController();
     setHtml('');
     setError(undefined);
-    void readQuickCreationPlayer(run.id).then(value => { if (current) setHtml(value); }, () => {
-      if (current) setError('播放器暂时没读到，作品仍在。');
+    void readQuickCreationPlayer(run.id, controller.signal).then(value => {
+      if (!controller.signal.aborted) setHtml(value);
+    }, reason => {
+      if (!controller.signal.aborted) setError(reason instanceof FilmDeliveryError ? reason.message : '播放器暂时没读到，作品仍在。');
     });
-    return () => { current = false; };
+    return () => controller.abort();
   }, [attempt, run.id, run.narrationRevision, run.cover?.revision]);
   const portrait = run.aspect === 'portrait';
   return (
@@ -63,11 +66,8 @@ function CloudExport({ run, offerRequest }: { run: QcRun; offerRequest: boolean 
   const download = async () => {
     setBusy(true);
     try {
-      const file = await downloadCloudFilmExport(run.id, run.title);
-      if (!file.contentType.startsWith('video/mp4')) throw new Error('导出文件还没就绪');
-      const url = URL.createObjectURL(file.blob);
-      const link = Object.assign(document.createElement('a'), { href: url, download: `${run.title}.mp4` });
-      link.click(); window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
+      setError(undefined);
+      await downloadCloudFilmExport(run.id, run.title);
     } catch { setError('暂时没取回导出文件，可以重试下载'); }
     finally { setBusy(false); }
   };
@@ -108,7 +108,7 @@ export function BrowserExport({ run }: { run: QcRun }) {
     if (lastUrl.current) URL.revokeObjectURL(lastUrl.current);
     setDownload(undefined);
     try {
-      const [html, bundle] = await Promise.all([readQuickCreationPlayer(run.id), readQuickCreationBundle(run.id)]);
+      const { html, bundle } = await readQuickCreationExport(run.id, container, controller.signal);
       controller.signal.throwIfAborted();
       const frame = await new Promise<Window>((resolve, reject) => {
         const cleanup = () => {

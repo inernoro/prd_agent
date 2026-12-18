@@ -127,6 +127,9 @@ export class ControlPlaneStreams {
             incoming.once('error', () => done(status, true));
             return;
           }
+          // Heartbeats arrive even without deployments. A half-open socket
+          // must enter the same bounded reconnect path as an explicit EOF.
+          incoming.setTimeout(45_000, () => incoming.destroy());
           forwarded = true;
           clearTimeout(deadline);
           if (recoveryActive) { this.recovering--; recoveryActive = false; }

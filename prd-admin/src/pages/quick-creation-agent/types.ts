@@ -239,6 +239,7 @@ export interface QcRun {
   canAddNotes?: boolean;
   canPause?: boolean;
   pausing?: boolean;
+  pause?: { from: 'running' | 'queued'; at: string; total?: number | null; progressUnknown: boolean } | null;
   revision?: { parentRunId: string; number: number; scene: number; text: string };
   cover?: { scene?: number | null; revision?: string | null };
   contentSource?: 'chat' | 'doc';

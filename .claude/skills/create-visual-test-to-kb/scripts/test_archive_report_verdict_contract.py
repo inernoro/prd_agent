@@ -1059,12 +1059,73 @@ class VideoAttachmentTests(unittest.TestCase):
         args = ("工具验证", "pass", "## 步骤\n\n保留证据。", [])
         self.assertNotIn("data-acceptance-video", archive_report.build_interactive_html(*args))
         report = archive_report.build_interactive_html(
-            *args, video_src="data:video/mp4;base64,AAAA", video_note="<等待>已剪去",
+            *args,
+            video_src="data:video/mp4;base64,AAAA",
+            video_note="<等待>已剪去",
+            video_chapters=[
+                {"label": "步骤 1 · 打开设计工作区", "timeSec": 0.0},
+                {"label": "步骤 2 · 切换验收页签", "timeSec": 1.45},
+            ],
         )
         self.assertIn("data-acceptance-video", report)
+        self.assertIn("data-vw-video-shell", report)
+        self.assertIn('data-vw-seek="1.45"', report)
         self.assertIn("map-acceptance-template", report)
         self.assertIn("&lt;等待&gt;已剪去", report)
+        # 视频必须在第一屏 viewer 内、位于正文 reportBody 之前，而不是沉在底部需要下滑
+        self.assertLess(report.index("data-acceptance-video"), report.index('id="reportBody"'))
         self.assertEqual([], archive_report._interactive_evidence_errors(report, []))
+
+    def test_video_graceful_degradation_shows_subtle_fallback_tip(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            shot_file = pathlib.Path(temp_dir) / "01-home.png"
+            shot_file.write_bytes(b"\x89PNG\r\n\x1a\n" + b"0" * 1200)
+            manifest = [{"name": "01-home", "caption": "步骤 1 · 打开首页验证入口可见", "path": str(shot_file), "annotated": True}]
+            shot_md = archive_report._with_figure_anchor(
+                "01-home",
+                "**步骤 1 · 打开首页验证入口可见**\n\n![步骤 1 · 打开首页验证入口可见](https://assets.example.test/01-home.png)",
+            )
+            md = f"## 步骤 1\n\n{shot_md}\n"
+            report = archive_report.build_interactive_html(
+                "降级验证",
+                "pass",
+                md,
+                manifest,
+                figure_srcs={"fig-01-home": "https://assets.example.test/01-home.png"},
+                video_fallback_note="当前环境未安装 ffmpeg，已自动降级为关键帧截图视图",
+            )
+            self.assertNotIn("data-acceptance-video", report)
+            self.assertIn("data-video-fallback", report)
+            self.assertIn("当前环境未安装 ffmpeg，已自动降级为关键帧截图视图", report)
+
+    def test_resolve_visual_video_bundle_autodiscovers_and_degrades(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            mdir = pathlib.Path(temp_dir)
+            manifest_path = mdir / "manifest.json"
+            manifest_path.write_text("[]", encoding="utf-8")
+            dummy_args = type("Args", (), {"video": None, "video_note": "", "no_video": False, "video_fallback_note": "", "local_diagnostic": True})()
+            # 1) 无录屏但有降级状态记录时，自动返回该降级提示且不报错
+            (mdir / "video-status.json").write_text(
+                '{"status": "degraded", "reason": "沙箱未安装 ffmpeg，已降级为关键帧截图"}',
+                encoding="utf-8",
+            )
+            v_src, v_note, v_ch, v_fb = archive_report.resolve_visual_video_bundle(dummy_args, str(manifest_path), "local", "html")
+            self.assertEqual("", v_src)
+            self.assertIn("沙箱未安装 ffmpeg", v_fb)
+
+            # 2) 同目录存在 walkthrough.mp4 与 .meta.json 时，自动装配首屏视频与步骤跳点
+            mp4_file = mdir / "walkthrough.mp4"
+            mp4_file.write_bytes(b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00")
+            (mdir / "walkthrough.meta.json").write_text(
+                '{"rawDurationSec": 14.2, "compactDurationSec": 6.1, "trimmedStaticCount": 4, "maxStaticRunSec": 0.44, "chapters": [{"label": "步骤1", "timeSec": 0.3}]}',
+                encoding="utf-8",
+            )
+            (mdir / "video-status.json").unlink()
+            v_src2, v_note2, v_ch2, v_fb2 = archive_report.resolve_visual_video_bundle(dummy_args, str(manifest_path), "cds", "html")
+            self.assertTrue(v_src2.startswith("data:video/mp4;base64,"))
+            self.assertIn("14.2s 自动精简至 6.1s", v_note2)
+            self.assertEqual(1, len(v_ch2))
+            self.assertEqual("", v_fb2)
 
     def test_video_input_rejects_invalid_or_oversized_files(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -1079,6 +1140,188 @@ class VideoAttachmentTests(unittest.TestCase):
                 file.truncate(archive_report.CDS_VIDEO_CAP + 1)
             with self.assertRaisesRegex(ValueError, "超过 5 MiB"):
                 archive_report.read_video_attachment(path)
+
+    def test_design_ledger_alignment_and_500ms_cross_system_toast(self):
+        manifest = [
+            {
+                "name": "01-open-cds",
+                "caption": "步骤 1 · 打开 CDS 设计工作区检索目标稿件",
+                "annotated": True,
+                "pageOrigin": "https://cds.miduo.org",
+                "pagePath": "/design",
+                "testType": "冒烟",
+            },
+            {
+                "name": "02-cross-map",
+                "caption": "步骤 2 · 跨系统进入 MAP 平台核对验收知识库同步结果",
+                "annotated": True,
+                "pageOrigin": "https://map.miduo.org",
+                "pagePath": "/library",
+                "testType": "功能",
+            },
+            {
+                "name": "03-mobile-view",
+                "caption": "步骤 3 · 独立触控移动端核对响应式版式",
+                "annotated": True,
+                "isMobile": True,
+                "viewportClass": "mobile",
+                "testType": "视觉",
+            },
+        ]
+        parts = [
+            archive_report._with_figure_anchor("01-open-cds", "![01](https://assets.example.test/01.png)"),
+            archive_report._with_figure_anchor("02-cross-map", "![02](https://assets.example.test/02.png)"),
+            archive_report._with_figure_anchor("03-mobile-view", "![03](https://assets.example.test/03.png)"),
+        ]
+        md = "## 步骤 1\n\n" + "\n\n## 步骤 2\n\n".join(parts[:2]) + "\n\n## 步骤 3\n\n" + parts[2]
+        html_out = archive_report.build_interactive_html(
+            "跨系统对齐验证",
+            "pass",
+            md,
+            manifest,
+            figure_srcs={
+                "fig-01-open-cds": "https://assets.example.test/01.png",
+                "fig-02-cross-map": "https://assets.example.test/02.png",
+                "fig-03-mobile-view": "https://assets.example.test/03.png",
+            },
+            video_src="data:video/mp4;base64,AAAAGGZ0eXBtcDQyAAAAAG1wNDI=",
+            video_chapters=[
+                {"name": "01-open-cds", "label": "步骤 1", "timeSec": 1.2},
+                {"name": "02-cross-map", "label": "步骤 2", "timeSec": 4.8},
+            ],
+        )
+        # 1) 视频无 loop 循环闪白，且带 ~500ms (540ms) 跨系统场景切换悬浮提示
+        video_tag = html_out.split("<video ", 1)[1].split(">", 1)[0]
+        self.assertNotIn(" loop ", f" {video_tag} ")
+        self.assertIn("data-vw-scene-toast", html_out)
+        self.assertIn("MAP 平台", html_out)
+        self.assertIn("540", html_out)
+        # 2) 视频下方紧接 1:1 对齐《设计》验收页签的 .dc-workspace 账本，原始台账折叠在底部 .dc-rest
+        self.assertLess(html_out.index("data-design-ledger"), html_out.index("data-raw-dossier"))
+        for token in ("一共 3 项检查", "列检查项", "易错清单", 'data-dc-way="overview"', 'data-dc-by="way"', "怎么查的"):
+            self.assertIn(token, html_out)
+
+    def test_dual_state_subtitles_and_right_rail_inplace_image_switch(self):
+        manifest = [
+            {
+                "name": "01-open-dsn",
+                "caption": "步骤 1 · 检索打开 DSN-0E5D8912 V41",
+                "annotated": True,
+                "marks": [{"x": 0.12, "y": 0.2, "w": 0.36, "h": 0.22}],
+            },
+            {
+                "name": "02-accept-tab",
+                "caption": "步骤 2 · 切换至验收页签核对 221 项账本",
+                "annotated": True,
+                "marks": [{"x": 0.08, "y": 0.15, "w": 0.84, "h": 0.3}],
+            },
+        ]
+        parts = [
+            archive_report._with_figure_anchor("01-open-dsn", "![01](https://assets.example.test/01.png)"),
+            archive_report._with_figure_anchor("02-accept-tab", "![02](https://assets.example.test/02.png)"),
+        ]
+        md = "> 实走结论：双态字幕与首屏右侧图片列表同位切换正常。\n\n## 步骤 1\n\n" + parts[0] + "\n\n## 步骤 2\n\n" + parts[1]
+        html_out = archive_report.build_interactive_html(
+            "双态讲解字幕与图片切换测试",
+            "pass",
+            md,
+            manifest,
+            figure_srcs={
+                "fig-01-open-dsn": "https://assets.example.test/01.png",
+                "fig-02-accept-tab": "https://assets.example.test/02.png",
+            },
+            video_src="data:video/mp4;base64,AAAAGGZ0eXBtcDQyAAAAAG1wNDI=",
+            video_chapters=[
+                {"name": "01-open-dsn", "label": "步骤 1", "timeSec": 1.0},
+                {"name": "02-accept-tab", "label": "步骤 2", "timeSec": 3.8},
+            ],
+            video_subtitles=[
+                {
+                    "phase": "intent",
+                    "badge": "步骤 1 · 即将操作",
+                    "text": "即将点击目标设计稿卡片",
+                    "startSec": 0.0,
+                    "endSec": 0.98,
+                },
+                {
+                    "phase": "verify",
+                    "badge": "重点核验 #2",
+                    "text": "核验标记 ②：221 项检查与四步状态栏已绿灯锁定 </script>",
+                    "startSec": 3.8,
+                    "endSec": 4.9,
+                    "shotName": "02-accept-tab",
+                    "status": "pass",
+                },
+            ],
+        )
+        # 1) 双态同步讲解字幕坞 + WebVTT 标准轨道 + 字幕开关 + </script> 内联脚本转义保护
+        self.assertIn("data-vw-subtitle-dock", html_out)
+        self.assertIn("即将点击目标设计稿卡片", html_out)
+        self.assertIn("核验标记 ②：221 项检查与四步状态栏已绿灯锁定", html_out)
+        self.assertIn(r"<\/script>", html_out)
+        self.assertIn('kind="captions"', html_out)
+        self.assertIn("data:text/vtt;charset=utf-8,", html_out)
+        self.assertIn("data-vw-cc", html_out)
+        # 2) 首屏右侧验收图片列表桌面端可见（不再 display:none）且支持视频/大图原位切换
+        self.assertNotIn("aside#report-navigation{display:none}", html_out)
+        self.assertIn("aside#report-navigation{display:block", html_out)
+        self.assertIn('data-vw-mode="video"', html_out)
+        self.assertIn('data-vw-mode="image"', html_out)
+        self.assertIn("data-vw-image-layer", html_out)
+        self.assertIn("data-vw-jump-video", html_out)
+        self.assertIn("实走结论：双态字幕与首屏右侧图片列表同位切换正常", html_out)
+
+    def test_flip_never_scrolls_to_top_and_directory_strips_backticks_with_ext_fallback(self):
+        manifest = [
+            {
+                "name": "01-open-dsn",
+                "caption": "步骤 1 · 检索打开 DSN-0E5D8912",
+                "annotated": True,
+                "testType": "冒烟",
+            },
+            {
+                "name": "02-flow-check",
+                "caption": "步骤 2 · 展开流程检查项双栏证据",
+                "annotated": True,
+                "testType": "功能",
+            },
+        ]
+        p1 = archive_report._with_figure_anchor("01-open-dsn", "![01](https://assets.example.test/01.png)")
+        p2 = archive_report._with_figure_anchor("02-flow-check", "![02](https://assets.example.test/02.png)")
+        md = (
+            "## 验收地址\n\n- 被测页面：https://cds.miduo.org/design?project=prd-agent&design=DSN-0E5D8912\n\n"
+            "## 步骤 1：在设计工作区检索并打开 `DSN-0E5D8912`\n\n" + p1 + "\n\n"
+            "## 步骤 2：展开 `流程` 检查项明细\n\n" + p2
+        )
+        html_out = archive_report.build_interactive_html(
+            "翻页锁定与目录清洗验证",
+            "pass",
+            md,
+            manifest,
+            figure_srcs={
+                "fig-01-open-dsn": "https://assets.example.test/01.png",
+                "fig-02-flow-check": "https://assets.example.test/02.png",
+            },
+            video_src="data:video/mp4;base64,AAAAGGZ0eXBtcDQyAAAAAG1wNDI=",
+        )
+        # 1) showStage 与 setStageMode 内严禁整页 viewer.scrollIntoView({block:'start'})，根除翻页跳回顶部
+        show_stage_fn = html_out.split("function showStage(", 1)[1].split("if(viewer){", 1)[0]
+        self.assertNotIn("viewer.scrollIntoView", show_stage_fn)
+        set_mode_fn = html_out.split("function setStageMode(", 1)[1].split("function showStage(", 1)[0]
+        self.assertNotIn("viewer.scrollIntoView", set_mode_fn)
+        # 2) 目录面板已剥离原始 Markdown 反引号，并展示本页核心视图与实走步骤分组
+        nav_block = html_out.split('<nav class="section-nav"', 1)[1].split("</nav>", 1)[0]
+        self.assertNotIn("`DSN-0E5D8912`", nav_block)
+        self.assertIn("在设计工作区检索并打开 DSN-0E5D8912", nav_block)
+        self.assertIn("总览", nav_block)
+        self.assertIn("视频与大图", nav_block)
+        self.assertIn("检查清单", nav_block)
+        self.assertIn('href="#acceptance-main-stage"', nav_block)
+        self.assertIn('href="#design-acceptance-ledger"', nav_block)
+        # 3) 被测页面外链支持 window.open + 严格沙箱自动复制浮层双保险
+        self.assertIn("data-external-link", html_out)
+        self.assertIn("showExternalUrlFallback", html_out)
+        self.assertIn("data-ext-popover", html_out)
 
 
 if __name__ == "__main__":

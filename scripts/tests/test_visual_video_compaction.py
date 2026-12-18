@@ -1,0 +1,158 @@
+#!/usr/bin/env python3
+"""统一视觉验收录屏去静止算法（<=1.0s 连续静止保证 + 显式豁免 + 时间戳重映射）单测。"""
+
+from __future__ import annotations
+
+import pathlib
+import subprocess
+import sys
+import tempfile
+import unittest
+
+REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
+SCRIPTS_DIR = REPO_ROOT / ".claude" / "skills" / "create-visual-test-to-kb" / "scripts"
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+
+import prepare_video  # noqa: E402
+
+
+class VisualVideoCompactionTests(unittest.TestCase):
+    def test_compute_kept_intervals_trims_freezes_over_budget(self):
+        # 10s 视频中含两段超 1s 静止：(1.0..4.0) 3.0s 与 (6.0..8.5) 2.5s
+        kept, cuts = prepare_video.compute_kept_intervals(
+            10.0,
+            [(1.0, 4.0), (6.0, 8.5)],
+            max_static=0.85,
+            keep_static=0.40,
+        )
+        self.assertEqual(2, cuts)
+        self.assertEqual([(0.0, 1.4), (4.0, 6.4), (8.5, 10.0)], [(round(s, 2), round(e, 2)) for s, e in kept])
+        # 时间戳重映射：原 4.5s 处经过首段裁掉 2.6s 后应落在 1.9s
+        self.assertEqual(1.9, prepare_video.remap_timestamp(4.5, kept))
+        # 原 9.0s 处经过两段共裁掉 (2.6 + 2.1 = 4.7s) 后应落在 4.3s
+        self.assertEqual(4.3, prepare_video.remap_timestamp(9.0, kept))
+
+    def test_preserve_ranges_exempt_intentional_static_scenes(self):
+        # 第一段静止 (1.0..3.5) 属于显式豁免窗口 (1.2..3.0)，必须完整保留；第二段 (5.0..7.5) 正常裁切
+        kept, cuts = prepare_video.compute_kept_intervals(
+            9.0,
+            [(1.0, 3.5), (5.0, 7.5)],
+            max_static=0.85,
+            keep_static=0.40,
+            preserve_ranges=[(1.2, 3.0)],
+        )
+        self.assertEqual(1, cuts)
+        self.assertEqual([(0.0, 5.4), (7.5, 9.0)], [(round(s, 2), round(e, 2)) for s, e in kept])
+
+    def test_short_pauses_under_budget_are_untouched(self):
+        kept, cuts = prepare_video.compute_kept_intervals(
+            5.0,
+            [(0.5, 1.2), (2.5, 3.3)],
+            max_static=0.85,
+            keep_static=0.42,
+        )
+        self.assertEqual(0, cuts)
+        self.assertEqual([(0.0, 5.0)], kept)
+
+    def test_ffmpeg_e2e_compaction_keeps_static_under_one_second(self):
+        caps = prepare_video.detect_video_capabilities()
+        if not caps["available"]:
+            self.skipTest(f"ffmpeg unavailable: {caps['reason']}")
+        ffmpeg_bin = caps["ffmpeg"]
+        with tempfile.TemporaryDirectory(prefix="test-visual-compact-") as tmp:
+            tdir = pathlib.Path(tmp)
+            # 合成一段 5.0s 测试源：前 0.8s 动态条纹 -> 中间 3.2s 纯色静止 -> 后 1.0s 动态条纹
+            seg_a = tdir / "a.mp4"
+            seg_b = tdir / "b.mp4"
+            seg_c = tdir / "c.mp4"
+            raw_src = tdir / "raw.mp4"
+            out_mp4 = tdir / "compact.mp4"
+            for cmd in (
+                [ffmpeg_bin, "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=640x400:rate=24", "-t", "0.8", "-pix_fmt", "yuv420p", str(seg_a)],
+                [ffmpeg_bin, "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=0x1e293b:size=640x400:rate=24", "-t", "3.2", "-pix_fmt", "yuv420p", str(seg_b)],
+                [ffmpeg_bin, "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=640x400:rate=24", "-t", "1.0", "-pix_fmt", "yuv420p", str(seg_c)],
+            ):
+                subprocess.run(cmd, check=True)
+            concat_txt = tdir / "list.txt"
+            concat_txt.write_text("file 'a.mp4'\nfile 'b.mp4'\nfile 'c.mp4'\n", encoding="ascii")
+            subprocess.run(
+                [ffmpeg_bin, "-y", "-hide_banner", "-loglevel", "error", "-f", "concat", "-i", str(concat_txt), "-c:v", "libx264", "-pix_fmt", "yuv420p", str(raw_src)],
+                check=True,
+            )
+
+            meta = prepare_video.compact_and_transcode(
+                [(raw_src, 0.0, prepare_video.probe_duration(raw_src, ffprobe_bin=caps["ffprobe"]))],
+                out_mp4,
+                auto_compact=True,
+                max_static=0.85,
+                keep_static=0.40,
+                chapters=[{"label": "起点", "rawTimeSec": 0.1}, {"label": "末尾动态", "rawTimeSec": 4.2}],
+            )
+            self.assertTrue(out_mp4.is_file())
+            self.assertGreaterEqual(meta["trimmedStaticCount"], 1)
+            self.assertLess(meta["compactDurationSec"], 3.2)
+            self.assertLessEqual(meta["maxStaticRunSec"], 1.0, f"expected <= 1.0s static run, got {meta}")
+            self.assertLess(meta["chapters"][1]["timeSec"], 2.5)
+
+    def test_strips_leading_white_blank_and_remaps_scene_switches(self):
+        caps = prepare_video.detect_video_capabilities()
+        if not caps["available"]:
+            self.skipTest(f"ffmpeg unavailable: {caps['reason']}")
+        ffmpeg_bin = caps["ffmpeg"]
+        with tempfile.TemporaryDirectory(prefix="test-leading-blank-") as tmp:
+            tdir = pathlib.Path(tmp)
+            seg_white = tdir / "white.mp4"
+            seg_ui = tdir / "ui.mp4"
+            raw_src = tdir / "raw_white.mp4"
+            out_mp4 = tdir / "clean.mp4"
+            for cmd in (
+                [ffmpeg_bin, "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=white:size=640x400:rate=24", "-t", "1.0", "-pix_fmt", "yuv420p", str(seg_white)],
+                [ffmpeg_bin, "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=640x400:rate=24", "-t", "1.6", "-pix_fmt", "yuv420p", str(seg_ui)],
+            ):
+                subprocess.run(cmd, check=True)
+            concat_txt = tdir / "list.txt"
+            concat_txt.write_text("file 'white.mp4'\nfile 'ui.mp4'\n", encoding="ascii")
+            subprocess.run(
+                [ffmpeg_bin, "-y", "-hide_banner", "-loglevel", "error", "-f", "concat", "-i", str(concat_txt), "-c:v", "libx264", "-pix_fmt", "yuv420p", str(raw_src)],
+                check=True,
+            )
+
+            meta = prepare_video.compact_and_transcode(
+                [(raw_src, 0.0, prepare_video.probe_duration(raw_src, ffprobe_bin=caps["ffprobe"]))],
+                out_mp4,
+                auto_compact=True,
+                scene_switches=[
+                    {"rawTimeSec": 1.6, "system": "MAP 平台", "pageTitle": "知识库验收页", "crossSystem": True},
+                ],
+            )
+            self.assertGreater(meta["leadingBlankTrimmedSec"], 0.75)
+            self.assertEqual(1, len(meta["sceneSwitches"]))
+            self.assertLess(meta["sceneSwitches"][0]["timeSec"], 0.95)
+            # 验证成片首帧已不再是纯白 about:blank 闪白帧
+            first_gray = subprocess.check_output(
+                [
+                    ffmpeg_bin,
+                    "-nostdin",
+                    "-hide_banner",
+                    "-loglevel",
+                    "error",
+                    "-i",
+                    str(out_mp4),
+                    "-frames:v",
+                    "1",
+                    "-vf",
+                    "scale=32:20",
+                    "-f",
+                    "rawvideo",
+                    "-pix_fmt",
+                    "gray",
+                    "pipe:1",
+                ]
+            )
+            mean_luma = sum(first_gray) / len(first_gray)
+            self.assertLess(mean_luma, 230.0, f"first frame should not flash pure white, got mean={mean_luma}")
+
+
+if __name__ == "__main__":
+    unittest.main()

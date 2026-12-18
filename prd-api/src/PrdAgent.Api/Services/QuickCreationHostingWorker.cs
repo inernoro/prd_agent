@@ -38,8 +38,10 @@ public sealed class QuickCreationHostingWorker(IServiceScopeFactory scopes, ILog
                 var narration = scope.ServiceProvider.GetRequiredService<QuickCreationNarrationService>();
                 if (run != null)
                 {
-                    await SaveBrowserFilmAsync(db, run, scope.ServiceProvider.GetRequiredService<IHostedSiteService>(),
-                        broker, narration, logger, stoppingToken);
+                    if (await SaveBrowserFilmAsync(db, run, scope.ServiceProvider.GetRequiredService<IHostedSiteService>(),
+                        broker, narration, logger, stoppingToken)
+                        && scope.ServiceProvider.GetService<QuickCreationFilmDelivery>() is { Enabled: true } delivery)
+                        delivery.Schedule(run);
                     continue;
                 }
 
@@ -61,13 +63,15 @@ public sealed class QuickCreationHostingWorker(IServiceScopeFactory scopes, ILog
     private static FilterDefinition<DesignArtifactRun> CoverDue(DateTime now)
     {
         var retryAfter = now.AddMinutes(-5);
+        var backoff = now.AddSeconds(-10);
         return Builders<DesignArtifactRun>.Filter.Where(row => row.QuickCreationPublishedSiteId != null
             && (row.BrowserFilmCover == null || (row.BrowserFilmCover.Result != "saved"
-                && (row.BrowserFilmCover.Attempts < 3
+                && (row.BrowserFilmCover.Attempts < 3 || row.BrowserFilmCover.HttpStatus == 409
                     // 旧取帧器在空白父文档下退出会返回 422。仅给已经耗尽预算的老影片补一次。
                     || (row.BrowserFilmCover.Attempts == 3 && row.BrowserFilmCover.Result == "http_422"
                         && row.BrowserFilmCover.RendererRevision == null))
-                && row.BrowserFilmCover.At < retryAfter)));
+                && (row.BrowserFilmCover.HttpStatus == 409
+                    ? row.BrowserFilmCover.At < backoff : row.BrowserFilmCover.At < retryAfter))));
     }
 
     // 在读取播放包和启动浏览器前登记。即使进程被终止，也不会在租约到期后无限重试。
@@ -96,8 +100,10 @@ public sealed class QuickCreationHostingWorker(IServiceScopeFactory scopes, ILog
     {
         var sourceRef = "code-film:" + run.Id;
         await using var lease = await VideoAssetMutationLease.AcquireAsync(db, sourceRef, ct);
+        if (!renderer.CoverAvailable) return;
         var attempt = await BeginCoverAsync(db, run, DateTime.UtcNow, ct);
         if (attempt == null) return;
+        var claimedAttempts = attempt.Attempts;
         attempt.Result = "";
         var siteFilter = Builders<HostedSite>.Filter.Where(site => site.Id == run.QuickCreationPublishedSiteId
             && site.OwnerUserId == run.UserId && site.SourceRef == sourceRef);
@@ -111,15 +117,11 @@ public sealed class QuickCreationHostingWorker(IServiceScopeFactory scopes, ILog
             try
             {
                 var token = deadline.Token;
-                var bytes = await narration.ReadPlaybackAsync(run, broker, token);
-                using var bundle = JsonDocument.Parse(bytes);
-                var coverTimes = SelectCoverTimes(bundle.RootElement.GetProperty("scenes"));
-                var hasOpeningCover = bundle.RootElement.TryGetProperty("openingCover", out var opening) && opening.ValueKind == JsonValueKind.True;
-                var image = hasOpeningCover ? await renderer.RenderFilmCoverAsync(run.CodeFilmRuntimeSlot, bytes, [0], attempt, token) : null;
-                image ??= await renderer.RenderFilmCoverAsync(run.CodeFilmRuntimeSlot, bytes, coverTimes, attempt, token);
-                if (image != null)
+                var cover = await renderer.CreateFilmCoverAsync(run, broker, narration, attempt, token);
+                // 等待渲染槽位或分片就绪不消耗取帧次数，保留原租约时间以便条件更新。
+                if (attempt.HttpStatus == 409) attempt.Attempts--;
+                if (cover != null)
                 {
-                    var cover = "data:image/webp;base64," + Convert.ToBase64String(image);
                     var missing = siteFilter & Builders<HostedSite>.Filter.In(row => row.CoverImageUrl, new string?[] { null, "" });
                     await db.HostedSites.UpdateOneAsync(missing, Builders<HostedSite>.Update.Set(row => row.CoverImageUrl, cover), cancellationToken: token);
                     attempt.Result = "saved";
@@ -132,7 +134,7 @@ public sealed class QuickCreationHostingWorker(IServiceScopeFactory scopes, ILog
             }
         }
         await db.DesignArtifactRuns.UpdateOneAsync(row => row.Id == run.Id && row.UserId == run.UserId
-            && row.BrowserFilmCover!.At == attempt.At && row.BrowserFilmCover.Attempts == attempt.Attempts
+            && row.BrowserFilmCover!.At == attempt.At && row.BrowserFilmCover.Attempts == claimedAttempts
             && row.BrowserFilmCover.Result == "rendering",
             Builders<DesignArtifactRun>.Update.Set(row => row.BrowserFilmCover, attempt), cancellationToken: ct);
     }
@@ -180,7 +182,7 @@ public sealed class QuickCreationHostingWorker(IServiceScopeFactory scopes, ILog
             if (site == null)
             {
                 var bytes = await narration.ReadPlaybackAsync(current, broker, ct);
-                var html = QuickCreationBrowserPlayback.BuildHostedHtml(current.Title, bytes);
+                var html = QuickCreationBrowserPlayback.BuildHostedHtml(current.Title ?? "视频", bytes);
                 site = await sites.CreateFromHtmlIdempotentAsync(run.UserId, html, "index.html", current.Title, null, null,
                     [VideoTag], "quick-creation", sourceRef, CancellationToken.None);
             }

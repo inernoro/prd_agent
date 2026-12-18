@@ -109,7 +109,7 @@ export function BranchListSkeleton(): JSX.Element {
         {BRANCH_SKELETON_TITLE_WIDTHS.map((width, index) => (
           <article
             key={index}
-            className="flex flex-col overflow-hidden rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-raised))]"
+            className="flex flex-col overflow-hidden rounded-xl border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-raised))]"
           >
             {/* 头部:分支名 + 状态徽标 */}
             <header className="flex min-w-0 items-start justify-between gap-3 px-5 pt-5">
@@ -130,7 +130,8 @@ export function BranchListSkeleton(): JSX.Element {
               <div className="cds-loading-skeleton-line h-3 w-2/5" style={{ animationDelay: '0.26s' }} />
             </div>
             {/* 尾部:操作条 */}
-            <footer className="flex h-[3.5rem] shrink-0 items-center justify-between gap-2 border-t border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/42 px-5">
+            <footer className="relative flex h-[3.5rem] shrink-0 items-center justify-between gap-2 border-t border-transparent bg-[hsl(var(--surface-sunken))]/32 px-5">
+              <span aria-hidden className="pointer-events-none absolute inset-x-4 top-0 h-px bg-[hsl(var(--hairline)_/_0.68)]" />
               <div className="cds-loading-skeleton-line h-3 w-24" />
               <div className="cds-loading-skeleton-line h-7 w-20 rounded-md" />
             </footer>

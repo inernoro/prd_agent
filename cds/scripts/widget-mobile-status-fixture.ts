@@ -272,6 +272,48 @@ try {
       const bar = document.querySelector('#cds-v13-widget')?.shadowRoot?.querySelector('.cds-bar');
       return !!bar && bar.getBoundingClientRect().bottom < document.querySelector('button[type="submit"]')!.getBoundingClientRect().top;
     });
+    // A 204 keeps the original document visible after assign(). Never contact an SSO service.
+    const requests: URL[] = [];
+    const start = 'https://preview.example.test/api/v1/auth/cds/start?**';
+    await page.route(start, async route => {
+      requests.push(new URL(route.request().url()));
+      await route.fulfill({ status: 204 });
+    });
+    const action = widget.locator('.cds-login');
+    await page.waitForFunction(() => {
+      const entry = document.querySelector('#cds-v13-widget')?.shadowRoot?.querySelector('.cds-entry');
+      return entry?.getAnimations({ subtree: true }).every(animation =>
+        animation.playState !== 'running' || animation.effect?.getTiming().iterations === Infinity);
+    }, undefined, { timeout: 3000 });
+    const original = (await action.boundingBox())!;
+    await login.click();
+    await settle(page);
+    assert.equal(await action.textContent(), '正在登录');
+    assert.equal(await action.getAttribute('aria-busy'), 'true');
+    assert.equal(await action.isDisabled(), true);
+    assert.equal(await action.evaluate(el => getComputedStyle(el, '::after').animationName), 'cds-login-sweep');
+    assert.equal(await widget.locator('[data-cds-project-account="choose"]').isDisabled(), true);
+    await page.screenshot({ path: path.join(output, 'login-pending.png') });
+    await action.evaluate(el => (el as HTMLButtonElement).click());
+    await page.evaluate(() => window.widgetFixture.updateDelivery({ ciImageStatus: 'ready' }));
+    await widget.getByRole('button', { name: /正在登录，已等待 [2-9] 秒/ }).waitFor({ timeout: 4000 });
+    const waiting = (await action.boundingBox())!;
+    for (const key of ['x', 'y', 'width', 'height'] as const)
+      assert.ok(Math.abs(waiting[key] - original[key]) < 0.5, '登录时按钮位置和尺寸保持稳定 ' + key);
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].searchParams.get('returnUrl'), '/settings');
+    assert.equal(requests[0].searchParams.get('useCurrentAccount'), 'true');
+    await page.screenshot({ path: path.join(output, 'login-waiting.png') });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    assert.equal(await action.evaluate(el => getComputedStyle(el, '::after').animationName), 'none');
+    await page.evaluate(() => {
+      window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
+      window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+    });
+    await login.waitFor({ timeout: 2000 });
+    assert.equal(await login.isEnabled(), true);
+    assert.equal(await login.getAttribute('aria-busy'), null);
+    assert.equal(await widget.locator('[data-cds-project-account="choose"]').isEnabled(), true);
     await page.evaluate(() => {
       window.widgetFixture.cdsSessionReady = false;
       window.widgetFixture.switchAccount = true;
@@ -561,6 +603,29 @@ try {
     await update({ githubCommitSha: null, targetCommitSha: null, ciTargetSha: null, ciImageStatus: null, ciRunTiming: null, previewDeployment: null });
     await widget.waitFor({ state: 'detached' });
   }, false, 390, [], 4);
+  await check('v13-missed-deployment-completion', async page => {
+    const target = 'b'.repeat(40);
+    await page.evaluate(target => {
+      window.widgetFixture.runningSha = '';
+      window.widgetFixture.updateDelivery({ githubCommitSha: target, targetCommitSha: target,
+        ciTargetSha: target, ciImageStatus: 'ready',
+        previewDeployment: { id: 'fixture-run', commitSha: target, status: 'verifying' } });
+    }, target);
+    const badge = page.locator('#cds-v13-widget .cds-status');
+    await badge.filter({ hasText: '部署中' }).waitFor({ state: 'attached', timeout: 5000 });
+    // The final event is missing. Only the branch GET can prove the reused images.
+    await page.evaluate(commitSha => {
+      window.widgetFixture.delivery.previewDeployment = {
+        id: 'fixture-run', commitSha, status: 'running', servingVersionVerified: true,
+      };
+    }, target);
+    await page.locator('#cds-v13-widget[data-cds-stage="deployed"]').waitFor({ state: 'attached', timeout: 18000 });
+    assert.equal(await badge.textContent(), '新版本已上线');
+    assert.equal(await page.locator('#cds-v13-widget .cds-from').textContent(), 'bbbbbbb');
+    await page.evaluate(() => window.widgetFixture.updateDelivery({ githubCommitSha: null, targetCommitSha: null,
+      ciTargetSha: null, ciImageStatus: null, previewDeployment: null }));
+    await page.locator('#cds-v13-widget').waitFor({ state: 'detached' });
+  });
   for (const width of [390, 1440]) await check(`hollow-ring-collapse-${width}`, async page => {
     await page.locator('button[data-action="toggle"]').click();
     const panel = page.getByRole('region', { name: 'CDS 操纵面板' });

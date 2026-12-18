@@ -49,6 +49,27 @@ describe('发布治理 HTTP 契约与认证边界夹具', () => {
   });
   afterEach(async () => { await new Promise<void>(resolve => server.close(() => resolve())); await state.flush(); fs.rmSync(root,{recursive:true,force:true}); vi.restoreAllMocks(); });
   const body = () => ({ branchId:'b', kind:'debug', allowedPaths:['allowed/'], expiresAt:new Date(Date.now()+60_000).toISOString(),reason:'路由隔离与真实身份契约核验' });
+  it('项目审批人在原链接复核并批准，主干变化时返回可重试状态', async () => {
+    state.addProjectGrant({ id:'member-grant', principalId:humanPrincipalId('member'), projectId:'p', origin:'approved', grantedAt:new Date().toISOString() });
+    const created = await call('POST','/releases/targets/p-target/authorizations','agent',{ ...body(), kind:'single' });
+    const original = created.body.authorization;
+    const path = '/releases/authorizations/' + original.id;
+    const first = await call('POST', path+'/recheck', 'member', {});
+    expect(first.status).toBe(200);
+    expect(first.body.review).toMatchObject({ candidateSha: sha, mainSha: sha });
+    vi.spyOn(git, 'unrelatedAdvance').mockResolvedValue(true);
+    const head = 'b'.repeat(40);
+    vi.mocked(git.inspect).mockResolvedValue({ ...original.conflictCheck, mainSha: head });
+    const confirm = (mainSha: string) => call('POST', path+'/approve', 'member', {
+      reason:'确认本次发布范围', mainReview:{ candidateSha: sha, mainSha, allowUnrelatedAdvance:true } });
+    expect((await confirm(sha)).body.code).toBe('release_main_changed');
+    const second = await call('POST', path+'/recheck', 'member', {});
+    expect(second.body.review.mainSha).toBe(head);
+    expect((await confirm(head)).status).toBe(200);
+    expect((await call('GET', path, 'member')).body.authorization).toMatchObject({
+      id: original.id, mainSha: sha, status:'approved', mainReview:{ mainSha:head }, candidateSha:sha,
+    });
+  });
   it('项目密钥不能跨项目查询或修改，伪造 webhook 不改变权限', async () => {
     expect((await call('GET','/releases/governance?projectId=other')).status).toBe(403);
     expect((await call('POST','/releases/targets/other-target/authorizations','agent',body())).status).toBe(403);

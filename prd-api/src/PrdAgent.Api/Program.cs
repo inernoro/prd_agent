@@ -437,6 +437,10 @@ PrdAgent.Api.Services.OpenDesignTransportServiceCollectionExtensions.AddOpenDesi
 builder.Services.AddSingleton<PrdAgent.Api.Services.IDesignArtifactProviderDefinitionSource, PrdAgent.Api.Services.BuiltInDesignArtifactProviderDefinitionSource>();
 builder.Services.AddScoped<PrdAgent.Api.Services.IDesignArtifactProviderCatalog, PrdAgent.Api.Services.DesignArtifactProviderCatalog>();
 builder.Services.AddHostedService<PrdAgent.Api.Services.HostedSiteEditRunWorker>();
+builder.Services.AddSingleton<PrdAgent.Api.Services.CdsFilmRenderer>();
+builder.Services.AddSingleton<PrdAgent.Api.Services.QuickCreationPlaybackBuffer>();
+builder.Services.AddSingleton<PrdAgent.Api.Services.QuickCreationFilmDelivery>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<PrdAgent.Api.Services.QuickCreationFilmDelivery>());
 builder.Services.AddSingleton<PrdAgent.Api.Services.QuickCreationExportWorker>();
 builder.Services.AddScoped<PrdAgent.Api.Services.QuickCreationNarrationService>();
 builder.Services.AddScoped<PrdAgent.Api.Services.QuickCreationFilmCheckpointStorage>();
@@ -744,7 +748,10 @@ builder.Services.AddSingleton<IAssetStorage>(sp =>
             (region ?? string.Empty).Trim(),
             (prefix ?? string.Empty).Trim(),
             (publicBaseUrl ?? string.Empty).Trim());
-        var cosStorage = new TencentCosStorage(bucket!, region!, secretId!, secretKey!, publicBaseUrl, prefix, tempDir, enableSafeDelete, allow, logger);
+        var cosStorage = new TencentCosStorage(bucket!, region!, secretId!, secretKey!, publicBaseUrl, prefix, tempDir, enableSafeDelete, allow, logger)
+        {
+            FilmAudit = sp.GetRequiredService<MongoDbContext>().ApiRequestLogs,
+        };
         return WrapWithRegistry(cosStorage, "tencentCos");
     }
 
@@ -1717,6 +1724,13 @@ app.UseMiddleware<PrdAgent.Api.Middleware.AdminPermissionMiddleware>();
 app.UseMiddleware<PrdAgent.Api.Middleware.PermissionFingerprintMiddleware>();
 // 位于认证、权限之后；未登记的新业务不能从此处取得付费执行来源。
 app.UseMiddleware<PrdAgent.Api.Middleware.TaskAdmissionMiddleware>();
+app.MapGet("/api/quick-creation/film-renderer/connect", (HttpContext context, PrdAgent.Api.Services.CdsFilmRenderer renderer)
+    => renderer.AcceptAsync(context)).AllowAnonymous();
+app.MapGet("/api/quick-creation/film-renderer/health", (PrdAgent.Api.Services.CdsFilmRenderer renderer)
+    => !renderer.Pairing ? Results.NotFound() : renderer.Connected
+        ? Results.Ok(new { ready = true, dispatch = renderer.Dispatching, idle = renderer.Ready, transport = "cos" })
+        : Results.StatusCode(503))
+    .AllowAnonymous();
 app.MapControllers();
 
 // 健康检查端点

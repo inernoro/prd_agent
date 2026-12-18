@@ -39,6 +39,14 @@ function origin(value: string): string {
   return url.origin;
 }
 function validId(value: unknown): value is string { return typeof value === 'string' && /^[a-zA-Z0-9_.-]{1,80}$/.test(value); }
+// The owner of a branch and all its subresources is determined on the executing node.
+export function branchResourceSegment(url: string): string | undefined {
+  const match = /^\/(?:_cds\/)?api\/branches\/([^/]+)(\/.*)?$/i.exec(url);
+  if (!match) return;
+  if (!match[2]?.replace(/\/+$/, '') && ['stream', 'state-audit', 'cleanup-damaged-containers',
+    'cleanup-stopped', 'cleanup-orphan-containers'].includes(match[1].toLowerCase())) return;
+  return match[1];
+}
 function localReturn(value: unknown): string {
   return typeof value === 'string' && value.startsWith('/') && !value.startsWith('//') && !/[\\\u0000-\u0020]/.test(value) ? value : '/project-list';
 }
@@ -494,7 +502,11 @@ export class ClusterIdentityService {
     try {
       // A member may dispatch a version on behalf of an already verified caller.
       // Always ask the authority again about the actual destination operation.
-      const reply = await this.call(caller, '/api/cluster/identity/resolve', { method: req.method, path: req.url });
+      // Member branch IDs are local. Never forward an owner provided by the caller.
+      const segment = branchResourceSegment(req.path);
+      const branchId = segment && decodeURIComponent(segment);
+      const branchProjectId = branchId ? this.state.getBranch(branchId)?.projectId : undefined;
+      const reply = await this.call(caller, '/api/cluster/identity/resolve', { method: req.method, path: req.url, branchProjectId });
       if (reply.status !== 200) {
         const browserEntry = !/^\/api\//i.test(req.path) || req.path === CDS_MAP_CONNECTION_PATH + '/authorize';
         if (reply.status === 401 && req.method === 'GET' && browserEntry && req.accepts('html')) {
@@ -505,6 +517,10 @@ export class ClusterIdentityService {
       }
       const context = this.mapContext(reply.json as Parameters<ClusterIdentityService['mapContext']>[0],
         req.path.replace(/\/+$/, '').toLowerCase() === '/api/cluster/identity/config');
+      if (branchId && context.projectKey && this.state.getBranch(branchId)?.projectId !== context.projectKey.projectId) {
+        failure(res, 'cluster_project_binding_mismatch', 403);
+        return true;
+      }
       this.checkProjectTarget(req, context);
       installClusterIdentity(req, context);
       this.copyCookies(res, reply.cookies);

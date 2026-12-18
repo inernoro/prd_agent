@@ -13,7 +13,7 @@ function allBranchServicesInactive(branch: { services?: Record<string, { status?
 }
 
 export function applyDockerStop(stateService: StateService, event: DockerLifecycleEventForClassification & {
-  branchId?: string; profileId?: string;
+  branchId?: string; profileId?: string; containerId?: string;
 }) {
   const action = String(event.action || '').toLowerCase();
   if (!['die', 'kill', 'destroy', 'oom'].includes(action)) return;
@@ -21,12 +21,14 @@ export function applyDockerStop(stateService: StateService, event: DockerLifecyc
   const branch = stateService.getBranch(event.branchId);
   const svc = branch?.services?.[event.profileId];
   if (!branch || !svc || svc.containerName !== event.containerName) return;
+  if (event.containerId && svc.containerId && event.containerId !== svc.containerId) return;
   const previousStatus = svc.status;
   if (!['running', 'starting', 'building', 'restarting'].includes(String(previousStatus || ''))) return;
 
   // 分支名只有 state 这边有（docker label 只带 cds.branch.id），传进去让停止原因
   // 能说「分支 xxx」而不是一串容器名 —— 外因要说给人听（external-cause-first）。
   const classified = classifyDockerLifecycleEvent({ ...event, branchName: branch.branch });
+  if (classified.source !== 'crash') delete svc.previewRecovery;
   svc.status = classified.nextServiceStatus;
   svc.errorMessage = classified.reason;
   if (allBranchServicesInactive(branch)) {

@@ -132,6 +132,8 @@ import { recordMainThreadSection, timeMainThreadSection } from '../services/main
 import { workloadCgroupFlags } from '../services/workload-cgroup.js';
 import { isHumanSystemOwner } from '../services/human-auth.js';
 import { branchPinActor, createBranchPin, mayChangePin } from '../services/branch-pin.js';
+import { previewAlternate } from './instance-catalog.js';
+import { canRetryPreview } from '../services/preview-healing.js';
 import { branchDeliveryFacts, branchVersionFacts, confirmedRunningRevisionSha } from '../services/running-version.js';
 import { trustedAuthOrigin } from './passkeys.js';
 import { buildStandbyBranchConfiguration } from '../services/standby-mirror.js';
@@ -2418,6 +2420,18 @@ export function createBranchRouter(deps: RouterDeps): Router {
   });
   const selfMaintenance = deps.selfMaintenanceRuntime ?? new SelfMaintenanceRuntime(shell, config.repoRoot);
 
+  function guardPreviewRecovery(req: Request, res: Response, entry: BranchEntry) {
+    const id = req.body?.recoveryRunId;
+    if (id === undefined) return true;
+    const project = stateService.getProject(entry.projectId || 'default');
+    if (branchOperationCoordinator && project && !project.paused && entry === stateService.getBranch(entry.id)
+        && typeof id === 'string' && id === entry.lastDeploymentRunId
+        && !branchOperationCoordinator.getActiveOperations(entry.id).length
+        && canRetryPreview(entry, deploymentRunService?.get(id), req.body.commitSha)) return true;
+    res.status(409).json({ error: 'recovery_target_changed', message: '预览状态已变化，请重新核对部署记录。' });
+    return false;
+  }
+
   function guardStandbyRuntimeSnapshot(req: Request, res: Response, entry: BranchEntry, operation: 'deploy' | 'stop'): boolean {
     const expected = req.body?.standbyExpected;
     if (expected === undefined) return true; // 人工操作保持原有合同。
@@ -3643,9 +3657,11 @@ export function createBranchRouter(deps: RouterDeps): Router {
           ...(storage && { code: denied.code, reason: storageDeclarationReason(denied.code), retryable: false }), message, failure: denied });
         return { started: false, lease: null, run: undefined };
       }
+      // Recheck after asynchronous preparation, in the same turn as lease acquisition.
+      if (!guardPreviewRecovery(req, res, entry)) return { started: false, lease: null, run: undefined };
       // 协调先行：重复和拒绝请求不创建占位记录，也不触发全量状态落盘。
       decision = branchOperationCoordinator?.begin(buildBranchOperationRequest(req, entry, input), {
-        waitForArtifacts, requireImmediate: req.body?.standbyExpected !== undefined,
+        waitForArtifacts, requireImmediate: req.body?.standbyExpected !== undefined || req.body?.recoveryRunId !== undefined,
       });
     } catch (error) {
       if (!res.destroyed && !res.headersSent) res.status(error instanceof BranchOperationSupersededError ? 409 : 503).json({
@@ -5752,8 +5768,13 @@ export function createBranchRouter(deps: RouterDeps): Router {
     // 挂件只订阅当前分支；控制台按项目或其授权范围发送快照。
     timeMainThreadSection(projectFilter ? 'sse.branches.snapshot.project' : 'sse.branches.snapshot.all', () => {
       for (const branch of snapshot) reconcileBranchStatus(branch);
-      safeSend('snapshot', { branches: snapshot.map(branch => branchForHumanView(req, branchForView(branch))),
-        projectId: projectFilter || undefined, ts: nowIso(), ...(activity ? { activity: true } : {}) });
+      // 列表与拓扑以 GET 为准。仅显式订阅项目提示的页面省去全量视图转换和序列化。
+      // 详情挂件、全局订阅和旧客户端仍需完整快照。
+      const initial = projectFilter && !branchFilter && req.query.snapshot === 'hint'
+        ? { snapshot: 'hint', empty: snapshot.length === 0 }
+        : { branches: snapshot.map(branch => branchForHumanView(req, branchForView(branch))) };
+      safeSend('snapshot', { ...initial, projectId: projectFilter || undefined, ts: nowIso(),
+        ...(activity ? { activity: true } : {}) });
     });
     // Subscribe before replay so the owner can retire the dedicated connection
     // on the first self.status, even when the activity buffer is full.
@@ -5844,8 +5865,23 @@ export function createBranchRouter(deps: RouterDeps): Router {
   const branchesListCache = new Map<string, { at: number; result: BranchesListResult }>();
   const branchesListInflight = new Map<string, Promise<BranchesListResult>>();
 
+  // Public URLs can be resolved after router creation. Keep both ends of
+  // each response on one origin snapshot without reading the catalog per poll.
+  let lastOrigin: string | undefined;
+  let alternateConsole: ReturnType<typeof previewAlternate>;
+  function widgetEndpoints() {
+    const consoleOrigin = trustedAuthOrigin(config.publicBaseUrl)?.origin
+      ?? trustedAuthOrigin(`https://${config.dashboardDomain || config.mainDomain || ''}`)?.origin;
+    if (consoleOrigin !== lastOrigin) {
+      alternateConsole = previewAlternate(config.repoRoot, consoleOrigin);
+      lastOrigin = consoleOrigin;
+    }
+    return { consoleOrigin, alternateConsole };
+  }
+
   async function computeBranchesListPayload(
     opts: { projectFilter: string | null; branchFilter?: string; live: boolean; requestId?: string },
+    endpoints: ReturnType<typeof widgetEndpoints>,
   ): Promise<BranchesListResult> {
     const { projectFilter, branchFilter, live, requestId } = opts;
     const startedAt = Date.now();
@@ -6137,8 +6173,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
     const payload = {
       // 列表序列化同样给 extraProfiles env 脱敏（Codex P1），避免分支列表泄露额外服务原始密钥。
       branches: branchesWithSubject.map(branchForView),
-      consoleOrigin: trustedAuthOrigin(config.publicBaseUrl)?.origin
-        ?? trustedAuthOrigin(`https://${config.dashboardDomain || config.mainDomain || ''}`)?.origin,
+      ...endpoints,
       defaultBranch: state.defaultBranch,
       capacity: { maxContainers, runningContainers, totalMemGB },
       tabTitleEnabled: stateService.isTabTitleEnabled(),
@@ -6156,19 +6191,20 @@ export function createBranchRouter(deps: RouterDeps): Router {
     // P4 Part 3b: optional ?project=<id> filter（缺省=全部，与历史一致）。
     const { projectKey, projectFilter, branchFilter, denied } = branchReadScope(req);
     if (denied) { res.status(denied.status).json(denied.body); return; }
+    const endpoints = widgetEndpoints();
     let result: BranchesListResult;
     // Narrow reads stay outside the project-list cache, including unknown or removed branch IDs.
     if (branchFilter || live || req.query.fresh === '1' || BRANCHES_CACHE_TTL_MS === 0) {
-      result = await computeBranchesListPayload({ projectFilter, branchFilter, live, requestId });
+      result = await computeBranchesListPayload({ projectFilter, branchFilter, live, requestId }, endpoints);
     } else {
-      const key = projectFilter || 'all';
+      const key = JSON.stringify([projectFilter, endpoints.consoleOrigin]);
       const cached = branchesListCache.get(key);
       if (cached && Date.now() - cached.at < BRANCHES_CACHE_TTL_MS) {
         result = cached.result;
       } else {
         let inflight = branchesListInflight.get(key);
         if (!inflight) {
-          inflight = computeBranchesListPayload({ projectFilter, live: false, requestId })
+          inflight = computeBranchesListPayload({ projectFilter, live: false, requestId }, endpoints)
             .then((r) => { branchesListCache.set(key, { at: Date.now(), result: r }); return r; })
             .finally(() => { branchesListInflight.delete(key); });
           branchesListInflight.set(key, inflight);
@@ -7913,11 +7949,9 @@ export function createBranchRouter(deps: RouterDeps): Router {
     return '';
   }
 
-  function redisPassword(service: InfraService, branch?: BranchEntry): string {
+  function redisCredentials(service: InfraService, branch?: BranchEntry): { user: string; password: string } {
     const projectId = service.projectId || branch?.projectId || 'default';
     const env = resolvedInfraEnv(service, branch);
-    const direct = env.REDIS_PASSWORD || env.REDIS_PASS || env.REDISCLI_AUTH || '';
-    if (direct) return direct;
     const vars = branch ? getMergedEnv(projectId, branch.id) : getMergedEnv(projectId);
     if (branch) {
       const foreignKeys = foreignBranchDbEnvKeys(stateService.getCustomEnvScope(branch.id), service.id);
@@ -7929,13 +7963,36 @@ export function createBranchRouter(deps: RouterDeps): Router {
         }
       }
     }
+    const prefix = service.id.toUpperCase().replace(/-/g, '_');
+    const isPrimaryRedis = service.id === 'redis' || service.containerName === 'cds-infra-redis';
+
+    const rawUser = (
+      env.REDIS_USERNAME
+      || env.REDIS_USER
+      || vars[`CDS_${prefix}_USER`]
+      || (isPrimaryRedis ? vars.CDS_REDIS_USER : '')
+      || ''
+    ).trim();
+    const user = rawUser && rawUser !== 'default' ? rawUser : '';
+
+    const directPw = env.REDIS_PASSWORD || env.REDIS_PASS || env.REDISCLI_AUTH || '';
+    if (directPw) return { user, password: directPw };
+
     const fromCmd = extractRedisCommandPassword(service.command, vars);
-    if (fromCmd) return fromCmd;
-    if (service.id === 'redis' || service.basePresetId === 'redis' || service.containerName === 'cds-infra-redis') {
+    if (fromCmd) return { user, password: fromCmd };
+
+    const prefixPw = vars[`CDS_${prefix}_PASSWORD`] || '';
+    if (prefixPw) return { user, password: prefixPw };
+
+    if (isPrimaryRedis) {
       const fromVars = vars.CDS_REDIS_PASSWORD || vars.REDIS_PASSWORD || extractPasswordFromRedisConnectionVars(vars, service);
-      if (fromVars) return fromVars;
+      if (fromVars) return { user, password: fromVars };
     }
-    return extractPasswordFromRedisConnectionVars(vars, service);
+    return { user, password: extractPasswordFromRedisConnectionVars(vars, service) };
+  }
+
+  function redisPassword(service: InfraService, branch?: BranchEntry): string {
+    return redisCredentials(service, branch).password;
   }
 
   function mongoDatabaseForBranch(service: InfraService, branch: BranchEntry): string {
@@ -8217,36 +8274,62 @@ export function createBranchRouter(deps: RouterDeps): Router {
     return { collection, verb, isWrite: false, script: `JSON.stringify((${withoutTrailing}))` };
   }
 
-  const inspectedRedisPasswords = new Map<string, string>();
+  const inspectedRedisCredentials = new Map<string, { user: string; password: string }>();
   const REDIS_NON_PAYLOAD_VERBS = new Set([
     'SCAN', 'TYPE', 'TTL', 'PTTL', 'DBSIZE', 'LLEN', 'SCARD', 'ZCARD', 'HLEN', 'XLEN', 'PING', 'INFO', 'MEMORY',
   ]);
 
-  async function inspectLiveRedisContainerPassword(containerName: string, forceRefresh = false): Promise<string> {
-    if (!containerName || !/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(containerName)) return '';
-    if (!forceRefresh && inspectedRedisPasswords.has(containerName)) {
-      return inspectedRedisPasswords.get(containerName) || '';
+  async function inspectLiveRedisContainerCredentials(
+    containerName: string,
+    forceRefresh = false,
+  ): Promise<{ user: string; password: string }> {
+    if (!containerName || !/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(containerName)) {
+      return { user: '', password: '' };
+    }
+    if (!forceRefresh && inspectedRedisCredentials.has(containerName)) {
+      return inspectedRedisCredentials.get(containerName) || { user: '', password: '' };
     }
     try {
       const res = await shell.exec(
-        `docker inspect --format '{{json .Config.Cmd}}' ${routeShellQuote(containerName)}`,
+        `docker inspect --format '{{json .Config}}' ${routeShellQuote(containerName)}`,
         { timeout: 5_000 },
       );
       if (res.exitCode !== 0 || !res.stdout) {
-        if (forceRefresh) inspectedRedisPasswords.delete(containerName);
-        return '';
+        if (forceRefresh) inspectedRedisCredentials.delete(containerName);
+        return { user: '', password: '' };
       }
-      const parsed = JSON.parse(res.stdout.trim()) as unknown;
-      const pw = Array.isArray(parsed)
-        ? extractRedisCommandPassword(parsed.map((x) => String(x)))
-        : typeof parsed === 'string'
-          ? extractRedisCommandPassword(parsed)
+      const parsed = JSON.parse(res.stdout.trim()) as {
+        Env?: unknown;
+        Cmd?: unknown;
+        Entrypoint?: unknown;
+      } | null;
+      const envMap: Record<string, string> = {};
+      if (Array.isArray(parsed?.Env)) {
+        for (const entry of parsed!.Env) {
+          const text = String(entry || '');
+          const eq = text.indexOf('=');
+          if (eq > 0) envMap[text.slice(0, eq)] = text.slice(eq + 1);
+        }
+      }
+      const rawUser = (envMap.REDIS_USERNAME || envMap.REDIS_USER || '').trim();
+      const user = rawUser && rawUser !== 'default' ? rawUser : '';
+      const cmdPw = Array.isArray(parsed?.Cmd)
+        ? extractRedisCommandPassword(parsed!.Cmd.map((x) => String(x)), envMap)
+        : typeof parsed?.Cmd === 'string'
+          ? extractRedisCommandPassword(parsed.Cmd, envMap)
           : '';
-      if (pw) inspectedRedisPasswords.set(containerName, pw);
-      else inspectedRedisPasswords.delete(containerName);
-      return pw;
+      const entryPw = Array.isArray(parsed?.Entrypoint)
+        ? extractRedisCommandPassword(parsed!.Entrypoint.map((x) => String(x)), envMap)
+        : typeof parsed?.Entrypoint === 'string'
+          ? extractRedisCommandPassword(parsed.Entrypoint, envMap)
+          : '';
+      const password = envMap.REDIS_PASSWORD || envMap.REDIS_PASS || envMap.REDISCLI_AUTH || cmdPw || entryPw || '';
+      const creds = { user, password };
+      if (password || user) inspectedRedisCredentials.set(containerName, creds);
+      else inspectedRedisCredentials.delete(containerName);
+      return creds;
     } catch {
-      return '';
+      return { user: '', password: '' };
     }
   }
 
@@ -8257,26 +8340,31 @@ export function createBranchRouter(deps: RouterDeps): Router {
     const containerName = service.containerName || '';
     const verb = String(args[0] || '').toUpperCase();
     const isNonPayloadCommand = REDIS_NON_PAYLOAD_VERBS.has(verb);
-    const configuredPw = redisPassword(service, branch);
-    let password = configuredPw || inspectedRedisPasswords.get(containerName) || '';
-    const executeOnce = async (pw: string) => {
-      const invocation = buildSecureRedisDockerInvocation(containerName, ['--raw', ...args], pw);
+    const configured = redisCredentials(service, branch);
+    const cached = inspectedRedisCredentials.get(containerName);
+    let user = cached ? cached.user : configured.user;
+    let password = cached ? (cached.password || configured.password) : configured.password;
+    const executeOnce = async (u: string, pw: string) => {
+      const cliArgs = u ? ['--user', u, '--raw', ...args] : ['--raw', ...args];
+      const invocation = buildSecureRedisDockerInvocation(containerName, cliArgs, pw);
       return shell.exec(
         invocationShellCommand(invocation),
         { timeout: timeoutMs, stdin: invocation.stdinPrefix },
       );
     };
-    let result = await executeOnce(password);
+    let result = await executeOnce(user, password);
     if (
-      !configuredPw
-      && containerName
+      containerName
       && isNonPayloadCommand
       && /^(?:NOAUTH|WRONGPASS|ERR invalid password|ERR operation not permitted)\b/i.test((result.stdout || result.stderr || '').trim())
     ) {
-      const livePw = await inspectLiveRedisContainerPassword(containerName, true);
-      if (livePw && livePw !== password) {
-        password = livePw;
-        result = await executeOnce(password);
+      const live = await inspectLiveRedisContainerCredentials(containerName, true);
+      const nextUser = live.user;
+      const nextPw = live.password || password;
+      if (nextPw && (nextPw !== password || nextUser !== user)) {
+        user = nextUser;
+        password = nextPw;
+        result = await executeOnce(user, password);
       }
     }
     const output = maskTextSecrets((result.stdout || '').trim(), [password]);
@@ -10013,8 +10101,11 @@ export function createBranchRouter(deps: RouterDeps): Router {
       return `mongodb://${auth}${host}:${port}/${encodeURIComponent(database)}${authSource}`;
     }
     if (runtime === 'redis') {
-      const password = branchEnv.REDIS_PASSWORD || redisPassword(service, branch) || '';
-      return password ? `redis://:${encodeURIComponent(password)}@${host}:${port}` : `redis://${host}:${port}`;
+      const creds = redisCredentials(service, branch);
+      const user = (branchEnv.REDIS_USERNAME || branchEnv.REDIS_USER || creds.user || '').trim();
+      const password = branchEnv.REDIS_PASSWORD || creds.password || '';
+      const userPart = user && user !== 'default' ? encodeURIComponent(user) : '';
+      return password ? `redis://${userPart}:${encodeURIComponent(password)}@${host}:${port}` : `redis://${host}:${port}`;
     }
     return `${host}:${port}`;
   }
@@ -14034,7 +14125,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
       if (m) { res.status(m.status).json(m.body); return; }
     }
 
-    if (!guardStandbyRuntimeSnapshot(req, res, entry, 'deploy')) return;
+    if (!guardStandbyRuntimeSnapshot(req, res, entry, 'deploy') || !guardPreviewRecovery(req, res, entry)) return;
     if (req.body?.commitSha !== undefined && (typeof req.body.commitSha !== 'string' || !/^[0-9a-f]{7,40}$/i.test(req.body.commitSha))) {
       res.status(400).json({ error: '目标提交必须是有效的 Git SHA' });
       return;

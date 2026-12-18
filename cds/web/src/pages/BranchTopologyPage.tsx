@@ -48,7 +48,9 @@ import { createLatestWinsGate } from '@/lib/latest-wins';
 import { userErrorMessage } from '@/lib/userErrorMessage';
 import { useInfraCatalog } from '@/lib/infraCatalog';
 import {
+  branchSnapshotEmpty,
   reduceBranchListState,
+  type BranchSnapshotFrame,
   type BranchListAction,
   type BranchListSlice,
 } from '@/lib/branch-list-state';
@@ -483,7 +485,7 @@ export function BranchTopologyPage(): JSX.Element {
 
   useEffect(() => {
     if (!projectId) return;
-    const source = new EventSource(`/api/branches/stream?project=${encodeURIComponent(projectId)}`);
+    const source = new EventSource(`/api/branches/stream?project=${encodeURIComponent(projectId)}&snapshot=hint`);
     // 2026-05-28 阻断浏览器原生 3s 重试,避免 Cloudflare 边缘 400 风暴
     source.onerror = () => { try { source.close(); } catch { /* tolerate */ } };
     const applySseAction = (action: BranchListAction<BranchSummary>) => {
@@ -497,13 +499,14 @@ export function BranchTopologyPage(): JSX.Element {
       if (needsEmptyRecheck) void confirmEmptyBranchList(action.type === 'sseSnapshot' ? action.source : '拓扑实时事件');
     };
     source.addEventListener('snapshot', (ev) => {
-      const data = parseSseJson<{ branches?: BranchSummary[]; projectId?: string }>(ev);
+      const data = parseSseJson<BranchSnapshotFrame>(ev);
       if (!data) {
         applySseAction({ type: 'sseMalformed', source: '拓扑实时快照' });
         return;
       }
-      if (data.projectId && data.projectId !== projectId) return;
-      applySseAction({ type: 'sseSnapshot', branches: data.branches, source: '拓扑实时快照' });
+      const empty = branchSnapshotEmpty(data, projectId);
+      if (empty === undefined) return;
+      if (empty) applySseAction({ type: 'sseSnapshot', empty, source: '拓扑实时快照' });
     });
     source.addEventListener('branch.created', (ev) => {
       const data = parseSseJson<{ branch?: BranchSummary }>(ev);

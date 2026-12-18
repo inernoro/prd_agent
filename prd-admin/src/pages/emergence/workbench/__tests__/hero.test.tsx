@@ -32,7 +32,7 @@ beforeEach(() => {
   HTMLCanvasElement.prototype.getContext = ((kind: string) => kind === 'webgl2' ? { RENDERER: 1, getExtension: () => null, getParameter: () => 'ANGLE (NVIDIA GeForce RTX 4060)' } : null) as never;
   Range.prototype.getBoundingClientRect = () => new DOMRect();
   reduced = false; scene.webgl = true; localStorage.clear();
-  scene.create.mockReset().mockImplementation((h: { canvas: HTMLCanvasElement }) => ({ canvas: h.canvas, lines: vi.fn(), typed: vi.fn(), pointer: vi.fn(), press: vi.fn(), launch: vi.fn(), land: vi.fn(), redraw: vi.fn(), dispose: vi.fn() }));
+  scene.create.mockReset().mockImplementation((h: { canvas: HTMLCanvasElement }) => ({ canvas: h.canvas, lines: vi.fn(), typed: vi.fn(), pointer: vi.fn(), press: vi.fn(), bloom: vi.fn(), launch: vi.fn(), land: vi.fn(), redraw: vi.fn(), dispose: vi.fn() }));
   api.trees.mockResolvedValue({ success: true, data: { total: 0, items: [] } }); api.material.mockReset();
   useWorkbench.setState(untouched, true);
   host = document.body.appendChild(document.createElement('div')); root = createRoot(host);
@@ -46,8 +46,47 @@ it('没有 WebGL：有静态图，不建画布，开始涌现照样能点', asyn
   expect(scene.create).not.toHaveBeenCalled();
   expect(document.querySelector('[data-testid=hero-fx] canvas')).toBeNull();
   expect(document.querySelector('[data-testid=launch]'), '首页只留输入框里一个开始涌现').toBeNull();
-  expect(document.querySelector('[data-testid=compose-launch]')!.tagName).toBe('BUTTON');
-  expect(home().textContent).toContain('不写也能涌现：从本系统长出 1 个原点、3 个方向');
+  const launch = document.querySelector<HTMLButtonElement>('[data-testid=compose-launch]')!;
+  expect(launch.disabled).toBe(false);
+  expect(launch.getAttribute('aria-label')).toBe('开始涌现');
+  expect(launch.title).toContain('留空也能从本系统生成方向');
+  expect(home().querySelectorAll('.emw-compose button')).toHaveLength(2);
+  expect(home().querySelector('[data-testid=scope]')).toBeNull();
+});
+it('首次打开和重新打开材料菜单时，第一项获得焦点前就已定位到加号', async () => {
+  await show();
+  const add = home().querySelector<HTMLButtonElement>('[data-testid=add-material]')!;
+  const positions: string[][] = [];
+  const record = () => {
+    const menu = document.querySelector<HTMLElement>('[role=menu]')!;
+    positions.push([menu.style.left, menu.style.top]);
+  };
+  for (const left of [120, 240]) {
+    add.getBoundingClientRect = () => new DOMRect(left, 100, 36, 36);
+    document.addEventListener('focusin', record, { once: true });
+    await act(async () => add.click());
+    await act(async () => add.click());
+  }
+  expect(positions).toEqual([['120px', '142px'], ['240px', '142px']]);
+});
+it('加号按需展示材料入口，保留草稿和本系统的范围开关', async () => {
+  await show();
+  const add = home().querySelector<HTMLButtonElement>('[data-testid=add-material]')!;
+  const actions = () => [...document.querySelectorAll<HTMLButtonElement>('[role=menuitem]')];
+  const setSystem = vi.fn();
+  api.material.mockResolvedValue({ success: true, data: { paragraphs: ['访谈正文'] } });
+  await act(async () => add.click());
+  expect(actions().map(b => b.textContent)).toEqual(['选知识库', '上传材料']);
+  await act(async () => add.click());
+  expect(actions()).toHaveLength(0);
+  await act(async () => useWorkbench.setState(s => ({ setSystem, session: { ...s.session, system: false, materials: [material] }, draft: '怎么写？' })));
+  expect(home().querySelector('[data-testid=scope-material]')?.textContent).toContain(material.title);
+  expect(home().querySelector('[data-testid=suggestion]')).toBeNull();
+  await act(async () => add.click());
+  await act(async () => actions().find(b => b.textContent === '加入本系统')!.click());
+  expect(setSystem).toHaveBeenCalledWith(true);
+  expect(useWorkbench.getState().draft).toBe('怎么写？');
+  expect(actions()).toHaveLength(0);
 });
 it('系统减少动态：先是静帧，点「播放动效」就动，记在这个浏览器里', async () => {
   reduced = true;
@@ -63,6 +102,18 @@ it('系统减少动态：先是静帧，点「播放动效」就动，记在这�
   expect(document.querySelector('[data-testid=play-motion]')).toBeNull();
   await act(async () => root.render(null)); await show();
   expect(given().still, '再来一次不用再点').toBe(false);
+});
+it('点星核只展开和收回星尘，草稿不变，不会开始涌现', async () => {
+  await show();
+  await act(async () => { given().onFirstFrame(); useWorkbench.getState().patch({ draft: '怎么写？' }); });
+  const star = home().querySelector<HTMLButtonElement>('.emw-orbit')!;
+  await act(async () => star.click());
+  expect(made().bloom).toHaveBeenLastCalledWith(true);
+  expect(star.getAttribute('aria-pressed')).toBe('true');
+  await act(async () => star.click());
+  expect(made().bloom).toHaveBeenLastCalledWith(false);
+  expect(made().launch).not.toHaveBeenCalledWith(true);
+  expect(useWorkbench.getState().draft).toBe('怎么写？');
 });
 it('离开首页就释放，画布也拿走', async () => {
   await show();
@@ -90,7 +141,8 @@ it('放进材料还在首页；原文没读到前用系统能力的，读到就�
   expect(sent().every(x => SYSTEM_LINES.includes(x))).toBe(true);
   await act(async () => useWorkbench.setState(s => ({ session: { ...s.session, id: 't', system: false, materials: [material] } })));
   expect(home().dataset.mode).toBe('home');
-  expect(home().textContent).toContain('从这 1 份材料长出 1 个原点、3 个方向');
+  expect(home().querySelectorAll('[data-testid=scope-material]')).toHaveLength(1);
+  expect(home().querySelector('[data-testid=compose-launch]')?.getAttribute('title')).toContain('留空也能从所选材料生成方向');
   expect(sent().every(x => SYSTEM_LINES.includes(x))).toBe(true);
   await act(async () => answer({ success: true, data: { paragraphs: ['受访者丙：要是一开始就问我几个人用，我十秒就能选好。', '买完才发现基础套餐没有审阅。'] } }));
   expect(sent(), '短的先进河').toEqual(['买完才发现基础套餐没有审阅。', '受访者丙：要是一开始就问我几个人用，我十秒就能选好。']);
@@ -143,7 +195,8 @@ it('手机上材料标签和建议各占一行横着滑，矮的手机核和标�
   const page = readFileSync('src/pages/emergence/workbench/EmergenceWorkbench.tsx', 'utf8');
   for (const row of ['emw-scope', 'emw-suggest']) expect(page).toContain(`<Slide className="${row}"`);
   const top = (block: string) => Number(block.match(/\.emw-hero \{[^}]*?padding(?:-top)?: (\d+)px/)![1]), at = (y0: number) => heroLayout({ w: 359, h: 539, phone: true, narrow: true }, { x0: 14, y0, x1: 345, y1: y0 + 300 }, { x0: 0, y0: 600, x1: 359, y1: 800 }, { x0: 14, y0: y0 + 100, x1: 345, y1: y0 + 300 });
-  const tall = 50 + top(phone), short = 50 + top(low);
+  // 手机首页的历史入口与最近涌现同行，星核上方不再有一行工具栏。
+  const tall = top(phone), short = top(low);
   expect(short).toBeLessThanOrEqual(tall - 50);
   expect(at(short).core.r).toBeLessThan(at(tall).core.r);
   for (const y0 of [tall, short]) expect(y0 - at(y0).core.y - at(y0).core.r, '核和标题之间留得下两行句子').toBeGreaterThan(60);
