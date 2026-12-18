@@ -1182,6 +1182,19 @@ public sealed partial class DesignArtifactsController : ControllerBase
         var resumesWorkspace = current.DeliveryWaitingSince != null;
         if (current.DeliverySessionContainers)
         {
+            // A reply must not consume the waiting checkpoint if its original workspace is unavailable.
+            // Keep duplicate replies idempotent and allow in-flight messages during a catalogue outage.
+            if (resumesWorkspace)
+            {
+                var runtime = await _providers.FindAsync(user, DesignArtifactRuntimes.OpenDesign, ct);
+                if (runtime is not { Enabled: true, Healthy: true }
+                    || string.IsNullOrWhiteSpace(current.RuntimeConnectionId)
+                    || !string.Equals(runtime.ConnectionId, current.RuntimeConnectionId, StringComparison.Ordinal)
+                    || !runtime.ArtifactTypes.Contains(DesignArtifactTypes.WebPage, StringComparer.Ordinal)
+                    || !runtime.Operations.Contains(DesignArtifactOperations.Generate, StringComparer.Ordinal))
+                    return Conflict(ApiResponse<object>.Fail("RUNTIME_NOT_READY",
+                        "原工作区暂时无法续跑，草稿仍在等待补答。本次补答尚未发送，请保留输入，稍后重试。"));
+            }
             var admission = HttpContext.RequestServices.GetRequiredService<TaskAdmissionService>();
             var execution = await admission.AdmitAuthenticatedPaidBranchAsync(HttpContext, ct);
             active &= filters.Eq(item => item.Status, current.Status)

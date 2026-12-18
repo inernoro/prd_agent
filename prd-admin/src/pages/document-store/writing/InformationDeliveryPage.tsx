@@ -797,6 +797,22 @@ function InformationDeliveryReader({ storeId, runId }: { storeId: string; runId:
   </main>;
 }
 
+// MAP 视频以 12 fps 合成。封装 AAC 后首个画面比章节标记晚约 21 ms，
+// 暂停时精确跳到标记会留在上一张卡片。只在主动跳章和恢复时进入首帧，
+// 不移动音频、字幕边界或自动播放时间轴，也不改变已归档的文件。
+function deliverySeekTime(entry: InformationDeliveryMedia, index: number) {
+  const chapter = entry.chapters[index];
+  if (!chapter) return 0;
+  if (entry.format !== 'video' || index === 0) return chapter.start;
+  const end = Math.min(
+    chapter.start + chapter.duration,
+    entry.chapters[index + 1]?.start ?? Infinity,
+    chapter.cues?.[1]?.start ?? Infinity,
+  );
+  const halfFrame = 1 / (2 * 12);
+  return chapter.start + Math.min(halfFrame, Math.max(0, end - chapter.start) / 2);
+}
+
 function DeliveryMediaPreview({ storeId, runId, media, course }: {
   storeId: string; runId: string; media: InformationDeliveryMedia[]; course?: string;
 }) {
@@ -814,7 +830,7 @@ function DeliveryMediaPreview({ storeId, runId, media, course }: {
   const open = useCallback(async (entry: InformationDeliveryMedia, index = 0) => {
     const current = ++request.current;
     setUrl('');
-    startAt.current = entry.chapters[index]?.start ?? 0;
+    startAt.current = deliverySeekTime(entry, index);
     setTime(startAt.current);
     setSelected(entry);
     setStatus('正在读取媒体');
@@ -870,9 +886,10 @@ function DeliveryMediaPreview({ storeId, runId, media, course }: {
       {selected?.chapters.map((chapter, index) => <Button key={index} variant="secondary" size="sm"
         aria-current={active === index ? 'step' : undefined} onClick={() => {
           if (!player.current) return;
-          startAt.current = chapter.start;
-          player.current.currentTime = chapter.start;
-          setTime(chapter.start);
+          const target = deliverySeekTime(selected, index);
+          startAt.current = target;
+          player.current.currentTime = target;
+          setTime(target);
         }}>{chapter.title}</Button>)}
     </nav>}
     {url && transcript && <details className="rounded-lg border border-token-subtle p-3 text-sm">

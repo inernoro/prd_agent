@@ -1197,6 +1197,110 @@ public sealed class DesignArtifactDeploymentIsolationTests : IAsyncLifetime
         Assert.Equal(other, (await Read("other")).DeploymentSlug);
     }
 
+    [DesignScopeMongoTheory]
+    [InlineData("local", false, false, true)]
+    [InlineData("local", true, false, false)]
+    [InlineData("local", false, true, false)]
+    [InlineData("remote", false, false, false)]
+    public async Task DeliveryCheckpoint_RequiresExactLocalCopyWhenStorageIsMissing(
+        string provider, bool corruptPrimary, bool wrongRun, bool shouldRecover)
+    {
+        const string html = "<!doctype html><html><body>等待作者确认</body></html>";
+        var run = Run("draft", RunStatuses.Queued);
+        var bytes = BuildTrustedResultPackage(wrongRun ? "different" : run.Id, "base", html);
+        run.DeliveryTemplateId = "team-tutorial";
+        run.DeliverySessionContainers = true;
+        run.DeliveryWaitingSince = Now;
+        run.DeliveryCheckpoint = new("saved", HashBytes(bytes), "base", "input", 0, CurrentScope, Now);
+        run.LocalDeliveryResultPackage = bytes;
+        await InsertAsync(run, CurrentScope);
+        var storage = new Mock<IAssetStorage>(MockBehavior.Strict);
+        storage.As<IAssetStorageRuntimeInfo>().SetupGet(s => s.ProviderName).Returns(provider);
+        storage.Setup(s => s.TryDownloadBytesAsync("saved", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(corruptPrimary ? new byte[] { 1, 2 } : null);
+        var broker = new DesignArtifactWorkspaceBroker(_db, storage.Object,
+            new EphemeralDataProtectionProvider(), new ConfigurationBuilder().Build(), Mock.Of<IDesignArtifactGatewayGrantService>());
+        var saved = await Read(run.Id);
+        if (shouldRecover)
+        {
+            Assert.Equal(html, (await broker.ReadDeliveryCheckpointAsync(saved)).IndexHtml);
+            await _db.DesignArtifactRuns.UpdateOneAsync(item => item.Id == run.Id,
+                Builders<DesignArtifactRun>.Update.Set(item => item.Status, RunStatuses.Running)
+                    .Set(item => item.DeliveryWaitingSince, null)
+                    .Set(item => item.LeaseOwnerId, "worker").Set(item => item.LeaseExpiresAt, Now.AddMinutes(2)));
+            Assert.True(await DesignArtifactWorkspaceBroker.PersistPreparedWorkspaceAsync(
+                _db, run.Id, "worker", "next-input", "next-sha", "next-base", Now.AddMinutes(2), Now, default, 1));
+            Assert.Equal(html, (await broker.ReadDeliveryCheckpointAsync(await Read(run.Id))).IndexHtml);
+        }
+        else
+            await Assert.ThrowsAsync<InvalidOperationException>(() => broker.ReadDeliveryCheckpointAsync(saved));
+    }
+
+    [DesignScopeMongoTheory]
+    [InlineData(false, "frozen-owner")]
+    [InlineData(true, "replacement")]
+    [InlineData(true, "frozen-owner")]
+    public async Task DeliveryCorrection_WaitingSessionRequiresOriginalRuntimeBeforeAdmission(bool enabled, string connection)
+    {
+        var store = new DocumentStore { Id = "writable-store", OwnerId = "owner" };
+        await _db.DocumentStores.InsertOneAsync(store);
+        var knowledge = new Mock<IDesignKnowledgeSnapshotResolver>();
+        knowledge.Setup(s => s.CanWriteDeliveryStoreAsync("owner", It.IsAny<DocumentStore>(), It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        var provider = new Mock<IDesignArtifactProviderCatalog>();
+        provider.Setup(s => s.FindAsync("owner", DesignArtifactRuntimes.OpenDesign, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new DesignArtifactProviderCapability(
+                DesignArtifactRuntimes.OpenDesign, "OpenDesign", DesignArtifactAdapterKinds.RemoteAgent,
+                DesignArtifactExecutionOwners.CdsRemoteAgent, DesignArtifactIsolationModes.SessionContainer,
+                [DesignArtifactTypes.WebPage], [DesignArtifactOperations.Generate], [DesignArtifactSourceSurfaces.WebHosting],
+                true, enabled, enabled, "Agent workspace startup recovery failed: 任务执行繁忙，请稍后重试。", connection));
+        var controller = WithUser(new DesignArtifactsController(
+            _db, _events, _queue, provider.Object, knowledge.Object, _gateway,
+            new DesignArtifactCancellationCoordinator(_db, Lifecycle()), new ConfigurationBuilder().Build(), Mock.Of<IHostedSiteService>()));
+        ((ClaimsIdentity)controller.User.Identity!).AddClaim(new("permissions", AdminPermissionCatalog.Super));
+        using var services = new ServiceCollection().AddSingleton(
+            new PrdAgent.Api.Services.BackgroundTasks.TaskAdmissionService(_gateway, new ConfigurationBuilder().Build())).BuildServiceProvider();
+        var action = nameof(DesignArtifactsController.AddDeliveryCorrection);
+        var descriptor = new Microsoft.AspNetCore.Mvc.Controllers.ControllerActionDescriptor {
+            ControllerTypeInfo = System.Reflection.IntrospectionExtensions.GetTypeInfo(typeof(DesignArtifactsController)),
+            ActionName = action, MethodInfo = typeof(DesignArtifactsController).GetMethod(action)! };
+        controller.HttpContext.RequestServices = services;
+        controller.HttpContext.SetEndpoint(new Endpoint(_ => Task.CompletedTask, new EndpointMetadataCollection(descriptor), action));
+        var run = Run("waiting-session", RunStatuses.Queued);
+        run.DeliveryTemplateId = "team-tutorial";
+        run.DeliveryOriginStoreId = store.Id;
+        run.RuntimeConnectionId = "frozen-owner";
+        run.DeliverySessionContainers = true;
+        run.DeliveryRuntimeSessionId = "previous-session";
+        run.DeliveryWaitingSince = Now;
+        run.DeliveryCheckpoint = new("original", "package", "base", "input", 0, CurrentScope, Now);
+        run.TaskPermitId = "previous-permit";
+        await InsertAsync(run, CurrentScope);
+        var before = await Raw(run.Id);
+        var request = new InformationDeliveryCorrectionRequest(Guid.NewGuid().ToString("D"), 0, "恰好 200 条也要分包");
+        controller.Request.Method = "POST";
+        controller.Request.Path = "/api/design-artifacts/information-delivery/runs/" + run.Id + "/corrections";
+        controller.Request.Headers["Idempotency-Key"] = Guid.NewGuid().ToString("D");
+        if (enabled && connection == run.RuntimeConnectionId)
+        {
+            Assert.IsType<OkObjectResult>(await controller.AddDeliveryCorrection(run.Id, request, default));
+            Assert.IsType<OkObjectResult>(await controller.AddDeliveryCorrection(run.Id, request, default));
+            var continued = await Read(run.Id);
+            Assert.Null(continued.DeliveryWaitingSince);
+            Assert.Equal(run.DeliveryCheckpoint!.PackageSha256, continued.DeliveryCheckpoint!.PackageSha256);
+            Assert.Equal(1, continued.DeliveryCorrectionRevision);
+            Assert.Single(continued.DeliveryCorrections!);
+            Assert.NotEqual(run.TaskPermitId, continued.TaskPermitId);
+            provider.Verify(s => s.FindAsync("owner", DesignArtifactRuntimes.OpenDesign, It.IsAny<CancellationToken>()), Times.Once);
+            return;
+        }
+        var conflict = Assert.IsType<ConflictObjectResult>(await controller.AddDeliveryCorrection(run.Id, request, default));
+        var response = JsonSerializer.Serialize(conflict.Value);
+        Assert.Contains("RUNTIME_NOT_READY", response);
+        Assert.DoesNotContain("startup recovery", response);
+        Assert.Equal(before, await Raw(run.Id));
+        provider.Verify(s => s.FindAsync("owner", DesignArtifactRuntimes.OpenDesign, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
     [DesignScopeMongoFact]
     public async Task DeliveryCorrection_LimitsPendingBatchWithoutBlockingTheNextAnswer()
     {

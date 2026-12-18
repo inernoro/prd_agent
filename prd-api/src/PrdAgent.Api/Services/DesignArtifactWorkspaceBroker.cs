@@ -800,11 +800,18 @@ public sealed class DesignArtifactWorkspaceBroker : IDesignArtifactWorkspaceBrok
         if (string.IsNullOrWhiteSpace(assetKey))
             throw new InvalidOperationException("远程设计任务没有提交可用页面，请重试");
         var bytes = await _storage.TryDownloadBytesAsync(assetKey, ct);
+        // Local preview storage can be replaced between author turns. The exact saved package is
+        // authenticated below against its SHA, run and base revision, even when the disk copy is gone.
         if (bytes == null && _storage is IAssetStorageRuntimeInfo { ProviderName: "local" }
-            && run.Status == RunStatuses.Done && run.DeliveryTemplateId != null
-            && assetKey == run.WorkspaceResultAssetKey && resultSha == run.WorkspaceResultSha256
-            && baseRevision == run.WorkspaceBaseRevision)
-            bytes = run.LocalDeliveryResultPackage is { Length: > 0 } ? run.LocalDeliveryResultPackage : null;
+            && run.DeliveryTemplateId != null && run.LocalDeliveryResultPackage is { Length: > 0 } local)
+        {
+            var final = run.Status == RunStatuses.Done && assetKey == run.WorkspaceResultAssetKey
+                && resultSha == run.WorkspaceResultSha256 && baseRevision == run.WorkspaceBaseRevision;
+            var draft = run.DeliverySessionContainers && run.DeliveryCheckpoint is { } checkpoint
+                && assetKey == checkpoint.AssetKey && resultSha == checkpoint.PackageSha256
+                && baseRevision == checkpoint.BaseRevision;
+            if (final || draft) bytes = local;
+        }
         if (bytes == null)
             throw new InvalidOperationException("远程设计结果暂时无法读取，请稍后重试");
         if (!FixedEquals(resultSha, Sha256Hex(bytes)))
@@ -888,7 +895,6 @@ public sealed class DesignArtifactWorkspaceBroker : IDesignArtifactWorkspaceBrok
                 .Set(item => item.WorkspaceInputSha256, inputSha256)
                 .Set(item => item.WorkspaceBaseRevision, baseRevision)
                 .Set(item => item.WorkspaceResultAssetKey, null)
-                .Unset(item => item.LocalDeliveryResultPackage)
                 .Set(item => item.WorkspaceResultSha256, null)
                 .Set(item => item.WorkspaceManifestSha256, null)
                 .Set(item => item.WorkspacePendingResultAssetKey, null)
@@ -903,6 +909,9 @@ public sealed class DesignArtifactWorkspaceBroker : IDesignArtifactWorkspaceBrok
                 .Set(item => item.RuntimeModelCallCount, 0)
                 .Set(item => item.RuntimeTicketExpiresAt, ticketExpiresAt)
                 .Max(item => item.UpdatedAt, updatedAt);
+        // Keep the existing bounded copy through preparation. A successful commit replaces it.
+        if (!deliveryTurnRevision.HasValue)
+            fields = fields.Unset(item => item.LocalDeliveryResultPackage);
         if (localOriginals != null) fields = fields.Set(item => item.KnowledgeOriginals, localOriginals);
         if (deliveryTurnRevision.HasValue)
             fields = fields.Set(item => item.DeliveryTurnRevision, deliveryTurnRevision.Value);

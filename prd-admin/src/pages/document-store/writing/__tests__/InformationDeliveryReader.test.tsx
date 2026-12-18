@@ -29,7 +29,7 @@ beforeEach(() => {
   vi.mocked(readInformationDeliveryArchive).mockResolvedValue({
     success: true, error: null, data: {
       title: '课程', confirmedAt: '2026-11-20T08:00:00Z', resultHash: 'fixed', sources: [], html: '',
-      course: JSON.stringify({ chapters, openQuestions: [] }), media: [{ format: 'video', chapters }],
+      course: JSON.stringify({ chapters, openQuestions: [] }), media: [{ format: 'video', chapters }, { format: 'audio', chapters }],
     },
   });
   vi.mocked(downloadInformationDeliveryMedia).mockResolvedValue({ blob: new Blob(), fileName: 'lesson.mp4', contentType: 'video/mp4' });
@@ -61,7 +61,10 @@ it('点击第五章后媒体时钟取整不会退回第四章，刷新只恢复�
   await click('打开视频教程');
   await click('第5章');
   const player = container.querySelector('video')!;
-  expect(player.currentTime).toBe(chapters[4].start);
+  // The first decoded frame of our 12 fps MP4 follows its segment boundary by 21 ms.
+  const seek = player.currentTime;
+  expect(seek).toBeGreaterThanOrEqual(chapters[4].start + 0.021);
+  expect(seek).toBeLessThan(chapters[4].start + 1 / 12);
   act(() => {
     player.currentTime = 130.327;
     player.dispatchEvent(new Event('timeupdate'));
@@ -74,7 +77,7 @@ it('点击第五章后媒体时钟取整不会退回第四章，刷新只恢复�
   const resumed = container.querySelector('video');
   expect(resumed).not.toBeNull();
   act(() => { resumed!.dispatchEvent(new Event('loadedmetadata')); });
-  expect(resumed!.currentTime).toBe(chapters[4].start);
+  expect(resumed!.currentTime).toBe(seek);
   expect(container.querySelector('[aria-current="step"]')?.textContent).toBe('第5章');
 });
 
@@ -82,4 +85,26 @@ it('时间差超过播放器一毫秒取整范围时不提前换章', () => {
   expect(writingMediaTimeReached(130.326, chapters[4].start)).toBe(false);
   expect(writingMediaTimeReached(130.327, chapters[4].start)).toBe(true);
   expect(writingMediaTimeReached(Number.NaN, chapters[4].start)).toBe(false);
+});
+
+it('暂停跳章落入新视频画面，音频和第一章仍精确从原标记开始', async () => {
+  await renderRun('seek');
+  const click = async (name: string) => {
+    const button = Array.from(container.querySelectorAll('button')).find(b => b.textContent === name);
+    await act(async () => button!.click());
+  };
+  await click('打开视频教程');
+  const video = container.querySelector('video')!;
+  for (const index of [1, 3, 4, 2, 0]) {
+    await click(chapters[index].title);
+    const start = chapters[index].start;
+    if (index === 0) expect(video.currentTime).toBe(0);
+    else {
+      expect(video.currentTime).toBeGreaterThanOrEqual(start + 0.021);
+      expect(video.currentTime).toBeLessThan(start + 1 / 12);
+    }
+  }
+  await click('打开音频讲解');
+  await click('第5章');
+  expect(container.querySelector('audio')!.currentTime).toBe(chapters[4].start);
 });
