@@ -249,7 +249,8 @@ public sealed class SpeechGenerationService(
     }
 
     internal static bool WasNotSent(GatewayRawResponse response) => !response.Success && response.ErrorCode is
-        "PROVIDER_RATE_LIMIT_EXHAUSTED" or "TASK_CALL_BUDGET_EXHAUSTED" or "TASK_EXECUTION_NOT_ADMITTED"
+        "PROVIDER_RATE_LIMIT_EXHAUSTED" or "PROVIDER_CONCURRENCY_EXHAUSTED"
+        or "TASK_CALL_BUDGET_EXHAUSTED" or "TASK_EXECUTION_NOT_ADMITTED"
         or "SPEECH_USER_REQUIRED" or "OFFERING_RESOLUTION_MISMATCH" or "LOGICAL_MODEL_RESOLUTION_MISMATCH";
 
     private async Task CheckRemainingAsync(SpeechSettings settings, string owner, string profileId, int requested)

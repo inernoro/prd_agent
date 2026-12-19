@@ -239,21 +239,45 @@ public sealed class SpeechGenerationIntegrationTests : IAsyncLifetime
         Assert.Equal(7200UL, samples);
     }
 
-    [Fact]
-    public async Task OnlySubmittedSegmentsCountAfterRefusal()
+    [Theory]
+    [InlineData("PROVIDER_RATE_LIMIT_EXHAUSTED")]
+    [InlineData("PROVIDER_CONCURRENCY_EXHAUSTED")]
+    public async Task OnlySubmittedSegmentsCountAfterRefusal(string refusal)
     {
         var profile = SpeechCapabilityPolicyTests.Profile();
         profile.MaxTextChars = 3;
         var settings = await service.SaveSettingsAsync(0, [profile]);
         gateway.Setup(x => x.SendRawWithResolutionAsync(It.IsAny<GatewayRawRequest>(), It.IsAny<GatewayModelResolution>(), It.IsAny<CancellationToken>()))
             .Callback<GatewayRawRequest, GatewayModelResolution, CancellationToken>((request, _, _) => sent.Add(request))
-            .ReturnsAsync(() => sent.Count == 1 ? upstream : new GatewayRawResponse { Success = false, ErrorCode = "PROVIDER_RATE_LIMIT_EXHAUSTED" });
+            .ReturnsAsync(() => sent.Count == 1 ? upstream : new GatewayRawResponse { Success = false, StatusCode = 429, ErrorCode = refusal });
         var (run, _) = await service.CreateAsync("owner", null, new() { Text = "甲乙丙丁戊己庚" });
         Assert.True(await service.ProcessNextAsync("worker"));
         Assert.Equal(SpeechRunStatus.Failed, (await service.GetRunAsync("owner", run.Id))!.Status);
         Assert.Equal(2, sent.Count);
         Assert.Equal(3, (await service.GetQuotasAsync(settings, "owner"))[profile.Id].Used);
         Assert.Empty(storage.Objects);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task ConcurrencyRefusalDoesNotCountUnsentNarrationOrPreview(bool shared, bool preview)
+    {
+        var profile = await ConfigureAsync("doubao-tts");
+        var settings = await service.GetSettingsAsync();
+        if (shared)
+            settings = await service.SaveSettingsAsync(settings.Revision, [profile],
+                [new() { ProfileId = profile.Id, IncludeQuickCreation = true }], "admin");
+        var choice = new QuickCreationNarrationChoice(profile.Id, profile.Revision, "voice-a", "测试音色", 1);
+        upstream = new GatewayRawResponse { Success = false, StatusCode = 429, ErrorCode = "PROVIDER_CONCURRENCY_EXHAUSTED" };
+        var error = await Assert.ThrowsAsync<SpeechException>(() =>
+            service.SynthesizeNarrationAsync("owner", "busy", choice, ["未发送"], CancellationToken.None, previewOnly: preview));
+        Assert.Equal("NARRATION_GATEWAY_BUSY", error.Code);
+        Assert.Single(sent);
+        var quota = (await service.GetQuotasAsync(settings, "owner"))[profile.Id];
+        Assert.Equal((0, 0L, 0L), (quota.Used, quota.QuickCreationCharacters, quota.PreviewCharacters));
     }
 
     [Fact]
