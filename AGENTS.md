@@ -1,14 +1,12 @@
 # AGENTS.md
 
-PRD Agent / MAP 的仓库共用规则。根 `CLAUDE.md` 导入本文件，不另维护正文副本。本文件保留长期约定、常用命令与查找入口；运行状态、验收记录和历史事故留在各自系统或 Git 历史中。
+PRD Agent / MAP 的共用规则在这里维护，根 `CLAUDE.md` 直接导入。模块约定和专项细则按本次任务读取，运行状态与验收证据归对应系统。
 
 ## 开始工作
 
-- 先运行 `git rev-parse --show-toplevel`、`git branch --show-current`、`git status --short`；保留已有改动，不混入他人的文件。
-- 本文件中的路径均相对 Git 仓库根目录，命令默认从根目录执行；模块命令先进入对应目录，worktree 使用各自的根目录。不要求固定的用户名、磁盘位置或克隆目录名。
-- 根据当前操作系统、shell 和任务检查依赖；工具安装位置、个人技能目录与插件缓存从当前环境发现，不沿用其他设备的路径。
-- 按本次任务的最新明确指令执行；主动完成已授权工作。一次性发布、合并、停服务或付费授权不成为永久权限。
-- 修改模块前读取其 `AGENTS.md`；尚只有 `CLAUDE.md` 的模块，手动读取其中的模块约定。专项规则按末尾入口查找，不全量通读。
+- 以本次最新明确指令确定交付范围，遵守安全、权限和业务硬约束。授权充分时直接推进，先评估、只读、仅本地或先确认等限制优先于默认流程。工具可用或允许列表不代表获准操作。发布、合并、删除、停服务、付费等授权不跨任务沿用。
+- 涉及仓库时确认 Git 根目录、分支、当前提交与现有改动，保护他人工作。路径相对当前 worktree 根目录，依赖按实际系统与构建清单定位，不假定用户名、设备路径或已装插件。
+- 修改模块前读其 `AGENTS.md`，仅有 `CLAUDE.md` 时读后者。先按任务选择末尾的专项入口，避免全量加载。
 
 ## 项目与模块
 
@@ -22,9 +20,7 @@ PRD Agent 是工程名称，MAP 是产品平台：围绕产品知识、需求、
 | `cds/` | CDS 控制面与 Web；[模块约定](cds/CLAUDE.md) |
 | `claude-sdk-sidecar/` | Agent SDK 侧车；[说明](claude-sdk-sidecar/README.md) |
 
-模块能否运行，以当前 checkout 的源码与构建清单为准，不按旧目录树推断。
-本地开发可运行 `docker compose -f docker-compose.dev.yml up -d --build`：Web `5500`、API `5000`、Mongo `18081`、Redis `18082`。 快捷脚本：`./quick.sh` 启动后端，`./quick.sh admin` 启动 Web，`./quick.sh all` 启动全套；Windows 用 `./quick.ps1 all`。仅查文档时无需启动服务。
-新环境首次构建前，前端在目标模块运行 `pnpm install --frozen-lockfile`，后端在 `prd-api/` 运行 `dotnet restore` 后再使用 `--no-restore`；SDK 与工具版本以模块构建清单、锁文件和 CI 为准，不沿用其他设备的安装版本。
+只在需要构建或运行时按 [开发环境](.claude/skills/dev-setup/SKILL.md) 核对当前源码、清单、锁文件与 CI。首次构建前，前端目标模块用 `pnpm install --frozen-lockfile`，后端在 `prd-api/` 先 `dotnet restore` 再使用 `--no-restore`。
 
 ## 环境与认证
 
@@ -41,30 +37,16 @@ PRD Agent 是工程名称，MAP 是产品平台：围绕产品知识、需求、
 | `MAP_USERNAME` / `MAP_PASSWORD` | MAP 页面登录账号，与 CDS 账号分开使用。 |
 | `AI_ACCESS_KEY` | 自动化 API 鉴权；CDS 管理层与 MAP 业务层分别校验，不假定接受同一值或同一权限。 |
 
-人类从目标 CDS 的 `/login` 登录，按实例启用的账号、GitHub 或 SSO 方式操作；MAP 从目标业务入口登录。Agent 复用已授权凭据；缺失时按 [cds 技能](.claude/skills/cds/SKILL.md) 的 `connect` 页面批准流程接入。项目凭据 `.cds/credentials.json` 不得提交或展示，不为接入修改 shell profile。
-换设备后重新检查环境变量与项目授权；本地凭据不会随 Git 克隆自动迁移，不假定另一台设备的登录态仍然可用。配置缺失或认证失败时明确报告，不猜地址或账号。环境与认证细节见 [环境指南](doc/guide.cds.env.md) 和 [认证说明](.claude/skills/cds/reference/auth.md)；旧示例若打印密钥，改为仅检查存在性或脱敏结果。
+人类从 CDS `/login` 或 MAP 业务入口分别登录。Agent 复用已授权凭据，换设备先核对环境与项目授权。缺失时按 [认证说明](.claude/skills/cds/reference/auth.md) 的 `connect` 流程接入。`.cds/credentials.json` 不提交、不展示，不改 shell profile。缺配置或认证失败时报告原因，不猜地址或账号。只核对存在性或脱敏结果，详见 [环境指南](doc/guide.cds.env.md)。
 
 **非必要禁止使用独立数据库。** 开发预览和业务验收沿用既有非正式验收库和账号，按工作区或测试数据区分样本，禁止为造数、清理或并行而另建库、覆盖库名或另设账号体系。不得连接正式库或重置用户密码。只有用户明确要求隔离或现有环境无法安全承载测试时才可例外，事先说明原因、受影响入口、账号与数据差异和恢复办法，限于必要范围并保留原配置，结束后恢复。交付前核对在服库绑定，用既有账号从交付链接登录并核验数据。
 
 ## CDS 只读查询
 
 只收稿件链接时运行 `node .claude/skills/cds/scripts/design/resume.mjs '<完整链接>'`，从原站只读核对角色、目标、证据和下一手。反馈不授予权限，历史副本不能证明当前进度。
-仓库共用 `.claude/skills/cds/cli/cdscli.py`。先看 `--help`，用当前实例返回的 ID 和 profile。下例用 Python 3，Windows 可先确认版本后用 `py -3` 或 `python`。请替换 `<...>` 占位符。
 
-```bash
-python3 .claude/skills/cds/cli/cdscli.py --help
-python3 .claude/skills/cds/cli/cdscli.py auth inspect --strict
-python3 .claude/skills/cds/cli/cdscli.py --human project list
-python3 .claude/skills/cds/cli/cdscli.py --human branch list --project <projectId>
-python3 .claude/skills/cds/cli/cdscli.py branch status <branchId>
-python3 .claude/skills/cds/cli/cdscli.py branch history <branchId>
-python3 .claude/skills/cds/cli/cdscli.py branch logs <branchId> --profile <profileId> --tail 100
-python3 .claude/skills/cds/cli/cdscli.py deployment-run list --project <projectId>
-python3 .claude/skills/cds/cli/cdscli.py deployment-run diagnose <runId>
-```
-
-`history` 查操作日志，`logs` 查容器日志，`deployment-run` 查阶段与失败诊断；输出需脱敏。入口查询见 §11。
-查询不隐含部署、回滚、重启或修改配置授权。已连接 GitHub 的项目 push 可自动触发部署，只有本地修改授权时不要顺手 push。
+使用仓库 [CDS CLI](.claude/skills/cds/cli/cdscli.py) 与 [命令索引](.claude/skills/cds/SKILL.md)。按环境选择 Python 3，按需查 `--help`，ID 和 profile 从实例返回值获取。`history` 查操作，`logs` 查容器，`deployment-run` 查阶段与失败，入口见 §11。所有输出脱敏。
+查询不触发推送、部署、重启、回滚或配置变更。已关联 GitHub 的项目 push 可能自动部署，先核对同一 SHA 的运行状态，避免重复操作。
 
 ## 0. 禁止 Emoji
 
@@ -82,10 +64,10 @@ python3 .claude/skills/cds/cli/cdscli.py deployment-run diagnose <runId>
 
 ### 3. 项目执行原则与交接
 
-- **一次做好，少让用户操心**：先核实目标与问题、确定验证方法，再统筹实现、回归和交付；已授权且可自行判断的事项不逐步请示，不用口头“完成”代替结果。
-- **未完成就持续推进，只因真实阻塞停下**：正常等待、可自行修复的失败不算阻塞；缺授权、凭据或外部资源、用户预算已尽，或安全/范围熔断需要决策时，一次说明证据、最小所需输入与续接动作，并继续不依赖阻塞的工作；用户暂停或取消立即遵从。
-- **做完回看，清场再走**：交付前亲自检查最终产物和真实用户路径、核对证据与遗留项，按归属安全清理本任务临时资源；保留用户改动、共享资源和必要诊断证据，不把自测甩给用户，不把未验证写成完成。
-- **交接**：涉及 3+ 文件 / API 端点 / UI 页面变更时，必须主动用 `task-handoff-checklist` 生成交接清单；1-2 个文件的小修改可简要交付。PR 收尾与评审修复使用 [game-over](.claude/skills/game-over/SKILL.md)。
+- 明确目标和验证方式后，完成授权内的实现、回归与交付。正常等待和可自行修复的失败继续推进，不逐步请示。计划、状态和交接共用同一份证据。
+- 仅对缺权限、凭据、外部资源或触发安全、预算、评审上限的部分说明证据、最小所需输入和续接动作，继续独立工作。用户暂停或取消时立即遵从。
+- 交付前亲查最终产物、真实路径和遗留风险，安全清理归属明确的本任务临时资源，保留用户改动、共享资源及诊断证据。不得把自测转交用户。
+- 涉及 3+ 文件 / API 端点 / UI 页面变更，主动用 [task-handoff-checklist](.claude/skills/task-handoff-checklist/SKILL.md) 交接。1–2 个文件的小改可简要交付。PR 收尾按 §5。
 
 ### 4. Changelog
 
@@ -108,7 +90,7 @@ python3 .claude/skills/cds/cli/cdscli.py deployment-run diagnose <runId>
 
 自动构建按改动选择任务，单次 CI 从开始执行到汇总限十分钟，超时失败。分支运行轻量回归，重型验证留在相关主干提交或手动演练。触发与验收判据见 [验证规则](.claude/rules/cds-first-verification.md)，已有自动 CI 时勿重复触发，勿为触发擅建 PR。生产热修须在 CDS 取得绑定正式目标与完整提交的单次批准，由批准人本人点击「确认批准」。详见 [线上热修发布](.claude/skills/production-hotfix-release/SKILL.md)。
 
-**5.3 PR 授权**：默认开发交付为 commit + push。用户显式调用 [game-over](.claude/skills/game-over/SKILL.md)，即委托本任务创建或复用 PR、跟踪 CI 和评审、修复并在门禁通过后合并。其他任务仅在明确授权时创建 PR 或合并。用户限定本地修改、只读、先审视或暂缓合并时从其要求。新建 PR 使用 GitHub Ready 状态并关闭 GitHub 自动合并，由受托 Agent 复核当前提交后执行合并。提交仅包含本任务的可交付改动。
+**5.3 PR 授权** 默认开发交付为 commit + push，仅包含本任务可交付变更。用户限定只读、先审视、仅本地或暂缓合并时按其要求。显式委托 [game-over](.claude/skills/game-over/SKILL.md) 即授权本任务创建或复用 PR、跟踪 CI 和评审、修复并在门禁通过后合并。其他情况创建 PR、合并分别需要明确授权。新建 PR 用 Ready 状态并关闭 GitHub 自动合并，由受托 Agent 按[合并前复核](.claude/rules/pre-merge-recheck.md) 核对当前提交再合并。授权不延伸到历史 PR、删除分支或正式发布。
 
 **5.4 PR 描述**：使用 [.github/pull_request_template.md](.github/pull_request_template.md)，包含摘要、按端分组的改动 diff、测试、风险与已知边界；无适用内容写“无”，自动生成的简略描述也须补全。
 
@@ -128,21 +110,24 @@ LLM 调用必须展示流式内容、可用的 thinking 内容、批次进度或
 
 ### 8. 「完成」标准
 
-**项目发布合同（不可绕过）**：默认 `cds-release.sh` 由项目提交与 CI 测试，CDS 只执行同提交脚本并记录正文哈希，不猜业务部署类型；独立脚本仅做明确备选，旧模式仅兼容。代码/资源变化须同步发布验证，禁借旧 CI、删校验、热改服务器或换旧模式绕过；须有同提交 CI、真实发布与公网证据。细则见 `.claude/rules/project-release-contract.md`。
+按本次要求的结果取证，涉及多个交付物时叠加对应标准。只报告已经验证的部分，骨架、计划和未运行的检查不能证明已实现。
 
-声称完成前必须全部满足：后端编译零错误（判据见 `cds-first-verification.md` 的权威位置表：Branch Image 绿 = API 编得出来，分支 `Server Solution Build` 绿 = sln 能编译，主干 `Server Build & Test (execution)` 绿 = sln 能编译且非集成非手工 xUnit 通过；CDS 只负责运行、不负责编译）／前端页面能通过预览地址打开并正常渲染／核心业务流程端到端跑通（不是只有 CRUD）／直连预览域名测试（container-exec 是诊断工具不是验收工具）／依赖的外部服务已确认可用。
+| 交付目标 | 完成证据 |
+|---|---|
+| 只读审计 | 给出可复核的位置、依据与缺口，核对工作区未被本任务改变。 |
+| 文档、规则或技能 | 核对差异、约束、引用与适用的契约测试。技能检查发现条件、正反例、相关分发包和离线快照。仅文档、Agent 元数据或 changelog 无需部署。 |
+| 工程改动 | 执行 §2、§5.2 的适用检查和 §8.1 自测。涉及业务交付时验证外部依赖与端到端核心流程，不能只查 CRUD。CDS 运行状态不能替代编译结论。 |
+| 页面或功能入口 | 在交付实例、账号和数据上下文中直连真实预览域名完成主体任务，核对页面渲染、双主题及适用的移动端表现。空态或缺权限仅算冒烟。其他环境和 container-exec 仅供诊断。 |
+| 正式验收 | 用户要求页面验收、功能验收、回归验收或验收报告，或交付需要这些产物时，按下方验收链执行。 |
+| 项目发布 | 按 [发布合同](.claude/rules/project-release-contract.md) 同步验证代码与资源变化。项目提交并经 CI 测试 `cds-release.sh`，CDS 执行同提交脚本并记录正文哈希。独立脚本仅作明确备选，旧模式仅兼容。保留同提交 CI、真实发布与公网证据，禁止借旧 CI、删校验、热改服务器或切旧模式绕过。 |
 
-**验收技能自动触发**：用户要求「页面验收、功能验收、回归验收、验收报告」或交付需要这些产物时，即使未写斜杠命令，也必须读取 [create-visual-test-to-kb](.claude/skills/create-visual-test-to-kb/SKILL.md)，按其前置要求执行 [acceptance-test-design](.claude/skills/acceptance-test-design/SKILL.md) → [acceptance-scenario-orchestrator](.claude/skills/acceptance-scenario-orchestrator/SKILL.md) → 取证归档。宿主未列出技能时按这些仓库路径读取；`human-verify`、`/uat`、交接清单和 CDS 上传回执均不能替代。执行类验收报告必须经标准 `archive_report.py` 生成、准入校验和 `verify-open.mjs`；缺步骤保持验收未完成，不得手写 HTML、改档位或补模板标记绕过。禁止：骨架完成就报「已实现」；绕过真实访问路径测试；不主动查系统能力。**理解与纠偏**：先读真实源码、样式和用户素材，明确必留特征；重大视觉改动先自查并展示可运行关键场景，再按已有授权继续扩展，不增设审批（见 `.claude/rules/visual-anchor-first.md`）；收到否定反馈先对照原始要求与证据，说明具体偏差和修正动作，再实施并重跑能暴露偏差的路径，交付验证结果与证据，未验证就明说。禁止反复道歉、换措辞或堆功能代替纠偏，反馈不自动授权扩范围。
+**正式验收链** 即使没有斜杠命令或宿主未列出技能，也要读取 [取证归档](.claude/skills/create-visual-test-to-kb/SKILL.md)，依次完成 [验收设计](.claude/skills/acceptance-test-design/SKILL.md)、[场景编排](.claude/skills/acceptance-scenario-orchestrator/SKILL.md)、真实路径取证和标准归档。执行类报告须经 `archive_report.py` 生成、准入校验、`verify-open.mjs` 线上打开验证。任一步缺失均为验收未完成。禁止手写 HTML、降档、补标记绕过。`human-verify`、`/uat`、交接清单和 CDS 上传回执均不能代替验收。
 
-**用户能看懂也是完成门槛。** 面向用户交付时，必须按对话模板逐项回答原始业务目标：现在能做什么、怎样证明、还有什么没做到。主结论要用普通中文直接呈现，不能让用户阅读JSON、源码、日志或Markdown文档链接后自行判断。技术文件仅作佐证。用户明确表示看不懂时，交付状态保持未通过，先改正说明与可见证据，不能用测试数量、提交成功或内部验收标签代替用户验收。
+**8.1 自测优先** 提交前至少跑通一条自测路径，交付列明路径、断言、结果。纯文档、注释、changelog 或用户明确允许稍后测试时例外。未跑通时列出尝试和“自测未跑通，问题可能仍存在”，不得声称已修复。
 
-**8.1 自测优先**：提交前至少跑通一条自测路径，交付写明路径、断言和结果；可选 Vitest / xUnit 断言新行为、CDS 灰度部署后冒烟、Playwright 直连预览域名走真实路径，或已有 API key 调真实端点断言。UI 仍须满足 §8。
-自测跑不通时，列出已尝试路径，明确“自测未跑通，问题可能仍存在”，不得先将校验责任交给用户，也不许声称已修复。纯文档 / 注释 / changelog，或用户明确允许稍后测试时例外。 交付功能入口时，必须在交付的同一实例、账号和数据上下文中完成用户的主体任务；缺少版本、目标或操作权限的演示空态只算界面冒烟。其他环境中的成功不能替代交付入口的任务完成。用户拒收时先按其实际入口复现，保留首次失败，再按同一任务复验。
+重大视觉改动先读真实源码、样式和用户素材，自查并展示可运行的关键场景，再按已有授权推进，见 [视觉依据](.claude/rules/visual-anchor-first.md)。用户拒收时在原入口复现，保留首次失败，说明具体偏差与修正，按同一任务复验。反馈不自动授权扩范围。
 
-<!--
-历史背景：2026-05-07 用户反复反馈「修了七八轮还是同一个 bug」，根因之一是 AI 提交后只跑
-tsc --noEmit + 单元测试，把「端到端是否真的解决」丢给用户去点击验证。用户不是 QA。
--->
+用普通中文逐项回答原始业务目标、现在能做什么、怎样证明和仍未完成什么。按约定交付模板呈现，技术文件只作佐证。用户明确表示看不懂时保持未通过，补充可见证据并修正说明。
 
 ### 9. 新功能入口
 
@@ -150,13 +135,11 @@ tsc --noEmit + 单元测试，把「端到端是否真的解决」丢给用户�
 
 ### 10. doc/ 命名：`{类型前缀}.{appname}[.{子模块}].md`
 
-两条铁律缺一不可（完整语义见 `doc/rule.doc.naming.md`）：
+按 [文档命名规范](doc/rule.doc.naming.md) 同时满足两项要求。
 1. **类型前缀**：`spec.` `design.` `plan.` `rule.` `guide.` `report.` `debt.` `adr.` `pdr.`。类型原则同样放在 `doc/`，以 `guide.doc.pri.<类型>.md` 解释各类文章的作用并纳入统一索引；ADR/PDR 保存重要选择的理由与历史，现行规格与设计通过链接引用。
 2. **appname 优先 + 点分层级**：topic 第一段是应用名，子模块用 `.` 续接，禁止用 `-` 把 appname 和子模块黏死
 
 跨切面用保留域名段 `platform.` / `frontend.` / `skill.` / `doc.`。目录保持扁平，禁子目录。内容层级不授权根目录例外；规则或守卫变更须对照原约束与明确授权，不得扩白名单或豁免索引迁就错误产物。
-
-正确 `spec.cds.settings.md`、`design.cds.agent.runtime.md`；错误 `spec.cds-settings.md`（黏连）、`design.defect-automation-autonomy.md`（appname 不在首段）、`output-xxx.md`（无前缀）。
 
 工程债务登记到 CDS 工程规划，按项目和模块查阅，交付时保留正式债务编号及可复核来源。智能体遵循 [CDS 工程规划技能](.claude/skills/cds/SKILL.md) 提交并回读。`debt.*` 是旧版本文档的历史前缀，旧台账由 CDS 债务的固定 Git 链接回读。
 
@@ -166,13 +149,7 @@ tsc --noEmit + 单元测试，把「端到端是否真的解决」丢给用户�
 
 ### 11. 真实预览深链
 
-代码 push 后或需人工验收时，使用 [preview-url 技能](.claude/skills/preview-url/SKILL.md) 查询实际公开入口：
-
-```bash
-python3 .claude/skills/cds/cli/cdscli.py --human preview-url
-```
-
-保留 CDS 返回的全部公开入口，并按各自真实路由追加页面、query 或锚点；不猜域名、不暴露隐藏/内部域名、不用历史 URL 代替查询。取不到时说明缺凭据、未部署或查询失败，不补推算值。仅文档、Agent 元数据或 changelog 变更不要求部署预览。
+代码 push 后或需人工验收时，用 [preview-url](.claude/skills/preview-url/SKILL.md) 取得 CDS 返回的全部公开入口，按各自真实路由追加页面、query 或锚点。不得猜域名、暴露内部入口或用历史 URL 替代本次查询。取不到时说明缺凭据、未部署或查询失败。仅文档、Agent 元数据或 changelog 变更不要求部署预览。
 
 ### 12. 跨系统故障归因与第三方响应审计
 - 所有开发 Agent 遇到跨系统失败、卡顿或结果未知时，执行[跨系统故障归因原则](.claude/rules/external-cause-first.md#跨系统故障归因)。首接方负责推进恢复，按实际链路标出中断和证据缺口，凭证据分派修复并复验。
@@ -181,13 +158,14 @@ python3 .claude/skills/cds/cli/cdscli.py --human preview-url
 ## 按任务读取规则与技能
 
 - MAP 后台页面的设计只有一套标准 [.design/map-admin](.design/map-admin/rules.md)，新建、改版或出稿前先用 [map-design](.claude/skills/map-design/SKILL.md)；新增或调整 CDS 页面导航前必读[页面切换动效规范](.claude/rules/cds-page-motion.md)。凡与 Demo 演示、前端界面探索、多方案对比有关的任务优先在 CDS 创建自由画板（`BRD-*`，见 [cds-design](.claude/skills/cds-design/SKILL.md)）：画板免申请 `design-publish` 权限、默认 `visibility: "personal"` 归属个人不干扰团队主页（直达只读，可一键共享到团队），仅正式验收设计稿（`DSN-*`）及转需求需 `design-publish` 权限。
-- 共用架构规则在 `.claude/rules/`。先按文件名与开头的“一句话 / 什么时候撞上”选择相关规则，再读全文；不要依赖宿主必然自动加载。枚举、数据引用、快照、长任务和 UI 变更各有专项约束。
-- Codex 连调、视觉修复、接口排查先读 [.Codex/rules/local-debugging.md](.Codex/rules/local-debugging.md)。只读或脏工作区不机械执行其中的 pull 示例；先遵守任务范围与保留改动约定。
+- 按任务检查 `.claude/rules/` 的“一句话 / 什么时候撞上”。新增文件、跨模块改动、无文件操作也按语义选规则，路径匹配仅辅助发现。涉及枚举、引用、模型与展示先查 `enum-ripple-audit`、`no-rootless-tree`、`llm-gateway`、`ai-model-visibility`。涉及手势、弹窗、画布或成果阅读查 `gesture-unification`、`frontend-modal`、`content-fills-canvas`、`artifact-is-experience`。
+- 表单与导入查 `minimal-user-input`、`zero-friction-input`、`anti-detour`。页面外壳、首次访问与空状态查 `full-height-layout`、`guided-exploration`。视觉方向与方案评审查 `visual-anchor-first`、`chief-designer-usability`。
+- 运行时集成及说明查 `agent-runtime-sdk-boundary`，新增判定、接线、回归与 CI 守卫查 `predicate-and-wiring-discipline`，改启动入口查 `quickstart-zero-friction`。CDS 多出口查 `cds-dual-exit-topology`，已启用并获准的 Bridge 操作查 `bridge-ops`。
+- 交互、指标、演示与体验评审按场景查 `expectation-management`、`conclusion-before-numbers`、`demo-causality-contract`、`miduo-review-lens`。所有 UI 交付与执行验收前必读 `closed-loop-acceptance`、`e2e-verification`、`real-visual-acceptance` 的相应条款，按 §8 取证。模块剥离查 `extraction-readiness-gate`。预计至少三阶段、三天以上或需并线的工程按 `living-status-board` 维护六列看板。多轨工程按 `parallel-workstreams` 隔离并行，合流前回归。
+- Codex 连调、视觉修复、接口排查先读 [.Codex/rules/local-debugging.md](.Codex/rules/local-debugging.md)，仅按授权同步分支。
 - 修改用户可见错误时，读 [.Codex/rules/user-readable-errors.md](.Codex/rules/user-readable-errors.md)：说明结果与恢复动作，原始诊断仅留在脱敏日志或管理员详情中。
 - 改发布脚本、nginx、compose 或发布 workflow 前，必读 [.Codex/rules/production-release-safety.md](.Codex/rules/production-release-safety.md)，再读其指向的生产安全合同。公网 HTML 与入口资源可用才算发布完成。
 - 仓库技能位于 `.claude/skills/` 和 `.agents/skills/`；宿主可能额外生成链接，缺链接时直接读取仓库内实际的 `SKILL.md`，不依赖另一台设备的安装状态。按 `name/description` 选择，不按固定数量或旧清单判断；个人技能由当前宿主发现，不复制个人路径与无关偏好。发现技能目录缺少 SKILL.md 时按缺陷报告，不把它当作不存在。
 - CDS 接入 / 鉴权 / CLI 用 [cds](.claude/skills/cds/SKILL.md)；项目扫描用 [cds-project-scan](.claude/skills/cds-project-scan/SKILL.md)；部署与日志排障用 [cds-deploy-pipeline](.claude/skills/cds-deploy-pipeline/SKILL.md)；正式发布用 [cds-release](.claude/skills/cds-release/SKILL.md)。收到「骨架扫描」或「骨架更新」直接执行 [cds-skeleton-review](.claude/skills/cds-skeleton-review/SKILL.md) 的对应模式。技能可读不等于远端权限或依赖已可用。
 - API 排查用 [api-debug](.claude/skills/api-debug/SKILL.md)，核心旅程回归用 [stable-smoke](.claude/skills/stable-smoke/SKILL.md)，真实页面取证归档用 [create-visual-test-to-kb](.claude/skills/create-visual-test-to-kb/SKILL.md)，写文档用 [doc-writer](.claude/skills/doc-writer/SKILL.md)。
-- 需求、方案、风险、追踪、审查按任务选 `skill-validation/cds-plan/risk-matrix/flow-trace/human-verify/scope-check`；无需为每个小改串行执行整套技能。新增规则优先补在适用目录或现有专项文件，根文件只保留必要约束与入口。
-
-生命周期主线（按顺序取用）：需求 `/validate` → 计划与进度 `/cds-plan` → 风险 `/risk` → 链路 `/trace` → 实现 → 交叉验证 `/verify` → 边界 `/scope-check` → 部署 `/cds-deploy` → 冒烟 `/smoke` → 预览 `/preview` → `/uat`（仅执行前清单）→ `/验收`（复杂场景先 `/验收设计` → `/验收场景`，标准生成、准入与线上打开验证不可省）→ 交接 `/handoff` → 周报 `/weekly`。常用辅助：`/resolve` 预合并解冲突、`/doc` 写文档、`/doc-sync` 对齐索引、`/entropy` 清理一致性欠债、`/hygiene` 清技术债、`/llm-trace` 排查模型调用不符、`/laowang` 卡住时强制拆解；首次开发 Agent 走 `/help`。
+- 需求澄清、计划、风险、追踪、交叉审查、范围复核分别按需选 `skill-validation`、`cds-plan`、`risk-matrix`、`flow-trace`、`human-verify`、`scope-check`。文档索引同步用 `doc-sync`，跨维度审计用 `entropy-cleanup`。新增规则优先写入适用模块或已有专项文件。

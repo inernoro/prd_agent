@@ -459,9 +459,9 @@
     });
   }
 
-  window.cdsDoFactoryReset = function () {
-    if (!confirm('确定恢复出厂设置？这会清空所有项目的所有：分支、构建配置、环境变量、基础设施、路由规则。Docker 数据卷会保留。')) return;
-    if (!confirm('二次确认：所有配置将被清空，此操作不可撤销。')) return;
+  window.cdsDoFactoryReset = async function () {
+    if (!await cdsDialogs.decide('确定恢复出厂设置？这会清空所有项目的所有：分支、构建配置、环境变量、基础设施、路由规则。Docker 数据卷会保留。', { danger: true })) return;
+    if (!await cdsDialogs.decide('二次确认：所有配置将被清空，此操作不可撤销。', { danger: true })) return;
     fetch('/api/factory-reset', { method: 'POST', credentials: 'same-origin' })
       .then(function (r) { return r.json().then(function (b) { return { ok: r.ok, body: b }; }); })
       .then(function (resp) {

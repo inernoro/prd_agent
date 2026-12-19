@@ -1,4 +1,7 @@
 <title>发布控制台</title>
+<link rel="stylesheet" href="../../src/shared/cds-dialog.css">
+<script src="../../src/shared/cds-dialog.js"></script>
+<script>const cdsDialogs = createCdsDialogs(document.querySelector('link[rel="icon"]')?.href);</script>
 
 <style>
 /* ─────────────────────────────────────────────────────────────
@@ -1284,9 +1287,9 @@ main { padding: 22px; max-width: 1400px; margin: 0 auto; }
     renderLive();
   }
 
-  function startRun() {
+  async function startRun() {
     var e = env();
-    if (e.confirm && !window.confirm('发布到「' + e.name + '」\n\n版本 ' + state.versionSha + ' 将替换线上的 ' + e.current + '。\n这是受保护环境，确认继续？')) return;
+    if (e.confirm && !await cdsDialogs.decide('发布到「' + e.name + '」\n\n版本 ' + state.versionSha + ' 将替换线上的 ' + e.current + '。\n这是受保护环境，确认继续？')) return;
 
     $('log').textContent = '';
     $('log-count').textContent = '0 行';

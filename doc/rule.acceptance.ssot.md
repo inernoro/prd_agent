@@ -41,7 +41,7 @@
 新增验收规范文件必须同时更新:
 
 1. 本文件的主源表。
-2. `doc/index.yml` 和 [doc/guide.list.directory.md](./guide.list.directory.md)。
+2. 仓库的机器索引 `doc/index.yml` 和[人读文档目录](https://github.com/inernoro/prd_agent/blob/main/doc/guide.list.directory.md)。在仓库内维护这两项，离线使用者通过本包 `manifest.json` 定位所含规则。
 3. 规则快照同步脚本的源清单。
 4. CDS 发布脚本的源清单。
 5. 相关技能的 `references/rules/manifest.json`。

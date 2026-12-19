@@ -1,7 +1,7 @@
 ---
 name: code-hygiene
+description: "用于 /hygiene、代码卫生体检或迁移残留审计。检查死字段、过时分支、兼容层、命名、配置等十个维度。先交付只读报告与分批修复计划，只修已确认批次并逐批验证，体检本身不授权删除或数据迁移。"
 version: 1.0.0
-description: 'Audits code for post-migration residue and technical debt across 10 dimensions (dead fields, dead branches, compat shims, naming artifacts, redundant params/types, stale comments, migration guards, over-abstraction, near-duplicates, config-code drift). Outputs a structured report with auto-fix plan. Trigger words: "代码卫生", "清理残留", "hygiene", "代码体检", "/hygiene".'
 ---
 
 # 代码卫生审计
@@ -60,7 +60,7 @@ description: 'Audits code for post-migration residue and technical debt across 1
 - [ ] Phase 3: 逐维度扫描（10/10）
 - [ ] Phase 4: 分类评估
 - [ ] Phase 5: 输出报告
-- [ ] Phase 6: 用户确认后自动修复
+- [ ] Phase 6: 只实施已确认范围内的修复
 - [ ] Phase 7: 编译/测试验证
 ```
 
@@ -70,7 +70,7 @@ description: 'Audits code for post-migration residue and technical debt across 1
 用户输入 "/hygiene src/services"
   ├─ 指定了路径 → 扫描该路径
   ├─ 指定了模块名 → 扫描该模块目录
-  └─ 未指定 → 询问用户
+  └─ 未指定 → 从本次任务和差异确定范围，存在实质歧义时再询问
 ```
 
 统计文件数和行数。超过 50 文件或 5000 行时，建议分模块扫描。
@@ -98,7 +98,7 @@ description: 'Audits code for post-migration residue and technical debt across 1
 
 ### Phase 5–7: 输出报告 → 确认 → 修复 → 验证
 
-输出报告格式见下方模板。用户确认后执行自动修复，每批修复后编译+测试验证。
+体检默认只读，先报告依据与修复批次。用户要求先确认时止于报告。已有明确批次授权时直接修复对应项，不重复请求同一确认。自动修复标记只表示技术可行性。数据迁移、删除、历史改写等风险项单独列出并核验授权，未获准的部分保持原状。每批修复都编译并运行适用测试。
 
 ## 输出模板
 
@@ -142,7 +142,7 @@ description: 'Audits code for post-migration residue and technical debt across 1
 
 ## 执行确认
 
-是否执行自动修复？
+列出已获准批次和待决范围，仅对尚需决策的修复请求确认。
 ```
 
 ## 端到端示例
@@ -177,7 +177,7 @@ description: 'Audits code for post-migration residue and technical debt across 1
 1. 只删确认的死代码 — 疑似的标记为"需人工确认"
 2. 每批修复后编译/类型检查（`tsc --noEmit` 或 `dotnet build`）
 3. 每批修复后跑测试
-4. 按维度分 commit，方便 revert
+4. 按维度隔离变更，获准提交时分批提交，便于回退
 5. 不碰数据库 — DB 集合名/字段名的重命名需单独迁移计划
 
 **边界判断**：

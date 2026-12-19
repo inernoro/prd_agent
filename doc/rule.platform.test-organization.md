@@ -2,7 +2,7 @@
 
 > **版本**：v2.0 | **日期**：2026-07-17 | **状态**：已落地
 
-**一句话**：默认所有测试进持续集成；只有依赖真实外部服务或真实凭据的才标为集成测试单独跑。
+**一句话**：默认运行可隔离测试，真实外部集成和手工专项用例按全名点选，避免误用凭据、外部数据或费用。
 **谁该读**：写测试的工程师。
 **读完能做什么**：给新测试选对分类，并知道各档在哪里跑。
 
@@ -10,16 +10,19 @@
 
 ## 原则
 
-默认测试都进入 CI。只有依赖真实外部服务、真实凭据或不可在 CI 隔离运行的测试标记为 `Integration`；普通数据库 fixture、内存服务和可控容器测试不因运行较慢就排除。
+普通数据库 fixture、内存服务和可控容器测试默认进入 CI，不能仅因运行较慢就排除。依赖真实外部服务、真实凭据或无法在 CI 隔离运行的外部测试标记为 `Integration`。明确需要本地操作的专项压力、矩阵渲染和批量任务标记为 `Manual`。
 
 ## 分类
 
 | 类型 | 标记 | CI 默认 | 要求 |
 | --- | --- | --- | --- |
 | 单元与可隔离集成 | 无 | 执行 | 不依赖外部账号和公网状态 |
-| 真实外部服务 | `Trait("Category", TestCategories.Integration)` | 排除 | 文档化依赖的环境变量、成本和清理 |
+| 真实外部服务 | `Trait("Category", TestCategories.Integration)` | 排除 | 文档化所需环境变量名、成本和清理 |
+| 本地手工专项 | `Trait("Category", TestCategories.Manual)` | 排除 | 说明执行范围、资源与人工前提 |
 
-CI 使用 `dotnet test --filter "Category!=Integration"`；本地全量使用 `dotnet test`；只跑外部集成使用 `dotnet test --filter "Category=Integration"`。
+[CI](../.github/workflows/ci.yml) 和本地常规测试统一使用 `Category!=Integration&Category!=Manual`。按 [API 模块约定](../prd-api/CLAUDE.md) 核对构建与测试退出码，日志筛选为空不代表成功。
+
+两类专项测试先核对目标、外部依赖、身份、清理、费用与授权。使用 `FullyQualifiedName=完整测试名` 逐一选择受影响用例。禁止无过滤全跑或只按整个特殊类别批量执行。未执行与跳过的用例须说明原因。
 
 ## 新增外部集成测试
 

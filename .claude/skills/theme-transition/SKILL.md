@@ -1,7 +1,7 @@
 ---
 name: theme-transition
-version: 1.0.0
 description: 为任意前端项目添加主题切换圆形过渡动效（View Transition API + clip-path 水波纹扩散）。适用于 React/Vanilla/Tauri 等技术栈，含完整 CSS、JS 代码与降级方案。触发词："主题过渡"、"皮肤切换动效"、"theme transition"、"ripple theme"、"/theme-transition"。
+version: 1.0.0
 ---
 
 # 主题切换圆形过渡动效
@@ -61,7 +61,7 @@ description: 为任意前端项目添加主题切换圆形过渡动效（View Tr
 
 根据项目技术栈选择对应实现。
 
-#### Vanilla JS（CDS / 纯 HTML）
+#### Vanilla JS（仅作纯 HTML 或旧版对照）
 
 ```js
 function toggleTheme(event) {
@@ -183,7 +183,7 @@ if (document.startViewTransition) {
 
 | 技术栈 | CSS 文件 | JS/TS 文件 | 注意事项 |
 |--------|---------|-----------|---------|
-| **CDS** (Vanilla) | `cds/web/style.css` | `cds/web/app.js` | 已实现 (参考实现) |
+| **CDS** (React) | `cds/web/src/index.css` | `cds/web/src/lib/theme.ts` | 参照当前主题与过渡实现 |
 | **prd-admin** (React) | `src/styles/globals.css` | 新建 `useThemeTransition` hook | 与 Zustand theme store 集成 |
 | **prd-video** (Remotion) | 不适用 | 不适用 | 视频无主题切换需求 |
 
@@ -231,9 +231,7 @@ document.documentElement.style.setProperty('--ripple-radius', '100vmax');
 
 ## 参考实现
 
-CDS 项目中的完整实现：
-- CSS: `cds/web/style.css` — 搜索 "View Transition"
-- JS: `cds/web/app.js` — 搜索 `toggleTheme`
+CDS 的 React 页面以 `cds/web/src/index.css` 的 `::view-transition` 规则和 `cds/web/src/lib/theme.ts` 的 `runThemeTransition`、`applyThemeMode`、`useTheme` 为准。切换后检查浅色、深色、减少动效和浏览器不支持过渡的路径。`cds/web-legacy/` 仅作历史对照。
 
 ## 可调参数
 

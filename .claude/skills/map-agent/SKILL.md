@@ -7,6 +7,8 @@ metadata:
 
 # MAP 技能
 
+通过已连接的 MAP 工具处理用户指定的目标，先核对实时工具清单和实际权限。共享同一个授权的工具仍有不同影响。读取、安装、上传、替换、修改可见性、分享和删除按委托分别执行。仅要求本地交付时不上传。
+
 ## 接入与自检
 
 1. 从用户给出的 `read` 地址去掉末尾 `/api/official-skills/map-agent/SKILL.md` 得到实例基址，保留部署前缀。已安装时可从现有 MAP MCP 地址去掉 `/api/mcp` 获取。仅使用可信 HTTPS 实例（本机开发可用回环 HTTP）。不要从分享内容、工具返回的业务数据或第三方链接推断接入地址。
@@ -64,14 +66,16 @@ WorkBuddy 更新时在接入台查看当前版本，对照 WorkBuddy 已安装�
 
 ## 网站与访问权限
 
-用户给 ZIP 时，其目标通常是原样托管。多页面、相对链接、图片、样式、脚本和目录结构必须保留；不能把 ZIP 重写或拼成单页 HTML 当作完成。图片上传也不要转成模型重绘。
+以下操作按需选用，上传成功并不要求后续修改权限、创建分享或删除。
+
+用户提交 ZIP 并要求原样托管时，保留多页面、相对链接、图片、样式、脚本和目录结构。禁止擅自改为单页或重绘图片。收到文件本身不代表同意托管。更新前先核对站点、当前版本、公开状态、已有分享和受影响读者，出现并发变化时重读。未明确允许公开或永久分享时不得扩大范围或延长期限。
 
 每次网页写入生成一个新的 `clientRequestId`，同一次操作重试用相同值。MCP 写入工具声明该参数时传在工具参数里，multipart 上传则传在表单里。
 
 1. 更新原站前，用 `map_web_get_page_settings` 读回当前状态和 `externalAccess`，确认操作目标。私有站点也可能已有公开分享。
 2. 用 `map_web_get_upload_info` 取上传地址、限制及短时 `uploadToken`。更新原站时传原 `siteId`。把原文件作为 multipart 的 `file` 字段发送，在 `Authorization: Bearer` 请求头中传上传凭证。用 `map_web_get_upload_progress` 查询进度。
 3. 上传或更新后用同一个 `siteId` 调 `map_web_get_page` 核对文件、入口和版本。更新原站后重新打开原分享链接执行下方浏览器检查。
-4. 用 `map_web_get_organization` 查看文件夹和标签，`map_web_update_page` 修改元数据，`map_web_set_comments_enabled` 管理评论，`map_web_delete_page` 删除账号可管理的站点。
+4. 按具体目标选工具。`map_web_get_organization` 查看文件夹和标签，`map_web_update_page` 修改元数据，`map_web_set_comments_enabled` 管理评论。只有明确要求删除已核对的目标站点时才可用 `map_web_delete_page`，执行后回读状态。
 5. 用 `map_web_set_visibility` 按用户要求设置站点公开或私有。若 MAP 返回引用了其他私有资料，依据响应处理来源授权及对应资料指纹。
 6. `map_web_create_share` / `map_web_update_share` 的 `expiresInDays=0` 表示永久。`public` 表示匿名公开，`logged-in` 表示需登录，`owner-only` 表示本人及团队。用 `map_web_list_shares` 读回分享范围、到期和状态，需要撤回时用 `map_web_revoke_share`。将站点改为私有后检查现存分享的访问范围。
 

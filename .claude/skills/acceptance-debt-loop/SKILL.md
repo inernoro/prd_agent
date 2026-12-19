@@ -1,12 +1,12 @@
 ---
 name: acceptance-debt-loop
+description: "用户要求 /验收债务、核实功能是否真正验过、补可失败的断言或修复恒通过的冒烟判据时使用。默认只列证据缺口，按授权修复和回读 CDS 台账。正式验收归档、部署分别处理。"
 version: 1.0.0
-description: Runs the acceptance-debt loop for a feature - inventory every claim that has no red-able predicate, write or update the debt ledger (doc/debt.{appname}.{topic}.md), pick the highest-value unverified item, turn it into a mechanical assertion, prove it can go red, then update the ledger and repeat. Activates when the user says 验收债务, 持续优化, 循环完成, 把没法验收的记下来, 这块到底验没验过, 补判据, or asks whether a delivered feature is actually proven. Also the right skill when a smoke suite passes but you suspect an assertion is passing for the wrong reason. Does NOT run visual acceptance archiving - that belongs to create-visual-test-to-kb; does NOT deploy - that belongs to cds-deploy-pipeline.
 ---
 
 # 验收债务循环
 
-> **版本**：v1.0.0 | **状态**：已落地 | **触发**：`/验收债务`、「持续优化」、「循环完成」、「这块到底验没验过」
+> **版本**：v1.0.0 | **状态**：已落地 | **触发**：`/验收债务`、补充可失败的验收判据，或核实已有验证是否能证明交付。
 
 **一句话**：把「我说做了」和「有判据证明做了」分开记账，然后每轮挑一条把它变成能变红的判据。
 **什么时候用**：交付一个功能之后；或者冒烟全绿但你怀疑某条断言其实恒成立。
@@ -52,7 +52,7 @@ description: Runs the acceptance-debt loop for a feature - inventory every claim
 
 ### 第 3 步：落账
 
-用 CDS 工程规划技能在当前项目按模块查重，再登记或提交验收债务提案。填标题、判据状态、原始证据、不能验证的具体障碍、可复核的偿还标准和现有兜底。障碍可为缺少必要样本、未获得上游参数或时序尚无法稳定复现。提交后回读实际编号和登记状态。 [债务指南](../../../doc/guide.doc.pri.debt.md)
+本仓库以 CDS 工程规划为准。先核对项目、模块与已有条目。只读盘点交付缺口与证据，不提交、不改账。获准后查重并登记或提交提案，填标题、判据状态、原始证据、阻碍、偿还标准和现有兜底。回读正式编号、提案状态和可复核来源，区分提案与已入账。其他项目按其明确采用的台账处理。见[债务指南](../../../doc/guide.doc.pri.debt.md)。
 
 ### 第 4 步：挑一条，把它变成判据
 

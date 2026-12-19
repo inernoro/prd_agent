@@ -1,6 +1,6 @@
 ---
 name: issues-autofix
-description: 无人值守的日常 issue 维护 Agent。手动触发后扫描仓库 open issue，按分类规则自动答复 / 修复 / 升级人工，绝不反向询问用户。完全跳过视觉测试系列、协议元 issue、其他 Agent 领地。触发词："/issues-autofix"、"自动修复issue"、"日常issue巡检"、"unattended issue triage"。
+description: "用户手动委托 /issues-autofix、日常 GitHub 议题批处理或自动修复指定仓库议题时使用。仅在授权内分类、答复、修复或升级。避让视觉测试、协议元议题及其他 Agent 负责的条目。"
 ---
 
 # Issues Autofix — 日常无人值守 issue 维护
@@ -12,6 +12,8 @@ description: 无人值守的日常 issue 维护 Agent。手动触发后扫描仓
 > 完整 label 协议、跳过清单、配色等系统说明见 **`doc/rule.skill.issues-system.md`**。本文件只写"执行逻辑"。
 
 ## 0. 何时触发 / 何时别用
+
+仅在明确委托仓库与批处理范围时执行，按现有单实例协议运行。只读盘点返回分类与证据。评论、标签、关闭、代码变更、提交和 PR 操作须在对应授权内，不确定时跳过并汇总，避免反复询问。
 
 **用本技能**：
 - 你想批量过一遍 open issues，让 Agent 自动答复/分类/小修复
