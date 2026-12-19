@@ -43,6 +43,8 @@ export interface ApiOptions {
   body?: unknown;
   signal?: AbortSignal;
   headers?: Record<string, string>;
+  /** Headers of the response actually returned, including a successful retry. */
+  onSuccessHeaders?: (headers: Headers) => void;
 }
 
 export function apiUrl(path: string, hostname = currentHostname()): string {
@@ -109,8 +111,12 @@ export async function apiRequest<T = unknown>(
   const init: RequestInit = buildRequestInit(method, body, signal, headers);
   const allowRetry = options.retryTransient ?? (method === 'GET');
 
+  const success = ({ res, parsed }: Awaited<ReturnType<typeof fetchAndParse>>): T => {
+    options.onSuccessHeaders?.(res.headers);
+    return parsed as T;
+  };
   let result = await fetchAndParse(url, init);
-  if (result.res.ok) return result.parsed as T;
+  if (result.res.ok) return success(result);
 
   // ── transient 自动静默重试 ──
   // 网关可能附带一段非空文本。首屏没有可用快照时，沿用一次同地址重试的预算。
@@ -127,7 +133,7 @@ export async function apiRequest<T = unknown>(
     signal?.throwIfAborted();
     // 重试可能明确返回拒绝、诊断或请求号。后续判断与展示都以最终响应为准。
     result = await fetchAndParse(url, init);
-    if (result.res.ok) return result.parsed as T;
+    if (result.res.ok) return success(result);
   }
 
   const retryUrl = alternateApiUrl(rawUrl, url);
@@ -141,7 +147,7 @@ export async function apiRequest<T = unknown>(
 
   if (shouldRetryAlternate && retryUrl) {
     const retry = await fetchAndParse(retryUrl, init);
-    if (retry.res.ok) return retry.parsed as T;
+    if (retry.res.ok) return success(retry);
     throwApiError(method, retryUrl, retry.res, retry.parsed, retry.requestId);
   }
 

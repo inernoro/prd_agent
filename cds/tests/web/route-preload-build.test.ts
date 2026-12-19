@@ -19,9 +19,11 @@ function build(withCss: boolean) {
     write('src/entry.css', 'html { color: red }');
     write('src/main.tsx', (withCss ? 'import "./entry.css";' : '') + [
       'window.branches = () => import("./pages/BranchListPage");',
+      'window.design = () => import("./pages/DesignWorkspacePage");',
       'window.login = () => import("./pages/LoginPage");',
     ].join('\n'));
     write('src/pages/BranchListPage.tsx', 'export const openDialog = () => import("./OptionalDialog");');
+    write('src/pages/DesignWorkspacePage.tsx', 'export const openEditor = () => import("./OptionalDialog");');
     write('src/pages/OptionalDialog.tsx', 'export const value = "on-demand";');
     write('src/pages/LoginPage.tsx', 'export const title = "Login";');
     execFileSync(process.execPath, [vite, 'build', root, '--config', path.resolve('web/vite.config.ts'),
@@ -57,6 +59,8 @@ describe('构建产物中的路由提示', () => {
     } else expect(style).toBe(-1);
     expect(links(html, '/branches/012345abcdef')).toEqual([expect.stringMatching(/^\/assets\/BranchListPage-[^/]+\.js$/)]);
     expect(links(html, '/login')).toEqual([expect.stringMatching(/^\/assets\/LoginPage-[^/]+\.js$/)]);
+    expect(links(html, '/design')).toEqual([expect.stringMatching(/^\/assets\/DesignWorkspacePage-[^/]+\.js$/)]);
+    expect(links(html, '/design/other')).toEqual([]);
     expect(links(html, '/public-test')).toEqual([]);
   }, 30_000);
 });

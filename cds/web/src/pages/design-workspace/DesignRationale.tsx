@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import type { DesignEntry, DesignVersion, FrameworkRevision } from '../../../../src/shared/design-workspace';
 import { designFrameworkRules } from '../../../../src/shared/design-framework-rules';
-import { DesignMaterialView } from './DesignFramework';
+import { DesignMaterialView } from './DesignPanels';
 import { InlineDesignNotes, ReadableNotes } from './DesignMarkdown';
 import { compareDesignMaterial, describeMaterialChange } from './design-structure';
 import { cellNames, designDate, materialNames } from './design-ui';

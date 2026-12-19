@@ -1880,6 +1880,36 @@ describe('Branch Routes', () => {
       return ((res.body as any).webEntries as Array<{ name: string }>).map((e) => e.name);
     }
 
+    it('列表只扫描一次全站域名，跨项目的别名与自定义域名在下一次读取生效', async () => {
+      seedProject('proj-a', 'a');
+      seedProject('proj-b', 'b');
+      seedProfiles('proj-a');
+      const gateway = stateService.getBuildProfile('gateway')!;
+      gateway.subdomain = 'gw';
+      gateway.webEntry = { name: '网关', path: '/' };
+      for (let i = 0; i < 24; i++) seedRunningBranch('row-' + i, 'proj-a', 'feature/' + i, ['web', 'gateway']);
+      seedRunningBranch('outside', 'proj-b', 'main', []);
+      const scan = vi.spyOn(stateService, 'getAllBranches');
+      const read = async () => {
+        scan.mockClear();
+        const res = await request(server, 'GET', '/api/branches?project=proj-a&fresh=1');
+        expect(res.status).toBe(200);
+        expect(scan).toHaveBeenCalledTimes(1);
+        const rows = (res.body as any).branches;
+        expect(rows).toHaveLength(24);
+        return rows.map((row: { previewUrls: string[] }) => row.previewUrls) as string[][];
+      };
+      const first = await read();
+      expect(first.every(urls => urls.length === 2)).toBe(true);
+      stateService.setBranchSubdomainAliases('outside', [new URL(first[0][1]).hostname.split('.')[0]]);
+      stateService.setBranchCustomDomains('outside', [new URL(first[1][1]).hostname]);
+      const blocked = await read();
+      expect(blocked).toEqual(first.map((urls, i) => i < 2 ? urls.slice(0, 1) : urls));
+      stateService.setBranchSubdomainAliases('outside', []);
+      stateService.setBranchCustomDomains('outside', []);
+      expect(await read()).toEqual(first);
+    });
+
     it('卡片和完整分支并发读取时共用计算，详情仍有原始资源，项目密钥仍受限', async () => {
       seedProject('proj-a', 'a');
       seedProfiles('proj-a');
@@ -1894,6 +1924,21 @@ describe('Branch Routes', () => {
       const [cards, full] = await Promise.all([read('&view=cards'), read('')]);
       expect(cards.branches).toHaveLength(2);
       expect(cards.capacity).toEqual(full.capacity);
+      const initial = await request(server, 'GET', list + '&view=cards&fresh=0');
+      const snapshot = String(initial.headers['x-cds-cards-snapshot']);
+      expect(snapshot).toMatch(/^[a-f0-9]{64}$/);
+      expect(initial.headers['cache-control']).toContain('no-store');
+      const check = (query: string, extra = {}) => request(server, 'GET', list + query, undefined,
+        { 'X-CDS-If-Cards-Snapshot': snapshot, ...extra });
+      expect((await check('&view=cards')).body).toEqual({ unchanged: true, cardsSnapshot: snapshot });
+      expect((await check('&view=cards', { 'X-CDS-If-Cards-Snapshot': 'unknown' })).body).toEqual(cards);
+      expect((await check('')).body).toEqual(full);
+      const scoped = await check('&view=cards', { 'X-Test-Key': 'A' });
+      expect((scoped.body as any).branches).toHaveLength(2);
+      expect(scoped.headers['x-cds-cards-snapshot']).toBeUndefined();
+      expect(scoped.body).not.toHaveProperty('capacity');
+      expect(((await check('&view=cards&branch=branch-a')).body as any).branches).toHaveLength(1);
+      expect(((await check('&view=cards&fresh=1')).body as any).branches).toHaveLength(2);
       const raw = full.branches.find((b: BranchEntry) => b.id === 'branch-a').resources;
       const brief = cards.branches.find((b: BranchEntry) => b.id === 'branch-a').resources;
       expect(brief).toHaveLength(2);
@@ -3725,6 +3770,9 @@ describe('Branch Routes', () => {
       expect(res.status).toBe(200);
       expect(String(res.headers['server-timing'])).toContain('getState;dur=');
       expect(String(res.headers['server-timing'])).toContain('liveSkipped;dur=');
+      for (const step of ['previewEntries', 'resources', 'view']) {
+        expect(String(res.headers['server-timing'])).toContain(step + ';dur=');
+      }
       expect(mock.commands.some((cmd) => cmd.includes('docker ps'))).toBe(false);
       expect(mock.commands.some((cmd) => cmd.includes('git log -1'))).toBe(false);
       const slowEvent = operationEvents.find((event) => event.action === 'branches.list.slow');

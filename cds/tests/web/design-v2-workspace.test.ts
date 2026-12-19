@@ -15,6 +15,7 @@ import { compareDesignObservations, designLayoutIssues, measureDesignPage } from
 import { measureDesignTextContrast } from '../../src/services/design-text-contrast';
 import { decorateDesignPrototype } from '../../src/services/design-prototype';
 import { DesignWorkspacePage } from '../../web/src/pages/DesignWorkspacePage';
+import { preloadDesignPanels } from '../../web/src/pages/design-workspace/DesignPanels';
 import { EngineeringPlanningPage } from '../../web/src/pages/EngineeringPlanningPage';
 import { usePlanningRead } from '../../web/src/pages/engineering-planning/planning-ui';
 
@@ -26,6 +27,9 @@ vi.mock('../../web/src/pages/engineering-planning/planning-ui', async importOrig
   usePlanningRead: vi.fn(),
 }));
 
+// renderToStaticMarkup cannot await imports. Load the same detail modules
+// before synchronous renders. The separate Chromium bundle still loads on demand.
+beforeAll(async () => { await preloadDesignPanels(); });
 afterEach(() => vi.unstubAllGlobals());
 
 let fixtureBrowser: Promise<Browser> | undefined;

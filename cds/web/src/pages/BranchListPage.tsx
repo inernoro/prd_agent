@@ -2,7 +2,7 @@ import { followBranchConsole } from '@/hooks/useCdsEvents';
 import { subscribeActivityStream } from '@/lib/activityStream';
 import { watchStreamDeadline } from '@/lib/streamDeadline';
 import { reconnectDelayMs } from '@/lib/cdsReconnectPolicy';
-import { beginExperience, useExperienceReady, observeExperienceStream } from '@/lib/experience-diagnostics';
+import { beginExperience, useExperienceReady, observeExperienceStream, type StreamStart, type StreamInterrupt } from '@/lib/experience-diagnostics';
 import { listReadError, type ListReadError } from '@/lib/list-read';
 import { ListReadErrorPanel } from '@/components/ListReadErrorPanel';
 import { AnchoredPopover } from '@/components/ui/anchored-popover';
@@ -72,7 +72,8 @@ import {
 
 import { AppShell, Crumb, PaletteHint, TopBar, Workspace, ConsoleAuthContext, useCanManageConsole, canUseConsolePreview, MEMBER_PREVIEW_MODE_NOTICE, isPaletteShortcut, openCommandPalette } from '@/components/layout/AppShell';
 import { BranchListSkeleton } from '@/components/skeletons/PageSkeletons';
-import type { BranchDeploymentItem, BranchDrawerNavContext, BranchResourceDetailTab } from '@/components/BranchDetailDrawer';
+import type { BranchDeploymentItem, BranchDetailSnapshot, BranchDrawerNavContext, BranchResourceDetailTab } from '@/components/BranchDetailDrawer';
+import { startDrawerRead, type FirstDrawerRead } from '@/components/useDrawerRead';
 import { DatabaseDirectoryDialog } from '@/components/branch/DatabaseDirectoryDialog';
 import { useNowTick } from '@/hooks/useNowTick';
 import { buildProjectGroups } from '@/lib/replicaGroups';
@@ -2225,13 +2226,22 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
     }
   }, [projectId]);
 
-  const refreshLiveBranches = useCallback(async (signal?: AbortSignal, fresh = false) => {
+  const refreshLiveBranches = useCallback(async (signal?: AbortSignal, fresh = false, initialSnapshot?: string) => {
     if (!projectId) return;
     const snapshot = trackBranchSnapshot(projectId);
     pendingSnapshots.current.add(snapshot);
     try {
-      const branchesRes = await apiRequest<BranchesResponse>(`/api/branches?project=${encodeURIComponent(projectId)}&view=cards&live=false${fresh ? '&fresh=1' : ''}`, { signal });
+      const check = !fresh && typeof initialSnapshot === 'string' && /^[a-f0-9]{64}$/.test(initialSnapshot);
+      const branchesRes = await apiRequest<BranchesResponse | { unchanged: true; cardsSnapshot: string }>(
+        `/api/branches?project=${encodeURIComponent(projectId)}&view=cards&live=false${fresh ? '&fresh=1' : ''}`,
+        { signal, headers: check ? { 'X-CDS-If-Cards-Snapshot': initialSnapshot } : undefined });
       if (signal?.aborted) return;
+      // Never replace newer SSE patches with the initial snapshot. Reconnects,
+      // manual reads and servers without this capability still return full lists.
+      if ('unchanged' in branchesRes) {
+        if (!check || !branchesRes.unchanged || branchesRes.cardsSnapshot !== initialSnapshot) throw new Error('分支快照标识不一致');
+        return true;
+      }
       let needsEmptyRecheck = false;
       pendingSnapshots.current.delete(snapshot);
       setState((prev) => {
@@ -2288,9 +2298,12 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
       const branchUrl = `/api/branches?project=${encodeURIComponent(projectId)}&view=cards&live=${forceLive ? 'true' : 'false'}&fresh=${fresh ? '1' : '0'}`;
       const infraUrl = `/api/infra?project=${encodeURIComponent(projectId)}&live=${forceLive ? 'true' : 'false'}`;
       const profilesUrl = `/api/build-profiles?project=${encodeURIComponent(projectId)}`;
+      let cardsSnapshot: string | undefined;
       const [projectResult, branchesResult] = await Promise.allSettled([
         apiRequest<ProjectSummary>(`/api/projects/${encodeURIComponent(projectId)}?view=branch-list`),
-        apiRequest<BranchesResponse>(branchUrl),
+        apiRequest<BranchesResponse>(branchUrl, {
+          onSuccessHeaders(headers) { cardsSnapshot = headers.get('x-cds-cards-snapshot') ?? undefined; },
+        }),
       ]);
       if (version !== refreshVersion.current) return;
       if (projectResult.status === 'rejected') {
@@ -2377,7 +2390,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
       });
       if (needsEmptyRecheck) void confirmEmptyBranchList('分支列表刷新');
       if (initial) window.setTimeout(() => {
-        if (!initial.signal.aborted) void refreshLiveBranches(initial.signal);
+        if (!initial.signal.aborted) void refreshLiveBranches(initial.signal, false, cardsSnapshot);
       }, 0);
       // Neither diagnostic source controls first paint or completion of a
       // user action. Keep them independent, including on subsequent refreshes.
@@ -2436,7 +2449,9 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
   useEffect(() => {
     if (!projectId || (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData) return;
     if (typeof window.requestIdleCallback !== 'function') return;
-    const work = window.requestIdleCallback(warmBranchDrawer);
+    // Under sustained work there may be no idle period before the first
+    // click. Start in parallel with the list once the initial reads are away.
+    const work = window.requestIdleCallback(warmBranchDrawer, { timeout: 250 });
     return () => window.cancelIdleCallback(work);
   }, [projectId]);
 
@@ -2560,6 +2575,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
   const [streamState, setStreamState] = useState<'online' | 'offline' | 'recovering' | 'resuming'>('online');
   const [streamGeneration, setStreamGeneration] = useState(0);
   const streamFailures = useRef(0);
+  const nextStreamStart = useRef<StreamStart>('initial');
   // HTTP/1.1 的两个分支页开六路 SSE 会耗尽同源连接，连详情 GET 都发不出去。
   // 仅在此协议协商合流。老服务首帧未确认时恢复原有独立活动流。
   const [http1] = useState(() => typeof performance !== 'undefined'
@@ -2621,6 +2637,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
   useEffect(() => {
     if (!projectId) return;
     if (pauseStream) {
+      nextStreamStart.current = 'resume';
       // 首屏补读可能尚未发出或仍在等待。旧结果不能覆盖回前台后的新快照。
       startupRead.current?.abort();
       setSeparateActivity(false);
@@ -2629,7 +2646,8 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
     }
     const query = combineActivity ? '&activity=1&consoleEvents=1' : '';
     const path = `/api/branches/stream?project=${encodeURIComponent(projectId)}&snapshot=hint${query}`;
-    const diagnostics = observeExperienceStream(combineActivity ? apiUrl(path) : path);
+    const diagnostics = observeExperienceStream(combineActivity ? apiUrl(path) : path, nextStreamStart.current);
+    nextStreamStart.current = 'resubscribe';
     const source = new EventSource(diagnostics.url);
     let activityConfirmed = false;
     let releaseConsole: (() => void) | undefined;
@@ -2637,10 +2655,11 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
       if (activityConfirmed) acceptActivity(parseSseJson<ActivityEvent>(event));
     });
     let retry: number | undefined;
-    const handleFailure = () => {
+    const handleFailure = (cause: StreamInterrupt) => {
       if (retry !== undefined) return;
       deadline.stop();
-      diagnostics.error();
+      nextStreamStart.current = cause;
+      diagnostics.error(cause);
       setStreamState('offline');
       releaseConsole?.();
       setSeparateActivity(false);
@@ -2649,9 +2668,9 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
       retry = window.setTimeout(() => setStreamGeneration(value => value + 1),
         reconnectDelayMs(++streamFailures.current));
     };
-    const deadline = watchStreamDeadline(handleFailure);
+    const deadline = watchStreamDeadline(() => handleFailure('first-frame-timeout'));
     source.onopen = diagnostics.open;
-    source.onerror = handleFailure;
+    source.onerror = () => handleFailure('transport');
     const applySseAction = (action: BranchListAction<BranchSummary>) => {
       for (const pending of pendingSnapshots.current) pending.accept(action);
       let needsEmptyRecheck = false;
@@ -2674,7 +2693,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
       deadline.stop();
       streamFailures.current = 0;
       activityConfirmed = combineActivity && data.activity === true;
-      if (activityConfirmed) releaseConsole ??= followBranchConsole(source, handleFailure);
+      if (activityConfirmed) releaseConsole ??= followBranchConsole(source, () => handleFailure('heartbeat-timeout'));
       setSeparateActivity(combineActivity && !activityConfirmed);
       setStreamState(current => current === 'offline' || current === 'resuming' ? 'recovering' : current);
       if (empty) applySseAction({ type: 'sseSnapshot', empty, source: '实时快照' });
@@ -2818,7 +2837,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
     if (pauseStream || (combineActivity && !separateActivity)) return;
     if (!canManageConsole) return;
     return subscribeActivityStream(
-      () => observeExperienceStream(apiUrl('/api/activity-stream')),
+      reason => observeExperienceStream(apiUrl('/api/activity-stream'), reason),
       event => parseSseJson<ActivityEvent>(event),
       acceptActivity,
     );
@@ -3251,17 +3270,31 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
   const [readyDrawer, setReadyDrawer] = useState<LoadedBranchDrawer | undefined>(() => cachedBranchDrawerComponent);
   const BranchDetailDrawer = readyDrawer ?? cachedBranchDrawerComponent ?? LazyBranchDetailDrawer;
   const drawerRequest = useRef(0);
+  const openingRead = useRef<FirstDrawerRead<BranchDetailSnapshot>>();
   const { open: expandCard, retarget: retargetCard, close: collapseCard } = useCardDrawer();
   const railAnchorRef = useRef<{ branchId: string; beforeTop: number | null; mode: 'open' | 'switch' | 'close' } | null>(null);
   const prevMasterRailOpenRef = useRef(masterRailOpen);
   const prevDrawerBranchIdRef = useRef<string | null>(detailDrawerBranchId);
-  useEffect(() => () => { drawerRequest.current++; }, [location.key]);
+  useEffect(() => () => {
+    drawerRequest.current++;
+    openingRead.current?.discard();
+    openingRead.current = undefined;
+  }, [location.key]);
   const showDrawer = useCallback(async (branchId: string, show: () => void) => {
     beginExperience('branch-detail', branchId);
     const request = ++drawerRequest.current;
+    const wasOpen = Boolean(detailDrawerBranchIdRef.current);
+    if (!wasOpen) {
+      openingRead.current?.discard();
+      // Begin only on explicit open. Never start a read on hover or reuse it
+      // across a session change (the owning ProjectBranchList is keyed).
+      openingRead.current = !authPending && !document.hidden
+        ? startDrawerRead<BranchDetailSnapshot>(
+          `/api/branches?project=${encodeURIComponent(projectId)}&branch=${encodeURIComponent(branchId)}&live=false`, 2_000)
+        : undefined;
+    }
     const source = findSurfaceCard(`branch:${branchId}`);
     const beforeTop = source ? source.getBoundingClientRect().top : null;
-    const wasOpen = Boolean(detailDrawerBranchIdRef.current);
     const commitShow = () => {
       if (!wasOpen) {
         setDrawerEffectiveWide(readStoredDrawerWide());
@@ -3300,7 +3333,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
       if (module) setReadyDrawer(() => module.BranchDetailDrawer);
       commitShow();
     });
-  }, [expandCard, readStoredDrawerWide, retargetCard]);
+  }, [authPending, expandCard, projectId, readStoredDrawerWide, retargetCard]);
 
   useEffect(() => {
     if (!detailDrawerBranchId) return;
@@ -3311,6 +3344,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
   }, [detailDrawerBranchId]);
 
   const closeBranchDetail = useCallback(() => {
+    openingRead.current?.discard();
     const closingId = detailDrawerBranchIdRef.current;
     const closingCard = closingId ? findSurfaceCard(`branch:${closingId}`) : null;
     if (closingId) {
@@ -5706,6 +5740,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
             <BranchDetailDrawer
               open={!!detailDrawerBranchId}
               branchId={detailDrawerBranchId}
+              firstSnapshot={openingRead.current}
               initialBranch={
                 state.status === 'ok' && detailDrawerBranchId
                   ? (state.branches.find((b) => b.id === detailDrawerBranchId) ?? null)
