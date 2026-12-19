@@ -1,7 +1,9 @@
 ---
 paths:
-  - "prd-admin/src/**/*.tsx"
+  - "prd-admin/src/{pages,components}/{*-agent,weekly-poster,visual-creation,doc-browser,document-store,file-preview,library,workspace,web-hosting}/**/*.tsx"
+  - "prd-admin/src/**/*{Canvas,Detail,Result,Preview,Workspace,Viewer,Editor,WebPages}*.tsx"
   - "cds/web/src/**/*.tsx"
+  - "cds/web/src/index.css"
 ---
 
 # 内容区填满画布（Content Fills the Canvas）

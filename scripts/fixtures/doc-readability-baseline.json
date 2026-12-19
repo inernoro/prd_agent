@@ -37,7 +37,7 @@
     "spec": 15,
     "design": 176,
     "plan": 21,
-    "rule": 41,
+    "rule": 38,
     "guide": 101,
     "report": 52,
     "debt": 0,
@@ -761,23 +761,11 @@
       "impl": 0,
       "src": 13
     },
-    "rule.frontend.frontend-modal.md": {
-      "missing": 0,
-      "bare": 0,
-      "impl": 0,
-      "src": 1
-    },
     "rule.frontend.landing-visual-style.md": {
       "missing": 0,
       "bare": 0,
       "impl": 0,
       "src": 2
-    },
-    "rule.platform.ai-model-visibility.md": {
-      "missing": 0,
-      "bare": 0,
-      "impl": 0,
-      "src": 1
     },
     "rule.platform.llm-gateway.console-design-tonality.md": {
       "missing": 0,
@@ -807,7 +795,7 @@
       "missing": 0,
       "bare": 0,
       "impl": 0,
-      "src": 2
+      "src": 1
     },
     "spec.cds.compose-contract.md": {
       "missing": 0,

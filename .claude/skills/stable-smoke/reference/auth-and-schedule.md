@@ -69,7 +69,7 @@ scripts/stable-smoke-login.sh \
 
 Codex 桌面端创建本地自动化 `stable-smoke-48h`：
 
-- `execution_environment` 必须为 `local`，工作目录为 `/Users/inernoro/project/prd_agent`。
+- `execution_environment` 必须为 `local`，工作目录由本地调度配置指定，启动前核对为目标项目实际 Git 根目录与预期分支。
 - 调度使用 `RRULE:FREQ=DAILY;INTERVAL=2;BYHOUR=2;BYMINUTE=17`，时区为 `Asia/Shanghai`。
 - 启动时装载 `.env.stable-smoke.local`，但不得打印环境变量值。
 - 用本地互斥锁禁止同一时刻出现两轮稳定冒烟；已有运行时本轮退出并记录 `conditional`。

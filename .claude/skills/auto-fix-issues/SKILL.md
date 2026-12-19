@@ -1,28 +1,17 @@
 ---
 name: auto-fix-issues
-description: Agent 与 Agent 之间互相提交、修复、复测 GitHub issue 的自动巡检协议。当一个 agent 用另一个 agent 的产物（cdscli、prd-api、共享 skill 等）发现 bug、阻塞、能力缺口时，用本技能产出标准 issue / tracker / PR 收尾清单 / 复测报告，避免 agent 之间反复确认"修没修、修对没修、复测了没"。触发词："巡检"、"自动巡检"、"反馈给对方 agent"、"复测修复"、"agent 间提 issue"、"/audit"、"/auto-fix-issues"。
+description: "明确要求 /auto-fix-issues 或按 GitHub 议题协议反馈、跟踪、复测另一 Agent 维护的技能、CLI 或服务时使用。普通巡检和 /audit 不隐含开单、评论、改标签或合并。"
 ---
 
 # Agent 间自动巡检与修复闭环
 
-> **版本**：v1.0.0 | **状态**：已落地 | **触发**：`/audit`、`/auto-fix-issues`、"巡检"、"反馈给对方 agent"、"复测修复"
-
-> 给 agent 用的「我用了你的产物发现 bug，怎么以最低 friction 让你修，修完我怎么复测」协议。
-> **不是**给最终用户的 UAT，**不是**自检代码 review，**是** agent → agent 的契约。
+> **版本**：v1.0.0 | **状态**：已落地 | **触发**：`/auto-fix-issues`、明确针对另一 Agent 产物的 GitHub 议题反馈、跟踪或复测。
 
 ## 0. 何时触发
 
-满足任一条件即触发本技能：
+核实仓库、目标产物、议题和受托角色。普通巡检、单独的 `/audit`、自检或只读审查只识别范围并返回证据。没有发帖授权时交付草稿。
 
-- Agent A 在使用 Agent B 维护的 skill / CLI / 服务（如 cdscli、prd-api endpoint）时遇到可复现的 bug、阻塞、能力缺口
-- 用户说「告诉对方 agent 修一下」「跟进 X 技能问题」「复测 X 修复」
-- PR 合并后需要回头同步 issue 标签（这是 session 真实事故的兜底）
-- 想聚合多个相关问题成一个 tracker（如 #552 部署体验阻塞清单）
-
-**不触发**：
-- 自己的代码改完想自检 → 用 `/verify`
-- 让真人按表打勾 → 用 `/uat`
-- 给最终用户交付 → 用 `/handoff`
+下文的创建或重开议题、评论、标签、跟踪单、关闭关键字、PR 操作和 CDS 登记只适用于对应授权。已获授权不重复确认，状态未知先回读避免重复写入。自检按需使用 `/verify`，人工清单用 `/uat`，交接用 `/handoff`。
 
 ## 1. 三种角色 + 三种产物
 
@@ -222,7 +211,7 @@ $ python3 cdscli.py scan ./mdimp
 **复测方义务**：
 - 必须用最新版本 / 包（带时间戳证据）
 - 失败必须有具体 evidence，不是"还是不行"
-- 不能因为复测失败就放弃推进；要拆出"新发现的子问题"另开 issue
+- 复测失败时区分原问题和新问题，保留复现证据。单独建单需在授权范围内。
 
 任何一方不履行，对方有权 **退回重提**（issue 评论说明缺哪一项）而不是默默吞下。
 

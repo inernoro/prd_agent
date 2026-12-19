@@ -1,6 +1,8 @@
 ---
 paths:
   - ".claude/skills/findmapskills/**/*.md"
+  - ".claude/skills/find-skills/SKILL.md"
+  - ".claude/skills/map-agent/SKILL.md"
   - "cds/src/routes/bootstrap.ts"
   - "prd-api/src/**/SkillInstallContract.cs"
 ---
@@ -15,6 +17,8 @@ paths:
 ---
 
 ## 一、安装位置：项目级优先，不写用户主目录
+
+查找与评估不触发安装。已委托安装时核验来源、目标和原有文件，按用户明确指定的宿主范围执行。以下为默认项目范围的目录探测。上传、替换公开条目和修改共享权限分别确认在已授权范围内，不能从安装请求推定。
 
 ```sh
 # 存在几个宿主就装几个；一个都没有时兜底 .agents/skills

@@ -2,7 +2,7 @@
 
 > 这是 `acceptance-checklist` skill 生成的一份**真实示例**，来自 `claude/cds-load-balancing-Vm85Y` 分支的 B→A 双机验收场景。
 >
-> **使用方式**：照这个结构填你自己的功能。包括顶部元信息、8 个 Phase、失败处置、整体汇总、诊断命令五大块。
+> **使用方式**：按目标选用检查点。示例中的接入、重启、写入与回滚只适用于有对应授权的隔离测试环境。不得在对话或验收记录中展示令牌。
 
 ---
 
@@ -30,9 +30,7 @@
 | 0.5 | `date -u` | 和 A 对比误差 < 60 秒 | [ ] |
 
 **如果 0.X 失败**：
-- 0.1 node 版本低 → `nvm install 20` 或升级系统 Node
-- 0.4 不对 → `git pull origin claude/cds-load-balancing-Vm85Y`
-- 0.5 时间漂移 → `sudo ntpdate pool.ntp.org` 或同步时钟
+- 核对 Node 版本、目标提交与两台机器时间。仅记录差异，不在只读预检中安装软件、拉取代码或调整系统时钟。
 
 ---
 
@@ -64,7 +62,7 @@
 | 2.1 | `./exec_cds.sh status` | A 的 CDS running | [ ] |
 | 2.2 | `./exec_cds.sh cluster` | online=1 | [ ] |
 | 2.3 | `git log --oneline -1` | A 也是 `cf2f4a2` 或之后 | [ ] |
-| 2.4 | 若 A 未更新：`git pull && ./exec_cds.sh restart` | 重启后 running | [ ] |
+| 2.4 | 若 A 版本不符，核对授权的更新与重启窗口 | 操作获准后核对目标版本及 running 状态 | [ ] |
 | 2.5 | `./exec_cds.sh issue-token` | `[OK] 已生成 bootstrap token (有效期 15 分钟)` | [ ] |
 | 2.6 | 复制输出中的 `./exec_cds.sh connect https://... <token>` 那行 | 记到剪贴板 | [ ] |
 
@@ -137,7 +135,7 @@
 | 6.1 | 浏览器打开 `https://<A Dashboard 域名>` | 正常登录页 | [ ] |
 | 6.2 | 登录 Dashboard | 正常进入分支列表 | [ ] |
 | 6.3 | 打开一个原有的分支预览 URL | 正常渲染 | [ ] |
-| 6.4 | `cat cds/.cds.env \| grep CDS_MODE` | `CDS_MODE="scheduler"` | [ ] |
+| 6.4 | 仅核对当前生效的 `CDS_MODE` 是否符合期望，禁止打印配置文件 | `CDS_MODE="scheduler"` | [ ] |
 | 6.5 | `ls -la cds/.cds.env.bak` | 权限必须是 `-rw-------` (0600) | [ ] |
 
 **验收点 5**：fix #6（`.cds.env.bak` 权限）单元测试测过了 Node 层，这里做**唯一的真机 OS 级校验**。
@@ -152,7 +150,7 @@
 | 7.2 | `./exec_cds.sh status` | 重启后 standalone | [ ] |
 | 7.3 | `./exec_cds.sh cluster` | 只剩 B 自己的 embedded master | [ ] |
 | 7.4 | 在 A 上 `./exec_cds.sh cluster` | B 节点已从列表移除 | [ ] |
-| 7.5 | `cat cds/.cds.env \| grep CDS_MODE` | `CDS_MODE="standalone"` | [ ] |
+| 7.5 | 仅核对当前生效的 `CDS_MODE` 是否符合期望，禁止打印配置文件 | `CDS_MODE="standalone"` | [ ] |
 
 ---
 
@@ -179,31 +177,16 @@
 | `.cds.env.bak` 权限 = 0600 | 6.5 | |
 | disconnect 后两边状态都干净 | 7 | |
 
-**任一项未通过**：按对应 Phase 的"失败处置"排查。还不行就贴日志给开发者。
-**全部通过**：功能正式验收通过 → 下一步跑 `/handoff` 生成交接文档。
+**任一项未通过** 按对应阶段的处置说明排查，必要时提供脱敏证据。
+**全部通过** 本清单人工检查通过，不能代替正式执行报告或发布确认。
 
 ---
 
-## 万一有问题的快速诊断命令
+## 诊断与清理
 
-```bash
-# 最近 50 行日志
-./exec_cds.sh logs 2>&1 | tail -50
+核对实际服务状态、监听端口和容量。仅提取本次错误所需的脱敏字段。环境检查只报告指定键是否存在，不能用排除几个敏感词的方式展示环境文件。不得展示连接口令、进程参数或完整日志。
 
-# 进程和端口
-ps aux | grep -E "node.*dist/index" | grep -v grep
-ss -tlnp 2>/dev/null | grep -E ":(9900|9901|5500)"
-
-# .cds.env 当前状态（脱敏）
-cat cds/.cds.env | grep -v TOKEN | grep -v PASSWORD
-
-# master 的 capacity 端点
-curl -s http://127.0.0.1:9900/api/executors/capacity | python3 -m json.tool
-
-# 强制清理僵尸进程
-./exec_cds.sh stop
-lsof -ti :9900 | xargs -r kill -9
-```
+清理仅限本次启动、归属可核实且允许停止的服务。端口占用只能作为线索，不能根据端口或名字强制终止其他进程。
 
 ---
 
@@ -211,7 +194,7 @@ lsof -ti :9900 | xargs -r kill -9
 
 | 特性 | 本文档体现 |
 |---|---|
-| 顶部元信息（含位置+路径）| `> **【位置】**` + `> **【路径】**` |
+| 入口信息 | 本例以 CLI 入口为准。交付 Web 功能时提供位置、路径和查询所得的真实预览。 |
 | 冷启动注入 | Phase 1 是"B 本机 standalone 自检" |
 | 双通道（CLI+Web）| Phase 6 有浏览器步骤，其他全是 CLI |
 | 每步 3 要素 | 操作 / 预期 / 状态 三列表 |
@@ -221,6 +204,6 @@ lsof -ti :9900 | xargs -r kill -9
 | 回归检查 | Phase 6 |
 | 回滚演练 | Phase 7 |
 | 负面测试 | Phase 8（可选）|
-| 诊断命令 | 文末独立小节 |
+| 诊断与清理 | 文末独立小节 |
 
 复用这个结构到你自己的功能，把场景替换掉就行。

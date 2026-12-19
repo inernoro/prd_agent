@@ -1,6 +1,7 @@
 ---
 paths:
-  - "prd-admin/src/**/*.tsx"
+  - "prd-admin/src/{pages,components}/{*-agent,ai-chat,ai-toolbox,chat,model,model-manage,lab-llm,visual-creation,assistant,streaming}/**/*.tsx"
+  - "prd-admin/src/**/*{Model,Llm,LLM,Gateway,Conversation,Chat,Review}*.tsx"
   - "prd-api/src/**/*.cs"
 ---
 
