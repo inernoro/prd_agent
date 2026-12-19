@@ -86,6 +86,28 @@ it('关闭选材后焦点回到入口，下一次 Tab 不会回到页面开头',
     trigger.remove();
   }
 });
+it('弹窗刚移入焦点时按 Escape 也能立即关闭，且只关闭一次', async () => {
+  // 直接在首个焦点事件里按键，覆盖弹层进入键盘栈之前的时序。
+  const escape = (target: Element) =>
+    target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  const onFocus = (event: FocusEvent) => {
+    if (!(event.target instanceof HTMLElement) || !event.target.closest('[role="dialog"]')) return;
+    document.removeEventListener('focusin', onFocus);
+    escape(event.target);
+  };
+  document.addEventListener('focusin', onFocus);
+  try {
+    await act(async () => root.render(<KnowledgePicker items={[]} onPick={pick} onClose={close} />));
+    expect(close).toHaveBeenCalledTimes(1);
+    // 完全挂载后交由弹窗自身处理，不能再触发第二次。
+    close.mockClear();
+    await act(async () => { escape(document.activeElement!); });
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(api.snapshot).not.toHaveBeenCalled();
+  } finally {
+    document.removeEventListener('focusin', onFocus);
+  }
+});
 it('重开已有选择，取消不改变原稿，也不重复请求', async () => {
   const existing = { id: 'saved', name: '教材A', knowledge: { entryId: 'A', storeId: 'mine' }, meta: '个人' };
   await act(async () => root.render(<KnowledgePicker items={[{ ...existing, kind: 'kb', status: 'ready' }]} onPick={pick} onClose={close} />));

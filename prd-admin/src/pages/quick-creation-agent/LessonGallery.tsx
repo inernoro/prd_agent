@@ -4,7 +4,7 @@ import { Button } from '@/components/design/Button';
 import { Dialog } from '@/components/ui/Dialog';
 import { lessonPatterns, type LessonPattern } from './lessonPatterns';
 import { LessonCover } from './TemplateFrames';
-import { restorePickerFocus } from './dialogFocus';
+import { handlePickerEscape, restorePickerFocus } from './dialogFocus';
 
 function TryPattern({ pattern, trigger, onClose, onPick }: {
   trigger: HTMLButtonElement;
@@ -15,6 +15,7 @@ function TryPattern({ pattern, trigger, onClose, onPick }: {
   const result = choice === undefined ? undefined : pattern.options[choice];
   return (
     <Dialog open onOpenChange={open => { if (!open) onClose(); }} title={`试一试 · ${pattern.title}`}
+      onKeyDown={event => handlePickerEscape(event, onClose)}
       onCloseAutoFocus={event => restorePickerFocus(event, applied.current ? undefined : trigger)}
       maxWidth={510} contentClassName="qc-try-pattern"
       content={
