@@ -752,6 +752,11 @@
   .fw-adopt-action .fw-adopt-copy { justify-self: center; }
 }
 
+/* 通用工具栏允许换行，固定高度的框架标签栏只能横向滚动。 */
+.fw2-tabs.dw-tabrow {
+  flex-wrap: nowrap;
+  block-size: auto;
+}
 .fw2-tabs {
   display: flex;
   align-items: stretch;

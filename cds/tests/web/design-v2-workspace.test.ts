@@ -3756,24 +3756,37 @@ describe('工程规划与设计 V2 前端回归', () => {
         await page.evaluate(value => document.documentElement.dataset.theme = value, theme);
         await page.evaluate(() => document.fonts.ready);
         if (width === 375) {
-          const tools = page.getByRole('button', { name: '框架工具' });
-          await tools.click();
-          await page.getByTestId('detail-open-canvas').waitFor();
-          await tools.click();
-          expect(await page.getByTestId('detail-open-canvas').isVisible()).toBe(false);
           expect(await page.locator('.fw-adopt-bindings').evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
-          const tab = await page.getByTestId('fw-tab-adoption').boundingBox();
-          expect(tab!.x).toBeGreaterThanOrEqual(0);
-          expect(tab!.x + tab!.width).toBeLessThanOrEqual(width);
+          // 等待 ResizeObserver 完成定位，不能用 click 自动滚动掩盖标签被挤到第二行的问题。
+          await page.waitForFunction(() => {
+            const tab = document.querySelector('.fw2-tabs [data-testid="fw-tab-adoption"][aria-current="true"]');
+            if (!tab?.parentElement) return false;
+            const bar = tab.parentElement.getBoundingClientRect();
+            const box = tab.getBoundingClientRect();
+            return box.left >= bar.left && box.right <= bar.right && box.top >= bar.top && box.bottom <= bar.bottom
+              && tab.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+          }, undefined, { timeout: 3000 });
         }
         const rect = await adopt.boundingBox();
         expect(rect!.height).toBeGreaterThanOrEqual(44);
         expect(rect!.x).toBeGreaterThanOrEqual(0);
         expect(rect!.x + rect!.width).toBeLessThanOrEqual(width + 1);
+        expect(rect!.y).toBeGreaterThanOrEqual(0);
         expect(rect!.y + rect!.height).toBeLessThanOrEqual(height);
+        expect(await adopt.evaluate(button => {
+          const box = button.getBoundingClientRect();
+          return button.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+        })).toBe(true);
         expect(await review.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
         expect(await page.locator('.fw2-shell .ep-button--primary').count()).toBe(1);
         if (evidence) await page.screenshot({ path: path.join(evidence, 'framework-v2-review-' + theme + '.png'), animations: 'disabled' });
+        if (width === 375) {
+          const tools = page.getByRole('button', { name: '框架工具' });
+          await tools.click();
+          await page.getByTestId('detail-open-canvas').waitFor();
+          await tools.click();
+          expect(await page.getByTestId('detail-open-canvas').isVisible()).toBe(false);
+        }
       }
       await page.route(`**/api/projects/${projectId}/design/commands`, route => {
         commands.push(route.request().postDataJSON());
