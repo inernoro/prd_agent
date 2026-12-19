@@ -1,17 +1,21 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { ArrowUpRight, Check, RotateCcw } from 'lucide-react';
 import { Button } from '@/components/design/Button';
 import { Dialog } from '@/components/ui/Dialog';
 import { lessonPatterns, type LessonPattern } from './lessonPatterns';
 import { LessonCover } from './TemplateFrames';
+import { restorePickerFocus } from './dialogFocus';
 
-function TryPattern({ pattern, onClose, onPick }: {
+function TryPattern({ pattern, trigger, onClose, onPick }: {
+  trigger: HTMLButtonElement;
   pattern: LessonPattern; onClose: () => void; onPick: () => void;
 }) {
+  const applied = useRef(false);
   const [choice, setChoice] = useState<number>();
   const result = choice === undefined ? undefined : pattern.options[choice];
   return (
     <Dialog open onOpenChange={open => { if (!open) onClose(); }} title={`试一试 · ${pattern.title}`}
+      onCloseAutoFocus={event => restorePickerFocus(event, applied.current ? undefined : trigger)}
       maxWidth={510} contentClassName="qc-try-pattern"
       content={
         <>
@@ -34,13 +38,13 @@ function TryPattern({ pattern, onClose, onPick }: {
       }
       actions={<>
         <Button variant="ghost" onClick={() => setChoice(undefined)} disabled={!result}><RotateCcw size={14} />重试</Button>
-        <Button variant="primary" onClick={onPick}>使用这个模板</Button>
+        <Button variant="primary" onClick={() => { applied.current = true; onPick(); }}>使用这个模板</Button>
       </>} />
   );
 }
 
 export function LessonPatterns({ current, onPick }: { current?: LessonPattern; onPick: (pattern: LessonPattern) => void }) {
-  const [preview, setPreview] = useState<LessonPattern>();
+  const [preview, setPreview] = useState<{ pattern: LessonPattern; trigger: HTMLButtonElement }>();
   return (
     <section className="mt-10 max-md:mt-7" aria-label="精选教学模板" data-qc="lesson-patterns">
       <h2 className="m-0 text-base font-semibold text-token-primary">精选教学模板</h2>
@@ -49,7 +53,7 @@ export function LessonPatterns({ current, onPick }: { current?: LessonPattern; o
           const active = current?.id === item.id;
           return (
             <article key={item.id} className="qc-pattern" data-selected={active}>
-              <button className="qc-pattern-preview" type="button" onClick={() => setPreview(item)} aria-label={`试读${item.source} · ${item.title}`}>
+              <button className="qc-pattern-preview" type="button" onClick={event => setPreview({ pattern: item, trigger: event.currentTarget })} aria-label={`试读${item.source} · ${item.title}`}>
                 <LessonCover pattern={item} />
                 <span>试读<ArrowUpRight size={14} aria-hidden /></span>
               </button>
@@ -66,8 +70,8 @@ export function LessonPatterns({ current, onPick }: { current?: LessonPattern; o
           );
         })}
       </div>
-      {preview && <TryPattern pattern={preview} onClose={() => setPreview(undefined)}
-        onPick={() => { onPick(preview); setPreview(undefined); }} />}
+      {preview && <TryPattern {...preview} onClose={() => setPreview(undefined)}
+        onPick={() => { onPick(preview.pattern); setPreview(undefined); }} />}
     </section>
   );
 }

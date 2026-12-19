@@ -38,7 +38,7 @@ export function Sheet({ open, onOpenChange, title, qc, wide, attrs, children }: 
 }
 
 /** 起头：放稿件的两种方式 + 直接开聊的三句话 */
-export function Starters({ onSample, onKnowledge, onSay, showSay }: { onSample: () => void; onKnowledge: () => void; onSay: (t: string) => void; showSay: boolean }) {
+export function Starters({ onSample, onKnowledge, onSay, showSay }: { onSample: () => void; onKnowledge: React.MouseEventHandler<HTMLButtonElement>; onSay: (t: string) => void; showSay: boolean }) {
   const chip = 'qc-face qc-face-quiet relative inline-flex shrink-0 items-center gap-1.5 px-2 text-[13px] text-token-secondary';
   return (
     <div className="mt-3 flex flex-wrap items-center justify-center gap-x-2 md:gap-x-4" aria-label="从这里开始">

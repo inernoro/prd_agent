@@ -72,6 +72,20 @@ it('单篇读取失败时原输入不动，保留选择且只重试失败稿件'
   expect(api.snapshot.mock.calls).toEqual([['A', 'mine'], ['B', 'team'], ['B', 'team']]);
   expect(pick).toHaveBeenCalledTimes(1);
 });
+it('关闭选材后焦点回到入口，下一次 Tab 不会回到页面开头', async () => {
+  const trigger = document.createElement('button');
+  host.before(trigger);
+  try {
+    trigger.focus();
+    await act(async () => root.render(<KnowledgePicker items={[]} trigger={trigger} onPick={pick}
+      onClose={() => root.render(null)} />));
+    await click('取消');
+    await vi.waitFor(() => expect(document.activeElement).toBe(trigger));
+    expect(api.snapshot).not.toHaveBeenCalled();
+  } finally {
+    trigger.remove();
+  }
+});
 it('重开已有选择，取消不改变原稿，也不重复请求', async () => {
   const existing = { id: 'saved', name: '教材A', knowledge: { entryId: 'A', storeId: 'mine' }, meta: '个人' };
   await act(async () => root.render(<KnowledgePicker items={[{ ...existing, kind: 'kb', status: 'ready' }]} onPick={pick} onClose={close} />));

@@ -188,7 +188,8 @@ export function QuickCreationAgentPage() {
   const [adding, setAdding] = useState(false);
   const addingFiles = useRef(false);
   const failedUploads = useRef(new Map<string, File>());
-  const [knowledgeOpen, setKnowledgeOpen] = useState(false);
+  const [knowledgeTrigger, setKnowledgeTrigger] = useState<HTMLButtonElement | null>(null);
+  const plusTrigger = useRef<HTMLButtonElement>(null);
   /* 右栏此刻显示什么：资料面板（发送前管理 / 发送后回看）优先，否则按任务状态显示模板、过程或成品 */
   const [panel, setPanel] = useState<{ mode: 'manage' | 'review'; id?: string } | null>(null);
   const [pane, setPane] = useState<WorkbenchPane>('chat');
@@ -453,8 +454,11 @@ export function QuickCreationAgentPage() {
       else toast.error('没有添加示例稿件', res.error?.message || '请稍后重试');
     } finally { setAdding(false); }
   };
-  const openKnowledge = () => {
-    if (!adding && !addingFiles.current && !restoringBrief && !submitting) setKnowledgeOpen(true);
+  const openKnowledge = (event?: React.MouseEvent<HTMLButtonElement>) => {
+    if (!adding && !addingFiles.current && !restoringBrief && !submitting) {
+      // 从加号菜单进入时菜单项已经卸载，返回仍在输入区的加号按钮。
+      setKnowledgeTrigger(event?.currentTarget ?? plusTrigger.current);
+    }
   };
   const retryRead = async (id: string) => {
     setAttachments(list => list.map(a => (a.id === id ? { ...a, status: 'reading', progress: 0, error: undefined } : a)));
@@ -828,7 +832,7 @@ export function QuickCreationAgentPage() {
             </Button>
           ) : <Popover.Root open={plusOpen} onOpenChange={setPlusOpen}>
             <Popover.Trigger asChild>
-              <button type="button" aria-label="放进稿件" disabled={adding || submitting} title="放进稿件" data-qc="composer-plus" className="qc-icon-btn"><Plus size={19} /></button>
+              <button ref={plusTrigger} type="button" aria-label="放进稿件" disabled={adding || submitting} title="放进稿件" data-qc="composer-plus" className="qc-icon-btn"><Plus size={19} /></button>
             </Popover.Trigger>
             <Popover.Portal>
               <Popover.Content side="top" align="start" sideOffset={6} collisionPadding={12} data-qc="plus-menu"
@@ -1224,10 +1228,10 @@ export function QuickCreationAgentPage() {
   return (
     <div className="qc-scope flex h-full min-h-0 flex-col" data-qc-ready={ready} data-output={run?.kind ?? kind} data-run-id={run?.id ?? ''}>
       {header}
-      {knowledgeOpen && <KnowledgePicker items={attachments} onClose={() => setKnowledgeOpen(false)}
+      {knowledgeTrigger && <KnowledgePicker items={attachments} trigger={knowledgeTrigger} onClose={() => setKnowledgeTrigger(null)}
         onPick={added => {
           setAttachments(current => [...current.filter(a => !a.knowledge && !added.some(b => b.id === a.id)), ...added]);
-          setKnowledgeOpen(false);
+          setKnowledgeTrigger(null);
           setPanel(null);
           revealLessonComposer(false);
         }} />}

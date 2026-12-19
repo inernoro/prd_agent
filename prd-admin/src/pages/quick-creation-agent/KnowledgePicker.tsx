@@ -11,9 +11,11 @@ import { listRecentDocumentEntries } from '@/services/real/documentStore';
 import { addKnowledgeAttachment } from '@/services/real/quickCreation';
 import type { RecentDocumentEntry } from '@/services/contracts/documentStore';
 import type { QcAttachment } from './types';
+import { restorePickerFocus } from './dialogFocus';
 
 /** 只在弹窗打开期间挂载。撤销选择前保留原附件，失败重试也只读尚未取得的快照。 */
-export function KnowledgePicker({ items, onPick, onClose }: {
+export function KnowledgePicker({ items, onPick, onClose, trigger }: {
+  trigger?: HTMLButtonElement;
   items: QcAttachment[];
   onPick: (items: QcAttachment[]) => void;
   onClose: () => void;
@@ -79,6 +81,7 @@ export function KnowledgePicker({ items, onPick, onClose }: {
 
   return (
     <Dialog open onOpenChange={open => { if (!open) close(); }} maxWidth={900}
+      onCloseAutoFocus={event => restorePickerFocus(event, trigger)}
       title={<><BookOpen size={18} aria-hidden />从知识库选择</>}
       titleAction={<span className="text-xs tabular-nums text-token-secondary" role="status">已选 {selected.length} / {limit}</span>}
       contentClassName="qc-knowledge-dialog"
