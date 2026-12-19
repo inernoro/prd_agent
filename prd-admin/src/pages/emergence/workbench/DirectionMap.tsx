@@ -534,7 +534,9 @@ function MapInner({ session, narrow = false, capture, orderKey }: MapProps & { o
   useEffect(() => {
     const batch = follow.current;
     if (!batch || capture) return;
-    if (batch.selected !== selected) { follow.current = undefined; return; }
+    // 收起侧栏或重新打开正在探索的父卡仍在同一支，只有另选卡片才交还视野。
+    if (selected && selected !== batch.parent && selected !== batch.selected) { follow.current = undefined; return; }
+    batch.selected = selected;
     // 开始时露出正在写的卡，结束时按实际尺寸一次摆好整排。逐字更新不追着挪。
     if (exploring && batch.previewed) return;
     const row = kidsOf({ directions }, batch.parent, batch.id);

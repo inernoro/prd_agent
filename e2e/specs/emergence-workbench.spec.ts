@@ -316,7 +316,7 @@ test('拖动后整理就近对齐，保留同级顺序和缩放，重开仍按�
   expect(second.x).toBeLessThan(first.x);
 });
 
-test('生成期间拖动小地图，完成时不再抢回视野', async ({ page }) => {
+async function startDeepExplore(page: Page) {
   await page.setViewportSize({ width: 1600, height: 960 });
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await installEmergenceFixture(page);
@@ -339,12 +339,33 @@ test('生成期间拖动小地图，完成时不再抢回视野', async ({ page 
     data.run = null;
     await route.fulfill({ contentType: 'text/event-stream', body: 'event: done\ndata: {}\n\n' });
   });
-  const viewport = () => page.locator('.react-flow__viewport').evaluate(el => el.style.transform);
   const explore = page.locator('[data-id="d6a"]').getByRole('button', { name: /^继续探索/ });
   await expect(explore).toBeInViewport();
   await Promise.all([page.waitForResponse('**/api/emergence/trees/t-deep/runs', { timeout: 5500 }), explore.click()]);
   await expect(page.getByTestId('growing')).toBeVisible();
   await page.waitForTimeout(450);
+  return async () => {
+    finish();
+    const result = page.locator('.react-flow__node[data-id="result"]');
+    await expect(result).toBeAttached();
+    await page.waitForTimeout(500);
+    return result;
+  };
+}
+
+test('生成期间仅收起方向侧栏，完成时仍能看到整张新卡', async ({ page }) => {
+  const finish = await startDeepExplore(page);
+  await page.getByRole('button', { name: '收起方向' }).click();
+  await expect(page.getByRole('complementary', { name: '选定的方向' })).toHaveCount(0);
+  const result = await finish();
+  const pane = (await page.locator('.react-flow__pane').boundingBox())!, box = (await result.boundingBox())!;
+  expect(box.y).toBeGreaterThanOrEqual(pane.y);
+  expect(box.y + box.height).toBeLessThanOrEqual(pane.y + pane.height - 92);
+});
+
+test('生成期间拖动小地图，完成时不再抢回视野', async ({ page }) => {
+  const finish = await startDeepExplore(page);
+  const viewport = () => page.locator('.react-flow__viewport').evaluate(el => el.style.transform);
   const before = await viewport(), mini = (await page.locator('.emw-mini svg').boundingBox())!;
   await page.mouse.move(mini.x + 65, mini.y + 74);
   await page.mouse.down();
@@ -352,9 +373,7 @@ test('生成期间拖动小地图，完成时不再抢回视野', async ({ page 
   await page.mouse.up();
   const held = await viewport();
   expect(held).not.toBe(before);
-  finish();
-  await expect(page.locator('.react-flow__node[data-id="result"]')).toBeAttached();
-  await page.waitForTimeout(500);
+  await finish();
   expect(await viewport()).toBe(held);
 });
 
