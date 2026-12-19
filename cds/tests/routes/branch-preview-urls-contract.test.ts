@@ -11,7 +11,9 @@ const entries = fs.readFileSync(path.resolve(process.cwd(), '../cds/src/services
 describe('分支预览地址 API 契约', () => {
   it('同时下发带用户名称的主入口和 Web 页面入口', () => {
     expect(source).toContain('const previewHost = publicPreviewHost(config)');
-    expect(source).toContain('computeBranchWebEntries(b, previewHost)');
+    expect(source).toContain('createPublishedBranchWebEntriesReader({');
+    expect(source).toContain('const entries = readEntries?.(b) ?? []');
+    expect(entries).toContain('createPublishedBranchWebEntriesReader(stateService, primaryRoot)(entry)');
     expect(source).toContain('return computePublishedBranchWebEntries(stateService, entry, primaryRoot)');
     expect(entries).toContain("config.previewDomain || config.rootDomains?.[0] || ''");
     expect(source).toContain('b.previewEntries = entries');

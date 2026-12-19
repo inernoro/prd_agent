@@ -49,6 +49,8 @@ describe('independent branch activity stream', () => {
     expect(opened).toHaveLength(1);
     vi.advanceTimersByTime(1);
     expect(opened.map(s => s.url)).toEqual(['/api/activity-stream?trace=1', '/api/activity-stream?trace=2']);
+    expect(observe).toHaveBeenNthCalledWith(1, 'initial');
+    expect(observe).toHaveBeenNthCalledWith(2, 'transport');
     failed();
     stale({ data: 'old' });
     opened[1].onopen!();
@@ -107,11 +109,12 @@ describe('independent branch activity stream', () => {
   });
 
   it('closes an unanswered handshake before retrying, with no competing sources', () => {
-    const { stop } = start();
+    const { stop, observe } = start();
     vi.advanceTimersByTime(15000);
     expect(opened[0].close).toHaveBeenCalledTimes(1);
     vi.advanceTimersByTime(5000);
     expect(opened).toHaveLength(2);
+    expect(observe).toHaveBeenLastCalledWith('handshake-timeout');
     stop();
     expect(vi.getTimerCount()).toBe(0);
   });

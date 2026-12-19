@@ -350,6 +350,8 @@ export function currentDesignRun(entry: DesignEntry): DesignRun | undefined {
     && (entry.upgrade?.status !== 'active' || run.upgradeId === entry.upgrade.id));
 }
 export type FrameworkRevision = {
+  /** Computed for the library preview only. Full revisions carry the actual rules. */
+  libraryRuleCount?: number;
   version: number; title: string; sourceCommit: string; at: string; by: string;
   sourcePath?: string; sourceVerification?: 'git' | 'declared';
   from?: { designId: string; version: number; projectId?: string }; material: DesignMaterial; note?: string;

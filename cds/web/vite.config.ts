@@ -42,7 +42,7 @@ export default defineConfig({
       for (const entry of Object.values(bundle)) {
         if (entry.type !== 'chunk' || entry.isEntry) continue;
         // 与详情抽屉共享导出时，Rollup 可以让页面的 facadeModuleId 为空。
-        const page = ['ProjectListPage', 'BranchListPage', 'BranchDetailPage', 'LoginPage']
+        const page = ['ProjectListPage', 'BranchListPage', 'BranchDetailPage', 'DesignWorkspacePage', 'LoginPage']
           .find(name => entry.moduleIds.some(id => id.endsWith('/pages/' + name + '.tsx')));
         if (!page) continue;
         const modules = new Set<string>();
@@ -62,6 +62,7 @@ export default defineConfig({
           var page = path === 'project-list' ? 'ProjectListPage'
             : path === 'branch-list' || path === 'branches' ? 'BranchListPage'
             : path === 'branch-panel' ? 'BranchDetailPage'
+            : location.pathname === '/design' || location.pathname === '/design/' ? 'DesignWorkspacePage'
             : path === 'login' ? 'LoginPage' : '';
           (routes[page] || []).forEach(function (href) {
             if (document.querySelector('link[rel="modulepreload"][href="' + href + '"]')) return;

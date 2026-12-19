@@ -518,6 +518,15 @@ describe('private CDS design workspace', () => {
       clock = '2026-11-21T10:05:00.000Z';
       const firstFeedbackAt = clock;
       expect((await sendFeedback('first-feedback-for-read', 'Check the V2 card')).status).toBe(201);
+      const cards = await (await get('?view=summary&projection=library', reader)).json();
+      expect(cards.designs.find((row: { id: string }) => row.id === designId)).not.toHaveProperty('feedback');
+      expect(cards.viewer.designs[designId]).toEqual({ version: 1 });
+      expect((await get('?view=summary&projection=library', 'outside')).status).toBe(404);
+      for (const path of ['?view=summary', '?designId=' + designId + '&view=content']) {
+        const unabridged = await (await get(path, reader)).json();
+        expect(unabridged.designs.find((row: { id: string }) => row.id === designId).feedback)
+          .toMatchObject([{ title: 'Check the V2 card', version: 2 }]);
+      }
       expect((await seen(2)).ok).toBe(true);
       expect(await mark()).toEqual({ version: 2 });
       expect((await seen(2, { feedbackAt: firstFeedbackAt })).ok).toBe(true);
@@ -1946,6 +1955,15 @@ describe('private CDS design workspace', () => {
       expect(frameworks[0].versions[0]).toEqual(before.frameworks[0].versions[0]);
       expect(frameworks[0].versions[1]).toMatchObject({ title: request.title, version: 2, sourceCommit: secondSource.sourceCommit,
         from: { designId, version: 2 }, material: { ...firstMaterial, tokens: secondTokens } });
+      const cards = await (await get('?view=summary&projection=library')).json();
+      const previews = cards.frameworks[0].versions;
+      expect(previews.map((row: any) => [row.version, row.title, row.adoption, row.charter]))
+        .toEqual(frameworks[0].versions.map((row: any) => [row.version, row.title, row.adoption, row.charter]));
+      expect(previews[0].material).toEqual({});
+      expect(previews[1].libraryRuleCount).toBe(0);
+      expect(JSON.stringify(previews)).not.toContain('Fixture components');
+      expect(JSON.stringify(previews)).not.toContain('Shared fixture');
+      expect((await (await get('?view=summary')).json()).frameworks).toEqual(frameworks);
 
       const consumer = { sourceMode: 'private', intent: 'create', designKey: 'fixture/framework-consumer',
         sourcePath: 'design/framework-consumer', sourceCommit: '3'.repeat(40) };

@@ -15,26 +15,20 @@ import { requestAgentAccess } from '@/lib/agent-onboarding';
 import type { DesignComment, DesignEntry, DesignReviewer, DesignScreen, DesignTheme, DesignUpgrade, DesignVersion, DesignViewerState, DesignWorkspace } from '../../../src/shared/design-workspace';
 import { adoptedFrameworkVersion, currentDesignRun, designProgramEvidenceRequired, frameworkInUse, frameworkMaterialCandidates, isDesignRecordDelivery, latestDesignFeedbackAt, latestDesignRecordAt, type DesignMaterialKey, type FrameworkResolutions } from '../../../src/shared/design-workspace';
 import { workspaceProjects, type PlanningProject, type WorkspaceProjectList, usePlanningRead } from './engineering-planning/planning-ui';
-import { DesignCanvas, DesignReviewDialog, type SidePin } from './design-workspace/DesignCanvas';
-import { DesignAcceptancePanel } from './design-workspace/DesignAcceptancePanel';
-import { DesignDeliveryPanel } from './design-workspace/DesignDelivery';
+import type { SidePin } from './design-workspace/DesignCanvas';
 import { arrangeScreens, DesignDeliverySide, readScreenOrder, saveScreenOrder, type DesignFullView, type ScreenOrder, type SideTab } from './design-workspace/DesignDeliverySide';
 import { DesignLegacyDeliverySide } from './design-workspace/DesignLegacyDeliverySide';
 import { DesignRationale } from './design-workspace/DesignRationale';
 import { DesignNeed, needTrace } from './design-workspace/DesignNeed';
-import { RecordTimeline } from './design-workspace/RecordTimeline';
-import { DesignRecord } from './design-workspace/DesignRecord';
 import { DesignRequirementView } from './design-workspace/DesignRequirements';
 import { DesignWays } from './design-workspace/DesignWays';
 import { DesignControlBar } from './design-workspace/DesignControl';
 import { HighlightStrip } from './design-workspace/DesignHighlights';
 import { BoardCanvasGlyph, DesignLibrary, libraryStatus, type LibraryKindFilter } from './design-workspace/DesignLibrary';
-import {
-  DesignBoardCanvas,
-  DesignBoardCreateDialog,
-  type BoardFrameDecisionInput,
-  type BoardPanelKind,
-  type BoardShareCreationResult,
+import type {
+  BoardFrameDecisionInput,
+  BoardPanelKind,
+  BoardShareCreationResult,
 } from './design-workspace/DesignBoardCanvas';
 import {
   attachBoardDesignReferences,
@@ -44,7 +38,11 @@ import {
   type DesignBoardListResponse,
 } from '../../../src/shared/design-board';
 import { DesignShareDialog } from './design-workspace/DesignShareDialog';
-import { DesignFrameworkView, FrameworkBadge, FrameworkFullscreenCanvas, frameworkTabs } from './design-workspace/DesignFramework';
+import { FrameworkBadge, frameworkTabs } from './design-workspace/DesignFrameworkCards';
+import {
+  DesignAcceptancePanel, DesignBoardCanvas, DesignBoardCreateDialog, DesignCanvas, DesignDeliveryPanel,
+  DesignFrameworkView, DesignRecord, DesignReviewDialog, FrameworkFullscreenCanvas, RecordTimeline, useDesignPanelStatus,
+} from './design-workspace/DesignPanels';
 import { CopyDesignBuildPrompt, designBuildPrompt, DesignDemoOnboardingTutorial, DesignSkillsMenu, SkillGuide } from './design-workspace/SkillGuide';
 import { defaultDesignScreen, designDate, designDetailPath, designFeedbackAwaitsViewer, designPath, designPublisherLabel, designSourceNames, designStatus, emptyDesignViewer, failedBaseline, latestDesign, legacyRequirementGroup, materialNames, openReviews, scopePath, statusNames, type DesignCommand } from './design-workspace/design-ui';
 import './engineering-planning/planning.css';
@@ -156,6 +154,7 @@ export function DesignWorkspacePage() {
   const frameworkId = params.get('framework');
   const libraryFilter = params.get('view') === 'library' || Boolean((group || tag || status || search) && !params.has('tab') && !params.has('version'));
   const frameworkFilter = params.get('frameworkFilter') || (libraryFilter ? frameworkId : null) || '';
+  const panels = useDesignPanelStatus(params, libraryFilter);
   const query = { search, group, tag, status, system, module, framework: frameworkFilter };
 
   const previousList = designList.usePrevious();
@@ -168,11 +167,14 @@ export function DesignWorkspacePage() {
   const boardId = params.get('board') ?? '';
   const versionParam = params.get('version');
   const selectedVersion = Number(versionParam);
+  // Never reuse a card projection in a full framework, brief, canvas or board.
+  const libraryOnly = !draftId && !boardId && !frameworkId && !params.has('brief') && !params.has('full')
+    && params.get('mode') !== 'canvas' && (!params.get('view') || params.get('view') === 'library');
   // The design endpoint resolves the selector and checks access. Start deep-link reads
   // alongside the picker while waiting for its project scope before rendering.
   const loadPath = !selector || (publicDemo && !option) ? null : draftId
     ? designDetailPath(selector, draftId, Number.isSafeInteger(selectedVersion) && selectedVersion > 0 ? selectedVersion : undefined) + '&view=content'
-    : designPath(selector) + '?view=summary';
+    : designPath(selector) + (libraryOnly ? '?view=summary&projection=library' : '?view=summary');
   const source = usePlanningRead<DesignWorkspace>(loadPath, reload,
     previousList?.path === loadPath ? previousList.summary : undefined);
   const alias = usePlanningRead<PlanningProject>(!publicDemo && !option && options.length && selector && source.error
@@ -632,7 +634,8 @@ export function DesignWorkspacePage() {
     }, 6000);
     return () => window.clearInterval(timer);
   }, [authorized, demo, activeBoard?.id, activeBoard?.revision, activeBoard?.updatedAt, project]);
-  useExperienceReady('design', `${params.get('project') ?? ''}:${draftId ?? (boardId || 'workspace')}`, Boolean(workspace) && !boardDeepLinkLoading);
+  useExperienceReady('design', `${params.get('project') ?? ''}:${draftId ?? (boardId || 'workspace')}`,
+    Boolean(workspace) && !boardDeepLinkLoading && panels.ready, panels.failed);
   const coverPending = !draftId && workspace?.coverPending;
   useEffect(() => {
     if (!coverPending || source.loading || source.error) return;
