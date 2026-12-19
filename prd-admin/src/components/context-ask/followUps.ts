@@ -2,7 +2,7 @@ import { copyableAskAnswer } from '../web-hosting/ask/askAnswerText';
 import type { AskMessage } from '../web-hosting/ask/askTypes';
 
 function key(text: string) {
-  return text.toLowerCase().replace(/[\s\p{P}\p{S}]/gu, '');
+  return text.normalize('NFKC').toLowerCase().replace(/[\s\p{P}\p{S}]/gu, '');
 }
 
 // 只消去礼貌词、语气词和常见同义问法。保留条件、动作、数字，避免误删同一对象的新问题。
@@ -11,12 +11,17 @@ function focus(text: string) {
     .replace(/请问|请告诉我|能否|能不能|请说明|请解释|一下|这么|那么|到底|具体|的|了|呢|吗/g, '')
     .replace(/为什么|为何|原因是什么|是何原因|出于什么原因/g, '为何')
     .replace(/优先级最?高|高优先级|排在[最前第]+一?|要?优先处理|需要先处理|要先修/g, '优先')
-    .replace(/如何|怎么样|怎样/g, '怎么');
+    .replace(/如何|怎么样|怎样/g, '怎么')
+    // “满足什么条件后可以”和“需要满足哪些条件才能”问同一个准入条件。
+    // 只在条件问句里处理助词，保留“恢复前 / 后”的动作顺序。
+    .replace(/(?:需要|必须|要)(?=满足|具备|符合)/g, '')
+    .replace(/哪些/g, '什么')
+    .replace(/(条件|要求|标准)(?:后|时)?(?:才?可以|才?能|方可)/g, '$1');
 }
 
 function subject(text: string) {
   const normalized = focus(text);
-  const numbers = text.match(/\d+(?:\.\d+)?%?/g)?.join('|');
+  const numbers = text.normalize('NFKC').replace(/\s+%/g, '%').match(/\d+(?:\.\d+)?%?/g)?.join('|');
   const periods = normalized.match(/早上|上午|中午|下午|晚上|周[一二三四五六日天]/g) ?? [];
   const pairs = new Set(Array.from({ length: normalized.length - 1 }, (_, i) => normalized.slice(i, i + 2)));
   return { normalized, numbers, periods, pairs };
