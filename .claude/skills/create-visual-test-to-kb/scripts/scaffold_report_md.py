@@ -302,6 +302,9 @@ def build_scaffold_markdown(
             if not rec["isFailed"]:
                 continue
             shot_obj = rec["shot"]
+            # 操作发生在这张截图之后，不能把定位图自动改成失败现场。
+            if shot_obj.get("failedAction"):
+                continue
             warns_str = " | ".join(rec["warnings"])
             is_unready_shot = bool(re.search(r"空白图|过小|加载中|loading|skeleton", warns_str, re.I))
             if is_unready_shot:
