@@ -33,6 +33,7 @@ import { DeploymentFailurePath } from '@/components/deployment/DeploymentFailure
 import { ActiveDeployment } from '@/components/deployment/ActiveDeployment';
 import { HistoryRow } from '@/components/deployment/HistoryRow';
 import { PreviewActionSplitButton } from '@/components/branch/PreviewActionSplitButton';
+import { DbProbePanel } from '@/components/branch/DbProbePanel';
 import type { ProfileReplicaSetView } from '@/components/branch/ReplicaSetPanel';
 import {
   OverviewPanel,
@@ -66,7 +67,6 @@ import type { PhaseLogState } from '@/components/deployment/PhaseTree';
 
 // Load secondary editors and tools on demand, each behind its own boundary.
 const EnvEditor = deferredPanel('环境变量编辑器', () => import('@/pages/cds-settings/EnvEditor'), module => module.EnvEditor);
-const DbProbePanel = deferredPanel('数据库探测', () => import('@/components/branch/DbProbePanel'), module => module.DbProbePanel);
 const IndexCatalogPanel = deferredPanel('索引目录', () => import('@/components/branch/IndexCatalogPanel'), module => module.IndexCatalogPanel);
 const ExtraServicesPanel = deferredPanel('额外服务', () => import('@/components/branch/ExtraServicesPanel'), module => module.ExtraServicesPanel);
 const ReplicaSetPanel = deferredPanel('副本管理', () => import('@/components/branch/ReplicaSetPanel'), module => module.ReplicaSetPanel);
@@ -9985,9 +9985,7 @@ export function SettingsPanel({
                 </summary>
                 {openedDiagnostics ? (
                   <div className="space-y-2.5 border-t border-[hsl(var(--hairline))] p-3">
-                    <Suspense fallback={<ContentLoading variant="panel" label="读取数据库诊断" />}>
-                      <DbProbePanel branchId={branch.id} autoLoad={false} key={branch.id} onToast={onToast} />
-                    </Suspense>
+                    <DbProbePanel branchId={branch.id} autoLoad={false} key={branch.id} onToast={onToast} />
                     <Suspense fallback={<ContentLoading variant="panel" label="读取索引诊断" />}>
                       <IndexCatalogPanel branchId={branch.id} key={branch.id} onToast={onToast} />
                     </Suspense>
