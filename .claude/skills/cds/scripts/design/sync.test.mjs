@@ -189,3 +189,79 @@ print(json.dumps({'ok': True, 'data': data}))
     rmSync(remote, { recursive: true, force: true });
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
+
+test('Windows 检出不占用整页，跨位置合并仍用本地换行，同处冲突保留原稿和登记', () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'cds-sync-eol-'));
+  const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
+  const draft = path.join(root, 'draft');
+  const read = name => readFileSync(path.join(draft, name), 'utf8');
+  const write = (name, text) => writeFileSync(path.join(draft, name), text);
+  const page = (heading, footer) => [heading, '正文 1', '正文 2', '正文 3', footer, ''].join('\n');
+  const crlf = text => text.replaceAll('\n', '\r\n');
+  try {
+    mkdirSync(draft);
+    git('init', '-q'); git('config', 'user.name', 'Fixture'); git('config', 'user.email', 'fixture@example.test');
+    git('config', 'core.autocrlf', 'true');
+    write('.gitattributes', crlf('*.md text eol=crlf\n*.bin -text\n*.raw -text\n'));
+    write('design.json', crlf('{"title":"V1"}\n'));
+    write('正文 page.tsx', crlf(page('旧标题', '原记录')));
+    write('说明.md', crlf(page('旧标题', '原记录')));
+    write('资源.bin', 'x\0\n');
+    write('原始.raw', 'keep\r\n');
+    write('混合.raw', 'a\r\nb\n');
+    git('add', 'draft'); git('commit', '-qm', 'base');
+    const base = git('rev-parse', 'HEAD'), next = 'e'.repeat(40);
+    write('versions.json', JSON.stringify({ design: 'DSN-1234ABCD', path: 'draft', versions: [{ version: 1, commit: base }] }) + '\r\n');
+    for (const name of ['正文 page.tsx', '说明.md']) write(name, crlf(page('旧标题', '我的记录')));
+    git('add', 'draft'); git('commit', '-qm', 'local');
+    const tag = 'design/DSN-1234ABCD/v2';
+    const stub = path.join(root, 'cli.py');
+    writeFileSync(stub, `import sys, json, pathlib, hashlib
+args = sys.argv[1:]
+if 'intake' in args:
+    result = {'designs':[{'designId':'DSN-1234ABCD','versionHistory':[{'version':1,'sourceCommit':'${base}'},{'version':2,'sourceCommit':'${next}'}]}]}
+else:
+    out = pathlib.Path(args[args.index('--out')+1]); out.mkdir()
+    items = []
+    for key, text in json.loads(${JSON.stringify(JSON.stringify({
+      '.gitattributes': '*.md text eol=crlf\n*.bin -text\n*.raw -text\n',
+      '正文 page.tsx': page('同事的标题', '原记录'), '说明.md': page('同事的标题', '原记录'),
+      'design.json': '{"title":"V2"}\n', '资源.bin': 'y\0\n', '原始.raw': 'new\n', '混合.raw': 'c\r\nd\n',
+    }))}).items():
+        raw = text.encode(); (out/key).write_bytes(raw)
+        items.append({'path':key,'sha256':hashlib.sha256(raw).hexdigest()})
+    result = {'sourceCommit':'${next}','files':items}
+print(json.dumps({'ok':True,'data':result}))
+`);
+    const sync = (...args) => spawnSync(process.execPath, [path.join(here, 'release.mjs'), 'sync', '--dir', draft, ...args],
+      { cwd: root, encoding: 'utf8', env: { ...process.env, CDS_DESIGN_CLI: stub } });
+    assert.equal(git('status', '--porcelain', '--', 'draft'), '');
+    const preview = sync();
+    assert.equal(preview.status, 0, preview.stderr);
+    assert.deepEqual(JSON.parse(preview.stdout).combined, ['正文 page.tsx', '说明.md']);
+    assert.equal(read('说明.md'), crlf(page('旧标题', '我的记录')));
+    assert.equal(git('tag', '-l', tag), '');
+    write('说明.md', crlf(page('我的标题', '我的记录')));
+    git('commit', '-qam', 'overlap');
+    const conflict = sync('--merge');
+    assert.equal(conflict.status, 1, conflict.stderr);
+    assert.deepEqual(JSON.parse(conflict.stdout).conflicts.map(c => c.name), ['说明.md']);
+    assert.equal(read('说明.md'), crlf(page('我的标题', '我的记录')));
+    assert.equal(JSON.parse(read('versions.json')).versions.length, 1);
+    assert.equal(git('tag', '-l', tag), '');
+    write('说明.md', crlf(page('旧标题', '我的记录')));
+    git('commit', '-qam', 'keep remote heading');
+    const merged = sync('--merge');
+    assert.equal(merged.status, 0, merged.stderr);
+    for (const name of ['正文 page.tsx', '说明.md']) {
+      assert.equal(read(name), crlf(page('同事的标题', '我的记录')));
+      assert.equal(execFileSync('git', ['show', tag + ':draft/' + name], { cwd: root, encoding: 'utf8' }), page('同事的标题', '原记录'));
+    }
+    assert.equal(read('design.json'), crlf('{"title":"V2"}\n'));
+    assert.equal(read('资源.bin'), 'y\0\n');
+    assert.equal(read('原始.raw'), 'new\n');
+    assert.equal(read('混合.raw'), 'c\r\nd\n');
+    assert.ok(read('versions.json').endsWith('\r\n'));
+    assert.equal(JSON.parse(read('versions.json')).versions[1].commit, next);
+  } finally { rmSync(root, { force: true, recursive: true }); }
+});
