@@ -9,7 +9,7 @@ import path from 'node:path';
 
 import { AgentWorkspaceRuntimeError } from './errors.js';
 
-export const OPEN_DESIGN_CODEX_VERSION = '0.143.0';
+export const OPEN_DESIGN_CODEX_VERSION = '0.179.0';
 /** 镜像里固定的 OpenDesign 版本；能力自检拿 daemon /api/health 报的版本与它比对。 */
 export const OPEN_DESIGN_ENGINE_VERSION = '0.21.1';
 export const OPEN_DESIGN_WEB_PROTOTYPE_SKILL = 'web-prototype';
@@ -35,7 +35,7 @@ export function buildOpenDesignCodexConfig(baseUrl: string, model: string): stri
     'env_key = "MAP_CODEX_MODEL_TOKEN"',
     'wire_api = "responses"',
     'requires_openai_auth = false',
-    // Codex 0.143.0 HTTP requests carry full local history with store:false.
+    // Use stateless Responses over HTTP with full local history.
     // previous_response_id is exclusive to its WebSocket incremental path.
     'supports_websockets = false',
     '',

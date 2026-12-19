@@ -11,6 +11,7 @@ import { FilmRecoveryStore } from '../src/engine/film-recovery.js';
 import { FilmProjectCheckpointStore, filmProjectInputHash } from '../src/engine/film-project-checkpoint.js';
 import { normalizeTaskRequest } from '../src/protocol.js';
 import { sha256 } from '../src/workspace/primitives.js';
+import { OPEN_DESIGN_CODEX_VERSION } from '../src/prompts.js';
 import { MAP_DESIGN_WORKSPACE_SCHEMA, parseWorkspacePackage } from '../src/workspace/transfer.js';
 import {
   API_KEY,
@@ -111,7 +112,7 @@ describe('GET /v1/capabilities', () => {
       protocol: 'map-design-executor-v1',
       engine: 'open-design',
       engineVersion: '0.21.1',
-      codexVersion: 'codex-cli 0.143.0',
+      codexVersion: `codex-cli ${OPEN_DESIGN_CODEX_VERSION}`,
       designSystems: ['default', 'editorial'],
       browserQuality: { ready: true, observation: 'test Chromium' },
       healthy: true,
@@ -128,9 +129,9 @@ describe('GET /v1/capabilities', () => {
   it('refuses readiness and new tasks when the isolated quality browser is missing', async () => {
     harness = await startHarness({ overrides: {
       selfCheck: {
-        codexVersion: 'codex-cli 0.143.0',
+        codexVersion: `codex-cli ${OPEN_DESIGN_CODEX_VERSION}`,
         codexMatches: true,
-        codexObservation: 'codex-cli 0.143.0',
+        codexObservation: `codex-cli ${OPEN_DESIGN_CODEX_VERSION}`,
         missingSkillFiles: [],
         designSystems: ['default', 'editorial'],
         browserQuality: { ready: false, executablePath: '/missing/chromium', observation: 'browser executable missing' },

@@ -157,7 +157,7 @@ describe('OpenDesign daemon process supervision (real child process)', () => {
     const runtime = await createDesignRuntime(config, {
       pollIntervalMs: 20,
       log: () => undefined,
-      selfCheck: { codexVersion: 'codex-cli 0.143.0', codexMatches: true, codexObservation: '', missingSkillFiles: [], designSystems: [] },
+      selfCheck: { codexVersion: `codex-cli ${OPEN_DESIGN_CODEX_VERSION}`, codexMatches: true, codexObservation: '', missingSkillFiles: [], designSystems: [] },
     });
     await new Promise<void>((resolve) => runtime.server.listen(0, '127.0.0.1', resolve));
     const base = `http://127.0.0.1:${(runtime.server.address() as AddressInfo).port}`;
@@ -438,6 +438,9 @@ describe('wiring guards', () => {
     expect(dockerfile).toContain(`@openai/codex@${OPEN_DESIGN_CODEX_VERSION}`);
     expect(dockerfile).toContain('FROM ghcr.io/nexu-io/od:0.21.1');
     expect(dockerfile).toContain(`codex-cli ${OPEN_DESIGN_CODEX_VERSION}`);
+    const notices = fs.readFileSync(path.join(SERVICE_ROOT, 'THIRD_PARTY_NOTICES.md'), 'utf8');
+    expect(notices).toContain(`| Codex CLI | ${OPEN_DESIGN_CODEX_VERSION} |`);
+    expect(notices).toContain(`/codex-${OPEN_DESIGN_CODEX_VERSION}.tgz`);
     const config = buildOpenDesignCodexConfig('http://127.0.0.1:8787/task/llm/v1', 'map-selected-model');
     expect(config).toContain('model = "map-selected-model"');
     expect(config).toContain('env_key = "MAP_CODEX_MODEL_TOKEN"');
@@ -569,7 +572,7 @@ describe('configured OpenDesign cold-start health deadline', () => {
     const runtime = await createDesignRuntime(config, {
       pollIntervalMs: 20,
       log: () => undefined,
-      selfCheck: { codexVersion: 'codex-cli 0.143.0', codexMatches: true, codexObservation: '', missingSkillFiles: [], designSystems: [] },
+      selfCheck: { codexVersion: `codex-cli ${OPEN_DESIGN_CODEX_VERSION}`, codexMatches: true, codexObservation: '', missingSkillFiles: [], designSystems: [] },
     });
     cleanups.push(() => runtime.shutdown());
     await expect(runtime.lifecycle.reset()).rejects.toMatchObject({ code: 'open_design_not_ready' });

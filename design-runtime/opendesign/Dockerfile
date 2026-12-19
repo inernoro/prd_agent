@@ -25,7 +25,7 @@ FROM ghcr.io/nexu-io/od:0.21.1
 
 LABEL org.opencontainers.image.source="https://github.com/inernoro/prd_agent" \
       org.opencontainers.image.licenses="Apache-2.0" \
-      org.opencontainers.image.description="MAP design runtime service (map-design-executor-v1) on OpenDesign 0.21.1 with Codex CLI 0.143.0"
+      org.opencontainers.image.description="MAP design runtime service (map-design-executor-v1) on OpenDesign 0.21.1 with Codex CLI 0.179.0"
 
 USER root
 
@@ -42,9 +42,9 @@ RUN pnpm install --prod --frozen-lockfile \
     && apk add --no-cache chromium="${DESIGN_RUNTIME_CHROMIUM_VERSION}-r${DESIGN_RUNTIME_CHROMIUM_RELEASE}" \
     && test -x "$DESIGN_RUNTIME_BROWSER_EXECUTABLE_PATH"
 
-# 与 cds/open-design-runtime/Dockerfile 同一个钉住版本，并在构建时核对。
-RUN npm install --global --ignore-scripts=false @openai/codex@0.143.0 \
-    && test "$(codex --version)" = "codex-cli 0.143.0" \
+# MAP 设计执行器单独固定 CLI，构建时与启动探针同时核对版本。
+RUN npm install --global --ignore-scripts=false @openai/codex@0.179.0 \
+    && test "$(codex --version)" = "codex-cli 0.179.0" \
     && npm cache clean --force
 
 # CDS code-film validation: install the original skill, pinned by revision and byte digest.
