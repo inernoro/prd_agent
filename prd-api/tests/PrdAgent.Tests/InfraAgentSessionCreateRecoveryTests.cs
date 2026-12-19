@@ -7,6 +7,46 @@ namespace PrdAgent.Tests;
 
 public sealed class InfraAgentSessionCreateRecoveryTests
 {
+    [Theory]
+    [InlineData("Docker capability probe failed; dedicated Agent workspace containers remain disabled", "probe_failed")]
+    [InlineData("Docker daemon is unavailable; dedicated Agent workspace containers cannot be enforced", "engine_unavailable")]
+    [InlineData("private internal details", "unknown")]
+    public void ProviderDiagnosticsAreIdentifiableWithoutRecordingTheUpstreamText(string reason, string classification)
+    {
+        var body = System.Text.Json.JsonSerializer.Serialize(new { items = new[] { new { id = "open-design", reason } } });
+        using var response = new HttpResponseMessage(System.Net.HttpStatusCode.OK);
+        var audit = CdsWorkspaceAudit.Describe(response, body, null, new(null, "providers"), out _);
+        using var doc = System.Text.Json.JsonDocument.Parse(audit);
+        Assert.Equal(classification, doc.RootElement.GetProperty("diagnostic").GetString());
+        Assert.DoesNotContain(reason, audit);
+    }
+
+    [Fact]
+    public void AdmissionReadKeepsProviderFactsWithoutRecordingUserTextOrNeedingASession()
+    {
+        var call = new CdsWorkspaceAudit.Call(null, "providers");
+        using var response = new HttpResponseMessage(System.Net.HttpStatusCode.OK);
+        response.Headers.Add("X-CDS-Request-Id", "1234abcd");
+        var body = """
+            {"items":[{"id":"other","healthy":true,"reason":"PRIVATE"},
+                      {"id":"open-design","configured":false,"healthy":false,"selectable":false,
+                       "resourcePolicyEnforcedPerSession":false,"verificationPending":true,
+                       "reason":"PRIVATE","unexpected":"PRIVATE"}]}
+            """;
+        var audit = CdsWorkspaceAudit.Describe(response, body, null, call, out _);
+        using var doc = System.Text.Json.JsonDocument.Parse(audit);
+        var row = doc.RootElement;
+        Assert.Equal("1234abcd", row.GetProperty("receipt").GetProperty("cdsRequestId").GetString());
+        Assert.Equal("True", row.GetProperty("verificationPending").GetString());
+        Assert.Equal("False", row.GetProperty("healthy").GetString());
+        Assert.Equal("False", row.GetProperty("selectable").GetString());
+        Assert.Equal("False", row.GetProperty("resourcePolicyEnforcedPerSession").GetString());
+        Assert.DoesNotContain("PRIVATE", audit);
+        var invalid = CdsWorkspaceAudit.Describe(response, "not-json PRIVATE", null, call, out _);
+        Assert.Contains("non-json", invalid);
+        Assert.DoesNotContain("PRIVATE", invalid);
+    }
+
     [Fact]
     public void WorkspaceAuditCorrelatesCreateAndLookupWithoutLoggingUntrustedRequestText()
     {

@@ -3,7 +3,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { getDesignRuntimeCapabilities, listOpenDesignRuns, readInformationDeliveryFiles, readOpenDesignRunEvents, type OpenDesignRun } from '@/services/real/webPages';
+import { getDesignRuntimeCapabilities, listOpenDesignRuns, readInformationDeliveryFiles, readOpenDesignRunEvents, type DesignRuntimeCapability, type OpenDesignRun } from '@/services/real/webPages';
 import OpenDesignRunsPage from './OpenDesignRunsPage';
 
 vi.mock('@/services/real/webPages', () => ({
@@ -103,4 +103,46 @@ it('从网页托管打开旧任务时能回到原作者入口，分页心跳保�
   expect(container.querySelector('a[href="/document-store/store-a/delivery?run=run-a"]')).not.toBeNull();
   expect(container.querySelector('ol')?.textContent).toContain('等待作者补答');
   expect(container.querySelectorAll('ol li')).toHaveLength(2);
+});
+
+const available: DesignRuntimeCapability = {
+  id: 'open-design', label: 'OpenDesign', adapterKind: 'remote-agent', executionOwner: 'cds-remote-agent',
+  isolationMode: 'session-container', artifactTypes: ['web-page'], sourceSurfaces: ['knowledge-base'],
+  operations: ['generate'], enabled: true, configured: true, healthy: true,
+};
+const capabilities = (item: DesignRuntimeCapability) => ({
+  success: true as const, data: { defaultRuntime: item.id, runtimes: [item] }, error: null,
+});
+const serviceText = () => container.querySelector('main > header [role=status]')?.textContent;
+async function viewActiveTask() {
+  vi.mocked(listOpenDesignRuns).mockResolvedValue({ success: true, data: { items: [run] }, error: null });
+  vi.mocked(readOpenDesignRunEvents).mockResolvedValue({ success: true, data: { items: [], nextSeq: 0, lastAvailableSeq: 0 }, error: null });
+  await act(async () => root.render(<MemoryRouter initialEntries={['/web-pages/opendesign?run=run-a']}><OpenDesignRunsPage /></MemoryRouter>));
+}
+
+it('工作区检查失败时单独说明新任务受限，不把探测原文或失败结论套到正在执行的任务上', async () => {
+  const diagnostic = 'Docker capability probe failed; dedicated Agent workspace containers remain disabled';
+  vi.mocked(getDesignRuntimeCapabilities)
+    .mockResolvedValueOnce(capabilities({ ...available, healthy: false, enabled: false, reason: diagnostic }))
+    .mockResolvedValue(capabilities(available));
+  await viewActiveTask();
+  expect(serviceText()).toContain('新任务');
+  expect(serviceText()).toContain('已有任务');
+  expect(container.textContent).not.toContain(diagnostic);
+  expect(container.querySelector('[aria-label="任务详情"]')?.textContent).toContain('等待作者补答');
+  await act(async () => { await vi.advanceTimersByTimeAsync(30000); });
+  expect(serviceText()).toBe('可以接收新任务');
+  expect(container.querySelector('[aria-label="任务详情"]')?.textContent).toContain('等待作者补答');
+});
+
+it('查询不到接单状态时保持未知，不显示上次可用或无法推断的故障', async () => {
+  vi.mocked(getDesignRuntimeCapabilities).mockResolvedValueOnce(capabilities(available))
+    .mockResolvedValue({ success: false, data: null, error: { code: 'TIMEOUT', message: 'upstream timed out' } });
+  await viewActiveTask();
+  expect(serviceText()).toBe('可以接收新任务');
+  await act(async () => { await vi.advanceTimersByTimeAsync(30000); });
+  expect(serviceText()).toContain('暂时无法确认');
+  expect(serviceText()).not.toContain('可以接收新任务');
+  expect(serviceText()).not.toContain('upstream');
+  expect(container.textContent).toContain('等待作者补答');
 });

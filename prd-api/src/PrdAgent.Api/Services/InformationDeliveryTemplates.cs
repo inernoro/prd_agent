@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using AngleSharp.Html.Parser;
 using PrdAgent.Core.Models;
@@ -22,8 +23,9 @@ public sealed record InformationDeliveryTemplate(
         var instructions = $$"""
             按平台模板《{{Title}}》组织这次的资料。先给结论和下一步，再提供可定位的详情与原文依据。
             保留关键数字、适用范围、条件、例外、行动角色和作者确认的判断。引用必须指向实际使用的来源和位置。
+            模板骨架规定要覆盖的内容。作者指定章数和顺序时按其安排，完成前逐章核对题目、讲稿和依据。
             遇到会改变执行结果的缺口或冲突，指出双方依据并请求作者裁定，不猜测答案。
-            逐项核对每个数字的边界，分别考虑低于、等于、高于的情况。保留原始比较关系，不能擅自补上等号。
+            逐项核对数量条件。用原文的比较关系说明两侧和等号，不能擅自补上等号或另选相邻数字举例。
             不添加资料没有的适用范围、审查要求、统计方式或步骤。每章包括练习章都要写明具体行动，steps 和 basis 不得为空。
             内部回执 ID 只写在 appliedCorrections。正文、讲稿和依据直接说明作者裁定与来源，不展示内部编号、制作过程或修改记录。
             平台模板规定结构，业务事实只能来自本次资料和作者裁定。编辑指令不属于来源，不写入成品。凡标为作者裁定的结论都要逐条对照实际补答，未经作者确认不得归给作者。
@@ -32,7 +34,7 @@ public sealed record InformationDeliveryTemplate(
             assets/delivery.json 的格式为 {{courseShape}}。
             用 UTF-8 保存课程文件，大小不超过 24000 字节。安排 1 至 12 章，每章标题不超过 100 字、讲解不超过 1600 字。
             steps 和 basis 各列 1 至 12 项，每项不超过 800 字。待裁定问题最多 12 条，每条不超过 800 字。练习题不超过 300 字，参考答案不超过 800 字。
-            每章讲稿用短句讲全该章的条件、行动、例外和关键出处，单独听讲也能执行。basis 写可定位的资料名与段落或作者裁定。至少一章有一题基于真实边界的练习及其参考答案。openQuestions 只有在关键问题均得到裁定时才为空数组。
+            每章讲稿用短句讲全该章的条件、行动、例外和关键出处，单独听讲也能执行。basis 写可定位的资料名与段落或作者裁定。至少一章用原文条件提问并给出有依据的答案。练习优先问角色、行动和未满足条件时的处理。openQuestions 只有在关键问题均得到裁定时才为空数组。
             网页使用内联样式和原生 HTML 元素，不加载第三方资源，不把资料原文文件直接打入网页包。
 
             文章骨架
@@ -115,6 +117,9 @@ public static class InformationDeliveryTemplates
         var revision = run.DeliverySessionContainers ? run.DeliveryTurnRevision : run.DeliveryAppliedRevision;
         var replies = (run.DeliveryCorrections ?? []).Where(m => m.Revision <= revision)
             .OrderByDescending(m => m.Revision).Select(m => Compact(m.Text)).ToArray();
+        if (run.DeliveryTemplateId != null && UnsupportedExercises(json.RootElement, run,
+            (run.DeliveryCorrections ?? []).Where(c => c.Revision <= revision)).Any())
+            return "练习题或答案里的数量在原文和本轮作者裁定中找不到。请按原文的条件重新出题，核对后再归档。";
         string[] notes =
         [
             "角色数量不代表人数", "时限只约束原文指定的动作", "只保留原文与裁定直接支持的要求和算例",
@@ -138,6 +143,87 @@ public static class InformationDeliveryTemplates
             return $"成品将编辑提示“{note}”写进了正文或依据。请保留原始资料和补答，修订后再确认归档。";
         }
         return null;
+    }
+
+    // A checkpoint is immutable. The workspace receives an editable copy. A model
+    // exercise in that copy must not become a new source for the next author turn.
+    internal static DesignWorkspaceFile PreparePracticeForRevision(DesignWorkspaceFile file, DesignArtifactRun run,
+        IReadOnlyList<InformationDeliveryCorrection> replies)
+    {
+        if (file.Path != "current/" + CoursePath) return file;
+        var bytes = Convert.FromBase64String(file.ContentBase64);
+        using var json = JsonDocument.Parse(bytes);
+        var ungrounded = UnsupportedExercises(json.RootElement, run, replies).ToArray();
+        if (ungrounded.Length == 0) return file;
+
+        var working = JsonNode.Parse(bytes)!;
+        var chapters = working["chapters"]!.AsArray();
+        foreach (var index in ungrounded)
+            chapters[index]!.AsObject().Remove("practice");
+        var copy = JsonSerializer.SerializeToUtf8Bytes(working, new JsonSerializerOptions
+        {
+            Encoder = System.Text.Encodings.Web.JavaScriptEncoder.Create(System.Text.Unicode.UnicodeRanges.All),
+        });
+        return DesignArtifactWorkspaceContract.ToFile(file.Path, file.MediaType, copy);
+    }
+
+    private static HashSet<string> PracticeEvidence(DesignArtifactRun run,
+        IEnumerable<InformationDeliveryCorrection> replies)
+    {
+        var sources = run.KnowledgeReferences.Select(k => k.Content)
+            .Concat((run.UploadedSources ?? []).Select(u => u.Content))
+            .Select(HostedSiteEditRunWorker.EvidenceOf);
+        var supported = HostedSiteRevisionRules.MeasuredValues(string.Join('\n', sources));
+        // A request to remove a practice question may quote real source values as
+        // well as invented examples. Only withdraw evidence supplied in replies.
+        var confirmed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var reply in replies.OrderBy(c => c.Revision))
+        {
+            // The question mark in a quoted exercise belongs to the exercise,
+            // not the author's instruction to remove it.
+            foreach (var sentence in Regex.Split(reply.Text, @"(?<=[\r\n。！？!?；;])(?![’”」』])"))
+            {
+                if (Regex.IsMatch(sentence, @"[？?]$|^\s*(?:请问|能否|是否|可否)|(?:有依据吗|可以吗|对吗)\s*$")) continue;
+                foreach (var clause in sentence.Split('，'))
+                {
+                    var values = HostedSiteRevisionRules.MeasuredValues(clause);
+                    if (values.Count == 0) continue;
+                    if (WithdrawsExample(clause))
+                        confirmed.ExceptWith(values);
+                    else
+                        confirmed.UnionWith(values);
+                }
+            }
+        }
+        supported.UnionWith(confirmed);
+        return supported;
+    }
+
+    private static bool WithdrawsExample(string clause) =>
+        Regex.IsMatch(clause,
+            @"(?<!不要)(?<![勿不])(?:撤回|删掉|去掉|删去|删除|移除)" +
+            @"|(?:不要|不可|不应|不得|不能|请勿|勿)(?:再)?(?:使用|采用|引用|写入|出现|保留|用)(?=[^\d]*\d)" +
+            @"|(?:不是|并非|不属于)(?:我|作者)的?(?:裁定|例子|要求)" +
+            @"|(?:算例|举例|例子|示例)(?:有误|无效|作废|没有依据)");
+
+    private static IEnumerable<int> UnsupportedExercises(JsonElement course, DesignArtifactRun run,
+        IEnumerable<InformationDeliveryCorrection> replies)
+    {
+        HashSet<string>? supported = null;
+        var index = -1;
+        foreach (var chapter in course.GetProperty("chapters").EnumerateArray())
+        {
+            index++;
+            if (!chapter.TryGetProperty("practice", out var practice) || practice.ValueKind != JsonValueKind.Object)
+                continue;
+            var parts = practice.EnumerateObject()
+                .Where(p => p.Name is "question" or "answer" && p.Value.ValueKind == JsonValueKind.String)
+                .Select(p => p.Value.GetString()!);
+            var quantities = HostedSiteRevisionRules.MeasuredValues(string.Join('\n', parts));
+            if (quantities.Count == 0) continue;
+            supported ??= PracticeEvidence(run, replies);
+            if (!quantities.IsSubsetOf(supported)) yield return index;
+        }
     }
 
     private static JsonDocument ReadCourse(ParsedDesignWorkspaceResult result)

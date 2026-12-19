@@ -1242,6 +1242,15 @@ public static class DesignArtifactWorkspaceContract
         var corrections = run.DeliverySessionContainers
             ? (run.DeliveryCorrections ?? []).OrderBy(item => item.Revision).ToArray()
             : [];
+        // Derive the working copy before hashing. Never change the saved course
+        // or its author receipts, nor use the previous turn's revision as a cutoff.
+        var removedExample = false;
+        if (run.DeliverySessionContainers && run.DeliveryTemplateId != null && run.DeliveryCheckpoint != null && currentFiles != null)
+        {
+            var originals = currentFiles;
+            currentFiles = originals.Select(file => InformationDeliveryTemplates.PreparePracticeForRevision(file, run, corrections)).ToArray();
+            removedExample = !currentFiles.SequenceEqual(originals);
+        }
         var workspaceOperation = run.DeliveryCheckpoint == null ? run.Operation : DesignArtifactOperations.Edit;
         var factualSources = new List<string>();
         // 直接上传的文档和知识库条目一样落在 knowledge/ 下，CDS 按「有没有 knowledge/ 文件」核对这一项。
@@ -1350,6 +1359,11 @@ public static class DesignArtifactWorkspaceContract
             : null;
         if (run.DeliverySessionContainers)
         {
+            workspaceInstruction += "\n出题前先选原文或作者裁定中的一句条件，问在这个条件下谁应采取什么行动，再给出依据。"
+                + "只用原句中的数量。不得计算相邻值举例，练习题和答案、网页全文、折叠内容、讲稿都要逐项复查。"
+                + "未决时只问应查哪处或找谁核实，不虚构答案。";
+            if (removedExample)
+                workspaceInstruction += "\n工作副本中已移除没有原文依据的练习。请为缺题的章节重新出题并给出答案，按原文条件表述，勿从旧算例推导规则。";
             workspaceInstruction += "\n这轮生成结束前，把网页与课程实际写入 index.html 和 assets/delivery.json。"
                 + "制作和自查要求不能成为正文或依据。逐条核对作者裁定，只能引用真实补答，先前草稿中的错误归因也要纠正。"
                 + "若仍缺作者裁定，留下带来源的 openQuestions 和可读草稿并结束本轮，MAP 会交还执行位。"

@@ -541,6 +541,27 @@ public static class HostedSiteRevisionRules
         }
     }
 
+    /// <summary>For checking proposed exercise examples. Matching the quantity alone never authorizes webpage publication.</summary>
+    public static HashSet<string> MeasuredValues(string text)
+    {
+        // A Chinese comma is a clause separator. Normalize unambiguous thousands
+        // groups before the page parser splits clauses on ASCII commas.
+        var normalized = text.Replace('，', '\n').Normalize(System.Text.NormalizationForm.FormKC);
+        normalized = System.Text.RegularExpressions.Regex.Replace(normalized,
+            @"(?<![0-9.,])\d{1,3}(?:,\d{3})+(?![0-9,])", m => m.Value.Replace(",", ""),
+            RegexOptions, TimeSpan.FromSeconds(1));
+        var values = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var claim in ExtractMeasuredClaimContexts(normalized))
+        {
+            if (claim.IsStructural) continue;
+            var split = claim.Token.IndexOf('|');
+            var number = claim.Token[..split];
+            if (number.Contains('.')) number = number.TrimEnd('0').TrimEnd('.');
+            values.Add(number + claim.Token[split..]);
+        }
+        return values;
+    }
+
     private static void EnsureNumericClaimsAreSupported(string visibleText, string evidenceText)
     {
         var supported = ExtractMeasuredClaimContexts(evidenceText);

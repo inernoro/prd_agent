@@ -99,7 +99,8 @@ public class InfraAgentSessionService : IInfraAgentSessionService
     public async Task<List<InfraAgentRuntimeProviderView>> ListRuntimeProvidersAsync(
         string userId,
         string connectionId,
-        CancellationToken ct)
+        CancellationToken ct,
+        int probeAttempt = 1)
     {
         _ = userId;
         var connection = await GetActiveConnectionAsync(connectionId, ct, exact: true);
@@ -110,8 +111,9 @@ public class InfraAgentSessionService : IInfraAgentSessionService
             token,
             $"/api/projects/{Uri.EscapeDataString(connection.ProjectId)}/agent-runtime-providers",
             body: null,
-            ct);
-        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+            ct,
+            audit: new(null, "providers", probeAttempt, CatalogProjectId: connection.ProjectId));
+        using var doc = JsonDocument.Parse(await CdsWorkspaceAudit.ReadAsync(response, ct));
         if (!doc.RootElement.TryGetProperty("items", out var items) || items.ValueKind != JsonValueKind.Array)
         {
             throw new InfraAgentSessionException(

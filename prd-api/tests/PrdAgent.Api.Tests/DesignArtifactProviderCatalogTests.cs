@@ -300,7 +300,7 @@ public class DesignArtifactProviderCatalogTests
         sessions.Setup(service => service.ListRuntimeProvidersAsync(
                 "user-1",
                 connection.Id,
-                It.IsAny<CancellationToken>()))
+                It.IsAny<CancellationToken>(), It.IsAny<int>()))
             .ReturnsAsync([BuildOpenDesignRuntime(resourcePolicyEnforcedPerSession: false)]);
         var executor = new OpenDesignRemoteArtifactExecutor(
             connections.Object,
@@ -328,7 +328,7 @@ public class DesignArtifactProviderCatalogTests
         sessions.Setup(service => service.ListRuntimeProvidersAsync(
                 "user-1",
                 connection.Id,
-                It.IsAny<CancellationToken>()))
+                It.IsAny<CancellationToken>(), It.IsAny<int>()))
             .ReturnsAsync([BuildOpenDesignRuntime(resourcePolicyEnforcedPerSession: true)]);
         var executor = new OpenDesignRemoteArtifactExecutor(
             connections.Object,
@@ -356,7 +356,7 @@ public class DesignArtifactProviderCatalogTests
         sessions.SetupSequence(service => service.ListRuntimeProvidersAsync(
                 "user-1",
                 connection.Id,
-                It.IsAny<CancellationToken>()))
+                It.IsAny<CancellationToken>(), It.IsAny<int>()))
             .ReturnsAsync([BuildPendingOpenDesignRuntime()])
             .ReturnsAsync([BuildOpenDesignRuntime(resourcePolicyEnforcedPerSession: true)]);
         var executor = new OpenDesignRemoteArtifactExecutor(
@@ -372,7 +372,86 @@ public class DesignArtifactProviderCatalogTests
         sessions.Verify(service => service.ListRuntimeProvidersAsync(
             "user-1",
             connection.Id,
-            It.IsAny<CancellationToken>()), Times.Exactly(2));
+            It.IsAny<CancellationToken>(), It.IsAny<int>()), Times.Exactly(2));
+    }
+
+    private const string WorkspaceProbeError =
+        "Docker capability probe failed; dedicated Agent workspace containers remain disabled";
+
+    [Fact]
+    public async Task OnlyRecheckingTheSameConnectionCanRecoverAFailedWorkspaceVerification()
+    {
+        var connection = BuildConnection();
+        var connections = new Mock<IInfraConnectionService>();
+        connections.Setup(s => s.ListAsync(It.IsAny<CancellationToken>())).ReturnsAsync([connection]);
+        var sessions = new Mock<IInfraAgentSessionService>(MockBehavior.Strict);
+        var unavailable = BuildPendingOpenDesignRuntime() with { VerificationPending = false, Reason = WorkspaceProbeError };
+        sessions.SetupSequence(s => s.ListRuntimeProvidersAsync("user-1", connection.Id, It.IsAny<CancellationToken>(), It.IsAny<int>()))
+            .ReturnsAsync([unavailable])
+            .ReturnsAsync([unavailable])
+            .ReturnsAsync([BuildPendingOpenDesignRuntime()])
+            .ReturnsAsync([BuildOpenDesignRuntime(true)]);
+        var executor = new OpenDesignRemoteArtifactExecutor(connections.Object, sessions.Object,
+            Mock.Of<IDesignArtifactWorkspaceBroker>(), BuildConfiguration(), NullLogger<OpenDesignRemoteArtifactExecutor>.Instance);
+        var elapsed = System.Diagnostics.Stopwatch.StartNew();
+        var result = await executor.ProbeAsync("user-1", CancellationToken.None);
+        Assert.True(result.Enabled);
+        Assert.Equal(connection.Id, result.ConnectionId);
+        Assert.True(elapsed.Elapsed >= TimeSpan.FromSeconds(5));
+        Assert.Equal(new[] { 1, 2, 3, 4 }, sessions.Invocations.Select(i => (int)i.Arguments[3]));
+        sessions.Verify(s => s.ListRuntimeProvidersAsync("user-1", connection.Id, It.IsAny<CancellationToken>(), It.IsAny<int>()), Times.Exactly(4));
+        sessions.VerifyNoOtherCalls();
+        connections.Verify(s => s.ListAsync(It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Theory]
+    [InlineData("unknown")]
+    [InlineData("policy")]
+    [InlineData("protocol")]
+    [InlineData("disabled")]
+    public async Task NeverRecheckRejectedWorkspacesOrExposeRawDiagnostics(string type)
+    {
+        var connection = BuildConnection();
+        var connections = new Mock<IInfraConnectionService>();
+        connections.Setup(s => s.ListAsync(It.IsAny<CancellationToken>())).ReturnsAsync([connection]);
+        var problem = BuildPendingOpenDesignRuntime() with { VerificationPending = false, Reason = WorkspaceProbeError };
+        var denied = type switch
+        {
+            "policy" => problem with { Configured = true, Healthy = true },
+            "protocol" => problem with { RuntimeProtocol = "unsupported" },
+            "disabled" => problem with { ProductEligible = false },
+            _ => problem with { Reason = "Docker unavailable at internal-host.invalid" },
+        };
+        var sessions = new Mock<IInfraAgentSessionService>(MockBehavior.Strict);
+        sessions.SetupSequence(s => s.ListRuntimeProvidersAsync("user-1", connection.Id, It.IsAny<CancellationToken>(), It.IsAny<int>()))
+            .ReturnsAsync([denied]).ReturnsAsync([BuildOpenDesignRuntime(true)]);
+        var executor = new OpenDesignRemoteArtifactExecutor(connections.Object, sessions.Object,
+            Mock.Of<IDesignArtifactWorkspaceBroker>(), BuildConfiguration(), NullLogger<OpenDesignRemoteArtifactExecutor>.Instance);
+        var result = await executor.ProbeAsync("user-1", CancellationToken.None);
+        Assert.False(result.Enabled);
+        Assert.DoesNotContain("Docker", result.Reason);
+        Assert.DoesNotContain("internal-host", result.Reason);
+        sessions.Verify(s => s.ListRuntimeProvidersAsync("user-1", connection.Id, It.IsAny<CancellationToken>(), It.IsAny<int>()), Times.Once);
+        sessions.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task CancelWhileWaitingForVerificationNeverStartsWorkOrChangesConnection()
+    {
+        var connection = BuildConnection();
+        var connections = new Mock<IInfraConnectionService>();
+        connections.Setup(s => s.ListAsync(It.IsAny<CancellationToken>())).ReturnsAsync([connection]);
+        var sessions = new Mock<IInfraAgentSessionService>(MockBehavior.Strict);
+        sessions.Setup(s => s.ListRuntimeProvidersAsync("user-1", connection.Id, It.IsAny<CancellationToken>(), It.IsAny<int>()))
+            .ReturnsAsync([BuildPendingOpenDesignRuntime() with { VerificationPending = false, Reason = WorkspaceProbeError }]);
+        var executor = new OpenDesignRemoteArtifactExecutor(connections.Object, sessions.Object,
+            Mock.Of<IDesignArtifactWorkspaceBroker>(), BuildConfiguration(), NullLogger<OpenDesignRemoteArtifactExecutor>.Instance);
+        using var cancellation = new CancellationTokenSource();
+        var probe = executor.ProbeAsync("user-1", cancellation.Token);
+        cancellation.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => probe);
+        sessions.Verify(s => s.ListRuntimeProvidersAsync("user-1", connection.Id, It.IsAny<CancellationToken>(), It.IsAny<int>()), Times.Once);
+        sessions.VerifyNoOtherCalls();
     }
 
     [Fact]
@@ -383,8 +462,8 @@ public class DesignArtifactProviderCatalogTests
         connections.Setup(s => s.ListAsync(It.IsAny<CancellationToken>())).ReturnsAsync([connection]);
         var sessions = new Mock<IInfraAgentSessionService>(MockBehavior.Strict);
         var reads = 0;
-        sessions.Setup(s => s.ListRuntimeProvidersAsync("user-1", connection.Id, It.IsAny<CancellationToken>()))
-            .Returns(async (string _, string _, CancellationToken token) =>
+        sessions.Setup(s => s.ListRuntimeProvidersAsync("user-1", connection.Id, It.IsAny<CancellationToken>(), It.IsAny<int>()))
+            .Returns(async (string _, string _, CancellationToken token, int _) =>
             {
                 var attempt = ++reads;
                 if (attempt == 1) return new List<InfraAgentRuntimeProviderView> { BuildPendingOpenDesignRuntime() };
@@ -433,8 +512,8 @@ public class DesignArtifactProviderCatalogTests
         connections.Setup(s => s.ListAsync(It.IsAny<CancellationToken>())).ReturnsAsync([connection]);
         var sessions = new Mock<IInfraAgentSessionService>(MockBehavior.Strict);
         using var stop = new CancellationTokenSource();
-        sessions.Setup(s => s.ListRuntimeProvidersAsync("user-1", connection.Id, It.IsAny<CancellationToken>()))
-            .Returns((string _, string _, CancellationToken token) =>
+        sessions.Setup(s => s.ListRuntimeProvidersAsync("user-1", connection.Id, It.IsAny<CancellationToken>(), It.IsAny<int>()))
+            .Returns((string _, string _, CancellationToken token, int _) =>
             {
                 stop.Cancel();
                 return Task.FromCanceled<List<InfraAgentRuntimeProviderView>>(token);
@@ -442,7 +521,7 @@ public class DesignArtifactProviderCatalogTests
         var executor = new OpenDesignRemoteArtifactExecutor(connections.Object, sessions.Object,
             Mock.Of<IDesignArtifactWorkspaceBroker>(), BuildConfiguration(), NullLogger<OpenDesignRemoteArtifactExecutor>.Instance);
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => executor.ProbeAsync("user-1", stop.Token));
-        sessions.Verify(s => s.ListRuntimeProvidersAsync("user-1", connection.Id, It.IsAny<CancellationToken>()), Times.Once);
+        sessions.Verify(s => s.ListRuntimeProvidersAsync("user-1", connection.Id, It.IsAny<CancellationToken>(), It.IsAny<int>()), Times.Once);
     }
 
     [Fact]
@@ -489,7 +568,7 @@ public class DesignArtifactProviderCatalogTests
         sessions.Setup(service => service.ListRuntimeProvidersAsync(
                 "user-1",
                 second.Id,
-                It.IsAny<CancellationToken>()))
+                It.IsAny<CancellationToken>(), It.IsAny<int>()))
             .ReturnsAsync([BuildOpenDesignRuntime(resourcePolicyEnforcedPerSession: true)]);
         var executor = new OpenDesignRemoteArtifactExecutor(
             connections.Object,
@@ -505,7 +584,7 @@ public class DesignArtifactProviderCatalogTests
         sessions.Verify(service => service.ListRuntimeProvidersAsync(
             "user-1",
             second.Id,
-            It.IsAny<CancellationToken>()), Times.Once);
+            It.IsAny<CancellationToken>(), It.IsAny<int>()), Times.Once);
     }
 
     [Theory]

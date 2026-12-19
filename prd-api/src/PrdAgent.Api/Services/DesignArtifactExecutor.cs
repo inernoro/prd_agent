@@ -415,6 +415,31 @@ public sealed class MapGatewayDesignArtifactExecutor : IDesignArtifactExecutor
 /// </summary>
 public sealed class OpenDesignRemoteArtifactExecutor : IDesignArtifactExecutor, IDesignArtifactProviderProbe
 {
+    private static bool MatchesWorkspaceContract(InfraAgentRuntimeProviderView provider) =>
+        provider.ProductEligible
+        && provider.WorkloadKinds.Contains(InfraAgentWorkloadKinds.DesignArtifact, StringComparer.Ordinal)
+        && provider.SupportedIsolationModes.Contains(InfraAgentIsolationModes.SessionContainer, StringComparer.Ordinal)
+        && string.Equals(provider.RequiredIsolationMode, InfraAgentIsolationModes.SessionContainer, StringComparison.Ordinal)
+        && string.Equals(provider.RuntimeProtocol, "cds-design-artifact-events-v1", StringComparison.Ordinal);
+
+    private static bool IsFailedVerification(InfraAgentRuntimeProviderView provider) =>
+        provider is { ImplementationStatus: "available", Configured: false, Healthy: false, Selectable: false,
+            ResourcePolicyEnforcedPerSession: false, VerificationPending: false, Reason: not null }
+        && MatchesWorkspaceContract(provider) && OpenDesignProviderDiagnostics.Classify(provider.Reason) == OpenDesignProviderDiagnostics.VerificationFailed;
+
+    private static string WorkspaceUnavailable(InfraAgentRuntimeProviderView provider)
+    {
+        if (!MatchesWorkspaceContract(provider))
+            return "工作区未开放此类任务或与当前版本不兼容，请管理员核对 OpenDesign 配置";
+        if (OpenDesignProviderDiagnostics.Classify(provider.Reason) == OpenDesignProviderDiagnostics.EngineUnavailable)
+            return "工作区运行服务不可用，请管理员检查服务状态";
+        if (IsFailedVerification(provider))
+            return "工作区检查未通过，暂时无法接收新任务或续跑。请稍后重试";
+        if (provider.Healthy && !provider.ResourcePolicyEnforcedPerSession)
+            return "CDS 尚未按会话强制容器资源与清理策略，OpenDesign 不能安全启用";
+        return "暂时无法确认 OpenDesign 工作区可用，请稍后重试。若持续出现，请管理员查看工作区状态";
+    }
+
     private static readonly TimeSpan ProviderProbeTimeout = TimeSpan.FromSeconds(24);
     private static readonly TimeSpan ProviderReadTimeout = TimeSpan.FromSeconds(8);
     private static readonly TimeSpan RunTimeout = TimeSpan.FromMinutes(15);
@@ -470,17 +495,31 @@ public sealed class OpenDesignRemoteArtifactExecutor : IDesignArtifactExecutor, 
         var delayMs = 250;
         var retriedTimeout = false;
         var pendingReads = 0;
+        var failedReads = 0;
+        var probeAttempt = 0;
+        var elapsed = System.Diagnostics.Stopwatch.StartNew();
         while (true)
         {
             using var read = CancellationTokenSource.CreateLinkedTokenSource(linked.Token);
             read.CancelAfter(ProviderReadTimeout);
             try
             {
-                var providers = await _sessions.ListRuntimeProvidersAsync(userId, connection.Id, read.Token);
+                var providers = await _sessions.ListRuntimeProvidersAsync(userId, connection.Id, read.Token, ++probeAttempt);
                 linked.Token.ThrowIfCancellationRequested();
                 provider = providers.FirstOrDefault(item => string.Equals(item.Id, Runtime, StringComparison.Ordinal));
-                if (provider?.VerificationPending != true) break;
-                pendingReads++;
+                if (provider == null) break;
+                if (provider.VerificationPending)
+                    pendingReads++;
+                else if (failedReads < 3 && IsFailedVerification(provider))
+                {
+                    // A negative snapshot is cached for 5 s. The first subsequent
+                    // GET may only start a background refresh. Never create here.
+                    failedReads++;
+                    delayMs = failedReads == 1 ? 5200 : 2000;
+                    _logger.LogWarning("新工作区检查暂未通过，仅复查同一连接。复查次数={FailedReads} 已耗时毫秒={ElapsedMs}",
+                        failedReads, elapsed.ElapsedMilliseconds);
+                }
+                else break;
             }
             catch (OperationCanceledException) when (read.IsCancellationRequested && !linked.IsCancellationRequested && !retriedTimeout)
             {
@@ -490,9 +529,9 @@ public sealed class OpenDesignRemoteArtifactExecutor : IDesignArtifactExecutor, 
             await Task.Delay(delayMs, linked.Token);
             delayMs = Math.Min(delayMs * 2, 2000);
         }
-        if (pendingReads > 0 || retriedTimeout)
-            _logger.LogInformation("OpenDesign 就绪复查结束。待核验次数={PendingReads} 读取超时重试={RetriedTimeout} 可选={Selectable}",
-                pendingReads, retriedTimeout, provider?.Selectable);
+        if (pendingReads > 0 || retriedTimeout || failedReads > 0)
+            _logger.LogInformation("OpenDesign 就绪复查结束。待核验次数={PendingReads} 读取超时重试={RetriedTimeout} 探测失败复查={FailedReads} 可选={Selectable} 总耗时毫秒={ElapsedMs}",
+                pendingReads, retriedTimeout, failedReads, provider?.Selectable, elapsed.ElapsedMilliseconds);
         if (provider == null)
         {
             return new DesignArtifactProviderProbeResult(
@@ -503,27 +542,12 @@ public sealed class OpenDesignRemoteArtifactExecutor : IDesignArtifactExecutor, 
                 ConnectionId: connection.Id);
         }
 
-        var contractMatches = provider.ProductEligible
-            && provider.WorkloadKinds.Contains(InfraAgentWorkloadKinds.DesignArtifact, StringComparer.Ordinal)
-            && provider.SupportedIsolationModes.Contains(InfraAgentIsolationModes.SessionContainer, StringComparer.Ordinal)
-            && string.Equals(
-                provider.RequiredIsolationMode,
-                InfraAgentIsolationModes.SessionContainer,
-                StringComparison.Ordinal)
-            && string.Equals(provider.RuntimeProtocol, "cds-design-artifact-events-v1", StringComparison.Ordinal);
         var enabled = provider.Selectable
             && provider.Configured
             && provider.Healthy
             && provider.ResourcePolicyEnforcedPerSession
-            && contractMatches;
-        var reason = enabled
-            ? null
-            : provider.Reason
-              ?? (!provider.ResourcePolicyEnforcedPerSession
-                  ? "CDS 尚未按会话强制容器资源与清理策略，OpenDesign 不能安全启用"
-                  : !contractMatches
-                      ? "CDS OpenDesign 运行时合同与 MAP 要求不匹配"
-                      : "CDS OpenDesign 运行时尚未就绪");
+            && MatchesWorkspaceContract(provider);
+        var reason = enabled ? null : WorkspaceUnavailable(provider);
         return new DesignArtifactProviderProbeResult(
             provider.Configured,
             provider.Healthy,
@@ -1249,7 +1273,10 @@ internal static class DesignArtifactPromptBuilder
             workspaceTask = "/workspace/brief/task.json",
             webNotes = run.QuickCreation != null && run.ArtifactType == DesignArtifactTypes.WebPage ? true : (bool?)null,
             command = run.DeliveryTemplateId != null
-                ? "Read the task and sources together. First write a short grounded course draft with sources and openQuestions to /workspace/assets/delivery.json in a separate tool call. Flag conflicts and uncovered boundaries. Then complete /workspace/index.html and the full course with practice. Keep unresolved points visible in both files for the author."
+                ? (run.DeliveryCheckpoint == null
+                    ? "Read the task and sources together. First write a short grounded course draft with sources and openQuestions to /workspace/assets/delivery.json in a separate tool call. Flag conflicts and uncovered boundaries."
+                    : "Read the task, sources, author decisions, and /workspace/current/ first. Update /workspace/assets/delivery.json with the decisions and remaining openQuestions.")
+                    + " Complete /workspace/index.html and the course. Base practice questions and answers on the original conditions. Do not invent example quantities. Keep unresolved points visible in both files for the author."
                 : "Read the workspace task and referenced files, then implement it now. Continue using tools until /workspace/index.html exists and is complete. Do not stop after analysis, a plan, or a progress summary.",
         }, RemoteEnvelopeJsonOptions);
 }

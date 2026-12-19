@@ -220,6 +220,7 @@ public sealed class InformationDeliveryTemplateTests
 
         Assert.DoesNotContain("仅面向审核人", empty);
         Assert.Contains("仅面向审核人", focused);
+        Assert.Contains("作者指定章数和顺序", focused);
     }
 
     [Fact]
@@ -319,6 +320,178 @@ public sealed class InformationDeliveryTemplateTests
         Assert.Null(InformationDeliveryMediaRenderer.MatchNarration(chapters, ["审核人逐包确认。", "逐包提交。", "16:00 前。"]));
         Assert.Null(InformationDeliveryMediaRenderer.MatchNarration(chapters, ["逐包提交。审核人逐包确认。16:00 前。"]));
         Assert.Null(InformationDeliveryMediaRenderer.MatchNarration(chapters, ["逐包提交。审核人逐包确认。", "16:00 前。", "16:00 前。"]));
+    }
+
+    private const string PracticeCourse = """
+        {"chapters":[
+          {"title":"数量界线","narration":"查原文。","steps":["核对"],"basis":["提交数量"],
+           "practice":{"question":"199 条、200 条、201 条分别如何提交？","answer":"199 条可单包。201 条需要分包。"}},
+          {"title":"提交","narration":"查数量。","steps":["逐包提交"],"basis":["提交数量"],
+           "practice":{"question":"超过 200 条呢？","answer":"超过 200 条需分包。"}}
+        ],"appliedCorrections":["first"],"openQuestions":["由谁确认？"]}
+        """;
+    private static DesignArtifactRun PracticeRun() => new()
+    {
+        Id = "practice", UserId = "author", Operation = DesignArtifactOperations.Generate,
+        DeliveryTemplateId = "team-tutorial", DeliverySessionContainers = true,
+        Instruction = "请用 199 条和 201 条举例",
+        KnowledgeReferences = [new() { Title = "归档要求", Content = "少于 200 条可单包提交。超过 200 条需分包。" }],
+        DeliveryCheckpoint = new("source", "frozen", "previous", "input", 1, null, DateTime.UtcNow),
+        DeliveryTurnRevision = 1,
+        DeliveryCorrections = [new("first", 1, "恰好 200 条也要分包。", DateTime.UtcNow)],
+    };
+
+    [Fact]
+    public void ResumeDoesNotSeedAnUnverifiedExampleOrDropAnyOriginalMaterial()
+    {
+        var run = PracticeRun();
+        var first = DesignArtifactWorkspaceContract.ToFile("current/assets/delivery.json", "application/json", Encoding.UTF8.GetBytes(PracticeCourse));
+        const string html = "<html><body>提交数量</body></html>";
+        var page = DesignArtifactWorkspaceContract.ToFile("current/index.html", "text/html", Encoding.UTF8.GetBytes(html));
+        var package = DesignArtifactWorkspaceContract.BuildInputPackage(run, html, [page, first]);
+        var copy = package.Files.Single(f => f.Path == first.Path);
+        Assert.NotEqual(first.Sha256, copy.Sha256);
+        var bytes = Convert.FromBase64String(copy.ContentBase64);
+        Assert.Equal(bytes.Length, copy.Size);
+        Assert.Equal(DesignArtifactWorkspaceContract.ToFile(copy.Path, copy.MediaType, bytes), copy);
+        using var course = JsonDocument.Parse(bytes);
+        var chapters = course.RootElement.GetProperty("chapters");
+        Assert.False(chapters[0].TryGetProperty("practice", out _));
+        Assert.Equal("查原文。", chapters[0].GetProperty("narration").GetString());
+        Assert.Equal("超过 200 条需分包。", chapters[1].GetProperty("practice").GetProperty("answer").GetString());
+        Assert.Equal("由谁确认？", course.RootElement.GetProperty("openQuestions")[0].GetString());
+        Assert.Equal("first", course.RootElement.GetProperty("appliedCorrections")[0].GetString());
+        Assert.Contains(page, package.Files);
+        Assert.Equal(PracticeCourse, Encoding.UTF8.GetString(Convert.FromBase64String(first.ContentBase64)));
+        Assert.Equal("frozen", run.DeliveryCheckpoint!.PackageSha256);
+        Assert.Equal(2, package.Files.Count(f => f.Path.StartsWith("knowledge/")));
+        Assert.All(package.Files.Where(f => f.Path.StartsWith("knowledge/")), file =>
+            Assert.DoesNotContain("199", Encoding.UTF8.GetString(Convert.FromBase64String(file.ContentBase64))));
+        var brief = package.Files.Single(f => f.Path == "brief/task.json");
+        using var task = JsonDocument.Parse(Convert.FromBase64String(brief.ContentBase64));
+        var input = task.RootElement.GetProperty("input");
+        Assert.Contains("重新出题", input.GetProperty("userSupplied").GetProperty("instruction").GetString());
+        Assert.Equal(package.BaseRevision, DesignArtifactWorkspaceContract.BuildInputPackage(run, html, [page, first]).BaseRevision);
+        Assert.Contains("/workspace/current/", DesignArtifactPromptBuilder.BuildRemoteEnvelope(run));
+    }
+
+    [Fact]
+    public void LatestReplyOrOriginalUploadSupportsPracticeButFutureReplyCannotRetroactivelyClearAnEarlierResult()
+    {
+        var run = PracticeRun();
+        var file = DesignArtifactWorkspaceContract.ToFile("current/assets/delivery.json", "application/json", Encoding.UTF8.GetBytes(PracticeCourse));
+        run.UploadedSources = [new() { FileName = "数量.md", Content = "199条可单包。" }];
+        Assert.Contains("练习", InformationDeliveryTemplates.EditorialProblem(Course(PracticeCourse), run));
+        run.DeliveryCorrections!.Add(new("second", 2, "201 条需要分包。", DateTime.UtcNow));
+        Assert.Contains(file, DesignArtifactWorkspaceContract.BuildInputPackage(run, null, [file]).Files);
+        Assert.Contains("练习", InformationDeliveryTemplates.EditorialProblem(Course(PracticeCourse), run));
+        run.DeliveryTurnRevision = 2;
+        Assert.Null(InformationDeliveryTemplates.EditorialProblem(Course(PracticeCourse), run));
+    }
+
+    [Theory]
+    [InlineData("199 条", "1199 条")]
+    [InlineData("199 条", "199 人")]
+    [InlineData("199 条", "199.5 条")]
+    [InlineData("51 份", "50 份")]
+    public void BothPracticeQuestionAndAnswerCheckTheExactValueAndUnit(string invented, string source)
+    {
+        var run = PracticeRun();
+        run.DeliveryCheckpoint = null;
+        run.DeliveryCorrections = [];
+        run.UploadedSources = [new() { FileName = "测试.md", Content = source }];
+        foreach (var inAnswer in new[] { true, false })
+        {
+            var practice = new { question = inAnswer ? "怎么处理？" : invented, answer = inAnswer ? invented : "查看原文。" };
+            var result = Course(JsonSerializer.Serialize(new { chapters = new[] { new { practice } }, openQuestions = Array.Empty<string>() }));
+            Assert.Contains("练习", InformationDeliveryTemplates.EditorialProblem(result, run));
+        }
+    }
+
+    [Fact]
+    public void NoDecisionLeavesTheBoundaryOpenAndNonDeliveryEditsKeepTheirFiles()
+    {
+        var run = PracticeRun();
+        run.DeliveryCorrections = [];
+        var file = DesignArtifactWorkspaceContract.ToFile("current/assets/delivery.json", "application/json", Encoding.UTF8.GetBytes(PracticeCourse));
+        var pack = DesignArtifactWorkspaceContract.BuildInputPackage(run, null, [file]);
+        Assert.DoesNotContain(file, pack.Files);
+        Assert.Equal("200 条", Assert.Single(InformationDeliveryBoundaries.Pending(run)));
+        run.DeliverySessionContainers = false;
+        run.DeliveryTemplateId = null;
+        run.DeliveryCheckpoint = null;
+        Assert.Contains(file, DesignArtifactWorkspaceContract.BuildInputPackage(run, null, [file]).Files);
+    }
+
+    [Theory]
+    [InlineData("请删除 199 条和 201 条这两个算例，恰好 200 条要分包。")]
+    [InlineData("撤回 199 条和 201 条的例子。")]
+    [InlineData("不要使用 199 条与 201 条举例。")]
+    [InlineData("199 条和 201 条不是我的裁定。")]
+    [InlineData("请删除‘199 条、200 条、201 条分别如何提交？’这道题。")]
+    public void AWithdrawnExampleCannotBeReintroducedByMerelyQuotingItsNumbers(string withdrawal)
+    {
+        var run = PracticeRun();
+        var file = DesignArtifactWorkspaceContract.ToFile("current/assets/delivery.json", "application/json", Encoding.UTF8.GetBytes(PracticeCourse));
+        const string authorized = "可以使用 199 条和 201 条作为练习算例。";
+        run.DeliveryCorrections!.Add(new("allow", 2, authorized, DateTime.UtcNow));
+        run.DeliveryCorrections.Add(new("withdraw", 3, withdrawal, DateTime.UtcNow));
+        run.DeliveryTurnRevision = 3;
+        Assert.DoesNotContain(file, DesignArtifactWorkspaceContract.BuildInputPackage(run, null, [file]).Files);
+        Assert.Contains("练习", InformationDeliveryTemplates.EditorialProblem(Course(PracticeCourse), run));
+        Assert.Equal(withdrawal, run.DeliveryCorrections.Last().Text);
+        run.DeliveryCorrections.Add(new("restore", 4, authorized, DateTime.UtcNow));
+        run.DeliveryTurnRevision = 4;
+        Assert.Contains(file, DesignArtifactWorkspaceContract.BuildInputPackage(run, null, [file]).Files);
+        Assert.Null(InformationDeliveryTemplates.EditorialProblem(Course(PracticeCourse), run));
+    }
+
+    [Theory]
+    [InlineData("1,199 条", "199 条", false)]
+    [InlineData("1,199 条", "1199 条", true)]
+    [InlineData("２００ 条", "200 条", true)]
+    [InlineData("200.00 条", "200 条", true)]
+    [InlineData("区间有 2，199 条", "2199 条", false)]
+    public void PracticeValuesUseWholeQuantitiesAndCompareEquivalentWidths(string source, string example, bool expected)
+    {
+        var documented = HostedSiteRevisionRules.MeasuredValues(source);
+        var proposed = HostedSiteRevisionRules.MeasuredValues(example);
+        Assert.NotEmpty(proposed);
+        Assert.Equal(expected, proposed.IsSubsetOf(documented));
+    }
+
+    [Theory]
+    [InlineData("请删除‘199 条、200 条、201 条分别如何提交’这道题。")]
+    [InlineData("恰好 200 条不得使用单包。")]
+    public void WithdrawingAnExampleCannotEraseTheQuantityInAnIndependentSource(string correction)
+    {
+        var run = PracticeRun();
+        run.DeliveryCorrections!.Add(new("change", 2, correction, DateTime.UtcNow));
+        run.DeliveryTurnRevision = 2;
+        var file = DesignArtifactWorkspaceContract.ToFile("current/assets/delivery.json", "application/json", Encoding.UTF8.GetBytes(PracticeCourse));
+        var package = DesignArtifactWorkspaceContract.BuildInputPackage(run, null, [file]);
+        var working = package.Files.Single(x => x.Path == file.Path);
+        using var course = JsonDocument.Parse(Convert.FromBase64String(working.ContentBase64));
+        var chapters = course.RootElement.GetProperty("chapters");
+        Assert.False(chapters[0].TryGetProperty("practice", out _));
+        Assert.Equal("超过 200 条需分包。", chapters[1].GetProperty("practice").GetProperty("answer").GetString());
+        Assert.Null(InformationDeliveryTemplates.EditorialProblem(Course(course.RootElement.GetRawText()), run));
+    }
+
+    [Theory]
+    [InlineData("199 条和 201 条有依据吗？")]
+    [InlineData("199 条 和 201 条呢?")]
+    [InlineData("能否引用 199 条和 201 条")]
+    public void AQuestionDoesNotReinstateAWithdrawnExercise(string question)
+    {
+        var run = PracticeRun();
+        run.DeliveryCorrections!.Add(new("remove", 2, "撤回 199 条和 201 条的例子。", DateTime.UtcNow));
+        run.DeliveryCorrections.Add(new("question", 3, question, DateTime.UtcNow));
+        run.DeliveryTurnRevision = 3;
+        Assert.Contains("练习", InformationDeliveryTemplates.EditorialProblem(Course(PracticeCourse), run));
+        run.DeliveryCorrections.Add(new("confirm", 4, "199 条可以单包，201 条不能使用单包。", DateTime.UtcNow));
+        run.DeliveryTurnRevision = 4;
+        Assert.Null(InformationDeliveryTemplates.EditorialProblem(Course(PracticeCourse), run));
     }
 
     private static ParsedDesignWorkspaceResult Course(string json)

@@ -274,9 +274,21 @@ it('核对工作区时不重复提交，未接单时明确说明未创建任务�
     rejectStart = () => resolve({ success: false, data: null as never, error: { code: 'RUNTIME_NOT_READY', message: '尚未就绪' } });
   }));
   const start = container.querySelector<HTMLButtonElement>('[aria-label="开始生成"]')!;
+  const prompt = container.querySelector<HTMLTextAreaElement>('#information-delivery-instruction')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(prompt, '保留处理时限与例外。');
+    prompt.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  const files = () => container.querySelector('[aria-label="已放入的资料"]');
+  expect(files()?.textContent).toContain('原文.md');
   await act(async () => start.click());
   expect(container.textContent).toContain('核对资料和 OpenDesign 工作区');
   expect(start.disabled).toBe(true);
+  expect(prompt.value).toBe('保留处理时限与例外。');
+  expect(files()?.textContent).toContain('原文.md');
+  expect(prompt.matches(':disabled')).toBe(true);
+  expect(files()?.querySelector('button')?.matches(':disabled')).toBe(true);
+  expect(container.querySelector('select[aria-label="选择模型"]')?.matches(':disabled')).toBe(true);
   await act(async () => { start.click(); rejectStart(); });
   expect(create).toHaveBeenCalledTimes(1);
   expect(sessionStorage.getItem('map-information-delivery-admission:author:a')).toBeNull();
@@ -284,6 +296,10 @@ it('核对工作区时不重复提交，未接单时明确说明未创建任务�
   expect(container.textContent).toContain('资料已保留');
   expect(container.textContent).toContain('OpenDesign 运行');
   expect(start.disabled).toBe(false);
+  expect(prompt.value).toBe('保留处理时限与例外。');
+  expect(prompt.matches(':disabled')).toBe(false);
+  expect(files()?.textContent).toContain('原文.md');
+  expect(files()?.querySelector('button')?.matches(':disabled')).toBe(false);
 });
 
 it('模板页不显示选择器，使用模板后可留空提示词指定模型，切换模型建立独立请求', async () => {

@@ -34,7 +34,7 @@ function OpenDesignRuns() {
   const [runs, setRuns] = useState<OpenDesignRun[]>();
   const [selectedRun, setSelectedRun] = useState<OpenDesignRun | null>();
   const [loadError, setLoadError] = useState('');
-  const [service, setService] = useState('正在检查服务');
+  const [service, setService] = useState('正在检查能否接收新任务');
 
   useEffect(() => {
     const controller = new AbortController();
@@ -57,15 +57,23 @@ function OpenDesignRuns() {
 
   useEffect(() => {
     let active = true;
+    let timer: number;
     const refresh = async () => {
-      const result = await getDesignRuntimeCapabilities();
+      // A probe only covers workspace admission. Keep the selected task's last progress independent.
+      const result = await getDesignRuntimeCapabilities().catch(() => undefined);
       if (!active) return;
-      const capability = result.success ? result.data.runtimes.find((runtime) => runtime.id === 'open-design') : undefined;
-      setService(capability ? (capability.healthy && capability.enabled ? '服务可用' : capability.reason || '服务暂不可用') : '服务状态暂不可读');
+      const capability = result?.success ? result.data.runtimes.find((runtime) => runtime.id === 'open-design') : undefined;
+      if (!capability) {
+        setService('暂时无法确认能否接收新任务，稍后会自动复查。已有任务请看下方进度。');
+      } else if (capability.configured && capability.healthy && capability.enabled) {
+        setService('可以接收新任务');
+      } else {
+        setService('工作区检查未通过，暂时无法接收新任务或续跑。已有任务请看下方进度。');
+      }
+      timer = window.setTimeout(() => void refresh(), 30_000);
     };
     void refresh();
-    const timer = window.setInterval(() => void refresh(), 30_000);
-    return () => { active = false; window.clearInterval(timer); };
+    return () => { active = false; window.clearTimeout(timer); };
   }, []);
 
   const selected = selectedId

@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging;
 using PrdAgent.Core.Diagnostics;
+using PrdAgent.Core.Interfaces;
 using PrdAgent.Core.Models;
 using PrdAgent.Infrastructure.Database;
 
@@ -14,7 +15,8 @@ namespace PrdAgent.Infrastructure.Services.InfraAgentSessions;
 /// </summary>
 internal sealed class CdsWorkspaceAudit
 {
-    internal sealed record Call(InfraAgentSession Session, string Operation, int Attempt = 1, string? ClientId = null)
+    internal sealed record Call(InfraAgentSession? Session, string Operation, int Attempt = 1, string? ClientId = null,
+        string? CatalogProjectId = null)
     {
         // Creation and its readback share the server-generated reservation. Never log arbitrary request text.
         internal string? AuditClientId =>
@@ -38,21 +40,25 @@ internal sealed class CdsWorkspaceAudit
         _call = call;
         var session = call.Session;
         var uri = request.RequestUri!;
+        // Provider discovery precedes session creation. Bind its reads to the
+        // current MAP trace, without inventing an agent session or a task.
+        var trace = System.Diagnostics.Activity.Current?.TraceId.ToString();
         _row = new ApiRequestLog
         {
-            Id = Guid.NewGuid().ToString("N"), RequestId = Guid.TryParse(session.TraceId, out var task)
-                ? task.ToString("N") : session.Id,
-            SessionId = session.Id, StartedAt = DateTime.UtcNow,
+            Id = Guid.NewGuid().ToString("N"), RequestId = Guid.TryParse(session?.TraceId, out var task)
+                ? task.ToString("N") : session?.Id ?? trace ?? Guid.NewGuid().ToString("N"),
+            SessionId = session?.Id, StartedAt = DateTime.UtcNow,
             Direction = "outbound", AppId = "cds-workspace", AppName = "OpenDesign", ClientType = "server",
             Method = request.Method.Method, TargetHost = uri.Host, Protocol = uri.Scheme,
-            Path = "/api/projects/{project}/agent-sessions/" + call.Operation,
+            Path = call.Operation == "providers" ? "/api/projects/{project}/agent-runtime-providers"
+                : "/api/projects/{project}/agent-sessions/" + call.Operation,
             RequestBody = JsonSerializer.Serialize(new
             {
                 bodyBytes = request.Content?.Headers.ContentLength,
-                call.Operation, call.Attempt, readAttempt, project = session.CdsProjectId,
+                call.Operation, call.Attempt, readAttempt, project = session?.CdsProjectId ?? call.CatalogProjectId,
                 clientId = call.AuditClientId,
                 deployment = DeploymentScope.Current, build = Build, instance = Environment.MachineName,
-                timeout = call.Operation switch { "message" => "15s-per-turn", "create" => "15s-recovery",
+                timeout = call.Operation switch { "providers" => "caller-budget", "message" => "15s-per-turn", "create" => "15s-recovery",
                     "stop" or "readback" => "30s", _ => "remaining-recovery-budget" },
                 capture = "protocol fields only, no body text"
             })
@@ -63,7 +69,7 @@ internal sealed class CdsWorkspaceAudit
         MongoDbContext db, ILogger logger, HttpClient http, HttpRequestMessage request,
         Call? call, int readAttempt, CancellationToken ct)
     {
-        var audit = call?.Session.Runtime == InfraAgentRuntimes.OpenDesign
+        var audit = call is { Operation: "providers" } or { Session.Runtime: InfraAgentRuntimes.OpenDesign }
             ? new CdsWorkspaceAudit(db, logger, request, call, readAttempt) : null;
         try
         {
@@ -149,6 +155,23 @@ internal sealed class CdsWorkspaceAudit
             using var doc = JsonDocument.Parse(body);
             var root = doc.RootElement;
             var items = Field(root, "items");
+            if (call.Operation == "providers")
+            {
+                var provider = items.ValueKind == JsonValueKind.Array
+                    ? items.EnumerateArray().FirstOrDefault(p => Field(p, "id") is { ValueKind: JsonValueKind.String } idField
+                        && idField.GetString() == InfraAgentRuntimes.OpenDesign)
+                    : default;
+                return JsonSerializer.Serialize(new
+                {
+                    receipt, format = "json", items = Shape(items), provider = Shape(provider),
+                    configured = Shape(Field(provider, "configured")), healthy = Shape(Field(provider, "healthy")),
+                    selectable = Shape(Field(provider, "selectable")),
+                    resourcePolicyEnforcedPerSession = Shape(Field(provider, "resourcePolicyEnforcedPerSession")),
+                    verificationPending = Shape(Field(provider, "verificationPending")),
+                    diagnostic = OpenDesignProviderDiagnostics.Classify(
+                        Field(provider, "reason") is { ValueKind: JsonValueKind.String } message ? message.GetString() : null),
+                });
+            }
             var item = Field(root, "item");
             if (items.ValueKind == JsonValueKind.Array)
                 item = items.EnumerateArray().FirstOrDefault(i =>
@@ -166,7 +189,7 @@ internal sealed class CdsWorkspaceAudit
                 receipt, format = "json", root = root.ValueKind.ToString(), code,
                 items = Shape(items), item = Shape(item), id = Shape(id), idLength = id.ValueKind == JsonValueKind.String ? id.GetString()?.Length : null,
                 replayed = Shape(Field(root, "replayed")),
-                sameSession = id.ValueKind == JsonValueKind.String && id.GetString() == call.Session.CdsSessionId,
+                sameSession = id.ValueKind == JsonValueKind.String && id.GetString() == call.Session?.CdsSessionId,
                 state = state is "creating" or "queued" or "running" or "idle" or "succeeded" or "failed" or "stopped" or "stopping"
                     ? state : Shape(status), accepted = Shape(accepted), cleanupPending = Shape(Field(item, "resourceCleanupPending")),
                 unconfirmed400 = response != null && InfraAgentSessionService.IsUnattributedCdsBadRequest(response, body)

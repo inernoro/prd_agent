@@ -10,7 +10,8 @@ public interface IInfraAgentSessionService
     Task<List<InfraAgentRuntimeProviderView>> ListRuntimeProvidersAsync(
         string userId,
         string connectionId,
-        CancellationToken ct);
+        CancellationToken ct,
+        int probeAttempt = 1);
 
     Task<InfraAgentSlaDashboardView> GetSlaDashboardAsync(string userId, int days, CancellationToken ct);
 
@@ -522,6 +523,22 @@ public record InfraAgentTraceReplayView(
     long EventsCursor,
     bool EventsTruncated
 );
+
+// For providers whose upstream response currently has only free text. Never expose it
+// on the status page or in the request audit. The other status flags remain mandatory.
+public static class OpenDesignProviderDiagnostics
+{
+    public const string VerificationFailed = "probe_failed";
+    public const string EngineUnavailable = "engine_unavailable";
+    private static readonly Dictionary<string, string> Known = new(StringComparer.Ordinal)
+    {
+        ["Docker capability probe failed; dedicated Agent workspace containers remain disabled"] = VerificationFailed,
+        ["Docker daemon is unavailable; dedicated Agent workspace containers cannot be enforced"] = EngineUnavailable,
+    };
+
+    public static string Classify(string? reason) =>
+        string.IsNullOrWhiteSpace(reason) ? "none" : Known.GetValueOrDefault(reason, "unknown");
+}
 
 public static class InfraAgentSessionErrorCodes
 {

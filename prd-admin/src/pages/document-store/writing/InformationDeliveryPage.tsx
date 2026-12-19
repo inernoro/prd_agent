@@ -281,14 +281,17 @@ export default function InformationDeliveryPage() {
                 ))}
                 {(!canGenerateSpeech || speechAvailable === false) && <p className="w-full text-xs text-token-secondary">当前账号没有可用语音能力，可以先生成网页与图文教程。</p>}
               </fieldset>
-            <WorkbenchComposer id="information-delivery-instruction" value={prompt} onChange={setPrompt}
-              placeholder="想突出哪些信息？可留空" disabled={starting}
-              plusItems={[
-                { id: 'upload', title: '上传文件', description: '从设备选择文档', icon: Upload, onPick: () => fileInput.current?.click() },
-                { id: 'knowledge', title: '引用知识库', description: '选择你有权读取的文档', icon: Library, onPick: addKnowledge },
-              ]}
-              chips={chips} modelPicker={modelPicker} sendLabel="开始生成" sendDisabled={!canStart} onSend={() => void start()}
-              sendDisabledReason={uploads.busy ? '等待资料上传并读取完成' : modelPicker.selectionUnavailable ? '请重新选择可用模型' : '请添加可用资料'} />
+            {/* 接单前仍是作者的待发资料。锁住编辑，不切换到工作台已发送的空输入框。 */}
+            <fieldset className="min-w-0" disabled={starting} aria-busy={starting} aria-label="本次生成的资料与要求">
+              <WorkbenchComposer id="information-delivery-instruction" value={prompt} onChange={setPrompt}
+                placeholder="想突出哪些信息？可留空"
+                plusItems={[
+                  { id: 'upload', title: '上传文件', description: '从设备选择文档', icon: Upload, onPick: () => fileInput.current?.click() },
+                  { id: 'knowledge', title: '引用知识库', description: '选择你有权读取的文档', icon: Library, onPick: addKnowledge },
+                ]}
+                chips={chips} modelPicker={modelPicker} sendLabel="开始生成" sendDisabled={!canStart} onSend={() => void start()}
+                sendDisabledReason={starting ? '正在核对资料和工作区' : uploads.busy ? '等待资料上传并读取完成' : modelPicker.selectionUnavailable ? '请重新选择可用模型' : '请添加可用资料'} />
+            </fieldset>
             <p className="mt-2 text-xs text-token-secondary">开始后可查看进度和生成中的文件，随时补充要求。</p>
             {starting && <p role="status" className="mt-3 text-sm text-token-secondary">正在开始生成，先核对资料和 OpenDesign 工作区，接单后自动进入进度页。</p>}
             {showKnowledge && <ComposerSheet title="引用知识库" onClose={() => setShowKnowledge(false)}>
