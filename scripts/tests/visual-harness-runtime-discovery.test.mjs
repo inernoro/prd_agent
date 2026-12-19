@@ -1,8 +1,48 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 
 const harness = new URL('../../.claude/skills/create-visual-test-to-kb/scripts/harness.mjs', import.meta.url);
+test('录屏按键先保留阅读时间再执行，未录屏不等待，输入值不写进字幕', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'action-cue-'));
+  const prev = process.env.PWPATH;
+  t.after(() => {
+    if (prev === undefined) delete process.env.PWPATH;
+    else process.env.PWPATH = prev;
+    rmSync(dir, { recursive: true, force: true });
+  });
+  process.env.PWPATH = join(dir, 'runtime.cjs');
+  writeFileSync(process.env.PWPATH, "module.exports={chromium:{launch(){}},devices:{'iPhone 13':{}}}");
+  const h = await import(harness);
+  let ms = 0;
+  let record;
+  t.mock.method(Date, 'now', () => 1700000000000 + ms);
+  const page = { on() {}, context: () => ctx, waitForTimeout: async delay => { ms += delay; }, fill() {} };
+  const ctx = { addInitScript() {}, exposeBinding(name, fn) { record = fn; }, newPage: () => page };
+  assert.equal(await h.withActionCue(page, '关闭弹窗', () => ms), 0);
+  await h.createMobileContext({ newContext: () => ctx }, {}, { recordVideoDir: dir });
+  const pressed = await h.withActionCue(page, '按 Escape 取消', () => {
+    record();
+    return ms;
+  }, { leadInMs: 0 });
+  assert.equal(pressed, 1000);
+  await h.announceVerify(page, '弹窗已关闭');
+  await h.type(page, '#name', 'PRIVATE_INPUT');
+  await assert.rejects(h.withActionCue(page, '', () => {}), /操作提示/);
+  await h.finalizeVideo(page, ctx, dir);
+  const raw = readFileSync(join(dir, 'video-timeline.json'), 'utf8');
+  assert.doesNotMatch(raw, /PRIVATE_INPUT/);
+  const { subtitles, preserveRanges, actionTimes } = JSON.parse(raw);
+  assert.deepEqual(actionTimes, [1]);
+  assert.deepEqual(subtitles.map(c => c.phase), ['intent', 'verify', 'intent']);
+  assert.equal(subtitles[0].rawActionSec, pressed / 1000);
+  assert.equal(preserveRanges[0].endSec, pressed / 1000);
+  assert.equal(subtitles[1].rawStartSec, subtitles[0].rawEndSec);
+});
+
 test('实际验收harness导入不依赖固定机器的Playwright绝对目录，也不启动浏览器', () => {
   const result = spawnSync(process.execPath, ['--input-type=module', '-e',
     `const h = await import(${JSON.stringify(harness.href)}); if (typeof h.loadConfig !== 'function') process.exit(2);`],

@@ -2,7 +2,44 @@ import assert from 'node:assert/strict';
 import { getEventListeners } from 'node:events';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { readLoadedEvidenceImage, reportEntryState } from '../../.claude/skills/create-visual-test-to-kb/scripts/report-view.mjs';
+import { readLoadedEvidenceImage, readReportReceipt, reportDelivery, reportEntryState } from '../../.claude/skills/create-visual-test-to-kb/scripts/report-view.mjs';
+
+const deeplink = 'https://cds.example.test/reports?folder=f%2d1&project=p&report=r&tab=a%20b';
+const archive = { mode: 'cds', projectId: 'p', folderId: 'f-1', cdsReportId: 'r', deeplink };
+
+test('归档和历史回执均原样交付核验地址，保留参数顺序与编码', () => {
+  const opened = 'https://cds.example.test/reports?project=p&report=r&folder=f-1&tab=a+b#fig-2';
+  for (const receipt of [
+    '进度\n' + JSON.stringify(archive) + '\n结束',
+    JSON.stringify({ ok: true, data: { id: 'r', url: deeplink } }, null, 2),
+  ]) {
+    const entry = readReportReceipt(receipt);
+    assert.deepEqual(reportDelivery(entry.deeplink, opened),
+      { url: deeplink, markdown: '[打开验收报告](<' + deeplink + '>)' });
+  }
+  const root = deeplink.replace('folder=f%2d1&', '');
+  assert.equal(readReportReceipt(JSON.stringify({ ...archive, folderId: null, deeplink: root })).deeplink, root);
+});
+
+test('回执混入其他报告、文件夹抄错或跳转后位置变化时拒绝交付', () => {
+  const row = JSON.stringify(archive);
+  for (const wrong of [
+    deeplink.replace('f%2d1', 'truncated'), deeplink.replace('project=p', 'project=q'),
+    deeplink.replace('report=r', 'report=s'), deeplink + '&folder=f-1', deeplink + '&report=r',
+    deeplink.replace('folder=f%2d1&', ''),
+  ]) {
+    assert.throws(() => readReportReceipt(JSON.stringify({ ...archive, deeplink: wrong })));
+    assert.throws(() => reportDelivery(deeplink, wrong));
+  }
+  for (const bad of ['', deeplink, row + '\n' + row, JSON.stringify({ mode: 'local' })]) {
+    assert.throws(() => readReportReceipt(bad));
+  }
+  assert.throws(() => reportDelivery(deeplink, deeplink.replace('cds.', 'other.')));
+  assert.throws(() => reportDelivery(deeplink, deeplink, 's'));
+  assert.equal(reportDelivery(deeplink, 'https://cds.example.test/api/reports/r/raw'), null);
+  assert.equal(reportDelivery(deeplink, 'https://cds.example.test/login'), null);
+  assert.equal(reportDelivery('file:///tmp/a.html', 'file:///tmp/a.html'), null);
+});
 
 const src = 'https://reports.example.test/figure.png';
 const options = { role: '正文图', timeoutMs: 1000 };

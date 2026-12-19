@@ -1,3 +1,68 @@
+import { verifiedReportId } from './design-acceptance.mjs';
+
+// 页面定位需要三个字段。URL 只解析核对，不能重新序列化后交付。
+function reportLocation(value) {
+  if (typeof value !== 'string' || !/^https?:\/\//i.test(value) || /[\s<>\\\x00-\x1f]/.test(value)) {
+    throw new Error('报告地址无效，请使用原始归档回执。');
+  }
+  const url = new URL(value);
+  if (url.protocol !== 'https:' || url.username || url.password || url.pathname !== '/reports') {
+    throw new Error('请使用 CDS 验收中心的报告直达链接。');
+  }
+  for (const key of ['project', 'folder', 'report']) {
+    const values = url.searchParams.getAll(key);
+    if (values.length > 1 || (values.length && !values[0].trim())) {
+      throw new Error('报告地址的定位参数重复或为空，请重新读取原始回执。');
+    }
+  }
+  return url;
+}
+
+// archive_report.py 的标准输出含有进度行。历史报告也可用 cdscli report deeplink 的 JSON 回执。
+export function readReportReceipt(output) {
+  const receipts = [];
+  function parse(line) {
+    try { return JSON.parse(line); } catch { return null; }
+  }
+  const json = parse(output.trim());
+  for (const row of json ? [json] : output.trim().split(/\r?\n/).map(parse)) {
+    if (row?.mode === 'cds') receipts.push(row);
+    else if (row?.ok === true && row.data?.id && row.data?.url) {
+      receipts.push({ cdsReportId: row.data.id, deeplink: row.data.url });
+    }
+  }
+  if (receipts.length !== 1) throw new Error('需要本次单份报告的完整归档回执。');
+  const receipt = receipts[0];
+  const url = reportLocation(receipt.deeplink);
+  if (!receipt.cdsReportId || url.searchParams.get('report') !== receipt.cdsReportId
+      || (receipt.projectId && url.searchParams.get('project') !== receipt.projectId)
+      || (Object.hasOwn(receipt, 'folderId') && url.searchParams.get('folder') !== (receipt.folderId || null))) {
+    throw new Error('链接与归档回执的项目、文件夹或报告编号不一致，请从 CDS 重新读取回执。');
+  }
+  return receipt;
+}
+
+export function reportDelivery(original, opened, explicitId = '') {
+  const target = new URL(original);
+  const final = new URL(opened);
+  if (target.protocol !== 'https:' || target.username || target.password || /[\s<>\\\x00-\x1f]/.test(original)) return null;
+  if (target.pathname === '/reports') {
+    const entry = reportLocation(original);
+    // 访问范围页退到授权正文只能证明正文可读，不能作为网页直达成功的回执。
+    if (!entry.searchParams.has('report') || final.pathname !== entry.pathname) return null;
+    const current = reportLocation(opened);
+    verifiedReportId(original, opened, explicitId);
+    for (const key of ['project', 'folder', 'report']) {
+      if (entry.searchParams.get(key) !== current.searchParams.get(key)) {
+        throw new Error('打开后报告位置发生变化，请核对项目、文件夹和报告编号。');
+      }
+    }
+  } else if (!/^\/r\/[^/]+$/.test(target.pathname) || target.href !== final.href) {
+    return null;
+  }
+  return { url: original, markdown: '[打开验收报告](<' + original + '>)' };
+}
+
 // 与 CDS CLI 的既有 HTTP/HTTPS、裸主机和本机默认协议合同一致；只比较精确目标 host。
 export function isConfiguredCdsTargetHost(targetHost, configuredHost) {
   let host = String(configuredHost || '').trim();

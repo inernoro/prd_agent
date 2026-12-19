@@ -27,7 +27,7 @@
 import argparse, json, os, subprocess, datetime, re, shutil, time, base64, tempfile, html, hashlib, sys
 from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import unquote
+from urllib.parse import unquote, urlencode
 
 _SCRIPT_DIR = str(Path(__file__).resolve().parent)
 if _SCRIPT_DIR not in sys.path:
@@ -2807,18 +2807,7 @@ def _normalize_video_subtitles(video_subtitles, video_chapters, manifest):
             shot = shots_by_name.get(shot_name)
             label = str(ch.get("label") or (shot and shot.get("caption")) or shot_name or f"步骤 {idx + 1}").strip()
             status = "fail" if (shot and (shot.get("failureEvidence") or shot.get("warnings"))) else "pass"
-            if idx > 0 and t_sec >= 0.65:
-                intent_start = round(max(cues[-1]["endSec"] if cues else 0.0, t_sec - 0.65), 2)
-                if t_sec - intent_start >= 0.28:
-                    cues.append({
-                        "phase": "intent",
-                        "badge": f"步骤 {idx + 1} · 即将操作",
-                        "text": f"准备进入并核验：{label}",
-                        "startSec": intent_start,
-                        "endSec": round(t_sec - 0.02, 2),
-                        "shotName": shot_name,
-                        "status": "pass",
-                    })
+            # 旧章节只记录截图时刻，无法从结果倒推出真实操作时间。
             cues.append({
                 "phase": "verify",
                 "badge": f"重点核验 #{idx + 1}",
@@ -3038,7 +3027,7 @@ def build_interactive_html(
         init_status = html.escape(first_sub["status"] if first_sub else "pass", quote=True)
         init_badge = html.escape(first_sub["badge"] if first_sub else "实走讲解")
         init_text = html.escape(first_sub["text"] if first_sub else "实走视频已就绪，点击播放查看完整操作与关键标记核验")
-        sub_hidden = "" if first_sub else " hidden"
+        sub_hidden = "" if first_sub and first_sub["startSec"] == 0 else " hidden"
         burned_in = bool(video_subtitles) and all(cue.get("burnedIn") for cue in video_subtitles)
         dock_attr = " data-burned-in" if burned_in else ""
         framed_attr = " data-walkthrough" if burned_in and any("gutterPct" in c for c in normalized_subtitles) else ""
@@ -4147,22 +4136,25 @@ def build_interactive_html(
           pinSub.setAttribute('data-frame-label',cue.frameLabel);
         }}else pinSub.removeAttribute('data-frame-label');
       }}
-      if(framed&&accVideo.requestVideoFrameCallback){{
+      if((framed||subtitleCues.length)&&accVideo.requestVideoFrameCallback){{
         accVideo.requestVideoFrameCallback(function showFrame(now,frame){{
           syncFraming(frame.mediaTime);
+          syncSubtitleAt(frame.mediaTime);
           accVideo.requestVideoFrameCallback(showFrame);
         }});
       }}
+      var renderedCue, renderedCC;
       function syncSubtitleAt(t){{
         if(!accVideo.requestVideoFrameCallback)syncFraming(t);
         if(!subtitleCues.length||!subDock) return;
-        var exactCue=null,lastPassedCue=null;
+        var activeCue=null;
         for(var cIdx=0;cIdx<subtitleCues.length;cIdx+=1){{
           var cue=subtitleCues[cIdx];
-          if(t+0.06>=cue.startSec&&t<=cue.endSec+0.28) exactCue=cue;
-          if(t>=cue.startSec) lastPassedCue=cue;
+          if(t>=cue.startSec&&t<cue.endSec) activeCue=cue;
         }}
-        var activeCue=exactCue||lastPassedCue||(t<0.5?subtitleCues[0]:null);
+        if(activeCue===renderedCue&&ccEnabled===renderedCC) return;
+        renderedCue=activeCue;
+        renderedCC=ccEnabled;
         if(!activeCue){{
           subDock.hidden=true;
           if(pinSub) pinSub.hidden=true;
@@ -4262,7 +4254,7 @@ def build_interactive_html(
           }}
         }}
         lastVideoTime=t;
-        syncSubtitleAt(t);
+        if(!accVideo.requestVideoFrameCallback) syncSubtitleAt(t);
         if(!chapterBtns.length) return;
         var activeIdx=0;
         for(var i=0;i<chapterBtns.length;i+=1){{
@@ -4621,6 +4613,7 @@ def resolve_visual_video_bundle(a, manifest_path, execution_mode, fmt):
         chapters = []
         scene_switches = []
         subtitles = []
+        action_times = []
         if timeline_file.is_file():
             try:
                 tl = json.loads(timeline_file.read_text(encoding="utf-8"))
@@ -4628,8 +4621,9 @@ def resolve_visual_video_bundle(a, manifest_path, execution_mode, fmt):
                 chapters = list(tl.get("chapters") or [])
                 scene_switches = list(tl.get("sceneSwitches") or [])
                 subtitles = list(tl.get("subtitles") or [])
-            except Exception:
-                pass
+                action_times = list(tl.get("actionTimes") or [])
+            except (ValueError, TypeError, KeyError, AttributeError) as exc:
+                raise ValueError("录屏时间轴无法读取，请核对原片对应的 video-timeline.json。") from exc
         mp4_target = webm_file.with_suffix(".mp4")
         try:
             meta = _pv.compact_and_transcode(
@@ -4640,9 +4634,12 @@ def resolve_visual_video_bundle(a, manifest_path, execution_mode, fmt):
                 chapters=chapters,
                 scene_switches=scene_switches,
                 subtitles=subtitles,
+                action_times=action_times,
                 overwrite=True,
             )
             return mp4_target, meta, ""
+        except _pv.CueTimingError:
+            raise
         except Exception as exc:
             return None, None, f"实走录屏转码失败（{str(exc)[:120]}），已自动降级为关键帧截图视图"
 
@@ -4679,6 +4676,8 @@ def resolve_visual_video_bundle(a, manifest_path, execution_mode, fmt):
         except Exception:
             status_obj = {}
 
+    if status_obj.get("status") == "invalid-timing":
+        raise ValueError(status_obj.get("reason") or "录屏操作缺少提前提示，请重新取证。")
     candidate_mp4 = Path(status_obj["videoPath"]) if status_obj.get("videoPath") else (mdir / "walkthrough.mp4")
     if candidate_mp4.is_file() and not is_inside_repo(candidate_mp4) and candidate_mp4.stat().st_size <= CDS_VIDEO_CAP:
         try:
@@ -4989,16 +4988,16 @@ def run_cds(
     # 同理用返回值兜准。
     link_project = rep.get("projectId") or project_id
     link_folder = rep.get("folderId")
-    qs = []
+    qs = {}
     if link_project:
-        qs.append(f"project={link_project}")
+        qs["project"] = link_project
     if link_folder:
-        qs.append(f"folder={link_folder}")
-    qs.append(f"report={rid}")
-    deeplink = f"{base}/reports?" + "&".join(qs)
+        qs["folder"] = link_folder
+    qs["report"] = rid
+    deeplink = f"{base}/reports?" + urlencode(qs)
     summary_obj = {
         "mode": "cds", "title": title, "report_id": report_id, "cdsReportId": rid,
-        "projectId": project_id, "folderId": link_folder, "folderPath": folder_path or None,
+        "projectId": link_project, "folderId": link_folder, "folderPath": folder_path or None,
         "format": fmt, "verdict": a.verdict, "deeplink": deeplink,
     }
     if design_ctx:
@@ -5014,11 +5013,11 @@ def run_cds(
         summary_obj["designBind"] = {"status": "deferred-until-verify-open", "taskId": design_ctx.get("taskId"), "reportId": rid}
     print(json.dumps(summary_obj, ensure_ascii=False))
     print("\n===== 验收归档完成 · CDS 验收中心 =====")
-    print("直达深链（CDS 登录态可达，按项目+文件夹归类）：" + deeplink)
+    print("还需核验原入口。请把本次输出作为 --receipt 传给 verify-open.mjs，只转发核验成功后输出的完整链接。")
     if bind_summary is not None:
         print(f"设计验收关联：task={bind_summary['taskId']} -> report={bind_summary['reportId']} (lease={bind_summary['leaseAction']})")
     elif design_ctx and getattr(a, "defer_bind", False):
-        print(f"设计验收待绑定：请运行 verify-open.mjs --task-id {design_ctx['taskId']} 完成线上开页核验并自动绑定 {rid}")
+        print(f"设计验收待绑定：请运行 verify-open.mjs --receipt <回执文件> --task-id {design_ctx['taskId']} 完成线上开页核验并自动绑定 {rid}")
     print("说明：报告已入 CDS（验收能力的唯一归属）；MAP 等系统通过知识库开放协议从 CDS 拉取展示，无需另建验收知识库。")
 
 
@@ -6125,7 +6124,7 @@ def main():
             tid, rid = design_ctx["taskId"], design_ctx["archivedReportId"]
             print(f"\n[任务状态待核对] 报告 {rid} 已归档。请回读任务 {tid}，保留已绑定的报告。")
             print("  原因：" + str(e)[:300])
-            print(f"  若确认仍需关联，请用 verify-open.mjs {_cds_base()}/reports?report={rid} --task-id {tid} 重试，勿重复归档。")
+            print(f"  若确认仍需关联，请用 cdscli report deeplink {rid} 取得回执，交给 verify-open.mjs --receipt <回执文件> --task-id {tid} 核验，勿重复归档。")
             _sys.exit(3)
         if design_ctx and not design_ctx.get("leaseReused"):
             _safe_release_lease(cds_runner, design_ctx)

@@ -17,7 +17,7 @@
 import { fileURLToPath } from 'node:url';
 import {
   loadConfig, launch, createMobileContext, login, gotoByClick, click, type, setTheme,
-  shot, stepClick, stepShot, holdStatic, finalizeVideo, prepareDesignTask, writeManifest,
+  shot, stepClick, stepShot, withActionCue, holdStatic, finalizeVideo, prepareDesignTask, writeManifest,
 } from './harness.mjs';
 
 const CFG_PATH = fileURLToPath(new URL('../acceptance.config.json', import.meta.url));
@@ -51,6 +51,9 @@ try {
   // await stepClick(page, OUT, 1, page.getByRole('button', { name: '导出' }), '03-click-export', '点导出按钮', {
   //   caseId: 'flow/export', expectText: '导出', actualText: 'flow-matched',
   // });
+  // await withActionCue(page, '按 Escape 关闭导出窗口', () => page.keyboard.press('Escape'));
+  // await page.getByRole('dialog').waitFor({ state: 'hidden' });
+  // await stepShot(page, OUT, 2, '04-closed', '导出窗口已关闭，列表仍可见', page.getByRole('table'));
   // const r = await click(page, '某按钮');
   // await type(page, 'input[name=xxx]', '内容');
   // await shot(page, OUT, '03-after-action', '执行核心动作后：断言区（toast/卡片/页签激活态）清晰入镜');
