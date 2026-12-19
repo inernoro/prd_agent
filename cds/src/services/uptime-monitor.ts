@@ -42,7 +42,7 @@ import { isPreviewInstance } from './preview-instance.js';
 import { isSelfCheckEndpoint, SELF_PROJECT_ID } from './self-monitoring-bootstrap.js';
 import http from 'node:http';
 import path from 'node:path';
-import { writeUptimeHistory } from './uptime-history-write.js';
+import { historyFileMatches, writeUptimeHistory } from './uptime-history-write.js';
 import type { BranchEntry, MonitorObservation, Project, ReleaseRun, ReleaseTarget, UptimeCustomMonitor } from '../types.js';
 import { normalizeReleaseEnvironment, type ReleaseEnvironment } from './release-environment.js';
 import {
@@ -1316,6 +1316,46 @@ function historyReadFailure(err: unknown): HistoryRestore {
   return { error: new Error(`存活历史读取失败（${err instanceof Error ? err.name : '未知错误'}），保留原文件，本次运行仅在内存记录`) };
 }
 
+/** 只做一次只读预取。Mongo 重试、目录或文件换代时，仍按最终配置正常恢复。 */
+export class UptimeHistoryPrefetch {
+  private pending?: Promise<{
+    config: UptimeMonitorConfig; file: fs.BigIntStats; prepared: PreparedHistory;
+    started: number; ended: number;
+  } | undefined>;
+  private cancelled = false;
+
+  start(repoRoot: string, env: unknown): void {
+    if (this.cancelled || this.pending || !env || typeof env !== 'object') return;
+    // 与 migrateCustomEnv 的嵌套判定一致。旧的扁平形态等正式迁移后再读。
+    if (Object.values(env).some(value => !value || typeof value !== 'object')) return;
+    const global = (env as Record<string, Record<string, unknown>>)._global;
+    const root = global?.CDS_REPO_ROOT;
+    if (root !== undefined && typeof root !== 'string') return;
+    this.pending = (async () => {
+      const config = uptimeConfigFromEnv(repoRoot, root);
+      const started = performance.now();
+      const file = await fs.promises.lstat(config.storePath, { bigint: true });
+      // 限制和 Mongo 大集合同时驻留的文件大小。大文件走正常恢复，保留上限不变。
+      if (!file.isFile() || file.size > 96 * 1024 * 1024 || this.cancelled) return;
+      const prepared = await UptimeMonitorService.prepareHistory(config, true);
+      return { config, file, prepared, started, ended: performance.now() };
+    })().catch(() => undefined);
+  }
+
+  cancel(): void {
+    this.cancelled = true;
+  }
+
+  async take(config: UptimeMonitorConfig) {
+    const pending = this.pending;
+    this.pending = undefined;
+    const result = await pending;
+    if (!result || this.cancelled || result.config.storePath !== config.storePath
+      || result.config.maxSamples !== config.maxSamples || !await historyFileMatches(config.storePath, result.file)) return;
+    return result;
+  }
+}
+
 export class UptimeMonitorService {
   private timer: ReturnType<typeof setInterval> | null = null;
   private readonly records: Map<string, UptimeTargetRecord>;
@@ -1333,11 +1373,14 @@ export class UptimeMonitorService {
   private persistDirty = false;
   private persistTask: Promise<void> | null = null;
   private persistError: Error | null = null;
+  // 写链保证 persist() 请求按序落盘。尚未请求保存的变更（如中途抛错的探测）也要单独跟踪。
+  private unscheduledChanges = true;
+  private savedHistory?: fs.BigIntStats;
   private stopping = false;
   private activeProbes = new Set<Promise<unknown>>();
 
   /** 仅主控在核对本地运行态时预读。每批同步解析，按目标让出事件循环。 */
-  static async prepareHistory({ storePath, maxSamples }: UptimeMonitorConfig): Promise<PreparedHistory> {
+  static async prepareHistory({ storePath, maxSamples }: UptimeMonitorConfig, speculative = false): Promise<PreparedHistory> {
     let restored: HistoryRestore | undefined;
     try {
       const records = new Map<string, UptimeTargetRecord>();
@@ -1365,6 +1408,8 @@ export class UptimeMonitorService {
       }
       restored = { records };
     } catch (err) {
+      // 预取失败不抢先决定只读或空历史，最终配置就绪后重读再决定。
+      if (speculative) throw err;
       restored = historyReadFailure(err);
     }
     // 只转移一次所有权，防止不同实例共享可变样本或错用别的目录、保留上限。
@@ -1462,7 +1507,10 @@ export class UptimeMonitorService {
       this.timer = null;
     }
     await Promise.allSettled([...this.activeProbes]);
-    this.persist();
+    // 同一轮探测已经等待过落盘。先排空在途写，避免在交接的 3 秒内再次复制全部历史。
+    if (this.persistTask) await this.persistTask;
+    if (this.unscheduledChanges || this.persistDirty || !this.savedHistory
+      || !await historyFileMatches(this.deps.config.storePath, this.savedHistory)) this.persist();
     await this.flush();
   }
 
@@ -1581,6 +1629,7 @@ export class UptimeMonitorService {
       const liveIds = new Set(targets.map((t) => t.id));
 
       // 分支删除 / profile 移除后清掉台账，防止 records 无限增长。
+      this.unscheduledChanges = true;
       for (const id of [...this.records.keys()]) {
         if (!liveIds.has(id)) this.records.delete(id);
       }
@@ -1846,6 +1895,7 @@ export class UptimeMonitorService {
   ): Omit<UptimeSample, 't'> {
     const record = this.records.get(target.id);
     if (!record || target.source !== 'branch') return outcome;
+    this.unscheduledChanges = true;
     if (!userView) {
       // 本轮没有用户视角（关掉了 / 没地址）：清掉旧结论，别让上一轮的红一直挂着。
       if (record.userView && !target.userViewUrl) record.userView = undefined;
@@ -1866,6 +1916,7 @@ export class UptimeMonitorService {
 
   /** 把目标定义上会变的展示字段同步进台账（改名、改地址、改间隔都要立刻反映）。 */
   private syncRecordIdentity(record: UptimeTargetRecord, target: ProbeTarget): void {
+    this.unscheduledChanges = true;
     record.collectionTargetId = target.collectionTargetId;
     record.collectionMembers = target.collectionMembers;
     record.collectionEnvironment = target.collectionEnvironment;
@@ -2058,6 +2109,7 @@ export class UptimeMonitorService {
   ): void {
     const record = this.records.get(target.id);
     if (!record) return;
+    this.unscheduledChanges = true;
     const sanitized = publicUptimeSample(rawSample);
     const sample = options.allowDegrade ? this.maybeDegrade(target, record, sanitized) : sanitized;
     // Detailed receipts are retained only for the latest twenty attempts; charts keep their existing window.
@@ -2554,6 +2606,7 @@ export class UptimeMonitorService {
 
   private persist(): void {
     if (!this.deps.config.storePath || this.restoreError) return;
+    this.unscheduledChanges = false;
     this.persistDirty = true;
     this.beginPersist();
   }
@@ -2565,7 +2618,7 @@ export class UptimeMonitorService {
     this.persistTask = Promise.resolve().then(async () => {
       while (this.persistDirty) {
         this.persistDirty = false;
-        await writeUptimeHistory(this.deps.config.storePath, this.now(), [...this.records.values()]);
+        this.savedHistory = await writeUptimeHistory(this.deps.config.storePath, this.now(), [...this.records.values()]);
       }
     }).catch(err => {
       this.persistDirty = true;
