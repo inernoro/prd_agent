@@ -607,11 +607,11 @@ test.describe('刷新恢复涌现草稿', () => {
     await page.reload();
     await expect(question).toHaveValue('  换一种表述\n保留第二行  ');
     await question.clear();
-    await home(page);
+    await page.getByTestId('new-session').click();
     await expect(question).toHaveValue('写四项方案首页，怎么写？');
     await page.getByTestId('compose-launch').click();
-    await page.waitForSelector(id('direction-map'), { timeout: 20000 });
-    await home(page);
+    await expect(page.getByTestId('emergence-workbench')).toHaveAttribute('data-mode', 'map', { timeout: 20000 });
+    await page.getByTestId('new-session').click();
     await expect(question).toHaveValue('');
   });
 
@@ -621,7 +621,12 @@ test.describe('刷新恢复涌现草稿', () => {
       if (req.method() !== 'GET' && /\/api\/emergence\/(trees\/[^/]+\/runs|nodes\/[^/]+)$/.test(new URL(req.url()).pathname)) writes.push(req.method());
     });
     const input = page.getByTestId('note-text');
-    const choose = (key: string) => page.locator(`[data-testid="direction-card"][data-id="${key}"] h3`).click();
+    // 这张图还包含组合和设想，切到远处的节点时从全图选，刷新本身不做任何定位操作。
+    const overview = page.getByRole('button', { name: '查看全图' });
+    const choose = async (key: string) => {
+      await overview.click();
+      await page.locator(`[data-testid="direction-card"][data-id="${key}"] h3`).click();
+    };
     await page.goto('/emergence?tree=t-map');
     await choose('a');
     await input.fill('怎么写？');
@@ -635,6 +640,7 @@ test.describe('刷新恢复涌现草稿', () => {
     await expect(input).toHaveValue('怎么写？');
     await expect(page.getByTestId('note-limit')).toHaveAttribute('aria-pressed', 'false');
     await input.clear();
+    await overview.click();
     await page.getByTestId('sun').click();
     const wish = page.getByTestId('root-wish');
     await wish.fill('补一个场景');
