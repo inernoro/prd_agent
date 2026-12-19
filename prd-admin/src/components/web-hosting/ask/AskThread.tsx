@@ -8,6 +8,33 @@ import { AskRefusalCard, type AskRefusalKey } from './askRefusal';
 import type { AskMessage } from './askTypes';
 import './askThread.css';
 
+export function AskQuestion({ content, skill }: { content: string; skill?: string }) {
+  return <div className="ask-question">
+    <div>
+      {skill && <div className="text-xs text-token-secondary">@{skill}</div>}
+      {content}
+    </div>
+  </div>;
+}
+
+export function AskAnswer({ message, title, children }: {
+  message: AskMessage;
+  title?: string;
+  children?: React.ReactNode;
+}) {
+  return <div className="ask-answer">
+    {message.thinking && <AskThinking text={message.thinking} streaming={!!message.streaming && !message.content} />}
+    <StreamingText
+      text={message.streaming ? askStreamingText(message.content) : message.content}
+      streaming={!!message.streaming}
+      markdown
+      cursor={false}
+      renderMarkdown={content => <AskMarkdown content={content} sourceTitle={title} streaming={!!message.streaming} />}
+    />
+    {children}
+  </div>;
+}
+
 interface Props {
   renderMessage?: (index: number) => React.ReactNode;
   intro?: React.ReactNode;
@@ -132,42 +159,22 @@ export default function AskThread({
         // id 给历史面板做锚点：点一条历史要能滚回那一轮，而不是只把面板关掉
         <div key={m.id} id={`ask-msg-${m.id}`} style={{ marginTop: 16 }}>
           {renderMessage ? renderMessage(index) : m.role === 'user' ? (
-            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-              <div
-                style={{
-                  maxWidth: '85%', padding: '8px 12px', borderRadius: 'var(--radius-control)',
-                  background: 'var(--bg-tertiary)', color: 'var(--text-primary)',
-                  fontSize: 13, lineHeight: 1.6, whiteSpace: 'pre-wrap', wordBreak: 'break-word',
-                }}
-              >
-                {m.skill && <div className="text-xs text-token-secondary">@{m.skill.label}</div>}
-                {m.content}
-              </div>
-            </div>
+            <AskQuestion content={m.content} skill={m.skill?.label} />
           ) : (
-            <div style={{ fontSize: 14, lineHeight: 1.7, color: 'var(--text-primary)', wordBreak: 'break-word' }}>
-              {m.thinking && <AskThinking text={m.thinking} streaming={!!m.streaming && !m.content} />}
-              <StreamingText
-                text={m.streaming ? askStreamingText(m.content) : m.content}
-                streaming={!!m.streaming}
-                markdown
-                cursor={false}
-                // 错误提示不能覆盖已收到的正文；中断内容仍可读，但不标成回答完成。
-                renderMarkdown={(c) => <AskMarkdown content={c} sourceTitle={title} streaming={!!m.streaming} />}
-              />
+            <AskAnswer message={m} title={title}>
               {m.error && <div className="ask-response-error">
                 <span role="alert">{m.error}</span>
                 {!editing && m === latest && m.retryable && !refusal && !isBusy &&
                   <button type="button" onClick={onRetry}><RotateCcw size={13} aria-hidden="true" />重试回答</button>}
               </div>}
-            </div>
+            </AskAnswer>
           )}
         </div>
       ))}
       </div>
 
       {isBusy && <div role="status" aria-live="polite"
-        style={{ marginTop: 10, flexShrink: 0, display: 'flex', alignItems: 'center', gap: 8, color: 'var(--text-muted)', fontSize: 11 }}>
+        style={{ marginTop: 10, flexShrink: 0, display: 'flex', alignItems: 'center', gap: 8, color: 'var(--text-secondary)', fontSize: 12 }}>
         <span>{phaseMessage || '正在思考…'}{elapsedSeconds > 0 ? ` · 已等待 ${elapsedSeconds} 秒` : ''}</span>
         <button type="button" onClick={onCancel} aria-label="停止回答"
           style={{ display: 'inline-flex', alignItems: 'center', gap: 5, minHeight: 28, marginLeft: 'auto' }}>

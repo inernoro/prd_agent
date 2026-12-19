@@ -215,7 +215,7 @@ function SkillMenu({ local, query, search, selected, onSelect, close, autoFocus,
     <div className="context-skill-results" aria-busy={busy}>
       {items.map(t => <button type="button" key={t.kind + t.id} onClick={() => onSelect(t)}>
         <strong>{t.label}</strong>{selected?.id === t.id && <Check size={13} />}
-        <small>{t.detail}</small></button>)}
+        {t.detail?.trim() && t.detail.trim() !== t.label.trim() && <small>{t.detail}</small>}</button>)}
       {busy ? <MapSpinner size={14}/> : failed ? <small>部分技能未加载，请稍后重试。</small> : !items.length && <small>没有匹配的技能</small>}
     </div>
     <small>{market ? '临时引用技能说明，不会收藏或安装。' : '选择后可继续追问，随时切换或移除。'}</small>

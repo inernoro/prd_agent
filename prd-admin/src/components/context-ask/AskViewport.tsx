@@ -1,8 +1,64 @@
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
 
+// 预览工具可能在问答打开后才挂载。只读实际占用，避免改动用户拖动的位置或影响普通站点。
+export function previewGutter(area: DOMRect, badge?: DOMRect) {
+  if (!badge?.width || !badge.height || !area.width || !area.height ||
+    badge.left >= area.right || badge.right <= area.left || badge.bottom <= area.top || badge.top >= area.bottom) return {};
+  const left = Math.ceil(badge.right - area.left + 8);
+  const right = Math.ceil(area.right - badge.left + 8);
+  if (Math.min(left, right) < area.width / 3) return left <= right ? { left } : { right };
+  // 大号的分支条或用户拖至正中的浮标，无法并排时仅让出底部实际占用。
+  const bottom = Math.ceil(area.bottom - badge.top + 8);
+  return bottom < area.height / 2 ? { bottom } : {};
+}
+
+function observePreview(area: HTMLDivElement) {
+  if (typeof ResizeObserver === 'undefined') return;
+  let badge: HTMLElement | null = null;
+  const fit = () => {
+    const inset = previewGutter(area.getBoundingClientRect(), badge?.getBoundingClientRect());
+    const set = (side: string, value?: number) => {
+      const prop = '--ask-preview-' + side;
+      if (value) area.style.setProperty(prop, value + 'px');
+      else area.style.removeProperty(prop);
+    };
+    set('left', inset.left);
+    set('right', inset.right);
+    set('bottom', inset.bottom);
+  };
+  const size = new ResizeObserver(fit);
+  const position = new MutationObserver(fit);
+  const bind = () => {
+    const next = document.getElementById('cds-v13-widget')?.shadowRoot?.querySelector<HTMLElement>('.cds') ?? null;
+    if (next === badge) return;
+    if (badge) size.unobserve(badge);
+    position.disconnect();
+    badge = next;
+    if (badge) {
+      size.observe(badge);
+      position.observe(badge, { attributes: true, attributeFilter: ['style', 'class'] });
+    }
+    fit();
+  };
+  const mounts = new MutationObserver(bind);
+  mounts.observe(document.body, { childList: true });
+  size.observe(area);
+  bind();
+  window.addEventListener('resize', fit);
+  area.addEventListener('transitionend', fit);
+  return () => {
+    size.disconnect();
+    position.disconnect();
+    mounts.disconnect();
+    window.removeEventListener('resize', fit);
+    area.removeEventListener('transitionend', fit);
+  };
+}
+
 /** 键盘有时只缩小 visual viewport，有时浏览器已经把整个页面缩小或平移。只补实际被挡住的部分。 */
 export function AskViewport({ children }: { children: ReactNode }) {
   const area = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => area.current ? observePreview(area.current) : undefined, []);
   useLayoutEffect(() => {
     const view = window.visualViewport;
     const box = area.current;

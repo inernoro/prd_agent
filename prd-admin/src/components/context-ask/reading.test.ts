@@ -25,6 +25,25 @@ describe('连续追问', () => {
       '暂停发放后怎么验证止损？', '什么情况下要先修报表？', '怎么确认账本可以恢复？',
     ]);
   });
+  it('上一轮已展示但没点击的追问不改写重推，没展示过的仍可用', () => {
+    const firstAnswer = { ...answer, content: '上午只开放半天，下午仍可到市集。', followUps: [
+      '下午几点收摊？', '市集有几家店？', '需要预约吗？', '上午几点开门？', '市集能带宠物吗？',
+    ] };
+    const next = { ...answer, id: '4', content: '周六下午可以逛市集，入口接受预约。', followUps: [
+      '周六下午几点收摊？', '市集有几家店？', '需要预约吗？', '市集能带宠物吗？',
+    ] };
+    const messages = [first, firstAnswer, { ...first, id: '3', content: '怎么进门？' }, next];
+    expect(contextualQuestions(next, messages)).toEqual(['需要预约吗？', '市集能带宠物吗？']);
+    expect(contextualQuestions(next, [first, { ...firstAnswer, error: '失败' }, next])).toContain('周六下午几点收摊？');
+    expect(contextualQuestions({ ...next, streaming: true }, messages)).toEqual([]);
+  });
+  it('不吞掉相似句子里不同的数字条件和明确的日期', () => {
+    const question = { ...first, content: '周六下午几点收摊？' };
+    const reply = { ...answer, content: '周日下午有折扣，市集减免 5% 或 10%。', followUps: [
+      '周日下午几点收摊？', '市集减免 5% 需要什么条件？', '市集减免 10% 需要什么条件？',
+    ] };
+    expect(contextualQuestions(reply, [question, reply])).toEqual(reply.followUps);
+  });
   it('没有结构化追问时不拼模板，不把引用附录传回模型', () => {
     const questions = contextualQuestions(answer, [first, answer]);
     expect(questions).toEqual([]);

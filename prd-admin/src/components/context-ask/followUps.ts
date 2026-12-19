@@ -14,16 +14,23 @@ function focus(text: string) {
     .replace(/如何|怎么样|怎样/g, '怎么');
 }
 
-function isRewording(candidate: string, previous: string) {
-  const a = focus(candidate), b = focus(previous);
-  if (a === b) return true;
-  if (Math.min(a.length, b.length) < 4) return false;
-  // 双字片段的 Dice 相似度也能识别调换语序的复述。
-  const pairs = (s: string) => new Set(Array.from({ length: s.length - 1 }, (_, i) => s.slice(i, i + 2)));
-  const left = pairs(a), right = pairs(b);
+function subject(text: string) {
+  const normalized = focus(text);
+  const numbers = text.match(/\d+(?:\.\d+)?%?/g)?.join('|');
+  const periods = normalized.match(/早上|上午|中午|下午|晚上|周[一二三四五六日天]/g) ?? [];
+  const pairs = new Set(Array.from({ length: normalized.length - 1 }, (_, i) => normalized.slice(i, i + 2)));
+  return { normalized, numbers, periods, pairs };
+}
+
+function isRewording(a: ReturnType<typeof subject>, b: ReturnType<typeof subject>) {
+  if (a.numbers !== b.numbers) return false;
+  if (a.normalized === b.normalized) return true;
+  if (Math.min(a.normalized.length, b.normalized.length) < 4) return false;
+  // 同一句补上星期或地点仍可能是重复。两个明确且不同的条件要保留。
+  if (a.periods.some(t => b.periods.some(u => t !== u && t.startsWith('周') === u.startsWith('周')))) return false;
   let common = 0;
-  for (const pair of left) if (right.has(pair)) common++;
-  return 2 * common / (left.size + right.size) >= .76;
+  for (const pair of a.pairs) if (b.pairs.has(pair)) common++;
+  return 2 * common / (a.pairs.size + b.pairs.size) >= .76;
 }
 
 function refersToAnswer(question: string, source: string) {
@@ -39,19 +46,28 @@ function refersToAnswer(question: string, source: string) {
   });
 }
 
-/** 只采纳本轮生成的追问。来源脚注、开场题库和固定模板都不能为推荐凑数。 */
+/** 按顺序还原每轮能展示的建议，只排除问过或已经给读者看过的问法，未入选的候选不占名额。 */
 export function contextualQuestions(answer: AskMessage, messages: AskMessage[]): string[] {
-  if (!answer.followUps?.length) return [];
-  const asked = messages.filter(m => m.role === 'user').map(m => m.content);
-  const source = key(copyableAskAnswer(answer.content).replace(/\[引用:\d+\]/g, ''));
-  if (!source || !asked.length) return [];
-  const result: string[] = [];
-  for (const q of answer.followUps) {
-    if (typeof q !== 'string' || q.length > 100 || /[\r\n]/.test(q)) continue;
-    if (!refersToAnswer(q, source) || asked.some(other => isRewording(q, other))) continue;
-    result.push(q.trim());
-    asked.push(q);
-    if (result.length === 3) break;
+  if (!answer.followUps?.length || answer.streaming || answer.error) return [];
+  const seen: ReturnType<typeof subject>[] = [];
+  const select = (message: AskMessage) => {
+    if (!seen.length || !message.followUps?.length || message.streaming || message.error) return [];
+    const source = key(copyableAskAnswer(message.content).replace(/\[引用:\d+\]/g, ''));
+    const result: string[] = [];
+    for (const q of message.followUps) {
+      if (typeof q !== 'string' || q.length > 100 || /[\r\n]/.test(q) || !refersToAnswer(q, source)) continue;
+      const proposal = subject(q);
+      if (seen.some(other => isRewording(proposal, other))) continue;
+      result.push(q.trim());
+      seen.push(proposal);
+      if (result.length === 3) break;
+    }
+    return result;
+  };
+  for (const message of messages) {
+    if (message.id === answer.id) break;
+    if (message.role === 'user') seen.push(subject(message.content));
+    else select(message);
   }
-  return result;
+  return select(answer);
 }

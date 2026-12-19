@@ -6,7 +6,11 @@ import { useAuthStore } from '@/stores/authStore';
 import { ReprocessChatDrawer } from '../ReprocessChatDrawer';
 
 const api = vi.hoisted(() => ({
-  read: vi.fn(), chat: vi.fn(), invoke: vi.fn(), general: false,
+  search: vi.fn(), memory: vi.fn(), change: vi.fn(),
+  read: vi.fn(), chat: vi.fn().mockReturnValue(() => {}), invoke: vi.fn().mockReturnValue(() => {}), general: false,
+}));
+vi.mock('@/services/real/knowledgeAsk', () => ({
+  searchKnowledge: api.search, readAskMemory: api.memory, changeAskMemory: api.change,
 }));
 vi.mock('@/services', () => ({
   getDocumentContent: api.read,
@@ -52,6 +56,7 @@ async function mount({ content = '下周五提交方案', permitted = true, gene
 }
 afterEach(async () => {
   await act(async () => root.unmount());
+  useAuthStore.setState({ user: null });
   sessionStorage.clear();
   vi.clearAllMocks();
 });
@@ -173,4 +178,167 @@ it('在停靠和手机抽屉间重开同一份草稿，文档隔离，清空或�
   await act(async () => button('发送').click());
   expect(api.chat).toHaveBeenCalledOnce();
   expect((await open('b', true)).value).toBe('');
+});
+
+const librarySources = [
+  { entryId: 'one', title: '当日值班', storeName: '现场安排', storeId: 'event', excerpt: '青竹市集 37 个名额' },
+  { entryId: 'two', title: '用餐安排', storeName: '后勤', storeId: 'supply', excerpt: '12 点发餐' },
+];
+const matches = (items = librarySources) => ({ success: true, data: { items, total: items.length, hasMore: false, storeCount: 2 } });
+async function sendQuestion(text: string) {
+  const el = document.querySelector<HTMLTextAreaElement>('#reprocess-chat-input')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(el, text);
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await act(async () => button('发送').click());
+  return el;
+}
+async function chooseScope(scope: string) {
+  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label^="提问范围"]')!.click());
+  await act(async () => [...document.querySelectorAll<HTMLButtonElement>('.kb-scope-options > button')]
+    .find(b => b.textContent === scope)!.click());
+}
+async function finishAnswer(text: string) {
+  const stream = api.chat.mock.calls.at(-1)![0];
+  await act(async () => { stream.onText(text); stream.onDone(); });
+}
+
+describe('知识库提问范围', () => {
+  it('跨库带出来源、延续历史、回到单篇不混用旧资料，技能依然可用', async () => {
+    await mount();
+    await chooseScope('全部知识库');
+    await act(async () => button('引用技能').click());
+    await act(async () => button('方案审查').click());
+    api.search.mockResolvedValue(matches());
+    await sendQuestion('青竹市集有多少名额，几点发餐？');
+    const query = api.search.mock.calls[0][0];
+    expect(query).toMatchObject({ scope: 'all', forAnswer: true, query: '青竹市集有多少名额，几点发餐？' });
+    expect(query.storeId).toBeUndefined();
+    const first = api.chat.mock.calls[0][0];
+    expect(first.message).toMatch(/指出潜在风险[\s\S]*37 个名额[\s\S]*12 点发餐/);
+    expect(first.message).not.toContain('下周五提交方案');
+    await finishAnswer('现场 37 人 [1]，12 点发餐 [2]。');
+    const links = [...document.querySelectorAll<HTMLAnchorElement>('.kb-answer-sources a')];
+    expect(links).toHaveLength(2);
+    expect(links[1].getAttribute('href')).toContain('/document-store?store=supply&entry=two');
+    expect(JSON.stringify(sessionStorage)).not.toContain('青竹市集 37 个名额');
+    await sendQuestion('这两篇还有什么要注意？');
+    expect(api.search.mock.calls[1][0].previousEntryIds).toEqual(['one','two']);
+    expect(api.chat.mock.calls[1][0].history).toHaveLength(2);
+    await finishAnswer('查看当日值班 [1]。');
+    await chooseScope('当前文档');
+    await sendQuestion('什么时候提交方案？');
+    expect(api.search).toHaveBeenCalledTimes(2);
+    expect(api.chat.mock.calls[2][0].history).toBeUndefined();
+    expect(api.chat.mock.calls[2][0].message).toContain('下周五提交方案');
+  });
+
+  it('本库没搜到时不发送模型请求，保留草稿；停止检索后迟到结果不触发回答', async () => {
+    await mount();
+    await chooseScope('当前知识库');
+    api.search.mockResolvedValueOnce(matches([]));
+    const el = await sendQuestion('不存在的代号');
+    expect(api.search.mock.calls[0][0]).toMatchObject({ scope: 'store', storeId: 'store' });
+    expect(api.chat).not.toHaveBeenCalled();
+    expect(el.value).toBe('不存在的代号');
+    expect(document.body.textContent).toContain('没有找到相关资料');
+    let complete!: (value: ReturnType<typeof matches>) => void;
+    api.search.mockReturnValueOnce(new Promise(resolve => { complete = resolve; }));
+    await sendQuestion('青竹市集');
+    expect(document.body.textContent).toContain('正在检索当前知识库');
+    const signal = api.search.mock.calls[1][1];
+    await act(async () => root.render(null));
+    expect(signal.aborted).toBe(true);
+    await act(async () => complete(matches()));
+    expect(api.chat).not.toHaveBeenCalled();
+  });
+
+  it('首页直接问全部，保留搜索词、正常发送和查看来源，无选中文档时无写入按钮', async () => {
+    api.general = false;
+    useAuthStore.setState({ isRoot: false, permissions: ['ai-toolbox.use'] });
+    root = createRoot(document.createElement('div'));
+    await act(async () => root.render(<ReprocessChatDrawer storeId="" initialMode="knowledge"
+      entryTitle="全部知识库" initialInput="青竹市集" onClose={() => {}} />));
+    const input = document.querySelector<HTMLTextAreaElement>('#reprocess-chat-input')!;
+    expect(input.value).toBe('青竹市集');
+    expect(api.read).not.toHaveBeenCalled();
+    expect(api.chat).not.toHaveBeenCalled();
+    api.search.mockResolvedValue(matches());
+    await act(async () => button('发送').click());
+    expect(api.search.mock.calls[0][0].scope).toBe('all');
+    await finishAnswer('有 37 个名额 [1]。');
+    expect(document.querySelector('.kb-answer-sources')).toBeTruthy();
+    expect(button('替换全文')).toBeUndefined();
+    expect(button('追加到文末')).toBeUndefined();
+  });
+
+  it('通用智能体按当前范围收证据，撤权后不再传含旧来源的历史', async () => {
+    await mount({ general: true });
+    await chooseScope('全部知识库');
+    api.search.mockResolvedValueOnce(matches()).mockResolvedValueOnce(matches(librarySources.slice(0, 1)));
+    await sendQuestion('活动时间安排');
+    const call = api.invoke.mock.calls[0][0];
+    expect(call.documentContent).toContain('12 点发餐');
+    await act(async () => { call.onText('12 点 [2]'); call.onDone(); });
+    await sendQuestion('那当天呢？');
+    expect(api.invoke.mock.calls[1][0].documentContent).not.toContain('12 点发餐');
+    expect(api.invoke.mock.calls[1][0].history).toBeUndefined();
+  });
+
+  it('连续两次问同一方面才记住短标签，重复发送同一问不会误学，也不重传搜索内容', async () => {
+    const blank = { enabled: true, revision: 0, items: [] };
+    api.memory.mockResolvedValue({ success: true, data: blank });
+    api.change.mockResolvedValue({ success: true, data: { ...blank, revision: 1, items: [
+      { id: 't1', kind: 'topic', text: '常问 · 日期和时间安排' },
+    ] } });
+    useAuthStore.setState({ user: { userId: 'me', username: 'reader', displayName: '读者', role: 'ADMIN' } });
+    await mount();
+    await sendQuestion('几点集合？');
+    await finishAnswer('上午。');
+    await sendQuestion('几点集合?');
+    await finishAnswer('上午九点。');
+    expect(api.change).not.toHaveBeenCalled();
+    await sendQuestion('几点收摊？');
+    await finishAnswer('下午。');
+    expect(api.change).toHaveBeenCalledWith(0, { action: 'learn', focus: 'time' });
+    expect(document.body.textContent).toContain('常问 · 日期和时间安排');
+  });
+
+  it('撤权导致原编号变化时，问第一篇不会误用第二篇', async () => {
+    await mount();
+    await chooseScope('全部知识库');
+    api.search.mockResolvedValueOnce(matches()).mockResolvedValueOnce(matches(librarySources.slice(1)));
+    await sendQuestion('活动有哪些安排？');
+    await finishAnswer('可以看 [1] 和 [2]。');
+    const input = await sendQuestion('第一篇的原文呢？');
+    expect(input.value).toBe('第一篇的原文呢？');
+    expect(document.body.textContent).toContain('参考资料已变化');
+    expect(api.chat).toHaveBeenCalledOnce();
+  });
+
+  it('提问记忆只从成功回答的用户原话学习，下轮生效，另一窗口关闭后立即停止使用', async () => {
+    const initial = { success: true, data: { enabled: true, revision: 0, items: [] } };
+    const saved = { success: true, data: { enabled: true, revision: 1, items: [
+      { id: 'format', kind: 'format', text: '比较多项内容时用表格' },
+    ] } };
+    api.memory.mockResolvedValue(initial);
+    api.change.mockResolvedValue(saved);
+    useAuthStore.setState({ user: { userId: 'me', username: 'reader', displayName: '读者', role: 'ADMIN' } });
+    await mount();
+    const question = '以后用表格，哪天提交？';
+    await sendQuestion(question);
+    expect(api.change).not.toHaveBeenCalled();
+    await finishAnswer('下周五。');
+    expect(api.change).toHaveBeenCalledWith(0, { action: 'learn', question });
+    expect(document.body.textContent).toContain('已记住');
+    api.memory.mockResolvedValue(saved);
+    await sendQuestion('提交安排？');
+    expect(api.chat.mock.calls[1][0].message).toContain('比较多项内容时用表格');
+    await finishAnswer('周五。');
+    api.memory.mockResolvedValue({ success: true, data: { ...saved.data, revision: 2, enabled: false } });
+    await sendQuestion('周几？');
+    expect(api.chat.mock.calls[2][0].message).not.toContain('比较多项内容时用表格');
+    expect(api.change).toHaveBeenCalledTimes(1);
+  });
 });

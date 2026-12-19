@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { previewGutter } from './AskViewport';
 import { act, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
@@ -106,6 +107,35 @@ it.each(['55', '55个名额'])('原句内核对模型返回的 %s，确认后只
     expect(el.querySelector('.micro-summary')?.textContent).toContain('已撤回 · 第二批 55 → 37 个名额');
     enter(); expect(ask).toHaveBeenCalledWith('还有多少？');
   } finally { dispose(); }
+});
+
+it('替换提示自动收起后仍可直接撤回，冲突保留重试入口和原提问草稿', async () => {
+  const { root, el, input, type, button, dispose } = editor();
+  const item = { offset: 0, text: '37' };
+  const undo = vi.fn().mockRejectedValueOnce(new Error('保存超时')).mockResolvedValueOnce('v3');
+  const apply = vi.fn().mockResolvedValue({ version: 'v2', undo });
+  vi.useFakeTimers();
+  try {
+    await act(async () => root.render(<ContextAsk title="示例" draft="怎么去？" onDraft={vi.fn()}
+      edit={{ sourceKey: 'one', startOpen: true, canGenerate: false,
+        load: async () => ({ fragments: [item], initial: item, apply }) }}
+      messages={[]} placeholder="提问" isBusy={false} onPick={vi.fn()}
+      openingQuestions={[]} refusal={null} onLogin={vi.fn()} onRetry={vi.fn()} onCancel={vi.fn()}
+      phaseMessage="" elapsedSeconds={0} />));
+    type('55');
+    await act(async () => button('替换原文').click());
+    const trigger = button('一键撤回');
+    expect(trigger.closest('.context-ask-tools')).toBeTruthy();
+    act(() => vi.advanceTimersByTime(9000));
+    expect(el.querySelector('.micro-result')).toBeNull();
+    expect(button('一键撤回')).toBe(trigger);
+    await act(async () => trigger.click());
+    expect(el.querySelector('[role=alert]')).toBeTruthy();
+    await act(async () => button('一键撤回').click());
+    expect(undo.mock.calls).toEqual([['v2'], ['v2']]);
+    expect(button('一键撤回')).toBeUndefined();
+    expect(input().value).toBe('怎么去？');
+  } finally { vi.useRealTimers(); dispose(); }
 });
 
 it('显式开启前只会提问，退出后不把迟到的改写写到正文或下一次编辑', async () => {
@@ -360,4 +390,14 @@ it('网页和文档的短数字选区直接选中原值，输入和回车都不�
     expect(apply).not.toHaveBeenCalled();
     expect(streamDirectChat).not.toHaveBeenCalled();
   } finally { dispose(); }
+});
+
+it('手机预览按实际位置避开左右悬浮徽章，键盘已避开或未注入时不占位', () => {
+  const viewport = new DOMRect(0, 110, 375, 702);
+  const left = new DOMRect(16, 713, 34, 34);
+  expect(previewGutter(viewport, left)).toEqual({ left: 58 });
+  expect(previewGutter(viewport, new DOMRect(325, 713, 34, 34))).toEqual({ right: 58 });
+  expect(previewGutter(viewport, new DOMRect(150, 713, 34, 34))).toEqual({ bottom: 107 });
+  expect(previewGutter(new DOMRect(0, 110, 375, 383), left)).toEqual({});
+  expect(previewGutter(viewport)).toEqual({});
 });

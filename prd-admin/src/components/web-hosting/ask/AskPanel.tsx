@@ -1,6 +1,7 @@
 import type { EditOptions } from '../../context-ask/MicroReplace';
 import { useRef, useCallback, useEffect, useState } from 'react';
-import { Sparkles, X } from 'lucide-react';
+import { X } from 'lucide-react';
+import { AskHeading } from '../../context-ask/AskHeading';
 import { ASK_REFUSAL_REGISTRY, resolveAskRefusal } from './askRefusal';
 import { ReaderLibrary, ReaderCheckTool } from '../../context-ask/ReaderChecks';
 import { ContextAsk } from '../../context-ask/ContextAsk';
@@ -133,27 +134,7 @@ export default function AskPanel({
     >
       {!embedded && !isMobile && <AskResizeHandle width={clampAskWidth(chatWidth, viewportWidth)} viewportWidth={viewportWidth} onWidth={setChatWidth} />}
       {/* 顶栏：模型名必须可见（ai-model-visibility 规则第 1 条） */}
-      <div
-        style={{
-          display: 'var(--ask-heading-display, flex)', alignItems: 'center', gap: 8,
-          padding: '12px 14px',
-          flexShrink: 0,
-        }}
-      >
-        <Sparkles size={16} style={{ color: 'var(--accent-primary)', flexShrink: 0 }} />
-        <div style={{ minWidth: 0, flex: 1 }}>
-          <div style={{ fontSize: 14, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-            向我提问
-          </div>
-          <div
-            style={{
-              fontSize: 12, color: 'var(--text-secondary)',
-              overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-            }}
-          >
-            {model ? `${model.model}${model.platform ? ` · ${model.platform}` : ''}` : title}
-          </div>
-        </div>
+      <AskHeading subtitle={model ? [model.model, model.platform].filter(Boolean).join(' · ') : title}>
         {/* 还剩几次。放顶栏而不是消息区顶部：消息区会随对话滚走，而「还能问几次」
             恰恰是问到第三条时最需要看见的。读不到就整块不渲染——宁可不说，
             也不给一个编的数（no-rootless-tree）。 */}
@@ -186,7 +167,7 @@ export default function AskPanel({
             <X size={16} />
           </button>
         )}
-      </div>
+      </AskHeading>
 
       {/* 消息区由 AskThread 承担（浮层坞与嵌入面板共用同一份渲染）。
           minHeight:0 在它内部——flex 子元素默认 min-height 是 auto，内容一多就不肯收缩，
