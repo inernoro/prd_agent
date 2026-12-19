@@ -1,4 +1,4 @@
-import { currentDesignRun, designImplementationTargetVersion, type DesignEntry, type DesignRun, type DesignVersion } from '../../../../src/shared/design-workspace';
+import { currentDesignRun, designImplementationTargetVersion, type DesignEntry, type DesignCoedit, type DesignRun, type DesignVersion } from '../../../../src/shared/design-workspace';
 import { changedDeploymentSteps } from '../../../../src/shared/design-continuation';
 import { designProgramStatus } from '../../../../src/shared/design-visual';
 import { pendingMilestone, recordStage, type RecordFact, type RecordTopic, type RecordTrace } from '../../../../src/shared/design-record';
@@ -14,6 +14,11 @@ export type Group = { key: string; title: string; lines: Line[]; decision?: Line
 const roles: Record<string, string> = { 'impl-agent': '实现', 'design-agent': '设计', person: '成员', agent: '智能体' };
 const actorRole = (kind?: string) => kind && roles[kind] || '未标注';
 const title = (body: string) => body.trim().split('\n')[0].replace(/^#+\s*/, '').slice(0, 110);
+
+export type CoeditNote = {
+  message: DesignCoedit; version: number; thread: string; raisedIn: number; at: string; author: string; reason: string;
+  sources: Array<Line | null | undefined>; pictures: Array<{ id: string; title: string }>;
+};
 
 export function recordGroups(entry: DesignEntry) {
   const groups = new Map<string, Group>();
@@ -31,6 +36,16 @@ export function recordGroups(entry: DesignEntry) {
   for (const group of groups.values()) for (const line of group.lines) {
     const key = line.topic.slice(2) + '/' + line.at;
     originals.set(key, originals.has(key) ? null : line);
+  }
+  // 原话按线程和发言时间回查，避免把同名作者或同段文字当成同一次发言。
+  const coedits: CoeditNote[] = [];
+  for (const thread of entry.feedback ?? []) for (const reply of thread.replies) {
+    const message = reply.message;
+    if (message?.kind !== 'coedit') continue;
+    coedits.push({ message, version: reply.revision ?? thread.version, thread: thread.id, raisedIn: thread.version,
+      at: reply.at, author: reply.author.label, reason: reply.body,
+      sources: message.sources.map(row => originals.get(row.thread + '/' + row.at)),
+      pictures: (thread.attachments ?? []).filter(shot => message.attachmentIds.includes(shot.id)) });
   }
   for (const event of entry.recordTopics ?? []) {
     const key = event.start.topic;
@@ -54,7 +69,40 @@ export function recordGroups(entry: DesignEntry) {
   const rows = [...groups.values()].filter(group => group.lines.length);
   rows.forEach(group => group.lines.reverse());
   rows.sort((a, b) => Number(!!b.event) - Number(!!a.event) || b.lines[0].at.localeCompare(a.lines[0].at));
-  return { rows, all: rows.flatMap(row => row.lines).sort((a, b) => b.at.localeCompare(a.at)) };
+  return { rows, coedits, all: rows.flatMap(row => row.lines).sort((a, b) => b.at.localeCompare(a.at)) };
+}
+
+export function coeditsByRegion(notes: CoeditNote[], version: number) {
+  const groups = new Map<string, CoeditNote[]>();
+  for (const note of notes.filter(row => row.version === version).sort((a, b) => b.at.localeCompare(a.at))) {
+    const key = note.message.screenId + '/' + note.message.region;
+    const group = groups.get(key);
+    if (group) group.push(note);
+    else groups.set(key, [note]);
+  }
+  return groups;
+}
+
+// 讨论可能在续版后才补写。只按完整编号找线索，不能用发言时间、作者或关键词推断复验。
+export function mentionedRuns(text: string) {
+  return text.split(/[^A-Za-z0-9_-]+/).filter(token => token.startsWith('RUN-'));
+}
+
+export function roundQuotes(lines: Line[], run: Pick<DesignRun, 'id' | 'version' | 'commit'>) {
+  const reviews: Line[] = [], discussion: Line[] = [];
+  for (const line of lines) {
+    const fact = line.fact;
+    if (!fact) {
+      if (line.original && line.text.includes(run.id) && mentionedRuns(line.text).includes(run.id)) discussion.push(line);
+      continue;
+    }
+    if (fact.round !== run.id || fact.version !== run.version || !run.commit || fact.commit !== run.commit) continue;
+    if (fact.kind === '复验' && typeof fact.matched === 'boolean' && fact.refs.length === 1 && fact.refs[0] === run.id) {
+      reviews.push(line);
+    }
+    if (fact.kind === '回复') discussion.push(line);
+  }
+  return { reviews, discussion };
 }
 
 export function roundFacts(version: DesignVersion, run?: DesignRun) {

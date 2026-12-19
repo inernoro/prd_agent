@@ -1,5 +1,5 @@
 import { designContinuation, assignedFeedback } from '../shared/design-continuation.js';
-import { appendRecord, attachRecordTraces, deploymentItems, milestones, prepareRecord, proofRows, readTopics, type RecordIndex } from './design-record.js';
+import { appendRecord, attachRecordTraces, deploymentItems, milestones, prepareCoedit, prepareRecord, proofRows, readTopics, type RecordIndex } from './design-record.js';
 import { pendingMilestone, recordStage, type RecordFact } from '../shared/design-record.js';
 import { designHandoffCaseLimit, designHandoffFailureMessages, designHandoffPolicy, designHandoffRetryDelays, designHandoffQuestionExpectation, type DesignHandoffCase, type DesignHandoffCaseResult, type DesignHandoffReceipt, type DesignHandoffState } from '../shared/design-handoff.js';
 import type { DesignHandoffExecutor } from './design-handoff-browser.js';
@@ -1718,13 +1718,16 @@ export class DesignWorkspaceService {
     return { projectId, items };
   }
 
-  private feedbackMessage(entry: DesignEntry, actor: DesignActor, value: unknown, version: DesignVersion, body: string): DesignFeedbackMessage {
+  private feedbackMessage(entry: DesignEntry, actor: DesignActor, value: unknown, version: DesignVersion, body: string, thread?: DesignFeedback): DesignFeedbackMessage {
     const message = designRecord(value, '回复类型');
     const lead = planningText(message.lead, '一句话', 80);
     const problem = checkFeedbackLanguage(lead, body).problems[0];
     if (problem) invalidDesign(problem);
     const common = ['kind', 'lead'];
     switch (message.kind) {
+      case 'coedit':
+        if (!thread) return invalidDesign('请在原反馈里补充同页改动');
+        return prepareCoedit(entry, version, thread, message, lead);
       case 'answer': {
         designRecord(message, '答复', [...common, 'items']);
         const items = Array.isArray(message.items) ? [...new Set(message.items)] : [];
@@ -2101,13 +2104,13 @@ export class DesignWorkspaceService {
           }
           if (thread.stage && input.message === undefined) invalidDesign('请为此交接反馈填写回复类型和一句话');
           const message = input.message === undefined ? undefined : this.feedbackMessage(entry, actor, input.message,
-            revision ?? versionOf(entry, thread.version), body);
+            revision ?? versionOf(entry, thread.version), body, thread);
           if (message?.kind === 'confirm' && thread.stage && actor.id !== (thread.confirmer?.id ?? thread.author.id)) {
             forbidden('请由反馈提出方或指定确认人确认约定');
           }
           feedback.replies = [...thread.replies, { body, revision: revision?.version, author: authorIdentity(actor), at: now,
             ...(message ? { message } : {}) }];
-          if (!thread.stage && actor.id !== thread.author.id) feedback.status = 'responded';
+          if (message?.kind !== 'coedit' && !thread.stage && actor.id !== thread.author.id) feedback.status = 'responded';
         }
       } else {
         designRecord(input, '确认设计反馈', [...common, 'feedbackId', 'body', 'decision']);

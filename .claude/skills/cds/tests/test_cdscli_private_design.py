@@ -52,11 +52,12 @@ class PrivatePublishCliTest(unittest.TestCase):
                 pass
 
             def respond(self, status, data, headers=None):
-                response = json.dumps(data).encode()
+                response = b'' if data is None else json.dumps(data).encode()
                 self.send_response(status)
                 for name, value in (headers or {}).items():
                     self.send_header(name, value)
-                self.send_header('Content-Type', 'application/json')
+                if data is not None:
+                    self.send_header('Content-Type', 'application/json')
                 self.send_header('Content-Length', str(len(response)))
                 self.end_headers()
                 self.wfile.write(response)
@@ -336,6 +337,27 @@ class PrivatePublishCliTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual([x['id'] for x in json.loads(raw)['data']['items']], ['old', 'reply', 'attached'])
         self.assertEqual(self.reads, [{'designId': [DESIGN], 'view': ['content']}])
+
+    def test_read_distinguishes_an_empty_gateway_response_from_a_design_refusal(self):
+        for headers, data, count in [({}, None, 4), ({'X-CDS-Request-Id': 'abcdef12'}, None, 1),
+                                     ({'Retry-After': '25'}, None, 1), ({}, {'error': 'bad_project'}, 1),
+                                     ({}, '', 1)]:
+            with self.subTest(headers=headers, data=data):
+                self.reads.clear()
+                self.on_read = lambda _: (400, data, headers)
+                code, output, _ = self.invoke('control', DESIGN)
+                self.assertNotEqual(code, 0)
+                self.assertEqual(len(self.reads), count)
+                if count == 4:
+                    self.assertEqual(json.loads(output)['readFailure'], 'empty_response')
+        for action in [('control', DESIGN), ('delivery', DESIGN, '--version', '9')]:
+            self.reads.clear()
+            self.on_read = lambda _: (400, None) if len(self.reads) < 3 else (200, {
+                'projectId': PROJECT, 'items': [], 'designs': [{'id': DESIGN, 'projectId': PROJECT,
+                'versions': [{'version': 9, 'delivery': {'files': []}}]}]})
+            code, output, _ = self.invoke(*action)
+            self.assertEqual(code, 0, output)
+            self.assertEqual(len(self.reads), 3)
 
     def test_handoff_only_retries_transient_reads_once(self):
         for status, expected in [(503, 2), (401, 1), (403, 1), (409, 1), (429, 1)]:
