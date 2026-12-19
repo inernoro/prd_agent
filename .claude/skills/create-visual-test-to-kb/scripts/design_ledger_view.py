@@ -286,6 +286,22 @@ html.video-expanded,html.video-expanded body{overflow:hidden}
 .vw-video-shell.is-natural .vw-vmedia{width:var(--recording-width);height:var(--recording-height);margin:auto}
 .vw-video-shell.is-natural .vw-stage-deck{display:grid;grid-template-columns:100%;grid-template-rows:100%}
 .vw-vtools button[data-vw-expand],.vw-vtools button[data-vw-natural]{font-weight:600;color:var(--dw-ink)}
+@media(max-width:640px) and (orientation:portrait){
+  /* 窄屏先读到本段动作，不用为了看字幕滑过整段视频。放大模式保留底部字幕。 */
+  .viewer[data-stage-mode="video"] .vw-video-shell[data-walkthrough]:not(.is-expanded):not(.is-pinned){
+    display:flex;flex-direction:column
+  }
+  .viewer[data-stage-mode="video"] .vw-video-shell[data-walkthrough]:not(.is-expanded):not(.is-pinned) .vw-pinned-sub{
+    order:-1;border-bottom:1px solid var(--dw-line)
+  }
+  .viewer[data-stage-mode="video"] .vw-video-shell[data-walkthrough]:not(.is-expanded):not(.is-pinned) .vw-stage-deck{
+    /* 小屏也为顶部导航、播放工具和字幕同时留位。 */
+    height:clamp(220px,calc(100dvh - 280px),clamp(285px,44dvh,460px));aspect-ratio:auto
+  }
+  .viewer[data-stage-mode="video"] .vw-video-shell[data-walkthrough]:not(.is-pinned) .vw-pinned-sub[data-burned-in]:not([hidden]){
+    height:calc(6.2em + 16px);padding:7px 10px
+  }
+}
 /* 视频原生控件暂停时占据底部。扩展显示区域给它留位，取景和字幕不被进度条盖住。 */
 @supports(object-view-box:inset(0 0 -16%)){
   .viewer[data-stage-mode="video"] [data-walkthrough]:not(.is-pinned):not(.is-natural) video:not(:fullscreen){
@@ -297,9 +313,6 @@ html.video-expanded,html.video-expanded body{overflow:hidden}
     }
   }
   @media(max-width:640px) and (orientation:portrait){
-    .viewer[data-stage-mode="video"] .vw-video-shell[data-walkthrough]:not(.is-expanded):not(.is-pinned) .vw-stage-deck{
-      height:clamp(285px,44dvh,460px);aspect-ratio:auto
-    }
     .viewer[data-stage-mode="video"] [data-walkthrough]:not(.is-pinned):not(.is-natural) video[data-footage]:not(:fullscreen){
       object-view-box:inset(16.666667% var(--vw-edge) -22%);object-position:50% 0
     }
@@ -312,9 +325,6 @@ html.video-expanded,html.video-expanded body{overflow:hidden}
       }
     }
     .vw-video-shell[data-walkthrough]:not(.is-expanded) .vw-vhead{padding:4px 10px;row-gap:3px}
-    .viewer[data-stage-mode="video"] .vw-video-shell[data-walkthrough]:not(.is-pinned) .vw-pinned-sub[data-burned-in]:not([hidden]){
-      height:calc(6.2em + 16px);padding:7px 10px
-    }
     [data-walkthrough]:not(.is-pinned):not(.is-natural) .vw-pinned-sub[data-frame-label]::after{
       content:attr(data-frame-label);display:block;margin-top:4px;color:var(--dw-muted);font-size:12px
     }

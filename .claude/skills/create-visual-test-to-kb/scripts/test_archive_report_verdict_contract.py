@@ -1071,6 +1071,19 @@ class VideoAttachmentTests(unittest.TestCase):
         card = dict(burnedIn=True, text="开场", startSec=0, endSec=10)
         self.assertNotIn("gutterPct", archive_report._normalize_video_subtitles([card], [], [])[0])
 
+    def test_phone_play_reveals_subtitles_without_following_each_seek(self):
+        report = archive_report.build_interactive_html(
+            "手机录屏", "pass", "## 步骤", [], video_src="data:video/mp4;base64,AAAA")
+        self.assertIn("accVideo.addEventListener('play', revealPhoneCaption)", report)
+        # 放大、横屏和普通附件不应改动滚动位置。已经可见时也无需重新对齐。
+        handler = report.split("function revealPhoneCaption()", 1)[1].split("accVideo.addEventListener", 1)[0]
+        for guard in ("!framed", "is-expanded", "orientation:portrait", "above >= 0 && below <= 0", "userActivation.isActive"):
+            self.assertIn(guard, handler)
+        # 首屏字幕不依赖视频裁切支持，自动播放时结论与字幕都能读到。
+        self.assertIn("order:-1;border-bottom:1px solid var(--dw-line)", report.split("@supports(object-view-box:", 1)[0])
+        self.assertNotIn("addEventListener('seeked', revealPhoneCaption)", report)
+        self.assertNotIn("addEventListener('timeupdate', revealPhoneCaption)", report)
+
     def test_optional_video_uses_the_standard_report_template(self):
         args = ("工具验证", "pass", "## 步骤\n\n保留证据。", [])
         self.assertNotIn("data-acceptance-video", archive_report.build_interactive_html(*args))

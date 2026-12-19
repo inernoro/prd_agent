@@ -4306,6 +4306,25 @@ def build_interactive_html(
       var expandBtn=videoShell.querySelector('[data-vw-expand]');
       var naturalBtn=videoShell.querySelector('[data-vw-natural]');
       var videoDeck=videoShell.querySelector('.vw-stage-deck');
+      // 自动播放、拖动进度或翻阅报告时不抢走读者的位置。手动开播才补足屏外的画面。
+      function revealPhoneCaption(){{
+        if (!framed || !pinSub || stageMode !== 'video' || videoShell.classList.contains('is-expanded')
+            || !navigator.userActivation || !navigator.userActivation.isActive
+            || !window.matchMedia('(max-width:640px) and (orientation:portrait)').matches) return;
+        var caption = pinSub.getBoundingClientRect();
+        var deck = videoDeck.getBoundingClientRect();
+        if (!caption.height || deck.top >= window.innerHeight || deck.bottom <= 0) return;
+        var nav = document.getElementById('report-navigation');
+        var top = Math.max(0,nav ? nav.getBoundingClientRect().bottom : 0);
+        var above = Math.floor(caption.top - top - 6);
+        var below = Math.ceil(deck.bottom - window.innerHeight + 6);
+        if (above >= 0 && below <= 0) return;
+        window.scrollBy({{
+          top: Math.min(above,below > 0 ? below : 0),
+          behavior: window.matchMedia('(prefers-reduced-motion:reduce)').matches ? 'instant' : 'smooth'
+        }});
+      }}
+      accVideo.addEventListener('play', revealPhoneCaption);
       function setNatural(natural){{
         videoShell.classList.toggle('is-natural',natural);
         naturalBtn.setAttribute('aria-pressed',String(natural));
