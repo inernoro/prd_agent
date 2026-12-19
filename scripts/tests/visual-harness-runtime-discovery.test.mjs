@@ -28,3 +28,25 @@ test('缺失全局安装时发现项目原锁定运行时，不安装软件或�
   assert.equal(runtime, expected); assert.equal(launches, 0);
   assert.deepEqual(seen, ['playwright', '/synthetic/repo/e2e/node_modules/@playwright/test']);
 });
+
+test('登录页返回 502 时保留网络原因，不等待表单或提交凭据', async () => {
+  const { login } = await import(harness.href);
+  const cfg = { auth: { browser: { userEnv: 'PATH', passEnv: 'PATH', loginPath: '/login' } } };
+  for (const code of ['ECONNRESET', 'untrusted-detail']) {
+    const calls = [];
+    const page = {
+      async goto(url) {
+        calls.push(url);
+        return { status: () => 502, headers: () => ({ 'x-cds-preview-wait-code': code }) };
+      },
+      async waitForSelector() { assert.fail('不应等待输入框'); },
+    };
+    await assert.rejects(login(page, 'https://example.test/', cfg), err => {
+      assert.match(err.message, /登录页.*HTTP 502/);
+      if (code === 'ECONNRESET') assert.match(err.message, /ECONNRESET/);
+      assert.doesNotMatch(err.message, /untrusted-detail/);
+      return true;
+    });
+    assert.deepEqual(calls, ['https://example.test/login']);
+  }
+});

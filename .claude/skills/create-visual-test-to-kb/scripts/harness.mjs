@@ -316,7 +316,14 @@ export async function login(page, baseUrl, cfg) {
   // 归一化 baseUrl：cdscli --human preview-url 带结尾 '/'，baseUrl + '/login' 会变成 '//login'
   // 命中 SPA 兜底，登录框永不出现（实测坑：登录 20s 超时 + API 拿到 HTML）。统一去掉结尾斜杠。
   baseUrl = String(baseUrl).replace(/\/+$/, '');
-  await page.goto(baseUrl + b.loginPath, { waitUntil: 'domcontentloaded', timeout: 45000 });
+  const navigation = await page.goto(baseUrl + b.loginPath, { waitUntil: 'domcontentloaded', timeout: 45000 });
+  // goto 收到网关错误页也会正常返回，继续等表单会把真实的 HTTP 故障误报为登录超时。
+  if (navigation && navigation.status() >= 400) {
+    const code = navigation.headers()['x-cds-preview-wait-code'];
+    const reason = ['ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'EHOSTUNREACH', 'ENOTFOUND'].includes(code)
+      ? ' · ' + code : '';
+    throw new Error(`登录页加载失败（HTTP ${navigation.status()}${reason}），尚未提交登录信息。`);
+  }
   await page.waitForSelector(b.userSelector, { timeout: 20000 });
   await page.waitForTimeout(1000);
   await page.fill(b.userSelector, user);
