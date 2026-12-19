@@ -719,11 +719,35 @@ export async function waitForReady(page, { timeout = 12000, minTextLen = 100, cu
   await page.waitForTimeout(400);
 }
 
+// 网页托管的外层只有工具栏，读者看到的正文在 iframe 里。只检查调用者明确指定的
+// 那一处，要求原句唯一且在截图范围内能命中。找不到时不回退到外层或其它子页面。
+async function visibleFrameText(page, selector, expected) {
+  if (typeof selector !== 'string' || !selector.trim() || typeof expected !== 'string' || !expected.trim()) return '';
+  const frame = page.locator(selector);
+  if (await frame.count() !== 1) return '';
+  const target = page.frameLocator(selector).getByText(expected, { exact: true });
+  if (await target.count() !== 1) return '';
+  const point = await target.boundingBox({ timeout: 1000 });
+  if (!point) return '';
+  const shown = await frame.evaluate((el, box) => {
+    const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+    return el instanceof HTMLIFrameElement && hit === el
+      && el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
+  }, point, { timeout: 1000 });
+  if (!shown) return '';
+  return target.evaluate(el => {
+    const r = el.getBoundingClientRect();
+    const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return el.contains(hit) && el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })
+      ? document.body.innerText : '';
+  }, null, { timeout: 1000 });
+}
+
 /**
  * 截图后内容校验。命中失败词 / 太空 / 文件过小都记录 warning 到返回值。
  * expectText: 字符串或正则，断言截图时页面 body 文本中应包含此内容。
  */
-async function validateShot(page, path, expectText, allowBlockingOverlay = false) {
+async function validateShot(page, path, expectText, allowBlockingOverlay, frameSelector) {
   const warnings = [];
   const fs = require('fs');
   try {
@@ -731,13 +755,18 @@ async function validateShot(page, path, expectText, allowBlockingOverlay = false
     if (size < 8 * 1024) warnings.push(`文件过小 ${size}B（疑似白屏/黑屏）`);
   } catch { warnings.push('截图文件读取失败'); }
 
-  let bodyText = '';
-  try { bodyText = await page.locator('body').innerText(); } catch {}
+  let outerText = '';
+  try { outerText = await page.locator('body').innerText(); } catch {}
+  let bodyText = outerText;
+  if (frameSelector !== undefined) {
+    bodyText = await visibleFrameText(page, frameSelector, expectText).catch(() => '');
+    if (!bodyText) warnings.push('未能在指定的可见 iframe 中唯一命中预期原文');
+  }
   if (!bodyText || bodyText.trim().length < 60) warnings.push('页面文本过少（< 60 字，疑似未渲染）');
 
   const failureKeywords = ['Cannot GET', 'Application Error', 'Internal Server Error', 'NS_ERROR', 'ChunkLoadError', 'preview is not ready', '502 Bad Gateway', '503 Service Unavailable'];
   for (const k of failureKeywords) {
-    if (bodyText.includes(k)) warnings.push(`页面含失败关键字: ${k}`);
+    if (outerText.includes(k) || bodyText.includes(k)) warnings.push(`页面含失败关键字: ${k}`);
   }
 
   if (expectText) {
@@ -838,6 +867,7 @@ async function validateShot(page, path, expectText, allowBlockingOverlay = false
  * @param {object} opts
  *   - fullPage: 整页截图
  *   - expectText: 断言页面含此文本（强烈推荐：让 caption 不只是描述、更是断言）
+ *   - frameSelector: 指定唯一的正文 iframe，此时 expectText 必须是该帧内可见的完整原句
  *   - skipReady: 跳过就绪等待（仅极少数确知场景，如登录页输入框未就绪）
  *   - customLoaderSelectors: 项目特有的 loader 选择器
  *   - module: 全面视觉验收时的主业务模块名称，供模块预算门禁计数
@@ -864,6 +894,7 @@ export async function shot(page, outDir, name, caption, opts = {}) {
   const {
     fullPage = false,
     expectText,
+    frameSelector,
     skipReady = false,
     customLoaderSelectors = [],
     overview = false,
@@ -914,7 +945,7 @@ export async function shot(page, outDir, name, caption, opts = {}) {
   await captureCleanScreenshot();
 
   // 3) 校验
-  let warnings = await validateShot(page, path, expectText, allowBlockingOverlay);
+  let warnings = await validateShot(page, path, expectText, allowBlockingOverlay, frameSelector);
 
   // 4) 有 warning 时再等 2s 重试一次（覆盖"刚好慢一拍"的情况）
   if (warnings.length > 0) {
@@ -922,7 +953,7 @@ export async function shot(page, outDir, name, caption, opts = {}) {
     await page.waitForTimeout(2500);
     if (!skipReady) await waitForReady(page, { timeout: 8000, customLoaderSelectors });
     await captureCleanScreenshot();
-    warnings = await validateShot(page, path, expectText, allowBlockingOverlay);
+    warnings = await validateShot(page, path, expectText, allowBlockingOverlay, frameSelector);
   }
 
   // 5) v1.0：把"截这张图之前自动捕获到的 ≥blockSeverity 错误"折叠进本图 warnings。
@@ -1092,6 +1123,7 @@ export async function shot(page, outDir, name, caption, opts = {}) {
     ...(caseId ? { caseId } : {}),
     ...(assertionId ? { assertionId } : {}),
     ...(evidenceKind ? { evidenceKind } : {}),
+    ...(frameSelector !== undefined ? { frameTextChecked: warnings.length === 0 } : {}),
     ...(actualText !== undefined ? { actualText } : {}),
     ...(actualValue !== undefined && Number.isFinite(Number(actualValue)) ? { actualValue: Number(actualValue) } : {}),
   };

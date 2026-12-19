@@ -44,6 +44,7 @@ metadata:
    ```
    - 用 `const cfg = loadConfig('<SKILL_DIR>/acceptance.config.json')` 与 `const { browser, ctx, page } = await launch(cfg, { outDir })` 启动桌面端（自动开启 1:1 防闪烁录屏、极光指针轨迹与同源 5xx/console 异常捕获）。
    - 逐步调用 `await stepClick(page, outDir, 1, locator, '01-entry', '点击导航进入目标页')` 与 `await stepShot(page, outDir, 2, '02-result', '核验列表与状态展示正常', highlightLocator)`（若发现失败现场，传 `{ color: '#ff3b30', failureEvidence: true, failureSeverity: 'P1', failureReason: '具体报错和用户影响' }`）。
+   - 若正文在 iframe 内，传给 `shot` 的 `frameSelector` 指向当前唯一可见的正文 iframe，`expectText` 填完整原句。分别核对内外层错误和目标处遮挡，保留正文最小字数限制。不要把工具栏文字当作发布或撤回的证明。
    - 每场结束先用 `await finalizeVideo(page, ctx, outDir + '/desktop', 'walkthrough', { transcode: false })` 保存原片和时间轴。手机另用 `const {ctx: mCtx, page: mPage} = await createMobileContext(browser, cfg, { recordVideoDir: outDir + '/mobile' })`，从首页重走触控流程。L1 至少一张手机证据，L2 至少两张，分别覆盖入口或操作与结果。用 `await finalizeVideo(mPage, mCtx, outDir + '/mobile', 'walkthrough', { transcode: false })` 收尾。多个独立场次各用新目录。统一 `writeManifest(outDir, { target: '验收目标名称' })` 后再关闭浏览器。
    - `python3 "<SKILL_DIR>/scripts/prepare_walkthrough.py" --plan "<outDir>/plan.json" --output "<outDir>/demo.mp4"`。有成片时第三步追加 `--video "<outDir>/demo.mp4" --video-note "<范围、实测速率和未验项>"`，保留同名 `.meta.json`。未能录制或编码时如实说明缺口。
 2. **第二步：软件一键生成零断链 Markdown 报告（`scaffold_report_md.py`）**
