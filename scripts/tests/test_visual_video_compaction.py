@@ -55,6 +55,13 @@ class WalkthroughTests(unittest.TestCase):
         self.assertIn("手机 · 作者编辑 · 第 2 场", transcript)
         self.assertEqual(2, transcript.count("P1 严重 · 失败 · 无法发布"))
         self.assertEqual(2, ass.count("P1 严重警告"))
+        # 实际结果与警告必须由字体引擎在同一行排版，不能按估算宽度分别定位。
+        warnings = [line for line in ass.splitlines() if "P1 严重 · 失败 · 无法发布" in line]
+        self.assertEqual(2, len(warnings))
+        for line in warnings:
+            self.assertIn("没有答案", line)
+            self.assertEqual(1, line.count(r"\pos("))
+            self.assertIn(r"\h\h", line)
         for verdict in ("pass", "conditional"):
             with self.assertRaisesRegex(ValueError, "P1"):
                 archive_report.check_walkthrough_verdict(verdict, track)

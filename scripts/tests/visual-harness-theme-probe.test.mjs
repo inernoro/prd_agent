@@ -83,6 +83,10 @@ test('主题跟随标注所在的可见大面板，不取按钮、半透明遮�
   }
   const light = 'rgb(248, 247, 245)', dark = 'rgb(18, 21, 24)';
   assert.equal(measure(dark, light, dark), 'light');
+  // Chromium 将 color-mix(in srgb, ...) 面板序列化成 color(srgb ...)，底层应用壳一直为深色。
+  assert.equal(measure(dark, 'color(srgb 0.946 0.941 0.938)', dark), 'light');
+  assert.equal(measure(light, 'color(srgb 0.05 0.08 0.1)', light), 'dark');
+  assert.equal(measure(light, 'color(srgb 0 0 0 / 0.4)', dark), 'light');
   assert.equal(measure(light, dark, light), 'dark');
   assert.equal(measure(light, 'rgba(9, 9, 9, 0.2)', dark), 'light');
 });

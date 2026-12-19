@@ -149,8 +149,9 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"
         draw(c, 38, 31, 33, context, muted)
         draw(c, 1400, 31, 32, clock, muted, 6)
         draw(c, 38, 84, 48, c["action"], bold=1)
-        draw(c, 38, 141, 44, c["badge"], color, bold=1)
-        draw(c, 54 + round(text_width(c["badge"]) * 32), 141, 44, c["actual"])
+        # 同一条 ASS 事件内切换字重和颜色，让渲染器按实际字体排版警告与结果。
+        result = c["badge"] + r"{\b0\c&HFFFFFF&}\h\h" + c["actual"]
+        draw(c, 38, 141, 44, result, color, bold=1)
     return "\n".join(events) + "\n", [cards[0], *cues, cards[1]]
 
 

@@ -997,9 +997,13 @@ export async function shot(page, outDir, name, caption, opts = {}) {
     // 都不透明不了就退回媒体查询。
     const opaqueTheme = (el) => {
       if (!el) return null;
-      const m = (getComputedStyle(el).backgroundColor || '').match(/rgba?\(([^)]+)\)/);
-      if (!m) return null;
-      const parts = m[1].split(',').map((v) => parseFloat(v));
+      const value = getComputedStyle(el).backgroundColor || '';
+      const rgb = value.match(/^rgba?\(([^)]+)\)$/);
+      // color-mix(in srgb, ...) 在 Chromium 中返回 0 到 1 的 sRGB 通道。
+      const srgb = value.match(/^color\(srgb\s+([^)]+)\)$/);
+      if (!rgb && !srgb) return null;
+      const parts = rgb ? rgb[1].split(',').map(Number)
+        : srgb[1].trim().split(/\s*\/\s*|\s+/).map((v, i) => Number(v) * (i < 3 ? 255 : 1));
       const [r, g, b] = parts;
       const a = parts.length > 3 ? parts[3] : 1;
       if (![r, g, b, a].every((v) => Number.isFinite(v))) return null;
