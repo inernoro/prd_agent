@@ -3694,9 +3694,9 @@ describe('工程规划与设计 V2 前端回归', () => {
   it('已发布框架待采用时可读，保留模块默认和稿件绑定，成员采用后才提示升级', async () => {
     const input = structuredClone(workspace);
     const candidate = input.frameworks[0].versions[1];
-    input.frameworks[0].versions[0].material.rules = '## R-01 保留返回路径\n## R-02 右键打开菜单';
+    input.frameworks[0].versions[0].material.rules = '### R-01 导航\n\n保留返回路径\n\n### R-02 右键打开菜单';
     candidate.note = '新增手机底栏与安全区规范，常用操作移到中央加号。';
-    candidate.material.rules = '## R-01 从详情返回原列表位置\n## R-03 底栏避开安全区';
+    candidate.material.rules = '### R-01 导航\n\n从详情返回原列表位置\n\n| 编号 | 规则 | 检查 |\n|---|---|---|\n| R-03 | 底栏避开安全区 | 触区可达 |';
     candidate.adoption = null;
     candidate.charter = { status: 'draft', intent: '统一评审与分支页的公共控件。', problems: [], nonGoals: [],
       scope: { system: '示例控制台', modules: ['示例模块'] }, owner: author.label };
@@ -3744,6 +3744,7 @@ describe('工程规划与设计 V2 前端回归', () => {
       expect(await review.innerText()).toContain('保留返回路径');
       expect(await review.innerText()).toContain('从详情返回原列表位置');
       expect(await review.innerText()).toContain('移除 R-02');
+      expect(await review.innerText()).toContain('触区可达');
       await review.locator('summary').click();
       expect(commands).toHaveLength(0);
       await applyFixtureStyles(page, await layoutStyles(await page.content(), [
@@ -3754,6 +3755,17 @@ describe('工程规划与设计 V2 前端回归', () => {
         await page.setViewportSize({ width, height });
         await page.evaluate(value => document.documentElement.dataset.theme = value, theme);
         await page.evaluate(() => document.fonts.ready);
+        if (width === 375) {
+          const tools = page.getByRole('button', { name: '框架工具' });
+          await tools.click();
+          await page.getByTestId('detail-open-canvas').waitFor();
+          await tools.click();
+          expect(await page.getByTestId('detail-open-canvas').isVisible()).toBe(false);
+          expect(await page.locator('.fw-adopt-bindings').evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
+          const tab = await page.getByTestId('fw-tab-adoption').boundingBox();
+          expect(tab!.x).toBeGreaterThanOrEqual(0);
+          expect(tab!.x + tab!.width).toBeLessThanOrEqual(width);
+        }
         const rect = await adopt.boundingBox();
         expect(rect!.height).toBeGreaterThanOrEqual(44);
         expect(rect!.x).toBeGreaterThanOrEqual(0);

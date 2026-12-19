@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Check, ChevronDown, Copy } from 'lucide-react';
+import { marked } from 'marked';
 import { Link } from 'react-router-dom';
 import { designFrameworkRules } from '../../../../src/shared/design-framework-rules';
 import {
@@ -14,7 +15,35 @@ export function adoptionPath(framework: DesignFramework, version: number) {
 }
 
 const labels = { tokens: '设计变量与画板', components: '组件', skeleton: '页面骨架', rules: '规则' };
-const clean = (line: string) => line.trim().replace(/^#+\s+/, '').replace(/[*\x60]/g, '');
+
+// 表格规则的描述与检查方法在同一行。标题式规则要读到下一个同级标题或编号规则。
+function ruleContents(markdown = '') {
+  const contents = new Map<string, string>();
+  let section: { id: string; depth: number } | undefined;
+  for (const block of marked.lexer(markdown)) {
+    if (block.type === 'heading') {
+      const [rule] = designFrameworkRules(block.raw);
+      if (rule) {
+        const [id, { name }] = rule;
+        section = { id, depth: block.depth };
+        contents.set(id, name + '\n');
+        continue;
+      }
+      if (section && block.depth <= section.depth) section = undefined;
+    }
+    if (block.type === 'table' || block.type === 'paragraph') {
+      const rows = designFrameworkRules(block.raw);
+      if (rows.size) {
+        section = undefined;
+        for (const [id, row] of rows) contents.set(id, [row.name, row.method].filter(Boolean).join('\n'));
+        continue;
+      }
+    }
+    if (section) contents.set(section.id, contents.get(section.id) + block.raw);
+  }
+  for (const [id, content] of contents) contents.set(id, content.trim());
+  return contents;
+}
 
 function compareRevisions(base: FrameworkRevision | undefined, next: FrameworkRevision) {
   const before = base?.material;
@@ -30,12 +59,12 @@ function compareRevisions(base: FrameworkRevision | undefined, next: FrameworkRe
     changes.push((!next.charter ? '移除' : base?.charter ? '更新' : '新增') + '框架说明');
   }
   if (base && base.title !== next.title) changes.push('更名为「' + next.title + '」');
-  const previous = designFrameworkRules(before?.rules ?? '');
-  const current = designFrameworkRules(after.rules ?? '');
+  const previous = ruleContents(before?.rules);
+  const current = ruleContents(after.rules);
   const rows = [...new Set([...current.keys(), ...previous.keys()])].flatMap(id => {
     const from = previous.get(id);
     const to = current.get(id);
-    if (from?.name === to?.name && from?.method === to?.method) return [];
+    if (from === to) return [];
     return [{ id, from, to, action: !from ? '新增' : !to ? '移除' : '修改' }];
   });
   const summary = ['新增', '修改', '移除'].flatMap(action => {
@@ -126,8 +155,8 @@ export function FrameworkAdoption({
       <ul>{rows.map(({ id, action, from, to }) => <li key={id}>
         <strong>{action} {id}</strong>
         <div>
-          {from && <p className="fw-adopt-before">原有　{clean(from.name)} {from.method && clean(from.method)}</p>}
-          {to && <p>新版　{clean(to.name)} {to.method && clean(to.method)}</p>}
+          {from && <p className="fw-adopt-before">原有　{from}</p>}
+          {to && <p>新版　{to}</p>}
         </div>
       </li>)}</ul>
     </details>}

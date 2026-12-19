@@ -6100,7 +6100,7 @@ function GovernanceAndAdoptionView({
             采用情况 <small>{bound.length}</small>
           </h3>
           {bound.length ? (
-            <div className="dw-notes-table" role="region" aria-label="采用情况" tabIndex={0}>
+            <div className="dw-notes-table fw-adopt-bindings" role="region" aria-label="采用情况" tabIndex={0}>
               <table>
                 <thead>
                   <tr>
@@ -6136,7 +6136,7 @@ function GovernanceAndAdoptionView({
                             </span>
                           )}
                         </td>
-                        <td>{entry.frozen ? `V${entry.frozen}` : '未定稿'}</td>
+                        <td><span className="fw-adopt-baseline">实施基线 </span>{entry.frozen ? `V${entry.frozen}` : '未定稿'}</td>
                       </tr>
                     );
                   })}
@@ -6858,6 +6858,23 @@ export function DesignFrameworkView({
   const reviewing = normalizedTab === 'adoption' && !activeCustomBoard;
   const pendingVersion = latest.adoption === null;
   const unknownVersion = params.has('version') && !revision;
+  const [showTools, setShowTools] = useState(false);
+  const tabBar = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const nav = tabBar.current;
+    const item = nav?.querySelector<HTMLElement>('[aria-current="true"]');
+    if (!nav || !item) return;
+    // 只滚动标签栏，避免从版本直达链接进入时带动正文。
+    const centerTab = () => {
+      if (nav.scrollWidth <= nav.clientWidth) return;
+      const left = item.getBoundingClientRect().left - nav.getBoundingClientRect().left;
+      nav.scrollLeft += left - (nav.clientWidth - item.offsetWidth) / 2;
+    };
+    centerTab();
+    const observer = new ResizeObserver(centerTab);
+    observer.observe(nav);
+    return () => observer.disconnect();
+  }, [normalizedTab, activeCustomBoard?.no]);
 
   const used = frameworkUses(framework.id, designs);
   const frameworkProposals = useMemo(
@@ -7055,10 +7072,14 @@ export function DesignFrameworkView({
             <Link className="ep-link" to={`/design?project=${encodeURIComponent(framework.projectId)}&view=frameworks`}>
               返回框架总览
             </Link>
+            {reviewing && <button type="button" className="fw-adopt-tools" aria-expanded={showTools}
+              aria-controls="framework-tools" onClick={() => setShowTools(open => !open)}>
+              框架工具 <ChevronDown size={14} />
+            </button>}
           </p>
         </div>
 
-        <div className="fw2-head-actions">
+        <div className="fw2-head-actions" id="framework-tools" data-expanded={showTools}>
           {allFrameworks.length > 1 && (
             <select aria-label="切换查看系统框架" value={framework.id} onChange={e => switchFramework(e.target.value)}>
               {allFrameworks.map(fw => {
@@ -7161,7 +7182,7 @@ export function DesignFrameworkView({
       )}
 
       {/* A-20 回归契约：aria-label="框架标签"，且首项文本以「初衷与范围」开头 */}
-      <nav className="fw2-tabs dw-tabrow dw-tablinks" aria-label="框架标签">
+      <nav ref={tabBar} className="fw2-tabs dw-tabrow dw-tablinks" aria-label="框架标签">
         {PRIMARY_TABS.map(item => {
           const isCurrent = !activeCustomBoard && normalizedTab === item.id;
           return (
