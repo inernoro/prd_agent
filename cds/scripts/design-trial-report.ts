@@ -42,7 +42,7 @@ export function trialScreenResult(capture: Pick<ProgramCapture, 'checks' | 'layo
   return { ok: !failures.length, issues, pending, note: notes.join('。') || '程序检查通过' };
 }
 
-export function trialSummary(report: TrialReport) {
+function trialHeadings(report: TrialReport) {
   const { scope, total, available, failed, pending, seconds, rows } = report;
   const label = { all: '完整试查', only: '指定范围', retry: '复查上轮未通过项' }[scope];
   const groups = designVisualStandard.flatMap(([id, name]) => {
@@ -50,7 +50,11 @@ export function trialSummary(report: TrialReport) {
     return count > 1 ? [`${id} ${name}涉及 ${count} 个画面`] : [];
   });
   return [`${label} ${total}/${available} 项，本轮未查 ${available - total} 项，程序未通过 ${failed} 项，含待核对规则的画面 ${pending} 组，用时 ${seconds.toFixed(1)} 秒`,
-    ...(groups.length ? ['跨屏同项，先检查共用布局和组件', ...groups] : [])].join('。');
+    ...(groups.length ? ['跨屏同项，先检查共用布局和组件', ...groups] : [])];
+}
+
+export function trialSummary(report: TrialReport) {
+  return trialHeadings(report).join('。');
 }
 
 export function trialComparison(row: TrialRow, previous?: TrialRow) {
@@ -68,19 +72,45 @@ export function trialComparison(row: TrialRow, previous?: TrialRow) {
 }
 
 const text = (value: string) => value.replace(/[&<>"]/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[char]!);
-export function trialHtml(report: TrialReport, previousPath?: string) {
+// Only link files selected locally by the caller. Do not use paths from the previous report.
+function relativeLink(file?: string) {
+  return file && !path.isAbsolute(file) ? './' + file.split(path.sep).map(encodeURIComponent).join('/') : '';
+}
+
+export function trialHtml(report: TrialReport, previousPath?: string, previousHtml?: string) {
   const { inputs, rows } = report;
-  const link = previousPath && !path.isAbsolute(previousPath) ? './' + previousPath.split(path.sep).map(encodeURIComponent).join('/') : '';
+  const data = relativeLink(previousPath), earlier = relativeLink(previousHtml);
+  const [scope, ...tips] = trialHeadings(report);
   return `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>本机试查</title>
-<style>body{font:14px/1.6 system-ui;margin:24px;color:#312b26;background:#f8f6f3;overflow-wrap:anywhere}h1{font-size:20px}
-section{margin:24px 0;border-top:1px solid #dcd6cf}figure{display:inline-block;width:48%;margin:0 1% 0 0}h2{font-size:16px}img{width:100%;border:1px solid #dcd6cf}
-.bad{color:#a2311b}summary{cursor:pointer}summary,figcaption{color:#665d54}@media(max-width:640px){body{margin:12px}figure{width:99%}}</style>
-<h1>${text(report.title)}</h1>${link ? `<a href="${link}">查看上轮报告</a>` : ''}<p>${text(trialSummary(report))}。本机试查仅供排查，正式验收以部署后取证为准。</p>
-<details><summary>查看试查依据</summary>项目 ${text(inputs.project)} · ${text(report.startedAt)}<br>
+<style>
+*{box-sizing:border-box}body{font:14px/1.6 system-ui;margin:24px auto;padding:0 24px;max-width:1440px;color:#312b26;background:#f8f6f3;overflow-wrap:anywhere}
+h1{font-size:20px;margin:0}header,.line{display:flex;align-items:center;gap:6px 16px;flex-wrap:wrap}header{justify-content:space-between}
+a{color:#a3370a;text-underline-offset:3px}summary{cursor:pointer}details{margin:8px 0;color:#62574e}p{margin:8px 0}
+section{margin:16px 0;border:1px solid #ded7d0;border-radius:10px;background:#fff;overflow:hidden}section>details{margin:0;padding:12px 16px}section>details+details{border-top:1px solid #ede8e3}
+.line{color:#312b26}.line b{font-size:16px}.line::before{content:"›";font-size:20px}details[open]>.line::before{transform:rotate(90deg)}
+.bad{color:#a2311b}.images{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+figure{margin:0;text-align:center}figcaption{margin-bottom:6px}img{display:block;width:auto;max-width:100%;height:auto;margin:auto;outline:1px solid #ded7d0}
+@media(max-width:640px){body{padding:0 12px;margin:12px auto}.images{grid-template-columns:minmax(0,1fr)}section>details{padding:10px}.line{gap:4px 8px}}
+</style>
+<header><h1>${text(report.title)}</h1>${earlier ? `<a href="${earlier}">查看上轮图文报告</a>` : ''}</header>
+<p><strong>${text(scope)}</strong></p>
+${tips.length ? '<p>' + text(tips.join('。')) + '。</p>' : ''}
+<details><summary>试查依据 · 正式验收以部署后取证为准</summary>项目 ${text(inputs.project)} · ${text(report.startedAt)}<br>
 ${inputs.revision ? '工作区提交 ' + text(inputs.revision) : '复用本机构建或无法核对提交'}<br>
 构建摘要 ${inputs.build}<br>清单摘要 ${inputs.manifest}<br>原型摘要 ${inputs.prototype}
-${report.previous ? '<br>上轮 result.json 摘要 ' + text(report.previous) : ''}</details>
-${rows.map(row => `<section><h2 class="${row.ok ? '' : 'bad'}">${text(row.kind)} ${text(row.id)} ${text(row.name)}${row.difference === undefined ? '' : ` · 差 ${row.difference.toFixed(1)}%`}</h2>
-${row.comparison ? '<strong>' + text(row.comparison) + '</strong>' : ''}<p>${text(row.note)}</p>${
-  row.images?.map((image, index) => `<figure><figcaption>${index ? '当前代码' : '设计原型'}</figcaption><a href="${encodeURIComponent(image)}"><img loading="lazy" alt="${index ? '当前代码' : '设计原型'}" src="${encodeURIComponent(image)}"></a></figure>`).join('') ?? ''}</section>`).join('\n')}</html>`;
+${report.previous ? '<br>上轮 result.json 摘要 ' + text(report.previous) : ''}
+${data ? `<br><a href="${data}">上轮原始数据</a>` : ''}</details>
+<section>${rows.map((row, index) => {
+    const status = row.issues.includes('incomplete') || row.issues.includes('capture') ? '未跑完'
+      : !row.ok ? '未通过' : row.pending?.length ? '待核对' : '程序通过';
+    return `<details ${index === 0 ? 'open' : ''}>
+<summary class="line"><b>${text(row.name)}</b><span class="${row.ok ? '' : 'bad'}">${status}</span>
+<span>${text(row.kind)} ${text(row.id)}</span>${row.difference === undefined ? '' : `<span>像素差 ${row.difference.toFixed(1)}%</span>`}
+${row.comparison ? '<strong>' + text(row.comparison) + '</strong>' : ''}</summary>
+${row.images ? `<details><summary>测量详情${row.pending?.length ? ' · ' + row.pending.length + ' 项待核对' : ''}</summary>${text(row.note)}</details>
+<div class="images">${row.images.map((image, i) => {
+      const name = i ? '当前代码' : '设计原型';
+      return `<figure><figcaption>${name}</figcaption><a href="${encodeURIComponent(image)}"><img loading="lazy" alt="查看${name}原图" src="${encodeURIComponent(image)}"></a></figure>`;
+    }).join('')}</div>` : `<p>${text(row.note)}</p>`}</details>`;
+  }).join('\n')}</section></html>`;
 }

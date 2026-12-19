@@ -44,7 +44,8 @@ describe('试查范围', () => {
 
   it('报告写明未查数量，保留单屏波动并区分换步和演示数据变化', () => {
     const ok = { ...rows[2], issues: [], ok: true };
-    const html = trialHtml({ ...report, scope: 'retry', title: '标题<script>', rows: [{ ...ok, comparison: trialComparison(ok, rows[2]) }], total: 1, failed: 0 }, path.join('..', 'run #1', 'result.json'));
+    const html = trialHtml({ ...report, scope: 'retry', title: '标题<script>', rows: [{ ...ok, comparison: trialComparison(ok, rows[2]) }], total: 1, failed: 0 }, path.join('..', 'run #1', 'result.json'), path.join('..', 'run #1', 'index.html'));
+    expect(html).toContain('href="./../run%20%231/index.html">查看上轮图文报告');
     expect(html).toContain('href="./../run%20%231/result.json"');
     expect(html).toContain('复查上轮未通过项 1/3 项，本轮未查 2 项');
     expect(html).toContain('本次未复现');

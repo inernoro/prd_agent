@@ -167,7 +167,9 @@ const report: TrialReport = {
 };
 rows.sort((a, b) => Number(a.ok) - Number(b.ok) || (b.difference ?? 0) - (a.difference ?? 0) || a.id.localeCompare(b.id));
 await writeFile(path.join(out, 'result.json'), JSON.stringify(report, null, 1));
-await writeFile(path.join(out, 'index.html'), trialHtml(report, retry ? path.relative(out, retry) : undefined));
+const previousHtml = retry && path.join(path.dirname(retry), 'index.html');
+await writeFile(path.join(out, 'index.html'), trialHtml(report, retry ? path.relative(out, retry) : undefined,
+  previousHtml && existsSync(previousHtml) ? path.relative(out, previousHtml) : undefined));
 console.log(`\n${design.title} · ${trialSummary(report)}。正式验收以部署后取证为准。`);
 for (const row of failed) console.log(`- ${row.kind} ${row.id} ${row.name}：${row.note}`);
 console.log(`对照图：${path.join(out, 'index.html')}`);
