@@ -338,7 +338,7 @@ export interface QcNarrationChoice {
 }
 
 export interface QcNarrationProfile {
-  quota?: import('@/services/contracts/mcpSpeech').SpeechQuotaStatus;
+  quota?: import('../../services/contracts/mcpSpeech').SpeechQuotaStatus;
   profileId: string;
   profileRevision: number;
   profileName?: string;
