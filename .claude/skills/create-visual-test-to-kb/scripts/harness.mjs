@@ -138,13 +138,17 @@ async function startRecordingTimeline(ctx, touch) {
     chapters: [], preserveRanges: [], sceneSwitches: [], subtitles: [], actionTimes: [],
     activeIntent: null, lastScene: null,
   };
-  await ctx.exposeBinding('__acceptanceActionTime', () => {
-    meta.actionTimes.push(Number(((Date.now() - meta.startedAt) / 1000).toFixed(3)));
+  await ctx.exposeBinding('__acceptanceActionTime', (_, atMs) => {
+    if (Number.isSafeInteger(atMs) && atMs >= meta.startedAt) {
+      meta.actionTimes.push((atMs - meta.startedAt) / 1000);
+    }
   });
   await ctx.addInitScript(() => {
     const record = event => {
       if (event.isTrusted && (event.type === 'pointerdown' || event.key === 'Escape' || event.key === 'Enter')) {
-        void window.__acceptanceActionTime().catch(() => {});
+        // 使用事件发生时间。跨进程回调到达时，驱动可能已开始展示下一条字幕。
+        const atMs = Math.floor(performance.timeOrigin + event.timeStamp);
+        void window.__acceptanceActionTime(atMs).catch(() => {});
       }
     };
     window.addEventListener('pointerdown', record, { capture: true, passive: true });
@@ -344,14 +348,14 @@ export async function announceIntent(page, text, { stepNo = null, badge = '', le
   if (!meta) return null;
   const nowSec = Math.max(0, (Date.now() - meta.startedAt) / 1000);
   if (meta.activeIntent && meta.activeIntent.rawEndSec == null) {
-    meta.activeIntent.rawEndSec = Number(nowSec.toFixed(2));
+    meta.activeIntent.rawEndSec = Number(nowSec.toFixed(3));
   }
   const cue = {
     phase: 'intent',
     stepNo: stepNo != null ? stepNo : undefined,
     badge: String(badge || (stepNo != null ? `步骤 ${stepNo} · 即将操作` : '即将操作')),
     text: cleanText,
-    rawStartSec: Number(nowSec.toFixed(2)),
+    rawStartSec: Number(nowSec.toFixed(3)),
     rawEndSec: null,
   };
   meta.subtitles.push(cue);
@@ -377,7 +381,7 @@ function closeActiveIntent(page) {
   if (!meta || !meta.activeIntent) return;
   if (meta.activeIntent.rawEndSec == null) {
     const nowSec = Math.max(0, (Date.now() - meta.startedAt) / 1000);
-    meta.activeIntent.rawEndSec = Number(Math.max(meta.activeIntent.rawStartSec + 0.15, nowSec).toFixed(2));
+    meta.activeIntent.rawEndSec = Number(Math.max(meta.activeIntent.rawStartSec + 0.15, nowSec).toFixed(3));
   }
   meta.activeIntent = null;
 }
@@ -409,8 +413,8 @@ export async function announceVerify(page, text, {
     ...(shotName ? { shotName: String(shotName) } : {}),
     status: String(status || 'pass'),
     ...(Array.isArray(marks) && marks.length ? { marks } : {}),
-    rawStartSec: Number(startSec.toFixed(2)),
-    rawEndSec: Number(endSec.toFixed(2)),
+    rawStartSec: Number(startSec.toFixed(3)),
+    rawEndSec: Number(endSec.toFixed(3)),
   };
   meta.subtitles.push(cue);
   return cue;
@@ -1258,28 +1262,30 @@ export async function finalizeVideo(page, ctx, outDir, name = 'walkthrough', opt
   const vMeta = contextVideoMeta.get(ctx) || { chapters: [], preserveRanges: [], sceneSwitches: [], subtitles: [] };
   if (vMeta.activeIntent && vMeta.activeIntent.rawEndSec == null) {
     const endSec = Math.max(vMeta.activeIntent.rawStartSec + 0.2, (Date.now() - (vMeta.startedAt || Date.now())) / 1000);
-    vMeta.activeIntent.rawEndSec = Number(endSec.toFixed(2));
+    vMeta.activeIntent.rawEndSec = Number(endSec.toFixed(3));
     vMeta.activeIntent = null;
   }
   const timelinePath = `${outDir}/video-timeline.json`;
-  fs.writeFileSync(timelinePath, JSON.stringify({
+  const writeTimeline = () => fs.writeFileSync(timelinePath, JSON.stringify({
     device: vMeta.device,
     recordedAt: vMeta.startedAt ? new Date(vMeta.startedAt).toISOString() : undefined,
     chapters: vMeta.chapters,
     preserveRanges: vMeta.preserveRanges,
     sceneSwitches: vMeta.sceneSwitches || [],
     subtitles: vMeta.subtitles || [],
-    actionTimes: vMeta.actionTimes || [],
+    actionTimes: (vMeta.actionTimes || []).slice().sort((a, b) => a - b),
   }, null, 2));
 
   const video = page && page.video && page.video();
   if (!video) {
+    writeTimeline();
     const reason = lastLaunchVideoDegradedReason || '当前会话未启用浏览器视频录制，已自动降级为关键帧截图视图';
     fs.writeFileSync(statusPath, JSON.stringify({ status: 'degraded', reason }, null, 2));
     return null;
   }
   try {
-    await ctx.close(); // 触发 Playwright 录屏落盘
+    // 关闭期间仍可能收到最后一次按键的回调。录屏收尾异常时也保留已采集的时间轴。
+    try { await ctx.close(); } finally { writeTimeline(); }
     const raw = await video.path();
     const ext = raw.split('.').pop();
     const rawDest = `${outDir}/${name}.${ext}`;
@@ -1413,7 +1419,7 @@ export async function stepClick(page, outDir, stepNo, locator, name, caption, { 
     badge: intentBadge || `步骤 ${stepNo} · 即将操作`,
   });
   await box(page, locator, stepNo, { shape, color });
-  await shot(page, outDir, name, `步骤 ${stepNo} · ${caption}`, {
+  const rec = await shot(page, outDir, name, `步骤 ${stepNo} · ${caption}`, {
     expectText,
     ...shotOpts,
     skipReady: true,
@@ -1425,8 +1431,19 @@ export async function stepClick(page, outDir, stepNo, locator, name, caption, { 
   if (cue) cue.rawActionSec = Number(((Date.now() - contextVideoMeta.get(page.context()).startedAt) / 1000).toFixed(3));
   try {
     await clickWithPointer(page, locator.first(), { timeout });
+  } catch (err) {
+    // 保留原驱动继续取证的能力。即使调用方忽略返回值，归档也不能把本次点击计作成功。
+    const error = err?.name === 'TimeoutError' ? '点击超时，请检查目标是否被遮挡。' : '点击未完成，请检查页面上的目标。';
+    rec.automatedStatus = '不通过';
+    (rec.warnings ??= []).push(error);
+    console.log('  stepClick 点击失败', name, error);
+    closeActiveIntent(page);
+    return { ok: false, error };
+  }
+  try {
     if (allowStatic && holdMs > 0) await holdStatic(page, holdMs, caption);
     else await briskSettle(page, settleMs);
+    return { ok: true };
   } finally {
     closeActiveIntent(page);
   }

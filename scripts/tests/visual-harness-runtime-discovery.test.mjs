@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { runInNewContext } from 'node:vm';
 
 const harness = new URL('../../.claude/skills/create-visual-test-to-kb/scripts/harness.mjs', import.meta.url);
 test('录屏按键先保留阅读时间再执行，未录屏不等待，输入值不写进字幕', async t => {
@@ -18,21 +19,34 @@ test('录屏按键先保留阅读时间再执行，未录屏不等待，输入�
   writeFileSync(process.env.PWPATH, "module.exports={chromium:{launch(){}},devices:{'iPhone 13':{}}}");
   const h = await import(harness);
   let ms = 0;
-  let record;
+  let record, init;
   t.mock.method(Date, 'now', () => 1700000000000 + ms);
-  const page = { on() {}, context: () => ctx, waitForTimeout: async delay => { ms += delay; }, fill() {} };
-  const ctx = { addInitScript() {}, exposeBinding(name, fn) { record = fn; }, newPage: () => page };
+  const listeners = {}, pending = [];
+  const page = { on() {}, context: () => ctx, waitForTimeout: async delay => { ms += delay; }, fill() {},
+    video: () => ({ path: async () => join(dir, 'walkthrough.webm') }) };
+  const ctx = {
+    addInitScript(fn) { init = fn; }, exposeBinding(name, fn) { record = fn; }, newPage: () => page,
+    async close() { for (const args of pending) await record({}, ...args); },
+  };
   assert.equal(await h.withActionCue(page, '关闭弹窗', () => ms), 0);
   await h.createMobileContext({ newContext: () => ctx }, {}, { recordVideoDir: dir });
+  // 模拟回调到收尾才送达。动作时间仍须取自浏览器事件，不能混入下一条字幕。
+  runInNewContext(`(${init})()`, { performance: { timeOrigin: Date.now() }, window: {
+    addEventListener(kind, fn) { listeners[kind] = fn; },
+    async __acceptanceActionTime(...args) { pending.push(args); },
+  } });
   const pressed = await h.withActionCue(page, '按 Escape 取消', () => {
-    record();
+    listeners.keydown({ isTrusted: true, key: 'Escape', timeStamp: ms });
+    listeners.keydown({ isTrusted: true, key: 'x', timeStamp: ms });
+    listeners.pointerdown({ isTrusted: false, type: 'pointerdown', timeStamp: ms });
     return ms;
   }, { leadInMs: 0 });
   assert.equal(pressed, 1000);
   await h.announceVerify(page, '弹窗已关闭');
   await h.type(page, '#name', 'PRIVATE_INPUT');
   await assert.rejects(h.withActionCue(page, '', () => {}), /操作提示/);
-  await h.finalizeVideo(page, ctx, dir);
+  assert.deepEqual(pending, [[1700000001000]]);
+  await h.finalizeVideo(page, ctx, dir, 'walkthrough', { transcode: false });
   const raw = readFileSync(join(dir, 'video-timeline.json'), 'utf8');
   assert.doesNotMatch(raw, /PRIVATE_INPUT/);
   const { subtitles, preserveRanges, actionTimes } = JSON.parse(raw);
@@ -41,6 +55,35 @@ test('录屏按键先保留阅读时间再执行，未录屏不等待，输入�
   assert.equal(subtitles[0].rawActionSec, pressed / 1000);
   assert.equal(preserveRanges[0].endSec, pressed / 1000);
   assert.equal(subtitles[1].rawStartSec, subtitles[0].rawEndSec);
+});
+
+test('点击超时保留失败标记，驱动可以继续拍摄失败现场', async t => {
+  const h = await import(harness);
+  const dir = mkdtempSync(join(tmpdir(), 'blocked-action-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const ctx = {};
+  const page = {
+    context: () => ctx, viewportSize: () => ({ width: 990, height: 740 }),
+    url: () => 'https://example.test/read', evaluate: async () => null,
+    locator: () => ({ innerText: async () => '操作区仍被遮挡。'.repeat(12) }),
+    waitForTimeout: async () => {}, screenshot: async ({ path }) => writeFileSync(path, Buffer.alloc(9000)),
+  };
+  const target = {
+    first: () => target, waitFor: async () => {}, elementHandle: async () => null,
+    click: async () => { throw Object.assign(new Error('PRIVATE_LOCATOR'), { name: 'TimeoutError' }); },
+  };
+  const opts = { skipReady: true, overview: true };
+  const result = await h.stepClick(page, dir, 1, target, 'blocked', '点击提交', opts);
+  assert.equal(result.ok, false);
+  assert.match(result.error, /超时/);
+  const rec = h.manifest().at(-1);
+  assert.equal(rec.automatedStatus, '不通过');
+  assert.match(rec.warnings.join(), /超时/);
+  assert.doesNotMatch(JSON.stringify([result, rec]), /PRIVATE_LOCATOR/);
+  const scene = await h.stepShot(page, dir, 2, 'blocked-scene', '操作区仍被遮挡', null,
+    { ...opts, failureEvidence: true, failureReason: '操作区仍被遮挡，无法提交' });
+  assert.equal(scene.failureEvidence, true);
+  assert.ok(readFileSync(scene.path).length);
 });
 
 test('实际验收harness导入不依赖固定机器的Playwright绝对目录，也不启动浏览器', () => {
