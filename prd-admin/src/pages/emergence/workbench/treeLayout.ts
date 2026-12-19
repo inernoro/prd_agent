@@ -13,6 +13,19 @@ const GAP = 22, STACK = 12, TWIG = 30, ORIGIN_W = 430, STEP = 152;
 /** 上下两层之间：下一层的行星伸出卡片上沿，再留出画线的地方 */
 export const ROW_GAP = 68;
 export const shelfOf = (id: string) => `shelf-${id}`;
+
+/** 绕行点属于对齐后的行列。端点离开格子时，改用直接连接两个实际端点的曲线。 */
+export function branchTurns(boxes: ReadonlyMap<string, Box>, moved: ReadonlyMap<string, Turn>, parent: string, child: string) {
+  if (moved.has(parent) || moved.has(child) || moved.has(shelfOf(parent))) return {};
+  return { out: boxes.get(parent)?.out, into: boxes.get(child)?.into };
+}
+
+/** 开场和选中时的延迟取景，只能在同一段空闲时间内生效。 */
+export function deferFraming(epoch: { current: number }, delay: number, frame: () => void) {
+  const scheduled = epoch.current;
+  const timer = setTimeout(() => { if (scheduled === epoch.current) frame(); }, delay);
+  return () => clearTimeout(timer);
+}
 /** 卡片上最小的正文字号，和 workbench.css 里的一致 */
 export const BODY = 12.5;
 /** 缩小以后，正文至少还要有这么多像素 */

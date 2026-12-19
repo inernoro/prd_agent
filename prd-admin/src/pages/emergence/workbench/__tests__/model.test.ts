@@ -1,8 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { EmergenceDetail, EmergenceMaterial, EmergenceNode, EmergenceProbe, EmergenceRef, EmergenceRun } from '@/services/contracts/emergence';
 import { locateParagraph } from '@/components/emergence/paragraph';
 import { cracksOf, gathered, goalRefs, growingAt, kidsOf, openPairs, ORIGIN, toSession, treeMarkdown, unusedCount, usageLine, usesAt } from '../model';
-import { BODY, LANE, latestOpen, layoutTree, openingView, pathTo, READABLE, revealResults, ROW_GAP, tidyOrder, wholeView, type Box } from '../treeLayout';
+import { BODY, branchTurns, deferFraming, LANE, latestOpen, layoutTree, openingView, pathTo, READABLE, revealResults, ROW_GAP, tidyOrder, wholeView, type Box } from '../treeLayout';
 import { patternOf } from '../Stars';
 
 const ref = (materialId: string, paragraph: number, quote = `${materialId} 的第 ${paragraph} 段`): EmergenceRef => ({ materialId, paragraph, materialTitle: `材料${materialId}`, quote, hash: `${materialId}${paragraph}` });
@@ -206,6 +206,11 @@ describe('树长大以后谁也不压谁', () => {
     expect((at('new').x + at(ghost.id).x) / 2).toBe(at('a').x);
     expect(at('new').into!.x).toBeLessThan(at('old1').x);
     expect(at('old2').out!.x).toBeGreaterThan(at(ghost.id).x + LANE);
+    const moved = new Map([['old2', { x: -300, y: 400 }], ['new', { x: 900, y: 850 }]]);
+    expect(branchTurns(boxes, moved, 'old2', 'deep')).toEqual({});
+    expect(branchTurns(boxes, moved, 'a', 'new')).toEqual({});
+    expect(branchTurns(boxes, moved, 'a', ghost.id).into).toEqual(at(ghost.id).into);
+    expect(branchTurns(boxes, new Map(), 'old2', 'deep').out).toEqual(at('old2').out);
     expect(at('deep').y).toBeGreaterThan(at('new').y + tall('new'));
     expect(clash(boxes)).toEqual([]);
   });
@@ -263,6 +268,21 @@ describe('一直往下拆：每一层都是整卡，横着铺在上一级下面'
   it('进来时展开的是最近拆出来的那一层', () => {
     expect(latestOpen(deep)).toBe(open.slice(0, -1));
     expect(latestOpen(toSession(detail([seed, node('1'), node('2')])))).toBeUndefined();
+  });
+  it('首次测量后马上完成追问，旧开场与选中定时器不能抢回视野', () => {
+    vi.useFakeTimers();
+    try {
+      const epoch = { current: 0 }, camera = vi.fn();
+      deferFraming(epoch, 120, () => camera('opening'));
+      deferFraming(epoch, 60, () => camera('parent'));
+      epoch.current++;
+      camera('result');
+      vi.advanceTimersByTime(150);
+      expect(camera.mock.calls).toEqual([['result']]);
+      deferFraming(epoch, 60, () => camera('next'));
+      vi.advanceTimersByTime(60);
+      expect(camera).toHaveBeenLastCalledWith('next');
+    } finally { vi.useRealTimers(); }
   });
   it('追问、继续探索、再追问：每层新卡都在工具栏和底部操作条之间，能平移就不改缩放', () => {
     const screen = { width: 1040, height: 664, below: 92, over: [{ l: 870, t: 10, r: 1020, b: 138 }] };

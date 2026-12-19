@@ -17,7 +17,7 @@ import { NodeBar } from './NodeBar';
 import { Cracks, DreamFace } from './FlatArt';
 import { DreamAsk } from './DreamAsk';
 import { DirectionFace, planetOf, Sun } from './Stars';
-import { inBand, LANE, latestOpen, layoutTree, openingView, pathTo, reveal, revealResults, ROW_GAP, shelfOf, tidyOrder, wholeView, type Box } from './treeLayout';
+import { branchTurns, deferFraming, inBand, LANE, latestOpen, layoutTree, openingView, pathTo, reveal, revealResults, ROW_GAP, shelfOf, tidyOrder, wholeView, type Box } from './treeLayout';
 
 /**
  * 整棵树都在这里：原点、方向、往下拆的、组合、设想，还有每个方向做成的作品。
@@ -449,7 +449,7 @@ function MapInner({ session, narrow = false, capture, orderKey }: MapProps & { o
       /* 上一级下面挂着作品，线从作品架底下出来，不从架子上穿过去 */
       const shelf = boxes.has(shelfOf(parent.id));
       return edges.push({ id: `${parent.id}>${d.id}`, source: shelf ? shelfOf(parent.id) : parent.id, ...(shelf ? {} : { sourceHandle: 'c' }), target: d.id, type: 'branch',
-        data: { color: planetVar(session, parent), out: boxes.get(parent.id)?.out, into: boxes.get(d.id)?.into } });
+        data: { color: planetVar(session, parent), ...branchTurns(boxes, moved, parent.id, d.id) } });
     };
     const path = new Set(pathTo(session, open));
     for (const d of session.directions) {
@@ -524,9 +524,11 @@ function MapInner({ session, narrow = false, capture, orderKey }: MapProps & { o
 
   // 只跟随正在生成的这一轮。旧画布、同一方向上次的回答和缩略图都不跟随。
   const follow = useRef<{ id: string; parent: string; selected?: string; previewed: boolean }>();
+  const viewEpoch = useRef(0);
   const exploreId = exploring ? growing?.id : undefined;
   useEffect(() => {
     if (capture || !exploring || !exploreId) return;
+    viewEpoch.current++;
     follow.current = { id: exploreId, parent: exploring, selected: latest.current.picked, previewed: false };
   }, [exploreId, exploring, capture]);
   useEffect(() => {
@@ -558,9 +560,8 @@ function MapInner({ session, narrow = false, capture, orderKey }: MapProps & { o
     void flow.setViewport(all ? wholeView(boxes, size, room) : shown(openingView(boxes, size, room, now.focus), now.picked), { duration: isStill() ? 0 : 420 });
   }, [flow, store, shown]);
   useEffect(() => {
-    if (capture) return;
-    const timer = window.setTimeout(() => { if (!follow.current) frame(); }, 120);
-    return () => window.clearTimeout(timer);
+    if (capture || follow.current) return;
+    return deferFraming(viewEpoch, 120, () => frame());
   }, [scene, frame, capture]);
   /* 手上拿着论点就追问它，没拿就打开它。点和键盘一样 */
   const take = (id: string, type?: string) => {
@@ -569,16 +570,15 @@ function MapInner({ session, narrow = false, capture, orderKey }: MapProps & { o
   };
   /* 换一条看或者右侧开合时，只平移露出选中卡。流式刷新不能把镜头抢回父卡。 */
   useEffect(() => {
-    if (capture || !selected) return;
-    const timer = window.setTimeout(() => { if (!follow.current) show(selected); }, 60);
-    return () => window.clearTimeout(timer);
+    if (capture || !selected || follow.current) return;
+    return deferFraming(viewEpoch, 60, () => show(selected));
   }, [selected, narrow, width, height, show, capture]);
   /* 键盘走到没露全的卡上也一样。浏览器自己滚的那一下会被画布弹回去 */
   const seek = (event: ReactFocusEvent<HTMLElement>) => {
     const el = event.target as HTMLElement, pane = event.currentTarget, id = el.closest<HTMLElement>('.react-flow__node')?.dataset.id;
     if (id && el.matches(':focus-visible')) requestAnimationFrame(() => { pane.scrollTo(0, 0); show(id, false); });
   };
-  const stopFollowing = () => { follow.current = undefined; };
+  const stopFollowing = () => { viewEpoch.current++; follow.current = undefined; };
   const tidy = () => {
     stopFollowing();
     if (!moved.size) return;
