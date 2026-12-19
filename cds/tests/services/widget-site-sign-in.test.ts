@@ -338,9 +338,31 @@ it.each(['leave', 'expire', 'focus'])('discards public login discovery on %s wit
     await state.checkSiteSignIn(true);
   }
   expect(state.render).toHaveBeenCalledTimes(2);
-  expect(state.document.createElement.mock.results[0].value.remove).toHaveBeenCalledOnce();
   setEntry(loginEntry);
   await state.checkSiteSignIn();
+  expect(state.document.createElement.mock.results[0].value.remove).toHaveBeenCalledOnce();
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([projectStatusUrl, projectStatusUrl]);
+  expect(state.siteSignInEnabled).toBe(false);
+});
+
+it('后台打开后在项目入口出现前聚焦，只恢复一次预连接，后续依旧重新查授权', async () => {
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(Response.json({ enabled: true, panelBinding: true, sessionCheckUrl: authoritySessionUrl }))
+    .mockResolvedValueOnce(Response.json({ enabled: false }));
+  const { state, setEntry } = client(fetch, '/binding', 'https://map.example.test/login');
+  setEntry('');
+  state.document.hidden = true;
+  await state.checkSiteSignIn();
+  await vi.advanceTimersByTimeAsync(350);
+  expect(state.document.createElement).not.toHaveBeenCalled();
+  state.document.hidden = false;
+  await state.checkSiteSignIn(true);
+  await state.checkSiteSignIn(true);
+  expect(state.document.head.appendChild).toHaveBeenCalledOnce();
+  expect(fetch).toHaveBeenCalledOnce();
+  setEntry(loginEntry);
+  await state.checkSiteSignIn();
+  expect(state.document.createElement.mock.results[0].value.remove).toHaveBeenCalledOnce();
   expect(fetch.mock.calls.map(([url]) => url)).toEqual([projectStatusUrl, projectStatusUrl]);
   expect(state.siteSignInEnabled).toBe(false);
 });

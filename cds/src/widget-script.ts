@@ -949,7 +949,7 @@ ${dialogSource}
     work.status=readSiteSignInStatus(API+'/hosted-sso/panel/status','omit','enabled',current,true);
     work.status.then(function(status){
       if(current()&&status?.enabled===true&&status.panelBinding===true){
-        scheduleLoginHint(current,300-(performance.now()-work.started));
+        if(work.status)scheduleLoginHint(current,300-(performance.now()-work.started));
         work.authority=loginAuthority(status);
         warmLoginConnection();
       }
@@ -987,7 +987,14 @@ ${dialogSource}
     if(!root.isConnected)return;
     var login=onLoginPage();
     var entry=authEntry(login);
-    if(loginDiscovery&&(!login||force||entry==='bind'||performance.now()-loginDiscovery.started>=5000))dropDiscovery();
+    if(loginDiscovery&&(!login||force&&entry||entry==='bind'||performance.now()-loginDiscovery.started>=5000))dropDiscovery();
+    if(force&&loginDiscovery){
+      // A background tab may become visible before the app provides its entry.
+      // Keep only the connection hint. Login must discover the current policy again.
+      loginDiscovery.status=null;
+      if(clearLoginHint())render();
+      warmLoginConnection();
+    }
     if(login&&!loginPageActive&&!entry&&!HOSTED_CDS)prepareLogin();
     loginPageActive=login;
     if((!entry&&location.pathname!=='/login')||entry==='bind')rejectedLoginReturn=false;
@@ -2037,7 +2044,7 @@ ${previewSetupScript}
     }
   }
   function syncLoginAction(){
-    if(loginChecking&&loginDiscovery)warmLoginConnection();
+    if(loginDiscovery)warmLoginConnection();
     var recovery=v13Root.querySelector('.cds-bar [data-recover-login]');
     recovery.hidden=!loginChecking&&!(siteAccountAction&&loginEntry());
     recovery.disabled=loginChecking;
