@@ -3114,15 +3114,21 @@ public class InfraAgentSessionService : IInfraAgentSessionService
                     }
                 }
 
-                var failure = BuildCdsRequestFailureMessage((int)response.StatusCode, body);
                 if (disposition == CdsStopResponseDisposition.Failure
                     || attempt == CdsStopRetryDelays.Length - 1)
                 {
+                    // A transport success without matching cleanup evidence is not
+                    // an upstream rejection. Keep the original binding for readback.
+                    if (response.IsSuccessStatusCode)
+                        throw new InfraAgentSessionException(
+                            InfraAgentSessionErrorCodes.WorkspaceCleanupUnconfirmed,
+                            "尚未确认工作区已回收。请在 OpenDesign 运行页核对原任务状态。",
+                            StatusCodes.Status502BadGateway);
                     var status = (int)response.StatusCode;
                     var unknown = IsUnattributedCdsBadRequest(response, body);
                     throw new InfraAgentSessionException(
                         InfraAgentSessionErrorCodes.CdsRequestFailed,
-                        failure,
+                        BuildCdsRequestFailureMessage(status, body),
                         unknown ? StatusCodes.Status502BadGateway : MapCdsStopFailureStatus(status),
                         unknown ? null : status, ReadCdsErrorCode(body));
                 }

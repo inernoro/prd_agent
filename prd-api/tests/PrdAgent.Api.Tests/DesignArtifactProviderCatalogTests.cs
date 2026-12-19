@@ -716,9 +716,13 @@ public class DesignArtifactProviderCatalogTests
     [InlineData(403, 1, false)]
     [InlineData(422, 1, false)]
     [InlineData(503, 2, false)]
+    [InlineData(200, 1, false)]
+    [InlineData(200, 1, false, true)]
+    [InlineData(403, 1, false, true)]
+    [InlineData(503, 2, false, true)]
     [Trait("Category", "Integration")]
     public async Task DeliveryExecutorCapturesTheReadyCdsSessionBeforeSendingTheModelRequest(
-        int stopError, int expectedStops, bool missingAck)
+        int stopError, int expectedStops, bool missingAck, bool workspaceLost = false)
     {
         await using var mongo = await RunMongoFixture.CreateAsync("delivery_runtime_image");
         var connection = BuildConnection();
@@ -775,6 +779,9 @@ public class DesignArtifactProviderCatalogTests
             .ReturnsAsync(() =>
             {
                 sessions.Verify(service => service.StopAsync(user, session.Id, It.IsAny<CancellationToken>()), Times.Never);
+                if (workspaceLost)
+                    return [new InfraAgentEventView("lost", session.Id, 3, run.Id, InfraAgentEventTypes.Error,
+                        """{"clientMessageId":"original-message","code":"cds_session_lost"}""", DateTime.UtcNow, session.CdsSessionId, 3)];
                 return [new InfraAgentEventView("done", session.Id, 3, run.Id, InfraAgentEventTypes.Done,
                     """{"clientMessageId":"original-message"}""", DateTime.UtcNow, session.CdsSessionId, 3)];
             });
@@ -783,6 +790,9 @@ public class DesignArtifactProviderCatalogTests
         var stop = sessions.Setup(service => service.StopAsync(user, session.Id, CancellationToken.None));
         if (stopError == 0)
             stop.ReturnsAsync(session with { Status = InfraAgentSessionStatuses.Stopped });
+        else if (stopError == 200)
+            stop.ThrowsAsync(new InfraAgentSessionException(InfraAgentSessionErrorCodes.WorkspaceCleanupUnconfirmed,
+                "unconfirmed cleanup", 502));
         else
             stop.ThrowsAsync(new InfraAgentSessionException(InfraAgentSessionErrorCodes.CdsRequestFailed,
                 "cds stop", 502, stopError));
@@ -804,7 +814,7 @@ public class DesignArtifactProviderCatalogTests
         else
         {
             var error = await Assert.ThrowsAsync<InvalidOperationException>(Execute);
-            Assert.Contains("尚未确认工作区停止", error.Message);
+            Assert.Contains(workspaceLost ? "尚未确认原工作区停止" : "尚未确认工作区停止", error.Message);
             Assert.Empty(chunks);
         }
         Assert.True(modelSent);

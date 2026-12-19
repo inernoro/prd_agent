@@ -14,9 +14,12 @@ namespace PrdAgent.Api.Tests.Services;
 
 public class InfraAgentWorkspaceVersionMongoTests
 {
-    [Fact]
+    [Theory]
+    [InlineData(0)]
+    [InlineData(2)]
+    [InlineData(3)]
     [Trait("Category", "Integration")]
-    public async Task OpenDesignStartDistinguishesUnallocatedRetryFromContinuation()
+    public async Task OpenDesignStartDistinguishesUnallocatedRetryFromContinuation(int unconfirmedStops)
     {
         var uri = Environment.GetEnvironmentVariable("MAP_WORKSPACE_VERSION_TEST_MONGO");
         Assert.False(string.IsNullOrWhiteSpace(uri), "请指定隔离 MongoDB");
@@ -37,7 +40,7 @@ public class InfraAgentWorkspaceVersionMongoTests
             .ReturnsAsync("test-connection-token");
         const string trace = "delivery-task";
         var digest = $"sha256:{new string('a', 64)}";
-        using var cds = new WorkspaceStartResponder(digest);
+        using var cds = new WorkspaceStartResponder(digest, unconfirmedStops);
         using var http = new HttpClient(cds);
         var profiles = new Mock<IInfraAgentRuntimeProfileService>();
         // An unrelated profile can be picked by ResolveAsync(null) even if it is not the default.
@@ -133,9 +136,32 @@ public class InfraAgentWorkspaceVersionMongoTests
             // A transient project health-check failure is not a revocation. Existing
             // workspaces must still be stopped using exactly the same binding.
             connection.Status = "unreachable";
+            if (unconfirmedStops == 3)
+            {
+                var failure = await Assert.ThrowsAsync<InfraAgentSessionException>(
+                    () => service.StopAsync("author-a", "retry", ct));
+                Assert.Equal(3, cds.Stops);
+                var persisted = await db.InfraAgentSessions.Find(x => x.Id == "retry").SingleAsync(ct);
+                Assert.Equal(InfraAgentSessionStatuses.Failed, persisted.Status);
+                Assert.Equal("cds-start-2", persisted.CdsSessionId);
+                Assert.Equal(502, failure.HttpStatus);
+                Assert.Null(failure.UpstreamStatus);
+                Assert.Equal("workspace_cleanup_unconfirmed", failure.ErrorCode);
+                Assert.Null(failure.UpstreamCode);
+                Assert.Contains("尚未确认", failure.Message);
+                Assert.Contains("尚未确认", persisted.LastError);
+                Assert.DoesNotContain("HTTP 200", persisted.LastError);
+            }
+            // A later call can settle a failed cleanup on the same binding. Once stopped, it is a local no-op.
             var stopped = await service.StopAsync("author-a", "retry", ct);
             Assert.Equal(InfraAgentSessionStatuses.Stopped, stopped?.Status);
-            Assert.Equal(1, cds.Stops);
+            Assert.Equal(unconfirmedStops + 1, cds.Stops);
+            var eventCount = await db.InfraAgentEvents.CountDocumentsAsync(x => x.SessionId == "retry", cancellationToken: ct);
+            var duplicate = await service.StopAsync("author-a", "retry", ct);
+            Assert.Equal(InfraAgentSessionStatuses.Stopped, duplicate?.Status);
+            Assert.Equal(unconfirmedStops + 1, cds.Stops);
+            Assert.Equal(eventCount, await db.InfraAgentEvents.CountDocumentsAsync(x => x.SessionId == "retry", cancellationToken: ct));
+            Assert.Equal(6, cds.Transfers.Count);
         }
         finally
         {
@@ -183,7 +209,7 @@ public class InfraAgentWorkspaceVersionMongoTests
         }
     }
 
-    private sealed class WorkspaceStartResponder(string digest) : HttpMessageHandler
+    private sealed class WorkspaceStartResponder(string digest, int unconfirmedStops = 0) : HttpMessageHandler
     {
         public int Stops { get; private set; }
         public List<int> Timeouts { get; } = [];
@@ -195,10 +221,21 @@ public class InfraAgentWorkspaceVersionMongoTests
             if (request.RequestUri?.AbsolutePath == "/api/projects/workspace-project/agent-sessions/cds-start-2/stop")
             {
                 Stops++;
-                return new HttpResponseMessage(HttpStatusCode.OK)
-                {
-                    Content = JsonContent.Create(new { item = new { id = "cds-start-2", status = "stopped" } })
-                };
+                // A truncated response and a pending cleanup cannot retire a workspace.
+                object item = Stops <= unconfirmedStops && Stops != 2
+                    ? new { id = "cds-start-2", status = "stopped" }
+                    : new
+                    {
+                        id = "cds-start-2", projectId = "workspace-project", status = "stopped",
+                        runtime = "open-design", workloadKind = "design-artifact",
+                        isolation = new
+                        {
+                            mode = "session-container", ownedBy = "cds-remote-agent",
+                            resourcePolicyEnforcedPerSession = true
+                        },
+                        resourceCleanupPending = Stops <= unconfirmedStops, creationFailure = (object?)null
+                    };
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(new { item }) };
             }
             Assert.Equal("/api/projects/workspace-project/agent-sessions", request.RequestUri?.AbsolutePath);
             using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct));

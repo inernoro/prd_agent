@@ -676,6 +676,7 @@ public sealed class OpenDesignRemoteArtifactExecutor : IDesignArtifactExecutor, 
         var afterSeq = 0L;
         var nextSessionStatusCheckAt = DateTime.MinValue;
         var cleanupScheduled = false;
+        var directStopAttempted = false;
         var completedTurnObserved = false;
         var runtimeExecutionRecorded = false;
         string? completedCdsSessionId = null;
@@ -785,6 +786,7 @@ public sealed class OpenDesignRemoteArtifactExecutor : IDesignArtifactExecutor, 
             async Task CheckWorkspaceLossAsync()
             {
                 if (!run.DeliverySessionContainers || !receiptConfirmed || ct.IsCancellationRequested) return;
+                directStopAttempted = true;
                 var stopped = await ReleaseDeliverySessionAsync(run, session.Id, hasResult: false);
                 cleanupScheduled = true;
                 if (CanVerifyInterruptedDelivery(run, session, stopped))
@@ -850,6 +852,7 @@ public sealed class OpenDesignRemoteArtifactExecutor : IDesignArtifactExecutor, 
                             completedMessageId = OpenDesignEventTranslator.ReadPayloadString(item.PayloadJson, "clientMessageId");
                             if (run.DeliverySessionContainers)
                             {
+                                directStopAttempted = true;
                                 await ReleaseDeliverySessionAsync(run, session.Id);
                                 cleanupScheduled = true;
                                 yield return new DesignArtifactExecutorChunk("delta", package.IndexHtml, package.Files);
@@ -946,7 +949,7 @@ public sealed class OpenDesignRemoteArtifactExecutor : IDesignArtifactExecutor, 
                         ? "登记已完成 OpenDesign 会话清理账本失败 session={SessionId}"
                         : "停止未完成的 OpenDesign 远程会话失败 session={SessionId}",
                     session.Id),
-                directStopAttempted: completedTurnObserved && run.DeliverySessionContainers);
+                directStopAttempted: directStopAttempted);
         }
     }
 
@@ -1111,7 +1114,7 @@ public sealed class OpenDesignRemoteArtifactExecutor : IDesignArtifactExecutor, 
                 onFailure(ex, true);
             }
         }
-        // 完成事件已经执行过有界停止确认。保留清理登记机会，避免在 finally 再次发起停止。
+        // 完成事件和会话中断都可能已执行过有界停止确认。保留清理登记机会，避免在 finally 再次发起停止。
         if (cleanupScheduled || directStopAttempted) return cleanupScheduled;
         try
         {

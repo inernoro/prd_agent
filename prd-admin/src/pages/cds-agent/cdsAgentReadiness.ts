@@ -48,6 +48,27 @@ export type SessionRuntimeState = {
   elapsedSeconds: number;
 };
 
+export function sessionAfterStopReceipt<T extends { id: string; status: string; updatedAt: string }>(
+  current: T, item: T,
+): T {
+  if (current.id !== item.id) return current;
+  const age = Date.parse(current.updatedAt) - Date.parse(item.updatedAt);
+  if (age > 0) return current;
+  const terminal = current.status === 'stopped' || current.status === 'failed';
+  if (terminal && !(age < 0) && item.status === 'stopping') return current;
+  return item;
+}
+
+export function resolveStopReceipt(sessionId: string, item: { id: string; status: string }) {
+  if (item.id === sessionId && item.status === 'stopped') {
+    return { phase: 'completed', label: '任务已停止', detail: '结果和事件仍可查看。' } as const;
+  }
+  if (item.id === sessionId && item.status === 'stopping') {
+    return { phase: 'stopping', label: '正在停止任务', detail: '等待原工作区确认，请勿重复停止。' } as const;
+  }
+  return { phase: 'failed', label: '尚未确认任务停止', detail: '请刷新原会话，核对任务状态和最近事件。' } as const;
+}
+
 export function resolveSessionRuntimeState(
   input: SessionRuntimeStateInput | null | undefined,
   nowMs = Date.now(),

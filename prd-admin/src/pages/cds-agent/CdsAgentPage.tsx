@@ -1,7 +1,7 @@
 import { PageHeader } from '@/components/design/PageHeader';
 import { SegmentPills } from '@/components/design/SegmentPills';
 import { Button } from '@/components/design/Button';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Archive, CalendarClock, Copy, Cpu, Download, FileSearch, FileText, GitCompare, GitPullRequest, Globe2, KeyRound, ListChecks, MessageSquare, MousePointerClick, Network, PauseCircle, Play, Plus, RefreshCw, Route, Search, Send, Server, ShieldCheck, Square, Terminal, UserCheck } from 'lucide-react';
 
 import { MapSpinner, MapSectionLoader } from '@/components/ui/VideoLoader';
@@ -56,7 +56,7 @@ import {
   type InfraAgentSessionView,
   type InfraAgentSlaDashboardView,
 } from '@/services/real/infraAgentSessions';
-import { resolveExecutionRunway, resolveProviderEvidenceState, resolveSessionRuntimeState } from './cdsAgentReadiness';
+import { resolveExecutionRunway, resolveProviderEvidenceState, resolveSessionRuntimeState, resolveStopReceipt, sessionAfterStopReceipt } from './cdsAgentReadiness';
 
 const EVENT_PAGE_LIMIT = 500;
 const EVENT_MAX_BATCHES_PER_REFRESH = 20;
@@ -1055,6 +1055,11 @@ export default function CdsAgentPage() {
     [nowTick, sessions],
   );
   const activeSession = sessions.find((item) => item.id === activeSessionId) ?? sortedSessions[0] ?? null;
+  const activeSessionRef = useRef(activeSession);
+  useLayoutEffect(() => {
+    activeSessionRef.current = activeSession;
+    return () => { activeSessionRef.current = null; };
+  }, [activeSession]);
   const activeSessionRuntimeState = useMemo(
     () => resolveSessionRuntimeState(activeSession, nowTick),
     [activeSession, nowTick],
@@ -1180,6 +1185,7 @@ export default function CdsAgentPage() {
       options.skipEvents ? Promise.resolve([]) : fetchEventsSince(sessionId, afterSeq),
       getInfraAgentLogs(sessionId),
     ]);
+    if (activeSessionRef.current?.id !== sessionId) return;
     if (messagesRes.success) setMessages(messagesRes.data?.items ?? []);
     if (!options.skipEvents) {
       setEvents((prev) => {
@@ -2981,25 +2987,38 @@ export default function CdsAgentPage() {
   async function stopSession() {
     if (!activeSession) return;
     const sessionId = activeSession.id;
-    setSimplePhase('stopping', '正在停止任务', '正在通知 CDS/runtime 取消当前运行', activeSession);
+    setSimplePhase('stopping', '正在停止任务', '正在通知工作区停止当前任务', activeSession);
     setBusy(true);
     try {
       const res = await stopInfraAgentSession(sessionId);
+      const selected = activeSessionRef.current;
       if (!res.success || !res.data?.item) {
+        if (selected?.id !== sessionId) return;
         setSimplePhase('failed', '停止失败', res.error?.message ?? '请稍后重试', activeSession, res.error);
         toast.error('停止失败', res.error?.message ?? '请稍后重试');
-        await refreshDetail(sessionId);
         return;
       }
-      upsertSession(res.data.item);
-      await refreshDetail(res.data.item.id);
-      setSimplePhase('completed', '任务已停止', '运行已进入 stopped/stopping，结果和事件仍可复盘', res.data.item);
-      clearSimplePhaseAfterSuccess();
+      const item = res.data.item;
+      // A late acknowledgement can update its own row, never the current selection.
+      if (item.id === sessionId) {
+        setSessions(prev => sortSessions(prev.map(row => row.id === sessionId ? sessionAfterStopReceipt(row, item) : row)));
+      }
+      if (selected?.id !== sessionId) return;
+      const receipt = resolveStopReceipt(sessionId, item.id === sessionId ? sessionAfterStopReceipt(selected, item) : item);
+      setSimplePhase(receipt.phase, receipt.label, receipt.detail, selected);
+      if (receipt.phase === 'completed') clearSimplePhaseAfterSuccess();
+      if (receipt.phase === 'failed') toast.error(receipt.label, receipt.detail);
     } catch (err) {
+      if (activeSessionRef.current?.id !== sessionId) return;
       setSimplePhase('failed', '停止失败', err instanceof Error ? err.message : '请稍后重试', activeSession);
       toast.error('停止失败', err instanceof Error ? err.message : '请稍后重试');
-      await refreshDetail(sessionId);
     } finally {
+      // Refreshing logs cannot confirm or invalidate the stop acknowledgement.
+      if (activeSessionRef.current?.id === sessionId) {
+        await refreshDetail(sessionId).catch(() => {
+          if (activeSessionRef.current?.id === sessionId) toast.warning('会话详情未刷新', '请重新打开原会话查看最新事件。');
+        });
+      }
       setBusy(false);
     }
   }
@@ -3830,7 +3849,7 @@ export default function CdsAgentPage() {
           {/* 只在失败时显示诊断卡(含 复制诊断/traceId)。正常发送/运行/完成阶段不再弹这张
               「正在发送任务…」开发者卡片——进度已由对话里的用户气泡(sending/sent)+「正在生成回复/思考」
               气泡 + 右栏运行进展承载。修复用户反馈:发出去后冒出奇怪的诊断对话框。 */}
-          {simpleRunState && simpleRunState.phase === 'failed' && (
+          {simpleRunState?.phase === 'failed' && (!simpleRunState.sessionId || simpleRunState.sessionId === activeSession?.id) && (
             <div
               className="mt-2 rounded-xl px-3 py-2 text-xs"
               style={{
@@ -4142,7 +4161,7 @@ export default function CdsAgentPage() {
                           )}
                           {(block.msg.status === 'sending' || block.msg.status === 'failed') && (
                             <div className="mt-1 text-[11px] text-token-muted">
-                              {block.msg.status === 'failed' ? '发送失败，请检查上方错误后重试。' : simpleSubmitStatus || '正在提交…'}
+                              {block.msg.status === 'failed' ? '发送失败，请检查上方错误后重试。' : (simpleRunState?.sessionId === activeSession?.id && simpleSubmitStatus) || '正在提交…'}
                             </div>
                           )}
                         </div>

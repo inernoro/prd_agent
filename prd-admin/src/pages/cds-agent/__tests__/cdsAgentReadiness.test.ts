@@ -1,6 +1,29 @@
 import { describe, expect, it } from 'vitest';
 
-import { resolveExecutionRunway, resolveProviderEvidenceState, resolveSessionRuntimeState } from '../cdsAgentReadiness';
+import { resolveExecutionRunway, resolveProviderEvidenceState, resolveSessionRuntimeState, resolveStopReceipt, sessionAfterStopReceipt } from '../cdsAgentReadiness';
+
+describe('工作区停止回执', () => {
+  it.each(['stopped', 'failed'])('晚到的停止中不能把刚读回的 %s 回滚', (status) => {
+    const current = { id: 'a', status, updatedAt: '2026-12-19T01:00:01Z' };
+    const pending = { id: 'a', status: 'stopping', updatedAt: '2026-12-19T01:00:00Z' };
+    expect(sessionAfterStopReceipt(current, pending)).toBe(current);
+    expect(sessionAfterStopReceipt(current, { ...pending, updatedAt: current.updatedAt })).toBe(current);
+    expect(sessionAfterStopReceipt(pending, current)).toBe(current);
+    expect(sessionAfterStopReceipt(current, { ...current, id: 'b' })).toBe(current);
+  });
+
+  it.each([
+    ['same', 'stopped', 'completed'],
+    ['same', 'stopping', 'stopping'],
+    ['same', 'failed', 'failed'],
+    ['same', 'running', 'failed'],
+    ['other', 'stopped', 'failed'],
+  ])('只认原会话的终态 %s %s', (id, status, phase) => {
+    const receipt = resolveStopReceipt('same', { id, status });
+    expect(receipt.phase).toBe(phase);
+    expect(receipt.label === '任务已停止').toBe(phase === 'completed');
+  });
+});
 
 describe('CDS Agent provider readiness evidence', () => {
   it('does not let old session events pass S1/S2/S3 while R1 is blocked', () => {
