@@ -259,6 +259,12 @@ export function designQuestionCases(entry: DesignEntry, version: DesignVersion, 
 export const designQuestionPlanEnabled = (version: DesignVersion) =>
   Boolean(version.highlights || version.ways || version.waysOff || designProgramEvidenceRequired(version));
 
+/** 只展示、操作当前稿件这次运行锁定的任务，独立验收无此绑定。 */
+export function matchesDesignTask(task: AcceptanceTask, entry: DesignEntry, run: DesignRun): boolean {
+  return Boolean(run.taskId) && task.id === run.taskId && task.projectId === entry.projectId && task.designId === entry.id
+    && task.version === run.version && task.upgradeId === run.upgradeId && task.commit === run.commit;
+}
+
 export function lockedDesignQuestions(task: AcceptanceTask, entry: DesignEntry, version: DesignVersion, run: DesignRun): DesignQuestion[] {
   const legacy = new Map(designQuestions(entry, version, run).map(question => [question.id, question]));
   return task.cases.map(row => {

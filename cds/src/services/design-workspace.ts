@@ -6,7 +6,7 @@ import type { DesignHandoffExecutor } from './design-handoff-browser.js';
 import { randomUUID } from 'node:crypto';
 import type { AcceptanceCase, AcceptanceTask } from '../acceptance-types.js';
 import { AcceptanceError, type AcceptanceTaskService } from './acceptance-tasks.js';
-import { designActiveQuestionWays, designQuestionArtifactPrefix, designQuestionCases, designQuestionPlanEnabled, designQuestionWays, type DesignQuestion } from '../shared/design-questions.js';
+import { matchesDesignTask, designActiveQuestionWays, designQuestionArtifactPrefix, designQuestionCases, designQuestionPlanEnabled, designQuestionWays, type DesignQuestion } from '../shared/design-questions.js';
 import { designComparisonCases, designProgramAnswer, designSmokeAssertions, reviewOfProgramImage, verifiedDesignProgramRow } from './design-question-evidence.js';
 import type {
   DesignCell, DesignComment, DesignEntry, DesignFramework, DesignFrameworkCheck, DesignMaterial, DesignReviewer, DesignReviewNotice, DesignRun, DesignScreen, DesignSlot, DesignSmokeEnvironment, DesignVersion, DesignWorkspace,
@@ -1109,7 +1109,7 @@ export class DesignWorkspaceService {
     if (!task.designId) return;
     const entry = (await this.load(task.projectId)).designs.get(task.designId);
     const run = entry?.runs.find(row => row.taskId === task.id);
-    if (!entry || !run || run.version !== task.version || run.upgradeId !== task.upgradeId || run.commit !== task.commit) {
+    if (!entry || !run || !matchesDesignTask(task, entry, run)) {
       return missing('未找到关联的设计验收运行');
     }
     if (!writable) return;
