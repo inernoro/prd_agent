@@ -5,6 +5,33 @@ namespace PrdAgent.Api.Tests.Controllers;
 
 public class DocumentSearchTests
 {
+    [Theory]
+    [InlineData("那还有其他文档提到了报名吗？", true, false)]
+    [InlineData("这几篇之外，能查到报名地点吗？", true, false)]
+    [InlineData("再找两份关于报名的资料。", true, false)]
+    [InlineData("还有哪些资料提及报名？", true, false)]
+    [InlineData("有没有另外两篇文档提到报名？", true, false)]
+    [InlineData("这些文件以外还能找到报名信息吗？", true, false)]
+    [InlineData("那接驳车呢？", false, false)]
+    [InlineData("这几篇还有其他安排吗？", false, true)]
+    [InlineData("第 2 篇还提到了别的活动吗？", false, true)]
+    public void DistinguishesNewSourcesFromOtherDetails(string question, bool outside, bool limited)
+    {
+        Assert.Equal(outside, DocumentSearch.RequestsOtherSources(question));
+        Assert.Equal(limited, DocumentSearch.RefersOnlyToPrevious(question));
+    }
+
+    [Theory]
+    [InlineData("那还有其他文档提到了报名吗？")]
+    [InlineData("其他资料提到报名吗？")]
+    [InlineData("还有哪些文章提到了报名？")]
+    [InlineData("这几篇以外，另外两份资料提及报名了吗？")]
+    public void SourceInstructionsAreNotKeywords(string question)
+    {
+        Assert.Equal(["报名"], DocumentSearch.Terms(question, true));
+        Assert.Equal([question], DocumentSearch.Terms(question, false));
+    }
+
     [Fact]
     public void SpecificMatchDoesNotFillPromptWithLooseMatches()
     {

@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using MongoDB.Driver;
 using Moq;
 using PrdAgent.Api.Controllers.Api;
+using PrdAgent.Api.Services;
 using PrdAgent.Core.Interfaces;
 using PrdAgent.Core.Models;
 using PrdAgent.Infrastructure.Database;
@@ -106,6 +107,57 @@ public class DocumentKnowledgeSearchTests
             await db.DocumentStores.UpdateOneAsync(s => s.Id == "team", Builders<DocumentStore>.Update.Set(s => s.SharedTeamIds, []));
             (await Query("青竹市集", true)).GetProperty("items").GetArrayLength().ShouldBe(2);
             (await Next("那么这两篇呢？")).GetProperty("items").GetArrayLength().ShouldBe(1);
+        }
+        finally { await db.Database.Client.DropDatabaseAsync(db.Database.DatabaseNamespace.DatabaseName); }
+    }
+
+    [Fact]
+    public async Task FullCitationListDoesNotBlockNewSources()
+    {
+        var db = Database();
+        try
+        {
+            await db.DocumentStores.InsertManyAsync([
+                new() { Id = "mine", OwnerId = "reader" },
+                new() { Id = "other", OwnerId = "writer", IsPublic = true },
+                new() { Id = "private", OwnerId = "writer" }
+            ]);
+            var previous = Enumerable.Range(1, DocumentSearch.SourceLimit).Select(n => $"old-{n}").ToArray();
+            var docs = previous.Select(id => new ParsedPrd { Id = id, RawContent = "前期安排：报名后在北门签到。" }).ToList();
+            docs.AddRange([
+                new() { Id = "signup", RawContent = "报名入口在东门。" },
+                new() { Id = "distractor", RawContent = "其他资料提到了茶点。" },
+                new() { Id = "bus", RawContent = "接驳车在南门等候。" },
+                new() { Id = "hidden", RawContent = "报名、接驳车、保密安排。" }
+            ]);
+            await db.Documents.InsertManyAsync(docs);
+            await db.DocumentEntries.InsertManyAsync(docs.Select(doc => new DocumentEntry
+            {
+                Id = doc.Id, Title = doc.Id, DocumentId = doc.Id,
+                StoreId = doc.Id switch { "hidden" => "private", "bus" => "other", _ => "mine" }
+            }));
+            var user = Controller(db, "reader");
+            async Task<string[]> Next(string query, string scope = "all")
+            {
+                var response = await user.SearchKnowledge(new(query, scope, "mine", ForAnswer: true,
+                    PreviousEntryIds: previous), default);
+                var ids = Data(response).GetProperty("items").EnumerateArray()
+                    .Select(e => e.GetProperty("EntryId").GetString()!).ToArray();
+                ids.Length.ShouldBeLessThanOrEqualTo(DocumentSearch.SourceLimit);
+                ids.ShouldNotContain("hidden");
+                return ids;
+            }
+
+            (await Next("这几篇中哪篇提到了报名？")).ShouldBe(previous);
+            (await Next("第 2 篇有接驳车吗？")).ShouldBe(previous);
+            (await Next("那还有其他文档提到了报名吗？")).ShouldBe(new[] { "signup" });
+            (await Next("那还有其他文档提到了报名吗？", "store")).ShouldBe(new[] { "signup" });
+            (await Next("那还有其他资料提到入场费吗？")).ShouldBeEmpty();
+            var expanded = await Next("那接驳车呢？");
+            expanded.Last().ShouldBe("bus");
+            expanded.Take(expanded.Length - 1).ShouldBe(previous.Intersect(expanded).ToArray());
+            (await Next("那接驳车呢？", "store")).ShouldNotContain("bus");
+            (await Next("这几篇之外还有哪些文档提到了保密安排？")).ShouldBeEmpty();
         }
         finally { await db.Database.Client.DropDatabaseAsync(db.Database.DatabaseNamespace.DatabaseName); }
     }

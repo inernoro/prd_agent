@@ -19,11 +19,20 @@ internal static class DocumentSearch
     public static bool IsContinuation(string query) => RefersOnlyToPrevious(query) || Regex.IsMatch(query,
         @"上(一轮|文|面|一条|一篇|次)|刚才|前面|上述|这些|那几|这几|它[们的呢是有]|第\s*[一二三四五六七八1-8]\s*(篇|份|条|个)|\[[1-8]\]|其中|两(篇|份|者)|这(个|篇|份|段|条)|^(那[么，, ]?|再|继续|还有|展开|接着|所以|换成|能再)|^.{0,12}呢[？?！!]?$");
 
+    // 只有明确另找来源才排除上轮文档。“这几篇还有其他安排吗”问的是内容，不是其他资料。
+    private const string SourceNoun = @"(?:文档|资料|文章|文件|来源)";
+    private const string SourceObject = @"(?:(?:几|两|[一二三四五六七八1-8])?(?:篇|份)" + SourceNoun + "?|些?" + SourceNoun + ")";
+    private const string OtherSources =
+        @"(?:(?:那?还有(?:没有)?|有没有)?(?:其[他它]的?|别的|另外的?|还有哪些|再找)" + SourceObject +
+        @"|(?:这|那|上述|刚才的?)" + SourceObject + @"(?:之外|以外))";
+
+    public static bool RequestsOtherSources(string query) => Regex.IsMatch(query, OtherSources);
+
     // 明确说“这几篇中 / 第 2 篇”时，其他库碰巧有同一个关键词也不应混进本轮。
     // 普通衔接语（如“那接驳车呢”）仍需在选定范围检索新资料。
     public static bool RefersOnlyToPrevious(string query) =>
         Regex.IsMatch(query, @"(?:这|那|前|上[述面]?|刚才的?)(?:几|两|些|[一二三四五六七八1-8])?(?:篇|份|条|段|文章|文档|资料)|第\s*[一二三四五六七八1-8]\s*(?:篇|份|条|个)|\[[1-8]\]|两者|它们|其中")
-        && !Regex.IsMatch(query, "其他|别的|之外|以外|另外|再找|所有知识库|全部知识库");
+        && !RequestsOtherSources(query) && !Regex.IsMatch(query, "之外|以外|另外|再找|所有知识库|全部知识库");
 
     public static bool IsOverview(string query) => Regex.IsMatch(query, "总结|概述|概览|综述|汇总|梳理|有哪些(文档|内容|资料)|主要内容");
 
@@ -34,6 +43,8 @@ internal static class DocumentSearch
         // 排除只描述回答格式的独立分句，避免“请用表格”的命中淹没业务词。
         var subject = string.Join(" ", Regex.Split(query, @"[，,。！？!?；;\n]").Where(part =>
             !Regex.IsMatch(part.Trim(), @"^(?:我习惯|我喜欢|我偏好|以后|今后|默认|请记住|请用|用)(?:请|用|先|比较时|回答时|给出|列出|给|说|中文|英文|表格|列表|分点|要点|简洁|结论|再|依据|回答|比较|呈现|一下|原文|引用|出处|的方式|地|记住|明细)+$")));
+        // “其他资料提到…”是检索指令，不能只因正文有“其他资料”就把无关文档交给模型。
+        subject = Regex.Replace(subject, OtherSources + @"(?:提到|提及|说到|写到|关于)?", " ");
         var pieces = Regex.Split(subject.ToLowerInvariant(),
             @"主要内容|概述|概览|汇总|梳理|综述|这两篇|这两份|这几份|有哪些文档|请问|请帮我|请根据|请用|请给出|为什么|怎么|什么|哪些|多少|是否|应该|需要|如何|可以|分别|对比|比较|根据|提供|告诉我|总结|说明|引用|给出|依据|请|这几篇|全文|文档|知识库|目前|的|和|与|在|了|吗|呢|有|是|及|跟|或|[^\p{L}\d_\-]+")
             .Where(s => s.Length >= 2 && s is not ("一下" or "所有" or "时候" or "以及" or "还有" or "这个" or "那些" or "这些" or "其中" or "原文" or "内容" or "资料" or "时间" or "地点" or "请教" or "回答" or "相关" or "可能" or "提到" or "这里" or "分别"))
@@ -119,7 +130,7 @@ internal static class DocumentSearch
                 var summary = entry.Summary ?? "";
                 var score = Relevance(entry.Title, terms) * 3 + Relevance(summary, terms) + Relevance(preview, terms) * 2;
                 if (score == 0 && !previous.Contains(entry.Id)) continue;
-                if (previous.Contains(entry.Id)) score += 24;
+                // 上轮来源可用于补充上下文，但不能靠固定加分压过本轮真正的关键词命中。
                 results.Add(new Hit(entry.Id, entry.StoreId, entry.Title, preview.Length > 0 ? preview : Excerpt(summary, terms, PreviewChars),
                     score, entry.UpdatedAt));
             }
@@ -134,13 +145,6 @@ internal static class DocumentSearch
         if (hits.Count == 0) return hits;
         var threshold = hits.Max(x => x.Score) / 10.0;
         return hits.Where(x => previous.Contains(x.EntryId) || x.Score >= threshold).ToList();
-    }
-
-    public static IEnumerable<Hit> KeepReferenceOrder(IEnumerable<Hit> hits, string[] previous)
-    {
-        if (previous.Length == 0) return hits;
-        var order = previous.Select((id, i) => (id, i)).ToDictionary(x => x.id, x => x.i);
-        return hits.OrderBy(hit => order.GetValueOrDefault(hit.EntryId, int.MaxValue));
     }
 
     public static IEnumerable<Hit> Rank(IEnumerable<Hit> hits, bool diversify)

@@ -68,17 +68,20 @@ public partial class DocumentStoreController
         var terms = DocumentSearch.Terms(query, request.ForAnswer);
         // 只有“这几篇、刚才提到的、那它呢”等指代式追问才带回上轮来源。
         // 新主题无命中时不能拿旧文档或随意挑的文档来回答。
-        var previousIds = request.ForAnswer && DocumentSearch.IsContinuation(query)
+        var otherSources = request.ForAnswer && DocumentSearch.RequestsOtherSources(query);
+        var previousIds = request.ForAnswer && (otherSources || DocumentSearch.IsContinuation(query))
             ? (request.PreviousEntryIds ?? []).Take(DocumentSearch.SourceLimit).Where(id => !string.IsNullOrWhiteSpace(id)).Distinct().ToArray() : [];
         var previous = previousIds.ToHashSet();
-        if (previous.Count > 0 && DocumentSearch.RefersOnlyToPrevious(query))
+        if (previous.Count > 0 && otherSources)
+            scope &= Builders<DocumentEntry>.Filter.Nin(e => e.Id, previousIds);
+        else if (previous.Count > 0 && DocumentSearch.RefersOnlyToPrevious(query))
             scope &= Builders<DocumentEntry>.Filter.In(e => e.Id, previousIds);
         var overview = request.ForAnswer && terms.Length == 0 && previous.Count == 0 && DocumentSearch.IsOverview(query);
         var hits = await DocumentSearch.FindAsync(_db, scope, terms, previous, overview, ct);
         if (request.ForAnswer) hits = DocumentSearch.Focused(hits, previous);
         var ranked = DocumentSearch.Rank(hits, all && request.ForAnswer);
-        // 用户说“第 2 篇”时保持上轮的编号次序。撤权项不会重新加入候选。
-        var selected = DocumentSearch.KeepReferenceOrder(ranked, previousIds)
+        // 先按本轮相关度选出有效资料，多取一页候选以补足已移动、撤权或无正文的项。
+        var selected = ranked
             .Skip((request.Page - 1) * pageSize).Take(request.ForAnswer ? pageSize * 2 : pageSize).ToList();
         var sources = new List<KnowledgeSource>();
         if (selected.Count > 0)
@@ -106,6 +109,12 @@ public partial class DocumentStoreController
                 sources.Add(new KnowledgeSource(store.Id, store.Name, entry.Id, entry.Title, excerpt));
                 if (sources.Count == pageSize) break;
             }
+        }
+        // 确定入选集合后，才按原编号排列保留的来源。若成员变动，前端不会沿用已错位的历史引用。
+        if (previousIds.Length > 0 && !otherSources)
+        {
+            var order = previousIds.Select((id, i) => (id, i)).ToDictionary(x => x.id, x => x.i);
+            sources = sources.OrderBy(x => order.GetValueOrDefault(x.EntryId, int.MaxValue)).ToList();
         }
         return Ok(ApiResponse<object>.Ok(new
         {
