@@ -9,6 +9,8 @@ import { isDefectShareUrl } from '@/lib/agentAccessPrompts';
 import { useLocation, useSearchParams } from 'react-router-dom';
 import { Headphones, AlertTriangle, ArrowRight, BookOpen, ChevronRight, Copy, Plug, Plus, RefreshCw, Search, ShieldCheck, Settings2, Activity, SlidersHorizontal, Image, PenLine, Clock3, History, Unplug } from 'lucide-react';
 import { Dialog } from '@/components/ui/Dialog';
+import { PageHeader } from '@/components/design/PageHeader';
+import { SegmentPills } from '@/components/design/SegmentPills';
 import { Button } from '@/components/design/Button';
 import { PrdLoader } from '@/components/ui/PrdLoader';
 import { RelativeTime } from '@/components/ui/RelativeTime';
@@ -72,8 +74,19 @@ export default function McpConsolePage() {
     if (value === 'clients') next.delete('tab'); else next.set('tab', value);
     return next;
   }, { replace: true });
+  const speechDetail = !!searchParams.get('run');
+  const speechView = searchParams.get('view');
+  const backFromSpeech = mobile && tab === 'speech' && (speechDetail || speechView === 'history' || speechView === 'settings')
+    ? () => setSearchParams(current => {
+      const next = new URLSearchParams(current);
+      next.delete('run');
+      if (speechDetail) next.set('view', 'history'); else next.delete('view');
+      return next;
+    }, { replace: true })
+    : undefined;
   const [quotaTarget, setQuotaTarget] = useState<McpClientDto | null>(null);
   const [revokeTarget, setRevokeTarget] = useState<McpClientDto | null>(null);
+  const [speechTools, setSpeechTools] = useState<HTMLDivElement | null>(null);
   const [refreshToken, setRefreshToken] = useState(0);
   const [callsKeyId, setCallsKeyId] = useState('');
   const [callsStatus, setCallsStatus] = useState('');
@@ -155,21 +168,27 @@ export default function McpConsolePage() {
     {mobile && <MobileCreateSheet title="智能体接入台" open={createMenu} onClose={() => setCreateMenu(false)} items={[
       { key: 'connect', label: '接入客户端', icon: <Plug size={17} />, onClick: () => setConnectOpen(true) },
       { key: 'guide', label: '接入指南', icon: <BookOpen size={17} />, onClick: () => setGuideOpen(true) },
-      { key: 'refresh', label: refreshing ? '正在刷新' : '刷新', icon: <RefreshCw size={17} />, disabled: refreshing, onClick: () => void refresh() },
+      ...(tab === 'speech' ? [] : [{ key: 'refresh', label: refreshing ? '正在刷新' : '刷新', icon: <RefreshCw size={17} />, disabled: refreshing, onClick: () => void refresh() }]),
       { key: 'settings', label: '接入配置', icon: <Settings2 size={17} />, onClick: () => setTab('settings') },
     ]} />}
-    <header className="mcp-header">
-      <h1 className="shrink-0 whitespace-nowrap">智能体接入台</h1>
-      <div className="mcp-tabs" role="tablist" aria-label="接入管理视图">{TABS.map(item => <button type="button" role="tab" key={item.key} aria-selected={tab === item.key} onClick={() => item.key === 'calls' ? viewCalls() : setTab(item.key)}>{<item.icon size={13} aria-hidden />}{item.label}{item.key === 'clients' && <span>{activeCount}</span>}</button>)}</div>
-      {!mobile && <div className="mcp-header-actions toolbar-actions">
+    <div className="mcp-header">
+      <PageHeader title="智能体接入台" onBack={backFromSpeech}
+        backLabel={speechDetail ? '返回历史记录' : '返回创作工作台'} meta={
+        <SegmentPills<Tab> semantics="tabs" ariaLabel="接入管理视图" className="mcp-tabs min-w-0"
+          options={TABS.map(item => ({
+            value: item.key, label: item.label, icon: !mobile && <item.icon size={14} className="hidden xl:block" aria-hidden />,
+            badge: !mobile && item.key === 'clients' ? <span className="text-xs">{activeCount}</span> : undefined,
+          }))}
+          value={tab} onChange={key => key === 'calls' ? viewCalls() : setTab(key)} />
+      } actions={tab === 'speech' ? <div ref={setSpeechTools} className="flex items-center gap-2" /> : !mobile && <>
         <Button size="sm" aria-label={refreshing ? '正在刷新' : '刷新'} disabled={refreshing} onClick={() => void refresh()}><RefreshCw size={14} aria-hidden className={refreshing ? 'animate-spin' : undefined} /><span className="hidden lg:inline">刷新</span></Button>
         <Button size="sm" aria-label="接入指南" className="mcp-guide-button" onClick={() => setGuideOpen(true)}><BookOpen size={14} aria-hidden />接入指南</Button>
         <Button size="sm" variant="primary" aria-label="接入客户端" onClick={() => setConnectOpen(true)}><Plus size={14} aria-hidden /><span>接入<span className="hidden sm:inline">客户端</span></span></Button>
-      </div>}
-    </header>
+      </>} />
+    </div>
     {loadError && <div className="mcp-alert" role="alert"><AlertTriangle size={16} aria-hidden /><span>刷新失败：{loadError} 当前保留上次加载的数据。</span><button onClick={() => void refresh()} disabled={refreshing}>重试</button></div>}
     {tab === 'calls' && (today.failed > 0 || today.denied > 0) && <div className="mcp-alert"><AlertTriangle size={17} aria-hidden /><span>{today.failed > 0 && <>今日有 <b>{today.failed} 次</b>调用失败</>}{today.failed > 0 && today.denied > 0 && '；'}{today.denied > 0 && <>{today.denied} 次被权限或额度限制拦截</>}</span>{today.failed > 0 && <button onClick={() => viewCalls('error')}>查看失败记录<ArrowRight size={14} aria-hidden /></button>}{today.denied > 0 && <button onClick={() => viewCalls('denied')}>查看被拦截记录<ChevronRight size={14} aria-hidden /></button>}</div>}
-    {tab === 'speech' ? <SpeechPanel refreshToken={refreshToken} /> : tab === 'calls' ? <div className="mcp-tab-content lg:min-h-0 lg:flex-1">
+    {tab === 'speech' ? <SpeechPanel refreshToken={refreshToken} toolsHost={speechTools} /> : tab === 'calls' ? <div className="mcp-tab-content lg:min-h-0 lg:flex-1">
       <details className="mcp-trend-disclosure" open={trendOpen} onToggle={event => setTrendOpen(event.currentTarget.open)}>
         <summary>查看调用趋势</summary>
         {trendOpen && <Suspense fallback={<p className="mcp-trend-loading">正在加载趋势图…</p>}><McpCallTrendChart trend={overview.callTrend} /></Suspense>}

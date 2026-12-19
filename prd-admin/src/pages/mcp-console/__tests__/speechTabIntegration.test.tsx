@@ -30,9 +30,12 @@ it('新版接入台保留语音历史深链，并能从客户端页签再次进�
   root = createRoot(container);
   await act(async () => root!.render(<MemoryRouter initialEntries={['/mcp-console?tab=speech&run=existing-run']}><McpConsolePage /><Location /></MemoryRouter>));
   expect(container.textContent).toContain('语音创作内容');
+  expect(container.querySelectorAll('header')).toHaveLength(1);
+  expect(container.querySelector('button[aria-label="接入客户端"]')).toBeNull();
   const tab = (label: string) => Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(item => item.textContent?.startsWith(label))!;
   await act(async () => tab('客户端').click());
   expect(container.textContent).toContain('当前没有已接入的客户端');
+  expect(container.querySelector('button[aria-label="接入客户端"]')).toBeTruthy();
   expect(container.querySelector('output')?.textContent).toBe('?run=existing-run');
   await act(async () => tab('语音创作').click());
   expect(container.textContent).toContain('语音创作内容');

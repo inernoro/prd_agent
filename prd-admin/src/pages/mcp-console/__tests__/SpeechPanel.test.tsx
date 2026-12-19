@@ -283,6 +283,73 @@ it('工作台和历史切换保留原稿，浏览操作不提交生成预设或�
   expect(services.saveSpeechSettings).not.toHaveBeenCalled();
 });
 
+it('语音操作只在接入台页头出现，往返配置和创作时稿件保持不变', async () => {
+  services.getSpeechSettings.mockResolvedValue(ok({ environment: 'preview', revision: 1, profiles: [profile], canManage: true }));
+  const toolbar = document.createElement('header');
+  host.before(toolbar);
+  try {
+    await act(async () => root.render(<MemoryRouter initialEntries={['/mcp-console?tab=speech']}>
+      <SpeechPanel refreshToken={0} toolsHost={toolbar} />
+    </MemoryRouter>));
+    expect(toolbar.querySelectorAll('[aria-label="刷新语音记录"]')).toHaveLength(1);
+    expect(host.querySelector('[aria-label="刷新语音记录"]')).toBeNull();
+    expect(host.querySelectorAll('.map-btn-primary')).toHaveLength(1);
+    expect(host.textContent).not.toContain('请输入需要朗读的文字');
+    await editStudioText('保留我的配音原稿');
+    await act(async () => toolbar.querySelector<HTMLButtonElement>('.speech-config-button')!.click());
+    expect(host.querySelector('.speech-settings')).toBeTruthy();
+    await act(async () => [...toolbar.querySelectorAll('button')].find(item => item.textContent === '创作工作台')!.click());
+    expect(host.querySelector('textarea')?.value).toBe('保留我的配音原稿');
+    expect(services.saveSpeechSettings).not.toHaveBeenCalled();
+    expect(services.generateSpeech).not.toHaveBeenCalled();
+  } finally { toolbar.remove(); }
+});
+
+it('历史筛选隐藏不匹配的音频详情，清空后恢复深链任务', async () => {
+  services.getSpeechRun.mockResolvedValue(ok(completed));
+  await render('/mcp-console?tab=speech&run=run-1');
+  const filter = host.querySelector<HTMLSelectElement>('select[aria-label="任务状态"]')!;
+  const change = (status: string) => act(async () => {
+    filter.value = status;
+    filter.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await change('failed');
+  expect(host.textContent).toContain('没有匹配的语音任务');
+  expect(host.textContent).not.toContain('音频：产品介绍');
+  await change('');
+  expect(host.textContent).toContain('音频：产品介绍');
+});
+
+it('普通用户从环境配置深链进入时仍可创作且看不到管理操作', async () => {
+  await render('/mcp-console?tab=speech&view=settings');
+  expect(host.querySelector('textarea[aria-label="需要朗读的文字"]')).toBeTruthy();
+  expect(host.querySelector('.speech-settings, .speech-config-button')).toBeNull();
+  expect(services.saveSpeechSettings).not.toHaveBeenCalled();
+});
+
+it('手机收起声音参数后仍能看到所选音色并直接生成', async () => {
+  const width = window.innerWidth;
+  const resize = (next: number) => act(async () => {
+    window.innerWidth = next;
+    window.dispatchEvent(new Event('resize'));
+  });
+  try {
+    await resize(375);
+    await render();
+    const toggle = host.querySelector<HTMLButtonElement>('.speech-voice-toggle')!;
+    expect(toggle.textContent).toContain('女声A');
+    expect(host.querySelector('[aria-label="音色"]')).toBeNull();
+    await act(async () => toggle.click());
+    expect(host.querySelector<HTMLSelectElement>('[aria-label="音色"]')?.value).toBe('a');
+    await act(async () => toggle.click());
+    await editStudioText('手机配音');
+    expect(host.querySelector<HTMLButtonElement>('.speech-generate-button')?.disabled).toBe(false);
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="更多语音操作"]')!.click());
+    expect(document.querySelector('.speech-mobile-tools')?.textContent).toContain('历史记录');
+    expect(services.generateSpeech).not.toHaveBeenCalled();
+  } finally { await resize(width); }
+});
+
 it('没有可用能力时仍能进入已有历史，普通用户没有环境管理入口', async () => {
   services.getSpeechCapabilities.mockResolvedValue(ok({ environment: 'preview', profiles: [] }));
   services.getSpeechSettings.mockResolvedValue(ok({ environment: 'preview', revision: 1, profiles: [], canManage: false }));
