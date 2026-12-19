@@ -87,6 +87,27 @@ describe('主线程诊断 · 卡顿归因', () => {
     expect(d.snapshot().stalls).toEqual([]);
   });
 
+  it.each(['state.snapshot.partial-clone', 'state.persist.serialize.global'])(
+    '快照细分可在分钟统计中查看，不与父项 %s 重复归因', parent => {
+      const clock = new FakeClock();
+      const d = new MainThreadDiagnostics(clock);
+      d.time(parent, () => {
+        clock.advance(200);
+        d.recordSection('state.snapshot.global.fixed', 80, 1024, 'breakdown');
+        d.recordSection('state.snapshot.global.history', 50, 0, 'breakdown');
+        d.recordSection('state.snapshot.global.runs', 70, 0, 'breakdown');
+      });
+      clock.advance(250 + STALL_TICK_MS);
+      d.tick();
+      const { current, stalls } = d.snapshot();
+      expect(current.sections).toHaveLength(4);
+      expect(current.sections).toContainEqual({
+        name: 'state.snapshot.global.fixed', count: 1, totalMs: 80, maxMs: 80, bytes: 1024,
+      });
+      expect(stalls[0]).toMatchObject({ ms: 450, parts: [{ name: parent, ms: 200 }], unattributedMs: 250 });
+    },
+  );
+
   it('卡顿窗口内结束的分段挂到这条卡顿上，剩余记为未标注', () => {
     const clock = new FakeClock();
     const d = new MainThreadDiagnostics(clock);
