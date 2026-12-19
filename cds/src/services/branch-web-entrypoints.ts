@@ -19,14 +19,29 @@ export function computePublishedBranchWebEntries(
   entry: BranchEntry,
   primaryRoot: string,
 ): Array<{ name: string; url: string; serviceId?: string; subdomain?: string; primary: boolean }> {
-  const project = stateService.getProject(entry.projectId);
-  const previewSlug = buildPreviewUrlForProject('', entry.branch, project, entry.projectId).previewSlug;
-  if (!previewSlug) return [];
+  return createPublishedBranchWebEntriesReader(stateService, primaryRoot)(entry);
+}
+
+/** A single synchronous pass over a list or preview mirror. Never share this
+ * snapshot across requests, projects' visibility scopes or asynchronous work. */
+export function createPublishedBranchWebEntriesReader(stateService: BranchWebEntryState, primaryRoot: string) {
   // 被已保存别名**或自定义域名**占走的 host，发布器不会写（那条路由指向别人的应用），
   // 面板与 GET /api/branches 也就不能把它当自己的入口列出来 —— 否则用户点开打开的是
   // 另一个分支的应用（Codex P1）。判据与发布器 / 入口表同用 occupiedHostOwners 一份，
   // 按**完整 host** 比（自定义域名存的是整条 host，只按标签判会漏）。
   const occupied = occupiedHostOwners(stateService.getAllBranches(), [primaryRoot]);
+  return (entry: BranchEntry) => publishedEntries(stateService, entry, primaryRoot, occupied);
+}
+
+function publishedEntries(
+  stateService: BranchWebEntryState,
+  entry: BranchEntry,
+  primaryRoot: string,
+  occupied: ReadonlyMap<string, string>,
+): ReturnType<typeof computePublishedBranchWebEntries> {
+  const project = stateService.getProject(entry.projectId);
+  const previewSlug = buildPreviewUrlForProject('', entry.branch, project, entry.projectId).previewSlug;
+  if (!previewSlug) return [];
   const profileById = new Map<string, BuildProfile>();
   for (const bp of stateService.getEffectiveProfilesForBranch(entry)) {
     // resolveEffectiveProfile applies branch profileOverrides (subdomain / readinessProbe / …),

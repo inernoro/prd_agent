@@ -10,7 +10,7 @@ import { assertProfileStorageBoundary, profileStoragePreflightFailure } from '..
 import { DOCKER_LOG_LIMIT_FLAGS } from '../services/docker-log-policy.js';
 import { normalizeRestrictedIpv4Allowlist } from '../services/restricted-ipv4-allowlist.js';
 import { createPreviewAddressRouter } from './preview-address.js';
-import { computePublishedBranchWebEntries, publicPreviewHost } from '../services/branch-web-entrypoints.js';
+import { computePublishedBranchWebEntries, createPublishedBranchWebEntriesReader, publicPreviewHost } from '../services/branch-web-entrypoints.js';
 import { preserveServingRuntime, runtimeRef, servingRuntime } from '../services/service-runtime.js';
 import { buildCdsSkillManifest, copyCdsSkillSource } from '../services/cds-skill-manifest.js';
 import { CDS_SKILL_KEYS } from '../shared/agent-setup.js';
@@ -5904,6 +5904,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
     payload: BranchesListPayload;
     serialized?: string;
     cardsSerialized?: string;
+    cardsSnapshot?: string;
     timings: Record<string, number>;
   }
   function branchCards(payload: BranchesListPayload) {
@@ -5954,7 +5955,8 @@ export function createBranchRouter(deps: RouterDeps): Router {
     // explicit operator action (`?live=true`) so passive page loads, polling,
     // widgets, and preview pages cannot silently turn reads into expensive
     // reconciliation work.
-    const branches = requestedBranches(branchFilter).filter(
+    const candidates = requestedBranches(branchFilter);
+    const branches = candidates.filter(
       (b) => !projectFilter || (b.projectId || 'default') === projectFilter,
     );
     markTiming('filterBranches');
@@ -6045,6 +6047,16 @@ export function createBranchRouter(deps: RouterDeps): Router {
     // 估时只依赖项目的两组样本。同一份列表每项目只计算一次，重算列表时读取新样本。
     const estimatesByProject = new Map<string, ReturnType<typeof stateService.getBranchDeployEstimate>>();
 
+    const profilesByProject = new Map<string, BuildProfile[]>();
+    const profilesFor = (pid: string): BuildProfile[] => {
+      let v = profilesByProject.get(pid);
+      if (!v) { v = stateService.getBuildProfilesForProject(pid); profilesByProject.set(pid, v); }
+      return v;
+    };
+    // Project definitions are common, extra profiles are branch-specific. Only reuse
+    // definitions for this computation. An explicit live read may await Git below.
+    const effectiveFor = (b: BranchEntry) => mergeBranchProfiles(profilesFor(b.projectId || 'default'), b);
+
     // Fetch latest commit subject + short SHA for each branch + 计算 v3 previewSlug
     // 让 dashboard 前端不再自己拼 URL（避免又出现"代码改了文档没跟上"），
     // 公式由 cds/src/services/preview-slug.ts 唯一控制。
@@ -6056,10 +6068,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
           : undefined;
         const projectSlug = preview?.projectIdentity.slug || b.projectId || '';
         const previewSlug = preview?.previewSlug || b.id;
-        const deployRuntime = summarizeBranchDeployRuntime(
-          b,
-          stateService.getEffectiveProfilesForBranch(b),
-        );
+        const deployRuntime = summarizeBranchDeployRuntime(b, effectiveFor(b));
         // 2026-06-20：随分支下发两种模式的历史中位预计耗时，分支卡片在
         // 构建中据此展示"预计 MM:SS（近 N 次中位值）"，无需额外请求。
         const projectId = b.projectId || 'default';
@@ -6137,8 +6146,87 @@ export function createBranchRouter(deps: RouterDeps): Router {
     // project B has 10 additional containers running (actual free = 171/186).
     const totalMemGB = Math.round(os.totalmem() / (1024 * 1024 * 1024));
     const maxContainers = Math.max(2, (totalMemGB - 1) * 2);
-    const runningContainers = countReservedContainers(Object.values(state.branches));
+    // Passive project lists already hold the unfiltered global snapshot. A
+    // narrowed detail read or a live reconcile still needs all current owners.
+    const allBranches = branchFilter || live ? stateService.getAllBranches() : candidates;
+    const runningContainers = countReservedContainers(allBranches);
     markTiming('capacity');
+    // 每个分支直接下发 CDS 在公开 previewDomain 上实际发布的用户可见 Web 入口。
+    // 路由拓扑(cds.subdomain)与入口展示(cds.web-entry-*)是两份职责：API/健康
+    // 路由可以发布，但不能因此自动出现在给人点击的 previewUrl(s) 中。
+    // rootDomains 可能包含隐藏、备用或内部路由域名，不能枚举到 Agent 面向的
+    // previewUrl(s) 中。仅在旧配置缺少 previewDomain 时兼容取首个 rootDomain。
+    // CLI / Agent 只能消费 previewUrl(s)，不得再根据其他字段猜域名。
+    const previewHost = publicPreviewHost(config);
+    if (live) profilesByProject.clear();
+    const readEntries = previewHost && branchesWithSubject.length ? createPublishedBranchWebEntriesReader({
+      getProject: id => stateService.getProject(id),
+      getAllBranches: () => allBranches,
+      getEffectiveProfilesForBranch: effectiveFor,
+    }, previewHost) : undefined;
+    for (const b of branchesWithSubject as Array<BranchEntry & {
+      previewSlug?: string;
+      previewUrl?: string;
+      previewUrls?: string[];
+      previewEntries?: Array<{ name: string; url: string; serviceId?: string; primary: boolean }>;
+    }>) {
+      const entries = readEntries?.(b) ?? [];
+      b.previewEntries = entries;
+      b.previewUrls = Array.from(new Set(entries.map((entry) => entry.url)));
+      b.previewUrl = b.previewUrls[0] || '';
+      // 父实例镜像来的分支：地址用父实例算好的那份（本实例的域名算出来的是一个不存在的入口）
+      if (b.mirror?.previewUrl) {
+        const parentUrls = b.mirror.previewUrls?.length ? b.mirror.previewUrls : [b.mirror.previewUrl];
+        b.previewUrls = parentUrls.filter((url) => !isPrivateApiDocPath(url));
+        b.previewUrl = b.previewUrls[0] || '';
+        // 入口卡也跟着换：名字沿用本实例按 compose 算出的入口名，地址换成父实例的
+        b.previewEntries = b.previewUrls.map((url, i) => ({ name: entries[i]?.name || (i === 0 ? '主应用入口' : `入口 ${i + 1}`), url, serviceId: entries[i]?.serviceId, primary: i === 0 }));
+      }
+    }
+    markTiming('previewEntries');
+    const infraByProject = new Map<string, InfraService[]>();
+    const infraFor = (pid: string): InfraService[] => {
+      let v = infraByProject.get(pid);
+      if (!v) { v = stateService.getInfraServicesForProject(pid); infraByProject.set(pid, v); }
+      return v;
+    };
+    // Expiration can await a proxy change. Keep it in request latency but out
+    // of synchronous main-thread accounting.
+    const beforeResources = Date.now() - startedAt;
+    // 并发解析每个分支的资源（原本 48 个 await 串行 ~一个一个排队，是单请求耗时大头）。
+    await Promise.all(
+      (branchesWithSubject as Array<BranchEntry & {
+        previewUrl?: string;
+        previewUrls?: string[];
+        resources?: unknown[];
+      }>).map(
+        async (b) => {
+          const branchProjectId = b.projectId || 'default';
+          b.resources = buildUnifiedBranchResources({
+            branch: b,
+            // 分支额外服务也要在分支列表资源视图里可见 → 项目底座(走 profilesFor 缓存) + 本分支额外。
+            profiles: effectiveFor(b),
+            infraServices: infraFor(branchProjectId),
+            externalAccessPolicies: await getActiveResourceExternalAccessForBranch(branchProjectId, b),
+            cloneTasks: stateService.listResourceCloneTasks({ projectId: branchProjectId, branchId: b.id }),
+            previewUrl: b.previewUrl || '',
+            publicHost: previewHost,
+          });
+        },
+      ),
+    );
+
+    markTiming('resources');
+
+    const payload = {
+      // 列表序列化同样给 extraProfiles env 脱敏（Codex P1），避免分支列表泄露额外服务原始密钥。
+      branches: branchesWithSubject.map(branchForView),
+      ...endpoints,
+      defaultBranch: state.defaultBranch,
+      capacity: { maxContainers, runningContainers, totalMemGB },
+      tabTitleEnabled: stateService.isTabTitleEnabled(),
+    };
+    markTiming('view');
     timings.total = Date.now() - startedAt;
     const slowThresholdRaw = Number.parseInt(process.env.CDS_BRANCHES_SLOW_MS || '1000', 10);
     const slowThresholdMs = Number.isFinite(slowThresholdRaw) ? Math.max(0, slowThresholdRaw) : 1000;
@@ -6165,78 +6253,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
       });
     }
 
-    // 每个分支直接下发 CDS 在公开 previewDomain 上实际发布的用户可见 Web 入口。
-    // 路由拓扑(cds.subdomain)与入口展示(cds.web-entry-*)是两份职责：API/健康
-    // 路由可以发布，但不能因此自动出现在给人点击的 previewUrl(s) 中。
-    // rootDomains 可能包含隐藏、备用或内部路由域名，不能枚举到 Agent 面向的
-    // previewUrl(s) 中。仅在旧配置缺少 previewDomain 时兼容取首个 rootDomain。
-    // CLI / Agent 只能消费 previewUrl(s)，不得再根据其他字段猜域名。
-    const previewHost = publicPreviewHost(config);
-    for (const b of branchesWithSubject as Array<BranchEntry & {
-      previewSlug?: string;
-      previewUrl?: string;
-      previewUrls?: string[];
-      previewEntries?: Array<{ name: string; url: string; serviceId?: string; primary: boolean }>;
-    }>) {
-      const entries = previewHost ? computeBranchWebEntries(b, previewHost) : [];
-      b.previewEntries = entries;
-      b.previewUrls = Array.from(new Set(entries.map((entry) => entry.url)));
-      b.previewUrl = b.previewUrls[0] || '';
-      // 父实例镜像来的分支：地址用父实例算好的那份（本实例的域名算出来的是一个不存在的入口）
-      if (b.mirror?.previewUrl) {
-        const parentUrls = b.mirror.previewUrls?.length ? b.mirror.previewUrls : [b.mirror.previewUrl];
-        b.previewUrls = parentUrls.filter((url) => !isPrivateApiDocPath(url));
-        b.previewUrl = b.previewUrls[0] || '';
-        // 入口卡也跟着换：名字沿用本实例按 compose 算出的入口名，地址换成父实例的
-        b.previewEntries = b.previewUrls.map((url, i) => ({ name: entries[i]?.name || (i === 0 ? '主应用入口' : `入口 ${i + 1}`), url, serviceId: entries[i]?.serviceId, primary: i === 0 }));
-      }
-    }
-    const profilesByProject = new Map<string, BuildProfile[]>();
-    const infraByProject = new Map<string, InfraService[]>();
-    const profilesFor = (pid: string): BuildProfile[] => {
-      let v = profilesByProject.get(pid);
-      if (!v) { v = stateService.getBuildProfilesForProject(pid); profilesByProject.set(pid, v); }
-      return v;
-    };
-    const infraFor = (pid: string): InfraService[] => {
-      let v = infraByProject.get(pid);
-      if (!v) { v = stateService.getInfraServicesForProject(pid); infraByProject.set(pid, v); }
-      return v;
-    };
-    // 并发解析每个分支的资源（原本 48 个 await 串行 ~一个一个排队，是单请求耗时大头）。
-    await Promise.all(
-      (branchesWithSubject as Array<BranchEntry & {
-        previewUrl?: string;
-        previewUrls?: string[];
-        resources?: unknown[];
-      }>).map(
-        async (b) => {
-          const branchProjectId = b.projectId || 'default';
-          b.resources = buildUnifiedBranchResources({
-            branch: b,
-            // 分支额外服务也要在分支列表资源视图里可见 → 项目底座(走 profilesFor 缓存) + 本分支额外。
-            profiles: mergeBranchProfiles(profilesFor(branchProjectId), b),
-            infraServices: infraFor(branchProjectId),
-            externalAccessPolicies: await getActiveResourceExternalAccessForBranch(branchProjectId, b),
-            cloneTasks: stateService.listResourceCloneTasks({ projectId: branchProjectId, branchId: b.id }),
-            previewUrl: b.previewUrl || '',
-            publicHost: previewHost,
-          });
-        },
-      ),
-    );
-
-    const payload = {
-      // 列表序列化同样给 extraProfiles env 脱敏（Codex P1），避免分支列表泄露额外服务原始密钥。
-      branches: branchesWithSubject.map(branchForView),
-      ...endpoints,
-      defaultBranch: state.defaultBranch,
-      capacity: { maxContainers, runningContainers, totalMemGB },
-      tabTitleEnabled: stateService.isTabTitleEnabled(),
-    };
-    // 非 live 路径整段同步（无真实 I/O），总耗时就是它占主线程的时间；live 路径含
-    // docker/git 等待，不能算进主线程分段，否则卡顿归因会把等待误当成阻塞。
-    if (!live) recordMainThreadSection('api.branches.compute', timings.total);
+    if (!live) recordMainThreadSection('api.branches.compute', beforeResources + timings.view);
     return { payload, timings };
   }
 
@@ -6289,7 +6306,8 @@ export function createBranchRouter(deps: RouterDeps): Router {
     // 过滤 wrapper 逐请求裁剪；dashboard(无 source 头)无需裁剪，直接发预序列化串，
     // 把每请求的全量再序列化省掉——这是高并发下单线程的主要可省成本。
     const isWidgetRequest = !!(
-      req.headers['x-cds-source-host']
+      '_cdsSourceProject' in req
+      || req.headers['x-cds-source-host']
       || req.headers['x-cds-source-project-id']
       || req.headers['x-cds-source-branch-id']
     );
@@ -6299,6 +6317,19 @@ export function createBranchRouter(deps: RouterDeps): Router {
       const key = cards ? 'cardsSerialized' : 'serialized';
       const encoded = result[key] ??= timeMainThreadSection('api.branches.serialize',
         () => JSON.stringify(forView(payload)), out => out.length);
+      // A slow browser can finish mounting after the short cache has expired.
+      // Compare exact response bytes *after* the normal read and permission checks.
+      // This does not extend the TTL, cache a response in the browser or skip a live read.
+      if (cards && projectFilter && !branchFilter && !live && req.query.fresh !== '1') {
+        const cardsSnapshot = result.cardsSnapshot ??= createHash('sha256')
+          .update(JSON.stringify([projectFilter, endpoints.consoleOrigin])).update(encoded).digest('hex');
+        res.setHeader('Cache-Control', 'private, no-store');
+        res.setHeader('X-CDS-Cards-Snapshot', cardsSnapshot);
+        if (req.headers['x-cds-if-cards-snapshot'] === cardsSnapshot) {
+          res.json({ unchanged: true, cardsSnapshot });
+          return;
+        }
+      }
       res.type('application/json').send(encoded);
     }
   });
@@ -10236,6 +10267,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
 
   async function getActiveResourceExternalAccessForBranch(projectId: string, branch: BranchEntry): Promise<ResourceExternalAccessPolicy[]> {
     const policies = stateService.getResourceExternalAccessForBranch(projectId, branch.id);
+    if (!policies.length) return policies;
     for (const policy of policies) {
       await expireResourceExternalAccessIfNeeded(projectId, branch, policy.resourceId, policy);
     }
@@ -18173,9 +18205,10 @@ export function createBranchRouter(deps: RouterDeps): Router {
         .replace(/^https?:\/\//, '')
         .replace(/\/+$/, '')
         .trim();
+      const readEntries = previewHost ? createPublishedBranchWebEntriesReader(stateService, previewHost) : undefined;
       const mirror = buildPreviewMirror(stateService, {
         previewFor: (b) => {
-          const entries = previewHost ? computeBranchWebEntries(b, previewHost) : [];
+          const entries = readEntries?.(b) ?? [];
           const urls = Array.from(new Set(entries.map((e) => e.url)));
           return { url: urls[0] || '', urls };
         },

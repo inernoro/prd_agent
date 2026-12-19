@@ -124,6 +124,22 @@ describe('项目和分支列表首次读取遇到非结构化网关响应', () =
     status, headers: { 'Content-Type': 'text/plain; charset=utf-8' },
   });
 
+  it('只有最终成功的卡片响应可交出快照标记，重试前的网关和拒绝响应都不可用', async () => {
+    setLocationHostname('cds.example.com');
+    const key = 'X-CDS-Cards-Snapshot';
+    const failed = opaque(503);
+    failed.headers.set(key, 'obsolete');
+    const request = vi.fn().mockResolvedValueOnce(failed)
+      .mockResolvedValueOnce(new Response('{"branches":[]}', { headers: { [key]: 'latest' } }))
+      .mockResolvedValueOnce(new Response('{"error":"denied"}', { status: 403, headers: { [key]: 'rejected' } }));
+    vi.stubGlobal('fetch', request);
+    const seen: Array<string | null> = [];
+    const options = { onSuccessHeaders: (headers: Headers) => { seen.push(headers.get(key)); } };
+    await expect(apiRequest(branch, options)).resolves.toEqual({ branches: [] });
+    await expect(apiRequest(branch, options)).rejects.toMatchObject({ status: 403 });
+    expect(seen).toEqual(['latest']);
+  });
+
   it.each([
     [branch, 503], ['/api/projects/team-1?view=branch-list', 502], ['/api/projects?view=cards', 504],
   ] as const)('只在原地址重读一次 %s (%i)', async (path, status) => {

@@ -92,7 +92,9 @@ export function createDesignWorkspaceRouter(deps: {
       return;
     }
     let projection: DesignWorkspaceRead | undefined;
-    if (view === 'summary' && id === undefined && version === undefined && fromVersion === undefined) projection = { summary: true };
+    if (view === 'summary' && id === undefined && version === undefined && fromVersion === undefined) {
+      projection = req.query.projection === 'library' ? { summary: true, library: true } : { summary: true };
+    }
     else if ((view === undefined || view === 'content') && id !== undefined) projection = { designId: designId(id, '稿件编号'),
       ...(view === 'content' ? { contentOnly: true } : {}),
       ...(version === undefined ? {} : { version: readVersion(version) }),

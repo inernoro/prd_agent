@@ -40,16 +40,34 @@
       // 让浏览器在加载入口时并行取回壳层探针。和 apiUrl 一样，预览子实例必须直连。
       // preload 仅供本次导航复用，鉴权结果仍由 AppShell 实际请求处理。
       (function () {
-        if (!/^\/(?:project-list|branch-list|branches\/[^/]+|branch-panel(?:\/[^/]+)?)\/?$/.test(location.pathname)) return;
+        if (!/^\/(?:project-list|branch-list|branches\/[^/]+|branch-panel(?:\/[^/]+)?|design)\/?$/.test(location.pathname)) return;
         var direct = window.__CDS_PREVIEW_INSTANCE__ === true || window.__CDS_SAME_ORIGIN_API__ === true ||
           ['', 'localhost', '127.0.0.1', '::1'].includes(location.hostname);
         var endpoints = ['/api/auth/status', '/api/instance-mode'];
-        // Only exact, canonical project IDs. Never compose API URLs from
-        // arbitrary path segments. No local storage or cross-navigation cache.
+        // Only current-document hints. Keep authentication, project access
+        // and response validation with the original endpoints and consumers.
+        var saveData = window.navigator && window.navigator.connection && window.navigator.connection.saveData;
+        if (!saveData && /^\/design\/?$/.test(location.pathname)) {
+          endpoints.push('/api/projects?view=workspace-picker');
+          var query = new URLSearchParams(location.search);
+          var project = query.get('project');
+          if (project && /^[a-z0-9][a-z0-9-]{0,62}$/.test(project) && query.getAll('project').length === 1 &&
+              !['design', 'board', 'brief', 'framework', 'full'].some(function (key) { return query.has(key); }) &&
+              query.get('mode') !== 'canvas' && (!query.get('view') || query.get('view') === 'library')) {
+            endpoints.push('/api/projects/' + project + '/design?view=summary&projection=library');
+          }
+        }
         var branch = /^\/branches\/([a-f0-9]{12}|default)\/?$/.exec(location.pathname);
-        if (branch && !(window.navigator && window.navigator.connection && window.navigator.connection.saveData)) {
+        if (branch && !saveData) {
           endpoints.push('/api/projects/' + branch[1] + '?view=branch-list',
             '/api/branches?project=' + branch[1] + '&view=cards&live=false&fresh=0');
+        } else if (!saveData) {
+          // Older installations also use hyphenated project slugs. Keep these
+          // in the project query, never interpolate them into an API route.
+          var legacy = /^\/branches\/([a-z0-9]+(?:-[a-z0-9]+)+)\/?$/.exec(location.pathname);
+          if (legacy && legacy[1].length <= 50 && legacy[1] !== 'access-requests') {
+            endpoints.push('/api/branches?project=' + legacy[1] + '&view=cards&live=false&fresh=0');
+          }
         }
         endpoints.forEach(function (endpoint) {
           var hint = document.createElement('link');

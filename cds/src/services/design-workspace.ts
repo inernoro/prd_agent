@@ -30,6 +30,7 @@ import { designEvidenceStatus, designKnownIssues, designMethodApplicable, design
   type DesignMethodSetting } from '../shared/design-methods.js';
 import { evaluateDesignAcceptance } from './design-acceptance.js';
 import { checkDesignFramework, type DesignFrameworkProbe } from './design-framework-check.js';
+import { designFrameworkRules } from '../shared/design-framework-rules.js';
 import type { DesignCoverCapture, DesignReferenceCapture, DesignReferenceTarget } from './design-framework-browser.js';
 import type { DesignAcceptanceCapture, DesignCaptureOutcome, ProgramCaptureInput } from './design-acceptance-browser.js';
 import { issueDesignShareHandoff, type DesignShareHandoffConfig } from './design-share-handoff.js';
@@ -164,7 +165,7 @@ const preparedResult = async (outcome: DesignCaptureOutcome) => {
 };
 type Update = { result: Receipt['result']; changes: Changes };
 type DesignArtifact = { bytes: Buffer; mime: string; file?: DesignDeliveryFile; attachment?: string };
-export type DesignWorkspaceRead = { summary: true } | { designId: string; version?: number; fromVersion?: number; contentOnly?: true };
+export type DesignWorkspaceRead = { summary: true; library?: true } | { designId: string; version?: number; fromVersion?: number; contentOnly?: true };
 type DesignPresentation = Pick<DesignVersion, 'demo' | 'videos' | 'goals' | 'demoData' | 'highlights' | 'highlightsHistory' | 'ways' | 'waysOff'>;
 
 function versionPoints(version: DesignVersion, supplemental?: DesignVersion['highlights']) {
@@ -478,13 +479,27 @@ function designRunSummary(run: DesignRun, includeCells: boolean): DesignRun {
     cells: includeCells ? run.cells.map(({ itemId, slot, status }) => ({ itemId, slot, status, actual: '' })) : [] };
 }
 
-function libraryEntry(entry: DesignEntry): DesignEntry {
+/** The picker needs adoption history and examples, but only a sample of the
+ * newest material. Project before structuredClone, not after serialization. */
+function libraryFramework(framework: DesignFramework): DesignFramework {
+  return { ...framework, versions: framework.versions.map((version, index) => {
+    const { version: number, title, sourceCommit, at, by, charter, adoption, material } = version;
+    const identity = { version: number, title, sourceCommit, at, by, charter, adoption };
+    if (index !== framework.versions.length - 1) return { ...identity, material: {} };
+    const tokens = material.tokens;
+    return { ...identity, libraryRuleCount: designFrameworkRules(material.rules ?? '').size,
+      material: tokens ? { tokens: { colors: tokens.colors, type: tokens.type, typography: tokens.typography } } : {} };
+  }) };
+}
+
+function libraryEntry(entry: DesignEntry, cardsOnly = false): DesignEntry {
   const head = entry.versions.at(-1)!;
   const baseline = entry.versions.find(version => version.version === entry.frozen);
   const current = currentDesignRun(entry);
   const reviewVersions: Record<string, number> = Object.fromEntries(entry.versions.flatMap(version =>
     Object.keys(version.resolves).map(comment => [comment, version.version] as const)));
   return { ...entry, versions: [designVersionSummary(implementationVersion(entry, head), true)], runs: current ? [designRunSummary(current, false)] : [],
+    ...(cardsOnly && { feedback: undefined }),
     implementations: undefined, generatedRenders: undefined,
     enabledMethods: entry.enabledMethods?.[head.version] ? { [head.version]: entry.enabledMethods[head.version] } : undefined,
     methodSettings: entry.methodSettings?.[head.version] ? { [head.version]: entry.methodSettings[head.version] } : undefined,
@@ -1024,6 +1039,7 @@ export class DesignWorkspaceService {
     }
     const entries = detail ? [state.designs.get(detail.designId) ?? missing('该稿件不存在')]
       : [...state.designs.values()].sort((a, b) => b.versions.at(-1)!.createdAt.localeCompare(a.versions.at(-1)!.createdAt));
+    const cardsOnly = !!(projection && 'summary' in projection && projection.library);
     let coverPending = false;
     if (projection && 'summary' in projection) {
       for (const entry of entries) {
@@ -1036,7 +1052,7 @@ export class DesignWorkspaceService {
       lookup('installed'), this.recentActivity(projectId),
       detail && this.recordDeployment({ ...entries[0], recordTopics }, state.recordLinkVersions.get(detail.designId), lookup)]);
     const visible = await Promise.all(entries.map(async entry => {
-      if (projection && 'summary' in projection) return libraryEntry(entry);
+      if (projection && 'summary' in projection) return libraryEntry(entry, cardsOnly);
       const expanded = detail ? new Set([
         detail.version === undefined ? entry.versions.at(-1)!.version : versionOf(entry, detail.version).version,
         ...(detail.fromVersion === undefined ? [] : [versionOf(entry, detail.fromVersion).version]),
@@ -1075,7 +1091,7 @@ export class DesignWorkspaceService {
         control: { ...this.controlOf(state, entry.id, activity), mine: state.controls.get(entry.id)?.current?.holder.id === actor.id }, versionGap: designVersionGap(entry.frozen, entry.implementedVersion),
         ...(run === undefined ? {} : { currentSignoffRunId: run?.id ?? null }) };
     }));
-    if (example && !detail) designs.push(libraryEntry({ ...example, recordTopics: undefined }));
+    if (example && !detail) designs.push(libraryEntry({ ...example, recordTopics: undefined }, cardsOnly));
     const templates = this.deps.acceptanceTasks?.listTemplates(projectId) ?? [];
     const judgeTypes = [...new Map(templates.flatMap(template => template.judgeTypes ?? []).map(type => [type.id, type])).values()];
     const ways = [...designQuestionWays, ...templates.flatMap(template => template.designWay
@@ -1086,7 +1102,8 @@ export class DesignWorkspaceService {
           designs: [...state.designs.values()],
         })
       : undefined;
-    return { projectId, designs, frameworks: structuredClone([...state.frameworks.values()]),
+    const frameworks = [...state.frameworks.values()];
+    return { projectId, designs, frameworks: structuredClone(cardsOnly ? frameworks.map(libraryFramework) : frameworks),
       ...(boards?.length ? { boards } : {}),
       ...(ways.length ? { ways } : {}), ...(judgeTypes.length ? { judgeTypes } : {}),
       ...(coverPending ? { coverPending: true } : {}),
