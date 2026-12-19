@@ -33,22 +33,24 @@ async function show(page: Page, status: object, signedIn = true) {
 }
 
 async function mountWidget(page: Page, requests: string[] = [],
-  status: object = { enabled: false, setup: { mode: 'portal', url: 'https://primary.example.test' } }) {
+  status: object = { enabled: false, setup: { mode: 'portal', url: 'https://primary.example.test' } },
+  failDiscovery = false) {
   const sha = 'c'.repeat(40);
   const branch = { id: 'example-main', branch: 'main', projectId: 'example', status: 'running',
     githubCommitSha: sha, targetCommitSha: sha, runningCommitSha: sha };
   await page.route('**/*', route => {
     const path = new URL(route.request().url()).pathname;
-    if (path === '/') return route.fulfill({ contentType: 'text/html', body: '<!doctype html><main data-cds-authenticated="false"></main>' });
+    if (path === '/' || path === '/login') return route.fulfill({ contentType: 'text/html', body: '<!doctype html><main data-cds-authenticated="false"></main>' });
     if (path === '/_cds/api/branches') return route.fulfill({ json: { consoleOrigin: 'https://cds.example.test', branches: [branch] } });
     if (path === '/_cds/api/build-profiles') return route.fulfill({ json: { profiles: [{ projectId: 'example', id: 'api', name: 'API' }] } });
     if (path === '/_cds/api/hosted-sso/panel/status') {
       requests.push(route.request().method());
+      if (failDiscovery && requests.length === 1) return route.fulfill({ status: 503 });
       return route.fulfill({ json: status });
     }
     return route.abort();
   });
-  await page.goto('https://gateway.example.test/');
+  await page.goto(failDiscovery ? 'https://gateway.example.test/login' : 'https://gateway.example.test/');
   await page.addScriptTag({ content: 'window.EventSource=class extends EventTarget { close(){} };' });
   await page.addScriptTag({ content: buildWidgetScript(branch.id, 'main', sha)
     .replace(/^\s*<script data-cds-widget>/, '').replace(/<\/script>\s*$/, '') });
@@ -58,6 +60,17 @@ async function mountWidget(page: Page, requests: string[] = [],
 }
 
 describe('预览浮窗的登录接入引导', () => {
+  it('登录页预读暂时失败后，当前接入引导仍按原策略读取，不等下一轮刷新', async () => {
+    const page = await browser.newPage();
+    try {
+      const requests: string[] = [];
+      const widget = await mountWidget(page, requests, undefined, true);
+      expect(requests).toEqual(['GET', 'GET']);
+      expect(await widget.locator('.cds-login').isVisible()).toBe(false);
+      expect(await widget.locator('.cds-setup-tip').isVisible()).toBe(false);
+    } finally { await page.close(); }
+  }, 10000);
+
   it.each([true, false])('登录不等分支，公开查询只发一次，验证后才可用，分支延迟 %s', async slowBranch => {
     const page = await browser.newPage({ viewport: { width: slowBranch ? 360 : 1280, height: 760 } });
     const errors: string[] = [];
