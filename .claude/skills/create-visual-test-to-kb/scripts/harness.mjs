@@ -975,7 +975,7 @@ export async function shot(page, outDir, name, caption, opts = {}) {
   // 实测，不取脚本意图：这个字段曾经把 20 张暗色图全记成 light（调用方传什么就记什么），
   // 于是「浅色其实没切成功」在账面上看不出来 —— predicate-and-wiring-discipline 形状 6。
   // 现在无论调用方传没传 theme，都以页面当时真实渲染出来的为准。
-  const resolvedTheme = await page.evaluate(() => {
+  const resolvedTheme = await page.evaluate((mark) => {
     const root = document.documentElement;
     // 标记只当**线索**，不当结论。切主题时 data-theme / class 先翻，对应的 CSS 没生效
     // （变量没加载、样式表 404、选择器写错）是完全可能的 —— 而那恰恰是双主题验收要抓的
@@ -1006,11 +1006,26 @@ export async function shot(page, outDir, name, caption, opts = {}) {
       if (a < 1) return null;
       return (0.2126 * r + 0.7152 * g + 0.0722 * b) < 128 ? 'dark' : 'light';
     };
+    // 应用壳可能一直是深色，前景阅读页或抽屉才是真正看见的主题。
+    // 从实际标注的视口坐标往上找；跳过小控件、半透明遮罩和验收标签。
+    const cx = Number(mark?.x) + Number(mark?.w) / 2;
+    const cy = Number(mark?.y) + Number(mark?.h) / 2;
+    const x = cx >= 0 && cx < innerWidth ? cx : innerWidth / 2;
+    const y = cy >= 0 && cy < innerHeight ? cy : innerHeight / 2;
+    let node = document.elementFromPoint(x, y);
+    while (node && node !== document.body && node !== root) {
+      const rect = node.getBoundingClientRect();
+      if (rect.width >= Math.min(innerWidth * 0.6, 320) && rect.height >= innerHeight * 0.55) {
+        const surface = opaqueTheme(node);
+        if (surface) return surface;
+      }
+      node = node.parentElement;
+    }
     const measured = opaqueTheme(document.body) || opaqueTheme(root);
     if (measured) return measured;
     if (marker) return marker;
     return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-  }).catch(() => null);
+  }, rawPixelBoxes[0] || null).catch(() => null);
   const actualPageUrl = page.url();
   let pageOrigin;
   let pagePath;
