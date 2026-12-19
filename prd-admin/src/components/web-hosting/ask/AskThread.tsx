@@ -202,7 +202,7 @@ export function AskThinking({ text, streaming }: { text: string; streaming: bool
       onScroll={({ currentTarget }) => {
         followsEnd.current = currentTarget.scrollHeight - currentTarget.scrollTop - currentTarget.clientHeight < 24;
       }}>
-      <StreamingText text={text} streaming={streaming} cursor={false} />
+      <StreamingText text={text} mode="typewriter" streaming={streaming} cursor={false} />
     </div>
   </details>;
 }
