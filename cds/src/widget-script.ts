@@ -3498,8 +3498,12 @@ ${previewSetupScript}
           if(!d||!d.success)throw Error('request expired');
           bridgeHandshakeRequest=null;
           panel.remove();
-          showHandshakeToast(allow?'已授权 AI 操作此页面':'已拒绝 AI 操作请求',allow?'#60a5fa':'#8b949e');
-          if(allow)setTimeout(bridgeCheckActivation,300);
+          if(allow){
+            showHandshakeToast('已授权 AI 操作此页面','#60a5fa');
+            setTimeout(bridgeCheckActivation,300);
+          }else{
+            showHandshakeToast('已拒绝 AI 操作请求','#8b949e');
+          }
         })
         .catch(function(){
           if(bridgeHandshakeRequest!==r)return;
