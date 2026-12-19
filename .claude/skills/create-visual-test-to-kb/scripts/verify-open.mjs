@@ -10,14 +10,14 @@
 //   - 旧 MAP 知识库分享链 /s/lib/<token>（mode=doc-store 向后兼容路径）。
 // 用法：PWPATH=$(npm root -g)/playwright node verify-open.mjs <url> "<标题或正文里必现的一段文字>" [最少图片数=1]
 //   例：node verify-open.mjs https://<cds-host>/r/<report-id> "SaaS空间模型" 4
-// 默认最多尝试 3 次（首试 + 2 次重试），并打印每次结果；用 VERIFY_OPEN_MAX_ATTEMPTS=1 可关闭重试。
+// 入口不可达时默认最多尝试 3 次。报告内交互或图片失败立即保留现场。VERIFY_OPEN_MAX_ATTEMPTS=1 仅首开。
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { verifiedReportId } from './design-acceptance.mjs';
 import { loadPlaywright } from './playwright-runtime.mjs';
-import { isConfiguredCdsTargetHost } from './report-view.mjs';
+import { isConfiguredCdsTargetHost, readLoadedEvidenceImage, reportEntryState } from './report-view.mjs';
 const { chromium } = loadPlaywright();
 
 const rawArgs = process.argv.slice(2);
@@ -139,22 +139,15 @@ async function waitForEvidenceAnchor(frame, id) {
   }
 }
 
-async function readEvidenceImageSource(image) {
-  return image.evaluate(async (element, timeoutMs) => {
-    let timer;
-    try {
-      await Promise.race([
-        element.decode(),
-        new Promise((_, reject) => {
-          timer = setTimeout(() => reject(new Error('等待证据图片超时')), timeoutMs);
-        }),
-      ]);
-      if (!element.currentSrc || !element.naturalWidth) throw new Error('证据图片无法读取');
-      return element.currentSrc;
-    } finally {
-      clearTimeout(timer);
-    }
-  }, settleTimeoutMs, { timeout: 5000 });
+async function readEvidenceImageSource(image, role) {
+  return image.evaluate(readLoadedEvidenceImage, { timeoutMs: settleTimeoutMs, role }, { timeout: settleTimeoutMs });
+}
+
+// 嵌入阅读器中，靠视口边缘的指针事件可能落在外层框架。将目标滚到可交互区域再点击。
+async function clickEvidenceLink(link) {
+  await link.evaluate(element => element.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' }),
+    undefined, { timeout: 5000 });
+  await link.click({ timeout: 5000 });
 }
 
 async function auditEvidenceCards(frame) {
@@ -184,12 +177,12 @@ async function auditEvidenceCards(frame) {
       const figure = frame.locator(`#reportBody .figure-anchor[id=${JSON.stringify(id)}] + figure.shot`);
       if (targets.has(id) || await figure.count() !== 1) throw new Error('图卡和正文锚点无法唯一对应');
       targets.add(id);
-      const thumbnailSource = await readEvidenceImageSource(card.locator('img'));
-      await card.click({ timeout: 5000 });
+      const thumbnailSource = await readEvidenceImageSource(card.locator('img'), '证据缩略图');
+      await clickEvidenceLink(card);
       await waitForEvidenceAnchor(frame, id);
-      const figureSource = await readEvidenceImageSource(figure.locator('.shot-frame img'));
+      const figureSource = await readEvidenceImageSource(figure.locator('.shot-frame img'), '正文图');
       if (figureSource !== thumbnailSource) throw new Error('正文图片与缩略图不一致');
-      await figure.locator('a[data-return-evidence][href="#evidence-gallery"]').click({ timeout: 5000 });
+      await clickEvidenceLink(figure.locator('a[data-return-evidence][href="#evidence-gallery"]'));
       await waitForEvidenceAnchor(frame, 'evidence-gallery');
       if (!await frame.locator('button[data-side-tab="evidence"][aria-selected="true"]').count()) {
         throw new Error('返回后未切回证据导航');
@@ -215,9 +208,9 @@ async function auditStage(frame) {
     const link = links.nth(index);
     const label = (await link.getAttribute('href')) || `第 ${index + 1} 张`;
     try {
-      const expected = await readEvidenceImageSource(link.locator('img'));
-      await link.click({ timeout: 5000 });
-      if (await readEvidenceImageSource(image) !== expected) throw new Error('首屏大图没有换成这一张');
+      const expected = await readEvidenceImageSource(link.locator('img'), '导航缩略图');
+      await clickEvidenceLink(link);
+      if (await readEvidenceImageSource(image, '首屏大图') !== expected) throw new Error('首屏大图没有换成这一张');
     } catch (error) {
       errors.push(`${label}: ${String(error.message || error).split('\n')[0]}`);
     }
@@ -382,39 +375,32 @@ async function auditInteractiveReports() {
 
 async function runAttempt(attempt) {
   await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 45000 });
-  await sleep(2200);
-  // 持项目级/AI 访问密钥直验 /reports?...&report=<id> 深链时，无人类登录 Cookie 的 SPA 壳不会挂载报告 iframe（无 #reportBody）；
-  // 此时在同一可信 CDS 主机内自动切换核验 /api/reports/<id>/raw 不可变报告正文端点。
-  if (cdsAccessKey && trustedTargetHost) {
-    try {
-      const origParsed = new URL(url);
-      const repId = origParsed.pathname === '/reports' ? (origParsed.searchParams.get('report') || '').trim() : '';
-      if (repId) {
-        let hasReportBody = false;
-        for (const f of page.frames()) {
-          if ((await f.locator('#reportBody').count().catch(() => 0)) > 0) {
-            hasReportBody = true;
-            break;
-          }
-        }
-        if (!hasReportBody) {
-          const rawReportUrl = `${origParsed.origin}/api/reports/${encodeURIComponent(repId)}/raw`;
-          await page.goto(rawReportUrl, { waitUntil: 'domcontentloaded', timeout: 45000 });
-          await sleep(1200);
-        }
-      }
-    } catch {}
+  const entry = new URL(url);
+  const reportId = entry.pathname === '/reports' && entry.searchParams.get('report')?.trim();
+  if (reportId && trustedTargetHost) {
+    const state = await page.waitForFunction(reportEntryState, undefined, { timeout: settleTimeoutMs });
+    const entryState = await state.jsonValue();
+    await state.dispose();
+    // 控制台身份与项目读取权限分开判断。正文接口仍由 CDS 校验当前密钥的项目范围。
+    if (entryState !== 'report' && cdsAccessKey && new URL(page.url()).origin === entry.origin) {
+      console.log(`  控制台显示${entryState === 'login' ? '登录页' : '访问范围页'}，使用同站点的授权报告正文核验。`);
+      await page.goto(`${entry.origin}/api/reports/${encodeURIComponent(reportId)}/raw`,
+        { waitUntil: 'domcontentloaded', timeout: 45000 });
+    } else if (entryState === 'report') {
+      // 用阅读器自身的展开入口，让桌面核验覆盖完整的截图导航，保留原报告和沙箱。
+      const expand = page.getByRole('button', { name: '全屏查看报告', exact: true });
+      if (await expand.isVisible()) await expand.click({ timeout: 5000 });
+    }
   }
-  // 分享是库级目录页：若给了必现文字，点左侧目录里匹配的那篇打开
-  if (mustText) {
+  // 仅目录页需要点击标题。直达报告已选中目标，不能再次触发加载。
+  if (mustText && !reportId) {
     await page.getByText(new RegExp(mustText)).first().click({ timeout: 8000 }).catch(() => {});
     await page.getByText(new RegExp(mustText)).first().waitFor({ state: 'visible', timeout: settleTimeoutMs }).catch(() => {});
   }
   const rendered = await waitForRenderedContent(mustText, minImg);
-  await page.waitForFunction(() => Array.from(document.images).every((img) => img.complete), null, {
-    timeout: settleTimeoutMs,
-  }).catch(() => {});
-  await sleep(1000);
+  // 折叠的正文图只有点击证据卡片后才会加载，在对应的文档里逐张验证。
+  await page.waitForFunction(() => Array.from(document.images).every((img) => img.loading === 'lazy' || img.complete),
+    null, { timeout: settleTimeoutMs }).catch(() => {});
   const finalRendered = await inspectRenderedContent();
   const txt = finalRendered.text || rendered.text;
   const imgCount = Math.max(finalRendered.imgCount, rendered.imgCount);
@@ -452,6 +438,10 @@ try {
         }
         break;
       }
+      if (result.interaction.reportCount > 0) {
+        console.log('  已读到报告，保留本次核验失败结果，不重新打开。');
+        break;
+      }
       if (attempt < maxAttempts) {
         console.log(`  第${attempt}次未通过，${Math.round(retryDelayMs / 1000)}秒后重试一次。`);
         await sleep(retryDelayMs);
@@ -484,7 +474,7 @@ try {
     }
     if (code === 0) console.log('  结论：报告可正常打开，正文、截图和内部链接交互齐全（exit 0）');
   } else {
-    console.log('  结论：打不开、空白、截图缺失或内部链接不可用；已完成允许的重试，验收不算落地（exit 2）');
+    console.log('  结论：报告打开、内容或交互核验失败，验收未通过（exit 2）');
   }
 } finally {
   await browser.close();
