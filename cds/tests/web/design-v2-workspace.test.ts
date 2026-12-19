@@ -7,6 +7,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { chromium, type Browser, type BrowserContextOptions, type Locator, type Page } from 'playwright';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { DesignComment, DesignEntry, DesignFeedback, DesignRequirement, DesignRun, DesignScreen, DesignThumbnailStatus, DesignVersion, DesignViewerState, DesignWorkspace } from '../../src/shared/design-workspace';
+import { designQuestionWays } from '../../src/shared/design-questions';
 import { designHandoffFailureMessages } from '../../src/shared/design-handoff';
 import { PlanDetails } from '../../web/src/pages/engineering-planning/PlanningDecisionViews';
 import type { PlanningBoard } from '../../src/shared/engineering-planning';
@@ -388,6 +389,61 @@ describe('V37 阶段一', () => {
   beforeAll(async () => {
     await Promise.all([getFixtureBrowser(), getBrowserDesignScript()]);
   }, 45_000);
+
+  it('从记录进入验收只读同轮检查项，回执为空、错轮或错提交后可以重试并返回原记录', async () => {
+    const run: DesignRun = {
+      id: 'RUN-record', version: version.version, taskId: 'task-record', upgradeId: 'upgrade-record',
+      pullRequest: draft.pullRequest, previewUrl: browserDesignOrigin + '/fixture-preview', commit: 'e'.repeat(40),
+      createdAt: at, cells: [], verdict: 'needs_evidence', issues: {},
+    };
+    const task = {
+      id: run.taskId, projectId, designId: draft.id, version: run.version, upgradeId: run.upgradeId, commit: run.commit,
+      title: '当前交接', ways: designQuestionWays.filter(way => way.id === 'human'),
+      cases: [{ caseId: 'custom-record', title: '核对记录原文', wayId: 'human', steps: [],
+        assertions: [{ description: '能读到接手依据' }] }], results: {}, summary: { gate: 'fail' },
+    };
+    const errors = [{}, { task: { ...task, id: 'old-task' } }, { task: { ...task, designId: 'another' } },
+      { task: { ...task, projectId: 'another' } }, { task: { ...task, version: 3 } },
+      { task: { ...task, upgradeId: 'another' } }, { task: { ...task, commit: 'c'.repeat(40) } },
+      { task: { ...task, cases: null } }, { task: { ...task, cases: [] } }, { task: { ...task, cases: [{}] } }];
+    let response: unknown = errors[0];
+    await withDesignBrowser(() => ({ ...input, designs: [{ ...draft, runs: [run] }] }), async (page, commands) => {
+      await page.route(browserDesignOrigin + '/api/acceptance/tasks/' + run.taskId, route => route.fulfill({ json: response }));
+      await page.route(browserDesignOrigin + '/api/projects/' + projectId + '/planning/preview/' + run.pullRequest,
+        route => route.fulfill({ json: { projectId, commit: run.commit, url: run.previewUrl } }));
+      await page.goto(browserDesignUrl({ ...location, tab: 'log' }));
+      const open = page.locator('.dw-tab').filter({ hasText: '验收' });
+      await open.click();
+      const retry = page.getByRole('alert').getByRole('button', { name: '重试' });
+      const heading = page.getByRole('heading', { name: 'V7 一共 1 项检查' });
+      const reload = async (json: unknown) => {
+        response = json;
+        await Promise.all([page.waitForResponse(r => r.url().endsWith('/tasks/' + run.taskId)), retry.click()]);
+      };
+      for (const invalid of errors.slice(1)) {
+        await retry.waitFor();
+        expect(await heading.count()).toBe(0);
+        await reload(invalid);
+      }
+      await reload({ task });
+      await heading.waitFor();
+      await page.getByRole('button', { name: /核对记录原文/ }).click();
+      await page.getByRole('button', { name: '这项写得不对' }).click();
+      const draftNote = page.locator('.dc-answer-actions textarea');
+      await draftNote.fill('保留我的核对依据');
+      response = errors[4];
+      await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+      await retry.waitFor();
+      expect(await heading.count()).toBe(0);
+      expect(await draftNote.count()).toBe(0);
+      await reload({ task });
+      await heading.waitFor();
+      expect(await draftNote.inputValue()).toBe('保留我的核对依据');
+      await page.locator('.dw-tab').filter({ hasText: '记录' }).click();
+      await page.locator('.dw-tab[aria-current=true]').filter({ hasText: '记录' }).waitFor();
+      expect(commands).toHaveLength(0);
+    }, { viewport: { width: 375, height: 812 }, reducedMotion: 'reduce' });
+  }, 30_000);
 
   it.each([false, true])('A-61 已关联 PR 可直接开始，只在有明确人工要求时自动带入人工（%s）', async human => {
     const acceptance = human ? [...version.acceptance, legacyAcceptanceVersion.acceptance[0]] : version.acceptance;
