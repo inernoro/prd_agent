@@ -524,6 +524,20 @@ function MapInner({ session, narrow = false, capture, orderKey }: MapProps & { o
     if (next !== view) void flow.setViewport(next, { duration: isStill() ? 0 : 260 });
   }, [flow, shown, bare]);
 
+  /* 按最终位置取景，不按滑到一半的位置。 */
+  const frame = useCallback((all = false) => {
+    const { width, height } = store.getState(), now = latest.current;
+    if (!width || !now.target.size) return;
+    const room = { width, height, card: cardSize(), dense: now.dense }, size = (id: string) => now.sizes.get(id)?.height;
+    const boxes = all && held.current.size ? new Map([...now.target].map(([id, box]) => [id, { ...box, ...held.current.get(id) }])) : now.target;
+    const primary = !all && !now.dense && now.directions.length === 3 && !held.current.size
+      ? { ids: now.directions.map(d => d.id), screen: viewRoom() } : undefined;
+    // 窄窗在绘制前会收起自动展开的详情，首屏只看仍然选中的卡，忽略上次的焦点。
+    const focus = primary ? now.picked : now.focus;
+    const view = all ? wholeView(boxes, size, room) : shown(openingView(boxes, size, room, focus, primary), now.picked);
+    void flow.setViewport(view, { duration: isStill() ? 0 : 420 });
+  }, [flow, store, shown, viewRoom]);
+
   // 只跟随正在生成的这一轮。旧画布、同一方向上次的回答和缩略图都不跟随。
   const follow = useRef<{ id: string; parent?: string; selected?: string; previewed?: string }>();
   const viewEpoch = useRef(0);
@@ -538,14 +552,15 @@ function MapInner({ session, narrow = false, capture, orderKey }: MapProps & { o
     if (!batch || capture) return;
     // 收起侧栏或重新打开正在探索的父卡仍在同一支，只有另选卡片才交还视野。
     if (selected && selected !== batch.parent && selected !== batch.selected) { follow.current = undefined; return; }
-    batch.selected = selected;
+    if (selected) batch.selected = selected;
     // 开始时露出正在写的卡，结束时按实际尺寸一次摆好整排。逐字更新不追着挪。
     if (runId && (!ghost || (batch.previewed && (batch.parent || batch.previewed === ghost.id)))) return;
     // 追问锁定父卡，追加主方向、组合和设想只看本轮的首排结果。
     const row = batch.parent ? kidsOf({ directions }, batch.parent, batch.id)
       : directions.filter(d => d.runId === batch.id && inBand(d));
     if (runId && ghost) row.push(ghost);
-    if (!row.length) { follow.current = undefined; return; }
+    // 停止或失败时，占位卡已经消失，不能让镜头停在空处。
+    if (!row.length) { follow.current = undefined; frame(); return; }
     if (!width || !height || row.some(d => !target.has(d.id) || !sizes.get(d.id)?.height)) return;
     const handle = requestAnimationFrame(() => {
       if (follow.current !== batch) return;
@@ -556,20 +571,7 @@ function MapInner({ session, narrow = false, capture, orderKey }: MapProps & { o
       if (next !== view) void flow.setViewport(next, { duration: isStill() ? 0 : 320, interpolate: 'linear' });
     });
     return () => cancelAnimationFrame(handle);
-  }, [runId, capture, selected, directions, ghost, width, height, target, sizes, flow, viewRoom]);
-  /* 按最终位置取景，不按滑到一半的位置。 */
-  const frame = useCallback((all = false) => {
-    const { width, height } = store.getState(), now = latest.current;
-    if (!width || !now.target.size) return;
-    const room = { width, height, card: cardSize(), dense: now.dense }, size = (id: string) => now.sizes.get(id)?.height;
-    const boxes = all && held.current.size ? new Map([...now.target].map(([id, box]) => [id, { ...box, ...held.current.get(id) }])) : now.target;
-    const primary = !all && !now.dense && now.directions.length === 3 && !held.current.size
-      ? { ids: now.directions.map(d => d.id), screen: viewRoom() } : undefined;
-    // 窄窗在绘制前会收起自动展开的详情，首屏只看仍然选中的卡，忽略上次的焦点。
-    const focus = primary ? now.picked : now.focus;
-    const view = all ? wholeView(boxes, size, room) : shown(openingView(boxes, size, room, focus, primary), now.picked);
-    void flow.setViewport(view, { duration: isStill() ? 0 : 420 });
-  }, [flow, store, shown, viewRoom]);
+  }, [runId, capture, selected, directions, ghost, width, height, target, sizes, flow, viewRoom, frame]);
   useEffect(() => {
     if (capture || follow.current) return;
     return deferFraming(viewEpoch, 120, () => frame());
