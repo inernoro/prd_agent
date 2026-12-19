@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { createRecordingClock } from '../recordingDuration';
+import { createRecordingClock, formatRecordingDuration } from '../recordingDuration';
+
+it('处理页、转写进度和结果页显示播放器已走完的整秒', () => {
+  expect(formatRecordingDuration(36.778188)).toBe('00:36');
+  expect(formatRecordingDuration(59.999)).toBe('00:59');
+  expect(formatRecordingDuration(162.18)).toBe('02:42');
+  expect(formatRecordingDuration(3600.9)).toBe('1:00:00');
+  expect(formatRecordingDuration(0)).toBe('');
+  expect(formatRecordingDuration(Infinity)).toBe('');
+});
 
 const webm = [
   0x1a, 0x45, 0xdf, 0xa3, 0x80,

@@ -1,5 +1,15 @@
 const MAX_CARRY = 64 * 1024;
 
+/** 与录音机、波形播放器一样显示完整秒数，避免保存前后同一段录音相差一秒。 */
+export function formatRecordingDuration(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds <= 0) return '';
+  const total = Math.floor(seconds);
+  const pad = (value: number) => String(value).padStart(2, '0');
+  const minutes = Math.floor(total / 60);
+  const clock = `${pad(minutes % 60)}:${pad(total % 60)}`;
+  return minutes < 60 ? clock : `${Math.floor(minutes / 60)}:${clock}`;
+}
+
 export function createRecordingClock(mime: string) {
   if (/^audio\/webm\b/i.test(mime)) return new WebmOpusClock();
   if (/^audio\/mp4\b.*\bmp4a\.40\.2\b/i.test(mime)) return new AacClock();
