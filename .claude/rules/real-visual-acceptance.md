@@ -1,3 +1,10 @@
+---
+paths:
+  - ".claude/skills/{create-visual-test-to-kb,acceptance-test-design,acceptance-scenario-orchestrator,acceptance-checklist,issues-visual-run}/**/*.md"
+  - "doc/rule.acceptance.*.md"
+  - "doc/rule.frontend.mobile-visual-check-matrix.md"
+---
+
 # 用户可见功能：声称「完成」前必须做真视觉验收
 
 **一句话**：用户能操作的功能，声称完成前必须以真人路径在预览域名打开那一屏、双主题各看一遍、用最新部署的截图留证。

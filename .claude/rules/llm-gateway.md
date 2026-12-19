@@ -1,8 +1,9 @@
 ---
 paths:
   - "prd-api/src/**/*.cs"
-  - "prd-admin/src/**/*.ts"
-  - "prd-admin/src/**/*.tsx"
+  - "prd-admin/src/services/**/*.ts"
+  - "prd-admin/src/**/*{Gateway,Llm,LLM,Model,Streaming,Prompt}*.{ts,tsx}"
+  - "prd-admin/src/{pages,components}/{model-manage,lab-llm,llm-logs,model}/**/*.{ts,tsx}"
   - "llmgw/**/*.cs"
   - "llmgw/web/src/**/*.ts"
   - "llmgw/web/src/**/*.tsx"

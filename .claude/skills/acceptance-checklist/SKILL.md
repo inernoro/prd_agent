@@ -1,14 +1,14 @@
 ---
 name: acceptance-checklist
+description: "用户明确要求 /uat、真人验收清单、手工验收步骤或可勾选的 CLI / Web 检查表时使用。给出动作、预期和失败处置。默认只在对话交付，执行验收与正式归档使用专用流程。"
 version: 1.0.1
-description: 'Generates a step-by-step user acceptance test (UAT) checklist that a real human executes by hand, with expected results and failure playbooks at every checkpoint. Covers CLI + Web UI scenarios, supports cold-start injection, and is checkbox-driven so the operator can mark progress. Trigger words: "/uat", "验收清单", "真人验收", "acceptance test", "让我验收".'
 ---
 
 # 真人验收清单
 
-> **版本**：v1.0.1 | **状态**：已落地 | **触发**：`/uat`、"验收清单"、"真人验收"、"acceptance test"、"让我验收"
+> **版本**：v1.0.1 | **状态**：已落地 | **触发**：`/uat`、真人验收清单、手动验收步骤
 
-给**即将亲手操作系统的真人**用的结构化打勾清单。不是代码审查，不是 curl 冒烟——是"按这张表操作，每一步都告诉我应该看到什么、看不到时按哪个键排错"。
+为亲自操作的人准备可打勾的 CLI 或 Web 清单。交付物包括动作、预期、证据和失败处置。只要清单时止于对话。用户要求实际页面、功能或回归验收及执行报告时按根规则 §8，清单只能辅助取证。
 
 ## 目录
 
@@ -61,7 +61,7 @@ description: 'Generates a step-by-step user acceptance test (UAT) checklist that
 
 ```
 UAT 生成进度：
-- [ ] Phase 1: 场景收集（问 3 个关键问题）
+- [ ] Phase 1: 确认场景、入口与类型
 - [ ] Phase 2: 冷启动注入判定（涉及服务/集群/容器时强制加）
 - [ ] Phase 3: 分阶段清单生成（0-准备 → 1-执行 → 2-验证 → 3-回归 → 4-回滚）
 - [ ] Phase 4: 失败处置路径逐项填写
@@ -69,9 +69,9 @@ UAT 生成进度：
 - [ ] Phase 6: 串联下游 skill 建议
 ```
 
-### Phase 1: 场景收集（必须先问）
+### Phase 1: 确定场景
 
-调用此 skill 时必须先收集以下 3 条信息（如果用户没说齐，用 `AskUserQuestion` 追问，不猜）：
+从本次需求、源码与已核实的预览确定以下三项。只对无法自行核实且影响步骤的信息合并提问，不猜测。
 
 | 必填项 | 示例 |
 |---|---|
@@ -132,18 +132,13 @@ UAT 生成进度：
 
 见下一节 [UAT 文档模板](#uat-文档模板)。
 
-### Phase 6: 串联下游 skill
+### Phase 6: 按结果交接
 
-UAT 完成后，根据结果提示下一步 skill：
-
-- **全绿通过** → 建议 `/handoff` 生成交接文档
-- **部分失败** → 建议 `/verify` 复查代码 或 `/risk` 重评风险
-- **回归检查发现老功能坏了** → 建议 `/trace` 追数据流
-- **反复出现冷启动相关问题** → 建议把场景写进 `doc/guide.*` 长期沉淀
+列出已执行、失败、跳过和未执行的检查项，保留各自证据。以验收清单为目标时无需继续发布、建单或创建永久文档。涉及正式验收时标明当前证据空缺，按执行协议处理。
 
 ## UAT 文档模板
 
-**文件名**：`acceptance-{feature-slug}-{YYYYMMDD}.md`（**不写盘除非用户确认**，默认只打印到对话）
+默认在对话中交付。明确要求保存时沿用指定位置和格式，可用 `acceptance-{feature-slug}-{YYYYMMDD}.md` 作为临时清单文件名。正式验收按归档流程处理，不把临时清单当作已执行的报告。
 
 **顶部元信息**：
 
@@ -154,6 +149,9 @@ UAT 完成后，根据结果提示下一步 skill：
 > **分支**：{branch name}
 > **入口**：{CLI 命令 | Web URL}
 > **场景类型**：CLI / Web / 混合
+> **【位置】** {新功能所在菜单或百宝箱}
+> **【路径】** {从登录后首页开始的可见点击路径}
+> **【预览】** {本次查询得到的实际功能深链，缺失时说明原因}
 > **估算总时长**：{N} 分钟
 > **打勾方式**：每个 checkpoint 有 `[ ]`，跑完一项写 `[x]` 通过 / `[!]` 失败 / `[-]` 跳过
 ```
@@ -189,8 +187,8 @@ UAT 完成后，根据结果提示下一步 skill：
 | {point 2} | 2 | |
 | ... | | |
 
-**任一失败**：按对应 Phase 的"失败处置"排查；还不行就贴日志
-**全部通过**：功能正式验收通过 → 建议下一步跑 `/handoff`
+**任一失败** 按对应阶段的处置说明排查，只提供必要的脱敏诊断。
+**全部通过** 表示已执行的人工检查项通过，仍需区分正式验收、合并或发布状态。
 ```
 
 ## 双通道支持：CLI / Web UI
@@ -282,29 +280,7 @@ Phase 4 (Web)：浏览器看到状态变化
 
 ## 上下游技能
 
-```
-       /verify → 代码审查通过
-              ↓
-       /smoke → API 契约冒烟通过
-              ↓
-       /cds-deploy → 部署到预览环境
-              ↓
-   → /uat ← 本技能（真人打勾验收）
-              ↓
-       /handoff → 生成交接文档
-              ↓
-              PR
-```
-
-正式环境最小发布使用 `production-hotfix-release`；该技能完成部署后仍应回到本技能执行公网最终入口验收。
-
-### 不是替代而是组合
-
-- `/smoke` 告诉你 API 接口是**技术正确**的
-- `/uat` 告诉你从**真人体验**看是**业务正确**的
-- 两者都过 = 可以合 PR
-- `/smoke` 过但 `/uat` 没过 = API 对但用户用不上
-- `/uat` 过但 `/smoke` 没过 = 偶发的测试未覆盖路径
+`/verify` 提供只读技术审查，`/smoke` 验证接口，`/uat` 组织人工检查。任何一项或其组合都不能直接授权合并、部署，或替代正式验收。涉及生产最小热修时遵循 `production-hotfix-release` 和上文的公网入口、资源与回滚约束。需要执行类报告时按 `acceptance-test-design`、`acceptance-scenario-orchestrator` 和 `create-visual-test-to-kb` 完成设计、编排、真人路径取证、准入、归档和线上打开验证。
 
 ## 参考资料
 
@@ -319,7 +295,6 @@ Phase 4 (Web)：浏览器看到状态变化
 ## 合规要求（项目特定）
 
 - **中文输出**：所有 checkpoint 描述和错误提示必须中文
-- **不写盘默认**：生成的 UAT 文档默认只打印到对话。仅当用户明确说"保存"时才 Write 到 `/tmp/` 或 `doc/report.*`
-- **禁止创建 `doc/` 下的永久文档**：UAT 是一次性产物，不要污染 `doc/` 目录结构
-- **预览地址自动化**：Web 场景跑 `python3 "$SKILLS_ROOT/cds/cli/cdscli.py" --human preview-url` 拿 URL，**禁止任何形式的手拼**。SSOT: `cds/src/services/preview-slug.ts:computePreviewSlug`
-- **参考 `CLAUDE.md` 规则 #9**：新 Agent / 新页面交付必须同时声明【位置】和【路径】两行，UAT 清单顶部应复述这两行
+- **保存范围** 默认在对话交付。明确要求保存时用获准的临时或指定交付位置，不把一次性 UAT 清单、评测证据或报告写入 `doc/`。正式报告归 CDS 验收中心。
+- **预览地址** Web 场景通过 `preview-url` 实时查询，保留全部公开入口并核对页面深链。不拼域名，不复用历史地址。
+- **新功能入口** 在清单顶部和交付中同时给出【位置】【路径】【预览】三行，无法验证时注明缺口。

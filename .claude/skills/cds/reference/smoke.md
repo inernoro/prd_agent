@@ -2,7 +2,7 @@
 
 ## 原则
 
-**直连预览域名优先**，仅当 Cloudflare / CDN 干扰时才走 `container-exec`（嵌套 JSON 难维护）。
+优先直连真实预览入口。容器内观察仅作已授权诊断，不能作为公网验收。
 
 ## 三层模型
 
@@ -14,19 +14,9 @@
 
 CLI 封装：`cdscli smoke <branchId>` 一次性跑完三层。
 
-## 预览域名取值（v3 SSOT）
+## 公开入口
 
-**唯一可执行入口**：
-
-```bash
-# 解析当前项目的技能根（Claude Code 用 .claude，Codex 用 .agents）。
-# 不带这行的话 $SKILLS_ROOT 为空，命令会去找 /cds/cli/cdscli.py —— 比写死路径更难查。
-SKILLS_ROOT=$(for h in .claude .agents; do [ -d "$h/skills" ] && { echo "$h/skills"; break; }; done)
-PREVIEW_URL=$(python3 "$SKILLS_ROOT/cds/cli/cdscli.py" --human preview-url | head -1 | sed 's:/$::')
-```
-
-零参数，从 git + `/api/branches` 自动检测；与 `cds/src/services/preview-slug.ts:computePreviewSlug` 永不漂。
-**禁止** `tr '/' '-'` / `${BRANCH_ID}.miduo.org` 这种 v1 拼法。
+按 [preview-url](../../preview-url/SKILL.md) 使用当前宿主实际安装的 `cdscli --human preview-url`。保留全部公开入口。依据项目、服务和路由明确选择本次 `PREVIEW_URL`，不默认取首条，不猜测域名。查询失败时不能继续向未核实的地址发送认证请求。
 
 ## L1 — 根路径
 
@@ -59,13 +49,7 @@ curl -sf "$PREVIEW_URL/api/shortcuts/version-check"
 
 ## L3 — 认证 API
 
-```bash
-curl -sf "$PREVIEW_URL/api/users?pageSize=1" \
-  -H "X-AI-Access-Key: $AI_ACCESS_KEY" \
-  -H "X-AI-Impersonate: $MAP_AI_USER"
-```
-
-失败 → 按 [auth.md](auth.md) 的 401 决策树排查。
+核实目标身份后，使用受保护的请求头输入注入 MAP 业务凭据及 `MAP_AI_USER`。请求最小范围的只读业务接口，核对响应结构和业务断言。禁止列出用户来选择身份、输出认证值或转发到别的主机。失败按 [auth.md](auth.md) 判断。
 
 ## 代码部署验证（L2.5）
 
@@ -76,21 +60,6 @@ cdscli branch exec <id> --profile api 'grep -c MyNewFunction /app/src/foo.cs'
 # 期望: 数字 > 0
 ```
 
-这是 `container-exec` 唯一推荐的用法——不要塞 curl 到 container-exec 里（嵌套转义很脏）。
+## 直连失败时
 
-## CDN 干扰兜底
-
-Cloudflare 偶发把 401 响应重写成空 body HTTP 500。判定方法：
-1. 直连预览域名：`curl` 明显返回 500 且 body 为空
-2. container-exec 在容器里本地跑：`curl localhost:5000/api/xxx`
-3. 两者对比，如果本地正常远程 500 → Cloudflare 干扰
-
-## 反面案例
-
-| [FAIL] 做法 | 问题 | [OK] 替代 |
-|---------|------|---------|
-| 自己拼 `https://$BRANCH_ID.miduo.org` | v1 公式，多项目 CDS 下不可用 | 走 `cdscli preview-url`（v3 SSOT） | <!-- guard-allow: preview-url-drift -->
-| Layer 1 就用 container-exec | 嵌套转义复杂，CDN 问题暴露不出 | 直连 `curl preview/` |
-| 不带 `X-AI-Impersonate` 调认证 API | 空 JWT → 401 | 读 `$MAP_AI_USER` 或先 `/api/users` 发现用户名 |
-| 失败后一路 retry | 掩盖真实问题 | 第一次失败就抓 logs 根因分析 |
-| 用 `admin` / `root` 作为 impersonate | 数据库无此用户 → 401 | 真实用户名，禁止猜 |
+区分入口、代理、鉴权与应用错误。先查同一请求的脱敏审计和部署状态。容器内正常而公网失败只能缩小排查范围，不能单独证明某家代理造成故障。保留首次失败并在原公开入口复验。未验证的层级明确标为未通过或未测。

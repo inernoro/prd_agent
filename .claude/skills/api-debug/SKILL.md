@@ -1,51 +1,34 @@
 ---
 name: api-debug
-description: 用 AI Access Key 认证查询 PrdAgent 真实 API 数据，辅助排查问题、核对数据状态、理解系统行为，产出可直接分析的 JSON 响应。触发词："查 API 数据"、"调试接口"、"看真实数据"、"api debug"、"verify data state"。
+description: "在已明确的业务环境诊断真实 API 状态，交付脱敏断言和原因。普通代码阅读不发请求。触发词：/api-debug、查 API 数据、调试接口。"
 ---
 
 # API 调试
 
 > **版本**：v1.0.0 | **状态**：已落地 | **触发**：`/api-debug`、"查 API 数据"、"调试接口"
 
-Query the PrdAgent API using AI Access Key authentication to fetch real data for debugging and investigation.
+## 目标与边界
 
-## 何时用
+在明确的 MAP 环境用最小只读请求核对实际状态、错误和可复现条件。先从 Controller 与权限配置确认路由。只查本次对象，区分诊断、修复与验收。写入、生成内容、付费请求和权限更改需要各自授权。
 
-This skill should be used when:
-- Debugging issues that require checking actual data states
-- Investigating user-reported problems
-- Verifying API behavior or data consistency
-- Understanding system state without guessing
+- 核实本地服务端口或通过 `preview-url` 查询已发布的业务入口。不能用 CDS 控制面地址代替业务目标，不能拼接主机名。
+- 在目标业务服务单独核验 `AI_ACCESS_KEY` 与本次获准的真实 `MAP_AI_USER`。受控客户端用 `X-AI-Access-Key` 和 `X-AI-Impersonate` 发送。不要假设控制面接受相同凭据，不猜管理员、不枚举用户寻找可用身份。
+- 密钥只由安全存储或当前受保护进程载入。禁止回显、日志记录、硬编码或转送到其他主机。所有请求保留脱敏审计。
 
-## Configuration
+## 证据与故障处理
 
-The API uses AI Access Key authentication:
-- **Environment Variables**:
-  - `AI_ACCESS_KEY` - 通用 AI 认证密钥（CDS + MAP 平台 + 后端 API 共享）
-  - `MAP_AI_USER` - **X-AI-Impersonate 用户名**（优先级最高，强烈建议配置）
-- **Request Headers**:
-  - `X-AI-Access-Key: {key}` - The configured access key
-  - `X-AI-Impersonate: {username}` - A valid username to impersonate (must exist in database)
+检查状态码、响应类型、`success`、数据范围和业务断言。只报告必要的脱敏字段、关联标识与结论。涉及模型时，按同一请求关联 `requestPurpose`、实际模型、状态、耗时和错误类别。以字段存在性核对输入，避免输出原始请求、模型答案或用户数据。
 
-> 警告：**严禁硬编码 `admin` 或 `root`**。`admin` 通常不是数据库真实用户名，`root` 是破窗账户不在 users 集合中。
-> **强烈建议**：从 `$MAP_AI_USER` 环境变量读取用户名，避免每次都通过 JWT 登录发现。
+| 现象 | 下一步 |
+|---|---|
+| 401 | 区分业务配置缺失、授权失效、用户状态和未知路径。使用 [双层认证说明](../cds/reference/auth.md)。 |
+| 403 | 停止受限动作，核对授权范围。不得改用更高权限身份尝试。 |
+| 404 | 核对路由、实例版本和实际资源。 |
+| 5xx | 按请求关联入口、服务与上游故障。容器内部诊断不证明公网访问成功。 |
 
-## Base URL
+## 常用入口索引
 
-```
-# 本地开发
-http://localhost:5000
-
-# 预览环境（v3：{tail}-{prefix}-{projectSlug}.miduo.org，统一走 cdscli 不要手拼）
-python3 .claude/skills/cds/cli/cdscli.py --human preview-url
-
-# 预览环境 Cloudflare 干扰时（通过 CDS container-exec）
-http://localhost:5000  (容器内)
-```
-
-> 预览域名可能被 Cloudflare 干扰返回 500，此时需通过 CDS `container-exec` 在容器内测试。
-
-## Common API Endpoints
+以下是定位提示，执行前核对实际接口。列出写接口不代表获准调用。
 
 ### User Management
 | Method | Endpoint | Description |
@@ -89,98 +72,3 @@ http://localhost:5000  (容器内)
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | GET | `/api/init/status` | Get system initialization status |
-
-## Execution Steps
-
-1. **Identify the data needed**: Determine which API endpoint to query based on the debugging context.
-
-2. **Execute the query**: Use curl with the AI Access Key headers:
-   ```bash
-   curl -s "http://[::1]:5000/api/{endpoint}" \
-     -H "X-AI-Access-Key: $AI_ACCESS_KEY" \
-     -H "X-AI-Impersonate: $MAP_AI_USER"
-   ```
-
-3. **Parse the response**: The API returns JSON in this format:
-   ```json
-   {
-     "success": true,
-     "data": { ... },
-     "error": null
-   }
-   ```
-
-4. **Analyze the data**: Use the returned data to understand the system state and diagnose issues.
-
-## LLM Log Analysis (Important)
-
-When debugging LLM-related features, always check the LLM logs:
-
-```powershell
-Invoke-RestMethod -Uri "http://localhost:8000/api/logs/llm?limit=10" -Headers @{"X-AI-Access-Key"="$env:AI_ACCESS_KEY"; "X-AI-Impersonate"="$env:MAP_AI_USER"} | ForEach-Object { $_.data.items } | ForEach-Object {
-    Write-Host "---"
-    Write-Host "Model: $($_.model)"
-    Write-Host "Purpose: $($_.requestPurpose)"
-    Write-Host "Status: $($_.status)"
-    Write-Host "Duration: $($_.durationMs)ms"
-    if ($_.error) { Write-Host "Error: $($_.error)" }
-}
-```
-
-Key fields to check:
-- `requestPurpose`: Identifies which feature made the call (e.g., `visual-agent.compose::vision`)
-- `status`: `succeeded` or `failed`
-- `error`: Error message if failed
-- `requestBody`: The actual request sent to LLM (check if data is missing)
-- `answerPreview`: Preview of LLM response
-
-## Example Queries
-
-### Get all users
-```bash
-curl -s "http://[::1]:5000/api/users" \
-  -H "X-AI-Access-Key: $AI_ACCESS_KEY" \
-  -H "X-AI-Impersonate: $MAP_AI_USER" | jq
-```
-
-### Get specific user
-```bash
-curl -s "http://[::1]:5000/api/users/user1" \
-  -H "X-AI-Access-Key: $AI_ACCESS_KEY" \
-  -H "X-AI-Impersonate: $MAP_AI_USER" | jq
-```
-
-### List projects with pagination
-```bash
-curl -s "http://[::1]:5000/api/prd/projects?page=1&pageSize=10" \
-  -H "X-AI-Access-Key: $AI_ACCESS_KEY" \
-  -H "X-AI-Impersonate: $MAP_AI_USER" | jq
-```
-
-## Error Handling
-
-- **401 Unauthorized**: Check that `AI_ACCESS_KEY` environment variable is set on the server
-- **401 User not found**: The username in `X-AI-Impersonate` must exist in the database (use `$MAP_AI_USER`, never hardcode `admin` or `root`)
-- **403 Forbidden**: Should not happen with AI Access Key (has super permissions)
-- **404 Not Found**: Check the endpoint path
-- **HTTP 500 via preview domain**: Cloudflare CDN 可能干扰认证请求。如果预览域名返回 500 但容器状态为 running，使用 CDS `container-exec` 在容器内直接 curl `http://localhost:5000/...` 绕过 CDN
-
-## 常见陷阱
-
-| 陷阱 | 后果 | 正确做法 |
-|------|------|---------|
-| 使用 `Authorization: Bearer` header | 认证失败 | 必须用 `X-AI-Access-Key` header |
-| 测试 `/api/users/me` | 404（该端点不存在） | 用 `/api/users` 列表验证认证是否正常 |
-| 把 404 当成认证失败 | 误判根因、引入错误修复 | 区分 HTTP 状态码：401=认证失败，404=端点不存在 |
-| 预览域名 500 认为代码有 bug | 可能是 Cloudflare 干扰 | 通过 CDS container-exec 在容器内验证 |
-
-## Security Notes
-
-- This skill has super permissions and can access all data
-- Use responsibly for debugging purposes only
-- The access key should be kept secure and not logged
-- All requests are logged on the server for audit purposes
-
-## Related Skills
-
-- **auto-test-debug**：涉及 LLM 调用链路的自动化测试与调试，包含完整的验证流程和问题定位方法

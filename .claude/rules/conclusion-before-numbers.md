@@ -1,3 +1,11 @@
+---
+paths:
+  - "prd-admin/src/{pages,components}/{executive,report-agent,model-leaderboard,team-activity,charts,llm-logs}/**/*.tsx"
+  - "prd-admin/src/**/*{Dashboard,Stats,Report,Insight,Metrics,Analytics,Chart,Overview}*.tsx"
+  - "cds/web/src/**/*{Status,Report,Dashboard,Stats,Overview}*.tsx"
+  - ".claude/skills/{weekly-update-summary,daily-report-summary}/SKILL.md"
+---
+
 # 先给结论，再给数字（Conclusion Before Numbers）
 
 **一句话**：数据类界面第一屏必须是一句挂着数字的判断，而不是让人自己读一排指标去算；结论要能归因、能下钻、算不出来就不出句。

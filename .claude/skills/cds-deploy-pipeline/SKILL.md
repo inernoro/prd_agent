@@ -1,16 +1,14 @@
 ---
 name: cds-deploy-pipeline
+description: "对已接入 CDS 的分支查询运行状态、诊断失败、执行获准的灰度部署或冒烟。查询不触发部署。新项目接入和生产发布另走专用技能。触发词：/cds-deploy、/cds-debug、/cds-smoke、部署到灰度、看容器日志、deploy 失败。"
 version: 1.0.4
-description: Deploys code to an existing CDS branch, monitors readiness, runs layered smoke tests, fetches container logs, and diagnoses deploy failures (the hot path of CDS lifecycle). Activates when the user wants to push and verify on the grey/灰度 environment, inspect logs from a deployed branch, debug a failing deploy, restart a profile, or check live grey-env status. CDS operations run through cdscli. Authorized Git push and CI proceed independently of preview load or site choice. Does NOT handle initial project onboarding, tech-stack scanning, or cds-compose.yml generation — those belong to cds-project-scan (cold path). Does NOT handle credential setup or CDS self-update — those belong to cds (core). Trigger phrases include "部署到灰度", "deploy pipeline", "推送并测试", "灰度状态", "容器报错", "看容器日志", "deploy 失败", "帮我看看 cds 报错", "重启 api", "冒烟测试", "/cds-deploy", "/cds-debug", "/cds-smoke".
 ---
 
 # CDS 部署流水线
 
 > **版本**：v1.0.4 | **状态**：已落地 | **触发**：`/cds-deploy`、`/cds-debug`、`/cds-smoke`、"部署到灰度"、"看容器日志"、"deploy 失败"
 
-> **热路径定位**：高频 / 每天 N 次。已部署项目的"代码 → 灰度 → 验证 → 排错"闭环。
-> 还没接入 CDS 的新项目 → 走 `cds-project-scan`（冷路径）。
-> 配置认证 / env / Key / CDS 服务自更新 → 走 `cds`（核心）。
+已接入项目的灰度部署与运行诊断。项目扫描用 `cds-project-scan`，授权、环境配置与 CDS 自更新用 `cds`。
 
 涉及 `exec_dep.sh`、`fast.sh`、nginx、静态产物或生产 workflow 时，必须先读 `doc/rule.platform.production-release-safety.md`。CDS 的 running/smoke 只证明灰度部署层，不能替代公网 HTML、入口资源和真人页面验收。
 
@@ -26,141 +24,31 @@ description: Deploys code to an existing CDS branch, monitors readiness, runs la
 
 例：主用负载 109%，功能分支已获推送与预览授权且绑定明确。推送并核对 SHA，提示“当前站点负载 109%，预览可能排队，继续使用当前站点”，跟踪同 SHA 的 CI 和原部署。仅凭该读数不得要求选站。
 
-## 本技能处理 / 不处理
+## 按目标选择操作
 
-| 处理 | 不处理（去对应技能） |
+复用当前项目宿主下的 `cds/cli/cdscli.py`。下文用 `cdscli` 表示该入口。按实例查询实际项目、分支、运行记录与 profile，不能从名称或链接推算。只有上下文出现地址或分支编号时不触发任何操作。
+
+| 目标 | 范围与完成证据 |
 |---|---|
-| `git push` + CDS pull + deploy + 等待就绪 | 新项目首次接入（`cds-project-scan`） |
-| 容器日志 / 操作历史 / `container-exec` 诊断 | 生成 `cds-compose.yml`（`cds-project-scan`） |
-| 分层冒烟测试（L1 无认证 / L2 代码 / L3 认证 API） | 配 `AI_ACCESS_KEY` / 项目 Key（`cds`） |
-| 重启 profile / 重置错误状态 / 清理孤儿容器 | 更新 CDS 服务本体（`cds` 的 self-update） |
-| 灰度环境状态总览（哪些分支在跑、容量、端口） | |
+| 查询状态、日志或排查失败 | 只读核对 `branch status`、`deployment-run diagnose`、必要的 `branch logs`。只取本次脱敏错误、失败阶段与下一步，不自动修改、推送、重试或重启。 |
+| 环境或认证问题 | 使用 `cdscli env get --scope <projectId> --metadata-only` 查看授权范围内的键名与元数据。只报告所需项是否存在，运行态另行核实。见[双层鉴权](../cds/reference/auth.md)。 |
+| 已有分支冒烟 | 核对测试作用域和授权后运行 `cdscli smoke <branchId>`。不附带部署、写入测试数据或切换用户。 |
+| 灰度部署 | 核实目标和预期 SHA。已绑定自动部署时先查对应 DeploymentRun，跟踪已有运行。要求重部署已有提交时只触发一次 `branch deploy <branchId>`。 |
+| 单个服务操作 | 明确目标和影响范围。只操作已获准的 profile，见 [API](../cds/reference/api.md)。不能用整分支重部署替代单服务重启，停止也不包含删除。 |
+| 正式发布或热修 | 另按 `cds-release` 或 `production-hotfix-release` 的授权、CI、回滚与公网验证条件执行。灰度授权不延伸到生产。 |
 
-## 触发判定
-
-满足任一即进入本技能：
-
-- 用户说"**部署**到灰度"、"**推送并测试**"、"**看看** cds 报错"、"**重启** api"、"**冒烟**"
-- 用户传命令：`/cds-deploy`、`/cds-debug`、`/cds-smoke`
-- 已经有 `branchId` 或灰度 URL 出现在上下文里
-- 用户在抱怨 deploy 失败、容器跑不起来、401、502、灰度卡死
-
-歧义场景（用户只说"cds"，没说接入也没说调试）→ 让 `cds` 分诊器先反问。
-
-## 快速开始
-
-Git 推送可独立进行，CDS 操作走共享的 cdscli（位于 `cds` 技能下，单一来源）：
-
-```bash
-CLI="python3 $(git rev-parse --show-toplevel)/.claude/skills/cds/cli/cdscli.py"
-
-# 仅当尚未推送、已核对目标且不会重复触发时使用一键全链路
-$CLI deploy                              # git push + pull + deploy + ready + smoke
-
-# 拆步骤
-$CLI branch list                         # 看灰度环境状态
-$CLI branch deploy <branchId>            # 触发部署 + 轮询
-$CLI branch logs <id> --profile api --tail 200
-$CLI branch exec <id> --profile api 'curl -s http://localhost:5000/api/x'
-$CLI smoke <branchId>                    # 分层冒烟
-$CLI diagnose <branchId>                 # 状态+日志+env+history 一次抓
-$CLI help-me-check <branchId>            # diagnose + 根因分析 + 修复建议
-```
-
-> 不要手写 curl。CLI 处理了 Cloudflare UA ban、SSE 解析、JSON 嵌套转义、跨 Bash 调用变量丢失。
-
-## 三大场景
-
-### 场景 1：日常迭代部署
-
-```bash
-$CLI deployment-run list --project <projectId>  # 已推送时先按分支和 SHA 查已有部署
-```
-
-`cdscli deploy` 内部一条龙：`git push → CDS pull → 全量 deploy → 轮询就绪 → smoke`。
-若已推送，不再执行整条流水线。未发现重复触发风险且只需重部署时用 `$CLI branch deploy <branchId>`。
-
-> 注：cdscli 走全量 deploy（所有 profile），不做"只改后端就只部署 api"的单 profile
-> 拆分。需要单 profile 重建时直接调 API（见 [../cds/reference/api.md](../cds/reference/api.md)
-> 的 `POST /api/branches/:id/deploy/:profileId`）。
-
-### 场景 2：部署失败排查
-
-```bash
-$CLI help-me-check <branchId>
-```
-
-输出示例：
-
-```
-=== 诊断报告 [trace:a1b2c3d4] ===
-
-分支: main | 状态: error | API=error Admin=running
-
-【根因】api 容器日志末尾出现：
-  error CS0103: The name 'Foo' does not exist in the current context
-  → C# 编译错误（Program.cs:42）
-
-【修复建议】
-  1. 本地 `dotnet build` 复现错误
-  2. 修改后单次推送，跟踪同提交的 CI 和部署。若已推送不要再运行 cdscli deploy。
-
-【历史操作】
-  最近一次: deploy 失败于 2026-04-18T15:32
-  失败步骤: build-api (exit 1)
-```
-
-诊断决策树（容器日志 → 根因）详见 [../cds/reference/diagnose.md](../cds/reference/diagnose.md)。
-
-### 场景 3：灰度环境总览
-
-```bash
-$CLI --human project list                # 表格视图（--human 是全局选项，放子命令前）
-$CLI branch list --project <id>          # 单项目分支
-$CLI branch status <branchId>            # 单分支详情
-```
-
-输出示例：
-
-```
-## 灰度环境状态
-**服务器容量**: 3/12 容器运行中
-
-| 分支 | 状态 | API | Admin | 最后访问 |
-|------|------|-----|-------|---------|
-| claude/fix-xxx | running | :10003 OK | :10004 OK | 5 分钟前 |
-```
-
-## 速查表
-
-| 用户说 | CLI 命令 |
-|---|---|
-| "部署失败了" | `$CLI help-me-check <id>` |
-| "容器跑不起来" | `$CLI branch logs <id> --profile api --tail 200` |
-| "环境变量是不是少配了" | `$CLI env get --scope <projectId>` + `$CLI branch exec <id> --profile api 'printenv'` |
-| "API 返回 401" | 参考 [../cds/reference/auth.md](../cds/reference/auth.md) 双层认证决策树 |
-| "灰度什么状态" | `$CLI --human project list` |
-| "重启 API" | `$CLI branch deploy <id>`（全量重部署；单 profile 重建调 API `/deploy/:profileId`） |
-| "停了不用了" | 调 API `POST /api/branches/:id/stop`，确认不再要再 `DELETE /api/branches/:id`（cdscli 无 branch stop/delete 子命令） |
-| "灰度跑的是什么版本" | `$CLI branch status <id>` 看 commitHash + git-log |
+`cdscli deploy` 可能推送代码、拉取并全量部署。仅在这些动作都已获准且没有同一提交的自动部署时使用。超时先查本次记录，不盲目重放。核实运行提交、预构建来源、就绪状态与漂移。诊断不能代替修复，修复后在原目标复验。
 
 ## 分层冒烟策略
 
-避免认证问题阻塞整个验证，从无认证到有认证逐层走：
-
-| 层 | 目标 | 命令 |
-|---|---|---|
-| L1 无认证 | 服务进程在跑 | 直连 `https://<preview>.miduo.org/api/shortcuts/version-check` |
-| L2 代码验证 | 改动确实部署上去了 | `$CLI branch exec <id> --profile api 'grep -c NewFunc /app/...'` |
-| L3 认证 API | 业务接口通 | 直连预览域名 + `X-AI-Access-Key` + `X-AI-Impersonate: $MAP_AI_USER` |
-
+从实际公开入口检查 L1 根路径、L2 无认证 API 的响应类型与结构、L3 已授权的业务断言。逐层标注通过、失败或未测。容器内诊断不能替代公网结果。
 若变更影响页面、nginx 或静态产物，必须追加 L4 产品表面：GET 最终页面，解析并请求实际入口 JS/CSS，确认状态码、MIME 和非空内容，再交给 `acceptance-checklist` 从真人路径验收。
 
 完整冒烟策略 → [../cds/reference/smoke.md](../cds/reference/smoke.md)
 
 ## 预览地址真实来源
 
-必须调用 `/preview-url` 技能，只使用 CDS `/api/branches` 返回的 `previewUrl` / `previewUrls`。CDS 有多个实际入口时全部列出。缺凭据、API 失败或分支未发布时应明确失败，禁止根据 v3 公式、`previewSlug`、分支名或 CDS host 自行拼接。
+通过 [preview-url](../preview-url/SKILL.md) 查询服务端实际发布的 `previewUrl` / `previewUrls`。保留全部公开入口并逐条匹配目标路由。未发布、授权不足或 API 失败时报告原因，禁止推算地址。
 
 详见 [../preview-url/SKILL.md](../preview-url/SKILL.md) 与 [../cds/reference/api.md](../cds/reference/api.md)。
 

@@ -1,11 +1,11 @@
 ---
 name: surface-style-migration
-description: Use when migrating prd-admin React/Tailwind styles to the unified Surface System, reducing inline styles and hard-coded colors, reviewing style debt, or preparing module-by-module style cleanup plans. Applies to Surface, token utilities, design components, and the style-debt scanner. Avoids modules under active external ownership unless explicitly approved.
+description: "用于将明确指定的 prd-admin 页面或组件迁移到 MAP Surface 体系，或制定对应迁移计划。保留控件语义、表面层级、主题和模块归属。普通配色咨询不触发改造，双主题风险评分用 reduce-adaptive-theme-risk。"
 ---
 
 # Surface Style Migration
 
-Use this skill to make `prd-admin` visually cleaner and more consistent without breaking complex interactive pages.
+Limit a Surface migration to the requested pages or components. Planning and debt reviews end with a scoped assessment. A color question alone does not authorize a rewrite. For light/dark risk scoring use `reduce-adaptive-theme-risk`.
 
 The visual standard is `.design/map-admin/rules.md`; read it through the `map-design` skill before choosing a replacement. This skill only covers how to migrate safely in small slices. When the two disagree, the standard wins.
 
@@ -91,4 +91,4 @@ A migration slice is complete when:
 - Build passes.
 - The scanner score improves or the exception is documented.
 - The UI uses shared Surface/token classes for ordinary admin panels.
-- Complex runtime visual styles are left intentional, not accidentally rewritten.
+- Preserve control semantics, surface hierarchy, intentional runtime styles and interaction states. Check the affected UI in both themes on the real page.

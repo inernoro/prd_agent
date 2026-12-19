@@ -1,7 +1,9 @@
 ---
 paths:
-  - "prd-admin/src/**/*.tsx"
-  - "cds/web/src/**/*.tsx"
+  - "prd-admin/src/{pages,components}/{*-agent,weekly-poster,visual-creation,web-hosting,file-preview,streaming,document-store}/**/*.tsx"
+  - "prd-admin/src/**/*{Preview,Generate,Artifact,WebPages,Report,Export}*.tsx"
+  - "cds/web/src/**/*{Report,Preview,Design,Artifact}*.tsx"
+  - "cds/web/src/pages/{design-workspace,reports}/**/*.tsx"
 ---
 
 # 产物即体验（Artifact-is-the-Experience）

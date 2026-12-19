@@ -1,7 +1,7 @@
 ---
 name: create-skill-file
-version: 1.0.0
 description: 'Creates and evaluates Claude Code SKILL.md files following Anthropic best practices. Generates well-structured skills with correct frontmatter, progressive disclosure, and quality validation. Trigger words: "创建技能", "新建 skill", "create skill", "技能评分", "skill score", "/create-skill".'
+version: 1.0.0
 ---
 
 # 技能创建与质量评估
@@ -51,7 +51,7 @@ description: 'Creates and evaluates Claude Code SKILL.md files following Anthrop
 ```yaml
 ---
 name: my-skill-name        # 小写+连字符, ≤64字符, 与目录名一致
-description: ...            # 第三人称, ≤1024字符, 包含 what + when + 触发词
+description: ...            # 明确对象、动作、触发与排除，建议 ≤500 字符，遵循目标宿主上限
 ---
 ```
 
@@ -65,6 +65,8 @@ description: ...            # 第三人称, ≤1024字符, 包含 what + when + 
 - **Concise** — 1-2 句核心功能
 - **Contextual** — 说明适用场景
 - **Complete** — 功能 + 触发条件
+
+版本沿用实际宿主可读取的声明，历史 `version` 和 `metadata.version` 不能互相覆盖。正文标题下给出版本、状态、明确触发，按需写明主源及边界。触发要有能命中的任务和容易混淆但应排除的反例，不使用日常泛词作为唯一条件。
 
 ### Step 3: 编写主体
 
@@ -111,12 +113,12 @@ skill-name/
 # 写死一个就只在那个宿主下能跑。默认取当前目录，即「在你的技能目录里跑这段」。
 skill_dir="${1:-.}"                            # 或直接填该技能目录的路径
 
-head -5 "$skill_dir/SKILL.md"                  # 应看到 name 与 description 两行
+sed -n '1,/^---$/p' "$skill_dir/SKILL.md"      # 预览头部，另按 YAML 解析验真
 basename "$(cd "$skill_dir" && pwd)"           # 应与 frontmatter 里的 name 完全一致
 ```
 
 `description` 自问三条：说清了**什么时候**该用它吗？包含用户会说的触发词吗？第三人称、无 XML 标签、
-不超过 1024 字符吗？
+建议长度在 500 字符以内且未超过目标宿主限制吗？
 
 <!-- 以下仅适用于 prd_agent 仓库本身；本技能被分发到其它仓库时没有这个脚本，跳过即可。 -->
 本仓库另有批量闸门：`python3 scripts/doc-readability-check.py --ratchet` 的「技能 frontmatter
