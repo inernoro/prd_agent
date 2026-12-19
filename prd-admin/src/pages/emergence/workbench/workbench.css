@@ -831,6 +831,16 @@
   .emw-panel-body { padding-inline: 16px; }
   .emw-field :is(textarea, input) { min-height: 44px; font-size: 16px; }
   .emw-work-row > button:first-child { min-height: 56px; } .emw .emw-work-row > button:last-child { min-width: 44px; }
+  .emw[data-typing] .emw-say:has(input:not(:placeholder-shown)) .emw-tips { display: none; }
+}
+/* 小屏已有草稿时优先留出正文和「只记下」，所有按钮仍能单行触控。 */
+@media (max-width: 374px) {
+  .emw-panel .emw-say-box > div button { min-width: 44px; justify-content: center; white-space: nowrap; }
+  .emw-say-box [role=group] svg { display: none; }
+}
+@media (max-width: 767px) and (max-height: 667px) {
+  .emw-panel > header h2 { font-size: 18px; line-height: 1.35; padding-top: 6px; }
+  .emw-say:has(input:not(:placeholder-shown)) .emw-tips { display: none; }
 }
 /* 动不动由 hero/motion.ts 定，标在 body 上，弹窗也认得 */
 body[data-emw-motion=still] :is(.emw, .emw-picker, .emw-trial, .emw-past) * { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }

@@ -553,13 +553,32 @@ for (const [width, height] of [[320, 568], [390, 844], [430, 932]]) test.describ
     expect(await list.evaluate(el => el.scrollTop)).toBeGreaterThan(200);
     await item.tap();
     await input.fill('手机上四项怎么写？');
+    const limit = page.getByTestId('note-limit');
+    await limit.tap();
+    await expect(page.getByTestId('note-keep')).toBeInViewport({ ratio: .999 });
+    const controls = page.getByTestId('composer').locator('.emw-say-box button');
+    await expect(controls).toHaveCount(5);
+    expect(await controls.evaluateAll(buttons => buttons.every(button => {
+      const rect = button.getBoundingClientRect();
+      const range = document.createRange();
+      const label = Array.from(button.childNodes).find(node => node.nodeType === Node.TEXT_NODE);
+      if (label) range.selectNodeContents(label);
+      return rect.width >= 44 && rect.height >= 44 && rect.left >= 0 && rect.right <= innerWidth
+        && (!label || range.getClientRects().length === 1);
+    }))).toBe(true);
+    if (width === 320) {
+      await input.tap();
+      await expect(page.getByTestId('note-tip').first()).toBeHidden();
+    }
     await close.tap();
     await expect.poll(position).toBeCloseTo(top, 0);
     await item.tap();
     await expect(input).toHaveValue('手机上四项怎么写？');
+    await expect(limit).toHaveAttribute('aria-pressed', 'true');
     await Promise.all([page.waitForResponse('**/trees/t-deep/runs'), page.getByTestId('say-go').tap()]);
     await expect(page.getByTestId('say-go')).toBeEnabled();
     await expect(input).toHaveValue('手机上四项怎么写？');
+    await expect(limit).toHaveAttribute('aria-pressed', 'true');
     await close.tap();
     await expect.poll(position).toBeCloseTo(top, 0);
     // 从屏幕边缘点进只露出标题的卡片。用原生坐标点击，避免自动滚动先把整卡露出。
