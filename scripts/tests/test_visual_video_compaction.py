@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import pathlib
+import re
 from types import SimpleNamespace
 import subprocess
 import sys
@@ -67,6 +68,33 @@ class WalkthroughTests(unittest.TestCase):
                 archive_report.check_walkthrough_verdict(verdict, track)
         archive_report.check_walkthrough_verdict("fail", track)
         archive_report.check_walkthrough_verdict("pass", [{"status": "fail"}])
+
+    def test_maximum_card_lines_fit_full_width_fallback_fonts(self):
+        # 同一字号的中文字体可能占满整个 em。长行须给两边留出空间，短标题保留原字号。
+        plan = dict(source="源" * 46, opening=["题" * 24, "文" * 32, "收" * 24],
+                    closing=["短结论", "据" * 32, "法" * 32], runs=[self.run_data()])
+        _, cues, _ = prepare_walkthrough.build_timeline(plan)
+        ass, track = prepare_walkthrough.captions(plan, cues)
+        for text in [plan["source"], *plan["opening"], *plan["closing"]]:
+            event = next(row for row in ass.splitlines() if row.endswith("}" + text))
+            size = int(re.search(r"\\fs(\d+)", event)[1])
+            self.assertLessEqual(len(text) * size, 1440 - 2 * 94)
+            if text == "短结论":
+                self.assertEqual(size, 68)
+        self.assertEqual(track[-1]["text"], " · ".join(plan["closing"]))
+
+    def test_long_action_and_result_fit_without_counting_ass_codes(self):
+        run = self.run_data()
+        run["steps"][0].update(action="问" * 30, actual="答" * 30, endSec=21, status="pass")
+        run["steps"][0].pop("severity")
+        run["steps"][0].pop("impact")
+        plan = dict(source="自动录屏", opening=["一"] * 3, closing=["二"] * 3, runs=[run])
+        _, cues, _ = prepare_walkthrough.build_timeline(plan)
+        ass, _ = prepare_walkthrough.captions(plan, cues)
+        for text, length in [("问" * 30, 30), ("答" * 30, 34)]:  # 结果含「通过」和两个空格
+            row = next(row for row in ass.splitlines() if row.endswith(text))
+            size = int(re.search(r"\\fs(\d+)", row)[1])
+            self.assertEqual((1440 - 2 * 38) // length, size)
 
     def test_burned_in_captions_keep_accessible_text_without_duplicate_overlay(self):
         with tempfile.TemporaryDirectory() as folder:

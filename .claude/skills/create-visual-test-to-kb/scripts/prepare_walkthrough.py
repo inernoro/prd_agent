@@ -122,6 +122,10 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"
         style = f"\\an{align}\\pos({x},{y})\\fs{size}\\b{bold}\\c&H{color}&"
         events.append(f"Dialogue: 0,{ass_time(cue['startSec'])},{ass_time(cue['endSec'])},Main,,0,0,0,,{{{style}}}{text}")
 
+    def fitted(size, text, width):
+        # ASS 禁止自动换行，回退中文字体的字宽可达 1 em。按纯文本留足整行，短句保留大字号。
+        return min(size, width // len(text))
+
     danger, accent, muted = "FF998B", "8BE5CE", "C6D6D7"
     issues = [c["severity"] for c in cues if c["severity"]]
     verdict = f"{min(issues)} {SEVERITY[min(issues)]}警告" if issues else "验收范围"
@@ -134,10 +138,12 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"
                     text=" · ".join(lines), status="fail" if issues else "observe")
         cards.append(card)
         draw(card, 94, 284, 41, verdict, danger if issues else accent, bold=1)
-        draw(card, 94, 395, 68, lines[0], bold=1)
-        draw(card, 94, 537, 49, lines[1])
-        draw(card, 94, 622, 49, lines[2])
-        draw(card, 94, 808, 35, line(plan["source"], 46), muted)
+        width = 1440 - 2 * 94
+        source = line(plan["source"], 46)
+        draw(card, 94, 395, fitted(68, lines[0], width), lines[0], bold=1)
+        draw(card, 94, 537, fitted(49, lines[1], width), lines[1])
+        draw(card, 94, 622, fitted(49, lines[2], width), lines[2])
+        draw(card, 94, 808, fitted(35, source, width), source, muted)
 
     for c in cues:
         time = datetime.fromisoformat(c["recordedAt"].replace("Z", "+00:00"))
@@ -148,10 +154,11 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"
         color = danger if c["severity"] else accent if c["status"] == "pass" else "FAD28A"
         draw(c, 38, 31, 33, context, muted)
         draw(c, 1400, 31, 32, clock, muted, 6)
-        draw(c, 38, 84, 48, c["action"], bold=1)
+        draw(c, 38, 84, fitted(48, c["action"], 1440 - 2 * 38), c["action"], bold=1)
         # 同一条 ASS 事件内切换字重和颜色，让渲染器按实际字体排版警告与结果。
         result = c["badge"] + r"{\b0\c&HFFFFFF&}\h\h" + c["actual"]
-        draw(c, 38, 141, 44, result, color, bold=1)
+        size = fitted(44, c["badge"] + "  " + c["actual"], 1440 - 2 * 38)
+        draw(c, 38, 141, size, result, color, bold=1)
     return "\n".join(events) + "\n", [cards[0], *cues, cards[1]]
 
 
