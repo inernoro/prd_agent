@@ -95,6 +95,11 @@ public class DocumentKnowledgeSearchTests
             var follow = (await Next("这两篇提到几点发餐？")).GetProperty("items").EnumerateArray();
             follow.Select(x => x.GetProperty("EntryId").GetString()).ShouldBe(new[] { "b","c" });
             (await Next("那么这两篇呢？")).GetProperty("items").GetArrayLength().ShouldBe(2);
+            // 即使其他文档完全匹配问题，限定在上轮来源的追问也不能带入它。
+            var limited = (await Next("这几篇中，哪一篇提到了报名？")).GetProperty("items").EnumerateArray();
+            limited.Select(x => x.GetProperty("EntryId").GetString()).ShouldBe(new[] { "b", "c" });
+            var broaden = (await Next("那还有其他文档提到了报名吗？")).GetProperty("items").EnumerateArray();
+            broaden.Select(x => x.GetProperty("EntryId").GetString()).ShouldContain("a");
             (await Next("如何观测金星凌日？")).GetProperty("items").GetArrayLength().ShouldBe(0);
             (await Next("？？？")).GetProperty("items").GetArrayLength().ShouldBe(0);
             (await Next("总结知识库内容")).GetProperty("items").GetArrayLength().ShouldBe(3);

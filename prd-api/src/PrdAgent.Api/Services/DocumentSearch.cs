@@ -16,8 +16,14 @@ internal static class DocumentSearch
     private const int PreviewChars = 320;
     private const int SourceChars = 3000;
 
-    public static bool IsContinuation(string query) => Regex.IsMatch(query,
+    public static bool IsContinuation(string query) => RefersOnlyToPrevious(query) || Regex.IsMatch(query,
         @"上(一轮|文|面|一条|一篇|次)|刚才|前面|上述|这些|那几|这几|它[们的呢是有]|第\s*[一二三四五六七八1-8]\s*(篇|份|条|个)|\[[1-8]\]|其中|两(篇|份|者)|这(个|篇|份|段|条)|^(那[么，, ]?|再|继续|还有|展开|接着|所以|换成|能再)|^.{0,12}呢[？?！!]?$");
+
+    // 明确说“这几篇中 / 第 2 篇”时，其他库碰巧有同一个关键词也不应混进本轮。
+    // 普通衔接语（如“那接驳车呢”）仍需在选定范围检索新资料。
+    public static bool RefersOnlyToPrevious(string query) =>
+        Regex.IsMatch(query, @"(?:这|那|前|上[述面]?|刚才的?)(?:几|两|些|[一二三四五六七八1-8])?(?:篇|份|条|段|文章|文档|资料)|第\s*[一二三四五六七八1-8]\s*(?:篇|份|条|个)|\[[1-8]\]|两者|它们|其中")
+        && !Regex.IsMatch(query, "其他|别的|之外|以外|另外|再找|所有知识库|全部知识库");
 
     public static bool IsOverview(string query) => Regex.IsMatch(query, "总结|概述|概览|综述|汇总|梳理|有哪些(文档|内容|资料)|主要内容");
 

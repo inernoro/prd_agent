@@ -71,6 +71,8 @@ public partial class DocumentStoreController
         var previousIds = request.ForAnswer && DocumentSearch.IsContinuation(query)
             ? (request.PreviousEntryIds ?? []).Take(DocumentSearch.SourceLimit).Where(id => !string.IsNullOrWhiteSpace(id)).Distinct().ToArray() : [];
         var previous = previousIds.ToHashSet();
+        if (previous.Count > 0 && DocumentSearch.RefersOnlyToPrevious(query))
+            scope &= Builders<DocumentEntry>.Filter.In(e => e.Id, previousIds);
         var overview = request.ForAnswer && terms.Length == 0 && previous.Count == 0 && DocumentSearch.IsOverview(query);
         var hits = await DocumentSearch.FindAsync(_db, scope, terms, previous, overview, ct);
         if (request.ForAnswer) hits = DocumentSearch.Focused(hits, previous);
