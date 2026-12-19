@@ -60,7 +60,7 @@ const deliveryQuery = { full: '', part: '', fb: '', file: '', about: '', compare
 type ReviewTarget = { entryId: string; commentId: string; version: number; sourceVersion: number };
 type LargeTarget = { entryId: string; version: number };
 type ImplementationSwitchNotice = { designId: string; from: number; to: number; upgradeId: string; undoing: boolean };
-type DesignWriteResult = { type?: string; designId?: string; version?: number; upgradeId?: string };
+type DesignWriteResult = { type?: string; designId?: string; frameworkId?: string; version?: number; upgradeId?: string };
 const validSha = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i;
 
 function frameworkVersionPath(project: string, version: DesignVersion) {
@@ -1031,7 +1031,7 @@ export function DesignWorkspacePage() {
       return true;
     } catch (error) {
       setIssue(error instanceof Error ? error.message : '未能保存操作，请重试');
-      if (type === 'implementation.switch') refreshWorkspace();
+      if (type === 'implementation.switch' || type === 'framework.adopt') refreshWorkspace();
       return false;
     }
     finally { writing.current = false; setBusy(false); }
@@ -1418,7 +1418,12 @@ export function DesignWorkspacePage() {
       : framework ? <DesignFrameworkView key={framework.id} framework={framework} revision={frameworkVersion} tab={frameworkTab} designs={workspace.designs}
         workspace={workspace} command={command}
         onTab={value => onChange({ tab: value })} busy={busy}
-        onAdopt={workspace.permissions.review ? value => command('framework.adopt', { frameworkId: framework.id, version: value }) : undefined} />
+        onAdopt={workspace.permissions.review ? value => command('framework.adopt', { frameworkId: framework.id, version: value }, result => {
+          if (result?.type !== 'framework.adopt' || result.frameworkId !== framework.id || result.version !== value) {
+            throw new Error('未能确认采用结果，请刷新后核对项目正在使用的框架版本。');
+          }
+          setNotice(`项目已采用 ${framework.id} v${value}。已有稿件保留原版本。`);
+        }) : undefined} />
       : entry && version ? <>
         {share && <DesignShareDialog key={`${entry.id}/${version.version}`} entry={entry} version={version} busy={busy} command={command} close={() => setShare(false)} />}
         {!timeline && <>{draftHeader}{messages}</>}

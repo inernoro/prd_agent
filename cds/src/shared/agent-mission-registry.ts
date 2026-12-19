@@ -605,6 +605,7 @@ export const AGENT_MISSION_DEFINITIONS: Record<AgentPageContextId, AgentMissionD
     requiredSkills: ['cds-design'],
     steps: ['读取 cds-design 技能，运行 cds/scripts/skill-fresh.mjs 检查版本，读取当前项目设计接入清单，缺发布授权时先申请',
       '发布框架时使用已有本项目设计发布授权，调用 cdscli --workspace-credential framework publish 或已确认使用同一凭据的 cds_design_framework_publish，按最新版本续发并回读回执',
+      '框架首发和更新必读 cds-design 的「发布框架」。对比 adoptedVersion 写变更说明，沿用原框架编号，以 latestVersion 防止覆盖他人更新。把 adoptionUrl、变化和新旧稿影响交给项目成员。仅发布框架时到此转入采用核对，跳过出稿步骤',
       '以接入清单 requirements 中指定标识的已确认原文为输入；需要补充时，在同一需求内回复并提出具体问题',
       '读取所属系统、模块、已采用的框架版本及该稿的未关闭反馈；有歧义先在原处澄清，再按稳定稿件键查重',
       '按接入清单 acceptancePolicy 补齐各项验收手段、覆盖维度和不适用理由',
@@ -616,7 +617,7 @@ export const AGENT_MISSION_DEFINITIONS: Record<AgentPageContextId, AgentMissionD
     checks: ['同稿修订使用原稿编号和当前版本', '设计发布权限可读取已交给设计的需求。目标需求缺失时核对项目和标识，请管理者从原计划交接，无需申请工程规划权限',
       '先核对交付资料、稿件目录和本地提交，缺失时说明需补充的信息',
       '超时使用原请求编号继续，角色权限以该项目的设计接入清单为准'],
-    completion: ['在服务端核对项目、来源提交和归档摘要', '同稿修订可读回原编号和新增版本', '把稿件地址交给用户（release.mjs register 会打印），稿件发布前不改正式代码'],
+    completion: ['在服务端核对项目、来源提交和归档摘要', '框架由有审批权限的成员确认采用，回读 adoptedVersion 与目标一致后才报告已同步。已有稿件保留原绑定', '同稿修订可读回原编号和新增版本', '把稿件地址交给用户（release.mjs register 会打印），稿件发布前不改正式代码'],
     pagePath: projectId => projectQueryPath('/design', projectId),
   },
   branches: {

@@ -115,6 +115,7 @@ import { CDS_LIVE_SHOTS } from '../../../../src/shared/cds-live-shots';
 import { designDate, designPath, designStatus, latestDesign, materialNames, statusNames, type DesignCommand } from './design-ui';
 import { describeDesignValue } from './design-structure';
 import { ReadableNotes } from './DesignMarkdown';
+import { adoptionPath, FrameworkAdoption } from './FrameworkAdoption';
 import { COMMERCIAL_COMPONENT_DEFS, CommercialUiCatalog } from './CommercialUiCatalog';
 import './design-framework-v2.css';
 
@@ -5856,7 +5857,12 @@ export function DesignFrameworkHub({
                       {used.length} 份稿件{outdated ? ` · ${outdated} 份可升级` : ''}
                     </em>
                   </span>
-                  <button type="button" className="ep-button ep-button--primary" onClick={() => openCanvas(fw.id)}>
+                  {latest.adoption === null && (
+                    <button type="button" className="ep-button ep-button--primary" onClick={() => onSelectFramework(fw.id, 'adoption')}>
+                      查看 v{latest.version} 变更
+                    </button>
+                  )}
+                  <button type="button" className={latest.adoption === null ? 'ep-button' : 'ep-button ep-button--primary'} onClick={() => openCanvas(fw.id)}>
                     <Maximize2 size={13} />
                     全屏 {boardTotal} 画板
                   </button>
@@ -5999,7 +6005,6 @@ export function DesignFrameworkHub({
 function GovernanceAndAdoptionView({
   framework,
   current,
-  latest,
   designs,
   busy,
   onAdopt,
@@ -6012,7 +6017,6 @@ function GovernanceAndAdoptionView({
 }: {
   framework: Framework;
   current: FrameworkRevision;
-  latest: FrameworkRevision;
   designs: DesignEntry[];
   busy?: boolean;
   onAdopt?: (version: number) => Promise<boolean>;
@@ -6088,22 +6092,7 @@ function GovernanceAndAdoptionView({
 
   return (
     <div className="fw2-root" data-fw-screen="adoption">
-      {current.adoption === null && (
-        <section className="dw-surface dw-markdown">
-          <h3>采用框架 v{current.version}</h3>
-          <p>
-            {adopted === undefined ? '项目还未采用这套框架。' : `项目正在采用 v${adopted}。`}
-            采用后，默认使用这套框架的模块会为新稿选用 v{current.version}，已有稿件继续使用各自绑定的版本。
-          </p>
-          {current === latest && onAdopt && (
-            <div className="dw-row">
-              <button type="button" className="ep-button" disabled={busy} onClick={() => void onAdopt(current.version)}>
-                确认采用 v{current.version}
-              </button>
-            </div>
-          )}
-        </section>
-      )}
+      <FrameworkAdoption framework={framework} current={current} count={bound.length} busy={busy} onAdopt={onAdopt} />
 
       <div className="dw-fw-charter">
         <section className="dw-surface dw-markdown">
@@ -6111,7 +6100,7 @@ function GovernanceAndAdoptionView({
             采用情况 <small>{bound.length}</small>
           </h3>
           {bound.length ? (
-            <div className="dw-notes-table" role="region" aria-label="采用情况" tabIndex={0}>
+            <div className="dw-notes-table fw-adopt-bindings" role="region" aria-label="采用情况" tabIndex={0}>
               <table>
                 <thead>
                   <tr>
@@ -6147,7 +6136,7 @@ function GovernanceAndAdoptionView({
                             </span>
                           )}
                         </td>
-                        <td>{entry.frozen ? `V${entry.frozen}` : '未定稿'}</td>
+                        <td><span className="fw-adopt-baseline">实施基线 </span>{entry.frozen ? `V${entry.frozen}` : '未定稿'}</td>
                       </tr>
                     );
                   })}
@@ -6866,6 +6855,26 @@ export function DesignFrameworkView({
   const totalBoardCount = 5 + customBoards.length;
   const normalizedTab = tab === 'skeleton' ? 'overview' : tab === 'rules' ? 'principles' : tab;
   const activeCustomBoard = selectedCustomNo ? customBoards.find(b => b.no === selectedCustomNo) : undefined;
+  const reviewing = normalizedTab === 'adoption' && !activeCustomBoard;
+  const pendingVersion = latest.adoption === null;
+  const unknownVersion = params.has('version') && !revision;
+  const [showTools, setShowTools] = useState(false);
+  const tabBar = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const nav = tabBar.current;
+    const item = nav?.querySelector<HTMLElement>('[aria-current="true"]');
+    if (!nav || !item) return;
+    // 只滚动标签栏，避免从版本直达链接进入时带动正文。
+    const centerTab = () => {
+      if (nav.scrollWidth <= nav.clientWidth) return;
+      const left = item.getBoundingClientRect().left - nav.getBoundingClientRect().left;
+      nav.scrollLeft += left - (nav.clientWidth - item.offsetWidth) / 2;
+    };
+    centerTab();
+    const observer = new ResizeObserver(centerTab);
+    observer.observe(nav);
+    return () => observer.disconnect();
+  }, [normalizedTab, activeCustomBoard?.no]);
 
   const used = frameworkUses(framework.id, designs);
   const frameworkProposals = useMemo(
@@ -7045,23 +7054,32 @@ export function DesignFrameworkView({
   };
 
   return (
-    <div className="fw2-shell" style={frameworkBrandStyle(profile)}>
+    <div className="fw2-shell" data-reviewing={reviewing || undefined} style={frameworkBrandStyle(profile)}>
       <header className="fw2-head">
         <div className="fw2-head-main">
           <div className="fw2-head-title">
             <FrameworkBadge id={framework.id} version={current.version} compact />
             <h1>{current.title}</h1>
-            <FrameworkStatus revision={current} />
+            {pendingVersion && !reviewing ? (
+              <Link className="ep-button ep-button--primary fw-adopt-open" to={adoptionPath(framework, latest.version)}
+                onClick={() => setSelectedCustomNo(null)}>
+                查看 v{latest.version} 变更 <ArrowUpRight size={15} />
+              </Link>
+            ) : <FrameworkStatus revision={current} />}
           </div>
           <p className="fw2-head-sub">
             {profile.subtitle} · {used.length} 份稿件在用 · {designDate(current.at)} 更新 ·{' '}
             <Link className="ep-link" to={`/design?project=${encodeURIComponent(framework.projectId)}&view=frameworks`}>
               返回框架总览
             </Link>
+            {reviewing && <button type="button" className="fw-adopt-tools" aria-expanded={showTools}
+              aria-controls="framework-tools" onClick={() => setShowTools(open => !open)}>
+              框架工具 <ChevronDown size={14} />
+            </button>}
           </p>
         </div>
 
-        <div className="fw2-head-actions">
+        <div className="fw2-head-actions" id="framework-tools" data-expanded={showTools}>
           {allFrameworks.length > 1 && (
             <select aria-label="切换查看系统框架" value={framework.id} onChange={e => switchFramework(e.target.value)}>
               {allFrameworks.map(fw => {
@@ -7119,7 +7137,7 @@ export function DesignFrameworkView({
             </button>
           )}
 
-          <button type="button" className="ep-button ep-button--primary" data-testid="detail-open-canvas" onClick={openCanvas}>
+          <button type="button" className={pendingVersion ? 'ep-button' : 'ep-button ep-button--primary'} data-testid="detail-open-canvas" onClick={openCanvas}>
             <Maximize2 size={14} />
             全屏 {totalBoardCount} 画板工作台
           </button>
@@ -7164,7 +7182,7 @@ export function DesignFrameworkView({
       )}
 
       {/* A-20 回归契约：aria-label="框架标签"，且首项文本以「初衷与范围」开头 */}
-      <nav className="fw2-tabs dw-tabrow dw-tablinks" aria-label="框架标签">
+      <nav ref={tabBar} className="fw2-tabs dw-tabrow dw-tablinks" aria-label="框架标签">
         {PRIMARY_TABS.map(item => {
           const isCurrent = !activeCustomBoard && normalizedTab === item.id;
           return (
@@ -7258,11 +7276,12 @@ export function DesignFrameworkView({
             {normalizedTab === 'states' && (
               <Artboard04UniversalStates profile={profile} revision={current} standalone activeTier={effectiveTier} />
             )}
-            {normalizedTab === 'adoption' && (
+            {normalizedTab === 'adoption' && (unknownVersion ? (
+              <p role="alert">找不到链接指定的框架版本。<Link className="ep-link" to={adoptionPath(framework, latest.version)}>查看最新 v{latest.version}</Link></p>
+            ) : (
               <GovernanceAndAdoptionView
                 framework={framework}
                 current={current}
-                latest={latest}
                 designs={designs}
                 busy={busy}
                 onAdopt={onAdopt}
@@ -7273,7 +7292,7 @@ export function DesignFrameworkView({
                 onOpenProposalModal={openProposalModal}
                 onOpenMetaGov={() => setMetaGovOpen(true)}
               />
-            )}
+            ))}
             {normalizedTab === 'history' && (
               <ProposalsAndHistoryView
                 framework={framework}

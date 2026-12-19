@@ -3694,6 +3694,9 @@ describe('工程规划与设计 V2 前端回归', () => {
   it('已发布框架待采用时可读，保留模块默认和稿件绑定，成员采用后才提示升级', async () => {
     const input = structuredClone(workspace);
     const candidate = input.frameworks[0].versions[1];
+    input.frameworks[0].versions[0].material.rules = '### R-01 导航\n\n保留返回路径\n\n### R-02 右键打开菜单';
+    candidate.note = '新增手机底栏与安全区规范，常用操作移到中央加号。';
+    candidate.material.rules = '### R-01 导航\n\n从详情返回原列表位置\n\n| 编号 | 规则 | 检查 |\n|---|---|---|\n| R-03 | 底栏避开安全区 | 触区可达 |';
     candidate.adoption = null;
     candidate.charter = { status: 'draft', intent: '统一评审与分支页的公共控件。', problems: [], nonGoals: [],
       scope: { system: '示例控制台', modules: ['示例模块'] }, owner: author.label };
@@ -3724,19 +3727,66 @@ describe('工程规划与设计 V2 前端回归', () => {
       await page.getByText('待采用', { exact: true }).waitFor();
       await page.getByText(/项目正在采用 v1/).waitFor();
       expect(await adopt.isVisible()).toBe(false);
+      await page.getByText(/有审批权限的项目成员确认/).waitFor();
+      await page.getByRole('button', { name: '复制版本链接' }).click();
+      expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(candidateUrl);
+      expect(commands).toHaveLength(0);
 
       input.permissions.review = true;
-      await page.goto(candidateUrl);
+      await page.goto(browserDesignUrl({ framework: frameworkId }));
+      await page.getByRole('link', { name: '查看 v2 变更' }).click();
       await adopt.waitFor();
+      const review = page.locator('.fw-adopt');
+      expect(await review.innerText()).toContain(candidate.note);
+      expect(await review.innerText()).toContain('新增 1 条规则 · 修改 1 条规则 · 移除 1 条规则');
+      expect(await review.innerText()).toContain('已绑定的 2 份稿件保留原版本');
+      await review.locator('summary').click();
+      expect(await review.innerText()).toContain('保留返回路径');
+      expect(await review.innerText()).toContain('从详情返回原列表位置');
+      expect(await review.innerText()).toContain('移除 R-02');
+      expect(await review.innerText()).toContain('触区可达');
+      await review.locator('summary').click();
+      expect(commands).toHaveLength(0);
+      await applyFixtureStyles(page, await layoutStyles(await page.content(), [
+        ...draftStyles, 'web/src/pages/design-workspace/design-framework-v2.css',
+      ]));
       const evidence = process.env.CDS_FRAMEWORK_EVIDENCE_DIR;
-      if (evidence) {
-        await page.evaluate(css => {
-          const style = document.createElement('style');
-          style.textContent = css;
-          document.head.append(style);
-        }, await layoutStyles(await page.content(), draftStyles));
-        await page.waitForLoadState('networkidle');
-        await page.screenshot({ path: path.join(evidence, 'framework-v2-awaiting-adoption.png'), animations: 'disabled' });
+      for (const [width, height, theme] of [[375, 812, 'light'], [1440, 900, 'dark']] as const) {
+        await page.setViewportSize({ width, height });
+        await page.evaluate(value => document.documentElement.dataset.theme = value, theme);
+        await page.evaluate(() => document.fonts.ready);
+        if (width === 375) {
+          expect(await page.locator('.fw-adopt-bindings').evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
+          // 等待 ResizeObserver 完成定位，不能用 click 自动滚动掩盖标签被挤到第二行的问题。
+          await page.waitForFunction(() => {
+            const tab = document.querySelector('.fw2-tabs [data-testid="fw-tab-adoption"][aria-current="true"]');
+            if (!tab?.parentElement) return false;
+            const bar = tab.parentElement.getBoundingClientRect();
+            const box = tab.getBoundingClientRect();
+            return box.left >= bar.left && box.right <= bar.right && box.top >= bar.top && box.bottom <= bar.bottom
+              && tab.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+          }, undefined, { timeout: 3000 });
+        }
+        const rect = await adopt.boundingBox();
+        expect(rect!.height).toBeGreaterThanOrEqual(44);
+        expect(rect!.x).toBeGreaterThanOrEqual(0);
+        expect(rect!.x + rect!.width).toBeLessThanOrEqual(width + 1);
+        expect(rect!.y).toBeGreaterThanOrEqual(0);
+        expect(rect!.y + rect!.height).toBeLessThanOrEqual(height);
+        expect(await adopt.evaluate(button => {
+          const box = button.getBoundingClientRect();
+          return button.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+        })).toBe(true);
+        expect(await review.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
+        expect(await page.locator('.fw2-shell .ep-button--primary').count()).toBe(1);
+        if (evidence) await page.screenshot({ path: path.join(evidence, 'framework-v2-review-' + theme + '.png'), animations: 'disabled' });
+        if (width === 375) {
+          const tools = page.getByRole('button', { name: '框架工具' });
+          await tools.click();
+          await page.getByTestId('detail-open-canvas').waitFor();
+          await tools.click();
+          expect(await page.getByTestId('detail-open-canvas').isVisible()).toBe(false);
+        }
       }
       await page.route(`**/api/projects/${projectId}/design/commands`, route => {
         commands.push(route.request().postDataJSON());
@@ -3758,6 +3808,41 @@ describe('工程规划与设计 V2 前端回归', () => {
       await page.goto(startUrl);
       await scaffold.waitFor();
       expect(await scaffold.innerText()).toMatch(/--framework-version 2\b/);
+    }, { permissions: ['clipboard-read', 'clipboard-write'], reducedMotion: 'reduce' });
+  }, 35_000);
+
+  it('框架采用页只允许确认最新候选，跳过中间草稿并保护过期链接', async () => {
+    const input = structuredClone(workspace);
+    const versions = input.frameworks[0].versions;
+    const nested = (method: string) => '- 触屏\n\n  | 编号 | 描述 | 检查 |\n  |---|---|---|\n  | R-04 | 底栏不遮挡 | ' + method + ' |';
+    const section = (method: string, body: string) => [
+      '### R-01 返回', nested(method), '```md\n### R-09 标题示例\n```', body,
+    ].join('\n\n');
+    versions[0].material.rules = section('人工核对', '返回列表顶部');
+    versions[1].adoption = null;
+    versions[1].material.rules = '## R-02 未发布为默认的过渡规则';
+    versions.push({ ...versions[1], version: 3, note: undefined,
+      material: { rules: section('自动检查', '保留列表阅读位置') + '\n\n## R-03 新增的规则' } });
+    await withDesignBrowser(() => input, async (page, commands) => {
+      const open = (version: string) => page.goto(browserDesignUrl({ framework: frameworkId, tab: 'adoption', version }));
+      await open('99');
+      await page.getByText(/找不到链接指定的框架版本/).waitFor();
+      expect(await page.getByRole('button', { name: /确认采用/ }).count()).toBe(0);
+      await open('2');
+      await page.getByText(/正在查看历史版本 v2/).waitFor();
+      expect(await page.getByRole('button', { name: /确认采用/ }).count()).toBe(0);
+      await page.getByRole('link', { name: '查看最新 v3' }).click();
+      await page.getByRole('button', { name: '确认采用 v3' }).waitFor();
+      expect(await page.locator('.fw-adopt-stats').innerText()).toBe('新增 1 条规则 · 修改 2 条规则');
+      await page.locator('.fw-adopt-details summary').click();
+      const heading = page.locator('.fw-adopt-details li').filter({ hasText: '修改 R-01' });
+      expect(await heading.innerText()).toContain('返回列表顶部');
+      expect(await heading.innerText()).toContain('保留列表阅读位置');
+      expect(await heading.innerText()).not.toContain('底栏不遮挡');
+      const row = page.locator('.fw-adopt-details li').filter({ hasText: '修改 R-04' });
+      expect(await row.innerText()).toContain('人工核对');
+      expect(await row.innerText()).toContain('自动检查');
+      expect(commands).toHaveLength(0);
     });
   }, 20_000);
 
