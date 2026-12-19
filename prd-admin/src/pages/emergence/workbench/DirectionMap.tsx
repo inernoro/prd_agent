@@ -417,7 +417,12 @@ function MapInner({ session, narrow = false, capture, orderKey }: MapProps & { o
 
   const { directions, works } = session;
   const width = useStore(state => state.width), height = useStore(state => state.height);
-  const dense = works.length > 0 || directions.some(d => d.parentId !== 'origin');
+  const dense = works.length > 0 || directions.some(d => d.parentId !== ORIGIN);
+  // 往下追问不会改变首排。插入组合、设想后不能再按三卡宽度取景。
+  const primaryIds = useMemo(() => {
+    const row = directions.filter(inBand);
+    return row.length === 3 && row.every(d => d.parentId === ORIGIN) ? row.map(d => d.id) : undefined;
+  }, [directions]);
   /* 展开哪一支：点到哪条就是哪条，正在往下想的那条先展开，都没有就停在最近拆出来的那一层。关掉右侧也不收起 */
   const [chosen, setChosen] = useState(() => latestOpen(session));
   const exploring = growing?.kind === 'explore' ? growing.nodeId : undefined;
@@ -496,15 +501,15 @@ function MapInner({ session, narrow = false, capture, orderKey }: MapProps & { o
   /* 关掉右侧以后，镜头还留在刚才看的那一条附近 */
   const seen = useRef(selected); if (selected) seen.current = selected;
   const focus = growing && session.directions.some(d => d.id === growing.nodeId) ? growing.nodeId : ghost?.id ?? selected ?? seen.current;
-  const latest = useRef({ target, sizes, focus, dense, picked: selected, directions });
-  latest.current = { target, sizes, focus, dense, picked: selected, directions };
+  const latest = useRef({ target, sizes, focus, dense, picked: selected, directions, primaryIds });
+  latest.current = { target, sizes, focus, dense, picked: selected, directions, primaryIds };
   const held = useRef(moved); held.current = moved;
   /* 卡片与新生成的整排共用实际可见范围。 */
   const viewRoom = useCallback(() => {
     const { width, height } = store.getState(), map = document.querySelector('[data-testid=direction-map]')!.getBoundingClientRect();
     const over = [...document.querySelectorAll('.emw-mapbar > button, .emw-mini, .emw-zoom')].map(el => el.getBoundingClientRect()).filter(r => r.width > 0).map(r => ({ l: r.left - map.left, t: r.top - map.top, r: r.right - map.left, b: r.bottom - map.top }));
     // 窄窗手动展开详情时，方向操作条可能只能停到底部。平移前它还在画面外，提前留出位置。
-    const now = latest.current, dock = now.dense || (now.picked && now.directions.length === 3 && (width < PRIMARY_WIDTH || height < 520));
+    const now = latest.current, dock = now.dense || (now.picked && now.primaryIds && (width < PRIMARY_WIDTH || height < 520));
     return { width, height, below: dock ? 92 : 14, over };
   }, [store]);
   const bare = useCallback((view: Viewport, card: { l: number; t: number; r: number; b: number }) => reveal(view, card, viewRoom()), [viewRoom]);
@@ -522,12 +527,12 @@ function MapInner({ session, narrow = false, capture, orderKey }: MapProps & { o
     beforeOverview.current = undefined;
     return next;
   }, []);
-  /* 单层画布优先保留三张主卡。拖动后只让出当前卡，不抢回用户摆好的位置。 */
+  /* 回看主方向时优先保留三张主卡。拖动后只让出当前卡，不抢回用户摆好的位置。 */
   const show = useCallback((id: string, down = true) => {
     const current = flow.getViewport(), view = down ? resumeReading(current) : current;
     const now = latest.current, at = now.target.get(id), height = (k: string) => now.sizes.get(k)?.height ?? 300;
-    if (down && !manual.current && !now.dense && now.directions.length === 3 && now.directions.some(d => d.id === id)) {
-      const primary = now.directions.map(d => ({ ...now.target.get(d.id)!, height: height(d.id) }));
+    if (down && !manual.current && now.primaryIds?.includes(id)) {
+      const primary = now.primaryIds.map(k => ({ ...now.target.get(k)!, height: height(k) }));
       const next = revealPrimary(view, primary, viewRoom());
       if (next !== current) void flow.setViewport(next, { duration: isStill() ? 0 : 260 });
       return;
@@ -544,10 +549,10 @@ function MapInner({ session, narrow = false, capture, orderKey }: MapProps & { o
     if (!width || !now.target.size) return;
     const room = { width, height, card: cardSize(), dense: now.dense }, size = (id: string) => now.sizes.get(id)?.height;
     const boxes = all && held.current.size ? new Map([...now.target].map(([id, box]) => [id, { ...box, ...held.current.get(id) }])) : now.target;
-    const primary = !all && !now.dense && now.directions.length === 3 && !held.current.size
-      ? { ids: now.directions.map(d => d.id), screen: viewRoom() } : undefined;
+    const primary = !all && !manual.current && now.primaryIds && !held.current.size
+      ? { ids: now.primaryIds, screen: viewRoom() } : undefined;
     // 窄窗在绘制前会收起自动展开的详情，首屏只看仍然选中的卡，忽略上次的焦点。
-    const focus = primary ? now.picked : now.focus;
+    const focus = primary && !now.dense ? now.picked : now.focus;
     const view = all ? wholeView(boxes, size, room) : shown(openingView(boxes, size, room, focus, primary), now.picked);
     void flow.setViewport(view, { duration: isStill() ? 0 : 420 });
   }, [flow, store, shown, viewRoom]);
@@ -609,16 +614,18 @@ function MapInner({ session, narrow = false, capture, orderKey }: MapProps & { o
     const el = event.target as HTMLElement, pane = event.currentTarget, id = el.closest<HTMLElement>('.react-flow__node')?.dataset.id;
     if (id && el.matches(':focus-visible')) requestAnimationFrame(() => { pane.scrollTo(0, 0); show(id, false); });
   };
-  const stopFollowing = () => {
+  const cancelFollow = () => {
     viewEpoch.current++;
     follow.current = undefined;
+  };
+  const stopFollowing = () => {
+    cancelFollow();
     manual.current = true;
     beforeOverview.current = undefined;
   };
   const overview = () => {
-    const zoom = beforeOverview.current ?? flow.getZoom();
-    stopFollowing();
-    beforeOverview.current = zoom;
+    cancelFollow();
+    beforeOverview.current ??= flow.getZoom();
     frame(true);
   };
   const tidy = () => {

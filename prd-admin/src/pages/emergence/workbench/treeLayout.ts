@@ -68,18 +68,16 @@ export function wholeView(boxes: Map<string, Box>, size: (id: string) => number 
 }
 
 /**
- * 优先看整棵。开场只有三个主方向时，给它们让出「再长一个」占的空间。深层树仍按原大定位到正在看的方向。
+ * 首排只有三个主方向时，给它们让出「再长一个」占的空间。定位到下级时仍按原大看选中的方向。
  */
 export function openingView(boxes: Map<string, Box>, size: (id: string) => number | undefined, room: Room, focus?: string, primary?: { ids: string[]; screen: ViewRoom }): Viewport {
   const whole = wholeView(boxes, size, room), at = boxes.get(focus ?? '') ?? boxes.get('origin')!;
   const fits = legible(whole.zoom);
   if (primary && (!focus || primary.ids.includes(focus))) {
     const row = primary.ids.map(id => ({ ...boxes.get(id)!, height: size(id) ?? GUESS.card }));
-    // 详情已收起仍很窄时，先给出完整一排。带节点的链接优先保证选中卡可读。
-    const zoom = focus ? 1 : Math.max(.15, Math.min(1, (room.width - 2 * FRAME_PAD) / PRIMARY_SPAN));
     const center = boxes.get('origin')!.x + ORIGIN_W / 2;
-    const start = fits ? whole : { x: room.width / 2 - center * zoom, y: room.card.height + FRAME_PAD, zoom };
-    return revealResults(start, row, primary.screen);
+    const start = fits ? whole : { x: room.width / 2 - center, y: room.card.height + FRAME_PAD, zoom: 1 };
+    return revealPrimary(start, row, primary.screen);
   }
   if (fits) return whole;
   const { width, height, card } = room, all = [...boxes], zoom = 1;

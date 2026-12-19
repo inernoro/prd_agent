@@ -246,6 +246,35 @@ for (const width of [1280, 1024, 800]) test(`首次生成三条主方向时右�
   await expect(page.getByTestId('note-text')).toHaveValue('第一张，暂不发送');
 });
 
+for (const width of [1280, 1024, 800]) test(`多层历史切回首排时三个主方向仍完整 ${width}`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 720 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await installEmergenceFixture(page);
+  await page.goto('/emergence?tree=t-deep');
+  const roots = page.locator('.react-flow__node-emergence:is([data-id=a], [data-id=b], [data-id=c])');
+  await expect(page.locator('.react-flow__node[data-id=d6a]')).toBeAttached();
+  const check = () => expect.poll(() => roots.evaluateAll(cards => {
+    const pane = document.querySelector('.react-flow__pane')!.getBoundingClientRect();
+    return cards.length === 3 && cards.every(card => {
+      const r = card.getBoundingClientRect();
+      return r.width >= 170 && Math.min(r.left - pane.left, pane.right - r.right, r.top - pane.top, pane.bottom - r.bottom) >= 10
+        && Array.from(card.querySelectorAll('h3, footer button')).every(el => {
+          const b = el.getBoundingClientRect();
+          return el.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2));
+        });
+    });
+  })).toBe(true);
+  await check();
+  await roots.first().locator('h3').click();
+  await expect(page.getByTestId('note-text')).toBeInViewport({ ratio: .999 });
+  await check();
+  await page.getByRole('button', { name: '查看全图' }).click();
+  await expect.poll(() => roots.first().evaluate(el => el.getBoundingClientRect().width)).toBeLessThan(125);
+  await roots.last().locator('h3').click();
+  await expect(page.getByTestId('direction-panel')).toHaveAttribute('data-direction', 'c');
+  await check();
+});
+
 test('全图点回一张方向恢复可读比例，再看全图可以回到总览', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.emulateMedia({ reducedMotion: 'reduce' });

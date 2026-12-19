@@ -346,6 +346,16 @@ describe('一直往下拆：每一层都是整卡，横着铺在上一级下面'
       expect(revealPrimary(view, row, screen)).toBe(view);
     }
   });
+  it('从深层旧图直达主卡时三张都在，直达下级时读下级', () => {
+    const ids = ['1', '2', '3'], screen = { width: 612, height: 448, below: 92, over: [] };
+    const frame = (id: string) => openingView(boxes, size, room(612, 448), id, { ids, screen });
+    for (const id of ids) {
+      const view = frame(id);
+      expect(view.x + boxes.get('1')!.x * view.zoom).toBeGreaterThanOrEqual(14);
+      expect(view.x + (boxes.get('3')!.x + LANE) * view.zoom).toBeLessThanOrEqual(598);
+    }
+    expect(frame(open)).toEqual(openingView(boxes, size, room(612, 448), open));
+  });
   it('全图回到选中卡恢复可读比例，手动缩小或已经能读时不改缩放', () => {
     const overview = { x: 20, y: 114, zoom: .2517 };
     expect(readingView(overview)).toBe(overview);
