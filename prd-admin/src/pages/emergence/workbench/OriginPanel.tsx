@@ -6,7 +6,8 @@ import { ReadAgain } from '@/components/emergence/ReadAgain';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import { readEmergenceMaterial } from '@/services';
 import type { EmergenceMaterial, EmergenceMaterialText } from '@/services/contracts/emergence';
-import { clip, goalRefs, unusedCount, usageLine, usesAt } from './model';
+import { clip, goalRefs, ORIGIN, unusedCount, usageLine, usesAt } from './model';
+import { usePanelDraft } from './panelDrafts';
 import { NoteList } from './DirectionPanel';
 import { Sun } from './Stars';
 import { Field, tone } from './pieces';
@@ -63,14 +64,16 @@ export function OriginPanel({ onClose }: { onClose: () => void }) {
   const session = useSession();
   const patch = useWorkbench((s) => s.patch), grow = useWorkbench((s) => s.grow), setGoal = useWorkbench((s) => s.setGoal), waiting = useWorkbench((s) => s.busy);
   const [adding, setAdding] = useState(false);
-  const [wish, setWish] = useState('');
+  const { text: wish, edit, accepted } = usePanelDraft(ORIGIN);
   const [pinned, setPinned] = useState<Pin>();
   /* 点住的那一段一直亮着，再点一下或换了目标才放开 */
   const pin = (next?: Pin) => { setPinned(next); patch({ lit: next?.uses }); };
   const [opened, setOpened] = useState<Record<string, boolean>>({});
   useEffect(() => () => patch({ lit: undefined }), [patch]);
   const left = unusedCount(session), busy = waiting || Boolean(growingRun(session));
-  const go = () => { if (wish.trim() && !busy) { void grow({ kind: 'root', prompt: wish.trim() }); setWish(''); } };
+  const go = async () => {
+    if (wish.trim() && !busy && await grow({ kind: 'root', prompt: wish.trim() })) accepted();
+  };
   return (
     <div className="emw-panel emw-roots" data-testid="origin-panel" data-left={left}>
       <header><Sun /><h2>我要做什么</h2><Button variant="ghost" size="sm" aria-label="收起目标" onClick={onClose}><X size={16} /></Button></header>
@@ -92,7 +95,7 @@ export function OriginPanel({ onClose }: { onClose: () => void }) {
         })}
       </div>
       {session.canEdit && <footer className="emw-say" data-testid="root-composer">
-        <div className="emw-say-box"><label><span className="sr-only">想要什么方向</span><input data-testid="root-wish" value={wish} placeholder="再长一个方向，说一句想要什么" onChange={(e) => setWish(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) go(); }} /></label>
+        <div className="emw-say-box"><label><span className="sr-only">想要什么方向</span><input data-testid="root-wish" value={wish} placeholder="再长一个方向，说一句想要什么" onChange={(e) => edit({ text: e.target.value })} onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) void go(); }} /></label>
           <div>{left > 0 && <button type="button" data-testid="grow-left" disabled={busy} onClick={() => void grow({ kind: 'root' })}><Sprout size={14} aria-hidden />用没人用的 {left} 段</button>}
             <button type="button" className="emw-say-go" data-testid="root-go" aria-label={busy ? '正在长' : '长出来'} disabled={busy || !wish.trim()} onClick={go}>{busy ? <MapSpinner size={15} /> : <ArrowUp size={18} aria-hidden />}</button></div></div>
       </footer>}

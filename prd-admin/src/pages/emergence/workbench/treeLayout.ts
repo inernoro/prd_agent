@@ -95,6 +95,18 @@ export function openingView(boxes: Map<string, Box>, size: (id: string) => numbe
 type Frame = { l: number; t: number; r: number; b: number };
 type ViewRoom = { width: number; height: number; below: number; over: Frame[] };
 
+/** 历史三方向展开详情时，用当前缩放让出侧栏。窄窗上下分栏后也给整排留出外圈。 */
+export function revealPrimary(view: Viewport, cards: (Box & { height: number })[], room: ViewRoom): Viewport {
+  const zoom = Math.min(view.zoom, Math.max(.15, (room.width - 2 * FRAME_PAD) / PRIMARY_SPAN));
+  return revealResults(zoom === view.zoom ? view : { ...view, zoom }, cards, room);
+}
+
+/** 只有从「查看全图」主动回到卡片时才恢复阅读比例。手动缩放不设下限。 */
+export function readingView(view: Viewport, beforeOverview?: number): Viewport {
+  if (beforeOverview == null || legible(view.zoom)) return view;
+  return { ...view, zoom: Math.max(READABLE / BODY, Math.min(1, beforeOverview)) };
+}
+
 /** 只跟随这轮新长出的整排卡。优先平移，挤不下才缩到可读下限，手动缩得更小的保持原样。 */
 export function revealResults(view: Viewport, cards: (Box & { height: number })[], room: ViewRoom): Viewport {
   if (!cards.length || !room.width || !room.height) return view;

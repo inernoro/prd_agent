@@ -85,7 +85,7 @@ type Workbench = {
   stop: () => Promise<void>;
   editNode: (nodeId: string, change: UpdateEmergenceNodeInput) => Promise<void>;
   /** 记下或去掉一句一直带着的话 */
-  keepNote: (nodeId: string, change: { add: { kind: EmergenceNoteKind; text: string } } | { remove: string }) => Promise<void>;
+  keepNote: (nodeId: string, change: { add: { kind: EmergenceNoteKind; text: string } } | { remove: string }) => Promise<boolean>;
   setGoal: (goal: string, from?: { materialId: string; paragraph: number; hash: string }) => Promise<void>;
   /** 原点是目标、想法还是点子 */
   setDrive: (drive: EmergenceDrive) => Promise<void>;
@@ -303,6 +303,7 @@ const workbench = create<Workbench>((set, get) => {
       const result = await updateEmergenceNode(nodeId, 'add' in change ? { addNote: change.add } : { removeNoteId: change.remove });
       if (!result.success) fail(result.error?.message);
       await refresh();
+      return result.success;
     },
     setGoal: async (goal, from) => {
       const { session } = get();
