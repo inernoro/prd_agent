@@ -76,6 +76,15 @@ describe('同一批输入精确复查', () => {
     expect(designDigest(await readFile(file))).toEqual(digest);
   });
 
+  it('上轮报告写进仓库后工作区可变为非干净，提交和网页摘要相同时仍能复查', async () => {
+    await save({ dirty: false });
+    const next = { ...report, dirty: true };
+    expect(trialHtml(next)).toContain('工作区提交 git（含本地修改）');
+    expect((await retryTrialJobs(jobs, next.inputs, file)).jobs).toEqual(jobs.slice(1));
+    await save({ dirty: true });
+    expect((await retryTrialJobs(jobs, inputs, file)).jobs).toEqual(jobs.slice(1));
+  });
+
   it.each(Object.keys(inputs))('拒绝串用其他输入 %s', async key => {
     await expect(retryTrialJobs(jobs, { ...inputs, [key]: 'other' }, file)).rejects.toThrow('--only');
   });

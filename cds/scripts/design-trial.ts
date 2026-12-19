@@ -74,10 +74,13 @@ const reuse = args['no-build'];
 if (reuse && !existsSync(path.join(web, 'dist/index.html'))) stop('web/dist 里没有构建结果，去掉 --no-build 再跑');
 let out!: string, inputs!: TrialInputs;
 let revision: string | null = null;
+let dirty: boolean | undefined;
 if (!reuse) {
   try {
     const git = (...params: string[]) => execFileSync('git', params, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
-    revision = git('rev-parse', 'HEAD') + (git('status', '--porcelain', '--', '.') ? ' (含本地修改)' : '');
+    revision = git('rev-parse', 'HEAD');
+    // Earlier reports under cds/ can make the checkout dirty. Only the actual commit and assets identify the build.
+    dirty = Boolean(git('status', '--porcelain', '--', '.'));
   } catch { /* A source archive has no Git metadata. The asset digest still identifies the build. */ }
 }
 const build = await mkdtemp(path.join(os.tmpdir(), 'cds-trial-build-'));
@@ -162,7 +165,7 @@ const seconds = (Date.now() - started) / 1000, failed = rows.filter(row => !row.
 const pending = rows.filter(row => row.pending?.length).length;
 if (prior) for (const row of rows) row.comparison = trialComparison(row, prior.failures.get(row.id));
 const report: TrialReport = {
-  title: design.title, inputs, startedAt, demoAt: version.createdAt, scope: prior ? 'retry' : only ? 'only' : 'all',
+  title: design.title, inputs, dirty, startedAt, demoAt: version.createdAt, scope: prior ? 'retry' : only ? 'only' : 'all',
   previous: prior?.digest, seconds, available: all.length, total: rows.length, failed: failed.length, pending, rows,
 };
 rows.sort((a, b) => Number(a.ok) - Number(b.ok) || (b.difference ?? 0) - (a.difference ?? 0) || a.id.localeCompare(b.id));

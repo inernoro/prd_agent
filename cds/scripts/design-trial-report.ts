@@ -96,7 +96,7 @@ figure{margin:0;text-align:center}figcaption{margin-bottom:6px}img{display:block
 <p><strong>${text(scope)}</strong></p>
 ${tips.length ? '<p>' + text(tips.join('。')) + '。</p>' : ''}
 <details><summary>试查依据 · 正式验收以部署后取证为准</summary>项目 ${text(inputs.project)} · ${text(report.startedAt)}<br>
-${inputs.revision ? '工作区提交 ' + text(inputs.revision) : '复用本机构建或无法核对提交'}<br>
+${inputs.revision ? '工作区提交 ' + text(inputs.revision) + (report.dirty ? '（含本地修改）' : '') : '复用本机构建或无法核对提交'}<br>
 构建摘要 ${inputs.build}<br>清单摘要 ${inputs.manifest}<br>原型摘要 ${inputs.prototype}
 ${report.previous ? '<br>上轮 result.json 摘要 ' + text(report.previous) : ''}
 ${data ? `<br><a href="${data}">上轮原始数据</a>` : ''}</details>

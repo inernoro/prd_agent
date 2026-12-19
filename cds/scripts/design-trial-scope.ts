@@ -15,7 +15,7 @@ export type TrialRow = Pick<TrialJob, 'id' | 'name' | 'kind' | 'theme'> & {
 export type TrialInputs = { project: string; manifest: string; prototype: string; build: string; revision: string | null };
 export type TrialReport = {
   title: string; scope: 'all' | 'only' | 'retry'; inputs: TrialInputs; demoAt: string; startedAt: string;
-  previous?: string; available: number; total: number; failed: number; pending: number; seconds: number; rows: TrialRow[];
+  previous?: string; dirty?: boolean; available: number; total: number; failed: number; pending: number; seconds: number; rows: TrialRow[];
 };
 
 export function trialJobs(screens: DesignScreen[], cases: DesignHandoffCase[] = []): TrialJob[] {
