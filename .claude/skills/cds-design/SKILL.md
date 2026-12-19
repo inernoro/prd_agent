@@ -60,7 +60,7 @@ description: "用于 /cds-design、个人画板、交互 Demo、前端方案探�
 
 1. **找到稿件**：读设计接入清单，按 `designKey`（`<模块>/<稿件>`）匹配。匹配到就同稿续版，没有就新建（`cdscli design scaffold`）。
 2. **从 CDS 读上下文**：未关闭的评论、实施反馈、验收结果、实施基线。续版先读原稿「记录 → 反馈和资料」，包括已结案的业务变更。将已确认的实施行为沿用到原型和验收项，交付说明引用原反馈编号。需要改动已确认的行为时，先在原线程澄清并记录结论。
-   - 续版前和提交前都用 `node <技能根>/cds/scripts/design/release.mjs sync --workspace-credential --dir design/<目录>` 预览差异。发现新版本时，先把本地稿提交到独立工作区，再对同一命令加 `--merge` 合入并登记。[同页协作](../cds/reference/design-loop.md#同页协作)要求同时保留其他人已交付的行为和本次变化。
+   - 续版前和提交前都用 `node <技能根>/cds/scripts/design/release.mjs sync --workspace-credential --dir design/<目录>` 预览差异。发现新版本或缺本地历史时，从私有交付核对并恢复快照。按已有授权在独立工作区保存本地提交，再对同一命令加 `--merge` 合入并登记。[同页协作](../cds/reference/design-loop.md#同页协作)要求同时保留其他人已交付的行为和本次变化。
 3. **出稿**：按 [设计闭环](../cds/reference/design-loop.md#三出稿) 先分大小。小改直接改；大改先定下五件事，重大视觉给 2 到 4 套能玩的样张挑一次，再打通一条最短的真实路径，走通了才铺开。`design.json` 将全部已对齐视图与弹窗展开进 `screens` 和 `demo`，写齐目标、验收项、交互交接场景 `handoff`、演示数据和 `modelOutputs`；验收计划按接入清单的 `acceptancePolicy` 填好后，七种验收方式与检查项默认全量开启，无需重复申明 `ways`。
 4. **门禁**：`node <技能根>/cds/scripts/design/release.mjs check --workspace-credential --dir design/<目录> --checkout <检出>`。一条命令查完画面的各种状态和机器、交接场景、真实模型和全部规则，并生成 `交接清单.md`。被驳回就按编号改完重跑，**没过之前不请用户看**。
 5. **私有发布**：`cdscli --workspace-credential design publish --private`，回读核对版本和来源提交。

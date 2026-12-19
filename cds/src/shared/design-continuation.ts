@@ -38,7 +38,7 @@ export function changedDeploymentSteps(view?: Pick<DesignControlView, 'control' 
   const who = designRoleName(holder);
   const steps = (first: string, action: string, next: string, after: string) =>
     ({ first, action, next, after, text: '部署已变化，原轮只供追溯。' + first + action + '。' + next + after + '。' });
-  if (!holder) return steps('实现智能体', '尚未指派，建议仅重查变化项', '设计智能体', '收到新证据后独立复验');
+  if (!holder) return steps('设计智能体', '先在原反馈交给实现智能体', '实现智能体', '尚未指派。接收后仅重查变化项，再交设计方独立复验');
   if (view?.state === 'stalled') return steps(who, '仍持有本轮，先核对会话是否中断', who, '确认中断后再恢复，避免重复开轮');
   if (holder.kind !== 'impl-agent' && holder.kind !== 'design-agent') {
     return steps('当前接手人', '先核对交接记录', '实现智能体', '获指派后仅重查变化项');
@@ -87,14 +87,14 @@ export function designContinuation(entry: DesignEntry, view: DesignControlView, 
     : view.state === 'waiting' ? 'receive' : view.state === 'stalled' ? 'check-session' : 'busy';
   const stale = run && deployment?.status === 'changed';
   const signed = run?.signed && deployment?.status === 'verified' && run.version === target;
-  const suggested = current ? designRoleName(current.holder) : signed ? null : !active ? '设计智能体'
-    : !run || stale ? '实现智能体' : '设计智能体';
+  // 无人持有时由设计方发起交接，不能把接收方写成当前负责人。
+  const suggested = current ? designRoleName(current.holder) : signed ? null : '设计智能体';
   const unknown = run && deployment?.status === 'unverified';
   const next = stale ? changedDeploymentSteps(view).text
     : unknown ? '当前部署暂时无法核实，保留原轮，恢复后先核对提交和入口。'
     : current?.accepted?.doing || current?.note || (signed ? '当前部署对应的本轮已签收，无需再次交接。'
     : !active ? '设计方核对方案和实施目标'
-    : !run ? '实现方核对版本、实际部署和未完成的交付项' : '设计方核对该轮检查、部署与独立复验状态');
+    : !run ? '设计方在原反馈交给实现智能体，接收后核对版本、实际部署和未完成的交付项' : '设计方核对该轮检查、部署与独立复验状态');
   return {
     designId: entry.id, title: latest.title, designKey: entry.designKey,
     latestVersion: latest.version, baselineVersion: entry.frozen, targetVersion: target,

@@ -83,6 +83,11 @@ class SetupCheckTests(unittest.TestCase):
 
             def do_GET(self):
                 test.requests.append((self.path, self.headers.get("X-AI-Access-Key")))
+                if self.path == DESIGN_INTAKE and getattr(test, 'empty_intake', 0):
+                    test.empty_intake -= 1
+                    self.send_response(400)
+                    self.end_headers()
+                    return
                 if self.path in ("/api/export-skill", "/api/skills/cds-pack/download") and test.update_bundle is not None:
                     self.send_response(200)
                     self.send_header("Content-Type", "application/gzip")
@@ -287,6 +292,18 @@ class SetupCheckTests(unittest.TestCase):
     def run_build_check(self, scope="read", skills="cds-build"):
         return self.run_cli("setup-check", "--host", self.host, "--project", "proj-a",
                             "--skills", skills, "--design-access", scope)
+
+    def test_blank_reply_during_design_setup_reuses_authorization_and_distinguishes_no_response(self):
+        before = self.credentials.read_bytes()
+        self.empty_intake = 1
+        self.assertEqual(self.run_design_check().returncode, 0)
+        self.assertEqual([path for path, _ in self.requests].count(DESIGN_INTAKE), 2)
+        self.empty_intake = 4
+        failed = self.run_design_check()
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertIn("empty_response", failed.stdout)
+        self.assertEqual(self.credentials.read_bytes(), before)
+        self.assertEqual(self.design_requests, [])
 
     def test_design_setup_check_verifies_the_declared_project_and_live_publish_permission(self):
         before = self.credentials.read_bytes()
