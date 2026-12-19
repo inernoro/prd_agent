@@ -59,6 +59,38 @@ describe('连续追问', () => {
     expect(contextualQuestions(fresh, [first, old, { ...first, id: 'u2', content: '后来呢？' }, fresh]))
       .toEqual(fresh.followUps.slice(1));
   });
+  it('同组已推荐恢复条件和观察比例，再拼成一句仍是原来的条件，真正的新比例保留', () => {
+    const older = { ...answer, content: '红包活动要暂停投放，财务核对扣款。', followUps: [
+      '暂停红包投放后，财务和值班经理分别要做什么？',
+      '红包活动满足哪些条件才能恢复投放？', '恢复 5% 的投放后，需要观察多久？',
+    ] };
+    const question = { ...first, id: 'u2', content: older.followUps[0] };
+    const newer = { ...answer, id: 'r2', content: '财务按活动编号核对，值班经理每十分钟复核。', followUps: [
+      '财务确认余额一致后，还需要满足什么条件才能恢复 5% 的投放？',
+      '财务确认余额一致后，还需要满足什么条件才能恢复 10% 的投放？',
+      '若恢复 5% 的投放后又出现异常，财务如何处理？',
+    ] };
+    expect(contextualQuestions(newer, [first, older, question, newer])).toEqual(newer.followUps.slice(1));
+    // 没有展示过这个比例时，问具体比例仍是新信息。
+    const earlier = { ...older, followUps: older.followUps.slice(0, 2) };
+    expect(contextualQuestions(newer, [first, earlier, question, newer])).toEqual(newer.followUps);
+  });
+  it('从同组问题提取已知目标和参数，不混用其他轮次、日期和不同的目标', () => {
+    const general = '门店满足哪些条件才能增加库存？';
+    const specific = '增加 30% 的库存后需要观察多久？';
+    const related = '市民在门店如何取号？';
+    const prior = { ...answer, content: '门店可以增加库存，市民需取号。', followUps: [general, specific] };
+    const ask = { ...first, id: 'u2', content: '取号怎么操作？' };
+    const again = { ...answer, id: 'r2', content: '请先在门店完成登记。', followUps: [
+      '门店完成登记后，还需要满足哪些条件才能增加 30% 的库存？',
+      '门店完成登记后，还需要满足哪些条件才能增加 30% 的人手？',
+      '门店周日要满足哪些条件才能增加 30% 的库存？',
+    ] };
+    expect(contextualQuestions(again, [first, prior, ask, again])).toEqual(again.followUps.slice(1));
+    const separate = { ...prior, id: 'r3', followUps: [related, specific] };
+    expect(contextualQuestions(again, [first, { ...prior, followUps: [general] }, ask, separate, again]))
+      .toEqual(again.followUps);
+  });
   it('不吞掉相似句子里不同的数字条件和明确的日期', () => {
     const question = { ...first, content: '周六下午几点收摊？' };
     const reply = { ...answer, content: '周日下午有折扣，市集减免 5% 或 10%。', followUps: [

@@ -30,7 +30,8 @@ function subject(text: string) {
   // 相同数字也可能位于动作与对象之间（“恢复 5% 的投放”）。只在相同门槛的问句内比较。
   const inverted = goal.match(/^(\D{2,})\d+(\D{2,})$/);
   const reordered = inverted && inverted[2] + inverted[1];
-  return { normalized, numbers, periods, pairs, goal, reordered };
+  const outcome = normalized.split(condition, 2)[1] ?? '';
+  return { normalized, numbers, periods, pairs, goal, reordered, outcome };
 }
 
 function isRewording(a: ReturnType<typeof subject>, b: ReturnType<typeof subject>) {
@@ -39,12 +40,27 @@ function isRewording(a: ReturnType<typeof subject>, b: ReturnType<typeof subject
   if (a.numbers !== b.numbers) return false;
   if (a.normalized === b.normalized) return true;
   if (a.reordered && b.goal.endsWith(a.reordered)) return true;
+  // 共用很长的前提时，要比较真正被询问的目标，不能只看全文重叠率。
+  if (a.outcome && b.outcome && a.outcome !== b.outcome) return false;
   if (Math.min(a.normalized.length, b.normalized.length) < 4) return false;
   // 同一句补上星期或地点仍可能是重复。两个明确且不同的条件要保留。
   if (a.periods.some(t => b.periods.some(u => t !== u && t.startsWith('周') === u.startsWith('周')))) return false;
   let common = 0;
   for (const pair of a.pairs) if (b.pairs.has(pair)) common++;
   return 2 * common / (a.pairs.size + b.pairs.size) >= .76;
+}
+
+type Topic = ReturnType<typeof subject>;
+
+// 两条已展示建议分别给出了同一目标的准入问题、具体数值。把两者再拼成一个准入问题没有增量。
+// 只在同组内匹配，不能拿别轮的数字、不同时间或未展示的候选来排除新问题。
+function combinesShownTopics(next: Topic, groups: Topic[][]) {
+  if (!next.numbers || !next.outcome || next.periods.length) return false;
+  const general = next.outcome.replace(/\d+/g, '');
+  if (general.length < 4 || general === next.outcome) return false;
+  return groups.some(group =>
+    group.some(t => !t.numbers && !t.periods.length && t.outcome === general)
+    && group.some(t => t.numbers === next.numbers && !t.periods.length && t.normalized.includes(next.outcome)));
 }
 
 function refersToAnswer(question: string, source: string) {
@@ -63,19 +79,23 @@ function refersToAnswer(question: string, source: string) {
 /** 按顺序还原每轮能展示的建议，只排除问过或已经给读者看过的问法，未入选的候选不占名额。 */
 function suggestions(messages: AskMessage[], answer?: AskMessage, allowed?: Set<string>) {
   const displayed: string[] = [];
-  const seen: ReturnType<typeof subject>[] = [];
+  const seen: Topic[] = [];
+  const groups: Topic[][] = [];
   const select = (message: AskMessage) => {
     if (!seen.length || !message.followUps?.length || message.streaming || message.error) return [];
     const source = key(copyableAskAnswer(message.content).replace(/\[引用:\d+\]/g, ''));
     const result: string[] = [];
+    const topics: Topic[] = [];
     for (const q of message.followUps) {
       if (typeof q !== 'string' || q.length > 100 || /[\r\n]/.test(q) || !refersToAnswer(q, source)) continue;
       const proposal = subject(q);
-      if (seen.some(other => isRewording(proposal, other))) continue;
+      if (seen.some(other => isRewording(proposal, other)) || combinesShownTopics(proposal, groups)) continue;
       result.push(q.trim());
       seen.push(proposal);
+      topics.push(proposal);
       if (result.length === 3) break;
     }
+    if (topics.length > 1) groups.push(topics);
     return result;
   };
   for (const message of messages) {
