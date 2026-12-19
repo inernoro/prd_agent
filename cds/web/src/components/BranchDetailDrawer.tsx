@@ -4718,6 +4718,8 @@ function deploymentRunStatusMeta({ status, phase, failure }: DeploymentRunSummar
       : failure?.code === 'registry.authentication_required' ? '缺少拉取凭据'
       : failure?.code === 'registry.access_denied' ? '镜像访问被拒'
       : failure?.code === 'deployment.artifact_verification_stalled' ? '镜像核验中断'
+      : failure?.code === 'deployment.artifact_conflict' ? '镜像未通过核验'
+      : failure?.code === 'config.artifact_unresolved' ? '部署配置不完整'
       : phase === 'artifact-wait-ended' ? '等待部署产物超时' : '部署失败',
     className: 'border-destructive/30 bg-destructive/10 text-destructive',
   };

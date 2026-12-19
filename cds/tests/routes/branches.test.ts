@@ -6047,6 +6047,51 @@ describe('Branch Routes', () => {
         } finally { vi.unstubAllGlobals(); }
       });
 
+    it.each(['revision', 'platform'] as const)('同一回执的 %s 冲突至多核验两次，失败后保留旧服务和明确证据', async kind => {
+      const target = 'b'.repeat(40), repository = 'inernoro/prd_agent';
+      const id = 'artifact-conflict', branch = 'feature/conflict';
+      const image = `ghcr.io/${repository}/prdagent-design-opendesign`;
+      stateService.updateProject('default', { githubRepoFullName: repository });
+      await request(server, 'POST', '/api/build-profiles', { id: 'design', name: 'Design',
+        dockerImage: `${image}:sha-${target}`, workDir: '.', command: '', containerPort: 3000, prebuiltImage: true });
+      stateService.addBranch({ id, projectId: 'default', branch, worktreePath: path.join(tmpDir, 'worktrees', id),
+        status: 'running', createdAt: new Date().toISOString(), services: {
+          design: { profileId: 'design', containerName: 'old-design', hostPort: 10031, status: 'running' },
+        } });
+      mock.addResponsePatternFirst(/docker info/, () => ({ stdout: JSON.stringify({ Architecture: 'amd64', OSType: 'linux' }), stderr: '', exitCode: 0 }));
+      mock.addResponsePatternFirst(/docker pull /, () => ({ stdout: 'ok', stderr: '', exitCode: 0 }));
+      mock.addResponsePatternFirst(/docker image inspect /, () => ({ stdout: JSON.stringify([{ Os: 'linux',
+        Architecture: kind === 'platform' ? 'arm64' : 'amd64', Id: 'sha256:' + 'd'.repeat(64),
+        RepoDigests: [image + '@sha256:' + 'd'.repeat(64)], Config: { Labels: {
+          'org.opencontainers.image.revision': kind === 'revision' ? 'a'.repeat(40) : target,
+        } } }]), stderr: '', exitCode: 0 }));
+      const fetchOriginal = globalThis.fetch;
+      const github = vi.spyOn(globalThis, 'fetch').mockImplementation((url, options) => {
+        if (!String(url).startsWith(`https://api.github.com/repos/${repository}/actions/runs?`)) return fetchOriginal(url, options);
+        return Promise.resolve(Response.json({ workflow_runs: [
+          { id: 10, path: '.github/workflows/branch-image.yml', head_sha: target, head_branch: branch, status: 'completed',
+            conclusion: 'success', run_attempt: 1, repository: { full_name: repository }, head_repository: { full_name: repository } },
+        ] }));
+      });
+      try {
+        const response = await request(server, 'POST', `/api/branches/${id}/deploy`, { commitSha: target });
+        expect(response.status).toBe(200);
+        const runId = String(response.headers['x-cds-deployment-run-id']);
+        await vi.waitFor(() => expect(deploymentRunService.get(runId)?.status).toBe('failed'));
+        const run = deploymentRunService.get(runId)!;
+        expect(run.failure).toMatchObject({ code: 'deployment.artifact_conflict', owner: 'unknown', serviceId: 'design',
+          evidenceRefs: [`https://github.com/${repository}/actions/runs/10`] });
+        const attempts = run.events.filter(event => event.phase === 'artifact-check');
+        expect(attempts).toHaveLength(2);
+        expect(attempts[1].detail?.conflict).toMatchObject({ candidate: 'primary', kind: kind === 'revision'
+          ? 'revision-different' : 'platform-different' });
+        expect(branchOperationCoordinator.getArtifactWaiters()).toHaveLength(0);
+        expect(stateService.getBranch(id)?.services.design.containerName).toBe('old-design');
+        expect(mock.commands.filter(command => command.startsWith('docker pull '))).toHaveLength(2);
+        expect(mock.commands.some(command => isAppLaunchCommand(command))).toBe(false);
+      } finally { github.mockRestore(); }
+    });
+
     it.each([false, true])('执行器持续核验失败时结束原等待，保留现有服务，容量证据=%s', async capacity => {
       const target = 'b'.repeat(40);
       const id = 'artifact-verifier-stalled';

@@ -115,6 +115,22 @@ describe('DeploymentRunService', () => {
     const unchangedCoordinator = new BranchOperationCoordinator();
     expect(new DeploymentRunService(unchanged, { intentKeyDirectory }).restoreQueued(unchangedCoordinator).map(item => item.id)).toEqual([run.id]);
     expect(unchangedCoordinator.getArtifactWaiters()[0].input.artifactAdmission).toEqual(input.artifactAdmission);
+    // A single blocked service has zero successful digests. Its pause still
+    // belongs to this encrypted intent and survives a cold controller restart.
+    const conflict = { ...input.artifactAdmission, executorId: 'local', reason: 'revision-mismatch' as const,
+      conflictWait: { since: clock.getTime(), nextAt: clock.getTime() + 120_000, checks: 1 }, profileIds: ['api'] };
+    await runs.checkpointArtifactWait(run, conflict);
+    const restarted = new StateService(stateFile); restarted.load();
+    const restartCoordinator = new BranchOperationCoordinator();
+    new DeploymentRunService(restarted, { intentKeyDirectory }).restoreQueued(restartCoordinator);
+    expect(restartCoordinator.getArtifactWaiters()[0].input.artifactAdmission).toEqual(conflict);
+    const remote = { ...conflict, executorId: 'worker-2' };
+    await runs.checkpointArtifactWait(run, remote);
+    await runs.checkpointArtifactWait(run, { ...remote, artifacts: progress.artifacts });
+    const remoteState = new StateService(stateFile); remoteState.load();
+    const remoteCoordinator = new BranchOperationCoordinator();
+    new DeploymentRunService(remoteState, { intentKeyDirectory }).restoreQueued(remoteCoordinator);
+    expect(remoteCoordinator.getArtifactWaiters()[0].input.artifactAdmission).toEqual(remote);
     await runs.checkpointArtifactWait(run, progress);
     expect(runs.canPreserveQueuedRun(run.id, coordinator)).toBe(true);
     const cold = new StateService(stateFile); cold.load();

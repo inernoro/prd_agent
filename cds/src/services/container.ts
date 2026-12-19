@@ -2105,6 +2105,7 @@ export class ContainerService {
               'missing-target': '本次部署没有可核对的目标 commit',
               'missing-build-scope': '项目没有声明与 CI 一致的组件构建范围',
               'missing-comparator': '当前部署链路无法执行组件差异比较',
+              'comparison-unavailable': '本轮 Git 比较未完成，无法确认镜像等价',
               'component-changed-or-unverifiable': '组件已有变化或 Git 无法完成差异比较',
               'exact-target': '镜像 revision 与目标提交一致',
               'component-unchanged': '组件构建输入没有变化',
