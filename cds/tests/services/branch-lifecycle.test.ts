@@ -255,6 +255,9 @@ describe('磁盘压力下的归档预览容器', () => {
     f.state.addDeploymentVersion({ id: 'v1', projectId: 'default', branchId: branch.id, createdByRunId: 'run',
       createdAt: old, configHash: 'cfg', commitSha: 'b'.repeat(40), migrations: [], capabilities: [],
       profiles: [{ name: 'API', profileId: 'api', artifactKind: 'prebuilt-image', reusable: true, artifactImage: image, containerPort: 80 }] });
+    const run = f.state.addDeploymentRun({ id: 'run', projectId: 'default', branchId: branch.id,
+      trigger: 'manual', status: 'running', phase: 'complete', versionId: 'v1', seq: 1, firstEventSeq: 1,
+      startedAt: old, updatedAt: old, finishedAt: old, events: [] });
     const docker = { id, name: '/owned-api', image, state: 'exited', running: false, finished: old, mounts: 0,
       restart: 'no', managed: 'true', type: 'app', instance: 'here', 'project.id': 'default', 'branch.id': branch.id, 'profile.id': 'api' };
     const saved: string[] = [];
@@ -271,9 +274,47 @@ describe('磁盘压力下的归档预览容器', () => {
       stop: f.stop, remove: f.remove, audit: f.audit, flush, lock: () => ({ assertCurrent: vi.fn(), release: vi.fn() }),
       pressure: { shell: { exec } as unknown as import('../../src/types.js').IShellExecutor, instance: 'here', usage },
     });
-    return { ...f, branch, subject, docker, saved, exec, usage, flush, id };
+    return { ...f, branch, subject, docker, saved, exec, usage, flush, id, run };
   }
 
+  it('同分支首个服务带挂载时让下一轮检查其他服务，每轮只尝试一个', async () => {
+    const f = archived();
+    const mounted = '2'.repeat(64);
+    f.branch.services = { web: { ...f.branch.services.api, profileId: 'web', containerName: 'owned-web',
+      containerId: mounted }, ...f.branch.services };
+    const version = f.state.getDeploymentVersion('v1')!;
+    version.profiles.push({ ...version.profiles[0], profileId: 'web', name: 'Web' });
+    const impl = f.exec.getMockImplementation()!;
+    f.exec.mockImplementation(async cmd => cmd.startsWith('docker container inspect ') && cmd.endsWith(mounted)
+      ? { exitCode: 0, stderr: '', stdout: JSON.stringify({ ...f.docker, id: mounted, name: '/owned-web',
+        'profile.id': 'web', mounts: 1 }) } : impl(cmd));
+    await f.subject.sweep();
+    expect(f.exec).toHaveBeenCalledTimes(1); expect(f.saved).toEqual([]);
+    await f.subject.sweep();
+    expect(f.saved).toEqual(['pending', 'removed']);
+    expect(f.exec.mock.calls.filter(([cmd]) => cmd.startsWith('docker container rm '))).toEqual([['docker container rm ' + f.id, { timeout: 10_000 }]]);
+  });
+  it('同一版本被重新部署，使用最新成功运行绑定的版本', async () => {
+    const f = archived();
+    f.state.addDeploymentRun({ ...f.run, id: 'reused' });
+    await f.subject.sweep();
+    expect(f.saved).toEqual(['pending', 'removed']);
+  });
+  it.each([{ versionId: 'other' }, { status: 'failed' }, { phase: 'build' }, { finishedAt: undefined },
+    { projectId: 'other' }, { branchId: 'other' }])('版本创建记录仍在但部署未确认时不清理 %o', async patch => {
+    const f = archived(); Object.assign(f.run, patch);
+    await f.subject.sweep(); expect(f.exec).not.toHaveBeenCalled();
+  });
+  it('落盘期间最新一次部署变化时中止，即便复用同一版本', async () => {
+    const f = archived();
+    const write = f.flush.getMockImplementation()!;
+    f.flush.mockImplementationOnce(async () => {
+      await write();
+      f.state.addDeploymentRun({ ...f.run, id: 'reused' });
+    });
+    await f.subject.sweep();
+    expect(f.saved).toEqual(['pending', 'cancelled']); expect(f.exec).toHaveBeenCalledTimes(2);
+  });
   it('持久化意图后只按完整 ID 清除一次，恢复归档和重启后还能读到原记录和版本', async () => {
     const f = archived();
     await f.subject.sweep(); await f.subject.sweep();

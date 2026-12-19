@@ -8,14 +8,14 @@ export function rememberReclaim(branch: BranchEntry, item: PreviewReclaimRecord)
   branch.previewReclaims = [item, ...(branch.previewReclaims || [])].slice(0, 20);
 }
 
-export function previewCandidate(branch: BranchEntry, now: number): ServiceState | undefined {
+export function previewCandidates(branch: BranchEntry, now: number): ServiceState[] {
   const cutoff = now - DAY;
   if (!branch.archive || !(Date.parse(branch.archive.archivedAt) < cutoff)
     || !(Date.parse(branch.archive.retireAt) > now) || !branch.projectId || !branch.lastDeploymentRunId
     || branch.status !== 'idle' || Object.keys(branch.replicaSets || {}).length
     || [branch.lastAccessedAt, branch.lastPushAt, branch.lastDeployAt, branch.lastStoppedAt]
-      .some(value => value != null && !(Date.parse(value) < cutoff))) return;
-  return Object.values(branch.services).find(svc =>
+      .some(value => value != null && !(Date.parse(value) < cutoff))) return [];
+  return Object.values(branch.services).filter(svc =>
     svc.status === 'stopped' && !svc.runtimeKind && !svc.sourceCheckoutPath && !svc.pendingRuntime
     && !svc.servingRuntime && !svc.retainedRuntimes?.length && !svc.previewRecovery
     && !!svc.containerName && objectId.test(svc.containerId || '')
@@ -42,7 +42,7 @@ export async function releaseArchivedPreview(opts: PreviewPressure, branch: Bran
   now: () => number, fence: () => void, persist: (entry: PreviewReclaimRecord) => Promise<void>) {
   const id = svc.containerId;
   const image = svc.deployedImage;
-  if (!id || !objectId.test(id) || !opts.instance || !image || previewCandidate(branch, now()) !== svc) return;
+  if (!id || !objectId.test(id) || !opts.instance || !image || !previewCandidates(branch, now()).includes(svc)) return;
   const usage = opts.usage();
   if (usage == null || !Number.isFinite(usage) || usage < 85 || usage > 100) return;
   const inspect = async () => {
@@ -58,7 +58,7 @@ export async function releaseArchivedPreview(opts: PreviewPressure, branch: Bran
   };
   if (!await inspect()) return;
   fence();
-  if (previewCandidate(branch, now()) !== svc || svc.containerId !== id || svc.deployedImage !== image) return;
+  if (!previewCandidates(branch, now()).includes(svc) || svc.containerId !== id || svc.deployedImage !== image) return;
   const item: PreviewReclaimRecord = { at: new Date(now()).toISOString(), containerId: id, profileId: svc.profileId,
     usedPercent: usage, cause: 'disk', result: 'pending', reason: `Docker 磁盘已用 ${usage}%，归档与停止均超过 24 小时` };
   rememberReclaim(branch, item);

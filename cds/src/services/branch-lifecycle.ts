@@ -1,4 +1,4 @@
-import { previewCandidate, releaseArchivedPreview, type PreviewPressure } from './preview-reclaim.js';
+import { previewCandidates, releaseArchivedPreview, type PreviewPressure } from './preview-reclaim.js';
 import { reclaimLock } from './reclaim-lock.js';
 import type { BranchEntry } from '../types.js';
 import type { StateService } from './state.js';
@@ -224,21 +224,28 @@ export class BranchLifecycleService {
     if (!pressure || !lock || !flush || this.options.paused?.()) return;
     const used = pressure.usage();
     if (used == null || !Number.isFinite(used) || used < 85 || used > 100) return;
-    const branches = state.getAllBranches().filter(b => b.archive && !isRemoteExecutorOwned(b.executorId)
-      && !this.protection(b) && !this.pending.has(b.id) && !this.options.active(b.id)
-      && previewCandidate(b, this.now()));
-    if (!branches.length) return;
-    const branch = branches[this.reclaimCursor++ % branches.length];
-    const svc = previewCandidate(branch, this.now());
-    if (!svc) return;
+    const now = this.now();
+    const candidates = state.getAllBranches().flatMap(branch => {
+      if (!branch.archive || isRemoteExecutorOwned(branch.executorId) || this.protection(branch)
+        || this.pending.has(branch.id) || this.options.active(branch.id)) return [];
+      return previewCandidates(branch, now).map(svc => ({ branch, svc }));
+    });
+    if (!candidates.length) return;
+    const { branch, svc } = candidates[this.reclaimCursor++ % candidates.length];
+    const runId = branch.lastDeploymentRunId;
     const versionId = branch.currentVersionId;
     const archived = branch.archive;
     const pushed = branch.lastPushAt;
     const fence = () => {
       const observed = this.options.observed();
       const version = versionId && state.getDeploymentVersion(versionId);
+      // Reusing a version keeps its original creator. Check this deployment at both fences.
+      const run = runId && state.getDeploymentRun(runId);
       if (!version || version.projectId !== branch.projectId || version.branchId !== branch.id
-        || version.createdByRunId !== branch.lastDeploymentRunId || version.id !== branch.currentVersionId
+        || !run || run.id !== runId || branch.lastDeploymentRunId !== runId
+        || run.projectId !== branch.projectId || run.branchId !== branch.id
+        || run.status !== 'running' || run.phase !== 'complete' || !run.finishedAt
+        || run.versionId !== versionId || version.id !== versionId || branch.currentVersionId !== versionId
         || !version.profiles.every(profile => profile.reusable)
         || !version.profiles.some(profile => profile.profileId === svc.profileId && profile.artifactKind === 'prebuilt-image'
           && profile.artifactImage === svc.deployedImage)
@@ -269,7 +276,7 @@ export class BranchLifecycleService {
             severity: item.result === 'unconfirmed' ? 'warn' : 'info',
             action: 'preview.container.' + item.result, projectId: branch.projectId, branchId: branch.id,
             profileId: svc.profileId, containerName: svc.containerName, message: item.reason,
-            details: { ...item, versionId } });
+            details: { ...item, versionId, runId } });
         });
         failed = false;
       } finally {
