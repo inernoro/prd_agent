@@ -722,6 +722,16 @@ public sealed class DesignArtifactRuntimeController : ControllerBase
 
     private ObjectResult MapRuntimeError(Exception ex, string runId)
     {
+        if (ex is DeliveryCourseRejection course)
+        {
+            // 现有 CDS 会话执行器只转交顶层 message。只给固定类别，保留原嵌套错误合同。
+            _logger.LogWarning("教程提交未通过校验 runId={RunId} reason={Reason}", runId, course.Reason);
+            return StatusCode(StatusCodes.Status409Conflict, new
+            {
+                message = course.Reason,
+                error = new { code = "DESIGN_RUNTIME_CONTRACT_REJECTED", message = course.Message, runId },
+            });
+        }
         var (status, code, message) = ex switch
         {
             UnauthorizedAccessException => (StatusCodes.Status401Unauthorized, "DESIGN_RUNTIME_TICKET_INVALID", "远程设计凭证无效或已过期，请重新发起任务"),

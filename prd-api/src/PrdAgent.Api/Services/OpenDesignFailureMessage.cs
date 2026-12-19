@@ -212,6 +212,13 @@ internal static class OpenDesignFailureMessage
         bool codeFilm = false)
     {
         var diagnostic = string.IsNullOrWhiteSpace(remoteReason) ? null : remoteReason.Trim();
+        if (remoteCode == "workspace_commit_failed" && DeliveryCourseRejection.Explain(diagnostic) is { } problem)
+        {
+            const string code = "design_output_invalid";
+            return new InvalidOperationException(problem + "本次未归档，请用原资料和已提交的补答重试。",
+                new OpenDesignRemoteDiagnosticException(code, diagnostic!,
+                    new OpenDesignRemoteFailureDetails([diagnostic!], null, null)));
+        }
         if (NoRoute(remoteCode, diagnostic)) remoteCode = NoRouteCode;
         else if (GatewayResponseFailed(remoteCode, diagnostic)) remoteCode = GatewayResponseCode;
         var structuredDiagnostic = diagnostic != null

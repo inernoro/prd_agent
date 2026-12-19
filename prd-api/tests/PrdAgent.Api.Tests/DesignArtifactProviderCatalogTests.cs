@@ -1040,8 +1040,13 @@ public class DesignArtifactProviderCatalogTests
             It.IsAny<CancellationToken>()), Times.Never);
     }
 
-    [Fact]
-    public async Task OpenDesignExecutorStopsWhenCdsSessionFailsBeforeErrorEventIsPersisted()
+    [Theory]
+    [InlineData("absent")]
+    [InlineData("same")]
+    [InlineData("next-page")]
+    [InlineData("stale")]
+    [InlineData("other-message")]
+    public async Task OpenDesignExecutorStopsWhenCdsSessionFailsBeforeErrorEventIsPersisted(string terminal)
     {
         var connection = BuildConnection();
         var remoteSession = BuildSession();
@@ -1088,14 +1093,33 @@ public class DesignArtifactProviderCatalogTests
                 remoteSession.Id,
                 It.IsAny<SendInfraAgentMessageRequest>(),
                 It.IsAny<CancellationToken>()))
-            .ReturnsAsync(remoteSession);
+            .Returns(() => terminal == "other-message"
+                ? Task.FromException<InfraAgentSessionView?>(new InfraAgentDispatchPendingException(
+                    remoteSession.Id, remoteSession.CdsSessionId!, "expected-message"))
+                : Task.FromResult<InfraAgentSessionView?>(remoteSession));
+        var polls = 0;
         sessions.Setup(service => service.ListPersistedEventsAsync(
                 "user-1",
                 remoteSession.Id,
                 It.IsAny<long>(),
                 It.IsAny<int>(),
                 It.IsAny<CancellationToken>()))
-            .ReturnsAsync([]);
+            .Returns((string user, string id, long after, int take, CancellationToken _) =>
+            {
+                if (++polls == 1)
+                {
+                    Assert.Equal(0, after);
+                    return Task.FromResult(Enumerable.Range(1, terminal == "next-page" ? take : 0)
+                        .Select(i => new InfraAgentEventView($"prior-{i}", id, i, "run-1", InfraAgentEventTypes.Log,
+                            "{}", DateTime.UtcNow, remoteSession.CdsSessionId, i)).ToList());
+                }
+                Assert.Equal(2, polls);
+                Assert.Equal(terminal == "next-page" ? take : 0, after);
+                return Task.FromResult<List<InfraAgentEventView>>(terminal == "absent" ? [] :
+                    [new InfraAgentEventView("later", id, after + 1, "run-1", InfraAgentEventTypes.Error,
+                        """{"code":"workspace_commit_failed","message":"delivery_receipt_mismatch","clientMessageId":"other"}""",
+                        DateTime.UtcNow, terminal == "stale" ? "previous-session" : remoteSession.CdsSessionId, after + 1)]);
+            });
         sessions.Setup(service => service.GetAsync(
                 "user-1",
                 remoteSession.Id,
@@ -1131,16 +1155,23 @@ public class DesignArtifactProviderCatalogTests
             }
         });
 
-        // 这两条断言原本要求这句话保持不透明，并把用户指向 CDS 会话日志——而 CDS 的 agent 会话
-        // 是内存态，失败后随即销毁，点进去只会拿到 session_not_found；原因明明就在 LastError 里。
-        // 改成断言真正被保护的性质：远端原因不丢、且这句话不再指向那个死胡同。
-        // 2026-09-24（PR #1533 评审 4081291421）：远端原文不直接摆给用户，挂在异常链里进日志；
-        // 用户文案说清「有诊断、在服务端日志里」并给下一步。
-        Assert.DoesNotContain("remote diagnostic details", error.Message);
-        Assert.Contains("remote diagnostic details", error.InnerException?.Message);
-        Assert.Contains(OpenDesignFailureMessage.UnmappedReason, error.Message);
-        Assert.DoesNotContain("会话日志", error.Message);
-        Assert.Contains("下一步：", error.Message);
+        if (terminal is "same" or "next-page")
+        {
+            var diagnostic = Assert.IsType<OpenDesignRemoteDiagnosticException>(error.InnerException).ToRuntimeFailure();
+            Assert.Equal("delivery_receipt_mismatch", Assert.Single(diagnostic!.IssueCodes));
+            Assert.Contains("补答", error.Message);
+        }
+        else
+        {
+            // 没有可信的错误事件时保留原诊断，用户看处理建议，不指向已销毁的会话。
+            Assert.DoesNotContain("remote diagnostic details", error.Message);
+            Assert.Contains("remote diagnostic details", error.InnerException?.Message);
+            Assert.Contains(OpenDesignFailureMessage.UnmappedReason, error.Message);
+            Assert.DoesNotContain("会话日志", error.Message);
+            Assert.Contains("下一步：", error.Message);
+        }
+        sessions.Verify(service => service.SendMessageAsync("user-1", remoteSession.Id,
+            It.IsAny<SendInfraAgentMessageRequest>(), It.IsAny<CancellationToken>()), Times.Once);
         sessions.Verify(service => service.GetAsync(
             "user-1",
             remoteSession.Id,

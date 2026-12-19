@@ -21,7 +21,7 @@ public sealed record InformationDeliveryTemplate(
     public string BuildInstructions(string? authorFocus)
     {
         var outline = string.Join('\n', Sections.Select(section => $"- {section.Title}：{section.Purpose}"));
-        const string courseShape = """{"chapters":[{"title":"","narration":"","steps":[""],"basis":[""],"practice":{"question":"","answer":""}}],"openQuestions":[""]}""";
+        const string courseShape = """{"chapters":[{"title":"","narration":"","steps":[""],"basis":[""],"practice":{"question":"","answer":""}}],"openQuestions":[""],"appliedCorrections":[]}""";
         var instructions = $$"""
             按平台模板《{{Title}}》组织这次的资料。先给结论和下一步，再提供可定位的详情与原文依据。
             保留关键数字、适用范围、条件、例外、行动角色和作者确认的判断。引用必须指向实际使用的来源和位置。
@@ -33,7 +33,7 @@ public sealed record InformationDeliveryTemplate(
             已裁定的冲突，在网页开头和对应章节先写生效条件、例外和对应行动，再引用原文。引用旧要求时就地标明已被哪一条裁定替代，不把互斥要求平铺为当前指令。
             逐项核对数量条件。用原文的比较关系说明两侧和等号，不能擅自补上等号或另选相邻数字举例。
             不添加资料没有的适用范围、审查要求、统计方式或步骤。每章包括练习章都要写明具体行动，steps 和 basis 不得为空。
-            内部回执 ID 只写在 appliedCorrections。正文、讲稿和依据直接说明作者裁定与来源，不展示内部编号、制作过程或修改记录。
+            实际落实补答后，把回执 ID 按顺序写入 appliedCorrections，只填字符串，不填对象，无补答时为 []。正文、讲稿和依据直接说明作者裁定与来源，不展示内部编号、制作过程或修改记录。
             平台模板规定结构，业务事实只能来自本次资料和作者裁定。编辑指令不属于来源，不写入成品。凡标为作者裁定的结论都要逐条对照实际补答，未经作者确认不得归给作者。
             尽早在工作区生成 index.html 和 assets/delivery.json。先写入课程初稿和待裁定问题，便于作者在运行中查看。
             收到作者裁定后更新这两个实际文件，并移除已解决的问题。保留未解决事项和其来源。
@@ -92,7 +92,7 @@ public static class InformationDeliveryTemplates
                 || applied.GetArrayLength() != correctionIds.Count
                 || !applied.EnumerateArray().Select(item => item.ValueKind == JsonValueKind.String ? item.GetString() : null)
                     .SequenceEqual(correctionIds, StringComparer.Ordinal)))
-            throw new InvalidOperationException("课程文件缺少本轮作者裁定的完整回执");
+            throw new DeliveryCourseRejection("delivery_receipt_mismatch");
         return pending;
     }
 
@@ -261,9 +261,10 @@ public static class InformationDeliveryTemplates
     private static JsonDocument ReadCourse(ParsedDesignWorkspaceResult result)
     {
         var file = result.Files.SingleOrDefault(item => item.Path == CoursePath);
-        if (file == null || file.Size > 24_000)
-            throw new InvalidOperationException("课程文件缺失或超出大小限制");
-        return JsonDocument.Parse(Convert.FromBase64String(file.ContentBase64));
+        if (file == null) throw new DeliveryCourseRejection("delivery_course_missing");
+        if (file.Size > 24_000) throw new DeliveryCourseRejection("delivery_course_too_large");
+        try { return JsonDocument.Parse(Convert.FromBase64String(file.ContentBase64)); }
+        catch (JsonException) { throw new DeliveryCourseRejection("delivery_course_json_invalid"); }
     }
 
     private static JsonElement ReadQuestions(JsonElement course)
@@ -273,7 +274,7 @@ public static class InformationDeliveryTemplates
             || questions.ValueKind != JsonValueKind.Array || questions.GetArrayLength() > 12
             || questions.EnumerateArray().Any(item => item.ValueKind != JsonValueKind.String
                 || string.IsNullOrWhiteSpace(item.GetString()) || item.GetString()!.Length > 800))
-            throw new InvalidOperationException("课程文件的待裁定问题格式无效");
+            throw new DeliveryCourseRejection("delivery_questions_invalid");
         return questions;
     }
 
@@ -281,7 +282,7 @@ public static class InformationDeliveryTemplates
     {
         if (!course.TryGetProperty("chapters", out var chapters) || chapters.ValueKind != JsonValueKind.Array
             || chapters.GetArrayLength() is < 1 or > 12)
-            throw new InvalidOperationException("课程需要 1 至 12 个有效章节");
+            throw new DeliveryCourseRejection("delivery_chapters_invalid");
         var ready = new List<InformationDeliveryChapter>();
         var hasPractice = false;
         foreach (var chapter in chapters.EnumerateArray())
@@ -289,7 +290,7 @@ public static class InformationDeliveryTemplates
             if (chapter.ValueKind != JsonValueKind.Object
                 || !IsText(chapter, "title", 100) || !IsText(chapter, "narration", 1600)
                 || !IsTextList(chapter, "steps") || !IsTextList(chapter, "basis"))
-                throw new InvalidOperationException("课程章节缺少标题、讲解、步骤或依据");
+                throw new DeliveryCourseRejection("delivery_chapter_invalid");
             if (chapter.TryGetProperty("practice", out var practice) && practice.ValueKind == JsonValueKind.Object
                 && IsText(practice, "question", 300) && IsText(practice, "answer", 800))
                 hasPractice = true;
@@ -298,7 +299,7 @@ public static class InformationDeliveryTemplates
                 chapter.GetProperty("steps").EnumerateArray().Select(item => item.GetString()!).ToArray()));
         }
         if (requirePractice && !hasPractice)
-            throw new InvalidOperationException("课程需要至少一道基于资料的练习");
+            throw new DeliveryCourseRejection("delivery_practice_missing");
         return ready;
     }
 

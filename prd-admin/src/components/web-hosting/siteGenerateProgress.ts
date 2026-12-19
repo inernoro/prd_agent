@@ -59,6 +59,14 @@ export function runtimeFailureRecoveryMessage(
 ): string {
   const failure = run.runtimeFailure;
   if (failure?.code === 'design_output_invalid') {
+    if (failure.issueCodes?.includes('delivery_receipt_mismatch'))
+      return '教程和已提交的补答未能核对一致，本次未归档。请用原资料和作者纠正重试。';
+    if (failure.issueCodes?.includes('delivery_practice_missing'))
+      return '教程缺少完整的练习和参考答案，本次未归档。请用原资料重试。';
+    if (failure.issueCodes?.some(issue => ['delivery_chapter_invalid', 'delivery_chapters_invalid'].includes(issue)))
+      return '教程章节的标题、讲解、步骤或依据不完整，本次未归档。请用原资料重试。';
+    if (failure.issueCodes?.some(issue => ['delivery_course_missing', 'delivery_course_too_large', 'delivery_course_json_invalid', 'delivery_questions_invalid'].includes(issue)))
+      return '教程文件不完整或格式有误，本次未归档。请用原资料重试。';
     if (failure.issueCodes?.includes('delivery_scope_unsupported'))
       return '草稿扩大或缩小了原文的适用范围。请对照原文和裁定，重试时可补充适用对象。';
     if (failure.issueCodes?.includes('delivery_evidence_inconsistent'))

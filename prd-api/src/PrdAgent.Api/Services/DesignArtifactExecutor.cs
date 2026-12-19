@@ -805,11 +805,13 @@ public sealed class OpenDesignRemoteArtifactExecutor : IDesignArtifactExecutor, 
                     throw new DeliveryWorkspaceInterruptedException(session.Id, deadline, session.CdsProjectId);
             }
 
+            InfraAgentSessionView? failedSession = null;
             var translator = new OpenDesignEventTranslator(
                 run.Operation == DesignArtifactOperations.Edit,
                 run.Progress);
             while (DateTime.UtcNow < deadline)
             {
+                var pageStart = afterSeq;
                 var events = await _sessions.ListPersistedEventsAsync(
                     run.UserId,
                     session.Id,
@@ -825,6 +827,11 @@ public sealed class OpenDesignRemoteArtifactExecutor : IDesignArtifactExecutor, 
                     {
                         continue;
                     }
+                    // 失败后只补读同一个工作区已落库的错误，不能把迟到的完成事件当作交付。
+                    if (failedSession != null && (item.Type != InfraAgentEventTypes.Error
+                        || item.SessionId != session.Id || item.CdsSourceSessionId != session.CdsSessionId
+                        || item.CdsSeq == null))
+                        continue;
                     if (pending != null)
                     {
                         // 本地的失联/超时投影即使带原消息号，也不是 CDS 的接收凭据。
@@ -916,12 +923,22 @@ public sealed class OpenDesignRemoteArtifactExecutor : IDesignArtifactExecutor, 
                     }
                 }
 
-                if (DateTime.UtcNow >= nextSessionStatusCheckAt)
+                if (failedSession != null && events.Count >= EventBatchSize && afterSeq > pageStart) continue;
+                if (failedSession != null || DateTime.UtcNow >= nextSessionStatusCheckAt)
                 {
                     nextSessionStatusCheckAt = DateTime.UtcNow.AddSeconds(1);
-                    var latestSession = await _sessions.GetAsync(run.UserId, session.Id, ct);
+                    var latestSession = failedSession ?? await _sessions.GetAsync(run.UserId, session.Id, ct);
                     if (latestSession?.Status == InfraAgentSessionStatuses.Failed)
                     {
+                        // 列表和状态不是同一个快照。先补读一次，满页则继续前移游标，
+                        // 复用上面的会话和接单凭据过滤。没有可信错误才回到 LastError。
+                        if (failedSession == null && latestSession.Id == session.Id
+                            && !string.IsNullOrWhiteSpace(session.CdsSessionId)
+                            && latestSession.CdsSessionId == session.CdsSessionId)
+                        {
+                            failedSession = latestSession;
+                            continue;
+                        }
                         _logger.LogWarning(
                             "OpenDesign 远程会话在终态事件到达前已失败 session={SessionId} lastError={RemoteMessage}",
                             session.Id,
@@ -1429,6 +1446,9 @@ internal static class DesignArtifactPromptBuilder
                         ? $" Write exactly {plan.Count} chapters. Read input.chapterPlan in brief/task.json. Use chapterPlan titles verbatim if given. Match every chapters[].title to a visible h2 in order. Reserve h2 for chapters only. Reopen and compare both files before returning."
                         : "")
                     + " Cite the original document title and section, or the author decision. Never copy workspace paths or internal identifiers into questions, sources, narration or the page, even in drafts."
+                    + (run.DeliverySessionContainers
+                        ? " Apply decisions in knowledge/author-corrections.md when present. Verify both files, then record appliedCorrections as an ordered array of ID strings only, never objects. Match input.deliveryCourse.expectedCorrectionIds exactly, or use the IDs in that source for older briefs. If present, run " + DeliveryCourseContract.CheckCommand + " before returning, fix the course and repeat on error."
+                        : "")
                     + " Only ask about missing facts that change the requested actions. Group related gaps, retain unresolved conflicts and omit optional extensions."
                     + " Preserve explicitly allowed alternatives. Do not turn a free choice into a missing decision. Keep genuine conflicts and gaps open."
                     + " Show the applicable decision and exceptions before competing quotes. Label superseded rules where quoted. Use document headings for spoken citations."

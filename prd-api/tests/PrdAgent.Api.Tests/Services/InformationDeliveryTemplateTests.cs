@@ -60,6 +60,7 @@ public sealed class InformationDeliveryTemplateTests
             UploadedSources = [new() { FileName = "打包.md", Content = "少于 200 条可单包提交。超过 200 条需分包。" }],
         };
         run.Instruction = InformationDeliveryBoundaries.Instruction(run);
+        run.DeliveryCorrectionRevision = 1;
         run.DeliveryCorrections = [new("decision", 1, "恰好 200 条也要分包。", DateTime.UtcNow)];
         var files = DesignArtifactWorkspaceContract.BuildInputPackage(run, null).Files;
         using var task = JsonDocument.Parse(Convert.FromBase64String(files.Single(f => f.Path == "brief/task.json").ContentBase64));
@@ -98,6 +99,7 @@ public sealed class InformationDeliveryTemplateTests
         Assert.Equal("归档操作说明.md", gap.GetProperty("sourceTitle").GetString());
         Assert.Equal(clause, gap.GetProperty("sourceText").GetString());
         Assert.Contains("openQuestions", input.GetProperty("userSupplied").GetProperty("instruction").GetString());
+        run.DeliveryCorrectionRevision = 1;
         run.DeliveryCorrections = [new("decision", 1, "恰好 200 条也要分包。", DateTime.UtcNow)];
         Assert.Empty(Input().GetProperty("pendingBoundaries").EnumerateArray());
         Assert.Equal("## 提交数量\n\n" + clause, run.UploadedSources[0].Content);
@@ -315,13 +317,15 @@ public sealed class InformationDeliveryTemplateTests
     [Fact]
     public void VerifiedCourseRequiresTheStructuredArtifactAndNoUnresolvedQuestions()
     {
-        Assert.Throws<InvalidOperationException>(() => InformationDeliveryTemplates.EnsureReadyCourse(new("", [])));
+        var missing = Assert.Throws<DeliveryCourseRejection>(() => InformationDeliveryTemplates.EnsureReadyCourse(new("", [])));
+        Assert.Equal("delivery_course_missing", missing.Reason);
         Assert.Throws<InvalidOperationException>(() => InformationDeliveryTemplates.EnsureReadyCourse(Course("""
             {"chapters":[{"title":"越过阈值","narration":"按例外处理","steps":["通知审核"],"basis":["资料 A §2"]}],"openQuestions":["等于阈值怎么做？"]}
             """)));
-        Assert.Throws<InvalidOperationException>(() => InformationDeliveryTemplates.EnsureReadyCourse(Course("""
+        var invalid = Assert.Throws<DeliveryCourseRejection>(() => InformationDeliveryTemplates.EnsureReadyCourse(Course("""
             {"chapters":[{"title":"阈值","narration":"按例外处理","steps":["通知审核"],"basis":[]}],"openQuestions":[]}
             """)));
+        Assert.Equal("delivery_chapter_invalid", invalid.Reason);
         InformationDeliveryTemplates.EnsureReadyCourse(Course("""
             {"chapters":[{"title":"等于阈值","narration":"必须请审核人确认","steps":["通知审核"],"basis":["作者裁定 1"],"practice":{"question":"谁来确认？","answer":"审核人"}}],"openQuestions":[]}
             """));
@@ -416,17 +420,17 @@ public sealed class InformationDeliveryTemplateTests
              "openQuestions":["等于阈值怎么做？"]}
             """);
         Assert.True(InformationDeliveryTemplates.ValidateSessionCourse(waiting, []));
-        Assert.Throws<InvalidOperationException>(() => InformationDeliveryTemplates.ValidateSessionCourse(waiting, ["a"]));
+        Assert.Throws<DeliveryCourseRejection>(() => InformationDeliveryTemplates.ValidateSessionCourse(waiting, ["a"]));
         var duplicate = Course("""
             {"chapters":[{"title":"处理边界","narration":"按补答执行","steps":["逐包提交"],"basis":["作者裁定 1"],
               "practice":{"question":"谁来确认？","answer":"审核人"}}],"openQuestions":[],"appliedCorrections":["a","a"]}
             """);
-        Assert.Throws<InvalidOperationException>(() => InformationDeliveryTemplates.ValidateSessionCourse(duplicate, ["a"]));
+        Assert.Throws<DeliveryCourseRejection>(() => InformationDeliveryTemplates.ValidateSessionCourse(duplicate, ["a"]));
         var closed = Course("""
             {"chapters":[{"title":"处理边界","narration":"按补答执行","steps":["逐包提交"],"basis":["作者裁定 1"],
               "practice":{"question":"谁来确认？","answer":"审核人"}}],"openQuestions":[],"appliedCorrections":["a"]}
             """);
-        Assert.Throws<InvalidOperationException>(() => InformationDeliveryTemplates.ValidateSessionCourse(closed, []));
+        Assert.Throws<DeliveryCourseRejection>(() => InformationDeliveryTemplates.ValidateSessionCourse(closed, []));
         Assert.False(InformationDeliveryTemplates.ValidateSessionCourse(closed, ["a"]));
     }
 
@@ -459,7 +463,7 @@ public sealed class InformationDeliveryTemplateTests
         Instruction = "请用 199 条和 201 条举例",
         KnowledgeReferences = [new() { Title = "归档要求", Content = "少于 200 条可单包提交。超过 200 条需分包。" }],
         DeliveryCheckpoint = new("source", "frozen", "previous", "input", 1, null, DateTime.UtcNow),
-        DeliveryTurnRevision = 1,
+        DeliveryTurnRevision = 1, DeliveryCorrectionRevision = 1,
         DeliveryCorrections = [new("first", 1, "恰好 200 条也要分包。", DateTime.UtcNow)],
     };
 
@@ -505,6 +509,7 @@ public sealed class InformationDeliveryTemplateTests
         run.UploadedSources = [new() { FileName = "数量.md", Content = "199条可单包。" }];
         Assert.Contains("练习", InformationDeliveryTemplates.EditorialProblem(Course(PracticeCourse), run));
         run.DeliveryCorrections!.Add(new("second", 2, "201 条需要分包。", DateTime.UtcNow));
+        run.DeliveryCorrectionRevision = 2;
         Assert.Contains(file, DesignArtifactWorkspaceContract.BuildInputPackage(run, null, [file]).Files);
         Assert.Contains("练习", InformationDeliveryTemplates.EditorialProblem(Course(PracticeCourse), run));
         run.DeliveryTurnRevision = 2;
@@ -520,6 +525,7 @@ public sealed class InformationDeliveryTemplateTests
     {
         var run = PracticeRun();
         run.DeliveryCheckpoint = null;
+        run.DeliveryCorrectionRevision = run.DeliveryTurnRevision = 0;
         run.DeliveryCorrections = [];
         run.UploadedSources = [new() { FileName = "测试.md", Content = source }];
         foreach (var inAnswer in new[] { true, false })
@@ -534,6 +540,7 @@ public sealed class InformationDeliveryTemplateTests
     public void NoDecisionLeavesTheBoundaryOpenAndNonDeliveryEditsKeepTheirFiles()
     {
         var run = PracticeRun();
+        run.DeliveryCorrectionRevision = run.DeliveryTurnRevision = 0;
         run.DeliveryCorrections = [];
         var file = DesignArtifactWorkspaceContract.ToFile("current/assets/delivery.json", "application/json", Encoding.UTF8.GetBytes(PracticeCourse));
         var pack = DesignArtifactWorkspaceContract.BuildInputPackage(run, null, [file]);
@@ -558,11 +565,13 @@ public sealed class InformationDeliveryTemplateTests
         const string authorized = "可以使用 199 条和 201 条作为练习算例。";
         run.DeliveryCorrections!.Add(new("allow", 2, authorized, DateTime.UtcNow));
         run.DeliveryCorrections.Add(new("withdraw", 3, withdrawal, DateTime.UtcNow));
+        run.DeliveryCorrectionRevision = 3;
         run.DeliveryTurnRevision = 3;
         Assert.DoesNotContain(file, DesignArtifactWorkspaceContract.BuildInputPackage(run, null, [file]).Files);
         Assert.Contains("练习", InformationDeliveryTemplates.EditorialProblem(Course(PracticeCourse), run));
         Assert.Equal(withdrawal, run.DeliveryCorrections.Last().Text);
         run.DeliveryCorrections.Add(new("restore", 4, authorized, DateTime.UtcNow));
+        run.DeliveryCorrectionRevision = 4;
         run.DeliveryTurnRevision = 4;
         Assert.Contains(file, DesignArtifactWorkspaceContract.BuildInputPackage(run, null, [file]).Files);
         Assert.Null(InformationDeliveryTemplates.EditorialProblem(Course(PracticeCourse), run));
@@ -589,6 +598,7 @@ public sealed class InformationDeliveryTemplateTests
     {
         var run = PracticeRun();
         run.DeliveryCorrections!.Add(new("change", 2, correction, DateTime.UtcNow));
+        run.DeliveryCorrectionRevision = 2;
         run.DeliveryTurnRevision = 2;
         var file = DesignArtifactWorkspaceContract.ToFile("current/assets/delivery.json", "application/json", Encoding.UTF8.GetBytes(PracticeCourse));
         var package = DesignArtifactWorkspaceContract.BuildInputPackage(run, null, [file]);
@@ -765,6 +775,94 @@ public sealed class InformationDeliveryTemplateTests
             Assert.DoesNotContain(files, f => f.Path.StartsWith("knowledge/"));
             run.DeliveryCheckpoint = new("draft", "hash", "base", "input", 0, null, DateTime.UtcNow);
         }
+    }
+
+    [Fact]
+    public void SessionBriefTellsCodexHowToReturnTheActualOrderedDecisionIds()
+    {
+        var run = Planned();
+        var when = DateTime.UtcNow;
+        foreach (var resume in new[] { false, true })
+        {
+            if (resume)
+            {
+                run.DeliveryCheckpoint = new("saved", "hash", "base", "input", 1, null, when);
+                run.DeliveryCorrections = [new("next", 2, "周一通知，沿用书面回执。", when), new("first", 1, "周三书面通知。", when)];
+                run.DeliveryCorrectionRevision = 2;
+                run.DeliveryTurnRevision = 2;
+            }
+            var files = DesignArtifactWorkspaceContract.BuildInputPackage(run, null).Files;
+            string Read(string name) => Encoding.UTF8.GetString(Convert.FromBase64String(files.Single(f => f.Path == name).ContentBase64));
+            using var task = JsonDocument.Parse(Read("brief/task.json"));
+            var input = task.RootElement.GetProperty("input");
+            var meaning = input.GetProperty("userSupplied").GetProperty("instruction").GetString()!;
+            Assert.Contains("字符串数组", meaning);
+            Assert.Contains("不是对象", meaning);
+            var contract = input.GetProperty("deliveryCourse");
+            var ids = contract.GetProperty("expectedCorrectionIds").EnumerateArray().Select(x => x.GetString()).ToArray();
+            Assert.Equal(resume ? new[] { "first", "next" } : Array.Empty<string>(), ids);
+            Assert.Equal(DesignArtifactWorkspaceBroker.DeliverySessionCorrectionIds(run), ids);
+            Assert.Equal("assets/delivery.json", contract.GetProperty("path").GetString());
+            Assert.Equal("index.html", task.RootElement.GetProperty("responseContract").GetProperty("requiredFile").GetString());
+            var check = Read("brief/check-delivery.cjs");
+            Assert.Contains("expectedCorrectionIds", check);
+            Assert.DoesNotContain("周一通知", check);
+            var command = DesignArtifactPromptBuilder.BuildRemoteEnvelope(run);
+            Assert.Contains("check-delivery.cjs", command);
+            Assert.Contains("appliedCorrections", command);
+            Assert.Contains("knowledge/author-corrections.md", command);
+            Assert.DoesNotContain("周一通知", command);
+        }
+        var plain = new DesignArtifactRun { Id = "plain", Operation = DesignArtifactOperations.Generate, Instruction = "生成页面" };
+        Assert.DoesNotContain(DesignArtifactWorkspaceContract.BuildInputPackage(plain, null).Files, f => f.Path == "brief/check-delivery.cjs");
+        Assert.DoesNotContain("check-delivery.cjs", DesignArtifactPromptBuilder.BuildRemoteEnvelope(plain));
+    }
+
+    [Fact]
+    public void ANewerAnswerMustNotBeAcknowledgedWhileAnOlderSessionFinishes()
+    {
+        var run = Planned();
+        var when = DateTime.UtcNow;
+        run.DeliveryCorrectionRevision = 2;
+        run.DeliveryTurnRevision = 1;
+        run.DeliveryCorrections = [new("b", 2, "周一", when), new("a", 1, "周三", when)];
+        Assert.Equal(new[] { "a" }, DesignArtifactWorkspaceBroker.DeliverySessionCorrectionIds(run));
+        run.DeliveryTurnRevision = 2;
+        Assert.Equal(new[] { "a", "b" }, DesignArtifactWorkspaceBroker.DeliverySessionCorrectionIds(run));
+        foreach (var invalid in new List<InformationDeliveryCorrection>[]
+        {
+            [new("a", 1, "周三", when)],
+            [new("a", 1, "周三", when), new("a", 2, "周一", when)],
+            [new("a", 1, "周三", when), new("b", 1, "周一", when)],
+            [new("a", 1, "周三", when), new(" ", 2, "周一", when)],
+            [new("a", 0, "周三", when), new("b", 2, "周一", when)],
+        })
+        {
+            run.DeliveryCorrections = invalid;
+            Assert.ThrowsAny<InvalidOperationException>(() => DesignArtifactWorkspaceBroker.DeliverySessionCorrectionIds(run));
+            Assert.ThrowsAny<InvalidOperationException>(() => DesignArtifactWorkspaceContract.BuildInputPackage(run, null));
+        }
+    }
+
+    [Theory]
+    [InlineData("[]")]
+    [InlineData("[{\"id\":\"a\",\"decision\":\"周一\"},{\"id\":\"b\",\"decision\":\"周二\"}]")]
+    [InlineData("[\"a\",\"b\",\"c\"]")]
+    [InlineData("[\"a\",\"a\"]")]
+    [InlineData("[\"A\",\"b\"]")]
+    [InlineData("[\"b\",\"a\"]")]
+    public void ChangingThePageCannotConfirmAnOldOrMalformedCourse(string receipts)
+    {
+        const string lesson = """
+            {"chapters":[{"title":"通知","narration":"书面通知","steps":["发出通知"],"basis":["通知办法"],
+              "practice":{"question":"谁通知？","answer":"执行人"}}],"openQuestions":[],"appliedCorrections":RECEIPTS}
+            """;
+        var outdated = Course(lesson.Replace("RECEIPTS", receipts)) with { IndexHtml = "<p>收到裁定后周二通知。</p>" };
+        var failure = Assert.Throws<DeliveryCourseRejection>(() => InformationDeliveryTemplates.ValidateSessionCourse(outdated, ["a", "b"]));
+        Assert.Equal("delivery_receipt_mismatch", failure.Reason);
+        var actual = Course(lesson.Replace("RECEIPTS", """["a","b"]"""));
+        Assert.False(InformationDeliveryTemplates.ValidateSessionCourse(actual, ["a", "b"]));
+        Assert.True(InformationDeliveryTemplates.ValidateSessionCourse(actual, ["a", "b"], unresolvedBoundary: true));
     }
 
     private static ParsedDesignWorkspaceResult Course(string json)

@@ -68,6 +68,79 @@ public sealed class DesignArtifactRuntimeAuthBeforeBodyTests
         broker.VerifyNoOtherCalls();
     }
 
+    [Theory]
+    [InlineData("objects", "delivery_receipt_mismatch")]
+    [InlineData("old", "delivery_receipt_mismatch")]
+    [InlineData("bad-json", "delivery_course_json_invalid")]
+    [InlineData("no-chapters", "delivery_chapters_invalid")]
+    [InlineData("empty-steps", "delivery_chapter_invalid")]
+    [InlineData("no-practice", "delivery_practice_missing")]
+    [InlineData("missing", "delivery_course_missing")]
+    [InlineData("oversize", "delivery_course_too_large")]
+    [InlineData("missing-questions", "delivery_questions_invalid")]
+    public async Task WorkspaceResult_ReportsOnlySafeReasonsToTheRunningSessionAndTheAuthor(string scenario, string reason)
+    {
+        const string lesson = """
+            {"openQuestions":[],"chapters":[{"title":"审核","narration":"逐份审核","steps":["核对"],"basis":["原文"],
+              "practice":{"question":"谁来审核？","answer":"审核人"}}],
+              "appliedCorrections":[{"id":"internal-id","decision":"sensitive-content"}]}
+            """;
+        var previous = System.Text.Json.Nodes.JsonNode.Parse(lesson)!.AsObject();
+        previous.Remove("appliedCorrections");
+        var json = scenario switch
+        {
+            "bad-json" => "{sensitive-content",
+            "missing-questions" => lesson.Replace("openQuestions", "questions"),
+            "empty-steps" => lesson.Replace("""["核对"]""", "[]"),
+            "no-practice" => lesson.Replace("practice", "obsolete"),
+            "no-chapters" => lesson.Replace("chapters", "chapters2"),
+            "oversize" => lesson.PadRight(24001),
+            "old" => previous.ToJsonString(),
+            _ => lesson,
+        };
+        var file = DesignArtifactWorkspaceContract.ToFile("assets/delivery.json", "application/json", System.Text.Encoding.UTF8.GetBytes(json));
+        var course = new ParsedDesignWorkspaceResult("<p>核对</p>", scenario == "missing" ? [] : [file]);
+        var failure = Record.Exception(() => InformationDeliveryTemplates.ValidateSessionCourse(course, ["internal-id"]));
+        Assert.NotNull(failure);
+        var broker = new Mock<IDesignArtifactWorkspaceBroker>(MockBehavior.Strict);
+        broker.Setup(x => x.ValidatePreviewAsync("run-1", "valid", It.IsAny<CancellationToken>())).ReturnsAsync(100L);
+        broker.Setup(x => x.CommitResultAsync("run-1", "valid", It.IsAny<byte[]>(), It.IsAny<CancellationToken>())).ThrowsAsync(failure);
+        var (controller, _) = Build(broker.Object, "Bearer valid");
+        controller.Request.Body = new MemoryStream([42]);
+        var response = Assert.IsType<ObjectResult>(await controller.CommitWorkspaceResult("run-1", CancellationToken.None));
+        Assert.Equal(409, response.StatusCode);
+        var body = System.Text.Json.JsonSerializer.Serialize(response.Value);
+        Assert.DoesNotContain("internal-id", body);
+        Assert.DoesNotContain("sensitive-content", body);
+        using var parsed = System.Text.Json.JsonDocument.Parse(body);
+        Assert.Equal("DESIGN_RUNTIME_CONTRACT_REJECTED", parsed.RootElement.GetProperty("error").GetProperty("code").GetString());
+        var diagnostic = parsed.RootElement.GetProperty("message").GetString();
+        Assert.Equal(reason, diagnostic);
+        var remote = OpenDesignEventTranslator.RemoteFailure(System.Text.Json.JsonSerializer.Serialize(new
+        {
+            code = "workspace_commit_failed", message = diagnostic,
+        }));
+        var persisted = Assert.IsType<OpenDesignRemoteDiagnosticException>(remote.InnerException).ToRuntimeFailure();
+        Assert.Equal("design_output_invalid", persisted!.Code);
+        Assert.Equal(reason, Assert.Single(persisted.IssueCodes));
+        Assert.Contains("教程", remote.Message);
+        Assert.DoesNotContain(reason, remote.Message);
+        broker.VerifyAll();
+    }
+
+    [Theory]
+    [InlineData("workspace_commit_failed", "delivery_receipt_mismatch sensitive-content")]
+    [InlineData("workspace_commit_failed", "MAP result commit failed with status 409")]
+    [InlineData("open_design_run_failed", "delivery_receipt_mismatch")]
+    public void CannotInferTheRejectedFieldFromUnknownReasonsOrOtherEvents(string code, string message)
+    {
+        var ex = OpenDesignEventTranslator.RemoteFailure(System.Text.Json.JsonSerializer.Serialize(new { code, message }));
+        var reason = Assert.IsType<OpenDesignRemoteDiagnosticException>(ex.InnerException).ToRuntimeFailure()!;
+        Assert.Equal(code, reason.Code);
+        Assert.Empty(reason.IssueCodes);
+        Assert.DoesNotContain("sensitive-content", ex.Message);
+    }
+
     private static (DesignArtifactRuntimeController Controller, CountingStream Body) Build(
         IDesignArtifactWorkspaceBroker broker, string? authorization)
     {

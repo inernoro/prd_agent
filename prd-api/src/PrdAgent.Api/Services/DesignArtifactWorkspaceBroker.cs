@@ -1064,8 +1064,7 @@ public sealed class DesignArtifactWorkspaceBroker : IDesignArtifactWorkspaceBrok
             purpose == "workspace" || run.DeliverySessionContainers ? run.LeaseOwnerId : null)));
 
     internal static string[] DeliverySessionCorrectionIds(DesignArtifactRun run) =>
-        (run.DeliveryCorrections ?? []).Where(item => item.Revision <= run.DeliveryTurnRevision)
-            .OrderBy(item => item.Revision).Select(item => item.Id).ToArray();
+        DeliveryCourseContract.Corrections(run, run.DeliveryTurnRevision).Select(item => item.Id).ToArray();
 
     public async Task<TaskExecutionIdentity> RestoreExecutionAsync(string runId, string token, CancellationToken ct)
     {
@@ -1371,7 +1370,7 @@ public static class DesignArtifactWorkspaceContract
         var visibleTextOccurrenceConstraints = ExtractVisibleTextOccurrenceConstraints(run.Instruction);
         var uploadedSources = run.UploadedSources ?? new List<DesignUploadedSource>();
         var corrections = run.DeliverySessionContainers
-            ? (run.DeliveryCorrections ?? []).OrderBy(item => item.Revision).ToArray()
+            ? DeliveryCourseContract.Corrections(run)
             : [];
         // Derive the working copy before hashing. Never change the saved course
         // or its author receipts, nor use the previous turn's revision as a cutoff.
@@ -1511,12 +1510,15 @@ public static class DesignArtifactWorkspaceContract
                     + "每处在网页中紧邻展示两侧完整原句和待确认问题。完整原句必须是连续可见文字，勿拆成数字卡、比较符号或表头。"
                     + "紧接着问「刚好等于上述界线时该怎么做？」用指代避免脱离原句再写数字。课程 openQuestions 中对应的处置问题先问“恰好〔数值和单位〕时，如何处理？”，再注明来源标题、小节与原句。用实际边界替换〔数值和单位〕。"
                     + "按 sourceTitle 对照 knowledge/ 中对应原文。网页标题、题目、标签及摘要都要使用上述指代式问题，不再重复孤立的边界值。";
+            workspaceInstruction += "\n先逐条核对补答在网页和课程里实际生效，再填写回执。appliedCorrections 是字符串数组，每项只有编号，不是对象。"
+                + "与 input.deliveryCourse.expectedCorrectionIds 逐项相同，包含此前已应用的编号，无补答时写 []。不要填写说明、摘要或状态。"
+                + "交回前运行 " + DeliveryCourseContract.CheckCommand + "，按提示修正实际文件并重查，不得修改检查程序或资料。";
             if (run.DeliveryCheckpoint != null)
                 workspaceInstruction += "\n从 current/ 的已保存草稿继续，在可编辑副本中保留已经核实的内容与依据。";
             if (corrections.Length > 0)
                 workspaceInstruction += "\n读取 knowledge/author-corrections.md。按编号应用本轮新增裁定，保留原条文并标出裁定位置。"
                     + "同一事项的明确更正以最新裁定为准，未涉及的条件继续保留。标明被替代的要求和出处，编辑要求不改变业务规则。"
-                    + "若更正范围不清，只追问影响行动的剩余歧义。课程 JSON 的 appliedCorrections 数组按顺序记录所有已写入的裁定 ID，各只出现一次。";
+                    + "若更正范围不清，只追问影响行动的剩余歧义。";
         }
         if (run.DeliveryTemplateId != null)
         {
@@ -1557,6 +1559,12 @@ public static class DesignArtifactWorkspaceContract
                 ? (object?)null
                 : new { authority = "server-owned-current-artifact", contentHash = HashText(currentHtml) },
         };
+        if (run.DeliverySessionContainers)
+            input["deliveryCourse"] = new
+            {
+                path = InformationDeliveryTemplates.CoursePath,
+                expectedCorrectionIds = corrections.Select(item => item.Id).ToArray(),
+            };
         if (outline != null) input["chapterPlan"] = new { count = outline.Count, titles = outline.Titles };
         if (pendingBoundaries != null) input["pendingBoundaries"] = pendingBoundaries;
         var task = JsonSerializer.SerializeToUtf8Bytes(new
@@ -1733,6 +1741,8 @@ public static class DesignArtifactWorkspaceContract
             task = JsonSerializer.SerializeToUtf8Bytes(completeTask, JsonOptions);
         }
         files.Add(ToFile("brief/task.json", "application/json", task));
+        if (run.DeliverySessionContainers)
+            files.Add(ToFile(DeliveryCourseContract.CheckPath, "text/javascript", Encoding.UTF8.GetBytes(DeliveryCourseContract.CheckSource)));
         if (run.Operation == DesignArtifactOperations.Generate && run.ArtifactType == DesignArtifactTypes.WebPage
             && run.DesignDirection?.ReferenceVisualHtml is { Length: > 0 } visualReference)
             files.Add(ToFile("brief/visual-reference.html", "text/html", Encoding.UTF8.GetBytes(visualReference)));

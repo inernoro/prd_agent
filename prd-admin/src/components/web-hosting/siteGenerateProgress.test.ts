@@ -309,3 +309,20 @@ it('tells the teacher about rejected evidence without disclosing raw diagnostics
   expect(message).not.toContain('文件不完整');
   expect(message).not.toContain('internal-debug');
 });
+
+it.each([
+  ['delivery_receipt_mismatch', '补答'],
+  ['delivery_course_missing', '教程文件'],
+  ['delivery_chapter_invalid', '章节'],
+  ['delivery_practice_missing', '练习'],
+])('shows why the course was rejected without copying the upstream diagnostic %s', (issueCode, subject) => {
+  const explanation = runtimeFailureRecoveryMessage(run({
+    status: 'Error', error: 'sensitive-content',
+    runtimeFailure: { code: 'design_output_invalid', issueCodes: [issueCode] },
+  }), 'generate');
+  expect(explanation).toContain(subject);
+  expect(explanation).toContain('未归档');
+  expect(explanation).toContain('重试');
+  expect(explanation).not.toContain(issueCode);
+  expect(explanation).not.toContain('sensitive-content');
+});
