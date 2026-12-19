@@ -1071,6 +1071,17 @@ class VideoAttachmentTests(unittest.TestCase):
         card = dict(burnedIn=True, text="开场", startSec=0, endSec=10)
         self.assertNotIn("gutterPct", archive_report._normalize_video_subtitles([card], [], [])[0])
 
+    def test_phone_report_keeps_zoom_next_to_video_switch_within_short_frame(self):
+        report = archive_report.build_interactive_html(
+            "手机录屏", "pass", "## 步骤", [], video_src="data:video/mp4;base64,AAAA")
+        # 320×568 竖屏内嵌时压缩留白，放大按钮与切换项同排，避免把字幕挤到首屏外。
+        portrait = report.split("@media(max-width:640px) and (orientation:portrait){", 1)[1].split("@supports", 1)[0]
+        self.assertIn(".hero:has(+ .viewer [data-walkthrough])", portrait)
+        selector = '.viewer[data-stage-mode="video"] [data-walkthrough]:not(.is-expanded)'
+        self.assertIn(selector + " .vw-vhead{", portrait)
+        self.assertIn(selector + " [data-vw-expand]{grid-area:1/5", portrait)
+        self.assertIn(selector + " .vw-vtools{display:contents}", portrait)
+
     def test_phone_play_reveals_subtitles_without_following_each_seek(self):
         report = archive_report.build_interactive_html(
             "手机录屏", "pass", "## 步骤", [], video_src="data:video/mp4;base64,AAAA")

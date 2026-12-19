@@ -287,6 +287,28 @@ html.video-expanded,html.video-expanded body{overflow:hidden}
 .vw-video-shell.is-natural .vw-stage-deck{display:grid;grid-template-columns:100%;grid-template-rows:100%}
 .vw-vtools button[data-vw-expand],.vw-vtools button[data-vw-natural]{font-weight:600;color:var(--dw-ink)}
 @media(max-width:640px) and (orientation:portrait){
+  /* 手机报告嵌在有标题栏的阅读页里。保留结论与工具，将时间和视图切换并排。 */
+  .hero:has(+ .viewer [data-walkthrough]){padding:5px 0}
+  .hero:has(+ .viewer [data-walkthrough]) .hero-top{gap:3px 4px}
+  .hero:has(+ .viewer [data-walkthrough]) .badge{padding:2px 6px}
+  .hero:has(+ .viewer [data-walkthrough]) time{order:1}
+  .hero:has(+ .viewer [data-walkthrough]) .view-switch{order:1;margin-left:auto}
+  .hero:has(+ .viewer [data-walkthrough]) .view-switch button{padding:5px 3px}
+  .hero:has(+ .viewer [data-walkthrough]) .title{font-size:17px;line-height:1.3;margin-top:4px}
+  .hero:has(+ .viewer [data-walkthrough]) .lead{margin-top:2px;line-height:1.4}
+  .hero:has(+ .viewer [data-walkthrough]) .metric-grid{gap:3px;margin-top:4px}
+  .hero:has(+ .viewer [data-walkthrough]) .metric{gap:3px;padding:3px 5px}
+  /* 放大与画面切换同排。已有完整的逐段字幕，工具栏不重复挤出半句介绍。 */
+  .viewer[data-stage-mode="video"] [data-walkthrough]:not(.is-expanded) .vw-vhead{
+    display:grid;grid-template-columns:auto auto auto 1fr auto;column-gap:6px
+  }
+  .viewer[data-stage-mode="video"] [data-walkthrough]:not(.is-expanded) :is(.vw-mode-tabs,.vw-vbadge){
+    grid-column:1/5;justify-self:start
+  }
+  .viewer[data-stage-mode="video"] [data-walkthrough]:not(.is-expanded) .vw-vnote{display:none}
+  .viewer[data-stage-mode="video"] [data-walkthrough]:not(.is-expanded) .vw-vtools{display:contents}
+  .viewer[data-stage-mode="video"] [data-walkthrough]:not(.is-expanded) [data-vw-pin]{grid-column:4/6;justify-self:end}
+  .viewer[data-stage-mode="video"] [data-walkthrough]:not(.is-expanded) [data-vw-expand]{grid-area:1/5;background:var(--dw-sunken)}
   /* 窄屏先读到本段动作，不用为了看字幕滑过整段视频。放大模式保留底部字幕。 */
   .viewer[data-stage-mode="video"] .vw-video-shell[data-walkthrough]:not(.is-expanded):not(.is-pinned){
     display:flex;flex-direction:column
