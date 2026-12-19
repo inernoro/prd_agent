@@ -79,10 +79,7 @@ import type {
   GetShareScoresContract,
   DefectAiScoreItem,
   GetDefectAutomationConsoleContract,
-  EnsureDefectAutomationAuthorizationContract,
   DefectAutomationConsole,
-  DefectAutomationAuthorization,
-  DefectAutomationCopyTemplate,
 } from '../contracts/defectAgent';
 
 // ========== Templates ==========
@@ -620,24 +617,4 @@ export const getDefectAutomationConsoleReal: GetDefectAutomationConsoleContract 
     `${api.defectAgent.automation.console()}${q ? `?${q}` : ''}`,
     { method: 'GET' }
   );
-};
-
-export const ensureDefectAutomationAuthorizationReal: EnsureDefectAutomationAuthorizationContract = async (input) => {
-  return await apiRequest<{
-    created: boolean;
-    item: DefectAutomationAuthorization;
-    apiKey?: string | null;
-    copyTemplate?: DefectAutomationCopyTemplate;
-    dailyPlan?: string;
-    warning?: string;
-    connector?: unknown;
-  }>(api.defectAgent.automation.ensureAuthorization(), {
-    method: 'POST',
-    body: {
-      forceNew: input?.forceNew ?? false,
-      projectId: input?.projectId,
-      teamId: input?.teamId,
-      status: input?.status,
-    },
-  });
 };

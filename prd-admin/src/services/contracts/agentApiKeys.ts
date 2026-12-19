@@ -1,7 +1,7 @@
 /**
  * Agent 开放接口 API Key 管理合约。
  *
- * 用户通过"接入 AI"按钮打开 Dialog，在此处创建/续期/撤销 Key。
+ * 用户在智能体接入台创建、续期和撤销客户端凭证。
  * AI / Agent 获取明文 Key 后通过 `Authorization: Bearer sk-ak-xxxx` 调用开放接口。
  */
 
@@ -58,6 +58,7 @@ export type CreateAgentApiKeyContract = (input: {
   /** 自动模式下传什么都会被服务端忽略（它不存清单） */
   scopes: string[];
   ttlDays?: number;
+  includePairingCode?: boolean;
   /**
    * 缺省 = manual，跟老路径（密钥管理页）语义一致。
    * 接入台默认走 'auto'：用户没动过高级设置，能力就跟着他的权限走。
@@ -68,6 +69,7 @@ export type CreateAgentApiKeyContract = (input: {
     item: AgentApiKeyDto;
     /** 明文 Key —— 仅此一次返回，丢了只能重新生成 */
     apiKey: string;
+    pairingCode?: string | null;
     warning: string;
   }>
 >;

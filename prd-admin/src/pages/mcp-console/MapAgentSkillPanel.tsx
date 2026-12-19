@@ -66,7 +66,7 @@ export function MapAgentSkillPanel({
   async function copyAction(action: SkillAction) {
     if (!state.manifest) return;
     try {
-      if (await copyToClipboard(buildSkillPrompt(client, state.manifest, endpointUrl, action))) {
+      if (await copyToClipboard(buildSkillPrompt(client, endpointUrl, action))) {
         setCopied(`${client}:${action}`);
         toast.success('指令已复制', '粘贴到对应客户端执行后查看实际结果。');
       } else toast.error('复制失败，请展开操作指令后手动复制');
@@ -79,10 +79,10 @@ export function MapAgentSkillPanel({
     <section
       className="flex shrink-0 flex-col gap-2.5 rounded-lg px-3.5 py-3"
       style={{ background: 'var(--bg-card)', border: '1px solid var(--border-subtle)' }}
-      aria-label="MAP 配套技能"
+      aria-label="MAP 技能"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="text-[13px] font-semibold" style={{ color: 'var(--text-primary)' }}>MAP 配套技能</h3>
+        <h3 className="text-[13px] font-semibold" style={{ color: 'var(--text-primary)' }}>MAP 技能</h3>
         {!clientKind ? (
           <label className="flex items-center gap-1.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
             客户端
@@ -144,10 +144,10 @@ export function MapAgentSkillPanel({
             ))}
           </div>
           <details className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-            <summary className="cursor-pointer">查看更新步骤与校验摘要</summary>
+            <summary className="cursor-pointer">查看更新口令与校验摘要</summary>
             <p className="mt-2 break-all">SHA-256：{sha256}</p>
             <pre className="mt-2 whitespace-pre-wrap break-words text-[11px] leading-relaxed" style={{ fontFamily: 'ui-monospace, monospace' }}>
-              {buildSkillPrompt(client, state.manifest, endpointUrl, 'update')}
+              {buildSkillPrompt(client, endpointUrl, 'update')}
             </pre>
           </details>
         </>

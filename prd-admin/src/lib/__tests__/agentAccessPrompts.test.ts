@@ -1,58 +1,75 @@
-import { describe, it, expect } from 'vitest';
-import { buildDocStoreAgentPrompt, buildKeySecretsBlock } from '../agentAccessPrompts';
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { copyMapTask, defectShareTask, isDefectShareUrl, mapSkillUrl, mapTaskPrompt, loadMapTaskPrompt } from '../agentAccessPrompts';
 
-const KEY = 'sk-ak-test1234567890abcdef';
-const BASE = 'https://map.example.com';
+const getOverview = vi.hoisted(() => vi.fn());
+vi.mock('@/services', () => ({ getMcpConsoleOverview: getOverview }));
 
-describe('buildKeySecretsBlock', () => {
-  it('包含 Key 明文、chmod 600 与环境变量导入，且写明禁止入仓', () => {
-    const block = buildKeySecretsBlock(KEY, BASE);
-    expect(block).toContain(KEY);
-    expect(block).toContain('chmod 600');
-    expect(block).toContain('umask 077');
-    expect(block).toContain(`export PRD_AGENT_BASE="${BASE}"`);
-    expect(block).toContain('不要写进仓库');
-  });
-});
-
-describe('buildDocStoreAgentPrompt', () => {
-  it('可读可写（默认）：读端点走 /api/open/document-store，写端点走受控发布协议', () => {
-    const p = buildDocStoreAgentPrompt(KEY, { base: BASE });
-    expect(p).toContain('GET  $PRD_AGENT_BASE/api/open/document-store/stores');
-    expect(p).toContain('GET  $PRD_AGENT_BASE/api/open/document-store/stores/{storeId}/entries');
-    expect(p).toContain('GET  $PRD_AGENT_BASE/api/open/document-store/entries/{entryId}/content');
-    expect(p).toContain('PUT    $PRD_AGENT_BASE/api/open/document-store/publisher/stores/{storeId}/nodes/{sourceId}');
-    expect(p).toContain('sourceSha256');
-    // 并发令牌规则：新建不带 expectedUpdatedAt，更新必须从 snapshot 取（否则服务端 409）
-    expect(p).toContain('expectedUpdatedAt');
-    expect(p).toContain('不要带 expectedUpdatedAt');
-    expect(p).toContain('Authorization: Bearer $PRD_AGENT_API_KEY');
-    expect(p).toContain(KEY);
+describe('统一 MAP 技能入口', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    getOverview.mockReset();
   });
 
-  it('sk-ak 不可用的 JWT 业务路由绝不出现（PublicRoutes 无身份注入会 401）', () => {
-    const p = buildDocStoreAgentPrompt(KEY, { base: BASE });
-    expect(p).not.toContain('$PRD_AGENT_BASE/api/document-store/');
-    expect(p).not.toContain('新建知识库');
+  it('保留部署前缀，丢弃查询参数和片段', () => {
+    expect(mapSkillUrl('https://map.test/path/api/mcp?token=private#secret'))
+      .toBe('https://map.test/path/api/official-skills/map-agent/SKILL.md');
+    expect(() => mapSkillUrl('https://user:pwd@map.test/api/mcp')).toThrow();
+    expect(() => mapSkillUrl('https://map.test/api/wrong')).toThrow();
   });
 
-  it('只读 Key：不给写入端点，避免 AI 照做后 403', () => {
-    const p = buildDocStoreAgentPrompt(KEY, { writable: false, base: BASE });
-    expect(p).toContain('GET  $PRD_AGENT_BASE/api/open/document-store/stores');
-    expect(p).not.toContain('publisher');
-    expect(p).not.toContain('PUT    $PRD_AGENT_BASE');
+  it('复用连接，缺陷分享只携带站内路径，不携带页面登录信息', () => {
+    const url = window.location.origin + '/api/defect-agent/share/view/token_2-A?key=hidden';
+    const task = mapTaskPrompt(defectShareTask(url), window.location.origin + '/api/mcp');
+    expect(task).toBe('read ' + window.location.origin + '/api/official-skills/map-agent/SKILL.md\n仅处理此分享范围内的缺陷 /api/defect-agent/share/view/token_2-A');
+    expect(task).not.toMatch(/hidden|Bearer|配对码/);
   });
 
-  it('只读 Key：收尾指引不邀请写入请求，且提示需另签写权限 Key', () => {
-    const p = buildDocStoreAgentPrompt(KEY, { writable: false, base: BASE });
-    expect(p).not.toContain('存进我的知识库');
-    expect(p).toContain('只读');
-    expect(p).toContain('先签发带写入权限的 Key');
+  it('从接入台获取外部实例和前缀，缺陷分享与批量任务均使用该实例', async () => {
+    getOverview.mockResolvedValue({ success: true, data: { endpointUrl: 'https://public.test/team/map/api/mcp' } });
+    for (const task of [defectShareTask('/api/defect-agent/share/view/s1'), '批量处理缺陷']) {
+      expect(await loadMapTaskPrompt(task)).toBe('read https://public.test/team/map/api/official-skills/map-agent/SKILL.md\n' + task);
+    }
   });
 
-  it('文档空间指令不引用 marketplace 技能（findmapskills 只覆盖海鲜市场端点）', () => {
-    const p = buildDocStoreAgentPrompt(KEY, { base: BASE });
-    expect(p).not.toContain('findmapskills');
-    expect(p).not.toContain('marketplace');
+  it('HTTPS 页面与接入台同样校正反向代理返回的同站 HTTP 地址', async () => {
+    vi.stubGlobal('window', { location: { origin: 'https://map.test' } });
+    getOverview.mockResolvedValue({ success: true, data: { endpointUrl: 'http://map.test/prefix/api/mcp' } });
+    expect(await loadMapTaskPrompt('处理缺陷')).toBe('read https://map.test/prefix/api/official-skills/map-agent/SKILL.md\n处理缺陷');
+  });
+
+  it('接入地址或附件尚未返回时就在用户点击内调用剪贴板，内容准备好后完成写入', async () => {
+    let finish!: (value: string) => void;
+    const pending = new Promise<string>(resolve => { finish = resolve; });
+    class Item {
+      constructor(readonly data: Record<string, Promise<Blob>>) {}
+    }
+    const write = vi.fn(async ([item]: Item[]) => {
+      const blob = await item.data['text/plain'];
+      expect(blob.size).toBe(11);
+    });
+    vi.stubGlobal('ClipboardItem', Item);
+    vi.stubGlobal('navigator', { clipboard: { write } });
+    const result = copyMapTask(pending);
+    expect(write).toHaveBeenCalledTimes(1);
+    finish('read sample');
+    expect(await result).toBeNull();
+  });
+
+  it('浏览器拒绝自动复制时保留完整任务，不需要重新发起请求', async () => {
+    vi.stubGlobal('ClipboardItem', class {});
+    const denied = () => Promise.reject(new Error('NotAllowedError'));
+    vi.stubGlobal('navigator', { clipboard: { write: denied, writeText: denied } });
+    expect(await copyMapTask(Promise.resolve('read sample'))).toBe('read sample');
+    await expect(copyMapTask(Promise.reject(new Error('获取失败')))).rejects.toThrow('获取失败');
+  });
+
+  it('接入台没有返回公开地址时停止复制，避免发给错误的实例', async () => {
+    getOverview.mockResolvedValueOnce({ success: false });
+    await expect(loadMapTaskPrompt('缺陷处理')).rejects.toThrow('无法获取 MAP 接入地址');
+  });
+
+  it.each(['https://other.test/api/defect-agent/share/view/abc', '/admin', '/api/defect-agent/share/view/ab%0Acd', null])('拒绝不受信任的分享 %s', value => {
+    expect(isDefectShareUrl(value)).toBe(false);
   });
 });
