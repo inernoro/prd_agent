@@ -2387,8 +2387,8 @@ describe('设计的导航与状态', () => {
       [...draftHeaderStyles, 'web/src/pages/design-workspace/design-control.css', 'web/src/pages/design-workspace/record-timeline.css'],
       async page => {
         const plan = page.locator('.rt-future');
-        const heading = plan.getByRole('heading', { name: /实现智能体.*尚未指派，建议仅重查变化项/ });
-        expect(await plan.locator('p').first().innerText()).toContain('收到新证据后独立复验');
+        const heading = plan.getByRole('heading', { name: /设计智能体.*先在原反馈交给实现智能体/ });
+        expect(await plan.locator('p').first().innerText()).toContain('尚未指派。接收后仅重查变化项，再交设计方独立复验');
         for (const width of [375, 320, 1280]) {
           await page.setViewportSize({ width, height: 812 });
           const layout = await heading.evaluate(el => {

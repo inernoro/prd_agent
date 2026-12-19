@@ -43,6 +43,16 @@ export function reader(link, cwd = process.cwd(), remember = false) {
   throw new Error('未绑定该项目的读取入口。在原授权工作区用同一链接加 --remember-reader 登记一次，或通过 CDS 页面接入');
 }
 
+export function readFailure(receipt) {
+  const trace = /^[a-f0-9]{8}$/i.test(receipt?.trace) ? receipt.trace : '未返回';
+  const reason = new Map([
+    ['empty_response', '连续收到空白 HTTP 400，未收到 CDS 回执。稍后用原授权重试。'],
+    ['access_denied', 'CDS 拒绝读取，请核对当前项目和工作区权限。'],
+    ['missing', '未找到可读取的稿件，请核对原站、项目和稿件编号。'],
+  ]).get(receipt?.readFailure) ?? '未能核实交接状态，请保留原授权并核对读取入口。';
+  return reason + '请求 ' + trace;
+}
+
 function read(link, binding, ...args) {
   const cli = fileURLToPath(new URL('../../cli/cdscli.py', import.meta.url));
   const env = { ...process.env, CDS_HOST: link.host, CDSCLI_NO_DRIFT_CHECK: '1' };
@@ -57,8 +67,8 @@ function read(link, binding, ...args) {
     { cwd: binding.cwd, encoding: 'utf8', env, maxBuffer: 32 * 1024 * 1024, timeout: 65000 });
   let resultData;
   try { resultData = JSON.parse(result.stdout); } catch { throw new Error('未收到可核对的 CDS 回执'); }
-  if (result.status !== 0 || !resultData.ok || resultData.data?.projectId !== link.project)
-    throw new Error('读取失败，请核对主机和项目授权。请求 ' + (resultData.trace ?? '未返回'));
+  if (result.status !== 0 || !resultData.ok) throw new Error(readFailure(resultData));
+  if (resultData.data?.projectId !== link.project) throw new Error('回执项目与稿件链接不符，已停止读取');
   return resultData.data;
 }
 export function summary(link, get) {
