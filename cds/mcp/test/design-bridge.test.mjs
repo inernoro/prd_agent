@@ -142,11 +142,14 @@ async function intakeFixture(t) {
   const former = { designId: 'DSN-legacy', latestVersion: 2, sourceCommit: 'b'.repeat(40), sourcePaths: ['design/profile'] };
   let intakeProject = projectId;
   let protocolVersion = 1;
+  let defaultFramework;
   let frameworkPublish;
   const permissions = write => ({ write, ...(frameworkPublish ? { frameworkPublish: write } : {}) });
   const frameworkWrites = [];
   const intake = write => ({ protocolVersion, projectId: intakeProject, permissions: permissions(write),
     ...(write && { actor: { kind: 'impl-agent', role: '实现智能体' } }),
+    ...(defaultFramework !== undefined && { systems: [{ id: 'demo', name: 'Demo', framework: defaultFramework,
+      modules: [{ id: 'draft', name: 'Draft', framework: null }, { id: 'review', name: 'Review', framework: 'FW-1' }] }] }),
     designs: [{ ...stored, canRevise: write }, { ...former, canRevise: false }] });
   const server = createServer(async (request, response) => {
     const url = new URL(request.url, 'http://127.0.0.1');
@@ -204,8 +207,22 @@ async function intakeFixture(t) {
   const base = { zipPath: 'draft.zip', sourceCommit: 'c'.repeat(40), sourcePath: 'design/accounts', requestId: 'intake-fixture-release' };
   return { projectId, route, calls, writes, stored, bytes, writeKey, readKey, intake, reader, publisher, base, frameworkWrites,
     enableFrameworkPublish: () => { frameworkPublish = true; },
+    setFramework: value => { defaultFramework = value; },
     setIntakeProject: value => { intakeProject = value; }, setProtocolVersion: value => { protocolVersion = value; } };
 }
+
+test('optional framework values may be null in older project histories without hiding unrelated drafts', async t => {
+  const { reader, publisher, intake, setFramework, writes } = await intakeFixture(t);
+  const read = bridge => bridge.call('cds_design_read', { view: 'intake' });
+  for (const framework of [null, 'FW-shared']) {
+    setFramework(framework);
+    assert.deepEqual(await read(reader), intake(false));
+    assert.deepEqual(await read(publisher), intake(true));
+  }
+  setFramework('bad/id');
+  await assert.rejects(read(reader), /协议不符/);
+  assert.equal(writes.length, 0);
+});
 
 test('intake reads the authoritative project endpoint and scopes the result to the bound credential', async t => {
   const { projectId, route, calls, writes, readKey, writeKey, reader, publisher, intake, base, setIntakeProject, setProtocolVersion } = await intakeFixture(t);

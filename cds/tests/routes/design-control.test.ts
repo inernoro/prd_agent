@@ -100,6 +100,21 @@ describe('稿件控制权', () => {
   const accept = (controlId: string | undefined, name = 'i1', expectMinutes = 120) =>
     send('impl', { type: 'control.accept', controlId, doing: '改记录页', expectMinutes }, name);
 
+  it('旧修订中未绑定框架的空值按可选字段返回，已有框架和原始修订均保留', async () => {
+    const system = { id: 'demo', name: '演示', framework: null, modules: [
+      { id: 'draft', name: '初稿', framework: null }, { id: 'review', name: '复验', framework: 'FW-review' },
+    ] };
+    await revisions.append({ projectId, revision: revisions.commits.length + 1, system: JSON.parse(JSON.stringify(system)),
+      request: { key: 'legacy', fingerprint: 'fixture', result: { type: 'scope.register' } } });
+    for (const query of ['/intake', '']) {
+      const { body } = await get('collaboration', query);
+      expect(body.systems).toEqual([{ id: 'demo', name: '演示', modules: [
+        { id: 'draft', name: '初稿' }, system.modules[1],
+      ] }]);
+    }
+    expect(revisions.commits.at(-1)?.system).toStrictEqual(system);
+  });
+
   it('同样可发布的工作区按实际角色接手，接入清单与控制权一致', async () => {
     for (const [user, kind, role] of [
       ['collaboration', 'impl-agent', '实现智能体'], ['design', 'design-agent', '设计智能体'],

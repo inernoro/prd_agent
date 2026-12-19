@@ -233,6 +233,16 @@ function validateScope(state: WorkspaceState, scope: DesignScope) {
   return configured;
 }
 
+function visibleSystems(state: WorkspaceState) {
+  // 旧修订可能把未配置的框架存成 null。只在回执中省略该字段，保留原始修订和模块归属。
+  const systems = structuredClone([...state.systems.values()]);
+  for (const system of systems) {
+    if (system.framework === null) delete system.framework;
+    for (const item of system.modules) if (item.framework === null) delete item.framework;
+  }
+  return systems;
+}
+
 function visibleRequirements(state: WorkspaceState) {
   const scopes = new Map([...state.designs.values()].filter(row => row.designKey && row.scope).map(row => [row.designKey, row.scope!]));
   return structuredClone([...state.requirements.values()].map(row =>
@@ -1091,7 +1101,7 @@ export class DesignWorkspaceService {
       ...(ways.length ? { ways } : {}), ...(judgeTypes.length ? { judgeTypes } : {}),
       ...(coverPending ? { coverPending: true } : {}),
       requirements: visibleRequirements(state),
-      ...(state.systems.size ? { systems: structuredClone([...state.systems.values()]) } : {}),
+      ...(state.systems.size ? { systems: visibleSystems(state) } : {}),
       ...(state.frameworkGovernance ? { frameworkGovernance: structuredClone(state.frameworkGovernance) } : {}),
       ...(actor.kind === 'human' ? { viewer: structuredClone(state.viewers.get(actor.id) ?? { designs: {}, briefs: {} }) } : {}),
       permissions: { write: actor.permissions.includes('write'), feedback: canLeaveFeedback(actor), visual: !actor.gitPublishOnly && actor.permissions.includes('write'), review: actor.kind === 'human' && actor.permissions.includes('approve'),
@@ -1194,7 +1204,7 @@ export class DesignWorkspaceService {
       keyFormat: 'module/draft', intents: ['create', 'revise'], acceptancePolicy: designAcceptancePolicy,
       ...(this.deps.handoff ? { handoffPolicy: designHandoffPolicy, handoffCaseLimit: designHandoffCaseLimit } : {}),
       requirements: visibleRequirements(state),
-      ...(state.systems.size ? { systems: structuredClone([...state.systems.values()]) } : {}),
+      ...(state.systems.size ? { systems: visibleSystems(state) } : {}),
       designs: [...state.designs.values()].map(entry => {
         const latest = entry.versions.at(-1)!;
         return { designId: entry.id, designKey: entry.designKey, title: latest.title, latestVersion: latest.version,

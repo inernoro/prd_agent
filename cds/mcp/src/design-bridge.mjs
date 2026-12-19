@@ -38,8 +38,8 @@ const intakeResult = z.object({
   frameworks: z.array(z.object({ id, title: z.string(), latestVersion: positiveVersion, adoptedVersion: version })).optional(),
   designs: z.array(z.object({ designId: id, designKey: designKey.optional(), latestVersion: positiveVersion,
     sourceCommit, sourcePaths: z.array(z.string()), canRevise: z.boolean(), scope: scope.optional() })),
-  systems: z.array(z.object({ id: scopeId, name: z.string(), framework: id.optional(),
-    modules: z.array(z.object({ id: scopeId, name: z.string(), framework: id.optional(), note: z.string().optional() })) })).optional(),
+  systems: z.array(z.object({ id: scopeId, name: z.string(), framework: id.nullish(),
+    modules: z.array(z.object({ id: scopeId, name: z.string(), framework: id.nullish(), note: z.string().optional() })) })).optional(),
   requirements: z.array(z.object({ designKey, planId: id, planVersion: positiveVersion, proposalId: id,
     title: z.string().min(1), requirements: z.string().min(1), sharedAt: z.string(), scope: scope.optional() })).optional(),
 });
