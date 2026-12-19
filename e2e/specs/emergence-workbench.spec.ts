@@ -356,6 +356,40 @@ test('拖动后整理就近对齐，保留同级顺序和缩放，重开仍按�
   expect(second.x).toBeLessThan(first.x);
 });
 
+test('三条主方向之后放开了想，写到一半的新卡能看全', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await installEmergenceFixture(page);
+  const detail = '**/api/emergence/trees/t-map';
+  const response = page.waitForResponse(detail);
+  await page.goto('/emergence?tree=t-map&node=a');
+  const { data } = await (await response).json();
+  data.nodes = data.nodes.slice(0, 4);
+  data.works = [];
+  data.probes = [];
+  await page.route(detail, route => route.fulfill({ json: { success: true, data, error: null } }));
+  await page.reload();
+  await expect(page.locator('.react-flow__node-emergence')).toHaveCount(3, { timeout: 15000 });
+  const run = { id: 'new-dream', treeId: 't-map', kind: 'dream', status: 'Running', phase: 'spread',
+    revision: 1, picked: [], landed: 0, expected: 1, liveText: '', estimateSeconds: 30, createdAt: new Date().toISOString() };
+  await page.route('**/api/emergence/trees/t-map/runs', route => {
+    data.run = run;
+    return route.fulfill({ json: { success: true, data: { treeId: run.treeId, run }, error: null } });
+  });
+  let finish!: () => void;
+  const writing = new Promise<void>(resolve => { finish = resolve; });
+  await page.route('**/api/emergence/runs/new-dream/**', async route => {
+    await writing;
+    data.run = null;
+    await route.fulfill({ contentType: 'text/event-stream', body: 'event: done\ndata: {}\n\n' });
+  });
+  await page.getByTestId('mix-dream').click();
+  await page.getByTestId('dream-go').click();
+  try {
+    await expect(page.getByTestId('growing')).toBeInViewport({ ratio: 0.999 });
+  } finally { finish(); }
+});
+
 async function startDeepExplore(page: Page) {
   await page.setViewportSize({ width: 1600, height: 960 });
   await page.emulateMedia({ reducedMotion: 'reduce' });
