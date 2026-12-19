@@ -19,7 +19,7 @@
     "cds/cli/acceptance/design-browser.mjs": "1d2e474d5d4a6f93e34f78b52bae070b174a5cbb793871bf4be6e475dc997c97",
     "cds/cli/acceptance/driver.template.mjs": "8da890248268ecb8a578cb37bc3e8c645b916487690f7706d59f9965c38e8dd3",
     "cds/cli/acceptance/proxyroute.mjs": "9800de2267fa8c02aa34350c5c1fbc5652caaa77c65d4b789ec865c40022f8fb",
-    "cds/cli/cdscli.py": "2fcbe99aa963911a539192dc5a9a1b067082b1821365b4306c7063b90a776033",
+    "cds/cli/cdscli.py": "3054eb96cb0dcf0b65db6d7c083721b090abb3e81dd31fc744343fd4c561dc36",
     "cds/cli/design-acceptance-policy.json": "b69c9a397a679b7738d8a3addef4fbd1571ed6bbfd0957eee359be9040eb899c",
     "cds/cli/design-acceptance-standard.mjs": "8d9bd9ff954afeac44c0ddfd548cdd8935c8bb389cb163450c535e6121a69ba2",
     "cds/cli/design-preview-contract.json": "ad2001c40666678216f45c6c9b6fab496a87f34a77f946ac3596ae42aa853a2e",
@@ -81,7 +81,7 @@
     "cds/tests/test_cdscli_dts.py": "83bd88247122e23194a4bcfaf1780de6fca0937a5d898f9a2818fb6ecf8906db",
     "cds/tests/test_cdscli_env.py": "1556d0403f60d6f6695f33f96b52db324ce62fe18d4e8fd20ad8c4906c8bfa99",
     "cds/tests/test_cdscli_extra_services.py": "0e211964883584e7168db2662668e681287e688cfd1dc5519cb6f75d9e1679ce",
-    "cds/tests/test_cdscli_idea.py": "375887fd4880d481a18a2aaf6edb3d14bda9dde263a1699593cf9fa6e0417936",
+    "cds/tests/test_cdscli_idea.py": "d1d590b720f8af0df1c93780169050a41380789fe05c6444ad98fd803c518820",
     "cds/tests/test_cdscli_instances.py": "40f93c945eb58974b86ce789830e440d7708534dcc5dd29d08e810a1d2859f87",
     "cds/tests/test_cdscli_load_advice.py": "06a60909ab73da01bfc1f6046370f13056e5cff295fb5d14197d45a57fb8ad62",
     "cds/tests/test_cdscli_operator.py": "117fbcc8ac93e9c82325a015de4b5202d8f7b1992452f9588bb72aae32cc52ed",
@@ -120,5 +120,5 @@
     "cds-release/references/configuration-contract.md": "f25c5b7650f5410780120a56472131dfecd9f3e754d136df4a1706caaf6b572e",
     "preview-url/SKILL.md": "cba546b198bc1e0bad384d447078663d0e6906f1d080722dd29db7b14a33f65b"
   },
-  "generatedAt": "2026-12-18T23:52:47.776658+00:00"
+  "generatedAt": "2026-12-19T00:20:25.920734+00:00"
 }

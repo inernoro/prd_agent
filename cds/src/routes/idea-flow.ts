@@ -7,11 +7,11 @@ const route = '/projects/:projectId/ideas';
 /** 把请求路径归一成路由模板；项目凭据的权限判定和 Activity 标签都按它认。 */
 export function normalizedIdeaPath(value: unknown): string | undefined {
   const path = String(value ?? '').split('?')[0].replace(/^\/_cds\/api\//i, '/api/').replace(/\/+$/, '');
-  const match = path.match(/^\/api\/projects\/[^/]+\/ideas(?:\/(commands|[^/]+)(\/sync)?)?$/i);
+  const match = path.match(/^\/api\/projects\/[^/]+\/ideas(?:\/(commands|[^/]+)(\/sync|\/drafts)?)?$/i);
   if (!match) return undefined;
   if (!match[1]) return '/api/projects/:projectId/ideas';
   if (match[1].toLowerCase() === 'commands' && !match[2]) return '/api/projects/:projectId/ideas/commands';
-  return '/api/projects/:projectId/ideas/:ideaId' + (match[2] ? '/sync' : '');
+  return '/api/projects/:projectId/ideas/:ideaId' + (match[2] ? match[2].toLowerCase() : '');
 }
 
 export function createIdeaFlowRouter(deps: {
@@ -41,8 +41,14 @@ export function createIdeaFlowRouter(deps: {
     const receipt = await deps.service.command(projectId, actor, req.body);
     res.status(receipt.reused ? 200 : 201).json(receipt);
   }));
+  // 推草稿单独一个入口：一张草稿最多 512 KiB，命令入口的 256 KiB 装不下；内容仍走同一套命令和请求回执。
+  router.post(`${route}/:ideaId/drafts`, express.json({ limit: '2mb' }), handler(async (req, res, projectId, actor) => {
+    const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body as Record<string, unknown> : {};
+    const receipt = await deps.service.command(projectId, actor, { ...body, type: 'idea.draft', ideaId: ideaRef(req.params.ideaId, 'ideaId') });
+    res.status(receipt.reused ? 200 : 201).json(receipt);
+  }));
   router.get(`${route}/:ideaId`, handler(async (req, res, projectId) =>
-    res.json(await deps.service.detail(projectId, ideaRef(req.params.ideaId, 'ideaId')))));
+    res.json(await deps.service.detail(projectId, ideaRef(req.params.ideaId, 'ideaId'), { board: true }))));
   router.get(`${route}/:ideaId/sync`, handler(async (req, res, projectId) =>
     res.json((await deps.service.detail(projectId, ideaRef(req.params.ideaId, 'ideaId'))).sync)));
   return router;

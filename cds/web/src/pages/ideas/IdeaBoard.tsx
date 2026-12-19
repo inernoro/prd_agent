@@ -62,6 +62,7 @@ export function IdeaBoardView({ board, onSelect, onGuide }: {
             </span>
             <span className="block truncate text-xs text-muted-foreground">
               {summary.id} · {ideaPhaseLabels[summary.phase]}第 {summary.daysInPhase + 1} 天 · {summary.sponsor?.label ? `发起人 ${summary.sponsor.label}` : '发起人待确认'}
+              {summary.boardId ? ` · 草稿 ${summary.drafts ?? 0} 张` : ''}
             </span>
           </span>
           <span className="flex items-center gap-2 text-xs md:block">

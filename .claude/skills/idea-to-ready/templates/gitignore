@@ -1,4 +1,5 @@
 node_modules/
 dist/
+dist-board/
 .DS_Store
 .cds/credentials.json

@@ -49,8 +49,11 @@ class IdeaCliTest(unittest.TestCase):
                 if self.headers.get("X-AI-Access-Key") != KEY:
                     self.respond(401, {"error": "unauthorized"})
                     return
-                summary = {"id": "IDEA-001", "projectId": PROJECT, "name": "宠物日记", "phase": "start", "status": "normal"}
-                if url.path == BASE + "/commands" and self.command == "POST":
+                summary = {"id": "IDEA-001", "projectId": PROJECT, "name": "宠物日记", "phase": "start", "status": "normal",
+                           "boardId": "BRD-IDEA1"}
+                if url.path == BASE + "/IDEA-001/drafts" and self.command == "POST":
+                    self.respond(201, {"projectId": PROJECT, "result": summary, "reused": False})
+                elif url.path == BASE + "/commands" and self.command == "POST":
                     if body.get("type") == "gate.request" and fixture.gate_failure:
                         self.respond(409, {"error": "gate_check_failed", "message": "开始门还有 1 项没过",
                                            "commit": "a" * 40,
@@ -171,6 +174,60 @@ class IdeaCliTest(unittest.TestCase):
         self.assertEqual(payload["errorCode"], "gate_check_failed")
         self.assertEqual(payload["items"][0]["id"], "start.users")
         self.assertIn("开始门", payload["error"])
+
+    def drafts(self):
+        return [body for method, path, body in self.requests if method == "POST" and path == BASE + "/IDEA-001/drafts"]
+
+    def test_draft_pushes_html_files_with_code_title_and_commit(self):
+        self.call("idea", "register", "--name", "宠物日记")
+        drafts = self.root / "idea" / "drafts"
+        drafts.mkdir()
+        (drafts / "A.html").write_text("<html><head><title>方向 A：时间线</title></head><body>A</body></html>", encoding="utf-8")
+        (drafts / "B.html").write_text("<html><body>B</body></html>", encoding="utf-8")
+        head = self.git("rev-parse", "HEAD").strip()
+        completed, payload = self.call("idea", "draft", "idea/drafts/A.html", "idea/drafts/B.html", "--request-id", "d1")
+        self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
+        sent = self.drafts()
+        self.assertEqual([(row["code"], row["title"], row["requestId"]) for row in sent],
+                         [("A", "方向 A：时间线", "d1-A"), ("B", "B", "d1-B")])
+        self.assertEqual((sent[0]["commit"], sent[0]["width"], sent[0]["height"]), (head, 1280, 800))
+        self.assertIn("</body>", sent[0]["html"])
+        self.assertEqual(payload["data"]["draftsUrl"],
+                         f"http://127.0.0.1:{self.server.server_port}/design?project={PROJECT}&board=BRD-IDEA1")
+
+        completed, payload = self.call("idea", "draft", "idea/drafts/A.html", "idea/drafts/B.html", "--code", "X")
+        self.assertEqual(completed.returncode, 1)
+        self.assertIn("只能配一个文件", payload["error"])
+        (drafts / "big.html").write_bytes(b"<p>" + b"x" * (512 * 1024) + b"</p>")
+        completed, payload = self.call("idea", "draft", "idea/drafts/big.html")
+        self.assertEqual(completed.returncode, 1)
+        self.assertIn("512 KiB", payload["error"])
+        self.assertEqual(len(self.drafts()), 2)
+
+    def test_draft_pages_reads_the_prototype_export(self):
+        self.call("idea", "register", "--name", "宠物日记")
+        out = self.root / "prototype" / "dist-board"
+        completed, payload = self.call("idea", "draft", "--pages")
+        self.assertEqual(completed.returncode, 1)
+        self.assertIn("npm run board", payload["error"])
+        out.mkdir(parents=True)
+        (out / "restock.html").write_text("<html><body>补货</body></html>", encoding="utf-8")
+        (out / "frames.json").write_text(json.dumps([{"code": "restock", "title": "补货清单", "file": "restock.html", "route": "/restock"}],
+                                                    ensure_ascii=False), encoding="utf-8")
+        completed, payload = self.call("idea", "draft", "--pages")
+        self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
+        self.assertEqual([(row["code"], row["title"]) for row in self.drafts()], [("restock", "补货清单")])
+
+    def test_pick_and_link_board_send_commands(self):
+        self.call("idea", "register", "--name", "宠物日记")
+        completed, payload = self.call("idea", "pick", "A", "--note", "老板喜欢时间线")
+        self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
+        self.assertEqual({k: v for k, v in self.commands("idea.pick")[0].items() if k != "requestId"},
+                         {"type": "idea.pick", "ideaId": "IDEA-001", "code": "A", "note": "老板喜欢时间线"})
+        self.assertIn("BRD-IDEA1", payload["note"])
+        self.call("idea", "link-board", "brd-old1")
+        self.call("idea", "link-board")
+        self.assertEqual([row.get("boardId") for row in self.commands("idea.board")], ["BRD-OLD1", None])
 
     def test_commands_need_a_registered_idea_and_the_bound_project(self):
         completed, payload = self.call("idea", "status")

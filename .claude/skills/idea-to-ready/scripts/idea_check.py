@@ -61,6 +61,7 @@ ALLOWED_PATHS = [
     "idea/05-later.md",
     "idea/idea.json",
     "idea/materials/*",
+    "idea/drafts/*",
     "prototype/*",
     ".agents/*",
     ".claude/*",
@@ -120,6 +121,8 @@ class Report:
     phase: str
     gates: list[str]
     items: list[Item] = field(default_factory=list)
+    # 开工门要由 CDS 核对的业务页面（03-pages.md 的「页面」列），CDS 据此检查每页是否已推到想法画板。
+    pages: list[str] = field(default_factory=list)
 
     def add(self, gate: str, id_: str, title: str, ok: bool, detail: str = "") -> None:
         self.items.append(Item(id_, gate, title, "pass" if ok else "fail", "" if ok else detail))
@@ -153,6 +156,7 @@ class Report:
             "ok": self.failed == 0,
             "next": self.next_step(),
             "items": [asdict(i) for i in self.items],
+            "pages": self.pages,
         }
 
 
@@ -423,7 +427,7 @@ def check_build(root: Path, report: Report, build: bool) -> None:
 # ---------- 立项门 ----------
 
 
-def check_start(root: Path, report: Report) -> None:
+def check_start(root: Path, report: Report, state: dict | None = None) -> None:
     g = "start"
     secs = sections(read_text(root, IDEA_FILES["brief"]) or "")
     empty = [name for name, key in BRIEF_ITEMS if not content_lines(find_section(secs, key) or "")]
@@ -445,11 +449,16 @@ def check_start(root: Path, report: Report) -> None:
     report.add(g, "start.job", "本版那件事写清成功标志和出错表现", not gaps, "；".join(gaps))
 
     direction = find_section(secs, DIRECTION_KEY) or ""
-    report.add(g, "start.direction", "选定方向已记录", bool(BOARD_RE.search(direction)),
-               "在「选定方向」里写上选中的画板编号（BRD-…）、选了哪个方案、为什么")
+    board = str((state or {}).get("board") or "").strip()
+    if board:
+        report.add(g, "start.direction", "选定方向已记录", board.upper() in direction.upper(),
+                   f"在「选定方向」里写上想法画板编号 {board}、选了哪个方向（画框代号）、为什么")
+    else:
+        report.add(g, "start.direction", "选定方向已记录", bool(BOARD_RE.search(direction)),
+                   "在「选定方向」里写上想法画板编号（BRD-…）、选了哪个方向、为什么")
 
     check_no_drafts(root, report, g)
-    report.note(g, "start.board", "画板和画框存在", "pending", "由 CDS 核对")
+    report.note(g, "start.board", "画板上有方向稿并已选定", "pending", "由 CDS 核对：想法画板上至少两个方向，并已选定一个")
     report.note(g, "start.owner", "老板确认立项", "pending", "在 CDS 立项门页面确认")
     report.note(g, "start.review", "流程负责人审查", "pending", "上线验收规定第二十一条，在 CDS 记录")
 
@@ -487,6 +496,7 @@ def check_iterate(root: Path, report: Report) -> None:
     job_ids = {col(r, "编号") for r in filled_jobs(jobs(root))}
     page_rows = pages(root)
     by_title = {col(r, "页面"): r for r in page_rows}
+    report.pages = [t for t in by_title if t]
     cur = current_jobs(filled_jobs(jobs(root)))
     report.add(g, "iterate.job", "本版恰好一件事", len(cur) == 1, f"02-jobs.md 里本版的事有 {len(cur)} 件，要恰好 1 件")
     report.add(g, "iterate.pages", "页面清单不为空", bool(page_rows), "03-pages.md 还没有业务页面")
@@ -553,6 +563,8 @@ def check_iterate(root: Path, report: Report) -> None:
     report.add(g, "iterate.rules", "业务规则能判断对错", bool(rules) and not vague, rule_detail)
 
     check_no_drafts(root, report, g)
+    report.note(g, "iterate.drafts", "原型页面都已推到画板", "pending",
+                "由 CDS 核对：构建原型后运行 cdscli idea draft --pages，每个页面本期都要推到想法画板")
     for id_, title in (("iterate.smoke", "冒烟：每个页面能打开"), ("iterate.flow", "流程：走通本版那件事"),
                        ("iterate.visual", "视觉：无截断、无横向滚动、深色可读")):
         report.note(g, id_, title, "pending", "推送后由 CDS 在预览上验收")
@@ -587,7 +599,7 @@ def run(root: Path, gate: str | None = None, build: bool = False) -> Report:
     report = Report(root=str(root), phase=phase, gates=gates_for(phase, gate))
     check_base(root, report, state, err, build)
     if "start" in report.gates:
-        check_start(root, report)
+        check_start(root, report, state)
     if "iterate" in report.gates:
         check_iterate(root, report)
     if "launch" in report.gates:

@@ -184,6 +184,11 @@ class FreshSkeleton(Base):
         self.assertTrue((skill / "templates/idea/01-brief.md").is_file())
         self.assertFalse((skill / "tests").exists())
         self.assertTrue((self.repo.root / ".gitignore").is_file())
+        # 原型自带导出到 CDS 画板的脚本，导出目录不进仓库。
+        self.assertTrue((self.repo.root / "prototype/scripts/board-frames.mjs").is_file())
+        package = json.loads(self.repo.read("prototype/package.json"))
+        self.assertEqual(package["scripts"]["board"], "node scripts/board-frames.mjs")
+        self.assertIn("dist-board/", self.repo.read(".gitignore"))
 
 
 class StartGate(Base):
@@ -211,6 +216,17 @@ class StartGate(Base):
         self.repo.write(check.IDEA_FILES["brief"], BRIEF.replace("BRD-a1b2c3，", ""))
         _, items = self.repo.run()
         self.assertStatus(items, "start.direction", "fail")
+
+    def test_direction_must_name_the_idea_board_once_synced(self):
+        self.fill_start()
+        self.repo.state(board="BRD-ffff01")
+        _, items = self.repo.run()
+        self.assertStatus(items, "start.direction", "fail")
+        self.assertIn("BRD-ffff01", items["start.direction"].detail)
+        self.repo.write(check.IDEA_FILES["brief"], BRIEF.replace("BRD-a1b2c3", "BRD-ffff01"))
+        _, items = self.repo.run()
+        self.assertStatus(items, "start.direction", "pass")
+        self.assertStatus(items, "start.board", "pending")
 
     def test_not_doing_needs_a_bullet(self):
         self.fill_start()
@@ -347,6 +363,9 @@ class IterateGate(Base):
         self.assertEqual(report.gates, ["base", "iterate"])
         self.assertEqual(report.failed, 0, check.render(report))
         self.assertStatus(items, "iterate.flow", "pending")
+        self.assertStatus(items, "iterate.drafts", "pending")
+        self.assertEqual(report.pages, ["补货清单", "商品详情"])
+        self.assertEqual(report.to_dict()["pages"], report.pages)
 
     def test_orphan_route(self):
         self.fill_iterate()

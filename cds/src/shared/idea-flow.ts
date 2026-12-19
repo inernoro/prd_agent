@@ -67,6 +67,24 @@ export type IdeaGateRecord = {
 export type IdeaClosing = { choice: IdeaClosingChoice; note: string; at: string; by: IdeaActor; phase: IdeaPhase };
 export type IdeaEvent = { at: string; actor: IdeaActor; kind: string; text: string };
 
+/**
+ * 设计草稿进 CDS：每个想法在所属项目里有一张团队可见的自由画板（BRD-…）。
+ * 开始期的方向稿、迭代期的原型页面都经想法接口推到这张画板上，过门时由 CDS 核对画板本身，
+ * 不信本地文件里写的编号。画板内容归设计画板服务存，想法这里只记链接和每张草稿最近一次推送。
+ */
+export type IdeaBoardLink = { id: string; linkedAt: string; via: 'created' | 'adopted' };
+/** 每个画框代号只留最近一次推送；phase 记推送时所处的期，开工门只认本期推送的原型页面。 */
+export type IdeaDraftRecord = { code: string; title: string; frameId: string; at: string; by: IdeaActor; phase: IdeaPhase; commit?: string };
+export type IdeaDirection = { code: string; title: string; frameId: string; note: string; at: string; by: IdeaActor };
+/** 设计画板服务给出的画板摘要（不含画面 HTML）。 */
+export type IdeaDraftBoard = {
+  id: string; title: string; revision: number; updatedAt: string; winnerFrameId?: string;
+  frames: Array<{ id: string; code: string; title: string }>;
+};
+/** 画框代号：画板按它定位画框，同一代号再推一次就是覆盖。 */
+export const IDEA_DRAFT_CODE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/;
+export const IDEA_DRAFT_HTML_LIMIT = 512 * 1024;
+
 export type Idea = {
   id: string; projectId: string; name: string; branch?: string; sponsor?: IdeaPerson;
   createdAt: string; createdBy: IdeaActor; updatedAt: string; version: number;
@@ -85,6 +103,11 @@ export type Idea = {
   gates: IdeaGateRecord[];
   closings: IdeaClosing[];
   events: IdeaEvent[];
+  /** 设计草稿画板；早于这项功能登记的想法没有，补一张用 idea.board。 */
+  board?: IdeaBoardLink;
+  drafts?: IdeaDraftRecord[];
+  /** 开始期选定的方向（画板上的胜出画框）。 */
+  direction?: IdeaDirection;
 };
 
 export type IdeaBudgetUse = { used: number; limit: number; unit: 'session' | 'round'; days: number; dayLimit?: number; exhausted: boolean };
@@ -93,6 +116,7 @@ export type IdeaSummary = {
   phase: IdeaPhase; status: IdeaStatus; daysInPhase: number; budget?: IdeaBudgetUse;
   score?: { passed: number; total: number }; trend: number[]; missing: string[];
   pendingDirectives: IdeaDirective[]; openGate?: IdeaGateRecord; closingRequired: boolean;
+  boardId?: string; drafts: number; direction?: Pick<IdeaDirection, 'code' | 'title'>;
   updatedAt: string; version: number;
 };
 /** 写进本地 idea/idea.json 的形状，本地检查脚本按它判定指令和冻结。 */
@@ -103,6 +127,8 @@ export type IdeaSyncState = {
   closingRequired: boolean;
   directives: Array<Pick<IdeaDirective, 'id' | 'type' | 'text' | 'issuedAt' | 'baseline' | 'active' | 'ackedAt' | 'ackNote'>>;
   missing: string[];
+  /** 想法的设计草稿画板编号；本地检查用它核对「选定方向」写的是不是这张画板。 */
+  board: string | null;
   syncedAt: string;
 };
 
@@ -110,7 +136,8 @@ export type IdeaBoard = {
   projectId: string; ideas: IdeaSummary[];
   viewer: { kind: IdeaActor['kind']; id: string; label: string; canGovern: boolean };
 };
-export type IdeaDetail = { idea: Idea; summary: IdeaSummary; sync: IdeaSyncState };
+/** board：undefined 表示还没有画板，null 表示画板已被删除或读不到。 */
+export type IdeaDetail = { idea: Idea; summary: IdeaSummary; sync: IdeaSyncState; board?: IdeaDraftBoard | null };
 
 type WithIdea = { requestId: string; ideaId: string; expectedVersion?: number };
 export type IdeaCommand =
@@ -120,6 +147,9 @@ export type IdeaCommand =
   | (WithIdea & { type: 'directive.ack'; directiveId: string; note: string })
   | (WithIdea & { type: 'gate.request'; gate: IdeaGate })
   | (WithIdea & { type: 'idea.decide'; choice: IdeaClosingChoice; note: string })
+  | (WithIdea & { type: 'idea.board'; boardId?: string })
+  | (WithIdea & { type: 'idea.draft'; code: string; title: string; html: string; width?: number; height?: number; commit?: string })
+  | (WithIdea & { type: 'idea.pick'; code: string; note: string })
   | (WithIdea & { type: 'gate.confirm'; gate: IdeaGate; note?: string })
   | (WithIdea & { type: 'gate.review'; gate: IdeaGate; verdict: 'pass' | 'return'; note: string; estimate?: string })
   | (WithIdea & { type: 'gate.waive'; gate: IdeaGate; item: string; reason: string })
@@ -133,5 +163,8 @@ export type IdeaCommandType = IdeaCommand['type'];
 /** 本地会话（Agent 凭据）能发的命令；其余是流程治理，只能由已登录的成员在 CDS 上操作。 */
 export const ideaAgentCommands: readonly IdeaCommandType[] = [
   'idea.register', 'idea.session', 'idea.report', 'directive.ack', 'gate.request', 'idea.decide',
+  'idea.board', 'idea.draft', 'idea.pick',
 ];
+/** 会写设计画板的命令：服务层先写画板，再把结果记进想法。 */
+export const ideaBoardCommands: readonly IdeaCommandType[] = ['idea.register', 'idea.board', 'idea.draft', 'idea.pick'];
 export type IdeaReceipt = { projectId: string; result: IdeaSummary; reused: boolean };

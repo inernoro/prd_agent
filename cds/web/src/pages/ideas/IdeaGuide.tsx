@@ -11,15 +11,15 @@ import { defaultIdeaBudget } from '../../../../src/shared/idea-flow';
 const phases = [
   {
     icon: Compass, name: '开始期', gate: '立项门',
-    doing: '说清楚给谁用、要办成哪几件事、第一版做什么不做什么。Codex 只问选择题，替你起草，你逐条确认。',
+    doing: '说清楚给谁用、要办成哪几件事、第一版做什么不做什么。Codex 只问选择题，替你起草，你逐条确认。方向稿放进这个想法在 CDS 的设计画板，你在两三个方向里选一个。',
     budget: `${defaultIdeaBudget.startSessions} 次会话或 ${defaultIdeaBudget.startDays} 天内收口`,
-    pass: '机器检查全过，发起人确认，流程负责人审查',
+    pass: '机器检查全过（含画板上有方向稿并已选定），发起人确认，流程负责人审查',
   },
   {
     icon: Hammer, name: '迭代期', gate: '开工门',
-    doing: '做出能点的原型，配好页面清单、数据和规则。每次提交 CDS 都记一轮分，看得到在不在进步。',
+    doing: '做出能点的原型，配好页面清单、数据和规则。每个页面都推一张到想法画板，研发和流程负责人在 CDS 上就能看、能批注。每次提交 CDS 都记一轮分，看得到在不在进步。',
     budget: `最多 ${defaultIdeaBudget.iterateRounds} 轮；连续 ${defaultIdeaBudget.stallRounds} 轮不涨分算停滞`,
-    pass: '机器检查全过，发起人确认，研发审查并给出估算',
+    pass: '机器检查全过（含每个页面都已推到画板），发起人确认，研发审查并给出估算',
   },
   {
     icon: Rocket, name: '上线期', gate: '上线门',
@@ -31,6 +31,7 @@ const phases = [
 
 const rules = [
   '进度只记在 CDS 里。本地的 idea/idea.json 只是副本，改它不会让想法换期。',
+  '设计草稿也只认 CDS：每个想法登记时自动有一张团队可见的设计画板，方向稿和原型页面都推到那里，门禁核对的是画板本身。',
   '换期只能过门。过门要三样都齐：CDS 在服务器上对同一个提交复查通过、发起人本人确认、流程负责人审查放行。',
   '谁也不能审自己的想法。发起人确认，审查必须是另一个人。',
   '预算用完或打转时只能收口，三选一：按现在的版本申请过门、缩小范围再申请、暂停。没有「继续聊聊」。',
@@ -40,6 +41,9 @@ const rules = [
 const routine = [
   ['cdscli idea status', '记一次会话，拿回最新阶段、预算和待办指令'],
   ['cdscli idea check', '跑门禁检查，提交后的结果自动上报 CDS 记分'],
+  ['cdscli idea draft idea/drafts/A.html', '把一张方向稿推到想法画板；同一代号再推就是覆盖'],
+  ['cdscli idea pick A --note "…"', '记录发起人选定的方向'],
+  ['cdscli idea draft --pages', '迭代期：在 prototype/ 里 npm run board 之后，把每个页面推到画板'],
   ['cdscli idea request-gate start', '缺项清零后申请过门，CDS 会在服务器上再查一遍'],
   ['cdscli idea decide A --note "…"', '预算用完时记录收口选择'],
 ] as const;

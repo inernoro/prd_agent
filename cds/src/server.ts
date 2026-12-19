@@ -68,6 +68,7 @@ import { createCodeReviewsRouter } from './routes/code-reviews.js';
 import { createEngineeringPlanningRouter, normalizedPlanningPath } from './routes/engineering-planning.js';
 import { createIdeaFlowRouter, normalizedIdeaPath } from './routes/idea-flow.js';
 import { IdeaFlowService, MongoIdeaFlowStore, type IdeaFlowCommit, type IdeaFlowStore } from './services/idea-flow.js';
+import { createIdeaBoardPort } from './services/idea-flow-boards.js';
 import { resolveIdeaChecker, runIdeaCheckAt } from './services/idea-flow-check.js';
 import { designProjectKeyAuthor, designProjectKeyOwnerUserId, resolveEngineeringPlanningAccess } from './services/engineering-planning-access.js';
 import { createPullRequestMerges } from './services/pull-request-merges.js';
@@ -1529,6 +1530,7 @@ function buildApiLabelIndex() {
     [/^GET \/projects\/[^/]+\/ideas$/, '查看想法看板'],
     [/^POST \/projects\/[^/]+\/ideas\/commands$/, '提交想法变更'],
     [/^GET \/projects\/[^/]+\/ideas\/[^/]+\/sync$/, '同步想法状态'],
+    [/^POST \/projects\/[^/]+\/ideas\/[^/]+\/drafts$/, '推送想法设计草稿'],
     [/^GET \/projects\/[^/]+\/ideas\/[^/]+$/, '查看想法详情'],
     [/^GET \/bootstrap\/([a-z0-9-]+)$/, '获取初始化脚本'],
     [/^GET \/skills\/([a-z0-9-]+)\/download$/, '下载技能包'],
@@ -2191,7 +2193,8 @@ export function projectKeyAllowsRequest(
     const path = normalizedIdeaPath(url);
     if (!path) return false;
     if (read) return true;
-    return method === 'POST' && path === '/api/projects/:projectId/ideas/commands'
+    return method === 'POST'
+      && (path === '/api/projects/:projectId/ideas/commands' || path === '/api/projects/:projectId/ideas/:ideaId/drafts')
       && (hasProjectAccess || legacy || Boolean(key.designAccess) || key.planningAccess === 'propose');
   }
   if (/^\/planning(?:\/|$)/.test(suffix)) {
@@ -6429,7 +6432,13 @@ export function createServer(deps: ServerDeps): express.Express {
     : new FileProjectRevisionStore<IdeaFlowCommit>(path.join(
       path.dirname(deps.stateFile ?? path.join(deps.config.repoRoot, '.cds', 'state.json')), 'idea-flow'));
   const ideaChecker = resolveIdeaChecker(deps.config.repoRoot);
+  // 画板服务在下面才建好；想法命令只会在请求时用到它，这里按引用取。
+  let ideaBoards: DesignBoardService | undefined;
   const ideaFlow = new IdeaFlowService(ideaStore, {
+    boards: createIdeaBoardPort(() => {
+      if (!ideaBoards) throw new Error('设计画板服务尚未就绪');
+      return ideaBoards;
+    }),
     runCheck: async ({ projectId, idea, gate, sync }) => {
       if (!ideaChecker) throw new Error('本实例没有安装想法检查脚本');
       const project = deps.stateService.getProject(projectId);
@@ -6472,6 +6481,7 @@ export function createServer(deps: ServerDeps): express.Express {
     promoteBrief: (projectId, actor, input) => designWorkspace.promoteBoardFrameBrief(projectId, actor, input),
     ...(isolatedDesignBrowser ? { renderSnapshot: createDesignBoardSnapshotContainer(deps.shell, resolveDesignBrowserImage) } : {}),
   });
+  ideaBoards = designBoards;
   const siteContains = new Map<string, ReturnType<typeof createCommitContainment>>();
   const remoteSiteContains = createDesignGitHubAncestry(deps.stateService, githubAppClient, undefined, deps.serverEventLogStore);
   const pullRequestMerges = createPullRequestMerges({ recorded: (projectId, numbers) => planning.mergedPullRequests(projectId, numbers),

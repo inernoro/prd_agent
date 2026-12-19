@@ -7,10 +7,11 @@
  * - 预算按会话、轮次、天数计；用完或停滞后只允许收口：申请过门、缩小范围、暂停。
  */
 import {
-  defaultIdeaBudget, ideaAgentCommands, ideaClosingChoices, ideaDirectiveTypes, ideaGateLabels, ideaGateOfPhase, ideaGates,
-  ideaNextPhase, ideaPhaseLabels,
-  type Idea, type IdeaActor, type IdeaBudget, type IdeaCheckItem, type IdeaCheckReport, type IdeaCommand, type IdeaDirective,
-  type IdeaGate, type IdeaPerson, type IdeaPhase, type IdeaStatus, type IdeaSummary, type IdeaSyncState,
+  defaultIdeaBudget, IDEA_DRAFT_CODE, IDEA_DRAFT_HTML_LIMIT, ideaAgentCommands, ideaClosingChoices, ideaDirectiveTypes,
+  ideaGateLabels, ideaGateOfPhase, ideaGates, ideaNextPhase, ideaPhaseLabels,
+  type Idea, type IdeaActor, type IdeaBoardLink, type IdeaBudget, type IdeaCheckItem, type IdeaCheckReport, type IdeaCommand,
+  type IdeaDirective, type IdeaDraftBoard, type IdeaGate, type IdeaPerson, type IdeaPhase, type IdeaStatus, type IdeaSummary,
+  type IdeaSyncState,
 } from '../shared/idea-flow.js';
 
 export class IdeaError extends Error {
@@ -94,8 +95,11 @@ function checkItems(value: unknown): IdeaCheckItem[] {
   });
 }
 
+/** 检查脚本的输出：报告主体，外加开工门要核对的业务页面清单（03-pages.md 的「页面」列）。 */
+export type IdeaCheckOutput = Pick<IdeaCheckReport, 'commit' | 'phase' | 'gates' | 'passed' | 'total' | 'items'> & { pages?: string[] };
+
 /** 检查脚本 --json 的输出（score.passed / score.total）或命令里的报告，统一成报告主体。 */
-export function parseCheckOutput(raw: unknown): Pick<IdeaCheckReport, 'commit' | 'phase' | 'gates' | 'passed' | 'total' | 'items'> {
+export function parseCheckOutput(raw: unknown): IdeaCheckOutput {
   const value = record(raw, 'report');
   const score = value.score && typeof value.score === 'object' ? value.score as Record<string, unknown> : value;
   const gates = Array.isArray(value.gates) ? value.gates.map((gate, index) => required(gate, `report.gates[${index}]`, 20)) : [];
@@ -103,7 +107,32 @@ export function parseCheckOutput(raw: unknown): Pick<IdeaCheckReport, 'commit' |
   const passed = count(score.passed, 'report.passed', 200);
   const total = count(score.total, 'report.total', 200);
   if (passed > total) invalid('report.passed', '不能大于 total');
-  return { commit: commit(value.commit, 'report.commit'), phase: required(value.phase, 'report.phase', 20), gates, passed, total, items };
+  const pages = Array.isArray(value.pages) && value.pages.length <= 40
+    ? value.pages.filter((page): page is string => typeof page === 'string' && Boolean(page.trim()) && page.length <= 80).map(page => page.trim())
+    : undefined;
+  return { commit: commit(value.commit, 'report.commit'), phase: required(value.phase, 'report.phase', 20), gates, passed, total, items,
+    ...(pages ? { pages } : {}) };
+}
+
+function boardRef(value: unknown, field: string): string | undefined {
+  const id = text(value, field, 64, true);
+  if (id !== undefined && !/^BRD-[A-Za-z0-9-]+$/i.test(id)) invalid(field, '需要画板编号 BRD-…');
+  return id?.toUpperCase();
+}
+function draftCode(value: unknown, field: string): string {
+  const code = required(value, field, 32);
+  if (!IDEA_DRAFT_CODE.test(code)) invalid(field, '画框代号只用字母、数字、短横线和下划线，32 个字符以内');
+  return code;
+}
+function size(value: unknown, field: string, min: number, max: number): number | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < min || value > max) invalid(field, `需要 ${min} 到 ${max} 的整数`);
+  return value;
+}
+function draftHtml(value: unknown): string {
+  if (typeof value !== 'string' || !value.trim()) invalid('html', '需要草稿页面的 HTML');
+  if (new TextEncoder().encode(value).length > IDEA_DRAFT_HTML_LIMIT) invalid('html', '单张草稿不超过 512 KiB，请把图片压小或拆成几张');
+  return value;
 }
 
 function budgetPatch(value: unknown): Partial<IdeaBudget> {
@@ -138,6 +167,18 @@ export function parseIdeaCommand(input: unknown): IdeaCommand {
     case 'directive.ack': return { type, ...base, directiveId: ideaRef(body.directiveId, 'directiveId'), note: required(body.note, 'note', 300) };
     case 'gate.request': return { type, ...base, gate: oneOf(body.gate, ideaGates, 'gate') };
     case 'idea.decide': return { type, ...base, choice: oneOf(body.choice, ideaClosingChoices, 'choice'), note: required(body.note, 'note', 300) };
+    case 'idea.board': {
+      const boardId = boardRef(body.boardId, 'boardId');
+      return { type, ...base, ...(boardId ? { boardId } : {}) };
+    }
+    case 'idea.draft': {
+      const width = size(body.width, 'width', 200, 2560);
+      const height = size(body.height, 'height', 200, 2400);
+      const sha = commit(body.commit, 'commit');
+      return { type, ...base, code: draftCode(body.code, 'code'), title: required(body.title, 'title', 80), html: draftHtml(body.html),
+        ...(width ? { width } : {}), ...(height ? { height } : {}), ...(sha ? { commit: sha } : {}) };
+    }
+    case 'idea.pick': return { type, ...base, code: draftCode(body.code, 'code'), note: required(body.note, 'note', 300) };
     case 'gate.confirm': return { type, ...base, gate: oneOf(body.gate, ideaGates, 'gate'), note: text(body.note, 'note', 300, true) };
     case 'gate.review': {
       const verdict = oneOf(body.verdict, ['pass', 'return'] as const, 'verdict');
@@ -229,7 +270,10 @@ export function summarizeIdea(idea: Idea, now: Date): IdeaSummary {
     budget: budgetUse(idea, now), score,
     trend: idea.rounds.slice(-6).map(row => Math.round(ratio(row) * 100) / 100),
     missing: missing(idea), pendingDirectives: pendingDirectives(idea), openGate: openGate(idea),
-    closingRequired: closingRequired(idea, now), updatedAt: idea.updatedAt, version: idea.version,
+    closingRequired: closingRequired(idea, now),
+    ...(idea.board ? { boardId: idea.board.id } : {}), drafts: idea.drafts?.length ?? 0,
+    ...(idea.direction ? { direction: { code: idea.direction.code, title: idea.direction.title } } : {}),
+    updatedAt: idea.updatedAt, version: idea.version,
   };
 }
 
@@ -243,6 +287,7 @@ export function ideaSyncState(idea: Idea, now: Date): IdeaSyncState {
     directives: idea.directives.filter(row => row.active).map(({ id, type, text: body, issuedAt, baseline, active, ackedAt, ackNote }) =>
       ({ id, type, text: body, issuedAt, active, ...(baseline ? { baseline } : {}), ...(ackedAt ? { ackedAt } : {}), ...(ackNote ? { ackNote } : {}) })),
     missing: summary.missing,
+    board: idea.board?.id ?? null,
     syncedAt: now.toISOString(),
   };
 }
@@ -252,9 +297,17 @@ export function ideaSyncState(idea: Idea, now: Date): IdeaSyncState {
 export type IdeaCommandContext = {
   now: Date;
   /** 申请立项门 / 开工门时由服务层先跑好的服务端检查。 */
-  serverCheck?: Pick<IdeaCheckReport, 'commit' | 'phase' | 'gates' | 'passed' | 'total' | 'items'>;
+  serverCheck?: IdeaCheckOutput;
   /** 按用户编号查显示名；查不到就用编号本身。 */
   personLabel?: (id: string) => string | undefined;
+  /** 会写画板的命令由服务层先写好设计画板，这里只记结果。 */
+  board?: IdeaBoardEffect;
+};
+export type IdeaBoardEffect = { link?: IdeaBoardLink; frame?: { frameId: string; code: string; title: string } };
+
+/** 预检时代替真实画板结果：先确认命令本身能执行，再去写画板，避免写了画板却记不进想法。 */
+export const IDEA_BOARD_PRECHECK: IdeaBoardEffect = {
+  link: { id: 'BRD-PRECHECK', linkedAt: '', via: 'created' }, frame: { frameId: 'precheck', code: 'precheck', title: 'precheck' },
 };
 
 function identity(actor: IdeaRequestActor): IdeaActor {
@@ -332,6 +385,11 @@ export function applyIdeaCommand(ideas: ReadonlyMap<string, Idea>, projectId: st
       directives: [], waivers: [], gates: [], closings: [], events: [],
     };
     log(idea, who, at, 'registered', `登记想法「${idea.name}」，进入开始期`);
+    if (context.board?.link) {
+      idea.board = context.board.link;
+      idea.drafts = [];
+      log(idea, SYSTEM, at, 'board', `建好设计草稿画板 ${idea.board.id}，方向稿和原型页面都推到这里`);
+    }
     return idea;
   }
 
@@ -387,7 +445,8 @@ export function applyIdeaCommand(ideas: ReadonlyMap<string, Idea>, projectId: st
       let check: IdeaCheckReport | undefined;
       if (command.gate !== 'launch') {
         if (!context.serverCheck) return rejectIdea(503, 'check_unavailable', 'CDS 暂时无法检查这个想法的仓库，请稍后重试');
-        check = { ...context.serverCheck, source: 'server', at, by: SYSTEM };
+        const { pages: _pages, ...body } = context.serverCheck;
+        check = { ...body, source: 'server', at, by: SYSTEM };
         const waived = new Set(idea.waivers.filter(row => row.gate === command.gate).map(row => row.item));
         const failing = check.items.filter(item => item.status === 'fail' && !waived.has(item.id));
         if (failing.length) {
@@ -409,6 +468,45 @@ export function applyIdeaCommand(ideas: ReadonlyMap<string, Idea>, projectId: st
       }
       if (command.choice === 'C') { idea.pausedFrom = idea.phase; idea.phase = 'paused'; }
       log(idea, who, at, 'closing', `收口选 ${command.choice}：${command.note}`);
+      return idea;
+    }
+    case 'idea.board': {
+      if (idea.phase === 'live' || idea.phase === 'paused') rejectIdea(409, 'wrong_phase', `${ideaPhaseLabels[idea.phase]}的想法不能换画板`);
+      if (openGate(idea)) rejectIdea(409, 'gate_open', '过门审查中，画板不能更换');
+      if (command.boardId && idea.board?.id === command.boardId) rejectIdea(409, 'already_linked', `已经在用画板 ${command.boardId}`);
+      const link = context.board?.link;
+      if (!link) return rejectIdea(503, 'board_unavailable', 'CDS 暂时无法建立设计画板，请稍后用原请求编号重试');
+      const previous = idea.board?.id;
+      idea.board = link;
+      // 草稿记录和选定方向都指向旧画板的画框，换画板后作废，按新画板重新推。
+      idea.drafts = [];
+      delete idea.direction;
+      log(idea, who, at, 'board', link.via === 'adopted'
+        ? `改用已有画板 ${link.id}${previous ? `（原画板 ${previous}）` : ''}，已设为团队可见`
+        : `新建设计草稿画板 ${link.id}${previous ? `（原画板 ${previous}）` : ''}`);
+      return idea;
+    }
+    case 'idea.draft': {
+      if (idea.phase === 'live' || idea.phase === 'paused') rejectIdea(409, 'wrong_phase', `${ideaPhaseLabels[idea.phase]}的想法不再推草稿`);
+      if (openGate(idea)) rejectIdea(409, 'gate_open', '过门审查中，草稿已冻结；审查结束后再推');
+      if (!idea.board) rejectIdea(409, 'no_board', '这个想法还没有设计草稿画板，先运行 cdscli idea link-board 建一张');
+      const frame = context.board?.frame;
+      if (!frame) return rejectIdea(503, 'board_unavailable', 'CDS 暂时无法写入设计画板，请稍后用原请求编号重试');
+      const drafts = (idea.drafts ?? []).filter(row => row.code.toLowerCase() !== frame.code.toLowerCase());
+      drafts.push({ code: frame.code, title: frame.title, frameId: frame.frameId, at, by: who, phase: idea.phase,
+        ...(command.commit ? { commit: command.commit } : {}) });
+      idea.drafts = drafts;
+      log(idea, who, at, 'draft', `推送草稿 ${frame.code}「${frame.title}」到画板 ${idea.board!.id}`);
+      return idea;
+    }
+    case 'idea.pick': {
+      if (idea.phase !== 'start') rejectIdea(409, 'wrong_phase', '选方向是开始期的事；迭代期改方向请找流程负责人退回开始期');
+      if (openGate(idea)) rejectIdea(409, 'gate_open', '立项门审查中，方向已冻结');
+      if (!idea.board) rejectIdea(409, 'no_board', '这个想法还没有设计草稿画板，先运行 cdscli idea link-board 建一张');
+      const frame = context.board?.frame;
+      if (!frame) return rejectIdea(503, 'board_unavailable', 'CDS 暂时无法写入设计画板，请稍后用原请求编号重试');
+      idea.direction = { code: frame.code, title: frame.title, frameId: frame.frameId, note: command.note, at, by: who };
+      log(idea, who, at, 'direction', `选定方向 ${frame.code}「${frame.title}」：${command.note}`);
       return idea;
     }
     case 'gate.confirm': {
@@ -505,4 +603,52 @@ export function applyIdeaCommand(ideas: ReadonlyMap<string, Idea>, projectId: st
     }
   }
   return rejectIdea(400, 'invalid', '不支持的命令');
+}
+
+// ---------- 设计草稿核对 ----------
+
+const sameTitle = (a: string, b: string) => a.replace(/\s+/g, '') === b.replace(/\s+/g, '');
+
+/**
+ * 把画板事实并进服务端检查：立项门核对 start.board，开工门核对 iterate.drafts。
+ * 本地脚本对这两项只报「待 CDS」，这里换成通过或未过；旧脚本没报这一项就补上。两项都能由流程负责人豁免。
+ * board 是想法画板的当前摘要，null 表示读不到（已删除）；没有画板服务的实例不调用这里，两项保持「待 CDS」。
+ */
+export function mergeDraftChecks(check: IdeaCheckOutput, gate: IdeaGate, idea: Idea, board: IdeaDraftBoard | null): IdeaCheckOutput {
+  const { pages, ...rest } = check;
+  let row: IdeaCheckItem | undefined;
+  if (gate === 'start') {
+    const problems: string[] = [];
+    if (!idea.board) problems.push('想法还没有设计草稿画板，运行 cdscli idea link-board 建一张');
+    else if (!board) problems.push(`画板 ${idea.board.id} 已不存在或读不到，运行 cdscli idea link-board 重新建一张`);
+    else {
+      if (board.frames.length < 2) problems.push(`画板 ${board.id} 上只有 ${board.frames.length} 张方向稿，至少要 2 个不同方向（cdscli idea draft）`);
+      if (!board.winnerFrameId || !board.frames.some(frame => frame.id === board.winnerFrameId)) {
+        problems.push('还没有选定方向：老板选好后运行 cdscli idea pick <画框代号> --note 为什么');
+      }
+    }
+    row = { id: 'start.board', gate: 'start', title: '画板上有方向稿并已选定', status: problems.length ? 'fail' : 'pass', detail: problems.join('；') };
+  } else if (gate === 'iterate') {
+    const problems: string[] = [];
+    if (!idea.board) problems.push('想法还没有设计草稿画板，运行 cdscli idea link-board 建一张');
+    else if (!board) problems.push(`画板 ${idea.board.id} 已不存在或读不到`);
+    else {
+      const onBoard = new Set(board.frames.map(frame => frame.id));
+      const fresh = (idea.drafts ?? []).filter(row => row.phase === 'iterate' && row.at >= idea.phaseSince && onBoard.has(row.frameId));
+      if (pages?.length) {
+        const absent = pages.filter(page => !fresh.some(row => sameTitle(row.title, page)));
+        if (absent.length) problems.push(`这些页面本期还没推到画板 ${board.id}：${absent.join('、')}（构建原型后运行 cdscli idea draft --pages）`);
+      } else if (!fresh.length) {
+        problems.push(`本期还没有原型页面推到画板 ${board.id}（构建原型后运行 cdscli idea draft --pages）`);
+      }
+    }
+    row = { id: 'iterate.drafts', gate: 'iterate', title: '原型页面都已推到画板', status: problems.length ? 'fail' : 'pass', detail: problems.join('；') };
+  }
+  if (!row) return rest;
+  const items = rest.items.some(item => item.id === row!.id)
+    ? rest.items.map(item => item.id === row!.id ? row! : item)
+    : [...rest.items, row];
+  const passed = items.filter(item => item.status === 'pass').length;
+  const total = items.filter(item => item.status === 'pass' || item.status === 'fail').length;
+  return { ...rest, items, passed, total };
 }

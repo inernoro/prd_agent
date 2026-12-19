@@ -1,5 +1,8 @@
 import { Fragment } from 'react';
-import { Check, ChevronLeft, CircleAlert, CircleDashed, DoorOpen, GitBranch, Pause, Play, Send, SlidersHorizontal, X } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import {
+  Check, ChevronLeft, CircleAlert, CircleDashed, DoorOpen, ExternalLink, GitBranch, Pause, Play, Send, SlidersHorizontal, Star, X,
+} from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import {
@@ -42,6 +45,57 @@ function Panel({ title, children, actions }: { title: string; children: React.Re
     <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-sm font-semibold text-foreground">{title}</h2>{actions}</div>
     {children}
   </section>;
+}
+
+function boardHref(projectId: string, boardId: string, frame?: string): string {
+  const query = new URLSearchParams({ project: projectId, board: boardId, ...(frame ? { frame } : {}) });
+  return `/design?${query.toString()}`;
+}
+
+/** 设计草稿：想法画板上的方向稿和原型页面。门禁核对的就是这张画板，所以这里只读它，不读本地文件。 */
+function DraftsPanel({ detail }: { detail: IdeaDetailData }): JSX.Element {
+  const { idea, board } = detail;
+  const link = idea.board;
+  const pushed = new Map((idea.drafts ?? []).map(row => [row.frameId, row]));
+  const hint = idea.phase === 'start'
+    ? '开始期至少放两个不同方向，老板选定一个，立项门会核对。'
+    : idea.phase === 'iterate' ? '迭代期每个页面推一张原型（npm run board 后 cdscli idea draft --pages），开工门会核对。' : '';
+  const open = link && board ? <Button size="sm" variant="outline" asChild>
+    <Link to={boardHref(idea.projectId, link.id)}><ExternalLink />在设计画板里打开</Link>
+  </Button> : null;
+  return <Panel title="设计草稿" actions={open}>
+    {!link ? <p className="text-sm text-muted-foreground">这个想法还没有设计草稿画板。让 Codex 运行 cdscli idea link-board 建一张，之后方向稿和原型页面都推到这里。</p>
+      : board === null ? <p className="text-sm text-bad">画板 {link.id} 读不到，可能已被删除。让 Codex 运行 cdscli idea link-board 重新建一张。</p>
+      : !board ? <p className="text-sm text-muted-foreground">画板 {link.id}</p>
+      : <div className="space-y-3">
+        <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+          <span className="font-mono">{board.id}</span>
+          <span>{board.frames.length} 张草稿</span>
+          {idea.direction ? <span>已选定方向 {idea.direction.code}「{idea.direction.title}」</span> : idea.phase === 'start' ? <span>还没选定方向</span> : null}
+          {hint ? <span>{hint}</span> : null}
+        </p>
+        {board.frames.length ? <ul className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+          {board.frames.map(frame => {
+            const record = pushed.get(frame.id);
+            const winner = board.winnerFrameId === frame.id;
+            return <li key={frame.id}>
+              <Link to={boardHref(idea.projectId, board.id, frame.code)}
+                className={cn('flex h-full items-start gap-2 rounded-md border p-3 text-sm transition-colors hover:bg-muted',
+                  winner ? 'border-primary/50 bg-primary/5' : 'border-border')}>
+                {winner ? <Star className="mt-0.5 size-4 shrink-0 text-primary" aria-label="选定的方向" /> : null}
+                <span className="min-w-0 flex-1">
+                  <span className="block break-words text-foreground">{frame.title}</span>
+                  <span className="mt-0.5 block text-xs text-muted-foreground">
+                    <span className="font-mono">{frame.code}</span>
+                    {record ? ` · ${ideaPhaseLabels[record.phase]}推送 · ${dateLabel(record.at)}` : ' · 在画板上添加'}
+                  </span>
+                </span>
+              </Link>
+            </li>;
+          })}
+        </ul> : <p className="text-sm text-muted-foreground">画板还是空的。开始期让 Codex 把两三个方向做成单页 HTML，用 cdscli idea draft 推上来。</p>}
+      </div>}
+  </Panel>;
 }
 
 function CheckRow({ item, waived, onWaive }: { item: IdeaCheckItem; waived: boolean; onWaive?: () => void }): JSX.Element {
@@ -171,6 +225,8 @@ export function IdeaDetailView({ detail, viewer, onBack, onAction }: {
       <CircleAlert className="mt-0.5 size-4 shrink-0" />
       <span>预算用完或在打转。下次会话 Codex 只做收口，请发起人三选一：A {ideaClosingLabels.A}；B {ideaClosingLabels.B}；C {ideaClosingLabels.C}。</span>
     </div> : null}
+
+    <DraftsPanel detail={detail} />
 
     <div className="grid gap-4 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
       <Panel title={gate ? `${ideaGateLabels[gate]}检查` : '最近一次检查'} actions={report ? <span className="flex items-center gap-2 text-xs text-muted-foreground">

@@ -4630,6 +4630,9 @@ def cmd_planning(args: argparse.Namespace) -> None:
 
 _IDEA_CHECKERS = (".agents/skills/idea-to-ready/scripts/idea_check.py", ".claude/skills/idea-to-ready/scripts/idea_check.py")
 _IDEA_STATE = os.path.join("idea", "idea.json")
+_IDEA_BOARD_PAGES = os.path.join("prototype", "dist-board")
+_IDEA_DRAFT_LIMIT = 512 * 1024
+_IDEA_DRAFT_CODE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$")
 
 
 def _idea_git(root: str, *argv: str) -> str | None:
@@ -4641,7 +4644,7 @@ def _idea_git(root: str, *argv: str) -> str | None:
 
 
 def cmd_idea(args: argparse.Namespace) -> None:
-    """想法流程：登记、同步状态、自检上报、申请过门、收口选择。"""
+    """想法流程：登记、同步状态、自检上报、申请过门、收口选择，以及把设计草稿推到想法画板。"""
     bound = os.environ.get("CDS_PROJECT_ID", "").strip()
     project = (args.project or bound).strip()
     if not project:
@@ -4708,6 +4711,11 @@ def cmd_idea(args: argparse.Namespace) -> None:
         query = urllib.parse.urlencode({"view": "board", "project": project, "idea": ident})
         return _cds_base().rstrip("/") + "/ideas?" + query
 
+    def drafts_url(board_id: str | None) -> str | None:
+        if not board_id:
+            return None
+        return _cds_base().rstrip("/") + "/design?" + urllib.parse.urlencode({"project": project, "board": board_id})
+
     def submit(body: dict[str, Any]) -> dict[str, Any]:
         body["requestId"] = getattr(args, "request_id", None) or "cli-" + secrets.token_hex(8)
         receipt = request("POST", "/commands", body)
@@ -4733,6 +4741,73 @@ def cmd_idea(args: argparse.Namespace) -> None:
         ok({"idea": summary, "sync": sync(summary["id"]), "boardUrl": board_url(summary["id"])},
            note=f"已登记想法 {summary['id']}，状态写入 {_IDEA_STATE}")
     ident = idea_id(required=action != "check")
+    if action == "link-board":
+        body = {"type": "idea.board", "ideaId": ident}
+        if args.board:
+            body["boardId"] = args.board.strip().upper()
+        summary = submit(body)
+        ok({"idea": summary, "sync": sync(ident), "draftsUrl": drafts_url(summary.get("boardId"))},
+           note=f"想法画板：{summary.get('boardId')}")
+    if action == "draft":
+        files: list[tuple[str, str, str | None]] = []  # (路径, 代号, 标题)
+        if args.pages:
+            folder = os.path.join(root, args.dir or _IDEA_BOARD_PAGES)
+            try:
+                with open(os.path.join(folder, "frames.json"), encoding="utf-8") as handle:
+                    listed = json.load(handle)
+            except (OSError, ValueError):
+                die(f"没找到 {os.path.join(folder, 'frames.json')}：先在 prototype/ 里运行 npm run board 导出页面")
+            if not isinstance(listed, list) or not listed:
+                die("frames.json 里没有页面")
+            for row in listed:
+                if not isinstance(row, dict) or not all(isinstance(row.get(k), str) for k in ("code", "title", "file")):
+                    die("frames.json 格式不对，请重新运行 npm run board")
+                files.append((os.path.join(folder, os.path.basename(row["file"])), row["code"], row["title"]))
+        else:
+            if not args.files:
+                die("指定要推的 HTML 文件，或用 --pages 推原型导出的全部页面")
+            if len(args.files) > 1 and (args.code or args.title):
+                die("--code / --title 只能配一个文件；多个文件按文件名当代号")
+            for path in args.files:
+                stem = re.sub(r"\.html?$", "", os.path.basename(path), flags=re.I)
+                files.append((path, args.code or stem, args.title))
+        head = (_idea_git(root, "rev-parse", "HEAD") or "").strip()
+        base_id = getattr(args, "request_id", None) or "cli-" + secrets.token_hex(8)
+        pushed: list[dict[str, Any]] = []
+        summary: Any = None
+        for path, code, title in files:
+            if not _IDEA_DRAFT_CODE.match(code):
+                die(f"画框代号 {code} 不合规：只用字母、数字、短横线和下划线，32 个字符以内（用 --code 指定）")
+            try:
+                with open(path, "rb") as handle:
+                    raw = handle.read()
+            except OSError:
+                die(f"无法读取 {path}")
+            if len(raw) > _IDEA_DRAFT_LIMIT:
+                die(f"{os.path.basename(path)} 有 {len(raw) // 1024} KiB，画板单张不超过 512 KiB：把图片压小或拆成几张")
+            try:
+                html = raw.decode("utf-8")
+            except UnicodeDecodeError:
+                die(f"{os.path.basename(path)} 须为 UTF-8 编码的 HTML")
+            if not title:
+                found = re.search(r"<title[^>]*>([^<]{1,80})</title>", html, flags=re.I)
+                title = found.group(1).strip() if found and found.group(1).strip() else code
+            body = {"requestId": f"{base_id}-{code}", "code": code, "title": title[:80], "html": html,
+                    "width": args.width or 1280, "height": args.height or 800}
+            if re.fullmatch(r"[0-9a-f]{40}", head):
+                body["commit"] = head
+            receipt = request("POST", "/" + urllib.parse.quote(ident, safe="") + "/drafts", body)
+            summary = receipt.get("result")
+            pushed.append({"code": code, "title": title, "file": os.path.basename(path)})
+            if _HUMAN:
+                print(f"已推送 {code}「{title}」", file=sys.stderr)
+        board_id = summary.get("boardId") if isinstance(summary, dict) else None
+        ok({"idea": summary, "pushed": pushed, "draftsUrl": drafts_url(board_id)},
+           note=f"已把 {len(pushed)} 张草稿推到想法画板 {board_id}")
+    if action == "pick":
+        summary = submit({"type": "idea.pick", "ideaId": ident, "code": args.code, "note": args.note})
+        ok({"idea": summary, "sync": sync(ident), "draftsUrl": drafts_url(summary.get("boardId"))},
+           note=f"已选定方向 {args.code}；记得在 idea/01-brief.md 的「选定方向」里写上画板编号 {summary.get('boardId')} 和理由")
     if action == "status":
         summary = None if args.no_session else submit({"type": "idea.session", "ideaId": ident})
         state = sync(ident)
@@ -4818,6 +4893,19 @@ def _register_idea_parser(sub: Any) -> None:
     decide = add("decide", "预算用完或停滞时记录收口选择：A 按现在的版本申请过门 / B 缩小范围再申请（补一点余量）/ C 暂停", write=True)
     decide.add_argument("choice", choices=["A", "B", "C"])
     decide.add_argument("--note", required=True, help="选择理由，300 字以内")
+    link = add("link-board", "给想法建一张设计草稿画板（登记时已自动建好），或改用已有画板", write=True)
+    link.add_argument("board", nargs="?", help="已有画板编号 BRD-…；不填就新建一张。个人画板会改为团队可见")
+    draft = add("draft", "把设计草稿推到想法画板：开始期推方向稿，迭代期用 --pages 推原型页面", write=True)
+    draft.add_argument("files", nargs="*", help="单文件 HTML 草稿；文件名（去掉 .html）当画框代号，同一代号再推就是覆盖")
+    draft.add_argument("--pages", action="store_true", help="推 prototype/dist-board 里导出的全部页面（先运行 npm run board）")
+    draft.add_argument("--dir", help="原型页面导出目录，默认 prototype/dist-board")
+    draft.add_argument("--code", help="画框代号，只配一个文件")
+    draft.add_argument("--title", help="画框标题，只配一个文件；默认取 HTML 的 <title>")
+    draft.add_argument("--width", type=int, help="画框宽度，默认 1280")
+    draft.add_argument("--height", type=int, help="画框高度，默认 800")
+    pick = add("pick", "记录老板选定的方向（画板上的胜出画框），只在开始期", write=True)
+    pick.add_argument("code", help="画框代号，例如 A")
+    pick.add_argument("--note", required=True, help="为什么选它，300 字以内")
     add("board", "查看项目里所有想法", with_idea=False)
     add("show", "查看一个想法的详情和历史")
 
