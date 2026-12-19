@@ -107,7 +107,12 @@ export type DesignFeedbackAction = 'take' | 'deliver' | 'confirm' | 'return' | '
 export type DesignFeedbackSeat = 'raiser' | 'handler' | 'confirmer';
 export type DesignFeedbackTurn = { no: number; round: number; seat: DesignFeedbackSeat; at: string; start?: { by: DesignAuthor; at: string } };
 export type DesignFeedbackProof = { runId: string; screenId: string; slot: DesignSlot; imageId: string; commit: string };
-export type DesignFeedbackMessage = { kind: 'answer'; lead: string; items: string[] }
+export type DesignCoedit = {
+  kind: 'coedit'; lead: string; baseVersion: number; screenId: string; region: string;
+  outcome: 'pending' | 'combined' | 'kept' | 'replaced';
+  sources: Array<{ thread: string; at: string }>; attachmentIds: string[];
+};
+export type DesignFeedbackMessage = DesignCoedit | { kind: 'answer'; lead: string; items: string[] }
   | { kind: 'propose'; lead: string; conclusion: string; scope: string }
   | { kind: 'evidence'; lead: string; runId: string; commit: string }
   | { kind: 'confirm'; lead: string };
