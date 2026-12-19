@@ -1,3 +1,5 @@
+import { previewCandidates, releaseArchivedPreview, type PreviewPressure } from './preview-reclaim.js';
+import { reclaimLock } from './reclaim-lock.js';
 import type { BranchEntry } from '../types.js';
 import type { StateService } from './state.js';
 import type { ServerEventLogSink } from './server-event-log-store.js';
@@ -77,6 +79,7 @@ type LifecycleOptions = {
   clock?: () => number;
   policy?: Partial<typeof BRANCH_LIFECYCLE_DEFAULTS>;
   flush?: () => Promise<void>;
+  pressure?: PreviewPressure;
   paused?: () => boolean;
   lock?: (branch: BranchEntry) => { assertCurrent: () => void; release: (failed?: boolean) => void };
 };
@@ -212,6 +215,77 @@ export class BranchLifecycleService {
       failed = false;
     } finally { lock?.release(failed); this.pending.delete(id); }
   }
+  private reclaimCursor = 0;
+
+  // One bounded attempt per tick. Rotate through candidates so a protected
+  // mount or unavailable daemon cannot block the rest of the queue.
+  private async reclaimOne(): Promise<void> {
+    const { state, pressure, lock, flush } = this.options;
+    if (!pressure || !lock || !flush || this.options.paused?.()) return;
+    const used = pressure.usage();
+    if (used == null || !Number.isFinite(used) || used < 85 || used > 100) return;
+    const now = this.now();
+    const candidates = state.getAllBranches().flatMap(branch => {
+      if (!branch.archive || isRemoteExecutorOwned(branch.executorId) || this.protection(branch)
+        || this.pending.has(branch.id) || this.options.active(branch.id)) return [];
+      return previewCandidates(branch, now).map(svc => ({ branch, svc }));
+    });
+    if (!candidates.length) return;
+    const { branch, svc } = candidates[this.reclaimCursor++ % candidates.length];
+    const runId = branch.lastDeploymentRunId;
+    const versionId = branch.currentVersionId;
+    const archived = branch.archive;
+    const pushed = branch.lastPushAt;
+    const fence = () => {
+      const observed = this.options.observed();
+      const version = versionId && state.getDeploymentVersion(versionId);
+      // Reusing a version keeps its original creator. Check this deployment at both fences.
+      const run = runId && state.getDeploymentRun(runId);
+      if (!version || version.projectId !== branch.projectId || version.branchId !== branch.id
+        || !run || run.id !== runId || branch.lastDeploymentRunId !== runId
+        || run.projectId !== branch.projectId || run.branchId !== branch.id
+        || run.status !== 'running' || run.phase !== 'complete' || !run.finishedAt
+        || run.versionId !== versionId || version.id !== versionId || branch.currentVersionId !== versionId
+        || !version.profiles.every(profile => profile.reusable)
+        || !version.profiles.some(profile => profile.profileId === svc.profileId && profile.artifactKind === 'prebuilt-image'
+          && profile.artifactImage === svc.deployedImage)
+        || this.options.paused?.() || !observed || hasBranchRuntime(branch, observed)
+        || state.getBranch(branch.id) !== branch || this.protection(branch) || branch.archive !== archived
+        || !branch.archive || branch.lastPushAt !== pushed || isRemoteExecutorOwned(branch.executorId)
+        || branch.services[svc.profileId] !== svc || branch.status !== 'idle') {
+        throw new Error('归属、版本或停止状态未确认');
+      }
+      state.assertBranchStorageRemovalAllowed(branch.id);
+    };
+    try { fence(); } catch { return; }
+    await reclaimLock.run('archived-preview', async () => {
+      if (this.pending.has(branch.id) || this.options.active(branch.id)) return;
+      this.pending.add(branch.id);
+      let lease: ReturnType<typeof lock> | undefined;
+      let failed = true;
+      try {
+        lease = lock(branch);
+        const guard = () => { lease!.assertCurrent(); fence(); };
+        guard();
+        await releaseArchivedPreview(pressure, branch, svc, this.now, guard, async item => {
+          lease!.assertCurrent();
+          if (state.getBranch(branch.id) !== branch) throw Error('分支已变化');
+          state.save([{ kind: 'branches', id: branch.id }]);
+          await flush();
+          this.options.audit?.record({ category: 'container', source: 'preview-retention',
+            severity: item.result === 'unconfirmed' ? 'warn' : 'info',
+            action: 'preview.container.' + item.result, projectId: branch.projectId, branchId: branch.id,
+            profileId: svc.profileId, containerName: svc.containerName, message: item.reason,
+            details: { ...item, versionId, runId } });
+        });
+        failed = false;
+      } finally {
+        this.pending.delete(branch.id);
+        lease?.release(failed);
+      }
+    });
+  }
+
   async sweep(): Promise<void> {
     if (this.sweeping || this.options.paused?.()) return;
     this.sweeping = true;
@@ -274,6 +348,11 @@ export class BranchLifecycleService {
           this.options.audit?.record({ category: 'system', severity: 'warn', source: 'branch-lifecycle', action: 'branch.lifecycle.deferred',
             projectId: branch.projectId, branchId: branch.id, message: error instanceof Error ? error.message : '生命周期操作未完成' });
         }
+      }
+      try { await this.reclaimOne(); }
+      catch {
+        this.options.audit?.record({ category: 'system', severity: 'warn', source: 'preview-retention',
+          action: 'preview.container.deferred', message: '归档容器回收未完成，请核对分支记录与执行器状态。' });
       }
     } finally { this.sweeping = false; }
   }
