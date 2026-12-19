@@ -16,7 +16,8 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { verifiedReportId } from './design-acceptance.mjs';
 import { loadPlaywright } from './playwright-runtime.mjs';
-import { isConfiguredCdsTargetHost, readLoadedEvidenceImage, readReportReceipt, reportDelivery, reportEntryState } from './report-view.mjs';
+import { interactiveLoginOrigin, isConfiguredCdsTargetHost, readLoadedEvidenceImage, readReportReceipt,
+  reportDelivery, reportEntryState, waitForConsoleLogin } from './report-view.mjs';
 
 const rawArgs = process.argv.slice(2);
 function extractFlagValue(flag) {
@@ -29,10 +30,12 @@ const taskId = extractFlagValue('--task-id');
 const explicitReportId = extractFlagValue('--report-id');
 const explicitCdsCli = extractFlagValue('--cds-cli');
 const receiptPath = extractFlagValue('--receipt');
+const interactive = rawArgs.includes('--interactive-login');
 const positional = [];
 let requireVideo = false;
 for (let i = 0; i < rawArgs.length; i += 1) {
   const cur = rawArgs[i];
+  if (cur === '--interactive-login') continue;
   if (cur === '--video') {
     requireVideo = true;
     continue;
@@ -60,6 +63,11 @@ if (rawArgs.includes('--receipt')) {
   }
   positional.unshift(receipt.deeplink);
 }
+let loginOrigin;
+if (interactive) {
+  try { loginOrigin = interactiveLoginOrigin(receipt, process.env.CDS_HOST); }
+  catch (err) { console.error(err.message); process.exit(64); }
+}
 const rawUrlArg = positional[0];
 const url = (rawUrlArg && !/^https?:\/\/|^file:\/\//i.test(rawUrlArg) && fs.existsSync(rawUrlArg))
   ? pathToFileURL(path.resolve(rawUrlArg)).href
@@ -79,21 +87,24 @@ const settleTimeoutMs = Math.max(5000, parseInt(process.env.VERIFY_OPEN_SETTLE_T
 // 对不上，受限沙箱里又跑不了 `npx playwright install`，没有这个口子整条自查就走不下去。
 // ACC_BROWSER_PROXY 同理：出口代理环境下不配代理连不上 CDS。
 const { chromium } = loadPlaywright();
-const browser = await chromium.launch({
+const browserOptions = interactive ? { headless: false, chromiumSandbox: true } : {
   args: [
     '--no-sandbox',
     '--disable-setuid-sandbox',
     ...(process.env.ACC_BROWSER_ARGS ? process.env.ACC_BROWSER_ARGS.split(/\s+/).filter(Boolean) : []),
   ],
+};
+const browser = await chromium.launch({
+  ...browserOptions,
   ...(process.env.ACC_BROWSER_EXECUTABLE ? { executablePath: process.env.ACC_BROWSER_EXECUTABLE } : {}),
   ...(process.env.ACC_BROWSER_PROXY ? { proxy: { server: process.env.ACC_BROWSER_PROXY } } : {}),
 });
-const ctx = await browser.newContext({ viewport: { width: 1440, height: 1000 }, ignoreHTTPSErrors: true });
+const ctx = await browser.newContext({ viewport: { width: 1440, height: 1000 }, ignoreHTTPSErrors: !interactive });
 // CDS 登录态深链的安全回退：匿名分享不适合内部报告时，允许调用方仅通过环境变量
 // 注入 CDS access key。密钥不写入 URL、日志或报告。
 // 与 archive_report.py 的 _cds_auth_headers 一致：项目级 CDS_PROJECT_KEY 优先，
 // 否则回退全局 AI_ACCESS_KEY，避免只配了项目级 key 的环境验证时漏带鉴权而 exit 2。
-const cdsAccessKey = (process.env.CDS_PROJECT_KEY || process.env.AI_ACCESS_KEY || '').trim();
+const cdsAccessKey = interactive ? '' : (process.env.CDS_PROJECT_KEY || process.env.AI_ACCESS_KEY || '').trim();
 let targetHost = '';
 try { targetHost = new URL(url).host; } catch {}
 const trustedTargetHost = isConfiguredCdsTargetHost(targetHost, process.env.CDS_HOST || '');
@@ -398,6 +409,11 @@ async function runAttempt(attempt) {
     const state = await page.waitForFunction(reportEntryState, undefined, { timeout: settleTimeoutMs });
     const entryState = await state.jsonValue();
     await state.dispose();
+    if (receipt && entryState !== 'report') {
+      const reason = interactive ? '当前账号无法打开报告，请核对该账号的访问权限。'
+        : '直达入口需要控制台权限，请用同一份回执加 --interactive-login 登录后核验。';
+      throw Object.assign(new Error(reason), { code: 'REPORT_ACCESS_REQUIRED' });
+    }
     // 控制台身份与项目读取权限分开判断。正文接口仍由 CDS 校验当前密钥的项目范围。
     if (entryState !== 'report' && cdsAccessKey && new URL(page.url()).origin === entry.origin) {
       console.log(`  控制台显示${entryState === 'login' ? '登录页' : '访问范围页'}，使用同站点的授权报告正文核验。`);
@@ -437,7 +453,17 @@ let code = 2;
 let delivery;
 try {
   console.log('[verify-open] 正在核验报告入口和页面内容');
-  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+  let ready = true;
+  if (interactive) {
+    console.log('请在新窗口登录 ' + loginOrigin + '。进入项目列表后将自动核验原报告。');
+    try {
+      await waitForConsoleLogin(page, loginOrigin);
+    } catch {
+      console.error('未完成 CDS 登录，请确认能进入项目列表后再用原回执核验。');
+      ready = false;
+    }
+  }
+  for (let attempt = 1; ready && attempt <= maxAttempts; attempt += 1) {
     try {
       const result = await runAttempt(attempt);
       attempts.push(result);
@@ -468,6 +494,7 @@ try {
       const message = e && e.message ? e.message : String(e);
       attempts.push({ attempt, error: message, ok: false });
       console.log(`  第${attempt}次：加载异常=${message}`);
+      if (e?.code === 'REPORT_ACCESS_REQUIRED') break;
       if (attempt < maxAttempts) {
         console.log(`  第${attempt}次异常，${Math.round(retryDelayMs / 1000)}秒后重试一次。`);
         await sleep(retryDelayMs);

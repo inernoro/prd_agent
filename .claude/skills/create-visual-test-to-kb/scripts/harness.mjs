@@ -1435,7 +1435,11 @@ export async function stepClick(page, outDir, stepNo, locator, name, caption, { 
     // 保留原驱动继续取证的能力。即使调用方忽略返回值，归档也不能把本次点击计作成功。
     const error = err?.name === 'TimeoutError' ? '点击超时，请检查目标是否被遮挡。' : '点击未完成，请检查页面上的目标。';
     rec.automatedStatus = '不通过';
-    (rec.warnings ??= []).push(error);
+    // 使用失败证据契约。截图本身已有的加载警告仍须单独核对。
+    if (!rec.warnings?.length) {
+      rec.failureEvidence = true;
+      rec.failureReason = error;
+    }
     console.log('  stepClick 点击失败', name, error);
     closeActiveIntent(page);
     return { ok: false, error };

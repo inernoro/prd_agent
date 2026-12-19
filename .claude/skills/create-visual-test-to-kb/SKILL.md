@@ -78,6 +78,7 @@ metadata:
    node "<SKILL_DIR>/scripts/verify-open.mjs" --receipt "<outDir>/archive.log" "<标题片段>" 1 --video
    ```
    只在报告含录屏时传 `--video`。**只转发核验成功后输出的最后一行 Markdown**，自动化直接取 `VERIFIED_REPORT_JSON` 中的 `markdown` 或 `url`。保留原字符串的域名、参数顺序、编码和文件夹。禁止手拼、重抄编号、改写或改用别的地址。没有该输出就不交付链接。
+   若直达入口要求本人登录，在有桌面的环境把 `CDS_HOST` 设为回执所属的 HTTPS 站点，保留原命令及 `--receipt`，追加 `--interactive-login`。本人在独立窗口登录 CDS，三分钟内进入项目列表后脚本会自动打开原报告。此模式不向页面发送机器密钥，不导入或导出浏览器会话。没有权限或无法交互时保留未通过结果，不能改发正文接口或另建分享。
    （仅在离线排障或无 CDS 凭据的沙箱自检时，复制一份 `report.mode="local"` 的临时配置并加 `--local-diagnostic` 生成本地诊断 HTML，同样必须跑通 `verify-open.mjs --video`。）
 
 ## 何时用

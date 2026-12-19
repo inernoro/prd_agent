@@ -2,10 +2,32 @@ import assert from 'node:assert/strict';
 import { getEventListeners } from 'node:events';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { readLoadedEvidenceImage, readReportReceipt, reportDelivery, reportEntryState } from '../../.claude/skills/create-visual-test-to-kb/scripts/report-view.mjs';
+import { interactiveLoginOrigin, readLoadedEvidenceImage, readReportReceipt, reportDelivery, reportEntryState,
+  waitForConsoleLogin } from '../../.claude/skills/create-visual-test-to-kb/scripts/report-view.mjs';
 
 const deeplink = 'https://cds.example.test/reports?folder=f%2d1&project=p&report=r&tab=a%20b';
 const archive = { mode: 'cds', projectId: 'p', folderId: 'f-1', cdsReportId: 'r', deeplink };
+
+test('交互核验须用原始回执，同站登录完成后才可打开原报告', async () => {
+  const receipt = readReportReceipt(JSON.stringify(archive));
+  const origin = 'https://cds.example.test';
+  for (const host of ['', 'https://other.test', 'http://cds.example.test', origin + ':8900']) {
+    assert.throws(() => interactiveLoginOrigin(receipt, host));
+  }
+  assert.throws(() => interactiveLoginOrigin(null, origin));
+  const calls = [];
+  await waitForConsoleLogin({
+    async goto(url) { calls.push(url); },
+    async waitForURL(matches) {
+      assert.equal(matches(new URL('https://other.test/project-list')), false);
+      assert.equal(matches(new URL(origin + '/login')), false);
+      assert.equal(matches(new URL(origin + '/project-list')), true);
+    },
+  }, interactiveLoginOrigin(receipt, origin));
+  assert.deepEqual(calls, [origin + '/login']);
+  assert.equal(reportDelivery(receipt.deeplink, origin + '/project-list'), null);
+  assert.equal(reportDelivery(receipt.deeplink, deeplink).url, deeplink);
+});
 
 test('归档和历史回执均原样交付核验地址，保留参数顺序与编码', () => {
   const opened = 'https://cds.example.test/reports?project=p&report=r&folder=f-1&tab=a+b#fig-2';

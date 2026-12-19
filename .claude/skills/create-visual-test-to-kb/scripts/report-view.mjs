@@ -81,6 +81,24 @@ export function isConfiguredCdsTargetHost(targetHost, configuredHost) {
   }
 }
 
+// 需要本人身份的控制台只能在显式配置的同一 HTTPS 站点登录。
+// 独立窗口使用正常的 /login 流程，完成登录后再从原始回执打开报告。
+export function interactiveLoginOrigin(receipt, configuredHost) {
+  const host = String(configuredHost || '').trim();
+  if (receipt && host) {
+    const target = reportLocation(receipt.deeplink);
+    if (isConfiguredCdsTargetHost(target.host, host)
+        && (!host.includes('://') || /^https:\/\//i.test(host))) return target.origin;
+  }
+  throw new Error('交互登录需要原始回执和同站点的 HTTPS CDS_HOST，请核对配置。');
+}
+
+export async function waitForConsoleLogin(page, origin) {
+  await page.goto(origin + '/login', { waitUntil: 'domcontentloaded', timeout: 45000 });
+  await page.waitForURL(url => url.origin === origin && url.pathname === '/project-list',
+    { waitUntil: 'domcontentloaded', timeout: 180000 });
+}
+
 // 在顶层页面运行。OwnerConsoleRoute 在原路径渲染访问范围页，未必会跳到 /login。
 // 仅识别明确的访问限制，加载中的页面继续等，不能用固定延迟推断报告不可见。
 export function reportEntryState({ document, location } = globalThis) {

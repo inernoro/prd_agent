@@ -78,12 +78,21 @@ test('点击超时保留失败标记，驱动可以继续拍摄失败现场', as
   assert.match(result.error, /超时/);
   const rec = h.manifest().at(-1);
   assert.equal(rec.automatedStatus, '不通过');
-  assert.match(rec.warnings.join(), /超时/);
+  assert.equal(rec.failureEvidence, true);
+  assert.equal(rec.failureReason, result.error);
+  assert.equal(rec.warnings, undefined);
   assert.doesNotMatch(JSON.stringify([result, rec]), /PRIVATE_LOCATOR/);
   const scene = await h.stepShot(page, dir, 2, 'blocked-scene', '操作区仍被遮挡', null,
     { ...opts, failureEvidence: true, failureReason: '操作区仍被遮挡，无法提交' });
   assert.equal(scene.failureEvidence, true);
   assert.ok(readFileSync(scene.path).length);
+  const gate = spawnSync(process.platform === 'win32' ? 'python' : 'python3', ['-B', '-c', [
+    'import json, sys, archive_report',
+    'for shot in json.load(sys.stdin):',
+    '    assert not archive_report._warning_evidence_errors("fail", shot)',
+    '    assert archive_report._warning_evidence_errors("pass", shot)',
+  ].join('\n')], { cwd: new URL('.', harness), input: JSON.stringify([rec, scene]), encoding: 'utf8' });
+  assert.equal(gate.status, 0, gate.stderr || gate.error?.message);
 });
 
 test('实际验收harness导入不依赖固定机器的Playwright绝对目录，也不启动浏览器', () => {
