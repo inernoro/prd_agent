@@ -1,3 +1,27 @@
+.kb-library-tabs .surface-search-field input::placeholder {
+  color: var(--text-secondary);
+  opacity: 1;
+}
+.kb-mobile-search {
+  container-type: inline-size;
+}
+/* 没有清空按钮时把空间留给提示。筛选数也会改变搜索框的实际宽度。 */
+.kb-mobile-search input:placeholder-shown {
+  padding-right: 8px;
+}
+@container (width < 118px) {
+  .kb-mobile-search .surface-search-icon { display: none; }
+  .kb-mobile-search input { padding-left: 8px; }
+}
+@media (max-width: 767px) {
+  .kb-library-tabs .surface-nav-tabs > .surface-segment {
+    flex-grow: 1;
+    min-width: 44px;
+    height: 36px;
+    padding-inline: 5px;
+  }
+}
+
 .kb-scope-trigger, .kb-scope-options button, .kb-memory-heading, .kb-memory-item, .kb-answer-sources a {
   display:flex; align-items:center; gap:6px; color:var(--text-primary); font-size:13px; line-height:1.5;
 }
