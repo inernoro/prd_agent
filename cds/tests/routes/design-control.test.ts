@@ -22,6 +22,8 @@ const keys = { design: { id: 'key-design', label: '设计智能体', designAcces
 const agent = (side: string, extra: Partial<DesignActor>): DesignActor => ({ kind: 'agent', id: `project-key:${keys[side].id}`, label: keys[side].label, permissions: ['read'], ...extra });
 const actors: Record<string, DesignActor> = { owner: person,
   design: agent('design', { permissions: ['read', 'write'], designRole: 'design-agent', gitPublishOnly: true }),
+  collaboration: agent('impl', { label: '设计助手', projectCollaborator: true, permissions: ['read', 'write'], designRole: 'impl-agent' }),
+  generic: { kind: 'agent', id: 'general', label: '实现智能体', permissions: ['read', 'write'] },
   impl: agent('impl', { feedback: true, designRole: 'impl-agent' }) };
 const session = (name: string) => `${name}-session-0123456789`;
 
@@ -97,6 +99,21 @@ describe('稿件控制权', () => {
   const give = async () => (await send('design', { type: 'control.give', toId: actors.impl.id, note: '按 V1 改记录页' }, 'd1')).body.result.id as string;
   const accept = (controlId: string | undefined, name = 'i1', expectMinutes = 120) =>
     send('impl', { type: 'control.accept', controlId, doing: '改记录页', expectMinutes }, name);
+
+  it('同样可发布的工作区按实际角色接手，接入清单与控制权一致', async () => {
+    for (const [user, kind, role] of [
+      ['collaboration', 'impl-agent', '实现智能体'], ['design', 'design-agent', '设计智能体'],
+      ['generic', 'agent', '待核对角色'], ['owner', 'person', '成员'],
+    ]) {
+      const intake = (await get(user, '/intake')).body;
+      expect(intake.permissions.write).toBe(true);
+      expect(intake.actor).toEqual({ kind, role });
+      const receipt = (await get(user)).body.continuation;
+      expect(receipt.actor).toMatchObject(intake.actor);
+      expect(receipt.action).toBe('unassigned');
+    }
+    expect((await get('impl', '/intake')).body.permissions.write).toBe(false);
+  });
 
   it('接手人目录只标记本项目真实写入动静，智能体可以交给真人', async () => {
     const writeAt = new Date(now).toISOString();

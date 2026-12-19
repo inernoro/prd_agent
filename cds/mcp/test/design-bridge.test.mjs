@@ -84,6 +84,49 @@ test('design tools read fixed versions and upload Git-bound bytes only with publ
   assert.equal(writes.length, 2);
 });
 
+test('control reads just the requested handoff, including an unassigned draft and an actual change of holder', async t => {
+  const projectId = 'fixture-control';
+  const root = await mkdtemp(path.join(tmpdir(), 'cds-design-control-'));
+  const actor = { id: 'project-key:viewer', kind: 'impl-agent', role: '实现智能体' };
+  const designId = 'DSN-fixture';
+  const row = { designId, version: 5, state: 'idle', text: '尚未指派', events: [] };
+  const turn = { designId, actor, latestVersion: 5, targetVersion: 4, action: 'unassigned' };
+  const empty = { projectId, actorId: actor.id, items: [row], continuation: turn, activity: [], agents: [] };
+  let result = empty;
+  const bridge = createDesignBridge({ root, projectId, projectKey: 'cdsp_fixture_control', host: 'https://cds.example.test' }, {
+    fetchImpl: async (url, options) => {
+      assert.equal(options.method, 'GET');
+      assert.equal(new URL(url).pathname, `/api/projects/${projectId}/design`);
+      assert.deepEqual(Object.fromEntries(new URL(url).searchParams), { view: 'control', designId });
+      return Response.json(result);
+    },
+  });
+  t.after(async () => {
+    await bridge.close();
+    await rm(root, { recursive: true, force: true });
+  });
+  const read = () => bridge.call('cds_design_read', { view: 'control', id: designId });
+  assert.deepEqual(await read(), { projectId, controlState: 'idle', stateText: row.text, continuation: turn, readOnly: true });
+  const assigned = holder => {
+    const control = { id: 'CTL-1', holder, feedbackId: 'FDB-1' };
+    return { ...empty, items: [{ ...row, state: 'waiting', control }],
+      continuation: { ...turn, holder, controlId: control.id, feedbackId: control.feedbackId,
+        action: holder.id === actor.id ? 'receive' : 'wait' } };
+  };
+  result = assigned(actor);
+  assert.deepEqual((await read()).continuation, result.continuation);
+  const other = assigned({ id: 'project-key:other', kind: 'design-agent' });
+  result = other;
+  assert.equal((await read()).continuation.action, 'wait');
+  for (const conflict of [{ projectId: 'different' }, { items: [] }, { items: [row, row] },
+    ...[{ designId: 'DSN-other' }, { latestVersion: 4 }, { actor: { id: 'different' } },
+      { controlId: 'CTL-2' }, { feedbackId: 'FDB-2' }, { holder: actor }, { action: 'receive' }]
+      .map(change => ({ continuation: { ...other.continuation, ...change } }))]) {
+    result = { ...other, ...conflict };
+    await assert.rejects(read(), /核对项目、当前工作区身份与稿件交接记录/);
+  }
+});
+
 async function intakeFixture(t) {
   const projectId = 'fixture-design-intake';
   const readKey = 'cdsp_fixture_intake_read';
@@ -103,6 +146,7 @@ async function intakeFixture(t) {
   const permissions = write => ({ write, ...(frameworkPublish ? { frameworkPublish: write } : {}) });
   const frameworkWrites = [];
   const intake = write => ({ protocolVersion, projectId: intakeProject, permissions: permissions(write),
+    ...(write && { actor: { kind: 'impl-agent', role: '实现智能体' } }),
     designs: [{ ...stored, canRevise: write }, { ...former, canRevise: false }] });
   const server = createServer(async (request, response) => {
     const url = new URL(request.url, 'http://127.0.0.1');

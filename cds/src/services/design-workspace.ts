@@ -1,4 +1,4 @@
-import { designContinuation, assignedFeedback } from '../shared/design-continuation.js';
+import { designContinuation, designRoleName, assignedFeedback } from '../shared/design-continuation.js';
 import { appendRecord, attachRecordTraces, deploymentItems, milestones, prepareCoedit, prepareRecord, proofRows, readTopics, type RecordIndex } from './design-record.js';
 import { pendingMilestone, recordStage, type RecordFact } from '../shared/design-record.js';
 import { designHandoffCaseLimit, designHandoffFailureMessages, designHandoffPolicy, designHandoffRetryDelays, designHandoffQuestionExpectation, type DesignHandoffCase, type DesignHandoffCaseResult, type DesignHandoffReceipt, type DesignHandoffState } from '../shared/design-handoff.js';
@@ -1185,7 +1185,10 @@ export class DesignWorkspaceService {
     requireProjectRead(actor);
     const state = await this.load(projectId);
     const canWrite = actor.permissions.includes('write');
+    // 项目协作可以共享写权限。沿用交接记录的身份，不公开账号和凭据名称。
+    const author = authorIdentity(actor);
     return {
+      actor: { kind: author.kind ?? 'agent', role: designRoleName(author) },
       protocolVersion: 1, projectId, permissions: { write: canWrite, feedback: canLeaveFeedback(actor), frameworkPublish: canWrite,
         ...(canManageImplementation(actor) ? { implementation: true } : {}) },
       keyFormat: 'module/draft', intents: ['create', 'revise'], acceptancePolicy: designAcceptancePolicy,
