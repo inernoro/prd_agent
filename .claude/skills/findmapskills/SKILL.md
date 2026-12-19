@@ -2,12 +2,12 @@
 name: findmapskills
 description: "搜索、下载、上传和订阅 MAP 海鲜市场技能；区分用户上传与仓库官方目录同步，核验发布后的版本和下载内容。用于找市场技能、安装技能、发布技能、官方上架、同步官方技能或检查更新。按委托登记项目名，更新前复核来源和覆盖范围。"
 metadata:
-  version: "1.5.0"
+  version: "1.5.1"
 ---
 
 # 海鲜市场全操作（findmapskills）
 
-> **版本**：v1.5.0 | **状态**：已落地 | **触发**：`/findmapskills`、"海鲜市场"、"从市场装技能"、"官方技能同步"、"发布到市场"、"订阅新技能"
+> **版本**：v1.5.1 | **状态**：已落地 | **触发**：`/findmapskills`、"海鲜市场"、"从市场装技能"、"官方技能同步"、"发布到市场"、"订阅新技能"
 
 > **来源**：$PRD_AGENT_BASE —— PrdAgent 官方内置技能，持续跟随后端 API 契约更新
 > **最新版下载**：`curl -sSLo findmapskills.zip $PRD_AGENT_BASE/api/official-skills/findmapskills/download`
@@ -17,6 +17,8 @@ metadata:
 > **本文件是唯一事实源**。后端下发给用户的技能包由打包脚本从本文件生成，
 > 下载时只做一处替换（把 `PRD_AGENT_BASE` 的默认值设为该实例的实际地址）。
 > 不存在第二份需要同步的副本。
+
+已有 MAP MCP 时复用同一连接，读取同一实例的 `/api/official-skills/map-agent/SKILL.md`，用 `tools/list` 查看海鲜市场工具。发布 ZIP 使用 `map_market_get_upload_info` 返回的短时上传凭证。仅需搜索公开技能时也可使用下文的匿名接口。
 
 ## 操作分流
 
@@ -38,24 +40,14 @@ metadata:
 
 ## 前置
 
-**公开搜索、下载和轮询不需要凭据**。上传、收藏等绑定到人的操作才需要 API Key。
+公开搜索、下载和轮询可匿名完成。上传与收藏优先复用同一实例的 MAP MCP。缺授权时在左下角「智能体接入台」接入或调整授权，已连接时不要重新签发。
+
+下方 REST 示例只在直接调用时使用。公开查询不读取或携带 Key。写入前核对可信的目标实例与账号，按需从私有凭据存储注入对应的 `PRD_AGENT_API_KEY`，关闭命令跟踪。不要把其他实例的凭据传给当前地址。
 
 ```bash
 : "${PRD_AGENT_BASE:?缺 base URL。导出 PRD_AGENT_BASE=https://your-platform}"
-
-# Key 可选：有就带上（解锁上传/收藏），没有也能搜索和下载
-if [ -z "${PRD_AGENT_API_KEY:-}" ] && [ -f "$HOME/.codex/secrets/prd-agent-api-key" ]; then
-  PRD_AGENT_API_KEY="$(cat "$HOME/.codex/secrets/prd-agent-api-key")"
-fi
-if [ -n "${PRD_AGENT_API_KEY:-}" ]; then
-  AUTH=(-H "Authorization: Bearer $PRD_AGENT_API_KEY" -H "Accept: application/json")
-else
-  AUTH=(-H "Accept: application/json")
-fi
+AUTH=(-H "Accept: application/json")
 ```
-
-**不要因为没有 Key 就停下来问用户**——直接搜索、直接下载。只有当用户要上传或收藏时，才引导去
-`$PRD_AGENT_BASE/marketplace` 右上角「接入 AI」新建 Key。
 
 明文 Key 只允许保存到本机 secrets/Keychain/CI Secret 或当前 shell 临时变量，禁止写入仓库、
 `.claude/settings.local.json`、PR、验收报告或公开日志。
@@ -136,18 +128,17 @@ fi
 unzip -t "$SKILL_ZIP"
 # 先检查包内路径、SKILL.md 与版本，再安装；发布验证还要比对预期文件内容。
 unzip -l "$SKILL_ZIP"
-# 装到「项目级」技能目录，不是用户主目录 —— 技能跟着项目的版本库走，
-# 团队每个人 clone 下来都有；装到 ~ 的话，人一走团队什么都不剩。
-# 宿主识别与 CDS 初始化脚本同一套约定，两条路装到同一个地方，不会分裂成两处技能库。
-# 装到项目级，且**存在几个宿主就装几个**。
-# 一个仓库可能同时装了多个 Agent（比如同时有 .claude 和 .agents）：
-# 只装第一个命中的，从另一个 Agent 跑就「装完了一个技能都看不见」。
+```
+
+仅下载或核验时到此为止。明确要求安装且已核对目标、归档路径、来源和覆盖范围时才解压。下例适用于项目内所有已有宿主均获授权的情况，限定单一宿主时只写入指定目录。
+
+```bash
 SKILLS_DIRS=""
 for h in .claude .agents; do
   [ -d "$h" ] && SKILLS_DIRS="$SKILLS_DIRS $h/skills"
 done
 [ -n "$SKILLS_DIRS" ] || SKILLS_DIRS=".agents/skills"   # 一个都没有时兜底
-for d in $SKILLS_DIRS; do mkdir -p "$d" && unzip -o "$SKILL_ZIP" -d "$d"; done
+for d in $SKILLS_DIRS; do mkdir -p "$d" && unzip -o "$SKILL_ZIP" -d "$d" || exit 1; done
 ```
 
 确需 fork 时使用实时工具契约，或调用 `POST /api/open/marketplace/skills/{id}/fork`，传入本次操作的稳定 `Idempotency-Key`，成功后取 `data.downloadUrl`。结果未知时先回查，不直接生成新标识重发。官方 fork 只返回官方下载地址，不累计下载数。
@@ -161,12 +152,12 @@ zip 内必须含 `SKILL.md`，≤ 20 MB，上传后默认公开。先核对实�
 ```bash
 # 仅新上传生成一次，并保留在本次任务记录中；重试复用原值，不重复生成。
 UPLOAD_INTENT_ID=$(python3 -c 'import uuid; print(uuid.uuid4())')
-curl -sS -X POST "$PRD_AGENT_BASE/api/open/marketplace/skills/upload" "${AUTH[@]}" \
+curl -q -sS -X POST "$PRD_AGENT_BASE/api/open/marketplace/skills/upload" -H @- \
   -H "Idempotency-Key: $UPLOAD_INTENT_ID" \
   -F "file=@./my-skill.zip" \
   -F "title=我的新技能" \
   -F "description=30 字以内概述这个技能做什么" \
-  -F 'tagsJson=["AI","效率"]'
+  -F 'tagsJson=["AI","效率"]' <<< "Authorization: Bearer ${PRD_AGENT_API_KEY:?请配置本实例的授权}"
 ```
 
 **覆盖语义** 同一用户重复上传同一 slug 默认替换原条目。slug 可取自包内 `SKILL.md` 的 `name:`。已明确授权更新该公开条目且目标、版本与替换影响均确定时，无须重复确认。
@@ -184,12 +175,15 @@ curl -sS -X POST "$PRD_AGENT_BASE/api/open/marketplace/skills/upload" "${AUTH[@]
 
 核对版本来源与包内容，不能凭空提升版本。读取 `replaced`、`slug`、`version` 和目标 ID，再搜索、重新下载并比对关键文件与版本。替换时复查原入口和可见性。结果未知先回查，同次重试复用原标识和参数，不创建重复条目。
 
-## 收藏（要 Key —— 收藏是绑定到人的操作）
+## 收藏与取消收藏
+
+按委托选择 `favorite` 或 `unfavorite`。新操作使用独立标识，重试复用相同值。
 
 ```bash
-# 两个操作各用自己的稳定标识；同一个操作重试时保留原值。
-curl -sS -X POST "$PRD_AGENT_BASE/api/open/marketplace/skills/$SKILL_ID/favorite" "${AUTH[@]}" -H "Idempotency-Key: $FAVORITE_INTENT_ID" -d '{}'
-curl -sS -X POST "$PRD_AGENT_BASE/api/open/marketplace/skills/$SKILL_ID/unfavorite" "${AUTH[@]}" -H "Idempotency-Key: $UNFAVORITE_INTENT_ID" -d '{}'
+case "${ACTION:-}" in favorite|unfavorite) ;; *) exit 1 ;; esac
+curl -q -sS -X POST "$PRD_AGENT_BASE/api/open/marketplace/skills/${SKILL_ID:?}/$ACTION" \
+  -H @- -H "Idempotency-Key: ${FAVORITE_INTENT_ID:?}" -d '{}' \
+  <<< "Authorization: Bearer ${PRD_AGENT_API_KEY:?请配置本实例的授权}"
 ```
 
 ## 订阅新技能（轮询）
@@ -211,7 +205,7 @@ curl -sS "$PRD_AGENT_BASE/api/open/marketplace/skills?sort=new&limit=50" "${AUTH
 - `X-AgentApiKey-Expiring: true` —— 已过期但在 7 天宽限期内
 - HTTP `401` —— 超过宽限期或被撤销
 
-检测到前两种情况就提示用户：打开 `$PRD_AGENT_BASE/marketplace` → 右上角「接入 AI」→ 我的 Key → 点「续期一年」。
+检测到前两种情况就提示用户：打开 「智能体接入台」→「接入配置」→「凭证管理与续期」。
 
 ## 响应契约
 

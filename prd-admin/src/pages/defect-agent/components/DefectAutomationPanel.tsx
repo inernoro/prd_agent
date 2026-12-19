@@ -1,9 +1,12 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { MAP_CONSOLE } from '@/lib/agentAccessPrompts';
+import { copyToClipboard } from '@/pages/mcp-console/clipboard';
+import { useCallback, useEffect, useState } from 'react';
 import { AlertTriangle, Bot, CheckCircle2, Copy, ExternalLink, GitCommit, History, KeyRound, RefreshCw, RotateCcw, Share2 } from 'lucide-react';
 import { Button } from '@/components/design/Button';
 import { Dialog } from '@/components/ui/Dialog';
 import { MapSpinner } from '@/components/ui/VideoLoader';
-import { ensureDefectAutomationAuthorization, getDefectAutomationConsole } from '@/services';
+import { getDefectAutomationConsole } from '@/services';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/cn';
 import type {
@@ -23,7 +26,7 @@ interface DefectAutomationPanelProps {
 const DEFAULT_STATUS = 'submitted,assigned,processing';
 
 export function getAutomationPrimaryActionLabel(hasActiveAuthorization: boolean) {
-  return hasActiveAuthorization ? '重新生成并复制配置' : '生成并复制每日任务配置';
+  return hasActiveAuthorization ? '管理接入客户端' : '前往智能体接入台';
 }
 
 export function DefectAutomationPanel({
@@ -35,8 +38,7 @@ export function DefectAutomationPanel({
 }: DefectAutomationPanelProps) {
   const [data, setData] = useState<DefectAutomationConsole | null>(null);
   const [loading, setLoading] = useState(false);
-  const [creating, setCreating] = useState(false);
-  const [lastCopiedKey, setLastCopiedKey] = useState<string | null>(null);
+  const navigate = useNavigate();
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -60,45 +62,10 @@ export function DefectAutomationPanel({
   }, [open, load]);
 
   const activeAuth = data?.activeAuthorization ?? null;
-  const dailyPlan = useMemo(() => {
-    if (!data) return '';
-    if (lastCopiedKey) return data.dailyPlan.replace('{K}', lastCopiedKey);
-    return data.dailyPlan;
-  }, [data, lastCopiedKey]);
-
-  const handleCreateAndCopy = async () => {
-    setCreating(true);
-    try {
-      const res = await ensureDefectAutomationAuthorization({
-        forceNew: true,
-        projectId: projectId || undefined,
-        teamId: teamId || undefined,
-        status: DEFAULT_STATUS,
-      });
-      if (!res.success || !res.data?.apiKey) {
-        toast.error(res.error?.message || '生成缺陷处理授权失败');
-        return;
-      }
-      const copyText = res.data.dailyPlan || res.data.copyTemplate?.dailyPlan;
-      if (!copyText) {
-        toast.error('授权已创建，但复制内容为空');
-        return;
-      }
-      await navigator.clipboard.writeText(copyText);
-      setLastCopiedKey(res.data.apiKey);
-      toast.success('每日任务配置已复制');
-      await load();
-    } catch {
-      toast.error('生成缺陷处理授权失败');
-    } finally {
-      setCreating(false);
-    }
-  };
-
+  const dailyPlan = data?.dailyPlan ?? '';
   const handleCopyPlan = async () => {
-    if (!dailyPlan) return;
-    await navigator.clipboard.writeText(dailyPlan);
-    toast.success(lastCopiedKey ? '每日任务配置已复制' : '已复制配置模板，请替换 K');
+    if (await copyToClipboard(dailyPlan)) toast.success('已复制每日 MAP 任务');
+    else toast.error('复制失败，请手动复制下方任务');
   };
 
   return (
@@ -117,7 +84,7 @@ export function DefectAutomationPanel({
                   日常自动修复入口
                 </div>
                 <p className="mt-1 text-xs text-token-secondary">
-                  定时任务只需要这里复制出的 domain 和 K。缺陷由接口自动拉取，不需要手工提供缺陷链接。
+                  接入 MAP 后，把下方每日计划交给智能体。它会按当前范围领取缺陷。
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -129,8 +96,8 @@ export function DefectAutomationPanel({
                   <Share2 size={12} />
                   分享管理
                 </Button>
-                <Button variant="primary" size="sm" onClick={handleCreateAndCopy} disabled={creating}>
-                  {creating ? <MapSpinner size={12} /> : <KeyRound size={12} />}
+                <Button variant="primary" size="sm" onClick={() => { onClose(); navigate(MAP_CONSOLE); }}>
+                  <KeyRound size={12} />
                   {getAutomationPrimaryActionLabel(Boolean(activeAuth))}
                 </Button>
               </div>
@@ -156,7 +123,7 @@ export function DefectAutomationPanel({
                 <div className="mb-2 flex items-center justify-between gap-2">
                   <div>
                     <h3 className="text-sm font-medium text-token-primary">授权状态</h3>
-                    <p className="text-xs text-token-muted">默认授权永不过期；旧 K 明文不会回显，丢失时重新生成即可。</p>
+                    <p className="text-xs text-token-muted">复用已授权缺陷管理的客户端，有效期和权限可在接入台管理。</p>
                   </div>
                   {activeAuth ? (
                     <span className="inline-flex items-center gap-1 rounded-md bg-token-nested px-2 py-1 text-xs text-token-success">
@@ -166,7 +133,7 @@ export function DefectAutomationPanel({
                   ) : (
                     <span className="inline-flex items-center gap-1 rounded-md bg-token-nested px-2 py-1 text-xs text-token-warning">
                       <RotateCcw size={12} />
-                      需生成
+                      需接入
                     </span>
                   )}
                 </div>
@@ -193,7 +160,7 @@ export function DefectAutomationPanel({
                 <textarea
                   readOnly
                   value={dailyPlan}
-                  className="h-44 w-full resize-none rounded-lg border border-token-subtle bg-token-nested p-2 font-mono text-[11px] leading-5 text-token-primary outline-none"
+                  className="h-24 w-full resize-none rounded-lg border border-token-subtle bg-token-nested p-2 font-mono text-[11px] leading-5 text-token-primary outline-none"
                 />
               </section>
 
@@ -216,7 +183,7 @@ export function DefectAutomationPanel({
 
 function AutomationBoundary() {
   const items = [
-    '启动前先跑 connector 自检，协议或授权不对就停止。',
+    '启动前先自检 MAP 连接和工具权限，失败时停止。',
     '一次只处理一个缺陷，complete 回写 commit 和 PR 后再领取下一条。',
     'PR 已创建不等于完成，正式发布前不通知提交人。',
     '正式缺陷系统读写，测试或预览环境验收，报告入“缺陷修复验收报告”后回写 validation-report。',

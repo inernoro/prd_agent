@@ -1,6 +1,11 @@
+using MongoDB.Driver;
+using PrdAgent.Core.Helpers;
+using PrdAgent.Infrastructure.Database;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using PrdAgent.Api.Controllers;
+using PrdAgent.Api.Controllers.Api;
 using PrdAgent.Core.Models;
 using PrdAgent.Core.Security;
 
@@ -16,6 +21,7 @@ namespace PrdAgent.Api.Mcp;
 public sealed class McpCapability
 {
     public required string Key { get; init; }
+    internal IReadOnlyList<McpToolDef>? RegisteredTools { get; init; }
 
     /// <summary>接入向导 / 接入台上显示的名字</summary>
     public required string Title { get; init; }
@@ -62,6 +68,10 @@ public sealed class McpCapability
 /// </summary>
 public static class McpCapabilityCatalog
 {
+    public const string ScopeDefectUse = DefectAgentController.AgentFixScope;
+    public const string ScopeDefectManage = "defect-agent:manage";
+    public const string ScopeDefectShare = DefectAgentController.AgentShareScope;
+    public const string ScopeOpenApi = OpenApiController.ScopeCall;
     public const string ScopeVisualUse = "visual-agent:use";
     public const string ScopeSpeechRead = "mcp-speech:read";
     public const string ScopeSpeechGenerate = "mcp-speech:generate";
@@ -110,7 +120,7 @@ public static class McpCapabilityCatalog
         {
             Key = "knowledge",
             Title = "知识库",
-            Summary = "读你的文档空间，也能把整理好的稿子写回去；附件类暂时只收纯文本。",
+            Summary = "读你的文档空间，也能把整理好的稿子写回去；支持受控发布、图片上传和教程链接管理。",
             ReadScope = ScopeDocStoreRead,
             WriteScope = ScopeDocStoreWrite,
             WriteNeedsApproval = true,
@@ -137,21 +147,72 @@ public static class McpCapabilityCatalog
         },
         new()
         {
+            Key = "defect",
+            Title = "缺陷管理",
+            Summary = "提交和跟进缺陷，领取修复任务、回写进展和验收报告。管理档还可指派缺陷、创建和更新项目。",
+            ReadScope = ScopeDefectUse, // 基础档包含日常处理，和任务台一样并非只读。
+            WriteScope = ScopeDefectManage,
+        },
+        new()
+        {
+            Key = "defect-share",
+            Title = "缺陷分享",
+            Summary = "凭有效分享链接读取范围内的缺陷，提交评论、修复报告和处理状态。单独授予时不能领取日常任务。",
+            WriteScope = ScopeDefectShare,
+        },
+        new()
+        {
             Key = "market",
-            // 只有读这一档。上传技能包走 multipart，MCP 传不了二进制，所以没有任何工具挂在
-            // marketplace.skills:write 上 —— 之前把它摆成能力卡的写入档，等于让用户勾一个
-            // 「勾了也多不出任何工具」的空头 scope，卡片文案还写着「能把技能包发上去」。
-            // 那个 scope 本身仍然有效（市场上传 REST 接口在用），只是不该出现在接入台的向导里。
             Title = "海鲜市场",
-            Summary = "去技能市场找技能、下载并安装技能包；市场上传尚未开放为 MCP 工具，可从网页入口发布。",
+            Summary = "搜索、下载和收藏技能；写入权限还可上传、更新和删除自己的技能包。",
             ReadScope = ScopeMarketplaceRead,
-            WriteScope = null,
-            WriteNeedsApproval = false,
-            WriteImpliesRead = false,
+            WriteScope = ScopeMarketplaceWrite,
+        },
+        new()
+        {
+            Key = "open-api",
+            Title = "开放模型接口",
+            Summary = "查询可用模型与配额，按客户端的模型限制调用对话和图片生成，调用会消耗额度。",
+            WriteScope = ScopeOpenApi,
         },
     };
 
     /// <summary>本目录声明过的全部 scope（签发密钥的白名单来源）。</summary>
+    // 开放接口登记表与网关共用可见性条件。只把当前账号可使用的动态 scope 纳入自动授权。
+    internal static async Task<IReadOnlyList<AgentOpenEndpoint>> RegisteredForAsync(
+        MongoDbContext db, string ownerId, CancellationToken ct)
+    {
+        var endpoints = await db.AgentOpenEndpoints.Find(e => e.IsActive).ToListAsync(ct);
+        return endpoints.Where(e => McpGatewayController.DynamicToolVisible(e,
+            (e.RequiredScopes ?? []).Where(AgentScopeFormat.IsValid).ToHashSet(StringComparer.OrdinalIgnoreCase), ownerId)).ToList();
+    }
+
+    internal static async Task<IReadOnlyList<McpCapability>> ForOwnerAsync(
+        MongoDbContext db, string ownerId, CancellationToken ct)
+        => WithRegistered(await RegisteredForAsync(db, ownerId, ct));
+
+    internal static IReadOnlyList<McpCapability> WithRegistered(IEnumerable<AgentOpenEndpoint> endpoints)
+    {
+        var result = All.ToList();
+        foreach (var group in endpoints.SelectMany(e => (e.RequiredScopes ?? []).Where(AgentScopeFormat.IsValid)
+                     .Distinct().Select(scope => (Scope: scope, Endpoint: e))).GroupBy(x => x.Scope).OrderBy(g => g.Key))
+        {
+            var tools = group.Select(item => new McpToolDef
+            {
+                Name = McpGatewayController.DynamicToolName(item.Endpoint),
+                Description = string.IsNullOrWhiteSpace(item.Endpoint.Description) ? item.Endpoint.Title : item.Endpoint.Description,
+                PathTemplate = item.Endpoint.Path, Method = item.Endpoint.HttpMethod, RequiredScope = group.Key,
+            }).ToList();
+            var writes = tools.Any(t => !HttpMethods.IsGet(t.Method));
+            result.Add(new McpCapability
+            {
+                Key = group.Key, Title = group.First().Endpoint.Title, Summary = group.Key,
+                ReadScope = writes ? null : group.Key, WriteScope = writes ? group.Key : null, RegisteredTools = tools,
+            });
+        }
+        return result;
+    }
+
     public static readonly IReadOnlySet<string> AllScopes =
         All.SelectMany(c => c.AllScopes()).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
@@ -172,7 +233,7 @@ public static class McpCapabilityCatalog
     public static readonly IReadOnlySet<string> PermissionCheckedScopes = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
         ScopeVisualUse, ScopeLiteraryUse, ScopeWebPagesRead, ScopeWebPagesWrite,
-        ScopeTasksUse, ScopeTasksManage,
+        ScopeTasksUse, ScopeTasksManage, ScopeDefectUse, ScopeDefectManage,
         ScopeSpeechRead, ScopeSpeechGenerate,
     };
 
@@ -189,7 +250,7 @@ public static class McpCapabilityCatalog
     /// 就存在（走原始密钥接口就能签），但接入台把它变成了一次点击，所以这里必须收住。
     /// </summary>
     public static readonly IReadOnlySet<string> IssuanceOnlyPermissionCheckedScopes =
-        new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ScopeDocStoreRead, ScopeDocStoreWrite };
+        new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ScopeDocStoreRead, ScopeDocStoreWrite, ScopeDefectShare, ScopeOpenApi };
 
     /// <summary>签发一把带这个 scope 的密钥时，要不要先看密钥主人自己有没有对应权限位。</summary>
     public static bool IsIssuancePermissionChecked(string scope) =>
@@ -210,8 +271,9 @@ public static class McpCapabilityCatalog
     /// 顺序跟着 <see cref="All"/> 的声明走，不用 <see cref="AllScopes"/> 那个集合：
     /// 集合的枚举顺序不作保证，而这份清单会原样进审计与接入台展示，顺序抖动会让人以为权限变了。
     /// </summary>
-    public static IReadOnlyList<string> AutoScopesFor(IReadOnlyCollection<string> ownedPermissions) =>
-        All.SelectMany(c => c.AllScopes())
+    public static IReadOnlyList<string> AutoScopesFor(IReadOnlyCollection<string> ownedPermissions,
+        IReadOnlyList<McpCapability>? catalog = null) =>
+        (catalog ?? All).SelectMany(c => c.AllScopes())
            .Where(s => !IsIssuancePermissionChecked(s) || PermissionsAllowScope(ownedPermissions, s))
            .Select(s => NormalizeScope(s, ownedPermissions))
            .Distinct(StringComparer.OrdinalIgnoreCase)
@@ -232,9 +294,10 @@ public static class McpCapabilityCatalog
     public static IReadOnlyList<string> EffectiveScopesFor(
         AgentApiKeyScopeMode mode,
         IEnumerable<string>? storedScopes,
-        IReadOnlyCollection<string> ownedPermissions)
+        IReadOnlyCollection<string> ownedPermissions,
+        IReadOnlyList<McpCapability>? catalog = null)
         => mode == AgentApiKeyScopeMode.Auto
-            ? AutoScopesFor(ownedPermissions)
+            ? AutoScopesFor(ownedPermissions, catalog)
             : (storedScopes ?? Enumerable.Empty<string>())
                 .Where(s => !string.IsNullOrWhiteSpace(s))
                 .Where(s => !string.Equals(s, ScopeWebPagesPublish, StringComparison.OrdinalIgnoreCase))
@@ -258,10 +321,10 @@ public static class McpCapabilityCatalog
     public static IReadOnlyList<string> EffectiveScopesForKey(
         AgentApiKey key,
         IReadOnlyCollection<string> ownedPermissions,
-        DateTime nowUtc)
+        DateTime nowUtc, IReadOnlyList<McpCapability>? catalog = null)
     {
         if (!AgentApiKey.IsUsableAt(key, nowUtc, out _)) return Array.Empty<string>();
-        return EffectiveScopesFor(key.ScopeMode, key.Scopes, ownedPermissions);
+        return EffectiveScopesFor(key.ScopeMode, key.Scopes, ownedPermissions, catalog);
     }
 
     public static McpCapability? ByScope(string scope) =>
@@ -270,6 +333,7 @@ public static class McpCapabilityCatalog
     /// <summary>归属某块能力的内置工具（按 scope 反查，不另维护清单）。</summary>
     public static IReadOnlyList<McpToolDef> ToolsOf(McpCapability capability)
     {
+        if (capability.RegisteredTools != null) return capability.RegisteredTools;
         var scopes = capability.AllScopes().ToHashSet(StringComparer.OrdinalIgnoreCase);
         return McpBuiltinTools.All.Where(t => scopes.Contains(t.RequiredScope)).ToList();
     }
@@ -277,7 +341,12 @@ public static class McpCapabilityCatalog
     /// <summary>
     /// scope 换算成后台权限位：`a:b` → `a.b`。与 AdminPermissionMiddleware.HasScopeGrant 同口径。
     /// </summary>
-    public static string ToPermission(string scope) => scope.Replace(':', '.');
+    public static string ToPermission(string scope) => scope.ToLowerInvariant() switch
+    {
+        ScopeDefectShare => AdminPermissionCatalog.DefectAgentUse,
+        ScopeOpenApi => AdminPermissionCatalog.Access,
+        _ => scope.Replace(':', '.'),
+    };
 
     /// <summary>
     /// 持有 <paramref name="ownedPermissions"/> 的用户，能不能被授予 <paramref name="scope"/>。
@@ -285,6 +354,8 @@ public static class McpCapabilityCatalog
     /// </summary>
     public static bool PermissionsAllowScope(IReadOnlyCollection<string> ownedPermissions, string scope)
     {
+        if (string.Equals(scope, ScopeDefectManage, StringComparison.OrdinalIgnoreCase)
+            && !PermissionsAllowScope(ownedPermissions, ScopeDefectUse)) return false;
         var required = ToPermission(scope);
         // super 是全站通配（AdminPermissionMiddleware 就是这么认的）。不认它的话，
         // 持 super 的管理员界面上用得了这些功能、却签不出对应的密钥，接入台还把能力显示成灰的。

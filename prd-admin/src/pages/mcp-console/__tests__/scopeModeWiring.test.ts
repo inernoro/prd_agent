@@ -54,3 +54,19 @@ describe('自动 / 手动能力范围的接线', () => {
     expect(source).not.toContain("type Step = 'capabilities'");
   });
 });
+
+describe('跨页面接入一致性', () => {
+  it('业务页面统一进入接入台，只有接入向导能创建智能体凭证', () => {
+    const pages = path.resolve(DIR, '..');
+    const issuers = fs.readdirSync(pages, { recursive: true, encoding: 'utf8' })
+      .filter(file => /\.tsx?$/.test(file) && !/(__tests__|\.test\.|\.spec\.)/.test(file))
+      .filter(file => /\b(?:createAgentApiKey|ensureDefectAutomationAuthorization)\s*\(/.test(fs.readFileSync(path.join(pages, file), 'utf8')))
+      .map(file => file.split(path.sep).join('/'));
+    expect(issuers).toEqual(['mcp-console/ConnectAgentDialog.tsx']);
+    for (const file of ['marketplace/MarketplacePage', 'document-store/DocumentStorePage',
+      'defect-agent/components/DefectAutomationPanel', 'defect-agent/components/ShareDefectDialog',
+      'defect-agent/components/SharesListPanel']) {
+      expect(read('../' + file + '.tsx'), file).toContain('navigate(MAP_CONSOLE');
+    }
+  });
+});

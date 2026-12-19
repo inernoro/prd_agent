@@ -51,6 +51,22 @@ public class McpConsoleController : ControllerBase
     /// </summary>
     private string BuildEndpointUrl() => $"{Request.ResolveExternalBaseUrl()}/api/mcp";
 
+    public sealed record PairRequest(string Code);
+
+    [HttpPost("~/api/mcp/pair")]
+    [AllowAnonymous]
+    [RequestSizeLimit(1024)]
+    public async Task<IActionResult> Pair([FromBody] PairRequest request,
+        [FromServices] McpPairingService pairing, CancellationToken ct)
+    {
+        Response.Headers.CacheControl = "no-store";
+        var apiKey = await pairing.RedeemAsync(request.Code, ct);
+        if (apiKey == null)
+            return Unauthorized(ApiResponse<object>.Fail(ErrorCodes.INVALID_CREDENTIALS,
+                "配对码无效、已过期或已使用，请检查已有连接或返回智能体接入台重新接入。"));
+        return Ok(ApiResponse<object>.Ok(new { apiKey }));
+    }
+
     [HttpGet("overview")]
     public async Task<IActionResult> Overview(CancellationToken ct)
     {
@@ -67,7 +83,8 @@ public class McpConsoleController : ControllerBase
         var activeKeys = allKeys.Where(k => AgentApiKey.IsUsableAt(k, nowUtc, out _)).ToList();
         // 「已授权」要跟鉴权口径一致：受权限位把关的 scope，权限被回收后鉴权时就会被剥掉，
         // 面板不能还显示成已授权 —— 否则用户看到的和智能体实际能用的是两回事。
-        var grantedScopes = activeKeys.SelectMany(k => EffectiveScopesOf(k, ownedPermissions))
+        var catalog = await McpCapabilityCatalog.ForOwnerAsync(_db, userId, ct);
+        var grantedScopes = activeKeys.SelectMany(k => EffectiveScopesOf(k, ownedPermissions, catalog))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         var since = McpUsageService.TodayStartUtc();
@@ -79,7 +96,7 @@ public class McpConsoleController : ControllerBase
         var hasHistory = await HasAnyHistoryAsync(userId, ct);
         var callTrend = await CallTrendAsync(userId, nowUtc, ct);
 
-        var capabilities = McpCapabilityCatalog.All.Select(cap =>
+        var capabilities = catalog.Select(cap =>
         {
             var tools = McpCapabilityCatalog.ToolsOf(cap);
             var scopes = cap.AllScopes().ToList();
@@ -128,7 +145,7 @@ public class McpConsoleController : ControllerBase
         {
             var usable = AgentApiKey.IsUsableAt(k, nowUtc, out _);
             var expired = !usable && !k.RevokedAt.HasValue && k.HasExpiredAt(nowUtc);
-            var scopes = McpCapabilityCatalog.EffectiveScopesForKey(k, ownedPermissions, nowUtc);
+            var scopes = McpCapabilityCatalog.EffectiveScopesForKey(k, ownedPermissions, nowUtc, catalog);
             return new
             {
                 keyId = k.Id,
@@ -152,7 +169,7 @@ public class McpConsoleController : ControllerBase
                 missingCapabilities = k.ScopeMode == AgentApiKeyScopeMode.Auto
                                       || !usable
                     ? new List<object>()
-                    : MissingCapabilitiesOf(k, ownedPermissions),
+                    : MissingCapabilitiesOf(k, ownedPermissions, catalog),
                 isActive = usable,
                 unusableReason = usable ? null : k.RevokedAt.HasValue ? "revoked"
                     : expired ? "expired" : "disabled",
@@ -409,7 +426,8 @@ public class McpConsoleController : ControllerBase
         var ownedPermissions = await _permissions.GetEffectivePermissionsAsync(userId, isRoot, ct);
         // 自动模式的钥匙库里存的是空清单 —— 照着它算，自检会报「0 个工具」，
         // 而它连上去其实什么都调得动。走与鉴权同一处的推导。
-        var scopes = EffectiveScopesOf(key, ownedPermissions)
+        var endpoints = await McpCapabilityCatalog.RegisteredForAsync(_db, userId, ct);
+        var scopes = EffectiveScopesOf(key, ownedPermissions, McpCapabilityCatalog.WithRegistered(endpoints))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         var visible = McpBuiltinTools.All
             .Where(t => McpCapabilityCatalog.ScopeSatisfies(scopes, t.RequiredScope))
@@ -421,7 +439,6 @@ public class McpConsoleController : ControllerBase
         // 自检只扫内置的话，一把只带动态 scope 的钥匙会被报成「0 个工具」，
         // 而它连上去其实好好的 —— 自检的用处就是回答「授权对不对」，报少了比不报还糟。
         // 可见性判据复用网关那一处 McpGatewayController.DynamicToolVisible，不另写一份。
-        var endpoints = await _db.AgentOpenEndpoints.Find(e => e.IsActive).ToListAsync(ct);
         visible.AddRange(endpoints
             .Where(e => McpGatewayController.DynamicToolVisible(e, scopes, key.OwnerUserId))
             .Select(e => new VisibleTool(
@@ -455,8 +472,8 @@ public class McpConsoleController : ControllerBase
     /// 面板与鉴权必须走同一个口径 —— 上一版就栽在这上面：面板照 IsActive 判、鉴权照能不能用判，
     /// 于是用户看到「已连接、已授权」，而它发的每个请求都被拒。
     /// </summary>
-    private static IReadOnlyList<string> EffectiveScopesOf(AgentApiKey key, IReadOnlyList<string> ownedPermissions)
-        => McpCapabilityCatalog.EffectiveScopesForKey(key, ownedPermissions, DateTime.UtcNow);
+    private static IReadOnlyList<string> EffectiveScopesOf(AgentApiKey key, IReadOnlyList<string> ownedPermissions, IReadOnlyList<McpCapability> catalog)
+        => McpCapabilityCatalog.EffectiveScopesForKey(key, ownedPermissions, DateTime.UtcNow, catalog);
 
     /// <summary>
     /// 「你自己有、但没开给这台客户端」的能力。只对手动模式成立。
@@ -475,7 +492,7 @@ public class McpConsoleController : ControllerBase
     /// 代价是：「你还可以再给它写入档」这句话现在说不出来。那要给这个字段带上档位
     ///（read/write），是新的语义类别 —— 按 §5.5 归后续 PR，见 https://github.com/inernoro/prd_agent/blob/853023509128fb785541408fd88591db860ce9bf/doc/debt.platform.md #23。
     /// </summary>
-    private static List<object> MissingCapabilitiesOf(AgentApiKey key, IReadOnlyList<string> ownedPermissions)
+    private static List<object> MissingCapabilitiesOf(AgentApiKey key, IReadOnlyList<string> ownedPermissions, IReadOnlyList<McpCapability> catalog)
     {
         // held 必须取**有效**清单，不能读库里存的那份原始 scope。
         // 权限被回收之后两者会分叉：一把存着写入 scope 的手动钥匙，主人失去该模块权限时，
@@ -486,7 +503,7 @@ public class McpConsoleController : ControllerBase
         var held = McpCapabilityCatalog
             .EffectiveScopesFor(key.ScopeMode, key.Scopes, ownedPermissions)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        return McpCapabilityCatalog.All
+        return catalog
             .Where(cap => cap.AllScopes().Any(s => ScopeAvailable(s, ownedPermissions))
                           && cap.AllScopes().All(s =>
                               !ScopeAvailable(s, ownedPermissions) || !McpCapabilityCatalog.ScopeSatisfies(held, s)))
@@ -498,7 +515,7 @@ public class McpConsoleController : ControllerBase
     /// 某个 scope 我自己签不签得出来：不受权限位把关的恒真，受把关的看权限位。
     ///
     /// 判据按 **scope** 而不是按能力整块判，且用的是签发口径（IsIssuancePermissionChecked）——
-    /// 与 AgentApiKeysController.ValidateScopeAsync 同一个函数。两处不同口径的后果是
+    /// 与 AgentApiKeysController.ValidateScope 同一个函数。两处不同口径的后果是
     /// 面板上写着「可以开通」，一点却被签发接口打回来：把用户请到门口再关门。
     /// </summary>
     private static bool ScopeAvailable(string? scope, IReadOnlyCollection<string> ownedPermissions)
