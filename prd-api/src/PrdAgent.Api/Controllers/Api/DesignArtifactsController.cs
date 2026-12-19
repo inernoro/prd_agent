@@ -337,20 +337,15 @@ public sealed partial class DesignArtifactsController : ControllerBase
         if (references.Count > 3)
             return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, "首版一次最多引用 3 篇知识"));
         IReadOnlyList<DesignKnowledgeSnapshot> snapshots;
-        DesignKnowledgeOriginalSnapshot? originals = null;
+        DesignKnowledgeOriginalSnapshot? originals;
         try
         {
             var identities = references.Select(reference => new DesignKnowledgeReferenceIdentity(
                     reference.EntryId ?? string.Empty,
                     reference.StoreId ?? string.Empty,
                     reference.ContentHash)).ToList();
-            if (identities.Count == 0) snapshots = Array.Empty<DesignKnowledgeSnapshot>();
-            else
-            {
-                var workspace = await _knowledgeSnapshots.ResolveWorkspaceForRunAsync(userId, identities, CancellationToken.None);
-                snapshots = workspace.KnowledgeReferences;
-                originals = workspace.Originals;
-            }
+            (snapshots, originals) = await ResolveRunKnowledgeAsync(_knowledgeSnapshots, userId, identities,
+                lessonTextOnly: quickCreation != null && !isCodeFilm, CancellationToken.None);
         }
         catch (DesignKnowledgeSnapshotException ex)
         {
@@ -1591,6 +1586,20 @@ public sealed partial class DesignArtifactsController : ControllerBase
         if (string.IsNullOrWhiteSpace(value)) return null;
         var trimmed = value.Trim();
         return trimmed.Length <= maxLength ? trimmed : trimmed[..maxLength];
+    }
+
+    internal static async Task<(IReadOnlyList<DesignKnowledgeSnapshot> Snapshots, DesignKnowledgeOriginalSnapshot? Originals)>
+        ResolveRunKnowledgeAsync(IDesignKnowledgeSnapshotResolver resolver, string userId,
+            IReadOnlyList<DesignKnowledgeReferenceIdentity> identities, bool lessonTextOnly, CancellationToken ct)
+    {
+        if (identities.Count == 0) return (Array.Empty<DesignKnowledgeSnapshot>(), null);
+        // 快速创作仅交互课传入知识引用。正文及哈希由服务端复核，派发前由 Worker 再核验权限和版本。
+        // 旧知识的附件可能没有可信存储引用，正文课程无需读取或下发这些原件。
+        if (lessonTextOnly)
+            return (await resolver.ResolveForRunAsync(userId, identities, ct), null);
+
+        var workspace = await resolver.ResolveWorkspaceForRunAsync(userId, identities, ct);
+        return (workspace.KnowledgeReferences, workspace.Originals);
     }
 
     private IActionResult KnowledgeReferenceFailure(DesignKnowledgeSnapshotException ex) =>

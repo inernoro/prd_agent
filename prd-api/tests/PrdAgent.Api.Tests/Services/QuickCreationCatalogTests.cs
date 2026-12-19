@@ -1,3 +1,4 @@
+using Moq;
 using PrdAgent.Api.Controllers.Api;
 using PrdAgent.Api.Services;
 using PrdAgent.Core.Models;
@@ -19,6 +20,38 @@ public sealed class QuickCreationCatalogTests
         Assert.Contains("data-lesson-action", lesson.GeneratePrompt);
         Assert.Contains("系统字体", lesson.GeneratePrompt);
         Assert.Contains("data-lesson-result", lesson.GeneratePrompt);
+    }
+
+    [Fact]
+    public async Task Lesson_UsesVerifiedTextWithoutDownloadingOriginals_AndKeepsWorkspaceChecks()
+    {
+        var resolver = new Mock<IDesignKnowledgeSnapshotResolver>(MockBehavior.Strict);
+        var hash = QuickCreationCatalog.Hash("教材正文"u8.ToArray());
+        DesignKnowledgeReferenceIdentity[] refs = [new("entry", "store", hash)];
+        DesignKnowledgeSnapshot[] text = [new() { EntryId = "entry", StoreId = "store", Content = "教材正文", ContentHash = hash }];
+        resolver.Setup(r => r.ResolveForRunAsync("reader", refs, CancellationToken.None)).ReturnsAsync(text);
+        resolver.Setup(r => r.ResolveWorkspaceForRunAsync("reader", refs, CancellationToken.None))
+            .ThrowsAsync(new DesignKnowledgeSnapshotException("INVALID_FORMAT", "缺少可信存储引用"));
+
+        var lesson = await DesignArtifactsController.ResolveRunKnowledgeAsync(
+            resolver.Object, "reader", refs, true, CancellationToken.None);
+        Assert.Same(text, lesson.Snapshots);
+        Assert.Null(lesson.Originals);
+        await Assert.ThrowsAsync<DesignKnowledgeSnapshotException>(() => DesignArtifactsController.ResolveRunKnowledgeAsync(
+            resolver.Object, "reader", refs, false, CancellationToken.None));
+        resolver.VerifyAll();
+    }
+
+    [Fact]
+    public async Task Lesson_RefusesStaleOrRevokedText()
+    {
+        var resolver = new Mock<IDesignKnowledgeSnapshotResolver>(MockBehavior.Strict);
+        DesignKnowledgeReferenceIdentity[] refs = [new("entry", "store", new string('a', 64))];
+        resolver.Setup(r => r.ResolveForRunAsync("reader", refs, CancellationToken.None))
+            .ThrowsAsync(new DesignKnowledgeSnapshotException("INVALID_FORMAT", "请重新选择教材"));
+        await Assert.ThrowsAsync<DesignKnowledgeSnapshotException>(() => DesignArtifactsController.ResolveRunKnowledgeAsync(
+            resolver.Object, "reader", refs, true, CancellationToken.None));
+        resolver.VerifyAll();
     }
 
     [Fact]
