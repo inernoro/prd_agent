@@ -1055,7 +1055,7 @@ export default function CdsAgentPage() {
     [nowTick, sessions],
   );
   const activeSession = sessions.find((item) => item.id === activeSessionId) ?? sortedSessions[0] ?? null;
-  const activeSessionRef = useRef(activeSession);
+  const activeSessionRef = useRef<InfraAgentSessionView | null>(activeSession);
   useLayoutEffect(() => {
     activeSessionRef.current = activeSession;
     return () => { activeSessionRef.current = null; };
