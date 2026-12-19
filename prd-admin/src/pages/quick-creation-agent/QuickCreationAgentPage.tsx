@@ -4,13 +4,17 @@
  * - 版式沿用网页生成工作台（WorkbenchLayout）：左栏一个对话 + 底部一个输入框；右栏是选模板、管理资料和预览。窄屏切成「对话 / 预览」。
  * - 与「视频创作智能体」的区别：那边用生成式视频模型出镜头，这里用文稿 + 配音 + 可复用的模板画面代码。
  */
-import { useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { PageHeader } from '@/components/design/PageHeader';
+import { SegmentPills } from '@/components/design/SegmentPills';
+import { MobileCreateSlot } from '@/components/mobile/createSlot';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ClipboardEvent, type ReactNode } from 'react';
 import { creativeId } from '../cds-agent/projectCreation';
 import { useAuthStore } from '@/stores/authStore';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowUp, BookOpen, Check, ChevronDown, ChevronLeft, CircleCheck, ExternalLink, FileText, Globe, LayoutList, Paperclip, Plus, Video, X } from 'lucide-react';
 import * as Popover from '@radix-ui/react-popover';
-import { useIsMobile } from '@/hooks/useBreakpoint';
+import { useIsDesktop, useIsMobile } from '@/hooks/useBreakpoint';
 import { Composer, useComposerVoice } from './Composer';
 import { lessonPatterns, lessonRequest, type LessonPattern } from './lessonPatterns';
 import { LessonPatterns } from './LessonGallery';
@@ -25,7 +29,7 @@ import { VideoShelf } from '@/pages/video-library/VideoShelf';
 import { PauseActions, PauseCreation, PausedCreation } from './PauseCreation';
 import { createHostedSiteEditRun } from '@/services/real/webPages';
 import { activeSiteEditRunStorageKey } from '@/components/web-hosting/siteEditPreview';
-import { PaneTabs, Segmented, WorkbenchLayout, WorkbenchPreview, type WorkbenchPane } from '@/components/web-hosting/workbench/WorkbenchParts';
+import { WorkbenchLayout, WorkbenchPreview, type WorkbenchPane } from '@/components/web-hosting/workbench/WorkbenchParts';
 import {
   addKnowledgeAttachment, approveQuickCreationTrial, createQuickCreationRun, estimateQuickCreation, getQuickCreationRun, listQuickCreationAssets, listQuickCreationTemplates, listQuickCreationWorks,
   addTextAttachment, getQuickCreationNarration, getQuickCreationPreferences, setQuickCreationPreferences, publishQuickCreationRun, replaceQuickCreationNarration, retryAttachmentRead, retryQuickCreationRun, uploadQuickCreationAttachment,
@@ -74,6 +78,8 @@ function runBadge(run: QcRun) {
 export function QuickCreationAgentPage() {
   const navigate = useNavigate();
   const isMobile = useIsMobile();
+  const splitView = useIsDesktop();
+  const createSlot = useContext(MobileCreateSlot);
   const [params, setParams] = useSearchParams();
   const runId = params.get('run');
   const briefId = params.get('brief');
@@ -221,15 +227,30 @@ export function QuickCreationAgentPage() {
     return () => controller.abort();
   }, [browserFilm, projectVideo]);
   useEffect(() => { setVoiceEditChoice(undefined); setNarrationChangeError(undefined); }, [runId]);
-  const refreshWorks = useCallback(() => {
+  const [worksAttempt, setWorksAttempt] = useState(0);
+  const [worksFailed, setWorksFailed] = useState(false);
+  useEffect(() => {
+    let active = true;
+    setWorksFailed(false);
     void listQuickCreationWorks().then(res => {
+      if (!active) return;
       if (res.success) {
         setWorks(res.data.items);
         setWorksTotal(res.data.total);
-      }
-    });
-  }, []);
-  useEffect(() => { refreshWorks(); }, [refreshWorks, runId, view]);
+      } else setWorksFailed(true);
+    }).catch(() => { if (active) setWorksFailed(true); });
+    return () => { active = false; };
+  }, [worksAttempt, runId, view]);
+  const worksFeedback = worksFailed ? (
+    <div className="flex items-center justify-center gap-2 py-6 text-sm text-token-secondary" role="status">
+      暂时无法读取作品
+      <Button variant="secondary" size="sm" onClick={() => setWorksAttempt(n => n + 1)}>重试</Button>
+    </div>
+  ) : worksTotal == null ? (
+    <div className="flex items-center justify-center gap-2 py-6 text-sm text-token-secondary" role="status">
+      <MapSpinner size={14} />正在读取作品
+    </div>
+  ) : null;
   /* 产物在打开「产物」页签或切换范围时读取 */
   useEffect(() => {
     if (rightTab !== 'assets') return;
@@ -621,40 +642,49 @@ export function QuickCreationAgentPage() {
   const badge = run && view !== 'works' ? runBadge(run) : null;
   const inCreationProject = Boolean(runId || view === 'works' || chatting);
   const backToEmergence = emergenceReturn(handoff?.work.id ?? workId ?? (runId ? run?.emergenceWorkId : null));
+  const title = view === 'works' ? '我的作品' : run?.title ?? (runId || chatting || attachments.length ? draftTitle : lesson ? '交互课' : '快速创作');
+  const backLabel = backToEmergence ? '回到涌现' : inCreationProject ? '返回快速创作首页'
+    : lesson ? '返回快速创作' : projectSession ? '回到项目对话'
+    : fromHosting ? '返回网页托管' : fromVideos ? '返回视频库' : '返回百宝箱';
+  const goBack = () => {
+    if (backToEmergence) { clearEmergenceReturn(); navigate(backToEmergence); return; }
+    if (inCreationProject) startNew();
+    else if (lesson) setParams({});
+    else if (projectSession) navigate(projectPath);
+    else navigate(fromHosting ? '/web-pages' : fromVideos ? '/videos' : '/ai-toolbox');
+  };
+  const newAction = createSlot
+    ? createPortal(<button type="button" className="mobile-create-trigger" aria-label="新建" onClick={startNew}>
+        <span><Plus size={21} aria-hidden /></span>
+      </button>, createSlot)
+    : <Button variant={view === 'works' ? 'primary' : 'secondary'} size="sm" onClick={startNew}>
+        <Plus size={15} aria-hidden />新建
+      </Button>;
   const header = (
-    <header className={`flex min-h-14 shrink-0 items-center gap-2 px-2 py-2 md:gap-3 md:px-5 ${runId || view === 'works' ? 'border-b border-token-subtle' : ''}`}>
-      <button type="button" aria-label={backToEmergence ? '回到涌现' : inCreationProject ? '返回快速创作首页' : projectSession ? '回到项目对话' : fromHosting ? '返回网页托管' : fromVideos ? '返回视频库' : lesson ? '返回快速创作' : '返回百宝箱'} title={backToEmergence ? '回到涌现里的这条方向' : undefined} data-testid="qc-back" onClick={() => {
-        /* 从涌现出来做的短片，回到那条方向，不停在快速创作首页 */
-        if (backToEmergence) { clearEmergenceReturn(); navigate(backToEmergence); return; }
-        if (inCreationProject) startNew(); else if (lesson) setParams({}); else if (projectSession) navigate(projectPath); else navigate(fromHosting ? '/web-pages' : fromVideos ? '/videos' : '/ai-toolbox');
-      }} className="qc-icon-btn"><ChevronLeft size={18} /></button>
-      <div className="min-w-0 flex-1">
-        {runId && <div className="flex items-center gap-2">
-          <span className="text-[11px] text-token-muted">快速创作</span>
-          {/* 窄屏把状态放到标题上方这一行，标题保持完整宽度 */}
-          {badge && <span className="md:hidden"><Badge size="sm" variant={badge.variant}>{badge.label}</Badge></span>}
-        </div>}
-        <div className="truncate text-[15px] font-semibold text-token-primary" data-qc="project-title">
-          {view === 'works' ? '我的作品' : run?.title ?? (runId || chatting || attachments.length ? draftTitle : '快速创作')}
-        </div>
-      </div>
-      {(originSession || projectSession) && <Button variant="secondary" size="sm" className="max-md:min-h-11" onClick={() =>
-        navigate(run?.isOwner ? projectPath + '&creation=' + encodeURIComponent(run.id) : projectPath)}>
-        {originSession ? '查看项目作品' : run?.isOwner ? '带回项目' : '回到项目'}
-      </Button>}
-      {badge && <span className="hidden md:inline-flex"><Badge variant={badge.variant}>{badge.label}</Badge></span>}
-      {view !== 'works' && (
-        <Button variant="ghost" size="sm" className="max-md:min-h-11" data-qc="works-link" onClick={() => {
-          if (recentWorks.current) {
-            setRecentTab('mine');
-            recentWorks.current.scrollIntoView({ block: 'start' });
-          } else showPage({ view: 'works' });
-        }} aria-label={`我的作品${worksTotal != null ? `，共 ${worksTotal} 个` : ''}`}>
-          <LayoutList size={15} /><span className="hidden sm:inline">我的作品</span> {worksTotal ?? ''}
-        </Button>
-      )}
-      {(runId || chatting) && view !== 'works' && <Button variant="secondary" size="sm" className="max-md:min-h-11" onClick={startNew} aria-label="新建"><Plus size={14} /><span className="hidden sm:inline">新建</span></Button>}
-    </header>
+    <div className="qc-page-head shrink-0 px-2 md:px-4 md:pb-2">
+      <PageHeader title={title} onBack={goBack} backLabel={backLabel}
+        meta={view === 'works' ? null : run && !runError && !splitView ? (
+          <SegmentPills<WorkbenchPane> ariaLabel="创作视图" semantics="tabs" value={pane} onChange={setPane}
+            options={[{ value: 'chat', label: '对话' }, { value: 'preview', label: '预览' }]} />
+        ) : badge && <Badge variant={badge.variant}>{badge.label}</Badge>}
+        actions={<>
+          {(originSession || projectSession) && <Button variant="secondary" size="sm" onClick={() =>
+            navigate(run?.isOwner ? projectPath + '&creation=' + encodeURIComponent(run.id) : projectPath)}>
+            {originSession ? '查看项目作品' : run?.isOwner ? '带回项目' : '回到项目'}
+          </Button>}
+          {view !== 'works' && (
+            <Button variant="ghost" size="sm" className="min-w-11" data-qc="works-link"
+              onClick={() => {
+                if (!recentWorks.current) { showPage({ view: 'works' }); return; }
+                setRecentTab('mine');
+                recentWorks.current.scrollIntoView({ block: 'start' });
+              }} aria-label="我的作品">
+              <LayoutList size={16} aria-hidden /><span className={runId ? 'hidden sm:inline' : ''}>我的作品</span>
+            </Button>
+          )}
+          {inCreationProject && newAction}
+        </>} />
+    </div>
   );
 
   if (view === 'works') {
@@ -662,7 +692,7 @@ export function QuickCreationAgentPage() {
       <div className="qc-scope flex h-full min-h-0 flex-col" data-qc-ready="works">
         {header}
         <div className="min-h-0 flex-1 overflow-y-auto">
-          <WorksList works={works} total={worksTotal} templates={templates} onOpen={openRun} onCreate={startNew} />
+          <WorksList feedback={worksFeedback} works={works} total={worksTotal} templates={templates} onOpen={openRun} />
         </div>
       </div>
     );
@@ -686,10 +716,8 @@ export function QuickCreationAgentPage() {
   const composerStatus = quickBlockReason ?? (lesson ? '可以生成交互课' : hasScript ? '分镜已就绪，可以确认并继续'
     : briefReady ? '可以直接生成' : `可以生成${OUTPUT_LABEL[kind]}`);
   const outputSwitch = (
-    <span data-qc-touch-exempt className="inline-flex shrink-0">
-      <Segmented<OutputKind> label="选择产出" value={kind} onChange={setKind}
+    <SegmentPills<OutputKind> ariaLabel="选择产出" value={kind} onChange={setKind}
         options={[{ value: 'video', label: '视频', title: '能播放的成片：配音、字幕与画面' }, { value: 'web', label: '网页', title: '能浏览的网页：桌面与手机都能读' }]} />
-    </span>
   );
   /* 「做成什么」按钮：产出、时长、先试看都收在这里，输入框上只露一个词 */
   const durationLabel = durationShort(duration, estimate);
@@ -784,7 +812,7 @@ export function QuickCreationAgentPage() {
               void addFiles(files);
             }} />
           {lesson ? (
-            <Button type="button" size="sm" variant="secondary" className="qc-pick-lesson" onClick={openKnowledge}>
+            <Button type="button" size="sm" variant="secondary" className="qc-pick-lesson toolbar-fill" onClick={openKnowledge}>
               <BookOpen size={15} aria-hidden />选教材
             </Button>
           ) : <Popover.Root open={plusOpen} onOpenChange={setPlusOpen}>
@@ -846,15 +874,13 @@ export function QuickCreationAgentPage() {
     </div>
   );
   const landingBody = (
-    <div className="qc-landing relative isolate h-full overflow-y-auto" data-qc="landing">
-      <img src="/quick-creation/landing-background.webp" alt="" aria-hidden="true" decoding="async"
-        className="qc-landing-background pointer-events-none absolute inset-x-0 top-0 -z-10 w-full object-cover object-center" />
-      <div className="mx-auto w-full max-w-[780px] px-4 pb-24 pt-[min(13vh,112px)] max-md:pt-8">
-        <h1 className="m-0 text-center text-[34px] font-semibold leading-tight tracking-[-0.02em] text-token-primary max-md:text-[24px]">{lesson ? '把知识库教材做成交互课' : '把一份文档，变成视频或网页'}</h1>
-        {lesson && <p className="mt-3 text-center text-sm leading-relaxed text-token-secondary">
-          选择 1 至 3 篇教材。用精选模板开课，也可以自己设计练习。
+    <div className="qc-landing h-full overflow-y-auto" data-qc="landing">
+      <div className="mx-auto w-full max-w-[792px] px-3 pb-8 pt-[clamp(2rem,8vh,5.5rem)] max-md:pt-4 md:px-4">
+        <h2 className="m-0 text-center text-[28px] font-semibold leading-tight tracking-tight text-token-primary max-md:text-[21px]">{lesson ? '把知识库教材做成交互课' : '把一份文档，变成视频或网页'}</h2>
+        {lesson && <p className="mt-2 text-center text-[14px] leading-relaxed text-token-secondary">
+          选 1 至 3 篇教材，套用模板或自己设计练习。
         </p>}
-        <div className="mt-8 max-md:mt-6">{composer}</div>
+        <div className="mt-6 max-md:mt-4">{composer}</div>
         {lesson && <LessonPatterns current={pattern} onPick={item => {
           setPattern(item);
           askRef.current?.scrollIntoView?.({ block: 'nearest' });
@@ -866,7 +892,7 @@ export function QuickCreationAgentPage() {
         </div>}
         <StyleInspiration templates={templates} selectedId={template?.id} onSelect={selectStyle} onBrowseAll={() => setStyleSheetOpen(true)} />
         {!lesson && browserFilm && <div className="mt-12"><VideoShelf scope="team" compact /></div>}
-        <RecentWorks sectionRef={recentWorks} tab={recentTab} onTabChange={setRecentTab} works={works} total={worksTotal} templates={templates} onOpenWork={openRun} onAllWorks={() => showPage({ view: 'works' })} currentStyleId={template?.id}
+        <RecentWorks feedback={worksFeedback} sectionRef={recentWorks} tab={recentTab} onTabChange={setRecentTab} works={works} total={worksTotal} templates={templates} onOpenWork={openRun} onAllWorks={() => showPage({ view: 'works' })} currentStyleId={template?.id}
           onUseStyle={a => { selectStyle(a.templateId); toast.info(`已换成「${templates.find(t => t.id === a.templateId)?.name ?? ''}」风格`, '放进你自己的稿件就能用这个风格生成'); }}
           onOpenAsset={a => openRun(a.runId)}
           onOpenHosting={a => navigate(`/web-pages?focusSite=${encodeURIComponent(a.siteId ?? '')}`)} />
@@ -903,7 +929,7 @@ export function QuickCreationAgentPage() {
   const agentStatus = run?.status === 'failed' ? '需要你处理'
     : run?.status === 'trial-ready' ? (approvalIssue?.notRetained ? '试看可播放' : '等你确认试看') : null;
   const narrationEditor = run && voiceEditChoice && narrationOptions ? (
-    <div className="max-w-sm space-y-2 rounded-lg border border-token-subtle p-3">
+    <div className="max-w-sm space-y-2 rounded-lg bg-[var(--bg-input)] p-3">
       <NarrationSettings options={narrationOptions} value={voiceEditChoice} onChange={setVoiceEditChoice} disabled={changingNarration} />
       <div className="flex flex-wrap gap-2">
         <Button size="sm" disabled={changingNarration || approving} onClick={() => void changeRunNarration(run, voiceEditChoice)}>只换配音</Button>
@@ -967,7 +993,7 @@ export function QuickCreationAgentPage() {
           <section className="qc-rise space-y-2" data-qc="trial-ready">
             <div className="text-[20px] font-semibold tracking-tight text-token-primary">试看好了</div>
             <div className="text-[13px] text-token-secondary">片头和第 1 幕{run.trial.seconds ? `，约 ${Math.round(run.trial.seconds)} 秒` : ''}</div>
-            {!approvalIssue?.notRetained && <p className="m-0 text-xs text-token-secondary">可以先在右侧看画面和配音。等你确认时，任务暂停。</p>}
+            {!approvalIssue?.notRetained && <p className="m-0 text-xs text-token-secondary">先{splitView ? '在右侧' : '点「预览」'}看画面和配音，确认后再继续生成。</p>}
             {run.trial.restScenes > 0 && <p className="m-0 text-xs text-token-secondary" data-qc="trial-remaining">
               剩下 {run.trial.restScenes} 幕{run.trial.remainingWorkMinutes
                 ? `预计制作 ${run.trial.remainingWorkMinutes.join('–')} 分钟` : ''}，确认前不占排队名额。
@@ -1013,8 +1039,8 @@ export function QuickCreationAgentPage() {
                     run.targetDurationSec ? `目标 ${formatClock(run.targetDurationSec)}` : null,
                     run.sceneCount ? `${run.sceneCount} 幕` : null,
                     run.aspect === 'portrait' ? '竖屏 1080×1920' : null,
-                    '在右侧播放',
-                  ].filter(Boolean).join(' · ') : '在右侧预览网页'}
+                    splitView ? '在右侧播放' : '点「预览」播放',
+                  ].filter(Boolean).join(' · ') : splitView ? '在右侧预览网页' : '点「预览」查看网页'}
                 </div>
               </div>
             </div>
@@ -1036,7 +1062,7 @@ export function QuickCreationAgentPage() {
               {run.publish.status === 'failed' && (
                 <div className="rounded-lg border p-3" style={{ borderColor: 'var(--semantic-danger-border)', background: 'var(--semantic-danger-soft)' }} role="alert" data-qc="publish-failed">
                   <div className="text-[13px] font-medium" style={{ color: 'var(--accent-fg-error)' }}>网页托管未保存</div>
-                  <div className="mt-0.5 text-[12px] leading-5 text-token-secondary">{run.publish.error}。{run.kind === 'video' ? '成片' : '网页'}已保存在作品里，右边照常可看；可以单独重试保存。</div>
+                  <div className="mt-0.5 text-[12px] leading-5 text-token-secondary">{run.publish.error}。{run.kind === 'video' ? '成片' : '网页'}已保存在作品里，仍可预览。可以单独重试保存。</div>
                   <Button size="sm" variant="primary" className="mt-2.5 max-md:min-h-11" data-qc="publish-retry" onClick={() => void publishStoredRun(run)}>重试保存</Button>
                 </div>
               )}
@@ -1044,7 +1070,7 @@ export function QuickCreationAgentPage() {
                 <VideoShareCard key={run.publish.siteId} site={{ id: run.publish.siteId, title: run.title }} />
               )}
               {run.publish.status === 'done' && run.kind === 'web' && (
-                <div className="rounded-lg border p-3" style={{ borderColor: 'var(--semantic-success-border)', background: 'var(--semantic-success-soft)' }} data-qc="published">
+                <div className="rounded-lg bg-[var(--semantic-success-soft)] p-3" data-qc="published">
                   <div className="flex items-center gap-2 text-[13px] font-medium text-token-primary">
                     <Check size={15} className="shrink-0 text-[color:var(--accent-fg-success)]" aria-hidden />已保存到网页托管
                   </div>
@@ -1098,7 +1124,7 @@ export function QuickCreationAgentPage() {
   /* ---------- 右栏 ---------- */
   let previewTitle = '风格库';
   let previewNote = `${categories.length} 类 · ${templates.length} 种风格，按画面像什么分类；当前做${OUTPUT_LABEL[kind]}`;
-  let nextHint = '选好风格后，在左边放进稿件，点「快捷生成」；也可以在输入框的风格按钮里就地换。';
+  let nextHint = '选好风格后，放进稿件，点「生成」；也可以在输入框的风格按钮里就地换。';
   let toolbar: ReactNode = null;
   let actions: ReactNode = null;
   let body: ReactNode = null;
@@ -1132,7 +1158,7 @@ export function QuickCreationAgentPage() {
         run.kind === 'video' && run.voice ? `配音 ${run.voice}` : null, `风格 ${runTemplate.name}`].filter(Boolean).join(' · ');
       nextHint = run.status === 'trial-ready' ? ''
         : run.kind === 'video' && run.bundleUrl ? (run.videoHome ? '已发布到作品广场。' : '')
-          : run.publish.status === 'done' ? '已发布，网页托管里能找到它；改了稿件可以用同一份资料再做一个。' : '满意的话在左边发布到网页托管；发布只上传，不会重新生成。';
+          : run.publish.status === 'done' ? '已发布，网页托管里能找到它；改了稿件可以用同一份资料再做一个。' : '可从对话中发布到网页托管，发布不会重新生成。';
       body = run.kind === 'video' ? run.bundleUrl ? <BrowserFilmPlayer run={run} /> : <VideoPlayer run={run} template={runTemplate} /> : <WebPreview run={run} template={runTemplate} />;
     } else {
       previewTitle = run.kind === 'video' ? '画面' : '页面';
@@ -1145,11 +1171,8 @@ export function QuickCreationAgentPage() {
 
   /* 选择与资产的页签：资料面板打开时让位给面板的动作 */
   if (run && !panel && !runError) toolbar = (
-    /* 公共组件 Segmented 沿用正式实现（28px），触控高度差异记为框架债务 */
-    <span data-qc-touch-exempt>
-      <Segmented<'select' | 'assets'> label="选择与资产" value={rightTab} onChange={setRightTab}
-        options={[{ value: 'select', label: '本次', title: '这次任务的过程与成品' }, { value: 'assets', label: '产物', title: '回看已生成的视频与网页' }]} />
-    </span>
+    <SegmentPills<'select' | 'assets'> ariaLabel="选择与资产" value={rightTab} onChange={setRightTab}
+      options={[{ value: 'select', label: '本次', title: '这次任务的过程与成品' }, { value: 'assets', label: '产物', title: '回看已生成的视频与网页' }]} />
   );
   const trial = run?.status === 'trial-ready' && rightTab === 'select' && !panel ? run.trial : undefined;
   const showingCodeFilm = run?.kind === 'video' && !!run.bundleUrl && (run.status === 'trial-ready' || run.status === 'done');
@@ -1197,10 +1220,6 @@ export function QuickCreationAgentPage() {
           setKnowledgeOpen(false);
           setPanel(null);
         }} />}
-      {/* 窄屏：对话 / 预览切换（公共组件 PaneTabs，32px 触控高度记为框架债务） */}
-      {run && <div className="flex shrink-0 items-center border-b border-token-subtle px-3 py-1.5 lg:hidden" data-qc-touch-exempt>
-        <PaneTabs pane={pane} onChange={setPane} previewBadge={run?.status === 'done' ? (run.kind === 'video' ? '成片' : '网页') : undefined} />
-      </div>}
       <div className="min-h-0 flex-1">
         {loading ? (
           <div role="status" className="flex h-full items-center justify-center gap-2 text-[13px] text-token-muted"><MapSpinner size={14} />{reconnecting ? '任务状态暂时没有读到，正在重新连接…' : '正在打开任务…'}</div>

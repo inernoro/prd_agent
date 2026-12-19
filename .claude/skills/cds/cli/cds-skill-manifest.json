@@ -50,8 +50,8 @@
     "cds/scripts/design/gate.test.mjs": "6c64863d5dc6b5c6ea557483302bdf43e500075b375946991960176ea09678e8",
     "cds/scripts/design/handoff-run.mjs": "54310ba3612861703b4253f43e8bbcf905adc1fe2902f34e5fe1e4bbbaf75f9c",
     "cds/scripts/design/handoff.mjs": "d9d1b9808da6fe8f0ecc3b2bdbd8a6af1ed9ce31775f065f8d8f5f8ee334dbe1",
-    "cds/scripts/design/model-run.mjs": "c767c73019fff27477f15dc79dc9aab7b4c81375e24cf6acdeb5c9c6a2ac159e",
-    "cds/scripts/design/model-run.test.mjs": "4924f3aba6210beb9027c5e9cfc455cd99fc5ae7921a8a3f305de90095c53bd9",
+    "cds/scripts/design/model-run.mjs": "eb4b3c44ce0fa506ec7971cd4a8e52c3a5282d7ec853df82eb77367eec265f15",
+    "cds/scripts/design/model-run.test.mjs": "8d505c59d8cbe9dfeadbb72a4d8dc193cbcb2debf60fb27512bab16c8ac2eea5",
     "cds/scripts/design/prototype-build.mjs": "06fddd5b6904269ab4ffbe46d63c6a358a3f1b2b16eef1c329b7f22061a51eed",
     "cds/scripts/design/release.mjs": "a1693444ffd5cf55f846c95faff333d8d06549d09e8b5ba29c2440c88ec89a48",
     "cds/scripts/design/resume.mjs": "097a0469375e8cec1d8bea7e0246deab3c6055a05b7002b6cc997fdf811f8f44",
@@ -119,5 +119,5 @@
     "cds-release/references/configuration-contract.md": "f25c5b7650f5410780120a56472131dfecd9f3e754d136df4a1706caaf6b572e",
     "preview-url/SKILL.md": "cba546b198bc1e0bad384d447078663d0e6906f1d080722dd29db7b14a33f65b"
   },
-  "generatedAt": "2026-12-19T20:03:42.930506+00:00"
+  "generatedAt": "2026-12-19T20:42:06.616841+00:00"
 }

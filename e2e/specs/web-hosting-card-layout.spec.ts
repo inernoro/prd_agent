@@ -231,9 +231,10 @@ test('网页托管生成入口与 V10 手机输入框', async ({ page }, testInf
   await expect(desktopGenerate).toHaveAttribute('data-tour-id', 'webpages-generate-primary');
   await desktopGenerate.click();
   await expect(page.locator('[data-qc-ready=compose]')).toHaveAttribute('data-output', 'web');
-  const landingBackground = page.locator('img.qc-landing-background');
-  await expect(landingBackground).toBeVisible();
-  await expect.poll(() => landingBackground.evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth > 0)).toBe(true);
+  const landing = page.locator('[data-qc=landing]');
+  await expect(landing.locator('img.qc-landing-background')).toHaveCount(0);
+  await expect(landing).toHaveCSS('background-image', 'none');
+  await expect(landing.getByRole('textbox', { name: '发给快速创作', exact: true })).toBeInViewport();
   await expect(page.getByRole('heading', { name: '把一份文档，变成视频或网页' })).toBeInViewport();
   await testInfo.attach('快速创作首页', { body: await page.screenshot(), contentType: 'image/png' });
   await page.getByRole('button', { name: '返回网页托管', exact: true }).click();
@@ -243,11 +244,12 @@ test('网页托管生成入口与 V10 手机输入框', async ({ page }, testInf
   await expect(mobileGenerate, '视频小技巧的手机生成按钮需要保留锚点').toHaveAttribute('data-tour-id', 'webpages-mobile-generate');
   await mobileGenerate.click();
   await expect(page.locator('[data-qc-ready=compose]')).toHaveAttribute('data-output', 'web');
-  await expect(landingBackground).toBeInViewport();
-  await expect.poll(() => landingBackground.evaluate((image: HTMLImageElement) => {
-    const { width, height } = image.getBoundingClientRect();
-    return image.naturalWidth > 0 && Math.abs(height - width * image.naturalHeight / image.naturalWidth) < 1;
-  })).toBe(true);
+  await expect(landing).toHaveCSS('background-image', 'none');
+  await expect(landing).toBeInViewport();
+  await expect(page.getByRole('button', { name: '返回网页托管', exact: true })).toHaveCount(1);
+  await expect(landing.getByRole('button', { name: '从知识库选', exact: true })).toBeInViewport();
+  await expect(landing.locator('[data-qc=style-chip]')).toBeInViewport();
+  await expect.poll(() => landing.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
   const tools = page.locator('[data-qc=composer-tools]');
   await expect(tools.getByRole('button')).toHaveCount(5);
   const submit = tools.locator('[data-qc=submit]');

@@ -6,8 +6,9 @@
  * 不套卡片：海报自己就是视觉重点，文字直接排在下面，靠留白分组。
  */
 import { useEffect, useState, type Ref } from 'react';
+import { SegmentPills } from '@/components/design/SegmentPills';
 import * as Dialog from '@radix-ui/react-dialog';
-import { ArrowRight, ExternalLink, FolderOpen, Globe, Palette, PlayCircle, X } from 'lucide-react';
+import { ArrowRight, BookOpen, FileText, ExternalLink, FolderOpen, Globe, Palette, PlayCircle, X } from 'lucide-react';
 import { cn } from '@/lib/cn';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import { RelativeTime } from '@/components/ui/RelativeTime';
@@ -38,21 +39,28 @@ export function Sheet({ open, onOpenChange, title, qc, wide, attrs, children }: 
 
 /** 起头：放稿件的两种方式 + 直接开聊的三句话 */
 export function Starters({ onSample, onKnowledge, onSay, showSay }: { onSample: () => void; onKnowledge: () => void; onSay: (t: string) => void; showSay: boolean }) {
-  const chip = 'qc-face qc-face-quiet relative inline-flex items-center px-3 text-[13px] text-token-secondary';
+  const chip = 'qc-face qc-face-quiet relative inline-flex shrink-0 items-center gap-1.5 px-2 text-[13px] text-token-secondary';
   return (
-    <div className="mt-4 flex flex-wrap items-center justify-center gap-x-1.5 gap-y-1" aria-label="从这里开始">
-      <button type="button" data-qc="sample-doc" className={chip} onClick={onSample}>用示例稿件试一下</button>
-      <button type="button" data-qc="pick-knowledge" className={chip} onClick={onKnowledge}>从知识库选</button>
-      {showSay && ['我想做一个宣传片', '给新同事做个培训短片', '不知道选什么风格'].map(t => (
-        <button key={t} type="button" data-qc="starter" data-value={t} className={chip} onClick={() => onSay(t)}>{t}</button>
-      ))}
+    <div className="mt-3 flex flex-wrap items-center justify-center gap-x-2 md:gap-x-4" aria-label="从这里开始">
+      <button type="button" data-qc="pick-knowledge" className={chip} onClick={onKnowledge}><BookOpen size={15} aria-hidden />从知识库选</button>
+      <button type="button" data-qc="sample-doc" className={chip} onClick={onSample}><FileText size={15} aria-hidden />用示例稿件试一下</button>
+      {showSay && <div className="flex max-w-full items-center gap-1 overflow-x-auto no-scrollbar">
+        {[
+          ['我想做一个宣传片', '做宣传片'],
+          ['给新同事做个培训短片', '做培训短片'],
+          ['不知道选什么风格', '帮我选风格'],
+        ].map(([text, label]) => (
+          <button key={text} type="button" data-qc="starter" data-value={text} className={chip}
+            onClick={() => onSay(text)}>{label}</button>
+        ))}
+      </div>}
     </div>
   );
 }
 
 function SectionHead({ title, action }: { title: string; action?: React.ReactNode }) {
   return (
-    <div className="mb-3 flex items-end justify-between gap-3">
+    <div className="mb-3 flex items-center justify-between gap-2">
       <h2 className="m-0 text-[15px] font-semibold tracking-tight text-token-primary">{title}</h2>
       {action}
     </div>
@@ -66,15 +74,15 @@ export function StyleInspiration({ templates, selectedId, onSelect, onBrowseAll 
   const picks: QcTemplate[] = [];
   for (const t of templates) if (!picks.some(p => p.categoryId === t.categoryId)) picks.push(t);
   return (
-    <section className="mt-14" aria-label="风格灵感" data-qc="style-inspiration">
+    <section className="mt-10 max-md:mt-6" aria-label="风格灵感" data-qc="style-inspiration">
       <SectionHead title="风格灵感" action={<button type="button" className={linkCls} data-qc="style-library-open" onClick={onBrowseAll}>全部 {templates.length} 种<ArrowRight size={14} /></button>} />
-      <div role="radiogroup" aria-label="挑一个风格" className="flex snap-x gap-4 overflow-x-auto pb-2" style={{ scrollbarWidth: 'none' }}>
+      <div role="radiogroup" aria-label="挑一个风格" className="-mx-1 flex snap-x gap-4 overflow-x-auto scroll-px-1 px-1 pt-1 pb-2" style={{ scrollbarWidth: 'none' }}>
         {picks.slice(0, 10).map(t => {
           const on = t.id === selectedId;
           return (
             <button key={t.id} type="button" role="radio" aria-checked={on} data-style={t.id} onClick={() => onSelect(t.id)}
               className="group w-[200px] shrink-0 snap-start text-left max-md:w-[160px]">
-              <span className={cn('block overflow-hidden rounded-xl transition-[box-shadow,transform] duration-200 group-hover:-translate-y-0.5', on ? 'shadow-[0_0_0_2px_var(--accent-primary)]' : 'shadow-[var(--shadow-card-sm)]')}>
+              <span className={cn('site-thumb block', on && 'outline outline-2 outline-offset-2 outline-[var(--accent-primary)]')}>
                 <StyleFrame template={{ ...t, frame: undefined }} />
               </span>
               <span className={cn('mt-2.5 block truncate text-[13px] font-medium', on ? 'text-[color:var(--accent-primary)]' : 'text-token-primary')}>{t.name}</span>
@@ -102,10 +110,11 @@ function Poster({ template }: { template?: QcTemplate }) {
 }
 
 /** 最近作品：历史就在新建页上。我的 = 全部任务；团队 = 同事做好的成品（点开可以把风格带回来） */
-export function RecentWorks({ works, total, templates, onOpenWork, onAllWorks, onUseStyle, onOpenAsset, onOpenHosting, currentStyleId, sectionRef, tab, onTabChange }: {
+export function RecentWorks({ feedback, works, total, templates, onOpenWork, onAllWorks, onUseStyle, onOpenAsset, onOpenHosting, currentStyleId, sectionRef, tab, onTabChange }: {
   sectionRef: Ref<HTMLElement>;
   tab: 'mine' | 'team';
   onTabChange: (tab: 'mine' | 'team') => void;
+  feedback?: React.ReactNode;
   works: QcWork[];
   total: number | null;
   templates: QcTemplate[];
@@ -131,18 +140,16 @@ export function RecentWorks({ works, total, templates, onOpenWork, onAllWorks, o
     return () => { current = false; };
   }, [tab, team, teamAttempt]);
   const style = (id: string) => templates.find(t => t.id === id);
-  const tabCls = (on: boolean) => cn('relative inline-flex min-h-8 items-center text-[15px] max-md:min-h-11', on ? 'font-semibold text-token-primary' : 'font-semibold text-token-muted hover:text-token-secondary');
   const detailStyle = detail ? style(detail.templateId) : undefined;
   return (
     <section ref={sectionRef} className="mt-12 scroll-mt-4" aria-label="最近作品" data-qc="recent-works" data-tab={tab}>
-      <div className="mb-3 flex items-end justify-between gap-3">
-        <div role="tablist" aria-label="最近作品" className="flex items-center gap-5">
-          <button type="button" role="tab" aria-selected={tab === 'mine'} data-qc="recent-tab-mine" className={tabCls(tab === 'mine')} onClick={() => onTabChange('mine')}>我的作品</button>
-          <button type="button" role="tab" aria-selected={tab === 'team'} data-qc="recent-tab-team" className={tabCls(tab === 'team')} onClick={() => onTabChange('team')}>团队在做</button>
-        </div>
+      <div className="mb-3 flex items-center justify-between gap-2">
+        <SegmentPills<'mine' | 'team'> ariaLabel="最近作品" semantics="tabs" value={tab} onChange={onTabChange}
+          options={[{ value: 'mine', label: '我的作品', dataTourId: 'recent-tab-mine' },
+            { value: 'team', label: '团队在做', dataTourId: 'recent-tab-team' }]} />
         {tab === 'mine' && <button type="button" className={linkCls} data-qc="all-works" onClick={onAllWorks}>全部{total != null ? ` ${total}` : ''}<ArrowRight size={14} /></button>}
       </div>
-      {tab === 'mine' ? (
+      {tab === 'mine' ? feedback ?? (
         works.length ? (
           <div className="grid grid-cols-2 items-start gap-x-4 gap-y-6 sm:grid-cols-3 lg:grid-cols-4">
             {works.slice(0, 8).map(w => {
@@ -151,13 +158,13 @@ export function RecentWorks({ works, total, templates, onOpenWork, onAllWorks, o
               return (
                 <button key={w.runId} type="button" data-work={w.runId} onClick={() => onOpenWork(w.runId)} className="group min-w-0 text-left">
                   <span data-card-aspect={portrait ? 'portrait' : undefined} data-web-generating={w.kind === 'web' && w.status === 'running' ? '' : undefined}
-                    className={cn('relative block overflow-hidden rounded-xl bg-[var(--bg-tertiary)] shadow-[var(--shadow-card-sm)] transition-transform duration-200 group-hover:-translate-y-0.5',
+                    className={cn('site-thumb block',
                       portrait ? 'mx-auto w-3/5 max-w-36 aspect-[9/16]' : 'aspect-video')}>
                     {w.posterUrl ? <img src={w.posterUrl} alt="" loading="lazy" className="block h-full w-full object-contain" />
                       : <span className="absolute inset-0 flex items-center"><span className="block w-full"><Poster template={style(w.templateId)} /></span></span>}
                     {w.aspect === 'portrait' && <span className="qc-menu-surface absolute bottom-2 right-2 rounded-full px-2 py-0.5 text-[11px]">竖屏</span>}
                     {st && (
-                      <span className={cn('qc-menu-surface absolute left-2 top-2 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium shadow-sm',
+                      <span className={cn('qc-menu-surface absolute left-2 top-2 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium',
                         st.tone === 'live' ? 'text-[color:var(--accent-primary)]' : st.tone === 'warn' ? 'text-[color:var(--semantic-warning-text)]' : 'text-token-secondary')}>
                         {st.tone === 'live' && <span className="qc-pulse h-1.5 w-1.5 rounded-full bg-current" aria-hidden />}{st.text}
                       </span>
@@ -186,7 +193,7 @@ export function RecentWorks({ works, total, templates, onOpenWork, onAllWorks, o
           {team.slice(0, 8).map(a => (
             <button key={a.id} type="button" data-asset={a.id} onClick={() => setDetail(a)} className="group min-w-0 text-left">
               <span data-card-aspect={a.aspect === 'portrait' ? 'portrait' : undefined}
-                className={cn('relative block overflow-hidden rounded-xl bg-token-nested shadow-[var(--shadow-card-sm)] transition-transform duration-200 group-hover:-translate-y-0.5',
+                className={cn('site-thumb block',
                   a.aspect === 'portrait' ? 'mx-auto w-3/5 max-w-36 aspect-[9/16]' : 'aspect-video')}>
                 {a.posterUrl ? <img src={a.posterUrl} alt="" loading="lazy" className="block h-full w-full object-contain" />
                   : <span className="absolute inset-0 grid content-center"><Poster template={style(a.templateId)} /></span>}

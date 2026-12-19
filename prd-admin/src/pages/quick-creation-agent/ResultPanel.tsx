@@ -1,3 +1,5 @@
+import { MapSpinner } from '@/components/ui/VideoLoader';
+import { SegmentPills } from '@/components/design/SegmentPills';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Captions, Maximize, Monitor, Pause, Play, SkipBack, SkipForward, Smartphone, Volume2, VolumeX } from 'lucide-react';
 import { cn } from '@/lib/cn';
@@ -365,7 +367,7 @@ export function WebPreview({ run, template }: { run: QcRun; template: QcTemplate
         if (url.protocol === 'https:' || url.protocol === 'http:') setPreviewUrl(url.toString());
         else setPreviewError(true);
       } else setPreviewError(true);
-    });
+    }).catch(() => { if (active) setPreviewError(true); });
     return () => { active = false; };
   }, [run.previewSiteId]);
   const sections = useMemo(() => {
@@ -382,24 +384,23 @@ export function WebPreview({ run, template }: { run: QcRun; template: QcTemplate
   const points = run.keyPoints?.length ? run.keyPoints : sections.map(section => ({ text: section.title, anchor: section.anchor }));
   const previewDestination = previewUrl && anchor ? `${previewUrl.split('#')[0]}#${encodeURIComponent(anchor)}` : previewUrl;
   return (
-    <div className="h-full space-y-4 overflow-y-auto p-2.5 sm:p-4 lg:p-5" style={{ overscrollBehavior: 'contain' }} data-qc="web-preview" data-active-anchor={anchor ?? ''}>
-      <div className="overflow-hidden rounded-lg border border-token-subtle bg-[var(--bg-elevated)] shadow-[var(--shadow-card-sm)]">
-        <div className="flex items-center gap-2 border-b border-token-subtle px-3 py-1.5">
-          <span className="min-w-0 flex-1 truncate text-[12px] text-token-muted">{run.title} · {template.name}</span>
-          <div className="hidden rounded-lg border border-token-subtle p-0.5 sm:inline-flex" role="group" aria-label="预览尺寸">
-            <button type="button" aria-pressed={device === 'desktop'} aria-label="桌面" onClick={() => setDevice('desktop')} className={cn('qc-icon-btn h-7 w-7', device === 'desktop' && 'bg-token-nested text-token-primary')}><Monitor size={14} /></button>
-            <button type="button" data-qc="device-phone" aria-pressed={device === 'phone'} aria-label="手机" onClick={() => setDevice('phone')} className={cn('qc-icon-btn h-7 w-7', device === 'phone' && 'bg-token-nested text-token-primary')}><Smartphone size={14} /></button>
-          </div>
+    <div className="h-full space-y-4 overflow-y-auto p-2.5 sm:p-4 lg:p-5" style={{ overscrollBehavior: 'contain' }} role="group" aria-label={template.name + '网页预览'} data-qc="web-preview" data-active-anchor={anchor ?? ''}>
+      <div className="flex h-full min-h-64 flex-col">
+        <div className="mb-2 hidden justify-end sm:flex">
+          <SegmentPills<'desktop' | 'phone'> ariaLabel="预览尺寸" value={device} onChange={setDevice}
+            options={[{ value: 'desktop', label: '桌面', iconOnly: true, icon: <Monitor size={15} /> },
+              { value: 'phone', label: '手机', iconOnly: true, icon: <Smartphone size={15} data-qc="device-phone" /> }]} />
         </div>
-        <div className="flex justify-center bg-token-nested p-3">
-          <div className={cn('overflow-hidden rounded-lg bg-white transition-[width] duration-300', device === 'phone' ? 'w-[300px]' : 'w-full')}>
+        <div className="flex min-h-0 flex-1 justify-center">
+          <div className={cn('site-thumb w-full motion-safe:transition-[max-width]', device === 'phone' && 'max-w-[390px]')}>
             {previewDestination || run.previewHtml ? (
               <iframe title={run.title} src={previewDestination} srcDoc={previewDestination ? undefined : run.previewHtml}
                 sandbox={previewDestination ? 'allow-scripts' : ''} referrerPolicy="no-referrer"
-                className="block h-[560px] w-full border-0" />
+                className="block h-full w-full border-0" />
             ) : sections.length > 0 ? (
               <TemplatePageBody sections={sections} activeAnchor={anchor} maxHeight={300} />
-            ) : <p className="p-4 text-sm text-token-secondary" role="status">
+            ) : <p className="flex items-center gap-2 p-4 text-sm text-token-secondary" role="status">
+              {!previewError && <MapSpinner size={14} />}
               {previewError ? '暂时无法打开网页预览，可以稍后重新进入任务。' : '正在准备网页预览'}
             </p>}
           </div>
@@ -411,7 +412,7 @@ export function WebPreview({ run, template }: { run: QcRun; template: QcTemplate
           <div className="grid gap-2 sm:grid-cols-3">
             {points.map((k, i) => (
               <button key={(k.anchor ?? '') + k.text} type="button" data-qc={`web-point-${i + 1}`} disabled={!previewUrl || !k.anchor} onClick={() => setAnchor(k.anchor)}
-                className={cn('flex items-start gap-2.5 rounded-lg border bg-[var(--bg-input)] px-3 py-2.5 text-left text-[12.5px] leading-5 hover-bg-soft max-md:min-h-11', anchor === k.anchor ? 'border-[color:var(--accent-primary)]/60' : 'border-token-subtle')}>
+                className={cn('flex items-start gap-2.5 rounded-lg px-3 py-2.5 text-left text-[13px] leading-5 hover-bg-soft max-md:min-h-11', anchor === k.anchor && 'bg-[var(--selection-bg)]')}>
                 <span className="font-[var(--font-code)] text-[color:var(--accent-primary)]">{String(i + 1).padStart(2, '0')}</span>
                 <span className="text-token-primary">{k.text}</span>
               </button>
