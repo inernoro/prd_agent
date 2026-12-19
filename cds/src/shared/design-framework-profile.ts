@@ -1229,13 +1229,42 @@ function hasRegisteredRawMaterial(material?: DesignMaterial): boolean {
   return false;
 }
 
+// MAP 第 6 版只在 profile 里登记画板说明，色值和字号仍在同版的 colors 和 type 中。
+// 复用内置色板的语义顺序，避免把源文件开头的页面底色当作画板主色。
+function mapMaterialDefaults(base: DesignFrameworkProfile, material: DesignMaterial): DesignFrameworkProfile {
+  const colors = new Map<string, ColorSwatchSpec>();
+  for (const color of extractColorsFromMaterial(material)) {
+    // 早期生成器把变量名放在用途开头（"--bg-base · 工作区底色"）。
+    const cssVar = color.cssVar.startsWith('--token-color-')
+      ? /^(--[\w-]+) · /.exec(color.use)?.[1] : color.cssVar;
+    if (cssVar) colors.set(cssVar, { ...color, cssVar });
+  }
+  const typeScale = extractTypeFromMaterial(material);
+  const defaults = { ...base, typeScale: typeScale.length ? typeScale : base.typeScale };
+  if (!colors.size) return defaults;
+
+  const take = (slots: ColorSwatchSpec[]) => slots.flatMap(slot => {
+    const color = colors.get(slot.cssVar);
+    if (!color) return [];
+    colors.delete(slot.cssVar);
+    return [color];
+  });
+  const primaryColors = take(base.primaryColors);
+  const neutralColors = take(base.neutralColors);
+  const semanticColors = take(base.semanticColors);
+  const specialColors = [...take(base.specialColors), ...colors.values()];
+  return { ...defaults, primaryColors, neutralColors, semanticColors, specialColors };
+}
+
 export function resolveFrameworkProfile(framework: DesignFramework, revision?: FrameworkRevision): DesignFrameworkProfile {
   const current = revision ?? framework.versions.at(-1);
   const builtin = BUILTIN_FRAMEWORK_PROFILES[framework.id];
   const storedRaw = current?.material?.tokens?.profile;
 
   if (storedRaw && typeof storedRaw === 'object' && !Array.isArray(storedRaw)) {
-    const base = builtin ?? synthesizeCustomFrameworkProfile(framework, current);
+    const base = builtin && framework.id === 'FW-MAP-ADMIN' && current?.material.tokens?.source === 'prd-admin/src/styles/tokens.css'
+      ? mapMaterialDefaults(builtin, current.material)
+      : builtin ?? synthesizeCustomFrameworkProfile(framework, current);
     const normalized = normalizeStoredProfile(storedRaw as Record<string, unknown>, base);
     return applyMaterialOverlays(normalized, framework.id, current);
   }
