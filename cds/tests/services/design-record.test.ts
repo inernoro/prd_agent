@@ -114,7 +114,11 @@ describe('设计记录的部署核对', () => {
     expect(calls).toBe(2);
     expect(next).toMatchObject({ action: 'unassigned', run: { id: run.id, commit: run.commit },
       deployment: { status: 'changed', runId: run.id, commit, target: 'installed' } });
+    expect(next.suggested).toBe('设计智能体');
+    expect(next.next).toContain('设计智能体先在原反馈交给实现智能体。实现智能体尚未指派');
     expect(next.next).toContain('仅重查变化项');
+    expect(next.next).toContain('独立复验');
+    expect(next.next).not.toContain('项目负责人');
     expect(JSON.stringify(next)).not.toContain(run.previewUrl);
   });
 

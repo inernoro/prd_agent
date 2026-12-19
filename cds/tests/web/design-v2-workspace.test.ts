@@ -1728,6 +1728,42 @@ describe('已发布的演示、评论和交付布局', () => {
     expect(roundQuotes(lines, { ...run, id: 'RUN-1123' })).toEqual({ reviews: [], discussion: [mention] });
   });
 
+  it.each([320, 1280])('记录 %i 宽按同页区域看改动、原话及原附图，保留冲突与旧版', async width => {
+    const coedit = { kind: 'coedit' as const, lead: '保留双方的入口', screenId: currentScreen.id, baseVersion: 2,
+      region: '返回区', outcome: 'combined' as const, attachmentIds: ['shot-one'],
+      sources: [currentComment, currentFeedback].map(row => ({ thread: row.id, at: row.createdAt })) };
+    const feedback: DesignFeedback = { ...currentFeedback, replies: [
+      { author, at: '2026-11-22T00:00:00Z', body: '两方意见尚有冲突', message: { ...coedit, outcome: 'pending', attachmentIds: [] } },
+      { author, at: '2026-11-22T00:05:00Z', body: '最初都用返回，现在保留项目和列表两个去向。', message: coedit },
+      { author, at: '2026-11-22T00:01:00Z', body: '已有入口应当保留。', message: { ...coedit, region: '页头', outcome: 'kept', attachmentIds: [] } },
+    ], attachments: [{ id: 'shot-one', version: 2, screenId: currentScreen.id, title: '合稿图', author, size: 1000, sha256: 'a'.repeat(64), at }] };
+    const draft = { ...historyDraft, feedback: [previousFeedback, feedback] };
+    const input = { ...historyWorkspace, designs: [draft] };
+    const url = (v: number) => '&design=' + draft.id + '&version=' + v + '&tab=log';
+    expect(design(url(1), input)).not.toContain('data-coedits');
+    expect(design(url(2), historyWorkspace)).not.toContain('data-coedits');
+    const css = await layoutStyles(design(url(2), input), [...draftHeaderStyles, 'web/src/pages/design-workspace/record-timeline.css']);
+    await withDesignBrowser(() => input, async (page, commands) => {
+      await page.goto(browserDesignUrl({ design: draft.id, version: '2', tab: 'log' }));
+      await applyFixtureStyles(page, css);
+      await page.getByRole('button', { name: '同页改动 2 处' }).click();
+      const dialog = page.getByRole('dialog', { name: '同页改动' });
+      expect(await dialog.locator('h2').allInnerTexts()).toEqual([currentScreen.name + ' · 返回区', currentScreen.name + ' · 页头']);
+      const region = dialog.locator('.rt-coedit-group').first();
+      expect(await region.innerText()).not.toContain('尚有冲突');
+      for (const title of ['原话 1', '原话 2', '查看附图', '此前记录']) {
+        await region.locator('summary').filter({ hasText: title }).first().click();
+      }
+      const text = await region.innerText();
+      for (const s of [currentComment.body, currentFeedback.body, '两方意见尚有冲突', '合稿图']) expect(text).toContain(s);
+      expect(await region.locator('a.rt-photo').getAttribute('href')).toContain('/artifacts/shot-one');
+      expect(await dialog.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
+      await page.keyboard.press('Escape');
+      expect(await dialog.count()).toBe(0);
+      expect(commands.filter(c => c.type.startsWith('feedback.'))).toHaveLength(0);
+    }, { viewport: { width, height: 812 } });
+  }, 30_000);
+
   it.each([375, 1280])('记录 %i 宽从图证和判定依据查原话，保留原轮次与选中的画面', async width => {
     const run: DesignRun = { id: 'RUN-101', version: 2, createdAt: at, commit: first.sourceCommit,
       previewUrl: 'https://example.invalid', cells: [], verdict: 'failed', issues: {} };
@@ -2351,8 +2387,8 @@ describe('设计的导航与状态', () => {
       [...draftHeaderStyles, 'web/src/pages/design-workspace/design-control.css', 'web/src/pages/design-workspace/record-timeline.css'],
       async page => {
         const plan = page.locator('.rt-future');
-        const heading = plan.getByRole('heading', { name: /实现智能体.*尚未指派，建议仅重查变化项/ });
-        expect(await plan.locator('p').first().innerText()).toContain('收到新证据后独立复验');
+        const heading = plan.getByRole('heading', { name: /设计智能体.*先在原反馈交给实现智能体/ });
+        expect(await plan.locator('p').first().innerText()).toContain('尚未指派。接收后仅重查变化项，再交设计方独立复验');
         for (const width of [375, 320, 1280]) {
           await page.setViewportSize({ width, height: 812 });
           const layout = await heading.evaluate(el => {

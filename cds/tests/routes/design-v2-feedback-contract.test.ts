@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createDesignWorkspaceRouter } from '../../src/routes/design-workspace.js';
 import { DesignWorkspaceService, type DesignActor, type DesignWorkspaceCommit } from '../../src/services/design-workspace.js';
 import { FileProjectRevisionStore } from '../../src/services/project-revision-store.js';
-import { feedbackTurnActions } from '../../src/shared/design-feedback.js';
+import { feedbackHandover, feedbackTurnActions } from '../../src/shared/design-feedback.js';
 import { designViewports, type DesignFeedback, type DesignWorkspace } from '../../src/shared/design-workspace.js';
 import { buildZip, crc32 } from '../../src/utils/zip.js';
 import { versionedDesignFixture } from '../helpers/versioned-design-fixture.js';
@@ -361,6 +361,45 @@ describe('CDS V2 feedback contract', () => {
     expect(closed.transitions?.filter(row => row.action === 'confirm')).toMatchObject([
       { author: { id: 'confirmer' }, proof: { ...proof, imageId, commit: programCommit }, turn: 10, round: 3 },
     ]);
+  });
+
+  it('同页改动按原话定位，保留两方意见与本屏附图，不改派、不代替验收', async () => {
+    const designId = await publish(initialFile);
+    const opened = await send('/feedback', handoverReport(designId), 'publisher');
+    const { result: { id: feedbackId } } = await opened.json();
+    const reply = { type: 'feedback.reply', designId, feedbackId, body: '保留移动端的折行和键盘返回。' };
+    await postWithReplay(() => send('/feedback', { ...reply, requestId: 'coedit-original',
+      message: { kind: 'answer', lead: '单独保留返回操作。', items: ['A-01'] } }));
+    const asset = await send('/feedback/attachments', { type: 'feedback.attach', designId, feedbackId,
+      title: '本轮合稿演示', screenId: 'initial-desktop', version: 1, image: dataUrl(screenshotPng({ viewport: 'desktop' })) });
+    const { result: { artifactId } } = await asset.json();
+    const before = await threadFor(designId, feedbackId);
+    const sources = [before.createdAt, before.replies[0].at].map(at => ({ thread: feedbackId, at }));
+    const message = { kind: 'coedit', lead: '把两边的入口都留在页头。', screenId: 'initial-desktop', region: '页头',
+      baseVersion: 1, outcome: 'combined', sources, attachmentIds: [artifactId] };
+    for (const change of [
+      { baseVersion: 0 }, { region: '' }, { screenId: 'missing' }, { outcome: 'approved' }, { matched: true },
+      { sources: [sources[0]] }, { sources: [sources[1], sources[1]] }, { sources: [sources[1], { ...sources[0], thread: 'FDB-absent' }] },
+      { sources: [sources[0], { ...sources[1], at: 'missing' }] }, { attachmentIds: ['missing'] },
+      { attachmentIds: [artifactId, artifactId] }, { status: 'done' },
+    ]) expect([400, 409]).toContain((await send('/feedback', { ...reply, message: { ...message, ...change } })).status);
+    await postWithReplay(() => send('/feedback', { ...reply, message: { ...message, outcome: 'pending', attachmentIds: [] },
+      requestId: 'coedit-open' }, 'publisher'));
+    await postWithReplay(() => send('/feedback', { ...reply, message, requestId: 'coedit-final' }, 'publisher'));
+    const after = await threadFor(designId, feedbackId);
+    expect(after.replies.map(row => row.message?.kind)).toEqual(['answer', 'coedit', 'coedit']);
+    expect(after.replies[0]).toEqual(before.replies[0]);
+    expect(after.replies.at(-1)?.message).toEqual(message);
+    expect(feedbackHandover(after, 0)).toEqual(feedbackHandover(before, 0));
+    expect(after.decisions).toEqual([]);
+    expect(after.status).toBe(before.status);
+    const control = await (await read('?view=control&designId=' + designId, 'implementer')).json();
+    expect(control.continuation).toMatchObject({ action: 'unassigned', coedits: { count: 2 },
+      threads: [{ id: feedbackId, lastReply: reply.body, at: before.replies[0].at }] });
+    expect(control.continuation.coedits.recent[0]).toMatchObject({ feedbackId, region: '页头', outcome: 'combined' });
+    await publish(revisedFile, { prior: designId });
+    expect((await send('/feedback', { ...reply, revision: 2, message: { ...message, screenId: 'revised-phone' } })).status).toBe(400);
+    expect((await send('/feedback', { ...reply, message: { ...message, baseVersion: 2 } })).status).toBe(400);
   });
 
   it('A-77 and A-79 validate structured messages and persist the authenticated author role', async () => {
