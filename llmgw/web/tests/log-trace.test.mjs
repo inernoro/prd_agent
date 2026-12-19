@@ -97,6 +97,17 @@ test('模型解析回退展示三态且不以线路备用尝试反推，详情�
         } finally { await unmount(); }
       });
     }
+    await t.test('审计只标记网关记录的计费模式，缺少配置不推测单价', async () => {
+      for (const [mode, label] of [['per_call', '按次计费'], ['per_million_tokens', '按百万 Token 计费'], [null, null]]) {
+        fixture.detail = { ...base, billingMode: mode };
+        try {
+          await mount(React.createElement(GenerationDetailsDrawer, { logId: 'billing-' + mode, onClose() {} }));
+          await act(async () => [...document.querySelectorAll('[role="tab"]')].find(tab => tab.textContent === '审计').click());
+          if (label) assert.ok(document.body.textContent.includes('计费模式' + label));
+          else assert.doesNotMatch(document.body.textContent, /计费模式/);
+        } finally { await unmount(); }
+      }
+    });
     await t.test('计量缺失只在概览表达一次，结果依据跨页签保留且不造空指标卡', async () => {
       fixture.detail = { ...base, status: 'failed', error: '本次请求被上游拒绝' };
       try {

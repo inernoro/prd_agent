@@ -721,6 +721,8 @@ export function GenerationDetailsDrawer({
                   <section>
                     <div style={{ fontSize: 'var(--fs-secondary)', fontWeight: 600, marginBottom: 4, color: 'var(--text-primary)' }}>金额证据与对账</div>
                     <Row k="金额性质" v={costKindLabel(detail.costKind, detail.platformName || detail.provider)} />
+                    {detail.billingMode === 'per_call' && <Row k="计费模式" v="按次计费" />}
+                    {detail.billingMode === 'per_million_tokens' && <Row k="计费模式" v="按百万 Token 计费" />}
                     <Row k="输入 Token" v={detail.inputTokens == null ? null : String(detail.inputTokens)} />
                     <Row k="缓存读取 Token" v={detail.cacheReadInputTokens == null ? null : String(detail.cacheReadInputTokens)} />
                     <Row k="缓存写入 Token" v={detail.cacheCreationInputTokens == null ? null : `${detail.cacheCreationInputTokens}${detail.cacheCreationCountedInsideInput ? '（已含在输入中）' : '（独立计数）'}`} />
