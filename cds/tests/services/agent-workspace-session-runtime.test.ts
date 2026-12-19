@@ -1,6 +1,7 @@
 import { createCoreImageCacheShell, installCoreImageCacheTestRoot } from '../helpers/core-image-cache-shell.js';
 const coreCacheShell = createCoreImageCacheShell();
 installCoreImageCacheTestRoot();
+import { ObservationExecutionError, OperationExecutionError, OperationSlotsBusyError } from '../../src/services/isolated-shell-executor.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
@@ -3643,6 +3644,208 @@ describe('AgentWorkspaceSessionRuntime', () => {
     expect(removalAttempts).toBe(2);
     expect(calls.filter((call) => call === "docker kill 'deadbeef'")).toHaveLength(2);
     expect(calls.filter((call) => call === "docker rm -f 'deadbeef'")).toHaveLength(2);
+  });
+
+  it('rechecks the startup reaper after busy admission without a live session or capability probe', async () => {
+    const inspections: ExecOptions[] = [];
+    const calls: string[] = [];
+    const runtime = new AgentWorkspaceSessionRuntime({
+      async exec(command: string, opts?: ExecOptions): Promise<ExecResult> {
+        const cached = coreCacheShell(command); if (cached) return cached;
+        calls.push(command);
+        if (command.startsWith('docker ps -aq')) {
+          inspections.push(opts ?? {});
+          if (inspections.length === 1) throw new ObservationExecutionError('capacity');
+        }
+        return result();
+      },
+    }, { cleanupRetryBaseMs: 10, cleanupRetryMaxMs: 40, autoPullImage: false });
+    try {
+      await expect(runtime.bootstrapAndVerify()).rejects.toMatchObject({ code: 'workspace_orphan_cleanup_failed' });
+      await expect(runtime.capability()).resolves.toMatchObject({ available: false, resourcePolicyEnforcedPerSession: false });
+      await expect(runtime.capability()).resolves.toMatchObject({ reason: 'Agent workspace startup recovery is still running' });
+      await vi.waitFor(() => expect(calls.filter(c => c.startsWith('docker volume ls'))).toHaveLength(1));
+      expect(inspections).toHaveLength(2);
+      expect(inspections[1].executionLane).toBe('observation');
+      expect(inspections[1].executionPurpose).toBeUndefined();
+      expect(calls).toHaveLength(4);
+      expect(calls.every(c => c.includes('label=cds.type=agent-session') && c.includes('label=cds.instance='))).toBe(true);
+    } finally { await runtime.closeCapabilityProbes(); }
+  });
+
+  it('a persisted stop must run the startup reaper even if initialization has not been called yet', async () => {
+    const calls: string[] = [];
+    const runtime = new AgentWorkspaceSessionRuntime({
+      async exec(command: string): Promise<ExecResult> {
+        const cached = coreCacheShell(command); if (cached) return cached;
+        calls.push(command);
+        return result();
+      },
+    });
+    try {
+      await runtime.stop('old', 'persisted_session_stop_requested');
+      expect(calls).toHaveLength(3);
+      await runtime.stop('other', 'persisted_session_stop_requested');
+      expect(calls).toHaveLength(3);
+    } finally { await runtime.closeCapabilityProbes(); }
+  });
+
+  it('a pending stop cannot acknowledge an empty handle while the startup reaper still fails', async () => {
+    let busy = true;
+    let inspections = 0;
+    const runtime = new AgentWorkspaceSessionRuntime({
+      async exec(command: string): Promise<ExecResult> {
+        const cached = coreCacheShell(command); if (cached) return cached;
+        if (command.startsWith('docker ps -aq')) {
+          inspections++;
+          if (busy) throw new OperationSlotsBusyError();
+        }
+        return result();
+      },
+    }, { cleanupRetryBaseMs: 5000 });
+    try {
+      await expect(runtime.bootstrapAndVerify()).rejects.toMatchObject({ code: 'workspace_orphan_cleanup_failed' });
+      await expect(runtime.stop('old', 'persisted_session_stop_requested')).rejects.toMatchObject({ code: 'workspace_orphan_cleanup_failed' });
+      expect(inspections).toBe(2);
+      busy = false;
+      await Promise.all(['old', 'other'].map(id => runtime.stop(id, 'persisted_session_stop_requested')));
+      expect(inspections).toBe(3);
+      await runtime.stop('old', 'persisted_session_stop_requested');
+      expect(inspections).toBe(3);
+    } finally { await runtime.closeCapabilityProbes(); }
+  });
+
+  it('cancels a deferred startup reaper on shutdown and never converts a hard failure into ready', async () => {
+    const calls: string[] = [];
+    const runtime = new AgentWorkspaceSessionRuntime({
+      async exec(command: string): Promise<ExecResult> {
+        const cached = coreCacheShell(command); if (cached) return cached;
+        calls.push(command);
+        throw new OperationSlotsBusyError();
+      },
+    }, { cleanupRetryBaseMs: 25, cleanupRetryMaxMs: 25 });
+    await expect(runtime.bootstrapAndVerify()).rejects.toMatchObject({ code: 'workspace_orphan_cleanup_failed' });
+    await runtime.closeCapabilityProbes();
+    await new Promise(resolve => setTimeout(resolve, 75));
+    expect(calls).toHaveLength(1);
+    await expect(runtime.capability()).resolves.toMatchObject({ available: false });
+    await expect(runtime.stop('old', 'persisted_session_stop_requested')).rejects.toThrow();
+    expect(calls).toHaveLength(1);
+  });
+
+  it('blocks selected-image input parsing while the startup reaper is incomplete', async () => {
+    const runtime = new AgentWorkspaceSessionRuntime({
+      async exec(): Promise<ExecResult> { throw new OperationSlotsBusyError(); },
+    }, { cleanupRetryBaseMs: 5000 });
+    try {
+      await expect(runtime.bootstrapAndVerify()).rejects.toMatchObject({ code: 'workspace_orphan_cleanup_failed' });
+      const input = vi.fn(() => { throw new Error('read before recovery'); });
+      const image = vi.fn(async () => OPEN_DESIGN_IMAGE);
+      await expect(runtime.create('session-busy-restart', new Proxy({}, { get: input }), {
+        cpuCores: 1, memoryMb: 768, timeoutSeconds: 120, networkPolicy: 'egress-only', autoCleanupMinutes: 5,
+      }, undefined, undefined, image)).rejects.toMatchObject({ code: 'workspace_runtime_unavailable' });
+      expect(input).not.toHaveBeenCalled();
+      expect(image).not.toHaveBeenCalled();
+      expect(runtime.has('session-busy-restart')).toBe(false);
+    } finally { await runtime.closeCapabilityProbes(); }
+  });
+
+  it.each(['docker kill', 'docker rm -f', 'docker network rm', 'docker volume rm'])(
+    'startup reaper rechecks before %s and retries admission without moving writes into the read pool',
+    async prefix => {
+      let refused = false;
+      const calls: Array<[string, ExecOptions]> = [];
+      const runtime = new AgentWorkspaceSessionRuntime({
+        async exec(command: string, options: ExecOptions = {}): Promise<ExecResult> {
+          const cached = coreCacheShell(command); if (cached) return cached;
+          if (/^docker (ps -aq|network ls|volume ls)/.test(command)) return result('old-unit');
+          calls.push([command, options]);
+          if (!refused && command.startsWith(prefix)) { refused = true; throw new OperationSlotsBusyError(); }
+          options.beforeStart?.();
+          return result();
+        },
+      }, { cleanupRetryBaseMs: 10 });
+      try {
+        await expect(runtime.bootstrapAndVerify()).rejects.toMatchObject({ code: 'workspace_orphan_cleanup_failed' });
+        await vi.waitFor(() => expect(calls.filter(([cmd]) => cmd.startsWith(prefix))).toHaveLength(2));
+        expect(calls.at(-1)?.[0]).toBe("docker volume rm 'old-unit'");
+        for (const [, opts] of calls) {
+          expect(opts.executionLane ?? 'operation').toBe('operation');
+          expect(opts.beforeStart).toBeTypeOf('function');
+          expect(opts.signal?.aborted).toBe(false);
+        }
+      } finally { await runtime.closeCapabilityProbes(); }
+      expect(() => calls.at(-1)?.[1].beforeStart?.()).toThrow('shutting down');
+    },
+  );
+
+  it.each(['queued', 'running', 'unknown'] as const)(
+    'startup reaper only repeats removal after a confirmed admission timeout (%s)', async phase => {
+      let attempts = 0;
+      const runtime = new AgentWorkspaceSessionRuntime({
+        async exec(command: string): Promise<ExecResult> {
+          const cached = coreCacheShell(command); if (cached) return cached;
+          if (command.startsWith('docker network ls')) return result('old-network');
+          if (command.startsWith('docker network rm') && ++attempts === 1) {
+            const error = new OperationExecutionError('deadline');
+            if (phase !== 'unknown') error.timing = {
+              phase, timeoutMs: 30_000, queuedMs: phase === 'queued' ? 30_000 : 10,
+              runningMs: phase === 'queued' ? 0 : 29_990,
+            };
+            throw error;
+          }
+          return result();
+        },
+      }, { cleanupRetryBaseMs: 10 });
+      try {
+        await expect(runtime.bootstrapAndVerify()).rejects.toMatchObject({ code: 'workspace_orphan_cleanup_failed' });
+        if (phase === 'queued') await vi.waitFor(() => expect(attempts).toBe(2), { timeout: 1000 });
+        else {
+          await new Promise(resolve => setTimeout(resolve, 80));
+          expect(attempts).toBe(1);
+          await expect(runtime.capability()).resolves.toMatchObject({ available: false });
+        }
+      } finally { await runtime.closeCapabilityProbes(); }
+    },
+  );
+
+  it.each(['docker kill', 'docker rm -f'] as const)(
+    'startup reaper never repeats an interrupted recovery command (%s)', async target => {
+      let hits = 0;
+      const runtime = new AgentWorkspaceSessionRuntime({
+        async exec(command: string): Promise<ExecResult> {
+          const cached = coreCacheShell(command); if (cached) return cached;
+          if (command.startsWith('docker ps -aq')) return result('old-unit');
+          if (command.startsWith(target) && ++hits === 1) throw new OperationExecutionError('deadline');
+          return result();
+        },
+      }, { cleanupRetryBaseMs: 10 });
+      try {
+        await expect(runtime.bootstrapAndVerify()).rejects.toMatchObject({ code: 'workspace_orphan_cleanup_failed' });
+        await new Promise(resolve => setTimeout(resolve, 80));
+        expect(hits).toBe(1);
+        await expect(runtime.capability()).resolves.toMatchObject({ available: false });
+      } finally { await runtime.closeCapabilityProbes(); }
+    },
+  );
+
+  it('startup reaper never hides an earlier uncertain mutation behind a busy admission', async () => {
+    let hits = 0;
+    const runtime = new AgentWorkspaceSessionRuntime({
+      async exec(command: string): Promise<ExecResult> {
+        const cached = coreCacheShell(command); if (cached) return cached;
+        if (command.startsWith('docker network ls')) return result('old-network');
+        if (command.startsWith('docker network rm') && ++hits === 1) throw new OperationExecutionError('deadline');
+        if (command.startsWith('docker volume ls') && hits === 1) throw new ObservationExecutionError('capacity');
+        return result();
+      },
+    }, { cleanupRetryBaseMs: 10 });
+    try {
+      await expect(runtime.bootstrapAndVerify()).rejects.toMatchObject({ code: 'workspace_orphan_cleanup_failed' });
+      await new Promise(resolve => setTimeout(resolve, 80));
+      expect(hits).toBe(1);
+      await expect(runtime.capability()).resolves.toMatchObject({ available: false });
+    } finally { await runtime.closeCapabilityProbes(); }
   });
 
   it('keeps the provider unavailable when startup orphan cleanup cannot be proven complete', async () => {

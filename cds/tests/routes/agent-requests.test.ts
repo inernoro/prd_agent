@@ -9,6 +9,7 @@ installCoreImageCacheTestRoot();
  * - 结构性事件发布到全局总线（观测台实时行内更新）
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { OperationSlotsBusyError } from '../../src/services/isolated-shell-executor.js';
 import crypto from 'node:crypto';
 import express from 'express';
 import http from 'node:http';
@@ -1032,7 +1033,7 @@ describe('Agent requests observability routes', () => {
     expect(stopCalls).toBe(1);
   });
 
-  it('waits the real runtime bootstrap reaper before stopping a persisted session with no handle', async () => {
+  it.each([false, true])('waits the real runtime bootstrap reaper before stopping a persisted session with no handle (busy=%s)', async (busy) => {
     await startServer();
     const { projectId, longToken } = authorizeSharedServiceProject();
     const clientRequestId = 'request-real-reaper-empty-handle-001';
@@ -1057,6 +1058,8 @@ describe('Agent requests observability routes', () => {
     stateService = new StateService(path.join(tmpDir, 'state.json'), tmpDir);
     stateService.load();
 
+    let blocked = busy;
+    let scans = 0;
     const recoveryStarted = deferred<void>();
     const releaseRecovery = deferred<void>();
     const runtimeShell: IShellExecutor = {
@@ -1068,6 +1071,8 @@ describe('Agent requests observability routes', () => {
         if (command.startsWith('docker ps -aq')) {
           recoveryStarted.resolve();
           await releaseRecovery.promise;
+          scans++;
+          if (blocked) throw new OperationSlotsBusyError();
           return { stdout: '', stderr: '', exitCode: 0 };
         }
         if (command.startsWith('docker network ls -q') || command.startsWith('docker volume ls -q')) {
@@ -1092,6 +1097,7 @@ describe('Agent requests observability routes', () => {
     };
     const realRuntime = new AgentWorkspaceSessionRuntime(runtimeShell, {
       rootDir: path.join(tmpDir, 'runtime'),
+      cleanupRetryBaseMs: 10_000,
       instanceId: 'agent-request-real-reaper',
       autoPullImage: false,
       capabilityCacheMs: 0,
@@ -1123,7 +1129,17 @@ describe('Agent requests observability routes', () => {
     expect(realRuntime.has(first.body.item.id)).toBe(false);
 
     releaseRecovery.resolve();
-    const stopped = await stopPromise;
+    let stopped = await stopPromise;
+    if (busy) {
+      expect(stopped.status).toBe(503);
+      expect(stopped.body.item).toMatchObject({ status: 'failed', resourceCleanupPending: true });
+      expect(scans).toBe(2);
+      blocked = false;
+      stopped = await request(server, 'POST', `/api/projects/${projectId}/agent-sessions/${first.body.item.id}/stop`, longToken, {});
+      expect(scans).toBe(3);
+    }
+    await realRuntime.closeCapabilityProbes();
+    expect(stopped.body.recovered).toBe(true);
     expect(stopped.status).toBe(200);
     expect(stopped.body.item).toMatchObject({
       id: first.body.item.id,

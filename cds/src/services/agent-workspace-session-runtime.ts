@@ -9,7 +9,17 @@ import type { ServerEventLogSink } from './server-event-log-store.js';
 import { computeCdsInstanceId } from './orphan-container-reaper.js';
 import { maskSecrets } from './secret-masker.js';
 import { EGRESS_HEALTH_EXEC_TIMEOUT_MS, EGRESS_HEALTH_PROBE_SCRIPT, EGRESS_PROXY_PORT } from './agent-egress-health.js';
+import { ObservationExecutionError } from './isolated-shell-executor.js';
 import { CoreImageCache } from './core-image-cache.js';
+
+// Retry only when the executor proves no process started. A deadline without
+// a queue receipt can mean the cleanup process already ran.
+function isRecoveryCapacityError(error: unknown): boolean {
+  return error instanceof ObservationExecutionError && (error.code === 'capacity'
+    || (error.code === 'deadline' && error.timing?.phase === 'queued'));
+}
+
+type RecoveryGuard = { signal: AbortSignal; beforeStart: () => void };
 
 export const MAP_DESIGN_WORKSPACE_SCHEMA = 'map-design-workspace-v1';
 const PUBLIC_ARTIFACT_MANIFEST_SCHEMA = 'map-design-artifact-public-manifest-v2';
@@ -1681,18 +1691,23 @@ export class AgentWorkspaceSessionRuntime {
    */
   async bootstrap(): Promise<void> {
     if (this.bootstrapPreparation) return this.bootstrapPreparation;
+    clearTimeout(this.probeRecoveryTimer);
+    this.probeRecoveryTimer = undefined;
     this.bootstrapAttempted = true;
+    let busy = false;
     const preparation = (async () => {
       await this.coreImageCache.resume();
       await this.recoverOrphans();
     })()
-      .then(() => { this.bootstrapError = null; })
+      .then(() => { this.bootstrapError = null; this.probeRecoveryAttempts = 0; })
       .catch((error) => {
+        busy = isRecoveryCapacityError(error);
         this.bootstrapError = error instanceof Error ? error.message : 'Agent workspace bootstrap failed';
       })
       .finally(() => {
         this.bootstrapPreparation = null;
-        if (this.bootstrapError && this.probeGenerations.size > 0) this.scheduleProbeRecovery();
+        // A busy first inventory leaves no probe records. It still needs a retry.
+        if (this.bootstrapError && (busy || this.probeGenerations.size > 0)) this.scheduleBootstrapRecovery();
       });
     this.bootstrapPreparation = preparation;
     return preparation;
@@ -1725,13 +1740,29 @@ export class AgentWorkspaceSessionRuntime {
     // An unacknowledged name is still an issued request. Do not erase its
     // receipt directory merely because the first post-restart list is empty.
     for (const generation of this.probeGenerations.values()) await this.cleanupProbeGeneration(generation);
+    // Inventory is a read. Mutations stay on the operation pool and must
+    // revalidate ownership after waiting for a slot, before touching Docker.
+    const guard: RecoveryGuard = {
+      signal: this.probeAbort.signal,
+      beforeStart: () => {
+        this.assertProbeOpen();
+        if (this.handles.size > 0) throw new AgentWorkspaceRuntimeError(
+          'workspace_recovery_conflict', 'Agent workspace recovery cannot run while managed sessions are active',
+        );
+      },
+    };
     const failures: string[] = [];
     const removeLabeled = async (
       listCommand: string,
       remove: (identifier: string) => Promise<void>,
       kind: string,
     ): Promise<void> => {
-      const listed = await this.shell.exec(listCommand, { timeout: 30_000 });
+      // Do not let a later admission error mask an earlier unconfirmed
+      // mutation and thereby schedule a retry of the whole cleanup.
+      if (failures.length) return;
+      const listed = await this.shell.exec(listCommand, {
+        timeout: 30_000, executionLane: 'observation', signal: guard.signal,
+      });
       if (listed.exitCode !== 0) {
         failures.push(`${kind} listing failed`);
         return;
@@ -1740,30 +1771,37 @@ export class AgentWorkspaceSessionRuntime {
       for (const identifier of identifiers) {
         if (!/^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,255}$/.test(identifier)) {
           failures.push(`${kind} returned an unsafe identifier`);
-          continue;
+          return;
         }
-        await remove(identifier).catch(() => failures.push(`${kind} ${identifier} cleanup failed`));
+        try {
+          await remove(identifier);
+        } catch (error) {
+          if (isRecoveryCapacityError(error)) throw error;
+          failures.push(`${kind} ${identifier} cleanup failed`);
+          return;
+        }
       }
     };
 
     await removeLabeled(
       `docker ps -aq --filter ${shellQuote('label=cds.type=agent-session')} --filter ${shellQuote(`label=cds.instance=${this.instanceId}`)}`,
-      (identifier) => this.removeContainer(identifier),
+      (identifier) => this.removeContainer(identifier, guard),
       'container',
     );
     await removeLabeled(
       `docker network ls -q --filter ${shellQuote('label=cds.type=agent-session')} --filter ${shellQuote(`label=cds.instance=${this.instanceId}`)}`,
-      (identifier) => this.removeNetwork(identifier),
+      (identifier) => this.removeNetwork(identifier, guard),
       'network',
     );
     await removeLabeled(
       `docker volume ls -q --filter ${shellQuote('label=cds.type=agent-session')} --filter ${shellQuote(`label=cds.instance=${this.instanceId}`)}`,
-      (identifier) => this.removeVolume(identifier),
+      (identifier) => this.removeVolume(identifier, guard),
       'volume',
     );
 
+    guard.beforeStart();
     try {
-      if (fs.existsSync(this.instanceRootDir)) {
+      if (failures.length === 0 && fs.existsSync(this.instanceRootDir)) {
         for (const entry of fs.readdirSync(this.instanceRootDir, { withFileTypes: true })) {
           if (!entry.isDirectory() || entry.isSymbolicLink()) continue;
           const target = path.resolve(this.instanceRootDir, entry.name);
@@ -1923,7 +1961,7 @@ export class AgentWorkspaceSessionRuntime {
   async capability(force = false, image = this.image): Promise<AgentWorkspaceRuntimeCapability> {
     if (this.probeAbort.signal.aborted) return this.failedCapabilitySnapshot();
     const now = Date.now();
-    if (this.bootstrapPreparation) {
+    if (this.bootstrapPreparation || this.probeRecoveryTimer) {
       return {
         available: false,
         resourcePolicyEnforcedPerSession: false,
@@ -2234,13 +2272,13 @@ export class AgentWorkspaceSessionRuntime {
     finally { await directory?.close(); }
   }
 
-  private scheduleProbeRecovery(): void {
-    if (this.probeAbort.signal.aborted || this.probeRecoveryTimer || this.probeGenerations.size === 0) return;
+  private scheduleBootstrapRecovery(): void {
+    if (this.probeAbort.signal.aborted || this.probeRecoveryTimer) return;
     const exponent = Math.min(this.probeRecoveryAttempts++, 20);
     const retryMs = Math.min(this.cleanupRetryMaxMs, this.cleanupRetryBaseMs * 2 ** exponent);
     this.probeRecoveryTimer = setTimeout(() => {
       this.probeRecoveryTimer = undefined;
-      if (this.probeAbort.signal.aborted) return;
+      if (this.probeAbort.signal.aborted || !this.bootstrapError) return;
       void this.bootstrap(); // Deduplicated, bounded recovery; never prepares an unused image or allocates a new probe.
     }, retryMs);
     this.probeRecoveryTimer.unref();
@@ -2602,6 +2640,14 @@ export class AgentWorkspaceSessionRuntime {
     }
     if (this.handles.has(sessionId)) {
       throw new AgentWorkspaceRuntimeError('workspace_session_conflict', 'workspace session already exists');
+    }
+    // The selected image may depend on the input package. Guard the instance
+    // before that download, even when the image-specific probe must run later.
+    this.assertProbeOpen();
+    if (this.bootstrapPreparation || this.bootstrapError) {
+      throw new AgentWorkspaceRuntimeError(
+        'workspace_runtime_unavailable', 'Agent workspace startup recovery has not finished successfully', true,
+      );
     }
     if (policy.networkPolicy !== 'egress-only') {
       throw new AgentWorkspaceRuntimeError(
@@ -3500,6 +3546,13 @@ export class AgentWorkspaceSessionRuntime {
   }
 
   async stop(sessionId: string, reason = 'requested'): Promise<void> {
+    // Restarted processes have no in-memory handle for persisted sessions.
+    // An empty map cannot stand in for a successful instance-scoped inventory.
+    if (reason === 'persisted_session_stop_requested' && !this.handles.has(sessionId)) {
+      this.assertProbeOpen();
+      if (!this.bootstrapAttempted || this.bootstrapPreparation || this.bootstrapError) await this.bootstrapAndVerify();
+      this.assertProbeOpen();
+    }
     return this.runManagedCleanup(sessionId, reason, false);
   }
 
@@ -4375,7 +4428,7 @@ export class AgentWorkspaceSessionRuntime {
     }).catch(() => undefined);
   }
 
-  private async removeContainer(containerName: string): Promise<void> {
+  private async removeContainer(containerName: string, recovery?: RecoveryGuard): Promise<void> {
     // Some Docker daemon/storage combinations can leave `rm -f` waiting while
     // the process is still alive. An explicit bounded kill first makes cleanup
     // deterministic; rm remains authoritative and idempotent for stopped or
@@ -4383,15 +4436,21 @@ export class AgentWorkspaceSessionRuntime {
     for (let attempt = 0; attempt < 2; attempt += 1) {
       const kill = await this.shell.exec(
         `docker kill ${shellQuote(containerName)}`,
-        { timeout: 10_000 },
-      ).catch(() => ({ stdout: '', stderr: 'process error', exitCode: 1 }));
+        { timeout: 10_000, ...recovery },
+      ).catch(error => {
+        if (recovery) throw error;
+        return { stdout: '', stderr: 'process error', exitCode: 1 };
+      });
       const killOutput = `${kill.stderr}\n${kill.stdout}`;
       const killReachedTerminalState = kill.exitCode === 0
         || /No such container|is not running/i.test(killOutput);
       const removal = await this.shell.exec(
         `docker rm -f ${shellQuote(containerName)}`,
-        { timeout: 10_000 },
-      ).catch(() => ({ stdout: '', stderr: 'process error', exitCode: 1 }));
+        { timeout: 10_000, ...recovery },
+      ).catch(error => {
+        if (recovery) throw error;
+        return { stdout: '', stderr: 'process error', exitCode: 1 };
+      });
       const removalOutput = `${removal.stderr}\n${removal.stdout}`;
       if (removal.exitCode === 0 || /No such container/i.test(removalOutput)) return;
       if (attempt === 0) {
@@ -4405,8 +4464,8 @@ export class AgentWorkspaceSessionRuntime {
     );
   }
 
-  private async removeNetwork(networkName: string): Promise<void> {
-    const result = await this.shell.exec(`docker network rm ${shellQuote(networkName)}`, { timeout: 30_000 });
+  private async removeNetwork(networkName: string, recovery?: RecoveryGuard): Promise<void> {
+    const result = await this.shell.exec(`docker network rm ${shellQuote(networkName)}`, { timeout: 30_000, ...recovery });
     if (result.exitCode !== 0 && !/No such network/i.test(`${result.stderr}\n${result.stdout}`)) {
       throw new AgentWorkspaceRuntimeError(
         'workspace_network_cleanup_failed',
@@ -4416,8 +4475,8 @@ export class AgentWorkspaceSessionRuntime {
     }
   }
 
-  private async removeVolume(volumeName: string): Promise<void> {
-    const result = await this.shell.exec(`docker volume rm ${shellQuote(volumeName)}`, { timeout: 30_000 });
+  private async removeVolume(volumeName: string, recovery?: RecoveryGuard): Promise<void> {
+    const result = await this.shell.exec(`docker volume rm ${shellQuote(volumeName)}`, { timeout: 30_000, ...recovery });
     if (result.exitCode !== 0 && !/No such volume/i.test(`${result.stderr}\n${result.stdout}`)) {
       throw new AgentWorkspaceRuntimeError(
         'workspace_volume_cleanup_failed',
