@@ -548,6 +548,7 @@ def _report(db, projects, now, records, path, required):
                 expire_confirmations(db, projects, now)
             for record in records:
                 save(db, record)
+            receipts.apply_due(db, now)
             db.execute("DELETE FROM stream_evidence WHERE at < ?", (now - 6 * HOUR,))
         snapshots = latest(db)
         stream = snapshots.get("streams")

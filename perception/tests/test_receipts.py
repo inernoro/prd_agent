@@ -117,6 +117,62 @@ class ReceiptTests(LedgerFixture):
         case = self.only(self.run_at(60_000, fresh(60_000)))
         self.assertEqual((case["state"], case["noticeFailedAt"]), ("check", NOW+60_000))
 
+    def test_future_failure_cannot_hide_an_open_failure_or_lose_its_owner(self):
+        first = self.only(self.scoped(0, job(NOW)))
+        ledger.take(self.db, first["id"], "ops", "verify", NOW+1)
+        ledger.review(self.db, first["id"], "ops", "incomplete", "f"*64, NOW+2)
+        later = job(NOW+300_000, notice_at=NOW+480_000, denial=False)
+        self.scoped(300_000, later)
+        self.db.close()
+        self.db = ledger.open_db(self.path, PROJECTS)
+        self.addCleanup(self.db.close)
+        for t in [360_000, 420_000, 480_000, 540_000]:
+            c = self.only(self.run_at(t, fresh(t)))
+            self.assertEqual((c["id"], c["taken"], c["state"]), (first["id"], True, "check"))
+            self.assertEqual(c["noticeFailedAt"], NOW if t < 480_000 else NOW+480_000)
+            self.assertEqual(c["noticeDenied"], t < 480_000)
+            self.assertEqual(c["review"], "incomplete" if t < 480_000 else None)
+        self.assertNotIn("closed", [h["kind"] for h in ledger.history(self.db, first["id"])])
+
+    def test_future_acceptance_cannot_replace_a_current_receipt(self):
+        first = self.only(self.scoped(0, job(NOW)))
+        self.assertEqual(self.only(self.scoped(10, job(NOW+10, "accepted")))["state"], "verifying")
+        newer = job(NOW+20, "accepted", notice_at=NOW+180_000)
+        current = self.only(self.scoped(20, newer))
+        self.assertEqual((current["noticeAcceptedAt"], current["state"]), (NOW+10, "verifying"))
+        self.assertFalse(self.run_at(30, fresh(30))["cases"])
+        self.assertFalse(self.run_at(180_000, fresh(180_000))["cases"])
+        self.assertEqual(ledger.history(self.db, first["id"])[0]["kind"], "closed")
+
+    def test_out_of_order_skewed_attempts_mature_separately_without_new_inspection_samples(self):
+        first = self.only(self.scoped(0, job(NOW)))
+        self.scoped(1, job(NOW+1, "accepted", notice_at=NOW+100))
+        self.scoped(2, job(NOW+2, notice_at=NOW+60))
+        self.scoped(3, job(NOW+3, "accepted", notice_at=NOW+40))
+        self.assertEqual(self.only(self.run_at(40, fresh(40)))["noticeAcceptedAt"], NOW+40)
+        retry = self.only(self.run_at(60, fresh(60)))
+        self.assertEqual((retry["id"], retry["noticeFailedAt"]), (first["id"], NOW+60))
+        self.assertEqual(self.only(self.run_at(100, fresh(100)))["noticeAcceptedAt"], NOW+100)
+        self.assertEqual(self.only(self.run_at(101, fresh(101)))["state"], "verifying")
+        self.assertFalse(self.run_at(102, fresh(102))["cases"])
+
+    def test_quiet_tick_releases_duplicate_attempts_once_and_failure_wins_a_tie(self):
+        attempt = NOW+90_000
+        self.scoped(0, job(NOW, notice_at=attempt, denial=False))
+        self.scoped(1, job(NOW+1, notice_at=attempt, checked=attempt))
+        self.scoped(2, job(NOW+2, "accepted", notice_at=attempt))
+        def queued():
+            return self.db.execute("SELECT COUNT(*) FROM inspection_attempts").fetchone()[0]
+        self.assertEqual(queued(), 2)
+        self.assertFalse(ledger.report(self.db, PROJECTS, attempt)["cases"])
+        self.assertEqual(queued(), 2)
+        case = self.only(self.run_at(90_000))
+        self.assertEqual((case["state"], case["noticeDenied"], case["noticeCount"]), ("check", True, 1))
+        self.assertEqual(queued(), 0)
+        again = self.only(self.run_at(91_000))
+        self.assertEqual(again["id"], case["id"])
+        self.assertEqual(len(ledger.history(self.db, case["id"])), 1)
+
     def test_the_same_monitor_id_bound_to_a_different_task_cannot_close_the_old_one(self):
         first = self.only(self.scoped(0, job(NOW)))
         for i in (1, 2, 3):

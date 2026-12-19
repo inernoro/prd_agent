@@ -10,6 +10,10 @@ CREATE TABLE IF NOT EXISTS receipt_key (id INTEGER PRIMARY KEY CHECK(id=1), valu
 CREATE TABLE IF NOT EXISTS inspection_routes (
   component TEXT NOT NULL, route TEXT NOT NULL, failed INTEGER NOT NULL,
   denied INTEGER NOT NULL, accepted INTEGER NOT NULL, PRIMARY KEY(component, route));
+CREATE TABLE IF NOT EXISTS inspection_attempts (
+  component TEXT NOT NULL, route TEXT NOT NULL, failed INTEGER NOT NULL,
+  denied INTEGER NOT NULL, accepted INTEGER NOT NULL,
+  PRIMARY KEY(component, route, failed, accepted));
 """
 
 # A standalone parser can still correlate records in memory. The worker uses a
@@ -41,12 +45,27 @@ def remember(db, record):
         target = notice.get("route", "")
         if accepted and not target:
             continue
-        db.execute("""INSERT INTO inspection_routes VALUES (?,?,?,?,?)
-                   ON CONFLICT(component,route) DO UPDATE SET
-                     denied=CASE WHEN excluded.failed>failed THEN excluded.denied
-                                 WHEN excluded.failed=failed THEN MAX(denied,excluded.denied) ELSE denied END,
-                     failed=MAX(failed,excluded.failed), accepted=MAX(accepted,excluded.accepted)""",
+        db.execute("""INSERT INTO inspection_attempts VALUES (?,?,?,?,?)
+                   ON CONFLICT(component,route,failed,accepted) DO UPDATE SET
+                     denied=MAX(denied,excluded.denied)""",
                    (name, target, failed, int(notice.get("denied", False)), accepted))
+
+
+def apply_due(db, now):
+    """Fold only elapsed attempts into each route, in the writer's transaction.
+
+    CDS can record attempts up to five minutes ahead. Keeping each future
+    timestamp separately prevents a retry from eclipsing a current failure
+    or acceptance. Quiet ticks and process restarts must also release them.
+    """
+    db.execute("""INSERT INTO inspection_routes
+               SELECT component,route,failed,denied,accepted FROM inspection_attempts
+               WHERE failed<=? AND accepted<=?
+               ON CONFLICT(component,route) DO UPDATE SET
+                 denied=CASE WHEN excluded.failed>failed THEN excluded.denied
+                             WHEN excluded.failed=failed THEN MAX(denied,excluded.denied) ELSE denied END,
+                 failed=MAX(failed,excluded.failed), accepted=MAX(accepted,excluded.accepted)""", (now, now))
+    db.execute("DELETE FROM inspection_attempts WHERE failed<=? AND accepted<=?", (now, now))
 
 
 def summary(db, now):
