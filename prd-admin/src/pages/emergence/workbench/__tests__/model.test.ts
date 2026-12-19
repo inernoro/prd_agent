@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { EmergenceDetail, EmergenceMaterial, EmergenceNode, EmergenceProbe, EmergenceRef, EmergenceRun } from '@/services/contracts/emergence';
 import { locateParagraph } from '@/components/emergence/paragraph';
 import { cracksOf, gathered, goalRefs, growingAt, kidsOf, openPairs, ORIGIN, toSession, treeMarkdown, unusedCount, usageLine, usesAt } from '../model';
-import { BODY, branchTurns, deferFraming, LANE, latestOpen, layoutTree, openingView, pathTo, READABLE, revealResults, ROW_GAP, tidyOrder, wholeView, type Box } from '../treeLayout';
+import { BODY, branchTurns, deferFraming, LANE, latestOpen, layoutTree, openingView, pathTo, READABLE, readingView, revealPrimary, revealResults, ROW_GAP, tidyOrder, wholeView, type Box } from '../treeLayout';
 import { patternOf } from '../Stars';
 
 const ref = (materialId: string, paragraph: number, quote = `${materialId} 的第 ${paragraph} 段`): EmergenceRef => ({ materialId, paragraph, materialTitle: `材料${materialId}`, quote, hash: `${materialId}${paragraph}` });
@@ -332,6 +332,60 @@ describe('一直往下拆：每一层都是整卡，横着铺在上一级下面'
     expect(small.zoom * BODY).toBeCloseTo(READABLE);
     expect(row[0].x * small.zoom + small.x).toBeGreaterThan(14);
     expect((row[0].x + LANE) * small.zoom + small.x).toBeLessThan(480);
+  });
+  it('历史展开详情时先平移整排，窄窗再缩小到刚好容纳三张卡', () => {
+    const row = [0, 1, 2].map(i => ({ x: i * 270, y: 400, w: LANE, height: 278 }));
+    const old = { zoom: .87, x: 155, y: 13 };
+    for (const width of [744, 836, 612]) {
+      const screen = { width, height: 448, below: 92, over: [{ l: 8, r: 350, t: 8, b: 52 }] };
+      const view = revealPrimary(old, row, screen);
+      expect(view.zoom).toBeCloseTo(Math.min(.87, (width - 28) / 808));
+      expect(view.x).toBeGreaterThanOrEqual(14);
+      expect(view.x + 788 * view.zoom).toBeLessThanOrEqual(width - 14);
+      expect(view.y + 678 * view.zoom).toBeLessThanOrEqual(356);
+      expect(revealPrimary(view, row, screen)).toBe(view);
+    }
+  });
+  it('从深层旧图直达主卡时三张都在，直达下级时读下级', () => {
+    const ids = ['1', '2', '3'], screen = { width: 612, height: 448, below: 92, over: [] };
+    const frame = (id: string) => openingView(boxes, size, room(612, 448), id, { ids, screen });
+    for (const id of ids) {
+      const view = frame(id);
+      expect(view.x + boxes.get('1')!.x * view.zoom).toBeGreaterThanOrEqual(14);
+      expect(view.x + (boxes.get('3')!.x + LANE) * view.zoom).toBeLessThanOrEqual(598);
+    }
+    expect(frame(open)).toEqual(openingView(boxes, size, room(612, 448), open));
+  });
+  it('重开三方向时原问题避开工具条，长摘要只缩到刚好能读，短窗优先主卡', () => {
+    const screen = { width: 1092, height: 632, over: [], below: 14, goal: { y: 176, top: 48 } };
+    const view = { zoom: 1, x: 152, y: -155 };
+    for (const y of [413, 545]) {
+      const row = [0, 1, 2].map(i => ({ x: i * 270, y, w: LANE, height: 272 }));
+      const at = revealPrimary(view, row, screen);
+      expect(at.zoom).toBeCloseTo(y === 413 ? 1 : 570 / 651);
+      expect(at.y + 176 * at.zoom).toBeGreaterThanOrEqual(48);
+      expect(at.y + (y + 282) * at.zoom).toBeLessThanOrEqual(618);
+      const short = revealPrimary(view, row, { ...screen, height: 448, below: 92 });
+      expect(short.zoom).toBe(1);
+      expect(short.y + (y + 282) * short.zoom).toBeLessThanOrEqual(356);
+    }
+  });
+  it('上下分栏看七层全图，首排可点，末层在操作条上方', () => {
+    const tall = new Map<string, Box>([['origin', { x: 166, y: 0, w: 430 }]]);
+    for (let i = 0; i < 7; i++) tall.set(String(i), { x: 270, y: 308 + i * 360, w: LANE });
+    const view = wholeView(tall, id => id === 'origin' ? 240 : 292, {
+      width: 836, height: 448, card: { width: 0, height: 40 }, dense: true,
+    });
+    expect(view.y + 308 * view.zoom).toBeGreaterThan(40);
+    expect(view.y + (2468 + 292) * view.zoom).toBeLessThanOrEqual(448 - 87);
+  });
+  it('全图回到选中卡恢复可读比例，手动缩小或已经能读时不改缩放', () => {
+    const overview = { x: 20, y: 114, zoom: .2517 };
+    expect(readingView(overview)).toBe(overview);
+    expect(readingView(overview, .87).zoom).toBe(.87);
+    expect(readingView(overview, .35).zoom * BODY).toBe(READABLE);
+    const near = { ...overview, zoom: .9 };
+    expect(readingView(near, 1)).toBe(near);
   });
   it('一排卡的行星各不一样，也和上一级不一样', () => {
     for (const id of pathTo(deep, open)) {
