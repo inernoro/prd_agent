@@ -30,6 +30,7 @@ import {
 } from './recordingVault';
 import { recordingExtension, selectRecordingMimeType } from './recordingMedia';
 import { flushRecording, keepRecordingScreenAwake, RecordingUploadBuffer } from './recordingContinuity';
+import { createRecordingClock } from './recordingDuration';
 import { describeMicHealth } from './recordingCompletionView';
 import {
   advanceLiveSentenceLog,
@@ -48,7 +49,7 @@ import {
   LiveTranscriptionSocket,
   bufferPendingLivePcm,
   reduceLiveTranscriptionView,
-  startLivePcmCapture,
+  prepareLivePcmCapture,
   type LivePcmCaptureController,
   type LiveTranscriptionState,
 } from './liveTranscription';
@@ -241,7 +242,9 @@ export function RecordAudioSheet({
   const stacked = useBreakpoint().width < 960;
   const [state, setState] = useState<RecState>('requesting');
   const [unavailableReason, setUnavailableReason] = useState('');
-  const [elapsed, setElapsed] = useState(0);
+  const [activeSeconds, setActiveSeconds] = useState(0);
+  const [audioMs, setAudioMs] = useState<number | null>(null);
+  const elapsed = audioMs === null ? activeSeconds : Math.floor(audioMs / 1000);
   const [finalizingSeconds, setFinalizingSeconds] = useState(0);
   const [finalizationStage, setFinalizationStage] = useState<1 | 2 | 3>(1);
   const [targetStoreId, setTargetStoreId] = useState(storeId ?? '');
@@ -382,6 +385,10 @@ export function RecordAudioSheet({
   const deferToFullRecording = useCallback(() => {
     if (!livePcmCompleteRef.current) return;
     livePcmCompleteRef.current = false;
+    // 已决定用完整录音转写，停止后台 PCM 消息，保留独立的 MediaRecorder 和电平检测。
+    liveCaptureEnabledRef.current = false;
+    liveCaptureRef.current?.stop();
+    liveCaptureRef.current = null;
     pendingLivePcmRef.current = [];
     liveTranscriptionRef.current?.close();
     liveTranscriptionRef.current = null;
@@ -509,12 +516,9 @@ export function RecordAudioSheet({
            */
           uploadSessionEpochRef.current += 1;
           const previousSessionId = uploadSessionIdRef.current;
-          liveTranscriptionRef.current?.close();
-          liveTranscriptionRef.current = null;
           // 已说出的 PCM 无法重放到新会话。新知识库只保留完整的 MediaRecorder 分片，
           // 并在结束后做全文件校准，禁止把切换后的尾段误标为完整实时原文。
-          livePcmCompleteRef.current = false;
-          pendingLivePcmRef.current = [];
+          deferToFullRecording();
           setLiveTranscript('');
           liveTranscriptValueRef.current = '';
           setLiveTranscriptState('degraded');
@@ -537,7 +541,7 @@ export function RecordAudioSheet({
       changingDestinationRef.current = false;
       setChangingDestination(false);
     }
-  }, [uploadLiveChunk]);
+  }, [deferToFullRecording, uploadLiveChunk]);
 
   useEffect(() => {
     void listDocumentStoresWithPreview(1, 200, { scope: 'mine' }).then((res) => {
@@ -627,7 +631,16 @@ export function RecordAudioSheet({
         return;
       }
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        const mic = navigator.mediaDevices.getUserMedia({ audio: true });
+        const AudioCtx = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+        let attachPcm: ReturnType<typeof prepareLivePcmCapture> | undefined;
+        try {
+          if (AudioCtx) {
+            audioCtxRef.current = new AudioCtx();
+            attachPcm = prepareLivePcmCapture(audioCtxRef.current);
+          }
+        } catch { /* 电平和实时转写不可用时，仍保留独立录音。 */ }
+        const stream = await mic;
         if (disposed) { stream.getTracks().forEach(t => t.stop()); return; }
         streamRef.current = stream;
 
@@ -677,12 +690,27 @@ export function RecordAudioSheet({
           }).catch(() => setVaultPersisted(false)).then(() => setLocalBytes(captured));
         };
         void ensureUploadSession();
+        // 独立串行读，不阻塞保险箱写入、补传或收尾。只按完整的音频包走秒。
+        let clock = createRecordingClock(rec.mimeType || mime);
+        if (clock) setAudioMs(0);
+        let measurements = Promise.resolve();
         rec.ondataavailable = (e) => {
           if (e.data.size > 0) {
             chunksRef.current.push(e.data);
             bytesRef.current += e.data.size;
             persistPending();
             queueLiveChunk(e.data);
+            if (clock) {
+              measurements = measurements.then(async () => {
+                if (!clock || disposed) return;
+                const ms = clock.append(new Uint8Array(await e.data.arrayBuffer()));
+                if (ms === null) clock = null;
+                if (!disposed) setAudioMs(ms);
+              }).catch(() => {
+                clock = null;
+                if (!disposed) setAudioMs(null);
+              });
+            }
             // 接近后端 20MB 上限：自动收尾并直接进转录，不让录音白费
             if (bytesRef.current >= MAX_BYTES && rec.state !== 'inactive') {
               // 与用户点击完成共用同一条收尾路径，先 flush 不足一百毫秒的 PCM
@@ -858,9 +886,6 @@ export function RecordAudioSheet({
           }
           if (finishModeRef.current === 'recording') {
             deferToFullRecording();
-            liveCaptureEnabledRef.current = false;
-            liveCaptureRef.current?.stop();
-            liveCaptureRef.current = null;
             setPanel(null);
             if (!bytesRef.current) {
               setUnavailableReason('麦克风已停止，未收到音频。请检查权限后重新录音。');
@@ -926,18 +951,15 @@ export function RecordAudioSheet({
           if (navigator.onLine && (liveUploadFailedRef.current || resumeSavingRef.current)) retryUploads();
         }, 8000);
         events.signal.addEventListener('abort', () => window.clearInterval(retryTimer));
-        // 电平波形：AnalyserNode 取 RMS，rAF 滚动绘制
-        const AudioCtx = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-        if (AudioCtx) {
-          const ctx = new AudioCtx();
-          audioCtxRef.current = ctx;
-          const source = ctx.createMediaStreamSource(stream);
-          const analyser = ctx.createAnalyser();
-          analyser.fftSize = 512;
-          source.connect(analyser);
-          analyserRef.current = analyser;
+        const ctx = audioCtxRef.current;
+        if (ctx && attachPcm) {
           try {
-            liveCaptureRef.current = await startLivePcmCapture(ctx, source, (pcm) => {
+            const source = ctx.createMediaStreamSource(stream);
+            const analyser = ctx.createAnalyser();
+            analyser.fftSize = 512;
+            source.connect(analyser);
+            analyserRef.current = analyser;
+            liveCaptureRef.current = attachPcm(source, (pcm) => {
               // liveCapture.stop 会同步冲刷不足 100ms 的尾帧。用户可能在暂停时
               // 点击完成，此时 recorder.state 仍是 paused，但完成锁已取得，尾帧仍须发送。
               if (!shouldForwardLivePcm(
@@ -953,27 +975,21 @@ export function RecordAudioSheet({
               // API 会话建立前只短时保留 PCM。超过上限立即整路降级，禁止静默丢掉
               // 中段后继续发送连续序号并把不完整原文误标为 completed。
               if (!bufferPendingLivePcm(pendingLivePcmRef.current, pcm)) {
-                livePcmCompleteRef.current = false;
-                setLiveTranscriptState('degraded');
+                deferToFullRecording();
                 setLiveTranscriptMessage('连接耗时过长，录音结束后将自动完整转写');
               }
             });
           } catch {
-            setLiveTranscriptState('degraded');
+            deferToFullRecording();
             setLiveTranscriptMessage('当前浏览器无法实时取流，录音结束后将自动转写');
           }
         } else {
-          setLiveTranscriptState('degraded');
+          deferToFullRecording();
           setLiveTranscriptMessage('当前浏览器无法实时取流，录音结束后将自动转写');
         }
         // PCM 捕获必须先于 MediaRecorder。只有覆盖录音全生命周期的连续 PCM
         // 才允许实时原文标记 completed；捕获初始化失败时则明确走完整文件校准。
         // 1s 一片：既能实时统计体积，又保证中途异常时已录内容不整段丢失。
-        if (disposed) {
-          liveCaptureRef.current?.stop();
-          stream.getTracks().forEach(track => track.stop());
-          return;
-        }
         rec.start(1000);
         setState('recording');
         checkTrack();
@@ -991,12 +1007,12 @@ export function RecordAudioSheet({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // 后台定时器会被节流。按活动时段累计，暂停和系统静音期间不走秒。
+  // 活动时间只用于提示采集滞后和不支持逐包计时的封装，不能把锁屏等待算成已录音频。
   const recordedMs = useRef(0);
   useEffect(() => {
     if (state !== 'recording' || micMuted) return;
     const start = performance.now();
-    const update = () => setElapsed(Math.floor((recordedMs.current + performance.now() - start) / 1000));
+    const update = () => setActiveSeconds(Math.floor((recordedMs.current + performance.now() - start) / 1000));
     const id = window.setInterval(update, 500);
     const onVisibility = () => {
       update();
@@ -1010,7 +1026,7 @@ export function RecordAudioSheet({
       document.removeEventListener('visibilitychange', onVisibility);
       release?.();
       recordedMs.current += performance.now() - start;
-      setElapsed(Math.floor(recordedMs.current / 1000));
+      setActiveSeconds(Math.floor(recordedMs.current / 1000));
     };
   }, [state, micMuted]);
 
@@ -1024,16 +1040,18 @@ export function RecordAudioSheet({
   // 滚动波形绘制
   useEffect(() => {
     if (state !== 'recording' && state !== 'paused') return;
-    // 每 100ms 收一格峰值：按帧收的话一屏只装得下两秒，看不出录了多久
+    // 按帧采样峰值，仅在波形有新的一格时读取样式、重绘画布。
+    const analyser = analyserRef.current;
+    const data = analyser && new Uint8Array(analyser.fftSize);
     let bucketPeak = 0;
     let bucketStart = performance.now();
+    let painted = false;
     const draw = () => {
       if (state === 'recording') rafRef.current = requestAnimationFrame(draw);
-      const analyser = analyserRef.current;
+      if (document.hidden) return;
       const canvas = canvasRef.current;
       if (!canvas) return;
-      if (analyser && stateRef.current === 'recording') {
-        const data = new Uint8Array(analyser.fftSize);
+      if (analyser && data && state === 'recording') {
         analyser.getByteTimeDomainData(data);
         let sum = 0;
         for (let i = 0; i < data.length; i++) {
@@ -1049,8 +1067,9 @@ export function RecordAudioSheet({
           bucketPeak = 0;
           bucketStart = now;
           if (levelsRef.current.length > 600) levelsRef.current.shift();
-        }
-      }
+        } else if (painted) return;
+      } else if (painted) return;
+      painted = true;
       const g = canvas.getContext('2d');
       if (!g) return;
       const { width, height } = canvas;
@@ -1095,6 +1114,7 @@ export function RecordAudioSheet({
       // 先冲刷尾帧再切换 recorder.state；回调门禁仍看到 recording，暂停前的
       // 最后不足一帧样本不会被 shouldForwardLivePcm 当成暂停数据丢弃。
       liveCaptureRef.current?.pause();
+      flushRecording(rec);
       rec.pause();
       setState('paused');
     } else if (rec.state === 'paused') {
@@ -1308,9 +1328,12 @@ export function RecordAudioSheet({
     localBytes, uploadedBytes: protectedBytes, protection: liveProtection, paused, vaultPersisted,
   });
   const quiet = elapsed >= 2 && peakLevel < 0.02 && !paused;
+  const lagging = audioMs !== null && activeSeconds - elapsed >= 4;
+  const timeLabel = audioMs === null ? '录制用时' : '已录音频';
   const warning = interrupted ? '系统已停止麦克风，请点「结束录音」保存已录部分'
     : micMuted && !paused ? '系统暂时中断了麦克风，请检查设备'
     : offline ? '网络已断开，联网后自动补传'
+    : lagging ? '音频进度落后，请保持前台并在结束后核对回放'
     : liveView === 'degraded'
     ? [degradedAtSec == null ? '实时原文暂不可用' : `实时转写在 ${formatElapsed(degradedAtSec)} 中断`,
         retryCountdown ?? '结束后补转写'].join(' · ')
@@ -1400,7 +1423,7 @@ export function RecordAudioSheet({
                         <div className="scale" />
                       </div>
                       <div className="counter">
-                        <time data-testid="recording-elapsed">{formatElapsed(elapsed)}</time>
+                        <time data-testid="recording-elapsed" title={timeLabel}>{formatElapsed(elapsed)}</time>
                         <div className="vents" />
                         <span className="state" role="status">
                           {state === 'requesting' ? <><MapSpinner size={14} />请求麦克风权限</>
@@ -1434,6 +1457,7 @@ export function RecordAudioSheet({
               content={panel === 'status' ? (
                 <div className="recorder-details">
                   <p>{recordingName} · {title}</p>
+                  <p>{timeLabel} {formatElapsed(elapsed)} · {audioMs === null ? '实际时长以回放为准' : '按已收到的音频分片计时'}</p>
                   <p data-testid="recording-mic-health">{interrupted ? '麦克风已停止' : micMuted ? '麦克风暂时不可用' : describeMicHealth(peakLevel, elapsed)}</p>
                   {captureChips.map(chip => <p key={chip.key} data-alert={chip.tone === 'warning'}>{chip.label}</p>)}
                   {localBytes > 0 && <p>已上传 {formatCapturedSize(protectedBytes)} / {formatCapturedSize(localBytes)}</p>}
@@ -1449,7 +1473,8 @@ export function RecordAudioSheet({
               ) : (
                 <div className="recorder-details">
                   {panel === 'finish' ? <>
-                    <p>时长 {formatElapsed(elapsed)} · 保存至「{title}」</p>
+                    <p>{timeLabel} {formatElapsed(elapsed)} · 保存至「{title}」</p>
+                    {lagging && <p data-alert="true">录音时长短于录制用时，保存后请核对回放。</p>}
                     {marks.length > 0 && <p>本次的 {marks.length} 处标记仅供现场回看。如需保留，请返回标记列表复制。</p>}
                     {silent && <p data-alert="true">整段录音几乎没有检测到声音，转录可能失败。请检查麦克风。</p>}
                   </> : <p>放弃后，本次录音和标记将无法恢复。</p>}

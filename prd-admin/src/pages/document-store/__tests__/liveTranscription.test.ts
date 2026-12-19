@@ -4,11 +4,33 @@ import {
   StreamingPcm16Resampler,
   PcmFrameAccumulator,
   LivePcmFrameGate,
+  prepareLivePcmCapture,
   bufferPendingLivePcm,
   encodeLivePcmFrame,
   floatToPcm16,
   reduceLiveTranscriptionView,
 } from '../liveTranscription';
+
+it('转写模块仍在加载时同步接入备用采集，停止后不再接收音频', () => {
+  vi.stubGlobal('AudioWorkletNode', vi.fn());
+  const addModule = vi.fn(() => new Promise<void>(() => {}));
+  const processor = { connect: vi.fn(), disconnect: vi.fn(), onaudioprocess: null };
+  const createScriptProcessor = vi.fn(() => processor);
+  const source = { connect: vi.fn(), disconnect: vi.fn() };
+  const ctx = {
+    sampleRate: 48000, audioWorklet: { addModule }, createScriptProcessor,
+    createGain: () => ({ gain: {}, connect: vi.fn(), disconnect: vi.fn() }),
+  } as unknown as AudioContext;
+  const attach = prepareLivePcmCapture(ctx);
+  expect(addModule).toHaveBeenCalledOnce();
+  const capture = attach(source as unknown as MediaStreamAudioSourceNode, vi.fn());
+  expect(createScriptProcessor).toHaveBeenCalledOnce();
+  expect(processor.onaudioprocess).toBeTypeOf('function');
+  capture.stop();
+  capture.stop();
+  expect(processor.onaudioprocess).toBeNull();
+  expect(source.disconnect).toHaveBeenCalledOnce();
+});
 
 class MockWebSocket {
   static readonly CONNECTING = 0;
