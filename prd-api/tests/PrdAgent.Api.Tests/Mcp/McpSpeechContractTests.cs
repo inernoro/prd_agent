@@ -21,6 +21,24 @@ public sealed class McpSpeechContractTests
     }
 
     [Fact]
+    public void CapabilitiesSupportsQuickCreationAndVoiceQueriesWithoutChangingTheDefaultRequest()
+    {
+        var tool = McpBuiltinTools.All.Single(x => x.Name == "map_speech_capabilities");
+        var schema = McpGatewayController.BuiltinToolToJson(tool)["inputSchema"]!["properties"]!;
+        Assert.Equal("string", schema["voice"]!["type"]!.GetValue<string>());
+        Assert.Equal("boolean", schema["quickCreationOnly"]!["type"]!.GetValue<string>());
+        Assert.Equal("/api/open/speech/capabilities", McpGatewayController.BuildBuiltinRequest(tool, new()).path);
+        const string name = "湾湾小何 & A+";
+        var request = McpGatewayController.BuildBuiltinRequest(tool, new JsonObject
+        {
+            ["voice"] = name, ["quickCreationOnly"] = true,
+        });
+        Assert.Null(request.err);
+        Assert.Null(request.body);
+        Assert.Equal($"/api/open/speech/capabilities?voice={Uri.EscapeDataString(name)}&quickCreationOnly=true", request.path);
+    }
+
+    [Fact]
     public void UnknownProviderFeatureIsRejectedInsteadOfSilentlyDropped()
     {
         var tool = McpBuiltinTools.All.Single(x => x.Name == "map_speech_generate");

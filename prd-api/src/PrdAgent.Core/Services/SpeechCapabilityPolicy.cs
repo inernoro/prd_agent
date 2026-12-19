@@ -22,6 +22,13 @@ public static class SpeechCapabilityPolicy
     private static readonly HashSet<string> DoubaoFormats = new(StringComparer.Ordinal)
         { "mp3", "ogg_opus", "pcm" };
     public const int MaxAudioBytes = PrdAgent.Core.Interfaces.GatewaySpeechResponseLimits.MaxAudioBytes;
+    public const int MaxSegments = 16;
+    public static int MaxRequestChars(SpeechProfile profile) => Math.Min(40000, profile.MaxTextChars * MaxSegments);
+
+    // 对用户原文逐码点切分，不折断代理对，也不删掉段落间的空格和换行。
+    public static string[] SplitText(string text, int segmentSize)
+        => text.EnumerateRunes().Chunk(segmentSize)
+            .Select(chunk => string.Concat(chunk.Select(rune => rune.ToString()))).ToArray();
 
     public static string Hash(string value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value))).ToLowerInvariant();
     public static int CountCharacters(string text) => text.EnumerateRunes().Count();
@@ -53,8 +60,8 @@ public static class SpeechCapabilityPolicy
             throw new SpeechException("FEATURE_UNSUPPORTED", "所选协议不支持该专属参数，不能混用声音指令与情绪字段。");
         if (p.Emotions.Count > 100 || p.Emotions.Any(string.IsNullOrWhiteSpace) || p.SupportsEmotion && p.Emotions.Count == 0)
             throw new SpeechException("EMOTION_INVALID", "开启情绪控制后必须配置实际支持的情绪列表。");
-        if (p.MaxTextChars is < 1 or > 20000 || p.DailyCharacterQuota is < 1 or > 10000000 || p.MaxConcurrentRuns is < 1 or > 20)
-            throw new SpeechException("LIMIT_INVALID", "文本上限应为1–20000字符，每日额度1–10000000字符，并发上限1–20。");
+        if (p.MaxTextChars is < 1 or > 20000 || p.DailyCharacterQuota is < SpeechQuotaPolicy.Minimum or > SpeechQuotaPolicy.Maximum || p.MaxConcurrentRuns is < 1 or > 20)
+            throw new SpeechException("LIMIT_INVALID", "每段上限为 1–20,000 字，每日基础额度为 2,000–10,000,000 字，并发上限为 1–20。");
     }
 
     public static SpeechOptions ResolveOptions(SpeechProfile p, SpeechOptions request)
@@ -76,9 +83,9 @@ public static class SpeechCapabilityPolicy
             Instructions = request.Instructions, Emotion = request.Emotion };
     }
 
-    public static JsonObject BuildRequestBody(SpeechRun run)
+    public static JsonObject BuildRequestBody(SpeechRun run, string? segment = null)
     {
-        var result = new JsonObject { ["input"] = run.Text, ["voice"] = run.VoiceId, ["response_format"] = run.Format, ["speed"] = run.Speed };
+        var result = new JsonObject { ["input"] = segment ?? run.Text, ["voice"] = run.VoiceId, ["response_format"] = run.Format, ["speed"] = run.Speed };
         if (run.Format == "pcm" && run.ProfileSnapshot.Protocol == "doubao-tts")
             result["sample_rate"] = PcmSampleRate;
         if (run.Instructions != null) result["instructions"] = run.Instructions;

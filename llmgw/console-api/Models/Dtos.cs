@@ -278,6 +278,7 @@ public sealed class LlmLogDetail
     public decimal? InputPricePerMillion { get; set; }
     public decimal? OutputPricePerMillion { get; set; }
     public decimal? PricePerCall { get; set; }
+    public string? BillingMode { get; set; }
     public string? PriceCurrency { get; set; }
     public decimal? EstimatedInputCost { get; set; }
     public decimal? EstimatedOutputCost { get; set; }

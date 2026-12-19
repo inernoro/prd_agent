@@ -17,52 +17,43 @@ public sealed class QuickCreationNarrationService(
     private static readonly JsonSerializerOptions Json = QuickCreationBrowserPlayback.CompactJsonOptions;
     private static readonly string SampleText = "大家好，接下来用一个简短的故事，和你一起了解今天的重点。";
 
-    private const string RecommendedVoiceId = "zh_female_wanwanxiaohe_moon_bigtts";
-
-    public async Task<object?> GetOptionsAsync()
+    public async Task<object?> GetOptionsAsync(string owner)
     {
-        var profiles = (await ReadProfilesAsync()).Select(profile => new
+        var settings = await speech.GetSettingsAsync();
+        var quotas = await speech.GetQuotasAsync(settings, owner);
+        var profiles = SpeechVoiceCatalog.Read(settings.Profiles, quickCreationOnly: true).Select(entry => new
         {
-            profileId = profile.Id, profileRevision = profile.Revision, profileName = profile.Name,
-            DefaultVoiceId = PreferredVoiceId(profile),
-            profile.MinSpeed, profile.MaxSpeed,
-            voices = profile.Voices.OrderByDescending(voice => voice.Id == RecommendedVoiceId).Select(voice => new
-            {
-                voice.Id, voice.Name, recommended = voice.Id == RecommendedVoiceId,
-            }).ToArray(),
+            profileId = entry.Profile.Id, profileRevision = entry.Profile.Revision, profileName = entry.Profile.Name,
+            quota = quotas[entry.Profile.Id],
+            DefaultVoiceId = entry.PreferredVoiceId,
+            entry.Profile.MinSpeed, entry.Profile.MaxSpeed,
+            voices = entry.Voices.Select(voice => new { voice.Id, voice.Name, voice.Recommended }).ToArray(),
         }).ToArray();
         if (profiles.FirstOrDefault() is not { } selected) return null;
         return new
         {
-            selected.profileId, selected.profileRevision, selected.profileName, selected.DefaultVoiceId,
+            selected.profileId, selected.profileRevision, selected.profileName, selected.DefaultVoiceId, selected.quota,
             selected.MinSpeed, selected.MaxSpeed, selected.voices, profiles,
         };
     }
 
     internal async Task<QuickCreationNarrationChoice?> ResolveAsync(QuickCreationVoiceRequest? request, bool required)
     {
-        var profile = (await ReadProfilesAsync()).FirstOrDefault(item => request?.ProfileId is not { } profileId || item.Id == profileId);
-        if (profile == null)
+        var entry = (await speech.GetQuickCreationProfilesAsync()).FirstOrDefault(item => request?.ProfileId is not { } profileId || item.Profile.Id == profileId);
+        if (entry == null)
         {
             if (required || request != null) throw new SpeechException("VOICE_UNAVAILABLE", "当前环境暂未配置豆包配音。", 503);
             return null;
         }
+        var profile = entry.Profile;
         var options = SpeechCapabilityPolicy.ResolveOptions(profile, new SpeechOptions
         {
-            ProfileRevision = request?.ProfileRevision, VoiceId = request?.VoiceId ?? PreferredVoiceId(profile), Speed = request?.Speed,
+            ProfileRevision = request?.ProfileRevision, VoiceId = request?.VoiceId ?? entry.PreferredVoiceId, Speed = request?.Speed,
             Format = profile.Formats.Contains("pcm") ? "pcm" : "mp3",
         });
         var voice = profile.Voices.Single(item => item.Id == options.VoiceId);
         return new(profile.Id, profile.Revision, voice.Id, voice.Name, options.Speed!.Value);
     }
-
-    private async Task<IReadOnlyList<SpeechProfile>> ReadProfilesAsync() =>
-        (await speech.GetQuickCreationProfilesAsync()).OrderByDescending(HasRecommendedVoice).ToArray();
-
-    private static bool HasRecommendedVoice(SpeechProfile profile) => profile.Voices.Any(voice => voice.Id == RecommendedVoiceId);
-
-    private static string PreferredVoiceId(SpeechProfile profile) =>
-        HasRecommendedVoice(profile) ? RecommendedVoiceId : profile.DefaultVoiceId;
 
     internal async Task<(byte[] Audio, string Mime)> PreviewAsync(string owner, QuickCreationNarrationChoice choice, CancellationToken ct)
     {
