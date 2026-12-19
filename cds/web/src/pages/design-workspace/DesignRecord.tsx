@@ -24,7 +24,7 @@ import { ActorTag, actorOf } from './DesignActorTag';
 import { stageGlyph, stageNames, type Handover, type Stage } from './DesignConversation';
 
 type State = Stage;
-type Act = '提问' | '回复' | '补写诉求' | '重开' | '声明处理' | typeof feedbackActionLabels[keyof typeof feedbackActionLabels];
+type Act = '同页改动' | '提问' | '回复' | '补写诉求' | '重开' | '声明处理' | typeof feedbackActionLabels[keyof typeof feedbackActionLabels];
 type Proof = { id: string; title: string };
 type Topic = { key: string; id: string; kind: '反馈' | '评论'; cat?: string; title: string; screen?: string; state: State; raisedIn: number; author: string;
   authorId: string; hand?: Handover; proof: Proof[] };
@@ -53,8 +53,8 @@ export function collect(entry: DesignEntry) {
       proof: [...new Map([...historic, ...program].map(({ id, title }) => [id, { id, title }])).values()] };
     topics.push(topic);
     said.push({ topic, act: '提问', who: topic.author, author: row.author, at: row.createdAt, body: row.body || row.title });
-    for (const reply of row.replies) said.push({ topic, act: reply.supplement ? '补写诉求' : '回复', who: designPublisherLabel(reply.author.label), author: reply.author, at: reply.at, body: feedbackMessageText(reply.body, reply.message),
-      extra: reply.revision ? `关联 V${reply.revision}` : undefined });
+    for (const reply of row.replies) said.push({ topic, act: reply.supplement ? '补写诉求' : reply.message?.kind === 'coedit' ? '同页改动' : '回复', who: designPublisherLabel(reply.author.label), author: reply.author, at: reply.at, body: feedbackMessageText(reply.body, reply.message),
+      extra: reply.message?.kind !== 'coedit' && reply.revision ? `关联 V${reply.revision}` : undefined });
     for (const step of row.transitions ?? []) said.push({ topic, act: feedbackActionLabels[step.action],
       who: designPublisherLabel(step.author.label), author: step.author, at: step.at, body: step.body });
     for (const decision of row.decisions) said.push({ topic, act: decision.decision === 'close' ? '完结' : '重开', who: designPublisherLabel(decision.author.label), author: decision.author, at: decision.at,

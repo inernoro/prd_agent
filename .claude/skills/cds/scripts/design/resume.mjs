@@ -76,7 +76,7 @@ export function summary(link, get) {
     const feedback = get('feedback', link.design);
     if (feedback.designId !== link.design) throw new Error('反馈稿件不匹配');
     const threads = feedback.items.filter(x => x.status !== 'closed').map(x => {
-      const last = x.replies.at(-1) ?? x;
+      const last = x.replies.findLast(reply => reply.message?.kind !== 'coedit') ?? x;
       return { id: x.id, version: x.version, title: x.title, at: last.at ?? x.createdAt, lastReply: last.body.slice(0,800) };
     }).sort((a,b) => b.at.localeCompare(a.at));
     return { actor: c.agents?.find(x => x.actor.id === c.actorId)?.actor, action: item.control ? 'check-role' : 'unassigned',

@@ -37,6 +37,16 @@ test('读最后几行的「下一手」', () => {
   assert.equal(span('abc'), undefined);
 });
 
+test('同页改动不会冒充交接或让已处理的原话再触发', () => {
+  const hand = say(design, '2026-12-01T09:00:00Z', '核对两个入口。\n下一手：实现方');
+  const archive = { ...say(impl, '2026-12-01T09:01:00Z', '下一手：人（举例）'), message: { kind: 'coedit' } };
+  const expected = decide({ feedback: thread(hand), side: 'impl', now: t0 });
+  const row = { feedback: thread(hand, archive), side: 'impl', now: t0 };
+  assert.equal(expected.action, 'act');
+  assert.deepEqual(decide(row), expected);
+  assert.equal(decide({ ...row, state: { handled: expected.handle } }).action, 'wait');
+});
+
 test('轮到自己才动手；轮到对方就等', () => {
   const mine = decide({ feedback: thread(say(impl, '2026-12-01T09:00:00Z', '新运行 RUN-9\n\n下一手：设计方')), side: 'design', now: t0 });
   assert.equal(mine.action, 'act');
