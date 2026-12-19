@@ -2147,11 +2147,13 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       (this.state.deploymentIntents ||= {})[run.id] = intent;
     }
     branch.lastDeploymentRunId = run.id;
-    this.pruneDeploymentRuns(run.projectId);
-    // prune 只会删同 kind 的其他 run —— 删除检测靠 id 集，单实体 hint 足够覆盖。
+    delete branch.previewRunReceipt;
+    const rotated = this.pruneDeploymentRuns(run.projectId);
+    // 项目内另一条分支的最新部署可能刚好被挤出历史，需要一起落盘。
     this.save([
       { kind: 'deploymentRuns', id: run.id },
       { kind: 'branches', id: run.branchId },
+      ...rotated,
     ]);
     return run;
   }
@@ -2166,7 +2168,14 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
   removeDeploymentRunsForBranch(branchId: string): number {
     const ids = Object.values(this.state.deploymentRuns || {}).filter((run) => run.branchId === branchId).map((run) => run.id);
     for (const id of ids) { delete this.state.deploymentRuns?.[id]; delete this.state.deploymentIntents?.[id]; }
-    if (ids.length > 0) this.save([{ kind: 'deploymentRuns', id: ids[0] }]);
+    const hints: StateSaveHint[] = [];
+    if (ids.length) hints.push({ kind: 'deploymentRuns', id: ids[0] });
+    const branch = this.state.branches[branchId];
+    if (branch?.previewRunReceipt) {
+      delete branch.previewRunReceipt;
+      hints.push({ kind: 'branches', id: branchId });
+    }
+    if (hints.length) this.save(hints);
     return ids.length;
   }
 
@@ -2222,20 +2231,29 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     return run;
   }
 
-  private pruneDeploymentRuns(projectId: string): void {
+  private pruneDeploymentRuns(projectId: string): StateSaveHint[] {
+    const rotated: StateSaveHint[] = [];
     const runs = Object.values(this.state.deploymentRuns || {})
       .filter((run) => run.projectId === projectId)
       .sort((a, b) => a.startedAt.localeCompare(b.startedAt));
     let overflow = runs.length - MAX_DEPLOYMENT_RUNS_PER_PROJECT;
-    if (overflow <= 0) return;
+    if (overflow <= 0) return rotated;
     for (const run of runs) {
       if (overflow <= 0) break;
       if (this.criticalDeploymentRunReferences.has(run.id)) continue;
       if (run.status !== 'running' && run.status !== 'failed' && run.status !== 'cancelled') continue;
+      const branch = this.state.branches[run.branchId];
+      if (branch?.lastDeploymentRunId === run.id && branch.projectId === projectId
+        && run.versionId && branch.currentVersionId === run.versionId && run.status === 'running') {
+        const { id, branchId, versionId, status, phase, finishedAt } = run;
+        branch.previewRunReceipt = { id, projectId, branchId, versionId, status, phase, finishedAt };
+        rotated.push({ kind: 'branches', id: branchId });
+      }
       delete this.state.deploymentRuns?.[run.id];
       delete this.state.deploymentIntents?.[run.id];
       overflow -= 1;
     }
+    return rotated;
   }
 
   // ── Deployment versions（不可变部署产物）──
