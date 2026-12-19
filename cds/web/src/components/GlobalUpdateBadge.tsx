@@ -1,3 +1,4 @@
+import { useCdsDialog } from '@/components/ui/cds-dialog';
 import { useSurfaceNavigate as useNavigate } from '@/components/layout/RouteMotion';
 import { InstanceSwitcher } from '@/components/InstanceSwitcher';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -330,6 +331,7 @@ export function GlobalUpdateBadge({
   // 2026-05-08 Phase A:零停机路径(mode=web-only/doc-only/noOp)daemon 不重启,
   // 不进 restarting 态,直接 triggerManualRefresh 拉一次新 self-status。
   const [triggering, setTriggering] = useState(false);
+  const dialogs = useCdsDialog();
   const triggerSelfUpdate = useCallback(async () => {
     if (triggering) return;
     setTriggering(true);
@@ -357,8 +359,7 @@ export function GlobalUpdateBadge({
         const retryAfter = Number(response.headers.get('retry-after') || '') || undefined;
         const failure = diagnoseSelfUpdateHttpFailure(response.status, text, retryAfter);
         if (failure.raw) console.warn('[self-update] 服务端原文:', failure.raw);
-        // eslint-disable-next-line no-alert
-        alert(formatSelfUpdateHttpFailure(failure));
+        await dialogs.notice({ title: '未能更新 CDS', description: formatSelfUpdateHttpFailure(failure), danger: true });
         return;
       }
       if (!response.body) return;
@@ -380,7 +381,6 @@ export function GlobalUpdateBadge({
               const eventName = lines.find((l) => l.startsWith('event: '))?.slice(7).trim();
               const dataRaw = lines.find((l) => l.startsWith('data: '))?.slice(6) || '';
               if (eventName === 'error') {
-                let msg = '未知错误';
                 let activeSelfUpdate: SelfStatusLite['activeSelfUpdate'] | undefined;
                 // 2026-07-30:后端现在把失败收敛成 cause + nextAction，raw 是工具英文原文。
                 // 弹窗只放这两段中文；英文原文进 console 供排查，不糊到用户脸上。
@@ -396,7 +396,6 @@ export function GlobalUpdateBadge({
                     raw?: string;
                     activeSelfUpdate?: SelfStatusLite['activeSelfUpdate'];
                   };
-                  msg = data.message || data.error || msg;
                   cause = data.cause || '';
                   nextAction = data.nextAction || '';
                   raw = data.raw || '';
@@ -410,10 +409,12 @@ export function GlobalUpdateBadge({
                 if (raw) console.warn('[self-update] 原始输出:', raw);
                 const body = cause
                   ? `更新失败：${cause}${nextAction ? `\n\n下一步：${nextAction}` : ''}`
-                  : `更新失败: ${msg}`;
-                // eslint-disable-next-line no-alert
-                alert(`${body}\n\n完整日志见「CDS 系统设置 → 更新与重启 → 更新历史」。`);
+                  : '更新未能完成，请检查更新历史中的失败步骤。';
                 ctrl.abort();
+                await dialogs.notice({
+                  title: 'CDS 更新未完成', danger: true,
+                  description: body + '\n\n完整日志见「CDS 系统设置 → 更新与重启 → 更新历史」。',
+                });
                 return;
               }
               if (eventName === 'step') {
@@ -460,8 +461,10 @@ export function GlobalUpdateBadge({
       } finally { /* stream finished or was intentionally aborted */ }
     } catch (err) {
       if ((err as Error).name === 'AbortError') return; // 我们主动 abort,不当错
-      // eslint-disable-next-line no-alert
-      alert(`触发更新失败: ${(err as Error).message}`);
+      await dialogs.notice({
+        title: '暂时无法确认更新结果', danger: true,
+        description: '请先在「CDS 系统设置 → 更新与重启」查看更新历史，确认未开始后再重试。',
+      });
     } finally {
       window.clearTimeout(abortTimer);
       setTriggering(false);
@@ -469,7 +472,7 @@ export function GlobalUpdateBadge({
       // 已经在 fallbackToRestarting 里设过 state,这里不重复处理。
       void acceptedFirstEvent;
     }
-  }, [triggering, triggerManualRefresh]);
+  }, [dialogs, triggering, triggerManualRefresh]);
 
   // idle 或被 dismiss → 不渲染
   const visible = state.kind !== 'idle' && !isDismissed(state.kind);

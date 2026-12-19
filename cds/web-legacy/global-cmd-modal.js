@@ -253,7 +253,7 @@
     });
   }
 
-  function apply(profiles, matched) {
+  async function apply(profiles, matched) {
     var modesObj = {};
     var bad = false;
     state.modes.forEach(function (m) {
@@ -261,7 +261,7 @@
       modesObj[m.modeId] = { label: m.label, command: m.command };
     });
     if (bad || Object.keys(modesObj).length === 0) {
-      alert('每个模式必须填 modeId / 显示名 / 命令，否则会被丢弃。');
+      await cdsDialogs.notice('每个模式必须填 modeId / 显示名 / 命令，否则会被丢弃。');
       return;
     }
     var body = {
@@ -273,7 +273,7 @@
     var summary = '将为 ' + matched.length + ' 个 profile（' + matched.map(function (p) { return p.id; }).join(', ') + '）' +
       '执行「' + state.strategy + '」策略写入 ' + Object.keys(modesObj).length + ' 个模式。\n\n' +
       '执行前会自动拍快照，可在「历史版本 🕐」一键回滚。\n\n继续吗？';
-    if (!confirm(summary)) return;
+    if (!await cdsDialogs.decide(summary)) return;
 
     fetch('/api/build-profiles/bulk-set-modes', {
       method: 'POST',
@@ -282,12 +282,12 @@
       body: JSON.stringify(body),
     })
       .then(function (r) { return r.json().then(function (b) { return { ok: r.ok, body: b }; }); })
-      .then(function (r) {
+      .then(async function (r) {
         if (!r.ok) throw new Error(r.body.error || '应用失败');
-        alert(r.body.message || '已应用');
+        await cdsDialogs.notice(r.body.message || '已应用');
         close();
       })
-      .catch(function (err) { alert('应用失败：' + err.message); });
+      .catch(async function (err) { await cdsDialogs.notice('应用失败：' + err.message); });
   }
 
   window.openGlobalBuildCommandPanel = open;
