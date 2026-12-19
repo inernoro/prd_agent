@@ -240,3 +240,125 @@ describe('分支生命周期与归档', () => {
     } finally { finish?.(); vi.useRealTimers(); await f.service.close(); }
   });
 });
+
+describe('磁盘压力下的归档预览容器', () => {
+  function archived() {
+    const f = fixture();
+    const id = '1'.repeat(64), image = 'ghcr.io/example/app:' + 'b'.repeat(40);
+    const now = Date.parse('2026-11-09T12:00:00Z');
+    const old = new Date(now - 2 * DAY).toISOString();
+    const branch = f.add('archived', {
+      lastDeploymentRunId: 'run', currentVersionId: 'v1',
+      archive: { archivedAt: old, retireAt: new Date(now + DAY).toISOString(), actor: 'janitor', reason: 'idle' },
+      services: { api: { profileId: 'api', status: 'stopped', containerId: id, deployedImage: image, hostPort: 12000, containerName: 'owned-api' } },
+    });
+    f.state.addDeploymentVersion({ id: 'v1', projectId: 'default', branchId: branch.id, createdByRunId: 'run',
+      createdAt: old, configHash: 'cfg', commitSha: 'b'.repeat(40), migrations: [], capabilities: [],
+      profiles: [{ name: 'API', profileId: 'api', artifactKind: 'prebuilt-image', reusable: true, artifactImage: image, containerPort: 80 }] });
+    const run = f.state.addDeploymentRun({ id: 'run', projectId: 'default', branchId: branch.id,
+      trigger: 'manual', status: 'running', phase: 'complete', versionId: 'v1', seq: 1, firstEventSeq: 1,
+      startedAt: old, updatedAt: old, finishedAt: old, events: [] });
+    const docker = { id, name: '/owned-api', image, state: 'exited', running: false, finished: old, mounts: 0,
+      restart: 'no', managed: 'true', type: 'app', instance: 'here', 'project.id': 'default', 'branch.id': branch.id, 'profile.id': 'api' };
+    const saved: string[] = [];
+    const exec = vi.fn(async (cmd: string) => {
+      if (cmd.startsWith('docker container inspect ')) return { exitCode: 0, stdout: JSON.stringify(docker), stderr: '' };
+      expect(cmd).toBe('docker container rm ' + id);
+      expect(saved).toEqual(['pending']);
+      return { exitCode: 0, stdout: id + '\n', stderr: '' };
+    });
+    const usage = vi.fn((): number | null => 86);
+    const flush = vi.fn(async () => { await f.state.flush(); saved.push(branch.previewReclaims![0].result); });
+    const subject = new BranchLifecycleService({
+      state: f.state, clock: () => now, observed: () => f.observed, active: key => f.active.has(key),
+      stop: f.stop, remove: f.remove, audit: f.audit, flush, lock: () => ({ assertCurrent: vi.fn(), release: vi.fn() }),
+      pressure: { shell: { exec } as unknown as import('../../src/types.js').IShellExecutor, instance: 'here', usage },
+    });
+    return { ...f, branch, subject, docker, saved, exec, usage, flush, id, run };
+  }
+
+  it('同分支首个服务带挂载时让下一轮检查其他服务，每轮只尝试一个', async () => {
+    const f = archived();
+    const mounted = '2'.repeat(64);
+    f.branch.services = { web: { ...f.branch.services.api, profileId: 'web', containerName: 'owned-web',
+      containerId: mounted }, ...f.branch.services };
+    const version = f.state.getDeploymentVersion('v1')!;
+    version.profiles.push({ ...version.profiles[0], profileId: 'web', name: 'Web' });
+    const impl = f.exec.getMockImplementation()!;
+    f.exec.mockImplementation(async cmd => cmd.startsWith('docker container inspect ') && cmd.endsWith(mounted)
+      ? { exitCode: 0, stderr: '', stdout: JSON.stringify({ ...f.docker, id: mounted, name: '/owned-web',
+        'profile.id': 'web', mounts: 1 }) } : impl(cmd));
+    await f.subject.sweep();
+    expect(f.exec).toHaveBeenCalledTimes(1); expect(f.saved).toEqual([]);
+    await f.subject.sweep();
+    expect(f.saved).toEqual(['pending', 'removed']);
+    expect(f.exec.mock.calls.filter(([cmd]) => cmd.startsWith('docker container rm '))).toEqual([['docker container rm ' + f.id, { timeout: 10_000 }]]);
+  });
+  it('同一版本被重新部署，使用最新成功运行绑定的版本', async () => {
+    const f = archived();
+    f.state.addDeploymentRun({ ...f.run, id: 'reused' });
+    await f.subject.sweep();
+    expect(f.saved).toEqual(['pending', 'removed']);
+  });
+  it.each([{ versionId: 'other' }, { status: 'failed' }, { phase: 'build' }, { finishedAt: undefined },
+    { projectId: 'other' }, { branchId: 'other' }])('版本创建记录仍在但部署未确认时不清理 %o', async patch => {
+    const f = archived(); Object.assign(f.run, patch);
+    await f.subject.sweep(); expect(f.exec).not.toHaveBeenCalled();
+  });
+  it('落盘期间最新一次部署变化时中止，即便复用同一版本', async () => {
+    const f = archived();
+    const write = f.flush.getMockImplementation()!;
+    f.flush.mockImplementationOnce(async () => {
+      await write();
+      f.state.addDeploymentRun({ ...f.run, id: 'reused' });
+    });
+    await f.subject.sweep();
+    expect(f.saved).toEqual(['pending', 'cancelled']); expect(f.exec).toHaveBeenCalledTimes(2);
+  });
+  it('持久化意图后只按完整 ID 清除一次，恢复归档和重启后还能读到原记录和版本', async () => {
+    const f = archived();
+    await f.subject.sweep(); await f.subject.sweep();
+    expect(f.saved).toEqual(['pending', 'removed']);
+    expect(f.exec).toHaveBeenCalledTimes(3);
+    expect(f.stop).not.toHaveBeenCalled(); expect(f.remove).not.toHaveBeenCalled();
+    await f.subject.restore('archived', 'operator');
+    const reload = new StateService(path.join(f.root, 'state.json')); reload.load();
+    expect(reload.getBranch('archived')).toMatchObject({ archive: null, currentVersionId: 'v1',
+      previewReclaims: [{ cause: 'disk', result: 'removed', profileId: 'api', containerId: f.id }] });
+    expect(reload.getDeploymentVersion('v1')).toBeDefined();
+    expect(fs.readFileSync(path.join(f.branch.worktreePath, 'data'), 'utf8')).toBe('keep me');
+  });
+  it.each([{ mounts: 1 }, { running: true }, { state: 'created' }, { type: 'infra' }, { instance: 'elsewhere' },
+    { protected: 'true' }, { 'project.id': 'foreign' }, { 'branch.id': 'other' }, { finished: '2026-11-08T12:00:00Z' },
+    { id: '2'.repeat(64) }, { restart: 'always' }, { image: 'other' }])('不移除未确认或受保护的对象 %o', async patch => {
+    const f = archived(); Object.assign(f.docker, patch);
+    await f.subject.sweep();
+    expect(f.exec).toHaveBeenCalledTimes(1); expect(f.saved).toEqual([]);
+  });
+  it('无压力、未知压力、在途部署、停止证据冲突和版本不匹配均跳过', async () => {
+    const f = archived();
+    f.usage.mockReturnValueOnce(84).mockReturnValueOnce(null);
+    await f.subject.sweep(); await f.subject.sweep();
+    f.active.add(f.branch.id); await f.subject.sweep(); f.active.clear();
+    f.observed.add('owned-api'); await f.subject.sweep(); f.observed.clear();
+    f.branch.currentVersionId = 'other'; await f.subject.sweep();
+    expect(f.exec).not.toHaveBeenCalled();
+  });
+  it('落盘失败时不执行，复核压力下降时取消', async () => {
+    const f = archived();
+    f.flush.mockRejectedValueOnce(Error('write failed')); await f.subject.sweep();
+    expect(f.exec).toHaveBeenCalledTimes(1);
+    const g = archived();
+    g.usage.mockReturnValueOnce(90).mockReturnValueOnce(88).mockReturnValueOnce(84);
+    await g.subject.sweep();
+    expect(g.saved).toEqual(['pending', 'cancelled']); expect(g.exec).toHaveBeenCalledTimes(2);
+  });
+  it('回执不匹配，保留未确认记录并停止重试', async () => {
+    const f = archived();
+    const impl = f.exec.getMockImplementation()!;
+    f.exec.mockImplementation(async cmd => cmd.startsWith('docker container rm')
+      ? { stdout: '', stderr: '', exitCode: 1 } : impl(cmd));
+    await f.subject.sweep(); await f.subject.sweep();
+    expect(f.saved).toEqual(['pending', 'unconfirmed']); expect(f.exec).toHaveBeenCalledTimes(3);
+  });
+});

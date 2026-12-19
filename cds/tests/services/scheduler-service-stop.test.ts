@@ -1,3 +1,4 @@
+import { rememberReclaim } from '../../src/services/preview-reclaim.js';
 import { saveBranchStop } from '../../src/services/docker-lifecycle-state.js';
 import { describe, it, expect, vi } from 'vitest';
 import { stopServiceForCooling } from '../../src/services/scheduler-service-stop.js';
@@ -19,7 +20,7 @@ function actualCoolingCallback(context: Record<string, unknown>): (slug: string)
   visit(file);
   if (!callback) throw new Error('真实调度停止入口缺失');
   const code = ts.transpileModule('globalThis.cool = (' + callback.getText(file) + ');', { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None } }).outputText;
-  vm.runInNewContext(code, Object.assign(context, { saveBranchStop }));
+  vm.runInNewContext(code, Object.assign(context, { saveBranchStop, rememberReclaim }));
   return context.cool as (slug: string) => Promise<void>;
 }
 
@@ -53,6 +54,7 @@ describe('生产降温回调的真实停止结果', () => {
     expect(x.completed).toHaveBeenLastCalledWith(expect.anything(), 'failed');
     await x.callback('branch');
     expect(x.svc.status).toBe('stopped'); expect(x.branch.status).toBe('idle');
+    expect(x.branch).toMatchObject({ previewReclaims: [{ cause: 'capacity', result: 'cooled' }] });
     expect(x.released).toHaveBeenCalledWith(['candidate', 'serving']);
     expect(x.save).toHaveBeenNthCalledWith(1, [{ kind: 'branches', id: 'branch' }]);
     expect(x.save).toHaveBeenLastCalledWith([

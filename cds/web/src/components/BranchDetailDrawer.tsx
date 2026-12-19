@@ -130,6 +130,10 @@ interface BranchDetailData {
   /** 2026-05-14: 最近一次停止的时间戳与原因，drawer 顶部用它解释"分支变灰"。 */
   lastStoppedAt?: string;
   lastStopReason?: string;
+  previewReclaims?: Array<{
+    at: string; reason: string; profileId?: string; containerId?: string;
+    result: 'cooled' | 'pending' | 'removed' | 'cancelled' | 'unconfirmed';
+  }>;
   lastStopSource?: 'user' | 'scheduler' | 'executor' | 'crash' | 'oom' | 'external' | 'cds' | 'webhook' | 'ai' | 'system';
   deployCount?: number;
   pullCount?: number;
@@ -3269,6 +3273,25 @@ export function BranchDetailDrawer({
                   原先常驻页签之上等于给每次打开抽屉加 350px 的「头图」，而它的信息量不配那个位置（2026-09-16）。 */}
               {/* 说明区（上次停止 / 最近失败 / 服务未运行）只在真有话说时才渲染：
                   运行中、构建中的分支此前也顶着一条空的 py-4 section，页签上方多出一条空带（2026-09-17 用户圈出）。 */}
+              {branch.previewReclaims?.length ? (
+                <details className="shrink-0 border-b border-[hsl(var(--hairline))] px-5 py-2 text-xs">
+                  <summary className="cursor-pointer text-muted-foreground">
+                    资源回收记录 · {branch.previewReclaims.length} 条 · 最近 {formatDeployTimestamp(branch.previewReclaims[0].at)}
+                  </summary>
+                  <ol className="mt-2 max-h-[20vh] space-y-2 overflow-auto">
+                    {branch.previewReclaims.map((item, index) => (
+                      <li key={item.at + index} className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+                        <time className="text-muted-foreground" dateTime={item.at}>{formatDeployTimestamp(item.at)}</time>
+                        <strong>{{ cooled: '已降温', removed: '已回收容器', pending: '结果待核实',
+                          unconfirmed: '移除未确认', cancelled: '条件变化，已取消' }[item.result]}</strong>
+                        {item.profileId ? <code>{item.profileId} · {item.containerId?.slice(0, 12)}</code> : null}
+                        <span>{item.reason}</span>
+                        {item.result === 'removed' ? <span>分支和版本记录保留，需要时可重新部署。</span> : null}
+                      </li>
+                    ))}
+                  </ol>
+                </details>
+              ) : null}
               {branchNoticeVisible(branch, currentFailureReason) ? (
               <section className="border-b border-[hsl(var(--hairline))] max-h-[24vh] shrink-0 overflow-y-auto px-5 py-2.5">
                 {(() => {
