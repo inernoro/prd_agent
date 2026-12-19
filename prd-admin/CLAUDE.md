@@ -1,13 +1,23 @@
 # prd-admin — React 18 管理后台 (Vite, TypeScript, Zustand, Radix UI)
 
 ```bash
-pnpm install
+pnpm install --frozen-lockfile
 pnpm dev          # Dev server (port 8000, proxies /api → localhost:5000)
 pnpm build        # tsc && vite build → dist/
 pnpm lint         # ESLint
-pnpm tsc          # Type check only
+pnpm tsc --noEmit # Type check only
 pnpm test         # vitest
 ```
+
+构建问题先核对模块 `packageManager`、锁文件、CI 的安装设置与实际 `pnpm --version`。启动脚本、CI 基础版本和最终选用版本可能不同，记录运行结果再判断兼容性。
+
+## 按行为查专项约束
+
+新页面、行内实现、跨模块修改与没有文件变化的交互评审也适用。下列文件均在仓库根 `.claude/rules/`。即使文件名未命中，涉及行为时也要读取。
+
+- 画布缩放与拖动查 `gesture-unification`。Modal、Drawer、Popover、Toast 查 `frontend-modal`。预览和结果布局查 `content-fills-canvas`，生成与等待查 `artifact-is-experience`。
+- 新增或删除枚举、联合类型和注册项查 `enum-ripple-audit`。能力清单与提示词查 `no-rootless-tree`。调用模型查 `llm-gateway`，中大型 AI 功能再查 `ai-model-visibility`。
+- 指标首屏查 `conclusion-before-numbers`，自动演示查 `demo-causality-contract`，表单、导入与就地编辑查 `minimal-user-input`、`zero-friction-input`、`anti-detour`。页面外壳和空状态查 `full-height-layout`、`guided-exploration`。交付按根规则 §8 保留真实路径、双主题、移动端与产物证据。
 
 ## 已注册共享组件（页面设计只有一套标准：先读 [`.design/map-admin/`](../.design/map-admin/rules.md) 和 `map-design` 技能）
 
@@ -24,4 +34,4 @@ pnpm test         # vitest
 | `SseTypingBlock` | `components/sse/SseTypingBlock.tsx` | LLM 打字效果区块（原始流式输出展示） |
 | `SseStreamPanel` | `components/sse/SseStreamPanel.tsx` | 组合面板（PhaseBar + TypingBlock + 业务内容） |
 | `StreamingText` | `components/streaming/StreamingText.tsx` | 统一流式文本动效（默认 Blur focus），所有 LLM 流式输出必须用它替代自行实现的 typing/markdown 重渲染。详见 `doc/rule.frontend.streaming-text.md` |
-| `DocBrowser` | `components/doc-browser/DocBrowser.tsx` | 统一左右分栏文档阅读/编辑器。受控组件，**不传写操作 callback 自动 readonly**。三处调用方共享同一份代码：① `pages/document-store/DocumentStorePage.tsx`（私人知识库编辑）② `pages/library/LibraryShareViewPage.tsx`（分享链只读，`sortMode="created-desc"` + `?entry=` 高亮）③ `pages/changelog/components/WeeklyReportsTab.tsx`（更新中心-周报，`appearance="cards"` 双卡片 + 自定义 NEW 徽章规则）。关键 props：`sortMode`（default/created-desc/updated-desc）、`appearance`（inset/cards）、`isEntryFresh`（自定义 NEW 徽章判定）、`sidebarHeader`（左 sidebar 顶部自定义头部 slot）。新建第四处左右分栏阅读页必须先复用 DocBrowser，留债条件见 `https://github.com/inernoro/prd_agent/blob/853023509128fb785541408fd88591db860ce9bf/doc/debt.knowledge-base.md「知识库文档阅读器」` 和 `https://github.com/inernoro/prd_agent/blob/853023509128fb785541408fd88591db860ce9bf/doc/debt.report-agent.md「周报 Agent 详情页」`。 |
+| `DocBrowser` | `components/doc-browser/DocBrowser.tsx` | 左右分栏阅读或编辑页面必须先复用此受控组件。省略写回调即只读。私库编辑参考 DocumentStorePage，分享页参考 LibraryShareViewPage（`created-desc` 与 `?entry=`），更新中心参考 WeeklyReportsTab（`cards` 与 NEW 徽章）。按组件契约选 `sortMode`、`appearance`、`isEntryFresh`、`sidebarHeader`。留债条件见 `https://github.com/inernoro/prd_agent/blob/853023509128fb785541408fd88591db860ce9bf/doc/debt.knowledge-base.md「知识库文档阅读器」` 和 `https://github.com/inernoro/prd_agent/blob/853023509128fb785541408fd88591db860ce9bf/doc/debt.report-agent.md「周报 Agent 详情页」`。 |

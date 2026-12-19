@@ -1,6 +1,6 @@
 ---
 name: acceptance-scenario-orchestrator
-description: 识别每日验收、PR 验收、commit 验收、未发布分支验收、缺陷复测、视觉回归和发布前验收等场景，并为 create-visual-test-to-kb 生成测试范围、指差法步骤、预期结果、证据链、截图回读和报告结构。Use when the user asks to optimize or run visual acceptance across different scenarios, asks whether yesterday's changes, a PR, a commit range, or an unpublished branch were really accepted, or needs PR/commit results to map to screenshots and MAP knowledge base reports.
+description: "用于 /验收场景、每日验收、PR 或 commit 验收、未发布分支、缺陷复测、视觉回归和发布前验收的场景编排。接收 acceptance-test-design 的断言与范围，输出测试单元、预期结果、截图与证据映射。实际取证归档交给 create-visual-test-to-kb，普通日报与手工清单不触发正式验收。"
 metadata:
   version: 1.1.0
 ---
@@ -11,11 +11,7 @@ metadata:
 
 ## 用途
 
-Use this skill before `create-visual-test-to-kb` when the验收目标 is broader than a single linear page check. The output is an execution brief that tells the downstream acceptance skill exactly what to test, what to announce before testing, what evidence must be captured, and how to decide the final verdict.
-
-This skill does not replace browser取证 or MAP归档. It is the scene planner and evidence contract for those steps.
-
-For daily, PR, commit-range, release, or repeatedly disputed acceptance, run `acceptance-test-design` first. This skill consumes that design brief and turns it into executable browser/test units.
+接收 `acceptance-test-design` 的范围、行为断言和证据要求，为 `create-visual-test-to-kb` 生成可执行的场景、指差法步骤、预期结果和证据映射。正式验收按项目规定走完整链路，单一页面保留必要的一条路径，跨 PR、每日与发布验收按下表展开。仅请求编排时交付执行稿，不声称已经完成浏览器取证、归档或线上验证。
 
 ## Rule Source SSOT
 
@@ -27,7 +23,7 @@ Before building the scenario plan, load the acceptance rule source in this order
 
 The `doc/` files are authoritative. The bundled `references/rules/` files are generated snapshots for marketplace/offline users. Preserve the upstream `acceptance-test-design` decisions unless the SSOT documents require a stricter correction.
 
-The chain boundary is controlled by `doc/rule.acceptance.map-enterprise.md` section “验收链路总控矩阵”. This skill only orchestrates complex acceptance scenarios; it must not route daily-report requests into acceptance reports or let daily-report styling replace the CDS acceptance report structure.
+Follow the “验收链路总控矩阵” in `doc/rule.acceptance.map-enterprise.md`. Keep daily reports separate from acceptance reports and preserve the CDS acceptance report structure.
 
 ## Workflow
 
@@ -38,7 +34,7 @@ The chain boundary is controlled by `doc/rule.acceptance.map-enterprise.md` sect
 
 2. Build the acceptance scope.
    - If an `acceptance-test-design` brief exists, preserve its behavior assertions, impact model, fusion tests, proof strength scores, and coverage gaps. Do not flatten it into a page list.
-   - For daily/yesterday runs, require the upstream brief to include the `daily_scope.py` inventory or an equivalent machine-collected scope. If it is missing, stop and ask the upstream step to run the inventory before choosing pages.
+   - For daily/yesterday runs, require the `daily_scope.py` inventory or equivalent machine-collected scope. If missing, complete the upstream inventory from available authorized sources before choosing pages. If access is blocked, identify only the missing source and leave affected coverage unresolved. Never silently narrow scope or ask the user to recreate available inputs.
    - Map PRs and commits to functional modules.
    - Extract one or more change assertions from each PR/commit before choosing pages. A change assertion is the behavior the diff claims to change, such as `knowledge-base sync retries failed pushes`, `image upload compresses large files`, or `MCP rejects non-AgentApiKey callers`.
    - For every assertion, first find the user-visible surface that should reveal the change: page, breadcrumb, visible state, toast, table row, detail panel, error text, empty state, progress state, or absence of a forbidden action. This page-level proof is the primary evidence whenever the change can be perceived by a user.

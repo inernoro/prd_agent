@@ -1,3 +1,10 @@
+---
+paths:
+  - "prd-admin/src/pages/{home,mobile-home,_dev}/**/*.tsx"
+  - "prd-admin/src/**/*{Demo,Showcase,Tour,Walkthrough}*.tsx"
+  - ".claude/skills/{createzzdemo,remotion-scene-codegen}/SKILL.md"
+---
+
 # 演示的因果契约（点了才所得）
 
 **一句话**：演示型界面里每一次状态翻转都得有可见的施动者——旁白说「点了」，画面上就必须有一只手在那一拍按下去，且顺序是先走到、再按下、然后那件事才发生。

@@ -3,8 +3,8 @@ paths:
   - "prd-api/src/**/Enums.cs"
   - "prd-api/src/**/Models/**/*.cs"
   - "prd-admin/src/types/**/*.ts"
-  - "prd-admin/src/lib/**/*.ts"
-  - "prd-admin/src/pages/**/*.tsx"
+  - "prd-admin/src/lib/**/*.{ts,tsx}"
+  - "prd-admin/src/pages/**/*{Enum,Type,Registry,Constant,Status,types,constants,registry}*.{ts,tsx}"
 ---
 
 # 枚举/常量扩展涟漪审计

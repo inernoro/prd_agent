@@ -1,20 +1,17 @@
 ---
 name: add-agent-permission
-description: 新增 Agent 权限。当需要为新功能添加权限时，自动判断分类并同步修改所有相关文件。触发词："加权限"、"新增权限"、"add permission"、"注册 agent"。
+description: "用于注册新 Agent 或为已有功能新增代码中的权限定义（add permission）。按类别同步内置角色、守卫和菜单，只有新 Agent 默认注册工具箱。普通权限咨询、排查 403 和真实账号授权不触发修改。"
 ---
 
 # Agent 权限注册
 
-> **版本**：v1.0.0 | **状态**：已落地 | **触发**：`加权限`、"新增权限"、"add permission"、"注册 agent"
+> **版本**：v1.0.0 | **状态**：已落地 | **触发**：注册新 Agent、为已有功能新增权限定义
 
-为新功能自动注册权限，确保后端定义、前端映射、内置角色、路由守卫全部同步。
+## 适用范围
 
-## 触发
-
-- "加权限"
-- "新增权限"
-- "add permission"
-- "注册 agent"
+- 注册新 Agent 时核对权限分类、内置角色、后端、前端、工具箱、文档及回归。保留施工中标识和正式验收门槛。
+- 为已有功能新增单项权限时，按权限类型同步定义、角色和受影响的守卫、菜单、文档。复用已有入口，不重复注册 Agent。
+- 查询现有权限或排查无权访问时只诊断。真实账号授权、角色分配或权限提升需独立授权，不由本技能直接执行。
 
 ## 执行流程
 
@@ -36,9 +33,9 @@ description: 新增 Agent 权限。当需要为新功能添加权限时，自动
 - 有管理/跨用户操作 → 追加 `{key}-agent.manage`
 - 纯管理功能 → `{module}.read` / `{module}.write`
 
-### Step 3: 同步修改文件（必须全部完成）
+### Step 3: 同步受影响的定义和引用
 
-按以下顺序修改，缺一不可：
+按权限类型核对下列位置。示例为新增 Agent，既有功能逐项确认适用性，避免越权授予。
 
 #### 3.1 后端权限定义
 **文件**: `prd-api/src/PrdAgent.Core/Security/AdminPermissionCatalog.cs`
@@ -92,10 +89,10 @@ new(NewAgentUse, "新 Agent 名称", "功能描述"),
 } />
 ```
 
-#### 3.6 百宝箱注册（默认必做）
+#### 3.6 百宝箱注册（新 Agent 默认必做）
 **文件**: `prd-admin/src/stores/toolboxStore.ts`
 
-在 `BUILTIN_TOOLS` 追加条目，参考现有条目（如 `builtin-prd-agent`）格式。**新条目必须带 `wip: true`**，卡片会显示"施工中"徽章；通过 CLAUDE.md 规则 #8 完成标准验收后才删除该字段。详见 `.claude/rules/navigation-registry.md`。
+在 `BUILTIN_TOOLS` 追加条目，参考现有条目（如 `builtin-prd-agent`）格式。**新条目必须带 `wip: true`**，卡片会显示“施工中”徽章。通过 AGENTS.md §8 标准验收后才删除该字段，详见 `.claude/rules/navigation-registry.md`。
 
 ### Step 4: 更新规则文档
 
@@ -106,11 +103,12 @@ new(NewAgentUse, "新 Agent 名称", "功能描述"),
 完成后输出验证清单：
 
 - [ ] `AdminPermissionCatalog.cs` — 常量 + All 列表
-- [ ] `BuiltInSystemRoles.cs` — agent_tester / viewer / operator 已添加
+- [ ] `BuiltInSystemRoles.cs` — 按 3.2 核对允许与拒绝的角色，不能给只读角色管理权限
 - [ ] Controller — `[AdminController]` 属性正确
 - [ ] `authzMenuMapping.ts` — menuList + allPermissions
 - [ ] `App.tsx` — `RequirePermission` 使用正确权限
-- [ ] `toolboxStore.ts` — `BUILTIN_TOOLS` 已追加条目（默认必做）
+- [ ] 新 Agent 已在 `toolboxStore.ts` 的 `BUILTIN_TOOLS` 中注册并标注 `wip: true`
+- [ ] 回归授权角色可访问、未授权角色被拒绝、菜单与路由守卫和 API 结果一致
 - [ ] `doc/rule.platform.agent-permissions.md` — 已登记
 
 ## 禁止事项

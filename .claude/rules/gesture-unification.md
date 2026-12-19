@@ -1,6 +1,8 @@
 ---
 paths:
-  - "prd-admin/src/**/*.tsx"
+  - "prd-admin/src/**/*{Canvas,Flow,Topology,Graph,Whiteboard}*.tsx"
+  - "prd-admin/src/{pages,components}/{visual-agent,workflow-agent,visual-creation}/**/*.tsx"
+  - "cds/web/src/**/*{Canvas,Flow,Topology,Graph}*.tsx"
 ---
 
 # 画布手势统一原则（Gesture Unification）
