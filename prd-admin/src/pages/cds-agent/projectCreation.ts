@@ -1,4 +1,4 @@
-import type { QcRun } from '../quick-creation-agent/types';
+import type { QcRun, QcWork } from '../quick-creation-agent/types';
 import type { ProjectDraft } from '@/services/real/infraAgentSessions';
 
 export function projectPages(draft?: ProjectDraft | null): ProjectDraft['files'] {
@@ -8,6 +8,20 @@ export function projectPages(draft?: ProjectDraft | null): ProjectDraft['files']
 
 export function creativeId(value: string | null) {
   return value && /^[a-f0-9]{32}$/i.test(value) ? value : undefined;
+}
+
+const updatedTime = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'short' });
+
+export function projectWorkRows(works: QcWork[], styles: ReadonlyMap<string, string>, query: string) {
+  const keyword = query.toLowerCase().trim();
+  return works.flatMap(work => {
+    const version = work.project ? work.project.commit?.slice(0, 8) || '项目草稿' : undefined;
+    const details = [work.kind === 'web' ? '网页' : '视频', version, styles.get(work.templateId)];
+    const date = new Date(work.updatedAt);
+    const time = Number.isNaN(date.getTime()) ? '' : updatedTime.format(date);
+    if (keyword && ![work.title, ...details, time].join(' ').toLowerCase().includes(keyword)) return [];
+    return [{ work, details, time }];
+  });
 }
 
 export function workBrief(run: QcRun) {

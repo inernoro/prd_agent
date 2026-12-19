@@ -7,7 +7,7 @@ import { MapSpinner } from '@/components/ui/VideoLoader';
 import { getQuickCreationRun, listQuickCreationTemplates, listQuickCreationWorks } from '@/services/real/quickCreation';
 import type { QcRun, QcTemplate, QcWork } from '../quick-creation-agent/types';
 import { getDesignReference } from './designReference';
-import { workBrief } from './projectCreation';
+import { projectWorkRows, workBrief } from './projectCreation';
 
 const FilmPlayer = lazy(() => import('../quick-creation-agent/BrowserExport').then(m => ({ default: m.BrowserFilmPlayer })));
 const VideoPlayer = lazy(() => import('../quick-creation-agent/ResultPanel').then(m => ({ default: m.VideoPlayer })));
@@ -20,6 +20,14 @@ export function WorkLibrary({ entry, id, select, projectSession }: { entry: stri
   const [attempt, setAttempt] = useState(0);
   const [failed, setFailed] = useState(false);
   const [query, setQuery] = useState('');
+  const [styles, setStyles] = useState<Map<string, string>>(() => new Map());
+  useEffect(() => {
+    const controller = new AbortController();
+    void listQuickCreationTemplates(controller.signal).then(res => {
+      if (res.success && !controller.signal.aborted) setStyles(new Map(res.data.items.map(t => [t.id, t.name])));
+    }).catch(() => { /* 风格目录暂不可用时仍可按标题和时间找作品。 */ });
+    return () => controller.abort();
+  }, []);
   useEffect(() => {
     let current = true;
     setFailed(false);
@@ -31,7 +39,7 @@ export function WorkLibrary({ entry, id, select, projectSession }: { entry: stri
     }).catch(() => { if (current) setFailed(true); });
     return () => { current = false; };
   }, [attempt, local, projectSession]);
-  const filtered = works?.filter(w => [w.title, w.kind === 'web' ? '网页' : '视频'].join(' ').toLowerCase().includes(query.toLowerCase().trim()));
+  const filtered = works && projectWorkRows(works, styles, query);
   return <div className="mx-auto flex h-full min-h-0 max-w-3xl flex-col gap-3 py-3">
     <div className="flex items-center justify-between gap-2">
       <div className="flex items-center gap-1">
@@ -40,13 +48,13 @@ export function WorkLibrary({ entry, id, select, projectSession }: { entry: stri
       </div>
       <a href={entry} target="_blank" rel="noreferrer" className="inline-flex min-h-11 shrink-0 items-center gap-1 text-sm"><Plus size={15} />新建创作</a>
     </div>
-    <SearchField value={query} onChange={setQuery} placeholder="找我的网页或视频" className="min-w-0 shrink-0" />
+    <SearchField value={query} onChange={setQuery} placeholder="搜作品名称或风格" className="min-w-0 shrink-0" />
     {failed ? <EmptyState title="没能读取作品" description="项目对话仍可继续。" action={<Button onClick={() => setAttempt(n => n + 1)}>重试</Button>} />
       : !filtered ? <EmptyState title="正在读取作品" icon={<MapSpinner size={20} />} />
       : !filtered.length ? <EmptyState title={query ? '没有匹配的作品' : '还没有网页或视频'} description={query ? '试试其他关键词。' : local ? '在项目页面点「做成视频」，或切换到「全部作品」选一份设计参考。' : '新建创作后，可以在这里选择作品。'} />
       : <div className="min-h-0 flex-1 overflow-y-auto">
-        {filtered.map(w => <ListRow key={w.runId} selected={w.runId === id} title={w.title}
-          meta={[w.kind === 'web' ? '网页' : '视频', ...(w.project ? [w.project.commit?.slice(0, 8) || '项目草稿'] : []), labels[w.status], new Date(w.updatedAt).toLocaleDateString('zh-CN')]}
+        {filtered.map(({ work: w, details, time }) => <ListRow key={w.runId} selected={w.runId === id} title={w.title}
+          meta={[...details, labels[w.status], time]}
           trailing={w.kind === 'web' ? <Globe size={16} /> : <Film size={16} />} onClick={() => select(w.runId)} />)}
       </div>}
   </div>;

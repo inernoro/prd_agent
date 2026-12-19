@@ -1,9 +1,20 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
-import type { QcRun } from '../../quick-creation-agent/types';
-import { creativeId, projectPages, projectMessage, developmentPrompt, readDraftPage, workBrief } from '../projectCreation';
+import type { QcRun, QcWork } from '../../quick-creation-agent/types';
+import { creativeId, projectPages, projectWorkRows, projectMessage, developmentPrompt, readDraftPage, workBrief } from '../projectCreation';
 
 describe('项目创作交接', () => {
+  it('同一页面的两版视频可按风格和更新时间区分，缺少风格目录时仍能按标题查找', () => {
+    const first = { runId: '1', title: '风从河面来', kind: 'video', templateId: 'note', updatedAt: '2026-12-19T11:10:00Z', project: { commit: '0cbfd15a4a' } } as QcWork;
+    const works = [first, { ...first, runId: '2', templateId: 'paint', updatedAt: '2026-12-19T11:25:00Z' }];
+    const styles = new Map([['note', '视觉笔记'], ['paint', '水彩笔刷']]);
+    const rows = projectWorkRows(works, styles, '0CBFD15A');
+    expect(rows.map(r => r.details)).toEqual([['视频', '0cbfd15a', '视觉笔记'], ['视频', '0cbfd15a', '水彩笔刷']]);
+    expect(rows[0].time).not.toBe(rows[1].time);
+    expect(projectWorkRows(works, styles, ' 水彩 ').map(r => r.work.runId)).toEqual(['2']);
+    expect(projectWorkRows(works, new Map(), '风从河面来')).toHaveLength(2);
+  });
+
   it('只从当前版本取稿，审批后刷新使用该提交保存的页面', () => {
     const file = { path: 'ride.html', diff: '+ride', previewHtml: '草稿' };
     const draft = { branch: 'ride', base: 'base', revision: 'r1', files: [file, { path: 'ride.css', diff: 'css' }] };
