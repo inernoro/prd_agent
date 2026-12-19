@@ -596,6 +596,7 @@ function MapInner({ session, narrow = false, capture, orderKey }: MapProps & { o
   return (
     <>
       <ReactFlow data-armed={armed ? '' : undefined} nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} onNodesChange={onNodesChange} nodeDragThreshold={5}
+        onPointerDownCapture={event => { if (event.target instanceof Element && event.target.closest('.emw-mini')) stopFollowing(); }}
         onMoveStart={event => { if (event) stopFollowing(); }} onNodeDragStart={stopFollowing}
         onNodeClick={(_, node) => take(node.id, node.type)} onFocus={seek} autoPanOnNodeFocus={false}
         onKeyDown={event => { const el = event.target as HTMLElement; if (event.key !== 'Enter' || !el.classList.contains('react-flow__node') || !el.dataset.id) return; const node = nodes.find(n => n.id === el.dataset.id); if (node?.type === 'origin' && !armed) patch({ selected: ORIGIN }); else take(el.dataset.id, node?.type); }}

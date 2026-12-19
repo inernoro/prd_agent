@@ -316,6 +316,48 @@ test('拖动后整理就近对齐，保留同级顺序和缩放，重开仍按�
   expect(second.x).toBeLessThan(first.x);
 });
 
+test('生成期间拖动小地图，完成时不再抢回视野', async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 960 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await installEmergenceFixture(page);
+  const detail = '**/api/emergence/trees/t-deep';
+  const response = page.waitForResponse(detail);
+  await page.goto('/emergence?tree=t-deep&node=d6a');
+  const { data } = await (await response).json();
+  const run = { id: 'mini', treeId: 't-deep', nodeId: 'd6a', kind: 'explore', status: 'Running', phase: 'spread',
+    revision: 1, picked: [], landed: 0, expected: 1, liveText: '', estimateSeconds: 30, createdAt: new Date().toISOString() };
+  let finish!: () => void;
+  const done = new Promise<void>(resolve => { finish = resolve; });
+  await page.route(detail, route => route.fulfill({ json: { success: true, data, error: null } }));
+  await page.route('**/api/emergence/trees/t-deep/runs', route => {
+    data.run = run;
+    return route.fulfill({ json: { success: true, data: { treeId: run.treeId, run }, error: null } });
+  });
+  await page.route('**/api/emergence/runs/mini/**', async route => {
+    await done;
+    data.nodes.push({ ...data.nodes.at(-1), id: 'result', parentId: 'd6a', parentIds: ['d6a'], runId: run.id });
+    data.run = null;
+    await route.fulfill({ contentType: 'text/event-stream', body: 'event: done\ndata: {}\n\n' });
+  });
+  const viewport = () => page.locator('.react-flow__viewport').evaluate(el => el.style.transform);
+  const explore = page.locator('[data-id="d6a"]').getByRole('button', { name: /^继续探索/ });
+  await expect(explore).toBeInViewport();
+  await Promise.all([page.waitForResponse('**/api/emergence/trees/t-deep/runs', { timeout: 5500 }), explore.click()]);
+  await expect(page.getByTestId('growing')).toBeVisible();
+  await page.waitForTimeout(450);
+  const before = await viewport(), mini = (await page.locator('.emw-mini svg').boundingBox())!;
+  await page.mouse.move(mini.x + 65, mini.y + 74);
+  await page.mouse.down();
+  await page.mouse.move(mini.x + 65, mini.y + 16, { steps: 8 });
+  await page.mouse.up();
+  const held = await viewport();
+  expect(held).not.toBe(before);
+  finish();
+  await expect(page.locator('.react-flow__node[data-id="result"]')).toBeAttached();
+  await page.waitForTimeout(500);
+  expect(await viewport()).toBe(held);
+});
+
 const threeSources = async (page: Page) => {
   await page.getByTestId('add-material').click();
   await page.getByRole('menuitem', { name: '选知识库' }).click();
