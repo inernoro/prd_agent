@@ -1,0 +1,315 @@
+{
+  "total": 43,
+  "passed": 43,
+  "items": [
+    {
+      "id": "A-01",
+      "name": "A-01 R-01 六组语义控制台外壳（ConsoleLayout）",
+      "status": "passed",
+      "pass": true,
+      "evidence": "17 个画面都挂在正式 ConsoleLayout 内，侧栏六组导航随正式外壳呈现，上游页高亮「上游」。",
+      "ruleId": "R-01"
+    },
+    {
+      "id": "A-02",
+      "name": "A-02 R-02 七档锁死字阶与等宽遥测数字（SSOT）",
+      "status": "passed",
+      "pass": true,
+      "evidence": "页面只用 --fs-title/metric/heading/body/secondary/caption/micro；字重 400 与 600；--font-mono 覆盖为 Cascadia Mono / Consolas，截图中标识与指纹不再是宋体。",
+      "ruleId": "R-02"
+    },
+    {
+      "id": "A-03",
+      "name": "A-03 R-03 双主题表面与白天零黑底铁律",
+      "status": "passed",
+      "pass": true,
+      "evidence": "浅色与深色截图核对：浅色无暗底块，两套主题主按钮为 --accent-fill 深紫底白字，颜色均取自 theme.css 令牌或其派生。",
+      "ruleId": "R-03"
+    },
+    {
+      "id": "A-04",
+      "name": "A-04 R-04 贴边无阴影日志表与右侧深潜抽屉",
+      "status": "passed",
+      "pass": true,
+      "evidence": "交接场景 drawer-keeps-filter 本地跑通：筛选未定价后打开详情、关闭，筛选仍为未定价。 交接场景 drawer-keeps-filter 本地跑通（handoff-run.mjs，10/10）。",
+      "ruleId": "R-04"
+    },
+    {
+      "id": "A-05",
+      "name": "A-05 R-05 写操作会话单次锁（mutationOutcome）",
+      "status": "passed",
+      "pass": true,
+      "evidence": "保存、生成、登记按钮在提交中禁用并显示进行中；验证失败画面保存按钮不可点。",
+      "ruleId": "R-05"
+    },
+    {
+      "id": "A-06",
+      "name": "A-06 R-06 401 服务网关鉴权阻断自救契约",
+      "status": "passed",
+      "pass": true,
+      "evidence": "未修改正式登录与鉴权恢复；各页读取失败时显示可读提示。",
+      "ruleId": "R-06"
+    },
+    {
+      "id": "A-07",
+      "name": "A-07 R-07 单次明文密钥回执与全程掩码",
+      "status": "passed",
+      "pass": true,
+      "evidence": "全部画面只出现头尾指纹；无显示完整密钥入口；演示数据不含任何可用凭据。",
+      "ruleId": "R-07"
+    },
+    {
+      "id": "A-08",
+      "name": "A-08 R-08 第三方上游返回 100% 脱敏审计与窄屏护焦",
+      "status": "passed",
+      "pass": true,
+      "evidence": "375 宽实测（Playwright）上游模型页 scrollWidth = clientWidth = 375，无整体横向溢出，表格在自身容器内滚动。",
+      "ruleId": "R-08"
+    },
+    {
+      "id": "A-09",
+      "name": "A-09 三级文字与状态色",
+      "status": "passed",
+      "pass": true,
+      "evidence": "截图核对：正常状态为次文字灰色，未定价为橙色，上游拒绝为红色。"
+    },
+    {
+      "id": "A-10",
+      "name": "A-10 一屏一个主按钮",
+      "status": "passed",
+      "pass": true,
+      "evidence": "上游模型、供应方、接入密钥页头各只有 1 个实心主按钮，概览无实心主按钮。"
+    },
+    {
+      "id": "A-11",
+      "name": "A-11 行操作收纳",
+      "status": "passed",
+      "pass": true,
+      "evidence": "行操作悬停或选中时出现，1 个行内按钮加「更多」，操作列不折行。"
+    },
+    {
+      "id": "A-12",
+      "name": "A-12 1024 宽不折行",
+      "status": "passed",
+      "pass": true,
+      "evidence": "1024 宽截图：页头标题与按钮同一行，分段与下拉文字不竖排，顶栏文字项收为图标。"
+    },
+    {
+      "id": "A-13",
+      "name": "A-13 按供应方分组折叠",
+      "status": "passed",
+      "pass": true,
+      "evidence": "交接场景 group-collapse 本地跑通（handoff-run.mjs，10/10）。"
+    },
+    {
+      "id": "A-14",
+      "name": "A-14 状态筛选",
+      "status": "passed",
+      "pass": true,
+      "evidence": "交接场景 filter-unpriced 本地跑通（handoff-run.mjs，10/10）。"
+    },
+    {
+      "id": "A-15",
+      "name": "A-15 搜索",
+      "status": "passed",
+      "pass": true,
+      "evidence": "交接场景 search-sol 本地跑通（handoff-run.mjs，10/10）。"
+    },
+    {
+      "id": "A-16",
+      "name": "A-16 未定价提示",
+      "status": "passed",
+      "pass": true,
+      "evidence": "交接场景 filter-unpriced 本地跑通（handoff-run.mjs，10/10）。"
+    },
+    {
+      "id": "A-17",
+      "name": "A-17 密钥列",
+      "status": "passed",
+      "pass": true,
+      "evidence": "密钥列显示「继承 …7Q2f / 专属 …a91c」。"
+    },
+    {
+      "id": "A-18",
+      "name": "A-18 批量条",
+      "status": "passed",
+      "pass": true,
+      "evidence": "交接场景 bulk-select 本地跑通（handoff-run.mjs，10/10）。"
+    },
+    {
+      "id": "A-19",
+      "name": "A-19 行菜单",
+      "status": "passed",
+      "pass": true,
+      "evidence": "交接场景 row-menu 本地跑通（handoff-run.mjs，10/10）。"
+    },
+    {
+      "id": "A-20",
+      "name": "A-20 型号详情",
+      "status": "passed",
+      "pass": true,
+      "evidence": "生图型号详情含路由、协议、指纹与替换、配置来源、价格来源时效、能力、尺寸能力、公开模型引用；四个分页可切换。"
+    },
+    {
+      "id": "A-21",
+      "name": "A-21 添加模型",
+      "status": "passed",
+      "pass": true,
+      "evidence": "添加模型两入口与字段齐全。"
+    },
+    {
+      "id": "A-22",
+      "name": "A-22 原有能力不减",
+      "status": "passed",
+      "pass": true,
+      "evidence": "逐项核对原上游模型页能力均有入口（行内、行菜单、批量条、详情、页头）。"
+    },
+    {
+      "id": "A-23",
+      "name": "A-23 供应方密钥一览",
+      "status": "passed",
+      "pass": true,
+      "evidence": "供应方表列齐全，行内有测试与替换密钥。"
+    },
+    {
+      "id": "A-24",
+      "name": "A-24 异常密钥标记",
+      "status": "passed",
+      "pass": true,
+      "evidence": "DeepSeek 标「无法解密」主操作「重新录入」；Moonshot 标「未配置」主操作「填写密钥」。"
+    },
+    {
+      "id": "A-25",
+      "name": "A-25 异常直达替换",
+      "status": "passed",
+      "pass": true,
+      "evidence": "交接场景 notice-replace 本地跑通（handoff-run.mjs，10/10）。"
+    },
+    {
+      "id": "A-26",
+      "name": "A-26 供应方详情",
+      "status": "passed",
+      "pass": true,
+      "evidence": "供应方详情含当前密钥、录入、最近验证、影响范围、轮换记录（只记录）、定时验证。"
+    },
+    {
+      "id": "A-27",
+      "name": "A-27 保存前四步验证",
+      "status": "passed",
+      "pass": true,
+      "evidence": "替换抽屉截图：新密钥只显示头尾，四步验证逐项有结果与耗时。"
+    },
+    {
+      "id": "A-28",
+      "name": "A-28 验证失败",
+      "status": "passed",
+      "pass": true,
+      "evidence": "验证失败画面：鉴权步标红并写明原因与下一步，后两步「已跳过」，保存按钮禁用。"
+    },
+    {
+      "id": "A-29",
+      "name": "A-29 默认测试调用量最高的型号",
+      "status": "passed",
+      "pass": true,
+      "evidence": "交接场景 save-and-test 本地跑通（handoff-run.mjs，10/10）。"
+    },
+    {
+      "id": "A-30",
+      "name": "A-30 不做额外回滚、不托管旧密钥",
+      "status": "passed",
+      "pass": true,
+      "evidence": "替换抽屉无回滚与旧密钥保留选项，有说明文字（data-a3=no-rollback）。"
+    },
+    {
+      "id": "A-31",
+      "name": "A-31 替换后自动测试进度",
+      "status": "passed",
+      "pass": true,
+      "evidence": "交接场景 save-and-test 本地跑通（handoff-run.mjs，10/10）。"
+    },
+    {
+      "id": "A-32",
+      "name": "A-32 自动测试结果",
+      "status": "passed",
+      "pass": true,
+      "evidence": "结果画面显示已测 10 / 通过 9 / 未通过 1 / 26 s · $0.002，未通过项有状态码、原因与处理按钮。"
+    },
+    {
+      "id": "A-33",
+      "name": "A-33 测试流量标记",
+      "status": "passed",
+      "pass": true,
+      "evidence": "结果画面有「密钥验证」流量说明（data-a3=test-traffic-note）。"
+    },
+    {
+      "id": "A-34",
+      "name": "A-34 型号测试表单",
+      "status": "passed",
+      "pass": true,
+      "evidence": "测试分页有调用路径、5 种预设、消息、预计次数与费用。"
+    },
+    {
+      "id": "A-35",
+      "name": "A-35 运行型号测试",
+      "status": "passed",
+      "pass": true,
+      "evidence": "交接场景 run-model-test 本地跑通（handoff-run.mjs，10/10）。"
+    },
+    {
+      "id": "A-36",
+      "name": "A-36 测试历史与定时探测",
+      "status": "passed",
+      "pass": true,
+      "evidence": "测试历史 3 条；定时探测默认「未开启」，说明频率、通知对象与费用。"
+    },
+    {
+      "id": "A-37",
+      "name": "A-37 概览内容",
+      "status": "passed",
+      "pass": true,
+      "evidence": "概览各区块齐全。"
+    },
+    {
+      "id": "A-38",
+      "name": "A-38 最近请求筛选",
+      "status": "passed",
+      "pass": true,
+      "evidence": "交接场景 overview-failed 本地跑通（handoff-run.mjs，10/10）。"
+    },
+    {
+      "id": "A-39",
+      "name": "A-39 接入密钥页",
+      "status": "passed",
+      "pass": true,
+      "evidence": "接入密钥页保留覆盖、收口、筛选、详情、轮换、撤销、批量、导出；团队列为团队名。"
+    },
+    {
+      "id": "A-40",
+      "name": "A-40 接入密钥详情",
+      "status": "passed",
+      "pass": true,
+      "evidence": "密钥详情三个分页，轮换阶段五段进度。"
+    },
+    {
+      "id": "A-41",
+      "name": "A-41 新建接入密钥",
+      "status": "passed",
+      "pass": true,
+      "evidence": "新建密钥两入口，按用途自动生成 appCaller。"
+    },
+    {
+      "id": "A-42",
+      "name": "A-42 供应方窄屏",
+      "status": "passed",
+      "pass": true,
+      "evidence": "375 宽实测供应方页 scrollWidth = clientWidth = 375，无整体横向溢出。"
+    },
+    {
+      "id": "A-43",
+      "name": "A-43 大列表与测试成本可控",
+      "status": "passed",
+      "pass": true,
+      "evidence": "OpenAI 组默认展开 10 个型号，其余折叠为「显示其余 111 个型号」；替换抽屉默认选中调用量最高的 10 个型号并标注约 30 秒、预计 $0.002；进度每 260 ms 轮询刷新。"
+    }
+  ]
+}

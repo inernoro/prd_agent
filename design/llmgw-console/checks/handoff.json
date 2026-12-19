@@ -1,0 +1,81 @@
+{
+ "policy": "local-prototype-v1",
+ "status": "passed",
+ "binding": "89beb9047520955c35c26307a8ecb0180572b82392a409a6f3ddb51b92a87c8a",
+ "runAt": "2026-12-19T16:16:41.126Z",
+ "runner": "cds/src/services/design-handoff-browser.ts",
+ "cases": [
+  {
+   "caseId": "group-collapse",
+   "status": "passed",
+   "ruleIds": [
+    "A-13"
+   ]
+  },
+  {
+   "caseId": "filter-unpriced",
+   "status": "passed",
+   "ruleIds": [
+    "A-14",
+    "A-16"
+   ]
+  },
+  {
+   "caseId": "search-sol",
+   "status": "passed",
+   "ruleIds": [
+    "A-15"
+   ]
+  },
+  {
+   "caseId": "bulk-select",
+   "status": "passed",
+   "ruleIds": [
+    "A-18"
+   ]
+  },
+  {
+   "caseId": "row-menu",
+   "status": "passed",
+   "ruleIds": [
+    "A-19"
+   ]
+  },
+  {
+   "caseId": "drawer-keeps-filter",
+   "status": "passed",
+   "ruleIds": [
+    "A-04"
+   ]
+  },
+  {
+   "caseId": "notice-replace",
+   "status": "passed",
+   "ruleIds": [
+    "A-25"
+   ]
+  },
+  {
+   "caseId": "save-and-test",
+   "status": "passed",
+   "ruleIds": [
+    "A-29",
+    "A-31"
+   ]
+  },
+  {
+   "caseId": "run-model-test",
+   "status": "passed",
+   "ruleIds": [
+    "A-35"
+   ]
+  },
+  {
+   "caseId": "overview-failed",
+   "status": "passed",
+   "ruleIds": [
+    "A-38"
+   ]
+  }
+ ]
+}
