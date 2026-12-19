@@ -24,10 +24,15 @@ function subject(text: string) {
   const numbers = text.normalize('NFKC').replace(/\s+%/g, '%').match(/\d+(?:\.\d+)?%?/g)?.join('|');
   const periods = normalized.match(/早上|上午|中午|下午|晚上|周[一二三四五六日天]/g) ?? [];
   const pairs = new Set(Array.from({ length: normalized.length - 1 }, (_, i) => normalized.slice(i, i + 2)));
-  return { normalized, numbers, periods, pairs };
+  // 抽出条件问句的对象和动作，忽略“满足条件”放在动作之前还是之后。
+  const condition = /前?(?:满足|具备|符合)?什么(?:条件|要求|标准)/;
+  const goal = condition.test(normalized) ? normalized.replace(condition, '').replace(/到\d+$/, '') : '';
+  return { normalized, numbers, periods, pairs, goal };
 }
 
 function isRewording(a: ReturnType<typeof subject>, b: ReturnType<typeof subject>) {
+  // a 是新问题。已问过具体阈值后不退回同一泛问，反方向补充阈值则是新问题。
+  if (a.goal.length >= 4 && a.goal === b.goal && (!a.numbers || a.numbers === b.numbers)) return true;
   if (a.numbers !== b.numbers) return false;
   if (a.normalized === b.normalized) return true;
   if (Math.min(a.normalized.length, b.normalized.length) < 4) return false;

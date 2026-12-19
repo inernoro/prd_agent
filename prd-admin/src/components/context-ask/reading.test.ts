@@ -41,12 +41,13 @@ describe('连续追问', () => {
     const firstReply = { ...answer, content: '红包投放可以先恢复到 5%。',
       followUps: ['红包投放满足什么条件后可以恢复到5%？'] };
     const next = { ...answer, id: '4', content: '先确认余额，再恢复红包投放，异常时暂停。', followUps: [
-      '红包投放需要满足哪些条件才能恢复到 5%？', '红包投放需要满足哪些条件才能恢复到 10%？',
+      '红包投放需要满足哪些条件才能恢复到 5%？', '红包投放恢复前需要满足哪些条件？',
+      '红包投放需要满足哪些条件才能恢复到 10%？',
       '红包投放恢复到 5% 后出现异常怎么办？',
     ] };
     const messages = [first, firstReply, { ...first, id: '3', content: '如何止损？' }, next];
-    expect(contextualQuestions(next, messages)).toEqual(next.followUps.slice(1));
-    expect(contextualQuestions(next, [{ ...first, content: firstReply.followUps[0] }, next])).toEqual(next.followUps.slice(1));
+    expect(contextualQuestions(next, messages)).toEqual(next.followUps.slice(2));
+    expect(contextualQuestions(next, [{ ...first, content: firstReply.followUps[0] }, next])).toEqual(next.followUps.slice(2));
   });
   it('不吞掉相似句子里不同的数字条件和明确的日期', () => {
     const question = { ...first, content: '周六下午几点收摊？' };
