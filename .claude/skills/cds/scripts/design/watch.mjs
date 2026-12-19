@@ -33,6 +33,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { readFailure } from './resume.mjs';
 
 export const sides = { design: '设计方', impl: '实现方' };
 const nextLine = /^\s*(?:#+\s*)?下一手\s*[:：]\s*(设计方|实现方|人|无)\s*(?:[（(](.*?)[）)])?\s*$/;
@@ -134,19 +135,30 @@ export function decide({ feedback, side, state = {}, now = Date.now(), maxRounds
 /* ── 命令行 ── */
 const here = path.dirname(fileURLToPath(import.meta.url));
 const cli = path.resolve(here, '..', '..', 'cli', 'cdscli.py');
-function cds(args) {
+class EmptyResponse extends Error {}
+
+function cds(args, mayRestart = false) {
   const run = spawnSync(process.env.PYTHON ?? 'python', ['-I', '-X', 'utf8', cli, '--workspace-credential', 'design', ...args],
     { encoding: 'utf8', env: { ...process.env, CDSCLI_NO_DRIFT_CHECK: '1' }, maxBuffer: 256 * 1024 * 1024 });
   let out;
   try { out = JSON.parse(run.stdout); } catch { /* 不回显 CLI 原文 */ }
   if (out?.ok && run.status === 0 && out.data) return out.data;
+  if (['control', 'feedback', 'inbox', 'feedback-assignees'].includes(args[0])) {
+    const status = Number.isInteger(out?.httpStatus) && out.httpStatus >= 400 && out.httpStatus <= 599
+      ? `（HTTP ${out.httpStatus}）` : '';
+    const reason = `CDS ${args[0]} 读取失败${status}。${readFailure(out)}。请先核对控制权，勿重复提交。`;
+    if (mayRestart && run.status === 3 && out?.ok === false && out.readFailure === 'empty_response')
+      throw new EmptyResponse(reason);
+    console.error(reason);
+    process.exit(4);
+  }
   const trace = /^[a-f0-9]{8}$/i.test(out?.trace) ? '，请求 ' + out.trace : '';
   console.error(`CDS ${args[0]} 未返回可核对的回执${trace}。请重新读取控制权，勿重复提交。`);
   process.exit(4);
 }
 // 指派是唯一的自动接收依据。读取异常时停止，不能退回按留言猜人。
-function readControl(design) {
-  const page = cds(['control', design]);
+function readControl(design, read) {
+  const page = read(['control', design]);
   const row = page.items?.find(item => item.designId === design);
   const continuation = page.continuation;
   if (!row || (continuation && (continuation.designId !== design || !page.actorId ||
@@ -155,6 +167,32 @@ function readControl(design) {
     process.exit(4);
   }
   return { control: row, continuation, projectId: page.projectId, actorId: page.actorId };
+}
+
+// 仅 check 可在连续空白回执后重读一次。放弃整份旧快照，保留首次核实的身份。
+async function checkSnapshot(design, inspect) {
+  const start = Date.now();
+  let first;
+  const check = mayRestart => {
+    const read = args => cds(args, mayRestart);
+    const assignment = () => {
+      const live = readControl(design, read);
+      first ??= live;
+      if (first.projectId !== live.projectId || first.actorId !== live.actorId) {
+        console.error('检查期间工作区身份已变化，请重新核对'); process.exit(4);
+      }
+      return live;
+    };
+    return inspect(assignment, read);
+  };
+  try { return check(true); } catch (error) {
+    if (!(error instanceof EmptyResponse)) throw error;
+    if (Date.now() - start >= 10000) {
+      console.error(error.message); process.exit(4);
+    }
+    await new Promise(resolve => setTimeout(resolve, 2000));
+    return check(false);
+  }
 }
 
 // 只有等待明确的另一位智能体时可以只读指派摘要。它永远不能用来领取或推断新任务。
@@ -247,16 +285,51 @@ async function main() {
   const file = path.join(process.cwd(), '.cds', 'watch', `${design}.json`);
   const checkFile = path.join(path.dirname(file), 'checks', `${design}.json`);
   const load = name => existsSync(name) ? JSON.parse(readFileSync(name, 'utf8')) : {};
-  const state = load(file);
-  const checked = ['check', 'claim', 'release'].includes(command) && !state.claim ? load(checkFile) : {};
   const save = (next, target = file) => {
     mkdirSync(path.dirname(target), { recursive: true });
     const tmp = target + '.' + process.pid + '.tmp';
     writeFileSync(tmp, JSON.stringify(next, null, 1), { mode: 0o600 });
     renameSync(tmp, target);
   };
-  const now = Date.now();
   const print = value => console.log(JSON.stringify(value));
+  if (command === 'check') {
+    const side = opt('side');
+    if (!Object.hasOwn(sides, side)) { console.error('--side 只能是 design 或 impl'); process.exit(2); }
+    return checkSnapshot(design, (assignment, read) => {
+      const live = assignment();
+      const state = load(file);
+      const checked = state.claim ? {} : load(checkFile);
+      const wanted = opt('feedback') ?? live.control.control?.feedbackId ?? (state.claim ? state.feedback : checked.feedback ?? state.feedback);
+      const waiting = waitingThread(live, wanted);
+      if (waiting) {
+        print({ design, feedback: waiting.id, ...decide({ feedback: waiting, side, ...live }) });
+        return;
+      }
+      const messages = read(['feedback', design]);
+      if (messages.designId !== design || messages.projectId !== live.projectId || !Array.isArray(messages.items)) {
+        console.error('反馈和交接回执未指向同一稿件，请重新核对'); process.exit(4);
+      }
+      const items = messages.items;
+      const matches = wanted ? items.filter(row => row.id.startsWith(wanted)) : [];
+      const feedback = matches.find(row => row.id === wanted) ?? (matches.length === 1 ? matches[0] : undefined);
+      const inbox = feedback && (feedback.stage || feedback.handler) ? (read(['inbox']).items ?? []).map(row => row.feedbackId) : undefined;
+      const assess = (snapshot, local) => decide({ feedback, side, state: local,
+        maxRounds: Number(opt('max-rounds') ?? 3), mine: local.mine ?? [], inbox, ...snapshot });
+      let current = load(file);
+      let verdict = assess(live, current);
+      // 读原文期间可能已转交。只有准备行动、结束或请人介入时需要再次核对。
+      if (!['wait', 'busy'].includes(verdict.action)) {
+        const fresh = assignment();
+        current = load(file);
+        verdict = assess(fresh, current);
+      }
+      if (!current.claim) save({ side, feedback: feedback?.id ?? wanted, checkedAt: new Date().toISOString(), last: verdict.action }, checkFile);
+      print({ design, feedback: feedback?.id, ...verdict });
+    });
+  }
+  const now = Date.now();
+  const state = load(file);
+  const checked = ['claim', 'release'].includes(command) && !state.claim ? load(checkFile) : {};
   if (command === 'pass') {
     const side = opt('side'), feedback = opt('feedback');
     const result = pass({ design, feedback, side, controlId: opt('control-id'), note: opt('note'), to: opt('to') }, cds);
@@ -282,39 +355,6 @@ async function main() {
       }
       await new Promise(resolve => setTimeout(resolve, Math.min(60000, until - Date.now())));
     }
-  } else if (command === 'check') {
-    const side = opt('side');
-    if (!Object.hasOwn(sides, side)) { console.error('--side 只能是 design 或 impl'); process.exit(2); }
-    const live = readControl(design);
-    const wanted = opt('feedback') ?? live.control.control?.feedbackId ?? (state.claim ? state.feedback : checked.feedback ?? state.feedback);
-    const waiting = waitingThread(live, wanted);
-    if (waiting) {
-      print({ design, feedback: waiting.id, ...decide({ feedback: waiting, side, ...live }) });
-      return;
-    }
-    const messages = cds(['feedback', design]);
-    if (messages.designId !== design || messages.projectId !== live.projectId || !Array.isArray(messages.items)) {
-      console.error('反馈和交接回执未指向同一稿件，请重新核对'); process.exit(4);
-    }
-    const items = messages.items;
-    const matches = wanted ? items.filter(row => row.id.startsWith(wanted)) : [];
-    const feedback = matches.find(row => row.id === wanted) ?? (matches.length === 1 ? matches[0] : undefined);
-    const inbox = feedback && (feedback.stage || feedback.handler) ? (cds(['inbox']).items ?? []).map(row => row.feedbackId) : undefined;
-    const assess = (snapshot, local) => decide({ feedback, side, state: local,
-      maxRounds: Number(opt('max-rounds') ?? 3), mine: local.mine ?? [], inbox, ...snapshot });
-    let current = load(file);
-    let verdict = assess(live, current);
-    // 读原文期间可能已转交。只有准备行动、结束或请人介入时需要再次核对。
-    if (!['wait', 'busy'].includes(verdict.action)) {
-      const fresh = readControl(design);
-      if (fresh.projectId !== live.projectId || fresh.actorId !== live.actorId) {
-        console.error('检查期间工作区身份已变化，请重新核对'); process.exit(4);
-      }
-      current = load(file);
-      verdict = assess(fresh, current);
-    }
-    if (!current.claim) save({ side, feedback: feedback?.id ?? wanted, checkedAt: new Date(now).toISOString(), last: verdict.action }, checkFile);
-    print({ design, feedback: feedback?.id, ...verdict });
   } else if (command === 'claim') {
     const expectMs = span(opt('expect'));
     if (!expectMs || !opt('feedback')) { console.error('claim 需要 --feedback 和 --expect（如 3h、90m）'); process.exit(2); }
