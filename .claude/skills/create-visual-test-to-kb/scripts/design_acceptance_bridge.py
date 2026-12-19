@@ -10,6 +10,7 @@ import re
 import subprocess
 import sys
 import tempfile
+from collections import Counter
 from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import urlparse
@@ -316,7 +317,13 @@ def _extract_entry_marks(entry: dict[str, Any]) -> list[dict[str, float]]:
     return []
 
 
-def match_entries_for_case(case: dict[str, Any], manifest: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _screen_slot(case: dict[str, Any]) -> str:
+    return f"{case['screenId']}/{case['slot']}" if case.get("screenId") and case.get("slot") else ""
+
+
+def match_entries_for_case(
+    case: dict[str, Any], manifest: list[dict[str, Any]], *, shared_slot: bool = False,
+) -> list[dict[str, Any]]:
     """Find manifest entries mapped to the given CDS AcceptanceCase."""
     cid = str(case.get("caseId") or "")
     if not cid:
@@ -328,14 +335,21 @@ def match_entries_for_case(case: dict[str, Any], manifest: list[dict[str, Any]])
     ]
     if direct:
         return direct
-    screen_id = case.get("screenId")
-    slot = case.get("slot")
-    if screen_id and slot:
-        slot_key = f"{screen_id}/{slot}"
-        by_slot = [row for row in manifest if row.get("slotId") in (slot_key, cid)]
-        if by_slot:
-            return by_slot
-    return []
+    # Legacy slot targeting is a fallback only for rows without a case assignment.
+    slot_key = _screen_slot(case)
+    if not slot_key:
+        return []
+    unassigned = [row for row in manifest if not row.get("caseId") and not row.get("caseIds")]
+    exact = [row for row in unassigned if row.get("slotId") == cid]
+    if exact:
+        return exact
+    by_slot = [row for row in unassigned if row.get("slotId") == slot_key]
+    if by_slot and shared_slot:
+        raise DesignAcceptanceError(
+            "ambiguous_slot",
+            f"画面 {slot_key} 对应多项检查。请为 {cid} 指定 caseId，共用截图时用 caseIds 列出适用项。",
+        )
+    return by_slot
 
 
 def build_case_submission(
@@ -377,9 +391,7 @@ def build_case_submission(
             "unexecuted_entry",
             f"检查项 {cid} 对应截图记录为未执行状态（not-run/idle），跳过回填以保留任务覆盖缺口。",
         )
-    matched_entries = executed_entries
-
-    for entry in matched_entries:
+    for entry in executed_entries:
         obs_commit = str(entry.get("commit") or "").strip()
         if obs_commit and not commits_match(obs_commit, locked_commit):
             raise DesignAcceptanceError(
@@ -407,10 +419,20 @@ def build_case_submission(
     for assertion in assertions:
         aid = str(assertion.get("id") or "")
         atype = assertion.get("scoring") or assertion.get("type")
-        explicit_entry = next((e for e in matched_entries if e.get("assertionId") == aid), None)
-        fallback_entry = next((e for e in matched_entries if _is_entry_blocking_failed(e)), matched_entries[0])
-        entry = explicit_entry or fallback_entry
-        can_use_entry_scalar = explicit_entry is not None or len(assertions) == 1
+        explicit = any(e.get("assertionId") == aid for e in matched_entries)
+        if explicit:
+            candidates = [e for e in executed_entries if e.get("assertionId") == aid]
+            if not candidates:
+                raise DesignAcceptanceError("unexecuted_entry", f"检查项 {cid}/{aid} 尚未执行。")
+        else:
+            candidates = [e for e in executed_entries if not e.get("assertionId")]
+            if not candidates:
+                raise DesignAcceptanceError(
+                    "missing_assertion_evidence",
+                    f"检查项 {cid} 缺少断言 {aid} 的证据。请补充对应的实测记录并标明 assertionId。",
+                )
+        entry = next((e for e in candidates if _is_entry_blocking_failed(e)), candidates[0])
+        can_use_entry_scalar = explicit or len(assertions) == 1
 
         entry_name = str(entry.get("name") or "")
         entry_path = str(entry.get("path") or "")
@@ -721,7 +743,11 @@ def backfill_task_results(
     unmatched_cases: list[str] = []
     errors: list[dict[str, str]] = []
 
-    for case in task.get("cases") or []:
+    cases = task.get("cases") or []
+    # Count even previously submitted cases. A retry must not change which
+    # evidence a screen can stand for just because one result is now locked.
+    slots = Counter(_screen_slot(c) for c in cases if not is_program_managed_case(c))
+    for case in cases:
         cid = str(case.get("caseId") or "")
         if not cid:
             continue
@@ -735,12 +761,11 @@ def backfill_task_results(
             skipped_locked.append(cid)
             continue
 
-        matched = match_entries_for_case(case, manifest)
-        if not matched:
-            unmatched_cases.append(cid)
-            continue
-
         try:
+            matched = match_entries_for_case(case, manifest, shared_slot=slots[_screen_slot(case)] > 1)
+            if not matched:
+                unmatched_cases.append(cid)
+                continue
             payload = build_case_submission(
                 case,
                 matched,
