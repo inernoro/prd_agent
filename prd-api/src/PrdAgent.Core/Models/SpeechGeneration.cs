@@ -89,6 +89,31 @@ public sealed class SpeechPreset : SpeechOptions
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
 }
 
+/// <summary>五个入口共享同一个语音模型和许可策略，入口由服务端判定。历史凭据任务无法区分 MCP 与直连。</summary>
+public static class SpeechUsageSources
+{
+    public const string Mcp = "mcp";
+    public const string OpenApi = "open-api";
+    public const string Console = "mcp-console";
+    public const string Preview = "quick-creation-preview";
+    public const string Narration = "quick-creation-narration";
+    private const string LegacyClient = "agent";
+
+    private static readonly Dictionary<string, string> Titles = new()
+    {
+        [Mcp] = "MCP · 语音合成",
+        [OpenApi] = "开放 API · 语音合成",
+        [Console] = "智能体接入台 · 语音创作",
+        [Preview] = "快速创作 · 配音试听",
+        [Narration] = "快速创作 · 视频配音",
+        [LegacyClient] = "智能体接入 · 语音合成",
+    };
+
+    public static string Of(SpeechRun run) => run.UsageSource ?? (run.AgentApiKeyId == null ? Console : LegacyClient);
+    public static string? Title(SpeechRun run) => Titles.GetValueOrDefault(Of(run));
+    public static bool IsKnownTitle(string? title) => title != null && Titles.ContainsValue(title);
+}
+
 [AppOwnership("mcp-speech", "基础语音", IsPrimary = true)]
 public sealed class SpeechRun : PrdAgent.Core.Interfaces.ITaskAuthorizedRun
 {
@@ -96,6 +121,8 @@ public sealed class SpeechRun : PrdAgent.Core.Interfaces.ITaskAuthorizedRun
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
     [JsonIgnore] public string OwnerUserId { get; set; } = string.Empty;
     [JsonIgnore] public string? AgentApiKeyId { get; set; }
+    public string? UsageSource { get; set; }
+    public string? BillingMode { get; set; }
     public string Environment { get; set; } = string.Empty;
     [JsonIgnore] public string? DeploymentSlug { get; set; }
     [JsonIgnore] public string? WorkerId { get; set; }

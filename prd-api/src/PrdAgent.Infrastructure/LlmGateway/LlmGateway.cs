@@ -1567,6 +1567,8 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
     {
         _invocationAuthority?.AssertAuthorized(request.AppCallerCode, request.Context);
         _invocationAuthority?.AssertRawTarget(request, resolution);
+        if (request.AppCallerCode == AppCallerRegistry.McpSpeech.Synthesize && string.IsNullOrWhiteSpace(request.Context?.UserId))
+            return GatewayRawResponse.Fail("SPEECH_USER_REQUIRED", "无法确认语音使用者，已停止生成。", 401);
         if (!TryValidateAppCaller(request.AppCallerCode, request.ModelType, out var error))
             return GatewayRawResponse.Fail(InvalidAppCallerErrorCode, error, 400);
 

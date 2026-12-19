@@ -89,6 +89,10 @@ export interface SpeechRun {
   assetId?: string;
   audioUrl?: string;
   logId?: string;
+  userId?: string;
+  usageSource?: string;
+  usageSourceName?: string;
+  billingMode?: 'per_call' | 'per_million_tokens' | null;
   actualModel?: string;
   actualPlatformName?: string;
   environment?: string;

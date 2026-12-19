@@ -9,6 +9,9 @@ import type { SpeechProfile, SpeechRun } from '@/services/contracts/mcpSpeech';
 
 const services = vi.hoisted(() => ({ getSpeechCapabilities: vi.fn(), getSpeechRun: vi.fn(), listSpeechRuns: vi.fn(), listSpeechPresets: vi.fn(), getSpeechSettings: vi.fn(), generateSpeech: vi.fn(), saveSpeechPreset: vi.fn(), saveSpeechSettings: vi.fn() }));
 vi.mock('@/services/real/mcpSpeech', () => services);
+vi.mock('@/stores/authStore', () => ({
+  useAuthStore: (select: (state: unknown) => unknown) => select({ user: { userId: 'user-1', displayName: '小何' } }),
+}));
 vi.mock('@/components/assets/AudioAssetPlayer', () => ({ AudioAssetPlayer: ({ title }: { title: string }) => <div>音频：{title}</div> }));
 vi.mock('@/lib/toast', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock('@/components/ui/VideoLoader', () => ({ MapSectionLoader: ({ text }: { text: string }) => <div>{text}</div>, MapSpinner: () => <span aria-label="正在处理" /> }));
@@ -33,6 +36,19 @@ afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi
 const render = (path = '/mcp-console?tab=speech') => act(async () => root.render(<MemoryRouter initialEntries={[path]}><SpeechPanel refreshToken={0} /></MemoryRouter>));
 
 describe('MCP语音面板', () => {
+  it.each([['per_call', '按次计费'], ['per_million_tokens', '按百万 Token 计费']])('按任务归属和价格快照展示 %s', async (billingMode, label) => {
+    services.listSpeechRuns.mockResolvedValue(ok({ items: [{ ...completed, userId: 'user-1', usageSourceName: 'MCP · 语音合成', billingMode }] }));
+    await render('/mcp-console?tab=speech&view=history');
+    const detail = host.querySelector('.speech-detail-metadata')!.textContent;
+    expect(detail).toContain('使用者小何');
+    expect(detail).toContain('使用来源MCP · 语音合成');
+    expect(detail).toContain('计费模式' + label);
+  });
+  it('旧记录缺少计价和归属时不根据字数或当前登录人代填', async () => {
+    services.listSpeechRuns.mockResolvedValue(ok({ items: [{ ...completed, characterCount: 7 }] }));
+    await render('/mcp-console?tab=speech&view=history');
+    expect(host.querySelector('.speech-detail-metadata')!.textContent).not.toMatch(/使用者|小何|计费模式|免费/);
+  });
   it('显示当前环境、音频历史和资产入口，普通用户不显示管理配置', async () => {
     await render();
     expect(host.textContent).toContain('当前环境：preview');

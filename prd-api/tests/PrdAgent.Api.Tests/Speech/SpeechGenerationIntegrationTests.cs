@@ -6,17 +6,22 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using PrdAgent.Api.Controllers.Api;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
 using MongoDB.Driver;
 using Moq;
+using Moq.Protected;
 using PrdAgent.Api.Services;
+using PrdAgent.Api.Services.Mcp;
 using PrdAgent.Api.Services.Speech;
 using PrdAgent.Core.LlmGateway;
 using PrdAgent.Core.Models;
 using PrdAgent.Core.Services;
 using PrdAgent.Infrastructure.Database;
+using PrdAgent.Infrastructure.LLM;
+using PrdAgent.Infrastructure.LlmGateway;
 using PrdAgent.Infrastructure.LlmGateway.Transformers;
 using PrdAgent.Infrastructure.Services.Assets;
 using PrdAgent.Infrastructure.Services.AssetStorage;
@@ -82,9 +87,11 @@ public sealed class SpeechGenerationIntegrationTests : IAsyncLifetime
         new LLMRequestContextAccessor(), protection, assetStorage ?? storage, new SpeechQuotaService(db), environment,
         NullLogger<SpeechGenerationService>.Instance);
 
-    private static GatewayModelResolution Resolution(string protocol, string offering = "pinned-offering", string model = "future-supplier-model") => new()
+    private static GatewayModelResolution Resolution(string protocol, string offering = "pinned-offering", string model = "future-supplier-model",
+        decimal? pricePerCall = null, decimal? inputPrice = null) => new()
     {
         Success = true, LogicalModelPublicId = "future-unconfigured-tts-model", OfferingId = offering,
+        PricePerCall = pricePerCall, InputPricePerMillion = inputPrice,
         ActualModel = model, ActualPlatformName = "测试上游", Protocol = "openai",
         IsExchange = protocol == "doubao-tts", ExchangeTransformerType = protocol == "doubao-tts" ? protocol : null,
     };
@@ -96,6 +103,124 @@ public sealed class SpeechGenerationIntegrationTests : IAsyncLifetime
         if (protocol == "openai") profile.SupportsInstructions = true;
         else { profile.SupportsEmotion = true; profile.Emotions = new() { "happy" }; }
         return (await service.SaveSettingsAsync(0, new() { profile })).Profiles.Single();
+    }
+
+    [Fact]
+    public async Task SourceAndBillingFollowTheOriginalCallerAndExecutionPrice()
+    {
+        var profile = await ConfigureAsync("doubao-tts");
+        var loopback = new McpLoopbackSignal();
+        var http = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim("boundUserId", "owner"), new Claim("agentApiKeyId", "key-ref")], "ApiKey")) };
+        var api = new SpeechOpenApiController(service, loopback) { ControllerContext = new() { HttpContext = http } };
+        var request = new SpeechCreateRequest { ProfileId = profile.Id, ProfileRevision = profile.Revision,
+            Text = "来源和计费测试", ClientRequestId = "first" };
+        http.Request.Headers[McpLoopbackSignal.HeaderName] = loopback.Token;
+        await api.Create(request);
+        http.Request.Headers[McpLoopbackSignal.HeaderName] = "external-header";
+        await api.Create(request);
+        var original = Assert.Single(await service.ListRunsAsync("owner", 10));
+        Assert.Equal("mcp", original.UsageSource);
+        Assert.Null(original.BillingMode);
+        resolution = Resolution("doubao-tts", pricePerCall: 0m, inputPrice: 1m);
+        upstream = new GatewayRawResponse { Success = true, StatusCode = 200, BinaryContent = upstream.BinaryContent,
+            ContentType = upstream.ContentType, LogId = "log-mcp", Resolution = Resolution("doubao-tts", inputPrice: 2m) };
+        Assert.True(await service.ProcessNextAsync("worker"));
+        var result = (await service.GetRunAsync("owner", original.Id))!;
+        Assert.Equal(SpeechRunStatus.Completed, result.Status);
+        Assert.Equal("per_million_tokens", result.BillingMode);
+        Assert.Equal("log-mcp", result.LogId);
+        var context = Assert.Single(sent).Context!;
+        Assert.Equal(("owner", "map", "MCP · 语音合成", original.Id),
+            (context.UserId, context.SourceSystem, context.AppCallerTitle, context.RunId));
+        var dto = JsonSerializer.SerializeToElement(service.ToResult(result, openApi: true), new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        Assert.Equal("mcp", dto.GetProperty("usageSource").GetString());
+        Assert.Equal("per_million_tokens", dto.GetProperty("billingMode").GetString());
+        Assert.DoesNotContain("key-ref", dto.GetRawText());
+        Assert.DoesNotContain("owner", dto.GetRawText());
+
+        request.ClientRequestId = "second";
+        await api.Create(request);
+        Assert.True(await service.ProcessNextAsync("worker"));
+        Assert.Equal("开放 API · 语音合成", sent[1].Context!.AppCallerTitle);
+        Assert.Equal("open-api", (await service.GetRunAsync("owner", sent[1].Context!.RunId!))!.UsageSource);
+
+        var web = await service.CreateAsync("owner", null, request);
+        upstream = new GatewayRawResponse { Success = true, StatusCode = 200, BinaryContent = upstream.BinaryContent, ContentType = upstream.ContentType };
+        Assert.True(await service.ProcessNextAsync("worker"));
+        Assert.Equal("智能体接入台 · 语音创作", sent[2].Context!.AppCallerTitle);
+        Assert.Equal("per_call", (await service.GetRunAsync("owner", web.Run.Id))!.BillingMode);
+        Assert.False(await service.ProcessNextAsync("worker"));
+        Assert.Equal(3, sent.Count);
+    }
+
+    [Fact]
+    public async Task ActualGatewayLogKeepsPreviewOwnerSourceAndPriceWithoutExposingText()
+    {
+        var profile = await ConfigureAsync("doubao-tts");
+        var handler = new Mock<HttpMessageHandler>(MockBehavior.Strict);
+        handler.Protected().Setup<Task<HttpResponseMessage>>("SendAsync", ItExpr.IsAny<HttpRequestMessage>(), ItExpr.IsAny<CancellationToken>())
+            .ReturnsAsync(() => new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+            {
+                Content = new StringContent("{\"code\":0,\"data\":\"SUQz\"}\n{\"code\":20000000}"),
+            });
+        var clients = new Mock<IHttpClientFactory>();
+        clients.Setup(x => x.CreateClient(It.IsAny<string>())).Returns(() => new HttpClient(handler.Object, disposeHandler: false));
+        var background = new LlmRequestLogBackground(db, NullLogger<LlmRequestLogBackground>.Instance, storage,
+            clients.Object, Mock.Of<PrdAgent.Core.Interfaces.ISafeOutboundUrlValidator>());
+        var settings = new Mock<PrdAgent.Core.Interfaces.IAppSettingsService>();
+        settings.Setup(x => x.GetSettingsAsync(It.IsAny<CancellationToken>())).ReturnsAsync(new AppSettings());
+        var writer = new LlmRequestLogWriter(db, NullLogger<LlmRequestLogWriter>.Instance, background,
+            settings.Object, storage, new ConfigurationBuilder().Build());
+        var real = new LlmGateway(Mock.Of<IModelResolver>(), clients.Object, NullLogger<LlmGateway>.Instance, writer);
+        gateway.Setup(x => x.SendRawWithResolutionAsync(It.IsAny<GatewayRawRequest>(), It.IsAny<GatewayModelResolution>(), It.IsAny<CancellationToken>()))
+            .Returns((GatewayRawRequest r, GatewayModelResolution _, CancellationToken ct) => real.SendRawWithResolutionAsync(r, new()
+            {
+                Success = true, ActualModel = resolution.ActualModel, OfferingId = resolution.OfferingId,
+                LogicalModelPublicId = profile.ModelPoolId, ActualPlatformId = "tts", PlatformType = "exchange",
+                IsExchange = true, ExchangeTransformerType = "doubao-tts", ExchangeAuthScheme = "XApiKey",
+                ExchangeTransformerConfig = new() { ["resourceId"] = "seed-tts-2.0" },
+                ApiUrl = "https://speech.example/api/v3/tts/unidirectional", ApiKey = "fixture",
+                PricePerCall = 0m, InputPricePerMillion = 1m, PriceCurrency = "USD",
+            }, ct));
+        var sample = await service.SynthesizeNarrationAsync("owner", "sample",
+            new(profile.Id, profile.Revision, profile.DefaultVoiceId, "音色", 1), ["仅供朗读"], default, previewOnly: true);
+        var logId = Assert.Single(sample.LogIds);
+        var log = await db.LlmRequestLogs.Find(x => x.Id == logId).SingleAsync();
+        Assert.Equal(("owner", "sample", "map", "快速创作 · 配音试听", "per_call"),
+            (log.UserId, log.RunId, log.SourceSystem, log.AppCallerCodeDisplayName, log.BillingMode));
+        Assert.Equal(0m, log.PricePerCall);
+        Assert.DoesNotContain("仅供朗读", log.RequestBodyRedacted);
+    }
+
+    [Fact]
+    public async Task MissingUserStopsBeforeQuotaQueueOrGatewayIncludingLegacyRuns()
+    {
+        var request = new SpeechCreateRequest { Text = "无法归属" };
+        var missing = await Assert.ThrowsAsync<SpeechException>(() => service.CreateAsync(" ", null, request));
+        Assert.Equal("SPEECH_USER_REQUIRED", missing.Code);
+        var api = new SpeechOpenApiController(service, new McpLoopbackSignal()) { ControllerContext = new()
+        {
+            HttpContext = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity(
+                [new Claim("boundUserId", "owner")], "ApiKey")) },
+        } };
+        Assert.Equal(401, (await Assert.ThrowsAsync<SpeechException>(() => api.Create(request))).StatusCode);
+        foreach (var preview in new[] { true, false })
+        {
+            var error = await Assert.ThrowsAsync<SpeechException>(() => service.SynthesizeNarrationAsync("", "film",
+                new("id", 1, "voice", "音色", 1), ["测试"], default, preview));
+            Assert.Equal("SPEECH_USER_REQUIRED", error.Code);
+        }
+        Assert.Equal(0, await db.SpeechRuns.CountDocumentsAsync(_ => true));
+        var legacy = new SpeechRun { Environment = service.EnvironmentId, CreatedAt = DateTime.UtcNow.AddDays(-1) };
+        await db.SpeechRuns.InsertOneAsync(legacy);
+        Assert.True(await service.ProcessNextAsync("worker"));
+        var stopped = await db.SpeechRuns.Find(x => x.Id == legacy.Id).SingleAsync();
+        Assert.Equal(SpeechRunStatus.Failed, stopped.Status);
+        Assert.Equal("SPEECH_USER_REQUIRED", stopped.ErrorCode);
+        Assert.Null(stopped.UpstreamStartedAt);
+        Assert.Equal(0, await db.SpeechQuotaLedgers.CountDocumentsAsync(_ => true));
+        Assert.Empty(gateway.Invocations);
     }
 
     [Fact]
@@ -113,7 +238,7 @@ public sealed class SpeechGenerationIntegrationTests : IAsyncLifetime
         await service.SaveSettingsAsync(0, [first, second]);
 
         var quick = new QuickCreationNarrationService(service, storage, protection);
-        var api = new SpeechOpenApiController(service);
+        var api = new SpeechOpenApiController(service, new McpLoopbackSignal());
         var json = new JsonSerializerOptions(JsonSerializerDefaults.Web);
         var options = JsonSerializer.SerializeToElement(await quick.GetOptionsAsync(), json);
         async Task<JsonElement> Catalog(string? voice = null, bool quickCreationOnly = false)
@@ -466,6 +591,12 @@ public sealed class SpeechGenerationIntegrationTests : IAsyncLifetime
         Assert.Equal(new[] { 100, 100, 52, 5 },
             sent.Select(request => SpeechCapabilityPolicy.CountCharacters(request.RequestBody!["input"]!.GetValue<string>())));
         Assert.All(sent, request => Assert.Equal(selectedVoice, request.RequestBody!["voice"]!.GetValue<string>()));
+        Assert.All(sent, request => Assert.Equal((owner, "test-film", "map", "快速创作 · 视频配音"),
+            (request.Context!.UserId, request.Context.RunId, request.Context.SourceSystem, request.Context.AppCallerTitle)));
+        await service.SynthesizeNarrationAsync(owner, "sample", choice, ["试听"], CancellationToken.None, previewOnly: true);
+        var preview = sent.Last().Context!;
+        Assert.Equal((owner, "sample", "map", "快速创作 · 配音试听"),
+            (preview.UserId, preview.RunId, preview.SourceSystem, preview.AppCallerTitle));
         var ledger = await db.SpeechQuotaLedgers.Find(x => x.Id == ordinarySpeech.QuotaLedgerId).SingleAsync();
         Assert.Equal(200, ledger.Characters);
         Assert.Equal(0, ledger.ActiveRuns);

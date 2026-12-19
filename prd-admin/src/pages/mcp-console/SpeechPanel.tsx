@@ -9,6 +9,7 @@ import { AudioAssetPlayer } from '@/components/assets/AudioAssetPlayer';
 import { generateSpeech, getSpeechCapabilities, getSpeechRun, getSpeechSettings, listSpeechPresets, listSpeechRuns, saveSpeechPreset } from '@/services/real/mcpSpeech';
 import type { SpeechCapabilities, SpeechPreset, SpeechRun, SpeechSettings } from '@/services/contracts/mcpSpeech';
 import { toast } from '@/lib/toast';
+import { useAuthStore } from '@/stores/authStore';
 import { EMPTY_SPEECH_DRAFT, applySpeechPreset, isSpeechRunActive, repeatSpeechRun, selectSpeechProfile, speechDraftIssue, speechRunRequest } from './speechForm';
 import { SpeechSettingsPanel } from './SpeechSettingsPanel';
 import './SpeechStudio.css';
@@ -284,6 +285,8 @@ function SpeechRunMessage({ run }: { run: SpeechRun }) {
 }
 
 function SpeechRunDetails({ run, profiles, onRepeat }: { run: SpeechRun; profiles: SpeechCapabilities['profiles']; onRepeat: () => void }) {
+  const owner = useAuthStore(({ user }) => user && user.userId === run.userId ? user.displayName || user.username : null);
+  const billing = run.billingMode === 'per_call' ? '按次计费' : run.billingMode === 'per_million_tokens' ? '按百万 Token 计费' : null;
   const [metadata, setMetadata] = useState<{ sizeBytes?: number; duration?: number } | null>(null);
   const voice = profiles.find(profile => profile.id === run.profileId)?.voices.find(item => item.id === run.voiceId);
   const active = isSpeechRunActive(run);
@@ -293,6 +296,9 @@ function SpeechRunDetails({ run, profiles, onRepeat }: { run: SpeechRun; profile
     {run.status === 'completed' && run.audioUrl && <div className="speech-detail-player"><AudioAssetPlayer url={run.audioUrl} title={run.title || '生成的语音'} variant="studio" onMetadata={setMetadata} /></div>}
     <section className="speech-detail-text"><h3>朗读原文</h3><p>{run.text}</p></section>
     <dl className="speech-detail-metadata">
+      {run.userId && <div><dt>使用者</dt><dd>{owner || run.userId}</dd></div>}
+      {run.usageSourceName && <div><dt>使用来源</dt><dd>{run.usageSourceName}</dd></div>}
+      {billing && <div><dt>计费模式</dt><dd>{billing}</dd></div>}
       <div><dt>音色</dt><dd>{voice?.name || run.voiceId}</dd></div>
       {!!voice?.languages.length && <div><dt>语言</dt><dd>{voice.languages.join(' / ')}</dd></div>}
       <div><dt>声音配置</dt><dd>{run.speed}× · {run.format.toUpperCase()}</dd></div>

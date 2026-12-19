@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using PrdAgent.Api.Authorization;
 using PrdAgent.Api.Mcp;
+using PrdAgent.Api.Services.Mcp;
 using PrdAgent.Api.Services.Speech;
 using PrdAgent.Core.Models;
 using PrdAgent.Core.Services;
@@ -12,10 +13,15 @@ namespace PrdAgent.Api.Controllers.Api;
 [Route("api/open/speech")]
 [Authorize(AuthenticationSchemes = "ApiKey")]
 [TypeFilter(typeof(SpeechExceptionFilter))]
-public sealed class SpeechOpenApiController(SpeechGenerationService speech) : ControllerBase
+public sealed class SpeechOpenApiController(SpeechGenerationService speech, McpLoopbackSignal loopback) : ControllerBase
 {
-    private string Owner => User.FindFirst("boundUserId")?.Value ?? throw new SpeechException("UNAUTHORIZED", "接入凭据没有绑定用户。", 401);
-    private string KeyId => McpIdempotency.KeyIdOf(User);
+    private string Owner => RequiredClaim("boundUserId");
+    private string RequiredClaim(string name)
+    {
+        var value = User.FindFirst(name)?.Value;
+        return !string.IsNullOrWhiteSpace(value) ? value
+            : throw new SpeechException("UNAUTHORIZED", "无法确认接入凭据或使用者，请重新连接 MAP。", 401);
+    }
 
     [HttpGet("capabilities")]
     [RequireScope(McpCapabilityCatalog.ScopeSpeechRead, McpCapabilityCatalog.ScopeSpeechGenerate)]
@@ -35,7 +41,8 @@ public sealed class SpeechOpenApiController(SpeechGenerationService speech) : Co
     [RequireScope(McpCapabilityCatalog.ScopeSpeechGenerate)]
     public async Task<IActionResult> Create([FromBody] SpeechCreateRequest request)
     {
-        var (run, replay) = await speech.CreateAsync(Owner, KeyId, request);
+        var (run, replay) = await speech.CreateAsync(Owner, RequiredClaim("agentApiKeyId"), request,
+            viaMcp: loopback.IsGatewayContinuation(Request));
         return Ok(ApiResponse<object>.Ok(speech.ToResult(run, openApi: true, deduplicated: replay)));
     }
 

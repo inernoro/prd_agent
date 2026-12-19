@@ -40,10 +40,25 @@ public sealed class SpeechGenerationService(
     internal async Task<IEnumerable<SpeechVoiceCatalog.Entry>> GetQuickCreationProfilesAsync()
         => SpeechVoiceCatalog.Read((await GetSettingsAsync()).Profiles, quickCreationOnly: true);
 
+    private static void RequireOwner(string owner)
+    {
+        if (string.IsNullOrWhiteSpace(owner))
+            throw new SpeechException("SPEECH_USER_REQUIRED", "无法确认语音任务的使用者，已停止生成。请重新登录或连接 MAP。", 401);
+    }
+
+    private static GatewayRequestContext SpeechContext(SpeechRun run, string requestId, string businessId, int chars, string hash)
+        => new()
+        {
+            RequestId = requestId, RunId = businessId, UserId = run.OwnerUserId,
+            SourceSystem = "map", AppCallerTitle = SpeechUsageSources.Title(run),
+            DocumentChars = chars, DocumentHash = hash,
+        };
+
     internal async Task<(List<List<byte[]>> Clips, string Format, List<string> LogIds)> SynthesizeNarrationAsync(
         string owner, string businessId, QuickCreationNarrationChoice choice, IReadOnlyList<string> lines, CancellationToken ct,
         bool previewOnly = false)
     {
+        RequireOwner(owner);
         var profile = (await GetQuickCreationProfilesAsync()).FirstOrDefault(e => e.Profile.Id == choice.ProfileId)?.Profile
             ?? throw new SpeechException("VOICE_UNAVAILABLE", "当前环境的豆包配音暂不可用。", 503);
         var options = SpeechCapabilityPolicy.ResolveOptions(profile, new SpeechOptions
@@ -70,6 +85,7 @@ public sealed class SpeechGenerationService(
                 GatewayRouteFailure.HttpStatusCode(resolution.FailureCode)));
         ValidateResolution(profile, resolution);
         var quotaRun = new SpeechRun { OwnerUserId = owner, Environment = EnvironmentId, ProfileId = profile.Id,
+            UsageSource = previewOnly ? SpeechUsageSources.Preview : SpeechUsageSources.Narration,
             ProfileSnapshot = profile,
             VoiceId = options.VoiceId!, Speed = options.Speed!.Value, Format = options.Format! };
         var originalToken = ct;
@@ -89,7 +105,7 @@ public sealed class SpeechGenerationService(
                 {
                     quotaRun.Text = part;
                     // 网关分钟限流发生在发送前，成片只等待被拒的这一段。
-                    var result = await SendNarrationLineAsync(quotaRun, owner, businessId, resolution, !previewOnly, ct);
+                    var result = await SendNarrationLineAsync(quotaRun, businessId, resolution, !previewOnly, ct);
                     if (!result.Success || result.BinaryContent is not { Length: > 0 and <= SpeechCapabilityPolicy.MaxAudioBytes } audio)
                     {
                         var failure = NarrationFailure(result);
@@ -158,7 +174,7 @@ public sealed class SpeechGenerationService(
         };
     }
 
-    private async Task<GatewayRawResponse> SendNarrationLineAsync(SpeechRun run, string owner, string businessId,
+    private async Task<GatewayRawResponse> SendNarrationLineAsync(SpeechRun run, string businessId,
         GatewayModelResolution resolution, bool waitForProviderWindow, CancellationToken ct)
     {
         var chars = SpeechCapabilityPolicy.CountCharacters(run.Text);
@@ -169,7 +185,7 @@ public sealed class SpeechGenerationService(
             ct.ThrowIfCancellationRequested();
             var requestId = Guid.NewGuid().ToString("N");
             GatewayRawResponse result;
-            using (contextAccessor.BeginScope(new LlmRequestContext(requestId, null, null, owner, null,
+            using (contextAccessor.BeginScope(new LlmRequestContext(requestId, null, null, run.OwnerUserId, null,
                 chars, hash, null, RequestType: ModelTypes.Tts, AppCallerCode: AppCallerRegistry.McpSpeech.Synthesize, RunId: businessId)))
             {
                 result = await gateway.SendRawWithResolutionAsync(new GatewayRawRequest
@@ -177,8 +193,7 @@ public sealed class SpeechGenerationService(
                     AppCallerCode = AppCallerRegistry.McpSpeech.Synthesize, ModelType = ModelTypes.Tts,
                     ExpectedModel = run.ProfileSnapshot.ModelPoolId, RequiredLogicalModelPublicId = run.ProfileSnapshot.ModelPoolId,
                     RequiredOfferingId = resolution.OfferingId, RequestBody = body, TimeoutSeconds = 60,
-                    Context = new GatewayRequestContext { RequestId = requestId, RunId = businessId,
-                        UserId = owner, DocumentChars = chars, DocumentHash = hash },
+                    Context = SpeechContext(run, requestId, businessId, chars, hash),
                 }, resolution, ct);
             }
             if (!waitForProviderWindow || attempt >= 2 || result.StatusCode != 429 || result.ErrorCode != "PROVIDER_RATE_LIMIT_EXHAUSTED")
@@ -288,8 +303,12 @@ public sealed class SpeechGenerationService(
         return preset;
     }
 
-    public async Task<(SpeechRun Run, bool Deduplicated)> CreateAsync(string owner, string? keyId, SpeechCreateRequest request)
+    public async Task<(SpeechRun Run, bool Deduplicated)> CreateAsync(string owner, string? keyId, SpeechCreateRequest request,
+        bool viaMcp = false)
     {
+        RequireOwner(owner);
+        if ((viaMcp || keyId != null) && string.IsNullOrWhiteSpace(keyId))
+            throw new SpeechException("UNAUTHORIZED", "无法确认接入凭据，请重新连接 MAP。", 401);
         if (string.IsNullOrWhiteSpace(request.Text) || request.Text.Length > 40000 || request.Title?.Length > 150 || request.ClientRequestId?.Length > 512)
             throw new SpeechException("INPUT_INVALID", "请输入有效文字；标题最长150字，请求标识最长512位。");
         var fingerprint = SpeechCapabilityPolicy.RequestFingerprint(request);
@@ -328,6 +347,7 @@ public sealed class SpeechGenerationService(
         var metadata = await gateway.ResolveModelMetadataAsync(AppCallerRegistry.McpSpeech.Synthesize, ModelTypes.Tts, profile.ModelPoolId, ct: CancellationToken.None);
         ValidateResolution(profile, metadata);
         var run = new SpeechRun { Id = idem ?? Guid.NewGuid().ToString("N"), OwnerUserId = owner, AgentApiKeyId = keyId,
+            UsageSource = viaMcp ? SpeechUsageSources.Mcp : keyId == null ? SpeechUsageSources.Console : SpeechUsageSources.OpenApi,
             TaskPermitId = TaskExecutionContext.Current?.PermitId,
             Environment = EnvironmentId, DeploymentSlug = DeploymentScope.Current, RequestFingerprint = fingerprint,
             Title = string.IsNullOrWhiteSpace(request.Title) ? new string(request.Text.Take(40).ToArray()) : request.Title.Trim(), Text = request.Text,
@@ -366,6 +386,8 @@ public sealed class SpeechGenerationService(
         run.Id, runId = run.Id, run.Title, run.Status, run.Stage, run.Text, run.Environment, run.ProfileId, run.ProfileName,
         run.ProfileRevision, run.VoiceId, run.Format, run.Speed, run.Instructions, run.Emotion, run.CharacterCount,
         run.CreatedAt, run.UpdatedAt, run.CompletedAt, run.ActualModel, run.ActualPlatformName, run.OfferingId,
+        userId = openApi ? null : run.OwnerUserId,
+        usageSource = SpeechUsageSources.Of(run), usageSourceName = SpeechUsageSources.Title(run), run.BillingMode,
         run.LogId, run.ProviderUsage, run.ErrorCode, run.ErrorMessage, run.AssetId, run.SizeBytes, run.Mime, deduplicated,
         finished = SpeechRunStatus.IsTerminal(run.Status),
         url = $"/mcp-console?tab=speech&run={Uri.EscapeDataString(run.Id)}",
@@ -416,6 +438,7 @@ public sealed class SpeechGenerationService(
         if (run == null) return false;
         try
         {
+            RequireOwner(run.OwnerUserId);
             await using var taskExecutionAttempt = await TaskExecutionAttempt.AcquireAsync(taskExecutions, run.TaskPermitId, run.Id);
             if (taskExecutionAttempt.ShouldSkip)
             {
@@ -445,10 +468,12 @@ public sealed class SpeechGenerationService(
             run.ActualModel = resolution.ActualModel;
             run.ActualPlatformName = resolution.ActualPlatformName;
             run.OfferingId = resolution.OfferingId;
+            run.BillingMode = GatewayCostCalculator.BillingMode(resolution);
             run.UpstreamStartedAt = DateTime.UtcNow;
             await db.SpeechRuns.UpdateOneAsync(x => x.Id == run.Id && x.WorkerId == workerId,
                 Builders<SpeechRun>.Update.Set(x => x.Status, SpeechRunStatus.Generating).Set(x => x.Stage, "正在合成语音")
                     .Set(x => x.ActualModel, run.ActualModel).Set(x => x.ActualPlatformName, run.ActualPlatformName)
+                    .Set(x => x.BillingMode, run.BillingMode)
                     .Set(x => x.OfferingId, run.OfferingId).Set(x => x.UpstreamStartedAt, run.UpstreamStartedAt).Set(x => x.UpdatedAt, DateTime.UtcNow),
                 cancellationToken: CancellationToken.None);
             var response = await gateway.SendRawWithResolutionAsync(new GatewayRawRequest
@@ -456,10 +481,11 @@ public sealed class SpeechGenerationService(
                 AppCallerCode = AppCallerRegistry.McpSpeech.Synthesize, ModelType = ModelTypes.Tts,
                 ExpectedModel = run.ProfileSnapshot.ModelPoolId, RequiredLogicalModelPublicId = run.ProfileSnapshot.ModelPoolId,
                 RequiredOfferingId = resolution.OfferingId, RequestBody = SpeechCapabilityPolicy.BuildRequestBody(run), TimeoutSeconds = 180,
-                Context = new GatewayRequestContext { RequestId = run.Id, RunId = run.Id, UserId = run.OwnerUserId,
-                    DocumentChars = run.CharacterCount, DocumentHash = SpeechCapabilityPolicy.Hash(run.Text) },
+                Context = SpeechContext(run, run.Id, run.Id, run.CharacterCount, SpeechCapabilityPolicy.Hash(run.Text)),
             }, resolution, CancellationToken.None);
             run.LogId = response.LogId;
+            // HTTP 网关会重新解析已锁定的资源，以执行时返回的价格快照为准。
+            if (response.Resolution != null) run.BillingMode = GatewayCostCalculator.BillingMode(response.Resolution);
             if (!string.IsNullOrEmpty(response.Content))
             {
                 try
@@ -472,6 +498,7 @@ public sealed class SpeechGenerationService(
                 catch (JsonException) { /* 旧网关未返回结构化用量时保持未知，不推算账单。 */ }
             }
             await db.SpeechRuns.UpdateOneAsync(x => x.Id == run.Id, Builders<SpeechRun>.Update.Set(x => x.LogId, response.LogId)
+                .Set(x => x.BillingMode, run.BillingMode)
                 .Set(x => x.ProviderUsage, run.ProviderUsage), cancellationToken: CancellationToken.None);
             if (!response.Success)
             {
