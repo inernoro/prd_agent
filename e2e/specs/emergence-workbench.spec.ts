@@ -235,6 +235,9 @@ for (const width of [1280, 1024, 800]) test(`首次生成三条主方向时右�
   await cards.first().click();
   await expect(side).toBeVisible();
   await checkVisible();
+  // fill 会自动滚到框里，先从原位确认长详情没有把编辑区撑出屏幕。
+  await expect(page.getByTestId('note-text')).toBeInViewport({ ratio: .999 });
+  await expect(page.getByTestId('say-go')).toBeInViewport({ ratio: .999 });
   await page.getByTestId('note-text').fill('第一张，暂不发送');
   await cards.last().click();
   await checkVisible();
@@ -277,6 +280,7 @@ test('详情保留分段和原文，长字符串在手机上换行', async ({ pa
   for (const width of [1280, 320]) {
     await page.setViewportSize({ width, height: 720 });
     await expect(body).toBeVisible();
+    await expect(page.getByTestId('say-go')).toBeInViewport({ ratio: .999 });
     expect(await body.evaluate(el => el.textContent)).toBe(description);
     await expect(body).toHaveCSS('white-space', 'pre-wrap');
     expect(await body.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
@@ -558,6 +562,17 @@ for (const [width, height] of [[320, 568], [390, 844], [430, 932]]) test.describ
     await expect(input).toHaveValue('手机上四项怎么写？');
     await close.tap();
     await expect.poll(position).toBeCloseTo(top, 0);
+    // 从屏幕边缘点进只露出标题的卡片。用原生坐标点击，避免自动滚动先把整卡露出。
+    await item.evaluate(el => {
+      const host = el.closest<HTMLElement>('[data-testid="direction-list"]')!;
+      host.scrollTop += el.getBoundingClientRect().top - host.getBoundingClientRect().bottom + 36;
+    });
+    const edge = await position();
+    const bounds = await item.boundingBox();
+    await page.touchscreen.tap(bounds!.x + 24, edge + 18);
+    await expect(input).toHaveValue('手机上四项怎么写？');
+    await close.tap();
+    await expect.poll(position).toBeCloseTo(edge, 0);
   });
   test('问题和最近记录在底栏上方，方向能读到末项，次要操作仍可用', async ({ page }) => {
     await installEmergenceFixture(page);
