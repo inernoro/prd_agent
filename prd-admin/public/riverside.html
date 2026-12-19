@@ -10,9 +10,14 @@ footer,details{grid-column:1/-1}footer{align-items:center;flex-wrap:wrap;gap:10p
 details{display:none;text-align:center}main:not(:has(input:not(:checked))) details{display:block}summary{cursor:pointer;background:var(--o);color:#102338;padding:12px;font-weight:bold}details svg{max-width:500px;margin:24px auto}
 @media(max-width:720px){section,main{display:block}h1{font-size:19vw}label{display:block;text-align:left;border-top:1px dashed;min-height:100px}label+label{border-left:none}label svg{float:left;width:96px;margin:0 6vw 0 0}}
 label:has(input:focus-visible){outline:3px solid #123e98;outline-offset:-3px}@media(prefers-reduced-motion:reduce){label svg{transition:none}label:hover svg,label:has(:checked) svg{transform:none}}
+.next-stop{grid-column:1/-1;padding:8px 12px;background:#ffdfba;font:bold 15px/1.5 sans-serif}.next-stop b{font:inherit;color:#c83a18;margin-right:.7em}.next-stop span{display:none}
+main:has(label:first-of-type input:not(:checked)) .next-stop span:first-child,
+label:first-of-type:has(:checked)+label:has(input:not(:checked))~.next-stop span:nth-child(2),
+label:has(:checked)+label:has(:checked)+label:has(input:not(:checked))~.next-stop span:nth-child(3),
+main:not(:has(input:not(:checked))) .next-stop span:last-child{display:block}
 </style>
 <header>北岸绿道 / 骑行护照<span>RIDE № 01</span></header>
-<section><div><b>周日清晨　07:30 — 09:00</b><h1>风从<br>河面来</h1><strong class="ride-safety" style="display:block;color:#c83a18;font-size:.92em;line-height:1.55;white-space:nowrap">沿河慢骑，过桥推行<br>天黑前打开车灯</strong><p>和城市一起醒来。沿着北岸绿道骑行 12 公里。点按每站卡片集章，集齐三枚领取纪念海报。带上单车、水和头盔，慢慢骑，慢慢看。</p></div>
+<section><div><b>周日清晨　07:30 — 09:00</b><h1>风从<br>河面来</h1><strong class="ride-safety" style="display:block;color:#c83a18;font-size:.92em;line-height:1.55;white-space:nowrap">沿河慢骑，过桥推行<br>天黑前打开车灯</strong><p>和城市一起醒来。沿着北岸绿道骑行 12 公里。点按站点卡片集章，再点一次可取消。集齐三枚，领取纪念海报。带上单车、水和头盔，慢慢骑，慢慢看。</p></div>
 <svg viewBox="0 0 600 420" role="img" aria-label="日出时骑车穿过河湾，远处是河口灯塔">
 <g id="river"><circle cx="396" cy="139" r="115" fill="var(--o)"/>
 <path fill="var(--p)" d="M185 92l216-5-68 6zm167 11 230-7-70 7z"/>
@@ -26,8 +31,9 @@ label:has(input:focus-visible){outline:3px solid #123e98;outline-offset:-3px}@me
 <defs><g id="seal" fill="none" stroke="currentColor"><circle cx="60" cy="60" r="56" stroke-width="5"/><circle cx="60" cy="60" r="48" stroke-width="3" stroke-dasharray="2 4"/></g></defs></svg></section>
 <form><main>
 <label><svg viewBox="0 0 120 120"><use href="#seal"/><path fill="var(--o)" d="M36 37Q60 22 84 37L72 70H48zM32 41L45 70 23 82Q17 58 32 41M88 41L75 70 97 82Q103 58 88 41M23 86l18-9q-2 13-18 9m74 0L79 77q2 13 18 9"/></svg><time>07:30 · 0 KM</time><strong><input type="checkbox"> 旧桥面包房</strong>在红砖拱门下集合，点按卡片盖上第一枚章。</label>
-<label><svg viewBox="0 0 120 120"><use href="#seal"/><path d="M20 56l45 5Q49 27 78 27l21 9-21 2q-10 0 4 21 2 17-22 18zM52 75h4v18h-4zm12 0h4v18h-4zM27 95h66v2H27z"/></svg><time>08:10 · 5 KM</time><strong><input type="checkbox"> 芦苇岛</strong>沿栈道慢行，在芦苇间找白鹭。</label>
+<label><svg viewBox="0 0 120 120"><use href="#seal"/><path d="M20 56l45 5Q49 27 78 27l21 9-21 2q-10 0 4 21 2 17-22 18zM52 75h4v18h-4zm12 0h4v18h-4zM27 95h66v2H27z"/></svg><time>08:10 · 5 KM</time><strong><input type="checkbox"> 芦苇岛</strong>沿栈道慢行，找找白鹭。距河口灯塔还有 7 公里。</label>
 <label><svg viewBox="0 0 120 120"><use href="#seal"/><path d="M41 39l19-15 19 15zm6 4h26v13H47zm1 17h24l7 27H41zM27 90h66v5H27zM20 46l22 2-22 6zm80 0-22 2 22 6z"/></svg><time>09:00 · 12 KM</time><strong><input type="checkbox"> 河口灯塔</strong>到灯塔合影，点亮最后一枚印章。</label>
+<div class="next-stop" role="status"><span><b>下一站</b>旧桥面包房 · 起点</span><span><b>下一站</b>芦苇岛 · 5 KM</span><span><b>下一站</b>河口灯塔 · 12 KM</span><span>全程 12 公里已完成</span></div>
 <footer><span>集章进度　/　下雨就延期</span><div class="progress"><button type="reset">重新集章</button></div></footer>
 <details><summary>领取纪念海报</summary><svg viewBox="0 0 640 720"><path fill="#ffd497" d="M0 0h640v720H0z"/><text x="30" y="124" font-size="56" font-weight="900">北岸完骑纪念 · 12 KM</text><text x="32" y="166" font-size="26" fill="#123e98">把这段晨光，留给下一次出发。</text><use href="#river" x="20" y="160"/><text x="32" y="664" font-size="36" font-weight="bold">北岸绿道　12 KM　骑行纪念</text></svg></details>
 </main></form></html>
