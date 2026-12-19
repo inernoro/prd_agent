@@ -14,11 +14,11 @@ import sqlite3
 import sys
 import time
 
-from .analysis import LEVELS, stamp
+from .analysis import DIRECT_PERIOD, LEVELS, stamp
 from .ledger import TTL, history, open_db, report, review, take
 from .sources import CDS, MAP, WEBHOOK, clock, collect, identifier
 
-PERIOD = {"overview": 60, "map": 300, "inspections": 300, "board": 3600, "boardReference": 3600,
+PERIOD = {"overview": 60, "map": DIRECT_PERIOD, "inspections": 300, "board": 3600, "boardReference": 3600,
           "janitor": 300, "blocks": 60, "dispatch": 300, "verifier": 60}
 STATIC_SECONDS = 30
 REVIEWS = {"tested": "本地验证通过，待线上复核", "investigated": "已核查，持续观察", "incomplete": "已核查，待补证据"}

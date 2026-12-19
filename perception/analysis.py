@@ -18,6 +18,10 @@ NAMES = {
     IMAGE + "latency": "生图响应耗时", IMAGE + "requests": "生图调用量",
 }
 SOURCE_NAMES = {"overview": "CDS 监控中心", "map": "MAP 直接观测", "inspections": "巡检台账"}
+# The slash is outside the CDS target alphabet. This key only exists in the private ledger.
+DIRECT = "/map"
+DIRECT_PERIOD = 300
+DIRECT_TTL = 15 * MINUTE
 
 
 def source_issue(outcome, source):
@@ -47,7 +51,7 @@ def recent(at, now, ttl):
 
 def phase(row, now):
     """A red incident and a current observation are separate pieces of evidence."""
-    ttl = row["interval"] * 1000 + 2 * MINUTE
+    ttl = DIRECT_TTL if row["target"] == DIRECT else row["interval"] * 1000 + 2 * MINUTE
     if row["unavailable"] or not recent(row["at"], now, ttl):
         return "gap"
     if row["empty"]:
@@ -169,8 +173,8 @@ def facts(row, extra):
         if plan:
             return [("上轮纳入", f"{plan['checked']} 项"), ("结果未知", f"{plan['unknown']} 项"),
                     ("上轮失败", f"{plan['failed']} 项")]
-        direct = extra.get("map", {}).get(name)
-        if direct and direct["at"] >= row["at"]:
+        direct = extra.get("map", {}).get(name) if row["target"] == DIRECT else None
+        if direct:
             if name == CATALOG and direct.get("selectors") and direct.get("duplicates"):
                 return [("检查选择器", f"{direct['selectors']} 个"), ("目录冲突", f"{direct['value']} 处"),
                         ("物理模型重复", f"{direct['duplicates']} 处")]
@@ -191,9 +195,7 @@ def classify(row, now, extra):
     key = "map." + name if project == MAP and name in EXTRA else row["target"]
     value, limit = row["value"], row["limit"]
     newer = newer_disconnect(row, extra, now) or newer_dispatch(row, extra, now)
-    direct = extra.get("map", {}).get(name) if project == MAP else None
-    if direct and (direct["at"] < at or not recent(direct["at"], now, 15 * MINUTE)):
-        direct = None
+    direct = extra.get("map", {}).get(name) if row["target"] == DIRECT else None
 
     def finding(state, text, action, heading=title, when=None):
         result = item(project, key, state, heading, text, action, at if when is None else when, [row["target"]])
@@ -276,7 +278,7 @@ def classify(row, now, extra):
         if name == "self.bundle-stale" and project == CDS:
             return finding(level, "本次没有可比对的前端版本。", "核对启动或自更新进度，等待新版本读数。")
         return finding(level, "本窗口没有有效样本。", "等待新的业务结果。")
-    if level == "verifying" and not newer and not (direct and direct["status"] in ("fail", "warn")):
+    if level == "verifying" and not newer:
         if name == WEBHOOK and project == CDS:
             return finding(level, "最新派发计数已通过，监控仍在确认恢复。",
                            "等待连续有效采样，另按提交核对曾受阻的部署结果。")
@@ -320,13 +322,6 @@ def classify(row, now, extra):
             return finding("check", "巡检完成时间或逐项记录超期。", "先查执行记录，再查回填链路。", title + "回填逾期")
 
     if direct:
-        if direct["status"] in ("pass", "fail") or name == BOARD and direct["status"] == "warn":
-            # A MAP decision must carry the value and observation time of that same sample.
-            value, at = direct["value"], direct["at"]
-        if direct["status"] == "pass" and level in ("failed", "warn"):
-            return finding("verifying", "MAP 直接复核已通过，监控仍保留上次失败。", "等待原监控用新样本确认。")
-        if direct["status"] == "fail":
-            level = "failed"
         if name == CATALOG and direct["status"] == "fail" and direct.get("duplicates") and direct["duplicates"] == value:
             entries = direct.get("entries", [])
             known = len(entries) == value
@@ -492,6 +487,36 @@ def combine_targets(group):
     return dict(lead, targetIds=targets, _samples=samples)
 
 
+def link_map(group, key, metric, template, now, extra):
+    """Share one incident, but keep each failed observer's own confirmation clock."""
+    if not metric or not recent(metric["at"], now, DIRECT_TTL):
+        return combine_targets(group) if group else None
+    failed = metric["status"] == "fail" or key == BOARD and metric["status"] == "warn"
+    if not failed and metric["status"] != "pass":
+        return combine_targets(group) if group else None
+    row = dict(project=MAP, component=key, target=DIRECT, interval=DIRECT_PERIOD,
+               unavailable=False, empty=False, status="down" if failed else "up", up=not failed,
+               at=metric["at"], value=metric["value"], code=200, op=template.get("op", ""),
+               limit=48 if key == BOARD else template.get("limit"))
+    probe = classify(row, now, extra)
+    combined = combine_targets([probe, *group])
+    samples = combined.setdefault("_samples", {DIRECT: metric["at"]})
+    # Public IDs are navigation links only. An unaffected subscription is never
+    # allowed to confirm that the independent probe has recovered.
+    combined["targetIds"] = sorted(samples.keys() - {DIRECT}) or sorted(t for c in group for t in c["targetIds"])
+    if DIRECT in samples and probe["state"] in ("failed", "warn", "check"):
+        if group and all(c["state"] == "ok" for c in group):
+            combined["evidence"] += "MAP 直接观测仍有异常，CDS 本次通过。"
+            combined["action"] = "沿两路分别复查。" + combined["action"]
+    # A valid current result is compatible with a risk before the next CDS poll.
+    # It can contradict a recorded failure, but it cannot turn a forecast into a recovery.
+    elif (probe["state"] == "ok" and combined["state"] == "failed"
+          and metric["at"] >= max(samples.values())):
+        combined.update(state="verifying", facts=[], evidence="MAP 直接复核已通过，监控仍保留上次失败。",
+                        action="等待原监控用新样本确认。")
+    return combined
+
+
 def analyze(sources, projects, now, ttl):
     """The worker and an offline query both use the same source-expiration rules."""
     cards = []
@@ -502,7 +527,7 @@ def analyze(sources, projects, now, ttl):
         if outcome == "ok" and not recent(response["at"], now, ttl.get(source, 15 * MINUTE)):
             outcome = "expired"
         if source == "map" and outcome == "ok" and not any(
-                f["status"] != "unknown" and recent(f["at"], now, 15 * MINUTE)
+                f["status"] != "unknown" and recent(f["at"], now, DIRECT_TTL)
                 for f in response["data"].values()):
             outcome = "stale"
         if source == "overview" and outcome == "ok":
@@ -527,6 +552,7 @@ def analyze(sources, projects, now, ttl):
     rows = (overview or {}).get("rows", [])
     by_id = {r["target"]: r for r in rows}
     grouped = {}
+    templates = {}
     for row in rows:
         name = row["component"]
         parent = by_id.get(row["parent"])
@@ -539,25 +565,16 @@ def analyze(sources, projects, now, ttl):
         result = classify(row, now, extra)
         if row["project"] == MAP and name in EXTRA:
             grouped.setdefault(name, []).append(result)
+            templates.setdefault(name, row)
         else:
             cards.append(result)
 
-    linked = {name: combine_targets(group) for name, group in grouped.items()}
     # MAP remains an independent input even while the CDS control plane is unavailable.
-    for key, value in extra.get("map", {}).items():
-        current = linked.get(key)
-        if (current and current["state"] not in ("gap", "quiet")) or not recent(value["at"], now, 15 * MINUTE):
-            continue
-        failed = value["status"] == "fail" or key == BOARD and value["status"] == "warn"
-        if failed or (not current and value["status"] == "pass"):
-            synthetic = dict(project=MAP, component=key, target="direct." + key, interval=900,
-                unavailable=False, empty=False, status="down" if failed else "up", up=not failed, at=value["at"],
-                value=value["value"], code=200, op="", limit=48 if key == BOARD else None)
-            point = classify(synthetic, now, extra)
-            point["targetIds"] = current["targetIds"] if current else []
-            linked[key] = point
-
-    cards.extend(linked.values())
+    probes = extra.get("map", {})
+    for name in sorted(grouped.keys() | probes.keys()):
+        linked = link_map(grouped.get(name, []), name, probes.get(name), templates.get(name, {}), now, extra)
+        if linked:
+            cards.append(linked)
 
     return {"generatedAt": now, "sourceAt": (overview or {}).get("at"), "total": len(rows),
             "red": sum(r["status"] == "down" for r in rows),

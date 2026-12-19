@@ -9,7 +9,8 @@ import sqlite3
 import tempfile
 from pathlib import Path
 
-from .analysis import HOUR, MINUTE, analyze
+from .analysis import DIRECT, HOUR, MINUTE, analyze
+from .sources import MAP
 
 TTL = {"overview": 3 * MINUTE, "verifier": 2 * MINUTE, "board": 61 * MINUTE, "boardReference": 61 * MINUTE}
 PRIORITY = ("warn", "failed", "check", "gap", "verifying")
@@ -339,6 +340,16 @@ def interrupted_recovery(db, row, card, failure, now):
     return True
 
 
+def already_resolved(db, project, key, observed, samples):
+    if project == MAP and key.startswith("map.") and samples:
+        # A newer timestamp from the other observer must not suppress a late fault.
+        clocks = dict(db.execute("""SELECT target, MAX(at) FROM confirmations JOIN cases USING(id)
+                       WHERE project=? AND signal=? AND closed IS NOT NULL GROUP BY target""", (project, key)))
+        return all(clocks.get(target, -1) >= at for target, at in samples.items())
+    return db.execute("SELECT 1 FROM cases WHERE project=? AND signal=? "
+                      "AND closed IS NOT NULL AND seen>=? LIMIT 1", (project, key, observed)).fetchone()
+
+
 def transition(db, card, now):
     project, key = card["projectId"], card["key"]
     row = db.execute("SELECT * FROM cases WHERE project=? AND signal=? AND closed IS NULL",
@@ -353,11 +364,8 @@ def transition(db, card, now):
     if not row:
         if state not in ("failed", "warn", "check", "gap", "verifying"):
             return
-        if state != "gap":
-            already_resolved = db.execute("SELECT 1 FROM cases WHERE project=? AND signal=? "
-                "AND closed IS NOT NULL AND seen>=? LIMIT 1", (project, key, observed)).fetchone()
-            if already_resolved:
-                return
+        if state != "gap" and already_resolved(db, project, key, observed, samples):
+            return
         case = secrets.token_hex(6)
         db.execute("INSERT INTO cases (id,project,signal,opened,seen,card) VALUES (?,?,?,?,?,?)",
                    (case, project, key, now, observed if state != "gap" else 0, encode(card)))
@@ -391,12 +399,14 @@ def transition(db, card, now):
     if reconcile_blocks(db, row, blocks, state, now):
         db.execute("DELETE FROM reviews WHERE id=?", (case,))
     required = dict(db.execute("SELECT target,at FROM confirmations WHERE id=?", (case,)).fetchall())
-    if not required and old["targetIds"]:
-        # A one-target incident may predate the per-target confirmation table.
-        required = dict.fromkeys(old["targetIds"], row["seen"])
+    if not required and (old["targetIds"] or project == MAP and key.startswith("map.")):
+        # Direct-only incidents used to have no confirmation row or public target ID.
+        required = dict.fromkeys(old["targetIds"] or [DIRECT], row["seen"])
         remember(db, case, required)
     if state == "ok" and not required.keys() <= samples.keys():
-        card = dict(old, facts=[], state="gap", evidence="已有通过读数，但原监控项仍缺失。",
+        missing = DIRECT in required and DIRECT not in samples
+        card = dict(old, facts=[], state="gap",
+                    evidence="已有通过读数，但 MAP 直接观测仍缺失。" if missing else "已有通过读数，但原监控项仍缺失。",
                     action="核对原目标的订阅或采集状态，再复核恢复。")
         state = "gap"
     if state == "quiet":
@@ -404,6 +414,7 @@ def transition(db, card, now):
         card = dict(old, facts=[], state="gap", evidence="本窗口没有样本，原问题保留。", action="等待实际结果后复核。")
         state = "gap"
     if state == "ok":
+        passing = samples
         if required:
             # Accept a new round only after every involved target has advanced. Never count
             # a sibling that never failed or reuse one timestamp in both rounds.
@@ -411,10 +422,13 @@ def transition(db, card, now):
                 return
             samples = {t: samples[t] for t in required}
             observed = max(samples.values())
-            card = dict(card, targetIds=sorted(required), observedAt=observed)
+            links = sorted(required.keys() - {DIRECT}) or card["targetIds"]
+            card = dict(card, targetIds=links, observedAt=observed)
         elif not observed or observed <= row["seen"]:
             return
-        remember(db, case, samples)
+        # Only the affected clocks gate closure. Keep the others at closure as
+        # evidence against replaying a known older fault on that same input.
+        remember(db, case, passing if row["good"] else samples)
         if row["good"]:
             db.execute("UPDATE cases SET closed=?,seen=? WHERE id=?", (now, observed, case))
             event(db, case, now, "closed", card)
@@ -446,7 +460,9 @@ def transition(db, card, now):
                  or card.get("activeBlocked", 0) > baseline.get("activeBlocked", 0)
                  or card.get("unmatched", 0) > old.get("unmatched", 0) and "unmatched" in old
                  or card.get("lastFailureAt", 0) > baseline.get("lastFailureAt", old["observedAt"])
-                 or bool(set(card["targetIds"]) - set(old["targetIds"])) and state in ("failed", "check", "warn"))
+                 # Seeing the same fault through MAP as well adds a recovery requirement.
+                 # Only a newly failing subscribed target expands the affected scope.
+                 or bool(samples.keys() - required.keys() - {DIRECT}) and state in ("failed", "check", "warn"))
     if escalated:
         # Keep the historical receipt and owner. Previous tests did not cover this escalation.
         db.execute("DELETE FROM reviews WHERE id=?", (case,))
@@ -462,13 +478,16 @@ def transition(db, card, now):
 
 def expire_confirmations(db, projects, now):
     """After downtime, validate the previous sample before a fresh one can overwrite it."""
-    pending = db.execute("SELECT project,signal,card FROM cases WHERE closed IS NULL AND good>0").fetchall()
+    pending = db.execute("SELECT id,project,signal,card FROM cases WHERE closed IS NULL AND good>0").fetchall()
     if not pending:
         return
     previous = analyze(latest(db), projects, now, TTL)
-    valid = {(c["projectId"], c["key"]) for c in previous["cards"] if c["state"] == "ok"}
+    valid = {(c["projectId"], c["key"]): c.get("_samples", dict.fromkeys(c["targetIds"], c["observedAt"]))
+             for c in previous["cards"] if c["state"] == "ok"}
     for row in pending:
-        if (row["project"], row["signal"]) not in valid:
+        samples = valid.get((row["project"], row["signal"]))
+        needed = db.execute("SELECT target,at FROM confirmations WHERE id=?", (row["id"],))
+        if samples is None or any(samples.get(t, -1) < at for t, at in needed):
             missing = dict(json.loads(row["card"]), state="gap", facts=[],
                            evidence="前一次恢复读数已失效，无法确认连续恢复。",
                            action="等待同一目标重新取得两次独立通过。")
