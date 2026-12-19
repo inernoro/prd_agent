@@ -1361,7 +1361,7 @@ export function ReprocessChatDrawer({
         if (isOwnedByCurrentEntry()) setSearching(false);
       }
     }
-    const history = readingHistory(messages, scope, sources);
+    const { history, seenFollowUps } = readingHistory(messages, scope, sources);
     const preferences = isGeneration ? '' : preferenceText(
       profile && !profile.items.length ? profile : await forQuestion(controller.signal),
     );
@@ -1379,6 +1379,7 @@ export function ReprocessChatDrawer({
       const stop = invokeAgent({
         agentKey: invokeKey,
         onFollowUps: !cap || cap.invokeMode === 'chat' ? onFollowUps : undefined,
+        seenFollowUps: isGeneration ? undefined : seenFollowUps,
         text: userText.trim(),
         documentContent: isGeneration ? undefined : preferences + reference,
         // 面板选择的尺寸/模型透传给真实适配器（仅生成型、且确有选择时）
@@ -1442,6 +1443,7 @@ export function ReprocessChatDrawer({
       message: composed,
       readingSkill: agent?.kind === 'document' && agent.skill ? { id: agent.skill.id, kind: agent.skill.kind } : undefined,
       onFollowUps,
+      seenFollowUps,
       onThinking,
       agentKey,
       itemId,

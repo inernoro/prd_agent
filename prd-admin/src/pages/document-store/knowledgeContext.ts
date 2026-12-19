@@ -1,3 +1,5 @@
+import { shownFollowUps } from '@/components/context-ask/followUps';
+import type { AskMessage } from '@/components/web-hosting/ask/askTypes';
 import type { AskMemory, AskScope, KnowledgeHit, KnowledgeSource, QuestionFocus } from '@/services/real/knowledgeAsk';
 
 export const knowledgeScopes: Record<AskScope, string> = {
@@ -37,9 +39,7 @@ export type RetrievalInfo = {
   matched?: number;
 };
 
-type Turn = RetrievalInfo & {
-  role: 'user' | 'assistant'; content: string; phase?: string; streaming?: boolean;
-};
+type Turn = RetrievalInfo & AskMessage & { phase?: string };
 
 // 历史中的 [1]、[2] 必须仍指向相同文档。允许在末尾新增来源，不能换序或替位。
 function referenceOrderChanged(previous: KnowledgeSource[], current: KnowledgeSource[]) {
@@ -54,11 +54,16 @@ export function changedReference(text: string, previous: KnowledgeSource[] | und
 
 export function readingHistory(messages: Turn[], scope: AskScope, current: KnowledgeSource[]) {
   // 收窄范围后不带入旧答案。跨库只沿用本轮仍获授权且实际参与检索的来源。
-  return messages.flatMap((m, i) => {
+  const accepted = messages.flatMap((m, i) => {
     const question = messages[i - 1];
     if (m.role !== 'assistant' || !m.content || m.streaming || m.phase === 'error' || question?.role !== 'user') return [];
     if ((m.scope ?? 'document') !== scope || (question.scope ?? 'document') !== scope) return [];
     if (scope !== 'document' && (!m.sources?.length || referenceOrderChanged(m.sources, current))) return [];
-    return [{ role: question.role, content: question.content }, { role: m.role, content: m.content }];
+    return [question, m];
   }).slice(-20);
+  const allowed = new Set(accepted.map(m => m.id));
+  return {
+    history: accepted.map(({ role, content }) => ({ role, content })),
+    seenFollowUps: shownFollowUps(messages.map(m => m.phase === 'error' ? { ...m, error: '中断' } : m), allowed),
+  };
 }

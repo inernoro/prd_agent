@@ -27,7 +27,10 @@ function subject(text: string) {
   // 抽出条件问句的对象和动作，忽略“满足条件”放在动作之前还是之后。
   const condition = /前?(?:满足|具备|符合)?什么(?:条件|要求|标准)/;
   const goal = condition.test(normalized) ? normalized.replace(condition, '').replace(/到\d+$/, '') : '';
-  return { normalized, numbers, periods, pairs, goal };
+  // 相同数字也可能位于动作与对象之间（“恢复 5% 的投放”）。只在相同门槛的问句内比较。
+  const inverted = goal.match(/^(\D{2,})\d+(\D{2,})$/);
+  const reordered = inverted && inverted[2] + inverted[1];
+  return { normalized, numbers, periods, pairs, goal, reordered };
 }
 
 function isRewording(a: ReturnType<typeof subject>, b: ReturnType<typeof subject>) {
@@ -35,6 +38,7 @@ function isRewording(a: ReturnType<typeof subject>, b: ReturnType<typeof subject
   if (a.goal.length >= 4 && a.goal === b.goal && (!a.numbers || a.numbers === b.numbers)) return true;
   if (a.numbers !== b.numbers) return false;
   if (a.normalized === b.normalized) return true;
+  if (a.reordered && b.goal.endsWith(a.reordered)) return true;
   if (Math.min(a.normalized.length, b.normalized.length) < 4) return false;
   // 同一句补上星期或地点仍可能是重复。两个明确且不同的条件要保留。
   if (a.periods.some(t => b.periods.some(u => t !== u && t.startsWith('周') === u.startsWith('周')))) return false;
@@ -57,8 +61,8 @@ function refersToAnswer(question: string, source: string) {
 }
 
 /** 按顺序还原每轮能展示的建议，只排除问过或已经给读者看过的问法，未入选的候选不占名额。 */
-export function contextualQuestions(answer: AskMessage, messages: AskMessage[]): string[] {
-  if (!answer.followUps?.length || answer.streaming || answer.error) return [];
+function suggestions(messages: AskMessage[], answer?: AskMessage, allowed?: Set<string>) {
+  const displayed: string[] = [];
   const seen: ReturnType<typeof subject>[] = [];
   const select = (message: AskMessage) => {
     if (!seen.length || !message.followUps?.length || message.streaming || message.error) return [];
@@ -75,9 +79,23 @@ export function contextualQuestions(answer: AskMessage, messages: AskMessage[]):
     return result;
   };
   for (const message of messages) {
-    if (message.id === answer.id) break;
+    if (message.id === answer?.id) break;
     if (message.role === 'user') seen.push(subject(message.content));
-    else select(message);
+    else {
+      const items = select(message);
+      if (!answer && (!allowed || allowed.has(message.id))) displayed.push(...items);
+    }
   }
-  return select(answer);
+  return answer ? select(answer) : displayed.slice(-6);
+}
+
+export function contextualQuestions(answer: AskMessage, messages: AskMessage[]): string[] {
+  if (!answer.followUps?.length || answer.streaming || answer.error) return [];
+  return suggestions(messages, answer);
+}
+
+/** 只传近期面板实际采用的建议，不把候选或建议拼入用户提问、答案和对话历史。 */
+export function shownFollowUps(messages: AskMessage[], allowed?: Set<string>) {
+  const shown = suggestions(messages, undefined, allowed);
+  return shown.length ? shown : undefined;
 }

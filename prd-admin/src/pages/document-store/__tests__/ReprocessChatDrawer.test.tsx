@@ -199,9 +199,9 @@ async function chooseScope(scope: string) {
   await act(async () => [...document.querySelectorAll<HTMLButtonElement>('.kb-scope-options > button')]
     .find(b => b.textContent === scope)!.click());
 }
-async function finishAnswer(text: string) {
+async function finishAnswer(text: string, followUps?: string[]) {
   const stream = api.chat.mock.calls.at(-1)![0];
-  await act(async () => { stream.onText(text); stream.onDone(); });
+  await act(async () => { stream.onText(text); if (followUps) stream.onFollowUps(followUps); stream.onDone(); });
 }
 
 describe('知识库提问范围', () => {
@@ -218,7 +218,7 @@ describe('知识库提问范围', () => {
     const first = api.chat.mock.calls[0][0];
     expect(first.message).toMatch(/指出潜在风险[\s\S]*37 个名额[\s\S]*12 点发餐/);
     expect(first.message).not.toContain('下周五提交方案');
-    await finishAnswer('现场 37 人 [1]，12 点发餐 [2]。');
+    await finishAnswer('现场 37 人 [1]，12 点发餐 [2]。', ['发餐地点在哪？', '如何清洗电脑？']);
     const links = [...document.querySelectorAll<HTMLAnchorElement>('.kb-answer-sources a')];
     expect(links).toHaveLength(2);
     expect(links[1].getAttribute('href')).toContain('/document-store?store=supply&entry=two');
@@ -226,9 +226,12 @@ describe('知识库提问范围', () => {
     await sendQuestion('这两篇还有什么要注意？');
     expect(api.search.mock.calls[1][0].previousEntryIds).toEqual(['one','two']);
     expect(api.chat.mock.calls[1][0].history).toHaveLength(2);
+    expect(api.chat.mock.calls[1][0].seenFollowUps).toEqual(['发餐地点在哪？']);
+    expect(JSON.stringify(api.chat.mock.calls[1][0].history)).not.toContain('发餐地点');
     await finishAnswer('查看当日值班 [1]。');
     await chooseScope('当前文档');
     await sendQuestion('什么时候提交方案？');
+    expect(api.chat.mock.calls[2][0].seenFollowUps).toBeUndefined();
     expect(api.search).toHaveBeenCalledTimes(2);
     expect(api.chat.mock.calls[2][0].history).toBeUndefined();
     expect(api.chat.mock.calls[2][0].message).toContain('下周五提交方案');
@@ -310,11 +313,12 @@ describe('知识库提问范围', () => {
     await chooseScope('全部知识库');
     api.search.mockResolvedValueOnce(matches()).mockResolvedValueOnce(matches([...librarySources].reverse()));
     await sendQuestion('活动有哪些安排？');
-    await finishAnswer('现场 37 人 [1]，12 点发餐 [2]。');
+    await finishAnswer('现场 37 人 [1]，12 点发餐 [2]。', ['发餐地点在哪？', '如何清洗电脑？']);
     await sendQuestion('发餐时间和人数对得上吗？');
     const next = api.chat.mock.calls[1][0];
     expect(next.message).toMatch(/12 点发餐[\s\S]*37 个名额/);
     expect(next.history).toBeUndefined();
+    expect(next.seenFollowUps).toBeUndefined();
   });
 
   it('撤权导致原编号变化时，问第一篇不会误用第二篇', async () => {

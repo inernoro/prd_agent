@@ -1,5 +1,6 @@
 using System.IO.Compression;
 using System.Text;
+using System.Text.Json;
 using PrdAgent.Api.Controllers.Api;
 using PrdAgent.Core.Models;
 using Xunit;
@@ -22,6 +23,29 @@ public sealed class ReadingConversationTests
         var plain = new ReadingAnswerStream(false);
         Assert.Equal(raw, plain.Push(raw));
         Assert.Empty(plain.Questions());
+    }
+
+    [Fact]
+    public void PreviouslyDisplayedTopicsStayBoundedAndSeparateFromQuestionsAndEvidence()
+    {
+        const string prior = "恢复到 5% 的条件是什么？";
+        const string question = "哪些情况下要止损？";
+        string?[] items = [null, "", "   ", new string('a', 101), "第一行\n第二行", prior, prior, "B的问题", "C的问题", "D的问题", "E的问题", "F的问题", "G的问题"];
+        var seen = ReadingAnswerStream.Seen(items);
+        Assert.Equal(6, seen.Length);
+        Assert.Equal(prior, seen[0]);
+        Assert.Equal("F的问题", seen[^1]);
+        using var web = JsonDocument.Parse(WebPageAskPrompt.BuildUserMessage(
+            new HostedSite { Title = "市集" }, new WebPageAskEvidence("核对新交易。"), question, seenFollowUps: seen));
+        Assert.Equal(question, web.RootElement.GetProperty("question").GetString());
+        Assert.Equal(prior, web.RootElement.GetProperty("seenFollowUps")[0].GetString());
+        Assert.DoesNotContain(prior, web.RootElement.GetProperty("sources").ToString());
+        var parts = ReadingAnswerStream.WithSeen(question, items).Split("\n\n");
+        Assert.Equal(2, parts.Length);
+        using var context = JsonDocument.Parse(parts[0]);
+        Assert.Equal(prior, context.RootElement.GetProperty("seenFollowUps")[0].GetString());
+        Assert.Equal(question, parts[1]);
+        Assert.Equal(question, ReadingAnswerStream.WithSeen(question, null));
     }
 
     [Fact]

@@ -49,6 +49,16 @@ describe('连续追问', () => {
     expect(contextualQuestions(next, messages)).toEqual(next.followUps.slice(2));
     expect(contextualQuestions(next, [{ ...first, content: firstReply.followUps[0] }, next])).toEqual(next.followUps.slice(2));
   });
+  it('移动词序后，已经问过的百分比和条件不再出现', () => {
+    const old = { ...answer, id: 'r1', content: '满足条件后恢复红包投放。', followUps: [
+      '红包投放需要满足哪些条件才能恢复到 5%？',
+    ] };
+    const fresh = { ...answer, id: 'r2', content: '红包投放的进度需要核实。', followUps: [
+      '恢复5%的投放需要满足哪些条件？', '恢复5%的投放后如何核实损失？', '恢复10%的投放需要满足哪些条件？',
+    ] };
+    expect(contextualQuestions(fresh, [first, old, { ...first, id: 'u2', content: '后来呢？' }, fresh]))
+      .toEqual(fresh.followUps.slice(1));
+  });
   it('不吞掉相似句子里不同的数字条件和明确的日期', () => {
     const question = { ...first, content: '周六下午几点收摊？' };
     const reply = { ...answer, content: '周日下午有折扣，市集减免 5% 或 10%。', followUps: [
