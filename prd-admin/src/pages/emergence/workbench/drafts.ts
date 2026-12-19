@@ -1,9 +1,14 @@
-import { useAuthStore } from '@/stores/authStore';
+import { createStore } from 'zustand';
+import { registerLogoutReset, useAuthStore } from '@/stores/authStore';
 import type { EmergenceNoteKind } from '@/services/contracts/emergence';
 import { NOTE_LABEL } from './model';
 
 export type Draft = { text: string; kind?: EmergenceNoteKind };
 export type Bookmark = { tree: string; id: string; offset: number; top: number };
+
+// 回执可能晚于工作台卸载。返回同一方向后，编辑和回执仍须看到同一份草稿。
+export const panelDrafts = createStore<ReadonlyMap<string, Draft>>(() => new Map());
+registerLogoutReset(() => panelDrafts.setState(new Map(), true));
 
 // 空画布是首页，空节点是提问框。只保存尚未提交的输入，不进入服务端笔记或模型上下文。
 function prefix(tree: string) {
@@ -40,6 +45,7 @@ export function writeDraft(key: string | undefined, draft: Draft) {
 export function forgetTreeDrafts(tree: string) {
   const base = prefix(tree);
   if (!base || !tree) return;
+  panelDrafts.setState(fields => new Map([...fields].filter(([key]) => !key.startsWith(base))), true);
   try {
     for (const key of Object.keys(sessionStorage)) if (key.startsWith(base)) sessionStorage.removeItem(key);
   } catch { /* 隐私模式 */ }

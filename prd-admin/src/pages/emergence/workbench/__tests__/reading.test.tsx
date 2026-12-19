@@ -13,7 +13,7 @@ import type { Direction } from '../model';
 import { WorkThumb } from '../pieces';
 import { ScopePicker } from '../ScopePicker';
 import { useWorkbench } from '../store';
-import { PanelDrafts } from '../panelDrafts';
+import { draftKey, forgetTreeDrafts, readDraft } from '../drafts';
 import { useAuthStore } from '@/stores/authStore';
 
 const api = vi.hoisted(() => ({ stores: vi.fn(), entries: vi.fn(), material: vi.fn(), trees: vi.fn(), lenses: vi.fn() }));
@@ -126,6 +126,45 @@ it('以前引用了标题的，打开时标出那个标题，不说原文改过'
 const material: EmergenceMaterial = { id: 'm', kind: 'document', title: '客服问题整理', state: 'ok', paragraphs: 2, readTo: 2, used: [] };
 const session = () => useWorkbench.getState().session;
 
+it.each(['接着写', '改回原文', '未改动'])('离开工作台再回来，旧回执按提交时的版本清稿（%s）', async scenario => {
+  const initial = useWorkbench.getState();
+  let accept!: (ok: boolean) => void;
+  const grow = vi.fn(() => new Promise<boolean>(done => { accept = done; }));
+  const mount = async () => {
+    await show(null);
+    await show(<OriginPanel onClose={vi.fn()} />);
+  };
+  const input = () => $<HTMLInputElement>('root-wish')!;
+  const type = (text: string) => act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input(), text);
+    input().dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  try {
+    useAuthStore.setState({ user: { userId: 'author', username: 'a', displayName: '甲', role: 'QA' } });
+    useWorkbench.setState({ session: { ...initial.session, id: 't', canEdit: true, origin: { title: '目标', refs: [], notes: [] } }, grow });
+    await mount();
+    await type('怎么写？');
+    await act(async () => { $('root-go')!.click(); });
+    expect(grow).toHaveBeenCalledOnce();
+    await mount();
+    expect(input().value).toBe('怎么写？');
+    if (scenario !== '未改动') await type('先列出四项');
+    if (scenario === '改回原文') await type('怎么写？');
+    await act(async () => accept(true));
+    const expected = scenario === '未改动' ? '' : scenario === '接着写' ? '先列出四项' : '怎么写？';
+    expect(readDraft(draftKey('t', 'origin'))?.text ?? '').toBe(expected);
+    expect(input().value).toBe(expected);
+    await mount();
+    expect(input().value).toBe(expected);
+  } finally {
+    await show(null);
+    useWorkbench.setState(initial);
+    forgetTreeDrafts('t');
+    useAuthStore.setState({ user: null });
+    sessionStorage.clear();
+  }
+});
+
 it('未发的追问跟着账号、画布和卡片，失败不清空，成功只清原稿', async () => {
   const initial = useWorkbench.getState();
   const grow = vi.fn().mockResolvedValue(false), keepNote = vi.fn().mockResolvedValue(false);
@@ -135,9 +174,7 @@ it('未发的追问跟着账号、画布和卡片，失败不清空，成功只�
   }));
   const pick = (card?: Direction, user = 'u') => {
     useAuthStore.setState({ user: { userId: user, username: user, displayName: user, role: 'QA' } });
-    return show(<PanelDrafts key={user}>
-      {card && <DirectionPanel key={card.id} direction={card} onClose={vi.fn()} />}
-    </PanelDrafts>);
+    return show(card && <DirectionPanel key={card.id} direction={card} onClose={vi.fn()} />);
   };
   const read = () => $<HTMLInputElement>('note-text')!.value;
   const type = (text: string) => act(async () => {
@@ -203,6 +240,17 @@ it('未发的追问跟着账号、画布和卡片，失败不清空，成功只�
     await pick(cards[1]);
     expect(read()).toBe('');
     expect($('note-must')!.getAttribute('aria-pressed')).toBe('false');
+    await type('删除画布时一起清理');
+    await show(null);
+    forgetTreeDrafts('t');
+    await pick(cards[1]);
+    expect(read()).toBe('');
+    await type('换号后不应再出现');
+    await show(null);
+    useAuthStore.getState().login({ userId: 'other-user', username: 'b', displayName: '乙', role: 'QA' }, 'test');
+    useWorkbench.setState({ session: { ...initial.session, id: 't', directions: cards, canEdit: true } });
+    await pick(cards[1]);
+    expect(read()).toBe('');
   } finally {
     await act(async () => { root.render(null); });
     useWorkbench.setState(initial);
@@ -214,7 +262,7 @@ it('未发的追问跟着账号、画布和卡片，失败不清空，成功只�
 it('原文没读到，给「重新读取」，再读就有', async () => {
   api.material.mockResolvedValueOnce(fail).mockResolvedValue({ success: true, data: text });
   useWorkbench.setState({ session: { ...session(), id: 't', materials: [material], origin: { title: '目标', refs: [], notes: [] }, directions: [] } });
-  await show(<PanelDrafts><OriginPanel onClose={vi.fn()} /></PanelDrafts>);
+  await show(<OriginPanel onClose={vi.fn()} />);
   expect($('origin-panel')!.textContent).toContain('服务正在换新版本');
   expect($('origin-panel')!.textContent).not.toContain('正在读取');
   await act(async () => $('read-again')!.click());

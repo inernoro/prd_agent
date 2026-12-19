@@ -17,7 +17,6 @@ import type { EmergenceTreeSummary } from '@/services/contracts/emergence';
 import { DirectionMap, DriveChip, ProbeMark } from './DirectionMap';
 import { PRIMARY_WIDTH } from './treeLayout';
 import { DirectionPanel } from './DirectionPanel';
-import { PanelDrafts } from './panelDrafts';
 import { rememberEditor, resumeEditor, type Bookmark } from './drafts';
 import { HistoryDialog } from './HistoryDialog';
 import { RecentCanvasHistory, type CanvasPreviewCache } from './RecentCanvasHistory';
@@ -438,16 +437,14 @@ export function EmergenceWorkbench() {
 
       {mode === 'gather' && <GatherStage key={session.id} session={session} onPhase={onPhase} lines={from.home || session.materials.every(m => m.kind === 'system') ? river.lines : []} flight={flight} />}
 
-      <PanelDrafts key={userId}>
-        {mode === 'map' && <div className="emw-canvas" data-detail={!isMobile && picked && !reading ? '' : undefined}>
-          {!isMobile && session.canEdit && <LensRail />}
-          {isMobile ? (!picked && !rooted && <DirectionList session={session} onScroll={slide} onPick={openItem} />) : <DirectionMap session={session} narrow={Boolean(picked || rooted || reading)} />}
-          {reading ? <SourceReader /> : null}
-          {/* 手机上方向占一整屏，能做成什么排在最上面一行 */}
-          {rooted && <aside className="emw-side" aria-label="参考的原文" hidden={Boolean(reading) && !isMobile}><OriginPanel onClose={() => patch({ selected: undefined })} /></aside>}
-          {picked && <aside className="emw-side" aria-label="选定的方向" hidden={Boolean(reading) && !isMobile}><DirectionPanel key={picked.id} direction={picked} onClose={() => patch({ selected: undefined })} /></aside>}
-        </div>}
-      </PanelDrafts>
+      {mode === 'map' && <div key={userId} className="emw-canvas" data-detail={!isMobile && picked && !reading ? '' : undefined}>
+        {!isMobile && session.canEdit && <LensRail />}
+        {isMobile ? (!picked && !rooted && <DirectionList session={session} onScroll={slide} onPick={openItem} />) : <DirectionMap session={session} narrow={Boolean(picked || rooted || reading)} />}
+        {reading ? <SourceReader /> : null}
+        {/* 手机上方向占一整屏，能做成什么排在最上面一行 */}
+        {rooted && <aside className="emw-side" aria-label="参考的原文" hidden={Boolean(reading) && !isMobile}><OriginPanel onClose={() => patch({ selected: undefined })} /></aside>}
+        {picked && <aside className="emw-side" aria-label="选定的方向" hidden={Boolean(reading) && !isMobile}><DirectionPanel key={picked.id} direction={picked} onClose={() => patch({ selected: undefined })} /></aside>}
+      </div>}
       {session.canEdit && <TrialSheet />}
       {session.canEdit && <PosterSheet />}
       {exporting && <ExportDialog onClose={() => setExporting(false)} />}
