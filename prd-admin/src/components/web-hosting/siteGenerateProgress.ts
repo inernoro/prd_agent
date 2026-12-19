@@ -72,6 +72,9 @@ export function runtimeFailureRecoveryMessage(
     if (failure.issueCodes?.includes('delivery_evidence_inconsistent'))
       return '网页或教程与原文、作者裁定不一致。请查看保留的预览，重试时可继续纠正。';
   }
+  if (failure?.code === 'design_output_quality_rejected' && failure.issueCodes?.includes('measured_claim_context_unresolved')) {
+    return '网页中的数量和适用条件未能与原文或作者裁定对应。请保留原资料和已有补答重试。';
+  }
   if (failure?.code === 'design_browser_quality_rejected') {
     const problems: string[] = [];
     if (failure.issueCodes.includes('mobile_navigation_unusable')) problems.push('移动端导航还不能可靠操作');

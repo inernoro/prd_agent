@@ -1,0 +1,175 @@
+'use strict';
+// MAP 提供的只读预检。在工作区内运行，任何资料和补答都仅作为数据读取。
+const fs = require('node:fs');
+const path = require('node:path');
+const assert = require('node:assert/strict');
+const root = path.dirname(__dirname);
+const { deliveryCourse: contract, chapterPlan } =
+  JSON.parse(fs.readFileSync(path.join(__dirname, 'task.json'), 'utf8')).input;
+const file = path.join(root, 'assets', 'delivery.json');
+assert(fs.lstatSync(path.dirname(file)).isDirectory() && fs.lstatSync(file).isFile(), '请保存实际课程文件');
+assert(fs.statSync(file).size <= 24000, '课程超过 24000 字节，请压缩重复内容');
+let course;
+try { course = JSON.parse(fs.readFileSync(file, 'utf8')); }
+catch { throw Error('assets/delivery.json 必须是完整的 UTF-8 JSON'); }
+const text = (s, max) => typeof s === 'string' && s.trim().length > 0 && s.length <= max;
+const list = (xs, min) => Array.isArray(xs) && xs.length >= min && xs.length <= 12 && xs.every(x => text(x, 800));
+assert(list(course?.openQuestions, 0), 'openQuestions 必须是字符串数组，保留未决事项，无待答问题时为 []');
+const ids = course.appliedCorrections;
+const expected = contract.expectedCorrectionIds;
+assert(Array.isArray(ids) && ids.length === expected.length && ids.every((id, i) => typeof id === 'string' && id === expected[i]),
+  '请逐条核对并落实作者裁定，再将 appliedCorrections 写为与 input.deliveryCourse.expectedCorrectionIds 严格一致的字符串数组，不要写对象');
+assert(Array.isArray(course.chapters) && course.chapters.length >= 1 && course.chapters.length <= 12, 'chapters 应有 1 至 12 章');
+let practice = false;
+for (const [i, chapter] of course.chapters.entries()) {
+  assert(text(chapter?.title, 100) && text(chapter.narration, 1600) && list(chapter.steps, 1) && list(chapter.basis, 1),
+    '请核对第 ' + (i + 1) + ' 章的 title、narration、steps 和 basis');
+  if (text(chapter.practice?.question, 300) && text(chapter.practice?.answer, 800)) practice = true;
+}
+if (!course.openQuestions.length) {
+  assert(practice, '请提供至少一组基于资料的练习题和答案');
+  if (chapterPlan) {
+    assert(course.chapters.length === chapterPlan.count, '请核对指定章数');
+    if (chapterPlan.titles.length) assert(chapterPlan.titles.every((t, i) => t === course.chapters[i]?.title), '请核对指定标题和顺序');
+  }
+}
+
+// 这是给工作区作者的纠错提示。只读文件，不执行页面，不改原稿。
+// 主 CDS 仍独立检查每份交付。这里按其数量分句方式提前找出来源难以对应的写法。
+function attributesOf(tag) {
+  const result = new Map();
+  for (const match of tag.matchAll(/\s+([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>]+)))?/g)) {
+    result.set(match[1].toLowerCase(), (match[2] ?? match[3] ?? match[4] ?? '').trim());
+  }
+  return result;
+}
+
+function visibleText(html) {
+  const block = /^(address|article|aside|blockquote|dd|div|dl|dt|figcaption|figure|footer|h[1-6]|header|li|main|nav|ol|p|section|table|tbody|td|tfoot|th|thead|tr|ul)$/i;
+  const markup = /<!--[\s\S]*?-->|<\/?([a-z][\w:-]*)\b(?:[^"'<>]|"[^"]*"|'[^']*')*>/ig;
+  const stack = [], parts = [];
+  let cursor = 0, hidden = 0;
+  for (const tag of html.matchAll(markup)) {
+    if (hidden === 0) parts.push(html.slice(cursor, tag.index));
+    const raw = tag[0];
+    cursor = tag.index + raw.length;
+    if (!tag[1]) continue;
+    const name = tag[1].toLowerCase();
+    const parent = stack.at(-1)?.name;
+    if ((parent === 'script' || parent === 'style') && !(raw.startsWith('</') && name === parent)) continue;
+    if (raw.startsWith('</')) {
+      while (stack.length) {
+        const element = stack.pop();
+        if (element.hidden) hidden--;
+        if (element.name === name) break;
+      }
+      if (hidden === 0 && block.test(name)) parts.push('。');
+      continue;
+    }
+    const attrs = attributesOf(raw);
+    const skip = /^(head|script|style|template|noscript)$/.test(name)
+      || attrs.has('hidden') || attrs.get('aria-hidden')?.toLowerCase() === 'true'
+      || /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)\s*(?:!important\s*)?(?:;|$)/i.test(attrs.get('style') ?? '');
+    if (hidden === 0 && (block.test(name) || (name === 'br' && !skip))) parts.push('。');
+    if (hidden === 0 && !skip && name === 'input'
+      && !/^(hidden|checkbox|radio|file|color|range)$/i.test(attrs.get('type') ?? '')) {
+      parts.push(' ', attrs.get('value') || attrs.get('placeholder') || '', ' ');
+    }
+    if (!/^(area|base|br|col|embed|hr|img|input|link|meta|param|source|track|wbr)$/.test(name) && !raw.endsWith('/>')) {
+      stack.push({ name, hidden: skip });
+      if (skip) hidden++;
+    }
+  }
+  if (!hidden) parts.push(html.slice(cursor));
+  return parts.join('').replace(/&#(x[0-9a-f]+|\d+);/gi, (_, v) => {
+    const code = /^x/i.test(v) ? parseInt(v.slice(1), 16) : Number(v);
+    return code <= 0x10ffff ? String.fromCodePoint(code) : ' ';
+  }).replace(/&nbsp;/gi, ' ').replace(/\s+/g, ' ');
+}
+
+// 与主 CDS 的计数单位及主体归一保持一致。单独的“人”不足以认定是同一个主体。
+const entities = Object.entries({
+  PROJECT: /项目/, CUSTOMER: /客户/, USER: /用户/, CONSUMER: /消费者/, READER: /读者/, EMPLOYEE: /员工|成员/,
+  CASE: /案例|样例/, ARTICLE: /文章|文档|知识|内容/, MODULE: /模块|功能/, CATEGORY: /类别|分类|种类/,
+  OPERATION: /操作|流程|步骤/, SECTION: /章节|章|节/, COLUMN: /栏目|专栏/, ORGANIZATION: /企业|公司|机构|商家/,
+});
+const unitSubjects = { 篇: 'ARTICLE', 家: 'ORGANIZATION', 章: 'SECTION', 节: 'SECTION', 页: 'PAGE' };
+
+function normalizedUnit(unit, subjects) {
+  if (unit === '位' || unit === '人') return 'PERSON';
+  if (unit !== '个') return unitSubjects[unit] ?? unit;
+  if (['CUSTOMER', 'USER', 'CONSUMER', 'READER', 'EMPLOYEE'].some(key => subjects.includes(key))) return 'PERSON';
+  return ['ARTICLE', 'ORGANIZATION', 'SECTION'].find(key => subjects.includes(key))
+    ?? (subjects.length === 1 ? subjects[0] : unit);
+}
+
+function* quantities(input) {
+  // 时钟的分钟数不能与下一词拼成计量值，例如 16:00 周六。
+  const masked = input.replace(/(?<![\d:：])(?:[01]?\d|2[0-3])[:：][0-5]\d(?!\d|[:：]\d)/g, clock => clock.replace(/\d/g, ' '));
+  for (const clause of masked.split(/[\r\n。！？!?；;，,：:]+/)) {
+    if (!/\d/.test(clause)) continue;
+    const matches = [...clause.matchAll(/(?<![A-Za-z0-9_])(\d+(?:[.,]\d+)*)\s*(个|条|次|篇|字|人|位|家|项|例|份|种|类|层|步|章|节|页)(?![A-Za-z])(?!\s*(?:月|小时))/g)];
+    if (!matches.length) continue;
+    const normalized = clause.replace(/\d+(?:[.,]\d+)*|%|％|￥|¥|\$|分钟|小时|天|周|月|年|万字|元|美元|人民币|KB|MB|GB|个|条|次|篇|字|人|位|家|项|例|份|种|类|层|步|章|节|页|大约|约|只需|总共|预计|可达|达到|需要|耗时|时长|total|approximately|about|around/gi, '');
+    const tokens = new Set(normalized.toLowerCase().match(/[a-z][a-z0-9_-]{2,}/g) ?? []);
+    const words = normalized.replace(/[^\u4e00-\u9fff]/g, '');
+    for (let i = 1; i < words.length; i++) tokens.add(words.slice(i - 1, i + 1));
+    const detected = entities.filter(([, pattern]) => pattern.test(clause)).map(([key]) => key);
+    const structural = /第\s*\d+\s*(步|章|节)(?:\b|$)|(?:本文|本页|下文|以下|使用方式|操作流程|阅读路径|页面内容).{0,16}(?:分为|包括|包含|共有)\s*\d+\s*[个条项种类层步章节]?\s*(?:步骤|阶段|部分|章节|要点|原则|方式|层级|类别|模块|区块|栏目|操作)(?:\b|$)/.test(clause);
+    for (const [, value, unit] of matches) {
+      const subjects = unitSubjects[unit] ? [...detected, unitSubjects[unit]] : detected;
+      yield { key: Number(value) + '|' + normalizedUnit(unit, subjects), tokens, subjects, structural };
+    }
+  }
+}
+
+function aligns(a, b) {
+  if (a.subjects.length && b.subjects.length) return a.subjects.some(s => b.subjects.includes(s));
+  const need = Math.min(a.tokens.size, b.tokens.size) <= 1 ? 1 : 2;
+  let count = 0;
+  for (const token of b.tokens) if (a.tokens.has(token) && ++count >= need) return true;
+  return false;
+}
+
+function checkPageQuantities() {
+  const page = path.join(root, 'index.html');
+  assert(fs.existsSync(page) && fs.lstatSync(page).isFile() && fs.statSync(page).size <= 6291456,
+    '请先写入实际网页 index.html，再和课程一起检查');
+  const source = new Map();
+  const add = text => {
+    for (const claim of quantities(text)) {
+      if (!source.has(claim.key)) source.set(claim.key, []);
+      source.get(claim.key).push(claim);
+    }
+  };
+  // 与工作区输入一致。只核对冻结的资料、已提交的作者补答及保存的正文，制作要求不能提供新事实。
+  const knowledge = path.join(root, 'knowledge');
+  if (fs.existsSync(knowledge)) {
+    assert(fs.lstatSync(knowledge).isDirectory());
+    for (const entry of fs.readdirSync(knowledge, { withFileTypes: true })) {
+      if (!entry.isFile()) continue;
+      const raw = fs.readFileSync(path.join(knowledge, entry.name), 'utf8');
+      add(raw);
+      if (/<\/?[a-z][^>]*>/i.test(raw)) add(visibleText(raw));
+    }
+  }
+  const previous = path.join(root, 'current', 'index.html');
+  if (fs.existsSync(previous) && fs.lstatSync(path.dirname(previous)).isDirectory() && fs.lstatSync(previous).isFile()) {
+    add(visibleText(fs.readFileSync(previous, 'utf8')));
+  }
+  const issues = [];
+  let position = 0;
+  for (const claim of quantities(visibleText(fs.readFileSync(page, 'utf8')))) {
+    position++;
+    if (claim.structural || source.get(claim.key)?.some(item => aligns(item, claim))) continue;
+    issues.push('第 ' + position + ' 处计数');
+    if (issues.length >= 8) break;
+  }
+  if (issues.length) {
+    console.error('网页计数按可见顺序核对，' + issues.join('、') + '缺少可对应的对象或条件。请逐处对照来源和裁定，把不同分支拆回完整原句，数量、对象和动作写在同一分句。检查表头、摘要及练习，保留原数值和全部条件，不要改写资料。修正网页后重新检查。');
+    process.exit(1);
+  }
+}
+
+checkPageQuantities();
+console.log('课程结构和补答编号核对完成。已初查网页中的数量，请再逐条核对网页、讲稿与作者裁定的含义。');

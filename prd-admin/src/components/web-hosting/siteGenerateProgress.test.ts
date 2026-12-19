@@ -326,3 +326,23 @@ it.each([
   expect(explanation).not.toContain(issueCode);
   expect(explanation).not.toContain('sensitive-content');
 });
+
+it.each(['generate', 'edit'] as const)('shows a quantity problem with the original source in %s', (operation) => {
+  const explanation = runtimeFailureRecoveryMessage(run({
+    status: 'Error', error: 'private',
+    runtimeFailure: { code: 'design_output_quality_rejected', issueCodes: ['measured_claim_context_unresolved'] },
+  }), operation);
+  expect(explanation).toContain('数量');
+  expect(explanation).toContain('原文');
+  expect(explanation).toContain('重试');
+  expect(explanation).toContain('已有补答');
+  expect(explanation).not.toMatch(/减少资料|缩小|private|measured_/);
+});
+
+it('does not invent a quantity issue on unrelated page rejections', () => {
+  const explanation = runtimeFailureRecoveryMessage(run({
+    status: 'Error',
+    runtimeFailure: { code: 'design_output_quality_rejected', issueCodes: [] },
+  }), 'generate');
+  expect(explanation).not.toContain('数量');
+});

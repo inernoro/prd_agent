@@ -45,6 +45,30 @@ public sealed class OpenDesignFailureMessageTests
         Assert.Null(PrdAgent.Api.Controllers.Api.DesignArtifactsController.NativeFailureCode("failed", 400, audit.Replace("code", "text")));
     }
 
+    [Theory]
+    [InlineData("design_output_quality_rejected", "index.html contains a measured claim with unresolved source context", true)]
+    [InlineData("design_output_quality_rejected", "index.html contains a measured claim with unresolved source context private", false)]
+    [InlineData("design_output_invalid", "index.html contains a measured claim with unresolved source context", false)]
+    [InlineData("design_output_quality_rejected", "unrelated private", false)]
+    public void QuantityMismatchSurvivesRuntimeMappingWithoutExposingDetails(string code, string message, bool expected)
+    {
+        var payload = System.Text.Json.JsonSerializer.Serialize(new
+        {
+            code, message,
+            details = new { measuredClaimOrdinal = 11, measuredClaimToken = "private", repairAttempts = 4 },
+        });
+        var failure = OpenDesignEventTranslator.RemoteFailure(payload);
+        var reason = Assert.IsType<OpenDesignRemoteDiagnosticException>(failure.InnerException);
+        var result = reason.ToRuntimeFailure()!;
+        Assert.Equal(code, result.Code);
+        Assert.Equal(4, result.RepairAttempts);
+        Assert.Equal(expected, result.IssueCodes.Contains("measured_claim_context_unresolved"));
+        Assert.Equal(expected, failure.Message.Contains("已有补答"));
+        Assert.Equal(expected, failure.Message.Contains("数量"));
+        Assert.DoesNotContain("private", failure.Message);
+        Assert.DoesNotContain("index.html", failure.Message);
+    }
+
     [Fact]
     public void UnavailableRouteSurvivesLifecycleAndHidesDiagnostic()
     {

@@ -1512,7 +1512,8 @@ public static class DesignArtifactWorkspaceContract
                     + "按 sourceTitle 对照 knowledge/ 中对应原文。网页标题、题目、标签及摘要都要使用上述指代式问题，不再重复孤立的边界值。";
             workspaceInstruction += "\n先逐条核对补答在网页和课程里实际生效，再填写回执。appliedCorrections 是字符串数组，每项只有编号，不是对象。"
                 + "与 input.deliveryCourse.expectedCorrectionIds 逐项相同，包含此前已应用的编号，无补答时写 []。不要填写说明、摘要或状态。"
-                + "交回前运行 " + DeliveryCourseContract.CheckCommand + "，按提示修正实际文件并重查，不得修改检查程序或资料。";
+                + "网页和教程都写好后、每次修改后都运行 " + DeliveryCourseContract.CheckCommand + "，修正提示指出的实际文件并重查，不得修改检查程序或资料。"
+                + "不同条件分别引用，勿将原文和作者补答合写成同一数量区间。每个数量都与适用对象和动作保留在同一分句，重复引用时也要完整。";
             if (run.DeliveryCheckpoint != null)
                 workspaceInstruction += "\n从 current/ 的已保存草稿继续，在可编辑副本中保留已经核实的内容与依据。";
             if (corrections.Length > 0)

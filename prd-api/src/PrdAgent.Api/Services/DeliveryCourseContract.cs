@@ -44,42 +44,13 @@ internal static class DeliveryCourseContract
     // 仅由工作区内的 Codex 使用。MAP 在提交时仍独立验证完整产物，不能相信自检声明。
     internal const string CheckPath = "brief/check-delivery.cjs";
     internal const string CheckCommand = "\"${OD_NODE_BIN:-node}\" /workspace/" + CheckPath;
-    internal const string CheckSource = """
-        'use strict';
-        // MAP 提供的只读预检。在工作区内运行，任何资料和补答都仅作为数据读取。
-        const fs = require('node:fs');
-        const path = require('node:path');
-        const assert = require('node:assert/strict');
-        const root = path.dirname(__dirname);
-        const { deliveryCourse: contract, chapterPlan } =
-          JSON.parse(fs.readFileSync(path.join(__dirname, 'task.json'), 'utf8')).input;
-        const file = path.join(root, 'assets', 'delivery.json');
-        assert(fs.lstatSync(path.dirname(file)).isDirectory() && fs.lstatSync(file).isFile(), '请保存实际课程文件');
-        assert(fs.statSync(file).size <= 24000, '课程超过 24000 字节，请压缩重复内容');
-        let course;
-        try { course = JSON.parse(fs.readFileSync(file, 'utf8')); }
-        catch { throw Error('assets/delivery.json 必须是完整的 UTF-8 JSON'); }
-        const text = (s, max) => typeof s === 'string' && s.trim().length > 0 && s.length <= max;
-        const list = (xs, min) => Array.isArray(xs) && xs.length >= min && xs.length <= 12 && xs.every(x => text(x, 800));
-        assert(list(course?.openQuestions, 0), 'openQuestions 必须是字符串数组，保留未决事项，无待答问题时为 []');
-        const ids = course.appliedCorrections;
-        const expected = contract.expectedCorrectionIds;
-        assert(Array.isArray(ids) && ids.length === expected.length && ids.every((id, i) => typeof id === 'string' && id === expected[i]),
-          '请逐条核对并落实作者裁定，再将 appliedCorrections 写为与 input.deliveryCourse.expectedCorrectionIds 严格一致的字符串数组，不要写对象');
-        assert(Array.isArray(course.chapters) && course.chapters.length >= 1 && course.chapters.length <= 12, 'chapters 应有 1 至 12 章');
-        let practice = false;
-        for (const [i, chapter] of course.chapters.entries()) {
-          assert(text(chapter?.title, 100) && text(chapter.narration, 1600) && list(chapter.steps, 1) && list(chapter.basis, 1),
-            '请核对第 ' + (i + 1) + ' 章的 title、narration、steps 和 basis');
-          if (text(chapter.practice?.question, 300) && text(chapter.practice?.answer, 800)) practice = true;
-        }
-        if (!course.openQuestions.length) {
-          assert(practice, '请提供至少一组基于资料的练习题和答案');
-          if (chapterPlan) {
-            assert(course.chapters.length === chapterPlan.count, '请核对指定章数');
-            if (chapterPlan.titles.length) assert(chapterPlan.titles.every((t, i) => t === course.chapters[i]?.title), '请核对指定标题和顺序');
-          }
-        }
-        console.log('课程结构和补答编号核对完成。请再逐条核对网页、讲稿与作者裁定的含义。');
-        """;
+    internal static string CheckSource { get; } = LoadCheckSource();
+
+    private static string LoadCheckSource()
+    {
+        using var stream = typeof(DeliveryCourseContract).Assembly.GetManifestResourceStream("InformationDelivery.check-delivery.cjs")
+            ?? throw new InvalidOperationException("缺少信息传递工作区预检脚本。");
+        using var reader = new StreamReader(stream);
+        return reader.ReadToEnd();
+    }
 }

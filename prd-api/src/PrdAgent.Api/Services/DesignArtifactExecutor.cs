@@ -1447,7 +1447,7 @@ internal static class DesignArtifactPromptBuilder
                         : "")
                     + " Cite the original document title and section, or the author decision. Never copy workspace paths or internal identifiers into questions, sources, narration or the page, even in drafts."
                     + (run.DeliverySessionContainers
-                        ? " Apply decisions in knowledge/author-corrections.md when present. Verify both files, then record appliedCorrections as an ordered array of ID strings only, never objects. Match input.deliveryCourse.expectedCorrectionIds exactly, or use the IDs in that source for older briefs. If present, run " + DeliveryCourseContract.CheckCommand + " before returning, fix the course and repeat on error."
+                        ? " Apply decisions in knowledge/author-corrections.md when present. Verify both files, then record appliedCorrections as an ordered array of ID strings only, never objects. Match input.deliveryCourse.expectedCorrectionIds exactly, or use the IDs in that source for older briefs. Keep separate conditions in separate sentences. Wherever a quantity appears, keep its subject and action with it in the same clause. If present, run " + DeliveryCourseContract.CheckCommand + " after writing both files and after each revision. Fix the reported page or course and recheck."
                         : "")
                     + " Only ask about missing facts that change the requested actions. Group related gaps, retain unresolved conflicts and omit optional extensions."
                     + " Preserve explicitly allowed alternatives. Do not turn a free choice into a missing decision. Keep genuine conflicts and gaps open."

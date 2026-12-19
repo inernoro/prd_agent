@@ -806,6 +806,10 @@ public sealed class InformationDeliveryTemplateTests
             Assert.Equal("index.html", task.RootElement.GetProperty("responseContract").GetProperty("requiredFile").GetString());
             var check = Read("brief/check-delivery.cjs");
             Assert.Contains("expectedCorrectionIds", check);
+            Assert.Contains("checkPageQuantities", check);
+            Assert.Contains("index.html", check);
+            Assert.Contains("分句", meaning);
+            Assert.Contains("每次修改", meaning);
             Assert.DoesNotContain("周一通知", check);
             var command = DesignArtifactPromptBuilder.BuildRemoteEnvelope(run);
             Assert.Contains("check-delivery.cjs", command);

@@ -212,6 +212,17 @@ internal static class OpenDesignFailureMessage
         bool codeFilm = false)
     {
         var diagnostic = string.IsNullOrWhiteSpace(remoteReason) ? null : remoteReason.Trim();
+        // 旧工作区只在 message 区分数量语境。只映射完整的固定值，不回显上游明文、数量或文件名。
+        if (!codeFilm && remoteCode == "design_output_quality_rejected"
+            && diagnostic == "index.html contains a measured claim with unresolved source context")
+        {
+            const string issue = "measured_claim_context_unresolved";
+            var info = details ?? new OpenDesignRemoteFailureDetails([], null, null);
+            info = info with { IssueCodes = info.IssueCodes.Prepend(issue).Distinct(StringComparer.Ordinal).Take(16).ToArray() };
+            return new InvalidOperationException(
+                "网页中的数量和适用条件未能与原文或作者裁定对应。请保留原资料和已有补答重试。",
+                new OpenDesignRemoteDiagnosticException(remoteCode, diagnostic, info));
+        }
         if (remoteCode == "workspace_commit_failed" && DeliveryCourseRejection.Explain(diagnostic) is { } problem)
         {
             const string code = "design_output_invalid";
