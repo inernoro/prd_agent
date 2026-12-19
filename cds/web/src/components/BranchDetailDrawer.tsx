@@ -131,7 +131,7 @@ interface BranchDetailData {
   lastStoppedAt?: string;
   lastStopReason?: string;
   previewReclaims?: Array<{
-    at: string; reason: string; profileId?: string; containerId?: string;
+    at: string; reason: string; profileId?: string; containerId?: string; operationId?: string;
     result: 'cooled' | 'pending' | 'removed' | 'cancelled' | 'unconfirmed';
   }>;
   lastStopSource?: 'user' | 'scheduler' | 'executor' | 'crash' | 'oom' | 'external' | 'cds' | 'webhook' | 'ai' | 'system';
@@ -3286,6 +3286,7 @@ export function BranchDetailDrawer({
                           unconfirmed: '移除未确认', cancelled: '条件变化，已取消' }[item.result]}</strong>
                         {item.profileId ? <code>{item.profileId} · {item.containerId?.slice(0, 12)}</code> : null}
                         <span>{item.reason}</span>
+                        {item.operationId ? <code className="break-all">操作编号 {item.operationId}</code> : null}
                         {item.result === 'removed' ? <span>分支和版本记录保留，需要时可重新部署。</span> : null}
                       </li>
                     ))}
@@ -3312,7 +3313,7 @@ export function BranchDetailDrawer({
                               {branch.lastStopSource ? (
                                 <span className="rounded border border-warn/40 px-1.5 py-0.5 text-[0.6875rem] font-medium">
                                   {branch.lastStopSource === 'user' ? '用户手动'
-                                    : branch.lastStopSource === 'scheduler' ? '闲置降温'
+                                    : branch.lastStopSource === 'scheduler' ? '预览休眠'
                                     : branch.lastStopSource === 'executor' ? '执行器'
                                     : branch.lastStopSource === 'cds' ? 'CDS 自动保护'
                                     : branch.lastStopSource === 'webhook' ? 'Webhook'

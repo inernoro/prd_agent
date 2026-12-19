@@ -964,7 +964,8 @@ export interface BranchPin {
 
 export type PreviewReclaimRecord = {
   at: string;
-  cause: 'startup' | 'memory' | 'idle' | 'capacity' | 'disk';
+  cause: 'startup' | 'memory' | 'idle' | 'capacity' | 'disk' | 'manual' | 'api';
+  operationId?: string;
   result: 'cooled' | 'pending' | 'removed' | 'unconfirmed' | 'cancelled';
   profileId?: string;
   containerId?: string;
