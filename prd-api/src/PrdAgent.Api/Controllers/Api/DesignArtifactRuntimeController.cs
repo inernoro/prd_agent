@@ -244,12 +244,13 @@ public sealed class DesignArtifactRuntimeController : ControllerBase
             string? deliveryLease = null;
             var delivery = _db == null ? null : await _db.DesignArtifactRuns.Find(item => item.Id == runId
                     && item.DeploymentSlug == DeploymentScope.Current && item.DeliverySessionContainers)
-                .Project(item => new { item.DeliveryTurnRevision }).FirstOrDefaultAsync(ct);
+                .Project(item => new { item.DeliveryTurnRevision, item.DeliveryWorkspaceRestart }).FirstOrDefaultAsync(ct);
             if (delivery != null)
             {
                 if (revision is < 0 or >= 4096) return BadRequest(new { error = "preview_invalid" });
                 deliveryLease = await _broker.ValidateDeliveryFeedbackAsync(runId, ReadBearerToken(), ct);
-                revision += delivery.DeliveryTurnRevision * 4096;
+                // 同一作者轮次的替换工作区从零发序号。重启后所有轮次多留一个独立区间。
+                revision += (delivery.DeliveryTurnRevision + (delivery.DeliveryWorkspaceRestart == null ? 0 : 1)) * 4096;
             }
             if (document.RootElement.TryGetProperty("deliveryFiles", out var rawDeliveryFiles))
             {
@@ -284,8 +285,9 @@ public sealed class DesignArtifactRuntimeController : ControllerBase
                     & (Builders<DesignArtifactRun>.Filter.Eq(item => item.LatestPreviewRevision, null)
                        | Builders<DesignArtifactRun>.Filter.Lt(item => item.LatestPreviewRevision, revision));
                 if (deliveryLease != null)
-                    previewFilter &= Builders<DesignArtifactRun>.Filter.Where(item => item.LeaseOwnerId == deliveryLease
-                        && item.LeaseExpiresAt > now && item.CancelRequestedAt == null);
+                    previewFilter &= DesignArtifactWorkspaceBroker.BuildActiveWorkspaceFilter(runId, deliveryLease, now)
+                        & Builders<DesignArtifactRun>.Filter.Where(item => item.DeploymentSlug == DeploymentScope.Current
+                            && item.CancelRequestedAt == null);
                 var fields = new BsonDocument
                 {
                     {
@@ -306,7 +308,7 @@ public sealed class DesignArtifactRuntimeController : ControllerBase
                     previewFilter,
                     Builders<DesignArtifactRun>.Update.Pipeline(new BsonDocument[] { new("$set", fields) }),
                     cancellationToken: CancellationToken.None);
-                if (deliveryFiles != null && write.MatchedCount == 0)
+                if (deliveryLease != null && write.MatchedCount == 0)
                     return Ok(new { accepted = false, revision });
             }
             await _events.AppendEventAsync(
@@ -606,8 +608,10 @@ public sealed class DesignArtifactRuntimeController : ControllerBase
         {
             // 落库本身不带超时令牌：WaitAsync 只截断「调用方等多久」，写入可以在返回之后继续完成，
             // 否则 Mongo 一慢就会把这次成功调用的实际模型永久丢掉（server-authority）。
-            if (!await _broker.RecordServedModelAsync(run.Id, model, platform: null, CancellationToken.None)
-                    .WaitAsync(ServedModelProjectionTimeout))
+            var projection = run.DeliverySessionContainers
+                ? _broker.RecordServedModelAsync(run.Id, model, null, run.LeaseOwnerId, CancellationToken.None)
+                : _broker.RecordServedModelAsync(run.Id, model, null, CancellationToken.None);
+            if (!await projection.WaitAsync(ServedModelProjectionTimeout))
                 return;
             _logger.LogInformation(
                 "设计模型代理记下网关实际使用的模型 runId={RunId} model={Model} previous={Previous}",

@@ -1052,13 +1052,14 @@ public class InfraAgentSessionService : IInfraAgentSessionService
                                 turnMessageId,
                                 lostMessage,
                                 preserveActiveMessage: false,
-                                CancellationToken.None))
+                                CancellationToken.None,
+                                requireSnapshotMessage: true))
                             {
                                 await AppendRawEventAsync(
                                     session.Id,
                                     await NextEventSeqAsync(session.Id, CancellationToken.None),
                                     InfraAgentEventTypes.Error,
-                                    JsonSerializer.Serialize(new { message = lostMessage, code = "cds_session_lost" }),
+                                    JsonSerializer.Serialize(new { message = lostMessage, code = "cds_session_lost", clientMessageId = turnMessageId }),
                                     CancellationToken.None,
                                     cdsSeq: null,
                                     cdsSourceSessionId: cdsSourceSessionId);
@@ -1464,6 +1465,7 @@ public class InfraAgentSessionService : IInfraAgentSessionService
             "session_stop_requested",
             CancellationToken.None);
 
+        string? reclaimedSessionId = null;
         try
         {
             var cancelAdapter = ResolveAdapterByKind(session.RuntimeAdapter);
@@ -1554,7 +1556,9 @@ public class InfraAgentSessionService : IInfraAgentSessionService
                         var current = await FindOwnedSessionAsync(userId, id, CancellationToken.None);
                         return current == null ? null : ToView(current);
                     }
-                    await StopRemoteCdsSessionAsync(session, remoteSessionId, connection!, token!);
+                    if (await StopRemoteCdsSessionAsync(session, remoteSessionId, connection!, token!)
+                        && remoteSessionIds.Count == 1 && session.CdsWorkspaceLaunchConfirmed == true)
+                        reclaimedSessionId = remoteSessionId;
                     await _db.InfraAgentSessions.UpdateOneAsync(
                         x => x.Id == id && x.UserId == userId && x.StopLeaseOwner == stopLeaseOwner,
                         Builders<InfraAgentSession>.Update.Pull(x => x.PendingCdsSessionIds, remoteSessionId),
@@ -1652,7 +1656,10 @@ public class InfraAgentSessionService : IInfraAgentSessionService
         var nextSeq = await NextEventSeqAsync(session.Id, CancellationToken.None);
         await AppendStatusEventAsync(session.Id, nextSeq, session.Status, "session_stopped", CancellationToken.None);
 
-        return ToView(session);
+        return ToView(session) with
+        {
+            ReclaimedAfterCdsRestart = reclaimedSessionId != null && session.CdsSessionId == reclaimedSessionId
+        };
     }
 
     public async Task<InfraAgentSessionView?> ArchiveAsync(string userId, string id, CancellationToken ct)
@@ -2494,7 +2501,8 @@ public class InfraAgentSessionService : IInfraAgentSessionService
     private static bool IsCdsSessionNotFound(InfraAgentSessionException ex)
     {
         return string.Equals(ex.ErrorCode, InfraAgentSessionErrorCodes.CdsRequestFailed, StringComparison.OrdinalIgnoreCase)
-            && ex.Message.Contains("session_not_found", StringComparison.OrdinalIgnoreCase);
+            && ex.UpstreamStatus == StatusCodes.Status404NotFound
+            && ex.UpstreamCode == "session_not_found";
     }
 
     private static void EnsureConnectionNotRevoked(InfraConnection connection)
@@ -2962,7 +2970,33 @@ public class InfraAgentSessionService : IInfraAgentSessionService
         return null;
     }
 
-    private async Task StopRemoteCdsSessionAsync(
+    internal static bool ConfirmsInterruptedWorkspaceStop(
+        InfraAgentSession session, string cdsSessionId, int statusCode, string body)
+    {
+        if (statusCode != StatusCodes.Status200OK || string.IsNullOrWhiteSpace(cdsSessionId)
+            || session.CdsSessionId != cdsSessionId || string.IsNullOrWhiteSpace(session.CdsProjectId)
+            || session.Runtime != InfraAgentRuntimes.OpenDesign
+            || session.WorkloadKind != InfraAgentWorkloadKinds.DesignArtifact
+            || session.IsolationMode != InfraAgentIsolationModes.SessionContainer) return false;
+        try
+        {
+            using var json = JsonDocument.Parse(body);
+            var root = json.RootElement;
+            return root.ValueKind == JsonValueKind.Object
+                && root.TryGetProperty("recovered", out var recovered) && recovered.ValueKind == JsonValueKind.True
+                && root.TryGetProperty("item", out var item) && item.ValueKind == JsonValueKind.Object
+                && GetString(item, "id") == cdsSessionId && GetString(item, "projectId") == session.CdsProjectId
+                && GetString(item, "runtime") == session.Runtime && GetString(item, "workloadKind") == session.WorkloadKind
+                && item.TryGetProperty("isolation", out var isolation) && isolation.ValueKind == JsonValueKind.Object
+                && GetString(isolation, "mode") == session.IsolationMode && GetString(item, "status") == "stopped"
+                && item.TryGetProperty("resourceCleanupPending", out var pending) && pending.ValueKind == JsonValueKind.False
+                && item.TryGetProperty("recoveryError", out var error) && error.ValueKind == JsonValueKind.Object
+                && GetString(error, "code") == "agent_session_interrupted_by_cds_restart";
+        }
+        catch (JsonException) { return false; }
+    }
+
+    private async Task<bool> StopRemoteCdsSessionAsync(
         InfraAgentSession session,
         string cdsSessionId,
         InfraConnection connection,
@@ -2991,7 +3025,8 @@ public class InfraAgentSessionService : IInfraAgentSessionService
                     allowErrorResponse: true, audit: new(session, "stop", attempt + 1));
                 var body = await CdsWorkspaceAudit.ReadAsync(response, attemptCts.Token);
                 var disposition = ClassifyCdsStopResponse((int)response.StatusCode, body);
-                if (disposition == CdsStopResponseDisposition.Success) return;
+                if (disposition == CdsStopResponseDisposition.Success)
+                    return ConfirmsInterruptedWorkspaceStop(session, cdsSessionId, (int)response.StatusCode, body);
                 if (disposition == CdsStopResponseDisposition.AlreadyStopped)
                 {
                     await AppendRawEventAsync(
@@ -3006,7 +3041,7 @@ public class InfraAgentSessionService : IInfraAgentSessionService
                             oldCdsSessionId = cdsSessionId
                         }),
                         CancellationToken.None);
-                    return;
+                    return false;
                 }
 
                 if ((int)response.StatusCode == StatusCodes.Status400BadRequest
@@ -3028,7 +3063,7 @@ public class InfraAgentSessionService : IInfraAgentSessionService
                         readbackBody);
                     if (readbackDisposition == CdsStopResponseDisposition.AlreadyStopped)
                     {
-                        return;
+                        return false;
                     }
                     if ((int)readback.StatusCode is StatusCodes.Status401Unauthorized or StatusCodes.Status403Forbidden)
                         throw CdsRequestFailed(readback, readbackBody);
@@ -3616,25 +3651,23 @@ public class InfraAgentSessionService : IInfraAgentSessionService
             // 调用方空转 4 分钟才超时。这里立即标记 failed + 落 error 事件，让消费方
             // （MdToPpt 页级重试等）秒级感知并重建新会话。
             if (ex is InfraAgentSessionException sessEx
-                && sessEx.Message.Contains("session_not_found", StringComparison.OrdinalIgnoreCase)
+                && IsCdsSessionNotFound(sessEx)
                 && session.Status != InfraAgentSessionStatuses.Failed
                 && session.Status != InfraAgentSessionStatuses.Stopped)
             {
                 try
                 {
                     const string lostMsg = "CDS 会话已丢失（CDS 服务可能刚重启/自更新），请重建会话重试";
-                    if (await MarkRuntimeFailedAsync(
-                        session,
-                        lostMsg,
-                        CancellationToken.None,
-                        session.CdsSessionId))
+                    if (await ApplyCdsFailedTurnProjectionAsync(session.Id, session.CdsSessionId,
+                        session.ActiveMessageId, lostMsg, preserveActiveMessage: false, CancellationToken.None,
+                        requireSnapshotMessage: true))
                     {
                         // 只有当前 CDS 代仍匹配时才落本地错误；旧代迟到不能污染新会话。
                         await AppendRawEventAsync(
                             session.Id,
                             await NextEventSeqAsync(session.Id, CancellationToken.None),
                             InfraAgentEventTypes.Error,
-                            JsonSerializer.Serialize(new { message = lostMsg, code = "cds_session_lost" }),
+                            JsonSerializer.Serialize(new { message = lostMsg, code = "cds_session_lost", clientMessageId = session.ActiveMessageId }),
                             CancellationToken.None,
                             cdsSeq: null,
                             cdsSourceSessionId: session.CdsSessionId);
@@ -3670,13 +3703,25 @@ public class InfraAgentSessionService : IInfraAgentSessionService
             .FirstOrDefaultAsync(ct);
         var cdsSeqWatermark = Math.Max(afterSeq, lastImported?.CdsSeq ?? 0L);
 
-        using var response = await SendCdsJsonAsync(
-            HttpMethod.Get,
-            connection,
-            token,
-            $"/api/projects/{Uri.EscapeDataString(session.CdsProjectId)}/agent-sessions/{Uri.EscapeDataString(session.CdsSessionId!)}/stream?afterSeq={cdsSeqWatermark}&follow={followUntilTerminal.ToString().ToLowerInvariant()}",
-            null,
-            ct);
+        var path = $"/api/projects/{Uri.EscapeDataString(session.CdsProjectId)}/agent-sessions/{Uri.EscapeDataString(cdsSourceSessionId)}/stream?afterSeq={cdsSeqWatermark}&follow={followUntilTerminal.ToString().ToLowerInvariant()}";
+        async Task<HttpResponseMessage?> ReadStreamAsync()
+        {
+            try { return await SendCdsJsonAsync(HttpMethod.Get, connection, token, path, null, ct); }
+            catch (InfraAgentSessionException ex) when (IsCdsSessionNotFound(ex) && RequiresManagedDesignLaunch(session))
+            {
+                // 仅读取原连接的同一消息和水位。不能据一次 404 重发模型任务。
+                await Task.Delay(350, ct);
+                if (!await _db.InfraAgentSessions.Find(item => item.Id == session.Id
+                    && item.ConnectionId == connection.Id && item.CdsSessionId == cdsSourceSessionId
+                    && item.ActiveMessageId == session.ActiveMessageId
+                    && item.Status != InfraAgentSessionStatuses.Stopping
+                    && item.Status != InfraAgentSessionStatuses.Stopped).AnyAsync(ct))
+                    return null;
+                return await SendCdsJsonAsync(HttpMethod.Get, connection, token, path, null, ct);
+            }
+        }
+        using var response = await ReadStreamAsync();
+        if (response == null) return new CdsStreamImportResult("superseded", null);
         using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(ct));
         string? sessionStatus = null;
         string? sessionError = null;
@@ -5482,7 +5527,8 @@ public class InfraAgentSessionService : IInfraAgentSessionService
         string? clientMessageId,
         string error,
         bool preserveActiveMessage,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool requireSnapshotMessage = false)
     {
         var eligibleStatuses = preserveActiveMessage
             ? CdsRuntimeWritableStatuses
@@ -5492,6 +5538,9 @@ public class InfraAgentSessionService : IInfraAgentSessionService
             cdsSourceSessionId,
             clientMessageId,
             eligibleStatuses);
+        if (requireSnapshotMessage)
+            filter &= Builders<InfraAgentSession>.Filter.Eq(x => x.ActiveMessageId, clientMessageId)
+                & Builders<InfraAgentSession>.Filter.Ne(x => x.Status, InfraAgentSessionStatuses.Failed);
         var update = Builders<InfraAgentSession>.Update
             .Set(x => x.Status, InfraAgentSessionStatuses.Failed)
             .Set(x => x.LastError, error)
@@ -5506,7 +5555,7 @@ public class InfraAgentSessionService : IInfraAgentSessionService
             update,
             cancellationToken: ct);
         if (result.MatchedCount != 0) return true;
-
+        if (requireSnapshotMessage) return false;
         // 只承认该轮已经抵达的同一幂等终态；绝不能把“同 generation 的另一轮”
         // 当成成功，否则上层会再次执行 generation-only 回写。
         var idempotentFilter = Builders<InfraAgentSession>.Filter.And(

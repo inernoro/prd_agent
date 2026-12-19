@@ -8,7 +8,7 @@ import InformationDeliveryPage from '../InformationDeliveryPage';
 import { generateSpeech } from '@/services/real/mcpSpeech';
 import { createDesignArtifactRun, restartDesignArtifactRun, archiveInformationDelivery, findInformationDeliveryRequest } from '@/services/real/webPages';
 
-const session = vi.hoisted(() => ({ boundaries: [] as string[], questions: [] as string[], hasVideo: true, retryInstruction: '原任务要求' as string | null, status: 'Queued', phase: '等待作者补答', deliveryWaitingSince: '2026-12-17T00:01:00Z' }));
+const session = vi.hoisted(() => ({ noDraft: false, deliveryWorkspaceRestartedAt: '', failureCode: '', boundaries: [] as string[], questions: [] as string[], hasVideo: true, retryInstruction: '原任务要求' as string | null, status: 'Queued', phase: '等待作者补答', deliveryWaitingSince: '2026-12-17T00:01:00Z' }));
 vi.mock('@/services/real/webPages', () => ({
   restartDesignArtifactRun: vi.fn(),
   archiveInformationDelivery: vi.fn(),
@@ -27,8 +27,8 @@ vi.mock('@/services/real/webPages', () => ({
   } }),
   streamDesignArtifactRun: () => new Promise(() => {}),
   readInformationDeliveryFiles: async (_runId: string, path: string) => ({ success: true, data: {
-    files: [{ path: 'index.html', draft: true }, { path: 'assets/delivery.json', draft: true }],
-    content: path === 'index.html' ? '<p>提交规则</p>' : JSON.stringify(session.status === 'Done' ? {
+    files: session.noDraft ? [] : [{ path: 'index.html', draft: true }, { path: 'assets/delivery.json', draft: true }],
+    content: session.noDraft ? undefined : path === 'index.html' ? '<p>提交规则</p>' : JSON.stringify(session.status === 'Done' ? {
       chapters: [{ title: '限制', narration: '首次提交当天关闭。'.repeat(165), steps: [], basis: [] }], openQuestions: [],
     } : { chapters: [], openQuestions: session.questions }),
   } }),
@@ -64,12 +64,16 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   container.remove();
+  session.deliveryWorkspaceRestartedAt = '';
+  session.noDraft = false;
+  session.phase = '等待作者补答';
+  session.failureCode = '';
   sessionStorage.clear();
   vi.unstubAllGlobals();
   vi.resetAllMocks();
 });
 
-async function renderTask(status: 'Queued' | 'Error' | 'Done' | 'Denied') {
+async function renderTask(status: 'Queued' | 'Error' | 'Cancelled' | 'Done' | 'Denied') {
   session.status = status;
   session.deliveryWaitingSince = status === 'Queued' ? '2026-12-17T00:01:00Z' : '';
   await act(async () => root.render(<MemoryRouter initialEntries={['/store/a?run=original']}>
@@ -145,6 +149,54 @@ it('等待补答时直接展示待裁定的问题，作者不必切换文件查�
   expect(container.querySelector('form')?.textContent).toContain('恰好 200 条怎么提交？');
   expect(container.querySelector('iframe')).toBeTruthy();
 });
+it('刷新后仍能看出同一任务发生过恢复，不需重发', async () => {
+  session.deliveryWorkspaceRestartedAt = '2026-12-19T00:36:12Z';
+  await renderTask('Queued');
+  expect(container.textContent).toContain('CDS 重启后，系统已尝试用原资料恢复生成');
+  expect(container.textContent).toContain('等待作者补答');
+});
+
+it('无法安全恢复时区分工作区失联与已证实的重启', async () => {
+  session.failureCode = 'cds_session_lost';
+  await renderTask('Error');
+  expect(container.textContent).toContain('工作区连接中断');
+  expect(container.textContent).not.toContain('CDS 重启');
+});
+it('确认重启后任务无法继续，提示核对资料再发起', async () => {
+  session.failureCode = 'agent_session_interrupted_by_cds_restart';
+  await renderTask('Error');
+  expect(container.textContent).toContain('CDS 重启中断了生成');
+  expect(container.textContent).toContain('核对');
+});
+it('未写出文件就中断时不引导继续等待，原资料不足时隐藏重试', async () => {
+  session.noDraft = true;
+  session.failureCode = 'cds_session_lost';
+  session.retryInstruction = null;
+  await renderTask('Error');
+  expect(container.textContent).toContain('工作区连接中断');
+  expect(container.textContent).not.toContain('等待作者补答');
+  expect(container.textContent).not.toContain('工作区写出首个文件后即可预览');
+  expect(container.textContent).toContain('本次没有可预览的文件');
+  expect(container.textContent).not.toContain('用原资料和作者纠正重试');
+});
+
+it('取消后仍可查草稿，不继续等待、补答或归档', async () => {
+  session.deliveryWorkspaceRestartedAt = '2026-12-19T00:36:12Z';
+  await renderTask('Cancelled');
+  expect(container.querySelector('h2')?.textContent).toBe('生成已取消');
+  expect(container.textContent).toContain('草稿');
+  expect(container.textContent).not.toMatch(/等待作者补答|请继续查看|发送纠正|确认归档/);
+});
+
+it('早期中断记录保留会话原因且只显示一次安全提示', async () => {
+  session.failureCode = 'open_design_execution_failed';
+  session.phase = '网页生成失败：远端已经开始执行，但中途报错退出——CDS 执行会话已中断，当前任务无法继续生成。下一步：请用原资料重新发起，完成后再核对生成结果。';
+  await renderTask('Error');
+  expect(container.querySelector('[role="alert"]')?.textContent).toContain('工作区连接中断');
+  expect(container.textContent).not.toMatch(/远端已经开始执行|联系管理员|CDS 重启/);
+  expect(container.textContent).toContain('草稿');
+});
+
 it('原资料重试暂时被拒后只核对状态，不自动发起新任务', async () => {
   await renderTask('Error');
   const retry = vi.mocked(restartDesignArtifactRun);

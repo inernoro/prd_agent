@@ -70,6 +70,7 @@ it('回放已完成的任务时，显示各轮执行的实际镜像和当时的 
   const finished = {
     ...run, status: 'Done', hasDeliveryWorkspace: true,
     deploymentScope: `prd-agent::feature::revision::${currentCommit}`,
+    deliveryWorkspaceRestartedAt: '2026-12-19T00:36:12Z',
     deliveryRuntimeExecutions: [
       { cdsSessionId: 'cds-first', imageDigest: firstDigest, deploymentScope: `prd-agent::feature::revision::${firstCommit}` },
       { cdsSessionId: 'cds-second', imageDigest: secondDigest, deploymentScope: `prd-agent::feature::revision::${currentCommit}` },
@@ -79,6 +80,7 @@ it('回放已完成的任务时，显示各轮执行的实际镜像和当时的 
   vi.mocked(readOpenDesignRunEvents).mockResolvedValue({ success: true, data: { items: [], nextSeq: 0, lastAvailableSeq: 0 }, error: null });
 
   await act(async () => root.render(<MemoryRouter initialEntries={['/web-pages/opendesign?run=run-a']}><OpenDesignRunsPage /></MemoryRouter>));
+  expect(container.textContent).toContain('CDS 重启后，系统已尝试用原资料恢复生成');
   const versions = container.querySelector('[aria-label="工作区执行版本"]');
   const executions = versions?.querySelectorAll('li');
   expect(executions).toHaveLength(2);

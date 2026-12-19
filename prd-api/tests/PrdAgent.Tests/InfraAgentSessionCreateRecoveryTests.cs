@@ -555,8 +555,53 @@ public sealed class InfraAgentSessionCreateRecoveryTests
         string runtime, string workloadKind, bool canUseDefaultStart)
     {
         var session = new InfraAgentSession { Runtime = runtime, WorkloadKind = workloadKind };
-        var lost = new InfraAgentSessionException(InfraAgentSessionErrorCodes.CdsRequestFailed, "[session_not_found]", 502, 404);
+        var lost = new InfraAgentSessionException(InfraAgentSessionErrorCodes.CdsRequestFailed, "会话未找到", 502, 404, "session_not_found");
         Assert.Equal(canUseDefaultStart, InfraAgentSessionService.CanRecreateForDispatch(session, lost));
+    }
+
+    [Theory]
+    [InlineData(502, "session_not_found")]
+    [InlineData(404, null)]
+    [InlineData(404, "project_not_found")]
+    [InlineData(403, "permission_denied")]
+    public void MissingSessionTextAloneCannotAuthorizeAnotherDispatch(int status, string? code)
+    {
+        var session = new InfraAgentSession { Runtime = InfraAgentRuntimes.ClaudeSdk, WorkloadKind = InfraAgentWorkloadKinds.General };
+        var failure = new InfraAgentSessionException(InfraAgentSessionErrorCodes.CdsRequestFailed,
+            "session_not_found", 502, status, code);
+        Assert.False(InfraAgentSessionService.CanRecreateForDispatch(session, failure));
+    }
+
+    [Fact]
+    public void OnlyConfirmedReclaimedOpenDesignStopCanProveACdsRestart()
+    {
+        var session = new InfraAgentSession
+        {
+            CdsSessionId = "cds-1", CdsProjectId = "project", Runtime = InfraAgentRuntimes.OpenDesign,
+            WorkloadKind = InfraAgentWorkloadKinds.DesignArtifact, IsolationMode = InfraAgentIsolationModes.SessionContainer
+        };
+        const string receipt = """
+            {"recovered":true,"item":{"id":"cds-1","projectId":"project","runtime":"open-design",
+            "workloadKind":"design-artifact","isolation":{"mode":"session-container"},"status":"stopped",
+            "resourceCleanupPending":false,"recoveryError":{"code":"agent_session_interrupted_by_cds_restart"}}}
+            """;
+        bool Proven(string body, int status = 200) =>
+            InfraAgentSessionService.ConfirmsInterruptedWorkspaceStop(session, "cds-1", status, body);
+        Assert.True(Proven(receipt));
+        foreach (var status in new[] { 202, 400, 404, 500 }) Assert.False(Proven(receipt, status));
+        foreach (var altered in new[]
+        {
+            "", "{}", "null", "[", """{"item":null}""", receipt.Replace("cds-1", "cds-2"),
+            receipt.Replace("project", "foreign"), receipt.Replace("open-design", "other"),
+            receipt.Replace("session-container", "shared-runtime"), receipt.Replace("design-artifact", "general"),
+            receipt.Replace("stopped", "failed"), receipt.Replace("true", "false"),
+            receipt.Replace("false", "true"), receipt.Replace("false", "null"),
+            receipt.Replace("recoveryError", "creationFailure"), receipt.Replace("recoveryError", "error"),
+            receipt.Replace("agent_session_interrupted_by_cds_restart", "workspace_container_start_failed")
+        }) Assert.False(Proven(altered));
+        Assert.False(InfraAgentSessionService.ConfirmsInterruptedWorkspaceStop(session, "cds-2", 200, receipt));
+        session.Runtime = InfraAgentRuntimes.ClaudeSdk;
+        Assert.False(Proven(receipt));
     }
 
     [Fact]

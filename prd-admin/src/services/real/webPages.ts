@@ -221,6 +221,7 @@ export interface DesignArtifactRunSummary {
   deliveryAppliedRevision?: number;
   deliveryCorrectionsClosedAt?: string | null;
   deliveryWaitingSince?: string | null;
+  deliveryWorkspaceRestartedAt?: string | null;
   deliveryCorrections?: { id: string; revision: number; text: string; receivedAt: string }[] | null;
   deliveryResultHash?: string | null;
   deliveryMediaFormats?: InformationDeliveryFormat[] | null;
@@ -2186,6 +2187,7 @@ export type OpenDesignRun = Pick<DesignArtifactRunSummary,
     deploymentScope?: string | null;
   }[] | null;
   deliveryWaitingSince?: string | null;
+  deliveryWorkspaceRestartedAt?: string | null;
   deliveryCheckpointHash?: string | null;
   error?: string | null;
 };

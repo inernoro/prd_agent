@@ -187,6 +187,10 @@ function RunDetails({ run, storeId }: { run: OpenDesignRun; storeId: string | nu
         {run.workspaceId && <div><dt className="text-xs text-token-secondary">工作区编号</dt><dd className="break-all font-mono text-xs">{run.workspaceId}</dd></div>}
         {run.deliveryRuntimeSessionId && <div><dt className="text-xs text-token-secondary">MAP 会话</dt><dd className="break-all font-mono text-xs">{run.deliveryRuntimeSessionId}</dd></div>}
         {deploymentSha && <div><dt className="text-xs text-token-secondary">任务记录版本</dt><dd title={deploymentSha} className="font-mono text-xs">{deploymentSha.slice(0, 12)}</dd></div>}
+        {run.deliveryWorkspaceRestartedAt && <div className="col-span-full">
+          <dt className="text-xs text-token-secondary">工作区恢复</dt>
+          <dd>{displayTime(run.deliveryWorkspaceRestartedAt)} · CDS 重启后，系统已尝试用原资料恢复生成。</dd>
+        </div>}
         {run.failureCode && <div><dt className="text-xs text-token-secondary">失败代码</dt><dd className="break-all">{run.failureCode}</dd></div>}
       </dl>
       <div className="flex flex-wrap gap-x-4 gap-y-2 text-sm">

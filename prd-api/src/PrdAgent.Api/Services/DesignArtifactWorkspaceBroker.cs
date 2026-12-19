@@ -78,6 +78,7 @@ public interface IDesignArtifactWorkspaceBroker
     /// 只在值变化时写一次：返回 true 表示这次真的改了 run（调用方据此推一条 model 事件）。
     /// </summary>
     Task<bool> RecordServedModelAsync(string runId, string model, string? platform, CancellationToken ct);
+    Task<bool> RecordServedModelAsync(string runId, string model, string? platform, string? deliveryLease, CancellationToken ct);
 }
 
 public sealed class DesignArtifactWorkspaceBroker : IDesignArtifactWorkspaceBroker
@@ -159,6 +160,22 @@ public sealed class DesignArtifactWorkspaceBroker : IDesignArtifactWorkspaceBrok
     {
         var publicBaseUrl = ResolvePublicBaseUrl(_configuration)
             ?? throw new InvalidOperationException("远程设计入口尚未配置，请先补齐当前 CDS 预览地址后重试");
+        var runtimeRoot = $"{publicBaseUrl}/api/design-artifacts/runtime/{Uri.EscapeDataString(run.Id)}";
+        if (!directGateway && run.DeliverySessionContainers && run.WorkspaceInputAssetKey != null
+            && run.DeliveryWorkspaceRestart is { } restart && restart.TurnRevision == run.DeliveryTurnRevision)
+        {
+            // 同一作者轮次只轮换工作区票据。原材料、已用调用次数、许可和到期时间均不可重置。
+            EnsureActiveWorkspaceWindow(run);
+            if (restart.Deadline <= DateTime.UtcNow || run.WorkspaceInputSha256 == null
+                || run.WorkspaceBaseRevision == null || run.RuntimeTicketExpiresAt is not { } originalExpiry
+                || run.CancelRequestedAt != null || run.WorkspaceResultAssetKey != null)
+                throw new InvalidOperationException("工作区恢复窗口已关闭，未重新发送资料。");
+            await RevalidateRecoverySourcesAsync(run, ct);
+            var prepared = ManagedWorkspace(run, runtimeRoot, run.WorkspaceInputSha256, run.WorkspaceBaseRevision,
+                restart.Deadline < originalExpiry ? restart.Deadline : originalExpiry);
+            await ReadInputPackageAsync(run.Id, prepared.TransferToken, ct);
+            return prepared;
+        }
         var isCodeFilm = run.ArtifactType == DesignArtifactTypes.CodeFilm;
         var expiresAt = DateTime.UtcNow.Add(isCodeFilm
             ? TimeSpan.FromSeconds((run.QuickCreation?.FilmTimeoutSeconds ?? 3300) + 600)
@@ -290,26 +307,10 @@ public sealed class DesignArtifactWorkspaceBroker : IDesignArtifactWorkspaceBrok
         run.RuntimeTicketExpiresAt = expiresAt;
         run.UpdatedAt = updatedAt;
 
-        var transferToken = ProtectTicket(run, "workspace", expiresAt);
-        var runtimeRoot = $"{publicBaseUrl}/api/design-artifacts/runtime/{Uri.EscapeDataString(run.Id)}";
         if (!directGateway)
-        {
-            return new PreparedDesignArtifactWorkspace(
-                $"{runtimeRoot}/workspace/input",
-                inputSha256,
-                $"{runtimeRoot}/workspace/result",
-                transferToken,
-                string.Empty,
-                $"{runtimeRoot}/llm/v1",
-                ProtectTicket(run, "model", expiresAt),
-                "map-managed",
-                package.BaseRevision,
-                inputLimit,
-                MaxOutputBytes,
-                AllowedOutputPaths,
-                MaxPublicOutputBytes);
-        }
+            return ManagedWorkspace(run, runtimeRoot, inputSha256, package.BaseRevision, expiresAt);
 
+        var transferToken = ProtectTicket(run, "workspace", expiresAt);
         var modelGrant = await _gatewayGrants.IssueAsync(run, expiresAt, CancellationToken.None);
         return new PreparedDesignArtifactWorkspace(
             $"{runtimeRoot}/workspace/input",
@@ -327,6 +328,38 @@ public sealed class DesignArtifactWorkspaceBroker : IDesignArtifactWorkspaceBrok
                 : run.QuickCreation == null ? ["film.mp4"] : ["film.mp4", "film.json", "film-preview.mp4"] : AllowedOutputPaths,
             isCodeFilm ? MaxCodeFilmOutputBytes : MaxPublicOutputBytes);
     }
+
+    private async Task RevalidateRecoverySourcesAsync(DesignArtifactRun run, CancellationToken ct)
+    {
+        if (_knowledge == null || string.IsNullOrWhiteSpace(run.DeliveryOriginStoreId))
+            throw new InvalidOperationException("无法核对原知识库，未重新发送资料。");
+        var store = await _db.DocumentStores.Find(item => item.Id == run.DeliveryOriginStoreId).FirstOrDefaultAsync(ct);
+        if (store == null || store.IsPublic || !await _knowledge.CanWriteDeliveryStoreAsync(run.UserId, store, ct))
+            throw new InvalidOperationException("原知识库已不可写或已公开，未重新发送资料。");
+        if (run.KnowledgeOriginals != null)
+            await _knowledge.ReadWorkspaceOriginalsAsync(run.UserId, run.KnowledgeReferences, run.KnowledgeOriginals, ct);
+        if (run.UploadedSources is { Count: > 0 } sources)
+        {
+            var owned = await DesignRunInputAttachments.ResolveSourcesAsync(
+                _db, run.UserId, sources.Select(item => item.AttachmentId).ToArray(), ct);
+            if (!owned.Select(x => (x.AttachmentId, x.ContentHash)).SequenceEqual(sources.Select(x => (x.AttachmentId, x.ContentHash))))
+                throw new InvalidOperationException("上传的原文已变化，未重新发送资料。");
+        }
+        if (run.ReferenceImages is { Count: > 0 } images)
+        {
+            var owned = await DesignRunInputAttachments.ResolveImagesAsync(
+                _db, run.UserId, images.Select(item => item.AttachmentId).ToArray(), ct);
+            if (!owned.Select(x => (x.AttachmentId, x.StorageKey)).SequenceEqual(images.Select(x => (x.AttachmentId, x.StorageKey))))
+                throw new InvalidOperationException("上传的参考图已变化，未重新发送资料。");
+        }
+    }
+
+    private PreparedDesignArtifactWorkspace ManagedWorkspace(
+        DesignArtifactRun run, string runtimeRoot, string sha, string baseRevision, DateTime expiresAt) =>
+        new($"{runtimeRoot}/workspace/input", sha, $"{runtimeRoot}/workspace/result",
+            ProtectTicket(run, "workspace", expiresAt), string.Empty, $"{runtimeRoot}/llm/v1",
+            ProtectTicket(run, "model", expiresAt), "map-managed", baseRevision,
+            InputLimit(run), MaxOutputBytes, AllowedOutputPaths, MaxPublicOutputBytes);
 
     private async Task<IReadOnlyList<DesignWorkspaceFile>?> ReadCurrentFilesAsync(
         DesignArtifactRun run, string? currentHtml, CancellationToken ct)
@@ -862,15 +895,22 @@ public sealed class DesignArtifactWorkspaceBroker : IDesignArtifactWorkspaceBrok
         return run;
     }
 
-    public async Task<bool> RecordServedModelAsync(string runId, string model, string? platform, CancellationToken ct)
+    public Task<bool> RecordServedModelAsync(string runId, string model, string? platform, CancellationToken ct) =>
+        RecordServedModelAsync(runId, model, platform, null, ct);
+
+    public async Task<bool> RecordServedModelAsync(string runId, string model, string? platform, string? deliveryLease, CancellationToken ct)
     {
         var now = DateTime.UtcNow;
-        // 条件里带「值不同」：同一个模型的后续调用一条都不写；并发的两次调用也只有一次命中。
+        var f = Builders<DesignArtifactRun>.Filter;
+        var owner = string.IsNullOrWhiteSpace(deliveryLease)
+            ? f.Ne(item => item.DeliverySessionContainers, true)
+            : BuildActiveWorkspaceFilter(runId, deliveryLease, now)
+                & f.Where(item => item.DeliverySessionContainers && item.CancelRequestedAt == null);
         var write = await _db.DesignArtifactRuns.UpdateOneAsync(
-            item => item.DeploymentSlug == DeploymentScope.Current
+            owner & f.Where(item => item.DeploymentSlug == DeploymentScope.Current
                     && item.Id == runId
                     && item.Status == RunStatuses.Running
-                    && item.ResolvedModel != model,
+                    && item.ResolvedModel != model),
             Builders<DesignArtifactRun>.Update
                 .Set(item => item.ResolvedModel, model)
                 .Set(item => item.ResolvedPlatform, platform)
@@ -947,6 +987,8 @@ public sealed class DesignArtifactWorkspaceBroker : IDesignArtifactWorkspaceBrok
         var payload = JsonSerializer.Deserialize<RuntimeTicket>(_protector.Unprotect(token));
         var run = await _db.DesignArtifactRuns.Find(x => x.Id == runId).FirstOrDefaultAsync(ct);
         if (payload?.Execution is not { Lease: { } lease } identity || identity.PermitId != run?.TaskPermitId
+            || (run?.DeliverySessionContainers == true && (payload.WorkspaceLeaseOwner != run.LeaseOwnerId
+                || run.CancelRequestedAt != null || run.DeploymentSlug != DeploymentScope.Current))
             || identity.RunId != runId || _taskExecutions is null
             || !await _taskExecutions.ValidateAsync(lease, false, ct))
             throw new TaskExecutionAdmissionException("TASK_EXECUTION_LEASE_INVALID", "任务执行授权已失效，已停止后续调用；请查看任务状态。");
@@ -988,6 +1030,7 @@ public sealed class DesignArtifactWorkspaceBroker : IDesignArtifactWorkspaceBrok
         run.Status == RunStatuses.Running
         && !string.IsNullOrWhiteSpace(leaseOwner)
         && run.LeaseOwnerId == leaseOwner
+        && (!run.DeliverySessionContainers || run.CancelRequestedAt == null)
         && run.LeaseExpiresAt > now
         && run.RuntimeTicketExpiresAt > now;
 
@@ -999,7 +1042,9 @@ public sealed class DesignArtifactWorkspaceBroker : IDesignArtifactWorkspaceBrok
             Builders<DesignArtifactRun>.Filter.Eq(item => item.Status, RunStatuses.Running),
             Builders<DesignArtifactRun>.Filter.Eq(item => item.LeaseOwnerId, leaseOwner),
             Builders<DesignArtifactRun>.Filter.Gt(item => item.LeaseExpiresAt, now),
-            Builders<DesignArtifactRun>.Filter.Gt(item => item.RuntimeTicketExpiresAt, now));
+            Builders<DesignArtifactRun>.Filter.Gt(item => item.RuntimeTicketExpiresAt, now),
+            Builders<DesignArtifactRun>.Filter.Ne(item => item.DeliverySessionContainers, true)
+                | Builders<DesignArtifactRun>.Filter.Eq(item => item.CancelRequestedAt, null));
 
     internal static async Task<bool> RecoverPendingWorkspaceResultAsync(
         MongoDbContext db,

@@ -218,8 +218,8 @@ export default function InformationDeliveryPage() {
         <header className="mb-6 flex flex-wrap items-center justify-between gap-4">
           <h1 className="text-2xl font-semibold">信息传递</h1>
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-token-secondary">
-            <Link className="underline" to={`/web-pages/opendesign${runId ? `?${new URLSearchParams({ run: runId, store: storeId })}` : ''}`}>OpenDesign 运行</Link>
-            <Link className="underline" to={writingKnowledgeHref(storeId)}>返回知识库</Link>
+            <Link className="inline-flex min-h-11 items-center underline md:min-h-6" to={`/web-pages/opendesign${runId ? `?${new URLSearchParams({ run: runId, store: storeId })}` : ''}`}>OpenDesign 运行</Link>
+            <Link className="inline-flex min-h-11 items-center underline md:min-h-6" to={writingKnowledgeHref(storeId)}>返回知识库</Link>
           </div>
         </header>
         {runId ? <DeliveryExecution key={runId} runId={runId} storeId={storeId} /> : recovering
@@ -282,7 +282,7 @@ export default function InformationDeliveryPage() {
                 {(!canGenerateSpeech || speechAvailable === false) && <p className="w-full text-xs text-token-secondary">当前账号没有可用语音能力，可以先生成网页与图文教程。</p>}
               </fieldset>
             {/* 接单前仍是作者的待发资料。锁住编辑，不切换到工作台已发送的空输入框。 */}
-            <fieldset className="min-w-0" disabled={starting} aria-busy={starting} aria-label="本次生成的资料与要求">
+            <fieldset className="min-w-0 max-md:[&_button]:min-h-11 max-md:[&_button]:min-w-11 max-md:[&_select]:min-h-11 max-md:[&_select]:text-base max-md:[&_textarea]:text-base" disabled={starting} aria-busy={starting} aria-label="本次生成的资料与要求">
               <WorkbenchComposer id="information-delivery-instruction" value={prompt} onChange={setPrompt}
                 placeholder="想突出哪些信息？可留空"
                 plusItems={[
@@ -315,6 +315,7 @@ function DeliveryExecution({ runId, storeId }: { runId: string; storeId: string 
   const [restarting, setRestarting] = useState(false);
   const [restartError, setRestartError] = useState('');
   const [restartBlocked, setRestartBlocked] = useState(false);
+  const [fileState, setFileState] = useState<'reading' | 'ready' | 'unavailable'>('reading');
   const [files, setFiles] = useState<InformationDeliveryFile[]>([]);
   const [selectedFile, setSelectedFile] = useState('index.html');
   const [content, setContent] = useState<string>();
@@ -398,6 +399,8 @@ function DeliveryExecution({ runId, storeId }: { runId: string; storeId: string 
 
   const done = run?.status.toLowerCase() === 'done';
   const failed = run?.status.toLowerCase() === 'error';
+  const cancelled = run?.status.toLowerCase() === 'cancelled';
+  const stopped = failed || cancelled;
   const running = !!run && !terminal(run.status);
   const [mediaUpdate, setMediaUpdate] = useState<InformationDeliveryMedia[]>();
   const readyMedia = mediaUpdate ?? run?.deliveryMediaFiles ?? [];
@@ -424,12 +427,15 @@ function DeliveryExecution({ runId, storeId }: { runId: string; storeId: string 
   useEffect(() => {
     if (!hasRun) return;
     let active = true;
+    setFileState('reading');
     void readInformationDeliveryFiles(runId, selectedFile).then((result) => {
       if (!active) return;
       if (!result.success) {
+        setFileState('unavailable');
         setError(result.error?.message || '文件读取失败');
         return;
       }
+      setFileState('ready');
       setFiles(result.data.files);
       if (selectedFile === 'assets/delivery.json') setCourseText(result.data.content ?? undefined);
       setContent(result.data.content ?? undefined);
@@ -437,7 +443,7 @@ function DeliveryExecution({ runId, storeId }: { runId: string; storeId: string 
         setSelectedFile(result.data.files[0].path);
     });
     return () => { active = false; };
-  }, [runId, selectedFile, done, reconnect, fileRevision, hasRun, run?.deliveryWaitingSince]);
+  }, [runId, selectedFile, done, stopped, reconnect, fileRevision, hasRun, run?.deliveryWaitingSince]);
 
   const hasCourse = files.some(file => file.path === 'assets/delivery.json');
   useEffect(() => {
@@ -481,6 +487,14 @@ function DeliveryExecution({ runId, storeId }: { runId: string; storeId: string 
     }
   };
 
+  // Older records have only a generic code and this fixed server-authored display string.
+  // Map it for presentation only, never for recovery or admission.
+  const legacySessionLost = (run?.runtimeFailure?.code ?? run?.failureCode) === 'open_design_execution_failed'
+    && run?.phase === '网页生成失败：远端已经开始执行，但中途报错退出——CDS 执行会话已中断，当前任务无法继续生成。下一步：请用原资料重新发起，完成后再核对生成结果。';
+  const emptyPreview = fileState === 'unavailable' ? '暂时无法预览，请重连后再查看'
+    : fileState === 'reading' ? '正在读取文件'
+      : stopped && files.length === 0 ? '本次没有可预览的文件，可查看原文快照。'
+        : done || stopped ? '选择文件后预览' : '工作区写出首个文件后即可预览';
   const fileList = files.length ? files : content ? [{ path: 'index.html', mediaType: 'text/html', draft: !done }] : [];
   const [revisionNote, setRevisionNote] = useState('');
   const [archived, setArchived] = useState(false);
@@ -530,17 +544,22 @@ function DeliveryExecution({ runId, storeId }: { runId: string; storeId: string 
   return (
     <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
       <section className={cardClass}>
-        <h2 className="text-lg font-semibold">{done ? (waitingForMedia ? '网页和图文教程已就绪，正在生成讲解' : '生成结果') : failed ? '生成未完成' : '生成进度'}</h2>
-        <p role="status" className="my-3 text-sm text-token-secondary">{phase || '正在读取任务'}</p>
+        <h2 className="text-lg font-semibold">{done ? (waitingForMedia ? '网页和图文教程已就绪，正在生成讲解' : '生成结果') : failed ? '生成未完成' : cancelled ? '生成已取消' : '生成进度'}</h2>
+        {!stopped && <p role="status" className="my-3 text-sm text-token-secondary">{phase || '正在读取任务'}</p>}
+        {cancelled && <p role="status" className="my-3 text-sm text-token-secondary">本次任务已停止，已写出的草稿仅供查看。</p>}
+        {run?.deliveryWorkspaceRestartedAt && <p className="mb-3 text-sm text-token-secondary">
+          CDS 重启后，系统已尝试用原资料恢复生成。{running && '请继续查看本任务，无需重复提交。'}
+        </p>}
         {run?.resolvedModel && <p className="mb-4 text-xs text-token-secondary">
           {run.resolvedModel}{run.resolvedPlatform ? ` · ${run.resolvedPlatform}` : ''}
         </p>}
         {failed && run && <div className="mb-4 grid gap-2 text-sm">
-          {restartBlocked ? <>
-            <p role="alert">当前不能用原资料重试。可先核对任务状态，或返回知识库重新选择资料。</p>
+          <p role="alert">{runtimeFailureRecoveryMessage(legacySessionLost ? { failureCode: 'cds_session_lost' } : run, 'generate')}</p>
+          {!!files.length && <p>已写出的草稿仅供核对，不能作为成品归档。</p>}
+          {restartBlocked || !run.retryInstruction?.trim() || run.deliveryArchive ? <>
+            <p>当前不能用原资料重试。可先核对任务状态，或返回知识库重新选择资料。</p>
             <Button variant="secondary" onClick={() => setReconnect(v => v + 1)}>重新核对任务</Button>
           </> : <>
-            <p role="alert">{runtimeFailureRecoveryMessage(run, 'generate')}</p>
             <p>重试会保留当前记录，使用原资料和作者纠正创建新任务。</p>
             <Button variant="secondary" disabled={restarting} onClick={() => void restart()}>
               {restarting ? '正在重试' : '用原资料和作者纠正重试'}
@@ -549,7 +568,7 @@ function DeliveryExecution({ runId, storeId }: { runId: string; storeId: string 
           {restartError && <p role="alert">{restartError}</p>}
         </div>}
         {progressLog.length > 1 && <details className="mb-4 text-sm">
-          <summary className="cursor-pointer font-medium">执行记录</summary>
+          <summary className="cursor-pointer py-3 md:py-1 font-medium">执行记录</summary>
           <ol className="mt-2 grid list-decimal gap-1 pl-5 text-xs text-token-secondary" aria-label="执行记录">
             {progressLog.map((entry, index) => <li key={`${index}-${entry.code}`}>{entry.message}</li>)}
           </ol>
@@ -558,7 +577,7 @@ function DeliveryExecution({ runId, storeId }: { runId: string; storeId: string 
         {!!run?.deliveryCorrections?.length && <ol aria-label="作者纠正" className="mb-4 grid gap-2">
           {run.deliveryCorrections.map((message) => <li key={message.id} className="rounded-lg border border-token-subtle p-3 text-sm">
             <span className="block text-xs text-token-secondary">
-              {message.revision <= (run.deliveryAppliedRevision ?? 0) ? '已应用，查看修订文件' : '已收到，等待执行轮次应用'}
+              {message.revision <= (run.deliveryAppliedRevision ?? 0) ? '已应用，查看修订文件' : stopped || done ? '已收到，本次未应用' : '已收到，等待执行轮次应用'}
             </span>
             <p className="whitespace-pre-wrap break-words">{message.text}</p>
           </li>)}
@@ -572,7 +591,7 @@ function DeliveryExecution({ runId, storeId }: { runId: string; storeId: string 
             <ol className="ml-5 list-decimal space-y-2">
               {questions.map(({ text, boundary }, index) => <li key={boundary ?? index}>
                 {text}
-                {boundary && <button type="button" className="ml-2 underline" disabled={sendingCorrection} onClick={() => answerBoundary(boundary)}>补答此项</button>}
+                {boundary && <button type="button" className="ml-2 min-h-11 underline md:min-h-6" disabled={sendingCorrection} onClick={() => answerBoundary(boundary)}>补答此项</button>}
               </li>)}
             </ol>
           </section>}
@@ -606,7 +625,7 @@ function DeliveryExecution({ runId, storeId }: { runId: string; storeId: string 
         </section>}
         {done && run?.deliveryResultHash && !run.deliveryArchive && !archived && (
           <details className="mt-4 rounded-lg border border-token-subtle p-3 text-sm">
-            <summary className="cursor-pointer font-medium">有内容需要纠正</summary>
+            <summary className="cursor-pointer py-3 md:py-1 font-medium">有内容需要纠正</summary>
             <label htmlFor="revise-delivery" className="mt-3 block">哪里和原文或你的裁定不一致？</label>
             <textarea id="revise-delivery" className="mt-2 w-full rounded-lg border border-token-subtle bg-transparent p-2"
               disabled={restarting || archiving} rows={3} maxLength={1000} value={revisionNote}
@@ -625,7 +644,7 @@ function DeliveryExecution({ runId, storeId }: { runId: string; storeId: string 
       <section className={cardClass} aria-label="文件预览">
         {readyMedia.length > 0 && <DeliveryMediaPreview storeId={storeId} runId={runId} media={readyMedia} course={courseText} />}
         {content ? <InformationDeliveryWorkFile path={selectedFile} content={content} />
-          : <p className="flex items-center gap-2 text-sm text-token-secondary"><BookOpen size={16} /> {done ? '选择文件后预览' : '工作区写出首个文件后即可预览'}</p>}
+          : <p className="flex items-center gap-2 text-sm text-token-secondary"><BookOpen size={16} /> {emptyPreview}</p>}
       </section>
     </div>
   );
@@ -766,8 +785,8 @@ function DeliveryArchiveForm({ storeId, run, onArchiving, onArchived }: { storeI
   return <section className="mt-6 grid gap-3 border-t border-t-token-subtle pt-4">
     <h3 className="font-semibold">{path ? '已归档' : '确认并归档'}</h3>
     {path ? <div className="grid gap-2 text-sm">
-      <Link className="underline" to={path}>打开已归档成品</Link>
-      {target === 'web-hosting' && artifactId && <Link className="underline" to={`/web-pages?openSite=${encodeURIComponent(artifactId)}`}>在网页托管查看归档入口</Link>}
+      <Link className="inline-flex min-h-11 items-center underline md:min-h-6" to={path}>打开已归档成品</Link>
+      {target === 'web-hosting' && artifactId && <Link className="inline-flex min-h-11 items-center underline md:min-h-6" to={`/web-pages?openSite=${encodeURIComponent(artifactId)}`}>在网页托管查看归档入口</Link>}
     </div> : <>
       <label className="grid gap-1 text-sm">交付去向
         <select className="rounded-lg border border-token-subtle bg-[var(--bg-base)] px-3 py-2" value={target} onChange={(event) => setTarget(event.currentTarget.value as InformationDeliveryTarget)}>
@@ -814,7 +833,7 @@ function InformationDeliveryReader({ storeId, runId }: { storeId: string; runId:
   }, [storeId, runId]);
   return <main className={pageClass}>
     <div className="mx-auto max-w-4xl">
-      <Link className="text-sm text-token-secondary underline" to={writingKnowledgeHref(storeId)}>返回知识库</Link>
+      <Link className="inline-flex min-h-11 items-center text-sm text-token-secondary underline md:min-h-6" to={writingKnowledgeHref(storeId)}>返回知识库</Link>
       {error && <p role="alert" className="mt-4">{error}</p>}
       {!result && !error && <p role="status" className="mt-4">正在读取成品</p>}
       {result && <div className="mt-4">
@@ -959,7 +978,7 @@ function DeliveryMediaPreview({ storeId, runId, media, course }: {
         }}>{chapter.title}</Button>)}
     </nav>}
     {url && transcript && <details className="rounded-lg border border-token-subtle p-3 text-sm">
-      <summary className="cursor-pointer">本章讲稿与依据</summary>
+      <summary className="cursor-pointer py-3 md:py-1">本章讲稿与依据</summary>
       <p className="my-2">{transcript.narration}</p>
       <p className="text-token-secondary">{transcript.basis.join(' · ')}</p>
     </details>}
@@ -977,7 +996,7 @@ export function InformationDeliveryWorkFile({ path, content }: { path: string; c
 
 function DeliverySources({ sources }: { sources: InformationDeliverySource[] }) {
   return <>{sources.map((source, index) => <details key={`${source.kind}-${index}`} className="mt-3 border-t border-t-token-subtle pt-3">
-    <summary className="cursor-pointer break-words text-sm">{source.title}</summary>
+    <summary className="cursor-pointer py-3 md:py-1 break-words text-sm">{source.title}</summary>
     <p className="mt-2 text-xs text-token-secondary">{source.kind === 'upload' ? '上传文件 · 提取的原文' : '知识库 · 开始生成时的原文'}</p>
     <pre className="mt-2 whitespace-pre-wrap break-words text-sm">{source.content}</pre>
   </details>)}</>;
@@ -1020,11 +1039,11 @@ function CoursePreview({ content, onOpenSources }: { content: string; onOpenSour
       <p className="my-2 text-sm leading-relaxed">{chapter.narration}</p>
       <ol className="ml-5 list-decimal text-sm">{chapter.steps.map((step, i) => <li key={i}>{step}</li>)}</ol>
       <p className="mt-2 text-xs text-token-secondary">{chapter.basis.join(' · ')}</p>
-      {onOpenSources && <button type="button" className="mt-2 text-sm underline" onClick={onOpenSources}>查看原文与裁定</button>}
+      {onOpenSources && <button type="button" className="mt-2 min-h-11 text-sm underline md:min-h-6" onClick={onOpenSources}>查看原文与裁定</button>}
       {chapter.practice && <section className="mt-3 rounded-lg border border-token-subtle p-3 text-sm">
         <h4 className="font-medium">试一试</h4>
         <p className="my-2">{chapter.practice.question}</p>
-        <details><summary className="cursor-pointer underline">看参考答案</summary><p className="mt-2">{chapter.practice.answer}</p></details>
+        <details><summary className="cursor-pointer py-3 md:py-1 underline">看参考答案</summary><p className="mt-2">{chapter.practice.answer}</p></details>
       </section>}
     </section>)}
   </article>;

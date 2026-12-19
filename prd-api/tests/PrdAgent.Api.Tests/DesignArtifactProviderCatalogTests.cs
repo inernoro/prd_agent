@@ -776,7 +776,7 @@ public class DesignArtifactProviderCatalogTests
             {
                 sessions.Verify(service => service.StopAsync(user, session.Id, It.IsAny<CancellationToken>()), Times.Never);
                 return [new InfraAgentEventView("done", session.Id, 3, run.Id, InfraAgentEventTypes.Done,
-                    """{"clientMessageId":"original-message"}""", DateTime.UtcNow, session.CdsSessionId)];
+                    """{"clientMessageId":"original-message"}""", DateTime.UtcNow, session.CdsSessionId, 3)];
             });
         sessions.Setup(service => service.GetAsync(user, session.Id, CancellationToken.None))
             .ReturnsAsync(session with { Status = InfraAgentSessionStatuses.Failed });
@@ -921,18 +921,20 @@ public class DesignArtifactProviderCatalogTests
                     new InfraAgentEventView("old-message", remoteSession.Id, 2, "trace-1", InfraAgentEventTypes.Done,
                         """{"clientMessageId":"message-0"}""", DateTime.UtcNow, remoteSession.CdsSessionId),
                     new InfraAgentEventView("no-message", remoteSession.Id, 3, "trace-1", InfraAgentEventTypes.Done,
-                        "{}", DateTime.UtcNow, remoteSession.CdsSessionId),
+                        "{}", DateTime.UtcNow, remoteSession.CdsSessionId, 3),
+                    new InfraAgentEventView("local-loss", remoteSession.Id, 4, "trace-1", InfraAgentEventTypes.Error,
+                        """{"code":"cds_session_lost","clientMessageId":"message-1"}""", DateTime.UtcNow, remoteSession.CdsSessionId),
                 ]);
             sessions.Setup(service => service.ListPersistedEventsAsync(
-                    "user-1", remoteSession.Id, 3, It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                    "user-1", remoteSession.Id, 4, It.IsAny<int>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(() =>
                 {
                     sessions.Verify(service => service.StopAsync(It.IsAny<string>(), It.IsAny<string>(),
                         It.IsAny<CancellationToken>()), Times.Never);
                     workspaceBroker.Verify(service => service.ReadResultAsync(It.IsAny<string>(),
                         It.IsAny<CancellationToken>()), Times.Never);
-                    return [new InfraAgentEventView("ack", remoteSession.Id, 4, "trace-1", InfraAgentEventTypes.Done,
-                        """{"clientMessageId":"message-1"}""", DateTime.UtcNow, remoteSession.CdsSessionId)];
+                    return [new InfraAgentEventView("ack", remoteSession.Id, 5, "trace-1", InfraAgentEventTypes.Done,
+                        """{"clientMessageId":"message-1"}""", DateTime.UtcNow, remoteSession.CdsSessionId, 4)];
                 });
         }
         var executor = new OpenDesignRemoteArtifactExecutor(
@@ -1503,7 +1505,7 @@ public class DesignArtifactProviderCatalogTests
         Reason: null,
         VerificationPending: verificationPending);
 
-    private static InfraConnectionPublicView BuildConnection(
+    internal static InfraConnectionPublicView BuildConnection(
         string id = "connection-1",
         string partnerId = "cds-1",
         string baseUrl = "https://cds.test",
@@ -1605,7 +1607,36 @@ public class DesignArtifactProviderCatalogTests
         Enabled: true,
         Reason: null);
 
-    private static InfraAgentSessionView BuildSession() => new(
+    [Fact]
+    public void DeliveryRestartMustBindTheSameUserProjectRunAndStoppedSession()
+    {
+        var started = BuildSession() with
+        {
+            WorkloadKind = InfraAgentWorkloadKinds.DesignArtifact,
+            IsolationMode = InfraAgentIsolationModes.SessionContainer
+        };
+        var run = new DesignArtifactRun
+        {
+            Id = started.TraceId, UserId = started.UserId, DeliveryTemplateId = "team-tutorial",
+            DeliverySessionContainers = true, DeliveryRuntimeSessionId = started.Id, RuntimeConnectionId = started.ConnectionId
+        };
+        var stopped = started with { Status = InfraAgentSessionStatuses.Stopped, ReclaimedAfterCdsRestart = true };
+        bool CanUse(InfraAgentSessionView view) => OpenDesignRemoteArtifactExecutor.IsReclaimedDeliverySession(run, started, view);
+        Assert.True(CanUse(stopped));
+        foreach (var changed in new[]
+        {
+            stopped with { ReclaimedAfterCdsRestart = false }, stopped with { Status = InfraAgentSessionStatuses.Stopping },
+            stopped with { Id = "different" }, stopped with { CdsSessionId = "different" },
+            stopped with { TraceId = "another" }, stopped with { CdsProjectId = "other" },
+            stopped with { UserId = "other" }, stopped with { ConnectionId = "other" },
+            stopped with { WorkloadKind = InfraAgentWorkloadKinds.General },
+            stopped with { IsolationMode = InfraAgentIsolationModes.SharedRuntime }
+        }) Assert.False(CanUse(changed));
+        run.DeliverySessionContainers = false;
+        Assert.False(CanUse(stopped));
+    }
+
+    internal static InfraAgentSessionView BuildSession() => new(
         Id: "session-1",
         UserId: "user-1",
         ConnectionId: "connection-1",

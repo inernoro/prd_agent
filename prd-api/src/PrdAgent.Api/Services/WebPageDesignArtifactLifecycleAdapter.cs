@@ -84,6 +84,8 @@ public sealed class WebPageDesignArtifactLifecycleAdapter : IWebPageDesignArtifa
         OpenDesignFailureMessage.NoRouteCode,
         OpenDesignFailureMessage.GatewayResponseCode,
         OpenDesignFailureMessage.ResourceCode,
+        "cds_session_lost",
+        "agent_session_interrupted_by_cds_restart",
         "open_design_run_timeout",
         "workspace_commit_invalid_response",
         "workspace_container_start_failed",

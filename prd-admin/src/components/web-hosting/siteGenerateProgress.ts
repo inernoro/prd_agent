@@ -86,6 +86,8 @@ const GENERATION_FAILURE_MESSAGES: Readonly<Record<string, string>> = {
   design_artifact_interrupted: '设计服务重启中断了生成。可以用原资料和要求重试。',
   open_design_run_timeout: '设计服务在规定时间内没有交出网页。可以减少资料或缩小要求后再生成。',
   open_design_run_cancelled: '设计服务在交出网页前停止了。可以稍后重试。',
+  cds_session_lost: '工作区连接中断，尚未收到完整成品。请先核对任务状态，再决定是否重新发起。',
+  agent_session_interrupted_by_cds_restart: 'CDS 重启中断了生成，未取得完整成品。请核对原资料和已提交的补充信息，再重新发起。',
   open_design_run_failed: '设计服务中途退出，没有交出网页。请稍后重试。',
   browser_quality_unavailable: '页面已生成到预览阶段，最终检查服务暂时不可用。请稍后重试。',
   design_output_quality_rejected: '生成的页面未通过内容检查。可以调整要求或减少资料后再生成。',

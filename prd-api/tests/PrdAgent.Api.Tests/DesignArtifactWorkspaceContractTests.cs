@@ -734,7 +734,14 @@ public sealed class DesignArtifactWorkspaceContractTests
         Assert.Equal("worker-owner", rendered["LeaseOwnerId"].AsString);
         Assert.Equal(new BsonDateTime(now), rendered["LeaseExpiresAt"]["$gt"]);
         Assert.Equal(new BsonDateTime(now), rendered["RuntimeTicketExpiresAt"]["$gt"]);
-        Assert.Equal(5, rendered.ElementCount);
+        Assert.Equal(6, rendered.ElementCount);
+        // Existing non-delivery runs retain their lease checks. Managed delivery sessions
+        // must also be free of a pending cancellation before another model call.
+        Assert.Equal(new BsonArray
+        {
+            new BsonDocument("DeliverySessionContainers", new BsonDocument("$ne", true)),
+            new BsonDocument("CancelRequestedAt", BsonNull.Value)
+        }, rendered["$or"].AsBsonArray);
         Assert.False(rendered.Contains("RuntimeModelCallCount"));
         Assert.False(rendered.Contains("RuntimeModelCallLimit"));
     }

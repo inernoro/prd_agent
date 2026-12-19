@@ -278,7 +278,55 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
         bool acknowledgeStop;
         try
         {
-            acknowledgeStop = await ExecuteClaimedAsync(scope, db, publicLifecycle, run, leaseOwner, codeFilmSlot, deliveryReplica, ct);
+            // 重启替换不离开原付费执行许可。已提交的轮次只验收原结果，不重新申请执行权。
+            await using var attempt = run.DeliverySessionContainers && run.WorkspaceResultAssetKey != null
+                ? new TaskExecutionAttempt(null, false)
+                : await TaskExecutionAttempt.AcquireAsync(_taskExecutions, run.TaskPermitId, run.Id);
+            if (attempt.ShouldSkip) return;
+            while (true)
+            {
+                try
+                {
+                    acknowledgeStop = await ExecuteClaimedAsync(scope, db, publicLifecycle, run, leaseOwner,
+                        codeFilmSlot, deliveryReplica, attempt, ct);
+                    break;
+                }
+                catch (DeliveryWorkspaceInterruptedException interrupted)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    var nextOwner = $"{_instanceId}:{Guid.NewGuid():N}";
+                    var resumed = await CanContinueDeliveryAsync(run, attempt.Lease, ct)
+                        ? await TryRotateInterruptedDeliveryAsync(db, run, interrupted.SessionId, interrupted.Deadline,
+                            nextOwner, DateTime.UtcNow)
+                        : null;
+                    if (resumed != null)
+                    {
+                        leaseOwner = nextOwner;
+                        run = resumed;
+                        _logger.LogWarning("CDS 重启，原工作区已回收，同一任务恢复一次 run={RunId} oldSession={SessionId}",
+                            run.Id, interrupted.SessionId);
+                        continue;
+                    }
+
+                    // 已经赢得提交权的回传优先。写入途中不换租约、不判失败，由原有结果对账接续。
+                    var current = await db.DesignArtifactRuns.Find(item => item.Id == runId
+                        && item.DeploymentSlug == DeploymentScope.Current && item.LeaseOwnerId == leaseOwner
+                        && item.Status == RunStatuses.Running && item.DeliveryRuntimeSessionId == interrupted.SessionId)
+                        .FirstOrDefaultAsync(ct);
+                    if (current?.LeaseExpiresAt == null || current.LeaseExpiresAt <= DateTime.UtcNow) return;
+                    acknowledgeStop = current.CancelRequestedAt != null;
+                    if (acknowledgeStop) break;
+                    if (current.WorkspaceResultAssetKey != null)
+                    {
+                        run = current;
+                        continue;
+                    }
+                    if (current.WorkspacePendingResultAssetKey != null || current.WorkspacePendingResultAttemptId != null) return;
+                    await MarkErrorAsync(runId, interrupted.Message, leaseOwner,
+                        new OpenDesignRemoteDiagnosticException("agent_session_interrupted_by_cds_restart", interrupted.Message));
+                    break;
+                }
+            }
         }
         catch (TaskExecutionAdmissionException ex) when (ex.Code == "TASK_EXECUTION_LEASE_INVALID")
         {
@@ -290,17 +338,51 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
             await MarkCancelledAsync(runId, "设计任务已取消，未生成或发布新版本", leaseOwner);
     }
 
+    private async Task<bool> CanContinueDeliveryAsync(DesignArtifactRun run, TaskExecutionLease? lease, CancellationToken ct) =>
+        run.DeliveryWorkspaceRestart == null && _taskExecutions != null && lease is { IsLost: false }
+        && lease.Proof.RunId == run.Id && lease.Proof.PermitId == run.TaskPermitId
+        && await _taskExecutions.ValidateAsync(lease.Proof, beforeDispatch: false, ct);
+
+    internal static async Task<DesignArtifactRun?> TryRotateInterruptedDeliveryAsync(MongoDbContext db,
+        DesignArtifactRun run, string sessionId, DateTime deadline, string nextOwner, DateTime now)
+    {
+        if (!run.DeliverySessionContainers || run.DeliveryTemplateId == null || run.DeliveryWorkspaceRestart != null
+            || run.Runtime != DesignArtifactRuntimes.OpenDesign || run.DeploymentSlug != DeploymentScope.Current
+            || string.IsNullOrWhiteSpace(run.TaskPermitId) || string.IsNullOrWhiteSpace(run.RuntimeConnectionId)
+            || string.IsNullOrWhiteSpace(sessionId) || run.DeliveryRuntimeSessionId != sessionId
+            || string.IsNullOrWhiteSpace(nextOwner) || nextOwner == run.LeaseOwnerId || string.IsNullOrWhiteSpace(run.LeaseOwnerId)
+            || deadline <= now || run.WorkspaceInputAssetKey == null || run.WorkspaceInputSha256 == null
+            || run.WorkspaceBaseRevision == null) return null;
+        // 旧工作区的下载、模型、预览与结果票据都绑定 LeaseOwnerId。该写入和旧结果的预占互斥。
+        var f = Builders<DesignArtifactRun>.Filter;
+        var turn = f.Eq(item => item.DeliveryTurnRevision, run.DeliveryTurnRevision);
+        if (run.DeliveryTurnRevision == 0) turn |= f.Exists(item => item.DeliveryTurnRevision, false);
+        var filter = DesignArtifactWorkspaceBroker.BuildActiveWorkspaceFilter(run.Id, run.LeaseOwnerId, now)
+            & turn & f.Where(item => item.DeploymentSlug == DeploymentScope.Current && item.UserId == run.UserId
+                && item.DeliverySessionContainers && item.DeliveryTemplateId == run.DeliveryTemplateId
+                && item.Runtime == run.Runtime && item.RuntimeConnectionId == run.RuntimeConnectionId
+                && item.TaskPermitId == run.TaskPermitId && item.DeliveryRuntimeSessionId == sessionId
+                && item.DeliveryWorkspaceRestart == null && item.DeliveryWaitingSince == null
+                && item.CancelRequestedAt == null && item.DeliveryArchive == null && item.DeliveryCorrectionsClosedAt == null
+                && item.WorkspaceInputAssetKey == run.WorkspaceInputAssetKey && item.WorkspaceInputSha256 == run.WorkspaceInputSha256
+                && item.WorkspaceBaseRevision == run.WorkspaceBaseRevision && item.WorkspaceResultAssetKey == null
+                && item.WorkspacePendingResultAssetKey == null && item.WorkspacePendingResultAttemptId == null
+                && item.WorkspacePendingResultWriteState == null && item.WorkspaceRejectedResultAssetKey == null);
+        return await db.DesignArtifactRuns.FindOneAndUpdateAsync(filter, Builders<DesignArtifactRun>.Update
+            .Set(item => item.LeaseOwnerId, nextOwner).Set(item => item.LeaseExpiresAt, now + LeaseDuration)
+            .Min(item => item.RuntimeTicketExpiresAt, (DateTime?)deadline)
+            .Set(item => item.DeliveryWorkspaceRestart, new InformationDeliveryWorkspaceRestart(
+                sessionId, run.DeliveryTurnRevision, now, deadline))
+            .Max(item => item.UpdatedAt, now),
+            new FindOneAndUpdateOptions<DesignArtifactRun> { ReturnDocument = ReturnDocument.After }, CancellationToken.None);
+    }
+
     private async Task<bool> ExecuteClaimedAsync(
         IServiceScope scope, MongoDbContext db, IWebPageDesignArtifactLifecycleAdapter publicLifecycle,
-        DesignArtifactRun run, string leaseOwner, Uri? codeFilmSlot, Uri? deliveryReplica, CancellationToken ct)
+        DesignArtifactRun run, string leaseOwner, Uri? codeFilmSlot, Uri? deliveryReplica,
+        TaskExecutionAttempt taskExecutionAttempt, CancellationToken ct)
     {
         var runId = run.Id;
-        // 已经提交的轮次只读取并核验结果，执行器会先结束原会话，不会发出模型请求。
-        var recoveringSavedTurn = run.DeliverySessionContainers && run.WorkspaceResultAssetKey != null;
-        await using var taskExecutionAttempt = recoveringSavedTurn
-            ? new TaskExecutionAttempt(null, false)
-            : await TaskExecutionAttempt.AcquireAsync(_taskExecutions, run.TaskPermitId, run.Id);
-        if (taskExecutionAttempt.ShouldSkip) return false;
         if (_deliveryPrimary != null && OpenDesignTransportResolver.IsServiceDelivery(run)
             && run.DeliveryServiceSlot == null && run.WorkspaceResultAssetKey == null)
         {
@@ -368,7 +450,11 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
         {
             executionCts.Token.ThrowIfCancellationRequested();
             await projection.WriteAsync(() => _events.SetRunAsync(RunKinds.DesignArtifact, meta, RunTtl, ct: CancellationToken.None));
+            var restarting = run.DeliveryWorkspaceRestart is { } restart
+                && run.WorkspaceInputAssetKey != null && run.WorkspaceResultAssetKey == null
+                && restart.TurnRevision == run.DeliveryTurnRevision;
             await UpdatePhaseAsync(db, run, leaseOwner, publicLifecycle, projection, 8,
+                restarting ? "CDS 重启，正在核对本轮原始资料和执行权限" :
                 run.Operation == DesignArtifactOperations.Edit ? "正在读取当前页面" : "正在整理知识与页面目标",
                 DesignArtifactPhaseCodes.ReadingSources);
             if (executor == null)
@@ -410,6 +496,7 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
                 throw new InvalidOperationException("页面与知识正文过长，首版最多支持约 24 万字符，请减少引用或精简内容");
 
             await UpdatePhaseAsync(db, run, leaseOwner, publicLifecycle, projection, 18,
+                restarting ? "正在用原资料恢复生成，无需重复提交" :
                 run.Operation == DesignArtifactOperations.Edit ? "正在理解页面结构与修改要求" : "正在规划页面结构与视觉层级",
                 DesignArtifactPhaseCodes.ReadingSources);
             executionCts.Token.ThrowIfCancellationRequested();
@@ -763,6 +850,15 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
         catch (DesignKnowledgeSnapshotException ex)
         {
             await MarkErrorAsync(runId, ex.Message, leaseOwner);
+        }
+        catch (DesignRunInputException ex)
+        {
+            await MarkErrorAsync(runId, ex.Message, leaseOwner);
+        }
+        catch (DeliveryWorkspaceInterruptedException)
+        {
+            // finally 会先停旧的心跳和取消监听，外层才可轮换租约。
+            throw;
         }
         catch (DesignArtifactExecutionCancelledException)
         {

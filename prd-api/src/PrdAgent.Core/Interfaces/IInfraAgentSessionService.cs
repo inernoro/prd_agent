@@ -241,7 +241,12 @@ public record InfraAgentSessionView(
     string? ModelBaseUrl = null,
     string WorkloadKind = "general",
     string IsolationMode = "shared-runtime"
-);
+)
+{
+    // 只在本次停止回执中传给执行器。后续读到 stopped 不构成重发授权。
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool ReclaimedAfterCdsRestart { get; init; }
+}
 
 public record InfraAgentRuntimeProviderView(
     string Id,

@@ -1701,6 +1701,235 @@ public sealed class DesignArtifactDeploymentIsolationTests : IAsyncLifetime
     private static string HashBytes(byte[] content)
         => Convert.ToHexString(SHA256.HashData(content)).ToLowerInvariant();
 
+    [DesignScopeMongoTheory]
+    [InlineData(true, true, 2)]
+    [InlineData(true, false, 1)]
+    [InlineData(false, true, 1)]
+    public async Task DeliveryRestart_FirstTurnKeepsOnePaidLeaseAndRevokesStaleTickets(
+        bool reclaimed, bool canStillWrite, int expectedStarts)
+    {
+        // 本机协议测试。只到执行许可与工作区边界，不调用模型、不构造业务成品。
+        var connection = DesignArtifactProviderCatalogTests.BuildConnection();
+        var run = Run("delivery-restart", RunStatuses.Queued);
+        run.Runtime = DesignArtifactRuntimes.OpenDesign;
+        run.RuntimeConnectionId = connection.Id;
+        run.Instruction = "请核对资料";
+        run.DeliverySessionContainers = true;
+        run.DeliveryTemplateId = "team-tutorial";
+        run.DeliveryTemplateVersion = "1";
+        run.DeliveryOriginStoreId = "writable-store";
+        await _db.DocumentStores.InsertOneAsync(new DocumentStore { Id = run.DeliveryOriginStoreId, OwnerId = run.UserId });
+        var coordinator = new TaskExecutionCoordinator(_gateway);
+        var tenant = GatewayTenantDefaults.InternalTenantId;
+        var admission = await coordinator.RegisterAsync(new GatewayTaskPermitRecord
+        {
+            Id = TaskExecutionCoordinator.BusinessId(tenant, run.UserId, "delivery-restart", run.Id),
+            TenantId = tenant, ActorUserId = run.UserId, SubjectUserIds = [run.UserId],
+            ExecutionContractVersion = TaskExecutionCoordinator.ContractVersion,
+            BusinessKeyHash = TaskExecutionCoordinator.Fingerprint(run.Id),
+            RequestFingerprint = TaskExecutionCoordinator.Fingerprint(run.Instruction),
+            Origin = TaskExecutionOrigins.Interactive, TriggerCredentialId = "synthetic-session",
+            SourceDeployment = CurrentScope, SourceTask = "delivery-restart", MaxRuns = 1, MaxCalls = 20,
+            AllowedAppCallerCodes = [AppCallerRegistry.Admin.WebHosting.GenerateHtml],
+            CreatedAt = Now, ExpiresAt = Now.AddMinutes(15),
+        }, false, default);
+        run.TaskPermitId = admission.Permit.Id;
+        await InsertAsync(run, CurrentScope);
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["DesignArtifactRuntime:PublicBaseUrl"] = "https://map.test"
+        }).Build();
+        var knowledge = new Mock<IDesignKnowledgeSnapshotResolver>();
+        knowledge.Setup(x => x.CanWriteDeliveryStoreAsync(run.UserId, It.IsAny<DocumentStore>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(canStillWrite);
+        var connections = new Mock<IInfraConnectionService>();
+        connections.Setup(x => x.ListAsync(It.IsAny<CancellationToken>())).ReturnsAsync([connection]);
+        var root = Directory.CreateTempSubdirectory("delivery-restart-");
+        try
+        {
+            var broker = new DesignArtifactWorkspaceBroker(_db, new LocalAssetStorage(root.FullName),
+                new EphemeralDataProtectionProvider(), config, Mock.Of<IDesignArtifactGatewayGrantService>(),
+                knowledge: knowledge.Object, taskExecutions: coordinator);
+            var sessions = new Mock<IInfraAgentSessionService>();
+            var launches = new List<InfraAgentManagedLaunchRequest>();
+            var proofs = new List<TaskExecutionLeaseProof>();
+            var inputs = new List<byte[]>();
+            var modelCounts = new List<int>();
+            var oldOwner = "";
+            var rejectedOldCredentials = false;
+            InfraAgentSessionView Session(string id) => DesignArtifactProviderCatalogTests.BuildSession() with
+            {
+                Id = id, CdsSessionId = "cds-" + id, TraceId = run.Id, UserId = run.UserId, Status = InfraAgentSessionStatuses.Idle
+            };
+            sessions.Setup(x => x.CreateAsync(run.UserId, It.IsAny<CreateInfraAgentSessionRequest>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(() => Session("session-" + launches.Count) with { Status = InfraAgentSessionStatuses.Creating });
+            sessions.Setup(x => x.StartAsync(run.UserId, It.IsAny<string>(), It.IsAny<StartInfraAgentSessionRequest>(), It.IsAny<CancellationToken>()))
+                .Returns(async (string _, string id, StartInfraAgentSessionRequest request, CancellationToken ct) =>
+                {
+                    var launch = request.ManagedLaunch!;
+                    launches.Add(launch);
+                    inputs.Add(await broker.ReadInputPackageAsync(run.Id, launch.WorkspaceTransfer.TransferToken, ct));
+                    proofs.Add((await broker.RestoreExecutionAsync(run.Id, launch.ModelApiKey, ct)).Lease!);
+                    var active = await broker.ReserveModelCallAsync(run.Id, launch.ModelApiKey, ct);
+                    if (launches.Count == 1) oldOwner = active.LeaseOwnerId!;
+                    if (launches.Count == 2)
+                    {
+                        Assert.NotEqual(oldOwner, active.LeaseOwnerId);
+                        await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+                            broker.ReadInputPackageAsync(run.Id, launches[0].WorkspaceTransfer.TransferToken, ct));
+                        await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+                            broker.ValidatePreviewAsync(run.Id, launches[0].WorkspaceTransfer.TransferToken, ct));
+                        await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+                            broker.CommitResultAsync(run.Id, launches[0].WorkspaceTransfer.TransferToken, [], ct));
+                        await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
+                            broker.ReserveModelCallAsync(run.Id, launches[0].ModelApiKey, ct));
+                        await Assert.ThrowsAsync<TaskExecutionAdmissionException>(() =>
+                            broker.RestoreExecutionAsync(run.Id, launches[0].ModelApiKey, ct));
+                        Assert.False(await broker.RecordServedModelAsync(run.Id, "stale", null, oldOwner, ct));
+                        Assert.True(await broker.RecordServedModelAsync(run.Id, "active", null, active.LeaseOwnerId, ct));
+                        rejectedOldCredentials = true;
+                    }
+                    modelCounts.Add(active.RuntimeModelCallCount);
+                    return Session(id);
+                });
+            sessions.Setup(x => x.ListEventsAsync(run.UserId, It.IsAny<string>(), 0, It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync([]);
+            sessions.Setup(x => x.SendMessageAsync(run.UserId, It.IsAny<string>(), It.IsAny<SendInfraAgentMessageRequest>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync((string _, string id, SendInfraAgentMessageRequest _, CancellationToken _) => Session(id));
+            sessions.Setup(x => x.ListPersistedEventsAsync(run.UserId, It.IsAny<string>(), 0, It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync((string _, string id, long _, int _, CancellationToken _) =>
+                    [new InfraAgentEventView("loss", id, 1, run.Id, InfraAgentEventTypes.Error,
+                        """{"code":"cds_session_lost"}""", Now, Session(id).CdsSessionId)]);
+            sessions.Setup(x => x.StopAsync(run.UserId, It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync((string _, string id, CancellationToken _) => Session(id) with
+                    { Status = InfraAgentSessionStatuses.Stopped, ReclaimedAfterCdsRestart = reclaimed });
+            var remote = new OpenDesignRemoteArtifactExecutor(connections.Object, sessions.Object, broker,
+                config, NullLogger<OpenDesignRemoteArtifactExecutor>.Instance, _db);
+            var lifecycle = Lifecycle();
+            using var services = new ServiceCollection().AddSingleton(_db).AddSingleton<IDesignArtifactLifecycleService>(lifecycle)
+                .AddSingleton<IWebPageDesignArtifactLifecycleAdapter>(new WebPageDesignArtifactLifecycleAdapter(
+                    _db, lifecycle, broker, NullLogger<WebPageDesignArtifactLifecycleAdapter>.Instance))
+                .AddSingleton(Mock.Of<IHostedSiteService>()).AddSingleton(Mock.Of<IHostedSiteRevisionService>())
+                .AddSingleton(Mock.Of<IActivityActionRecorder>()).AddSingleton(knowledge.Object).AddSingleton(remote)
+                .BuildServiceProvider();
+            using var worker = new HostedSiteEditRunWorker(services.GetRequiredService<IServiceScopeFactory>(),
+                _queue, _events, NullLogger<HostedSiteEditRunWorker>.Instance, coordinator);
+            using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            await worker.ProcessAsync(run.Id, limit.Token);
+            var result = await Read(run.Id);
+            Assert.True(launches.Count == expectedStarts, $"starts={launches.Count} error={result.Error}");
+            Assert.Equal(RunStatuses.Error, result.Status); // 第二次中断也必须停止，不允许无限重跑。
+            Assert.Equal(reclaimed, result.DeliveryWorkspaceRestart != null);
+            Assert.Equal(expectedStarts, proofs.Count);
+            Assert.Single(proofs.Distinct());
+            Assert.Equal(Enumerable.Range(1, expectedStarts), modelCounts);
+            Assert.Equal(run.TaskPermitId, result.TaskPermitId);
+            Assert.Equal(0, result.DeliveryTurnRevision);
+            Assert.Null(result.DeliveryCheckpoint);
+            sessions.Verify(x => x.StopAsync(run.UserId, It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Exactly(expectedStarts));
+            if (expectedStarts == 2)
+            {
+                Assert.Equal(inputs[0], inputs[1]);
+                Assert.Equal(launches[0].WorkspaceTransfer.InputSha256, launches[1].WorkspaceTransfer.InputSha256);
+                Assert.NotEqual(launches[0].WorkspaceTransfer.TransferToken, launches[1].WorkspaceTransfer.TransferToken);
+                Assert.NotEqual(launches[0].ModelApiKey, launches[1].ModelApiKey);
+                Assert.True(rejectedOldCredentials);
+                Assert.Equal("active", result.ResolvedModel);
+            }
+        }
+        finally { root.Delete(true); }
+    }
+
+    [DesignScopeMongoFact]
+    public async Task DeliveryRestart_RotatesOwnerOnceWithoutOverwritingNewDecisionsOrPaidBudget()
+    {
+        var now = Now;
+        var deadline = now.AddMinutes(6);
+        var run = DeliveryInterrupted(now);
+        await InsertAsync(run, CurrentScope);
+        // 断线后、取得停止回执前到达的作者补答必须留给它原有的许可。
+        await _db.DesignArtifactRuns.UpdateOneAsync(x => x.Id == run.Id, Builders<DesignArtifactRun>.Update
+            .Set(x => x.DeliveryNextPermitId, "author-permit")
+            .Set(x => x.DeliveryCorrectionRevision, 2)
+            .Set(x => x.RuntimeModelCallCount, 16));
+        var claims = await Task.WhenAll(new[] { "new-a", "new-b" }.Select(owner =>
+            HostedSiteEditRunWorker.TryRotateInterruptedDeliveryAsync(_db, run, "session", deadline, owner, now)));
+        var current = Assert.Single(claims.OfType<DesignArtifactRun>());
+        Assert.Contains(current.LeaseOwnerId, new[] { "new-a", "new-b" });
+        Assert.Equal("first-permit", current.TaskPermitId);
+        Assert.Equal("author-permit", current.DeliveryNextPermitId);
+        Assert.Equal(2, current.DeliveryCorrectionRevision);
+        Assert.Equal(1, current.DeliveryTurnRevision);
+        Assert.Equal(16, current.RuntimeModelCallCount);
+        Assert.Equal(deadline, current.RuntimeTicketExpiresAt);
+        Assert.True(current.RuntimeTicketExpiresAt < run.RuntimeTicketExpiresAt);
+        Assert.Equal(run.WorkspaceInputSha256, current.WorkspaceInputSha256);
+        Assert.Equal(run.WorkspaceInputAssetKey, current.WorkspaceInputAssetKey);
+        Assert.Equal(run.DeliveryCheckpoint, current.DeliveryCheckpoint);
+        Assert.Equal(deadline, current.DeliveryWorkspaceRestart!.Deadline);
+        Assert.Equal("session", current.DeliveryWorkspaceRestart.SessionId);
+        Assert.Equal(1, current.DeliveryWorkspaceRestart.TurnRevision);
+        Assert.Null(await HostedSiteEditRunWorker.TryRotateInterruptedDeliveryAsync(
+            _db, current, "session", deadline, "third", now));
+        var stale = DesignArtifactWorkspaceBroker.BuildActiveWorkspaceFilter(run.Id, "expired-worker", now);
+        Assert.False(await _db.DesignArtifactRuns.Find(stale).AnyAsync());
+    }
+
+    [DesignScopeMongoFact]
+    public async Task DeliveryRestart_CannotStealChangedCancelledExpiredOrSavedWork()
+    {
+        var now = Now;
+        var index = 0;
+        foreach (var mutate in new Action<DesignArtifactRun>[]
+        {
+            x => x.WorkspaceResultAssetKey = "saved", x => x.WorkspacePendingResultAssetKey = "writing",
+            x => x.WorkspacePendingResultAttemptId = "writing", x => x.WorkspaceRejectedResultAssetKey = "rejected",
+            x => x.LeaseOwnerId = "another", x => x.LeaseExpiresAt = now, x => x.RuntimeTicketExpiresAt = now,
+            x => x.Status = RunStatuses.Error, x => x.DeliveryRuntimeSessionId = "next",
+            x => x.CancelRequestedAt = now, x => x.DeliveryWaitingSince = now, x => x.TaskPermitId = "new",
+            x => x.WorkspaceInputSha256 = "changed", x => x.RuntimeConnectionId = "different",
+            x => x.DeliveryTurnRevision++, x => x.UserId = "another", x => x.DeploymentSlug = "another",
+            x => x.DeliverySessionContainers = false
+        })
+        {
+            var run = DeliveryInterrupted(now);
+            run.Id += ++index;
+            var changed = DeliveryInterrupted(now);
+            changed.Id = run.Id;
+            mutate(changed);
+            await InsertAsync(changed, changed.DeploymentSlug);
+            Assert.Null(await HostedSiteEditRunWorker.TryRotateInterruptedDeliveryAsync(
+                _db, run, "session", now.AddMinutes(3), "next-owner", now));
+            Assert.Null((await Read(run.Id)).DeliveryWorkspaceRestart);
+        }
+        var active = DeliveryInterrupted(now);
+        await InsertAsync(active, CurrentScope);
+        Assert.Null(await HostedSiteEditRunWorker.TryRotateInterruptedDeliveryAsync(
+            _db, active, "session", now, "next-owner", now));
+    }
+
+    private static DesignArtifactRun DeliveryInterrupted(DateTime now)
+    {
+        var run = Run("interrupted", RunStatuses.Running);
+        run.DeploymentSlug = CurrentScope;
+        run.Runtime = DesignArtifactRuntimes.OpenDesign;
+        run.DeliveryTemplateId = "team-tutorial";
+        run.DeliverySessionContainers = true;
+        run.DeliveryRuntimeSessionId = "session";
+        run.DeliveryCorrectionRevision = run.DeliveryTurnRevision = 1;
+        run.DeliveryCheckpoint = new("original", "package", "base", "input", 0, CurrentScope, now);
+        run.RuntimeConnectionId = "connection";
+        run.TaskPermitId = "first-permit";
+        run.LeaseOwnerId = "expired-worker";
+        run.LeaseExpiresAt = now.AddSeconds(40);
+        run.RuntimeTicketExpiresAt = now.AddMinutes(9);
+        run.WorkspaceInputAssetKey = "input-1";
+        run.WorkspaceInputSha256 = new string('a', 64);
+        run.WorkspaceBaseRevision = "revision";
+        run.RuntimeModelCallCount = 15;
+        return run;
+    }
+
     private static DesignArtifactRun Run(string id, string status) => new()
     {
         Id = id, UserId = "owner", Status = status, CreatedAt = Now.AddMinutes(-10), UpdatedAt = Now.AddMinutes(-5),

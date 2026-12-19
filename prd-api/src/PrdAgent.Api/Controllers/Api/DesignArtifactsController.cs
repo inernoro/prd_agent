@@ -43,6 +43,8 @@ public sealed partial class DesignArtifactsController : ControllerBase
         OpenDesignFailureMessage.NoRouteCode,
         OpenDesignFailureMessage.ResourceCode,
         "open_design_run_cancelled",
+        "cds_session_lost",
+        "agent_session_interrupted_by_cds_restart",
         "open_design_run_timeout",
         "workspace_commit_invalid_response",
         "workspace_container_start_failed",
@@ -639,7 +641,8 @@ public sealed partial class DesignArtifactsController : ControllerBase
             run.DeliveryTemplateId != null, run.WorkspaceRef == null ? null : run.WorkspaceRef.WorkspaceId,
             run.DeploymentSlug, run.DeliveryRuntimeSessionId, run.DeliveryRuntimeExecutions, run.DeliveryWaitingSince,
             run.Status == RunStatuses.Error ? run.Error : null,
-            run.DeliveryCheckpoint == null ? null : run.DeliveryCheckpoint.PackageSha256);
+            run.DeliveryCheckpoint == null ? null : run.DeliveryCheckpoint.PackageSha256,
+            run.DeliveryWorkspaceRestart == null ? null : run.DeliveryWorkspaceRestart.At);
 
     private sealed record OpenDesignRunOverview(
         string RunId, string? Title, string Operation, string SourceSurface, string Status, string Phase, string PhaseCode,
@@ -647,7 +650,7 @@ public sealed partial class DesignArtifactsController : ControllerBase
         string? ResolvedModel, string? ResolvedPlatform, string? ProducedArtifactSiteId, string? DeliveryOriginStoreId,
         string? DeliveryStoreId, string? FailureCode, bool HasDeliveryWorkspace, string? WorkspaceId, string? DeploymentScope,
         string? DeliveryRuntimeSessionId, List<InformationDeliveryRuntimeExecution>? DeliveryRuntimeExecutions,
-        DateTime? DeliveryWaitingSince, string? Error, string? DeliveryCheckpointHash);
+        DateTime? DeliveryWaitingSince, string? Error, string? DeliveryCheckpointHash, DateTime? DeliveryWorkspaceRestartedAt);
 
     /// <summary>
     /// 从服务端发现当前用户的活动或可重开任务。客户端显式请求时，也可返回最近一条
@@ -1759,6 +1762,7 @@ public sealed partial class DesignArtifactsController : ControllerBase
         run.DeliveryCorrectionsClosedAt,
         run.DeliveryWaitingSince,
         run.DeliveryRuntimeSessionId,
+        deliveryWorkspaceRestartedAt = run.DeliveryWorkspaceRestart?.At,
         run.DeliveryCorrections,
         run.DeliveryArchive,
         run.DeliveryMediaFormats,
