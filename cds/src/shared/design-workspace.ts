@@ -43,7 +43,7 @@ export type DesignFrameworkCharter = {
   moduleDiffs?: Array<{ module: string; diff: string; reason: string; decision: 'module' | 'framework' | 'pending' }>;
 };
 
-function comparableMaterial(value: unknown) {
+export function comparableMaterial(value: unknown) {
   if (typeof value === 'string') return value.replace(/\r\n/g, '\n').trim();
   return JSON.stringify(value, (_key, item: unknown) => {
     if (!item || typeof item !== 'object' || Array.isArray(item)) return item;
