@@ -7,6 +7,7 @@ import { saveSpeechSettings } from '@/services/real/mcpSpeech';
 import type { SpeechProfile, SpeechSettings, SpeechQuotaRule, SpeechQuotaExpansion } from '@/services/contracts/mcpSpeech';
 import { toast } from '@/lib/toast';
 import { speechQuotaTime } from '@/lib/speechQuota';
+import { SpeechTodayBoost } from './SpeechQuickActions';
 
 const UserSearchSelect = lazy(() => import('@/components/UserSearchSelect').then(m => ({ default: m.UserSearchSelect })));
 
@@ -21,11 +22,13 @@ function newProfile(): SpeechProfile {
 }
 
 export function SpeechSettingsPanel({ settings, onSaved }: { settings: SpeechSettings; onSaved: () => Promise<void> }) {
-  const [profiles, setProfiles] = useState(settings.profiles);
+  const [initial] = useState(settings);
+  const [profiles, setProfiles] = useState(() => settings.profiles.length ? settings.profiles : [newProfile()]);
   const [collapsed, setCollapsed] = useState(() => profiles.filter(p => p.voices.length > 5).map(p => p.id));
   const [rules, setRules] = useState<SpeechQuotaRule[]>(settings.quotaRules ?? []);
   const updateRule = (rule: SpeechQuotaRule) => setRules(old => [...old.filter(r => r.profileId !== rule.profileId), rule]);
   const [saving, setSaving] = useState(false);
+  const clean = profiles === initial.profiles && (initial.quotaRules ? rules === initial.quotaRules : rules.length === 0);
   const patch = (id: string, values: Partial<SpeechProfile>) => setProfiles(items => items.map(profile => profile.id === id ? { ...profile, ...values } : profile));
   const save = async () => {
     const quotaRules = rules.filter(r => r.expansion || r.includeQuickCreation);
@@ -44,9 +47,12 @@ export function SpeechSettingsPanel({ settings, onSaved }: { settings: SpeechSet
   };
   return <section className="rounded-xl border p-4" style={speechCardStyle}>
     <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="flex items-center gap-2 text-sm font-semibold"><Settings2 size={16} aria-hidden />当前环境配置</h2><span className="text-xs" style={{ color: 'var(--text-muted)' }}>{settings.environment} · 配置版本 {settings.revision}</span></div>
-    <p className="my-3 text-xs leading-6" style={{ color: 'var(--text-muted)' }}>服务地址和凭据由模型网关管理。这里将已授权的语音模型池与实际支持的音色、参数绑定；配置只作用于当前环境。请先配置可用音色，再启用能力。</p>
+    <p className="my-3 text-xs leading-6" style={{ color: 'var(--text-muted)' }}>{settings.profiles.length
+      ? '展开语音能力可指定扩容对象、倍数和有效期。快捷调整立即生效，仅影响当前环境。'
+      : '请选择已授权的模型池，添加可用音色并启用能力。服务地址和凭据由模型网关管理。'}</p>
     {settings.directoryError && <p role="status" className="mb-3 text-xs" style={{ color: 'var(--semantic-warning-text)' }}>{settings.directoryError}</p>}
-    <div className="flex flex-col gap-3">{profiles.map(profile => <details key={profile.id} className="rounded-lg border p-3" style={{ borderColor: 'var(--border-subtle)' }} open={!profile.name}>
+    <div className="flex flex-col gap-3">{profiles.map(profile => <div key={profile.id} className="flex flex-wrap items-center gap-3 rounded-lg border p-3" style={{ borderColor: 'var(--border-subtle)' }}>
+      <details className="peer min-w-0 grow basis-64 open:basis-full" open={profile.revision === 0}>
       <summary className="cursor-pointer text-sm font-medium">{profile.name || '新语音能力'}<span className="ml-3 text-xs font-normal" style={{ color: 'var(--text-muted)' }}>{PROTOCOL_LABELS[profile.protocol] ?? profile.protocol} · {profile.enabled ? '已启用' : '未启用'} · {quotaLabel(profile, rules)}</span></summary>
       <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
         <SettingsField label="能力名称"><input className={speechInputClass} style={speechInputStyle} value={profile.name} onChange={event => patch(profile.id, { name: event.target.value })} placeholder="例如：中文解说" /></SettingsField>
@@ -85,7 +91,11 @@ export function SpeechSettingsPanel({ settings, onSaved }: { settings: SpeechSet
         <Button size="sm" onClick={() => patch(profile.id, { voices: profile.voices.filter((_, n) => n !== index) })}>移除此音色</Button>
       </div>)}
       {!profile.voices.length && <p className="mt-2 text-xs" style={{ color: 'var(--text-muted)' }}>请按此上游账号实际开通的资源添加音色，音色名称不会自动跨上游转换。</p>}
-    </details>)}</div>
+      </details>
+      {clean && !saving && <div className="peer-open:hidden">
+        <SpeechTodayBoost settings={settings} profileId={profile.id} refresh={onSaved} />
+      </div>}
+    </div>)}</div>
     <div className="mt-4 flex flex-wrap gap-2"><Button size="sm" onClick={() => setProfiles(items => [...items, newProfile()])}><Plus size={14} aria-hidden />添加语音能力</Button><Button size="sm" variant="primary" disabled={saving} onClick={() => void save()}>{saving ? <MapSpinner size={14} /> : <Save size={14} aria-hidden />}{saving ? '正在保存' : '保存当前环境配置'}</Button></div>
     {!!settings.quotaHistory?.length && <details className="mt-4 text-xs leading-6">
       <summary className="cursor-pointer">额度变更记录（最近 {settings.quotaHistory.length} 条）</summary>

@@ -55,6 +55,24 @@ public sealed class SpeechGenerationService(
     public async Task<List<AvailableModelPool>> GetModelPoolsAsync()
         => await gateway.GetAvailablePoolsAsync(AppCallerRegistry.McpSpeech.Synthesize, ModelTypes.Tts, CancellationToken.None);
 
+    // 仅查看本环境授权给语音合成的线路。不按模型名字猜协议，也不触发试听或保存。
+    internal async Task<SpeechProfile?> GetDoubaoStarterAsync(IEnumerable<AvailableModelPool> pools, CancellationToken ct)
+    {
+        foreach (var pool in pools.OrderByDescending(p => p.IsDedicated).ThenByDescending(p => p.IsDefaultForType || p.IsDefault)
+            .Where(p => !string.IsNullOrWhiteSpace(p.Code)).DistinctBy(p => p.Code))
+        {
+            var metadata = await gateway.ResolveModelMetadataAsync(AppCallerRegistry.McpSpeech.Synthesize,
+                ModelTypes.Tts, pool.Code, ct: ct);
+            var starter = SpeechVoiceCatalog.DoubaoStarter(pool.Code);
+            try { ValidateResolution(starter, metadata); }
+            catch (SpeechException) { continue; }
+            starter.Model = metadata.ActualModel;
+            starter.OfferingId = metadata.OfferingId;
+            return starter;
+        }
+        return null;
+    }
+
     internal async Task<IEnumerable<SpeechVoiceCatalog.Entry>> GetQuickCreationProfilesAsync()
         => SpeechVoiceCatalog.Read((await GetSettingsAsync()).Profiles, quickCreationOnly: true);
 
@@ -259,7 +277,8 @@ public sealed class SpeechGenerationService(
             if (p.Enabled)
             {
                 var metadata = await gateway.ResolveModelMetadataAsync(AppCallerRegistry.McpSpeech.Synthesize, ModelTypes.Tts, p.ModelPoolId, ct: CancellationToken.None);
-                ValidateResolution(p, metadata, allowRebind: true);
+                // 首次启用必须仍是管理员看到的同一条线路，已有配置可由管理员显式重新绑定。
+                ValidateResolution(p, metadata, allowRebind: settings.Profiles.Any(existing => existing.Id == p.Id));
                 p.Model = metadata.ActualModel;
                 p.OfferingId = metadata.OfferingId;
             }
@@ -271,6 +290,35 @@ public sealed class SpeechGenerationService(
             if (previous == null || JsonSerializer.Serialize(previous) != JsonSerializer.Serialize(p)) p.Revision = settings.Revision + 1;
             p.DailyCharacterQuota = daily;
         }
+        return await CommitSettingsAsync(settings, profiles, quotaRules, operatorId);
+    }
+
+    // 快捷操作只改指定能力的当日规则，不重新解析或切换已绑定的上游。
+    internal async Task<SpeechSettings> SetTodayBoostAsync(long revision, string profileId, bool enabled, string actor)
+    {
+        RequireOwner(actor);
+        var settings = await GetSettingsAsync();
+        if (settings.Revision != revision)
+            throw new SpeechException("SETTINGS_CHANGED", "配置已更新，请刷新后重试。", 409);
+        if (!settings.Profiles.Any(p => p.Enabled && p.Id == profileId))
+            throw new SpeechException("PROFILE_NOT_FOUND", "请先启用该语音能力。", 409);
+        var rule = settings.QuotaRules.FirstOrDefault(r => r.ProfileId == profileId);
+        if (rule?.Expansion is { } active && (active.ExpiresAt == null || active.ExpiresAt > DateTime.UtcNow)
+            && active is not { Scope: "all", Multiplier: 2, Duration: "today" })
+            throw new SpeechException("QUOTA_RULE_ACTIVE", "当前已有其他扩容设置，请在环境配置中调整。", 409);
+        var rules = settings.QuotaRules.Where(r => r.ProfileId != profileId).ToList();
+        rules.Add(new SpeechQuotaRule
+        {
+            ProfileId = profileId, IncludeQuickCreation = rule?.IncludeQuickCreation == true,
+            Expansion = enabled ? new() { Scope = "all", Multiplier = 2, Duration = "today", Renew = true } : null,
+        });
+        return await CommitSettingsAsync(settings, settings.Profiles, rules, actor);
+    }
+
+    private async Task<SpeechSettings> CommitSettingsAsync(SpeechSettings settings, List<SpeechProfile> profiles,
+        List<SpeechQuotaRule>? quotaRules, string? operatorId)
+    {
+        var revision = settings.Revision;
         var next = new SpeechSettings { Id = SettingsId, Environment = EnvironmentId, Revision = revision + 1, Profiles = profiles, UpdatedAt = DateTime.UtcNow };
         await ApplyQuotaSettingsAsync(settings, next, quotaRules, operatorId);
         if (revision == 0)

@@ -106,6 +106,70 @@ public sealed class SpeechGenerationIntegrationTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task FirstTimeSetupChecksRealRouteWithoutGeneratingAndRejectsStaleSuggestions()
+    {
+        var pools = await service.GetModelPoolsAsync();
+        // 名称不是协议依据。无资源、协议不匹配或无法绑定到同一条线路时不要推荐。
+        Assert.Null(await service.GetDoubaoStarterAsync([], CancellationToken.None));
+        Assert.Null(await service.GetDoubaoStarterAsync(pools, CancellationToken.None));
+        resolution = Resolution("doubao-tts", offering: "");
+        Assert.Null(await service.GetDoubaoStarterAsync(pools, CancellationToken.None));
+        resolution = Resolution("doubao-tts");
+        var starter = await service.GetDoubaoStarterAsync(pools, CancellationToken.None);
+        Assert.NotNull(starter);
+        Assert.True(starter.Enabled && starter.IsDefault);
+        Assert.Equal(20000, starter.DailyCharacterQuota);
+        Assert.Equal("湾湾小何", starter.Voices.Single(v => v.Id == starter.DefaultVoiceId).Name);
+        Assert.Contains(starter.Voices, v => v.Name == "少年梓辛");
+        Assert.Equal(32, starter.Voices.DistinctBy(v => v.Id).Count());
+        Assert.Empty((await service.GetSettingsAsync()).Profiles);
+        resolution = Resolution("doubao-tts", offering: "another-resource");
+        var stale = await Assert.ThrowsAsync<SpeechException>(() => service.SaveSettingsAsync(0, [starter], [], "admin"));
+        Assert.Equal("VOICE_RESOURCE_CHANGED", stale.Code);
+        Assert.Empty((await service.GetSettingsAsync()).Profiles);
+        resolution = Resolution("doubao-tts");
+        await service.SaveSettingsAsync(0, [starter], [], "admin");
+        var repeat = await Assert.ThrowsAsync<SpeechException>(() => service.SaveSettingsAsync(0, [starter], [], "admin"));
+        Assert.Equal("SETTINGS_CHANGED", repeat.Code);
+        var shared = (await service.GetQuickCreationProfilesAsync()).Single();
+        Assert.Equal(starter.Voices.Select(v => v.Id), shared.Voices.Select(v => v.Id));
+        Assert.Empty(sent);
+    }
+
+    [Fact]
+    public async Task TodayBoostIsScopedReversibleAndNeverRebindsOrReplacesCustomRules()
+    {
+        var profile = await ConfigureAsync("doubao-tts");
+        var initial = await service.GetSettingsAsync();
+        var included = await service.SaveSettingsAsync(initial.Revision, [profile],
+            [new() { ProfileId = profile.Id, IncludeQuickCreation = true }], "admin");
+        resolution = Resolution("doubao-tts", offering: "another-resource");
+        var missing = await Assert.ThrowsAsync<SpeechException>(() => service.SetTodayBoostAsync(included.Revision, profile.Id, true, ""));
+        Assert.Equal("SPEECH_USER_REQUIRED", missing.Code);
+        var boosted = await service.SetTodayBoostAsync(included.Revision, profile.Id, true, "admin");
+        var rule = Assert.Single(boosted.QuotaRules);
+        Assert.True(rule.IncludeQuickCreation);
+        Assert.Equal(profile.Revision, boosted.Profiles.Single().Revision);
+        Assert.Equal("pinned-offering", boosted.Profiles.Single().OfferingId);
+        Assert.Equal("admin", boosted.QuotaHistory.Last().OperatorId);
+        var quota = (await service.GetQuotasAsync(boosted, "member"))[profile.Id];
+        Assert.Equal(40000, quota.Daily);
+        Assert.Equal(quota.ResetsAt, quota.ExpandedUntil);
+        var stale = await Assert.ThrowsAsync<SpeechException>(() => service.SetTodayBoostAsync(included.Revision, profile.Id, true, "admin"));
+        Assert.Equal("SETTINGS_CHANGED", stale.Code);
+        var restored = await service.SetTodayBoostAsync(boosted.Revision, profile.Id, false, "admin");
+        Assert.True(restored.QuotaRules.Single().IncludeQuickCreation);
+        Assert.Null(restored.QuotaRules.Single().Expansion);
+        resolution = Resolution("doubao-tts");
+        var custom = await service.SaveSettingsAsync(restored.Revision, [profile], [new() { ProfileId = profile.Id,
+            Expansion = new() { Scope = "all", Duration = "7d", Multiplier = 5 } }], "admin");
+        var conflict = await Assert.ThrowsAsync<SpeechException>(() => service.SetTodayBoostAsync(custom.Revision, profile.Id, false, "admin"));
+        Assert.Equal("QUOTA_RULE_ACTIVE", conflict.Code);
+        Assert.Equal(5, (await service.GetSettingsAsync()).QuotaRules.Single().Expansion!.Multiplier);
+        Assert.Empty(sent);
+    }
+
+    [Fact]
     public async Task QuotaChangesKeepExistingVoicesAndOnlyExpandSelectedAccounts()
     {
         var profile = await ConfigureAsync("doubao-tts");

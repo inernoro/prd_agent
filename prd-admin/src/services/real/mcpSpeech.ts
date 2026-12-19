@@ -2,6 +2,8 @@ import { apiRequest } from './apiClient';
 import type { SpeechCapabilities, SpeechPreset, SpeechPresetInput, SpeechRun, SpeechRunInput, SpeechSettings } from '@/services/contracts/mcpSpeech';
 
 const base = '/api/mcp-speech';
+export const setSpeechTodayBoost = (body: { revision: number; profileId: string; enabled: boolean }) =>
+  apiRequest<{ revision: number }>(`${base}/settings/today-boost`, { method: 'PUT', body });
 export const getSpeechCapabilities = () => apiRequest<SpeechCapabilities>(`${base}/capabilities`);
 export const listSpeechRuns = () => apiRequest<{ items: SpeechRun[] }>(`${base}/runs?limit=30`);
 export const getSpeechRun = (id: string) => apiRequest<SpeechRun>(`${base}/runs/${encodeURIComponent(id)}`);

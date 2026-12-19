@@ -142,6 +142,7 @@ export interface SpeechRun {
 }
 
 export interface SpeechSettings extends SpeechCapabilities {
+  starter?: SpeechProfile | null;
   quotaRules?: SpeechQuotaRule[];
   quotaHistory?: SpeechQuotaChange[];
   quickUsage?: Array<{ profileId: string; users: number; narration: number; preview: number }>;

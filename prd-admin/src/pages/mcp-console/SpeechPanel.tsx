@@ -13,6 +13,7 @@ import { speechQuotaSummary } from '@/lib/speechQuota';
 import { useAuthStore } from '@/stores/authStore';
 import { EMPTY_SPEECH_DRAFT, applySpeechPreset, isSpeechRunActive, repeatSpeechRun, selectSpeechProfile, speechDraftIssue, speechRunRequest } from './speechForm';
 import { SpeechSettingsPanel } from './SpeechSettingsPanel';
+import { SpeechQuickStart, SpeechTodayBoost } from './SpeechQuickActions';
 import './SpeechStudio.css';
 
 const RUN_STATUS: Record<string, { label: string; icon: typeof Check; color: string }> = {
@@ -50,6 +51,7 @@ export function SpeechPanel({ refreshToken }: { refreshToken: number }) {
   const [settingsError, setSettingsError] = useState('');
   const [presetError, setPresetError] = useState('');
   const [showSettings, setShowSettings] = useState(false);
+  const [manualSetup, setManualSetup] = useState(false);
   const generation = useRef(0);
   const submitIdentity = useRef<{ payload: string; key: string } | null>(null);
   const invalidate = useCallback(() => { generation.current++; }, []);
@@ -165,6 +167,7 @@ export function SpeechPanel({ refreshToken }: { refreshToken: number }) {
 
   const navigateWorkspace = (history: boolean, runId?: string) => {
     setShowSettings(false);
+    setManualSetup(false);
     setSearchParams(current => {
       const next = new URLSearchParams(current);
       next.set('tab', 'speech');
@@ -175,6 +178,8 @@ export function SpeechPanel({ refreshToken }: { refreshToken: number }) {
   };
   const selectedRun = focusedRunId ? visibleRuns.find(run => run.id === focusedRunId) : visibleRuns[0];
   const selectedVoice = profile?.voices.find(voice => voice.id === draft.voiceId);
+  const showStarter = settings?.canManage && settings.profiles.length === 0 && !capabilities?.profiles.length &&
+    !settingsError && (showSettings ? !manualSetup : !historyView);
   const matchingRuns = visibleRuns.filter(run => (!statusFilter || run.status === statusFilter) &&
     (!query.trim() || `${run.title} ${run.text}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())));
   const characterCount = Array.from(draft.text).length;
@@ -194,9 +199,9 @@ export function SpeechPanel({ refreshToken }: { refreshToken: number }) {
       <span className="speech-toolbar-spacer" />
       <span className="speech-environment" title={`当前环境：${capabilities?.environment || '暂未读取'}`}><span className="sr-only">当前环境：</span>{capabilities?.environment || '暂未读取'}</span>
       <Button size="sm" className="speech-refresh" disabled={refreshing} aria-label="刷新语音记录" title="刷新语音记录" onClick={() => void refresh()}>{refreshing ? <MapSpinner size={14} /> : <RefreshCw size={14} />}</Button>
-      {settings?.canManage && <Button size="sm" className="speech-config-button" aria-expanded={showSettings} onClick={() => setShowSettings(value => !value)}><SlidersHorizontal size={14} />环境配置</Button>}
+      {settings?.canManage && <Button size="sm" className="speech-config-button" aria-expanded={showSettings} onClick={() => { setManualSetup(false); setShowSettings(value => !value); }}><SlidersHorizontal size={14} />环境配置</Button>}
     </header>
-    <div className={`speech-workspace${showSettings ? ' speech-workspace--settings' : ''}`}>
+    <div className={`speech-workspace${showSettings || showStarter ? ' speech-workspace--settings' : ''}`}>
       <nav className="speech-workspace-nav" aria-label="语音导航">
         <span className="speech-eyebrow">工作区</span>
         <button type="button" className="speech-nav-item" aria-current={!historyView && !showSettings ? 'page' : undefined} onClick={() => navigateWorkspace(false)}><Plus size={18} />新建语音</button>
@@ -209,7 +214,10 @@ export function SpeechPanel({ refreshToken }: { refreshToken: number }) {
         </div>
         <p className="speech-nav-footnote"><Folder size={17} aria-hidden />每次生成，自动存入资产<br />可从历史随时找回</p>
       </nav>
-      {showSettings ? <main className="speech-main speech-settings-main">
+      {showStarter && settings ? <main className="speech-main speech-settings-main">
+        <SpeechQuickStart settings={settings} refresh={refresh} onEnabled={() => navigateWorkspace(false)}
+          onManual={() => { setManualSetup(true); setShowSettings(true); }} />
+      </main> : showSettings ? <main className="speech-main speech-settings-main">
         <div className="speech-page-heading"><h2>环境配置</h2><p>管理当前环境的语音能力</p></div>
         {settingsError && <SpeechAlert>{settingsError}</SpeechAlert>}
         {settings?.canManage && <SpeechSettingsPanel key={settings.revision} settings={settings} onSaved={refresh} />}
@@ -238,6 +246,9 @@ export function SpeechPanel({ refreshToken }: { refreshToken: number }) {
                 {speechQuotaSummary(quota)}
                 {characterCount > quota.remaining && <span className="block" style={{ color: 'var(--semantic-warning-text)' }}>还差 {(characterCount - quota.remaining).toLocaleString()} 字，可联系管理员扩容。</span>}
               </p>}
+              {profile && settings?.canManage && !settingsError && <div className="mt-2">
+                <SpeechTodayBoost settings={settings} profileId={profile.id} refresh={refresh} />
+              </div>}
               <div className="speech-generate-row"><span><FileAudio size={16} />{characterCount} 字</span>
                 {quota && characterCount > quota.remaining && !issue
                   ? <Button className="speech-control" disabled={refreshing} onClick={() => void refresh()}><RefreshCw size={16} />刷新额度</Button>
