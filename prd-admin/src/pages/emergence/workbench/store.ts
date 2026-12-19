@@ -211,7 +211,8 @@ const workbench = create<Workbench>((set, get, api) => {
       const unmark = !sent.edited && get().session.id === treeId ? markSubmission(get().session, input) : undefined;
       const result = await startEmergenceRun(treeId, input, crypto.randomUUID());
       if (submitting !== sent) return false;
-      if (!result.success) unmark?.();
+      // 刷新会中断旧页面的请求。连接断开时服务端可能已接单，留给重开画布时核对。
+      if (!result.success && !['NETWORK_ERROR', 'DISCONNECTED', 'TIMEOUT', 'EMPTY'].includes(result.error?.code)) unmark?.();
       if (result.success && !sent.edited && (input.kind === 'launch' || input.kind === 'discuss')) {
         writeDraft(draftKey(treeId), { text: '' });
         if (get().session.id === treeId) set({ draft: '' });

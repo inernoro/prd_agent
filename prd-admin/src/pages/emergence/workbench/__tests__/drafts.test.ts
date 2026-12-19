@@ -14,7 +14,7 @@ vi.mock('@/lib/toast', () => ({ toast: { error: vi.fn() } }));
 const current = useWorkbench.getState;
 const user = { userId: 'alice', username: 'a', displayName: '甲', role: 'QA' as const };
 const accepted = { success: true, data: { treeId: 't' } };
-const rejected = { success: false, error: { message: '未受理' } };
+const rejected = { success: false, error: { code: 'INVALID_FORMAT', message: '未受理' } };
 
 async function sendAndWaitForReceipt(launch = false) {
   await current().open('t');
@@ -101,6 +101,7 @@ it.each([
   ['只有同文旧卡', 'explore', false], ['生成在别处', 'explore', false],
   ['改回同一句', 'explore', false], ['讨论已有新提问', 'discuss', true],
   ['提交被拒', 'root', false], ['同文但不同类型', 'explore', false],
+  ['刷新中断请求', 'explore', true], ['断线且没有结果', 'explore', false],
 ] as const)('刷新时核对这次发送的实际结果，%s', async (scenario, kind, clear) => {
   const text = '怎么写？', node = kind === 'root' ? 'origin' : kind === 'explore' ? 'a' : '';
   const key = draftKey('t', node);
@@ -119,6 +120,11 @@ it.each([
   const sending = current().grow({ kind, nodeId: kind === 'explore' ? node : undefined, prompt: text });
   await vi.waitFor(() => expect(api.start).toHaveBeenCalledOnce());
   if (scenario === '提交被拒') { finish(rejected); await sending; }
+  if (scenario === '刷新中断请求' || scenario === '断线且没有结果') {
+    finish({ success: false, error: { code: 'NETWORK_ERROR', message: '连接已中断' } });
+    await sending;
+  }
+  if (scenario === '刷新中断请求') nodes.push(child('new', 'a'));
   if (scenario === '改回同一句') { writeDraft(key, { text: '新稿' }); writeDraft(key, { text }); }
   if (scenario === '原点已经生成' || scenario === '提交被拒') nodes.push(child('new', 'seed'));
   if (scenario === '改回同一句' || scenario === '生成在别处') nodes.push(child('new', scenario === '生成在别处' ? 'b' : 'a'));
