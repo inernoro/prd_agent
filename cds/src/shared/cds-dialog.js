@@ -57,7 +57,8 @@ function createCdsDialogs(logo, preview) {
           pair.append(link);
         }
         const cell = el('div', 'dd-account');
-        cell.append(el('span', '', label), el('bdi', '', name));
+        // Keep the label and account distinct in plain text as well as in the grid.
+        cell.append(el('span', '', label), ' ', el('bdi', '', name));
         pair.append(cell);
         if (name.length > 18) pair.dataset.stack = '';
       });
