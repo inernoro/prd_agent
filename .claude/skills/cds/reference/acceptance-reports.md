@@ -8,6 +8,12 @@
 
 未接入设计时，依据需求、运行地址、实测提交执行同一套验收技能。无需先有稿件或框架，不传 `--task-id`、`--design` 与 `--run`。已有验收任务时从该任务读取检查项。接入设计后从 `design result` 读取对应运行，再按任务编号从 `acceptance get` 读取结果，不在稿件里另建一份测试或重复上传截图。报告只提供当时证据，实时判定以该任务为准。归档前核对项目、稿件、版本、轮次、任务和提交，错配不认领、不绑定。独立报告不能直接代替后续版本的复验。
 
+## 同一画面多人取证
+
+先从当前任务读检查项和断言，再用 [验收归档技能](../../create-visual-test-to-kb/SKILL.md) 的「对接 CDS 设计稿结构化验收账本」关联实拍。共用画面不代表共用证据。遇到同屏多项或多条断言，保留已提交项，只补查缺口。实现方交实测，独立评审回读圈注并判定。
+
+工作区只有 CDS 接入包时，取证前从当前 CDS 的「接入 Agent」获取「视觉验收归档」，或复用本项目授权从同一实例的 `/api/skills/create-visual-test-to-kb/download` 下载。这项多人取证修复随 1.3.1 提供。核对版本并保留本地修改，再按技能的依赖说明加载。独立验收仍可直接开始。
+
 ## 正式验收唯一入口
 
 开发交付需要验收报告，或用户提出页面、功能、回归验收时，先读取 [create-visual-test-to-kb](../../create-visual-test-to-kb/SKILL.md)，不等显式 `/验收` 命令。复杂场景按它的前置要求执行 [acceptance-test-design](../../acceptance-test-design/SKILL.md) → [acceptance-scenario-orchestrator](../../acceptance-scenario-orchestrator/SKILL.md) → 取证归档。

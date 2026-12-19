@@ -872,6 +872,7 @@ async function validateShot(page, path, expectText, allowBlockingOverlay, frameS
  *   - customLoaderSelectors: 项目特有的 loader 选择器
  *   - module: 全面视觉验收时的主业务模块名称，供模块预算门禁计数
  *   - slotId: 全面视觉验收计划中的唯一验收位，供门禁防重复占位和漏测
+ *   - caseId / caseIds: 指定本图对应的检查项，共用截图时逐项列出。assertionId 限定单条断言。
  *   - evidenceState: 当前截图证明的状态，例如入口、输入、加载、结果或失败恢复
  *   - primaryState: 当前截图唯一负责证明的标准状态；全面视觉门禁按它逐项核销
  *   - coverageStates: 当前截图证明的标准状态数组，供全面视觉覆盖门禁逐项核对
@@ -921,11 +922,15 @@ export async function shot(page, outDir, name, caption, opts = {}) {
     allowBlockingOverlay = false,
     boxes: optBoxes,
     caseId,
+    caseIds,
     assertionId,
     evidenceKind,
     actualText,
     actualValue,
   } = opts;
+  if (caseIds != null && (!Array.isArray(caseIds) || !caseIds.every(id => typeof id === 'string' && id.trim()))) {
+    throw new Error('caseIds 应为检查项编号数组');
+  }
   assertOutsideRepo(outDir, '截图输出目录');
   require('fs').mkdirSync(outDir, { recursive: true });
   const path = `${outDir}/${name}.png`;
@@ -1121,6 +1126,7 @@ export async function shot(page, outDir, name, caption, opts = {}) {
     ...(pixelBoxes.length ? { pixelBoxes } : {}),
     ...(marks.length ? { marks } : {}),
     ...(caseId ? { caseId } : {}),
+    ...(caseIds?.length ? { caseIds: [...new Set(caseIds)] } : {}),
     ...(assertionId ? { assertionId } : {}),
     ...(evidenceKind ? { evidenceKind } : {}),
     ...(frameSelector !== undefined ? { frameTextChecked: warnings.length === 0 } : {}),
