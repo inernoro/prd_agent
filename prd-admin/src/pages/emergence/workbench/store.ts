@@ -116,8 +116,8 @@ const workbench = create<Workbench>((set, get, api) => {
   let watching: { id: string; abort: AbortController } | undefined;
   /** 换了一次涌现以后，上一次迟到的结果不许盖过来 */
   let generation = 0;
-  // 同样的文字也可能是用户在发送后重新输入的。
-  let questionVersion = 0;
+  // 回执属于发起时的画布。切换画布和重新编辑是两件事，改回同样的文字也算新稿。
+  let submitting: { tree: string; edited: boolean } | undefined;
   const leave = () => {
     generation += 1;
     watching?.abort.abort();
@@ -125,6 +125,7 @@ const workbench = create<Workbench>((set, get, api) => {
   };
   registerLogoutReset(() => {
     leave();
+    submitting = undefined;
     set(api.getInitialState(), true);
   });
   /** 正在存的试用结果。写回方向前先等它们存完 */
@@ -200,18 +201,21 @@ const workbench = create<Workbench>((set, get, api) => {
 
   async function start(input: StartEmergenceRunInput) {
     if (get().busy || active(get().session.run)) return false;
-    const mine = generation, version = questionVersion;
+    const mine = generation, sent = { tree: get().session.id, edited: false };
+    submitting = sent;
     set({ busy: true });
     try {
       const treeId = await ensureTree();
-      if (!treeId) return false;
+      if (!treeId || submitting !== sent) return false;
+      sent.tree = treeId;
       const result = await startEmergenceRun(treeId, input, crypto.randomUUID());
+      if (submitting !== sent) return false;
+      if (result.success && !sent.edited && (input.kind === 'launch' || input.kind === 'discuss')) {
+        writeDraft(draftKey(treeId), { text: '' });
+        if (get().session.id === treeId) set({ draft: '' });
+      }
       if (mine !== generation) return result.success;
       if (!result.success) { fail(result.error?.message); if (result.error?.code === 'EMERGENCE_BUSY') await refresh(); return false; }
-      if ((input.kind === 'launch' || input.kind === 'discuss') && version === questionVersion) {
-        writeDraft(draftKey(treeId), { text: '' });
-        set({ draft: '' });
-      }
       /* 已经有方向的再涌现一次，服务端另开了一棵，跟过去 */
       const run = result.data.run;
       /* 问过的：服务端没有再跑，直接打开上次的结果 */
@@ -226,7 +230,12 @@ const workbench = create<Workbench>((set, get, api) => {
       set((state) => ({ session: { ...state.session, run } }));
       await refresh();
       return true;
-    } finally { set({ busy: false }); }
+    } finally {
+      if (submitting === sent) {
+        submitting = undefined;
+        set({ busy: false });
+      }
+    }
   }
 
   return {
@@ -235,7 +244,7 @@ const workbench = create<Workbench>((set, get, api) => {
 
     patch: (change) => {
       if (change.draft !== undefined) {
-        questionVersion++;
+        if (submitting && submitting.tree === get().session.id) submitting.edited = true;
         writeDraft(draftKey(get().session.id), { text: change.draft });
       }
       set(change);

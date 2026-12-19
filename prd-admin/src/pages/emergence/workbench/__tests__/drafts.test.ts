@@ -16,6 +16,17 @@ const user = { userId: 'alice', username: 'a', displayName: '甲', role: 'QA' as
 const accepted = { success: true, data: { treeId: 't' } };
 const rejected = { success: false, error: { message: '未受理' } };
 
+async function sendAndWaitForReceipt(launch = false) {
+  await current().open('t');
+  current().patch({ draft: '怎么写？' });
+  let reply!: (result: typeof accepted | typeof rejected) => void;
+  const receipt = new Promise(resolve => { reply = resolve; });
+  api.start.mockReturnValueOnce(receipt);
+  const sending = launch ? current().launch() : current().ask('怎么写？');
+  await vi.waitFor(() => expect(api.start).toHaveBeenCalledOnce());
+  return async (result: typeof accepted | typeof rejected) => { reply(result); await sending; };
+}
+
 beforeEach(() => {
   useAuthStore.setState({ user });
   api.create.mockResolvedValue({ success: true, data: { tree: { id: 't' } } });
@@ -68,6 +79,39 @@ it('受理前又写了相同的提问也保留，清空和其他画布互不影�
   expect(current().draft).toBe(draft);
   current().patch({ draft: '' });
   expect(readDraft(draftKey('t'))).toBeUndefined();
+});
+
+it.each([true, false])('提问后先离开，迟到的回执只处理原画布的草稿（已受理 %s）', async success => {
+  const reply = await sendAndWaitForReceipt();
+  current().startNew();
+  current().patch({ draft: '第二份草稿' });
+  await reply(success ? accepted : rejected);
+  expect(current().session.id).toBe('');
+  expect(current().draft).toBe('第二份草稿');
+  await current().open('t');
+  expect(current().draft).toBe(success ? '' : '怎么写？');
+  expect(readDraft(draftKey(''))?.text).toBe('第二份草稿');
+});
+
+it('切回原画布又重写相同内容时，迟到的成功回执不能清掉新稿', async () => {
+  const reply = await sendAndWaitForReceipt(true);
+  current().startNew();
+  await current().open('t');
+  current().patch({ draft: '' });
+  current().patch({ draft: '怎么写？' });
+  await reply(accepted);
+  expect(current().draft).toBe('怎么写？');
+  expect(readDraft(draftKey('t'))?.text).toBe('怎么写？');
+});
+
+it('换账号后进入同一画布，上一位用户的回执不能清掉当前草稿', async () => {
+  const reply = await sendAndWaitForReceipt();
+  useAuthStore.getState().login({ ...user, userId: 'bob' }, 'test');
+  await current().open('t');
+  current().patch({ draft: '另一份' });
+  await reply(accepted);
+  expect(current().draft).toBe('另一份');
+  expect(readDraft(draftKey('t'))?.text).toBe('另一份');
 });
 
 it('只接续同一浏览位置的有效草稿，不覆盖显式跳转，删除成功才清掉对应画布', async () => {
