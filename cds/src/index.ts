@@ -3154,13 +3154,21 @@ if (process.env.CDS_USE_FORWARDER === '1') {
 schedulerService.setCoolFn(async (slug: string, cause = 'capacity') => {
   const branch = stateService.getBranch(slug);
   if (!branch) return;
+  const explicit = cause === 'manual' || cause === 'api';
+  const trigger = explicit ? 'manual' : 'scheduler';
+  const actor = cause === 'manual' ? 'user' : cause === 'api' ? 'api' : 'scheduler';
+  const reason = {
+    manual: '用户手动休眠', api: '通过 API 请求休眠',
+    idle: '调度器自动降温，超过空闲时间上限', capacity: '调度器自动降温，热分支数量达到上限',
+    memory: '调度器自动降温，预览内存达到上限', startup: '调度器自动降温，为等待启动的部署释放内存',
+  }[cause];
   const branchOperationLease = beginBackgroundBranchOperation({
     branchId: slug,
     kind: 'scheduler-cooling',
-    trigger: 'scheduler',
-    actor: 'scheduler',
+    trigger,
+    actor,
     source: 'schedulerService.setCoolFn',
-    reason: '调度器降温（保留容器，可秒级唤醒）',
+    reason,
   });
   let branchOperationFinalStatus: 'completed' | 'failed' | 'cancelled' = 'completed';
   try {
@@ -3172,7 +3180,7 @@ schedulerService.setCoolFn(async (slug: string, cause = 'capacity') => {
     const resident = serviceRuntimeRefs(svc).some(runtime => observed?.has(runtime.containerName));
     if (resident || ['running', 'starting', 'restarting'].includes(svc.status)) {
       try {
-        await stopServiceForCooling({ service: svc, container: containerService,
+        await stopServiceForCooling({ service: svc, container: containerService, reason,
           assertCurrent: () => branchOperationLease?.assertCurrent(`scheduler cooling after ${svc.profileId}`),
           confirmedStopped: forgetConfirmedStoppedContainers,
           context: {
@@ -3181,8 +3189,8 @@ schedulerService.setCoolFn(async (slug: string, cause = 'capacity') => {
           branchId: branch.id,
           profileId: svc.profileId,
           operationId: branchOperationLease?.operationId || null,
-          actor: 'scheduler',
-          trigger: 'scheduler',
+          actor,
+          trigger,
           operation: 'scheduler-cooling',
           source: 'schedulerService.setCoolFn',
           },
@@ -3205,14 +3213,14 @@ schedulerService.setCoolFn(async (slug: string, cause = 'capacity') => {
       branchOperationLease?.assertCurrent(`scheduler cooling before replica ${replicaSet.profileId}--${member.id}`);
       if (member.containerName) {
         try {
-          await containerService.stop(member.containerName, '调度器降温（保留容器，可秒级唤醒）', {
+          await containerService.stop(member.containerName, reason, {
             kind: 'cds-stop-idle',
             projectId: branch.projectId,
             branchId: branch.id,
             profileId: `${replicaSet.profileId}--${member.id}`,
             operationId: branchOperationLease?.operationId || null,
-            actor: 'scheduler',
-            trigger: 'scheduler',
+            actor,
+            trigger,
             operation: 'scheduler-cooling-replica-member',
             source: 'schedulerService.setCoolFn',
           });
@@ -3259,19 +3267,20 @@ schedulerService.setCoolFn(async (slug: string, cause = 'capacity') => {
     serverEventLogStore: activeServerEventLogStore,
     message: 'captured after scheduler cooling stop preserved containers',
     operationId: branchOperationLease?.operationId || null,
-    actor: 'scheduler',
-    trigger: 'scheduler',
+    actor,
+    trigger,
   });
   branch.status = 'idle';
   // 直接记录实际触发条件，避免按空闲时长推断错误。
   branch.lastStoppedAt = new Date().toISOString();
-  const reason = { idle: '超过空闲时间上限', capacity: '热分支数量达到上限',
-    memory: '预览内存达到上限', startup: '为等待启动的部署释放内存' }[cause];
-  branch.lastStopReason = `调度器自动降温，${reason}。已停止预览，保留容器以便唤醒。`;
-  rememberReclaim(branch, { at: branch.lastStoppedAt, cause, result: 'cooled', reason: branch.lastStopReason });
+  branch.lastStopReason = reason + '。已停止预览，保留容器以便唤醒。';
+  const operationId = branchOperationLease?.operationId;
+  rememberReclaim(branch, { at: branch.lastStoppedAt, cause, result: 'cooled', reason: branch.lastStopReason, operationId });
   activeServerEventLogStore?.record({ category: 'container', severity: 'info', source: 'preview-retention',
     action: 'preview.cooled', projectId: branch.projectId, branchId: branch.id, message: branch.lastStopReason,
-    details: { cause, services: Object.keys(branch.services) } });
+    operationId, details: { cause, actor, trigger, services: Object.keys(branch.services) } });
+  // This field identifies the cooling mechanism for wake/reconciliation. The
+  // bounded receipt above identifies who requested it, even after revival.
   branch.lastStopSource = 'scheduler';
   // 同步追加项目活动日志，便于在分支日志面板里看到时间线。
   try {
@@ -3279,7 +3288,7 @@ schedulerService.setCoolFn(async (slug: string, cause = 'capacity') => {
       type: 'stop',
       branchId: slug,
       branchName: branch.branch,
-      actor: 'scheduler',
+      actor,
       note: branch.lastStopReason,
     });
   } catch { /* activity log 是辅助手段，失败不影响主流程 */ }
