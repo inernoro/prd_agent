@@ -356,6 +356,20 @@ describe('一直往下拆：每一层都是整卡，横着铺在上一级下面'
     }
     expect(frame(open)).toEqual(openingView(boxes, size, room(612, 448), open));
   });
+  it('重开三方向时原问题避开工具条，长摘要只缩到刚好能读，短窗优先主卡', () => {
+    const screen = { width: 1092, height: 632, over: [], below: 14, goal: { y: 176, top: 48 } };
+    const view = { zoom: 1, x: 152, y: -155 };
+    for (const y of [413, 545]) {
+      const row = [0, 1, 2].map(i => ({ x: i * 270, y, w: LANE, height: 272 }));
+      const at = revealPrimary(view, row, screen);
+      expect(at.zoom).toBeCloseTo(y === 413 ? 1 : 570 / 651);
+      expect(at.y + 176 * at.zoom).toBeGreaterThanOrEqual(48);
+      expect(at.y + (y + 282) * at.zoom).toBeLessThanOrEqual(618);
+      const short = revealPrimary(view, row, { ...screen, height: 448, below: 92 });
+      expect(short.zoom).toBe(1);
+      expect(short.y + (y + 282) * short.zoom).toBeLessThanOrEqual(356);
+    }
+  });
   it('全图回到选中卡恢复可读比例，手动缩小或已经能读时不改缩放', () => {
     const overview = { x: 20, y: 114, zoom: .2517 };
     expect(readingView(overview)).toBe(overview);

@@ -264,10 +264,16 @@ for (const width of [1280, 1024, 800]) test(`多层历史切回首排时三个�
         });
     });
   })).toBe(true);
+  // 桌面重开和第一次展开右栏时，原问题也应该露在顶部操作条下方。
+  const checkTitle = () => expect.poll(() => page.locator('.emw-origin-title').evaluate(title =>
+    title.getBoundingClientRect().top - document.querySelector('[data-testid="tree-card"]')!.getBoundingClientRect().bottom,
+  )).toBeGreaterThanOrEqual(0);
   await check();
+  if (width === 1280) await checkTitle();
   await roots.first().locator('h3').click();
   await expect(page.getByTestId('note-text')).toBeInViewport({ ratio: .999 });
   await check();
+  if (width === 1280) await checkTitle();
   await page.getByRole('button', { name: '查看全图' }).click();
   await expect.poll(() => roots.first().evaluate(el => el.getBoundingClientRect().width)).toBeLessThan(125);
   await roots.last().locator('h3').click();

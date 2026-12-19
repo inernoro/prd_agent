@@ -505,12 +505,15 @@ function MapInner({ session, narrow = false, capture, orderKey }: MapProps & { o
   latest.current = { target, sizes, focus, dense, picked: selected, directions, primaryIds };
   const held = useRef(moved); held.current = moved;
   /* 卡片与新生成的整排共用实际可见范围。 */
-  const viewRoom = useCallback(() => {
+  const viewRoom = useCallback((primary = false) => {
     const { width, height } = store.getState(), map = document.querySelector('[data-testid=direction-map]')!.getBoundingClientRect();
     const over = [...document.querySelectorAll('.emw-mapbar > button, .emw-mini, .emw-zoom')].map(el => el.getBoundingClientRect()).filter(r => r.width > 0).map(r => ({ l: r.left - map.left, t: r.top - map.top, r: r.right - map.left, b: r.bottom - map.top }));
-    // 窄窗手动展开详情时，方向操作条可能只能停到底部。平移前它还在画面外，提前留出位置。
-    const now = latest.current, dock = now.dense || (now.picked && now.primaryIds && (width < PRIMARY_WIDTH || height < 520));
-    return { width, height, below: dock ? 92 : 14, over };
+    // 主方向与原点之间留有操作条的位置。窄窗或上下分栏时，它仍可能停靠到底部。
+    const now = latest.current, dock = (!primary && now.dense) || (now.picked && now.primaryIds && (width < PRIMARY_WIDTH || height < 520));
+    const title = primary && document.querySelector<HTMLElement>('.emw-origin-title');
+    const bar = primary && document.querySelector('.emw-mapbar')?.getBoundingClientRect();
+    const goal = title && bar ? { y: title.offsetTop, top: bar.bottom - map.top + 8 } : undefined;
+    return { width, height, below: dock ? 92 : 14, over, goal };
   }, [store]);
   const bare = useCallback((view: Viewport, card: { l: number; t: number; r: number; b: number }) => reveal(view, card, viewRoom()), [viewRoom]);
   const shown = useCallback((view: Viewport, id?: string): Viewport => {
@@ -533,7 +536,7 @@ function MapInner({ session, narrow = false, capture, orderKey }: MapProps & { o
     const now = latest.current, at = now.target.get(id), height = (k: string) => now.sizes.get(k)?.height ?? 300;
     if (down && !manual.current && now.primaryIds?.includes(id)) {
       const primary = now.primaryIds.map(k => ({ ...now.target.get(k)!, height: height(k) }));
-      const next = revealPrimary(view, primary, viewRoom());
+      const next = revealPrimary(view, primary, viewRoom(true));
       if (next !== current) void flow.setViewport(next, { duration: isStill() ? 0 : 260 });
       return;
     }
@@ -550,10 +553,11 @@ function MapInner({ session, narrow = false, capture, orderKey }: MapProps & { o
     const room = { width, height, card: cardSize(), dense: now.dense }, size = (id: string) => now.sizes.get(id)?.height;
     const boxes = all && held.current.size ? new Map([...now.target].map(([id, box]) => [id, { ...box, ...held.current.get(id) }])) : now.target;
     const primary = !all && !manual.current && now.primaryIds && !held.current.size
-      ? { ids: now.primaryIds, screen: viewRoom() } : undefined;
+      ? { ids: now.primaryIds, screen: viewRoom(true) } : undefined;
     // 窄窗在绘制前会收起自动展开的详情，首屏只看仍然选中的卡，忽略上次的焦点。
     const focus = primary && !now.dense ? now.picked : now.focus;
-    const view = all ? wholeView(boxes, size, room) : shown(openingView(boxes, size, room, focus, primary), now.picked);
+    const start = all ? wholeView(boxes, size, room) : openingView(boxes, size, room, focus, primary);
+    const view = all || (now.picked && primary?.ids.includes(now.picked)) ? start : shown(start, now.picked);
     void flow.setViewport(view, { duration: isStill() ? 0 : 420 });
   }, [flow, store, shown, viewRoom]);
 

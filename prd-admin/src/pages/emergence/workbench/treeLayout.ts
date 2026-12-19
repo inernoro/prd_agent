@@ -91,12 +91,22 @@ export function openingView(boxes: Map<string, Box>, size: (id: string) => numbe
 }
 
 type Frame = { l: number; t: number; r: number; b: number };
-type ViewRoom = { width: number; height: number; below: number; over: Frame[] };
+type ViewRoom = { width: number; height: number; below: number; over: Frame[]; goal?: { y: number; top: number } };
 
 /** 历史三方向展开详情时，用当前缩放让出侧栏。窄窗上下分栏后也给整排留出外圈。 */
 export function revealPrimary(view: Viewport, cards: (Box & { height: number })[], room: ViewRoom): Viewport {
-  const zoom = Math.min(view.zoom, Math.max(.15, (room.width - 2 * FRAME_PAD) / PRIMARY_SPAN));
-  return revealResults(zoom === view.zoom ? view : { ...view, zoom }, cards, room);
+  let zoom = Math.min(view.zoom, Math.max(.15, (room.width - 2 * FRAME_PAD) / PRIMARY_SPAN));
+  let y = view.y;
+  // 原问题和首排能一起读时，把标题让到工具栏下。高度不足时仍优先看全三张卡。
+  if (room.goal && cards.length) {
+    const span = Math.max(...cards.map(c => c.y + c.height)) + 10 - room.goal.y;
+    const fit = (room.height - room.below - room.goal.top) / span;
+    if (fit >= READABLE / BODY) {
+      zoom = Math.min(zoom, fit);
+      y = Math.max(y, room.goal.top - room.goal.y * zoom);
+    }
+  }
+  return revealResults(zoom === view.zoom && y === view.y ? view : { ...view, y, zoom }, cards, room);
 }
 
 /** 只有从「查看全图」主动回到卡片时才恢复阅读比例。手动缩放不设下限。 */
