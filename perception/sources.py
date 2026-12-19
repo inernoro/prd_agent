@@ -11,6 +11,8 @@ import time
 from datetime import datetime, timezone
 from urllib import error, parse, request
 
+from . import receipts
+
 CDS = "cds-self-monitor"
 MAP = "prd-agent"
 DISK = "host.disk-used-percent"
@@ -179,7 +181,33 @@ def map_health(doc):
     return facts
 
 
-def inspections(doc):
+def inspection_notice(row, receipt_key):
+    """Never retain the recipient, channel, report URL or free-form result."""
+    notice = row.get("notification")
+    if not isinstance(notice, dict):
+        return {}
+    outcome = notice.get("outcome")
+    at = timestamp(notice.get("at"))
+    received = timestamp(row.get("receivedAt"))
+    if not received or at > received + 300_000:
+        return {}
+    route = receipts.route(receipt_key, row["id"], notice)
+    if outcome == "failed":
+        denied = bool(at) and row["id"] == "core-business-48h" and any(
+            c.get("id") == "F31" and c.get("outcome") == "fail"
+            and timestamp(c.get("checkedAt")) == at
+            and "通知目标未获授权" in str(c.get("result", "")) for c in row["checks"])
+        # A resubmission changes receivedAt, not the time of the original attempt.
+        failed = at or timestamp(row.get("lastCompletedAt")) or timestamp(row.get("registeredAt"))
+        return dict(failedAt=failed, denied=denied, route=route)
+    # CDS validates the link. Acceptance is not proof of device delivery.
+    evidence = notice.get("evidenceUrl")
+    if outcome == "accepted" and route and at and isinstance(evidence, str) and evidence.strip():
+        return dict(acceptedAt=at, route=route)
+    return {}
+
+
+def inspections(doc, receipt_key=None):
     if doc["projectId"] != MAP:
         raise ValueError
     facts = {}
@@ -204,7 +232,8 @@ def inspections(doc):
             # Store only fixed, verifiable coverage flags, never untrusted report text.
             literarySkipped=any(c.get("id") == "F14" and c.get("name") == "文学创作、保存与回读"
                                 and c.get("outcome") == "skipped" for c in row["checks"]),
-            runnerUnavailable="未暴露 durable 运行面" in str(row.get("executor", "")))
+            runnerUnavailable="未暴露 durable 运行面" in str(row.get("executor", "")),
+            notice=inspection_notice(row, receipt_key))
     return facts
 
 
@@ -530,7 +559,7 @@ def board_reference(started, timeout):
     return dict(coverage=coverage, sync=board.get("sync", {}))
 
 
-def collect(source, projects, timeout=10):
+def collect(source, projects, timeout=10, *, receipt_key=None):
     """Fixed endpoints only. No probes, model calls, deployment or notification writes."""
     started = clock()
     outcome, data = "invalid", None
@@ -585,7 +614,7 @@ def collect(source, projects, timeout=10):
             raise ValueError
         response = catalog(host, started, timeout) if source == "board" else get_json(host + path, key, timeout)
         convert = {"overview": lambda d: overview(d, projects), "map": map_health,
-                   "inspections": inspections, "dispatch": lambda d: dispatch(d, projects, started),
+                   "inspections": lambda d: inspections(d, receipt_key), "dispatch": lambda d: dispatch(d, projects, started),
                    "blocks": lambda d: rejections(d, cutoff, started), "streams": streams,
                    "board": lambda data: data, "janitor": janitor,
                    "handoffs": lambda d: handoffs(d, clock())}

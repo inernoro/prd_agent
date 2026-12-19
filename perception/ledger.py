@@ -9,8 +9,9 @@ import sqlite3
 import tempfile
 from pathlib import Path
 
-from .analysis import DIRECT, HOUR, MINUTE, analyze
-from .sources import MAP
+from . import receipts
+from .analysis import DIRECT, HOUR, MINUTE, analyze, signal_key
+from .sources import INSPECTION, MAP
 
 TTL = {"overview": 3 * MINUTE, "verifier": 2 * MINUTE, "board": 61 * MINUTE, "boardReference": 61 * MINUTE}
 PRIORITY = ("warn", "failed", "check", "gap", "verifying")
@@ -77,7 +78,7 @@ def open_db(path, projects):
     db = sqlite3.connect(private_directory(path) / "state.sqlite3", timeout=10)
     db.row_factory = sqlite3.Row
     db.execute("PRAGMA foreign_keys=ON")
-    db.executescript(SCHEMA)
+    db.executescript(SCHEMA + receipts.SCHEMA)
     with db:
         db.execute("BEGIN IMMEDIATE")
         scope = ",".join(sorted(projects))
@@ -89,7 +90,29 @@ def open_db(path, projects):
             for row in db.execute("SELECT payload FROM samples WHERE source='streams' ORDER BY started"):
                 remember_streams(db, json.loads(row["payload"]))
             db.execute("PRAGMA user_version=1")
+        if db.execute("PRAGMA user_version").fetchone()[0] == 1:
+            bind_inspections(db)
+            db.execute("PRAGMA user_version=2")
     return db
+
+
+def bind_inspections(db):
+    """Preserve existing IDs and assignments when binding a target to a specific check."""
+    active = {r["signal"]: r for r in db.execute(
+        "SELECT id,signal,card FROM cases WHERE closed IS NULL AND project=?", (MAP,))}
+    if not active:
+        return
+    for record in db.execute("SELECT payload FROM samples WHERE source='overview' ORDER BY started DESC"):
+        for row in (json.loads(record["payload"]).get("data") or {}).get("rows", []):
+            if row["project"] != MAP:
+                continue
+            case = active.pop(row["target"], None)
+            if case and row["component"].startswith(INSPECTION):
+                key = signal_key(row)
+                card = dict(json.loads(case["card"]), key=key)
+                db.execute("UPDATE cases SET signal=?,card=? WHERE id=?", (key, encode(card), case["id"]))
+        if not active:
+            break
 
 
 def remember_streams(db, record):
@@ -129,6 +152,8 @@ def save(db, record):
         return
     if source == "streams":
         remember_streams(db, record)
+    if source == "inspections" and record["outcome"] == "ok":
+        receipts.remember(db, record)
     db.execute("INSERT INTO samples VALUES (?,?,?)", (source, begin, encode(record)))
     db.execute("""DELETE FROM samples WHERE source=? AND started IN
                (SELECT started FROM samples WHERE source=? ORDER BY started DESC LIMIT -1 OFFSET 48)""",
@@ -433,9 +458,13 @@ def transition(db, card, now):
             db.execute("UPDATE cases SET closed=?,seen=? WHERE id=?", (now, observed, case))
             event(db, case, now, "closed", card)
             return
-        card = dict(old, facts=[], state="verifying", observedAt=observed, targetIds=card["targetIds"],
-                    evidence="新样本已通过一次，等待第二次。",
-                    action="等待同一目标的下一次独立采样。")
+        if card.get("noticeAcceptedAt"):
+            card.update(state="verifying", evidence=card["evidence"] + "已通过一次，等待第二次。",
+                        action="核对设备实收情况，等待同一目标的下一次独立采样。")
+        else:
+            card = dict(old, facts=[], state="verifying", observedAt=observed, targetIds=card["targetIds"],
+                        evidence="新样本已通过一次，等待第二次。",
+                        action="等待同一目标的下一次独立采样。")
         good = observed
     else:
         if state != "gap" and observed < row["seen"] and not any(
@@ -446,12 +475,18 @@ def transition(db, card, now):
         good = 0
     if not card["targetIds"] and old["targetIds"]:
         card = dict(card, targetIds=old["targetIds"])
+    if "inspectionStage" in old:
+        card.setdefault("inspectionStage", old["inspectionStage"])
     separate_dispatch(card, old)
     seen = row["seen"] if state == "gap" else max(observed, row["seen"])
     db.execute("UPDATE cases SET card=?,seen=?,good=? WHERE id=?", (encode(card), seen, good, case))
     baseline = old.get("previousDispatch", old)
     pressure = "remainingPoints" in card and card["remainingPoints"] < old.get("remainingPoints", card["remainingPoints"])
     escalated = (pressure or state == "failed" and old["state"] != "failed"
+                 or card.get("noticeFailedAt", 0) > old.get("noticeFailedAt", 0)
+                 or card.get("noticeDenied") and not old.get("noticeDenied")
+                 or card.get("noticeCount", 0) > old.get("noticeCount", 1)
+                 or card.get("inspectionStage") == "overdue" and old.get("inspectionStage") in ("soon", "current")
                  or card.get("verifierRef") and (card["verifierRef"] != old.get("verifierRef")
                                                 or card["verifierSince"] > old.get("verifierSince", 0))
                  or card.get("lastFailureAt") == old.get("lastFailureAt") and "lastFailureCount" in old
@@ -467,6 +502,8 @@ def transition(db, card, now):
         # Keep the historical receipt and owner. Previous tests did not cover this escalation.
         db.execute("DELETE FROM reviews WHERE id=?", (case,))
     if (old["state"] != card["state"] or old["title"] != card["title"]
+            or old.get("noticeAcceptedAt") != card.get("noticeAcceptedAt")
+            or old.get("inspectionStage") != card.get("inspectionStage")
             or old.get("blockedOnly") and card.get("thresholdAt")
             or old.get("verifierSince") and not old.get("thresholdAt") and card.get("thresholdAt")):
         event(db, case, now, "changed", card)
@@ -481,7 +518,7 @@ def expire_confirmations(db, projects, now):
     pending = db.execute("SELECT id,project,signal,card FROM cases WHERE closed IS NULL AND good>0").fetchall()
     if not pending:
         return
-    previous = analyze(latest(db), projects, now, TTL)
+    previous = analyze(latest(db), projects, now, TTL, receipts.summary(db, now))
     valid = {(c["projectId"], c["key"]): c.get("_samples", dict.fromkeys(c["targetIds"], c["observedAt"]))
              for c in previous["cards"] if c["state"] == "ok"}
     for row in pending:
@@ -518,7 +555,7 @@ def _report(db, projects, now, records, path, required):
             stream["data"]["retained"] = stream_window(db, now)
         for name in required:
             snapshots.setdefault(name, dict(outcome="missing", at=0, data=None))
-        data = analyze(snapshots, projects, now, TTL)
+        data = analyze(snapshots, projects, now, TTL, receipts.summary(db, now))
         cards = data.pop("cards")
         current = {(c["projectId"], c["key"]): c for c in cards}
         for row in db.execute("SELECT * FROM cases WHERE closed IS NULL"):

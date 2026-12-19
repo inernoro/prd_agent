@@ -14,6 +14,7 @@ import sqlite3
 import sys
 import time
 
+from . import receipts
 from .analysis import DIRECT_PERIOD, LEVELS, stamp
 from .ledger import TTL, history, open_db, report, review, take
 from .sources import CDS, MAP, WEBHOOK, clock, collect, identifier
@@ -117,7 +118,7 @@ def dispatch_sample(record):
                 and not r["unavailable"] and r["value"] is not None and 0 < r["at"] <= record["at"]), default=None)
 
 
-def readings(projects, options, once=False):
+def readings(projects, options, once=False, receipt_key=None):
     """Keep at most one reader per source. A stuck socket cannot delay the clock or process exit."""
     inbox = Queue()
     selected = channels(projects, options.diagnose, getattr(options, "compare_board", False))
@@ -131,7 +132,7 @@ def readings(projects, options, once=False):
             signal.signal(sig, lambda *_: inbox.put(stopped))
 
     def reader(name):
-        result = collect(name, projects, options.timeout)
+        result = collect(name, projects, options.timeout, receipt_key=receipt_key if name == "inspections" else None)
         inbox.put((result, time.monotonic()))
 
     def timed_out(name):
@@ -189,12 +190,14 @@ def signature_of(card):
     return (card["state"], card["taken"], card.get("review"), card.get("remainingPoints"),
             card.get("bursts"), card.get("unmatched"), card["trail"].get("firstBlockedAt"),
             dispatch.get("lastFailureAt"), card.get("lastFailureCount"), card.get("verifierSince"),
-            dispatch.get("activeDispatch"), dispatch.get("activeBlocked"))
+            dispatch.get("activeDispatch"), dispatch.get("activeBlocked"),
+            card.get("noticeFailedAt"), card.get("noticeDenied"), card.get("noticeCount"),
+            card.get("noticeAcceptedAt"), card.get("inspectionStage"))
 
 
 def poll(db, path, projects, options):
     previous = None
-    for record in readings(projects, options):
+    for record in readings(projects, options, receipt_key=receipts.key_for(db)):
         data = report(db, projects, clock(), records=[record] if record else [], path=path,
                       required=() if record else channels(projects))
         signature = {c["id"]: signature_of(c) for c in data["cases"]}
@@ -287,7 +290,7 @@ def main():
             return
         records = []
         if args.command == "check":
-            records = list(readings(projects, args, once=True))
+            records = list(readings(projects, args, once=True, receipt_key=receipts.key_for(db)))
         data = report(db, projects, clock(), records=records, path=path if records else None,
                       required=channels(projects))
         show(data, args.json)

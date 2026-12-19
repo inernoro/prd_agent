@@ -188,11 +188,20 @@ def facts(row, extra):
     return []
 
 
+def signal_key(row):
+    if row["project"] == MAP:
+        if row["component"].startswith(INSPECTION):
+            return row["target"] + "/" + row["component"]
+        if row["component"] in EXTRA:
+            return "map." + row["component"]
+    return row["target"]
+
+
 def classify(row, now, extra):
     project, name, at = row["project"], row["component"], row["at"]
     level = phase(row, now)
     title = NAMES.get(name, "自检数据源" if row.get("collection") else "订阅目标")
-    key = "map." + name if project == MAP and name in EXTRA else row["target"]
+    key = signal_key(row)
     value, limit = row["value"], row["limit"]
     newer = newer_disconnect(row, extra, now) or newer_dispatch(row, extra, now)
     direct = extra.get("map", {}).get(name) if row["target"] == DIRECT else None
@@ -517,7 +526,40 @@ def link_map(group, key, metric, template, now, extra):
     return combined
 
 
-def analyze(sources, projects, now, ttl):
+def inspection_delivery(card, name, notice, now):
+    """One inspection case can carry evidence about both the runner and its notification."""
+    failure, acceptance = notice.get("failedAt", 0), notice.get("acceptedAt", 0)
+    if not 0 < failure <= now:
+        return
+    if failure < acceptance <= now:
+        card["noticeAcceptedAt"] = acceptance
+        note = f"{stamp(acceptance)} 已记录通知受理回执，尚未验证设备送达。"
+        card["evidence"] += note
+        if card["state"] == "ok" and card["observedAt"] <= acceptance:
+            card.update(state="verifying", evidence=note,
+                        action="等待回执之后的两次独立监测读数。")
+        return
+    denied = notice.get("denied", False)
+    count = notice.get("count", 1)
+    if count > 1:
+        unresolved = f"最近一次通知失败在 {stamp(failure)}。共 {count} 条通知线路待核实。"
+        if denied:
+            unresolved += "其中有通知目标未获授权。"
+    else:
+        unresolved = f"{stamp(failure)} 巡检通知失败。" + ("记录显示通知目标未获授权。" if denied else "")
+    action = ("核对指定收件人的配置和授权。" if denied else "查验本次通知失败原因。")
+    if card["state"] in ("gap", "quiet"):
+        card["inputGap"] = True
+    if card["state"] in ("ok", "verifying"):
+        card.update(title=NAMES.get(name, "巡检") + "通知失败", evidence="", action="")
+    card.update(state="check", noticeFailedAt=failure, noticeDenied=denied, noticeCount=count,
+                observedAt=max(card["observedAt"], failure),
+                evidence=card["evidence"] + unresolved + "未见后续受理回执。",
+                action=card["action"] + action + "确认后续受理凭据和设备送达情况。")
+    card["facts"] = card["facts"][:2] + [dict(label="巡检通知", value="目标未授权" if denied else "失败")]
+
+
+def analyze(sources, projects, now, ttl, receipts=None):
     """The worker and an offline query both use the same source-expiration rules."""
     cards = []
     extra = {}
@@ -555,14 +597,29 @@ def analyze(sources, projects, now, ttl):
     templates = {}
     for row in rows:
         name = row["component"]
+        notice = {}
+        plan = {}
+        if row["project"] == MAP and name.startswith(INSPECTION):
+            plan = extra.get("inspections", {}).get(name, {})
+            notice = (receipts or {}).get(name, plan.get("notice", {}))
+            if "confirmations" in notice:
+                accepted = notice["confirmations"].get(signal_key(row))
+                notice = dict(failedAt=notice["failedAt"], acceptedAt=accepted) if accepted else {}
         parent = by_id.get(row["parent"])
         if parent and parent["project"] == row["project"] and phase(parent, now) not in ("ok", "verifying"):
             # One collection outage must not create one business incident per dependent metric.
             if not (newer_disconnect(row, extra, now) or newer_rejection(row, extra, now)
-                    or newer_dispatch(row, extra, now) or verifier_risk(row, extra, now)):
+                    or newer_dispatch(row, extra, now) or verifier_risk(row, extra, now)
+                    or notice.get("failedAt") and not notice["failedAt"] < notice.get("acceptedAt", 0) <= now):
                 continue
             row = dict(row, unavailable=True)
         result = classify(row, now, extra)
+        if plan:
+            remaining = plan["due"] - now
+            result["inspectionStage"] = ("overdue" if remaining < 0 else
+                                         "soon" if remaining <= row["interval"] * 1000 else "current")
+        if notice:
+            inspection_delivery(result, name, notice, now)
         if row["project"] == MAP and name in EXTRA:
             grouped.setdefault(name, []).append(result)
             templates.setdefault(name, row)
