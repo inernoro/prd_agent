@@ -1230,29 +1230,34 @@ function hasRegisteredRawMaterial(material?: DesignMaterial): boolean {
 }
 
 // MAP 第 6 版只在 profile 里登记画板说明，色值和字号仍在同版的 colors 和 type 中。
-// 复用内置色板的语义顺序，避免把源文件开头的页面底色当作画板主色。
+// 画板和代码模板会按位置取品牌色、分隔线和状态背景。它们与色板展示顺序不同。
 function mapMaterialDefaults(base: DesignFrameworkProfile, material: DesignMaterial): DesignFrameworkProfile {
   const colors = new Map<string, ColorSwatchSpec>();
   for (const color of extractColorsFromMaterial(material)) {
     // 早期生成器把变量名放在用途开头（"--bg-base · 工作区底色"）。
     const cssVar = color.cssVar.startsWith('--token-color-')
       ? /^(--[\w-]+) · /.exec(color.use)?.[1] : color.cssVar;
-    if (cssVar) colors.set(cssVar, { ...color, cssVar });
+    if (cssVar) colors.set(cssVar, { ...color, cssVar, contrast: '按实际前景与背景组合检查（R-03）' });
   }
   const typeScale = extractTypeFromMaterial(material);
   const defaults = { ...base, typeScale: typeScale.length ? typeScale : base.typeScale };
   if (!colors.size) return defaults;
 
-  const take = (slots: ColorSwatchSpec[]) => slots.flatMap(slot => {
-    const color = colors.get(slot.cssVar);
-    if (!color) return [];
-    colors.delete(slot.cssVar);
-    return [color];
+  const take = (slots: ColorSwatchSpec[], names: string[]) => names.map((name, index) => {
+    const fallback = slots[index];
+    const color = colors.get(name);
+    if (!color) return fallback;
+    colors.delete(name);
+    // 保留随框架登记的语义浅底和深底。材料只给出了状态文字的颜色。
+    return { ...fallback, ...color };
   });
-  const primaryColors = take(base.primaryColors);
-  const neutralColors = take(base.neutralColors);
-  const semanticColors = take(base.semanticColors);
-  const specialColors = [...take(base.specialColors), ...colors.values()];
+  const primaryColors = take(base.primaryColors, ['--button-primary-bg', '--accent-primary']);
+  const neutralColors = take(base.neutralColors, [
+    '--bg-base', '--bg-card', '--border-faint', '--border-subtle',
+    '--text-primary', '--text-secondary', '--text-muted',
+  ]);
+  const semanticColors = take(base.semanticColors, base.semanticColors.map(slot => slot.cssVar));
+  const specialColors = [...colors.values()];
   return { ...defaults, primaryColors, neutralColors, semanticColors, specialColors };
 }
 
