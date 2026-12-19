@@ -1618,6 +1618,10 @@ export const api = {
 
   // ============ Emergence Explorer 涌现探索器 ============
   emergence: {
+    builder: {
+      tree: (treeId: string) => `/api/emergence/builder/trees/${treeId}`,
+      tasks: () => '/api/emergence/builder/tasks',
+    },
     trees: {
       list: () => '/api/emergence/trees',
       create: () => '/api/emergence/trees',

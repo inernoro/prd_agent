@@ -14,10 +14,11 @@ import { ArmedHint } from './LensRail';
 import { growingRun, probingRun, runningOf, useSession, useWorkbench } from './store';
 import { Score, useOpenWork, WorkThumb } from './pieces';
 import { NodeBar } from './NodeBar';
+import { BuilderWorks, useBuilderShelves } from './BuilderShelf';
 import { Cracks, DreamFace } from './FlatArt';
 import { DreamAsk } from './DreamAsk';
 import { DirectionFace, planetOf, Sun } from './Stars';
-import { branchTurns, deferFraming, inBand, LANE, latestOpen, layoutTree, MIN_ZOOM, openingView, pathTo, PRIMARY_WIDTH, readingView, reveal, revealPrimary, revealResults, ROW_GAP, shelfOf, tidyOrder, wholeView, type Box } from './treeLayout';
+import { branchTurns, deferFraming, inBand, LANE, latestOpen, layoutTree, MIN_ZOOM, openingView, pathTo, PRIMARY_WIDTH, primaryRow, readingView, reveal, revealPrimary, revealResults, ROW_GAP, shelfOf, tidyOrder, wholeView, type Box } from './treeLayout';
 
 /**
  * 整棵树都在这里：原点、方向、往下拆的、组合、设想，还有每个方向做成的作品。
@@ -27,13 +28,14 @@ const Dock = ({ id, type, side, style }: { id?: string; type: 'source' | 'target
 const spine = { left: 15 };
 
 /** 一条方向做出来的作品摆在同一个架子上：一两件时写清楚，多了就排成小图 */
-const ShelfNode = memo(function ShelfNode({ data }: NodeProps & { data: { works: EmergenceWork[]; description: string } }) {
+const ShelfNode = memo(function ShelfNode({ data }: NodeProps & { data: { works: EmergenceWork[]; description: string; nodeId: string; builderCount: number } }) {
   const open = useOpenWork();
-  return <div className="emw-shelf" data-testid="shelf" data-many={data.works.length > 2 || undefined}>
+  return <div className="emw-shelf" data-testid="shelf" data-node-id={data.nodeId} data-many={data.works.length + data.builderCount > 2 || undefined}>
     <Dock type="target" side={Position.Left} /><Dock type="source" side={Position.Bottom} />
     {data.works.map(work => (
       <button type="button" className="nodrag" key={work.id} data-testid="work-node" data-kind={work.kind} data-state={work.state} title={`${WORK_LABEL[work.kind]}，${work.stateLabel}`} onClick={event => { event.stopPropagation(); void open(work); }}>
         <WorkThumb work={work} description={data.description} /><span><strong>{WORK_LABEL[work.kind]}</strong><em>{work.stateLabel}</em></span></button>))}
+    {data.builderCount > 0 && <BuilderWorks nodeId={data.nodeId} place="shelf" />}
   </div>;
 });
 
@@ -416,8 +418,9 @@ function MapInner({ session, narrow = false, capture, orderKey }: MapProps & { o
   const ghost = useMemo(() => spot ? latestDraft.current : undefined, [spot]);
 
   const { directions, works } = session;
+  const shelves = useBuilderShelves(Boolean(capture));
   const width = useStore(state => state.width), height = useStore(state => state.height);
-  const dense = works.length > 0 || directions.some(d => d.parentId !== ORIGIN);
+  const dense = works.length > 0 || shelves.size > 0 || directions.some(d => d.parentId !== ORIGIN);
   // 往下追问不会改变首排。插入组合、设想后不能再按三卡宽度取景。
   const primaryIds = useMemo(() => {
     const row = directions.filter(inBand);
@@ -430,7 +433,7 @@ function MapInner({ session, narrow = false, capture, orderKey }: MapProps & { o
   useEffect(() => { if (selected && selected !== ORIGIN) setChosen(selected); }, [selected]);
   useEffect(() => { if (exploring) setChosen(exploring); }, [exploring]);
   const open = capture ? capture.branch : exploring ?? chosen;
-  const target = useMemo(() => layoutTree({ directions, works }, ghost, id => sizes.get(id)?.height, open, expandAll, order), [directions, works, ghost, sizes, open, expandAll, order]);
+  const target = useMemo(() => layoutTree({ directions, works, builderNodeIds: shelves.keys() }, ghost, id => sizes.get(id)?.height, open, expandAll, order), [directions, works, shelves, ghost, sizes, open, expandAll, order]);
   const { shown: glide, startAt } = useGlide(target);
   const { nodes, edges } = useMemo(() => {
     const boxes = capture ? target : new Map([...target].map(([id, b]) => [id, glide.get(id) ?? b]));
@@ -463,9 +466,10 @@ function MapInner({ session, narrow = false, capture, orderKey }: MapProps & { o
       link(d);
     }
     for (const d of session.directions) {
-      const mine = session.works.filter(w => w.nodeId === d.id), id = shelfOf(d.id);
-      if (!mine.length || !target.has(id)) continue;
-      nodes.push({ ...base(id), type: 'shelf', selectable: false, data: { works: mine, description: d.description } });
+      const id = shelfOf(d.id);
+      if (!target.has(id)) continue;
+      const mine = session.works.filter(w => w.nodeId === d.id), builderCount = shelves.get(d.id)?.length ?? 0;
+      nodes.push({ ...base(id), type: 'shelf', selectable: false, data: { works: mine, nodeId: d.id, builderCount, description: d.description } });
       edges.push({ id: `${d.id}>${id}`, source: d.id, sourceHandle: 'b', target: id, type: 'twig', data: { color: planetVar(session, d) } });
     }
     if (ghost && growing && target.has(ghost.id)) {
@@ -478,7 +482,7 @@ function MapInner({ session, narrow = false, capture, orderKey }: MapProps & { o
       edges: edges.filter(e => capture.nodes.has(e.source) && capture.nodes.has(e.target)),
     };
     return { nodes, edges: edges.map(e => dark.has(e.target) ? { ...e, className: 'emw-dim' } : e) };
-  }, [lit, session, selected, ghost, draft, growing, sizes, moved, target, glide, open, capture]);
+  }, [lit, session, shelves, selected, ghost, draft, growing, sizes, moved, target, glide, open, capture]);
 
   const onNodesChange = useCallback((changes: NodeChange[]) => {
     const measured = changes.filter(c => c.type === 'dimensions' && c.dimensions), dragged = changes.filter(c => c.type === 'position' && c.position);
@@ -487,7 +491,7 @@ function MapInner({ session, narrow = false, capture, orderKey }: MapProps & { o
   }, []);
 
   /* 只在开场或作品变化时取景。追加方向由本轮生成跟随，落卡后不能再跳回旧选区。 */
-  const scene = `${works.length}|${sizes.size > 0}`;
+  const scene = `${works.length}|${sizes.size > 0}|${[...shelves].map(([id, items]) => id + '/' + items.length).join('|')}`;
   const store = useStoreApi();
   /* 卡刚露出来时 React Flow 先量好、记下连接点，我们的尺寸要等下一次更新才跟上。这期间滑动动画每帧都在重建卡片，
      它若收到一张不带尺寸的卡，会当成没量过、把刚记下的连接点丢掉；卡的大小之后不再变，它也不会再量，连向这张卡的线就一直不画。
@@ -535,7 +539,7 @@ function MapInner({ session, narrow = false, capture, orderKey }: MapProps & { o
     const current = flow.getViewport(), view = down ? resumeReading(current) : current;
     const now = latest.current, at = now.target.get(id), height = (k: string) => now.sizes.get(k)?.height ?? 300;
     if (down && !manual.current && now.primaryIds?.includes(id)) {
-      const primary = now.primaryIds.map(k => ({ ...now.target.get(k)!, height: height(k) }));
+      const primary = primaryRow(now.primaryIds, now.target, k => now.sizes.get(k)?.height);
       const next = revealPrimary(view, primary, viewRoom(true));
       if (next !== current) void flow.setViewport(next, { duration: isStill() ? 0 : 260 });
       return;

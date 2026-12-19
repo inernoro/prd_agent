@@ -40,6 +40,9 @@ import { Slide } from './Slide';
 import { useRiverLines } from './hero/useRiverLines';
 import './workbench.css';
 import { BuilderDesk } from './BuilderDesk';
+import { BuilderListWorks, BuilderShelfProvider } from './BuilderShelf';
+import type { CanvasView } from './builderDelivery';
+import { useBuilderJobs } from './useBuilderJobs';
 
 /** 全屏：收起左边的系统导航，再请浏览器铺满屏幕。浏览器不肯时至少导航已经收起；按 Esc 退出时导航跟着回来 */
 function useWholeScreen() {
@@ -218,6 +221,7 @@ function DirectionList({ session, onScroll, onPick }: { session: Session; onScro
         <DirectionFace session={session} direction={d} size={depth > 1 ? 30 : 38} />
         <span>{d.stance && <em className="emw-stance" data-testid="stance" data-stance={d.stance}>{STANCE_REGISTRY[d.stance].label}</em>}<strong>{d.title}</strong><small>{d.description}</small><ProbeMark session={session} id={d.id} /></span><ChevronRight size={16} aria-hidden /></button>
       {session.works.filter(w => w.nodeId === d.id).map(w => { const Icon = WORK_REGISTRY[w.kind].icon; return <button type="button" key={w.id} className="emw-list-work" data-testid="list-work" data-kind={w.kind} data-state={w.state} onClick={() => open(w)}><Icon size={15} aria-hidden /><span>{WORK_LABEL[w.kind]}</span><em>{w.stateLabel}</em></button>; })}
+      <BuilderListWorks nodeId={d.id} />
     </li>))}</ul>;
   return <div className="emw-list" data-testid="direction-list" onScroll={e => onScroll(e.currentTarget.scrollTop)}>
     <h2 className="emw-list-origin">{session.origin?.title}</h2>
@@ -334,14 +338,15 @@ export function EmergenceWorkbench() {
   const canvasPreviews = useMemo<{ userId?: string; cache: CanvasPreviewCache }>(() => ({ userId, cache: new Map() }), [userId]);
   const picked = session.directions.find(d => d.id === selected), rooted = selected === ORIGIN;
   const builderKey = JSON.stringify([userId, session.id]);
-  const [builder, setBuilder] = useState<{ scope: string; id: string }>();
+  const [builder, setBuilder] = useState<{ scope: string; id: string; view?: CanvasView }>();
   const [selectTask, setSelectTask] = useState<{ x: number; y: number }>();
   const agentButton = useRef<HTMLButtonElement>(null);
   const developing = mode === 'map' && session.canEdit && builder?.scope === builderKey
     ? session.directions.find(d => d.id === builder.id) : undefined;
-  const openBuilder = (id: string) => {
+  const jobs = useBuilderJobs(userId, mode === 'map' && session.canEdit ? session.id : '', developing?.id);
+  const openBuilder = (id: string, view?: CanvasView) => {
     setSelectTask(undefined);
-    setBuilder({ scope: builderKey, id });
+    setBuilder({ scope: builderKey, id, view });
     patch({ selected: id, reading: undefined });
   };
   const chooseDirection = () => {
@@ -457,7 +462,8 @@ export function EmergenceWorkbench() {
       {mode === 'gather' && <GatherStage key={session.id} session={session} onPhase={onPhase} lines={from.home || session.materials.every(m => m.kind === 'system') ? river.lines : []} flight={flight} />}
 
       <PanelDrafts key={userId}>
-        {developing && <BuilderDesk key={JSON.stringify([builderKey, developing.id])} direction={developing} close={() => setBuilder(undefined)} />}
+        <BuilderShelfProvider index={jobs.index} onOpen={openBuilder}>
+        {developing && <BuilderDesk key={JSON.stringify([builderKey, developing.id])} direction={developing} jobs={jobs} initialView={builder?.view} close={() => { setBuilder(undefined); patch({ selected: undefined }); }} />}
         {mode === 'map' && !developing && <div className="emw-canvas" data-detail={!isMobile && picked && !reading ? '' : undefined}>
           {!isMobile && session.canEdit && <LensRail />}
           {isMobile ? (!picked && !rooted && <DirectionList session={session} onScroll={slide} onPick={openItem} />) : <DirectionMap session={session} narrow={Boolean(picked || rooted || reading)} />}
@@ -466,6 +472,7 @@ export function EmergenceWorkbench() {
           {rooted && <aside className="emw-side" aria-label="参考的原文" hidden={Boolean(reading) && !isMobile}><OriginPanel onClose={() => patch({ selected: undefined })} /></aside>}
           {picked && <aside className="emw-side" aria-label="选定的方向" hidden={Boolean(reading) && !isMobile}><DirectionPanel key={picked.id} direction={picked} onDevelop={() => openBuilder(picked.id)} onClose={() => patch({ selected: undefined })} /></aside>}
         </div>}
+        </BuilderShelfProvider>
       </PanelDrafts>
       {session.canEdit && <TrialSheet />}
       {session.canEdit && <PosterSheet />}

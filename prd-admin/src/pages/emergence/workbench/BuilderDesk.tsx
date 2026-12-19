@@ -4,13 +4,14 @@ import { SegmentPills } from '@/components/design/SegmentPills';
 import { Button } from '@/components/design/Button';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import { directPreviewSandbox } from '@/components/web-hosting/previewHtml';
-import { designPreviewEventDocument, DESIGN_PREVIEW_EVENT_SANDBOX } from '@/components/web-hosting/siteEditPreview';
+import { DESIGN_PREVIEW_EVENT_CSP } from '@/components/web-hosting/siteEditPreview';
 import { useSpeechInput } from '@/lib/useSpeechInput';
 import { useSession, useWorkbench } from './store';
-import { NOTE_LABEL, type Direction } from './model';
+import { boardTask, NOTE_LABEL, type Direction } from './model';
 import { DirectionFace } from './Stars';
 import { useBuilderAgent } from './useBuilderAgent';
-import { composeTask, recoverTask, readDelivery, type DeliveryStep, type CanvasView, type Delivery } from './builderDelivery';
+import { composeTask, recoverTask, readDelivery, resultUrl, type DeliveryStep, type CanvasView, type Delivery } from './builderDelivery';
+import type { useBuilderJobs } from './useBuilderJobs';
 import './builderDesk.css';
 
 const names = { idea: '方向', board: '草稿画板', design: '设计稿', preview: '成品预览' };
@@ -19,8 +20,10 @@ const steps = { board: '已送出画板任务', design: '已送出选定画框�
 const blank = { board: '发送任务后，两版草稿会在这里并排显示。', design: '在草稿画板选一版，再把验收要求交给智能体。', preview: '等你核对设计稿、确认定稿并开始开发，预览将回到这里。' };
 
 function Frame({ title, html }: { title: string; html: string }) {
-  const doc = useMemo(() => designPreviewEventDocument(html), [html]);
-  return <iframe title={title} sandbox={DESIGN_PREVIEW_EVENT_SANDBOX} srcDoc={doc} referrerPolicy="no-referrer" />;
+  // 让浏览器派发表单校验事件，仍由首个 CSP 禁止联网和表单外发，脚本保持不透明源。
+  const doc = useMemo(() => '<!doctype html><meta http-equiv="Content-Security-Policy" content="' +
+    DESIGN_PREVIEW_EVENT_CSP + '">' + html, [html]);
+  return <iframe title={title} sandbox="allow-scripts allow-forms" srcDoc={doc} referrerPolicy="no-referrer" />;
 }
 
 function Preview({ url }: { url: string }) {
@@ -70,8 +73,8 @@ function ToolRequest({ agent }: { agent: Agent }) {
   </section>)}</>;
 }
 
-function WaitState({ label }: { label: string }) {
-  const [elapsed, setElapsed] = useState(0);
+function WaitState({ label, startedAt }: { label: string; startedAt?: string }) {
+  const [elapsed, setElapsed] = useState(() => startedAt ? Math.max(0, Math.floor((Date.now() - Date.parse(startedAt)) / 1000)) : 0);
   useEffect(() => {
     const tick = setInterval(() => setElapsed(x => x + 1), 1000);
     return () => clearInterval(tick);
@@ -79,13 +82,29 @@ function WaitState({ label }: { label: string }) {
   return <div role="status" className="emw-b-progress"><MapSpinner size={15} />{label}<span>{elapsed} 秒</span></div>;
 }
 
-function TaskDesk({ agent, direction, close }: { agent: Agent; direction: Direction; close: () => void }) {
+type Jobs = ReturnType<typeof useBuilderJobs>;
+type DeskProps = { direction: Direction; close: () => void; initialView?: CanvasView };
+
+function CdsLink({ jobs, kind, id, version }: { jobs?: Jobs; kind: 'board' | 'design'; id: string; version?: number }) {
+  const site = resultUrl(jobs?.project?.cdsUrl);
+  if (!site || !jobs?.project) return null;
+  const href = new URL(site);
+  href.pathname = href.pathname.replace(/\/+$/, '') + '/design';
+  href.hash = '';
+  href.search = new URLSearchParams({ project: jobs.project.projectId, [kind]: id }).toString();
+  if (kind === 'design' && version) href.searchParams.set('version', String(version));
+  return <a className="inline-flex items-center gap-1 whitespace-nowrap text-sm" href={href.href} target="_blank" rel="noreferrer">在 CDS 查看<ExternalLink size={14} /></a>;
+}
+
+function TaskDesk({ legacy, jobs, direction, close, initialView }: DeskProps & ({ jobs: Jobs; legacy?: never } | { jobs?: never; legacy: Agent })) {
   const session = useSession();
   const blocked = useWorkbench(s => s.savingNotes > 0 || s.notesOutdated);
-  const project = agent.connection?.projectId ?? '';
-  const { delivery, turns, pending } = useMemo(() => readDelivery(agent.messages, project), [agent.messages, project]);
+  const agent = legacy ?? jobs;
+  const project = jobs?.project?.projectId ?? legacy?.connection?.projectId ?? '';
+  const { delivery, turns, pending } = useMemo(() => jobs?.history ?? readDelivery(legacy?.messages ?? [], project), [jobs?.history, legacy?.messages, project]);
   const { board, design, confirmed, previewUrl } = delivery;
-  const [focus, setFocus] = useState<{ after?: string; view: CanvasView }>();
+  const last = [...turns].reverse().find(t => t.result);
+  const [focus, setFocus] = useState<{ after?: string; view: CanvasView } | undefined>(() => initialView ? { after: last?.id, view: initialView } : undefined);
   const [picked, setPicked] = useState<{ board: string; revision: number; id: string }>();
   const [consent, setConsent] = useState(false);
   const [review, setReview] = useState(false);
@@ -93,7 +112,6 @@ function TaskDesk({ agent, direction, close }: { agent: Agent; direction: Direct
   const [drafts, setDrafts] = useState<Record<string,string>>({});
   const [warning, setWarning] = useState('');
   const [saying, setSaying] = useState('');
-  const last = [...turns].reverse().find(t => t.result);
   const view = focus && focus.after === last?.id ? focus.view : last?.result ?? 'idea';
   const show = (v: CanvasView) => setFocus({ after: last?.id, view: v });
   const chosen = board?.frames.find(f => f.id === (design?.frameId ?? (picked?.board === board.boardId && picked.revision === board.revision ? picked.id : undefined)));
@@ -109,14 +127,14 @@ function TaskDesk({ agent, direction, close }: { agent: Agent; direction: Direct
   const change = (value: string) => setDrafts(old => ({ ...old, [draftKey]: value }));
   const waiting = agent.loading || agent.busy;
   const unresolved = pending && pending.requestId !== retry && !waiting;
-  const lock = waiting || !!agent.error || !agent.connection || !!blocked || !!previewUrl;
+  const lock = waiting || !!agent.error || !project || !!blocked || !!previewUrl;
   const speech = useSpeechInput({
     onResult: (final, partial) => change((saying + final + partial).slice(0, 1200)),
     onError: setWarning,
   });
   const log = useRef<HTMLDivElement>(null);
   const lastWords = turns.at(-1)?.content;
-  useEffect(() => { if (log.current) log.current.scrollTop = log.current.scrollHeight; }, [turns.length, lastWords, agent.phase, agent.approvals.length]);
+  useEffect(() => { if (log.current) log.current.scrollTop = log.current.scrollHeight; }, [turns.length, lastWords, agent.phase, legacy?.approvals.length]);
   const choose = (id: string) => {
     if (!board || design || waiting) return;
     speech.cancel();
@@ -135,7 +153,10 @@ function TaskDesk({ agent, direction, close }: { agent: Agent; direction: Direct
     const words = preface + (text.trim() || hint);
     setWarning('');
     try {
-      const accepted = await agent.send(composeTask(step, words, project, session, direction, delivery, chosen?.id));
+      const accepted = jobs ? await jobs.submit({
+        step: revise ? 'revise' : step, words: text.trim() || hint, brief: step === 'board' ? boardTask(session, direction) : '',
+        frameId: chosen?.id ?? '', shareConsent: step === 'design' && !revise && consent, confirmed: step === 'confirm' && review,
+      }) : await legacy.send(composeTask(step, words, project, session, direction, delivery, chosen?.id));
       if (accepted) { setReview(false); setConsent(false); setRetry(undefined); }
     } catch { setWarning('请先刷新会话，核对当前画框和版本再发送。'); }
   };
@@ -157,7 +178,7 @@ function TaskDesk({ agent, direction, close }: { agent: Agent; direction: Direct
       <div className="emw-b-stage">
         {view === 'idea' && <Requirements direction={direction} />}
         {board && <div hidden={view !== 'board'} className="emw-b-sheet">
-          <h3><span>CDS 自由画板</span><small>{board.boardId} · R{board.revision}</small></h3>
+          <h3><span>CDS 自由画板</span><small>{board.boardId} · {design ? '起稿 ' : ''}R{board.revision}</small><CdsLink jobs={jobs} kind="board" id={board.boardId} /></h3>
           <div className="emw-b-pair">{board.frames.map((f, i) =>
             <section key={f.id} data-chosen={f === chosen}>
               <header><b>{frameNames[i]}</b><span title={f.title}>{f.title}</span>
@@ -168,7 +189,7 @@ function TaskDesk({ agent, direction, close }: { agent: Agent; direction: Direct
         </div>}
         {design && <div hidden={view !== 'design'} className="emw-b-sheet">
           <h3><span>CDS 设计稿 V{design.version}</span><small>{design.designId} {chosen?.title}</small>
-            <b>{confirmed ? '实施基线' : '待定稿'}</b></h3>
+            <CdsLink jobs={jobs} kind="design" id={design.designId} version={design.version} /><b>{confirmed ? '实施基线' : '待定稿'}</b></h3>
           <Frame title={'设计稿 V' + design.version} html={design.html} />
         </div>}
         {previewUrl && <div hidden={!preview} className="emw-b-sheet">
@@ -181,12 +202,12 @@ function TaskDesk({ agent, direction, close }: { agent: Agent; direction: Direct
       </div>
       <aside className="emw-b-thread">
         <header><Bot size={23} /><div><strong>开发智能体</strong>
-          {agent.connections.length > 1 && !agent.sessionId ?
-            <select aria-label="选择 CDS 项目" value={agent.connection?.id ?? ''} disabled={waiting} onChange={e => agent.selectConnection(e.target.value)}>
+          {legacy && legacy.connections.length > 1 && !legacy.sessionId ?
+            <select aria-label="选择 CDS 项目" value={legacy.connection?.id ?? ''} disabled={waiting} onChange={e => legacy.selectConnection(e.target.value)}>
               <option value="" disabled>选择项目</option>
-              {agent.connections.map(c => <option key={c.id} value={c.id}>{c.partnerName} · {c.projectId}</option>)}
-            </select> : <small>{agent.connection ? agent.connection.partnerName + ' · ' + project : 'CDS 项目'}</small>}</div>
-          <Button variant="ghost" size="sm" disabled={agent.loading || agent.approving} aria-label="重新读取会话" onClick={agent.refresh}><RotateCw size={16} /></Button>
+              {legacy.connections.map(c => <option key={c.id} value={c.id}>{c.partnerName} · {c.projectId}</option>)}
+            </select> : <small>{jobs?.project?.projectName || (legacy?.connection ? legacy.connection.partnerName + ' · ' + project : 'CDS 项目')}</small>}</div>
+          <Button variant="ghost" size="sm" disabled={agent.loading || legacy?.approving} aria-label="重新读取会话" onClick={agent.refresh}><RotateCw size={16} /></Button>
         </header>
         <div role="log" ref={log} className="emw-b-turns" aria-label="开发对话">
           <section className="emw-b-source">
@@ -204,16 +225,16 @@ function TaskDesk({ agent, direction, close }: { agent: Agent; direction: Direct
             {!waiting && t.warning && <p role="alert">{t.warning}</p>}
           </article>)}
           {design && !confirmed && <CheckList design={design} />}
-          {!!agent.approvals.length && <ToolRequest agent={agent} />}
-          {waiting && <WaitState label={agent.phase || '正在读取会话'} />}
+          {legacy && !!legacy.approvals.length && <ToolRequest agent={legacy} />}
+          {waiting && <WaitState key={jobs?.startedAt} startedAt={jobs?.startedAt} label={agent.phase || '正在读取会话'} />}
         </div>
         <div className="emw-b-composer">
           {(agent.error || warning || blocked) && <div role="alert">{agent.error || warning || '请先回方向图核对刚保存的要求。'}</div>}
-          {unresolved ? <div className="emw-b-approval">
+          {unresolved && legacy ? <div className="emw-b-approval">
               <strong>这次还没有收到完整成果</strong>
               <p>先读取已有结果，避免重复执行。确认任务没有执行时，可以重新发起。</p>
               <div><Button size="sm" disabled={lock} onClick={() => { setRetry(pending.requestId); setReview(false); }}>重新编辑</Button>
-              <Button size="sm" variant="primary" disabled={lock} onClick={() => void agent.send(recoverTask(pending, '请核对并补回上次的结果。'))}>只读补回结果</Button></div>
+              <Button size="sm" variant="primary" disabled={lock} onClick={() => void legacy.send(recoverTask(pending, '请核对并补回上次的结果。'))}>只读补回结果</Button></div>
             </div>
             : previewUrl ? <p className="emw-b-tip">按设计稿的要求试一次。此处仅供预览，正式签收以 CDS 验收为准。</p>
             : step === 'design' && !chosen ? <Button onClick={() => show('board')} disabled={waiting}>在草稿画板选一版</Button>
@@ -242,8 +263,17 @@ function TaskDesk({ agent, direction, close }: { agent: Agent; direction: Direct
   </section>;
 }
 
-export function BuilderDesk({ direction, close }: { direction: Direction; close: () => void }) {
+function LegacyDesk({ direction, close }: DeskProps) {
   const tree = useWorkbench(s => s.session.id);
   const agent = useBuilderAgent(JSON.stringify([tree, direction.id]));
-  return <TaskDesk key={agent.connection?.id ?? 'loading'} agent={agent} direction={direction} close={close} />;
+  return <TaskDesk key={agent.connection?.id ?? 'loading'} legacy={agent} direction={direction} close={close} />;
+}
+
+export function BuilderDesk({ jobs, ...props }: DeskProps & { jobs: Jobs }) {
+  if (jobs.configured === false) return <LegacyDesk {...props} />;
+  if (jobs.project) return <TaskDesk key={jobs.project.projectId} jobs={jobs} {...props} />;
+  return <section className="emw-builder" data-testid="builder-desk"><div className="emw-b-wait">
+    {jobs.error ? <><p role="alert">{jobs.error}</p><Button onClick={jobs.refresh}>重新读取</Button></> : <WaitState label="正在读取开发任务" />}
+    <Button data-testid="builder-close" onClick={props.close}>返回方向图</Button>
+  </div></section>;
 }

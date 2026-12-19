@@ -69,6 +69,15 @@ export function wholeView(boxes: Map<string, Box>, size: (id: string) => number 
   return first.y >= top ? first : getViewportForBounds(bounds, width, height, MIN_ZOOM, 1.25, { ...fit, top: `${top}px` });
 }
 
+/** 主方向取景时带上紧挨着的成果，避免首屏恰好切掉作品架。 */
+export function primaryRow(ids: string[], boxes: ReadonlyMap<string, Box>, size: (id: string) => number | undefined) {
+  return ids.map(id => {
+    const box = boxes.get(id)!, shelf = boxes.get(shelfOf(id));
+    const height = shelf ? shelf.y - box.y + (size(shelfOf(id)) ?? GUESS.work) : size(id) ?? GUESS.card;
+    return { ...box, height };
+  });
+}
+
 /**
  * 首排只有三个主方向时，给它们让出「再长一个」占的空间。定位到下级时仍按原大看选中的方向。
  */
@@ -76,7 +85,7 @@ export function openingView(boxes: Map<string, Box>, size: (id: string) => numbe
   const whole = wholeView(boxes, size, room), at = boxes.get(focus ?? '') ?? boxes.get('origin')!;
   const fits = legible(whole.zoom);
   if (primary && (!focus || primary.ids.includes(focus))) {
-    const row = primary.ids.map(id => ({ ...boxes.get(id)!, height: size(id) ?? GUESS.card }));
+    const row = primaryRow(primary.ids, boxes, size);
     const center = boxes.get('origin')!.x + ORIGIN_W / 2;
     const start = fits ? whole : { x: room.width / 2 - center, y: room.card.height + FRAME_PAD, zoom: 1 };
     return revealPrimary(start, row, primary.screen);
@@ -198,15 +207,18 @@ function balance(groups: { left: number; width: number }[]) {
   }
 }
 
-export function layoutTree(s: Tree, ghost: Direction | undefined, size: (id: string) => number | undefined, open?: string, all = false, order: readonly string[] = []) {
+export function layoutTree(s: Tree & { builderNodeIds?: Iterable<string> }, ghost: Direction | undefined, size: (id: string) => number | undefined, open?: string, all = false, order: readonly string[] = []) {
   const boxes = new Map<string, Box>();
   const tree: Tree = ghost ? { ...s, directions: [...s.directions, ghost] } : s;
+  // 同一方向的开发成果和作品共用一个架子，不给业务树虚构作品记录。
+  const shelves = new Set(s.works.map(w => w.nodeId));
+  for (const id of s.builderNodeIds ?? []) shelves.add(id);
   const h = (id: string, kind: keyof typeof GUESS) => size(id) ?? GUESS[kind];
   /** 一张卡和它的作品架，返回占到多低 */
   const place = (id: string, x: number, y: number) => {
     boxes.set(id, { x, y, w: LANE });
     let bottom = y + h(id, 'card');
-    if (tree.works.some(w => w.nodeId === id)) {
+    if (shelves.has(id)) {
       boxes.set(shelfOf(id), { x: x + TWIG, y: bottom + STACK, w: LANE - TWIG });
       bottom += STACK + h(shelfOf(id), 'work');
     }

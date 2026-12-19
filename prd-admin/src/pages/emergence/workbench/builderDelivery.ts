@@ -9,6 +9,7 @@ export type Delivery = {
   design?: { designId: string; version: number; frameId: string; checks: Check[]; html: string };
   confirmed?: boolean;
   previewUrl?: string;
+  previewHtml?: string;
 };
 type Request = {
   projectId: string; requestId: string; step: DeliveryStep;

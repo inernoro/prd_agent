@@ -10,6 +10,7 @@ import { boardTask, foundOf, kidsOf, NOTE_LABEL, ORIGIN, parentsOf, triedOf, WOR
 import { Evidence, Field, Score, StatusChip, useOpenWork, WorkThumb } from './pieces';
 import { Slide } from './Slide';
 import { Outlets } from './NodeBar';
+import { BuilderWorks, useBuilderShelves } from './BuilderShelf';
 import { ProbeList } from './Probes';
 import { DirectionFace } from './Stars';
 import { growingRun, useSession, useWorkbench } from './store';
@@ -128,6 +129,7 @@ export function DirectionPanel({ direction, onClose, onDevelop }: { direction: D
   const isMobile = useIsMobile();
   const [tracing, setTracing] = useState<EmergenceWork>();
   const works = session.works.filter((w) => w.nodeId === direction.id);
+  const hasBuilderWork = useBuilderShelves().has(direction.id);
   const from = parentsOf(session, direction), up = session.directions.find((d) => d.id === direction.parentId);
   const tried = triedOf(session, direction.id);
   const go = (d: Direction) => <button type="button" key={d.id} onClick={() => patch({ selected: d.id })}><DirectionFace session={session} direction={d} size={20} />{d.title}</button>;
@@ -145,7 +147,10 @@ export function DirectionPanel({ direction, onClose, onDevelop }: { direction: D
         {isMobile && session.canEdit && <Outlets direction={direction} />}
         <ProbeList target={direction.id} />
         <NoteList title="一直带着的话" nodeId={direction.id} own={direction.notes} inherited={direction.inherited} />
-        {works.length > 0 && <section aria-label="已经做出来的"><h3>已经做出来的</h3><ul className="emw-works">{works.map((w) => <WorkRow key={w.id} work={w} description={direction.description} onTrace={() => setTracing(w)} />)}</ul></section>}
+        {(works.length > 0 || hasBuilderWork) && <section aria-label="已经做出来的"><h3>已经做出来的</h3><ul className="emw-works">
+          {works.map((w) => <WorkRow key={w.id} work={w} description={direction.description} onTrace={() => setTracing(w)} />)}
+          <BuilderWorks nodeId={direction.id} place="panel" />
+        </ul></section>}
 
         <p className="emw-lead">{direction.description}</p>
         {session.canEdit && <BoardTask direction={direction} onDevelop={onDevelop} />}
