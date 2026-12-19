@@ -160,6 +160,11 @@
 .rt .rt-ids { margin-top: 14px; color: var(--soft); font-size: 13px; }
 .rt .rt-ids summary { cursor: pointer; }
 .dw-workspace--log .rt h2 { font-size: 18px; margin-block: 6px; }
+.rt .rt-future h2 { margin-top: 0; color: var(--ink); }
+.rt .rt-future h2, .rt .rt-future h2 + p { text-wrap: balance; }
+/* 标签保留记录正文的一行高度，避免角色图标改变「现在」的滚动定位。 */
+.rt .rt-plan-roles { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; min-height: 1lh; margin-bottom: 6px; font-size: 14px; font-weight: 400; line-height: 1.62; }
+.rt .rt-plan-roles .rt-role { border-inline-start: 1px solid var(--line); padding-inline-start: 12px; }
 .dw-workspace--log .rt h3 { font-size: 15px; margin-block: 14px 8px; }
 .dw-workspace--log .rt p { margin-block: 6px 10px; }
 .rt .rt-report { overflow-wrap: anywhere; }
