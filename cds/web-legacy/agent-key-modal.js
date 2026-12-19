@@ -155,10 +155,10 @@
   }
 
   /* ── Sign-a-new-key modal ─────────────────────────────────────────── */
-  window.cdsOpenAgentKeyModal = function (projectId) {
+  window.cdsOpenAgentKeyModal = async function (projectId) {
     if (!projectId) {
       // Defensive: without a projectId we can't do anything meaningful.
-      alert('无法确定当前项目，请从项目列表页发起授权。');
+      await cdsDialogs.notice('无法确定当前项目，请从项目列表页发起授权。');
       return;
     }
     var body = h('div', null, [
@@ -291,9 +291,9 @@
   };
 
   /* ── Manager modal ────────────────────────────────────────────────── */
-  window.cdsOpenAgentKeyManager = function (projectId) {
+  window.cdsOpenAgentKeyManager = async function (projectId) {
     if (!projectId) {
-      alert('无法确定当前项目。');
+      await cdsDialogs.notice('无法确定当前项目。');
       return;
     }
     var listEl = h('div', null, [
@@ -389,11 +389,11 @@
                 background: 'transparent', color: '#f43f5e',
                 border: '1px solid #f43f5e', cursor: 'pointer', fontSize: '11px',
               },
-              onclick: function () {
-                if (!confirm('确定吊销「' + (k.label || k.id) + '」?吊销后该 key 立即失效,无法恢复。')) return;
-                revokeKey(projectId, k.id).then(function (ok) {
+              onclick: async function () {
+                if (!await cdsDialogs.decide('确定吊销「' + (k.label || k.id) + '」?吊销后该 key 立即失效,无法恢复。', { danger: true })) return;
+                revokeKey(projectId, k.id).then(async function (ok) {
                   if (ok) render();
-                  else alert('吊销失败');
+                  else await cdsDialogs.notice('吊销失败');
                 });
               },
             }, ['吊销']),
@@ -617,9 +617,9 @@
         onclick: function () {
           closeModal(root);
           openGlobalSignWarning(function (label) {
-            signGlobalKey(label).then(function (result) {
+            signGlobalKey(label).then(async function (result) {
               if (result.status >= 400) {
-                alert('签发失败：' + (result.data && (result.data.message || result.data.error) || '未知错误'));
+                await cdsDialogs.notice('签发失败：' + (result.data && (result.data.message || result.data.error) || '未知错误'));
                 window.cdsOpenGlobalAgentKeyManager();
                 return;
               }
@@ -713,11 +713,11 @@
                 background: 'transparent', color: '#f43f5e',
                 border: '1px solid #f43f5e', cursor: 'pointer', fontSize: '11px',
               },
-              onclick: function () {
-                if (!confirm('吊销「' + (k.label || k.id) + '」？吊销后该通行证立即失效，无法恢复。')) return;
-                revokeGlobalKey(k.id).then(function (ok) {
+              onclick: async function () {
+                if (!await cdsDialogs.decide('吊销「' + (k.label || k.id) + '」？吊销后该通行证立即失效，无法恢复。', { danger: true })) return;
+                revokeGlobalKey(k.id).then(async function (ok) {
                   if (ok) render();
-                  else alert('吊销失败');
+                  else await cdsDialogs.notice('吊销失败');
                 });
               },
             }, ['吊销']),

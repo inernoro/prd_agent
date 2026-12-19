@@ -1,3 +1,4 @@
+import { useCdsDialog } from '@/components/ui/cds-dialog';
 import { useCardGroupOrigin, useSurfaceNavigate } from '@/components/layout/RouteMotion';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AlarmClock, ArrowDown, ArrowLeft, ArrowUp, CalendarClock, ChevronDown, Globe2, Pencil, Play, Plus, RefreshCw, Rocket, Save, SlidersHorizontal, Terminal, Trash2, type LucideIcon } from 'lucide-react';
@@ -578,9 +579,13 @@ export function TaskSchedulePage(): JSX.Element {
     }
   };
 
+  const dialogs = useCdsDialog(location.search);
   const deleteJob = async (target: { id?: string; name: string } = form): Promise<void> => {
     if (!target.id) return;
-    if (!window.confirm(`删除任务「${target.name}」？运行记录会保留。`)) return;
+    if (!await dialogs.confirm({
+      title: '删除定时任务？', detail: target.name, accept: '删除任务', danger: true,
+      description: '任务将停止调度，已有运行记录会保留。',
+    })) return;
     setSaving(true);
     setError('');
     try {

@@ -480,22 +480,21 @@ async function cdsOpenSelfUpdate() {
   }
 
   dlg.querySelector('#_plSuGo').onclick = () => runSelfSync('/api/self-update', '更新');
-  dlg.querySelector('#_plSuForce').onclick = () => {
-    if (!window.confirm(
-      '💥 强制同步会丢弃 host 上所有本地未推送的提交,硬重置到 origin/<当前选中分支>,再清 dist 缓存 + 重启。\n\n用于 self-update 的 git pull 合并错误导致代码没更新的场景。\n\n确定继续?'
-    )) return;
+  dlg.querySelector('#_plSuForce').onclick = async () => {
+    if (!await cdsDialogs.decide(
+      '💥 强制同步会丢弃 host 上所有本地未推送的提交,硬重置到 origin/<当前选中分支>,再清 dist 缓存 + 重启。\n\n用于 self-update 的 git pull 合并错误导致代码没更新的场景。\n\n确定继续?', { danger: true })) return;
     runSelfSync('/api/self-force-sync', '强制同步');
   };
 }
 
-function cdsOpenClusterModal() {
+async function cdsOpenClusterModal() {
   // v1 placeholder: direct users to the full cluster UI on branch-list.
-  alert('集群管理在分支页的齿轮菜单里：访问控制台（/branch-list）查看与配置集群。');
+  await cdsDialogs.notice('集群管理在分支页的齿轮菜单里：访问控制台（/branch-list）查看与配置集群。');
 }
 
 async function cdsFactoryReset() {
-  if (!confirm('[警告] 恢复出厂设置\n\n将清除所有：分支、构建配置、环境变量、基础设施服务、路由规则。\nDocker 数据卷（数据库文件等）会保留。\n\n确定继续？')) return;
-  if (!confirm('二次确认：所有配置将被清空，此操作不可撤销。')) return;
+  if (!await cdsDialogs.decide('[警告] 恢复出厂设置\n\n将清除所有：分支、构建配置、环境变量、基础设施服务、路由规则。\nDocker 数据卷（数据库文件等）会保留。\n\n确定继续？', { danger: true })) return;
+  if (!await cdsDialogs.decide('二次确认：所有配置将被清空，此操作不可撤销。', { danger: true })) return;
   try {
     var res = await fetch('/api/factory-reset', { method: 'POST', credentials: 'same-origin' });
     if (!res.ok) throw new Error('HTTP ' + res.status);
@@ -752,7 +751,7 @@ window.cdsDoLogout = cdsDoLogout;
       // [A-Za-z0-9._-]+. GitHub's actual rules are a bit more lenient
       // but this covers every real repo and rejects anything containing
       // shell/JS meta-characters. If a malicious state.json gets a
-      // crafted repoFullName (e.g. "owner/x'+alert(1)+'"), we refuse
+      // crafted repoFullName (e.g. "owner/x'+example()+'"), we refuse
       // to render the chip rather than inject it into an onclick JS
       // literal. Caught by Cursor Bugbot #450 round 5.
       if (!/^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(repo)) {
@@ -1216,14 +1215,14 @@ window.cdsDoLogout = cdsDoLogout;
             container.prepend(el);
 
             if (isResidual) {
-              document.getElementById('legacyResidualBtn').onclick = function () {
-                if (!confirm('将删除 default 残留工作目录。此操作已做数据安全校验,继续?')) return;
+              document.getElementById('legacyResidualBtn').onclick = async function () {
+                if (!await cdsDialogs.decide('将删除 default 残留工作目录。此操作已做数据安全校验,继续?', { danger: true })) return;
                 fetch('/api/legacy-cleanup/cleanup-residual', {
                   method: 'POST',
                   credentials: 'same-origin',
                 })
                   .then(function (r) { return r.json().then(function (b) { return { ok: r.ok, body: b }; }); })
-                  .then(function (r) {
+                  .then(async function (r) {
                     if (!r.ok) {
                       // dir_not_empty 错误：后端 safe-by-design 拒绝盲删,
                       // 但 entries 列表已回传,这里展开给用户 + 提示如何手动排查,
@@ -1239,28 +1238,29 @@ window.cdsDoLogout = cdsDoLogout;
                         var moreSuffix = totalCount > displayEntries.length
                           ? '\n  ...（仅显示前 ' + displayEntries.length + ' 项,共 ' + totalCount + ' 项）'
                           : '';
-                        alert(
+                        await cdsDialogs.notice(
                           (r.body.message || '清理失败:目录非空') + '\n\n' +
                           '目录里残留的内容（' + totalCount + ' 项）:\n' + entryLines + moreSuffix + '\n\n' +
                           '排查建议:\n' +
                           '  1) 确认这些项是否还有用（某分支 worktree / symlink 残留 / 空目录等）\n' +
                           '  2) 若确认无用,SSH 到 CDS 主机执行 rm -rf 删除\n' +
-                          '  3) 然后再次点「清理残留」'
-                        );
+                          '  3) 然后再次点「清理残留」');
                         return;
                       }
                       throw new Error((r.body && (r.body.message || r.body.error)) || '清理失败');
                     }
-                    alert(r.body.message || '清理完成');
+                    await cdsDialogs.notice(r.body.message || '清理完成');
                     location.reload();
                   })
-                  .catch(function (err) { alert('清理失败:' + err.message); });
+                  .catch(async function (err) { await cdsDialogs.notice('清理失败:' + err.message); });
               };
             } else {
-              document.getElementById('legacyMigrateBtn').onclick = function () {
-                var newId = prompt('为 "default" 项目起个新 id（小写字母、数字、短横线，如 prd-agent）：');
+              document.getElementById('legacyMigrateBtn').onclick = async function () {
+                var newId = await cdsDialogs.input('为 "default" 项目起个新 id（小写字母、数字、短横线，如 prd-agent）：');
                 if (!newId) return;
-                var newName = prompt('为项目起个中文显示名（可选）：') || undefined;
+                var newName = await cdsDialogs.input('为项目起个中文显示名（可选）：');
+                if (newName === null) return;
+                newName = newName || undefined;
                 fetch('/api/legacy-cleanup/rename-default', {
                   method: 'POST',
                   headers: { 'Content-Type': 'application/json' },
@@ -1268,12 +1268,12 @@ window.cdsDoLogout = cdsDoLogout;
                   body: JSON.stringify({ newId: newId.trim(), newName: newName }),
                 })
                   .then(function (r) { return r.json().then(function (b) { return { ok: r.ok, body: b }; }); })
-                  .then(function (r) {
+                  .then(async function (r) {
                     if (!r.ok) throw new Error(r.body.error || '迁移失败');
-                    alert(r.body.message || '迁移完成');
+                    await cdsDialogs.notice(r.body.message || '迁移完成');
                     location.reload();
                   })
-                  .catch(function (err) { alert('迁移失败：' + err.message); });
+                  .catch(async function (err) { await cdsDialogs.notice('迁移失败：' + err.message); });
               };
             }
           })
@@ -1496,7 +1496,7 @@ window.cdsDoLogout = cdsDoLogout;
   };
   window._disconnectGithub = async function () {
     window._closeUserMenu();
-    if (!window.confirm('确定断开 GitHub 连接吗?\n\n此操作清除 CDS 本地保存的 token。GitHub 侧的授权需要去 https://github.com/settings/applications 手动撤销。')) return;
+    if (!await cdsDialogs.decide('确定断开 GitHub 连接吗?\n\n此操作清除 CDS 本地保存的 token。GitHub 侧的授权需要去 https://github.com/settings/applications 手动撤销。', { danger: true })) return;
     try {
       var res = await fetch('/api/github/oauth', { method: 'DELETE', credentials: 'same-origin' });
       if (!res.ok) throw new Error('HTTP ' + res.status);
@@ -2732,10 +2732,10 @@ window.cdsDoLogout = cdsDoLogout;
       });
   }
 
-  function _pendingImportReject(importId) {
+  async function _pendingImportReject(importId) {
     if (_importBusy[importId]) return;
-    // Keep it dead simple per spec: window.prompt for an optional reason.
-    var reason = window.prompt('拒绝理由（可选，回车确认）：', '');
+    // The optional reason can be left empty. Cancel must abort.
+    var reason = await cdsDialogs.input('拒绝理由（可选，回车确认）：', '');
     if (reason === null) return; // user cancelled
     _importBusy[importId] = 'reject';
     renderPendingImportDrawer();
@@ -2919,13 +2919,12 @@ window.cdsDoLogout = cdsDoLogout;
 
   // ── Delete project ────────────────────────────────────────────────
 
-  function handleDeleteProject(event, projectId, projectName) {
+  async function handleDeleteProject(event, projectId, projectName) {
     event.preventDefault();
     event.stopPropagation();
-    var ok = window.confirm(
+    var ok = await cdsDialogs.decide(
       '确定要删除项目 “' + projectName + '” 吗？\n\n' +
-      '此操作会删除其 Docker 网络，且不可撤销。',
-    );
+      '此操作会删除其 Docker 网络，且不可撤销。', { danger: true });
     if (!ok) return;
 
     fetch('/api/projects/' + encodeURIComponent(projectId), {

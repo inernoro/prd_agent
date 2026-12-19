@@ -19,6 +19,9 @@
     document.title = (location.pathname === '/branch-panel' ? '分支面板' : '分支列表') + ' · CDS';
     document.write('<link rel="stylesheet" href="style.css?t='+Date.now()+'">');
   </script>
+<link rel="stylesheet" href="../src/shared/cds-dialog.css">
+<script src="../src/shared/cds-dialog.js"></script>
+<script>const cdsDialogs = createCdsDialogs(document.querySelector('link[rel="icon"]')?.href);</script>
 </head>
 <body>
   <div class="container">
