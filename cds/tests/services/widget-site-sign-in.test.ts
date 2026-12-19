@@ -108,12 +108,14 @@ function client(fetch: typeof globalThis.fetch, path?: string, pageUrl = loginEn
   expect(probeStart).toBeGreaterThan(0);
   expect(end).toBeGreaterThan(probeStart);
   let entry = loginEntry;
+  const hint = { remove: vi.fn() };
   const state = {
     API: '/_cds/api', authEntry: () => entry, root: { isConnected: true },
+    consoleOrigin: 'https://cds.example.test', navigator: { connection: { saveData: false } },
     location: new URL(pageUrl), CustomEvent, HOSTED_CDS: false, performance: { now: () => Date.now() }, clearTimeout,
     onLoginPage: () => new URL(pageUrl).pathname === '/login',
     document: { querySelector: () => ({ href: entry, hasAttribute: () => path !== undefined, getAttribute: () => path }),
-      dispatchEvent: vi.fn() },
+      hidden: false, head: { appendChild: vi.fn() }, createElement: vi.fn(() => hint), dispatchEvent: vi.fn() },
     siteLoginEntry: '', siteSignInCheck: 0, siteSignInPending: false, siteSignInRefresh: false, siteSignInEnabled: false,
     previewSetup: { acceptStatus: vi.fn() },
     URL, siteAccountAction: '', siteAccountLogin: '', accountTip: '',
@@ -184,6 +186,7 @@ it.each(['linked', 'unbound', 'denied', 'invalid'])('checks the current preview 
   const { state } = client(fetch, '/api/v1/auth/cds/binding/status');
   await state.checkSiteSignIn();
   expect(fetch.mock.calls[1]?.[0]).toBe(authoritySessionUrl + '?bindingCheck=1');
+  expect(fetch.mock.calls[1]?.[1]?.priority).toBe('auto');
   expect(fetch.mock.calls[2]?.[0]).toBe('https://map.example.test/api/v1/auth/cds/binding/status');
   expect(fetch.mock.calls[2]?.[1]).toMatchObject({ credentials: 'omit', method: 'POST', redirect: 'error', body: JSON.stringify({ ticket }) });
   expect(state.siteSignInEnabled).toBe(result === 'linked');
@@ -321,6 +324,10 @@ it.each(['leave', 'expire', 'focus'])('discards public login discovery on %s wit
   await vi.advanceTimersByTimeAsync(1);
   expect(state.render).toHaveBeenCalledOnce();
   expect(fetch.mock.calls[0]?.[1]).toMatchObject({ credentials: 'omit', cache: 'no-store', redirect: 'error' });
+  expect(state.document.head.appendChild).toHaveBeenCalledTimes(1);
+  expect(state.document.head.appendChild).toHaveBeenCalledWith(expect.objectContaining({
+    rel: 'preconnect', href: state.consoleOrigin, crossOrigin: 'use-credentials',
+  }));
   if (reason === 'leave') {
     state.onLoginPage = () => false;
     await state.checkSiteSignIn();
@@ -331,10 +338,47 @@ it.each(['leave', 'expire', 'focus'])('discards public login discovery on %s wit
     await state.checkSiteSignIn(true);
   }
   expect(state.render).toHaveBeenCalledTimes(2);
+  expect(state.document.createElement.mock.results[0].value.remove).toHaveBeenCalledOnce();
   setEntry(loginEntry);
   await state.checkSiteSignIn();
   expect(fetch.mock.calls.map(([url]) => url)).toEqual([projectStatusUrl, projectStatusUrl]);
   expect(state.siteSignInEnabled).toBe(false);
+});
+
+it.each(['other', 'hidden', 'saveData', 'invalid', 'disabled'])('跳过不适合预连接的登录页 %s', async reason => {
+  const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValueOnce(Response.json({
+    enabled: reason !== 'disabled', panelBinding: true,
+    sessionCheckUrl: reason === 'invalid' ? authoritySessionUrl + '/other' : authoritySessionUrl,
+  }));
+  const { state, setEntry } = client(fetch, '/binding', 'https://map.example.test/login');
+  if (reason === 'other') state.consoleOrigin = 'https://other.example.test';
+  state.navigator.connection.saveData = reason === 'saveData';
+  state.document.hidden = reason === 'hidden';
+  setEntry('');
+  await state.checkSiteSignIn();
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(state.document.createElement).not.toHaveBeenCalled();
+  expect(fetch).toHaveBeenCalledOnce();
+});
+
+it('只提高登录页有效入口的会话和绑定检查优先级，预连接不产生身份请求', async () => {
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(Response.json({ enabled: true, panelBinding: true, sessionCheckUrl: authoritySessionUrl }))
+    .mockResolvedValueOnce(Response.json({ ready: true, ticket: 't'.repeat(43) }))
+    .mockResolvedValueOnce(Response.json({ state: 'linked' }));
+  const { state, setEntry } = client(fetch, '/binding', 'https://map.example.test/login');
+  setEntry('');
+  await state.checkSiteSignIn();
+  await vi.advanceTimersByTimeAsync(400);
+  expect(fetch).toHaveBeenCalledOnce();
+  expect(state.siteSignInEnabled).toBe(false);
+  setEntry(loginEntry);
+  await state.checkSiteSignIn();
+  expect(fetch.mock.calls.map(([, options]) => [options?.priority, options?.credentials])).toEqual([
+    ['auto', 'omit'], ['high', 'include'], ['high', 'omit'],
+  ]);
+  expect(state.document.createElement.mock.results[0].value.remove).toHaveBeenCalledOnce();
+  expect(state.siteSignInEnabled).toBe(true);
 });
 
 it('does not start login discovery, timers or session requests on a business page', async () => {
@@ -344,5 +388,6 @@ it('does not start login discovery, timers or session requests on a business pag
   await state.checkSiteSignIn();
   await state.checkSiteSignIn(true);
   expect(vi.getTimerCount()).toBe(0);
+  expect(state.document.createElement).not.toHaveBeenCalled();
   expect(fetch).not.toHaveBeenCalled();
 });
