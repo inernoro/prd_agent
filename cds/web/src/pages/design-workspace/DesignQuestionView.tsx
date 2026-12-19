@@ -293,12 +293,13 @@ type Props = {
   round?: AcceptanceTask;
   readNotice?: ReactNode;
   runDetails?: ReactNode;
+  previewUrl?: string;
   children?: ReactNode;
 };
 
 export function DesignQuestionView({ entry, version, run, lockedQuestions, lockedWays, availableWays = designQuestionWays, active, busy, startAllowed,
   changeMethod, openCompare, onStart, onPrepare, onEnable, onDisable, onReplay, onAddQuestion, readiness, verdict,
-  actions, targetOptions, roundTarget, questionDetails, children, showAdd, onOpenAdd, replayable, copyHandoff, round, readNotice, runDetails }: Props) {
+  actions, targetOptions, roundTarget, questionDetails, children, showAdd, onOpenAdd, replayable, copyHandoff, round, readNotice, runDetails, previewUrl }: Props) {
   const methods = lockedWays ?? designActiveQuestionWays(entry, version, run, availableWays);
   const method = methods.find(way => way.id === active);
   const allItems = useMemo(() => lockedQuestions ?? designQuestions(entry, version, run, undefined, availableWays),
@@ -451,7 +452,8 @@ export function DesignQuestionView({ entry, version, run, lockedQuestions, locke
             {waiting > 0 && copyHandoff && <button type="button" className="ep-link dc-say" onClick={async () => {
               try { await copyTextToClipboard('/cds 查 ' + entry.id + ' V' + version.version + ' 还没查的检查项'); setCopied(true); }
               catch { setCopied(false); }
-            }}><Copy aria-hidden />{copied ? '已复制' : '交给智能体查'}</button>}</div>
+            }}><Copy aria-hidden />{copied ? '已复制' : '交给智能体查'}</button>}
+            {previewUrl && <a className="ep-link" href={previewUrl} target="_blank" rel="noreferrer">打开真实预览</a>}</div>
             {(readiness || counts.failed > 0) && <ul className="dc-left">
               {readiness && <li>{readiness}</li>}{counts.failed > 0 && <li>{counts.failed} 项没通过</li>}</ul>}
           </div>

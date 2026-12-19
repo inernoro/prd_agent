@@ -60,6 +60,9 @@ type Workbench = {
   focusProbe?: string;
   /** 正在发请求，按钮先不让再点 */
   busy: boolean;
+  /** 条件保存后还要重新读取继承关系，期间不能拿旧条件交接。 */
+  savingNotes: number;
+  notesOutdated?: boolean;
   /** 涌现的动画还在收尾：方向已经齐了，等它们走到位再换画布 */
   settling: boolean;
   /** 画布上每一支都展开，还是只看选中的那一支。设备本地的偏好 */
@@ -113,23 +116,25 @@ const workbench = create<Workbench>((set, get) => {
   let watching: { id: string; abort: AbortController } | undefined;
   /** 换了一次涌现以后，上一次迟到的结果不许盖过来 */
   let generation = 0;
+  /** 较早发起的详情读取，不能覆盖刚存下的条件。 */
+  let noteRevision = 0;
   /** 正在存的试用结果。写回方向前先等它们存完 */
   let marking: Promise<unknown> = Promise.resolve();
 
   const fail = (message?: string) => { toast.error(message ?? '没有成功，请再试一次'); };
 
   async function refresh() {
-    const { session } = get(), mine = generation;
+    const { session } = get(), mine = generation, revision = noteRevision;
     if (!session.id) return;
     const result = await getEmergenceTree(session.id);
-    if (mine !== generation) return;
+    if (mine !== generation || revision !== noteRevision) return;
     /* 被删了，或者换了账号：回到首页，不留着看不到的内容 */
     if (!result.success) { if (result.error?.code === 'NOT_FOUND') get().startNew(); return; }
     set((state) => {
       const next = toSession(result.data);
       /* 快照比详情新时，正在写的那一条以快照为准，免得往回跳 */
       const live = state.session.run;
-      return { session: { ...next, run: next.run && live?.id === next.run.id && live.revision > next.run.revision ? live : next.run } };
+      return { notesOutdated: false, session: { ...next, run: next.run && live?.id === next.run.id && live.revision > next.run.revision ? live : next.run } };
     });
     follow();
   }
@@ -197,7 +202,7 @@ const workbench = create<Workbench>((set, get) => {
   }
 
   return {
-    session: EMPTY, opening: 'idle', missingReason: '', view: 'discussion', draft: '', note: '', busy: false, settling: false, pinned: [], deck: '关键假设',
+    session: EMPTY, opening: 'idle', missingReason: '', view: 'discussion', draft: '', note: '', busy: false, savingNotes: 0, settling: false, pinned: [], deck: '关键假设',
     expandAll: readExpandAll(), bagOpen: false,
 
     patch: (change) => set(change),
@@ -218,7 +223,7 @@ const workbench = create<Workbench>((set, get) => {
       if (mine !== generation) return;
       if (!result.success) { set({ session: EMPTY, opening: 'missing', missingReason: result.error?.message ?? '这次涌现打不开，请稍后再试', missingId: result.error?.code === 'NOT_FOUND' ? undefined : treeId }); return; }
       const session = toSession(result.data);
-      set({ session, opening: 'idle', view: session.directions.length ? 'map' : 'discussion', selected: session.directions.some((d) => d.id === at?.node) ? at!.node : undefined });
+      set({ session, notesOutdated: false, opening: 'idle', view: session.directions.length ? 'map' : 'discussion', selected: session.directions.some((d) => d.id === at?.node) ? at!.node : undefined });
       follow();
     },
     startNew: () => {
@@ -300,9 +305,20 @@ const workbench = create<Workbench>((set, get) => {
     },
     /* 这三样会牵动别的方向（继承、排位、依据），存完整份重取，不在页面上猜 */
     keepNote: async (nodeId, change) => {
-      const result = await updateEmergenceNode(nodeId, 'add' in change ? { addNote: change.add } : { removeNoteId: change.remove });
-      if (!result.success) fail(result.error?.message);
-      await refresh();
+      const mine = generation;
+      set(s => ({ savingNotes: s.savingNotes + 1 }));
+      try {
+        const result = await updateEmergenceNode(nodeId, 'add' in change ? { addNote: change.add } : { removeNoteId: change.remove });
+        if (mine !== generation) return;
+        if (!result.success) fail(result.error?.message);
+        else {
+          noteRevision += 1;
+          set({ notesOutdated: true });
+        }
+        await refresh();
+      } finally {
+        set(s => ({ savingNotes: s.savingNotes - 1 }));
+      }
     },
     setGoal: async (goal, from) => {
       const { session } = get();

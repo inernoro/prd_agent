@@ -445,6 +445,71 @@ describe('V37 阶段一', () => {
     }, { viewport: { width: 375, height: 812 }, reducedMotion: 'reduce' });
   }, 30_000);
 
+  it('检查项总览只打开本版当前轮次已核实的预览，保留 CDS 返回的登录入口', async () => {
+    const run: DesignRun = {
+      id: 'RUN-preview', version: version.version, taskId: 'task-preview', upgradeId: 'upgrade-preview',
+      pullRequest: draft.pullRequest, previewUrl: browserDesignOrigin + '/fixture-preview', commit: 'e'.repeat(40),
+      createdAt: at, cells: [], verdict: 'needs_evidence', issues: {},
+    };
+    const task = {
+      id: run.taskId, projectId, designId: draft.id, version: run.version, upgradeId: run.upgradeId, commit: run.commit,
+      ways: designQuestionWays.filter(way => way.id === 'human'),
+      cases: [{ caseId: 'preview', title: '核对报名回执', wayId: 'human', steps: [],
+        assertions: [{ description: '能读到报名回执' }] }], results: {}, summary: { gate: 'fail' },
+    };
+    const deployment: NonNullable<DesignEntry['recordDeployment']> = { version: run.version, status: 'verified', runId: run.id,
+      target: 'preview', pullRequest: run.pullRequest, commit: run.commit, items: [] };
+    const current: DesignEntry = { ...draft, runs: [run], recordDeployment: deployment };
+    let detail = current;
+    const access = { projectId, state: 'ready', commit: run.commit, url: browserDesignOrigin + '/api/auth/sso/start?redirect=%2Ffixture-preview%2Fform' };
+    let preview: Partial<typeof access> = access;
+    await withDesignBrowser(() => ({ ...input, designs: [detail] }), async (page, commands) => {
+      const path = browserDesignOrigin + '/api/projects/' + projectId + '/planning/preview/' + run.pullRequest;
+      await page.route(browserDesignOrigin + '/api/acceptance/tasks/' + run.taskId, route => route.fulfill({ json: { task } }));
+      await page.route(path, route => route.fulfill({ json: preview }));
+      const link = page.getByRole('link', { name: '打开真实预览', exact: true });
+      const open = async () => {
+        const [read] = await Promise.all([page.waitForResponse(path), page.goto(browserDesignUrl(location))]);
+        await read.finished();
+        await page.getByRole('heading', { name: 'V7 一共 1 项检查' }).waitFor();
+      };
+      await open();
+      await link.waitFor();
+      expect(await link.getAttribute('href')).toBe(access.url);
+      expect(await link.getAttribute('target')).toBe('_blank');
+      const css = await layoutStyles(await page.content(), [...acceptanceStyles, 'web/src/pages/design-workspace/design-question-view.css']);
+      await applyFixtureStyles(page, css);
+      await checkAcceptanceLayout(page, 'preview-mobile');
+      await page.context().route(access.url, route => route.fulfill({ contentType: 'text/html', body: '<main>预览入口</main>' }));
+      const [opened] = await Promise.all([page.waitForEvent('popup'), link.click()]);
+      await opened.locator('main').waitFor();
+      expect(opened.url()).toBe(access.url);
+      await opened.close();
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await page.evaluate(() => document.documentElement.dataset.theme = 'dark');
+      await checkAcceptanceLayout(page, 'preview-desktop-dark');
+      preview = { ...access, state: 'native-login', url: run.previewUrl + '/form' };
+      await open();
+      await link.waitFor();
+      expect(await link.getAttribute('href')).toBe(preview.url);
+      for (const invalid of [{ commit: 'f'.repeat(40) }, { commit: undefined }, { projectId: 'other' },
+        { url: browserDesignOrigin + '/different' }, { url: browserDesignOrigin + '/api/auth/sso/start?redirect=%2Fother' },
+        { url: 'https://another.invalid/fixture-preview' }, { url: undefined }]) {
+        preview = { ...access, ...invalid };
+        await open();
+        expect(await link.count()).toBe(0);
+      }
+      preview = { ...access, url: run.previewUrl, state: 'native-login' };
+      for (const other of [{ frozen: version.version + 1 }, { pullRequest: 18 },
+        { recordDeployment: { ...deployment, status: 'changed' as const } }, { recordDeployment: { ...deployment, runId: 'earlier' } }]) {
+        detail = { ...current, ...other };
+        await open();
+        expect(await link.count()).toBe(0);
+      }
+      expect(commands).toHaveLength(0);
+    }, { viewport: { width: 375, height: 812 }, reducedMotion: 'reduce' });
+  }, 30_000);
+
   it.each([false, true])('A-61 已关联 PR 可直接开始，只在有明确人工要求时自动带入人工（%s）', async human => {
     const acceptance = human ? [...version.acceptance, legacyAcceptanceVersion.acceptance[0]] : version.acceptance;
     const withRules = { ...draft, versions: [{ ...version, acceptance }], knownIssues: [] };
@@ -2798,6 +2863,117 @@ it('多人追加画框后演示仍能直达最后一帧，切换和变宽变窄�
     await expect.poll(() => page.locator('.db-present-stage-box').evaluate(box =>
       box.getBoundingClientRect().left >= 0 && box.getBoundingClientRect().height === 812)).toBe(true);
   }, { viewport: { width: 375, height: 812 } });
+}, 30_000);
+
+it('个人画板转需求先解释共享范围，简评跟随选定快照，复制出稿提示词不代替发布', async () => {
+  const { DesignBoardService, InMemoryBoardRevisionStore } = await import('../../src/services/design-board');
+  const { DesignWorkspaceService } = await import('../../src/services/design-workspace');
+  const commits: import('../../src/services/design-workspace').DesignWorkspaceCommit[] = [];
+  const designs = new DesignWorkspaceService({
+    async read(_, after) { return commits.filter(c => c.revision > after); },
+    async append(c) { commits.push(c); return true; },
+  });
+  const actor: import('../../src/services/design-workspace').DesignActor = {
+    ...author, kind: 'human', steward: false, permissions: ['read', 'write'],
+  };
+  const boards = new DesignBoardService(new InMemoryBoardRevisionStore(), {
+    promoteBrief: (pid, who, input) => designs.promoteBoardFrameBrief(pid, who, input),
+  });
+  let { board } = await boards.create(projectId, actor, {
+    title: '活动报名', requestId: 'prepare', visibility: 'personal',
+    frames: ['1a', '1b'].map(code => ({ code, title: '方案 ' + code, width: 375, height: 560, html: '<main>方案</main>' })),
+  });
+  let writable = true;
+  const input = () => ({ ...workspace, permissions: { ...workspace.permissions, write: writable }, designs: [], boards: [board],
+    requirements: commits.flatMap(row => row.brief?.value ? [row.brief.value] : []) });
+  const markup = await Promise.all(['web/src/components/ui/dialog.tsx', 'web/src/pages/design-workspace/DesignBoardCanvas.tsx',
+    'web/src/pages/design-workspace/DesignRequirements.tsx'].map(file => readFile(file, 'utf8')));
+  const css = await layoutStyles(design('', input()) + markup.join('\n'), [...draftHeaderStyles, 'web/src/pages/design-workspace/design-board.css']);
+  await withDesignBrowser(input, async (page, commands) => {
+    const actions: string[] = [];
+    let wrongRevision = false;
+    await page.addInitScript(() => {
+      let text = '';
+      Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (s: string) => { text = s; }, readText: async () => text } });
+    });
+    await page.route('**/design/boards**', async route => {
+      const url = new URL(route.request().url());
+      if (url.pathname.endsWith('/decide')) {
+        const body = route.request().postDataJSON();
+        actions.push(body.action);
+        board = (await boards.decideFrame(projectId, actor, board.id, url.pathname.split('/').at(-2)!, body)).board;
+      }
+      if (url.pathname.endsWith('/export')) {
+        const snap = await boards.handoffSnapshot(projectId, actor, board.id, Number(url.searchParams.get('handoff')));
+        if (wrongRevision) snap.revision++;
+        return route.fulfill({ json: { projectId, boardId: board.id, format: 'handoff', content: JSON.stringify(snap) } });
+      }
+      return route.fulfill({ json: { projectId, board, boards: [board] } });
+    });
+    await page.goto(browserDesignUrl({ board: board.id }));
+    await applyFixtureStyles(page, css);
+    await page.getByTestId('board-frame-1a').hover();
+    await page.getByTestId('frame-comment-btn-1a').click();
+    await page.getByTestId('frame-comment-input').fill('先选场次，满场可换场。');
+    expect(await page.getByTestId('dialog-promote-requirement-btn').isDisabled()).toBe(true);
+    await page.getByTestId('submit-frame-comment-btn').click();
+    await page.locator('.db-comment-body').filter({ hasText: '先选场次，满场可换场。' }).waitFor();
+    await page.getByTestId('dialog-promote-requirement-btn').click();
+    const dialog = page.getByTestId('board-promotion-dialog');
+    expect(await dialog.innerText()).toContain('所有方案和批注');
+    await dialog.getByRole('button', { name: '取消' }).click();
+    await page.getByTestId('board-frame-review-dialog').waitFor();
+    await page.keyboard.press('Escape');
+    expect(actions).toEqual(['comment']);
+    expect(board.visibility).toBe('personal');
+    await page.getByTestId('board-frame-1a').hover();
+    await page.getByTestId('frame-winner-btn-1a').click();
+    await page.getByTestId('frame-promote-btn-1a').click();
+    await page.getByTestId('confirm-board-promotion').click();
+    await page.getByTestId('frame-open-brief-btn-1a').click();
+    const brief = page.locator('.dw-brief');
+    await brief.getByText('选定快照 R4', { exact: true }).waitFor();
+    expect(actions).toEqual(['comment', 'select-winner', 'promote-requirement']);
+    expect(board.visibility).toBe('team');
+    expect(await brief.innerText()).toContain('先选场次，满场可换场。');
+    expect(await brief.getByText('查看当前画板').getAttribute('href')).toContain('board=' + board.id);
+    await brief.locator('[data-action=start-draft]').click();
+    expect(await brief.innerText()).not.toContain('cdscli');
+    await brief.locator('[data-action=copy-board-brief-prompt]').click();
+    const [text, link] = (await page.evaluate(() => navigator.clipboard.readText())).split('\n');
+    expect(text).toContain(board.id + ' 的快照 R4');
+    expect(text).toContain('方案「1a」');
+    expect(text).toContain('需求 V1');
+    expect(link).toEqual(browserDesignUrl({ brief: board.promotedDesignKey! }));
+    expect(commands).toEqual([]);
+    expect(commits).toHaveLength(1);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.evaluate(() => document.documentElement.dataset.theme = 'dark');
+    expect(await brief.locator('[data-action=copy-board-brief-prompt]').evaluate(button => {
+      const box = button.getBoundingClientRect();
+      return box.left >= 0 && box.right <= innerWidth && box.bottom <= innerHeight;
+    })).toBe(true);
+    await page.evaluate(() => {
+      navigator.clipboard.writeText = async () => { throw new Error('blocked'); };
+      document.execCommand = () => false;
+    });
+    await brief.locator('[data-action=copy-board-brief-prompt]').click();
+    expect(await brief.getByLabel('出稿提示词').inputValue()).toBe(text + '\n' + link);
+    await brief.getByText('查看接入命令').click();
+    expect(await brief.innerText()).toContain('cdscli design publish --private');
+    wrongRevision = true;
+    await page.reload();
+    await page.getByRole('button', { name: '重新读取' }).waitFor();
+    expect(await brief.locator('[data-action=copy-board-brief-prompt]').count()).toBe(0);
+    wrongRevision = false;
+    await page.getByRole('button', { name: '重新读取' }).click();
+    await brief.getByText('选定快照 R4', { exact: true }).waitFor();
+    writable = false;
+    await page.reload();
+    await brief.getByText('选定快照 R4', { exact: true }).waitFor();
+    expect(await brief.getByText('开始出稿', { exact: true }).count()).toBe(0);
+    expect(await brief.innerText()).toContain('请有出稿权限的同事');
+  }, { viewport: { width: 1280, height: 800 } });
 }, 30_000);
 
 it('画板拒绝混入当前导入批次的旧文件，保留已上线的画框并显示如何继续', async () => {

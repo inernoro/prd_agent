@@ -260,6 +260,25 @@ export function revisionMarkdown(s: Session, items: Revision[]) {
   return `# 修订清单：${s.origin?.title ?? s.title}\n\n来自这次涌现，共 ${items.length} 条。\n${parts}`;
 }
 
+/** 只交接选中的方向和它一直带着的条件。原文、讨论记录和其他方向留在涌现里。 */
+export function boardTask(s: Session, d: Direction) {
+  const focus = s.focus.trim();
+  const goal = s.origin?.title.trim() || s.title.trim();
+  const task = d.task.trim() || d.description.trim();
+  return [
+    '请在当前项目的 CDS 个人自由画板上做两版可交互的方案，放在同一张画板里。',
+    focus && `【原话】${focus}`,
+    goal && !focus.startsWith(goal) && `【目标】${goal}`,
+    `【选定方向】${d.title}`,
+    task && `【要做成什么】${task}`,
+    d.audience.trim() && `【做给谁】${d.audience.trim()}`,
+    ...[...d.notes, ...d.inherited].map(n => `【${NOTE_LABEL[n.kind]}】${n.text}`),
+    d.unknown.trim() && `【待确认】${d.unknown.trim()}`,
+    '两版采用不同的操作流程，用同一组示例数据。请逐项说明怎么操作、应该看到什么，覆盖正常完成和遇到限制时的结果。',
+    '请返回画板链接，说明两版的差别。等我选定，再转入《设计》。',
+  ].filter(Boolean).join('\n');
+}
+
 export function treeMarkdown(s: Session) {
   const line = (d: Direction, depth: number): string => {
     const pad = '  '.repeat(depth + 1);

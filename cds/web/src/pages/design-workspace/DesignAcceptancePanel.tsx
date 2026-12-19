@@ -15,6 +15,7 @@ import { DesignVisualAcceptance } from './DesignVisualAcceptance';
 import { DesignQuestionActions, DesignQuestionView } from './DesignQuestionView';
 import { matchesDesignTask, designActiveQuestionWays, designQuestionPlanEnabled, designQuestionWays, lockedDesignQuestions, type DesignQuestionWay } from '../../../../src/shared/design-questions';
 import { designHandoffQuestionExpectation, type DesignHandoffStep } from '../../../../src/shared/design-handoff';
+import { normalizePlanningPreviewPath } from '../../../../src/shared/engineering-planning-links';
 import type { AcceptanceTask } from '../../../../src/acceptance-types';
 import { copyTextToClipboard } from '@/lib/clipboard';
 import { DesignAcceptanceVideo } from './DesignAcceptanceVideo';
@@ -22,6 +23,26 @@ import { DesignAcceptanceAnimation, videoChapters } from './DesignAcceptanceAnim
 import { cellNames, designArtifact, designCheckRows, designDate, designPath, ruleModes, slotNames, verdictNames, type DesignCommand } from './design-ui';
 import { planningPath, usePlanningRead } from '../engineering-planning/planning-ui';
 import './design-v17-acceptance.css';
+
+type PreviewEntry = { projectId: string; commit?: string; url?: string; state?: string };
+
+// 验收锁定分支根地址。工程规划可能返回同一部署的原生登录落点或单点登录入口。
+function matchesPreviewLocation(run: DesignRun, preview: PreviewEntry, verified: boolean) {
+  if (!preview.url || (preview.state && !['ready', 'native-login'].includes(preview.state))) return false;
+  try {
+    const root = new URL(run.previewUrl);
+    const access = new URL(preview.url);
+    if (!['https:', 'http:'].includes(access.protocol) || access.username || access.password || access.origin !== root.origin) return false;
+    if (root.href === access.href) return true;
+    if (!verified || run.target === 'installed') return false;
+    const path = normalizePlanningPreviewPath(preview.state === 'native-login' ? access.pathname
+      : preview.state === 'ready' && access.pathname === '/api/auth/sso/start' ? access.searchParams.get('redirect') : undefined);
+    if (!path) return false;
+    const base = root.pathname.replace(/\/$/, '');
+    const target = new URL(path, root).pathname;
+    return target === base || target.startsWith(base + '/');
+  } catch { return false; }
+}
 
 function BindImplementation({ choices, preferred, busy, close, bind }: {
   choices: DesignVersion['screens']; preferred: string | null; busy: boolean; close: () => void;
@@ -226,7 +247,7 @@ export function DesignAcceptancePanel({ entry, version, busy, canWrite, canRevie
   const installedPath = `${designPath(entry.projectId)}/installed`;
   const previewPath = run ? (installed ? installedPath : `${planningPath(entry.projectId)}/preview/${run.pullRequest}`)
     : targetInstalled ? installedPath : null;
-  const preview = usePlanningRead<{ projectId: string; commit?: string; url?: string }>(previewPath, previewRevision);
+  const preview = usePlanningRead<PreviewEntry>(previewPath, previewRevision);
   const previewKey = previewPath ? (run?.id ?? 'start') + '\n' + previewPath : undefined;
   const settledPreview = useRef<{ key: string; data: typeof preview.data }>();
   useEffect(() => {
@@ -306,7 +327,11 @@ export function DesignAcceptancePanel({ entry, version, busy, canWrite, canRevie
       : blockers.length && recordedState !== 'failed' ? 'needs_evidence' : recordedState;
   const activeCommit = previewData?.projectId === entry.projectId ? previewData.commit : undefined;
   const linkedChanged = !!run && !installed && run.pullRequest !== entry.pullRequest;
-  const locationChanged = !!run && previewData?.projectId === entry.projectId && Boolean(previewData.url && previewData.url !== run.previewUrl);
+  const deployment = entry.recordDeployment;
+  const verified = !!run && deployment?.status === 'verified' && deployment.runId === run.id && deployment.version === run.version
+    && deployment.commit === run.commit && (installed ? deployment.target === 'installed'
+      : deployment.target === 'preview' && deployment.pullRequest === run.pullRequest);
+  const locationChanged = !!run && previewData?.projectId === entry.projectId && !!previewData.url && !matchesPreviewLocation(run, previewData, verified);
   const stale = !!run && (linkedChanged || locationChanged || (!!activeCommit && activeCommit !== run.commit));
   const staleSignature = stale && !!run && entry.currentSignoffRunId === run.id;
   useEffect(() => { if (staleSignature) onPreviewStale(); }, [staleSignature, onPreviewStale]);
@@ -326,7 +351,10 @@ export function DesignAcceptancePanel({ entry, version, busy, canWrite, canRevie
   const methodToDisable = params.get('panel') === 'disable-method' && canSetMethods && methodOpen ? activeMethod : undefined;
   const upgradeMatched = entry.upgrade?.status !== 'active' || (entry.upgrade.targetVersion === version.version && run?.upgradeId === entry.upgrade.id);
   const latestRun = run?.id === entry.runs.at(-1)?.id;
-  const activeRun = !!run && !run.signed && isBaseline && latestRun && upgradeMatched && !stale && activeCommit === run.commit && previewReady;
+  const currentRun = !!run && isBaseline && latestRun && upgradeMatched && !stale && activeCommit === run.commit && previewReady;
+  const activeRun = currentRun && !run.signed;
+  const previewUrl = currentRun && activeCommit && (!deployment || verified) && entry.upgrade?.status !== 'cancelled'
+    && (installed || run.pullRequest) ? previewData?.url : undefined;
   const evidenceWritable = canWrite && activeRun && !programRequired;
   const signable = activeRun && (run.taskId ? task?.summary.gate === 'pass'
       && (!programRequired || !proof.invalid && proof.reviewed === proof.captured)
@@ -452,7 +480,7 @@ export function DesignAcceptancePanel({ entry, version, busy, canWrite, canRevie
         : previewBlocked ? '预览提交没核对上' : '运行早于当前升级目标',
       affected: items.length, effect: '暂停本轮补证据和签收',
       detail: `当前运行的证据和签收暂不可用${pending.length ? `，挡住 ${pending.length} 处待补证据` : ''}。`,
-      action: previewBlocked ? <a className="ep-button" href={run.previewUrl} target="_blank" rel="noreferrer">打开真实预览</a>
+      action: previewBlocked ? <button className="ep-button" type="button" onClick={() => refreshPreview(value => value + 1)}>重新核对预览</button>
         : <button className="ep-button" type="button" onClick={() => jump('dw-ac-steps')}>重新运行</button> });
     else if (!isBaseline) causes.push({ key: 'baseline', tone: 'block', title: '当前稿件未定为实施基线', who: '项目评审人',
       affected: items.length, effect: '等待锁定实施版本',
@@ -526,7 +554,7 @@ export function DesignAcceptancePanel({ entry, version, busy, canWrite, canRevie
       onEnable={canSetMethods ? method => send('acceptance.enable', { version: version.version, method }) : undefined}
       onDisable={canSetMethods ? () => setDisablePanel(true) : undefined}
       onReplay={canWrite && activeRun ? () => void sendQuestion('acceptance.answer', { items: waiting.map(item => item.caseId) }) : undefined}
-      replayable={waiting.length} copyHandoff={canWrite && activeRun}
+      replayable={waiting.length} copyHandoff={canWrite && activeRun} previewUrl={previewUrl}
       onAddQuestion={canWrite && isBaseline ? askQuestion : undefined}
       showAdd={params.get('panel') === 'add-way'} onOpenAdd={open => setParams(former => {
         const next = new URLSearchParams(former);
@@ -608,7 +636,7 @@ export function DesignAcceptancePanel({ entry, version, busy, canWrite, canRevie
           {!isBaseline && onSetBaseline && entry.frozen !== undefined &&
             <Link className="ep-link" to={`/design?${new URLSearchParams({ project: entry.projectId, design: entry.id, version: String(entry.frozen), tab: 'accept' })}`}>查看基线 V{entry.frozen} 的验收</Link>}
           {!structuredOverview && run && counts.filter(([, count]) => count > 0).map(([label, count]) => <span key={label} data-status={label}>{label} {count}</span>)}
-          {run && <a className="ep-link" href={run.previewUrl} target="_blank" rel="noreferrer">打开真实预览</a>}
+          {previewUrl && <a className="ep-link" href={previewUrl} target="_blank" rel="noreferrer">打开真实预览</a>}
           {handoff && <Link className="ep-link" to={'/design?' + new URLSearchParams({ project: entry.projectId, design: entry.id,
             version: String(version.version), tab: 'delivery', part: 'files', file: handoff.id })}>查看交接清单</Link>}
           {runs.length > 1 && <select aria-label="查看历史运行" value={run?.id ?? ''} onChange={event => selectRun(event.target.value)}>

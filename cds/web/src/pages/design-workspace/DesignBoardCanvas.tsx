@@ -539,7 +539,10 @@ export function DesignBoardCanvas({
   const [reviewingFrameId, setReviewingFrameId] = useState<string | null>(() =>
     panel === 'review' ? (resolveBoardFrameByCode(activeBoard, initialFrameCode)?.id ?? null) : null,
   );
+  const [promotionTarget, setPromotionTarget] = useState<{ boardId: string; frameId: string }>();
+  const [promoting, setPromoting] = useState(false);
   const [commentDraft, setCommentDraft] = useState('');
+  const [submittingComment, setSubmittingComment] = useState(false);
 
   useEffect(() => {
     setMinimapOpen(Boolean(initialMinimapOpen));
@@ -3190,6 +3193,24 @@ export function DesignBoardCanvas({
   const boardVisibility = effectiveBoardVisibility(activeBoard);
   const allowOwnershipManage = canManageOwnership ?? canWrite;
   const allowPromoteToDesign = canPromoteDesign ?? canWrite;
+  const confirmingFrame = canWrite && allowPromoteToDesign && promotionTarget?.boardId === activeBoard.id
+    ? activeBoard.frames.find(frame => frame.id === promotionTarget.frameId) : undefined;
+  const promoteFrame = async (frame: DesignBoardFrame, confirmed = false) => {
+    if (!canWrite || !allowPromoteToDesign || promoting) return;
+    if (boardVisibility === 'personal' && !confirmed) {
+      setPromotionTarget({ boardId: activeBoard.id, frameId: frame.id });
+      return;
+    }
+    setPromoting(true);
+    try {
+      if (!await executeFrameDecision(frame, { action: 'promote-requirement' })) return;
+      setReviewingFrameId(null);
+      if (panel === 'review') onOpenPanel('');
+    } finally {
+      setPromoting(false);
+      setPromotionTarget(undefined);
+    }
+  };
   const isLockedTeamByDesignRef = Boolean(
     activeBoard.referencedByDesignId ||
       activeBoard.referencedByDesignIds?.length ||
@@ -4257,12 +4278,9 @@ export function DesignBoardCanvas({
                             type="button"
                             className="db-frame-mini-btn db-frame-mini-btn--winner"
                             data-testid={`frame-promote-btn-${frame.code}`}
-                            onClick={() =>
-                              void executeFrameDecision(frame, {
-                                action: 'promote-requirement',
-                              })
-                            }
-                            title="以该胜出画框一键生成 CDS 正式待出稿需求并建立轻引用（需设计稿写入权限）"
+                            disabled={promoting}
+                            onClick={() => void promoteFrame(frame)}
+                            title={boardVisibility === 'personal' ? '确认后将整张画板共享给团队，并为所选方案创建待出稿需求' : '用选定方案创建待出稿需求'}
                           >
                             转需求
                           </button>
@@ -5161,8 +5179,27 @@ export function DesignBoardCanvas({
         </Dialog>
       )}
 
+      {confirmingFrame && (
+        <Dialog open onOpenChange={open => { if (!open && !promoting) setPromotionTarget(undefined); }}>
+          <DialogContent className="ep-dialog" data-testid="board-promotion-dialog">
+            <DialogTitle>共享整张画板并转为需求？</DialogTitle>
+            <DialogDescription className="break-words">
+              团队将能看到「{activeBoard.title}」的所有方案和批注。
+              《设计》只接收方案 {confirmingFrame.code} 的快照和相关意见，生成一条待出稿需求。
+            </DialogDescription>
+            <div className="dw-row justify-end gap-2">
+              <button type="button" className="ep-button" disabled={promoting} onClick={() => setPromotionTarget(undefined)}>取消</button>
+              <button type="button" className="ep-button ep-button--primary" data-testid="confirm-board-promotion"
+                disabled={promoting} onClick={() => void promoteFrame(confirmingFrame, true)}>
+                {promoting ? '正在转入需求…' : '共享并转需求'}
+              </button>
+            </div>
+          </DialogContent>
+        </Dialog>
+      )}
+
       {/* Dialog 6: Frame-Level Review Comments, Upvotes & Winner -> Formal Requirement */}
-      {reviewingFrame && (
+      {reviewingFrame && !confirmingFrame && (
         <Dialog
           open
           onOpenChange={open => {
@@ -5180,7 +5217,8 @@ export function DesignBoardCanvas({
               画框选型简评与拍板 · {reviewingFrame.code} {reviewingFrame.title}
             </DialogTitle>
             <DialogDescription>
-              围绕具体画框收集赞同票与一句话选型意见；拍板后可一键转入 CDS 正式待出稿需求。
+              在这里提交选型意见。转需求时，CDS 会保存这张画框和已提交意见的快照。
+              {boardVisibility === 'personal' && canWrite && allowPromoteToDesign && '确认转入后，整张画板会对团队可见。'}
             </DialogDescription>
             <div className="space-y-3 py-2">
               <div className="dw-row justify-between flex-wrap gap-2">
@@ -5216,11 +5254,8 @@ export function DesignBoardCanvas({
                     type="button"
                     data-testid="dialog-promote-requirement-btn"
                     className="ep-button ep-button--primary"
-                    onClick={async () => {
-                      if (!await executeFrameDecision(reviewingFrame, { action: 'promote-requirement' })) return;
-                      setReviewingFrameId(null);
-                      if (panel === 'review') onOpenPanel('');
-                    }}
+                    disabled={promoting || Boolean(commentDraft.trim())}
+                    onClick={() => void promoteFrame(reviewingFrame)}
                   >
                     {activeBoard.promotedDesignKey ? '用此方案更新原需求' : '以此方案发起正式稿需求'}
                   </button>
@@ -5260,25 +5295,30 @@ export function DesignBoardCanvas({
                   className="flex-1"
                   placeholder="例如：首屏待办队列主次最分明，建议按 1b 收敛正式稿"
                   value={commentDraft}
+                  disabled={submittingComment}
                   onChange={e => setCommentDraft(e.target.value)}
                 />
                 <button
                   type="button"
                   data-testid="submit-frame-comment-btn"
                   className="ep-button ep-button--primary"
-                  disabled={!commentDraft.trim()}
-                  onClick={() => {
-                    void executeFrameDecision(reviewingFrame, {
-                      action: 'comment',
-                      comment: commentDraft.trim(),
-                    });
-                    setCommentDraft('');
+                  disabled={submittingComment || !commentDraft.trim()}
+                  onClick={async () => {
+                    setSubmittingComment(true);
+                    try {
+                      if (await executeFrameDecision(reviewingFrame, { action: 'comment', comment: commentDraft.trim() })) {
+                        setCommentDraft('');
+                      }
+                    } finally {
+                      setSubmittingComment(false);
+                    }
                   }}
                 >
                   <MessageSquare size={14} />
-                  提交简评
+                  {submittingComment ? '正在提交…' : '提交简评'}
                 </button>
               </div>
+              {canWrite && allowPromoteToDesign && commentDraft.trim() && <p className="dw-muted">请先提交简评，再把它和方案一起转入需求。</p>}
             </div>
           </DialogContent>
         </Dialog>
