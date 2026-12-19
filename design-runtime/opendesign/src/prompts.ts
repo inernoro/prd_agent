@@ -419,6 +419,7 @@ const PRESENTATION_EDIT_CONTENT_RULE =
 export function buildPlatformRules(input: {
   knowledgeFiles: readonly string[];
   interactiveLesson?: boolean;
+  quickPagePublicBytes?: number;
   editingExistingPage: boolean;
   presentation?: PresentationContract;
 }): string[] {
@@ -447,6 +448,10 @@ export function buildPlatformRules(input: {
   }
   return [
     'The workspace is already prepared by MAP. Read /workspace/brief/task.json first; its operation, instruction, and title are authoritative.',
+    ...(input.quickPagePublicBytes && !editingExistingPage && !input.interactiveLesson ? [
+      `Quick page delivery limit: ${input.quickPagePublicBytes} bytes in total. Before completing each pass, measure index.html and assets/ together and leave space for runtime reports. Keep all source content and interactions.`,
+      'Use system font stacks for live text. Do not download, embed or package font files even if a style guide requests self-hosted lettering. Keep the requested visual character with local type choices, inline SVG illustrations, strokes and annotations. Compress large images if necessary.',
+    ] : []),
     ...(input.interactiveLesson && !editingExistingPage ? [
       'Give each lesson surface a solid, opaque CSS background-color matching its intended palette. Layer grids, textures and gradients with background-image. Keep headings, links and buttons readable with images both on and off. Use the lesson subject for illustrations, not the sample subject in a style guide.',
     ] : []),

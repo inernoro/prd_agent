@@ -1409,6 +1409,7 @@ public sealed partial class DesignArtifactsController
     {
         var reason = code switch
         {
+            "design_output_too_large" => film ? "影片交付包过大，未能保存成片。" : "网页交付包过大，未能保存成品。可尝试用系统字体和压缩后的配图。",
             "design_output_missing" => film ? "生成服务没有交回影片文件。" : "生成服务没有交回网页文件。",
             "design_output_invalid" => film ? "影片未通过打包校验。" : "网页未通过打包校验。",
             _ => null,
@@ -1537,9 +1538,10 @@ public sealed partial class DesignArtifactsController
         if (includePrivate && status == "failed")
             failureCode = await LastDesignProviderCodeAsync(run, ct) ?? failureCode;
         var classifiedFailure = DescribeQuickCreationFailure(failureCode);
+        var outputProblem = OutputProblem(failureCode, run.ArtifactType == DesignArtifactTypes.CodeFilm, checkpoint != null);
         object? failure = status is "failed" or "paused" ? new
         {
-            code = classifiedFailure == null ? null : failureCode,
+            code = classifiedFailure == null && outputProblem == null ? null : failureCode,
             stageKey = incompleteScene.HasValue ? "scene" : run.PhaseCode,
             unitIndex = incompleteScene,
             completedScenes = checkpoint?.CompletedScenes,
@@ -1550,7 +1552,7 @@ public sealed partial class DesignArtifactsController
                 : timedOut && checkpoint != null ? "生成超时，已完成的分镜仍保留，可以从断点继续"
                 : timedOut ? "生成在规定时间内没有交付成品。可用原稿重新排队"
                 : run.PhaseCode == DesignArtifactPhaseCodes.Interrupted ? "生成服务中途失去连接，稿件和要求仍保留"
-                : OutputProblem(failureCode, run.ArtifactType == DesignArtifactTypes.CodeFilm, checkpoint != null) is { } problem ? problem
+                : outputProblem != null ? outputProblem
                 : failureCode is "workspace_runtime_unavailable" or "open_design_not_ready" or "workspace_container_start_failed"
                     ? "生成服务当时没有就绪，请稍后用原稿重试"
                 : failureCode is "workspace_package_invalid" or "workspace_package_hash_mismatch" or "workspace_commit_invalid_response"

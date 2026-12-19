@@ -1211,6 +1211,40 @@ describe('run transcript digest（失败取证）', () => {
   });
 });
 
+it('keeps complete Chinese fonts out of new quick pages without changing other page contracts', () => {
+  const base = { knowledgeFiles: [], editingExistingPage: false };
+  const budget = { quickPagePublicBytes: 6_291_456 };
+  const page = buildPlatformRules({ ...base, ...budget }).join(' ');
+  expect(page).toContain('6291456 bytes');
+  expect(page).toContain('system font stacks');
+  expect(page).toContain('index.html and assets/');
+  for (const other of [{ editingExistingPage: true }, { interactiveLesson: true }]) {
+    expect(buildPlatformRules({ ...base, ...other, ...budget })).toEqual(buildPlatformRules({ ...base, ...other }));
+  }
+  expect(buildPlatformRules(base).join(' ')).not.toContain('6291456');
+});
+
+it('reports only byte counts when a pair of downloaded fonts exceeds the public cap', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'quick-page-size-'));
+  const workspaceDir = path.join(root, 'workspace');
+  const outputDir = path.join(root, 'output');
+  try {
+    fs.mkdirSync(path.join(workspaceDir, 'assets'), { recursive: true });
+    fs.writeFileSync(path.join(workspaceDir, 'assets', 'a.ttf'), Buffer.alloc(1_514_968));
+    fs.writeFileSync(path.join(workspaceDir, 'assets', 'b.TTF'), Buffer.alloc(5_162_508));
+    const input = { workspaceDir, outputDir, allowedOutputPaths: ['index.html', 'assets/**'],
+      inputFiles: [], maxOutputBytes: 20 * 1024 * 1024, maxPublicOutputBytes: 6_291_456 };
+    expect(() => exportValidatedOutputs(input)).toThrow(expect.objectContaining({
+      code: 'design_output_too_large', retryable: false,
+      details: { stage: 'output_preflight', publicBytesAtLeast: 6_677_476, publicLimitBytes: 6_291_456, fontBytesSeen: 6_677_476 },
+    }));
+    exportValidatedOutputs({ ...input, maxPublicOutputBytes: 6_677_476 });
+    expect(fs.readdirSync(path.join(outputDir, 'assets')).sort()).toEqual(['a.ttf', 'b.TTF']);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 it('keeps active web notes private while rejecting other files outside the transfer allowlist', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'web-notes-export-'));
   const workspaceDir = path.join(root, 'workspace');

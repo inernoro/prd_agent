@@ -35,7 +35,11 @@ type PreflightFailureCode =
   | 'total_bytes' | 'path_not_allowed' | 'file_changed' | 'input_changed';
 
 class PreflightFailure extends Error {
-  constructor(readonly failureCode: PreflightFailureCode, readonly relativePath = '') {
+  constructor(
+    readonly failureCode: PreflightFailureCode,
+    readonly relativePath = '',
+    readonly counts?: { publicBytesAtLeast: number; publicLimitBytes: number; fontBytesSeen: number },
+  ) {
     super(`output preflight failed: ${failureCode}`);
   }
 }
@@ -85,7 +89,9 @@ function runPreflight(input: OutputPreflightInput): void {
     return relative === pattern;
   });
   let fileCount = 0;
+  const publicLimitBytes = input.maxPublicOutputBytes ?? input.maxOutputBytes;
   let totalBytes = 0;
+  let fontBytesSeen = 0;
   let workspaceFileCount = 0;
   let nodeCount = 0;
   const walk = (directory: string): void => {
@@ -106,8 +112,10 @@ function runPreflight(input: OutputPreflightInput): void {
         fileCount += 1;
         totalBytes += stat.size;
         if (fileCount > MAX_OUTPUT_FILE_COUNT) throw new PreflightFailure('file_count');
-        if (totalBytes > (input.maxPublicOutputBytes ?? input.maxOutputBytes)) {
-          throw new PreflightFailure('total_bytes');
+        if (/\.(?:[ot]tf|woff2?)$/i.test(relative)) fontBytesSeen += stat.size;
+        if (totalBytes > publicLimitBytes) {
+          // Stop on the first overflow. Never disclose author paths or claim we measured the remaining files.
+          throw new PreflightFailure('total_bytes', '', { publicBytesAtLeast: totalBytes, publicLimitBytes, fontBytesSeen });
         }
         const target = path.join(input.outputDir, ...relative.split('/'));
         const targetRelative = path.relative(input.outputDir, target);
@@ -175,7 +183,8 @@ export function exportValidatedOutputs(input: OutputPreflightInput): void {
     }
     switch (error.failureCode) {
       case 'total_bytes':
-        throw new AgentWorkspaceRuntimeError('design_output_too_large', 'OpenDesign output exceeds maxOutputBytes');
+        throw new AgentWorkspaceRuntimeError('design_output_too_large', 'OpenDesign output exceeds maxOutputBytes', false,
+          { stage: 'output_preflight', ...error.counts });
       case 'file_count':
         throw new AgentWorkspaceRuntimeError(
           'design_output_too_many_files',

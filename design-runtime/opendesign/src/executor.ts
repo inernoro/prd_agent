@@ -821,6 +821,8 @@ export class DesignTaskExecutor {
       const platformRules = buildPlatformRules({
         knowledgeFiles,
         interactiveLesson: lesson,
+        // MAP sets webNotes only for quick-created webpages, including retries with frozen guides.
+        quickPagePublicBytes: task.webNotes ? transfer.maxPublicOutputBytes : undefined,
         editingExistingPage,
         presentation: designContext.presentation,
       });

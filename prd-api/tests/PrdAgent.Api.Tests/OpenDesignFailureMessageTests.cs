@@ -92,6 +92,31 @@ public sealed class OpenDesignFailureMessageTests
     }
 
     [Fact]
+    public void LargeWebPackageKeepsItsCauseThroughTheQuickCreationRetryScreen()
+    {
+        const string payload = """{"code":"design_output_too_large","message":"OpenDesign output exceeds maxOutputBytes"}""";
+        var exception = OpenDesignEventTranslator.RemoteFailure(payload, codeFilm: false);
+        var diagnostic = Assert.IsType<OpenDesignRemoteDiagnosticException>(exception.InnerException);
+        var code = WebPageDesignArtifactLifecycleAdapter.NormalizeFailureCode(diagnostic.ToRuntimeFailure()!.Code);
+        Assert.Equal("design_output_too_large", code);
+        var page = PrdAgent.Api.Controllers.Api.DesignArtifactsController.OutputProblem(code, false, false);
+        Assert.Contains("原稿", page);
+        Assert.Contains("重新排队", page);
+        foreach (var message in new[] { exception.Message, page! })
+        {
+            Assert.Contains("网页", message);
+            Assert.Contains("过大", message);
+            Assert.Contains("字体", message);
+            Assert.DoesNotContain("maxOutputBytes", message);
+            Assert.DoesNotContain("字数", message);
+        }
+        var film = PrdAgent.Api.Controllers.Api.DesignArtifactsController.OutputProblem(code, true, true);
+        Assert.Contains("影片", film);
+        Assert.Contains("已保留进度", film);
+        Assert.DoesNotContain("字体", film);
+    }
+
+    [Fact]
     public void WebResourceRejectionReachesTheAuthorWithoutRawDiagnostics()
     {
         const string detail = "index.html contains an embedded navigation or document primitive";
