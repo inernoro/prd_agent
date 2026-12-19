@@ -399,8 +399,8 @@ export function RecordTimeline({ renderHeader, entry, version, requirement, onVi
     <div className="rt">
     {!renderHeader && <header className="rt-top"><strong>记录</strong><small>V{version.version}</small>{tools}</header>}
     <div className="rt-scroll" ref={scroll} onScroll={locate} data-view={expanded ? 'all' : 'key'}>
-      <div className="rt-future"><div className="rt-wrap"><article data-node="-2"><i><Clock3 /></i><small>后续计划</small>
-        <h2><Role who={plan.first} /> {plan.action}</h2>
+      <div className="rt-future"><div className="rt-wrap"><article data-node="-2"><i><Clock3 /></i>
+        <h2><span className="rt-plan-roles"><small>后续计划</small> <Role who={plan.first} /></span>{plan.action}</h2>
         <p><Role who={plan.next} /> {plan.after}。</p>
         {deploymentLink}
         {deployment && <p>{deployment.detail}</p>}
