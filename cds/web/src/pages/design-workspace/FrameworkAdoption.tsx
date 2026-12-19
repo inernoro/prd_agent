@@ -16,30 +16,29 @@ export function adoptionPath(framework: DesignFramework, version: number) {
 
 const labels = { tokens: '设计变量与画板', components: '组件', skeleton: '页面骨架', rules: '规则' };
 
-// 表格规则的描述与检查方法在同一行。标题式规则要读到下一个同级标题或编号规则。
+// 与框架检查、规则总数使用同一份完整目录。Markdown 分块只负责补充标题下的正文。
 function ruleContents(markdown = '') {
-  const contents = new Map<string, string>();
+  const rules = designFrameworkRules(markdown);
+  const contents = new Map(Array.from(rules, ([id, row]) =>
+    [id, [row.name, row.method].filter(Boolean).join('\n')] as const));
   let section: { id: string; depth: number } | undefined;
   for (const block of marked.lexer(markdown)) {
     if (block.type === 'heading') {
-      const [rule] = designFrameworkRules(block.raw);
-      if (rule) {
-        const [id, { name }] = rule;
-        section = { id, depth: block.depth };
-        contents.set(id, name + '\n');
+      const [id] = designFrameworkRules(block.raw).keys();
+      if (id) {
+        const entry = rules.get(id);
+        // 同一编号有表格时沿用目录中的表格定义。
+        section = entry && !('method' in entry) ? { id, depth: block.depth } : undefined;
         continue;
       }
       if (section && block.depth <= section.depth) section = undefined;
     }
-    if (block.type === 'table' || block.type === 'paragraph') {
-      const rows = designFrameworkRules(block.raw);
-      if (rows.size) {
-        section = undefined;
-        for (const [id, row] of rows) contents.set(id, [row.name, row.method].filter(Boolean).join('\n'));
-        continue;
-      }
+    if (!section) continue;
+    if (designFrameworkRules(block.raw).size) {
+      section = undefined;
+      continue;
     }
-    if (section) contents.set(section.id, contents.get(section.id) + block.raw);
+    contents.set(section.id, contents.get(section.id) + '\n' + block.raw);
   }
   for (const [id, content] of contents) contents.set(id, content.trim());
   return contents;
