@@ -19,10 +19,11 @@ export const previewSetupScript = String.raw`
   function installPreviewSetup(panel){
     var promptText=${JSON.stringify(projectSetupPrompt)};
     var tip=document.createElement('aside');
-    tip.className='cds-setup-tip';
+    tip.className='cds-setup-tip cds-decision cds-decision-compact';
+    tip.dataset.preview='';
     tip.hidden=true;
     tip.setAttribute('role','status');
-    tip.innerHTML='<p></p><footer><button type="button" data-later>不再提醒</button><button type="button" class="cds-cta" data-copy>复制接入提示词</button><a class="cds-cta" target="_blank" rel="noopener noreferrer"></a></footer>';
+    tip.innerHTML='<h2 class="dd-title">接入一键登录</h2><p class="dd-copy"></p><footer class="dd-actions"><button type="button" class="dd-btn" data-later>不再提醒</button><button type="button" class="dd-btn" data-primary data-copy>复制接入提示词</button><a class="dd-btn" data-primary target="_blank" rel="noopener noreferrer"></a></footer>';
     panel.append(tip);
     var section=document.createElement('details');
     section.className='cds-setup';

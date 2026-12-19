@@ -1,3 +1,4 @@
+import { useCdsDialog } from '@/components/ui/cds-dialog';
 import {
   TOPOLOGY_BAND_CLASS, TOPOLOGY_BODY_GRID_CLASS, TOPOLOGY_CONTROLS_CLASS,
   TOPOLOGY_CONTROL_HEIGHT, TOPOLOGY_FILTER_GRID_CLASS, TOPOLOGY_NODE_GRID_CLASS, TopologyPageSkeleton,
@@ -1050,6 +1051,7 @@ function CreateInfraDialog({
   onCreated: (serviceId: string) => Promise<void>;
   onToast: (message: string) => void;
 }): JSX.Element {
+  const dialogs = useCdsDialog(open ? projectId : undefined);
   const [presetId, setPresetId] = useState('mongodb');
   const [id, setId] = useState('mongodb');
   const [name, setName] = useState('MongoDB');
@@ -1108,7 +1110,10 @@ function CreateInfraDialog({
         }
         const imageBase = (value: string) => (value.toLowerCase().split('/').pop() || '').split(':')[0];
         const freshStorage = catalogItems.some(item => item.hasPersistence && imageBase(dockerImage).startsWith(imageBase(item.dockerImage)));
-        if (freshStorage && !window.confirm('将为该服务创建全新的空数据卷，不会复用或改动现有数据卷。是否继续？')) return;
+        if (freshStorage && !await dialogs.confirm({
+          title: '创建独立数据卷？', detail: serviceId, accept: '创建服务',
+          description: '将为该服务新建空数据卷，不会复用或改动现有数据卷。',
+        })) return;
         await apiRequest(`/api/infra?project=${encodeURIComponent(projectId)}`, {
           method: 'POST',
           body: {

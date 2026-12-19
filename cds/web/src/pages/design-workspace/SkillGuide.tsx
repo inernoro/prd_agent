@@ -73,14 +73,14 @@ export function CopyDesignBuildPrompt({ prompt, compact = false }: {
 }
 
 const menuPhrases = new Set(menuIntents.menus.flatMap(menu => menu.intents.flatMap(intent => intent.say)));
-function prompt(phrase: string) {
+function guidePrompt(phrase: string) {
   if (!menuPhrases.has(phrase)) throw new Error(`CDS 技能路由表缺少「${phrase}」`);
   return `/cds ${phrase}`;
 }
 const prompts = {
-  plan: prompt('排进落地计划'), design: prompt('帮我设计一个页面'), build: prompt('帮我实现 DSN-xxx'),
-  accept: prompt('跑 DSN-xxx 的验收'), release: prompt('发布到 xx 环境'), monitor: prompt('加一个 xx 的监控'),
-  revise: prompt('改 xx 模块的设计'),
+  plan: guidePrompt('排进落地计划'), design: guidePrompt('帮我设计一个页面'), build: guidePrompt('帮我实现 DSN-xxx'),
+  accept: guidePrompt('跑 DSN-xxx 的验收'), release: guidePrompt('发布到 xx 环境'), monitor: guidePrompt('加一个 xx 的监控'),
+  revise: guidePrompt('改 xx 模块的设计'),
 };
 
 type Stage = {
