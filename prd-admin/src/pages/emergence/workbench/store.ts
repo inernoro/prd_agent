@@ -264,7 +264,14 @@ const workbench = create<Workbench>((set, get, api) => {
       set({ session: { ...EMPTY, id: treeId }, opening: 'loading', view: 'discussion', selected: undefined, reading: undefined, lit: undefined, setup: undefined, draft: '', note: '', settling: false, bagOpen: false, armed: undefined, focusProbe: undefined, trying: undefined });
       const result = await getEmergenceTree(treeId);
       if (mine !== generation) return;
-      if (!result.success) { set({ session: EMPTY, opening: 'missing', missingReason: result.error?.message ?? '这次涌现打不开，请稍后再试', missingId: result.error?.code === 'NOT_FOUND' ? undefined : treeId }); return; }
+      if (!result.success) {
+        set({
+          session: EMPTY, draft: question(''), opening: 'missing',
+          missingReason: result.error?.message ?? '这次涌现打不开，请稍后再试',
+          missingId: result.error?.code === 'NOT_FOUND' ? undefined : treeId,
+        });
+        return;
+      }
       const session = toSession(result.data);
       const draft = session.canEdit ? question(session.id) : '';
       const map = session.directions.length > 0 && !(at?.discussion && draft);

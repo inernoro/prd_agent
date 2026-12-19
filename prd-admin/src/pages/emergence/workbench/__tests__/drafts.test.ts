@@ -81,6 +81,21 @@ it('受理前又写了相同的提问也保留，清空和其他画布互不影�
   expect(readDraft(draftKey('t'))).toBeUndefined();
 });
 
+it('打开历史记录失败回到首页时，仍能从首页原稿接着写，重试不串稿', async () => {
+  current().patch({ draft: '首页问题' });
+  writeDraft(draftKey('t'), { text: '讨论问题' });
+  api.get.mockResolvedValueOnce(rejected);
+  await current().open('t');
+  expect(current().opening).toBe('missing');
+  expect(current().session.id).toBe('');
+  expect(current().draft).toBe('首页问题');
+  current().patch({ draft: current().draft + '接着写' });
+  await current().open('t');
+  expect(current().draft).toBe('讨论问题');
+  current().startNew();
+  expect(current().draft).toBe('首页问题接着写');
+});
+
 it.each([true, false])('提问后先离开，迟到的回执只处理原画布的草稿（已受理 %s）', async success => {
   const reply = await sendAndWaitForReceipt();
   current().startNew();
