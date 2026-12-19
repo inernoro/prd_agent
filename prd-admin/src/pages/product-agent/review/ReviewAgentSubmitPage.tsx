@@ -80,10 +80,10 @@ export function ReviewAgentSubmitPage() {
   const loadingText = uploading ? '正在上传文件...' : submitting ? '正在创建评审任务...' : '';
 
   return (
-    <div className="h-full min-h-0 w-full overflow-y-auto px-4 py-6 sm:px-6" style={{ overscrollBehavior: 'contain' }}>
+    <div className="h-full min-h-0 w-full overflow-y-auto px-4 py-4 sm:px-6 sm:py-6" style={{ overscrollBehavior: 'contain' }}>
       {/* 页头 */}
-      <div className="flex items-center gap-3 mb-8">
-        <div className="w-10 h-10 rounded-xl bg-indigo-500/10 flex items-center justify-center">
+      <div className="flex items-center gap-3 mb-5 sm:mb-8">
+        <div className="w-10 h-10 shrink-0 rounded-xl bg-indigo-500/10 flex items-center justify-center">
           <ClipboardCheck className="w-5 h-5 text-[color:var(--accent-fg-blue)]" />
         </div>
         <div>
@@ -92,7 +92,7 @@ export function ReviewAgentSubmitPage() {
         </div>
       </div>
 
-      <div className="space-y-6">
+      <div className="space-y-4 sm:space-y-6">
         {/* 方案标题 */}
         <div>
           <label className="block text-sm font-medium text-token-secondary mb-2">
@@ -128,7 +128,7 @@ export function ReviewAgentSubmitPage() {
             </div>
           ) : (
             <div
-              className="border-2 border-dashed border-token-subtle rounded-lg p-8 text-center hover:border-indigo-500/40 hover-bg-soft transition-colors cursor-pointer"
+              className="border-2 border-dashed border-token-subtle rounded-lg p-4 sm:p-8 text-center hover:border-indigo-500/40 hover-bg-soft transition-colors cursor-pointer"
               onClick={() => fileInputRef.current?.click()}
               onDragOver={e => e.preventDefault()}
               onDrop={handleDrop}
@@ -158,7 +158,7 @@ export function ReviewAgentSubmitPage() {
         {/* 评审维度说明 */}
         <div className="bg-token-nested border border-token-subtle rounded-lg p-4">
           <p className="text-xs font-medium text-token-muted uppercase tracking-wider mb-3">AI 将从以下 7 个维度评审（共 100 分，≥80 分通过）</p>
-          <div className="grid grid-cols-2 gap-2 text-xs text-token-secondary">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs text-token-secondary">
             <span>• 文档规范完整性（20分）</span>
             <span>• 内在自洽性（20分）</span>
             <span>• 问题陈述质量（15分）</span>

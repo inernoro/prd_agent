@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { Send, Plus, Pencil, Trash2, Loader2, X, BookOpen, Search, Upload, Paperclip, Image as ImageIcon, ClipboardPaste } from 'lucide-react';
+import { useIsMobile } from '@/hooks/useBreakpoint';
 import { useSseStream } from '@/lib/useSseStream';
 import { MarkdownContent } from '@/components/ui/MarkdownContent';
 import { StreamingText } from '@/components/streaming/StreamingText';
@@ -17,6 +18,7 @@ import {
 } from '@/services/real/channelTraceAgent';
 
 export function KnowledgeTab() {
+  const isMobile = useIsMobile();
   const [items, setItems] = useState<ChannelTraceKnowledge[]>([]);
   const [keyword, setKeyword] = useState('');
   const [loading, setLoading] = useState(false);
@@ -116,13 +118,13 @@ export function KnowledgeTab() {
   return (
     <div className="flex h-full min-h-0 flex-col gap-8 overflow-y-auto lg:flex-row lg:overflow-hidden">
       {/* 左：业务知识问答 */}
-      <div className="flex min-h-[420px] min-w-0 flex-col lg:min-h-0 lg:flex-1">
+      <div className="flex min-w-0 shrink-0 flex-col lg:min-h-0 lg:flex-1">
         <div className="shrink-0 pb-3">
           <div className="text-sm font-medium text-token-primary mb-2 inline-flex items-center gap-1.5">
             <BookOpen className="w-4 h-4 text-token-muted" />
             业务知识问答
           </div>
-          <div className="flex items-end gap-2">
+          <div className="flex items-end gap-2 max-sm:flex-wrap">
             <textarea
               value={question}
               onChange={(e) => setQuestion(e.target.value)}
@@ -130,8 +132,8 @@ export function KnowledgeTab() {
                 if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) ask();
               }}
               rows={2}
-              placeholder="例如：防窜货的「窜货判定」是怎么定义的？上码和关联各是什么环节？（Ctrl/⌘+Enter 发送）"
-              className="flex-1 resize-none rounded-lg bg-token-nested border border-token-subtle px-3 py-2 text-sm text-token-primary placeholder-token-muted focus:outline-none focus:border-emerald-500/40"
+              placeholder={isMobile ? '例如：如何判定窜货？上码和关联各是什么环节？' : '例如：防窜货的「窜货判定」是怎么定义的？上码和关联各是什么环节？（Ctrl/⌘+Enter 发送）'}
+              className="min-w-0 flex-1 max-sm:flex-none max-sm:w-full resize-none rounded-lg bg-token-nested border border-token-subtle px-3 py-2 text-sm text-token-primary placeholder-token-muted focus:outline-none focus:border-emerald-500/40"
             />
             <button
               onClick={() => setShowPaste((v) => !v)}
@@ -155,7 +157,7 @@ export function KnowledgeTab() {
             <button
               onClick={ask}
               disabled={isStreaming || !question.trim()}
-              className="shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-500/15 text-[color:var(--accent-fg-success)] text-sm hover:bg-emerald-500/25 disabled:opacity-40 disabled:cursor-not-allowed"
+              className="shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 max-sm:ml-auto rounded-lg bg-emerald-500/15 text-[color:var(--accent-fg-success)] text-sm hover:bg-emerald-500/25 disabled:opacity-40 disabled:cursor-not-allowed"
             >
               {isStreaming ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
               提问
@@ -219,8 +221,7 @@ export function KnowledgeTab() {
         </div>
 
         <div
-          className="flex-1 px-6 pb-5"
-          style={{ minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain' }}
+          className="lg:min-h-0 lg:flex-1 lg:overflow-y-auto lg:overscroll-contain lg:px-6 lg:pb-5"
         >
           {isStreaming && !typing && (
             <div className="flex items-center gap-2 text-sm text-token-secondary py-4">
@@ -239,8 +240,8 @@ export function KnowledgeTab() {
             </div>
           ) : (
             !isStreaming && (
-              <div className="text-sm text-token-muted-faint py-10 text-center">
-                输入问题，AI 会基于右侧防窜物流业务知识库为你解答。
+              <div className="text-sm text-token-muted-faint py-4 lg:py-10 text-center">
+                输入问题，AI 会基于防窜物流业务知识库为你解答。
               </div>
             )
           )}
@@ -253,7 +254,7 @@ export function KnowledgeTab() {
       {/* 右：知识库管理 */}
       <div className="flex w-full shrink-0 flex-col lg:w-[380px]">
         <div className="shrink-0 pb-3 flex items-center gap-2">
-          <div className="relative flex-1">
+          <div className="relative min-w-0 flex-1">
             <Search className="w-3.5 h-3.5 text-token-muted-faint absolute left-2.5 top-1/2 -translate-y-1/2" />
             <input
               value={keyword}
@@ -299,7 +300,7 @@ export function KnowledgeTab() {
           {loading ? (
             <div className="text-sm text-token-muted py-6 text-center">加载中…</div>
           ) : items.length === 0 ? (
-            <div className="text-sm text-token-muted-faint py-10 text-center">
+            <div className="text-sm text-token-muted-faint py-4 lg:py-10 text-center">
               暂无知识，点击「新增」沉淀第一条防窜物流业务知识。
             </div>
           ) : (

@@ -1,3 +1,5 @@
+import { DurationRuler } from './DurationRuler';
+import { filterDuration } from './durationScale';
 // OpenRouter 风格大模型日志页主体：顶部柱状图 + 时间范围 + 4 子 tab + 表格 + 详情抽屉。
 // 自包含（自己拉数据），挂在「大模型日志」tab 下。视觉走本系统 token，数据缺失项「—」。
 
@@ -13,14 +15,15 @@ import { MapSectionLoader, MapSpinner } from '@/components/ui/VideoLoader';
 import { getLlmLogs, getLlmLogsMeta, getLlmLogsTimeseries, getLlmLogsSessions, getLlmLogsAppSummary } from '@/services';
 import type { LlmRequestLogListItem } from '@/types/admin';
 import type { LlmLogsSessionItem, LlmLogsTimeseriesPoint, LlmLogsAppSummaryItem } from '@/services/contracts/llmLogs';
-import { RefreshCw, ChevronLeft, ChevronRight } from 'lucide-react';
+import { RefreshCw, ChevronLeft, ChevronRight, SlidersHorizontal } from 'lucide-react';
 import { getProtocolMeta } from '@/lib/protocolRegistry';
 import { useIsMobile } from '@/hooks/useBreakpoint';
+import { MobileBottomSheet } from '@/components/mobile/MobileBottomSheet';
+import { MobileLogList } from './MobileLogList';
 import { GenerationDetailsDrawer } from './GenerationDetailsDrawer';
 import {
   DASH, LOGS_SUBTABS, type LogsSubTab, TIME_RANGE_PRESETS, rangeFromPreset,
   GENERATIONS_COLUMNS, UPSTREAM_COLUMNS, SESSIONS_COLUMNS, APP_SUMMARY_COLUMNS, type ColumnDef,
-  GENERATIONS_COLUMNS_MOBILE, UPSTREAM_COLUMNS_MOBILE, SESSIONS_COLUMNS_MOBILE, APP_SUMMARY_COLUMNS_MOBILE,
   fmtShortTime, fmtDate, fmtMs, fmtCompact, fmtRate, computeTokPerSec, statusBadgeStyle, successRateStyle, userLabel,
   deriveLifecycle,
 } from './llmLogsView.helpers';
@@ -36,6 +39,7 @@ export function LlmGenerationsView() {
   const isMobile = useIsMobile();
   const [subtab, setSubtab] = useState<LogsSubTab>('generations');
   const [presetKey, setPresetKey] = useState('30d');
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [filterModel, setFilterModel] = useState('');
   const [filterStatus, setFilterStatus] = useState('');
 
@@ -43,6 +47,8 @@ export function LlmGenerationsView() {
 
   // generations / upstream 共用列表数据
   const [rows, setRows] = useState<LlmRequestLogListItem[]>([]);
+  const [minimum, setMinimum] = useState(0);
+  const visibleRows = filterDuration(rows, minimum);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(false);
@@ -168,6 +174,7 @@ export function LlmGenerationsView() {
           </span>
         );
       }
+      case 'latency': return <span className="text-xs tabular-nums text-token-secondary">{fmtMs(it.durationMs)}</span>;
       case 'model': {
         const proto = getProtocolMeta(it.protocol);
         return <span className="inline-flex items-center gap-1 min-w-0"><span className="truncate text-[11px] font-medium" style={{ color: 'var(--text-primary)' }} title={it.model}>{it.model || DASH}</span>{proto ? <Chip label={proto.label} color={proto.color} bg={proto.bg} /> : null}</span>;
@@ -225,7 +232,6 @@ export function LlmGenerationsView() {
 
   // ── 表格渲染器 ──
   // 桌面窄屏不挤压：外层横向滚动 + 内层 min-width，列保持可读；body 仍纵向滚动。
-  // 手机端（核心列 ≤3）：minWidth 0 让 fr 列撑满视口，不强制横向滚动（mobile-first-density.md）。
   function Table<T>({ columns, items, rowKey, onRow, render, empty }: {
     columns: ColumnDef[]; items: T[]; rowKey: (t: T, idx: number) => string; onRow?: (t: T) => void;
     render: (col: ColumnDef, t: T) => ReactNode; empty: ReactNode;
@@ -233,7 +239,7 @@ export function LlmGenerationsView() {
     const gridCols = columns.map((c) => c.width).join(' ');
     return (
       <div className="flex-1 min-h-0 overflow-x-auto" style={{ overscrollBehavior: 'contain' }}>
-        <div className="h-full flex flex-col" style={{ minWidth: isMobile ? 0 : Math.max(880, columns.length * 90) }}>
+        <div className="h-full flex flex-col" style={{ minWidth: Math.max(880, columns.length * 90) }}>
           <div className="grid gap-2 px-3 py-2 shrink-0" style={{ gridTemplateColumns: gridCols, borderBottom: '1px solid var(--border-subtle)' }}>
             {columns.map((c) => (
               <div key={c.key} title={c.tip} className={`text-[11px] font-medium ${c.align === 'right' ? 'text-right' : c.align === 'center' ? 'text-center' : ''}`} style={{ color: 'var(--text-muted)' }}>
@@ -250,7 +256,7 @@ export function LlmGenerationsView() {
                 style={{ gridTemplateColumns: gridCols, borderBottom: '1px solid var(--border-faint)' }}
               >
                 {columns.map((c) => (
-                  <div key={c.key} className={`min-w-0 ${c.align === 'right' ? 'text-right' : c.align === 'center' ? 'text-center' : ''}`}>
+                  <div key={c.key} className={`min-w-0 truncate ${c.align === 'right' ? 'text-right' : c.align === 'center' ? 'text-center' : ''}`}>
                     {render(c, t)}
                   </div>
                 ))}
@@ -266,7 +272,7 @@ export function LlmGenerationsView() {
     const pages = Math.max(1, Math.ceil(tot / PAGE_SIZE));
     return (
       <div
-        className="shrink-0 flex items-center justify-between py-2 pl-3 text-[11px]"
+        className="request-log-pager shrink-0 flex items-center justify-between py-2 pl-3 text-xs md:text-[11px]"
         style={{
           color: 'var(--text-muted)',
           borderTop: '1px solid var(--border-subtle)',
@@ -282,16 +288,14 @@ export function LlmGenerationsView() {
     );
   };
 
-  const busy = loading || sessLoading;
-  const selectClass = 'toolbar-fill h-[34px] max-w-[160px] shrink-0 px-3 text-[13px] text-token-secondary';
+  const busy = subtab === 'sessions' ? sessLoading : subtab === 'apps' ? appLoading : loading;
+  const showRequestFilters = subtab === 'generations' || subtab === 'upstream';
+  const filterCount = showRequestFilters ? [filterModel, filterStatus].filter(Boolean).length : 0;
+  const selectClass = isMobile ? 'toolbar-fill h-11 w-full px-3 text-sm text-token-primary' : 'toolbar-fill h-[34px] max-w-[160px] shrink-0 px-3 text-[13px] text-token-secondary';
 
-  return (
-    <div className="flex h-full min-h-0 flex-col gap-3">
-      <TabBar
-        items={LOGS_SUBTABS}
-        activeKey={subtab}
-        onChange={(k) => setSubtab(k as LogsSubTab)}
-        actions={<>
+  const filters = (
+    <>
+          {(!isMobile || showRequestFilters) && <>
           <select aria-label="模型" value={filterModel} onChange={(e) => setFilterModel(e.target.value)} className={selectClass}>
             <option value="">全部模型</option>
             {meta.models.map((m) => <option key={m} value={m}>{m}</option>)}
@@ -300,20 +304,68 @@ export function LlmGenerationsView() {
             <option value="">全部状态</option>
             {meta.statuses.map((s) => <option key={s} value={s}>{statusBadgeStyle(s).label}</option>)}
           </select>
-          <SegmentPills ariaLabel="时间范围" options={TIME_RANGE_PRESETS.map((p) => ({ value: p.key, label: p.label }))} value={presetKey} onChange={setPresetKey} />
+          </>}
+          <SegmentPills ariaLabel="时间范围" options={TIME_RANGE_PRESETS.map((p) => ({ value: p.key, label: p.label }))} value={presetKey} onChange={(key) => { setPresetKey(key); setSessPage(1); }} />
+    </>
+  );
+
+  if (isMobile) {
+    return (
+      <div className="flex h-full min-h-0 flex-col">
+        <div className="flex shrink-0 items-center gap-2 px-1">
+          <select aria-label="日志视图" className="toolbar-fill h-9 min-w-0 flex-1 px-2 text-sm font-medium text-token-primary" value={subtab} onChange={(e) => setSubtab(e.target.value as LogsSubTab)}>
+            {LOGS_SUBTABS.map((tab) => <option key={tab.key} value={tab.key}>{tab.label}</option>)}
+          </select>
+          <button type="button" aria-label="筛选日志" onClick={() => setFiltersOpen(true)} className="inline-flex h-10 items-center gap-1.5 px-2 text-[13px] text-token-secondary">
+            <SlidersHorizontal size={15} />
+            {TIME_RANGE_PRESETS.find((p) => p.key === presetKey)?.label}
+            {filterCount > 0 && <span className="font-semibold text-token-primary">+{filterCount}</span>}
+          </button>
+          <button type="button" aria-label="刷新" onClick={refresh} disabled={busy} className="grid h-10 w-10 place-items-center rounded-lg text-token-secondary active:bg-token-nested">
+            <RefreshCw size={16} className={busy ? 'animate-spin motion-reduce:animate-none' : ''} />
+          </button>
+        </div>
+        <MobileBottomSheet open={filtersOpen} onClose={() => setFiltersOpen(false)} title="筛选日志">
+          <div className="flex flex-col gap-3 px-4 pb-4">
+            {filters}
+            <div className="flex justify-between gap-3">
+              <Button variant="ghost" onClick={() => { if (showRequestFilters) { setFilterModel(''); setFilterStatus(''); setMinimum(0); } setPresetKey('30d'); setSessPage(1); }}>重置</Button>
+              <Button variant="primary" onClick={() => setFiltersOpen(false)}>查看结果</Button>
+            </div>
+          </div>
+        </MobileBottomSheet>
+        {showRequestFilters && <DurationRuler compact rows={rows} minimum={minimum} onChange={setMinimum} />}
+        {busy ? <MapSectionLoader text="正在加载日志…" /> : (
+          <MobileLogList view={subtab} rows={visibleRows} sessions={sessions} apps={appRows} onOpen={setSelectedId} />
+        )}
+        {subtab === 'sessions' ? <Pager p={sessPage} setP={setSessPage} tot={sessTotal} busy={busy} />
+          : subtab !== 'apps' && <Pager p={page} setP={setPage} tot={total} busy={busy} />}
+        {selectedId && <GenerationDetailsDrawer logId={selectedId} onClose={() => setSelectedId(null)} />}
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex h-full min-h-0 flex-col gap-3">
+      <TabBar
+        items={LOGS_SUBTABS}
+        activeKey={subtab}
+        onChange={(k) => setSubtab(k as LogsSubTab)}
+        actions={<>
+          {filters}
           <Button variant="secondary" size="sm" aria-label="刷新" title="刷新" onClick={refresh} disabled={busy}>
             {busy ? <MapSpinner size={14} /> : <RefreshCw size={14} />}
           </Button>
         </>}
       />
 
-      {/* 手机上只看列表，不画统计图 */}
-      {!isMobile && (
-        <div className="shrink-0">
+      <div className="flex shrink-0 items-center gap-5">
+        <div className="min-w-0 flex-1">
           <div className="px-1 text-[12px] text-token-muted">这段时间共 {totalReq} 次调用</div>
           <EChart option={chartOption as EChartsOption} height={120} />
         </div>
-      )}
+        {showRequestFilters && <DurationRuler rows={rows} minimum={minimum} onChange={setMinimum} />}
+      </div>
 
       {/* 内容 */}
       <GlassCard padding="none" className="flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -321,7 +373,7 @@ export function LlmGenerationsView() {
           <>
             {loading && rows.length === 0 ? <MapSectionLoader text="正在加载…" /> : (
               <Table
-                columns={isMobile ? GENERATIONS_COLUMNS_MOBILE : GENERATIONS_COLUMNS} items={rows} rowKey={(it) => it.id} onRow={(it) => setSelectedId(it.id)}
+                columns={GENERATIONS_COLUMNS} items={visibleRows} rowKey={(it) => it.id} onRow={(it) => setSelectedId(it.id)}
                 render={renderGenerationCell}
                 empty={<div className="py-16 text-center text-[12px]" style={{ color: 'var(--text-muted)' }}>该时间范围内暂无请求</div>}
               />
@@ -333,7 +385,7 @@ export function LlmGenerationsView() {
           <>
             {loading && rows.length === 0 ? <MapSectionLoader text="正在加载…" /> : (
               <Table
-                columns={isMobile ? UPSTREAM_COLUMNS_MOBILE : UPSTREAM_COLUMNS} items={rows} rowKey={(it) => it.id} onRow={(it) => setSelectedId(it.id)}
+                columns={UPSTREAM_COLUMNS} items={visibleRows} rowKey={(it) => it.id} onRow={(it) => setSelectedId(it.id)}
                 render={renderUpstreamCell}
                 empty={<div className="py-16 text-center text-[12px]" style={{ color: 'var(--text-muted)' }}>该时间范围内暂无请求</div>}
               />
@@ -345,7 +397,7 @@ export function LlmGenerationsView() {
           <>
             {sessLoading && sessions.length === 0 ? <MapSectionLoader text="正在聚合会话…" /> : (
               <Table
-                columns={isMobile ? SESSIONS_COLUMNS_MOBILE : SESSIONS_COLUMNS} items={sessions} rowKey={(it, idx) => it.sessionId || String(idx)}
+                columns={SESSIONS_COLUMNS} items={sessions} rowKey={(it, idx) => it.sessionId || String(idx)}
                 render={renderSessionCell as (col: ColumnDef, t: LlmLogsSessionItem) => ReactNode}
                 empty={<div className="py-16 text-center text-[12px]" style={{ color: 'var(--text-muted)' }}>该时间范围内暂无带会话 ID 的请求</div>}
               />
@@ -357,7 +409,7 @@ export function LlmGenerationsView() {
           <>
             {appLoading && appRows.length === 0 ? <MapSectionLoader text="正在聚合应用…" /> : (
               <Table
-                columns={isMobile ? APP_SUMMARY_COLUMNS_MOBILE : APP_SUMMARY_COLUMNS} items={appRows} rowKey={(it, idx) => `${it.appPrefix}:${it.requestType}:${idx}`}
+                columns={APP_SUMMARY_COLUMNS} items={appRows} rowKey={(it, idx) => `${it.appPrefix}:${it.requestType}:${idx}`}
                 render={renderAppCell as (col: ColumnDef, t: LlmLogsAppSummaryItem) => ReactNode}
                 empty={<div className="py-16 text-center text-[12px]" style={{ color: 'var(--text-muted)' }}>该时间范围内暂无应用请求</div>}
               />

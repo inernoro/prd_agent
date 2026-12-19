@@ -61,13 +61,15 @@ import {
 import { useNavigate, useLocation } from 'react-router-dom';
 import { GlassCard } from '@/components/design/GlassCard';
 import { TabBar } from '@/components/design/TabBar';
+import { useDataTheme } from '@/hooks/useDataTheme';
 import { useBreakpoint, useIsMobile } from '@/hooks/useBreakpoint';
 import { useReaderChromeStore } from '@/stores/readerChromeStore';
 import { useEdgeToEdgeMain } from '@/hooks/useEdgeToEdgeMain';
 import { TipsEntryButton } from '@/components/daily-tips/TipsEntryButton';
 import { useHistoryBackedView } from '@/hooks/useHistoryBackedView';
 import { MobileBottomSheet } from '@/components/mobile/MobileBottomSheet';
-import { AppIcon } from '@/components/mobile/AppIcon';
+import { FolderArtwork } from '@/components/design/FolderArtwork';
+import './StoreCardHeading.css';
 import { Button } from '@/components/design/Button';
 import { MapSpinner, MapSectionLoader } from '@/components/ui/VideoLoader';
 import { TeamScopeBar, type TeamScope } from '@/components/team/TeamScopeBar';
@@ -200,6 +202,8 @@ import { systemDialog } from '@/lib/systemDialog';
 import { SubscriptionDetailDrawer } from './SubscriptionDetailDrawer';
 import { SubtitleGenerationDrawer } from './SubtitleGenerationDrawer';
 import { TranscribeFlowDrawer } from './TranscribeFlowDrawer';
+import { Dialog } from '@/components/ui/Dialog';
+import { formatCapturedSize } from './recordingCaptureView';
 import { RecordAudioSheet } from './RecordAudioSheet';
 import {
   decideUploadedRecordingFollowUp,
@@ -221,6 +225,7 @@ import {
   vaultClearServerCompletion,
   vaultDeleteSession,
   vaultListSessions,
+  type VaultSessionMeta,
   vaultLoadSessionFile,
 } from './recordingVault';
 import { ReprocessChatDrawer, saveActiveShortVideoRun, type ReadingDraft } from './ReprocessChatDrawer';
@@ -346,9 +351,9 @@ function PeerSyncBadge({ store, compact = false }: { store: DocumentStore | Docu
     store.peerSyncNodeName ? `对端：${store.peerSyncNodeName}` : '',
     store.peerSyncLastResult || '',
   ].filter(Boolean).join('\n');
-  const color = isError ? 'rgba(252,165,165,0.96)' : 'rgba(252,211,77,0.96)';
-  const background = isError ? 'rgba(239,68,68,0.10)' : 'rgba(245,158,11,0.12)';
-  const borderColor = isError ? 'rgba(239,68,68,0.30)' : 'rgba(245,158,11,0.35)';
+  const color = isError ? 'var(--semantic-danger-text)' : 'var(--semantic-warning-text)';
+  const background = isError ? 'var(--semantic-danger-soft)' : 'var(--semantic-warning-soft)';
+  const borderColor = isError ? 'var(--semantic-danger-border)' : 'var(--semantic-warning-border)';
   if (compact) {
     // 卡片右上角走「安静状态图标」：纯图标 + tooltip，不做成按钮盒——
     // 状态与动作分离，右上角不再一排方块互相打架（2026-07-16 用户反馈）
@@ -1073,18 +1078,6 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
     return fallback && fallback.id === selectedEntryId && !fallback.isFolder ? fallback : undefined;
   }, [entries, selectedEntryId, browserSelectedEntry]);
 
-  // 从宇宙图等外部页面跳转过来时，sessionStorage 里可能有一个 pending entry：
-  // 在 entries 加载完成后消费一次（设置选中条目并清理 key，避免下次进入再次自动跳转）。
-  useEffect(() => {
-    if (entries.length === 0) return;
-    const pending = sessionStorage.getItem('doc-store-pending-entry');
-    if (!pending) return;
-    if (entries.some(e => e.id === pending)) {
-      setSelectedEntryId(pending);
-    }
-    sessionStorage.removeItem('doc-store-pending-entry');
-  }, [entries]);
-
   // 喂 wikilink 缓存：每次 entries 变化（增删改、切库）都重灌一次，
   // 让 MarkdownViewer 悬停预览 + WikilinkAutocomplete 走的"虚链接"判定能即时拿到最新映射。
   useEffect(() => {
@@ -1295,6 +1288,21 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
   }, [currentUserId, selectedEntryId, watchBackgroundTranscription]);
   // 保险箱恢复只在进页时检查一次
   const vaultCheckedRef = useRef(false);
+  const [draftRecordings, setDraftRecordings] = useState<VaultSessionMeta[]>([]);
+  const [restoringRecording, setRestoringRecording] = useState(false);
+  const restoreRecording = async (draft: VaultSessionMeta) => {
+    if (restoringRecording) return;
+    setRestoringRecording(true);
+    const file = await vaultLoadSessionFile(draft.id);
+    setRestoringRecording(false);
+    if (!file || file.size !== draft.bytes) {
+      toast.error('未能完整读取录音', '请重新进入本库再试，本机草稿已保留');
+      return;
+    }
+    setDraftRecordings([]);
+    setTranscribeFlow({ file, title: file.name, vaultSessionId: draft.id, isNewRecording: true });
+    transcribeFlowOpenRef.current = true;
+  };
 
   // 进页检查录音保险箱：上次录音若因断网/崩溃/忘关没有完成上传，提示恢复并转录（不丢数据）
   useEffect(() => {
@@ -1358,29 +1366,8 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
         delete recoverable.serverUploadSessionId;
         sessions.push(recoverable);
       }
-      if (sessions.length === 0) return;
-      const latest = sessions[0];
-      const d = new Date(latest.startedAt);
-      const p = (n: number) => String(n).padStart(2, '0');
-      const when = `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
-      const sizeMb = Math.max(0.1, latest.bytes / 1024 / 1024).toFixed(1);
-      const ok = await systemDialog.confirm({
-        title: '发现未完成的录音',
-        message: `上次有一段录音（${when} 开始，约 ${sizeMb}MB）没有完成上传。要恢复并转录成笔记吗？`,
-        confirmText: '恢复并转录',
-        cancelText: '丢弃',
-      });
-      if (ok) {
-        const file = await vaultLoadSessionFile(latest.id);
-        if (file) {
-          setTranscribeFlow({ file, title: file.name, vaultSessionId: latest.id, isNewRecording: true });
-          transcribeFlowOpenRef.current = true;
-        }
-        // 本库更老的滞留会话一并清理，只恢复最新一段（避免弹窗轰炸）
-        for (const s of sessions.slice(1)) void vaultDeleteSession(s.id);
-      } else {
-        for (const s of sessions) void vaultDeleteSession(s.id);
-      }
+      // 关闭提示或恢复其中一段都不能删除其他草稿。每段在自己的上传成功后清理。
+      setDraftRecordings(sessions);
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -2469,8 +2456,8 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
         title={
           <div className="flex items-center gap-2">
             <button onClick={onBack} aria-label="返回知识库列表"
-              className="hover-bg-soft cursor-pointer rounded-md px-2 py-1 text-[12px] text-token-muted transition-colors duration-200">
-              <ArrowLeft size={14} />
+              className="inline-grid size-11 shrink-0 place-items-center rounded-xl text-token-secondary active:bg-token-nested">
+              <ArrowLeft size={18} />
             </button>
             <span className="text-[13px] font-semibold text-token-primary">{store.name}</span>
             <span className="text-[11px] text-token-muted tabular-nums">
@@ -2959,6 +2946,27 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
           />
         )}
       </AnimatePresence>
+
+      <Dialog
+        open={draftRecordings.length > 0 && !showRecorder && !transcribeFlow && initialAction?.action !== 'record'}
+        onOpenChange={open => { if (!open && !restoringRecording) setDraftRecordings([]); }}
+        title="发现未完成的录音"
+        description="录音在本机保留 7 天。可逐条恢复，关闭后下次进本库仍可处理。"
+        content={<div className="flex flex-col gap-3">
+          {draftRecordings.map(draft => (
+            <div key={draft.id} className="flex items-center justify-between gap-3">
+              <div className="min-w-0 tabular-nums">
+                <p className="text-sm font-medium text-token-primary">{new Date(draft.startedAt).toLocaleString('zh-CN')}</p>
+                <p className="text-xs text-token-muted">{formatCapturedSize(draft.bytes)}</p>
+              </div>
+              <Button variant="secondary" disabled={restoringRecording}
+                onClick={() => void restoreRecording(draft)}>恢复并转录</Button>
+            </div>
+          ))}
+        </div>}
+        actions={<Button variant="ghost" disabled={restoringRecording}
+          onClick={() => setDraftRecordings([])}>暂不处理</Button>}
+      />
 
       {/* 「录音转笔记」现场录音：MediaRecorder 录音 → 产出 File → 进入下方转录全链路；
           无权限/不支持/已有文件时兜底走 audioInputRef 文件选择 */}
@@ -3484,6 +3492,7 @@ export function DocumentStorePage() {
   const navigate = useNavigate();
   const location = useLocation();
   const isMobile = useIsMobile();
+  const theme = useDataTheme();
   const initialDeepLinkRef = useRef(parseDocumentStoreDeepLink(location.search));
   const currentUserId = useAuthStore((s) => s.user?.userId ?? null);
   // 团队 id → 团队名（团队空间「全部」聚合视图给卡片标归属团队用）
@@ -3517,10 +3526,8 @@ export function DocumentStorePage() {
   const closeCardMenu = useCallback(() => setCardCtxMenu(null), []);
   // 切 tab 时列表重挂载，旧锚点失效：复位卡片菜单，避免 stale anchor 自动开 / 首点只关（Bugbot）
   useEffect(() => { setCardCtxMenu(null); }, [tab]);
-  // 使用 storeId 而不是 store 对象，这样刷新后可以从 URL 或 sessionStorage 恢复
-  const [selectedStoreId, setSelectedStoreId] = useState<string | null>(() => {
-    return initialDeepLinkRef.current.storeId ?? sessionStorage.getItem('doc-store-selected-id');
-  });
+  // 只有明确的深链才进库。普通导航回列表，保留搜索和排序偏好。
+  const [selectedStoreId, setSelectedStoreId] = useState<string | null>(initialDeepLinkRef.current.storeId);
   // 当前文档与 store 一起构成可刷新、可复制、可前进后退的知识库深链。
   const [pendingEntryId, setPendingEntryId] = useState<string | null>(() => {
     return initialDeepLinkRef.current.storeId ? initialDeepLinkRef.current.entryId : null;
@@ -4007,15 +4014,6 @@ export function DocumentStorePage() {
     }
   }, [tab, teamScope.teamId, loadStores, loadFavorites, loadLikes, loadRecent]);
 
-  // 持久化选中的 storeId / tab 到 sessionStorage
-  useEffect(() => {
-    if (selectedStoreId) {
-      sessionStorage.setItem('doc-store-selected-id', selectedStoreId);
-    } else {
-      sessionStorage.removeItem('doc-store-selected-id');
-    }
-  }, [selectedStoreId]);
-
   useEffect(() => {
     sessionStorage.setItem('doc-store-tab', tab);
   }, [tab]);
@@ -4480,18 +4478,18 @@ export function DocumentStorePage() {
               onKeyDown={(e) => { if (e.key === 'Escape') setSearch(''); }}
               aria-label="按名称或标签筛选知识库"
               placeholder="按名称或标签筛选…"
-              className="h-[38px] w-full bg-transparent pl-8 pr-8 text-[14px] text-token-primary outline-none"
+              className="h-11 w-full bg-transparent pl-8 pr-11 text-[16px] text-token-primary outline-none"
             />
             {search && (
               <button
                 type="button"
                 onClick={() => setSearch('')}
-                className="hover-bg-soft absolute right-2 top-1/2 -translate-y-1/2 h-4 w-4 rounded-full flex items-center justify-center transition-colors"
+                className="hover-bg-soft absolute right-0 top-1/2 -translate-y-1/2 h-11 w-11 rounded-full flex items-center justify-center transition-colors"
                 aria-label="清除搜索"
                 title="清除搜索"
                 style={{ color: 'var(--text-muted)' }}
               >
-                <X size={10} />
+                <X size={15} />
               </button>
             )}
           </div>
@@ -4499,10 +4497,10 @@ export function DocumentStorePage() {
               type="button"
               data-tour-id="library-mobile-filter"
               onClick={() => setShowMobileFilters(true)}
-              className="h-10 px-3 rounded-lg inline-flex items-center gap-1.5 shrink-0"
+              className="h-11 px-3 rounded-lg inline-flex items-center gap-1.5 shrink-0"
               style={{
                 background: mobileFilterCount > 0 ? 'var(--selection-bg)' : 'var(--bg-input)',
-                border: `1px solid ${mobileFilterCount > 0 ? 'var(--selection-border)' : 'var(--border-subtle)'}`,
+                border: `1px solid ${mobileFilterCount > 0 ? 'var(--selection-border)' : 'transparent'}`,
                 color: mobileFilterCount > 0 ? 'var(--selection-text)' : 'var(--text-primary)',
               }}
             >
@@ -4566,7 +4564,7 @@ export function DocumentStorePage() {
                       key={opt.key}
                       type="button"
                       onClick={() => setSortKey(opt.key)}
-                      className="h-8 px-3 rounded-full text-[13px] inline-flex items-center gap-1.5"
+                      className="min-h-11 max-w-full break-all px-3 rounded-full text-[13px] inline-flex items-center gap-1.5"
                       style={active
                         ? { background: 'var(--selection-bg)', color: 'var(--selection-text)', border: '1px solid var(--selection-border)' }
                         : { background: 'var(--bg-input)', color: 'var(--text-muted)', border: '1px solid var(--border-subtle)' }}
@@ -4586,7 +4584,7 @@ export function DocumentStorePage() {
                   <button
                     type="button"
                     onClick={() => setTagFilter([])}
-                    className="h-8 px-3 rounded-full text-[13px]"
+                    className="min-h-11 max-w-full break-all px-3 rounded-full text-[13px]"
                     style={tagFilter.length === 0
                       ? { background: 'var(--selection-bg)', color: 'var(--selection-text)', border: '1px solid var(--selection-border)' }
                       : { background: 'var(--bg-input)', color: 'var(--text-muted)', border: '1px solid var(--border-subtle)' }}
@@ -4602,7 +4600,7 @@ export function DocumentStorePage() {
                         onClick={() => {
                           setTagFilter(prev => prev.includes(tag) ? prev.filter(t => t !== tag) : [...prev, tag]);
                         }}
-                        className="h-8 px-3 rounded-full text-[13px]"
+                        className="min-h-11 max-w-full break-all px-3 rounded-full text-[13px]"
                         style={active
                           ? { background: 'var(--selection-bg)', color: 'var(--selection-text)', border: '1px solid var(--selection-border)' }
                           : { background: 'var(--bg-input)', color: 'var(--text-muted)', border: '1px solid var(--border-subtle)' }}
@@ -4772,8 +4770,6 @@ export function DocumentStorePage() {
                 && (s as DocumentStoreWithPreview).ownerId === currentUserId;
               const ownerName = isInteraction ? (s as InteractionStoreCard).ownerName : undefined;
               const isOwnInteraction = isInteraction && (s as InteractionStoreCard).isOwner;
-              // 按库 id 稳定取一个色相，图标样子和手机上的应用图标同一套
-              const iconHue = [152, 222, 34, 340, 262, 186][Math.abs([...s.id].reduce((a, c) => (a * 31 + c.charCodeAt(0)) | 0, 0)) % 6];
               const category = s.tags?.[0];
               const CatIcon = iconForStore(s as DocumentStoreWithPreview);
               const isPinned = pinnedIds.has(s.id);
@@ -4827,29 +4823,31 @@ export function DocumentStorePage() {
                       navigate(`/library/${s.id}`);
                     }
                   }}>
-                  <div className="flex flex-1 flex-col p-4"
+                  <div className="kb-card-body flex flex-1 flex-col p-4"
                     onContextMenu={(e) => {
                       // 右键 = 与三点「更多」同源的完整操作菜单（Finder/Notion 惯例）
                       e.preventDefault();
                       setCardCtxMenu({ x: e.clientX, y: e.clientY, storeId: s.id });
                     }}>
-                    <div className="flex items-start gap-2.5">
+                    <div className="kb-card-heading flex items-start gap-2.5">
                       {/* 类别图标：按模板/标签反映知识库类别（验收→清单、周报→报纸、教程→学士帽…） */}
-                      <AppIcon Icon={CatIcon} hue={iconHue} size={36} inCard />
-                      <div className="min-w-0 flex-1">
-                        <h3 className="m-0 min-w-0 truncate text-[14px] font-semibold" style={{ color: 'var(--text-primary)' }}>
+                      <FolderArtwork Icon={CatIcon} identity={s.id} />
+                      <div className="kb-card-name min-w-0 flex-1">
+                        <h3 title={s.name} className="m-0 min-w-0 truncate text-[14px] font-semibold" style={{ color: 'var(--text-primary)' }}>
                           {s.name}
                         </h3>
                         {/* 副标题：分类 · N 篇文章 · 体量（状态徽标移到右上角与置顶/更多同一排对齐） */}
-                        <p className="text-[11px] truncate mt-0.5 flex items-center gap-1" style={{ color: 'var(--text-muted)' }}>
+                        <p className="kb-card-summary text-[11px] truncate mt-0.5 flex items-center gap-1" style={{ color: 'var(--text-muted)' }}>
                           <span
                             className="truncate"
                             title={teamNames.length > 1 ? `共享到：${teamNames.join('、')}` : undefined}
                           >
                             {teamLabel ? `${teamLabel} · ` : category ? `${category} · ` : ownerName ? `@${ownerName} · ` : ''}{s.documentCount} 篇文章
                           </span>
-                          <span aria-hidden>·</span>
-                          <StoreSizeBadge storeId={s.id} variant="compact" />
+                          <span className="kb-card-size inline-flex shrink-0 items-center gap-1">
+                            <span aria-hidden>·</span>
+                            <StoreSizeBadge storeId={s.id} variant="compact" />
+                          </span>
                         </p>
                       </div>
                       {/* 右上角：状态与动作分离（Notion/Drive 惯例）——
@@ -4859,10 +4857,12 @@ export function DocumentStorePage() {
                         {isFresh && (
                           <span
                             className="inline-flex items-center flex-shrink-0 px-1.5 rounded-full text-[9px] font-bold"
-                            style={{ height: 16, lineHeight: '16px', background: 'rgba(34,197,94,0.12)', letterSpacing: '0.3px' }}
+                            style={{ height: 16, lineHeight: '16px', background: 'var(--fresh-bg)', color: 'var(--fresh-text)', letterSpacing: '0.3px' }}
                             title={`今天有更新：${new Date(s.updatedAt).toLocaleString('zh-CN')}`}
                           >
-                            <ShinyText text="NEW" speed={2.4} color="rgba(74,222,128,0.95)" shineColor="rgba(255,255,255,0.95)" spread={120} />
+                            {theme === 'light' ? 'NEW' : (
+                              <ShinyText text="NEW" speed={2.4} color="var(--fresh-text)" shineColor="rgba(255,255,255,0.95)" spread={120} />
+                            )}
                           </span>
                         )}
                         {s.hasActiveShare && (

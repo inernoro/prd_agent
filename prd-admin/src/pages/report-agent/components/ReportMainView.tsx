@@ -224,9 +224,9 @@ export function ReportMainView() {
   }
 
   // "写周报" 常驻显示,无模板时禁用 + 可见提示文字(title 在移动端不可达),避免普通成员看不到入口。
-  // 手机端并入控制横滚条(提示文字改为行内),桌面端保持右上角独立列。
+  // 周次选择收进一个原生下拉框，避免窄屏把写周报推到屏幕外。
   const writeReportControl = hasTeam ? (
-    <div className={isMobile ? 'flex items-center gap-1.5 shrink-0' : 'flex flex-col items-end gap-1'}>
+    <div className={isMobile ? 'contents' : 'flex flex-col items-end gap-1'}>
       <Button
         variant="primary"
         size="sm"
@@ -239,7 +239,7 @@ export function ReportMainView() {
         <Plus size={14} /> 写周报
       </Button>
       {!hasTemplate && (
-        <span className="text-[10px] whitespace-nowrap shrink-0" style={{ color: 'var(--text-muted)' }}>
+        <span className="text-[11px] max-md:col-span-2 md:whitespace-nowrap shrink-0" style={{ color: 'var(--text-muted)' }}>
           团队未配置模板，请联系负责人
         </span>
       )}
@@ -249,9 +249,30 @@ export function ReportMainView() {
   // ── Main workspace ──
   return (
     <div data-tour-id="report-overview" className="flex flex-col gap-4 h-full overflow-y-auto pb-6" style={{ scrollbarWidth: 'thin' }}>
-      <div className={isMobile ? 'px-3 py-3' : 'pt-1'}>
-        <div className={isMobile ? 'flex flex-col gap-2.5' : 'flex items-start justify-between flex-wrap gap-3'}>
-          <div className={isMobile ? 'flex flex-col gap-2.5 min-w-0' : 'flex flex-col gap-3'}>
+      {isMobile ? (
+        <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2">
+          <select
+            aria-label="周次范围"
+            className="toolbar-fill h-9 min-w-0 w-full px-2 text-[13px]"
+            value={weekFilterMode === 'all' ? 'all' : selectedWeekKey}
+            onChange={(e) => {
+              const key = e.target.value;
+              setWeekFilterMode(key === 'all' ? 'all' : 'specific');
+              if (key !== 'all') setSelectedWeekKey(key);
+            }}
+          >
+            <option value="all">全部周报</option>
+            {weekOptions.map((week) => {
+              const key = getWeekKey(week);
+              const prefix = key === getWeekKey(now) ? '本周' : key === getWeekKey(prevWeek) ? '上周' : week.weekYear;
+              return <option key={key} value={key}>{prefix} · {formatWeekLabel(week)}</option>;
+            })}
+          </select>
+          {writeReportControl}
+        </div>
+      ) : (
+        <div className="flex items-start justify-between flex-wrap gap-3 pt-1">
+          <div className="flex flex-col gap-3">
             <div>
               <div
                 className="text-[20px] font-semibold"
@@ -261,27 +282,13 @@ export function ReportMainView() {
                 }}
               >
                 我的周报
-                {isMobile && (
-                  <span className="text-[11px] font-normal ml-2" style={{ color: 'var(--text-muted)' }}>
-                    共 {reports.length} 份
-                  </span>
-                )}
               </div>
-              {!isMobile && (
-                <div className="text-[12px] mt-1" style={{ color: 'var(--text-muted)' }}>
-                  共 {reports.length} 份 · 默认展示全部周报
-                </div>
-              )}
+              <div className="text-[12px] mt-1" style={{ color: 'var(--text-muted)' }}>
+                共 {reports.length} 份 · 默认展示全部周报
+              </div>
             </div>
-            {/* 控制簇：桌面 flex-wrap;手机端压成一条 overflow-x-auto 横滚条(禁换行),写周报按钮并入行尾 */}
-            <div
-              className={
-                isMobile
-                  ? 'flex items-center gap-2 flex-nowrap overflow-x-auto -mx-3 px-3'
-                  : 'flex items-center gap-2 flex-wrap'
-              }
-              style={isMobile ? { scrollbarWidth: 'none', WebkitOverflowScrolling: 'touch' } : undefined}
-            >
+
+            <div className="flex items-center gap-2 flex-wrap">
               <SegmentPills
                 ariaLabel="周次范围"
                 options={[{ value: 'all', label: '全部' }, { value: 'now', label: '本周' }, { value: 'prev', label: '上周' }]}
@@ -298,7 +305,7 @@ export function ReportMainView() {
                 <Calendar size={13} className="shrink-0" style={{ color: 'var(--text-muted)' }} />
                 <select
                   className="text-[12px] bg-transparent outline-none"
-                  style={{ color: 'var(--text-primary)', maxWidth: isMobile ? 150 : undefined }}
+                  style={{ color: 'var(--text-primary)' }}
                   value={selectedWeekKey}
                   onChange={(e) => {
                     setWeekFilterMode('specific');
@@ -313,7 +320,6 @@ export function ReportMainView() {
                 </select>
               </div>
               {/* 视图切换：卡片 / 时间树（手机端隐藏,固定卡片视图,见 effectiveViewMode） */}
-              {!isMobile && (
               <SegmentPills
                 ariaLabel="视图"
                 options={[
@@ -323,19 +329,14 @@ export function ReportMainView() {
                 value={viewMode}
                 onChange={setViewMode}
               />
-              )}
-              {/* 手机端：写周报按钮并入横滚条尾部 */}
-              {isMobile && writeReportControl}
             </div>
           </div>
           {/* 桌面端：写周报按钮保持右上角独立列 */}
-          {!isMobile && (
-            <div className="flex items-center gap-2">
-              {writeReportControl}
-            </div>
-          )}
+          <div className="flex items-center gap-2">
+            {writeReportControl}
+          </div>
         </div>
-      </div>
+      )}
 
       {!hasTeam && !hasTemplate && (
         <OnboardingGuide hasTeam={hasTeam} hasTemplate={hasTemplate} />

@@ -1,4 +1,6 @@
 import { SegmentPills } from '@/components/design/SegmentPills';
+import { useIsMobile } from '@/hooks/useBreakpoint';
+import { ToolbarPopover } from '@/components/design/ToolbarPopover';
 import { PageHeader } from '@/components/design/PageHeader';
 import { EmptyState, ListRow, Pager, SearchField } from '@/components/design/ListPage';
 import { Button } from '@/components/design/Button';
@@ -73,6 +75,15 @@ export function ReviewAgentPage() {
   const totalPages = Math.ceil(total / PAGE_SIZE);
 
   const goSubmit = () => navigate('/review-agent/submit');
+  const mobile = useIsMobile();
+  const [moreOpen, setMoreOpen] = useState(false);
+  const management = (
+    <>
+      {canManage && <Button size="sm" variant="secondary" onClick={() => { setMoreOpen(false); setWebhookModalOpen(true); }}><Bell size={14} />通知配置</Button>}
+      {canManage && <Button size="sm" variant="secondary" onClick={() => { setMoreOpen(false); setDimsModalOpen(true); }}><Settings2 size={14} />维度配置</Button>}
+      {canViewAll && <Button size="sm" variant="secondary" onClick={() => navigate('/review-agent/all')}><Users size={14} />全部提交</Button>}
+    </>
+  );
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-4">
@@ -82,9 +93,11 @@ export function ReviewAgentPage() {
         actions={(
           <>
             <Button size="sm" variant="secondary" onClick={() => navigate('/review-agent/assessments')} title="上传 Excel 需求表，按八因子规则评估并输出优先级排序"><ListOrdered size={14} />需求评估</Button>
-            {canManage && <Button size="sm" variant="secondary" onClick={() => setWebhookModalOpen(true)}><Bell size={14} />通知配置</Button>}
-            {canManage && <Button size="sm" variant="secondary" onClick={() => setDimsModalOpen(true)}><Settings2 size={14} />维度配置</Button>}
-            {canViewAll && <Button size="sm" variant="secondary" onClick={() => navigate('/review-agent/all')}><Users size={14} />全部提交</Button>}
+            {mobile && (canManage || canViewAll) ? (
+              <ToolbarPopover label="更多" open={moreOpen} onOpenChange={setMoreOpen}>
+                <div className="flex flex-col gap-2 [&>button]:min-h-11">{management}</div>
+              </ToolbarPopover>
+            ) : management}
             <Button size="sm" variant="primary" onClick={goSubmit}><Plus size={14} />提交方案</Button>
           </>
         )}

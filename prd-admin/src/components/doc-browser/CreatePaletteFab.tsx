@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useRef, useState, type MouseEvent } from 'react';
+import { useContext, useCallback, useEffect, useRef, useState, type MouseEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { Plus } from 'lucide-react';
 import { useIsMobile } from '@/hooks/useBreakpoint';
 import ContextMenu, { type ContextMenuItem } from '@/components/ui/ContextMenu';
+import { MobileCreateSlot } from '@/components/mobile/createSlot';
+import { MobileCreateSheet } from '@/components/mobile/MobileCreateSheet';
 import { claimCornerClearance, claimCornerInline } from './cornerClearance';
 import {
   CREATE_PALETTE_DOUBLE_ACTIVATION_MS,
@@ -10,7 +12,7 @@ import {
 } from './createPaletteGesture';
 
 /**
- * 库内唯一「新增」入口：右下角「+」，这个页面的主操作，也是右下角唯一的悬浮物。
+ * 知识库「新增」在手机上停靠到底栏，电脑与独立窗口沿用右下角菜单。
  *
  * 单击打开和右键菜单同一套的菜单：常用的三四样直接列出，偶尔才用的收在「更多」后面。
  * 此前是竖排彩色圆钮加整屏蒙层：每一项一种颜色、一样大，看不出哪个常用，
@@ -24,6 +26,7 @@ export function CreatePaletteFab({ items, onDoubleActivation, inlineCorner = fal
   inlineCorner?: boolean;
 }) {
   const isMobile = useIsMobile();
+  const slot = useContext(MobileCreateSlot);
   const [open, setOpen] = useState(false);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const close = useCallback(() => setOpen(false), []);
@@ -83,6 +86,20 @@ export function CreatePaletteFab({ items, onDoubleActivation, inlineCorner = fal
       setOpen(value => !value);
     }, CREATE_PALETTE_DOUBLE_ACTIVATION_MS);
   };
+
+  // 使用底栏原位操作，不让第二个悬浮按钮遮住正文。保留双击录音和跨应用快捷创建。
+  if (isMobile && slot) {
+    return createPortal(
+      <>
+        <button type="button" className="mobile-create-trigger" data-tour-id="doc-create-fab"
+          aria-label="知识库新增" aria-haspopup="dialog" aria-expanded={open} onClick={handleMainActivation}>
+          <span><Plus size={21} strokeWidth={2} /></span>
+        </button>
+        <MobileCreateSheet open={open} onClose={close} items={items} />
+      </>,
+      slot,
+    );
+  }
 
   const anchor = open ? buttonRef.current?.getBoundingClientRect() : undefined;
   return createPortal(

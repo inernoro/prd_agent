@@ -231,3 +231,15 @@
 [data-theme="light"] .surface-tone-dark .backdrop-photo-layer {
   display: block;
 }
+
+/* 全屏后桌面录音播放条从视口左缘开始，首组按键需避开 CDS 浮球。 */
+body:has(> #cds-v13-widget) .doc-reader-fullscreen .recording-playback-dock {
+  padding-inline-start: 112px;
+}
+
+/* CDS 预览浮球默认占左下角。手机分页贴底，避免把主操作放在它下面。 */
+@media (max-width: 767px) {
+  body:has(> #cds-v13-widget) .request-log-pager {
+    padding-inline-start: 60px;
+  }
+}

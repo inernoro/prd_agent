@@ -1848,7 +1848,7 @@ export default function VisualAgentWorkspaceListPage(props: { fullscreenMode?: b
       {/* 顶栏：品牌 + 创作/作品 + 右侧动作，与视频创作同结构。
           旧版这里只有一个孤零零的返回箭头和一枚教程胶囊，页面没有身份。 */}
       <div
-        className={`glass-pane relative z-20 grid items-center px-6${wake ? ' wake-rise' : ''}`}
+        className={`glass-pane relative z-20 flex justify-between md:grid items-center whitespace-nowrap px-3 md:px-6${wake ? ' wake-rise' : ''}`}
         style={{
           gridTemplateColumns: '1fr auto 1fr',
           minHeight: 64,
@@ -1856,12 +1856,12 @@ export default function VisualAgentWorkspaceListPage(props: { fullscreenMode?: b
           ...(wake ? ({ '--wake-delay': '160ms' } as React.CSSProperties) : {}),
         }}
       >
-        <div className="flex items-center gap-2.5 justify-self-start">
+        <div className="flex min-w-0 items-center gap-1 md:gap-2.5 justify-self-start">
           <button
             type="button"
             aria-label="返回"
             onClick={onHeaderBack}
-            className="grid place-items-center hover-bg-soft"
+            className="grid shrink-0 place-items-center hover-bg-soft max-md:min-w-9 max-md:min-h-9"
             style={{ width: 30, height: 30, borderRadius: 'var(--radius-item)', border: 0, background: 'transparent', color: 'var(--text-secondary)', cursor: 'pointer' }}
           >
             <ArrowLeft size={16} />
@@ -1873,7 +1873,7 @@ export default function VisualAgentWorkspaceListPage(props: { fullscreenMode?: b
             线性、低对比、和背景同源：它标身份，不抢注意力。
           */}
           <span
-            className="grid place-items-center shrink-0"
+            className="hidden md:grid place-items-center shrink-0"
             style={{
               width: 30,
               height: 30,
@@ -1888,7 +1888,7 @@ export default function VisualAgentWorkspaceListPage(props: { fullscreenMode?: b
               <path d="M12 3v18M3 12h18" strokeLinecap="round" />
             </svg>
           </span>
-          <span className="min-w-0">
+          <span className="min-w-0 truncate">
             <strong className="block" style={{ fontSize: 13, fontWeight: 650, color: 'var(--text-primary)' }}>视觉创作</strong>
             <small className="block" style={{ marginTop: 1, fontSize: 9, fontWeight: 500, letterSpacing: '.08em', color: 'var(--text-muted)' }}>DARKROOM</small>
           </span>
@@ -1900,7 +1900,7 @@ export default function VisualAgentWorkspaceListPage(props: { fullscreenMode?: b
             （「只有一个选项的选择器一律不显示」）。等真做出「作品」那一栏，
             再把控件外壳加回来。 */}
         <span
-          className="justify-self-center"
+          className="hidden md:block justify-self-center"
           style={{ fontSize: 11, letterSpacing: '.06em', color: 'var(--text-secondary)' }}
         >
           创作

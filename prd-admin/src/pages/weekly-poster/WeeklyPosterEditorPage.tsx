@@ -201,21 +201,21 @@ export default function WeeklyPosterEditorPage() {
   return (
     <div className="h-full min-h-0 flex flex-col bg-token-nested">
       {/* Header */}
-      <div className="surface-panel-header shrink-0 px-6 py-4 flex items-center justify-between">
-        <div className="flex items-center gap-3">
+      <div className="surface-panel-header shrink-0 px-2 py-2 md:px-6 md:py-4 flex items-center justify-between">
+        <div className="flex min-w-0 items-center gap-1 md:gap-3">
           <Link
             to="/weekly-poster"
             aria-label="返回工坊"
-            className="surface-action inline-flex items-center gap-1 px-2.5 h-8 rounded-md text-[12px] transition-opacity hover:opacity-90"
+            className="surface-action inline-flex shrink-0 items-center justify-center gap-1 px-2.5 h-10 w-10 md:h-8 md:w-auto rounded-md text-[12px] transition-opacity hover:opacity-90"
           >
-            <ArrowLeft size={12} /> 返回工坊
+            <ArrowLeft size={12} className="max-md:size-4" /> <span className="hidden md:inline">返回工坊</span>
           </Link>
-          <div>
-            <div className="text-[10px] font-semibold tracking-[0.14em] uppercase text-token-muted-faint mb-0.5">
+          <div className="min-w-0">
+            <div className="hidden md:block text-[10px] font-semibold tracking-[0.14em] uppercase text-token-muted-faint mb-0.5">
               Homepage · Poster
             </div>
-            <h1 className="text-[18px] font-semibold text-token-primary">海报编辑器 · 高级模式</h1>
-            <div className="text-[12px] mt-0.5 text-token-muted">
+            <h1 className="truncate text-[16px] md:text-[18px] font-semibold text-token-primary"><span className="md:hidden">高级编辑</span><span className="hidden md:inline">海报编辑器 · 高级模式</span></h1>
+            <div className="hidden md:block text-[12px] mt-0.5 text-token-muted">
               对已有海报做手动微调;新建走 <Link to="/weekly-poster" className="underline hover:text-token-primary">AI 工坊</Link> 更顺手。
             </div>
           </div>
@@ -223,7 +223,7 @@ export default function WeeklyPosterEditorPage() {
         <button
           type="button"
           onClick={handleCreate}
-          className="inline-flex items-center gap-1.5 px-4 h-9 rounded-full text-[13px] font-medium text-token-primary transition-all hover:scale-[1.02]"
+          className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap px-4 h-10 md:h-9 rounded-full text-[13px] font-medium text-token-primary transition-all hover:scale-[1.02]"
           style={{
             background: 'linear-gradient(135deg, #00f0ff 0%, #7c3aed 50%, #f43f5e 100%)',
             boxShadow: '0 4px 16px rgba(124,58,237,0.3)',
@@ -235,9 +235,9 @@ export default function WeeklyPosterEditorPage() {
       </div>
 
       {/* Body: left list + right editor */}
-      <div className="flex-1 min-h-0 flex">
+      <div className="flex-1 min-h-0 flex flex-col md:flex-row">
         {/* List */}
-        <aside className="shrink-0 w-[280px] flex flex-col border-r border-token-subtle bg-token-card">
+        <aside className={`min-h-0 w-full md:w-[280px] md:shrink-0 flex flex-col md:border-r border-token-subtle bg-token-card ${draft ? 'max-md:hidden' : 'max-md:flex-1'}`}>
           <div
             className="flex-1 min-h-0 overflow-y-auto"
             style={{ overscrollBehavior: 'contain' }}
@@ -302,7 +302,7 @@ export default function WeeklyPosterEditorPage() {
         </aside>
 
         {/* Editor */}
-        <section className="flex-1 min-w-0 min-h-0 flex flex-col">
+        <section className={`flex-1 min-w-0 min-h-0 flex flex-col ${!draft ? 'max-md:hidden' : ''}`}>
           {!draft ? (
             <div className="flex-1 flex items-center justify-center">
               <div className="text-center">
@@ -313,7 +313,18 @@ export default function WeeklyPosterEditorPage() {
           ) : (
             <>
               {/* Editor top bar */}
-              <div className="surface-panel-header shrink-0 px-6 py-3 flex items-center justify-between gap-4 flex-wrap">
+              <div className="surface-panel-header shrink-0 px-2 md:px-6 py-3 flex items-center justify-between gap-2 md:gap-4 flex-wrap">
+                <select
+                  className="toolbar-fill h-10 w-full min-w-0 px-2 text-[13px] md:hidden"
+                  aria-label="选择海报"
+                  value={draft.id}
+                  onChange={(event) => {
+                    const item = items.find((entry) => entry.id === event.target.value);
+                    if (item) void handleSelect(item);
+                  }}
+                >
+                  {items.map((item) => <option key={item.id} value={item.id}>{item.title || '未命名海报'} · {item.weekKey}</option>)}
+                </select>
                 <div className="flex items-center gap-3 flex-wrap">
                   <div className="flex items-center gap-1.5 text-[11px] text-token-muted">
                     <Clock size={12} />
@@ -334,7 +345,7 @@ export default function WeeklyPosterEditorPage() {
                     </div>
                   )}
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 max-md:flex-wrap max-md:[&>button]:min-h-10 max-md:[&>button]:px-2 max-md:[&>button]:whitespace-nowrap">
                   <button
                     type="button"
                     onClick={handleDelete}
@@ -380,7 +391,7 @@ export default function WeeklyPosterEditorPage() {
 
               {/* Editor body */}
               <div
-                className="flex-1 min-h-0 overflow-y-auto px-6 py-5 space-y-5"
+                className="flex-1 min-h-0 overflow-y-auto px-2 md:px-6 py-5 space-y-5"
                 style={{ overscrollBehavior: 'contain' }}
               >
                 {/* Meta */}

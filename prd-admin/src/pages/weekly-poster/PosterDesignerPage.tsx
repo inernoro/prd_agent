@@ -533,18 +533,18 @@ export default function PosterDesignerPage() {
               aria-label="选择海报项目"
               value={poster?.id ?? ''}
               onChange={(e) => { if (e.target.value) void selectPoster(e.target.value); }}
-              className="toolbar-fill h-[34px] max-w-[220px] px-3 text-[13px] text-token-primary"
+              className="toolbar-fill h-10 min-w-0 max-w-[220px] md:h-[34px] px-3 text-[13px] text-token-primary"
             >
               {!poster && <option value="">选择海报项目</option>}
               {posters.map((item) => <option key={item.id} value={item.id}>{item.title || '未命名海报'}</option>)}
             </select>
-            <Button size="sm" onClick={() => void startBulkImageRun()} disabled={!poster || pages.length === 0 || bulkRunning} title="在后台生成所有缺的背景图，关掉浏览器也会继续">
+            <Button size="sm" className={!poster ? 'max-md:hidden' : undefined} onClick={() => void startBulkImageRun()} disabled={!poster || pages.length === 0 || bulkRunning} title="在后台生成所有缺的背景图，关掉浏览器也会继续">
               {bulkRunning ? <MapSpinner size={14} /> : <ImagePlus size={14} />}
               {bulkRunning && imageRun ? `正在生图 ${imageRun.done}/${imageRun.total}` : '补齐背景图'}
             </Button>
             <Button size="sm" onClick={() => setAutoPublishOpen(true)} title="选工作流和版式，立即、定时或循环发布到首页"><Zap size={14} />自动发布</Button>
-            <Button size="sm" onClick={() => setPreviewOpen(true)} disabled={!poster || pages.length === 0}><Eye size={14} />预览</Button>
-            <Button size="sm" variant="primary" onClick={handlePublish} disabled={!poster || publishing || pages.length === 0}>
+            <Button size="sm" className={!poster ? 'max-md:hidden' : undefined} onClick={() => setPreviewOpen(true)} disabled={!poster || pages.length === 0}><Eye size={14} />预览</Button>
+            <Button size="sm" className={!poster ? 'max-md:hidden' : undefined} variant="primary" onClick={handlePublish} disabled={!poster || publishing || pages.length === 0}>
               {publishing ? <MapSpinner size={14} /> : <Send size={14} />}发布到主页
             </Button>
           </>
@@ -564,8 +564,8 @@ export default function PosterDesignerPage() {
       />
 
       <div className="relative flex min-h-0 flex-1 flex-col">
-        <div className="flex-1 min-h-0">
-          <div className="grid h-full min-h-0 gap-8 xl:grid-cols-[260px_minmax(0,1fr)_340px]">
+        <div className="flex-1 min-h-0 max-md:overflow-y-auto max-md:overscroll-contain">
+          <div className="grid h-full min-h-0 gap-8 max-md:h-auto max-md:grid-cols-1 max-md:gap-4 max-md:pb-6 xl:grid-cols-[260px_minmax(0,1fr)_340px]">
             <section ref={pageListRef} className="min-h-0 flex flex-col">
               <div className="flex items-start justify-between gap-3">
                 <div>
@@ -610,7 +610,7 @@ export default function PosterDesignerPage() {
                 </button>
               </div>
 
-              <div className="mt-4 flex-1 min-h-0 overflow-y-auto pr-1">
+              <div className={`mt-4 flex-1 min-h-0 overflow-y-auto pr-1 max-md:max-h-64 max-md:flex-auto ${!poster ? 'max-md:hidden' : ''}`}>
                 {loadingPoster && !poster ? (
                   <div className="h-40 flex items-center justify-center text-[12px] text-token-muted">
                     <MapSpinner size={14} />
@@ -643,7 +643,7 @@ export default function PosterDesignerPage() {
                 type="button"
                 onClick={handleAddPage}
                 disabled={!poster}
-                className="mt-3 h-10 rounded-xl inline-flex items-center justify-center gap-1.5 text-[12px] font-medium text-token-primary disabled:opacity-40"
+                className="mt-3 h-10 rounded-xl inline-flex items-center justify-center gap-1.5 text-[12px] font-medium text-token-primary disabled:opacity-40 max-md:disabled:hidden"
                 style={glassButtonStyle}
               >
                 <Plus size={14} />
@@ -653,7 +653,7 @@ export default function PosterDesignerPage() {
 
             <div className="contents">
               {poster && currentPage ? (
-                <section className="min-h-0 h-full flex flex-col">
+                <section className="min-h-0 h-full flex flex-col max-md:h-auto">
 
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
@@ -711,8 +711,8 @@ export default function PosterDesignerPage() {
                   </div>
 
                   <div className="mt-4 min-h-0 flex-1 rounded-[24px] p-4" style={{ background: 'rgba(3,8,18,0.72)', border: '1px solid rgba(255,255,255,0.06)' }}>
-                    <div className="h-full min-h-[420px] overflow-auto">
-                      <div className="flex min-h-full items-center justify-center">
+                    <div className="h-full min-h-[420px] overflow-auto max-md:h-[60svh] max-md:min-h-0">
+                      <div className="flex min-h-full items-center justify-center max-md:min-w-max">
                         <WorkspacePosterStage
                           poster={poster}
                           page={currentPage}
@@ -1204,7 +1204,7 @@ export default function PosterDesignerPage() {
                 ) : (
                   <section
                     ref={publishPanelRef}
-                    className="min-h-0 rounded-2xl p-4 flex items-center justify-center text-center text-[12px] text-token-muted"
+                    className="min-h-0 rounded-2xl p-4 hidden md:flex items-center justify-center text-center text-[12px] text-token-muted"
                     style={glassCardStyle}
                   >
                     选择或创建海报后，这里会显示编辑与发布操作。
@@ -2586,7 +2586,7 @@ function TypingPanel({ text }: { text: string }) {
 
 function EmptyDesignerState({ loading, onCreate }: { loading: boolean; onCreate: () => void }) {
   return (
-    <div className="flex-1 min-h-[360px] flex items-center justify-center p-8 text-center">
+    <div className="flex-1 md:min-h-[360px] flex items-center justify-center p-5 md:p-8 text-center">
       {loading ? (
         <div className="inline-flex items-center gap-2 text-[13px] text-token-muted">
           <MapSpinner size={15} /> 加载海报中

@@ -84,7 +84,7 @@ function UploadPlanPage() {
       const submissionId = submitRes.data!.submission.id;
       // replace：提交表单完成使命后不留在 history，返回时直接回到进入提交页前的页面
       navigate(`/review-agent/submissions/${submissionId}`, { replace: true });
-    } catch (e) {
+    } catch {
       setError('提交过程发生错误，请重试');
       setUploading(false);
       setSubmitting(false);
@@ -97,8 +97,8 @@ function UploadPlanPage() {
   return (
     <div className="flex h-full min-h-0 flex-col gap-4">
       <PageHeader title="提交方案评审" onBack={() => navigate('/review-agent')} backLabel="返回产品评审" />
-      <div className="grid min-h-0 flex-1 grid-cols-1 gap-x-10 gap-y-6 overflow-y-auto lg:grid-cols-[minmax(0,1fr)_300px]" style={{ overscrollBehavior: 'contain' }}>
-        <div className="flex min-h-0 flex-col gap-5">
+      <div className="flex min-h-0 flex-1 flex-col gap-x-10 gap-y-6 overflow-y-auto lg:grid lg:grid-cols-[minmax(0,1fr)_300px]" style={{ overscrollBehavior: 'contain' }}>
+        <div className="flex min-w-0 shrink-0 flex-col gap-5 lg:min-h-0">
           <label className="flex flex-col gap-2 text-[13px] text-token-secondary">
             方案标题
             <input
@@ -110,7 +110,7 @@ function UploadPlanPage() {
               className="toolbar-fill h-10 px-3 text-[14px] text-token-primary"
             />
           </label>
-          <div className="flex min-h-[220px] flex-1 flex-col gap-2 text-[13px] text-token-secondary">
+          <div className="flex min-h-[168px] md:min-h-[220px] flex-1 flex-col gap-2 text-[13px] text-token-secondary">
             方案文件
             <button
               type="button"
@@ -121,7 +121,7 @@ function UploadPlanPage() {
               className="flex flex-1 cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-token-default text-center hover-bg-soft"
             >
               {file ? <FileText size={26} className="text-token-secondary" /> : <Upload size={26} className="text-token-muted" />}
-              <span className="text-[14px] font-medium text-token-primary">{file ? file.name : '拖到这里，或点击选择'}</span>
+              <span className="max-w-full break-all px-2 text-[14px] font-medium text-token-primary">{file ? file.name : '拖到这里，或点击选择'}</span>
               <span className="text-[12px] text-token-muted">{file ? `${(file.size / 1024).toFixed(1)} KB，点击可换一份` : '.md 文件，不超过 20MB'}</span>
             </button>
             <input ref={fileInputRef} type="file" accept=".md,text/markdown" className="hidden" onChange={handleFileChange} />

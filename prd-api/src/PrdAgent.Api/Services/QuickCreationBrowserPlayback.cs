@@ -309,7 +309,17 @@ internal static class QuickCreationBrowserPlayback
         figure{width:min(100%,calc(100dvh * 16 / 9));aspect-ratio:16/9;min-height:0;margin:0;position:relative;isolation:isolate;background:transparent}
         figure.portrait{width:min(100%,calc(100dvh * 9 / 16));aspect-ratio:9/16}
         figure:fullscreen,figure.portrait:fullscreen{width:100%;height:100%;max-height:none}
-        @media(max-width:640px){main{align-items:start}}
+        /* 手机竖屏让横片居中。只改播放器周围的留白，不缩放画布或改变导出尺寸。 */
+        @media(max-width:767px) and (orientation:portrait){
+          main:not(.capture){background:#faf9f6;color:#20261f}
+          main:not(.capture) figure{color:#fff}
+          main:not(.capture) #play-film{width:46px;height:46px}
+          main:not(.capture) #play-film svg{width:20px;height:20px}
+          main:not(.capture) #cover-duration{right:.75rem;bottom:.75rem;font-size:12px}
+        }
+        @media(max-width:767px) and (orientation:portrait) and (prefers-color-scheme:dark){
+          main:not(.capture){background:#141418;color:#f7f7fb}
+        }
         canvas,#film-cover{display:block;width:100%;height:100%;object-fit:contain}
         #film-cover{position:absolute;inset:0;pointer-events:none}
         [hidden]{display:none!important}
@@ -355,6 +365,7 @@ internal static class QuickCreationBrowserPlayback
         <script type="module">
         const film=JSON.parse(document.querySelector('#film').textContent);
         const captureOnly=__MAP_CAPTURE_ONLY__;
+        if(captureOnly)document.querySelector('main').classList.add('capture');
         const useSelectedCover=__MAP_USE_SELECTED_COVER__;
         const canvas=document.querySelector('canvas'); canvas.width=film.width; canvas.height=film.height;
         const audio=document.querySelector('audio');
