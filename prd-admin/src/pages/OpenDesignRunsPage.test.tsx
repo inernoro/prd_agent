@@ -160,6 +160,22 @@ it('工作区检查失败时单独说明新任务受限，不把探测原文或�
   expect(container.querySelector('[aria-label="任务详情"]')?.textContent).toContain('等待作者补答');
 });
 
+it('启动清理繁忙时说明接单限制和复查时机，历史任务的状态保持独立', async () => {
+  const blocked = { ...available, configured: false, healthy: false, enabled: false,
+    reasonCode: 'workspace_startup_busy', reason: 'private internal diagnostic' };
+  vi.mocked(getDesignRuntimeCapabilities).mockResolvedValueOnce(capabilities(blocked))
+    .mockResolvedValue(capabilities(available));
+  await viewActiveTask();
+  expect(serviceText()).toContain('清理');
+  expect(serviceText()).toContain('30 秒');
+  expect(serviceText()).toContain('新任务');
+  expect(container.textContent).not.toContain(blocked.reason);
+  expect(container.textContent).toContain('等待作者补答');
+  await act(async () => { await vi.advanceTimersByTimeAsync(30000); });
+  expect(serviceText()).toBe('可以接收新任务');
+  expect(container.textContent).toContain('等待作者补答');
+});
+
 it('查询不到接单状态时保持未知，不显示上次可用或无法推断的故障', async () => {
   vi.mocked(getDesignRuntimeCapabilities).mockResolvedValueOnce(capabilities(available))
     .mockResolvedValue({ success: false, data: null, error: { code: 'TIMEOUT', message: 'upstream timed out' } });

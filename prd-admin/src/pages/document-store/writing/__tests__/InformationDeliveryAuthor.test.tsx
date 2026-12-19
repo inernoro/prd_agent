@@ -163,6 +163,17 @@ it('无法安全恢复时区分工作区失联与已证实的重启', async () =
   expect(container.textContent).toContain('工作区连接中断');
   expect(container.textContent).not.toContain('CDS 重启');
 });
+it.each([
+  ['workspace_restart_unverified', '核对接单状态'],
+  ['workspace_restart_identity_changed', '核对原连接'],
+])('作者看到中断后的实际处理结果和下一步 %s', async (code, next) => {
+  session.failureCode = code;
+  await renderTask('Error');
+  expect(container.textContent).toContain('本次恢复未发出新的生成指令');
+  expect(container.textContent).not.toContain('未重新发送资料');
+  expect(container.textContent).toContain('OpenDesign 运行页');
+  expect(container.textContent).toContain(next);
+});
 it('确认重启后任务无法继续，提示核对资料再发起', async () => {
   session.failureCode = 'agent_session_interrupted_by_cds_restart';
   await renderTask('Error');

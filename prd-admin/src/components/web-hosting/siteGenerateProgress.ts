@@ -86,6 +86,8 @@ const GENERATION_FAILURE_MESSAGES: Readonly<Record<string, string>> = {
   design_artifact_interrupted: '设计服务重启中断了生成。可以用原资料和要求重试。',
   open_design_run_timeout: '设计服务在规定时间内没有交出网页。可以减少资料或缩小要求后再生成。',
   open_design_run_cancelled: '设计服务在交出网页前停止了。可以稍后重试。',
+  workspace_restart_unverified: '尚未确认原工作区恢复可用，本次恢复未发出新的生成指令。请在 OpenDesign 运行页核对接单状态。',
+  workspace_restart_identity_changed: '原工作区所属项目或会话已变化，本次恢复未发出新的生成指令。请在 OpenDesign 运行页查看工作区编号，联系管理员核对原连接。',
   cds_session_lost: '工作区连接中断，尚未收到完整成品。请先核对任务状态，再决定是否重新发起。',
   agent_session_interrupted_by_cds_restart: 'CDS 重启中断了生成，未取得完整成品。请核对原资料和已提交的补充信息，再重新发起。',
   open_design_run_failed: '设计服务中途退出，没有交出网页。请稍后重试。',

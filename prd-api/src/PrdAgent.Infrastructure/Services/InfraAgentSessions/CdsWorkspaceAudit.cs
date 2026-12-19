@@ -180,13 +180,22 @@ internal sealed class CdsWorkspaceAudit
             var status = Field(item, "status");
             var state = status.ValueKind == JsonValueKind.String ? status.GetString() : null;
             var accepted = Field(root, "accepted");
-            foreach (var reason in new[] { Field(root, "error"), Field(item, "creationFailure"), Field(item, "recoveryError") })
-                if (Field(reason, "code") is { ValueKind: JsonValueKind.String } c &&
-                    Regex.IsMatch(c.GetString()!, @"\A[a-z][a-z0-9_]{0,79}\z"))
-                { code = c.GetString(); break; }
+            static string? ErrorCode(JsonElement field) =>
+                Field(field, "code") is { ValueKind: JsonValueKind.String } c
+                && Regex.IsMatch(c.GetString()!, @"\A[a-z][a-z0-9_]{0,79}\z") ? c.GetString() : null;
+            var recoveryCode = ErrorCode(Field(item, "recoveryError"));
+            var requestError = ErrorCode(Field(root, "error"));
+            var creationCode = ErrorCode(Field(item, "creationFailure"));
+            // A successfully stopped reservation can retain its first bootstrap error.
+            // Keep that history, separate from the current stop response.
+            code = requestError ?? creationCode
+                ?? (call.Operation == "stop" && state == "stopped" && response?.IsSuccessStatusCode == true
+                    ? null : recoveryCode);
             return JsonSerializer.Serialize(new
             {
-                receipt, format = "json", root = root.ValueKind.ToString(), code,
+                receipt, format = "json", root = root.ValueKind.ToString(), code, recoveryCode, requestError, creationCode,
+                recovered = Shape(Field(root, "recovered")),
+                idempotentReplay = Shape(Field(root, "idempotentReplay")),
                 items = Shape(items), item = Shape(item), id = Shape(id), idLength = id.ValueKind == JsonValueKind.String ? id.GetString()?.Length : null,
                 replayed = Shape(Field(root, "replayed")),
                 sameSession = id.ValueKind == JsonValueKind.String && id.GetString() == call.Session?.CdsSessionId,

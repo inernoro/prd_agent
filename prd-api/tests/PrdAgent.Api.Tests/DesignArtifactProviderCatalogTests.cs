@@ -798,7 +798,8 @@ public class DesignArtifactProviderCatalogTests
         {
             await Execute();
             Assert.Equal("delta", Assert.Single(chunks, chunk => chunk.Type != "phase").Type);
-            Assert.Equal(missingAck, chunks.Any(chunk => chunk.Type == "phase" && chunk.Content.Contains("确认")));
+            Assert.Equal(missingAck, chunks.Any(chunk => chunk.Type == "phase" && chunk.Content.Contains("确认")
+                && chunk.Progress.HasValue && chunk.PhaseCode == DesignArtifactPhaseCodes.StartingDesign));
         }
         else
         {
@@ -972,7 +973,14 @@ public class DesignArtifactProviderCatalogTests
 
         Assert.NotNull(createRequest);
         Assert.Equal(pendingStarts + 1, startCalls);
-        if (missingAck) Assert.Contains(chunks, chunk => chunk.Type == "phase" && chunk.Content.Contains("确认"));
+        if (missingAck)
+        {
+            // HostedSiteEditRunWorker projects only phases that include progress.
+            var waiting = Assert.Single(chunks, chunk => chunk.Type == "phase" && chunk.Content.Contains("确认"));
+            Assert.Equal(DesignArtifactPhaseCodes.StartingDesign, waiting.PhaseCode);
+            Assert.NotNull(waiting.Progress);
+            Assert.Contains("请勿重复提交", waiting.Content);
+        }
         sessions.Verify(service => service.CreateAsync("user-1", It.IsAny<CreateInfraAgentSessionRequest>(), It.IsAny<CancellationToken>()), Times.Once);
         sessions.Verify(service => service.SendMessageAsync("user-1", remoteSession.Id, It.IsAny<SendInfraAgentMessageRequest>(), It.IsAny<CancellationToken>()), Times.Once);
         Assert.Equal(connection.Id, createRequest.ConnectionId);
@@ -1491,7 +1499,7 @@ public class DesignArtifactProviderCatalogTests
         "OpenDesign",
         "cds-managed",
         "cds",
-        "ready",
+        "available",
         true,
         [InfraAgentWorkloadKinds.DesignArtifact],
         [InfraAgentIsolationModes.SessionContainer],
@@ -1607,6 +1615,32 @@ public class DesignArtifactProviderCatalogTests
         Enabled: true,
         Reason: null);
 
+    [Theory]
+    [InlineData("Agent workspace startup recovery failed: 任务执行繁忙，请稍后重试。")]
+    [InlineData("Agent workspace startup recovery is still running")]
+    public async Task BusyStartupInvalidatesReadySnapshotAndExplainsTheHold(string message)
+    {
+        using var cache = NewCache();
+        var catalog = BuildOpenDesignCatalog(cache, new StubProbe(DesignArtifactRuntimes.OpenDesign, EnabledProbeResult()));
+        Assert.True((await catalog.FindAsync("user-1", DesignArtifactRuntimes.OpenDesign))!.Enabled);
+        var connection = BuildConnection();
+        var connections = new Mock<IInfraConnectionService>();
+        connections.Setup(s => s.ListAsync(It.IsAny<CancellationToken>())).ReturnsAsync([connection]);
+        var sessions = new Mock<IInfraAgentSessionService>(MockBehavior.Strict);
+        sessions.Setup(s => s.ListRuntimeProvidersAsync("user-1", connection.Id, It.IsAny<CancellationToken>(), 1))
+            .ReturnsAsync([BuildPendingOpenDesignRuntime() with { VerificationPending = false, Reason = message }]);
+        var executor = new OpenDesignRemoteArtifactExecutor(connections.Object, sessions.Object,
+            Mock.Of<IDesignArtifactWorkspaceBroker>(), BuildConfiguration(), NullLogger<OpenDesignRemoteArtifactExecutor>.Instance);
+        var result = await BuildOpenDesignCatalog(cache, executor).FindAsync("user-1", DesignArtifactRuntimes.OpenDesign);
+        Assert.NotNull(result);
+        Assert.False(result.Enabled);
+        Assert.Equal("workspace_startup_busy", result.ReasonCode);
+        Assert.Contains("工作区清理", result.Reason);
+        Assert.DoesNotContain(message, result.Reason);
+        sessions.VerifyAll();
+        sessions.VerifyNoOtherCalls();
+    }
+
     [Fact]
     public void DeliveryRestartMustBindTheSameUserProjectRunAndStoppedSession()
     {
@@ -1620,12 +1654,12 @@ public class DesignArtifactProviderCatalogTests
             Id = started.TraceId, UserId = started.UserId, DeliveryTemplateId = "team-tutorial",
             DeliverySessionContainers = true, DeliveryRuntimeSessionId = started.Id, RuntimeConnectionId = started.ConnectionId
         };
-        var stopped = started with { Status = InfraAgentSessionStatuses.Stopped, ReclaimedAfterCdsRestart = true };
-        bool CanUse(InfraAgentSessionView view) => OpenDesignRemoteArtifactExecutor.IsReclaimedDeliverySession(run, started, view);
+        var stopped = started with { Status = InfraAgentSessionStatuses.Stopped, RequiresCdsRestartVerification = true };
+        bool CanUse(InfraAgentSessionView view) => OpenDesignRemoteArtifactExecutor.CanVerifyInterruptedDelivery(run, started, view);
         Assert.True(CanUse(stopped));
         foreach (var changed in new[]
         {
-            stopped with { ReclaimedAfterCdsRestart = false }, stopped with { Status = InfraAgentSessionStatuses.Stopping },
+            stopped with { RequiresCdsRestartVerification = false }, stopped with { Status = InfraAgentSessionStatuses.Stopping },
             stopped with { Id = "different" }, stopped with { CdsSessionId = "different" },
             stopped with { TraceId = "another" }, stopped with { CdsProjectId = "other" },
             stopped with { UserId = "other" }, stopped with { ConnectionId = "other" },
@@ -1676,7 +1710,7 @@ public class DesignArtifactProviderCatalogTests
         WorkloadKind: InfraAgentWorkloadKinds.DesignArtifact,
         IsolationMode: InfraAgentIsolationModes.SessionContainer);
 
-    private static InfraAgentRuntimeProviderView BuildOpenDesignRuntime(
+    internal static InfraAgentRuntimeProviderView BuildOpenDesignRuntime(
         bool resourcePolicyEnforcedPerSession) => new(
         DesignArtifactRuntimes.OpenDesign,
         "OpenDesign",
@@ -1693,7 +1727,7 @@ public class DesignArtifactProviderCatalogTests
         true,
         "cds-remote-agent",
         resourcePolicyEnforcedPerSession,
-        null);
+        null) { VerifiedProjectId = "project-1" };
 
     private static InfraAgentRuntimeProviderView BuildPendingOpenDesignRuntime() => new(
         DesignArtifactRuntimes.OpenDesign,

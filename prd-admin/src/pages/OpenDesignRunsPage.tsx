@@ -68,6 +68,8 @@ function OpenDesignRuns() {
         setService('暂时无法确认能否接收新任务，稍后会自动复查。已有任务请看下方进度。');
       } else if (capability.configured && capability.healthy && capability.enabled) {
         setService('可以接收新任务');
+      } else if (capability.reasonCode === 'workspace_startup_busy') {
+        setService('CDS 启动时的工作区清理尚未完成，暂时无法接收新任务或续跑。30 秒后自动复查，已有任务请看下方进度。');
       } else {
         setService('工作区检查未通过，暂时无法接收新任务或续跑。已有任务请看下方进度。');
       }

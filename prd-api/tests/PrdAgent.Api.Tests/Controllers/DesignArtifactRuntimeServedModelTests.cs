@@ -25,6 +25,39 @@ public sealed class DesignArtifactRuntimeServedModelTests
     private const string RunId = "run-served-model";
 
     [Fact]
+    public async Task ManagedWorkspaceThatLostItsLeaseCannotSendAfterGatewayAuthorization()
+    {
+        var sent = 0;
+        var (broker, _, controller) = Build("{}", "application/json", null, managed: true, onSend: _ => sent++);
+        broker.SetupSequence(x => x.ValidateModelTicketAsync(RunId, "model-ticket", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new DesignArtifactRun { Id = RunId, DeliverySessionContainers = true })
+            .ThrowsAsync(new UnauthorizedAccessException("retired workspace"));
+
+        await controller.ProxyChatCompletions(RunId, CancellationToken.None);
+
+        sent.ShouldBe(0);
+        controller.Response.StatusCode.ShouldBe(StatusCodes.Status401Unauthorized);
+        broker.Verify(x => x.ReserveModelCallAsync(RunId, "model-ticket", It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task ManagedWorkspaceDisconnectPreservesAnAlreadyAuthorizedGatewayRequest()
+    {
+        using var cancelled = new CancellationTokenSource();
+        bool? cancelledUpstream = null;
+        var (_, _, controller) = Build("{}", "application/json", null, managed: true, onSend: token =>
+        {
+            cancelled.Cancel();
+            cancelledUpstream = token.IsCancellationRequested;
+        });
+        controller.HttpContext.RequestAborted = cancelled.Token;
+        await controller.ProxyChatCompletions(RunId, CancellationToken.None);
+        // Cancellation of the downlink is not a business cancellation.
+        cancelledUpstream.ShouldBe(false);
+        controller.Response.StatusCode.ShouldBe(StatusCodes.Status200OK);
+    }
+
+    [Fact]
     public async Task StreamingResponse_PersistsTheGatewayModelOnceAndPushesAModelEvent()
     {
         var sse = string.Concat(
@@ -171,7 +204,9 @@ public sealed class DesignArtifactRuntimeServedModelTests
     private static (Mock<IDesignArtifactWorkspaceBroker> Broker, Mock<IRunEventStore> Events, DesignArtifactRuntimeController Controller) Build(
         string upstreamBody,
         string upstreamMediaType,
-        string? resolvedModel)
+        string? resolvedModel,
+        bool managed = false,
+        Action<CancellationToken>? onSend = null)
     {
         var run = new DesignArtifactRun
         {
@@ -181,6 +216,8 @@ public sealed class DesignArtifactRuntimeServedModelTests
             Runtime = DesignArtifactRuntimes.OpenDesign,
             Operation = DesignArtifactOperations.Generate,
             ResolvedModel = resolvedModel,
+            DeliverySessionContainers = managed,
+            LeaseOwnerId = managed ? "lease-1" : null,
             RuntimeTicketExpiresAt = DateTime.UtcNow.AddMinutes(10),
         };
         var broker = new Mock<IDesignArtifactWorkspaceBroker>(MockBehavior.Strict);
@@ -198,7 +235,7 @@ public sealed class DesignArtifactRuntimeServedModelTests
         }).Build();
         var controller = new DesignArtifactRuntimeController(
             broker.Object,
-            new FixedResponseFactory(upstreamBody, upstreamMediaType),
+            new FixedResponseFactory(upstreamBody, upstreamMediaType, onSend),
             configuration,
             NullLogger<DesignArtifactRuntimeController>.Instance,
             events.Object, taskAuthorizer: PrdAgent.Api.Tests.Gateway.TransportTestTaskAuthorizer.Instance)
@@ -214,17 +251,20 @@ public sealed class DesignArtifactRuntimeServedModelTests
         return (broker, events, controller);
     }
 
-    private sealed class FixedResponseFactory(string body, string mediaType) : IHttpClientFactory
+    private sealed class FixedResponseFactory(string body, string mediaType, Action<CancellationToken>? onSend) : IHttpClientFactory
     {
-        public HttpClient CreateClient(string name) => new(new Handler(body, mediaType));
+        public HttpClient CreateClient(string name) => new(new Handler(body, mediaType, onSend));
 
-        private sealed class Handler(string body, string mediaType) : HttpMessageHandler
+        private sealed class Handler(string body, string mediaType, Action<CancellationToken>? onSend) : HttpMessageHandler
         {
-            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) =>
-                Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+            {
+                onSend?.Invoke(ct);
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
                 {
                     Content = new StringContent(body, Encoding.UTF8, mediaType),
                 });
+            }
         }
     }
 }

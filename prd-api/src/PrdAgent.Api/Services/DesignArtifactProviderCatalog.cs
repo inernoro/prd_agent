@@ -46,7 +46,8 @@ public sealed record DesignArtifactProviderCapability(
     bool Healthy,
     bool Enabled,
     string? Reason,
-    [property: JsonIgnore] string? ConnectionId = null);
+    [property: JsonIgnore] string? ConnectionId = null,
+    string? ReasonCode = null);
 
 /// <summary>每个设计插件通过 DI 注册定义源，不要求统一控制器认识插件名称。</summary>
 public interface IDesignArtifactProviderDefinitionSource
@@ -66,7 +67,8 @@ public sealed record DesignArtifactProviderProbeResult(
     bool Healthy,
     bool Enabled,
     string? Reason,
-    string? ConnectionId = null);
+    string? ConnectionId = null,
+    string? ReasonCode = null);
 
 /// <summary>远程 Provider 的运行事实探针。事实必须来自执行归属方，不能由 MAP 静态开关代替。</summary>
 public interface IDesignArtifactProviderProbe
@@ -246,7 +248,8 @@ public sealed class DesignArtifactProviderCatalog : IDesignArtifactProviderCatal
                 result.Healthy,
                 result.Enabled,
                 result.Reason,
-                result.ConnectionId);
+                result.ConnectionId,
+                result.ReasonCode);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
@@ -319,7 +322,8 @@ public sealed class DesignArtifactProviderCatalog : IDesignArtifactProviderCatal
         bool healthy,
         bool enabled,
         string? reason,
-        string? connectionId = null) => new(
+        string? connectionId = null,
+        string? reasonCode = null) => new(
             definition.Id,
             definition.Label,
             definition.AdapterKind,
@@ -332,7 +336,8 @@ public sealed class DesignArtifactProviderCatalog : IDesignArtifactProviderCatal
             healthy,
             enabled,
             reason,
-            connectionId);
+            connectionId,
+            reasonCode);
 
     private readonly record struct PositiveCapabilityCacheKey(string UserId, string Runtime);
 }

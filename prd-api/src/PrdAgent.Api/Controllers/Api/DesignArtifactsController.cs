@@ -43,6 +43,8 @@ public sealed partial class DesignArtifactsController : ControllerBase
         OpenDesignFailureMessage.NoRouteCode,
         OpenDesignFailureMessage.ResourceCode,
         "open_design_run_cancelled",
+        "workspace_restart_unverified",
+        "workspace_restart_identity_changed",
         "cds_session_lost",
         "agent_session_interrupted_by_cds_restart",
         "open_design_run_timeout",
@@ -2040,6 +2042,7 @@ public sealed partial class DesignArtifactsController : ControllerBase
         item.Healthy,
         item.Enabled,
         item.Reason,
+        item.ReasonCode,
     };
 
     private async Task WriteEventAsync(long? id, string eventName, string json, CancellationToken ct)

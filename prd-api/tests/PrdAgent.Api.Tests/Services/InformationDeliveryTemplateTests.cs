@@ -168,6 +168,24 @@ public sealed class InformationDeliveryTemplateTests
     }
 
     [Fact]
+    public void RequireDecisionsOnlyForGapsThatChangeTheAssignedTask()
+    {
+        var template = InformationDeliveryTemplates.All.First();
+        var instruction = template.BuildInstructions(null);
+        Assert.Contains("会改变执行结果的缺口或冲突", instruction);
+        Assert.Contains("不影响当前行动的扩展细节", instruction);
+        Assert.Contains("同一处缺口只问一次", instruction);
+        Assert.Contains("移除已解决的问题", instruction);
+        Assert.Contains("不能擅自补上等号", instruction);
+        var run = new PrdAgent.Core.Models.DesignArtifactRun { DeliveryTemplateId = template.Id };
+        var command = DesignArtifactPromptBuilder.BuildRemoteEnvelope(run);
+        Assert.Contains("Only ask about missing facts that change the requested actions", command);
+        Assert.Contains("uncovered boundaries", command);
+        run.DeliveryTemplateId = null;
+        Assert.DoesNotContain("Only ask about missing facts", DesignArtifactPromptBuilder.BuildRemoteEnvelope(run));
+    }
+
+    [Fact]
     public void RemoteInstructionSavesSourceBasedQuestionsBeforeTheWebPage()
     {
         var run = new PrdAgent.Core.Models.DesignArtifactRun { DeliveryTemplateId = "team-tutorial" };

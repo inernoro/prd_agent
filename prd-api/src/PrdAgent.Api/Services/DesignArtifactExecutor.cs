@@ -422,15 +422,44 @@ public sealed class OpenDesignRemoteArtifactExecutor : IDesignArtifactExecutor, 
         && string.Equals(provider.RequiredIsolationMode, InfraAgentIsolationModes.SessionContainer, StringComparison.Ordinal)
         && string.Equals(provider.RuntimeProtocol, "cds-design-artifact-events-v1", StringComparison.Ordinal);
 
+    private static InfraAgentRuntimeProviderView? SingleWorkspace(IEnumerable<InfraAgentRuntimeProviderView> providers)
+    {
+        var matches = providers.Where(item => item.Id == DesignArtifactRuntimes.OpenDesign).Take(2).ToArray();
+        return matches.Length == 1 ? matches[0] : null;
+    }
+
+    private static bool IsReady(InfraAgentRuntimeProviderView provider) =>
+        provider is { Selectable: true, VerificationPending: false, ImplementationStatus: "available",
+            Configured: true, Healthy: true, ResourcePolicyEnforcedPerSession: true, Reason: null }
+        && MatchesWorkspaceContract(provider);
+
     private static bool IsFailedVerification(InfraAgentRuntimeProviderView provider) =>
         provider is { ImplementationStatus: "available", Configured: false, Healthy: false, Selectable: false,
             ResourcePolicyEnforcedPerSession: false, VerificationPending: false, Reason: not null }
         && MatchesWorkspaceContract(provider) && OpenDesignProviderDiagnostics.Classify(provider.Reason) == OpenDesignProviderDiagnostics.VerificationFailed;
 
+    private static bool StartupRecoveryIncomplete(InfraAgentRuntimeProviderView provider) =>
+        provider is { ImplementationStatus: "available", Configured: false, Healthy: false,
+            Selectable: false, ResourcePolicyEnforcedPerSession: false }
+        && MatchesWorkspaceContract(provider)
+        && OpenDesignProviderDiagnostics.Classify(provider.Reason)
+            is OpenDesignProviderDiagnostics.StartupBusy or OpenDesignProviderDiagnostics.StartupPending;
+
+    private static InvalidOperationException RestartBlocked(bool identityChanged = false)
+    {
+        var message = identityChanged
+            ? "原工作区所属项目或会话已变化，本次恢复未发出新的生成指令。请在 OpenDesign 运行页查看工作区编号，联系管理员核对原连接。"
+            : "尚未确认原工作区恢复可用，本次恢复未发出新的生成指令。请在 OpenDesign 运行页核对接单状态。";
+        return new InvalidOperationException(message, new OpenDesignRemoteDiagnosticException(
+            identityChanged ? "workspace_restart_identity_changed" : "workspace_restart_unverified", message));
+    }
+
     private static string WorkspaceUnavailable(InfraAgentRuntimeProviderView provider)
     {
         if (!MatchesWorkspaceContract(provider))
             return "工作区未开放此类任务或与当前版本不兼容，请管理员核对 OpenDesign 配置";
+        if (StartupRecoveryIncomplete(provider))
+            return "CDS 启动时的工作区清理尚未完成。请稍后到 OpenDesign 运行页核对能否接收新任务";
         if (OpenDesignProviderDiagnostics.Classify(provider.Reason) == OpenDesignProviderDiagnostics.EngineUnavailable)
             return "工作区运行服务不可用，请管理员检查服务状态";
         if (IsFailedVerification(provider))
@@ -487,8 +516,12 @@ public sealed class OpenDesignRemoteArtifactExecutor : IDesignArtifactExecutor, 
                 Enabled: false,
                 Reason: selection.Reason);
         }
-        var connection = selection.Connection;
+        return await ProbeConnectionAsync(userId, selection.Connection, linked.Token, recovering: false);
+    }
 
+    private async Task<DesignArtifactProviderProbeResult> ProbeConnectionAsync(
+        string userId, InfraConnectionPublicView connection, CancellationToken ct, bool recovering)
+    {
         // CDS verifies a cold workspace asynchronously. Poll only the selected connection,
         // never a cached approval, and retry only a read, never task creation or model dispatch.
         InfraAgentRuntimeProviderView? provider;
@@ -500,15 +533,15 @@ public sealed class OpenDesignRemoteArtifactExecutor : IDesignArtifactExecutor, 
         var elapsed = System.Diagnostics.Stopwatch.StartNew();
         while (true)
         {
-            using var read = CancellationTokenSource.CreateLinkedTokenSource(linked.Token);
+            using var read = CancellationTokenSource.CreateLinkedTokenSource(ct);
             read.CancelAfter(ProviderReadTimeout);
             try
             {
                 var providers = await _sessions.ListRuntimeProvidersAsync(userId, connection.Id, read.Token, ++probeAttempt);
-                linked.Token.ThrowIfCancellationRequested();
-                provider = providers.FirstOrDefault(item => string.Equals(item.Id, Runtime, StringComparison.Ordinal));
+                ct.ThrowIfCancellationRequested();
+                provider = SingleWorkspace(providers);
                 if (provider == null) break;
-                if (provider.VerificationPending)
+                if (provider.VerificationPending || (recovering && StartupRecoveryIncomplete(provider)))
                     pendingReads++;
                 else if (failedReads < 3 && IsFailedVerification(provider))
                 {
@@ -521,12 +554,12 @@ public sealed class OpenDesignRemoteArtifactExecutor : IDesignArtifactExecutor, 
                 }
                 else break;
             }
-            catch (OperationCanceledException) when (read.IsCancellationRequested && !linked.IsCancellationRequested && !retriedTimeout)
+            catch (OperationCanceledException) when (read.IsCancellationRequested && !ct.IsCancellationRequested && !retriedTimeout)
             {
                 retriedTimeout = true;
                 _logger.LogWarning("OpenDesign 就绪检查读取超时，复查同一工作区。此前待核验次数={PendingReads}", pendingReads);
             }
-            await Task.Delay(delayMs, linked.Token);
+            await Task.Delay(delayMs, ct);
             delayMs = Math.Min(delayMs * 2, 2000);
         }
         if (pendingReads > 0 || retriedTimeout || failedReads > 0)
@@ -542,18 +575,15 @@ public sealed class OpenDesignRemoteArtifactExecutor : IDesignArtifactExecutor, 
                 ConnectionId: connection.Id);
         }
 
-        var enabled = provider.Selectable
-            && provider.Configured
-            && provider.Healthy
-            && provider.ResourcePolicyEnforcedPerSession
-            && MatchesWorkspaceContract(provider);
+        var enabled = IsReady(provider) && (!recovering || provider.VerifiedProjectId == connection.ProjectId);
         var reason = enabled ? null : WorkspaceUnavailable(provider);
         return new DesignArtifactProviderProbeResult(
             provider.Configured,
             provider.Healthy,
             enabled,
             reason,
-            connection.Id);
+            connection.Id,
+            StartupRecoveryIncomplete(provider) ? "workspace_startup_busy" : null);
     }
 
     public async IAsyncEnumerable<DesignArtifactExecutorChunk> ExecuteAsync(
@@ -581,10 +611,40 @@ public sealed class OpenDesignRemoteArtifactExecutor : IDesignArtifactExecutor, 
             run.Id,
             run.Operation,
             run.RuntimeConnectionId);
-        var connection = await FindFrozenCdsConnectionAsync(run.RuntimeConnectionId, ct);
         var restart = run.DeliverySessionContainers && run.WorkspaceInputAssetKey != null
             && run.DeliveryWorkspaceRestart?.TurnRevision == run.DeliveryTurnRevision
                 ? run.DeliveryWorkspaceRestart : null;
+        var connection = await FindFrozenCdsConnectionAsync(run.RuntimeConnectionId, ct, restart != null);
+        // The worker has fenced the previous lease and excluded committed or in-flight
+        // results. A persisted stop can outlive a failed global cleanup on CDS. Never
+        // use an old positive cache entry or re-select a different connection here.
+        if (restart != null)
+        {
+            var remaining = restart.Deadline - DateTime.UtcNow - TimeSpan.FromSeconds(15);
+            if (remaining <= TimeSpan.Zero)
+                throw OpenDesignFailureMessage.Failure(OpenDesignFailureStage.Deadline(RunTimeout), null, "open_design_run_timeout");
+            if (string.IsNullOrWhiteSpace(restart.CdsProjectId) || connection.ProjectId != restart.CdsProjectId)
+                throw RestartBlocked(identityChanged: true);
+            using var verify = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            verify.CancelAfter(remaining < TimeSpan.FromSeconds(60) ? remaining : TimeSpan.FromSeconds(60));
+            DesignArtifactProviderProbeResult status;
+            try
+            {
+                status = await ProbeConnectionAsync(run.UserId, connection, verify.Token, recovering: true);
+                verify.Token.ThrowIfCancellationRequested();
+            }
+            catch (Exception error) when (!ct.IsCancellationRequested
+                && error is OperationCanceledException or HttpRequestException or InfraAgentSessionException or JsonException)
+            {
+                _logger.LogWarning("复查原工作区失败 run={RunId} cause={Cause}", run.Id, error.GetType().Name);
+                throw RestartBlocked();
+            }
+            ct.ThrowIfCancellationRequested();
+            if (!status.Enabled || status.ConnectionId != connection.Id)
+                throw RestartBlocked();
+            yield return new DesignArtifactExecutorChunk("phase", "已核对原项目的接单状态，正在准备恢复生成。",
+                Progress: 18, PhaseCode: DesignArtifactPhaseCodes.PreparingWorkspace);
+        }
         var workspace = await _workspaceBroker.PrepareAsync(run, currentHtml, ct);
         if (restart != null && DateTime.UtcNow >= restart.Deadline)
             throw OpenDesignFailureMessage.Failure(OpenDesignFailureStage.Deadline(RunTimeout), null, "open_design_run_timeout");
@@ -599,6 +659,18 @@ public sealed class OpenDesignRemoteArtifactExecutor : IDesignArtifactExecutor, 
             ClientApp: "design-artifact",
             WorkloadKind: InfraAgentWorkloadKinds.DesignArtifact,
             IsolationMode: InfraAgentIsolationModes.SessionContainer);
+        void VerifyRecoverySession(InfraAgentSessionView candidate)
+        {
+            if (restart == null) return;
+            if (string.IsNullOrWhiteSpace(candidate.Id) || candidate.UserId != run.UserId || candidate.TraceId != run.Id
+                || candidate.ConnectionId != run.RuntimeConnectionId || candidate.CdsProjectId != restart.CdsProjectId
+                || candidate.Runtime != InfraAgentRuntimes.OpenDesign || candidate.WorkloadKind != InfraAgentWorkloadKinds.DesignArtifact
+                || candidate.IsolationMode != InfraAgentIsolationModes.SessionContainer)
+                throw RestartBlocked(identityChanged: true);
+            if (DateTime.UtcNow.AddSeconds(15) >= restart.Deadline)
+                throw OpenDesignFailureMessage.Failure(OpenDesignFailureStage.Deadline(RunTimeout), null, "open_design_run_timeout");
+        }
+
         var session = await _sessions.CreateAsync(run.UserId, createSessionRequest, ct);
         var deadline = restart?.Deadline ?? DateTime.UtcNow.Add(RunTimeout);
         var afterSeq = 0L;
@@ -611,6 +683,7 @@ public sealed class OpenDesignRemoteArtifactExecutor : IDesignArtifactExecutor, 
 
         try
         {
+            VerifyRecoverySession(session);
             if (run.DeliverySessionContainers)
                 await RecordDeliverySessionAsync(run, session.Id);
             var startAttempts = 0;
@@ -638,14 +711,22 @@ public sealed class OpenDesignRemoteArtifactExecutor : IDesignArtifactExecutor, 
                             workspace.AllowedOutputPaths,
                             workspace.MaxPublicOutputBytes))),
                 token), deadline, attemptToken),
-                async providerToken => (await _sessions.ListRuntimeProvidersAsync(
-                        run.UserId,
-                        connection.Id,
-                        providerToken))
-                    .FirstOrDefault(item => string.Equals(item.Id, Runtime, StringComparison.Ordinal)),
+                async providerToken =>
+                {
+                    var candidate = SingleWorkspace(await _sessions.ListRuntimeProvidersAsync(
+                        run.UserId, connection.Id, providerToken));
+                    if (restart != null && candidate?.VerificationPending != true
+                        && (candidate == null || !IsReady(candidate) || candidate.VerifiedProjectId != restart.CdsProjectId))
+                        throw RestartBlocked();
+                    return candidate;
+                },
                 async replacementToken =>
                 {
                     var replacement = await _sessions.CreateAsync(run.UserId, createSessionRequest, replacementToken);
+                    // If validation or durable registration fails, finally must still
+                    // clean up this new reservation, not the already discarded one.
+                    session = replacement;
+                    VerifyRecoverySession(replacement);
                     if (run.DeliverySessionContainers)
                         await RecordDeliverySessionAsync(run, replacement.Id);
                     return replacement;
@@ -659,16 +740,16 @@ public sealed class OpenDesignRemoteArtifactExecutor : IDesignArtifactExecutor, 
                         run.Id,
                         replacement.Id,
                         startAttempts + 1);
-                    // finally 里的收尾按 session.Id 停止，必须指向当前这一个。
-                    session = replacement;
                 },
                 deadline,
                 ct);
+            VerifyRecoverySession(session);
             if (startAttempts > 0)
             {
                 yield return new DesignArtifactExecutorChunk(
                     "phase",
-                    $"已自动换新会话重试 {startAttempts} 次，工作区现已就绪");
+                    $"已自动换新会话重试 {startAttempts} 次，工作区现已就绪",
+                    Progress: 18, PhaseCode: DesignArtifactPhaseCodes.PreparingWorkspace);
             }
             if (run.DeliverySessionContainers)
                 runtimeExecutionRecorded = await TryCaptureDeliveryRuntimeExecutionAsync(run, session, ct);
@@ -696,7 +777,8 @@ public sealed class OpenDesignRemoteArtifactExecutor : IDesignArtifactExecutor, 
             var receiptDeadline = DateTime.UtcNow.AddMinutes(1);
             var receiptConfirmed = pending == null;
             if (!receiptConfirmed)
-                yield return new DesignArtifactExecutorChunk("phase", "正在确认工作区是否已收到原消息，请勿重复提交。");
+                yield return new DesignArtifactExecutorChunk("phase", "正在确认工作区是否已收到原消息，请勿重复提交。",
+                    Progress: 18, PhaseCode: DesignArtifactPhaseCodes.StartingDesign);
 
             // CDS 运行期间约每 3 秒发一条阶段事件（status），此前这里不认它，run 的进度整段停在 18%。
             // 事件翻译与直连设计执行服务那条传输面共用一份（OpenDesignEventTranslator）。
@@ -705,8 +787,8 @@ public sealed class OpenDesignRemoteArtifactExecutor : IDesignArtifactExecutor, 
                 if (!run.DeliverySessionContainers || !receiptConfirmed || ct.IsCancellationRequested) return;
                 var stopped = await ReleaseDeliverySessionAsync(run, session.Id, hasResult: false);
                 cleanupScheduled = true;
-                if (IsReclaimedDeliverySession(run, session, stopped))
-                    throw new DeliveryWorkspaceInterruptedException(session.Id, deadline);
+                if (CanVerifyInterruptedDelivery(run, session, stopped))
+                    throw new DeliveryWorkspaceInterruptedException(session.Id, deadline, session.CdsProjectId);
             }
 
             var translator = new OpenDesignEventTranslator(
@@ -939,15 +1021,15 @@ public sealed class OpenDesignRemoteArtifactExecutor : IDesignArtifactExecutor, 
         }
     }
 
-    internal static bool IsReclaimedDeliverySession(DesignArtifactRun run, InfraAgentSessionView started,
+    internal static bool CanVerifyInterruptedDelivery(DesignArtifactRun run, InfraAgentSessionView started,
         InfraAgentSessionView stopped) =>
         run.DeliverySessionContainers && run.DeliveryTemplateId != null
-        && stopped.ReclaimedAfterCdsRestart && stopped.Status == InfraAgentSessionStatuses.Stopped
+        && stopped.RequiresCdsRestartVerification && stopped.Status == InfraAgentSessionStatuses.Stopped
         && run.DeliveryRuntimeSessionId == started.Id && stopped.Id == started.Id
         && run.UserId == stopped.UserId && stopped.TraceId == run.Id
         && run.RuntimeConnectionId == stopped.ConnectionId && started.ConnectionId == stopped.ConnectionId
         && !string.IsNullOrWhiteSpace(started.CdsSessionId) && started.CdsSessionId == stopped.CdsSessionId
-        && stopped.CdsProjectId == started.CdsProjectId
+        && !string.IsNullOrWhiteSpace(started.CdsProjectId) && stopped.CdsProjectId == started.CdsProjectId
         && stopped.Runtime == InfraAgentRuntimes.OpenDesign
         && stopped.WorkloadKind == InfraAgentWorkloadKinds.DesignArtifact
         && stopped.IsolationMode == InfraAgentIsolationModes.SessionContainer;
@@ -1131,7 +1213,7 @@ public sealed class OpenDesignRemoteArtifactExecutor : IDesignArtifactExecutor, 
             if (provider == null) return RuntimeSettleOutcome.Unavailable;
             if (!provider.VerificationPending)
             {
-                return provider.Selectable && provider.Healthy && provider.Configured
+                return IsReady(provider)
                     ? RuntimeSettleOutcome.Available
                     : RuntimeSettleOutcome.Unavailable;
             }
@@ -1231,15 +1313,16 @@ public sealed class OpenDesignRemoteArtifactExecutor : IDesignArtifactExecutor, 
 
     private async Task<InfraConnectionPublicView> FindFrozenCdsConnectionAsync(
         string? connectionId,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool recovering)
     {
         if (string.IsNullOrWhiteSpace(connectionId))
-            throw new InvalidOperationException("OpenDesign 任务没有冻结 CDS 连接，请重新发起任务");
+            throw recovering ? RestartBlocked() : new InvalidOperationException("OpenDesign 任务没有冻结 CDS 连接，请重新发起任务");
         var connection = (await _connections.ListAsync(ct)).FirstOrDefault(item =>
             string.Equals(item.Id, connectionId, StringComparison.Ordinal)
             && IsAvailableCdsConnection(item));
         return connection
-            ?? throw new InvalidOperationException("OpenDesign 任务冻结的 CDS 连接已不可用，请重新发起任务");
+            ?? throw (recovering ? RestartBlocked() : new InvalidOperationException("OpenDesign 任务冻结的 CDS 连接已不可用，请重新发起任务"));
     }
 
     private static bool IsAvailableCdsConnection(InfraConnectionPublicView item) =>
@@ -1251,11 +1334,12 @@ public sealed class OpenDesignRemoteArtifactExecutor : IDesignArtifactExecutor, 
         string? Reason);
 }
 
-internal sealed class DeliveryWorkspaceInterruptedException(string sessionId, DateTime deadline)
+internal sealed class DeliveryWorkspaceInterruptedException(string sessionId, DateTime deadline, string cdsProjectId)
     : InvalidOperationException("CDS 重启中断了生成，未取得完整成品。请核对原任务后重新发起。")
 {
     internal string SessionId { get; } = sessionId;
     internal DateTime Deadline { get; } = deadline;
+    internal string CdsProjectId { get; } = cdsProjectId;
 }
 
 internal sealed class DesignArtifactExecutionCancelledException(string message) : Exception(message);
@@ -1319,6 +1403,7 @@ internal static class DesignArtifactPromptBuilder
                 ? (run.DeliveryCheckpoint == null
                     ? "Read the task and sources together. First write a short grounded course draft with sources and openQuestions to /workspace/assets/delivery.json in a separate tool call. Flag conflicts and uncovered boundaries."
                     : "Read the task, sources, author decisions, and /workspace/current/ first. Update /workspace/assets/delivery.json with the decisions and remaining openQuestions.")
+                    + " Only ask about missing facts that change the requested actions. Group related gaps, retain unresolved conflicts and omit optional extensions."
                     + " Complete /workspace/index.html and the course. Base practice questions and answers on the original conditions. Do not invent example quantities. Keep unresolved points visible in both files for the author."
                 : "Read the workspace task and referenced files, then implement it now. Continue using tools until /workspace/index.html exists and is complete. Do not stop after analysis, a plan, or a progress summary.",
         }, RemoteEnvelopeJsonOptions);

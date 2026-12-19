@@ -7,9 +7,72 @@ namespace PrdAgent.Tests;
 
 public sealed class InfraAgentSessionCreateRecoveryTests
 {
+    [Fact]
+    public void ManagedStopDistinguishesPersistedReservationsFromLiveLookups()
+    {
+        var session = new InfraAgentSession
+        {
+            CdsSessionId = "cds-1", CdsProjectId = "project", Runtime = InfraAgentRuntimes.OpenDesign,
+            WorkloadKind = InfraAgentWorkloadKinds.DesignArtifact, IsolationMode = InfraAgentIsolationModes.SessionContainer
+        };
+        const string receipt = """
+            {"item":{"id":"cds-1","projectId":"project","runtime":"open-design",
+            "workloadKind":"design-artifact","isolation":{"mode":"session-container"},"status":"stopped",
+            "resourceCleanupPending":false,"creationFailure":null}}
+            """;
+        string Disposition(int status, string body, bool read = false) =>
+            InfraAgentSessionService.ClassifySessionStop(session, "cds-1", status, body, read).ToString();
+        const string missing = """{"error":{"code":"session_not_found"}}""";
+        Assert.Equal("Retry", Disposition(404, missing, true)); // GET sees only live sessions.
+        Assert.Equal("AlreadyStopped", Disposition(404, missing)); // POST sees persistent reservations, too.
+        Assert.Equal("AlreadyStopped", Disposition(200, receipt, true));
+        Assert.Equal("Success", Disposition(200, receipt));
+        Assert.Equal("Success", Disposition(200, receipt.Replace("null", """{"code":"workspace_start_failed"}""")));
+        Assert.Equal("Failure", Disposition(403, missing, true));
+        Assert.NotEqual("Success", Disposition(202, receipt));
+        foreach (var bad in new[]
+        {
+            "", "{}", "null", "[", receipt.Replace("false", "true"), receipt.Replace("cds-1", "other"),
+            receipt.Replace("project", "else"), receipt.Replace("stopped", "stopping"),
+            receipt.Replace("\"item\":", """ "error":{"code":"failed"},"item":"""),
+            receipt.Replace("\"status\":", """ "status":"failed","status":""")
+        })
+        {
+            Assert.NotEqual("Success", Disposition(200, bad));
+            Assert.NotEqual("AlreadyStopped", Disposition(200, bad, true));
+        }
+    }
+
+    [Fact]
+    public void OnlyExplicitUnambiguousProviderEvidenceCanAuthorizeRecovery()
+    {
+        const string body = """
+            {"projectId":"project","items":[{"id":"open-design","verificationPending":false,"reason":null}]}
+            """;
+        static string? Project(string value)
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(value);
+            return InfraAgentSessionService.ReadProviderProject(doc.RootElement,
+                doc.RootElement.GetProperty("items")[0], "project");
+        }
+        Assert.Equal("project", Project(body));
+        foreach (var bad in new[]
+        {
+            body.Replace("project\"", "other\""), body.Replace("\"projectId\"", "\"other\""),
+            body.Replace("\"verificationPending\"", "\"extra\""), body.Replace("false", "null"),
+            body.Replace("false", "\"false\""), body.Replace("false", "true"),
+            body.Replace("\"id\"", "\"id\":\"fake\",\"id\""), body.Replace("null", "123"),
+            body.Replace("\"items\"", "\"items\":[],\"items\""),
+            body.Replace("\"projectId\"", "\"error\":{},\"projectId\"")
+        }) Assert.Null(Project(bad));
+    }
+
     [Theory]
     [InlineData("Docker capability probe failed; dedicated Agent workspace containers remain disabled", "probe_failed")]
     [InlineData("Docker daemon is unavailable; dedicated Agent workspace containers cannot be enforced", "engine_unavailable")]
+    [InlineData("Agent workspace startup recovery failed: 任务执行繁忙，请稍后重试。", "startup_busy")]
+    [InlineData("Agent workspace startup recovery is still running", "startup_pending")]
+    [InlineData("Agent workspace startup recovery failed: private detail", "unknown")]
     [InlineData("private internal details", "unknown")]
     public void ProviderDiagnosticsAreIdentifiableWithoutRecordingTheUpstreamText(string reason, string classification)
     {
@@ -573,7 +636,26 @@ public sealed class InfraAgentSessionCreateRecoveryTests
     }
 
     [Fact]
-    public void OnlyConfirmedReclaimedOpenDesignStopCanProveACdsRestart()
+    public void WorkspaceAuditSeparatesStartupFailureFromStopReceiptAndKeepsReplayFlags()
+    {
+        const string receipt = """
+            {"recovered":true,"idempotentReplay":false,"item":{"id":"s","status":"stopped",
+             "resourceCleanupPending":false,"recoveryError":{"code":"workspace_orphan_cleanup_failed","message":"private detail"}}}
+            """;
+        using var response = new HttpResponseMessage(System.Net.HttpStatusCode.OK);
+        var call = new CdsWorkspaceAudit.Call(new InfraAgentSession { CdsSessionId = "s" }, "stop");
+        var audit = CdsWorkspaceAudit.Describe(response, receipt, null, call, out var code);
+        Assert.Null(code);
+        using var result = System.Text.Json.JsonDocument.Parse(audit);
+        var root = result.RootElement;
+        Assert.Equal("workspace_orphan_cleanup_failed", root.GetProperty("recoveryCode").GetString());
+        Assert.Equal("True", root.GetProperty("recovered").GetString());
+        Assert.Equal("False", root.GetProperty("idempotentReplay").GetString());
+        Assert.DoesNotContain("private detail", audit);
+    }
+
+    [Fact]
+    public void OnlyExactOpenDesignRestartStopCanTriggerVerification()
     {
         var session = new InfraAgentSession
         {
@@ -586,8 +668,20 @@ public sealed class InfraAgentSessionCreateRecoveryTests
             "resourceCleanupPending":false,"recoveryError":{"code":"agent_session_interrupted_by_cds_restart"}}}
             """;
         bool Proven(string body, int status = 200) =>
-            InfraAgentSessionService.ConfirmsInterruptedWorkspaceStop(session, "cds-1", status, body);
+            InfraAgentSessionService.MatchesCdsRestartStop(session, "cds-1", status, body);
         Assert.True(Proven(receipt));
+        // remote-hosts.toCdsAgentSessionView emits creationFailure: null even on success.
+        Assert.True(Proven(receipt.Replace("\"resourceCleanupPending\"", "\"creationFailure\":null,\"resourceCleanupPending\"")));
+        Assert.False(Proven(receipt.Replace("\"resourceCleanupPending\"", "\"creationFailure\":false,\"resourceCleanupPending\"")));
+        var busy = receipt.Replace("agent_session_interrupted_by_cds_restart", "workspace_orphan_cleanup_failed");
+        Assert.True(Proven(busy));
+        Assert.False(Proven(busy, 503));
+        Assert.False(Proven(busy.Replace("false", "true")));
+        Assert.False(Proven(busy.Replace("true", "false")));
+        Assert.False(Proven(busy.Replace("stopped", "failed")));
+        Assert.False(Proven(busy.Replace("cds-1", "other")));
+        Assert.False(Proven(busy.Replace("project", "other")));
+        Assert.False(Proven(busy.Replace("\"status\":", "\"status\":\"running\",\"status\":")));
         foreach (var status in new[] { 202, 400, 404, 500 }) Assert.False(Proven(receipt, status));
         foreach (var altered in new[]
         {
@@ -597,9 +691,12 @@ public sealed class InfraAgentSessionCreateRecoveryTests
             receipt.Replace("stopped", "failed"), receipt.Replace("true", "false"),
             receipt.Replace("false", "true"), receipt.Replace("false", "null"),
             receipt.Replace("recoveryError", "creationFailure"), receipt.Replace("recoveryError", "error"),
+            receipt.Replace("\"recovered\":true", "\"recovered\":true,\"idempotentReplay\":true"),
+            receipt.Replace("\"recovered\":true", "\"recovered\":true,\"error\":{\"code\":\"conflict\"}"),
+            receipt.Replace("\"resourceCleanupPending\":false", "\"resourceCleanupPending\":false,\"creationFailure\":{\"code\":\"failed\"}"),
             receipt.Replace("agent_session_interrupted_by_cds_restart", "workspace_container_start_failed")
         }) Assert.False(Proven(altered));
-        Assert.False(InfraAgentSessionService.ConfirmsInterruptedWorkspaceStop(session, "cds-2", 200, receipt));
+        Assert.False(InfraAgentSessionService.MatchesCdsRestartStop(session, "cds-2", 200, receipt));
         session.Runtime = InfraAgentRuntimes.ClaudeSdk;
         Assert.False(Proven(receipt));
     }

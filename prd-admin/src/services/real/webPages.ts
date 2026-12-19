@@ -164,6 +164,7 @@ export interface DesignRuntimeCapability {
   healthy: boolean;
   operations: string[];
   reason?: string;
+  reasonCode?: string | null;
 }
 
 export interface DesignKnowledgeReferenceInput {

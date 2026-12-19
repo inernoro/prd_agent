@@ -297,13 +297,13 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
                     var nextOwner = $"{_instanceId}:{Guid.NewGuid():N}";
                     var resumed = await CanContinueDeliveryAsync(run, attempt.Lease, ct)
                         ? await TryRotateInterruptedDeliveryAsync(db, run, interrupted.SessionId, interrupted.Deadline,
-                            nextOwner, DateTime.UtcNow)
+                            nextOwner, DateTime.UtcNow, interrupted.CdsProjectId)
                         : null;
                     if (resumed != null)
                     {
                         leaseOwner = nextOwner;
                         run = resumed;
-                        _logger.LogWarning("CDS 重启，原工作区已回收，同一任务恢复一次 run={RunId} oldSession={SessionId}",
+                        _logger.LogWarning("CDS 重启，收到原会话停止回执，同一任务核对一次恢复条件 run={RunId} oldSession={SessionId}",
                             run.Id, interrupted.SessionId);
                         continue;
                     }
@@ -344,12 +344,12 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
         && await _taskExecutions.ValidateAsync(lease.Proof, beforeDispatch: false, ct);
 
     internal static async Task<DesignArtifactRun?> TryRotateInterruptedDeliveryAsync(MongoDbContext db,
-        DesignArtifactRun run, string sessionId, DateTime deadline, string nextOwner, DateTime now)
+        DesignArtifactRun run, string sessionId, DateTime deadline, string nextOwner, DateTime now, string cdsProjectId)
     {
         if (!run.DeliverySessionContainers || run.DeliveryTemplateId == null || run.DeliveryWorkspaceRestart != null
             || run.Runtime != DesignArtifactRuntimes.OpenDesign || run.DeploymentSlug != DeploymentScope.Current
             || string.IsNullOrWhiteSpace(run.TaskPermitId) || string.IsNullOrWhiteSpace(run.RuntimeConnectionId)
-            || string.IsNullOrWhiteSpace(sessionId) || run.DeliveryRuntimeSessionId != sessionId
+            || string.IsNullOrWhiteSpace(cdsProjectId) || string.IsNullOrWhiteSpace(sessionId) || run.DeliveryRuntimeSessionId != sessionId
             || string.IsNullOrWhiteSpace(nextOwner) || nextOwner == run.LeaseOwnerId || string.IsNullOrWhiteSpace(run.LeaseOwnerId)
             || deadline <= now || run.WorkspaceInputAssetKey == null || run.WorkspaceInputSha256 == null
             || run.WorkspaceBaseRevision == null) return null;
@@ -372,7 +372,7 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
             .Set(item => item.LeaseOwnerId, nextOwner).Set(item => item.LeaseExpiresAt, now + LeaseDuration)
             .Min(item => item.RuntimeTicketExpiresAt, (DateTime?)deadline)
             .Set(item => item.DeliveryWorkspaceRestart, new InformationDeliveryWorkspaceRestart(
-                sessionId, run.DeliveryTurnRevision, now, deadline))
+                sessionId, run.DeliveryTurnRevision, now, deadline, cdsProjectId))
             .Max(item => item.UpdatedAt, now),
             new FindOneAndUpdateOptions<DesignArtifactRun> { ReturnDocument = ReturnDocument.After }, CancellationToken.None);
     }
@@ -496,7 +496,7 @@ public sealed class HostedSiteEditRunWorker : BackgroundService
                 throw new InvalidOperationException("页面与知识正文过长，首版最多支持约 24 万字符，请减少引用或精简内容");
 
             await UpdatePhaseAsync(db, run, leaseOwner, publicLifecycle, projection, 18,
-                restarting ? "正在用原资料恢复生成，无需重复提交" :
+                restarting ? "正在核对原工作区能否恢复，无需重复提交" :
                 run.Operation == DesignArtifactOperations.Edit ? "正在理解页面结构与修改要求" : "正在规划页面结构与视觉层级",
                 DesignArtifactPhaseCodes.ReadingSources);
             executionCts.Token.ThrowIfCancellationRequested();

@@ -245,7 +245,7 @@ public record InfraAgentSessionView(
 {
     // 只在本次停止回执中传给执行器。后续读到 stopped 不构成重发授权。
     [System.Text.Json.Serialization.JsonIgnore]
-    public bool ReclaimedAfterCdsRestart { get; init; }
+    public bool RequiresCdsRestartVerification { get; init; }
 }
 
 public record InfraAgentRuntimeProviderView(
@@ -266,7 +266,12 @@ public record InfraAgentRuntimeProviderView(
     bool ResourcePolicyEnforcedPerSession,
     string? Reason,
     bool VerificationPending = false
-);
+)
+{
+    // 仅用于本次目录回执与已冻结项目的比较，不对外暴露，也不回填历史缓存。
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? VerifiedProjectId { get; init; }
+}
 
 public record InfraAgentEventView(
     string Id,
@@ -535,8 +540,12 @@ public static class OpenDesignProviderDiagnostics
 {
     public const string VerificationFailed = "probe_failed";
     public const string EngineUnavailable = "engine_unavailable";
+    public const string StartupBusy = "startup_busy";
+    public const string StartupPending = "startup_pending";
     private static readonly Dictionary<string, string> Known = new(StringComparer.Ordinal)
     {
+        ["Agent workspace startup recovery failed: 任务执行繁忙，请稍后重试。"] = StartupBusy,
+        ["Agent workspace startup recovery is still running"] = StartupPending,
         ["Docker capability probe failed; dedicated Agent workspace containers remain disabled"] = VerificationFailed,
         ["Docker daemon is unavailable; dedicated Agent workspace containers cannot be enforced"] = EngineUnavailable,
     };

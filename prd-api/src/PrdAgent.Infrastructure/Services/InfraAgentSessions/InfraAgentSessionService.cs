@@ -96,6 +96,17 @@ public class InfraAgentSessionService : IInfraAgentSessionService
         return items.Select(ToView).ToList();
     }
 
+    private static bool OneObject(JsonElement e) => e.ValueKind == JsonValueKind.Object
+        && e.EnumerateObject().Select(x => x.Name).Distinct(StringComparer.Ordinal).Count() == e.EnumerateObject().Count();
+
+    // Missing, malformed and conflicting values are not a negative verification result.
+    internal static string? ReadProviderProject(JsonElement root, JsonElement item, string projectId) =>
+        !string.IsNullOrWhiteSpace(projectId) && OneObject(root) && !root.TryGetProperty("error", out _)
+        && GetString(root, "projectId") == projectId && OneObject(item)
+        && item.TryGetProperty("verificationPending", out var pending) && pending.ValueKind == JsonValueKind.False
+        && (!item.TryGetProperty("reason", out var reason) || reason.ValueKind == JsonValueKind.Null)
+            ? projectId : null;
+
     public async Task<List<InfraAgentRuntimeProviderView>> ListRuntimeProvidersAsync(
         string userId,
         string connectionId,
@@ -139,7 +150,10 @@ public class InfraAgentSessionService : IInfraAgentSessionService
             GetString(item, "isolationOwnedBy") ?? string.Empty,
             GetBool(item, "resourcePolicyEnforcedPerSession"),
             GetString(item, "reason"),
-            GetBool(item, "verificationPending"))).ToList();
+            GetBool(item, "verificationPending"))
+        {
+            VerifiedProjectId = ReadProviderProject(doc.RootElement, item, connection.ProjectId)
+        }).ToList();
     }
 
     public async Task<InfraAgentSlaDashboardView> GetSlaDashboardAsync(string userId, int days, CancellationToken ct)
@@ -1465,7 +1479,7 @@ public class InfraAgentSessionService : IInfraAgentSessionService
             "session_stop_requested",
             CancellationToken.None);
 
-        string? reclaimedSessionId = null;
+        string? interruptedSessionId = null;
         try
         {
             var cancelAdapter = ResolveAdapterByKind(session.RuntimeAdapter);
@@ -1558,7 +1572,7 @@ public class InfraAgentSessionService : IInfraAgentSessionService
                     }
                     if (await StopRemoteCdsSessionAsync(session, remoteSessionId, connection!, token!)
                         && remoteSessionIds.Count == 1 && session.CdsWorkspaceLaunchConfirmed == true)
-                        reclaimedSessionId = remoteSessionId;
+                        interruptedSessionId = remoteSessionId;
                     await _db.InfraAgentSessions.UpdateOneAsync(
                         x => x.Id == id && x.UserId == userId && x.StopLeaseOwner == stopLeaseOwner,
                         Builders<InfraAgentSession>.Update.Pull(x => x.PendingCdsSessionIds, remoteSessionId),
@@ -1658,7 +1672,7 @@ public class InfraAgentSessionService : IInfraAgentSessionService
 
         return ToView(session) with
         {
-            ReclaimedAfterCdsRestart = reclaimedSessionId != null && session.CdsSessionId == reclaimedSessionId
+            RequiresCdsRestartVerification = interruptedSessionId != null && session.CdsSessionId == interruptedSessionId
         };
     }
 
@@ -2633,7 +2647,7 @@ public class InfraAgentSessionService : IInfraAgentSessionService
         {
             using var document = JsonDocument.Parse(body);
             var root = document.RootElement;
-            if (!root.TryGetProperty("item", out var item) || item.ValueKind != JsonValueKind.Object)
+            if (!OneObject(root) || !root.TryGetProperty("item", out var item) || !OneObject(item))
             {
                 return CdsStopResponseDisposition.Failure;
             }
@@ -2970,11 +2984,32 @@ public class InfraAgentSessionService : IInfraAgentSessionService
         return null;
     }
 
-    internal static bool ConfirmsInterruptedWorkspaceStop(
-        InfraAgentSession session, string cdsSessionId, int statusCode, string body)
+    internal static CdsStopResponseDisposition ClassifySessionStop(
+        InfraAgentSession session, string cdsSessionId, int statusCode, string body, bool readback)
+    {
+        var result = readback ? ClassifyCdsStopReadback(statusCode, body) : ClassifyCdsStopResponse(statusCode, body);
+        if (session.Runtime != InfraAgentRuntimes.OpenDesign || session.WorkloadKind != InfraAgentWorkloadKinds.DesignArtifact)
+            return result;
+        // GET only sees live sessions. After a CDS restart only POST /stop can also
+        // settle a persistent reservation. Repeat the same stop, never a new session.
+        if (readback && result == CdsStopResponseDisposition.AlreadyStopped && statusCode == StatusCodes.Status404NotFound)
+            return CdsStopResponseDisposition.Retry;
+        if (statusCode is >= 200 and <= 299
+            && result is CdsStopResponseDisposition.Success or CdsStopResponseDisposition.AlreadyStopped
+            && !MatchesDesignStop(session, cdsSessionId, statusCode, body, restart: false))
+            return CdsStopResponseDisposition.Retry;
+        return result;
+    }
+
+    internal static bool MatchesCdsRestartStop(
+        InfraAgentSession session, string cdsSessionId, int statusCode, string body) =>
+        MatchesDesignStop(session, cdsSessionId, statusCode, body, restart: true);
+
+    private static bool MatchesDesignStop(
+        InfraAgentSession session, string cdsSessionId, int statusCode, string body, bool restart)
     {
         if (statusCode != StatusCodes.Status200OK || string.IsNullOrWhiteSpace(cdsSessionId)
-            || session.CdsSessionId != cdsSessionId || string.IsNullOrWhiteSpace(session.CdsProjectId)
+            || (restart && session.CdsSessionId != cdsSessionId) || string.IsNullOrWhiteSpace(session.CdsProjectId)
             || session.Runtime != InfraAgentRuntimes.OpenDesign
             || session.WorkloadKind != InfraAgentWorkloadKinds.DesignArtifact
             || session.IsolationMode != InfraAgentIsolationModes.SessionContainer) return false;
@@ -2982,16 +3017,22 @@ public class InfraAgentSessionService : IInfraAgentSessionService
         {
             using var json = JsonDocument.Parse(body);
             var root = json.RootElement;
-            return root.ValueKind == JsonValueKind.Object
+            if (!OneObject(root) || root.TryGetProperty("error", out _)
+                || !root.TryGetProperty("item", out var item) || !OneObject(item) || item.TryGetProperty("error", out _)
+                || GetString(item, "id") != cdsSessionId || GetString(item, "projectId") != session.CdsProjectId
+                || GetString(item, "runtime") != session.Runtime || GetString(item, "workloadKind") != session.WorkloadKind
+                || !item.TryGetProperty("isolation", out var isolation) || !OneObject(isolation)
+                || GetString(isolation, "mode") != session.IsolationMode || GetString(item, "status") != "stopped"
+                || !item.TryGetProperty("resourceCleanupPending", out var pending) || pending.ValueKind != JsonValueKind.False)
+                return false;
+            if (!restart) return true; // A failed creation can still be cleaned up.
+            // Only the fresh POST may grant a verification attempt. CDS serializes an
+            // absent creation error as null. A historical non-null failure is a veto.
+            return (!root.TryGetProperty("idempotentReplay", out var replay) || replay.ValueKind == JsonValueKind.False)
                 && root.TryGetProperty("recovered", out var recovered) && recovered.ValueKind == JsonValueKind.True
-                && root.TryGetProperty("item", out var item) && item.ValueKind == JsonValueKind.Object
-                && GetString(item, "id") == cdsSessionId && GetString(item, "projectId") == session.CdsProjectId
-                && GetString(item, "runtime") == session.Runtime && GetString(item, "workloadKind") == session.WorkloadKind
-                && item.TryGetProperty("isolation", out var isolation) && isolation.ValueKind == JsonValueKind.Object
-                && GetString(isolation, "mode") == session.IsolationMode && GetString(item, "status") == "stopped"
-                && item.TryGetProperty("resourceCleanupPending", out var pending) && pending.ValueKind == JsonValueKind.False
-                && item.TryGetProperty("recoveryError", out var error) && error.ValueKind == JsonValueKind.Object
-                && GetString(error, "code") == "agent_session_interrupted_by_cds_restart";
+                && (!item.TryGetProperty("creationFailure", out var creation) || creation.ValueKind == JsonValueKind.Null)
+                && item.TryGetProperty("recoveryError", out var error) && OneObject(error)
+                && GetString(error, "code") is "agent_session_interrupted_by_cds_restart" or "workspace_orphan_cleanup_failed";
         }
         catch (JsonException) { return false; }
     }
@@ -3024,9 +3065,9 @@ public class InfraAgentSessionService : IInfraAgentSessionService
                     attemptCts.Token,
                     allowErrorResponse: true, audit: new(session, "stop", attempt + 1));
                 var body = await CdsWorkspaceAudit.ReadAsync(response, attemptCts.Token);
-                var disposition = ClassifyCdsStopResponse((int)response.StatusCode, body);
+                var disposition = ClassifySessionStop(session, cdsSessionId, (int)response.StatusCode, body, readback: false);
                 if (disposition == CdsStopResponseDisposition.Success)
-                    return ConfirmsInterruptedWorkspaceStop(session, cdsSessionId, (int)response.StatusCode, body);
+                    return MatchesCdsRestartStop(session, cdsSessionId, (int)response.StatusCode, body);
                 if (disposition == CdsStopResponseDisposition.AlreadyStopped)
                 {
                     await AppendRawEventAsync(
@@ -3058,9 +3099,8 @@ public class InfraAgentSessionService : IInfraAgentSessionService
                         ct: readbackCts.Token,
                         allowErrorResponse: true, audit: new(session, "readback", attempt + 1));
                     var readbackBody = await CdsWorkspaceAudit.ReadAsync(readback, readbackCts.Token);
-                    var readbackDisposition = ClassifyCdsStopReadback(
-                        (int)readback.StatusCode,
-                        readbackBody);
+                    var readbackDisposition = ClassifySessionStop(
+                        session, cdsSessionId, (int)readback.StatusCode, readbackBody, readback: true);
                     if (readbackDisposition == CdsStopResponseDisposition.AlreadyStopped)
                     {
                         return false;

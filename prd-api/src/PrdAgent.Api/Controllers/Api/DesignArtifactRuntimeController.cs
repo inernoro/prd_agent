@@ -439,6 +439,13 @@ public sealed class DesignArtifactRuntimeController : ControllerBase
             upstream.Headers.TryAddWithoutValidation("X-Request-Id", context.RequestId);
             var client = _httpClientFactory.CreateClient(AuthorizedGatewayRequest.HttpClientName);
             client.Timeout = Timeout.InfiniteTimeSpan;
+            if (run.DeliverySessionContainers)
+            {
+                // Gateway authorization may wait. Recheck the lease immediately
+                // before sending without reserving a second model call.
+                await _broker.ValidateModelTicketAsync(runId, ticket, proxyDeadline.Token);
+                proxyDeadline.Token.ThrowIfCancellationRequested();
+            }
             using var response = await client.SendAsync(
                 upstream,
                 HttpCompletionOption.ResponseHeadersRead,
