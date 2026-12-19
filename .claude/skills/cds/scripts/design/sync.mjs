@@ -104,11 +104,31 @@ function main() {
     if (entry.isDirectory()) return ['node_modules', '.git'].includes(entry.name) ? [] : [...readTree(folder, name)];
     return entry.isFile() ? [[name, readFileSync(path.join(folder, name))]] : [];
   }));
+  // 只还原 Git 检出产生的 CRLF。交付包按原字节校验和登记，混合换行、二进制和仓库内的 CRLF 保持原样。
+  const readCheckout = (folder, index) => {
+    const files = readTree(folder), crlf = new Set();
+    const list = ['ls-files', '--eol', '-z', '--', '.'];
+    const rows = index ? git([`--work-tree=${folder}`, ...list], { cwd: folder, env: {
+      ...process.env, GIT_DIR: git(['rev-parse', '--absolute-git-dir']).toString().trim(), GIT_INDEX_FILE: index,
+    } }) : git(list);
+    for (const row of rows.toString().split('\0')) {
+      if (!/^i\/lf\s+w\/crlf\s+attr\/(?!-text)/.test(row)) continue;
+      const name = row.slice(row.indexOf('\t') + 1), content = files.get(name);
+      if (!content || binary(content)) continue;
+      const lf = content.toString('latin1').replaceAll('\r\n', '\n');
+      if (lf.includes('\r')) continue;
+      files.set(name, Buffer.from(lf, 'latin1'));
+      crlf.add(name);
+    }
+    const forDisk = (name, content) => crlf.has(name) && !binary(content) && !content.includes(13)
+      ? Buffer.from(content.toString('latin1').replaceAll('\n', '\r\n'), 'latin1') : content;
+    return { files, forDisk };
+  };
   const readCommit = (commit, at = rel) => {
     const out = path.join(temp, 'base-' + commit.slice(0, 12)), index = out + '.index';
     git(['read-tree', `${commit}:${at}`], { env: { ...process.env, GIT_INDEX_FILE: index } });
     git(['-c', 'core.autocrlf=false', '-c', 'core.eol=lf', 'checkout-index', '-a', `--prefix=${out.split(path.sep).join('/')}/`], { cwd: root, env: { ...process.env, GIT_INDEX_FILE: index } });
-    return readTree(out);
+    return readCheckout(out, index).files;
   };
   try {
     /* 以真正合入的版本为共同起点，预览不能推进它。 */
@@ -131,7 +151,7 @@ function main() {
     checkWorkspace();
     registry.design ??= design; registry.path ??= rel;
     const { design: id, path: repo, note, versions, ...more } = registry;
-    const theirs = fetched.at(-1).tree, ours = readTree(dir);
+    const theirs = fetched.at(-1).tree, { files: ours, forDisk } = readCheckout(dir);
     const plan = planMerge({ base, theirs, ours, mergeText: (b, t, o) => {
       const files = [['o', o], ['b', b], ['t', t]].map(([key, value]) => { const file = path.join(temp, 'merge-' + key); writeFileSync(file, value); return file; });
       const out = spawnSync('git', ['merge-file', '-p', '-L', '你的', '-L', `V${startedFrom ?? 0}`, '-L', `V${fetched.at(-1).version}`, ...files], { maxBuffer: 1 << 28 });
@@ -174,10 +194,11 @@ function main() {
       for (const { name, content } of [...plan.take, ...plan.merged]) {
         const file = path.join(dir, name);
         mkdirSync(path.dirname(file), { recursive: true });
-        writeFileSync(file, content);
+        writeFileSync(file, forDisk(name, content));
       }
       for (const { name } of plan.remove) rmSync(path.join(dir, name), { force: true });
-      writeFileSync(registryPath, JSON.stringify({ design: id, path: repo, note, ...more, versions }, null, 1) + '\n');
+      const updated = JSON.stringify({ design: id, path: repo, note, ...more, versions }, null, 1) + '\n';
+      writeFileSync(registryPath, forDisk('versions.json', Buffer.from(updated)));
     }
     const names = rows => rows.map(row => row.name);
     console.log(JSON.stringify({ sync: 'fetched', from: startedFrom ?? null, latest: fetched.at(-1).version, fetched: fetched.map(({ tree, ...row }) => row), merged: applied,
