@@ -2780,6 +2780,16 @@ def _normalize_video_subtitles(video_subtitles, video_chapters, manifest):
             "shotName": shot_name,
             "status": status or "pass",
         }
+        # prepare_walkthrough 将实录等比放入 1440×900，顶部 180 像素是另有文字轨的字幕。
+        # 只为能核对来源取景的硬字幕场次计算留白。片头、片尾、无取景或另有标记的片段保持全画幅。
+        box = raw.get("crop")
+        device = {"desktop": "电脑", "mobile": "手机"}.get(str(raw.get("device")))
+        offset = raw.get("sourceStartSec")
+        if (raw.get("burnedIn") is True and device and not raw.get("overlayMarks")
+                and isinstance(box, list) and len(box) == 4 and all(type(n) is int and 0 <= n <= 65536 for n in box)
+                and box[2] > 0 and box[3] > 0 and isinstance(offset, (float, int)) and 0 <= offset < 86400):
+            item["gutterPct"] = max(0, 50 * (1 - (900 * box[2]) / (1440 * box[3])))
+            item["frameLabel"] = f"{device} · {str(raw.get('label') or '局部')[:20]} · 原片 +{offset:g} 秒"
         if raw.get("overlayMarks") and isinstance(raw.get("marks"), list):
             item["marks"] = raw["marks"]
         cues.append(item)
@@ -3031,6 +3041,7 @@ def build_interactive_html(
         sub_hidden = "" if first_sub else " hidden"
         burned_in = bool(video_subtitles) and all(cue.get("burnedIn") for cue in video_subtitles)
         dock_attr = " data-burned-in" if burned_in else ""
+        framed_attr = " data-walkthrough" if burned_in and any("gutterPct" in c for c in normalized_subtitles) else ""
         cc_button = "" if burned_in else (
             '<button type="button" class="active" data-vw-video-only data-vw-cc aria-pressed="true">字幕：开</button>'
         )
@@ -3048,7 +3059,7 @@ def build_interactive_html(
         )
         video_block = (
             '<div class="vw-video-slot" data-vw-video-slot>'
-            '<div class="vw-video-shell" data-vw-video-shell>'
+            f'<div class="vw-video-shell" data-vw-video-shell{framed_attr}>'
             '<div class="vw-vhead">'
             f'{mode_tabs_html}'
             f'<span class="vw-vnote" title="{note_text}">{note_text}</span>'
@@ -4118,7 +4129,32 @@ def build_interactive_html(
         }}
       }}
       Array.prototype.slice.call(accVideo.textTracks||[]).forEach(function(tr){{try{{tr.mode='hidden';}}catch(e){{}}}});
+      // 窄屏读实录时复用同一字幕与设备信息。只去掉制作时的左右补边，原尺寸和原生全屏保留全帧。
+      var framed=videoShell.hasAttribute('data-walkthrough');
+      var visibleFrame=null;
+      function syncFraming(t){{
+        if(!framed||!pinSub||!accVideo.videoWidth) return;
+        if(visibleFrame&&t>=visibleFrame.startSec&&t<visibleFrame.endSec) return;
+        var cue=subtitleCues.find(function(c){{return t>=c.startSec&&t<c.endSec;}});
+        if(cue===visibleFrame) return;
+        visibleFrame=cue;
+        var active=cue&&cue.frameLabel&&accVideo.videoWidth===1440&&accVideo.videoHeight===1080;
+        accVideo.toggleAttribute('data-footage',!!active);
+        if(active){{
+          var edge=Math.max(0,cue.gutterPct-0.15);
+          accVideo.style.setProperty('--vw-edge',edge+'%');
+          accVideo.style.setProperty('--vw-visible-width',1-edge/50);
+          pinSub.setAttribute('data-frame-label',cue.frameLabel);
+        }}else pinSub.removeAttribute('data-frame-label');
+      }}
+      if(framed&&accVideo.requestVideoFrameCallback){{
+        accVideo.requestVideoFrameCallback(function showFrame(now,frame){{
+          syncFraming(frame.mediaTime);
+          accVideo.requestVideoFrameCallback(showFrame);
+        }});
+      }}
       function syncSubtitleAt(t){{
+        if(!accVideo.requestVideoFrameCallback)syncFraming(t);
         if(!subtitleCues.length||!subDock) return;
         var exactCue=null,lastPassedCue=null;
         for(var cIdx=0;cIdx<subtitleCues.length;cIdx+=1){{
@@ -4275,7 +4311,8 @@ def build_interactive_html(
         naturalBtn.setAttribute('aria-pressed',String(natural));
         naturalBtn.textContent=natural?'适应窗口':'原尺寸';
         videoDeck.tabIndex=natural?0:-1;
-        videoDeck.scrollLeft=videoDeck.scrollTop=0;
+        videoDeck.scrollLeft=natural&&framed?Math.max(0,(videoDeck.scrollWidth-videoDeck.clientWidth)/2):0;
+        videoDeck.scrollTop=0;
       }}
       function syncNaturalSize(){{
         videoShell.style.setProperty('--recording-width',accVideo.videoWidth+'px');

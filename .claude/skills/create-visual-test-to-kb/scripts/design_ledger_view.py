@@ -286,6 +286,40 @@ html.video-expanded,html.video-expanded body{overflow:hidden}
 .vw-video-shell.is-natural .vw-vmedia{width:var(--recording-width);height:var(--recording-height);margin:auto}
 .vw-video-shell.is-natural .vw-stage-deck{display:grid;grid-template-columns:100%;grid-template-rows:100%}
 .vw-vtools button[data-vw-expand],.vw-vtools button[data-vw-natural]{font-weight:600;color:var(--dw-ink)}
+/* 视频原生控件暂停时占据底部。扩展显示区域给它留位，取景和字幕不被进度条盖住。 */
+@supports(object-view-box:inset(0 0 -16%)){
+  .viewer[data-stage-mode="video"] [data-walkthrough]:not(.is-pinned):not(.is-natural) video:not(:fullscreen){
+    object-view-box:inset(0 0 -16%);object-position:50% 50%
+  }
+  @media(min-width:641px){
+    .viewer[data-stage-mode="video"] [data-walkthrough]:not(.is-expanded):not(.is-pinned) .vw-stage-deck{
+      height:clamp(306px,calc(100dvh - 212px),842px)
+    }
+  }
+  @media(max-width:640px) and (orientation:portrait){
+    .viewer[data-stage-mode="video"] .vw-video-shell[data-walkthrough]:not(.is-expanded):not(.is-pinned) .vw-stage-deck{
+      height:clamp(285px,44dvh,460px);aspect-ratio:auto
+    }
+    .viewer[data-stage-mode="video"] [data-walkthrough]:not(.is-pinned):not(.is-natural) video[data-footage]:not(:fullscreen){
+      object-view-box:inset(16.666667% var(--vw-edge) -22%);object-position:50% 0
+    }
+    /* 浏览器的 object-view-box 允许上方画外像素露在空白里。居中时按实际宽高裁掉这部分，
+       保留完整正文和底部控件。半高 = (900 + 1080 × 22%) / (1440 × 2) = 39.5%。 */
+    @supports (width:1cqw){
+      .vw-video-shell[data-walkthrough]:not(.is-pinned):not(.is-natural) .vw-vmedia{container-type:inline-size}
+      .viewer[data-stage-mode="video"] [data-walkthrough]:not(.is-pinned):not(.is-natural) video[data-footage]:not(:fullscreen){
+        object-position:50% 50%;clip-path:inset(max(0px,50% - 39.5cqw / var(--vw-visible-width)) 0 0)
+      }
+    }
+    .vw-video-shell[data-walkthrough]:not(.is-expanded) .vw-vhead{padding:4px 10px;row-gap:3px}
+    .viewer[data-stage-mode="video"] .vw-video-shell[data-walkthrough]:not(.is-pinned) .vw-pinned-sub[data-burned-in]:not([hidden]){
+      height:calc(6.2em + 16px);padding:7px 10px
+    }
+    [data-walkthrough]:not(.is-pinned):not(.is-natural) .vw-pinned-sub[data-frame-label]::after{
+      content:attr(data-frame-label);display:block;margin-top:4px;color:var(--dw-muted);font-size:12px
+    }
+  }
+}
 @media(max-width:640px){
   .vw-vtools{flex-wrap:wrap}
   .viewer[data-stage-mode="video"] .vw-video-shell:not(.is-expanded):not(.is-pinned) .vw-stage-deck{

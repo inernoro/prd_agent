@@ -1055,6 +1055,22 @@ class InteractiveReportLinkContractTests(unittest.TestCase):
 
 
 class VideoAttachmentTests(unittest.TestCase):
+    def test_phone_reads_only_verified_recording_gutters_never_ordinary_video_or_titles(self):
+        cue = dict(phase="verify", text="确认改动", startSec=10, endSec=15, burnedIn=True,
+                   device="desktop", label="网页", crop=[820, 320, 540, 540], sourceStartSec=12)
+        def normalized(**extra):
+            return archive_report._normalize_video_subtitles([{**cue, **extra}], [], [])[0]
+
+        self.assertEqual(18.75, normalized()["gutterPct"])
+        self.assertEqual(0, normalized(crop=[0, 0, 1400, 700])["gutterPct"])
+        self.assertEqual("电脑 · 网页 · 原片 +12 秒", normalized()["frameLabel"])
+        self.assertEqual(37.5, normalized(device="mobile", crop=[0, 0, 320, 800])["gutterPct"])
+        for change in [dict(burnedIn=False), dict(crop=None), dict(device=""), dict(crop=[0, 0, 1, 0]),
+                       dict(crop=[0, 0, "50", 20]), dict(overlayMarks=True)]:
+            self.assertNotIn("gutterPct", normalized(**change))
+        card = dict(burnedIn=True, text="开场", startSec=0, endSec=10)
+        self.assertNotIn("gutterPct", archive_report._normalize_video_subtitles([card], [], [])[0])
+
     def test_optional_video_uses_the_standard_report_template(self):
         args = ("工具验证", "pass", "## 步骤\n\n保留证据。", [])
         self.assertNotIn("data-acceptance-video", archive_report.build_interactive_html(*args))
