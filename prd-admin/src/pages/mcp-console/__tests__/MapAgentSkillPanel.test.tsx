@@ -42,7 +42,7 @@ describe('接入台技能操作', () => {
     expect(element.querySelector('a')?.href).toBe(state.manifest?.downloadUrl);
     const updateButton = [...element.querySelectorAll('button')].find((button) => button.textContent === '复制更新指令');
     await act(async () => updateButton?.click());
-    expect(copyToClipboard).toHaveBeenCalledWith(expect.stringContaining(' update --manifest-url '));
+    expect(copyToClipboard).toHaveBeenCalledWith(expect.stringContaining('SKILL.md\n更新 Codex 的 MAP 技能'));
     expect(element.textContent).toContain('复制更新指令已复制');
     expect(element.textContent).not.toContain('安装成功');
   });
@@ -58,7 +58,7 @@ describe('接入台技能操作', () => {
     expect(element.querySelector('a')?.href).toBe(state.manifest?.workBuddyDownloadUrl);
     const installButton = [...element.querySelectorAll('button')].find((button) => button.textContent === '复制安装指令');
     await act(async () => installButton?.click());
-    expect(copyToClipboard).toHaveBeenCalledWith(expect.stringContaining('添加技能入口导入'));
+    expect(copyToClipboard).toHaveBeenCalledWith(expect.stringContaining('SKILL.md\n安装 WorkBuddy 的 MAP 技能'));
     expect(vi.mocked(copyToClipboard).mock.calls[0][0]).not.toContain('~/.workbuddy');
   });
 

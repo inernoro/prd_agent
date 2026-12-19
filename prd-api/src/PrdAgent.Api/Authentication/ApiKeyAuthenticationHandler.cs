@@ -1,3 +1,4 @@
+using PrdAgent.Infrastructure.Database;
 using System.Security.Claims;
 using System.Text.Encodings.Web;
 using Microsoft.AspNetCore.Authentication;
@@ -23,6 +24,7 @@ public class ApiKeyAuthenticationHandler : AuthenticationHandler<ApiKeyAuthentic
     private readonly IConfiguration _configuration;
     private readonly IAdminPermissionService _permissionService;
     private readonly McpLoopbackSignal _mcpLoopback;
+    private readonly MongoDbContext? _db;
     private readonly IDataProtectionProvider? _uploadProtection;
 
     public ApiKeyAuthenticationHandler(
@@ -34,7 +36,7 @@ public class ApiKeyAuthenticationHandler : AuthenticationHandler<ApiKeyAuthentic
         IConfiguration configuration,
         IAdminPermissionService permissionService,
         McpLoopbackSignal mcpLoopback,
-        IDataProtectionProvider? uploadProtection = null)
+        IDataProtectionProvider? uploadProtection = null, MongoDbContext? db = null)
         : base(options, logger, encoder)
     {
         _openPlatformService = openPlatformService;
@@ -43,6 +45,7 @@ public class ApiKeyAuthenticationHandler : AuthenticationHandler<ApiKeyAuthentic
         _permissionService = permissionService;
         _mcpLoopback = mcpLoopback;
         _uploadProtection = uploadProtection;
+        _db = db;
     }
 
     internal static bool AllowsDesignWrite(bool autoScope, IReadOnlyCollection<string> storedScopes,
@@ -156,8 +159,10 @@ public class ApiKeyAuthenticationHandler : AuthenticationHandler<ApiKeyAuthentic
             // 「它此刻拿得到什么」只此一处推导（McpCapabilityCatalog.EffectiveScopesFor），
             // 接入台面板、授权自检、密钥管理页读的是同一个函数 —— 抄第二份的那一刻，
             // 就是下一次「面板说已授权、这里每个请求都拒」的起点。
+            var catalog = isAutoScope && _db != null
+                ? await McpCapabilityCatalog.ForOwnerAsync(_db, key.OwnerUserId, Context.RequestAborted) : null;
             var declaredScopes = McpCapabilityCatalog.EffectiveScopesForKey(
-                key, ownerPermissions ?? Array.Empty<string>(), DateTime.UtcNow);
+                key, ownerPermissions ?? Array.Empty<string>(), DateTime.UtcNow, catalog);
 
             // 被剥掉的那几个要留痕：权限回收之后智能体会突然少几个工具，
             // 日志里没有这一行的话，排障时只看得到「它就是调不动」。

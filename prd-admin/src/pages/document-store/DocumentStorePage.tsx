@@ -81,7 +81,7 @@ import { SyncCenterDialog } from './SyncCenterDialog';
 import { GitHubSyncWizard } from './GitHubSyncWizard';
 import { listPeerSyncRuns } from '@/services/real/peerSync';
 import { updateDocumentStorePins } from '@/services/real/userPreferences';
-import { ConnectAiDialog } from './ConnectAiDialog';
+import { MAP_CONSOLE } from '@/lib/agentAccessPrompts';
 import { describeShareScope, isLiveShareLink, pickScopeShareLinks, resolveInitialShareScope, shareLinkUrl, upsertShareLink, type ShareScope } from './shareScope';
 import { ShareLinkPanel } from './ShareLinkPanel';
 import {
@@ -3510,8 +3510,6 @@ export function DocumentStorePage() {
   const [teamScope, setTeamScope] = useState<TeamScope>(() => useTeamStore.getState().getScope('document-store'));
   const [showCreate, setShowCreate] = useState(false);
   const [showSendToPeer, setShowSendToPeer] = useState(false);
-  /** 「接入 AI」：当场签发一个 document-store:write 长效 Key（谁需要谁签发） */
-  const [showOpenApi, setShowOpenApi] = useState(false);
   const [showListTrash, setShowListTrash] = useState(false);
   const [listMoreOpen, setListMoreOpen] = useState(false);
   const listMoreRef = useRef<HTMLDivElement>(null);
@@ -4446,7 +4444,7 @@ export function DocumentStorePage() {
                       <MoreItem icon={<BarChart3 size={14} />} label="访客统计" onClick={() => { setListMoreOpen(false); setShowAccountViewers(true); }} />
                       {/* 一次选多个库同步到另一个节点；单库同步走库内左上角那颗双向箭头 */}
                       <MoreItem icon={<ArrowLeftRight size={14} />} label="批量同步" onClick={() => { setListMoreOpen(false); setShowSendToPeer(true); }} />
-                      <MoreItem icon={<KeyRound size={14} />} label="接入 AI" onClick={() => { setListMoreOpen(false); setShowOpenApi(true); }} />
+                      <MoreItem icon={<KeyRound size={14} />} label="接入 AI" onClick={() => { setListMoreOpen(false); navigate(MAP_CONSOLE); }} />
                     </>
                   )}
                   <MoreItem icon={<Trash2 size={14} />} label="回收站" onClick={() => { setListMoreOpen(false); setShowListTrash(true); }} />
@@ -4644,7 +4642,7 @@ export function DocumentStorePage() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => { setShowMobileFilters(false); setShowOpenApi(true); }}
+                    onClick={() => { setShowMobileFilters(false); navigate(MAP_CONSOLE); }}
                     className="surface-action hover-bg-soft h-16 rounded-xl flex flex-col items-center justify-center gap-1 text-token-primary"
                   >
                     <KeyRound size={17} />
@@ -5026,8 +5024,6 @@ export function DocumentStorePage() {
           onDone={() => { if (tab === 'mine') loadStores('mine', null); }}
         />
       )}
-
-      {showOpenApi && <ConnectAiDialog onClose={() => setShowOpenApi(false)} />}
 
       {editTarget && (
         <EditStoreDialog

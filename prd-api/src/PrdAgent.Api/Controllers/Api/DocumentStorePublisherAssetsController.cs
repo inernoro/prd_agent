@@ -1,4 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.DataProtection;
+using PrdAgent.Api.Mcp;
 using Microsoft.AspNetCore.Mvc;
 using MongoDB.Driver;
 using PrdAgent.Api.Authorization;
@@ -28,6 +30,12 @@ public sealed class DocumentStorePublisherAssetsController : ControllerBase
         _db = db;
         _assetStorage = assetStorage;
     }
+
+    [HttpGet("stores/{storeId}/image-upload-info")]
+    public IActionResult ImageUploadInfo(string storeId, [FromServices] IDataProtectionProvider provider) =>
+        McpHostedSiteUploadTicket.UploadInfo(this, provider,
+            $"/api/open/document-store/publisher/stores/{Uri.EscapeDataString(storeId)}/images", MaxImageBytes,
+            ["file"], "上传 PNG、JPEG 或 WebP 原图，使用返回地址引用图片。");
 
     [HttpPost("stores/{storeId}/images")]
     [RequestSizeLimit(MaxImageBytes)]

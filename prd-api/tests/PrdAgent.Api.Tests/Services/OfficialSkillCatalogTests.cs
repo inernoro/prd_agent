@@ -46,7 +46,9 @@ public class OfficialSkillCatalogTests
     [Fact]
     public void AiDefectResolveOfficialTemplate_StatesDailyAutomationContract()
     {
-        Assert.Equal("1.9.2", OfficialSkillTemplates.AiDefectResolveVersion);
+        Assert.Equal("1.9.3", OfficialSkillTemplates.AiDefectResolveVersion);
+        Assert.Contains("map_defect_start_next", OfficialSkillTemplates.AiDefectResolveSkillMd);
+        Assert.DoesNotContain("生成并复制每日任务配置", OfficialSkillTemplates.AiDefectResolveSkillMd);
         Assert.Contains("本技能的主目标是自动化闭环", OfficialSkillTemplates.AiDefectResolveSkillMd);
         Assert.Contains("自主三档边界", OfficialSkillTemplates.AiDefectResolveSkillMd);
         Assert.Contains("五层自治回路", OfficialSkillTemplates.AiDefectResolveSkillMd);
