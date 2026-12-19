@@ -36,22 +36,33 @@
 .context-skills label { padding:6px 9px; flex:none; }
 .context-skills input { flex:1; outline:none; background:none; min-width:0; }
 .context-skills small { color:var(--text-secondary); font-size:12px; }
-.context-skill-results { overflow-y:auto; overscroll-behavior:contain; margin:7px 0; min-height:28px; }
-.context-skill-results button { text-align:left; display:block; width:100%; padding:8px; font-size:13px; border-radius:var(--radius-control); }
-.context-skill-results strong { font-weight:500; }
-.context-skill-results small { display:block; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+/* 54px 为标题、说明和内边距之和。页签、搜索框和底部提示在触屏上共占 154px 左右。 */
+.context-skill-results {
+  --skill-row:54px;
+  overflow-y:auto; overscroll-behavior:contain; scroll-snap-type:y proximity;
+  margin:7px 0; min-height:28px;
+  max-height:calc(4 * var(--skill-row));
+  max-height:clamp(var(--skill-row), round(down, 48dvh - 154px, var(--skill-row)), 4 * var(--skill-row));
+}
+.context-skill-results button { min-height:var(--skill-row); line-height:20px; scroll-snap-align:start; text-align:left; display:block; width:100%; padding:8px; font-size:13px; border-radius:var(--radius-control); }
+.context-skill-results strong { font-weight:500; overflow-wrap:anywhere; }
+.context-skill-results small { display:block; line-height:18px; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
 .context-ask-row textarea::placeholder, .context-skills input::placeholder { color:var(--text-muted); opacity:1; }
 @media (max-width:767px) {
-  .context-ask-tools button,.context-skill-results button { min-height:44px; }
+  .context-ask-tools button { min-height:44px; }
   .reader-ask-paper button[aria-haspopup="menu"] { min-width:44px; min-height:44px; }
   /* 图标底保持 36，触控范围在输入框内扩展至 44。 */
   .context-ask-row button::before { content:""; position:absolute; inset:-4px; }
   .context-ask-row textarea,.context-skills input { font-size:16px; } .context-ask-input { --ask-inset:10px; } }
 @container ask (height < 440px) {
   .context-ask-row textarea { max-height:68px; }
-  .context-skills { max-height:min(240px, calc(100cqh - 135px)); }
+  .context-skills { padding-block:6px; max-height:min(240px, calc(100cqh - 135px)); }
   .context-skills>small { display:none; }
   .context-ask-input { padding-top:6px; }
+  .context-skill-results { max-height:calc(2 * var(--skill-row)); }
+}
+@container ask (height < 380px) {
+  .context-skill-results { max-height:var(--skill-row); }
 }
 
 /* 两个阅读器共用纸面层级。纸面比输入框暗一档，保留宿主文档和网页的底色。 */
