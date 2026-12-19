@@ -19,7 +19,13 @@ export interface QcEstimate {
 export type AttachmentKind = 'doc' | 'kb' | 'image';
 export type AttachmentStatus = 'reading' | 'ready' | 'failed';
 
+export interface LessonEntry {
+  storeId: string;
+  entryId: string;
+}
+
 export interface QcAttachment {
+  knowledge?: LessonEntry;
   id: string;
   kind: AttachmentKind;
   name: string;
@@ -233,6 +239,7 @@ export interface QcProjectSource {
 }
 
 export interface QcRun {
+  lessonSources?: (LessonEntry & { title: string; contentHash: string })[] | null;
   project?: QcProjectSource | null;
   /** 从涌现的一条方向带来的 */
   emergenceWorkId?: string | null;
@@ -361,6 +368,7 @@ export interface QcNarrationOptions extends QcNarrationProfile {
 }
 
 export interface CreateRunInput {
+  lessonEntries?: (LessonEntry & { attachmentId: string })[];
   source?: QcSourceIdentity & { contentHash: string };
   aspect?: QcAspect;
   kind: OutputKind;

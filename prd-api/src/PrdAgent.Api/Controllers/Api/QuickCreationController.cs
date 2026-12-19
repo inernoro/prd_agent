@@ -375,6 +375,9 @@ public sealed partial class DesignArtifactsController
     {
         if (!QuickCreationEnabled()) return NotFound();
         if (request.Kind is not ("video" or "web")) return QuickCreationError("请选择网页或视频");
+        if (request.LessonEntries != null && (request.Kind != "web" || request.BriefId != null
+            || request.Source != null || request.EmergenceWorkId != null || request.DestinationTeamId != null))
+            return QuickCreationError("交互课只用于个人网页，请从知识库选择教材后再生成");
         if (!QuickCreationDuration.TryRead(request.Duration, out var durationChoice))
             return QuickCreationError("请选择有效的成片时长");
         if (filmComparison != null)
@@ -496,6 +499,15 @@ public sealed partial class DesignArtifactsController
                 && item.QuickCreationKind != null).ToListAsync(ct);
         if (rows.Count != ids.Count || rows.Any(row => row.QuickCreationReadError != null))
             return QuickCreationError("有资料没有读到，请在资料管理中检查后再生成");
+        // 只信任服务器保存的选稿快照。CreateRunCoreAsync 再按当前用户检查权限和版本，
+        // 正文走原生知识引用通道，附件仅供任务回看，不向工作区重复发送。
+        List<DesignKnowledgeReferenceRequest>? lessonReferences = null;
+        if (request.LessonEntries is { } entries)
+        {
+            lessonReferences = ResolveLessonReferences(entries, rows);
+            if (lessonReferences == null)
+                return QuickCreationError("教材与所选知识不一致，请从知识库重新选择后生成");
+        }
         var projects = rows.Select(row => row.QuickCreationProject).OfType<QuickCreationProject>().Distinct().ToArray();
         if (projects.Length > 1) return QuickCreationError("稿件来自不同的项目页面或版本。请只保留其中一个版本再生成。");
         var byId = rows.ToDictionary(row => row.AttachmentId);
@@ -584,9 +596,32 @@ public sealed partial class DesignArtifactsController
             Instruction = instruction,
             Title = ResolveQuickCreationTitle(byId[sourceIds[0]], film ? $"快速创作视频 · {template.Name}" : $"快速创作网页 · {template.Name}",
                 brief?.SourceTitle, brief?.Title, emergence?.Title ?? source?.Title, request.Title),
-            AttachmentIds = sourceIds,
+            AttachmentIds = lessonReferences == null ? sourceIds : null,
+            KnowledgeReferences = lessonReferences,
             DestinationTeamId = film ? null : request.DestinationTeamId,
-        }, input, images, film ? null : QuickCreationCatalog.FreezeWebDirection(template), emergenceWorkId: emergence?.Id);
+        }, input, images, film ? null : QuickCreationCatalog.FreezeWebDirection(template, lessonReferences != null), emergenceWorkId: emergence?.Id);
+    }
+
+    internal static List<DesignKnowledgeReferenceRequest>? ResolveLessonReferences(
+        List<LessonEntryRequest> entries, List<Attachment> rows)
+    {
+        if (entries.Count is < 1 or > 3 || entries.Count != rows.Count
+            || entries.Any(e => e == null || string.IsNullOrWhiteSpace(e.EntryId) || string.IsNullOrWhiteSpace(e.StoreId))
+            || entries.DistinctBy(e => e.AttachmentId).Count() != entries.Count
+            || entries.DistinctBy(e => e.EntryId).Count() != entries.Count) return null;
+
+        var references = new List<DesignKnowledgeReferenceRequest>();
+        foreach (var entry in entries)
+        {
+            var row = rows.Find(a => a.AttachmentId == entry.AttachmentId);
+            if (row?.QuickCreationKind != "kb" || string.IsNullOrWhiteSpace(row.ExtractedText)) return null;
+            references.Add(new DesignKnowledgeReferenceRequest
+            {
+                EntryId = entry.EntryId, StoreId = entry.StoreId,
+                ContentHash = QuickCreationCatalog.Hash(Encoding.UTF8.GetBytes(row.ExtractedText)),
+            });
+        }
+        return references;
     }
 
     [HttpGet("/api/quick-creation/runs/{runId}")]
@@ -1255,6 +1290,8 @@ public sealed partial class DesignArtifactsController
         {
             ArtifactType = run.ArtifactType, Instruction = run.Instruction, Title = run.Title,
             AttachmentIds = attachments,
+            KnowledgeReferences = run.KnowledgeReferences.Count == 0 ? null : run.KnowledgeReferences
+                .Select(k => new DesignKnowledgeReferenceRequest { StoreId = k.StoreId, EntryId = k.EntryId, ContentHash = k.ContentHash }).ToList(),
             DestinationTeamId = run.DestinationTeamId,
         }, run.QuickCreation, run.ReferenceImages, run.DesignDirection, retryOfRunId: run.Id, resumeFilm: revisionParent ?? (resume ? run : null),
             retryFilmScene: scene, quickCreationNotes: notes, emergenceWorkId: run.EmergenceWorkId);
@@ -1536,6 +1573,8 @@ public sealed partial class DesignArtifactsController
             recoveryFromRunId = includePrivate ? run.ResumeFilmFromRunId : null,
             contentSource = includePrivate ? input.BriefContentSource : null,
             source = includePrivate ? input.Source : null,
+            lessonSources = includePrivate && run.ArtifactType == DesignArtifactTypes.WebPage && run.KnowledgeReferences.Count > 0
+                ? run.KnowledgeReferences.Select(k => new { k.StoreId, k.EntryId, k.Title, k.ContentHash }) : null,
             emergenceWorkId = includePrivate ? run.EmergenceWorkId : null,
             project = includePrivate ? input.Project : null,
             carriedAttachmentIds = includePrivate ? input.CarriedAttachmentIds : null,
@@ -1774,10 +1813,12 @@ public sealed partial class DesignArtifactsController
 public sealed record QuickCreationPreferenceRequest(string? Aspect);
 public sealed record QuickCreationTextRequest(string? Name, string? Text, QuickCreationProject? Project = null);
 public sealed record QuickCreationEstimateRequest(string? Kind, List<string>? AttachmentIds, JsonElement? Duration);
+public sealed record LessonEntryRequest(string AttachmentId, string StoreId, string EntryId);
 public sealed record QuickCreationRunRequest(string? Kind, string? TemplateId, string? Ask, List<string>? AttachmentIds, string? Title,
     string? DestinationTeamId = null, string? BriefId = null, int? BriefRevision = null, string? BriefMode = null, JsonElement? Duration = null, bool? Trial = null,
     QuickCreationVoiceRequest? Narration = null, string? Aspect = null, QuickCreationSourceRequest? Source = null,
-    /* 从涌现带来的；ReviseRunId 是从哪一支改一版，不传时已经做好的直接打开 */ string? EmergenceWorkId = null, string? ReviseRunId = null);
+    /* 从涌现带来的；ReviseRunId 是从哪一支改一版，不传时已经做好的直接打开 */ string? EmergenceWorkId = null, string? ReviseRunId = null,
+    List<LessonEntryRequest>? LessonEntries = null);
 public sealed record QuickCreationCoverRequest(int Scene);
 public sealed record QuickCreationRevisionRequest(string? Id, int Scene, string? Text);
 public sealed record QuickCreationNoteRequest(string? Id, string? Text);

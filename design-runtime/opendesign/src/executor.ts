@@ -60,10 +60,12 @@ import {
   createArtifactQualityGate,
 } from './quality/gate.js';
 import {
+  BROWSER_CHECK_TIMEOUT_MS,
   buildBrowserQualityEvidence,
   summarizeAttempt,
   type BrowserQualityAttemptEvidence,
 } from './quality/browser-contract.js';
+import { lessonReview } from './quality/lesson.js';
 import { SubprocessBrowserQualityRunner, type BrowserQualityRunner } from './quality/browser-runner.js';
 import { visualReferenceBrief, type VisualReferenceMetrics } from './quality/visual-reference.js';
 import { exportValidatedOutputs, readRegularFileNoFollow } from './workspace/output-preflight.js';
@@ -906,6 +908,9 @@ Read ${webNotesPath} before composing each unfinished page section. Its entries 
           signalForDeadline(executionDeadline, signal),
         );
       }
+      const browserAttempts: BrowserQualityAttemptEvidence[] = [];
+      const lesson = designContext.interactiveLesson && !editingExistingPage;
+      const lessonJob = lesson ? { interactiveLesson: true } : {};
       for (let reviewPass = 0; reviewPass < reviewPasses; reviewPass += 1) {
         const stableRunId = finalRunId;
         const stableOutcome = runOutcome;
@@ -928,6 +933,28 @@ Read ${webNotesPath} before composing each unfinished page section. Its entries 
             // The review may still repair an incomplete first draft.
           }
         }
+        // Feed the first real render into the existing review. No new agent pass,
+        // and never consume the time reserved for that review or final packaging.
+        let draftReview = '';
+        if (lesson && hasSafePage && reviewPass === 0
+          && budget.finalizationDeadline - Date.now() > budget.minimumQualityPassMs + BROWSER_CHECK_TIMEOUT_MS) {
+          fs.mkdirSync(browserEvidenceDir, { recursive: true, mode: 0o700 });
+          this.chownForEngine(browserEvidenceDir);
+          try {
+            const draft = await this.browserQualityRunner.run({
+              workspaceDir, evidenceDir: browserEvidenceDir, repairAttempt: 0, ...lessonJob,
+            }, signalForDeadline(budget.finalizationDeadline - budget.minimumQualityPassMs, signal));
+            const evidence = summarizeAttempt(0, draft.browserVersion, draft.measurements);
+            browserAttempts.push(evidence);
+            draftReview = lessonReview(draft.measurements);
+            onStage('open_design_lesson_draft_checked', { issueCodes: evidence.issueCodes, hardPassed: evidence.hardPassed });
+          } catch (error) {
+            if (signal.aborted) throw error;
+            assertExecutionDeadline(executionDeadline);
+            if (!(error instanceof AgentWorkspaceRuntimeError) || error.code !== 'browser_quality_runtime_unavailable') throw error;
+            onStage('open_design_lesson_draft_unavailable', { reasonCode: error.code });
+          }
+        }
         const remainingReviewMs = budget.finalizationDeadline - Date.now();
         const allottedReviewMs = Math.min(budget.maximumQualityPassMs, remainingReviewMs);
         if (allottedReviewMs < budget.minimumQualityPassMs) {
@@ -944,7 +971,7 @@ Read ${webNotesPath} before composing each unfinished page section. Its entries 
           body: buildRunBody(buildReviewMessage({
             reviewPass,
             editingExistingPage,
-            reviewAddendum: [reviewAddendum, referenceBrief, openingRequirements].filter(Boolean).join('\n\n'),
+            reviewAddendum: [reviewAddendum, referenceBrief, openingRequirements, draftReview].filter(Boolean).join('\n\n'),
             presentation: designContext.presentation,
           })),
           signal: signalForDeadline(reviewDeadline, signal),
@@ -1016,27 +1043,28 @@ Read ${webNotesPath} before composing each unfinished page section. Its entries 
       }
       const hardenedHtml = checkPageEntry(collectedFiles, runOutcome);
       // 浏览器只提供可追溯观察，分数和布局发现不得触发额外模型调用或阻断安全成品。
-      fs.rmSync(browserEvidenceDir, { recursive: true, force: true });
+      const finalAttempt = browserAttempts.length;
+      if (!finalAttempt) fs.rmSync(browserEvidenceDir, { recursive: true, force: true });
       fs.mkdirSync(browserEvidenceDir, { recursive: true, mode: 0o700 });
       this.chownForEngine(browserEvidenceDir);
       const indexPath = path.join(workspaceDir, 'index.html');
       fs.writeFileSync(indexPath, hardenedHtml);
       this.chownForEngine(indexPath);
-      onStage('open_design_browser_quality_checking', { repairAttempt: 0, viewports: ['desktop-1440', 'mobile-390'] });
+      onStage('open_design_browser_quality_checking', { repairAttempt: finalAttempt, viewports: ['desktop-1440', 'mobile-390'] });
       let browserVersion = '';
-      const browserAttempts: BrowserQualityAttemptEvidence[] = [];
       try {
         const checked = await this.browserQualityRunner.run({
-          workspaceDir, evidenceDir: browserEvidenceDir, repairAttempt: 0, ...(referenceStyle ? { referenceStyle } : {}),
+          workspaceDir, evidenceDir: browserEvidenceDir, repairAttempt: finalAttempt, ...lessonJob, ...(referenceStyle ? { referenceStyle } : {}),
         }, signalForDeadline(executionDeadline, signal));
         browserVersion = checked.browserVersion;
-        const evidence = summarizeAttempt(0, browserVersion, checked.measurements);
+        const evidence = summarizeAttempt(finalAttempt, browserVersion, checked.measurements);
         browserAttempts.push(evidence);
-        onStage('open_design_browser_quality_checked', { repairAttempt: 0, hardPassed: evidence.hardPassed, issueCodes: evidence.issueCodes, score: evidence.score });
+        onStage('open_design_browser_quality_checked', { repairAttempt: finalAttempt, hardPassed: evidence.hardPassed, issueCodes: evidence.issueCodes, score: evidence.score });
       } catch (error) {
         if (signal.aborted) throw error;
         assertExecutionDeadline(executionDeadline);
         if (!(error instanceof AgentWorkspaceRuntimeError) || error.code !== 'browser_quality_runtime_unavailable') throw error;
+        browserAttempts.length = 0; // Never pass a draft off as a verified final render.
         onStage('open_design_browser_quality_unavailable', { observationAvailable: false, reasonCode: error.code });
       }
       activeRunId = undefined;

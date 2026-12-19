@@ -3,6 +3,7 @@ import http from 'node:http';
 import path from 'node:path';
 import type { AddressInfo } from 'node:net';
 
+import { probeLesson } from './lesson.js';
 import { chromium } from 'playwright-core';
 
 import {
@@ -493,6 +494,17 @@ export async function runBrowserWorker(job: BrowserQualityWorkerJob): Promise<Br
             viewport: viewport.name,
             actual: { scheme: reference.scheme, differences: differences.join(' | ').slice(0, 800) },
             target: 'the generated page preserves the measured visual reference on this viewport and color scheme',
+          });
+        }
+        if (job.interactiveLesson) {
+          measurement.lessonAction = await probeLesson(page);
+          if (measurement.lessonAction !== 'updated') measurement.issues.push({
+            issueCode: 'lesson_action_unresponsive',
+            severity: 'hard',
+            ruleVersion: BROWSER_QUALITY_RULE_VERSION,
+            viewport: viewport.name,
+            actual: { present: measurement.lessonAction !== 'missing', visible: false },
+            target: 'the main exercise changes the visible result when clicked',
           });
         }
         measurements.push({ ...measurement, screenshotPath: relativeScreenshot });

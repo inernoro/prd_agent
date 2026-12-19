@@ -50,6 +50,7 @@ import { readNarrationCommand, type NarrationCommand } from './narrationCommand'
 import { StyleLibrary, StylePickerChip } from './StyleLibrary';
 import { AssetLibrary } from './AssetLibrary';
 import { WorksList } from './WorksList';
+import { lessonEntries } from './lesson';
 import { RecentWorks, Sheet, Starters, StyleInspiration } from './Landing';
 import { formatClock, summarizeAttachments } from './format';
 import type { AssetScope, DurationChoice, OutputKind, QcAspect, QcAsset, QcAttachment, QcBriefContext, QcBriefSession, QcEstimate, QcFailure, QcNarrationChoice, QcNarrationOptions, QcRun, QcTemplate, QcTemplateCategory, QcTemplateSource, QcWork } from './types';
@@ -86,6 +87,8 @@ export function QuickCreationAgentPage() {
   const requestedTeam = params.get('destTeam');
   /* 从涌现的一条方向来：做什么、给谁看、依据哪几段都带着，放不放稿件都能开始 */
   const workId = runId ? null : params.get('emergenceWork');
+  const lesson = params.get('webdev') === 'lesson' && !projectSession && !workId && !briefId
+    && !fromHosting && !fromVideos && !filmComparison;
   const { handoff, error: handoffError, gone: handoffGone, loading: handoffLoading, retry: readHandoff } = useEmergenceHandoff(workId);
   const [revisingRunId, setRevisingRunId] = useState<string>();
   const destinationTeamId = fromHosting && requestedTeam && TEAM_ID_PATTERN.test(requestedTeam) ? requestedTeam : undefined;
@@ -104,7 +107,7 @@ export function QuickCreationAgentPage() {
   const [runError, setRunError] = useState<string | null>(null);
   const [reconnecting, setReconnecting] = useState(false);
 
-  const [kind, setKind] = useState<OutputKind>(fromHosting ? 'web' : 'video');
+  const [kind, setKind] = useState<OutputKind>((fromHosting || lesson) ? 'web' : 'video');
   const [templateId, setTemplateId] = useState<string>('');
   const [stylePicked, setStylePicked] = useState(false);
   const [duration, setDuration] = useState<DurationChoice>('auto');
@@ -311,6 +314,7 @@ export function QuickCreationAgentPage() {
   const showPage = (target: Record<string, string>, replace = false) => {
     const query = new URLSearchParams(target);
     if (projectSession) query.set('projectSession', projectSession);
+    if (lesson && !target.emergenceWork && !target.brief) query.set('webdev', 'lesson');
     if (fromHosting) query.set('from', 'web-pages');
     if (fromVideos) query.set('from', 'videos');
     if (destinationTeamId) query.set('destTeam', destinationTeamId);
@@ -380,7 +384,7 @@ export function QuickCreationAgentPage() {
     speech.cancel();
     failedUploads.current.clear();
     showPage({});
-    setKind(fromHosting ? 'web' : 'video');
+    setKind((fromHosting || lesson) ? 'web' : 'video');
     setAspectOverride(undefined);
     setDuration('auto');
     setTrialChoice(null);
@@ -428,7 +432,10 @@ export function QuickCreationAgentPage() {
   };
   const addKnowledge = async (entryId: string, storeId?: string) => {
     const res = await addKnowledgeAttachment(entryId, storeId);
-    if (res.success) setAttachments(list => [...list.filter(a => a.id !== res.data.id), res.data]);
+    if (res.success) {
+      const added = lesson && storeId ? { ...res.data, knowledge: { storeId, entryId } } : res.data;
+      setAttachments(list => [...list.filter(a => a.id !== added.id && (!lesson || a.knowledge?.entryId !== entryId)), added]);
+    }
     else toast.error('知识库文档没有添加', res.error?.message || '请稍后重试');
   };
   const openKnowledge = () => {
@@ -440,6 +447,10 @@ export function QuickCreationAgentPage() {
   };
   const addSelectedKnowledge = async () => {
     if (adding || addingFiles.current || restoringBrief || submitting) return;
+    if (lesson && new Set([...attachments.map(a => a.knowledge?.entryId), ...knowledgeSelection.map(s => s.entryId)]).size > 3) {
+      toast.info('一次最多引用 3 篇教材', '请减少勾选篇数，或移除已添加的资料');
+      return;
+    }
     setKnowledgeOpen(false);
     setAdding(true);
     try {
@@ -470,6 +481,7 @@ export function QuickCreationAgentPage() {
     else { setAsk(value => value ? value + '\n' + pasted : pasted); toast.error('没能转成附件', `${res.error?.message || '请稍后重试'}，正文暂时留在输入框里`); }
   };
   const sum = summarizeAttachments(attachments);
+  const lessonSources = lesson ? lessonEntries(attachments) : null;
   const hasText = !!handoff || attachments.some(a => a.status === 'ready' && a.kind !== 'image');
   const attachmentBlockReason = adding || sum.reading ? '还有附件在读取，读完即可生成' : null;
   const blockReason = attachmentBlockReason ?? (!hasText ? '放进稿件才能生成，或者直接说想做什么' : null);
@@ -510,6 +522,7 @@ export function QuickCreationAgentPage() {
   const originalAudio = projectVideo && browserFilm && kind === 'video' && narrationOptions === null;
   const submitLock = useRef(false);
   const submit = async (fromBrief?: QcBriefSession, mode: 'confirm' | 'skip' = 'skip', extraAsk = ask) => {
+    if (lesson && (!lessonSources || fromBrief)) return;
     if (submitLock.current || checkingProjectVoice || (!fromBrief && (blockReason || pendingBrief || restoringBrief)) || !template
       || (fromBrief && !fromBrief.brief.ready)) return;
     if (fromBrief && (latestMaterials.current.blocked || fromBrief.attachments.map(item => item.id).join(',') !== latestMaterials.current.ids)) {
@@ -519,8 +532,9 @@ export function QuickCreationAgentPage() {
     speech.cancel();
     submitLock.current = true;
     setSubmitting(true);
-    const output = fromBrief?.kind ?? kind;
+    const output = lesson ? 'web' : fromBrief?.kind ?? kind;
     const res = await createQuickCreationRun({
+      ...(lessonSources ? { lessonEntries: lessonSources } : {}),
       kind: output, templateId: fromBrief?.styleId ?? template.id, ask: extraAsk.trim(),
       attachmentIds: fromBrief?.attachments.map(a => a.id) ?? briefContext.attachmentIds, title: fromBrief?.brief.title ?? draftTitle,
       destinationTeamId: output === 'web' ? destinationTeamId : undefined,
@@ -546,6 +560,7 @@ export function QuickCreationAgentPage() {
     ? '正在编写分镜，完成后可以确认并生成' : '正在整理创作简报，回复完成后可继续';
   else if (loadingBrief) quickBlockReason = '正在恢复创作简报，请稍候';
   else if (attachmentBlockReason) quickBlockReason = attachmentBlockReason;
+  else if (lesson && !lessonSources) quickBlockReason = '请从知识库选择 1 至 3 篇教材';
   else if (updatingBrief) quickBlockReason = '正在同步资料和设置，请稍候';
   else if (briefError) quickBlockReason = briefError;
   else if (checkingProjectVoice) quickBlockReason = '正在核对项目可用音色';
@@ -600,7 +615,7 @@ export function QuickCreationAgentPage() {
   };
   const hasScript = !!brief?.script.length;
   const trialWillRun = browserFilm && !filmComparison && (trialChoice ?? estimate?.trialDefault ?? false);
-  const submitLabel = !brief ? '生成' : kind === 'web' ? '生成网页' : !hasScript ? '生成分镜' : trialWillRun ? '先做试看' : '生成视频';
+  const submitLabel = lesson ? '生成交互课' : !brief ? '生成' : kind === 'web' ? '生成网页' : !hasScript ? '生成分镜' : trialWillRun ? '先做试看' : '生成视频';
   const quickSubmit = () => {
     if (quickBlockReason) return;
     if (brief?.kind === 'video' && !hasScript) void requestScript(brief);
@@ -701,7 +716,7 @@ export function QuickCreationAgentPage() {
       onGenerate={mode => { if (brief && !briefDisabled) void submit(brief, mode); }} />
   );
 
-  const showSend = !!ask.trim() && (!hasText || chatting);
+  const showSend = !lesson && !!ask.trim() && (!hasText || chatting);
   const showComposerStatus = !!briefId || !!brief || briefBusy || !!briefError || attachments.length > 0;
   const composerStatus = quickBlockReason ?? (hasScript ? '分镜已就绪，可以确认并继续'
     : briefReady ? '简报已就绪' : `可以生成${OUTPUT_LABEL[kind]}`);
@@ -753,6 +768,7 @@ export function QuickCreationAgentPage() {
     </Popover.Root>
   );
   const placeholder = speech.listening ? '正在听，直接说…'
+    : lesson ? '给谁上课？希望学员能亲手完成什么？'
     : hasText ? '补充要求（可不填）；想问问题按 Enter' : '说说想做什么，或者放进一份稿件';
   const composer = (
     <div>
@@ -774,14 +790,14 @@ export function QuickCreationAgentPage() {
         <textarea id="qc-ask" ref={askRef} rows={chatting ? 1 : 2} value={ask} onChange={e => {
           speech.cancel();
           setAsk(e.target.value);
-        }} onPaste={e => void onAskPaste(e)}
+        }} onPaste={lesson ? undefined : e => void onAskPaste(e)}
           onKeyDown={e => {
             if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return;
             e.preventDefault();
-            if (e.metaKey || e.ctrlKey || handoff) quickSubmit();
+            if (e.metaKey || e.ctrlKey || handoff || lesson) quickSubmit();
             else void sendToBrief(ask);
           }}
-          title={handoff ? `Enter ${submitLabel}` : `Enter 发给快速创作；Ctrl / ⌘ + Enter ${submitLabel}`}
+          title={handoff || lesson ? `Enter ${submitLabel}` : `Enter 发给快速创作；Ctrl / ⌘ + Enter ${submitLabel}`}
           placeholder={placeholder}
           className="block w-full resize-none overflow-y-auto bg-transparent px-4 pb-1 pt-3.5 text-base leading-relaxed text-token-primary outline-none placeholder:text-token-muted sm:text-[15px]" />
         <div className="flex min-w-0 items-center gap-0.5 px-2 pb-2 pt-1" data-qc="composer-tools">
@@ -791,7 +807,11 @@ export function QuickCreationAgentPage() {
               e.target.value = '';
               void addFiles(files);
             }} />
-          <Popover.Root open={plusOpen} onOpenChange={setPlusOpen}>
+          {lesson ? (
+            <Button type="button" size="sm" variant="secondary" onClick={openKnowledge}>
+              <BookOpen size={15} aria-hidden />选教材
+            </Button>
+          ) : <Popover.Root open={plusOpen} onOpenChange={setPlusOpen}>
             <Popover.Trigger asChild>
               <button type="button" aria-label="放进稿件" title="放进稿件" data-qc="composer-plus" className="qc-icon-btn"><Plus size={19} /></button>
             </Popover.Trigger>
@@ -817,8 +837,8 @@ export function QuickCreationAgentPage() {
                 ))}
               </Popover.Content>
             </Popover.Portal>
-          </Popover.Root>
-          {outputChip}
+          </Popover.Root>}
+          {!lesson && outputChip}
           <StylePickerChip templates={templates} categories={categories} selected={template} onSelect={selectStyle}
             onBrowse={() => setStyleSheetOpen(true)} />
           <div className="ml-auto flex shrink-0 items-center gap-1">
@@ -863,14 +883,17 @@ export function QuickCreationAgentPage() {
       <img src="/quick-creation/landing-background.webp" alt="" aria-hidden="true" decoding="async"
         className="qc-landing-background pointer-events-none absolute inset-x-0 top-0 -z-10 w-full object-cover object-center" />
       <div className="mx-auto w-full max-w-[780px] px-4 pb-24 pt-[min(13vh,112px)] max-md:pt-8">
-        <h1 className="m-0 text-center text-[34px] font-semibold leading-tight tracking-[-0.02em] text-token-primary max-md:text-[24px]">把一份文档，变成视频或网页</h1>
+        <h1 className="m-0 text-center text-[34px] font-semibold leading-tight tracking-[-0.02em] text-token-primary max-md:text-[24px]">{lesson ? '把知识库教材做成交互课' : '把一份文档，变成视频或网页'}</h1>
+        {lesson && <p className="mt-3 text-center text-sm leading-relaxed text-token-secondary">
+          选择 1 至 3 篇教材，生成带实操和反馈的网页。原文保留在你的任务中。
+        </p>}
         <div className="mt-8 max-md:mt-6">{composer}</div>
-        <Starters onSample={() => void addKnowledge(SAMPLE_KB_ENTRY)} onKnowledge={openKnowledge} onSay={t => void sendToBrief(t)} showSay={!attachments.length && !!template} />
+        {!lesson && <Starters onSample={() => void addKnowledge(SAMPLE_KB_ENTRY)} onKnowledge={openKnowledge} onSay={t => void sendToBrief(t)} showSay={!attachments.length && !!template} />}
         {fromHosting && <div className="mt-3 text-center">
           <Button variant="ghost" size="sm" onClick={() => navigate('/web-pages?legacyCreate=1')}>照着一个网页来做</Button>
         </div>}
         <StyleInspiration templates={templates} selectedId={template?.id} onSelect={selectStyle} onBrowseAll={() => setStyleSheetOpen(true)} />
-        {browserFilm && <div className="mt-12"><VideoShelf scope="team" compact /></div>}
+        {!lesson && browserFilm && <div className="mt-12"><VideoShelf scope="team" compact /></div>}
         <RecentWorks sectionRef={recentWorks} tab={recentTab} onTabChange={setRecentTab} works={works} total={worksTotal} templates={templates} onOpenWork={openRun} onAllWorks={() => showPage({ view: 'works' })} currentStyleId={template?.id}
           onUseStyle={a => { selectStyle(a.templateId); toast.info(`已换成「${templates.find(t => t.id === a.templateId)?.name ?? ''}」风格`, '放进你自己的稿件就能用这个风格生成'); }}
           onOpenAsset={a => openRun(a.runId)}
@@ -943,6 +966,13 @@ export function QuickCreationAgentPage() {
             </div>
           </details>
         )}
+        {run.lessonSources?.map(source => (
+          <a key={source.entryId} className="flex items-center gap-1.5 px-1 text-xs text-token-secondary underline"
+            target="_blank" rel="noopener noreferrer"
+            href={`/document-store?store=${encodeURIComponent(source.storeId)}&entry=${encodeURIComponent(source.entryId)}`}>
+            <BookOpen size={14} aria-hidden />查看知识库原文 · {source.title}
+          </a>
+        ))}
         {run.source && <div className="px-1 text-xs text-token-secondary">来自{run.source.kind === 'site' ? '网页托管' : '知识库'} · {run.source.title}</div>}
         {run.revision && <p className="m-0 whitespace-pre-wrap break-words px-1 text-[13px]" data-qc="revision-request">{run.revision.text}</p>}
         {run.attachments.length

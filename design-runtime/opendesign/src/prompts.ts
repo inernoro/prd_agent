@@ -93,6 +93,7 @@ export interface BrandPackage {
 }
 
 export interface DesignTaskContext {
+  interactiveLesson?: boolean;
   direction?: DesignDirection;
   brief?: DesignBrief;
   brand?: BrandPackage;
@@ -178,7 +179,10 @@ export function collectDesignTaskContext(workspaceDir: string): DesignTaskContex
     );
   }
   const presentation = parsePresentationContract(task.presentationContract);
-  return { direction, brief, brand, presentation };
+  return {
+    direction, brief, brand, presentation,
+    ...(task.lessonContract === 'map-interactive-lesson-v1' && !presentation ? { interactiveLesson: true } : {}),
+  };
 }
 
 export function parsePresentationContract(value: unknown): PresentationContract | undefined {
