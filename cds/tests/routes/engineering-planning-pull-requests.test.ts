@@ -69,7 +69,6 @@ describe('engineering planning PR projection', () => {
       githubApp: { appId: 'fixture', privateKey: 'unused', webhookSecret: secret },
     };
     const app = express();
-    app.use(express.json({ verify: (req, _res, body) => { (req as { rawBody?: Buffer }).rawBody = body; } }));
     app.use('/api', createGithubWebhookRouter({ stateService: state, shell, config, worktreeService: new WorktreeService(shell),
       observePlanningGithubEvent: createPlanningGithubObserver(state, planning) }));
     server = listenLoopbackFixture(app);

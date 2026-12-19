@@ -4,10 +4,8 @@ import { SelfUpdateDeferredError } from '../services/webhook-maintenance-retry.j
  * GitHub webhook receiver + GitHub App integration endpoints.
  *
  * Mounted at /api so the public webhook URL is
- * `https://<cds>/api/github/webhook`. Relies on a raw-body middleware
- * installed in `server.ts` (before `express.json()`) that writes the
- * unparsed body to `req.rawBody` — we need the exact bytes GitHub
- * signed, not the re-serialized JSON.
+ * `https://<cds>/api/github/webhook`. The receiver owns the body so
+ * delivery logging starts before reading and HMAC precedes JSON decoding.
  *
  * Endpoints:
  *   POST /api/github/webhook
@@ -30,7 +28,7 @@ import { SelfUpdateDeferredError } from '../services/webhook-maintenance-retry.j
  *     Remove the link.
  */
 
-import { Router, type Request } from 'express';
+import { raw, Router } from 'express';
 import { randomUUID } from 'node:crypto';
 import {
   WEBHOOK_SUPPORTED_EVENTS,
@@ -111,11 +109,9 @@ export interface GitHubWebhookRouterDeps {
   serverEventLogStore?: ServerEventLogSink | null;
 }
 
-/**
- * Build a request type so we can type `req.rawBody` without augmenting
- * the Express global.
- */
-type RawBodyRequest = Request & { rawBody?: Buffer };
+// https://docs.github.com/en/webhooks/webhook-events-and-payloads#payload-cap
+// Merge pushes include the file lists of all commits, even repeated paths.
+const readWebhookBody = raw({ type: 'application/json', limit: '25mb', inflate: false });
 
 /**
  * Events the dispatcher actively reacts to (creates/refreshes branches,
@@ -265,7 +261,8 @@ export function createGithubWebhookRouter(deps: GitHubWebhookRouterDeps): Router
   activeNoiseCounter = noiseCounter;
 
   // ── POST /api/github/webhook ───────────────────────────────────────
-  router.post('/github/webhook', async (req: RawBodyRequest, res) => {
+  router.post('/github/webhook', async (req, res) => {
+    res.locals.cdsSuppressRequestBodyLog = true;
     // 2026-05-07 webhook 投递日志(用户反馈"需要看到每次 hook 详情"):
     // closure 变量 + res.on('finish') 监听响应完成事件。各响应路径(早退/成功/异常)
     // 不需要重新缩进 handler body,只在关键点更新 outcome,最后统一 record。
@@ -302,7 +299,7 @@ export function createGithubWebhookRouter(deps: GitHubWebhookRouterDeps): Router
       dispatchReason: 'init',
       githubWhitelistDecision: 'not-evaluated',
     };
-    res.on('finish', () => {
+    const recordDelivery = () => {
       if (outcome.cheapAck) return;
       try {
         const delivery: GithubWebhookDelivery = {
@@ -331,6 +328,8 @@ export function createGithubWebhookRouter(deps: GitHubWebhookRouterDeps): Router
             commitSha: delivery.commitSha,
             actor: delivery.actor,
             signatureValid: delivery.signatureValid,
+            statusCode: res.writableFinished ? res.statusCode : undefined,
+            contentLength: req.headers['content-length'],
             dispatchAction: delivery.dispatchAction,
             dispatchReason: delivery.dispatchReason,
             deployDispatched: delivery.deployDispatched,
@@ -343,6 +342,13 @@ export function createGithubWebhookRouter(deps: GitHubWebhookRouterDeps): Router
         // eslint-disable-next-line no-console
         console.warn('[webhook] record delivery failed:', (recErr as Error).message);
       }
+    };
+    res.once('finish', recordDelivery);
+    res.once('close', () => {
+      if (res.writableFinished) return;
+      outcome.dispatchAction = 'error';
+      outcome.dispatchReason = '投递连接提前关闭，请核对分支版本和处理记录。';
+      recordDelivery();
     });
 
     const githubAppConfig = config.githubApp;
@@ -366,27 +372,35 @@ export function createGithubWebhookRouter(deps: GitHubWebhookRouterDeps): Router
       res.status(400).json({ error: 'missing_event_header' });
       return;
     }
-    const rawBody = req.rawBody;
-    if (!rawBody || !Buffer.isBuffer(rawBody)) {
-      outcome.dispatchAction = 'error';
-      outcome.dispatchReason = 'missing raw body (route mount order broken)';
-      res.status(400).json({
-        error: 'missing_raw_body',
-        message: 'Raw body unavailable — webhook route must be mounted before express.json().',
-      });
-      return;
-    }
-
-    const verified = verifyWebhookSignature(rawBody, signature, githubAppConfig.webhookSecret);
-    outcome.signatureValid = verified;
-    if (!verified) {
-      // eslint-disable-next-line no-console
-      console.warn(`[webhook] signature verification failed (delivery=${deliveryId || '?'})`);
+    const rejectSignature = () => {
       outcome.dispatchAction = 'error';
       outcome.dispatchReason = 'HMAC 验签失败';
       res.status(401).json({ error: 'invalid_signature' });
+    };
+    if (!signature || !/^sha256=[a-f\d]{64}$/i.test(signature)) return rejectSignature();
+
+    const readError = await new Promise<unknown>((resolve) => {
+      readWebhookBody(req, res, (err?: unknown) => resolve(err));
+    });
+    const rawBody: unknown = req.body;
+    // The HTTP logger must not serialize a potentially large Buffer on finish.
+    req.body = undefined;
+    if (res.destroyed) return;
+    if (readError || !Buffer.isBuffer(rawBody)) {
+      const status = (readError as { status?: number } | undefined)?.status;
+      const tooLarge = status === 413;
+      const unsupported = status === 415 || !req.is('application/json');
+      outcome.dispatchReason = tooLarge
+        ? 'GitHub 通知超过 25 MB，未处理。请核对该次投递和分支版本。'
+        : '未能读取 GitHub 通知，请检查投递格式及连接。';
+      res.status(tooLarge ? 413 : unsupported ? 415 : 400).json({
+        error: tooLarge ? 'payload_too_large' : 'invalid_webhook_body',
+        message: outcome.dispatchReason,
+      });
       return;
     }
+    if (!verifyWebhookSignature(rawBody, signature, githubAppConfig.webhookSecret)) return rejectSignature();
+    outcome.signatureValid = true;
 
     // Stash the event name on res.locals so the activity middleware can
     // render a finer-grained label (e.g. "GitHub Webhook · push" vs
@@ -424,11 +438,13 @@ export function createGithubWebhookRouter(deps: GitHubWebhookRouterDeps): Router
     let payload: unknown;
     try {
       payload = JSON.parse(rawBody.toString('utf-8'));
-    } catch (err) {
+    } catch {
+      payload = null;
+    }
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
       outcome.dispatchAction = 'error';
-      outcome.dispatchReason = 'invalid JSON body';
-      outcome.error = (err as Error).message;
-      res.status(400).json({ error: 'invalid_json', message: (err as Error).message });
+      outcome.dispatchReason = 'GitHub 通知格式无效，请检查投递内容。';
+      res.status(400).json({ error: 'invalid_json', message: outcome.dispatchReason });
       return;
     }
 
@@ -452,8 +468,7 @@ export function createGithubWebhookRouter(deps: GitHubWebhookRouterDeps): Router
       outcome.actor = p.sender?.login;
       outcome.actorAvatarUrl = p.sender?.avatar_url;
       // payload 截断到 4KB(详情面板可展开)
-      const payloadStr = JSON.stringify(payload);
-      outcome.payloadSnippet = payloadStr.length > 4096 ? payloadStr.slice(0, 4096) + '…[truncated]' : payloadStr;
+      outcome.payloadSnippet = rawBody.toString('utf8', 0, 4096) + (rawBody.length > 4096 ? '…[truncated]' : '');
     } catch { /* swallow — 抽字段失败不阻断 */ }
 
     // 受支持的事件里也有大半是不触发动作的 action（check_run.created/completed、

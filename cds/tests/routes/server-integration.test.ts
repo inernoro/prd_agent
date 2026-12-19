@@ -321,6 +321,7 @@ describe('Server route ordering (regression)', () => {
     events: ServerEventRecord[],
     setupState?: (stateService: StateService) => void,
     authStore?: MemoryAuthStore,
+    githubApp?: CdsConfig['githubApp'],
   ): express.Express {
     const stateFile = path.join(tmpDir, 'state.json');
     const stateService = new StateService(stateFile);
@@ -363,7 +364,7 @@ describe('Server route ordering (regression)', () => {
       } as any,
       bridgeService: {} as any,
       shell: new MockShellExecutor(),
-      config: makeConfig({ repoRoot: tmpDir, worktreeBase: path.join(tmpDir, 'worktrees') }),
+      config: makeConfig({ repoRoot: tmpDir, worktreeBase: path.join(tmpDir, 'worktrees'), githubApp }),
       serverEventLogStore,
       authStore,
     });
@@ -551,6 +552,23 @@ describe('Server route ordering (regression)', () => {
       vi.restoreAllMocks();
       vi.unstubAllEnvs();
     }
+  });
+
+  it('真实中间件只将 GitHub 投递交给验签入口，普通 JSON 仍有 100 KB 限制', async () => {
+    const webhookSecret = 'webhook-size-fixture';
+    server = await startServer(buildRealServerWithEvents([], undefined, undefined, {
+      appId: '1', privateKey: 'unused', webhookSecret,
+    }));
+    const body = JSON.stringify({ zen: '合并'.repeat(24_000) }, null, 2);
+    const headers = {
+      'X-GitHub-Event': 'ping',
+      'X-Hub-Signature-256': 'sha256=' + crypto.createHmac('sha256', webhookSecret).update(body).digest('hex'),
+    };
+    const response = await requestRaw(server, 'POST', '/api/github/webhook', body, headers);
+    expect(response.status).toBe(200);
+    expect(JSON.parse(response.body).action).toBe('ignored-ping');
+    const sibling = await requestRaw(server, 'POST', '/api/github/webhook/self-test', body, headers);
+    expect(sibling.status).toBe(413);
   });
 
   it('real createServer exposes queryable /api/server-events before branch router fallback', async () => {

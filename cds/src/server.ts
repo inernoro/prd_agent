@@ -2829,17 +2829,13 @@ export function createServer(deps: ServerDeps): express.Express {
     }
     next();
   });
-  // `verify` is called with the raw buffer before body-parser parses it.
-  // We stash the bytes on req.rawBody so the GitHub webhook route can
-  // HMAC-verify the exact payload GitHub signed (re-serialized JSON
-  // would produce a different hash and fail signature checks).
+  // Peer sync still needs the original JSON bytes for its own signature check.
   // 全局 JSON body 解析器（默认上限 100kb）。以下路径例外，各自在路由内挂更大的解析器：
   //   - /api/reports：验收报告正文可达数 MB（HTML/Markdown 粘贴），路由自带 12mb 解析器
   //     （修复 PR #865 codex P2「大粘贴报告绕不过全局 JSON 解析器」）。
   //   - /api/bug-reports：快捷提 bug 允许 4 个 x 5MB 截图（base64 后更大），路由自带 16mb
   //     解析器；不跳过的话截图附件会在 body-parser 阶段就被全局 100kb 上限 413 掉，
   //     且响应是 HTML 不是 JSON，前端只能显示一段读不懂的报错。
-  // rawBody 仅签名校验类路由（GitHub webhook）需要，上述两个路径都不需要。
   // 转发给 MAP 的模型请求路径。只认这两条终点，不用裸前缀——`/api/design-artifacts/` 下
   // 还有用户自己的接口，那些该照常解析。
   const isDesignRuntimeModelProxyPath = (requestPath: string): boolean =>
@@ -2853,6 +2849,9 @@ export function createServer(deps: ServerDeps): express.Express {
   });
   app.use((req, res, next) => {
     if (isSealedStorageRequest(req)) return next();
+    // A merge can exceed the default 100 KB before HTTP and delivery logging
+    // start. Only the signed receiver reads its own bytes, never /self-test.
+    if (req.method === 'POST' && req.path === '/api/github/webhook') return next();
     if (normalizedPlanningPath(req.path) || normalizedDesignPath(req.path)) return next();
     if (req.path === '/api/reports' || req.path.startsWith('/api/reports/')) return next();
     if (req.path === '/api/code-reviews' || req.path.startsWith('/api/code-reviews/')) return next();

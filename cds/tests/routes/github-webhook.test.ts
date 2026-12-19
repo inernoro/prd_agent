@@ -2,9 +2,8 @@ import { SelfUpdateDeferredError } from '../../src/services/webhook-maintenance-
 /**
  * Integration tests for the /api/github/webhook receiver.
  *
- * Mounts the webhook router on a minimal Express app with the same
- * raw-body middleware production uses, then fires synthetic webhook
- * payloads through it. HTTP plumbing only — the dispatcher's own
+ * Mounts the webhook router with its own raw-body reader and sends
+ * signed payloads through it. HTTP plumbing only — the dispatcher's own
  * behaviour is covered by github-webhook-dispatcher.test.ts.
  */
 
@@ -133,14 +132,9 @@ describe('GitHub webhook route', () => {
     dispatchOverride?: (branchId: string, commitSha: string) => Promise<void>,
     branchOperationCoordinator?: BranchOperationCoordinator,
     githubApp: GitHubWebhookRouterDeps['githubApp'] = null,
+    runPushRules?: GitHubWebhookRouterDeps['runPushRules'],
   ): http.Server {
     const app = express();
-    // Same verify hook production uses — stashes rawBody on the request.
-    app.use(express.json({
-      verify: (req, _res, buf) => {
-        (req as { rawBody?: Buffer }).rawBody = buf;
-      },
-    }));
     const shell = new MockShell();
     const worktree = new MockWorktree(shell);
     deployCalls = [];
@@ -152,6 +146,7 @@ describe('GitHub webhook route', () => {
       shell,
       config,
       githubApp,
+      runPushRules,
       dispatchDeploy: dispatchOverride || (async (branchId, commitSha) => {
         deployCalls.push({ branchId, commitSha });
       }),
@@ -249,6 +244,93 @@ describe('GitHub webhook route', () => {
       'X-GitHub-Event': 'ping',
     });
     expect(res.status).toBe(401);
+  });
+
+  it.each(['push-first', 'image-first'])('大合并只触发目标提交的发布规则和一次镜像部署（%s）', async order => {
+    const sha = 'a'.repeat(40);
+    const repository = { id: 1, full_name: 'octocat/repo' };
+    const installation = { id: 42 };
+    const runPushRules = vi.fn(async () => 1);
+    stateService.setGithubAppWhitelistOwners(['octocat']);
+    stateService.addProject({
+      id: 'p1', slug: 'sample', name: 'Sample', kind: 'git', createdAt: '', updatedAt: '',
+      githubRepoFullName: repository.full_name, githubInstallationId: installation.id,
+      defaultDeployModes: { api: 'express' },
+    });
+    stateService.addBuildProfile({
+      id: 'api', projectId: 'p1', name: 'API', workDir: 'prd-api', command: '', containerPort: 5000,
+      dockerImage: 'example/api', deployModes: { express: {
+        label: '预构建', dockerImage: 'example/api:sha-${CDS_COMMIT_SHA}', prebuilt: true,
+      } },
+    });
+    server = startServer(undefined, undefined, undefined, null, runPushRules);
+    const send = (event: string, body: string) => request(server, 'POST', '/api/github/webhook', body, {
+      'X-GitHub-Event': event, 'X-GitHub-Delivery': randomUUID(),
+      'X-Hub-Signature-256': sign('whsec-test', body),
+    });
+    const push = JSON.stringify({
+      repository, installation, ref: 'refs/heads/main', after: sha,
+      commits: Array.from({ length: 35 }, (_, i) => ({
+        message: '合并录音改动', modified: Array.from({ length: 58 }, (_, j) =>
+          `prd-api/src/PrdAgent.Api/Controllers/DocumentStoreRecording${i}_${j}.cs`),
+      })),
+    }, null, 2);
+    expect(Buffer.byteLength(push)).toBeGreaterThan(100 * 1024);
+    const image = () => send('workflow_run', JSON.stringify({
+      repository, installation, action: 'completed', workflow_run: {
+        id: 17, name: 'Branch Image', path: '.github/workflows/branch-image.yml', head_sha: sha,
+        head_branch: 'main', head_repository: repository, status: 'completed', conclusion: 'success',
+        html_url: 'https://github.com/octocat/repo/actions/runs/17',
+      },
+    }));
+    if (order === 'image-first') {
+      expect((await image()).status).toBe(200);
+      expect(runPushRules).not.toHaveBeenCalled();
+      expect(deployCalls).toEqual([]);
+    }
+    const result = await send('push', push);
+    expect(result.status).toBe(200);
+    expect(runPushRules).toHaveBeenCalledWith(expect.objectContaining({
+      projectId: 'p1', branch: 'main', event: 'push', commitSha: sha,
+      changedPaths: expect.arrayContaining(['prd-api/src/PrdAgent.Api/Controllers/DocumentStoreRecording34_57.cs']),
+    }));
+    if (order === 'push-first') {
+      expect(deployCalls).toEqual([]);
+      expect((await image()).status).toBe(200);
+    }
+    expect((await image()).status).toBe(200);
+    expect(runPushRules).toHaveBeenCalledTimes(1);
+    expect(deployCalls).toEqual([{ branchId: 'sample-main', commitSha: sha }]);
+    expect(stateService.getBranch('sample-main')).toMatchObject({ githubCommitSha: sha, ciTargetSha: sha, ciImageStatus: 'ready' });
+  });
+
+  it('先验签再解析，错误签名和损坏的 JSON 不派发也不在日志回显正文', async () => {
+    server = startServer();
+    const body = 'private-marker' + 'x'.repeat(120 * 1024);
+    for (const [key, status] of [['other', 401], ['whsec-test', 400]] as const) {
+      const res = await request(server, 'POST', '/api/github/webhook', body, {
+        'X-GitHub-Event': 'push', 'X-Hub-Signature-256': sign(key, body),
+      });
+      expect(res.status).toBe(status);
+      expect(JSON.stringify(res.body)).not.toContain('private-marker');
+    }
+    expect(JSON.stringify(stateService.getGithubWebhookDeliveries())).not.toContain('private-marker');
+    expect(deployCalls).toEqual([]);
+  });
+
+  it('超出投递上限会留下可追查的 413，不派发', async () => {
+    server = startServer();
+    const body = 'x'.repeat(25 * 1024 * 1024 + 1);
+    const res = await request(server, 'POST', '/api/github/webhook', body, {
+      'X-GitHub-Event': 'push', 'X-GitHub-Delivery': 'oversized',
+      'X-Hub-Signature-256': sign('whsec-test', body),
+    });
+    expect(res.status).toBe(413);
+    expect(res.body.error).toBe('payload_too_large');
+    expect(stateService.getGithubWebhookDeliveries()).toMatchObject([{
+      deliveryId: 'oversized', dispatchAction: 'error', dispatchReason: expect.stringContaining('25 MB'),
+    }]);
+    expect(deployCalls).toEqual([]);
   });
 
   it('rejects requests with an invalid signature', async () => {
@@ -567,11 +649,6 @@ describe('GitHub webhook route', () => {
     });
 
     const app = express();
-    app.use(express.json({
-      verify: (req, _res, buf) => {
-        (req as { rawBody?: Buffer }).rawBody = buf;
-      },
-    }));
     const shell = new MockShell();
     class BoomWorktree extends WorktreeService {
       override async create(): Promise<void> { throw new Error('simulated git worktree failure'); }
@@ -823,11 +900,7 @@ describe('POST /api/projects/:id/github/link', () => {
 
   function startServer(): http.Server {
     const app = express();
-    app.use(express.json({
-      verify: (req, _res, buf) => {
-        (req as { rawBody?: Buffer }).rawBody = buf;
-      },
-    }));
+    app.use(express.json());
     /*
      * 生产上鉴权中间件会把「这把钥匙绑在哪个项目」盖到 req 上；这个测试只挂了
      * 路由，所以用一个测试头模拟那一步。不模拟的话 assertProjectAccess 走的是
@@ -1194,9 +1267,6 @@ describe('GitHub webhook route · 一仓多项目分发', () => {
 
   function startServer(): http.Server {
     const app = express();
-    app.use(express.json({
-      verify: (req, _res, buf) => { (req as { rawBody?: Buffer }).rawBody = buf; },
-    }));
     const shell = new MockShell();
     const worktree = new MockWorktree(shell);
     deployCalls = [];

@@ -140,7 +140,6 @@ describe('一仓多项目：清理请求要对每个项目都发出去', () => {
     };
     worktree = new MockWorktree(shell);
     const app = express();
-    app.use(express.json({ verify: (req, _res, buf) => { (req as { rawBody?: Buffer }).rawBody = buf; } }));
     app.use('/api', createGithubWebhookRouter({
       stateService,
       worktreeService: worktree,
