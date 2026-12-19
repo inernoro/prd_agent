@@ -283,6 +283,100 @@ test('往下拆：每一层都是整卡，横着铺在上一级下面，一排�
   await expect(card('d3a')).toBeAttached();
 });
 
+test('拖动后整理就近对齐，保留同级顺序和缩放，重开仍按这个顺序显示', async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 960 });
+  await installEmergenceFixture(page);
+  await page.goto('/emergence?tree=t-deep&node=d1b');
+  const card = (id: string) => page.locator(`.react-flow__node[data-id="${id}"]`);
+  const read = async () => Promise.all(['a', 'd1a', 'd1b', 'd1c'].map(async n => (await card(n).boundingBox())!));
+  await expect(card('d1b')).toBeInViewport();
+  await page.waitForTimeout(650);
+  const [, left, middle] = await read();
+  const y = middle.y + middle.height / 2;
+  await page.mouse.move(middle.x + middle.width / 2, y);
+  await page.mouse.down();
+  await page.mouse.move(left.x + left.width / 2 - 38, y + 29, { steps: 15 });
+  await page.mouse.up();
+  await expect.poll(async () => (await read())[2].x).toBeLessThan(left.x);
+  await page.getByTestId('tidy').click();
+  await page.waitForTimeout(550);
+  const [parent, a, b, c] = await read();
+  expect.soft(b.x, '第二张已拖到最左').toBeLessThan(a.x);
+  expect.soft(a.x).toBeLessThan(c.x);
+  expect.soft(b.width, '整理不缩成整棵树').toBeCloseTo(middle.width, 0);
+  expect.soft((b.x + c.x) / 2, '三张卡对准上级').toBeCloseTo(parent.x, 0);
+  expect.soft(a.x - b.x).toBeCloseTo(c.x - a.x, 0);
+  await expect(card('d1b')).toBeInViewport();
+  await page.getByTestId('tidy').click();
+  await page.waitForTimeout(500);
+  expect(await read()).toEqual([parent, a, b, c]);
+  await page.reload();
+  await expect(card('d1b')).toBeInViewport();
+  const [, first, second] = await read();
+  expect(second.x).toBeLessThan(first.x);
+});
+
+async function startDeepExplore(page: Page) {
+  await page.setViewportSize({ width: 1600, height: 960 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await installEmergenceFixture(page);
+  const detail = '**/api/emergence/trees/t-deep';
+  const response = page.waitForResponse(detail);
+  await page.goto('/emergence?tree=t-deep&node=d6a');
+  const { data } = await (await response).json();
+  const run = { id: 'mini', treeId: 't-deep', nodeId: 'd6a', kind: 'explore', status: 'Running', phase: 'spread',
+    revision: 1, picked: [], landed: 0, expected: 1, liveText: '', estimateSeconds: 30, createdAt: new Date().toISOString() };
+  let finish!: () => void;
+  const done = new Promise<void>(resolve => { finish = resolve; });
+  await page.route(detail, route => route.fulfill({ json: { success: true, data, error: null } }));
+  await page.route('**/api/emergence/trees/t-deep/runs', route => {
+    data.run = run;
+    return route.fulfill({ json: { success: true, data: { treeId: run.treeId, run }, error: null } });
+  });
+  await page.route('**/api/emergence/runs/mini/**', async route => {
+    await done;
+    data.nodes.push({ ...data.nodes.at(-1), id: 'result', parentId: 'd6a', parentIds: ['d6a'], runId: run.id });
+    data.run = null;
+    await route.fulfill({ contentType: 'text/event-stream', body: 'event: done\ndata: {}\n\n' });
+  });
+  const explore = page.locator('[data-id="d6a"]').getByRole('button', { name: /^继续探索/ });
+  await expect(explore).toBeInViewport();
+  await Promise.all([page.waitForResponse('**/api/emergence/trees/t-deep/runs', { timeout: 5500 }), explore.click()]);
+  await expect(page.getByTestId('growing')).toBeVisible();
+  await page.waitForTimeout(450);
+  return async () => {
+    finish();
+    const result = page.locator('.react-flow__node[data-id="result"]');
+    await expect(result).toBeAttached();
+    await page.waitForTimeout(500);
+    return result;
+  };
+}
+
+test('生成期间仅收起方向侧栏，完成时仍能看到整张新卡', async ({ page }) => {
+  const finish = await startDeepExplore(page);
+  await page.getByRole('button', { name: '收起方向' }).click();
+  await expect(page.getByRole('complementary', { name: '选定的方向' })).toHaveCount(0);
+  const result = await finish();
+  const pane = (await page.locator('.react-flow__pane').boundingBox())!, box = (await result.boundingBox())!;
+  expect(box.y).toBeGreaterThanOrEqual(pane.y);
+  expect(box.y + box.height).toBeLessThanOrEqual(pane.y + pane.height - 92);
+});
+
+test('生成期间拖动小地图，完成时不再抢回视野', async ({ page }) => {
+  const finish = await startDeepExplore(page);
+  const viewport = () => page.locator('.react-flow__viewport').evaluate(el => el.style.transform);
+  const before = await viewport(), mini = (await page.locator('.emw-mini svg').boundingBox())!;
+  await page.mouse.move(mini.x + 65, mini.y + 74);
+  await page.mouse.down();
+  await page.mouse.move(mini.x + 65, mini.y + 16, { steps: 8 });
+  await page.mouse.up();
+  const held = await viewport();
+  expect(held).not.toBe(before);
+  await finish();
+  expect(await viewport()).toBe(held);
+});
+
 const threeSources = async (page: Page) => {
   await page.getByTestId('add-material').click();
   await page.getByRole('menuitem', { name: '选知识库' }).click();
