@@ -689,7 +689,7 @@ export function PlanningDetailDialog({
     onSelect(next);
   }
   return <Dialog open onOpenChange={open => { if (!open) onClose(); }}>
-    <DialogContent frame className={`ep-dialog ep-dialog--detail${item.kind === 'debt' ? ' ep-dialog--debt-detail' : ''}`} overlayClassName="ep-dialog-overlay">
+    <DialogContent frame data-surface-dialog="" className={`ep-dialog ep-dialog--detail${item.kind === 'debt' ? ' ep-dialog--debt-detail' : ''}`} overlayClassName="ep-dialog-overlay">
       <div className="ep-detail-strip">
         <PlanningBadge tone={item.kind === 'debt' ? 'accent' : 'info'}>{kindLabels[item.kind]}</PlanningBadge>
         <code title={item.id}>{shortId(item.id)}</code>

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { MotionLink as Link } from '@/components/layout/RouteMotion';
+import { MotionLink as Link, useCardOrigin } from '@/components/layout/RouteMotion';
 import { SurfaceCard } from '@/components/layout/SurfaceCard';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { ArrowUpRight, Check, ClipboardList, Copy, RotateCw } from 'lucide-react';
@@ -17,6 +17,7 @@ import type { ReleaseApprovalDetail, ReleaseApprovalInbox } from '../../../../sr
 
 const field = 'w-full min-w-0 rounded-md border border-input bg-background px-3 py-2 text-sm';
 type Command = 'approve' | 'reject' | 'reapply';
+type MainReview = { mainSha: string; candidateSha: string; checkedAt: string };
 
 type InboxScope = { projectId: string; targetId: string };
 type Filter = 'all' | 'review' | 'mine';
@@ -133,6 +134,7 @@ function ApprovalDetail({ id, scope, onScope, onResolved, onChanged }: {
   id: string; scope?: InboxScope; onScope: (scope: InboxScope) => void; onResolved: (id: string) => void; onChanged: () => void;
 }): JSX.Element {
   const navigate = useNavigate();
+  const inbox = useCardOrigin(`approval:${id}`);
   const canManage = useCanManageConsole();
   const [read, setRead] = useState<ReleaseApprovalRead<ReleaseApprovalDetail>>();
   const { result: data, error: loadError } = read || {};
@@ -143,6 +145,9 @@ function ApprovalDetail({ id, scope, onScope, onResolved, onChanged }: {
   const [minutes, setMinutes] = useState('60');
   const [sending, setSending] = useState(false);
   const [submitError, setSubmitError] = useState('');
+  const [proof, setProof] = useState<MainReview>();
+  const [checkFailure, setCheckFailure] = useState('');
+  const [checkAttempt, setCheckAttempt] = useState(0);
   const activeRead = useRef<{ controller: AbortController; startedAt: number } | null>(null);
   const submitting = useRef(false);
   const lastStatus = useRef<ReleaseApprovalDetail['authorization']['status']>();
@@ -150,6 +155,31 @@ function ApprovalDetail({ id, scope, onScope, onResolved, onChanged }: {
   useEffect(() => { if (command) decisionField.current?.focus(); }, [command]);
   const now = useNowTick(Boolean(data));
   const endpoint = `/api/releases/authorizations/${encodeURIComponent(id)}`;
+  const candidate = data?.authorization;
+  const checkingMain = command === 'approve' && candidate?.kind === 'single' && candidate.action === 'release'
+    && !candidate.scheduledJobId && data?.viewer.mayReview && releaseApprovalState(candidate, now) === 'pending';
+  const retryMain = () => {
+    setProof(undefined);
+    setCheckFailure('');
+    setCheckAttempt(n => n + 1);
+  };
+  useEffect(() => {
+    if (!checkingMain || !candidate) return;
+    const controller = new AbortController();
+    void apiRequest<{ review: MainReview }>(`${endpoint}/recheck`, {
+      method: 'POST', signal: controller.signal, body: {},
+    }).then(({ review }) => {
+      if (controller.signal.aborted) return;
+      if (!review || review.candidateSha !== candidate.candidateSha || !/^[a-f0-9]{40}$/i.test(review.mainSha)) {
+        setCheckFailure('未取得该版本的复核结果，请刷新申请后重试。');
+        return;
+      }
+      setProof(review);
+    }).catch(error => {
+      if (!controller.signal.aborted) setCheckFailure(releaseGovernanceFailure(error));
+    });
+    return () => controller.abort();
+  }, [checkingMain, candidate?.candidateSha, endpoint, checkAttempt]);
   const readApproval = useCallback((replace = false) => {
     const startedAt = Date.now();
     const reading = activeRead.current;
@@ -198,6 +228,7 @@ function ApprovalDetail({ id, scope, onScope, onResolved, onChanged }: {
 
   function close() {
     if (sending) return;
+    if (inbox) { navigate(-1); return; }
     const record = data?.authorization;
     const target = record || scope;
     navigate(target ? releaseApprovalInboxPath(target.projectId, target.targetId) : '/release-center/approval', { replace: true });
@@ -235,6 +266,7 @@ function ApprovalDetail({ id, scope, onScope, onResolved, onChanged }: {
       : state === 'approved' ? `由 ${approvedLabel} 批准。${record.scheduledJobId ? '等待指定任务执行。' : '接下来由申请人执行。'}`
         : (record.decisionReason || '在下方查看审批记录。');
   function open(nextCommand: Command) {
+    setProof(undefined); setCheckFailure(''); setNotice('');
     setReason(nextCommand === 'reapply' ? record.reason : ''); setSubmitError(''); setCommand(nextCommand);
   }
   async function copyLink() {
@@ -242,7 +274,7 @@ function ApprovalDetail({ id, scope, onScope, onResolved, onChanged }: {
     catch { setShowLink(true); setNotice('请复制下方的审批链接'); }
   }
   async function submit() {
-    if (!command || submitting.current || loadError || (command === 'reapply' ? !reapply : !review)) return;
+    if (!command || submitting.current || loadError || (checkingMain && !proof) || (command === 'reapply' ? !reapply : !review)) return;
     submitting.current = true;
     activeRead.current?.controller.abort();
     activeRead.current = null;
@@ -257,12 +289,19 @@ function ApprovalDetail({ id, scope, onScope, onResolved, onChanged }: {
         });
         onChanged(); navigate(releaseApprovalPath(result.authorization.id, record), { replace: true }); return;
       }
-      const result = await apiRequest<{authorization: ReleaseApprovalDetail['authorization']}>(`${endpoint}/${command}`, { method:'POST', body:{ reason:reason.trim() } });
+      const mainReview = checkingMain && proof
+        ? { mainSha: proof.mainSha, candidateSha: proof.candidateSha, allowUnrelatedAdvance: true } : undefined;
+      const result = await apiRequest<{authorization: ReleaseApprovalDetail['authorization']}>(`${endpoint}/${command}`, { method:'POST', body:{ reason:reason.trim(), mainReview } });
       lastStatus.current = result.authorization.status;
       setRead({ key: endpoint, result: { ...data!, authorization: result.authorization } });
       setCommand(undefined); onChanged();
       setNotice(command === 'approve' ? '批准已保存，申请人可以继续执行' : '拒绝已保存');
-    } catch (error) { setSubmitError(releaseGovernanceFailure(error)); }
+    } catch (error) {
+      if (checkingMain && error instanceof ApiError && (error.body as { code?: string } | null)?.code === 'release_main_changed') {
+        setNotice('意见已保留。请核对更新后的主干，再确认批准。');
+        retryMain();
+      } else setSubmitError(releaseGovernanceFailure(error));
+    }
     finally { submitting.current = false; setSending(false); }
   }
   const commandLabel = command === 'reapply' ? '重新申请' : command === 'reject' ? '拒绝申请' : '填写批准意见';
@@ -289,6 +328,7 @@ function ApprovalDetail({ id, scope, onScope, onResolved, onChanged }: {
           <summary className="cursor-pointer text-sm font-medium">申请依据与审批记录</summary>
           <div className="mt-2 space-y-2 text-sm"><p className="whitespace-pre-wrap break-words">{record.reason}</p>
             <div className="break-all text-xs text-muted-foreground">候选版本：{record.candidateSha}<br />主干依据：{record.mainSha}
+              {record.mainReview ? <><br />批准时复核的主干：{record.mainReview.mainSha}</> : null}
               {record.deploymentVersionId ? <><br />固定部署版本：{record.deploymentVersionId}</> : null}
               {record.rollbackReleaseId ? <><br />回滚记录：{record.rollbackReleaseId}</> : null}
               {record.scheduledJobId ? <><br />执行任务：{record.scheduledJobId}</> : null}
@@ -298,6 +338,17 @@ function ApprovalDetail({ id, scope, onScope, onResolved, onChanged }: {
         </details>
         {command ? <div className="space-y-2 rounded-md border border-[hsl(var(--hairline))] px-3 py-3">
           <p className="text-sm font-semibold">{commandLabel}</p>
+          {checkingMain ? <div className="space-y-1 text-sm" aria-live="polite">
+            {checkFailure ? <div role="alert">{checkFailure} <Button variant="outline" onClick={retryMain}>重新核验</Button></div>
+              : !proof ? <p className="flex items-center gap-2"><RotateCw className="size-4 animate-spin" />正在核验主干，可以先填写意见…</p>
+              : <>
+                <p className="break-words text-ok">{proof.mainSha === record.mainSha
+                  ? `主干 ${proof.mainSha.slice(0, 10)} 核验通过。`
+                  : `主干从 ${record.mainSha.slice(0, 10)} 更新至 ${proof.mainSha.slice(0, 10)}，未改动本次发布涉及的文件。`}
+                  本次只发布 <code>{proof.candidateSha.slice(0, 10)}</code>。</p>
+                <p className="text-xs leading-5 text-muted-foreground">确认后，发布前仍会复核。主干仅更新其他文件时沿用本次批准，版本、环境或线上基线变化时停止发布。</p>
+              </>}
+          </div> : null}
           {command === 'reapply' ? <label className="block text-sm">有效期<select className={`${field} mt-1`} value={minutes} onChange={e => setMinutes(e.target.value)}><option value="15">15 分钟</option><option value="60">1 小时</option><option value="240">4 小时</option><option value="1440">24 小时</option></select></label> : null}
           <label className="block text-sm">{command === 'reapply' ? '申请目的（至少 8 字）' : '审批意见（至少 4 字）'}<textarea ref={decisionField} className={`${field} mt-1`} rows={2} value={reason} onChange={e => setReason(e.target.value)} /></label>
           {submitError ? <p role="alert" className="text-sm text-bad">{submitError}</p> : null}
@@ -312,7 +363,7 @@ function ApprovalDetail({ id, scope, onScope, onResolved, onChanged }: {
         <div className="flex flex-wrap justify-end gap-2">
           {command ? <>
             <Button variant="outline" disabled={sending} onClick={() => setCommand(undefined)}>取消</Button>
-            <Button variant={command === 'reject' ? 'destructive' : 'default'} disabled={Boolean(loadError) || sending || (command === 'reapply' ? !reapply || reason.trim().length < 8 : !review || reason.trim().length < 4)} onClick={() => void submit()}>{sending ? '正在保存…' : command === 'reapply' ? '提交新申请' : command === 'reject' ? '确认拒绝' : '确认批准'}</Button>
+            <Button variant={command === 'reject' ? 'destructive' : 'default'} disabled={Boolean(loadError) || sending || Boolean(checkingMain && !proof) || (command === 'reapply' ? !reapply || reason.trim().length < 8 : !review || reason.trim().length < 4)} onClick={() => void submit()}>{sending ? '正在保存…' : command === 'reapply' ? '提交新申请' : command === 'reject' ? '确认拒绝' : '确认批准'}</Button>
           </> : <>
             <Button variant={loadError ? 'default' : 'ghost'} onClick={() => readApproval(true)}><RotateCw />刷新申请</Button>
             {review && !loadError ? <><Button variant="outline" onClick={() => open('reject')}>拒绝</Button><Button onClick={() => open('approve')}><Check />批准申请</Button></> : null}

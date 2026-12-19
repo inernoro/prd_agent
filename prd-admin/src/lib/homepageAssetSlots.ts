@@ -150,9 +150,9 @@ export const DEMO_VIDEO_SLOTS: DemoVideoSlot[] = [
   {
     id: 'skill-openapi.agent-paste',
     slot: 'demo.skill-openapi.agent-paste.video',
-    label: '接入 AI · 粘贴密钥给智能体',
+    label: '接入 AI · MAP 技能短口令',
     hint:
-      '录一段 10-30 秒的流程：在海鲜市场创建 Key → 点「复制给智能体使用」→ 切到 Claude Code / Codex 粘贴 → AI 自动 export 环境变量 + 下载 findmapskills 技能的全过程。建议 16:9、MP4 或 WebM、≤ 20 MB。未上传时前端会显示静态占位卡。',
+      '演示从智能体接入台选择客户端并复制短口令，展示只读自检结果。必须遮挡口令与密钥。建议 16:9、MP4 或 WebM、≤ 20 MB。未上传时前端会显示静态占位卡。',
   },
 ];
 

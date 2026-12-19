@@ -337,3 +337,23 @@ def test_success_with_conflicting_evidence_never_completes(site, op, proof):
     site.replies.append((200, {"receipt": receipt("completed", opId=op, verification=proof)}))
     data = site.run(3, "operator", "status", "req-1")
     assert data["status"] == "unknown" and data["nextAction"] == "verify_result" and "verification" not in data
+
+
+def test_release_restore_requires_verified_counts_without_private_content(site):
+    op = "release.restore-logs"
+    proof = dict(kind="release_log_window", runs=2, restored=960, checked=True)
+    site.replies.append((200, {"receipt": receipt("completed", opId=op, verification={**proof, "logs": PRIVATE})}))
+    assert site.run(0, "operator", "wait", "req-1", "--timeout", "3")["verification"] == proof
+    for extra in [{}, {"verification": {**proof, "restored": 1000}},
+                  {"verification": {**proof, "checked": False}}, {"verification": {**proof, "runs": True}}]:
+        site.replies.append((200, {"receipt": receipt("completed", opId=op, **extra)}))
+        result = site.run(3, "operator", "status", "req-1")
+        assert result["status"] == "unknown" and result["nextAction"] == "verify_result"
+
+
+def test_operator_restore_expired_source(site):
+    site.replies.append((200, {"receipt": receipt("expired", "release_log_source_expired",
+                                                 opId="release.restore-logs", retryable=True)}))
+    result = site.run(1, "operator", "status", "req-1")
+    assert result["code"] == "release_log_source_expired" and "主控重启" in result["message"]
+    assert result["nextAction"] == "request_again" and result["retryable"] is True

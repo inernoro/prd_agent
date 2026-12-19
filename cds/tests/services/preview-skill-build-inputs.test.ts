@@ -74,7 +74,8 @@ describe('preview image bundled skill inputs', () => {
     expect(steps[smokeIndex].run).toContain('python3 cds/scripts/smoke-preview-runtime.py');
     expect(steps[smokeIndex]['continue-on-error']).not.toBe(true);
     expect(steps[publishIndex].if).toBe('success()');
-    expect(steps[publishIndex].run).toBe(`docker push ${image}`);
+    expect(steps[publishIndex].run).toBe('bash cds/scripts/push-cds-image.sh "$IMAGES/cds-preview:candidate-$GITHUB_SHA"');
+    expect(image).toBe('ghcr.io/${{ github.repository_owner }}/${{ github.event.repository.name }}/cds-preview:candidate-${{ github.sha }}');
   });
 });
 
@@ -87,7 +88,12 @@ describe('verified build reuse', () => {
     const limits = String(build['timeout-minutes']).match(manual);
     expect(limits).not.toBeNull();
     const parallel = Math.max(Number(tests['timeout-minutes']), Number(web['timeout-minutes']), Number(limits![2]));
-    expect(Number(prepare['timeout-minutes']) + parallel + Number(publish['timeout-minutes'])).toBeLessThanOrEqual(10);
+    const publication = String(publish['timeout-minutes']).match(/^\$\{\{ needs\.prepare\.outputs\.reuse == 'true' && (\d+) \|\| (\d+) \}\}$/);
+    expect(publication).not.toBeNull();
+    const preparation = Number(prepare['timeout-minutes']);
+    expect(preparation + parallel + Number(publication![2])).toBeLessThanOrEqual(10);
+    expect(preparation + Number(publication![1])).toBeLessThanOrEqual(10);
+    expect(Number(publication![1])).toBeGreaterThan(2);
   });
 
   it('fingerprints exactly the inputs that trigger a build', () => {
@@ -187,7 +193,7 @@ describe('verified build reuse', () => {
   it('keeps the stamped revision out of reusable dist assets and the public directories out of the bundle', () => {
     const lines = fs.readFileSync(path.join(repoRoot, 'cds/Dockerfile.dist'), 'utf8').split(/\r?\n/);
     // The GitHub runner's built-in frontend rejected --exclude. Keep the parser pinned at the first byte.
-    expect(lines[0]).toMatch(/^# syntax=docker\/dockerfile:1\.19\.0@sha256:[a-f0-9]{64}$/);
+    expect(lines[0]).toBe('# syntax=mirror.gcr.io/docker/dockerfile:1.19.0@sha256:b6afd42430b15f2d2a4c5a02b919e98a525b785b1aaff16747d2f623364e39b6');
     const copies = lines.filter(line => line.startsWith('COPY '));
     expect(copies).toEqual([
       'COPY --link web/dist/tutorials /web-dist/tutorials',
@@ -303,4 +309,12 @@ describe('parallel build and promotion gates', () => {
       }
     },
   );
+});
+
+it('builds both CDS runtime images with the same Docker Official Image independently of Hub', () => {
+  for (const file of ['Dockerfile.preview', 'Dockerfile.design-cover']) {
+    const input = fs.readFileSync(path.join(repoRoot, 'cds', file), 'utf8');
+    expect(input.match(/^ARG CDS_NODE_BASE=(.+)$/m)?.[1]).toBe('public.ecr.aws/docker/library/node:20-slim');
+    expect(input.match(/^FROM (.+)$/m)?.[1]).toBe('${CDS_NODE_BASE}');
+  }
 });

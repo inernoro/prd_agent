@@ -3921,11 +3921,13 @@ case "$CMD" in
     # systemd Restart=always 会无限重启,污染日志且永远起不来。
     # 显式 exit 78(EX_CONFIG)告诉 systemd 这是配置/依赖问题,operator 看 status
     # 一眼区分"代码 bug 崩"vs"依赖装不上",对应不同 runbook。
+    master_install_start="${EPOCHREALTIME:-}"
     if ! CI=true pnpm install --frozen-lockfile --prefer-offline; then
       err "[master-run] pnpm install 失败 — 中止启动,避免 node 用陈旧 node_modules"
       err "[master-run] 排查: (a) pnpm-lock.yaml 是否与 package.json 同步 (b) ~/.pnpm-store 是否健康 (c) 磁盘空间"
       exit 78  # EX_CONFIG — operator 友好的 systemd 退出码
     fi
+    master_install_end="${EPOCHREALTIME:-}"
 
     # ── self-sync forwarder ────────────────────────────────────────────
     # master self-update 只更新控制面时不应重启业务面的 forwarder。这里不再看
@@ -3933,8 +3935,12 @@ case "$CMD" in
     # src/forwarder-main.ts / src/forwarder/*.ts / src/widget-script.ts
     # 真的变化才重启 forwarder；发布包没有源码时才 fallback 到 dist JS。
     sync_forwarder_if_needed
-
+    master_sync_end="${EPOCHREALTIME:-}"
+    unset CDS_MASTER_LAUNCH_TIMING
     if [ "${CDS_SYSTEMD_MASTER_PARENT_PID:-}" = "$PPID" ]; then
+      if [ -n "$master_install_start" ] && [ -n "$master_install_end" ] && [ -n "$master_sync_end" ]; then
+        export CDS_MASTER_LAUNCH_TIMING="$$:$master_install_start:$master_install_end:$master_sync_end"
+      fi
       # A hint only. The probe still checks the parent, executable, start
       # time and port ownership, including after the HTTP round trip.
       record="$(mktemp "$STATE_DIR/.unit-child.XXXXXX")"

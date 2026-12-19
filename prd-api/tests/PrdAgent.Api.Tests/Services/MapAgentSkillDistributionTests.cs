@@ -72,6 +72,12 @@ public class MapAgentSkillDistributionTests
         }
         Assert.Equal(files.Count, manifest.GetProperty("files").GetArrayLength());
         Assert.Contains("map-agent/SKILL.md", files.Keys);
+        var guide = Assert.IsType<ContentResult>(controller.MapAgentGuide());
+        Assert.Equal(Encoding.UTF8.GetString(files["map-agent/SKILL.md"]), guide.Content);
+        Assert.Contains("/api/mcp/pair", guide.Content);
+        Assert.Contains("map_defect_start_next", guide.Content);
+        Assert.Contains("map_defect_share_view", guide.Content);
+        Assert.DoesNotContain("sk-ak-", guide.Content);
         Assert.Contains("map-agent/scripts/skill_manager.py", files.Keys);
         Assert.DoesNotContain("map-agent/scripts/test_skill_manager.py", files.Keys);
     }

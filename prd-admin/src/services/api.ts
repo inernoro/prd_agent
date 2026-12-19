@@ -297,6 +297,7 @@ export const api = {
   // ============ Dashboard 仪表盘 ============
   dashboard: {
     notifications: {
+      claimToast: () => '/api/dashboard/notifications/claim-toast',
       handleBatch: () => '/api/dashboard/notifications/handle-batch',
       list: () => '/api/dashboard/notifications',
       handle: (id: string) => `/api/dashboard/notifications/${id}/handle`,
@@ -659,7 +660,6 @@ export const api = {
     },
     automation: {
       console: () => '/api/defect-agent/agent/automation-console',
-      ensureAuthorization: () => '/api/defect-agent/agent/authorization/ensure',
       runs: () => '/api/defect-agent/agent/runs',
       next: () => '/api/defect-agent/agent/next',
     },
@@ -1237,6 +1237,7 @@ export const api = {
   },
   // ============ Web Hosting 网页托管 ============
   webPages: {
+    readerChecks: (id: string) => `/api/web-pages/${encodeURIComponent(id)}/edits/reader-checks`,
     upload: () => '/api/web-pages/upload',
     optimizationUploads: () => '/api/web-pages/optimization/uploads',
     optimizationUploadChunk: (sessionId: string, chunkIndex: number) => `/api/web-pages/optimization/uploads/${sessionId}/chunks/${chunkIndex}`,
@@ -1376,6 +1377,7 @@ export const api = {
 
   // ============ Document Store 文档空间 ============
   documentStore: {
+    readerChecks: (id: string) => `/api/document-store/entries/${encodeURIComponent(id)}/reader-checks`,
     trash: {
       list: () => '/api/document-store/stores/trash',
       restore: (kind: 'entry' | 'store', id: string) => `/api/document-store/${kind === 'store' ? 'stores' : 'entries'}/${encodeURIComponent(id)}/restore`,

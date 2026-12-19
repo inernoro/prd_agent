@@ -110,8 +110,9 @@ describe('human project access UI wiring', () => {
     const activity = branches.indexOf("observeExperienceStream(apiUrl('/api/activity-stream'))");
     expect(activity).toBeGreaterThan(-1);
     const effect = branches.slice(branches.lastIndexOf('useEffect(() => {', activity), branches.indexOf('const branches =', activity));
-    expect(effect).toMatch(/if \(!canManageConsole\) return;\s*const diagnostics = observeExperienceStream/);
-    expect(effect).toContain('const source = new EventSource(diagnostics.url);');
+    expect(effect).toMatch(/if \(!canManageConsole\) return;\s*return subscribeActivityStream\(/);
+    expect(effect).toContain('if (pauseStream || (combineActivity && !separateActivity)) return;');
+    expect(read('lib/activityStream.ts')).toContain('source = new EventSource(diagnostics.url);');
     expect(effect).toContain('}, [canManageConsole, combineActivity, separateActivity, pauseStream, acceptActivity]);');
     expect(branches).toContain('const combineActivity = http1 && canManageConsole && Boolean(projectId)');
     expect(branches).toContain("const query = combineActivity ? '&activity=1&consoleEvents=1' : ''");

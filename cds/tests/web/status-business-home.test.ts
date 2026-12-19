@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { businessProjects, catalogProjects, explainTarget, homeState, readStatusLocation, sortHomeTargets } from '../../web/src/lib/statusHome.js';
+import { businessProjects, catalogProjects, explainTarget, homeState, readStatusLocation, sortHomeTargets, targetStory } from '../../web/src/lib/statusHome.js';
 import type { UptimeTargetSummary } from '../../web/src/lib/monitorCenter.js';
 const now = 1_700_000_000_000;
 function target(over: Partial<UptimeTargetSummary> = {}): UptimeTargetSummary {
@@ -42,4 +42,16 @@ describe('通知落点与指标解释', () => {
     expect(explainTarget(t).impact).toContain('不能断言');
     expect(explainTarget(target({ name: 'Webhook 派发' })).meaning).not.toContain('积压');
   });
+});
+
+it('窗口记录以业务说明为准，不能把事件的年龄读成当前中断时长', () => {
+  const t = target({ status: 'down', statusSince: now - 11 * 3600_000,
+    healthCheck: { componentId: 'custom-check', field: 'observedValue', op: 'lte', value: '0',
+      guidance: { issue: '预览页曾连不上状态服务', target: '状态更新', windowSeconds: 21600, readingLabel: '连接失败次数', impact: '页面进度可能滞后', action: '查看部署记录' } },
+    lastSample: { t: now, up: false, ms: 12, measurement: { name: '连接失败', actual: 3, op: 'lte', expected: '0', field: 'observedValue' } } });
+  expect(targetStory(t, now)).toMatchObject({ title: '预览页曾连不上状态服务', evidence: expect.stringContaining('6 小时 · 连接失败次数 3') });
+  expect(targetStory(t, now).evidence).not.toContain('持续');
+  expect(explainTarget(t).action).toBe('查看部署记录');
+  expect(targetStory({ ...t, lastSample: { ...t.lastSample!, noData: true } }, now).title).toContain('未取得读数');
+  expect(targetStory(t, now + 3600_000).title).toContain('没有按时更新');
 });

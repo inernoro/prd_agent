@@ -13,77 +13,29 @@ Agent 必须优先使用 A/B。不得要求用户把长期密钥粘进对话；�
 
 项目凭据由 CLI 静默保存到当前仓库 `.cds/credentials.json` 并加入本地 git exclude。显式环境变量仍可覆盖项目配置，但仅用于 CI 或旧版兼容。
 
-## 双层认证：CDS 层 vs 后端业务层
+## 双层认证与 401 诊断
 
-```
-┌─────────────────────────────────────────────────────┐
-│                    AI Agent                         │
-│                                                     │
-│  Layer 1: CDS 管理层                                │
-│   Header: X-AI-Access-Key: $AI_ACCESS_KEY          │
-│   用途: 调 /api/branches /api/projects 等 CDS API   │
-│   读取: CDS master 进程 env                         │
-│                                                     │
-│  Layer 2: 业务后端层（部署到 CDS 的应用）             │
-│   Header: X-AI-Access-Key: $APP_KEY                │
-│   Header: X-AI-Impersonate: <真实用户名>            │
-│   用途: 调 api.xxx.com/api/users 等业务 API         │
-│   读取: Docker 容器内 env                           │
-└─────────────────────────────────────────────────────┘
-```
+| 目标 | 身份与证据 |
+|---|---|
+| CDS 控制面 | 用项目授权查询目标实例、项目和分支。授权范围以服务端核验为准。 |
+| MAP 业务面 | 确认业务服务单独注入的 `AI_ACCESS_KEY` 和本次获准的 `MAP_AI_USER`。业务请求由受控客户端发送 `X-AI-Access-Key` 和 `X-AI-Impersonate`。 |
 
-**关键**：两个 `AI_ACCESS_KEY` 可能相同也可能不同。容器内的 env 由 CDS 的 customEnv 注入，不自动等于 CDS master 的 env。排查 401 时第一步就是 `cdscli branch exec <id> --profile api 'printenv AI_ACCESS_KEY'` 比对。
+变量同名不能证明值或权限相同。只在相应目标内检查**是否已配置**和**认证是否成功**。不输出密钥、环境清单、用户列表、凭据文件或原始认证响应，不将一层的凭据发往另一层。
 
-## 401 快速诊断决策树（层 2）
-
-```
-收到业务 API 401
-│
-├─ Step 1: 容器里 AI_ACCESS_KEY 存在吗？
-│   $ cdscli branch exec <id> --profile api 'printenv AI_ACCESS_KEY'
-│   ├─ 空 → CDS customEnv 未注入 → `cdscli env set AI_ACCESS_KEY=xxx --scope <projectId>` 后 redeploy
-│   └─ 有 → Step 2
-│
-├─ Step 2: X-AI-Impersonate 的用户真的存在吗？
-│   $ cdscli branch exec <id> --profile api 'curl -s localhost:5000/api/users'
-│   ├─ 拿到用户列表 → 用真实 username 替换（禁止 "admin" / "root" 猜测）
-│   └─ 也 401 → Step 3
-│
-├─ Step 3: 看错误体精确文案
-│   "AI Access Key authentication not configured" → .NET 没读到 env
-│   "Invalid AI Access Key"                       → 值不匹配
-│   "User 'xxx' not found"                        → 用户名错
-│   "User 'xxx' is disabled"                      → 用户被禁用
-│   "未授权" (中文)                                → Admin 权限中间件拦截，检查端点是否存在
-│
-└─ Step 4: 端点可能根本不存在
-    AdminPermissionMiddleware 会把未知路径也返 401（而非 404）。
-    用 JWT 验证路径存在后再排查 AI key。
-```
+| 已核实的现象 | 处理边界 |
+|---|---|
+| 业务服务未配置认证 | 核实目标作用域、注入状态和运行实例。配置或重部署需另有授权。 |
+| 认证不匹配 | 核对实例和凭据来源，只报告状态。不试用其他项目的身份。 |
+| 用户不存在、停用或无权限 | 停止该操作，核对获准身份或走正式批准流程。不得猜管理员、枚举或改用他人账户。 |
+| 路由不明 | 先查实际路由与中间件。未知路径也可能返回 401，不能据此判定密钥错误。 |
 
 ## 项目 key 403 project_mismatch
 
-用户粘的 `CDS_PROJECT_KEY` 与当前操作的项目 ID 不匹配时，CDS 返回：
+项目凭据与操作目标不一致时立即停止。先核对实例、项目和仓库。确认目标后，按需在目标项目目录使用 `cdscli connect --project <projectId>` 发起页面批准，不索要或展示密钥。
 
-```json
-{
-  "error": "project_mismatch",
-  "expected": "prd-agent-2",
-  "got": "defect-agent",
-  "message": "这把 key 只能操作 prd-agent-2 项目，请让用户在目标项目页重新「授权 Agent」"
-}
-```
+## 认证边界
 
-**正确处理**：在目标项目目录重新运行 `cdscli connect --project <got>`，让用户在页面批准；不要索要或展示 key。
-
-## 反面案例（禁止复发）
-
-| [FAIL] 错误 | [OK] 正确 |
-|---------|---------|
-| 用 `X-Cds-Internal: 1` | 用 `X-AI-Access-Key`，`Internal` 是 CDS 代理内部用的，AI 用会在 Activity Monitor 上没 AI 标志 |
-| `X-AI-Impersonate: admin` | 先 `cdscli branch exec <id> --profile api 'curl localhost:5000/api/users'` 拿真实用户名 |
-| 项目 key 试图 `POST /api/projects` | 切到 bootstrap 或 global key（cdsg_*）|
-| 401 直接说"key 错了" | 按决策树四步定位，区分 env 未注入 / 值错 / 用户不存在 / 端点不存在 |
+内部代理标记不得用于 Agent 请求。项目授权不能用于新建项目，确需建项目时走独立授权。保留实际调用身份与审计记录。
 
 ## 目标绑定与恢复
 

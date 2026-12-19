@@ -746,12 +746,15 @@ describe('部署心跳过期后的精确租约回收', () => {
     const state = { getAllBranches: () => entries };
     vi.useFakeTimers();
     const clock = vi.spyOn(performance, 'now').mockImplementation(() => Date.now());
-    let wiring: { timer: ReturnType<typeof setInterval>; check: () => void; stop: () => void } | undefined;
+    let wiring: { timer: ReturnType<typeof setInterval>; check: () => void; stop: () => void; inspected: () => void } | undefined;
     try {
-      wiring = new Function('stateService', 'config', 'isRemoteExecutorOwned', 'containerService', 'shutdownInProgress',
-        source.slice(begin, end) + 'deploymentMemoryReconciler.unref?.(); return { timer: deploymentMemoryReconciler, check: reconcileRecoveredMemory, stop: () => { shutdownInProgress = true; } };')(
+      wiring = new Function('stateService', 'config', 'isRemoteExecutorOwned', 'containerService', 'shutdownInProgress', 'startupInspectionPending',
+        source.slice(begin, end) + 'deploymentMemoryReconciler.unref?.(); return { timer: deploymentMemoryReconciler, check: reconcileRecoveredMemory, stop: () => { shutdownInProgress = true; }, inspected: () => { startupInspectionPending = false; } };')(
         state, { mode: 'master' }, (id: string | undefined) => Boolean(id),
-        { reconcileDeploymentMemoryReservations: reconcile }, false);
+        { reconcileDeploymentMemoryReservations: reconcile }, false, true);
+      wiring!.check();
+      expect(reconcile).not.toHaveBeenCalled();
+      wiring!.inspected();
       wiring!.check(); wiring!.check();
       expect(reconcile).toHaveBeenCalledTimes(1);
       await vi.advanceTimersByTimeAsync(60_000);
@@ -784,7 +787,12 @@ describe('部署心跳过期后的精确租约回收', () => {
     const restore = source.indexOf('restoreDeploymentMemoryReservations(localMemoryBranches,');
     expect(restore).toBeGreaterThan(source.indexOf('const containerService = new ContainerService('));
     expect(restore).toBeLessThan(source.indexOf('const app = createServer('));
-    expect(source.slice(restore)).toMatch(/^restoreDeploymentMemoryReservations\(localMemoryBranches,\s+branch => stateService\.getEffectiveProfilesForBranch\(branch\), \{ shell \}/);
+    expect(source.slice(source.indexOf('async function recoverReservations()'), restore))
+      .toContain('await containerService.restoreStaticWebRuntimes(branches)');
+    expect(source.slice(restore)).toMatch(/^restoreDeploymentMemoryReservations\(localMemoryBranches,\s+branch => stateService\.getEffectiveProfilesForBranch\(branch\), \{ shell, restoreStatic, currentLocalBranches \}/);
+    expect(source).toContain("const currentLocalBranches = config.mode === 'executor' || isPreviewInstance() ? undefined");
+    expect(source).toContain("() => shutdownInProgress ? [] : stateService.getAllBranches().filter(branch => !isRemoteExecutorOwned(branch.executorId))");
+    expect(source).toContain("logStartupStage('memory-inspection', started)");
     expect(source).toContain('creationSettled: (_owner, runtime) => !shutdownInProgress && Boolean(runtime.containerId && /^[a-f0-9]{64}$/.test(runtime.containerId))');
   });
 });

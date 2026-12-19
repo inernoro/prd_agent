@@ -399,6 +399,8 @@ export type DocBrowserProps = {
    */
   enableSelectionAi?: boolean;
   onCreateFolder?: (name: string, parentId?: string) => Promise<void>;
+  /** 阅读侧栏占用右下角时，避免独立挂载的新增按钮拦截输入操作。 */
+  hideCreateFab?: boolean;
   onCreateDocument?: () => void;
   onCreateWriting?: () => void;
   onUploadFile?: () => void;
@@ -1344,6 +1346,7 @@ export function DocBrowser({
   enableSelectionAi,
   loadContent,
   onCreateFolder,
+  hideCreateFab = false,
   onCreateDocument,
   onCreateWriting,
   onUploadFile,
@@ -2868,10 +2871,10 @@ export function DocBrowser({
         onClick={() => onReprocess(selectedEntryData.id)}>
         <span><MessageCircleQuestion size={16} aria-hidden />AI</span>
       </button>
-    ) : <Button variant="primary" size="xs" className="shrink-0 whitespace-nowrap gap-1.5"
-      title="向当前文档提问，可引用技能" aria-haspopup="dialog"
+    ) : <Button variant="primary" size="xs" className="shrink-0 whitespace-nowrap gap-1.5 min-h-[34px] max-md:h-11 max-md:w-11 max-md:px-0"
+      title="问问 AI，可引用技能向当前文档提问" aria-haspopup="dialog"
       onClick={() => onReprocess(selectedEntryData.id)}>
-      <MessageCircleQuestion size={15} aria-hidden /> 问问 AI
+      <MessageCircleQuestion className="max-md:hidden" size={16} aria-hidden /> 提问
     </Button>
   ) : null;
 
@@ -3742,6 +3745,7 @@ export function DocBrowser({
               })()}
               <div
                 ref={contentAreaRef}
+                data-document-entry={selectedEntryId}
                 className={`flex-1 min-w-0 relative ${recordingWorkbench ? 'flex flex-col' : `${isMobile ? 'px-4' : 'px-6'} py-4`}`
                   // 就地 diff 的着色挂在容器类上：正文里的 <ins>/<del> 会被 sanitize 剥掉 class，
                   // 只能由容器按标签选择（styles/doc-diff.css）。
@@ -3978,7 +3982,18 @@ export function DocBrowser({
                         return;
                       }
                       const offset = frontmatterPrefixOf(preview?.text ?? '', body).length + range.start;
-                      onReprocess(snap.entryId, { offset, text: body.slice(range.start, range.end) });
+                      const selected = window.getSelection();
+                      const live = selected?.rangeCount ? selected.getRangeAt(0).cloneRange() : undefined;
+                      const text = body.slice(range.start, range.end);
+                      onReprocess(snap.entryId, { offset, text, reveal: paragraph => {
+                        const viewport = contentAreaRef.current;
+                        if (viewport?.dataset.documentEntry === snap.entryId) scrollToTextInContainer(viewport, paragraph, true);
+                      }, locate: () => {
+                        const viewport = contentAreaRef.current;
+                        if (!live || !viewport?.contains(live.commonAncestorContainer) || live.toString() !== text) return null;
+                        const rect = live.getBoundingClientRect(), bounds = viewport.getBoundingClientRect();
+                        return rect.top >= bounds.top && rect.bottom <= bounds.bottom ? rect : null;
+                      } });
                       clearLiveSelection();
                     } : undefined}
                     onAiRewrite={selectionAiAvailable ? () => {
@@ -4245,6 +4260,7 @@ export function DocBrowser({
       {/* 库内唯一「新增」入口：右下角竖排 FAB 菜单（有任一写回调才渲染；只读调用方自动无 FAB）。
           偶尔才用的收在「更多」后面。 */}
       {(onCreateDocument || onUploadAudio || onUploadFile || onOpenVideoParser || onCreateFolder || onImportFromHosting)
+        && !hideCreateFab
         && !(isMobile && editMode) /* 手机上正在写字，悬浮按钮会压在正文上 */
         && !(isMobile && selectedEntryData
           && (selectedEntryData.contentType ?? '').toLowerCase().startsWith('audio/')
@@ -4502,8 +4518,12 @@ function SelectionActionPopover({
  * 批次 D：在容器 DOM 里查找指定文本并 scroll + 闪烁高亮。
  * 使用 TreeWalker 遍历所有 text node，找到第一处匹配即停。
  */
-function scrollToTextInContainer(container: HTMLElement | null, text: string) {
+function scrollToTextInContainer(container: HTMLElement | null, text: string, unique = false) {
   if (!container || !text) return;
+  if (unique) {
+    const body = container.textContent ?? '';
+    if (body.indexOf(text) !== body.lastIndexOf(text)) return;
+  }
   const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
   let node: Node | null;
   while ((node = walker.nextNode())) {
@@ -4514,7 +4534,9 @@ function scrollToTextInContainer(container: HTMLElement | null, text: string) {
       range.setStart(node, idx);
       range.setEnd(node, idx + text.length);
       const el = (node.parentElement ?? container) as HTMLElement;
-      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      el.scrollIntoView({ behavior: reduced ? 'instant' : 'smooth', block: 'center' });
+      if (reduced) return;
       // 闪烁高亮：短暂添加一个 class
       const originalBg = el.style.backgroundColor;
       const originalTransition = el.style.transition;

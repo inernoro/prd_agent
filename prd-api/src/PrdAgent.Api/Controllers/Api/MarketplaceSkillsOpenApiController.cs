@@ -3,6 +3,8 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.DataProtection;
+using PrdAgent.Api.Mcp;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Caching.Memory;
 using MongoDB.Bson;
@@ -250,6 +252,13 @@ public class MarketplaceSkillsOpenApiController : ControllerBase
     // ======================================================================
     // 上传（简化版，不含封面/预览 URL；需要这些的请走 UI 上传）
     // ======================================================================
+
+    [HttpGet("upload-info")]
+    [RequireScope(ScopeWrite)]
+    public IActionResult UploadInfo([FromServices] IDataProtectionProvider provider) =>
+        McpHostedSiteUploadTicket.UploadInfo(this, provider, "/api/open/marketplace/skills/upload", MaxZipBytes,
+            ["file", "title", "description", "tagsJson", "slug", "version", "replaceMode"],
+            "上传用户确认公开的 ZIP，移除凭据与私有文件。同 slug 默认更新，replaceMode=always-new 则新建。");
 
     [HttpPost("upload")]
     [RequireScope(ScopeWrite)]

@@ -1,29 +1,19 @@
 ---
 name: issues-visual-create
-description: 手动触发创建一个视觉验收子 issue。输入"要测什么"（PR 号 / 页面路径 / 提交 hash），按 #605 元 issue 模板 v0.x 生成一条 [visual-test] 子 issue，挂 label visual-test:pending，等待执行者 Agent 接单。触发词："/issues-visual-create"、"创建视觉验收"、"开视觉测试 issue"、"visual test create"。
+description: "明确要求 /issues-visual-create、为特定 PR、页面或提交准备或创建视觉验收 GitHub 议题时使用。按 #605 的有效模板保留真实预览、矩阵和十条约束。草稿不发帖。"
 ---
 
 # 创建视觉验收子 issue
 
 > **版本**：v1.0.0 | **状态**：已落地 | **触发**：`/issues-visual-create`、"创建视觉验收"、"开视觉测试 issue"、"visual test create"
 
-> 把"我想给这个改动做视觉验收"变成一条结构化、可被 24h 执行者 Agent 接单的 GitHub issue。
->
-> **本技能只做"开单"**。执行由 `/issues-visual-run` 负责，协议演化在元 issue #605 讨论。系统说明见 `doc/rule.skill.issues-system.md`。
+仅在要求准备或创建可由 `/issues-visual-run` 处理的视觉测试 GitHub 议题时使用。仅需草稿就交付模板内容。创建前核对仓库、原有同目标议题和写入授权，不能因推送、设计审查或普通验收请求自动建单。
 
-## 0. 何时触发 / 何时别用
+人工验收清单用 `/uat`，真实预览用 `/preview`，正式执行验收按根规则 §8。协议修改建议归 #605，外发评论需要相应授权。
 
-**用本技能**：
-- 你刚 push 完代码，想让 24h 视觉测试 Agent 做一次验收
-- 想要矩阵化（视口 × 主题 × 状态 × 交互）覆盖，而不是自己手点
-- 想把项目硬约束（无 emoji / 双主题 / Modal 三约束等）一次性测过
+## 1. 必要输入
 
-**别用**：
-- 自己有空亲手过 UAT → 用 `/uat`
-- 只是想看预览地址 → 用 `/preview`
-- 修改协议本身 → 直接去 #605 评论，不要新开 issue
-
-## 1. 必要输入（缺一项就找用户要）
+先从已有对话、目标 PR、差异、路由与实际预览确认。只询问无法核实且影响测试矩阵的字段，不能虚构业务预期。
 
 | 字段 | 说明 | 示例 |
 |---|---|---|
@@ -45,14 +35,14 @@ description: 手动触发创建一个视觉验收子 issue。输入"要测什么
 
 ## 3. 执行步骤
 
-1. **校验**：检查必要输入是否齐，缺则要求用户补
-2. **拉模板**：从 #605 元 issue 取**最新 v0.x 模板正文**（§四节子模板部分）
+1. **校验** 核实下表所需信息、仓库与分支目标。
+2. **拉模板** 对照 #605 当前正式模板和 `doc/rule.skill.issues-system.md` 的适用协议，注明实际版本。
 3. **填入参数**：自动填预览地址 / 分支 / commit / 标的
-4. **建 issue**：
+4. **受托建单** 写入后回读内容和标签，状态不明先查询已有议题。
    - 标题：`[visual-test] <feature 一句话> @ <branch>`
    - body：填好的模板
    - label：`visual-test:pending`
-5. **回执**：返回 issue URL 给用户，并提示"执行者 Agent 订阅 label 自动接单"
+5. **回执** 返回实际 URL 和标签。`visual-test:pending` 表示等待手动执行，不能承诺自动接单或预计接单时间。
 
 ## 4. 标题命名
 
@@ -81,7 +71,7 @@ description: 手动触发创建一个视觉验收子 issue。输入"要测什么
 
 ## 7. 失败兜底
 
-- 必要输入缺：列出缺哪几项，等用户补，不要瞎填
+- 必要输入仍缺时列出最少待确认项，保留已核实的草稿。
 - label 不存在：提示用户先按 #605 评论里的 `gh label create` 脚本建好 4 个 label
 - 模板版本对不上：以 #605 当前正文为准；如果用户希望用旧版本，明确说明 + 在子 issue 标注版本号
 
@@ -94,11 +84,11 @@ description: 手动触发创建一个视觉验收子 issue。输入"要测什么
 URL: https://github.com/inernoro/prd_agent/issues/N
 Label: visual-test:pending
 预览: <python3 .claude/skills/cds/cli/cdscli.py --human preview-url 的输出>
-执行者 Agent 应在 N 分钟内接单。如超时请检查 label 订阅。
+状态为等待手动执行，未产生验收结论。
 ```
 
 ## 9. 上下游
 
-- 上游：`/cds-deploy`（确保预览域名就位）/ `/preview`（拿预览地址）
+- 上游使用 `/preview` 核对真实预览。仅在另有部署授权时处理未部署状态。
 - 下游：`/issues-visual-run`（执行者）/ `/handoff`（视觉通过后正式交付）
 - 协议演化：#605 评论区

@@ -1,3 +1,4 @@
+import { mongoReadMeter } from '../../services/mongo-read-meter.js';
 /**
  * RealMongoSplitHandle — production impl of ISplitMongoHandle wrapping
  * the `mongodb` driver. 配 mongo-split-store.ts 使用，单独成文件方便单测
@@ -19,10 +20,12 @@ import type {
   ProjectActivityLog,
   SelfUpdateRecord,
 } from '../../types.js';
+import type { WindowPart } from './release-log-windows.js';
 import type { StoredAcceptanceTask } from '../../acceptance-types.js';
 import type {
   GlobalRest,
   GlobalUpdate,
+  ProjectKeyStamp,
   ISplitMongoCollection,
   ISplitMongoHandle,
 } from './mongo-split-store.js';
@@ -180,10 +183,27 @@ export class RealMongoSplitHandle implements ISplitMongoHandle {
     this.acceptanceTasksCol = this.db.collection<AcceptanceTaskDoc>(this.acceptanceTasksName);
   }
 
+  async recordProjectKeyUse(projectId: string, stamp: ProjectKeyStamp, updatedAt: string): Promise<boolean> {
+    if (!this.projectsCol) throw new Error('MongoSplitHandle not connected');
+    const result = await this.projectsCol.updateOne(
+      { _id: projectId, 'doc.agentKeys': { $elemMatch: { id: stamp.id, hash: stamp.hash, revokedAt: null } } },
+      { $set: { 'doc.agentKeys.$.lastUsedAt': stamp.lastUsedAt, updatedAt } },
+      { upsert: false },
+    );
+    if (!result.acknowledged) throw new Error('Project key use was not acknowledged');
+    return result.matchedCount === 1;
+  }
+
   async updateGlobal(filter: { _id: string; updatedAt: string }, update: GlobalUpdate): Promise<boolean> {
     if (!this.globalCol) throw new Error('MongoSplitHandle not connected');
     const result = await this.globalCol.updateOne(filter, update, { upsert: false });
     return result.acknowledged && result.matchedCount === 1;
+  }
+
+  releaseLogWindowsCollection(): ISplitMongoCollection<WindowPart> {
+    if (!this.db) throw new Error('MongoSplitHandle not connected');
+    const name = this.globalName === 'cds_global_state' ? 'cds_release_log_windows' : this.globalName + '_release_log_windows';
+    return this.adaptCollection(this.db.collection<WindowPart>(name, { writeConcern: { w: 'majority', j: true } }));
   }
 
   globalCollection(): ISplitMongoCollection<GlobalDoc> {
@@ -244,7 +264,7 @@ export class RealMongoSplitHandle implements ISplitMongoHandle {
         const cursor = col.find((filter as never) || {});
         return {
           async toArray() {
-            return (await cursor.toArray()) as unknown as T[];
+            return (await mongoReadMeter.read(col.collectionName, cursor)) as unknown as T[];
           },
         };
       },

@@ -2,6 +2,7 @@ import { apiRequest } from '@/services/real/apiClient';
 import { api } from '@/services/api';
 import type {
   GetAdminNotificationsContract,
+  ClaimNotificationToastContract,
   HandleBatchAdminNotificationsContract,
   NotificationBatchResult,
   HandleAdminNotificationContract,
@@ -22,6 +23,9 @@ export const getAdminNotificationsReal: GetAdminNotificationsContract = async (a
   const qs = includeHandled ? '?includeHandled=true' : '';
   return await apiRequest<GetAdminNotificationsResponse>(`${api.dashboard.notifications.list()}${qs}`, { method: 'GET' });
 };
+
+export const claimNotificationToastReal: ClaimNotificationToastContract = (args) =>
+  apiRequest<{ granted: boolean }>(api.dashboard.notifications.claimToast(), { method: 'POST', body: args });
 
 export const handleAdminNotificationReal: HandleAdminNotificationContract = async (id) => {
   const nid = encodeURIComponent(String(id || '').trim());

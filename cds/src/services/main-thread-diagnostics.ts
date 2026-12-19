@@ -135,6 +135,11 @@ export class MainThreadDiagnostics {
     this.lastTick = clock.now();
   }
 
+  /** 模块初始化、停止采样期间没有定时器。保留分段和历史，只从实际装表时计算迟到。 */
+  beginSampling(): void {
+    this.lastTick = this.clock.now();
+  }
+
   private newWindow(): MutableWindow {
     return {
       startedAtMs: this.clock.now(),
@@ -179,7 +184,7 @@ export class MainThreadDiagnostics {
   }
 
   /** 已知同步工作报一次耗时。ms 为这段同步代码自己的耗时，不含 await。 */
-  recordSection(name: string, ms: number, bytes = 0): void {
+  recordSection(name: string, ms: number, bytes = 0, scope: 'section' | 'breakdown' = 'section'): void {
     if (!Number.isFinite(ms) || ms < 0) return;
     const now = this.clock.now();
     this.rotateIfDue(now);
@@ -189,7 +194,8 @@ export class MainThreadDiagnostics {
     stat.maxMs = Math.max(stat.maxMs, ms);
     if (Number.isFinite(bytes) && bytes > 0) stat.bytes += bytes;
     this.current.sections.set(name, stat);
-    this.pushRecent({ name, endAt: now, ms });
+    // 子项仍参加分钟统计。卡顿归因只记录覆盖整段工作的父项，避免重复扣除。
+    if (scope === 'section') this.pushRecent({ name, endAt: now, ms });
   }
 
   /** 包一段同步代码计时；bytesOf 可从返回值算出产物大小。 */
@@ -320,6 +326,7 @@ export function gcKindName(kind: unknown): string {
 
 export function startMainThreadDiagnostics(): void {
   if (tickTimer) return;
+  singleton.beginSampling();
   tickTimer = setInterval(() => singleton.tick(), STALL_TICK_MS);
   tickTimer.unref?.();
   try {
@@ -345,6 +352,10 @@ export function stopMainThreadDiagnostics(): void {
 
 export function recordMainThreadSection(name: string, ms: number, bytes = 0): void {
   singleton.recordSection(name, ms, bytes);
+}
+
+export function recordMainThreadBreakdown(name: string, ms: number, bytes = 0): void {
+  singleton.recordSection(name, ms, bytes, 'breakdown');
 }
 
 export function timeMainThreadSection<T>(name: string, fn: () => T, bytesOf?: (result: T) => number): T {

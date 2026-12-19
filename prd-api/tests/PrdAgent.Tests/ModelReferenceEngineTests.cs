@@ -103,6 +103,29 @@ public sealed class ModelReferenceEngineTests
         Assert.Equal(blocked, result.Blocked > 0);
         Assert.Equal(0, result.Unknown);
     }
+    [Theory]
+    [InlineData("old-physical", "old-fixed", true, true)]
+    [InlineData("another-physical", "old-fixed", false, true)]
+    [InlineData("old-physical", "other", true, false)]
+    [InlineData("another-physical", "other", false, false)]
+    public async Task DedicatedCallerProtectsOnlyItsOwnModelAndPublicName(string physicalId, string publicId, bool physicalBlocked, bool logicalBlocked)
+    {
+        var store = new MemoryStore();
+        var doc = store.Add("llmgw_app_callers", "{_id:'caller',TenantId:'internal',DedicatedPlatformId:'old-provider',ModelPoolId:'old-pool'}");
+        doc["DedicatedModelId"] = physicalId;
+        doc["DedicatedPublicId"] = publicId;
+        var engine = Engine(store);
+        var logical = await engine.FindDeleteBlockersAsync(Mapping());
+        Assert.Equal(0, logical.Unknown);
+        Assert.Equal(logicalBlocked, logical.Blocked > 0);
+        var mapping = Mapping();
+        mapping.Source = new ReferenceIdentity { PhysicalModelId = "old-physical", ProviderId = "old-provider", UpstreamModelId = "old-fixed" };
+        var physical = await engine.FindDeleteBlockersAsync(mapping);
+        Assert.Equal(0, physical.Unknown);
+        Assert.Equal(physicalBlocked, physical.Blocked > 0);
+        Assert.Equal(0, store.Writes);
+    }
+
     private static ReferenceMigrationMapping Mapping(string tenant = "internal") => new()
     {
         TenantId = tenant,

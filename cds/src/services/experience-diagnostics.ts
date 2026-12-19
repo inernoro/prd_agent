@@ -25,14 +25,20 @@ interface SnapshotExperience {
   caller: string[];
 }
 
-type ExperienceSample = { receivedAt: number } & (BrowserExperience | ServerExperience | SnapshotExperience);
+interface ProjectSnapshotExperience {
+  kind: 'project-snapshot';
+  cloneMs: number;
+  caller: string[];
+}
+
+type ExperienceSample = { receivedAt: number } & (BrowserExperience | ServerExperience | SnapshotExperience | ProjectSnapshotExperience);
 
 const capacity = 200;
 const samples: ExperienceSample[] = [];
 let intakeMinute = -1;
 let intakeCount = 0;
 
-function append(event: BrowserExperience | ServerExperience | SnapshotExperience): void {
+function append(event: BrowserExperience | ServerExperience | SnapshotExperience | ProjectSnapshotExperience): void {
   samples.push({ ...event, receivedAt: Date.now() });
   if (samples.length > capacity) samples.shift();
 }
@@ -63,6 +69,11 @@ export function snapshotCallers(stack: string | undefined): string[] {
 
 export function recordFullSnapshot(reason: FullSnapshotReason, cloneMs: number, caller: string[]): void {
   append({ kind: 'state-snapshot', reason, cloneMs: Math.round(cloneMs), caller });
+}
+
+// Reuse the same bounded window and sanitized source frames. Partial copies are never counted as full saves.
+export function recordSlowProjectSnapshot(cloneMs: number, caller: string[]): void {
+  if (cloneMs >= 50) append({ kind: 'project-snapshot', cloneMs: Math.round(cloneMs), caller });
 }
 
 /** Only the diagnostic subset gets an extra first-write observation. */

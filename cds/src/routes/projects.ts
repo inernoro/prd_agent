@@ -89,6 +89,7 @@ import { workloadCgroupFlags } from '../services/workload-cgroup.js';
 import { isAuthenticatedHuman, isHumanSystemOwner, verifiedHumanAccountId, type HumanAuthContext } from '../services/human-auth.js';
 import { buildAgentKeyCatalog, deriveAgentKeySource, parseRequestedKeyExpiry } from '../services/agent-key-catalog.js';
 import { canHumanAccessProject, isScopedHuman } from '../services/human-project-access.js';
+import { projectIcon } from '../services/project-icon.js';
 import { dtsCredentialAllowed } from '../services/dts-access.js';
 import type { AgentActivityStore } from '../services/agent-activity-store.js';
 
@@ -622,6 +623,7 @@ interface RepoSiblingRef {
 
 interface ProjectSummary extends Project, ProjectStats {
   identityVersion: string;
+  iconData?: string;
   /** 2026-06-23：项目级实时资源占用（CPU/内存/构建频次），由采样器周期写入。 */
   resourceUsage?: ProjectResourceUsage | null;
   /**
@@ -650,7 +652,7 @@ function toSummary(project: Project, stats: ProjectStats, usage?: ProjectResourc
 }
 
 /** 项目卡片只取展示字段，避免每次刷新都复制并序列化环境历史、密钥和 Compose 配置。 */
-function toCardSummary(project: Project, stats: ProjectStats, usage?: ProjectResourceUsage | null): ProjectSummary {
+function toCardSummary(project: Project, stats: ProjectStats, usage?: ProjectResourceUsage | null, branches?: BranchEntry[]): ProjectSummary {
   const {
     id, slug, name, aliasName, description, kind, legacyFlag, createdAt, updatedAt, mirror,
     githubRepoFullName, gitRepoUrl, gitDefaultBranch, cloneStatus, cloneError, autoDetectOnClone,
@@ -661,7 +663,7 @@ function toCardSummary(project: Project, stats: ProjectStats, usage?: ProjectRes
     mirror: mirror ? { source: mirror.source, capturedAt: mirror.capturedAt } : undefined,
     githubRepoFullName, gitRepoUrl: gitRepoUrl ? _redactUrlUserInfo(gitRepoUrl) : undefined,
     gitDefaultBranch, cloneStatus, cloneError, autoDetectOnClone, paused, pausedAt, pauseReason,
-    identityVersion: projectIdentityVersion(project), ...stats, resourceUsage: usage ?? null,
+    iconData: projectIcon(project, false, branches), identityVersion: projectIdentityVersion(project), ...stats, resourceUsage: usage ?? null,
   };
 }
 
@@ -726,7 +728,7 @@ function maskProjectSummary<T extends ProjectSummary>(req: unknown, summary: T):
     // Members need card/workbench metadata, not the persisted Project object.
     // A finite projection also keeps future credential fields private by default.
     const keys = [
-      'id', 'slug', 'name', 'aliasName', 'identityVersion', 'description', 'kind', 'legacyFlag',
+      'id', 'slug', 'name', 'aliasName', 'identityVersion', 'iconData', 'description', 'kind', 'legacyFlag',
       'createdAt', 'updatedAt', 'deliveryMode', 'gitRepoUrl', 'githubRepoFullName',
       'gitDefaultBranch', 'defaultBranch', 'cloneStatus', 'resourceChipDisplay',
       'paused', 'pausedAt', 'pauseReason', 'branchCount', 'runningBranchCount',
@@ -853,7 +855,8 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
     if (isMachineCaller(req) || isScopedHuman(req)) return null;
     const repoFullName = project.githubRepoFullName;
     if (!repoFullName) return null;
-    const siblings = stateService.findProjectsByRepoFullName(repoFullName);
+    const siblings = stateService.findProjectsByRepoFullName(repoFullName)
+      .filter(p => canHumanAccessProject(req, stateService, p.id));
     if (siblings.length < 2) return null;
     const facts = siblings.map((p) => ({
       id: p.id,
@@ -1661,6 +1664,7 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
     repoPath: string,
     sendEvent: (event: string, data: unknown) => void,
   ): void {
+    projectIcon({ ...project, repoPath }, true);
     try {
       const existing = stateService.getBuildProfilesForProject(project.id);
       if (existing.length > 0) {
@@ -1883,7 +1887,8 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Router {
       // Static AI_ACCESS_KEY / cdsg_ global key callers get key names but
       // not values. cdsp_ project key (matching) and cookie auth bypass.
       const summaries = projects.map((p) => {
-        const summary = maskProjectSummary(req, summarize(p, statsFor(p, branchesByProject.get(p.id)), usageMap.get(p.id) || null));
+        const branches = branchesByProject.get(p.id);
+        const summary = maskProjectSummary(req, summarize(p, statsFor(p, branches), usageMap.get(p.id) || null, branches));
         summary.repoSharing = repoSharingFor(req, p);
         return summary;
       });

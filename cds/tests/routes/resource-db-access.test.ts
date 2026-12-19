@@ -645,8 +645,11 @@ describe('resource database access', () => {
       env: {},
       volumes: [],
     });
-    harness.shell.addResponsePattern(/find .*redis-main-main-branch/, () => ({
-      stdout: 'redis-main-main-branch-instance-redis-manual-20260610T000000Z.rdb\t12\t1710000000\n',
+    harness.shell.addResponsePattern(/python3 .*redis-main-main-branch/s, () => ({
+      stdout: JSON.stringify([
+        { name: 'redis-main-main-branch-instance-redis-manual-20260610T000000Z.rdb', size: 12, mtime: 1710000000, index: 0 },
+        { name: 'redis-main-main-branch-other-instance-redis-manual-20260610T000000Z.rdb', size: 13, mtime: 1710000000, index: 0 },
+      ]),
       stderr: '',
       exitCode: 0,
     }));
@@ -661,6 +664,7 @@ describe('resource database access', () => {
     expect(res.body.runtime).toBe('redis');
     expect(res.body.supported).toBe(true);
     expect(res.body.backups).toHaveLength(1);
+    expect(harness.shell.commands.some(command => command.includes('mkdir -p'))).toBe(false);
     expect(res.body.backups[0].name).toBe('redis-main-main-branch-instance-redis-manual-20260610T000000Z.rdb');
   });
 
@@ -1509,6 +1513,102 @@ describe('resource database access', () => {
     expect(mysqlInitCommand).not.toContain("'shared_app'");
     expect(postgresInitCommand).toContain("-d 'branch_pg'");
     expect(postgresInitCommand).not.toContain("-d 'shared_pg'");
+  });
+
+
+  it.each([false, true])('克隆任务先落盘，终态保存环境与审计，不复制全站，失败=%s', async fail => {
+    const { stateService, app, tmpDir: root } = makeHarness();
+    tmpDir = root;
+    stateService.addInfraService({
+      id: 'mongo-copy', projectId: 'prd-agent', name: 'mongo', dockerImage: 'mongo:7',
+      containerPort: 27017, hostPort: 27017, containerName: 'cds-mongo-copy', status: 'running',
+      dbName: 'example', env: {}, volumes: [],
+    });
+    await new Promise<void>(resolve => { server = app.listen(0, '127.0.0.1', resolve); });
+    const save = vi.spyOn(stateService, 'save');
+    const flush = vi.spyOn(stateService, 'flush');
+    const response = await request(server!, 'POST', '/api/branches/main-branch/resources/infra%3Amongo-copy/clone-tasks',
+      { mode: 'connect-existing', connectionString: fail ? '' : 'mongodb://example.invalid:27017/fixture' },
+      { 'x-test-cookie-auth': '1' });
+    expect(response.status).toBe(fail ? 500 : 201);
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(save.mock.invocationCallOrder[0]).toBeLessThan(flush.mock.invocationCallOrder[0]);
+    expect(flush.mock.invocationCallOrder[0]).toBeLessThan(save.mock.invocationCallOrder[1]);
+    await stateService.flush();
+    const restored = new StateService(path.join(root, 'state.json'), root);
+    restored.load();
+    expect(restored.getResourceCloneTask(response.body.task.id)?.status).toBe(fail ? 'failed' : 'completed');
+    expect(restored.getActivityLogs('prd-agent').filter(e => e.type === 'resource-db-clone').map(e => e.result))
+      .toEqual([fail ? 'failed' : 'success']);
+    if (!fail) expect(Object.values(restored.getCustomEnvScope('main-branch'))).toContain('mongodb://example.invalid:27017/fixture');
+    expect(save.mock.calls[0][0]).toEqual([{ kind: 'global' }]);
+    expect(save.mock.calls[1][0]).toEqual(expect.arrayContaining([{ kind: 'global' }, { kind: 'activityLogs' }]));
+  });
+
+  it('临时服务和覆盖配置按分支保存，环境审计跟随所属项目', async () => {
+    const { stateService, app, tmpDir: root } = makeHarness();
+    tmpDir = root;
+    const save = vi.spyOn(stateService, 'save');
+    stateService.setBranchExtraProfiles('main-branch', [{
+      id: 'api-extra', name: 'example', dockerImage: 'example:1', containerPort: 8080,
+    } as import('../../src/types.js').BuildProfile]);
+    await new Promise<void>(resolve => { server = app.listen(0, '127.0.0.1', resolve); });
+    const url = '/api/branches/main-branch/profile-overrides/api-extra';
+    for (const method of ['PUT', 'DELETE']) {
+      const response = await request(server!, method, url, method === 'PUT' ? { env: { EXAMPLE_FLAG: 'abc' } } : undefined,
+        { 'x-test-cookie-auth': '1' });
+      expect(response.status).toBe(200);
+      await stateService.flush();
+      const restored = new StateService(path.join(root, 'state.json'), root);
+      restored.load();
+      expect(restored.getBranch('main-branch')?.extraProfiles?.[0].id).toBe('api-extra');
+      expect(restored.getBranchProfileOverride('main-branch', 'api-extra')?.env?.EXAMPLE_FLAG)
+        .toBe(method === 'PUT' ? 'abc' : undefined);
+      expect(restored.getEnvChangeLog('prd-agent', true).some(log => log.op === (method === 'PUT' ? 'bulk-replace' : 'delete')
+        && log.keys.includes('EXAMPLE_FLAG'))).toBe(true);
+    }
+    const branch = { kind: 'branches', id: 'main-branch' };
+    const project = { kind: 'projects', id: 'prd-agent' };
+    expect(save.mock.calls.map(args => args[0])).toEqual([[branch], [branch, project], [branch, project]]);
+  });
+
+  it.each([
+    ['mongo/command', false], ['mongo/command', true],
+    ['mongo/query', false], ['mongo/query', true],
+    ['query', false], ['query', true], ['redis/key', false],
+  ] as const)('只读审计仅保存活动日志并在重载后可见 %s，失败=%s', async (route, fail) => {
+    const { stateService, shell, sqlExecutor, app, tmpDir: root } = makeHarness();
+    tmpDir = root;
+    const sql = route === 'query';
+    const redis = route === 'redis/key';
+    const port = sql ? 3306 : redis ? 6379 : 27017;
+    const name = sql ? 'mysql' : redis ? 'redis' : 'mongo';
+    stateService.addInfraService({
+      id: name + '-read', projectId: 'prd-agent', name, dockerImage: name + ':latest',
+      containerPort: port, hostPort: port, containerName: 'cds-' + name + '-read',
+      status: 'running', dbName: 'orders', env: { MYSQL_DATABASE: 'orders' }, volumes: [],
+    });
+    shell.addResponsePattern(/.*/, () => fail
+      ? { stdout: '', stderr: 'fixture failure', exitCode: 1 }
+      : { stdout: redis ? 'string' : '[]', stderr: '', exitCode: 0 });
+    if (sql && fail) sqlExecutor.mockRejectedValueOnce(new Error('fixture failure'));
+    await new Promise<void>(resolve => { server = app.listen(0, '127.0.0.1', resolve); });
+    const save = vi.spyOn(stateService, 'save');
+    const base = '/api/branches/main-branch/resources/infra%3A' + name + '-read/data/';
+    const body = sql ? { sql: 'SELECT 1' } : route === 'mongo/query'
+      ? { database: 'orders', collection: 'items' }
+      : { database: 'orders', command: 'db.getCollection("items").find({}).limit(5);' };
+    const response = await request(server!, redis ? 'GET' : 'POST',
+      base + route + (redis ? '?key=sample' : ''), redis ? undefined : body);
+    expect(response.status).toBe(fail ? 500 : 200);
+    await stateService.flush();
+    const reloaded = new StateService(path.join(root, 'state.json'), root);
+    reloaded.load();
+    const entries = reloaded.getActivityLogs('prd-agent').filter(e => e.type === 'resource-data-query');
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({ branchId: 'main-branch', result: fail ? 'failed' : 'success' });
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(save).toHaveBeenCalledWith([{ kind: 'activityLogs' }]);
   });
 
   it('runs MongoDB workbench find command and rejects write-like commands', async () => {

@@ -1,5 +1,6 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
+import { retryChunkOn400 } from './chunkRetry';
 import path from 'node:path';
 import fs from 'node:fs';
 import { parseInstanceCatalog } from '../src/shared/instance-catalog';
@@ -16,7 +17,7 @@ const favicon = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 192" w
 // /api/* to the running CDS scheduler on :9900.
 export default defineConfig({
   base: '/',
-  plugins: [react(), {
+  plugins: [react(), retryChunkOn400(), {
     name: 'cds-favicon',
     transformIndexHtml() {
       return [{ tag: 'link', attrs: { rel: 'icon', type: 'image/svg+xml', href: '/favicon.svg?v=' + cdsHoleImageHash.slice(0, 12) }, injectTo: 'head-prepend' }];
@@ -34,7 +35,7 @@ export default defineConfig({
   }, {
     name: 'cds-route-preload',
     apply: 'build',
-    transformIndexHtml(_html, { bundle }) {
+    transformIndexHtml(html, { bundle }) {
       if (!bundle) return;
       // 只提示当前路由的静态依赖，不递归加载弹窗、3D 叙事等动态分块。
       const routes: Record<string, string[]> = {};
@@ -54,11 +55,9 @@ export default defineConfig({
         collect(entry.fileName);
         routes[page] = [...modules].map(file => '/' + file);
       }
-      return [{
-        tag: 'script',
-        attrs: { id: 'cds-route-preload' },
-        injectTo: 'head',
-        children: `(function(routes) {
+      // Vite 已在 head 尾部插入入口、共享模块提示和样式表。排在样式表后的
+      // 内联脚本会一直等到 CSS 返回。保留入口优先级，让路由模块和 CSS 并行。
+      const routeHint = `<script id="cds-route-preload">(function(routes) {
           var path = location.pathname.split('/')[1];
           var page = path === 'project-list' ? 'ProjectListPage'
             : path === 'branch-list' || path === 'branches' ? 'BranchListPage'
@@ -72,8 +71,11 @@ export default defineConfig({
             hint.href = href;
             document.head.appendChild(hint);
           });
-        })(${JSON.stringify(routes).replace(/</g, '\\u003c')});`,
-      }];
+        })(${JSON.stringify(routes).replace(/</g, '\\u003c')});</script>`;
+      const style = html.search(/<link\b[^>]*\srel=["']stylesheet["']/i);
+      const at = style < 0 ? html.indexOf('</head>') : style;
+      if (at < 0) throw new Error('CDS 网页入口缺少 head，无法插入路由预加载提示');
+      return html.slice(0, at) + routeHint + '\n    ' + html.slice(at);
     },
   }, {
     name: 'cds-instance-catalog',
@@ -90,6 +92,12 @@ export default defineConfig({
     },
   },
   build: {
+    // Keep each V13 sheet inside its own lazy import. Direct .webp requests
+    // can be redirected to /login and cached there by the dashboard gateway.
+    assetsInlineLimit(file) {
+      if (/\/src\/components\/brand\/(orbit|echo)\.webp$/.test(file.replaceAll('\\', '/'))) return true;
+      return undefined;
+    },
     outDir: path.resolve(__dirname, './dist'),
     emptyOutDir: true,
     rollupOptions: {

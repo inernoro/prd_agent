@@ -1,3 +1,10 @@
+---
+paths:
+  - ".claude/skills/{create-visual-test-to-kb,acceptance-test-design,acceptance-scenario-orchestrator,acceptance-checklist,issues-visual-run}/**/*.md"
+  - "doc/rule.acceptance.*.md"
+  - "prd-admin/src/**/*{Generate,Export,Artifact}*.tsx"
+---
+
 # 验收必须闭环（禁止断头验收）
 
 **一句话**：验收的终点是产物真的出现在截图里；流程跑一半就截图收工是断头验收，超时截图不许写成「已完成」。

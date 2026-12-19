@@ -7,17 +7,7 @@ import {
   DEFAULT_CLIENT,
   skillManifestUrl,
 } from '../clientRegistry';
-import type { MapAgentSkillManifestDto } from '@/services/contracts/mcpConsole';
-
 const endpoint = 'https://map.example.test/prefix/api/mcp';
-const manifest: MapAgentSkillManifestDto = {
-  key: 'map-agent', version: '1.2.3', sha256: 'a'.repeat(64),
-  downloadUrl: 'https://map.example.test/prefix/api/official-skills/map-agent/download',
-  workBuddyDownloadUrl: 'https://map.example.test/prefix/api/official-skills/map-agent/download?client=workbuddy',
-  workBuddySha256: 'b'.repeat(64),
-  installerUrl: 'https://map.example.test/prefix/api/official-skills/map-agent/installer',
-  supportedHosts: ['.agents/skills', '.claude/skills'], workBuddyInstall: 'download-import',
-};
 
 describe('客户端连接配置', () => {
   it('Codex 默认首选，WorkBuddy 紧随，保留 Claude 两种入口', () => {
@@ -45,44 +35,26 @@ describe('客户端连接配置', () => {
   });
 });
 
-describe('技能与完整接入指令', () => {
-  it('完整指令同时包含连接、安装、摘要核验和真实调用自检', () => {
-    const prompt = buildConnectionPrompt('codex', endpoint, 'sk-private', manifest);
-    expect(prompt).toContain('Bearer sk-private');
-    expect(prompt).toContain(manifest.sha256);
-    expect(prompt).toContain(manifest.installerUrl);
-    expect(prompt).toContain(' install --manifest-url ');
-    expect(prompt).toContain('--project .');
-    expect(prompt).toContain('--client codex');
-    expect(prompt).toContain('调用一条只读工具自检');
+describe('统一 MAP 短口令', () => {
+  it.each(CLIENT_KINDS)('%s 复制一次即可接入，凭证不进入 URL', client => {
+    const code = 't'.repeat(43);
+    const prompt = buildConnectionPrompt(client, endpoint, code);
+    expect(prompt.split('\n')).toEqual([
+      'read https://map.example.test/prefix/api/official-skills/map-agent/SKILL.md',
+      `接入 MAP 到 ${CLIENT_REGISTRY[client].label} 并自检。一次性配对码 ${code}`,
+    ]);
+    expect(prompt.length).toBeLessThan(180);
+    expect(prompt).not.toMatch(/Bearer|sk-ak-|sha256/);
   });
 
-  it('已连接用户的检查与更新指令不携带业务密钥，并保护本地修改', () => {
-    const check = buildSkillPrompt('codex', manifest, endpoint, 'check');
-    const update = buildSkillPrompt('codex', manifest, endpoint, 'update');
-    expect(check).toContain(' check --manifest-url ');
-    expect(check).toContain('--client codex');
-    expect(update).toContain(' update --manifest-url ');
-    expect(update).toContain('--client codex');
-    expect(update).toContain('保留原文件');
-    expect(update).not.toContain('Bearer');
-    expect(update).not.toContain('~/.claude');
+  it('拒绝用长期密钥充当配对码', () => {
+    expect(() => buildConnectionPrompt('codex', endpoint, 'sk-private')).toThrow();
   });
 
-  it('WorkBuddy 使用 ZIP 导入，不能把线上版本宣称为本机版本', () => {
-    const install = buildSkillPrompt('workbuddy', manifest, endpoint, 'install');
-    const check = buildSkillPrompt('workbuddy', manifest, endpoint, 'check');
-    expect(install).toContain('添加技能入口导入');
-    expect(install).toContain(manifest.workBuddyDownloadUrl);
-    expect(install).toContain(manifest.workBuddySha256);
-    expect(install).toContain('不要声称已安装');
-    expect(install).not.toContain('--project');
-    expect(check).toContain('不要把线上版本当作已装版本');
-  });
-
-  it('版本读取失败仍给出安装清单入口，明确禁止跳过技能', () => {
-    const prompt = buildConnectionPrompt('codex', endpoint, 'sk-private', null);
-    expect(prompt).toContain('/api/official-skills/map-agent/manifest');
-    expect(prompt).toContain('不要跳过技能安装');
+  it.each(['install', 'check', 'update'] as const)('已连接用户 %s 复用连接和公开技能', action => {
+    const prompt = buildSkillPrompt('codex', endpoint, action);
+    expect(prompt).toContain('/api/official-skills/map-agent/SKILL.md\n');
+    expect(prompt).toContain('复用已有 MCP 并自检');
+    expect(prompt).not.toMatch(/Bearer|配对码/);
   });
 });

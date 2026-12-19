@@ -1,11 +1,70 @@
 import importlib.util
 from pathlib import Path
+import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 s=importlib.util.spec_from_file_location('monitor', Path(__file__).with_name('independent-monitor.py'))
 m=importlib.util.module_from_spec(s);s.loader.exec_module(m)
 
 class IndependentMonitorTest(unittest.TestCase):
+    def test_rotation_keeps_inspection_interval_incident_and_delivery_state(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config = root / 'config.json'
+            config.write_text('{"intervalSeconds":60,"failureThreshold":3}')
+            config.chmod(0o600)
+            path = root / 'state.json'
+            path.write_text('{"failures":2,"checkedAt":995}')
+            queue = root / 'phone-dispatch-state.json'
+            route = {'pending': {'new': {'at': 1000}}, 'receipts': {'old': {'status': 'accepted'}},
+                     'attempts': [999] * 7}
+            queue.write_text(m.json.dumps({'destinations': {'local': route}}))
+            def unavailable(config, now):
+                return {'reachable': False, 'reason': 'unreachable', 'notifyEligible': True}
+            with patch.object(m, 'inspect', side_effect=unavailable), patch.object(m, 'publish') as publish, \
+                    patch.object(m, 'WORKER_LIFETIME_SECONDS', 0), patch.object(m.time, 'sleep') as sleep:
+                for now in (1000, 1010, 1060):
+                    with patch.object(m.time, 'time', return_value=now):
+                        m.run_monitor(config, bounded=True)
+                    state = m.json.loads(path.read_text())
+                    if now == 1000:
+                        incident_id = state['incident']['id']
+                    self.assertEqual(state['incident']['id'], incident_id)
+                    self.assertEqual(state['pending']['attempts'], 0)
+                    self.assertEqual(m.json.loads(queue.read_text())['destinations']['local'], route)
+                self.assertEqual(publish.call_count, 2)
+                self.assertEqual(state['failures'], 4)
+                self.assertEqual(sleep.call_count, 3)
+
+    def test_supervisor_waits_for_worker_and_surfaces_failure(self):
+        calls = []
+        def worker(**options):
+            self.assertIs(options['target'], m.run_monitor)
+            self.assertTrue(options['kwargs']['bounded'])
+            proc = Mock(exitcode=0 if not calls else 1)
+            proc.start.side_effect = lambda: calls.append('start')
+            proc.join.side_effect = lambda: calls.append('join')
+            proc.close.side_effect = lambda: calls.append('close')
+            return proc
+        with patch('multiprocessing.get_context') as ctx:
+            ctx.return_value.Process.side_effect = worker
+            with self.assertRaises(SystemExit):
+                m.supervise(Path('local.json'))
+        self.assertEqual(calls, ['start', 'join', 'close'] * 2)
+
+    def test_once_does_not_spawn_or_sleep(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config = Path(directory) / 'config.json'
+            config.write_text('{}')
+            config.chmod(0o600)
+            with patch.object(m.sys, 'argv', ['monitor', '--config', str(config), '--once']), \
+                    patch.object(m, 'tick') as tick, patch.object(m, 'supervise') as supervise, \
+                    patch.object(m.time, 'sleep') as sleep:
+                m.main()
+            tick.assert_called_once()
+            supervise.assert_not_called()
+            sleep.assert_not_called()
+
     def inspect_targets(self, targets, now=30000):
         def read(url, *args, **kwargs):
             return b'<html><script></script></html>' if url.endswith('/status') else m.json.dumps({'generatedAt': now * 1000, 'targets': targets}).encode()
@@ -111,8 +170,8 @@ class IndependentMonitorTest(unittest.TestCase):
             self.assertTrue(m.notify(config,state,'down',1000))
             payload=m.json.loads(request.call_args[0][0].data)
             self.assertEqual(payload['icon'],'https://static.example/observer-b.png')
-            self.assertEqual(payload['title'],'环境待确认 CDS')
-            self.assertEqual(payload['body'],'入口已不可用')
+            self.assertEqual(payload['body'],'环境待确认 CDS')
+            self.assertEqual(payload['title'],'入口已不可用')
             self.assertLessEqual(len(payload['title'] + ' ' + payload['body']),40)
             self.assertNotIn('CDS B',payload['body'])
             self.assertNotIn('fixture',str(m.public_snapshot(state,config,1000)))

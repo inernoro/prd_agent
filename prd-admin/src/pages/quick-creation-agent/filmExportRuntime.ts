@@ -25,7 +25,7 @@ async function canvasFrame(frameWindow: Window, time: number, signal: AbortSigna
       window.clearTimeout(timer);
     };
     const onAbort = () => { finish(); reject(signal.reason); };
-    const timer = window.setTimeout(() => { finish(); reject(new Error('画面没有返回，请保持页面在前台后重试')); }, 20_000);
+    const timer = window.setTimeout(() => { finish(); reject(new Error('本机导出等待画面超时。请保持页面在前台重试，或使用服务器导出。')); }, 20_000);
     const onReply = (event: MessageEvent) => {
       if (event.source !== frameWindow || event.data?.id !== id) return;
       if (event.data.type === 'map-film-frame-error') { finish(); reject(new Error('这一帧画面无法绘制')); }

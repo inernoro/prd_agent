@@ -464,6 +464,7 @@ public class MongoDbContext
     public IMongoCollection<DocumentEmbedding> DocumentEmbeddings => _database.GetCollection<DocumentEmbedding>("document_embeddings");
 
     // 网页托管「向我提问」
+    public IMongoCollection<ReaderQuestion> ReaderQuestions => _database.GetCollection<ReaderQuestion>("reader_questions");
     public IMongoCollection<HostedSiteAskSession> HostedSiteAskSessions => _database.GetCollection<HostedSiteAskSession>("hosted_site_ask_sessions");
     public IMongoCollection<HostedSiteAskMessage> HostedSiteAskMessages => _database.GetCollection<HostedSiteAskMessage>("hosted_site_ask_messages");
 
@@ -1800,6 +1801,9 @@ public class MongoDbContext
                 .Ascending(x => x.NextAttemptAt)
                 .Ascending(x => x.LeaseExpiresAt),
             new CreateIndexOptions { Name = "idx_hosted_site_deletion_due" }));
+        ReaderQuestions.Indexes.CreateOne(new CreateIndexModel<ReaderQuestion>(
+            Builders<ReaderQuestion>.IndexKeys.Ascending(x => x.UserId).Ascending(x => x.Scope).Ascending(x => x.Key),
+            new CreateIndexOptions { Name = "uq_reader_question_user_scope_key", Unique = true }));
         // HostedSiteRevisions：版本面板按站点取最近 100 条。版本记录是全局一张表，
         // 站点越多它越长，而唯一那条回退幂等索引带着 partial filter、且第二段不是
         // CreatedAt，服务不了这个排序——没有本索引就是整表扫 + 内存排序。

@@ -8,10 +8,10 @@
 
 ---
 
-> 在本仓库删除 / 重命名 / 合并一个 `.claude/skills/<name>` 之前，**先跑完这张清单**。删技能不是 `rm -rf` + 改 CLAUDE.md 表两步——它的引用面横跨前端代码、后端生成包、CI 脚本、文档矩阵。本清单由 PR #690 的真实教训固化：一次删 7 个技能，被自动评审连揪 **4 轮 6 条 P2**，每轮都翻出一处没探到的引用。
+> 仅在获准删除、重命名或合并技能时执行。项目目录、宿主发现、分发包、前端、CI 与文档引用均需核对。
 
 
-## 一、为什么需要这张清单（PR #690 血泪）
+## 一、为什么需要这张清单
 
 2026-05-30 一次「砍冗余技能」操作，初始只做了 `rm 目录 + 删 CLAUDE.md 技能表行`，自测时仅 `grep doc/ .claude/`。结果连续 4 轮被评审打回：
 
@@ -37,7 +37,7 @@
 
 ### B. 注册表 / 索引（SSOT）
 
-- [ ] ~~`CLAUDE.md` 技能表：删行~~（该表 2026-08-04 已整体删除，技能发现改走 SKILL.md frontmatter，本项作废）
+- [ ] 核对两个项目技能目录、链接实际目标、名称和使用入口。根规则仅保留任务入口，无需维护手写技能总表。
 - [ ] [doc/guide.skill.catalog.md](./guide.skill.catalog.md)：删技能总览行（注意重编号）+ 补「已删除/裁剪」说明
 - [ ] [doc/guide.skill.workflow.md](./guide.skill.workflow.md)：删触发词速查行
 - [ ] [doc/guide.platform.agent-onboarding.md](./guide.platform.agent-onboarding.md)：删/改新手引导里的技能行与示例（改指替代技能）

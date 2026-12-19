@@ -72,7 +72,7 @@ public static class TaskAdmissionPolicies
         Add("ShortVideoMaterialController", "CreateRun", new[] { "video-agent.", "workflow-agent.", "transcript-agent.", "document-store." });
         Add("DesignArtifactsController", "CreateRun", new[] { "prd-agent-web.web-hosting." }, maxCalls: 256);
         Register("DesignArtifactsController", "CreateQuickCreationRun RetryQuickCreationRun ApproveQuickCreationTrial ReviseQuickCreationFilm",
-            new[] { AppCallerRegistry.Admin.WebHosting.GenerateHtml, AppCallerRegistry.McpSpeech.Synthesize }, false, 256);
+            new[] { AppCallerRegistry.Admin.WebHosting.QuickCreationGenerate, AppCallerRegistry.McpSpeech.Synthesize }, false, 256);
         Register("DesignArtifactsController", "PreviewQuickCreationNarration",
             new[] { AppCallerRegistry.McpSpeech.Synthesize }, false, 1, 1);
         Register("DesignArtifactsController", "ReplaceQuickCreationTrialNarration ReplaceQuickCreationCompletedNarration",
@@ -85,6 +85,8 @@ public static class TaskAdmissionPolicies
                 AppCallerRegistry.Admin.WebHosting.GenerateHtml,
                 AppCallerRegistry.Admin.WebHosting.EditHtml,
             }, false, 256);
+        Register("HostedSiteEditsController", "RunReaderCheck", new[] { AppCallerRegistry.Admin.WebHosting.Ask }, false, 1, 1);
+        Register("DocumentStoreController", "RunReaderCheck", new[] { AppCallerRegistry.DocumentStoreAgent.Reprocess.Generate }, false, 1, 1);
         Add("HostedSiteEditsController", "CreateRun", new[] { "prd-agent-web.web-hosting." }, maxCalls: 256);
         Add("WebPageAskController", "RegenerateAskQuestions AskStream AskStreamByShare", new[] { "prd-agent-web.web-hosting." });
         Add("WeeklyPosterController", "Autopilot AutopilotStream GeneratePageImage GenerateImagesRun", new[] { "report-agent.", "visual-agent." });

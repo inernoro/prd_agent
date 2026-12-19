@@ -17,7 +17,15 @@ export function titleSimilarity(left: ReadonlySet<string>, right: ReadonlySet<st
   const [smaller, larger] = left.size <= right.size ? [left, right] : [right, left];
   let shared = 0;
   for (const bigram of smaller) if (larger.has(bigram)) shared++;
-  return shared / (left.size + right.size - shared);
+  return similarityFromOverlap(left.size, right.size, shared);
+}
+
+function similarityFromOverlap(left: number, right: number, shared: number) {
+  return shared ? shared / (left + right - shared) : 0;
+}
+
+export function similarTitleOverlap(left: number, right: number, shared: number) {
+  return similarityFromOverlap(left, right, shared) >= titleSimilarityThreshold;
 }
 
 export function debtTitlesAreSimilar(left: ReadonlySet<string>, right: ReadonlySet<string>): boolean {
@@ -28,11 +36,17 @@ export function debtAnchorKey(debt: PlanningDebt): string | undefined {
   return debt.anchor && JSON.stringify([debt.anchor.type, debt.anchor.ref]);
 }
 
-export function debtsSimilarWithoutAnchor(left: PlanningDebt, right: PlanningDebt): boolean {
+export function debtsSimilarWithoutAnchor(left: PlanningDebt, right: PlanningDebt,
+  cache?: WeakMap<PlanningDebt, ReadonlySet<string>>): boolean {
   const anchor = left.anchor;
   if (!anchor || anchor.type !== right.anchor?.type || anchor.ref !== right.anchor.ref) return false;
-  const ref = proposalTitleKey(anchor.ref);
-  const remaining = (debt: PlanningDebt) => debtTitleBigrams(proposalTitleKey(debt.title).split(ref).join(''));
+  const remaining = (debt: PlanningDebt) => {
+    const found = cache?.get(debt);
+    if (found) return found;
+    const grams = debtTitleBigrams(proposalTitleKey(debt.title).split(proposalTitleKey(anchor.ref)).join(''));
+    cache?.set(debt, grams);
+    return grams;
+  };
   return titleSimilarity(remaining(left), remaining(right)) >= sameAnchorSimilarityThreshold;
 }
 

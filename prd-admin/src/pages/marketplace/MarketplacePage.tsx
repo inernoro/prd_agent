@@ -11,12 +11,12 @@ import React, { useState, useEffect, useLayoutEffect, useCallback, useMemo, useR
 import { SegmentPills } from '@/components/design/SegmentPills';
 import { useSmartBack } from '@/hooks/useSmartBack';
 import { MapSectionLoader } from '@/components/ui/VideoLoader';
-import { useSearchParams, useLocation } from 'react-router-dom';
+import { MAP_CONSOLE } from '@/lib/agentAccessPrompts';
+import { useNavigate, useSearchParams, useLocation } from 'react-router-dom';
 import { ArrowLeft, Search, Store, UploadCloud, Zap } from 'lucide-react';
 import { MarketplaceTile } from '@/components/marketplace/MarketplaceTile';
 import { MarketplaceHighlights } from '@/components/marketplace/MarketplaceHighlights';
 import { SkillProjectsDialog } from '@/components/marketplace/SkillProjectsDialog';
-import { QuickConnectPanel } from './QuickConnectPanel';
 import { Button } from '@/components/design/Button';
 import {
   CONFIG_TYPE_REGISTRY,
@@ -31,14 +31,12 @@ import { getMarketplaceSkillTags, listMarketplaceSkillPicks, listMarketplaceSkil
 import { systemDialog } from '@/lib/systemDialog';
 import { useHomepageAssetsStore } from '@/stores/homepageAssetsStore';
 import { SkillUploadDialog } from './SkillUploadDialog';
-import { SkillOpenApiDialog } from './SkillOpenApiDialog';
 import { fetchOfficialSkillRoleLabels, type OfficialSkillRoleLabels } from './skillOpenApi/downloadOfficialSkill';
 import { useAuthStore } from '@/stores/authStore';
 import { useEdgeToEdgeMain } from '@/hooks/useEdgeToEdgeMain';
 import type { MarketplaceSkillDto, MarketplaceSkillPickDto, MarketplaceSkillScope } from '@/services/contracts/marketplaceSkills';
 import { TipsEntryButton } from '@/components/daily-tips/TipsEntryButton';
 import { useIsMobile } from '@/hooks/useBreakpoint';
-import { AnchoredMenu } from '@/components/ui/AnchoredMenu';
 import { ToolbarPopover } from '@/components/design/ToolbarPopover';
 import { ListDisplayOptions } from '@/components/design/ListDisplayOptions';
 import { useListDisplayPreferences } from '@/hooks/useListDisplayPreferences';
@@ -194,26 +192,17 @@ export const MarketplacePage: React.FC = () => {
   const [roleLabels, setRoleLabels] = useState<OfficialSkillRoleLabels>({});
   const [uploadOpen, setUploadOpen] = useState(false);
   const [editingSkill, setEditingSkill] = useState<MarketplaceSkillDto | null>(null);
-  const [openApiOpen, setOpenApiOpen] = useState(searchParams.get('dialog') === 'open-api');
-  const [quickConnectOpen, setQuickConnectOpen] = useState(false);
   const [toolbarPanel, setToolbarPanel] = useState<'display' | 'filters' | null>(null);
-  const connectBtnRef = useRef<HTMLButtonElement>(null);
   // 手机端密度（.claude/rules/mobile-first-density.md）：
   // 搜索独占一行，筛选收进弹层，接入 AI / 上传保留紧凑入口。
   const isMobile = useIsMobile();
   useEdgeToEdgeMain();
 
-  useEffect(() => {
-    if (searchParams.get('dialog') === 'open-api') setOpenApiOpen(true);
-  }, [searchParams]);
 
-  const closeOpenApi = useCallback(() => {
-    setOpenApiOpen(false);
-    if (searchParams.get('dialog') !== 'open-api') return;
-    const next = new URLSearchParams(searchParams);
-    next.delete('dialog');
-    setSearchParams(next, { replace: true });
-  }, [searchParams, setSearchParams]);
+  const navigate = useNavigate();
+  useEffect(() => {
+    if (searchParams.get('dialog') === 'open-api') navigate(MAP_CONSOLE + '?tab=settings', { replace: true });
+  }, [navigate, searchParams]);
 
   const loadHomepageAssets = useHomepageAssetsStore((s) => s.load);
 
@@ -255,7 +244,6 @@ export const MarketplacePage: React.FC = () => {
 
   const updateTypeFilter = (type: string) => {
     setCategoryFilter(type);
-    setQuickConnectOpen(false);
     const newParams = new URLSearchParams(searchParams);
     if (type === 'skill') newParams.delete('type');
     else newParams.set('type', type);
@@ -269,7 +257,7 @@ export const MarketplacePage: React.FC = () => {
     if (view === 'all') next.delete('scope');
     else { next.set('scope', view); next.delete('type'); setCategoryFilter('skill'); }
     setSearchKeyword(''); setTagFilter(''); setRoleFilter('');
-    setToolbarPanel(null); setQuickConnectOpen(false);
+    setToolbarPanel(null);
     setSearchParams(next, { replace: true });
   };
 
@@ -470,9 +458,8 @@ export const MarketplacePage: React.FC = () => {
     <div className="marketplace-primary-actions">
       {!isMobile && <TipsEntryButton compact />}
       {categoryFilter === 'skill' && (
-        <button ref={connectBtnRef} type="button" className="marketplace-nav-pill marketplace-connect-button"
-          data-active={quickConnectOpen} aria-expanded={quickConnectOpen} aria-label="接入 AI"
-          onClick={() => { setQuickConnectOpen(open => !open); setToolbarPanel(null); }}>
+        <button type="button" className="marketplace-nav-pill marketplace-connect-button"
+          aria-label="接入 AI" onClick={() => navigate(MAP_CONSOLE)}>
           <Zap size={14} />{!isMobile && '接入 AI'}
         </button>
       )}
@@ -508,7 +495,7 @@ export const MarketplacePage: React.FC = () => {
             {!isMobile && scopeTabs}
             <div data-tour-id="marketplace-search" className="marketplace-workspace-search">{searchField}</div>
             <ToolbarPopover label="显示" summary={isMobile ? undefined : `${sortBy === 'hot' ? '热门' : '最新'} · ${MARKETPLACE_CARD_SIZES[cardSize].label}`}
-              open={toolbarPanel === 'display'} onOpenChange={open => { setToolbarPanel(open ? 'display' : null); setQuickConnectOpen(false); }}
+              open={toolbarPanel === 'display'} onOpenChange={open => { setToolbarPanel(open ? 'display' : null); }}
               tourId="marketplace-sort">
               <ListDisplayOptions sortOptions={MARKETPLACE_SORT_OPTIONS} sort={sortBy} onSortChange={setSortBy}
                 cardSizeOptions={MARKETPLACE_CARD_SIZE_OPTIONS} cardSize={cardSize} onCardSizeChange={setCardSize}
@@ -517,7 +504,7 @@ export const MarketplacePage: React.FC = () => {
             {isMobile && (
               <div className="shrink-0" data-tour-id="marketplace-category-tabs">
                 <ToolbarPopover label="筛选" count={filterCount} open={toolbarPanel === 'filters'}
-                  onOpenChange={open => { setToolbarPanel(open ? 'filters' : null); setQuickConnectOpen(false); }}
+                  onOpenChange={open => { setToolbarPanel(open ? 'filters' : null); }}
                   tourId="marketplace-mobile-filters">
                   {filters}
                 </ToolbarPopover>
@@ -566,12 +553,6 @@ export const MarketplacePage: React.FC = () => {
           </div>
         </section>
       </div>
-      <AnchoredMenu open={quickConnectOpen} onClose={() => setQuickConnectOpen(false)} anchorRef={connectBtnRef}
-        minWidth={340} className="marketplace-quick-connect" style={{ padding: 0, width: 380 }}>
-        <QuickConnectPanel onClose={() => setQuickConnectOpen(false)}
-          onOpenFullDialog={() => { setQuickConnectOpen(false); setOpenApiOpen(true); }} />
-      </AnchoredMenu>
-
       {uploadOpen && (
         <SkillUploadDialog
           onClose={() => setUploadOpen(false)}
@@ -587,7 +568,6 @@ export const MarketplacePage: React.FC = () => {
         />
       )}
 
-      {openApiOpen && <SkillOpenApiDialog onClose={closeOpenApi} />}
       {projectsSkill && <SkillProjectsDialog key={projectsSkill.id} skill={projectsSkill} onClose={() => setProjectsSkill(null)} />}
     </div>
   );

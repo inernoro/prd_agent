@@ -4,7 +4,9 @@ import { useIsMobile } from '@/hooks/useBreakpoint';
 import { MobileCreateSlot } from '@/components/mobile/createSlot';
 import { MobileCreateSheet } from '@/components/mobile/MobileCreateSheet';
 import { MobileBottomSheet } from '@/components/mobile/MobileBottomSheet';
-import { useSearchParams } from 'react-router-dom';
+import { CredentialDialog } from './CredentialDialog';
+import { isDefectShareUrl } from '@/lib/agentAccessPrompts';
+import { useLocation, useSearchParams } from 'react-router-dom';
 import { Headphones, AlertTriangle, ArrowRight, BookOpen, ChevronRight, Copy, Plug, Plus, RefreshCw, Search, ShieldCheck, Settings2, Activity, SlidersHorizontal, Image, PenLine, Clock3, History, Unplug } from 'lucide-react';
 import { Dialog } from '@/components/ui/Dialog';
 import { Button } from '@/components/design/Button';
@@ -44,9 +46,18 @@ export default function McpConsolePage() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const location = useLocation();
+  const [credentialsOpen, setCredentialsOpen] = useState(false);
   const [connectOpen, setConnectOpen] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
   const [searchParams, setSearchParams] = useSearchParams();
+  const shareRequest = searchParams.get('connect') === 'share';
+  const shareUrl = shareRequest && isDefectShareUrl(location.state?.shareUrl) ? location.state.shareUrl : undefined;
+  const closeShare = () => setSearchParams(current => {
+    const next = new URLSearchParams(current);
+    next.delete('connect');
+    return next;
+  }, { replace: true });
   useEffect(() => {
     if (!overview || searchParams.get('create') !== '1') return;
     setConnectOpen(true);
@@ -153,7 +164,7 @@ export default function McpConsolePage() {
       {!mobile && <div className="mcp-header-actions toolbar-actions">
         <Button size="sm" aria-label={refreshing ? '正在刷新' : '刷新'} disabled={refreshing} onClick={() => void refresh()}><RefreshCw size={14} aria-hidden className={refreshing ? 'animate-spin' : undefined} /><span className="hidden lg:inline">刷新</span></Button>
         <Button size="sm" aria-label="接入指南" className="mcp-guide-button" onClick={() => setGuideOpen(true)}><BookOpen size={14} aria-hidden />接入指南</Button>
-        <Button size="sm" variant="primary" onClick={() => setConnectOpen(true)}><Plus size={14} aria-hidden />接入客户端</Button>
+        <Button size="sm" variant="primary" aria-label="接入客户端" onClick={() => setConnectOpen(true)}><Plus size={14} aria-hidden /><span>接入<span className="hidden sm:inline">客户端</span></span></Button>
       </div>}
     </header>
     {loadError && <div className="mcp-alert" role="alert"><AlertTriangle size={16} aria-hidden /><span>刷新失败：{loadError} 当前保留上次加载的数据。</span><button onClick={() => void refresh()} disabled={refreshing}>重试</button></div>}
@@ -165,10 +176,10 @@ export default function McpConsolePage() {
       </details>
       <McpCallsPanel key={callsView} clients={clients} capabilities={capabilities} refreshToken={refreshToken} initialStatus={callsStatus} initialKeyId={callsKeyId} onAuthorized={() => void load()} />
     </div> : tab === 'settings' ? <div className="mcp-settings lg:min-h-0 lg:flex-1 lg:overflow-y-auto" style={{ overscrollBehavior: 'contain' }}>
-      <section className="mcp-settings-section"><h2 className="shrink-0">连接地址</h2><p>所有客户端使用同一个 MCP 地址，每个客户端使用独立的接入凭证。</p><code>{overview.endpointUrl}</code><div className="mcp-inline-actions"><button className="mcp-button" onClick={async () => { if (await copyToClipboard(overview.endpointUrl)) toast.success('连接地址已复制'); else toast.error('复制失败，请手动复制连接地址'); }}><Copy size={14} aria-hidden />复制地址</button><button className="mcp-button mcp-primary" onClick={() => setConnectOpen(true)}><Plus size={14} aria-hidden />接入客户端</button></div><p>配置中的凭证仅在创建时显示一次。已有客户端无需重新配置。</p></section>
+      <section className="mcp-settings-section"><h2 className="shrink-0">连接地址</h2><p>每个客户端使用独立凭证。默认授权随账号权限更新，接入一次即可调用全部已授权工具。</p><code>{overview.endpointUrl}</code><div className="mcp-inline-actions"><button className="mcp-button" onClick={async () => { if (await copyToClipboard(overview.endpointUrl)) toast.success('连接地址已复制'); else toast.error('复制失败，请手动复制连接地址'); }}><Copy size={14} aria-hidden />复制地址</button><button className="mcp-button" onClick={() => setCredentialsOpen(true)}>凭证管理与续期</button><button className="mcp-button mcp-primary" onClick={() => setConnectOpen(true)}><Plus size={14} aria-hidden />接入客户端</button></div><p>配置中的凭证仅在创建时显示一次。已有客户端无需重新配置。</p></section>
       <section className="mcp-settings-section"><h2 className="shrink-0">平台能力</h2><p>能力和可授权范围由你的系统权限决定。未拥有的权限无法授予客户端。</p><div className="mcp-capability-catalog">{capabilities.map(cap => { const Icon = capabilityVisual(cap.key).icon; return <details key={cap.key}><summary><Icon size={17} aria-hidden /><strong>{cap.title}</strong><span>{cap.availableToMe ? `${grantableToolCount(cap)} 个可授权工具` : '当前账号无权授权'}</span><ChevronRight size={14} aria-hidden /></summary><p>{cap.summary}</p>{cap.tools.map(tool => <div className="mcp-tool" key={tool.name}><code>{tool.name}</code><span>{tool.description}</span></div>)}</details>; })}</div></section>
       <MapAgentSkillPanel state={skillState} endpointUrl={overview.endpointUrl} />
-      <section className="mcp-settings-section"><h2 className="shrink-0">配置说明</h2><p>点击“接入客户端”，填写名称后即可复制 Codex、WorkBuddy、Claude Code 或 Claude Desktop 配置。默认跟随你的权限，也可在高级设置中自定义授权。</p><p>在 AI 客户端发起任务后，可通过“调用记录”查看执行结果和产物。停止授权请在客户端的“管理”中撤销接入，历史记录会保留。</p><button className="mcp-button" onClick={() => setGuideOpen(true)}><BookOpen size={14} aria-hidden />查看接入指南</button></section>
+      <section className="mcp-settings-section"><h2 className="shrink-0">配置说明</h2><p>点击“接入客户端”，选择客户端后复制一条 MAP 技能接入口令。默认跟随你的权限，也可在高级设置中自定义授权。</p><p>在 AI 客户端发起任务后，可通过“调用记录”查看执行结果和产物。停止授权请在客户端的“管理”中撤销接入，历史记录会保留。</p><button className="mcp-button" onClick={() => setGuideOpen(true)}><BookOpen size={14} aria-hidden />查看接入指南</button></section>
     </div> : <div className="mcp-client-workspace lg:min-h-0 lg:flex-1"><div className="mcp-client-area lg:min-h-0 lg:overflow-y-auto"><div className="mcp-client-content lg:min-h-0">
       <div className="mcp-list-toolbar">
         <label className="mcp-search"><Search size={15} aria-hidden /><input aria-label="搜索客户端名称或凭证前缀" placeholder={mobile ? '搜索客户端' : '搜索名称或凭证前缀'} value={search} onChange={event => setSearch(event.target.value)} /></label>
@@ -204,8 +215,12 @@ export default function McpConsolePage() {
     {batchTargets && <BatchRevokeClientDialog clients={batchTargets} onClose={() => setBatchTargets(null)} onRevoked={refresh} />}
     <QuotaEditorDialog client={quotaTarget} open={quotaTarget !== null} capabilities={capabilities} onOpenChange={next => { if (!next) setQuotaTarget(null); }} onSaved={load} onRevoke={() => { setRevokeTarget(quotaTarget); setQuotaTarget(null); }} />
     <RevokeClientDialog client={revokeTarget} open={revokeTarget !== null} onOpenChange={next => { if (!next) setRevokeTarget(null); }} onRevoked={() => void load()} />
-    <ConnectAgentDialog skillState={skillState} open={connectOpen} onOpenChange={setConnectOpen} capabilities={capabilities} endpointUrl={overview.endpointUrl} onCreated={() => void load()} />
-    <Dialog open={guideOpen} onOpenChange={setGuideOpen} title="接入 AI 客户端" maxWidth={520} content={<div className="mcp-guide"><p>让 Codex、Claude Code 等 AI 客户端通过 MCP 使用你在平台上的能力。</p>{[{ title: '创建客户端，复制配置', text: '点击“接入客户端”填写名称，系统会生成独立凭证及客户端配置。凭证仅显示一次，请及时保存。' }, { title: '将配置添加到 AI 客户端', text: '按接入窗口中的 Claude Code、Claude Desktop 或 Codex 配置说明操作。默认授权跟随你的系统权限，可随时在“管理”中调整。' }, { title: '发起任务，查看执行结果', text: '在客户端中发起任务，返回“调用记录”检查结果。失败或被拦截的调用会显示原因和后续操作。' }].map((step, index) => <div className="mcp-guide-step" key={step.title}><span>{index + 1}</span><div><h3>{step.title}</h3><p>{step.text}</p></div></div>)}<button className="mcp-button mcp-primary" onClick={() => { setGuideOpen(false); setConnectOpen(true); }}>接入客户端<ArrowRight size={14} aria-hidden /></button></div>} />
+    {credentialsOpen && <CredentialDialog onChanged={() => void load()} onClose={() => setCredentialsOpen(false)} />}
+    <ConnectAgentDialog shareUrl={shareUrl} open={connectOpen || !!shareUrl} onOpenChange={open => {
+      if (!open && shareRequest) closeShare();
+      setConnectOpen(open);
+    }} capabilities={capabilities} endpointUrl={overview.endpointUrl} onCreated={() => void load()} />
+    <Dialog open={guideOpen} onOpenChange={setGuideOpen} title="接入 AI 客户端" maxWidth={520} content={<div className="mcp-guide"><p>让 Codex、Claude Code 等 AI 客户端通过 MCP 使用你在平台上的能力。</p>{[{ title: '选择客户端，复制接入口令', text: '选择客户端并填写名称。默认授权账号可用的全部操作，高级设置可缩小范围。' }, { title: '粘贴到对应的智能体', text: '口令含一次性配对码，10 分钟内有效。智能体读取 MAP 技能后完成连接和自检。请勿公开口令。' }, { title: '发起任务，查看执行结果', text: '在客户端中发起任务，返回“调用记录”检查结果。失败或被拦截的调用会显示原因和后续操作。' }].map((step, index) => <div className="mcp-guide-step" key={step.title}><span>{index + 1}</span><div><h3>{step.title}</h3><p>{step.text}</p></div></div>)}<button className="mcp-button mcp-primary" onClick={() => { setGuideOpen(false); setConnectOpen(true); }}>接入客户端<ArrowRight size={14} aria-hidden /></button></div>} />
   </div>;
 }
 

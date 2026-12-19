@@ -13,6 +13,32 @@ public partial class WebPagesController
 {
     private readonly IAssetStorage? _reviewStorage;
 
+    // 只返回已发布内容的标识，不查历史、不下载 HTML。沿用站点和分享各自的访问检查。
+    [HttpGet("{siteId}/revisions/current")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<IActionResult> CurrentReviewVersion(string siteId, CancellationToken ct)
+        => CurrentVersionKey(await _siteService.GetByIdAsync(siteId, GetUserId(), ct));
+
+    [AllowAnonymous]
+    [HttpGet("shares/view/{token}/revisions/current")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<IActionResult> CurrentSharedReviewVersion(string token, [FromQuery] string? password,
+        [FromQuery] string? siteId, CancellationToken ct)
+    {
+        var viewer = User.Identity?.IsAuthenticated == true ? GetUserId() : null;
+        var access = await _siteService.ResolveShareSiteAsync(token, siteId, password, viewer, ct);
+        if (access.Error != null)
+            return MapCommentError(access.Error, access.HttpStatus, access.ErrorCode, access.RetryAfterSeconds);
+        return CurrentVersionKey(access.Site);
+    }
+
+    private IActionResult CurrentVersionKey(HostedSite? site) => site == null
+        ? NotFound(ApiResponse<object>.Fail(ErrorCodes.NOT_FOUND, "网页不存在，请重新打开链接。"))
+        : Ok(ApiResponse<object>.Ok(new
+        {
+            contentVersionKey = HostedSiteCommentRules.VersionKey(HostedSiteService.EffectiveContentVersion(site)),
+        }));
+
     [HttpGet("{siteId}/revisions")]
     public async Task<IActionResult> ListReviewVersions(string siteId)
     {
@@ -91,7 +117,7 @@ public partial class WebPagesController
             r => r.PublishedContentVersion, HostedSiteService.EffectiveContentVersion(site));
         var total = await _db.HostedSiteRevisions.CountDocumentsAsync(published, cancellationToken: CancellationToken.None);
         var items = await _db.HostedSiteRevisions.Find(filter)
-            .Project<HostedSiteRevision>(Builders<HostedSiteRevision>.Projection.Exclude(r => r.Html).Exclude(r => r.VerifiedFiles).Exclude(r => r.PublishedAssetKeys))
+            .Project<HostedSiteRevision>(Builders<HostedSiteRevision>.Projection.Exclude(r => r.Html).Exclude(r => r.VerifiedFiles).Exclude(r => r.PublishedAssetKeys).Exclude(r => r.TextChange))
             .SortByDescending(r => r.PublishedContentVersion).ThenByDescending(r => r.Id).Limit(100)
             .ToListAsync(CancellationToken.None);
         // A baseline records who archived the publication, which can differ from its author.

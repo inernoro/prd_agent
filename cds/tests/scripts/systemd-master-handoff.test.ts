@@ -85,6 +85,7 @@ it.runIf(process.platform === 'linux')('systemd 交接期间保留 TCP 写请求
       process.exit(85);
     }
     fs.writeFileSync('waiting', String(process.ppid));
+    fs.writeFileSync('launcher', JSON.stringify([process.pid, process.env.CDS_MASTER_LAUNCH_TIMING]));
     while (!fs.existsSync('continue')) await pause(20);
     const handle = await takeDashboard(process.cwd(), host, Number(fs.readFileSync('port','utf8')));
     if (!handle) process.exit(8);
@@ -118,6 +119,12 @@ it.runIf(process.platform === 'linux')('systemd 交接期间保留 TCP 写请求
   expect(body.endsWith('new')).toBe(true);
   await vi.waitFor(() => expect(logs).toContain('保活探针通过'), { timeout: 4500 });
   expect(read('requests')).toBe('POST:one');
+  const [pid, timing] = JSON.parse(read('launcher'));
+  const [owner, installStart, install, synced] = timing.split(':').map(Number);
+  expect(owner).toBe(pid);
+  expect(installStart).toBeGreaterThan(0);
+  expect(install).toBeGreaterThanOrEqual(installStart);
+  expect(synced).toBeGreaterThanOrEqual(install);
   expect(read('checked')).toMatch(/^\d+$/);
   expect(read('installs').trim().split('\n')).toHaveLength(2);
   expect(read('ctl')).not.toContain('restart');

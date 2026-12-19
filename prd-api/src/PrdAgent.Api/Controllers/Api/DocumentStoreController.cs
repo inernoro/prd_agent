@@ -1201,7 +1201,7 @@ public partial class DocumentStoreController : ControllerBase
         var writeResult = await _entryContentWriter.WriteAsync(
             entry, store, content, userId, userName,
             DocumentVersionSource.Edit, contentTypeOverride: request.ContentType,
-            expectedUpdatedAt: request.ExpectedUpdatedAt);
+            expectedUpdatedAt: request.ExpectedUpdatedAt, textRange: request.TextRange);
 
         if (writeResult.Conflicted)
             return Conflict(ApiResponse<object>.Fail("DOCUMENT_TRASH_CONFLICT", "内容已被删除或发生变化，请刷新后重试"));
@@ -1282,6 +1282,7 @@ public partial class DocumentStoreController : ControllerBase
                 charCount = v.CharCount,
                 sizeBytes = v.SizeBytes,
                 source = v.Source,
+                v.TextChange,
                 restoredFromVersionId = v.RestoredFromVersionId,
                 createdBy = v.CreatedBy,
                 createdByName = v.CreatedByName,
@@ -1316,6 +1317,7 @@ public partial class DocumentStoreController : ControllerBase
             charCount = version.CharCount,
             sizeBytes = version.SizeBytes,
             source = version.Source,
+            version.TextChange,
             restoredFromVersionId = version.RestoredFromVersionId,
             createdBy = version.CreatedBy,
             createdByName = version.CreatedByName,
@@ -8627,6 +8629,7 @@ public class MoveEntryRequest
 
 public class UpdateEntryContentRequest
 {
+    public DocumentChangeRange? TextRange { get; set; }
     public DateTime? ExpectedUpdatedAt { get; set; }
     /// <summary>文档内容（Markdown / 纯文本 / 富文本 HTML）</summary>
     public string Content { get; set; } = string.Empty;

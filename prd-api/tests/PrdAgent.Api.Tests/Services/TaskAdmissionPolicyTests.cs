@@ -16,12 +16,13 @@ public sealed class TaskAdmissionPolicyTests
     [InlineData("CreateQuickCreationRun")]
     [InlineData("RetryQuickCreationRun")]
     [InlineData("ApproveQuickCreationTrial")]
+    [InlineData("ReviseQuickCreationFilm")]
     public void QuickCreation_UsesOnlyDesignGenerationAndNarrationCallers(string action)
     {
         const string controller = "PrdAgent.Api.Controllers.Api.DesignArtifactsController";
         var policy = TaskAdmissionPolicies.Find(controller, action);
         Assert.NotNull(policy);
-        Assert.Equal(new[] { AppCallerRegistry.Admin.WebHosting.GenerateHtml, AppCallerRegistry.McpSpeech.Synthesize }, policy.AppCallers);
+        Assert.Equal(new[] { AppCallerRegistry.Admin.WebHosting.QuickCreationGenerate, AppCallerRegistry.McpSpeech.Synthesize }, policy.AppCallers);
         Assert.Equal(TaskAdmissionTiming.Middleware, policy.Timing);
         Assert.Null(TaskAdmissionPolicies.Find(controller, "GetQuickCreationRun"));
         Assert.Null(TaskAdmissionPolicies.Find(controller, "PublishQuickCreationRun"));

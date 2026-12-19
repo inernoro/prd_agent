@@ -90,7 +90,7 @@ import {
   AccountMenuRowBody,
   AccountMenuSectionLabel,
 } from '@/components/nav/AccountMenuRow';
-import { createLlmGatewaySsoTicket, getAdminNotifications, uploadMyAvatar } from '@/services';
+import { claimNotificationToast, getAdminNotifications, uploadMyAvatar } from '@/services';
 import type { AdminNotificationItem } from '@/services/contracts/notifications';
 import { SegmentPills } from '@/components/design/SegmentPills';
 import { NotificationList } from '@/components/notifications/NotificationList';
@@ -106,7 +106,7 @@ import { NotificationSubscriptionsPanel } from '@/components/notifications/Notif
 import { ChangelogBell } from '@/components/changelog/ChangelogBell';
 import { useChangelogStore, selectUnreadCount } from '@/stores/changelogStore';
 import { getSidebarMenuItems, SIDEBAR_HIDDEN_APPKEYS } from '@/lib/adminMenuCatalog';
-import { resolveLlmGatewaySso } from '@/lib/llmGatewaySso';
+import { openLlmGateway } from '@/lib/openLlmGateway';
 import { canOpenLlmGateway } from '@/lib/llmGatewayAccess';
 import { resolveAdminIdentityLabel } from '@/lib/adminIdentityLabel';
 import { toast } from '@/lib/toast';
@@ -289,8 +289,10 @@ export default function AppShell() {
   }, [handleUserMenuOpenChange]);
   const [notificationDialogOpen, setNotificationDialogOpen] = useState(false);
   const [notificationDialogTab, setNotificationDialogTab] = useState<'list' | 'subscriptions'>('list');
-  const [notifications, setNotifications] = useState<AdminNotificationItem[]>([]);
-  const [notificationsHaveMore, setNotificationsHaveMore] = useState(false);
+  const viewer = user?.userId ?? '';
+  const [inbox, setInbox] = useState<{ viewer: string; items: AdminNotificationItem[]; more: boolean }>();
+  const notifications = useMemo(() => inbox?.viewer === viewer ? inbox.items : [], [inbox, viewer]);
+  const notificationsHaveMore = inbox?.viewer === viewer && inbox.more;
   const [gatewayOpening, setGatewayOpening] = useState(false);
   const [notificationsLoading, setNotificationsLoading] = useState(false);
   useEffect(() => {
@@ -305,15 +307,8 @@ export default function AppShell() {
   useEffect(() => {
     void loadChangelogCurrentWeek({ daysLimit: 8 });
   }, [loadChangelogCurrentWeek]);
-  // 本会话已关闭的 toast id 黑名单：持久化到 sessionStorage，避免 polling/刷新后重复弹出
-  const [dismissedToastIds, setDismissedToastIds] = useState<Set<string>>(() => {
-    try {
-      const raw = sessionStorage.getItem('dismissedToastIds');
-      return raw ? new Set<string>(JSON.parse(raw) as string[]) : new Set<string>();
-    } catch {
-      return new Set<string>();
-    }
-  });
+  // 当前列表立即收起，跨标签页和设备的展示记录由服务端维护。
+  const [dismissedToastIds, setDismissedToastIds] = useState<Set<string>>(() => new Set());
   const [toastCollapsed, setToastCollapsed] = useState(false);
   const [toastHovering, setToastHovering] = useState(false);
 
@@ -584,60 +579,47 @@ export default function AppShell() {
     [notifications]
   );
   const notificationCount = activeNotifications.length;
-  const resolveLlmGatewayHref = useCallback(async (returnTo?: string) => {
-    if (gatewayOpening) return null;
-    if (!hasLlmGatewayAccess) { toast.error('无权打开模型网关', '请联系管理员核对访问权限。'); return null; }
+  const openGatewayFromMenu = useCallback(async () => {
+    if (gatewayOpening || !hasLlmGatewayAccess) return;
     setGatewayOpening(true);
     try {
-      const result = await createLlmGatewaySsoTicket();
-      if (result.success) {
-        // 票据签发成功后仍可能没有可去的入口（例如预览分支名过长时，平台不会发布网关子域）。
-        // 那与凭据无关，必须报出服务端给的真实原因，否则会把人引向「是不是被封号了」的错误方向。
-        const resolution = resolveLlmGatewaySso(result.data.code, result.data.console, returnTo);
-        if (resolution.ok) return resolution.href;
-        toast.error('模型网关暂时无法打开', resolution.message);
-        return null;
-      }
-      toast.error('模型网关暂时无法打开', result.error?.message);
-      return null;
+      await openLlmGateway();
     } finally {
       setGatewayOpening(false);
     }
   }, [gatewayOpening, hasLlmGatewayAccess]);
-  const openLlmGateway = useCallback(async (returnTo?: string) => {
-    const href = await resolveLlmGatewayHref(returnTo);
-    if (href) window.location.assign(href);
-  }, [resolveLlmGatewayHref]);
   const dismissToastKey = useCallback((key: string) => {
-    setDismissedToastIds(previous => {
-      const next = new Set(previous).add(key);
-      try { sessionStorage.setItem('dismissedToastIds', JSON.stringify(Array.from(next))); } catch { /* noop */ }
-      return next;
-    });
+    setDismissedToastIds(previous => new Set(previous).add(key));
   }, []);
+  const claimToast = useCallback(async (request: { id: string; version: string }) => {
+    if (useAuthStore.getState().user?.userId !== viewer) return false;
+    const result = await claimNotificationToast(request);
+    return result.success && result.data.granted && useAuthStore.getState().user?.userId === viewer;
+  }, [viewer]);
   const pendingToastNotification = useNotificationToast({ notifications: activeNotifications, dismissed: dismissedToastIds,
-    paused: entryActive || toastHovering || notificationDialogOpen, snoozed: isSnoozed, collapsed: toastCollapsed,
+    viewer, claim: claimToast,
+    paused: entryActive || suppressFloatingDock || isMobile || toastHovering || notificationDialogOpen, snoozed: isSnoozed, collapsed: toastCollapsed,
     onDismiss: dismissToastKey, onCollapsedChange: setToastCollapsed });
 
   const loadNotifications = useCallback(async (opts?: { silent?: boolean }) => {
     if (!opts?.silent) setNotificationsLoading(true);
     try {
       const res = await getAdminNotifications();
+      if (useAuthStore.getState().user?.userId !== viewer) return;
       if (res.success) {
-        setNotifications(res.data.items ?? []);
-        setNotificationsHaveMore(Boolean(res.data.hasMore));
+        setInbox({ viewer, items: res.data.items ?? [], more: Boolean(res.data.hasMore) });
       } else if (!opts?.silent) toast.error('通知读取失败', res.error?.message ?? '请稍后刷新重试。');
     } catch {
       if (!opts?.silent) toast.error('通知读取失败', '请稍后刷新重试，已有列表已保留。');
     } finally {
       if (!opts?.silent) setNotificationsLoading(false);
     }
-  }, []);
+  }, [viewer]);
 
   const refreshNotifications = useCallback(() => loadNotifications(), [loadNotifications]);
   const closeNotificationAfterNavigation = useCallback(() => setNotificationDialogOpen(false), []);
   const { openNotification, confirmNotifications, handlingId, handlingAll } = useNotificationActions({
-    refresh: refreshNotifications, resolveGatewayHref: resolveLlmGatewayHref, onNavigated: closeNotificationAfterNavigation,
+    refresh: refreshNotifications, onNavigated: closeNotificationAfterNavigation,
   });
   const handleNotification = useCallback(async (id: string, actionUrl?: string | null) => {
     const item = activeNotifications.find(notification => notification.id === id);
@@ -661,6 +643,7 @@ export default function AppShell() {
   // 关掉弹出的那一张：只收起提醒，通知仍在列表里，故障状态不变
   const dismissToast = useCallback((item: AdminNotificationItem) => {
     setToastCollapsed(true);
+    setToastHovering(false);
     dismissToastKey(notificationToastKey(item));
   }, [dismissToastKey]);
 
@@ -671,6 +654,8 @@ export default function AppShell() {
   }, [activeNotifications.length]);
 
   useEffect(() => {
+    setDismissedToastIds(new Set());
+    setToastHovering(false);
     if (!user?.userId) return;
     void loadNotifications();
     const timer = window.setInterval(() => {
@@ -706,8 +691,12 @@ export default function AppShell() {
           item={pendingToastNotification}
           others={notificationCount - 1}
           busy={handlingAll || Boolean(handlingId)}
-          onOpen={() => { if (pendingToastNotification.actionUrl) void handleNotification(pendingToastNotification.id, pendingToastNotification.actionUrl); else setNotificationDialogOpen(true); }}
-          onShowAll={() => setNotificationDialogOpen(true)}
+          onOpen={() => {
+            dismissToast(pendingToastNotification);
+            if (pendingToastNotification.actionUrl) void handleNotification(pendingToastNotification.id, pendingToastNotification.actionUrl);
+            else setNotificationDialogOpen(true);
+          }}
+          onShowAll={() => { dismissToast(pendingToastNotification); setNotificationDialogOpen(true); }}
           onDismiss={() => dismissToast(pendingToastNotification)}
           onHover={setToastHovering}
         />
@@ -875,7 +864,7 @@ export default function AppShell() {
               <button
                 type="button"
                 disabled={gatewayOpening}
-                onClick={() => void openLlmGateway()}
+                onClick={() => void openGatewayFromMenu()}
                 className={ACCOUNT_MENU_ROW_TOUCH_CLASS}
               >
                 <AccountMenuRowBody
@@ -1196,7 +1185,7 @@ export default function AppShell() {
                       disabled={gatewayOpening}
                       onSelect={(event) => {
                         event.preventDefault();
-                        void openLlmGateway();
+                        void openGatewayFromMenu();
                       }}
                     >
                       <AccountMenuRowBody

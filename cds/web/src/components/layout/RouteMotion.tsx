@@ -2,6 +2,7 @@ import { loadingSceneForPath } from '@/components/skeletons/loadingScenes';
 import { createContext, forwardRef, useCallback, useContext, useEffect, useLayoutEffect, useRef, startTransition, useState, type ReactNode } from 'react';
 import { createBrowserHistory, createPath } from '@remix-run/router';
 import { cardFocus, findSurfaceCard } from './SurfaceCard';
+import { CardVisits, CardVisitContext } from './CardVisit';
 import { Router, Link as RouterLink, useLocation, useNavigate, useNavigationType, useResolvedPath, type LinkProps, type NavigateFunction, type NavigateOptions, type To } from 'react-router-dom';
 import { runSurfaceMotion, skipSurfaceMotion, reducedSurfaceMotion } from '@/lib/surfaceMotion';
 
@@ -91,7 +92,7 @@ function restoreVisit(key: string): () => void {
 }
 /** A card owns an edge between two history entries. Equal URLs (different visits)
  * must not accidentally reuse each other's card or scroll position. */
-export interface CardOrigin { key: string; url: string; cardId: string }
+export interface CardOrigin { key: string; url: string; cardId: string; dialog?: boolean }
 export function historyMotion(entries: ReadonlyMap<string, CardOrigin>, from: string, to: string) {
   const back = entries.get(from);
   if (back?.key === to) return { cardId: back.cardId, reverse: true };
@@ -100,33 +101,41 @@ export function historyMotion(entries: ReadonlyMap<string, CardOrigin>, from: st
   return null;
 }
 
+// A remounted list can commit its shell just before its cards. Never put a
+// network round trip on the critical path for lists with a restored card.
+export function waitForReturnCard(root: Node, reveal: () => boolean, skip: () => void) {
+  const observer = new MutationObserver(() => { if (reveal()) stop(); });
+  const stop = () => { observer.disconnect(); clearTimeout(deadline); };
+  const deadline = setTimeout(() => { stop(); skip(); }, 180);
+  observer.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-surface-card', 'hidden', 'class'] });
+  return stop;
+}
+
 function awaitPage(key: string, returnCard: string | undefined, commit: () => void) {
   return new Promise<void>(resolve => {
-    let observer: MutationObserver | undefined;
+    let cancelWait: (() => void) | undefined;
     const finish = () => {
-      observer?.disconnect();
       clearTimeout(timer);
+      cancelWait?.();
       if (waiter === own) waiter = undefined;
       resolve();
     };
     const timeout = () => { skipSurfaceMotion(); finish(); };
-    let timer = window.setTimeout(timeout, 1500);
+    const timer = window.setTimeout(timeout, 1500);
     const own = { key, finish, mounted() {
       if (!returnCard) { finish(); return; }
-      // A cold list may mount its skeleton before its cards. Don't animate to a
-      // stale square (or hold the page frozen for a slow or deleted project).
-      const locate = () => {
+      if (cancelWait) return;
+      const reveal = () => {
         const card = findSurfaceCard(returnCard);
-        if (!card?.getClientRects().length) return;
+        if (!card?.getClientRects().length) return false;
         card.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
         cardFocus(card)?.focus({ preventScroll: true });
         finish();
+        return true;
       };
-      clearTimeout(timer);
-      timer = window.setTimeout(timeout, 400);
-      observer = new MutationObserver(locate);
-      observer.observe(document.querySelector('.cds-main') ?? document.body, { childList: true, subtree: true });
-      locate();
+      if (reveal()) return;
+      if (reducedSurfaceMotion() || !('startViewTransition' in document)) { finish(); return; }
+      cancelWait = waitForReturnCard(document.body, reveal, timeout);
     } };
     waiter = own;
     commit();
@@ -138,28 +147,28 @@ function awaitPage(key: string, returnCard: string | undefined, commit: () => vo
  * Never intercept popstate, replay clicks, or insert synthetic history entries. */
 export function SurfaceRouter({ children }: { children: ReactNode }) {
   const [history] = useState(() => createBrowserHistory({ v5Compat: true }));
-  const [state, setState] = useState(() => ({ action: history.action, location: history.location }));
+  const [visits] = useState(() => new CardVisits());
+  const [state, setState] = useState(() => ({ action: history.action, location: history.location, visit: visits.enter() }));
   // Browser history advances synchronously, while React can still be showing
   // the previous list during a lazy load or a pending view transition.
   const cursor = useRef(state.location);
-  const renderedKey = useRef(state.location.key);
+  const rendered = useRef(state);
   useLayoutEffect(() => {
-    renderedKey.current = state.location.key;
-  }, [state.location.key]);
+    rendered.current = state;
+  }, [state]);
   useLayoutEffect(() => history.listen(({ action, location: next }) => {
     const previous = cursor.current;
     cursor.current = next;
-    const fromRendered = previous.key === renderedKey.current;
+    const fromRendered = previous.key === rendered.current.location.key;
     const source = fromRendered && lastSource?.isConnected ? lastSource : null;
     lastSource = null;
     waiter?.finish();
-    const commit = () => startTransition(() => setState({ action, location: next }));
     const entering = action === 'PUSH' && isConsoleHref(next.pathname) &&
       (previous.pathname !== next.pathname || previous.search !== next.search) ? detailCard(source) : null;
     const id = entering?.getAttribute('data-surface-card');
     const href = entering?.getAttribute('data-surface-href');
     if (id && (!href || href === createPath(next))) {
-      origins.set(next.key, { key: previous.key, url: createPath(previous), cardId: id });
+      origins.set(next.key, { key: previous.key, url: createPath(previous), cardId: id, dialog: entering?.getAttribute('data-surface-target') === 'dialog' });
       const saved = positions.get(previous.key) ?? { scroll: [] };
       saved.focus = anchorFor(source);
       delete saved.revealFocus;
@@ -171,16 +180,22 @@ export function SurfaceRouter({ children }: { children: ReactNode }) {
     }
     if (origins.size > 100) origins.delete(origins.keys().next().value!);
     const move = action === 'REPLACE' || !fromRendered ? null : historyMotion(origins, previous.key, next.key);
+    if (move && !move.reverse) visits.leave(previous.key, rendered.current.visit);
+    const visit = visits.enter(move?.reverse ? next.key : undefined);
+    const commit = () => startTransition(() => setState({ action, location: next, visit }));
     if (!move) { skipSurfaceMotion(); commit(); return; }
     const find = () => findSurfaceCard(move.cardId);
     runSurfaceMotion(
       () => awaitPage(next.key, move.reverse ? move.cardId : undefined, commit),
       move.reverse ? find : entering ?? find(), move.reverse,
+      origins.get(move.reverse ? previous.key : next.key)?.dialog ? 'dialog' : false,
     );
-  }), [history]);
+  }), [history, visits]);
   return (
     <HistoryEntryContext.Provider value={cursor}>
-      <Router navigator={history} location={state.location} navigationType={state.action}>{children}</Router>
+      <CardVisitContext.Provider value={state.visit}>
+        <Router navigator={history} location={state.location} navigationType={state.action}>{children}</Router>
+      </CardVisitContext.Provider>
     </HistoryEntryContext.Provider>
   );
 }
@@ -197,6 +212,24 @@ export function RouteMotionCommit(): null {
     return stop;
   }, [location.key, location.pathname, location.search, location.hash, type]);
   return null;
+}
+
+function useActiveCard(): CardOrigin | undefined {
+  const location = useLocation();
+  const cursor = useContext(HistoryEntryContext);
+  return cursor?.current.key === location.key ? origins.get(location.key) : undefined;
+}
+
+/** A job or a design can appear at several positions on the same page. Retain the precise instance. */
+export function useCardGroupOrigin(prefix: string | undefined): string | undefined {
+  const origin = useActiveCard();
+  return prefix && origin?.cardId.startsWith(prefix) ? origin.url : undefined;
+}
+
+/** Return to the exact filtered list. A deep link has no paired card. */
+export function useCardOrigin(cardId: string | undefined): string | undefined {
+  const origin = useActiveCard();
+  return origin && origin.cardId === cardId ? origin.url : undefined;
 }
 
 export function useSurfaceNavigate(): NavigateFunction {

@@ -7,6 +7,8 @@ import type { ServerEventLogSink } from './server-event-log-store.js';
 import { createExternalResponseAudit } from './standby-response-audit.js';
 import { installClusterIdentity, type ClusterIdentityContext } from './cluster-identity-context.js';
 import { isAuthenticatedHuman } from './human-auth.js';
+import { CDS_BROWSER_COOKIE_NAMES as cookieNames } from './browser-session-cookies.js';
+import { buildIdentityWaitHtml } from '../loading-pages/index.js';
 import type { Project } from '../types.js';
 
 interface Member { nodeId: string; url: string; tokenHash: string; projects: Record<string, string> }
@@ -16,9 +18,16 @@ export type ClusterIdentityConfig = {
   | { role: 'member'; authorityNodeId: string; authorityUrl: string; nodeToken: string; projects: Record<string, string> });
 
 const credentialHeaders = ['cookie', 'x-ai-access-key', 'ai-access-key', 'authorization', 'x-cds-ai-token', 'x-cds-token'];
-import { CDS_BROWSER_COOKIE_NAMES as cookieNames } from './browser-session-cookies.js';
 const MAX_REPLY_BYTES = 2 * 1024 * 1024;
 const TIMEOUT_MS = 15_000;
+const transientConnectErrors = new Set(['ETIMEDOUT', 'ECONNRESET', 'EAI_AGAIN', 'ENETUNREACH',
+  'EHOSTUNREACH', 'EPIPE', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_SOCKET']);
+
+function transportCode(error: unknown): string {
+  const cause = error instanceof Error ? error.cause ?? error : error;
+  const code = (cause as { code?: unknown } | null)?.code;
+  return typeof code === 'string' && /^[A-Z_]{2,48}$/.test(code) ? code : 'TRANSPORT_ERROR';
+}
 class ClusterIdentityValidationError extends Error {
   constructor(readonly code: string) { super(code); }
 }
@@ -30,6 +39,14 @@ function origin(value: string): string {
   return url.origin;
 }
 function validId(value: unknown): value is string { return typeof value === 'string' && /^[a-zA-Z0-9_.-]{1,80}$/.test(value); }
+// The owner of a branch and all its subresources is determined on the executing node.
+export function branchResourceSegment(url: string): string | undefined {
+  const match = /^\/(?:_cds\/)?api\/branches\/([^/]+)(\/.*)?$/i.exec(url);
+  if (!match) return;
+  if (!match[2]?.replace(/\/+$/, '') && ['stream', 'state-audit', 'cleanup-damaged-containers',
+    'cleanup-stopped', 'cleanup-orphan-containers'].includes(match[1].toLowerCase())) return;
+  return match[1];
+}
 function localReturn(value: unknown): string {
   return typeof value === 'string' && value.startsWith('/') && !value.startsWith('//') && !/[\\\u0000-\u0020]/.test(value) ? value : '/project-list';
 }
@@ -77,6 +94,20 @@ function failure(res: Response, code: string, status = 503): void {
     ? '集群授权未通过，请从主 CDS 登录或检查原有授权。'
     : '暂时无法确认集群统一授权，请稍后重试或联系系统所有者检查主备连接。' });
 }
+function navigationFailure(req: Request, res: Response, code: string, transient = false): void {
+  // Restrict browser recovery to read-only project navigation. API calls and tickets keep their own response.
+  if (req.method !== 'GET' || req.accepts('json', 'html') !== 'html'
+    || !/^\/(?:project-list|branches(?:\/[\w-]+)?)\/?$/.test(req.path)) {
+    failure(res, code);
+    return;
+  }
+  const nonce = randomBytes(18).toString('base64');
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader('Content-Security-Policy', `default-src 'none'; base-uri 'none'; frame-ancestors 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'`);
+  res.status(503).type('html').send(buildIdentityWaitHtml(nonce, transient && !req.originalUrl.includes('?')));
+}
+
 export function clusterAuthorityPath(pathname: string): boolean {
   pathname = pathname.replace(/\/+$/, '').toLowerCase();
   return /^\/api\/(?:auth(?:\/|$)|me$|login$|logout$|identity(?:-connections)?(?:\/|$)|credentials\/self-check$|ai(?:\/|$)|access-requests(?:\/|$)|bootstrap-access-requests(?:\/|$)|global-agent-keys(?:\/|$)|dts(?:\/|$))/.test(pathname)
@@ -193,15 +224,25 @@ export class ClusterIdentityService {
     }
     if (reconfigure && owner) return { clusterId: raw.clusterId, nodeId: raw.nodeId, authorityNodeId: raw.authorityNodeId,
       user: raw.user, session: raw.session, basicHuman: raw.basicHuman, aiSession: raw.aiSession };
-    const mapId = (id: string): string => {
-      const local = c.projects[id];
+    // A deleted project leaves a binding behind. Keep the two-node membership
+    // check above strict, but translate grants only for verified project pairs.
+    const verified = new Map<string, string>();
+    const unavailable: NonNullable<ClusterIdentityContext['unavailableProjects']> = [];
+    for (const [id, local] of Object.entries(c.projects)) {
       const project = this.state.getProject(local);
       const repository = clusterProjectRepository(project);
-      if (!local || !project || !(id in (raw.projectRepositories || {})) || raw.projectRepositories[id] !== repository
-        || (!repository && id !== project.id)) throw new ClusterIdentityValidationError('cluster_project_binding_mismatch');
+      // getProject also resolves historical slugs. Bindings require exact IDs.
+      if (!project || project.id !== local || !Object.hasOwn(raw.projectRepositories ?? {}, id)
+        || raw.projectRepositories[id] !== repository || (!repository && id !== local)) {
+        unavailable.push({ projectId: local, reason: project ? 'repository_mismatch' : 'missing' });
+      } else verified.set(id, local);
+    }
+    const mapId = (id: string): string => {
+      const local = verified.get(id);
+      if (!local) throw new ClusterIdentityValidationError('cluster_project_binding_mismatch');
       return local;
     };
-    for (const id of Object.keys(c.projects)) mapId(id);
+    const translate = (ids: string[]) => ids.filter(id => verified.has(id)).map(mapId);
     const connection = raw.mapConnection;
     const mapConnectionOrigin = raw.mapConnectionOrigin;
     if (connection && (raw.user || raw.projectKey || raw.access || raw.principal
@@ -214,14 +255,14 @@ export class ClusterIdentityService {
     if (mapConnectionOrigin && (!raw.user?.isSystemOwner || !clusterMapOrigin(mapConnectionOrigin.origin))) {
       throw new ClusterIdentityValidationError('cluster_map_origin_invalid');
     }
-    return { ...raw,
+    return { ...raw, unavailableProjects: unavailable.length ? unavailable : undefined,
       ...(connection ? { mapConnection: { ...connection, projectId: mapId(connection.projectId) } } : {}),
       ...(mapConnectionOrigin ? { mapConnectionOrigin: { ...mapConnectionOrigin, projectId: mapId(mapConnectionOrigin.projectId) } } : {}),
       ...(raw.projectKey ? { projectKey: { ...raw.projectKey, projectId: mapId(raw.projectKey.projectId) } } : {}),
-      ...(raw.humanProjects ? { humanProjects: raw.humanProjects.filter(id => c.projects[id] && this.state.getProject(c.projects[id])).map(mapId) } : {}),
-      ...(raw.principalProjects ? { principalProjects: raw.principalProjects.filter(id => c.projects[id] && this.state.getProject(c.projects[id])).map(mapId) } : {}),
+      ...(raw.humanProjects ? { humanProjects: translate(raw.humanProjects) } : {}),
+      ...(raw.principalProjects ? { principalProjects: translate(raw.principalProjects) } : {}),
       ...(raw.access ? { access: { ...raw.access, access: { ...raw.access.access,
-        projects: raw.access.access.projects === 'all' ? 'all' : raw.access.access.projects.filter(id => c.projects[id]).map(mapId) } } } : {}),
+        projects: raw.access.access.projects === 'all' ? 'all' : translate(raw.access.access.projects) } } } : {}),
     };
   }
   private async call(req: Request, pathname: string, body?: unknown, method = 'POST', streamTo?: Response, redactResponse = false) {
@@ -235,7 +276,11 @@ export class ClusterIdentityService {
       businessRequestId: (req as Request & { cdsRequestId?: string }).cdsRequestId },
       { source: 'cluster-identity', action: 'cluster.identity.response', message: '集群身份响应' });
     audit.assertAvailable();
-    const started = Date.now();
+    let started = Date.now();
+    let failureCode: string | undefined;
+    let attemptRecorded = false;
+    const retryLookup = pathname === '/api/cluster/identity/resolve' && !streamTo
+      && (req.method === 'GET' || req.method === 'HEAD');
     let response: globalThis.Response | undefined, text = '', json: unknown, parseState = 'no-response', decision = 'unavailable';
     const secrets = [c.nodeToken, ...credentialHeaders.map(k => String(req.headers[k] || ''))];
     const controller = new AbortController();
@@ -243,8 +288,31 @@ export class ClusterIdentityService {
     const stop = () => controller.abort();
     if (streamTo) streamTo.once('close', stop);
     try {
-      response = await fetch(c.authorityUrl + pathname, { method, headers, body: body === undefined ? undefined : JSON.stringify(body),
-        redirect: 'manual', signal: controller.signal });
+      // A fresh read of the authority is safe only before receiving headers.
+      // Keep one deadline and audit every attempt. Never repeat an exchange,
+      // a login or the user's operation, and never substitute local grants.
+      const payload = body === undefined ? undefined : JSON.stringify(body);
+      for (let attempt = 1; ; attempt++) {
+        attemptRecorded = false;
+        try {
+          response = await fetch(c.authorityUrl + pathname, { method, headers, body: payload,
+            redirect: 'manual', signal: controller.signal });
+          break;
+        } catch (error) {
+          failureCode = transportCode(error);
+          if (!retryLookup || attempt >= 3 || !transientConnectErrors.has(failureCode)
+            || controller.signal.aborted || req.aborted || req.socket.destroyed || this.config !== c) throw error;
+          attemptRecorded = true;
+          await audit.record({ peerId: c.authorityNodeId, url: c.authorityUrl + pathname, method,
+            startedAt: new Date(started).toISOString(), durationMs: Date.now() - started, timeoutMs: TIMEOUT_MS,
+            responseReceived: false, httpStatus: null, contentType: null, upstreamRequestId: null,
+            parseState: 'no-response', localDecision: 'retry-lookup', error: failureCode, secrets });
+          audit.assertAvailable();
+          if (controller.signal.aborted || req.aborted || req.socket.destroyed || this.config !== c) throw error;
+          started = Date.now();
+          failureCode = undefined;
+        }
+      }
       if (streamTo && response.ok && response.headers.get('content-type')?.includes('text/event-stream')) {
         clearTimeout(timer);
         await audit.record({ peerId: c.authorityNodeId, url: c.authorityUrl + pathname, method,
@@ -273,13 +341,13 @@ export class ClusterIdentityService {
     } finally {
       clearTimeout(timer);
       if (streamTo) streamTo.removeListener('close', stop);
-      await audit.record({ peerId: c.authorityNodeId, url: c.authorityUrl + pathname.split('?')[0], method,
+      if (!attemptRecorded) await audit.record({ peerId: c.authorityNodeId, url: c.authorityUrl + pathname.split('?')[0], method,
         startedAt: new Date(started).toISOString(), durationMs: Date.now() - started, timeoutMs: TIMEOUT_MS,
         responseReceived: !!response, httpStatus: response?.status ?? null, contentType: response?.headers.get('content-type') ?? null,
         upstreamRequestId: response?.headers.get('x-cds-request-id') ?? null, text: redactResponse ? '' : text,
         // Never audit credential exchange replies, even if an upstream adds a new secret field.
         json: { status: response?.status ?? null, code: (json as { error?: string })?.error, decision },
-        parseState, localDecision: decision, secrets });
+        parseState, localDecision: decision, error: failureCode, secrets });
     }
   }
   private translated(value: unknown, toAuthority: boolean, key = '', depth = 0): unknown {
@@ -405,19 +473,56 @@ export class ClusterIdentityService {
     }
     next();
   }
-  async authenticate(req: Request, res: Response): Promise<boolean> {
+  private checkProjectTarget(req: Request, context: ClusterIdentityContext): void {
+    if (!context.unavailableProjects) return;
+    const blocked = new Set(context.unavailableProjects.map(p => p.projectId));
+    const check = (value: unknown) => {
+      if (typeof value === 'string' && (blocked.has(value) || blocked.has(this.state.getProject(value)?.id ?? ''))) {
+        throw new ClusterIdentityValidationError('cluster_project_binding_mismatch');
+      }
+    };
+    const branch = (value: unknown) => {
+      if (typeof value === 'string') check(this.state.getBranch(value)?.projectId);
+    };
+    const target = /^\/api\/(projects|branches|deployment-runs)\/([^/]+)/i.exec(req.path);
+    if (target) {
+      const id = decodeURIComponent(target[2]);
+      switch (target[1].toLowerCase()) {
+        case 'projects': check(id); break;
+        case 'branches': branch(id); break;
+        case 'deployment-runs': check(this.state.getDeploymentRun(id)?.projectId); break;
+      }
+    }
+    for (const value of [req.query.project, req.query.projectId, req.body?.projectId, req.body?.sourceProjectId,
+      req.body?.targetProjectId, req.query.scope]) check(value);
+    for (const value of [req.query.branchId, req.body?.branchId, req.body?.sourceBranchId, req.body?.targetBranchId]) branch(value);
+  }
+  async authenticate(req: Request, res: Response, caller: Request = req): Promise<boolean> {
     if (this.config?.role !== 'member') return false;
     try {
-      const reply = await this.call(req, '/api/cluster/identity/resolve', { method: req.method, path: req.url });
+      // A member may dispatch a version on behalf of an already verified caller.
+      // Always ask the authority again about the actual destination operation.
+      // Member branch IDs are local. Never forward an owner provided by the caller.
+      const segment = branchResourceSegment(req.path);
+      const branchId = segment && decodeURIComponent(segment);
+      const branchProjectId = branchId ? this.state.getBranch(branchId)?.projectId : undefined;
+      const reply = await this.call(caller, '/api/cluster/identity/resolve', { method: req.method, path: req.url, branchProjectId });
       if (reply.status !== 200) {
         const browserEntry = !/^\/api\//i.test(req.path) || req.path === CDS_MAP_CONNECTION_PATH + '/authorize';
         if (reply.status === 401 && req.method === 'GET' && browserEntry && req.accepts('html')) {
           res.redirect(302, `/login?redirect=${encodeURIComponent(localReturn(req.originalUrl))}`);
-        } else failure(res, 'cluster_identity_rejected', reply.status === 401 ? 401 : 503);
+        } else if (reply.status === 401) failure(res, 'cluster_identity_rejected', 401);
+        else navigationFailure(req, res, 'cluster_identity_rejected');
         return true;
       }
-      installClusterIdentity(req, this.mapContext(reply.json as Parameters<ClusterIdentityService['mapContext']>[0],
-        req.path.replace(/\/+$/, '').toLowerCase() === '/api/cluster/identity/config'));
+      const context = this.mapContext(reply.json as Parameters<ClusterIdentityService['mapContext']>[0],
+        req.path.replace(/\/+$/, '').toLowerCase() === '/api/cluster/identity/config');
+      if (branchId && context.projectKey && this.state.getBranch(branchId)?.projectId !== context.projectKey.projectId) {
+        failure(res, 'cluster_project_binding_mismatch', 403);
+        return true;
+      }
+      this.checkProjectTarget(req, context);
+      installClusterIdentity(req, context);
       this.copyCookies(res, reply.cookies);
       this.lastVerifiedAt = new Date().toISOString(); this.lastErrorAt = null;
       return false;
@@ -429,7 +534,9 @@ export class ClusterIdentityService {
           message: '集群身份本地校验拒绝', requestId: (req as Request & { cdsRequestId?: string }).cdsRequestId,
           details: { clusterId: this.config?.clusterId, nodeId: this.config?.nodeId, code } });
       } catch { console.warn('[cluster-identity] 本地校验拒绝记录未能持久化'); }
-      failure(res, code); return true;
+      navigationFailure(req, res, code, transientConnectErrors.has(transportCode(error))
+        || (error instanceof Error && error.name === 'AbortError'));
+      return true;
     }
   }
   async refreshMapConnectionOrigin(req: Request, projectId: string): Promise<string | null> {

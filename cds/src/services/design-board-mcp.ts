@@ -1,6 +1,17 @@
-import { buildW3cDesignTokensJson, resolveBoardFrameSrcDoc } from '../shared/design-board.js';
-import type { DesignBoardService } from './design-board.js';
-import type { DesignActor } from './design-workspace.js';
+import {
+  buildW3cDesignTokensJson,
+  effectiveBoardVisibility,
+  resolveBoardFrameSrcDoc,
+} from '../shared/design-board.js';
+import { checkBoardRevision, type DesignBoardService } from './design-board.js';
+import {
+  buildFrameworkCodeTemplate,
+  listProjectFrameworksForMcp,
+  validateFrameworkCode,
+  type FrameworkTemplateRequest,
+  type FrameworkValidateRequest,
+} from './design-framework-template.js';
+import type { DesignActor, DesignWorkspaceService } from './design-workspace.js';
 import { PlanningError, rejectPlanning } from './engineering-planning-input.js';
 
 export interface JsonRpcRequest {
@@ -22,7 +33,8 @@ const SUPPORTED_PROTOCOLS = new Set(['2025-03-26', '2024-11-05']);
 export const DESIGN_BOARD_MCP_TOOLS = [
   {
     name: 'cds_board_list',
-    description: '列出当前项目下的全部 2D 自由探索画板（BRD-*），含画面数量、拍板胜出画框与关联正式稿。',
+    description:
+      '列出当前调用方可见的 2D 自由探索画板（BRD-*，含自己的个人画板、智能体草稿与团队共享画板；不会列出其他成员未共享的个人画板）。自由画板免申请 design-publish 权限。',
     inputSchema: {
       type: 'object',
       properties: {},
@@ -31,7 +43,7 @@ export const DESIGN_BOARD_MCP_TOOLS = [
   },
   {
     name: 'cds_board_get',
-    description: '读取指定自由画板（BRD-XXXX）的完整空间坐标、方案说明便签、流程连线、投票评论与全部 HTML 画框。',
+    description: '按画板编号直达读取指定自由画板（BRD-XXXX）的完整空间坐标、方案说明便签、流程连线、投票评论与全部 HTML 画框。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -43,17 +55,43 @@ export const DESIGN_BOARD_MCP_TOOLS = [
   },
   {
     name: 'cds_board_create',
-    description: '创建一张新的 2D 自由探索画板，可一次性传入多张独立 HTML 画框、方案说明便签或便携 .dc.html。',
+    description:
+      '创建一张新的 2D 自由探索画板（免申请 design-publish 权限；默认 visibility="personal" 归属个人工作区、不干扰团队共享主页，后续可一键共享到团队；MCP 调用默认创建 0 占位画框的纯净画板）。',
     inputSchema: {
       type: 'object',
       properties: {
         title: { type: 'string', description: '画板标题' },
         group: { type: 'string', description: '可选所属文件夹名称' },
         defaultLayout: { type: 'string', enum: ['row', 'grid', 'freeform'] },
+        visibility: {
+          type: 'string',
+          enum: ['personal', 'team'],
+          description: '可选：画板可见性，默认 personal（个人画板，不打扰其他成员列表），设为 team 则共享至团队《设计》主页',
+        },
+        ownerId: {
+          type: 'string',
+          description: '可选：指定归属的成员 ID（智能体代成员生成个人画板时传入，仅该成员列表可见）',
+        },
+        ownerLabel: {
+          type: 'string',
+          description: '可选：归属成员展示名称',
+        },
+        teamId: {
+          type: 'string',
+          description: '可选：预留团队空间编号（后续按团队归组共享）',
+        },
+        teamLabel: {
+          type: 'string',
+          description: '可选：预留团队空间展示名称',
+        },
+        empty: {
+          type: 'boolean',
+          description: '可选：未传 frames 时是否创建空画板（MCP 默认 true，不注入示例假画框）',
+        },
         dcHtml: { type: 'string', description: '可选：单文件便携 .dc.html 全文' },
         frames: {
           type: 'array',
-          description: '可选：初始独立 HTML 画框数组',
+          description: '可选：初始独立 HTML 画框数组（支持直接附带 note 与 connectFrom 连线）',
           items: {
             type: 'object',
             properties: {
@@ -63,6 +101,18 @@ export const DESIGN_BOARD_MCP_TOOLS = [
               width: { type: 'number' },
               height: { type: 'number' },
               html: { type: 'string' },
+              connectFrom: { type: 'string' },
+              edgeLabel: { type: 'string' },
+              note: {
+                type: 'object',
+                properties: {
+                  title: { type: 'string' },
+                  definition: { type: 'string' },
+                  approach: { type: 'string' },
+                  tradeoff: { type: 'string' },
+                  color: { type: 'string', enum: ['neutral', 'violet', 'amber', 'emerald'] },
+                },
+              },
             },
             required: ['code', 'title', 'html'],
           },
@@ -75,11 +125,13 @@ export const DESIGN_BOARD_MCP_TOOLS = [
   {
     name: 'cds_board_put_frame',
     description:
-      '向指定自由画板推入或更新单张独立 HTML 画框，支持附带画框正上方的结构化方案说明便签（定义/做法/代价）及流程连线。',
+      '新增 HTML 画框可附带便签和连线。修改已有画框前先用 cds_board_get 读原稿，带上原修订号。发生冲突时重新读取并合并改动。',
     inputSchema: {
       type: 'object',
       properties: {
         boardId: { type: 'string', description: '目标画板编号，如 BRD-9F2A' },
+        expectedRevision: { type: 'integer', minimum: 1, description: '修改已有画框时填写开始编辑时的 revision' },
+        requestId: { type: 'string', description: '请求编号，网络重试时沿用' },
         code: { type: 'string', description: '画框短代号，如 1a、1b、方案A' },
         title: { type: 'string', description: '画框标题' },
         file: { type: 'string', description: '文件名，如 1b-queue.html' },
@@ -111,6 +163,7 @@ export const DESIGN_BOARD_MCP_TOOLS = [
       type: 'object',
       properties: {
         boardId: { type: 'string' },
+        expectedRevision: { type: 'integer', minimum: 1, description: '修改已有便签或连线时填写编辑前的画板修订号' },
         note: {
           type: 'object',
           properties: {
@@ -150,9 +203,56 @@ export const DESIGN_BOARD_MCP_TOOLS = [
       type: 'object',
       properties: {
         boardId: { type: 'string', description: '画板编号，如 BRD-9F2A' },
+        handoff: { type: 'integer', minimum: 1, description: '正式需求中的选定快照序号，读取当时选中画框、全部批注与结构化微调' },
         frameCode: { type: 'string', description: '可选：指定画框代号；不填则默认拉取已拍板胜出画框或首张画框' },
       },
       required: ['boardId'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'cds_framework_list',
+    description: '列出当前项目已采用与可用的设计框架（如 FW-CDS-UI、FW-MAP-ADMIN、FW-LLMGW、FW-FIELD-MOBILE），包含已采用版本、三级约束档位、模块目录与外壳组件契约。',
+    inputSchema: {
+      type: 'object',
+      properties: {},
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'cds_framework_get_template',
+    description: '按指定设计框架获取完整契约与可运行代码框架模板（含双主题根令牌 tokensCss、正式 React TSX 页面骨架、prototype-build 构建工程包、以及 1:1 真实外壳 HTML5 交互原型模板）。开发新页面或新原型前必须先调用此工具。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        frameworkId: { type: 'string', description: '设计框架编号，如 FW-CDS-UI、FW-MAP-ADMIN、FW-LLMGW、FW-FIELD-MOBILE' },
+        featureTitle: { type: 'string', description: '可选：新功能中文标题，将直接写入生成的代码框架骨架' },
+        featureSubtitle: { type: 'string', description: '可选：新功能一句话业务副标题' },
+        featureSlug: { type: 'string', description: '可选：英文短横线代号，如 tls-domain-inspector' },
+        featureRoute: { type: 'string', description: '可选：前端路由路径，如 /tls-domain-inspector' },
+        navActiveKey: { type: 'string', description: '可选：左侧导航高亮项 key，如 status、projects、task-schedule' },
+        target: {
+          type: 'string',
+          enum: ['all', 'react-tsx', 'prototype-bundle', 'html-prototype'],
+          description: '可选：需要返回的代码模板形态，默认 all 返回全套代码框架',
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'cds_framework_validate',
+    description: '对基于框架模板开发的 React TSX、CSS 或 HTML5 交互原型源码执行自动门禁合规校验（检查零 Emoji、零部署域名硬编码、白天主题零暗色泄漏、85% rem 尺度零 >3px 字面量、主按钮对比度、真实公共外壳地标与 375px 响应式断点）。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        frameworkId: { type: 'string', description: '目标设计框架编号，默认 FW-CDS-UI' },
+        tsx: { type: 'string', description: '可选：待校验的 React TSX 组件源码' },
+        css: { type: 'string', description: '可选：待校验的 CSS 样式源码' },
+        html: { type: 'string', description: '可选：待校验的自包含 HTML5 原型源码' },
+        tier: { type: 'string', enum: ['strict', 'standard', 'loose'], description: '可选：覆盖校验的约束档位' },
+        strict: { type: 'boolean', description: '可选：设为 true 时任何警告也按不通过阻断，推荐自检时开启' },
+      },
       additionalProperties: false,
     },
   },
@@ -163,6 +263,7 @@ export async function handleDesignBoardMcpRpc(
   actor: DesignActor,
   boardService: DesignBoardService,
   rawBody: unknown,
+  workspaceService?: Pick<DesignWorkspaceService, 'workspace'> & Partial<Pick<DesignWorkspaceService, 'frameworksSnapshot'>>,
 ): Promise<{ status: number; body?: JsonRpcResponse | JsonRpcResponse[] }> {
   if (Array.isArray(rawBody)) {
     if (!rawBody.length || rawBody.length > 20) {
@@ -173,13 +274,13 @@ export async function handleDesignBoardMcpRpc(
     }
     const responses: JsonRpcResponse[] = [];
     for (const item of rawBody) {
-      const single = await handleSingleRpc(projectId, actor, boardService, item);
+      const single = await handleSingleRpc(projectId, actor, boardService, item, workspaceService);
       if (single) responses.push(single);
     }
     return responses.length ? { status: 200, body: responses } : { status: 202 };
   }
 
-  const single = await handleSingleRpc(projectId, actor, boardService, rawBody);
+  const single = await handleSingleRpc(projectId, actor, boardService, rawBody, workspaceService);
   if (!single) return { status: 202 };
   return { status: 200, body: single };
 }
@@ -189,6 +290,7 @@ async function handleSingleRpc(
   actor: DesignActor,
   boardService: DesignBoardService,
   raw: unknown,
+  workspaceService?: Pick<DesignWorkspaceService, 'workspace'> & Partial<Pick<DesignWorkspaceService, 'frameworksSnapshot'>>,
 ): Promise<JsonRpcResponse | null> {
   if (!raw || typeof raw !== 'object') {
     return { jsonrpc: '2.0', id: null, error: { code: -32600, message: '请求须为 JSON-RPC 2.0 对象' } };
@@ -224,7 +326,7 @@ async function handleSingleRpc(
           version: '1.0.0',
         },
         instructions:
-          'CDS 设计自由画板 MCP 服务：用于在同一个《设计》工作区内创建 2D 多 HTML 探索画板、推入方案画面与说明便签，并拉取拍板胜出方案。',
+          'CDS 设计框架与自由画板 MCP 服务：Demo 与前端界面探索优先创建自由画板（免申请 design-publish 权限，默认 visibility="personal" 不打扰他人；正式设计稿 DSN-* 才需 design-publish 权限）。先调用 cds_framework_list / cds_framework_get_template 拉取权威代码框架模板，完成后调用 cds_framework_validate 执行合规自检，再通过 cds_board_create / cds_board_put_frame 推入自由画板。',
       },
     };
   }
@@ -251,7 +353,7 @@ async function handleSingleRpc(
         : {};
 
     try {
-      const text = await executeBoardMcpTool(projectId, actor, boardService, toolName, args);
+      const text = await executeBoardMcpTool(projectId, actor, boardService, toolName, args, workspaceService);
       return {
         jsonrpc: '2.0',
         id,
@@ -291,7 +393,37 @@ async function executeBoardMcpTool(
   boardService: DesignBoardService,
   toolName: string,
   args: Record<string, unknown>,
+  workspaceService?: Pick<DesignWorkspaceService, 'workspace'> & Partial<Pick<DesignWorkspaceService, 'frameworksSnapshot'>>,
 ): Promise<string> {
+  if (
+    toolName === 'cds_framework_list' ||
+    toolName === 'cds_framework_get_template' ||
+    toolName === 'cds_framework_validate'
+  ) {
+    if (!actor?.permissions?.includes('read')) {
+      rejectPlanning(404, 'design_not_found', '没有可访问的设计项目');
+    }
+    const workspace = workspaceService
+      ? workspaceService.frameworksSnapshot
+        ? await workspaceService.frameworksSnapshot(projectId, actor)
+        : await workspaceService.workspace(projectId, actor, { summary: true })
+      : undefined;
+    if (toolName === 'cds_framework_list') {
+      return JSON.stringify(listProjectFrameworksForMcp(projectId, workspace), null, 2);
+    }
+    if (toolName === 'cds_framework_get_template') {
+      return JSON.stringify(
+        buildFrameworkCodeTemplate(projectId, workspace, args as FrameworkTemplateRequest),
+        null,
+        2,
+      );
+    }
+    return JSON.stringify(
+      validateFrameworkCode(projectId, workspace, args as FrameworkValidateRequest),
+      null,
+      2,
+    );
+  }
   if (toolName === 'cds_board_list') {
     const boards = await boardService.list(projectId, actor, { summary: true });
     return JSON.stringify(
@@ -301,6 +433,10 @@ async function executeBoardMcpTool(
         boards: boards.map(b => ({
           id: b.id,
           title: b.title,
+          visibility: effectiveBoardVisibility(b),
+          ownerId: b.ownerId ?? b.author.id,
+          teamId: b.teamId ?? null,
+          revision: b.revision ?? 1,
           frameCount: b.frames.length,
           noteCount: b.notes?.length ?? 0,
           edgeCount: b.edges?.length ?? 0,
@@ -321,12 +457,21 @@ async function executeBoardMcpTool(
   }
 
   if (toolName === 'cds_board_create') {
-    const created = await boardService.create(projectId, actor, args);
+    const hasExplicitFrames = Array.isArray(args.frames);
+    const createPayload =
+      !hasExplicitFrames && !args.dcHtml ? { ...args, empty: args.empty ?? true } : args;
+    const created = await boardService.create(projectId, actor, createPayload);
     return JSON.stringify(
       {
         boardId: created.board.id,
         title: created.board.title,
+        visibility: effectiveBoardVisibility(created.board),
+        ownerId: created.board.ownerId ?? created.board.author.id,
+        teamId: created.board.teamId ?? null,
+        revision: created.board.revision ?? 1,
         frameCount: created.board.frames.length,
+        noteCount: created.board.notes?.length ?? 0,
+        edgeCount: created.board.edges?.length ?? 0,
         url: `/design?project=${encodeURIComponent(projectId)}&board=${encodeURIComponent(created.board.id)}`,
       },
       null,
@@ -341,6 +486,8 @@ async function executeBoardMcpTool(
       {
         boardId: upserted.board.id,
         frameId: upserted.result.frameId,
+        reused: upserted.reused,
+        revision: upserted.board.revision ?? 1,
         frameCount: upserted.board.frames.length,
         noteCount: upserted.board.notes?.length ?? 0,
         edgeCount: upserted.board.edges?.length ?? 0,
@@ -354,6 +501,7 @@ async function executeBoardMcpTool(
     const MAX_NOTE_CAS_ATTEMPTS = 8;
     for (let attempt = 0; attempt < MAX_NOTE_CAS_ATTEMPTS; attempt += 1) {
       const current = await boardService.get(projectId, actor, args.boardId);
+      let editsExisting = false;
       const nextNotes = [...(current.notes ?? [])];
       const nextEdges = [...(current.edges ?? [])];
 
@@ -377,7 +525,9 @@ async function executeBoardMcpTool(
           }
         }
         const existingIdx = nextNotes.findIndex(item => item.id === noteId);
-        const height = Number.isFinite(Number(n.height)) ? Math.round(Number(n.height)) : 156;
+        const prior = nextNotes[existingIdx];
+        editsExisting = existingIdx >= 0;
+        const height = Number.isFinite(Number(n.height)) ? Math.round(Number(n.height)) : prior?.height ?? 156;
         const mergedNote = {
           ...(existingIdx >= 0 ? nextNotes[existingIdx] : {}),
           ...n,
@@ -385,19 +535,19 @@ async function executeBoardMcpTool(
           title: typeof n.title === 'string' ? n.title : '方案说明便签',
           x: Number.isFinite(Number(n.x))
             ? Math.round(Number(n.x))
-            : linkedFrame
+            : prior?.x ?? (linkedFrame
               ? linkedFrame.x
-              : 40 + nextNotes.length * 400,
+              : 40 + nextNotes.length * 400),
           y: Number.isFinite(Number(n.y))
             ? Math.round(Number(n.y))
-            : linkedFrame
+            : prior?.y ?? (linkedFrame
               ? linkedFrame.y - height - 16
-              : -160,
+              : -160),
           width: Number.isFinite(Number(n.width))
             ? Math.round(Number(n.width))
-            : linkedFrame
+            : prior?.width ?? (linkedFrame
               ? linkedFrame.width
-              : 375,
+              : 375),
           height,
           ...(linkedFrame ? { linkedFrameId: linkedFrame.id } : {}),
         };
@@ -419,6 +569,7 @@ async function executeBoardMcpTool(
           const nextLabel = typeof e.label === 'string' && e.label.trim() ? e.label.trim() : undefined;
           if (existingEdgeIdx >= 0) {
             if (nextLabel !== undefined) {
+              editsExisting = true;
               nextEdges[existingEdgeIdx] = { ...nextEdges[existingEdgeIdx], label: nextLabel };
             }
           } else {
@@ -432,6 +583,8 @@ async function executeBoardMcpTool(
         }
       }
 
+      // Independent additions may retry. Never promote an edit to a newer base behind the caller's back.
+      checkBoardRevision(current, args, editsExisting);
       try {
         const updated = await boardService.update(projectId, actor, current.id, {
           expectedRevision: current.revision ?? 1,
@@ -441,6 +594,7 @@ async function executeBoardMcpTool(
         return JSON.stringify(
           {
             boardId: updated.board.id,
+            revision: updated.board.revision ?? 1,
             noteCount: updated.board.notes?.length ?? 0,
             edgeCount: updated.board.edges?.length ?? 0,
           },
@@ -451,6 +605,7 @@ async function executeBoardMcpTool(
         if (
           err instanceof PlanningError &&
           err.code === 'board_revision_conflict' &&
+          args.expectedRevision === undefined &&
           attempt + 1 < MAX_NOTE_CAS_ATTEMPTS
         ) {
           continue;
@@ -462,6 +617,10 @@ async function executeBoardMcpTool(
   }
 
   if (toolName === 'cds_board_pull_winner') {
+    if (args.handoff !== undefined) {
+      if (typeof args.handoff !== 'number' || args.frameCode !== undefined) throw new Error('选定快照请单独指定 handoff 编号');
+      return JSON.stringify(await boardService.handoffSnapshot(projectId, actor, args.boardId, args.handoff));
+    }
     const board = await boardService.get(projectId, actor, args.boardId);
     const selector = typeof args.frameCode === 'string' ? args.frameCode.trim().toLowerCase() : '';
     const target = selector

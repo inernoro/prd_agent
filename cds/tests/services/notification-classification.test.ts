@@ -100,7 +100,7 @@ describe('通知交叉分类与唯一模板目录', () => {
   });
   it('目录全部使用中文变量，固定主体与真实通知一致', () => {
     for (const id of Object.keys(NOTIFICATION_TEMPLATES) as Array<keyof typeof NOTIFICATION_TEMPLATES>) expect(notificationTemplatePattern(id)).not.toMatch(/\{[A-Za-z]/);
-    expect(notificationTemplatePattern('MON-02')).toBe('{环境} CDS 监控读取失败，{受影响系统}状态未知');
+    expect(notificationTemplatePattern('MON-02')).toBe('{环境} CDS 未能读取{受影响系统}的监控数据');
     expect(notificationTemplatePattern('GW-06')).toBe('{环境} LLMGW {模型数}个模型未配价格');
   });
   it('缺少窗口不捏造5分钟，缺少次数、未知枚举、零次数、地址或密钥均拒绝', () => {
@@ -121,10 +121,10 @@ describe('通知交叉分类与唯一模板目录', () => {
   });
   it('监控采集失败主体为CDS、业务状态未知，真实业务故障仍为MAP', () => {
     const unknown = renderAlarmMessage({ ...event, assessment: 'observation-unavailable' });
-    expect(unknown.title).toBe('测试 CDS'); expect(unknown.body).toBe('监控读取失败，MAP状态未知');
+    expect(unknown.title).toBe('测试 CDS'); expect(unknown.body).toBe('未能读取MAP的监控数据');
     expect(renderAlarmMessage(event).title).toBe('测试 MAP');
     expect(JSON.stringify(renderAlarmMessage(event))).not.toMatch(/sk-private|HTTP 500/);
-    expect(renderAlarmMessage({ ...event, targetName: 'sk-token', notificationFacts: undefined }).body).toBe('监控检查异常，原因未明');
+    expect(renderAlarmMessage({ ...event, targetName: 'sk-token', notificationFacts: undefined }).body).toBe('监控检查未通过，请核对记录');
     expect(renderAlarmMessage({ ...event, kind: 'business-recovered', assessment: 'observation-unavailable' }).body).toBe('监控读取已恢复');
     expect(renderAlarmMessage({ ...event, notificationFacts: undefined }).title).toBe('环境待确认 系统待确认');
     const grouped = renderAlarmMessage({ ...event, notificationFacts: undefined, environmentLabel: '生产', identity: { observer: { id: 'observer', name: 'CDS', environment: '生产' }, subject: { id: 'subject', name: 'MAP', environment: '生产' } } });
@@ -140,10 +140,11 @@ describe('通知交叉分类与唯一模板目录', () => {
     const result = await sendAlarm({ id: 't', name: 't', enabled: true, kind: 'bark', bark: { key: 'fixture-only' }, events: ['business-down'], projects: [], createdAt: 0, updatedAt: 0 }, event, { boardUrl: url });
     expect(result.ok).toBe(true);
     const request = new URL(String(fetch.mock.calls[0][0]));
-    expect(decodeURIComponent(request.pathname)).toBe('/fixture-only/测试 MAP/问答检查异常，原因未明');
+    expect(decodeURIComponent(request.pathname)).toBe('/fixture-only/问答检查未通过，请核对记录/测试 MAP');
     expect(request.searchParams.get('url')).toBe(url);
+    expect(request.searchParams.get('icon')).toBe('https://sample.invalid/assets/monitor-failed.png');
     const map = buildNotificationPayload({ ...event, targetId: event.targetId!, type: 'uptime.target.down', boardUrl: url });
-    expect(map.title).toBe('问答检查异常，原因未明 · 测试 MAP'); expect(map.message).toContain('查看监控详情'); expect(map.actionUrl).toBe(url);
+    expect(map.title).toBe('问答检查未通过，请核对记录 · 测试 MAP'); expect(map.message).toContain('查看监控详情'); expect(map.actionUrl).toBe(url);
   });
   it('同一事件并发回调只归档一次，恢复追加原报告并可持久化重读', async () => {
     const state = new StateService(path.join(dir, crypto.randomUUID() + '.json'), dir); state.load();
@@ -156,7 +157,7 @@ describe('通知交叉分类与唯一模板目录', () => {
     expect(report.monitorEvent!.snapshots).toHaveLength(2);
     expect(report.monitorEvent!.state).toBe('recovered');
     const content = await state.readAcceptanceReportContentAsync(report.id);
-    expect(content).toContain('检查异常'); expect(content).toContain('已恢复'); expect(content).toContain('连续失败检查 3 次');
+    expect(content).toContain('检查未通过'); expect(content).toContain('已恢复'); expect(content).toContain('连续失败检查 3 次');
     expect(content).not.toContain('sk-private');
     expect(state.listAcceptanceReports(null).filter(r => r.sourceId === `monitor:${a.eventId}`)).toHaveLength(1);
   });

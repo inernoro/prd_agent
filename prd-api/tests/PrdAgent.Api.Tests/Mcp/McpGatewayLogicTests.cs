@@ -107,9 +107,9 @@ public class McpGatewayLogicTests
     }
 
     [Theory]
-    [InlineData("map_speech_generate", false)]
+    [InlineData("map_speech_generate", true)]
     [InlineData("map_literary_generate_image", true)]
-    public void DeclaredBusinessIntent_KeepsOriginalSchemaAndBody(string name, bool required)
+    public void DeclaredBusinessIntent_RequiresStableIdAndKeepsOriginalBody(string name, bool required)
     {
         var tool = McpBuiltinTools.All.Single(x => x.Name == name);
         var parameter = tool.Params.Single(x => x.Name == "clientRequestId");

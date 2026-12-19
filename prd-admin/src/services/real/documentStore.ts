@@ -527,13 +527,15 @@ export async function moveDocumentEntry(entryId: string, parentId: string | null
 }
 
 /** 更新文档内容（在线编辑） */
-export async function updateDocumentContent(entryId: string, content: string, contentType?: string, expectedUpdatedAt?: string) {
+export type DocumentChangeRange = { offset: number; beforeLength: number; afterLength: number; undo: boolean };
+
+export async function updateDocumentContent(entryId: string, content: string, contentType?: string, expectedUpdatedAt?: string, textRange?: DocumentChangeRange) {
   return await apiRequest<{
     updated: boolean; updatedAt?: string; updatedBy?: string; updatedByName?: string;
     knowledgeIndex?: import('@/services/contracts/documentStore').KnowledgeIndexStatus | null;
   }>(
     api.documentStore.entries.content(entryId),
-    { method: 'PUT', body: { content, contentType, expectedUpdatedAt } },
+    { method: 'PUT', body: { content, contentType, expectedUpdatedAt, textRange } },
   );
 }
 
@@ -558,6 +560,7 @@ export async function publishDocumentEntryCreative(
 // ───────────────────────── 知识库版本控制 ─────────────────────────
 
 export type DocumentEntryVersionMeta = {
+  textChange?: import('../contracts/textChange').TextChangeDetail | null;
   id: string;
   versionNumber: number;
   charCount: number;

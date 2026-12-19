@@ -305,6 +305,7 @@ export function ReplicaSetPanel({
   entries,
   onToast,
   onOpenRelations,
+  onSelectService,
 }: {
   branchId: string;
   previewUrl?: string;
@@ -313,6 +314,7 @@ export function ReplicaSetPanel({
   entries?: Array<{ name: string; url: string }>;
   onToast?: (message: string) => void;
   onOpenRelations?: () => void;
+  onSelectService?: (profileId: string) => void;
 }): JSX.Element {
   const [state, setState] = useState<
     { status: 'loading' } | { status: 'ok'; data: ReplicaSetsResponse } | { status: 'error'; message: string }
@@ -653,6 +655,7 @@ export function ReplicaSetPanel({
     onPickHistory: (pid) => setPickFor((cur) => (cur === pid ? null : pid)),
     pickingFor: pickFor,
     onOpenRelations,
+    onSelectService,
   };
 
   const loadTestMembers = (profileId: string): LoadTestMemberOption[] => {

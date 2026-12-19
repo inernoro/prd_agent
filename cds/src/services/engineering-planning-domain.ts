@@ -649,6 +649,25 @@ export class PlanningMutation {
 
   private changePlan(command: Extract<PlanningCommand, { planId: string }>) {
     const original = atVersion(this.state.plans.get(command.planId), command.expectedVersion);
+    if (command.type === 'plan.revise') {
+      // 只接受原步骤的全排列。保留原对象，关联稿件和债务仍由服务端计算进度。
+      const { stepOrder, title = original.title, summary = original.summary } = command;
+      const byId = new Map(original.steps.map(step => [step.id, step]));
+      if (stepOrder && (stepOrder.length !== original.steps.length || new Set(stepOrder).size !== stepOrder.length
+        || stepOrder.some(id => !byId.has(id)))) {
+        rejectPlanning(400, 'invalid', '步骤顺序必须包含本计划全部步骤编号，每项恰好一次');
+      }
+      const steps = stepOrder ? stepOrder.map(id => byId.get(id)!) : original.steps;
+      if (title === original.title && summary === original.summary && steps.every((step, i) => step === original.steps[i])) {
+        closed('计划没有变化，请重新读取后再调整');
+      }
+      const row: PlanningPlan = { ...original, ...this.next(original), title, summary, steps };
+      this.changes.plans.push(row);
+      this.event('plan', row.id, 'updated', { note: command.note, previousPlan: {
+        version: original.version, title: original.title, summary: original.summary, stepOrder: original.steps.map(step => step.id),
+      } });
+      return row;
+    }
     if (command.type === 'plan.add-step') {
       const row: PlanningPlan = { ...original, ...this.next(original), steps: [...original.steps, this.addPlanStep(original, command)] };
       this.changes.plans.push(row);
@@ -710,6 +729,7 @@ export class PlanningMutation {
         const { source, initialSteps, type: _, requestId: _request, ...draft } = command;
         return this.newPlan(draft, source, undefined, initialSteps);
       }
+      case 'plan.revise':
       case 'plan.add-step':
       case 'plan.step': return this.changePlan(command);
     }

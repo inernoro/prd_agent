@@ -8,7 +8,7 @@
      stage,                                 // pushed | ci_wait | building | build_failed | deploying | deployed
      since,                                 // 进入当前阶段的时间戳（毫秒），可选，用来显示已用时长
      target:  { sha, msg },                 // 这次要部署的提交；msg 是提交说明，可选
-     running: { sha },                      // 预览里实际在跑的提交，只在确认新版本运行后才由调用方更新
+     running: { sha, revision },            // 已确认的部署版本，可选的 revision 标识实际运行内容
      ciUrl,                                 // GitHub 构建记录
      links: { monitor, report },            // 监控、验收报告的地址，面板会带上 project / branch 参数
      log, onLoginPage, sessionValid
@@ -194,11 +194,13 @@ function mountCdsPanel(host, on = {}) {
   function update(next) {
     s = next;
     const t = s.target.sha, r = s.running.sha;
-    if (loaded === undefined) loaded = r;                      // 页面打开时在跑的版本
+    // 复用同一镜像时，补齐部署确认不会改变已加载的页面内容。
+    const revision = s.running.revision || r;
+    if (loaded === undefined) loaded = revision;
     // 新版本确认在运行之前，「部署完成」仍按部署中显示，运行版本也不动
     const confirmed = r === t, confirming = s.stage === 'deployed' && !confirmed;
     const stage = confirming ? 'deploying' : s.stage;
-    const stale = stage === 'deployed' && r !== loaded;        // 新版本已经在跑，但眼前的页面还是旧的
+    const stale = stage === 'deployed' && revision !== loaded;
     const first = !root.dataset.stage, changed = root.dataset.stage !== stage;
     const f = confirming ? .88 : STAGE[stage][1];
     label = stale ? '新版本已上线' : STAGE[stage][0];

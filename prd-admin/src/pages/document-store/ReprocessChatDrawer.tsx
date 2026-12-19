@@ -1,10 +1,11 @@
-import { MicroReplace, type TextSelection } from '@/components/context-ask/MicroReplace';
-import { documentChanges } from '@/components/context-ask/documentChanges';
+import type { TextSelection } from '@/components/context-ask/MicroReplace';
+import { documentChanges, type SaveTextChange } from '@/components/context-ask/documentChanges';
 import { getFileTypeConfig } from '@/lib/fileTypeRegistry';
+import { ReaderCheckTool, ReaderLibrary } from '@/components/context-ask/ReaderChecks';
 import { ContextAsk } from '@/components/context-ask/ContextAsk';
 import type { ReadingSkill } from '@/components/web-hosting/ask/askTypes';
 import { AskExportMenu } from '@/components/web-hosting/ask/AskExportMenu';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Wand2, X, Send, Replace, FileDown, FilePlus2, RotateCw, AlertCircle,
@@ -53,8 +54,12 @@ import { hasEffectivePermission } from '@/lib/permissionAccess';
 import { toast } from '@/lib/toast';
 import { shortVideoFailureMessage } from '@/lib/shortVideoFailure';
 
+export type ReadingDraft = { text: string; cursor: { start: number; end: number } };
+
 export type ReprocessChatDrawerProps = {
-  saveSelection?: (id: string, value: string, expected: string) => Promise<{ updatedAt?: string }>;
+  docked?: boolean;
+  drafts?: Map<string, ReadingDraft>;
+  saveSelection?: SaveTextChange;
   initialSelection?: TextSelection;
   entryId?: string;
   entryTitle?: string;
@@ -655,7 +660,7 @@ function buildShortVideoQuickActions(result: ShortVideoResultLike): ChatQuickAct
 // 走对应交互（视觉创作=文生图、文学/周报=聊天流、缺陷=结构化），不再喂通用 chat。
 
 export function ReprocessChatDrawer({
-  saveSelection, initialSelection,
+  saveSelection, initialSelection, docked = false, drafts,
   entryId,
   entryTitle = '短视频素材解析',
   storeId,
@@ -680,7 +685,15 @@ export function ReprocessChatDrawer({
   const [docLoadError, setDocLoadError] = useState<string | null>(null);
 
   const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [input, setInput] = useState('');
+  const userId = useAuthStore(s => s.user?.userId);
+  const draftKey = JSON.stringify([userId, storeId, conversationKey, initialMode]);
+  const [input, setInput] = useState(() => drafts?.get(draftKey)?.text ?? '');
+  const cursor = useMemo(() => drafts?.get(draftKey)?.cursor ?? { start: 0, end: 0 }, [draftKey, drafts]);
+  useLayoutEffect(() => {
+    if (!drafts || !entryId || isShortVideoMode) return;
+    if (input) drafts.set(draftKey, { text: input, cursor });
+    else drafts.delete(draftKey);
+  }, [drafts, draftKey, cursor, entryId, input, isShortVideoMode]);
   const [streamingId, setStreamingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [applying, setApplying] = useState<string | null>(null);
@@ -708,6 +721,7 @@ export function ReprocessChatDrawer({
   // 它是默认收件人：用户不选智能体也能直接发。
   const [general, setGeneral] = useState<GeneralAgentInfo | null>(null);
   // 当前生成型智能体的可选参数（尺寸/模型，后端按真实池下发）+ 用户的选择
+  const [editingText, setEditingText] = useState(false);
   const [agentParams, setAgentParams] = useState<AgentParameter[]>([]);
   const [selectedParams, setSelectedParams] = useState<Record<string, string>>({});
   // 视觉创作 mini 面板的预填提示词（文学「为这段配图」时带入）
@@ -801,7 +815,7 @@ export function ReprocessChatDrawer({
     setActive(isShortVideoMode ? { kind: 'shortVideoTool' } : null);
     setError(null);
     setApplying(null);
-    setInput('');
+    setInput(drafts?.get(draftKey)?.text ?? '');
     // 切文档必须把上一篇「已生成未插入」的暂存图也清掉：否则新文档若无暂存图，
     // 旧 URL 会残留并被持久化进新文档的 pendingImagesJson（Codex P2：pending image 串档）
     setPendingVisualUrl(null);
@@ -1091,7 +1105,7 @@ export function ReprocessChatDrawer({
     if (!initialInput || initialInputAppliedRef.current) return;
     if (loadingDoc || loadingAgents) return;
     initialInputAppliedRef.current = true;
-    setInput(initialInput);
+    setInput(current => current || initialInput);
     requestAnimationFrame(() => inputRef.current?.focus());
   }, [initialInput, loadingDoc, loadingAgents]);
 
@@ -1154,6 +1168,7 @@ export function ReprocessChatDrawer({
   // ── 发送消息 ──
   const sendMessage = useCallback(async (
     userText: string,
+    submittedInput: string,
     invoker: ChatMessage['invoker'],
     agent: ActiveAgent,
   ) => {
@@ -1212,7 +1227,7 @@ export function ReprocessChatDrawer({
 
     setMessages((prev) => [...prev, userMsg, asstMsg]);
     setStreamingId(asstMsgId);
-    setInput('');
+    setInput(current => current === submittedInput ? '' : current);
     scrollToBottom();
 
     // 锁定本次 stream 关联的 entry id：异步回调到来时如果用户已经切到别的文档，
@@ -1222,8 +1237,10 @@ export function ReprocessChatDrawer({
     const isOwnedByCurrentEntry = () => entryIdRef.current === streamOwnerEntryId;
 
     // 统一流式回调（「智能体宇宙」信封与传统 direct-chat 共用同一套）
+    let hasAnswerText = false;
     const onText = (chunk: string) => {
       if (!isOwnedByCurrentEntry()) return;
+      if (chunk) hasAnswerText = true;
       setMessages((prev) => prev.map((m) =>
         m.id === asstMsgId
           ? { ...m, content: m.content + chunk, phase: 'streaming' }
@@ -1243,10 +1260,16 @@ export function ReprocessChatDrawer({
       // 把权限相关错误（403）特别标注，提示用户去申请 ai-toolbox.use（Codex P2 十轮）
       const rawMsg = msg || '调用失败';
       const isPermError = /\b403\b|权限|forbidden/i.test(rawMsg);
-      const friendlyMsg = isPermError
-        ? 'AI 写作链路需要「百宝箱使用」权限（ai-toolbox.use）。当前账号没有这个权限，请联系管理员开通后再试。'
-        : rawMsg;
-      setError(friendlyMsg);
+      // 文档问答的流有时直接返回模型路由诊断，面向读者沿用网页问答的配置提示。
+      let friendlyMsg = rawMsg;
+      if (isPermError) {
+        friendlyMsg = 'AI 写作链路需要「百宝箱使用」权限（ai-toolbox.use）。当前账号没有这个权限，请联系管理员开通后再试。';
+      } else if (/\bAppCallerCode\s*=[^,，\n]+[,，]\s*ModelType\s*=/i.test(rawMsg)) {
+        friendlyMsg = '该功能的模型配置尚未就绪，重试无法解决，请联系管理员处理。';
+      }
+      // 空回答已在原气泡显示失败原因。仅有部分回答需要保留时另行提示。
+      setError(hasAnswerText ? friendlyMsg : null);
+      if (submittedInput) setInput(current => current || submittedInput);
       setMessages((prev) => prev.map((m) =>
         m.id === asstMsgId
           ? { ...m, streaming: false, phase: 'error',
@@ -1617,7 +1640,7 @@ export function ReprocessChatDrawer({
       setLiteraryImageMode(true);
       dispatchLayer('close-picker');
       setError(null);
-      setInput('');
+      setInput(current => current === input ? '' : current);
       return;
     }
     const invoker: ChatMessage['invoker'] =
@@ -1629,7 +1652,7 @@ export function ReprocessChatDrawer({
             ? { kind: 'document', label: active2.skill?.label ?? '文档问答', ref: active2.skill?.id ?? 'document' }
             : { kind: 'kbAgent', label: active2.agent.label, ref: active2.agent.key };
     setLiteraryImageMode(false);
-    void sendMessage(outgoingText, invoker, active2);
+    void sendMessage(outgoingText, input, invoker, active2);
   }, [
     active, general, toolboxItems, kbAgents, loadingAgents, documentChatAvailable,
     loadingDoc, docLoadError, entryTitle, docContent, sendMessage, runShortVideoTool, dispatchLayer,
@@ -1943,18 +1966,18 @@ export function ReprocessChatDrawer({
     }
   }, [active, general]);
 
-  // Esc 按最上面那层收：新建面板 > 智能体下拉 > 整个抽屉。
-  // 少了这条，抽屉的 z-[1200] 蒙版会一直盖住侧栏——点不到主题切换、点不到导航，
-  // 用户只剩「找那个 X」一条路（frontend-modal.md 要求 Esc 与点蒙版都能关）。
+  // 停靠时左侧正文独立接收快捷键，不让问答抢走正文的 Esc。
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
+      if (e.key !== 'Escape' || e.isComposing || e.defaultPrevented) return;
+      if (docked && !pickerOpen && !showCreateAgent && e.target instanceof Element
+          && !e.target.closest('[data-drawer="reprocess-chat"]')) return;
       e.stopPropagation();
       dispatchLayer('escape');
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [dispatchLayer]);
+  }, [dispatchLayer, docked, pickerOpen, showCreateAgent]);
 
   const threadMessages = messages.map(m => ({ ...m, error: m.phase === 'error' ? '回答未完成' : undefined }));
   const currentSkill: ReadingSkill | undefined = active?.kind === 'document' ? active.skill
@@ -1968,27 +1991,29 @@ export function ReprocessChatDrawer({
     if (skill.kind === 'quick' && kb) pickKbAgent(kb);
     if (skill.kind === 'toolbox' && tool) pickToolbox(tool);
   };
+  const canEditText = editableText && !docLoadError && !isShortVideoMode;
   const modal = (
     <motion.div
-      className="surface-backdrop fixed inset-0 z-[1200] flex justify-end"
+      className={docked ? 'reader-ask-docked reader-ask-width' : 'surface-backdrop fixed inset-0 z-[1200] flex justify-end'}
+      style={!docked && editingText ? { background: 'color-mix(in srgb, var(--modal-overlay) 22%, transparent)' } : undefined}
       data-drawer="reprocess-chat"
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
       transition={{ duration: 0.2 }}
-      onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
+      onClick={(e) => { if (!docked && e.target === e.currentTarget) onClose(); }}
     >
       <motion.div
-        role="dialog" aria-modal="true" aria-labelledby="reprocess-title"
-        className="surface-popover flex min-h-0 w-full flex-col md:max-w-[560px]"
-        style={{ height: '100dvh', paddingTop: 'env(safe-area-inset-top)', paddingBottom: 'env(safe-area-inset-bottom)' }}
-        initial={{ x: '100%' }}
+        role={docked ? 'complementary' : 'dialog'} aria-modal={docked ? undefined : true} aria-labelledby="reprocess-title"
+        className={`reader-ask-paper flex min-h-0 w-full flex-col ${!docked ? (isShortVideoMode ? 'md:max-w-[560px]' : 'md:max-w-[440px]') : ''}`}
+        style={{ background: 'var(--reader-paper)', boxShadow: docked ? undefined : 'var(--paper-lift-3)', height: '100dvh', paddingTop: 'env(safe-area-inset-top)', paddingBottom: isImagePanelActive ? 'env(safe-area-inset-bottom)' : undefined }}
+        initial={docked ? false : { x: '100%' }}
         animate={{ x: 0 }}
-        exit={{ x: '100%' }}
+        exit={{ x: docked ? 0 : '100%' }}
         transition={{ type: 'spring', stiffness: 320, damping: 32 }}
       >
         {/* Header */}
-        <div className="surface-panel-header flex items-center justify-between px-5 py-4 shrink-0 border-b border-token-subtle">
+        <div className="flex items-center justify-between px-5 py-4 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
             {isShortVideoMode ? <Wand2 size={17} /> : <MessageCircleQuestion className="shrink-0 text-token-secondary" size={18} />}
             <div className="min-w-0">
@@ -2001,8 +2026,9 @@ export function ReprocessChatDrawer({
             </div>
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
-            {!isShortVideoMode && messages.length > 0 && <AskExportMenu title={entryTitle} messages={threadMessages} busy={isBusy} />}
-            {messages.length > 0 && (
+            {!editingText && <ReaderCheckTool />}
+            {!editingText && !isShortVideoMode && messages.length > 0 && <AskExportMenu title={entryTitle} messages={threadMessages} busy={isBusy} />}
+            {!editingText && messages.length > 0 && (
               <button
                 onClick={handleNewConversation}
                 disabled={isBusy}
@@ -2021,28 +2047,18 @@ export function ReprocessChatDrawer({
           </div>
         </div>
 
-        {/* 专家条：一排窄头像，悬浮看作用，点一下才是强制指派。
-            默认不用点——收件人已经是通用智能体，转派给谁由它自己判断。 */}
-        <AgentDelegateBar
-          general={general}
-          documentChatAvailable={documentChatAvailable}
-          toolboxItems={toolboxItems}
-          activeAgentKey={active?.kind === 'toolbox' ? active.item.agentKey : undefined}
-          disabled={isBusy}
-          onPick={pickToolbox}
-        />
-
         {/* 智能体选择器（精简版 - 顶部下拉） */}
-        <div className="px-5 pt-3 pb-3 shrink-0 relative">
+        {!editingText && <div className="px-3.5 pb-1 shrink-0 relative">
           <button
+            aria-label="选择智能体"
             ref={pickerBtnRef}
             type="button" aria-expanded={pickerOpen} aria-controls={pickerOpen ? 'reprocess-agent-picker-dropdown' : undefined}
             onClick={() => dispatchLayer('toggle-picker')}
             disabled={loadingAgents || isBusy || docGateBlocksInput}
-            className="toolbar-fill flex w-full items-center gap-2 rounded-lg px-3 py-2 text-[13px] text-token-secondary disabled:opacity-60 max-md:min-h-11"
+            className="inline-flex max-w-full items-center gap-1.5 rounded-lg px-2 py-1 text-[13px] text-token-secondary hover-bg-soft disabled:opacity-60 min-h-8 max-md:min-h-11"
           >
             <Sparkles size={15} className="shrink-0" />
-            <span className="shrink-0">选择智能体</span>
+            <span className="sr-only">选择智能体</span>
             <span className="ml-auto min-w-0 truncate font-medium text-token-primary">
               {loadingAgents ? '正在读取…' : active?.kind === 'document' ? '文档问答' : activeLabel ?? '选择智能体'}
             </span>
@@ -2053,14 +2069,22 @@ export function ReprocessChatDrawer({
             {pickerOpen && (
               <motion.div
                 id="reprocess-agent-picker-dropdown"
-                className="surface-popover absolute left-5 right-5 z-50 mt-1.5 overflow-hidden rounded-xl"
-                style={{ background: 'var(--bg-elevated)', boxShadow: 'var(--paper-lift-3)' }}
+                className="absolute left-5 right-5 z-50 mt-1.5 overflow-hidden rounded-xl"
+                style={{ background: 'var(--dialog-surface)', boxShadow: 'var(--paper-lift-2)' }}
                 initial={{ opacity: 0, y: -8 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -8 }}
                 transition={{ duration: 0.15 }}
               >
                 <div className="overflow-y-auto overscroll-contain" style={{ maxHeight: 'min(60dvh, calc(100dvh - 220px))' }}>
+                  <AgentDelegateBar
+                  general={general}
+                  documentChatAvailable={documentChatAvailable}
+                  toolboxItems={toolboxItems}
+                  activeAgentKey={active?.kind === 'toolbox' ? active.item.agentKey : undefined}
+                  disabled={isBusy}
+                  onPick={pickToolbox}
+                />
                   {defaultAgent && (
                     <DropdownSection title="默认">
                       <DropdownRow
@@ -2150,13 +2174,13 @@ export function ReprocessChatDrawer({
               </motion.div>
             )}
           </AnimatePresence>
-        </div>
+        </div>}
 
         {/* 可观测性：当前调用的模型 · 平台（onStart 透出，禁止前端硬编码） */}
         {streamModel?.model && !docLoadError && (
           <div className="px-5 pb-2 shrink-0">
             <div className="inline-flex items-center gap-1.5 text-[10px] font-mono text-token-muted">
-              <span className="inline-block w-1.5 h-1.5 rounded-full" style={{ background: 'rgba(110,231,158,0.85)' }} />
+              <span className="inline-block w-1.5 h-1.5 rounded-full" style={{ background: 'var(--semantic-success-text)' }} />
               <span className="truncate">
                 {streamModel.model}{streamModel.platform ? ` · ${streamModel.platform}` : ''}
               </span>
@@ -2332,6 +2356,7 @@ export function ReprocessChatDrawer({
           )}
             </>}
             draft={input}
+            cursor={cursor}
             onDraft={setInput}
             inputId="reprocess-chat-input"
             inputLabel={isShortVideoMode ? '短视频链接' : '向当前文档提问'}
@@ -2339,14 +2364,15 @@ export function ReprocessChatDrawer({
             blocked={isBusy || docGateBlocksInput}
             disableSend={loadingAgents || loadingDoc}
             sendLabel={isShortVideoMode ? '解析' : activeCapability?.actionLabel ?? '发送'}
-            actions={saveSelection && entryId && editableText && !docLoadError && !isShortVideoMode &&
-              <MicroReplace title={entryTitle} disabled={isBusy} startOpen={!!initialSelection}
-                canGenerate={canUseToolbox} skill={active?.kind === 'document' ? active.skill : undefined}
-                load={() => documentChanges(entryId, initialSelection, saveSelection, raw => {
-                  if (entryIdRef.current !== entryId) return;
-                  setDocContent(raw.slice(0, MAX_DOC_CHARS));
-                  setDocTruncated(raw.length > MAX_DOC_CHARS);
-                })} />}
+            edit={canEditText && saveSelection && entryId ? {
+              onEditingChange: setEditingText, reveal: initialSelection?.reveal,
+              sourceKey: entryId, startOpen: !!initialSelection, openRequest: initialSelection, canGenerate: canUseToolbox,
+              load: useSelection => documentChanges(entryId, useSelection ? initialSelection : undefined, saveSelection, raw => {
+                if (entryIdRef.current !== entryId) return;
+                setDocContent(raw.slice(0, MAX_DOC_CHARS));
+                setDocTruncated(raw.length > MAX_DOC_CHARS);
+              }),
+            } : undefined}
             skill={currentSkill}
             allowMarket={canUseToolbox}
             localSkills={[
@@ -2386,7 +2412,10 @@ export function ReprocessChatDrawer({
     </motion.div>
   );
 
-  return createPortal(modal, document.body);
+  return createPortal(
+    <ReaderLibrary source={saveSelection && entryId ? { kind: 'doc', id: entryId } : undefined} enabled={canEditText}>
+      {modal}
+    </ReaderLibrary>, document.body);
 }
 
 // ── 子组件：dropdown section ──
@@ -2398,7 +2427,7 @@ function DropdownSection({
   children: React.ReactNode;
 }) {
   return (
-    <div className="py-1.5 border-b border-b-token-subtle" >
+    <div className="py-1.5" >
       <div className="px-3 pt-2 pb-1.5">
         <p className="text-[10px] font-semibold uppercase tracking-wider" style={{ color: 'var(--text-secondary)' }}>
           {title}
@@ -2432,7 +2461,7 @@ export function AgentDelegateBar({
   return (
     <div className="px-5 pt-3 shrink-0">
       <div className="flex items-center gap-2">
-        <span className="text-[10px] text-token-muted shrink-0">
+        <span className="text-xs text-token-secondary shrink-0">
           {general.available || documentChatAvailable ? '可随时 @ 指定' : '通用智能体不可用，请手动挑'}
         </span>
         <div className="flex items-center gap-1.5 min-w-0 overflow-x-auto">
@@ -2448,14 +2477,15 @@ export function AgentDelegateBar({
                 // 悬浮就能看懂它是干嘛的 + 通用体什么时候会自己找它
                 title={`${d.name}\n${d.description}\n${d.hint}${item ? '' : '\n（当前不可用）'}`}
                 aria-label={`${d.name}：${d.hint}`}
-                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md transition-all disabled:opacity-40"
+                aria-pressed={picked}
+                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg hover-bg-soft focus-visible:outline-offset-[-2px] disabled:opacity-50 max-md:h-11 max-md:w-11"
                 style={{
-                  background: picked ? `${d.accent}2E` : 'var(--nested-block-bg)',
-                  border: `1px solid ${picked ? d.accent : 'var(--border-faint)'}`,
-                  color: d.accent,
+                  background: picked ? 'var(--selection-bg)' : undefined,
+                  boxShadow: picked ? 'inset 0 0 0 1px var(--border-focus)' : undefined,
+                  color: 'var(--text-primary)',
                 }}
               >
-                <ToolboxIcon name={item?.icon} size={13} />
+                <ToolboxIcon name={item?.icon} size={16} />
               </button>
             );
           })}
@@ -2586,7 +2616,8 @@ function EmptyState({ loadingDoc, entryTitle, hasAgent, docLoadError, mode, onSu
       {onSuggest && (
         <div className="flex flex-col gap-2">
           {['这篇文档的核心结论是什么？', '有哪些风险或待确认的问题？', '下一步需要做什么？请列出原文依据。'].map(question => (
-            <Button key={question} variant="secondary" className="h-auto min-h-11 justify-between px-3 py-2 text-left text-[13px] font-normal"
+            <Button key={question} variant="ghost" className="h-auto min-h-11 justify-between px-3 py-2 text-left text-sm font-normal"
+              style={{ background: 'var(--nested-block-bg)', color: 'var(--text-primary)' }}
               onClick={() => onSuggest(question)}>
               {question}<ArrowUpRight size={14} className="shrink-0" />
             </Button>

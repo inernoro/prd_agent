@@ -121,18 +121,27 @@ function DesignDraftSkeleton({ sideClosed }: { sideClosed: boolean }): JSX.Eleme
 
 export function DesignWorkspaceSkeleton({ search }: { search: URLSearchParams }): JSX.Element {
   const draft = search.get('design');
+  const board = search.get('board');
   const tab = search.get('tab');
   const delivery = draft && (!tab || tab === 'delivery');
+  const isBoard = Boolean(board && !draft);
   const detail = Boolean(draft || search.get('brief') || (search.get('framework') && search.has('tab')));
-  return <div role="status" aria-label="正在读取设计工作区" aria-busy="true">
-    {delivery ? <DesignDraftSkeleton sideClosed={search.get('side') === 'off'} /> : detail ? <>
+  const label = isBoard ? '正在读取自由画板' : '正在读取设计工作区';
+  return <div role="status" aria-label={label} aria-busy="true">
+    {isBoard ? <div data-design-board-skeleton aria-hidden="true" className="p-4">
+      <div className="flex h-11 items-center gap-3">
+        <span className="cds-loading-skeleton-panel h-7 w-28 rounded-full" />
+        <span className="cds-loading-skeleton-line h-4 w-44 max-w-full" />
+      </div>
+      <div className="cds-loading-skeleton-panel mt-3 h-64 rounded-2xl lg:h-[min(68vh,38rem)]" />
+    </div> : delivery ? <DesignDraftSkeleton sideClosed={search.get('side') === 'off'} /> : detail ? <>
       <header className="border-b border-border" data-design-detail-skeleton aria-hidden="true">
         <div className="flex h-12 items-center"><div className="cds-loading-skeleton-line h-5 w-44 max-w-full" /></div>
         <div className="flex h-10 items-center"><div className="cds-loading-skeleton-line h-3 w-48 max-w-full" /></div>
       </header>
       <div className="cds-loading-skeleton-panel mt-4 h-56 rounded-lg lg:h-[min(55vh,32rem)]" aria-hidden="true" />
     </> : <DesignLibrarySkeleton search={search} />}
-    <LoadingWaitHint label="正在读取设计工作区" />
+    <LoadingWaitHint label={label} />
   </div>;
 }
 

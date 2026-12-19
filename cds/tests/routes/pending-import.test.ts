@@ -10,7 +10,7 @@
  *   5. POST /api/pending-imports/:id/reject  (operator rejects → audit)
  */
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import express from 'express';
 import http from 'node:http';
 import fs from 'node:fs';
@@ -318,7 +318,12 @@ x-cds-deploy-modes:
       });
       const importId = create.body.importId;
 
+      const saves = vi.spyOn(stateService, 'save');
       const res = await request(server, 'POST', `/api/pending-imports/${importId}/approve`);
+      const writes = saves.mock.calls.map(([hints]) => hints);
+      saves.mockRestore();
+      expect(writes.every(hints => Boolean(hints?.length))).toBe(true);
+      expect(writes).toContainEqual([{ kind: 'global' }, { kind: 'projects', id: projectId }]);
       expect(res.status).toBe(200);
       expect(res.body.applied).toBe(true);
       // Non-legacy project → id is suffixed with project slug

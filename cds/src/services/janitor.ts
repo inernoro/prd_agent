@@ -1,5 +1,5 @@
 import { WorktreeService } from './worktree.js';
-import { containerImageReferences } from './container-image-references.js';
+import { containerImageReferences, MissingInventoryContainer } from './container-image-references.js';
 import { releaseBatchProtectsInputs } from '../domain/release-batch.js';
 import { SourceInspectionHeldError, sourceHoldReason } from './deployment-source-inspection.js';
 import { reclaimDeploymentSources, DeploymentSourceFailureTracker, summarizeDeploymentSourceHolds, type DeploymentSourceHoldReason, type DeploymentSourceRetentionReport } from './deployment-source-retention.js';
@@ -105,11 +105,33 @@ export interface JanitorConfig {
   orphanWorktreeMaxRemovalsPerSweep?: number;
 }
 
+const BUILDER_KEEP_STORAGE = '10GB';
+
+interface BuilderCacheResult {
+  status: 'completed' | 'unconfirmed' | 'failed';
+  /** Docker's rounded estimate, independent of concurrent filesystem writes. */
+  reportedBytes: number | null;
+  keepStorage: string;
+}
+
+function builderCacheResult(output: string): BuilderCacheResult {
+  const unknown = { reportedBytes: null, keepStorage: BUILDER_KEEP_STORAGE };
+  if (output.startsWith('__ERR__')) return { ...unknown, status: 'failed' };
+  const total = /^Total(?: reclaimed space)?:[ \t]*(\d+(?:\.\d+)?)\s*([kmgtp]?)(i?)B[ \t]*$/im.exec(output);
+  if (total && (total[2] || !total[3])) {
+    const exponent = ' kmgtp'.indexOf(total[2].toLowerCase());
+    const bytes = Math.round(Number(total[1]) * (total[3] ? 1024 : 1000) ** exponent);
+    if (Number.isSafeInteger(bytes)) return { ...unknown, status: 'completed', reportedBytes: bytes };
+  }
+  return { ...unknown, status: 'unconfirmed' };
+}
+
 /** 一次 Docker 垃圾清理的结果。 */
 export interface DockerPruneResult {
   ran: boolean;
   /** docker 报告回收的空间(原文，如 "Total reclaimed space: 3.2GB")。 */
   reclaimed: string[];
+  builderCache?: BuilderCacheResult;
   errors: string[];
 }
 
@@ -144,10 +166,16 @@ function createImageDocker(run: DockerRunner): ImageDockerFns {
       return out.split('\n').filter(Boolean);
     },
     listInUseImages: async () => {
-      return containerImageReferences(async args => {
-        const out = await execDocker(args, 30_000, run);
-        if (out.startsWith('__ERR__')) throw new Error('容器镜像占用查询失败，本轮跳过镜像回收。');
-        return out;
+      return containerImageReferences(async (args, timeoutMs) => {
+        const stage = args[0] === 'ps' ? '容器清单' : args[0] === 'container' ? '容器身份' : '镜像别名';
+        const failure = new Error(stage + '查询失败，本轮跳过镜像回收。');
+        const result = await run(args, timeoutMs).catch(() => { throw failure; });
+        if (result.ok) return result.stdout.trim();
+        // Do not forward raw daemon errors or accept partial inspect output.
+        const gone = args[0] === 'container' &&
+          /^(?:Error(?: response from daemon)?: )?No such (?:container|object): ([a-f0-9]{64})$/i.exec(result.error.trim());
+        if (gone && args.slice(4).includes(gone[1])) throw new MissingInventoryContainer(gone[1]);
+        throw failure;
       });
     },
     removeImage: async (image, isProtected) => {
@@ -217,12 +245,21 @@ function createDockerPrune(run: DockerRunner): DockerPruneFn {
     const result: DockerPruneResult = { ran: true, reclaimed: [], errors: [] };
     for (const [label, args] of [
       ['悬空镜像', ['image', 'prune', '-f']],
-      ['构建缓存', ['builder', 'prune', '-f', '--keep-storage', '10GB']],
+      ['构建缓存', ['builder', 'prune', '-f', '--keep-storage', BUILDER_KEEP_STORAGE]],
     ] as Array<[string, string[]]>) {
       if (args[0] === 'image' && configuredImageCacheGovernance()) {
         result.reclaimed.push('悬空镜像由镜像ID引用策略接管；构建缓存仍保留10GB预算');continue;
       }
-      const out = await execDocker(args, 120_000, run);
+      // A failure in image pruning must not skip the independent builder cache.
+      const out = await execDocker(args, 120_000, run).catch(() => '__ERR__ 命令执行未确认');
+      if (args[0] === 'builder') {
+        result.builderCache = builderCacheResult(out);
+        if (result.builderCache.status !== 'completed') {
+          result.errors.push(result.builderCache.status === 'failed'
+            ? '构建缓存清理失败，释放量未知' : '未收到构建缓存清理总量，释放量未知');
+          continue;
+        }
+      }
       if (out.startsWith('__ERR__')) {
         result.errors.push(`${label}: ${out.replace('__ERR__ ', '')}`);
       } else {
@@ -584,6 +621,7 @@ export interface JanitorSnapshot {
     deploymentSources?: { scanned: number; attempted: number; removed: number; failed: number; held: number; deferred: number;
       heldReasons?: Partial<Record<DeploymentSourceHoldReason, number>>; filesystem?: DeploymentSourceRetentionReport['filesystem'] };
     dockerPrune: string[] | null;
+    builderCache: BuilderCacheResult | null;
     errors: number;
     capacity?: { reasons: string[]; sourceDeferred: number; followUpScheduled: boolean; followUpsRemaining: number;
       fullRecheckScheduled?: boolean; fullRechecksRemaining?: number };
@@ -913,7 +951,7 @@ export class JanitorService {
     // Persist before dispatch: a held/failing prefix (or restart mid-batch) must not starve the tail.
     if (plan.remove.length && this.stateService.setImageRetentionCursor) {
       this.stateService.setImageRetentionCursor(plan.remove.at(-1)!);
-      this.stateService.save();
+      this.stateService.save([{ kind: 'global' }]);
     }
     const removed: string[] = [];
     const failed: Array<{ image: string; error: string }> = [];
@@ -1194,6 +1232,7 @@ export class JanitorService {
             filesystem: report.deploymentSources.filesystem,
           } } : {}),
           dockerPrune: report.dockerPrune?.reclaimed ?? null,
+          builderCache: report.dockerPrune?.builderCache ?? null,
           errors: report.errors.length,
           ...(generation === this.schedulingGeneration ? { capacity: this.updateCapacity(report, sourceOnly) } : {}),
         };

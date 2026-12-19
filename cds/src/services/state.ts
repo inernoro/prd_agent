@@ -408,6 +408,16 @@ export function selfUpdateCompletionAt(record?: SelfUpdateRecord): string | unde
 
 export class StateService {
   private state: CdsState = emptyState();
+
+  /** One request only. Never migrate, seed or write back a partial state document.
+   * Authentication can update advisory last-used timestamps on the detached objects. */
+  static identityView(snapshot: Partial<CdsState>): StateService {
+    const view = new StateService('identity-view', undefined, {
+      kind: 'mongo-split', load: () => null, save: () => {},
+    });
+    Object.assign(view.state, snapshot);
+    return view;
+  }
   private readonly criticalDeploymentRunReferences = new Map<string, number>();
   private readonly filePath: string;
   private readonly repoRoot?: string;
@@ -1963,7 +1973,9 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
         }
       }
     }
-    this.save();
+    // Mongo uses the live branch id set to detect deletion. Keep the caller's staged logs,
+    // default branch and orphaned monitor state. Address release saves its project separately.
+    this.save([{ kind: 'branches', id }, { kind: 'global' }, { kind: 'activityLogs' }]);
     return orphaned;
   }
 
@@ -2135,11 +2147,13 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       (this.state.deploymentIntents ||= {})[run.id] = intent;
     }
     branch.lastDeploymentRunId = run.id;
-    this.pruneDeploymentRuns(run.projectId);
-    // prune 只会删同 kind 的其他 run —— 删除检测靠 id 集，单实体 hint 足够覆盖。
+    delete branch.previewRunReceipt;
+    const rotated = this.pruneDeploymentRuns(run.projectId);
+    // 项目内另一条分支的最新部署可能刚好被挤出历史，需要一起落盘。
     this.save([
       { kind: 'deploymentRuns', id: run.id },
       { kind: 'branches', id: run.branchId },
+      ...rotated,
     ]);
     return run;
   }
@@ -2154,7 +2168,14 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
   removeDeploymentRunsForBranch(branchId: string): number {
     const ids = Object.values(this.state.deploymentRuns || {}).filter((run) => run.branchId === branchId).map((run) => run.id);
     for (const id of ids) { delete this.state.deploymentRuns?.[id]; delete this.state.deploymentIntents?.[id]; }
-    if (ids.length > 0) this.save([{ kind: 'deploymentRuns', id: ids[0] }]);
+    const hints: StateSaveHint[] = [];
+    if (ids.length) hints.push({ kind: 'deploymentRuns', id: ids[0] });
+    const branch = this.state.branches[branchId];
+    if (branch?.previewRunReceipt) {
+      delete branch.previewRunReceipt;
+      hints.push({ kind: 'branches', id: branchId });
+    }
+    if (hints.length) this.save(hints);
     return ids.length;
   }
 
@@ -2210,20 +2231,29 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     return run;
   }
 
-  private pruneDeploymentRuns(projectId: string): void {
+  private pruneDeploymentRuns(projectId: string): StateSaveHint[] {
+    const rotated: StateSaveHint[] = [];
     const runs = Object.values(this.state.deploymentRuns || {})
       .filter((run) => run.projectId === projectId)
       .sort((a, b) => a.startedAt.localeCompare(b.startedAt));
     let overflow = runs.length - MAX_DEPLOYMENT_RUNS_PER_PROJECT;
-    if (overflow <= 0) return;
+    if (overflow <= 0) return rotated;
     for (const run of runs) {
       if (overflow <= 0) break;
       if (this.criticalDeploymentRunReferences.has(run.id)) continue;
       if (run.status !== 'running' && run.status !== 'failed' && run.status !== 'cancelled') continue;
+      const branch = this.state.branches[run.branchId];
+      if (branch?.lastDeploymentRunId === run.id && branch.projectId === projectId
+        && run.versionId && branch.currentVersionId === run.versionId && run.status === 'running') {
+        const { id, branchId, versionId, status, phase, finishedAt } = run;
+        branch.previewRunReceipt = { id, projectId, branchId, versionId, status, phase, finishedAt };
+        rotated.push({ kind: 'branches', id: branchId });
+      }
       delete this.state.deploymentRuns?.[run.id];
       delete this.state.deploymentIntents?.[run.id];
       overflow -= 1;
     }
+    return rotated;
   }
 
   // ── Deployment versions（不可变部署产物）──
@@ -4126,6 +4156,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     const project = (this.state.projects || []).find((p) => p.id === projectId);
     const entry = project?.agentKeys?.find((k) => k.id === keyId);
     if (!entry) return;
+    const previousExpiry = entry.expiresAt;
     entry.lastUsedAt = new Date().toISOString();
     // 「用即续」必须在这里兑现：只更新 lastUsedAt 而不推 expiresAt，一直在干活的
     // Agent 也会在第 30 天被锁在门外，而文档与界面都写着用一次就续期。
@@ -4138,7 +4169,9 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       if (next) entry.expiresAt = next;
     }
     // Save is best-effort — a failed save here shouldn't block the request.
-    try { this.save([{ kind: 'projects', id: projectId }]); } catch { /* ignore */ }
+    try {
+      this.save([{ kind: 'projects', id: projectId, ...(previousExpiry === entry.expiresAt ? { projectKeyUsed: keyId } : {}) }]);
+    } catch { /* ignore */ }
   }
 
   // ── 授权申请(Access Request)— 顶层队列,平行于 pendingImports ──
@@ -4169,7 +4202,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
   addAccessRequest(item: AccessRequest): void {
     if (!this.state.accessRequests) this.state.accessRequests = [];
     this.state.accessRequests.push(item);
-    this.save();
+    this.save(HINT_GLOBAL);
   }
 
   /** 申请者离线后仍关闭过期审批与未领取的一次授权，清除待交付明文。 */
@@ -4192,7 +4225,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
       expiredIds.push(item.id);
     }
     if (expiredIds.length) {
-      this.save();
+      this.save(HINT_GLOBAL);
       const pendingCount = this.listAccessRequests().filter(item => item.status === 'pending').length;
       for (const requestId of expiredIds) cdsEventsBus.publish('access-request.decided', { requestId, status: 'expired', pendingCount });
     }
@@ -4218,7 +4251,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     const idx = list.findIndex((r) => r.id === id);
     if (idx === -1) throw new Error(`Access request '${id}' not found`);
     list[idx] = { ...list[idx], ...updates };
-    this.save();
+    this.save(HINT_GLOBAL);
   }
 
   /** Drop decided access requests older than olderThanMs. Returns dropped count. */
@@ -4234,7 +4267,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     const dropped = list.length - kept.length;
     if (dropped > 0) {
       this.state.accessRequests = kept;
-      this.save();
+      this.save(HINT_GLOBAL);
     }
     return dropped;
   }
@@ -4338,7 +4371,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
   addPendingImport(item: import('../types.js').PendingImport): void {
     if (!this.state.pendingImports) this.state.pendingImports = [];
     this.state.pendingImports.push(item);
-    this.save();
+    this.save(HINT_GLOBAL);
   }
 
   updatePendingImport(
@@ -4349,7 +4382,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     const idx = list.findIndex((p) => p.id === id);
     if (idx === -1) throw new Error(`Pending import '${id}' not found`);
     list[idx] = { ...list[idx], ...updates };
-    this.save();
+    this.save(HINT_GLOBAL);
   }
 
   /**
@@ -4369,7 +4402,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     const dropped = list.length - kept.length;
     if (dropped > 0) {
       this.state.pendingImports = kept;
-      this.save();
+      this.save(HINT_GLOBAL);
     }
     return dropped;
   }
@@ -4643,7 +4676,7 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
     } else {
       branch.extraProfiles = sanitized;
     }
-    this.save();
+    this.save([{ kind: 'branches', id: branchId }]);
     return branch;
   }
 
@@ -4936,35 +4969,58 @@ if((this.profileStorageDrafts.size||this.storageProvisionDrafts.size)&&completeH
   appendEnvChangeLog(
     projectId: string,
     entry: Omit<import('../types.js').EnvChangeLogEntry, 'ts'>,
-  ): void {
+  ): StateSaveHint | undefined {
     const now = new Date();
     const row = { ts: now.toISOString(), ...entry };
     if (projectId === '_global') {
       (this.state.globalEnvironmentChangeLog ??= []).push(row);
-      return;
+      return { kind: 'global' };
     }
     const project = this.getProject(projectId);
     if (!project) return;
     (project.envChangeLog ??= []).push(row);
     project.updatedAt = now.toISOString();
+    return { kind: 'projects', id: project.id };
   }
 
-  recordEnvironmentAuditEffect(run: import('../types.js').DeploymentRun): void {
-    const project = this.getProject(run.projectId);
-    if (!project?.envChangeLog || run.status !== 'running' || !run.finishedAt || !run.environmentAuditIds?.length) return;
-    const frozen = new Set(run.environmentAuditIds);
-    let applied = false;
-    for (const entry of project.envChangeLog) {
-      for (const fact of entry.facts ?? []) {
-        if (fact.effect.state !== 'pending' || !frozen.has(fact.eventId) || (fact.branchId && fact.branchId !== run.branchId)) continue;
-        fact.effect = { state: 'effective', runId: run.id, at: run.finishedAt };
-        applied = true;
+  recordEnvironmentAuditEffect(run: DeploymentRun): void {
+    this.recordEnvironmentAuditEffects([run]);
+  }
+
+  /** Replay successful runs in caller order. Only frozen event IDs can settle an audit fact. */
+  recordEnvironmentAuditEffects(runs: readonly DeploymentRun[]): void {
+    type Fact = import('../shared/engineering-planning.js').EnvAuditFact;
+    const indexes = new Map<Project, Map<string, Fact[]>>();
+    const targets: { project: Project; runId: string; branchId: string; at: string; ids: string[] }[] = [];
+    for (const run of runs) {
+      if (run.status !== 'running' || !run.finishedAt || !run.environmentAuditIds?.length) continue;
+      const project = this.getProject(run.projectId);
+      if (!project?.envChangeLog) continue;
+      let index = indexes.get(project);
+      if (!index) indexes.set(project, index = new Map());
+      for (const id of run.environmentAuditIds) if (!index.has(id)) index.set(id, []);
+      targets.push({ project, runId: run.id, branchId: run.branchId, at: run.finishedAt, ids: run.environmentAuditIds });
+    }
+    for (const [project, index] of indexes) {
+      for (const entry of project.envChangeLog!) {
+        for (const fact of entry.facts ?? []) {
+          if (fact.effect.state === 'pending') index.get(fact.eventId)?.push(fact);
+        }
       }
     }
-    if (applied) {
-      project.updatedAt = run.finishedAt;
-      this.save();
+    const changed = new Set<string>();
+    for (const { project, runId, branchId, at, ids } of targets) {
+      const index = indexes.get(project)!;
+      for (const id of ids) {
+        for (const fact of index.get(id)!) {
+          if (fact.effect.state !== 'pending' || (fact.branchId && fact.branchId !== branchId)) continue;
+          fact.effect = { state: 'effective', runId, at };
+          project.updatedAt = at;
+          changed.add(project.id);
+        }
+      }
     }
+    if (changed.size) this.save([...changed].map(id => ({ kind: 'projects', id })));
   }
 
   getEnvChangeLog(projectId: string, includeArchive = false, legacyLimit = StateService.ENV_AUDIT_MAX_ENTRIES): import('../types.js').EnvChangeLogEntry[] {

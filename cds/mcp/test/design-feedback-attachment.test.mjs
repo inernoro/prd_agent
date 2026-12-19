@@ -27,7 +27,10 @@ test('feedback-only MCP sends reference PNG to the dedicated attachment route', 
       for await (const chunk of req) chunks.push(chunk);
       const parsed = JSON.parse(Buffer.concat(chunks).toString());
       writeLog.push({ path: req.url, body: parsed });
-      if (req.url !== route + '/feedback/attachments' || !feedback) {
+      if (feedback && req.url === route + '/feedback' && parsed.type === 'feedback.reply') {
+        status = 201;
+        output = { projectId, reused: false, result: { type: 'feedback.reply', designId: parsed.designId, id: parsed.feedbackId } };
+      } else if (req.url !== route + '/feedback/attachments' || !feedback) {
         status = 403;
         output = { error: 'unexpected_synthetic_route' };
       } else {
@@ -69,6 +72,15 @@ test('feedback-only MCP sends reference PNG to the dedicated attachment route', 
   assert.equal(sent.slot, 'phone-dark');
   assert.equal(Object.hasOwn(sent, 'imagePath'), false);
   assert.equal(sent.image, `data:image/png;base64,${png.toString('base64')}`);
+  const coedit = { type: 'feedback.reply', requestId: 'synthetic-coedit', designId: args.designId, feedbackId: args.feedbackId,
+    revision: 2, body: '保留另一位设计者调整过的入口。', message: { kind: 'coedit', lead: '合并两边的入口。',
+      baseVersion: 1, screenId: 'sample', region: '页头', outcome: 'combined', attachmentIds: ['ASSET-png'],
+      sources: [{ thread: args.feedbackId, at: '2026-01-01T01:15:00Z' }, { thread: 'CMT-120', at: '2026-01-01T02:00:00Z' }] } };
+  await assert.rejects(writer.call(tool, { ...coedit, message: { ...coedit.message, approved: true } }));
+  await assert.rejects(writer.call(tool, { ...coedit, message: { ...coedit.message, sources: [] } }));
+  await writer.call(tool, coedit);
+  assert.equal(writeLog.length, 2);
+  assert.deepEqual(writeLog[1], { path: route + '/feedback', body: coedit });
   wrongReceipt = true;
   await assert.rejects(writer.call(tool, args), /反馈回执/);
 });

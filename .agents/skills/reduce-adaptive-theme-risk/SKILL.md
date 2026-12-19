@@ -1,15 +1,15 @@
 ---
 name: reduce-adaptive-theme-risk
-description: Scan, score, prioritize, migrate, and verify prd-admin adaptive theme risks. Use when light theme borders, dividers, nested surfaces, text, or hover states are faint; when hard-coded white/dark styles leak across themes; when recording style-debt baselines or targets; or when preventing recurring dual-theme regressions.
+description: "用于评估或修复 prd-admin 浅色与深色主题风险，含边框、文字、分隔、悬停、硬编码色和嵌套表面。扫描与评分只交付基线、豁免理由和优先级，明确授权修复时才迁移并实测双主题。表面层级改造用 surface-style-migration。"
 ---
 
 # Reduce Adaptive Theme Risk
 
-Turn a reported visual defect into a repeatable loop: measure, classify, migrate, guard, and verify.
+Use the MAP standard in `.design/map-admin/rules.md` through `map-design`. For an audit, measure risk, classify exceptions and report priorities without changing styles or the baseline. For an authorized fix, migrate only the affected slice, then verify both themes and the regression gates. Use `surface-style-migration` for a requested change to surface hierarchy.
 
 ## Start With the Baseline
 
-Run:
+For a project-wide score, use the existing scanner and baseline. For a single defect, first trace the affected states and tokens. Before any migration, establish the baseline:
 
 ```bash
 git status --short
@@ -125,7 +125,7 @@ Read [scoring-and-exceptions.md](references/scoring-and-exceptions.md) when chan
 
 ## Verify
 
-Run:
+For a migrated slice, run:
 
 ```bash
 pnpm --dir prd-admin exec eslint <changed-files>

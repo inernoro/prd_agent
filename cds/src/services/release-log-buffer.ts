@@ -53,6 +53,15 @@ export function resolveReleaseFirstEventSeq(run: ReleaseRunLogView): number {
 }
 
 /**
+ * 持久化只留下部分日志时，重算窗口头。不要把旧窗口的兜底值带给空窗口，
+ * 否则最后一批日志都被截断后，续读仍会报告没有缺口。
+ */
+export function withReleaseLogWindow(run: ReleaseRun, logs: ReleaseLogEntry[]): ReleaseRun {
+  const view = { logs, seq: run.seq };
+  return { ...run, logs, firstEventSeq: resolveReleaseFirstEventSeq(view) };
+}
+
+/**
  * 追加一条日志并就地维持上限。照抄 deployment-run.ts::appendEvent 的顺序：
  * seq 自增 → push → 超限从尾部保留 → 重算 firstEventSeq。顺序错一步标记就不准。
  */

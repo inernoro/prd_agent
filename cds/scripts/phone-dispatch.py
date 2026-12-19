@@ -11,9 +11,19 @@ class PhoneDispatch:
     def __init__(self, state, persist, sender):
         self.state, self.persist, self.sender = state, persist, sender
 
-    def submit(self, channel, message, event_id, now, urgent_key=None):
+    @staticmethod
+    def _destination(channel):
         bark = channel['bark']
-        destination = hashlib.sha256(json.dumps([bark.get('serverUrl', 'https://api.day.app').rstrip('/'), bark['key']], separators=(',', ':')).encode()).hexdigest()
+        return hashlib.sha256(json.dumps([bark.get('serverUrl', 'https://api.day.app').rstrip('/'), bark['key']], separators=(',', ':')).encode()).hexdigest()
+
+    def accepted_at(self, channel, event_id):
+        # 仅读取原通道上已经确认的事件，不能因为查询回执重新入队。
+        route = self.state.get('destinations', {}).get(self._destination(channel), {})
+        receipt = route.get('receipts', {}).get(event_id, {})
+        return receipt.get('at') if receipt.get('status') == 'accepted' else None
+
+    def submit(self, channel, message, event_id, now, urgent_key=None):
+        destination = self._destination(channel)
         route = self.state.setdefault('destinations', {}).setdefault(destination, {'pending': {}, 'receipts': {}, 'attempts': []})
         if event_id in route['receipts']:
             return route['receipts'][event_id]['status'] == 'accepted'
@@ -45,7 +55,9 @@ class PhoneDispatch:
             # 新故障排在恢复消息前；不按项目或来源把真正独立的故障过滤掉。
             items.sort(key=lambda i: i['message'].get('level') == 'passive')
             message = dict(items[0]['message'])
-            if len(items) > 1:
+            if len(items) > 1 and message.get('contentFirst'):
+                message['body'] += ' · ' + CATALOG['phoneMore'].replace('{count}', str(len(items) - 1))
+            elif len(items) > 1:
                 # 收件环境与主体从服务端的结构化消息取得，不能以转发服务器替代。
                 origins = [i['message'].get('notificationOrigin', {}) for i in items]
                 environments = {o.get('environment', 'unknown') for o in origins}

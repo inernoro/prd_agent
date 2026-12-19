@@ -109,6 +109,16 @@
 .dw-gallery { display: grid; align-content: start; grid-template-rows: auto minmax(0, 1fr); gap: 8px; min-width: 0; min-height: 0; }
 .dw-library-bar > .dw-tools { flex: 0 1 auto; }
 @media (max-width: 740px) {
+  .dw-folder-title strong {
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-wrap: balance;
+    line-height: 1.35;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
   .dw-list .dw-thumb { width: 104px; }
   .dw-list .dw-design-card footer { align-items: start; flex-direction: column; }
   .dw-library { gap: 12px; }

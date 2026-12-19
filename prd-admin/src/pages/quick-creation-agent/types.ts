@@ -106,6 +106,7 @@ export interface QcQueueInfo {
   ahead: number;
   running: number;
   capacity: number;
+  shared?: boolean;
   /** 预计多少秒后开始 */
   startInSec?: number;
   expectedStartAt?: string | null;
@@ -154,7 +155,7 @@ export interface QcFailure {
   actions: Array<'retry-unit' | 'retry-step' | 'skip-unit' | 'requeue' | 'resume'>;
 }
 
-export type PublishStatus = 'none' | 'publishing' | 'failed' | 'done';
+export type PublishStatus = 'none' | 'publishing' | 'failed' | 'done' | 'unavailable';
 
 export interface QcPublish {
   status: PublishStatus;
@@ -165,7 +166,7 @@ export interface QcPublish {
   at?: string;
 }
 
-export type RunStatus = 'queued' | 'running' | 'failed' | 'done' | 'trial-ready';
+export type RunStatus = 'paused' | 'queued' | 'running' | 'failed' | 'done' | 'trial-ready';
 
 export interface QcPlayBundle {
   version: 1;
@@ -236,6 +237,9 @@ export interface QcRun {
   videoHome?: { at: string; teamId?: string | null } | null;
   notes?: QcRunNote[];
   canAddNotes?: boolean;
+  canPause?: boolean;
+  pausing?: boolean;
+  pause?: { from: 'running' | 'queued'; at: string; total?: number | null; progressUnknown: boolean } | null;
   revision?: { parentRunId: string; number: number; scene: number; text: string };
   cover?: { scene?: number | null; revision?: string | null };
   contentSource?: 'chat' | 'doc';

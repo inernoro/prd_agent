@@ -1,9 +1,69 @@
-import { describe, expect, it } from 'vitest';
-import { detailCard, historyMotion, isConsoleHref, isSameDocumentFragment } from '../../web/src/components/layout/RouteMotion.js';
+import { describe, expect, it, vi } from 'vitest';
+import { detailCard, historyMotion, isConsoleHref, isSameDocumentFragment, waitForReturnCard } from '../../web/src/components/layout/RouteMotion.js';
+import { CardVisits } from '../../web/src/components/layout/CardVisit.js';
 import { cardWindow, surfaceCamera, SURFACE_MOTION } from '../../web/src/lib/surfaceMotion.js';
 import { investigationPrompt } from '../../web/src/pages/status/MonitorSampleEvidence.js';
 import type { UptimeTargetSummary } from '../../web/src/lib/monitorCenter.js';
 describe('共享镜头与调查事实', () => {
+  it('同一任务的多个日程卡片使用各自的历史来源，详情关闭只返回发起的那个列表', () => {
+    const entries = new Map([
+      ['first', { key: 'week', url: '/tasks?view=week', cardId: 'job:42:agenda:100:run' }],
+      ['second', { key: 'next-week', url: '/tasks?view=week', cardId: 'job:42:agenda:200:run' }],
+      ['dialog', { key: 'overview', url: '/planning', cardId: 'planning:trunk:decision', dialog: true }],
+    ]);
+    expect(historyMotion(entries, 'first', 'week')).toEqual({ cardId: 'job:42:agenda:100:run', reverse: true });
+    expect(historyMotion(entries, 'next-week', 'second')).toEqual({ cardId: 'job:42:agenda:200:run', reverse: false });
+    expect(historyMotion(entries, 'first', 'next-week')).toBeNull();
+    expect(historyMotion(entries, 'dialog', 'overview')).toEqual({ cardId: 'planning:trunk:decision', reverse: true });
+  });
+  it('首帧只有列表骨架时短暂等待原卡片，超时和连续导航都会解除监听', () => {
+    vi.useFakeTimers();
+    let notify: (() => void) | undefined;
+    vi.stubGlobal('MutationObserver', class {
+      constructor(callback: () => void) { notify = callback; }
+      observe() {}
+      disconnect() { notify = undefined; }
+    });
+    try {
+      const skip = vi.fn(), root = {} as Node;
+      let visible = false;
+      waitForReturnCard(root, () => visible, skip);
+      notify?.();
+      expect(notify).toBeDefined();
+      visible = true;
+      notify?.();
+      expect(notify).toBeUndefined();
+      waitForReturnCard(root, () => false, skip)();
+      vi.advanceTimersByTime(300);
+      expect(skip).not.toHaveBeenCalled();
+      waitForReturnCard(root, () => false, skip);
+      vi.advanceTimersByTime(300);
+      expect(skip).toHaveBeenCalledTimes(1);
+      expect(notify).toBeUndefined();
+    } finally {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
+  it('只复用从卡片离开的那次访问，快速前进后退不会取错列表，缓存有上限', () => {
+    const visits = new CardVisits(), slot = Symbol(), scope = { user: { id: 'one' } };
+    const original = visits.enter();
+    original.current.set(slot, { scope, value: 'pinned' });
+    visits.leave('first', original);
+    original.current.clear();
+    expect(visits.enter().previous).toBeUndefined();
+    expect(visits.enter('other').previous).toBeUndefined();
+    expect(new CardVisits().enter('first').previous).toBeUndefined();
+    expect(visits.enter('first').previous?.get(slot)?.value).toBe('pinned');
+    expect(visits.enter('first').previous).toBeUndefined();
+    for (let i = 0; i < 5; i++) {
+      const page = visits.enter();
+      page.current.set(slot, { scope, value: i });
+      visits.leave(String(i), page);
+    }
+    expect(visits.enter('0').previous).toBeUndefined();
+    expect(visits.enter('4').previous?.get(slot)?.value).toBe(4);
+  });
   it('同一条历史路径双向关联，同 URL 的新访问和跨层跳转不复用旧卡片', () => {
     const visits = new Map([
       ['map', { key: 'projects', url: '/project-list', cardId: 'project:map' }],

@@ -1,7 +1,7 @@
 ---
 name: stable-smoke
+description: "用于 /稳测、稳定冒烟（stable smoke）、已授权的每两日测试或双环境核心旅程回归。按专用身份、48 小时互斥窗口、取证与清理约束执行。只查状态不启动测试、通知或改调度。单次 API 检查用 /smoke，单功能视觉验收用 /验收。"
 version: 1.12.0
-description: 'Runs a recurring dual-environment synthetic regression suite for critical PRD Agent journeys and converts every escaped defect into a permanent smoke case. Trigger words: "/稳测", "稳定冒烟", "每两日测试", "stable smoke", "synthetic monitoring".'
 ---
 
 # 稳定冒烟
@@ -15,6 +15,8 @@ description: 'Runs a recurring dual-environment synthetic regression suite for c
 业务功能线和面包屑见 [reference/business-function-catalog.json](reference/business-function-catalog.json)，详细用例见 [reference/test-matrix.md](reference/test-matrix.md)，问题沉淀格式见 [reference/regression-ledger.md](reference/regression-ledger.md)，合成登录和调度操作见 [reference/auth-and-schedule.md](reference/auth-and-schedule.md)，非敏感身份状态与安全存储引用见 [reference/credential-registry.json](reference/credential-registry.json)。涉及登录、部署或自动化运行时必须先读取凭据登记表，禁止凭会话记忆猜测当前账号状态。
 
 ## 适用场景
+
+以下场景描述已授权的测试范围。只查稳测状态、阅读配置或设计用例时，不执行线上测试，不更改调度。正式环境写入和定向通知须有对应任务授权并核对目标。缺少授权时保留未执行状态及原因。工作目录按已配置的本机项目主工作区解析，不能复用其他设备的绝对路径。
 
 - 每 48 小时例行检查 CDS 环境与正式环境。
 - 发版前后验证录音、文件解析、短视频解析、视频创作、文学创作和视觉创作。

@@ -1,17 +1,57 @@
+/** Docker explicitly reported that this inspected container no longer exists. */
+export class MissingInventoryContainer extends Error {
+  constructor(readonly id: string) {
+    super('容器身份查询失败，清单未确认，保留本轮镜像');
+  }
+}
+
 /** Resolve every running/stopped container's native image ID to all aliases.
  * Query failure or a changing inventory is unknown, never an empty reference set.
  */
-export async function containerImageReferences(read: (args: string[]) => Promise<string>): Promise<string[]> {
+export async function containerImageReferences(read: (args: string[], timeoutMs: number) => Promise<string>): Promise<string[]> {
   const deadline = Date.now() + 30000;
   const query = async (args: string[]) => {
-    if (Date.now() >= deadline) throw new Error('容器引用盘点超过时限');
-    const value = await read(args);
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) throw new Error('容器引用盘点超过时限');
+    const value = await read(args, remaining);
     if (Date.now() >= deadline) throw new Error('容器引用盘点超过时限');
     return value;
   };
-  const parse = (value: string) => value.trim().split('\n').filter(Boolean).map(line => JSON.parse(line));
   const inventory = async () => [...new Set((await query(['ps', '-aq', '--no-trunc'])).trim().split(/\s+/).filter(Boolean))].sort();
-  const ids = await inventory();
+  // A disappearing short-lived container can invalidate a whole inspect batch.
+  // Reuse only the new ID list. Rebuild all aliases from scratch, once, under
+  // the same deadline. A second change or any ambiguous read still fails closed.
+  let ids = await inventory();
+  for (let pass = 0; pass < 2; pass++) {
+    let refs: string[];
+    try {
+      refs = await inspectReferences(ids, query);
+    } catch (error) {
+      if (pass || !(error instanceof MissingInventoryContainer) || !ids.includes(error.id)) throw error;
+      const next = await inventory();
+      if (next.includes(error.id)) throw error;
+      ids = next;
+      continue;
+    }
+    const next = await inventory();
+    if (next.join('\n') === ids.join('\n')) return refs;
+    ids = next;
+  }
+  throw new Error('容器清单发生变化，保留本轮镜像');
+}
+
+function parse(value: string): Array<{ Id: string; Image: string; RepoTags: string[] | null }> {
+  try {
+    const rows = value.trim().split('\n').filter(Boolean).map(line => JSON.parse(line));
+    if (rows.some(row => typeof row?.Id !== 'string' || !row.Id)) throw new Error();
+    return rows;
+  } catch {
+    // A JSON parser error can include part of the original daemon response.
+    throw new Error('容器引用盘点返回无效数据，保留本轮镜像');
+  }
+}
+
+async function inspectReferences(ids: string[], query: (args: string[]) => Promise<string>): Promise<string[]> {
   if (ids.length > 5000) throw new Error('容器引用盘点超过预算，保留镜像');
   const references = new Set<string>();
   const imageIds = new Set<string>();
@@ -34,8 +74,13 @@ export async function containerImageReferences(read: (args: string[]) => Promise
       || rows.map(row => row.Id).sort().join('\n') !== batch.join('\n')) throw new Error('镜像别名盘点不完整');
     // Aliases are resolved from the native ID. A digest-only Config.Image must not
     // unnecessarily protect every other version in the repository.
-    for (const row of rows) for (const ref of row.RepoTags || []) references.add(ref);
+    for (const row of rows) {
+      if (row.RepoTags === null) continue; // Docker returns null for an untagged image.
+      if (!Array.isArray(row.RepoTags) || row.RepoTags.some(ref => typeof ref !== 'string' || !ref)) {
+        throw new Error('镜像别名盘点不完整');
+      }
+      for (const ref of row.RepoTags) references.add(ref);
+    }
   }
-  if ((await inventory()).join('\n') !== ids.join('\n')) throw new Error('容器清单发生变化，保留本轮镜像');
   return [...references];
 }

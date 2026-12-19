@@ -454,14 +454,9 @@ async function inspectRecoveryContainers(shell: IShellExecutor, ids: readonly st
   return verified;
 }
 
-export async function restoreDeploymentMemoryReservations(
-  branches: readonly BranchEntry[], profiles: (branch: BranchEntry) => BuildProfile[],
-  options: { shell?: IShellExecutor; budget?: DeploymentPhaseBudget } = {},
-): Promise<{ confirmedFinished: number; retained: number }> {
-  const budget = options.budget || deploymentPhaseBudget;
-  const candidates: Array<{ branch: BranchEntry; profileId: string; runtime: ServiceRuntimeRef; memoryMB: number }> = [];
+function pendingMemoryReservations(branches: readonly BranchEntry[]) {
+  const candidates: Array<{ branch: BranchEntry; profileId: string; runtime: ServiceRuntimeRef }> = [];
   for (const branch of branches) {
-    let hints: Map<string, number> | undefined;
     for (const service of Object.values(branch.services)) for (const runtime of serviceRuntimeRefs(service)) {
       if (runtime.staticWeb || runtime.runtimeKind === 'static') continue;
       const serving = service.servingRuntime;
@@ -470,25 +465,92 @@ export async function restoreDeploymentMemoryReservations(
       const incomplete = runtime.creationIssued && (runtime === service ? service.status !== 'running'
         : runtime === service.pendingRuntime || !runtime.containerId);
       if (!incomplete) continue;
-      // Materialize the effective profile set once and only for branches with unresolved reservations.
-      hints ??= new Map(profiles(branch).map(profile => [profile.id, profile.resources?.memoryMB || 512]));
-      candidates.push({ branch, profileId: service.profileId, runtime, memoryMB: hints.get(service.profileId) || 512 });
+      candidates.push({ branch, profileId: service.profileId, runtime });
     }
   }
-  const ids = [...new Set(candidates.map(item => item.runtime.containerId).filter((id): id is string => !!id && CONTAINER_ID.test(id)))];
-  const receipts: RecoveryContainers = options.shell ? await inspectRecoveryContainers(options.shell, ids) : new Map();
+  return candidates;
+}
+
+type RecoveryCandidate = ReturnType<typeof pendingMemoryReservations>[number];
+
+function confirmedFinishedContainer({ branch, profileId, runtime }: RecoveryCandidate, receipts: RecoveryContainers) {
+  const receipt = runtime.containerId && receipts.get(runtime.containerId);
+  return receipt === 'missing' || Boolean(receipt && ['exited', 'dead'].includes(receipt.status)
+    && receipt.running === false && receipt.restarting === false
+    && receipt.project === (branch.projectId || '_unknown') && receipt.branch === branch.id && receipt.profile === profileId);
+}
+
+/** 同名有多份责任时不能用其中一份回执释放另一份。 */
+function uniquePending(candidates: RecoveryCandidate[]) {
+  const byName = new Map<string, RecoveryCandidate | undefined>();
+  for (const candidate of candidates) {
+    const key = candidate.runtime.containerName;
+    byName.set(key, byName.has(key) ? undefined : candidate);
+  }
+  return byName;
+}
+
+export async function restoreDeploymentMemoryReservations(
+  branches: readonly BranchEntry[], profiles: (branch: BranchEntry) => BuildProfile[],
+  options: { shell?: IShellExecutor; budget?: DeploymentPhaseBudget; restoreStatic?: () => Promise<void>;
+    /** 仅主控启动提供。先恢复全部未决责任，盘点慢时从当前本机分支复核归属。 */
+    currentLocalBranches?: () => readonly BranchEntry[] } = {},
+): Promise<{ confirmedFinished: number; retained: number; inspection?: Promise<number> }> {
+  const budget = options.budget || deploymentPhaseBudget;
+  const initial = pendingMemoryReservations(branches);
+  const ids = [...new Set(initial.map(item => item.runtime.containerId).filter((id): id is string => !!id && CONTAINER_ID.test(id)))];
+  const started = performance.now();
+  const fresh = () => performance.now() - started < RECOVERY_INSPECT_BUDGET_MS;
+  const currentLocalBranches = options.currentLocalBranches;
+  let observed: RecoveryContainers | undefined;
+  const read = options.shell && ids.length
+    ? inspectRecoveryContainers(options.shell, ids).then(result => { observed = result; }, () => { observed = new Map(); })
+    : undefined;
+  // 静态恢复可能改变服务状态。它未完成或抛错时既不记账也不注册异步释放。
+  await options.restoreStatic?.();
+  if (!currentLocalBranches) await read;
+  const receipts = observed && fresh() ? observed : new Map();
+  const candidates = options.restoreStatic ? pendingMemoryReservations(branches) : initial;
+  const hints = new Map<BranchEntry, Map<string, number>>();
+  const deferred = currentLocalBranches && read && !observed ? uniquePending(candidates) : undefined;
+  const holds: Array<(live: ReturnType<typeof uniquePending>, results: RecoveryContainers) => boolean> = [];
   let confirmedFinished = 0;
-  for (const { branch, profileId, runtime, memoryMB } of candidates) {
-    const receipt = runtime.containerId ? receipts.get(runtime.containerId) : undefined;
-    const stopped = receipt && receipt !== 'missing' && ['exited', 'dead'].includes(receipt.status)
-      && receipt.running === false && receipt.restarting === false
-      && receipt.project === (branch.projectId || '_unknown') && receipt.branch === branch.id && receipt.profile === profileId;
-    if (stopped || receipt === 'missing') {
+  for (const candidate of candidates) {
+    const { branch, profileId, runtime } = candidate;
+    if (confirmedFinishedContainer(candidate, receipts)) {
       confirmedFinished += 1;
       continue;
     }
-    budget.reserveKnownMemory(runtime.containerName, memoryMB,
-      { projectId: branch.projectId, branchId: branch.id, profileId }, 64, true, runtime.containerId);
+    // New or replaced IDs have no matching receipt. Resolve their final memory
+    // limits once per branch and retain them until reconciliation.
+    let limits = hints.get(branch);
+    if (!limits) {
+      limits = new Map(profiles(branch).map(profile => [profile.id, profile.resources?.memoryMB || 512]));
+      hints.set(branch, limits);
+    }
+    const memoryMB = limits.get(profileId) || 512;
+    const { containerName: key, containerId } = runtime;
+    const owner = { projectId: branch.projectId, branchId: branch.id, profileId };
+    budget.reserveKnownMemory(key, memoryMB, owner, 64, true, containerId);
+    if (deferred?.get(key) === candidate && containerId && CONTAINER_ID.test(containerId)) {
+      // 捕获这一份预约。核验期间即使同项目同名、同 ID 的新预约也不能被清掉。
+      const release = budget.captureMemoryRelease(key, owner);
+      holds.push((live, results) => {
+        const now = live.get(key);
+        return now?.branch === branch && now.runtime === runtime && now.profileId === profileId
+          && branch.id === owner.branchId && branch.projectId === owner.projectId && runtime.containerId === containerId
+          && confirmedFinishedContainer(now, results) && fresh() && release();
+      });
+    }
   }
-  return { confirmedFinished, retained: candidates.length - confirmedFinished };
+  const result = { confirmedFinished, retained: candidates.length - confirmedFinished };
+  if (!read || !currentLocalBranches || !deferred) return result;
+  const inspection = read.then(() => {
+    if (!observed?.size || !fresh() || !holds.length) return 0;
+    const live = uniquePending(pendingMemoryReservations(currentLocalBranches()));
+    let released = 0;
+    for (const settle of holds) if (settle(live, observed)) released++;
+    return released;
+  });
+  return { ...result, inspection };
 }

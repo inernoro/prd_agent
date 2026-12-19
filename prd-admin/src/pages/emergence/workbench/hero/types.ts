@@ -28,6 +28,8 @@ export interface Signals {
   fed: number;
   /** 按住 0..1 */
   press: number;
+  /** 只在首页预览星尘展开，不发起业务请求 */
+  bloom: number;
   /** 转场进度 0..1，0 是首页，1 是句子在核两边站好 */
   launch: number;
   /** 静帧：没有过程，直接给结果 */

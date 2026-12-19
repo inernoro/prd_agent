@@ -6,6 +6,7 @@ import { serviceRuntimeRefs } from './service-runtime.js';
 export async function stopServiceForCooling(options: {
   service: ServiceState;
   container: Pick<ContainerService, 'stopRuntimeGroup'>;
+  reason?: string;
   context: Parameters<ContainerService['stopRuntimeGroup']>[2];
   assertCurrent?: () => void;
   confirmedStopped?: (names: string[]) => void;
@@ -16,7 +17,7 @@ export async function stopServiceForCooling(options: {
   assertCurrent?.();
   service.status = 'stopping';
   try {
-    await container.stopRuntimeGroup(service, '调度器降温（保留容器，可秒级唤醒）', context);
+    await container.stopRuntimeGroup(service, options.reason ?? '调度器降温（保留容器，可秒级唤醒）', context);
     assertCurrent?.();
   } catch (error) {
     let current = true;

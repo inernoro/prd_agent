@@ -184,10 +184,13 @@ export function lineSimilarity(a: string, b: string): number {
  * 合并很重要——不合并的话「可落地」三个字会变成三个各自带底色的小块，比不标还乱。
  */
 export function computeInlineDiff(original: string, modified: string): DiffSeg[] {
-  const a = tokenizeInlineAtoms(original);
-  const b = tokenizeInlineAtoms(modified);
+  return diffInlineAtoms(tokenizeInlineAtoms(original), tokenizeInlineAtoms(modified));
+}
+
+/** 调用方已经划分的日期、时间等完整数值不再拆分。 */
+export function diffInlineAtoms(a: string[], b: string[]): DiffSeg[] {
   if (a.length * b.length > LCS_CELL_CAP) {
-    return [{ type: 'del', text: original }, { type: 'add', text: modified }];
+    return [{ type: 'del', text: a.join('') }, { type: 'add', text: b.join('') }];
   }
   const raw = lcsDiff(a, b);
   const out: DiffSeg[] = [];

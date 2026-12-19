@@ -135,9 +135,18 @@ export class PlanningPreviewAccess {
     return client && client.projectId === row.projectId && client.branchId === row.branchId ? client : undefined;
   }
 
+  private async histories(projectIds: string[]) {
+    const { store } = this.deps;
+    if (!store.readMany) return Promise.all(projectIds.map(id => store.read(id, 0)));
+    const grouped = await store.readMany(projectIds);
+    // Keep input order and empty histories. Never share approval decisions across requests.
+    return projectIds.map(id => grouped.get(id) ?? []);
+  }
+
   async visibleRequests(projectIds: string[], person: PreviewAccessPerson) {
-    const projects = await Promise.all(projectIds.map(async projectId => {
-      const rows = await this.deps.store.read(projectId, 0);
+    const histories = await this.histories(projectIds);
+    const projects = await Promise.all(projectIds.map(async (projectId, index) => {
+      const rows = histories[index];
       return person.owner || (await this.currentApprover(projectId, rows))?.id === person.id
         ? rows.flatMap(row => row.request ? [row.request] : []) : undefined;
     }));
@@ -156,13 +165,17 @@ export class PlanningPreviewAccess {
 
   async findRequest(projectIds: string[], id: unknown, person: PreviewAccessPerson) {
     if (typeof id !== 'string' || !requestIdPattern.test(id)) return undefined;
-    const lists = await Promise.all(projectIds.map(projectId => this.requests(projectId)));
-    return lists.flat().find(row => row.id === id && row.subject === person.id);
+    for (const rows of await this.histories(projectIds)) {
+      const match = rows.find(row => row.request?.id === id && row.request.subject === person.id);
+      if (match) return match.request;
+    }
+    return undefined;
   }
 
   async notices(projectIds: string[], person: PreviewAccessPerson) {
-    const projects = await Promise.all(projectIds.map(async projectId => {
-      const rows = await this.deps.store.read(projectId, 0);
+    const histories = await this.histories(projectIds);
+    const projects = await Promise.all(projectIds.map(async (projectId, index) => {
+      const rows = histories[index];
       const approver = person.owner || (await this.currentApprover(projectId, rows))?.id === person.id;
       return rows.flatMap(({ request }) => request && (approver || request.subject === person.id) ? [{ request, approver }] : []);
     }));

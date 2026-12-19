@@ -92,3 +92,16 @@ describe('严重新故障的有界优先通道', () => {
     expect(calls).toHaveLength(5);
   });
 });
+
+it('99 条普通消息保留最紧急的业务首句、环境、图标、深链与所有回执', async () => {
+  const calls: PhoneItem['message'][] = [];
+  const queue = new PhoneDispatchQueue(file(), async (_, message) => { calls.push(message); return { ok: true }; });
+  const sent = Array.from({ length: 99 }, (_, i) => queue.enqueue(item(String(i)), 0));
+  const main = item('lead');
+  main.event.urgency = 'urgent';
+  Object.assign(main.message, { contentFirst: true, title: '文生图连续 3 次未完成', body: '测试 MAP', icon: 'https://example.invalid/failed.png' });
+  sent.push(queue.enqueue(main, 1));
+  await queue.flush(1);
+  expect(calls).toEqual([{ ...main.message, body: '测试 MAP · 另有99条' }]);
+  expect((await Promise.all(sent)).every(r => r.ok)).toBe(true);
+});

@@ -1,3 +1,4 @@
+import { assignedFeedback } from '../../../../src/shared/design-continuation';
 /* V25 起：反馈、评论、智能体回复、系统消息都是对话，一个组件两处共用（交付右栏「评论」、记录页右侧）。
  * V26（用户：每个智能体在上面说的话我都要看得见；其实只要回答一个问题——他们之间聊了什么、约定了什么、在哪一版约定的、
  * 谁和谁约定的、最后一句说的是什么、敲定了没有。原来的信息密度够了，只是点来点去不方便）：
@@ -155,7 +156,7 @@ function ThreadCard({ entry, thread, now, screenName, expanded, onToggle, versio
   now: number;
 }) {
   const facts = threadFacts(entry, thread);
-  const handover = thread.feedback ? handoverOf(thread.feedback, now) : undefined;
+  const handover = thread.feedback ? assignedFeedback(entry, thread.feedback, now) : undefined;
   const activeClock = handover?.clock?.holder ? handover.clock : undefined;
   const timing = activeClock && <span className="dw-cv-clock" data-stall={activeClock.overdue ? 'bad' : undefined}>{feedbackClockStatus(activeClock)}</span>;
   const card = useRef<HTMLLIElement>(null);
@@ -207,7 +208,7 @@ function Story({ entry, thread, version, command, busy, canReply, canAgree, perm
     if (sections.at(-1)?.version !== v) sections.push({ version: v, rows: [] });
     sections.at(-1)!.rows.push(message);
   }
-  async function confirm(event: FormEvent) {
+  async function confirmReply(event: FormEvent) {
     event.preventDefault();
     const body = draft.trim();
     if (!body || !command) return;
@@ -233,7 +234,7 @@ function Story({ entry, thread, version, command, busy, canReply, canAgree, perm
           </li>)}</ol>
       </section>;
     })}
-    {canReply && command && thread.state !== 'closed' ? agreeing ? <form className="dw-cv-reply" data-mode="agree" onSubmit={event => void confirm(event)}>
+    {canReply && command && thread.state !== 'closed' ? agreeing ? <form className="dw-cv-reply" data-mode="agree" onSubmit={event => void confirmReply(event)}>
       <label>约定的结论<textarea value={draft} onChange={event => setDraft(event.target.value)} rows={2} maxLength={40} required /></label>
       <span className="dw-cv-reply-acts">
         <button type="button" className="ep-button" onClick={() => setAgreeing(false)}>取消</button>
@@ -269,7 +270,7 @@ export type Handover = ReturnType<typeof feedbackHandover>;
 export const handoverOf = feedbackHandover;
 export const plainCheck = checkFeedbackLanguage;
 
-type ReplyKind = Exclude<DesignFeedbackMessage['kind'], 'confirm'>;
+type ReplyKind = Exclude<DesignFeedbackMessage['kind'], 'confirm' | 'coedit'>;
 const replyKinds: ReplyKind[] = ['answer', 'propose', 'evidence'];
 const replyHints: Record<ReplyKind, string> = {
   answer: '按验收项说明做法和完成时间。',

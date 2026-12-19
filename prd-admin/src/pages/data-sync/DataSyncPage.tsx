@@ -89,6 +89,7 @@ export default function DataSyncPage() {
   const [history, setHistory] = useState<RunView[] | null>(null);
   const [denied, setDenied] = useState(false);
   const [provider, setProvider] = useState<ProviderSettings | null>(null);
+  const [needsDirectLogin, setNeedsDirectLogin] = useState(false);
   const [savingProvider, setSavingProvider] = useState(false);
 
   // 地址栏里当前那条 Run。用 ref 而不是闭包捕获：applyRun 要保持稳定
@@ -139,7 +140,8 @@ export default function DataSyncPage() {
     let alive = true;
     void apiRequest<ProviderSettings>('/api/instance-sync/provider-settings').then((res) => {
       if (!alive) return;
-      if (res.success && res.data) setProvider(res.data);
+      setProvider(res.success && res.data ? res.data : null);
+      setNeedsDirectLogin(!res.success && res.error?.code === 'MAP_INDEPENDENT_LOGIN_REQUIRED');
     });
     return () => {
       alive = false;
@@ -435,6 +437,11 @@ export default function DataSyncPage() {
               probe={probe}
               onSubmit={() => void prepare()}
             />
+            {needsDirectLogin && (
+              <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>
+                管理本站对外同步需要直接登录 MAP。请退出 MAP，用 MAP 账号登录后重试。
+              </p>
+            )}
             <ProviderCard settings={provider} busy={savingProvider} onSave={(mutate) => void saveProvider(mutate)} />
             <HistoryCard
               runs={history}

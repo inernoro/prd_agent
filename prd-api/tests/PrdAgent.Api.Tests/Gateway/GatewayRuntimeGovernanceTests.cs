@@ -1194,13 +1194,20 @@ public sealed class GatewayRuntimeGovernanceTests
         });
         await scope.Context.Database.GetCollection<BsonDocument>("llmgw_tenants").InsertOneAsync(
             new BsonDocument { { "_id", "tenant-c" }, { "Name", "Tenant C" } });
-        await scope.Context.Database.GetCollection<BsonDocument>("llmgw_request_executions").InsertOneAsync(
-            new BsonDocument
-            {
-                { "_id", "execution-d" },
-                { "TenantId", "tenant-d" },
-                { "ExpiresAt", now.AddHours(1) },
-            });
+        var executions = scope.Context.Database.GetCollection<BsonDocument>("llmgw_request_executions");
+        await executions.Indexes.CreateOneAsync(new CreateIndexModel<BsonDocument>(
+            Builders<BsonDocument>.IndexKeys.Ascending("TenantId").Ascending("AppCallerCode").Ascending("RequestId").Ascending("Operation"),
+            new CreateIndexOptions { Name = "uniq_llmgw_execution_tenant_request", Unique = true }));
+        await executions.InsertManyAsync(new[]
+        {
+            new BsonDocument { { "TenantId", "tenant-d" }, { "RequestId", "a" }, { "Body", new string('x', 128 * 1024) } },
+            new BsonDocument { { "TenantId", "tenant-d" }, { "RequestId", "b" } },
+            new BsonDocument { { "TenantId", " tenant-e " }, { "RequestId", "c" } },
+            new BsonDocument { { "TenantId", "" }, { "RequestId", "d" } },
+            new BsonDocument { { "TenantId", " " }, { "RequestId", "e" } },
+            new BsonDocument { { "TenantId", BsonNull.Value }, { "RequestId", "f" } },
+            new BsonDocument { { "RequestId", "g" } },
+        });
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["LlmGateway:InternalTenantId"] = "tenant-internal",
@@ -1248,6 +1255,10 @@ public sealed class GatewayRuntimeGovernanceTests
             .ToListAsync();
         discoveredTenantIds.ShouldContain("tenant-c");
         discoveredTenantIds.ShouldContain("tenant-d");
+        discoveredTenantIds.ShouldContain("tenant-e");
+        Assert.DoesNotContain(discoveredTenantIds, string.IsNullOrWhiteSpace);
+        Assert.Equal(1, await scope.Context.Database.GetCollection<GatewayLifecycleRunRecord>("llmgw_lifecycle_runs")
+            .CountDocumentsAsync(row => row.TenantId == "tenant-d"));
     }
 
     [Fact]

@@ -93,17 +93,21 @@ function expand(keys) {
   return out;
 }
 
-// 单技能下载也要带上依赖：create-visual-test-to-kb 是已知的多依赖用例
-const cvt = expand(['create-visual-test-to-kb']).map((e) => e.key);
+// 单技能下载也要带上依赖：create-visual-test-to-kb 是已知的多依赖用例，且自身内置统一录屏与指针轨迹能力
+const cvtEntries = expand(['create-visual-test-to-kb']);
+const cvt = cvtEntries.map((e) => e.key);
 assert(
   cvt.includes('acceptance-test-design') && cvt.includes('acceptance-scenario-orchestrator'),
   `下载 create-visual-test-to-kb 自动带上 2 个依赖（实际带上 ${cvt.length} 个：${cvt.join(', ')}）`,
 );
-const videoCheck = expand(['video-check']);
-assert(videoCheck.some((entry) => entry.key === 'create-visual-test-to-kb'),
-  '下载安装 video-check 同时获得标准视觉验收技能');
-assert(videoCheck.find((entry) => entry.key === 'video-check')?.files.some((file) => file.path === 'scripts/prepare_video.py'),
-  'video-check 包含录屏剪辑脚本');
+assert(!skillByKey.has('video-check'), 'video-check 已统一并入 create-visual-test-to-kb，不再拆分独立视频验收技能');
+const cvtEntry = cvtEntries.find((entry) => entry.key === 'create-visual-test-to-kb');
+assert(cvtEntry?.files.some((file) => file.path === 'scripts/prepare_video.py'),
+  'create-visual-test-to-kb 内置录屏去静止剪辑与转码脚本 scripts/prepare_video.py');
+assert(cvtEntry?.files.some((file) => file.path === 'scripts/prepare_walkthrough.py'),
+  '验收包内置按场次检查真实时序和生成画内字幕的脚本');
+assert(cvtEntry?.files.some((file) => file.path === 'scripts/recording-pointer.mjs'),
+  'create-visual-test-to-kb 内置渐变指针轨迹脚本 scripts/recording-pointer.mjs');
 
 // ── 4. 真正解压一份到临时目录，验证「装完能不能用」──────────────────────
 console.log('[4] 模拟解压安装');

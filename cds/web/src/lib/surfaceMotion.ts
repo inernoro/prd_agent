@@ -27,24 +27,61 @@ export function cardWindow(card: SurfaceRect, area: SurfaceRect) {
 }
 interface Transition { ready: Promise<void>; finished: Promise<void>; skipTransition(): void }
 type MotionDocument = Document & { startViewTransition?: (change: () => void | Promise<void>) => Transition };
+export interface SurfaceMotionHooks {
+  beforeSnapshot?: () => void;
+  cleanup?: () => void;
+}
 let active: Transition | undefined;
+let activeCleanup: (() => void) | undefined;
 let generation = 0;
-export function skipSurfaceMotion(): void { ++generation; active?.skipTransition(); }
+function clearMotionClasses(root: HTMLElement): void {
+  root.classList.remove('cds-surface-motion', 'cds-detail-motion', 'cds-detail-reverse');
+}
+export function skipSurfaceMotion(): void {
+  ++generation;
+  active?.skipTransition();
+  active = undefined;
+  const prev = activeCleanup;
+  activeCleanup = undefined;
+  prev?.();
+  if (typeof document !== 'undefined') clearMotionClasses(document.documentElement);
+}
+/** Reads may run during a return. Do not reorder the destination mid-animation. */
+export function afterCardMotion(): Promise<void> | undefined {
+  return active?.finished.catch(() => undefined);
+}
 export function reducedSurfaceMotion(): boolean {
   let stored = false; try { stored = localStorage.getItem('cds.reduce-motion') === 'true'; } catch { /* storage is optional */ }
   return window.matchMedia('(prefers-reduced-motion: reduce)').matches || stored;
 }
 /** On return the list may not exist until after the navigation has committed. */
-export function runSurfaceMotion(change: () => void | Promise<void>, source: Element | (() => Element | null) | null, reverse = false, detail = false): void {
+export function runSurfaceMotion(
+  change: () => void | Promise<void>,
+  source: Element | (() => Element | null) | null,
+  reverse = false,
+  detail: boolean | 'dialog' = false,
+  hooks?: SurfaceMotionHooks,
+): void {
   const ownGeneration = ++generation;
   const doc = document as MotionDocument, root = document.documentElement;
   active?.skipTransition();
+  active = undefined;
+  const prevCleanup = activeCleanup;
+  activeCleanup = undefined;
+  prevCleanup?.();
+  clearMotionClasses(root);
   if (!source || !doc.startViewTransition || root.classList.contains('cds-theme-motion') || reducedSurfaceMotion()) { void change(); return; }
   const initial = typeof source === 'function' ? null : elementRect(source);
   if (initial && (!initial.w || !initial.h)) { void change(); return; }
-  const target = () => document.querySelector(detail ? '.cds-branch-detail-drawer' : '.cds-main')?.getBoundingClientRect();
+  const target = () => document.querySelector(detail === 'dialog' ? '[data-surface-dialog]' : detail ? '.cds-branch-detail-drawer' : '.cds-main')?.getBoundingClientRect();
   const oldArea = reverse ? target() : null;
   root.classList.add('cds-surface-motion');
+  if (detail) {
+    root.classList.add('cds-detail-motion');
+    if (reverse) root.classList.add('cds-detail-reverse');
+  }
+  hooks?.beforeSnapshot?.();
+  activeCleanup = hooks?.cleanup;
   let transition: Transition;
   try {
     transition = doc.startViewTransition(async () => {
@@ -58,7 +95,14 @@ export function runSurfaceMotion(change: () => void | Promise<void>, source: Ele
     });
     active = transition;
   }
-  catch { root.classList.remove('cds-surface-motion'); void change(); return; }
+  catch {
+    const clean = activeCleanup;
+    activeCleanup = undefined;
+    clean?.();
+    clearMotionClasses(root);
+    void change();
+    return;
+  }
   void transition.ready.then(() => {
     if (active !== transition || ownGeneration !== generation) return;
     const area = oldArea ?? target();
@@ -71,7 +115,7 @@ export function runSurfaceMotion(change: () => void | Promise<void>, source: Ele
       return;
     }
     const start = cardWindow(card, { x: area.left, y: area.top, w: area.width, h: area.height });
-    if (!start) return;
+    if (!start) { transition.skipTransition(); return; }
     // Keep the list and navigation still behind the single moving window.
     const frames = [
       { ...start, opacity: 0, zIndex: 2 },
@@ -84,5 +128,13 @@ export function runSurfaceMotion(change: () => void | Promise<void>, source: Ele
       pseudoElement: `::view-transition-${reverse ? 'old' : 'new'}(${detail ? 'cds-detail' : 'cds-content'})`,
     });
   }).catch(() => undefined);
-  void transition.finished.catch(() => undefined).finally(() => { if (active === transition) { active = undefined; root.classList.remove('cds-surface-motion'); } });
+  void transition.finished.catch(() => undefined).finally(() => {
+    if (active === transition) {
+      active = undefined;
+      const clean = activeCleanup;
+      activeCleanup = undefined;
+      clean?.();
+      clearMotionClasses(root);
+    }
+  });
 }

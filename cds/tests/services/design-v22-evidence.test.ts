@@ -11,7 +11,7 @@ import { chromium, errors, type Browser, type Page } from 'playwright';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createDesignWorkspaceRouter } from '../../src/routes/design-workspace.js';
 import { AcceptanceTaskService } from '../../src/services/acceptance-tasks.js';
-import { createDesignAcceptanceBrowser, takeScreenshot, type DesignAcceptanceCapture, type OpenDesignPreviewBuild } from '../../src/services/design-acceptance-browser.js';
+import { createDesignAcceptanceBrowser, designImplementationReadySelector, takeScreenshot, type DesignAcceptanceCapture, type OpenDesignPreviewBuild } from '../../src/services/design-acceptance-browser.js';
 import { designBrowserPath, readPrototypeScreen } from '../../src/services/design-framework-browser.js';
 import { runDesignHandoff, type DesignHandoffExecutor } from '../../src/services/design-handoff-browser.js';
 import { DesignWorkspaceService, designRecheckAttempts, type DesignActor, type DesignWorkspaceCommit } from '../../src/services/design-workspace.js';
@@ -118,7 +118,7 @@ function published(version: number): DesignVersion {
 }
 
 async function setup(version = 22, captureAcceptance?: DesignAcceptanceCapture,
-  options: { bothThemes?: boolean; unbound?: boolean; privatePreview?: boolean; scoped?: boolean; programPrototype?: Buffer;
+  options: { bothThemes?: boolean; unbound?: boolean; privatePreview?: boolean; scoped?: boolean; visual?: boolean; programPrototype?: Buffer;
     handoffCheck?: DesignHandoffExecutor; declaredDataset?: boolean; scopedProbe?: boolean;
     scenes?: NonNullable<DesignVersion['handoffPlan']>['cases'] } = {}) {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'cds-design-evidence-'));
@@ -132,6 +132,7 @@ async function setup(version = 22, captureAcceptance?: DesignAcceptanceCapture,
     draft.acceptancePlan = { ...draft.acceptancePlan, compare: { applicable: true } };
     if (options.scopedProbe !== false) draft.acceptance[0].probe = { type: 'horizontal-overflow' };
   }
+  if (options.visual) draft.acceptancePlan = { ...draft.acceptancePlan, visual: { applicable: true } };
   if (options.programPrototype) {
     draft.prototypeSha256 = createHash('sha256').update(source).digest('hex');
     draft.screens[0] = { ...draft.screens[0], route: '#/design?project=fixture-virtual',
@@ -224,18 +225,38 @@ async function withDesignApi(service: DesignWorkspaceService, actors: Record<str
   }
 }
 
+async function expectRecheckStatus(response: Response, expected: 200 | 201) {
+  if (response.status === expected) return;
+  // Keep stage codes from the API. Never log a response body, preview URL or recorded evidence.
+  const body: unknown = await response.json().catch(() => null);
+  const code = body && typeof body === 'object' && 'error' in body ? body.error : null;
+  const reason = typeof code === 'string' && /^design_[a-z_]{1,72}$/.test(code) ? code : 'unknown';
+  expect(response.status, 'acceptance.recheck ' + reason).toBe(expected);
+}
+
+it('独立复验失败时保留取证阶段，省略响应正文和不受支持的字段', async () => {
+  const payload = { error: 'design_capture_reference_timeout', message: 'PRIVATE_DETAIL' };
+  const error = await expectRecheckStatus(Response.json(payload, { status: 422 }), 201).catch(e => e);
+  expect(error).toBeInstanceOf(Error);
+  expect(error.message).toContain('design_capture_reference_timeout');
+  expect(error.message).not.toContain('PRIVATE_DETAIL');
+  const invalid = Response.json({ error: 'unexpected/PRIVATE_DETAIL' }, { status: 422 });
+  await expect(expectRecheckStatus(invalid, 200)).rejects.toThrow('acceptance.recheck unknown');
+  await expect(expectRecheckStatus(new Response('PRIVATE_DETAIL', { status: 500 }), 200)).rejects.not.toThrow('PRIVATE_DETAIL');
+});
+
 async function recheckOverHttp(service: DesignWorkspaceService, selectedRunId = runId) {
   await withDesignApi(service, { publisher: designCredential }, async post => {
     const request = () => post('/acceptance/recheck', 'publisher', {
       type: 'acceptance.recheck', requestId: 'recheck-over-http', designId, runId: selectedRunId, ...comparison,
     });
     const recorded = await request();
-    expect(recorded.status).toBe(201);
+    await expectRecheckStatus(recorded, 201);
     expect(recorded.headers.get('cache-control')).toBe('private, no-store');
     const result = await recorded.json();
     expect(result).toMatchObject({ reused: false, result: { type: 'acceptance.recheck', designId, runId: selectedRunId, ...comparison } });
     const replay = await request();
-    expect(replay.status).toBe(200);
+    await expectRecheckStatus(replay, 200);
     expect(await replay.json()).toEqual({ ...result, reused: true });
   });
 }
@@ -676,6 +697,29 @@ describe('V23 签收使用稿件声明的数据和程序证据', () => {
   });
 });
 
+describe('实现页的取证就绪条件', () => {
+  const page = (query: string) => new URL('/design?' + query, 'https://example.test');
+  it.each([
+    ['', 'overview'], ['tokens', 'tokens'], ['adoption', 'adoption'], ['history', 'history'],
+    ['components', 'components'], ['states', 'states'], ['skeleton', 'overview'], ['rules', 'principles'],
+  ])('框架页 %s 等待对应画板，兼容旧版页头', (tab, board) => {
+    const selector = designImplementationReadySelector(page('framework=FW-01&tab=' + tab),
+      { entryReadySelector: '[data-cds-design-ready="prototype"]' });
+    expect(selector).toContain(`[data-fw-screen="${board}"]`);
+    expect(selector).toContain('.dw-fw-head');
+  });
+
+  it('优先使用绑定和交付指定的定位，不把普通稿件或授权中间页误认为框架', () => {
+    const url = page('framework=FW-01');
+    expect(designImplementationReadySelector(url, { readySelector: '.chosen', entryReadySelector: '.other' })).toBe('.chosen');
+    expect(designImplementationReadySelector(url, { entryReadySelector: '.other' })).toBe('.other');
+    expect(designImplementationReadySelector(page('design=D&framework=F&tab=accept'), {})).toBe('.dw-acceptance');
+    expect(designImplementationReadySelector(page('brief=sample'), {})).toBe('.dw-brief');
+    expect(designImplementationReadySelector(page('project=test'), {})).toBe('.dw-library');
+    expect(designImplementationReadySelector(page('framework=FW-01&tab=other'), {})).toContain('[data-fw-screen="overview"]');
+  });
+});
+
 describe('V37 锁题后的程序取证', () => {
   const compareId = 'compare/main/desktop-light';
   const smokeId = 'smoke/main';
@@ -735,6 +779,19 @@ describe('V37 锁题后的程序取证', () => {
       (executablePath, args) => chromium.launch({ executablePath, args }))!);
     return { reference, openBuild, capture };
   }
+
+  it('框架页切换画板时等目标内容出现才取证，不误拍先显示的概览或页头', async () => {
+    const target = '<div class="fw2-shell"><main data-fw-screen="tokens">规范与令牌</main></div>';
+    const { reference, capture } = browserScene(() => '', target, () => `
+      <div class="fw2-shell"><header class="fw2-head">框架</header><main data-fw-screen="overview">概览</main></div>
+      <script>setTimeout(() => { document.body.innerHTML = ${JSON.stringify(target)}; }, 450);</script>`);
+    const pair = await capture({ prototype: reference, screen: {
+      ...published(28).screens[0], route: '#/design?project=fixture-virtual&framework=FW-01&tab=tokens',
+      impl: `/design?project=${projectId}&framework=FW-01&tab=tokens`,
+    }, theme: 'light', rules: [], commit, projectId, preview: privatePreview,
+    version: { createdAt: frozenAt, delivery: { files: demoData.files.map(path => ({ path })) } } });
+    expect(pair?.pixelDifference).toBe(0);
+  }, 30_000);
 
   it('隔离取证允许原型加载超过 3.5 秒，仍记录实现页面的独立计时', async () => {
     const { reference, capture } = browserScene(() => '');
@@ -1082,7 +1139,7 @@ describe('V37 锁题后的程序取证', () => {
     {
       id: 'V-03', defect: '按钮文字裁切', styles: 'button span { width: 45px; overflow: hidden }'
         + 'body::after { content: ""; position: fixed; top: 0; right: 0; width: 16px; height: 16px; background: #f00 }',
-      markup: '<main data-ready="scene"><button style="width:180px"><span style="display:block;white-space:nowrap">Publish this sample</span></button></main>',
+      markup: '<main data-ready="scene"><button style="width:180px;vertical-align:top;font:14px/20px Arial,sans-serif"><span style="display:block;white-space:nowrap">Publish this sample</span></button></main>',
     },
   ] as const)('仅约 0.1% 像素差但实测$defect 时直接拒绝', async ({ id, markup, styles }) => {
     const { reference, capture } = browserScene(() => styles, markup);
@@ -1280,6 +1337,36 @@ describe('V37 锁题后的程序取证', () => {
     expect(answered[compareId]).toEqual(retaken[compareId]);
     expect(priorRound.read().results).toEqual(earlier.results);
   }, 60_000);
+
+  it('MongoDB 重载后空标准仍能复拍沿用，实际标准改变的检查必须重查', async () => {
+    const capture = vi.fn<DesignAcceptanceCapture>(async () => ({
+      ...observed(), readyMs: 120, pixelDifference: 0, comparisons: { last: 0 }, layoutIssues: [],
+    }));
+    const fixture = await setup(37, capture, { privatePreview: true, scoped: true, visual: true });
+    const prior = await startRound(fixture);
+    await fixture.command('acceptance.capture', implementer, prior.input);
+    const original = prior.read();
+    const stored = BSON.deserialize(BSON.serialize(original, { ignoreUndefined: false })) as typeof original;
+    // There is no eligible comparison to keep the changed scope alive on its own.
+    delete stored.results[compareId];
+    const same = 'visual/main/desktop-light/V-02';
+    const modified = 'visual/main/desktop-light/V-04';
+    expect(stored.results[same]?.status).toBe('pass');
+    expect(stored.results[modified]?.status).toBe('pass');
+    expect(stored.cases.find(item => item.caseId === same)!.assertions[0].standard).toBeNull();
+    stored.cases.find(item => item.caseId === modified)!.assertions[0].standard = { max: 1 };
+    const getTask = prior.tasks.getTask.bind(prior.tasks);
+    vi.spyOn(prior.tasks, 'getTask').mockImplementation(id => id === original.id ? stored : getTask(id));
+    const nextCommit = 'e'.repeat(40);
+    fixture.publishPreview({ commit: nextCommit, url: privatePreview.url });
+    const changed = await startRound(fixture, 'changed', 'reload-visual-standards', nextCommit);
+    expect(changed.read().scope).toBe('changed');
+    expect(changed.read().carryFrom?.items).toContain(same);
+    expect(changed.read().carryFrom?.items).not.toContain(modified);
+    await vi.waitFor(() => expect(changed.read().replay?.finishedAt).toBeTruthy());
+    expect(changed.read().results[same]).toMatchObject({ status: 'pass', from: { taskId: original.id } });
+    expect(changed.read().results[modified]).toBeUndefined();
+  });
 
   it.each([
     { name: '旧断言的空预期经 MongoDB 保存为 null', persisted: true, emptyRound: false },

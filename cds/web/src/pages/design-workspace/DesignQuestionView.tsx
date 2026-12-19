@@ -291,13 +291,14 @@ type Props = {
   replayable?: number;
   copyHandoff?: boolean;
   round?: AcceptanceTask;
+  readNotice?: ReactNode;
   runDetails?: ReactNode;
   children?: ReactNode;
 };
 
 export function DesignQuestionView({ entry, version, run, lockedQuestions, lockedWays, availableWays = designQuestionWays, active, busy, startAllowed,
   changeMethod, openCompare, onStart, onPrepare, onEnable, onDisable, onReplay, onAddQuestion, readiness, verdict,
-  actions, targetOptions, roundTarget, questionDetails, children, showAdd, onOpenAdd, replayable, copyHandoff, round, runDetails }: Props) {
+  actions, targetOptions, roundTarget, questionDetails, children, showAdd, onOpenAdd, replayable, copyHandoff, round, readNotice, runDetails }: Props) {
   const methods = lockedWays ?? designActiveQuestionWays(entry, version, run, availableWays);
   const method = methods.find(way => way.id === active);
   const allItems = useMemo(() => lockedQuestions ?? designQuestions(entry, version, run, undefined, availableWays),
@@ -320,6 +321,8 @@ export function DesignQuestionView({ entry, version, run, lockedQuestions, locke
   const [scope, changeScope] = useState<'all' | 'changed'>('changed');
   const [copied, setCopied] = useState(false);
   const [nextMethod, setNextMethod] = useState<{ taskId: string; name: string }>();
+  // 读取异常时隐藏检查和提交入口，保留同轮已展开的检查项与未送出的意见。
+  if (readNotice) return readNotice;
   const select = (id: string) => { setFilter('all'); changeMethod(id); };
   const toggleGuide = () => {
     setGuideOpen(!guideOpen);
@@ -465,6 +468,9 @@ export function DesignQuestionView({ entry, version, run, lockedQuestions, locke
         {actions || startAllowed || runDetails ? <details className="dc-rest" open={actions ? true : undefined}>
           <summary>部署、重跑与签收</summary>
           <div className="dc-act">{runDetails}{actions}
+            {round?.report && <Link className="ep-link" to={entry.projectId
+              ? `/reports?project=${encodeURIComponent(entry.projectId)}&report=${encodeURIComponent(round.report.id)}`
+              : round.report.url}>查看视觉验收报告</Link>}
             {startAllowed && <details className="dc-target"><summary>开始新一轮</summary>
               {targetOptions}<label>本轮范围<select aria-label="本轮范围" value={scope} onChange={event => changeScope(event.target.value === 'all' ? 'all' : 'changed')}>
                 <option value="changed">只查有变化的</option><option value="all">全部重新查</option>

@@ -56,6 +56,29 @@ describe('主线程诊断 · 分段计时', () => {
 });
 
 describe('主线程诊断 · 卡顿归因', () => {
+  it('首跳从真正启动采样起算，保留启动分段、恢复前的记录和第一跳真实阻塞', () => {
+    const clock = new FakeClock();
+    const d = new MainThreadDiagnostics(clock);
+    clock.advance(8_000);
+    d.recordSection('restore', 42);
+    d.beginSampling();
+    clock.advance(STALL_TICK_MS);
+    d.tick();
+    expect(d.snapshot().stalls).toHaveLength(0);
+    expect(d.snapshot().current.sections).toMatchObject([{ name: 'restore', totalMs: 42 }]);
+
+    for (const duration of [510, 820]) {
+      clock.advance(2_000);
+      d.recordSection('idle', 8);
+      d.beginSampling();
+      clock.advance(STALL_TICK_MS + duration);
+      d.recordSection('work', duration);
+      d.tick();
+    }
+    expect(d.snapshot().stalls.map(s => s.ms).sort()).toEqual([510, 820]);
+    for (const s of d.snapshot().stalls) expect(s.parts.map(p => p.name)).toEqual(['work']);
+  });
+
   it('一跳迟到不足阈值不记卡顿', () => {
     const clock = new FakeClock();
     const d = new MainThreadDiagnostics(clock);
@@ -63,6 +86,27 @@ describe('主线程诊断 · 卡顿归因', () => {
     d.tick();
     expect(d.snapshot().stalls).toEqual([]);
   });
+
+  it.each(['state.snapshot.partial-clone', 'state.persist.serialize.global'])(
+    '快照细分可在分钟统计中查看，不与父项 %s 重复归因', parent => {
+      const clock = new FakeClock();
+      const d = new MainThreadDiagnostics(clock);
+      d.time(parent, () => {
+        clock.advance(200);
+        d.recordSection('state.snapshot.global.fixed', 80, 1024, 'breakdown');
+        d.recordSection('state.snapshot.global.history', 50, 0, 'breakdown');
+        d.recordSection('state.snapshot.global.runs', 70, 0, 'breakdown');
+      });
+      clock.advance(250 + STALL_TICK_MS);
+      d.tick();
+      const { current, stalls } = d.snapshot();
+      expect(current.sections).toHaveLength(4);
+      expect(current.sections).toContainEqual({
+        name: 'state.snapshot.global.fixed', count: 1, totalMs: 80, maxMs: 80, bytes: 1024,
+      });
+      expect(stalls[0]).toMatchObject({ ms: 450, parts: [{ name: parent, ms: 200 }], unattributedMs: 250 });
+    },
+  );
 
   it('卡顿窗口内结束的分段挂到这条卡顿上，剩余记为未标注', () => {
     const clock = new FakeClock();

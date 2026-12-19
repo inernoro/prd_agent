@@ -1,3 +1,4 @@
+import { SurfaceCard } from '@/components/layout/SurfaceCard';
 /** 日程：循环任务放顶上一行，其余任务按天排开。今天已执行的带结果，之后的是计划时刻。 */
 import { RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -13,7 +14,7 @@ interface AgendaProps {
   jobs: ScheduledJob[];
   projectName: (id: string) => string;
   now: number;
-  onSelectJob: (job: ScheduledJob) => void;
+  onSelectJob: (job: ScheduledJob, fromCard?: boolean) => void;
 }
 
 export function TaskAgenda({ jobs, runs, projectName, now, onSelectJob }: AgendaProps & { runs: ScheduledJobRun[] }): JSX.Element {
@@ -62,12 +63,13 @@ export function TaskAgenda({ jobs, runs, projectName, now, onSelectJob }: Agenda
   );
 }
 
-function AgendaItem({ event, project, onSelect }: { event: AgendaEvent; project: string; onSelect: (job: ScheduledJob) => void }): JSX.Element {
+function AgendaItem({ event, project, onSelect }: { event: AgendaEvent; project: string; onSelect: AgendaProps['onSelectJob'] }): JSX.Element {
   const { job, run } = event;
   return (
     <li>
+      <SurfaceCard asChild surfaceId={`job:${job.id}:agenda:${event.at}:${run?.id ?? ''}`}>
       <button
-        type="button" onClick={() => onSelect(job)} title={`${job.name} · ${project}`}
+        type="button" onClick={() => onSelect(job, true)} title={`${job.name} · ${project}`}
         className={`flex w-full min-w-0 items-start gap-1.5 rounded-md border border-[hsl(var(--hairline))] px-2 py-1.5 text-left hover:border-primary/50 ${run ? 'bg-[hsl(var(--surface-sunken))]' : 'border-dashed'}`}
       >
         <span className={`mt-[0.3125rem] h-[0.375rem] w-[0.375rem] shrink-0 rounded-full ${run ? statusTone(run.status) : 'bg-[hsl(var(--hairline-strong))]'}`} />
@@ -76,6 +78,7 @@ function AgendaItem({ event, project, onSelect }: { event: AgendaEvent; project:
           <span className="line-clamp-2 break-words text-[0.75rem] leading-snug">{job.name}</span>
         </span>
       </button>
+      </SurfaceCard>
     </li>
   );
 }

@@ -102,7 +102,7 @@ export interface UptimeTargetSummary {
   timeoutMs: number;
   monitorId?: string;
   /** 结构化检查语义；仅摘要展示，不包含地址凭据或请求头。 */
-  healthCheck?: { componentId: string; field: string; op: string; value: string };
+  healthCheck?: { guidance?: import('../../../src/shared/monitor-result.js').MonitorGuidance; componentId: string; field: string; op: string; value: string };
   /** 是否功能监控（问「返回的东西对不对」，而不是「通不通」）。 */
   functional?: boolean;
   /** 属于哪个环境。后端算好下发，前端不推断（判据只许有一份）。 */
@@ -194,7 +194,15 @@ export interface AlarmChannelView {
   missing?: string[];
 }
 
+export type ResultView = Pick<UptimeSummary, 'results' | 'resultsIssue' | 'resultIncident'> & {
+  targets: Pick<UptimeTargetSummary, 'projectId' | 'projectName'>[];
+};
+
 export interface UptimeSummary {
+  monitorReadUntil?: number;
+  results?: import('../../../src/shared/monitor-result.js').ResultReading[];
+  resultIncident?: import('../../../src/shared/monitor-result.js').ResultIncident;
+  resultsIssue?: string;
   alarm?: AlarmChannelView;
   /** 用户自己配的通知通道状态。不下发 = 不知道，前端不许兜空数组当「一条都没有」。 */
   alarmChannels?: import('./alarmVerdict').AlarmChannelStatus[];

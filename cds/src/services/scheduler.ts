@@ -1,4 +1,4 @@
-import type { BranchEntry, BranchPin, SchedulerConfig } from '../types.js';
+import type { BranchEntry, BranchPin, PreviewReclaimRecord, SchedulerConfig } from '../types.js';
 import { createBranchPin, pinExpired, pinNeedsReview, reviewedConfigPin } from './branch-pin.js';
 import type { StateService } from './state.js';
 import { resolveBranchProtection } from './branch-protection.js';
@@ -60,7 +60,8 @@ export interface SchedulerSnapshot {
 }
 
 export type WakeFn = (slug: string) => Promise<void>;
-export type CoolFn = (slug: string) => Promise<void>;
+export type CoolingCause = Exclude<PreviewReclaimRecord['cause'], 'disk'>;
+export type CoolFn = (slug: string, cause: CoolingCause) => Promise<void>;
 
 /**
  * Minimal clock interface so tests can inject deterministic time.
@@ -90,6 +91,9 @@ export class SchedulerService {
   private runtimePresence?: () => ReadonlySet<string> | null;
   private operationProtection?: (slug: string) => boolean;
   private readonly cooling = new Set<string>();
+  // One failed stop must not block every other idle preview. This is only
+  // a per-pressure-pass preference, never a cached eligibility decision.
+  private readonly failedCooling = new Set<string>();
   private readonly coolingTasks = new Map<string, Promise<void>>();
   private readonly waking = new Map<string, Promise<void>>();
   private readonly reservations = new Set<string>();
@@ -101,6 +105,7 @@ export class SchedulerService {
   private hasStartupMemoryPressure?: (limitMB: number, requestedWakeMB?: number) => boolean;
   private deferredWake?: { slug: string; memoryMB: number; expiresAt: number };
   private memoryCapacity: PreviewMemoryCapacity | null = null;
+  private displayRead?: Promise<PreviewMemoryCapacity | null>;
   /** slug → epoch ms of last persisted touch, used to throttle save() */
   private lastPersistedTouch = new Map<string, number>();
   private activitySource?: { read: () => Promise<unknown>; isProbe: (fingerprint: string) => boolean; masterStartedAt: number };
@@ -187,6 +192,7 @@ export class SchedulerService {
   setResourcePressureProvider(provider: NonNullable<SchedulerService['pressure']>): void { this.pressure = provider; }
   setMemoryCapacityProvider(provider: NonNullable<SchedulerService['memoryCapacityProvider']>,
     hasStartupMemoryPressure?: NonNullable<SchedulerService['hasStartupMemoryPressure']>): void {
+    this.displayRead = undefined;
     this.memoryCapacityProvider = provider;
     this.hasStartupMemoryPressure = hasStartupMemoryPressure;
   }
@@ -205,6 +211,28 @@ export class SchedulerService {
       { projectPaused: this.stateService.getProject(branch.projectId || 'default')?.paused })) return demand.memoryMB;
     this.deferredWake = undefined;
     return undefined;
+  }
+
+  /**
+   * Both dashboards share a single pending observation. Return unknown on timeout and
+   * keep that answer until the underlying read settles, without accumulating waiters.
+   * Actual admission and cooling always obtain their own unmodified reading below.
+   */
+  readDisplayCapacity(): Promise<PreviewMemoryCapacity | null> {
+    const provider = this.memoryCapacityProvider;
+    if (!provider) return Promise.resolve(null);
+    if (this.displayRead) return this.displayRead;
+    const shared = new Promise<PreviewMemoryCapacity | null>(resolve => {
+      const timer = setTimeout(() => resolve(null), 200);
+      const finish = (value: PreviewMemoryCapacity | null) => {
+        clearTimeout(timer);
+        if (this.displayRead === shared) this.displayRead = undefined;
+        resolve(value);
+      };
+      Promise.resolve().then(() => provider()).then(finish, () => finish(null));
+    });
+    this.displayRead = shared;
+    return shared;
   }
 
   async refreshMemoryCapacity(): Promise<PreviewMemoryCapacity | null> {
@@ -388,7 +416,7 @@ export class SchedulerService {
     if (!branch.lastAccessedAt) {
       branch.lastAccessedAt = new Date(this.clock.now()).toISOString();
     }
-    this.stateService.save();
+    this.stateService.save([{ kind: 'branches', id: slug }]);
   }
 
   /**
@@ -396,14 +424,14 @@ export class SchedulerService {
    * The coolFn is responsible for stopping containers and updating service statuses.
    * Pinned branches are never cooled — the call is a silent no-op.
    */
-  async markCold(slug: string): Promise<void> {
+  async markCold(slug: string, cause: CoolingCause = 'capacity'): Promise<void> {
     if (this.coolingTasks.has(slug)) return;
-    const task = this.performCold(slug);
+    const task = this.performCold(slug, cause);
     this.coolingTasks.set(slug, task);
     try { await task; } finally { this.coolingTasks.delete(slug); }
   }
 
-  private async performCold(slug: string): Promise<void> {
+  private async performCold(slug: string, cause: CoolingCause): Promise<void> {
     if (!this.isEnabled()) return;
     const branch = this.stateService.getBranch(slug);
     if (!branch) return;
@@ -413,20 +441,20 @@ export class SchedulerService {
 
     this.cooling.add(slug);
     branch.heatState = 'cooling';
-    this.stateService.save();
+    this.stateService.save([{ kind: 'branches', id: slug }]);
 
     try {
       if (this.coolFn) {
-        await this.coolFn(slug);
+        await this.coolFn(slug, cause);
       }
       branch.heatState = 'cold';
-      this.stateService.save();
+      this.stateService.save([{ kind: 'branches', id: slug }]);
       console.log(`[scheduler] cooled branch "${slug}"`);
     } catch (err) {
       console.error(`[scheduler] cool failed for "${slug}":`, (err as Error).message);
       // Revert on failure so we retry next tick.
       branch.heatState = 'hot';
-      this.stateService.save();
+      this.stateService.save([{ kind: 'branches', id: slug }]);
       throw err;
     } finally {
       this.cooling.delete(slug);
@@ -471,7 +499,7 @@ export class SchedulerService {
 
     if (branch) {
       branch.heatState = 'warming';
-      this.stateService.save();
+      this.stateService.save([{ kind: 'branches', id: slug }]);
     }
 
     try {
@@ -482,13 +510,13 @@ export class SchedulerService {
       if (fresh) {
         fresh.heatState = 'hot';
         fresh.lastAccessedAt = new Date(this.clock.now()).toISOString();
-        this.stateService.save();
+        this.stateService.save([{ kind: 'branches', id: slug }]);
       }
     } catch (err) {
       const fresh = this.stateService.getBranch(slug);
       if (fresh) {
         fresh.heatState = 'cold';
-        this.stateService.save();
+        this.stateService.save([{ kind: 'branches', id: slug }]);
       }
       throw err;
     }
@@ -502,7 +530,7 @@ export class SchedulerService {
     if (!branch) throw new Error(`分支 "${slug}" 不存在`);
     branch.pinnedByUser = true;
     branch.userPin = pin;
-    this.stateService.save();
+    this.stateService.save([{ kind: 'branches', id: slug }]);
   }
 
   /**
@@ -513,14 +541,14 @@ export class SchedulerService {
     const branch = this.stateService.getBranch(slug);
     if (!branch) throw new Error(`分支 "${slug}" 不存在`);
     branch.pinnedByUser = false;
-    this.stateService.save();
+    this.stateService.save([{ kind: 'branches', id: slug }]);
   }
 
   reviewConfigPin(slug: string, pin: BranchPin): void {
     const branch = this.stateService.getBranch(slug);
     if (!branch || !this.config.pinnedBranches.includes(slug) || !pin.authorizationRef) throw new Error('仅可复核已登记的配置保护，且必须保留授权依据');
     branch.configPinReview = { ...pin, configuredBranches: [...this.config.pinnedBranches] };
-    this.stateService.save();
+    this.stateService.save([{ kind: 'branches', id: slug }]);
   }
 
   /**
@@ -551,7 +579,9 @@ export class SchedulerService {
     });
     if (hotBranches.length === 0) return null;
 
-    return hotBranches.reduce<BranchEntry | null>((oldest, b) => {
+    const untried = idleThrough === undefined || !this.failedCooling.size
+      ? hotBranches : hotBranches.filter(branch => !this.failedCooling.has(branch.id));
+    return (untried.length ? untried : hotBranches).reduce<BranchEntry | null>((oldest, b) => {
       if (!oldest) return b;
       const oldestTs = oldest.lastAccessedAt ? Date.parse(oldest.lastAccessedAt) : 0;
       const bTs = b.lastAccessedAt ? Date.parse(b.lastAccessedAt) : 0;
@@ -583,7 +613,7 @@ export class SchedulerService {
       const victim = this.selectLruVictim(excludeSlug);
       const before = this.hotIds(excludeSlug).size;
       if (!victim) throw new Error(`热池已满（${before}/${max}），现有保护或用途待确认，暂不新增唤醒`);
-      await this.markCold(victim.id);
+      await this.markCold(victim.id, 'capacity');
       if (this.hotIds(excludeSlug).size >= before) throw new Error('降温未确认释放容量，暂不新增唤醒');
       cooled++;
     }
@@ -613,10 +643,20 @@ export class SchedulerService {
       const requestedWakeMB = this.requestedWakeMemory();
       const startupPressure = this.hasStartupMemoryPressure?.(capacity.limitMB, requestedWakeMB);
       if (!startupPressure) this.deferredWake = undefined;
-      if (capacity.usedMB < capacity.limitMB && !startupPressure) return;
+      if (capacity.usedMB < capacity.limitMB && !startupPressure) {
+        this.failedCooling.clear();
+        return;
+      }
       this.observedPressure = 'pressure';
       const victim = this.selectLruVictim(undefined, now - idleTTLMs);
-      if (victim) await this.markCold(victim.id);
+      if (!victim || this.failedCooling.has(victim.id)) this.failedCooling.clear();
+      if (!victim) return;
+      try {
+        await this.markCold(victim.id, startupPressure ? 'startup' : 'memory');
+      } catch (error) {
+        this.failedCooling.add(victim.id);
+        throw error;
+      }
       return;
     }
 
@@ -629,7 +669,7 @@ export class SchedulerService {
       if (lastAccess <= 0) continue; // never accessed; don't cool yet
       if (now - lastAccess > idleTTLMs) {
         try {
-          await this.markCold(branch.id);
+          await this.markCold(branch.id, 'idle');
         } catch (err) {
           console.error(`[scheduler] idle cool failed for "${branch.id}":`, (err as Error).message);
         }
@@ -645,7 +685,7 @@ export class SchedulerService {
         if (!victim || attempted.has(victim.id)) break;
         attempted.add(victim.id);
         try {
-          await this.markCold(victim.id);
+          await this.markCold(victim.id, 'capacity');
         } catch {
           break;
         }
@@ -667,15 +707,15 @@ export class SchedulerService {
   }
 
   /** A health read needs one occupancy pass, no pins, protection details or cold inventory. */
-  getHealthSummary() {
+  getHealthSummary(capacity = this.memoryCapacity) {
     return { enabled:this.isEnabled(), maxHotBranches:this.maxHot(), idleTTLSeconds:this.config.idleTTLSeconds,
-      hotCount:this.getHotBranches().length, memoryCapacity:this.memoryCapacityProvider ? this.memoryCapacity : undefined };
+      hotCount:this.getHotBranches().length, memoryCapacity:this.memoryCapacityProvider ? capacity : undefined };
   }
 
   /**
    * Return a serializable snapshot for the Dashboard / API.
    */
-  getSnapshot(): SchedulerSnapshot {
+  getSnapshot(capacity = this.memoryCapacity): SchedulerSnapshot {
     const all = this.stateService.getAllBranches();
     const hot = this.getHotBranches()
       .map(b => ({
@@ -699,7 +739,7 @@ export class SchedulerService {
         current: this.hotIds().size,
         max: this.memoryCapacityProvider ? null : this.maxHot(),
       },
-      memoryCapacity: this.memoryCapacityProvider ? this.memoryCapacity : undefined,
+      memoryCapacity: this.memoryCapacityProvider ? capacity : undefined,
       resourcePressure: this.observedPressure,
       occupancy: all.map(b => this.occupancy(b)),
       protections: all.flatMap(branch => {

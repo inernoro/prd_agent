@@ -95,9 +95,9 @@ export const ECOSYSTEM_SYNERGY_ROWS: EcosystemSynergyRow[] = [
   },
   {
     dimension: '02 全局导航与顶栏',
-    mapSpec: '退后一层纸感目录栏 + 单行 34px 无外框 PageHeader (SegmentPills)',
-    cdsSpec: '56px 极简图标轨 AppRail + 44px 位置面包屑 TopBar（到上一级为止）',
-    llmgwSpec: '6 组语义可折叠侧栏（工作区/路由/开发者/组织/治理/设置）+ 租户/Trace 栏',
+    mapSpec: '退后一层纸感目录栏（无竖线，M 地图折标 + 首页置顶）+ 单行 34px 无外框 PageHeader',
+    cdsSpec: '横贯全宽黑洞星环顶栏 TopBar + 4.5rem 极简图标轨 AppRail（85% 尺度实测 61px，左 3px 竖条激活）',
+    llmgwSpec: '全宽 56px 租户与 RequestID 检索顶栏 + 224px 六组语义侧栏（常驻提交缺陷底栏）',
     sharedInvariant: '页面必须挂在各自正式 AppShell/ConsoleLayout 内，严禁页内再套第二层导航壳',
   },
   {
@@ -895,6 +895,7 @@ function normalizeStoredProfile(raw: Record<string, unknown>, fallback: DesignFr
       : fallback.specialColors;
 
   const rawLive = asObj(raw.livePreview);
+  const rawShots = Array.isArray(rawLive?.screenshots) ? (rawLive.screenshots as LiveSystemShot[]) : undefined;
   const livePreview: SimulatedLivePreviewSpec = {
     ...fallback.livePreview,
     ...(rawLive as Partial<SimulatedLivePreviewSpec>),
@@ -902,11 +903,11 @@ function normalizeStoredProfile(raw: Record<string, unknown>, fallback: DesignFr
     topBarPills: asArr(rawLive?.topBarPills, fallback.livePreview.topBarPills),
     workspaceRows: asArr(rawLive?.workspaceRows, fallback.livePreview.workspaceRows),
     screenshots:
-      rawLive && 'screenshots' in rawLive
-        ? Array.isArray(rawLive.screenshots)
-          ? (rawLive.screenshots as LiveSystemShot[])
-          : undefined
-        : fallback.livePreview.screenshots,
+      rawShots && rawShots.length > 0
+        ? rawShots
+        : rawLive && 'screenshots' in rawLive && rawLive.screenshots === null
+          ? undefined
+          : fallback.livePreview.screenshots,
   };
 
   const rawManifest = asObj(raw.agentManifest);

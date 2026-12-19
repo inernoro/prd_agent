@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using Jint;
 using PrdAgent.Api.Services;
 using PrdAgent.Core.Models;
 using Xunit;
@@ -8,6 +9,46 @@ namespace PrdAgent.Api.Tests.Services;
 
 public sealed class QuickCreationBrowserPlaybackTests
 {
+    [Fact]
+    public void PausedPlayback_RoundTripsFractionalSceneBoundariesWithMicrosecondAudioClock()
+    {
+        // 直接执行托管播放器的时间轴和按钮回调，暂停时没有后续的时钟推进来纠正落点。
+        var html = QuickCreationBrowserPlayback.RenderSandbox(Encoding.UTF8.GetBytes("{}"));
+        var timeline = html[html.IndexOf("const end=film.scenes", StringComparison.Ordinal)
+            ..html.IndexOf("async function getScene", StringComparison.Ordinal)];
+        var controls = html[html.IndexOf("seek.oninput=", StringComparison.Ordinal)
+            ..html.IndexOf("if(canShowCaptions)toggle.onclick", StringComparison.Ordinal)];
+        using var player = new Engine();
+        player.Execute("""
+            const film={scenes:[4.649708333333334,3.511234667,3].map(durationSec=>({durationSec}))};
+            const previous={},next={},seek={};
+            let clock=0;
+            const audio={
+              paused:true,
+              get currentTime(){return clock;},
+              set currentTime(v){clock=Math.trunc(v*1e6)/1e6;}
+            };
+            """);
+        player.Execute(timeline);
+        player.Execute(controls);
+        foreach (var (button, scene) in new[] { ("next", 1), ("next", 2), ("previous", 1), ("previous", 0) })
+        {
+            player.Execute($"{button}.onclick()");
+            Assert.Equal(scene, player.Evaluate("sceneAt(audio.currentTime)").AsNumber());
+            Assert.Equal(scene > 0 ? scene : -1, player.Evaluate("pausedScene").AsNumber());
+        }
+        Assert.Equal(0, player.Evaluate("audio.currentTime").AsNumber());
+
+        player.Execute("next.onclick()");
+        Assert.InRange(player.Evaluate("audio.currentTime").AsNumber(), 4.64970834, 4.650709);
+        Assert.Equal(1.5, player.Evaluate("stillOffset(pausedScene)").AsNumber());
+        player.Execute("seek.value=4.8;seek.oninput()");
+        Assert.Equal(-1, player.Evaluate("pausedScene").AsNumber());
+        Assert.Equal(4.8, player.Evaluate("audio.currentTime").AsNumber());
+        player.Execute("audio.paused=false;next.onclick()");
+        Assert.Equal(-1, player.Evaluate("pausedScene").AsNumber());
+    }
+
     [Fact]
     public void HostedFilm_EmbedsTheExistingPlaybackInAnOpaqueSandbox()
     {
@@ -30,6 +71,29 @@ public sealed class QuickCreationBrowserPlaybackTests
         Assert.Contains("""{"aac":"++++","captions":""", html);
         Assert.Contains("""\u003c/script>\u003cimg src=x>""", html);
         Assert.DoesNotContain("</script><img", html);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void FrameCaptureOmitsBothAudioTracksButKeepsTimelineAndOriginalPlayback(bool export)
+    {
+        var audio = new string('A', 1024 * 1024);
+        var bundle = JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            aac = audio, opus = "OPUS-original", durationSec = 181.65, captionSource = "overlay",
+            captions = new[] { new { text = "</script>正文" } }, scenes = new[] { new { code = "FRAME", durationSec = 181.65 } },
+        });
+        var capture = QuickCreationBrowserPlayback.RenderSandbox(bundle, captureOnly: true, useSelectedCover: export);
+        Assert.True(capture.Length < 64 * 1024);
+        Assert.DoesNotContain("OPUS-original", capture);
+        Assert.Contains("FRAME", capture);
+        Assert.Contains("181.65", capture);
+        Assert.Contains("if(!captureOnly)", capture);
+        Assert.Contains(@"\u003c/script>正文", capture);
+        var playback = QuickCreationBrowserPlayback.RenderSandbox(bundle);
+        Assert.Contains(audio, playback);
+        Assert.Contains("OPUS-original", playback);
     }
 
     [Fact]
@@ -57,6 +121,32 @@ public sealed class QuickCreationBrowserPlaybackTests
         Assert.Contains("src=\"data:image/webp;base64,abcd\"", selected);
     }
 
+    private static string Refresh(string html, string? cover, bool suppressCaptionOverlay = false) =>
+        string.Concat(QuickCreationBrowserPlayback.HostedPreviewParts(
+            Encoding.UTF8.GetBytes(html), cover, suppressCaptionOverlay, false)
+            .Select(part => Encoding.UTF8.GetString(part.Span)));
+
+    [Theory]
+    [InlineData("aac", true, false)]
+    [InlineData("opus", false, true)]
+    [InlineData(null, true, true)]
+    [InlineData("unknown", true, true)]
+    public void BrowserPreviewOnlyTransfersRequestedAudioWithoutChangingOriginal(string? format, bool aac, bool opus)
+    {
+        var bundle = """{"version":1,"scenes":[{"code":"KEEP"}],"aac":"AAC+original","opus":"Opus-original"}"""u8.ToArray();
+        var saved = QuickCreationBrowserPlayback.BuildHostedHtml("影片", bundle);
+        var original = saved.ToArray();
+        var preview = string.Concat(QuickCreationBrowserPlayback.HostedPreviewParts(saved, null, false, false, format)
+            .Select(part => Encoding.UTF8.GetString(part.Span)));
+        var html = System.Net.WebUtility.HtmlDecode(preview);
+        Assert.Contains("map-film-play", html);
+        Assert.Equal(aac != opus, html.Contains("allow=\"autoplay *\"", StringComparison.Ordinal));
+        Assert.Contains("KEEP", html);
+        Assert.Contains(aac ? "\"aac\":\"AAC+original\"" : "\"aac\":\"\"", html);
+        Assert.Contains(opus ? "\"opus\":\"Opus-original\"" : "\"opus\":\"\"", html);
+        Assert.Equal(original, saved);
+    }
+
     [Fact]
     public void HostedPreviewUpgradesOnlyTheSavedPlayerShell()
     {
@@ -66,7 +156,7 @@ public sealed class QuickCreationBrowserPlaybackTests
         var hosted = "<iframe title=\"影片\" sandbox=\"allow-scripts\" srcdoc=\""
             + System.Text.Encodings.Web.HtmlEncoder.Default.Encode(oldShell) + "\" allowfullscreen></iframe>" + trailer;
 
-        var html = QuickCreationBrowserPlayback.RefreshHostedPlayer(hosted, "data:image/webp;base64,abcd");
+        var html = Refresh(hosted, "data:image/webp;base64,abcd");
 
         Assert.Contains("main:not(.capture)", html);
         Assert.DoesNotContain("main{align-items:start}", html);
@@ -76,7 +166,7 @@ public sealed class QuickCreationBrowserPlaybackTests
         Assert.Contains("id=&quot;play-film&quot;", html);
         Assert.Contains("data:image/webp;base64,abcd", html);
         Assert.EndsWith(trailer, html);
-        Assert.Equal(trailer, QuickCreationBrowserPlayback.RefreshHostedPlayer(trailer, "data:image/webp;base64,abcd"));
+        Assert.Equal(trailer, Refresh(trailer, "data:image/webp;base64,abcd"));
     }
 
     [Fact]
@@ -85,7 +175,7 @@ public sealed class QuickCreationBrowserPlaybackTests
         var html = Encoding.UTF8.GetString(QuickCreationBrowserPlayback.BuildHostedHtml(
             "视觉笔记", Encoding.UTF8.GetBytes("""{"version":1,"aac":"AAC","opus":"Opus","scenes":[],"defaultCaptions":true}""")));
 
-        var refreshed = System.Net.WebUtility.HtmlDecode(QuickCreationBrowserPlayback.RefreshHostedPlayer(
+        var refreshed = System.Net.WebUtility.HtmlDecode(Refresh(
             html, null, suppressCaptionOverlay: !QuickCreationCatalog.ShowCaptionsByDefault("sketchnote")));
 
         Assert.Contains("film.captionSource ?? (true || film.defaultCaptions===false", refreshed);

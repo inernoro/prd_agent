@@ -20,6 +20,7 @@ import { VideoShareCard } from './VideoShareCard';
 import { VideoShelf } from '@/pages/video-library/VideoShelf';
 import KnowledgeEntryPicker, { type KnowledgeEntrySelection } from '@/components/knowledge/KnowledgeEntryPicker';
 import { listRecentDocumentEntries } from '@/services/real/documentStore';
+import { PauseActions, PauseCreation, PausedCreation } from './PauseCreation';
 import { createHostedSiteEditRun } from '@/services/real/webPages';
 import { activeSiteEditRunStorageKey } from '@/components/web-hosting/siteEditPreview';
 import type { RecentDocumentEntry } from '@/services/contracts/documentStore';
@@ -57,6 +58,8 @@ const SAMPLE_KB_ENTRY = 'sample-review-habits';
 const RETRY_RUN_READ_ERRORS = new Set(['DISCONNECTED', 'NETWORK_ERROR', 'SERVER_ERROR', 'SERVER_UNAVAILABLE', 'TIMEOUT']);
 
 function runBadge(run: QcRun) {
+  if (run.pausing) return { label: '正在暂停', variant: 'subtle' as const };
+  if (run.status === 'paused') return { label: '已暂停', variant: 'subtle' as const };
   if (run.status === 'queued') return { label: `排队中 · 第 ${run.queue?.position ?? '-'} 位`, variant: 'new' as const };
   if (run.status === 'running') return { label: '生成中', variant: 'new' as const };
   if (run.status === 'trial-ready') return { label: '试看待确认', variant: 'warning' as const };
@@ -89,6 +92,9 @@ export function QuickCreationAgentPage() {
   const [works, setWorks] = useState<QcWork[]>([]);
   const [worksTotal, setWorksTotal] = useState<number | null>(null);
   const [run, setRun] = useState<QcRun | null>(null);
+  const [pausePending, setPausePending] = useState(false);
+  const [recoverBusy, setRecoverBusy] = useState(false);
+  const [recoverError, setRecoverError] = useState('');
   const [runError, setRunError] = useState<string | null>(null);
   const [reconnecting, setReconnecting] = useState(false);
 
@@ -236,6 +242,7 @@ export function QuickCreationAgentPage() {
 
   /* 首次进入与自动恢复都按地址里的任务编号读取。 */
   useEffect(() => {
+    setPausePending(false); setRecoverBusy(false); setRecoverError('');
     setRun(null); setRunError(null); setReconnecting(false); setPanel(null); setRightTab('select');
     if (!runId) return;
     const controller = new AbortController();
@@ -878,6 +885,18 @@ export function QuickCreationAgentPage() {
     </div>
   ) : null;
   const runVoiceChoice = run?.narration ?? (narrationOptions ? defaultNarration(narrationOptions) : undefined);
+  const recovery = run?.status === 'paused' ? {
+    run, busy: recoverBusy, error: recoverError, onRefresh: async () => {
+      setRecoverBusy(true);
+      try {
+        const result = await getQuickCreationRun(run.id);
+        if (result.success) setRun(current => current?.id === run.id ? result.data : current);
+        setRecoverError(result.success && !result.data.pause?.progressUnknown ? '' : '暂时查不到进度，请稍后再试。');
+      } catch {
+        setRecoverError('暂时查不到进度，请稍后再试。');
+      } finally { setRecoverBusy(false); }
+    },
+  } : null;
   const runConversation = run && (
     <>
       <UserTurn meta={<>{run.kind === 'video' ? <Video size={12} aria-hidden /> : <Globe size={12} aria-hidden />}{OUTPUT_LABEL[run.kind]}{run.targetDurationSec ? ` · 约 ${minutesLabel(run.targetDurationSec)}` : ''} · {runTemplate?.name}{run.aspect === 'portrait' ? ' · 竖屏' : ''}{run.revision ? ` · 第 ${run.revision.number} 版` : ''}</>}>
@@ -902,12 +921,11 @@ export function QuickCreationAgentPage() {
           这版只做{run.revision.scene === 1 ? '片头' : `第 ${run.revision.scene - 1} 幕`}的修改。
           <button type="button" className="ml-1 underline" onClick={() => showPage({ run: run.revision!.parentRunId })}>查看原成片</button>
         </p>}
-        {run.status === 'queued' && <QueueCard run={run} />}
-        {run.status !== 'queued' && <RunProgress run={run} />}
-        {(run.status === 'queued' || run.status === 'running') && <p className="m-0 flex items-center gap-1.5 text-[12.5px] text-token-muted" data-qc="saved-notice">
-          <Check size={13} className="shrink-0 text-[color:var(--accent-fg-success)]" aria-hidden />
-          已保存，可以离开，做好后在「我的作品」查看
-        </p>}
+        {run.status === 'queued' && !run.pausing && <QueueCard run={run} />}
+        {recovery ? (
+          <PausedCreation key={`paused-${run.id}`} {...recovery} mobileActions={isMobile} />
+        ) : run.status !== 'queued' && !run.pausing && <RunProgress run={run} />}
+        <PauseCreation key={run.id} run={run} onPending={setPausePending} />
         {run.status === 'failed' && run.failure && <FailureCard failure={run.failure} onAction={a => void onRecover(a)} />}
         {run.status === 'trial-ready' && run.trial && (
           <section className="qc-rise space-y-2" data-qc="trial-ready">
@@ -974,6 +992,11 @@ export function QuickCreationAgentPage() {
                 </div>
               )}
               {(run.publish.status === 'publishing' || (run.bundleUrl && run.publish.status === 'none')) && <div className="flex h-9 items-center gap-2 text-[12.5px] text-token-secondary"><MapSpinner size={13} />正在保存到网页托管…</div>}
+              {run.publish.status === 'unavailable' && (
+                <p className="text-[13px] leading-5 text-token-secondary" data-qc="hosting-unavailable">
+                  原托管页已不可用。你仍可在这里播放和导出影片。
+                </p>
+              )}
               {run.publish.status === 'failed' && (
                 <div className="rounded-lg border p-3" style={{ borderColor: 'var(--semantic-danger-border)', background: 'var(--semantic-danger-soft)' }} role="alert" data-qc="publish-failed">
                   <div className="text-[13px] font-medium" style={{ color: 'var(--accent-fg-error)' }}>网页托管未保存</div>
@@ -1002,7 +1025,7 @@ export function QuickCreationAgentPage() {
               {run.videoHome && <Button size="sm" variant="ghost" onClick={() => navigate('/showcase?type=video')}>在作品广场查看</Button>}
             </div>}
             {run.linkedSource && <p className="mt-2 text-xs text-token-secondary">
-              已关联{run.linkedSource.kind === 'site' ? '网页' : '知识库文档'}
+              {run.publish.status === 'unavailable' ? '来源' : '已关联'}{run.linkedSource.kind === 'site' ? '网页' : '知识库文档'}
               <button type="button" className="ml-1 underline" onClick={() => navigate(run.linkedSource!.href)}>{run.linkedSource.title}</button>
             </p>}
             {run.cover && run.publish.siteId && run.isOwner !== false && <FilmCoverSettings key={run.id} run={run}
@@ -1014,22 +1037,26 @@ export function QuickCreationAgentPage() {
     </>
   );
   const runFooter = run?.isOwner !== false && run && (
-    <RunNoteComposer key={run.id} run={run} onChangeNarration={text => {
-      if (run.kind !== 'video' || run.status === 'failed') return;
-      const command = readNarrationCommand(text, narrationOptions, run.narration);
-      if (command) return applyNarrationCommand(run, command);
-    }} onSaved={updated => {
-      setRun(current => current?.id === run.id ? updated : current);
-      if (updated.id !== run.id) showPage({ run: updated.id }, true);
-    }} onOpenWebEdit={async (instruction, requestId) => {
-      const siteId = run.publish.siteId;
-      if (!siteId) return '网页仍在保存，请稍后再试。';
-      const result = await createHostedSiteEditRun(siteId, instruction, [], { requestId });
-      if (!result.success) return result.error.message || '暂时无法开始修改，请重试。';
-      try { sessionStorage.setItem(activeSiteEditRunStorageKey(siteId), result.data.runId); }
-      catch { /* The workbench also discovers the current run from the server. */ }
-      navigate(`/web-pages?focusSite=${encodeURIComponent(siteId)}`, { state: { quickCreationEditSite: siteId } });
-    }} />
+    <>
+      {recovery && isMobile && <div className="mb-2"><PauseActions key={run.id} {...recovery} /></div>}
+      <RunNoteComposer key={run.id} run={pausePending && (run.status === 'running' || run.status === 'queued') ? { ...run, pausing: true } : run}
+        onBusy={setRecoverBusy} onActionError={setRecoverError} onChangeNarration={text => {
+        if (run.kind !== 'video' || run.status === 'failed' || run.status === 'paused') return;
+        const command = readNarrationCommand(text, narrationOptions, run.narration);
+        if (command) return applyNarrationCommand(run, command);
+      }} onSaved={updated => {
+        setRun(current => current?.id === run.id ? updated : current);
+        if (updated.id !== run.id) showPage({ run: updated.id }, true);
+      }} onOpenWebEdit={async (instruction, requestId) => {
+        const siteId = run.publish.siteId;
+        if (!siteId) return '网页仍在保存，请稍后再试。';
+        const result = await createHostedSiteEditRun(siteId, instruction, [], { requestId });
+        if (!result.success) return result.error.message || '暂时无法开始修改，请重试。';
+        try { sessionStorage.setItem(activeSiteEditRunStorageKey(siteId), result.data.runId); }
+        catch { /* The workbench also discovers the current run from the server. */ }
+        navigate(`/web-pages?focusSite=${encodeURIComponent(siteId)}`, { state: { quickCreationEditSite: siteId } });
+      }} />
+    </>
   );
 
   /* ---------- 右栏 ---------- */
@@ -1068,11 +1095,11 @@ export function QuickCreationAgentPage() {
       previewNote = [run.kind === 'video' && run.durationSec ? formatClock(run.durationSec) : null,
         run.kind === 'video' && run.voice ? `配音 ${run.voice}` : null, `风格 ${runTemplate.name}`].filter(Boolean).join(' · ');
       nextHint = run.status === 'trial-ready' ? ''
-        : run.kind === 'video' && run.bundleUrl ? (run.videoHome ? '已发布到作品广场。' : '在左边发布到作品广场，可以选择谁能预览。')
+        : run.kind === 'video' && run.bundleUrl ? (run.videoHome ? '已发布到作品广场。' : '')
           : run.publish.status === 'done' ? '已发布，网页托管里能找到它；改了稿件可以用同一份资料再做一个。' : '满意的话在左边发布到网页托管；发布只上传，不会重新生成。';
       body = run.kind === 'video' ? run.bundleUrl ? <BrowserFilmPlayer run={run} /> : <VideoPlayer run={run} template={runTemplate} /> : <WebPreview run={run} template={runTemplate} />;
     } else {
-      previewTitle = run.kind === 'video' ? run.scenes?.length ? '分镜' : '视频进度' : '页面';
+      previewTitle = run.kind === 'video' ? '画面' : '页面';
       previewNote = run.status === 'failed' ? run.failure?.message ?? '没有完成' : '';
       nextHint = run.status === 'failed' ? '可回看原稿与要求，再重试。' : '';
       body = run.kind === 'web' && run.previewHtml

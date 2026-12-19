@@ -9,6 +9,23 @@ export interface BranchListSlice<T extends BranchListItem> {
   projectWarning?: string;
 }
 
+export interface BranchSnapshotFrame {
+  projectId?: string;
+  branches?: unknown;
+  snapshot?: unknown;
+  empty?: unknown;
+  activity?: boolean;
+}
+
+// 灰度期间旧主控仍返回完整数组。两种首帧都只能触发空列表复核，不能替换权威 GET。
+export function branchSnapshotEmpty(frame: BranchSnapshotFrame, projectId: string): boolean | undefined {
+  if (frame.projectId !== undefined && frame.projectId !== projectId) return undefined;
+  if (frame.snapshot === undefined && Array.isArray(frame.branches)) return frame.branches.length === 0;
+  if (frame.projectId === projectId && frame.snapshot === 'hint' && frame.branches === undefined
+    && typeof frame.empty === 'boolean') return frame.empty;
+  return undefined;
+}
+
 export type BranchListAction<T extends BranchListItem> =
   | {
       type: 'authoritativeLoaded';
@@ -19,7 +36,7 @@ export type BranchListAction<T extends BranchListItem> =
       warning?: string;
     }
   | { type: 'refreshFailed'; message: string }
-  | { type: 'sseSnapshot'; branches?: T[]; source: string }
+  | { type: 'sseSnapshot'; empty: boolean; source: string }
   | { type: 'sseBranchUpsert'; branch: T; projectId: string }
   | { type: 'sseBranchPatch'; branchId: string; projectId: string; patch: Partial<T> }
   | { type: 'sseBranchRemove'; branchId: string; projectId: string }
@@ -115,7 +132,7 @@ export function reduceBranchListState<T extends BranchListItem>(
   }
 
   if (action.type === 'sseSnapshot') {
-    if (Array.isArray(action.branches) && action.branches.length === 0 && state.branches.length > 0) {
+    if (action.empty && state.branches.length > 0) {
       return {
         state: {
           ...state,

@@ -117,9 +117,13 @@ export class HostedSso {
   private readonly updatingProjects = new Set<string>();
   private nextBrowserCleanup = 0;
 
-  constructor(readonly authority: URL, private readonly state: StateService, private readonly auth: AuthService,
+  constructor(readonly authority: URL, private readonly stateSource: StateService | (() => StateService), private readonly auth: AuthService,
     private readonly routes: () => RouteRecord[], private readonly persistence?: Collection<OidcArtifact>,
     private readonly previewHost?: string) {}
+
+  private get state(): StateService {
+    return typeof this.stateSource === 'function' ? this.stateSource() : this.stateSource;
+  }
 
   private publishedBranch(host: string): string | undefined {
     const published = this.routes().filter(route => route.host.toLowerCase() === host && route.weight > 0);
@@ -154,6 +158,30 @@ export class HostedSso {
     const branch = this.publishedBranch(host);
     const site = branch ? this.site(branch) : undefined;
     return site?.origin.host === host ? site : undefined;
+  }
+
+  /** Public preview help only. This does not register a client or authorize a session. */
+  previewSetup(host: string) {
+    const id = this.publishedBranch(host);
+    const branch = id && this.state.getBranch(id);
+    if (!branch || branch.archive || branch.deleting || branch.mirror || this.updatingSites.has(branch.id)
+      || this.updatingProjects.has(branch.projectId) || !this.originsForBranch(branch.id).includes(`https://${host}`)) return;
+    const project = this.state.getProject(branch.projectId);
+    if (!supportsHumanProjectGrant(project) || project.mirror) return;
+    const registered = this.site(branch.id);
+    if (registered) {
+      // A second hostname must never inherit the first hostname's callback, session or permissions.
+      if (registered.origin.host !== host) return { mode: 'portal', url: registered.origin.origin };
+      return;
+    }
+    // A failed route check on an existing policy is not an invitation to overwrite it.
+    if (project.hostedSso || branch.hostedSso) return;
+    const primary = hostedProjectSiteOrigin(this.state, branch, this.previewHost, this.authority);
+    if (!primary || this.publishedBranch(primary.host) !== branch.id) return;
+    const settings = new URL('/cds-settings', this.authority);
+    settings.searchParams.set('setupProject', project.id);
+    settings.hash = 'auth';
+    return { mode: 'project', url: settings.href };
   }
 
   configure(branchId: string, origin: URL, deniedUserIds: string[], application?: Application, suspended = false): HostedSsoConfig {

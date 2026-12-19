@@ -12,7 +12,8 @@ public sealed class EmergenceWorkException(string message) : Exception(message);
 
 /// <summary>把方向交给别的智能体，再把做出来的东西收回到这条方向下面</summary>
 public sealed partial class EmergenceWorkService(
-    MongoDbContext db, EmergenceMaterialService materials, EntryContentWriteService entryWriter, IUserService users, ILogger<EmergenceWorkService> logger)
+    MongoDbContext db, EmergenceMaterialService materials, EntryContentWriteService entryWriter, IUserService users, ILogger<EmergenceWorkService> logger,
+    PrdAgent.Infrastructure.Services.AssetStorage.IAssetStorage? filmStorage = null)
 {
     /// <summary>打开已有的，或者新建一件。同一条方向同一种作品连点多少次都是同一件</summary>
     public async Task<EmergenceWork> GetOrCreateAsync(EmergenceTree tree, EmergenceNode node, string kind)

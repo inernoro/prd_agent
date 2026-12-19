@@ -4382,7 +4382,11 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
             foreach (var field in SolUnsupportedChatSamplingParameters)
                 requestBody.Remove(field);
 
-        // GPT-5、这些 Sol 型号与已确认的 o 系列使用 max_completion_tokens。
+        // Astra 聊天仅接受默认温度 1。普通客户端会自动附带其他温度，严格请求由能力闸校验。
+        if (IsAstra(resolution.ActualModel) && !IsStrictParameterPolicy(context))
+            requestBody.Remove("temperature");
+
+        // GPT-5、指定的 Sol 和 Astra 型号以及已确认的 o 系列使用 max_completion_tokens。
         // 走共用的那一份，别在这里再写一遍（两份必然漂移，而漂移的表现是上游 400）。
         NormalizeOpenAiChatTokenField(requestBody, resolution);
     }
@@ -4394,6 +4398,9 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
             : resolution.Protocol;
         return string.Equals(protocol, "openai", StringComparison.OrdinalIgnoreCase);
     }
+
+    private static bool IsAstra(string? model)
+        => NormalizeModelLeaf(model) == "gpt-6.3-astra";
 
     private static bool IsGpt56FamilyModel(string? model)
         => NormalizeModelLeaf(model) is var normalized
@@ -4426,7 +4433,8 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
         ["temperature", "top_p", "logprobs", "top_logprobs"];
 
     private static bool UsesCompletionTokenBudget(string? model)
-        => IsGpt5FamilyModel(model) || IsKnownOSeriesModel(model) || IsSolWithResponsesOnlyTools(model);
+        => IsGpt5FamilyModel(model) || IsKnownOSeriesModel(model) || IsSolWithResponsesOnlyTools(model)
+           || IsAstra(model);
 
     // 仅描述已确认型号的预算与采样规则，不承诺旧型号的 role/stream 等完整协议兼容。
     // 仅接受原名与合法日期快照，不能凭 o 前缀猜未来协议。
@@ -4802,6 +4810,15 @@ public partial class LlmGateway : ILlmGateway, CoreGateway.ILlmGateway
             return false;
 
         var strict = IsStrictParameterPolicy(context);
+        if (strict && UsesOpenAiProtocol(resolution) && requestBody["messages"] is JsonArray
+            && IsAstra(resolution.ActualModel) && requestBody["temperature"] is { } requestedTemperature
+            && (!double.TryParse(requestedTemperature.ToJsonString(), System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture, out var temperature) || temperature != 1))
+        {
+            parameter = "temperature";
+            supported = false;
+            return true;
+        }
         if (UsesOpenAiProtocol(resolution) && requestBody["messages"] is JsonArray && IsSolWithResponsesOnlyTools(resolution.ActualModel))
         {
             var rejected = strict ? SolUnsupportedChatSamplingParameters.FirstOrDefault(key => IsRequestedJsonParameter(requestBody, key)) : null;

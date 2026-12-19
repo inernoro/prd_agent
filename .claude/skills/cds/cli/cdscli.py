@@ -60,7 +60,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, Optional
 
-VERSION = "0.27.2"  # ← bundled cli 变更时 bump；服务端自动读这一行
+VERSION = "0.27.19"  # ← bundled cli 变更时 bump；服务端自动读这一行
 
 CDS_SKILLS = ("cds", "cds-design", "cds-build", "cds-project-scan", "cds-deploy-pipeline", "cds-release", "preview-url")
 
@@ -911,6 +911,40 @@ def _fail_setup_check(checks: list[dict[str, Any]], stage: str, reason: str, act
     die("接入自检未通过：" + action, code=2, extra={"data": {"connected": False, "checks": checks}})
 
 
+def _missing_design_response(status: int, value: Any, headers: dict[str, str]) -> bool:
+    # 某些网关在连接中断时返回空白 400。保留服务端和限流回执，尤其不能把授权拒绝当断线。
+    return (status == 400 and value == "" and
+            not any(k.lower() in ("x-cds-request-id", "retry-after", "www-authenticate", "location")
+                    or (k.lower() == "content-type" and "json" in str(v).lower()) for k, v in headers.items()))
+
+
+def _design_read(path: str, timeout: float, headers: dict[str, str] | None = None,
+                 *, handoff: bool = False) -> tuple[int, Any, dict[str, str]]:
+    """只读请求共享原截止时间。常规交接断线重读一次，空白网关回执最多重读三次。"""
+    deadline = time.monotonic() + timeout
+    for attempt in range(4):
+        try:
+            response = _request("GET", path, timeout=timeout if not attempt else max(1, deadline - time.monotonic()),
+                                extra_headers=headers, follow_redirects=False, fatal_network_errors=False)
+        except (ConnectionError, http.client.IncompleteRead):
+            response = (0, {"transient": True}, {})
+        status, value, received = response
+        transient = status in (408, 502, 503, 504) or (status == 0 and isinstance(value, dict) and
+                                                     (value.get("transient") is True or value.get("error") == "timeout"))
+        if any(k.lower() == "retry-after" for k in received):
+            break
+        if _missing_design_response(status, value, received):
+            delay = 0.25 * (2 ** attempt)
+        elif handoff and transient and not attempt:
+            delay = 0.5
+        else:
+            break
+        if attempt == 3 or deadline - time.monotonic() < delay + 1:
+            break
+        time.sleep(delay)
+    return response
+
+
 def cmd_setup_check(args: argparse.Namespace) -> None:
     """接入验收：只读实测，不因配置存在就声称连接成功，绝不打印响应原文。"""
     checks: list[dict[str, Any]] = []
@@ -925,7 +959,11 @@ def cmd_setup_check(args: argparse.Namespace) -> None:
 
     def request(path: str) -> tuple[int, Any, dict[str, str]]:
         nonlocal request_id
-        response = _request("GET", path, timeout=10, fatal_network_errors=False, follow_redirects=False)
+        response = (_design_read(path, 10) if design_access else
+                    _request("GET", path, timeout=10, fatal_network_errors=False, follow_redirects=False))
+        if design_access and _missing_design_response(*response):
+            _fail_setup_check(checks, "protocol", "empty_response",
+                              "读取时连续收到空白 HTTP 400，未收到 CDS 回执。稍后用原授权重试。")
         request_id = next((value for name, value in response[2].items()
                            if name.lower() == "x-cds-request-id" and isinstance(value, str)
                            and re.fullmatch(r"[0-9a-fA-F]{8}", value)), None)
@@ -1588,6 +1626,7 @@ _OPERATOR_REASONS = {
     "sqlserver_target_changed": "目标或凭据已发生变化，请核实原资源，重新申请审批。",
     "sqlserver_execution_failed": "建库结果未知，请先核实数据库是否已存在，勿重复提交。",
     "host_stats_incomplete": "主机采集不完整，核实缺失项，勿将缺失视为零负载。",
+    "release_log_snapshot_changed": "发布记录或快照已变化，请先核对当前日志与备份。",
     "shell_exit_nonzero": "命令返回非零退出码，请检查实际影响，勿重复执行。",
     "request_not_found": "未找到原请求，请在原站点用 operator mine 核实，勿重复提交。",
     "unauthorized": "未确认当前凭据，请用 auth inspect --strict 核对原站点与当前项目。",
@@ -1658,6 +1697,11 @@ def _operator_verification(raw, status, code):
         value = proof.get("exitCode")
         if type(value) is int and abs(value) < 2 ** 53 and (value == 0) == (status == "completed"):
             return {"kind": "process_exit", "exitCode": value}
+    if raw["opId"] == "release.restore-logs" and proof.get("kind") == "release_log_window":
+        runs, restored = proof.get("runs"), proof.get("restored")
+        if (status == "completed" and proof.get("checked") is True and type(runs) is int and
+                1 <= runs <= 4 and type(restored) is int and runs <= restored <= 499 * runs):
+            return {"kind": "release_log_window", "runs": runs, "restored": restored, "checked": True}
     if raw["opId"] == "host.stats" and proof.get("kind") == "host_samples":
         count, missing, checked = proof.get("observed"), proof.get("missing"), proof.get("checked")
         if (type(count) is int and type(checked) is bool and isinstance(missing, list)
@@ -1707,7 +1751,9 @@ def _operator_receipt(payload: Any, *, expected_op: str | None = None, expected_
         elif exit_code != 0:
             status, code = "failed", "shell_exit_nonzero"
     default_code, action, message = _OPERATOR_STATES[status]
-    if status in ("not_accepted", "unknown", "failed", "rejected") and isinstance(code, str) and code in _OPERATOR_REASONS:
+    if status == "expired" and code == "release_log_source_expired" and op == "release.restore-logs":
+        message = "主控重启，待核对的日志原文已清除，未执行。请用原始备份重新申请。"
+    elif status in ("not_accepted", "unknown", "failed", "rejected") and isinstance(code, str) and code in _OPERATOR_REASONS:
         message = ("预检未受理，未进入待审批。" if status == "not_accepted" else "") + _OPERATOR_REASONS[code]
         action = {"database_project_key_required": "use_project_key", "unknown_operation": "discover",
                   "operator_queue_full": "retry_later", "forbidden": "check_access"}.get(code, action)
@@ -1719,7 +1765,8 @@ def _operator_receipt(payload: Any, *, expected_op: str | None = None, expected_
     data = {"id": request_id or expected_id, "opId": op or expected_op, "status": status, "code": code,
             "nextAction": action, "message": message,
             "retryable": modern and raw.get("retryable") is True and status in ("expired", "not_accepted")}
-    if modern and "verification" in raw and op in ("shell.run", "host.stats") and status in ("completed", "failed"):
+    if ((modern and "verification" in raw and op in ("shell.run", "host.stats") and status in ("completed", "failed"))
+            or (op == "release.restore-logs" and status == "completed")):
         proof = _operator_verification(raw, status, code)
         if proof is not None and op == "shell.run" and "result" in legacy:
             result = legacy["result"]
@@ -4192,7 +4239,7 @@ def _acceptance_lease(task_id: str) -> str:
     filename = _acceptance_lease_path(task_id)
     try:
         info = os.lstat(filename)
-        if os.path.islink(filename) or info.st_mode & 0o077:
+        if os.path.islink(filename) or (os.name != "nt" and (info.st_mode & 0o077)):
             die("领取票据文件权限不安全，请重新领取任务", code=1)
         with open(filename, encoding="utf-8") as f:
             value = json.load(f)
@@ -4916,10 +4963,16 @@ def _download_design_delivery(project: str, delivery: dict, out: Path, identity_
             try:
                 with opener.open(urllib.request.Request(base + urllib.parse.quote(artifact, safe=""), headers=headers), timeout=60) as resp:
                     return resp.read(limit + 1)
+            except urllib.error.HTTPError as error:
+                with error:
+                    empty = error.code == 400 and _missing_design_response(400, error.read(1).decode("latin1"), dict(error.headers))
+                    if (attempt == 2 or error.headers.get("Retry-After") is not None
+                            or (not empty and error.code not in (408, 502, 503, 504))):
+                        raise
             except (OSError, http.client.HTTPException):
                 if attempt == 2:
                     raise
-                time.sleep(1 + attempt)
+            time.sleep(1 + attempt)
         raise OSError("unreachable")
 
     def save(item: tuple[dict[str, Any], Path], content: bytes) -> dict[str, Any]:
@@ -4945,6 +4998,10 @@ def _download_design_delivery(project: str, delivery: dict, out: Path, identity_
             return list(pool.map(lambda item: save(item, read(item[0]["id"], 16 * 1024 * 1024)), targets))
     except ValueError as error:
         die(f"{error} 和 CDS 的校验值不符，请重试")
+    except urllib.error.HTTPError as error:
+        if error.code in (401, 403):
+            die("CDS 拒绝读取交付文件，请核对当前项目和工作区权限")
+        die(f"取回交付文件未完成（HTTP {error.code}），请核对交付版本与回执，保留原授权")
     except (OSError, http.client.HTTPException):
         die("取回交付文件时网络中断，请换一个新目录重试")
 
@@ -5058,8 +5115,17 @@ def cmd_design_workspace(args: argparse.Namespace) -> None:
 
     def request(method: str, endpoint: str = "", body: Any = None, headers: dict[str, str] | None = None,
                 retry_id: str | None = None, *, artifact_receipt: bool = False) -> dict:
-        status, result, _ = _request(method, base + endpoint, body, timeout=60,
-                                     extra_headers={**control_headers, **identity_headers, **(headers or {})}, follow_redirects=False, fatal_network_errors=False)
+        request_headers = {**control_headers, **identity_headers, **(headers or {})}
+        # 不自动重发写请求，包括发起交接检查和领取控制权。
+        if method == "GET" and body is None:
+            handoff = args.design_action in ("control", "feedback", "feedback-assignees", "inbox")
+            status, result, response_headers = _design_read(base + endpoint, 60, request_headers, handoff=handoff)
+            if _missing_design_response(status, result, response_headers):
+                die("读取时连续收到空白 HTTP 400，未收到 CDS 回执。请稍后用原授权重试。", code=3,
+                    extra={"readFailure": "empty_response"})
+        else:
+            status, result, response_headers = _request(method, base + endpoint, body, timeout=60,
+                    extra_headers=request_headers, follow_redirects=False, fatal_network_errors=False)
         if not 200 <= status < 300:
             message = result.get("message") if isinstance(result, dict) else None
             retry = {"retry": {"requestId": retry_id}} if retry_id and (status == 0 or status >= 500) else None
@@ -5075,6 +5141,9 @@ def cmd_design_workspace(args: argparse.Namespace) -> None:
             message = message or "CDS 暂未确认本次操作，请检查连接并保留原请求编号"
             if retry and _HUMAN:
                 message = f"{message}\n本次请求编号 {retry_id}"
+            if method == "GET":
+                reason = "access_denied" if status in (401, 403) else "missing" if status == 404 else "unavailable"
+                retry = {"readFailure": reason, "httpStatus": status}
             die(message, code=2 if 400 <= status < 500 else 3, extra=retry)
         if not isinstance(result, dict) or (not artifact_receipt and result.get("projectId") != project):
             die("CDS 返回的设计记录不属于当前项目")
@@ -5194,7 +5263,9 @@ def cmd_design_workspace(args: argparse.Namespace) -> None:
         ok(receipt)
 
     if action == "feedback":
-        designs = request("GET").get("designs", [])
+        # 保留本稿所有版本的反馈、回复和附件，避免值守时下载项目内其他稿件、画板与全部运行。
+        query = urllib.parse.urlencode({"view": "content", "designId": args.id})
+        designs = request("GET", "?" + query).get("designs", [])
         item = next((row for row in designs if row.get("id") == args.id), None)
         if not item:
             die("请先读 design intake 并核对原稿编号")
@@ -5264,6 +5335,35 @@ def cmd_design_workspace(args: argparse.Namespace) -> None:
         if not isinstance(result.get("items"), list):
             die("CDS 返回的交接记录无效")
         ok(result)
+
+    if action == "records":
+        query = {"view": "records", "designId": args.id}
+        if args.topic:
+            query["topic"] = args.topic
+        result = request("GET", "?" + urllib.parse.urlencode(query))
+        if result.get("designId") != args.id or not isinstance(result.get("topics"), list):
+            die("请核对稿件编号与 CDS 记录接口版本")
+        ok(result)
+
+    if action == "record-append":
+        fact = read_input(args.file)
+        if not isinstance(fact, dict) or not isinstance(fact.get("request"), str) or not fact["request"].strip():
+            die("请在记录文件中填写固定的请求编号 request")
+        if any(key in fact for key in ("trace", "owner", "result", "status")):
+            die("请只提交事实和验收项，责任与判定由 CDS 提供")
+        if "itemIds" in fact:
+            items = fact["itemIds"]
+            if (fact.get("kind") not in ("提议", "回复") or not isinstance(items, list) or not items
+                    or not all(isinstance(item, str) and item.strip() == item and item for item in items)
+                    or len(set(items)) != len(items)):
+                die("请在提议或回复中使用不重复的验收项编号列表")
+        command = {"type": "record.append", "designId": args.id, "requestId": fact["request"], "fact": fact}
+        receipt = request("POST", "/feedback", command, retry_id=fact["request"])
+        result = receipt.get("result") or {}
+        if (result.get("type") != "record.append" or result.get("designId") != args.id
+                or result.get("version") != fact.get("version") or not result.get("id")):
+            die("CDS 返回的记录回执与稿件或版本不符")
+        ok(receipt)
 
     if action in ("feedback-create", "feedback-reply", "feedback-resolve", "feedback-stage"):
         action_type = action.replace("-", ".", 1)
@@ -5871,6 +5971,11 @@ def cmd_design_board(args: argparse.Namespace) -> None:
         )
         if not 200 <= status < 300:
             message = result.get("message") if isinstance(result, dict) else None
+            if status == 409 and isinstance(result, dict) and result.get("error") in (
+                "board_revision_required", "board_revision_conflict", "board_frame_conflict"
+            ):
+                hint = "请用 design board show 读取画板，合并后用 --expected-revision 提交。" if sub_action == "put-frame" else ""
+                die(f"[{result['error']}] {message or '画板冲突'} {hint}".strip(), code=2)
             die(message or "CDS 暂未确认本次自由画板操作，请检查连接与权限", code=2 if 400 <= status < 500 else 3)
         if not isinstance(result, dict) or result.get("projectId") != project:
             die("CDS 返回的自由画板记录不属于当前项目")
@@ -5889,7 +5994,113 @@ def cmd_design_board(args: argparse.Namespace) -> None:
         except UnicodeDecodeError:
             die(f"文件 {target.name} 须为 UTF-8 编码 HTML")
 
+    def board_mcp_call(tool_name: str, arguments: dict[str, Any] | None = None) -> dict[str, Any]:
+        mcp_path = "/api/projects/" + urllib.parse.quote(project, safe="") + "/design/boards-mcp"
+        rpc_req = {
+            "jsonrpc": "2.0",
+            "id": secrets.token_hex(6),
+            "method": "tools/call",
+            "params": {"name": tool_name, "arguments": arguments or {}},
+        }
+        status, rpc_res, _ = _request(
+            "POST",
+            mcp_path,
+            rpc_req,
+            timeout=60,
+            extra_headers=identity_headers,
+            follow_redirects=False,
+            fatal_network_errors=False,
+        )
+        if not 200 <= status < 300 or not isinstance(rpc_res, dict):
+            msg = rpc_res.get("message") if isinstance(rpc_res, dict) else None
+            die(msg or f"CDS 画板框架接口返回 HTTP {status}", code=2 if 400 <= status < 500 else 3)
+        if isinstance(rpc_res.get("error"), dict):
+            die(str(rpc_res["error"].get("message") or "CDS 画板框架调用失败"), code=2)
+        res_obj = rpc_res.get("result") if isinstance(rpc_res.get("result"), dict) else {}
+        content_list = res_obj.get("content") if isinstance(res_obj.get("content"), list) else []
+        first_text = content_list[0].get("text") if content_list and isinstance(content_list[0], dict) else ""
+        if res_obj.get("isError"):
+            die(str(first_text or "CDS 画板框架工具执行失败"), code=2)
+        try:
+            parsed = json.loads(first_text) if isinstance(first_text, str) and first_text.strip() else {}
+        except ValueError:
+            die("CDS 画板框架工具返回了非 JSON 结果", code=3)
+        return parsed if isinstance(parsed, dict) else {"result": parsed}
+
     sub_action = args.board_action
+    if sub_action == "frameworks":
+        res = board_mcp_call("cds_framework_list")
+        if _HUMAN:
+            for fw in res.get("frameworks") or []:
+                print(f"{fw.get('id')}\tV{fw.get('adoptedVersion') or fw.get('latestVersion') or 1}\t{fw.get('activeTier')}\t{fw.get('displayTitle')}")
+            return
+        ok(res)
+
+    if sub_action == "template":
+        t_args: dict[str, Any] = {"target": getattr(args, "target", "all") or "all"}
+        if getattr(args, "framework", None):
+            t_args["frameworkId"] = args.framework.strip().upper()
+        if getattr(args, "title", None):
+            t_args["featureTitle"] = args.title.strip()
+        if getattr(args, "subtitle", None):
+            t_args["featureSubtitle"] = args.subtitle.strip()
+        if getattr(args, "slug", None):
+            t_args["featureSlug"] = args.slug.strip()
+        if getattr(args, "route", None):
+            t_args["featureRoute"] = args.route.strip()
+        if getattr(args, "nav_key", None):
+            t_args["navActiveKey"] = args.nav_key.strip()
+        res = board_mcp_call("cds_framework_get_template", t_args)
+        out_path = getattr(args, "out", None)
+        if out_path:
+            dest = Path(out_path)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            cf = res.get("codeFramework") if isinstance(res.get("codeFramework"), dict) else {}
+            lower_out = dest.name.lower()
+            if lower_out.endswith(".tsx") or t_args["target"] == "react-tsx":
+                text_out = str(cf.get("reactPageTemplateTsx") or "")
+            elif lower_out.endswith(".css"):
+                text_out = str(cf.get("tokensCss") or "")
+            elif lower_out.endswith(".json"):
+                text_out = json.dumps(res, ensure_ascii=False, indent=2)
+            else:
+                text_out = str(cf.get("htmlPrototypeTemplate") or "")
+            raw_out = text_out.encode("utf-8")
+            dest.write_bytes(raw_out)
+            ok({
+                "projectId": project,
+                "frameworkId": res.get("frameworkId"),
+                "activeTier": res.get("activeTier"),
+                "savedTo": str(dest),
+                "bytes": len(raw_out),
+            })
+        ok(res)
+
+    if sub_action == "validate":
+        fname, source_text = read_text_file(args.file)
+        v_args: dict[str, Any] = {
+            "strict": bool(getattr(args, "strict", False)),
+        }
+        if getattr(args, "framework", None):
+            v_args["frameworkId"] = args.framework.strip().upper()
+        if getattr(args, "tier", None):
+            v_args["tier"] = args.tier.strip()
+        lower_name = fname.lower()
+        if lower_name.endswith((".tsx", ".jsx", ".ts")):
+            v_args["tsx"] = source_text
+        elif lower_name.endswith(".css"):
+            v_args["css"] = source_text
+        else:
+            v_args["html"] = source_text
+        res = board_mcp_call("cds_framework_validate", v_args)
+        if not res.get("passed"):
+            die(
+                str(res.get("summary") or "框架合规门禁未通过"),
+                code=2,
+                extra={"validation": res},
+            )
+        ok(res)
+
     if sub_action == "list":
         res = board_request("GET", "?view=summary" if getattr(args, "summary", False) else "")
         if _HUMAN:
@@ -5921,6 +6132,18 @@ def cmd_design_board(args: argparse.Namespace) -> None:
             payload["scope"] = {"systemId": args.system.strip(), "moduleId": args.module.strip()}
         if args.group:
             payload["group"] = args.group.strip()
+        if getattr(args, "visibility", None):
+            payload["visibility"] = args.visibility.strip()
+        if getattr(args, "owner_id", None):
+            payload["ownerId"] = args.owner_id.strip()
+        if getattr(args, "owner_label", None):
+            payload["ownerLabel"] = args.owner_label.strip()
+        if getattr(args, "team_id", None):
+            payload["teamId"] = args.team_id.strip()
+        if getattr(args, "team_label", None):
+            payload["teamLabel"] = args.team_label.strip()
+        if getattr(args, "empty", False):
+            payload["empty"] = True
         if args.dc_html:
             fname, content = read_text_file(args.dc_html)
             payload["dcHtml"] = content
@@ -5983,6 +6206,10 @@ def cmd_design_board(args: argparse.Namespace) -> None:
                     **({"connectFrom": args.connect_from.strip()} if getattr(args, "connect_from", None) else {}),
                     **({"note": note_obj} if note_obj else {}),
                 }
+        if args.expected_revision is not None:
+            if args.expected_revision < 1:
+                die("--expected-revision 必须是正整数")
+            payload["expectedRevision"] = args.expected_revision
         ok(board_request("POST", f"/{board_id}/frames", payload))
 
     if sub_action == "decide":
@@ -6045,11 +6272,26 @@ def cmd_design_board(args: argparse.Namespace) -> None:
         board_id = urllib.parse.quote(args.id.strip().upper(), safe="")
         fmt = getattr(args, "format", "dc-html") if sub_action == "export" else "dc-html"
         query = {"format": fmt}
+        handoff = getattr(args, "handoff", None)
+        if handoff is not None:
+            if handoff < 1 or getattr(args, "frame", None):
+                die("请单独指定正整数 --handoff，快照自带选中的画框")
+            query = {"handoff": str(handoff)}
         if getattr(args, "frame", None):
             query["frame"] = args.frame.strip()
         if getattr(args, "bg", None):
             query["bg"] = args.bg.strip()
         res = board_request("GET", f"/{board_id}/export?" + urllib.parse.urlencode(query))
+        if handoff is not None:
+            try:
+                snapshot = json.loads(res.get("content", ""))
+            except (ValueError, TypeError):
+                snapshot = None
+            if (res.get("format") != "handoff" or not isinstance(snapshot, dict)
+                    or snapshot.get("revision") != handoff or snapshot.get("boardId") != args.id.strip().upper()
+                    or not isinstance(snapshot.get("frame"), dict)):
+                die("未读到指定的画框快照。请核对版本和 CDS 服务端，不能用当前画框代替。")
+            res["filename"] = f"{board_id}-R{handoff}.json"
         out_path = getattr(args, "out", None)
         if out_path:
             dest = Path(out_path)
@@ -6062,9 +6304,9 @@ def cmd_design_board(args: argparse.Namespace) -> None:
                 dest.write_bytes(raw_bytes)
                 byte_len = len(raw_bytes)
             else:
-                text_val = str(res.get("content") or "")
-                dest.write_text(text_val, encoding="utf-8")
-                byte_len = len(text_val.encode("utf-8"))
+                raw_text = str(res.get("content") or "").encode("utf-8")
+                dest.write_bytes(raw_text)
+                byte_len = len(raw_text)
             ok({
                 "projectId": project,
                 "boardId": res.get("boardId"),
@@ -6074,6 +6316,26 @@ def cmd_design_board(args: argparse.Namespace) -> None:
                 "bytes": byte_len,
             })
         ok(res)
+
+    if sub_action == "visibility":
+        board_id = urllib.parse.quote(args.id.strip().upper(), safe="")
+        current_res = board_request("GET", f"/{board_id}")
+        current_board = current_res.get("board") if isinstance(current_res.get("board"), dict) else {}
+        req_id = getattr(args, "request_id", None) or secrets.token_hex(16)
+        put_payload: dict[str, Any] = {
+            "requestId": req_id,
+            "expectedRevision": current_board.get("revision") or 1,
+            "visibility": args.set,
+        }
+        if getattr(args, "owner_id", None):
+            put_payload["ownerId"] = args.owner_id.strip()
+        if getattr(args, "owner_label", None):
+            put_payload["ownerLabel"] = args.owner_label.strip()
+        if getattr(args, "team_id", None):
+            put_payload["teamId"] = args.team_id.strip()
+        if getattr(args, "team_label", None):
+            put_payload["teamLabel"] = args.team_label.strip()
+        ok(board_request("PUT", f"/{board_id}", put_payload))
 
     if sub_action == "delete":
         board_id = urllib.parse.quote(args.id.strip().upper(), safe="")
@@ -6102,35 +6364,62 @@ def _register_design_parser(sub: Any) -> None:
     preview.add_argument("--theme", choices=("light", "dark"), default="light")
     preview.add_argument("--port", type=int, default=0, help="环回端口，默认自动选择")
 
-    board = design.add_parser("board", help="自由画板（多 HTML 2D 画布、.dc.html / .zip / PNG / PDF / JSON Canvas 1.0 / MCP）")
+    board = design.add_parser("board", help="自由画板（多 HTML 2D 画布、框架模板、合规校验、.dc.html / .zip / PNG / PDF / JSON Canvas 1.0 / MCP）")
     board_sub = board.add_subparsers(dest="board_action", required=True)
-    for b_action in ("list", "show", "create", "put-frame", "decide", "share", "pull", "export", "delete", "mcp-stdio"):
+    for b_action in ("list", "show", "create", "put-frame", "decide", "share", "visibility", "pull", "export", "delete", "frameworks", "template", "validate", "mcp-stdio"):
         b_parser = board_sub.add_parser(b_action)
         b_parser.set_defaults(func=cmd_design_board)
         b_parser.add_argument("--project", help="默认使用当前仓库绑定的项目")
         b_parser.add_argument("--host", help="使用 --workspace-credential 时核对已绑定的 CDS 主机")
         b_parser.add_argument("--as-user", help="由 CDS 成员在交互终端登录后执行")
-        if b_action not in ("list", "create", "mcp-stdio"):
+        if b_action not in ("list", "create", "frameworks", "template", "validate", "mcp-stdio"):
             b_parser.add_argument("id", help="画板编号（如 BRD-9F2A）")
         if b_action == "list":
             b_parser.add_argument("--summary", action="store_true", help="仅读取摘要元数据，省去画框内联 HTML")
-        if b_action in ("create", "put-frame", "decide", "share", "delete"):
+        if b_action in ("create", "put-frame", "decide", "share", "visibility", "delete"):
             b_parser.add_argument("--request-id")
+        if b_action == "template":
+            b_parser.add_argument("--framework", default="FW-CDS-UI", help="框架编号（FW-CDS-UI / FW-MAP-ADMIN / FW-LLMGW / FW-FIELD-MOBILE）")
+            b_parser.add_argument("--title", help="功能标题")
+            b_parser.add_argument("--subtitle", help="一句话副标题")
+            b_parser.add_argument("--slug", help="英文短横线代号")
+            b_parser.add_argument("--route", help="前端路由路径")
+            b_parser.add_argument("--nav-key", help="左侧导航激活项 key")
+            b_parser.add_argument("--target", choices=("all", "html-prototype", "react-tsx", "prototype-bundle"), default="all")
+            b_parser.add_argument("--out", help="可选：直接将模板写入目标 .html / .tsx / .css / .json 文件")
+        if b_action == "validate":
+            b_parser.add_argument("--framework", default="FW-CDS-UI", help="目标设计框架编号")
+            b_parser.add_argument("--file", required=True, help="待校验的 .html / .tsx / .css 源码文件路径")
+            b_parser.add_argument("--tier", choices=("strict", "standard", "loose"), help="可选覆盖约束档位")
+            b_parser.add_argument("--strict", action="store_true", help="开启零告警严格阻断模式")
         if b_action == "create":
             b_parser.add_argument("--id", help="可选指定画板编号（如 BRD-9F2A）")
             b_parser.add_argument("--title", required=True, help="自由画板标题")
             b_parser.add_argument("--system", help="归属系统编号")
             b_parser.add_argument("--module", help="归属模块编号")
             b_parser.add_argument("--group", help="归属文件夹名")
+            b_parser.add_argument("--visibility", choices=("personal", "team"), help="可见性：默认 personal（仅本人可见不打扰团队），team 为团队共享")
+            b_parser.add_argument("--owner-id", help="可选归属成员编号")
+            b_parser.add_argument("--owner-label", help="可选归属成员展示名")
+            b_parser.add_argument("--team-id", help="可选团队空间编号")
+            b_parser.add_argument("--team-label", help="可选团队空间展示名")
+            b_parser.add_argument("--empty", action="store_true", help="创建 0 占位画框的纯净空画板，随后用 put-frame 推入")
             b_parser.add_argument("--layout", choices=("row", "grid", "freeform"), default="row")
             b_parser.add_argument("--dc-html", help="从便携多画框 .dc.html 创建整张画板")
             b_parser.add_argument("--zip", dest="zip_file", help="从标准多文件画板 .zip 包创建整张画板")
             b_parser.add_argument("--html", action="append", help="挂载一个或多个独立 .html 文件（可重复指定）")
             b_parser.add_argument("--width", type=int, help="初始画框宽度")
             b_parser.add_argument("--height", type=int, help="初始画框高度")
+        if b_action == "visibility":
+            b_parser.add_argument("--set", required=True, choices=("personal", "team"), help="切换画板可见性（personal 个人空间 / team 共享到团队）")
+            b_parser.add_argument("--owner-id", help="可选归属成员编号")
+            b_parser.add_argument("--owner-label", help="可选归属成员展示名")
+            b_parser.add_argument("--team-id", help="可选团队空间编号")
+            b_parser.add_argument("--team-label", help="可选团队空间展示名")
         if b_action == "put-frame":
             b_parser.add_argument("--file", required=True, help="要推入画板的 .html / .dc.html / .zip 文件路径")
-            b_parser.add_argument("--code", help="画框代号（如 1b 或 方案A；同名则更新，否则新增）")
+            b_parser.add_argument("--code", help="画框代号（如 1b 或 方案A），同名更新需提供编辑前的修订号")
+            b_parser.add_argument("--expected-revision", type=int, help="编辑前 design board show 读到的 board.revision，冲突时先合并最新改动")
             b_parser.add_argument("--title", help="画框标题")
             b_parser.add_argument("--width", type=int)
             b_parser.add_argument("--height", type=int)
@@ -6150,6 +6439,8 @@ def _register_design_parser(sub: Any) -> None:
             b_parser.add_argument("--expires-hours", type=int, default=168, help="免登录只读分享有效小时数（默认 168=7天）")
             b_parser.add_argument("--label", help="分享用途备注")
             b_parser.add_argument("--revoke", help="要吊销的分享编号 BSH-XXXX")
+        if b_action == "pull":
+            b_parser.add_argument("--handoff", type=int, help="按正式需求中的快照序号拉取当时的源码、便签和完整微调 JSON")
         if b_action in ("pull", "export"):
             b_parser.add_argument("--frame", help="可选指定拉取单张画框的代号或 ID（如 1b）")
             b_parser.add_argument("--out", help="输出文件路径或目录")
@@ -6158,7 +6449,7 @@ def _register_design_parser(sub: Any) -> None:
             b_parser.add_argument("--bg", choices=("dots", "solid"), default="dots", help="PNG 导出背景")
 
     framework = sub.add_parser("framework", help="项目设计框架").add_subparsers(dest="design_action", required=True)
-    for routes, actions in ((design, ("intake", "delivery", "handoff", "brief-reply", "brief-claim", "brief-release", "feedback", "inbox", "feedback-assignees", "feedback-create", "feedback-reply", "feedback-stage", "feedback-resolve", "attach-evidence", "publish", "list", "reviewers", "request-review", "comments", "diff", "accept", "record", "visual", "capture", "recheck", "flow", "smoke", "coverage", "regress", "known-create", "result", "freeze", "unfreeze", "start-upgrade", "switch-upgrade", "cancel-upgrade", "bind", "sign", "scaffold", "extract", "enable-method", "disable-method", "answer", "judge", "return-question", "reask", "versus", "question", "turn-start", "turn-finish", "turn-assign", "control", "control-accept", "control-beat", "control-extend", "control-give", "control-finish", "control-reclaim")),
+    for routes, actions in ((design, ("records", "record-append", "intake", "delivery", "handoff", "brief-reply", "brief-claim", "brief-release", "feedback", "inbox", "feedback-assignees", "feedback-create", "feedback-reply", "feedback-stage", "feedback-resolve", "attach-evidence", "publish", "list", "reviewers", "request-review", "comments", "diff", "accept", "record", "visual", "capture", "recheck", "flow", "smoke", "coverage", "regress", "known-create", "result", "freeze", "unfreeze", "start-upgrade", "switch-upgrade", "cancel-upgrade", "bind", "sign", "scaffold", "extract", "enable-method", "disable-method", "answer", "judge", "return-question", "reask", "versus", "question", "turn-start", "turn-finish", "turn-assign", "control", "control-accept", "control-beat", "control-extend", "control-give", "control-finish", "control-reclaim")),
                             (framework, ("show", "list", "publish", "import"))):
         for action in actions:
             parser = routes.add_parser(action, help="发布项目框架版本" if action == "publish" and routes is framework else None)
@@ -6184,6 +6475,10 @@ def _register_design_parser(sub: Any) -> None:
                     parser.add_argument("--note", required=action != "control-finish", help="要对方做什么、做完了什么，或收回原因")
             if action in ("publish", "request-review", "accept", "record", "visual", "capture", "recheck", "flow", "smoke", "coverage", "regress", "known-create", "freeze", "unfreeze", "start-upgrade", "switch-upgrade", "cancel-upgrade", "bind", "sign", "extract", "import"):
                 parser.add_argument("--request-id")
+            if action == "records":
+                parser.add_argument("--topic", help="只读指定事件及其直接关联")
+            if action == "record-append":
+                parser.add_argument("--file", required=True, help="事实与直接引用的 JSON 文件。提议和回复可用 itemIds 关联本目标的验收项，责任与结果由 CDS 回读")
             if action in ("handoff", "delivery"):
                 parser.add_argument("--version", required=True, type=int, help="已发布的稿件版本")
             if action == "delivery":
@@ -15004,7 +15299,7 @@ def main(argv: list[str] | None = None) -> None:
             parser.error("--workspace-credential 使用当前工作区绑定，不能同时指定其他 --instance")
         if not ((func is cmd_setup_check and args.project is not None)
                 or (func is cmd_connect and args.design_access)
-                or (func is cmd_design_workspace and not args.as_user)):
+                or (func in (cmd_design_workspace, cmd_design_board) and not args.as_user)):
             parser.error("--workspace-credential 用于项目接入自检、设计接入或使用项目凭据的设计操作")
         previous = {key: os.environ.get(key) for key in _EXPLICIT_CREDENTIAL_ENV}
         args.workspace_binding = _bind_workspace_credential(args)
@@ -15012,7 +15307,7 @@ def main(argv: list[str] | None = None) -> None:
         if func is cmd_design_preview or (func is cmd_scan and args.signals_only):
             func(args)
             return
-        if func is cmd_design_workspace and args.host is not None:
+        if func in (cmd_design_workspace, cmd_design_board) and args.host is not None:
             parser.error("设计操作的 --host 须与 --workspace-credential 一起使用")
         _load_local_credentials()
         if args.cmd == "instance" and args.instance_cmd in ("sync", "recommend"):

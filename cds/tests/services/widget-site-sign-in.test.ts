@@ -6,6 +6,26 @@ const projectStatusUrl = '/_cds/api/hosted-sso/panel/status';
 const authoritySessionUrl = 'https://cds.example.test/api/hosted-sso/panel/session';
 const loginEntry = 'https://map.example.test/api/v1/auth/cds/start';
 
+it('短阶段合并，运行异常、构建失败、部署中断和取消立即覆盖，撤销旧定时器', () => {
+  const script = buildWidgetScript('example', 'main');
+  const start = script.indexOf('function showV13Delivery(');
+  const source = script.slice(start, script.indexOf('function readV13Log(', start));
+  for (const phase of ['build_failed', 'compile_failed', 'cds_interrupted', 'deploy_failed', 'deploy_cancelled', 'runtime_down']) {
+    const previous = { phase: 'building', tone: 'active' };
+    const cancel = vi.fn();
+    const state = {
+      v13VisibleDelivery: previous, v13StageShownAt: 0, v13StageTimer: null,
+      performance: { now: () => 250 }, render: vi.fn(), setTimeout: () => 9, clearTimeout: cancel,
+    };
+    const show = vm.runInNewContext(source + '\nshowV13Delivery', state);
+    expect(show({ phase: 'deploying', tone: 'active' })).toBe(previous);
+    const failure = { phase, tone: 'failed' };
+    expect(show(failure)).toBe(failure);
+    expect(cancel).toHaveBeenCalledWith(9);
+    expect(state.v13StageTimer).toBeNull();
+  }
+});
+
 it('only a verified incremental manifest may stand in for a missing uniform commit', () => {
   const script = buildWidgetScript('owned', 'main');
   const code = script.slice(script.indexOf('function getPreviewDelivery('), script.indexOf('function showV13Delivery('));
@@ -15,9 +35,68 @@ it('only a verified incremental manifest may stand in for a missing uniform comm
   const facts = { githubCommitSha: commitSha, previewDeployment: run };
   expect(delivery(facts, null, 'running')).toMatchObject({ phase: 'deployed', servingVersion: commitSha });
   expect(delivery(facts, 'b'.repeat(40), 'running').phase).toBe('confirming');
-  expect(delivery(facts, null, 'error').phase).toBe('deploy_failed');
+  const reused = { ...facts, previewDeployment: { ...run, verifiedImageSha: 'b'.repeat(40) } };
+  expect(delivery(reused, 'b'.repeat(40), 'running')).toMatchObject({ phase: 'deployed', servingVersion: commitSha });
+  expect(delivery(reused, 'c'.repeat(40), 'running').phase).toBe('confirming');
+  const retained = { githubCommitSha: commitSha, ciTargetSha: commitSha, ciImageStatus: 'ready',
+    verifiedServingManifest: { commitSha, verifiedImageSha: 'b'.repeat(40) } };
+  expect(delivery(retained, 'b'.repeat(40), 'running')).toMatchObject({ phase: 'deployed', servingVersion: commitSha });
+  expect(delivery(retained, 'c'.repeat(40), 'running').phase).toBe('await_deploy');
+  expect(delivery({ ...retained, ciImageStatus: 'failed' }, 'b'.repeat(40), 'running').phase).toBe('build_failed');
+  const next = 'c'.repeat(40);
+  const pushed = { ...retained, githubCommitSha: next, targetCommitSha: next };
+  expect(delivery(pushed, 'b'.repeat(40), 'running')).toMatchObject({ target: next, phase: 'pushed' });
+  expect(delivery({ ...pushed, ciTargetSha: next }, 'b'.repeat(40), 'running'))
+    .toMatchObject({ target: next, phase: 'await_deploy' });
+  expect(delivery({ ...retained, previewDeployment: { commitSha, status: 'starting' } },
+    'b'.repeat(40), 'running').phase).toBe('deploying');
+  expect(delivery(facts, null, 'error').phase).toBe('runtime_down');
   expect(delivery({ ...facts, previewDeployment: { ...run, servingVersionVerified: false } }, null, 'running').phase).toBe('confirming');
   expect(delivery({ ...facts, githubCommitSha: 'b'.repeat(40) }, null, 'running').phase).toBe('pushed');
+});
+
+it('V13 用已核实的部署版本确认完成，同时保留镜像来源', () => {
+  const script = buildWidgetScript('owned', 'main');
+  const commitSha = 'a'.repeat(40), runningSha = 'b'.repeat(40);
+  const manifest = { commitSha, verifiedImageSha: runningSha };
+  const update = vi.fn();
+  const render = vm.runInNewContext([
+    script.slice(script.indexOf('function shortSha('), script.indexOf('function syncLabelText(')),
+    script.slice(script.indexOf('function getPreviewDelivery('), script.indexOf('function showV13Delivery(')),
+    script.slice(script.indexOf('function renderV13('), script.indexOf('    syncAccountPanel();', script.indexOf('function renderV13('))) + '}',
+    "(facts, sha) => renderV13(getPreviewDelivery(facts, sha, 'running'), facts, sha)",
+  ].join('\n'), {
+    projectId: 'demo', BRANCH_NAME: 'main', deliveryFacts: {}, branchConnectionState: 'connected',
+    v13Panel: { update }, v13Payload: '', v13LastPush: commitSha, v13DeployNotice: '', v13PushNotice: '',
+    v13Log: '', siteSignInEnabled: false, loginEntry: () => null, syncV13Log: vi.fn(),
+    v13PhaseTiming: () => ({}), showV13Delivery: (candidate: unknown) => candidate,
+  });
+  const facts = { githubCommitSha: commitSha, ciTargetSha: commitSha, ciImageStatus: 'ready' };
+  const panel = script.indexOf('function mountCdsPanel(');
+  const start = script.indexOf('function update(next) {', panel);
+  const updateTitle = vm.runInNewContext(`
+    let loaded, s, label;
+    const root = { dataset: {}, toggleAttribute() {}, style: { setProperty() {} } };
+    ${script.slice(script.indexOf('const STAGE =', panel), script.indexOf('const RING =', panel))}
+    const $ = () => ({}), set = () => {};
+    ${script.slice(start, script.indexOf("set('.cds-sub'", start))}
+      return label;
+    }
+    update
+  `);
+  render(facts, runningSha);
+  expect(updateTitle(update.mock.lastCall?.[0])).toBe('部署中');
+  for (const proof of [{ verifiedServingManifest: manifest },
+    { previewDeployment: { ...manifest, status: 'running', servingVersionVerified: true } }]) {
+    render({ ...facts, ...proof }, runningSha);
+    expect(updateTitle(update.mock.lastCall?.[0])).toBe('部署完成');
+    expect(update.mock.lastCall?.[0]).toMatchObject({ stage: 'deployed', running: { sha: 'aaaaaaa' },
+      target: { sha: 'aaaaaaa', msg: expect.stringContaining('bbbbbbb') } });
+    render({ ...facts, ...proof }, 'c'.repeat(40));
+    expect(update.mock.lastCall?.[0].running.sha).toBe('ccccccc');
+  }
+  render(facts, commitSha);
+  expect(updateTitle(update.mock.lastCall?.[0])).toBe('新版本已上线');
 });
 
 function client(fetch: typeof globalThis.fetch, path?: string, pageUrl = loginEntry) {
@@ -35,6 +114,7 @@ function client(fetch: typeof globalThis.fetch, path?: string, pageUrl = loginEn
     document: { querySelector: () => ({ href: entry, hasAttribute: () => path !== undefined, getAttribute: () => path }),
       dispatchEvent: vi.fn() },
     siteLoginEntry: '', siteSignInCheck: 0, siteSignInPending: false, siteSignInRefresh: false, siteSignInEnabled: false,
+    previewSetup: { acceptStatus: vi.fn() },
     URL, siteAccountAction: '', siteAccountLogin: '', accountTip: '',
     fetch, setTimeout, AbortSignal, render: vi.fn(),
     checkSiteSignIn: (_force?: boolean) => Promise.resolve(),
@@ -46,6 +126,40 @@ function client(fetch: typeof globalThis.fetch, path?: string, pageUrl = loginEn
 afterEach(() => {
   vi.clearAllTimers();
   vi.useRealTimers();
+});
+
+it('跳转被取消或浏览器拒绝时允许手动重试，不会自动重复登录', async () => {
+  vi.useFakeTimers();
+  const script = buildWidgetScript('owned', 'main');
+  const navigation = script.slice(script.indexOf('function syncLoginNavigation('), script.indexOf('  var dragState='));
+  const assign = vi.fn();
+  const button = { disabled: false, lastChild: { nodeValue: '' }, setAttribute: vi.fn(), removeAttribute: vi.fn() };
+  const feedback = { dataset: { result: '' }, textContent: '', replaceChildren() { this.textContent = ''; } };
+  const signIn = vm.runInNewContext(navigation + 'signInToPreview', {
+    root: { isConnected: true }, authEntry: () => loginEntry, siteLoginEntry: loginEntry, siteSignInEnabled: true,
+    branchConnectionState: 'connected', branchStreamInterrupted: false,
+    siteAccountAction: '', loginNavigation: null, feedbackTimer: null, location: { assign }, window: new EventTarget(),
+    v13Root: { querySelector: (selector: string) => selector.includes('.cds-login') ? button :
+      selector === '.cds-feedback' || selector.startsWith('[data-result') ? feedback : null },
+    setTimeout, clearTimeout, setInterval, clearInterval, URL, performance,
+  });
+  const pending = signIn();
+  signIn(true);
+  await vi.advanceTimersByTimeAsync(14999);
+  expect(assign).toHaveBeenCalledOnce();
+  expect(button.disabled).toBe(true);
+  await vi.advanceTimersByTimeAsync(1);
+  await pending;
+  expect(button.disabled).toBe(false);
+  expect(feedback.textContent).toContain('重试');
+  expect(assign).toHaveBeenCalledOnce();
+  assign.mockImplementationOnce(() => { throw new Error('navigation blocked'); });
+  await signIn(true);
+  expect(assign).toHaveBeenLastCalledWith(loginEntry + '?useCurrentAccount=true&chooseProjectAccount=true');
+  expect(button.disabled).toBe(false);
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(feedback.textContent).toBe('');
+  expect(vi.getTimerCount()).toBe(0);
 });
 
 it.each(['unbound', 'denied'])('a legacy app does not offer the same rejected login again (%s)', async result => {
@@ -156,6 +270,7 @@ it('offers a switch without binding, then rechecks in the same document', async 
   const { state, setEntry } = client(fetch);
   setEntry('bind');
   await state.checkSiteSignIn();
+  expect(state.previewSetup.acceptStatus).toHaveBeenCalledWith({ enabled: true, sessionCheckUrl: authoritySessionUrl });
   expect(state.siteSignInEnabled).toBe(false);
   expect(state.siteAccountAction).toBe('switch');
   await state.checkSiteSignIn(true);

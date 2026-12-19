@@ -1,4 +1,4 @@
-import { renderNotificationDigest } from '../shared/notification-templates.js';
+import { phoneMore, renderNotificationDigest } from '../shared/notification-templates.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -66,7 +66,10 @@ export class PhoneDispatchQueue {
         if (!urgentReady && !normalReady) continue;
         const items = entries.map(([, p]) => p.item).sort((a, b) => Number(a.message.level === 'passive') - Number(b.message.level === 'passive'));
         const message = { ...items[0].message };
-        if (items.length > 1) {
+        if (items.length > 1 && message.contentFirst) {
+          // 保留最重要事件的首句、状态图标与深链。其余事件仍逐条记回执。
+          message.body += ' · ' + phoneMore(items.length - 1);
+        } else if (items.length > 1) {
           Object.assign(message, renderNotificationDigest(items.map(i => i.event.notificationFacts), items.length));
           // 直接通道摘要回监控列表；完整原始事件仍在监控及通知台账中。
           if (items[0].boardUrl) {

@@ -1,6 +1,6 @@
 ---
 name: createzzdemo
-description: 创建「教程小书」的路径式引导演示(DailyTip + 多步 Tour)。**主要触发词**:"帮我创建一个小技巧 XX" / "创建 XX 演示" / "做一个 XX 教程" / "增加教程" / "增加引导" / "/createzzdemo 缺陷管理"。**工作流分 3 阶段**:(1) 枚举 A-F 6 类候选步骤让用户选组合;(2) 按选中输出 DailyTipUpsert JSON + 打断风险分析 + 角色推荐(PM/DEV/QA);(3) POST 入库后立刻引导管理员点「Play 试播」验证效果。内置模板:缺陷管理全链路、更新中心周报、知识库发布、**大全套(showcase-all-features,含预填+多步高亮+撒花,用于回归测试)**。键盘快捷键(Ctrl+B/K)**不适合**此技能,走静态 key-hint。
+description: "明确要求 /createzzdemo、创建教程小书、DailyTip 或多步 Tour 演示时，核对页面锚点、步骤和打断风险，交付配置草稿。保存、试播或对外发布需有可用入口和相应授权。"
 ---
 
 # 创建教程演示
@@ -21,7 +21,7 @@ description: 创建「教程小书」的路径式引导演示(DailyTip + 多步 
 - `kind = "card"`(显示在右下角抽屉)
 - 完整的 **多步 Tour autoAction**(步骤序列),每步指向一个 `data-tour-id`
 - 合理的 `actionUrl`(起点页面)、`title`、`body`、`ctaText`
-- 可直接 POST 到 `/api/admin/daily-tips` 入库,或生成 curl 用户自己贴
+- 交付可检查的 JSON 草稿、步骤清单和打断风险分析。当前检出未找到旧版管理员新建或批量植入接口，不生成写库命令，不自行发布。
 
 ## 使用方法
 
@@ -44,10 +44,7 @@ description: 创建「教程小书」的路径式引导演示(DailyTip + 多步 
 1. **跑 flow-trace 或询问**,确认目标页面的 `data-tour-id` 锚点列表
 2. **构造 Tour steps**:每步一个 selector + title + 可选 body
 3. **生成 DailyTip JSON**
-4. **三选一动作**:
-   - `--apply` 直接 POST 到后端(需要当前 shell 有管理员 token)
-   - `--print` 只打印 JSON
-   - 默认:打印 curl 命令让用户贴到 terminal 执行
+4. 对照当前服务契约验证草稿，分别说明可复用字段和目标版本未支持或未核实的部分。
 
 ## 内置模板详情
 
@@ -256,23 +253,11 @@ description: 创建「教程小书」的路径式引导演示(DailyTip + 多步 
 
 1. 前置 grep `data-tour-id` 核对每步 selector 存在性
 2. 输出 **步骤清单 + 打断风险分析**(必产,见下方)
-3. 输出 DailyTipUpsert JSON + curl 一键 POST 脚本
+3. 输出 DailyTip JSON 草稿及实际验证情况。若目标实例确有受支持的管理入口，且用户已授权写入，先核实权限、字段和实际影响再操作。
 
-**阶段 3 · 立即演示(关键,不要跳过)**
+**阶段 3 · 试播核验**
 
-POST 入库成功后,引导管理员:
-
-```
-小技巧已入库,立即试播验证效果:
-1. 打开管理后台 → 系统设置 → 小技巧
-2. 找到刚创建的「{你给的标题}」
-3. 点左侧 Play 按钮 → 自动跳转 + 走一遍 Spotlight 引导
-4. 点「完成」确认撒花从按钮位置喷出
-5. 任何步骤失败 → 说给我我帮你改 selector
-```
-
-若是通过 `showcase-all-features` 大全套模板创建的,额外提醒:
-回归测试检查点 = 预填触发 + 多步切换 + 最后一步按钮位置撒花。
+核对目标版本和身份，通过可用的试播入口走完 Spotlight，逐步复查选择器、预填、跨页切换及最后一步按钮位置的完成反馈。仅有模板或缺少试播入口时明确未试播，禁止宣称已入库。`showcase-all-features` 保留预填、多步切换、完成按钮位置撒花的回归检查。
 
 ---
 
@@ -290,10 +275,7 @@ POST 入库成功后,引导管理员:
 使用方式:用户如果说"给 DEV 创建教程",技能直接按 DEV 清单挑 3 条最刚需的演示;
 说"给所有角色"时再走全量。
 
-可通过 `POST /api/admin/daily-tips` 的 `targetRoles` 字段定向推送:
-```json
-{ "targetRoles": ["DEV"], ...其他字段 }
-```
+如需针对特定角色，先核对实际入口支持的字段及可见范围。`targetRoles` 仅作旧版意图参考，不能当作已生效的推送设置。
 
 ---
 
@@ -323,24 +305,8 @@ POST 入库成功后,引导管理员:
      - Step 4:提交成功后 SubmitPanel 会关闭,Tour 结束;不用再跳下一步
    ```
 
-4. **输出 JSON + curl** — 打印完整的 DailyTipUpsert payload,并给出两种执行方式:
-
-   ```bash
-   # 方式 A:你自己贴到 terminal 执行(需要先 login 拿 token)
-   TOKEN="<你的 token>"
-   curl -X POST "$API_BASE/api/admin/daily-tips" \
-     -H "Authorization: Bearer $TOKEN" \
-     -H "Content-Type: application/json" \
-     -d @- <<'EOF'
-   { ...JSON... }
-   EOF
-   ```
-
-   ```bash
-   # 方式 B:进管理后台 → 系统设置 → 小技巧 → 新建,把 JSON 字段一个个粘贴
-   ```
-
-4. **提醒 QA** — 演示写入后,提醒用户:
+4. **交付草稿** 输出经核验的 JSON、锚点与未证事项。禁止展示登录令牌或使用未知的管理接口。
+5. **核验实际演示** 已具备受支持入口与授权时复查以下路径。
    - 登录目标账号,去首页看书图标是否自动弹出抽屉
    - 点「从头开始」,Spotlight 按 steps 一步步走
    - 每步点「下一步」验证 selector 能命中
@@ -353,65 +319,22 @@ POST 入库成功后,引导管理员:
 2. **搜锚点** 或 **提醒加锚点**
 3. **构造 steps**:3-5 步最合适,太多用户点烦,太少看不懂
 4. **写 title(第 N 步:XX)+ 简短 body(一句话说清怎么做)**
-5. **输出 JSON + curl**,跟 A 流程一致
+5. **输出 JSON 和风险清单**，与 A 流程一致。
 
-## 和 CDS Bridge 联动(借鉴,不复制)
+## CDS Bridge 兼容说明
 
-> 2026-05-28：CDS Bridge HTTP 轮询已暂停默认启用，下面内容仅作为历史抽象参考，不再作为当前录制推荐路径。
-
-CDS 的 `bridge` 技能做的是**让 AI 通过原子动作操作预览页面**(snapshot /
-click / type / spa-navigate);我们这里做的是**让用户照着演示操作页面**。
-两者是同一抽象的两个方向。
-
-### 借鉴要点
-
-1. **动作词表对齐**:bridge 的 `click / type / scroll / spa-navigate` 和我们
-   autoAction 的 `autoClick / prefill / scroll / steps` 是同一批动词,命名
-   意图一致,未来可以跨技能迁移。
-
-2. **录制 → 演示**:用 Bridge HTTP API 做 tour 录制的工作流(人工或半自动;
-   `/bridge` 技能已下线,直接调 CDS Bridge REST API,需 `CDS_BRIDGE_ENABLED=1`):
-   - 管理员经 `cds/api/bridge/*` 手动走一遍目标流程(`state` 读 DOM,
-     `command` 的 `click index:N` 操作元素)
-   - 记录每条命令对应元素的 `data-tour-id`(从 `state` 返回里提取)
-   - 输出成我们的 `autoAction.steps`,交给 `createzzdemo` 技能落库
-
-   示例:
-   ```bash
-   # 1. 管理员在 CDS 预览页开 bridge session
-   curl -X POST "$CDS/api/bridge/start-session" -d '{"branchId":"xxx"}'
-   # 2. snapshot 读当前页面
-   curl "$CDS/api/bridge/state/$BRANCH_ID"   # 得到 {elements: [{index, tag, attrs{data-tour-id}}]}
-   # 3. click index:N,记下它的 data-tour-id
-   curl -X POST "$CDS/api/bridge/command/$BRANCH_ID" -d '{"action":"click","params":{"index":7},"description":"点 +提交缺陷"}'
-   # 4. 录完每一步后,用它们的 selector + title 构造 autoAction.steps
-   ```
-
-3. **跨项目复用**:因为 CDS bridge 针对**任意**预览项目,如果将来要把这套
-   演示机制搬到其他项目,**先**把目标项目的关键按钮加上 `data-tour-id`,
-   **再**用本技能按项目 URL 重新生成一组 DailyTip 配置即可。不需要改动
-   前端组件。
-
-### 不合并的理由
-
-- CDS bridge 是**操作时代理**(AI 代人操作),DailyTip 是**演示时指引**
-  (给人看怎么操作)。观众不同、时机不同。
-- 合并会让一侧的改动牵连另一侧。**借鉴复用动词表,保持数据结构独立**。
+CDS Bridge HTTP 轮询默认关闭。`CDS_BRIDGE_ENABLED=1` 只是启用条件，生成教程不授权更改配置、开启会话或操控用户浏览器。首选当前页面源码与已授权的浏览器证据核实 `data-tour-id`。在已明确启用并获准的旧环境排障时遵守 `bridge-ops.md`，复用动作语义，保持 Bridge 命令与 DailyTip 配置独立。
 
 ## 不要做
 
-- **不要直接改数据库** — 必须走 POST /api/admin/daily-tips
+- 不直接改数据库。仅在核实管理接口、目标版本和具体写入授权后保存，其他情况只交付草稿。
 - **不要改前端代码** — 只产出配置数据,不碰组件
 - **不要编造 data-tour-id** — 必须先 grep 确认存在,不存在就如实告诉用户
 - **不要跳过前置校验** — 没锚点的演示等于空跑,用户体验会崩
 
 ## 参考链路
 
-- 后端:`prd-api/src/PrdAgent.Api/Controllers/Api/AdminDailyTipsController.cs`
-  - `POST /api/admin/daily-tips` 新建 tip
-  - `POST /api/admin/daily-tips/seed` 一键植入 8 条默认 seed(非本 skill 的能力,仅参考)
-- 前端:
-  - `TipsDrawer.tsx` 右下角悬浮书 + 抽屉
-  - `SpotlightOverlay.tsx` 按 autoAction 执行的落地页引导
-  - `TipCard.tsx` 统一的卡片组件
-- 锚点规范:`data-tour-id="xxx-yyy"`,见 `CLAUDE.md` 规则 #9
+- `prd-api/src/PrdAgent.Api/Controllers/Api/DailyTipsController.cs` 提供 `/api/daily-tips` 下的可见内容、进度与交互记录，不能据此推断存在管理员新建接口。
+- `prd-admin/src/services/real/dailyTips.ts` 定义前端读取与回执契约。
+- 抽屉与引导参考 `prd-admin/src/components/daily-tips/TipsDrawer.tsx` 和 `SpotlightOverlay.tsx`。
+- 锚点规范使用 `data-tour-id`，可对照 `prd-admin/scripts/check-daily-tip-anchors.mjs` 检查。

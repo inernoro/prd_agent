@@ -10,7 +10,7 @@
 
 ## 适用范围
 
-Modal、Dialog、Drawer、Popover、菜单、Tooltip、全屏 Loading 和 Toast 均适用。模块级强制规则以 `.claude/rules/frontend-modal.md` 为执行事实源，本文提供跨模块可读版。
+Modal、Dialog、Drawer、Popover、菜单、Tooltip、全屏 Loading 和 Toast 均适用。组件实现遵守 [浮层布局规则](../.claude/rules/frontend-modal.md)，本文说明跨模块验收标准。移动页面同时按 [移动端状态矩阵](rule.frontend.mobile-visual-check-matrix.md) 验证弹层和受影响的底层页面。
 
 ## 三条硬约束
 

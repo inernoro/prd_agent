@@ -120,7 +120,8 @@ public sealed class AgentApiKeyUsageFilter : IAsyncActionFilter, IOrderedFilter
             // 但算读）在两条路上必须给出同一个答案，否则「同一件事，走网关扣额度、直连不扣」。
             toolName = tool.Name;
             capability = McpCapabilityCatalog.ByScope(tool.RequiredScope)?.Key;
-            isWrite = McpUsageService.IsWriteTool(tool);
+            // 上传指引是 GET，真正的 multipart POST 需独立计入写入额度。
+            isWrite = McpUsageService.IsWriteTool(tool) || (HttpMethods.IsPost(method) && tool.Method == "GET");
             imageCount = McpUsageService.IsImageTool(tool) ? ReadImageCount(context) : 0;
         }
         else
@@ -173,7 +174,7 @@ public sealed class AgentApiKeyUsageFilter : IAsyncActionFilter, IOrderedFilter
         var executed = await next();
 
         var threw = executed.Exception != null;
-        var status = ResolveLoggedStatus((executed.Result as IStatusCodeActionResult)?.StatusCode, threw);
+        var status = ResolveLoggedStatus(executed.Result, threw, http.Response.StatusCode);
         var ok = !threw && status >= 200 && status < 300;
         if (!ok && verdict.ReservedKind != null)
             await _usage.ReleaseAsync(keyId, verdict.ReservedKind, verdict.ReservedAmount, verdict.ReservedDay,
@@ -206,8 +207,10 @@ public sealed class AgentApiKeyUsageFilter : IAsyncActionFilter, IOrderedFilter
     /// 记录的状态是「失败」。面板上于是长出「失败 · HTTP 200」这种自相矛盾的审计，
     /// 排障的人第一件事得先怀疑记录本身。抛出去的最终由异常管道翻成 500，这里就按 500 记。
     /// </summary>
-    internal static int ResolveLoggedStatus(int? resultStatus, bool threw)
-        => resultStatus ?? (threw ? StatusCodes.Status500InternalServerError : StatusCodes.Status200OK);
+    internal static int ResolveLoggedStatus(IActionResult? result, bool threw, int responseStatus)
+        // 以 MVC 结果的显式状态为准。直接写响应的模型接口返回 EmptyResult，须读取已写入的 HTTP 状态。
+        => (result as IStatusCodeActionResult)?.StatusCode
+            ?? (threw ? StatusCodes.Status500InternalServerError : responseStatus);
 
     /// <summary>
     /// 标了 [AllowAnonymous] 的端点上，带着密钥的调用方也拿不到身份。

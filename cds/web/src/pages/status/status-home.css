@@ -77,3 +77,13 @@
 .management-environment-options { position: absolute; top: calc(100% + 6px); left: 0; z-index: 40; min-width: 180px; padding: 6px; border: 1px solid hsl(var(--hairline)); border-radius: 8px; background: hsl(var(--surface-raised)); box-shadow: 0 8px 24px hsl(var(--background) / .3); }
 .management-environment-options label { display: flex; align-items: center; gap: 8px; padding: 8px; font-size: 12px; cursor: pointer; }
 .management-environment-options input { accent-color: hsl(var(--primary)); }
+
+.monitor-reading { display: grid; gap: .9rem; min-width: 0; overflow-wrap: anywhere; }
+.monitor-reading h2 { font-size: 1.35rem; line-height: 1.4; font-weight: 650; }
+.monitor-reading .status-home-muted { margin-top: .25rem; font-size: .9375rem; }
+.monitor-reading-evidence { padding: .75rem 1rem; border-left: 3px solid hsl(var(--hairline-strong)); background: hsl(var(--surface-sunken)); border-radius: .25rem; }
+.monitor-reading-method { min-width: 0; overflow-wrap: anywhere; font-size: .95rem; }
+.monitor-reading-method summary { cursor: pointer; padding-block: .625rem; font-weight: 550; }
+.monitor-reading-method > * + * { margin-top: .5rem; }
+.status-home-detail, .status-home-detail header { min-width: 0; overflow-wrap: anywhere; }
+.status-home-detail .monitor-subscription-control { margin-top: .75rem; }
