@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseLink, summary } from './resume.mjs';
+import { parseLink, summary, readFailure } from './resume.mjs';
 import { pickup, pass } from './watch.mjs';
 
 const url = 'https://cds.example.test/design?project=app&design=DSN-12BC&version=4';
@@ -114,4 +114,13 @@ test('接收回读若已换了任务线程则不执行旧任务', () => {
     return result;
   });
   assert.equal(received.action, 'hold');
+});
+
+test('回读失败区分网关、授权和缺失，不转述响应正文或可疑请求号', () => {
+  const empty = readFailure({ readFailure: 'empty_response', trace: 'ab345678', error: 'secret' });
+  assert.match(empty, /空白 HTTP 400.*原授权.*ab345678/);
+  assert.doesNotMatch(empty, /权限|secret/);
+  assert.match(readFailure({ readFailure: 'access_denied' }), /拒绝读取/);
+  assert.match(readFailure({ readFailure: 'missing' }), /稿件编号/);
+  assert.doesNotMatch(readFailure({ trace: 'secret', error: 'secret' }), /权限|secret/);
 });

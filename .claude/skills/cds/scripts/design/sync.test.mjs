@@ -265,3 +265,66 @@ print(json.dumps({'ok':True,'data':result}))
     assert.equal(JSON.parse(read('versions.json')).versions[1].commit, next);
   } finally { rmSync(root, { force: true, recursive: true }); }
 });
+
+test('只拿到私有交付包时补齐登记过的历史，三方合并保留同页双方改动，单补旧版不倒写当前稿', () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'cds-sync-resume-'));
+  try {
+    const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
+    const draft = path.join(root, 'draft'), stub = path.join(root, 'cli.py');
+    const put = (name, text) => writeFileSync(path.join(draft, name), text);
+    const read = name => readFileSync(path.join(draft, name), 'utf8');
+    const registry = () => JSON.parse(read('versions.json'));
+    const design = 'DSN-87654321', history = [1, 2, 3].map(version => ({ version, sourceCommit: String(version).repeat(40) }));
+    const page = (top, bottom) => [top, '正文1', '正文2', '正文3', bottom].join('\n');
+    const files = ['初稿', '旧标题', '同事的新标题'].map(top => ({ 'design.json': '{"project":"test"}', '页面.md': page(top, '旧页脚') }));
+    mkdirSync(draft);
+    git('init', '-q'); git('config', 'user.name', 'Fixture'); git('config', 'user.email', 'fixture@example.test');
+    git('config', 'core.autocrlf', 'false');
+    put('design.json', files[1]['design.json']); put('页面.md', page('旧标题', '我的页脚'));
+    put('versions.json', JSON.stringify({ design, path: 'draft', versions: history.slice(0, 2).map(row =>
+      ({ version: row.version, commit: row.sourceCommit, subject: '保留说明' })) }));
+    git('add', 'draft'); git('commit', '-qm', '收到私有交付，无远端提交');
+    writeFileSync(stub, `import hashlib,json,pathlib,sys
+a=sys.argv
+history=${JSON.stringify(history)}
+if 'intake' in a:
+    data={'projectId':'test','designs':[{'designId':'${design}','versionHistory':history}]}
+else:
+    n=int(a[a.index('--version')+1])
+    data={**history[n-1],'designId':'${design}','projectId':'test','files':[]}
+    out=pathlib.Path(a[a.index('--out')+1]);out.mkdir()
+    for k,v in ${JSON.stringify(files)}[n-1].items():
+        (out/k).write_bytes(v.encode())
+        data['files'].append({'path':k,'sha256':hashlib.sha256(v.encode()).hexdigest()})
+    if n==2 and 'invalid' in __import__('os').environ:
+        data['files'][0]['sha256']='0'*64
+print(json.dumps({'ok':True,'data':data}))
+`);
+    const sync = (args = [], env = {}) => spawnSync(process.execPath, [path.join(here, 'release.mjs'), 'sync', '--dir', 'draft', ...args],
+      { cwd: root, encoding: 'utf8', env: { ...process.env, CDS_DESIGN_CLI: stub, ...env } });
+    const broken = sync(['--merge'], { invalid: 'yes' });
+    assert.equal(broken.status, 1); assert.match(broken.stderr, /校验值不符/);
+    const preview = sync();
+    assert.equal(preview.status, 0, preview.stderr);
+    assert.deepEqual(JSON.parse(preview.stdout).restored, [1, 2]);
+    assert.equal(git('status', '--porcelain', '--', 'draft'), ''); assert.equal(git('tag'), '');
+    const done = sync(['--merge']);
+    assert.equal(done.status, 0, done.stderr);
+    assert.equal(read('页面.md'), page('同事的新标题', '我的页脚'));
+    const data = registry();
+    assert.deepEqual(data.versions.map(v => v.commit), history.map(row => row.sourceCommit));
+    assert.equal(data.versions[0].subject, '保留说明');
+    for (const v of data.versions) assert.equal(git('rev-parse', v.tag), v.snapshot);
+    const original = data.versions[0].snapshot;
+    data.versions[0].snapshot = 'a'.repeat(40);
+    put('versions.json', JSON.stringify(data)); put('页面.md', '后续的工作');
+    git('commit', '-qam', '仅旧快照在当前工作区不可用');
+    const fixed = sync(['--merge']);
+    assert.equal(fixed.status, 0, fixed.stderr);
+    assert.deepEqual(JSON.parse(fixed.stdout).restored, [1]);
+    assert.equal(JSON.parse(fixed.stdout).latest, 3);
+    assert.equal(registry().versions[0].snapshot, original);
+    assert.equal(read('页面.md'), '后续的工作');
+    assert.equal(JSON.parse(sync().stdout).sync, 'current');
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
