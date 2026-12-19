@@ -105,6 +105,37 @@ public sealed class SpeechGenerationIntegrationTests : IAsyncLifetime
         return (await service.SaveSettingsAsync(0, new() { profile })).Profiles.Single();
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task StarterSkipsTransientFailuresButPreservesDirectoryErrors(bool timeout)
+    {
+        var pools = await service.GetModelPoolsAsync();
+        resolution = Resolution("doubao-tts");
+        var failed = new PrdAgent.Core.LlmGateway.AvailableModelPool { Code = "offline", IsDedicated = true };
+        Exception error = timeout ? new TaskCanceledException() : new HttpRequestException();
+        gateway.Setup(x => x.ResolveModelMetadataAsync(It.IsAny<string>(), ModelTypes.Tts, failed.Code,
+            It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>())).ThrowsAsync(error);
+        Assert.Same(error, await Record.ExceptionAsync(() => service.GetDoubaoStarterAsync([failed], CancellationToken.None)));
+        var starter = await service.GetDoubaoStarterAsync([failed, ..pools], CancellationToken.None);
+        Assert.Equal(pools.Single().Code, starter?.ModelPoolId);
+        Assert.Empty(sent);
+    }
+
+    [Fact]
+    public async Task StarterStopsOnRequestCancellation()
+    {
+        var pools = await service.GetModelPoolsAsync();
+        using var cancellation = new CancellationTokenSource();
+        gateway.Setup(x => x.ResolveModelMetadataAsync(It.IsAny<string>(), ModelTypes.Tts, "cancel",
+                It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .Callback(() => cancellation.Cancel()).ThrowsAsync(new TaskCanceledException());
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => service.GetDoubaoStarterAsync(
+            [new() { Code = "cancel", IsDedicated = true }, ..pools], cancellation.Token));
+        gateway.Verify(x => x.ResolveModelMetadataAsync(It.IsAny<string>(), ModelTypes.Tts, pools[0].Code,
+            It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
     [Fact]
     public async Task FirstTimeSetupChecksRealRouteWithoutGeneratingAndRejectsStaleSuggestions()
     {
@@ -807,6 +838,59 @@ public sealed class SpeechGenerationIntegrationTests : IAsyncLifetime
         Assert.Equal(2, ledger.PreviewCharacters);
         Assert.Equal(0, ledger.ActiveRuns);
         Assert.Empty(ledger.Reservations);
+    }
+
+    [Theory]
+    [InlineData(true, false, 3)]
+    [InlineData(true, true, 0)]
+    [InlineData(false, true, 2)]
+    [InlineData(false, false, 0)]
+    public async Task ExpiredQuickReservationReturnsOnlyUnsubmittedUsageOnce(bool shared, bool preview, int submitted)
+    {
+        var quota = new SpeechQuotaService(db);
+        var profile = await ConfigureAsync("doubao-tts");
+        var settings = await service.GetSettingsAsync();
+        var run = new SpeechRun { Environment = settings.Environment, OwnerUserId = "owner", ProfileId = profile.Id,
+            ProfileSnapshot = profile, CharacterCount = 8, SubmittedCharacters = 0,
+            UsageSource = preview ? SpeechUsageSources.Preview : SpeechUsageSources.Narration };
+        Assert.True(await quota.ReserveAsync(run, DateTime.UtcNow.AddMinutes(21), new() { IncludeQuickCreation = shared }));
+        if (submitted > 0) await quota.AdjustQuickSubmissionAsync(run, submitted);
+        // 模拟进程在下一段发送前退出，丢弃内存进度，不执行 finally。
+        run.SubmittedCharacters = 0;
+        await db.SpeechQuotaLedgers.UpdateOneAsync(x => x.Id == run.QuotaLedgerId,
+            Builders<SpeechQuotaLedger>.Update.Set($"Reservations.{run.Id}.ExpiresAt", DateTime.UtcNow.AddMinutes(-1)));
+        var reads = await Task.WhenAll(Enumerable.Range(0, 3).Select(_ =>
+            new SpeechQuotaService(db).StatusesAsync(settings, run.OwnerUserId)));
+        foreach (var status in reads.Select(x => x[profile.Id]))
+            Assert.Equal((shared ? submitted : 0, preview ? 0L : submitted, preview ? submitted : 0L),
+                (status.Used, status.QuickCreationCharacters, status.PreviewCharacters));
+        await Assert.ThrowsAsync<SpeechException>(() => quota.AdjustQuickSubmissionAsync(run, 1));
+        await quota.ReleaseAsync(run, true);
+        var ledger = await db.SpeechQuotaLedgers.Find(x => x.Id == run.QuotaLedgerId).SingleAsync();
+        Assert.Equal(shared ? submitted : 0, ledger.Characters);
+        Assert.Equal(0, ledger.ActiveRuns);
+        Assert.Empty(ledger.Reservations);
+    }
+
+    [Fact]
+    public async Task ExpiredQuickReservationCannotRefundTheFollowingDay()
+    {
+        var quota = new SpeechQuotaService(db);
+        var profile = SpeechCapabilityPolicyTests.Profile();
+        profile.MaxConcurrentRuns = 1;
+        var old = new SpeechRun { Environment = "test", OwnerUserId = "owner", ProfileId = profile.Id, ProfileSnapshot = profile,
+            CharacterCount = 8, UsageSource = SpeechUsageSources.Narration, SubmittedCharacters = 0 };
+        Assert.True(await quota.ReserveAsync(old, DateTime.UtcNow.AddMinutes(-1), new() { IncludeQuickCreation = true }));
+        var yesterday = DateTime.UtcNow.AddDays(-1).ToString("yyyy-MM-dd");
+        await db.SpeechQuotaLedgers.UpdateOneAsync(x => x.Id == old.QuotaLedgerId,
+            Builders<SpeechQuotaLedger>.Update.Set(x => x.Day, yesterday).Set($"Reservations.{old.Id}.Day", yesterday));
+        var today = new SpeechRun { Environment = old.Environment, OwnerUserId = old.OwnerUserId, ProfileId = profile.Id,
+            ProfileSnapshot = profile, CharacterCount = 6 };
+        Assert.True(await quota.ReserveAsync(today));
+        var ledger = await db.SpeechQuotaLedgers.Find(x => x.Id == old.QuotaLedgerId).SingleAsync();
+        Assert.Equal(6, ledger.Characters);
+        Assert.Equal(1, ledger.ActiveRuns);
+        Assert.False(ledger.Reservations.ContainsKey(old.Id));
     }
 
     [Fact]

@@ -58,11 +58,24 @@ public sealed class SpeechGenerationService(
     // 仅查看本环境授权给语音合成的线路。不按模型名字猜协议，也不触发试听或保存。
     internal async Task<SpeechProfile?> GetDoubaoStarterAsync(IEnumerable<AvailableModelPool> pools, CancellationToken ct)
     {
+        Exception? unavailable = null;
         foreach (var pool in pools.OrderByDescending(p => p.IsDedicated).ThenByDescending(p => p.IsDefaultForType || p.IsDefault)
             .Where(p => !string.IsNullOrWhiteSpace(p.Code)).DistinctBy(p => p.Code))
         {
-            var metadata = await gateway.ResolveModelMetadataAsync(AppCallerRegistry.McpSpeech.Synthesize,
-                ModelTypes.Tts, pool.Code, ct: ct);
+            ct.ThrowIfCancellationRequested();
+            GatewayModelResolution metadata;
+            try
+            {
+                metadata = await gateway.ResolveModelMetadataAsync(AppCallerRegistry.McpSpeech.Synthesize,
+                    ModelTypes.Tts, pool.Code, ct: ct);
+            }
+            catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or TimeoutException)
+            {
+                ct.ThrowIfCancellationRequested();
+                unavailable ??= ex;
+                continue;
+            }
+            ct.ThrowIfCancellationRequested();
             var starter = SpeechVoiceCatalog.DoubaoStarter(pool.Code);
             try { ValidateResolution(starter, metadata); }
             catch (SpeechException) { continue; }
@@ -70,6 +83,8 @@ public sealed class SpeechGenerationService(
             starter.OfferingId = metadata.OfferingId;
             return starter;
         }
+        // 仅在没有可用线路时提示重试，避免把暂时不可达误报为未授权。
+        if (unavailable != null) throw unavailable;
         return null;
     }
 
@@ -227,7 +242,7 @@ public sealed class SpeechGenerationService(
             ct.ThrowIfCancellationRequested();
             var requestId = Guid.NewGuid().ToString("N");
             GatewayRawResponse result;
-            run.SubmittedCharacters += chars;
+            await quota.AdjustQuickSubmissionAsync(run, chars);
             using (contextAccessor.BeginScope(new LlmRequestContext(requestId, null, null, run.OwnerUserId, null,
                 chars, hash, null, RequestType: ModelTypes.Tts, AppCallerCode: AppCallerRegistry.McpSpeech.Synthesize, RunId: businessId)))
             {
@@ -239,7 +254,7 @@ public sealed class SpeechGenerationService(
                     Context = SpeechContext(run, requestId, businessId, chars, hash),
                 }, resolution, ct);
             }
-            if (WasNotSent(result)) run.SubmittedCharacters -= chars;
+            if (WasNotSent(result)) await quota.AdjustQuickSubmissionAsync(run, -chars);
             if (!waitForProviderWindow || attempt >= 2 || result.StatusCode != 429 || result.ErrorCode != "PROVIDER_RATE_LIMIT_EXHAUSTED")
                 return result;
             var now = DateTime.UtcNow;

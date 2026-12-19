@@ -65,6 +65,7 @@ public sealed class McpSpeechController(SpeechGenerationService speech, IAdminPe
                     starter = await speech.GetDoubaoStarterAsync(pools, HttpContext.RequestAborted);
             }
             catch (HttpRequestException) { directoryError = "网关模型目录暂不可用，请检查模型网关连接后刷新。"; }
+            catch (TimeoutException) { directoryError = "网关查询超时，请重新检测语音模型。"; }
             catch (OperationCanceledException) when (!HttpContext.RequestAborted.IsCancellationRequested)
             { directoryError = "网关查询超时，请重新检测语音模型。"; }
         }

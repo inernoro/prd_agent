@@ -223,6 +223,8 @@ public sealed class SpeechQuotaReservation
 {
     public string Day { get; set; } = string.Empty;
     public int Characters { get; set; }
+    // 快速创作没有持久化的 SpeechRun。空值表示旧记录或由语音任务自行结算。
+    public int? SubmittedCharacters { get; set; }
     public bool Active { get; set; } = true;
     public bool Refunded { get; set; }
     public DateTime? ExpiresAt { get; set; }
