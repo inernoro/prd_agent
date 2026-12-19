@@ -73,7 +73,7 @@ import { pruneWebhookDeliveries } from '../../services/webhook-delivery-retentio
 import { ReleaseLogWindows, type ReleaseRunOverflow, type WindowProjection, type WindowPart } from './release-log-windows.js';
 import { withReleaseLogWindow } from '../../services/release-log-buffer.js';
 import { isReleaseRunInFlight, isSuccessfulReleaseRun } from '../../services/release-retention.js';
-import { recordMainThreadSection, timeMainThreadSection } from '../../services/main-thread-diagnostics.js';
+import { recordMainThreadBreakdown, recordMainThreadSection, timeMainThreadSection } from '../../services/main-thread-diagnostics.js';
 import { recordFullSnapshot, recordSlowProjectSnapshot, snapshotCallers, type FullSnapshotReason } from '../../services/experience-diagnostics.js';
 
 /** Mongo 集合最小接口 — 与 mongo-backing-store 风格一致，便于单测。 */
@@ -463,9 +463,9 @@ function compactGlobalRestToFit(restOfState: GlobalRest, fields: GlobalFields, w
     // 每份快照各记一次。记录固定类别，不把分支、消息或自定义字段名交给诊断接口。
     const end = performance.now();
     historyMs += end - started;
-    recordMainThreadSection('state.snapshot.global.fixed', fixedMs, fixedBytes);
-    recordMainThreadSection('state.snapshot.global.history', historyMs);
-    recordMainThreadSection('state.snapshot.global.runs', Math.max(0, end - projectionStarted - fixedMs - historyMs));
+    recordMainThreadBreakdown('state.snapshot.global.fixed', fixedMs, fixedBytes);
+    recordMainThreadBreakdown('state.snapshot.global.history', historyMs);
+    recordMainThreadBreakdown('state.snapshot.global.runs', Math.max(0, end - projectionStarted - fixedMs - historyMs));
     return restOfState;
   };
   // 先计入键和 {}，上方只累计括号内的字节。
