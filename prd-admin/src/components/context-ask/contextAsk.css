@@ -10,7 +10,9 @@
 .context-ask-tools button,.context-ask-row button { display:inline-flex; flex:none; align-items:center; justify-content:center; gap:5px; font-size:12px; font-weight:500; padding:5px 8px; border-radius:var(--radius-control); min-height:30px; cursor:pointer; color:var(--text-secondary); }
 .context-ask-tools button:first-child { min-width:0; flex:0 1 auto; }
 .context-ask-tools button span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.context-ask-tools button:hover,.context-ask-tools button[aria-pressed=true],.context-ask-tools button[aria-expanded=true],.context-skill-results button:hover { color:var(--accent-primary); background:var(--bg-tertiary); }
+.context-ask-tools button:hover,.context-ask-tools button[aria-pressed=true],.context-ask-tools button[aria-expanded=true],.context-skill-results button:hover { color:var(--text-primary); background:var(--bg-tertiary); }
+.context-skills button[aria-pressed=true] { font-weight:600; }
+.context-ask-tools button:is([aria-pressed=true],[aria-expanded=true]) > svg { color:var(--accent-primary); }
 .context-ask-row { position:relative; --ask-button:36px; min-width:0; }
 .context-ask-row[data-wide] { --ask-button:84px; }
 .context-ask-row textarea,.context-skills label { font:inherit; font-size:14px; border-radius:var(--radius-control); border:1px solid transparent; padding:9px 11px; background:var(--nested-block-bg); color:var(--text-primary); min-width:0; flex:1; min-height:44px; box-sizing:border-box; resize:none; line-height:1.5; outline:none; }
