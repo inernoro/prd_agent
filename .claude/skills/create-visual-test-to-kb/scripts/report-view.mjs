@@ -16,6 +16,16 @@ export function isConfiguredCdsTargetHost(targetHost, configuredHost) {
   }
 }
 
+// 在顶层页面运行。OwnerConsoleRoute 在原路径渲染访问范围页，未必会跳到 /login。
+// 仅识别明确的访问限制，加载中的页面继续等，不能用固定延迟推断报告不可见。
+export function reportEntryState({ document, location } = globalThis) {
+  if (document.querySelector('#reportBody, iframe[sandbox][srcdoc]')) return 'report';
+  if (location.pathname === '/login') return 'login';
+  if (location.pathname === '/reports'
+    && document.querySelector('section[role="alert"]:has(> h1) a[href="/project-list"]')) return 'owner-gate';
+  return false;
+}
+
 // 由 Playwright 在图片所属的文档中执行。缩略图和正文图即使同源同址，也有独立的加载状态。
 export async function readLoadedEvidenceImage(image, { timeoutMs, role }) {
   const source = image.src;

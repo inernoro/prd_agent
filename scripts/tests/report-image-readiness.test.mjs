@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { getEventListeners } from 'node:events';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { readLoadedEvidenceImage } from '../../.claude/skills/create-visual-test-to-kb/scripts/report-view.mjs';
+import { readLoadedEvidenceImage, reportEntryState } from '../../.claude/skills/create-visual-test-to-kb/scripts/report-view.mjs';
 
 const src = 'https://reports.example.test/figure.png';
 const options = { role: '正文图', timeoutMs: 1000 };
@@ -25,13 +25,28 @@ function assertClean(image) {
 test('线上打开校验的四处读图均使用同一加载判定，独立改动该判定也会触发回归', () => {
   const base = '.claude/skills/create-visual-test-to-kb/scripts/';
   const verifier = readFileSync(new URL('../../' + base + 'verify-open.mjs', import.meta.url), 'utf8');
-  assert.match(verifier, /\.evaluate\(readLoadedEvidenceImage,/);
+  assert.match(verifier, /\.evaluate\(readLoadedEvidenceImage, .*timeoutMs: settleTimeoutMs.*timeout: settleTimeoutMs/);
+  assert.match(verifier, /waitForFunction\(reportEntryState,/);
   for (const role of ['导航缩略图', '首屏大图', '证据缩略图', '正文图']) {
     assert.match(verifier, new RegExp(`await readEvidenceImageSource\\([^;]*?['"]${role}['"]\\)`));
   }
   const workflow = readFileSync(new URL('../../.github/workflows/ci.yml', import.meta.url), 'utf8');
   const filter = workflow.split(/^ +release_scripts: *$/m)[1]?.split(/^ +[\w-]+: *$/m)[0] ?? '';
   for (const script of ['report-view.mjs', 'verify-open.mjs']) assert.ok(filter.includes(base + script));
+});
+
+test('控制台停留在访问范围页时识别项目正文入口，不会中断加载中的报告', () => {
+  const page = (pathname, elements = []) => ({
+    location: { pathname },
+    document: { querySelector: selector => elements.find(item => selector.includes(item)) },
+  });
+  const gate = 'section[role="alert"]:has(> h1) a[href="/project-list"]';
+  assert.equal(reportEntryState(page('/reports')), false);
+  assert.equal(reportEntryState(page('/login')), 'login');
+  assert.equal(reportEntryState(page('/reports', [gate])), 'owner-gate');
+  assert.equal(reportEntryState(page('/project-list', [gate])), false);
+  assert.equal(reportEntryState(page('/reports', [gate, 'iframe[sandbox][srcdoc]'])), 'report');
+  assert.equal(reportEntryState(page('/reports', ['#reportBody'])), 'report');
 });
 
 test('同址缩略图已显示，正文图即使有尺寸也要等本次 load，且只解码一次', async () => {

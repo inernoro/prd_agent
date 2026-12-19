@@ -17,7 +17,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { verifiedReportId } from './design-acceptance.mjs';
 import { loadPlaywright } from './playwright-runtime.mjs';
-import { isConfiguredCdsTargetHost, readLoadedEvidenceImage } from './report-view.mjs';
+import { isConfiguredCdsTargetHost, readLoadedEvidenceImage, reportEntryState } from './report-view.mjs';
 const { chromium } = loadPlaywright();
 
 const rawArgs = process.argv.slice(2);
@@ -140,7 +140,7 @@ async function waitForEvidenceAnchor(frame, id) {
 }
 
 async function readEvidenceImageSource(image, role) {
-  return image.evaluate(readLoadedEvidenceImage, { timeoutMs: settleTimeoutMs, role }, { timeout: 5000 });
+  return image.evaluate(readLoadedEvidenceImage, { timeoutMs: settleTimeoutMs, role }, { timeout: settleTimeoutMs });
 }
 
 // 嵌入阅读器中，靠视口边缘的指针事件可能落在外层框架。将目标滚到可交互区域再点击。
@@ -378,18 +378,15 @@ async function runAttempt(attempt) {
   const entry = new URL(url);
   const reportId = entry.pathname === '/reports' && entry.searchParams.get('report')?.trim();
   if (reportId && trustedTargetHost) {
-    // 慢加载时跳到 raw 会取消 iframe 里正在下载的截图。只有进入登录页才需要自动化凭据的正文入口。
-    const state = await page.waitForFunction(() => {
-      if (document.querySelector('#reportBody, iframe[sandbox][srcdoc]')) return 'report';
-      if (location.pathname === '/login') return 'login';
-      return false;
-    }, null, { timeout: settleTimeoutMs });
-    const needsLogin = await state.jsonValue() === 'login';
+    const state = await page.waitForFunction(reportEntryState, undefined, { timeout: settleTimeoutMs });
+    const entryState = await state.jsonValue();
     await state.dispose();
-    if (needsLogin && cdsAccessKey && new URL(page.url()).origin === entry.origin) {
+    // 控制台身份与项目读取权限分开判断。正文接口仍由 CDS 校验当前密钥的项目范围。
+    if (entryState !== 'report' && cdsAccessKey && new URL(page.url()).origin === entry.origin) {
+      console.log(`  控制台显示${entryState === 'login' ? '登录页' : '访问范围页'}，使用同站点的授权报告正文核验。`);
       await page.goto(`${entry.origin}/api/reports/${encodeURIComponent(reportId)}/raw`,
         { waitUntil: 'domcontentloaded', timeout: 45000 });
-    } else if (!needsLogin) {
+    } else if (entryState === 'report') {
       // 用阅读器自身的展开入口，让桌面核验覆盖完整的截图导航，保留原报告和沙箱。
       const expand = page.getByRole('button', { name: '全屏查看报告', exact: true });
       if (await expand.isVisible()) await expand.click({ timeout: 5000 });
