@@ -31,6 +31,10 @@ export const BODY = 12.5;
 /** 缩小以后，正文至少还要有这么多像素 */
 export const READABLE = 10;
 const legible = (zoom: number) => zoom * BODY >= READABLE - 0.25;
+const FRAME_PAD = 14, RING = 10;
+const PRIMARY_SPAN = 3 * LANE + 2 * GAP + 2 * RING;
+/** 三张主方向连同外圈和留白，按正文可读下限需要的画布宽度。 */
+export const PRIMARY_WIDTH = PRIMARY_SPAN * READABLE / BODY + 2 * FRAME_PAD;
 /** 排在第一排的：主方向、组合、设想。往下拆出来的，哪怕升成了主方向，也长在上一级下面 */
 export const inBand = (d: Direction) => Boolean(d.kind) || d.parentId === ORIGIN;
 
@@ -64,11 +68,20 @@ export function wholeView(boxes: Map<string, Box>, size: (id: string) => number 
 }
 
 /**
- * 进来时镜头停在哪。整棵放进来字还看得清就看整棵；看不清不缩小，按原大停在正看着的那一条附近，往下拖着看，其余靠小地图。
+ * 优先看整棵。开场只有三个主方向时，给它们让出「再长一个」占的空间。深层树仍按原大定位到正在看的方向。
  */
-export function openingView(boxes: Map<string, Box>, size: (id: string) => number | undefined, room: Room, focus?: string): Viewport {
+export function openingView(boxes: Map<string, Box>, size: (id: string) => number | undefined, room: Room, focus?: string, primary?: { ids: string[]; screen: ViewRoom }): Viewport {
   const whole = wholeView(boxes, size, room), at = boxes.get(focus ?? '') ?? boxes.get('origin')!;
-  if (legible(whole.zoom)) return whole;
+  const fits = legible(whole.zoom);
+  if (primary && (!focus || primary.ids.includes(focus))) {
+    const row = primary.ids.map(id => ({ ...boxes.get(id)!, height: size(id) ?? GUESS.card }));
+    // 详情已收起仍很窄时，先给出完整一排。带节点的链接优先保证选中卡可读。
+    const zoom = focus ? 1 : Math.max(.15, Math.min(1, (room.width - 2 * FRAME_PAD) / PRIMARY_SPAN));
+    const center = boxes.get('origin')!.x + ORIGIN_W / 2;
+    const start = fits ? whole : { x: room.width / 2 - center * zoom, y: room.card.height + FRAME_PAD, zoom };
+    return revealResults(start, row, primary.screen);
+  }
+  if (fits) return whole;
   const { width, height, card } = room, all = [...boxes], zoom = 1;
   const left = Math.min(...all.map(([, b]) => b.x)), right = Math.max(...all.map(([, b]) => b.x + b.w)), bottom = Math.max(...all.map(([id, b]) => b.y + (size(id) ?? 90)));
   return {
@@ -86,15 +99,15 @@ type ViewRoom = { width: number; height: number; below: number; over: Frame[] };
 export function revealResults(view: Viewport, cards: (Box & { height: number })[], room: ViewRoom): Viewport {
   if (!cards.length || !room.width || !room.height) return view;
   const row = {
-    l: Math.min(...cards.map(c => c.x)) - 10, r: Math.max(...cards.map(c => c.x + c.w)) + 10,
+    l: Math.min(...cards.map(c => c.x)) - RING, r: Math.max(...cards.map(c => c.x + c.w)) + RING,
     t: Math.min(...cards.map(c => c.y)) - 44, b: Math.max(...cards.map(c => c.y + c.height)) + 10,
   };
   // 顶部的按钮、小地图与底部停靠条都不随画布缩放。
   const top = Math.max(14, ...room.over.map(o => o.b + 8)), bottom = room.height - Math.max(14, room.below);
-  const fit = Math.min((room.width - 28) / (row.r - row.l), (bottom - top) / (row.b - row.t));
+  const fit = Math.min((room.width - 2 * FRAME_PAD) / (row.r - row.l), (bottom - top) / (row.b - row.t));
   const zoom = Math.min(view.zoom, Math.max(READABLE / BODY, fit));
   // 放不下整排时从第一张开始读，避免把左右两张各切掉一半。
-  const x = Math.max(14 - row.l * zoom, Math.min(view.x, room.width - 14 - row.r * zoom));
+  const x = Math.max(FRAME_PAD - row.l * zoom, Math.min(view.x, room.width - FRAME_PAD - row.r * zoom));
   const y = Math.max(top - row.t * zoom, Math.min(view.y, bottom - row.b * zoom));
   return zoom === view.zoom && x === view.x && y === view.y ? view : { x, y, zoom };
 }

@@ -195,6 +195,46 @@ test('没有显卡：一帧都不画，用静态图，点「播放动效」才�
   await expect(page.locator(id('play-motion'))).toHaveCount(0);
 });
 
+for (const width of [1280, 1024, 800]) test(`首次生成三条主方向时右侧栏不遮卡，整排操作可点 ${width}`, async ({ page }, testInfo) => {
+  await page.setViewportSize({ width, height: 720 });
+  await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: width === 1024 ? 'light' : 'dark' });
+  await installEmergenceFixture(page, { thinkMs: 300 });
+  await home(page);
+  await page.getByTestId('question').fill('写四项方案首页，怎么写？');
+  await page.getByTestId('compose-launch').click();
+  const side = page.getByRole('complementary', { name: '选定的方向' });
+  const cards = page.locator('.react-flow__node-emergence');
+  await expect(cards).toHaveCount(3, { timeout: 40000 });
+  await expect(side).toHaveCount(width === 1280 ? 1 : 0);
+  const measure = () => cards.evaluateAll(nodes => {
+    const pane = document.querySelector('.react-flow__pane')!.getBoundingClientRect();
+    return nodes.map(n => {
+      const r = n.getBoundingClientRect();
+      const actions = [...n.querySelectorAll('footer button')].map(button => {
+        const b = button.getBoundingClientRect();
+        return button.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2));
+      });
+      return { left: r.left - pane.left, right: pane.right - r.right, top: r.top - pane.top, bottom: pane.bottom - r.bottom, width: r.width, actions };
+    });
+  });
+  const checkVisible = (lastOnly = false) => expect(async () => {
+    const row = await measure();
+    expect(row).toHaveLength(3);
+    for (const card of lastOnly ? row.slice(-1) : row) {
+      expect(Math.min(card.left, card.right, card.top, card.bottom)).toBeGreaterThanOrEqual(10);
+      expect(card.actions).toEqual([true, true]);
+      expect(card.width).toBeGreaterThan(width === 800 ? 170 : 200);
+    }
+  }).toPass({ timeout: 5000 });
+  await checkVisible();
+  await page.screenshot({ path: testInfo.outputPath('opening.png') });
+  if (width < 1280) {
+    await cards.last().click();
+    await expect(side).toBeVisible();
+    await checkVisible(true);
+  }
+});
+
 test.describe('画布', () => {
   test.use({ viewport: { width: 1280, height: 800 } });
   for (const tree of ['t-map', 't-big']) test(`${tree}：点哪条，哪条连外圈和行星整个露出来，不压在浮着的东西下面`, async ({ page }) => {

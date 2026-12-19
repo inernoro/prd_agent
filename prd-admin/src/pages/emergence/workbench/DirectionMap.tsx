@@ -17,7 +17,7 @@ import { NodeBar } from './NodeBar';
 import { Cracks, DreamFace } from './FlatArt';
 import { DreamAsk } from './DreamAsk';
 import { DirectionFace, planetOf, Sun } from './Stars';
-import { branchTurns, deferFraming, inBand, LANE, latestOpen, layoutTree, openingView, pathTo, reveal, revealResults, ROW_GAP, shelfOf, tidyOrder, wholeView, type Box } from './treeLayout';
+import { branchTurns, deferFraming, inBand, LANE, latestOpen, layoutTree, openingView, pathTo, PRIMARY_WIDTH, reveal, revealResults, ROW_GAP, shelfOf, tidyOrder, wholeView, type Box } from './treeLayout';
 
 /**
  * 整棵树都在这里：原点、方向、往下拆的、组合、设想，还有每个方向做成的作品。
@@ -503,7 +503,9 @@ function MapInner({ session, narrow = false, capture, orderKey }: MapProps & { o
   const viewRoom = useCallback(() => {
     const { width, height } = store.getState(), map = document.querySelector('[data-testid=direction-map]')!.getBoundingClientRect();
     const over = [...document.querySelectorAll('.emw-mapbar > button, .emw-mini, .emw-zoom')].map(el => el.getBoundingClientRect()).filter(r => r.width > 0).map(r => ({ l: r.left - map.left, t: r.top - map.top, r: r.right - map.left, b: r.bottom - map.top }));
-    return { width, height, below: latest.current.dense ? 92 : 14, over };
+    // 窄窗手动展开详情时，方向操作条可能只能停到底部。平移前它还在画面外，提前留出位置。
+    const now = latest.current, dock = now.dense || (now.picked && now.directions.length === 3 && width < PRIMARY_WIDTH);
+    return { width, height, below: dock ? 92 : 14, over };
   }, [store]);
   const bare = useCallback((view: Viewport, card: { l: number; t: number; r: number; b: number }) => reveal(view, card, viewRoom()), [viewRoom]);
   const shown = useCallback((view: Viewport, id?: string): Viewport => {
@@ -559,8 +561,13 @@ function MapInner({ session, narrow = false, capture, orderKey }: MapProps & { o
     if (!width || !now.target.size) return;
     const room = { width, height, card: cardSize(), dense: now.dense }, size = (id: string) => now.sizes.get(id)?.height;
     const boxes = all && held.current.size ? new Map([...now.target].map(([id, box]) => [id, { ...box, ...held.current.get(id) }])) : now.target;
-    void flow.setViewport(all ? wholeView(boxes, size, room) : shown(openingView(boxes, size, room, now.focus), now.picked), { duration: isStill() ? 0 : 420 });
-  }, [flow, store, shown]);
+    const primary = !all && !now.dense && now.directions.length === 3 && !held.current.size
+      ? { ids: now.directions.map(d => d.id), screen: viewRoom() } : undefined;
+    // 窄窗在绘制前会收起自动展开的详情，首屏只看仍然选中的卡，忽略上次的焦点。
+    const focus = primary ? now.picked : now.focus;
+    const view = all ? wholeView(boxes, size, room) : shown(openingView(boxes, size, room, focus, primary), now.picked);
+    void flow.setViewport(view, { duration: isStill() ? 0 : 420 });
+  }, [flow, store, shown, viewRoom]);
   useEffect(() => {
     if (capture || follow.current) return;
     return deferFraming(viewEpoch, 120, () => frame());
