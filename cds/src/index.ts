@@ -83,6 +83,7 @@ import { platformTasks } from './services/platform-tasks.js';
 import { BackupRetentionService } from './services/backup-retention.js';
 import { OwnedResourceLifecycle } from './services/owned-resource-task.js';
 import { IMAGE_CACHE_DISK_RESERVE_BYTES, ImageCacheGovernance, collectImageCacheReferences, configureImageCacheGovernance } from './services/image-cache-governance.js';
+import { rememberReclaim } from './services/preview-reclaim.js';
 import { startReclaimSchedule } from './services/reclaim-lock.js';
 import { r2BackupConfigFromEnv, uploadAndVerifyR2Backup } from './services/infra-backup-r2.js';
 import { evaluateInfrastructureHealth, infrastructureContainerHealth } from './services/infrastructure-health.js';
@@ -3140,7 +3141,7 @@ if (process.env.CDS_USE_FORWARDER === '1') {
 // coolFn: stop all containers of a branch but keep the branch entry in state.
 // A later explicit deploy/webhook/cdscli action can bring it back to HOT;
 // passive preview requests must only show state and must not start containers.
-schedulerService.setCoolFn(async (slug: string) => {
+schedulerService.setCoolFn(async (slug: string, cause = 'capacity') => {
   const branch = stateService.getBranch(slug);
   if (!branch) return;
   const branchOperationLease = beginBackgroundBranchOperation({
@@ -3252,17 +3253,15 @@ schedulerService.setCoolFn(async (slug: string) => {
     trigger: 'scheduler',
   });
   branch.status = 'idle';
-  // 2026-05-14: 记录调度器降温原因，让用户在 UI 上看清"为什么变灰"。
-  // 区分空闲降温和容量驱逐，便于排查。
+  // 直接记录实际触发条件，避免按空闲时长推断错误。
   branch.lastStoppedAt = new Date().toISOString();
-  const idleTTLSec = config.scheduler?.idleTTLSeconds ?? 900;
-  const lastAccessMs = branch.lastAccessedAt ? Date.parse(branch.lastAccessedAt) : 0;
-  const idleSec = lastAccessMs > 0 ? Math.floor((Date.now() - lastAccessMs) / 1000) : 0;
-  if (lastAccessMs > 0 && idleSec >= idleTTLSec) {
-    branch.lastStopReason = `调度器：空闲 ${Math.floor(idleSec / 60)} 分钟，超过 ${Math.floor(idleTTLSec / 60)} 分钟阈值自动降温`;
-  } else {
-    branch.lastStopReason = '调度器：超出热容量上限被驱逐（LRU）';
-  }
+  const reason = { idle: '超过空闲时间上限', capacity: '热分支数量达到上限',
+    memory: '预览内存达到上限', startup: '为等待启动的部署释放内存' }[cause];
+  branch.lastStopReason = `调度器自动降温，${reason}。已停止预览，保留容器以便唤醒。`;
+  rememberReclaim(branch, { at: branch.lastStoppedAt, cause, result: 'cooled', reason: branch.lastStopReason });
+  activeServerEventLogStore?.record({ category: 'container', severity: 'info', source: 'preview-retention',
+    action: 'preview.cooled', projectId: branch.projectId, branchId: branch.id, message: branch.lastStopReason,
+    details: { cause, services: Object.keys(branch.services) } });
   branch.lastStopSource = 'scheduler';
   // 同步追加项目活动日志，便于在分支日志面板里看到时间线。
   try {
@@ -4141,6 +4140,16 @@ const removeExpiredLifecycleBranch = async (id: string): Promise<void> => {
 };
 
 const branchLifecycleService = new BranchLifecycleService({
+  pressure: {
+    shell, instance: computeCdsInstanceId(config.repoRoot),
+    usage() {
+      if (isPreviewInstance() || !janitorService.isEnabled() || isSelfUpdateDraining(Date.now())) return null;
+      const root = resolveDockerDataRoot();
+      const sample = root && defaultDiskUsage(root);
+      if (!sample || !(sample.totalBytes > 0) || !(sample.freeBytes >= 0)) return null;
+      return Math.floor((sample.totalBytes - sample.freeBytes) * 100 / sample.totalBytes);
+    },
+  },
   state: stateService,
   observed: getObservedRunningContainerNames,
   active: id => branchOperationCoordinator.getActiveOperations(id).length > 0,

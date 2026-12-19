@@ -13,6 +13,7 @@ interface ServerEvent {
   category: 'container' | 'docker' | 'system';
   severity: 'info' | 'warn' | 'error';
   source: string;
+  requestId?: string | null;
   action: string;
   message?: string;
   branchId?: string | null;
@@ -36,7 +37,8 @@ const LOG_SEVERITY_FILTERS: Array<{ value: '' | 'warn' | 'error'; label: string 
 
 export default function LogCenterTab({ projectId, refresh }: { projectId?: string; refresh:number }): JSX.Element {
   const [minSeverity, setMinSeverity] = useState<'' | 'warn' | 'error'>('');
-  const [artifactOnly, setArtifactOnly] = useState(false);
+  const [source, setSource] = useState('');
+  const artifactOnly = source === ARTIFACT_VERIFICATION_SOURCE;
   const [state, setState] = useState<LogCenterState>({ status: 'loading' });
   const activeRead = useRef<AbortController | null>(null);
 
@@ -50,6 +52,7 @@ export default function LogCenterTab({ projectId, refresh }: { projectId?: strin
       const observedAt = Date.now();
       const qs = new URLSearchParams({ limit: artifactOnly ? String(ARTIFACT_VERIFICATION_SAMPLE_LIMIT) : '200' });
       if (projectId) qs.set('projectId', projectId);
+      if (source) qs.set('source', source);
       if (artifactOnly) {
         qs.set('source', ARTIFACT_VERIFICATION_SOURCE);
         qs.set('since', new Date(observedAt - 2 * ARTIFACT_VERIFICATION_DAY_MS).toISOString());
@@ -69,7 +72,7 @@ export default function LogCenterTab({ projectId, refresh }: { projectId?: strin
     } finally {
       if (activeRead.current === controller) activeRead.current = null;
     }
-  }, [projectId, minSeverity, artifactOnly]);
+  }, [projectId, minSeverity, artifactOnly, source]);
 
   useEffect(() => {
     void load();
@@ -88,9 +91,13 @@ export default function LogCenterTab({ projectId, refresh }: { projectId?: strin
         <span className="text-xs text-muted-foreground">
           权威系统事件日志（容器 / docker / 系统）{projectId ? ' · 本项目' : ' · 全实例'}。
         </span>
-        <div className="ml-auto flex items-center gap-1.5">
+        <div className="ml-auto flex flex-wrap items-center gap-1.5">
           <Button type="button" variant={artifactOnly ? 'default' : 'outline'} size="sm" aria-pressed={artifactOnly}
-            onClick={() => setArtifactOnly(value => !value)}>镜像核验</Button>
+            onClick={() => setSource(artifactOnly ? '' : ARTIFACT_VERIFICATION_SOURCE)}>镜像核验</Button>
+          {([['preview-retention', '资源回收'], ['api-incidents', '接口异常']] as const).map(([key, label]) => (
+            <Button key={key} type="button" size="sm" variant={source === key ? 'default' : 'outline'}
+              aria-pressed={source === key} onClick={() => setSource(source === key ? '' : key)}>{label}</Button>
+          ))}
           {!artifactOnly && LOG_SEVERITY_FILTERS.map((f) => (
             <button
               key={f.value || 'all'}
@@ -152,6 +159,7 @@ function LogRow({ ev }: { ev: ServerEvent }): JSX.Element {
         </span>
         <span className="font-medium text-foreground/80">{ev.source}</span>
         <span className="text-muted-foreground">/ {ev.action}</span>
+        {ev.source === 'api-incidents' && ev.requestId ? <code>请求 {ev.requestId}</code> : null}
         {ev.branchId ? <span className="truncate font-mono text-muted-foreground/80">{ev.branchId}</span> : null}
         {ev.source === ARTIFACT_VERIFICATION_SOURCE && ev.profileId ? <span className="break-all">{ev.profileId}</span> : null}
         <span className="ml-auto shrink-0 text-muted-foreground/65">{formatRelativeTime(ev.ts)}</span>

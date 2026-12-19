@@ -60,7 +60,8 @@ export interface SchedulerSnapshot {
 }
 
 export type WakeFn = (slug: string) => Promise<void>;
-export type CoolFn = (slug: string) => Promise<void>;
+export type CoolingCause = 'idle' | 'capacity' | 'memory' | 'startup';
+export type CoolFn = (slug: string, cause: CoolingCause) => Promise<void>;
 
 /**
  * Minimal clock interface so tests can inject deterministic time.
@@ -423,14 +424,14 @@ export class SchedulerService {
    * The coolFn is responsible for stopping containers and updating service statuses.
    * Pinned branches are never cooled — the call is a silent no-op.
    */
-  async markCold(slug: string): Promise<void> {
+  async markCold(slug: string, cause: CoolingCause = 'capacity'): Promise<void> {
     if (this.coolingTasks.has(slug)) return;
-    const task = this.performCold(slug);
+    const task = this.performCold(slug, cause);
     this.coolingTasks.set(slug, task);
     try { await task; } finally { this.coolingTasks.delete(slug); }
   }
 
-  private async performCold(slug: string): Promise<void> {
+  private async performCold(slug: string, cause: CoolingCause): Promise<void> {
     if (!this.isEnabled()) return;
     const branch = this.stateService.getBranch(slug);
     if (!branch) return;
@@ -444,7 +445,7 @@ export class SchedulerService {
 
     try {
       if (this.coolFn) {
-        await this.coolFn(slug);
+        await this.coolFn(slug, cause);
       }
       branch.heatState = 'cold';
       this.stateService.save([{ kind: 'branches', id: slug }]);
@@ -651,7 +652,7 @@ export class SchedulerService {
       if (!victim || this.failedCooling.has(victim.id)) this.failedCooling.clear();
       if (!victim) return;
       try {
-        await this.markCold(victim.id);
+        await this.markCold(victim.id, startupPressure ? 'startup' : 'memory');
       } catch (error) {
         this.failedCooling.add(victim.id);
         throw error;
@@ -668,7 +669,7 @@ export class SchedulerService {
       if (lastAccess <= 0) continue; // never accessed; don't cool yet
       if (now - lastAccess > idleTTLMs) {
         try {
-          await this.markCold(branch.id);
+          await this.markCold(branch.id, 'idle');
         } catch (err) {
           console.error(`[scheduler] idle cool failed for "${branch.id}":`, (err as Error).message);
         }

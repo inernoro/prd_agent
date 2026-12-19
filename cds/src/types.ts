@@ -962,6 +962,16 @@ export interface BranchPin {
   authorizationRef?: string;
 }
 
+export type PreviewReclaimRecord = {
+  at: string;
+  cause: 'startup' | 'memory' | 'idle' | 'capacity' | 'disk';
+  result: 'cooled' | 'pending' | 'removed' | 'unconfirmed' | 'cancelled';
+  profileId?: string;
+  containerId?: string;
+  usedPercent?: number;
+  reason: string;
+};
+
 export interface BranchEntry {
   /** CDS login required at this branch's registered HTTPS site. */
   hostedSso?: import('./services/hosted-sso.js').HostedSsoConfig;
@@ -1307,6 +1317,8 @@ export interface BranchEntry {
    * 状态（那个走 errorMessage）。UI 上配合 lastStopReason / lastStopSource 展示，
    * 解决"分支莫名变灰用户不知道为什么"的问题。
    */
+  /** Bounded history survives restart, archive restoration and new deployments. */
+  previewReclaims?: PreviewReclaimRecord[];
   lastStoppedAt?: string;
   /**
    * 停止原因的人类可读短语，UI 直接展示。例如：
