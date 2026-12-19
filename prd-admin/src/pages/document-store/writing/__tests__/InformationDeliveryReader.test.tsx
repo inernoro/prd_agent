@@ -46,6 +46,96 @@ async function renderRun(runId: string) {
     <Routes><Route path="/read/:storeId/:runId" element={<InformationDeliveryReaderPage />} /></Routes>
   </MemoryRouter>));
 }
+function archiveWithDecisions(texts: string[]) {
+  const html = '<blockquote>第二个工作日关闭</blockquote><blockquote>提交当天关闭</blockquote>';
+  vi.mocked(readInformationDeliveryArchive).mockResolvedValue({
+    success: true, error: null, data: {
+      title: '时限', confirmedAt: '2026-11-20T08:00:00Z', resultHash: 'fixed',
+      sources: [], html, course: JSON.stringify({ chapters, openQuestions: [] }),
+      media: [{ format: 'audio', chapters }],
+      authorDecisions: texts.map((text, index) => ({ id: 'private-' + index, revision: index + 1, text })),
+    },
+  });
+  return html;
+}
+
+it('已有归档在教程、音频和网页之前直接显示作者裁定，网页引文保持原样', async () => {
+  const ruling = '以提交当天 16:00 前为准。16:00 整已超时，还要审核人明确批准并记录原因。';
+  const original = archiveWithDecisions([ruling]);
+  await renderRun('a');
+  const context = container.querySelector('details[aria-label="已应用的作者裁定"]') as HTMLDetailsElement;
+  expect(context?.open).toBe(true);
+  expect(context.textContent).toContain(ruling);
+  expect(context.textContent).not.toContain('private-');
+  const before = (element: Element) => Boolean(context.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING);
+  expect(before(container.querySelector('article')!)).toBe(true);
+  const button = (name: string) => Array.from(container.querySelectorAll('button')).find(node => node.textContent === name)!;
+  expect(before(button('打开音频讲解'))).toBe(true);
+  await act(async () => button('浏览网页').click());
+  const page = container.querySelector('iframe')!;
+  expect(context.open && before(page)).toBe(true);
+  expect(page.srcdoc).toContain(original);
+  expect(page.srcdoc).not.toContain(ruling);
+  expect(page.getAttribute('sandbox')).toBe('');
+  await act(async () => button('核对原文').click());
+  expect(container.querySelector('h2')?.textContent).toBe('原文与作者裁定');
+  expect(document.activeElement).toBe(container.querySelector('h2'));
+  expect(container.textContent?.split(ruling)).toHaveLength(2);
+});
+
+it('不同补答按最新在前展示，文字和内部编号均不能作为 HTML 写入网页，切换任务不串稿', async () => {
+  const first = '旧版要求周三通知';
+  const latest = '改为周一通知。<b>保留原文</b>';
+  archiveWithDecisions([first, latest]);
+  await renderRun('a');
+  const context = container.querySelector('details[aria-label="已应用的作者裁定"]')!;
+  expect(Array.from(context.querySelectorAll('li p')).map(p => p.textContent)).toEqual([latest, first]);
+  expect(context.querySelector('b')).toBeNull();
+  expect(context.textContent).not.toContain('private-');
+  await act(async () => context.querySelector('summary')!.click());
+  expect(context.hasAttribute('open')).toBe(false);
+  archiveWithDecisions([]);
+  await renderRun('b');
+  expect(container.querySelector('details[aria-label="已应用的作者裁定"]')).toBeNull();
+  expect(container.textContent).not.toContain(first);
+});
+
+it('转到原文核对仍按最新在前逐条展示，旧答不能变成首条行动要求', async () => {
+  const first = '周三通知';
+  const latest = '改为周一通知';
+  archiveWithDecisions([first, latest]);
+  await renderRun('a');
+  await act(async () => Array.from(container.querySelectorAll('button')).find(b => b.textContent === '核对原文')!.click());
+  const context = container.querySelector('section[aria-label="作者裁定"]')!;
+  expect(Array.from(context.querySelectorAll('li p')).map(p => p.textContent)).toEqual([latest, first]);
+  expect(context.textContent).toContain('最新在前');
+  expect(context.textContent).not.toContain('private-');
+});
+
+it('长补答不会把原文操作挤到列表之后，每条原话都能用键盘滚读', async () => {
+  const messages = Array.from({ length: 8 }, (_, n) => n + '先核对原文。'.repeat(160));
+  archiveWithDecisions(messages);
+  await renderRun('a');
+  const context = container.querySelector('details[aria-label="已应用的作者裁定"]')!;
+  const list = context.querySelector('ol')!;
+  expect(list.tabIndex).toBe(0);
+  expect(list.classList.contains('overflow-y-auto')).toBe(true);
+  expect(list.className).toMatch(/max-h-/);
+  expect(Array.from(list.querySelectorAll('p')).map(p => p.textContent)).toEqual([...messages].reverse());
+  expect(context.querySelector('button')!.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
+it('没有权限读取归档时不保留上一次裁定', async () => {
+  const ruling = '财务确认后才可付款';
+  archiveWithDecisions([ruling]);
+  await renderRun('a');
+  expect(container.textContent).toContain(ruling);
+  vi.mocked(readInformationDeliveryArchive).mockResolvedValue({ success: false, data: null, error: { code: 'FORBIDDEN', message: '无权访问' } });
+  await renderRun('forbidden');
+  expect(container.textContent).toContain('无权访问');
+  expect(container.textContent).not.toContain(ruling);
+});
+
 it('读者直达页使用当前主题的不透明底色，末行和焦点为手机悬浮入口留出空间', async () => {
   await renderRun('a');
   expect(container.querySelector('main')?.classList.contains('bg-[var(--bg-primary)]')).toBe(true);

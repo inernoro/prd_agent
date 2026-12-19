@@ -1515,12 +1515,15 @@ public static class DesignArtifactWorkspaceContract
                 workspaceInstruction += "\n从 current/ 的已保存草稿继续，在可编辑副本中保留已经核实的内容与依据。";
             if (corrections.Length > 0)
                 workspaceInstruction += "\n读取 knowledge/author-corrections.md。按编号应用本轮新增裁定，保留原条文并标出裁定位置。"
-                    + "保留草稿中已应用的裁定及其定位，保持原执行含义。课程 JSON 的 appliedCorrections 数组按顺序记录所有已写入的裁定 ID，各只出现一次。";
+                    + "同一事项的明确更正以最新裁定为准，未涉及的条件继续保留。标明被替代的要求和出处，编辑要求不改变业务规则。"
+                    + "若更正范围不清，只追问影响行动的剩余歧义。课程 JSON 的 appliedCorrections 数组按顺序记录所有已写入的裁定 ID，各只出现一次。";
         }
         if (run.DeliveryTemplateId != null)
         {
             workspaceInstruction += "\n核对操作顺序，先判断前提再执行，不要在提交后才判断是否满足条件。"
-                + "同一引用文档的文件名和正文标题是同一份资料，只列一项，按实际来源和段落定位。";
+                + "同一引用文档的文件名和正文标题是同一份资料，只列一项，按实际来源和段落定位。"
+                + "\n再读两个文件自查。原文明示多种做法都允许，且没有额外限制时，不得追问由谁选择或另设选择标准。只保留影响行动的条件冲突或缺失。"
+                + "对已裁定的冲突，检查读者首次看到各条要求时，能否在同一位置知道按哪条执行和例外怎么办。若不能，先补上裁定，再交付。";
         }
         if (outline != null)
         {

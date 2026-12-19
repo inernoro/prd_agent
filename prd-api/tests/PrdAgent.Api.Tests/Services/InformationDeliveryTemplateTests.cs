@@ -168,6 +168,77 @@ public sealed class InformationDeliveryTemplateTests
     }
 
     [Fact]
+    public void RevisionsKeepUnrelatedConditionsWhileReplacingOnlyExplicitCorrections()
+    {
+        var run = new DesignArtifactRun
+        {
+            Id = "updates", UserId = "author", Operation = DesignArtifactOperations.Generate,
+            DeliveryTemplateId = "team-tutorial", DeliverySessionContainers = true,
+            DeliveryAppliedRevision = 1, DeliveryCorrectionRevision = 3,
+            DeliveryCheckpoint = new("saved", "hash", "previous", "input", 1, null, DateTime.UtcNow),
+            DeliveryCorrections = [
+                new("schedule", 1, "周三通知，保留书面回执。", DateTime.UtcNow),
+                new("weekday", 2, "通知时间从周三改到周一。", DateTime.UtcNow),
+                new("style", 3, "缩短第二章。", DateTime.UtcNow)
+            ]
+        };
+        var files = DesignArtifactWorkspaceContract.BuildInputPackage(run, null).Files;
+        using var task = JsonDocument.Parse(Convert.FromBase64String(files.Single(item => item.Path == "brief/task.json").ContentBase64));
+        var instruction = task.RootElement.GetProperty("input").GetProperty("userSupplied").GetProperty("instruction").GetString();
+        Assert.Contains("同一事项的明确更正", instruction);
+        Assert.Contains("未涉及的条件继续保留", instruction);
+        Assert.Contains("编辑要求不改变业务规则", instruction);
+        Assert.DoesNotContain("保持原执行含义", instruction);
+        var corrections = Encoding.UTF8.GetString(Convert.FromBase64String(files.Single(item => item.Path == "knowledge/author-corrections.md").ContentBase64));
+        Assert.Contains("裁定 1 · 已应用", corrections);
+        Assert.Contains("周三通知，保留书面回执。", corrections);
+        Assert.Contains("裁定 2 · 本轮新增", corrections);
+        Assert.Contains("裁定 3 · 本轮新增", corrections);
+        Assert.Contains("通知时间从周三改到周一", corrections);
+        Assert.Contains("缩短第二章", corrections);
+    }
+
+    [Fact]
+    public void OpenChoicesDoNotCreateAnApprovalStepOrEraseRealGaps()
+    {
+        const string terms = "普通材料可以现场交，也可以邮寄。紧急件少于 10 份现场交，超过 10 份邮寄。";
+        var run = new DesignArtifactRun
+        {
+            Id = "choice", UserId = "author", Operation = DesignArtifactOperations.Generate,
+            DeliveryTemplateId = "team-tutorial", DeliverySessionContainers = true,
+            UploadedSources = [new() { FileName = "递交说明.md", Content = terms }],
+        };
+        var brief = DesignArtifactWorkspaceContract.BuildInputPackage(run, null).Files.Single(item => item.Path == "brief/task.json");
+        using var task = JsonDocument.Parse(Convert.FromBase64String(brief.ContentBase64));
+        Assert.Single(task.RootElement.GetProperty("input").GetProperty("pendingBoundaries").EnumerateArray());
+        var instruction = task.RootElement.GetProperty("input").GetProperty("userSupplied").GetProperty("instruction").GetString();
+        Assert.Contains("原文明示多种做法都允许", instruction);
+        Assert.Contains("不得追问由谁选择", instruction);
+        Assert.Contains("条件冲突或缺失", instruction);
+        Assert.Contains("同一位置", instruction);
+        Assert.Contains("Preserve explicitly allowed alternatives", DesignArtifactPromptBuilder.BuildRemoteEnvelope(run));
+        Assert.Equal(terms, run.UploadedSources[0].Content);
+    }
+
+    [Fact]
+    public void ReadersGetTheCurrentRuleBeforeCompetingQuotesAndHearTheSourceTitle()
+    {
+        foreach (var template in InformationDeliveryTemplates.All)
+        {
+            var instruction = template.BuildInstructions(null);
+            Assert.Contains("先写生效条件、例外和对应行动", instruction);
+            Assert.Contains("就地标明已被哪一条裁定替代", instruction);
+            Assert.Contains("原文标题和小节", instruction);
+            Assert.Contains("总量与每份上限", instruction);
+            Assert.DoesNotContain("第二个工作日", instruction);
+        }
+        var run = new DesignArtifactRun { DeliveryTemplateId = "team-tutorial" };
+        Assert.Contains("before competing quotes", DesignArtifactPromptBuilder.BuildRemoteEnvelope(run));
+        run.DeliveryTemplateId = null;
+        Assert.DoesNotContain("before competing quotes", DesignArtifactPromptBuilder.BuildRemoteEnvelope(run));
+    }
+
+    [Fact]
     public void RequireDecisionsOnlyForGapsThatChangeTheAssignedTask()
     {
         var template = InformationDeliveryTemplates.All.First();

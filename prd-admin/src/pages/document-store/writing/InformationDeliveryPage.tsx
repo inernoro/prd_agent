@@ -831,7 +831,7 @@ function DeliveryArchiveForm({ storeId, run, onArchiving, onArchived }: { storeI
         : '接收者需有当前知识库和引用来源的访问权限。'}</p>
       {!!run.uploadedSources?.length && <label className="flex items-start gap-2 text-sm"><input className="mt-1" type="checkbox" checked={sharing}
         onChange={(event) => setSharing(event.currentTarget.checked)} />允许有权读本库和引用来源的人查阅成品及我上传的原文快照</label>}
-      {Boolean(run.deliveryAppliedRevision) && <p className="text-xs text-token-secondary">已应用的作者裁定会和原文依据一起交给接收者。</p>}
+      {Boolean(run.deliveryAppliedRevision) && <p className="text-xs text-token-secondary">接收者会先看到已应用的补答。请核对开头的行动和例外，确认旧要求已标明。</p>}
       <label className="flex items-start gap-2 text-sm"><input className="mt-1" type="checkbox" checked={confirmed}
         onChange={(event) => setConfirmed(event.currentTarget.checked)} />我已核对这版成品和来源</label>
       <Button variant="primary" onClick={() => void submit()} disabled={!confirmed || busy}>{busy ? '正在归档' : '归档'}</Button>
@@ -844,6 +844,35 @@ export function InformationDeliveryReaderPage() {
   useApplyDocumentTheme(useLocation().pathname);
   const { storeId = '', runId = '' } = useParams();
   return <InformationDeliveryReader key={`${storeId}:${runId}`} storeId={storeId} runId={runId} />;
+}
+
+// 只读同一归档的授权响应。已有正文和旧引文保持原样，不从补答文本推测哪些条件失效。
+function ReaderDecisions({ decisions, onSources }: {
+  decisions: InformationDeliveryArchive['authorDecisions'];
+  onSources?: () => void;
+}) {
+  if (!decisions?.length) return null;
+  const current = [...decisions].sort((a, b) => b.revision - a.revision);
+  const title = '作者裁定与补充' + (current.length > 1 ? '（最新在前）' : '');
+  const list = <ol tabIndex={0} aria-label="本版补答原话"
+    className="grid max-h-[36dvh] gap-3 overflow-y-auto rounded-sm [overflow-wrap:anywhere]">
+    {current.map(item => <li key={item.id} className="min-w-0">
+      {current.length > 1 && <span className="text-xs text-token-secondary">第 {item.revision} 次补充</span>}
+      <p className="whitespace-pre-wrap break-words text-sm leading-relaxed">{item.text}</p>
+    </li>)}
+  </ol>;
+  if (!onSources) return <section aria-label="作者裁定" className="my-4 border-b border-token-subtle pb-4">
+    <h3 className="mb-2 font-semibold">{title}</h3>
+    {list}
+  </section>;
+  return <details open aria-label="已应用的作者裁定" className="mt-4 rounded-xl border border-token-subtle bg-token-nested px-4 text-sm">
+    <summary className="cursor-pointer py-3 font-semibold">{title}</summary>
+    <div className="mb-2 flex items-center justify-between gap-3 text-xs text-token-secondary">
+      <span>同一事项以最新明确裁定为准，其他条件仍保留。</span>
+      <button type="button" className="min-h-11 shrink-0 text-sm text-token-primary underline md:min-h-8" onClick={onSources}>核对原文</button>
+    </div>
+    <div className="pb-4">{list}</div>
+  </details>;
 }
 
 function InformationDeliveryReader({ storeId, runId }: { storeId: string; runId: string }) {
@@ -870,6 +899,7 @@ function InformationDeliveryReader({ storeId, runId }: { storeId: string; runId:
       {!result && !error && <p role="status" className="mt-4">正在读取成品</p>}
       {result && <div className="mt-4">
         <h1 className="text-2xl font-semibold">{result.title || '信息传递'}</h1>
+        {view !== 'sources' && <ReaderDecisions decisions={result.authorDecisions} onSources={() => setView('sources')} />}
         {!!result.media?.length && <DeliveryMediaPreview storeId={storeId} runId={runId} media={result.media} course={result.course} />}
         <SegmentPills<'course' | 'web' | 'sources'> className="my-4" ariaLabel="成品阅读方式" value={view} onChange={setView}
           options={[{ value: 'course', label: '按教程阅读' }, { value: 'web', label: '浏览网页' }, { value: 'sources', label: '查看原文' }]} />
@@ -878,16 +908,8 @@ function InformationDeliveryReader({ storeId, runId }: { storeId: string; runId:
           {view === 'web' && <DeliveryHtml content={result.html} />}
           {view === 'sources' && <>
             <h2 ref={sourcesHeading} tabIndex={-1} className="text-lg font-semibold">原文与作者裁定</h2>
+            <ReaderDecisions decisions={result.authorDecisions} />
             <DeliverySources sources={result.sources} />
-            {!!result.authorDecisions?.length && <section className="mt-5 border-t border-token-subtle pt-3" aria-label="作者裁定">
-              <h3 className="font-semibold">作者裁定</h3>
-              <ol className="mt-2 grid gap-3">
-                {result.authorDecisions.map(item => <li key={item.id}>
-                  <p className="text-sm font-medium">裁定 {item.revision}</p>
-                  <p className="mt-1 whitespace-pre-wrap break-words text-sm">{item.text}</p>
-                </li>)}
-              </ol>
-            </section>}
           </>}
         </section>
       </div>}

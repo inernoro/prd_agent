@@ -1430,6 +1430,8 @@ internal static class DesignArtifactPromptBuilder
                         : "")
                     + " Cite the original document title and section, or the author decision. Never copy workspace paths or internal identifiers into questions, sources, narration or the page, even in drafts."
                     + " Only ask about missing facts that change the requested actions. Group related gaps, retain unresolved conflicts and omit optional extensions."
+                    + " Preserve explicitly allowed alternatives. Do not turn a free choice into a missing decision. Keep genuine conflicts and gaps open."
+                    + " Show the applicable decision and exceptions before competing quotes. Label superseded rules where quoted. Use document headings for spoken citations."
                     + " Complete /workspace/index.html and the course. Base practice questions and answers on the original conditions. Do not invent example quantities. Keep unresolved points visible in both files for the author."
                 : "Read the workspace task and referenced files, then implement it now. Continue using tools until /workspace/index.html exists and is complete. Do not stop after analysis, a plan, or a progress summary.",
         }, RemoteEnvelopeJsonOptions);
