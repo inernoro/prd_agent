@@ -225,7 +225,15 @@ export interface QcSourceVideoJob {
   siteId?: string | null;
 }
 
+export interface QcProjectSource {
+  sessionId: string;
+  revision: string;
+  path: string;
+  commit?: string | null;
+}
+
 export interface QcRun {
+  project?: QcProjectSource | null;
   /** 从涌现的一条方向带来的 */
   emergenceWorkId?: string | null;
   /** 服务端替这条方向放进来的资料，改一版时会重新放 */
@@ -287,6 +295,7 @@ export interface QcRun {
 }
 
 export interface QcWork {
+  project?: QcProjectSource | null;
   aspect?: QcAspect;
   posterUrl?: string | null;
   runId: string;

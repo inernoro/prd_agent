@@ -22,6 +22,9 @@ public class InfraAgentSession
     public string? ProjectRevision { get; set; }
     public string? ProjectCommit { get; set; }
     public string? ProjectPreviewPath { get; set; }
+    // 只保存当前已审批提交中可预览的网页。工作区清空后不从可变的预览地址取稿。
+    [System.Text.Json.Serialization.JsonIgnore]
+    public ProjectApprovedPage[]? ProjectApprovedPages { get; set; }
     public InfraProjectRecovery? ProjectRecovery { get; set; }
 
     // 仅旧版专用池重建后的第一条消息需要携带上下文。不会把历史内容存到会话元数据。
@@ -280,3 +283,5 @@ public static class InfraAgentToolPolicies
         _ => false
     };
 }
+
+public sealed record ProjectApprovedPage(string Path, string PreviewHtml);

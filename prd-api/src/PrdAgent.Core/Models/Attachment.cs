@@ -48,5 +48,7 @@ public class Attachment
 
     /// <summary>快捷创作接收的原稿、知识库副本或图片类型。</summary>
     public string? QuickCreationKind { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public QuickCreationProject? QuickCreationProject { get; set; }
     public string? QuickCreationReadError { get; set; }
 }

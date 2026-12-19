@@ -229,6 +229,11 @@ public partial class InfraAgentSessionService
 
     internal static bool CanApproveExecution(string? status) => status is null or "completed";
 
+    private static ProjectApprovedPage[] ApprovedPages(WorkerDraft draft) =>
+        draft.Files.Select(f => ForReview(f.Path, string.Empty, f.Text))
+            .Where(f => !string.IsNullOrWhiteSpace(f.PreviewHtml))
+            .Select(f => new ProjectApprovedPage(f.Path, f.PreviewHtml!)).ToArray();
+
     private ProjectDraftView DraftView(InfraAgentSession s, ProjectBinding binding, WorkerDraft draft,
         string? commit, string? preview, string? warning = null)
     {
@@ -241,12 +246,14 @@ public partial class InfraAgentSessionService
             && !string.IsNullOrEmpty(_configuration![prefix + "PoolBranchId"])
             && !string.IsNullOrEmpty(_configuration[prefix + "PoolProfileId"])
             && (binding.HasPoolAccess || !string.IsNullOrEmpty(_configuration[prefix + "PoolDeployKey"]));
-        var revision = ReviewId(binding, draft);
+        var restored = commit != null && draft.Files.Length == 0 && commit == s.ProjectCommit && draft.Base == commit;
+        var revision = restored && s.ProjectRevision != null ? s.ProjectRevision : ReviewId(binding, draft);
+        var pages = !dedicated || commit == null ? null : restored ? s.ProjectApprovedPages : ApprovedPages(draft);
         return new(binding.Branch, draft.Base, revision,
             commit == null ? draft.Files.Select(f => ForReview(f.Path, f.Diff, f.Text)).ToArray() : [],
             commit, commit != null ? preview : null, warning, executors, draft.Executor, draft.Model,
             draft.ExecutionId, draft.ExecutionStatus, draft.SdkVersion, draft.Container, draft.VolumeMounted,
-            canRecycle, recovering, commit == null && CanSyncBase(s, draft, revision));
+            canRecycle, recovering, commit == null && CanSyncBase(s, draft, revision), pages);
     }
 
     public async Task<ProjectDraftView?> ProjectDraftAsync(string userId, string id, ProjectApproval? approval, CancellationToken ct)
@@ -292,7 +299,8 @@ public partial class InfraAgentSessionService
                 ? s.ProjectCommit : await PublishProject(s, binding, draft, revision, timeout.Token);
             await _db.InfraAgentSessions.UpdateOneAsync(x => x.Id == id && x.UserId == userId && x.ProjectReviewUntil == until,
                 Builders<InfraAgentSession>.Update.Set(x => x.ProjectCommit, commit).Set(x => x.ProjectRevision, revision)
-                    .Set(x => x.ProjectPreviewPath, previewPath),
+                    .Set(x => x.ProjectPreviewPath, previewPath)
+                    .Set(x => x.ProjectApprovedPages, ProjectScope.IsProject(s.ConnectionId) ? ApprovedPages(draft) : null),
                 cancellationToken: CancellationToken.None);
             try
             {

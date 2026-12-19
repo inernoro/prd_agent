@@ -1,9 +1,19 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
 import type { QcRun } from '../../quick-creation-agent/types';
-import { creativeId, projectMessage, developmentPrompt, readDraftPage, workBrief } from '../projectCreation';
+import { creativeId, projectPages, projectMessage, developmentPrompt, readDraftPage, workBrief } from '../projectCreation';
 
 describe('项目创作交接', () => {
+  it('只从当前版本取稿，审批后刷新使用该提交保存的页面', () => {
+    const file = { path: 'ride.html', diff: '+ride', previewHtml: '草稿' };
+    const draft = { branch: 'ride', base: 'base', revision: 'r1', files: [file, { path: 'ride.css', diff: 'css' }] };
+    expect(projectPages(draft)).toEqual([file]);
+    expect(projectPages({ ...draft, commit: 'old' })).toEqual([]);
+    const saved = { path: 'ride.html', previewHtml: '本次提交' };
+    expect(projectPages({ ...draft, files: [], commit: 'new', approvedPages: [saved] })).toEqual([{ ...saved, diff: '' }]);
+    expect(projectPages({ ...draft, approvedPages: [saved] })).toEqual([file]);
+  });
+
   const run = {
     kind: 'web', isOwner: true, title: '夜骑', ask: '保留原来的明暗关系',
     attachments: [{ kind: 'doc', status: 'ready', excerpt: '原稿' }, { kind: 'image', status: 'ready', excerpt: '图片' },

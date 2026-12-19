@@ -81,7 +81,6 @@ export function QuickCreationAgentPage() {
   const filmComparison = params.get('filmComparison') ?? undefined;
   const projectSession = creativeId(params.get('projectSession'));
   const locationState = useLocation().state;
-  const projectPath = '/cds-agent?sessionId=' + projectSession;
   const fromHosting = params.get('from') === 'web-pages';
   const fromVideos = params.get('from') === 'videos';
   const requestedTeam = params.get('destTeam');
@@ -97,6 +96,8 @@ export function QuickCreationAgentPage() {
   const [works, setWorks] = useState<QcWork[]>([]);
   const [worksTotal, setWorksTotal] = useState<number | null>(null);
   const [run, setRun] = useState<QcRun | null>(null);
+  const originSession = run?.isOwner && run.id === runId ? creativeId(run.project?.sessionId ?? null) : undefined;
+  const projectPath = '/cds-agent?sessionId=' + (originSession ?? projectSession);
   const [pausePending, setPausePending] = useState(false);
   const [recoverBusy, setRecoverBusy] = useState(false);
   const [recoverError, setRecoverError] = useState('');
@@ -645,9 +646,9 @@ export function QuickCreationAgentPage() {
           {view === 'works' ? '我的作品' : run?.title ?? (runId || chatting || attachments.length ? draftTitle : '快速创作')}
         </div>
       </div>
-      {projectSession && <Button variant="secondary" size="sm" className="max-md:min-h-11" onClick={() =>
+      {(originSession || projectSession) && <Button variant="secondary" size="sm" className="max-md:min-h-11" onClick={() =>
         navigate(run?.isOwner ? projectPath + '&creation=' + encodeURIComponent(run.id) : projectPath)}>
-        {run?.isOwner ? '带回项目' : '回到项目'}
+        {originSession ? '查看项目作品' : run?.isOwner ? '带回项目' : '回到项目'}
       </Button>}
       {badge && <span className="hidden md:inline-flex"><Badge variant={badge.variant}>{badge.label}</Badge></span>}
       {view !== 'works' && (

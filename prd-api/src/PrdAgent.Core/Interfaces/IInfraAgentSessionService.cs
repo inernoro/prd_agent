@@ -12,7 +12,8 @@ public sealed record ProjectDraftView(string Branch, string Base, string Revisio
     string? Commit, string? PreviewUrl, string? Warning,
     string[]? Executors = null, string? Executor = null, string? Model = null, string? ExecutionId = null,
     string? ExecutionStatus = null, string? SdkVersion = null, string? Container = null,
-    bool VolumeMounted = false, bool CanRecycle = false, bool Recovering = false, bool CanSyncBase = false);
+    bool VolumeMounted = false, bool CanRecycle = false, bool Recovering = false, bool CanSyncBase = false,
+    ProjectApprovedPage[]? ApprovedPages = null);
 
 public interface IInfraAgentSessionService
 {

@@ -256,7 +256,24 @@ public sealed partial class DesignArtifactsController
                 char.IsControl(c) || "<>:\"/\\|?*".Contains(c) ? ' ' : c)).Trim(' ', '.');
             name = (string.IsNullOrWhiteSpace(safeName) ? PastedManuscriptTitle : safeName) + ".md";
         }
-        return await SaveQuickCreationAttachmentAsync(name, "text/markdown", "doc", content, null, Encoding.UTF8.GetBytes(content), storage, ct);
+        QuickCreationProject? project = null;
+        if (request.Project is { } page)
+        {
+            if (!Guid.TryParseExact(page.SessionId, "N", out _)) return QuickCreationError("请重新打开项目页面后再取稿。");
+            try
+            {
+                var sessions = HttpContext.RequestServices.GetRequiredService<IInfraAgentSessionService>();
+                var draft = await sessions.ProjectDraftAsync(this.GetRequiredUserId(), page.SessionId, null, ct);
+                project = ResolveQuickProject(page, draft);
+            }
+            catch (InfraAgentSessionException)
+            {
+                return QuickCreationError("暂时无法核对项目版本。请保留视频稿，等工作区就绪后重试。");
+            }
+            if (project == null) return QuickCreationError("未能匹配当前项目页面。请刷新项目后重新取稿。");
+        }
+        return await SaveQuickCreationAttachmentAsync(name, "text/markdown", "doc", content, null,
+            Encoding.UTF8.GetBytes(content), storage, ct, project);
     }
 
     [HttpPost("/api/quick-creation/attachments/knowledge")]
@@ -479,6 +496,8 @@ public sealed partial class DesignArtifactsController
                 && item.QuickCreationKind != null).ToListAsync(ct);
         if (rows.Count != ids.Count || rows.Any(row => row.QuickCreationReadError != null))
             return QuickCreationError("有资料没有读到，请在资料管理中检查后再生成");
+        var projects = rows.Select(row => row.QuickCreationProject).OfType<QuickCreationProject>().Distinct().ToArray();
+        if (projects.Length > 1) return QuickCreationError("稿件来自不同的项目页面或版本。请只保留其中一个版本再生成。");
         var byId = rows.ToDictionary(row => row.AttachmentId);
         var sourceIds = ids.Where(id => byId[id].QuickCreationKind != "image").ToList();
         if (sourceIds.Count == 0) return QuickCreationError("至少需要一份稿件或知识库文档");
@@ -525,6 +544,7 @@ public sealed partial class DesignArtifactsController
         }
         var input = new QuickCreationInput
         {
+            Project = projects.SingleOrDefault(),
             TemplateId = template.Id, StyleSha256 = QuickCreationCatalog.Hash(guide), Ask = ask, AttachmentIds = ids,
             BriefId = brief?.Id, BriefRevision = brief?.Revision, BriefContentSource = brief == null ? null : brief.SourceTitle == null ? "chat" : "doc",
             BriefUserRequests = brief == null ? null : FreezeBriefUserRequests(brief.Messages),
@@ -622,11 +642,17 @@ public sealed partial class DesignArtifactsController
     }
 
     [HttpGet("/api/quick-creation/works")]
-    public async Task<IActionResult> ListQuickCreationWorks(CancellationToken ct, [FromQuery] bool activeWeb = false)
+    public async Task<IActionResult> ListQuickCreationWorks(CancellationToken ct, [FromQuery] bool activeWeb = false,
+        [FromQuery] string? projectSession = null)
     {
         if (!QuickCreationEnabled()) return NotFound();
         var userId = this.GetRequiredUserId();
         var owned = QuickCreationScope() & Builders<DesignArtifactRun>.Filter.Eq(row => row.UserId, userId);
+        if (projectSession != null)
+        {
+            if (!Guid.TryParseExact(projectSession, "N", out _)) return QuickCreationError("请重新打开项目后查看作品。");
+            owned &= Builders<DesignArtifactRun>.Filter.Eq(row => row.QuickCreation!.Project!.SessionId, projectSession);
+        }
         if (activeWeb)
         {
             owned &= Builders<DesignArtifactRun>.Filter.Where(row => row.ArtifactType == DesignArtifactTypes.WebPage
@@ -641,6 +667,7 @@ public sealed partial class DesignArtifactsController
             items = runs.Select(run => new
             {
                 runId = run.Id, run.Title, kind = QuickKind(run), templateId = run.QuickCreation!.TemplateId, aspect = run.QuickCreation.Aspect,
+                project = run.QuickCreation.Project,
                 status = QuickStatus(run), publishStatus = HasQuickPublication(run, sites) ? "done" : "none",
                 posterUrl = sites.TryGetValue(run.Id, out var site) ? direct.Resolve(site.Id, site.Cover) : null,
                 summary = QuickStatus(run) is "failed" or "paused" ? "原稿和要求已保存" : run.Phase,
@@ -1509,6 +1536,7 @@ public sealed partial class DesignArtifactsController
             contentSource = includePrivate ? input.BriefContentSource : null,
             source = includePrivate ? input.Source : null,
             emergenceWorkId = includePrivate ? run.EmergenceWorkId : null,
+            project = includePrivate ? input.Project : null,
             carriedAttachmentIds = includePrivate ? input.CarriedAttachmentIds : null,
             linkedSource = includePrivate && run.QuickCreationSourceLinkedAt.HasValue && input.Source is { } origin ? new
             {
@@ -1617,8 +1645,19 @@ public sealed partial class DesignArtifactsController
     private static int ElapsedSeconds(DesignArtifactRun run, DateTime now) =>
         run.ExecutionStartedAt is { } started ? (int)Math.Max(0, ((run.CompletedAt ?? now) - started).TotalSeconds) : 0;
 
+    internal static QuickCreationProject? ResolveQuickProject(QuickCreationProject page, ProjectDraftView? draft)
+    {
+        if (draft == null || draft.Recovering || draft.ExecutionStatus is "failed" or "running"
+            || page.Revision != draft.Revision || page.Commit != draft.Commit) return null;
+        var path = draft.Commit != null
+            ? draft.ApprovedPages?.FirstOrDefault(f => f.Path == page.Path)?.Path
+            : draft.Files.FirstOrDefault(f => f.Path == page.Path && !string.IsNullOrWhiteSpace(f.PreviewHtml))?.Path;
+        return path == null ? null : new QuickCreationProject(page.SessionId, draft.Revision, path, draft.Commit);
+    }
+
     private async Task<IActionResult> SaveQuickCreationAttachmentAsync(
-        string name, string mime, string kind, string? content, string? issue, byte[] bytes, IAssetStorage storage, CancellationToken ct)
+        string name, string mime, string kind, string? content, string? issue, byte[] bytes, IAssetStorage storage, CancellationToken ct,
+        QuickCreationProject? project = null)
     {
         StoredAsset? stored = null;
         if (bytes.Length > 0)
@@ -1632,6 +1671,7 @@ public sealed partial class DesignArtifactsController
             AttachmentId = Guid.NewGuid().ToString("N"), UploaderId = this.GetRequiredUserId(), FileName = name,
             MimeType = mime, Size = bytes.Length, Url = stored?.Url ?? "", StorageKey = stored?.Key,
             Type = kind == "image" ? AttachmentType.Image : AttachmentType.Document,
+            QuickCreationProject = project,
             QuickCreationKind = kind, ExtractedText = issue == null ? content : null, QuickCreationReadError = issue,
         };
         await _db.Attachments.InsertOneAsync(attachment, cancellationToken: CancellationToken.None);
@@ -1731,7 +1771,7 @@ public sealed partial class DesignArtifactsController
 }
 
 public sealed record QuickCreationPreferenceRequest(string? Aspect);
-public sealed record QuickCreationTextRequest(string? Name, string? Text);
+public sealed record QuickCreationTextRequest(string? Name, string? Text, QuickCreationProject? Project = null);
 public sealed record QuickCreationEstimateRequest(string? Kind, List<string>? AttachmentIds, JsonElement? Duration);
 public sealed record QuickCreationRunRequest(string? Kind, string? TemplateId, string? Ask, List<string>? AttachmentIds, string? Title,
     string? DestinationTeamId = null, string? BriefId = null, int? BriefRevision = null, string? BriefMode = null, JsonElement? Duration = null, bool? Trial = null,

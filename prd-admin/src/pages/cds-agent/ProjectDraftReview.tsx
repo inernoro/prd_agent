@@ -56,7 +56,8 @@ export function ProjectDraftReview({ session, onInsert, busy, children }: {
       if (ignore) return;
       if (result.success) {
         const item = result.data?.item ?? null;
-        setDraft(prev => item?.commit && prev?.commit === item.commit && !item.files.length ? { ...item, files: prev.files } : item);
+        setDraft(prev => item?.commit && prev?.commit === item.commit && prev.revision === item.revision && !item.files.length
+          ? { ...item, files: prev.files } : item);
         setError('');
         if (inspectFailed && item?.executionStatus === 'running') {
           setPaused(checks >= 20);
@@ -152,7 +153,8 @@ export function ProjectDraftReview({ session, onInsert, busy, children }: {
         setError(toUserReadableErrorMessage(result.error, { fallbackMessage: '还未确认提交结果', recoveryMessage: '请刷新草稿。' }));
         return;
       }
-      setDraft({ ...result.data.item, files: draft.files });
+      const item = result.data.item;
+      setDraft(item.revision === draft.revision ? { ...item, files: draft.files } : item);
       setExamined('');
     } catch {
       setError('暂时无法确认提交结果，请刷新草稿。');

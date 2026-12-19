@@ -14,7 +14,8 @@ const VideoPlayer = lazy(() => import('../quick-creation-agent/ResultPanel').the
 
 const labels = { paused: '已暂停', queued: '排队中', running: '制作中', failed: '未完成', done: '已完成', 'trial-ready': '可试看' };
 
-export function WorkLibrary({ entry, id, select }: { entry: string; id?: string; select: (id: string) => void }) {
+export function WorkLibrary({ entry, id, select, projectSession }: { entry: string; projectSession: string; id?: string; select: (id: string) => void }) {
+  const [local, setLocal] = useState(true);
   const [works, setWorks] = useState<QcWork[]>();
   const [attempt, setAttempt] = useState(0);
   const [failed, setFailed] = useState(false);
@@ -22,25 +23,30 @@ export function WorkLibrary({ entry, id, select }: { entry: string; id?: string;
   useEffect(() => {
     let current = true;
     setFailed(false);
-    void listQuickCreationWorks().then(res => {
+    setWorks(undefined);
+    void listQuickCreationWorks(local ? { projectSession } : undefined).then(res => {
       if (!current) return;
       if (!res.success) throw new Error();
       setWorks(res.data.items);
     }).catch(() => { if (current) setFailed(true); });
     return () => { current = false; };
-  }, [attempt]);
+  }, [attempt, local, projectSession]);
   const filtered = works?.filter(w => [w.title, w.kind === 'web' ? '网页' : '视频'].join(' ').toLowerCase().includes(query.toLowerCase().trim()));
   return <div className="mx-auto flex h-full min-h-0 max-w-3xl flex-col gap-3 py-3">
     <div className="flex items-center justify-between gap-2">
-      <SearchField value={query} onChange={setQuery} placeholder="找我的网页或视频" className="min-w-0 flex-1" />
+      <div className="flex items-center gap-1">
+        {['本项目', '全部作品'].map((label, index) => <Button key={label} size="sm" aria-pressed={local === (index === 0)}
+          variant={local === (index === 0) ? 'secondary' : 'ghost'} onClick={() => setLocal(index === 0)}>{label}</Button>)}
+      </div>
       <a href={entry} target="_blank" rel="noreferrer" className="inline-flex min-h-11 shrink-0 items-center gap-1 text-sm"><Plus size={15} />新建创作</a>
     </div>
+    <SearchField value={query} onChange={setQuery} placeholder="找我的网页或视频" className="min-w-0 shrink-0" />
     {failed ? <EmptyState title="没能读取作品" description="项目对话仍可继续。" action={<Button onClick={() => setAttempt(n => n + 1)}>重试</Button>} />
       : !filtered ? <EmptyState title="正在读取作品" icon={<MapSpinner size={20} />} />
-      : !filtered.length ? <EmptyState title={query ? '没有匹配的作品' : '还没有网页或视频'} description={query ? '试试其他关键词。' : '新建创作后，点「带回项目」就可以在这里接着改。'} />
+      : !filtered.length ? <EmptyState title={query ? '没有匹配的作品' : '还没有网页或视频'} description={query ? '试试其他关键词。' : local ? '在项目页面点「做成视频」，或切换到「全部作品」选一份设计参考。' : '新建创作后，可以在这里选择作品。'} />
       : <div className="min-h-0 flex-1 overflow-y-auto">
         {filtered.map(w => <ListRow key={w.runId} selected={w.runId === id} title={w.title}
-          meta={[w.kind === 'web' ? '网页' : '视频', labels[w.status], new Date(w.updatedAt).toLocaleDateString('zh-CN')]}
+          meta={[w.kind === 'web' ? '网页' : '视频', ...(w.project ? [w.project.commit?.slice(0, 8) || '项目草稿'] : []), labels[w.status], new Date(w.updatedAt).toLocaleDateString('zh-CN')]}
           trailing={w.kind === 'web' ? <Globe size={16} /> : <Film size={16} />} onClick={() => select(w.runId)} />)}
       </div>}
   </div>;
@@ -101,7 +107,7 @@ export function SourceCanvas({ source, phone, entry, onUse }: {
         </div>}
     </div>
     <div className="flex shrink-0 flex-wrap items-center gap-2 text-xs text-token-secondary">
-      <span className="min-w-0 flex-1 truncate" title={run.title}>{run.title} · {template?.name || labels[run.status]}{!design && run.kind === 'web' && ' · 仅可引用文字'}</span>
+      <span className="min-w-0 flex-1 truncate" title={run.title}>{run.title}{run.project && ' · ' + (run.project.commit?.slice(0, 8) || '项目草稿')} · {template?.name || labels[run.status]}{!design && run.kind === 'web' && ' · 仅可引用文字'}</span>
       <a className="inline-flex min-h-9 items-center gap-1 max-md:min-h-11" href={entry + '&run=' + run.id} target="_blank" rel="noreferrer">原任务<ArrowUpRight size={14} /></a>
       <Button disabled={!reference.text && !reference.style} size="sm" onClick={() => onUse(reference)}>
         {reference.style ? '用这份设计' : '引用文稿'}

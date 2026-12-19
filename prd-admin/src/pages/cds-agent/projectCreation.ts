@@ -1,4 +1,10 @@
 import type { QcRun } from '../quick-creation-agent/types';
+import type { ProjectDraft } from '@/services/real/infraAgentSessions';
+
+export function projectPages(draft?: ProjectDraft | null): ProjectDraft['files'] {
+  if (draft?.commit) return (draft.approvedPages ?? []).map(page => ({ ...page, diff: '' }));
+  return draft?.files.filter(file => file.previewHtml && file.path.endsWith('.html')) ?? [];
+}
 
 export function creativeId(value: string | null) {
   return value && /^[a-f0-9]{32}$/i.test(value) ? value : undefined;

@@ -9,7 +9,7 @@ import { MapSpinner } from '@/components/ui/VideoLoader';
 import { useBreakpoint } from '@/hooks/useBreakpoint';
 import { useAuthStore } from '@/stores/authStore';
 import type { InfraAgentSessionView, ProjectDraft, InfraAgentMessageView, ProjectExecutor } from '@/services/real/infraAgentSessions';
-import { creativeId, projectMessage, readDraftPage } from './projectCreation';
+import { creativeId, projectMessage, projectPages, readDraftPage } from './projectCreation';
 import { ProjectDraftReview } from './ProjectDraftReview';
 import { PagePreview } from './ProjectStudio';
 import { dedicated, MissingProject, OpenProject, ProjectMenu } from './ProjectMenu';
@@ -100,7 +100,7 @@ function Workspace({ session, chat, draft, actions, refresh, pending, posting, v
   const workId = creativeId(query.get('creation'));
   const source = useSourceWork(workId);
   const entry = '/quick-creation-agent?projectSession=' + session.id;
-  const pages = draft?.files.filter(f => f.previewHtml && f.path.endsWith('.html')) ?? [];
+  const pages = projectPages(draft);
   const file = pages.find(p => p.path === path) ?? pages[0];
   const page = useMemo(() => file?.previewHtml ? readDraftPage(file.previewHtml) : null, [file?.previewHtml]);
   const title = page?.title || file?.path.split('/').pop() || session.gitRepository?.split('/').pop() || '项目对话';
@@ -231,7 +231,7 @@ function Workspace({ session, chat, draft, actions, refresh, pending, posting, v
         </div>}
       </div>
       {!showingChat && feedback}
-      {tab === 'library' && <WorkLibrary id={workId} entry={entry} select={id => { if (id !== reference?.id) setReference(undefined); changePanel('source', id); }} />}
+      {tab === 'library' && <WorkLibrary key={session.id} projectSession={session.id} id={workId} entry={entry} select={id => { if (id !== reference?.id) setReference(undefined); changePanel('source', id); }} />}
       {tab === 'source' && (workId ? <SourceCanvas key={workId} source={source} phone={phone} entry={entry} onUse={setEditing} />
         : <EmptyState title="作品链接不完整" action={<Button onClick={() => changePanel('library')}>重新选择</Button>} />)}
       <div className={(tab === 'draft' ? 'flex' : 'hidden') + ' min-h-0 flex-1 flex-col gap-3'}>
@@ -243,7 +243,8 @@ function Workspace({ session, chat, draft, actions, refresh, pending, posting, v
           : <div className="flex min-h-0 flex-1 flex-col overflow-auto">
             <EmptyState icon={pending || chat.busy ? <MapSpinner size={20} /> : <Layers size={24} />}
               title={pending ? '正在打开草稿' : chat.busy ? '正在修改项目' : draft?.commit ? '已提交到预览分支' : draft?.files.length ? '这些改动需要在分支站点查看' : '还没有可预览的页面'}
-              description={draft?.files.length ? draft.files.map(f => f.path).join(' · ') : '在对话里说出你的需求，或从「我的作品」选择设计参考。'}
+              description={draft?.commit ? '可打开在线预览。此版本未保存可取稿的页面，下次修改网页并提交后可在这里做视频。'
+                : draft?.files.length ? draft.files.map(f => f.path).join(' · ') : '在对话里说出你的需求，或从「我的作品」选择设计参考。'}
               action={!isDesktop && <Button onClick={focusChat}>去对话</Button>} />
           </div>}
         <div className="flex shrink-0 flex-wrap items-center gap-2 text-xs text-token-secondary">
@@ -251,13 +252,13 @@ function Workspace({ session, chat, draft, actions, refresh, pending, posting, v
             <Check size={14} />{failed && !pending && !chat.busy ? '已保留' : !verified ? '上一版' : draft?.commit ? '已审阅' : '未提交'}<span className="hidden truncate md:inline"> · {file.path.split('/').pop()}</span>
           </span>}
           {!checkingDraft && actions}
-          {page && <Button size="sm" disabled={posting || !verified} onClick={() => setScript(true)}><Clapperboard size={15} />做成视频</Button>}
+          {page && <Button size="sm" disabled={posting || !verified || failed} onClick={() => setScript(true)}><Clapperboard size={15} />做成视频</Button>}
         </div>
       </div>
     </section>
     {projectMenu && <ProjectMenu userId={session.userId} session={session} close={() => setProjectMenu(false)} refresh={reload} />}
     {editing && <EditReference initial={editing} dismiss={() => setEditing(undefined)} attach={addReference} />}
-    {script && verified && file && <PagePreview scriptOnly key={draft?.revision + file.path} file={file} pages={pages} pick={i => setPath(pages[i].path)}
+    {script && verified && draft && file && <PagePreview draft={draft} scriptOnly key={draft?.revision + file.path} file={file} pages={pages} pick={i => setPath(pages[i].path)}
       session={session} close={() => setScript(false)} entry={entry} insert={setInput} />}
   </div>;
 }

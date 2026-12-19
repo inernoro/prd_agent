@@ -4,6 +4,7 @@ namespace PrdAgent.Core.Models;
 public sealed class QuickCreationInput
 {
     public QuickCreationSource? Source { get; set; }
+    public QuickCreationProject? Project { get; set; }
     /// <summary>来源网页当时是哪一版：发布的版本和它的更新时间</summary>
     public string? SourceRevisionId { get; set; }
     public DateTime? SourceVersionAt { get; set; }
@@ -125,3 +126,6 @@ public sealed class QuickCreationExportAttempt
     public string? ContentSha256 { get; set; }
     public string Outcome { get; set; } = "no_response";
 }
+
+/// <summary>制作视频稿时由服务端校验并冻结的项目版本。后续编辑稿件不改变来源。</summary>
+public sealed record QuickCreationProject(string SessionId, string Revision, string Path, string? Commit);

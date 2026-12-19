@@ -1088,6 +1088,7 @@ export async function testInfraAgentRuntimeProfile(id: string): Promise<ApiRespo
 }
 
 export interface ProjectDraft {
+  approvedPages?: { path: string; previewHtml: string }[] | null;
   executors?: ProjectExecutor[];
   executor?: ProjectExecutor | null;
   model?: string | null;

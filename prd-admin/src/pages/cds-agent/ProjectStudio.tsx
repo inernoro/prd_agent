@@ -10,7 +10,7 @@ import { useAuthStore } from '@/stores/authStore';
 import type { InfraAgentSessionView, ProjectDraft } from '@/services/real/infraAgentSessions';
 import { addTextAttachment, getQuickCreationRun, listQuickCreationTemplates, listQuickCreationWorks } from '@/services/real/quickCreation';
 import type { QcRun, QcTemplate, QcWork } from '../quick-creation-agent/types';
-import { creativeId, developmentPrompt, readDraftPage, workBrief } from './projectCreation';
+import { creativeId, developmentPrompt, projectPages, readDraftPage, workBrief } from './projectCreation';
 
 const WebPreview = lazy(() => import('../quick-creation-agent/ResultPanel').then(m => ({ default: m.WebPreview })));
 const Film = lazy(() => import('../quick-creation-agent/BrowserExport').then(m => ({ default: m.BrowserFilmPlayer })));
@@ -26,7 +26,7 @@ interface Props {
 }
 
 export function ProjectStudio({ session, draft, onInsert }: Props) {
-  const pages = draft?.files.filter(file => file.previewHtml && file.path.endsWith('.html')) ?? [];
+  const pages = projectPages(draft);
   const firstWork = useMemo(() => {
     const query = new URLSearchParams(window.location.search);
     return query.get('sessionId') === session.id ? creativeId(query.get('creation')) : undefined;
@@ -42,15 +42,16 @@ export function ProjectStudio({ session, draft, onInsert }: Props) {
     <Button size="sm" variant="secondary" onClick={() => setMode('work')}><FilmIcon size={15} />网页与视频</Button>
     {page && <Button size="sm" variant="primary" onClick={() => setMode('page')}><AppWindow size={15} />预览草稿</Button>}
     {mode === 'work' && <WorkPicker entry={entry} branch={session.gitRef} initial={firstWork} close={close} insert={insert} />}
-    {mode === 'page' && page && <PagePreview key={draft?.revision + page.path} file={page} pages={pages}
+    {mode === 'page' && draft && page && <PagePreview draft={draft} key={draft?.revision + page.path} file={page} pages={pages}
       pick={setIndex} entry={entry} session={session} close={close} insert={insert} />}
   </>;
 }
 
 type Action = { close: () => void; insert: (text: string) => void; entry: string };
 
-export function PagePreview({ file, pages, pick, entry, session, close, insert, scriptOnly = false }: Action & {
+export function PagePreview({ draft, file, pages, pick, entry, session, close, insert, scriptOnly = false }: Action & {
   scriptOnly?: boolean;
+  draft: ProjectDraft;
   file: ProjectDraft['files'][number]; pages: ProjectDraft['files']; pick: (i: number) => void; session: InfraAgentSessionView;
 }) {
   const navigate = useNavigate();
@@ -66,7 +67,10 @@ export function PagePreview({ file, pages, pick, entry, session, close, insert, 
     setPending(true);
     setError('');
     try {
-      const result = await addTextAttachment({ name: title.slice(0, 80) + '.md', text: script.trim() });
+      const result = await addTextAttachment({
+        name: title.slice(0, 80) + '.md', text: script.trim(),
+        project: { sessionId: session.id, path: file.path, revision: draft.revision, commit: draft.commit },
+      });
       if (!result.success) { setError(result.error.message || '稿件没有保存，请重试。'); return; }
       if (useAuthStore.getState().user?.userId !== session.userId) return;
       navigate(entry, { state: { projectScript: { user: session.userId, id: session.id, attachment: result.data } } });
@@ -78,7 +82,7 @@ export function PagePreview({ file, pages, pick, entry, session, close, insert, 
     titleAction={!editing && <Button size="sm" variant="ghost" onClick={() => setPhone(!phone)}>
       {phone ? <Monitor size={15} /> : <Smartphone size={15} />}{phone ? '宽屏' : '手机'}</Button>}
     content={editing ? <div className="space-y-3">
-      <p className="text-sm text-token-secondary">已提取网页文字。确认后只把下面的内容存为稿件，选好风格和配音再生成。</p>
+      <p className="text-sm text-token-secondary">稿件来自{draft.commit ? '已提交的页面 ' + draft.commit.slice(0, 8) : '当前草稿'}。修改稿件不会改动网页，选好风格和配音后再生成。</p>
       <textarea aria-label="视频稿" value={script} disabled={pending} onChange={e => setScript(e.target.value)}
         className={control + ' h-[45dvh] resize-none leading-7'} />
       {error && <p role="alert" className="text-sm">{error}</p>}
