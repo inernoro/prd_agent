@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -67,4 +69,13 @@ it('试读不选中模板，能重试，主动使用后只交教学方法和目�
     expect(text).not.toContain(pattern.source);
   }
   expect(lessonRequest('  自由发挥  ')).toBe('自由发挥');
+});
+
+it('教学模板使用快速创作的真实风格目录，避免回退到默认的视觉笔记', () => {
+  const file = resolve(__dirname, '../../../../prd-api/src/PrdAgent.Api/Content/QuickCreation/catalog.json');
+  const { items }: { items: { id: string; name: string }[] } = JSON.parse(readFileSync(file, 'utf8'));
+  const available = new Map(items.map(item => [item.id, item.name]));
+  expect(lessonPatterns.map(entry => [entry.id, available.get(entry.styleId)])).toEqual([
+    ['evidence', '数据叙事'], ['workshop', '孔版印刷'],
+  ]);
 });

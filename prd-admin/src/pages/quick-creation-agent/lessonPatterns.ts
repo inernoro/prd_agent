@@ -1,7 +1,7 @@
 /** 教学结构和画面风格是两件事。示例只在本地试读，提交时只带结构与用户自己的稿件。 */
 export const lessonPatterns = [
   {
-    id: 'evidence', title: '案例推演', source: '网关教程', styleId: 'opuscar:dataviz',
+    id: 'evidence', title: '案例推演', source: '网关教程', styleId: 'dataviz',
     line: '从一个异常入手，找证据，验证判断。',
     prompt: '用一个贯穿全课、取材于所选教材的情境开场。首屏给出可查的线索和一个需要判断的问题，引导读者先做预测，再逐步核对证据、验证结论。用教材支持的图表、时间线或带标注的对照图呈现证据，标出关键差异。每次选择都应改变解释，说明证据能和不能证明什么，允许重试。最后换一个情境让读者独立判断。',
     question: '哪条记录能定位这次慢请求？',
@@ -12,7 +12,7 @@ export const lessonPatterns = [
     ],
   },
   {
-    id: 'workshop', title: '决策工作坊', source: '产品思维', styleId: 'opuscar:risograph',
+    id: 'workshop', title: '决策工作坊', source: '产品思维', styleId: 'risograph',
     line: '比较可选方案，做取舍，再迭代一版。',
     prompt: '用教材中的一个具体目标与约束开场，把章节组织成递进的决策工作坊。首屏让读者在有真实取舍的做法中选择，用主题插图或并列示例直观呈现差异。逐步展示选择的后果、依据和改进动作，让下一步承接前一步的结果，支持回看与改选。最后用教材里的判断标准形成一份可复用的检查清单。',
     question: '先验证哪个需求？',
