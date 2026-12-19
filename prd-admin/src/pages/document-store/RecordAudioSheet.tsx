@@ -1328,6 +1328,7 @@ export function RecordAudioSheet({
     localBytes, uploadedBytes: protectedBytes, protection: liveProtection, paused, vaultPersisted,
   });
   const quiet = elapsed >= 2 && peakLevel < 0.02 && !paused;
+  const showLockHint = state === 'recording' && !micMuted && !interrupted;
   const lagging = audioMs !== null && activeSeconds - elapsed >= 4;
   const timeLabel = audioMs === null ? '录制用时' : '已录音频';
   const warning = interrupted ? '系统已停止麦克风，请点「结束录音」保存已录部分'
@@ -1435,6 +1436,7 @@ export function RecordAudioSheet({
                     </div>
                   </div>
                   <button className="sync" data-alert={summary.warning || quiet} onClick={() => setPanel('status')}
+                    aria-describedby={showLockHint ? 'recording-lock-hint' : undefined}
                     aria-label="查看录音状态" data-testid="recording-guard-chips">
                     <span>
                       {summary.warning || quiet ? <AlertTriangle /> : <ShieldCheck />}
@@ -1442,6 +1444,9 @@ export function RecordAudioSheet({
                     </span>
                     {summary.progress != null && <span role="progressbar" aria-label="上传进度"
                       aria-valuenow={summary.progress} className="line"><i style={{ width: `${summary.progress}%` }} /></span>}
+                    {showLockHint && <span id="recording-lock-hint" className="text-[12px] leading-4 text-token-muted">
+                      锁屏可能暂停收音，解锁后请确认录音已继续
+                    </span>}
                   </button>
                   {!stacked && !liveTranscriptExpanded && keys}
                 </div>
@@ -1461,7 +1466,8 @@ export function RecordAudioSheet({
                   <p data-testid="recording-mic-health">{interrupted ? '麦克风已停止' : micMuted ? '麦克风暂时不可用' : describeMicHealth(peakLevel, elapsed)}</p>
                   {captureChips.map(chip => <p key={chip.key} data-alert={chip.tone === 'warning'}>{chip.label}</p>)}
                   {localBytes > 0 && <p>已上传 {formatCapturedSize(protectedBytes)} / {formatCapturedSize(localBytes)}</p>}
-                  <p>锁屏或切到后台可能中断收音，重要录音请保持本页在前台。</p>
+                  {!interrupted && <p>{paused ? '已手动暂停，解锁后需点「继续」恢复录音。'
+                    : '锁屏或切到后台可能暂停收音。回到本页后，请确认显示「正在录音」且计时在继续。'}</p>}
                   {liveProtection === 'local' && <p>暂时无法上传，网络恢复后会自动补传。</p>}
                   <p>{liveTranscriptTitle}</p>
                 </div>
