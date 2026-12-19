@@ -67,10 +67,12 @@ test('主题跟随标注所在的可见大面板，不取按钮、半透明遮�
   const surface = (backgroundColor, width, height, parentElement) => ({
     backgroundColor, getBoundingClientRect: () => ({ width, height }), parentElement,
   });
-  function measure(base, panel, button) {
+  function measure(base, panel, button, popup = false) {
     const body = surface(base, 1440, 900, null);
     const overlay = surface('rgba(0,0,0,0.35)', 1440, 900, body);
-    const drawer = surface(panel, 432, 754, overlay);
+    const drawer = popup
+      ? { ...surface(panel, 284, 188, body), position: 'fixed' }
+      : surface(panel, 432, 754, overlay);
     const target = surface(button, 36, 36, drawer);
     const document = {
       body, documentElement: { getAttribute: () => 'dark' },
@@ -88,5 +90,8 @@ test('主题跟随标注所在的可见大面板，不取按钮、半透明遮�
   assert.equal(measure(light, 'color(srgb 0.05 0.08 0.1)', light), 'dark');
   assert.equal(measure(light, 'color(srgb 0 0 0 / 0.4)', dark), 'light');
   assert.equal(measure(light, dark, light), 'dark');
+  // 独立挂在 body 上的悬浮菜单，用面板颜色，不能被深色应用壳或高亮菜单项覆盖。
+  assert.equal(measure(dark, light, dark, true), 'light');
+  assert.equal(measure(light, dark, light, true), 'dark');
   assert.equal(measure(light, 'rgba(9, 9, 9, 0.2)', dark), 'light');
 });

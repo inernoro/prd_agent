@@ -1019,7 +1019,10 @@ export async function shot(page, outDir, name, caption, opts = {}) {
     let node = document.elementFromPoint(x, y);
     while (node && node !== document.body && node !== root) {
       const rect = node.getBoundingClientRect();
-      if (rect.width >= Math.min(innerWidth * 0.6, 320) && rect.height >= innerHeight * 0.55) {
+      const panel = rect.width >= Math.min(innerWidth * 0.6, 320) && rect.height >= innerHeight * 0.55;
+      // 悬浮菜单可以由 portal 直接挂到 body。只认面板自身，不将菜单项、提示气泡当作主题。
+      const popup = rect.width >= 180 && rect.height >= 96 && getComputedStyle(node).position === 'fixed';
+      if (panel || popup) {
         const surface = opaqueTheme(node);
         if (surface) return surface;
       }
