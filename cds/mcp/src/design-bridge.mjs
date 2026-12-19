@@ -211,8 +211,9 @@ export function createDesignBridge(credentials, options = {}) {
   const client = createProjectApiClient(credentials, options);
   const projectId = credentials.projectId;
   const path = `/api/projects/${encodeURIComponent(projectId)}/design`;
-  async function workspace(query) {
-    const result = await client.request('GET', query ? `${path}?${query}` : path);
+  async function workspace(query = new URLSearchParams({ view: 'summary' })) {
+    // 发现工具、读取框架、核对权限只用摘要。不下载全项目历版稿件和验收证据。
+    const result = await client.request('GET', `${path}?${query}`);
     if (result.projectId !== projectId || typeof result.permissions?.write !== 'boolean'
       || !Array.isArray(result.frameworks) || !Array.isArray(result.designs)
       || [...result.frameworks, ...result.designs].some(row => row?.projectId !== projectId || !Array.isArray(row.versions))) {
@@ -284,21 +285,47 @@ export function createDesignBridge(credentials, options = {}) {
           }
           return result;
         }
-        const readVersion = ['design', 'delivery', 'file', 'handoff'].includes(args.view);
+        if (args.view === 'designs') {
+          // 项目摘要每稿只有最新版。接入清单保留完整的版本编号和实施目标。
+          const { designs } = await intake();
+          const items = [];
+          for (const draft of designs) {
+            let history = draft.versionHistory;
+            if (!history) {
+              const detail = await workspace(new URLSearchParams({ designId: draft.designId }));
+              history = detail.designs.find(row => row.id === draft.designId)?.versions;
+            }
+            if (!Array.isArray(history) || history.at(-1)?.version !== draft.latestVersion) {
+              throw new Error('稿件版本与接入清单不符，请重新读取');
+            }
+            items.push({ id: draft.designId, latest: draft.latestVersion, title: draft.title ?? history.at(-1).title,
+              versions: history.map(row => row.version), ...implementationState({ ...draft, frozen: draft.baselineVersion }) });
+          }
+          return { projectId, items };
+        }
+        const readVersion = ['design', 'delivery', 'file', 'handoff', 'feedback', 'run'].includes(args.view);
         const query = readVersion ? new URLSearchParams({ designId: args.id,
           ...(args.version === undefined ? {} : { version: args.version }) }) : undefined;
         const data = await workspace(query);
         const isFramework = args.view === 'framework' || args.view === 'frameworks';
         const items = isFramework ? data.frameworks : data.designs;
-        if (args.view === 'designs' || args.view === 'frameworks') {
+        if (args.view === 'frameworks') {
           return { projectId, items: items.map(item => ({ id: item.id, latest: item.versions.at(-1)?.version,
-            title: item.versions.at(-1)?.title, versions: item.versions.map(row => row.version),
-            ...(isFramework ? {} : implementationState(item)) })) };
+            title: item.versions.at(-1)?.title, versions: item.versions.map(row => row.version) })) };
         }
         const item = items.find(row => row.id === args.id);
         if (args.view === 'run') {
-          const run = args.runId ? item?.runs?.find(row => row.id === args.runId) : item?.runs?.at(-1);
+          let run = args.runId ? item?.runs?.find(row => row.id === args.runId) : item?.runs?.at(-1);
           if (!run) throw new Error('当前稿件没有对应验收运行；请核对稿件及运行编号');
+          // 指定稿件时仅展开当前版本。旧轮摘要没有实测内容，按原轮的版本再取一次。
+          if (run.version !== item.versions.at(-1)?.version) {
+            const detail = await workspace(new URLSearchParams({ designId: args.id, version: run.version }));
+            const expanded = detail.designs.find(row => row.id === args.id)?.runs?.find(row => row.id === run.id);
+            if (!expanded || expanded.version !== run.version || expanded.commit !== run.commit || expanded.upgradeId !== run.upgradeId) {
+              throw new Error('历史验收运行与原版本或提交不符，请重新读取');
+            }
+            run = expanded;
+          }
           if (!args.task || !run.taskId) return { projectId, id: item.id, run };
           const taskId = id.parse(run.taskId);
           const { task } = await client.request('GET', '/api/acceptance/tasks/' + encodeURIComponent(taskId));

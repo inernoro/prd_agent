@@ -84,6 +84,35 @@ test('design tools read fixed versions and upload Git-bound bytes only with publ
   assert.equal(writes.length, 2);
 });
 
+test('a large workspace never needs a full download to discover tools and read feedback or a historical run', async t => {
+  const projectId = 'fixture-large', designId = 'DSN-history';
+  const run = { id: 'RUN-first', version: 2, commit: 'b'.repeat(40), cells: [{ actual: 'proof' }] };
+  const feedback = [{ id: 'FDB-first', version: 2, replies: [] }];
+  const queries = [];
+  let changed = false;
+  const bridge = createDesignBridge({ root: process.cwd(), projectId, projectKey: 'cdsp_fixture_large', host: 'https://cds.example.test' }, {
+    fetchImpl: async (url, options) => {
+      assert.equal(options.method, 'GET');
+      const query = new URL(url).searchParams;
+      if (!query.size) return new Response('{}', { headers: { 'content-length': '15000000' } });
+      queries.push(Object.fromEntries(query));
+      const runs = query.get('version') === '2' ? [changed ? { ...run, commit: 'a'.repeat(40) } : run]
+        : [{ ...run, cells: [] }];
+      return Response.json({ projectId, permissions: { write: false }, frameworks: [], designs: [
+        { id: designId, projectId, versions: [{ version: 2 }, { version: 8 }], runs, feedback },
+      ] });
+    },
+  });
+  t.after(() => bridge.close());
+  const read = 'cds_design_read';
+  assert.deepEqual((await bridge.listTools()).map(tool => tool.name), [read]);
+  assert.deepEqual((await bridge.call(read, { view: 'feedback', id: designId, version: 2 })).items, feedback);
+  assert.deepEqual((await bridge.call(read, { view: 'run', id: designId, runId: run.id })).run, run);
+  assert.deepEqual(queries, [{ view: 'summary' }, { designId, version: '2' }, { designId }, { designId, version: '2' }]);
+  changed = true;
+  await assert.rejects(bridge.call(read, { view: 'run', id: designId, runId: run.id }), /运行/);
+});
+
 test('control reads just the requested handoff, including an unassigned draft and an actual change of holder', async t => {
   const projectId = 'fixture-control';
   const root = await mkdtemp(path.join(tmpdir(), 'cds-design-control-'));
@@ -210,6 +239,16 @@ async function intakeFixture(t) {
     setFramework: value => { defaultFramework = value; },
     setIntakeProject: value => { intakeProject = value; }, setProtocolVersion: value => { protocolVersion = value; } };
 }
+
+test('an older intake without version history can still list each draft from its own detail', async t => {
+  const { reader, writes } = await intakeFixture(t);
+  const listing = await reader.call('cds_design_read', { view: 'designs' });
+  assert.deepEqual(listing.items, [
+    { id: 'DSN-existing', title: 'DSN-existing', latest: 4, versions: [4] },
+    { id: 'DSN-legacy', title: 'DSN-legacy', latest: 2, versions: [2] },
+  ]);
+  assert.equal(writes.length, 0);
+});
 
 test('optional framework values may be null in older project histories without hiding unrelated drafts', async t => {
   const { reader, publisher, intake, setFramework, writes } = await intakeFixture(t);
