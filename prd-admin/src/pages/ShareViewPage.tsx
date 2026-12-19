@@ -13,7 +13,7 @@ import { Dialog } from '@/components/ui/Dialog';
 import { recordSiteView } from '@/services/real/webAnalytics';
 import { useHostedPdfDownload, HostedPdfDownloadStatus } from '@/components/web-hosting/useHostedPdfDownload';
 import { useEffect, useState, useRef, useCallback, useMemo, useId } from 'react';
-import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { viewSiteShare, saveSharedSite } from '@/services';
 import type { ShareViewData } from '@/services';
 import { getShareSiteContent, downloadShareOfflineHtml, type HostedSite } from '@/services/real/webPages';
@@ -1028,7 +1028,7 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
             {/* 常用操作用图标直达；低频操作收进更多，避免挤压网页标题。 */}
             <div className="share-topbar-actions">
               {review.showVersionHistory && !isMobile && historyHint && !review.historical && <ReviewHistoryHint value={historyHint} onOpen={id => review.setVersionPreview({ id })} />}
-              {!isMobile && !embedded && data.shareType === 'collection' && requestedRelatedSiteId && <a className="share-topbar-btn" href={`/s/wp/${encodeURIComponent(token!)}`}>返回合集</a>}
+              {!isMobile && !embedded && data.shareType === 'collection' && requestedRelatedSiteId && <Link className="share-topbar-btn" to={`/s/wp/${encodeURIComponent(token!)}`}>返回合集</Link>}
               {!isMobile && !embedded && isOwner && data.shareType === 'collection' && <button className="share-topbar-btn" onClick={() => openCollectionManager()}>管理合集</button>}
               {collectionManagerOpen && <HostedCollectionEditor shareToken={token} initialSharing={collectionShareFirst} onClose={() => { setCollectionManagerOpen(false); void fetchShare(password || undefined); }} />}
               {relatedAccountSite && <SitePreviewModal key={relatedAccountSite.id} site={relatedAccountSite}
@@ -1069,9 +1069,9 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
               {isMobile && site.viewerIsOwner && <button type="button" role="menuitem" className="share-topbar-btn" onClick={() => setRenameOpen(true)}>
                 <Pencil size={15} />修改标题
               </button>}
-              {isMobile && !embedded && data.shareType === 'collection' && requestedRelatedSiteId && <a role="menuitem" className="share-topbar-btn" href={`/s/wp/${encodeURIComponent(token!)}`}>
+              {isMobile && !embedded && data.shareType === 'collection' && requestedRelatedSiteId && <Link role="menuitem" className="share-topbar-btn" to={`/s/wp/${encodeURIComponent(token!)}`}>
                 <ArrowLeft size={15} />返回合集
-              </a>}
+              </Link>}
               {isMobile && !embedded && isOwner && data.shareType === 'collection' && <button type="button" role="menuitem" className="share-topbar-btn" onClick={() => openCollectionManager()}>
                 <Settings2 size={15} />管理合集
               </button>}

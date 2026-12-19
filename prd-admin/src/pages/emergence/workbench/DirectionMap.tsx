@@ -491,7 +491,9 @@ function MapInner({ session, narrow = false, capture, orderKey }: MapProps & { o
   }, []);
 
   /* 只在开场或作品变化时取景。追加方向由本轮生成跟随，落卡后不能再跳回旧选区。 */
-  const scene = `${works.length}|${sizes.size > 0}|${[...shelves].map(([id, items]) => id + '/' + items.length).join('|')}`;
+  // 讲师在另一个账号下增加了教学成果时，开发卡片数不变，实际架高仍会变化。
+  const scene = `${works.length}|${sizes.size > 0}|${[...shelves].map(([id, items]) =>
+    id + '/' + items.length + '/' + (sizes.get(shelfOf(id))?.height ?? 0)).join('|')}`;
   const store = useStoreApi();
   /* 卡刚露出来时 React Flow 先量好、记下连接点，我们的尺寸要等下一次更新才跟上。这期间滑动动画每帧都在重建卡片，
      它若收到一张不带尺寸的卡，会当成没量过、把刚记下的连接点丢掉；卡的大小之后不再变，它也不会再量，连向这张卡的线就一直不画。
@@ -600,7 +602,7 @@ function MapInner({ session, narrow = false, capture, orderKey }: MapProps & { o
     return () => cancelAnimationFrame(handle);
   }, [runId, capture, selected, directions, ghost, width, height, target, sizes, flow, viewRoom, frame, resumeReading]);
   useEffect(() => {
-    if (capture || follow.current) return;
+    if (capture || follow.current || manual.current) return;
     return deferFraming(viewEpoch, 120, () => frame());
   }, [scene, frame, capture]);
   /* 手上拿着论点就追问它，没拿就打开它。点和键盘一样 */

@@ -214,8 +214,9 @@ export function QuickCreationAgentPage() {
   const refreshWorks = useCallback(() => {
     void listQuickCreationWorks().then(res => {
       if (res.success) {
-        setWorks(res.data.items);
-        setWorksTotal(res.data.total);
+        const lessons = res.data.teaching ?? [];
+        setWorks([...res.data.items, ...lessons].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt)).slice(0, 60));
+        setWorksTotal(res.data.total + lessons.length);
       }
     });
   }, []);
@@ -648,7 +649,12 @@ export function QuickCreationAgentPage() {
       <div className="qc-scope flex h-full min-h-0 flex-col" data-qc-ready="works">
         {header}
         <div className="min-h-0 flex-1 overflow-y-auto">
-          <WorksList works={works} total={worksTotal} templates={templates} onOpen={openRun} onCreate={startNew} />
+          <WorksList works={works} total={worksTotal} templates={templates} onOpen={id => {
+            const film = works.find(work => work.runId === id);
+            if (film?.teachingId && film.siteId) {
+              navigate(`/emergence?${new URLSearchParams({ teaching: film.teachingId, work: film.siteId })}`);
+            } else openRun(id);
+          }} onCreate={startNew} />
         </div>
       </div>
     );

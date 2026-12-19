@@ -12,6 +12,7 @@ import { DirectionFace } from './Stars';
 import { useBuilderAgent } from './useBuilderAgent';
 import { composeTask, recoverTask, readDelivery, resultUrl, type DeliveryStep, type CanvasView, type Delivery } from './builderDelivery';
 import type { useBuilderJobs } from './useBuilderJobs';
+import { TeachingLinks } from './TeachingBridge';
 import './builderDesk.css';
 
 const names = { idea: '方向', board: '草稿画板', design: '设计稿', preview: '成品预览' };
@@ -236,7 +237,11 @@ function TaskDesk({ legacy, jobs, direction, close, initialView }: DeskProps & (
               <div><Button size="sm" disabled={lock} onClick={() => { setRetry(pending.requestId); setReview(false); }}>重新编辑</Button>
               <Button size="sm" variant="primary" disabled={lock} onClick={() => void legacy.send(recoverTask(pending, '请核对并补回上次的结果。'))}>只读补回结果</Button></div>
             </div>
-            : previewUrl ? <p className="emw-b-tip">按设计稿的要求试一次。此处仅供预览，正式签收以 CDS 验收为准。</p>
+            : previewUrl ? <>
+              <p className="emw-b-tip">按设计稿的要求试一次。此处仅供预览，正式签收以 CDS 验收为准。</p>
+              {jobs && confirmed && design && delivery.previewHtml &&
+                <TeachingLinks nodeId={direction.id} place="preview" title={direction.title} version={design.version} />}
+            </>
             : step === 'design' && !chosen ? <Button onClick={() => show('board')} disabled={waiting}>在草稿画板选一版</Button>
             : review ? <div className="emw-b-approval">
               <strong>将 {design?.designId} 的 V{design?.version} 定为实施基线？</strong>

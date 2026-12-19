@@ -1618,6 +1618,13 @@ export const api = {
 
   // ============ Emergence Explorer 涌现探索器 ============
   emergence: {
+    teaching: {
+      mine: () => '/api/emergence/teaching/mine',
+      handoff: () => '/api/emergence/teaching/handoff',
+      lesson: (id: string) => `/api/emergence/teaching/${encodeURIComponent(id)}`,
+      act: (id: string) => `/api/emergence/teaching/${encodeURIComponent(id)}/act`,
+      video: (id: string) => `/api/quick-creation/teaching/${encodeURIComponent(id)}`,
+    },
     builder: {
       tree: (treeId: string) => `/api/emergence/builder/trees/${treeId}`,
       tasks: () => '/api/emergence/builder/tasks',

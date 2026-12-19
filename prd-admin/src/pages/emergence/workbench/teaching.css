@@ -1,0 +1,109 @@
+/* 用方向树已有的强调色和成品预览台。教学分支的入口在成品下，详情只展开当前方向。 */
+.emw-received { display: grid; gap: 6px; margin-top: 18px; max-height: 162px; overflow: auto; padding: 5px; margin-inline: -5px; scroll-padding: 5px; }
+.emw .emw-received button { display: flex; gap: 12px; align-items: center; min-width: 0; min-height: 68px; padding: 10px 15px; border-radius: var(--radius-card); background: var(--bg-elevated); }
+.emw .emw-received button:hover { background: var(--bg-tertiary); }
+.emw-received svg, .emw-received button > span:last-of-type { color: var(--emw-core); flex: none; }
+.emw-received button > span:first-of-type { flex: 1; display: grid; gap: 3px; min-width: 0; }
+.emw-received button > span:last-of-type { font-size: 13px; max-width: 28%; }
+.emw-received :is(strong, small, button > span:last-of-type) { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.emw-received strong { font-size: 15px; }
+.emw-received small { color: var(--text-secondary); font-size: 13px; }
+.emw-transfer { display: grid; gap: 14px; font-size: 15px; line-height: 1.65; overflow-wrap: anywhere; }
+.emw-transfer p { font-size: 14px; color: var(--text-secondary); white-space: pre-line; }
+.emw-transfer [role=alert] { color: var(--semantic-danger-text); }
+.emw-transfer :is(input,textarea), .emw-t-password input { display: block; width: 100%; min-height: 40px; padding: 8px 12px; margin-top: 6px; font: inherit; color: var(--text-primary); background: var(--bg-secondary); border: none; border-radius: var(--radius-control); }
+.emw-teach-links { grid-column: 1/-1; display: grid; gap: 6px; min-width: 0; margin-top: 6px; }
+.emw-teach-links > small { display: inline-flex; align-items: center; gap: 5px; }
+.emw-teach-links > .map-btn, .emw-teach-link > button > svg { color: var(--emw-core); }
+.emw-teach-link { min-width: 0; }
+.emw .emw-teach-link > button { display: flex; gap: 6px; align-items: center; width: 100%; padding: 5px; border-radius: var(--radius-item); font-size: 13px; font-weight: 600; }
+.emw-teach-link > button small { margin-left: auto; font-size: 12px; font-weight: 450; max-width: 48%; flex-shrink: 0; }
+.emw-teach-link small { color: var(--text-secondary); }
+.emw-teach-link :is(span,small) { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.emw-teach-results { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 2px; }
+.emw .emw-teach-results button { display: grid; justify-items: center; gap: 2px; border-radius: var(--radius-item); font-size: 12px; padding-block: 8px; }
+.emw .emw-teach-link button:hover { background: var(--bg-tertiary); }
+.emw-teach-results svg { margin-bottom: 4px; color: var(--emw-core); }
+.emw-teach-results small { font-size: 11px; }
+.emw-teach-links[data-place=preview] > .map-btn { height: 36px; font-size: 15px; }
+.emw-teach > header > span { display: flex; gap: 10px; align-items: center; font-size: 14px; color: var(--text-secondary); overflow-wrap: anywhere; }
+.emw-teach > header > span svg { color: var(--emw-core); }
+.emw-teach .emw-b-stage { display: flex; flex-direction: column; }
+.emw-teach .emw-b-stage > :not(.emw-t-path) { flex: 1; min-height: 0; }
+.emw-t-path { flex: none; display: flex; align-items: center; padding-block: 6px; margin-right: -6px; }
+.emw-t-tabs { display: flex; flex: 1; min-width: 0; align-items: center; gap: 3px; overflow-x: auto; padding: 6px; scroll-padding: 6px; scrollbar-width: thin; }
+.emw-t-tabs > span { display: flex; flex: none; gap: 3px; align-items: center; color: var(--text-secondary); }
+.emw .emw-t-path .map-btn { padding-inline: 9px; font-size: 14px; min-height: 34px; gap: 6px; }
+.emw .emw-t-path [aria-pressed=true] { color: var(--emw-core); background: color-mix(in srgb, var(--emw-core) 12%, transparent); }
+.emw-teach .emw-t-sheet > h3 { min-height: 45px; padding-top: 0; }
+.emw-t-practice { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0,1.5fr) minmax(300px,1fr); gap: 14px; }
+.emw-t-practice iframe { height: 100%; }
+.emw .emw-teach .emw-t-expand, .emw .emw-teach .emw-t-mobile-tabs { display: none; }
+.emw-t-plan, .emw-t-overview, .emw-t-share { display: flex; flex-direction: column; justify-content: safe center; width: min(100%,760px); margin-inline: auto; padding: 18px; overflow: auto; gap: 14px; overflow-wrap: anywhere; scroll-padding: 8px; }
+.emw-teach :is(.emw-t-plan, .emw-t-overview, .emw-t-share) h2 { font-size: clamp(23px, 2vw, 36px); font-weight: 650; line-height: 1.35; letter-spacing: -.02em; }
+.emw-t-plan > small, .emw-t-overview > small, .emw-t-share div > small { font-size: 15px; color: var(--emw-core); display: inline-flex; gap: 10px; align-items: center; }
+.emw .emw-t-plan button { display: grid; grid-template-columns: 30px 1fr 20px; gap: 12px; font-size: clamp(15px, 1.1vw, 18px); border-radius: var(--radius-card); padding: 16px; align-items: start; background: var(--bg-elevated); line-height: 1.65; }
+.emw .emw-t-plan button:not(:disabled):hover, .emw .emw-t-overview button:hover, .emw .emw-t-share button:not(.map-btn):hover { background: var(--bg-tertiary); }
+.emw .emw-t-plan button[aria-pressed=true] { outline: 2px solid var(--emw-core); }
+.emw .emw-t-plan button:disabled { cursor: default; }
+.emw-t-plan button > span:first-child, .emw-t-plan button svg { color: var(--emw-core); }
+.emw-t-plan button > span:nth-child(2) > span { display: block; margin-top: 4px; color: var(--text-secondary); }
+.emw-t-overview ol { padding: 0; margin: 0; list-style: none; }
+.emw-t-overview li { position: relative; padding: 0 0 16px 25px; margin-left: 6px; display: grid; grid-template-columns: 82px minmax(0,1fr); align-items: start; }
+.emw-t-overview li::before { content: ''; position: absolute; left: -4px; top: 11px; width: 9px; height: 9px; border-radius: 50%; background: var(--emw-core); }
+.emw-t-overview li:not(:last-child)::after { content: ''; position: absolute; left: 0; top: 22px; bottom: -9px; width: 1px; background: var(--border-default); }
+.emw-t-overview li > b { font-size: 15px; line-height: 2; }
+.emw-t-overview li > div { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(235px,100%),1fr)); gap: 10px; }
+.emw .emw-t-overview button { background: var(--bg-elevated); display: flex; align-items: center; gap: 12px; padding: 10px; border-radius: var(--radius-control); }
+.emw-t-overview button > span { display: grid; gap: 3px; text-align: left; min-width: 0; }
+.emw-t-overview .emw-thumb { width: 76px; height: 48px; place-items: center; color: var(--emw-core); }
+.emw-t-overview strong { font-size: 14px; line-height: 1.5; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.emw-t-overview button small { font-size: 13px; color: var(--text-secondary); }
+.emw-t-share { flex-direction: row; align-items: safe center; gap: 32px; }
+.emw-t-share h2 { margin-block: 14px 6px; }
+.emw-t-share p { font-size: 15px; color: var(--text-secondary); margin-bottom: 20px; }
+.emw .emw-t-share button:not(.map-btn) { display: flex; align-items: center; gap: 12px; background: var(--bg-elevated); width: 100%; font-size: 15px; padding: 14px; border-radius: var(--radius-control); margin: 8px 0; }
+.emw-t-share button span { text-align: left; flex: 1; }
+.emw-t-share a { display: inline-flex; gap: 6px; align-items: center; vertical-align: middle; font-size: 15px; color: var(--emw-core); margin: 20px 18px 20px 0; }
+.emw-t-share .emw-t-qr { display: grid; justify-items: center; gap: 12px; flex: none; }
+.emw-t-share .emw-t-qr > small { color: var(--text-secondary); font-size: 14px; }
+.emw-teach article + article { margin-top: 14px; }
+.emw-teach .emw-b-thread > header small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.emw-teach .emw-b-progress small { display: block; }
+.emw-t-safety, .emw-t-options, .emw-t-password { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 14px; margin-block: 8px; }
+.emw-t-safety span, .emw-t-options strong { margin-right: auto; }
+.emw-t-options strong { font-size: 15px; }
+.emw-t-password { align-items: flex-end; }
+.emw-t-password label { flex: 1; min-width: 160px; }
+.emw .emw-t-password button { min-height: 40px; }
+@media (max-width: 1450px) {
+  .emw-t-tabs > span > svg { display: none; }
+  .emw .emw-t-path .map-btn { padding-inline: 6px; }
+}
+@media (max-width: 1023px) {
+  .emw-teach > header > span { min-width: 0; font-size: 12px; gap: 4px; margin-inline: auto; }
+  .emw .emw-teach .emw-t-expand, .emw .emw-teach .emw-t-mobile-tabs { display: inline-flex; flex: none; }
+  .emw-teach .emw-t-sheet:has(.emw-t-practice) h3 :is(b,small) { display: none; }
+  .emw-teach .emw-t-mobile-tabs { margin-left: auto; padding: 4px; scroll-padding: 4px; }
+  .emw-teach .emw-b-stage { overflow: auto; }
+  .emw-teach[data-expanded] .emw-b-stage { padding: 0; }
+  .emw-teach[data-expanded] .emw-b-content { grid-template-rows: minmax(0,1fr); }
+  .emw-teach[data-expanded] :is(.emw-b-thread,.emw-t-path), .emw-teach[data-expanded] .emw-t-sheet:not(:has(.emw-t-practice)) h3 { display: none; }
+  .emw-teach[data-expanded] .emw-t-sheet:has(.emw-t-practice) h3 { padding: 0 8px 6px; }
+  .emw .emw-teach .emw-b-composer { max-height: 72%; }
+  .emw-t-path { padding-block: 0; }
+  .emw-t-plan, .emw-t-overview, .emw-t-share { padding: 6px; gap: 10px; }
+  .emw-t-overview li { grid-template-columns: 1fr; padding-left: 16px; }
+  .emw .emw-t-plan button { padding: 10px; grid-template-columns: 21px 1fr 17px; gap: 6px; }
+  .emw-t-practice { display: flex; }
+  .emw-teach .emw-t-practice[data-practice=read] iframe + iframe, .emw-teach .emw-t-practice[data-practice=try] iframe:first-child { display: none; }
+  .emw .emw-teach-link > button, .emw .emw-teach-links .map-btn { min-height: 44px; }
+  .emw-t-share { flex-direction: column; align-items: stretch; }
+  .emw-t-share > div { flex: none; }
+  .emw-t-share > div:first-child { display: flex; flex-direction: column; }
+  .emw .emw-t-share button:not(.map-btn) { order: 1; margin-block: 4px; }
+  .emw-t-share p { margin-bottom: 4px; }
+  .emw-t-share a { margin-block: 10px 18px; }
+  .emw .emw-received button { padding-inline: 10px; gap: 8px; }
+  .emw-transfer :is(input,textarea), .emw-t-password input { font-size: 16px; }
+}

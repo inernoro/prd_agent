@@ -2,12 +2,14 @@ import { createContext, memo, useContext, useMemo, type ReactNode } from 'react'
 import { AppWindow, FileCheck2, PanelsTopLeft, type LucideIcon } from 'lucide-react';
 import { previewableAiStreamHtml } from '@/components/web-hosting/siteEditPreview';
 import { resultUrl, type CanvasView, type Delivery } from './builderDelivery';
+import { TeachingLinks } from './TeachingBridge';
 
 type ResultView = Exclude<CanvasView, 'idea'>;
 type Open = (nodeId: string, view: ResultView) => void;
 type Result = {
   view: ResultView; label: string; status: string; title: string; icon: LucideIcon;
   pages?: { title: string; html: string }[];
+  teach?: { title: string; version: number };
 };
 type Shelves = ReadonlyMap<string, readonly Result[]>;
 const empty: Shelves = new Map();
@@ -38,6 +40,7 @@ function results({ board, design, confirmed, previewUrl, previewHtml }: Delivery
     items.push({
       view: 'preview', label: '成品预览', status: confirmed && design ? `来自 V${design.version}` : host, icon: AppWindow, title: host,
       pages: previewHtml ? [{ title: host, html: previewHtml }] : undefined,
+      teach: previewHtml && confirmed && design ? { title: design.designId, version: design.version } : undefined,
     });
   }
   return items;
@@ -64,7 +67,7 @@ export function useBuilderShelves(capture = false) {
 }
 
 /** 画板缩略图并排放实际画框。缩略图不运行脚本，交互留到点开后。 */
-const MiniPage = memo(function MiniPage({ html, title, columns }: { html: string; title: string; columns: number }) {
+export const MiniPage = memo(function MiniPage({ html, title, columns }: { html: string; title: string; columns: number }) {
   const doc = useMemo(() => previewableAiStreamHtml(html), [html]);
   const factor = columns * 6;
   if (!doc) return null;
@@ -78,7 +81,9 @@ const MiniPage = memo(function MiniPage({ html, title, columns }: { html: string
 export function BuilderWorks({ nodeId, place }: { nodeId: string; place: 'shelf' | 'panel' | 'list' }) {
   const context = useContext(ShelfContext);
   if (!context) return null;
-  return <>{context.shelves.get(nodeId)?.map(({ view, label, status, title, icon: Icon, pages }) => {
+  const shelf = context.shelves.get(nodeId);
+  const teach = shelf?.find(item => item.teach)?.teach;
+  return <>{shelf?.map(({ view, label, status, title, icon: Icon, pages }) => {
     const caption = `${label}，${status}${status === title ? '' : '，' + title}`;
     const button = <button key={view} type="button" className={place === 'list' ? 'emw-list-work' : 'nodrag min-w-0'}
       data-testid={`builder-${place}-${view}`} data-node-id={nodeId} title={caption} aria-label={caption}
@@ -94,7 +99,7 @@ export function BuilderWorks({ nodeId, place }: { nodeId: string; place: 'shelf'
       </>}
     </button>;
     return place === 'panel' ? <li className="emw-work-row" key={view}>{button}</li> : button;
-  })}</>;
+  })}{teach && <TeachingLinks {...teach} nodeId={nodeId} place={place} />}</>;
 }
 
 export function BuilderListWorks({ nodeId }: { nodeId: string }) {

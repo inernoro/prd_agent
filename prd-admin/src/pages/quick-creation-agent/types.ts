@@ -287,6 +287,8 @@ export interface QcRun {
 }
 
 export interface QcWork {
+  teachingId?: string;
+  siteId?: string;
   aspect?: QcAspect;
   posterUrl?: string | null;
   runId: string;

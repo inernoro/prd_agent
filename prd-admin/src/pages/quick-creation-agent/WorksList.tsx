@@ -77,6 +77,7 @@ export function WorksList({ works, total, templates, onOpen, onCreate }: {
                   <span data-card-aspect={portrait ? 'portrait' : undefined}
                     className={`relative block overflow-hidden rounded-md border border-token-subtle bg-token-nested ${portrait ? 'w-12 aspect-[9/16]' : 'w-full aspect-video'}`}>
                     {w.posterUrl ? <img src={w.posterUrl} alt="" loading="lazy" className="block h-full w-full object-contain" />
+                      : w.teachingId ? <span className="absolute inset-0 grid place-items-center"><PlayCircle size={22} /></span>
                       : t ? <span className="absolute inset-0 flex items-center"><StyleFrame template={t} scene={1} /></span> : null}
                   </span>
                 </span>
@@ -88,7 +89,7 @@ export function WorksList({ works, total, templates, onOpen, onCreate }: {
                       {w.kind === 'video' ? <><PlayCircle size={12} aria-hidden />视频</> : <><Globe size={12} aria-hidden />网页</>}
                     </span>
                     {w.aspect === 'portrait' && <Badge size="sm" variant="subtle">竖屏</Badge>}
-                    <span className="min-w-0 truncate">{t?.name ?? ''} · {w.summary}</span>
+                    <span className="min-w-0 truncate">{w.teachingId ? '涌现教学' : t?.name ?? ''} · {w.summary}</span>
                   </span>
                 </span>
                 <span className="hidden shrink-0 text-[12px] text-token-muted md:block"><RelativeTime value={w.updatedAt} refreshIntervalMs={0} /></span>

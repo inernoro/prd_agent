@@ -17,7 +17,7 @@ export function listQuickCreationTemplates(signal?: AbortSignal) {
 }
 
 export function listQuickCreationWorks(options?: { activeWeb?: boolean }) {
-  return apiRequest<{ items: QcWork[]; total: number }>(`${base}/works${options?.activeWeb ? '?activeWeb=true' : ''}`);
+  return apiRequest<{ items: QcWork[]; teaching?: QcWork[] | null; total: number }>(`${base}/works${options?.activeWeb ? '?activeWeb=true' : ''}`);
 }
 
 /* 产物按「我的 / 团队 / 作品广场」读取。 */

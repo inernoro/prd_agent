@@ -638,6 +638,7 @@ public sealed partial class DesignArtifactsController
         var direct = HttpContext.RequestServices?.GetService<IAssetStorage>()?.DirectFilms;
         return Ok(ApiResponse<object>.Ok(new
         {
+            teaching = activeWeb ? null : await TeachingFilmsAsync(userId, ct),
             items = runs.Select(run => new
             {
                 runId = run.Id, run.Title, kind = QuickKind(run), templateId = run.QuickCreation!.TemplateId, aspect = run.QuickCreation.Aspect,
@@ -648,6 +649,30 @@ public sealed partial class DesignArtifactsController
             }),
             total = await _db.DesignArtifactRuns.CountDocumentsAsync(owned, cancellationToken: ct),
         }));
+    }
+
+    // 讲师模式由本机工作器实拍交互。只索引本人的真实产物，保留原分支的授权和版本。
+    private async Task<object[]?> TeachingFilmsAsync(string userId, CancellationToken ct)
+    {
+        var project = _configuration["EmergenceBuilder:ProjectId"];
+        var cds = _configuration["EmergenceBuilder:CdsUrl"]?.TrimEnd('/');
+        if (!BrowserFilmEnabled() || string.IsNullOrEmpty(project) || string.IsNullOrEmpty(cds)) return null;
+        var permissions = HttpContext.RequestServices.GetRequiredService<IAdminPermissionService>();
+        if (!(await permissions.GetEffectivePermissionsAsync(userId, false, ct)).Contains(AdminPermissionCatalog.EmergenceAgentUse))
+            return null;
+        var lessons = _db.Database.GetCollection<EmergenceTeaching>("emergence_teaching");
+        var films = await lessons.Find(l => l.TeacherId == userId && l.ProjectId == project && l.CdsUrl == cds
+                && l.RevokedAt == null && l.Artifacts.Any(a => a.Kind == "video"))
+            .SortByDescending(l => l.UpdatedAt).Limit(60)
+            .Project(l => new { l.Id, l.NodeTitle, l.UpdatedAt, Clips = l.Artifacts.Where(a => a.Kind == "video")
+                .Select(a => new { a.SiteId, a.Title, a.Version, a.ContentVersion }).ToList() })
+            .ToListAsync(ct);
+        return films.SelectMany(f => f.Clips.Select(c => new
+        {
+            teachingId = f.Id, siteId = c.SiteId, runId = $"teaching:{f.Id}:{c.SiteId}", c.Title,
+            kind = "video", templateId = "teaching", status = "done", publishStatus = "done",
+            summary = $"{f.NodeTitle} · V{c.Version}", updatedAt = c.ContentVersion ?? f.UpdatedAt
+        })).OrderByDescending(f => f.updatedAt).Take(60).Cast<object>().ToArray();
     }
 
     [HttpGet("/api/quick-creation/assets")]

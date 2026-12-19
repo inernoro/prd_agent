@@ -43,6 +43,8 @@ import { BuilderDesk } from './BuilderDesk';
 import { BuilderListWorks, BuilderShelfProvider } from './BuilderShelf';
 import type { CanvasView } from './builderDelivery';
 import { useBuilderJobs } from './useBuilderJobs';
+import { ReceivedLessons, TeachingProvider } from './TeachingBridge';
+import { TeachingDesk } from './TeachingDesk';
 
 /** 全屏：收起左边的系统导航，再请浏览器铺满屏幕。浏览器不肯时至少导航已经收起；按 Esc 退出时导航跟着回来 */
 function useWholeScreen() {
@@ -268,6 +270,15 @@ function MobileMapMenu({ onHistory, onRevise }: { onHistory: () => void; onRevis
 }
 
 export function EmergenceWorkbench() {
+  const [params] = useSearchParams();
+  const teaching = params.get('teaching');
+  const userId = useAuthStore(state => state.user?.userId);
+  useEffect(() => { document.body.dataset.emwNight = ''; return () => { delete document.body.dataset.emwNight; }; }, []);
+  if (teaching) return <TeachingDesk key={JSON.stringify([userId, teaching])} userId={userId} id={teaching} />;
+  return <Workbench />;
+}
+
+function Workbench() {
   const session = useSession();
   const { view, selected, reading, settling, opening, missingReason, missingId, history, historyError } = useWorkbench(useShallow(s => ({
     view: s.view, selected: s.selected, reading: s.reading, settling: s.settling, opening: s.opening, missingReason: s.missingReason, missingId: s.missingId, history: s.history, historyError: s.historyError,
@@ -309,7 +320,6 @@ export function EmergenceWorkbench() {
     return () => window.clearInterval(timer);
   }, [making, refresh]);
   /* 弹窗挂在 body 下面，夜色和动不动也要跟过去 */
-  useEffect(() => { document.body.dataset.emwNight = ''; return () => { delete document.body.dataset.emwNight; }; }, []);
   const still = useStill();
   useLayoutEffect(() => { document.body.dataset.emwMotion = still ? 'still' : 'on'; return () => { delete document.body.dataset.emwMotion; }; }, [still]);
 
@@ -437,7 +447,8 @@ export function EmergenceWorkbench() {
         {mobileHome && newSessionButton}
         {opening === 'missing' && (missingId ? <ReadAgain text={missingReason} onRetry={() => void open(missingId)} /> : <p className="emw-error" role="alert">{missingReason}</p>)}
         <section className="emw-hero">
-          <div><h1 data-tour-id="emergence-hero-title"><span>材料放进来，</span><span>方向浮出来。</span></h1><Composer studio={false} onLaunch={() => void go()} /></div>
+          <div><h1 data-tour-id="emergence-hero-title"><span>材料放进来，</span><span>方向浮出来。</span></h1><Composer studio={false} onLaunch={() => void go()} />
+          <TeachingProvider key={userId} userId={userId} treeId=""><ReceivedLessons /></TeachingProvider></div>
         </section>
         <section className="emw-recent" aria-label="最近涌现" data-tour-id="emergence-tree-list">
           {mobileHome ? <div className="emw-recent-heading"><h2>最近涌现</h2>{historyButton}</div> : <h2>最近涌现</h2>}
@@ -462,6 +473,7 @@ export function EmergenceWorkbench() {
       {mode === 'gather' && <GatherStage key={session.id} session={session} onPhase={onPhase} lines={from.home || session.materials.every(m => m.kind === 'system') ? river.lines : []} flight={flight} />}
 
       <PanelDrafts key={userId}>
+        <TeachingProvider key={builderKey} userId={mode === 'map' && session.canEdit ? userId : undefined} treeId={session.id}>
         <BuilderShelfProvider index={jobs.index} onOpen={openBuilder}>
         {developing && <BuilderDesk key={JSON.stringify([builderKey, developing.id])} direction={developing} jobs={jobs} initialView={builder?.view} close={() => { setBuilder(undefined); patch({ selected: undefined }); }} />}
         {mode === 'map' && !developing && <div className="emw-canvas" data-detail={!isMobile && picked && !reading ? '' : undefined}>
@@ -473,6 +485,7 @@ export function EmergenceWorkbench() {
           {picked && <aside className="emw-side" aria-label="选定的方向" hidden={Boolean(reading) && !isMobile}><DirectionPanel key={picked.id} direction={picked} onDevelop={() => openBuilder(picked.id)} onClose={() => patch({ selected: undefined })} /></aside>}
         </div>}
         </BuilderShelfProvider>
+        </TeachingProvider>
       </PanelDrafts>
       {session.canEdit && <TrialSheet />}
       {session.canEdit && <PosterSheet />}
