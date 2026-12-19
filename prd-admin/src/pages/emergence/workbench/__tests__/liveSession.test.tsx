@@ -1,0 +1,172 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { MemoryRouter, useLocation } from 'react-router-dom';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { loginAfterExpiry } from '@/services/real/apiClient';
+import type { LiveIdea, LiveRoom } from '@/services/real/emergenceLive';
+import { LiveDesk } from '../LiveDesk';
+import { LiveEntry, LiveProvider } from '../LiveEntry';
+import { projectRoom } from '../useLiveSession';
+
+const request = vi.hoisted(() => vi.fn());
+const voice = vi.hoisted(() => ({ supported: false, local: false, transcribing: false, listening: false, start: vi.fn(), stop: vi.fn(), cancel: vi.fn() }));
+vi.mock('@/services/real/apiClient', async load => ({ ...await load<object>(), apiRequest: request }));
+vi.mock('../useLiveSpeech', () => ({ useLiveSpeech: () => voice }));
+
+const base = '/api/emergence/live';
+const path = base + '/rooms/session';
+const idea = (id: string, mine = false, isPublic = true): LiveIdea => ({
+  id, text: id, role: 'build', mine, isPublic, echoes: 0, echoed: false, notes: [], takes: [],
+});
+const initial = (): LiveRoom => ({
+  id: 'session', owner: false, closed: false, people: 0, revision: 0, seed: '做一件事',
+  sourceTitle: '报名页', hasTeaching: true, ideas: [], groups: [], phase: '',
+});
+const ok = (data: unknown) => ({ success: true, data });
+const find = (name: string) => document.querySelector<HTMLButtonElement>('[data-testid="live-' + name + '"]');
+const click = (name: string) => act(async () => find(name)!.click());
+const type = (name: string, text: string) => act(async () => {
+  const input = find(name)!;
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, text);
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+});
+const posts = () => request.mock.calls.filter(([, o]) => o.method === 'POST');
+const route = () => document.querySelector('output')?.textContent;
+function Current() { return <output>{useLocation().search}</output>; }
+let host: HTMLElement, root: Root, room: LiveRoom;
+const mount = (stage = false) => act(async () => root.render(<MemoryRouter><Current /><LiveDesk id="session" stage={stage} /></MemoryRouter>));
+const tick = (ms = 1500) => act(async () => vi.advanceTimersByTimeAsync(ms).then(() => undefined));
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  room = initial();
+  host = document.body.appendChild(document.createElement('div'));
+  root = createRoot(host);
+  voice.supported = voice.transcribing = voice.local = false;
+  request.mockReset().mockImplementation(async (url: string) => {
+    if (url === path || url === path + '?stage=true') return ok(room);
+    if (url === base + '/mine?treeId=source') return ok({ items: [] });
+    if (url === base + '/rooms') return ok({ ...room, owner: true });
+    throw new Error('未预期的请求');
+  });
+});
+afterEach(async () => {
+  await act(async () => root.unmount());
+  host.remove();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+it('过期会话重新登录只还原会场地址，其他路径保持原行为', () => {
+  expect(loginAfterExpiry({ pathname: '/emergence', search: '?join=room-a&text=redact' })).toBe('/login?returnUrl=%2Femergence%3Fjoin%3Droom-a');
+  expect(loginAfterExpiry({ pathname: '/emergence', search: '?live=room-a' })).toBe('/login?returnUrl=%2Femergence%3Flive%3Droom-a');
+  expect(loginAfterExpiry({ pathname: '/emergence', search: '?join=%2Fother' })).toBe('/login');
+  expect(loginAfterExpiry({ pathname: '/other', search: '?join=abc' })).toBe('/login');
+});
+
+it('开场先说明公开范围，确认后仅带原树和成品节点。历史场次直接打开', async () => {
+  const open = (key: string) => act(async () => root.render(<MemoryRouter><Current />
+    <LiveProvider key={key} userId="owner" treeId="source"><LiveEntry nodeId="finished" place="shelf" /></LiveProvider>
+  </MemoryRouter>));
+  await open('first');
+  await click('start-shelf');
+  expect(document.body.textContent).toContain('最初的那句话和成品标题');
+  expect(posts()).toHaveLength(0);
+  await click('confirm');
+  expect(posts()[0][1].body).toEqual({ treeId: 'source', nodeId: 'finished' });
+  expect(route()).toBe('?live=session');
+  request.mockResolvedValueOnce(ok({ items: [{ id: 'old', treeId: 'source', nodeId: 'finished', closed: true, count: 3 }] }));
+  await open('again');
+  await click('reopen');
+  expect(route()).toBe('?live=old');
+  expect(posts()).toHaveLength(1);
+});
+
+it('投影走专用读取，去除私有想法、本人标识、个人树和私有分组', async () => {
+  const shared = idea('公开', true);
+  shared.takes.push({ mine: true, state: 'done', phase: '', treeId: 'private-tree', directions: [] });
+  room = { ...room, owner: true, treeId: 'original', ideas: [idea('仅自己', true, false), shared],
+    groups: [{ title: '待移除', ideaIds: ['仅自己'] }, { title: '公开类别', ideaIds: ['公开'] }] };
+  const view = projectRoom(room);
+  expect(view.ideas).toHaveLength(1);
+  expect(view.groups).toEqual([{ title: '公开类别', ideaIds: ['公开'] }]);
+  expect(view.ideas[0].mine).toBe(false);
+  expect(view.ideas[0].takes[0].treeId).toBeUndefined();
+  expect(view.treeId).toBeUndefined();
+  await mount(true);
+  expect(request.mock.calls[0][0]).toBe(path + '?stage=true');
+  expect(host.textContent).not.toContain('仅自己');
+  await click('exit');
+  expect(route()).toBe('?tree=original');
+});
+
+it('私存不会改变投屏版本，仍显示本人新内容，不显示他人私存。公开需要主动选择', async () => {
+  room = { ...room, ideas: [idea('不该显示', false, false)] };
+  await mount();
+  expect(host.textContent).not.toContain('不该显示');
+  await type('text', '给自己');
+  const saved = { ...room, ideas: [...room.ideas, idea('给自己', true, false)] };
+  request.mockResolvedValueOnce(ok(saved));
+  await click('submit');
+  expect(posts()[0][0]).toBe(path + '/ideas');
+  expect(posts()[0][1].body).toMatchObject({ role: 'build', isPublic: false, text: '给自己' });
+  expect(find('idea')?.textContent).toContain('给自己');
+  await tick();
+  expect(find('idea')?.textContent).toContain('给自己');
+  await act(async () => find('role')!.querySelectorAll('button')[1].click());
+  await type('text', '教会新同事');
+  await click('public');
+  request.mockResolvedValueOnce(ok({ ...saved, revision: 1 }));
+  await click('submit');
+  expect(posts()[1][1].body).toMatchObject({ role: 'teach', isPublic: true, text: '教会新同事' });
+  expect((find('public') as unknown as HTMLInputElement).checked).toBe(false);
+});
+
+it('正在听写时不可发送。失败后同内容手动重试用相同请求编号，轮询不会重发', async () => {
+  voice.supported = voice.transcribing = voice.local = true;
+  await mount();
+  await type('text', '重新发送');
+  expect(find('submit')!.disabled).toBe(true);
+  expect(host.textContent).toContain('本地听写');
+  voice.transcribing = false;
+  await mount();
+  request.mockResolvedValueOnce({ success: false, error: { code: 'TIMEOUT', message: '连接超时' } });
+  await click('submit');
+  await tick();
+  expect(posts()).toHaveLength(1);
+  request.mockResolvedValueOnce(ok(room));
+  await click('submit');
+  expect(posts()).toHaveLength(2);
+  expect(posts()[1][1].body.clientId).toBe(posts()[0][1].body.clientId);
+});
+
+it('共鸣、公开补充、接手各发一次。排队时等待真实方向，只有接手人能打开新树', async () => {
+  const card = idea('接着做');
+  room = { ...room, ideas: [card] };
+  await mount();
+  request.mockResolvedValueOnce(ok({ ...room, revision: 1, ideas: [{ ...card, echoed: true }] }));
+  await click('echo');
+  expect(find('echo')!.disabled).toBe(true);
+  await click('note');
+  await type('extra', '补充内容');
+  request.mockResolvedValueOnce(ok({ ...room, revision: 2 }));
+  await click('send');
+  await click('take');
+  await type('extra', '我的要求');
+  request.mockResolvedValueOnce(ok({ ...room, revision: 3, ideas: [{ ...card, takes: [{ mine: true, state: 'queued', directions: [] }] }] }));
+  await click('send');
+  expect(posts().map(([url, req]) => [url, req.body.action, req.body.text])).toEqual([
+    [path + '/react', 'echo', undefined], [path + '/react', 'note', '补充内容'], [path + '/react', 'take', '我的要求'],
+  ]);
+  expect(find('take')).toBeNull();
+  expect(find('open-tree')).toBeNull();
+  const done = { state: 'done' as const, phase: '', treeId: 'other', directions: [{ title: '方向一', detail: '说明' }] };
+  room = { ...room, revision: 4, closed: true, ideas: [{ ...card, takes: [{ ...done, mine: false }, { ...done, mine: true, treeId: 'mytree' }] }] };
+  await tick();
+  expect(find('submit')).toBeNull();
+  expect(host.querySelectorAll('[data-testid=live-open-tree]')).toHaveLength(1);
+  await click('open-tree');
+  expect(route()).toBe('?tree=mytree');
+});

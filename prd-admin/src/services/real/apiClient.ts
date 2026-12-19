@@ -3,6 +3,18 @@ import { api } from '@/services/api';
 import { fail, ok, type ApiResponse } from '@/types/api';
 import { toUserReadableErrorMessage } from '@/lib/userReadableError';
 
+/** 扫码时若本机恰好有过期会话，重新登录后仍回原会场。只保留会场编号。 */
+export function loginAfterExpiry({ pathname, search }: Pick<Location, 'pathname' | 'search'>) {
+  if (pathname === '/emergence') {
+    const params = new URLSearchParams(search);
+    for (const key of ['join', 'live']) {
+      const id = params.get(key);
+      if (id && /^[a-zA-Z0-9_-]{1,128}$/.test(id)) return '/login?' + new URLSearchParams({ returnUrl: '/emergence?' + key + '=' + id });
+    }
+  }
+  return '/login';
+}
+
 function joinUrl(base: string, path: string) {
   const b = base.replace(/\/+$/, '');
   const p = path.replace(/^\/+/, '');
@@ -413,7 +425,7 @@ async function apiMultipartRequestInner<T>(
     const latestAuth = useAuthStore.getState();
     if (latestAuth.isAuthenticated) {
       latestAuth.logout();
-      window.location.href = '/login';
+      window.location.href = loginAfterExpiry(window.location);
     }
   }
 
@@ -514,7 +526,7 @@ async function apiDownloadInner(
     const latestAuth = useAuthStore.getState();
     if (latestAuth.isAuthenticated) {
       latestAuth.logout();
-      window.location.href = '/login';
+      window.location.href = loginAfterExpiry(window.location);
     }
   }
   if (!response.ok) {
@@ -684,7 +696,7 @@ async function apiRequestInner<T>(
     const authStore = useAuthStore.getState();
     if (authStore.isAuthenticated) {
       authStore.logout();
-      window.location.href = '/login';
+      window.location.href = loginAfterExpiry(window.location);
     }
   }
 

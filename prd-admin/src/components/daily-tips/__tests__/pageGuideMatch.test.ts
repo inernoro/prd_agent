@@ -8,7 +8,16 @@
  */
 import { describe, expect, it } from 'vitest';
 import type { DailyTip } from '@/services/real/dailyTips';
-import { filterPageTips, handoffArrival, matchPageGuide, isUpdateTip, isUpdateReminderTip, pickAutoOpenUpdateTip } from '../pageGuideMatch';
+import { filterPageTips, handoffArrival, matchPageGuide, isUpdateTip, isUpdateReminderTip, isEmergenceLiveRoom, pickAutoOpenUpdateTip } from '../pageGuideMatch';
+
+it('仅涌现会场和扫码参与期间暂停引导，回首页或普通树时恢复', () => {
+  expect(isEmergenceLiveRoom('/emergence', '?join=room')).toBe(true);
+  expect(isEmergenceLiveRoom('/emergence', '?mode=qr&live=room')).toBe(true);
+  expect(isEmergenceLiveRoom('/emergence', '?tree=main')).toBe(false);
+  expect(isEmergenceLiveRoom('/emergence', '')).toBe(false);
+  expect(isEmergenceLiveRoom('/emergence', '?live=')).toBe(false);
+  expect(isEmergenceLiveRoom('/other', '?join=room')).toBe(false);
+});
 
 const NONE = new Set<string>();
 

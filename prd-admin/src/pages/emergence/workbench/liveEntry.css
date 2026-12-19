@@ -1,0 +1,9 @@
+.emw-live-entry { grid-column: 1/-1; margin-top: 6px; display: grid; gap: 4px; min-width: 0; }
+.emw .emw-live-entry > .map-btn { color: var(--emw-core); }
+.emw-live-consent { display: grid; gap: 14px; font-size: 15px; line-height: 1.65; }
+.emw-live-consent p + p { font-size: 14px; color: var(--text-secondary); }
+.emw-live-consent p[role=alert] { color: var(--semantic-danger-text); }
+.emw-live-status { position: fixed; z-index: 120; top: 14px; left: 50%; transform: translateX(-50%); border-radius: var(--radius-control); background: var(--bg-elevated); padding: 10px 18px; }
+@media (max-width: 1023px) {
+  .emw .emw-live-entry > .map-btn { min-height: 44px; }
+}

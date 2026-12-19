@@ -21,7 +21,8 @@ export function localMap(map) {
     throw Error('local-map-required');
   return api;
 }
-function client(api, identity, key) {
+export function client(api, identity, key, channel = 'teaching') {
+  if (!['teaching', 'live'].includes(channel)) throw Error('invalid-channel');
   let token = '', actor = '';
   async function login() {
     const response = await fetch(new URL('/api/v1/auth/login', api), {method:'POST', redirect:'error',
@@ -35,7 +36,7 @@ function client(api, identity, key) {
     return uid;
   }
   async function post(action, body, retry = true) {
-    const response = await fetch(new URL('/api/emergence/teaching/' + action, api), {method:'POST', redirect:'error',
+    const response = await fetch(new URL('/api/emergence/' + channel + '/' + action, api), {method:'POST', redirect:'error',
       headers:{'Content-Type':'application/json','Idempotency-Key':randomUUID(),
         'Authorization':'Bearer '+token,'X-Emergence-Worker':key},
       body:JSON.stringify(body), signal:AbortSignal.timeout(action === 'claim' ? 15000 : 60000)});

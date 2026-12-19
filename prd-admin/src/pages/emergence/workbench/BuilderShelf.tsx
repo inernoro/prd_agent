@@ -3,6 +3,7 @@ import { AppWindow, FileCheck2, PanelsTopLeft, type LucideIcon } from 'lucide-re
 import { previewableAiStreamHtml } from '@/components/web-hosting/siteEditPreview';
 import { resultUrl, type CanvasView, type Delivery } from './builderDelivery';
 import { TeachingLinks } from './TeachingBridge';
+import { LiveEntry } from './LiveEntry';
 
 type ResultView = Exclude<CanvasView, 'idea'>;
 type Open = (nodeId: string, view: ResultView) => void;
@@ -99,7 +100,10 @@ export function BuilderWorks({ nodeId, place }: { nodeId: string; place: 'shelf'
       </>}
     </button>;
     return place === 'panel' ? <li className="emw-work-row" key={view}>{button}</li> : button;
-  })}{teach && <TeachingLinks {...teach} nodeId={nodeId} place={place} />}</>;
+  })}{teach && <>
+    <TeachingLinks {...teach} nodeId={nodeId} place={place} />
+    <LiveEntry nodeId={nodeId} place={place} />
+  </>}</>;
 }
 
 export function BuilderListWorks({ nodeId }: { nodeId: string }) {

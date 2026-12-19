@@ -13,6 +13,7 @@ import { useBuilderAgent } from './useBuilderAgent';
 import { composeTask, recoverTask, readDelivery, resultUrl, type DeliveryStep, type CanvasView, type Delivery } from './builderDelivery';
 import type { useBuilderJobs } from './useBuilderJobs';
 import { TeachingLinks } from './TeachingBridge';
+import { LiveEntry } from './LiveEntry';
 import './builderDesk.css';
 
 const names = { idea: '方向', board: '草稿画板', design: '设计稿', preview: '成品预览' };
@@ -239,8 +240,10 @@ function TaskDesk({ legacy, jobs, direction, close, initialView }: DeskProps & (
             </div>
             : previewUrl ? <>
               <p className="emw-b-tip">按设计稿的要求试一次。此处仅供预览，正式签收以 CDS 验收为准。</p>
-              {jobs && confirmed && design && delivery.previewHtml &&
-                <TeachingLinks nodeId={direction.id} place="preview" title={direction.title} version={design.version} />}
+              {jobs && confirmed && design && delivery.previewHtml && <>
+                <TeachingLinks nodeId={direction.id} place="preview" title={direction.title} version={design.version} />
+                <LiveEntry nodeId={direction.id} place="preview" />
+              </>}
             </>
             : step === 'design' && !chosen ? <Button onClick={() => show('board')} disabled={waiting}>在草稿画板选一版</Button>
             : review ? <div className="emw-b-approval">

@@ -9,6 +9,7 @@ import { initializeTheme, useThemeStore } from '@/stores/themeStore';
 import AppShell from '@/layouts/AppShell';
 import { TipsDrawer } from '@/components/daily-tips/TipsDrawer';
 import { SpotlightOverlay } from '@/components/daily-tips/SpotlightOverlay';
+import { isEmergenceLiveRoom } from '@/components/daily-tips/pageGuideMatch';
 import { SkillShareDialog } from '@/components/marketplace/SkillShareDialog';
 import { useDailyTipsStore } from '@/stores/dailyTipsStore';
 import { getAdminAuthzMe, getAdminMenuCatalog } from '@/services';
@@ -454,6 +455,7 @@ export default function App() {
       {isAuthenticated
         && location.pathname !== '/home'
         && location.pathname !== '/login'
+        && !isEmergenceLiveRoom(location.pathname, location.search)
         && !['/s/', '/shared/', '/join/', '/_dev/', '/cds-agent', '/u/', '/library/'].some((p) => location.pathname.startsWith(p))
         && (
         <>

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { ArrowLeft, ArrowRight, ArrowUp, BookOpen, Bot, ChevronRight, CornerDownLeft, Download, Ellipsis, FilePen, History, Maximize2, Minimize2, Orbit, Paperclip, Plus, Sparkles, Square, X } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
@@ -45,6 +45,9 @@ import type { CanvasView } from './builderDelivery';
 import { useBuilderJobs } from './useBuilderJobs';
 import { ReceivedLessons, TeachingProvider } from './TeachingBridge';
 import { TeachingDesk } from './TeachingDesk';
+import { LiveProvider } from './LiveEntry';
+
+const LiveDesk = lazy(() => import('./LiveDesk').then(module => ({ default: module.LiveDesk })));
 
 /** 全屏：收起左边的系统导航，再请浏览器铺满屏幕。浏览器不肯时至少导航已经收起；按 Esc 退出时导航跟着回来 */
 function useWholeScreen() {
@@ -272,8 +275,17 @@ function MobileMapMenu({ onHistory, onRevise }: { onHistory: () => void; onRevis
 export function EmergenceWorkbench() {
   const [params] = useSearchParams();
   const teaching = params.get('teaching');
+  const join = params.get('join');
+  const live = join || params.get('live');
   const userId = useAuthStore(state => state.user?.userId);
-  useEffect(() => { document.body.dataset.emwNight = ''; return () => { delete document.body.dataset.emwNight; }; }, []);
+  useEffect(() => {
+    if (live) return;
+    document.body.dataset.emwNight = '';
+    return () => { delete document.body.dataset.emwNight; };
+  }, [live]);
+  if (live) return <Suspense fallback={<MapSectionLoader text="正在进入现场" />}>
+    <LiveDesk key={JSON.stringify([userId, live, !!join])} id={live} stage={!join} />
+  </Suspense>;
   if (teaching) return <TeachingDesk key={JSON.stringify([userId, teaching])} userId={userId} id={teaching} />;
   return <Workbench />;
 }
@@ -473,6 +485,7 @@ function Workbench() {
       {mode === 'gather' && <GatherStage key={session.id} session={session} onPhase={onPhase} lines={from.home || session.materials.every(m => m.kind === 'system') ? river.lines : []} flight={flight} />}
 
       <PanelDrafts key={userId}>
+        <LiveProvider key={builderKey} userId={mode === 'map' && session.canEdit ? userId : undefined} treeId={session.id}>
         <TeachingProvider key={builderKey} userId={mode === 'map' && session.canEdit ? userId : undefined} treeId={session.id}>
         <BuilderShelfProvider index={jobs.index} onOpen={openBuilder}>
         {developing && <BuilderDesk key={JSON.stringify([builderKey, developing.id])} direction={developing} jobs={jobs} initialView={builder?.view} close={() => { setBuilder(undefined); patch({ selected: undefined }); }} />}
@@ -486,6 +499,7 @@ function Workbench() {
         </div>}
         </BuilderShelfProvider>
         </TeachingProvider>
+        </LiveProvider>
       </PanelDrafts>
       {session.canEdit && <TrialSheet />}
       {session.canEdit && <PosterSheet />}

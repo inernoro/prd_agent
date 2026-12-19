@@ -1618,6 +1618,15 @@ export const api = {
 
   // ============ Emergence Explorer 涌现探索器 ============
   emergence: {
+    live: {
+      mine: () => '/api/emergence/live/mine',
+      dictation: () => '/api/emergence/live/dictation',
+      rooms: () => '/api/emergence/live/rooms',
+      room: (id: string) => `/api/emergence/live/rooms/${encodeURIComponent(id)}`,
+      ideas: (id: string) => `/api/emergence/live/rooms/${encodeURIComponent(id)}/ideas`,
+      react: (id: string) => `/api/emergence/live/rooms/${encodeURIComponent(id)}/react`,
+      close: (id: string) => `/api/emergence/live/rooms/${encodeURIComponent(id)}/close`,
+    },
     teaching: {
       mine: () => '/api/emergence/teaching/mine',
       handoff: () => '/api/emergence/teaching/handoff',

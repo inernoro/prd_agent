@@ -1,0 +1,94 @@
+/* 扫码入场的独立画面，与投影共用纸面和焦糖墨色。 */
+html:has(.live-join), body:has(.live-join) { overflow: hidden; overscroll-behavior: none; }
+.live-join {
+  --lj-ink: hsl(24 44% 17%);
+  --lj-rust: hsl(18 61% 31%);
+  --lj-mute: hsl(26 26% 36%);
+  --lj-sheet: hsl(42 94% 98%);
+  --lj-oat: hsl(35 57% 87%);
+  --lj-book: Georgia, 'STSong', 'Noto Serif SC', 'Songti SC', SimSun, serif;
+  position: fixed; inset: 0; z-index: 100; isolation: isolate; overflow: hidden;
+  background: var(--app-paper-grain), radial-gradient(ellipse at 36% 42%, var(--lj-sheet), transparent 77%), var(--lj-oat);
+  color: var(--lj-ink); color-scheme: light; font-size: 15px; line-height: 1.55;
+}
+.live-join-body {
+  height: 100%; margin: auto; width: min(100%, 640px); overflow: auto; overscroll-behavior: contain;
+  padding: max(10px, env(safe-area-inset-top)) clamp(17px, 6vw, 36px) max(40px, env(safe-area-inset-bottom));
+  scroll-padding: 16px; overflow-wrap: anywhere;
+}
+.live-join :is(h1,h2,p,details) { margin: 0; color: inherit; }
+.live-join :is(button, summary, input, textarea):focus-visible { outline: 2px solid var(--lj-rust); outline-offset: 2px; }
+.live-join .map-btn { min-height: 44px; font-size: 14px; }
+.live-join .map-btn-ghost { color: var(--lj-rust); padding-inline: 10px; gap: 6px; }
+.live-join .map-btn-ghost:enabled:hover:not([aria-pressed=true]) { background: var(--mh-soft); }
+.live-join .map-btn-primary { color: var(--lj-sheet); background: var(--lj-rust); }
+.live-join .map-btn-primary:enabled:hover { background: var(--lj-ink); }
+.live-join .map-btn-primary:disabled { opacity: .64; }
+.live-heading, .live-heading span, .live-mic-row, .live-stream [role=status], .live-growth span {
+  display: flex; align-items: center; gap: 7px;
+}
+.live-heading, .live-mic-row { justify-content: space-between; color: var(--lj-mute); font-size: 13px; }
+.live-heading .map-btn { margin-left: -10px; }
+.live-intro { display: grid; grid-template-columns: minmax(0,1fr) 49%; align-items: center; margin: 0 0 14px; }
+.live-intro h1, .live-stream h2 { font-family: var(--lj-book); font-weight: 700; line-height: 1.22; }
+.live-intro h1 { font-size: clamp(28px, 8.6vw, 48px); }
+.live-intro details { font-size: 13px; color: var(--lj-mute); }
+.live-join summary { cursor: pointer; padding-block: 11px; min-height: 44px; }
+.live-intro details:not([open]) summary { width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.live-girl { width: 118%; margin: 0 -9%; pointer-events: none; position: relative; }
+.live-girl::after { content: ''; position: absolute; bottom: 1%; left: 25%; right: 25%; height: 7%; z-index: -1;
+  background: color-mix(in srgb, var(--lj-rust) 25%, transparent); filter: blur(8px); border-radius: 50%; }
+.live-join .emw-compose { display: grid; gap: 12px; min-width: 0; padding: 0; border: none; background: transparent; }
+.live-join .surface-choice-group {
+  --segment-selected-bg: var(--lj-sheet); --text-primary: var(--lj-rust); --text-secondary: var(--lj-mute);
+  --bg-card-hover: var(--mh-soft); padding: 5px; width: 100%; scroll-padding: 5px;
+  background: color-mix(in srgb, var(--lj-oat) 86%, transparent); border-radius: var(--radius-card);
+}
+.live-join .surface-choice-group > button { flex: 1; min-height: 44px; font-size: 15px; }
+.live-paper { background: var(--lj-sheet); box-shadow: var(--paper-lift-1); border-radius: var(--radius-panel); padding: 14px 16px 10px; }
+.live-join textarea { display: block; resize: vertical; border: none; border-radius: var(--radius-item);
+  font: inherit; font-size: 17px; line-height: 1.6; background: none; color: var(--lj-ink); width: 100%; padding: 2px; }
+.live-join textarea::placeholder { color: var(--lj-mute); opacity: .84; }
+.live-mic-row { margin-top: 4px; }
+.live-mic-row small { text-align: right; }
+.live-mic-row span { display: block; }
+.live-mic-row small, .live-permission small, .live-extra small { font-size: 13px; color: var(--lj-mute); }
+.live-join .live-mic { background: var(--mh-soft); padding-inline: 16px; border-radius: var(--radius-card); flex: none; }
+.live-join .live-mic.map-btn[aria-pressed=true],
+.live-join .live-mic.map-btn[aria-pressed=true]:is(:active,:hover,:focus-visible) {
+  background: var(--lj-ink); color: var(--lj-sheet);
+}
+.live-permission { cursor: pointer; display: flex; align-items: flex-start; gap: 10px; padding: 4px 2px; min-height: 44px; }
+.live-permission input { width: 18px; height: 18px; margin-top: 3px; accent-color: var(--lj-rust); flex: none; }
+.live-permission small, .live-extra small { display: block; margin-top: 2px; }
+.live-join .live-send { height: 50px; font-size: 16px; letter-spacing: .03em; }
+.live-join [role=alert] { font-size: 14px; color: var(--semantic-danger-text); }
+.live-join [role=status] { color: var(--lj-rust); font-size: 14px; }
+.live-stream { margin-top: clamp(24px, 4vh, 40px); }
+.live-stream h2 { font-size: 24px; margin-bottom: 12px; }
+.live-thought { padding-block: 18px 14px; }
+.live-thought + .live-thought { border-top: 1px solid var(--mh-hair); }
+.live-thought > header { display: flex; gap: 6px; align-items: center; color: var(--lj-mute); font-size: 13px; margin-bottom: 6px; }
+.live-thought > header b { margin-left: auto; max-width: 54%; text-align: right; color: var(--lj-rust); }
+.live-thought > p { font-size: 17px; white-space: pre-line; }
+.live-thought .live-note { font-size: 15px; color: var(--lj-mute); margin-top: 8px; }
+.live-note b { margin-right: 8px; }
+.live-growth { margin-top: 12px; padding: 12px 14px; background: var(--lj-sheet); border-radius: var(--radius-card); color: var(--lj-mute); }
+.live-growth details p { font-size: 14px; padding-bottom: 10px; }
+.live-growth .map-btn { margin-top: 9px; }
+.live-join .live-extra { margin-top: 10px; gap: 6px; }
+.live-extra textarea { margin-top: 10px; padding: 8px 12px; background: var(--lj-sheet); }
+.live-extra > div, .live-respond { display: flex; gap: 6px; justify-content: flex-end; flex-wrap: wrap; }
+.live-respond { margin: 10px -8px 0; justify-content: flex-start; }
+.live-respond .map-btn:last-child[data-testid=live-take] { margin-left: auto; }
+.live-respond [aria-pressed=true] { opacity: 1; color: var(--mh-accent); }
+@media (min-width: 600px) {
+  .live-intro { grid-template-columns: minmax(0,1fr) 224px; }
+}
+@media (max-height: 700px) {
+  .live-intro { margin-bottom: 6px; grid-template-columns: minmax(0,1fr) min(41%, 148px); }
+  .live-intro h1 { font-size: 28px; }
+  .live-join .live-prompt { gap: 8px; }
+  .live-prompt textarea { height: 65px; }
+  .live-paper { padding: 10px 12px 8px; }
+}

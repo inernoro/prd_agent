@@ -1,5 +1,12 @@
 import type { DailyTip } from '@/services/real/dailyTips';
 
+/** 扫码页和会场大屏没有涌现首页的引导锚点。离场后正常挂载引导，不写任何已读状态。 */
+export function isEmergenceLiveRoom(pathname: string, search: string) {
+  if (pathname !== '/emergence') return false;
+  const query = new URLSearchParams(search);
+  return !!(query.get('join') || query.get('live'));
+}
+
 /**
  * 带着交接编号（emergenceWork）进到一页，是来接着做一件事的，这一趟不自动弹引导。
  * 页面读完编号会把它从地址里去掉，所以要记到离开这一页为止。用户自己点「教程」不受影响。

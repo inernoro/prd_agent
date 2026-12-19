@@ -31,4 +31,6 @@ export const isStill = () => ((reduced()?.matches ?? false) || !hasGpu()) && !al
 const heard = new Set<() => void>();
 export const allowMotion = () => { said = true; try { localStorage.setItem(KEY, 'on'); } catch { /* 存不了就只管这一次 */ } heard.forEach(f => f()); };
 const listen = (f: () => void) => { const media = reduced(); heard.add(f); media?.addEventListener?.('change', f); return () => { heard.delete(f); media?.removeEventListener?.('change', f); }; };
-export const useStill = () => useSyncExternalStore(listen, isStill);
+// 手机接手只播放预渲染帧，不需要创建或检测 WebGL 上下文。
+const stillFrames = () => !allowed() && Boolean(reduced()?.matches);
+export const useStill = (framesOnly = false) => useSyncExternalStore(listen, framesOnly ? stillFrames : isStill);
