@@ -37,22 +37,14 @@ public sealed class SpeechGenerationService(
     public async Task<List<AvailableModelPool>> GetModelPoolsAsync()
         => await gateway.GetAvailablePoolsAsync(AppCallerRegistry.McpSpeech.Synthesize, ModelTypes.Tts, CancellationToken.None);
 
-    internal async Task<IReadOnlyList<SpeechProfile>> GetQuickCreationProfilesAsync()
-        => SelectQuickCreationProfiles((await GetSettingsAsync()).Profiles);
-
-    internal static IReadOnlyList<SpeechProfile> SelectQuickCreationProfiles(IEnumerable<SpeechProfile> profiles)
-        => profiles.Where(p => p.Enabled && p.Protocol == "doubao-tts"
-                && (p.Formats.Contains("pcm") || p.Formats.Contains("mp3")))
-            .OrderByDescending(p => p.IsDefault).ToArray();
-
-    internal async Task<SpeechProfile?> GetQuickCreationProfileAsync(string? profileId = null)
-        => (await GetQuickCreationProfilesAsync()).FirstOrDefault(p => profileId == null || p.Id == profileId);
+    internal async Task<IEnumerable<SpeechVoiceCatalog.Entry>> GetQuickCreationProfilesAsync()
+        => SpeechVoiceCatalog.Read((await GetSettingsAsync()).Profiles, quickCreationOnly: true);
 
     internal async Task<(List<List<byte[]>> Clips, string Format, List<string> LogIds)> SynthesizeNarrationAsync(
         string owner, string businessId, QuickCreationNarrationChoice choice, IReadOnlyList<string> lines, CancellationToken ct,
         bool previewOnly = false)
     {
-        var profile = await GetQuickCreationProfileAsync(choice.ProfileId)
+        var profile = (await GetQuickCreationProfilesAsync()).FirstOrDefault(e => e.Profile.Id == choice.ProfileId)?.Profile
             ?? throw new SpeechException("VOICE_UNAVAILABLE", "当前环境的豆包配音暂不可用。", 503);
         var options = SpeechCapabilityPolicy.ResolveOptions(profile, new SpeechOptions
         {
@@ -236,15 +228,16 @@ public sealed class SpeechGenerationService(
         return next;
     }
 
-    public async Task<object> GetCapabilitiesAsync()
+    public async Task<object> GetCapabilitiesAsync(string? voice = null, bool quickCreationOnly = false)
     {
         var settings = await GetSettingsAsync();
         List<AvailableModelPool> pools;
         try { pools = await GetModelPoolsAsync(); }
         catch (Exception ex) { logger.LogWarning(ex, "Speech capability directory unavailable"); pools = new(); }
         var profiles = new List<object>();
-        foreach (var p in settings.Profiles.Where(x => x.Enabled))
+        foreach (var entry in SpeechVoiceCatalog.Read(settings.Profiles, quickCreationOnly, voice))
         {
+            var p = entry.Profile;
             var exists = pools.Any(x => x.Code == p.ModelPoolId);
             var reason = exists ? null : "当前环境的网关模型目录不可用或未开放此模型，请联系管理员检查配置。";
             if (exists)
@@ -258,7 +251,7 @@ public sealed class SpeechGenerationService(
                 { reason = "网关路由当前无法满足该语音能力，请检查模型和协议配置。"; }
             }
             profiles.Add(new { p.Id, p.Name, p.Protocol, p.Model, p.ModelPoolId, p.Revision, p.IsDefault, available = reason == null,
-                unavailableReason = reason, p.MaxTextChars, p.Voices, p.Formats, p.SupportsInstructions, p.SupportsEmotion,
+                unavailableReason = reason, p.MaxTextChars, entry.QuickCreation, entry.Voices, p.Formats, p.SupportsInstructions, p.SupportsEmotion,
                 p.Emotions, p.MinSpeed, p.MaxSpeed, p.DefaultVoiceId, p.DefaultFormat, p.DailyCharacterQuota, p.MaxConcurrentRuns });
         }
         return new { environment = EnvironmentId, revision = settings.Revision, profiles };

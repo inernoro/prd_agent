@@ -188,7 +188,12 @@ public static partial class McpBuiltinTools
         {
             Name = "map_speech_capabilities", RequiredScope = McpCapabilityCatalog.ScopeSpeechRead, Method = "GET",
             PathTemplate = "/api/open/speech/capabilities", RejectUnknownArguments = true,
-            Description = "查询当前环境已配置的文生语音能力、音色、试听、默认项、格式与上游专属参数。先查再选择，不猜音色。OpenAI声音指令和豆包情绪参数不能互换。配置为空或不可用时按原因提示用户。",
+            Description = "查询当前环境的语音能力、音色、试听、格式与额度。无参数返回全部已启用能力。quickCreation 标出快速创作的豆包配音，recommended 标出推荐音色。仅使用 available 为真的能力，生成时传对应的 profileId、profileRevision 和 voiceId。无匹配时不要替换音色。",
+            Params = new List<McpToolParam>()
+            {
+                new() { Name = "voice", In = "query", Description = "按音色名称或 ID 包含匹配，例如「湾湾小何」。同名结果按所属能力分别返回。" },
+                new() { Name = "quickCreationOnly", In = "query", Type = "boolean", Description = "设为 true 仅查快速创作的全部豆包音色，可与 voice 一起使用。" },
+            },
         },
         new()
         {

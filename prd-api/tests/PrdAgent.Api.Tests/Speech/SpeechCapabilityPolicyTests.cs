@@ -20,6 +20,50 @@ public sealed class SpeechCapabilityPolicyTests
     };
 
     [Fact]
+    public void CatalogPreservesEveryQuickCreationVoiceAndItsProfileAcrossSearches()
+    {
+        const string xiaohe = "zh_female_wanwanxiaohe_moon_bigtts";
+        var pcm = Profile("doubao-tts");
+        pcm.Formats = ["pcm"];
+        pcm.DefaultFormat = "pcm";
+        var mp3 = Profile("doubao-tts");
+        mp3.Id = "mp3";
+        mp3.IsDefault = false;
+        mp3.Voices.Add(new() { Id = xiaohe, Name = "湾湾小何", Languages = ["zh"], PreviewUrl = "https://example.org/test.mp3" });
+        var disabled = Profile("doubao-tts");
+        disabled.Id = "disabled";
+        disabled.Enabled = false;
+        var other = Profile("doubao-tts");
+        other.Id = "opus";
+        other.Formats = ["ogg_opus"];
+        other.DefaultFormat = "ogg_opus";
+        var openAi = Profile();
+        openAi.Id = "openai";
+        var profiles = new[] { pcm, disabled, other, openAi, mp3 };
+
+        var all = SpeechVoiceCatalog.Read(profiles, false).ToArray();
+        Assert.Equal(new[] { pcm.Id, other.Id, openAi.Id, mp3.Id }, all.Select(p => p.Profile.Id));
+        var quick = SpeechVoiceCatalog.Read(profiles, true).ToArray();
+        Assert.Equal(new[] { mp3.Id, pcm.Id }, quick.Select(p => p.Profile.Id));
+        Assert.Equal(xiaohe, quick[0].PreferredVoiceId);
+        Assert.Equal(pcm.DefaultVoiceId, quick[1].PreferredVoiceId);
+        Assert.Equal("voice-a", mp3.DefaultVoiceId);
+        Assert.Equal(2, SpeechVoiceCatalog.Read(profiles, true, "测试音色").Count());
+        Assert.Empty(SpeechVoiceCatalog.Read(profiles, false, "未配置的声音"));
+        Assert.Equal(all.Length, SpeechVoiceCatalog.Read(profiles, false, "  ").Count());
+        foreach (var query in new[] { " 湾湾小何 ", "WANWANXIAOHE", xiaohe })
+        {
+            var entry = Assert.Single(SpeechVoiceCatalog.Read(profiles, true, query));
+            Assert.Same(mp3, entry.Profile);
+            var voice = Assert.Single(entry.Voices);
+            Assert.Equal(xiaohe, voice.Id);
+            Assert.True(voice.Recommended);
+            Assert.Equal("zh", Assert.Single(voice.Languages));
+            Assert.Equal(mp3.Voices.Last().PreviewUrl, voice.PreviewUrl);
+        }
+    }
+
+    [Fact]
     public void LongCaptionsSplitAtCompleteUnicodeCharactersAndPreviewUsesOneRequest()
     {
         const string caption = "甲𠮷乙丙";

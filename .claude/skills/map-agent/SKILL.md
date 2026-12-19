@@ -2,7 +2,7 @@
 name: map-agent
 description: 当用户提供 MAP 接入口令或要求操作 MAP 平台时使用。用一条 MAP 口令配置和自检 MCP，按账号授权管理缺陷、任务、知识库、技能市场、创作、模型调用和网页托管。支持每日缺陷修复和分享协作。
 metadata:
-  version: "2.0.0"
+  version: "2.1.0"
 ---
 
 # MAP 技能
@@ -52,7 +52,7 @@ WorkBuddy 更新时在接入台查看当前版本，对照 WorkBuddy 已安装�
 以当前连接的工具清单及参数定义为准。每次调用写入或动态工具（包括获取技能包的 POST 操作）都在 arguments 中提供唯一的 `clientRequestId`，建议使用 UUID。同一操作的重试保持标识和业务参数不变。自动授权跟随账号可用的开放能力，手动授权按选择范围。管理员专用操作、额度限制、对象访问控制与人工审批依然生效。删除、发布、外发、计费和授权变更按用户明确意图执行。
 
 - 任务管理：查询本人任务与进度，有管理权限时按指令处理其他任务。
-- 语音创作：先查音色与额度，再按需求生成并检查结果。
+- 语音创作先用 `map_speech_capabilities` 查询当前实例的音色、可用性和额度。按工具清单使用可选参数 `quickCreationOnly=true` 列出快速创作的全部豆包音色，用 `voice` 搜索名称或编号，例如「湾湾小何」。旧版工具不支持筛选时，遍历所有能力的 `voices`。保留同名音色所属的能力，找不到或不可用时说明原因，不替换成默认声音。用户要求合成时，将匹配结果的 `id`、`revision` 和音色 `id` 分别作为 `profileId`、`profileRevision`、`voiceId` 传给 `map_speech_generate`，再用 `map_speech_get_run` 核对任务和实际音色。
 - 模型调用：先用 `map_open_api_models` 和 `map_open_api_usage` 检查可用模型、绑定和限额。
 - 文件上传：知识库图片、技能 ZIP、缺陷附件和网站均先取对应上传指引。仅向同一实例返回的上传路径发送指定 multipart 字段，在 Bearer 头中使用短时 uploadToken。禁止转发给其他域，完成后读回。
 

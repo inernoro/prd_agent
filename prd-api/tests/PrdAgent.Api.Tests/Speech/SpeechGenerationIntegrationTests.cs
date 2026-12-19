@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Security.Claims;
+using System.Text.Json;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using PrdAgent.Api.Controllers.Api;
@@ -10,11 +11,13 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
 using MongoDB.Driver;
 using Moq;
+using PrdAgent.Api.Services;
 using PrdAgent.Api.Services.Speech;
 using PrdAgent.Core.LlmGateway;
 using PrdAgent.Core.Models;
 using PrdAgent.Core.Services;
 using PrdAgent.Infrastructure.Database;
+using PrdAgent.Infrastructure.LlmGateway.Transformers;
 using PrdAgent.Infrastructure.Services.Assets;
 using PrdAgent.Infrastructure.Services.AssetStorage;
 using Xunit;
@@ -93,6 +96,72 @@ public sealed class SpeechGenerationIntegrationTests : IAsyncLifetime
         if (protocol == "openai") profile.SupportsInstructions = true;
         else { profile.SupportsEmotion = true; profile.Emotions = new() { "happy" }; }
         return (await service.SaveSettingsAsync(0, new() { profile })).Profiles.Single();
+    }
+
+    [Fact]
+    public async Task EveryQuickCreationVoiceIsDiscoverableAndXiaoheReachesThePinnedOffering()
+    {
+        const string xiaohe = "zh_female_wanwanxiaohe_moon_bigtts";
+        resolution = Resolution("doubao-tts");
+        var first = SpeechCapabilityPolicyTests.Profile("doubao-tts");
+        var second = SpeechCapabilityPolicyTests.Profile("doubao-tts");
+        second.Id = "second";
+        second.IsDefault = false;
+        for (var index = 1; index < 199; index++)
+            second.Voices.Add(new() { Id = $"voice-{index}", Name = $"音色 {index}" });
+        second.Voices.Add(new() { Id = xiaohe, Name = "湾湾小何" });
+        await service.SaveSettingsAsync(0, [first, second]);
+
+        var quick = new QuickCreationNarrationService(service, storage, protection);
+        var api = new SpeechOpenApiController(service);
+        var json = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        var options = JsonSerializer.SerializeToElement(await quick.GetOptionsAsync(), json);
+        async Task<JsonElement> Catalog(string? voice = null, bool quickCreationOnly = false)
+        {
+            var response = Assert.IsType<OkObjectResult>(await api.Capabilities(voice, quickCreationOnly));
+            return JsonSerializer.SerializeToElement(response.Value, json).GetProperty("data").GetProperty("profiles");
+        }
+        var all = await Catalog();
+        var filtered = await Catalog(quickCreationOnly: true);
+        Assert.Equal(2, filtered.GetArrayLength());
+        Assert.Equal(200, filtered[0].GetProperty("voices").GetArrayLength());
+        static (string?, string?, bool) Voice(JsonElement v) =>
+            (v.GetProperty("id").GetString(), v.GetProperty("name").GetString(), v.GetProperty("recommended").GetBoolean());
+        foreach (var group in options.GetProperty("profiles").EnumerateArray())
+        {
+            var id = group.GetProperty("profileId").GetString();
+            foreach (var catalog in new[] { all, filtered })
+            {
+                var entry = catalog.EnumerateArray().Single(p => p.GetProperty("id").GetString() == id);
+                Assert.True(entry.GetProperty("quickCreation").GetBoolean());
+                Assert.Equal(group.GetProperty("profileRevision").GetInt64(), entry.GetProperty("revision").GetInt64());
+                Assert.Equal(group.GetProperty("voices").EnumerateArray().Select(Voice),
+                    entry.GetProperty("voices").EnumerateArray().Select(Voice));
+            }
+        }
+        var match = Assert.Single((await Catalog("湾湾小何")).EnumerateArray());
+        var selected = Assert.Single(match.GetProperty("voices").EnumerateArray());
+        var preferred = await quick.ResolveAsync(null, required: true);
+        Assert.Equal(xiaohe, preferred!.VoiceId);
+        var (run, _) = await service.CreateAsync("owner", "client", new SpeechCreateRequest
+        {
+            Text = "你好", ProfileId = match.GetProperty("id").GetString(),
+            ProfileRevision = match.GetProperty("revision").GetInt64(), VoiceId = selected.GetProperty("id").GetString(),
+        });
+        Assert.Equal(preferred.ProfileId, run.ProfileId);
+        Assert.True(await service.ProcessNextAsync("worker"));
+        var actual = Assert.Single(sent);
+        Assert.Equal("pinned-offering", actual.RequiredOfferingId);
+        Assert.Equal(xiaohe, actual.RequestBody!["voice"]!.GetValue<string>());
+        var doubao = new DoubaoTtsTransformer().TransformRequest(actual.RequestBody, new() { ["resourceId"] = "seed-tts-2.0" });
+        Assert.Equal(xiaohe, doubao["req_params"]!["speaker"]!.GetValue<string>());
+        Assert.Equal(SpeechRunStatus.Completed, (await service.GetRunAsync("owner", run.Id))!.Status);
+
+        // 同一次配置更新后，两端都应立即移除旧音色，无需重接 MCP。
+        second.Voices.RemoveAt(second.Voices.Count - 1);
+        await service.SaveSettingsAsync(1, [first, second]);
+        Assert.Empty((await Catalog("湾湾小何")).EnumerateArray());
+        Assert.Equal(first.DefaultVoiceId, (await quick.ResolveAsync(null, required: true))!.VoiceId);
     }
 
     [Theory]

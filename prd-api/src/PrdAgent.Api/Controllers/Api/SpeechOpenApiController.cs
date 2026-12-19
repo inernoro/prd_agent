@@ -19,7 +19,8 @@ public sealed class SpeechOpenApiController(SpeechGenerationService speech) : Co
 
     [HttpGet("capabilities")]
     [RequireScope(McpCapabilityCatalog.ScopeSpeechRead, McpCapabilityCatalog.ScopeSpeechGenerate)]
-    public async Task<IActionResult> Capabilities() => Ok(ApiResponse<object>.Ok(await speech.GetCapabilitiesAsync()));
+    public async Task<IActionResult> Capabilities([FromQuery] string? voice = null, [FromQuery] bool quickCreationOnly = false)
+        => Ok(ApiResponse<object>.Ok(await speech.GetCapabilitiesAsync(voice, quickCreationOnly)));
 
     [HttpGet("presets")]
     [RequireScope(McpCapabilityCatalog.ScopeSpeechRead, McpCapabilityCatalog.ScopeSpeechGenerate)]
