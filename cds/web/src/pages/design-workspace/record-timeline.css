@@ -159,6 +159,15 @@
 .rt .rt-origin, .rt .rt-fork time { white-space: nowrap; }
 .rt .rt-ids { margin-top: 14px; color: var(--soft); font-size: 13px; }
 .rt .rt-ids summary { cursor: pointer; }
+.rt .rt-coedit-group { padding: 16px 0; border-bottom: 1px solid var(--line); }
+.rt .rt-coedit-group h2 { margin: 0 0 12px; font-size: 16px; }
+.rt .rt-coedit-group summary { font-size: 13px; color: var(--accent); cursor: pointer; padding: 8px 0; }
+.rt .rt-coedit h3 { font-size: 14px; margin: 12px 0 0; }
+.rt .rt-coedit .rt-text { margin: 6px 0 10px; }
+.rt .rt-coedit .rt-photo { gap: 6px; margin: 10px 0; }
+.rt .rt-coedit .rt-photo img { max-width: 100%; max-height: 220px; object-fit: contain; background: var(--tint); }
+.rt .rt-coedit .rt-report { margin: 6px 0; }
+.rt .rt-coedit-group > details .rt-coedit { padding: 12px; margin-top: 6px; background: var(--tint); border-radius: 8px; }
 .dw-workspace--log .rt h2 { font-size: 18px; margin-block: 6px; }
 .rt .rt-future h2 { margin-top: 0; color: var(--ink); }
 .rt .rt-future h2, .rt .rt-future h2 + p { text-wrap: balance; }

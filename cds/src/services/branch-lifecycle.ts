@@ -240,7 +240,8 @@ export class BranchLifecycleService {
       const observed = this.options.observed();
       const version = versionId && state.getDeploymentVersion(versionId);
       // Reusing a version keeps its original creator. Check this deployment at both fences.
-      const run = runId && state.getDeploymentRun(runId);
+      // Only an evicted run may use its compact receipt. Both paths pass the same checks below.
+      const run = runId && (state.getDeploymentRun(runId) ?? branch.previewRunReceipt);
       if (!version || version.projectId !== branch.projectId || version.branchId !== branch.id
         || !run || run.id !== runId || branch.lastDeploymentRunId !== runId
         || run.projectId !== branch.projectId || run.branchId !== branch.id

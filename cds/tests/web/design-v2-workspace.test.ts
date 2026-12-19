@@ -1712,6 +1712,109 @@ describe('已发布的演示、评论和交付布局', () => {
     }, { viewport: { width: 1280, height: 800 }, reducedMotion });
   }, 20_000);
 
+  it('按完整运行编号查原话，复验须与版本、提交和正式回执一致', async () => {
+    const { roundQuotes } = await import('../../web/src/pages/design-workspace/record-model');
+    const run = { id: 'RUN-1122', version: 2, commit: second.sourceCommit };
+    const fact = { id: 'review', topic: 't', goal: 'g', milestone: 'm', round: run.id, commit: run.commit,
+      version: 2, kind: '复验' as const, matched: false, author, at, refs: [run.id], parents: [], lead: '有偏差' };
+    const row = { topic: 't', id: 'r', action: '回复', who: '设计', author: author.label, at, title: '', text: fact.lead, version: 2 };
+    const mention = { ...row, original: 'f:old', text: '从 RUN-1122 查到 RUN-1123。' };
+    const review = { ...row, fact };
+    const lines = [review, mention,
+      { ...mention, text: 'RUN-11220 aRUN-1122 RUN-1122-b RUN-1122_more' },
+      ...[{ version: 1 }, { commit: first.sourceCommit }, { round: 'RUN-1123' }, { refs: ['RUN-1123'] },
+        { matched: undefined }].map(change => ({ ...review, text: run.id, fact: { ...fact, ...change } }))];
+    expect(roundQuotes(lines, run)).toEqual({ reviews: [review], discussion: [mention] });
+    expect(roundQuotes(lines, { ...run, id: 'RUN-1123' })).toEqual({ reviews: [], discussion: [mention] });
+  });
+
+  it.each([320, 1280])('记录 %i 宽按同页区域看改动、原话及原附图，保留冲突与旧版', async width => {
+    const coedit = { kind: 'coedit' as const, lead: '保留双方的入口', screenId: currentScreen.id, baseVersion: 2,
+      region: '返回区', outcome: 'combined' as const, attachmentIds: ['shot-one'],
+      sources: [currentComment, currentFeedback].map(row => ({ thread: row.id, at: row.createdAt })) };
+    const feedback: DesignFeedback = { ...currentFeedback, replies: [
+      { author, at: '2026-11-22T00:00:00Z', body: '两方意见尚有冲突', message: { ...coedit, outcome: 'pending', attachmentIds: [] } },
+      { author, at: '2026-11-22T00:05:00Z', body: '最初都用返回，现在保留项目和列表两个去向。', message: coedit },
+      { author, at: '2026-11-22T00:01:00Z', body: '已有入口应当保留。', message: { ...coedit, region: '页头', outcome: 'kept', attachmentIds: [] } },
+    ], attachments: [{ id: 'shot-one', version: 2, screenId: currentScreen.id, title: '合稿图', author, size: 1000, sha256: 'a'.repeat(64), at }] };
+    const draft = { ...historyDraft, feedback: [previousFeedback, feedback] };
+    const input = { ...historyWorkspace, designs: [draft] };
+    const url = (v: number) => '&design=' + draft.id + '&version=' + v + '&tab=log';
+    expect(design(url(1), input)).not.toContain('data-coedits');
+    expect(design(url(2), historyWorkspace)).not.toContain('data-coedits');
+    const css = await layoutStyles(design(url(2), input), [...draftHeaderStyles, 'web/src/pages/design-workspace/record-timeline.css']);
+    await withDesignBrowser(() => input, async (page, commands) => {
+      await page.goto(browserDesignUrl({ design: draft.id, version: '2', tab: 'log' }));
+      await applyFixtureStyles(page, css);
+      await page.getByRole('button', { name: '同页改动 2 处' }).click();
+      const dialog = page.getByRole('dialog', { name: '同页改动' });
+      expect(await dialog.locator('h2').allInnerTexts()).toEqual([currentScreen.name + ' · 返回区', currentScreen.name + ' · 页头']);
+      const region = dialog.locator('.rt-coedit-group').first();
+      expect(await region.innerText()).not.toContain('尚有冲突');
+      for (const title of ['原话 1', '原话 2', '查看附图', '此前记录']) {
+        await region.locator('summary').filter({ hasText: title }).first().click();
+      }
+      const text = await region.innerText();
+      for (const s of [currentComment.body, currentFeedback.body, '两方意见尚有冲突', '合稿图']) expect(text).toContain(s);
+      expect(await region.locator('a.rt-photo').getAttribute('href')).toContain('/artifacts/shot-one');
+      expect(await dialog.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
+      await page.keyboard.press('Escape');
+      expect(await dialog.count()).toBe(0);
+      expect(commands.filter(c => c.type.startsWith('feedback.'))).toHaveLength(0);
+    }, { viewport: { width, height: 812 } });
+  }, 30_000);
+
+  it.each([375, 1280])('记录 %i 宽从图证和判定依据查原话，保留原轮次与选中的画面', async width => {
+    const run: DesignRun = { id: 'RUN-101', version: 2, createdAt: at, commit: first.sourceCommit,
+      previewUrl: 'https://example.invalid', cells: [], verdict: 'failed', issues: {} };
+    const latest: DesignRun = { ...run, id: 'RUN-102', commit: second.sourceCommit, visual: {
+      'page/desktop-light': { imageId: 'desk', checks: {}, by: author.id, at },
+      'page/phone-light': { imageId: 'phone', checks: {}, by: author.id, at },
+    } };
+    const review = { id: 'review', topic: 't', goal: 'g', milestone: 'm', round: run.id, version: 2,
+      kind: '复验' as const, author, at, matched: false, refs: [run.id], parents: [], commit: run.commit, lead: '首次复验不符' };
+    const reporter = { id: 'tester', label: '实现智能体', kind: 'impl-agent' as const };
+    const feedback = [{ ...currentFeedback, replies: ['上一轮 RUN-101', '返回失去筛选，见 RUN-102。', '下一步保留筛选', '补充 RUN-102'].map(
+      (body, i) => ({ author: reporter, body, at: '2026-11-21T00:0' + i + ':00.000Z' })) }];
+    const draft = { ...historyDraft, runs: [run, latest], feedback, recordTopics: [
+      { start: review, latest: review, review, facts: [review], count: 1, next: [] },
+    ] };
+    const input = { ...historyWorkspace, designs: [draft] };
+    const css = await layoutStyles(design(`&design=${draft.id}&version=2&tab=log`, input),
+      [...draftHeaderStyles, 'web/src/pages/design-workspace/record-timeline.css']);
+    await withDesignBrowser(() => input, async page => {
+      await page.goto(browserDesignUrl({ design: draft.id, version: '2', tab: 'log' }));
+      await applyFixtureStyles(page, css);
+      const dialog = page.getByRole('dialog');
+      const button = (name: string) => dialog.getByRole('button', { name, exact: true });
+      await page.locator('[data-proof]').click();
+      await dialog.locator('select').selectOption('page/phone-light');
+      expect(await button('查看复验原话').count()).toBe(0);
+      await button('查看讨论原话').click();
+      expect(await dialog.locator('.rt-body > .rt-text').innerText()).toContain('补充 RUN-102');
+      await dialog.getByLabel('选择原话').selectOption({ index: 1 });
+      expect(await dialog.locator('.rt-body > .rt-text').innerText()).toContain('返回失去筛选');
+      expect(await dialog.locator('.rt-role').innerText()).toBe('实现智能体');
+      expect(await dialog.innerText()).not.toContain('首次复验不符');
+      await dialog.getByText('看前后文', { exact: true }).click();
+      expect(await dialog.innerText()).toContain('其他轮次');
+      expect(await dialog.innerText()).toContain('下一步保留筛选');
+      expect(await dialog.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
+      await button('返回同轮图证').click();
+      expect(await dialog.locator('select').inputValue()).toBe('page/phone-light');
+      expect(await button('查看讨论原话').evaluate(el => el === document.activeElement)).toBe(true);
+      await button('查看其他轮次').click();
+      await dialog.locator('.rt-run').filter({ hasText: run.id }).click();
+      await button('查看复验原话').click();
+      expect(await dialog.innerText()).toContain('历史验收');
+      expect(await dialog.innerText()).toContain('首次复验不符');
+      await button('返回判定依据').click();
+      expect(await button('查看复验原话').evaluate(el => el === document.activeElement)).toBe(true);
+      expect(await dialog.innerText()).toContain(run.id);
+      expect(await dialog.innerText()).not.toContain(latest.id);
+    }, { viewport: { width, height: 812 } });
+  }, 30_000);
+
   it('只有被引用的反馈或评论能追溯验收项，区分单项和签收并回到原轮图证', async () => {
     const run: DesignRun = { id: 'RUN-cited', version: 1, createdAt: at, commit: first.sourceCommit,
       previewUrl: 'https://example.invalid', cells: [], verdict: 'passed', issues: {},

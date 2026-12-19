@@ -12,7 +12,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { MongoSplitStateBackingStore, type GlobalUpdate, type ISplitMongoCollection, type ISplitMongoHandle } from '../../src/infra/state-store/mongo-split-store.js';
 import type { BranchEntry, CdsState, DeploymentRun, DeploymentVersion, GithubWebhookDelivery, Project, ProjectActivityLog, SelfUpdateRecord, PersistedDeploymentIntent } from '../../src/types.js';
 import { getExperienceSamples } from '../../src/services/experience-diagnostics.js';
-import { StateService } from '../../src/services/state.js';
+import { MAX_DEPLOYMENT_RUNS_PER_PROJECT, StateService } from '../../src/services/state.js';
 import { WorktreeService, CURRENT_WORKTREE_LAYOUT_VERSION } from '../../src/services/worktree.js';
 import { reconcileStaleDeployDispatches } from '../../src/services/deploy-dispatch-reconciler.js';
 import { SchedulerService } from '../../src/services/scheduler.js';
@@ -490,6 +490,38 @@ describe('MongoSplitStateBackingStore', () => {
     store.save(state, [{ kind: 'global' }]);
     await store.flush();
     expect(samples().at(-1)).toEqual(full);
+  });
+
+  it('persists a peer branch receipt when the project rotates its oldest deployment', async () => {
+    const handle = new FakeSplitHandle(), store = new MongoSplitStateBackingStore(handle);
+    await store.init();
+    const seed = emptyState();
+    const at = '2026-07-20T12:00:00.000Z';
+    seed.projects = [{ id: 'prd-agent', slug: 'prd-agent', name: 'PRD' } as Project];
+    seed.branches.old = { id: 'old', projectId: 'prd-agent', branch: 'feature/old', worktreePath: '/unused',
+      status: 'idle', createdAt: at, services: {}, lastDeploymentRunId: 'prior', currentVersionId: 'v' };
+    seed.branches.peer = { id: 'peer', projectId: 'prd-agent', branch: 'feature/peer', worktreePath: '/unused2',
+      status: 'idle', createdAt: at, services: {} };
+    seed.deploymentRuns = { prior: { ...makeRun('prior', 'old'), startedAt: at,
+      versionId: 'v', status: 'running', phase: 'complete', finishedAt: at } };
+    store.save(seed); await store.flush();
+    const state = new StateService('/tmp/cds-rotation-unused/state.json', undefined, store);
+    state.load();
+    await state.flush();
+    try {
+      for (let i = 0; i < MAX_DEPLOYMENT_RUNS_PER_PROJECT; i++) {
+        state.addDeploymentRun({ ...makeRun('new-' + i, 'peer'), status: 'running', phase: 'complete' });
+      }
+      await state.flush();
+      const reopened = new MongoSplitStateBackingStore(handle); await reopened.init();
+      try {
+        const durable = reopened.load()!;
+        expect(durable.deploymentRuns?.prior).toBeUndefined();
+        expect(durable.branches.old.previewRunReceipt).toMatchObject({ id: 'prior', versionId: 'v', branchId: 'old' });
+        expect(durable.branches.old.previewRunReceipt).not.toHaveProperty('events');
+        expect(durable.branches.peer.previewRunReceipt).toBeUndefined();
+      } finally { await reopened.close(); }
+    } finally { await store.close(); }
   });
 
   it.each(['normal', 'pending-partial', 'pending-full'] as const)('persists branch removal and its related state without dropping %s writes', async mode => {
@@ -2835,6 +2867,27 @@ describe('验收记录单独存放', () => {
 });
 
 describe('Mongo 分片冷启动', () => {
+  it('只有已存在的全局设置才能提前通知预读，其余集合和索引依旧必须读完', async () => {
+    const handle = new FakeSplitHandle();
+    const env = { _global: { CDS_REPO_ROOT: '/test/actual' } };
+    handle.global.docs.set('global', { _id: 'global', state: { ...emptyState(), customEnv: env }, updatedAt: '' });
+    const observer = vi.fn();
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    vi.spyOn(handle.activityLogs, 'find').mockImplementationOnce(() => ({ toArray: async () => { await gate; return []; } }));
+    let ready = false;
+    const store = new MongoSplitStateBackingStore(handle);
+    const pending = store.init(observer).then(() => { ready = true; });
+    await new Promise(resolve => setImmediate(resolve));
+    const results = [ready, observer.mock.calls.length];
+    release(); await pending;
+    expect(results).toEqual([false, 1]);
+    expect(observer).toHaveBeenCalledWith(env);
+    await store.init(observer);
+    await new MongoSplitStateBackingStore(new FakeSplitHandle()).init(observer);
+    expect(observer).toHaveBeenCalledOnce();
+  });
+
   it('索引不挡集合读取，所有准备结束前不对外提供状态', async () => {
     const handle = new FakeSplitHandle();
     let release!: () => void;

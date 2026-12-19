@@ -75,6 +75,10 @@ export function controlTurn(control) {
 }
 
 /* 纯函数：给一条反馈、这一边的状态、我是谁，决定做什么 */
+// 同页改动只作追溯依据，即使正文提到“下一手”也不改变接手顺序。
+const latestReply = thread => (thread?.replies ?? []).filter(row => row.message?.kind !== 'coedit')
+  .sort((a, b) => String(a.at).localeCompare(String(b.at))).at(-1);
+
 export function decide({ feedback, side, state = {}, now = Date.now(), maxRounds = 3, mine = [], inbox, control, continuation }) {
   const me = sides[side];
   const turnByControl = controlTurn(control);
@@ -99,8 +103,7 @@ export function decide({ feedback, side, state = {}, now = Date.now(), maxRounds
   if (claimAlive(state.claim, now)) return { action: 'busy', reason: `${state.claim.by ?? me}在做这一手，${new Date(state.claim.at).toISOString()} 开始，预计 ${Math.round(state.claim.expectMs / 60000)} 分钟` };
   const today = new Date(now).toISOString().slice(0, 10);
   const rounds = state.day === today ? state.rounds ?? 0 : 0;
-  const replies = [...(feedback.replies ?? [])].sort((a, b) => String(a.at).localeCompare(String(b.at)));
-  const last = replies.at(-1);
+  const last = latestReply(feedback);
   const lastKey = last ? `${last.at}|${last.author?.id ?? ''}` : `${feedback.createdAt}|${feedback.author?.id ?? ''}`;
   const lead = (last?.body ?? feedback.body ?? '').split('\n').map(line => line.trim()).find(line => line && !line.startsWith('#'))?.slice(0, 80) ?? '';
   const said = { by: (last ?? feedback).author?.label ?? '', at: last?.at ?? feedback.createdAt, lead };
@@ -221,7 +224,7 @@ export function pass({ design, feedback, side, controlId, note, to }, api) {
     return hold('未找到对应角色的接手人，保留当前控制权');
   const messages = api(['feedback', design]);
   const thread = messages.items?.find(f => f.id === feedback);
-  const reply = thread?.replies.at(-1);
+  const reply = latestReply(thread);
   if (messages.projectId !== page.projectId || messages.designId !== design || thread?.status === 'closed' ||
       !reply || reply.author.id !== page.actorId || Date.parse(reply.at) < Date.parse(ctl.accepted.at) ||
       nextOf(reply.body)?.who !== sides[other])
@@ -330,7 +333,7 @@ async function main() {
       print({ released: false, reason: '读取期间认领或进度已变化，请重新检查' }); process.exit(3);
     }
     const feedback = items.find(row => row.id === target);
-    const last = [...(feedback?.replies ?? [])].sort((a, b) => String(a.at).localeCompare(String(b.at))).at(-1);
+    const last = latestReply(feedback);
     const next = nextOf(last?.body);
     if (argv.includes('--skip')) {
       save({ ...state, claim: undefined, handled: last ? `${last.at}|${last.author?.id ?? ''}` : state.handled });

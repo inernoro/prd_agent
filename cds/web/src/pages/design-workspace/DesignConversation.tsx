@@ -270,7 +270,7 @@ export type Handover = ReturnType<typeof feedbackHandover>;
 export const handoverOf = feedbackHandover;
 export const plainCheck = checkFeedbackLanguage;
 
-type ReplyKind = Exclude<DesignFeedbackMessage['kind'], 'confirm'>;
+type ReplyKind = Exclude<DesignFeedbackMessage['kind'], 'confirm' | 'coedit'>;
 const replyKinds: ReplyKind[] = ['answer', 'propose', 'evidence'];
 const replyHints: Record<ReplyKind, string> = {
   answer: '按验收项说明做法和完成时间。',

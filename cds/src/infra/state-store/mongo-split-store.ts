@@ -823,7 +823,7 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
     }
   }
 
-  async init(): Promise<void> {
+  async init(onCustomEnv?: (env: GlobalRest['customEnv']) => void): Promise<void> {
     if (this.initialized) return;
     const stages: Array<{ name: string; startedAt: number; endedAt: number }> = [];
     const record = (name: string, startedAt: number) => {
@@ -843,7 +843,12 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
     // 冷启动读取没有依赖查询索引。保留串行建索引的上限，与整批读取重叠。
     // 每条命令仍由 Mongo 驱动限定时长。同步抛错也转成 promise，避免留下无人接收的查询。
     const pending = [
-      measure('mongo-global', () => this.handle.globalCollection().findOne({ _id: GLOBAL_DOC_ID })),
+      measure('mongo-global', () => this.handle.globalCollection().findOne({ _id: GLOBAL_DOC_ID }))
+        .then(doc => {
+          // 仅用已落盘的配置启动独立预读。全空库须先决定是否迁移，不能猜目录。
+          if (doc?.state) onCustomEnv?.(doc.state.customEnv);
+          return doc;
+        }),
       measure('mongo-projects', () => this.handle.projectsCollection().find().toArray()),
       measure('mongo-branches', () => this.handle.branchesCollection().find().toArray()),
       measure('mongo-runs', () => this.handle.deploymentRunsCollection().find().toArray()),

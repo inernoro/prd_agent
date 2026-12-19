@@ -1017,6 +1017,8 @@ export interface BranchEntry {
   errorMessage?: string;
   /** 最近一次分支部署事实记录。旧分支无该字段时按现有状态降级。 */
   lastDeploymentRunId?: string;
+  /** 项目历史轮换时保留本分支末次部署的核对字段。新部署和预览退场时失效。 */
+  previewRunReceipt?: Pick<DeploymentRun, 'id' | 'projectId' | 'branchId' | 'versionId' | 'status' | 'phase' | 'finishedAt'>;
   /** 远端原操作资格；取消或较新代次后拒绝旧执行器心跳。 */
   remoteDeployment?: RemoteDeploymentOwner;
   /** 当前运行态对应的不可变部署版本。DeploymentVersion 落地前保持为空。 */
