@@ -469,6 +469,13 @@
       },
       "purpose": "既有非模型出站集成/读取与网络工厂调用；新增或改变调用须重新审计，模型协议由统一出口拒绝"
     },
+    "prd-api/src/PrdAgent.Api/Services/Speech/SpeechAudioMedia.cs": {
+      "calls": {
+        "new:ProcessStartInfo:9c54a43c8eda46f98015a704": 1,
+        "static:Process.Start:5837e3d79eaf72047c9cdc4b": 1
+      },
+      "purpose": "仅用本地 ffmpeg 拼接已生成的语音分段。临时目录和文件名由服务生成，ArgumentList 不经 shell，concat 仅允许 file 协议和安全路径，45 秒超时终止进程树。无模型请求，仅登记本次进程构造和启动。"
+    },
     "prd-api/src/PrdAgent.Api/Services/SubtitleGenerationProcessor.cs": {
       "calls": {
         "call:CreateClient:2f49a348ed136a0a861a7364": 1,
