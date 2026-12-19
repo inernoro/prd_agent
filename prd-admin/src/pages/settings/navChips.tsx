@@ -1,7 +1,6 @@
 import type { ComponentType, ReactNode } from 'react';
 import * as LucideIcons from 'lucide-react';
 import { GripVertical } from 'lucide-react';
-import { isPaSecretaryIcon, renderPaSecretaryIconNode } from '@/lib/paSecretaryIconRegistry';
 
 /**
  * 导航条目的「视觉零件」：编辑器（NavLayoutEditor）与全员总览（UserNavOverview）共用，
@@ -16,7 +15,6 @@ export interface NavChipMeta {
 }
 
 export function getNavIcon(name: string, size = 16): ReactNode {
-  if (isPaSecretaryIcon(name)) return renderPaSecretaryIconNode(size);
   const IconComponent = (LucideIcons as unknown as Record<string, ComponentType<{ size?: number }>>)[name];
   if (IconComponent) return <IconComponent size={size} />;
   return <LucideIcons.Circle size={size} />;

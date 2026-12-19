@@ -10,7 +10,7 @@ import { GlassCard } from '../GlassCard';
  * 「圈圈套圈圈」（用户 2026-12-03）：卡片里再放卡片，两圈同心描边加两层投影。
  * 只在共用组件里收一次，几百处嵌套才会一起变；哪天有人把描边加回来，这里会红。
  */
-describe('GlassCard 只有能独立拿走的那张才有边', () => {
+describe('GlassCard 内容靠底色分组，浮层和状态提示保留边框', () => {
   let host: HTMLDivElement;
   let root: Root;
   beforeEach(() => {
@@ -31,12 +31,35 @@ describe('GlassCard 只有能独立拿走的那张才有边', () => {
     expect(styleOf('.inner').background).toBe('var(--nested-block-bg)');
   });
 
-  it('能点的卡和浮在别的内容上面的弹窗仍然有实底和边', () => {
-    act(() => root.render(<><GlassCard className="click" onClick={() => {}}>卡</GlassCard><GlassCard className="float" floating>弹窗</GlassCard></>));
-    for (const selector of ['.click', '.float']) {
+  it('知识库同款交互卡、点击卡和可拖卡共用无描边样式，保留键盘焦点', () => {
+    act(() => root.render(<>
+      <GlassCard className="kb-store-card" interactive>知识库</GlassCard>
+      <GlassCard className="click" onClick={() => {}}>卡</GlassCard>
+      <GlassCard className="drag" draggable>拖动</GlassCard>
+    </>));
+    for (const selector of ['.kb-store-card', '.click', '.drag']) {
+      const card = host.querySelector<HTMLElement>(selector)!;
+      expect(card.classList.contains('surface-interactive')).toBe(true);
+      expect(card.classList.contains('glass-blur-pseudo')).toBe(false);
+      expect(card.style.border).toBe('');
+      expect(card.style.boxShadow).toBe('');
+    }
+    const kb = host.querySelector<HTMLElement>('.kb-store-card')!;
+    expect(kb.tabIndex).toBe(0);
+    expect(kb.classList.contains('no-focus-ring')).toBe(false);
+  });
+
+  it('浮层和固定暗色画布保留独立表面，内容卡允许显式标记选中', () => {
+    act(() => root.render(<>
+      <GlassCard className="float" floating>弹窗</GlassCard>
+      <GlassCard className="canvas" tone="dark" interactive>画布</GlassCard>
+      <GlassCard className="selected" interactive style={{ border: '1px solid red' }}>选中</GlassCard>
+    </>));
+    for (const selector of ['.float', '.canvas']) {
       expect(host.querySelector(selector)!.getAttribute('style')).toContain('var(--glass-border');
       expect(host.querySelector(selector)!.getAttribute('style')).toContain('var(--glass-bg-start');
     }
+    expect(styleOf('.selected').border).toContain('red');
   });
 
   it('调用方自己传的边框仍然生效：报错、选中这类边框是信息，不是装饰', () => {

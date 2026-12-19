@@ -1,4 +1,5 @@
 // 产品管理专用视图：独立评审智能体保持原样；接口、弹框及流式组件继续复用。
+import { useIsMobile } from '@/hooks/useBreakpoint';
 import { useSmartBack } from '@/hooks/useSmartBack';
 import { useReviewNavigation } from './reviewNavigation';
 import { useState, useEffect, useCallback } from 'react';
@@ -11,6 +12,10 @@ import { MapSpinner, MapSectionLoader } from '@/components/ui/VideoLoader';
 import { getAllReviewSubmissions, getReviewSubmitters } from '@/services/real/productReviewApi';
 import type { ReviewSubmission } from '@/services/real/productReviewApi';
 import { ReviewLeaderboardView } from './components/ReviewLeaderboardView';
+
+function appealLabel(status: ReviewSubmission['appealStatus']) {
+  return status === 'Pending' ? '申诉中' : status === 'Approved' ? '申诉成功' : status ? '申诉驳回' : '—';
+}
 
 function getStatusInfo(item: ReviewSubmission): { label: string; color: string; icon: React.ReactNode } {
   if (item.status === 'Done') {
@@ -42,6 +47,7 @@ interface Submitter {
 }
 
 export function ReviewAgentAllPage() {
+  const isMobile = useIsMobile();
   const navigate = useNavigate();
   const reviewNav = useReviewNavigation();
   // 智能返回：弹栈回真正的上一页；深链直达无历史时兜底回评审首页
@@ -131,7 +137,7 @@ export function ReviewAgentAllPage() {
                   aria-label="搜索方案标题或提交人"
                   value={search}
                   onChange={e => setSearch(e.target.value)}
-                  placeholder="搜索当前页的方案标题或提交人"
+                  placeholder={isMobile ? '本页标题或提交人' : '搜索当前页的方案标题或提交人'}
                   className="min-w-0 w-full bg-transparent text-sm text-token-primary placeholder-token-muted outline-none"
                 />
               </label>
@@ -148,6 +154,7 @@ export function ReviewAgentAllPage() {
                 {STATUS_TABS.map(tab => (
                   <Button size="sm"
                     key={tab.key}
+                    className="max-md:!px-1.5 max-md:!h-9"
                     onClick={() => { setStatusFilter(tab.key); setPage(1); }}
                     variant={statusFilter === tab.key ? 'secondary' : 'ghost'}
                     aria-pressed={statusFilter === tab.key}
@@ -163,6 +170,26 @@ export function ReviewAgentAllPage() {
                 <MapSectionLoader />
               ) : filtered.length === 0 ? (
                 <div className="text-center py-16 text-token-muted text-sm">暂无提交记录</div>
+              ) : isMobile ? (
+                <ul className="divide-y divide-token-subtle">
+                  {filtered.map(item => {
+                    const status = getStatusInfo(item);
+                    return (
+                      <li key={item.id}>
+                        <button type="button" className="flex w-full flex-col gap-1 py-3 text-left [overflow-wrap:anywhere]" onClick={() => navigate(reviewNav.submission(item.id))}>
+                          <span className="text-sm font-medium text-token-primary">{item.title}</span>
+                          <span className="text-xs text-token-muted">{item.fileName}</span>
+                          <span className="flex flex-wrap gap-x-2 gap-y-1 text-xs text-token-secondary">
+                            <span>{item.submitterName}</span>
+                            <span>{new Date(item.submittedAt).toLocaleDateString('zh-CN')}</span>
+                            <span className={status.color}>{status.label}</span>
+                            {item.appealStatus && <span>{appealLabel(item.appealStatus)}</span>}
+                          </span>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
               ) : (
                 <OverviewDataTable tableKey="review-all-submissions" rows={filtered}
                   onRowClick={item => navigate(reviewNav.submission(item.id))}
@@ -175,7 +202,7 @@ export function ReviewAgentAllPage() {
                     const statusInfo = getStatusInfo(item);
                     return <span className={`inline-flex items-center gap-1.5 text-xs ${statusInfo.color}`}>{statusInfo.icon}{statusInfo.label}</span>;
                     } },
-                    { key: 'appeal', header: '申诉状态', defaultWidth: 100, render: item => <span className="text-xs text-token-secondary">{item.appealStatus === 'Pending' ? '申诉中' : item.appealStatus === 'Approved' ? '申诉成功' : item.appealStatus ? '申诉驳回' : '—'}</span> },
+                    { key: 'appeal', header: '申诉状态', defaultWidth: 100, render: item => <span className="text-xs text-token-secondary">{appealLabel(item.appealStatus)}</span> },
                   ]}
                 />
               )}

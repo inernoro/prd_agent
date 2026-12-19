@@ -30,6 +30,8 @@ export function deferFraming(epoch: { current: number }, delay: number, frame: (
 export const BODY = 12.5;
 /** 缩小以后，正文至少还要有这么多像素 */
 export const READABLE = 10;
+/** 上下分栏时，全图要能把多层方向放在顶部工具条与底部操作条之间。 */
+export const MIN_ZOOM = .1;
 const legible = (zoom: number) => zoom * BODY >= READABLE - 0.25;
 const FRAME_PAD = 14, RING = 10;
 const PRIMARY_SPAN = 3 * LANE + 2 * GAP + 2 * RING;
@@ -60,26 +62,24 @@ export function wholeView(boxes: Map<string, Box>, size: (id: string) => number 
   const all = [...boxes], left = Math.min(...all.map(([, b]) => b.x)), right = Math.max(...all.map(([, b]) => b.x + b.w)), bottom = Math.max(...all.map(([id, b]) => b.y + (size(id) ?? 90)));
   const y = Math.min(0, ...all.map(([, b]) => b.y));
   const bounds = { x: left, y, width: right - left, height: bottom - y }, fit = dense ? DOCKED : FIT;
-  const first = getViewportForBounds(bounds, width, height, 0.15, 1.25, fit);
+  const first = getViewportForBounds(bounds, width, height, MIN_ZOOM, 1.25, fit);
   /* 太阳旁边放得下说明，只让第一排避开；放不下，整棵树都往下挪 */
   const sun = boxes.get('origin')!, beside = (sun.x + 40) * first.zoom + first.x > card.width + 24;
   const top = Math.round(card.height + 14 - (beside ? (size('origin') ?? GUESS.origin) * first.zoom : -18));
-  return first.y >= top ? first : getViewportForBounds(bounds, width, height, 0.15, 1.25, { ...fit, top: `${top}px` });
+  return first.y >= top ? first : getViewportForBounds(bounds, width, height, MIN_ZOOM, 1.25, { ...fit, top: `${top}px` });
 }
 
 /**
- * 优先看整棵。开场只有三个主方向时，给它们让出「再长一个」占的空间。深层树仍按原大定位到正在看的方向。
+ * 首排只有三个主方向时，给它们让出「再长一个」占的空间。定位到下级时仍按原大看选中的方向。
  */
 export function openingView(boxes: Map<string, Box>, size: (id: string) => number | undefined, room: Room, focus?: string, primary?: { ids: string[]; screen: ViewRoom }): Viewport {
   const whole = wholeView(boxes, size, room), at = boxes.get(focus ?? '') ?? boxes.get('origin')!;
   const fits = legible(whole.zoom);
   if (primary && (!focus || primary.ids.includes(focus))) {
     const row = primary.ids.map(id => ({ ...boxes.get(id)!, height: size(id) ?? GUESS.card }));
-    // 详情已收起仍很窄时，先给出完整一排。带节点的链接优先保证选中卡可读。
-    const zoom = focus ? 1 : Math.max(.15, Math.min(1, (room.width - 2 * FRAME_PAD) / PRIMARY_SPAN));
     const center = boxes.get('origin')!.x + ORIGIN_W / 2;
-    const start = fits ? whole : { x: room.width / 2 - center * zoom, y: room.card.height + FRAME_PAD, zoom };
-    return revealResults(start, row, primary.screen);
+    const start = fits ? whole : { x: room.width / 2 - center, y: room.card.height + FRAME_PAD, zoom: 1 };
+    return revealPrimary(start, row, primary.screen);
   }
   if (fits) return whole;
   const { width, height, card } = room, all = [...boxes], zoom = 1;
@@ -93,7 +93,29 @@ export function openingView(boxes: Map<string, Box>, size: (id: string) => numbe
 }
 
 type Frame = { l: number; t: number; r: number; b: number };
-type ViewRoom = { width: number; height: number; below: number; over: Frame[] };
+type ViewRoom = { width: number; height: number; below: number; over: Frame[]; goal?: { y: number; top: number } };
+
+/** 历史三方向展开详情时，用当前缩放让出侧栏。窄窗上下分栏后也给整排留出外圈。 */
+export function revealPrimary(view: Viewport, cards: (Box & { height: number })[], room: ViewRoom): Viewport {
+  let zoom = Math.min(view.zoom, Math.max(MIN_ZOOM, (room.width - 2 * FRAME_PAD) / PRIMARY_SPAN));
+  let y = view.y;
+  // 原问题和首排能一起读时，把标题让到工具栏下。高度不足时仍优先看全三张卡。
+  if (room.goal && cards.length) {
+    const span = Math.max(...cards.map(c => c.y + c.height)) + 10 - room.goal.y;
+    const fit = (room.height - room.below - room.goal.top) / span;
+    if (fit >= READABLE / BODY) {
+      zoom = Math.min(zoom, fit);
+      y = Math.max(y, room.goal.top - room.goal.y * zoom);
+    }
+  }
+  return revealResults(zoom === view.zoom && y === view.y ? view : { ...view, y, zoom }, cards, room);
+}
+
+/** 只有从「查看全图」主动回到卡片时才恢复阅读比例。手动缩放不设下限。 */
+export function readingView(view: Viewport, beforeOverview?: number): Viewport {
+  if (beforeOverview == null || legible(view.zoom)) return view;
+  return { ...view, zoom: Math.max(READABLE / BODY, Math.min(1, beforeOverview)) };
+}
 
 /** 只跟随这轮新长出的整排卡。优先平移，挤不下才缩到可读下限，手动缩得更小的保持原样。 */
 export function revealResults(view: Viewport, cards: (Box & { height: number })[], room: ViewRoom): Viewport {

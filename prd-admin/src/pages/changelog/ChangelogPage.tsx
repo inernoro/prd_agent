@@ -72,12 +72,12 @@ interface FlatEntry extends ChangelogEntry {
 
 type HistorySubtab = 'releases' | 'fragments' | 'github_logs' | 'github_pending_review' | 'hotfix';
 
-const HISTORY_TABS: { value: HistorySubtab; label: string; shortLabel: string }[] = [
-  { value: 'releases', label: '已发布', shortLabel: '已发布' },
-  { value: 'fragments', label: '未发布', shortLabel: '未发布' },
-  { value: 'github_logs', label: '代码提交', shortLabel: '提交' },
-  { value: 'github_pending_review', label: '待审核', shortLabel: '待审' },
-  { value: 'hotfix', label: '缺陷修复', shortLabel: '修复' },
+const HISTORY_TABS: { value: HistorySubtab; label: string }[] = [
+  { value: 'releases', label: '已发布' },
+  { value: 'fragments', label: '未发布' },
+  { value: 'github_logs', label: '代码提交' },
+  { value: 'github_pending_review', label: '待审核' },
+  { value: 'hotfix', label: '缺陷修复' },
 ];
 const HISTORY_TAB_SOURCE: Record<HistorySubtab, string> = {
   releases: '已经上线的改动',
@@ -1041,11 +1041,12 @@ export default function ChangelogPage() {
       {!(isMobile && readerImmersive) && (
       <TabBar
         items={[
-          { key: 'update_center', label: '更新中心', icon: <Sparkles size={14} /> },
+          { key: 'update_center', label: isMobile ? '更新' : '更新中心', icon: <Sparkles size={14} /> },
           { key: 'weekly_reports', label: '周报', icon: <FileText size={14} /> },
           { key: 'ai_news', label: 'AI 大事', icon: <Radio size={14} /> },
         ]}
         activeKey={activeTab}
+        actionsFit={isMobile && activeTab === 'update_center'}
         onChange={setActiveTab}
         actions={
           activeTab === 'weekly_reports' ? (
@@ -1123,30 +1124,41 @@ export default function ChangelogPage() {
 
       <section>
         <div className="mb-4 flex items-center gap-2 overflow-x-auto no-scrollbar sm:flex-wrap">
-          <SegmentPills<HistorySubtab>
-            ariaLabel="更新来源"
-            options={HISTORY_TABS.map(({ value, label, shortLabel }) => ({
-              value,
-              label: isMobile ? shortLabel : label,
-              badge: isMobile || !counts[value] ? undefined : <span className="text-[11px] tabular-nums opacity-60">{counts[value]}</span>,
-              title: HISTORY_TAB_SOURCE[value],
-            }))}
-            value={historySubtab}
-            onChange={setHistorySubtab}
-          />
+          {isMobile ? (
+            <select
+              className="toolbar-fill h-9 min-w-0 flex-1 px-2 text-[13px] text-token-secondary"
+              aria-label="更新来源"
+              value={historySubtab}
+              onChange={(e) => setHistorySubtab(e.target.value as HistorySubtab)}
+            >
+              {HISTORY_TABS.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+            </select>
+          ) : (
+            <SegmentPills<HistorySubtab>
+              ariaLabel="更新来源"
+              options={HISTORY_TABS.map(({ value, label }) => ({
+                value,
+                label,
+                badge: !counts[value] ? undefined : <span className="text-[11px] tabular-nums opacity-60">{counts[value]}</span>,
+                title: HISTORY_TAB_SOURCE[value],
+              }))}
+              value={historySubtab}
+              onChange={setHistorySubtab}
+            />
+          )}
           {availableTypes.length > 0 && (historySubtab === 'releases' || historySubtab === 'fragments') && (
             <select
               data-tour-id="changelog-filter"
               aria-label="类型"
               value={typeFilter ?? ''}
               onChange={(e) => setTypeFilter(e.target.value || null)}
-              className="toolbar-fill h-[34px] shrink-0 px-3 text-[13px] text-token-secondary"
+              className="toolbar-fill h-[34px] shrink-0 px-3 text-[13px] text-token-secondary max-md:min-w-0 max-md:flex-1 max-md:px-2"
             >
               <option value="">全部类型</option>
               {availableTypes.map((t) => <option key={t} value={t}>{typeLabel(t)}</option>)}
             </select>
           )}
-          {historySubtab === 'github_logs' && liveFetchedAtRelative && <span className="shrink-0 text-[12px] text-token-muted">最近一周 · {liveFetchedAtRelative}</span>}
+          {historySubtab === 'github_logs' && liveFetchedAtRelative && <span className="shrink-0 text-[12px] text-token-muted max-md:max-w-24 max-md:text-center">最近一周 · {liveFetchedAtRelative}</span>}
           {historySubtab !== 'hotfix' && (
             <Button
               size="sm"

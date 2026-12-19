@@ -80,6 +80,9 @@ export interface MobileHomeData {
   feed: FeedItem[];
   stats: MobileStats | null;
   recentWork: RecentWorkItemDto[];
+  recentLoading: boolean;
+  recentFailed: boolean;
+  reloadRecent: () => void;
   changelogUnread: number;
   loading: boolean;
   /** 用量没取到（网络 / 服务不可用），不是「用量为零」 */
@@ -101,27 +104,37 @@ export function useMobileHomeData(): MobileHomeData {
   const pulse = useHomePulse(8);
   const [recentWork, setRecentWork] = useState<RecentWorkItemDto[]>([]);
   const [recentLoading, setRecentLoading] = useState(true);
+  const [recentFailed, setRecentFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const loadCurrentWeek = useChangelogStore((s) => s.loadCurrentWeek);
   const changelogUnread = useChangelogStore(selectUnreadCount);
 
   useEffect(() => {
-    let alive = true;
     void loadCurrentWeek();
+  }, [loadCurrentWeek]);
+
+  useEffect(() => {
+    let alive = true;
+    setRecentLoading(true);
     (async () => {
-      const recentRes = await listRecentWork({ limit: 8 });
+      const recentRes = await listRecentWork({ limit: 8 }).catch(() => null);
       if (!alive) return;
-      if (recentRes.success) setRecentWork(recentRes.data.items ?? []);
+      setRecentFailed(!recentRes?.success);
+      if (recentRes?.success) setRecentWork(recentRes.data.items ?? []);
       setRecentLoading(false);
     })();
     return () => {
       alive = false;
     };
-  }, [loadCurrentWeek]);
+  }, [attempt]);
 
   return {
     feed: pulse.feed,
     stats: pulse.stats,
     recentWork,
+    recentLoading,
+    recentFailed,
+    reloadRecent: () => setAttempt((i) => i + 1),
     changelogUnread,
     loading: pulse.loading || recentLoading,
     statsFailed: pulse.statsFailed,

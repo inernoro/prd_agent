@@ -13,6 +13,7 @@ import { Outlets } from './NodeBar';
 import { ProbeList } from './Probes';
 import { DirectionFace } from './Stars';
 import { growingRun, useSession, useWorkbench } from './store';
+import { usePanelDraft } from './panelDrafts';
 
 /** 已经做出来的：状态、打开、出处 */
 function WorkRow({ work, description, onTrace }: { work: EmergenceWork; description: string; onTrace: () => void }) {
@@ -53,24 +54,32 @@ export function NoteList({ title, nodeId, own, inherited = [] }: { title: string
 function NoteComposer({ direction }: { direction: Direction }) {
   const session = useSession();
   const grow = useWorkbench((s) => s.grow), keepNote = useWorkbench((s) => s.keepNote), waiting = useWorkbench((s) => s.busy);
-  const [kind, setKind] = useState<EmergenceNoteKind>();
-  const [text, setText] = useState('');
+  const { kind, text, edit, accepted } = usePanelDraft(direction.id);
+  const [saving, setSaving] = useState(false);
   const ui = kind ? NOTE_UI[kind] : SAY_UI, have = [...direction.notes, ...direction.inherited].map((n) => n.text), tips = ui.tips.filter((t) => !have.includes(t));
-  const kids = kidsOf(session, direction.id).length, busy = waiting || Boolean(growingRun(session));
-  const say = (value: string) => {
+  const kids = kidsOf(session, direction.id).length, busy = saving || waiting || Boolean(growingRun(session));
+  const say = async (value: string) => {
     const prompt = value.trim();
     if (busy || (!prompt && kids)) return;
-    void grow({ kind: 'explore', nodeId: direction.id, ...(prompt ? { prompt, ...(kind ? { promptKind: kind } : {}) } : {}) });
-    setText('');
+    const started = await grow({ kind: 'explore', nodeId: direction.id, ...(prompt ? { prompt, ...(kind ? { promptKind: kind } : {}) } : {}) });
+    // 点快捷问题不能清掉正在写的另一句话。
+    if (started && value === text) accepted();
+  };
+  const keep = async () => {
+    if (saving || !kind || !text.trim()) return;
+    setSaving(true);
+    try {
+      if (await keepNote(direction.id, { add: { kind, text: text.trim() } })) accepted();
+    } finally { setSaving(false); }
   };
   const label = busy ? '正在长' : text.trim() || kids ? '往下长' : '继续探索';
   return <div className="emw-say" data-testid="composer">
     {/* 点进输入框才给提示，平时不占地方 */}
     {tips.length > 0 && <div className="emw-tips"><Slide>{tips.map((t) => <button type="button" key={t} data-testid="note-tip" disabled={busy} onClick={() => say(t)}>{t}</button>)}</Slide></div>}
     <div className="emw-say-box">
-      <label><span className="sr-only">{ui.hint}</span><input data-testid="note-text" value={text} maxLength={200} placeholder={ui.hint} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) say(text); }} /></label>
-      <div><span role="group" aria-label="这句话要不要一直带着">{NOTE_KINDS.map((k) => { const Icon = NOTE_UI[k].icon; return <button type="button" key={k} data-testid={`note-${k}`} aria-pressed={k === kind} title={k === kind ? '再点一下取消，只是说一句' : undefined} onClick={() => setKind(k === kind ? undefined : k)}><Icon size={14} aria-hidden />{NOTE_LABEL[k]}</button>; })}</span>
-        {text.trim() && (kind === 'must' || kind === 'limit') && <button type="button" className="emw-say-keep" data-testid="note-keep" onClick={() => { void keepNote(direction.id, { add: { kind, text: text.trim() } }); setText(''); }}>只记下</button>}
+      <label><span className="sr-only">{ui.hint}</span><input data-testid="note-text" value={text} maxLength={200} placeholder={ui.hint} onChange={(e) => edit({ text: e.target.value })} onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) void say(text); }} /></label>
+      <div><span role="group" aria-label="这句话要不要一直带着">{NOTE_KINDS.map((k) => { const Icon = NOTE_UI[k].icon; return <button type="button" key={k} data-testid={`note-${k}`} aria-pressed={k === kind} title={k === kind ? '再点一下取消，只是说一句' : undefined} onClick={() => edit({ kind: k === kind ? undefined : k })}><Icon size={14} aria-hidden />{NOTE_LABEL[k]}</button>; })}</span>
+        {text.trim() && (kind === 'must' || kind === 'limit') && <button type="button" className="emw-say-keep" data-testid="note-keep" disabled={saving || waiting} onClick={keep}>只记下</button>}
         <button type="button" className="emw-say-go" data-testid="say-go" aria-label={label} title={label} disabled={busy || (!text.trim() && kids > 0)} onClick={() => say(text)}>{busy ? <MapSpinner size={15} /> : text.trim() || kids ? <ArrowUp size={18} aria-hidden /> : <Compass size={17} aria-hidden />}</button></div>
     </div>
   </div>;

@@ -1216,10 +1216,10 @@ function AdminView() {
           <h2 className="text-[15px] font-semibold text-token-primary">公共站点说明</h2>
           {lastUpdatedAt && (
             <div className="flex items-center gap-2 flex-wrap">
-              <p className="text-[11px] text-token-muted inline-flex items-center gap-1.5">
+              <p className="text-[11px] text-token-muted inline-flex flex-wrap items-center gap-1.5">
                 <History className="w-3 h-3" />
                 最近由
-                <span className="text-token-secondary font-mono">{lastUpdatedBy ?? '—'}</span>
+                <span className="text-token-secondary font-mono break-all">{lastUpdatedBy ?? '—'}</span>
                 于
                 <span className="text-token-secondary">{new Date(lastUpdatedAt).toLocaleString()}</span>
                 更新
@@ -1251,9 +1251,9 @@ function AdminView() {
             />
           </div>
           <div>
-            <div className="flex items-center justify-between mb-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
               <label className="block text-xs font-medium text-token-secondary">Markdown 内容（背景知识 / 应用列表 / 业务说明）</label>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 whitespace-nowrap">
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
