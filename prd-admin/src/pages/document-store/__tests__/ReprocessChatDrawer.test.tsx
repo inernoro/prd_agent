@@ -305,6 +305,18 @@ describe('知识库提问范围', () => {
     expect(document.body.textContent).toContain('常问 · 日期和时间安排');
   });
 
+  it('两篇资料按相关性互换位置后，不把上轮的引用编号带入新的回答', async () => {
+    await mount();
+    await chooseScope('全部知识库');
+    api.search.mockResolvedValueOnce(matches()).mockResolvedValueOnce(matches([...librarySources].reverse()));
+    await sendQuestion('活动有哪些安排？');
+    await finishAnswer('现场 37 人 [1]，12 点发餐 [2]。');
+    await sendQuestion('发餐时间和人数对得上吗？');
+    const next = api.chat.mock.calls[1][0];
+    expect(next.message).toMatch(/12 点发餐[\s\S]*37 个名额/);
+    expect(next.history).toBeUndefined();
+  });
+
   it('撤权导致原编号变化时，问第一篇不会误用第二篇', async () => {
     await mount();
     await chooseScope('全部知识库');

@@ -41,10 +41,15 @@ type Turn = RetrievalInfo & {
   role: 'user' | 'assistant'; content: string; phase?: string; streaming?: boolean;
 };
 
+// 历史中的 [1]、[2] 必须仍指向相同文档。允许在末尾新增来源，不能换序或替位。
+function referenceOrderChanged(previous: KnowledgeSource[], current: KnowledgeSource[]) {
+  return previous.some((old, i) => current[i]?.entryId !== old.entryId || current[i]?.storeId !== old.storeId);
+}
+
 /** 撤权、删除或移动使编号不再对应时，不能拿下一篇顶上。 */
 export function changedReference(text: string, previous: KnowledgeSource[] | undefined, current: KnowledgeSource[]) {
   if (!previous?.length || !/(第\s*[一二三四五六七八1-8]\s*(篇|份|条|个)|\[[1-8]\])/.test(text)) return false;
-  return previous.some((old, i) => current[i]?.entryId !== old.entryId || current[i]?.storeId !== old.storeId);
+  return referenceOrderChanged(previous, current);
 }
 
 export function readingHistory(messages: Turn[], scope: AskScope, current: KnowledgeSource[]) {
@@ -53,8 +58,7 @@ export function readingHistory(messages: Turn[], scope: AskScope, current: Knowl
     const question = messages[i - 1];
     if (m.role !== 'assistant' || !m.content || m.streaming || m.phase === 'error' || question?.role !== 'user') return [];
     if ((m.scope ?? 'document') !== scope || (question.scope ?? 'document') !== scope) return [];
-    if (scope !== 'document' && (!m.sources?.length || m.sources.some(old =>
-      !current.some(hit => hit.entryId === old.entryId && hit.storeId === old.storeId)))) return [];
+    if (scope !== 'document' && (!m.sources?.length || referenceOrderChanged(m.sources, current))) return [];
     return [{ role: question.role, content: question.content }, { role: m.role, content: m.content }];
   }).slice(-20);
 }
