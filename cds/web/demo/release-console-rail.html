@@ -1,4 +1,7 @@
 <title>发布控制台 三栏版</title>
+<link rel="stylesheet" href="../../src/shared/cds-dialog.css">
+<script src="../../src/shared/cds-dialog.js"></script>
+<script>const cdsDialogs = createCdsDialogs(document.querySelector('link[rel="icon"]')?.href);</script>
 
 <style>
 /* 字体：从参考稿的字体资源里，按本页实际用到的字精确子集化，
@@ -1209,9 +1212,9 @@ main { display: flex; flex-direction: column; min-height: 0; min-width: 0; backg
     renderMain();
   }
 
-  function startRun() {
+  async function startRun() {
     var e = env();
-    if (e.confirm && !window.confirm('发布到「' + e.name + '」\n\n版本 ' + state.sha + ' 将替换线上的 ' + e.current + '。\n这是受保护环境，确认继续？')) return;
+    if (e.confirm && !await cdsDialogs.decide('发布到「' + e.name + '」\n\n版本 ' + state.sha + ' 将替换线上的 ' + e.current + '。\n这是受保护环境，确认继续？')) return;
     $('log').textContent = '';
     $('log-count').textContent = '0 行';
     $('outcome').hidden = true;

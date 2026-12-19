@@ -949,7 +949,7 @@ async function drainExecutor(id) {
 }
 
 async function removeExecutor(id) {
-  if (!confirm(`确定移除执行器 ${id}？该节点上的分支不会自动迁移。`)) return;
+  if (!await cdsDialogs.decide(`确定移除执行器 ${id}？该节点上的分支不会自动迁移。`, { danger: true })) return;
   try {
     await api('DELETE', `/executors/${id}`);
     showToast(`执行器 ${id} 已移除`, 'success');
@@ -997,12 +997,15 @@ async function checkAllUpdates() {
   isCheckingUpdates = false;
 }
 
-function confirmOpenGithub(event) {
-  if (!confirm('即将跳转到 GitHub.dev 在线编辑器浏览代码，是否继续？')) {
-    event.preventDefault();
-    return false;
+async function confirmOpenGithub(event) {
+  // Navigation must be stopped synchronously, before waiting for the dialog.
+  event.preventDefault();
+  const link = event.currentTarget;
+  const href = link.href;
+  if (await cdsDialogs.decide('即将跳转到 GitHub.dev 在线编辑器浏览代码，是否继续？') &&
+      link.isConnected && href === link.href) {
+    window.open(href, '_blank', 'noopener,noreferrer');
   }
-  return true;
 }
 
 function copyBranchName(name) {
@@ -2544,7 +2547,7 @@ async function previewBranch(id) {
 }
 
 async function removeBranch(id) {
-  if (!confirm(`确定删除分支 "${id}"？将停止所有服务并删除工作区。`)) return;
+  if (!await cdsDialogs.decide(`确定删除分支 "${id}"？将停止所有服务并删除工作区。`, { danger: true })) return;
   busyBranches.add(id);
   // Immediately set deleting state for visual feedback (borrowing stopping-pulse style)
   const br = branches.find(b => b.id === id);
@@ -2715,7 +2718,7 @@ async function toggleColorMark(id, event) {
 
 async function addTagToBranch(id, event) {
   event.stopPropagation();
-  const tag = prompt('输入标签名称:');
+  const tag = await cdsDialogs.input('输入标签名称:');
   if (!tag || !tag.trim()) return;
   const trimmed = tag.trim();
   const branch = branches.find(b => b.id === id);
@@ -2739,7 +2742,7 @@ async function addTagToBranch(id, event) {
 
 async function removeTagFromBranch(id, tag, event) {
   event.stopPropagation();
-  if (!confirm(`确定删除标签「${tag}」？`)) return;
+  if (!await cdsDialogs.decide(`确定删除标签「${tag}」？`, { danger: true })) return;
   const branch = branches.find(b => b.id === id);
   if (!branch) return;
   const oldTags = [...(branch.tags || [])];
@@ -2763,7 +2766,7 @@ async function editBranchTags(id, event) {
   const branch = branches.find(b => b.id === id);
   if (!branch) return;
   const currentTags = (branch.tags || []).join(', ');
-  const input = prompt('编辑标签（逗号分隔）:', currentTags);
+  const input = await cdsDialogs.input('编辑标签（逗号分隔）:', currentTags);
   if (input === null) return; // cancelled
   const newTags = input.split(/[,，]/).map(t => t.trim()).filter(Boolean);
   const oldTags = [...(branch.tags || [])];
@@ -2837,8 +2840,8 @@ async function factoryReset() {
   var msg = scoped
     ? `[警告] 重置当前项目\n\n将清除本项目的所有：分支、构建配置、基础设施服务、路由规则、项目级环境变量。\n全局环境变量和其他项目不受影响。\nDocker 数据卷（数据库文件等）会保留。\n\n确定继续？`
     : '[警告] 恢复出厂设置\n\n将清除所有项目的所有：分支、构建配置、环境变量、基础设施服务、路由规则。\nDocker 数据卷（数据库文件等）会保留。\n\n确定继续？';
-  if (!confirm(msg)) return;
-  if (!confirm('二次确认：所有配置将被清空，此操作不可撤销。')) return;
+  if (!await cdsDialogs.decide(msg)) return;
+  if (!await cdsDialogs.decide('二次确认：所有配置将被清空，此操作不可撤销。', { danger: true })) return;
   globalBusy = true;
   renderBranches();
   try {
@@ -2863,7 +2866,7 @@ async function cleanupAll() {
   var prompt = scoped
     ? '确定清理本项目的所有非默认分支？'
     : '确定清理所有项目的所有非默认分支？';
-  if (!confirm(prompt)) return;
+  if (!await cdsDialogs.decide(prompt)) return;
   globalBusy = true;
   renderBranches();
   try {
@@ -3080,10 +3083,9 @@ let _logStreamController = null;
 // (失败就失败, 要重来点一次就行)。
 async function runBranchSmoke(branchId) {
   // Prompt for AI access key (leave blank to use server-side _global.customEnv)
-  const accessKey = window.prompt(
+  const accessKey = await cdsDialogs.input(
     '输入 AI_ACCESS_KEY\n\n留空 = 使用 CDS 环境变量 _global.AI_ACCESS_KEY\n(首次冒烟建议先在「环境变量」面板把它存到 _global)',
-    ''
-  );
+    '', true);
   if (accessKey === null) return; // user cancelled
 
   const modalHtml = `
@@ -4749,7 +4751,7 @@ async function importAndInit() {
     config = raw;
   }
 
-  if (!confirm('导入并初始化将为新增数据服务创建独立空数据卷。不会接管或替换任何已有数据卷；检测到既有或无法确认的卷会中止。确定按全新存储初始化？')) return;
+  if (!await cdsDialogs.decide('导入并初始化将为新增数据服务创建独立空数据卷。不会接管或替换任何已有数据卷；检测到既有或无法确认的卷会中止。确定按全新存储初始化？')) return;
 
   // Switch modal to progress view
   const modalBody = document.getElementById('configModalBody');
@@ -5089,7 +5091,7 @@ async function infraAction(id, action) {
 }
 
 async function infraDelete(id) {
-  if (!confirm(`确定删除基础设施服务 "${id}"？容器将被停止，但数据卷会保留。`)) return;
+  if (!await cdsDialogs.decide(`确定删除基础设施服务 "${id}"？容器将被停止，但数据卷会保留。`, { danger: true })) return;
   try {
     await api('DELETE', `/infra/${encodeURIComponent(id)}`);
     showToast(`已删除 ${id}`, 'success');
@@ -5106,8 +5108,8 @@ window.infraBackup = function (id) {
   window.location.href = `/api/infra/${encodeURIComponent(id)}/backup`;
 };
 
-window.infraRestoreDialog = function (id) {
-  if (!confirm(`恢复 ${id} 数据库？\n\n⚠ 这会用你上传的备份覆盖当前数据。\n恢复前 CDS 会自动保存当前状态到 /data/cds/<slug>/backups/，便于撤销。`)) return;
+window.infraRestoreDialog = async function (id) {
+  if (!await cdsDialogs.decide(`恢复 ${id} 数据库？\n\n⚠ 这会用你上传的备份覆盖当前数据。\n恢复前 CDS 会自动保存当前状态到 /data/cds/<slug>/backups/，便于撤销。`, { danger: true })) return;
   const input = document.createElement('input');
   input.type = 'file';
   input.accept = '.gz,.archive,.rdb,application/octet-stream,application/gzip';
@@ -5202,7 +5204,7 @@ async function infraQuickstartSelected() {
     showToast('请至少选择一个服务', 'error');
     return;
   }
-  if (!confirm('创建所选的新服务时，将分配独立空数据卷。已有服务保持不变；不会接管或替换历史卷，检测到既有或无法确认的卷会中止。是否继续？')) return;
+  if (!await cdsDialogs.decide('创建所选的新服务时，将分配独立空数据卷。已有服务保持不变；不会接管或替换历史卷，检测到既有或无法确认的卷会中止。是否继续？')) return;
   try {
     const data = await api('POST', '/infra/quickstart', { serviceIds, projectId: CURRENT_PROJECT_ID, initializeStorage: 'new-only' });
     const results = data.results || [];
@@ -5830,18 +5832,17 @@ window.setHotReloadMode = setHotReloadMode;
 // 场景：改了 .cs 但运行时死活不生效，DLL 里 grep 得到新字符串、日志里看不到。
 // 本操作：停容器 → rm -rf bin/obj → 提示重新部署。
 async function forceRebuild(branchId, profileId) {
-  if (!confirm(
+  if (!await cdsDialogs.decide(
     `强制干净重建 ${branchId} / ${profileId}？\n\n` +
     `会执行：\n` +
     `  1. 停止该服务容器\n` +
     `  2. 物理删除 worktree 下的 bin/ 和 obj/ 目录\n` +
     `  3. 提示手动点"部署"重新构建（下次构建会从源码完整重编译）\n\n` +
-    `用途：当 MSBuild 增量编译撒谎 / dotnet watch 卡住时破除缓存。数据库和代码不受影响。`
-  )) return;
+    `用途：当 MSBuild 增量编译撒谎 / dotnet watch 卡住时破除缓存。数据库和代码不受影响。`, { danger: true })) return;
   try {
     const resp = await api('POST', `/branches/${encodeURIComponent(branchId)}/force-rebuild/${encodeURIComponent(profileId)}`);
     const details = (resp.steps || []).map(s => `${s.ok ? '✓' : '✗'} ${s.step}${s.detail ? ' — ' + s.detail : ''}`).join('\n');
-    alert((resp.message || '已清理') + '\n\n执行步骤：\n' + details);
+    await cdsDialogs.notice((resp.message || '已清理') + '\n\n执行步骤：\n' + details);
   } catch (e) { showToast(`强制重建失败：${e.message}`, 'error'); }
 }
 window.forceRebuild = forceRebuild;
@@ -5865,13 +5866,13 @@ async function verifyRuntime(branchId, profileId) {
       resp.recentLogs || '(空)',
       '```',
     ].join('\n');
-    alert(msg);
+    await cdsDialogs.notice(msg);
   } catch (e) { showToast(`核验失败：${e.message}`, 'error'); }
 }
 window.verifyRuntime = verifyRuntime;
 
 // Profile 卡片按钮的 branch 选择器 —— 提示用户选哪个分支执行诊断/重建
-window._askBranchAndRun = function (profileId, action) {
+window._askBranchAndRun = async function (profileId, action) {
   // 全局 branches（line 388 的 module 变量）—— 已经按本项目过滤
   const candidates = (typeof branches !== 'undefined' && Array.isArray(branches))
     ? branches.filter(b => b && b.services && b.services[profileId])
@@ -5885,7 +5886,7 @@ window._askBranchAndRun = function (profileId, action) {
     branchId = candidates[0].id;
   } else {
     const list = candidates.map((b, i) => `${i + 1}) ${b.id}`).join('\n');
-    const input = prompt(`选择分支（输入编号）：\n${list}`, '1');
+    const input = await cdsDialogs.input(`选择分支（输入编号）：\n${list}`, '1');
     if (!input) return;
     const idx = parseInt(input, 10) - 1;
     if (!(idx >= 0 && idx < candidates.length)) { showToast('编号无效', 'error'); return; }
@@ -6355,7 +6356,7 @@ async function checkoutCommit(branchId, hash, isLatest, subject) {
 
   // If clicking on the latest commit and currently pinned, unpin
   if (isLatest && branch.pinnedCommit) {
-    if (!confirm(`恢复到分支最新提交？\n\n当前固定在: ${branch.pinnedCommit}`)) return;
+    if (!await cdsDialogs.decide(`恢复到分支最新提交？\n\n当前固定在: ${branch.pinnedCommit}`)) return;
     try {
       await api('POST', `/branches/${encodeURIComponent(branchId)}/unpin`);
       branch.pinnedCommit = undefined;
@@ -6372,7 +6373,7 @@ async function checkoutCommit(branchId, hash, isLatest, subject) {
 
   // Confirm checkout to historical commit
   const msg = `切换到历史提交进行构建？\n\n${hash}  ${subject}\n\n[警告] 切换后卡片将显示警示状态\n点击「部署」会自动恢复到分支最新`;
-  if (!confirm(msg)) return;
+  if (!await cdsDialogs.decide(msg)) return;
 
   try {
     const data = await api('POST', `/branches/${encodeURIComponent(branchId)}/checkout/${encodeURIComponent(hash)}`);
@@ -7630,7 +7631,7 @@ async function showMigrationLog(id) {
 }
 
 async function deleteMigration(id) {
-  if (!confirm('确定删除此迁移任务？')) return;
+  if (!await cdsDialogs.decide('确定删除此迁移任务？', { danger: true })) return;
   try { await api('DELETE', `/data-migrations/${id}`); showToast('已删除', 'success'); openMigrationModal(); }
   catch (e) { showToast(e.message, 'error'); }
 }
@@ -7765,7 +7766,7 @@ async function testCdsPeer(id) {
 
 async function deleteCdsPeer(id) {
   const peer = cdsPeers.find(p => p.id === id);
-  if (!confirm(`确定删除 CDS 密钥「${peer?.name || id}」？`)) return;
+  if (!await cdsDialogs.decide(`确定删除 CDS 密钥「${peer?.name || id}」？`, { danger: true })) return;
   try {
     await api('DELETE', `/data-migrations/peers/${id}`);
     showToast('已删除', 'success');
@@ -8262,7 +8263,7 @@ async function doJoinCluster() {
 }
 
 async function doLeaveCluster() {
-  if (!confirm('确认退出集群？本机上运行中的容器不会被停止，但心跳会停止，主节点下一次健康检查会把本节点标记为 offline。')) {
+  if (!await cdsDialogs.decide('确认退出集群？本机上运行中的容器不会被停止，但心跳会停止，主节点下一次健康检查会把本节点标记为 offline。')) {
     return;
   }
   const btn = event?.currentTarget;
@@ -8374,9 +8375,9 @@ async function openOverrideModal(branchId, preferredProfileId) {
   }
 }
 
-function closeOverrideModal() {
+async function closeOverrideModal() {
   if (_overrideModalState?.dirty) {
-    if (!confirm('你有未保存的修改，确定关闭吗？')) return;
+    if (!await cdsDialogs.decide('你有未保存的修改，确定关闭吗？')) return;
   }
   document.getElementById('overrideModal')?.classList.add('hidden');
   _overrideModalState = null;
@@ -8410,10 +8411,10 @@ function _renderOverrideTabs() {
   tabsEl.innerHTML = subTab + profileTabs;
 }
 
-function _switchOverrideProfile(profileId) {
+async function _switchOverrideProfile(profileId) {
   if (!_overrideModalState) return;
   if (_overrideModalState.dirty) {
-    if (!confirm('切换前放弃当前修改？')) return;
+    if (!await cdsDialogs.decide('切换前放弃当前修改？', { danger: true })) return;
     _overrideModalState.dirty = false;
   }
   _overrideModalState.activeProfileId = profileId;
@@ -8676,9 +8677,8 @@ async function _doSaveOverride() {
   if (override.env) {
     const cdsKeys = Object.keys(override.env).filter(k => k.startsWith('CDS_'));
     if (cdsKeys.length > 0) {
-      const ok = confirm(
-        `你正在覆盖 CDS 基础设施变量 [${cdsKeys.join(', ')}]，这可能导致容器连不上 MongoDB/Redis 等基础服务。确定继续？`
-      );
+      const ok = await cdsDialogs.decide(
+        `你正在覆盖 CDS 基础设施变量 [${cdsKeys.join(', ')}]，这可能导致容器连不上 MongoDB/Redis 等基础服务。确定继续？`, { danger: true });
       if (!ok) return false;
     }
   }
@@ -8740,7 +8740,7 @@ async function _saveAndDeployOverride() {
 async function _resetOverride() {
   const s = _overrideModalState;
   if (!s) return;
-  if (!confirm('确定清空该分支的容器覆盖，完全继承公共配置？')) return;
+  if (!await cdsDialogs.decide('确定清空该分支的容器覆盖，完全继承公共配置？', { danger: true })) return;
   _setOverrideButtonsDisabled(true);
   try {
     await api('DELETE', `/branches/${encodeURIComponent(s.branchId)}/profile-overrides/${encodeURIComponent(s.activeProfileId)}`);
@@ -8898,7 +8898,7 @@ async function _saveSubdomainAliases() {
 async function _resetSubdomainAliases() {
   const s = _overrideModalState;
   if (!s || !s.subdomainData) return;
-  if (!confirm('确定清空该分支的全部子域名别名？')) return;
+  if (!await cdsDialogs.decide('确定清空该分支的全部子域名别名？', { danger: true })) return;
   _setOverrideButtonsDisabled(true);
   try {
     await api('PUT', `/branches/${encodeURIComponent(s.branchId)}/subdomain-aliases`, { aliases: [] });
@@ -12080,7 +12080,7 @@ async function _topologyVarsPersistImmediate() {
 async function _topologyVarsResetBranch() {
   var state = _topologyVarsState;
   if (!state) return;
-  if (!confirm('确定清除该分支对本服务的所有覆盖,完全继承构建配置吗?')) return;
+  if (!await cdsDialogs.decide('确定清除该分支对本服务的所有覆盖,完全继承构建配置吗?', { danger: true })) return;
   try {
     await api('DELETE',
       '/branches/' + encodeURIComponent(state.branchId) + '/profile-overrides/' + encodeURIComponent(state.profileId));

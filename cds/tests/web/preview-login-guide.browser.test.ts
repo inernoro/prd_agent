@@ -58,6 +58,34 @@ async function mountWidget(page: Page, requests: string[] = [],
 }
 
 describe('预览浮窗的登录接入引导', () => {
+  it('新版确认框在窄屏展示完整账号，Escape 只取消一次且不提交', async () => {
+    const page = await browser.newPage({ viewport: { width: 320, height: 540 } });
+    try {
+      await mountWidget(page);
+      const account = '<b>test</b>' + 'x'.repeat(70);
+      await page.evaluate(account => {
+        const events: string[] = [];
+        for (const action of ['cancel', 'confirm']) {
+          document.addEventListener('cds:account-link-' + action, () => {
+            events.push(action);
+            document.body.dataset.events = events.join(',');
+          });
+        }
+        document.dispatchEvent(new CustomEvent('cds:account-link-state', {
+          detail: { state: 'confirm', account, cdsAccount: 'owner', linked: false },
+        }));
+      }, account);
+      const dialog = page.getByRole('dialog', { name: '确认账号绑定' });
+      await dialog.waitFor({ timeout: 3000 });
+      expect(await dialog.locator('bdi').allTextContents()).toEqual([account, 'owner']);
+      expect(await dialog.evaluate(el => el.clientWidth >= el.scrollWidth)).toBe(true);
+      expect(await dialog.locator(':focus').textContent()).toBe('取消');
+      await page.keyboard.press('Escape');
+      expect(await dialog.count()).toBe(0);
+      expect(await page.locator('body').getAttribute('data-events')).toBe('cancel');
+    } finally { await page.close(); }
+  }, 20000);
+
   it('已安装绑定适配器但尚未授权时保留项目提示词，服务端启用后立即收起', async () => {
     const page = await browser.newPage();
     try {
