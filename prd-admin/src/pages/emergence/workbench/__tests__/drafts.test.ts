@@ -7,7 +7,7 @@ import { useWorkbench } from '../store';
 const api = vi.hoisted(() => ({ create: vi.fn(), get: vi.fn(), start: vi.fn(), remove: vi.fn() }));
 vi.mock('@/services', () => ({
   createEmergenceTree: api.create, getEmergenceTree: api.get,
-  startEmergenceRun: api.start, deleteEmergenceTree: api.remove,
+  startEmergenceRun: api.start, deleteEmergenceTree: api.remove, watchEmergenceRun: () => new Promise(() => {}),
 }));
 vi.mock('@/lib/toast', () => ({ toast: { error: vi.fn() } }));
 
@@ -94,6 +94,56 @@ it('打开历史记录失败回到首页时，仍能从首页原稿接着写，�
   expect(current().draft).toBe('讨论问题');
   current().startNew();
   expect(current().draft).toBe('首页问题接着写');
+});
+
+it.each([
+  ['方向正在生成', 'explore', true], ['原点已经生成', 'root', true],
+  ['只有同文旧卡', 'explore', false], ['生成在别处', 'explore', false],
+  ['改回同一句', 'explore', false], ['讨论已有新提问', 'discuss', true],
+  ['提交被拒', 'root', false], ['同文但不同类型', 'explore', false],
+] as const)('刷新时核对这次发送的实际结果，%s', async (scenario, kind, clear) => {
+  const text = '怎么写？', node = kind === 'root' ? 'origin' : kind === 'explore' ? 'a' : '';
+  const key = draftKey('t', node);
+  const child = (id: string, parentId: string) => ({
+    id, parentId, parentIds: [parentId], title: id, description: '', nodeType: 'capability',
+    runId: id, wish: text, bridgeAssumptions: [], missingCapabilities: [],
+  });
+  const nodes = [{ id: 'seed', nodeType: 'seed' }, child('a', 'seed'), child('b', 'seed'), child('old', 'a')];
+  const data = { tree: { id: 't' }, canEdit: true, nodes, works: [], materials: [], messages: [] };
+  api.get.mockResolvedValue({ success: true, data });
+  await current().open('t');
+  if (node) writeDraft(key, { text });
+  else current().patch({ draft: text });
+  let finish!: (result: typeof rejected) => void;
+  api.start.mockReturnValueOnce(new Promise(done => { finish = done; }));
+  const sending = current().grow({ kind, nodeId: kind === 'explore' ? node : undefined, prompt: text });
+  await vi.waitFor(() => expect(api.start).toHaveBeenCalledOnce());
+  if (scenario === '提交被拒') { finish(rejected); await sending; }
+  if (scenario === '改回同一句') { writeDraft(key, { text: '新稿' }); writeDraft(key, { text }); }
+  if (scenario === '原点已经生成' || scenario === '提交被拒') nodes.push(child('new', 'seed'));
+  if (scenario === '改回同一句' || scenario === '生成在别处') nodes.push(child('new', scenario === '生成在别处' ? 'b' : 'a'));
+  if (scenario === '同文但不同类型') nodes.push(Object.assign(child('new', 'a'), { wishKind: 'limit' }));
+  if (scenario === '讨论已有新提问') api.get.mockResolvedValueOnce({ success: true, data: {
+    ...data, messages: [{ role: 'user', text, runId: 'new' }],
+  } });
+  if (scenario === '方向正在生成') api.get.mockResolvedValueOnce({ success: true, data: {
+    ...data, run: { id: 'new', nodeId: node, kind, prompt: text, status: 'Running' },
+  } });
+  try { await current().open('t'); } finally { finish(rejected); await sending; }
+  expect(readDraft(key)?.text).toBe(clear ? undefined : text);
+  expect(api.start).toHaveBeenCalledOnce();
+});
+
+it.each([true, false])('新建画布后刷新，不能只凭已更新的标题清掉首页输入（有新方向 %s）', async landed => {
+  const reply = await sendAndWaitForReceipt(true);
+  api.get.mockResolvedValueOnce({ success: true, data: {
+    tree: { id: 't', focus: '怎么写？' }, canEdit: true, materials: [], messages: [], works: [],
+    nodes: landed ? [{ id: 'seed', nodeType: 'seed' }, {
+      id: 'a', runId: 'new', parentIds: [], nodeType: 'capability', description: '', bridgeAssumptions: [], missingCapabilities: [],
+    }] : [],
+  } });
+  try { await current().open('t'); } finally { await reply(rejected); }
+  expect(current().draft).toBe(landed ? '' : '怎么写？');
 });
 
 it.each([true, false])('提问后先离开，迟到的回执只处理原画布的草稿（已受理 %s）', async success => {

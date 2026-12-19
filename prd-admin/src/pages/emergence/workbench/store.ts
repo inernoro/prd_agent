@@ -11,7 +11,7 @@ import {
 import type { EmergenceDrive, EmergenceLens, EmergenceLensKind, EmergenceNoteKind, EmergenceRef, EmergenceRun, EmergenceTreeSummary, EmergenceWork, EmergenceWorkKind, StartEmergenceRunInput, UpdateEmergenceNodeInput } from '@/services/contracts/emergence';
 import { toast } from '@/lib/toast';
 import { registerLogoutReset } from '@/stores/authStore';
-import { draftKey, forgetTreeDrafts, readDraft, writeDraft } from './drafts';
+import { draftKey, forgetTreeDrafts, markSubmission, readDraft, reconcileSubmissions, writeDraft } from './drafts';
 import type { LensDraft } from './lens';
 import { gathered, ORIGIN, refKey, toSession, type Session } from './model';
 
@@ -208,8 +208,10 @@ const workbench = create<Workbench>((set, get, api) => {
       const treeId = await ensureTree();
       if (!treeId || submitting !== sent) return false;
       sent.tree = treeId;
+      const unmark = !sent.edited && get().session.id === treeId ? markSubmission(get().session, input) : undefined;
       const result = await startEmergenceRun(treeId, input, crypto.randomUUID());
       if (submitting !== sent) return false;
+      if (!result.success) unmark?.();
       if (result.success && !sent.edited && (input.kind === 'launch' || input.kind === 'discuss')) {
         writeDraft(draftKey(treeId), { text: '' });
         if (get().session.id === treeId) set({ draft: '' });
@@ -273,6 +275,7 @@ const workbench = create<Workbench>((set, get, api) => {
         return;
       }
       const session = toSession(result.data);
+      reconcileSubmissions(session);
       const draft = session.canEdit ? question(session.id) : '';
       const map = session.directions.length > 0 && !(at?.discussion && draft);
       const node = at?.node;

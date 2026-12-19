@@ -1,7 +1,7 @@
 import { createStore } from 'zustand';
 import { registerLogoutReset, useAuthStore } from '@/stores/authStore';
-import type { EmergenceNoteKind } from '@/services/contracts/emergence';
-import { NOTE_LABEL } from './model';
+import type { EmergenceNoteKind, StartEmergenceRunInput } from '@/services/contracts/emergence';
+import { NOTE_LABEL, ORIGIN, type Session } from './model';
 
 export type Draft = { text: string; kind?: EmergenceNoteKind };
 export type Bookmark = { tree: string; id: string; offset: number; top: number };
@@ -21,14 +21,18 @@ export function draftKey(tree: string, node = '') {
   return base && base + node;
 }
 
-export function readDraft(key?: string): Draft | undefined {
+function readStored(key?: string): { draft: Draft; action?: string; before?: string[] } | undefined {
   if (!key) return;
   try {
     const value = JSON.parse(sessionStorage.getItem(key) ?? 'null');
     if (typeof value?.text !== 'string') return;
     const kind = typeof value.kind === 'string' && Object.hasOwn(NOTE_LABEL, value.kind) ? value.kind : undefined;
-    if (value.text || kind) return { text: value.text, kind };
+    if (value.text || kind) return { draft: { text: value.text, kind }, action: value.action, before: value.before };
   } catch { /* 存储不可用或旧数据损坏时，仍允许正常输入 */ }
+}
+
+export function readDraft(key?: string) {
+  return readStored(key)?.draft;
 }
 
 export function writeDraft(key: string | undefined, draft: Draft) {
@@ -40,6 +44,58 @@ export function writeDraft(key: string | undefined, draft: Draft) {
     // 写满时不要让旧版本在下次刷新后冒出来。
     try { sessionStorage.removeItem(key); } catch { /* 仍可在本页切换方向 */ }
   }
+}
+
+// 只认这次发送以后出现的任务。同一方向可以多次问「怎么写？」，旧答案不能证明新稿已发送。
+function matchingRuns(s: Session, action: string, node: string, draft: Draft) {
+  const text = draft.text.trim(), run = s.run;
+  const ids = new Set<string>();
+  if (action === 'discuss' && !node) {
+    for (const m of s.messages) if (m.role === 'user' && m.text === text && m.runId) ids.add(m.runId);
+  } else if (action === 'launch' && !node && s.focus === text) {
+    for (const d of s.directions) if (d.parentId === ORIGIN && d.runId) ids.add(d.runId);
+  } else if ((action === 'root' && node === ORIGIN) || (action === 'explore' && node && node !== ORIGIN)) {
+    for (const d of s.directions) {
+      if (d.parentId === node && d.wish === text && (d.wishKind ?? undefined) === draft.kind && d.runId) ids.add(d.runId);
+    }
+  } else return ids;
+  const promptKind = run && 'promptKind' in run ? run.promptKind ?? undefined : undefined;
+  if (run?.kind === action && (run.nodeId ?? '') === (node === ORIGIN ? '' : node)
+    && (action === 'launch' || run.prompt === text) && promptKind === draft.kind) ids.add(run.id);
+  return ids;
+}
+
+// 把待确认状态放在这一版草稿里。任何键入或改选都会通过 writeDraft 整份替换，自然撤销这个标记。
+export function markSubmission(s: Session, input: StartEmergenceRunInput) {
+  const action = input.kind;
+  if (action !== 'discuss' && action !== 'launch' && action !== 'root' && action !== 'explore') return;
+  const node = action === 'root' ? ORIGIN : input.nodeId ?? '';
+  const key = draftKey(s.id, node), draft = readDraft(key);
+  if (!key || !draft?.text.trim() || draft.text.trim() !== (input.prompt ?? input.focus) || draft.kind !== input.promptKind) return;
+  if (action === 'launch' && s.directions.length) return; // 再涌现会另开画布，不能拿原画布的内容作证。
+  const marked = JSON.stringify({ ...draft, action, before: [...matchingRuns(s, action, node, draft)] });
+  try { sessionStorage.setItem(key, marked); } catch { return; }
+  return () => {
+    try { if (sessionStorage.getItem(key) === marked) writeDraft(key, draft); } catch { /* 保留原稿 */ }
+  };
+}
+
+/** 刷新中断了回执时，仅在首次打开同一画布时核对。没有新证据就保留输入，绝不自动重发。 */
+export function reconcileSubmissions(s: Session) {
+  const base = prefix(s.id);
+  if (!base || !s.canEdit || !s.id) return;
+  try {
+    for (const key of Object.keys(sessionStorage)) {
+      if (!key.startsWith(base)) continue;
+      const entry = readStored(key);
+      if (!entry?.action || !Array.isArray(entry.before) || !entry.before.every(id => typeof id === 'string')) continue;
+      const { draft, action, before } = entry;
+      const node = key.slice(base.length);
+      const accepted = [...matchingRuns(s, action, node, draft)].some(id => !before.includes(id));
+      writeDraft(key, accepted ? { text: '' } : draft);
+      if (accepted && node) panelDrafts.setState(fields => new Map(fields).set(key, { text: '' }), true);
+    }
+  } catch { /* 读不到就不清稿，仍能打开画布 */ }
 }
 
 export function forgetTreeDrafts(tree: string) {
