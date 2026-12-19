@@ -205,14 +205,14 @@ export default function AskPanel({
         onDraft={setDraft}
         blocked={blocked}
         maxLength={ASK_MAX_QUESTION_LENGTH}
-        placeholder={refusal ? ASK_REFUSAL_REGISTRY[refusal].placeholder : '就这一页提个问题'}
+        placeholder={refusal ? ASK_REFUSAL_REGISTRY[refusal].placeholder : messages.length ? '继续追问' : '就这一页提个问题'}
         skill={skill}
         onSkill={isAuthenticated ? setSkill : undefined}
         actions={actions}
         edit={edit && { ...edit, onEditingChange: setEditing }}
         beforeInput={status === 'error' && gateError && !blocked &&
           <div role="alert" className="mb-1 break-words text-xs text-token-error">{gateError.message}</div>}
-        hint={'回答仅依据本页内容' + (isAuthenticated ? ' · @ 或 / 引用技能' : '')}
+        hint="回答仅依据本页内容"
       />
     </div>
     </ReaderLibrary>

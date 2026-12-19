@@ -1351,7 +1351,7 @@ export function ReprocessChatDrawer({
           onError('上一轮的参考资料已变化，请用文档名重新提问。');
           return;
         }
-        reference = referenceText(found.data.items);
+        reference = referenceText(found.data.items, previous?.sources);
         sources = found.data.items.map(({ entryId, title, storeName, storeId }) => ({ entryId, title, storeName, storeId }));
         setMessages(prev => prev.map(m => m.id === asstMsgId ? { ...m, sources, matched: found.data.total } : m));
       } catch {
@@ -2444,7 +2444,9 @@ export function ReprocessChatDrawer({
                     : activeCapability
                       ? activeCapability.inputHint
                       : active?.kind === 'general' || active?.kind === 'document'
-                        ? '提问，@ 或 / 引用技能'
+                        ? messages.length ? '继续追问'
+                          : scope === 'document' ? '就这篇文档提个问题'
+                          : scope === 'store' ? '向当前知识库提问' : '向全部知识库提问'
                         : activeLabel ? `向「${activeLabel}」提问` : '请先选择技能，再输入问题'
               }
             hint={<>
@@ -2458,8 +2460,9 @@ export function ReprocessChatDrawer({
                 ? '视觉创作：输入画面描述生成图片，生成后可一键插入文档'
                 : active
                   ? memory.learned ? '已记住 · ' + memory.learned
-                    : globalAsk ? '仅参考有权阅读的知识库 · @ 或 / 引用技能'
-                    : scope === 'document' ? '可以继续追问 · @ 或 / 引用技能' : '提问范围已扩大，修改仅限当前文档。'
+                    : globalAsk ? '仅参考有权阅读的知识库'
+                    : scope === 'document' ? (docLoadError ? '未引用文档' : '回答参考当前文档')
+                    : canWrite ? '修改仅限当前文档' : '仅参考有权阅读的文档'
                   : '请先引用技能，再输入问题。'}
             </>}
           />

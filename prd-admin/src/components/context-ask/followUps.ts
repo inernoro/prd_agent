@@ -76,18 +76,45 @@ function refersToAnswer(question: string, source: string) {
   });
 }
 
-/** 按顺序还原每轮能展示的建议，只排除问过或已经给读者看过的问法，未入选的候选不占名额。 */
+// 只拦截正文（含可见引文）已明确给值的简单问句。保留不同对象、未给值和询问做法的建议。
+function alreadyStatesValue(question: string, answer: string) {
+  const fact = key(question).replace(/^请问/, '').match(/^(.{2,48}?)(是什么|是多少|在哪里|在哪儿|是哪里)$/);
+  if (!fact) return false;
+  const name = fact[1];
+  const boundary = name.lastIndexOf('的');
+  const field = name.slice(boundary + 1);
+  if (field.length < 2) return false;
+  return answer.split(/[。！？!?；;\n]/u).some(sentence => {
+    const line = sentence.normalize('NFKC').toLowerCase().replace(/[\s*_`“”"「」]/gu, '');
+    // “甲的地点在东门，口令是白鹭”可以回答甲的口令，不能据此删除乙的口令。
+    let at = line.indexOf(name);
+    if (at >= 0) at += name.length;
+    else if (boundary > 0 && line.startsWith(name.slice(0, boundary + 1))) {
+      const next = line.indexOf(',' + field);
+      if (next >= 0) at = next + field.length + 1;
+    }
+    if (at < 0) return false;
+    const suffix = line.slice(at);
+    const value = /在哪|哪里/.test(fact[2])
+      ? suffix.match(/^(?:是|为|:|在|位于)([^,;]+)/)?.[1]
+      : suffix.match(/^(?:是|为|:)([^,;]+)/)?.[1];
+    return !!value && !/^(?:什么|哪里|多少|哪儿|否|未知|不详|待定|未定|尚未|不确定|未说明|未提及|未公布|没有|未提供|待确认)/.test(value);
+  });
+}
+
+/** 按顺序还原每轮能展示的建议，过滤已答事实和重复问题，未入选的候选不占名额。 */
 function suggestions(messages: AskMessage[], answer?: AskMessage, allowed?: Set<string>) {
   const displayed: string[] = [];
   const seen: Topic[] = [];
   const groups: Topic[][] = [];
   const select = (message: AskMessage) => {
     if (!seen.length || !message.followUps?.length || message.streaming || message.error) return [];
-    const source = key(copyableAskAnswer(message.content).replace(/\[引用:\d+\]/g, ''));
+    const body = copyableAskAnswer(message.content).replace(/\[引用:\d+\]/g, '');
+    const source = key(body);
     const result: string[] = [];
     const topics: Topic[] = [];
     for (const q of message.followUps) {
-      if (typeof q !== 'string' || q.length > 100 || /[\r\n]/.test(q) || !refersToAnswer(q, source)) continue;
+      if (typeof q !== 'string' || q.length > 100 || /[\r\n]/.test(q) || !refersToAnswer(q, source) || alreadyStatesValue(q, body)) continue;
       const proposal = subject(q);
       if (seen.some(other => isRewording(proposal, other)) || combinesShownTopics(proposal, groups)) continue;
       result.push(q.trim());

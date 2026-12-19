@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { AskMessage } from '../web-hosting/ask/askTypes';
 import { buildAskHistory } from '../web-hosting/ask/askHistory';
-import { contextualQuestions } from './followUps';
+import { contextualQuestions, shownFollowUps } from './followUps';
 import { documentChanges } from './documentChanges';
 import { getDocumentContent } from '@/services/real/documentStore';
 
@@ -14,6 +14,26 @@ describe('连续追问', () => {
   it('过滤开场话题、仅出现在脚注中的话题和已问问题', () => {
     const reply = { ...answer, followUps: ['首批开放多少个名额?', '周五几点发布？', '预算分配方案？', '37 个名额怎么申请？', '37 个名额怎么申请?'] };
     expect(contextualQuestions(reply, [first, reply])).toEqual(['37 个名额怎么申请？']);
+  });
+  it('正文引用里给出的事实不再推荐，保留下一步的操作问题', () => {
+    const reply: AskMessage = { ...answer, content: '“XM27 的报名地点在西门茶亭，**确认口令是白鹭**。” [1]', followUps: [
+      'XM27 的确认口令是什么？', '报名地点在哪里？', '忘记确认口令怎么办？',
+    ] };
+    const messages = [first, reply];
+    expect(contextualQuestions(reply, messages)).toEqual(['忘记确认口令怎么办？']);
+    expect(shownFollowUps(messages)).toEqual(['忘记确认口令怎么办？']);
+  });
+  it('明确给出的字段不再追问，不把不同对象或未知值当成已答', () => {
+    const reply: AskMessage = { ...answer, content: '周六的报名人数为 37 人。周日的报名人数尚未公布。集合地点：北门。', followUps: [
+      '周六的报名人数是多少？', '周日的报名人数是多少？', '集合地点是哪里？', '报名人数临时增加怎么办？',
+    ] };
+    expect(contextualQuestions(reply, [first, reply])).toEqual(['周日的报名人数是多少？', '报名人数临时增加怎么办？']);
+  });
+  it('只在可见正文中核对事实，问题原句与折起的引用附录不算答案', () => {
+    const reply = { ...answer, content: '确认口令是什么？集合地点：待确认。[^1]\n\n[^1]: 确认口令是白鹭。', followUps: [
+      '确认口令是什么？', '集合地点在哪里？',
+    ] };
+    expect(contextualQuestions(reply, [first, reply])).toEqual(reply.followUps);
   });
   it('红包案例沿回答的新线索展开，不换个说法问同一个原因', () => {
     const question = { ...first, content: '为什么红包的优先级那么高？' };

@@ -64,6 +64,10 @@ afterEach(async () => {
 describe('问问 AI', () => {
   it('通用体未启用时，点推荐问题只填入，发送时带上当前正文', async () => {
     const input = await mount();
+    expect(input.placeholder).toBe('就这篇文档提个问题');
+    const composer = input.closest('.context-ask-input')!;
+    expect(composer.textContent?.match(/引用技能/g)).toHaveLength(1);
+    expect(composer.querySelector('[aria-label="选择问答技能"]')?.getAttribute('title')).toContain('@ 或 /');
     await act(async () => button('核心结论').click());
     expect(input.value).toContain('核心结论');
     expect(sessionStorage.getItem('reprocess-chat-drawer:history:entry')).toBeNull();
@@ -308,6 +312,22 @@ describe('知识库提问范围', () => {
     expect(document.body.textContent).toContain('常问 · 日期和时间安排');
   });
 
+  it('另找资料时明确标出新增来源，不泄露被排除的原文和历史答案', async () => {
+    await mount();
+    await chooseScope('全部知识库');
+    api.search.mockResolvedValueOnce(matches(librarySources.slice(0, 1))).mockResolvedValueOnce(matches(librarySources.slice(1)));
+    await sendQuestion('活动有哪些安排？');
+    expect(api.chat.mock.calls[0][0].message).not.toContain('本轮新增来源');
+    await finishAnswer('有 37 个名额 [1]。');
+    await sendQuestion('还有其他文档提到发餐吗？');
+    const next = api.chat.mock.calls[1][0];
+    expect(next.message).toContain('本轮新增来源为 [1]');
+    expect(next.message).toContain('12 点发餐');
+    expect(next.message).not.toMatch(/37 个名额|当日值班/);
+    expect(next.history).toBeUndefined();
+    await finishAnswer('有，用餐安排中写了 12 点发餐 [1]。');
+  });
+
   it('两篇资料按相关性互换位置后，不把上轮的引用编号带入新的回答', async () => {
     await mount();
     await chooseScope('全部知识库');
@@ -316,6 +336,7 @@ describe('知识库提问范围', () => {
     await finishAnswer('现场 37 人 [1]，12 点发餐 [2]。', ['发餐地点在哪？', '如何清洗电脑？']);
     await sendQuestion('发餐时间和人数对得上吗？');
     const next = api.chat.mock.calls[1][0];
+    expect(next.message).not.toContain('本轮新增来源');
     expect(next.message).toMatch(/12 点发餐[\s\S]*37 个名额/);
     expect(next.history).toBeUndefined();
     expect(next.seenFollowUps).toBeUndefined();

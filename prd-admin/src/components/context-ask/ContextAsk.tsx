@@ -129,7 +129,8 @@ export function ContextAsk({
         autoFocus={trigger.start === trigger.end} selected={skill} onSelect={choose} allowMarket={allowMarket}
         close={closeSkills} />}
       {(onSkill || actions || toggle) && <div className="context-ask-tools">
-        {onSkill && <button type="button" aria-label="选择问答技能" aria-expanded={!!trigger} disabled={thread.isBusy || blocked}
+        {onSkill && <button type="button" aria-label="选择问答技能" title="输入 @ 或 / 选择技能"
+          aria-expanded={!!trigger} disabled={thread.isBusy || blocked}
           onClick={() => trigger ? closeSkills() : open(0, 0, '')}>
           <AtSign size={14} /><span>{skill?.label ?? '引用技能'}</span>
         </button>}
@@ -242,6 +243,6 @@ function SkillMenu({ local, query, search, selected, onSelect, close, autoFocus,
         {t.detail?.trim() && t.detail.trim() !== t.label.trim() && <small>{t.detail}</small>}</button>)}
       {busy ? <MapSpinner size={14}/> : failed ? <small>部分技能未加载，请稍后重试。</small> : !items.length && <small>没有匹配的技能</small>}
     </div>
-    <small>{market ? '临时引用技能说明，不会收藏或安装。' : '选择后可继续追问，随时切换或移除。'}</small>
+    <small>{market ? '临时引用技能说明，不会收藏或安装。' : '输入 @ 或 / 也能选技能，随时切换或移除。'}</small>
   </section>;
 }
