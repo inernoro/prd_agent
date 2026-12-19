@@ -49,6 +49,18 @@ public sealed class ReadingConversationTests
     }
 
     [Fact]
+    public void NoMoreSupportedQuestionsDoesNotCreateFillersOrChangeTheAnswer()
+    {
+        const string answer = "本期通过率为 73%。";
+        var stream = new ReadingAnswerStream(true);
+        Assert.Equal(answer, stream.Push(answer + "<<<FOLLOW_UPS>>>[]") + stream.Remaining);
+        Assert.Empty(stream.Questions());
+        var one = new ReadingAnswerStream(true);
+        Assert.Equal(answer, one.Push(answer + "<<<FOLLOW_UPS>>>[\"上期通过率是多少？\"]") + one.Remaining);
+        Assert.Equal(new[] { "上期通过率是多少？" }, one.Questions());
+    }
+
+    [Fact]
     public void MissingOrMalformedQuestionsLeaveAnswerIntact()
     {
         var partial = new ReadingAnswerStream(true);
