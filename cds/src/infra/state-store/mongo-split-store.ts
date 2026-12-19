@@ -70,7 +70,7 @@ import type { StateBackingStore, StateDirtyKind, StateSaveHint } from './backing
 import { performance } from 'node:perf_hooks';
 import { setImmediate as yieldToIO } from 'node:timers/promises';
 import { pruneWebhookDeliveries } from '../../services/webhook-delivery-retention.js';
-import { ReleaseLogWindows, WindowProjection, type WindowPart } from './release-log-windows.js';
+import { ReleaseLogWindows, type ReleaseRunOverflow, type WindowProjection, type WindowPart } from './release-log-windows.js';
 import { withReleaseLogWindow } from '../../services/release-log-buffer.js';
 import { isReleaseRunInFlight, isSuccessfulReleaseRun } from '../../services/release-retention.js';
 import { recordMainThreadSection, timeMainThreadSection } from '../../services/main-thread-diagnostics.js';
@@ -130,7 +130,10 @@ export const GLOBAL_DOC_ID = 'global';
  * "rest of CdsState" — 不含 projects 与 branches 的所有 root-level 字段。
  * 拆出来作为类型，方便 mongo 文档 schema 推导。
  */
-export type GlobalRest = Omit<CdsState, 'projects' | 'branches' | 'deploymentRuns' | 'deploymentVersions' | 'deploymentIntents'>;
+export type GlobalRest = Omit<CdsState, 'projects' | 'branches' | 'deploymentRuns' | 'deploymentVersions' | 'deploymentIntents'> & {
+  /** Mongo-only references. Never part of the runtime state or its public export. */
+  releaseRunOverflow?: ReleaseRunOverflow;
+};
 
 const MAX_LOGS_PER_BRANCH = 5;
 const MAX_EVENTS_PER_OPERATION_LOG = 5;
@@ -488,7 +491,9 @@ function compactGlobalRestToFit(restOfState: GlobalRest, fields?: GlobalFields, 
   // 尽量保留每笔最后一行。连一行都放不下时，先试无日志账本。
   restOfState.releaseRuns = compactReleaseRuns(restOfState.releaseRuns, 0, windows);
   if (fits(0)) return finish(0);
-  restOfState.releaseRuns = essentialReleaseRuns(restOfState);
+  const inline = essentialReleaseRuns(restOfState);
+  windows?.spill(restOfState.releaseRuns, inline);
+  restOfState.releaseRuns = inline;
   // 固定部分已超预算时最后一档也可能没有比较 runs。不得复用上一个档位。
   if (fields) {
     fields.set('releaseRuns', JSON.stringify(restOfState.releaseRuns));
@@ -499,6 +504,9 @@ function compactGlobalRestToFit(restOfState: GlobalRest, fields?: GlobalFields, 
 
 function globalRestOf(state: CdsState, fields?: GlobalFields, windows?: WindowProjection): GlobalRest {
   const restOfState: GlobalRest = { ...state } as CdsState;
+  // A submitted state cannot supply Mongo pointers. An interrupted read can only
+  // carry references forward from the store that opened the original document.
+  if (windows) delete restOfState.releaseRunOverflow;
   delete (restOfState as Partial<CdsState>).projects;
   delete (restOfState as Partial<CdsState>).branches;
   delete (restOfState as Partial<CdsState>).deploymentRuns;
@@ -529,6 +537,10 @@ function globalRestOf(state: CdsState, fields?: GlobalFields, windows?: WindowPr
   }
   const rest = compactGlobalRestToFit(restOfState, fields, windows);
   windows?.finish(rest.releaseRuns);
+  if (windows?.overflow.size) {
+    rest.releaseRunOverflow = Object.fromEntries(windows.overflow);
+    fields?.set('releaseRunOverflow', JSON.stringify(rest.releaseRunOverflow));
+  }
   if (fields) {
     // 换掉预算占位，保留实际进入最终文档的字段。
     for (const key of ['logs', 'containerLogArchives', 'serviceDeployments'] as const) {
@@ -610,7 +622,7 @@ function globalPatchGroup(changed: string[]): string {
     case 'uptimeMonitors': case 'monitorNotifications': case 'monitorSubscriptions': return 'monitors';
     case 'globalAgentKeys': case 'userCredentials': return 'access';
     case 'executors': return 'executors';
-    case 'releaseRuns': case 'releaseBatches': return 'releases';
+    case 'releaseRuns': case 'releaseBatches': case 'releaseRunOverflow': return 'releases';
     case 'logs': case 'containerLogArchives': case 'serviceDeployments': return 'history';
     default: return 'other';
   }
@@ -981,9 +993,10 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
       });
       record('mongo-serialized-cache', cacheStarted);
       // Project the exact on-disk suffix before replacing it with the verified window in memory.
-      if (this.windows && rebuilt.releaseRuns) {
+      if (this.windows && (rebuilt.releaseRuns || restOfState.releaseRunOverflow)) {
         const windowStarted = performance.now();
-        rebuilt.releaseRuns = await this.windows.reopen(rebuilt.releaseRuns);
+        delete (rebuilt as GlobalRest).releaseRunOverflow;
+        rebuilt.releaseRuns = await this.windows.reopen(rebuilt.releaseRuns, restOfState.releaseRunOverflow);
         record('mongo-release-windows', windowStarted);
       }
     }
@@ -1469,10 +1482,11 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
     });
   }
 
-  private snapshotGlobal(live: CdsState, full = false): GlobalSnapshot | undefined {
+  private snapshotGlobal(live: CdsState, mode: 'partial' | 'full' | 'import' = 'partial'): GlobalSnapshot | undefined {
     const fields: GlobalFields = new Map();
-    const windows = this.windows && new WindowProjection();
-    const source = this.windows && live.releaseRuns
+    const full = mode !== 'partial';
+    const windows = this.windows?.projection(mode === 'import');
+    const source = mode !== 'import' && this.windows && live.releaseRuns
       ? { ...live, releaseRuns: this.windows.pending(live.releaseRuns) } : live;
     const rest = globalRestOf(source, fields, windows);
     // flush 可在上一次写尚未确认时排入新的快照（包括 A→B→A）。此时不能相对 A 做差分。
@@ -1572,7 +1586,7 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
     await this.persistAcceptanceTasks(new Set(tasks.map(([id]) => id)), tasks, now);
     // global 刻意放最后：legacy 迁移首启时先把日志类数据 upsert 进 split
     // collection，再从 global doc 剥离，中途崩溃也不丢。
-    const global = timeMainThreadSection('state.persist.serialize.global', () => this.snapshotGlobal(snapshot, true));
+    const global = timeMainThreadSection('state.persist.serialize.global', () => this.snapshotGlobal(snapshot, 'full'));
     if (global) await this.persistGlobalRest(global, now);
   }
 
@@ -1709,7 +1723,7 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
 
     this.confirmedGlobalAt = null;
     this.persistedGlobalFields = null;
-    await this.persistGlobalRest(this.snapshotGlobal(snapshot, true)!, now);
+    await this.persistGlobalRest(this.snapshotGlobal(snapshot, 'import')!, now);
 
     const newProjectIds = new Set((snapshot.projects || []).map((p) => p.id));
     const existingProjects = await this.handle.projectsCollection().find().toArray();
