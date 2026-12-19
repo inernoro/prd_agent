@@ -391,6 +391,77 @@ class PrivatePublishCliTest(unittest.TestCase):
                               capture_output=True, text=True)
 
     @unittest.skipUnless(shutil.which('node'), 'node is required for watch.mjs')
+    def test_watch_restarts_at_assignment_after_blank_feedback_without_replaying_writes(self):
+        file = self.repo / '.cds' / 'watch' / (DESIGN + '.json')
+        claimed = json.dumps(dict(feedback='FDB-2', claim=dict(at='2099-01-01T00:00:00Z', expectMs=60000)))
+        other = dict(id='design', kind='design-agent')
+        thread = dict(id='FDB-1', status='responded')
+        control = dict(id='CTL-new', holder=other, feedbackId=thread['id'])
+
+        def reply(query):
+            if query['view'] != ['control']:
+                file.write_text(claimed)
+                return 400, None
+            row = dict(designId=DESIGN, mine=False, state='idle')
+            actor = dict(id='impl', kind='impl-agent')
+            summary = dict(designId=DESIGN, actor=actor, action='unassigned', threads=[thread])
+            if len(self.reads) > 1:
+                row.update(state='waiting', control=control)
+                summary.update(action='wait', controlId=control['id'], feedbackId=thread['id'], holder=other)
+            return 200, dict(projectId=PROJECT, actorId=actor['id'], items=[row], continuation=summary)
+
+        self.on_read = reply
+        run = self.watch()
+        self.assertEqual(run.returncode, 0, run.stderr)
+        result = json.loads(run.stdout)
+        self.assertEqual((result['action'], result['controlId']), ('wait', 'CTL-new'))
+        self.assertEqual([query['view'][0] for query in self.reads], ['control'] + ['content'] * 4 + ['control'])
+        self.assertEqual(file.read_text(), claimed)
+        self.assertEqual(self.writes, [])
+
+    @unittest.skipUnless(shutil.which('node'), 'node is required for watch.mjs')
+    def test_watch_does_not_mix_two_workspaces_across_a_blank_reply(self):
+        def reply(query):
+            if query['view'] != ['control']:
+                return 400, None
+            actor = dict(id='impl' if len(self.reads) == 1 else 'replaced', kind='impl-agent')
+            return 200, dict(projectId=PROJECT, actorId=actor['id'], items=[dict(designId=DESIGN, state='idle')],
+                             continuation=dict(designId=DESIGN, actor=actor, action='unassigned'))
+
+        self.on_read = reply
+        run = self.watch()
+        self.assertEqual(run.returncode, 4)
+        self.assertIn('身份已变化', run.stderr)
+        self.assertEqual(len(self.reads), 6)
+        self.assertFalse(run.stdout)
+        self.assertEqual(self.writes, [])
+
+    @unittest.skipUnless(shutil.which('node'), 'node is required for watch.mjs')
+    def test_watch_bounds_read_recovery_and_never_discloses_server_text(self):
+        for status, body, headers, expected, safe_reason in [
+                (400, None, {}, 8, '空白 HTTP 400'),
+                (400, None, {'Retry-After': '20'}, 1, '未能核实'),
+                (403, {'message': KEY}, {}, 1, '拒绝读取'),
+                (404, {'message': KEY}, {}, 1, '未找到'),
+                (429, {'message': KEY}, {}, 1, '未能核实')]:
+            with self.subTest(status=status, expected=expected):
+                self.reads.clear()
+                self.on_read = lambda _: (status, body, headers)
+                run = self.watch()
+                self.assertEqual(run.returncode, 4)
+                self.assertEqual(len(self.reads), expected)
+                self.assertFalse(run.stdout)
+                self.assertIn(safe_reason, run.stderr)
+                self.assertIn(f'HTTP {status}', run.stderr)
+                self.assertNotIn(KEY, run.stderr)
+                self.assertEqual(self.writes, [])
+        self.reads.clear()
+        self.on_read = lambda _: (400, None)
+        self.assertEqual(self.watch('pickup', '--expect', '1h').returncode, 4)
+        self.assertEqual(len(self.reads), 4)
+        self.assertEqual(self.writes, [])
+
+    @unittest.skipUnless(shutil.which('node'), 'node is required for watch.mjs')
     def test_handoff_watch_preserves_concurrent_claim_and_reads_no_unrelated_threads(self):
         actor = {'id': 'impl', 'kind': 'impl-agent'}
         other = {'id': 'design', 'kind': 'design-agent'}
