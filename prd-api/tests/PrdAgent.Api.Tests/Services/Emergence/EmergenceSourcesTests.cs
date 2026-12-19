@@ -88,6 +88,52 @@ public class EmergenceSourcesTests
         sources.Resolve("M2-1").ShouldBeNull();
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Branch_history_keeps_the_acceptance_roles_and_remaps_only_current_references(bool pickedGoal)
+    {
+        const string focus = "验收条件由产品负责人和使用部门确认，研发负责技术选型。";
+        var original = Material("plan", "员工痛点", focus, "技术选型");
+        var denied = Material("private", "已收回权限的资料");
+        var sources = EmergenceSources.Plan(new[]
+        {
+            Material("other", "本系统能力"), Material("plan", "后来加的引言", "员工痛点已更新", focus, "技术选型"),
+            denied with { State = EmergenceMaterialState.Denied },
+        });
+        var roles = EmergenceSources.ToRef(original, 2);
+        var origin = new EmergenceNode
+        {
+            NodeType = EmergenceNodeType.Seed, Title = focus, Refs = new() { roles },
+            GoalRef = pickedGoal ? roles : null,
+        };
+        var selected = new EmergenceNode
+        {
+            NodeType = EmergenceNodeType.Capability, ParentId = origin.Id, Title = "验收确认人",
+            Refs = new()
+            {
+                roles, EmergenceSources.ToRef(original, 1), EmergenceSources.ToRef(denied, 1),
+                EmergenceSources.ToRef(original, 3), roles,
+            },
+        };
+
+        var history = EmergencePrompts.BranchHistory(new[] { origin, selected }, selected, focus, sources);
+
+        history.Select(x => (x.Role, x.Content.ReplaceLineEndings("\n"))).ShouldBe(new[]
+        {
+            ("user", $"目标：{focus}\n依据：M2-3"),
+            ("assistant", "当前选中：验收确认人\n依据：M2-3、M2-4\n"),
+        });
+        sources.Resolve("M2-3")!.Quote.ShouldBe(focus);
+    }
+
+    [Fact]
+    public void Branch_without_goal_or_cards_does_not_add_placeholder_history()
+    {
+        EmergencePrompts.BranchHistory(Array.Empty<EmergenceNode>(), new EmergenceNode(), null, Sample())
+            .ShouldBeEmpty();
+    }
+
     [Fact]
     public void Reference_follows_its_paragraph_and_notices_edits()
     {

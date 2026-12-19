@@ -63,6 +63,9 @@ for (const [name, viewport] of [['桌面', { width: 1440, height: 900 }], ['手�
 
     test('精简输入框用加号选材料，关闭菜单不丢草稿，箭头随问题发起涌现', async ({ page }) => {
       await home(page);
+      const title = page.locator('[data-tour-id="emergence-hero-title"]');
+      await expect(title).toBeVisible();
+      await expect(title).toHaveText('一念起，万象生。');
       const add = page.getByRole('button', { name: '添加材料' }), question = page.getByTestId('question');
       await expect(page.locator('.emw-compose button')).toHaveCount(2);
       await question.fill('怎么写？');
