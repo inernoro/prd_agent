@@ -199,10 +199,11 @@ async function main() {
       const ctx = await browser.newContext({ viewport: { width: vp.width, height: vp.height }, deviceScaleFactor: 2 });
       const page = await ctx.newPage();
       await page.goto(`${server.url}/probe.html`, { waitUntil: 'domcontentloaded', timeout: 45000 });
-      await page.waitForTimeout(1200);
-      // The dialog now opens on the short connection prompt. Enter the
-      // role wizard through its real tab before measuring its five steps.
-      await page.getByRole('dialog').getByRole('button', { name: '上手助手', exact: true }).click();
+      const dialog = page.getByRole('dialog');
+      await dialog.getByRole('button', { name: '上手助手', exact: true }).click();
+      // 首次选择才下载向导。等实际内容出现后再量尺寸，不能用加载占位作为就绪信号。
+      await dialog.getByRole('heading', { name: STEPS[0].heading, exact: true })
+        .waitFor({ state: 'visible', timeout: 10_000 });
 
       for (const step of STEPS) {
         const m = await measure(page, step.exit, step.heading);
