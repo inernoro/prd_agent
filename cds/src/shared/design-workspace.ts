@@ -383,6 +383,7 @@ export type DesignRequirement = {
   replies?: Array<{ id: string; author: DesignAuthor; body: string; at: string; planVersion: number }>;
 };
 export type DesignIntake = {
+  actor?: { kind: NonNullable<DesignAuthor['kind']>; role: string };
   acceptancePolicy?: typeof designAcceptancePolicy;
   handoffPolicy?: typeof designHandoffPolicy;
   handoffCaseLimit?: number;
