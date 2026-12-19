@@ -1,5 +1,5 @@
 import type { DesignControlView } from './design-control.js';
-import { feedbackHandover } from './design-feedback.js';
+import { coeditsByRegion, feedbackHandover } from './design-feedback.js';
 import {
   designImplementationTargetVersion,
   type DesignAuthor, type DesignEntry, type DesignFeedback,
@@ -49,6 +49,32 @@ export function changedDeploymentSteps(view?: Pick<DesignControlView, 'control' 
     : steps(who, receipt + '核对目标和部署，仅重查变化项', '设计智能体', '收到新证据后独立复验');
 }
 
+function coeditSummary(feedback: DesignFeedback[], version: number) {
+  const notes = feedback.flatMap(thread => thread.replies.flatMap(reply =>
+    reply.message?.kind === 'coedit'
+      ? [{ feedbackId: thread.id, at: reply.at, version: reply.revision ?? thread.version, message: reply.message }]
+      : []));
+  const groups = coeditsByRegion(notes, version);
+  if (!groups.size) return;
+  let count = 0;
+  const latest = [...groups.values()].map(group => {
+    count += group.length;
+    const { feedbackId, at, message: { screenId, region, baseVersion, outcome, lead } } = group[0];
+    return { feedbackId, at, version, screenId, region, baseVersion, outcome, lead };
+  });
+  // 接手摘要保持有限长度。较早的待核对意见另给原文位置，不重复列出已处理的旧意见。
+  const limit = 5;
+  const pending = latest.filter(row => row.outcome === 'pending');
+  const other = latest.slice(limit);
+  const pendingOutsideRecent = other.filter(row => row.outcome === 'pending').slice(0, limit)
+    .map(({ feedbackId, at, screenId, region }) => ({ feedbackId, at, screenId, region }));
+  return {
+    count, regionCount: groups.size, pendingCount: pending.length, recent: latest.slice(0, limit),
+    ...(pendingOutsideRecent.length && { pendingOutsideRecent }),
+    ...(other.length && { readMore: `另有 ${other.length} 处改动。请用 design feedback 回读 V${version} 全部原话和附图。` }),
+  };
+}
+
 export function designContinuation(entry: DesignEntry, view: DesignControlView, actor: DesignAuthor) {
   const current = view.control;
   const latest = entry.versions.at(-1)!;
@@ -63,12 +89,7 @@ export function designContinuation(entry: DesignEntry, view: DesignControlView, 
   // 同页归档与交接分别提供。后来的整理不能顶掉实施方或设计方留下的最后一条交接。
   const lastReply = (row: DesignFeedback) => row.replies.filter(reply => reply.message?.kind !== 'coedit').at(-1);
   const last = (row: DesignFeedback) => lastReply(row)?.at ?? row.createdAt;
-  const coedits = (entry.feedback ?? []).flatMap(thread => thread.replies.flatMap(reply => {
-    const version = reply.revision ?? thread.version;
-    if (reply.message?.kind !== 'coedit' || version !== (active ?? latest).version) return [];
-    const { screenId, region, baseVersion, outcome, lead } = reply.message;
-    return [{ feedbackId: thread.id, at: reply.at, version, screenId, region, baseVersion, outcome, lead }];
-  })).sort((a, b) => b.at.localeCompare(a.at));
+  const coedits = coeditSummary(entry.feedback ?? [], (active ?? latest).version);
   const open = (entry.feedback ?? []).filter(f => f.status !== 'closed' && f.stage !== 'done')
     .sort((a,b) => last(b).localeCompare(last(a)));
   const assigned = open.find(f => f.id === current?.feedbackId);
@@ -105,7 +126,7 @@ export function designContinuation(entry: DesignEntry, view: DesignControlView, 
     actor: { ...actor, role: designRoleName(actor) }, action, suggested, next, deployment,
     ...(current && { holder: current.holder, controlId: current.id, feedbackId: current.feedbackId }),
     openCount: open.length, threads, pullRequest: entry.pullRequest,
-    ...(coedits.length && { coedits: { count: coedits.length, recent: coedits.slice(0, 5) } }),
+    ...(coedits && { coedits }),
     run: run && run.version === target && entry.upgrade?.status !== 'cancelled'
       ? { id: run.id, version: run.version, commit: run.commit, target: run.target ?? 'preview',
         taskId: run.taskId, verdict: run.verdict, signedAt: run.signed?.at } : null,
