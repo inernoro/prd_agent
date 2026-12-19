@@ -16,7 +16,7 @@ export const projectSetupPrompt = [
 ].join('\n');
 
 export const previewSetupScript = String.raw`
-  function installPreviewSetup(panel){
+  function installPreviewSetup(panel,discovery){
     var promptText=${JSON.stringify(projectSetupPrompt)};
     var tip=document.createElement('aside');
     tip.className='cds-setup-tip cds-decision cds-decision-compact';
@@ -171,7 +171,7 @@ export const previewSetupScript = String.raw`
       lastRead=Date.now();
       var request=++pending;
       function current(){return request===pending&&panel.isConnected&&!blocksSetup();}
-      var result=await readSiteSignInStatus(API+'/hosted-sso/panel/status','omit','enabled',current);
+      var result=await (discovery?.()||readSiteSignInStatus(API+'/hosted-sso/panel/status','omit','enabled',current));
       if(current())acceptStatus(result);
     }
     function focus(){refresh(true);}

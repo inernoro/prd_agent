@@ -58,6 +58,82 @@ async function mountWidget(page: Page, requests: string[] = [],
 }
 
 describe('预览浮窗的登录接入引导', () => {
+  it.each([true, false])('登录不等分支，公开查询只发一次，验证后才可用，分支延迟 %s', async slowBranch => {
+    const page = await browser.newPage({ viewport: { width: slowBranch ? 360 : 1280, height: 760 } });
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(error.message));
+    const history: string[] = [];
+    const sha = 'b'.repeat(40);
+    const branch = { id: 'example-main', branch: 'main', projectId: 'example', status: 'running',
+      githubCommitSha: sha, targetCommitSha: sha, runningCommitSha: sha };
+    let showBranch!: () => void, finishBinding!: () => void;
+    const branchDelay = new Promise<void>(resolve => { showBranch = resolve; });
+    const bindingDelay = new Promise<void>(resolve => { finishBinding = resolve; });
+    let linked = true;
+    try {
+      await page.route('**/*', async route => {
+        const path = new URL(route.request().url()).pathname;
+        if (path === '/login') return route.fulfill({ contentType: 'text/html', body: '<!doctype html><main>登录</main>' });
+        if (path === '/_cds/api/branches') {
+          if (slowBranch) await branchDelay;
+          return route.fulfill({ json: { branches: [branch], consoleOrigin: 'https://cds.example.test' } });
+        }
+        if (path === '/_cds/api/build-profiles') return route.fulfill({ json: { profiles: [] } });
+        if (path === '/_cds/api/hosted-sso/panel/status') {
+          history.push('public');
+          return route.fulfill({ json: { enabled: true, panelBinding: true,
+            sessionCheckUrl: 'https://cds.example.test/api/hosted-sso/panel/session' } });
+        }
+        if (path === '/api/hosted-sso/panel/session') {
+          history.push('session');
+          return route.fulfill({ json: { ready: true, ticket: 't'.repeat(43) },
+            headers: { 'Access-Control-Allow-Origin': 'https://app.example.test', 'Access-Control-Allow-Credentials': 'true' } });
+        }
+        if (path === '/binding') {
+          history.push('binding');
+          await bindingDelay;
+          return route.fulfill({ json: { state: linked ? 'linked' : 'unbound' } });
+        }
+        return route.abort();
+      });
+      await page.goto('https://app.example.test/login');
+      await page.addScriptTag({ content: 'window.EventSource=class extends EventTarget { close(){} };' });
+      await page.addScriptTag({ content: buildWidgetScript(branch.id, 'main', sha)
+        .replace(/^\s*<script data-cds-widget>/, '').replace(/<\/script>\s*$/, '') });
+      const checking = page.getByRole('button', { name: '检测登录中' });
+      const login = page.getByRole('button', { name: '一键登录', exact: true });
+      const badge = page.locator('#cds-v13-widget .cds-entry');
+      await checking.waitFor({ timeout: 4000 });
+      expect(await checking.isDisabled()).toBe(true);
+      expect(history).toEqual(['public']);
+      const request = page.waitForRequest('https://app.example.test/binding', { timeout: 3000 });
+      await page.locator('main').evaluate(el => {
+        el.innerHTML = '<a hidden data-cds-login-entry href="/start" data-cds-binding-check="/binding"></a>';
+      });
+      await request;
+      await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow')));
+      expect(await login.isVisible()).toBe(false);
+      finishBinding();
+      await login.waitFor({ timeout: 3000 });
+      expect(await login.isEnabled()).toBe(true);
+      expect(await badge.isVisible()).toBe(!slowBranch);
+      expect(history).toEqual(['public', 'session', 'binding']);
+      showBranch();
+      await badge.waitFor({ timeout: 3000 });
+      expect(await login.isVisible()).toBe(true);
+      expect(await checking.isVisible()).toBe(false);
+      linked = false;
+      await page.evaluate(() => {
+        const done = new Promise<void>(resolve => document.addEventListener('cds:binding-status', () => resolve(), { once: true }));
+        window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+        return done;
+      });
+      expect(history).toEqual(['public', 'session', 'binding', 'public', 'session', 'binding']);
+      expect(await login.isVisible()).toBe(false);
+      expect(errors).toEqual([]);
+    } finally { showBranch(); finishBinding(); await page.close(); }
+  }, 15000);
+
   it('新版确认框在窄屏展示完整账号，Escape 只取消一次且不提交', async () => {
     const page = await browser.newPage({ viewport: { width: 320, height: 540 } });
     try {
