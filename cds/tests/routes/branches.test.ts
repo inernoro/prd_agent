@@ -219,6 +219,57 @@ describe('Branch Routes', () => {
         expect(fetcher.mock.calls[1][0]).toBe('https://api.github.com/repos/acme/old-repo/actions/runs/456');
       } finally { globalThis.fetch = original; }
     });
+    it('同提交认领新运行时替换旧计时，重复认领保留首次收到回执的时刻', async () => {
+      const entry = seedClaim(); const original = globalThis.fetch;
+      entry.ciImageStatus = 'ready';
+      entry.ciWorkflowRunUrl = 'https://github.com/acme/old-repo/actions/runs/123';
+      entry.ciRunTiming = { targetSha: sha, runId: 123, attempt: 1, receivedAt: '2025-01-01T00:00:00Z' };
+      const workflowRunUrl = 'https://github.com/acme/old-repo/actions/runs/456';
+      const claim = (dryRun: boolean) => request(server, 'POST', '/api/branches/claim-branch/prebuilt-image/claim', { commitSha: sha, workflowRunUrl, dryRun });
+      globalThis.fetch = vi.fn<typeof fetch>().mockImplementation(async () => new Response(JSON.stringify({
+        ...run, id: 456, run_attempt: 1, created_at: '2026-07-07T08:30:00Z', run_started_at: '2026-07-07T08:30:01Z' })));
+      try {
+        expect((await claim(true)).status).toBe(200);
+        expect(entry.ciRunTiming.runId).toBe(123);
+        expect((await claim(false)).status).toBe(200);
+        const first = stateService.getBranch(entry.id)?.ciRunTiming;
+        expect(first).toMatchObject({ runId: 456, attempt: 1, targetSha: sha, queuedAt: '2026-07-07T08:30:00Z',
+          startedAt: '2026-07-07T08:30:01Z', receivedAt: expect.any(String) });
+        expect(first?.receivedAt).not.toBe('2025-01-01T00:00:00Z');
+        expect((await claim(false)).body).toMatchObject({ ok: true, noChange: true });
+        expect(stateService.getBranch(entry.id)?.ciRunTiming).toEqual(first);
+      } finally { globalThis.fetch = original; }
+    });
+    it.each([{ runId: 456, attempt: 1 }, { runId: 123, attempt: 2 }])('不能用旧回执覆盖已知的新构建 %#', async current => {
+      const entry = seedClaim(); const original = globalThis.fetch;
+      entry.ciRunTiming = { targetSha: sha, ...current };
+      entry.ciWorkflowRunUrl = 'https://github.com/acme/old-repo/actions/runs/' + current.runId;
+      globalThis.fetch = vi.fn<typeof fetch>().mockResolvedValue(new Response(JSON.stringify({ ...run, id: 123, run_attempt: 1 })));
+      try {
+        const result = await request(server, 'POST', '/api/branches/claim-branch/prebuilt-image/claim', {
+          commitSha: sha, workflowRunUrl: 'https://github.com/acme/old-repo/actions/runs/123',
+        });
+        expect(result.status).toBe(409);
+        expect(result.body).toMatchObject({ error: 'ci_target_changed' });
+        expect(entry.ciImageStatus).toBe('waiting');
+        expect(entry.ciRunTiming).toMatchObject(current);
+      } finally { globalThis.fetch = original; }
+    });
+    it('在途收到新轮次后拒绝旧认领，即使 SHA 和运行链接未变', async () => {
+      const entry = seedClaim(); const original = globalThis.fetch;
+      const workflowRunUrl = 'https://github.com/acme/old-repo/actions/runs/123';
+      entry.ciRunTiming = { targetSha: sha, runId: 123, attempt: 1 };
+      entry.ciWorkflowRunUrl = workflowRunUrl;
+      globalThis.fetch = vi.fn<typeof fetch>().mockImplementation(async () => {
+        stateService.updateBranchGithubMeta(entry.id, { ciRunTiming: { targetSha: sha, runId: 123, attempt: 2 } });
+        return new Response(JSON.stringify({ ...run, id: 123, run_attempt: 1 }));
+      });
+      try {
+        const result = await request(server, 'POST', '/api/branches/claim-branch/prebuilt-image/claim', { commitSha: sha, workflowRunUrl });
+        expect(result).toMatchObject({ status: 409, body: { error: 'ci_target_changed' } });
+        expect(stateService.getBranch(entry.id)).toMatchObject({ ciImageStatus: 'waiting', ciRunTiming: { attempt: 2 } });
+      } finally { globalThis.fetch = original; }
+    });
     it('同名但路径不符的成功回执不能改写运行和等待状态', async () => {
       const entry = seedClaim(); const before = JSON.stringify(entry); const original = globalThis.fetch;
       globalThis.fetch = vi.fn<typeof fetch>().mockResolvedValue(new Response(JSON.stringify({ ...run, path: '.github/workflows/ci.yml', name: 'Branch Image' })));

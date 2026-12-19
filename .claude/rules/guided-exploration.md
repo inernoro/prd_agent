@@ -1,8 +1,9 @@
 ---
 paths:
-  - "prd-admin/src/**/*.tsx"
+  - "prd-admin/src/pages/**/*.tsx"
   - "llmgw/web/src/**/*.tsx"
-  - "cds/web/src/**/*.tsx"
+  - "cds/web/src/pages/**/*.tsx"
+  - "prd-admin/src/components/**/*{Empty,Guide,Onboard,Welcome,FirstRun,Error}*.tsx"
 ---
 
 # 陌生页面引导性原则
@@ -10,7 +11,7 @@ paths:
 **一句话**：用户进入陌生页面 3 秒内要知道这是什么、下一步点哪；空状态说明事实与当前角色可行的下一步，不许用无效操作制造引导。
 **什么时候撞上**：新建页面，或处理页面的空状态、首次使用、异常态。
 
-> 用户进入一个全新页面时，必须在 3 秒内知道「这是什么」和「下一步做什么」。
+对首次进入、空状态与异常态分别核对下一步是否真实可执行。涉及输入的空状态同步核对 [输入方式](zero-friction-input.md) 和 [就地编辑](anti-detour.md)。
 
 ## 引导的边界
 

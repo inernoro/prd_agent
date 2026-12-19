@@ -6,6 +6,26 @@ const projectStatusUrl = '/_cds/api/hosted-sso/panel/status';
 const authoritySessionUrl = 'https://cds.example.test/api/hosted-sso/panel/session';
 const loginEntry = 'https://map.example.test/api/v1/auth/cds/start';
 
+it('短阶段合并，运行异常、构建失败、部署中断和取消立即覆盖，撤销旧定时器', () => {
+  const script = buildWidgetScript('example', 'main');
+  const start = script.indexOf('function showV13Delivery(');
+  const source = script.slice(start, script.indexOf('function readV13Log(', start));
+  for (const phase of ['build_failed', 'compile_failed', 'cds_interrupted', 'deploy_failed', 'deploy_cancelled', 'runtime_down']) {
+    const previous = { phase: 'building', tone: 'active' };
+    const cancel = vi.fn();
+    const state = {
+      v13VisibleDelivery: previous, v13StageShownAt: 0, v13StageTimer: null,
+      performance: { now: () => 250 }, render: vi.fn(), setTimeout: () => 9, clearTimeout: cancel,
+    };
+    const show = vm.runInNewContext(source + '\nshowV13Delivery', state);
+    expect(show({ phase: 'deploying', tone: 'active' })).toBe(previous);
+    const failure = { phase, tone: 'failed' };
+    expect(show(failure)).toBe(failure);
+    expect(cancel).toHaveBeenCalledWith(9);
+    expect(state.v13StageTimer).toBeNull();
+  }
+});
+
 it('only a verified incremental manifest may stand in for a missing uniform commit', () => {
   const script = buildWidgetScript('owned', 'main');
   const code = script.slice(script.indexOf('function getPreviewDelivery('), script.indexOf('function showV13Delivery('));
@@ -94,6 +114,7 @@ function client(fetch: typeof globalThis.fetch, path?: string, pageUrl = loginEn
     document: { querySelector: () => ({ href: entry, hasAttribute: () => path !== undefined, getAttribute: () => path }),
       dispatchEvent: vi.fn() },
     siteLoginEntry: '', siteSignInCheck: 0, siteSignInPending: false, siteSignInRefresh: false, siteSignInEnabled: false,
+    previewSetup: { acceptStatus: vi.fn() },
     URL, siteAccountAction: '', siteAccountLogin: '', accountTip: '',
     fetch, setTimeout, AbortSignal, render: vi.fn(),
     checkSiteSignIn: (_force?: boolean) => Promise.resolve(),
@@ -249,6 +270,7 @@ it('offers a switch without binding, then rechecks in the same document', async 
   const { state, setEntry } = client(fetch);
   setEntry('bind');
   await state.checkSiteSignIn();
+  expect(state.previewSetup.acceptStatus).toHaveBeenCalledWith({ enabled: true, sessionCheckUrl: authoritySessionUrl });
   expect(state.siteSignInEnabled).toBe(false);
   expect(state.siteAccountAction).toBe('switch');
   await state.checkSiteSignIn(true);

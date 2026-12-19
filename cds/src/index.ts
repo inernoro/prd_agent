@@ -1,6 +1,6 @@
 import { RouteProbeTiming, scheduleHandoffMonitor } from './services/readiness-monitor.js';
 import { dashboardParkedAt, registerDashboard, takeDashboard } from './services/dashboard-handoff.js';
-import { logStartupStage, restoreWithPools, watchFirstDashboardRequest } from './services/startup-timing.js';
+import { logLauncherStages, logStartupStage, restoreWithPools, watchFirstDashboardRequest } from './services/startup-timing.js';
 import { notificationFunction } from './shared/notification-templates.js';
 import { HOLE_ICON } from './loading-pages/gem.js';
 import { NotificationReportRecorder, systemForProject } from './services/notification-report.js';
@@ -83,6 +83,7 @@ import { platformTasks } from './services/platform-tasks.js';
 import { BackupRetentionService } from './services/backup-retention.js';
 import { OwnedResourceLifecycle } from './services/owned-resource-task.js';
 import { IMAGE_CACHE_DISK_RESERVE_BYTES, ImageCacheGovernance, collectImageCacheReferences, configureImageCacheGovernance } from './services/image-cache-governance.js';
+import { rememberReclaim } from './services/preview-reclaim.js';
 import { startReclaimSchedule } from './services/reclaim-lock.js';
 import { r2BackupConfigFromEnv, uploadAndVerifyR2Backup } from './services/infra-backup-r2.js';
 import { evaluateInfrastructureHealth, infrastructureContainerHealth } from './services/infrastructure-health.js';
@@ -124,7 +125,7 @@ import { createPublicStatusRouter, createStatusPageAdminRouter } from './routes/
 import { runMonitorDiscovery, type DiscoveryRunSummary } from './services/monitor-discovery-runner.js';
 import { customProbeTargetId } from './services/uptime-custom-monitor.js';
 import { observeScheduledJobs } from './services/scheduled-job-health.js';
-import { UptimeMonitorService, uptimeConfigFromEnv, type UptimeAlertEventType, type UptimeAlertEventData } from './services/uptime-monitor.js';
+import { UptimeHistoryPrefetch, UptimeMonitorService, uptimeConfigFromEnv, type UptimeAlertEventType, type UptimeAlertEventData } from './services/uptime-monitor.js';
 import { cdsEventsBus } from './services/cds-events-bus.js';
 import { setReleaseHealthSource } from './services/release-health-snapshot.js';
 import { availabilityOverRange } from './services/uptime-metrics.js';
@@ -211,6 +212,10 @@ import { selfCheckAuth, SELF_CHECK_HEADER } from './services/self-check-auth.js'
 
 // performance.now() includes Node startup and evaluation of static dependencies.
 logStartupStage('module-load', 0);
+if (process.env.CDS_SYSTEMD_MASTER_PARENT_PID === String(process.ppid)) {
+  logLauncherStages(process.env.CDS_MASTER_LAUNCH_TIMING);
+}
+delete process.env.CDS_MASTER_LAUNCH_TIMING;
 // 尽早区分启动期间真实的事件循环阻塞和可并行的异步等待。模块加载独立计时。
 startMainThreadDiagnostics();
 const configPath = process.argv[2] || undefined;
@@ -2074,6 +2079,7 @@ let activeMongoHandle: { close: () => Promise<void> } | null = null;
 /** Records which backend actually ended up running — surfaced via
  *  GET /api/storage-mode for the Settings panel and startup logs. */
 let storageModeResolved: 'json' | 'mongo' | 'mongo-split' | 'auto-fallback-json' = 'json';
+const historyPrefetch = new UptimeHistoryPrefetch();
 
 async function initStateService(): Promise<void> {
   // JSON path — unchanged from pre-D.2 behaviour.
@@ -2122,13 +2128,16 @@ async function initStateService(): Promise<void> {
       // 退出 → systemd 重启 → 再抛，restart counter 一路到 58，35 分钟全站 502，
       // 每次重启还要重跑一遍 boot，在一台已经着火的机器上继续浇油。
       // 仍然不静默降级到 JSON —— 那会让 CDS 跑在过期状态上而真相在 mongo 里。
-      await withBootRetry(() => splitStore.init(), {
+      await withBootRetry(() => splitStore.init(env => {
+        if (config.mode !== 'executor') historyPrefetch.start(config.repoRoot, env);
+      }), {
         // 刻意**不** unref（Codex PR #1275 P1）：启动期这段等待在顶层 await 里，
         // 此时 HTTP server 还没起、没有任何 handle 撑着事件循环。unref 掉唯一的
         // 定时器会让 Node 直接退出、第二次尝试永远不发生——那正是本改动要消灭的
         // systemd 重启循环，等于白改。
         sleep: (ms) => new Promise((r) => { setTimeout(r, ms); }),
         onAttemptFailed: (attempt, total, delayMs, err) => {
+          historyPrefetch.cancel();
           console.warn(
             `  [storage] mongo-split init 第 ${attempt}/${total} 次失败：${(err as Error).message}`
             + ` —— ${Math.round(delayMs / 1000)}s 后重试`,
@@ -2258,12 +2267,18 @@ const uptimeConfig = uptimeConfigFromEnv(config.repoRoot, customEnv.CDS_REPO_ROO
 async function prepareUptimeHistory() {
   if (config.mode === 'executor') return;
   const started = performance.now();
+  const early = await historyPrefetch.take(uptimeConfig);
+  if (early) {
+    logStartupStage('uptime-history-restore', early.started, early.ended);
+    logStartupStage('uptime-history-wait', started);
+    return early.prepared;
+  }
   const result = await UptimeMonitorService.prepareHistory(uptimeConfig);
   logStartupStage('uptime-history-restore', started);
   return result;
 }
 
-// 工作池和状态库都已就绪。分片主控可在初始化诊断与认证时预读独立文件。
+// 工作池和状态库都已就绪。分片主控可在初始化诊断与认证时核对预取或正常恢复。
 // 提前观察拒绝，避免后续模块初始化期间出现未处理拒绝。接管前等待下方同一个 promise，错误仍会传播。
 const preloadedHistory = rawStorageMode === 'mongo-split' ? prepareUptimeHistory() : undefined;
 void preloadedHistory?.catch(() => {});
@@ -2814,6 +2829,8 @@ const containerService = new ContainerService(shell, config, {
   getInfraPublishHosts: () => stateService.getInfraPublishHosts(),
 }, activeServerEventLogStore, startupStreams, userLogHub);
 
+let shutdownInProgress = false;
+let startupInspectionPending = false;
 async function recoverReservations() {
   const runtimeRestoreStartedAt = performance.now();
   const branches = stateService.getAllBranches();
@@ -2824,13 +2841,25 @@ async function recoverReservations() {
     await containerService.restoreStaticWebRuntimes(branches);
     logStartupStage('static-restore', staticStartedAt);
   };
-  // 仅提前读取不可变容器 ID，静态恢复完成后才依据最终状态记账。
-  // memory-recovery 包含等待静态恢复的时间，两项不再相加。
+  // 主控先按最终状态恢复全部未决责任，慢盘点仅延后释放。执行器和预览沿用同步恢复。
+  const currentLocalBranches = config.mode === 'executor' || isPreviewInstance() ? undefined
+    : () => shutdownInProgress ? [] : stateService.getAllBranches().filter(branch => !isRemoteExecutorOwned(branch.executorId));
   const started = performance.now();
   const result = await restoreDeploymentMemoryReservations(localMemoryBranches,
-    branch => stateService.getEffectiveProfilesForBranch(branch), { shell, restoreStatic });
+    branch => stateService.getEffectiveProfilesForBranch(branch), { shell, restoreStatic, currentLocalBranches });
   logStartupStage('memory-recovery', started);
   logStartupStage('runtime-restore', runtimeRestoreStartedAt);
+  if (result.inspection) {
+    startupInspectionPending = true;
+    console.log(`  [deployment-memory] 已恢复 ${result.retained} 项待确认预约，首轮盘点仍在进行`);
+    void result.inspection.then(released => {
+      console.log(`  [deployment-memory] 首轮后台盘点已核实释放 ${released} 项历史预约`);
+    }).catch(() => console.warn('[deployment-memory] 首轮盘点未完成，保留未确认预约'))
+      .finally(() => {
+        startupInspectionPending = false;
+        logStartupStage('memory-inspection', started);
+      });
+  }
   return result;
 }
 
@@ -2847,7 +2876,7 @@ async function detectWorkloadCgroup() {
 const [memoryRecovery, cg, preparedHistory] = await Promise.all([
   recoverReservations(), detectWorkloadCgroup(), preloadedHistory ?? prepareUptimeHistory(),
 ]);
-if (memoryRecovery.confirmedFinished || memoryRecovery.retained) console.log(
+if (!memoryRecovery.inspection && (memoryRecovery.confirmedFinished || memoryRecovery.retained)) console.log(
   `  [deployment-memory] 批量核验已结束 ${memoryRecovery.confirmedFinished} 项历史预约，恢复 ${memoryRecovery.retained} 项待确认预约`,
 );
 console.log(`  [workload-cgroup] ${cg.enabled ? `启用 --cgroup-parent ${cg.parent}` : '未启用'}（driver=${cg.driver}，权重${cg.weightManaged ? '由 systemd 接管' : '未接管'}）：${cg.reason}`);
@@ -3044,12 +3073,11 @@ const resourceShutdownTasks = new Set<() => Promise<void>>();
 resourceShutdownTasks.add(() => containerService.closeStaticWebRuntimes());
 let dashboardHttpServer: http.Server | null = null;
 let workerHttpServer: http.Server | null = null;
-let shutdownInProgress = false;
 // 首轮盘点有读取上限。后台仅续扫原冷恢复预约，不把新操作的额度当历史尾项释放。
 let memoryReconciliationRunning = false;
 let lastMemoryReconciliation = -Infinity;
 function reconcileRecoveredMemory() {
-  if (shutdownInProgress || memoryReconciliationRunning || performance.now() - lastMemoryReconciliation < 15_000) return;
+  if (shutdownInProgress || startupInspectionPending || memoryReconciliationRunning || performance.now() - lastMemoryReconciliation < 15_000) return;
   lastMemoryReconciliation = performance.now();
   memoryReconciliationRunning = true;
   const localBranches = stateService.getAllBranches().filter(branch =>
@@ -3123,16 +3151,24 @@ if (process.env.CDS_USE_FORWARDER === '1') {
 // coolFn: stop all containers of a branch but keep the branch entry in state.
 // A later explicit deploy/webhook/cdscli action can bring it back to HOT;
 // passive preview requests must only show state and must not start containers.
-schedulerService.setCoolFn(async (slug: string) => {
+schedulerService.setCoolFn(async (slug: string, cause = 'capacity') => {
   const branch = stateService.getBranch(slug);
   if (!branch) return;
+  const explicit = cause === 'manual' || cause === 'api';
+  const trigger = explicit ? 'manual' : 'scheduler';
+  const actor = cause === 'manual' ? 'user' : cause === 'api' ? 'api' : 'scheduler';
+  const reason = {
+    manual: '用户手动休眠', api: '通过 API 请求休眠',
+    idle: '调度器自动降温，超过空闲时间上限', capacity: '调度器自动降温，热分支数量达到上限',
+    memory: '调度器自动降温，预览内存达到上限', startup: '调度器自动降温，为等待启动的部署释放内存',
+  }[cause];
   const branchOperationLease = beginBackgroundBranchOperation({
     branchId: slug,
     kind: 'scheduler-cooling',
-    trigger: 'scheduler',
-    actor: 'scheduler',
+    trigger,
+    actor,
     source: 'schedulerService.setCoolFn',
-    reason: '调度器降温（保留容器，可秒级唤醒）',
+    reason,
   });
   let branchOperationFinalStatus: 'completed' | 'failed' | 'cancelled' = 'completed';
   try {
@@ -3144,7 +3180,7 @@ schedulerService.setCoolFn(async (slug: string) => {
     const resident = serviceRuntimeRefs(svc).some(runtime => observed?.has(runtime.containerName));
     if (resident || ['running', 'starting', 'restarting'].includes(svc.status)) {
       try {
-        await stopServiceForCooling({ service: svc, container: containerService,
+        await stopServiceForCooling({ service: svc, container: containerService, reason,
           assertCurrent: () => branchOperationLease?.assertCurrent(`scheduler cooling after ${svc.profileId}`),
           confirmedStopped: forgetConfirmedStoppedContainers,
           context: {
@@ -3153,8 +3189,8 @@ schedulerService.setCoolFn(async (slug: string) => {
           branchId: branch.id,
           profileId: svc.profileId,
           operationId: branchOperationLease?.operationId || null,
-          actor: 'scheduler',
-          trigger: 'scheduler',
+          actor,
+          trigger,
           operation: 'scheduler-cooling',
           source: 'schedulerService.setCoolFn',
           },
@@ -3177,14 +3213,14 @@ schedulerService.setCoolFn(async (slug: string) => {
       branchOperationLease?.assertCurrent(`scheduler cooling before replica ${replicaSet.profileId}--${member.id}`);
       if (member.containerName) {
         try {
-          await containerService.stop(member.containerName, '调度器降温（保留容器，可秒级唤醒）', {
+          await containerService.stop(member.containerName, reason, {
             kind: 'cds-stop-idle',
             projectId: branch.projectId,
             branchId: branch.id,
             profileId: `${replicaSet.profileId}--${member.id}`,
             operationId: branchOperationLease?.operationId || null,
-            actor: 'scheduler',
-            trigger: 'scheduler',
+            actor,
+            trigger,
             operation: 'scheduler-cooling-replica-member',
             source: 'schedulerService.setCoolFn',
           });
@@ -3231,21 +3267,20 @@ schedulerService.setCoolFn(async (slug: string) => {
     serverEventLogStore: activeServerEventLogStore,
     message: 'captured after scheduler cooling stop preserved containers',
     operationId: branchOperationLease?.operationId || null,
-    actor: 'scheduler',
-    trigger: 'scheduler',
+    actor,
+    trigger,
   });
   branch.status = 'idle';
-  // 2026-05-14: 记录调度器降温原因，让用户在 UI 上看清"为什么变灰"。
-  // 区分空闲降温和容量驱逐，便于排查。
+  // 直接记录实际触发条件，避免按空闲时长推断错误。
   branch.lastStoppedAt = new Date().toISOString();
-  const idleTTLSec = config.scheduler?.idleTTLSeconds ?? 900;
-  const lastAccessMs = branch.lastAccessedAt ? Date.parse(branch.lastAccessedAt) : 0;
-  const idleSec = lastAccessMs > 0 ? Math.floor((Date.now() - lastAccessMs) / 1000) : 0;
-  if (lastAccessMs > 0 && idleSec >= idleTTLSec) {
-    branch.lastStopReason = `调度器：空闲 ${Math.floor(idleSec / 60)} 分钟，超过 ${Math.floor(idleTTLSec / 60)} 分钟阈值自动降温`;
-  } else {
-    branch.lastStopReason = '调度器：超出热容量上限被驱逐（LRU）';
-  }
+  branch.lastStopReason = reason + '。已停止预览，保留容器以便唤醒。';
+  const operationId = branchOperationLease?.operationId;
+  rememberReclaim(branch, { at: branch.lastStoppedAt, cause, result: 'cooled', reason: branch.lastStopReason, operationId });
+  activeServerEventLogStore?.record({ category: 'container', severity: 'info', source: 'preview-retention',
+    action: 'preview.cooled', projectId: branch.projectId, branchId: branch.id, message: branch.lastStopReason,
+    operationId, details: { cause, actor, trigger, services: Object.keys(branch.services) } });
+  // This field identifies the cooling mechanism for wake/reconciliation. The
+  // bounded receipt above identifies who requested it, even after revival.
   branch.lastStopSource = 'scheduler';
   // 同步追加项目活动日志，便于在分支日志面板里看到时间线。
   try {
@@ -3253,7 +3288,7 @@ schedulerService.setCoolFn(async (slug: string) => {
       type: 'stop',
       branchId: slug,
       branchName: branch.branch,
-      actor: 'scheduler',
+      actor,
       note: branch.lastStopReason,
     });
   } catch { /* activity log 是辅助手段，失败不影响主流程 */ }
@@ -4124,6 +4159,16 @@ const removeExpiredLifecycleBranch = async (id: string): Promise<void> => {
 };
 
 const branchLifecycleService = new BranchLifecycleService({
+  pressure: {
+    shell, instance: computeCdsInstanceId(config.repoRoot),
+    usage() {
+      if (isPreviewInstance() || !janitorService.isEnabled() || isSelfUpdateDraining(Date.now())) return null;
+      const root = resolveDockerDataRoot();
+      const sample = root && defaultDiskUsage(root);
+      if (!sample || !(sample.totalBytes > 0) || !(sample.freeBytes >= 0)) return null;
+      return Math.floor((sample.totalBytes - sample.freeBytes) * 100 / sample.totalBytes);
+    },
+  },
   state: stateService,
   observed: getObservedRunningContainerNames,
   active: id => branchOperationCoordinator.getActiveOperations(id).length > 0,

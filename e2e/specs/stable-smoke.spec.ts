@@ -3,7 +3,7 @@ import { blockStableSmokeServiceWorkerRegistration } from '../utils/stableSmokeB
 import { readSseTypingText } from '../utils/stableSmokeSse.mjs';
 import { devices, expect, test, type APIRequestContext, type APIResponse, type BrowserContext, type Locator, type Page, type Response, type TestInfo } from '@playwright/test';
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { deflateSync } from 'node:zlib';
@@ -2917,109 +2917,136 @@ test.describe('稳定冒烟：双环境合成登录与模块入口', () => {
     }
   });
 
-  test('[REC-003][REC-007][REC-012] 页面选择音频、显示阶段、真实转写、回读与清理', { tag: '@cleanup' }, async ({ page, request }, testInfo) => {
-    test.setTimeout(240_000);
-    const token = await loginAndReadToken(page, request, '/document-store');
-    const title = `${requiredEnv('STABLE_SMOKE_RUN_ID')}-audio`;
-    let storeId = '';
-    let entryId = '';
-    let runId = '';
-    try {
-      const store = await readEnvelope<{ id: string }>(await page.request.post('/api/document-store/stores', {
-        headers: authHeaders(token),
-        data: { name: title, description: '稳定冒烟真实录音转录，执行后自动清理', isPublic: false },
-      }));
-      storeId = store.id;
-      await page.goto(`/document-store?store=${encodeURIComponent(storeId)}`, { waitUntil: 'domcontentloaded' });
-      await expect(page.getByText(title, { exact: true })).toBeVisible({ timeout: 30_000 });
-
-      const uploadPath = `/api/document-store/stores/${storeId}/upload`;
-      let releaseUpload: (() => void) | undefined;
-      let markUploadIntercepted: (() => void) | undefined;
-      const uploadIntercepted = new Promise<void>((resolve) => { markUploadIntercepted = resolve; });
-      await page.route(`**${uploadPath}`, async (route) => {
-        await new Promise<void>((resolve) => {
-          releaseUpload = resolve;
-          markUploadIntercepted?.();
-        });
-        await route.continue();
-      });
-      const uploadResponsePromise = page.waitForResponse((response) => (
-        response.url().includes(uploadPath) && response.request().method() === 'POST'
-      ));
-      const transcribeResponsePromise = page.waitForResponse((response) => (
-        /\/api\/document-store\/entries\/[^/]+\/transcribe(?:\?|$)/.test(response.url())
-        && response.request().method() === 'POST'
-      ));
-      const fileName = `${requiredEnv('STABLE_SMOKE_RUN_ID')}-speech.m4a`;
-      const setFile = page.locator('input[type="file"][accept="audio/*"]').setInputFiles({
-        name: fileName,
-        mimeType: 'audio/mp4',
-        buffer: speechFixture,
-      });
-      await uploadIntercepted;
-      await expect(page.getByText(fileName, { exact: true })).toBeVisible();
-      const uploadStep = page.getByTestId('transcribe-step-audio');
-      await expect(uploadStep).toHaveAttribute('data-state', 'active');
-      await expect(page.getByText('正在上传录音', { exact: true })).toBeVisible();
-      await expect(page.getByText(/^\d+%$/).first()).toBeVisible();
-      await testInfo.attach('recording-upload-stage', { body: await page.screenshot(), contentType: 'image/png' });
-
-      releaseUpload?.();
-      await setFile;
-      const uploadResponse = await uploadResponsePromise;
-      const uploadBody = await uploadResponse.json() as ApiEnvelope<{
-        entry: { id: string; title: string };
-      }>;
-      expect(uploadResponse.ok(), uploadBody.error?.message || '录音上传失败').toBe(true);
-      expect(uploadBody.success, uploadBody.error?.message || '录音上传失败').toBe(true);
-      const uploaded = uploadBody.data;
-      entryId = uploaded.entry.id;
-      expect(uploaded.entry.title).toContain('speech');
-      await page.unroute(`**${uploadPath}`);
-
-      const transcribeResponse = await transcribeResponsePromise;
-      const transcribeBody = await transcribeResponse.json() as ApiEnvelope<{ runId: string }>;
-      expect(transcribeResponse.ok(), transcribeBody.error?.message || '启动录音转录失败').toBe(true);
-      expect(transcribeBody.success, transcribeBody.error?.message || '启动录音转录失败').toBe(true);
-      runId = transcribeBody.data.runId;
-      const transcribeStep = page.getByTestId('transcribe-step-transcribe');
-      await expect(transcribeStep).toHaveAttribute('data-state', 'active', { timeout: 30_000 });
-      await testInfo.attach('recording-transcribe-stage', { body: await page.screenshot(), contentType: 'image/png' });
-
-      await expect(page.getByText(/录音和原文已保存|查看转录笔记/).first()).toBeVisible({ timeout: 180_000 });
-      await expect(uploadStep).toHaveAttribute('data-state', 'done');
-      await expect(transcribeStep).toHaveAttribute('data-state', 'done');
-      await expect(page.getByTestId('transcribe-step-finish')).toHaveAttribute('data-state', 'done');
-      await testInfo.attach('recording-saved-stage', { body: await page.screenshot(), contentType: 'image/png' });
-
-      const run = await readEnvelope<{
-        status: string;
-        transcriptText?: string;
-        outputEntryId?: string;
-      }>(await page.request.get(`/api/document-store/agent-runs/${runId}`, { headers: authHeaders(token) }));
-      expect(run.status).toBe('done');
-      expect((run.transcriptText || '').trim().length).toBeGreaterThan(10);
-      expect(run.outputEntryId).toBe(entryId);
-      const persisted = await readEnvelope<{ items: Array<{ id: string }> }>(
-        await page.request.get(`/api/document-store/stores/${storeId}/entries`, { headers: authHeaders(token) }),
-      );
-      expect(persisted.items.map((item) => item.id)).toContain(entryId);
-    } finally {
-      if (storeId) {
-        const deleted = await page.request.delete(`/api/document-store/stores/${storeId}`, {
+  test.describe('录音转写禁止自动重复计费', () => {
+    test.describe.configure({ retries: 0 });
+    test('[REC-003][REC-007][REC-012] 页面选择音频、显示阶段、真实转写、回读与清理', { tag: '@cleanup' }, async ({ page, request }, testInfo) => {
+      test.setTimeout(240_000);
+      const token = await loginAndReadToken(page, request, '/document-store');
+      const title = `${requiredEnv('STABLE_SMOKE_RUN_ID')}-audio`;
+      let storeId = '';
+      let entryId = '';
+      let runId = '';
+      // Reporter output is produced too late to identify resources if the worker is interrupted.
+      // Keep recovery metadata outside the published results and never persist response bodies.
+      const directory = resolve(requiredEnv('STABLE_SMOKE_TEST_OUTPUT'), '..', 'private-cleanup');
+      mkdirSync(directory, { recursive: true, mode: 0o700 });
+      const environment = requiredEnv('STABLE_SMOKE_ENVIRONMENT');
+      const attempt = createHash('sha256').update(JSON.stringify([title, environment, testInfo.testId, testInfo.retry, testInfo.workerIndex])).digest('hex');
+      const receipt = resolve(directory, `audio-${attempt}.json`);
+      const verified: string[] = [];
+      function checkpoint() {
+        const pending = receipt + '.tmp';
+        const data = { environment, smokeRunId: requiredEnv('STABLE_SMOKE_RUN_ID'), caseId: 'REC-003',
+          attempt, storeId, entryId, runId, verified404: verified, checkedAt: new Date().toISOString() };
+        writeFileSync(pending, JSON.stringify(data), { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+        renameSync(pending, receipt);
+      }
+      checkpoint();
+      try {
+        const store = await readEnvelope<{ id: string }>(await page.request.post('/api/document-store/stores', {
           headers: authHeaders(token),
+          data: { name: title, description: '稳定冒烟真实录音转录，执行后自动清理', isPublic: false },
+        }));
+        storeId = store.id;
+        checkpoint();
+        await page.goto(`/document-store?store=${encodeURIComponent(storeId)}`, { waitUntil: 'domcontentloaded' });
+        await expect(page.getByText(title, { exact: true })).toBeVisible({ timeout: 30_000 });
+
+        const uploadPath = `/api/document-store/stores/${storeId}/upload`;
+        let releaseUpload: (() => void) | undefined;
+        let markUploadIntercepted: (() => void) | undefined;
+        const uploadIntercepted = new Promise<void>((resolve) => { markUploadIntercepted = resolve; });
+        await page.route(`**${uploadPath}`, async (route) => {
+          await new Promise<void>((resolve) => {
+            releaseUpload = resolve;
+            markUploadIntercepted?.();
+          });
+          await route.continue();
         });
-        expect([200, 204]).toContain(deleted.status());
-        expect((await page.request.get(`/api/document-store/stores/${storeId}`, { headers: authHeaders(token) })).status()).toBe(404);
-        if (entryId) {
-          expect((await page.request.get(`/api/document-store/entries/${entryId}`, { headers: authHeaders(token) })).status()).toBe(404);
-        }
-        if (runId) {
-          expect((await page.request.get(`/api/document-store/agent-runs/${runId}`, { headers: authHeaders(token) })).status()).toBe(404);
+        const uploadResponsePromise = page.waitForResponse((response) => (
+          response.url().includes(uploadPath) && response.request().method() === 'POST'
+        ));
+        const transcribeResponsePromise = page.waitForResponse((response) => (
+          /\/api\/document-store\/entries\/[^/]+\/transcribe(?:\?|$)/.test(response.url())
+          && response.request().method() === 'POST'
+        ));
+        const fileName = `${requiredEnv('STABLE_SMOKE_RUN_ID')}-speech.m4a`;
+        const setFile = page.locator('input[type="file"][accept="audio/*"]').setInputFiles({
+          name: fileName,
+          mimeType: 'audio/mp4',
+          buffer: speechFixture,
+        });
+        await uploadIntercepted;
+        await expect(page.getByText(fileName, { exact: true })).toBeVisible();
+        const uploadStep = page.getByTestId('transcribe-step-audio');
+        await expect(uploadStep).toHaveAttribute('data-state', 'active');
+        await expect(page.getByText('正在上传录音', { exact: true })).toBeVisible();
+        await expect(page.getByText(/^\d+%$/).first()).toBeVisible();
+        await testInfo.attach('recording-upload-stage', { body: await page.screenshot(), contentType: 'image/png' });
+
+        releaseUpload?.();
+        await setFile;
+        const uploadResponse = await uploadResponsePromise;
+        const uploadBody = await uploadResponse.json() as ApiEnvelope<{
+          entry: { id: string; title: string };
+        }>;
+        expect(uploadResponse.ok(), uploadBody.error?.message || '录音上传失败').toBe(true);
+        expect(uploadBody.success, uploadBody.error?.message || '录音上传失败').toBe(true);
+        const uploaded = uploadBody.data;
+        entryId = uploaded.entry.id;
+        checkpoint();
+        expect(uploaded.entry.title).toContain('speech');
+        await page.unroute(`**${uploadPath}`);
+
+        const transcribeResponse = await transcribeResponsePromise;
+        const transcribeBody = await transcribeResponse.json() as ApiEnvelope<{ runId: string }>;
+        expect(transcribeResponse.ok(), transcribeBody.error?.message || '启动录音转录失败').toBe(true);
+        expect(transcribeBody.success, transcribeBody.error?.message || '启动录音转录失败').toBe(true);
+        runId = transcribeBody.data.runId;
+        checkpoint();
+        const transcribeStep = page.getByTestId('transcribe-step-transcribe');
+        await expect(transcribeStep).toHaveAttribute('data-state', 'active', { timeout: 30_000 });
+        await testInfo.attach('recording-transcribe-stage', { body: await page.screenshot(), contentType: 'image/png' });
+
+        await expect(page.getByText(/录音和原文已保存|查看转录笔记/).first()).toBeVisible({ timeout: 180_000 });
+        await expect(uploadStep).toHaveAttribute('data-state', 'done');
+        await expect(transcribeStep).toHaveAttribute('data-state', 'done');
+        await expect(page.getByTestId('transcribe-step-finish')).toHaveAttribute('data-state', 'done');
+        await testInfo.attach('recording-saved-stage', { body: await page.screenshot(), contentType: 'image/png' });
+
+        const run = await readEnvelope<{
+          status: string;
+          transcriptText?: string;
+          outputEntryId?: string;
+        }>(await page.request.get(`/api/document-store/agent-runs/${runId}`, { headers: authHeaders(token) }));
+        expect(run.status).toBe('done');
+        expect((run.transcriptText || '').trim().length).toBeGreaterThan(10);
+        expect(run.outputEntryId).toBe(entryId);
+        const persisted = await readEnvelope<{ items: Array<{ id: string }> }>(
+          await page.request.get(`/api/document-store/stores/${storeId}/entries`, { headers: authHeaders(token) }),
+        );
+        expect(persisted.items.map((item) => item.id)).toContain(entryId);
+      } finally {
+        if (storeId) {
+          const deleted = await page.request.delete(`/api/document-store/stores/${storeId}`, {
+            headers: authHeaders(token),
+          });
+          const checks = [['stores', storeId], ['entries', entryId], ['agent-runs', runId]] as const;
+          for (const [resource, id] of checks) {
+            if (!id) continue;
+            const response = await page.request.get(`/api/document-store/${resource}/${encodeURIComponent(id)}`, {
+              headers: authHeaders(token), maxRedirects: 0,
+            }).catch(() => null);
+            if (response?.status() === 404) {
+              verified.push(resource);
+              checkpoint();
+            }
+          }
+          expect([200, 204]).toContain(deleted.status());
+          expect(verified).toEqual(checks.filter(([, id]) => id).map(([resource]) => resource));
         }
       }
-    }
+    });
   });
 
   test('[REC-004][REC-005] 路由离开后从保险箱恢复同一后台录音', { tag: '@cleanup' }, async ({ page, request }) => {

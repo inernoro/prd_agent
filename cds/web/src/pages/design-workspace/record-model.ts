@@ -1,7 +1,9 @@
-import { currentDesignRun, designImplementationTargetVersion, type DesignEntry, type DesignRun, type DesignVersion } from '../../../../src/shared/design-workspace';
+import { currentDesignRun, designImplementationTargetVersion, type DesignEntry, type DesignCoedit, type DesignRun, type DesignVersion } from '../../../../src/shared/design-workspace';
+import { changedDeploymentSteps } from '../../../../src/shared/design-continuation';
 import { designProgramStatus } from '../../../../src/shared/design-visual';
 import { pendingMilestone, recordStage, type RecordFact, type RecordTopic, type RecordTrace } from '../../../../src/shared/design-record';
 import { collect } from './DesignRecord';
+export { coeditsByRegion } from '../../../../src/shared/design-feedback';
 
 export type TraceLink = { fact: RecordFact; trace: RecordTrace };
 export type Line = {
@@ -13,6 +15,11 @@ export type Group = { key: string; title: string; lines: Line[]; decision?: Line
 const roles: Record<string, string> = { 'impl-agent': '实现', 'design-agent': '设计', person: '成员', agent: '智能体' };
 const actorRole = (kind?: string) => kind && roles[kind] || '未标注';
 const title = (body: string) => body.trim().split('\n')[0].replace(/^#+\s*/, '').slice(0, 110);
+
+export type CoeditNote = {
+  message: DesignCoedit; version: number; thread: string; raisedIn: number; at: string; author: string; reason: string;
+  sources: Array<Line | null | undefined>; pictures: Array<{ id: string; title: string }>;
+};
 
 export function recordGroups(entry: DesignEntry) {
   const groups = new Map<string, Group>();
@@ -30,6 +37,16 @@ export function recordGroups(entry: DesignEntry) {
   for (const group of groups.values()) for (const line of group.lines) {
     const key = line.topic.slice(2) + '/' + line.at;
     originals.set(key, originals.has(key) ? null : line);
+  }
+  // 原话按线程和发言时间回查，避免把同名作者或同段文字当成同一次发言。
+  const coedits: CoeditNote[] = [];
+  for (const thread of entry.feedback ?? []) for (const reply of thread.replies) {
+    const message = reply.message;
+    if (message?.kind !== 'coedit') continue;
+    coedits.push({ message, version: reply.revision ?? thread.version, thread: thread.id, raisedIn: thread.version,
+      at: reply.at, author: reply.author.label, reason: reply.body,
+      sources: message.sources.map(row => originals.get(row.thread + '/' + row.at)),
+      pictures: (thread.attachments ?? []).filter(shot => message.attachmentIds.includes(shot.id)) });
   }
   for (const event of entry.recordTopics ?? []) {
     const key = event.start.topic;
@@ -53,7 +70,29 @@ export function recordGroups(entry: DesignEntry) {
   const rows = [...groups.values()].filter(group => group.lines.length);
   rows.forEach(group => group.lines.reverse());
   rows.sort((a, b) => Number(!!b.event) - Number(!!a.event) || b.lines[0].at.localeCompare(a.lines[0].at));
-  return { rows, all: rows.flatMap(row => row.lines).sort((a, b) => b.at.localeCompare(a.at)) };
+  return { rows, coedits, all: rows.flatMap(row => row.lines).sort((a, b) => b.at.localeCompare(a.at)) };
+}
+
+// 讨论可能在续版后才补写。只按完整编号找线索，不能用发言时间、作者或关键词推断复验。
+export function mentionedRuns(text: string) {
+  return text.split(/[^A-Za-z0-9_-]+/).filter(token => token.startsWith('RUN-'));
+}
+
+export function roundQuotes(lines: Line[], run: Pick<DesignRun, 'id' | 'version' | 'commit'>) {
+  const reviews: Line[] = [], discussion: Line[] = [];
+  for (const line of lines) {
+    const fact = line.fact;
+    if (!fact) {
+      if (line.original && line.text.includes(run.id) && mentionedRuns(line.text).includes(run.id)) discussion.push(line);
+      continue;
+    }
+    if (fact.round !== run.id || fact.version !== run.version || !run.commit || fact.commit !== run.commit) continue;
+    if (fact.kind === '复验' && typeof fact.matched === 'boolean' && fact.refs.length === 1 && fact.refs[0] === run.id) {
+      reviews.push(line);
+    }
+    if (fact.kind === '回复') discussion.push(line);
+  }
+  return { reviews, discussion };
 }
 
 export function roundFacts(version: DesignVersion, run?: DesignRun) {
@@ -124,7 +163,7 @@ export function nextStep(entry: DesignEntry, version: DesignVersion, run?: Desig
   const { failed, invalid, captured, total, reviewed } = roundFacts(version, run);
   const target = designImplementationTargetVersion(entry);
   const pending = run && pendingMilestone(entry.recordTopics ?? [], run);
-  const role = '实现或负责人';
+  const role = '实现智能体';
   const start = '开始新一轮，运行机器检查';
   const review = '逐项判定，独立复验全部 ' + total + ' 组画面';
   const plan = (headline: string, reason: string, first: string, action: string, next: string, after: string) =>
@@ -132,8 +171,10 @@ export function nextStep(entry: DesignEntry, version: DesignVersion, run?: Desig
   if (target !== version.version) return plan('正在查看 V' + version.version, target ? '当前实施目标为 V' + target : '还未锁定实施目标。',
     '负责人', '核对实施版本', '实现', '按锁定的目标交付');
   const deployment = deploymentFor(entry, version);
-  if (deployment?.status === 'changed') return plan('部署已变化，待重新验收', deployment.detail,
-    '实现', '按当前部署重新取证', '设计', '独立复验新提交');
+  if (deployment?.status === 'changed') {
+    const step = changedDeploymentSteps(entry.control);
+    return plan('部署已变化，待重新验收', deployment.detail, step.first, step.action, step.next, step.after);
+  }
   if (deployment?.status === 'unverified' && deployment.target !== 'unbound') return plan('部署尚未核实', deployment.detail,
     '实现', '确认入口和运行提交', '设计', '核实后再使用本轮证据');
   if (deployment && !deployment.runId) return plan(entry.upgrade?.status === 'active' ? '实施中，尚未验收' : '待开始验收',
@@ -148,7 +189,7 @@ export function nextStep(entry: DesignEntry, version: DesignVersion, run?: Desig
     role, '核对部署并开始验收', '设计', '待取证后逐项核对');
   if (invalid || run.verdict === 'failed') return plan('上轮未通过，待重新验收',
     failed ? '同条件重拍与原图证不一致，无法据此判定实现有偏差。请核对设计图重拍和真实页面实拍各自的结果。' : invalid ? '图证来源、构建或数据集不一致。' : '本轮存在未通过的验收项。',
-    role, start, '设计', review);
+    role, invalid ? '重开验收，选择只查变化项' : start, '设计', review);
   const gaps = missingChecks(entry, run);
   if (gaps.length && run.verdict === 'needs_evidence') {
     const first = gaps[0] + (gaps.length > 1 ? '，另有 ' + (gaps.length - 1) + ' 项缺证' : '') + '。';

@@ -350,3 +350,71 @@ describe('正常部署入口的非容器前端', () => {
     expect(resolveEffectiveProfile(baseline, { ...f.entry, profileOverrides: { web: { activeDeployMode: 'express' } } }).staticWeb).toBeUndefined();
   });
 });
+
+describe('静态预览冷恢复的服务隔离', () => {
+  function local(id: string, port: number): BranchEntry {
+    const serviceName = 'site-' + id;
+    const site = { id: 'static:' + id, projectId: 'project', profileId: 'web', branchId: id,
+      revision: 'a'.repeat(40), image: 'image', serviceName, rootDirectory: '/unused', basePath: '/' };
+    const web: ServiceState = { profileId: 'web', containerName: serviceName, containerId: site.id, hostPort: port, status: 'running', staticWeb: site };
+    return { id, projectId: 'project', services: { web } } as BranchEntry;
+  }
+
+  it('一个站点尚未返回时，其他站先可用，限制并发，并且不恢复已停或远端服务', async () => {
+    const { manager } = fixture();
+    const rows = Array.from({ length: 10 }, (_, i) => local('b' + i, 13000 + i));
+    rows[8].services.web.status = 'stopped';
+    rows[9].executorId = 'executor';
+    let unblock!: () => void;
+    const hold = new Promise<void>(resolve => { unblock = resolve; });
+    const done: string[] = [];
+    let active = 0, peak = 0;
+    const spy = vi.spyOn(StaticWebService.prototype, 'start').mockImplementation(async (runtime, port) => {
+      active++;
+      peak = Math.max(peak, active);
+      try {
+        if (runtime.branchId === 'b0') await hold;
+        if (runtime.branchId === 'b1') throw new Error('one site failed');
+        done.push(runtime.branchId);
+        return port;
+      } finally { active--; }
+    });
+    try {
+      const restore = manager.restoreStaticWebRuntimes(rows);
+      await new Promise<void>(resolve => setImmediate(resolve));
+      const first = [...done];
+      unblock();
+      await restore;
+      expect(first.sort()).toEqual(['b2', 'b3', 'b4', 'b5', 'b6', 'b7']);
+      expect(peak).toBeGreaterThan(1);
+      expect(peak).toBeLessThanOrEqual(2);
+      expect(spy).toHaveBeenCalledTimes(8);
+      expect(rows[1].services.web.status).toBe('error');
+      expect(rows[8].services.web.status).toBe('stopped');
+      expect(active).toBe(0);
+    } finally { unblock(); spy.mockRestore(); }
+  });
+
+  it('同端口、同名或同一运行实例保持先后顺序，前一项失败不能吞掉后续合法站点', async () => {
+    const { manager } = fixture();
+    const rows = [local('a', 13001), local('b', 13001), local('c', 13003), local('d', 13004)];
+    const b = rows[1].services.web;
+    rows[2].services.web.staticWeb!.serviceName = b.staticWeb!.serviceName;
+    rows[3].services.web.containerId = rows[2].services.web.containerId;
+    rows[3].services.web.staticWeb!.id = rows[2].services.web.staticWeb!.id;
+    const trace: string[] = [];
+    const spy = vi.spyOn(StaticWebService.prototype, 'start').mockImplementation(async (runtime, port) => {
+      trace.push('start ' + runtime.branchId);
+      await new Promise<void>(resolve => setImmediate(resolve));
+      trace.push('finish ' + runtime.branchId);
+      if (runtime.branchId === 'a') throw new Error('first failed');
+      return port;
+    });
+    try {
+      await manager.restoreStaticWebRuntimes(rows);
+      expect(trace).toEqual(['start a', 'finish a', 'start b', 'finish b', 'start c', 'finish c']);
+      expect(rows[0].services.web.status).toBe('error');
+      expect(b.status).toBe('running');
+    } finally { spy.mockRestore(); }
+  });
+});

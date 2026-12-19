@@ -1,6 +1,9 @@
 ---
 paths:
-  - "prd-admin/src/**/*.tsx"
+  - "prd-admin/src/**/*{Modal,Dialog,Drawer,Popover,Toast,Sheet,Overlay}*.tsx"
+  - "prd-admin/src/components/ui/**/*.tsx"
+  - "cds/web/src/**/*{Modal,Dialog,Drawer,Popover,Toast,Sheet,Overlay}*.tsx"
+  - "cds/web-legacy/*.js"
 ---
 
 # 前端模态框布局硬约束

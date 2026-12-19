@@ -1,3 +1,4 @@
+import { clearReadPermits, forgetPermit, grantMonitorRead, readerSettings } from './services/monitor-read-access.js';
 import type { BranchLifecycleService } from './services/branch-lifecycle.js';
 import { createBranchLifecycleRouter } from './routes/branch-lifecycle.js';
 import { serveMemberWidget } from './services/member-widget.js';
@@ -7,6 +8,7 @@ import { CodeReviewUserKeys } from './services/code-review-user-keys.js';
 import { createInstanceCatalogRouter, previewAlternate } from './routes/instance-catalog.js';
 import { internalPendingReplayAuth } from './services/internal-pending-replay-auth.js';
 import express from 'express';
+import { createApiIncidentRecorder } from './services/api-incidents.js';
 import { isHostedSitePreviewRequest, omitHostedSitePreviewBody, redactHostedSitePreviewLog, registryCredentialLogPath } from './services/hosted-site-preview-log-policy.js';
 import { describeRestartWait, getRestartWait, resolveRestartStatus } from './services/self-restart-wait.js';
 import crypto from 'node:crypto';
@@ -80,6 +82,7 @@ import { hasActiveGrant } from './services/identity.js';
 
 import { PlanningError, rejectPlanning } from './services/engineering-planning-input.js';
 import { createDesignWorkspaceRouter, normalizedDesignPath } from './routes/design-workspace.js';
+import { MongoDesignBoardStore } from './services/design-board-store.js';
 import { DesignBoardService, type DesignBoardCommit } from './services/design-board.js';
 import { toPortableDcHtml } from './shared/design-board.js';
 import { DesignWorkspaceService, type DesignWorkspaceCommit } from './services/design-workspace.js';
@@ -93,6 +96,7 @@ import { computePublishedBranchWebEntries, publicPreviewHost } from './services/
 import { servingRuntime } from './services/service-runtime.js';
 import { designShareHandoffConfig } from './services/design-share-handoff.js';
 import { readDesignSourceZip } from './services/design-package.js';
+import { MongoDesignWorkspaceStore } from './services/design-review-notices.js';
 import { FileProjectRevisionStore, MongoProjectRevisionStore, type ProjectRevisionStore } from './services/project-revision-store.js';
 import { EngineeringPlanningService, FileEngineeringPlanningStore, MongoEngineeringPlanningStore } from './services/engineering-planning.js';
 import type { EngineeringPlanningStore } from './services/engineering-planning-store.js';
@@ -3124,6 +3128,7 @@ export function createServer(deps: ServerDeps): express.Express {
     });
   });
 
+  const recordIncident = createApiIncidentRecorder(deps.serverEventLogStore);
   // Assign a request id before auth so 401/403/400 responses are also
   // traceable from browser Network details and systemd logs.
   app.use('/api', (req, res, next) => {
@@ -3146,6 +3151,7 @@ export function createServer(deps: ServerDeps): express.Express {
       }
     }
     res.once('finish', () => {
+      recordIncident(req, res);
       if (res.statusCode < 400) return;
       if ((res.locals as { cdsActivityLogged?: boolean }).cdsActivityLogged) return;
       // eslint-disable-next-line no-console
@@ -3383,6 +3389,11 @@ export function createServer(deps: ServerDeps): express.Express {
   const publicBaseUrl =
     configuredPublicBaseUrl || `http://localhost:${deps.config.masterPort}`;
   const cookieSecure = publicBaseUrl.startsWith('https://') || hostSessionCookies;
+  const monitorAccess = readerSettings();
+  if (monitorAccess) app.post(['/api/login', '/api/logout', '/api/auth/login', '/api/auth/logout',
+    '/api/auth/sso/logout', '/api/auth/passkeys/logout-everywhere'], (req, res, next) => {
+    void forgetPermit(req, res, monitorAccess).then(() => next(), next);
+  });
   const browserCookieOptions = { cookieSecure, hostSessionCookies };
   // 登录有效期策略（全系统 7 天，用后自动延长）——GitHub / 本地密码会话与 ticket SSO 会话
   // 必须共用同一份，否则 SSO 这条真实登录路径会悄悄短命，用户在同一个 CDS 里体验不一致。
@@ -4453,6 +4464,7 @@ export function createServer(deps: ServerDeps): express.Express {
           (req as any)._cdsCookieAuth = true;
           (req as any)._cdsBasicHumanAuth = true;
           (req as any).cdsUser = legacyAuthUser(cdsUser!, 'basic');
+          if (monitorAccess && req.path === '/api/auth/status') await grantMonitorRead(req, res, monitorAccess);
         } else {
           (req as express.Request & { cdsLegacyMachineAuth?: true }).cdsLegacyMachineAuth = true;
         }
@@ -4609,6 +4621,7 @@ export function createServer(deps: ServerDeps): express.Express {
         }
         cdsPass = newPassword;
         basicSessionGeneration = generation;
+        if (monitorAccess) void clearReadPermits(monitorAccess);
         process.env.CDS_PASSWORD = newPassword;
         process.env.CDS_BASIC_SESSION_GENERATION = generation;
         validToken = makeToken(systemUsername, newPassword);
@@ -4641,6 +4654,7 @@ export function createServer(deps: ServerDeps): express.Express {
         }
         cdsPass = next;
         basicSessionGeneration = generation;
+        if (monitorAccess) void clearReadPermits(monitorAccess);
         process.env.CDS_PASSWORD = next;
         process.env.CDS_BASIC_SESSION_GENERATION = generation;
         validToken = makeToken(cdsUser, next);
@@ -5653,11 +5667,11 @@ export function createServer(deps: ServerDeps): express.Express {
     const limit = Math.max(1, Math.min(limitRaw, 1000));
     const source = typeof req.query.source === 'string' ? req.query.source : undefined;
     let projectId = typeof req.query.projectId === 'string' ? req.query.projectId : undefined;
-    if (source === ARTIFACT_VERIFICATION_SOURCE) {
+    if (source === ARTIFACT_VERIFICATION_SOURCE || source === 'api-incidents' || source === 'preview-retention') {
       const caller = req as express.Request & Parameters<typeof assertProjectAccess>[0];
       projectId ||= caller.cdsProjectKey?.projectId;
       if (!projectId && Array.isArray(caller.cdsAccess?.access.projects)) {
-        res.status(403).json({ error: 'project_required', message: '请指定授权范围内的项目以读取核验操作日志。' });
+        res.status(403).json({ error: 'project_required', message: '请指定授权范围内的项目以读取操作日志。' });
         return;
       }
       const denied = assertProjectAccess(caller, projectId);
@@ -6395,11 +6409,11 @@ export function createServer(deps: ServerDeps): express.Express {
     },
   }));
   const designStore: ProjectRevisionStore<DesignWorkspaceCommit> = planningMongoUri
-    ? new MongoProjectRevisionStore<DesignWorkspaceCommit>(planningMongoUri, process.env.CDS_MONGO_DB || 'cds_state_db', 'cds_design_workspace_commits')
+    ? new MongoDesignWorkspaceStore(planningMongoUri, process.env.CDS_MONGO_DB || 'cds_state_db', 'cds_design_workspace_commits')
     : new FileProjectRevisionStore<DesignWorkspaceCommit>(path.join(
       path.dirname(deps.stateFile ?? path.join(deps.config.repoRoot, '.cds', 'state.json')), 'design-workspace'));
   const designBoardStore: ProjectRevisionStore<DesignBoardCommit> = planningMongoUri
-    ? new MongoProjectRevisionStore<DesignBoardCommit>(planningMongoUri, process.env.CDS_MONGO_DB || 'cds_state_db', 'cds_design_board_commits')
+    ? new MongoDesignBoardStore(planningMongoUri, process.env.CDS_MONGO_DB || 'cds_state_db', 'cds_design_board_commits')
     : new FileProjectRevisionStore<DesignBoardCommit>(path.join(
       path.dirname(deps.stateFile ?? path.join(deps.config.repoRoot, '.cds', 'state.json')), 'design-boards'));
   const installedWebDist = path.join(deps.config.repoRoot, 'cds', 'web', 'dist');

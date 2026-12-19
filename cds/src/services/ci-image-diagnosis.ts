@@ -55,7 +55,8 @@ export type CiDiagnosisPatch = Pick<BranchEntry, 'ciImageStatus' | 'ciWorkflowCo
 
 export function ciDiagnosisSnapshot(branch: BranchEntry): string {
   return JSON.stringify([branch.projectId, branch.branch, branch.ciTargetSha, branch.githubCommitSha,
-    branch.ciImageStatus, branch.ciWaitingSince, branch.ciWorkflowConclusion, branch.ciWorkflowRunUrl]);
+    branch.ciImageStatus, branch.ciWaitingSince, branch.ciWorkflowConclusion, branch.ciWorkflowRunUrl,
+    branch.ciRunTiming?.runId, branch.ciRunTiming?.attempt, branch.ciRunTiming?.receivedAt]);
 }
 
 async function persistAudit(input: CiDiagnosisInput, event: Parameters<ServerEventLogSink['record']>[0]): Promise<void> {
@@ -228,7 +229,15 @@ async function readCiImageDiagnosis(input: CiDiagnosisInput): Promise<CiDiagnosi
         } catch { /* 归因查询失败仍保留已确认的 cancelled 终态。 */ }
         return result('cancelled', 'CI 已取消', `${cancelledBy ? `构建被 @${cancelledBy} 身份取消。` : '构建已取消，取消来源尚未确认。'}确认仍需预览后重新运行镜像构建。`, 'cancelled');
       }
-      if (run.conclusion === 'success') return result('result_unsynced', 'CI 结果待同步', '镜像工作流已成功，但 CDS 尚未确认镜像可用。请重新认领该提交的镜像后部署。', 'success');
+      if (run.conclusion === 'success') {
+        // Actions 可先于完成回执返回成功。预算内保留等待，避免看门狗为正在同步的提交写失败检查。
+        const expired = input.waitedMs >= input.timeoutMs;
+        return result('result_unsynced', expired ? 'CDS 等待镜像回执超时' : '等待 CDS 确认镜像',
+          expired
+            ? 'GitHub 构建成功，CDS 在等待期内未确认镜像可用。请核对本次构建的产物，认领目标提交后部署。'
+            : 'GitHub 构建成功，CDS 正在等待镜像回执。镜像仍需通过执行器核验。',
+          'success', !expired);
+      }
       if (run.conclusion === 'timed_out') return result('build_timed_out', 'CI 构建超时', 'GitHub 已终止超时构建，请查看耗时步骤后重试。', 'timed_out');
       return result('build_failed', 'CI 构建未成功', '镜像构建未成功，请查看失败步骤后重试。', run.conclusion || 'unknown');
     }

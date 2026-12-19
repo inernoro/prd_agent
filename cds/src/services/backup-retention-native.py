@@ -4,15 +4,37 @@ action=req['action']
 retention_scan=action in ['preview','reconcile']
 lease_request=action in ['lease','release']
 deadline=time.monotonic()+(900 if action=='register' else 300 if action=='reconcile' else 75 if lease_request else 25)
+mount_inventory={'calls':0,'commands':0,'changes':0,'retries':0,'recovered':0}
 def backup_mount_references():
+ mount_inventory['calls']+=1
  def query(args):
-  check();value=subprocess.run(['docker',*args],capture_output=True,text=True,timeout=8)
+  check()
+  mount_inventory['commands']+=1
+  value=subprocess.run(['docker',*args],capture_output=True,text=True,timeout=min(8,max(.1,deadline-time.monotonic())))
+  check()
   if value.returncode:raise ValueError('docker-reference-query-unconfirmed')
   return value.stdout
- ids=sorted(set(query(['ps','-aq','--no-trunc']).splitlines()));rows=[]
- for offset in range(0,len(ids),100):
-  lines=query(['inspect','--format','{"id":{{json .Id}},"pid":{{json .State.Pid}},"mounts":{{json .Mounts}}}',*ids[offset:offset+100]]).splitlines();rows.extend(json.loads(line) for line in lines)
- if len(ids)>5000 or len(rows)!=len(ids) or sorted(row['id'] for row in rows)!=ids or ids!=sorted(set(query(['ps','-aq','--no-trunc']).splitlines())):raise ValueError('docker-reference-inventory-incomplete')
+ def inventory():
+  listed=query(['ps','-aq','--no-trunc']).splitlines()
+  if len(listed)>5000 or len(set(listed))!=len(listed) or any(not re.fullmatch('[0-9a-f]{64}',i) for i in listed):
+   raise ValueError('docker-reference-inventory-incomplete')
+  return sorted(listed)
+ # Only a verified change between two valid listings is retried. Never keep
+ # rows from an earlier attempt or share a snapshot across removal fences.
+ for attempt in range(2):
+  if attempt:mount_inventory['retries']+=1
+  ids=inventory();rows=[]
+  # At most 33 KiB of container IDs per command. Inspect only mount metadata.
+  for offset in range(0,len(ids),512):
+   batch=ids[offset:offset+512]
+   lines=query(['container','inspect','--format','{"id":{{json .Id}},"pid":{{json .State.Pid}},"mounts":{{json .Mounts}}}',*batch]).splitlines()
+   inspected=[json.loads(line) for line in lines]
+   if sorted(row['id'] for row in inspected)!=batch or any(type(row['pid']) is not int or row['pid']<0 or not isinstance(row['mounts'],list) for row in inspected):
+    raise ValueError('docker-reference-inventory-incomplete')
+   rows.extend(inspected)
+  if ids==inventory():break
+  mount_inventory['changes']+=1
+ else:raise ValueError('docker-reference-inventory-incomplete')
  result=[]
  for row in rows:
   for mount in row['mounts']:
@@ -23,6 +45,8 @@ def backup_mount_references():
     try:s=target.stat();result.append({'identity':[s.st_dev,s.st_ino]})
     except FileNotFoundError:
      if pathlib.Path('/proc',str(row['pid'])).exists():raise ValueError('running-container-mount-query-unconfirmed')
+ check()
+ if attempt:mount_inventory['recovered']+=1
  return result
 if req['action']=='source':
  def query(args):
@@ -190,7 +214,7 @@ if action not in ['preview','reconcile']:raise ValueError('unsupported-retention
 automatic_policy=req.get('automaticPolicy',{'keepCount':7,'keepDays':14}) # Preserve the standalone adapter's existing bounds; CDS supplies its producer SSOT.
 if automatic_policy is not None:
  if not isinstance(automatic_policy,dict) or set(automatic_policy)!={'keepCount','keepDays'} or any(type(automatic_policy.get(k)) is not int or automatic_policy[k]<1 for k in ['keepCount','keepDays']) or automatic_policy['keepDays']>MAX_AGE//DAY:raise ValueError('automatic-retention-policy-unconfirmed')
-out={'maxAgeDays':15,'automaticPolicy':automatic_policy,'scanStatus':'complete','candidates':[],'held':[],'removed':[],'failed':[],'pending':[],'unknown':[],'policyConflicts':[],'historicalCandidates':[],'filesystems':[]}
+out={'mountInventory':mount_inventory,'maxAgeDays':15,'automaticPolicy':automatic_policy,'scanStatus':'complete','candidates':[],'held':[],'removed':[],'failed':[],'pending':[],'unknown':[],'policyConflicts':[],'historicalCandidates':[],'filesystems':[]}
 def hold(p,reason):out['held'].append({'path':p,'reason':reason})
 active={key(v['projectId'],v['serviceId']) for v in req.get('activeServices',[])}
 if mount_query_error:

@@ -1,4 +1,4 @@
-import type { BranchEntry, BranchPin, SchedulerConfig } from '../types.js';
+import type { BranchEntry, BranchPin, PreviewReclaimRecord, SchedulerConfig } from '../types.js';
 import { createBranchPin, pinExpired, pinNeedsReview, reviewedConfigPin } from './branch-pin.js';
 import type { StateService } from './state.js';
 import { resolveBranchProtection } from './branch-protection.js';
@@ -60,7 +60,8 @@ export interface SchedulerSnapshot {
 }
 
 export type WakeFn = (slug: string) => Promise<void>;
-export type CoolFn = (slug: string) => Promise<void>;
+export type CoolingCause = Exclude<PreviewReclaimRecord['cause'], 'disk'>;
+export type CoolFn = (slug: string, cause: CoolingCause) => Promise<void>;
 
 /**
  * Minimal clock interface so tests can inject deterministic time.
@@ -90,6 +91,9 @@ export class SchedulerService {
   private runtimePresence?: () => ReadonlySet<string> | null;
   private operationProtection?: (slug: string) => boolean;
   private readonly cooling = new Set<string>();
+  // One failed stop must not block every other idle preview. This is only
+  // a per-pressure-pass preference, never a cached eligibility decision.
+  private readonly failedCooling = new Set<string>();
   private readonly coolingTasks = new Map<string, Promise<void>>();
   private readonly waking = new Map<string, Promise<void>>();
   private readonly reservations = new Set<string>();
@@ -420,14 +424,14 @@ export class SchedulerService {
    * The coolFn is responsible for stopping containers and updating service statuses.
    * Pinned branches are never cooled — the call is a silent no-op.
    */
-  async markCold(slug: string): Promise<void> {
+  async markCold(slug: string, cause: CoolingCause = 'capacity'): Promise<void> {
     if (this.coolingTasks.has(slug)) return;
-    const task = this.performCold(slug);
+    const task = this.performCold(slug, cause);
     this.coolingTasks.set(slug, task);
     try { await task; } finally { this.coolingTasks.delete(slug); }
   }
 
-  private async performCold(slug: string): Promise<void> {
+  private async performCold(slug: string, cause: CoolingCause): Promise<void> {
     if (!this.isEnabled()) return;
     const branch = this.stateService.getBranch(slug);
     if (!branch) return;
@@ -441,7 +445,7 @@ export class SchedulerService {
 
     try {
       if (this.coolFn) {
-        await this.coolFn(slug);
+        await this.coolFn(slug, cause);
       }
       branch.heatState = 'cold';
       this.stateService.save([{ kind: 'branches', id: slug }]);
@@ -575,7 +579,9 @@ export class SchedulerService {
     });
     if (hotBranches.length === 0) return null;
 
-    return hotBranches.reduce<BranchEntry | null>((oldest, b) => {
+    const untried = idleThrough === undefined || !this.failedCooling.size
+      ? hotBranches : hotBranches.filter(branch => !this.failedCooling.has(branch.id));
+    return (untried.length ? untried : hotBranches).reduce<BranchEntry | null>((oldest, b) => {
       if (!oldest) return b;
       const oldestTs = oldest.lastAccessedAt ? Date.parse(oldest.lastAccessedAt) : 0;
       const bTs = b.lastAccessedAt ? Date.parse(b.lastAccessedAt) : 0;
@@ -607,7 +613,7 @@ export class SchedulerService {
       const victim = this.selectLruVictim(excludeSlug);
       const before = this.hotIds(excludeSlug).size;
       if (!victim) throw new Error(`热池已满（${before}/${max}），现有保护或用途待确认，暂不新增唤醒`);
-      await this.markCold(victim.id);
+      await this.markCold(victim.id, 'capacity');
       if (this.hotIds(excludeSlug).size >= before) throw new Error('降温未确认释放容量，暂不新增唤醒');
       cooled++;
     }
@@ -637,10 +643,20 @@ export class SchedulerService {
       const requestedWakeMB = this.requestedWakeMemory();
       const startupPressure = this.hasStartupMemoryPressure?.(capacity.limitMB, requestedWakeMB);
       if (!startupPressure) this.deferredWake = undefined;
-      if (capacity.usedMB < capacity.limitMB && !startupPressure) return;
+      if (capacity.usedMB < capacity.limitMB && !startupPressure) {
+        this.failedCooling.clear();
+        return;
+      }
       this.observedPressure = 'pressure';
       const victim = this.selectLruVictim(undefined, now - idleTTLMs);
-      if (victim) await this.markCold(victim.id);
+      if (!victim || this.failedCooling.has(victim.id)) this.failedCooling.clear();
+      if (!victim) return;
+      try {
+        await this.markCold(victim.id, startupPressure ? 'startup' : 'memory');
+      } catch (error) {
+        this.failedCooling.add(victim.id);
+        throw error;
+      }
       return;
     }
 
@@ -653,7 +669,7 @@ export class SchedulerService {
       if (lastAccess <= 0) continue; // never accessed; don't cool yet
       if (now - lastAccess > idleTTLMs) {
         try {
-          await this.markCold(branch.id);
+          await this.markCold(branch.id, 'idle');
         } catch (err) {
           console.error(`[scheduler] idle cool failed for "${branch.id}":`, (err as Error).message);
         }
@@ -669,7 +685,7 @@ export class SchedulerService {
         if (!victim || attempted.has(victim.id)) break;
         attempted.add(victim.id);
         try {
-          await this.markCold(victim.id);
+          await this.markCold(victim.id, 'capacity');
         } catch {
           break;
         }

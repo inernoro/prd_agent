@@ -1330,7 +1330,7 @@ function ShareViewContent({ tokenOverride, siteIdOverride, passwordOverride, emb
             style={{ position: 'relative', zIndex: 3, gridColumn: sideBySide ? 2 : 1, gridRow: 2, minHeight: 0, width: isMobile ? '100%' : reviewSidebar.width, justifySelf: 'end', height: '100%',
               background: 'var(--ask-edit-background, var(--review-b-panel))',
               display: showAsk && !isFullscreen && !review.historical ? 'flex' : 'none', flexDirection: 'column' }}>
-            {data.ask?.enabled ? <AskPanel source={{ mode: 'share', token, siteId: data.ask.siteId, password: password || undefined }}
+            {data.ask?.enabled ? <AskPanel hidden={!showAsk || isFullscreen || review.historical} source={{ mode: 'share', token, siteId: data.ask.siteId, password: password || undefined }}
               title={site.title || data.title || '这个页面'} welcome={data.ask.welcome} openingQuestions={data.ask.openingQuestions ?? []}
               edit={textEdit.edit}
               allowAnonymous={data.ask.allowAnonymous} isMobile={isMobile} onClose={() => setShowAsk(false)} embedded />

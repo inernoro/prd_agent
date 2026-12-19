@@ -270,6 +270,62 @@ public sealed class ReasoningChatBudgetCompatibilityTests
         Assert.Equal(requested, body["max_tokens"]!.GetValue<int>());
     }
 
+    [Theory]
+    [InlineData(AppCallerRegistry.Admin.WebHosting.Ask, 0.2, true)]
+    [InlineData(AppCallerRegistry.AiToolbox.Orchestration.Chat, 0.7, true)]
+    [InlineData(AppCallerRegistry.AiToolbox.Orchestration.Chat, 0.0, false)]
+    [InlineData(AppCallerRegistry.Admin.WebHosting.QuickCreationBrief, 0.2, false)]
+    public async Task Astra_ChatUsesDefaultTemperatureAtFinalWire(string caller, double temperature, bool streaming)
+    {
+        var transport = new StrictReasoningUpstream();
+        var gateway = Gateway(transport, "gpt-6.3-astra");
+        var body = new JsonObject
+        {
+            ["messages"] = new JsonArray(new JsonObject { ["role"] = "user", ["content"] = "检查响应" }),
+            ["temperature"] = temperature, ["max_tokens"] = 64
+        };
+        var request = new GatewayRequest { AppCallerCode = caller, ModelType = ModelTypes.Chat, RequestBody = body, Stream = streaming };
+        if (streaming)
+        {
+            var chunks = new List<GatewayStreamChunk>();
+            await foreach (var chunk in gateway.StreamAsync(request)) chunks.Add(chunk);
+            Assert.DoesNotContain(chunks, chunk => chunk.Type == GatewayChunkType.Error);
+            Assert.Contains(chunks, chunk => chunk.Content == "合成结果");
+        }
+        else
+        {
+            var response = await gateway.SendAsync(request);
+            Assert.True(response.Success, response.ErrorMessage);
+        }
+        Assert.Equal(1, transport.Calls);
+        AssertWire(transport.Body!, 64);
+        Assert.Equal("gpt-6.3-astra", transport.Body!["model"]!.GetValue<string>());
+        Assert.Equal(temperature, body["temperature"]!.GetValue<double>());
+    }
+
+    [Theory]
+    [InlineData(0.7)]
+    [InlineData(0)]
+    [InlineData(-0.1)]
+    [InlineData(1)]
+    public async Task Astra_ChatStrictOnlyAcceptsDefaultTemperature(double temperature)
+    {
+        var transport = new StrictReasoningUpstream();
+        var body = new JsonObject { ["messages"] = new JsonArray(new JsonObject { ["role"] = "user", ["content"] = "检查响应" }), ["temperature"] = temperature };
+        var response = await Gateway(transport, "gpt-6.3-astra").SendAsync(new GatewayRequest {
+            AppCallerCode = AppCallerRegistry.AiToolbox.Orchestration.Chat, ModelType = ModelTypes.Chat,
+            Context = new GatewayRequestContext { ParameterPolicy = "strict-require" }, RequestBody = body });
+        if (temperature == 1)
+        {
+            Assert.True(response.Success, response.ErrorMessage);
+            Assert.Equal(1, transport.Calls);
+            Assert.Equal(1d, transport.Body!["temperature"]!.GetValue<double>());
+            return;
+        }
+        Assert.Equal("PARAMETER_UNSUPPORTED", response.ErrorCode);
+        Assert.Equal(0, transport.Calls);
+    }
+
     [Fact]
     public async Task StrictExplicitUnsupportedParameter_IsRejectedBeforeSend_EvenIfMetadataClaimsSupport()
     {
@@ -410,7 +466,9 @@ public sealed class ReasoningChatBudgetCompatibilityTests
             Body = JsonNode.Parse(await request.Content!.ReadAsStringAsync(ct))!.AsObject();
             var forbidden = new[] { "max_tokens", "max_output_tokens", "temperature", "top_p", "presence_penalty",
                 "frequency_penalty", "logprobs", "top_logprobs", "logit_bias", "stop" };
-            if (forbidden.Any(Body.ContainsKey))
+            var defaultAstraTemperature = Body["model"]?.GetValue<string>() == "gpt-6.3-astra"
+                && Body["temperature"]?.GetValue<double>() == 1;
+            if (forbidden.Any(key => Body.ContainsKey(key) && !(key == "temperature" && defaultAstraTemperature)))
                 return new HttpResponseMessage(HttpStatusCode.BadRequest)
                 { Content = new StringContent("{\"error\":{\"message\":\"Unsupported parameter\"}}") };
             var streaming = Body["stream"]?.GetValue<bool>() == true;

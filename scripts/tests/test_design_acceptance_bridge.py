@@ -119,6 +119,27 @@ def assert_unit_mark(test_case: unittest.TestCase, mark: dict[str, float]) -> No
 
 
 class MarksAndPayloadTests(unittest.TestCase):
+    def test_preflight_reads_one_source_before_claim(self):
+        task = dict(id="task", projectId="p1", designId="DSN-1", commit="1" * 40, version=4)
+        run = dict(id="run", taskId="task", version=4, commit=task["commit"])
+
+        def runner(args):
+            if args[0:2] == ["acceptance", "get"]:
+                return {"task": task}
+            self.assertEqual(args[0:2], ["design", "result"])
+            return {"run": run}
+
+        for key, value in [("task_id", "other"), ("expected_project", "p2"), ("design_id", "DSN-2"),
+                           ("run_id", "another"), ("expected_commit", "2" * 40)]:
+            options = dict(task_id="task", expected_project="p1", design_id="DSN-1", run_id="run")
+            options[key] = value
+            with self.subTest(key=key), self.assertRaises(bridge.DesignAcceptanceError):
+                bridge.resolve_task_context(runner, **options)
+        self.assertEqual(bridge.resolve_task_context(runner, task_id="task", run_id="run", claim=False)["taskId"], "task")
+        run["version"] = 3
+        with self.assertRaises(bridge.DesignAcceptanceError):
+            bridge.resolve_task_context(runner, design_id="DSN-1", run_id="run")
+
     def test_normalize_mark_box_boundaries_and_overflow_clipping(self):
         vp = {"width": 1440, "height": 900}
         m = bridge.normalize_mark_box({"x": 144, "y": 90, "w": 288, "h": 180}, vp)
@@ -353,6 +374,137 @@ class MarksAndPayloadTests(unittest.TestCase):
             )
         self.assertEqual(ctx3.exception.code, "evidence_commit_mismatch")
 
+    def test_evidence_stays_with_its_case_and_supports_explicit_sharing(self):
+        a = {"caseId": "human/a", "screenId": "edit", "slot": "desktop-light", "wayId": "human",
+             "assertions": [{"id": "review", "type": "review"}]}
+        b = {**a, "caseId": "human/b"}
+        entry = {"slotId": "edit/desktop-light", "name": "detail", "caption": "操作说明",
+                 "marks": [{"x": 0, "y": 0, "w": 0.5, "h": 0.25}]}
+        task = {"id": "atask_map", "cases": [a, b], "commit": "a" * 40}
+        urls = {"detail": "https://assets.example.test/detail.png"}
+        calls = []
+
+        def run(args):
+            calls.append(args[args.index("--case") + 1])
+
+        for refs in ({"caseId": "human/a"}, {"caseIds": ["human/a"]}):
+            calls.clear()
+            result = bridge.backfill_task_results(run, task, [{**entry, **refs}], urls)
+            self.assertEqual(calls, ["human/a"])
+            self.assertEqual(result["unmatchedCases"], ["human/b"])
+        calls.clear()
+        bridge.backfill_task_results(run, task, [{**entry, "caseIds": ["human/a", "human/b"]}], urls)
+        self.assertEqual(calls, ["human/a", "human/b"])
+        calls.clear()
+        result = bridge.backfill_task_results(run, task, [entry], urls)
+        self.assertEqual(calls, [])
+        self.assertEqual({item["code"] for item in result["errors"]}, {"ambiguous_slot"})
+        # A result locked by another contributor must not turn the same unscoped photo into proof of B.
+        retry = {**task, "results": {"human/a": {"status": "judging"}}}
+        result = bridge.backfill_task_results(run, retry, [entry], urls)
+        self.assertEqual(result["skippedLocked"], ["human/a"])
+        self.assertEqual(result["errors"][0]["caseId"], "human/b")
+        self.assertEqual(calls, [])
+        bridge.backfill_task_results(run, {**task, "cases": [a]}, [entry], urls)
+        self.assertEqual(calls, ["human/a"])
+
+    def test_no_borrowing_a_photo_or_flow_result_from_another_assertion(self):
+        case = {"caseId": "human/page", "wayId": "human",
+                "assertions": [{"id": key, "type": "review"} for key in ("title", "action")]}
+        photo = {"assertionId": "title", "name": "header", "caption": "页头",
+                 "marks": [{"x": 0, "y": 0, "w": 0.2, "h": 0.15}]}
+        urls = {key: f"https://assets.example.test/{key}.png" for key in ("header", "buttons")}
+        opts = {"locked_commit": "a" * 40, "asset_urls": urls}
+        with self.assertRaises(bridge.DesignAcceptanceError) as err:
+            bridge.build_case_submission(case, [photo], **opts)
+        self.assertEqual(err.exception.code, "missing_assertion_evidence")
+        self.assertIn("action", err.exception.message)
+        shared = {**photo, "name": "buttons", "caption": "整页"}
+        del shared["assertionId"]
+        for entries in ([shared, photo], [photo, shared]):
+            sub = bridge.build_case_submission(case, entries, **opts)
+            self.assertEqual([e["url"] for e in sub["evidence"]], [urls["header"], urls["buttons"]])
+        flow = {"caseId": "flow/open", "wayId": "flow",
+                "assertions": [{"id": "open", "type": "equal", "expected": "flow-matched"}]}
+        with self.assertRaises(bridge.DesignAcceptanceError) as err:
+            bridge.build_case_submission(flow, [{**photo, "automatedStatus": "通过"}], **opts)
+        self.assertEqual(err.exception.code, "missing_assertion_evidence")
+        pending = {**photo, "assertionId": "action", "status": "not-run"}
+        with self.assertRaises(bridge.DesignAcceptanceError) as err:
+            bridge.build_case_submission(case, [photo, shared, pending], **opts)
+        self.assertEqual(err.exception.code, "unexecuted_entry")
+
+    def test_conflicting_report_cannot_complete_or_release_task(self):
+        task = dict(id="task", designId="DSN-1", status="running")
+        for scenario in ("wrong-task", "existing", "cancelled", "rejected", "bad-receipt", "lost-receipt"):
+            calls = []
+
+            def runner(args):
+                calls.append(args[1])
+                if args[1] == "get":
+                    overrides = {"wrong-task": {"id": "other"}, "existing": {"report": {"id": "other"}},
+                                 "cancelled": {"status": "cancelled"}}
+                    return {"task": {**task, **overrides.get(scenario, {})}}
+                if args[1] == "bind-report":
+                    if scenario == "rejected":
+                        raise bridge.DesignAcceptanceError("report_mismatch", "其他任务的报告")
+                    if scenario == "lost-receipt":
+                        return {}
+                    return {"task": {**task, "report": {"id": "other"}}, "report": {"id": "rep"}}
+                self.fail(f"错误报告不应触发 {args[1]}")
+
+            with self.subTest(scenario=scenario):
+                with self.assertRaises(bridge.DesignAcceptanceError):
+                    bridge.finalize_and_bind_task(runner, "task", "rep")
+                self.assertEqual(calls, ["get"] if scenario in ("wrong-task", "existing", "cancelled")
+                                 else ["get", "bind-report"])
+
+    def test_do_not_release_for_unrelated_errors_or_changed_holder(self):
+        for code in ("lease_invalid", "task_not_running", "cdscli_failed"):
+            calls = []
+
+            def runner(args):
+                calls.append(args[1])
+                if args[1] == "complete":
+                    raise bridge.DesignAcceptanceError(code, "缺少其他信息")
+                return {"task": dict(id="task", designId="DSN-1", status="running", report={"id": "rep"})}
+
+            with self.subTest(code=code), self.assertRaises(bridge.DesignAcceptanceError):
+                bridge.finalize_and_bind_task(runner, "task", "rep")
+            self.assertEqual(calls, ["get", "bind-report", "complete"])
+
+    def test_existing_report_detected_before_claim_or_heartbeat(self):
+        for status in ("running", "pending"):
+            calls = []
+
+            def runner(args):
+                calls.append(args[1])
+                return {"task": dict(id="task", designId="DSN-1", status=status, report={"id": "first"})}
+
+            with self.assertRaisesRegex(bridge.DesignAcceptanceError, "first"):
+                bridge.resolve_task_context(runner, task_id="task", require_unbound=True)
+            self.assertEqual(calls, ["get"])
+            self.assertEqual(bridge.resolve_task_context(runner, task_id="task", claim=False)["task"]["report"]["id"], "first")
+
+    def test_binding_replay_and_review_preserve_actual_status(self):
+        for before, after, lease in (("completed", "completed", True), ("pending", "pending", True),
+                                     ("running", "running", False), ("running", "pending", True),
+                                     ("running", "completed", True)):
+            calls = []
+
+            def runner(args):
+                calls.append(args[1])
+                task = dict(id="task", designId="DSN-1", status=after if args[1] == "complete" else before,
+                            report={"id": "rep"})
+                return {"task": task, "report": task["report"]}
+
+            with self.subTest(before=before, after=after, lease=lease):
+                result = bridge.finalize_and_bind_task(runner, "task", "rep", has_lease=lease)
+                self.assertEqual(result["taskStatus"], after)
+                self.assertEqual(calls, ["get", "bind-report"] + (["complete"] if before == "running" and lease else []))
+                if after != "completed":
+                    self.assertNotEqual(result["leaseAction"], "completed")
+
     def test_backfill_and_finalize_with_fallback_release(self):
         commit = "c" * 40
         task = {
@@ -391,6 +543,8 @@ class MarksAndPayloadTests(unittest.TestCase):
 
         def fake_runner(args):
             recorded_calls.append(list(args))
+            if args[1] == "get":
+                return {"task": {**task, "status": "running"}}
             if args[0] == "acceptance" and args[1] == "result":
                 file_path = args[args.index("--file") + 1]
                 payload = json.loads(pathlib.Path(file_path).read_text(encoding="utf-8"))
@@ -410,6 +564,8 @@ class MarksAndPayloadTests(unittest.TestCase):
         self.assertEqual(summary["skippedProgram"], ["smoke/s1"])
 
         bound = bridge.finalize_and_bind_task(fake_runner, "atask_1", "rep_1")
+        self.assertEqual([args[1] for args in recorded_calls[-4:]], ["get", "bind-report", "complete", "release"])
+        self.assertEqual(bound["taskStatus"], "pending")
         self.assertEqual(bound["leaseAction"], "released")
         self.assertEqual(bound["report"]["id"], "rep_1")
 
@@ -535,7 +691,7 @@ class EndToEndArchiveBridgeTests(unittest.TestCase):
                     state_ref["results"][case_id] = body
                     return self._send(200, {"task": {"id": "atask_e2e", "results": state_ref["results"]}})
                 if self.path == "/api/acceptance/tasks/atask_e2e/complete":
-                    return self._send(409, {"error": "questions_pending", "message": "questions_pending: 人工待判定"})
+                    return self._send(409, {"error": "questions_pending", "message": "待人工复核"})
                 if self.path == "/api/acceptance/tasks/atask_e2e/release":
                     state_ref["taskStatus"] = "pending"
                     return self._send(200, {"task": {"id": "atask_e2e", "status": "pending"}})
@@ -690,6 +846,13 @@ class EndToEndArchiveBridgeTests(unittest.TestCase):
         self.assertEqual(human_res["evidence"][0]["marks"], [{"x": 0.25, "y": 0.2, "w": 0.5, "h": 0.3}])
         self.assertEqual(human_res["leaseToken"], self.state["leaseToken"])
 
+        # An already archived task must not be claimed again or prompt another upload.
+        replay = subprocess.run(proc.args, capture_output=True, text=True, encoding="utf-8", env=env)
+        self.assertEqual(replay.returncode, 3)
+        self.assertIn("已绑定报告 rep_e2e_1", replay.stdout)
+        self.assertNotIn("生成新 report_id", replay.stdout)
+        self.assertEqual(self.state["taskStatus"], "pending")
+
         # Commit mismatch must abort loudly without creating a report
         bad_proc = subprocess.run(
             [
@@ -812,8 +975,15 @@ class EndToEndArchiveBridgeTests(unittest.TestCase):
         self.assertIsNone(self.state["boundReport"])
         self.assertIn("deferred-until-verify-open", proc.stdout)
 
-        # Clean up deferred lease directly so no orphan lease remains on disk
-        bridge.run_cds_cli_json(["acceptance", "release", "atask_e2e"], cds_cli=str(CDSCLI_PATH), env=env)
+        # Use the same shared entry as verify-open after the online report is verified.
+        bound = subprocess.run(
+            [sys.executable, str(SCRIPTS_DIR / "design_acceptance_bridge.py"), "--cds-cli", str(CDSCLI_PATH),
+             "--task-id", "atask_e2e", "--report-id", "rep_e2e_1"],
+            capture_output=True, text=True, encoding="utf-8", env=env, check=True,
+        )
+        self.assertEqual(json.loads(bound.stdout)["leaseAction"], "released")
+        self.assertEqual(self.state["boundReport"]["id"], "rep_e2e_1")
+        self.assertEqual(self.state["taskStatus"], "pending")
 
         local_cfg = self.tmp_path / "local-cfg.json"
         local_cfg.write_text(json.dumps({"project": "p1", "report": {"mode": "local"}}), encoding="utf-8")

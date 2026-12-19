@@ -1,11 +1,12 @@
-import { appendRecord, attachRecordTraces, deploymentItems, milestones, prepareRecord, proofRows, readTopics, type RecordIndex } from './design-record.js';
+import { designContinuation, assignedFeedback } from '../shared/design-continuation.js';
+import { appendRecord, attachRecordTraces, deploymentItems, milestones, prepareCoedit, prepareRecord, proofRows, readTopics, type RecordIndex } from './design-record.js';
 import { pendingMilestone, recordStage, type RecordFact } from '../shared/design-record.js';
 import { designHandoffCaseLimit, designHandoffFailureMessages, designHandoffPolicy, designHandoffRetryDelays, designHandoffQuestionExpectation, type DesignHandoffCase, type DesignHandoffCaseResult, type DesignHandoffReceipt, type DesignHandoffState } from '../shared/design-handoff.js';
 import type { DesignHandoffExecutor } from './design-handoff-browser.js';
 import { randomUUID } from 'node:crypto';
 import type { AcceptanceCase, AcceptanceTask } from '../acceptance-types.js';
 import { AcceptanceError, type AcceptanceTaskService } from './acceptance-tasks.js';
-import { designActiveQuestionWays, designQuestionArtifactPrefix, designQuestionCases, designQuestionPlanEnabled, designQuestionWays, type DesignQuestion } from '../shared/design-questions.js';
+import { matchesDesignTask, designActiveQuestionWays, designQuestionArtifactPrefix, designQuestionCases, designQuestionPlanEnabled, designQuestionWays, type DesignQuestion } from '../shared/design-questions.js';
 import { designComparisonCases, designProgramAnswer, designSmokeAssertions, reviewOfProgramImage, verifiedDesignProgramRow } from './design-question-evidence.js';
 import type {
   DesignCell, DesignComment, DesignEntry, DesignFramework, DesignFrameworkCheck, DesignMaterial, DesignReviewer, DesignReviewNotice, DesignRun, DesignScreen, DesignSlot, DesignSmokeEnvironment, DesignVersion, DesignWorkspace,
@@ -38,7 +39,8 @@ import {
   parseDesignDimension, parseDesignHandoffPlan, parseDesignScope, parseFrameworkCharter, readArchivedDesignFile, readDesignFrameworkSource, readDesignPackage,
 } from './design-package.js';
 import { PlanningError, planningText, rejectPlanning } from './engineering-planning-input.js';
-import type { ProjectRevisionAsset, ProjectRevisionStore } from './project-revision-store.js';
+import { addReviewNotices, DesignReviewIndex, type DesignWorkspaceStore } from './design-review-notices.js';
+import type { ProjectRevisionAsset } from './project-revision-store.js';
 import type { DesignBoardService } from './design-board.js';
 import {
   BUILTIN_FRAMEWORK_PROFILES,
@@ -187,8 +189,6 @@ const feedbackStages: Partial<Record<DesignFeedbackAction, { from: DesignFeedbac
   confirm: { from: ['review'], to: 'done', status: 'closed' },
   return: { from: ['review'], to: 'returned', status: 'open' },
 };
-const reviewNoticeWindow = 60 * 60_000;
-const reviewNoticeLimit = 50;
 const write = (actor: DesignActor) => {
   if (!actor.permissions.includes('write')) forbidden('当前身份无权写入稿件');
 };
@@ -353,19 +353,7 @@ function apply(state: WorkspaceState, commit: DesignWorkspaceCommit) {
     if (update.reviewers !== undefined) design.reviewers = update.reviewers;
     if (update.sharePreparation) design.sharePreparations = [...(design.sharePreparations ?? []), update.sharePreparation];
     if (update.notifyReviewersAt && design.reviewRequested) {
-      const at = update.notifyReviewersAt;
-      const version = design.versions.at(-1)!;
-      for (const reviewer of design.reviewers ?? []) {
-        const rows = [...(state.reviewNotices.get(reviewer.id) ?? [])];
-        const index = rows.findIndex(row => row.designId === design.id);
-        const mostRecent = rows[index];
-        const merge = mostRecent && Date.parse(at) - Date.parse(mostRecent.createdAt) < reviewNoticeWindow;
-        if (merge) rows.splice(index, 1);
-        rows.unshift({ id: merge ? mostRecent.id : `${design.id}@${commit.revision}`, projectId: commit.projectId,
-          designId: design.id, version: version.version, title: version.title, createdAt: merge ? mostRecent.createdAt : at,
-          updatedAt: merge && mostRecent.updatedAt > at ? mostRecent.updatedAt : at, occurrences: merge ? mostRecent.occurrences + 1 : 1 });
-        state.reviewNotices.set(reviewer.id, rows.slice(0, reviewNoticeLimit));
-      }
+      addReviewNotices(state.reviewNotices, commit, design.reviewers ?? [], design.versions.at(-1)!);
     }
   }
 }
@@ -706,6 +694,7 @@ function stableJson(value: unknown): string {
 }
 
 export class DesignWorkspaceService {
+  private readonly reviewIndex = new DesignReviewIndex();
   private readonly latest = new Map<string, WorkspaceState>();
   private readonly coldLoads = new Map<string, Promise<WorkspaceState>>();
   private readonly presentations = new Map<string, Promise<DesignPresentation>>();
@@ -720,7 +709,7 @@ export class DesignWorkspaceService {
   private coverQueue = Promise.resolve();
   private readonly frameworkLocks = new Map<string, Promise<void>>();
 
-  constructor(private readonly store: ProjectRevisionStore<DesignWorkspaceCommit>, private readonly deps: {
+  constructor(private readonly store: DesignWorkspaceStore, private readonly deps: {
     readOnlyExample?: (projectId: string) => DesignEntry | undefined;
     reviewer?: (projectId: string, actorId: string) => Promise<DesignReviewer | undefined>;
     feedbackAssignees?: (projectId: string) => Promise<DesignAuthor[]>;
@@ -894,7 +883,8 @@ export class DesignWorkspaceService {
 
   private async readHistory(projectId: string): Promise<WorkspaceState> {
     const base = this.latest.get(projectId);
-    const commits = await this.store.read(projectId, base?.revision ?? 0);
+    const stream = !base && this.store.forEachRevision;
+    const commits = stream ? [] : await this.store.read(projectId, base?.revision ?? 0);
     if (base && !commits.length) return base;
     const state: WorkspaceState = { revision: base?.revision ?? 0, requests: new Map(base?.requests),
       acceptanceActors: new Map(base?.acceptanceActors),
@@ -903,10 +893,12 @@ export class DesignWorkspaceService {
       frameworkGovernance: base?.frameworkGovernance ? structuredClone(base.frameworkGovernance) : undefined,
       assets: new Map(base?.assets), reviewNotices: new Map(base?.reviewNotices),
       requirements: new Map(base?.requirements), systems: new Map(base?.systems), viewers: new Map(base?.viewers), controls: new Map(base?.controls), deliveryFiles: new Map(base?.deliveryFiles) };
-    for (const commit of commits) {
+    const visit = (commit: DesignWorkspaceCommit) => {
       if (commit.projectId !== projectId || commit.revision !== state.revision + 1) throw new Error('Design revision history is inconsistent');
       apply(state, commit);
-    }
+    };
+    if (stream) await stream.call(this.store, projectId, 0, undefined, visit);
+    else for (const commit of commits) visit(commit);
     const cached = this.latest.get(projectId);
     if (cached && cached.revision > state.revision) return cached;
     this.latest.set(projectId, state);
@@ -1117,7 +1109,7 @@ export class DesignWorkspaceService {
     if (!task.designId) return;
     const entry = (await this.load(task.projectId)).designs.get(task.designId);
     const run = entry?.runs.find(row => row.taskId === task.id);
-    if (!entry || !run || run.version !== task.version || run.upgradeId !== task.upgradeId || run.commit !== task.commit) {
+    if (!entry || !run || !matchesDesignTask(task, entry, run)) {
       return missing('未找到关联的设计验收运行');
     }
     if (!writable) return;
@@ -1314,6 +1306,9 @@ export class DesignWorkspaceService {
   async reviewNotices(projectId: string, actor: DesignActor): Promise<DesignReviewNotice[]> {
     if (actor.kind !== 'human' || !actor.permissions.includes('read') || !actor.permissions.includes('approve')
       || !await this.deps.reviewer?.(projectId, actor.id)) return [];
+    if (this.store.readReviews) {
+      return this.reviewIndex.list(projectId, actor.id, this.store.readReviews.bind(this.store));
+    }
     const state = await this.load(projectId);
     return (state.reviewNotices.get(actor.id) ?? []).filter(notice =>
       state.designs.get(notice.designId)?.reviewers?.some(reviewer => reviewer.id === actor.id));
@@ -1711,7 +1706,8 @@ export class DesignWorkspaceService {
     const items: DesignInboxItem[] = [];
     for (const entry of state.designs.values()) {
       for (const thread of entry.feedback ?? []) {
-        const { stage, since, holder, owed, stalledDays, clock } = feedbackHandover(thread, now);
+        const { stage, since, holder, owed, stalledDays, clock } =
+          assignedFeedback({ control: this.controlOf(state, entry.id, undefined) }, thread, now);
         if (holder?.id === actor.id) items.push({ designId: entry.id, feedbackId: thread.id, version: thread.version,
           title: thread.title, stage, stageAt: since, owed, stalledDays,
           ...(clock ? { turn: clock.turn.no, overdue: clock.overdue, dueAt: new Date(clock.dueAt).toISOString() } : {}) });
@@ -1722,13 +1718,16 @@ export class DesignWorkspaceService {
     return { projectId, items };
   }
 
-  private feedbackMessage(entry: DesignEntry, actor: DesignActor, value: unknown, version: DesignVersion, body: string): DesignFeedbackMessage {
+  private feedbackMessage(entry: DesignEntry, actor: DesignActor, value: unknown, version: DesignVersion, body: string, thread?: DesignFeedback): DesignFeedbackMessage {
     const message = designRecord(value, '回复类型');
     const lead = planningText(message.lead, '一句话', 80);
     const problem = checkFeedbackLanguage(lead, body).problems[0];
     if (problem) invalidDesign(problem);
     const common = ['kind', 'lead'];
     switch (message.kind) {
+      case 'coedit':
+        if (!thread) return invalidDesign('请在原反馈里补充同页改动');
+        return prepareCoedit(entry, version, thread, message, lead);
       case 'answer': {
         designRecord(message, '答复', [...common, 'items']);
         const items = Array.isArray(message.items) ? [...new Set(message.items)] : [];
@@ -2105,13 +2104,13 @@ export class DesignWorkspaceService {
           }
           if (thread.stage && input.message === undefined) invalidDesign('请为此交接反馈填写回复类型和一句话');
           const message = input.message === undefined ? undefined : this.feedbackMessage(entry, actor, input.message,
-            revision ?? versionOf(entry, thread.version), body);
+            revision ?? versionOf(entry, thread.version), body, thread);
           if (message?.kind === 'confirm' && thread.stage && actor.id !== (thread.confirmer?.id ?? thread.author.id)) {
             forbidden('请由反馈提出方或指定确认人确认约定');
           }
           feedback.replies = [...thread.replies, { body, revision: revision?.version, author: authorIdentity(actor), at: now,
             ...(message ? { message } : {}) }];
-          if (!thread.stage && actor.id !== thread.author.id) feedback.status = 'responded';
+          if (message?.kind !== 'coedit' && !thread.stage && actor.id !== thread.author.id) feedback.status = 'responded';
         }
       } else {
         designRecord(input, '确认设计反馈', [...common, 'feedbackId', 'body', 'decision']);
@@ -2187,18 +2186,22 @@ export class DesignWorkspaceService {
     const activity = await this.recentActivity(projectId);
     const entries = id === undefined ? [...state.designs.values()] : [state.designs.get(id) ?? missing('该稿件不存在')];
     let details: Pick<DesignEntry, 'shipping' | 'activity'> = {};
+    let deployment: DesignEntry['recordDeployment'];
     if (id !== undefined) {
-      const installed = this.deps.resolveInstalled?.(projectId).catch(() => undefined) ?? Promise.resolve(undefined);
-      const [history, shipping] = await Promise.all([
-        this.designActivity(projectId, id), installed.then(preview => this.shippingOf(projectId, entries[0], preview)),
+      const lookup = this.deploymentLookup(projectId);
+      const [history, shipping, current] = await Promise.all([
+        this.designActivity(projectId, id), lookup('installed').then(preview => this.shippingOf(projectId, entries[0], preview)),
+        this.recordDeployment(entries[0], state.recordLinkVersions.get(id), lookup),
       ]);
       details = { activity: history, shipping };
+      deployment = current;
     }
     return { projectId, actorId: actor.id,
       items: entries.filter(entry => id !== undefined || state.controls.has(entry.id)).map(entry => ({
         designId: entry.id, title: entry.versions.at(-1)!.title, version: entry.versions.at(-1)!.version,
         mine: state.controls.get(entry.id)?.current?.holder.id === actor.id, ...this.controlOf(state, entry.id, activity) })),
       ...details,
+      ...(id !== undefined && { continuation: designContinuation({ ...entries[0], recordDeployment: deployment }, this.controlOf(state, id, activity), authorIdentity(actor)) }),
       agents: [...activity?.values() ?? []].map(({ last, activeAt }) => ({ actor: last.actor, activeAt,
         last: { at: last.at, kind: last.kind, text: last.text, object: last.object, ok: last.ok } }))
         .sort((a, b) => b.last.at.localeCompare(a.last.at)) };

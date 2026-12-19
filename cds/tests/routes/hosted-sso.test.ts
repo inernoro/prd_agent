@@ -134,10 +134,10 @@ describe('hosted SSO administration', () => {
       expect(await sso.consumeBindingCheck(site, hint.ticket)).toBeUndefined();
       expect(await sso.consumeBindingCheck({ ...site, id: 'other' }, (await issue()).ticket)).toBeUndefined();
       expect(await sso.consumeBindingCheck({ ...site, revision: 'changed' }, (await issue()).ticket)).toBeUndefined();
-      const redeem = async (ticket: string, browser = false) => {
+      const redeem = async (ticket: string, headers: http.OutgoingHttpHeaders = {}) => {
         return new Promise<{ status: number; body: string }>((resolve, reject) => {
           const req = http.request({ hostname: '127.0.0.1', port: address.port, path: panel + '/check', method: 'POST',
-            headers: { Host: origin.host, 'Content-Type': 'application/json', ...(browser ? previewOrigin : {}) } }, res => {
+            headers: { Host: origin.host, 'Content-Type': 'application/json', ...headers } }, res => {
             const chunks: Buffer[] = [];
             res.on('data', chunk => chunks.push(chunk));
             res.on('end', () => resolve({ status: res.statusCode ?? 0, body: Buffer.concat(chunks).toString() }));
@@ -147,11 +147,25 @@ describe('hosted SSO administration', () => {
         });
       };
       const one = (await issue()).ticket;
-      expect((await redeem(one, true)).status).toBe(403);
+      expect((await redeem(one, previewOrigin)).status).toBe(403);
       const checked = await redeem(one);
       expect(checked.status).toBe(200);
       expect(JSON.parse(checked.body)).toEqual({ sub: owner.id, projectId: project.id });
       expect((await redeem(one)).status).toBe(403);
+      // Node's built-in fetch sends Sec-Fetch-Mode even for a server-to-server POST.
+      const serverFetch = { 'Sec-Fetch-Mode': 'cors' };
+      const next = (await issue()).ticket;
+      for (const extra of [
+        { Origin: origin.origin }, { Referer: origin.href }, { Cookie: 'project=fixture' },
+        { 'Sec-Fetch-Site': 'same-origin' }, { 'Sec-Fetch-Dest': 'empty' }, { 'Sec-Fetch-User': '?1' },
+        { 'Sec-Fetch-Mode': 'navigate' }, { 'Sec-Fetch-Mode': 'no-cors' },
+      ]) {
+        expect((await redeem(next, { ...serverFetch, ...extra })).status).toBe(403);
+      }
+      const backendCheck = await redeem(next, serverFetch);
+      expect(backendCheck.status).toBe(200);
+      expect(JSON.parse(backendCheck.body)).toEqual({ sub: owner.id, projectId: project.id });
+      expect((await redeem(next, serverFetch)).status).toBe(403);
       const anonymous = await request(session, '', undefined, previewOrigin);
       expect(JSON.parse(anonymous.body)).toEqual({ ready: false });
       const system = await request(session, '', undefined, { ...previewOrigin, Cookie: '__Host-cds_token=verified-fixture' });

@@ -1,13 +1,15 @@
 ---
 name: cds
+description: "CDS (Cloud Dev Space) 的唯一入口：用户说「/cds <一句话>」，按 CDS 左侧菜单路由到对应任务，例如 /cds 建项目、/cds 部署这个分支、/cds 发布到 xx 环境、/cds 回滚、/cds 添加一个任务调度、/cds 加一个 xx 的监控、/cds 审查这次改动、/cds 记下这个决策、/cds 记一笔债、/cds 改 xx 模块的设计、/cds 领一个验收任务、/cds 给智能体授权、/cds 更新 CDS。也用于 CDS 授权接入、cdscli 命令、预览地址、部署记录和版本回滚。页面验收和验收报告的取证仍用 create-visual-test-to-kb；报告上传只是传输，不等于验收执行。"
 metadata:
-  version: 0.27.5
-description: CDS (Cloud Dev Space) 的唯一入口：用户说「/cds <一句话>」，按 CDS 左侧菜单路由到对应任务，例如 /cds 建项目、/cds 部署这个分支、/cds 发布到 xx 环境、/cds 回滚、/cds 添加一个任务调度、/cds 加一个 xx 的监控、/cds 审查这次改动、/cds 记下这个决策、/cds 记一笔债、/cds 改 xx 模块的设计、/cds 领一个验收任务、/cds 给智能体授权、/cds 更新 CDS。也用于 CDS 授权接入、cdscli 命令、预览地址、部署记录和版本回滚。页面验收和验收报告的取证仍用 create-visual-test-to-kb；报告上传只是传输，不等于验收执行。
+  version: 0.27.19
 ---
 
 # CDS — 核心技能：安全接入 / cdscli / 托管交付 / self-update / 分诊器
 
-> **版本**：v0.27.5 | **状态**：已落地 | **触发**：`/cds <一句话>`（按菜单路由，见下表）、`/cds`、`/cds-auth`、"接入 CDS"、"CDS 授权"、"部署记录"、"版本回滚"、"预览地址"、"工程规划"、"CDS 设计接入"
+只收到 CDS 的 `/design?project=…&design=DSN-…` 稿件链接时，从仓库根目录运行 `node <技能根>/cds/scripts/design/resume.mjs '<完整稿件链接>'`。先读服务端的角色、目标、最近反馈与证据，说明下一步由谁做。链接本身只授权读取。读不到就报告缺口，历史文件不能当成当前交接。
+
+> **版本**：v0.27.19 | **状态**：已落地 | **触发**：`/cds <一句话>`（按菜单路由，见下表）、`/cds`、`/cds-auth`、"接入 CDS"、"CDS 授权"、"部署记录"、"版本回滚"、"预览地址"、"工程规划"、"CDS 设计接入"
 
 > **冷热分离**：
 > - 接入新项目、生成 compose、上传 YAML → **`cds-project-scan`**（冷路径）
@@ -20,9 +22,9 @@ description: CDS (Cloud Dev Space) 的唯一入口：用户说「/cds <一句话
 
 - **`/cds` 是范围技能，精准技能各管一段**。出稿、修订或发布框架用 [cds-design](../cds-design/SKILL.md)。`/cds 帮我实现 DSN-xxx` 或按交接清单实现时，先读 [cds-build](../cds-build/SKILL.md)。
 - **设计验收**。查和复验走 [cds-build](../cds-build/SKILL.md)。用户要求「加验收方式、加一项检查、登记判法」时，先按 [验收检查项](reference/design-intake.md#验收检查项)读取当前稿件和项目方式，再登记到已有稿件或验收中心模板。
-- **开工前先确认技能是最新的**：`node <技能根>/cds/scripts/skill-fresh.mjs`。用户说「获取最新代码」时也要跑：拉代码不会更新已经加载的技能（项目技能从主检出读，主检出可能落后）。返回过期（退出码 1）就按它给的路径改读最新的 SKILL.md 和 reference/，有归档地址时按接入说明下载、验包并更新当前工作区。已有授权可复用后再次自检。
-- 一句话能对上下表就直接做，**不要再问**；对不上时列出菜单名问一次。
-- 单独 `/cds` 或「帮我看看 cds」：先读当前仓库绑定的项目和页面，再按菜单问一句要做什么。
+- **执行接入或远端操作前核对技能版本**：`node <技能根>/cds/scripts/skill-fresh.mjs`。用户说「获取最新代码」时也要跑：拉代码不会更新已经加载的技能（项目技能从主检出读，主检出可能落后）。返回过期（退出码 1）就按它给的路径改读最新的 SKILL.md 和 reference/，需要更新且已获项目安装授权时，按接入说明下载、验包并更新当前工作区。已有授权可复用后再次自检。
+- 按本次请求区分查询、提案和执行。对象与授权明确时直接完成对应目标。只说 `/cds` 时先查当前项目可用的只读上下文，再澄清缺失的目标。
+- 菜单、命令示例与工具可用性均不授予写权限。只读任务不更新工作区、提交审批、发布、改配置、停服务或删除。涉及账号、数据库、发布和恢复仍须满足各自审批与回读要求。
 - 交接只走 CDS：需求、评论、反馈、验收结果、债务和决策都在 CDS 里流转，不让用户在对话之间转述。
 - 下表由程序从 CDS 的 Agent 任务注册表生成，改说法只改 `reference/menu-intents.json`。
 
@@ -119,14 +121,14 @@ cdscli account receipt <服务端申请编号>
 
 MCP 的 `--accounts` 服务提供 `cds_account_propose` 和 `cds_account_receipt`。CLI、MCP 与 HTTP 走同一服务端校验。收到 `pending` 时把原编号和下一步交还给用户，系统所有者可在「待批申请」核对目标、影响及原因。回读 `completed` 后再报告实际执行结果。
 
+下列为独立命令索引，不要顺序执行。`$CLI` 表示当前项目实际安装的 `cds/cli/cdscli.py` 入口，按宿主选择并核对版本。
+
 ```bash
-CLI="python3 $(git rev-parse --show-toplevel)/.claude/skills/cds/cli/cdscli.py"
 
 # 安全接入：默认页面批准，密钥不进入对话或 stdout，不写 shell profile
 $CLI connect --host https://cds.example --project <id> --agent Codex
 $CLI connect --host https://cds.example --new-project --agent Codex
 $CLI init                                # 交互式安全向导
-$CLI init --legacy-env                   # 仅兼容旧用户：写 ~/.cdsrc
 $CLI auth inspect --strict               # 脱敏检查凭据来源；冲突时停止
 $CLI auth check                          # 校验当前项目凭据
 $CLI setup-check --host https://cds.example --project <id> --skills cds  # 支持该接入协议的站点可实测技能与项目
@@ -155,9 +157,7 @@ $CLI deployment-version list --project <id>
 $CLI deployment-version deploy <versionId>
 
 # Env 管理
-$CLI env get --scope _global
-$CLI env get --scope <projectId> --metadata-only  # Agent 默认只读键名和元数据
-$CLI env set DB_PASS=s3cret --scope <projectId>
+$CLI env get --scope <projectId> --metadata-only  # 只核对已授权项目的键和元数据
 
 # 构建配置：就绪超时(探活) / 部署模式 —— AI 用 key 直接设，不依赖 dashboard
 # （这些以前被误以为是 dashboard 专属、API key 设不了，其实和 branch deploy 同一套鉴权）
@@ -656,8 +656,7 @@ python3 <当前项目技能根>/cds/cli/cdscli.py --human preview-url
 | `_all` | 仅查询用，不能写 | — |
 
 ```bash
-$CLI env get --scope <projectId>         # 看项目级
-$CLI env set MAP_AI_USER=ai-bot --scope <projectId>
+$CLI env get --scope <projectId> --metadata-only
 ```
 
 `cds-compose.yml` 的 `x-cds-env` 段 = 项目级 scope 的声明源。修改后需要重新 deploy 才生效。

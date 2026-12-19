@@ -56,12 +56,12 @@ import { ARTIFACT_VERIFICATION_SIGNALS, ARTIFACT_VERIFICATION_SOURCE, ARTIFACT_W
 import { resolveArtifactCommitIdentity } from '../services/artifact-commit-identity.js';
 import { refreshArtifactWaiters, registerArtifactWaitRefresher, requestArtifactWaitRefresh, scheduleArtifactRecheck } from '../services/artifact-admission-wait.js';
 import { ARTIFACT_STALL_FAILURE, ARTIFACT_STALL_STOP_MS, artifactVerificationStalledSince, isArtifactVerifierWait } from '../services/artifact-verification-stall.js';
-import { diagnoseCiImage, mapArtifactProducer } from '../services/ci-image-diagnosis.js';
+import { ciDiagnosisSnapshot, diagnoseCiImage, mapArtifactProducer } from '../services/ci-image-diagnosis.js';
 import { ContainerStopUnconfirmedError, resolveEffectiveProfile, resolveDeployReadinessFloorSeconds, applyDeployReadinessFloor } from '../services/container.js';
 import { dockerRuntimeResourceFlags } from '../services/runtime-resource-limits.js';
 import { diskGuard } from '../services/disk-guard.js';
 import { createJanitorObservationRouter } from './janitor-observation.js';
-import { parkDashboard } from '../services/dashboard-handoff.js';
+import { parkDashboard, scheduleDashboardExit } from '../services/dashboard-handoff.js';
 import { createSelfUpdateCheckpoint, plannedMasterExitCode, prepareDetachedCdsRestart } from '../services/self-update-handoff.js';
 import { settleMemberAfterStop } from '../services/replica-stop.js';
 import { shellQuote } from '../services/sidecar/sidecar-deployer.js';
@@ -130,7 +130,7 @@ import { countReservedContainers } from '../services/resource-usage-sampler.js';
 import { getEventLoopLag } from '../services/event-loop-lag.js';
 import { recordMainThreadSection, timeMainThreadSection } from '../services/main-thread-diagnostics.js';
 import { workloadCgroupFlags } from '../services/workload-cgroup.js';
-import { isHumanSystemOwner } from '../services/human-auth.js';
+import { isAuthenticatedHuman, isHumanSystemOwner } from '../services/human-auth.js';
 import { branchPinActor, createBranchPin, mayChangePin } from '../services/branch-pin.js';
 import { previewAlternate } from './instance-catalog.js';
 import { canRetryPreview } from '../services/preview-healing.js';
@@ -239,6 +239,7 @@ import {
   sealMigrationConnections,
   unsealMigrationConnections,
 } from '../services/secure-database-cli.js';
+import { BackupStorageError, publishBackupCommand, readBranchBackups, writableBranchBackupDir } from '../services/branch-resource-backups.js';
 
 // ── Self-status SSE 模块级状态 ────────────────────────────────────────
 // 2026-05-28 重构:状态权威源迁移到 services/self-status-cache.ts。
@@ -2756,13 +2757,14 @@ export function createBranchRouter(deps: RouterDeps): Router {
   }
 
   async function scheduleDetachedCdsRestart(input: {
+    response: Response;
     branchLabel: string;
     source: 'api.self-update' | 'api.self-force-sync' | 'api.self-restart';
     maintenanceOwner: SelfMaintenanceOwner;
     delayMs?: number;
     flushResult: BoundedFlushResult;
     rollback?: () => Promise<void>;
-  }): Promise<void> {
+  }): Promise<(() => void) | undefined> {
       selfMaintenance.setPhase(input.maintenanceOwner, 'handoff');
       await new Promise<void>(resolve => setTimeout(resolve, Math.max(0, input.delayMs || 0)));
       const deadline = Date.now() + SELF_UPDATE_STATE_FLUSH_TIMEOUT_MS;
@@ -2834,13 +2836,12 @@ export function createBranchRouter(deps: RouterDeps): Router {
         }
         await permit.release();
         const finishHandoff = parkDashboard(cdsDir);
-        // Keep the original checkpoint budget. Only an inherited listener may drain
-        // accepted responses beyond it. Never await here: the update SSE must end first.
-        setTimeout(() => {
-          const exit = () => process.exit(plannedMasterExitCode(input.source));
-          if (finishHandoff) finishHandoff(exit);
-          else exit();
-        }, Math.max(0, deadline - Date.now()));
+        const exit = () => process.exit(plannedMasterExitCode(input.source));
+        // Without an inherited listener there is no early handoff or response
+        // tracking. Keep the existing timer, including for unsupervised starts.
+        let confirm: (() => void) | undefined;
+        if (finishHandoff) confirm = scheduleDashboardExit(finishHandoff, deadline, input.response, exit);
+        else setTimeout(exit, Math.max(0, deadline - Date.now()));
         setTimeout(() => {
           if (releaseSelfMaintenance(input.maintenanceOwner)) {
             endSelfUpdateDrain();
@@ -2850,6 +2851,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
         }, RESTART_GATE_RELEASE_MS).unref?.();
         input.maintenanceOwner.restartScheduled = true;
         selfMaintenance.setPhase(input.maintenanceOwner, 'restart-scheduled');
+        return confirm;
       } catch (error) {
         // 先确认许可子进程已停，再恢复原合法待办；回滚失败不能跳过队列收尾。
         await permit?.cancel();
@@ -8846,8 +8848,8 @@ export function createBranchRouter(deps: RouterDeps): Router {
     return stateService.getBranchProfileOverride(branch.id, profileId) || next;
   }
 
-  function resourceBackupDir(): string {
-    return `/data/cds/${stateService.projectSlug}/backups`;
+  function branchBackupLocation() {
+    return { slug: stateService.projectSlug, repoRoot: config.repoRoot };
   }
 
   function sanitizeBackupFileName(name: unknown): string {
@@ -8933,36 +8935,24 @@ export function createBranchRouter(deps: RouterDeps): Router {
     return `${service.id}-${branch.id}-${safeDatabase}-${runtime}-${reason}-${stamp}${resourceBackupExtension(runtime)}`;
   }
 
-  async function listResourceBackupEntries(service: InfraService, branch: BranchEntry, runtime: ResourceDatabaseRuntime, database?: string): Promise<ResourceBackupEntry[]> {
-    const dir = resourceBackupDir();
+  function matchesResourceBackup(name: string, prefix: string, runtime: ResourceDatabaseRuntime) {
     const ext = resourceBackupExtension(runtime);
-    const result = await shell.exec(
-      `mkdir -p ${shq(dir)} && find ${shq(dir)} -maxdepth 1 -type f -name ${shq(`${service.id}-${branch.id}-*${ext}`)} -printf '%f\t%s\t%T@\\n' | sort -r -k3`,
-      { timeout: 15_000 },
-    );
-    if (result.exitCode !== 0) {
-      throw new Error((result.stderr || result.stdout || '读取备份列表失败').trim());
-    }
-    return result.stdout
-      .split('\n')
-      .map((line) => line.trim())
-      .filter(Boolean)
-      .map((line) => {
-        const [name, sizeRaw, mtimeRaw] = line.split('\t');
-        const mtimeMs = Number(mtimeRaw) * 1000;
-        return {
-          id: name,
-          name,
-          sizeBytes: Number(sizeRaw) || 0,
-          createdAt: Number.isFinite(mtimeMs) ? new Date(mtimeMs).toISOString() : new Date().toISOString(),
-          runtime,
-          ...(database ? { database } : {}),
-        };
-      });
+    if (!name.startsWith(prefix) || !name.endsWith(ext)) return false;
+    const tail = name.slice(prefix.length, -ext.length);
+    return new RegExp('^[a-zA-Z0-9_]{1,64}-' + runtime + '-(?:manual|pre-restore)-[0-9]{8}T[0-9]{6}Z$').test(tail);
   }
 
-  async function statBackupEntry(fileName: string, runtime: ResourceDatabaseRuntime, database?: string): Promise<ResourceBackupEntry> {
-    const filePath = path.posix.join(resourceBackupDir(), fileName);
+  async function listResourceBackupEntries(service: InfraService, branch: BranchEntry, runtime: ResourceDatabaseRuntime, database?: string): Promise<ResourceBackupEntry[]> {
+    const prefix = `${service.id}-${branch.id}-`;
+    const files = await readBranchBackups(shell, branchBackupLocation(), prefix, resourceBackupExtension(runtime));
+    return files.filter(file => matchesResourceBackup(file.name, prefix, runtime)).map(({ name, size, mtime }) => ({
+      id: name, name, sizeBytes: size, createdAt: new Date(mtime * 1000).toISOString(),
+      runtime, ...(database ? { database } : {}),
+    }));
+  }
+
+  async function statBackupEntry(dir: string, fileName: string, runtime: ResourceDatabaseRuntime, database?: string): Promise<ResourceBackupEntry> {
+    const filePath = path.posix.join(dir, fileName);
     const stat = await shell.exec(`stat -c '%s\t%Y' ${shq(filePath)}`, { timeout: 10_000 });
     const [sizeRaw, mtimeRaw] = stat.stdout.trim().split('\t');
     const mtimeMs = Number(mtimeRaw) * 1000;
@@ -8993,19 +8983,19 @@ export function createBranchRouter(deps: RouterDeps): Router {
     if (!database || !/^[a-zA-Z0-9_]+$/.test(database)) {
       throw new Error(`数据库名不合法: ${database || '(empty)'}`);
     }
-    const dir = resourceBackupDir();
+    const dir = await writableBranchBackupDir(shell, branchBackupLocation());
     const fileName = makeResourceBackupFileName({ service, branch, runtime: 'mysql', database, reason });
     const filePath = path.posix.join(dir, fileName);
     const rootPassword = mysqlRootPassword(service);
-    const dumpCmd = `mysqldump -uroot${mysqlPasswordArg(rootPassword)} --single-transaction --quick --routines --triggers --events ${shq(database)} | gzip -c`;
+    const dumpCmd = `mysqldump -uroot${mysqlPasswordArg(rootPassword)} --single-transaction --quick --routines --triggers --events ${shq(database)}`;
     const result = await shell.exec(
-      `mkdir -p ${shq(dir)} && docker exec ${shq(service.containerName || '')} sh -c ${shq(dumpCmd)} > ${shq(filePath)}`,
+      publishBackupCommand(`docker exec ${shq(service.containerName || '')} sh -c ${shq(dumpCmd)} | gzip -c`, filePath),
       { timeout: 1_800_000 },
     );
     if (result.exitCode !== 0) {
       throw new Error(maskTextSecrets((result.stderr || result.stdout || 'MySQL 备份失败').trim(), [rootPassword]));
     }
-    const entry = await statBackupEntry(fileName, 'mysql', database);
+    const entry = await statBackupEntry(dir, fileName, 'mysql', database);
     stateService.appendActivityLog(projectId, {
       type: 'resource-backup',
       branchId: branch.id,
@@ -9036,18 +9026,18 @@ export function createBranchRouter(deps: RouterDeps): Router {
     if (!database || !/^[a-zA-Z0-9_]+$/.test(database)) {
       throw new Error(`数据库名不合法: ${database || '(empty)'}`);
     }
-    const dir = resourceBackupDir();
+    const dir = await writableBranchBackupDir(shell, branchBackupLocation());
     const fileName = makeResourceBackupFileName({ service, branch, runtime: 'postgres', database, reason });
     const filePath = path.posix.join(dir, fileName);
     const creds = postgresClientCredentials(service, branch);
     const result = await shell.exec(
-      `mkdir -p ${shq(dir)} && docker exec -e PGPASSWORD=${shq(creds.password)} ${shq(service.containerName || '')} pg_dump -U ${shq(creds.user)} -d ${shq(database)} --no-owner --no-privileges | gzip -c > ${shq(filePath)}`,
+      publishBackupCommand(`docker exec -e PGPASSWORD=${shq(creds.password)} ${shq(service.containerName || '')} pg_dump -U ${shq(creds.user)} -d ${shq(database)} --no-owner --no-privileges | gzip -c`, filePath),
       { timeout: 1_800_000 },
     );
     if (result.exitCode !== 0) {
       throw new Error(maskTextSecrets((result.stderr || result.stdout || 'PostgreSQL 备份失败').trim(), creds.secrets));
     }
-    const entry = await statBackupEntry(fileName, 'postgres', database);
+    const entry = await statBackupEntry(dir, fileName, 'postgres', database);
     stateService.appendActivityLog(projectId, {
       type: 'resource-backup',
       branchId: branch.id,
@@ -9075,7 +9065,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
       throw new Error(`MongoDB 服务当前未运行（status=${service.status}）`);
     }
     const database = mongoDatabaseForBranch(service, branch);
-    const dir = resourceBackupDir();
+    const dir = await writableBranchBackupDir(shell, branchBackupLocation());
     const fileName = makeResourceBackupFileName({ service, branch, runtime: 'mongodb', database, reason });
     const filePath = path.posix.join(dir, fileName);
     const creds = mongoCredentials(service, branch);
@@ -9089,13 +9079,13 @@ export function createBranchRouter(deps: RouterDeps): Router {
       creds.password,
     );
     const result = await shell.exec(
-      `mkdir -p ${shq(dir)} && ${invocationShellCommand(invocation)} > ${shq(filePath)}`,
+      publishBackupCommand(`${invocationShellCommand(invocation)}`, filePath),
       { timeout: 1_800_000, stdin: invocation.stdinPrefix },
     );
     if (result.exitCode !== 0) {
       throw new Error(maskTextSecrets((result.stderr || result.stdout || 'MongoDB 备份失败').trim(), creds.secrets));
     }
-    const entry = await statBackupEntry(fileName, 'mongodb', database);
+    const entry = await statBackupEntry(dir, fileName, 'mongodb', database);
     stateService.appendActivityLog(projectId, {
       type: 'resource-backup',
       branchId: branch.id,
@@ -9138,7 +9128,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
     if (service.status !== 'running') {
       throw new Error(`Redis 服务当前未运行（status=${service.status}）`);
     }
-    const dir = resourceBackupDir();
+    const dir = await writableBranchBackupDir(shell, branchBackupLocation());
     const fileName = makeResourceBackupFileName({ service, branch, runtime: 'redis', reason });
     const filePath = path.posix.join(dir, fileName);
     await runRedisCli(service, ['BGSAVE']).catch((err) => {
@@ -9149,13 +9139,13 @@ export function createBranchRouter(deps: RouterDeps): Router {
     const redisDir = redisConfigValue(await runRedisCli(service, ['CONFIG', 'GET', 'dir']), 'dir') || '/data';
     const redisFile = redisConfigValue(await runRedisCli(service, ['CONFIG', 'GET', 'dbfilename']), 'dbfilename') || 'dump.rdb';
     const result = await shell.exec(
-      `mkdir -p ${shq(dir)} && docker exec ${shq(service.containerName || '')} cat ${shq(path.posix.join(redisDir, redisFile))} > ${shq(filePath)}`,
+      publishBackupCommand(`docker exec ${shq(service.containerName || '')} cat ${shq(path.posix.join(redisDir, redisFile))}`, filePath),
       { timeout: 300_000 },
     );
     if (result.exitCode !== 0) {
       throw new Error((result.stderr || result.stdout || 'Redis RDB 备份失败').trim());
     }
-    const entry = await statBackupEntry(fileName, 'redis');
+    const entry = await statBackupEntry(dir, fileName, 'redis');
     stateService.appendActivityLog(projectId, {
       type: 'resource-backup',
       branchId: branch.id,
@@ -9277,14 +9267,12 @@ export function createBranchRouter(deps: RouterDeps): Router {
       throw new Error(`当前 ${runtime} 备份只支持 ${ext} 文件`);
     }
     const prefix = `${scope.service.id}-${scope.branch.id}-`;
-    if (!fileName.startsWith(prefix)) {
+    if (!matchesResourceBackup(fileName, prefix, runtime)) {
       throw new Error(`备份文件不属于当前资源或分支: ${fileName}`);
     }
-    const filePath = path.posix.join(resourceBackupDir(), fileName);
-    const exists = await shell.exec(`test -f ${shq(filePath)}`, { timeout: 10_000 });
-    if (exists.exitCode !== 0) {
-      throw new Error(`备份文件不存在: ${fileName}`);
-    }
+    const [match] = await readBranchBackups(shell, branchBackupLocation(), prefix, ext, fileName);
+    if (!match) throw new Error(`备份文件不存在: ${fileName}`);
+    const filePath = path.posix.join(match.directory, fileName);
     return { fileName, filePath };
   }
 
@@ -11573,6 +11561,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
     const projectId = branch.projectId || 'default';
     const m = assertProjectAccess(req as any, projectId);
     if (m) { res.status(m.status).json(m.body); return; }
+    res.locals.cdsIncidentTarget = { projectId: branch.projectId || 'default', branchId: branch.id };
     const resourceId = decodeResourceId(req.params.resourceId);
     const resources = await getBranchResourceSnapshot(branch);
     const resource = resources.find((item) => item.id === resourceId);
@@ -11589,9 +11578,11 @@ export function createBranchRouter(deps: RouterDeps): Router {
     try {
       const database = resourceDatabaseForRuntime(runtime as ResourceDatabaseRuntime, rawInfra, branch);
       const backups = await listResourceBackupEntries(rawInfra, branch, runtime as ResourceDatabaseRuntime, database);
-      res.json({ branchId: branch.id, resourceId, runtime, database, backups, directory: resourceBackupDir(), supported: true });
+      res.json({ branchId: branch.id, resourceId, runtime, database, backups, supported: true });
     } catch (err) {
-      res.status(500).json({ error: (err as Error).message });
+      const problem = err instanceof BackupStorageError ? err : new BackupStorageError('backup_storage_unavailable');
+      res.locals.cdsIncidentCode = problem.code;
+      res.status(problem.code === 'backup_name_conflict' ? 409 : 503).json({ error: problem.message, code: problem.code });
     }
   });
 
@@ -11604,6 +11595,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
     const projectId = branch.projectId || 'default';
     const m = assertProjectAccess(req as any, projectId);
     if (m) { res.status(m.status).json(m.body); return; }
+    res.locals.cdsIncidentTarget = { projectId: branch.projectId || 'default', branchId: branch.id };
     const resourceId = decodeResourceId(req.params.resourceId);
     const resources = await getBranchResourceSnapshot(branch);
     const resource = resources.find((item) => item.id === resourceId);
@@ -11659,6 +11651,11 @@ export function createBranchRouter(deps: RouterDeps): Router {
         note: `${resource.displayName} 手动备份失败：${(err as Error).message}`,
       });
       stateService.save();
+      if (err instanceof BackupStorageError) {
+        res.locals.cdsIncidentCode = err.code;
+        res.status(err.code === 'backup_name_conflict' ? 409 : 503).json({ error: err.message, code: err.code });
+        return;
+      }
       res.status(500).json({ error: (err as Error).message });
     } finally {
       await stateService.finishInfraMaintenanceJob(maintenanceJob.id, maintenanceSucceeded ? 'completed' : 'failed');
@@ -11674,6 +11671,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
     const projectId = branch.projectId || 'default';
     const m = assertProjectAccess(req as any, projectId);
     if (m) { res.status(m.status).json(m.body); return; }
+    res.locals.cdsIncidentTarget = { projectId: branch.projectId || 'default', branchId: branch.id };
     const resourceId = decodeResourceId(req.params.resourceId);
     const resources = await getBranchResourceSnapshot(branch);
     const resource = resources.find((item) => item.id === resourceId);
@@ -11735,6 +11733,11 @@ export function createBranchRouter(deps: RouterDeps): Router {
         note: `${resource.displayName} 恢复失败：${(err as Error).message}`,
       });
       stateService.save();
+      if (err instanceof BackupStorageError) {
+        res.locals.cdsIncidentCode = err.code;
+        res.status(err.code === 'backup_name_conflict' ? 409 : 503).json({ error: err.message, code: err.code });
+        return;
+      }
       const message = (err as Error).message;
       res.status(message.includes('备份文件不属于当前资源或分支') ? 409 : 500).json({ error: message });
     } finally {
@@ -14002,6 +14005,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
     const workflowRunUrl = typeof req.body?.workflowRunUrl === 'string' ? req.body.workflowRunUrl.trim() : '';
     const dryRun = req.body?.dryRun === true || req.query?.dryRun === '1' || req.query?.dryRun === 'true';
     const profiles = stateService.getEffectiveProfilesForBranch(entry);
+    const observed = ciDiagnosisSnapshot(entry);
     const plan = preparePrebuiltImageClaim(entry, profiles, {
       commitSha,
       workflowRunUrl,
@@ -14031,13 +14035,26 @@ export function createBranchRouter(deps: RouterDeps): Router {
       res.status(evidence.status).json({ error: evidence.error, message: evidence.message }); return;
     }
     const current = stateService.getBranch(id);
-    if (!current || current !== entry || current.ciTargetSha !== plan.previous.ciTargetSha
+    if (!current || current !== entry || ciDiagnosisSnapshot(current) !== observed || current.ciTargetSha !== plan.previous.ciTargetSha
       || current.githubCommitSha !== plan.previous.githubCommitSha) {
       res.status(409).json({ error: 'ci_target_changed', message: '核对期间分支目标已更新，未覆盖新状态；请重试。' }); return;
     }
 
+    const prior = current.ciRunTiming;
+    const timing = evidence.timing;
+    const sameTarget = prior && prior.targetSha === commitSha;
+    if (sameTarget && (!timing || timing.runId < prior.runId
+      || (timing.runId === prior.runId && timing.attempt < prior.attempt))) {
+      res.status(409).json({ error: 'ci_target_changed', message: '该提交已有更新的构建记录，或当前回执无法确认轮次。请核对最新运行后再认领。' }); return;
+    }
+    const sameRun = sameTarget && timing && prior.runId === timing.runId && prior.attempt === timing.attempt;
+    // 同一 SHA 上的补构建也有自己的时间线。旧回执没有轮次时清空计时，不借用上一轮。
     plan.patch.ciWorkflowRunUrl = evidence.workflowRunUrl;
-    plan.noChange = plan.noChange && plan.previous.ciWorkflowRunUrl === evidence.workflowRunUrl;
+    plan.patch.ciRunTiming = timing ? {
+      ...timing, receivedAt: (sameRun && prior?.receivedAt) || new Date().toISOString(),
+    } : undefined;
+    plan.noChange = plan.noChange && plan.previous.ciWorkflowRunUrl === evidence.workflowRunUrl
+      && Boolean(sameRun || (!prior && !timing));
 
     if (!dryRun) {
       stateService.updateBranchGithubMeta(id, plan.patch);
@@ -14054,6 +14071,9 @@ export function createBranchRouter(deps: RouterDeps): Router {
             ciTargetSha: plan.patch.ciTargetSha,
             ciWorkflowConclusion: plan.patch.ciWorkflowConclusion,
             ciWorkflowRunUrl: plan.patch.ciWorkflowRunUrl,
+            ciImageError: plan.patch.ciImageError,
+            ciWaitingSince: plan.patch.ciWaitingSince,
+            ciDiagnosis: null,
           },
           ts: plan.patch.lastPushAt,
         },
@@ -25988,8 +26008,9 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
           commitSelfRestartState(true);
         },
       }, maintenanceOwner);
-      await scheduleDetachedCdsRestart({ branchLabel: branch, source: 'api.self-restart', delayMs: 500,
+      const confirmRestart = await scheduleDetachedCdsRestart({ response: res, branchLabel: branch, source: 'api.self-restart', delayMs: 500,
         maintenanceOwner, flushResult: restartFlush });
+      confirmRestart?.(); // Restart-only has no new artifact checkpoint. The final SSE must still finish.
       sendSSE(res, 'step', {
         step: 'restart',
         status: 'running',
@@ -26133,6 +26154,7 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
     let requestedBaseSha: string | undefined;
     const targetUnconfirmed = new Error('无法核对等待开始时的远端版本。');
     let checkpoint: Awaited<ReturnType<typeof createSelfUpdateCheckpoint>> | undefined, keepUpdate = false;
+    let confirmRetained: (() => void) | undefined;
     const rollbackCheckpoint = async (): Promise<void> => {
       maintenanceComplete = false;
       selfMaintenance.requestStop(maintenanceOwner);
@@ -26985,7 +27007,7 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
           });
         },
       }, maintenanceOwner);
-      await scheduleDetachedCdsRestart({ branchLabel: branch || '', source: 'api.self-update', delayMs: 500,
+      confirmRetained = await scheduleDetachedCdsRestart({ response: res, branchLabel: branch || '', source: 'api.self-update', delayMs: 500,
         maintenanceOwner, flushResult: restartFlush, rollback: rollbackCheckpoint });
       keepUpdate = true;
 
@@ -27044,7 +27066,7 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
     } finally {
       try {
         if (keepUpdate) {
-          if (maintenanceOwner.restartScheduled) checkpoint?.retainForRestart();
+          if (maintenanceOwner.restartScheduled) checkpoint?.retainForRestart(confirmRetained);
           else {
             try { await checkpoint?.commit(); }
             catch (error) { console.warn('[self-update] 更新已保留，但恢复副本清理未确认', error); }
@@ -27227,6 +27249,7 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
     let forceSyncTransitionMode: string | undefined;
     let forceSyncTransitionReason: string | undefined;
     let checkpoint: Awaited<ReturnType<typeof createSelfUpdateCheckpoint>> | undefined, keepUpdate = false;
+    let confirmRetained: (() => void) | undefined;
     const rollbackCheckpoint = async (): Promise<void> => {
       maintenanceComplete = false;
       selfMaintenance.requestStop(maintenanceOwner);
@@ -27982,7 +28005,7 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
           });
         },
       }, maintenanceOwner);
-      await scheduleDetachedCdsRestart({ branchLabel: target, source: 'api.self-force-sync',
+      confirmRetained = await scheduleDetachedCdsRestart({ response: res, branchLabel: target, source: 'api.self-force-sync',
         maintenanceOwner, flushResult: restartFlush, rollback: rollbackCheckpoint });
       keepUpdate = true;
 
@@ -28040,7 +28063,7 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
     } finally {
       try {
         if (keepUpdate) {
-          if (maintenanceOwner.restartScheduled) checkpoint?.retainForRestart();
+          if (maintenanceOwner.restartScheduled) checkpoint?.retainForRestart(confirmRetained);
           else {
             try { await checkpoint?.commit(); }
             catch (error) { console.warn('[self-force-sync] 更新已保留，但恢复副本清理未确认', error); }
@@ -28228,12 +28251,19 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
       res.status(404).json({ error: `分支 "${slug}" 不存在` });
       return;
     }
+    const access = assertProjectAccess(req as any, branch.projectId || 'default');
+    if (access) { res.status(403).json({ error: access }); return; }
     if (schedulerService.isPinned(branch)) {
       res.status(409).json({ error: `分支 "${slug}" 已固定,无法手动休眠` });
       return;
     }
     try {
-      await schedulerService.markCold(slug);
+      // Never accept the caller's claimed trigger or a reason from the request body.
+      await schedulerService.markCold(slug, isAuthenticatedHuman(req) ? 'manual' : 'api');
+      if (stateService.getBranch(slug)?.heatState !== 'cold') {
+        res.status(409).json({ error: '分支休眠尚未确认，请检查调度器和在途操作' });
+        return;
+      }
       res.json({ ok: true, slug, heatState: 'cold' });
     } catch (err) {
       res.status(500).json({ error: (err as Error).message });

@@ -1,4 +1,5 @@
 import { followBranchConsole } from '@/hooks/useCdsEvents';
+import { subscribeActivityStream } from '@/lib/activityStream';
 import { watchStreamDeadline } from '@/lib/streamDeadline';
 import { reconnectDelayMs } from '@/lib/cdsReconnectPolicy';
 import { beginExperience, useExperienceReady, observeExperienceStream } from '@/lib/experience-diagnostics';
@@ -9,6 +10,7 @@ import { BranchSearchDropdown } from '@/components/branch/BranchSearchDropdown';
 import type { RemoteBranch } from '@/lib/remoteBranches';
 import { useRemoteBranches } from '@/hooks/useRemoteBranches';
 import { MotionLink as Link, useSurfaceNavigate as useNavigate } from '@/components/layout/RouteMotion';
+import { formatDuration } from '@/components/monitoring/metrics';
 import { consoleAccountIdentity } from '@/lib/consoleIdentity';
 import { rememberRelationReturn, relationRestoreForVisit, consumeRelationRestore } from '@/lib/relationReturn';
 import { SurfaceCard, findSurfaceCard, useCardDrawer } from '@/components/layout/SurfaceCard';
@@ -446,77 +448,6 @@ interface ActivityEvent {
   userAgent?: string;
 }
 
-interface SlowHttpEndpoint {
-  endpoint: string;
-  method: string;
-  requestKind?: HttpRequestKind;
-  count: number;
-  errorCount: number;
-  errorRate: number;
-  avgMs: number;
-  p50Ms: number;
-  p95Ms: number;
-  maxMs: number;
-  slowest: {
-    ts: string;
-    requestId: string;
-    status: number;
-    durationMs: number;
-    path: string;
-    branchId?: string | null;
-    profileId?: string | null;
-  };
-}
-
-type HttpRequestKind = 'user-traffic' | 'control-plane' | 'deploy' | 'container-op' | 'polling' | 'sse';
-
-interface ActiveHttpRequest {
-  id: string;
-  startedAt: string;
-  ageMs: number;
-  layer: 'master' | 'master-proxy' | 'forwarder';
-  requestKind: HttpRequestKind;
-  requestId: string;
-  method: string;
-  host?: string;
-  path: string;
-  branchId?: string | null;
-  profileId?: string | null;
-  upstream?: string | null;
-}
-
-interface PerfOverviewResponse {
-  ok: boolean;
-  disabled?: boolean;
-  sampleSize: number;
-  durationSampleSize?: number;
-  noiseCount?: number;
-  total?: number;
-  window?: {
-    newest?: string | null;
-    oldest?: string | null;
-  };
-  endpoints?: SlowHttpEndpoint[];
-  slowEndpoints?: SlowHttpEndpoint[];
-  slowByKind?: {
-    userTraffic?: SlowHttpEndpoint[];
-    controlPlane?: SlowHttpEndpoint[];
-    deploy?: SlowHttpEndpoint[];
-    containerOp?: SlowHttpEndpoint[];
-    polling?: SlowHttpEndpoint[];
-    sse?: SlowHttpEndpoint[];
-  };
-  activeRequests?: ActiveHttpRequest[];
-  activeSummary?: {
-    total: number;
-    over10s: number;
-    over30s: number;
-    over60s: number;
-    byKind: Record<HttpRequestKind, number>;
-  };
-  message?: string;
-}
-
 interface FocusBranchEventDetail {
   projectId?: string;
   branchId?: string;
@@ -580,11 +511,6 @@ function parseSseJson<T>(event: Event): T | null {
     return null;
   }
 }
-
-type SlowHttpState =
-  | { status: 'idle' | 'loading' }
-  | { status: 'error'; message: string }
-  | { status: 'ok'; data: PerfOverviewResponse };
 
 type BranchAction = {
   kind: 'preview' | 'open' | 'deploy' | 'restart' | 'pull' | 'stop' | 'create' | 'favorite' | 'reset' | 'delete' | 'rebuild';
@@ -675,44 +601,6 @@ function failureSuggestion(message: string, log: string[], branch?: BranchSummar
     return `先打开详情页查看 ${failedServices.map((service) => service.profileId).join(', ')} 的构建日志和容器日志。`;
   }
   return '打开分支详情查看构建日志；若配置无误，重置异常后重新部署。';
-}
-
-function formatDuration(ms: number): string {
-  const seconds = Math.max(0, Math.round(ms / 1000));
-  if (seconds < 60) return `${seconds}s`;
-  const minutes = Math.floor(seconds / 60);
-  const rest = seconds % 60;
-  return rest ? `${minutes}m ${rest}s` : `${minutes}m`;
-}
-
-function formatLatency(ms: number): string {
-  if (!Number.isFinite(ms)) return '0ms';
-  if (ms < 1000) return `${Math.max(0, Math.round(ms))}ms`;
-  return formatDuration(ms);
-}
-
-function requestKindLabel(kind?: HttpRequestKind): string {
-  switch (kind) {
-    case 'user-traffic': return '用户访问';
-    case 'control-plane': return '控制面';
-    case 'deploy': return '部署';
-    case 'container-op': return '容器操作';
-    case 'polling': return '轮询';
-    case 'sse': return '长连接';
-    default: return '未分类';
-  }
-}
-
-function requestKindTone(kind?: HttpRequestKind): string {
-  switch (kind) {
-    case 'user-traffic': return 'border-ok/30 bg-ok-soft text-ok';
-    case 'deploy': return 'border-warn/30 bg-warn-soft text-warn';
-    case 'container-op': return 'border-warn/30 bg-warn-soft text-warn';
-    case 'control-plane': return 'border-info/30 bg-info-soft text-info';
-    case 'polling': return 'border-muted-foreground/20 bg-muted/30 text-muted-foreground';
-    case 'sse': return 'border-violet-500/30 bg-violet-500/10 text-violet-700';
-    default: return 'border-border bg-muted/30 text-muted-foreground';
-  }
 }
 
 function formatShortTime(value: string): string {
@@ -1851,6 +1739,7 @@ const loadBranchDrawer = () => loadBranchDrawerModule().then((mod) => {
   cachedBranchDrawerComponent = mod.BranchDetailDrawer;
   return mod;
 });
+const RequestOverview = lazy(() => import('@/components/monitoring/RequestOverview'));
 const LazyBranchDetailDrawer = lazy(() => loadBranchDrawer()
   .then(({ BranchDetailDrawer }) => ({ default: BranchDetailDrawer })));
 function warmBranchDrawer() {
@@ -1925,7 +1814,6 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
     }).catch(() => { /* best-effort */ }).finally(() => window.clearTimeout(timeout));
     return () => { window.clearTimeout(timeout); clear(); controller.abort(); };
   }, [canManageConsole, healthRead]);
-  const [slowHttpState, setSlowHttpState] = useState<SlowHttpState>({ status: 'idle' });
   const [redeployFailedRunning, setRedeployFailedRunning] = useState(false);
   const [cleanupDamagedRunning, setCleanupDamagedRunning] = useState(false);
   const [showArchived, setShowArchived] = useState(() => restoredRelationTask?.showArchived || false);
@@ -1934,6 +1822,13 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
   const [allProjects, setAllProjects] = useState<ProjectSummary[]>([]);
   const [selectedBranchId, setSelectedBranchId] = useState<string | null>(null);
   const [opsDrawerOpen, setOpsDrawerOpen] = useState(false);
+  const monitoringOpen = state.status === 'ok' && opsDrawerOpen;
+  // Start the live read alongside the dialog chunk, only on open. The page's
+  // warning badge already owns the first five seconds of this account's data.
+  useLayoutEffect(() => {
+    if (!monitoringOpen || !canManageConsole || !relationActor || document.hidden) return;
+    return healthRead.start(signal => apiRequest<PerfHealth>('/api/cds-system/perf-health', { signal }));
+  }, [monitoringOpen, canManageConsole, relationActor, healthRead]);
   const projectNoticesAvailable = state.status === 'ok' && !state.projectWarning;
   const noticeProject = useMemo(() => (
     state.status === 'ok' ? state.project : projectId ? fallbackProjectSummary(projectId) : null
@@ -2548,30 +2443,6 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
   // 搜索建议独立于主列表。不开选择器就不占 Git 执行槽。
   const remote = useRemoteBranches(projectId, branchSearchOpen && state.status === 'ok');
 
-  const refreshSlowHttp = useCallback(async () => {
-    setSlowHttpState((current) => current.status === 'ok' ? current : { status: 'loading' });
-    try {
-      const data = await apiRequest<PerfOverviewResponse>('/api/perf/overview?sample=1000&top=8', {
-        headers: { 'X-CDS-Poll': 'true' },
-      });
-      setSlowHttpState({ status: 'ok', data });
-    } catch (err) {
-      const message = err instanceof ApiError ? err.message : String(err);
-      setSlowHttpState({ status: 'error', message });
-    }
-  }, []);
-
-  // 运维抽屉打开时刷新「慢接口」数据（cluster/executor/host-stats 已由
-  // MonitoringDialog 内部 useMonitoringData 自取，不在此重复轮询 —— Bugbot Low）。
-  useEffect(() => {
-    if (!opsDrawerOpen) return;
-    void refreshSlowHttp();
-    const timer = window.setInterval(() => {
-      void refreshSlowHttp();
-    }, 30_000);
-    return () => window.clearInterval(timer);
-  }, [opsDrawerOpen, refreshSlowHttp]);
-
   // 一次性拉所有项目列表给 Crumb 上的项目切换 dropdown 用。
   // 失败静默降级到"无 dropdown,但 Crumb 项目名仍能跳 /project-list"。
   useEffect(() => {
@@ -2946,18 +2817,11 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
   useEffect(() => {
     if (pauseStream || (combineActivity && !separateActivity)) return;
     if (!canManageConsole) return;
-    const diagnostics = observeExperienceStream(apiUrl('/api/activity-stream'));
-    const source = new EventSource(diagnostics.url);
-    source.onopen = diagnostics.open;
-    source.onmessage = event => acceptActivity(diagnostics.frame(event.data, () => parseSseJson<ActivityEvent>(event)));
-    source.onerror = () => {
-      diagnostics.error();
-      // 2026-05-28 之前注释说 "let browser retry",但 Cloudflare 偶发 400 时
-      // 浏览器每 3s 重试会产生 400 风暴。改为单次 close 阻断,真断了由其他
-      // 拉取路径兜底(host-stats setInterval 还在跑)。
-      try { source.close(); } catch { /* tolerate */ }
-    };
-    return () => { diagnostics.stop(); source.close(); };
+    return subscribeActivityStream(
+      () => observeExperienceStream(apiUrl('/api/activity-stream')),
+      event => parseSseJson<ActivityEvent>(event),
+      acceptActivity,
+    );
   }, [canManageConsole, combineActivity, separateActivity, pauseStream, acceptActivity]);
 
   const allBranches = state.status === 'ok' ? state.branches : [];
@@ -4457,15 +4321,6 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
     ? Math.max(0, state.capacity.maxContainers - state.capacity.runningContainers)
     : null;
   const selectedCapacityWarning = state.status === 'ok' ? capacityMessage(state.capacity, selectedBranches) : '';
-  const slowHttpData = slowHttpState.status === 'ok' ? slowHttpState.data : null;
-  const activeHttpRequests = slowHttpData?.activeRequests || [];
-  const slowHttpSections = [
-    { key: 'userTraffic', title: '用户访问慢榜', items: slowHttpData?.slowByKind?.userTraffic || [] },
-    { key: 'controlPlane', title: '控制面慢榜', items: slowHttpData?.slowByKind?.controlPlane || [] },
-    { key: 'deploy', title: '部署慢榜', items: slowHttpData?.slowByKind?.deploy || [] },
-    { key: 'containerOp', title: '容器操作慢榜', items: slowHttpData?.slowByKind?.containerOp || [] },
-  ];
-
   /*
    * Render — Week 4.6 visual rebuild.
    *
@@ -5935,7 +5790,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
           </Suspense>
         )}
 
-        {state.status === 'ok' && opsDrawerOpen ? (
+        {monitoringOpen ? (
           <MonitoringDialog
             open={opsDrawerOpen}
             takeHealth={canManageConsole && relationActor ? healthRead.take : undefined}
@@ -6134,103 +5989,7 @@ function ProjectBranchList({ projectId }: { projectId: string }): JSX.Element {
                 value: 'requests',
                 label: '请求观测',
                 icon: <Activity className="h-4 w-4 shrink-0" />,
-                content: (
-                  <div>
-                    <div className="mb-3 flex items-center justify-between gap-3">
-                      <div>
-                        <h2 className="text-sm font-semibold">请求观测</h2>
-                        <div className="mt-1 text-xs text-muted-foreground">正在运行请求和已完成慢榜分开统计</div>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <Button type="button" variant="ghost" size="icon" onClick={() => void refreshSlowHttp()} title="刷新请求观测">
-                          <RefreshCw />
-                        </Button>
-                        <Gauge className="h-4 w-4 text-muted-foreground" />
-                      </div>
-                    </div>
-                    {slowHttpState.status === 'idle' || slowHttpState.status === 'loading' ? (
-                      <ContentLoading label="读取 HTTP 耗时样本" variant="table" />
-                    ) : slowHttpState.status === 'error' ? (
-                      <div className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-3 text-xs text-destructive">
-                        {slowHttpState.message}
-                      </div>
-                    ) : slowHttpData?.disabled ? (
-                      <div className="rounded-md border border-dashed border-border px-3 py-3 text-xs text-muted-foreground">
-                        {slowHttpData.message || 'HTTP 持久化日志未启用'}
-                      </div>
-                    ) : !slowHttpData ? (
-                      <div className="rounded-md border border-dashed border-border px-3 py-3 text-xs text-muted-foreground">
-                        暂无 HTTP 耗时样本。
-                      </div>
-                    ) : (
-                      <div className="space-y-2">
-                        <div className="grid grid-cols-3 gap-2">
-                          <MetricTile label="样本" value={`${slowHttpData.sampleSize}`} />
-                          <MetricTile label="耗时样本" value={`${slowHttpData.durationSampleSize ?? slowHttpData.sampleSize}`} />
-                          <MetricTile label="运行中" value={`${slowHttpData.activeSummary?.total ?? activeHttpRequests.length}`} />
-                        </div>
-                        <div className="rounded-md border border-border bg-muted/15 px-2.5 py-2 text-xs">
-                          <div className="mb-2 flex items-center justify-between gap-2">
-                            <span className="font-medium">正在运行长请求</span>
-                            <span className="text-muted-foreground">
-                              10s+ {slowHttpData.activeSummary?.over10s ?? 0} / 30s+ {slowHttpData.activeSummary?.over30s ?? 0} / 60s+ {slowHttpData.activeSummary?.over60s ?? 0}
-                            </span>
-                          </div>
-                          {activeHttpRequests.length === 0 ? (
-                            <div className="rounded border border-dashed border-border px-2 py-2 text-muted-foreground">当前没有运行中的 HTTP 请求。</div>
-                          ) : (
-                            <div className="max-h-32 space-y-1 overflow-y-auto pr-1">
-                              {activeHttpRequests.slice(0, 8).map((item) => (
-                                <div key={item.id} className="flex items-center gap-2 rounded border border-border bg-background/60 px-2 py-1.5">
-                                  <span className={`rounded border px-1.5 py-0.5 ${requestKindTone(item.requestKind)}`}>{requestKindLabel(item.requestKind)}</span>
-                                  <span className="rounded border border-border px-1.5 py-0.5 font-mono">{item.method}</span>
-                                  <code className="min-w-0 flex-1 truncate font-mono" title={`${item.host || ''}${item.path}`}>{item.path}</code>
-                                  <span className="font-mono text-warn">{formatLatency(item.ageMs)}</span>
-                                </div>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-                        <div className="max-h-72 space-y-2 overflow-y-auto pr-1">
-                          {slowHttpSections.map((section) => (
-                            <div key={section.key} className="rounded-md border border-border bg-muted/10 px-2.5 py-2 text-xs">
-                              <div className="mb-1.5 flex items-center justify-between gap-2">
-                                <span className="font-medium">{section.title}</span>
-                                <span className="text-muted-foreground">{section.items.length} 个端点</span>
-                              </div>
-                              {section.items.length === 0 ? (
-                                <div className="rounded border border-dashed border-border px-2 py-2 text-muted-foreground">暂无样本。</div>
-                              ) : (
-                                <div className="space-y-1.5">
-                                  {section.items.slice(0, 5).map((item, index) => (
-                                    <div key={`${section.key}:${item.method}:${item.endpoint}`} className="rounded border border-border bg-background/60 px-2 py-1.5">
-                                      <div className="flex items-center gap-2">
-                                        <span className="w-5 text-right font-mono text-muted-foreground">#{index + 1}</span>
-                                        <span className={`rounded border px-1.5 py-0.5 ${requestKindTone(item.requestKind)}`}>{requestKindLabel(item.requestKind)}</span>
-                                        <span className="rounded border border-border px-1.5 py-0.5 font-mono">{item.method}</span>
-                                        <code className="min-w-0 flex-1 truncate font-mono" title={`${item.method} ${item.endpoint}`}>
-                                          {item.endpoint}
-                                        </code>
-                                        <span className="font-mono text-warn">{formatLatency(item.p95Ms)}</span>
-                                      </div>
-                                      <div className="mt-1 flex flex-wrap gap-2 text-muted-foreground">
-                                        <span>count {item.count}</span>
-                                        <span>avg {formatLatency(item.avgMs)}</span>
-                                        <span>max {formatLatency(item.maxMs)}</span>
-                                        {item.errorCount > 0 ? <span className="text-destructive">error {item.errorCount}</span> : null}
-                                        <span className="ml-auto font-mono">requestId {item.slowest.requestId}</span>
-                                      </div>
-                                    </div>
-                                  ))}
-                                </div>
-                              )}
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                ),
+                content: <RequestOverview />,
               },
             ]}
           />

@@ -61,7 +61,7 @@ import {
 import { useNavigate, useLocation } from 'react-router-dom';
 import { GlassCard } from '@/components/design/GlassCard';
 import { TabBar } from '@/components/design/TabBar';
-import { useIsMobile } from '@/hooks/useBreakpoint';
+import { useBreakpoint, useIsMobile } from '@/hooks/useBreakpoint';
 import { useReaderChromeStore } from '@/stores/readerChromeStore';
 import { useEdgeToEdgeMain } from '@/hooks/useEdgeToEdgeMain';
 import { TipsEntryButton } from '@/components/daily-tips/TipsEntryButton';
@@ -81,7 +81,7 @@ import { SyncCenterDialog } from './SyncCenterDialog';
 import { GitHubSyncWizard } from './GitHubSyncWizard';
 import { listPeerSyncRuns } from '@/services/real/peerSync';
 import { updateDocumentStorePins } from '@/services/real/userPreferences';
-import { ConnectAiDialog } from './ConnectAiDialog';
+import { MAP_CONSOLE } from '@/lib/agentAccessPrompts';
 import { describeShareScope, isLiveShareLink, pickScopeShareLinks, resolveInitialShareScope, shareLinkUrl, upsertShareLink, type ShareScope } from './shareScope';
 import { ShareLinkPanel } from './ShareLinkPanel';
 import {
@@ -223,7 +223,7 @@ import {
   vaultListSessions,
   vaultLoadSessionFile,
 } from './recordingVault';
-import { ReprocessChatDrawer, saveActiveShortVideoRun } from './ReprocessChatDrawer';
+import { ReprocessChatDrawer, saveActiveShortVideoRun, type ReadingDraft } from './ReprocessChatDrawer';
 import { ShortVideoRunIndicator } from './ShortVideoRunIndicator';
 import { ViewersDrawer } from './ViewersDrawer';
 import { useReprocessRunStore, selectStreamingByEntry } from '@/stores/reprocessRunStore';
@@ -1392,6 +1392,14 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
     selection?: import('@/components/context-ask/MicroReplace').TextSelection;
     initialInput?: string;
   } | null>(null);
+  // 草稿只在本次知识库阅读期间保留，按账号、文档隔离。文档切换后不能继续操作上一篇。
+  const [readingDrafts] = useState(() => new Map<string, ReadingDraft>());
+  const { width: readerWidth } = useBreakpoint();
+  const dockAsk = !!reprocessTarget?.id && reprocessTarget.id === selectedEntryId
+    && reprocessTarget.mode !== 'short-video' && readerWidth >= 1200;
+  useEffect(() => {
+    setReprocessTarget(current => current?.id && current.id !== selectedEntryId ? null : current);
+  }, [selectedEntryId]);
   /** 当前打开的「单篇文档分享」目标（null = 未打开） */
   const [docShareTarget, setDocShareTarget] = useState<{ id: string; title: string } | null>(null);
   /** 新建后需要自动进入编辑态的文档 id（用一次即清） */
@@ -2405,9 +2413,9 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
       {storeMenu}
     </div>
   );
+  const readerTutorial = <TipsEntryButton compact className="w-full" />;
   const readerActions = (
     <>
-      <TipsEntryButton compact />
       {/* 旧版同步链接徽章：仅当本库已加入同步配对时显示，点击进入隐藏兼容管理面板。 */}
       <StoreSyncBadge storeId={store.id} onManage={onOpenLegacySyncPanel} />
       {sourceVideo && <QuickVideoJobLink job={sourceVideo} from="knowledge" />}
@@ -2552,7 +2560,7 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
       )}
 
       {/* 左右分栏文档浏览器。桌面贴满主区（edgeToEdgeMain），外面不再套圆角框 */}
-      <div className={`flex-1 min-h-0 flex flex-col ${isMobile ? 'pt-3' : ''}`}>
+      <div className={`flex-1 min-h-0 flex flex-col ${isMobile ? 'pt-3' : ''} ${dockAsk ? 'reader-ask-room' : ''}`}>
         {/* 空库与首次加载时左栏还没挂出来，库头与动作得自己站一行，否则这一屏连返回都没有 */}
         {!isMobile && (loading || entries.length === 0) && (
           <div className="flex h-14 shrink-0 items-center gap-2 px-4" style={{ borderBottom: '1px solid var(--border-subtle)' }}>
@@ -2637,7 +2645,7 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
                 </button>
               )}
             </>
-          ) : undefined}
+          ) : readerTutorial}
           tagColors={(store.tagColors ?? {}) as Record<string, import('@/lib/tagPalette').TagColorKey>}
           onTagColorsChange={(next) => {
             // 乐观更新本地立刻反映；服务器保存走 single-flight 队列。
@@ -2698,6 +2706,7 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
           enableSelectionAi={canWriteEntries && hasWritingPermission}
           loadContent={loadContent}
           onCreateFolder={handleCreateFolder}
+          hideCreateFab={!!reprocessTarget}
           onCreateDocument={handleCreateDocument}
           onCreateWriting={() => navigate(`/document-store/${storeId}/write`)}
           onUploadFile={() => fileInputRef.current?.click()}
@@ -2782,7 +2791,10 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
           onQuickRecord={() => navigate('/document-store?quickRecord=1')}
           onReprocess={(id, selection) => {
             const entry = entries.find(e => e.id === id);
-            if (entry) setReprocessTarget({ id, title: entry.title, selection });
+            if (entry) {
+              setSelectedEntryId(id);
+              setReprocessTarget({ id, title: entry.title, selection });
+            }
           }}
           onAskRecording={(id) => {
             const entry = entries.find(e => e.id === id);
@@ -3218,7 +3230,9 @@ function StoreDetailView({ storeId, onBack, onOpenLibrary, onOpenLegacySyncPanel
       <AnimatePresence>
         {reprocessTarget && (
           <ReprocessChatDrawer
-            key={`${reprocessTarget.mode ?? 'document'}:${reprocessTarget.id ?? 'tool'}:${reprocessTarget.initialInput ?? ''}`}
+            key={JSON.stringify([currentUserId, storeId, reprocessTarget.id, reprocessTarget.mode, reprocessTarget.initialInput])}
+            docked={dockAsk}
+            drafts={reprocessTarget.id && currentUserId ? readingDrafts : undefined}
             entryId={reprocessTarget.id}
             entryTitle={reprocessTarget.title}
             saveSelection={canWriteEntries && hasWritingPermission ? handleSaveContent : undefined}
@@ -3491,8 +3505,6 @@ export function DocumentStorePage() {
   const [teamScope, setTeamScope] = useState<TeamScope>(() => useTeamStore.getState().getScope('document-store'));
   const [showCreate, setShowCreate] = useState(false);
   const [showSendToPeer, setShowSendToPeer] = useState(false);
-  /** 「接入 AI」：当场签发一个 document-store:write 长效 Key（谁需要谁签发） */
-  const [showOpenApi, setShowOpenApi] = useState(false);
   const [showListTrash, setShowListTrash] = useState(false);
   const [listMoreOpen, setListMoreOpen] = useState(false);
   const listMoreRef = useRef<HTMLDivElement>(null);
@@ -4427,7 +4439,7 @@ export function DocumentStorePage() {
                       <MoreItem icon={<BarChart3 size={14} />} label="访客统计" onClick={() => { setListMoreOpen(false); setShowAccountViewers(true); }} />
                       {/* 一次选多个库同步到另一个节点；单库同步走库内左上角那颗双向箭头 */}
                       <MoreItem icon={<ArrowLeftRight size={14} />} label="批量同步" onClick={() => { setListMoreOpen(false); setShowSendToPeer(true); }} />
-                      <MoreItem icon={<KeyRound size={14} />} label="接入 AI" onClick={() => { setListMoreOpen(false); setShowOpenApi(true); }} />
+                      <MoreItem icon={<KeyRound size={14} />} label="接入 AI" onClick={() => { setListMoreOpen(false); navigate(MAP_CONSOLE); }} />
                     </>
                   )}
                   <MoreItem icon={<Trash2 size={14} />} label="回收站" onClick={() => { setListMoreOpen(false); setShowListTrash(true); }} />
@@ -4625,7 +4637,7 @@ export function DocumentStorePage() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => { setShowMobileFilters(false); setShowOpenApi(true); }}
+                    onClick={() => { setShowMobileFilters(false); navigate(MAP_CONSOLE); }}
                     className="surface-action hover-bg-soft h-16 rounded-xl flex flex-col items-center justify-center gap-1 text-token-primary"
                   >
                     <KeyRound size={17} />
@@ -5007,8 +5019,6 @@ export function DocumentStorePage() {
           onDone={() => { if (tab === 'mine') loadStores('mine', null); }}
         />
       )}
-
-      {showOpenApi && <ConnectAiDialog onClose={() => setShowOpenApi(false)} />}
 
       {editTarget && (
         <EditStoreDialog

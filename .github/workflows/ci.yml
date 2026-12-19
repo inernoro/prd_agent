@@ -336,6 +336,7 @@ jobs:
               - 'scripts/sync-acceptance-rule-snapshots.py'
               - '.claude/skills/create-visual-test-to-kb/scripts/archive_report.py'
               - '.claude/skills/create-visual-test-to-kb/scripts/prepare_video.py'
+              - '.claude/skills/create-visual-test-to-kb/scripts/prepare_walkthrough.py'
               - '.claude/skills/create-visual-test-to-kb/scripts/design-acceptance.mjs'
               - '.claude/skills/create-visual-test-to-kb/scripts/design_acceptance_bridge.py'
               - '.claude/skills/create-visual-test-to-kb/scripts/test_archive_report_verdict_contract.py'
@@ -1003,6 +1004,10 @@ jobs:
 
       - name: Install design runtime test dependencies
         run: pnpm -C ../design-runtime/opendesign install --frozen-lockfile
+
+      # Browser tests can move between shards when the suite changes.
+      - name: Install Chromium for CDS browser tests
+        run: pnpm exec playwright install chromium
 
       - name: Type check
         if: matrix.shard == 1

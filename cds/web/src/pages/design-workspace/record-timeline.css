@@ -159,7 +159,21 @@
 .rt .rt-origin, .rt .rt-fork time { white-space: nowrap; }
 .rt .rt-ids { margin-top: 14px; color: var(--soft); font-size: 13px; }
 .rt .rt-ids summary { cursor: pointer; }
+.rt .rt-coedit-group { padding: 16px 0; border-bottom: 1px solid var(--line); }
+.rt .rt-coedit-group h2 { margin: 0 0 12px; font-size: 16px; }
+.rt .rt-coedit-group summary { font-size: 13px; color: var(--accent); cursor: pointer; padding: 8px 0; }
+.rt .rt-coedit h3 { font-size: 14px; margin: 12px 0 0; }
+.rt .rt-coedit .rt-text { margin: 6px 0 10px; }
+.rt .rt-coedit .rt-photo { gap: 6px; margin: 10px 0; }
+.rt .rt-coedit .rt-photo img { max-width: 100%; max-height: 220px; object-fit: contain; background: var(--tint); }
+.rt .rt-coedit .rt-report { margin: 6px 0; }
+.rt .rt-coedit-group > details .rt-coedit { padding: 12px; margin-top: 6px; background: var(--tint); border-radius: 8px; }
 .dw-workspace--log .rt h2 { font-size: 18px; margin-block: 6px; }
+.rt .rt-future h2 { margin-top: 0; color: var(--ink); }
+.rt .rt-future h2, .rt .rt-future h2 + p { text-wrap: balance; }
+/* 标签保留记录正文的一行高度，避免角色图标改变「现在」的滚动定位。 */
+.rt .rt-plan-roles { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; min-height: 1lh; margin-bottom: 6px; font-size: 14px; font-weight: 400; line-height: 1.62; }
+.rt .rt-plan-roles .rt-role { border-inline-start: 1px solid var(--line); padding-inline-start: 12px; }
 .dw-workspace--log .rt h3 { font-size: 15px; margin-block: 14px 8px; }
 .dw-workspace--log .rt p { margin-block: 6px 10px; }
 .rt .rt-report { overflow-wrap: anywhere; }
@@ -259,4 +273,107 @@
   .rt .rt-decision { margin-block: 7px; }
   .rt .rt-followup { margin-top: 6px; }
   .rt .rt-followup > span { gap: 2px; }
+}
+
+
+/* 弹窗期间正文保留原滚动位置。长记录按时间分段，时间导航仍可直达任意事件。 */
+.rt:has(> dialog[open]) > :is(.rt-scroll, aside) { overflow: hidden; }
+.rt .rt-pager { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 0; justify-content: space-between; }
+.rt .rt-pager button { min-height: 36px; padding: 0 8px; border-radius: 6px; font-size: 13px; color: var(--accent); }
+.rt .rt-pager button:disabled { color: var(--soft); opacity: .6; cursor: default; }
+.rt .rt-pager small { font-variant-numeric: tabular-nums; }
+.rt aside .rt-open-map { color: var(--accent); justify-content: space-between; }
+.rt .rt-next b, .rt .rt-next b span { white-space: nowrap; }
+@media (max-width: 735px) {
+  .rt .rt-next { grid-template-columns: max-content minmax(0, 1fr) auto; }
+  .rt .rt-next > span { min-width: 0; }
+}
+@media (min-width: 1021px) and (max-height: 660px) {
+  .rt { --map: 0px; --gap: 0px; --width: min(840px,95%); }
+  .rt aside { display: none; }
+  .rt .rt-top .rt-mobile { display: inline-flex; }
+}
+
+/* 稿件已有标题、版本和页签。记录工具借用同一行，接手信息需要空间时另起一行。 */
+.dw-workspace--log > .rt:not(:has(> .rt-top)) { --top: 0px; margin-top: 4px; }
+.rt-bar { min-width: 0; flex: none; }
+.rt-bar .rt-tools {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  min-width: 0;
+  padding-block: 3px;
+  gap: 6px;
+  font-size: 12px;
+}
+.rt-tools button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  line-height: 1.4;
+  min-height: 32px;
+  min-width: 32px;
+  padding-inline: 7px;
+  white-space: nowrap;
+  border-radius: 7px;
+}
+.rt-tools button:hover { background: hsl(var(--foreground) / .05); }
+.rt-tools button:focus-visible { outline: 2px solid hsl(var(--primary)); outline-offset: -2px; }
+.rt-tools svg { width: 16px; height: 16px; stroke-width: 1.7; }
+.rt-tools .rt-switch { gap: 1px; padding: 3px; background: hsl(var(--surface-sunken)); border-radius: 9px; }
+.rt-tools .rt-switch button { min-height: 30px; }
+.rt-tools .rt-switch [aria-pressed=true] {
+  color: color-mix(in srgb, hsl(var(--primary)) 52%, hsl(var(--foreground)));
+  background: hsl(var(--surface-raised));
+  box-shadow: 0 1px 4px hsl(var(--foreground) / .12);
+  font-weight: 600;
+}
+.rt-tools .rt-switch small { font-variant-numeric: tabular-nums; font-size: 12px; }
+@media (min-width: 1021px) and (min-height: 661px) {
+  .rt-tools .rt-mobile { display: none; }
+}
+@supports (grid-template-columns: subgrid) {
+  @media (min-width: 1021px) {
+    .rt-bar:not(:has(.dw-ctl, .dw-implementation-mark)) {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto auto;
+      column-gap: 10px;
+    }
+    .rt-bar:not(:has(.dw-ctl, .dw-implementation-mark)) .dw-head--draft {
+      grid-area: 1 / 1 / 2 / -1;
+      grid-template-columns: subgrid;
+    }
+    .rt-bar:not(:has(.dw-ctl, .dw-implementation-mark)) .dw-draft-bar { grid-column: 3; }
+    .rt-bar:not(:has(.dw-ctl, .dw-implementation-mark)) .rt-tools { grid-area: 1 / 2; align-self: center; }
+  }
+}
+@media (max-width: 1160px) {
+  .rt-tools > button span { display: none; }
+}
+@media (max-width: 767px) {
+  .rt-bar .rt-tools { gap: 2px; justify-content: space-between; }
+  .rt-tools > button { padding-inline: 0; }
+  .rt-tools .rt-switch { order: -1; margin-inline-end: auto; }
+  .rt-tools .rt-switch button { padding-inline: 4px; }
+  .rt-tools .rt-switch svg { display: none; }
+}
+@media (max-width: 735px) {
+  .cds-main .dw-workspace--log > .rt:not(:has(> .rt-top)) {
+    margin-inline: calc(-1 * var(--cds-main-px, 0px));
+    border-radius: 0;
+    border-inline: 0;
+  }
+}
+@media (max-width: 480px) {
+  /* 记录正文已有部署依据，先让窄屏看清在等谁接收。 */
+  .rt-bar .dw-ctl[data-state=waiting] .dw-ctl-live { display: none; }
+}
+@media (max-width: 380px) {
+  .rt-bar .rt-tools { gap: 0; }
+  .rt-tools .rt-switch small { display: none; }
+}
+@media (max-width: 340px) {
+  .rt-tools > button { min-width: 29px; }
 }

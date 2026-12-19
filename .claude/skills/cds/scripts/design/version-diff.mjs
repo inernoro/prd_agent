@@ -39,7 +39,15 @@ if (args.register) {
   registry.path ??= repoPath();
   registry.note ??= '版本登记由程序写入（version-diff.mjs --register）。commit 是发布时的来源提交；tag 只在本地，供 git 计算差异。';
   const tag = `design/${registry.design}/v${version}`;
-  git(['tag', '-f', tag, commit]);
+  // 其他工作区可能先取回同一份私有归档。保留它创建的快照和标签。
+  if (git(['tag', '-l', tag]).toString().trim() === tag) {
+    const { sameDeliveryTree } = await import('./delivery-tree.mjs');
+    const existing = git(['rev-parse', `refs/tags/${tag}^{commit}`]).toString().trim();
+    const tree = ref => git(['rev-parse', '--verify', `${ref}:${registry.path}`]).toString().trim();
+    if (existing !== commit && !sameDeliveryTree(git, tree(existing), tree(commit))) fail(`已有标签 ${tag} 指向不同稿件内容。保留原标签，请核对来源。`);
+  } else {
+    git(['tag', tag, commit]);
+  }
   registry.versions.push({ version, commit, tag, committedAt: git(['show', '-s', '--format=%cI', commit]).toString().trim(),
     subject: git(['show', '-s', '--format=%s', commit]).toString('utf8').trim() });
   const { design, path: repo, note, versions, ...rest } = registry;

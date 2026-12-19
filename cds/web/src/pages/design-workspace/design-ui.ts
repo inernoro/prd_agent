@@ -1,3 +1,4 @@
+import { feedbackRecipient } from '../../../../src/shared/design-continuation';
 import type { DesignModuleRef, DesignRequirement, DesignViewerState } from '../../../../src/shared/design-workspace';
 import { apiUrl } from '@/lib/api';
 import { currentDesignRun, type DesignEntry, type DesignVersion } from '../../../../src/shared/design-workspace';
@@ -90,9 +91,7 @@ export function failedBaseline(entry: DesignEntry): number | undefined {
 }
 
 export function designFeedbackAwaitsViewer(entry: DesignEntry, feedback: NonNullable<DesignEntry['feedback']>[number], actorId?: string): boolean {
-  if (feedback.status === 'responded') return feedback.author.id === actorId;
-  return feedback.status === 'open' && feedback.author.id !== actorId
-    && (entry.versions.some(version => version.publisher.id === actorId) || entry.librarySummary?.publisherIds.includes(actorId ?? '') === true);
+  return Boolean(actorId && feedbackRecipient(entry, feedback)?.id === actorId);
 }
 
 export function openReviews(entry: DesignEntry) {

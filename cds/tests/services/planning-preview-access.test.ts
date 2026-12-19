@@ -215,3 +215,39 @@ describe('preview project approvers', () => {
     });
   });
 });
+
+describe('预览跨项目通知批读', () => {
+  it('每轮只读本次项目，不沿用上轮的审批人、访问权限或预览目标', async () => {
+    const ids = Array.from({ length: 22 }, (_, i) => 'p' + i);
+    const person = { id: 'alice', name: 'Alice', username: 'alice', owner: false };
+    const request = { id: 'r'.repeat(24), projectId: 'p7', branchId: 'b', clientId: 'fixture-preview-a',
+      subject: 'bob', name: 'Bob', createdAt: new Date().toISOString(), note: 'note' };
+    let permitted = true, available = true, approved = false;
+    const calls: string[][] = [];
+    const readMany = async (keys: readonly string[]) => {
+      calls.push([...keys]);
+      return new Map<string, PreviewAccessCommit[]>([['p7', [
+        { projectId: 'p7', revision: 1, request },
+        { projectId: 'p7', revision: 2, approverId: permitted ? 'alice' : null },
+      ]]]);
+    };
+    const store = { readMany, read: async () => { throw new Error('one read per project'); }, append: async () => false };
+    const service = new PlanningPreviewAccess({ store, resolve: async () => available ? {
+      id: request.clientId, projectId: 'p7', branchId: 'b', projectName: 'Seven', branchName: 'topic', secret: 'fixture',
+      callback: '', commit: '', pullRequest: 1, origin: 'https://test.invalid', path: '/',
+    } : undefined, allowed: async () => approved, approver: async () => person });
+    expect(await service.notices(ids, person)).toEqual({ pending: 1, approved: [] });
+    expect(await service.visibleRequests(ids, person)).toEqual([request]);
+    permitted = false;
+    expect(await service.visibleRequests(ids, person)).toBeUndefined();
+    expect((await service.notices(ids, person)).pending).toBe(0);
+    const bob = { ...person, id: 'bob' };
+    expect(await service.findRequest(ids, request.id, bob)).toEqual(request);
+    expect(await service.findRequest(ids, request.id, person)).toBeUndefined();
+    approved = true;
+    expect((await service.notices(ids, bob)).approved).toEqual([{ id: request.id, project: 'Seven' }]);
+    available = false;
+    expect((await service.notices(ids, bob)).approved).toEqual([]);
+    expect(calls).toEqual(Array(8).fill(ids));
+  });
+});

@@ -231,6 +231,7 @@ export async function launch(cfg, opts = {}) {
   if (activeVideoDir) {
     await installRecordingPointer(ctx, { touch: Boolean(opts.isMobile) });
     contextVideoMeta.set(ctx, {
+      device: opts.isMobile ? 'mobile' : 'desktop',
       startedAt: Date.now(),
       chapters: [],
       preserveRanges: [],
@@ -276,6 +277,8 @@ export async function createMobileContext(browser, cfg, opts = {}) {
   };
   const videoDir = opts.recordVideoDir;
   if (videoDir) {
+    assertOutsideRepo(videoDir, '移动端录屏输出目录');
+    ctxOpts.deviceScaleFactor = 1; // 与桌面录屏保持一致，防止截图瞬间切换物理像素比例。
     require('fs').mkdirSync(videoDir, { recursive: true });
     ctxOpts.recordVideo = { dir: videoDir, size: { width: viewport.width, height: viewport.height } };
   }
@@ -283,6 +286,7 @@ export async function createMobileContext(browser, cfg, opts = {}) {
   if (videoDir) {
     await installRecordingPointer(ctx, { touch: true });
     contextVideoMeta.set(ctx, {
+      device: 'mobile',
       startedAt: Date.now(),
       chapters: [],
       preserveRanges: [],
@@ -312,7 +316,14 @@ export async function login(page, baseUrl, cfg) {
   // 归一化 baseUrl：cdscli --human preview-url 带结尾 '/'，baseUrl + '/login' 会变成 '//login'
   // 命中 SPA 兜底，登录框永不出现（实测坑：登录 20s 超时 + API 拿到 HTML）。统一去掉结尾斜杠。
   baseUrl = String(baseUrl).replace(/\/+$/, '');
-  await page.goto(baseUrl + b.loginPath, { waitUntil: 'domcontentloaded', timeout: 45000 });
+  const navigation = await page.goto(baseUrl + b.loginPath, { waitUntil: 'domcontentloaded', timeout: 45000 });
+  // goto 收到网关错误页也会正常返回，继续等表单会把真实的 HTTP 故障误报为登录超时。
+  if (navigation && navigation.status() >= 400) {
+    const code = navigation.headers()['x-cds-preview-wait-code'];
+    const reason = ['ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'EHOSTUNREACH', 'ENOTFOUND'].includes(code)
+      ? ' · ' + code : '';
+    throw new Error(`登录页加载失败（HTTP ${navigation.status()}${reason}），尚未提交登录信息。`);
+  }
   await page.waitForSelector(b.userSelector, { timeout: 20000 });
   await page.waitForTimeout(1000);
   await page.fill(b.userSelector, user);
@@ -357,7 +368,7 @@ function closeActiveIntent(page) {
   meta.activeIntent = null;
 }
 
-// 显式讲解「正在核验什么标记」：同步记录归一化圈注框并保留亚秒级（默认 0.82s < 1s）阅读呼吸锚点。
+// 记录圈注和取证锚点。交付视频的字幕阅读时间由 prepare_walkthrough.py 校验。
 export async function announceVerify(page, text, {
   stepNo = null,
   badge = '',
@@ -708,11 +719,35 @@ export async function waitForReady(page, { timeout = 12000, minTextLen = 100, cu
   await page.waitForTimeout(400);
 }
 
+// 网页托管的外层只有工具栏，读者看到的正文在 iframe 里。只检查调用者明确指定的
+// 那一处，要求原句唯一且在截图范围内能命中。找不到时不回退到外层或其它子页面。
+async function visibleFrameText(page, selector, expected) {
+  if (typeof selector !== 'string' || !selector.trim() || typeof expected !== 'string' || !expected.trim()) return '';
+  const frame = page.locator(selector);
+  if (await frame.count() !== 1) return '';
+  const target = page.frameLocator(selector).getByText(expected, { exact: true });
+  if (await target.count() !== 1) return '';
+  const point = await target.boundingBox({ timeout: 1000 });
+  if (!point) return '';
+  const shown = await frame.evaluate((el, box) => {
+    const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+    return el instanceof HTMLIFrameElement && hit === el
+      && el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
+  }, point, { timeout: 1000 });
+  if (!shown) return '';
+  return target.evaluate(el => {
+    const r = el.getBoundingClientRect();
+    const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return el.contains(hit) && el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })
+      ? document.body.innerText : '';
+  }, null, { timeout: 1000 });
+}
+
 /**
  * 截图后内容校验。命中失败词 / 太空 / 文件过小都记录 warning 到返回值。
  * expectText: 字符串或正则，断言截图时页面 body 文本中应包含此内容。
  */
-async function validateShot(page, path, expectText, allowBlockingOverlay = false) {
+async function validateShot(page, path, expectText, allowBlockingOverlay, frameSelector) {
   const warnings = [];
   const fs = require('fs');
   try {
@@ -720,13 +755,18 @@ async function validateShot(page, path, expectText, allowBlockingOverlay = false
     if (size < 8 * 1024) warnings.push(`文件过小 ${size}B（疑似白屏/黑屏）`);
   } catch { warnings.push('截图文件读取失败'); }
 
-  let bodyText = '';
-  try { bodyText = await page.locator('body').innerText(); } catch {}
+  let outerText = '';
+  try { outerText = await page.locator('body').innerText(); } catch {}
+  let bodyText = outerText;
+  if (frameSelector !== undefined) {
+    bodyText = await visibleFrameText(page, frameSelector, expectText).catch(() => '');
+    if (!bodyText) warnings.push('未能在指定的可见 iframe 中唯一命中预期原文');
+  }
   if (!bodyText || bodyText.trim().length < 60) warnings.push('页面文本过少（< 60 字，疑似未渲染）');
 
   const failureKeywords = ['Cannot GET', 'Application Error', 'Internal Server Error', 'NS_ERROR', 'ChunkLoadError', 'preview is not ready', '502 Bad Gateway', '503 Service Unavailable'];
   for (const k of failureKeywords) {
-    if (bodyText.includes(k)) warnings.push(`页面含失败关键字: ${k}`);
+    if (outerText.includes(k) || bodyText.includes(k)) warnings.push(`页面含失败关键字: ${k}`);
   }
 
   if (expectText) {
@@ -827,10 +867,12 @@ async function validateShot(page, path, expectText, allowBlockingOverlay = false
  * @param {object} opts
  *   - fullPage: 整页截图
  *   - expectText: 断言页面含此文本（强烈推荐：让 caption 不只是描述、更是断言）
+ *   - frameSelector: 指定唯一的正文 iframe，此时 expectText 必须是该帧内可见的完整原句
  *   - skipReady: 跳过就绪等待（仅极少数确知场景，如登录页输入框未就绪）
  *   - customLoaderSelectors: 项目特有的 loader 选择器
  *   - module: 全面视觉验收时的主业务模块名称，供模块预算门禁计数
  *   - slotId: 全面视觉验收计划中的唯一验收位，供门禁防重复占位和漏测
+ *   - caseId / caseIds: 指定本图对应的检查项，共用截图时逐项列出。assertionId 限定单条断言。
  *   - evidenceState: 当前截图证明的状态，例如入口、输入、加载、结果或失败恢复
  *   - primaryState: 当前截图唯一负责证明的标准状态；全面视觉门禁按它逐项核销
  *   - coverageStates: 当前截图证明的标准状态数组，供全面视觉覆盖门禁逐项核对
@@ -853,6 +895,7 @@ export async function shot(page, outDir, name, caption, opts = {}) {
   const {
     fullPage = false,
     expectText,
+    frameSelector,
     skipReady = false,
     customLoaderSelectors = [],
     overview = false,
@@ -879,11 +922,15 @@ export async function shot(page, outDir, name, caption, opts = {}) {
     allowBlockingOverlay = false,
     boxes: optBoxes,
     caseId,
+    caseIds,
     assertionId,
     evidenceKind,
     actualText,
     actualValue,
   } = opts;
+  if (caseIds != null && (!Array.isArray(caseIds) || !caseIds.every(id => typeof id === 'string' && id.trim()))) {
+    throw new Error('caseIds 应为检查项编号数组');
+  }
   assertOutsideRepo(outDir, '截图输出目录');
   require('fs').mkdirSync(outDir, { recursive: true });
   const path = `${outDir}/${name}.png`;
@@ -903,7 +950,7 @@ export async function shot(page, outDir, name, caption, opts = {}) {
   await captureCleanScreenshot();
 
   // 3) 校验
-  let warnings = await validateShot(page, path, expectText, allowBlockingOverlay);
+  let warnings = await validateShot(page, path, expectText, allowBlockingOverlay, frameSelector);
 
   // 4) 有 warning 时再等 2s 重试一次（覆盖"刚好慢一拍"的情况）
   if (warnings.length > 0) {
@@ -911,7 +958,7 @@ export async function shot(page, outDir, name, caption, opts = {}) {
     await page.waitForTimeout(2500);
     if (!skipReady) await waitForReady(page, { timeout: 8000, customLoaderSelectors });
     await captureCleanScreenshot();
-    warnings = await validateShot(page, path, expectText, allowBlockingOverlay);
+    warnings = await validateShot(page, path, expectText, allowBlockingOverlay, frameSelector);
   }
 
   // 5) v1.0：把"截这张图之前自动捕获到的 ≥blockSeverity 错误"折叠进本图 warnings。
@@ -971,7 +1018,7 @@ export async function shot(page, outDir, name, caption, opts = {}) {
   // 实测，不取脚本意图：这个字段曾经把 20 张暗色图全记成 light（调用方传什么就记什么），
   // 于是「浅色其实没切成功」在账面上看不出来 —— predicate-and-wiring-discipline 形状 6。
   // 现在无论调用方传没传 theme，都以页面当时真实渲染出来的为准。
-  const resolvedTheme = await page.evaluate(() => {
+  const resolvedTheme = await page.evaluate((mark) => {
     const root = document.documentElement;
     // 标记只当**线索**，不当结论。切主题时 data-theme / class 先翻，对应的 CSS 没生效
     // （变量没加载、样式表 404、选择器写错）是完全可能的 —— 而那恰恰是双主题验收要抓的
@@ -993,20 +1040,42 @@ export async function shot(page, outDir, name, caption, opts = {}) {
     // 都不透明不了就退回媒体查询。
     const opaqueTheme = (el) => {
       if (!el) return null;
-      const m = (getComputedStyle(el).backgroundColor || '').match(/rgba?\(([^)]+)\)/);
-      if (!m) return null;
-      const parts = m[1].split(',').map((v) => parseFloat(v));
+      const value = getComputedStyle(el).backgroundColor || '';
+      const rgb = value.match(/^rgba?\(([^)]+)\)$/);
+      // color-mix(in srgb, ...) 在 Chromium 中返回 0 到 1 的 sRGB 通道。
+      const srgb = value.match(/^color\(srgb\s+([^)]+)\)$/);
+      if (!rgb && !srgb) return null;
+      const parts = rgb ? rgb[1].split(',').map(Number)
+        : srgb[1].trim().split(/\s*\/\s*|\s+/).map((v, i) => Number(v) * (i < 3 ? 255 : 1));
       const [r, g, b] = parts;
       const a = parts.length > 3 ? parts[3] : 1;
       if (![r, g, b, a].every((v) => Number.isFinite(v))) return null;
       if (a < 1) return null;
       return (0.2126 * r + 0.7152 * g + 0.0722 * b) < 128 ? 'dark' : 'light';
     };
+    // 应用壳可能一直是深色，前景阅读页或抽屉才是真正看见的主题。
+    // 从实际标注的视口坐标往上找；跳过小控件、半透明遮罩和验收标签。
+    const cx = Number(mark?.x) + Number(mark?.w) / 2;
+    const cy = Number(mark?.y) + Number(mark?.h) / 2;
+    const x = cx >= 0 && cx < innerWidth ? cx : innerWidth / 2;
+    const y = cy >= 0 && cy < innerHeight ? cy : innerHeight / 2;
+    let node = document.elementFromPoint(x, y);
+    while (node && node !== document.body && node !== root) {
+      const rect = node.getBoundingClientRect();
+      const panel = rect.width >= Math.min(innerWidth * 0.6, 320) && rect.height >= innerHeight * 0.55;
+      // 悬浮菜单可以由 portal 直接挂到 body。只认面板自身，不将菜单项、提示气泡当作主题。
+      const popup = rect.width >= 180 && rect.height >= 96 && getComputedStyle(node).position === 'fixed';
+      if (panel || popup) {
+        const surface = opaqueTheme(node);
+        if (surface) return surface;
+      }
+      node = node.parentElement;
+    }
     const measured = opaqueTheme(document.body) || opaqueTheme(root);
     if (measured) return measured;
     if (marker) return marker;
     return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-  }).catch(() => null);
+  }, rawPixelBoxes[0] || null).catch(() => null);
   const actualPageUrl = page.url();
   let pageOrigin;
   let pagePath;
@@ -1057,8 +1126,10 @@ export async function shot(page, outDir, name, caption, opts = {}) {
     ...(pixelBoxes.length ? { pixelBoxes } : {}),
     ...(marks.length ? { marks } : {}),
     ...(caseId ? { caseId } : {}),
+    ...(caseIds?.length ? { caseIds: [...new Set(caseIds)] } : {}),
     ...(assertionId ? { assertionId } : {}),
     ...(evidenceKind ? { evidenceKind } : {}),
+    ...(frameSelector !== undefined ? { frameTextChecked: warnings.length === 0 } : {}),
     ...(actualText !== undefined ? { actualText } : {}),
     ...(actualValue !== undefined && Number.isFinite(Number(actualValue)) ? { actualValue: Number(actualValue) } : {}),
   };
@@ -1169,6 +1240,8 @@ export async function finalizeVideo(page, ctx, outDir, name = 'walkthrough', opt
   }
   const timelinePath = `${outDir}/video-timeline.json`;
   fs.writeFileSync(timelinePath, JSON.stringify({
+    device: vMeta.device,
+    recordedAt: vMeta.startedAt ? new Date(vMeta.startedAt).toISOString() : undefined,
     chapters: vMeta.chapters,
     preserveRanges: vMeta.preserveRanges,
     sceneSwitches: vMeta.sceneSwitches || [],

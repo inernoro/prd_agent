@@ -13,6 +13,9 @@ import { MotionLink as Link } from '@/components/layout/RouteMotion';
 import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowUpRight,
+  CircleX,
+  CircleCheck,
+  Clock3,
   ChevronLeft,
   Pause,
   Pencil,
@@ -35,7 +38,6 @@ import {
   PROBE_KIND_LABEL,
   SOURCE_META,
   availabilityOfBuckets,
-  describeStatusSince,
   formatClock,
   formatDuration,
   formatLatency,
@@ -48,8 +50,7 @@ import {
   type UptimeTargetSummary,
   MONITOR_ORIGIN_LABEL,
 } from '@/lib/monitorCenter';
-import { explainTarget, homeState } from '@/lib/statusHome';
-import { HomeStateBadge } from './BusinessHome';
+import { explainTarget, targetStory } from '@/lib/statusHome';
 import { LatencyChart } from './LatencyChart';
 import { FunctionalEvidence } from './FunctionalEvidence';
 import { AvailabilityBar, SegmentedControl, SourceBadge, Stat } from './primitives';
@@ -123,67 +124,47 @@ export function TargetDetail({
   const isCustom = target.source === 'custom' && !target.collectionMembers && !target.id.startsWith('monitor@self-collection-');
   const rangeBuckets = history.status === 'ok' ? history.history.points : null;
   const rangeAvailability = rangeBuckets ? availabilityOfBuckets(rangeBuckets) : null;
-  const statusTone = target.status === 'down' ? 'danger' : target.status === 'up' ? 'ok' : target.status === 'unknown' ? 'warn' : 'default';
   const canProbe = !target.excluded && target.status !== 'paused';
   const unmeasured = target.measured === false;
   const viewpoint = target.source === 'branch'
     ? (target.userView ? 'CDS 主机 → 容器端口（进程视角） + 预览域名整条链路（用户视角）' : 'CDS 主机 → 容器端口（进程视角，单点）')
     : 'CDS 检查器 → 配置的目标地址；检查位置与用户设备不同，结果不能代表所有用户的访问情况';
   const explanation = explainTarget(target);
+  const story = targetStory(target, now);
+  const windowed = !!target.healthCheck?.guidance?.windowSeconds;
+  const failed = story.state === 'down' && !story.incomplete && !target.lastSample?.up;
+  const StatusIcon = story.incomplete ? Clock3 : failed ? CircleX : story.state === 'up' ? CircleCheck : Clock3;
   const isMetric = Boolean(target.healthCheck || target.collectionMembers);
+  const cadence = formatDuration(target.intervalSeconds * 1000);
+  const latestLabel = isMetric
+    ? target.lastSample?.noData ? '缺少读数' : target.lastSample?.up ? '检查通过' : '检查未通过'
+    : target.lastSample?.up ? '成功' : '失败';
   const rateLabel = isMetric ? '检查通过率' : '可用率';
   const recentSamples = history.status === 'ok' ? (history.history.recentSamples || []) : [];
 
   return (
     <div className={cn("flex min-h-0 flex-col rounded-lg border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-raised))]", scrollMode === 'panel' && 'h-full')}>
       <header className="flex shrink-0 flex-col gap-3 border-b border-[hsl(var(--hairline))] p-4">
-        <div className="flex flex-wrap items-start gap-3">
-          {onBack ? (
-            <Button variant="ghost" size="sm" onClick={onBack} className="-ml-2">
-              <ChevronLeft />
-              返回列表
-            </Button>
-          ) : null}
-          <div className="min-w-0 flex-1">
-            <Link className="mb-2 inline-block text-sm text-primary underline" to={`/reports?target=${encodeURIComponent(target.id)}`}>查看关联事件报告</Link>
-            <p className="mb-2 text-muted-foreground">{target.projectName || target.projectId || '未归属项目'} · {target.environmentLabel}</p>
-            <div className="flex flex-wrap items-center gap-2">
-              <HomeStateBadge state={homeState(target, now)} />
-              <h2 className="min-w-0 truncate text-lg font-semibold leading-tight">{target.name}</h2>
-              <SourceBadge source={target.source} full />
-              {target.degraded ? (
-                <span className="inline-flex items-center gap-1 rounded border border-warn/40 bg-warn-soft px-1.5 py-0.5 text-[0.625rem] text-warn" title={target.degradeReason}>
-                  <ShieldAlert className="h-3 w-3" />
-                  已自动降级
-                </span>
-              ) : null}
+        <div className="monitor-reading">
+          <div className="flex min-w-0 items-start gap-2">
+            <StatusIcon aria-hidden className={cn('mt-1 h-6 w-6 shrink-0', failed ? 'text-destructive' : story.incomplete || story.state !== 'up' ? 'text-warn' : 'text-ok')} />
+            <div className="min-w-0 flex-1">
+              <h2>{story.title}</h2>
+              <p className="status-home-muted">{target.environmentLabel} · {target.projectName || target.projectId || '未归属项目'}{target.lastSample ? ' · ' + formatClock(target.lastSample.t) + ' 检查' : ''}</p>
             </div>
-            <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
-              <span className={cn('font-medium', statusTone === 'danger' ? 'text-destructive' : statusTone === 'ok' ? 'text-ok' : '')}>
-                {describeStatusSince(target.status, target.statusSince, now)}
-              </span>
-              <span className="min-w-0 truncate font-mono" title={target.probeDescription}>{target.probeDescription}</span>
-              {target.source === 'branch' && target.userView ? (
-                <span className="inline-flex items-center gap-2 rounded border border-[hsl(var(--hairline-strong))] px-1.5 py-0.5 text-[0.6875rem]" title={`用户视角：${target.userView.url}`}>
-                  <span className="inline-flex items-center gap-1">进程 <span className={cn('inline-block h-2 w-2 rounded-full', target.status === 'down' && !(target.lastSample?.err || '').includes('用户视角') ? 'bg-destructive' : unmeasured ? 'bg-warn' : 'bg-ok')} /></span>
-                  <span className="inline-flex items-center gap-1">用户视角 <span className={cn('inline-block h-2 w-2 rounded-full', target.userView.status === 'up' ? 'bg-ok' : target.userView.status === 'down' ? 'bg-destructive' : 'bg-[hsl(var(--hairline-strong))]')} /></span>
-                </span>
-              ) : (
-                <span className="rounded border border-[hsl(var(--hairline-strong))] px-1.5 py-0.5 text-[0.6875rem]">视角：{target.source === 'branch' ? 'CDS 主机 → 容器端口' : 'CDS 检查器 → 目标地址'}</span>
-              )}
-            </div>
-            {(target.tags || []).length > 0 ? (
-              <div className="mt-1.5 flex flex-wrap gap-1">
-                {(target.tags || []).map((tag) => (
-                  <span key={tag} className="rounded bg-[hsl(var(--surface-sunken))] px-1.5 py-0.5 text-[0.625rem] text-muted-foreground">{tag}</span>
-                ))}
-              </div>
-            ) : null}
           </div>
-          <div className="flex flex-wrap items-center gap-1.5">
+          <section aria-label="指标说明与处理建议" className="space-y-2">
+            {target.healthCheck?.guidance && failed ? <p>{explanation.impact}</p> : null}
+            {story.evidence ? <p className="monitor-reading-evidence">{story.evidence}</p> : null}
+            {failed ? <p><strong>下一步</strong>　{explanation.action}</p> : null}
+            {target.healthCheck?.componentId === 'webhook.dispatch-unresolved' ? <Button variant="outline" asChild><Link to="/project-list">查看项目与部署记录</Link></Button> : null}
+          </section>
+          <div className="flex flex-wrap items-center gap-2">
+            {onBack ? <Button variant="ghost" size="sm" onClick={onBack} className="-ml-2"><ChevronLeft />返回列表</Button> : null}
+
             <Button variant="outline" size="sm" onClick={() => void actions.probeNow(target)} disabled={!canProbe || busy !== null} title={canProbe ? '立刻探测一次并记入台账' : '暂停或未纳入监控的目标不能探测'}>
               <Zap className={busy === 'probe' ? 'animate-pulse' : undefined} />
-              {busy === 'probe' ? '检查中' : '立即检查'}
+              {busy === 'probe' ? '检查中' : windowed ? '更新统计' : '立即检查'}
             </Button>
             {isCustom ? (
               <details className="relative"><summary className="cursor-pointer rounded-md border px-3 py-3">监控设置</summary><div className="mt-2 flex flex-wrap gap-2">
@@ -220,19 +201,17 @@ export function TargetDetail({
           </div>
         </div>
 
-        <section className="status-home-guidance" aria-label="指标说明与处理建议">
-          <p><strong>这项检查是什么：</strong>{explanation.meaning}</p>
-          <p><strong>可能影响：</strong>{explanation.impact}</p>
-          <p><strong>下一步：</strong>{explanation.action}</p>
-          <p className="text-muted-foreground">立即检查只重新读取状态，不会重试部署或清除故障记录。</p>
-          {target.healthCheck?.componentId === 'webhook.dispatch-unresolved' ? <Button variant="outline" asChild><Link to="/project-list">查看项目与部署记录</Link></Button> : null}
-        </section>
-        {target.collectionMembers ? <section className="rounded-lg border p-4 space-y-3" aria-label="关联检查">
-          <h2 className="text-base font-semibold">本事件关联 {target.collectionMembers.length} 项检查</h2>
-          <p>共同数据源读取失败已合并通知。每项原始采样和独立故障仍保留，可逐项查看。</p>
-          <div className="flex flex-wrap gap-3">{target.collectionMembers.map(member => <Button key={member.id} variant="outline" asChild><Link to={`/status?target=${encodeURIComponent(member.id)}`}>{member.name}</Link></Button>)}</div>
-        </section> : null}
-        {target.collectionTargetId && target.lastSample?.noData ? <Button variant="outline" asChild><Link to={`/status?target=${encodeURIComponent(target.collectionTargetId)}`}>查看共同数据源事件</Link></Button> : null}
+        <details className="monitor-reading-method">
+          <summary>检查目标与技术详情</summary>
+          <p><strong>检查目标</strong>　{explanation.meaning}</p>
+          {!target.healthCheck?.guidance || !failed ? <p>{explanation.impact}</p> : null}
+          {!failed ? <p>{explanation.action}</p> : null}
+          <p><SourceBadge source={target.source} full /> {target.name}</p>
+          <p className="font-mono" title={target.probeDescription}>{target.probeDescription}</p>
+          {target.degraded ? <p className="text-warn"><ShieldAlert className="inline h-4 w-4" /> 已自动降级　{target.degradeReason}</p> : null}
+          {target.tags?.length ? <p>{target.tags.join(' · ')}</p> : null}
+          <p>{windowed ? '更新统计只读取历史记录，无法测试当前连接。' : '立即检查只重新读取状态，不会重试部署或清除故障记录。'}</p>
+          <Link className="inline-block text-primary underline" to={`/reports?target=${encodeURIComponent(target.id)}`}>查看关联事件报告</Link>
         {target.alarmIdentity ? <section className="rounded-lg border p-4 text-base leading-relaxed" aria-label="监控身份">
           <p>检查方：{[target.alarmIdentity.observer.name, target.alarmIdentity.observer.environment, target.alarmIdentity.observer.location].filter(Boolean).join(' · ')}</p>
           <p>检查对象：{target.projectName || target.projectId} · {target.environmentLabel} · {target.name}</p>
@@ -243,9 +222,16 @@ export function TargetDetail({
         {target.status === 'down' && target.lastSample?.err ? (
           <div className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-base leading-relaxed text-destructive">
             <span className="font-medium">最近失败原因：</span>{target.lastSample.err}
-            {target.openIncidentSince ? <span className="opacity-80">（故障始于 {formatClock(target.openIncidentSince)}）</span> : null}
+            {target.openIncidentSince ? <span className="opacity-80">（事件记录始于 {formatClock(target.openIncidentSince)}）</span> : null}
           </div>
         ) : null}
+        </details>
+        {target.collectionMembers ? <section className="rounded-lg border p-4 space-y-3" aria-label="关联检查">
+          <h2 className="text-base font-semibold">本事件关联 {target.collectionMembers.length} 项检查</h2>
+          <p>共同数据源读取失败已合并通知。每项原始采样和独立故障仍保留，可逐项查看。</p>
+          <div className="flex flex-wrap gap-3">{target.collectionMembers.map(member => <Button key={member.id} variant="outline" asChild><Link to={`/status?target=${encodeURIComponent(member.id)}`}>{member.name}</Link></Button>)}</div>
+        </section> : null}
+        {target.collectionTargetId && target.lastSample?.noData ? <Button variant="outline" asChild><Link to={`/status?target=${encodeURIComponent(target.collectionTargetId)}`}>查看共同数据源事件</Link></Button> : null}
         {unmeasured && target.status !== 'down' ? (
           <div className="rounded-md border border-warn/40 bg-warn-soft px-3 py-2 text-xs leading-5 text-warn">
             这条没有可探测的 HTTP 端口，只能按容器状态判定——读的是 CDS 自己的记录，不是观测。它不算「正常」，也不计入可用率。
@@ -274,19 +260,19 @@ export function TargetDetail({
 
       <div className={cn('p-4', scrollMode === 'panel' && 'min-h-0 flex-1 overflow-y-auto')}>
         <div className="flex flex-col gap-5">
-          {isMetric ? <p className="rounded-md bg-muted p-3">以下百分比表示检查通过的次数占比。重复检查可能读到同一项未解决任务；采样次数不等于新故障数量，也不代表网站可用率。</p> : null}
+          {isMetric ? <p className="text-sm text-muted-foreground">通过率按检查次数统计。多次检查可能读到同一条失败记录。</p> : null}
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6">
             <Stat label={isMetric ? '近 24h 检查通过率' : '近 24h 可用率'} value={formatPercent(target.availability24h)} tone={target.availability24h !== null && target.availability24h < 0.99 ? 'warn' : 'default'} hint={target.sampleCount24h > 0 ? `采样 ${target.sampleCount24h} 次` : '尚无采样'} />
             <Stat label={isMetric ? '近 7 日检查通过率' : '近 7 日可用率'} value={formatPercent(target.availability7d)} hint="自然日（UTC，含今天）" />
             <Stat label={isMetric ? '读取检查耗时' : '平均响应'} value={formatLatency(target.avgLatencyMs24h)} hint="近 24h" />
             <Stat
-              label="最近一次探测"
+              label={isMetric ? '最近读取耗时' : '最近一次探测'}
               value={target.lastSample ? formatLatency(target.lastSample.ms) : '—'}
               tone={target.lastSample ? (target.lastSample.up ? 'ok' : 'danger') : 'default'}
-              hint={target.lastSample ? `${target.lastSample.up ? '成功' : '失败'}${target.lastSample.code ? ` · HTTP ${target.lastSample.code}` : ''} · ${formatRelative(target.lastSample.t, now)}` : '尚未探测'}
+              hint={target.lastSample ? `${latestLabel}${!isMetric && target.lastSample.code ? ` · HTTP ${target.lastSample.code}` : ''} · ${formatRelative(target.lastSample.t, now)}` : '尚未探测'}
             />
-            <Stat label="故障次数" value={String(target.incidentCount)} tone={target.incidentCount > 0 ? 'warn' : 'default'} hint="台账内累计" />
-            <Stat label="探测间隔" value={`${target.intervalSeconds} 秒`} hint={`超时 ${Math.round(target.timeoutMs / 1000)} 秒`} />
+            <Stat label={windowed ? '记录的事件' : '故障次数'} value={String(target.incidentCount)} tone={target.incidentCount > 0 ? 'warn' : 'default'} hint="台账内累计" />
+            <Stat label="探测间隔" value={cadence} hint={`超时 ${Math.round(target.timeoutMs / 1000)} 秒`} />
           </div>
 
           {/*
@@ -338,7 +324,7 @@ export function TargetDetail({
             )}
             <div className="text-[0.6875rem] text-muted-foreground">
               {range === '24h'
-                ? `90 段 · 覆盖最近 24 小时，原始采样按 ${target.intervalSeconds} 秒一次 · 灰段 = 无采样（不计入${rateLabel}分母）`
+                ? `90 段 · 覆盖最近 24 小时，原始采样按 ${cadence}一次 · 灰段 = 无采样（不计入${rateLabel}分母）`
                 : '按自然日聚合（UTC）：每一段是一天，曲线是当天平均响应'}
             </div>
           </section>
@@ -346,7 +332,7 @@ export function TargetDetail({
           <section className="flex flex-col gap-2">
             <div className="flex flex-wrap items-baseline gap-2">
               <h3 className="text-sm font-semibold">原始采样（最近 {recentSamples.length} 次）</h3>
-              <span className="text-[0.6875rem] text-muted-foreground">判定就是从这些数据来的，可自行核对；每 {target.intervalSeconds} 秒一次，状态按配置的检查结果判定，通知另按稳定恢复策略发送</span>
+              <span className="text-[0.6875rem] text-muted-foreground">判定就是从这些数据来的，可自行核对；每 {cadence}一次，状态按配置的检查结果判定，通知另按稳定恢复策略发送</span>
             </div>
             {/* 只拦 x 轴。overflow-x:auto 会把 y 轴也变成滚动容器，两轴一起 contain 就把纵向滚轮
                 吃在这张表里、不再往上冒——鼠标停在采样表上整个详情页就滚不动（2026-09-15 用户截图）。 */}
@@ -386,7 +372,7 @@ export function TargetDetail({
                       {INCIDENT_STATE_LABEL[incidentDisplayState(incident)]}
                     </span>
                     <span className="font-mono text-muted-foreground">{formatClock(incident.startedAt)}</span>
-                    <span className="text-muted-foreground">持续 {formatDuration(incident.durationMs)}</span>
+                    <span className="text-muted-foreground">{windowed ? '事件记录时长' : '持续'} {formatDuration(incident.durationMs)}</span>
                     <span className="min-w-0 flex-1 truncate text-foreground/90" title={incident.cause}>{incident.cause}</span>
                     {incident.releaseId ? (
                       <span className="shrink-0 rounded-full border border-[hsl(var(--hairline-strong))] px-2 py-0.5 font-mono text-[0.6875rem] text-muted-foreground" title={`故障判定发生在发布 ${incident.releaseId} 完成之后 ${formatDuration(incident.releaseAgeMs ?? 0)}`}>
@@ -423,7 +409,7 @@ export function TargetDetail({
                 </>
               ) : null}
               <dt className="text-muted-foreground">节奏</dt>
-              <dd>每 {target.intervalSeconds} 秒一次，单次超时 {target.timeoutMs} ms</dd>
+              <dd>每 {cadence}一次，单次超时 {target.timeoutMs} ms</dd>
               {target.addedBy ? (
                 <>
                   <dt className="text-muted-foreground">添加者</dt>

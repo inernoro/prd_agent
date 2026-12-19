@@ -1,16 +1,18 @@
 ---
 name: create-visual-test-to-kb
-description: 工业级功能验收/统一视觉验收全流水线（MAP 验收标准 v2）——不另拆独立视频验收，统一包含首屏常驻快节奏实走录屏（极光渐变鼠标轨迹、自动剥离首段白屏与超 1 秒无意义静止帧、跨系统/场景切换约 500ms 悬浮提示、环境不支持时自动降级关键帧提示）+ 视频下方 1:1 对齐 CDS《设计》模块的结构化验收账本（总览/冒烟/对照图/历史易错/流程分组、四步进度栏与行内双栏证据展开）+ 归档进 CDS 验收中心并出直达深链。职责分离：验收报告永远按项目归 CDS（平台自带、证据链内置），MAP 等系统通过知识库开放协议从 CDS 拉取展示，技能不再分流到 MAP 知识库。一个技能内含三段：标准/模板、模拟人类浏览器取证（点击导航进入、禁地址栏直达、双主题截图、ZZ 照做风画框标序号 stepClick/stepShot、首屏常驻录屏）、报告归档（命名结构固定，**每次归档强制输出可达地址**：CDS 直达深链 /reports，匿名对外用 /r/token）。默认报告走 **ZZ 照做风**（全大标题 + 一句话一步 + 逐步配图 `{{IMG:}}` + 文字在上图在下 + 变化处画框 + 分支顺序讲，同岗位照做必复现）。归档前有**强制准入校验**：目标/档位/Verdict/截图数/证据完整性/报告结构不达标直接拒收（入口准则，杜绝"什么都能进"）。项目无关，改 acceptance.config.json 即可跨仓库复用；离线只能生成本地诊断草稿，不得作为验收报告交付。触发词："视觉验收"、"验收"、"页面验收"、"功能交付收尾"、"回归验收"、"验收报告"、"报告不符合技能"、"视觉测试"、"验收归档"、"归档验收报告"、"实走录屏"、"create visual test"、"/视觉验收"、"/验收"。
+description: "用于执行 /验收、/视觉验收、/video-check、视频验收、实走录屏与重剪、页面或功能验收、回归验收、视觉测试、功能交付收尾中的正式验收、验收报告纠偏与归档（create visual test）。先做验收设计和场景编排，真人路径取证，按 ZZ 照做风标准生成，经准入、CDS 项目归档和线上打开验证后交付可达深链。只列人工清单、代码审查或离线诊断不构成正式验收。先电脑后手机，按实际时间和原速呈现操作、结果与问题等级，复核压缩后的播放器、字幕和页面文字是否清晰。"
 metadata:
-  version: 1.2.0
+  version: 1.3.1
 ---
 
 # 验收归档 v2 — 统一视觉验收全流水线
 
-> **版本**：v1.2.0 | **状态**：已落地 | **触发**：`/验收`、`/视觉验收`、"视觉验收"、"验收"、"视觉测试"、"实走录屏"、"验收归档"、"create visual test"
+> **版本**：v1.3.0 | **状态**：已落地 | **触发**：`/验收`、`/视觉验收`、"视觉验收"、"验收"、"视觉测试"、"实走录屏"、"视频验收"、`/video-check`、"验收归档"、"create visual test"
 
 > 一条不可分的流水线:**标准定义测什么/怎么截/怎么命名 → 模拟人类浏览器取证 → 证据落 CDS 验收中心出直达深链**。
 > 主纲在此,完整规则按需加载(见下"按需文件")。规则 SSOT 先读仓库 `doc/`,外部技能包才读 `references/rules/`;`reference/standard-v2.md` 是执行协议和准入下限,同样必读。
+
+未接入设计的项目可直接执行本技能，无需设计稿和框架。接入设计后沿用同一套检查与报告，按 [CDS 验收入口](../cds/reference/acceptance-reports.md) 从实际运行解析任务，核对同一项目、版本、提交后回写证据。
 
 ## 操作入口与 MECE 覆盖（2026-10-15 更新）
 
@@ -19,6 +21,15 @@ metadata:
 数据库、连接或权限类验收按通道 × 数据库类型 × 操作类型建立覆盖账本，再覆盖角色/审批、生命周期/异常、隔离/清理、明暗主题。通道至少区分 UI、CLI/技能和原生工具；操作区分 CRUD、批量、事务、克隆/恢复/迁移和引擎特性。全组合只是候选集，按真实能力标记已通过、失败、未支持、按设计拒绝、未执行，不把不适用或只读拒写算成功能已实现。对未执行项列补跑入口和关闭条件。
 
 技能发布到市场后，必须读回条目的 version/updatedAt，并重新下载安装包核对 CLI 与文档版本；上传成功不能代替消费端校验。
+
+## 交付视频前先按人类视角验收
+
+按 `guide.acceptance.report-evidence.md` §4.2 和 [成片步骤](reference/standard-v2.md#walkthrough) 执行，包含 `/video-check` 和重剪任务。
+
+- 先电脑、后手机，最多切换一次。每端从入口连续走到结果和必要的恢复。细节对照放进截图报告。原片、操作日志和失败证据一起保留，旧素材、并行场次和模拟设备明确标出。
+- 每场按实际时间顺序。关键等待、首次失败、重试、闪屏和结果不能剪掉。画内字幕说清操作、预期和实际。出问题当场标级并讲明影响，片头、片尾、报告和回复同步警告与下一步。恢复成功与主任务失败分开算。
+- 用最终归档的压缩视频在报告播放器里复看。至少核对默认画幅、放大和手机窄屏，逐段读出关键按钮、数字、引用和字幕。区分页面对比度与录屏压缩问题。看不清时保持时序，优先调整取景、码率或分段，重新出片复核。原图和字幕都不能替代看清实际变化。
+- 交付前脱离报告静音回读。只看视频也要能复述设备、操作、结果、失败影响和未验内容。按时间对回原片与请求，记录谁以何种方式读过、哪些尚未验证。
 
 ## 快速上手：三步零翻车标准流水线（全模型通用，严禁手算汇总数字）
 
@@ -32,9 +43,10 @@ metadata:
      await import(pathToFileURL('<SKILL_DIR>/scripts/harness.mjs').href);
    ```
    - 用 `const cfg = loadConfig('<SKILL_DIR>/acceptance.config.json')` 与 `const { browser, ctx, page } = await launch(cfg, { outDir })` 启动桌面端（自动开启 1:1 防闪烁录屏、极光指针轨迹与同源 5xx/console 异常捕获）。
-   - 逐步调用 `await stepClick(page, outDir, 1, locator, '01-entry', '点击导航进入目标页')` 与 `await stepShot(page, outDir, 2, '02-result', '核验列表与状态展示正常', highlightLocator)`（若发现失败现场，传 `{ color: '#ff3b30', failureEvidence: true, failureReason: '具体报错或错位现象' }`）。
-   - L1/L2 页面验收补 1 张独立触控移动端证据：`const { ctx: mCtx, page: mPage } = await createMobileContext(browser, cfg);` 打开页面并用 `await stepShot(mPage, outDir, 3, '03-mobile', '核验移动端触控布局无横向溢出', mobileHighlight)`，随后 `await mCtx.close()`。
-   - 收尾顺序固定：`await finalizeVideo(page, ctx, outDir)` -> `writeManifest(outDir, { target: '验收目标名称' })` -> `await browser.close()`。
+   - 逐步调用 `await stepClick(page, outDir, 1, locator, '01-entry', '点击导航进入目标页')` 与 `await stepShot(page, outDir, 2, '02-result', '核验列表与状态展示正常', highlightLocator)`（若发现失败现场，传 `{ color: '#ff3b30', failureEvidence: true, failureSeverity: 'P1', failureReason: '具体报错和用户影响' }`）。
+   - 若正文在 iframe 内，传给 `shot` 的 `frameSelector` 指向当前唯一可见的正文 iframe，`expectText` 填完整原句。分别核对内外层错误和目标处遮挡，保留正文最小字数限制。不要把工具栏文字当作发布或撤回的证明。
+   - 每场结束先用 `await finalizeVideo(page, ctx, outDir + '/desktop', 'walkthrough', { transcode: false })` 保存原片和时间轴。手机另用 `const {ctx: mCtx, page: mPage} = await createMobileContext(browser, cfg, { recordVideoDir: outDir + '/mobile' })`，从首页重走触控流程。L1 至少一张手机证据，L2 至少两张，分别覆盖入口或操作与结果。用 `await finalizeVideo(mPage, mCtx, outDir + '/mobile', 'walkthrough', { transcode: false })` 收尾。多个独立场次各用新目录。统一 `writeManifest(outDir, { target: '验收目标名称' })` 后再关闭浏览器。
+   - `python3 "<SKILL_DIR>/scripts/prepare_walkthrough.py" --plan "<outDir>/plan.json" --output "<outDir>/demo.mp4"`。有成片时第三步追加 `--video "<outDir>/demo.mp4" --video-note "<范围、实测速率和未验项>"`，保留同名 `.meta.json`。未能录制或编码时如实说明缺口。
 2. **第二步：软件一键生成零断链 Markdown 报告（`scaffold_report_md.py`）**
    用软件从 `manifest.json`（及同目录 `result.json`）自动装配全部章节、图号锚点、一页结论、移动端七要素与缺陷分级算式：
    ```bash
@@ -380,7 +392,7 @@ curl -sSLo /tmp/acceptance-scenario-orchestrator.zip "$PRD_AGENT_BASE/api/offici
    - **v1.0 双主题**:先 `detectThemeSupport(page,cfg)` 探测本页是否真支持 light(标准 §5.4);`supportsLight=true` 才双主题各一张,dark-only 页单图 + 注明不计 fail。别交两张一模一样的暗图。
    - **v1.0 机读产物**:`writeManifest` 同时写 `result.json`(verdict/autoFindings/themeSupport/timing),供下游 Agent 直接消费。
    - **v2.14 移动端元数据**:`shot()` 自动记录 `viewport`、`touchPoints`、`isMobile`;归档脚本只把宽度不大于 480、触控点不少于 1 且 `isMobile=true` 的截图计为真实移动端证据。报告必须有「移动端验收」章节，写清视口、路径、触控、滚动、溢出、遮挡/裁切和结果。
-   - **v1.2 首屏双模主舞台与双态讲解字幕（统一视觉验收，默认开启 + 自动降级）**：不另拆独立的“视频验收”技能，录屏与关键帧截图统一属于**视觉验收**。`launch(cfg, { outDir: OUT })` 默认开启 `1:1` 无缩放闪烁实走录制并注入极光渐变指针轨迹与同心波纹点击反馈（`scripts/recording-pointer.mjs`）。`stepClick` / `gotoByClick` / `click`（或显式 `announceIntent(page, text, { stepNo })`）在动作前自动采集天蓝色「**即将操作**」意图预告字幕；`stepShot` / `shot`（或显式 `announceVerify(page, text, { stepNo, shotName })`）在落点采集翠绿色「**重点核验 #N**」标记讲解字幕并自动保留约 `0.84s`（`< 1.0s`）的可读微驻留锚点。收尾调用 `await finalizeVideo(page, ctx, OUT)` 自动运行 `scripts/prepare_video.py` 剥离首段白闪帧、裁切超过 `0.85s` 的空白死等并重映射字幕轨、步骤章节与跨系统 `500ms` 场景切换提示。`archive_report.py` 在**第一屏**呈现「左双模主舞台 + 右侧验收图片列表」：默认播放带同步字幕坞（兼配标准 WebVTT `<track>`）的实走视频并联动高亮右侧对应截图；不想看视频的人直接点右侧任意缩略图（或点左上角「验收大图」、按键盘方向键）即可在左主舞台**原位切换为 2x 高清圈注大图**（点「切回此步视频」秒回对应视频时刻，且大图模式下向下滚动不强弹顶部常驻小窗）。当运行机器未安装 `ffmpeg/libx264` 或不支持录屏时，自动优雅降级为首屏大图模式。归档后用 `verify-open.mjs <url> "<标题片段>" <最少截图数> --video` 逐张核对右侧换图与视频回放。
+   - **实走与回放**。用 `stepClick` 和 `stepShot` 记录意图、结果与圈注，用 `holdStatic` 预留观察时间。归档前依 §5.5 用 `prepare_walkthrough.py` 制作可独立阅读的成片。`archive_report.py` 在**第一屏**呈现「左双模主舞台 + 右侧验收图片列表」：默认播放带同步字幕坞（兼配标准 WebVTT `<track>`）的实走视频并联动高亮右侧对应截图；不想看视频的人直接点右侧任意缩略图（或点左上角「验收大图」、按键盘方向键）即可在左主舞台**原位切换为 2x 高清圈注大图**（点「切回此步视频」秒回对应视频时刻，且大图模式下向下滚动不强弹顶部常驻小窗）。当运行机器未安装 `ffmpeg/libx264` 或不支持录屏时，自动优雅降级为首屏大图模式。归档后用 `verify-open.mjs <url> "<标题片段>" <最少截图数> --video` 逐张核对右侧换图与视频回放。
    运行:`PWPATH=$(npm root -g)/playwright node <driver>.mjs`(无 playwright 先 `npm i -g playwright && npx playwright install chromium`)。
 3. **读图核对（全量,不许抽查)**:manifest 里**每一张**截图都用 Read 工具读回,肉眼级核对 caption 与图内容一致(这套抓到过"匿名未登录""按钮没渲染"等真 bug)。图文不符 → 修 driver 重拍,**禁止改 caption 迁就错图**。pass 用例必须连图、图必须独立可证 claim(反例:声称"下拉含 8 选项"但图里下拉收起——先 `select.size=N` 展开再截)、关键词断言不得同义反复(排除自己输入的消息,锚定产物区域)。详见 standard §3.6 证据链连线,准入第 8 项机检兜底。据此填**自动选定的模板**得出 Verdict。两套模板共享同一速览卡(H1 + Verdict + 一句话结论 + 元信息表) + 同一结尾(meta 注释);中间章节按所选风格走。
    - **每日验收报告结构(2026-06-18 固化,2026-06-20 修订)**:每日/昨日验收类报告必须先给类似周报的「昨日工作总结」,说明昨天做了什么、按模块覆盖了哪些内容、哪些没覆盖;紧接「PR/commit 到结果映射」「改动断言到证据表」「改动断言表」「影响面矩阵」「融合测试设计」「证明力矩阵」「覆盖缺口」和「覆盖矩阵」,再按大章节逐页验收。正文**不放目录**,避免目录占位替代证据链。页面章节顺序建议:总结 → PR/commit 到结果映射 → 改动断言到证据表 → 改动断言表 → 影响面矩阵 → 融合测试设计 → 证明力矩阵 → 覆盖缺口 → 覆盖矩阵 → 验收地址 → DoD/自测 → 需求一一对应 → 用例表 → 截图回读检查 → 页面验收章节 → 重试记录 → 缺陷清单 → 总结论。不得直接堆截图。
@@ -413,12 +425,14 @@ curl -sSLo /tmp/acceptance-scenario-orchestrator.zip "$PRD_AGENT_BASE/api/offici
    - 自动区分检查项归属：可回填项（`flow/*`、`regress/*`、`human/*` 及项目自定义判法）由本技能提交；程序托管项（`visual/*`、`mece/*`、`smoke/<screenId>`、`compare/*` 及 `type=image` 项）保留给 CDS 程序取证，避免触发 `program_capture_required`。
 2. **圈注像素框转 `0..1` 归一化 `marks` 与逐项回填**：
    - 在浏览器 driver 中使用 `box()` / `stepClick()` / `stepShot()` 或在单图工具 `annotate.mjs` 中传入 `--marks-out <json>`，自动把目标包围盒 `(px, py, pw, ph)` 相对视口 `(vw, vh)` 裁剪并量化为严格满足 `0 <= x,y <= 1`、`w > 0`、`h > 0`、`x + w <= 1`、`y + h <= 1` 的 `marks: [{ x, y, w, h }]` 写入 `manifest.json`。
-   - manifest 条目通过 `caseId`（或 `caseIds`、`slotId`）关联 `cases[]`，可选带 `assertionId`、`evidenceKind`、`actualText`（`equal` 断言实测文本）、`actualValue`（`number` 或数字型 `equal` 断言实测数值），也可通过 `--observations <json>` 传按 `caseId -> assertionId` 组织的观测值。
+   - 用 `shot(..., { caseId, assertionId })` 指明截图证明的检查项和断言。多人在同一画面取证时，指定给一项的图和圈注只归该项。确实共用一张图时用 `caseIds` 列出各检查项。单项内多条断言共用整图时省略 `assertionId`，仍需分别填写实测值。旧记录只给 `slotId` 且能唯一对应时可照常使用。出现 `ambiguous_slot` 时补上适用的检查项编号，出现 `missing_assertion_evidence` 时补查提示的断言。
+   - manifest 可带 `evidenceKind`、`actualText`（`equal` 断言实测文本）、`actualValue`（`number` 或数字型 `equal` 断言实测数值），也可通过 `--observations <json>` 传按 `caseId -> assertionId` 组织的观测值。
    - `archive_report.py` 先将截图上传到 `/api/reports/assets` 取得不可变 HTTPS URL，由 `scripts/design_acceptance_bridge.py` 组装**无凭据** `AcceptanceSubmission`（仅 `{ submissionId, evidence: [...] }`，每个 `AcceptanceEvidence` 仅含 `kind`、`url`、`assertionId`、`commit`、`caption`、`text`、`value`、`marks`）并逐项调用 `cdscli acceptance result <taskId> --case <caseId> --file <tmp.json>`。
    - 严格查判分离：`human/*`（`review` 判法）仅提交带 `url` 与非空 `marks` 的图片证据，进入 `judging` 状态由评审人独立判定，不预填通过/不通过结论。
 3. **正式报告归档与双向绑定（`archive_report.py` + `verify-open.mjs`）**：
-   - **一步模式（默认）**：`archive_report.py` 回填检查项后以 `sourceId=<taskId>`、`commitSha=<lockedCommit>` 归档交互 HTML 报告获得 `cdsReportId`，随后自动调用 `cdscli acceptance complete <taskId>`（若存在 `judging` / 未运行程序项触发 `questions_pending`，则安全退回 `cdscli acceptance release <taskId>`）并调用 `cdscli acceptance bind-report <taskId> --report <cdsReportId>`，随后运行 `verify-open.mjs` 验证页面与内部链接可打开。
-   - **两段严格模式（先开页验真再绑定）**：归档时传 `--defer-bind` 生成报告与 `cdsReportId`，再在 `verify-open.mjs` 传入 `--task-id <taskId>`，待 `/reports` 页面实际渲染、图片解码与内部链接点击全部通过后，再执行 `complete`/`release` 与 `bind-report`。
+   - **一步模式（默认）**：`archive_report.py` 以 `sourceId=<taskId>`、`commitSha=<lockedCommit>` 归档 HTML。先由 CDS 核对原任务、项目、提交与报告正文，确认 `bind-report` 回执里的任务和报告编号，再结束本轮执行。归档后仍要运行 `verify-open.mjs` 核对图片与内部链接。
+   - **先验真再绑定**：归档时传 `--defer-bind`，再用回执直达链接运行 `verify-open.mjs --task-id <taskId>`。打开的报告、跳转后的编号与显式传入的 `--report-id` 必须一致。验真通过后沿用上述绑定顺序。
+   - **多人接续**：已绑定的报告不可替换。绑定失败或回执不明时用 `cdscli acceptance get <taskId>` 回读，核对原报告再重试，禁止重复归档。只有本轮仍在执行且持有有效领取票据时才提交完成。仅 `questions_pending` 允许主动释放，服务端返回 `pending` 时仍待处理，不能据此签收。
    - **向后兼容**：不传 `--task-id` 与 `--design` 时，完整保留原有独立视觉报告取证、准入与 CDS 归档行为。
 
 ### 命令用法与载荷契约
@@ -436,7 +450,7 @@ PWPATH=$(npm root -g)/playwright node "$SKILL/scripts/annotate.mjs" \
   --boxes '[{"sel":"[data-action=\"export\"]","n":"1","label":"确认导出按钮视觉层级","shape":"circle"}]' \
   --case-id "human/A-02/desktop-light" --marks-out /tmp/acc_shots/human-shot.marks.json
 
-# (3) 一步完成逐项回填、HTML 归档、完成/释放租约与 bind-report（或加 --defer-bind 交由 verify-open 绑定）
+# (3) 一步完成逐项回填、HTML 归档、bind-report 后核对回执再结束执行（或加 --defer-bind 交由 verify-open 绑定）
 python3 "$SKILL/scripts/archive_report.py" \
   --config "$SKILL/acceptance.config.json" \
   --design DSN-0E5D8912 --run RUN-001 \
@@ -513,13 +527,14 @@ python3 $SKILL/scripts/archive_report.py --config $SKILL/acceptance.config.json 
 | `templates/zz-report.md` | **默认** ZZ 照做风骨架(全大标题 + 一句话一步 + `{{IMG:}}` 逐步配图) | 写报告时(首选) |
 | `templates/report-template.md` | 旧版九段骨架(速览卡 + 九段 + 用例表 + `{{EVIDENCE}}` 集中证据) | 要集中证据段时 |
 | `scripts/harness.mjs` | 模拟人类浏览器 helper(点击导航/截图/主题 + ZZ 画框 stepClick/stepShot/box，自动生成 `0..1` `marks`，`holdStatic` 静止豁免与 `sceneSwitch` 跨系统/场景切换登记) | 写 driver 时 |
-| `scripts/prepare_video.py` | 录屏自动剥离首段白屏、`freezedetect` 裁去超 1 秒静止帧、1:1 原生分辨率 `CRF 20 + tune stillimage` 无呼吸闪烁转码及章节/跨系统提示时间轴重映射 | 录屏转码时(由 harness 自动调用) |
+| `scripts/prepare_walkthrough.py` | 校验分端时序、阅读时间和问题分级，生成硬字幕 MP4、文字轨与原片时间映射 | 交付视频前 |
+| `scripts/prepare_video.py` | 内部快速预览，录屏自动剥离首段白屏、`freezedetect` 裁去超 1 秒静止帧、1:1 原生分辨率 `CRF 20 + tune stillimage` 无呼吸闪烁转码及章节/跨系统提示时间轴重映射 | 录屏转码时(由 harness 自动调用) |
 | `scripts/design_ledger_view.py` | HTML 报告视频下方 1:1 像素级对齐 CDS《设计》验收账本视图(`dc-workspace` 总览/冒烟/对照图/历史易错/流程分组与行内双栏证据对照 + 500ms 场景切换悬浮提示) | 报告渲染时(由 archive_report 调用) |
 | `scripts/annotate.mjs` | 通用「框选重点」工具:一条命令对任意页面按 selector/坐标画框+标签再截图(--login/--mobile/--click/--marks-out) | 发任何指向性截图前(§B2 硬要求) |
 | `scripts/design-acceptance.mjs` | Node 侧设计验收任务解析与 `marks` 归一化(`--task-id`/`--design`/`--run`、`cdscli` 租约领取与 commit 核对) | 联动 CDS 设计验收任务时 |
 | `scripts/design_acceptance_bridge.py` | Python 侧 `AcceptanceEvidence` 构建、`0..1` `marks` 校验、`acceptance result` 回填与 `bind-report` 串联 | 维护回填或独立测试时 |
 | `scripts/archive_report.py` | 配置驱动归档(支持 `--task-id`/`--design` 逐项回填与 `bind-report`；默认 cds:HTML 交互报告；local 仅排障草稿) | 归档时 |
-| `scripts/verify-open.mjs` | 打开报告并核对可见链接。支持 `--task-id` 在开页验真通过后执行 `complete`/`release` + `bind-report` | 归档后(强制) |
+| `scripts/verify-open.mjs` | 打开报告并核对可见链接。支持 `--task-id` 在开页验真通过后先核对 `bind-report` 回执再结束执行 | 归档后(强制) |
 | `../cds/reference/acceptance-reports.md` | CDS 验收中心:报告/文件夹 API、cdscli report 命令、取证管线、深链格式、10MB/份压图注意 | 归档到 CDS 时 |
 | `acceptance.config.json` | 项目配置(预览域名/登录/CDS 项目与文件夹/截图);跨仓库改这个 | 接新仓库时 |
 

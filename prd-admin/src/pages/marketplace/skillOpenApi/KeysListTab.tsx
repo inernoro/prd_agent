@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { Copy, Download, KeyRound, Plus, RefreshCw, Trash2, XCircle } from 'lucide-react';
+import { useState } from 'react';
+import { Copy, RefreshCw, Trash2, XCircle } from 'lucide-react';
 import { MapSpinner } from '@/components/ui/VideoLoader';
 import { systemDialog } from '@/lib/systemDialog';
 import { toast } from '@/lib/toast';
@@ -10,48 +10,15 @@ import {
 } from '@/services';
 import type { AgentApiKeyDto } from '@/services/contracts/agentApiKeys';
 import { StatusBadge, formatDateTime, formatDaysLeft } from './statusBadge';
-import { CreateKeyTab } from './CreateKeyTab';
-import {
-  OFFICIAL_SKILL_FINDMAPSKILLS,
-  downloadOfficialSkill,
-} from './downloadOfficialSkill';
 
 interface Props {
   keys: AgentApiKeyDto[];
   loading: boolean;
-  allowedScopes: string[];
   onRefresh: () => Promise<void>;
-  /** 从外部强制进入新建表单态（如 StartTab「智能体接入」跳转时）。变 true 时切换状态 */
-  openCreateSignal?: number;
-  /** 智能体模式：显示时优先推荐「复制给智能体」CTA + 自动勾选 read scope */
-  agentMode?: boolean;
-  /** 预选 scope —— 透传给新建表单（CreateKeyTab）作为默认勾选项 */
-  presetScopes?: string[];
 }
 
-export function KeysListTab({ keys, loading, allowedScopes, onRefresh, openCreateSignal, agentMode, presetScopes }: Props) {
+export function KeysListTab({ keys, loading, onRefresh }: Props) {
   const [busyId, setBusyId] = useState<string | null>(null);
-  const [downloading, setDownloading] = useState(false);
-  const [showCreate, setShowCreate] = useState(false);
-
-  // 外部切换到本 Tab 并且要求开启新建表单（智能体接入流程）
-  useEffect(() => {
-    if (openCreateSignal !== undefined && openCreateSignal > 0) {
-      setShowCreate(true);
-    }
-  }, [openCreateSignal]);
-
-  const handleDownloadSkill = async () => {
-    setDownloading(true);
-    try {
-      await downloadOfficialSkill(OFFICIAL_SKILL_FINDMAPSKILLS);
-      toast.success('已下载 findmapskills.zip');
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : '下载失败');
-    } finally {
-      setDownloading(false);
-    }
-  };
 
   const copyPrefix = async (prefix: string) => {
     try {
@@ -123,19 +90,6 @@ export function KeysListTab({ keys, loading, allowedScopes, onRefresh, openCreat
     }
   };
 
-  // 内联新建表单态：CreateKeyTab 嵌在同一 Tab 里渲染，不再单独开一个 Tab
-  if (showCreate) {
-    return (
-      <CreateKeyTab
-        allowedScopes={allowedScopes}
-        onCreated={onRefresh}
-        onBackToList={() => setShowCreate(false)}
-        agentMode={agentMode}
-        presetScopes={presetScopes}
-      />
-    );
-  }
-
   if (loading) {
     return (
       <div className="flex items-center justify-center gap-3 py-16 text-sm text-token-muted">
@@ -145,64 +99,10 @@ export function KeysListTab({ keys, loading, allowedScopes, onRefresh, openCreat
     );
   }
 
-  if (keys.length === 0) {
-    return (
-      <div className="flex flex-col items-center justify-center py-14 gap-4 h-full">
-        <KeyRound size={40} className="text-token-muted opacity-45" />
-        <div className="text-sm text-token-muted">
-          你还没有创建任何 API Key
-        </div>
-        <div className="max-w-md text-center text-xs leading-relaxed text-token-muted opacity-70">
-          创建一个 Key，让 Codex / Claude Code / 任意 AI Agent 能授权浏览和下载海鲜市场的技能包。
-        </div>
-        <button
-          type="button"
-          onClick={() => setShowCreate(true)}
-          className="surface-action-primary mt-1 inline-flex items-center gap-1.5 rounded-xl px-4 py-2.5 text-[12px] font-semibold transition-all"
-        >
-          <KeyRound size={13} />
-          创建第一个 Key
-        </button>
-        <button
-          type="button"
-          onClick={handleDownloadSkill}
-          disabled={downloading}
-          className="inline-flex items-center gap-1 text-[11px] text-token-muted transition-opacity hover:opacity-80"
-        >
-          <Download size={11} />
-          {downloading ? '下载中…' : '或先下载官方技能包'}
-        </button>
-      </div>
-    );
-  }
+  if (!keys.length) return <p className="text-sm text-token-muted">暂无凭证，请在接入台点击「接入客户端」。</p>;
 
   return (
     <div className="flex flex-col gap-3">
-      {/* 顶部行动栏：新建 Key（主 —— 彩色） + 下载技能包（次 —— 幽灵描边） + Key 计数（弱） */}
-      <div className="flex items-center gap-2 flex-wrap">
-        <button
-          type="button"
-          onClick={() => setShowCreate(true)}
-          className="surface-action-primary inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition-all"
-        >
-          <Plus size={13} />
-          新建 Key
-        </button>
-        <button
-          type="button"
-          onClick={handleDownloadSkill}
-          disabled={downloading}
-          className="surface-action hover-bg-soft inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs transition-all hover:text-token-secondary"
-          title="下载 findmapskills 官方技能包，解压到 ~/.claude/skills/ 后 AI 就知道怎么调开放接口"
-        >
-          <Download size={12} />
-          {downloading ? '下载中…' : '下载技能包'}
-        </button>
-        <div className="ml-auto text-[11px] text-token-muted">
-          共 {keys.length} 个 Key
-        </div>
-      </div>
-
       {keys.map((k) => {
         const disabled = busyId === k.id;
         const canRenew = k.status !== 'revoked';

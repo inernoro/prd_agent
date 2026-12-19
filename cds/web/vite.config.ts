@@ -1,5 +1,6 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
+import { retryChunkOn400 } from './chunkRetry';
 import path from 'node:path';
 import fs from 'node:fs';
 import { parseInstanceCatalog } from '../src/shared/instance-catalog';
@@ -16,7 +17,7 @@ const favicon = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 192" w
 // /api/* to the running CDS scheduler on :9900.
 export default defineConfig({
   base: '/',
-  plugins: [react(), {
+  plugins: [react(), retryChunkOn400(), {
     name: 'cds-favicon',
     transformIndexHtml() {
       return [{ tag: 'link', attrs: { rel: 'icon', type: 'image/svg+xml', href: '/favicon.svg?v=' + cdsHoleImageHash.slice(0, 12) }, injectTo: 'head-prepend' }];

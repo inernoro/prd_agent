@@ -70,10 +70,10 @@ import type { StateBackingStore, StateDirtyKind, StateSaveHint } from './backing
 import { performance } from 'node:perf_hooks';
 import { setImmediate as yieldToIO } from 'node:timers/promises';
 import { pruneWebhookDeliveries } from '../../services/webhook-delivery-retention.js';
-import { ReleaseLogWindows, WindowProjection, type WindowPart } from './release-log-windows.js';
+import { ReleaseLogWindows, type ReleaseRunOverflow, type WindowProjection, type WindowPart } from './release-log-windows.js';
 import { withReleaseLogWindow } from '../../services/release-log-buffer.js';
 import { isReleaseRunInFlight, isSuccessfulReleaseRun } from '../../services/release-retention.js';
-import { recordMainThreadSection, timeMainThreadSection } from '../../services/main-thread-diagnostics.js';
+import { recordMainThreadBreakdown, recordMainThreadSection, timeMainThreadSection } from '../../services/main-thread-diagnostics.js';
 import { recordFullSnapshot, recordSlowProjectSnapshot, snapshotCallers, type FullSnapshotReason } from '../../services/experience-diagnostics.js';
 
 /** Mongo 集合最小接口 — 与 mongo-backing-store 风格一致，便于单测。 */
@@ -130,7 +130,10 @@ export const GLOBAL_DOC_ID = 'global';
  * "rest of CdsState" — 不含 projects 与 branches 的所有 root-level 字段。
  * 拆出来作为类型，方便 mongo 文档 schema 推导。
  */
-export type GlobalRest = Omit<CdsState, 'projects' | 'branches' | 'deploymentRuns' | 'deploymentVersions' | 'deploymentIntents'>;
+export type GlobalRest = Omit<CdsState, 'projects' | 'branches' | 'deploymentRuns' | 'deploymentVersions' | 'deploymentIntents'> & {
+  /** Mongo-only references. Never part of the runtime state or its public export. */
+  releaseRunOverflow?: ReleaseRunOverflow;
+};
 
 const MAX_LOGS_PER_BRANCH = 5;
 const MAX_EVENTS_PER_OPERATION_LOG = 5;
@@ -273,10 +276,6 @@ function sanitizeSelfUpdateRecord(record: SelfUpdateRecord): SelfUpdateRecord {
   };
 }
 
-function jsonByteLength(value: unknown): number {
-  return Buffer.byteLength(JSON.stringify(value), 'utf8');
-}
-
 /** 再怎么压缩也留下的成功记录数：线上这一版，加上能退回去的上一版。 */
 const MIN_SUCCESSFUL_RELEASE_RUNS = 2;
 
@@ -385,6 +384,7 @@ function leanScheduledRun(run: ScheduledJobRun): ScheduledJobRun {
 function historyTail<T>(record: Record<string, T>, sanitize: (value: T) => T) {
   const keys = Object.keys(record);
   const tail: [string, T][] = [];
+  const fragments: string[] = [];
   const bytes = [0];
   function measure(limit: number, budget: number): number {
     const count = Math.min(limit, keys.length);
@@ -395,15 +395,20 @@ function historyTail<T>(record: Record<string, T>, sanitize: (value: T) => T) {
       const value = sanitize(record[key]);
       tail.push([key, value]);
       // 保留 JSON 键值转义和 undefined 省略规则，减掉外层 {}，非空项间补逗号。
-      const item = jsonByteLength({ [key]: value }) - 2;
+      const json = JSON.stringify({ [key]: value });
+      const item = Buffer.byteLength(json) - 2;
+      fragments.push(json.slice(1, -1));
       bytes.push(previous + item + Number(previous > 0 && item > 0));
     }
     return bytes[count];
   }
   // 只有通过预算的档位才能落库。恢复输入顺序，保留数字键和 __proto__ 等自有属性。
-  function materialize(limit: number): Record<string, T> {
+  function materialize(limit: number, fields: GlobalFields, root: string): Record<string, T> {
     const count = Math.min(limit, keys.length);
     if (count > tail.length) throw new Error('Unmeasured history tail');
+    // 只拼接 JSON.stringify 产生的完整键值片段。空片段表示省略的项，不计逗号。
+    const pairs = fragments.slice(0, count).reverse().filter(Boolean);
+    fields.set(root, '{' + pairs.join(',') + '}');
     return Object.fromEntries(tail.slice(0, count).reverse());
   }
   return { measure, materialize };
@@ -424,21 +429,43 @@ function encodeFields(source: object, fields: GlobalFields): number {
   return bytes;
 }
 
-function compactGlobalRestToFit(restOfState: GlobalRest, fields?: GlobalFields, windows?: WindowProjection): GlobalRest {
+// JSON 中一行普通消息的 UTF-8 字节数至少为其 UTF-16 码元数。
+// 下界只能排除放不下的档位；候选档位仍按原始、转义后的完整 JSON 字节数判定。
+function exceedsLogBudget(runs: GlobalRest['releaseRuns'], budget: number): boolean {
+  for (const run of Object.values(runs || {})) {
+    for (const log of run.logs || []) {
+      if (typeof log?.message === 'string') budget -= log.message.length;
+      if (budget < 0) return true;
+    }
+  }
+  return false;
+}
+
+function compactGlobalRestToFit(restOfState: GlobalRest, fields: GlobalFields, windows?: WindowProjection): GlobalRest {
+  const projectionStarted = performance.now();
+  let historyMs = 0;
   const logs = historyTail(restOfState.logs || {}, entries =>
     (entries || []).slice(-MAX_LOGS_PER_BRANCH).map(sanitizeOperationLog));
   const archives = historyTail(restOfState.containerLogArchives || {}, entries =>
     (entries || []).slice(-MAX_CONTAINER_ARCHIVES_PER_BRANCH).map(sanitizeContainerArchive));
   const deployments = historyTail(restOfState.serviceDeployments || {}, sanitizeServiceDeployment);
   const counters = [logs.measure, archives.measure, deployments.measure];
+  historyMs += performance.now() - projectionStarted;
   // 在可能新增 releaseRuns 等字段前占位，保持既有的文档键序。原始三张表不改动。
   restOfState.logs = {};
   restOfState.containerLogArchives = {};
   restOfState.serviceDeployments = {};
   const finish = (limit: number): GlobalRest => {
-    restOfState.logs = logs.materialize(limit);
-    restOfState.containerLogArchives = archives.materialize(limit);
-    restOfState.serviceDeployments = deployments.materialize(limit);
+    const started = performance.now();
+    restOfState.logs = logs.materialize(limit, fields, 'logs');
+    restOfState.containerLogArchives = archives.materialize(limit, fields, 'containerLogArchives');
+    restOfState.serviceDeployments = deployments.materialize(limit, fields, 'serviceDeployments');
+    // 每份快照各记一次。记录固定类别，不把分支、消息或自定义字段名交给诊断接口。
+    const end = performance.now();
+    historyMs += end - started;
+    recordMainThreadBreakdown('state.snapshot.global.fixed', fixedMs, fixedBytes);
+    recordMainThreadBreakdown('state.snapshot.global.history', historyMs);
+    recordMainThreadBreakdown('state.snapshot.global.runs', Math.max(0, end - projectionStarted - fixedMs - historyMs));
     return restOfState;
   };
   // 先计入键和 {}，上方只累计括号内的字节。
@@ -446,17 +473,32 @@ function compactGlobalRestToFit(restOfState: GlobalRest, fields?: GlobalFields, 
   delete fixed.releaseRuns;
   delete fixed.scheduledJobRuns;
   // 保留预算检查已经产生的 JSON，避免在克隆后再次编码数 MB 的相同内容。
-  const fixedBytes = fields ? encodeFields(fixed, fields) : jsonByteLength(fixed);
+  const fixedStarted = performance.now();
+  const fixedBytes = encodeFields(fixed, fields);
+  const fixedMs = performance.now() - fixedStarted;
+  // 200/100/50/20 档的发布窗口相同。仅在本次同步投影内复用，下一次 save 必须重新检查。
+  let releases: { runs: GlobalRest['releaseRuns']; bytes: number } | undefined;
   const fits = (limit = Infinity) => {
     let budget = MAX_GLOBAL_REST_BYTES - fixedBytes;
+    const started = performance.now();
     for (const counter of counters) {
       budget -= counter(limit, budget);
-      if (budget < 0) return false;
+      if (budget < 0) break;
     }
-    // 两类运行史会随档位逐条改写，不能复用原条目。去外层 {}，非空时补一个逗号。
-    const runs = { releaseRuns: restOfState.releaseRuns, scheduledJobRuns: restOfState.scheduledJobRuns };
-    const extra = (fields ? encodeFields(runs, fields) : jsonByteLength(runs)) - 2;
-    return extra + Number(extra > 0) <= budget;
+    historyMs += performance.now() - started;
+    if (budget < 0) return false;
+    if (!releases || releases.runs !== restOfState.releaseRuns) {
+      if (exceedsLogBudget(restOfState.releaseRuns, budget)) return false;
+      releases = {
+        runs: restOfState.releaseRuns,
+        bytes: encodeFields({ releaseRuns: restOfState.releaseRuns }, fields) - 2,
+      };
+    }
+    // 固定部分至少包含三张历史表。每个非空字段去掉外层 {}，再补一个逗号。
+    budget -= releases.bytes + Number(releases.bytes > 0);
+    if (budget < 0) return false;
+    const jobs = encodeFields({ scheduledJobRuns: restOfState.scheduledJobRuns }, fields) - 2;
+    return jobs + Number(jobs > 0) <= budget;
   };
   if (fits()) return finish(Infinity);
 
@@ -488,17 +530,20 @@ function compactGlobalRestToFit(restOfState: GlobalRest, fields?: GlobalFields, 
   // 尽量保留每笔最后一行。连一行都放不下时，先试无日志账本。
   restOfState.releaseRuns = compactReleaseRuns(restOfState.releaseRuns, 0, windows);
   if (fits(0)) return finish(0);
-  restOfState.releaseRuns = essentialReleaseRuns(restOfState);
+  const inline = essentialReleaseRuns(restOfState);
+  windows?.spill(restOfState.releaseRuns, inline);
+  restOfState.releaseRuns = inline;
   // 固定部分已超预算时最后一档也可能没有比较 runs。不得复用上一个档位。
-  if (fields) {
-    fields.set('releaseRuns', JSON.stringify(restOfState.releaseRuns));
-    fields.set('scheduledJobRuns', JSON.stringify(restOfState.scheduledJobRuns));
-  }
+  fields.set('releaseRuns', JSON.stringify(restOfState.releaseRuns));
+  fields.set('scheduledJobRuns', JSON.stringify(restOfState.scheduledJobRuns));
   return finish(0);
 }
 
-function globalRestOf(state: CdsState, fields?: GlobalFields, windows?: WindowProjection): GlobalRest {
+function globalRestOf(state: CdsState, fields: GlobalFields, windows?: WindowProjection): GlobalRest {
   const restOfState: GlobalRest = { ...state } as CdsState;
+  // A submitted state cannot supply Mongo pointers. An interrupted read can only
+  // carry references forward from the store that opened the original document.
+  if (windows) delete restOfState.releaseRunOverflow;
   delete (restOfState as Partial<CdsState>).projects;
   delete (restOfState as Partial<CdsState>).branches;
   delete (restOfState as Partial<CdsState>).deploymentRuns;
@@ -529,14 +574,12 @@ function globalRestOf(state: CdsState, fields?: GlobalFields, windows?: WindowPr
   }
   const rest = compactGlobalRestToFit(restOfState, fields, windows);
   windows?.finish(rest.releaseRuns);
-  if (fields) {
-    // 换掉预算占位，保留实际进入最终文档的字段。
-    for (const key of ['logs', 'containerLogArchives', 'serviceDeployments'] as const) {
-      fields.set(key, JSON.stringify(rest[key]));
-    }
-    for (const key of ['releaseRuns', 'scheduledJobRuns'] as const) {
-      if (!Object.hasOwn(rest, key)) fields.delete(key);
-    }
+  if (windows?.overflow.size) {
+    rest.releaseRunOverflow = Object.fromEntries(windows.overflow);
+    fields.set('releaseRunOverflow', JSON.stringify(rest.releaseRunOverflow));
+  }
+  for (const key of ['releaseRuns', 'scheduledJobRuns'] as const) {
+    if (!Object.hasOwn(rest, key)) fields.delete(key);
   }
   return rest;
 }
@@ -610,7 +653,7 @@ function globalPatchGroup(changed: string[]): string {
     case 'uptimeMonitors': case 'monitorNotifications': case 'monitorSubscriptions': return 'monitors';
     case 'globalAgentKeys': case 'userCredentials': return 'access';
     case 'executors': return 'executors';
-    case 'releaseRuns': case 'releaseBatches': return 'releases';
+    case 'releaseRuns': case 'releaseBatches': case 'releaseRunOverflow': return 'releases';
     case 'logs': case 'containerLogArchives': case 'serviceDeployments': return 'history';
     default: return 'other';
   }
@@ -823,7 +866,7 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
     }
   }
 
-  async init(): Promise<void> {
+  async init(onCustomEnv?: (env: GlobalRest['customEnv']) => void): Promise<void> {
     if (this.initialized) return;
     const stages: Array<{ name: string; startedAt: number; endedAt: number }> = [];
     const record = (name: string, startedAt: number) => {
@@ -843,7 +886,12 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
     // 冷启动读取没有依赖查询索引。保留串行建索引的上限，与整批读取重叠。
     // 每条命令仍由 Mongo 驱动限定时长。同步抛错也转成 promise，避免留下无人接收的查询。
     const pending = [
-      measure('mongo-global', () => this.handle.globalCollection().findOne({ _id: GLOBAL_DOC_ID })),
+      measure('mongo-global', () => this.handle.globalCollection().findOne({ _id: GLOBAL_DOC_ID }))
+        .then(doc => {
+          // 仅用已落盘的配置启动独立预读。全空库须先决定是否迁移，不能猜目录。
+          if (doc?.state) onCustomEnv?.(doc.state.customEnv);
+          return doc;
+        }),
       measure('mongo-projects', () => this.handle.projectsCollection().find().toArray()),
       measure('mongo-branches', () => this.handle.branchesCollection().find().toArray()),
       measure('mongo-runs', () => this.handle.deploymentRunsCollection().find().toArray()),
@@ -976,9 +1024,10 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
       });
       record('mongo-serialized-cache', cacheStarted);
       // Project the exact on-disk suffix before replacing it with the verified window in memory.
-      if (this.windows && rebuilt.releaseRuns) {
+      if (this.windows && (rebuilt.releaseRuns || restOfState.releaseRunOverflow)) {
         const windowStarted = performance.now();
-        rebuilt.releaseRuns = await this.windows.reopen(rebuilt.releaseRuns);
+        delete (rebuilt as GlobalRest).releaseRunOverflow;
+        rebuilt.releaseRuns = await this.windows.reopen(rebuilt.releaseRuns, restOfState.releaseRunOverflow);
         record('mongo-release-windows', windowStarted);
       }
     }
@@ -1464,14 +1513,16 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
     });
   }
 
-  private snapshotGlobal(live: CdsState, full = false): GlobalSnapshot | undefined {
+  private snapshotGlobal(live: CdsState, mode: 'partial' | 'full' | 'import' = 'partial'): GlobalSnapshot | undefined {
     const fields: GlobalFields = new Map();
-    const windows = this.windows && new WindowProjection();
-    const source = this.windows && live.releaseRuns
+    const full = mode !== 'partial';
+    const idle = !full && !this.writeInFlight && !this.pendingWrite && !this.forceGlobalRewrite && !!this.persistedGlobalFields;
+    const windows = this.windows?.projection(mode === 'import', idle);
+    const source = mode !== 'import' && this.windows && live.releaseRuns
       ? { ...live, releaseRuns: this.windows.pending(live.releaseRuns) } : live;
     const rest = globalRestOf(source, fields, windows);
     // flush 可在上一次写尚未确认时排入新的快照（包括 A→B→A）。此时不能相对 A 做差分。
-    if (!full && !this.writeInFlight && !this.pendingWrite && !this.forceGlobalRewrite && this.persistedGlobalFields) {
+    if (idle && this.persistedGlobalFields) {
       const changed = changedRoots(this.persistedGlobalFields, fields);
       if (!changed.length && !(windows && this.windows!.needsWrite(windows))) return;
       if (changed.length && this.confirmedGlobalAt && this.handle.updateGlobal
@@ -1567,7 +1618,7 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
     await this.persistAcceptanceTasks(new Set(tasks.map(([id]) => id)), tasks, now);
     // global 刻意放最后：legacy 迁移首启时先把日志类数据 upsert 进 split
     // collection，再从 global doc 剥离，中途崩溃也不丢。
-    const global = timeMainThreadSection('state.persist.serialize.global', () => this.snapshotGlobal(snapshot, true));
+    const global = timeMainThreadSection('state.persist.serialize.global', () => this.snapshotGlobal(snapshot, 'full'));
     if (global) await this.persistGlobalRest(global, now);
   }
 
@@ -1704,7 +1755,7 @@ export class MongoSplitStateBackingStore implements StateBackingStore {
 
     this.confirmedGlobalAt = null;
     this.persistedGlobalFields = null;
-    await this.persistGlobalRest(this.snapshotGlobal(snapshot, true)!, now);
+    await this.persistGlobalRest(this.snapshotGlobal(snapshot, 'import')!, now);
 
     const newProjectIds = new Set((snapshot.projects || []).map((p) => p.id));
     const existingProjects = await this.handle.projectsCollection().find().toArray();

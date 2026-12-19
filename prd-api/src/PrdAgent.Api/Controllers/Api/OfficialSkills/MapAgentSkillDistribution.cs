@@ -14,6 +14,17 @@ public partial class OfficialSkillsController
     private const string MapAgentKey = "map-agent";
     private const string MapAgentInstallerPath = "scripts/skill_manager.py";
 
+    // 接入短口令、安装包和 MCP 指引都读这一份技能正文，不在前端复写连接协议。
+    [AllowAnonymous]
+    [HttpGet("map-agent/SKILL.md")]
+    public IActionResult MapAgentGuide()
+    {
+        var guide = OfficialSkillCatalog.Find(MapAgentKey)?.Files.SingleOrDefault(file => file.Path == "SKILL.md");
+        if (guide == null) return NotFound();
+        Response.Headers.CacheControl = "no-store";
+        return Content(guide.Content, "text/markdown; charset=utf-8");
+    }
+
     /// <summary>匿名分发契约：浏览器不能推断本机已装版本，安装器据此检查、验证和更新。</summary>
     [AllowAnonymous]
     [HttpGet("map-agent/manifest")]
@@ -38,6 +49,7 @@ public partial class OfficialSkillsController
             downloadUrl = $"{prefix}/download",
             workBuddyDownloadUrl = $"{prefix}/download?client=workbuddy",
             workBuddySha256 = Digest(PackMapAgent(entry, workBuddy: true)),
+            guideUrl = $"{prefix}/SKILL.md",
             manifestUrl = $"{prefix}/manifest",
             installerUrl = $"{prefix}/installer",
             installerSha256 = Digest(Encoding.UTF8.GetBytes(installer.Content)),

@@ -144,6 +144,31 @@ export function classifyDesignCases(task) {
   return { answerable, programManaged, byId };
 }
 
+// Check both the requested link and the page Playwright actually verified (including the raw HTML fallback).
+export function verifiedReportId(requestedUrl, openedUrl, explicitId = '') {
+  const ids = new Set(explicitId ? [explicitId] : []);
+  const start = new URL(requestedUrl);
+  for (const href of [requestedUrl, openedUrl]) {
+    const url = new URL(href);
+    if (!['http:', 'https:'].includes(url.protocol)) {
+      throw new Error('本地文件仅供预览，请打开 CDS 在线报告后再关联任务。');
+    }
+    const query = url.searchParams.getAll('report');
+    if (query.length > 1 || (query.length && !query[0].trim())) {
+      throw new Error('报告链接需要唯一的报告编号，请使用归档回执中的直达链接。');
+    }
+    if (query.length) ids.add(query[0]);
+    const raw = url.pathname.match(/^\/api\/reports\/([^/]+)\/raw\/?$/);
+    if (raw) ids.add(decodeURIComponent(raw[1]));
+    if (url.origin !== start.origin || (!query.length && !raw && url.pathname !== start.pathname)) {
+      throw new Error('跳转后无法核对原报告，请用 CDS 归档回执中的直达链接。');
+    }
+  }
+  if (!ids.size) throw new Error('无法识别报告编号，请用直达链接或补充 --report-id。');
+  if (ids.size !== 1) throw new Error('打开的报告与指定的编号不一致，请核对本轮归档回执。');
+  return [...ids][0];
+}
+
 /**
  * Locate cdscli.py relative to the skill directory without hardcoding checkout paths.
  */
@@ -227,33 +252,38 @@ export function prepareDesignTask(opts = {}) {
   const runId = String(opts.runId || '').trim();
   let resolvedRun = null;
 
-  if (!taskId) {
-    if (!designId) {
-      throw new Error('Either taskId or designId is required to bind a design acceptance task.');
-    }
-    const designArgs = ['design', 'result', designId];
-    if (runId) designArgs.push('--run', runId);
-    const resultData = runner(designArgs, opts);
-    resolvedRun = resultData?.run || null;
-    taskId = String(resolvedRun?.taskId || resultData?.taskId || '').trim();
-    if (!taskId) {
-      throw new Error(`Design ${designId}${runId ? ` run ${runId}` : ''} has no locked AcceptanceTask taskId yet.`);
-    }
+  if (!taskId && !designId) throw new Error('Either taskId or designId is required to bind a design acceptance task.');
+  function loadRun(design) {
+    const args = ['design', 'result', design];
+    if (runId) args.push('--run', runId);
+    const run = runner(args, opts)?.run;
+    if (!run?.taskId || (runId && run.id !== runId)) throw new Error('Design run has no matching locked task.');
+    return run;
   }
-
+  if (designId) {
+    resolvedRun = loadRun(designId);
+    if (taskId && taskId !== resolvedRun.taskId) throw new Error('Task mismatch for this design run.');
+    taskId = resolvedRun.taskId;
+  }
   const getData = runner(['acceptance', 'get', taskId], opts);
   let task = getData?.task || getData;
-  if (!task || !task.id) {
-    throw new Error(`Failed to fetch AcceptanceTask ${taskId}.`);
+  if (task?.id !== taskId) throw new Error('Failed to verify requested AcceptanceTask.');
+  if (opts.projectId && task.projectId !== opts.projectId) throw new Error('Project mismatch for this task.');
+  if (designId && task.designId !== designId) throw new Error('Design mismatch for this task.');
+  if (runId && !designId) {
+    if (!task.designId) throw new Error('Standalone task cannot be linked to a design run.');
+    resolvedRun = loadRun(task.designId);
   }
+  if (resolvedRun && (resolvedRun.taskId !== taskId || (resolvedRun.version != null && resolvedRun.version !== task.version)))
+    throw new Error('Task or version mismatch for this design run.');
 
   const expectedCommit = String(opts.commit || '').trim();
-  if (expectedCommit && task.commit && !commitsMatch(expectedCommit, task.commit)) {
+  if (expectedCommit && !commitsMatch(expectedCommit, task.commit)) {
     throw new Error(
       `Commit mismatch for ${taskId}: observed ${expectedCommit} does not match locked task commit ${task.commit}.`,
     );
   }
-  if (resolvedRun?.commit && task.commit && !commitsMatch(resolvedRun.commit, task.commit)) {
+  if (resolvedRun && !commitsMatch(resolvedRun.commit, task.commit)) {
     throw new Error(
       `Run commit mismatch for ${taskId}: run commit ${resolvedRun.commit} does not match task commit ${task.commit}.`,
     );
@@ -298,6 +328,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   if (sub === 'prepare') {
     const out = prepareDesignTask({
       taskId: parseCliFlag(argv, 'task-id', ''),
+      projectId: parseCliFlag(argv, 'project', process.env.CDS_PROJECT_ID ?? ''),
       designId: parseCliFlag(argv, 'design', ''),
       runId: parseCliFlag(argv, 'run', ''),
       commit: parseCliFlag(argv, 'commit', ''),
@@ -307,7 +338,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     });
     console.log(JSON.stringify(out, null, 2));
   } else {
-    console.error('Usage: node design-acceptance.mjs prepare (--task-id <id> | --design <DSN-*> [--run <RUN-*>]) [--commit <sha>] [--agent <name>] [--no-claim] [--cds-cli <path>]');
+    console.error('Usage: node design-acceptance.mjs prepare (--task-id <id> | --design <DSN-*> [--run <RUN-*>]) [--project <id>] [--commit <sha>] [--agent <name>] [--no-claim] [--cds-cli <path>]');
     process.exit(1);
   }
 }

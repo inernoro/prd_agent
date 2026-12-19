@@ -1,7 +1,9 @@
 ---
 paths:
   - "prd-api/src/**/*.cs"
-  - "prd-admin/src/**/*.tsx"
+  - "prd-admin/src/**/*{Prompt,Feature,Emergence,Capability,Registry}*.{ts,tsx}"
+  - "prd-admin/src/{pages,components}/{emergence,assistant,agent-shell}/**/*.tsx"
+  - ".claude/skills/{feature-emerge,skill-validation,product-document-generator}/SKILL.md"
 ---
 
 # 无根之木禁令 & 借用法则

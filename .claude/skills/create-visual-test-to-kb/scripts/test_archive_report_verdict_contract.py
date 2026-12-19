@@ -1055,6 +1055,46 @@ class InteractiveReportLinkContractTests(unittest.TestCase):
 
 
 class VideoAttachmentTests(unittest.TestCase):
+    def test_phone_reads_only_verified_recording_gutters_never_ordinary_video_or_titles(self):
+        cue = dict(phase="verify", text="确认改动", startSec=10, endSec=15, burnedIn=True,
+                   device="desktop", label="网页", crop=[820, 320, 540, 540], sourceStartSec=12)
+        def normalized(**extra):
+            return archive_report._normalize_video_subtitles([{**cue, **extra}], [], [])[0]
+
+        self.assertEqual(18.75, normalized()["gutterPct"])
+        self.assertEqual(0, normalized(crop=[0, 0, 1400, 700])["gutterPct"])
+        self.assertEqual("电脑 · 网页 · 原片 +12 秒", normalized()["frameLabel"])
+        self.assertEqual(37.5, normalized(device="mobile", crop=[0, 0, 320, 800])["gutterPct"])
+        for change in [dict(burnedIn=False), dict(crop=None), dict(device=""), dict(crop=[0, 0, 1, 0]),
+                       dict(crop=[0, 0, "50", 20]), dict(overlayMarks=True)]:
+            self.assertNotIn("gutterPct", normalized(**change))
+        card = dict(burnedIn=True, text="开场", startSec=0, endSec=10)
+        self.assertNotIn("gutterPct", archive_report._normalize_video_subtitles([card], [], [])[0])
+
+    def test_phone_report_keeps_zoom_next_to_video_switch_within_short_frame(self):
+        report = archive_report.build_interactive_html(
+            "手机录屏", "pass", "## 步骤", [], video_src="data:video/mp4;base64,AAAA")
+        # 320×568 竖屏内嵌时压缩留白，放大按钮与切换项同排，避免把字幕挤到首屏外。
+        portrait = report.split("@media(max-width:640px) and (orientation:portrait){", 1)[1].split("@supports", 1)[0]
+        self.assertIn(".hero:has(+ .viewer [data-walkthrough])", portrait)
+        selector = '.viewer[data-stage-mode="video"] [data-walkthrough]:not(.is-expanded)'
+        self.assertIn(selector + " .vw-vhead{", portrait)
+        self.assertIn(selector + " [data-vw-expand]{grid-area:1/5", portrait)
+        self.assertIn(selector + " .vw-vtools{display:contents}", portrait)
+
+    def test_phone_play_reveals_subtitles_without_following_each_seek(self):
+        report = archive_report.build_interactive_html(
+            "手机录屏", "pass", "## 步骤", [], video_src="data:video/mp4;base64,AAAA")
+        self.assertIn("accVideo.addEventListener('play', revealPhoneCaption)", report)
+        # 放大、横屏和普通附件不应改动滚动位置。已经可见时也无需重新对齐。
+        handler = report.split("function revealPhoneCaption()", 1)[1].split("accVideo.addEventListener", 1)[0]
+        for guard in ("!framed", "is-expanded", "orientation:portrait", "above >= 0 && below <= 0", "userActivation.isActive"):
+            self.assertIn(guard, handler)
+        # 首屏字幕不依赖视频裁切支持，自动播放时结论与字幕都能读到。
+        self.assertIn("order:-1;border-bottom:1px solid var(--dw-line)", report.split("@supports(object-view-box:", 1)[0])
+        self.assertNotIn("addEventListener('seeked', revealPhoneCaption)", report)
+        self.assertNotIn("addEventListener('timeupdate', revealPhoneCaption)", report)
+
     def test_optional_video_uses_the_standard_report_template(self):
         args = ("工具验证", "pass", "## 步骤\n\n保留证据。", [])
         self.assertNotIn("data-acceptance-video", archive_report.build_interactive_html(*args))
@@ -1070,6 +1110,9 @@ class VideoAttachmentTests(unittest.TestCase):
         self.assertIn("data-acceptance-video", report)
         self.assertIn("data-vw-video-shell", report)
         self.assertIn('data-vw-seek="1.45"', report)
+        self.assertIn('data-vw-expand aria-label="放大视频"', report)
+        self.assertIn('videoShell.requestFullscreen()', report)
+        self.assertIn('.vw-video-shell.is-expanded .vw-stage-deck', report)
         self.assertIn("map-acceptance-template", report)
         self.assertIn("&lt;等待&gt;已剪去", report)
         # 视频必须在第一屏 viewer 内、位于正文 reportBody 之前，而不是沉在底部需要下滑

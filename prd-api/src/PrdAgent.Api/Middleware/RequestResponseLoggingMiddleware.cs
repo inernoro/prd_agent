@@ -98,6 +98,13 @@ public class RequestResponseLoggingMiddleware
         // 按深度/宽度/长度三维截断，本来就是给人看的那一份。
         "/api/open/",
         "/api/mcp",
+        "/api/agent-api-keys",
+        "/api/defect-agent/agent",
+        "/api/defect-agent/share/view",
+        "/api/defect-agent/shares",
+        "/api/defect-agent/defects",
+        "/api/v1/chat/completions",
+        "/api/v1/images/generations",
         "/api/mcp-speech",
         // OpenDesign 运行时数据面，同理：`workspace/result` 的请求体是
         // `files[].contentBase64`——刚生成的整页 HTML 与由知识库推导出的正文本身。

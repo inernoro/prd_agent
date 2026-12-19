@@ -56,14 +56,20 @@
 /* =========================================================================
    HOME LIBRARY: 1:1 NATIVE CDS CARD GRID + QUIET BOARD THUMBNAILS
    ========================================================================= */
-.dw-library-scope .dw-segments {
+.dw-library-bar .dw-library-scope .dw-segments {
   margin-inline-start: 0;
   flex-wrap: wrap;
   max-width: 100%;
 }
 
-/* 保持桌面端顶栏所有标题、分段器与按钮永不竖排折字，1240px+ 单行舒展排布 */
-.dw-library-bar h1,
+/* 保持按钮和分段器完整。工具和范围选择按可用宽度整组换行，不能按视口宽度强制单排。 */
+.dw-library-bar h1 {
+  flex-shrink: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.dw-library-bar .ep-text-button,
 .dw-library-bar .ep-button,
 .dw-library-bar .dw-segments button {
   white-space: nowrap;
@@ -75,31 +81,27 @@
   flex-shrink: 0;
 }
 
+@media (max-width: 639px) {
+  .dw-library-bar .dw-tools > .ep-button,
+  .dw-library-bar .dw-tools > .dw-skills > summary {
+    padding-inline: 5px;
+    gap: 4px;
+  }
+}
+
 @media (min-width: 1240px) {
-  .dw-library-bar:has([data-testid='filter-kind-all']) {
-    flex-wrap: nowrap;
-    gap: 6px 10px;
+  .dw-library-bar:has(.dw-library-scope > .dw-segments) {
+    column-gap: 8px;
   }
-  .dw-library-bar:has([data-testid='filter-kind-all']) .dw-library-scope {
-    flex-wrap: nowrap;
-    flex: 0 0 auto;
+  .dw-library-bar:has(.dw-library-scope > .dw-segments) :is(.dw-library-scope, .dw-tools) {
     column-gap: 6px;
   }
-  .dw-library-bar:has([data-testid='filter-kind-all']) .dw-library-scope select {
+  .dw-library-bar:has(.dw-library-scope > .dw-segments) select {
     width: auto;
     max-width: 98px;
   }
-  .dw-library-bar:has([data-testid='filter-kind-all']) .dw-tools {
-    flex-wrap: nowrap;
-    flex: 0 0 auto;
-    column-gap: 6px;
-  }
-  .dw-library-bar:has([data-testid='filter-kind-all']) .dw-tools select {
-    width: auto;
-    max-width: 98px;
-  }
-  .dw-library-bar:has([data-testid='filter-kind-all']) .dw-search input {
-    width: 154px;
+  .dw-library-bar:has(.dw-library-scope > .dw-segments) .dw-search input {
+    width: 150px;
   }
 }
 
@@ -1430,6 +1432,7 @@ main.cds-main {
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  scrollbar-gutter: auto;
   background: radial-gradient(circle at 50% 35%, #ffffff 0%, #eae7df 82%);
   color: var(--db-ink);
 }
@@ -1442,10 +1445,9 @@ main.cds-main {
   flex: none;
   min-height: 54px;
   padding: 8px 20px;
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: minmax(0, max-content) minmax(0, 1fr) auto auto;
   align-items: center;
-  justify-content: space-between;
   gap: 10px 14px;
   background: var(--db-glass-float);
   border-bottom: 1px solid var(--db-line-strong);
@@ -1458,6 +1460,7 @@ main.cds-main {
   flex-wrap: nowrap;
   gap: 8px;
   min-width: 0;
+  white-space: nowrap;
 }
 
 .db-present-group strong {
@@ -1468,9 +1471,12 @@ main.cds-main {
 }
 
 .db-present-tabs {
-  display: inline-flex;
+  display: flex;
+  min-width: 0;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
   align-items: center;
-  flex-wrap: wrap;
   gap: 4px;
   padding: 3px;
   border-radius: 10px;
@@ -1478,16 +1484,53 @@ main.cds-main {
   border: 1px solid var(--db-line);
 }
 
+.db-present-tabs > button {
+  flex: none;
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (max-width: 1180px) {
+  .db-present-header {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    padding: 6px 12px;
+    gap: 6px 10px;
+  }
+
+  .db-present-tabs {
+    grid-area: 2 / 1 / 3 / -1;
+  }
+
+  .db-present-group .db-kind-pill {
+    display: none;
+  }
+}
+
 .db-present-spotlight {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 12px 20px 14px;
+  padding: 8px 16px;
   display: flex;
   flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
+  align-items: safe center;
+  justify-content: safe center;
+  gap: 6px;
+}
+
+.db-present-spotlight > .dw-row {
+  max-width: 100%;
+  flex-wrap: nowrap;
+}
+
+.db-present-spotlight :is(strong, code),
+.db-present-spotlight > small {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .db-present-stage-box {
@@ -1639,12 +1682,32 @@ main.cds-main {
   }
 
   .db-present-header {
-    padding: 8px 12px;
+    grid-template-columns: minmax(0, 1fr) auto;
+    padding: 6px 8px;
+    gap: 5px;
   }
 
   .db-present-group {
-    flex-wrap: wrap;
-    max-width: 100%;
+    gap: 4px;
+  }
+
+  .db-present-actions {
+    grid-area: 1 / 2;
+  }
+
+  .db-present-controls {
+    grid-column: 1 / -1;
+    justify-content: space-between;
+  }
+
+  .db-present-group .db-dock-btn {
+    padding-inline: 6px;
+  }
+
+  .db-present-spotlight code,
+  .db-present-id,
+  .db-present-shortcut {
+    display: none;
   }
 
   .db-export-grid {

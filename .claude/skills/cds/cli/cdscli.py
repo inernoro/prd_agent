@@ -60,7 +60,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, Optional
 
-VERSION = "0.27.5"  # ← bundled cli 变更时 bump；服务端自动读这一行
+VERSION = "0.27.19"  # ← bundled cli 变更时 bump；服务端自动读这一行
 
 CDS_SKILLS = ("cds", "cds-design", "cds-build", "cds-project-scan", "cds-deploy-pipeline", "cds-release", "preview-url")
 
@@ -911,6 +911,40 @@ def _fail_setup_check(checks: list[dict[str, Any]], stage: str, reason: str, act
     die("接入自检未通过：" + action, code=2, extra={"data": {"connected": False, "checks": checks}})
 
 
+def _missing_design_response(status: int, value: Any, headers: dict[str, str]) -> bool:
+    # 某些网关在连接中断时返回空白 400。保留服务端和限流回执，尤其不能把授权拒绝当断线。
+    return (status == 400 and value == "" and
+            not any(k.lower() in ("x-cds-request-id", "retry-after", "www-authenticate", "location")
+                    or (k.lower() == "content-type" and "json" in str(v).lower()) for k, v in headers.items()))
+
+
+def _design_read(path: str, timeout: float, headers: dict[str, str] | None = None,
+                 *, handoff: bool = False) -> tuple[int, Any, dict[str, str]]:
+    """只读请求共享原截止时间。常规交接断线重读一次，空白网关回执最多重读三次。"""
+    deadline = time.monotonic() + timeout
+    for attempt in range(4):
+        try:
+            response = _request("GET", path, timeout=timeout if not attempt else max(1, deadline - time.monotonic()),
+                                extra_headers=headers, follow_redirects=False, fatal_network_errors=False)
+        except (ConnectionError, http.client.IncompleteRead):
+            response = (0, {"transient": True}, {})
+        status, value, received = response
+        transient = status in (408, 502, 503, 504) or (status == 0 and isinstance(value, dict) and
+                                                     (value.get("transient") is True or value.get("error") == "timeout"))
+        if any(k.lower() == "retry-after" for k in received):
+            break
+        if _missing_design_response(status, value, received):
+            delay = 0.25 * (2 ** attempt)
+        elif handoff and transient and not attempt:
+            delay = 0.5
+        else:
+            break
+        if attempt == 3 or deadline - time.monotonic() < delay + 1:
+            break
+        time.sleep(delay)
+    return response
+
+
 def cmd_setup_check(args: argparse.Namespace) -> None:
     """接入验收：只读实测，不因配置存在就声称连接成功，绝不打印响应原文。"""
     checks: list[dict[str, Any]] = []
@@ -925,7 +959,11 @@ def cmd_setup_check(args: argparse.Namespace) -> None:
 
     def request(path: str) -> tuple[int, Any, dict[str, str]]:
         nonlocal request_id
-        response = _request("GET", path, timeout=10, fatal_network_errors=False, follow_redirects=False)
+        response = (_design_read(path, 10) if design_access else
+                    _request("GET", path, timeout=10, fatal_network_errors=False, follow_redirects=False))
+        if design_access and _missing_design_response(*response):
+            _fail_setup_check(checks, "protocol", "empty_response",
+                              "读取时连续收到空白 HTTP 400，未收到 CDS 回执。稍后用原授权重试。")
         request_id = next((value for name, value in response[2].items()
                            if name.lower() == "x-cds-request-id" and isinstance(value, str)
                            and re.fullmatch(r"[0-9a-fA-F]{8}", value)), None)
@@ -4925,10 +4963,16 @@ def _download_design_delivery(project: str, delivery: dict, out: Path, identity_
             try:
                 with opener.open(urllib.request.Request(base + urllib.parse.quote(artifact, safe=""), headers=headers), timeout=60) as resp:
                     return resp.read(limit + 1)
+            except urllib.error.HTTPError as error:
+                with error:
+                    empty = error.code == 400 and _missing_design_response(400, error.read(1).decode("latin1"), dict(error.headers))
+                    if (attempt == 2 or error.headers.get("Retry-After") is not None
+                            or (not empty and error.code not in (408, 502, 503, 504))):
+                        raise
             except (OSError, http.client.HTTPException):
                 if attempt == 2:
                     raise
-                time.sleep(1 + attempt)
+            time.sleep(1 + attempt)
         raise OSError("unreachable")
 
     def save(item: tuple[dict[str, Any], Path], content: bytes) -> dict[str, Any]:
@@ -4954,6 +4998,10 @@ def _download_design_delivery(project: str, delivery: dict, out: Path, identity_
             return list(pool.map(lambda item: save(item, read(item[0]["id"], 16 * 1024 * 1024)), targets))
     except ValueError as error:
         die(f"{error} 和 CDS 的校验值不符，请重试")
+    except urllib.error.HTTPError as error:
+        if error.code in (401, 403):
+            die("CDS 拒绝读取交付文件，请核对当前项目和工作区权限")
+        die(f"取回交付文件未完成（HTTP {error.code}），请核对交付版本与回执，保留原授权")
     except (OSError, http.client.HTTPException):
         die("取回交付文件时网络中断，请换一个新目录重试")
 
@@ -5067,8 +5115,17 @@ def cmd_design_workspace(args: argparse.Namespace) -> None:
 
     def request(method: str, endpoint: str = "", body: Any = None, headers: dict[str, str] | None = None,
                 retry_id: str | None = None, *, artifact_receipt: bool = False) -> dict:
-        status, result, _ = _request(method, base + endpoint, body, timeout=60,
-                                     extra_headers={**control_headers, **identity_headers, **(headers or {})}, follow_redirects=False, fatal_network_errors=False)
+        request_headers = {**control_headers, **identity_headers, **(headers or {})}
+        # 不自动重发写请求，包括发起交接检查和领取控制权。
+        if method == "GET" and body is None:
+            handoff = args.design_action in ("control", "feedback", "feedback-assignees", "inbox")
+            status, result, response_headers = _design_read(base + endpoint, 60, request_headers, handoff=handoff)
+            if _missing_design_response(status, result, response_headers):
+                die("读取时连续收到空白 HTTP 400，未收到 CDS 回执。请稍后用原授权重试。", code=3,
+                    extra={"readFailure": "empty_response"})
+        else:
+            status, result, response_headers = _request(method, base + endpoint, body, timeout=60,
+                    extra_headers=request_headers, follow_redirects=False, fatal_network_errors=False)
         if not 200 <= status < 300:
             message = result.get("message") if isinstance(result, dict) else None
             retry = {"retry": {"requestId": retry_id}} if retry_id and (status == 0 or status >= 500) else None
@@ -5084,6 +5141,9 @@ def cmd_design_workspace(args: argparse.Namespace) -> None:
             message = message or "CDS 暂未确认本次操作，请检查连接并保留原请求编号"
             if retry and _HUMAN:
                 message = f"{message}\n本次请求编号 {retry_id}"
+            if method == "GET":
+                reason = "access_denied" if status in (401, 403) else "missing" if status == 404 else "unavailable"
+                retry = {"readFailure": reason, "httpStatus": status}
             die(message, code=2 if 400 <= status < 500 else 3, extra=retry)
         if not isinstance(result, dict) or (not artifact_receipt and result.get("projectId") != project):
             die("CDS 返回的设计记录不属于当前项目")
@@ -5203,7 +5263,9 @@ def cmd_design_workspace(args: argparse.Namespace) -> None:
         ok(receipt)
 
     if action == "feedback":
-        designs = request("GET").get("designs", [])
+        # 保留本稿所有版本的反馈、回复和附件，避免值守时下载项目内其他稿件、画板与全部运行。
+        query = urllib.parse.urlencode({"view": "content", "designId": args.id})
+        designs = request("GET", "?" + query).get("designs", [])
         item = next((row for row in designs if row.get("id") == args.id), None)
         if not item:
             die("请先读 design intake 并核对原稿编号")
@@ -5909,6 +5971,11 @@ def cmd_design_board(args: argparse.Namespace) -> None:
         )
         if not 200 <= status < 300:
             message = result.get("message") if isinstance(result, dict) else None
+            if status == 409 and isinstance(result, dict) and result.get("error") in (
+                "board_revision_required", "board_revision_conflict", "board_frame_conflict"
+            ):
+                hint = "请用 design board show 读取画板，合并后用 --expected-revision 提交。" if sub_action == "put-frame" else ""
+                die(f"[{result['error']}] {message or '画板冲突'} {hint}".strip(), code=2)
             die(message or "CDS 暂未确认本次自由画板操作，请检查连接与权限", code=2 if 400 <= status < 500 else 3)
         if not isinstance(result, dict) or result.get("projectId") != project:
             die("CDS 返回的自由画板记录不属于当前项目")
@@ -6139,6 +6206,10 @@ def cmd_design_board(args: argparse.Namespace) -> None:
                     **({"connectFrom": args.connect_from.strip()} if getattr(args, "connect_from", None) else {}),
                     **({"note": note_obj} if note_obj else {}),
                 }
+        if args.expected_revision is not None:
+            if args.expected_revision < 1:
+                die("--expected-revision 必须是正整数")
+            payload["expectedRevision"] = args.expected_revision
         ok(board_request("POST", f"/{board_id}/frames", payload))
 
     if sub_action == "decide":
@@ -6201,11 +6272,26 @@ def cmd_design_board(args: argparse.Namespace) -> None:
         board_id = urllib.parse.quote(args.id.strip().upper(), safe="")
         fmt = getattr(args, "format", "dc-html") if sub_action == "export" else "dc-html"
         query = {"format": fmt}
+        handoff = getattr(args, "handoff", None)
+        if handoff is not None:
+            if handoff < 1 or getattr(args, "frame", None):
+                die("请单独指定正整数 --handoff，快照自带选中的画框")
+            query = {"handoff": str(handoff)}
         if getattr(args, "frame", None):
             query["frame"] = args.frame.strip()
         if getattr(args, "bg", None):
             query["bg"] = args.bg.strip()
         res = board_request("GET", f"/{board_id}/export?" + urllib.parse.urlencode(query))
+        if handoff is not None:
+            try:
+                snapshot = json.loads(res.get("content", ""))
+            except (ValueError, TypeError):
+                snapshot = None
+            if (res.get("format") != "handoff" or not isinstance(snapshot, dict)
+                    or snapshot.get("revision") != handoff or snapshot.get("boardId") != args.id.strip().upper()
+                    or not isinstance(snapshot.get("frame"), dict)):
+                die("未读到指定的画框快照。请核对版本和 CDS 服务端，不能用当前画框代替。")
+            res["filename"] = f"{board_id}-R{handoff}.json"
         out_path = getattr(args, "out", None)
         if out_path:
             dest = Path(out_path)
@@ -6332,7 +6418,8 @@ def _register_design_parser(sub: Any) -> None:
             b_parser.add_argument("--team-label", help="可选团队空间展示名")
         if b_action == "put-frame":
             b_parser.add_argument("--file", required=True, help="要推入画板的 .html / .dc.html / .zip 文件路径")
-            b_parser.add_argument("--code", help="画框代号（如 1b 或 方案A；同名则更新，否则新增）")
+            b_parser.add_argument("--code", help="画框代号（如 1b 或 方案A），同名更新需提供编辑前的修订号")
+            b_parser.add_argument("--expected-revision", type=int, help="编辑前 design board show 读到的 board.revision，冲突时先合并最新改动")
             b_parser.add_argument("--title", help="画框标题")
             b_parser.add_argument("--width", type=int)
             b_parser.add_argument("--height", type=int)
@@ -6352,6 +6439,8 @@ def _register_design_parser(sub: Any) -> None:
             b_parser.add_argument("--expires-hours", type=int, default=168, help="免登录只读分享有效小时数（默认 168=7天）")
             b_parser.add_argument("--label", help="分享用途备注")
             b_parser.add_argument("--revoke", help="要吊销的分享编号 BSH-XXXX")
+        if b_action == "pull":
+            b_parser.add_argument("--handoff", type=int, help="按正式需求中的快照序号拉取当时的源码、便签和完整微调 JSON")
         if b_action in ("pull", "export"):
             b_parser.add_argument("--frame", help="可选指定拉取单张画框的代号或 ID（如 1b）")
             b_parser.add_argument("--out", help="输出文件路径或目录")
@@ -15210,7 +15299,7 @@ def main(argv: list[str] | None = None) -> None:
             parser.error("--workspace-credential 使用当前工作区绑定，不能同时指定其他 --instance")
         if not ((func is cmd_setup_check and args.project is not None)
                 or (func is cmd_connect and args.design_access)
-                or (func is cmd_design_workspace and not args.as_user)):
+                or (func in (cmd_design_workspace, cmd_design_board) and not args.as_user)):
             parser.error("--workspace-credential 用于项目接入自检、设计接入或使用项目凭据的设计操作")
         previous = {key: os.environ.get(key) for key in _EXPLICIT_CREDENTIAL_ENV}
         args.workspace_binding = _bind_workspace_credential(args)
@@ -15218,7 +15307,7 @@ def main(argv: list[str] | None = None) -> None:
         if func is cmd_design_preview or (func is cmd_scan and args.signals_only):
             func(args)
             return
-        if func is cmd_design_workspace and args.host is not None:
+        if func in (cmd_design_workspace, cmd_design_board) and args.host is not None:
             parser.error("设计操作的 --host 须与 --workspace-credential 一起使用")
         _load_local_credentials()
         if args.cmd == "instance" and args.instance_cmd in ("sync", "recommend"):

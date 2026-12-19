@@ -46,6 +46,9 @@ import type { DesignModuleRef, DesignSystem } from '../../../../src/shared/desig
 import {
   alignNotesToFrames,
   applyJsonCanvasDocument,
+  canvasBoardSource,
+  sameBoardSource,
+  type BoardSource,
   arrangeBoardFrames,
   buildBoardFrameRuntimeBridge,
   buildBoardZipBytes,
@@ -55,11 +58,13 @@ import {
   parseBoardZipBytes,
   parsePortableDcHtml,
   resolveBoardFrameSrcDoc,
+  resolveBoardSiblingFrameTarget,
   summarizeBoardDeviceHint,
   toJsonCanvasDocument,
   toPortableDcHtml,
   type BoardElementMetrics,
   type BoardPickedElementSnapshot,
+  type BoardProtoNavInput,
   type BoardVisualTweakItem,
   type DesignBoardEdge,
   type DesignBoardEntry,
@@ -76,6 +81,7 @@ export type BoardPanelKind = '' | 'export' | 'share' | 'spec' | 'note' | 'frame-
 export interface BoardFrameDecisionInput {
   action: 'vote' | 'comment' | 'select-winner' | 'promote-requirement';
   comment?: string;
+  visualPatch?: { tweaks: BoardVisualTweakItem[]; intentNote?: string };
   winner?: boolean;
   designKey?: string;
   title?: string;
@@ -311,6 +317,7 @@ function resolveBoardNoteById(board: DesignBoardEntry, noteId?: string): DesignB
   return board.notes?.[0] ?? null;
 }
 
+const BOARD_HINT = '可直接点击画面内部按钮交互 · 支持键盘方向键切帧 · Esc 退出回 2D 画板';
 const MIN_CANVAS_ZOOM = 0.12;
 const MAX_CANVAS_ZOOM = 2;
 
@@ -449,6 +456,7 @@ export function DesignBoardCanvas({
   const gridLayerRef = useRef<HTMLDivElement>(null);
   const worldRef = useRef<HTMLDivElement>(null);
   const presentSpotlightRef = useRef<HTMLDivElement>(null);
+  const activePresentTabRef = useRef<HTMLButtonElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [isMobile, setIsMobile] = useState(
     () => typeof window !== 'undefined' && window.innerWidth < 768,
@@ -567,9 +575,7 @@ export function DesignBoardCanvas({
   const [latestShareUrl, setLatestShareUrl] = useState<string>('');
   const [creatingShare, setCreatingShare] = useState(false);
 
-  const [statusMessage, setStatusMessage] = useState(
-    `可直接点击画面内部按钮交互 · 支持键盘方向键切帧 · Esc 退出回 2D 画板`,
-  );
+  const [statusMessage, setStatusMessage] = useState(BOARD_HINT);
 
   const announce = useCallback((msg: string) => {
     setStatusMessage(msg);
@@ -738,11 +744,14 @@ export function DesignBoardCanvas({
     pan,
     zoom,
     activeBoard,
+    presentMode,
+    selectedFrame,
     canWrite,
     embedMode,
     multiSelectedIds,
     interactiveFrameId,
     onUpdateBoard,
+    onTogglePresent,
   });
   gestureCtxRef.current = {
     toolMode,
@@ -750,11 +759,14 @@ export function DesignBoardCanvas({
     pan: { x: cameraRef.current.x, y: cameraRef.current.y },
     zoom: cameraRef.current.zoom,
     activeBoard,
+    presentMode,
+    selectedFrame,
     canWrite,
     embedMode,
     multiSelectedIds,
     interactiveFrameId,
     onUpdateBoard,
+    onTogglePresent,
   };
 
   const stopCameraAnim = useCallback(() => {
@@ -1008,20 +1020,33 @@ export function DesignBoardCanvas({
   useEffect(() => {
     if (!presentMode) return undefined;
     const el = presentSpotlightRef.current;
-    if (!el || typeof ResizeObserver === 'undefined') return undefined;
+    if (!el) return undefined;
+    const tab = activePresentTabRef.current;
+    const strip = tab?.parentElement;
     const measure = () => {
+      // 只移动画框条，避免直达末帧或切换时把整个演示页卷走。
+      if (tab && strip) {
+        const active = tab.getBoundingClientRect();
+        const bounds = strip.getBoundingClientRect();
+        if (active.left < bounds.left + 4) strip.scrollLeft += active.left - bounds.left - 4;
+        else if (active.right > bounds.right - 4) strip.scrollLeft += active.right - bounds.right + 4;
+      }
       const r = el.getBoundingClientRect();
       if (r.width > 120 && r.height > 120) {
         setPresentStageSize({ w: Math.round(r.width), h: Math.round(r.height) });
       }
     };
     measure();
+    if (typeof ResizeObserver === 'undefined') return undefined;
     const ro = new ResizeObserver(measure);
     ro.observe(el);
+    if (strip) ro.observe(strip);
     return () => ro.disconnect();
-  }, [presentMode, selectedFrame?.id]);
+  }, [presentMode, selectedFrame?.id, activeBoard.frames]);
 
-  // Listen for bridge messages (Escape / Ctrl+Wheel pinch / Real-DOM Inspector) from active sandboxed iframe
+  const focusSingleFrameRef = useRef<(frameId: string, immediate?: boolean) => void>(() => {});
+
+  // Listen for bridge messages (Escape / Arrow / Prototype Nav Guard / Ctrl+Wheel pinch / Real-DOM Inspector) from active sandboxed iframe
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
       const data = event.data;
@@ -1031,7 +1056,66 @@ export function DesignBoardCanvas({
           postFrameBridgeCmd(data.frameId, { cmd: 'set-inspect', enabled: true });
         }
       } else if (data.kind === 'escape') {
-        exitInteractiveAndTweak();
+        if (gestureCtxRef.current.presentMode) {
+          gestureCtxRef.current.onTogglePresent(false);
+        } else {
+          exitInteractiveAndTweak();
+        }
+      } else if (
+        data.kind === 'arrow-step' &&
+        (data.key === 'ArrowLeft' || data.key === 'ArrowRight') &&
+        gestureCtxRef.current.presentMode
+      ) {
+        const frames = gestureCtxRef.current.activeBoard.frames;
+        if (!frames.length) return;
+        const curId = gestureCtxRef.current.selectedFrame?.id ?? frames[0].id;
+        const idx = Math.max(0, frames.findIndex(f => f.id === curId));
+        const nextIdx =
+          data.key === 'ArrowRight'
+            ? (idx + 1) % frames.length
+            : (idx - 1 + frames.length) % frames.length;
+        const nextFrame = frames[nextIdx];
+        if (nextFrame) setSelectedFrameId(nextFrame.id);
+      } else if (data.kind === 'proto-nav') {
+        const board = gestureCtxRef.current.activeBoard;
+        const sourceFrameId =
+          typeof data.frameId === 'string'
+            ? data.frameId
+            : (gestureCtxRef.current.selectedFrame?.id ?? '');
+        const navInput: BoardProtoNavInput = {
+          navKind: data.navKind,
+          href: typeof data.href === 'string' ? data.href : '',
+          frameHint: typeof data.frameHint === 'string' ? data.frameHint : '',
+          label: typeof data.label === 'string' ? data.label : '',
+          isNav: Boolean(data.isNav),
+        };
+        const resolved = resolveBoardSiblingFrameTarget(board.frames, sourceFrameId, navInput);
+        if (resolved?.kind === 'switch') {
+          const target = resolved.frame;
+          const cleanTitle = cleanFrameDisplayTitle(target.code, target.title);
+          setSelectedFrameId(target.id);
+          if (!gestureCtxRef.current.presentMode) {
+            setInteractiveFrameId(target.id);
+            focusSingleFrameRef.current(target.id);
+          }
+          const msg = `已跳转至画板关联画面「${cleanTitle}」`;
+          flashHud(target.code, msg);
+          announce(`${target.code} · ${msg}`);
+        } else if (resolved?.kind === 'current') {
+          flashHud(resolved.frame.code, '当前已在此画面');
+        } else {
+          const labelText = navInput.label ? `「${navInput.label}」` : '';
+          const msg =
+            navInput.navKind === 'external'
+              ? `沙箱演示已拦截外部跳转${labelText}，保持当前画面`
+              : navInput.navKind === 'form'
+                ? '静态原型已拦截表单提交，保持当前画面'
+                : navInput.isNav && labelText
+                  ? `当前画板未包含${labelText}独立画面，已保留在当前帧`
+                  : `${labelText ? `${labelText}为` : '该项为'}静态原型占位链接，已保留在当前帧`;
+          flashHud('原型占位', msg);
+          announce(msg);
+        }
       } else if (
         data.kind === 'element-picked' ||
         data.kind === 'tweaks-updated' ||
@@ -1237,6 +1321,7 @@ export function DesignBoardCanvas({
     },
     [embedMode, announce, animateCameraTo],
   );
+  focusSingleFrameRef.current = focusSingleFrame;
 
   useEffect(() => {
     if (presentMode) return undefined;
@@ -1925,9 +2010,15 @@ export function DesignBoardCanvas({
     window.requestAnimationFrame(() => fitAllFrames(nextFrames, activeBoard.notes));
   };
 
+  const [importIssue, setImportIssue] = useState('');
+  useEffect(() => setImportIssue(''), [activeBoard.id, projectId]);
+  const latestBoardRef = useRef(activeBoard);
+  latestBoardRef.current = activeBoard;
+
   const ingestImportedFiles = async (fileList: FileList | File[]) => {
     const files = Array.from(fileList);
     if (!files.length) return;
+    setImportIssue('');
     let workingBoard: DesignBoardEntry = {
       ...activeBoard,
       frames: [...activeBoard.frames],
@@ -1937,6 +2028,12 @@ export function DesignBoardCanvas({
     let addedCount = 0;
     let firstNewFrameId: string | undefined;
 
+    // Abort before committing any part of a stale multi-file import.
+    const canImport = (source: BoardSource) => {
+      if (!sameBoardSource(activeBoard, source) || source.sourceRevision === (activeBoard.revision ?? 1)) return true;
+      setImportIssue('未导入。无法确认文件与当前画板同版，请从最新导出合并改动，或导入新画板对照。');
+      return false;
+    };
     const appendImportedBundle = (
       currentBoard: DesignBoardEntry,
       parsedBundle: Awaited<ReturnType<typeof parseBoardZipBytes>>,
@@ -1944,10 +2041,7 @@ export function DesignBoardCanvas({
       if (!parsedBundle.frames.length) {
         return { nextBoard: currentBoard, added: 0 };
       }
-      const isSameBoardReimport = Boolean(
-        parsedBundle.sourceBoardId &&
-          parsedBundle.sourceBoardId.trim().toUpperCase() === currentBoard.id.toUpperCase(),
-      );
+      const isSameBoardReimport = sameBoardSource(currentBoard, parsedBundle);
       const usedNodeIds = new Set<string>([
         ...currentBoard.frames.map(f => f.id),
         ...(currentBoard.notes ?? []).map(n => n.id),
@@ -2250,6 +2344,7 @@ export function DesignBoardCanvas({
         try {
           const zipBytes = new Uint8Array(await file.arrayBuffer());
           const parsedZip = await parseBoardZipBytes(zipBytes, file.name, workingBoard.frames.length);
+          if (!canImport(parsedZip)) return;
           const appended = appendImportedBundle(workingBoard, parsedZip);
           if (appended.added > 0) {
             workingBoard = appended.nextBoard;
@@ -2268,6 +2363,7 @@ export function DesignBoardCanvas({
         try {
           const parsed = JSON.parse(content) as Partial<JsonCanvasDocument>;
           if (Array.isArray(parsed.nodes) || Array.isArray(parsed.edges)) {
+            if (!canImport(canvasBoardSource(parsed))) return;
             workingBoard = applyJsonCanvasDocument(workingBoard, parsed);
             announce(`已应用 JSON Canvas 1.0 空间拓扑 ${file.name}`);
             continue;
@@ -2277,6 +2373,7 @@ export function DesignBoardCanvas({
         }
       }
       const parsedBoard = parsePortableDcHtml(content, file.name, workingBoard.frames.length);
+      if (!canImport(parsedBoard)) return;
       const appended = appendImportedBundle(workingBoard, parsedBoard);
       if (appended.added > 0) {
         workingBoard = appended.nextBoard;
@@ -2285,6 +2382,10 @@ export function DesignBoardCanvas({
       }
     }
 
+    if (latestBoardRef.current !== activeBoard) {
+      setImportIssue('读取文件期间画板有更新，请核对最新画板后再导入。');
+      return;
+    }
     const finalized: DesignBoardEntry = {
       ...workingBoard,
       updatedAt: new Date().toISOString(),
@@ -2595,6 +2696,7 @@ export function DesignBoardCanvas({
             actorId,
             label: actorLabel,
             body: input.comment.trim(),
+            ...(input.visualPatch ? { visualPatch: input.visualPatch } : {}),
             createdAt: now,
           },
         ];
@@ -2611,7 +2713,7 @@ export function DesignBoardCanvas({
     } else if (input.action === 'promote-requirement') {
       nextWinner = frame.id;
       const mod = activeBoard.scope?.moduleId || 'design-board';
-      nextPromoted = `${mod}/${activeBoard.id.toLowerCase()}-${frame.code.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
+      nextPromoted = input.designKey || nextPromoted || `${mod}/${activeBoard.id.toLowerCase()}-${frame.code.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
     }
 
     onUpdateBoard({
@@ -2884,8 +2986,8 @@ export function DesignBoardCanvas({
           <div className="db-present-group">
             <CdsGem mode="brand" detail="simple" className="db-brand-gem--sm" aria-hidden />
             <span className="db-kind-pill db-kind-pill--board">Present 演示模式</span>
-            <strong data-testid="present-board-heading">
-              {activeBoard.id} · {activeBoard.title}
+            <strong data-testid="present-board-heading" title={`${activeBoard.id} · ${activeBoard.title}`}>
+              <span className="db-present-id">{activeBoard.id} · </span>{activeBoard.title}
             </strong>
           </div>
 
@@ -2895,9 +2997,11 @@ export function DesignBoardCanvas({
               return (
                 <button
                   key={frame.id}
+                  ref={frame.id === selectedFrame.id ? activePresentTabRef : undefined}
                   type="button"
                   className="db-dock-btn"
                   data-testid={`present-tab-${frame.code}`}
+                  title={frame.title}
                   aria-pressed={frame.id === selectedFrame.id}
                   onClick={() => setSelectedFrameId(frame.id)}
                 >
@@ -2908,7 +3012,7 @@ export function DesignBoardCanvas({
             })}
           </div>
 
-          <div className="db-present-group">
+          <div className="db-present-group db-present-controls">
             <button
               type="button"
               className="db-dock-btn db-dock-btn--outline"
@@ -2947,6 +3051,8 @@ export function DesignBoardCanvas({
             >
               下一帧
             </button>
+          </div>
+          <div className="db-present-group db-present-actions">
             <button
               type="button"
               className="db-dock-btn db-dock-btn--outline"
@@ -2967,7 +3073,7 @@ export function DesignBoardCanvas({
               data-testid="present-exit-btn"
               onClick={() => onTogglePresent(false)}
             >
-              退出演示 (Esc)
+              退出演示<span className="db-present-shortcut">(Esc)</span>
             </button>
           </div>
         </header>
@@ -2975,7 +3081,7 @@ export function DesignBoardCanvas({
         <div ref={presentSpotlightRef} className="db-present-spotlight">
           <div className="dw-row gap-2" style={{ flex: 'none' }}>
             <span className="db-frame-code">{selectedFrame.code}</span>
-            <strong data-testid="present-active-title">{cleanSelectedTitle}</strong>
+            <strong data-testid="present-active-title" title={cleanSelectedTitle}>{cleanSelectedTitle}</strong>
             {activeBoard.winnerFrameId === selectedFrame.id && (
               <span className="db-winner-pill">已拍板方案</span>
             )}
@@ -3003,9 +3109,15 @@ export function DesignBoardCanvas({
             </div>
           </div>
           <small data-testid="present-status-tip" style={{ flex: 'none' }}>
-            {statusMessage}
+            {isMobile && statusMessage === BOARD_HINT ? '可直接点击画面操作，横滑上方列表选画框' : statusMessage}
           </small>
         </div>
+        {hudToast && (
+          <div className="db-hud-pill" role="status" data-testid="board-hud-pill">
+            {hudToast.kbd && <kbd className="db-hud-kbd">{hudToast.kbd}</kbd>}
+            <span>{hudToast.msg}</span>
+          </div>
+        )}
       </main>
     );
     return typeof document !== 'undefined' && document.body
@@ -3059,31 +3171,21 @@ export function DesignBoardCanvas({
       tweaks: activeTweakList,
       intentNote: activeTweakIntent,
     });
-    await copyToClipboard(patchText);
     if (saveToComment && !embedMode && canWrite) {
-      const commentBody =
-        patchText.length <= 1980
-          ? patchText
-          : `${patchText.slice(0, 1935)}\n...（完整补丁已复制到剪贴板）`;
+      const intent = activeTweakIntent.trim();
+      const tweaks = activeTweakList.filter(item => item.changedProps.length > 0);
       const saved = await executeFrameDecision(activeTweakFrame, {
         action: 'comment',
-        comment: commentBody,
+        comment: [tweaks.length ? `微调 ${tweaks.length} 处` : '设计意图', intent.length > 100 ? intent.slice(0, 100) + '…' : intent].filter(Boolean).join(' · '),
+        visualPatch: { tweaks, intentNote: intent },
       });
-      if (saved) {
-        flashHud(
-          '已归档',
-          `已写入「${activeTweakFrame.code}」批注并复制 ${activeTweakList.length || 1} 项微调补丁`,
-        );
-      } else {
-        flashHud('已复制', '批注保存未生效，完整微调补丁已复制到剪贴板');
-      }
-    } else {
-      flashHud(
-        '已复制',
-        `已复制 ${activeTweakList.length || 1} 项视觉微调补丁，可直接发给智能体`,
-      );
-      announce(`已复制画框 ${activeTweakFrame.code} 的视觉微调补丁`);
+      if (saved) flashHud('已保存', `已保存至 ${activeTweakFrame.code}，交接时将带上完整修改`);
+      else flashHud('未保存', '修改仍在本页，请核对画板后重试，或复制补丁留存');
+      return;
     }
+    await copyToClipboard(patchText);
+    flashHud('已复制', '本次只复制到剪贴板，写入批注后可随画框交接。');
+    announce(`已复制画框 ${activeTweakFrame.code} 的视觉微调补丁`);
   };
   const boardVisibility = effectiveBoardVisibility(activeBoard);
   const allowOwnershipManage = canManageOwnership ?? canWrite;
@@ -3128,6 +3230,13 @@ export function DesignBoardCanvas({
         tabIndex={-1}
         onChange={handleFileInputChange}
       />
+
+      {importIssue && (
+        <div className="dw-message ep-error flex items-center justify-between gap-2" role="alert">
+          <span>{importIssue}</span>
+          <button type="button" className="ep-button shrink-0" onClick={() => setImportIssue('')}>关闭</button>
+        </div>
+      )}
 
       {/* Mobile-only compact header (< 768px) */}
       {isMobile && embedMode && (
@@ -5102,18 +5211,18 @@ export function DesignBoardCanvas({
                     </button>
                   )}
                 </div>
-                {canWrite && (
+                {canWrite && allowPromoteToDesign && (
                   <button
                     type="button"
                     data-testid="dialog-promote-requirement-btn"
                     className="ep-button ep-button--primary"
-                    onClick={() => {
-                      void executeFrameDecision(reviewingFrame, { action: 'promote-requirement' });
+                    onClick={async () => {
+                      if (!await executeFrameDecision(reviewingFrame, { action: 'promote-requirement' })) return;
                       setReviewingFrameId(null);
                       if (panel === 'review') onOpenPanel('');
                     }}
                   >
-                    以此方案发起正式稿需求
+                    {activeBoard.promotedDesignKey ? '用此方案更新原需求' : '以此方案发起正式稿需求'}
                   </button>
                 )}
               </div>
@@ -5127,7 +5236,14 @@ export function DesignBoardCanvas({
                     {(reviewingFrame.comments ?? []).map(c => (
                       <div key={c.id} className="db-share-item">
                         <div className="db-comment-body">
-                          <strong>{c.label}</strong>：{c.body}
+                          <strong>{c.label}</strong>　{c.body}
+                          {c.visualPatch && <details>
+                            <summary>完整微调与设计意图</summary>
+                            <div style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+                              {formatBoardVisualTweakPatch({ boardId: activeBoard.id, frameCode: reviewingFrame.code,
+                                frameTitle: reviewingFrame.title, ...c.visualPatch })}
+                            </div>
+                          </details>}
                         </div>
                         <small>{c.createdAt.slice(5, 16).replace('T', ' ')}</small>
                       </div>

@@ -1,3 +1,4 @@
+import { SurfaceCard } from '@/components/layout/SurfaceCard';
 import { useSurfaceNavigate as useNavigate } from '@/components/layout/RouteMotion';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useSearchParams } from 'react-router-dom';
@@ -104,8 +105,10 @@ export function CodeReviewsPage(): JSX.Element {
     rememberList(); setNotice(''); setActionError('');
     setParams(current => { const next = new URLSearchParams(current); next.delete('task'); next.delete('report'); next.delete('issue'); next.delete('tab'); next.set('view', nextView); return next; }, { state: { reviewFromList: !selectedId && !view || locationState?.reviewFromList } });
   };
-  const select = (task: CodeReviewTask, saved = false): void => {
-    rememberList(task.id); setActionError('');
+  const select = (task: CodeReviewTask, saved = false, fromCard = false): void => {
+    // A separate history.replace would consume the card click before the detail push.
+    if (!fromCard) rememberList(task.id);
+    setActionError('');
     setParams(current => { const next = new URLSearchParams(current); next.delete('view'); next.delete('issue'); next.delete('tab'); next.set('task', task.id); if (task.reportId) next.set('report', '1'); else next.delete('report'); return next; }, { replace: saved, state: { reviewFromList: !view && !selectedId || locationState?.reviewFromList } });
   };
   const back = (): void => {
@@ -152,7 +155,7 @@ export function CodeReviewsPage(): JSX.Element {
         {history ? <p className="cr-form-note">历史执行保留各自的源码范围，不能将不同批次相加视为整仓完成。</p> : null}
         {data && dataScope.current !== requestScope ? <p role="status" className="cr-form-note">当前筛选结果尚未确认，以下保留上次读取的列表。</p> : null}
         {!data && loading ? <CodeReviewsSkeleton listOnly /> : !data && listError ? null : <div className="cr-surface" aria-busy={loading}>
-          {data?.tasks.length ? <ReviewTaskList items={data.tasks} selectedId="" projectName={projectName} onSelect={task => select(task)} hrefFor={rowHref} /> : <ReviewEmpty title={query || status !== 'all' ? '没有匹配的记录' : source === 'report' ? '还没有导入文档' : '还没有代码审查记录'} action={<ReviewButton onClick={() => { if (query || status !== 'all') updateList({ q: undefined, status: undefined }); else navigateView(source === 'report' ? 'import' : 'source'); }}>{query || status !== 'all' ? '清空筛选' : source === 'report' ? '导入报告' : '发起审查'}</ReviewButton>}>{query || status !== 'all' ? '调整筛选条件后重试。' : '上传源码，或直接选择平台已连接的项目和分支。'}</ReviewEmpty>}
+          {data?.tasks.length ? <ReviewTaskList items={data.tasks} selectedId="" projectName={projectName} onSelect={(task, card) => select(task, false, card)} hrefFor={rowHref} /> : <ReviewEmpty title={query || status !== 'all' ? '没有匹配的记录' : source === 'report' ? '还没有导入文档' : '还没有代码审查记录'} action={<ReviewButton onClick={() => { if (query || status !== 'all') updateList({ q: undefined, status: undefined }); else navigateView(source === 'report' ? 'import' : 'source'); }}>{query || status !== 'all' ? '清空筛选' : source === 'report' ? '导入报告' : '发起审查'}</ReviewButton>}>{query || status !== 'all' ? '调整筛选条件后重试。' : '上传源码，或直接选择平台已连接的项目和分支。'}</ReviewEmpty>}
           {data ? <ReviewPagination {...data.page} onOffset={offset => updateList({ page: String(offset / 10 + 1) })} /> : null}
         </div>}
         {data ? <div className="cr-list-scope"><p className="cr-form-note" aria-live="polite">{loading ? '正在刷新 · ' : ''}{history ? '全部执行记录，按提交时间排序' : '当前展示每个项目最近一次源码审查；导入文档单独保留。'}</p>{!history && data.historyCount > 0 ? <button type="button" className="cr-history-link" onClick={() => updateList({ history: '1' })}>查看 {data.historyCount.toLocaleString()} 条历史执行<ChevronRight aria-hidden="true" /></button> : null}</div> : null}
@@ -160,9 +163,9 @@ export function CodeReviewsPage(): JSX.Element {
   </div></Workspace></AppShell>;
 }
 
-export function ReviewTaskList({ items, selectedId, projectName, onSelect, hrefFor }: { items: CodeReviewTask[]; selectedId: string; projectName: (id: string) => string; onSelect: (task: CodeReviewTask) => void; hrefFor?: (task: CodeReviewTask) => string }): JSX.Element {
+export function ReviewTaskList({ items, selectedId, projectName, onSelect, hrefFor }: { items: CodeReviewTask[]; selectedId: string; projectName: (id: string) => string; onSelect: (task: CodeReviewTask, fromCard?: boolean) => void; hrefFor?: (task: CodeReviewTask) => string }): JSX.Element {
   const link = (task: CodeReviewTask) => hrefFor?.(task) || `/code-reviews?${new URLSearchParams({ project: task.projectId, task: task.id })}`;
-  const click = (event: React.MouseEvent<HTMLAnchorElement>, task: CodeReviewTask) => { if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey && event.button === 0) { event.preventDefault(); onSelect(task); } };
+  const click = (event: React.MouseEvent<HTMLAnchorElement>, task: CodeReviewTask) => { if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey && event.button === 0) { event.preventDefault(); onSelect(task, !!event.currentTarget.closest('[data-surface-card]')); } };
   return <><div className="cr-table-scroll cr-desktop"><div className="cr-table-grid cr-table-head" aria-hidden="true">{['报告', '版本', '执行状态', '已分析 / 候选', '待验证发现', '更新（UTC+8）', ''].map((title, i) => <span key={i}>{title}</span>)}</div>
     <ul aria-label="当前页审查任务">{items.map(task => {
       const coverage = reviewCoverage(task), findingCount = task.findingsSummary ? Object.values(task.findingsSummary).reduce((n, value) => n + value, 0) : undefined;
@@ -177,5 +180,5 @@ export function ReviewTaskList({ items, selectedId, projectName, onSelect, hrefF
         <span className="cr-small cr-num">{formatDate(task.updatedAt)}</span><a href={link(task)} onClick={event => click(event, task)} className="cr-task-action">{action}<ChevronRight aria-hidden="true" /></a>
       </li>;
     })}</ul></div>
-    <ul className="cr-mobile" aria-label="手机审查任务">{items.map(task => { const count = task.findingsSummary ? Object.values(task.findingsSummary).reduce((n, value) => n + value, 0) : undefined; return <li key={task.id} className="cr-mobile-task" data-code-review-mobile-row><div className="cr-mobile-task-title"><a id={`review-mobile-record-${task.id}`} href={link(task)} onClick={e => click(e, task)} className="cr-row-name">{task.title === '代码审查报告' ? task.sourceName : task.title}</a><TaskStatus task={task} /></div><span className="cr-muted">{projectName(task.projectId)} · {task.sourceType === 'report' ? '导入文档' : '源码审查'}</span><span className="cr-mono cr-break">{task.branchName || task.ref || task.sourceName}</span><div className="cr-row-inline cr-num"><span>{task.sourceType === 'report' ? '原文已保存' : task.progress.totalFiles > 0 ? `${task.progress.scannedFiles.toLocaleString()} / ${task.progress.totalFiles.toLocaleString()} 已分析` : '尚未统计范围'}</span><span className="cr-muted">{task.sourceType === 'report' ? '以原文为准' : count === undefined ? '发现尚未提供' : `${count.toLocaleString()} 项待验证发现`}</span></div><div className="cr-row-inline"><span className="cr-muted cr-small">{formatDate(task.updatedAt)}（UTC+8）</span><a className="cr-task-action cr-end" href={link(task)} onClick={e => click(e, task)}>{task.sourceType === 'report' ? '查看文档' : isReviewActive(task) ? '查看进度' : task.reportId ? '查看报告' : task.progress.scannedFiles ? '查看已审部分' : '查看进度'}<ChevronRight /></a></div></li>; })}</ul></>;
+    <ul className="cr-mobile" aria-label="手机审查任务">{items.map(task => { const count = task.findingsSummary ? Object.values(task.findingsSummary).reduce((n, value) => n + value, 0) : undefined; return <SurfaceCard asChild key={task.id} surfaceId={`review:${task.id}`}><li className="cr-mobile-task" data-code-review-mobile-row><div className="cr-mobile-task-title"><a id={`review-mobile-record-${task.id}`} href={link(task)} onClick={e => click(e, task)} className="cr-row-name">{task.title === '代码审查报告' ? task.sourceName : task.title}</a><TaskStatus task={task} /></div><span className="cr-muted">{projectName(task.projectId)} · {task.sourceType === 'report' ? '导入文档' : '源码审查'}</span><span className="cr-mono cr-break">{task.branchName || task.ref || task.sourceName}</span><div className="cr-row-inline cr-num"><span>{task.sourceType === 'report' ? '原文已保存' : task.progress.totalFiles > 0 ? `${task.progress.scannedFiles.toLocaleString()} / ${task.progress.totalFiles.toLocaleString()} 已分析` : '尚未统计范围'}</span><span className="cr-muted">{task.sourceType === 'report' ? '以原文为准' : count === undefined ? '发现尚未提供' : `${count.toLocaleString()} 项待验证发现`}</span></div><div className="cr-row-inline"><span className="cr-muted cr-small">{formatDate(task.updatedAt)}（UTC+8）</span><a className="cr-task-action cr-end" href={link(task)} onClick={e => click(e, task)}>{task.sourceType === 'report' ? '查看文档' : isReviewActive(task) ? '查看进度' : task.reportId ? '查看报告' : task.progress.scannedFiles ? '查看已审部分' : '查看进度'}<ChevronRight /></a></div></li></SurfaceCard>; })}</ul></>;
 }

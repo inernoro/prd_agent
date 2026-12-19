@@ -117,7 +117,7 @@ public sealed class McpUsageService
         !string.Equals(tool.Method, "GET", StringComparison.OrdinalIgnoreCase);
 
     public static bool IsImageTool(McpToolDef tool) =>
-        tool.Name is "map_visual_generate_image" or "map_literary_generate_image";
+        tool.Name is "map_visual_generate_image" or "map_literary_generate_image" or "map_open_api_generate_image";
 
     public static DateTime TodayStartUtc() => DateTime.UtcNow.Date;
 
@@ -587,7 +587,10 @@ public sealed class McpUsageService
         foreach (var kv in args)
         {
             var name = BoundName(kv.Key);
-            if (IsSensitiveArgumentName(kv.Key)
+            if (toolName?.StartsWith("map_defect_", StringComparison.Ordinal) == true
+                || toolName?.StartsWith("map_open_api_", StringComparison.Ordinal) == true
+                || toolName?.StartsWith("map_kb_", StringComparison.Ordinal) == true
+                || IsSensitiveArgumentName(kv.Key)
                 || (toolName?.StartsWith("map_speech_", StringComparison.Ordinal) == true && kv.Key is "text" or "instructions"))
             {
                 // 连长度都不透出：短口令的长度本身就是线索

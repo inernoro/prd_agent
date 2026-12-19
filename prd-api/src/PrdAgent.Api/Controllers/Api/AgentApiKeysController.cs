@@ -1,7 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using MongoDB.Driver;
-using PrdAgent.Api.Controllers; // OpenApiController.ScopeCall（位于父命名空间，显式 using 让跨命名空间引用更清晰）
 using PrdAgent.Api.Extensions;
 using PrdAgent.Api.Mcp;
 using PrdAgent.Api.Services.Mcp;
@@ -27,19 +26,8 @@ namespace PrdAgent.Api.Controllers.Api;
 [Authorize]
 public class AgentApiKeysController : ControllerBase
 {
-    // 固定 scope 白名单 = 接入台能力目录（视觉创作 / 文学创作 / 知识库 / 网页托管 / 海鲜市场）
-    // 加上不属于任何能力卡的既有 scope。能力目录是 SSOT，这里不再手抄第二份清单。
-    //
-    // marketplace.skills:write 单列在这里：它没有任何 MCP 工具（上传走 multipart，MCP 传不了二进制），
-    // 所以从能力卡上摘掉了；但市场上传的 REST 接口一直在用它，签发白名单不能跟着摘 —— 那会打断存量用法。
-    private static readonly HashSet<string> FixedAllowedScopes = new HashSet<string>(
-        McpCapabilityCatalog.AllScopes, StringComparer.OrdinalIgnoreCase)
-    {
-        MarketplaceSkillsOpenApiController.ScopeWrite,
-        DefectAgentController.AgentFixScope,
-        DefectAgentController.AgentShareScope,
-        OpenApiController.ScopeCall,
-    };
+    // 只允许从接入台能力目录签发固定 scope。agent.* 另由动态登记表校验。
+    private static readonly IReadOnlySet<string> FixedAllowedScopes = McpCapabilityCatalog.AllScopes;
 
     // 默认 TTL：365 天（符合需求"授权时间尽可能长"）
     private const int DefaultTtlDays = 365;
@@ -82,8 +70,8 @@ public class AgentApiKeysController : ControllerBase
     /// 2. AgentScopeFormat.Pattern 匹配的 agent.* scope，且该 scope 必须
     ///    已经被某条 AgentOpenEndpoint 登记过（防止用户创建"空头"scope）
     /// </summary>
-    private async Task<(bool ok, string? reason)> ValidateScopeAsync(
-        string scope, IReadOnlyList<string> ownedPermissions, CancellationToken ct)
+    private static (bool ok, string? reason) ValidateScope(
+        string scope, IReadOnlyList<string> ownedPermissions, IReadOnlyList<McpCapability> catalog)
     {
         // 受权限位把关的 scope：必须是用户自己就有的权限位，不能靠签发密钥凭空长出来。
         //
@@ -108,12 +96,24 @@ public class AgentApiKeysController : ControllerBase
         if (!AgentScopeFormat.Pattern.IsMatch(scope))
             return (false, $"scope 格式无效: {scope}（允许 {string.Join(" / ", FixedAllowedScopes)} 或 `agent.{{agent-key}}:{{action}}`）");
 
-        var exists = await _db.AgentOpenEndpoints
-            .Find(e => e.IsActive && e.RequiredScopes.Contains(scope))
-            .AnyAsync(ct);
+        var exists = catalog.Any(cap => cap.Key == scope);
         return exists
             ? (true, null)
             : (false, $"scope `{scope}` 未被任何已登记的 Agent 开放接口引用，无法授予");
+    }
+
+    private IActionResult? ValidateManualScopes(List<string> scopes, IReadOnlyList<string> permissions,
+        IReadOnlyList<McpCapability> catalog)
+    {
+        if (scopes.Contains(McpCapabilityCatalog.ScopeDefectManage, StringComparer.OrdinalIgnoreCase)
+            && !scopes.Contains(McpCapabilityCatalog.ScopeDefectUse, StringComparer.OrdinalIgnoreCase))
+            return BadRequest(ApiResponse<object>.Fail("INVALID_SCOPES", "缺陷管理档需要同时授予缺陷处理权限。"));
+        foreach (var scope in scopes)
+        {
+            var (ok, reason) = ValidateScope(scope, permissions, catalog);
+            if (!ok) return BadRequest(ApiResponse<object>.Fail("INVALID_SCOPES", reason!));
+        }
+        return null;
     }
 
     /// <summary>列出当前用户的所有 Key + 当前平台支持的 scope（含动态登记的 Agent scope）</summary>
@@ -123,25 +123,13 @@ public class AgentApiKeysController : ControllerBase
         var userId = this.GetRequiredUserId();
         var keys = await _keyService.ListByOwnerAsync(userId, ct);
         var ownedPermissions = await OwnedPermissionsAsync(userId, ct);
-
-        // 汇总 scope：固定 + AgentOpenEndpoint 登记的所有 agent.* scope
-        var endpoints = await _db.AgentOpenEndpoints
-            .Find(e => e.IsActive)
-            .Project(e => new { e.AgentKey, e.Title, e.RequiredScopes })
-            .ToListAsync(ct);
-
-        var dynamicScopes = endpoints
-            .SelectMany(e => e.RequiredScopes ?? new List<string>())
-            .Where(s => !string.IsNullOrWhiteSpace(s) && AgentScopeFormat.Pattern.IsMatch(s))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .OrderBy(s => s)
-            .ToList();
-
-        var allowed = FixedAllowedScopes.Concat(dynamicScopes).ToArray();
+        var endpoints = await McpCapabilityCatalog.RegisteredForAsync(_db, userId, ct);
+        var catalog = McpCapabilityCatalog.WithRegistered(endpoints);
+        var allowed = catalog.SelectMany(cap => cap.AllScopes()).ToArray();
 
         return Ok(ApiResponse<object>.Ok(new
         {
-            items = keys.Select(k => ToDto(k, ownedPermissions)),
+            items = keys.Select(k => ToDto(k, ownedPermissions, catalog)),
             allowedScopes = allowed,
             agentEndpoints = endpoints.Select(e => new
             {
@@ -158,6 +146,7 @@ public class AgentApiKeysController : ControllerBase
         public string? Description { get; set; }
         public List<string>? Scopes { get; set; }
         public int? TtlDays { get; set; }
+        public bool IncludePairingCode { get; set; }
 
         /// <summary>
         /// `auto` = 能力范围跟着主人走，不存清单；其余（含缺省）= 按 Scopes 钉死。
@@ -217,6 +206,7 @@ public class AgentApiKeysController : ControllerBase
             .ToList();
 
         var ownedPermissions = await OwnedPermissionsAsync(userId, ct);
+        var catalog = await McpCapabilityCatalog.ForOwnerAsync(_db, userId, ct);
 
         // 自动模式不收清单，也就没什么可校验的：它每次鉴权现算「主人当前权限 ∩ 平台当前开放」，
         // 而这个交集本身就是签发校验要求的东西 —— 长不出主人没有的权限。
@@ -229,18 +219,29 @@ public class AgentApiKeysController : ControllerBase
         {
             if (scopes.Count == 0)
                 return BadRequest(ApiResponse<object>.Fail("INVALID_SCOPES", "至少选择一个 scope（如 marketplace.skills:read）"));
-            foreach (var s in scopes)
-            {
-                var (ok, reason) = await ValidateScopeAsync(s, ownedPermissions, ct);
-                if (!ok) return BadRequest(ApiResponse<object>.Fail("INVALID_SCOPES", reason!));
-            }
+            if (ValidateManualScopes(scopes, ownedPermissions, catalog) is { } invalid) return invalid;
         }
 
         var ttl = req.TtlDays is > 0 and <= MaxTtlDays ? req.TtlDays.Value : DefaultTtlDays;
         var (entity, plaintext) = await _keyService.CreateAsync(userId, req.Name, req.Description, scopes, ttl, ct, scopeMode);
 
-        // 明文 Key 仅此处返回一次
-        return Ok(ApiResponse<object>.Ok(new { item = ToDto(entity, ownedPermissions), apiKey = plaintext, warning = "这是 Key 唯一一次明文显示，请妥善保存。" }));
+        Response.Headers.CacheControl = "no-store";
+        string? pairingCode = null;
+        if (req.IncludePairingCode)
+        {
+            try
+            {
+                pairingCode = await HttpContext.RequestServices.GetRequiredService<McpPairingService>().IssueAsync(plaintext);
+            }
+            catch (StackExchange.Redis.RedisException)
+            {
+                // 创建已成功，不能让用户重复签发或丢失手动配置。
+                HttpContext.RequestServices.GetRequiredService<ILogger<AgentApiKeysController>>()
+                    .LogWarning("客户端 {KeyId} 暂时无法生成配对码，仍可手动配置", entity.Id);
+            }
+        }
+        return Ok(ApiResponse<object>.Ok(new { item = ToDto(entity, ownedPermissions, catalog), apiKey = plaintext,
+            pairingCode, warning = "这是 Key 唯一一次明文显示，请妥善保存。" }));
     }
 
     public class UpdateRequest
@@ -311,16 +312,16 @@ public class AgentApiKeysController : ControllerBase
 
     internal static bool TryApplyMcpCapabilityAccess(
         AgentApiKey key, IReadOnlyList<string> permissions, IReadOnlyDictionary<string, string> changes,
-        out List<string> scopes, out string? error)
+        out List<string> scopes, out string? error, IReadOnlyList<McpCapability>? catalog = null)
     {
         // 自动转手动快照当前能力；手动档从存储清单出发，不能用有效权限投影覆盖它。
         scopes = key.ScopeMode == AgentApiKeyScopeMode.Auto
-            ? McpCapabilityCatalog.AutoScopesFor(permissions).ToList()
+            ? McpCapabilityCatalog.AutoScopesFor(permissions, catalog).ToList()
             : key.Scopes.ToList();
         error = null;
         foreach (var (capability, requestedLevel) in changes)
         {
-            var cap = McpCapabilityCatalog.All.FirstOrDefault(item => item.Key == capability);
+            var cap = (catalog ?? McpCapabilityCatalog.All).FirstOrDefault(item => item.Key == capability);
             var level = capability == "web" && requestedLevel == "read"
                 && McpCapabilityCatalog.PermissionsAllowScope(permissions, McpCapabilityCatalog.ScopeWebPagesWrite)
                 ? "write" : requestedLevel;
@@ -346,6 +347,12 @@ public class AgentApiKeysController : ControllerBase
         return true;
     }
 
+    // 手动档只编辑内置能力时不依赖动态登记表，未编辑的授权保留原样。
+    private static bool NeedsRegisteredCatalog(AgentApiKey key, UpdateRequest req, AgentApiKeyScopeMode? requested)
+        => key.ScopeMode == AgentApiKeyScopeMode.Auto || requested == AgentApiKeyScopeMode.Auto
+            || req.McpCapabilityAccess?.Keys.Any(AgentScopeFormat.IsValid) == true
+            || req.Scopes?.Any(scope => AgentScopeFormat.IsValid(scope?.Trim() ?? "")) == true;
+
     [HttpPatch("{id}")]
     public async Task<IActionResult> Update(string id, [FromBody] UpdateRequest req, CancellationToken ct)
     {
@@ -365,11 +372,14 @@ public class AgentApiKeysController : ControllerBase
                 return BadScopeMode(req.ScopeMode);
             explicitScopeMode = parsedMode;
         }
+        if (req.McpCapabilityAccess != null && (req.Scopes != null || explicitScopeMode == AgentApiKeyScopeMode.Auto))
+            return BadRequest(ApiResponse<object>.Fail("INVALID_SCOPES", "逐能力更新不能与完整授权清单或自动模式同时提交。"));
+
+        var needsRegistered = NeedsRegisteredCatalog(key, req, explicitScopeMode);
+        var catalog = needsRegistered ? await McpCapabilityCatalog.ForOwnerAsync(_db, userId, ct) : McpCapabilityCatalog.All;
         if (req.McpCapabilityAccess != null)
         {
-            if (req.Scopes != null || explicitScopeMode == AgentApiKeyScopeMode.Auto)
-                return BadRequest(ApiResponse<object>.Fail("INVALID_SCOPES", "逐能力更新不能与完整授权清单或自动模式同时提交。"));
-            if (!TryApplyMcpCapabilityAccess(key, ownedPermissions, req.McpCapabilityAccess, out var scopes, out var error))
+            if (!TryApplyMcpCapabilityAccess(key, ownedPermissions, req.McpCapabilityAccess, out var scopes, out var error, catalog))
                 return BadRequest(ApiResponse<object>.Fail("INVALID_SCOPES", error!));
             req.Scopes = scopes;
             explicitScopeMode = AgentApiKeyScopeMode.Manual;
@@ -380,22 +390,15 @@ public class AgentApiKeysController : ControllerBase
         }
         else if (NeedsScopeSnapshot(key.ScopeMode, explicitScopeMode, req.Scopes))
         {
-            // 切档但没给清单：自动档的 Scopes 本来就是空的，照直写下去这把钥匙
-            // 会在返回 200 的同时失去全部工具 —— 接口说成了、钥匙却废了。
-            // 「按清单钉死」的意思是把它**此刻拿得到的那些**定下来，不是清零。
-            // 取值走唯一那处判据，所以这份快照天然只含主人现在真有权限的 scope，不用再过一遍校验。
+            // 自动转手动且未指定清单时，保存当前实际授权快照。
             req.Scopes = McpCapabilityCatalog
-                .EffectiveScopesFor(key.ScopeMode, key.Scopes, ownedPermissions)
+                .EffectiveScopesFor(key.ScopeMode, key.Scopes, ownedPermissions, catalog)
                 .ToList();
         }
         else if (req.Scopes != null)
         {
             var scopes = req.Scopes.Where(s => !string.IsNullOrWhiteSpace(s)).Select(s => s.Trim()).ToList();
-            foreach (var s in scopes)
-            {
-                var (ok, reason) = await ValidateScopeAsync(s, ownedPermissions, ct);
-                if (!ok) return BadRequest(ApiResponse<object>.Fail("INVALID_SCOPES", reason!));
-            }
+            if (ValidateManualScopes(scopes, ownedPermissions, catalog) is { } invalid) return invalid;
             req.Scopes = scopes;
         }
 
@@ -454,7 +457,7 @@ public class AgentApiKeysController : ControllerBase
             literaryImageModelPatch);
 
         var reloaded = await _keyService.GetByIdAsync(id, ct);
-        return Ok(ApiResponse<object>.Ok(new { item = reloaded == null ? null : ToDto(reloaded, ownedPermissions) }));
+        return Ok(ApiResponse<object>.Ok(new { item = reloaded == null ? null : ToDto(reloaded, ownedPermissions, catalog) }));
     }
 
     public class RenewRequest
@@ -472,10 +475,11 @@ public class AgentApiKeysController : ControllerBase
             return NotFound(ApiResponse<object>.Fail(ErrorCodes.DOCUMENT_NOT_FOUND, "Key 不存在或无权访问"));
 
         var ownedPermissions = await OwnedPermissionsAsync(userId, ct);
+        var catalog = await McpCapabilityCatalog.ForOwnerAsync(_db, userId, ct);
         var ttl = req?.TtlDays is > 0 and <= MaxTtlDays ? req.TtlDays!.Value : RenewTtlDays;
         await _keyService.RenewAsync(id, ttl, ct);
         var reloaded = await _keyService.GetByIdAsync(id, ct);
-        return Ok(ApiResponse<object>.Ok(new { item = reloaded == null ? null : ToDto(reloaded, ownedPermissions) }));
+        return Ok(ApiResponse<object>.Ok(new { item = reloaded == null ? null : ToDto(reloaded, ownedPermissions, catalog) }));
     }
 
     /// <summary>撤销（立即失效，不可恢复）</summary>
@@ -488,9 +492,10 @@ public class AgentApiKeysController : ControllerBase
             return NotFound(ApiResponse<object>.Fail(ErrorCodes.DOCUMENT_NOT_FOUND, "Key 不存在或无权访问"));
 
         var ownedPermissions = await OwnedPermissionsAsync(userId, ct);
+        var catalog = await McpCapabilityCatalog.ForOwnerAsync(_db, userId, ct);
         await _keyService.RevokeAsync(id, ct);
         var reloaded = await _keyService.GetByIdAsync(id, ct);
-        return Ok(ApiResponse<object>.Ok(new { item = reloaded == null ? null : ToDto(reloaded, ownedPermissions) }));
+        return Ok(ApiResponse<object>.Ok(new { item = reloaded == null ? null : ToDto(reloaded, ownedPermissions, catalog) }));
     }
 
     [HttpDelete("{id}")]
@@ -516,7 +521,7 @@ public class AgentApiKeysController : ControllerBase
     ///   - 手动档的钥匙里，权限被回收的那几个 scope 鉴权时就被剥掉了，显示出来是假的。
     /// 判据与鉴权同一个函数（McpCapabilityCatalog.EffectiveScopesFor），不在这里另写一份。
     /// </summary>
-    private static object ToDto(AgentApiKey k, IReadOnlyList<string> ownedPermissions)
+    private static object ToDto(AgentApiKey k, IReadOnlyList<string> ownedPermissions, IReadOnlyList<McpCapability> catalog)
     {
         var now = DateTime.UtcNow;
         int? daysLeft = k.ExpiresAt.HasValue ? (int)Math.Ceiling((k.ExpiresAt.Value - now).TotalDays) : null;
@@ -529,7 +534,7 @@ public class AgentApiKeysController : ControllerBase
         else if (daysLeft is <= 30) status = "expiring-soon";
         else status = "active";
 
-        var scopes = McpCapabilityCatalog.EffectiveScopesForKey(k, ownedPermissions, now);
+        var scopes = McpCapabilityCatalog.EffectiveScopesForKey(k, ownedPermissions, now, catalog);
         return new
         {
             k.Id,

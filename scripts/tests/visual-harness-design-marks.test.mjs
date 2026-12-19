@@ -8,6 +8,7 @@ import {
   isProgramManagedCase,
   classifyDesignCases,
   prepareDesignTask,
+  verifiedReportId,
 } from '../../.claude/skills/create-visual-test-to-kb/scripts/design-acceptance.mjs';
 
 const harnessPath = new URL(
@@ -187,4 +188,40 @@ test('harness.mjs exposes design acceptance helpers and records normalized marks
   assert.match(source, /from '\.\/design-acceptance\.mjs';/);
   assert.match(source, /const marks = normalizeMarks\(pixelBoxes, boxViewport\);/);
   assert.match(source, /\.\.\.\(marks\.length \? \{ marks \} : \{\}\),/);
+});
+
+test('standalone checks need no design, mixed task references fail before claim', () => {
+  const task = { id: 'task', projectId: 'p', version: 4, commit: '1'.repeat(40), cases: [] };
+  const run = { id: 'run', taskId: 'task', version: 4, commit: task.commit };
+  const runner = ([group, verb]) => {
+    assert.ok(['result', 'get'].includes(verb), 'must not claim an unrelated task');
+    return group === 'design' ? { run } : { task };
+  };
+  const base = { taskId: 'task', projectId: 'p', runner };
+  assert.equal(prepareDesignTask({ ...base, claim: false }).designId, '');
+  assert.throws(() => prepareDesignTask({ ...base, runId: 'run' }), /Standalone/);
+  task.designId = 'DSN-1';
+  assert.throws(() => prepareDesignTask({ ...base, projectId: 'q' }), /Project/);
+  assert.throws(() => prepareDesignTask({ ...base, designId: 'DSN-2' }), /Design/);
+  assert.throws(() => prepareDesignTask({ ...base, runId: 'bad' }), /run/);
+  assert.throws(() => prepareDesignTask({ ...base, designId: 'DSN-1', taskId: 'bad' }), /Task/);
+  run.version = 3;
+  assert.throws(() => prepareDesignTask({ ...base, designId: 'DSN-1' }), /version/);
+});
+
+test('only bind the opened report, including after redirection to its raw content', () => {
+  const link = 'https://cds.example.test/reports?project=p&report=first';
+  const raw = 'https://cds.example.test/api/reports/first/raw';
+  assert.equal(verifiedReportId(link, raw, 'first'), 'first');
+  assert.equal(verifiedReportId(link, link), 'first');
+  assert.equal(verifiedReportId(raw, raw), 'first');
+  const share = 'https://cds.example.test/r/share';
+  assert.equal(verifiedReportId(share, share, 'first'), 'first');
+  assert.throws(() => verifiedReportId(share, share));
+  assert.throws(() => verifiedReportId(link, link, 'other'));
+  assert.throws(() => verifiedReportId(link, 'https://cds.example.test/reports/other'));
+  assert.throws(() => verifiedReportId(link, link.replace('cds.', 'other.')));
+  assert.throws(() => verifiedReportId(link, link + '&report=other'));
+  assert.throws(() => verifiedReportId(link, raw.replace('first', 'other')));
+  assert.throws(() => verifiedReportId('file:///test.html', 'file:///test.html', 'first'));
 });

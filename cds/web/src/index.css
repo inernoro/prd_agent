@@ -4334,6 +4334,35 @@ html select:not([multiple]):not([size]):not(.appearance-none):dir(rtl) {
     display: block;
   }
 
+  /* The login skeleton is part of the initial route graph, including /branches. */
+  .cds-auth-shine {
+    color: rgba(92, 64, 38, 0.55);
+    --auth-shine: rgba(45, 28, 12, 0.98);
+  }
+
+  [data-theme='dark'] .cds-auth-shine {
+    color: rgba(226, 226, 235, 0.58);
+    --auth-shine: rgba(255, 247, 238, 0.98);
+  }
+
+  @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+    @supports (background-clip: text) or (-webkit-background-clip: text) {
+      .cds-auth-shine {
+        background-image: linear-gradient(112deg, currentColor 35%, var(--auth-shine) 50%, currentColor 65%);
+        background-size: 200% auto;
+        -webkit-background-clip: text;
+        background-clip: text;
+        -webkit-text-fill-color: transparent;
+        animation: cds-auth-shine 3.4s linear infinite;
+      }
+    }
+  }
+
+  @keyframes cds-auth-shine {
+    from { background-position: 150% center; }
+    to { background-position: -50% center; }
+  }
+
   .cds-auth-story {
     margin-top: 1.375rem;
     max-width: 28rem;
@@ -6474,6 +6503,7 @@ body:has([role='dialog'][data-state='open'] [data-agent-starter='true']) .cds-ag
 :root.cds-surface-motion::view-transition { pointer-events: none; }
 :root.cds-surface-motion .cds-main { view-transition-name: cds-content; }
 .cds-branch-detail-drawer { view-transition-name: cds-detail; }
+:root.cds-detail-motion [data-surface-dialog] { view-transition-name: cds-detail; animation: none !important; }
 :root.cds-surface-motion::view-transition-new(root),
 :root.cds-surface-motion::view-transition-old(root),
 :root.cds-surface-motion::view-transition-new(cds-content),

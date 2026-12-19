@@ -1,5 +1,6 @@
 import { Folder, Grid2X2, Layers, Link2, List, Lock, Maximize, MessageSquare, Search, Users, X } from 'lucide-react';
 import { MotionLink as Link } from '@/components/layout/RouteMotion';
+import { cardSnapshot } from '@/components/layout/CardVisit';
 import { SurfaceCard } from '@/components/layout/SurfaceCard';
 import { useEffect, useState, type ReactNode } from 'react';
 import { cdsHoleImage } from '../../../../src/shared/cds-hole';
@@ -19,7 +20,8 @@ import {
 } from '../../../../src/shared/design-board';
 
 export const libraryStatuses = [
-  ['all', '全部状态'], ['attention', '等你处理'], ['review', statusNames.review], ['failed', statusNames.failed],
+  ['all', '全部状态'], ['attention', '等你处理'], ['unassigned', '待认领需求'],
+  ['review', statusNames.review], ['failed', statusNames.failed],
   ['draft', statusNames.draft], ['passed', statusNames.passed],
 ] as const;
 const legacyStatuses: Record<string, string> = { active: '原筛选 · 实现中', signed: '原筛选 · 已验收', frozen: '原筛选 · 已定稿' };
@@ -452,6 +454,8 @@ function DesignBoardCard({ board, projectId, theme }: { board: DesignBoardEntry;
   );
 }
 
+const frameworkDrawer = cardSnapshot<string>();
+
 export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', query, onChange, mode, viewer, frameworkList, onFramework, onReview, onLarge, headerActions, command, onOpenTutorial }: {
   workspace: DesignWorkspace;
   boards?: DesignBoardEntry[];
@@ -488,11 +492,12 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
   for (const entry of drafts) {
     const head = latestDesign(entry);
     const href = draftHref(entry);
-    const canManage = permissions.steward || head.publisher.id === permissions.actorId;
-    const review = permissions.review ? openReviews(entry).find(row => permissions.steward || row.comment.author.id === permissions.actorId) : undefined;
-    const canReview = entry.reviewRequested && permissions.review && (!entry.reviewers?.length || entry.reviewers.some(row => row.id === permissions.actorId));
+    // 能管理整个项目不等于每份稿件的处理人。失败项仍可从状态筛选和验收页查看。
+    const canManage = !permissions.human && head.publisher.id === permissions.actorId;
+    const review = permissions.review ? openReviews(entry).find(row => row.comment.author.id === permissions.actorId) : undefined;
+    const canReview = entry.reviewRequested && permissions.review && entry.reviewers?.some(row => row.id === permissions.actorId);
     const failed = canManage ? failedBaseline(entry) : undefined;
-    if (entry.control?.mine && entry.control.state === 'waiting') tasks.set(entry.id, { label: '收到，开始做', href });
+    if (entry.control?.mine && entry.control.state === 'waiting' && entry.control.control?.holder.id === permissions.actorId) tasks.set(entry.id, { label: '收到，开始做', href });
     else if (review) tasks.set(entry.id, { label: '核对评审回复', open: () => onReview(entry, review.comment, review.version) });
     else if (canReview) tasks.set(entry.id, { label: '评审 V' + head.version, href });
     else if (failed !== undefined) tasks.set(entry.id, { label: `V${failed} 未通过`, href: href + '&tab=accept&version=' + failed });
@@ -580,8 +585,16 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
   ].sort((a, b) => b.at.localeCompare(a.at)).slice(0, hasAnyBoards ? 6 : 4);
 
   const awaitingDraft = (row: typeof requirements[number]) => !drafts.some(entry => entry.designKey === row.designKey);
-  const pendingBriefs = showDesigns && permissions.write ? requirements.filter(row => scopeMatches(row.scope) && awaitingDraft(row)
-    && (!row.assignee || row.assignee.id === permissions.actorId)) : [];
+  const openBriefs = showDesigns ? requirements.filter(row => scopeMatches(row.scope) && awaitingDraft(row)
+    && (!query.group || requirementFolder(row) === query.group)) : [];
+  const matchesBrief = (row: typeof requirements[number]) => !query.tag && !query.framework
+    && normalize([row.title, row.designKey, requirementFolder(row)].join(' ')).includes(normalize(query.search.trim()));
+  const myBriefs = permissions.write ? openBriefs.filter(row => row.assignee && row.assignee.id === permissions.actorId) : [];
+  const pendingBriefs = myBriefs.filter(matchesBrief);
+  const unassigned = openBriefs.filter(row => !row.assignee);
+  const teamBriefs = unassigned.filter(matchesBrief);
+  const attentionOnly = showDesigns && query.status === 'attention';
+  const teamOnly = showDesigns && query.status === 'unassigned';
   const pendingTotal = pending.length + pendingBriefs.length;
   const home = kindFilter !== 'board' && !query.search.trim() && (!query.status || query.status === 'all') && !query.group && !query.tag && !query.framework && !query.module;
   const statusGroups = query.module || query.group;
@@ -601,6 +614,9 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
     system: scope?.systemId ?? query.system, module: scope?.moduleId ?? '', view: '' });
   const folderTitle = (key: string) => folders.get(key)?.name ?? key;
   const folderRequirements = (key: string) => requirements.filter(row => requirementFolder(row) === key);
+  const folderBriefs = statusGroups && showDesigns
+    ? folderRequirements(module && system ? scopeKey({ systemId: system.id, moduleId: module.id }) : query.group)
+    : [];
   const populatedFolders = [...folders].filter(([key, row]) => row.entries.length || row.boards.length || folderRequirements(key).length);
   const layout = mode === 'cards' ? 'dw-card-grid' : 'dw-list';
   const renderCard = (entry: DesignEntry) => <DesignCard key={entry.id} entry={entry} workspace={workspace}
@@ -614,14 +630,16 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
   const visibleFrameworkIds = new Set(system ? [system.framework, ...system.modules.filter(row => !module || row.id === module.id).map(row => row.framework),
     ...scoped.map(row => latestDesign(row).framework)] : frameworks.map(row => row.id));
   const visibleFrameworks = frameworks.filter(row => visibleFrameworkIds.has(row.id));
-  const [frameworksOpen, setFrameworksOpen] = useState(false);
+  const previousDrawer = frameworkDrawer.usePrevious();
+  const [frameworksOpen, setFrameworksOpen] = useState(previousDrawer === workspace.projectId);
+  frameworkDrawer.useRemember(frameworksOpen ? workspace.projectId : undefined);
   const frameworkTiles = (surface: 'drawer' | 'page' | 'tile') => visibleFrameworks.map(row => {
     const latest = row.versions.at(-1)!;
     const charter = charterOf(latest);
     const used = frameworkUses(row.id, drafts);
     const adopted = adoptedFrameworkVersion(row);
     const outdated = adopted === undefined ? 0 : used.filter(({ binding }) => binding.frameworkVersion !== undefined && binding.frameworkVersion < adopted).length;
-    if (surface !== 'tile') return <button type="button" key={row.id} className="dw-surface dw-framework-card dw-fwc" data-framework={row.id}
+    if (surface !== 'tile') return <SurfaceCard asChild key={row.id} surfaceId={`framework:${row.id}:${surface}`}><button type="button" className="dw-surface dw-framework-card dw-fwc" data-framework={row.id}
       title={charter?.intent} onClick={() => onFramework(row.id)}>
       <span className="dw-fwc-preview"><FrameworkPreview material={latest.material} /></span>
       <span className="dw-fwc-info">
@@ -629,12 +647,12 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
         <span className="dw-fwc-meta"><FrameworkStatus revision={latest} /><code>{row.id} v{latest.version}</code>
           <em>{used.length} 份稿件{outdated ? ` · ${outdated} 份可升级` : ''}</em></span>
       </span>
-    </button>;
-    return <button type="button" key={row.id} className="dw-surface dw-fw-tile" onClick={() => onFramework(row.id)}>
+    </button></SurfaceCard>;
+    return <SurfaceCard asChild key={row.id} surfaceId={`framework:${row.id}:${surface}`}><button type="button" className="dw-surface dw-fw-tile" onClick={() => onFramework(row.id)}>
       <span className="dw-row"><FrameworkBadge id={row.id} version={latest.version} compact /><FrameworkStatus revision={latest} /></span>
       <strong>{latest.title}</strong>
       <small>{charter?.intent ?? '还没有写设计初衷'}</small><small>{used.length} 份稿件在用</small>
-    </button>;
+    </button></SurfaceCard>;
   });
 
   const totalDesignCount = selectedDesigns.length;
@@ -691,7 +709,12 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
         <label className="dw-search"><Search /><input aria-label={hasAnyBoards ? '搜索稿件与画板' : '搜索稿件'} placeholder={hasAnyBoards ? '搜稿件、画板或 PR' : '搜名称、文件夹、编号或 PR'} value={query.search}
           onChange={event => onChange({ q: event.target.value })} /></label>
         <select value={query.status || 'all'} aria-label="状态" onChange={event => onChange({ status: event.target.value === 'all' ? '' : event.target.value, filter: '' })}>
-          {libraryStatuses.map(([value, label]) => <option key={value} value={value}>{label}{value === 'attention' ? ' ' + (scoped.filter(attention).length + pendingBriefs.length) : ''}</option>)}
+          {libraryStatuses.map(([value, label]) => {
+            if (value === 'unassigned' && !unassigned.length && !teamOnly) return null;
+            const count = value === 'attention' ? scoped.filter(attention).length + myBriefs.length
+              : value === 'unassigned' ? unassigned.length : 0;
+            return <option key={value} value={value}>{label}{count > 0 ? ' ' + count : ''}</option>;
+          })}
           {Object.hasOwn(legacyStatuses, query.status) && <option value={query.status}>{legacyStatuses[query.status]}</option>}
         </select>
         {tags.length > 0 && <select value={query.tag} aria-label="标签" onChange={event => onChange({ tag: event.target.value })}>
@@ -721,11 +744,9 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
       {frameworkList ? (visibleFrameworks.length ? <DesignFrameworkHub workspace={workspace} frameworks={visibleFrameworks} designs={drafts} command={command} onSelectFramework={onFramework} />
         : <p className="dw-placeholder">此范围还没有已登记的设计框架。</p>)
         : <>
-          {showDesigns && ((home && (scoped.length > 0 || pendingTotal > 0))
-            || (query.status === 'attention' && !query.tag && !query.framework && !query.group && !query.module && pendingTotal > 0))
-            && <section aria-label="等你处理" data-testid="section-attention">
+          {(home || attentionOnly) && pendingTotal > 0 && <section aria-label="等你处理" data-testid="section-attention">
             <h2>等你处理 <small>{pendingTotal}</small></h2>
-            {pendingTotal ? <div className={layout}>
+            <div className={layout}>
               {pending.map(renderCard)}
               {pendingBriefs.map(brief => <SurfaceCard asChild key={brief.designKey} surfaceId={`brief:${brief.designKey}`}>
                 <Link className="dw-design-card dw-brief-card"
@@ -741,8 +762,12 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
                 </footer>
                 </Link>
               </SurfaceCard>)}
-            </div> : <p className="dw-muted">没有等你处理的事项。</p>}
+            </div>
           </section>}
+          {attentionOnly && !pendingTotal && <p className="dw-placeholder">当前范围没有等你处理的事项。</p>}
+          {teamOnly && (teamBriefs.length
+            ? <DesignRequirementList workspace={workspace} viewer={viewer} requirements={teamBriefs} />
+            : <p className="dw-placeholder">当前范围没有待认领的需求。</p>)}
           {home && mixedRecent.length > 0 && <section aria-label="最近更新" data-testid="section-recent">
             <h2>最近更新</h2>
             <div className={layout} data-testid="recent-mixed-grid">
@@ -781,27 +806,33 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
               const waitingDraft = folderRequirements(key).filter(awaitingDraft).length;
               const newVersions = folder.entries.filter(row => newDesignLabel(row, viewer)).length;
               const totalCount = folder.entries.length + folder.boards.length;
-              return <button className="dw-folder dw-surface" type="button" key={key} onClick={() => openFolder(key, folder.scope)}>
-                <span className="dw-folder-art" data-count={Math.min(4, Math.max(1, totalCount))}>
-                  {folder.entries.slice(0, 2).map(row => <span key={row.id}><DesignCover projectId={projectId} entry={row} version={latestDesign(row)}
+              const counts = [
+                folder.entries.length > 0 && `${folder.entries.length} 份${hasAnyBoards ? '设计稿' : '稿件'}`,
+                folder.boards.length > 0 && `${folder.boards.length} 张画板`,
+              ].filter(Boolean).join(' · ');
+              const previews = folder.entries.slice(0, 2);
+              const boards = folder.boards.slice(0, 2);
+              const tone = ['sage', 'sand', 'slate'][Math.abs([...key].reduce((n, c) => (31 * n + c.charCodeAt(0)) | 0, 0)) % 3];
+              return <button className="dw-folder dw-surface" type="button" key={key} data-tone={tone}
+                onClick={() => openFolder(key, folder.scope)}>
+                <span className="dw-folder-art" data-count={previews.length + boards.length}>
+                  {previews.map(row => <span key={row.id}><DesignCover projectId={projectId} entry={row} version={latestDesign(row)}
                     theme={theme} pending={workspace.coverPending} richFallback={hasAnyBoards || isPrototypeBuild()} /></span>)}
-                  {folder.boards.slice(0, 2).map(board => <span key={board.id}><BoardMiniThumbnail board={board} theme={theme} /></span>)}
-                  {!totalCount && <span className="dw-mini-empty"><Folder size={20} /></span>}
+                  {boards.map(board => <span key={board.id}><BoardMiniThumbnail board={board} theme={theme} /></span>)}
                   {newVersions > 0 && <small className="dw-card-new">{newVersions} 份新</small>}
                 </span>
-                <span className="dw-folder-title"><Folder size={15} /><strong>{folder.name}</strong><small>{totalCount} 项</small></span>
+                <span className="dw-folder-title"><strong title={folder.name}>{folder.name}</strong>{totalCount > 0 && <small>{totalCount} 项</small>}</span>
                 <span className="dw-folder-meta">
-                  <small>{hasAnyBoards ? `${folder.entries.length} 份设计稿 · ${folder.boards.length} 张画板` : `${folder.entries.length} 份稿件`}</small>
+                  {counts && <small>{counts}</small>}
                   {waiting > 0 && <small>{waiting} 件等你处理</small>}
                   {waitingDraft > 0 && <small>{waitingDraft} 份待出稿</small>}
                 </span>
               </button>;
             })}</div>
           </section>}
-          {!home && <>
+          {!home && !attentionOnly && !teamOnly && <>
             {module?.note && <p className="dw-muted">{module.note}</p>}
-            {statusGroups && showDesigns && <DesignRequirementList workspace={workspace} viewer={viewer}
-              requirements={folderRequirements(module && system ? scopeKey({ systemId: system.id, moduleId: module.id }) : query.group)} />}
+            {folderBriefs.length > 0 && <DesignRequirementList workspace={workspace} viewer={viewer} requirements={folderBriefs} />}
             {kindFilter === 'board' && visibleBoards.length > 0 && (
               <div className="db-board-scope-bar" role="toolbar" aria-label="画板归属筛选" data-testid="board-scope-toolbar">
                 <div className="dw-segments">
@@ -843,7 +874,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
                 <span className="db-personal-sec-hint">新建画板免申请权限，默认归属个人不干扰他人；需团队协同评审时在画板顶栏一键切换「共享到团队」</span>
               </div>
             )}
-            {!selected.length && !filteredTabBoards.length && <p className="dw-placeholder">{hasAnyBoards ? '这个范围没有匹配的设计稿或画板。' : '这个范围没有匹配的稿件。'}</p>}
+            {!selected.length && !filteredTabBoards.length && !folderBriefs.length && <p className="dw-placeholder">{hasAnyBoards ? '这个范围没有匹配的设计稿或画板。' : '这个范围没有匹配的稿件。'}</p>}
             {filteredTabBoards.length > 0 && <section aria-label="自由画板">
               <h2>自由画板 <small>{filteredTabBoards.length}</small></h2>
               <div className={layout}>
@@ -859,7 +890,7 @@ export function DesignLibrary({ workspace, boards = [], kindFilter = 'all', quer
           {module && visibleFrameworks.length > 0 && <section className="dw-fw-strip" aria-label="适用框架">
             <h2>适用框架 <small>{visibleFrameworks.length}</small></h2><div>{frameworkTiles('tile')}</div>
           </section>}
-          {home && !populatedFolders.length && !selected.length && !visibleBoards.length && <p className="dw-placeholder">{system ? '此系统还没有稿件。' : '此项目还没有稿件。'}可以发布第一版设计，或从需求开始。</p>}
+          {home && !pendingTotal && !populatedFolders.length && !selected.length && !visibleBoards.length && <p className="dw-placeholder">{system ? '此系统还没有稿件。' : '此项目还没有稿件。'}可以发布第一版设计，或从需求开始。</p>}
         </>}
     </div>
   </>;

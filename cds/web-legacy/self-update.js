@@ -59,7 +59,7 @@
       const msg = 'CDS 系统更新: 拉取分支列表失败 — ' + (e && e.message || e);
       // 两个页面都有 showToast 变体,找到哪个用哪个
       if (typeof window.showToast === 'function') window.showToast(msg, 'error');
-      else alert(msg);
+      else await cdsDialogs.notice(msg);
       return;
     }
 
@@ -400,10 +400,9 @@
     }
 
     goBtn.addEventListener('click', () => runSync('/api/self-update', '更新'));
-    forceBtn.addEventListener('click', () => {
-      if (!window.confirm(
-        '💥 强制同步会丢弃 host 上所有本地未推送的提交,硬重置到 origin/<当前选中分支>,再清 dist 缓存 + 重启。\n\n用于 self-update 的 git pull 合并错误导致代码没更新的场景。\n\n确定继续?'
-      )) return;
+    forceBtn.addEventListener('click', async () => {
+      if (!await cdsDialogs.decide(
+        '💥 强制同步会丢弃 host 上所有本地未推送的提交,硬重置到 origin/<当前选中分支>,再清 dist 缓存 + 重启。\n\n用于 self-update 的 git pull 合并错误导致代码没更新的场景。\n\n确定继续?', { danger: true })) return;
       runSync('/api/self-force-sync', '强制同步');
     });
 

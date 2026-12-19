@@ -530,6 +530,16 @@ export function parsePlanningCommand(input: unknown): PlanningCommand {
     case 'plan.create':
       return { type, requestId, source: source(value.source), ...planDraft(fields('source', 'initialSteps', ...planFields)),
         ...(value.initialSteps === undefined ? {} : { initialSteps: collection(value.initialSteps, 'initialSteps', item => planningStepDraft(object(item, '步骤', stepFields)), 100) }) };
+    case 'plan.revise': {
+      const target = plan('title', 'summary', 'stepOrder', 'note');
+      if (value.title === undefined && value.summary === undefined && value.stepOrder === undefined) {
+        invalid('plan', '请提供新的计划标题、摘要或步骤顺序');
+      }
+      return { type, requestId, ...target, note: note(),
+        ...(value.title === undefined ? {} : { title: planningText(value.title, 'title', 120) }),
+        ...(value.summary === undefined ? {} : { summary: planningText(value.summary, 'summary', 4000) }),
+        ...(value.stepOrder === undefined ? {} : { stepOrder: collection(value.stepOrder, 'stepOrder', id => planningId(id, '步骤编号'), 100) }) };
+    }
     case 'plan.add-step': {
       const target = plan(...stepFields);
       return { type, requestId, ...target, ...planningStepDraft(value) };
