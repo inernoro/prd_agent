@@ -72,13 +72,15 @@ async function waitForSessionStatus(server: http.Server, projectId: string, toke
   return result!;
 }
 
+type StreamResponse = { status: number; body: string; connection?: string };
+
 function streamRequest(
   server: http.Server,
   urlPath: string,
   token: string,
 ): {
   firstEvent: Promise<string>;
-  completed: Promise<{ status: number; body: string }>;
+  completed: Promise<StreamResponse>;
   abort: () => void;
 } {
   let resolveFirstEvent!: (value: string) => void;
@@ -87,9 +89,9 @@ function streamRequest(
   });
   let aborted = false;
   let req: http.ClientRequest;
-  const completed = new Promise<{ status: number; body: string }>((resolve, reject) => {
+  const completed = new Promise<StreamResponse>((resolve, reject) => {
     let settled = false;
-    const finish = (value: { status: number; body: string }) => {
+    const finish = (value: StreamResponse) => {
       if (settled) return;
       settled = true;
       resolve(value);
@@ -101,7 +103,7 @@ function streamRequest(
         port: addr.port,
         path: urlPath,
         method: 'GET',
-        headers: { Authorization: `Bearer ${token}` },
+        headers: { Authorization: `Bearer ${token}`, Connection: 'close' },
       },
       (res) => {
         let raw = '';
@@ -113,7 +115,7 @@ function streamRequest(
             resolveFirstEvent(raw.slice(0, raw.indexOf('\n\n') + 2));
           }
         });
-        res.on('end', () => finish({ status: res.statusCode!, body: raw }));
+        res.on('end', () => finish({ status: res.statusCode!, body: raw, connection: res.headers.connection }));
         res.on('close', () => {
           if (aborted) finish({ status: 0, body: raw });
         });
@@ -1655,6 +1657,16 @@ describe('Remote hosts project instances route', () => {
     expect(JSON.stringify(created.body.item)).not.toContain('inputPackageUrl');
     const sessionId = created.body.item.id;
 
+    // MAP 发消息前先读取启动事件，测试请求使用与反向代理相同的 Connection: close。
+    const snapshot = await streamRequest(
+      server,
+      `/api/projects/${projectId}/agent-sessions/${sessionId}/stream?follow=false`,
+      longToken,
+    ).completed;
+    expect(snapshot.status).toBe(200);
+    expect(snapshot.connection).toBe('close');
+    expect(snapshot.body).toMatch(/^id: [1-9]\d*$/m);
+
     const sent = await request(
       server,
       'POST',
@@ -1701,6 +1713,7 @@ describe('Remote hosts project instances route', () => {
     completeExecution();
     const stream = await resumedStream.completed;
     expect(stream.status).toBe(200);
+    expect(stream.connection).toBe('close');
     expect(stream.body).toContain('"status":"running","reason":"open_design_running","runtimeStatus":"failed"');
     expect(stream.body).not.toContain('"status":"failed","reason":"open_design_running"');
     expect(stream.body).toContain('CDS 正在校验生成文件与安全边界。');

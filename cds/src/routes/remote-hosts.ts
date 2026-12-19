@@ -1995,7 +1995,9 @@ export function createRemoteHostsRouter(deps: RemoteHostsRouterDeps): Router {
     const follow = req.query.follow === 'true' || req.query.follow === '1';
     res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
     res.setHeader('Cache-Control', 'no-cache, no-transform');
-    res.setHeader('Connection', 'keep-alive');
+    // 代理向上游发送 Connection: close。强制 keep-alive 会让它复用已关闭的 SSE 连接，
+    // 下一条消息在到达路由前就收到空 400。流保持到本轮结束，断点仍按 afterSeq 续读。
+    res.setHeader('Connection', 'close');
     res.flushHeaders();
 
     let disconnected = false;
