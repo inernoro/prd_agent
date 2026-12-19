@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { StateService } from '../../src/services/state.js';
+import { MAX_DEPLOYMENT_RUNS_PER_PROJECT, StateService } from '../../src/services/state.js';
 import { BranchLifecycleService, branchCompletelyStarted } from '../../src/services/branch-lifecycle.js';
 import { isAutoWakeEligible } from '../../src/services/branch-wake-eligibility.js';
 import type { BranchEntry } from '../../src/types.js';
@@ -276,6 +276,79 @@ describe('磁盘压力下的归档预览容器', () => {
     });
     return { ...f, branch, subject, docker, saved, exec, usage, flush, id, run };
   }
+
+  function rotateProjectHistory(f: ReturnType<typeof archived>) {
+    // Keep this peer outside automatic archiving so its flush cannot consume the race hook.
+    const peer = f.add('peer', { lastAccessedAt: '2026-11-09T11:00:00Z' });
+    const saves = vi.spyOn(f.state, 'save');
+    for (let i = 0; i < MAX_DEPLOYMENT_RUNS_PER_PROJECT; i++) {
+      f.state.addDeploymentRun({ ...f.run, id: 'peer-' + i, branchId: peer.id,
+        status: 'running', phase: 'complete', versionId: undefined, startedAt: '2026-11-08T11:00:00Z',
+        updatedAt: '2026-11-08T11:01:00Z', finishedAt: '2026-11-08T11:01:00Z' });
+    }
+    expect(f.state.getDeploymentRun(f.run.id)).toBeUndefined();
+    expect(f.state.getDeploymentRuns({ projectId: 'default' })).toHaveLength(MAX_DEPLOYMENT_RUNS_PER_PROJECT);
+    return saves;
+  }
+
+  it('其他分支挤出最后一次部署后，重启仍能双检并回收，轮换只保留必要字段', async () => {
+    const f = archived();
+    const saves = rotateProjectHistory(f);
+    expect(saves.mock.calls.at(-1)?.[0]).toContainEqual({ kind: 'branches', id: f.branch.id });
+    await f.state.flush();
+    const state = new StateService(path.join(f.root, 'state.json')); state.load();
+    const b = state.getBranch(f.branch.id)!;
+    expect(state.getDeploymentRun(f.run.id)).toBeUndefined();
+    expect(b.previewRunReceipt).toEqual({ id: f.run.id, branchId: b.id, projectId: b.projectId, versionId: 'v1',
+      status: 'running', phase: 'complete', finishedAt: f.run.finishedAt });
+    const service = new BranchLifecycleService({
+      state, clock: () => Date.parse('2026-11-09T12:00:00Z'), observed: () => f.observed, active: () => false,
+      stop: f.stop, remove: f.remove, lock: () => ({ assertCurrent: vi.fn(), release: vi.fn() }),
+      flush: async () => { await state.flush(); f.saved.push(b.previewReclaims![0].result); },
+      pressure: { shell: { exec: f.exec } as unknown as import('../../src/types.js').IShellExecutor, instance: 'here', usage: f.usage },
+    });
+    await service.sweep();
+    expect(f.saved).toEqual(['pending', 'removed']);
+    expect(f.exec).toHaveBeenCalledTimes(3);
+  });
+
+  it.each([{ status: 'failed' }, { status: 'cancelled' }, { phase: 'build' }, { finishedAt: undefined },
+    { versionId: 'other' }])('被轮换的非成功部署或错误版本不能授权回收 %o', async patch => {
+    const f = archived(); Object.assign(f.run, patch);
+    rotateProjectHistory(f);
+    await f.subject.sweep(); expect(f.exec).not.toHaveBeenCalled();
+  });
+
+  it('新部署即使复用旧 ID 也让旧凭据失效，显式退场后不从版本推断成功', async () => {
+    const f = archived(); rotateProjectHistory(f);
+    expect(f.branch.previewRunReceipt?.id).toBe(f.run.id);
+    f.state.addDeploymentRun({ ...f.run, status: 'failed', startedAt: '2026-11-09T10:00:00Z' });
+    expect(f.branch.previewRunReceipt).toBeUndefined();
+    await f.subject.sweep(); expect(f.exec).not.toHaveBeenCalled();
+    f.state.removeDeploymentRunsForBranch(f.branch.id);
+    await f.subject.sweep(); expect(f.exec).not.toHaveBeenCalled();
+  });
+
+  it('预览退场时即使运行明细已轮换也要清掉凭据', async () => {
+    const f = archived(); rotateProjectHistory(f);
+    expect(f.branch.previewRunReceipt).toBeDefined();
+    f.state.removeDeploymentRunsForBranch(f.branch.id);
+    expect(f.branch.previewRunReceipt).toBeUndefined();
+    await f.subject.sweep(); expect(f.exec).not.toHaveBeenCalled();
+  });
+
+  it('凭据在持久化意图时改变则保留容器', async () => {
+    const f = archived(); rotateProjectHistory(f);
+    const write = f.flush.getMockImplementation()!;
+    f.flush.mockImplementationOnce(async () => {
+      await write();
+      f.branch.previewRunReceipt!.projectId = 'other';
+    });
+    await f.subject.sweep();
+    expect(f.branch.previewRunReceipt?.projectId).toBe('other');
+    expect(f.saved).toEqual(['pending', 'cancelled']);
+    expect(f.exec).toHaveBeenCalledTimes(2);
+  });
 
   it('同分支首个服务带挂载时让下一轮检查其他服务，每轮只尝试一个', async () => {
     const f = archived();

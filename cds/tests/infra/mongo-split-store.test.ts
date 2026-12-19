@@ -12,7 +12,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { MongoSplitStateBackingStore, type GlobalUpdate, type ISplitMongoCollection, type ISplitMongoHandle } from '../../src/infra/state-store/mongo-split-store.js';
 import type { BranchEntry, CdsState, DeploymentRun, DeploymentVersion, GithubWebhookDelivery, Project, ProjectActivityLog, SelfUpdateRecord, PersistedDeploymentIntent } from '../../src/types.js';
 import { getExperienceSamples } from '../../src/services/experience-diagnostics.js';
-import { StateService } from '../../src/services/state.js';
+import { MAX_DEPLOYMENT_RUNS_PER_PROJECT, StateService } from '../../src/services/state.js';
 import { WorktreeService, CURRENT_WORKTREE_LAYOUT_VERSION } from '../../src/services/worktree.js';
 import { reconcileStaleDeployDispatches } from '../../src/services/deploy-dispatch-reconciler.js';
 import { SchedulerService } from '../../src/services/scheduler.js';
@@ -490,6 +490,38 @@ describe('MongoSplitStateBackingStore', () => {
     store.save(state, [{ kind: 'global' }]);
     await store.flush();
     expect(samples().at(-1)).toEqual(full);
+  });
+
+  it('persists a peer branch receipt when the project rotates its oldest deployment', async () => {
+    const handle = new FakeSplitHandle(), store = new MongoSplitStateBackingStore(handle);
+    await store.init();
+    const seed = emptyState();
+    const at = '2026-07-20T12:00:00.000Z';
+    seed.projects = [{ id: 'prd-agent', slug: 'prd-agent', name: 'PRD' } as Project];
+    seed.branches.old = { id: 'old', projectId: 'prd-agent', branch: 'feature/old', worktreePath: '/unused',
+      status: 'idle', createdAt: at, services: {}, lastDeploymentRunId: 'prior', currentVersionId: 'v' };
+    seed.branches.peer = { id: 'peer', projectId: 'prd-agent', branch: 'feature/peer', worktreePath: '/unused2',
+      status: 'idle', createdAt: at, services: {} };
+    seed.deploymentRuns = { prior: { ...makeRun('prior', 'old'), startedAt: at,
+      versionId: 'v', status: 'running', phase: 'complete', finishedAt: at } };
+    store.save(seed); await store.flush();
+    const state = new StateService('/tmp/cds-rotation-unused/state.json', undefined, store);
+    state.load();
+    await state.flush();
+    try {
+      for (let i = 0; i < MAX_DEPLOYMENT_RUNS_PER_PROJECT; i++) {
+        state.addDeploymentRun({ ...makeRun('new-' + i, 'peer'), status: 'running', phase: 'complete' });
+      }
+      await state.flush();
+      const reopened = new MongoSplitStateBackingStore(handle); await reopened.init();
+      try {
+        const durable = reopened.load()!;
+        expect(durable.deploymentRuns?.prior).toBeUndefined();
+        expect(durable.branches.old.previewRunReceipt).toMatchObject({ id: 'prior', versionId: 'v', branchId: 'old' });
+        expect(durable.branches.old.previewRunReceipt).not.toHaveProperty('events');
+        expect(durable.branches.peer.previewRunReceipt).toBeUndefined();
+      } finally { await reopened.close(); }
+    } finally { await store.close(); }
   });
 
   it.each(['normal', 'pending-partial', 'pending-full'] as const)('persists branch removal and its related state without dropping %s writes', async mode => {
