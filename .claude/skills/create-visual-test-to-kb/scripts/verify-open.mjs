@@ -256,6 +256,28 @@ async function auditVideo(frame) {
       element.pause();
     }
   }, settleTimeoutMs);
+  // 兼容历史归档。新模板必须可从播放器本身进入放大并原位返回，包括禁止浏览器全屏的嵌入页。
+  const expand = frame.locator('[data-vw-expand]');
+  if (await expand.count()) {
+    const before = await video.evaluate(v => ({ time: v.currentTime, speed: v.playbackRate }));
+    await expand.click({ timeout: 5000 });
+    await frame.waitForFunction(() => {
+      const shell = document.querySelector('[data-vw-video-shell].is-expanded');
+      const box = shell?.getBoundingClientRect();
+      return box && box.width >= innerWidth - 2 && box.height >= innerHeight - 2;
+    }, null, { timeout: 5000 });
+    const natural = frame.locator('[data-vw-natural]');
+    await natural.click({ timeout: 5000 });
+    if (!await video.evaluate(v => Math.abs(v.clientWidth - v.videoWidth) < 2 && Math.abs(v.clientHeight - v.videoHeight) < 2)) {
+      throw new Error('播放器未能显示录制原尺寸');
+    }
+    await expand.click({ timeout: 5000 });
+    await frame.locator('[data-vw-expand][aria-pressed="false"]').waitFor({ timeout: 5000 });
+    if (!await video.evaluate((v, state) => v.paused && Math.abs(v.currentTime - state.time) < 0.1
+      && v.playbackRate === state.speed && !v.closest('.is-expanded,.is-natural'), before)) {
+      throw new Error('退出放大后播放进度、暂停或倍速发生变化');
+    }
+  }
   return true;
 }
 

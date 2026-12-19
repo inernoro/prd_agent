@@ -3,7 +3,10 @@
 
 from __future__ import annotations
 
+import json
 import pathlib
+import re
+from types import SimpleNamespace
 import subprocess
 import sys
 import tempfile
@@ -15,6 +18,120 @@ if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
 import prepare_video  # noqa: E402
+import prepare_walkthrough  # noqa: E402
+import archive_report  # noqa: E402
+
+
+class WalkthroughTests(unittest.TestCase):
+    def test_focus_uses_an_exact_source_rectangle(self):
+        self.assertEqual("crop=720:760:720:140,",
+                         prepare_walkthrough.crop_filter([720, 140, 720, 760], 1440, 900))
+        for invalid in ([], [722, 140, 720, 760], [0, 0, 0, 720], [-2, 0, 20, 20],
+                        [1, 0, 20, 20], ["0", 0, 20, 20], [False, 0, 20, 20]):
+            with self.assertRaises(ValueError):
+                prepare_walkthrough.crop_filter(invalid, 1440, 900)
+
+
+    @staticmethod
+    def run_data(name="a", device="desktop", hour=9):
+        return {
+            "file": f"{name}.webm", "device": device, "label": "作者编辑",
+            "recordedAt": f"2026-12-19T{hour:02}:00:00+08:00", "startSec": 12,
+            "steps": [{"endSec": 18, "action": "点发布", "actual": "没有答案",
+                       "status": "fail", "severity": "P1", "impact": "无法发布", "shotName": name}],
+        }
+
+    def test_source_time_and_burned_warning_survive_device_grouping(self):
+        plan = dict(source="自动录屏", opening=["发布失败", "手机先录", "电脑先播"],
+                    closing=["没有发布", "请查配置", "同步未验证"],
+                    runs=[self.run_data(), self.run_data("b", "mobile", 8)])
+        _, cues, chapters = prepare_walkthrough.build_timeline(plan)
+        ass, track = prepare_walkthrough.captions(plan, cues)
+        self.assertEqual([10, 16], [c["timeSec"] for c in chapters])
+        self.assertEqual([12, 12], [c["sourceStartSec"] for c in cues])
+        self.assertEqual(32, track[-1]["endSec"])
+        self.assertIn("无法发布", ass)
+        transcript = prepare_walkthrough.transcript(track)
+        self.assertIn("00:00:16,000 --> 00:00:22,000", transcript)
+        self.assertIn("手机 · 作者编辑 · 第 2 场", transcript)
+        self.assertEqual(2, transcript.count("P1 严重 · 失败 · 无法发布"))
+        self.assertEqual(2, ass.count("P1 严重警告"))
+        # 实际结果与警告必须由字体引擎在同一行排版，不能按估算宽度分别定位。
+        warnings = [line for line in ass.splitlines() if "P1 严重 · 失败 · 无法发布" in line]
+        self.assertEqual(2, len(warnings))
+        for line in warnings:
+            self.assertIn("没有答案", line)
+            self.assertEqual(1, line.count(r"\pos("))
+            self.assertIn(r"\h\h", line)
+        for verdict in ("pass", "conditional"):
+            with self.assertRaisesRegex(ValueError, "P1"):
+                archive_report.check_walkthrough_verdict(verdict, track)
+        archive_report.check_walkthrough_verdict("fail", track)
+        archive_report.check_walkthrough_verdict("pass", [{"status": "fail"}])
+
+    def test_maximum_card_lines_fit_full_width_fallback_fonts(self):
+        # 同一字号的中文字体可能占满整个 em。长行须给两边留出空间，短标题保留原字号。
+        plan = dict(source="源" * 46, opening=["题" * 24, "文" * 32, "收" * 24],
+                    closing=["短结论", "据" * 32, "法" * 32], runs=[self.run_data()])
+        _, cues, _ = prepare_walkthrough.build_timeline(plan)
+        ass, track = prepare_walkthrough.captions(plan, cues)
+        for text in [plan["source"], *plan["opening"], *plan["closing"]]:
+            event = next(row for row in ass.splitlines() if row.endswith("}" + text))
+            size = int(re.search(r"\\fs(\d+)", event)[1])
+            self.assertLessEqual(len(text) * size, 1440 - 2 * 94)
+            if text == "短结论":
+                self.assertEqual(size, 68)
+        self.assertEqual(track[-1]["text"], " · ".join(plan["closing"]))
+
+    def test_long_action_and_result_fit_without_counting_ass_codes(self):
+        run = self.run_data()
+        run["steps"][0].update(action="问" * 30, actual="答" * 30, endSec=21, status="pass")
+        run["steps"][0].pop("severity")
+        run["steps"][0].pop("impact")
+        plan = dict(source="自动录屏", opening=["一"] * 3, closing=["二"] * 3, runs=[run])
+        _, cues, _ = prepare_walkthrough.build_timeline(plan)
+        ass, _ = prepare_walkthrough.captions(plan, cues)
+        for text, length in [("问" * 30, 30), ("答" * 30, 34)]:  # 结果含「通过」和两个空格
+            row = next(row for row in ass.splitlines() if row.endswith(text))
+            size = int(re.search(r"\\fs(\d+)", row)[1])
+            self.assertEqual((1440 - 2 * 38) // length, size)
+
+    def test_burned_in_captions_keep_accessible_text_without_duplicate_overlay(self):
+        with tempfile.TemporaryDirectory() as folder:
+            video = pathlib.Path(folder) / "walkthrough.mp4"
+            for burned in (True, False):
+                meta = {"subtitles": [{"startSec": 0, "endSec": 6, "text": "核对输入区"}]}
+                if burned:
+                    meta["burnedIn"] = True
+                video.with_suffix(".meta.json").write_text(json.dumps(meta))
+                track = archive_report.resolve_visual_subtitles(SimpleNamespace(video=video), video)
+                report = archive_report.build_interactive_html(
+                    "播放器", "pass", "## 步骤\n\n核对画面", [],
+                    video_src="data:video/mp4;base64,AAAA", video_subtitles=track)
+                self.assertEqual(burned, "data-vw-subtitle-dock data-burned-in" in report)
+                self.assertEqual(burned, "data-vw-pinned-sub data-burned-in" in report)
+                self.assertIn(".vw-pinned-sub[data-burned-in]:not([hidden])", report)
+                self.assertEqual(not burned, "data-vw-video-only data-vw-cc" in report)
+                self.assertIn('aria-live="polite"', report)
+                self.assertIn('data-vw-pin-text>核对输入区', report)
+                self.assertIn('kind="captions"', report)
+
+    def test_no_device_ping_pong_session_replay_or_rewind(self):
+        a, b = self.run_data(), self.run_data("b", "mobile")
+        for runs in ([a, b, self.run_data("c")], [a, a], [a, self.run_data("c", hour=8)]):
+            with self.subTest(runs=runs), self.assertRaises(ValueError):
+                prepare_walkthrough.build_timeline({"runs": runs})
+        a["steps"].append(dict(a["steps"][0], endSec=17))
+        with self.assertRaises(ValueError):
+            prepare_walkthrough.build_timeline({"runs": [a]})
+
+    def test_missing_impact_unreadable_or_injected_captions_rejected(self):
+        for change in (dict(status="blocked", severity=""), dict(impact=""), dict(endSec=13),
+                       dict(action=""), dict(actual="误导\\N换行"), dict(status="pass")):
+            run = self.run_data()
+            run["steps"][0].update(change)
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                prepare_walkthrough.build_timeline({"runs": [run]})
 
 
 class VisualVideoCompactionTests(unittest.TestCase):
