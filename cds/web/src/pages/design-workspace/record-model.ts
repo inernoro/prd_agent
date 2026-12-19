@@ -57,6 +57,28 @@ export function recordGroups(entry: DesignEntry) {
   return { rows, all: rows.flatMap(row => row.lines).sort((a, b) => b.at.localeCompare(a.at)) };
 }
 
+// 讨论可能在续版后才补写。只按完整编号找线索，不能用发言时间、作者或关键词推断复验。
+export function mentionedRuns(text: string) {
+  return text.split(/[^A-Za-z0-9_-]+/).filter(token => token.startsWith('RUN-'));
+}
+
+export function roundQuotes(lines: Line[], run: Pick<DesignRun, 'id' | 'version' | 'commit'>) {
+  const reviews: Line[] = [], discussion: Line[] = [];
+  for (const line of lines) {
+    const fact = line.fact;
+    if (!fact) {
+      if (line.original && line.text.includes(run.id) && mentionedRuns(line.text).includes(run.id)) discussion.push(line);
+      continue;
+    }
+    if (fact.round !== run.id || fact.version !== run.version || !run.commit || fact.commit !== run.commit) continue;
+    if (fact.kind === '复验' && typeof fact.matched === 'boolean' && fact.refs.length === 1 && fact.refs[0] === run.id) {
+      reviews.push(line);
+    }
+    if (fact.kind === '回复') discussion.push(line);
+  }
+  return { reviews, discussion };
+}
+
 export function roundFacts(version: DesignVersion, run?: DesignRun) {
   const proof = designProgramStatus(version, run);
   const failed = Object.values(run?.programEvidence ?? {}).filter(item => item?.review?.matched === false).length;
