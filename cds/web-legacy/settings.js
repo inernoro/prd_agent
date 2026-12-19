@@ -337,18 +337,17 @@
       });
   };
 
-  window._storageSwitchToMongo = function () {
+  window._storageSwitchToMongo = async function () {
     var uri = (document.getElementById('storageMongoUri') || {}).value || '';
     var db = (document.getElementById('storageMongoDb') || {}).value || 'cds_state_db';
     if (!uri.trim()) {
       showToast('请先填入 URI');
       return;
     }
-    if (!window.confirm(
+    if (!await cdsDialogs.decide(
       '确定将存储后端从 JSON 切换到 Mongo 吗？\n\n' +
       '当前 state 会被一次性导入到 ' + db + '。\n' +
-      '切换后 state.json 会保留在本地作为冷备。'
-    )) return;
+      '切换后 state.json 会保留在本地作为冷备。')) return;
 
     var btn = document.getElementById('storageSwitchMongoBtn');
     if (btn) { btn.disabled = true; btn.textContent = '切换中…'; }
@@ -378,12 +377,11 @@
       });
   };
 
-  window._storageRevertToJson = function () {
-    if (!window.confirm(
+  window._storageRevertToJson = async function () {
+    if (!await cdsDialogs.decide(
       '确定从 Mongo 切回 JSON 模式吗？\n\n' +
       '当前 state 会被写入 state.json，Mongo 连接会被关闭。\n' +
-      'Mongo 的 cds_state 集合不会被删除（可手动清理）。'
-    )) return;
+      'Mongo 的 cds_state 集合不会被删除（可手动清理）。', { danger: true })) return;
 
     var btn = document.getElementById('storageRevertBtn');
     if (btn) { btn.disabled = true; btn.textContent = '切换中…'; }
@@ -825,8 +823,8 @@
     }, intervalMs);
   }
 
-  window._settingsGithubDisconnect = function () {
-    if (!window.confirm('确定断开 GitHub 连接吗？\n\n此操作仅清除本地记录，不会撤销 GitHub 侧的 token。\n要彻底撤销请去 https://github.com/settings/applications 手动删除。')) return;
+  window._settingsGithubDisconnect = async function () {
+    if (!await cdsDialogs.decide('确定断开 GitHub 连接吗？\n\n此操作仅清除本地记录，不会撤销 GitHub 侧的 token。\n要彻底撤销请去 https://github.com/settings/applications 手动删除。', { danger: true })) return;
     fetch('/api/github/oauth', {
       method: 'DELETE',
       credentials: 'same-origin',
@@ -884,8 +882,8 @@
       });
   };
 
-  window._settingsGithubUnlink = function () {
-    if (!window.confirm('确定解除本项目的 GitHub 仓库绑定吗？\n\npush 将不再自动部署。之前已创建的分支和 check run 不受影响。')) return;
+  window._settingsGithubUnlink = async function () {
+    if (!await cdsDialogs.decide('确定解除本项目的 GitHub 仓库绑定吗？\n\npush 将不再自动部署。之前已创建的分支和 check run 不受影响。', { danger: true })) return;
     fetch('/api/projects/' + encodeURIComponent(CURRENT_PROJECT_ID) + '/github/link', {
       method: 'DELETE',
       credentials: 'same-origin',
@@ -1345,15 +1343,14 @@
   // and streams the SSE progress events into the preview box. Equivalent to
   // SSH-ing in and running `git reset --hard + rm dist/.build-sha + restart`
   // but 100% in-UI.
-  window._settingsForceSync = function () {
+  window._settingsForceSync = async function () {
     var inp = document.getElementById('sfsBranch');
     var progress = document.getElementById('sfsProgress');
     var branch = inp && inp.value ? inp.value.trim() : '';
-    if (!window.confirm(
+    if (!await cdsDialogs.decide(
       '确认强制同步 CDS 源码到 origin/' + (branch || '<当前分支>') + '?\n\n' +
       '会硬重置 host 上的 /root/…/prd_agent, 清 dist 缓存, 然后重启 CDS。\n' +
-      '所有本地未推送的提交会被丢弃。'
-    )) return;
+      '所有本地未推送的提交会被丢弃。', { danger: true })) return;
 
     if (progress) progress.textContent = '→ 启动 force-sync…\n';
 
@@ -1495,13 +1492,12 @@
       });
   };
 
-  window._settingsDelete = function () {
+  window._settingsDelete = async function () {
     if (!currentProject || currentProject.legacyFlag) return;
     var displayName = currentProject.aliasName || currentProject.name;
-    var ok = window.confirm(
+    var ok = await cdsDialogs.decide(
       '确定要永久删除项目 “' + displayName + '” 吗？\n\n' +
-      'Docker 网络会被一起移除，且不可撤销。'
-    );
+      'Docker 网络会被一起移除，且不可撤销。', { danger: true });
     if (!ok) return;
 
     fetch('/api/projects/' + encodeURIComponent(currentProject.id), {
@@ -1772,8 +1768,8 @@
       });
   };
 
-  window._ctResetDefault = function () {
-    if (!confirm('确定恢复为默认模板？当前未保存的修改会丢失。')) return;
+  window._ctResetDefault = async function () {
+    if (!await cdsDialogs.decide('确定恢复为默认模板？当前未保存的修改会丢失。')) return;
     var ta = document.getElementById('ctBody');
     if (ta) ta.value = _ct_state.defaultBody || '';
   };
@@ -1883,8 +1879,8 @@
 
         document.getElementById('cacheDiagBody').outerHTML = html;
         document.getElementById('cacheRefreshBtn').onclick = renderCacheTab;
-        document.getElementById('cacheRepairBtn').onclick = function () {
-          if (!confirm('这会按镜像类型补齐所有 BuildProfile 缺失的 cacheMount（幂等操作，不会删数据）。继续？')) return;
+        document.getElementById('cacheRepairBtn').onclick = async function () {
+          if (!await cdsDialogs.decide('这会按镜像类型补齐所有 BuildProfile 缺失的 cacheMount（幂等操作，不会删数据）。继续？')) return;
           fetch('/api/cache/repair', { method: 'POST', credentials: 'same-origin' })
             .then(function (r) { return r.json().then(function (b) { return { ok: r.ok, body: b }; }); })
             .then(function (r) {
@@ -1926,8 +1922,8 @@
   window._cacheExport = function (name) {
     window.location.href = '/api/cache/export?name=' + encodeURIComponent(name);
   };
-  window._cachePurge = function (name) {
-    if (!confirm('清空缓存 "' + name + '"？下次 restore / install 会从头下载。此操作不可撤销。')) return;
+  window._cachePurge = async function (name) {
+    if (!await cdsDialogs.decide('清空缓存 "' + name + '"？下次 restore / install 会从头下载。此操作不可撤销。', { danger: true })) return;
     fetch('/api/cache/purge?name=' + encodeURIComponent(name), { method: 'POST', credentials: 'same-origin' })
       .then(function (r) { return r.json().then(function (b) { return { ok: r.ok, body: b }; }); })
       .then(function (r) {

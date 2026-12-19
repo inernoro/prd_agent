@@ -1,3 +1,4 @@
+import { useCdsDialog } from '@/components/ui/cds-dialog';
 import { createLatestWinsGate } from '@/lib/latest-wins';
 import { partialRead } from '@/lib/partialRead';
 import { MotionLink as Link } from '@/components/layout/RouteMotion';
@@ -791,15 +792,20 @@ function BranchWorkspace({ branchId, projectId }: { branchId: string; projectId:
     return resolveWebEntryPresentation(state.previewMode!, baseUrl, state.aliases);
   }, [canOpenPreview, state]);
 
+  const dialogs = useCdsDialog(branchId);
   const saveAliases = useCallback(async () => {
     if (state.status !== 'ok') return;
     const current = (state.aliases.aliases || []).join(', ');
-    const input = window.prompt('输入预览别名，多个别名用逗号分隔；留空则清除别名', current);
+    const input = await dialogs.input({
+      title: '预览别名', description: '多个别名用逗号分隔，留空则清除别名。', initial: current,
+      validate: value => value.trim() && value.split(/[,，]/).some(part => !part.trim())
+        ? '请补全别名，或去掉多余的逗号。' : undefined,
+    });
     if (input === null) return;
     const aliases = Array.from(
       new Set(
         input
-          .split(',')
+          .split(/[,，]/)
           .map((item) => item.trim().toLowerCase())
           .filter(Boolean),
       ),
@@ -815,7 +821,7 @@ function BranchWorkspace({ branchId, projectId }: { branchId: string; projectId:
       const message = err instanceof ApiError ? err.message : String(err);
       setToast(message);
     }
-  }, [state]);
+  }, [dialogs, state]);
 
   const refreshProxyLogs = useCallback(async () => {
     if (state.status !== 'ok') return;
@@ -834,7 +840,10 @@ function BranchWorkspace({ branchId, projectId }: { branchId: string; projectId:
 
   const checkoutCommit = useCallback(async (commit: GitCommit) => {
     if (state.status !== 'ok') return;
-    const ok = window.confirm(`固定到提交 ${commit.hash}？这会把该分支 worktree 切到历史提交，通常需要重新部署。`);
+    const ok = await dialogs.confirm({
+      title: '固定到历史提交？', detail: commit.hash, accept: '固定版本',
+      description: '分支工作区将切换到这次提交，通常需要重新部署。',
+    });
     if (!ok) return;
     updateAction({ label: `正在固定 ${commit.hash}`, log: [], status: 'running' });
     try {
@@ -850,11 +859,14 @@ function BranchWorkspace({ branchId, projectId }: { branchId: string; projectId:
       updateAction({ label: message, log: actionRef.current?.log || [], status: 'error' });
       setToast(message);
     }
-  }, [load, state, updateAction]);
+  }, [dialogs, load, state, updateAction]);
 
   const unpinCommit = useCallback(async () => {
     if (state.status !== 'ok') return;
-    const ok = window.confirm('恢复到分支最新提交？这会切回远程分支 HEAD，通常需要重新部署。');
+    const ok = await dialogs.confirm({
+      title: '恢复到最新提交？', description: '将切回远程分支最新版本，通常需要重新部署。',
+      detail: state.branch.branch, accept: '恢复版本',
+    });
     if (!ok) return;
     updateAction({ label: '正在恢复到最新提交', log: [], status: 'running' });
     try {
@@ -869,7 +881,7 @@ function BranchWorkspace({ branchId, projectId }: { branchId: string; projectId:
       updateAction({ label: message, log: actionRef.current?.log || [], status: 'error' });
       setToast(message);
     }
-  }, [load, state, updateAction]);
+  }, [dialogs, load, state, updateAction]);
 
   const saveProfileOverride = useCallback(async (profile: ProfileRow, override: BuildProfileOverride) => {
     if (state.status !== 'ok' || !canManageConsole) return;
@@ -896,31 +908,30 @@ function BranchWorkspace({ branchId, projectId }: { branchId: string; projectId:
   const editProfileTextOverride = useCallback(async (profile: ProfileRow, field: 'command' | 'dockerImage') => {
     const label = field === 'command' ? '启动命令' : 'Docker 镜像';
     const current = (profile.override?.[field] || profile.effective?.[field] || '') as string;
-    const input = window.prompt(`${label} 覆写；留空则继承公共配置`, current);
+    const input = await dialogs.input({ title: label, description: '仅覆盖当前分支，留空则继承公共配置。', initial: current });
     if (input === null) return;
     const next = { ...(profile.override || {}) };
     if (input.trim()) next[field] = input.trim();
     else delete next[field];
     await saveProfileOverride(profile, next);
-  }, [saveProfileOverride]);
+  }, [dialogs, saveProfileOverride]);
 
   const editProfilePortOverride = useCallback(async (profile: ProfileRow) => {
     const current = profile.override?.containerPort || profile.effective?.containerPort || '';
-    const input = window.prompt('容器端口覆写；留空则继承公共配置', String(current));
+    const input = await dialogs.input({
+      title: '容器端口', description: '填写 1 到 65535 的端口号，留空则继承公共配置。', initial: String(current),
+      validate: value => !value.trim() || (/^\d+$/.test(value.trim()) && +value > 0 && +value <= 65535)
+        ? undefined : '请输入 1 到 65535 之间的整数。',
+    });
     if (input === null) return;
     const next = { ...(profile.override || {}) };
     if (input.trim()) {
-      const port = Number.parseInt(input.trim(), 10);
-      if (!Number.isFinite(port) || port <= 0) {
-        setToast('端口必须是正整数');
-        return;
-      }
-      next.containerPort = port;
+      next.containerPort = Number(input.trim());
     } else {
       delete next.containerPort;
     }
     await saveProfileOverride(profile, next);
-  }, [saveProfileOverride]);
+  }, [dialogs, saveProfileOverride]);
 
   // 用户反馈 2026-05-06:"启动标志"功能丢了 — 实际上后端 startupSignal 一直在,
   // 只是前端 UI 没暴露入口。补上这个 prompt:输入 stdout 子串(如 "Listening on")
@@ -928,20 +939,22 @@ function BranchWorkspace({ branchId, projectId }: { branchId: string; projectId:
   // 参考默认值:vite 走 "➜  Network:"(branches.ts:4922 已用此 pattern 自动检测)。
   const editProfileStartupSignalOverride = useCallback(async (profile: ProfileRow) => {
     const current = profile.override?.startupSignal || profile.effective?.startupSignal || '';
-    const input = window.prompt(
-      '启动信号(日志里出现这串就视为 ready,如 "Listening on" / "ready in" / "➜ Network:");留空走默认 readiness probe',
-      current,
-    );
+    const input = await dialogs.input({
+      title: '启动信号', description: '日志出现指定内容（如 Listening on）即视为就绪，留空则使用默认就绪检查。',
+      initial: current,
+    });
     if (input === null) return;
     const next = { ...(profile.override || {}) };
     if (input.trim()) next.startupSignal = input.trim();
     else delete next.startupSignal;
     await saveProfileOverride(profile, next);
-  }, [saveProfileOverride]);
+  }, [dialogs, saveProfileOverride]);
 
   const editProfilePathPrefixesOverride = useCallback(async (profile: ProfileRow) => {
     const current = profile.override?.pathPrefixes || profile.effective?.pathPrefixes || [];
-    const input = window.prompt('路径前缀覆写，多个用逗号分隔；留空则继承公共配置', current.join(', '));
+    const input = await dialogs.input({
+      title: '路径前缀', description: '多个前缀用逗号分隔，留空则继承公共配置。', initial: current.join(', '),
+    });
     if (input === null) return;
     const next = { ...(profile.override || {}) };
     const pathPrefixes = input
@@ -951,11 +964,14 @@ function BranchWorkspace({ branchId, projectId }: { branchId: string; projectId:
     if (pathPrefixes.length > 0) next.pathPrefixes = pathPrefixes;
     else delete next.pathPrefixes;
     await saveProfileOverride(profile, next);
-  }, [saveProfileOverride]);
+  }, [dialogs, saveProfileOverride]);
 
   const clearProfileOverride = useCallback(async (profile: ProfileRow) => {
     if (state.status !== 'ok' || !canManageConsole) return;
-    const ok = window.confirm(`恢复 ${profile.profileName || profile.profileId} 为公共 BuildProfile？重新部署后生效。`);
+    const ok = await dialogs.confirm({
+      title: '恢复公共配置？', description: '将清除当前服务的分支覆盖，重新部署后生效。',
+      detail: profile.profileName || profile.profileId, accept: '恢复配置', danger: true,
+    });
     if (!ok) return;
     try {
       await apiRequest(`/api/branches/${encodeURIComponent(state.branch.id)}/profile-overrides/${encodeURIComponent(profile.profileId)}`, {
@@ -967,7 +983,7 @@ function BranchWorkspace({ branchId, projectId }: { branchId: string; projectId:
       const message = err instanceof ApiError ? err.message : String(err);
       setToast(message);
     }
-  }, [load, state, canManageConsole]);
+  }, [dialogs, load, state, canManageConsole]);
 
   const startBridgeSession = useCallback(async () => {
     if (state.status !== 'ok') return;
@@ -1066,7 +1082,10 @@ function BranchWorkspace({ branchId, projectId }: { branchId: string; projectId:
 
   const forceRebuild = useCallback(async (profileId: string) => {
     if (state.status !== 'ok') return;
-    const ok = window.confirm(`强制干净重建会停止 ${profileId} 容器并删除 worktree 中的 bin/obj 构建缓存。继续?`);
+    const ok = await dialogs.confirm({
+      title: '强制重新构建？', detail: profileId, danger: true, accept: '清理并重建',
+      description: '将停止该服务的容器，清除工作区中的 bin 和 obj 构建缓存，然后重新部署。',
+    });
     if (!ok) return;
     updateAction({ label: `正在清理 ${profileId}`, log: [], status: 'running' });
     try {
@@ -1096,7 +1115,7 @@ function BranchWorkspace({ branchId, projectId }: { branchId: string; projectId:
       updateAction({ label: message, log: actionRef.current?.log || [], status: 'error' });
       setToast(message);
     }
-  }, [load, state, updateAction]);
+  }, [dialogs, load, state, updateAction]);
 
   const verifyRuntime = useCallback(async (profileId: string) => {
     if (state.status !== 'ok') return;

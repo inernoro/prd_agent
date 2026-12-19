@@ -155,8 +155,8 @@
       });
   }
 
-  function manualSave() {
-    var label = prompt('给这份快照起个名字（可选）：', '手动保存 · ' + new Date().toLocaleString('zh-CN'));
+  async function manualSave() {
+    var label = await cdsDialogs.input('给这份快照起个名字（可选）：', '手动保存 · ' + new Date().toLocaleString('zh-CN'));
     if (label === null) return;
     fetch('/api/config-snapshots', {
       method: 'POST',
@@ -169,7 +169,7 @@
         if (!r.ok) throw new Error(r.body.error || '保存失败');
         renderActive();
       })
-      .catch(function (err) { alert('保存失败：' + err.message); });
+      .catch(async function (err) { await cdsDialogs.notice('保存失败：' + err.message); });
   }
 
   window._snapshotView = function (id) {
@@ -182,8 +182,8 @@
       });
   };
 
-  window._snapshotRollback = function (id, label) {
-    if (!confirm('回滚到「' + label + '」？\n\n这会用该快照覆盖当前的 buildProfiles / envVars / infraServices / routingRules。\n回滚前会自动再拍一份当前状态，便于再改回来。\n\n分支和数据库不会被触碰。')) return;
+  window._snapshotRollback = async function (id, label) {
+    if (!await cdsDialogs.decide('回滚到「' + label + '」？\n\n这会用该快照覆盖当前的 buildProfiles / envVars / infraServices / routingRules。\n回滚前会自动再拍一份当前状态，便于再改回来。\n\n分支和数据库不会被触碰。', { danger: true })) return;
     fetch('/api/config-snapshots/' + encodeURIComponent(id) + '/rollback', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -191,16 +191,16 @@
       body: '{}',
     })
       .then(function (r) { return r.json().then(function (b) { return { ok: r.ok, body: b }; }); })
-      .then(function (r) {
+      .then(async function (r) {
         if (!r.ok) throw new Error(r.body.error || '回滚失败');
-        alert(r.body.message || '回滚完成');
+        await cdsDialogs.notice(r.body.message || '回滚完成');
         renderActive();
       })
-      .catch(function (err) { alert('回滚失败：' + err.message); });
+      .catch(async function (err) { await cdsDialogs.notice('回滚失败：' + err.message); });
   };
 
-  window._snapshotDelete = function (id) {
-    if (!confirm('删除这份快照？此操作不可撤销。')) return;
+  window._snapshotDelete = async function (id) {
+    if (!await cdsDialogs.decide('删除这份快照？此操作不可撤销。', { danger: true })) return;
     fetch('/api/config-snapshots/' + encodeURIComponent(id), {
       method: 'DELETE',
       credentials: 'same-origin',
@@ -210,11 +210,11 @@
         if (!r.ok) throw new Error(r.body.error || '删除失败');
         renderActive();
       })
-      .catch(function (err) { alert('删除失败：' + err.message); });
+      .catch(async function (err) { await cdsDialogs.notice('删除失败：' + err.message); });
   };
 
-  window._opUndo = function (id) {
-    if (!confirm('撤销这次破坏性操作？\n\n会通过回滚对应快照把配置恢复到操作前的状态。')) return;
+  window._opUndo = async function (id) {
+    if (!await cdsDialogs.decide('撤销这次破坏性操作？\n\n会通过回滚对应快照把配置恢复到操作前的状态。', { danger: true })) return;
     fetch('/api/destructive-ops/' + encodeURIComponent(id) + '/undo', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -222,12 +222,12 @@
       body: '{}',
     })
       .then(function (r) { return r.json().then(function (b) { return { ok: r.ok, body: b }; }); })
-      .then(function (r) {
+      .then(async function (r) {
         if (!r.ok) throw new Error(r.body.error || '撤销失败');
-        alert(r.body.message || '撤销成功');
+        await cdsDialogs.notice(r.body.message || '撤销成功');
         renderActive();
       })
-      .catch(function (err) { alert('撤销失败：' + err.message); });
+      .catch(async function (err) { await cdsDialogs.notice('撤销失败：' + err.message); });
   };
 
   function renderActive() {

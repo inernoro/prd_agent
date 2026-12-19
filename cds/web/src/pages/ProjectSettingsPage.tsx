@@ -1,3 +1,4 @@
+import { useCdsDialog } from '@/components/ui/cds-dialog';
 import { ConfirmAction } from '@/components/ui/confirm-action';
 import { SettingsDirectory } from '@/pages/cds-settings/SettingsDirectory';
 import { useSettingsTabVisibility } from '@/pages/cds-settings/useSettingsTabVisibility';
@@ -965,8 +966,12 @@ function RuntimeDefaultsTab({
 
   // 2026-06-23 强制把当前「默认运行模式」对齐到所有已有分支（只写配置,不批量重部署,
   // 避免同时拉镜像/重启容器压垮宿主;各分支下次部署生效）。
+  const dialogs = useCdsDialog(projectId);
   async function alignAllBranches(): Promise<void> {
-    if (!window.confirm('把当前默认运行模式写入【所有已有分支】的配置？\n（只改配置，不会立即重部署；为保护宿主不做批量重启，各分支下次部署时生效）')) return;
+    if (!await dialogs.confirm({
+      title: '同步所有已有分支的运行模式？', detail: projectId, accept: '同步配置',
+      description: '将使用项目已保存的默认运行模式。各分支下次部署生效，不会立即重启或重新部署。',
+    })) return;
     setAligning(true);
     setError('');
     try {
@@ -4684,6 +4689,7 @@ function InfraResyncDialog({
   onToast: (message: string) => void;
 }): JSX.Element {
   const [yamlText, setYamlText] = useState('');
+  const dialogs = useCdsDialog(open ? projectId : undefined);
   const [diff, setDiff] = useState<ResyncDiff | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [cmdError, setCmdError] = useState<string | null>(null);
@@ -4771,7 +4777,10 @@ function InfraResyncDialog({
       onToast('删除项需要输入 yes 确认');
       return;
     }
-    if (diff.adds.length > 0 && !window.confirm(`将为新增 ${diff.adds.length} 个服务中需要存储的服务创建独立空数据卷。不会接管或替换历史卷；已有或无法确认的卷会中止。是否继续？`)) return;
+    if (diff.adds.length > 0 && !await dialogs.confirm({
+      title: '为新增服务初始化存储？', accept: '确认执行', danger: diff.removes.length > 0,
+      description: `将为新增的 ${diff.adds.length} 个服务中需要存储的服务创建独立空数据卷。不会接管或替换历史卷，发现已有或无法确认的卷会停止。`,
+    })) return;
     setBusy(true);
     try {
       const res = await fetch(
@@ -4798,7 +4807,7 @@ function InfraResyncDialog({
     } finally {
       setBusy(false);
     }
-  }, [diff, confirmTextInput, deleteVolumes, projectId, yamlText, onToast, onOpenChange]);
+  }, [dialogs, diff, confirmTextInput, deleteVolumes, projectId, yamlText, onToast, onOpenChange]);
 
   const pickSource = useCallback((kind: 'repo' | 'approved' | 'manual', yaml?: string) => {
     setSourceKind(kind);

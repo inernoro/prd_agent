@@ -2,12 +2,14 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { App } from './App';
 import './index.css';
+import '../../src/shared/cds-dialog.css';
+import { CdsDialogProvider } from './components/ui/cds-dialog';
 
 const root = document.getElementById('root');
 if (!root) throw new Error('CDS v2: #root element missing');
 
 ReactDOM.createRoot(root).render(
   <React.StrictMode>
-    <App />
+    <CdsDialogProvider><App /></CdsDialogProvider>
   </React.StrictMode>
 );

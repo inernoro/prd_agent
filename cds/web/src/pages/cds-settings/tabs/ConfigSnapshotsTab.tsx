@@ -1,3 +1,4 @@
+import { useCdsDialog } from '@/components/ui/cds-dialog';
 /**
  * ConfigSnapshotsTab — 配置快照(2026-05-07 wave 2.3)
  *
@@ -87,8 +88,13 @@ export function ConfigSnapshotsTab({ onToast }: Props): JSX.Element {
     return () => window.clearInterval(timer);
   }, [load]);
 
+  const dialogs = useCdsDialog();
   const create = async (): Promise<void> => {
-    const label = window.prompt('快照标签(如"上线 v1.2 前"):', `手动快照 ${new Date().toLocaleString('zh-CN')}`);
+    const label = await dialogs.input({
+      title: '快照标签', description: '给当前配置起个容易辨认的名字，例如「上线前」。', accept: '创建快照',
+      initial: `手动快照 ${new Date().toLocaleString('zh-CN')}`,
+      validate: value => value.trim() ? undefined : '请填写快照标签。',
+    });
     if (!label) return;
     setCreating(true);
     try {
