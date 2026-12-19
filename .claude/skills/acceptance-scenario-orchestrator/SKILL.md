@@ -2,12 +2,12 @@
 name: acceptance-scenario-orchestrator
 description: "用于 /验收场景、每日验收、PR 或 commit 验收、未发布分支、缺陷复测、视觉回归和发布前验收的场景编排。接收 acceptance-test-design 的断言与范围，输出测试单元、预期结果、截图与证据映射。实际取证归档交给 create-visual-test-to-kb，普通日报与手工清单不触发正式验收。"
 metadata:
-  version: 1.1.0
+  version: 1.2.0
 ---
 
 # 验收场景编排器
 
-> **版本**：v1.1.0 | **状态**：已落地 | **触发**：`/验收场景`、"PR 验收"、"每日验收"、"commit 验收"、"未发布分支验收"、"缺陷复测"
+> **版本**：v1.2.0 | **状态**：已落地 | **触发**：`/验收场景`、"PR 验收"、"每日验收"、"commit 验收"、"未发布分支验收"、"缺陷复测"
 
 ## 用途
 
@@ -184,5 +184,7 @@ If multiple scenarios match, choose the narrowest scenario as primary and list t
 - Read `references/evidence-contract.md` when writing or reviewing the final report.
 
 ## Collaboration With create-visual-test-to-kb
+
+按 `guide.acceptance.report-evidence.md` §4.2 安排录屏。以用户要做完的一件事为单位，先电脑后手机，连续走完一端再换端。记录每场的身份、版本、设备、启动时间、实际动作与预期，预留读结果和观察延迟的时间。把失败、重试和未覆盖项传给归档技能，明确对用户的影响。并行采集要标明独立场次，报告保留原始时序。
 
 After this skill produces the execution brief, use `create-visual-test-to-kb` for browser取证 and MAP归档. Pass the brief into the report body so that the final report can be audited against the original scenario plan.
