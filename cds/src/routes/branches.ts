@@ -52,7 +52,8 @@ import { captureDeploymentInput, deploymentInputBranch, type DeploymentInputSnap
 import { appendEnvironmentAudit, freezeEnvironmentAudit } from '../services/environment-audit.js';
 import { admittedArtifactProfile, artifactInspectionContext, verifyArtifactAdmission, type ArtifactAdmission } from '../services/artifact-admission.js';
 import { ArtifactVerificationAttempt, artifactVerificationMonitorEnabled } from '../services/artifact-verification-probe.js';
-import { ARTIFACT_VERIFICATION_SIGNALS, ARTIFACT_VERIFICATION_SOURCE, ARTIFACT_WAIT_REASONS } from '../shared/artifact-verification-metrics.js';
+import { ARTIFACT_VERIFICATION_SIGNALS, ARTIFACT_VERIFICATION_SOURCE, ARTIFACT_WAIT_REASONS, readArtifactConflict } from '../shared/artifact-verification-metrics.js';
+import { ARTIFACT_WAIT_LIMIT, explainArtifactConflict, isArtifactConflict, planArtifactConflict } from '../services/artifact-conflict.js';
 import { resolveArtifactCommitIdentity } from '../services/artifact-commit-identity.js';
 import { refreshArtifactWaiters, registerArtifactWaitRefresher, requestArtifactWaitRefresh, scheduleArtifactRecheck } from '../services/artifact-admission-wait.js';
 import { ARTIFACT_STALL_FAILURE, ARTIFACT_STALL_STOP_MS, artifactVerificationStalledSince, isArtifactVerifierWait } from '../services/artifact-verification-stall.js';
@@ -3350,7 +3351,9 @@ export function createBranchRouter(deps: RouterDeps): Router {
         }).map(profile => profile.dockerImage));
       }
       return { ...await containerService.inspectDeploymentArtifacts(profiles, target, assertOwner,
-        { ...context, projectId, retry, roundPulls, registryRunId, previousArtifacts: input.artifactAdmission?.executorId === 'local' ? input.artifactAdmission.artifacts : [] }), executorId: 'local' };
+        { ...context, projectId, retry, roundPulls, registryRunId,
+          conflictProfileId: input.artifactAdmission && isArtifactConflict(input.artifactAdmission) ? input.artifactAdmission.profileIds?.[0] : undefined,
+          previousArtifacts: input.artifactAdmission?.executorId === 'local' ? input.artifactAdmission.artifacts : [] }), executorId: 'local' };
     }
     assertCurrent();
     const response = await fetch(`http://${executor.host}:${executor.port}/exec/artifact-preflight`, {
@@ -3404,7 +3407,17 @@ export function createBranchRouter(deps: RouterDeps): Router {
       return { state: 'waiting', targetCommitSha: target, checkedAt: new Date().toISOString(),
         reason: 'verification-unavailable', artifacts: [], executorId: executor.id };
     }
-    return { ...result, artifacts: result.state === 'ready' ? result.artifacts : [], executorId: executor.id };
+    // A remote executor reports facts only. The controller owns the clock,
+    // service identities and generation. Never persist a remote diagnostic blob.
+    const base = { executorId: executor.id, targetCommitSha: target, checkedAt: new Date().toISOString() };
+    if (result.state === 'ready') return { ...base, state: 'ready', artifacts: result.artifacts };
+    const reason = result.reason && ARTIFACT_WAIT_REASONS.includes(result.reason) ? result.reason : 'verification-unavailable';
+    const profileIds = Array.isArray(result.profileIds)
+      ? profiles.map(profile => profile.id).filter(id => result.profileIds!.includes(id)) : undefined;
+    const conflict = readArtifactConflict(result.conflict);
+    return { ...base, state: 'waiting', reason, artifacts: [], profileIds,
+      conflict: conflict && reason === (conflict.kind === 'comparison-unavailable' ? 'verification-unavailable'
+        : conflict.kind === 'platform-different' ? 'platform-mismatch' : 'revision-mismatch') ? conflict : undefined };
   }
 
   // 仅在本次核验明确返回 access-denied 时调用。错误原文可能包含凭据，不能进入回执。
@@ -3441,7 +3454,8 @@ export function createBranchRouter(deps: RouterDeps): Router {
             await finishWait(error.failure);
             return input.artifactAdmission!;
           }
-          result = { ...input.artifactAdmission!, state: 'waiting', checkedAt: new Date().toISOString(), reason: 'verification-unavailable' };
+          result = { ...input.artifactAdmission!, state: 'waiting', checkedAt: new Date().toISOString(), reason: 'verification-unavailable',
+            conflict: undefined, conflictWait: undefined };
         } finally {
           if (monitoredRun && measurement && result) {
             const log = measurement.record(serverEventLogStore, monitoredRun, pending.request, result);
@@ -3464,15 +3478,16 @@ export function createBranchRouter(deps: RouterDeps): Router {
           await finishWait(registryAccessFailure(measurement));
           return result;
         }
-        await deploymentRunService.checkpointArtifactWait(run, result).catch(() => {
-          try { deploymentRunService.append(run.id, { phase: 'artifact-check', status: 'queued', level: 'warn',
-            message: '镜像核验进度保存失败，重启后可能需要重新核验' }); } catch { /* The owner may have changed. */ }
-        });
-        assertCurrent();
+        if (result.reason === 'target-unresolved' || result.reason === 'image-unresolved') {
+          await finishWait({ code: 'config.artifact_unresolved', owner: 'unknown', serviceId: result.profileIds?.[0],
+            summary: result.reason === 'target-unresolved' ? '本次部署缺少完整目标提交' : '本次部署的镜像地址未解析完成',
+            suggestedAction: '请核对分支提交和镜像变量后重新部署，原服务保留。' });
+          return result;
+        }
         const stalledSince = artifactVerificationStalledSince(run);
         const previousRoles = new Set(input.artifactAdmission!.artifacts.flatMap(artifact => artifact.profileIds));
         const advanced = result.artifacts.some(artifact => artifact.profileIds.some(profileId => !previousRoles.has(profileId)));
-        if (!advanced && isArtifactVerifierWait(result.reason) && stalledSince !== undefined && Date.now() - stalledSince >= ARTIFACT_STALL_STOP_MS) {
+        if (!advanced && !isArtifactConflict(result) && isArtifactVerifierWait(result.reason) && stalledSince !== undefined && Date.now() - stalledSince >= ARTIFACT_STALL_STOP_MS) {
           const capacity = result.reason === 'cache-budget' || measurement?.hasSignal('image-budget');
           await finishWait({ code: ARTIFACT_STALL_FAILURE, owner: 'unknown',
             summary: '执行器镜像核验持续无进展，未进入应用启动，原服务保留',
@@ -3485,12 +3500,13 @@ export function createBranchRouter(deps: RouterDeps): Router {
         const repository = project?.githubRepoFullName || '';
         const installationId = entry.githubInstallationId || project?.githubInstallationId;
         const waitedMs = Date.now() - Date.parse(run.startedAt);
-        const waitLimitMs = 6 * 60 * 60_000;
+        const waitLimitMs = ARTIFACT_WAIT_LIMIT;
         let unresolvedCi = false;
-        if (result.reason === 'missing' && result.profileIds?.length && serverEventLogStore && repository) {
-          const captured = deploymentInputBranch(input, entry);
-          const profile = input.profiles.find(profile => result.profileIds!.includes(profile.id));
-          const image = profile ? resolveEffectiveProfile(profile, captured).dockerImage : '';
+        let building = false, receipt: string | undefined;
+        const conflict = isArtifactConflict(result);
+        const blocked = input.profiles.find(profile => profile.id === result.profileIds?.[0]);
+        const image = blocked ? resolveEffectiveProfile(blocked, deploymentInputBranch(input, entry)).dockerImage : '';
+        if ((result.reason === 'missing' || conflict) && result.profileIds?.length && serverEventLogStore && repository) {
           const artifactProducer = mapArtifactProducer(repository, image || '', result.targetCommitSha);
           if (artifactProducer) {
             const branch = entry.branch;
@@ -3515,11 +3531,27 @@ export function createBranchRouter(deps: RouterDeps): Router {
               return result;
             }
             if (ci?.code === 'result_unsynced' && diagnosis?.ciWorkflowConclusion === 'success' && diagnosis.ciWorkflowRunUrl) {
-              scheduleArtifactRecheck(branchOperationCoordinator, pending, diagnosis.ciWorkflowRunUrl);
+              receipt = diagnosis.ciWorkflowRunUrl;
             }
+            building = ci?.code === 'building' || ci?.code === 'queued';
             unresolvedCi = ci?.code === 'unknown' || !ci;
           }
         }
+        if (conflict) {
+          const plan = planArtifactConflict(input.artifactAdmission!, result, {
+            now: Date.now(), deadline: Date.parse(run.startedAt) + waitLimitMs, building, receipt,
+            immutable: !!image && /@sha256:[a-f0-9]{64}$/.test(image) && result.conflict?.candidate === 'primary',
+          });
+          if (plan.failure) { await finishWait(plan.failure); return result; }
+          result.conflictWait = plan.wait;
+          receipt = plan.wake;
+        }
+        await deploymentRunService.checkpointArtifactWait(run, result).catch(() => {
+          try { deploymentRunService.append(run.id, { phase: 'artifact-check', status: 'queued', level: 'warn',
+            message: '镜像核验进度保存失败，重启后可能需要重新核验' }); } catch { /* The owner may have changed. */ }
+        });
+        assertCurrent();
+        if (receipt) scheduleArtifactRecheck(branchOperationCoordinator, pending, receipt);
         if (waitedMs >= waitLimitMs) {
           const summary = unresolvedCi ? '等待部署产物超时，GitHub 构建状态未确认' : '等待部署产物超时';
           await finishWait({ code: 'deployment.artifact_wait_timeout', owner: 'unknown', summary,
@@ -3541,6 +3573,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
       onChecked: (pending, previous, result) => {
         const verifiedProfileIds = result.artifacts.flatMap(artifact => artifact.profileIds);
         if (previous.state === result.state && previous.reason === result.reason
+          && previous.conflict?.kind === result.conflict?.kind
           && previous.artifacts.flatMap(artifact => artifact.profileIds).join(',') === verifiedProfileIds.join(',')
           && previous.profileIds?.join(',') === result.profileIds?.join(',')) return;
         const run = deploymentRunService?.getForOperation(pending.operationId, pending.generation);
@@ -3557,7 +3590,8 @@ export function createBranchRouter(deps: RouterDeps): Router {
         deploymentRunService!.heartbeat(run.id, phase);
         deploymentRunService!.append(run.id, { phase, status: 'queued', level: 'info',
           message: result.state === 'ready' ? '全部必需产物核验通过，等待部署资格与执行槽'
-            : messages[result.reason!] || '产物核验暂不可用，等待重试；旧服务继续保留',
+            : result.conflict ? explainArtifactConflict(result.reason, result.conflict).evidence + '，等待新回执或定时复核，旧服务保留'
+              : messages[result.reason!] || '产物核验暂不可用，等待重试；旧服务继续保留',
           detail: { reason: result.reason, profileIds: result.profileIds, verifiedProfileIds, targetCommitSha: result.targetCommitSha } });
       } });
     for (const pending of ready) dispatchPendingWebhookDeploy(pending);
@@ -3583,7 +3617,8 @@ export function createBranchRouter(deps: RouterDeps): Router {
     const verifiedProfiles = new Set((Array.isArray(result.artifacts) ? result.artifacts : [])
       .flatMap(item => Array.isArray(item?.profileIds) ? item.profileIds : []).filter(id => ids.has(id))).size;
     const code = 'deployment.artifact_preflight_rejected';
-    const artifactCheck = { reason, profileId, verifiedProfiles, requiredProfiles: ids.size };
+    const artifactCheck = { reason, profileId, verifiedProfiles, requiredProfiles: ids.size,
+      ...(result.conflict && { conflict: readArtifactConflict(result.conflict) }) };
     const message = `部署未受理，未排队。已核验 ${verifiedProfiles}/${ids.size}。${profileId ? `服务 ${profileId} ` : ''}${hints[reason]}。`;
     if (measurement) {
       try {
