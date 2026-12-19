@@ -15,3 +15,40 @@ export function isConfiguredCdsTargetHost(targetHost, configuredHost) {
     return false;
   }
 }
+
+// 由 Playwright 在图片所属的文档中执行。缩略图和正文图即使同源同址，也有独立的加载状态。
+export async function readLoadedEvidenceImage(image, { timeoutMs, role }) {
+  const source = image.src;
+  if (!source) throw new Error(`${role}缺少图片地址`);
+  const listeners = new AbortController();
+  let timer;
+  let phase = '加载';
+  const deadline = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`${role}${phase}超时`)), timeoutMs);
+  });
+  try {
+    // 锚点到达时，懒加载可能刚开始。此时即使已有宽度，decode 也可能被后续加载打断。
+    if (!image.complete) {
+      const loaded = new Promise((resolve, reject) => {
+        const options = { once: true, signal: listeners.signal };
+        image.addEventListener('load', resolve, options);
+        image.addEventListener('error', () => reject(new Error(`${role}加载失败`)), options);
+      });
+      await Promise.race([loaded, deadline]);
+    }
+    const current = image.currentSrc;
+    if (!image.complete || !current || !image.naturalWidth || !image.naturalHeight) {
+      throw new Error(`${role}加载失败，未取得有效尺寸`);
+    }
+    phase = '解码';
+    const decoded = image.decode().catch(() => { throw new Error(`${role}解码失败`); });
+    await Promise.race([decoded, deadline]);
+    if (!image.isConnected || image.src !== source || image.currentSrc !== current || !image.complete) {
+      throw new Error(`${role}在核对期间发生变化`);
+    }
+    return current;
+  } finally {
+    clearTimeout(timer);
+    listeners.abort();
+  }
+}

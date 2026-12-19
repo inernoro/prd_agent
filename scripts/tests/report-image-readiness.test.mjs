@@ -1,0 +1,89 @@
+import assert from 'node:assert/strict';
+import { getEventListeners } from 'node:events';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import { readLoadedEvidenceImage } from '../../.claude/skills/create-visual-test-to-kb/scripts/report-view.mjs';
+
+const src = 'https://reports.example.test/figure.png';
+const options = { role: '正文图', timeoutMs: 1000 };
+
+function screenshot(properties = {}) {
+  return Object.assign(new EventTarget(), {
+    src, currentSrc: src, isConnected: true, complete: true,
+    naturalWidth: 1360, naturalHeight: 846, decodes: 0,
+    async decode() {
+      this.decodes++;
+      assert.ok(this.complete, '懒加载结束前不得解码');
+    },
+  }, properties);
+}
+
+function assertClean(image) {
+  for (const event of ['load', 'error']) assert.equal(getEventListeners(image, event).length, 0);
+}
+
+test('线上打开校验的四处读图均使用同一加载判定，独立改动该判定也会触发回归', () => {
+  const base = '.claude/skills/create-visual-test-to-kb/scripts/';
+  const verifier = readFileSync(new URL('../../' + base + 'verify-open.mjs', import.meta.url), 'utf8');
+  assert.match(verifier, /\.evaluate\(readLoadedEvidenceImage,/);
+  for (const role of ['导航缩略图', '首屏大图', '证据缩略图', '正文图']) {
+    assert.match(verifier, new RegExp(`await readEvidenceImageSource\\([^;]*?['"]${role}['"]\\)`));
+  }
+  const workflow = readFileSync(new URL('../../.github/workflows/ci.yml', import.meta.url), 'utf8');
+  const filter = workflow.split(/^ +release_scripts: *$/m)[1]?.split(/^ +[\w-]+: *$/m)[0] ?? '';
+  for (const script of ['report-view.mjs', 'verify-open.mjs']) assert.ok(filter.includes(base + script));
+});
+
+test('同址缩略图已显示，正文图即使有尺寸也要等本次 load，且只解码一次', async () => {
+  const thumbnail = screenshot();
+  const figure = screenshot({ complete: false });
+  assert.equal(await readLoadedEvidenceImage(thumbnail, options), src);
+  const pending = readLoadedEvidenceImage(figure, options);
+  figure.naturalWidth = 0;
+  thumbnail.dispatchEvent(new Event('load'));
+  await Promise.resolve();
+  assert.equal(figure.decodes, 0);
+  Object.assign(figure, { complete: true, naturalWidth: 1360 });
+  figure.dispatchEvent(new Event('load'));
+  assert.equal(await pending, src);
+  assert.equal(figure.decodes, 1);
+  assert.equal(thumbnail.decodes, 1);
+  assertClean(figure);
+});
+
+test('真实加载失败及已结束的破图直接报错，不进行解码或重试', async () => {
+  const image = screenshot({ complete: false });
+  const pending = readLoadedEvidenceImage(image, options);
+  image.dispatchEvent(new Event('error'));
+  await assert.rejects(pending, /正文图加载失败/);
+  assert.equal(image.decodes, 0);
+  assertClean(image);
+  for (const fields of [{ naturalWidth: 0 }, { naturalHeight: 0 }, { currentSrc: '' }, { src: '' }]) {
+    const broken = screenshot(fields);
+    await assert.rejects(readLoadedEvidenceImage(broken, options), /正文图(加载失败|缺少图片地址)/);
+    assert.equal(broken.decodes, 0);
+  }
+});
+
+test('坏数据解码失败，不能把原图存在当作通过', async () => {
+  const image = screenshot({ async decode() { this.decodes++; throw new Error('invalid data'); } });
+  await assert.rejects(readLoadedEvidenceImage(image, options), /正文图解码失败/);
+  assert.equal(image.decodes, 1);
+});
+
+test('解码途中切换图片或移除节点应失败', async () => {
+  for (const change of [{ currentSrc: src + '?other' }, { src: src + '?other' }, { isConnected: false }]) {
+    const image = screenshot({ async decode() { Object.assign(this, change); } });
+    await assert.rejects(readLoadedEvidenceImage(image, options), /核对期间发生变化/);
+  }
+});
+
+test('加载与解码均受超时约束，未完成时释放监听器', async () => {
+  const short = { ...options, timeoutMs: 20 };
+  const loading = screenshot({ complete: false });
+  await assert.rejects(readLoadedEvidenceImage(loading, short), /正文图加载超时/);
+  assertClean(loading);
+  const decoding = screenshot({ decode() { return new Promise(() => {}); } });
+  await assert.rejects(readLoadedEvidenceImage(decoding, short), /正文图解码超时/);
+  assertClean(decoding);
+});
