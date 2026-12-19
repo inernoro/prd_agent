@@ -2,7 +2,7 @@
 // MAP 设计框架（CDS 上的 FW-MAP-ADMIN）的材料都在 .design/map-admin/。规则、组件、初衷是手写的；
 // 颜色、圆角、字体从正式样式 prd-admin/src/styles/tokens.css 读出来，不手抄。
 //
-//   node framework.mjs            重新生成 tokens.json 和 skeleton.html 里的颜色块
+//   node framework.mjs            重新生成 tokens.json（含手机规范）和 skeleton.html 里的颜色块
 //   node framework.mjs --check    只核对，和正式样式不一致时退出码 1（prd-admin 的测试会跑）
 //   node framework.mjs --pack <文件>   打成 cdscli framework publish 要的一份 JSON
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -31,8 +31,47 @@ const value = (theme, name) => {
   return found.replace(/var\((--[\w-]+)\)/g, (_, inner) => value(theme, inner));
 };
 
+// CDS 的扩展画板读取结构化表格。直接取规范原文，避免在技能、仓库和画板里分别维护规则。
+const rules = read(path.join(dir, 'rules.md')).trim();
+const components = read(path.join(dir, 'components.md')).trim();
+function table(markdown, heading) {
+  const section = markdown.split(heading + '\n')[1]?.split(/^#{2,3} /m)[0] ?? '';
+  const [columns, separator, ...rows] = section.split('\n').filter(line => line.startsWith('|'))
+    .map(line => line.slice(1, -1).split('|').map(cell => cell.trim().replaceAll('`', '')));
+  if (!separator?.every(cell => /^:?-{3,}:?$/.test(cell)) || !rows.length || rows.some(row => row.length !== columns.length)) {
+    throw new Error(`找不到完整的规范表格 ${heading}`);
+  }
+  return { title: heading.replace(/^#+ /, ''), columns, rows };
+}
+const mobile = title => table(rules, '### ' + title);
+const steps = mobile('入口与步数');
+const examples = table(components, '### 先定首屏和动作');
+const parts = table(components, '### 组件和尺寸');
+const corrections = table(components, '## 常见的错和改法');
+const mobileBoard = {
+  no: '05', shortTitle: '移动端规范', eyebrow: 'MAP · 山野',
+  headline: '手机上的首页、工作区与阅读',
+  lead: '首页继续上次的工作，底栏加号开始新任务。保留纸面、字号和留白，让内容占首屏，操作始终够得到。',
+  brief: {
+    definition: '适用于 MAP 手机页面和电脑工作区的窄屏适配。',
+    howTo: '选一个同类页面，确定入口和返回去向，复用组件，按末尾的清单实际操作。',
+    costOfViolation: '标题折行、加号重复、正文滑不动或最后一项被挡住，都会让用户无法完成任务。',
+  },
+  sections: [
+    { id: 'examples', kind: 'cards', title: examples.title,
+      cards: examples.rows.map(([title, body, source]) => ({ title, body, rule: source })) },
+    { id: 'steps', kind: 'table', ...steps },
+    { id: 'navigation', kind: 'table', ...mobile('导航与操作') },
+    { id: 'layout', kind: 'table', ...mobile('纸面、顶栏与底栏') },
+    { id: 'workspace', kind: 'table', ...mobile('从电脑工作区到手机') },
+    { id: 'components', kind: 'table', ...parts, subtitle: '路径从 prd-admin/src/ 开始。尺寸沿用共用组件和样式变量。' },
+    { id: 'review', kind: 'table', ...mobile('交付前亲自走一遍'),
+      ruleNote: '同路径、同数据、同尺寸、同主题和滚动位置做对照。分别标明真机、浏览器模拟和未验证的操作。' },
+  ],
+};
+
 const COLORS = [
-  ['--bg-base', '页面', '整页只有这一层底，页面自己不再铺底色'],
+  ['--bg-base', '页面', '工作区底色，页面自己不再铺底色'],
   ['--panel-solid', '浮起的一段', '分段控件选中的那段、弹层'],
   ['--bg-secondary', '浅底', '分段槽、查找框、次要按钮、悬停'],
   ['--bg-tertiary', '选中底', '侧栏选中行、浅底的悬停'],
@@ -42,7 +81,7 @@ const COLORS = [
   ['--text-secondary', '次要文字', '段落、未选中的控件'],
   ['--text-muted', '补充文字', '时间、来源、数量'],
   ['--border-faint', '行间细线', '列表行之间'],
-  ['--border-subtle', '边框', '可以独立拿走的卡、图片边'],
+  ['--border-subtle', '边框', '必要的分隔，普通内容卡不描边'],
   ['--border-focus', '聚焦', '键盘和输入焦点'],
   ['--button-primary-bg', '主按钮', '一屏只有一个'],
   ['--button-primary-fg', '主按钮文字', '只配主按钮底色'],
@@ -54,6 +93,30 @@ const COLORS = [
 ];
 const tokens = {
   source: 'prd-admin/src/styles/tokens.css',
+  // resolveFrameworkProfile 将这些字段合入 FW-MAP-ADMIN 的五块内置画板。
+  // 扩展画板放在 tokens 顶层，CDS 导出内置 profile 时也能保留。
+  customBoards: [mobileBoard],
+  profile: {
+    id: 'FW-MAP-ADMIN', systemKey: 'map',
+    agentManifest: { rulesSource: '.design/map-admin/rules.md · 手机见第四节和 05 移动端规范' },
+    brandNote: '保留 MAP 品牌与明暗配色，首页和阅读用山野白，工作区用浅暖灰和白卡。',
+    iconSetNote: '操作图标用 lucide-react。手机首页、继续和新建共用 HomeIcon 与 AppGrid illustrated 的手作插画。',
+    artboardBriefs: { '03': { howTo: '先按页面任务选共用件。手机入口、手作插画和镜片底栏见 05 移动端规范。' } },
+    spacingRule: '电脑工作页外边距 16px，页头控件高 34px。手机工作页外边距 8 到 10px，新触区至少 44px。',
+    adjustmentsTitle: corrections.title,
+    adjustments: corrections.rows.map(([before, after], i) => ({ no: i + 1, before, after })),
+    workbenchTitle: '常用入口和操作步数',
+    workbenchSubtitle: '继续和新建各有落点，完整路径见 05 移动端规范。',
+    workbenchEntries: [
+      ...steps.rows.map(([block, rule, count]) => ({ block, rule, currentScope: '手机', nextScope: `新入口也应在 ${count} 步内到达` })),
+      { block: '百宝箱注册', rule: '在 toolboxStore.ts 的 BUILTIN_TOOLS 注册，默认标为开发中', currentScope: '内置智能体', nextScope: '验收通过后转正式' },
+      { block: '通知铃铛', rule: '仅 needsAttention 要求立即处理的事项弹窗一次，其余收进铃铛', currentScope: '桌面和手机', nextScope: '保持已读状态同步' },
+    ],
+    codeMappings: [
+      ...table(components, '## 共用件').rows.map(([pattern, rule, component]) => ({ pattern, component, rule })),
+      ...parts.rows.map(([pattern, component, rule]) => ({ pattern: `手机 · ${pattern}`, component, rule })),
+    ],
+  },
   colors: COLORS.map(([token, name, use]) => ({ name, light: value('light', token), dark: value('dark', token), use: `${token} · ${use}` })),
   type: [
     { use: '内容大标题', size: 22, weight: 600 },
@@ -68,7 +131,9 @@ const tokens = {
   font: { sans: value('light', '--font-body'), mono: value('light', '--font-code') },
   skeleton: {
     页面外边距: '四边 16px，手机左右 8 到 10px，由 AppShell 给，页面不再加',
-    页头: '一行，控件高 34px，分段高 28px，标题 18px',
+    页头: '电脑一行，控件高 34px，分段高 28px，标题 18px',
+    手机外壳: `顶栏 ${value('dark', '--mobile-header-height')}，底栏 ${value('dark', '--mobile-tab-height')}，顶部和底部安全区各计算一次`,
+    手机纸面: `浅色首页和阅读区用 --bg-paper（${value('light', '--bg-paper')}），工作页用 --bg-base 和 --bg-card`,
     页头到内容: '16px',
     侧栏: '220px 左右，行高 32px，和正文之间只留 24px 空白',
     列表行: '最小 60px，行间一条细线',
@@ -105,7 +170,7 @@ if (argv.includes('--check')) {
   const target = argv[argv.indexOf('--pack') + 1];
   /* CDS 会拿 Git 里的这个目录逐项比对，所以内容必须来自文件，不能另写一份 */
   const text = (name) => read(path.join(dir, name)).trim();
-  writeFileSync(target, JSON.stringify({ tokens, rules: text('rules.md'), components: text('components.md'), skeleton: text('skeleton.html'), charter: JSON.parse(text('charter.json')) }));
+  writeFileSync(target, JSON.stringify({ tokens, rules, components, skeleton: text('skeleton.html'), charter: JSON.parse(text('charter.json')) }));
   console.log(`已打包到 ${target}`);
 } else {
   for (const file of stale) { writeFileSync(file, outputs[file]); console.log(`已更新 ${path.relative(repo, file)}`); }
