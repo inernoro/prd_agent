@@ -34,10 +34,9 @@ function ruleContents(markdown = '') {
       if (section && block.depth <= section.depth) section = undefined;
     }
     if (!section) continue;
-    if (designFrameworkRules(block.raw).size) {
-      section = undefined;
-      continue;
-    }
+    // 编号行已在目录中单列。只有真实标题能截断正文，表格或示例后的段落仍属于本节。
+    const canContainRows = block.type === 'table' || block.type === 'paragraph' || block.type === 'list';
+    if (canContainRows && designFrameworkRules(block.raw).size) continue;
     contents.set(section.id, contents.get(section.id) + '\n' + block.raw);
   }
   for (const [id, content] of contents) contents.set(id, content.trim());

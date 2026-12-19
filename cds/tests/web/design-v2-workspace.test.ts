@@ -3815,10 +3815,14 @@ describe('工程规划与设计 V2 前端回归', () => {
     const input = structuredClone(workspace);
     const versions = input.frameworks[0].versions;
     const nested = (method: string) => '- 触屏\n\n  | 编号 | 描述 | 检查 |\n  |---|---|---|\n  | R-04 | 底栏不遮挡 | ' + method + ' |';
-    versions[0].material.rules = nested('人工核对');
+    const section = (method: string, body: string) => [
+      '### R-01 返回', nested(method), '```md\n### R-09 标题示例\n```', body,
+    ].join('\n\n');
+    versions[0].material.rules = section('人工核对', '返回列表顶部');
     versions[1].adoption = null;
     versions[1].material.rules = '## R-02 未发布为默认的过渡规则';
-    versions.push({ ...versions[1], version: 3, note: undefined, material: { rules: '## R-03 新增的规则\n\n' + nested('自动检查') } });
+    versions.push({ ...versions[1], version: 3, note: undefined,
+      material: { rules: section('自动检查', '保留列表阅读位置') + '\n\n## R-03 新增的规则' } });
     await withDesignBrowser(() => input, async (page, commands) => {
       const open = (version: string) => page.goto(browserDesignUrl({ framework: frameworkId, tab: 'adoption', version }));
       await open('99');
@@ -3829,8 +3833,12 @@ describe('工程规划与设计 V2 前端回归', () => {
       expect(await page.getByRole('button', { name: /确认采用/ }).count()).toBe(0);
       await page.getByRole('link', { name: '查看最新 v3' }).click();
       await page.getByRole('button', { name: '确认采用 v3' }).waitFor();
-      expect(await page.locator('.fw-adopt-stats').innerText()).toBe('新增 1 条规则 · 修改 1 条规则');
+      expect(await page.locator('.fw-adopt-stats').innerText()).toBe('新增 1 条规则 · 修改 2 条规则');
       await page.locator('.fw-adopt-details summary').click();
+      const heading = page.locator('.fw-adopt-details li').filter({ hasText: '修改 R-01' });
+      expect(await heading.innerText()).toContain('返回列表顶部');
+      expect(await heading.innerText()).toContain('保留列表阅读位置');
+      expect(await heading.innerText()).not.toContain('底栏不遮挡');
       const row = page.locator('.fw-adopt-details li').filter({ hasText: '修改 R-04' });
       expect(await row.innerText()).toContain('人工核对');
       expect(await row.innerText()).toContain('自动检查');
