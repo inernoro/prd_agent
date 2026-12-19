@@ -31,6 +31,26 @@ it('方向页往下滚，太阳跟着走；打开一条再回来，从原处看�
   await act(async () => useWorkbench.setState({ selected: '1' }));
   await act(async () => useWorkbench.setState({ selected: undefined }));
   expect(slid()).toBe('0px');
+  // 从列表点开时保留卡片的位置，详情期间前面多出一项也要跟着原卡返回。
+  const measure = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    const parent = this.closest<HTMLElement>('.emw-list');
+    const index = parent ? [...parent.querySelectorAll('[data-testid=direction-item]')].indexOf(this) : -1;
+    const top = parent && index !== -1 ? 100 + index * 120 - parent.scrollTop : 0;
+    return new DOMRect(0, top, 390, 120);
+  });
+  const height = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(600);
+  try {
+    list().scrollTop = 160;
+    await act(async () => { list().querySelector<HTMLElement>('[data-id="2"]')!.click(); });
+    expect(slid()).toBe('0px');
+    await act(async () => useWorkbench.setState(s => ({ session: { ...s.session, directions: [direction('new'), ...s.session.directions] } })));
+    await act(async () => { host.querySelector<HTMLElement>('[aria-label="收起方向"]')!.click(); });
+    expect(list().scrollTop).toBe(280);
+    expect(slid()).toBe('-280px');
+  } finally {
+    measure.mockRestore();
+    height.mockRestore();
+  }
   expect(readFileSync('src/pages/emergence/workbench/workbench.css', 'utf8'), '太阳真的按它挪').toContain('.emw[data-mode=map] .emw-core { translate: 0 var(--slide, 0px); }');
   await act(async () => root.unmount());
   host.remove();

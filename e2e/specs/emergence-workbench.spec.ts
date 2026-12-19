@@ -210,17 +210,17 @@ for (const width of [1280, 1024, 800]) test(`首次生成三条主方向时右�
     const pane = document.querySelector('.react-flow__pane')!.getBoundingClientRect();
     return nodes.map(n => {
       const r = n.getBoundingClientRect();
-      const actions = [...n.querySelectorAll('footer button')].map(button => {
+      const actions = Array.from(n.querySelectorAll('footer button'), button => {
         const b = button.getBoundingClientRect();
         return button.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2));
       });
       return { left: r.left - pane.left, right: pane.right - r.right, top: r.top - pane.top, bottom: pane.bottom - r.bottom, width: r.width, actions };
     });
   });
-  const checkVisible = (lastOnly = false) => expect(async () => {
+  const checkVisible = () => expect(async () => {
     const row = await measure();
     expect(row).toHaveLength(3);
-    for (const card of lastOnly ? row.slice(-1) : row) {
+    for (const card of row) {
       expect(Math.min(card.left, card.right, card.top, card.bottom)).toBeGreaterThanOrEqual(10);
       expect(card.actions).toEqual([true, true]);
       expect(card.width).toBeGreaterThan(width === 800 ? 170 : 200);
@@ -228,10 +228,113 @@ for (const width of [1280, 1024, 800]) test(`首次生成三条主方向时右�
   }).toPass({ timeout: 5000 });
   await checkVisible();
   await page.screenshot({ path: testInfo.outputPath('opening.png') });
-  if (width < 1280) {
-    await cards.last().click();
-    await expect(side).toBeVisible();
-    await checkVisible(true);
+  // 历史记录首次进入没有选中卡。再展开详情，旧逻辑只保证被点开的那张可见。
+  await page.reload();
+  await expect(side).toHaveCount(0);
+  await checkVisible();
+  await cards.first().click();
+  await expect(side).toBeVisible();
+  await checkVisible();
+  // fill 会自动滚到框里，先从原位确认长详情没有把编辑区撑出屏幕。
+  await expect(page.getByTestId('note-text')).toBeInViewport({ ratio: .999 });
+  await expect(page.getByTestId('say-go')).toBeInViewport({ ratio: .999 });
+  await page.getByTestId('note-text').fill('第一张，暂不发送');
+  await cards.last().click();
+  await checkVisible();
+  await expect(page.getByTestId('note-text')).toHaveValue('');
+  await cards.first().click();
+  await expect(page.getByTestId('note-text')).toHaveValue('第一张，暂不发送');
+});
+
+for (const width of [1280, 1024, 800]) test(`多层历史切回首排时三个主方向仍完整 ${width}`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 720 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await installEmergenceFixture(page);
+  await page.goto('/emergence?tree=t-deep');
+  const roots = page.locator('.react-flow__node-emergence:is([data-id=a], [data-id=b], [data-id=c])');
+  await expect(page.locator('.react-flow__node[data-id=d6a]')).toBeAttached();
+  const check = () => expect.poll(() => roots.evaluateAll(cards => {
+    const pane = document.querySelector('.react-flow__pane')!.getBoundingClientRect();
+    return cards.length === 3 && cards.every(card => {
+      const r = card.getBoundingClientRect();
+      return r.width >= 170 && Math.min(r.left - pane.left, pane.right - r.right, r.top - pane.top, pane.bottom - r.bottom) >= 10
+        && Array.from(card.querySelectorAll('h3, footer button')).every(el => {
+          const b = el.getBoundingClientRect();
+          return el.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2));
+        });
+    });
+  })).toBe(true);
+  // 桌面重开和第一次展开右栏时，原问题也应该露在顶部操作条下方。
+  const checkTitle = () => expect.poll(() => page.locator('.emw-origin-title').evaluate(title =>
+    title.getBoundingClientRect().top - document.querySelector('[data-testid="tree-card"]')!.getBoundingClientRect().bottom,
+  )).toBeGreaterThanOrEqual(0);
+  await check();
+  if (width === 1280) await checkTitle();
+  await roots.first().locator('h3').click();
+  await expect(page.getByTestId('note-text')).toBeInViewport({ ratio: .999 });
+  await check();
+  if (width === 1280) await checkTitle();
+  await page.getByRole('button', { name: '查看全图' }).click();
+  await expect.poll(() => roots.first().evaluate(el => el.getBoundingClientRect().width)).toBeLessThan(125);
+  await roots.last().locator('h3').click();
+  await expect(page.getByTestId('direction-panel')).toHaveAttribute('data-direction', 'c');
+  await check();
+  // 手动缩放后换卡仍用当前比例。再次主动看全图，再回首卡时要能比较三个方向。
+  const cardWidth = () => roots.first().evaluate(el => el.getBoundingClientRect().width);
+  const initial = await cardWidth();
+  await page.getByRole('button', { name: '缩小', exact: true }).click();
+  await expect.poll(cardWidth).toBeLessThan(initial - 10);
+  const smaller = await cardWidth();
+  await roots.nth(1).locator('h3').click();
+  await expect(page.getByTestId('direction-panel')).toHaveAttribute('data-direction', 'b');
+  await expect.poll(cardWidth).toBeCloseTo(smaller, 0);
+  await page.getByRole('button', { name: '放大', exact: true }).click();
+  await expect.poll(cardWidth).toBeCloseTo(initial, 0);
+  await page.getByRole('button', { name: '查看全图' }).click();
+  await expect.poll(cardWidth).toBeLessThan(125);
+  await roots.first().locator('h3').click();
+  await expect(page.getByTestId('direction-panel')).toHaveAttribute('data-direction', 'a');
+  await check();
+});
+
+test('全图点回一张方向恢复可读比例，再看全图可以回到总览', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await installEmergenceFixture(page);
+  await page.goto('/emergence?tree=t-deep&node=d6a');
+  const card = page.locator('.react-flow__node[data-id=d6a]');
+  const whole = page.getByRole('button', { name: '查看全图' });
+  const width = () => card.evaluate(el => el.getBoundingClientRect().width);
+  await expect(card).toBeInViewport();
+  await expect.poll(width).toBeGreaterThan(195);
+  await whole.click();
+  await expect.poll(width).toBeLessThan(125);
+  const before = await width();
+  await card.locator('h3').click();
+  await expect.poll(width).toBeGreaterThan(195);
+  await expect(card).toBeInViewport({ ratio: .99 });
+  await whole.click();
+  await expect.poll(width).toBeCloseTo(before, 0);
+});
+
+test('详情保留分段和原文，长字符串在手机上换行', async ({ page }) => {
+  await installEmergenceFixture(page);
+  const detail = '**/api/emergence/trees/t-map';
+  const response = page.waitForResponse(detail);
+  await page.goto('/emergence?tree=t-map&node=a');
+  const { data } = await (await response).json();
+  const description = '四项方案\n\n第一项\n第二项\n第三项\n第四项\n' + 'longword'.repeat(25);
+  data.nodes.find((node: { id: string }) => node.id === 'a').description = description;
+  await page.route(detail, route => route.fulfill({ json: { success: true, data, error: null } }));
+  await page.reload();
+  const body = page.getByTestId('direction-panel').locator('.emw-lead');
+  for (const width of [1280, 320]) {
+    await page.setViewportSize({ width, height: 720 });
+    await expect(body).toBeVisible();
+    await expect(page.getByTestId('say-go')).toBeInViewport({ ratio: .999 });
+    expect(await body.evaluate(el => el.textContent)).toBe(description);
+    await expect(body).toHaveCSS('white-space', 'pre-wrap');
+    expect(await body.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
   }
 });
 
@@ -489,6 +592,58 @@ test('桌面上建议的问题放不下就换行，每一条都完整', async ({
 });
 for (const [width, height] of [[320, 568], [390, 844], [430, 932]]) test.describe(`手机涌现首屏 ${width}`, () => {
   test.use({ viewport: { width, height }, hasTouch: true, isMobile: true, contextOptions: { reducedMotion: 'reduce' } });
+  test('第十条收起后仍在原位，往返和提交被拒都保留草稿', async ({ page }) => {
+    await installEmergenceFixture(page);
+    await page.goto('/emergence?tree=t-deep');
+    const list = page.getByTestId('direction-list'), item = list.getByTestId('direction-item').nth(9);
+    const input = page.getByTestId('note-text');
+    const close = page.getByRole('button', { name: '收起方向' });
+    await item.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+    const position = () => item.evaluate(el => el.getBoundingClientRect().top);
+    const top = await position();
+    expect(await list.evaluate(el => el.scrollTop)).toBeGreaterThan(200);
+    await item.tap();
+    await input.fill('手机上四项怎么写？');
+    const limit = page.getByTestId('note-limit');
+    await limit.tap();
+    await expect(page.getByTestId('note-keep')).toBeInViewport({ ratio: .999 });
+    const controls = page.getByTestId('composer').locator('.emw-say-box button');
+    await expect(controls).toHaveCount(5);
+    expect(await controls.evaluateAll(buttons => buttons.every(button => {
+      const rect = button.getBoundingClientRect();
+      const range = document.createRange();
+      const label = Array.from(button.childNodes).find(node => node.nodeType === Node.TEXT_NODE);
+      if (label) range.selectNodeContents(label);
+      return rect.width >= 44 && rect.height >= 44 && rect.left >= 0 && rect.right <= innerWidth
+        && (!label || range.getClientRects().length === 1);
+    }))).toBe(true);
+    if (width === 320) {
+      await input.tap();
+      await expect(page.getByTestId('note-tip').first()).toBeHidden();
+    }
+    await close.tap();
+    await expect.poll(position).toBeCloseTo(top, 0);
+    await item.tap();
+    await expect(input).toHaveValue('手机上四项怎么写？');
+    await expect(limit).toHaveAttribute('aria-pressed', 'true');
+    await Promise.all([page.waitForResponse('**/trees/t-deep/runs'), page.getByTestId('say-go').tap()]);
+    await expect(page.getByTestId('say-go')).toBeEnabled();
+    await expect(input).toHaveValue('手机上四项怎么写？');
+    await expect(limit).toHaveAttribute('aria-pressed', 'true');
+    await close.tap();
+    await expect.poll(position).toBeCloseTo(top, 0);
+    // 从屏幕边缘点进只露出标题的卡片。用原生坐标点击，避免自动滚动先把整卡露出。
+    await item.evaluate(el => {
+      const host = el.closest<HTMLElement>('[data-testid="direction-list"]')!;
+      host.scrollTop += el.getBoundingClientRect().top - host.getBoundingClientRect().bottom + 36;
+    });
+    const edge = await position();
+    const bounds = await item.boundingBox();
+    await page.touchscreen.tap(bounds!.x + 24, edge + 18);
+    await expect(input).toHaveValue('手机上四项怎么写？');
+    await close.tap();
+    await expect.poll(position).toBeCloseTo(edge, 0);
+  });
   test('问题和最近记录在底栏上方，方向能读到末项，次要操作仍可用', async ({ page }) => {
     await installEmergenceFixture(page);
     await home(page);
