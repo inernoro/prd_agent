@@ -188,7 +188,7 @@ function Workspace({ session, chat, draft, actions, refresh, pending, posting, v
         {chooseProject}<h1 title={title} className="min-w-0 flex-1 truncate text-lg font-semibold">{title}</h1>
         <Button variant="ghost" size="sm" aria-label="刷新对话与草稿" title="刷新对话与草稿" disabled={locked || pending} onClick={reload}><RefreshCw size={15} /></Button>
       </div>}
-      <span className="truncate text-xs text-token-secondary" title={session.title}>{session.gitRepository?.split('/').pop()} · {session.gitRef}{executor && ' · 审批前不会提交'}</span>
+      <span className="truncate text-xs text-token-secondary" title={session.title}>{session.gitRepository?.split('/').pop()} · {session.gitRef}{executor && !draft?.commit && ' · 审批前不会提交'}</span>
       <div ref={scroll} className="min-h-0 flex-1 space-y-5 overflow-x-hidden overflow-y-auto pb-4 pr-1 pt-2" onScroll={e => {
         const el = e.currentTarget;
         following.current = el.scrollHeight - el.clientHeight - el.scrollTop < 64;
@@ -199,8 +199,10 @@ function Workspace({ session, chat, draft, actions, refresh, pending, posting, v
           <EmptyState title="从哪一处开始改？" description="直接说出想做的改动，也可以从「我的作品」选一份网页或视频做参考。" />}
       </div>
       {showingChat && feedback}
-      {verified && draft?.executor && draft.model && <p className="truncate text-xs text-token-secondary" title={draft.sdkVersion ? names[draft.executor] + ' SDK ' + draft.sdkVersion : undefined}>
-        {draft.executionStatus === 'completed' ? '上次完成' : draft.executionStatus === 'failed' ? '上次未完成' : '处理中'} · {names[draft.executor]} · {draft.model}
+      {verified && draft?.executor && draft.model && <p className="truncate text-xs text-token-secondary" title={['项目线路 ' + draft.model, draft.sdkVersion && names[draft.executor] + ' SDK ' + draft.sdkVersion].filter(Boolean).join(' · ')}>
+        {names[draft.executor]} · {draft.executionStatus === 'completed'
+          ? draft.commit ? '已提交至预览分支 ' + draft.commit.slice(0, 8) : '上次修改已完成'
+          : draft.executionStatus === 'failed' ? '上次未完成' : '处理中'}
       </p>}
       <div className="shrink-0 rounded-2xl bg-token-nested p-3 focus-within:ring-1 focus-within:ring-inset focus-within:ring-[var(--text-secondary)]">
         {reference && <div className="mb-1 flex items-center gap-1">

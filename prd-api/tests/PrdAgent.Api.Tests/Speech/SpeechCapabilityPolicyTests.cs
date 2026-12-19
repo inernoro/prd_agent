@@ -20,6 +20,36 @@ public sealed class SpeechCapabilityPolicyTests
     };
 
     [Fact]
+    public async Task ProjectOffersOnlyUsableVoicesWithoutChangingTheOrdinaryCatalog()
+    {
+        var allowed = Profile("doubao-tts");
+        var stale = Profile("doubao-tts");
+        stale.OfferingId = "old";
+        var rejected = Profile("doubao-tts");
+        rejected.ModelPoolId = "blocked";
+        var all = SpeechGenerationService.SelectQuickCreationProfiles([stale, allowed, rejected]);
+        var calls = new List<string>();
+        var available = await SpeechGenerationService.FilterProjectVoicesAsync(all, id =>
+        {
+            calls.Add(id);
+            return Task.FromResult(new GatewayModelResolution
+            {
+                Success = id != "blocked", LogicalModelPublicId = id, OfferingId = "current", Protocol = "doubao-tts",
+            });
+        }, CancellationToken.None);
+        Assert.Same(allowed, Assert.Single(available));
+        Assert.Equal(new[] { allowed.ModelPoolId, rejected.ModelPoolId }, calls);
+        Assert.Equal(3, all.Count);
+    }
+
+    [Fact]
+    public async Task ProjectWithoutAReplacementKeepsTheOriginalAudio()
+    {
+        var service = new PrdAgent.Api.Services.QuickCreationNarrationService(null!, null!, null!);
+        Assert.Null(await service.ResolveAsync(null, required: false, projectVideo: true));
+    }
+
+    [Fact]
     public void LongCaptionsSplitAtCompleteUnicodeCharactersAndPreviewUsesOneRequest()
     {
         const string caption = "甲𠮷乙丙";

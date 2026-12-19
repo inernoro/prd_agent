@@ -146,6 +146,9 @@ export function QuickCreationAgentPage() {
   const [changingNarration, setChangingNarration] = useState(false);
   const [narrationChangeError, setNarrationChangeError] = useState<string>();
   const [attachments, setAttachments] = useState<QcAttachment[]>([]);
+  const [projectAttachment, setProjectAttachment] = useState<string>();
+  const projectVideo = runId ? Boolean(originSession || projectSession)
+    : Boolean(projectSession && projectAttachment && attachments.some(item => item.id === projectAttachment));
   const [ask, setAsk] = useState('');
   // Consume once on this navigation only. Refreshing a URL must never resubmit a manuscript.
   useEffect(() => {
@@ -153,6 +156,7 @@ export function QuickCreationAgentPage() {
     if (!projectSession || !script || runId || briefId || view || workId) return;
     if (script.id === projectSession && script.user === useAuthStore.getState().user?.userId
       && script.attachment?.id && script.attachment.status === 'ready') {
+      setProjectAttachment(script.attachment.id);
       setAttachments([script.attachment]);
       setKind('video');
     }
@@ -221,12 +225,17 @@ export function QuickCreationAgentPage() {
   }, []);
   useEffect(() => {
     if (!browserFilm) return;
-    void getQuickCreationNarration().then(result => {
+    const controller = new AbortController();
+    setNarrationOptions(undefined);
+    setNarrationChoice(undefined);
+    void getQuickCreationNarration(controller.signal, projectVideo).then(result => {
+      if (controller.signal.aborted) return;
       const options = result.success ? result.data.options : null;
       setNarrationOptions(options);
-      if (options) setNarrationChoice(current => current ?? defaultNarration(options));
-    });
-  }, [browserFilm]);
+      if (options) setNarrationChoice(defaultNarration(options));
+    }).catch(() => { if (!controller.signal.aborted) setNarrationOptions(null); });
+    return () => controller.abort();
+  }, [browserFilm, projectVideo]);
   useEffect(() => { setVoiceEditChoice(undefined); setNarrationChangeError(undefined); }, [runId]);
   const refreshWorks = useCallback(() => {
     void listQuickCreationWorks().then(res => {
@@ -497,9 +506,11 @@ export function QuickCreationAgentPage() {
     void syncBrief(briefContext);
   }, [brief, briefContext, briefMatches, pendingBrief, restoringBrief, syncingBrief, syncBrief]);
 
+  const checkingProjectVoice = projectVideo && browserFilm && kind === 'video' && narrationOptions === undefined;
+  const originalAudio = projectVideo && browserFilm && kind === 'video' && narrationOptions === null;
   const submitLock = useRef(false);
   const submit = async (fromBrief?: QcBriefSession, mode: 'confirm' | 'skip' = 'skip', extraAsk = ask) => {
-    if (submitLock.current || (!fromBrief && (blockReason || pendingBrief || restoringBrief)) || !template
+    if (submitLock.current || checkingProjectVoice || (!fromBrief && (blockReason || pendingBrief || restoringBrief)) || !template
       || (fromBrief && !fromBrief.brief.ready)) return;
     if (fromBrief && (latestMaterials.current.blocked || fromBrief.attachments.map(item => item.id).join(',') !== latestMaterials.current.ids)) {
       toast.info('请先确认资料', '检查读取状态和数量，再按当前简报生成');
@@ -537,6 +548,7 @@ export function QuickCreationAgentPage() {
   else if (attachmentBlockReason) quickBlockReason = attachmentBlockReason;
   else if (updatingBrief) quickBlockReason = '正在同步资料和设置，请稍候';
   else if (briefError) quickBlockReason = briefError;
+  else if (checkingProjectVoice) quickBlockReason = '正在核对项目可用音色';
   else if (!template) quickBlockReason = '正在加载风格，请稍候';
   else if (brief && !brief.brief.ready) quickBlockReason = `请补充${brief.brief.missing.join('、') || '创作要求'}，然后发送`;
   else if (!brief && !hasText) quickBlockReason = '写下想做什么，或添加一份稿件';
@@ -729,7 +741,7 @@ export function QuickCreationAgentPage() {
               {browserFilm && narrationOptions && narrationChoice && <div className="mt-4">
                 <NarrationSettings options={narrationOptions} value={narrationChoice} onChange={setNarrationChoice} disabled={submitting} />
               </div>}
-              {browserFilm && narrationOptions === null && <p className="mt-3 text-xs text-token-muted">豆包配音设置暂不可用</p>}
+              {browserFilm && narrationOptions === null && <p className="mt-3 text-xs text-token-muted">{projectVideo ? '当前项目暂时无法替换音色，成片将保留原音轨。' : '豆包配音设置暂不可用'}</p>}
               {browserFilm && <div className="mt-2"><TrialToggle on={trialChoice ?? estimate?.trialDefault ?? false} estimate={estimate} onChange={setTrialChoice} /></div>}
               {estimateError && <div className="mt-2 flex items-center gap-2 text-[12px] text-token-muted" role="status">
                 {estimateError}<button type="button" className="underline" onClick={() => setEstimateRetry(n => n + 1)}>重新估算</button>
@@ -749,7 +761,7 @@ export function QuickCreationAgentPage() {
           <div id="qc-composer-status" role="status" className="inline-flex min-w-0 items-center gap-1.5 text-[13px] leading-5 text-token-primary">
             {briefBusy && <MapSpinner size={14} />}
             {!quickBlockReason && <CircleCheck size={14} className="shrink-0 text-[color:var(--accent-fg-success)]" aria-hidden />}
-            {composerStatus}
+            {composerStatus}{originalAudio && !quickBlockReason && ' · 保留原音轨'}
           </div>
           {briefError && !briefBusy && <Button size="sm" variant="secondary" onClick={retryBrief}>重试</Button>}
         </div>
@@ -976,7 +988,7 @@ export function QuickCreationAgentPage() {
             {run.narrationError && <p role="status">{run.narrationError}{/原配音|原音轨/.test(run.narrationError) ? '' : ' 当前可播放原配音。'}</p>}
             {run.status === 'done' && run.isOwner !== false && run.bundleUrl && runVoiceChoice && !voiceEditChoice && <>
               <div className="flex flex-wrap gap-2">
-                {run.narrationError && <Button size="sm" disabled={changingNarration}
+                {run.narrationError && (!projectVideo || narrationOptions) && <Button size="sm" disabled={changingNarration}
                   onClick={() => void changeRunNarration(run, runVoiceChoice)}>重试配音</Button>}
                 {narrationOptions && <Button size="sm" variant="secondary" disabled={changingNarration}
                   onClick={() => { setNarrationChangeError(undefined); setVoiceEditChoice(runVoiceChoice); }}>换音色</Button>}

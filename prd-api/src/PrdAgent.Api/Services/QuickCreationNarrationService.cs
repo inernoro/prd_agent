@@ -19,9 +19,11 @@ public sealed class QuickCreationNarrationService(
 
     private const string RecommendedVoiceId = "zh_female_wanwanxiaohe_moon_bigtts";
 
-    public async Task<object?> GetOptionsAsync()
+    public async Task<object?> GetOptionsAsync(bool projectVideo = false, CancellationToken ct = default)
     {
-        var profiles = (await ReadProfilesAsync()).Select(profile => new
+        var available = await ReadProfilesAsync();
+        if (projectVideo) available = await speech.ProjectVoiceOptionsAsync(available, ct);
+        var profiles = available.Select(profile => new
         {
             profileId = profile.Id, profileRevision = profile.Revision, profileName = profile.Name,
             DefaultVoiceId = PreferredVoiceId(profile),
@@ -39,14 +41,19 @@ public sealed class QuickCreationNarrationService(
         };
     }
 
-    internal async Task<QuickCreationNarrationChoice?> ResolveAsync(QuickCreationVoiceRequest? request, bool required)
+    internal async Task<QuickCreationNarrationChoice?> ResolveAsync(QuickCreationVoiceRequest? request, bool required,
+        bool projectVideo = false, CancellationToken ct = default)
     {
+        // 只有服务端已核对来源的项目稿件，才以「未选择替换」表示沿用原音轨。
+        if (projectVideo && !required && request == null) return null;
         var profile = (await ReadProfilesAsync()).FirstOrDefault(item => request?.ProfileId is not { } profileId || item.Id == profileId);
         if (profile == null)
         {
             if (required || request != null) throw new SpeechException("VOICE_UNAVAILABLE", "当前环境暂未配置豆包配音。", 503);
             return null;
         }
+        if (projectVideo && (await speech.ProjectVoiceOptionsAsync([profile], ct)).Count == 0)
+            throw new SpeechException("VOICE_UNAVAILABLE", "所选音色当前不可用，视频还未生成。请刷新后重新选择，或保留原音轨。", 409);
         var options = SpeechCapabilityPolicy.ResolveOptions(profile, new SpeechOptions
         {
             ProfileRevision = request?.ProfileRevision, VoiceId = request?.VoiceId ?? PreferredVoiceId(profile), Speed = request?.Speed,

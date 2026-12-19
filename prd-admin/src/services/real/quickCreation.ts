@@ -64,8 +64,8 @@ export function setQuickCreationPreferences(aspect: QcAspect) {
   return apiRequest<{ aspect: QcAspect }>(`${base}/preferences`, { method: 'PUT', body: { aspect } });
 }
 
-export function getQuickCreationNarration(signal?: AbortSignal) {
-  return apiRequest<{ options: QcNarrationOptions | null }>(`${base}/narration`, { signal });
+export function getQuickCreationNarration(signal?: AbortSignal, projectVideo = false) {
+  return apiRequest<{ options: QcNarrationOptions | null }>(`${base}/narration${projectVideo ? '?projectVideo=true' : ''}`, { signal });
 }
 
 export function sampleQuickCreationNarration(choice: QcNarrationChoice) {

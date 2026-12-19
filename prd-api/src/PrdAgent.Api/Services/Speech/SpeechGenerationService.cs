@@ -40,6 +40,29 @@ public sealed class SpeechGenerationService(
     internal async Task<IReadOnlyList<SpeechProfile>> GetQuickCreationProfilesAsync()
         => SelectQuickCreationProfiles((await GetSettingsAsync()).Profiles);
 
+    // 项目视频可直接保留原音轨。只读检查可选配音，不试读、不占用配音额度。
+    internal Task<IReadOnlyList<SpeechProfile>> ProjectVoiceOptionsAsync(IReadOnlyList<SpeechProfile> profiles, CancellationToken ct)
+        => FilterProjectVoicesAsync(profiles, model => gateway.ResolveModelMetadataAsync(
+            AppCallerRegistry.McpSpeech.Synthesize, ModelTypes.Tts, model, ct: ct), ct);
+
+    internal static async Task<IReadOnlyList<SpeechProfile>> FilterProjectVoicesAsync(
+        IReadOnlyList<SpeechProfile> profiles, Func<string, Task<GatewayModelResolution>> resolve, CancellationToken ct)
+    {
+        var choices = new List<SpeechProfile>();
+        var metadata = new Dictionary<string, GatewayModelResolution>(StringComparer.Ordinal);
+        foreach (var profile in profiles)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (!metadata.TryGetValue(profile.ModelPoolId, out var route))
+                metadata[profile.ModelPoolId] = route = await resolve(profile.ModelPoolId);
+            ct.ThrowIfCancellationRequested();
+            try { ValidateResolution(profile, route); }
+            catch (SpeechException) { continue; }
+            choices.Add(profile);
+        }
+        return choices;
+    }
+
     internal static IReadOnlyList<SpeechProfile> SelectQuickCreationProfiles(IEnumerable<SpeechProfile> profiles)
         => profiles.Where(p => p.Enabled && p.Protocol == "doubao-tts"
                 && (p.Formats.Contains("pcm") || p.Formats.Contains("mp3")))

@@ -539,7 +539,7 @@ public sealed partial class DesignArtifactsController
         QuickCreationNarrationChoice? voice = null;
         if (browserFilm && filmComparison == null && narration != null)
         {
-            try { voice = await narration.ResolveAsync(request.Narration, required: false); }
+            try { voice = await narration.ResolveAsync(request.Narration, required: false, projectVideo: projects.Length == 1, ct: ct); }
             catch (SpeechException error) { return StatusCode(error.StatusCode, ApiResponse<object>.Fail(error.Code, error.Message)); }
         }
         var input = new QuickCreationInput
@@ -872,11 +872,12 @@ public sealed partial class DesignArtifactsController
     }
 
     [HttpGet("/api/quick-creation/narration")]
-    public async Task<IActionResult> GetQuickCreationNarration([FromServices] QuickCreationNarrationService narration)
+    public async Task<IActionResult> GetQuickCreationNarration([FromServices] QuickCreationNarrationService narration,
+        [FromQuery] bool projectVideo = false)
     {
         if (!QuickCreationEnabled() || !BrowserFilmEnabled()) return NotFound();
         Response.Headers.CacheControl = "private, no-store";
-        return Ok(ApiResponse<object>.Ok(new { options = await narration.GetOptionsAsync() }));
+        return Ok(ApiResponse<object>.Ok(new { options = await narration.GetOptionsAsync(projectVideo, HttpContext.RequestAborted) }));
     }
 
     [HttpPost("/api/quick-creation/narration/preview")]
