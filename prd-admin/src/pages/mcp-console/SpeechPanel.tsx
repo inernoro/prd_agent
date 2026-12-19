@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, useSearchParams } from 'react-router-dom';
 import { AlertTriangle, ArrowLeft, AudioLines, Check, ChevronDown, Clock3, FileAudio, Folder, History, MoreHorizontal, RefreshCw, Save, SlidersHorizontal, Volume2 } from 'lucide-react';
@@ -203,6 +203,10 @@ export function SpeechPanel({ refreshToken, toolsHost }: { refreshToken: number;
   const canFoldVoice = !desktop && profile?.available && !staleProfile;
   const showStarter = settings?.canManage && settings.profiles.length === 0 && !capabilities?.profiles.length &&
     !settingsError && (showSettings ? !manualSetup : !historyView);
+  // 窄屏各视图共用外壳的滚动区域，切换时让被长列表推到屏幕上方的页头回到视口。
+  useLayoutEffect(() => {
+    if (!desktop) toolsHost?.closest('header')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  }, [desktop, toolsHost, historyView, focusedRunId, showSettings, showStarter]);
   const matchingRuns = visibleRuns.filter(run => (!statusFilter || run.status === statusFilter) &&
     (!query.trim() || `${run.title} ${run.text}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())));
   const selectedRun = focusedRunId ? matchingRuns.find(run => run.id === focusedRunId) : matchingRuns[0];
@@ -250,7 +254,7 @@ export function SpeechPanel({ refreshToken, toolsHost }: { refreshToken: number;
     {error && <SpeechAlert>{error}</SpeechAlert>}
     {settingsError && <SpeechAlert>{settingsError}</SpeechAlert>}
     {historyError && <SpeechAlert>{historyError}</SpeechAlert>}
-    {showStarter && settings ? <div className="speech-setup">
+    {showStarter && settings ? <div key="starter" className="speech-setup">
       <SpeechQuickStart settings={settings} refresh={refresh} onEnabled={() => navigateWorkspace('compose')}
         onManual={() => { navigateWorkspace('settings'); setManualSetup(true); }} />
     </div> : showSettings ? <div className="speech-setup">

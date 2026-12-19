@@ -350,6 +350,33 @@ it('手机收起声音参数后仍能看到所选音色并直接生成', async (
   } finally { await resize(width); }
 });
 
+it('手机从预设音色清单进入手动配置时回到页头，编辑表单时不跳动', async () => {
+  const width = window.innerWidth;
+  const toolbar = document.createElement('header');
+  toolbar.scrollIntoView = vi.fn();
+  host.before(toolbar);
+  services.getSpeechCapabilities.mockResolvedValue(ok({ environment: 'preview', profiles: [] }));
+  services.getSpeechSettings.mockResolvedValue(ok({ environment: 'preview', revision: 0, profiles: [], canManage: true, starter: profile }));
+  try {
+    window.innerWidth = 375;
+    window.dispatchEvent(new Event('resize'));
+    await act(async () => root.render(<MemoryRouter initialEntries={['/mcp-console?tab=speech&view=settings']}>
+      <SpeechPanel refreshToken={0} toolsHost={toolbar} />
+    </MemoryRouter>));
+    await act(async () => host.querySelector('summary')!.click());
+    vi.mocked(toolbar.scrollIntoView).mockClear();
+    await clickStudioButton('手动配置');
+    expect(host.querySelector('.speech-settings')).toBeTruthy();
+    expect(toolbar.scrollIntoView).toHaveBeenCalledTimes(1);
+    await act(async () => host.querySelector<HTMLButtonElement>('[role="switch"]')!.click());
+    expect(toolbar.scrollIntoView).toHaveBeenCalledTimes(1);
+    expect(services.saveSpeechSettings).not.toHaveBeenCalled();
+  } finally {
+    toolbar.remove();
+    await act(async () => { window.innerWidth = width; window.dispatchEvent(new Event('resize')); });
+  }
+});
+
 it('没有可用能力时仍能进入已有历史，普通用户没有环境管理入口', async () => {
   services.getSpeechCapabilities.mockResolvedValue(ok({ environment: 'preview', profiles: [] }));
   services.getSpeechSettings.mockResolvedValue(ok({ environment: 'preview', revision: 1, profiles: [], canManage: false }));
